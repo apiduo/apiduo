@@ -246,6 +246,14 @@ var (
 	CriticalRateLimitNum            = 20
 	CriticalRateLimitDuration int64 = 20 * 60
 
+	/* APIDUO:refresh-rate-limit:BEGIN */
+	// 续期是正常浏览的一部分（每次整页加载一次），和登录/注册共用一份预算，
+	// 会让用户在上游抖动时被锁在门外。单独配额。
+	RefreshRateLimitEnable   bool
+	RefreshRateLimitNum            = 60
+	RefreshRateLimitDuration int64 = 10 * 60
+	/* APIDUO:refresh-rate-limit:END */
+
 	UploadRateLimitNum            = 10
 	UploadRateLimitDuration int64 = 60
 

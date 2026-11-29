@@ -194,6 +194,22 @@ func CriticalRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+/* APIDUO:refresh-rate-limit:BEGIN */
+// RefreshRateLimit 给令牌续期单独一份预算。
+//
+// 续期不是敏感操作：用户每整页加载一次就要续一次，多标签页还会叠加。
+// 与登录/注册共用 CriticalRateLimit 时，十几次刷新就能把一个出口 IP 的
+// 额度耗尽，随后连 POST /user/login 都是 429 —— 表现为「莫名掉线，
+// 而且登不回去」。这里给更宽的独立额度，可按环境变量单独调。
+func RefreshRateLimit() func(c *gin.Context) {
+	if common.RefreshRateLimitEnable {
+		return rateLimitFactory(common.RefreshRateLimitNum, common.RefreshRateLimitDuration, "RF")
+	}
+	return defNext
+}
+
+/* APIDUO:refresh-rate-limit:END */
+
 func UserCriticalRateLimit(scope string) func(c *gin.Context) {
 	if !common.CriticalRateLimitEnable {
 		return defNext

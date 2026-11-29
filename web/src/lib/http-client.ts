@@ -103,6 +103,16 @@ api.interceptors.response.use(
           }
           redirectToSignIn()
         }
+
+        /* APIDUO:refresh-rate-limit:BEGIN */
+        // 续期被限流（429）或上游不可用：既不是「会话失效」，也不是
+        // 「已重试仍失败」。复位 authRetry，让下一次 401 还能重新尝试；
+        // 不清会话、不跳登录页 —— 否则用户会看到「莫名掉线，而且登不回去」，
+        // 因为 POST /user/login 当时可能也在同一份额度里被拒。
+        if (outcome.kind === 'transient_error') {
+          config.authRetry = false
+        }
+        /* APIDUO:refresh-rate-limit:END */
       } else if (config?.authRetry) {
         clearAuthentication(false)
         if (!skipErrorHandler) {
