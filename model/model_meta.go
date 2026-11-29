@@ -2,6 +2,9 @@ package model
 
 import (
 	"errors"
+	// APIDUO:catalog-fields:BEGIN
+	"fmt"
+	// APIDUO:catalog-fields:END
 	"sort"
 	"strconv"
 	"strings"
@@ -33,11 +36,33 @@ type BoundChannel struct {
 }
 
 type Model struct {
-	Id                 int            `json:"id"`
-	ModelName          string         `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
-	Description        string         `json:"description,omitempty" gorm:"type:text"`
-	Icon               string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
-	Tags               string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
+	Id          int    `json:"id"`
+	ModelName   string `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
+	Description string `json:"description,omitempty" gorm:"type:text"`
+	Icon        string `json:"icon,omitempty" gorm:"type:varchar(128)"`
+	Tags        string `json:"tags,omitempty" gorm:"type:varchar(255)"`
+	// APIDUO:catalog-fields:BEGIN
+	// 以下六列是模型广场的选型字段：调用方靠它们回答「能不能干」，
+	// 运营在后台逐条填。不参与上游同步（MetadataSyncFields），只人工维护。
+	ContextLength    int    `json:"context_length,omitempty" gorm:"default:0"`
+	MaxOutputTokens  int    `json:"max_output_tokens,omitempty" gorm:"default:0"`
+	InputModalities  string `json:"input_modalities,omitempty" gorm:"type:varchar(64)"`
+	OutputModalities string `json:"output_modalities,omitempty" gorm:"type:varchar(64)"`
+	Capabilities     string `json:"capabilities,omitempty" gorm:"type:varchar(255)"`
+	ReleaseDate      string `json:"release_date,omitempty" gorm:"type:varchar(10)"`
+	// Kind separates what the plaza sells: a model answers /v1/chat/completions,
+	// a tool is a fixed API with its own routing name and per-call price
+	// (deepseek-search, textin-watermark), a file entry is an upload purpose.
+	// Empty means model — every row that predates this column.
+	Kind string `json:"kind,omitempty" gorm:"type:varchar(16);default:'model'"`
+	// License is "open" (weights downloadable) or "closed". Empty is unknown,
+	// which is the honest answer for the rows nobody has classified yet — the
+	// plaza renders no badge rather than guessing.
+	License string `json:"license,omitempty" gorm:"type:varchar(16)"`
+	// AliasOf 指向主模型名；非空表示本行是同源别名（mj_v7 → mj-v7）。
+	// 广场按主模型归并展示，避免同一模型出现多张卡片。
+	AliasOf string `json:"alias_of,omitempty" gorm:"type:varchar(128);index"`
+	// APIDUO:catalog-fields:END
 	VendorID           int            `json:"vendor_id,omitempty" gorm:"index"`
 	Endpoints          string         `json:"endpoints,omitempty" gorm:"type:text"`
 	SupportedEndpoints []string       `json:"supported_endpoints,omitempty" gorm:"-"`
@@ -233,11 +258,108 @@ func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offs
 	return records[offset:end], int64(total), nil
 }
 
+// APIDUO:catalog-fields:BEGIN
+var allowedModelKinds = map[string]struct{}{
+	"model": {}, "tool": {}, "file": {},
+}
+
+var allowedModelLicenses = map[string]struct{}{
+	"open": {}, "closed": {},
+}
+
+var allowedModelCapabilities = map[string]struct{}{
+	"function_calling": {}, "streaming": {}, "vision": {}, "json_mode": {},
+	"structured_output": {}, "reasoning": {}, "system_prompt": {},
+	"web_search": {}, "code_interpreter": {}, "caching": {}, "embeddings": {},
+}
+
+var allowedModelModalities = map[string]struct{}{
+	"text": {}, "image": {}, "audio": {}, "video": {}, "file": {},
+}
+
+// validateCatalogFields rejects capability and modality values outside the
+// enumerated sets. Both columns feed the public catalog directly: an unknown
+// value renders as a chip with no label, and nobody looks it up until a caller
+// asks what it means.
+func validateCatalogFields(mi *Model) error {
+	if mi.ContextLength < 0 || mi.MaxOutputTokens < 0 {
+		return errors.New("context_length and max_output_tokens must not be negative")
+	}
+	if err := validateModelEnumCSV("input_modalities", mi.InputModalities, allowedModelModalities); err != nil {
+		return err
+	}
+	if err := validateModelEnumCSV("output_modalities", mi.OutputModalities, allowedModelModalities); err != nil {
+		return err
+	}
+	if err := validateModelEnumCSV("capabilities", mi.Capabilities, allowedModelCapabilities); err != nil {
+		return err
+	}
+	if mi.Kind != "" {
+		if _, ok := allowedModelKinds[mi.Kind]; !ok {
+			return fmt.Errorf("kind contains unknown value %q", mi.Kind)
+		}
+	}
+	if mi.License != "" {
+		if _, ok := allowedModelLicenses[mi.License]; !ok {
+			return fmt.Errorf("license contains unknown value %q", mi.License)
+		}
+	}
+	if alias := strings.TrimSpace(mi.AliasOf); alias != "" && alias == mi.ModelName {
+		return errors.New("alias_of cannot point to the model itself")
+	}
+	return nil
+}
+
+// validateModelAlias keeps the alias graph one level deep. A chain would make
+// "which card owns this model" depend on traversal order, and the plaza only
+// renders one level anyway.
+func validateModelAlias(tx *gorm.DB, mi *Model) error {
+	alias := strings.TrimSpace(mi.AliasOf)
+	if alias == "" {
+		return nil
+	}
+	var target Model
+	err := tx.Where("model_name = ?", alias).First(&target).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// The main model may not exist yet; the alias simply does not fold
+		// into anything until it does.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if target.AliasOf != "" {
+		return fmt.Errorf("alias_of %q is itself an alias of %q", alias, target.AliasOf)
+	}
+	return nil
+}
+
+func validateModelEnumCSV(field, value string, allowed map[string]struct{}) error {
+	for _, item := range splitCSV(value) {
+		if _, ok := allowed[item]; !ok {
+			return fmt.Errorf("%s contains unknown value %q", field, item)
+		}
+	}
+	return nil
+}
+
+// APIDUO:catalog-fields:END
+
 func (mi *Model) Insert() error {
+	// APIDUO:catalog-fields:BEGIN
+	if err := validateCatalogFields(mi); err != nil {
+		return err
+	}
+	// APIDUO:catalog-fields:END
 	return metadataTransaction(func(tx *gorm.DB) error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
+		// APIDUO:catalog-fields:BEGIN
+		if err := validateModelAlias(tx, mi); err != nil {
+			return err
+		}
+		// APIDUO:catalog-fields:END
 		now := common.GetTimestamp()
 		mi.CreatedTime, mi.UpdatedTime = now, now
 		status, syncOfficial := mi.Status, mi.SyncOfficial
@@ -259,13 +381,26 @@ func IsModelNameDuplicated(id int, name string) (bool, error) {
 }
 
 func (mi *Model) Update() error {
+	// APIDUO:catalog-fields:BEGIN
+	if err := validateCatalogFields(mi); err != nil {
+		return err
+	}
+	// APIDUO:catalog-fields:END
 	return metadataTransaction(func(tx *gorm.DB) error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
+		// APIDUO:catalog-fields:BEGIN
+		if err := validateModelAlias(tx, mi); err != nil {
+			return err
+		}
+		// APIDUO:catalog-fields:END
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+			// APIDUO:catalog-fields:BEGIN
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time",
+				"context_length", "max_output_tokens", "input_modalities", "output_modalities", "capabilities", "release_date", "alias_of", "kind", "license").Updates(mi).Error
+		// APIDUO:catalog-fields:END
 	})
 }
 
