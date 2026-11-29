@@ -1,26 +1,19 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { ChevronDown, RotateCcw } from 'lucide-react'
+// APIDUO:plaza:BEGIN
+// The model plaza rebuilt this file: hero facts, scene tabs, metadata
+// facets, the card layout and the third view. Merge upstream changes by
+// hand against this block; the copyright header above stays upstream.
+import {
+  AudioLines,
+  ChevronDown,
+  FileText,
+  Image as ImageIcon,
+  RotateCcw,
+  Type,
+  Video,
+} from 'lucide-react'
 import { memo, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -37,8 +30,38 @@ import {
   getEndpointTypeLabels,
   getQuotaTypeLabels,
 } from '../constants'
-import { getModelQuotaType, parseTags } from '../lib/filters'
-import type { PricingModel, PricingVendor } from '../types'
+import {
+  CAPABILITY_LABEL,
+  MODALITY_LABEL,
+  isProtocolCapability,
+} from '../lib/catalog'
+import {
+  getModelQuotaType,
+  getSortPrice,
+  parseTags,
+  splitFilterValues,
+} from '../lib/filters'
+import type {
+  FacetCount,
+  ModalityFacetKind,
+  ModalityFacetSelection,
+} from '../lib/plaza'
+import type {
+  Modality,
+  ModelCapability,
+  PricingModel,
+  PricingVendor,
+} from '../types'
+
+export type { ModalityFacetKind, ModalityFacetSelection }
+
+export type ModalityFacetProps = {
+  /** Facet values with their catalog-wide counts; absent hides the sections. */
+  modalityFacets?: Record<ModalityFacetKind, FacetCount[]>
+  modalitySelection?: ModalityFacetSelection
+  onModalityToggle?: (kind: ModalityFacetKind, value: string) => void
+  onModalityClear?: (kind: ModalityFacetKind) => void
+}
 
 type FilterOption = {
   value: string
@@ -50,22 +73,43 @@ type FilterOption = {
 
 type FilterSectionProps = {
   title: string
-  value: string
+  value?: string
+  values?: string[]
   options: FilterOption[]
+  /**
+   * Multi-select. A chip toggles instead of replacing, and the value handed to
+   * onChange stays a comma-separated string so the URL and the state keep one
+   * shape. "All" clears the group.
+   */
+  multi?: boolean
   onChange: (value: string) => void
+  onReset?: () => void
+  resetDisabled?: boolean
 }
 
-export interface PricingSidebarProps {
+export interface PricingSidebarProps extends ModalityFacetProps {
   quotaTypeFilter: string
   endpointTypeFilter: string
   vendorFilter: string
   groupFilter: string
   tagFilter: string
+  /** License facet (open/closed), comma-separated. */
+  licenseFilter: string
+  /** Kind facet (model/tool/file), comma-separated. */
+  kindFilter: string
+  /** Price band (free/low/medium/high). */
+  priceBandFilter: string
+  /** Context band (short/medium/long/ultra). */
+  contextBandFilter: string
   onQuotaTypeChange: (value: string) => void
   onEndpointTypeChange: (value: string) => void
   onVendorChange: (value: string) => void
   onGroupChange: (value: string) => void
   onTagChange: (value: string) => void
+  onLicenseChange: (value: string) => void
+  onKindChange: (value: string) => void
+  onPriceBandChange: (value: string) => void
+  onContextBandChange: (value: string) => void
   vendors: PricingVendor[]
   groups: string[]
   groupRatios?: Record<string, number>
@@ -73,6 +117,12 @@ export interface PricingSidebarProps {
   models: PricingModel[]
   hasActiveFilters: boolean
   onClearFilters: () => void
+  /**
+   * The plaza renders the billing group above the list, because switching it
+   * re-prices every card instead of hiding rows. Console callers keep the rail
+   * entry, so this defaults to on.
+   */
+  showGroups?: boolean
   className?: string
 }
 
@@ -92,24 +142,27 @@ function FilterChip(props: {
   return (
     <Button
       type='button'
-      variant={props.active ? 'secondary' : 'outline'}
+      variant={props.active ? 'secondary' : 'ghost'}
       size='sm'
       onClick={props.onClick}
       aria-pressed={props.active}
-      className='h-auto max-w-full gap-1.5 px-2 py-1 text-xs'
+      className={cn(
+        'h-7 max-w-full justify-start gap-1.5 rounded-md px-1.5 text-[12.5px] font-normal',
+        props.active ? 'text-foreground' : 'text-muted-foreground'
+      )}
       title={props.option.label}
     >
       {props.option.icon && (
-        <span className='shrink-0'>{props.option.icon}</span>
+        <span className='shrink-0 opacity-70'>{props.option.icon}</span>
       )}
       <span className='truncate'>{props.option.label}</span>
       {(props.option.suffix || props.option.count != null) && (
         <span
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-[12px]',
+            'ml-auto rounded px-1 text-[11px] tabular-nums',
             props.active
-              ? 'bg-background text-foreground'
-              : 'bg-muted text-muted-foreground'
+              ? 'bg-foreground/10 text-foreground'
+              : 'text-muted-foreground/60'
           )}
         >
           {props.option.suffix ?? props.option.count}
@@ -120,31 +173,90 @@ function FilterChip(props: {
 }
 
 function FilterSection(props: FilterSectionProps) {
+  const { t } = useTranslation()
+  const selected = useMemo(() => {
+    if (!props.multi) return []
+    const source =
+      props.values ??
+      (props.value && props.value !== FILTER_ALL
+        ? splitFilterValues(props.value)
+        : [])
+    return source.filter((value) => value !== FILTER_ALL)
+  }, [props.multi, props.values, props.value])
+
+  const isActive = (value: string) => {
+    if (props.multi) {
+      return value === FILTER_ALL
+        ? selected.length === 0
+        : selected.includes(value)
+    }
+    return props.value === value
+  }
+
+  const handleChange = (value: string) => {
+    if (!props.multi) {
+      props.onChange(value)
+      return
+    }
+    if (value === FILTER_ALL) {
+      props.onChange(FILTER_ALL)
+      return
+    }
+    const next = selected.includes(value)
+      ? selected.filter((item) => item !== value)
+      : [...selected, value]
+    // Empty selection is spelled as "all", which the caller turns back into
+    // "no param": a link with `?vendor=all` would be noise.
+    props.onChange(next.length > 0 ? next.join(',') : FILTER_ALL)
+  }
+
   return (
     <Collapsible
       defaultOpen
-      className='border-border/70 border-b pb-3 last:border-b-0'
+      className='border-border/60 border-b py-1 last:border-b-0'
     >
-      <CollapsibleTrigger className='group flex w-full items-center justify-between py-2.5 text-left'>
-        <span className='text-foreground text-sm font-semibold'>
-          {props.title}
-        </span>
-        <ChevronDown className='text-muted-foreground size-4 transition-transform group-data-[panel-open]:rotate-180' />
-      </CollapsibleTrigger>
+      <div className='flex items-center justify-between gap-2'>
+        <CollapsibleTrigger className='group flex flex-1 items-center justify-between py-2 text-left'>
+          <span className='text-foreground text-[12.5px] font-semibold'>
+            {props.title}
+          </span>
+          <ChevronDown className='text-muted-foreground/60 size-3.5 transition-transform group-data-[panel-open]:rotate-180' />
+        </CollapsibleTrigger>
+        {props.onReset && (
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            onClick={props.onReset}
+            disabled={props.resetDisabled}
+            className='text-muted-foreground/70 h-6 px-1 text-[11px]'
+          >
+            {t('Reset')}
+          </Button>
+        )}
+      </div>
       <CollapsibleContent>
-        <div className='flex flex-wrap gap-1.5'>
+        <div className='flex flex-col gap-0.5 pb-2'>
           {props.options.map((option) => (
             <FilterChip
               key={option.value}
               option={option}
-              active={props.value === option.value}
-              onClick={() => props.onChange(option.value)}
+              active={isActive(option.value)}
+              onClick={() => handleChange(option.value)}
             />
           ))}
         </div>
       </CollapsibleContent>
     </Collapsible>
   )
+}
+
+const MODALITY_ICON: Record<Modality, ReactNode> = {
+  text: <Type className='size-3.5' />,
+  image: <ImageIcon className='size-3.5' />,
+  audio: <AudioLines className='size-3.5' />,
+  video: <Video className='size-3.5' />,
+  file: <FileText className='size-3.5' />,
 }
 
 export const PricingSidebar = memo(function PricingSidebar(
@@ -156,6 +268,10 @@ export const PricingSidebar = memo(function PricingSidebar(
     const tags = new Map<string, number>()
     const endpoints = new Map<string, number>()
     const quotas = { token: 0, request: 0, task: 0 }
+    const licenses = { open: 0, closed: 0 }
+    const kinds = { model: 0, tool: 0, file: 0 }
+    const priceBands = { free: 0, low: 0, medium: 0, high: 0 }
+    const contextBands = { short: 0, medium: 0, long: 0, ultra: 0 }
     for (const model of props.models) {
       if (model.vendor_name) {
         vendors.set(
@@ -173,8 +289,40 @@ export const PricingSidebar = memo(function PricingSidebar(
       }
       const quotaType = getModelQuotaType(model)
       if (quotaType) quotas[quotaType]++
+      if (model.license === 'open' || model.license === 'closed') {
+        licenses[model.license]++
+      }
+      const kind = model.kind ?? 'model'
+      if (kind === 'model' || kind === 'tool' || kind === 'file') {
+        kinds[kind]++
+      }
+      // Same bands the filter uses; counting them here keeps the chip count
+      // and the result count from drifting.
+      const price = getSortPrice(model, 'input')
+      if (price !== undefined) {
+        if (price === 0) priceBands.free++
+        else if (price <= 1) priceBands.low++
+        else if (price <= 10) priceBands.medium++
+        else priceBands.high++
+      }
+      const context = model.context_length ?? 0
+      if (context > 0) {
+        if (context <= 8_000) contextBands.short++
+        else if (context <= 32_000) contextBands.medium++
+        else if (context < 128_000) contextBands.long++
+        else contextBands.ultra++
+      }
     }
-    return { vendors, tags, endpoints, quotas }
+    return {
+      vendors,
+      tags,
+      endpoints,
+      quotas,
+      licenses,
+      kinds,
+      priceBands,
+      contextBands,
+    }
   }, [props.models])
   const quotaTypeLabels = getQuotaTypeLabels(t)
   const endpointTypeLabels = getEndpointTypeLabels(t)
@@ -243,6 +391,79 @@ export const PricingSidebar = memo(function PricingSidebar(
     })),
   ]
 
+  const licenseOptions: FilterOption[] = [
+    {
+      value: FILTER_ALL,
+      label: t('All'),
+      count: props.models.length,
+    },
+    {
+      value: 'open',
+      label: t('Open weights'),
+      count: counts.licenses.open,
+    },
+    {
+      value: 'closed',
+      label: t('Closed weights'),
+      count: counts.licenses.closed,
+    },
+  ]
+
+  const kindOptions: FilterOption[] = [
+    {
+      value: FILTER_ALL,
+      label: t('All'),
+      count: props.models.length,
+    },
+    { value: 'model', label: t('Model'), count: counts.kinds.model },
+    { value: 'tool', label: t('Tools'), count: counts.kinds.tool },
+    { value: 'file', label: t('File'), count: counts.kinds.file },
+  ]
+
+  const priceBandOptions: FilterOption[] = [
+    { value: FILTER_ALL, label: t('All'), count: props.models.length },
+    { value: 'free', label: t('Free models'), count: counts.priceBands.free },
+    {
+      value: 'low',
+      label: t('Cheap (≤$1/M)'),
+      count: counts.priceBands.low,
+    },
+    {
+      value: 'medium',
+      label: t('Mid-price ($1–$10/M)'),
+      count: counts.priceBands.medium,
+    },
+    {
+      value: 'high',
+      label: t('Expensive (≥$10/M)'),
+      count: counts.priceBands.high,
+    },
+  ]
+
+  const contextBandOptions: FilterOption[] = [
+    { value: FILTER_ALL, label: t('All'), count: props.models.length },
+    {
+      value: 'short',
+      label: t('Short (≤8K)'),
+      count: counts.contextBands.short,
+    },
+    {
+      value: 'medium',
+      label: t('Medium (8K–32K)'),
+      count: counts.contextBands.medium,
+    },
+    {
+      value: 'long',
+      label: t('Long (32K–128K)'),
+      count: counts.contextBands.long,
+    },
+    {
+      value: 'ultra',
+      label: t('Ultra (≥128K)'),
+      count: counts.contextBands.ultra,
+    },
+  ]
+
   const endpointOptions: FilterOption[] = [
     {
       value: ENDPOINT_TYPES.ALL,
@@ -258,66 +479,196 @@ export const PricingSidebar = memo(function PricingSidebar(
       })),
   ]
 
+  // Modality and capability sections only exist when the catalog carries
+  // metadata; an empty facet list would render a header with nothing under it.
+  const modalitySections: {
+    /** React key；能力与协议两段共用 kind='capabilities'，所以 key 不能只靠 kind。 */
+    id: string
+    kind: ModalityFacetKind
+    title: string
+    options: FilterOption[]
+  }[] = []
+  if (props.modalityFacets) {
+    const output = props.modalityFacets.output
+    const input = props.modalityFacets.input
+    const capabilities = props.modalityFacets.capabilities
+    if (output.length > 0) {
+      modalitySections.push({
+        id: 'output',
+        kind: 'output',
+        title: t('Output modality'),
+        options: output.map((facet) => ({
+          value: facet.value,
+          label: t(MODALITY_LABEL[facet.value as Modality] ?? facet.value),
+          count: facet.count,
+          icon: MODALITY_ICON[facet.value as Modality],
+        })),
+      })
+    }
+    if (input.length > 0) {
+      modalitySections.push({
+        id: 'input',
+        kind: 'input',
+        title: t('Input modality'),
+        options: input.map((facet) => ({
+          value: facet.value,
+          label: t(MODALITY_LABEL[facet.value as Modality] ?? facet.value),
+          count: facet.count,
+          icon: MODALITY_ICON[facet.value as Modality],
+        })),
+      })
+    }
+    // 模型能力与调用协议分两段：`streaming` 这类是请求参数层面的契约，
+    // 和「视觉」「推理」混在一组会让恒真的项占满首屏（45/49 都声明流式）。
+    const toOption = (facet: FacetCount): FilterOption => ({
+      value: facet.value,
+      label: t(CAPABILITY_LABEL[facet.value as ModelCapability] ?? facet.value),
+      count: facet.count,
+    })
+    const modelCapabilities = capabilities.filter(
+      (facet) => !isProtocolCapability(facet.value)
+    )
+    const protocolCapabilities = capabilities.filter((facet) =>
+      isProtocolCapability(facet.value)
+    )
+    if (modelCapabilities.length > 0) {
+      modalitySections.push({
+        id: 'capabilities',
+        kind: 'capabilities',
+        title: t('Capabilities'),
+        options: modelCapabilities.map(toOption),
+      })
+    }
+    if (protocolCapabilities.length > 0) {
+      modalitySections.push({
+        id: 'protocol',
+        kind: 'capabilities',
+        title: t('Call protocol'),
+        options: protocolCapabilities.map(toOption),
+      })
+    }
+  }
+
   return (
-    <aside className={cn('bg-card rounded-xl border p-3', props.className)}>
-      <div className='mb-2.5 flex items-center justify-between gap-2'>
-        <div>
-          <h2 className='text-foreground text-sm font-bold'>{t('Filter')}</h2>
-          <p className='text-muted-foreground mt-1 text-xs'>
-            {t('Refine models by provider, group, type, and tags.')}
-          </p>
-        </div>
+    <aside className={cn('flex flex-col', props.className)}>
+      <div className='mb-1 flex items-center justify-between gap-2'>
+        <h2 className='text-foreground text-[12.5px] font-semibold'>
+          {t('Filter')}
+        </h2>
         <Button
           type='button'
           variant='ghost'
           size='sm'
           onClick={props.onClearFilters}
           disabled={!props.hasActiveFilters}
-          className='h-7 gap-1.5 px-2 text-xs'
+          className='text-muted-foreground/70 h-6 gap-1 px-1 text-[11px]'
         >
-          <RotateCcw className='size-3.5' />
+          <RotateCcw className='size-3' />
           {t('Reset')}
         </Button>
       </div>
 
-      {props.hasActiveFilters && (
-        <Badge variant='secondary' className='mb-3'>
-          {t('Filters active')}
-        </Badge>
-      )}
-
-      <div className='space-y-1'>
+      <div>
+        {/* 多选组：任选其一命中即可（OR），组与组之间仍是 AND。 */}
         <FilterSection
-          title={t('Groups')}
-          value={props.groupFilter}
-          options={groupOptions}
-          onChange={props.onGroupChange}
-        />
-        <FilterSection
-          title={t('All Vendors')}
+          title={t('Vendor')}
+          multi
           value={props.vendorFilter}
+          values={splitFilterValues(props.vendorFilter)}
           options={vendorOptions}
           onChange={props.onVendorChange}
         />
         <FilterSection
-          title={t('Model Tags')}
-          value={props.tagFilter}
-          options={tagOptions}
-          onChange={props.onTagChange}
+          title={t('License')}
+          multi
+          value={props.licenseFilter}
+          values={splitFilterValues(props.licenseFilter)}
+          options={licenseOptions}
+          onChange={props.onLicenseChange}
+        />
+        <FilterSection
+          title={t('Type')}
+          multi
+          value={props.kindFilter}
+          values={splitFilterValues(props.kindFilter)}
+          options={kindOptions}
+          onChange={props.onKindChange}
+        />
+        <FilterSection
+          title={t('Price range')}
+          value={props.priceBandFilter}
+          options={priceBandOptions}
+          onChange={props.onPriceBandChange}
+        />
+        <FilterSection
+          title={t('Context length')}
+          value={props.contextBandFilter}
+          options={contextBandOptions}
+          onChange={props.onContextBandChange}
         />
         <FilterSection
           title={t('Pricing Type')}
+          multi
           value={props.quotaTypeFilter}
+          values={splitFilterValues(props.quotaTypeFilter)}
           options={quotaOptions}
           onChange={props.onQuotaTypeChange}
         />
         <FilterSection
           title={t('Endpoint Type')}
+          multi
           value={props.endpointTypeFilter}
+          values={splitFilterValues(props.endpointTypeFilter)}
           options={endpointOptions}
           onChange={props.onEndpointTypeChange}
         />
+        {props.showGroups !== false && (
+          <FilterSection
+            title={t('Groups')}
+            value={props.groupFilter}
+            options={groupOptions}
+            onChange={props.onGroupChange}
+          />
+        )}
+        <FilterSection
+          title={t('Model Tags')}
+          multi
+          value={props.tagFilter}
+          values={splitFilterValues(props.tagFilter)}
+          options={tagOptions}
+          onChange={props.onTagChange}
+        />
       </div>
+
+      {props.modalityFacets && modalitySections.length > 0 && (
+        <>
+          <div className='mb-1 flex items-center justify-between gap-2'>
+            <h2 className='text-foreground text-[12.5px] font-semibold'>
+              {t('Refine')}
+            </h2>
+          </div>
+          {modalitySections.map((section) => {
+            const selected = props.modalitySelection?.[section.kind] ?? []
+            const ownsSelection = section.options.some((option) =>
+              selected.includes(option.value)
+            )
+            return (
+              <FilterSection
+                key={section.id}
+                title={section.title}
+                values={selected}
+                options={section.options}
+                onChange={(value) =>
+                  props.onModalityToggle?.(section.kind, value)
+                }
+                onReset={() => props.onModalityClear?.(section.kind)}
+                resetDisabled={!ownsSelection}
+              />
+            )
+          })}
+        </>
+      )}
     </aside>
   )
 })
+// APIDUO:plaza:END

@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -24,23 +6,20 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
+// APIDUO:discount:BEGIN
+import { buildDiscountedPrices } from '../lib/discount-display'
 import {
   getDynamicDisplayGroupRatio,
   getDynamicPriceUnitLabelKey,
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-// APIDUO:discount:BEGIN
-import { buildDiscountedPrices } from '../lib/discount-display'
 // APIDUO:discount:END
 import { isTokenBasedModel } from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 // APIDUO:async-usage:BEGIN
-import {
-  taskPriceLabel,
-  taskUsageUnitLabel,
-} from '../lib/task-price-display'
+import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 // APIDUO:async-usage:END
 import type { PricingModel, TokenUnit } from '../types'
 
@@ -155,7 +134,11 @@ export function ModelPriceCell(props: {
           // APIDUO:async-usage:BEGIN
           label:
             entry.labelKind === 'schema'
-              ? taskPriceLabel(entry.description, entry.shortLabel, i18n.language)
+              ? taskPriceLabel(
+                  entry.description,
+                  entry.shortLabel,
+                  i18n.language
+                )
               : t(entry.shortLabel),
           // APIDUO:async-usage:END
           value: `${entry.formattedRange ?? entry.formatted}${suffix}`,

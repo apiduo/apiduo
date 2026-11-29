@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
@@ -26,7 +8,10 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+// APIDUO:plaza:BEGIN
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// APIDUO:plaza:END
 import { createJSONStorage } from 'zustand/middleware'
 
 import { api } from '@/lib/api'
@@ -155,6 +140,38 @@ describe('model cards', () => {
     expect(onClick).toHaveBeenCalledOnce()
     expect(onClick).toHaveBeenCalledWith(name)
   })
+
+  // APIDUO:plaza:BEGIN
+  it('opens the API tab from the card without going through details', async () => {
+    const user = userEvent.setup()
+    const onOpenApi = vi.fn()
+    render(
+      <ModelCard
+        model={pricingModel({ model_name: 'example-model' })}
+        onClick={vi.fn()}
+        onOpenApi={onOpenApi}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Integrate' }))
+    expect(onOpenApi).toHaveBeenCalledWith('example-model')
+  })
+
+  it('caps an absurd price move at >100% but keeps the exact value in the tooltip', () => {
+    render(
+      <ModelCard
+        model={pricingModel({
+          // 换计费口径后的历史基准不可比时会出现这种量级。
+          price_change_percent: -56.69,
+          price_changed_at: 1795506803,
+        })}
+        onClick={vi.fn()}
+      />
+    )
+    const badge = screen.getByTitle(/5669%/)
+    expect(badge).toHaveTextContent('>100%')
+    expect(badge).not.toHaveTextContent('5669%')
+  })
+  // APIDUO:plaza:END
 
   it('shows missing values without placeholder bars when metrics are unavailable', () => {
     render(<ModelCard model={pricingModel()} onClick={vi.fn()} />)
@@ -636,11 +653,25 @@ describe('model cards', () => {
       pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
     )
     const user = userEvent.setup()
+    // APIDUO:plaza:BEGIN
+    // 页码是受控的（真实页面里由 URL 驱动），测试要给它一个状态宿主。
+    function Harness() {
+      const [page, setPage] = useState(1)
+      return (
+        <ModelCardGrid
+          models={models}
+          onModelClick={vi.fn()}
+          page={page}
+          onPageChange={setPage}
+        />
+      )
+    }
     render(
       <QueryClientProvider client={queryClient}>
-        <ModelCardGrid models={models} onModelClick={vi.fn()} />
+        <Harness />
       </QueryClientProvider>
     )
+    // APIDUO:plaza:END
     expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(20)
     expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
@@ -662,7 +693,8 @@ describe('model cards', () => {
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
   })
 
-  it('switches the card grid to three columns at the xl breakpoint instead of 2xl', () => {
+  // APIDUO:plaza:BEGIN
+  it('keeps the card grid at two columns from the xl breakpoint up', () => {
     queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
       success: true,
       data: { models: [] },
@@ -675,10 +707,11 @@ describe('model cards', () => {
     const grid = screen
       .getByRole('heading', { name: 'example-model' })
       .closest('.grid')
-    expect(grid).toHaveClass('xl:grid-cols-3')
+    expect(grid).toHaveClass('xl:grid-cols-2')
+    expect(grid).not.toHaveClass('xl:grid-cols-3')
     expect(grid).not.toHaveClass('2xl:grid-cols-3')
-    expect(grid).not.toHaveClass('min-[1440px]:grid-cols-3')
   })
+  // APIDUO:plaza:END
 
   it('shows only sparse valid samples in chronological order without placeholder bars', () => {
     vi.useFakeTimers()

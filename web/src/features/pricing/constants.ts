@@ -1,22 +1,6 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { type TFunction } from 'i18next'
+// APIDUO:plaza:BEGIN
+import type { TFunction } from 'i18next'
+// APIDUO:plaza:END
 
 import type { TokenUnit } from './types'
 
@@ -33,6 +17,11 @@ export const SORT_OPTIONS = {
   OUTPUT_PRICE_HIGH: 'output-price-high',
   REQUEST_PRICE_LOW: 'request-price-low',
   REQUEST_PRICE_HIGH: 'request-price-high',
+  // APIDUO:plaza:BEGIN
+  CONTEXT: 'context',
+  NEWEST: 'newest',
+  POPULAR: 'popular',
+  // APIDUO:plaza:END
 } as const
 
 export type SortOption = (typeof SORT_OPTIONS)[keyof typeof SORT_OPTIONS]
@@ -46,6 +35,11 @@ export function getSortLabels(t: TFunction): Record<SortOption, string> {
     [SORT_OPTIONS.OUTPUT_PRICE_HIGH]: t('Output Price: High to Low'),
     [SORT_OPTIONS.REQUEST_PRICE_LOW]: t('Per-request Price: Low to High'),
     [SORT_OPTIONS.REQUEST_PRICE_HIGH]: t('Per-request Price: High to Low'),
+    // APIDUO:plaza:BEGIN
+    [SORT_OPTIONS.CONTEXT]: t('Largest context'),
+    [SORT_OPTIONS.NEWEST]: t('Newest'),
+    [SORT_OPTIONS.POPULAR]: t('Most used'),
+    // APIDUO:plaza:END
   }
 }
 
@@ -86,6 +80,28 @@ export const ENDPOINT_TYPES = {
   EMBEDDINGS: 'embeddings',
   OPENAI_VIDEO: 'openai-video',
 } as const
+
+/** Price bands used by the plaza rail. Prices are USD per 1M input tokens. */
+export const PRICE_BANDS = {
+  ALL: 'all',
+  FREE: 'free',
+  LOW: 'low',
+  MEDIUM: 'medium',
+  HIGH: 'high',
+} as const
+
+export type PriceBand = (typeof PRICE_BANDS)[keyof typeof PRICE_BANDS]
+
+/** Context bands. The edges match what buyers actually ask for. */
+export const CONTEXT_BANDS = {
+  ALL: 'all',
+  SHORT: 'short',
+  MEDIUM: 'medium',
+  LONG: 'long',
+  ULTRA: 'ultra',
+} as const
+
+export type ContextBand = (typeof CONTEXT_BANDS)[keyof typeof CONTEXT_BANDS]
 
 export type EndpointTypeOption =
   (typeof ENDPOINT_TYPES)[keyof typeof ENDPOINT_TYPES]
@@ -147,6 +163,9 @@ export const DEFAULT_TOKEN_UNIT: TokenUnit = 'M'
 export const VIEW_MODES = {
   CARD: 'card',
   TABLE: 'table',
+  // APIDUO:plaza:BEGIN
+  MATRIX: 'matrix',
+  // APIDUO:plaza:END
 } as const
 
 export type ViewMode = (typeof VIEW_MODES)[keyof typeof VIEW_MODES]

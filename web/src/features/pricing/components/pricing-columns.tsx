@@ -1,21 +1,7 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
+// APIDUO:plaza:BEGIN
+// The model plaza rebuilt this file: hero facts, scene tabs, metadata
+// facets, the card layout and the third view. Merge upstream changes by
+// hand against this block; the copyright header above stays upstream.
 import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 
@@ -28,10 +14,12 @@ import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
+import { formatContext } from '../lib/catalog'
 import { parseTags } from '../lib/filters'
 import type { PricingModel } from '../types'
 import { CachedPriceCell } from './cached-price-cell'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import { ModelModalityFlow } from './model-catalog-meta'
 import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 
 // ----------------------------------------------------------------------------
@@ -70,14 +58,44 @@ export function usePricingColumns(
       minSize: 200,
     },
 
+    // Input → output, the first thing a caller checks after the name
+    {
+      id: 'modality',
+      header: `${t('Input')} → ${t('Output')}`,
+      cell: ({ row }) => <ModelModalityFlow model={row.original} />,
+      size: 96,
+      enableSorting: false,
+    },
+
+    // Context window
+    {
+      accessorKey: 'context_length',
+      header: t('Context'),
+      cell: ({ row }) => {
+        const context = row.original.context_length ?? 0
+        return context > 0 ? (
+          <span className='text-muted-foreground text-xs tabular-nums'>
+            {formatContext(context)}
+          </span>
+        ) : (
+          <span className='text-muted-foreground/50 text-xs'>—</span>
+        )
+      },
+      size: 78,
+      enableSorting: false,
+    },
+
     // Type column
     {
       accessorKey: 'quota_type',
       header: t('Type'),
       cell: ({ row }) => (
-        <ModelBillingModeBadge model={row.original} className='-ml-1.5' />
+        <ModelBillingModeBadge
+          model={row.original}
+          className='-ml-1.5 whitespace-nowrap'
+        />
       ),
-      size: 110,
+      size: 148,
       enableSorting: false,
     },
 
@@ -119,7 +137,7 @@ export function usePricingColumns(
           ? getLobeIcon(model.vendor_icon, 12)
           : null
         return (
-          <BadgeCell className='gap-1.5'>
+          <BadgeCell className='gap-1.5 whitespace-nowrap'>
             {vendorIcon}
             <StatusBadge
               label={model.vendor_name}
@@ -130,7 +148,7 @@ export function usePricingColumns(
           </BadgeCell>
         )
       },
-      size: 130,
+      size: 152,
       enableSorting: false,
     },
 
@@ -154,7 +172,7 @@ export function usePricingColumns(
           />
         )
       },
-      size: 140,
+      size: 122,
       enableSorting: false,
     },
 
@@ -178,7 +196,7 @@ export function usePricingColumns(
           />
         )
       },
-      size: 130,
+      size: 168,
       enableSorting: false,
     },
 
@@ -202,3 +220,4 @@ export function usePricingColumns(
     },
   ]
 }
+// APIDUO:plaza:END

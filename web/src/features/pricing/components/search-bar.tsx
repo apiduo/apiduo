@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { Search, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -28,6 +10,8 @@ export interface SearchBarProps {
   onChange: (value: string) => void
   onClear: () => void
   placeholder?: string
+  /** Result count shown inside the box, so typing has feedback right here. */
+  hint?: string
   className?: string
 }
 
@@ -37,10 +21,26 @@ export function SearchBar(props: SearchBarProps) {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      // 中文输入法组词过程中会发 keydown（key 常是 Process）：此时抢 "/" 会把
+      // 用户正在打的标点吞掉，并把焦点从别处拽走。
+      if (e.isComposing || e.key === 'Process') return
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
         inputRef.current?.focus()
       }
+      // APIDUO:plaza:BEGIN
+      // "/" focuses search the way it does on the sites this page replaces.
+      // Skip it while the user is typing somewhere else.
+      const target = e.target as HTMLElement | null
+      const typing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable === true
+      if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        inputRef.current?.focus()
+      }
+      // APIDUO:plaza:END
       if (e.key === 'Escape' && document.activeElement === inputRef.current) {
         inputRef.current?.blur()
       }
@@ -62,7 +62,9 @@ export function SearchBar(props: SearchBarProps) {
           'border-border/60 bg-background placeholder:text-muted-foreground/50',
           'hover:border-border',
           'focus:border-primary/50 focus:ring-primary/20 focus:ring-2',
-          'h-10 w-full rounded-lg border pr-16 pl-10 text-sm transition-all outline-none'
+          // APIDUO:plaza:BEGIN
+          'h-11 w-full rounded-lg border pr-24 pl-10 text-sm transition-all outline-none'
+          // APIDUO:plaza:END
         )}
         aria-label={t('Search models')}
       />
@@ -71,16 +73,27 @@ export function SearchBar(props: SearchBarProps) {
           <Button
             variant='ghost'
             size='icon'
-            onClick={props.onClear}
+            onClick={() => {
+              props.onClear()
+              // 清空后焦点留在框里：想换词重搜不用再点一次。
+              inputRef.current?.focus()
+            }}
             className='text-muted-foreground/60 hover:text-foreground size-7'
             aria-label={t('Clear search')}
           >
             <X className='size-4' />
           </Button>
         ) : (
+          /* APIDUO:plaza:BEGIN */
           <kbd className='bg-muted text-muted-foreground pointer-events-none hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block'>
-            ⌘K
+            /
           </kbd>
+          /* APIDUO:plaza:END */
+        )}
+        {props.value && props.hint && (
+          <span className='text-muted-foreground/70 pointer-events-none hidden pr-1 text-[11.5px] tabular-nums sm:inline'>
+            {props.hint}
+          </span>
         )}
       </div>
     </div>

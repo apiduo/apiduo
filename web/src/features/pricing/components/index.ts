@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 export { PricingSidebar } from './pricing-sidebar'
 export { PricingToolbar } from './pricing-toolbar'
 export { ModelCard } from './model-card'
@@ -29,3 +11,13 @@ export {
   ModelDetailsDrawer,
 } from './model-details'
 export { PricingTable } from './pricing-table'
+// APIDUO:plaza:BEGIN
+export { PlazaHero } from './plaza-hero'
+export { PlazaGroupBar } from './plaza-group-bar'
+export { PlazaViewToggle } from './plaza-view-toggle'
+export { PlazaTicker } from './plaza-ticker'
+export { CapabilityMatrix } from './capability-matrix'
+export { CompareTray } from './compare-tray'
+export { CompareDialog } from './compare-dialog'
+export { PriceChangeBadge } from './price-change-badge'
+// APIDUO:plaza:END

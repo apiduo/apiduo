@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 // ----------------------------------------------------------------------------
 // Pricing Types
 // ----------------------------------------------------------------------------
@@ -107,6 +89,44 @@ export type PricingModel = {
   input_modalities?: Modality[]
   output_modalities?: Modality[]
   capabilities?: ModelCapability[]
+  // APIDUO:plaza:BEGIN
+  /** Models that fold into this one; filled by the client, not the API. */
+  aliases?: string[]
+  /** Unix seconds of the newest price change. */
+  price_changed_at?: number
+  /** Negative for a drop, e.g. -0.3 for "-30%". Absent when incomparable. */
+  price_change_percent?: number
+  /** "model" (default) | "tool" | "file"; the catalog row decides. */
+  kind?: ModelKind
+  /** Tokens served in the aggregation window; absent when usage is unknown. */
+  usage_tokens?: number
+  /** 0..1 share of the catalog's traffic in that window. */
+  usage_share?: number
+  /** "open" (downloadable weights) or "closed"; absent means unclassified. */
+  license?: ModelLicense
+  // APIDUO:plaza:END
+}
+
+/** Whether the weights are downloadable. Absent means nobody classified it. */
+export type ModelLicense = 'open' | 'closed'
+
+/** What a catalog row sells. Absent means model. */
+export type ModelKind = 'model' | 'tool' | 'file'
+
+/** One row of GET /api/models-usage — traffic over the aggregation window. */
+export type ModelUsageEntry = {
+  model_name: string
+  tokens: number
+  calls: number
+}
+
+export type ModelUsageResponse = {
+  success: boolean
+  data: {
+    days: number
+    total_tokens: number
+    models: ModelUsageEntry[]
+  }
 }
 
 /** Input/output modalities supported by a model. */
@@ -120,12 +140,90 @@ export type ModelCapability =
   | 'json_mode'
   | 'structured_output'
   | 'reasoning'
-  | 'tools'
   | 'system_prompt'
   | 'web_search'
   | 'code_interpreter'
   | 'caching'
   | 'embeddings'
+
+// APIDUO:plaza:BEGIN
+/**
+ * One row of GET /api/models — the catalog projection of a sellable model.
+ *
+ * Field names match PricingModel on purpose so the client can merge the two
+ * responses on model_name without a translation layer. The catalog is the
+ * authority for the descriptive fields; pricing stays the authority for money.
+ */
+export type ModelCatalogEntry = {
+  model_name: string
+  description?: string
+  icon?: string
+  tags?: string
+  vendor_id?: number
+  vendor_name?: string
+  status: number
+  enable_groups: string[]
+  supported_endpoint_types: string[]
+  context_length?: number
+  max_output_tokens?: number
+  input_modalities?: Modality[]
+  output_modalities?: Modality[]
+  capabilities?: ModelCapability[]
+  release_date?: string
+  /** "model" (default) | "tool" (fixed API sold by name) | "file" (upload purpose). */
+  kind?: ModelKind
+  license?: ModelLicense
+  // APIDUO:plaza:BEGIN
+  /** Non-empty means this row folds into the named model. */
+  alias_of?: string
+  /** Unix seconds of the newest price change. */
+  price_changed_at?: number
+  /** Negative for a drop, e.g. -0.3 for "-30%". Absent when incomparable. */
+  price_change_percent?: number
+  // APIDUO:plaza:END
+}
+
+/**
+ * One clause of an operator-defined plaza scene. Mirrors PlazaSceneCondition in
+ * setting/console_setting/plaza_scenes.go — the backend validates the same
+ * table on write, so a value that arrives here has already been checked.
+ */
+export type PlazaSceneCondition = {
+  field:
+    | 'kind'
+    | 'license'
+    | 'capabilities'
+    | 'input_modalities'
+    | 'output_modalities'
+    | 'tags'
+    | 'context_length'
+    | 'release_days'
+  op: 'eq' | 'has' | 'gte' | 'lte'
+  value: string | number
+}
+
+/** An operator-defined scene (`console_setting.plaza_scenes`). */
+export type PlazaSceneConfig = {
+  id: string
+  label: string
+  /** Absent means enabled; false hides a built-in scene without deleting it. */
+  enabled?: boolean
+  conditions: PlazaSceneCondition[]
+  /** Icon name from SCENE_ICONS; unknown values fall back to the default. */
+  icon?: string
+  order?: number
+}
+
+export type ModelCatalogResponse = {
+  success: boolean
+  message?: string
+  data: ModelCatalogEntry[]
+  /** Operator-defined scenes; absent when nothing is configured. */
+  scenes?: PlazaSceneConfig[]
+  /** Explicit display order of scene ids (built-ins included). */
+  scene_order?: string[]
+}
+// APIDUO:plaza:END
 
 export type PricingData = {
   success: boolean

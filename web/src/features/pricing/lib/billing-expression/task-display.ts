@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import type { BillingUsageSchema } from '../../types'
 // APIDUO:async-usage:BEGIN
 import { ASYNC_MULTIPLIER_KEYS } from '../async-usage'
@@ -167,7 +149,12 @@ function taskPriceBranches(
     }
     // APIDUO:async-usage:BEGIN
     return [
-      { constant: 0, prices: { [field]: 1 }, times: new Map(), multipliers: [] },
+      {
+        constant: 0,
+        prices: { [field]: 1 },
+        times: new Map(),
+        multipliers: [],
+      },
     ]
     // APIDUO:async-usage:END
   }
@@ -361,9 +348,7 @@ export function readConditionalTaskPricing(
   // of being billed per unit. Decided by the declared field, never by object
   // identity: the schema also arrives over JSON, where it is a fresh object.
   const multiplierKeys =
-    schema.factor?.type === 'number'
-      ? ASYNC_MULTIPLIER_KEYS
-      : new Set<string>()
+    schema.factor?.type === 'number' ? ASYNC_MULTIPLIER_KEYS : new Set<string>()
   // APIDUO:async-usage:END
   const context: TaskDisplayContext = {
     source,

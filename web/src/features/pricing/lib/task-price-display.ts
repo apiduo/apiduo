@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import {
   resolveLocalizedText,
   type LocalizedTextValue,
@@ -26,6 +8,8 @@ import type {
   BillingUsageSchema,
   PricingModel,
 } from '../types'
+// APIDUO:async-usage:BEGIN
+import { formatAsyncUsageCondition } from './async-usage'
 import {
   splitBillingExprAndRequestRules,
   type ParsedTaskTier,
@@ -35,8 +19,6 @@ import { formatBillingCondition } from './billing-expression/condition-display'
 import { compileBillingExpression } from './billing-expression/parser'
 import { visitExpression } from './billing-expression/types'
 import { getTaskPricingDisplayTiers } from './task-matrix-display'
-// APIDUO:async-usage:BEGIN
-import { formatAsyncUsageCondition } from './async-usage'
 // APIDUO:async-usage:END
 
 export function taskPriceLabel(

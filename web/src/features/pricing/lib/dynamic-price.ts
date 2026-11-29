@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 
 import { TOKEN_UNIT_DIVISORS } from '../constants'
@@ -186,7 +168,9 @@ export function isTaskUsagePricingModel(model: PricingModel): boolean {
   // APIDUO:async-usage:BEGIN
   // A type 8001 expression reads the channel's built-in usage facts and
   // declares no plugin schema; it is still priced per usage unit.
-  return model.billing_mode === 'tiered_expr' && Boolean(resolveUsageSchema(model))
+  return (
+    model.billing_mode === 'tiered_expr' && Boolean(resolveUsageSchema(model))
+  )
   // APIDUO:async-usage:END
 }
 
@@ -577,7 +561,7 @@ export function getDynamicPricingSummary(
     // APIDUO:async-usage:END
     // APIDUO:async-usage:BEGIN
     for (const [field] of taskNumberFields) {
-    // APIDUO:async-usage:END
+      // APIDUO:async-usage:END
       let min = Number.POSITIVE_INFINITY
       let max = Number.NEGATIVE_INFINITY
       for (const taskTier of tiers) {

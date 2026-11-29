@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, test } from 'vitest'
 
 import {
@@ -30,7 +12,10 @@ import { getModelQuotaType } from '../lib/filters'
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import type { PricingModel } from '../types'
 
-function asyncModel(expr: string, overrides: Partial<PricingModel> = {}): PricingModel {
+function asyncModel(
+  expr: string,
+  overrides: Partial<PricingModel> = {}
+): PricingModel {
   return {
     model_name: 'async-model',
     quota_type: 0,
@@ -53,9 +38,9 @@ const options = {
 
 describe('type 8001 built-in usage facts', () => {
   test('resolves the built-in table for an expression without a plugin schema', () => {
-    expect(resolveUsageSchema(asyncModel('tier("request", u("count") * 0.1)'))).toBe(
-      ASYNC_USAGE_SCHEMA
-    )
+    expect(
+      resolveUsageSchema(asyncModel('tier("request", u("count") * 0.1)'))
+    ).toBe(ASYNC_USAGE_SCHEMA)
   })
 
   test('declines a table when the expression reads a key outside the built-in facts', () => {
@@ -65,14 +50,22 @@ describe('type 8001 built-in usage facts', () => {
   })
 
   test('keeps an explicit plugin schema authoritative', () => {
-    const schema = { seconds: { type: 'number' as const, unit: 'second' as const } }
+    const schema = {
+      seconds: { type: 'number' as const, unit: 'second' as const },
+    }
     expect(
-      resolveUsageSchema(asyncModel('tier("base", u("seconds") * 0.1)', { billing_usage_schema: schema }))
+      resolveUsageSchema(
+        asyncModel('tier("base", u("seconds") * 0.1)', {
+          billing_usage_schema: schema,
+        })
+      )
     ).toBe(schema)
   })
 
   test('reports which expressions scale their rate by a multiplier', () => {
-    expect(usesAsyncMultiplier('tier("base", u("seconds") * u("factor") * 0.01)')).toBe(true)
+    expect(
+      usesAsyncMultiplier('tier("base", u("seconds") * u("factor") * 0.01)')
+    ).toBe(true)
     expect(usesAsyncMultiplier('tier("request", u("count") * 0.1)')).toBe(false)
   })
 })
@@ -90,7 +83,10 @@ describe('type 8001 price summaries', () => {
     expect(summary?.primaryEntries[0]?.field).toBe('count')
     expect(summary?.primaryEntries[0]?.value).toBe(0.1)
     expect(summary?.primaryEntries[0]?.unit).toBe('count')
-    expect(summary?.primaryEntries[0]?.unitLabel).toEqual({ en: 'request', zh: '次' })
+    expect(summary?.primaryEntries[0]?.unitLabel).toEqual({
+      en: 'request',
+      zh: '次',
+    })
   })
 
   test('shows a per-second price and flags the resolution multiplier', () => {
@@ -119,7 +115,9 @@ describe('type 8001 price summaries', () => {
     expect(summary?.isSpecialExpression).toBe(false)
     expect(summary?.hasTokenUsageFallback).toBe(true)
     expect(summary?.tierCount).toBe(2)
-    const byField = new Map(summary?.entries.map((entry) => [entry.field, entry]))
+    const byField = new Map(
+      summary?.entries.map((entry) => [entry.field, entry])
+    )
     // A token price is quoted per million tokens; the fallback stays per call.
     expect(byField.get('tokens')?.value).toBe(10)
     expect(byField.get('count')?.value).toBe(0.2)
@@ -143,13 +141,28 @@ describe('type 8001 price summaries', () => {
       values ? `${key}|${JSON.stringify(values)}` : key
 
     expect(
-      formatAsyncUsageCondition('(u("tokens") > 0)', ASYNC_USAGE_SCHEMA, 'en', t)
+      formatAsyncUsageCondition(
+        '(u("tokens") > 0)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
     ).toContain('Token usage')
     expect(
-      formatAsyncUsageCondition('!(u("tokens") > 0)', ASYNC_USAGE_SCHEMA, 'en', t)
+      formatAsyncUsageCondition(
+        '!(u("tokens") > 0)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
     ).toContain('Without {{field}}')
     expect(
-      formatAsyncUsageCondition('(u("missing") > 0)', ASYNC_USAGE_SCHEMA, 'en', t)
+      formatAsyncUsageCondition(
+        '(u("missing") > 0)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
     ).toBeNull()
   })
 })
@@ -213,7 +226,9 @@ describe('gateway-serialized built-in facts', () => {
   })
 
   test('leave a plugin schema exactly as declared', () => {
-    const pluginSchema = { seconds: { type: 'number' as const, unit: 'second' as const } }
+    const pluginSchema = {
+      seconds: { type: 'number' as const, unit: 'second' as const },
+    }
     expect(
       resolveUsageSchema(
         asyncModel('tier("base", u("seconds") * 0.1)', {
@@ -235,17 +250,20 @@ describe('badge and filter of a gateway-published fact table', () => {
   )
 
   test('an expression price stays dynamic, never task billing', () => {
-    const model = asyncModel('tier("base", u("seconds") * u("factor") * 0.01)', {
-      billing_usage_schema: gatewaySchema,
-    })
+    const model = asyncModel(
+      'tier("base", u("seconds") * u("factor") * 0.01)',
+      {
+        billing_usage_schema: gatewaySchema,
+      }
+    )
 
     // The gateway's fact table is published for API consumers; it does not
     // turn an expression price into a different billing category.
     expect(getBillingModeLabelKey(model)).toBe('Dynamic Pricing')
     expect(getModelQuotaType(model)).toBe('token')
-    expect(getDynamicPricingSummary(model, options)?.primaryEntries[0]?.value).toBe(
-      0.01
-    )
+    expect(
+      getDynamicPricingSummary(model, options)?.primaryEntries[0]?.value
+    ).toBe(0.01)
   })
 
   test('a plugin-declared schema keeps task billing', () => {

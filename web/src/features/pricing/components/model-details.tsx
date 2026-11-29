@@ -1,25 +1,10 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import {
   ArrowLeft,
+  // APIDUO:plaza:BEGIN
+  ExternalLink,
+  // APIDUO:plaza:END
   CalendarClock,
   Code2,
   FileText,
@@ -30,7 +15,7 @@ import {
   Sparkles,
   Timer,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -38,7 +23,9 @@ import { StaticDataTable } from '@/components/data-table'
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { GroupBadge } from '@/components/group-badge'
 import { PublicLayout } from '@/components/layout'
-import { Button } from '@/components/ui/button'
+// APIDUO:plaza:BEGIN
+import { Button, buttonVariants } from '@/components/ui/button'
+// APIDUO:plaza:END
 import {
   Sheet,
   SheetContent,
@@ -67,6 +54,8 @@ import { usePricingData } from '../hooks/use-pricing-data'
 import type { ParsedTaskTier, ParsedTier } from '../lib/billing-expr'
 import { formatBillingCondition } from '../lib/billing-expression/condition-display'
 import { getTierCachePricingMode } from '../lib/cache-pricing'
+// APIDUO:plaza:BEGIN
+import { CAPABILITY_LABEL, formatContext } from '../lib/catalog'
 import {
   formatTaskUsageUnitPrice,
   getDynamicPriceEntries,
@@ -80,6 +69,7 @@ import {
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
 import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
+import { resolveModelRoute, suggestModels } from '../lib/model-route'
 import {
   withBasePricing,
   withOrdinaryPricing,
@@ -107,8 +97,10 @@ import type {
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+// APIDUO:plaza:END
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
+import { SimilarModelsSection } from './similar-models'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
@@ -195,7 +187,6 @@ const CAPABILITY_LABEL_KEYS: Record<ModelCapability, string> = {
   json_mode: 'JSON mode',
   structured_output: 'Structured output',
   reasoning: 'Reasoning',
-  tools: 'Tools',
   system_prompt: 'System prompt',
   web_search: 'Web search',
   code_interpreter: 'Code interpreter',
@@ -393,7 +384,11 @@ function ModelBackendQuickStats(props: { model: PricingModel }) {
     })
   }
 
-  if (inputModalities.length > 0 || outputModalities.length > 0) {
+  // 工具不是模型：搜索 API 的「文本 → 文本」只是请求/响应体，不是模态。
+  if (
+    (model.kind ?? 'model') === 'model' &&
+    (inputModalities.length > 0 || outputModalities.length > 0)
+  ) {
     stats.push({
       key: 'modalities',
       icon: FileText,
@@ -565,6 +560,44 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
     )
   }
 
+  // APIDUO:plaza:BEGIN
+  if (model.context_length) {
+    cells.push(
+      <CatalogInfoCell key='context' label={t('Context')}>
+        <CatalogTextValue>
+          {formatContext(model.context_length)}
+        </CatalogTextValue>
+      </CatalogInfoCell>
+    )
+  }
+
+  if (model.max_output_tokens) {
+    cells.push(
+      <CatalogInfoCell key='max-output' label={t('Max output')}>
+        <CatalogTextValue>
+          {formatContext(model.max_output_tokens)}
+        </CatalogTextValue>
+      </CatalogInfoCell>
+    )
+  }
+
+  if (
+    (model.kind ?? 'model') === 'model' &&
+    model.capabilities &&
+    model.capabilities.length > 0
+  ) {
+    cells.push(
+      <CatalogInfoCell key='capabilities' label={t('Capabilities')}>
+        <CatalogPillList
+          items={model.capabilities.map((capability) =>
+            t(CAPABILITY_LABEL[capability])
+          )}
+        />
+      </CatalogInfoCell>
+    )
+  }
+
+  // APIDUO:plaza:END
   if (model.parameter_count) {
     cells.push(
       <CatalogInfoCell key='parameters' label={t('Parameters')}>
@@ -599,12 +632,18 @@ function ModelBackendDetailsSection(props: { model: PricingModel }) {
 // Model header (always visible above the detail sections)
 // ----------------------------------------------------------------------------
 
-function ModelHeader(props: { model: PricingModel }) {
+// APIDUO:plaza:BEGIN
+// 详情页头：模型名 + 名称复制 + 可分享链接 + 抽屉里的「新页面打开」。
+function ModelHeader(props: { model: PricingModel; standalone?: boolean }) {
   const { t } = useTranslation()
   const model = props.model
   const modelIconKey = model.icon || model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 20) : null
   const description = model.description || model.vendor_description || null
+
+  // 抽屉里地址栏还是列表页，所以链接要现拼：/pricing/<encode(模型名)> + 当前筛选。
+  // 模型名可能带斜杠（google/xx），必须 encode 才落在一个路径段里。
+  const shareUrl = useModelShareUrl(model.model_name || '')
 
   return (
     <header className='pb-4'>
@@ -621,10 +660,51 @@ function ModelHeader(props: { model: PricingModel }) {
           successTooltip={t('Copied!')}
           aria-label={t('Copy model name')}
         />
+        <div className='ml-auto flex items-center gap-1'>
+          <CopyButton
+            value={shareUrl}
+            className='size-7'
+            iconClassName='size-3.5'
+            tooltip={t('Copy link to this model')}
+            successTooltip={t('Copied!')}
+            aria-label={t('Copy link to this model')}
+          />
+          {!props.standalone && (
+            <a
+              href={shareUrl}
+              target='_blank'
+              rel='noreferrer'
+              className={cn(
+                buttonVariants({ variant: 'ghost', size: 'sm' }),
+                'text-muted-foreground hover:text-foreground h-7 gap-1 px-2 text-xs'
+              )}
+            >
+              <ExternalLink className='size-3.5' aria-hidden />
+              <span className='hidden sm:inline'>{t('Open in new page')}</span>
+            </a>
+          )}
+        </div>
       </div>
       <div className='mt-1 flex flex-wrap items-center gap-1.5 text-xs'>
         {model.vendor_name && (
           <span className='text-muted-foreground'>{model.vendor_name}</span>
+        )}
+        {model.license && (model.kind ?? 'model') === 'model' && (
+          <>
+            <span className='text-muted-foreground/30'>·</span>
+            <span
+              className={cn(
+                'rounded border px-1 py-px text-[10px] leading-none',
+                model.license === 'open'
+                  ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                  : 'border-border/70 text-muted-foreground'
+              )}
+            >
+              {model.license === 'open'
+                ? t('Open weights')
+                : t('Closed weights')}
+            </span>
+          </>
         )}
         <span className='text-muted-foreground/30'>·</span>
         <ModelBillingModeBadge model={model} />
@@ -637,6 +717,7 @@ function ModelHeader(props: { model: PricingModel }) {
     </header>
   )
 }
+// APIDUO:plaza:END
 
 // ----------------------------------------------------------------------------
 // Base price card (used in the Overview tab)
@@ -839,7 +920,9 @@ function PriceSection(props: {
         )}
         {dynamicSummary.hasTokenUsageFallback && (
           <p className='text-muted-foreground mt-3 text-xs'>
-            {t('Charged per token when usage is reported, per request otherwise')}
+            {t(
+              'Charged per token when usage is reported, per request otherwise'
+            )}
           </p>
         )}
         {/* APIDUO:async-usage:END */}
@@ -1505,6 +1588,21 @@ const TAB_META: Record<
   api: { icon: Code2, labelKey: 'API' },
 }
 
+// APIDUO:plaza:BEGIN
+/** 详情页的可分享地址：模型名编码成单段，筛选条件原样带上。 */
+function useModelShareUrl(modelName: string): string {
+  return useMemo(() => {
+    if (typeof window === 'undefined') return ''
+    const url = new URL(
+      `/pricing/${encodeURIComponent(modelName)}`,
+      window.location.origin
+    )
+    url.search = window.location.search
+    return url.toString()
+  }, [modelName])
+}
+// APIDUO:plaza:END
+
 export interface ModelDetailsContentProps {
   model: PricingModel
   groupRatio: Record<string, number>
@@ -1515,6 +1613,18 @@ export interface ModelDetailsContentProps {
   usdExchangeRate: number
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
+  // APIDUO:plaza:BEGIN
+  /**
+   * 已经是一整页（而不是抽屉）时，不再提供「在新页面打开」——
+   * 点它只会复制出当前这一页。
+   */
+  standalone?: boolean
+  /** 当前 tab（由 URL 驱动）。不传则内部维护，抽屉就是这样用的。 */
+  tab?: TabValue
+  onTabChange?: (value: string) => void
+  /** Full catalog, used to suggest sibling models. Omit to hide the block. */
+  models?: PricingModel[]
+  // APIDUO:plaza:END
 }
 
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
@@ -1539,9 +1649,18 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
   return (
     <div className='@container/details space-y-4'>
-      <ModelHeader model={props.model} />
+      {/* APIDUO:plaza:BEGIN */}
+      <ModelHeader model={props.model} standalone={props.standalone} />
+      {/* APIDUO:plaza:END */}
 
-      <Tabs defaultValue='overview' className='gap-4'>
+      {/* APIDUO:plaza:BEGIN */}
+      <Tabs
+        {...(props.onTabChange
+          ? { value: props.tab ?? 'overview', onValueChange: props.onTabChange }
+          : { defaultValue: 'overview' })}
+        className='gap-4'
+      >
+        {/* APIDUO:plaza:END */}
         <TabsList className='bg-muted/60 grid w-full grid-cols-3 gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto'>
           {TAB_VALUES.map((value) => {
             const Icon = TAB_META[value].icon
@@ -1597,6 +1716,8 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
           </section>
 
           <ModelBackendDetailsSection model={props.model} />
+
+          <SimilarModelsSection models={props.models} current={props.model} />
         </TabsContent>
 
         <TabsContent value='performance' className='outline-none'>
@@ -1667,14 +1788,44 @@ export function ModelDetails() {
   const tokenUnit: TokenUnit =
     search.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
 
-  const model = useMemo(() => {
-    if (!models || !modelId) return null
-    return models.find((m) => m.model_name === modelId) || null
-  }, [models, modelId])
+  // 地址栏里的名字不一定是主模型名：上游别名（mj-v7）会被折叠隐藏，
+  // 大小写（HappyHorse）也不一致。解析出来之后统一重写到主模型名，
+  // 这样复制出去的链接永远是规范地址，不会出现两个页面卖同一个模型。
+  const routeMatch = useMemo(
+    () => resolveModelRoute(models, modelId),
+    [models, modelId]
+  )
+  const model = routeMatch?.model ?? null
+  const suggestions = useMemo(
+    () => (model ? [] : suggestModels(models, modelId)),
+    [model, models, modelId]
+  )
+
+  useEffect(() => {
+    if (!routeMatch || routeMatch.kind === 'exact') return
+    void navigate({
+      to: '/pricing/$modelId',
+      params: { modelId: routeMatch.model.model_name },
+      search,
+      replace: true,
+    })
+  }, [routeMatch, navigate, search])
 
   const handleBack = () => {
     navigate({ to: '/pricing', search })
   }
+
+  // APIDUO:plaza:BEGIN
+  // tab 写回地址栏：分享「这个模型的 API 文档」才能直接落到那一页。
+  const handleTabChange = (value: string) => {
+    void navigate({
+      to: '/pricing/$modelId',
+      params: { modelId },
+      search: { ...search, tab: value as (typeof TAB_VALUES)[number] },
+      replace: true,
+    })
+  }
+  // APIDUO:plaza:END
 
   if (isLoading) {
     return (
@@ -1704,16 +1855,50 @@ export function ModelDetails() {
   if (!model) {
     return (
       <PublicLayout>
-        <div className='mx-auto max-w-2xl px-4 text-center sm:px-6'>
-          <h2 className='mb-1 text-base font-semibold'>
-            {t('Model not found')}
-          </h2>
-          <p className='text-muted-foreground mb-4 text-sm'>
-            {t("The model you're looking for doesn't exist.")}
-          </p>
-          <Button onClick={handleBack} variant='outline' size='sm'>
-            {t('Back to Models')}
-          </Button>
+        <div className='mx-auto max-w-2xl px-4 sm:px-6'>
+          <div className='text-center'>
+            <h2 className='mb-1 text-base font-semibold'>
+              {t('Model not found')}
+            </h2>
+            <p className='text-muted-foreground mb-2 text-sm'>
+              {t("The model you're looking for doesn't exist.")}
+            </p>
+            <code className='bg-muted text-muted-foreground mb-4 inline-block rounded px-1.5 py-0.5 font-mono text-[11px]'>
+              {modelId}
+            </code>
+          </div>
+          {/* 不猜：名字解析不到时只给候选，点进去才算数。 */}
+          {suggestions.length > 0 && (
+            <div className='mb-5 rounded-xl border p-3'>
+              <p className='text-muted-foreground mb-2 px-1 text-xs'>
+                {t('Did you mean one of these?')}
+              </p>
+              <ul className='space-y-0.5'>
+                {suggestions.map((candidate) => (
+                  <li key={candidate.model_name}>
+                    <Link
+                      to='/pricing/$modelId'
+                      params={{ modelId: candidate.model_name }}
+                      search={search}
+                      className='hover:bg-muted/60 flex items-baseline justify-between gap-3 rounded px-2 py-1.5'
+                    >
+                      <span className='truncate text-sm font-medium'>
+                        {candidate.model_name}
+                      </span>
+                      <span className='text-muted-foreground shrink-0 text-xs'>
+                        {candidate.vendor_name ?? ''}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className='text-center'>
+            <Button onClick={handleBack} variant='outline' size='sm'>
+              {t('Back to Models')}
+            </Button>
+          </div>
         </div>
       </PublicLayout>
     )
@@ -1732,8 +1917,13 @@ export function ModelDetails() {
           {t('Back')}
         </Button>
 
+        {/* APIDUO:plaza:BEGIN */}
         <ModelDetailsContent
+          standalone
+          tab={search.tab}
+          onTabChange={handleTabChange}
           model={model}
+          models={models ?? []}
           groupRatio={groupRatio || {}}
           usableGroup={usableGroup || {}}
           autoGroups={autoGroups || []}
@@ -1748,6 +1938,7 @@ export function ModelDetails() {
             >) || {}
           }
         />
+        {/* APIDUO:plaza:END */}
       </div>
     </PublicLayout>
   )

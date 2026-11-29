@@ -1,28 +1,12 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { getPricing } from '../api'
+// APIDUO:plaza:BEGIN
+import { getModelCatalog, getModelUsage, getPricing } from '../api'
+// APIDUO:plaza:END
 // APIDUO:async-usage:BEGIN
 import { resolveUsageSchema } from '../lib/async-usage'
 // APIDUO:async-usage:END
@@ -36,6 +20,30 @@ export function usePricingData(enabled = true) {
     staleTime: 5 * 60 * 1000,
     enabled,
   })
+
+  // APIDUO:plaza:BEGIN
+  // The catalog is an enhancement, not a dependency: a disabled square or a
+  // failing metadata table must not blank the pricing page. Failures fall back
+  // to the fields pricing already carries.
+  const { data: catalog } = useQuery({
+    queryKey: ['model-catalog'],
+    queryFn: async () => requireServerSuccess(await getModelCatalog()),
+    staleTime: 5 * 60 * 1000,
+    enabled,
+    retry: false,
+    // 目录挂了只降级，不接管整页；否则一个增强接口 500 会让用户看不到价格。
+    meta: { errorToast: false, errorPage: false },
+  })
+  // 热度是可选的：日志库为空或聚合失败时，页面照常按默认排序，只是没有「按热度」。
+  const { data: usage } = useQuery({
+    queryKey: ['model-usage'],
+    queryFn: async () => requireServerSuccess(await getModelUsage()).data,
+    staleTime: 10 * 60 * 1000,
+    enabled,
+    retry: false,
+    meta: { errorToast: false, errorPage: false },
+  })
+  // APIDUO:plaza:END
 
   // Ensure rates never reach zero to prevent division errors
   const priceRate = useMemo(
@@ -51,39 +59,119 @@ export function usePricingData(enabled = true) {
     if (!data?.data || !data?.vendors) return []
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
+    // APIDUO:plaza:BEGIN
+    const usageByName = new Map(
+      (Array.isArray(usage?.models) ? usage?.models : []).map(
+        (row): [string, number] => [row.model_name, row.tokens]
+      )
+    )
+    const usageTotal = usage?.total_tokens ?? 0
+    // APIDUO:plaza:END
+    // APIDUO:plaza:BEGIN
+    // Guard the shape, not just the presence: this response is an enhancement,
+    // and a backend that answers with an object instead of an array must
+    // degrade to "no metadata" rather than blank the page.
+    const catalogEntries = Array.isArray(catalog?.data) ? catalog.data : []
+    const catalogMap = new Map(
+      catalogEntries.map((entry) => [entry.model_name, entry])
+    )
 
-    return data.data.map((model) => {
-      const vendor = model.vendor_id
-        ? vendorMap.get(model.vendor_id)
-        : undefined
-      // APIDUO:async-usage:BEGIN
-      // A type 8001 expression prices tasks from the channel's built-in usage
-      // facts and declares no plugin schema. Attach the resolved table here so
-      // the card, table, details and breakdown read one source. Badge and
-      // filter ignore a built-in table on purpose (see hasTaskUsageSchema).
-      const usageSchema = resolveUsageSchema(model)
-      // APIDUO:async-usage:END
-      return {
-        ...model,
-        // APIDUO:async-usage:BEGIN
-        ...(usageSchema && usageSchema !== model.billing_usage_schema
-          ? { billing_usage_schema: usageSchema }
-          : {}),
-        // APIDUO:async-usage:END
-        key: model.model_name,
-        vendor_name: vendor?.name,
-        vendor_icon: vendor?.icon,
-        vendor_description: vendor?.description,
-        group_ratio: data.group_ratio,
-        // APIDUO:discount:BEGIN
-        user_discount_ratios: data.user_discount_ratios,
-        // APIDUO:discount:END
-      }
-    })
-  }, [data])
+    // Aliases fold into their main model so one upstream model is one card.
+    // A fold only happens when both ends are sellable: hiding an alias whose
+    // main row is gone would silently drop a model from the plaza.
+    const pricedNames = new Set(data.data.map((model) => model.model_name))
+    const aliasesByMain = new Map<string, string[]>()
+    const folded = new Set<string>()
+    for (const entry of catalogEntries) {
+      if (!entry.alias_of) continue
+      if (!pricedNames.has(entry.model_name)) continue
+      if (!pricedNames.has(entry.alias_of)) continue
+      folded.add(entry.model_name)
+      const list = aliasesByMain.get(entry.alias_of) ?? []
+      list.push(entry.model_name)
+      aliasesByMain.set(entry.alias_of, list)
+    }
+
+    return (
+      data.data
+        // The catalog is the authority on what is callable; pricing is the price
+        // table. A deployment with an empty metadata table keeps the old
+        // behaviour (pricing is the list), everything else renders the catalog
+        // set — that is what drops channel-list pseudo models like
+        // "@files/upload/batch", which have a price row but no endpoint.
+        .filter(
+          (model) =>
+            catalogEntries.length === 0 || catalogMap.has(model.model_name)
+        )
+        .filter((model) => !folded.has(model.model_name))
+        .map((model) => {
+          const vendor = model.vendor_id
+            ? vendorMap.get(model.vendor_id)
+            : undefined
+          // Catalog is authoritative for selection fields; pricing stays
+          // authoritative for money. Absent metadata leaves the pricing value.
+          const meta = catalogMap.get(model.model_name)
+          // APIDUO:plaza:END
+          // APIDUO:async-usage:BEGIN
+          // A type 8001 expression prices tasks from the channel's built-in usage
+          // facts and declares no plugin schema. Attach the resolved table here so
+          // the card, table, details and breakdown read one source. Badge and
+          // filter ignore a built-in table on purpose (see hasTaskUsageSchema).
+          const usageSchema = resolveUsageSchema(model)
+          // APIDUO:async-usage:END
+          // APIDUO:plaza:BEGIN
+          return {
+            ...model,
+            // APIDUO:async-usage:BEGIN
+            ...(usageSchema && usageSchema !== model.billing_usage_schema
+              ? { billing_usage_schema: usageSchema }
+              : {}),
+            // APIDUO:async-usage:END
+            key: model.model_name,
+            vendor_name: vendor?.name,
+            vendor_icon: vendor?.icon,
+            vendor_description: vendor?.description,
+            group_ratio: data.group_ratio,
+            // APIDUO:plaza:END
+            // APIDUO:discount:BEGIN
+            user_discount_ratios: data.user_discount_ratios,
+            // APIDUO:discount:END
+            // APIDUO:plaza:BEGIN
+            description: meta?.description || model.description,
+            tags: meta?.tags || model.tags,
+            context_length: meta?.context_length ?? model.context_length,
+            max_output_tokens:
+              meta?.max_output_tokens ?? model.max_output_tokens,
+            input_modalities: meta?.input_modalities ?? model.input_modalities,
+            output_modalities:
+              meta?.output_modalities ?? model.output_modalities,
+            capabilities: meta?.capabilities ?? model.capabilities,
+            release_date: meta?.release_date ?? model.release_date,
+            supported_endpoint_types: meta?.supported_endpoint_types?.length
+              ? meta.supported_endpoint_types
+              : model.supported_endpoint_types,
+            aliases: aliasesByMain.get(model.model_name) ?? [],
+            price_changed_at: meta?.price_changed_at,
+            price_change_percent: meta?.price_change_percent,
+            kind: meta?.kind ?? 'model',
+            license: meta?.license,
+            usage_tokens: usageByName.get(model.model_name),
+            usage_share:
+              usageTotal > 0 && usageByName.has(model.model_name)
+                ? (usageByName.get(model.model_name) ?? 0) / usageTotal
+                : undefined,
+          }
+        })
+    )
+  }, [data, catalog, usage])
+  // APIDUO:plaza:END
 
   return {
     models,
+    /** 运营自定义的场景片；没配置时是空数组，前端只用内置场景。 */
+    catalogScenes: catalog?.scenes ?? [],
+    /** 显式展示顺序（含内置场景）；没配过就是空数组。 */
+    catalogSceneOrder: catalog?.scene_order ?? [],
     vendors: data?.vendors ?? [],
     groupRatio: data?.group_ratio ?? {},
     usableGroup: data?.usable_group ?? {},

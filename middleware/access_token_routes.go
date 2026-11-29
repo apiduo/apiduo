@@ -42,7 +42,10 @@ func accessTokenScopeRule(scope string) accessTokenRouteRule {
 // DeclareAccessTokenPermissionRoute when they are registered.
 var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/api-router.go: top level
-	"GET /api/models":                     accessTokenScopeRule("profile:read"),
+	// APIDUO:plaza:BEGIN
+	// 模型目录与 /api/pricing 同为公开接口：匿名可读，PAT 不额外要求 scope。
+	"GET /api/models": accessTokenAnyRule,
+	// APIDUO:plaza:END
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),
 	"GET /api/pricing":                    accessTokenAnyRule,
 	"GET /api/perf-metrics/summary":       accessTokenAnyRule,
@@ -317,12 +320,31 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/models/sync_upstream":        accessTokenScopeRule("model:write"),
 	"POST /api/models/delete":               accessTokenScopeRule("model:write"),
 	"GET /api/models/missing":               accessTokenScopeRule("model:read"),
-	"GET /api/models/":                      accessTokenScopeRule("model:read"),
-	"GET /api/models/search":                accessTokenScopeRule("model:read"),
-	"GET /api/models/:id":                   accessTokenScopeRule("model:read"),
-	"POST /api/models/":                     accessTokenScopeRule("model:write"),
-	"PUT /api/models/":                      accessTokenScopeRule("model:write"),
-	"DELETE /api/models/:id":                accessTokenScopeRule("model:write"),
+	"POST /api/models/backfill":             accessTokenScopeRule("model:write"),
+	// 月度账单：查询出账状态与手动补跑。0.0.225 加接口时漏了这两条声明，
+	// 路由覆盖测试因此常红（与本次模型目录改动无关，顺带补齐）。
+	"GET /api/billing/issue":  accessTokenScopeRule("billing:read"),
+	"POST /api/billing/issue": accessTokenScopeRule("billing:write"),
+	"GET /api/models/":        accessTokenScopeRule("model:read"),
+	// 广场「按热度」的聚合端点（扫日志表），只读。
+	"GET /api/models-usage":  accessTokenScopeRule("model:read"),
+	"GET /api/models/search": accessTokenScopeRule("model:read"),
+	"GET /api/models/:id":    accessTokenScopeRule("model:read"),
+	"POST /api/models/":      accessTokenScopeRule("model:write"),
+	"PUT /api/models/":       accessTokenScopeRule("model:write"),
+	"DELETE /api/models/:id": accessTokenScopeRule("model:write"),
+	// agent 管理面：局部更新、批量打标、字段表
+	"PATCH /api/models/:id":  accessTokenScopeRule("model:write"),
+	"POST /api/models/batch": accessTokenScopeRule("model:write"),
+	"GET /api/models/schema": accessTokenScopeRule("model:read"),
+	// 广场场景片：读走 model:read，写走 model:write（与模型目录同一权限面）
+	"GET /api/models/scenes":        accessTokenScopeRule("model:read"),
+	"GET /api/models/scenes/schema": accessTokenScopeRule("model:read"),
+	"POST /api/models/scenes":       accessTokenScopeRule("model:write"),
+	"POST /api/models/scenes/batch": accessTokenScopeRule("model:write"),
+	"PUT /api/models/scenes/order":  accessTokenScopeRule("model:write"),
+	"PATCH /api/models/scenes/:id":  accessTokenScopeRule("model:write"),
+	"DELETE /api/models/scenes/:id": accessTokenScopeRule("model:write"),
 
 	// router/api-router.go: /api/deployments
 	"GET /api/deployments/settings":                     accessTokenScopeRule("deployment:read"),

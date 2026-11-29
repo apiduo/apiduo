@@ -1,23 +1,5 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import type { Row, PaginationState } from '@tanstack/react-table'
-import { useState, useCallback } from 'react'
+import type { Row, PaginationState, Updater } from '@tanstack/react-table'
+import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -40,6 +22,12 @@ export interface PricingTableProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   onModelClick?: (modelName: string) => void
+  /**
+   * 1-based page. Pass it together with onPageChange to keep the table's page
+   * in the URL like the card view; omit both and the table pages itself.
+   */
+  page?: number
+  onPageChange?: (page: number) => void
 }
 
 export function PricingTable(props: PricingTableProps) {
@@ -55,10 +43,25 @@ export function PricingTable(props: PricingTableProps) {
     onModelClick,
   } = props
 
-  const [pagination, setPagination] = useState<PaginationState>({
-    pageIndex: 0,
-    pageSize: DEFAULT_PRICING_PAGE_SIZE,
-  })
+  const { page: controlledPage, onPageChange } = props
+  const [innerPage, setInnerPage] = useState(1)
+  const page = controlledPage ?? innerPage
+  const pagination = useMemo<PaginationState>(
+    () => ({
+      pageIndex: Math.max(page - 1, 0),
+      pageSize: DEFAULT_PRICING_PAGE_SIZE,
+    }),
+    [page]
+  )
+  const setPagination = useCallback(
+    (updater: Updater<PaginationState>) => {
+      const next = typeof updater === 'function' ? updater(pagination) : updater
+      const nextPage = next.pageIndex + 1
+      if (onPageChange) onPageChange(nextPage)
+      else setInnerPage(nextPage)
+    },
+    [pagination, onPageChange]
+  )
 
   const columns = usePricingColumns({
     tokenUnit,
@@ -87,6 +90,10 @@ export function PricingTable(props: PricingTableProps) {
     [onModelClick]
   )
 
+  // APIDUO:plaza:BEGIN
+  // Twelve columns need more room than a 1280px viewport gives them; below
+  // this width the table scrolls instead of squeezing every label into an
+  // ellipsis.
   return (
     <div className='space-y-4'>
       <DataTableView
@@ -96,6 +103,8 @@ export function PricingTable(props: PricingTableProps) {
         emptyDescription={t('No models match your current filters.')}
         skeletonKeyPrefix='pricing-skeleton'
         applyHeaderSize
+        tableClassName='w-full min-w-[1120px]'
+        tableContainerClassName='overflow-x-auto'
         getColumnClassName={(_columnId, kind) =>
           kind === 'header' ? 'text-muted-foreground font-medium' : undefined
         }
@@ -112,4 +121,5 @@ export function PricingTable(props: PricingTableProps) {
       {!isLoading && models.length > 0 && <DataTablePagination table={table} />}
     </div>
   )
+  // APIDUO:plaza:END
 }

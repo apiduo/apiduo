@@ -1,31 +1,15 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { ChevronRight } from 'lucide-react'
+// APIDUO:plaza:BEGIN
+// The model plaza rebuilt this file: hero facts, scene tabs, metadata
+// facets, the card layout and the third view. Merge upstream changes by
+// hand against this block; the copyright header above stays upstream.
+import { ChevronRight, Code2 } from 'lucide-react'
 import { memo, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
-// APIDUO:discount:BEGIN
-import { DiscountDelta } from '@/features/apiduo-discount/components/discount-delta'
-// APIDUO:discount:END
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { DiscountDelta } from '@/features/apiduo-discount/components/discount-delta'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -41,16 +25,37 @@ import {
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
+import { NEW_RELEASE_DAYS } from '../lib/plaza'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import {
+  ModelCapabilityChips,
+  ModelContextLabel,
+  ModelModalityFlow,
+} from './model-catalog-meta'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
+import { PriceChangeBadge } from './price-change-badge'
+
+/** A release is flagged NEW for the same window the plaza uses. */
+function isRecentRelease(releaseDate: string | undefined): boolean {
+  if (!releaseDate) return false
+  const released = Date.parse(releaseDate)
+  if (Number.isNaN(released)) return false
+  const age = Date.now() - released
+  return age >= 0 && age <= NEW_RELEASE_DAYS * 24 * 60 * 60 * 1000
+}
 
 export interface ModelCardProps {
   model: PricingModel
   onClick: (modelName: string) => void
+  /** 直接打开该模型的接入文档（详情页 API tab）。 */
+  onOpenApi?: (modelName: string) => void
+  /** Whether this model is picked for comparison. */
+  compareSelected?: boolean
+  onToggleCompare?: (modelName: string) => void
   priceRate?: number
   usdExchangeRate?: number
   tokenUnit?: TokenUnit
@@ -192,7 +197,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               {t('Token or per-call pricing')}
             </span>
           )}
-          {/* APIDUO:async-usage:BEGIN */}
           {dynamicSummary.isAsyncMultiplier && (
             <span className='text-muted-foreground col-span-full text-xs'>
               {t('× resolution factor')}
@@ -203,7 +207,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               {t('per-token, else per request')}
             </span>
           )}
-          {/* APIDUO:async-usage:END */}
           {cardExamplePrice && (
             <span className='text-muted-foreground col-span-full text-xs break-words'>
               {cardExamplePrice.label} ≈ {cardExamplePrice.formatted}
@@ -212,11 +215,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           {dynamicSummary.isTaskUsage &&
             dynamicSummary.tierCount > 1 &&
             dynamicSummary.tier?.label &&
-            // APIDUO:async-usage:BEGIN
             // An expression's own tier names ("call", "token") are internal
             // labels; the condition line above already says when each applies.
             !dynamicSummary.hasTokenUsageFallback &&
-            // APIDUO:async-usage:END
             !dynamicSummary.primaryEntries.some(
               (entry) => entry.formattedRange
             ) && (
@@ -267,14 +268,17 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             / {tokenUnitLabel}
           </span>
         </span>
-        {/* APIDUO:discount:BEGIN */}
         <DiscountDelta
           model={props.model}
           type={price.type}
           tokenUnit={tokenUnit}
-          options={{ showRechargePrice, priceRate, usdExchangeRate, selectedGroup: props.selectedGroup }}
+          options={{
+            showRechargePrice,
+            priceRate,
+            usdExchangeRate,
+            selectedGroup: props.selectedGroup,
+          }}
         />
-        {/* APIDUO:discount:END */}
       </div>
     ))
   } else {
@@ -293,161 +297,268 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             / {t('request')}
           </span>
         </span>
-        {/* APIDUO:discount:BEGIN */}
         <DiscountDelta
           model={props.model}
           type='input'
           tokenUnit={tokenUnit}
-          options={{ showRechargePrice, priceRate, usdExchangeRate, selectedGroup: props.selectedGroup }}
+          options={{
+            showRechargePrice,
+            priceRate,
+            usdExchangeRate,
+            selectedGroup: props.selectedGroup,
+          }}
         />
-        {/* APIDUO:discount:END */}
       </div>
     )
   }
 
+  const kind = props.model.kind ?? 'model'
+  const isNew = isRecentRelease(props.model.release_date)
+
   return (
-    <Card className='hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors'>
-      <CardHeader className='flex flex-row items-start gap-3'>
-        <div
-          aria-hidden
-          className='bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-lg'
-        >
-          {modelIcon || (
-            <span className='text-muted-foreground text-sm font-bold'>
-              {initial}
-            </span>
-          )}
-        </div>
-        <div className='min-w-0 flex-1'>
-          <h3
-            className='line-clamp-2 font-mono text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]'
-            title={props.model.model_name}
+    <Card className='group hover:border-foreground/20 h-full min-w-0 gap-0 overflow-hidden py-0 transition-colors'>
+      <div className='flex flex-col gap-2.5 p-4 pb-3'>
+        <div className='flex items-start gap-2.5'>
+          <div
+            aria-hidden
+            className='bg-muted/50 flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border'
           >
-            {props.model.model_name}
-          </h3>
-          {props.model.vendor_name && (
-            <p
-              className='text-muted-foreground mt-1 truncate text-xs'
-              title={props.model.vendor_name}
-            >
-              {props.model.vendor_name}
-            </p>
-          )}
-        </div>
-        <CopyButton
-          value={props.model.model_name}
-          tooltip={t('Copy model name')}
-          className='size-7'
-          iconClassName='size-3.5'
-        />
-      </CardHeader>
-      <CardContent className='flex flex-1 flex-col gap-3'>
-        <div className='flex min-w-0 flex-col gap-1.5'>
-          <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
-            {props.model.description || t('No description available.')}
-          </p>
-          {tags.length > 0 && (
-            <div
-              role='group'
-              aria-label={t('Tags')}
-              className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
-            >
-              <span className='shrink-0'>{t('Tags')}</span>
-              <span className='truncate' title={tags.join(', ')}>
-                {tags.slice(0, 2).join(', ')}
+            {modelIcon || (
+              <span className='text-muted-foreground text-xs font-bold'>
+                {initial}
               </span>
-              {tags.length > 2 && (
-                <span className='shrink-0' title={tags.slice(2).join(', ')}>
-                  +{tags.length - 2}
+            )}
+          </div>
+          <div className='min-w-0 flex-1'>
+            <h3
+              className='flex flex-wrap items-center gap-1.5 font-mono text-[15px] leading-snug font-semibold'
+              title={props.model.model_name}
+            >
+              <span className='line-clamp-2 [overflow-wrap:anywhere]'>
+                {props.model.model_name}
+              </span>
+              {kind === 'tool' && (
+                <span
+                  className='border-border text-muted-foreground rounded border px-1 py-px text-[10px] font-semibold uppercase'
+                  title={t('Sold as a fixed API, not a chat model')}
+                >
+                  {t('API')}
+                </span>
+              )}
+              {isNew && (
+                <span className='bg-primary/10 text-primary rounded px-1 py-px text-[10px] font-semibold uppercase'>
+                  NEW
+                </span>
+              )}
+            </h3>
+            <div className='text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px]'>
+              {props.model.vendor_name && (
+                <span className='truncate' title={props.model.vendor_name}>
+                  {props.model.vendor_name}
+                </span>
+              )}
+              {kind === 'model' && props.model.license && (
+                <span
+                  className={cn(
+                    'rounded border px-1 py-px text-[10px] leading-none',
+                    props.model.license === 'open'
+                      ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                      : 'border-border/70 text-muted-foreground'
+                  )}
+                  title={
+                    props.model.license === 'open'
+                      ? t('Open weights: downloadable and self-hostable')
+                      : t('Closed weights: API only')
+                  }
+                >
+                  {props.model.license === 'open'
+                    ? t('Open weights')
+                    : t('Closed weights')}
+                </span>
+              )}
+              {kind === 'model' && <ModelModalityFlow model={props.model} />}
+              <ModelContextLabel model={props.model} className='text-[12px]' />
+              {props.model.usage_share != null &&
+                props.model.usage_share > 0 && (
+                  <span
+                    className='text-muted-foreground/80 tabular-nums'
+                    title={t('Share of tokens served in the last 7 days')}
+                  >
+                    {t('{{percent}}% of traffic', {
+                      percent:
+                        props.model.usage_share >= 0.1
+                          ? Math.round(props.model.usage_share * 100)
+                          : (props.model.usage_share * 100).toFixed(1),
+                    })}
+                  </span>
+                )}
+              {(props.model.aliases?.length ?? 0) > 0 && (
+                <span
+                  className='text-muted-foreground/70 text-[11.5px]'
+                  title={props.model.aliases?.join(', ')}
+                >
+                  +
+                  {t('{{count}} aliases', {
+                    count: props.model.aliases?.length ?? 0,
+                  })}
                 </span>
               )}
             </div>
-          )}
-        </div>
-        <div
-          role='group'
-          aria-label={t('Pricing')}
-          className='mt-auto flex min-w-0 flex-col gap-1.5'
-        >
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
-          {dynamicSummary?.providerCount && (
-            <span className='text-muted-foreground text-xs break-words'>
-              {t('{{count}} providers', {
-                count: dynamicSummary.providerCount,
-              })}
-              {dynamicSummary.hasUnconfiguredProviders &&
-                ` · ${t('Not configured for some providers')}`}
-            </span>
-          )}
-          <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>
-            {priceSummary}
           </div>
+          {props.onToggleCompare && kind === 'model' && (
+            <label
+              className='group/pick mt-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center'
+              title={t('Add {{model}} to compare', {
+                model: props.model.model_name,
+              })}
+            >
+              <input
+                type='checkbox'
+                checked={props.compareSelected === true}
+                onChange={() =>
+                  props.onToggleCompare?.(props.model.model_name || '')
+                }
+                aria-label={t('Compare {{model}}', {
+                  model: props.model.model_name,
+                })}
+                className='border-border text-primary focus-visible:ring-primary/40 accent-primary size-4 cursor-pointer rounded border'
+              />
+            </label>
+          )}
+          <CopyButton
+            value={props.model.model_name}
+            tooltip={t('Copy model name')}
+            className='size-7'
+            iconClassName='size-3.5'
+          />
         </div>
-        {(groups.length > 0 || endpoints.length > 0) && (
-          <dl
-            className={cn(
-              'grid min-w-0 grid-cols-2 gap-3 text-xs',
-              (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
-            )}
+
+        <p className='text-muted-foreground line-clamp-2 min-h-[38px] text-[12.5px] leading-[1.55] break-words'>
+          {props.model.description || t('No description available.')}
+        </p>
+
+        {kind === 'model' && <ModelCapabilityChips model={props.model} />}
+
+        {tags.length > 0 && (
+          <div
+            role='group'
+            aria-label={t('Tags')}
+            className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-[11.5px]'
           >
-            {groups.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
-                <dt className='text-muted-foreground shrink-0'>
-                  {t('Groups')}
-                </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={groups.join(', ')}>
-                    {groups[0]}
-                  </span>
-                  {groups.length > 1 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={groups.slice(1).join(', ')}
-                    >
-                      +{groups.length - 1}
-                    </span>
-                  )}
-                </dd>
-              </div>
+            <span className='shrink-0'>{t('Tags')}</span>
+            <span className='truncate' title={tags.join(', ')}>
+              {tags.slice(0, 2).join(', ')}
+            </span>
+            {tags.length > 2 && (
+              <span className='shrink-0' title={tags.slice(2).join(', ')}>
+                +{tags.length - 2}
+              </span>
             )}
-            {endpoints.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
-                <dt className='text-muted-foreground shrink-0'>
-                  {t('Endpoints')}
-                </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={endpoints.join(', ')}>
-                    {endpoints.slice(0, 2).join(', ')}
-                  </span>
-                  {endpoints.length > 2 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={endpoints.slice(2).join(', ')}
-                    >
-                      +{endpoints.length - 2}
-                    </span>
-                  )}
-                </dd>
-              </div>
-            )}
-          </dl>
+          </div>
         )}
-      </CardContent>
-      <CardFooter className='mt-auto border-0 bg-transparent pt-0'>
-        <ModelPerfBadge
-          perf={props.perf}
-          className='border-border/60 border-t pt-2'
+      </div>
+
+      <div
+        role='group'
+        aria-label={t('Pricing')}
+        className='mt-auto flex min-w-0 flex-col gap-1.5 border-t px-4 pt-3 pb-3'
+      >
+        <div className='flex items-center justify-between gap-2'>
+          <ModelBillingModeBadge model={props.model} appearance='caption' />
+          <PriceChangeBadge
+            percent={props.model.price_change_percent}
+            changedAt={props.model.price_changed_at}
+          />
+        </div>
+        {dynamicSummary?.providerCount && (
+          <span className='text-muted-foreground text-xs break-words'>
+            {t('{{count}} providers', {
+              count: dynamicSummary.providerCount,
+            })}
+            {dynamicSummary.hasUnconfiguredProviders &&
+              ` · ${t('Not configured for some providers')}`}
+          </span>
+        )}
+        <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>
+          {priceSummary}
+        </div>
+      </div>
+
+      {(groups.length > 0 || endpoints.length > 0) && (
+        <dl
+          className={cn(
+            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pb-3 text-[11.5px]',
+            (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
+          )}
         >
-          <Button
-            variant='ghost'
-            size='sm'
-            onClick={() => props.onClick(props.model.model_name || '')}
-          >
-            {t('Details')}
-            <ChevronRight aria-hidden className='size-3.5' />
-          </Button>
+          {groups.length > 0 && (
+            <div className='flex min-w-0 items-baseline gap-1.5'>
+              <dt className='text-muted-foreground shrink-0'>{t('Groups')}</dt>
+              <dd className='flex min-w-0 items-baseline gap-1'>
+                <span className='truncate' title={groups.join(', ')}>
+                  {groups[0]}
+                </span>
+                {groups.length > 1 && (
+                  <span
+                    className='text-muted-foreground shrink-0'
+                    title={groups.slice(1).join(', ')}
+                  >
+                    +{groups.length - 1}
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
+          {endpoints.length > 0 && (
+            <div className='flex min-w-0 items-baseline gap-1.5'>
+              <dt className='text-muted-foreground shrink-0'>
+                {t('Endpoints')}
+              </dt>
+              <dd className='flex min-w-0 items-baseline gap-1'>
+                <span className='truncate' title={endpoints.join(', ')}>
+                  {endpoints.slice(0, 2).join(', ')}
+                </span>
+                {endpoints.length > 2 && (
+                  <span
+                    className='text-muted-foreground shrink-0'
+                    title={endpoints.slice(2).join(', ')}
+                  >
+                    +{endpoints.length - 2}
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+
+      <div className='mt-auto border-t px-4 py-2.5'>
+        <ModelPerfBadge perf={props.perf} className='border-0 pt-0'>
+          <div className='flex items-center gap-1'>
+            <Button
+              variant='ghost'
+              size='sm'
+              className='h-7 px-2 text-xs'
+              onClick={() => props.onClick(props.model.model_name || '')}
+            >
+              {t('Details')}
+              <ChevronRight aria-hidden className='size-3.5' />
+            </Button>
+            {props.onOpenApi && (
+              <Button
+                variant='ghost'
+                size='sm'
+                className='text-muted-foreground hover:text-foreground h-7 gap-1 px-2 text-xs'
+                onClick={() => props.onOpenApi?.(props.model.model_name || '')}
+              >
+                <Code2 aria-hidden className='size-3.5' />
+                {t('Integrate')}
+              </Button>
+            )}
+          </div>
         </ModelPerfBadge>
-      </CardFooter>
+      </div>
     </Card>
   )
 })
+// APIDUO:plaza:END

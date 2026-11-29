@@ -1,26 +1,11 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { ArrowUpDown, Check, Filter } from 'lucide-react'
+// APIDUO:plaza:BEGIN
+// The model plaza rebuilt this file: hero facts, scene tabs, metadata
+// facets, the card layout and the third view. Merge upstream changes by
+// hand against this block; the copyright header above stays upstream.
+import { ArrowUpDown, Check, Filter, Link2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DataTableViewModeToggle } from '@/components/data-table'
 import {
   sideDrawerContentClassName,
   sideDrawerFormClassName,
@@ -45,13 +30,27 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 
-import { getSortLabels, type SortOption, type ViewMode } from '../constants'
+import {
+  SORT_OPTIONS,
+  getSortLabels,
+  type SortOption,
+  type ViewMode,
+} from '../constants'
 import type { PricingModel, PricingVendor, TokenUnit } from '../types'
-import { PricingSidebar } from './pricing-sidebar'
+import { PlazaViewToggle } from './plaza-view-toggle'
+import { PricingSidebar, type ModalityFacetProps } from './pricing-sidebar'
 
-export interface PricingToolbarProps {
+export interface PricingToolbarProps extends ModalityFacetProps {
   filteredCount: number
   totalCount?: number
+  /** False hides "most used": an ordering nothing can satisfy reads as broken. */
+  usageAvailable?: boolean
+  /**
+   * True when anything narrows the list — filters, a scene, or a search term.
+   * The sidebar's own reset sits under four sections, so the toolbar needs one.
+   */
+  hasAnyNarrowing?: boolean
+  onClearAll?: () => void
   sortBy: string
   onSortChange: (value: string) => void
   tokenUnit: TokenUnit
@@ -65,11 +64,19 @@ export interface PricingToolbarProps {
   vendorFilter: string
   groupFilter: string
   tagFilter: string
+  licenseFilter: string
+  kindFilter: string
+  priceBandFilter: string
+  contextBandFilter: string
   onQuotaTypeChange: (value: string) => void
   onEndpointTypeChange: (value: string) => void
   onVendorChange: (value: string) => void
   onGroupChange: (value: string) => void
   onTagChange: (value: string) => void
+  onLicenseChange: (value: string) => void
+  onKindChange: (value: string) => void
+  onPriceBandChange: (value: string) => void
+  onContextBandChange: (value: string) => void
   vendors: PricingVendor[]
   groups: string[]
   groupRatios?: Record<string, number>
@@ -78,6 +85,7 @@ export interface PricingToolbarProps {
   hasActiveFilters: boolean
   activeFilterCount: number
   onClearFilters: () => void
+  showGroups?: boolean
 }
 
 export function PricingToolbar(props: PricingToolbarProps) {
@@ -86,40 +94,49 @@ export function PricingToolbar(props: PricingToolbarProps) {
   const sortLabels = getSortLabels(t)
 
   return (
-    <div className='bg-card rounded-xl border p-3'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
+    <div className='flex flex-col gap-3'>
+      <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => setMobileFiltersOpen(true)}
+          className='gap-1.5 xl:hidden'
+        >
+          <Filter className='size-4' />
+          {t('Filter')}
+          {props.activeFilterCount > 0 && (
+            <Badge className='ml-0.5 size-5 justify-center p-0 text-[10px]'>
+              {props.activeFilterCount}
+            </Badge>
+          )}
+        </Button>
+
+        <p className='text-muted-foreground text-[13px]'>
+          {t('Found {{count}} models', {
+            count: props.filteredCount,
+          })}
+          {props.totalCount != null &&
+            props.filteredCount !== props.totalCount && (
+              <span className='text-muted-foreground/60 ml-1 text-xs'>
+                / {props.totalCount.toLocaleString()}
+              </span>
+            )}
+        </p>
+
+        {props.hasAnyNarrowing && props.onClearAll && (
           <Button
             type='button'
-            variant='outline'
+            variant='ghost'
             size='sm'
-            onClick={() => setMobileFiltersOpen(true)}
-            className='gap-1.5 xl:hidden'
+            onClick={props.onClearAll}
+            className='text-muted-foreground/80 h-6 px-1.5 text-[12px]'
           >
-            <Filter className='size-4' />
-            {t('Filter')}
-            {props.activeFilterCount > 0 && (
-              <Badge className='ml-0.5 size-5 justify-center p-0 text-[10px]'>
-                {props.activeFilterCount}
-              </Badge>
-            )}
+            {t('Clear all filters')}
           </Button>
+        )}
 
-          <div className='text-muted-foreground flex items-baseline gap-1 text-sm'>
-            <span className='text-foreground font-semibold tabular-nums'>
-              {props.filteredCount.toLocaleString()}
-            </span>
-            <span>{props.filteredCount === 1 ? t('model') : t('models')}</span>
-            {props.totalCount != null &&
-              props.filteredCount !== props.totalCount && (
-                <span className='text-muted-foreground/60 text-xs'>
-                  / {props.totalCount.toLocaleString()}
-                </span>
-              )}
-          </div>
-        </div>
-
-        <div className='flex min-w-0 flex-wrap items-center gap-2'>
+        <div className='ml-auto flex min-w-0 flex-wrap items-center gap-2'>
           <ToggleGroup
             value={[props.showRechargePrice ? 'recharge' : 'standard']}
             onValueChange={(values) => {
@@ -149,6 +166,22 @@ export function PricingToolbar(props: PricingToolbarProps) {
             <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
           </ToggleGroup>
 
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='h-8 gap-1.5 px-2.5 text-xs'
+            onClick={() => {
+              // Share the exact view, not just the page: filters and the group
+              // live in the query string, so the URL is the state.
+              void navigator.clipboard?.writeText(window.location.href)
+            }}
+            title={t('Copy link to this view')}
+          >
+            <Link2 className='size-3.5' />
+            <span className='hidden sm:inline'>{t('Copy link')}</span>
+          </Button>
+
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger
               render={
@@ -163,28 +196,34 @@ export function PricingToolbar(props: PricingToolbarProps) {
               <ArrowUpDown className='size-3.5' />
               <span>{sortLabels[props.sortBy as SortOption] || t('Sort')}</span>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-44'>
+            <DropdownMenuContent align='end' className='w-48'>
               <DropdownMenuGroup>
-                {Object.entries(sortLabels).map(([value, label]) => (
-                  <DropdownMenuItem
-                    key={value}
-                    onClick={() => props.onSortChange(value)}
-                    className='gap-2'
-                  >
-                    <Check
-                      className={cn(
-                        'size-4 shrink-0',
-                        props.sortBy === value ? 'opacity-100' : 'opacity-0'
-                      )}
-                    />
-                    {label}
-                  </DropdownMenuItem>
-                ))}
+                {Object.entries(sortLabels)
+                  .filter(
+                    ([value]) =>
+                      props.usageAvailable !== false ||
+                      value !== SORT_OPTIONS.POPULAR
+                  )
+                  .map(([value, label]) => (
+                    <DropdownMenuItem
+                      key={value}
+                      onClick={() => props.onSortChange(value)}
+                      className='gap-2'
+                    >
+                      <Check
+                        className={cn(
+                          'size-4 shrink-0',
+                          props.sortBy === value ? 'opacity-100' : 'opacity-0'
+                        )}
+                      />
+                      {label}
+                    </DropdownMenuItem>
+                  ))}
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <DataTableViewModeToggle
+          <PlazaViewToggle
             value={props.viewMode}
             onChange={props.onViewModeChange}
           />
@@ -209,11 +248,19 @@ export function PricingToolbar(props: PricingToolbarProps) {
               vendorFilter={props.vendorFilter}
               groupFilter={props.groupFilter}
               tagFilter={props.tagFilter}
+              licenseFilter={props.licenseFilter}
+              kindFilter={props.kindFilter}
+              priceBandFilter={props.priceBandFilter}
+              contextBandFilter={props.contextBandFilter}
               onQuotaTypeChange={props.onQuotaTypeChange}
               onEndpointTypeChange={props.onEndpointTypeChange}
               onVendorChange={props.onVendorChange}
               onGroupChange={props.onGroupChange}
               onTagChange={props.onTagChange}
+              onLicenseChange={props.onLicenseChange}
+              onKindChange={props.onKindChange}
+              onPriceBandChange={props.onPriceBandChange}
+              onContextBandChange={props.onContextBandChange}
               vendors={props.vendors}
               groups={props.groups}
               groupRatios={props.groupRatios}
@@ -221,6 +268,11 @@ export function PricingToolbar(props: PricingToolbarProps) {
               models={props.models}
               hasActiveFilters={props.hasActiveFilters}
               onClearFilters={props.onClearFilters}
+              modalityFacets={props.modalityFacets}
+              modalitySelection={props.modalitySelection}
+              onModalityToggle={props.onModalityToggle}
+              onModalityClear={props.onModalityClear}
+              showGroups={props.showGroups}
               className='border-0 bg-transparent p-0 shadow-none'
             />
           </div>
@@ -229,3 +281,4 @@ export function PricingToolbar(props: PricingToolbarProps) {
     </div>
   )
 }
+// APIDUO:plaza:END

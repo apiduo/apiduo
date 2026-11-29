@@ -1,0 +1,180 @@
+package model
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// PatchableModelFields lists the catalog columns an operator (or an agent
+// driving the admin API) may change through a partial update.
+//
+// It is deliberately narrower than the table: model_name is the routing key and
+// id is the identity, so renaming goes through the full update where the
+// duplicate check runs. Everything else that the plaza renders is patchable.
+var PatchableModelFields = map[string]string{
+	"description":       "string",
+	"icon":              "string",
+	"tags":              "csv",
+	"vendor_id":         "int",
+	"endpoints":         "csv",
+	"status":            "int",
+	"sync_official":     "int",
+	"name_rule":         "int",
+	"context_length":    "int",
+	"max_output_tokens": "int",
+	"input_modalities":  "csv",
+	"output_modalities": "csv",
+	"capabilities":      "csv",
+	"release_date":      "string",
+	"alias_of":          "string",
+	"kind":              "string",
+	"license":           "string",
+}
+
+// PatchFieldNames returns the patchable fields sorted, for the schema endpoint
+// and for error messages. Sorted so an agent sees a stable list.
+func PatchFieldNames() []string {
+	names := make([]string, 0, len(PatchableModelFields))
+	for name := range PatchableModelFields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ApplyPatch merges a partial update into the row in memory.
+//
+// The caller then runs Update(), which validates the merged row and writes the
+// same column set the console writes. Applying a patch to the row instead of
+// building an UPDATE keeps one validation path: a patch that would break an
+// enum or the alias graph fails exactly where a full save would.
+func (mi *Model) ApplyPatch(patch map[string]any) error {
+	if len(patch) == 0 {
+		return fmt.Errorf("patch is empty")
+	}
+	for key, value := range patch {
+		kind, ok := PatchableModelFields[key]
+		if !ok {
+			return fmt.Errorf("field %q is not patchable (patchable: %s)", key, strings.Join(PatchFieldNames(), ", "))
+		}
+		switch kind {
+		case "int":
+			n, err := patchInt(value)
+			if err != nil {
+				return fmt.Errorf("field %q: %w", key, err)
+			}
+			switch key {
+			case "vendor_id":
+				mi.VendorID = n
+			case "status":
+				mi.Status = n
+			case "sync_official":
+				mi.SyncOfficial = n
+			case "name_rule":
+				mi.NameRule = n
+			case "context_length":
+				mi.ContextLength = n
+			case "max_output_tokens":
+				mi.MaxOutputTokens = n
+			}
+		case "csv":
+			csv, err := patchCSV(value)
+			if err != nil {
+				return fmt.Errorf("field %q: %w", key, err)
+			}
+			switch key {
+			case "tags":
+				mi.Tags = csv
+			case "endpoints":
+				mi.Endpoints = csv
+			case "input_modalities":
+				mi.InputModalities = csv
+			case "output_modalities":
+				mi.OutputModalities = csv
+			case "capabilities":
+				mi.Capabilities = csv
+			}
+		default:
+			s, err := patchString(value)
+			if err != nil {
+				return fmt.Errorf("field %q: %w", key, err)
+			}
+			switch key {
+			case "description":
+				mi.Description = s
+			case "icon":
+				mi.Icon = s
+			case "release_date":
+				mi.ReleaseDate = s
+			case "alias_of":
+				mi.AliasOf = s
+			case "kind":
+				mi.Kind = s
+			case "license":
+				mi.License = s
+			}
+		}
+	}
+	return nil
+}
+
+func patchInt(value any) (int, error) {
+	switch v := value.(type) {
+	case float64:
+		if v != float64(int(v)) {
+			return 0, fmt.Errorf("expected an integer, got %v", v)
+		}
+		return int(v), nil
+	case int:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("expected an integer, got %T", value)
+	}
+}
+
+func patchString(value any) (string, error) {
+	if value == nil {
+		return "", nil
+	}
+	s, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("expected a string, got %T", value)
+	}
+	return strings.TrimSpace(s), nil
+}
+
+// patchCSV accepts both shapes the console and a script naturally produce: an
+// array of values, or the comma-separated string the column stores.
+func patchCSV(value any) (string, error) {
+	switch v := value.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return strings.Join(splitTrimmed(v), ","), nil
+	case []any:
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return "", fmt.Errorf("expected an array of strings, got %T inside", item)
+			}
+			if s = strings.TrimSpace(s); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, ","), nil
+	default:
+		return "", fmt.Errorf("expected a string or an array of strings, got %T", value)
+	}
+}
+
+func splitTrimmed(value string) []string {
+	parts := make([]string, 0, strings.Count(value, ",")+1)
+	for _, part := range strings.Split(value, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return parts
+}

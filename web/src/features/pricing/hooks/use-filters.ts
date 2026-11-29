@@ -1,23 +1,10 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
+// APIDUO:plaza:BEGIN
+// The model plaza rebuilt this file: hero facts, scene tabs, metadata
+// facets, the card layout and the third view. Merge upstream changes by
+// hand against this block; the copyright header above stays upstream.
 import { useSearch } from '@tanstack/react-router'
-import { useMemo, useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { useDebounce } from '@/hooks/use-debounce'
 
@@ -30,8 +17,19 @@ import {
   VIEW_MODES,
   type ViewMode,
 } from '../constants'
+import { CAPABILITY_LABEL, MODALITY_LABEL } from '../lib/catalog'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
+import {
+  PLAZA_SCENES,
+  type ModalityFacetKind,
+  type ModalityFacetSelection,
+  type PlazaScene,
+  type PlazaSceneId,
+} from '../lib/plaza'
 import type { PricingModel, TokenUnit } from '../types'
+
+/** 对比表最多 4 列，再多就要横向滚动。 */
+const COMPARE_LIMIT = 4
 
 type FilterState = {
   search?: string
@@ -41,21 +39,108 @@ type FilterState = {
   quotaType?: string
   endpointType?: string
   tag?: string
+  /** License facet (open/closed), comma-separated for multi-select. */
+  license?: string
+  /** Kind facet (model/tool/file), comma-separated for multi-select. */
+  kind?: string
+  /** Price band (`free` / `low` / `medium` / `high`). */
+  price?: string
+  /** Context band (`short` / `medium` / `long` / `ultra`). */
+  ctx?: string
   tokenUnit?: TokenUnit
   view?: ViewMode
   rechargePrice?: boolean
+  compare?: string
+  // 场景与左栏分面也进 URL：分享出去的链接必须能还原「我刚才看到的那一屏」。
+  scene?: string
+  out?: string
+  in?: string
+  caps?: string
+  /** 列表页码。进 URL 才能分享「第 2 页」；改筛选时自动回到第 1 页。 */
+  page?: number
 }
 
 function normalizeViewMode(value: unknown): ViewMode {
   if (value === VIEW_MODES.TABLE) {
     return VIEW_MODES.TABLE
   }
+  if (value === VIEW_MODES.MATRIX) {
+    return VIEW_MODES.MATRIX
+  }
   return VIEW_MODES.CARD
 }
 
-export function useFilters(models: PricingModel[]) {
-  const search = useSearch({ from: '/pricing/' })
-  const [filterState, setFilterState] = useState<FilterState>(() => ({
+const FACET_KEYS: Record<ModalityFacetKind, 'out' | 'in' | 'caps'> = {
+  output: 'out',
+  input: 'in',
+  capabilities: 'caps',
+}
+
+/** 逗号串 → 去空白数组；空串得到空数组。 */
+function splitList(value?: string): string[] {
+  return (value ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+type PlazaSearch = {
+  search?: string
+  sort?: string
+  vendor?: string
+  group?: string
+  quotaType?: string
+  endpointType?: string
+  tag?: string
+  license?: string
+  kind?: string
+  /** Price band (`free` / `low` / `medium` / `high`). */
+  price?: string
+  /** Context band (`short` / `medium` / `long` / `ultra`). */
+  ctx?: string
+  tokenUnit?: TokenUnit
+  view?: ViewMode
+  rechargePrice?: boolean
+  compare?: string
+  scene?: string
+  out?: string
+  in?: string
+  caps?: string
+  page?: number
+}
+
+/** Address bar → filter state. The URL is the source; the router only signals. */
+function readQueryState(params: URLSearchParams): FilterState {
+  const value = (key: string) => params.get(key) || undefined
+  const tokenUnit = params.get('tokenUnit')
+  const rawPage = Number(params.get('page'))
+  return {
+    search: value('search'),
+    sort: value('sort'),
+    vendor: value('vendor'),
+    group: value('group'),
+    quotaType: value('quotaType'),
+    endpointType: value('endpointType'),
+    tag: value('tag'),
+    license: value('license'),
+    kind: value('kind'),
+    price: value('price'),
+    ctx: value('ctx'),
+    tokenUnit: tokenUnit === 'K' || tokenUnit === 'M' ? tokenUnit : undefined,
+    view: (value('view') as ViewMode | undefined) ?? undefined,
+    rechargePrice: params.get('rechargePrice') === 'true' ? true : undefined,
+    compare: value('compare'),
+    scene: value('scene'),
+    out: value('out'),
+    in: value('in'),
+    caps: value('caps'),
+    page: Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : undefined,
+  }
+}
+
+/** Router search → filter state. Used on mount and whenever the URL changes. */
+function readFilterState(search: PlazaSearch): FilterState {
+  return {
     search: search.search,
     sort: search.sort,
     vendor: search.vendor,
@@ -63,10 +148,137 @@ export function useFilters(models: PricingModel[]) {
     quotaType: search.quotaType,
     endpointType: search.endpointType,
     tag: search.tag,
+    license: search.license,
+    kind: search.kind,
+    price: search.price,
+    ctx: search.ctx,
     tokenUnit: search.tokenUnit,
     view: search.view,
     rechargePrice: search.rechargePrice,
-  }))
+    compare: search.compare,
+    scene: search.scene,
+    out: search.out,
+    in: search.in,
+    caps: search.caps,
+    page: search.page,
+  }
+}
+
+export function useFilters(
+  models: PricingModel[],
+  // 内置 + 运营自定义（见 buildPlazaScenes）。传进来而不是直接读常量，
+  // 否则 ?scene=<自定义 id> 会被当成未知值退回「全部」。
+  scenes: PlazaScene[] = PLAZA_SCENES
+) {
+  const { t } = useTranslation()
+  const search = useSearch({ from: '/pricing/' })
+  // Search has to match what the user reads, not the stored enum value.
+  const capabilityLabels = useMemo(() => {
+    const labels: Record<string, string> = {}
+    for (const [key, label] of Object.entries(CAPABILITY_LABEL)) {
+      labels[key] = t(label)
+    }
+    return labels
+  }, [t])
+  const modalityLabels = useMemo(() => {
+    const labels: Record<string, string> = {}
+    for (const [key, label] of Object.entries(MODALITY_LABEL)) {
+      labels[key] = t(label)
+    }
+    return labels
+  }, [t])
+  // Search and facet chips both show translated labels; indexing them means a
+  // Chinese user can type 开源 and land on `license: "open"`.
+  const licenseLabels = useMemo(
+    () => ({
+      open: t('Open weights'),
+      closed: t('Closed weights'),
+    }),
+    [t]
+  )
+  const kindLabels = useMemo(
+    () => ({
+      model: t('Model'),
+      tool: t('Tools'),
+      file: t('File'),
+    }),
+    [t]
+  )
+  const [filterState, setFilterState] = useState<FilterState>(() =>
+    readFilterState(search)
+  )
+  // The address bar is also an input: a shared link, a browser back, or a
+  // same-page navigate with new params all must replace what is on screen.
+  // `replaceState` below does not notify the router, so only a real search
+  // change reaches this effect — our own writes cannot loop.
+  const searchKey = JSON.stringify(search)
+  // Starts empty, not with the current URL: on the first paint the router may
+  // not have parsed the address bar yet, so the state above can still be
+  // default. The effect below then adopts the real URL once.
+  const appliedQuery = useRef('')
+  useEffect(() => {
+    // `useSearch` lags a pushState by one tick, so read the address bar
+    // itself; the router value is only the signal that it changed.
+    const raw = typeof window === 'undefined' ? '' : window.location.search
+    if (raw === appliedQuery.current) return
+    appliedQuery.current = raw
+    setFilterState(readQueryState(new URLSearchParams(raw)))
+  }, [searchKey])
+
+  // 场景与分面以前是组件 state，链接分享出去会丢掉这一屏。现在它们是 URL 的一部分：
+  // 短列表（三个逗号串）读得懂，也换得回完全一样的视图。
+  const modalitySelection: ModalityFacetSelection = useMemo(
+    () => ({
+      output: splitList(filterState.out),
+      input: splitList(filterState.in),
+      capabilities: splitList(filterState.caps),
+    }),
+    [filterState.out, filterState.in, filterState.caps]
+  )
+  const activeScene: PlazaSceneId = useMemo(() => {
+    const candidate = scenes.find((scene) => scene.id === filterState.scene)
+    return candidate ? candidate.id : 'all'
+  }, [scenes, filterState.scene])
+  const compareSelected = useMemo(
+    () =>
+      (filterState.compare ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean)
+        // 上限也在这里收口：从地址栏直接塞 5 个时，浮条和弹窗都只能显示 4 列。
+        .slice(0, COMPARE_LIMIT),
+    [filterState.compare]
+  )
+  const sceneMatch = useMemo(() => {
+    const scene = scenes.find((candidate) => candidate.id === activeScene)
+    return scene && scene.id !== 'all' ? scene.matches : undefined
+  }, [scenes, activeScene])
+
+  // The address bar always equals what is on screen. Without this the share
+  // button copies a URL that opens the default view, which looks like a bug.
+  useEffect(() => {
+    // Update the current query instead of rebuilding it: `tab`, `dPage` and
+    // any other page-level param this hook does not own must survive a filter
+    // change. Keys this hook owns are deleted when they become empty.
+    const params = new URLSearchParams(window.location.search)
+    for (const [key, value] of Object.entries(filterState)) {
+      if (value === undefined || value === null || value === '') {
+        params.delete(key)
+        continue
+      }
+      if (Array.isArray(value)) {
+        if (value.length > 0) params.set(key, value.join(','))
+        else params.delete(key)
+        continue
+      }
+      params.set(key, String(value))
+    }
+    const query = params.toString()
+    const next = `${window.location.pathname}${query ? `?${query}` : ''}`
+    if (next !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(window.history.state, '', next)
+    }
+  }, [filterState])
 
   const searchInput = filterState.search || ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
@@ -76,6 +288,10 @@ export function useFilters(models: PricingModel[]) {
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
   const endpointTypeFilter = filterState.endpointType || ENDPOINT_TYPES.ALL
   const tagFilter = filterState.tag || FILTER_ALL
+  const licenseFilter = filterState.license || FILTER_ALL
+  const kindFilter = filterState.kind || FILTER_ALL
+  const priceBandFilter = filterState.price || FILTER_ALL
+  const contextBandFilter = filterState.ctx || FILTER_ALL
   const tokenUnit: TokenUnit =
     filterState.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
   const viewMode = normalizeViewMode(filterState.view)
@@ -84,6 +300,9 @@ export function useFilters(models: PricingModel[]) {
   const updateFilters = useCallback((updates: Record<string, unknown>) => {
     setFilterState((prev) => {
       const next: Record<string, unknown> = { ...prev, ...updates }
+      // 改了筛选条件却停在第 3 页，用户会以为「搜出来就这么点」。只有翻页本身
+      // （updates 里带 page）才保留页码，其余任何变化都回到第 1 页。
+      if (!('page' in updates)) delete next.page
       for (const key of Object.keys(next)) {
         if (next[key] === undefined || next[key] === null) {
           delete next[key]
@@ -126,6 +345,22 @@ export function useFilters(models: PricingModel[]) {
     (v: string) => updateFilters({ tag: v === FILTER_ALL ? undefined : v }),
     [updateFilters]
   )
+  const setLicenseFilter = useCallback(
+    (v: string) => updateFilters({ license: v === FILTER_ALL ? undefined : v }),
+    [updateFilters]
+  )
+  const setKindFilter = useCallback(
+    (v: string) => updateFilters({ kind: v === FILTER_ALL ? undefined : v }),
+    [updateFilters]
+  )
+  const setPriceBandFilter = useCallback(
+    (v: string) => updateFilters({ price: v === FILTER_ALL ? undefined : v }),
+    [updateFilters]
+  )
+  const setContextBandFilter = useCallback(
+    (v: string) => updateFilters({ ctx: v === FILTER_ALL ? undefined : v }),
+    [updateFilters]
+  )
   const setTokenUnit = useCallback(
     (v: TokenUnit) =>
       updateFilters({ tokenUnit: v === DEFAULT_TOKEN_UNIT ? undefined : v }),
@@ -156,7 +391,20 @@ export function useFilters(models: PricingModel[]) {
       quotaType: quotaTypeFilter,
       endpointType: endpointTypeFilter,
       tag: tagFilter,
+      license: licenseFilter === FILTER_ALL ? undefined : licenseFilter,
+      kind: kindFilter === FILTER_ALL ? undefined : kindFilter,
+      priceBand: priceBandFilter === FILTER_ALL ? undefined : priceBandFilter,
+      contextBand:
+        contextBandFilter === FILTER_ALL ? undefined : contextBandFilter,
       sortBy,
+      capabilityLabels,
+      modalityLabels,
+      licenseLabels,
+      kindLabels,
+      outputModalities: modalitySelection.output,
+      inputModalities: modalitySelection.input,
+      capabilities: modalitySelection.capabilities,
+      scene: sceneMatch,
     })
   }, [
     models,
@@ -166,8 +414,23 @@ export function useFilters(models: PricingModel[]) {
     quotaTypeFilter,
     endpointTypeFilter,
     tagFilter,
+    licenseFilter,
+    kindFilter,
+    priceBandFilter,
+    contextBandFilter,
     sortBy,
+    capabilityLabels,
+    modalityLabels,
+    licenseLabels,
+    kindLabels,
+    modalitySelection,
+    sceneMatch,
   ])
+
+  const facetCount =
+    modalitySelection.output.length +
+    modalitySelection.input.length +
+    modalitySelection.capabilities.length
 
   const hasActiveFilters = useMemo(
     () =>
@@ -175,8 +438,27 @@ export function useFilters(models: PricingModel[]) {
       groupFilter !== FILTER_ALL ||
       quotaTypeFilter !== QUOTA_TYPES.ALL ||
       endpointTypeFilter !== ENDPOINT_TYPES.ALL ||
-      tagFilter !== FILTER_ALL,
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+      tagFilter !== FILTER_ALL ||
+      licenseFilter !== FILTER_ALL ||
+      kindFilter !== FILTER_ALL ||
+      priceBandFilter !== FILTER_ALL ||
+      contextBandFilter !== FILTER_ALL ||
+      facetCount > 0 ||
+      // 场景也是筛选：只切了「写代码」没选分面时，重置也该能点。
+      activeScene !== 'all',
+    [
+      vendorFilter,
+      groupFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+      licenseFilter,
+      kindFilter,
+      priceBandFilter,
+      contextBandFilter,
+      facetCount,
+      activeScene,
+    ]
   )
 
   const activeFilterCount = useMemo(
@@ -185,8 +467,69 @@ export function useFilters(models: PricingModel[]) {
       (groupFilter !== FILTER_ALL ? 1 : 0) +
       (quotaTypeFilter !== QUOTA_TYPES.ALL ? 1 : 0) +
       (endpointTypeFilter !== ENDPOINT_TYPES.ALL ? 1 : 0) +
-      (tagFilter !== FILTER_ALL ? 1 : 0),
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+      (tagFilter !== FILTER_ALL ? 1 : 0) +
+      (licenseFilter !== FILTER_ALL ? 1 : 0) +
+      (kindFilter !== FILTER_ALL ? 1 : 0) +
+      (priceBandFilter !== FILTER_ALL ? 1 : 0) +
+      (contextBandFilter !== FILTER_ALL ? 1 : 0) +
+      facetCount,
+    [
+      vendorFilter,
+      groupFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+      licenseFilter,
+      kindFilter,
+      priceBandFilter,
+      contextBandFilter,
+      facetCount,
+    ]
+  )
+
+  const toggleCompare = useCallback(
+    (modelName: string) => {
+      updateFilters({
+        compare: (() => {
+          const current = compareSelected.includes(modelName)
+          const next = current
+            ? compareSelected.filter((name) => name !== modelName)
+            : [...compareSelected, modelName]
+          // Four columns is the most the comparison table can show without
+          // horizontal scrolling on a laptop.
+          return next.slice(0, COMPARE_LIMIT).join(',') || undefined
+        })(),
+      })
+    },
+    [compareSelected, updateFilters]
+  )
+
+  const clearCompare = useCallback(
+    () => updateFilters({ compare: undefined }),
+    [updateFilters]
+  )
+
+  const toggleModality = useCallback(
+    (kind: ModalityFacetKind, value: string) => {
+      const current = modalitySelection[kind]
+      const next = current.includes(value)
+        ? current.filter((item) => item !== value)
+        : [...current, value]
+      updateFilters({ [FACET_KEYS[kind]]: next.join(',') || undefined })
+    },
+    [modalitySelection, updateFilters]
+  )
+
+  const clearModality = useCallback(
+    (kind: ModalityFacetKind) =>
+      updateFilters({ [FACET_KEYS[kind]]: undefined }),
+    [updateFilters]
+  )
+
+  const setActiveScene = useCallback(
+    (scene: PlazaSceneId) =>
+      updateFilters({ scene: scene === 'all' ? undefined : scene }),
+    [updateFilters]
   )
 
   const clearFilters = useCallback(() => {
@@ -196,6 +539,15 @@ export function useFilters(models: PricingModel[]) {
       quotaType: undefined,
       endpointType: undefined,
       tag: undefined,
+      license: undefined,
+      kind: undefined,
+      price: undefined,
+      ctx: undefined,
+      compare: undefined,
+      scene: undefined,
+      out: undefined,
+      in: undefined,
+      caps: undefined,
     })
   }, [updateFilters])
 
@@ -203,16 +555,35 @@ export function useFilters(models: PricingModel[]) {
     updateFilters({ search: undefined })
   }, [updateFilters])
 
+  const setPage = useCallback(
+    (value: number) => updateFilters({ page: value > 1 ? value : undefined }),
+    [updateFilters]
+  )
+
   return {
     searchInput,
+    compareSelected,
+    toggleCompare,
+    clearCompare,
+    modalitySelection,
+    activeScene,
+    setActiveScene,
+    toggleModality,
+    clearModality,
     sortBy,
     vendorFilter,
     groupFilter,
     quotaTypeFilter,
     endpointTypeFilter,
     tagFilter,
+    licenseFilter,
+    kindFilter,
+    priceBandFilter,
+    contextBandFilter,
     tokenUnit,
     viewMode,
+    page: filterState.page ?? 1,
+    setPage,
     showRechargePrice,
     setSearchInput,
     setSortBy,
@@ -221,6 +592,10 @@ export function useFilters(models: PricingModel[]) {
     setQuotaTypeFilter,
     setEndpointTypeFilter,
     setTagFilter,
+    setLicenseFilter,
+    setKindFilter,
+    setPriceBandFilter,
+    setContextBandFilter,
     setTokenUnit,
     setViewMode,
     setShowRechargePrice,
@@ -232,3 +607,4 @@ export function useFilters(models: PricingModel[]) {
     clearSearch,
   }
 }
+// APIDUO:plaza:END

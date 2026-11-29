@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import {
   ChevronRight,
   Gauge,
@@ -498,6 +480,15 @@ function CodeSamplesSection(props: {
   return (
     <section>
       <SectionTitle icon={ScrollText}>{t('Code samples')}</SectionTitle>
+      {/* APIDUO:plaza:BEGIN */}
+      {/* The samples are generated from this model's own endpoints, so they can
+          be pasted as-is. Says so once instead of per tab. */}
+      <p className='text-muted-foreground mb-2 text-xs'>
+        {t(
+          'Ready to paste: the model name and endpoint below are this model\u2019s own.'
+        )}
+      </p>
+      {/* APIDUO:plaza:END */}
 
       <div className='flex flex-wrap items-center gap-2'>
         {endpoints.length > 1 && (
@@ -563,7 +554,15 @@ function SupportedParametersSection(props: { model: PricingModel }) {
 
   return (
     <section>
-      <SectionTitle icon={Sigma}>{t('Supported parameters')}</SectionTitle>
+      <SectionTitle icon={Sigma}>
+        {t('Supported parameters')}
+        <Badge
+          variant='outline'
+          className='ml-1 h-5 px-1.5 text-[10px] font-normal'
+        >
+          {t('Example')}
+        </Badge>
+      </SectionTitle>
       <StaticDataTable
         className={tableStyles.sectionContainer}
         headerRowClassName={tableStyles.mutedHeaderRow}
@@ -620,6 +619,11 @@ function SupportedParametersSection(props: { model: PricingModel }) {
           },
         ]}
       />
+      <p className='text-muted-foreground mt-2 text-[11px] leading-relaxed'>
+        {t(
+          'Inferred from the capabilities registered for this model. A parameter that is not listed may still work; check the endpoint documentation before relying on it.'
+        )}
+      </p>
     </section>
   )
 }
@@ -673,7 +677,15 @@ function RateLimitsSection(props: { model: PricingModel }) {
 
   return (
     <section>
-      <SectionTitle icon={Gauge}>{t('Rate limits')}</SectionTitle>
+      <SectionTitle icon={Gauge}>
+        {t('Rate limits')}
+        <Badge
+          variant='outline'
+          className='ml-1 h-5 px-1.5 text-[10px] font-normal'
+        >
+          {t('Example')}
+        </Badge>
+      </SectionTitle>
       <StaticDataTable
         className={tableStyles.sectionContainer}
         headerRowClassName={tableStyles.mutedHeaderRow}
@@ -712,6 +724,11 @@ function RateLimitsSection(props: { model: PricingModel }) {
         ]}
       />
       <p className='text-muted-foreground mt-2 text-[11px] leading-relaxed'>
+        {t(
+          'Example values, not the limits of your account. Real limits are configured per group on the gateway; check the console or your contract.'
+        )}
+      </p>
+      <p className='text-muted-foreground mt-1 text-[11px] leading-relaxed'>
         {t(
           'RPM = requests per minute, TPM = tokens per minute, RPD = requests per day. Limits apply per token group.'
         )}

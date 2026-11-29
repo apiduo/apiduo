@@ -1,24 +1,8 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { memo, useMemo, useState } from 'react'
+// APIDUO:plaza:BEGIN
+import { memo, useMemo } from 'react'
+// APIDUO:plaza:END
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -38,17 +22,27 @@ export interface ModelCardGridProps {
   tokenUnit?: TokenUnit
   showRechargePrice?: boolean
   selectedGroup?: string
+  // APIDUO:plaza:BEGIN
+  compareSelected?: string[]
+  onToggleCompare?: (modelName: string) => void
+  /** 页码由 URL 驱动；不给就是第 1 页。 */
+  page?: number
+  onPageChange?: (page: number) => void
+  onOpenApi?: (modelName: string) => void
+  // APIDUO:plaza:END
 }
 
 export const ModelCardGrid = memo(function ModelCardGrid(
   props: ModelCardGridProps
 ) {
   const { t } = useTranslation()
-  const [page, setPage] = useState(1)
   const pageSize = DEFAULT_PRICING_PAGE_SIZE
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const totalPages = Math.max(1, Math.ceil(props.models.length / pageSize))
-  const currentPage = Math.min(page, totalPages)
+  // APIDUO:plaza:BEGIN
+  // 页码是受控的：来自地址栏，翻页写回 URL，分享出去的链接才是同一页。
+  const currentPage = Math.min(Math.max(1, props.page ?? 1), totalPages)
+  // APIDUO:plaza:END
 
   const pagedModels = useMemo(() => {
     const start = (currentPage - 1) * pageSize
@@ -91,9 +85,13 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     return null
   }
 
+  // APIDUO:plaza:BEGIN
+  const compareSelected = new Set(props.compareSelected ?? [])
+  // Two columns from xl up: a plaza card carries price, context and
+  // endpoints, and three of them per row squeezed the labels.
   return (
     <div className='flex flex-col gap-4 sm:gap-5'>
-      <div className='grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3'>
+      <div className='grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2'>
         {pagedModels.map((model) => (
           <ModelCard
             key={model.id ?? model.model_name}
@@ -105,6 +103,9 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             selectedGroup={props.selectedGroup}
             perf={perfMap.get(model.model_name || '')}
             onClick={props.onModelClick}
+            onOpenApi={props.onOpenApi}
+            compareSelected={compareSelected.has(model.model_name || '')}
+            onToggleCompare={props.onToggleCompare}
           />
         ))}
       </div>
@@ -122,7 +123,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              onClick={() => props.onPageChange?.(Math.max(1, currentPage - 1))}
               disabled={currentPage <= 1}
               className='gap-1.5'
             >
@@ -134,7 +135,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               variant='outline'
               size='sm'
               onClick={() =>
-                setPage((current) => Math.min(totalPages, current + 1))
+                props.onPageChange?.(Math.min(totalPages, currentPage + 1))
               }
               disabled={currentPage >= totalPages}
               className='gap-1.5'
@@ -147,4 +148,5 @@ export const ModelCardGrid = memo(function ModelCardGrid(
       )}
     </div>
   )
+  // APIDUO:plaza:END
 })

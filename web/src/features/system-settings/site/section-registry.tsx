@@ -1,38 +1,18 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { SystemInfoSection } from '../general/system-info-section'
+// APIDUO:artifact-storage:END
+// APIDUO:login-skin:BEGIN
+import { LoginThemeSection } from '@/features/apiduo-login/login-theme-section'
+// APIDUO:observability:END
+// APIDUO:mcp-panel:BEGIN
+import { McpSection } from '@/features/mcp'
 import { NavAppsSection } from '@/features/nav-apps/admin/nav-apps-section'
+
+import { SystemInfoSection } from '../general/system-info-section'
 // APIDUO:appearance:BEGIN
 import { AppearanceSettingsSection } from '../integrations/appearance-settings-section'
 // APIDUO:appearance:END
 // APIDUO:artifact-storage:BEGIN
 import { ArtifactStorageSettingsSection } from '../integrations/artifact-storage-settings-section'
-// APIDUO:artifact-storage:END
-// APIDUO:login-skin:BEGIN
-import { LoginThemeSection } from '@/features/apiduo-login/login-theme-section'
-// APIDUO:login-skin:END
-// APIDUO:observability:BEGIN
-import { ObservabilitySection } from './observability-section'
-// APIDUO:observability:END
-// APIDUO:mcp-panel:BEGIN
-import { McpSection } from '@/features/mcp'
-// APIDUO:mcp-panel:END
+// APIDUO:plaza-scenes:END
 import {
   parseHeaderNavModules,
   parseSidebarModulesAdmin,
@@ -44,6 +24,12 @@ import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+// APIDUO:login-skin:END
+// APIDUO:observability:BEGIN
+import { ObservabilitySection } from './observability-section'
+// APIDUO:mcp-panel:END
+// APIDUO:plaza-scenes:BEGIN
+import { PlazaScenesSection } from './plaza-scenes-section'
 
 const SITE_SECTIONS = [
   {
@@ -153,6 +139,18 @@ const SITE_SECTIONS = [
     build: () => <McpSection />,
   },
   // APIDUO:mcp-panel:END
+  // APIDUO:plaza-scenes:BEGIN
+  {
+    // The plaza's scene chips describe the product catalog, but the editor is
+    // an operator surface apiduo added, so it belongs to the Extensions group
+    // rather than to upstream's console content.
+    id: 'plaza-scenes',
+    titleKey: 'Model plaza scenes',
+    build: (settings: SiteSettings) => (
+      <PlazaScenesSection data={settings['console_setting.plaza_scenes']} />
+    ),
+  },
+  // APIDUO:plaza-scenes:END
 ] as const
 
 export type SiteSectionId = (typeof SITE_SECTIONS)[number]['id']

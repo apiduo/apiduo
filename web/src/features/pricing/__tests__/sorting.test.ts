@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, test } from 'vitest'
 
 import { SORT_OPTIONS } from '../constants'
@@ -156,4 +138,18 @@ test('sorts a plugin model by the token price its ordinary requests pay', () => 
     'expr-fixed',
     'expr-task',
   ])
+})
+
+test('sorts by popularity with unknown usage last', () => {
+  // 调用量来自日志聚合：新上架或日志缺失的模型没有这个字段，必须沉底而不是
+  // 被当成 0 混在末尾按名字排列（那样看起来像"有个模型没人用"）。
+  const traffic = [
+    pricingModel('quiet', { usage_tokens: 10 }),
+    pricingModel('unknown', {}),
+    pricingModel('busy', { usage_tokens: 900 }),
+    pricingModel('mid', { usage_tokens: 100 }),
+  ]
+  expect(
+    sortModels(traffic, SORT_OPTIONS.POPULAR).map((m) => m.model_name)
+  ).toEqual(['busy', 'mid', 'quiet', 'unknown'])
 })

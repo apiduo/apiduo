@@ -1,0 +1,2163 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型广场 · 产品原型</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --bg:#f6f6f4; --surface:#fff; --surface-2:#fbfbfa; --surface-3:#f2f2f0;
+  --line:rgba(18,20,24,.09); --line-strong:rgba(18,20,24,.18);
+  --text:#15161a; --text-2:#5f636b; --text-3:#8b9099;
+  --brand:#2f5cf6; --brand-weak:#edf1ff; --brand-line:rgba(47,92,246,.35);
+  --ok:#0f8a5f; --ok-weak:#e6f5ee; --warn:#a5620a; --warn-weak:#fdf2e0;
+  --bad:#bf3a2b; --bad-weak:#fdeeeb;
+  --radius:14px; --radius-sm:9px;
+  --shadow:0 1px 2px rgba(16,24,40,.05), 0 8px 24px -18px rgba(16,24,40,.35);
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+}
+html[data-theme="dark"]{
+  --bg:#0d0f13; --surface:#15181e; --surface-2:#191d24; --surface-3:#1f242c;
+  --line:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.22);
+  --text:#eef0f4; --text-2:#a2a8b3; --text-3:#767d89;
+  --brand:#7c97ff; --brand-weak:#1b2440; --brand-line:rgba(124,151,255,.38);
+  --ok:#4ec596; --ok-weak:#12291f; --warn:#e0a44a; --warn-weak:#2a2113;
+  --bad:#f08a7a; --bad-weak:#2c1916;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 12px 30px -20px rgba(0,0,0,.7);
+}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--text); overflow-x:hidden; font:400 14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:inherit;text-decoration:none}
+h1,h2,h3,h4,p{margin:0}
+.mono{font-family:var(--mono)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* top bar */
+.topbar{position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
+.topbar-in{max-width:1560px;margin:0 auto;padding:0 24px;height:58px;display:flex;align-items:center;gap:28px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:-.01em;font-size:15px}
+.mark{width:22px;height:22px;border-radius:7px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-size:12px;font-weight:700}
+.nav{display:flex;gap:4px;margin-left:8px}
+.nav a{padding:7px 11px;border-radius:8px;color:var(--text-2);font-size:13.5px}
+.nav a:hover{background:var(--surface-3);color:var(--text)}
+.nav a[aria-current]{color:var(--text);background:var(--surface-3);font-weight:500}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.icon-btn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--text-2);border:1px solid transparent}
+.icon-btn:hover{background:var(--surface-3);color:var(--text)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);font-size:13px}
+.btn:hover{border-color:var(--line-strong);background:var(--surface-2)}
+.btn.primary{background:var(--text);color:var(--bg);border-color:var(--text)}
+.btn.primary:hover{opacity:.9}
+.btn.ghost{border-color:transparent;color:var(--text-2)}
+.btn.ghost:hover{background:var(--surface-3);color:var(--text)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+
+/* hero */
+.hero{max-width:1560px;margin:0 auto;padding:44px 24px 22px}
+.hero h1{font-size:clamp(28px,4vw,42px);line-height:1.12;letter-spacing:-.03em;font-weight:650}
+.hero .lead{margin-top:10px;color:var(--text-2);font-size:14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.hero .lead b{color:var(--text);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-size:11.5px;background:var(--surface-3);color:var(--text-2);border:1px solid var(--line)}
+.pill.demo{background:var(--warn-weak);color:var(--warn);border-color:transparent}
+.searchrow{display:flex;gap:10px;margin-top:22px;max-width:760px}
+.search{flex:1;position:relative}
+.search input{width:100%;height:44px;border-radius:12px;border:1px solid var(--line-strong);background:var(--surface);padding:0 42px 0 40px;font-size:14px;outline:none;box-shadow:var(--shadow)}
+.search input:focus{border-color:var(--brand-line);box-shadow:0 0 0 3px var(--brand-weak)}
+.search .mag{position:absolute;left:14px;top:13px;color:var(--text-3)}
+.search kbd{position:absolute;right:12px;top:12px;font:11px var(--mono);color:var(--text-3);border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:var(--surface-2)}
+.scenes{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.scene{padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:12.5px;color:var(--text-2)}
+.scene:hover{border-color:var(--line-strong);color:var(--text)}
+.scene[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+
+/* layout */
+.shell{max-width:1560px;margin:0 auto;padding:0 24px 120px;display:grid;grid-template-columns:236px minmax(0,1fr);gap:26px;align-items:start}
+.filters{position:sticky;top:74px;max-height:calc(100vh - 96px);overflow:auto;padding-right:4px}
+.fgroup{padding:11px 0;border-bottom:1px solid var(--line)}
+.fgroup:first-child{padding-top:4px}
+.fgroup h4{font-size:12px;font-weight:600;color:var(--text-3);letter-spacing:.02em;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.fgroup h4 a{font-size:11.5px;color:var(--brand);font-weight:400}
+.fitem{display:flex;align-items:center;gap:7px;padding:3px 6px;border-radius:6px;font-size:13px;color:var(--text-2);cursor:pointer}
+.fitem:hover{background:var(--surface-3);color:var(--text)}
+.fitem input{appearance:none;width:14px;height:14px;border:1px solid var(--line-strong);border-radius:4px;margin:0;display:grid;place-items:center;flex:none}
+.fitem input:checked{background:var(--text);border-color:var(--text)}
+.fitem input:checked::after{content:"";width:6px;height:3px;border-left:1.5px solid var(--bg);border-bottom:1.5px solid var(--bg);transform:rotate(-45deg) translateY(-1px)}
+.fitem .n{margin-left:auto;font-size:11.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.fitem.radio input{border-radius:50%}
+.fitem.radio input:checked{background:var(--text);box-shadow:inset 0 0 0 3px var(--surface)}
+.fchip{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;color:var(--text-2);margin:0 6px 6px 0;background:var(--surface)}
+.fchip[aria-pressed="true"]{background:var(--brand-weak);border-color:var(--brand-line);color:var(--brand)}
+.foot-note{font-size:11.5px;color:var(--text-3);line-height:1.6;padding:14px 0}
+
+/* toolbar */
+.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:2px 0 14px}
+.count{font-size:13px;color:var(--text-2)}
+.count b{color:var(--text);font-weight:600}
+.seg{display:flex;background:var(--surface-3);border-radius:9px;padding:2px}
+.seg button{height:28px;padding:0 11px;border-radius:7px;font-size:12.5px;color:var(--text-2)}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow);font-weight:500}
+.spacer{flex:1}
+.select{height:32px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);padding:0 28px 0 10px;font-size:12.5px;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);background-position:calc(100% - 14px) 14px,calc(100% - 9px) 14px;background-size:5px 5px;background-repeat:no-repeat}
+.groupbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:7px 10px;margin-bottom:14px}
+.groupbar b{color:var(--text)}
+.groupbar .hint{margin-left:auto;color:var(--text-3);font-size:11.5px}
+
+/* cards */
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media(max-width:1280px){.grid{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 16px 12px;transition:border-color .15s,box-shadow .15s;position:relative}
+.card:hover{border-color:var(--line-strong);box-shadow:var(--shadow)}
+.card.expanded{grid-column:1/-1}
+.card.expanded .desc,.card.expanded .pricebox,.card.expanded .perf,.card.expanded .tagrow{max-width:820px}
+.card.expanded .card-foot .btn.primary{margin-left:0}
+.card-head{display:flex;gap:11px;align-items:flex-start}
+.avatar{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:600;flex:none;background:var(--surface-3);color:var(--text-2);border:1px solid var(--line);overflow:hidden}
+.avatar svg{width:22px;height:22px}
+.card-title{min-width:0;flex:1}
+.card-title h3{font-size:15px;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:7px;flex-wrap:wrap;line-height:1.3}
+.card-sub{margin-top:3px;font-size:12px;color:var(--text-2);display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.card-sub .dot-sep{color:var(--text-3)}
+.dep{font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--warn-weak);color:var(--warn);border:1px solid transparent;font-weight:500}
+.pick{width:20px;height:20px;border:1px solid var(--line-strong);border-radius:6px;display:grid;place-items:center;flex:none;margin-top:2px}
+.pick input{appearance:none;width:100%;height:100%;margin:0}
+.pick:has(input:checked){background:var(--text);border-color:var(--text)}
+.pick:has(input:checked)::after{content:"";width:8px;height:4px;border-left:1.6px solid var(--bg);border-bottom:1.6px solid var(--bg);transform:rotate(-45deg) translateY(-1px);position:absolute}
+.pick{position:relative}
+.desc{font-size:12.5px;color:var(--text-2);margin-top:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.55;min-height:38px}
+.desc-none{color:var(--text-3)}
+.tagrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tag{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--surface-3);color:var(--text-2)}
+.tag.ab{background:var(--brand-weak);color:var(--brand)}
+.tag.more{background:transparent;color:var(--text-3);border:1px dashed var(--line-strong)}
+.pricebox{margin-top:13px;border-top:1px solid var(--line);padding-top:11px;display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.pitem .k{display:block;font-size:11px;color:var(--text-3);margin-bottom:1px}
+.pitem .v{font-size:15.5px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.pitem .v .c{font-size:11px;font-weight:400;color:var(--text-3);margin-left:2px}
+.pfrom{margin-left:auto;text-align:right;font-size:11.5px;color:var(--text-3);line-height:1.5}
+.pfrom b{display:block;color:var(--text-2);font-weight:500;font-size:12px}
+.perf{margin-top:11px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-2);flex-wrap:wrap}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.dot.warn{background:var(--warn)}
+.dot.none{background:var(--text-3)}
+.qbadge{font-size:10.5px;min-width:16px;height:16px;padding:0 4px;border-radius:4px;display:inline-grid;place-items:center;font-weight:600}
+.qbadge.A{background:var(--ok-weak);color:var(--ok)}
+.qbadge.B{background:var(--warn-weak);color:var(--warn)}
+.qbadge.C{background:var(--surface-3);color:var(--text-2)}
+.card-foot{margin-top:12px;display:flex;align-items:center;gap:8px}
+.card-foot .btn.sm{height:29px}
+
+/* route table */
+.routes{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.rhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.rhead span{font-size:12px;font-weight:500}
+.rhead small{font-size:11px;color:var(--text-3)}
+.rtable-wrap{overflow-x:auto}
+.rtable{width:100%;min-width:560px;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.rtable th{text-align:left;font-weight:400;font-size:11px;color:var(--text-3);padding:5px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.rtable td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+.rtable tr:last-child td{border-bottom:0}
+.rtable tr.cheap td{background:color-mix(in srgb,var(--ok-weak) 55%,transparent)}
+.rtable .sup{font-weight:500}
+.rtable .alias{font:11px var(--mono);color:var(--text-3);margin-left:5px}
+.rtable .sub{display:block;font-size:10.5px;color:var(--text-3);margin-top:1px}
+.rtable .p{white-space:nowrap}
+.rtable .p i{font-style:normal;color:var(--text-3);font-size:10.5px;margin:0 3px 0 6px}
+.rtable .p i:first-child{margin-left:0}
+.disc{font-size:11px;padding:1px 5px;border-radius:4px;background:var(--ok-weak);color:var(--ok);white-space:nowrap}
+.disc.over{background:var(--bad-weak);color:var(--bad)}
+.disc.full{background:var(--surface-3);color:var(--text-3)}
+.nodata{color:var(--text-3)}
+
+
+/* modality icons */
+.mi{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;background:var(--surface-3);color:var(--text-2);flex:none}
+.mi svg{width:13px;height:13px;display:block}
+.mi.out{background:var(--text);color:var(--bg)}
+.modflow{display:inline-flex;align-items:center;gap:3px;vertical-align:-5px}
+.modflow .arrow{color:var(--text-2);font-size:12px;font-weight:500;margin:0 2px}
+.fitem .mi{width:16px;height:16px;background:transparent;color:var(--text-2)}
+.fitem .mi svg{width:14px;height:14px}
+.mi-row{display:inline-flex;align-items:center;gap:2px}
+.lg{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
+/* capability / status / matrix / docs */
+.status{font-size:10.5px;padding:1px 6px;border-radius:5px;font-weight:500;border:1px solid transparent}
+.status.ga{background:var(--ok-weak);color:var(--ok)}
+.status.preview{background:var(--brand-weak);color:var(--brand)}
+.status.deprecated{background:var(--warn-weak);color:var(--warn)}
+.proto{font-family:var(--mono);font-size:11px;color:var(--text-3)}
+.cap{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--brand-weak);color:var(--brand)}
+.cap.dim{background:var(--surface-3);color:var(--text-3)}
+.aliases{font-size:11.5px;color:var(--text-3);font-family:var(--mono)}
+.matrix-wrap{border:1px solid var(--line);border-radius:14px;overflow:auto;background:var(--surface)}
+.mx{width:100%;min-width:860px;border-collapse:separate;border-spacing:0;font-size:12.5px;font-variant-numeric:tabular-nums}
+.mx th,.mx td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.mx thead th{position:sticky;top:0;background:var(--surface-2);font-size:11px;font-weight:500;color:var(--text-2);z-index:2}
+.mx th:first-child,.mx td:first-child{text-align:left;position:sticky;left:0;background:var(--surface);z-index:1;min-width:196px}
+.mx thead th:first-child{background:var(--surface-2);z-index:3}
+.mx tbody tr:hover td{background:var(--surface-2)}
+.mx tbody tr:hover td:first-child{background:var(--surface-2)}
+.mx .yes{color:var(--ok);font-weight:600}
+.mx .no{color:var(--line-strong)}
+.mx .sub{display:block;font-size:11px;color:var(--text-3);font-weight:400}
+.doc-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.doc-method{font:11px var(--mono);padding:2px 6px;border-radius:5px;background:var(--surface-3);color:var(--text-2)}
+.doc-path{font:12px var(--mono);color:var(--text)}
+.doc-meta{font-size:11.5px;color:var(--text-3);margin-left:auto}
+.ptable{width:100%;border-collapse:collapse;font-size:12px}
+.ptable th{text-align:left;font-weight:400;font-size:11px;color:var(--text-3);padding:6px;border-bottom:1px solid var(--line)}
+.ptable td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.ptable td.n{font-family:var(--mono);white-space:nowrap}
+.ptable td.ex{font-family:var(--mono);font-size:11px;color:var(--text-2);overflow-wrap:anywhere}
+.ptable td.d{color:var(--text-2)}
+.ptable .req{font-size:10.5px;color:var(--bad);margin-left:4px}
+.ptable tr.off td{opacity:.45}
+.ptable tr.off td.n::after{content:"不支持";font-size:10px;color:var(--bad);margin-left:6px;opacity:1}
+.difflist{border-left:2px solid var(--warn);background:var(--warn-weak);padding:8px 10px;border-radius:0 8px 8px 0;font-size:12px;color:var(--warn);margin:8px 0}
+.difflist ul{margin:4px 0 0;padding-left:16px}
+.errline{display:flex;gap:10px;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--line)}
+.errline:last-child{border-bottom:0}
+.errline code{font:11px var(--mono);color:var(--bad);width:44px;flex:none}
+
+/* new / discount */
+.tag.new{background:var(--brand-weak);color:var(--brand);font-size:9.5px;font-weight:600;letter-spacing:.04em;padding:1px 5px;border-radius:4px}
+.offprice{display:block;font-size:10.5px;color:var(--text-3);margin-top:1px;letter-spacing:-.01em}
+.offprice s{text-decoration-thickness:1px;opacity:.85}
+.off-badge{display:inline-block;background:var(--ok-weak);color:var(--ok);font-size:11px;font-weight:600;padding:1px 6px;border-radius:5px}
+.off-badge.full{background:var(--surface-3);color:var(--text-3);font-weight:400}
+.tokline{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3);margin-bottom:8px;flex-wrap:wrap}
+.tokline b{color:var(--text-2);font-weight:500}
+/* code tabs & try-it */
+.code-tabs{display:flex;align-items:center;gap:4px;margin-bottom:6px}
+.code-tabs button{padding:3px 8px;border-radius:6px;font-size:12px;color:var(--text-2)}
+.code-tabs button:hover{background:var(--surface-3);color:var(--text)}
+.code-tabs button[aria-pressed="true"]{background:var(--surface-3);color:var(--text);font-weight:500}
+.tryit{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface-2)}
+.tryit textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font:12px/1.6 var(--mono);padding:8px;resize:vertical;outline:none}
+.tryit textarea:focus{border-color:var(--brand-line);box-shadow:0 0 0 3px var(--brand-weak)}
+.tryit-bar{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.tryit-note{font-size:11px;color:var(--text-3);margin-left:auto}
+.tryopt{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2)}
+.tryopt select{border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:11.5px;padding:2px 5px;outline:none}
+.tryopt select:focus{border-color:var(--brand-line)}
+.tryopt input[type=checkbox]{accent-color:var(--brand);margin:0}
+.pill.warn{background:var(--warn-weak);color:var(--warn)}
+.epbar{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;padding-bottom:9px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.epbar-label{font-size:11.5px;color:var(--text-3);padding-top:6px;flex:none}
+.epchips{display:flex;gap:6px;flex-wrap:wrap}
+.epchip{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;border:1px solid var(--line);border-radius:8px;padding:5px 9px;background:var(--surface);cursor:pointer;text-align:left;line-height:1.35}
+.epchip b{font-size:11.5px;font-weight:500;color:var(--text)}
+.epchip span{font-family:var(--mono);font-size:10px;color:var(--text-3)}
+.epchip:hover{border-color:var(--line-strong)}
+.epchip[aria-pressed="true"]{border-color:var(--brand-line);background:var(--brand-weak)}
+.epchip[aria-pressed="true"] b{color:var(--brand)}
+.epnote{font-size:11px;color:var(--text-3);line-height:1.6;margin:-2px 0 10px}
+.tin{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font:12px var(--mono);padding:7px 8px;outline:none}
+.tin:focus{border-color:var(--brand-line);box-shadow:0 0 0 3px var(--brand-weak)}
+.resp-note{font-size:11px;color:var(--text-3);padding:6px 10px;border-top:1px dashed var(--line);display:flex;gap:6px;align-items:center}
+.resp-note b{color:var(--text-2);font-weight:500}
+#sseOut{white-space:pre;overflow:auto;font-size:10.5px;line-height:1.6}
+.sse-live{font-size:13px;line-height:1.8;padding:12px 14px 14px;color:var(--text);white-space:pre-wrap;min-height:58px}
+.sse-caret{display:inline-block;width:7px;height:15px;background:var(--brand);vertical-align:-2px;animation:blink 1s step-end infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+details.sse-raw{border-top:1px dashed var(--line)}
+details.sse-raw summary{cursor:pointer;font-size:11px;color:var(--text-3);padding:6px 10px;list-style:none}
+details.sse-raw summary::-webkit-details-marker{display:none}
+details.sse-raw summary::before{content:'\25B8 ';font-size:9px}
+details.sse-raw[open] summary::before{content:'\25BE '}
+details.sse-raw pre{margin:0;border:0;border-radius:0;max-height:200px;white-space:pre;overflow:auto;font-size:10.5px}
+.resp{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.resp-head{display:flex;gap:12px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--text-2)}
+.resp-status{padding:1px 6px;border-radius:4px;font-weight:600;font-size:11px}
+.resp-status.ok{background:var(--ok-weak);color:var(--ok)}
+.resp-status.bad{background:var(--bad-weak);color:var(--bad)}
+.resp pre{margin:0;border:0;border-radius:0;max-height:220px;overflow:auto}
+/* ticker */
+.ticker{background:var(--surface);border-bottom:1px solid var(--line);overflow:hidden}
+.ticker-in{max-width:1560px;margin:0 auto;padding:0 24px;height:34px;display:flex;align-items:center;gap:12px;font-size:12px;color:var(--text-2)}
+.ticker-label{flex:none;color:var(--text-3);font-size:11.5px;display:inline-flex;align-items:center;gap:5px}
+.ticker-view{flex:1;min-width:0;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 20px,#000 calc(100% - 20px),transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 20px,#000 calc(100% - 20px),transparent)}
+.ticker-track{display:flex;gap:26px;width:max-content;animation:tk 52s linear infinite;will-change:transform}
+.ticker:hover .ticker-track,.ticker:focus-within .ticker-track{animation-play-state:paused}
+@keyframes tk{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.tk{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;color:var(--text-2)}
+.tk:hover{color:var(--text)}
+.tk-date{font-family:var(--mono);font-size:11px;color:var(--text-3)}
+.tk-kind{font-size:10.5px;padding:0 5px;border-radius:4px;font-weight:500}
+.tk-kind.up{background:var(--brand-weak);color:var(--brand)}
+.tk-kind.price{background:var(--ok-weak);color:var(--ok)}
+.tk-kind.down{background:var(--warn-weak);color:var(--warn)}
+.ticker-date{flex:none;font-size:11px;color:var(--text-3);font-family:var(--mono)}
+@media(max-width:640px){.ticker-date{display:none}.ticker-in{padding:0 14px}}
+@media(prefers-reduced-motion:reduce){.ticker-track{animation:none;flex-wrap:wrap;width:auto;gap:8px 20px}.ticker-view{mask-image:none;-webkit-mask-image:none}}
+@media(max-width:640px){.ticker-track{animation-duration:80s}}
+/* hero stats / rank / eyebrow */
+.eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--text-3);font-weight:500;margin-bottom:8px}
+.stats{display:flex;gap:40px;align-items:flex-end;flex-wrap:wrap;margin-top:22px}
+.stat b{display:block;font-size:clamp(26px,3vw,34px);line-height:1.05;letter-spacing:-.035em;font-weight:600;font-variant-numeric:tabular-nums}
+.stat span{display:block;margin-top:3px;font-size:12px;color:var(--text-3)}
+.stats .pill{margin-bottom:6px}
+.rank-tag{display:inline-block;background:var(--text);color:var(--bg);font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;letter-spacing:.02em;vertical-align:1px;margin-right:7px}
+.tag.oss{background:transparent;border:1px dashed var(--line-strong);color:var(--text-3);font-size:10.5px}
+.scene .cn{margin-left:5px;font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.scene[aria-pressed="true"] .cn{color:color-mix(in srgb,var(--bg) 65%,var(--text))}
+/* final polish */
+.drawer-scrim{position:fixed;inset:0;background:rgba(10,12,16,.42);z-index:74;opacity:0;pointer-events:none;transition:opacity .2s}
+.drawer-scrim.show{opacity:1;pointer-events:auto}
+.filter-head{display:none;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:13px;font-weight:500}
+.site-foot{max-width:1560px;margin:0 auto;padding:28px 24px 40px;border-top:1px solid var(--line);display:flex;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--text-3)}
+.site-foot b{color:var(--text-2);font-weight:500}
+.empty-art{margin:0 auto 14px;width:56px;height:56px;color:var(--text-3);opacity:.7}
+.card-title{cursor:pointer}
+.card-title:hover h3{text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+@media(max-width:1024px){.filter-head{display:flex}}
+/* empty */
+.empty{border:1px dashed var(--line-strong);border-radius:var(--radius);padding:56px 24px;text-align:center;color:var(--text-2)}
+.empty h3{font-size:15px;color:var(--text);font-weight:600;margin-bottom:6px}
+.empty p{font-size:13px;margin-bottom:16px}
+.empty .sug{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+
+/* compare tray */
+.tray{position:fixed;left:50%;bottom:22px;transform:translate(-50%,140%);z-index:60;background:var(--surface);border:1px solid var(--line-strong);border-radius:14px;box-shadow:0 18px 50px -18px rgba(16,24,40,.4);padding:10px 12px;display:flex;align-items:center;gap:10px;transition:transform .22s cubic-bezier(.2,.8,.2,1);max-width:calc(100vw - 32px)}
+.tray.show{transform:translate(-50%,0)}
+.tray .mini{display:flex;gap:6px;flex-wrap:wrap}
+.mini-chip{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;background:var(--surface-3);font-size:12px}
+.mini-chip button{color:var(--text-3);font-size:14px;line-height:1}
+.mini-chip button:hover{color:var(--bad)}
+
+/* sheet */
+.scrim{position:fixed;inset:0;background:rgba(10,12,16,.42);z-index:70;opacity:0;pointer-events:none;transition:opacity .2s}
+.scrim.show{opacity:1;pointer-events:auto}
+.sheet{position:fixed;top:0;right:0;height:100dvh;width:min(640px,100vw);background:var(--surface);border-left:1px solid var(--line);z-index:80;transform:translateX(102%);transition:transform .26s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
+.sheet.show{transform:none}
+html.no-anim *,html.no-anim *::before,html.no-anim *::after{transition:none!important;animation:none!important}
+.sheet-head{padding:18px 20px 0;border-bottom:1px solid var(--line)}
+.sheet-top{display:flex;gap:12px;align-items:flex-start}
+.sheet-top .avatar{width:42px;height:42px;border-radius:11px}
+.sheet-top h2{font-size:17px;font-weight:600;letter-spacing:-.01em}
+.sheet-close{margin-left:auto}
+.tabs{display:flex;gap:2px;margin-top:14px}
+.tabs button{padding:8px 11px;font-size:13px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--text);border-color:var(--text);font-weight:500}
+.sheet-body{padding:18px 20px 28px;overflow:auto;flex:1}
+.sheet-body h5{font-size:12px;color:var(--text-3);font-weight:600;margin:18px 0 8px;letter-spacing:.02em}
+.sheet-body h5:first-child{margin-top:0}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:8px 12px;font-size:13px}
+.kv dt{color:var(--text-2)}
+.kv dd{margin:0}
+.code{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:12px;font:12px/1.7 var(--mono);overflow-x:auto;white-space:pre-wrap;word-break:break-word;color:var(--text)}
+.copyline{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:6px}
+.copyline span{font-size:12px;color:var(--text-2)}
+.calc{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--surface-2)}
+.calc .row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;color:var(--text-2);margin-bottom:10px}
+.calc input[type=range]{width:100%;accent-color:var(--text)}
+.calc .total{font-size:22px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:4px}
+.calc .total small{font-size:12px;color:var(--text-3);font-weight:400}
+.perfbar{display:flex;align-items:center;gap:10px;font-size:12px;margin:9px 0}
+.perfbar .lab{width:96px;color:var(--text-2);flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:7px;border-radius:4px;background:var(--surface-3);flex:1;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok)}
+.bar i.low{background:var(--warn)}
+.bar i.none{background:repeating-linear-gradient(90deg,var(--line-strong) 0 4px,transparent 4px 8px)}
+.perfbar .num{width:52px;text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+
+/* modal */
+.modal{position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;padding:24px}
+.modal.show{display:flex}
+.modal-bg{position:absolute;inset:0;background:rgba(10,12,16,.5)}
+.modal-card{position:relative;background:var(--surface);border-radius:16px;border:1px solid var(--line);width:min(920px,100%);max-height:86dvh;overflow:auto;box-shadow:0 30px 80px -30px rgba(0,0,0,.5)}
+.modal-head{display:flex;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surface);z-index:2}
+.modal-head h3{font-size:15px;font-weight:600}
+.modal-head .btn{margin-left:auto}
+.modal-body{padding:18px 20px 24px}
+.cmp{width:100%;border-collapse:collapse;font-size:12.5px}
+.cmp th,.cmp td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.cmp thead th{font-size:13px;font-weight:600;position:sticky;top:0;background:var(--surface)}
+.cmp tbody th{font-weight:400;color:var(--text-2);width:120px;white-space:nowrap}
+.cmp td.best{background:var(--ok-weak);font-weight:600}
+.cmp .muted{color:var(--text-3)}
+
+/* notes */
+.notes{font-size:13.5px;line-height:1.75;color:var(--text-2);max-width:760px}
+.notes h4{font-size:13px;color:var(--text);margin:20px 0 6px;font-weight:600}
+.notes ol,.notes ul{margin:0;padding-left:20px}
+.notes li{margin-bottom:5px}
+.notes code{font:12px var(--mono);background:var(--surface-3);padding:1px 5px;border-radius:4px;color:var(--text)}
+.notes .bad{border-left:2px solid var(--bad);padding-left:12px;margin:6px 0}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:96px;transform:translate(-50%,20px);background:var(--text);color:var(--bg);padding:8px 14px;border-radius:9px;font-size:12.5px;opacity:0;pointer-events:none;transition:.2s;z-index:100}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:1024px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .filters{position:fixed;inset:0 auto 0 0;width:min(320px,86vw);background:var(--surface);z-index:75;padding:18px;transform:translateX(-102%);transition:transform .24s;max-height:none;border-right:1px solid var(--line)}
+  .filters.show{transform:none}
+  .mobile-filter{display:inline-flex}
+}
+@media(min-width:1025px){.mobile-filter{display:none}}
+@media(max-width:640px){
+  .topbar-in{padding:0 14px;gap:12px}
+  #notesBtn{display:none}
+  .groupbar .hint{display:none}
+  .hero .lead{font-size:13px;gap:6px 10px}
+  .nav{display:none}
+  .hero{padding:26px 14px 16px}
+  .shell{padding:0 14px 120px}
+  .grid{gap:10px}
+  .card{padding:14px 13px 10px}
+  .pricebox{gap:14px}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand"><span class="mark">M</span>模型广场</div>
+    <nav class="nav">
+      <a href="#" aria-current="page">广场</a>
+      <a href="#">排行榜</a>
+      <a href="#">用量</a>
+      <a href="#">文档</a>
+    </nav>
+    <div class="top-right">
+      <button class="btn ghost sm" id="notesBtn">设计说明</button>
+      <button class="icon-btn" id="themeBtn" aria-label="切换主题">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+      </button>
+      <button class="btn sm primary">接入 API</button>
+    </div>
+  </div>
+</header>
+
+<div class="ticker" id="ticker" aria-label="最近更新">
+  <div class="ticker-in">
+    <span class="ticker-label">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+      最近更新
+    </span>
+    <div class="ticker-view"><div class="ticker-track" id="tickerTrack"></div></div>
+    <span class="ticker-date">截至 11-24</span>
+  </div>
+</div>
+
+<section class="hero">
+  <div class="eyebrow">Model catalog · pricing · contracts</div>
+  <h1>模型广场</h1>
+  <p style="margin-top:10px;color:var(--text-2);font-size:14px;max-width:640px">一个入口看清模型的能干什么、多少钱、走哪条线路。价格按分组倍率实时折算。</p>
+  <div class="stats">
+    <div class="stat"><b>94</b><span>个模型</span></div>
+    <div class="stat"><b>231</b><span>条线路</span></div>
+    <div class="stat"><b>18</b><span>个端点</span></div>
+    <div class="stat"><b>4</b><span>类供应商</span></div>
+    <span class="pill demo">原型 · 示例数据</span>
+  </div>
+  <div class="searchrow">
+    <label class="search">
+      <svg class="mag" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+      <input id="q" type="search" placeholder="搜模型名、厂商、能力或端点，例如「deepseek」「视频」「函数调用」" autocomplete="off">
+      <kbd>/</kbd>
+    </label>
+  </div>
+  <div class="scenes" id="scenes"></div>
+</section>
+
+<main class="shell">
+  <div class="drawer-scrim" id="filterScrim"></div>
+  <aside class="filters" id="filters">
+    <div class="filter-head"><span>筛选</span><button class="btn sm ghost" id="filterClose">关闭</button></div>
+  </aside>
+  <section>
+    <div class="toolbar">
+      <button class="btn sm mobile-filter" id="mFilter">筛选</button>
+      <div class="count" id="count"></div>
+      <div class="spacer"></div>
+      <div class="seg" id="viewSeg">
+        <button data-view="card" aria-pressed="true">卡片</button>
+        <button data-view="table" aria-pressed="false">表格</button>
+        <button data-view="matrix" aria-pressed="false">能力矩阵</button>
+      </div>
+      <button class="btn sm" id="shareBtn" title="复制当前筛选状态的链接">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9.5 14.5 14.5 9.5"/><path d="M11 6.5 12.6 5a4.2 4.2 0 0 1 6 6L17 12.5"/><path d="M13 17.5 11.4 19a4.2 4.2 0 0 1-6-6L7 11.5"/></svg>
+        分享
+      </button>
+      <select class="select" id="sort">
+        <option value="rec">综合推荐</option>
+        <option value="price">价格从低到高</option>
+        <option value="ctx">上下文从大到小</option>
+        <option value="routes">线路数从多到少</option>
+        <option value="perf">成功率从高到低</option>
+        <option value="hot">按热度（周用量）</option>
+        <option value="new">最新上线</option>
+        <option value="disc">折扣优先</option>
+        <option value="name">名称 A–Z</option>
+      </select>
+    </div>
+    <div class="groupbar" id="groupbar"></div>
+    <div id="list"></div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <span><b>模型广场</b> · 原型</span>
+  <span>口径：94 个模型 / 231 条线路</span>
+  <span>价格快照 2026-11-24 06:47，按分组倍率折算</span>
+  <span>性能窗口 24h，样本不足显示「暂无」</span>
+  <span>示例数据，上线前需接真实字段</span>
+</footer>
+
+<div class="tray" id="tray">
+  <div class="mini" id="mini"></div>
+  <button class="btn primary sm" id="cmpBtn">开始对比</button>
+  <button class="btn ghost sm" id="cmpClear">清空</button>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="模型详情" aria-hidden="true">
+  <div class="sheet-head">
+    <div class="sheet-top">
+      <div class="avatar" id="sAvatar"></div>
+      <div style="min-width:0">
+        <h2 id="sName"></h2>
+        <div class="card-sub" id="sSub"></div>
+      </div>
+      <button class="icon-btn sheet-close" id="sClose" aria-label="关闭">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="tabs" id="sTabs">
+      <button data-tab="overview" aria-selected="true">概览</button>
+      <button data-tab="docs" aria-selected="false">接口文档</button>
+      <button data-tab="routes" aria-selected="false">线路与价格</button>
+      <button data-tab="perf" aria-selected="false">性能</button>
+    </div>
+  </div>
+  <div class="sheet-body" id="sBody"></div>
+</aside>
+
+<div class="modal" id="cmpModal" role="dialog" aria-modal="true" aria-label="模型对比">
+  <div class="modal-bg" data-close></div>
+  <div class="modal-card">
+    <div class="modal-head"><h3>对比</h3><button class="btn sm" data-close>关闭</button></div>
+    <div class="modal-body" id="cmpBody"></div>
+  </div>
+</div>
+
+<div class="modal" id="notesModal" role="dialog" aria-modal="true" aria-label="设计说明">
+  <div class="modal-bg" data-close></div>
+  <div class="modal-card">
+    <div class="modal-head"><h3>设计说明</h3><button class="btn sm" data-close>关闭</button></div>
+    <div class="modal-body">
+      <div class="notes">
+        <p>这一版按“<b>目录 + 契约</b>”重做，而不是给广场加字段。模型广场只是投影，真正的数据是三张东西：<b>身份</b>（它叫什么）、<b>能力</b>（它能干什么）、<b>契约</b>（怎么调、返回什么）。三者分开存，广场、文档、路由各取所需。</p>
+
+        <h4>一、三层与三处消费</h4>
+        <ol>
+          <li><b>身份层</b>：调用名、别名、厂商、版本、上下线状态。同一模型多个可调用名时用别名表，不再出现“231 个模型”这种口径。</li>
+          <li><b>能力层</b>：输入模态、输出模态、上下文、工具调用、JSON、视觉、推理、缓存、批量、异步 —— 全部是枚举/布尔，标签由它派生，不手工维护。</li>
+          <li><b>契约层</b>：按 <code>endpoint_type</code> 存一份（本原型 6 份，生产 18 份），模型只声明“支持哪些端点、差异在哪”。</li>
+        </ol>
+        <p>消费方：广场筛选与对比读能力层；接口文档读契约层 + 模型差异（含响应示例与重试策略）；路由与计费读 <code>model × endpoint</code>。</p>
+        <p><b>多端点不等于多协议。</b>同一模型可能有多个可调用入口（<code>seedance-video</code>、<code>volc-seedance-video</code>、<code>minimax-h3-video-official</code>），多数共用同一套参数形状，只是路由与配额不同。所以契约按<b>协议</b>存（6 份），入口按<b>渠道能力</b>列（18 个），两者是多对一。用户先选协议（决定参数与计费口径），再选入口（决定走哪条路），而不是从 18 个端点里挑。</p>
+
+        <h4>二、十三条具体决策</h4>
+        <ol>
+          <li>计数写“94 个模型 · 231 条线路”，口径分开。</li>
+          <li>卡片与矩阵同时展示“输入 → 输出”：ASR 是「音 → 文」，图生视频是「文+图 → 视」，不靠一个“多模态”标签含糊过去。</li>
+          <li>卡片能力标签由 <code>caps[]</code> 渲染，不具备的能力在详情里以灰态呈现，而不是从标签字符串里猜。</li>
+          <li>文档按协议渲染，模型差异单独列一块；差异为空时明确写“与协议默认一致”。</li>
+          <li>无样本显示“暂无数据”与灰点，不显示 0%，不参与排序。</li>
+          <li>计费形态决定价格字段：token 给输入/输出/缓存，视频给 ¥/秒，图片给 ¥/张。</li>
+          <li>折扣带适用项，高于官方价显示“溢价”而不是假装折扣。</li>
+          <li>筛选、排序、视图写进 URL，同一条链接能复现同一屏，便于评审与复现问题。</li>
+          <li>沙箱不设登录门槛：本地模拟不花钱、不落日志、不归属任何人，登录只应加在真实调用上。</li>
+          <li>多入口默认选最标准的那条：跳过图生 / 多模态 / 官方直连 / 查询 / 旧版本，其余折叠成可切换的按钮，切换后路径、参数、示例、沙箱一起变。</li>
+          <li>入口决定参数的可用性：文生视频入口把 <code>image</code> 划掉，图生视频入口把 <code>image</code> 设为必填，查询入口没有请求体也不单独计费。</li>
+          <li>官方价与折扣并列：每列给“官方 ¥x”锚点，右侧给“1.5 折”徽章，不让用户自己算省了多少。</li>
+          <li>上新有日期：NEW 只在上线 30 天内出现，悬停显示具体日期，避免“永远 NEW”。</li>
+        </ol>
+
+        <h4>三、被否掉的做法</h4>
+        <ul>
+          <li class="bad"><b>每模型手写一份文档</b>：94 份必然过期，改一个参数要改 94 处。文档必须是契约的渲染物。</li>
+          <li class="bad"><b>用标签当能力分类</b>：回答不了“支持 200K 且有 function calling 的模型有哪些”，也无法校验。</li>
+          <li class="bad"><b>把模型按线路平铺</b>（现网 tokease）：首屏 9 卡只有 3 个模型。</li>
+          <li class="bad"><b>性能与限流用模拟值</b>：用户拿真实压测第一次就能证伪，代价是信任。</li>
+        </ul>
+
+        <h4>四、维护成本</h4>
+        <p>契约按协议数增长（6 → 18），不按模型数（94）增长；新增模型只补 4 个字段：描述、标签、上下文、能力勾选。能力矩阵、筛选、文档三处自动跟随，不需要各改一次。</p>
+
+        <h4>五、数据来源与虚构边界</h4>
+        <p style="font-size:12.5px;color:var(--text-3)">18 个入口到 6 套协议的映射（<code>ENDPOINT_META</code>）是按入口命名归并的演示值：阿里、腾讯云的视频入口被归入方舟形状，属<b>假设</b>，上线前需要用真实上游文档逐个核对 <code>method / path / 参数</code>。</p>
+        <p>模型名、厂商、标签、线路、供应商类型、质量等级、折扣、TPM/RPM 来自 <code>tokease.cn/api/pricing</code> 2026-11-24 06:47 快照（94 / 231）。<b>价格、上下文、能力布尔、成功率、首字延迟、别名与端点契约均为原型示例</b>，用于验证信息结构与交互；上线前需接真实字段。</p>
+
+        <h4>六、沙箱与真实调用的边界</h4>
+        <p>页面上的「试一试」是<b>契约驱动的本地模拟</b>：不发网络请求，但校验顺序、响应结构、错误码、用量与费用都按真实链路的口径生成，可以拿它验证请求形状与计费理解。因为不花钱、不落日志、不归属任何人，它<b>不需要登录</b>——登录是为了归属与计费，模拟两样都不产生。</p>
+        <ul>
+          <li><b>会做</b>：JSON 与必填校验、上下文 / max_tokens / 尺寸 / 时长校验、401 / 429 / 500 / 504 故障注入、usage 与按最低价线路的费用、确定性 request id（同一请求可复现）。</li>
+          <li><b>不做</b>：真实上游调用、真实 TPM / RPM 计数、真实网络延迟。所以模拟不替代联调，只替代“照文档猜”。</li>
+          <li><b>替换点只有一个</b>：<code>runSandbox()</code> 的函数体。上线时改成 <code>POST /api/playground/run</code>，入参与出参不变，文档渲染与响应渲染都不用动。</li>
+        </ul>
+
+        <h4>七、参考 ModelHub 之后的取舍</h4>
+        <p>吸收了三点：首页用<b>三个大数字</b>代替一行小字（模型 / 线路 / 端点）；场景入口<b>带结果计数</b>，点之前就知道会不会空；新增<b>按热度排序</b>与 TOP 标记，给“大家都用哪个”一个入口。</p>
+        <div class="bad"><b>没有吸收：</b>首页的“上新跑马灯”。它需要真实的发布源（渠道上架事件或版本清单），没有源就是编造新闻。同理，“开源 / 闭源”徽章本原型是按模型名猜的，上线必须来自目录字段并由人工确认，不能由规则推断。</div>
+
+        <h4>八、上线还缺的后端字段</h4>
+        <ol>
+          <li><code>models</code> 增列：<code>context_window</code>、<code>max_output_tokens</code>、<code>modalities_in/out</code>、<code>capabilities</code>、<code>protocol</code>、<code>released_at</code>、<code>deprecated_at</code>、<code>verified_at</code>、<code>updated_by</code>。</li>
+          <li><code>model_aliases(model_name, alias)</code>、<code>endpoint_contracts(protocol, …)</code>、<code>endpoint_entries(endpoint_type, protocol, role, overrides)</code> 三张表——入口与协议是多对一，不能压成一张。</li>
+          <li>线路级真实成功率与 P50/P95 首字（24h / 7d 双窗口 + 样本量）、真实 TPM/RPM。</li>
+          <li><code>official_price</code> 与 <code>discount_percent</code> 分离（广场要同时展示两者）；<code>pricing_version</code> 改为内容哈希。</li>
+          <li>身份层补 <code>released_at</code>、<code>license</code>（开源/闭源）、<code>weekly_tokens</code>（热度）；这些决定 NEW、标签与排序。</li>
+          <li>埋点：广场曝光 → 详情 → 创建 Key → 首调用；搜索零结果、筛选零结果。</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+window.PLAZA_DATA = {"models":[{"i":"kimi-k3","n":"kimi-k3","v":"月之暗面","m":"text","t":["文本","多模态","热门"],"c":256,"d":"Kimi K3 是 月之暗面（Moonshot AI） 于 2026 年 7 月 推出的 开源多模态大语言模型，也是首个开放权重的 3T 级 模型。主要优势为超长 100 万上下文、原生多模态理解、智能体编程及复杂知识工作能力，在代码开发、长文档分析、多步骤推理和自动化工作流等任务中表现突出，并采用全新的 Kimi Delta Attention 架构提升长上下文推理效率。适用于智能体开发、软件工程、科研分析、企业知识管理及复杂任务自动化等场景。","st":"ga","caps":["tool","json","stream","vision","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"moonshotai/kimi-k3","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"C","sr":98.5,"tt":2.9,"tpm":50000000,"rpm":500,"dp":39.0,"pi":1.79,"po":8.957,"pc":0.177,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":null,"tt":null,"tpm":50000000,"rpm":500,"dp":42.0,"pi":1.928,"po":9.646,"pc":0.191,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":99.41,"tt":3.5,"tpm":50000000,"rpm":500,"dp":44.0,"pi":2.02,"po":10.105,"pc":0.2,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":50000000,"rpm":500,"dp":49.0,"pi":2.249,"po":11.253,"pc":0.223,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":98.25,"tt":2.8,"tpm":50000000,"rpm":300,"dp":50.0,"pi":2.295,"po":11.483,"pc":0.227,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":97.26,"tt":2.0,"tpm":50000000,"rpm":500,"dp":54.0,"pi":2.479,"po":12.401,"pc":0.245,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":97.26,"tt":4.7,"tpm":50000000,"rpm":500,"dp":54.0,"pi":2.479,"po":12.401,"pc":0.245,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":97.26,"tt":0.4,"tpm":50000000,"rpm":500,"dp":54.0,"pi":2.479,"po":12.401,"pc":0.245,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":97.26,"tt":3.2,"tpm":50000000,"rpm":500,"dp":54.0,"pi":2.479,"po":12.401,"pc":0.245,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.13,"tt":4.9,"tpm":50000000,"rpm":500,"dp":56.0,"pi":2.57,"po":12.861,"pc":0.254,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.13,"tt":2.7,"tpm":50000000,"rpm":500,"dp":56.0,"pi":2.57,"po":12.861,"pc":0.254,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.13,"tt":0.9,"tpm":50000000,"rpm":500,"dp":56.0,"pi":2.57,"po":12.861,"pc":0.254,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":50000000,"rpm":500,"dp":59.0,"pi":2.708,"po":13.55,"pc":0.268,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":null,"tt":null,"tpm":50000000,"rpm":500,"dp":59.0,"pi":2.708,"po":13.55,"pc":0.268,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.17,"tt":1.3,"tpm":null,"rpm":300,"dp":80.0,"pi":3.672,"po":18.373,"pc":0.363,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":50000000,"rpm":500,"dp":98.0,"pi":4.498,"po":22.506,"pc":0.445,"u":"M"},{"s":"AIDC","a":"P0","q":null,"sr":98.57,"tt":3.0,"tpm":null,"rpm":null,"dp":100.0,"pi":4.59,"po":22.966,"pc":0.454,"u":"M"}],"mo":32768,"hits":0.2,"tps":30,"oss":true,"rel":"2026-11-19","new":true,"off":{"i":4.59,"o":22.967,"c":0.4538}},{"i":"glm-5-3","n":"glm-5.3","v":"智谱","m":"text","t":["文本","热门"],"c":200,"d":"官方原厂提供，所有参数一致","st":"ga","caps":["tool","json","stream","cache","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5.3","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"B","sr":98.57,"tt":3.6,"tpm":100000000,"rpm":500,"dp":28.0,"pi":0.61,"po":2.136,"pc":0.153,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":98.57,"tt":3.6,"tpm":50000000,"rpm":500,"dp":28.0,"pi":0.61,"po":2.136,"pc":0.153,"u":"M"},{"s":"AIDC","a":"P0","q":"A","sr":98.77,"tt":3.7,"tpm":50000000,"rpm":1000,"dp":32.0,"pi":0.698,"po":2.442,"pc":0.174,"u":"M"},{"s":"AIDC","a":"P0","q":"A","sr":98.77,"tt":3.7,"tpm":50000000,"rpm":1000,"dp":32.0,"pi":0.698,"po":2.442,"pc":0.174,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":99.59,"tt":4.3,"tpm":30000000,"rpm":100,"dp":39.0,"pi":0.85,"po":2.976,"pc":0.213,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":97.27,"tt":2.6,"tpm":5000000,"rpm":500,"dp":42.0,"pi":0.916,"po":3.205,"pc":0.229,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":97.3,"tt":2.7,"tpm":30000000,"rpm":500,"dp":43.0,"pi":0.937,"po":3.281,"pc":0.234,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":99.75,"tt":4.4,"tpm":30000000,"rpm":100,"dp":52.0,"pi":1.134,"po":3.968,"pc":0.283,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.91,"tt":3.8,"tpm":30000000,"rpm":600,"dp":54.0,"pi":1.177,"po":4.12,"pc":0.294,"u":"M"},{"s":"官转","a":"P0","q":"C","sr":99.79,"tt":4.4,"tpm":30000000,"rpm":50,"dp":64.0,"pi":1.395,"po":4.883,"pc":0.349,"u":"M"},{"s":"官转","a":"P0","q":"C","sr":97.25,"tt":2.6,"tpm":50000000,"rpm":500,"dp":65.0,"pi":1.417,"po":4.96,"pc":0.354,"u":"M"},{"s":"官转","a":"P0","q":"B","sr":97.56,"tt":2.9,"tpm":2000000,"rpm":100,"dp":92.0,"pi":2.006,"po":7.02,"pc":0.501,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":99.23,"tt":4.0,"tpm":2000000,"rpm":100,"dp":100.0,"pi":2.18,"po":7.63,"pc":0.545,"u":"M"}],"mo":8192,"hits":1.2,"tps":28,"oss":true,"rel":"2026-01-08","new":false,"off":{"i":2.179,"o":7.629,"c":0.5464}},{"i":"glm-5-3-flash","n":"glm-5.3-flash","v":"智谱","m":"text","t":["文本","多模态","热门"],"c":200,"d":"GLM-5.3-Flash 是智谱最新的原生多模态模型，擅长coding和agent任务","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"zhipu/glm-5.3-flash","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"C","sr":null,"tt":null,"tpm":5000000,"rpm":100,"dp":41.0,"pi":0.59,"po":2.066,"pc":0.17,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":97.35,"tt":3.6,"tpm":10000000,"rpm":100,"dp":45.0,"pi":0.648,"po":2.268,"pc":0.186,"u":"M"},{"s":"企业中转站","a":"P0","q":"B","sr":97.35,"tt":2.7,"tpm":5000000,"rpm":100,"dp":45.0,"pi":0.648,"po":2.268,"pc":0.186,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":97.35,"tt":1.8,"tpm":5000000,"rpm":100,"dp":45.0,"pi":0.648,"po":2.268,"pc":0.186,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":null,"tt":null,"tpm":10000000,"rpm":100,"dp":54.0,"pi":0.778,"po":2.722,"pc":0.224,"u":"M"},{"s":"AIDC","a":"P0","q":"A","sr":null,"tt":null,"tpm":5000000,"rpm":100,"dp":54.0,"pi":0.778,"po":2.722,"pc":0.224,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.76,"tt":4.9,"tpm":5000000,"rpm":100,"dp":64.0,"pi":0.922,"po":3.226,"pc":0.265,"u":"M"},{"s":"官转","a":"P0","q":"C","sr":98.76,"tt":3.1,"tpm":10000000,"rpm":100,"dp":64.0,"pi":0.922,"po":3.226,"pc":0.265,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":97.55,"tt":2.8,"tpm":10000000,"rpm":100,"dp":92.0,"pi":1.325,"po":4.637,"pc":0.381,"u":"M"},{"s":"官转","a":"P0","q":"B","sr":99.75,"tt":4.4,"tpm":2000000,"rpm":100,"dp":100.0,"pi":1.44,"po":5.04,"pc":0.414,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":99.75,"tt":5.1,"tpm":5000000,"rpm":100,"dp":100.0,"pi":1.44,"po":5.04,"pc":0.414,"u":"M"}],"mo":16384,"hits":1.8,"tps":100,"oss":true,"rel":"2026-11-17","new":true,"off":{"i":1.439,"o":5.039,"c":0.4146}},{"i":"kimi-k3-1-pro","n":"kimi-k3.1-pro","v":"月之暗面","m":"text","t":["文本","多模态"],"c":256,"d":"Kimi K3.1 包括原厂提供、词元工厂自部署及聚合分发平台提供，TTFT等性能存在差距，但均通过K3.1测试题测试及监控。","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"moonshotai/kimi-k3.1-pro","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":97.66,"tt":2.4,"tpm":50000000,"rpm":1000,"dp":33.0,"pi":2.772,"po":14.5,"pc":0.277,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":99.64,"tt":3.6,"tpm":50000000,"rpm":1000,"dp":45.0,"pi":3.78,"po":19.772,"pc":0.378,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":99.07,"tt":3.3,"tpm":50000000,"rpm":3000,"dp":50.0,"pi":4.2,"po":21.969,"pc":0.42,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.07,"tt":3.4,"tpm":50000000,"rpm":2000,"dp":50.0,"pi":4.2,"po":21.969,"pc":0.42,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.64,"tt":4.6,"tpm":20000000,"rpm":300,"dp":52.0,"pi":4.368,"po":22.848,"pc":0.437,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":98.94,"tt":3.2,"tpm":30000000,"rpm":500,"dp":57.0,"pi":4.788,"po":25.045,"pc":0.479,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":98.34,"tt":2.3,"tpm":5000000,"rpm":500,"dp":100.0,"pi":8.4,"po":43.938,"pc":0.84,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":98.34,"tt":2.8,"tpm":50000000,"rpm":500,"dp":100.0,"pi":8.4,"po":43.938,"pc":0.84,"u":"M"},{"s":"AIDC","a":"P0","q":null,"sr":98.34,"tt":2.8,"tpm":null,"rpm":null,"dp":100.0,"pi":8.4,"po":43.938,"pc":0.84,"u":"M"}],"mo":32768,"hits":0.9,"tps":113,"oss":true,"rel":"2026-09-07","new":false,"off":{"i":8.4,"o":43.939,"c":0.8394}},{"i":"seedance-2-0","n":"Seedance 2.0","v":"字节跳动","m":"video","t":["视频","热门"],"c":null,"d":"满血版，openai接口方式，uP和bc1渠道为运营商版本不支持4k","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/Seedance 2.0","eps":["seedance-video","volc-seedance-video","volc-seedance-video-v1"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":70.0,"pi":0.181,"po":null,"pc":null,"u":"s"},{"s":"官转","a":"P0","q":"A","sr":97.37,"tt":2.3,"tpm":null,"rpm":10000,"dp":72.0,"pi":0.186,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":98.98,"tt":3.2,"tpm":null,"rpm":600,"dp":73.0,"pi":0.188,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"C","sr":97.31,"tt":2.2,"tpm":null,"rpm":600,"dp":77.0,"pi":0.199,"po":null,"pc":null,"u":"s"},{"s":"公有云","a":"P0","q":"B","sr":97.7,"tt":2.5,"tpm":null,"rpm":600,"dp":79.0,"pi":0.204,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":98.53,"tt":2.9,"tpm":null,"rpm":800,"dp":81.0,"pi":0.209,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"C","sr":99.39,"tt":3.5,"tpm":null,"rpm":1,"dp":120.0,"pi":0.31,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"C","sr":99.39,"tt":3.5,"tpm":null,"rpm":1,"dp":120.0,"pi":0.31,"po":null,"pc":null,"u":"s"}],"hits":1.7,"tps":63,"oss":false,"rel":"2026-11-04","new":true,"off":{"i":0.259,"o":null,"c":null}},{"i":"glm-5-2","n":"glm-5.2","v":"智谱","m":"text","t":["文本","热门"],"c":200,"d":"GLM-5.2 是面向长任务时代的旗舰模型。支持真正可用的 1M 上下文，实测可承载项目级工程上下文，长程任务执行更稳定、工程规范遵循更可靠，开发场景成功率进一步提升。一次任务即可完成“从需求到多端可部署产物”的完整开发链路。","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5.2","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"C","sr":98.11,"tt":2.7,"tpm":2000000,"rpm":80,"dp":39.0,"pi":1.096,"po":3.836,"pc":0.274,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":10000000,"rpm":100,"dp":40.0,"pi":1.124,"po":3.934,"pc":0.281,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":98.71,"tt":2.8,"tpm":5000000,"rpm":100,"dp":49.0,"pi":1.377,"po":4.819,"pc":0.344,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":97.75,"tt":2.5,"tpm":5000000,"rpm":100,"dp":54.0,"pi":1.517,"po":5.311,"pc":0.379,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":98.71,"tt":2.9,"tpm":5000000,"rpm":100,"dp":56.0,"pi":1.574,"po":5.508,"pc":0.393,"u":"M"},{"s":"官转","a":"P0","q":"B","sr":99.12,"tt":3.4,"tpm":5000000,"rpm":100,"dp":100.0,"pi":2.81,"po":9.835,"pc":0.702,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":99.12,"tt":4.6,"tpm":5000000,"rpm":100,"dp":100.0,"pi":2.81,"po":9.835,"pc":0.702,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":98.26,"tt":3.1,"tpm":2000000,"rpm":80,"dp":104.0,"pi":2.922,"po":10.228,"pc":0.73,"u":"M"}],"mo":8192,"hits":3.0,"tps":62,"oss":true,"rel":"2026-10-04","new":false,"off":{"i":2.81,"o":9.836,"c":0.7026}},{"i":"deepseek-v4-1-flash","n":"deepseek-v4.1-flash","v":"DeepSeek","m":"text","t":["文本","多模态","热门"],"c":128,"d":"此模型为10月17日之前的老版本V4.1 flash，目前存量8000万TPM不再扩增，新版本请见v4.1 1017版本","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"deepseek/deepseek-v4.1-flash","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":50000000,"rpm":1000,"dp":17.5,"pi":0.226,"po":0.903,"pc":0.011,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.24,"tt":3.8,"tpm":50000000,"rpm":1000,"dp":20.5,"pi":0.264,"po":1.058,"pc":0.013,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":10000000,"rpm":500,"dp":27.5,"pi":0.355,"po":1.419,"pc":0.018,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":97.82,"tt":2.8,"tpm":30000000,"rpm":500,"dp":34.0,"pi":0.439,"po":1.754,"pc":0.022,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.74,"tt":4.2,"tpm":5000000,"rpm":500,"dp":35.0,"pi":0.452,"po":1.806,"pc":0.023,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":97.58,"tt":2.5,"tpm":5000000,"rpm":500,"dp":40.0,"pi":0.516,"po":2.064,"pc":0.026,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.07,"tt":3.4,"tpm":5000000,"rpm":500,"dp":50.0,"pi":0.645,"po":2.58,"pc":0.032,"u":"M"}],"mo":16384,"hits":1.7,"tps":119,"oss":true,"rel":"2026-11-06","new":true,"off":{"i":1.291,"o":5.16,"c":0.0629}},{"i":"deepseek-v4-flash-0731","n":"deepseek-v4-flash-0731","v":"DeepSeek","m":"text","t":["文本","热门"],"c":128,"d":"2026年7月31日发布的deepseek v4 flash版本，分为原厂和词元工厂版本。原厂即将下线","st":"deprecated","caps":["tool","json","stream","cache","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"deepseek/deepseek-v4-flash-0731","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":98.56,"tt":3.1,"tpm":10000000,"rpm":500,"dp":11.5,"pi":0.103,"po":0.414,"pc":0.005,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":99.83,"tt":3.4,"tpm":10000000,"rpm":500,"dp":40.0,"pi":0.36,"po":1.44,"pc":0.018,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.09,"tt":3.0,"tpm":10000000,"rpm":500,"dp":49.0,"pi":0.441,"po":1.764,"pc":0.022,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":10000000,"rpm":500,"dp":50.0,"pi":0.45,"po":1.8,"pc":0.023,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":99.0,"tt":2.3,"tpm":5000000,"rpm":200,"dp":80.0,"pi":0.72,"po":2.88,"pc":0.036,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.48,"tt":2.9,"tpm":10000000,"rpm":500,"dp":100.0,"pi":0.9,"po":3.6,"pc":0.045,"u":"M"}],"mo":16384,"hits":1.2,"tps":92,"oss":true,"rel":"2025-12-27","new":false,"off":{"i":0.896,"o":3.6,"c":0.0435}},{"i":"deepseek-v4-flash","n":"deepseek-v4-flash","v":"DeepSeek","m":"text","t":["文本","热门"],"c":128,"d":"jd4 后缀的目标模型不存在 `/v1/responses` 接口，访问该接口返回 404，造成业务处理故障。","st":"ga","caps":["tool","json","stream","cache","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"deepseek/deepseek-v4-flash","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":30000000,"rpm":500,"dp":12.0,"pi":0.185,"po":0.739,"pc":0.009,"u":"M"},{"s":"企业中转站","a":"P0","q":"B","sr":97.71,"tt":3.4,"tpm":30000000,"rpm":500,"dp":35.0,"pi":0.539,"po":2.156,"pc":0.027,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":98.75,"tt":3.1,"tpm":5000000,"rpm":500,"dp":44.0,"pi":0.678,"po":2.71,"pc":0.034,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":99.7,"tt":4.4,"tpm":30000000,"rpm":500,"dp":49.0,"pi":0.755,"po":3.018,"pc":0.038,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":10000000,"rpm":500,"dp":52.0,"pi":0.801,"po":3.203,"pc":0.04,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":98.04,"tt":3.7,"tpm":10000000,"rpm":500,"dp":59.0,"pi":0.909,"po":3.634,"pc":0.045,"u":"M"}],"mo":16384,"hits":2.0,"tps":103,"oss":true,"rel":"2026-07-29","new":false,"off":{"i":1.542,"o":6.158,"c":0.075}},{"i":"minimax-h3","n":"MiniMax-H3","v":"Minimax","m":"video","t":["文本","视频","热门"],"c":null,"d":"H3是目前官方和自部署差距较大模型，官方原厂和聚合平台都是官方透传，词元工厂存在剪枝，但量化精度依然是BF16，折扣低至2.4折","st":"ga","caps":["async","image_in"],"proto":"minimax-video","min":["text","image"],"mout":["video"],"alias":"minimax/MiniMax-H3","eps":["minimax-h3-video","minimax-h3-video-official","minimax-h3-video-official-query"],"r":[{"s":"AIDC","a":"P0","q":"B","sr":99.23,"tt":3.4,"tpm":null,"rpm":90,"dp":15.0,"pi":0.056,"po":null,"pc":null,"u":"s"},{"s":"AIDC","a":"P0","q":"B","sr":99.23,"tt":3.4,"tpm":null,"rpm":90,"dp":15.0,"pi":0.056,"po":null,"pc":null,"u":"s"},{"s":"AIDC","a":"P0","q":"B","sr":97.3,"tt":2.2,"tpm":null,"rpm":100,"dp":55.0,"pi":0.207,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":99.8,"tt":3.7,"tpm":null,"rpm":100,"dp":60.0,"pi":0.226,"po":null,"pc":null,"u":"s"},{"s":"官转","a":"P0","q":"A","sr":99.09,"tt":3.3,"tpm":null,"rpm":100,"dp":64.0,"pi":0.241,"po":null,"pc":null,"u":"s"},{"s":"AIDC","a":"P0","q":"B","sr":98.67,"tt":3.0,"tpm":null,"rpm":80,"dp":125.0,"pi":0.47,"po":null,"pc":null,"u":"s"}],"hits":0.5,"tps":56,"oss":false,"rel":"2026-11-22","new":true,"off":{"i":0.373,"o":null,"c":null}},{"i":"kimi-k3-1-pro-highspeed","n":"kimi-k3.1-pro-highspeed","v":"月之暗面","m":"text","t":["文本","多模态"],"c":256,"d":"Kimi K3.1 highspeed 包括原厂提供、词元工厂自部署及聚合分发平台提供，TTFT等性能存在差距，但均通过K3.1测试题测试及监控。","st":"ga","caps":["tool","json","stream","vision","cache","batch","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"moonshotai/kimi-k3.1-pro-highspeed","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":98.32,"tt":2.8,"tpm":10000000,"rpm":300,"dp":33.0,"pi":2.798,"po":14.638,"pc":0.14,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":99.79,"tt":3.7,"tpm":20000000,"rpm":300,"dp":44.0,"pi":3.731,"po":19.517,"pc":0.187,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":97.29,"tt":2.2,"tpm":20000000,"rpm":1000,"dp":50.0,"pi":4.24,"po":22.178,"pc":0.212,"u":"M"},{"s":"AIDC","a":"P0","q":"C","sr":null,"tt":null,"tpm":20000000,"rpm":500,"dp":57.0,"pi":4.834,"po":25.283,"pc":0.242,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":98.38,"tt":2.9,"tpm":10000000,"rpm":500,"dp":100.0,"pi":8.48,"po":44.357,"pc":0.424,"u":"M"}],"mo":32768,"hits":1.5,"tps":82,"oss":true,"rel":"2026-10-13","new":false,"off":{"i":8.479,"o":44.358,"c":0.4242}},{"i":"deepseek-v4-1-flash-1017","n":"deepseek-v4.1-flash-1017","v":"DeepSeek","m":"text","t":["文本","热门"],"c":128,"d":"2026年10月17日新版本，主要有大型云服务商提供，目前可承载3-5亿TPM","st":"ga","caps":["tool","json","stream","cache","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"deepseek/deepseek-v4.1-flash-1017","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":97.77,"tt":2.6,"tpm":200000000,"rpm":10000,"dp":16.0,"pi":0.253,"po":1.011,"pc":0.013,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":99.03,"tt":3.4,"tpm":5000000,"rpm":500,"dp":20.0,"pi":0.316,"po":1.264,"pc":0.016,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":null,"tt":null,"tpm":50000000,"rpm":1000,"dp":28.0,"pi":0.442,"po":1.77,"pc":0.022,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":5000000,"rpm":500,"dp":40.0,"pi":0.632,"po":2.528,"pc":0.032,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":97.81,"tt":2.7,"tpm":50000000,"rpm":500,"dp":100.0,"pi":1.58,"po":6.32,"pc":0.079,"u":"M"}],"mo":16384,"hits":1.7,"tps":29,"oss":true,"rel":"2026-11-11","new":true,"off":{"i":1.581,"o":6.319,"c":0.0812}},{"i":"wan3-0-video","n":"wan3.0-video","v":"通义万相","m":"video","t":["视频"],"c":null,"d":"统一支持参考、编辑、复刻、驱动等多种创作功能，四模态全能参考，最长支持30秒视频生成，可解析文件、网页及复杂图片。生产级角色一致性保持。输入视频和输出视频均按时长计费，价格由输出视频分辨率决定","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/wan3.0-video","eps":["ali-video"],"r":[{"s":"官转","a":"P0","q":"A","sr":97.47,"tt":2.3,"tpm":null,"rpm":300,"dp":37.0,"pi":0.077,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":null,"tt":null,"tpm":null,"rpm":300,"dp":41.0,"pi":0.085,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":97.78,"tt":2.5,"tpm":null,"rpm":300,"dp":45.0,"pi":0.093,"po":null,"pc":null,"u":"s"},{"s":"官转","a":"P0","q":"A","sr":98.83,"tt":3.1,"tpm":null,"rpm":300,"dp":54.0,"pi":0.112,"po":null,"pc":null,"u":"s"},{"s":"AIDC","a":"P0","q":"B","sr":98.83,"tt":3.1,"tpm":null,"rpm":300,"dp":54.0,"pi":0.112,"po":null,"pc":null,"u":"s"}],"hits":0.5,"tps":107,"oss":false,"rel":"2026-04-01","new":false,"off":{"i":0.208,"o":null,"c":null}},{"i":"seedance2-5","n":"seedance2.5","v":"字节跳动","m":"video","t":["视频","热门"],"c":null,"d":"满血版，openai接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.5","eps":["seedance-video","volc-seedance-video"],"r":[{"s":"官转","a":"P0","q":"A","sr":98.31,"tt":2.8,"tpm":null,"rpm":10000,"dp":72.0,"pi":0.229,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":97.69,"tt":2.5,"tpm":null,"rpm":600,"dp":73.0,"pi":0.232,"po":null,"pc":null,"u":"s"},{"s":"公有云","a":"P0","q":"B","sr":99.31,"tt":3.4,"tpm":null,"rpm":600,"dp":79.0,"pi":0.251,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":85.0,"pi":0.27,"po":null,"pc":null,"u":"s"}],"hits":2.6,"tps":100,"oss":false,"rel":"2026-10-03","new":false,"off":{"i":0.318,"o":null,"c":null}},{"i":"seedance-2-0-chaofen","n":"Seedance 2.0-chaofen","v":"字节跳动","m":"video","t":["视频","超分","热门"],"c":null,"d":"画质超分，480p->720p，720p->1080p，1080p->4k，不支持480p，openai接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/Seedance 2.0-chaofen","eps":["seedance-video","volc-seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":50.0,"pi":0.16,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":97.3,"tt":2.2,"tpm":null,"rpm":600,"dp":51.0,"pi":0.163,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"C","sr":97.66,"tt":2.4,"tpm":null,"rpm":600,"dp":52.0,"pi":0.166,"po":null,"pc":null,"u":"s"},{"s":"公有云","a":"P0","q":"C","sr":97.66,"tt":2.4,"tpm":null,"rpm":600,"dp":52.0,"pi":0.166,"po":null,"pc":null,"u":"s"}],"hits":3.0,"tps":26,"oss":false,"rel":"2026-11-13","new":true,"off":{"i":0.32,"o":null,"c":null}},{"i":"deepseek-v4-pro","n":"deepseek-v4-pro","v":"DeepSeek","m":"text","t":["文本","热门"],"c":128,"d":"该模型为Deepseek官方在2026年4月提供，近期存在跟随官方下线可能，请以官方公告为准","st":"deprecated","caps":["tool","json","stream","cache","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"deepseek/deepseek-v4-pro","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":98.96,"tt":3.3,"tpm":10000000,"rpm":500,"dp":41.0,"pi":1.931,"po":5.793,"pc":0.097,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":99.1,"tt":3.9,"tpm":10000000,"rpm":500,"dp":49.0,"pi":2.308,"po":6.924,"pc":0.115,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":98.62,"tt":3.0,"tpm":10000000,"rpm":500,"dp":54.0,"pi":2.543,"po":7.63,"pc":0.127,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":98.87,"tt":3.1,"tpm":5000000,"rpm":200,"dp":100.0,"pi":4.71,"po":14.13,"pc":0.236,"u":"M"}],"mo":32768,"hits":2.4,"tps":73,"oss":true,"rel":"2026-10-07","new":false,"off":{"i":4.71,"o":14.129,"c":0.2366}},{"i":"deepseek-v4-pro-0813","n":"deepseek-v4-pro-0813","v":"DeepSeek","m":"text","t":["文本","热门"],"c":128,"d":"存量模型不再扩增，词易Tokease将第一时间上架deepseek v4.1 pro","st":"ga","caps":["tool","json","stream","cache","batch","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"deepseek/deepseek-v4-pro-0813","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":10000000,"rpm":100,"dp":40.0,"pi":1.872,"po":5.616,"pc":0.094,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":10000000,"rpm":100,"dp":49.0,"pi":2.293,"po":6.88,"pc":0.115,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":97.86,"tt":2.7,"tpm":10000000,"rpm":100,"dp":50.0,"pi":2.34,"po":7.02,"pc":0.117,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":98.83,"tt":3.5,"tpm":10000000,"rpm":100,"dp":74.0,"pi":3.463,"po":10.39,"pc":0.173,"u":"M"}],"mo":32768,"hits":0.8,"tps":101,"oss":true,"rel":"2026-02-24","new":false,"off":{"i":4.68,"o":14.04,"c":0.235}},{"i":"qwen3-8-max","n":"qwen3.8-max","v":"通义千问","m":"text","t":["文本","热门"],"c":256,"d":"2.4万亿参数MoE旗舰，编程与办公能力全面跃升，可自主编程十数天交付完整项目。胜任法律、金融、设计等数百种专业任务，一次对话端到端交付生产级成果。原生视觉理解贯穿规划、执行与验证全流程，支持超长文档与长视频的深度语义解析。长程任务中自主规划与闭环迭代，持续进化","st":"ga","caps":["tool","json","stream","cache","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.8-max","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":98.75,"tt":3.1,"tpm":10000000,"rpm":50,"dp":42.0,"pi":0.886,"po":2.659,"pc":0.111,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":97.52,"tt":2.3,"tpm":10000000,"rpm":500,"dp":55.0,"pi":1.16,"po":3.482,"pc":0.145,"u":"M"},{"s":"企业中转站","a":"P0","q":"C","sr":98.39,"tt":2.9,"tpm":20000000,"rpm":500,"dp":79.0,"pi":1.667,"po":5.001,"pc":0.208,"u":"M"},{"s":"公有云","a":"P0","q":"A","sr":98.7,"tt":3.0,"tpm":300000000,"rpm":500,"dp":89.0,"pi":1.878,"po":5.634,"pc":0.235,"u":"M"}],"mo":32768,"hits":0.9,"tps":51,"oss":true,"rel":"2026-11-22","new":true,"off":{"i":2.11,"o":6.331,"c":0.2643}},{"i":"seedance2-0-mini","n":"seedance2.0-mini","v":"字节跳动","m":"video","t":["视频","热门"],"c":null,"d":"openai接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.0-mini","eps":["seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":98.24,"tt":2.8,"tpm":null,"rpm":600,"dp":30.0,"pi":0.081,"po":null,"pc":null,"u":"s"},{"s":"官转","a":"P0","q":"A","sr":98.07,"tt":2.7,"tpm":null,"rpm":1000,"dp":32.0,"pi":0.086,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":null,"sr":98.45,"tt":2.9,"tpm":null,"rpm":null,"dp":36.0,"pi":0.097,"po":null,"pc":null,"u":"s"},{"s":"AIDC","a":"P0","q":"C","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":43.0,"pi":0.116,"po":null,"pc":null,"u":"s"}],"hits":1.4,"tps":52,"oss":false,"rel":"2026-10-15","new":false,"off":{"i":0.27,"o":null,"c":null}},{"i":"kimi-k2-6","n":"kimi-k2.6","v":"月之暗面","m":"text","t":["文本","多模态"],"c":256,"d":"kimi-k2.6 由月之暗面研发，支持超长上下文与多模态输入，具备智能体协作与自主执行能力","st":"ga","caps":["tool","json","stream","vision"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"moonshotai/kimi-k2.6","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":98.96,"tt":1.9,"tpm":5000000,"rpm":300,"dp":69.0,"pi":3.381,"po":14.236,"pc":0.569,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":5000000,"rpm":300,"dp":74.0,"pi":3.626,"po":15.267,"pc":0.611,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":98.95,"tt":3.2,"tpm":10000000,"rpm":500,"dp":93.0,"pi":4.557,"po":19.187,"pc":0.767,"u":"M"}],"mo":8192,"hits":3.0,"tps":24,"oss":true,"rel":"2026-05-15","new":false,"off":{"i":4.9,"o":20.632,"c":0.8246}},{"i":"mimo-v2-6-flash","n":"mimo-v2.6-flash","v":"小米","m":"text","t":["文本","多模态"],"c":128,"d":"目前Mimo v2.6 无自部署版本，仅有聚合分发平台及原厂提供2个供应通道","st":"ga","caps":["tool","json","stream","vision","cache"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"xiaomi/mimo-v2.6-flash","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":null,"sr":99.16,"tt":3.3,"tpm":null,"rpm":null,"dp":62.0,"pi":0.279,"po":0.558,"pc":0.014,"u":"M"},{"s":"官转","a":"P0","q":null,"sr":99.09,"tt":3.3,"tpm":null,"rpm":null,"dp":100.0,"pi":0.45,"po":0.9,"pc":0.023,"u":"M"},{"s":"AIDC","a":"P0","q":null,"sr":99.09,"tt":3.3,"tpm":null,"rpm":null,"dp":100.0,"pi":0.45,"po":0.9,"pc":0.023,"u":"M"}],"mo":16384,"hits":2.4,"tps":74,"oss":true,"rel":"2026-04-24","new":false,"off":{"i":0.45,"o":0.9,"c":0.0226}},{"i":"qwen3-8-flash","n":"qwen3.8-flash","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"官方原厂提供，所有参数一致","st":"ga","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.8-flash","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":98.28,"tt":3.1,"tpm":10000000,"rpm":200,"dp":42.0,"pi":0.298,"po":1.006,"pc":0.037,"u":"M"},{"s":"AIDC","a":"P0","q":"B","sr":99.06,"tt":3.3,"tpm":2000000,"rpm":200,"dp":60.0,"pi":0.426,"po":1.438,"pc":0.053,"u":"M"},{"s":"公有云","a":"P0","q":"A","sr":98.31,"tt":2.9,"tpm":5000000,"rpm":200,"dp":89.0,"pi":0.632,"po":2.133,"pc":0.079,"u":"M"}],"mo":16384,"hits":1.8,"tps":108,"oss":true,"rel":"2026-01-10","new":false,"off":{"i":0.71,"o":2.395,"c":0.0881}},{"i":"minimax-m3","n":"MiniMax-M3","v":"Minimax","m":"text","t":["文本","多模态","热门"],"c":200,"d":"MiniMax-M3 是稀宇科技（MiniMax）于 2026 年 6 月 1 日正式发布的新一代旗舰开源大模型。采用自研 MSA 稀疏注意力架构，最高支持 100 万 token 上下文，推理效率提升 15 倍以上。在 SWE-Bench Pro 编程评测中得分 59.0%，BrowseComp 智能体评测 83.5 分超越 Claude Opus 4.7，原生支持图像、视频理解与电脑桌面操作。限时折扣。","st":"ga","caps":["tool","json","stream","vision"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"minimax/MiniMax-M3","eps":["openai"],"r":[{"s":"官转","a":"P0","q":"B","sr":99.67,"tt":0.4,"tpm":10000000,"rpm":200,"dp":44.0,"pi":1.5,"po":5.992,"pc":0.3,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":5000000,"rpm":300,"dp":51.0,"pi":1.739,"po":6.945,"pc":0.348,"u":"M"},{"s":"公有云","a":"P0","q":"B","sr":98.69,"tt":3.2,"tpm":5000000,"rpm":300,"dp":54.0,"pi":1.841,"po":7.354,"pc":0.368,"u":"M"}],"mo":32768,"hits":1.3,"tps":72,"oss":true,"rel":"2025-12-27","new":false,"off":{"i":3.409,"o":13.618,"c":0.6818}},{"i":"seedance2-0-fast","n":"seedance2.0-fast","v":"字节跳动","m":"video","t":["视频","热门"],"c":null,"d":"openai接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.0-fast","eps":["seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":98.09,"tt":2.7,"tpm":null,"rpm":600,"dp":40.0,"pi":0.175,"po":null,"pc":null,"u":"s"},{"s":"官转","a":"P0","q":"A","sr":98.52,"tt":2.9,"tpm":null,"rpm":1000,"dp":43.0,"pi":0.188,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"C","sr":98.46,"tt":2.9,"tpm":null,"rpm":600,"dp":53.0,"pi":0.232,"po":null,"pc":null,"u":"s"}],"hits":3.0,"tps":23,"oss":false,"rel":"2026-04-15","new":false,"off":{"i":0.437,"o":null,"c":null}},{"i":"mimo-v2-6-pro","n":"mimo-v2.6-pro","v":"小米","m":"text","t":["文本","多模态"],"c":128,"d":"目前Mimo v2.6 无自部署版本，仅有聚合分发平台及原厂提供2个供应通道","st":"ga","caps":["tool","json","stream","vision","cache","batch","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"xiaomi/mimo-v2.6-pro","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":null,"sr":null,"tt":null,"tpm":null,"rpm":null,"dp":62.0,"pi":0.825,"po":1.649,"pc":0.041,"u":"M"},{"s":"官转","a":"P0","q":null,"sr":97.63,"tt":2.4,"tpm":null,"rpm":null,"dp":100.0,"pi":1.33,"po":2.66,"pc":0.067,"u":"M"},{"s":"AIDC","a":"P0","q":null,"sr":97.63,"tt":2.4,"tpm":null,"rpm":null,"dp":100.0,"pi":1.33,"po":2.66,"pc":0.067,"u":"M"}],"mo":32768,"hits":2.4,"tps":28,"oss":true,"rel":"2026-03-15","new":false,"off":{"i":1.331,"o":2.66,"c":0.0661}},{"i":"minimax-m2-7","n":"MiniMax-M2.7","v":"Minimax","m":"text","t":["文本"],"c":200,"d":"该模型由官方及云服务商提供，近期存在跟随官方下架的可能性，建议尽早更换到主流模型M3及M3.1","st":"deprecated","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"minimax/MiniMax-M2.7","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":99.18,"tt":7.6,"tpm":null,"rpm":null,"dp":69.0,"pi":2.063,"po":8.252,"pc":0.413,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":98.93,"tt":7.1,"tpm":10000000,"rpm":500,"dp":79.0,"pi":2.362,"po":9.448,"pc":0.472,"u":"M"}],"mo":32768,"hits":0.9,"tps":46,"oss":true,"rel":"2026-08-29","new":false,"off":{"i":2.99,"o":11.959,"c":0.5986}},{"i":"seedance2-5-huoshan","n":"seedance2.5-huoshan","v":"字节跳动","m":"video","t":["视频","热门"],"c":null,"d":"满血版，火山官方接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.5-huoshan","eps":["seedance-video","volc-seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":98.9,"tt":3.2,"tpm":null,"rpm":600,"dp":79.0,"pi":0.265,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":99.71,"tt":3.6,"tpm":null,"rpm":600,"dp":85.0,"pi":0.286,"po":null,"pc":null,"u":"s"}],"hits":2.3,"tps":73,"oss":false,"rel":"2026-01-31","new":false,"off":{"i":0.335,"o":null,"c":null}},{"i":"qwen3-7-max","n":"qwen3.7-max","v":"通义千问","m":"text","t":["文本","热门"],"c":256,"d":"","st":"ga","caps":["tool","json","stream","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.7-max","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":99.73,"tt":3.6,"tpm":50000000,"rpm":1000,"dp":42.0,"pi":0.693,"po":2.079,"pc":0.069,"u":"M"},{"s":"公有云","a":"P0","q":"A","sr":null,"tt":null,"tpm":5000000,"rpm":500,"dp":54.0,"pi":0.891,"po":2.673,"pc":0.089,"u":"M"}],"mo":32768,"hits":0.6,"tps":104,"oss":true,"rel":"2025-12-31","new":false,"off":{"i":1.65,"o":4.95,"c":0.1643}},{"i":"qwen3-8-max-0902","n":"qwen3.8-max-0902","v":"通义千问","m":"text","t":["文本","多模态"],"c":256,"d":"Qwen3.8-Max-0902（别名qwen3.8-max-2026-09-02）是qwen3.8-max的快照版本。编码深度再突破，可驾驭更复杂的工程级项目与长程自主开发；协作智能体能力显著增强，在多工具调度与端到端交付中表现更从容；视觉理解全面精进，图表推理、文档解析与多模态感知更敏锐准确。延续 100 万上下文、思考模式与完整工具生态，在更高智能水平上持续进化。","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"qwen/qwen3.8-max-0902","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"C","sr":99.11,"tt":3.4,"tpm":8000000,"rpm":500,"dp":55.0,"pi":1.073,"po":3.217,"pc":0.134,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":97.59,"tt":2.4,"tpm":8000000,"rpm":500,"dp":100.0,"pi":1.95,"po":5.848,"pc":0.244,"u":"M"}],"mo":32768,"hits":1.0,"tps":87,"oss":true,"rel":"2026-11-20","new":true,"off":{"i":1.951,"o":5.849,"c":0.2436}},{"i":"doubao-seedream-5-0-pro","n":"doubao-seedream-5-0-pro","v":"字节跳动","m":"image","t":["图片"],"c":null,"d":"官方透传，原厂提供。","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"bytedance/doubao-seedream-5-0-pro","eps":["image-generation","openai"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":99.29,"tt":3.4,"tpm":null,"rpm":500,"dp":48.0,"pi":0.028,"po":null,"pc":null,"u":"img"},{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":null,"rpm":500,"dp":64.0,"pi":0.038,"po":null,"pc":null,"u":"img"}],"hits":1.2,"tps":115,"oss":false,"rel":"2026-01-22","new":false,"off":{"i":0.058,"o":null,"c":null}},{"i":"kimi-k2-7-code","n":"kimi-k2.7-code","v":"月之暗面","m":"text","t":["文本","热门"],"c":256,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"moonshotai/kimi-k2.7-code","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":98.97,"tt":3.2,"tpm":5000000,"rpm":500,"dp":55.0,"pi":2.893,"po":12.039,"pc":0.56,"u":"M"},{"s":"官转","a":"P0","q":"B","sr":97.99,"tt":1.3,"tpm":5000000,"rpm":500,"dp":74.0,"pi":3.892,"po":16.197,"pc":0.753,"u":"M"}],"mo":8192,"hits":0.3,"tps":48,"oss":true,"rel":"2026-06-30","new":false,"off":{"i":5.26,"o":21.889,"c":1.0182}},{"i":"glm-5-4","n":"glm-5.4","v":"智谱","m":"text","t":["文本"],"c":200,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5.4","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"B","sr":99.65,"tt":3.6,"tpm":5000000,"rpm":100,"dp":40.0,"pi":1.06,"po":3.71,"pc":0.265,"u":"M"},{"s":"官转","a":"P0","q":"B","sr":99.65,"tt":3.6,"tpm":5000000,"rpm":100,"dp":40.0,"pi":1.06,"po":3.71,"pc":0.265,"u":"M"}],"mo":8192,"hits":1.0,"tps":118,"oss":true,"rel":"2026-05-11","new":false,"off":{"i":2.65,"o":9.275,"c":0.6625}},{"i":"qwen4-max","n":"qwen4-max","v":"通义千问","m":"text","t":["文本","热门"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen4-max","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"B","sr":99.23,"tt":4.7,"tpm":10000000,"rpm":500,"dp":55.0,"pi":1.232,"po":3.696,"pc":0.062,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":97.73,"tt":2.3,"tpm":5000000,"rpm":300,"dp":63.0,"pi":1.411,"po":4.234,"pc":0.071,"u":"M"}],"mo":32768,"hits":1.9,"tps":71,"oss":true,"rel":"2026-06-05","new":false,"off":{"i":2.24,"o":6.72,"c":0.1127}},{"i":"seedance2-0-huoshan","n":"seedance2.0-huoshan","v":"字节跳动","m":"video","t":["视频","热门"],"c":null,"d":"满血版，火山官方接口方式，bc4和u15渠道不支持4k","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.0-huoshan","eps":["seedance-video","volc-seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":77.0,"pi":0.344,"po":null,"pc":null,"u":"s"},{"s":"企业中转站","a":"P0","q":"B","sr":99.82,"tt":3.7,"tpm":null,"rpm":600,"dp":79.0,"pi":0.353,"po":null,"pc":null,"u":"s"}],"hits":0.7,"tps":70,"oss":false,"rel":"2026-06-21","new":false,"off":{"i":0.447,"o":null,"c":null}},{"i":"kimi-k3-video","n":"kimi-k3-video","v":"月之暗面","m":"text","t":["文本","多模态"],"c":256,"d":"kimi-k3-video 指Kimi K3支持多模态视频输入的版本，基本由高等级AI服务器自部署及官方原厂提供","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"moonshotai/kimi-k3-video","eps":["openai"],"r":[{"s":"AIDC","a":"P0","q":"B","sr":99.7,"tt":3.6,"tpm":100000000,"rpm":3000,"dp":50.0,"pi":1.73,"po":8.656,"pc":0.171,"u":"M"},{"s":"公有云","a":"P0","q":"C","sr":97.46,"tt":2.3,"tpm":null,"rpm":300,"dp":59.0,"pi":2.041,"po":10.214,"pc":0.202,"u":"M"}],"mo":32768,"hits":2.3,"tps":87,"oss":true,"rel":"2026-03-23","new":false,"off":{"i":3.46,"o":17.312,"c":0.342}},{"i":"glm-5-1","n":"glm-5.1","v":"智谱","m":"text","t":["文本","热门"],"c":200,"d":"","st":"ga","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5.1","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":98.9,"tt":2.7,"tpm":1000000,"rpm":200,"dp":69.0,"pi":1.635,"po":6.541,"pc":0.353,"u":"M"},{"s":"官转","a":"P0","q":"B","sr":97.75,"tt":2.0,"tpm":10000000,"rpm":500,"dp":74.0,"pi":1.754,"po":7.015,"pc":0.379,"u":"M"}],"mo":8192,"hits":2.7,"tps":80,"oss":true,"rel":"2026-03-18","new":false,"off":{"i":2.37,"o":9.48,"c":0.5116}},{"i":"seedance2-5-chaofen","n":"seedance2.5-chaofen","v":"字节跳动","m":"video","t":["视频","超分","热门"],"c":null,"d":"满血版，画质超分，480p->720p，720p->1080p，不支持480p，openai接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.5-chaofen","eps":["seedance-video","volc-seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":51.0,"pi":0.15,"po":null,"pc":null,"u":"s"},{"s":"公有云","a":"P0","q":"C","sr":97.43,"tt":2.3,"tpm":null,"rpm":600,"dp":52.0,"pi":0.153,"po":null,"pc":null,"u":"s"}],"hits":2.4,"tps":56,"oss":false,"rel":"2026-03-16","new":false,"off":{"i":0.294,"o":null,"c":null}},{"i":"hy3","n":"hy3","v":"腾讯","m":"text","t":["文本","热门"],"c":128,"d":"Hy3 是一种由腾讯开发的 295B 参数混合专家模型（拥有 21B 活跃参数，192 位专家，采用排名前八的路由算法）。该模型适用于推理任务、智能体工作流程以及实际生产环境中的应用。它支持可配置的推理强度设置：默认情况下采用直接思考模式；对于复杂的数学计算、编程任务或多步骤问题，则采用低强度或高强度思考模式。Hy3 拥有 256K 的上下文窗口容量，能够处理长期任务，包括更好的核心词匹配能力、多轮约束条件的跟踪功能，以及在不同智能体架构下的稳定工具调用功能。","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"tencent/hy3","eps":["openai"],"r":[{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":3000000000,"rpm":500,"dp":100.0,"pi":0.99,"po":3.973,"pc":0.249,"u":"M"},{"s":"企业中转站","a":"P0","q":null,"sr":null,"tt":null,"tpm":null,"rpm":null,"dp":100.0,"pi":0.99,"po":3.973,"pc":0.249,"u":"M"}],"mo":8192,"hits":0.3,"tps":86,"oss":true,"rel":"2026-09-21","new":false,"off":{"i":0.99,"o":3.973,"c":0.249}},{"i":"minimax-m2-5","n":"MiniMax-M2.5","v":"Minimax","m":"text","t":["文本"],"c":200,"d":"该模型由官方及云服务商提供，近期存在跟随官方下架的可能性，建议尽早更换到主流模型M3及M3.1","st":"deprecated","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"minimax/MiniMax-M2.5","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":null,"tt":null,"tpm":null,"rpm":300,"dp":54.0,"pi":1.62,"po":6.48,"pc":0.162,"u":"M"},{"s":"官转","a":"P0","q":"A","sr":98.06,"tt":1.1,"tpm":5000000,"rpm":300,"dp":74.0,"pi":2.22,"po":8.88,"pc":0.222,"u":"M"}],"mo":32768,"hits":0.2,"tps":39,"oss":true,"rel":"2026-01-08","new":false,"off":{"i":3.0,"o":12.0,"c":0.3}},{"i":"qwen3-6-plus","n":"qwen3.6-plus","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.6-plus","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.94,"tt":2.7,"tpm":5000000,"rpm":500,"dp":64.0,"pi":0.678,"po":4.117,"pc":0.069,"u":"M"}],"mo":8192,"hits":2.0,"tps":100,"oss":true,"rel":"2026-05-15","new":false,"off":{"i":1.059,"o":6.433,"c":0.1078}},{"i":"happyhorse-1-1-r2v","n":"happyhorse-1.1-r2v","v":"通义万相","m":"video","t":["视频","热门"],"c":null,"d":"HappyHorse-1.1-R2V支持参考生视频，进一步提升主体、场景风格与画面一致性的稳定保持。模型最多支持9张参考图片输入，能够更精准理解并延续创作意图，在人物、场景、风格和镜头表现上带来更强的可控性与表现力。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.1-r2v","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":99.52,"tt":3.5,"tpm":null,"rpm":300,"dp":54.0,"pi":0.108,"po":null,"pc":null,"u":"s"}],"hits":1.3,"tps":64,"oss":false,"rel":"2026-04-27","new":false,"off":{"i":0.2,"o":null,"c":null}},{"i":"qwen3-6-flash","n":"qwen3.6-flash","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.6-flash","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":null,"tt":null,"tpm":5000000,"rpm":500,"dp":64.0,"pi":0.582,"po":3.508,"pc":0.116,"u":"M"}],"mo":16384,"hits":1.3,"tps":51,"oss":true,"rel":"2026-01-13","new":false,"off":{"i":0.909,"o":5.481,"c":0.1812}},{"i":"qwen3-6-35b-a3b","n":"qwen3.6-35b-a3b","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.6-35b-a3b","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":99.47,"tt":3.5,"tpm":5000000,"rpm":500,"dp":64.0,"pi":1.043,"po":6.247,"pc":0.209,"u":"M"}],"mo":8192,"hits":2.4,"tps":104,"oss":true,"rel":"2026-06-01","new":false,"off":{"i":1.63,"o":9.761,"c":0.3266}},{"i":"kling-3-0-omni","n":"Kling-3.0-Omni","v":"可灵","m":"video","t":["视频"],"c":null,"d":"","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"kling/Kling-3.0-Omni","eps":["tencentcloud-vod-video"],"r":[{"s":"公有云","a":"P0","q":"C","sr":98.31,"tt":2.8,"tpm":null,"rpm":200,"dp":64.0,"pi":0.232,"po":null,"pc":null,"u":"s"}],"hits":1.4,"tps":113,"oss":false,"rel":"2026-05-03","new":false,"off":{"i":0.362,"o":null,"c":null}},{"i":"kling-o1","n":"Kling-O1","v":"可灵","m":"video","t":["视频"],"c":null,"d":"","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"kling/Kling-O1","eps":["tencentcloud-vod-video"],"r":[{"s":"公有云","a":"P0","q":"C","sr":99.11,"tt":3.3,"tpm":null,"rpm":200,"dp":64.0,"pi":0.232,"po":null,"pc":null,"u":"s"}],"hits":3.0,"tps":81,"oss":false,"rel":"2026-04-25","new":false,"off":{"i":0.362,"o":null,"c":null}},{"i":"happyhorse-1-0-video-edit","n":"happyhorse-1.0-video-edit","v":"通义万相","m":"video","t":["视频"],"c":null,"d":"HappyHorse-1.0-Video-Edit支持视频编辑，自然语言指令编辑视频，可参考最多5张图片局部或全局编辑视频元素，能够精准复刻视频动态过程，实现更强表现能力。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.0-video-edit","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.36,"tt":2.3,"tpm":null,"rpm":300,"dp":64.0,"pi":0.147,"po":null,"pc":null,"u":"s"}],"hits":2.2,"tps":26,"oss":false,"rel":"2026-06-13","new":false,"off":{"i":0.23,"o":null,"c":null}},{"i":"happyhorse-1-0-r2v","n":"happyhorse-1.0-r2v","v":"通义万相","m":"video","t":["视频"],"c":null,"d":"HappyHorse-1.0-R2V支持参考生视频，更加稳定的主体与场景参考，支持最多9张图片参考，能够精准保持创作意图，实现更强表现能力。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.0-r2v","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":null,"tt":null,"tpm":null,"rpm":300,"dp":64.0,"pi":0.227,"po":null,"pc":null,"u":"s"}],"hits":1.8,"tps":41,"oss":false,"rel":"2026-08-22","new":false,"off":{"i":0.355,"o":null,"c":null}},{"i":"happyhorse-1-1-i2v","n":"happyhorse-1.1-i2v","v":"通义万相","m":"video","t":["视频","热门"],"c":null,"d":"HappyHorse-1.1-I2V支持图生视频，进一步提升画面质感、动态表现与跨片段一致性。模型能够更精准地理解输入图像并延续创作意图，在人物皮肤质感、ID跨片段保持、动作流畅度、文字渲染稳定性以及音画同步上带来显著改善，输出更真实自然、细节丰富且一致性更高的高质量视频。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.1-i2v","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.55,"tt":2.4,"tpm":null,"rpm":300,"dp":54.0,"pi":0.131,"po":null,"pc":null,"u":"s"}],"hits":2.9,"tps":65,"oss":false,"rel":"2026-04-08","new":false,"off":{"i":0.243,"o":null,"c":null}},{"i":"fun-asr-flash-2026-06-15","n":"fun-asr-flash-2026-06-15","v":"通义千问","m":"audio","t":["音频","ASR"],"c":null,"d":"官方原厂提供，所有参数一致","st":"ga","caps":[],"proto":"audio-asr","min":["audio"],"mout":["text"],"alias":"qwen/fun-asr-flash-2026-06-15","eps":["ali-asr-sync"],"r":[{"s":"官转","a":"P0","q":"A","sr":99.28,"tt":3.4,"tpm":null,"rpm":600,"dp":54.0,"pi":0.0035,"po":null,"pc":null,"u":"s"}],"hits":1.9,"tps":43,"oss":false,"rel":"2026-03-20","new":false,"off":{"i":0.006,"o":null,"c":null}},{"i":"qwen-audio-3-0-asr-flash-filetrans","n":"qwen-audio-3.0-asr-flash-filetrans","v":"通义千问","m":"audio","t":["音频","ASR"],"c":null,"d":"官方原厂提供，所有参数一致","st":"ga","caps":[],"proto":"audio-asr","min":["audio"],"mout":["text"],"alias":"qwen/qwen-audio-3.0-asr-flash-filetrans","eps":["ali-asr-async","ali-asr-sync"],"r":[{"s":"官转","a":"P0","q":"A","sr":98.33,"tt":2.8,"tpm":null,"rpm":600,"dp":54.0,"pi":0.0031,"po":null,"pc":null,"u":"s"}],"hits":1.0,"tps":50,"oss":true,"rel":"2026-07-05","new":false,"off":{"i":0.006,"o":null,"c":null}},{"i":"qwen-image-3-0-pro","n":"qwen-image-3.0-pro","v":"通义万相","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"wanx/qwen-image-3.0-pro","eps":["image-generation"],"r":[{"s":"公有云","a":"P0","q":null,"sr":null,"tt":null,"tpm":null,"rpm":null,"dp":74.0,"pi":0.063,"po":null,"pc":null,"u":"img"}],"hits":2.4,"tps":44,"oss":true,"rel":"2026-02-09","new":false,"off":{"i":0.085,"o":null,"c":null}},{"i":"kling-4-0-flash","n":"kling-4.0-flash","v":"可灵","m":"video","t":["视频"],"c":null,"d":"","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"kling/kling-4.0-flash","eps":["kling-4-image-to-video","kling-4-omni-video","kling-4-tasks","kling-4-text-to-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":98.1,"tt":2.7,"tpm":null,"rpm":200,"dp":72.0,"pi":0.177,"po":null,"pc":null,"u":"s"}],"hits":1.7,"tps":60,"oss":false,"rel":"2026-10-19","new":false,"off":{"i":0.246,"o":null,"c":null}},{"i":"wan3-0-video-prime","n":"wan3.0-video-prime","v":"通义万相","m":"video","t":["视频"],"c":null,"d":"Wan3.0-Video-Prime 是万相3.0 的高速版视频生成模型，能力对齐 Wan3.0-Video 标准版，支持四模态全能参考，最长可生成30秒视频。输入视频和输出视频均按时长计费，价格由输出视频分辨率决定","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/wan3.0-video-prime","eps":["ali-video"],"r":[{"s":"AIDC","a":"P0","q":"B","sr":98.18,"tt":2.7,"tpm":null,"rpm":300,"dp":64.0,"pi":0.26,"po":null,"pc":null,"u":"s"}],"hits":2.0,"tps":75,"oss":false,"rel":"2026-06-05","new":false,"off":{"i":0.406,"o":null,"c":null}},{"i":"minimax-m3-1-flash","n":"MiniMax-M3.1-Flash","v":"Minimax","m":"text","t":["文本"],"c":200,"d":"官方原厂提供，所有参数一致。","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"minimax/MiniMax-M3.1-Flash","eps":["openai"],"r":[{"s":"官转","a":"P0","q":"A","sr":99.27,"tt":1.8,"tpm":5000000,"rpm":300,"dp":84.0,"pi":1.025,"po":4.099,"pc":0.102,"u":"M"}],"mo":32768,"hits":0.2,"tps":25,"oss":true,"rel":"2026-06-21","new":false,"off":{"i":1.22,"o":4.88,"c":0.1214}},{"i":"qwen3-6-27b","n":"qwen3.6-27b","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.6-27b","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.29,"tt":2.2,"tpm":10000000,"rpm":500,"dp":64.0,"pi":0.8,"po":4.8,"pc":0.16,"u":"M"}],"mo":8192,"hits":0.3,"tps":104,"oss":true,"rel":"2026-04-25","new":false,"off":{"i":1.25,"o":7.5,"c":0.25}},{"i":"minimax-h3-max-turbo","n":"MiniMax-H3-Max-Turbo","v":"Minimax","m":"video","t":["视频"],"c":null,"d":"官方原厂提供，所有参数一致。","st":"ga","caps":["async","image_in"],"proto":"minimax-video","min":["text","image"],"mout":["video"],"alias":"minimax/MiniMax-H3-Max-Turbo","eps":["minimax-h3-video","minimax-h3-video-official","minimax-h3-video-official-query"],"r":[{"s":"官转","a":"P0","q":"A","sr":98.15,"tt":2.7,"tpm":null,"rpm":100,"dp":103.0,"pi":0.39,"po":null,"pc":null,"u":"s"}],"hits":2.3,"tps":51,"oss":false,"rel":"2026-08-06","new":false,"off":{"i":0.379,"o":null,"c":null}},{"i":"glm-5-3-flashx","n":"glm-5.3-flashx","v":"智谱","m":"text","t":["文本","热门"],"c":200,"d":"High-speed GLM-5.3-Flash serving option for coding and agent workflows","st":"ga","caps":["tool","json","stream","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5.3-flashx","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":97.61,"tt":2.4,"tpm":40000000,"rpm":1000,"dp":34.0,"pi":0.323,"po":1.131,"pc":0.092,"u":"M"}],"mo":16384,"hits":1.1,"tps":105,"oss":true,"rel":"2026-07-06","new":false,"off":{"i":0.95,"o":3.326,"c":0.2706}},{"i":"doubao-seed-2-1-pro","n":"Doubao-Seed-2.1-pro","v":"字节跳动","m":"text","t":["文本","多模态"],"c":256,"d":"官方原厂提供，所有参数一致","st":"ga","caps":["tool","json","stream","vision","cache","batch","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"bytedance/Doubao-Seed-2.1-pro","eps":["openai"],"r":[{"s":"官转","a":"P0","q":null,"sr":98.56,"tt":3.0,"tpm":null,"rpm":null,"dp":64.0,"pi":0.954,"po":4.768,"pc":0.191,"u":"M"}],"mo":32768,"hits":1.9,"tps":95,"oss":false,"rel":"2026-03-23","new":false,"off":{"i":1.491,"o":7.45,"c":0.2984}},{"i":"doubao-seed-2-1-lite","n":"Doubao-seed-2.1-lite","v":"字节跳动","m":"text","t":["文本"],"c":256,"d":"官方原厂提供，所有参数一致。","st":"ga","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"bytedance/Doubao-seed-2.1-lite","eps":["openai"],"r":[{"s":"官转","a":"P0","q":null,"sr":98.77,"tt":3.1,"tpm":null,"rpm":null,"dp":64.0,"pi":0.256,"po":0.864,"pc":0.051,"u":"M"}],"mo":8192,"hits":1.7,"tps":69,"oss":false,"rel":"2026-08-30","new":false,"off":{"i":0.4,"o":1.35,"c":0.0797}},{"i":"glm-5","n":"glm-5","v":"智谱","m":"text","t":["文本"],"c":200,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"C","sr":97.51,"tt":3.7,"tpm":2000000,"rpm":100,"dp":54.0,"pi":1.118,"po":4.099,"pc":0.224,"u":"M"}],"mo":8192,"hits":3.0,"tps":23,"oss":true,"rel":"2026-06-21","new":false,"off":{"i":2.07,"o":7.591,"c":0.4148}},{"i":"happyhorse-1-1-t2v","n":"happyhorse-1.1-t2v","v":"通义万相","m":"video","t":["视频","热门"],"c":null,"d":"HappyHorse-1.1-T2V支持文生视频，进一步提升文本语义理解、镜头调度与动态生成表现。模型能够更精准地还原创作意图，在人物动作、场景氛围、视觉美感和物理运动上生成更流畅自然、细节丰富且一致性更高的高质量视频。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.1-t2v","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":98.52,"tt":2.9,"tpm":null,"rpm":300,"dp":54.0,"pi":0.189,"po":null,"pc":null,"u":"s"}],"hits":1.3,"tps":42,"oss":false,"rel":"2026-02-10","new":false,"off":{"i":0.35,"o":null,"c":null}},{"i":"deepseek-v3-2","n":"DeepSeek-V3.2","v":"DeepSeek","m":"text","t":["文本"],"c":128,"d":"目前剩下的为词元工厂部署版本，原厂版本已经跟随Deepseek官方计划下线。","st":"deprecated","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"deepseek/DeepSeek-V3.2","eps":["openai"],"r":[{"s":"企业中转站","a":"P0","q":"C","sr":null,"tt":null,"tpm":5000000,"rpm":100,"dp":76.0,"pi":2.006,"po":4.013,"pc":0.201,"u":"M"}],"mo":8192,"hits":1.3,"tps":40,"oss":true,"rel":"2026-09-16","new":false,"off":{"i":2.639,"o":5.28,"c":0.2645}},{"i":"minimax-h3-max","n":"MiniMax-H3-Max","v":"Minimax","m":"video","t":["视频"],"c":null,"d":"官方原厂提供，所有参数一致。","st":"ga","caps":["async","image_in"],"proto":"minimax-video","min":["text","image"],"mout":["video"],"alias":"minimax/MiniMax-H3-Max","eps":["minimax-h3-video","minimax-h3-video-official","minimax-h3-video-official-query"],"r":[{"s":"官转","a":"P0","q":"A","sr":98.57,"tt":3.0,"tpm":null,"rpm":100,"dp":103.0,"pi":0.238,"po":null,"pc":null,"u":"s"}],"hits":2.4,"tps":85,"oss":false,"rel":"2026-11-14","new":true,"off":{"i":0.231,"o":null,"c":null}},{"i":"qwen-audio-3-0-asr-flash","n":"qwen-audio-3.0-asr-flash","v":"通义千问","m":"audio","t":["音频","ASR"],"c":null,"d":"官方原厂提供，所有参数一致","st":"ga","caps":[],"proto":"audio-asr","min":["audio"],"mout":["text"],"alias":"qwen/qwen-audio-3.0-asr-flash","eps":["ali-asr-sync"],"r":[{"s":"官转","a":"P0","q":"A","sr":97.36,"tt":2.3,"tpm":null,"rpm":600,"dp":54.0,"pi":0.0013,"po":null,"pc":null,"u":"s"}],"hits":1.0,"tps":88,"oss":true,"rel":"2026-04-06","new":false,"off":{"i":0.002,"o":null,"c":null}},{"i":"seedance2-0-mini-huoshan","n":"seedance2.0-mini-huoshan","v":"字节跳动","m":"video","t":["视频"],"c":null,"d":"满血版，火山官方接口方式","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"bytedance/seedance2.0-mini-huoshan","eps":["seedance-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":99.05,"tt":3.3,"tpm":null,"rpm":600,"dp":85.0,"pi":0.233,"po":null,"pc":null,"u":"s"}],"hits":0.3,"tps":71,"oss":false,"rel":"2026-09-30","new":false,"off":{"i":0.274,"o":null,"c":null}},{"i":"minimax-h3-image","n":"MiniMax-H3-Image","v":"Minimax","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"minimax/MiniMax-H3-Image","eps":["image-generation"],"r":[{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":null,"rpm":100,"dp":85.0,"pi":0.073,"po":null,"pc":null,"u":"img"}],"hits":2.9,"tps":46,"oss":false,"rel":"2026-03-12","new":false,"off":{"i":0.086,"o":null,"c":null}},{"i":"happyhorse-1-0-i2v","n":"happyhorse-1.0-i2v","v":"通义万相","m":"video","t":["视频"],"c":null,"d":"HappyHorse-1.0-I2V支持图生视频，具备高度还原的动态画面生成能力，能够精准理解文本语义，输出流畅自然、细节丰富的高质量视频。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.0-i2v","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":null,"tt":null,"tpm":null,"rpm":300,"dp":64.0,"pi":0.196,"po":null,"pc":null,"u":"s"}],"hits":3.0,"tps":103,"oss":false,"rel":"2026-07-22","new":false,"off":{"i":0.306,"o":null,"c":null}},{"i":"vidu-q2","n":"Vidu-q2","v":"Vidu","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"vidu/Vidu-q2","eps":["tencentcloud-vod-image"],"r":[{"s":"公有云","a":"P0","q":"C","sr":98.27,"tt":2.8,"tpm":null,"rpm":200,"dp":67.0,"pi":0.077,"po":null,"pc":null,"u":"img"}],"hits":2.4,"tps":40,"oss":false,"rel":"2026-03-22","new":false,"off":{"i":0.115,"o":null,"c":null}},{"i":"kling-4-0","n":"kling-4.0","v":"可灵","m":"video","t":["视频"],"c":null,"d":"","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"kling/kling-4.0","eps":["kling-4-image-to-video","kling-4-omni-video","kling-4-tasks","kling-4-text-to-video"],"r":[{"s":"企业中转站","a":"P0","q":"B","sr":99.67,"tt":3.6,"tpm":null,"rpm":200,"dp":72.0,"pi":0.223,"po":null,"pc":null,"u":"s"}],"hits":1.1,"tps":101,"oss":false,"rel":"2026-05-01","new":false,"off":{"i":0.31,"o":null,"c":null}},{"i":"qwen3-6-flash-2026-04-16","n":"qwen3.6-flash-2026-04-16","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.6-flash-2026-04-16","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":99.51,"tt":3.5,"tpm":5000000,"rpm":500,"dp":64.0,"pi":0.346,"po":2.074,"pc":0.069,"u":"M"}],"mo":16384,"hits":2.8,"tps":31,"oss":true,"rel":"2026-02-18","new":false,"off":{"i":0.541,"o":3.241,"c":0.1078}},{"i":"kling-3-0-image","n":"Kling-3.0-image","v":"可灵","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"kling/Kling-3.0-image","eps":["tencentcloud-vod-image"],"r":[{"s":"公有云","a":"P0","q":"C","sr":null,"tt":null,"tpm":null,"rpm":200,"dp":67.0,"pi":0.034,"po":null,"pc":null,"u":"img"}],"hits":1.1,"tps":102,"oss":false,"rel":"2026-08-18","new":false,"off":{"i":0.051,"o":null,"c":null}},{"i":"qwen3-7-max-2026-05-20","n":"qwen3.7-max-2026-05-20","v":"通义千问","m":"text","t":["文本","热门"],"c":256,"d":"","st":"ga","caps":["tool","json","stream","reason"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.7-max-2026-05-20","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.54,"tt":2.6,"tpm":5000000,"rpm":200,"dp":54.0,"pi":1.172,"po":3.515,"pc":0.117,"u":"M"}],"mo":32768,"hits":0.8,"tps":59,"oss":true,"rel":"2026-07-19","new":false,"off":{"i":2.17,"o":6.509,"c":0.2167}},{"i":"qwen-image-2-0","n":"qwen-image-2.0","v":"通义千问","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"qwen/qwen-image-2.0","eps":["image-generation"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.7,"tt":2.5,"tpm":null,"rpm":20,"dp":69.0,"pi":0.058,"po":null,"pc":null,"u":"img"}],"hits":0.7,"tps":100,"oss":true,"rel":"2026-04-18","new":false,"off":{"i":0.084,"o":null,"c":null}},{"i":"qwen3-6-plus-2026-04-02","n":"qwen3.6-plus-2026-04-02","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.6-plus-2026-04-02","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.57,"tt":2.7,"tpm":5000000,"rpm":500,"dp":64.0,"pi":1.082,"po":6.51,"pc":0.216,"u":"M"}],"mo":8192,"hits":3.0,"tps":115,"oss":true,"rel":"2026-01-03","new":false,"off":{"i":1.691,"o":10.172,"c":0.3375}},{"i":"qwen-flash-character","n":"qwen-flash-character","v":"通义千问","m":"text","t":["文本"],"c":128,"d":"","st":"ga","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen-flash-character","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":97.65,"tt":2.4,"tpm":5000000,"rpm":500,"dp":64.0,"pi":0.614,"po":4.915,"pc":0.123,"u":"M"}],"mo":16384,"hits":0.4,"tps":58,"oss":true,"rel":"2026-05-02","new":false,"off":{"i":0.959,"o":7.68,"c":0.1922}},{"i":"doubao-seed-2-1-turbo","n":"Doubao-Seed-2.1-turbo","v":"字节跳动","m":"text","t":["文本","多模态"],"c":256,"d":"官方原厂提供，所有参数一致","st":"ga","caps":["tool","json","stream","vision","cache"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"bytedance/Doubao-Seed-2.1-turbo","eps":["openai"],"r":[{"s":"官转","a":"P0","q":null,"sr":99.11,"tt":3.3,"tpm":null,"rpm":null,"dp":64.0,"pi":0.262,"po":1.312,"pc":0.262,"u":"M"}],"mo":8192,"hits":1.3,"tps":22,"oss":false,"rel":"2026-02-14","new":false,"off":{"i":0.409,"o":2.05,"c":0.4094}},{"i":"doubao-seedream-5-0-flash","n":"doubao-seedream-5-0-flash","v":"字节跳动","m":"image","t":["图片"],"c":null,"d":"官方原厂提供，所有参数一致。","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"bytedance/doubao-seedream-5-0-flash","eps":["image-generation","openai"],"r":[{"s":"官转","a":"P0","q":"A","sr":97.27,"tt":2.2,"tpm":null,"rpm":600,"dp":64.0,"pi":0.069,"po":null,"pc":null,"u":"img"}],"hits":1.7,"tps":116,"oss":false,"rel":"2026-04-03","new":false,"off":{"i":0.108,"o":null,"c":null}},{"i":"wan2-7-image","n":"wan2.7-image","v":"通义万相","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"wanx/wan2.7-image","eps":["image-generation"],"r":[{"s":"公有云","a":"P0","q":"A","sr":99.51,"tt":3.5,"tpm":null,"rpm":20,"dp":69.0,"pi":0.045,"po":null,"pc":null,"u":"img"}],"hits":1.2,"tps":53,"oss":false,"rel":"2026-10-02","new":false,"off":{"i":0.065,"o":null,"c":null}},{"i":"fun-asr","n":"fun-asr","v":"通义千问","m":"audio","t":["音频","ASR"],"c":null,"d":"官方原厂提供，所有参数一致","st":"ga","caps":[],"proto":"audio-asr","min":["audio"],"mout":["text"],"alias":"qwen/fun-asr","eps":["ali-asr-async","ali-asr-sync"],"r":[{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":null,"rpm":600,"dp":54.0,"pi":0.0025,"po":null,"pc":null,"u":"s"}],"hits":1.0,"tps":44,"oss":false,"rel":"2026-02-15","new":false,"off":{"i":0.005,"o":null,"c":null}},{"i":"deepseek-v4-flash-vision-exp","n":"deepseek-v4-flash-vision-exp","v":"DeepSeek","m":"text","t":["文本","多模态","热门"],"c":128,"d":"官方原版","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"deepseek/deepseek-v4-flash-vision-exp","eps":["openai"],"r":[{"s":"官转","a":"P0","q":"B","sr":99.44,"tt":3.5,"tpm":5000000,"rpm":100,"dp":50.0,"pi":0.685,"po":2.74,"pc":0.034,"u":"M"}],"mo":16384,"hits":1.2,"tps":105,"oss":true,"rel":"2026-06-03","new":false,"off":{"i":1.37,"o":5.48,"c":0.068}},{"i":"hy4-preview","n":"hy4-preview","v":"腾讯","m":"text","t":["文本"],"c":128,"d":"相比上一代模型，Hy4 preview在多步骤Agent、代码开发和生产力任务上进一步提升，具备更好的任务拆解、上下文承接、指令遵循和长链路执行能力。在Coding场景中，进一步增强代码理解、生成、修改和复杂工程任务处理能力；在生产力场景中，重点提升文档处理、信息分析、办公自动化、游戏开发、网页生成及跨工具协作等能力。","st":"preview","caps":["tool","json","stream","cache"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"tencent/hy4-preview","eps":["openai"],"r":[{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":3000000000,"rpm":500,"dp":100.0,"pi":1.05,"po":3.15,"pc":0.053,"u":"M"}],"mo":8192,"hits":0.2,"tps":61,"oss":true,"rel":"2026-08-07","new":false,"off":{"i":1.05,"o":3.15,"c":0.053}},{"i":"qwen-image-2-0-pro","n":"qwen-image-2.0-pro","v":"通义千问","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"qwen/qwen-image-2.0-pro","eps":["image-generation"],"r":[{"s":"公有云","a":"P0","q":"A","sr":98.63,"tt":3.0,"tpm":null,"rpm":20,"dp":69.0,"pi":0.025,"po":null,"pc":null,"u":"img"}],"hits":1.0,"tps":44,"oss":true,"rel":"2026-08-06","new":false,"off":{"i":0.036,"o":null,"c":null}},{"i":"minimax-h3-image-highspeed","n":"MiniMax-H3-Image-Highspeed","v":"Minimax","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"minimax/MiniMax-H3-Image-Highspeed","eps":["image-generation"],"r":[{"s":"官转","a":"P0","q":"A","sr":98.85,"tt":3.1,"tpm":null,"rpm":100,"dp":85.0,"pi":0.065,"po":null,"pc":null,"u":"img"}],"hits":0.3,"tps":72,"oss":false,"rel":"2026-03-31","new":false,"off":{"i":0.076,"o":null,"c":null}},{"i":"z-image-turbo","n":"z-image-turbo","v":"通义万相","m":"image","t":["图片"],"c":null,"d":"","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"wanx/z-image-turbo","eps":["image-generation"],"r":[{"s":"公有云","a":"P0","q":"A","sr":98.25,"tt":2.8,"tpm":null,"rpm":20,"dp":69.0,"pi":0.028,"po":null,"pc":null,"u":"img"}],"hits":1.9,"tps":72,"oss":false,"rel":"2026-04-04","new":false,"off":{"i":0.041,"o":null,"c":null}},{"i":"mimo-v2-6-pro-ultraspeed","n":"mimo-v2.6-pro-ultraspeed","v":"小米","m":"text","t":["文本","多模态"],"c":128,"d":"目前Mimo v2.6 无自部署版本，仅有聚合分发平台及原厂提供2个供应通道","st":"ga","caps":["tool","json","stream","vision","cache","reason"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"xiaomi/mimo-v2.6-pro-ultraspeed","eps":["openai"],"r":[{"s":"官转","a":"P0","q":null,"sr":null,"tt":null,"tpm":null,"rpm":null,"dp":100.0,"pi":1.13,"po":2.26,"pc":0.056,"u":"M"}],"mo":32768,"hits":0.7,"tps":47,"oss":true,"rel":"2026-08-17","new":false,"off":{"i":1.13,"o":2.26,"c":0.056}},{"i":"minimax-h3-lite","n":"MiniMax-H3-Lite","v":"Minimax","m":"video","t":["视频"],"c":null,"d":"Minimax 官方提供，所有参数一致透传。","st":"ga","caps":["async","image_in"],"proto":"minimax-video","min":["text","image"],"mout":["video"],"alias":"minimax/MiniMax-H3-Lite","eps":["minimax-h3-video","minimax-h3-video-official","minimax-h3-video-official-query"],"r":[{"s":"官转","a":"P0","q":"A","sr":99.84,"tt":3.7,"tpm":null,"rpm":100,"dp":103.0,"pi":0.277,"po":null,"pc":null,"u":"s"}],"hits":2.8,"tps":77,"oss":false,"rel":"2026-07-03","new":false,"off":{"i":0.269,"o":null,"c":null}},{"i":"kling-3-0","n":"Kling-3.0","v":"可灵","m":"video","t":["视频"],"c":null,"d":"","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"kling/Kling-3.0","eps":["tencentcloud-vod-video"],"r":[{"s":"公有云","a":"P0","q":"C","sr":97.86,"tt":2.5,"tpm":null,"rpm":200,"dp":64.0,"pi":0.226,"po":null,"pc":null,"u":"s"}],"hits":0.3,"tps":75,"oss":false,"rel":"2026-03-22","new":false,"off":{"i":0.353,"o":null,"c":null}},{"i":"happyhorse-1-0-t2v","n":"happyhorse-1.0-t2v","v":"通义万相","m":"video","t":["视频"],"c":null,"d":"HappyHorse-1.0-T2V支持文生视频，具备高度还原的动态画面生成能力，能够精准理解文本语义，输出流畅自然、细节丰富的高质量视频。","st":"ga","caps":["async","image_in"],"proto":"ark-video","min":["text","image"],"mout":["video"],"alias":"wanx/happyhorse-1.0-t2v","eps":["ali-video"],"r":[{"s":"公有云","a":"P0","q":"A","sr":99.3,"tt":3.4,"tpm":null,"rpm":300,"dp":64.0,"pi":0.189,"po":null,"pc":null,"u":"s"}],"hits":2.1,"tps":102,"oss":false,"rel":"2026-02-10","new":false,"off":{"i":0.295,"o":null,"c":null}},{"i":"kimi-k2-5","n":"kimi-k2.5","v":"月之暗面","m":"text","t":["文本","多模态"],"c":256,"d":"","st":"ga","caps":["tool","json","stream","vision","cache"],"proto":"openai-chat","min":["text","image"],"mout":["text"],"alias":"moonshotai/kimi-k2.5","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"B","sr":97.6,"tt":3.4,"tpm":5000000,"rpm":300,"dp":54.0,"pi":1.814,"po":9.072,"pc":0.302,"u":"M"}],"mo":8192,"hits":2.9,"tps":53,"oss":true,"rel":"2026-08-15","new":false,"off":{"i":3.359,"o":16.8,"c":0.5593}},{"i":"glm-5-turbo","n":"glm-5-turbo","v":"智谱","m":"text","t":["文本"],"c":200,"d":"","st":"ga","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"zhipu/glm-5-turbo","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"C","sr":98.98,"tt":3.2,"tpm":10000000,"rpm":500,"dp":64.0,"pi":0.704,"po":3.086,"pc":0.17,"u":"M"}],"mo":8192,"hits":2.5,"tps":106,"oss":true,"rel":"2026-02-25","new":false,"off":{"i":1.1,"o":4.822,"c":0.2656}},{"i":"qwen3-7-plus","n":"qwen3.7-plus","v":"通义千问","m":"text","t":["文本","热门"],"c":128,"d":"","st":"ga","caps":["tool","json","stream"],"proto":"openai-chat","min":["text"],"mout":["text"],"alias":"qwen/qwen3.7-plus","eps":["openai"],"r":[{"s":"公有云","a":"P0","q":"A","sr":99.87,"tt":3.9,"tpm":10000000,"rpm":500,"dp":63.0,"pi":1.109,"po":4.335,"pc":0.055,"u":"M"}],"mo":8192,"hits":0.4,"tps":51,"oss":true,"rel":"2026-03-20","new":false,"off":{"i":1.76,"o":6.881,"c":0.0873}},{"i":"qwen-image-3-0","n":"qwen-image-3.0","v":"通义万相","m":"image","t":["图片"],"c":null,"d":"官方原厂提供，所有参数一致","st":"ga","caps":[],"proto":"image-generation","min":["text"],"mout":["image"],"alias":"wanx/qwen-image-3.0","eps":["image-generation"],"r":[{"s":"公有云","a":"P0","q":null,"sr":97.88,"tt":2.6,"tpm":null,"rpm":null,"dp":74.0,"pi":0.059,"po":null,"pc":null,"u":"img"}],"hits":1.4,"tps":66,"oss":true,"rel":"2026-10-09","new":false,"off":{"i":0.08,"o":null,"c":null}},{"i":"minimax-h3-highspeed","n":"MiniMax-H3-Highspeed","v":"Minimax","m":"video","t":["视频"],"c":null,"d":"Minimax 官方提供，所有参数一致透传。","st":"ga","caps":["async","image_in"],"proto":"minimax-video","min":["text","image"],"mout":["video"],"alias":"minimax/MiniMax-H3-Highspeed","eps":["minimax-h3-video","minimax-h3-video-official","minimax-h3-video-official-query"],"r":[{"s":"官转","a":"P0","q":"A","sr":null,"tt":null,"tpm":null,"rpm":100,"dp":54.0,"pi":0.19,"po":null,"pc":null,"u":"s"}],"hits":2.1,"tps":65,"oss":false,"rel":"2026-07-07","new":false,"off":{"i":0.352,"o":null,"c":null}},{"i":"seed-tts-2-0","n":"seed-tts-2.0","v":"字节跳动","m":"audio","t":["音频","TTS"],"c":null,"d":"字节官方提供","st":"ga","caps":[],"proto":"audio-tts","min":["text"],"mout":["audio"],"alias":"bytedance/seed-tts-2.0","eps":["volc-tts"],"r":[{"s":"官转","a":"P0","q":"A","sr":99.06,"tt":3.3,"tpm":null,"rpm":10,"dp":100.0,"pi":0.0048,"po":null,"pc":null,"u":"s"}],"hits":0.6,"tps":77,"oss":false,"rel":"2026-05-24","new":false,"off":{"i":0.005,"o":null,"c":null}}],"meta":{"source":"tokease.cn /api/pricing","snapshot":"2026-11-24 06:47 CST"}};</script>
+<script>
+(function(){
+  const DATA = window.PLAZA_DATA;
+  const MODELS = DATA.models;
+  const $ = (s, r=document) => r.querySelector(s);
+  const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
+
+  const MOD_LABEL = { text:'文本', video:'视频', image:'图片', audio:'音频' };
+  const MOD_ICON = {
+    text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h16M4 12h10M4 18h7"/></svg>',
+    video:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>',
+    image:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 4 3 3-2 4 3"/></svg>',
+    audio:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>'
+  };
+  const UNITS = { M:'/M', s:'/秒', img:'/张' };
+  const CAP_LABEL = { tool:'工具调用', json:'JSON', vision:'视觉', reason:'推理', cache:'提示缓存', stream:'流式', async:'异步任务', batch:'批量', image_in:'图输入' };
+  const CAP_ORDER = ['tool','json','vision','reason','cache','stream','async','batch','image_in'];
+  const BILL_LABEL = { text:'按 token', video:'按秒', image:'按张', audio:'按秒' };
+  const MOD_SVG = {
+    text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5.5 6.5V5h13v1.5M12 5v14M9 19h6"/></svg>',
+    image:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m5.5 16.5 4-4.5 3 3 2.5-2.5 3.5 4"/></svg>',
+    audio:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M8 9.5v5M12 6v12M16 9.5v5"/></svg>',
+    video:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16.6 10.4 4-2.4v8l-4-2.4z" fill="currentColor" stroke="none"/></svg>',
+    file:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6.5 3.5h7l4.5 4.5v12.5h-11.5z"/><path d="M13.5 3.5V8H18"/></svg>'
+  };
+  const modIcon = (k, cls='') => `<span class="mi ${cls}" title="${MOD_LABEL[k]||k}" aria-label="${MOD_LABEL[k]||k}">${MOD_SVG[k]||''}</span>`;
+  const modIcons = (list, cls='') => `<span class="mi-row">${(list||[]).map(x => modIcon(x, cls)).join('')}</span>`;
+  const modNames = list => (list||[]).map(x => MOD_LABEL[x]||x).join(' + ');
+  const modFlow = m => `<span class="modflow" title="输入：${modNames(m.min)} → 输出：${modNames(m.mout)}">${modIcons(m.min,'in')}<span class="arrow">→</span>${modIcons(m.mout,'out')}</span>`;
+  const GROUPS = [
+    { id:'default', name:'默认分组', mult:1 },
+    { id:'enterprise', name:'企业高可用', mult:0.8 },
+    { id:'lite', name:'轻量', mult:0.4 }
+  ];
+
+  const state = {
+    q:'', mod:new Set(), inm:new Set(), caps:new Set(), ctx:0, price:0, sup:new Set(), bill:'', newOnly:false,
+    sort:'rec', view:'card', group:'default', cmp:new Set(), open:new Set(), scene:'all'
+  };
+
+  const findModel = x => MODELS.find(m => m.i === x || m.n === x);
+  const fmt = n => {
+    if(n == null) return '—';
+    if(n >= 100) return n.toFixed(0);
+    if(n >= 10) return n.toFixed(1).replace(/\.0$/,'');
+    if(n >= 1) return n.toFixed(2).replace(/0$/,'').replace(/\.$/,'');
+    if(n >= 0.01) return n.toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
+    return n.toFixed(4).replace(/0+$/,'').replace(/\.$/,'');
+  };
+  const groupMult = () => (GROUPS.find(g => g.id === state.group) || GROUPS[0]).mult;
+  const priceIn = r => r.pi == null ? null : r.pi * groupMult();
+  const priceOut = r => r.po == null ? null : r.po * groupMult();
+  const priceCache = r => r.pc == null ? null : r.pc * groupMult();
+  const minPrice = m => Math.min(...m.r.map(r => priceIn(r)).filter(v => v != null));
+  const qualityRange = m => {
+    const qs = [...new Set(m.r.map(r => r.q).filter(Boolean))].sort();
+    if(!qs.length) return null;
+    return qs.length === 1 ? qs[0] : qs[0] + '–' + qs[qs.length-1];
+  };
+  const successRate = m => {
+    const v = m.r.map(r => r.sr).filter(x => x != null);
+    if(!v.length) return null;
+    return v.reduce((a,b) => a+b, 0) / v.length;
+  };
+  const avgTtft = m => {
+    const v = m.r.map(r => r.tt).filter(x => x != null);
+    if(!v.length) return null;
+    return v.reduce((a,b) => a+b, 0) / v.length;
+  };
+  const highestOffPrice = (r, key) => {
+    const f = (r.dp || 100) / 100;
+    if(!f) return null;
+    const v = key === 'i' ? r.pi : key === 'o' ? r.po : r.pc;
+    return v == null ? null : (v / f) * groupMult();
+  };
+  const bestDiscount = m => {
+    const ds = m.r.map(r => r.dp).filter(d => d < 100);
+    return ds.length ? Math.min(...ds) : null;
+  };
+  const routeScore = r => (r.q === 'A' ? 3 : r.q === 'B' ? 2 : 1) * 1.2 - Math.log10(priceIn(r) || 1);
+  const recScore = m => {
+    const p = minPrice(m);
+    const priceScore = 1 - Math.min(1, Math.log10(p + 1) / 2.2);
+    const q = { A:1, B:0.62, C:0.3 };
+    const qs = m.r.map(r => q[r.q] ?? 0.35);
+    const qAvg = qs.reduce((a,b)=>a+b,0) / qs.length;
+    const routeBonus = Math.min(1, m.r.length / 6);
+    const modWeight = { text:1, video:0.55, image:0.5, audio:0.4 }[m.m] ?? 0.6;
+    const hot = (m.t || []).includes('热门') ? 0.05 : 0;
+    const retired = m.x ? 0.3 : 0;
+    return priceScore * 0.34 + qAvg * 0.28 + routeBonus * 0.22 + modWeight * 0.16 + hot - retired;
+  };
+
+  const priceUnit = m => m.m === 'text' ? 'M' : m.m === 'video' ? 's' : m.m === 'image' ? 'img' : 's';
+  const priceWord = m => m.m === 'text' ? '百万 tokens' : m.m === 'video' ? '秒' : m.m === 'image' ? '张' : '秒';
+
+  function matches(m){
+    if(state.mod.size && ![...state.mod].every(x => (m.mout||[]).includes(x))) return false;
+    if(state.inm.size && ![...state.inm].every(x => (m.min||[]).includes(x))) return false;
+    if(state.caps.size && ![...state.caps].every(c => (m.caps||[]).includes(c))) return false;
+    if(state.bill && m.m !== state.bill) return false;
+    if(state.newOnly && !m.new) return false;
+    if(state.ctx && m.m === 'text' && (m.c || 0) < state.ctx) return false;
+    if(state.ctx && m.m !== 'text') return false;
+    if(state.sup.size && !m.r.some(r => state.sup.has(r.s))) return false;
+    if(state.price){
+      if(m.m !== 'text') return false;
+      if(minPrice(m) > state.price) return false;
+    }
+    if(state.q){
+      const hay = [m.n, m.v, m.proto, ...(m.t||[]),
+        ...(m.min||[]).map(x=>MOD_LABEL[x]), ...(m.mout||[]).map(x=>MOD_LABEL[x]),
+        ...(m.caps||[]).map(c=>CAP_LABEL[c]||c), ...(m.ep||[])].join(' ').toLowerCase();
+      const words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+      if(!words.every(w => hay.includes(w))) return false;
+    }
+    return true;
+  }
+
+  function sorted(list){
+    const arr = list.slice();
+    if(state.sort === 'price') arr.sort((a,b) => minPrice(a) - minPrice(b));
+    else if(state.sort === 'ctx') arr.sort((a,b) => (b.c||0) - (a.c||0) || minPrice(a)-minPrice(b));
+    else if(state.sort === 'routes') arr.sort((a,b) => b.r.length - a.r.length);
+    else if(state.sort === 'perf') arr.sort((a,b) => (successRate(b)||0) - (successRate(a)||0));
+    else if(state.sort === 'name') arr.sort((a,b) => a.n.localeCompare(b.n));
+    else if(state.sort === 'hot') arr.sort((a,b) => b.hits - a.hits);
+    else if(state.sort === 'new') arr.sort((a,b) => (b.rel||'').localeCompare(a.rel||''));
+    else if(state.sort === 'disc') arr.sort((a,b) => {
+      const da = bestDiscount(a), db = bestDiscount(b);
+      return (da ?? 999) - (db ?? 999);
+    });
+    else arr.sort((a,b) => recScore(b) - recScore(a));
+    return arr;
+  }
+
+  const EVENTS = [
+    { d:'11-24', k:'price', m:'deepseek-v4.1-flash', t:'输入价降至 1.75 折' },
+    { d:'11-22', k:'up', m:'Seedance 2.0', t:'支持 480p–1080p' },
+    { d:'11-20', k:'down', m:'MiniMax-M2.7', t:'官方将下架，建议迁移 M3' },
+    { d:'11-18', k:'price', m:'glm-5.3', t:'输出价降至 2.8 折' },
+    { d:'11-15', k:'up', m:'kimi-k3', t:'17 条线路接入' },
+    { d:'11-12', k:'price', m:'qwen3.8-max', t:'缓存读取 1.2 折' },
+    { d:'11-08', k:'up', m:'MiniMax-H3', t:'支持 6 / 10 秒' },
+    { d:'11-05', k:'down', m:'deepseek-v4-flash-0731', t:'原厂下线，建议换 1017 版' }
+  ];
+  const KIND = { up:'上新', price:'调价', down:'下线' };
+
+  function renderTicker(){
+    const host = $('#tickerTrack');
+    if(!host) return;
+    const html = EVENTS.map(e => {
+      const model = findModel(e.m);
+      return `<span class="tk" data-detail="${model ? model.i : ''}" title="${e.t}">
+        <span class="tk-date">${e.d}</span>
+        <span class="tk-kind ${e.k}">${KIND[e.k]}</span>
+        <span>${e.m}</span><span style="color:var(--text-3)">${e.t}</span>
+      </span>`;
+    }).join('');
+    host.innerHTML = html + `<span aria-hidden="true" style="display:contents">${html.replace(/data-detail="[^"]*"/g, 'data-detail=""')}</span>`;
+    host.setAttribute('aria-hidden','false');
+    if(!EVENTS.length) $('#ticker').hidden = true;
+  }
+
+  const SCENES = [
+    { id:'all', label:'全部', apply: () => {} },
+    { id:'code', label:'写代码', apply: () => { state.mod = new Set(['text']); state.caps = new Set(['tool','json']); } },
+    { id:'chat', label:'对话', apply: () => { state.mod = new Set(['text']); state.caps = new Set(); } },
+    { id:'long', label:'长文档', apply: () => { state.mod = new Set(['text']); state.caps = new Set(); state.ctx = 256; } },
+    { id:'reason', label:'推理', apply: () => { state.mod = new Set(['text']); state.caps = new Set(['reason']); } },
+    { id:'vision', label:'看图', apply: () => { state.mod = new Set(['text']); state.inm = new Set(['image']); state.caps = new Set(); } },
+    { id:'image', label:'出图', apply: () => { state.mod = new Set(['image']); state.caps = new Set(); } },
+    { id:'video', label:'生视频', apply: () => { state.mod = new Set(['video']); state.caps = new Set(); } },
+    { id:'audio', label:'语音', apply: () => { state.mod = new Set(); state.inm = new Set(['audio']); state.caps = new Set(); } },
+    { id:'new', label:'上新', apply: () => { state.newOnly = true; } }
+  ];
+
+  function sceneTest(id){
+    const has = (m, c) => (m.caps||[]).includes(c);
+    const out = (m, x) => (m.mout||[]).includes(x);
+    const inn = (m, x) => (m.min||[]).includes(x);
+    switch(id){
+      case 'code': return m => out(m,'text') && has(m,'tool') && has(m,'json');
+      case 'chat': return m => out(m,'text');
+      case 'long': return m => out(m,'text') && (m.c||0) >= 256;
+      case 'reason': return m => has(m,'reason');
+      case 'vision': return m => inn(m,'image') && out(m,'text');
+      case 'image': return m => out(m,'image');
+      case 'video': return m => out(m,'video');
+      case 'audio': return m => inn(m,'audio');
+      case 'new': return m => !!m.new;
+      default: return () => true;
+    }
+  }
+  function renderScenes(){
+    $('#scenes').innerHTML = SCENES.map(s => {
+      const n = MODELS.filter(sceneTest(s.id)).length;
+      return `<button class="scene" data-scene="${s.id}" aria-pressed="${state.scene===s.id}">${s.label}<span class="cn">${n}</span></button>`;
+    }).join('');
+  }
+
+  function counts(){
+    return {
+      text: MODELS.filter(m => (m.mout||[]).includes('text')).length,
+      video: MODELS.filter(m => (m.mout||[]).includes('video')).length,
+      image: MODELS.filter(m => (m.mout||[]).includes('image')).length,
+      audio: MODELS.filter(m => (m.mout||[]).includes('audio')).length,
+      inm: {
+        text: MODELS.filter(m => (m.min||[]).includes('text')).length,
+        image: MODELS.filter(m => (m.min||[]).includes('image')).length,
+        audio: MODELS.filter(m => (m.min||[]).includes('audio')).length
+      },
+      sup: [...new Set(MODELS.flatMap(m => m.r.map(r => r.s)))],
+      caps: Object.fromEntries(CAP_ORDER.map(k => [k, MODELS.filter(m => (m.caps||[]).includes(k)).length]))
+    };
+  }
+
+  function renderFilters(){
+    const c = counts();
+    const ctxOpts = [ {v:0,l:'不限'}, {v:32,l:'≥ 32K'}, {v:128,l:'≥ 128K'}, {v:256,l:'≥ 256K'}, {v:1000,l:'≥ 1M'} ];
+    const priceOpts = [ {v:0,l:'不限'}, {v:1,l:'≤ ¥1 / M'}, {v:5,l:'≤ ¥5 / M'}, {v:20,l:'≤ ¥20 / M'} ];
+    $('#filters').innerHTML = `<div class="filter-head"><span>筛选</span><button class="btn sm ghost" id="filterClose">关闭</button></div>
+      <div class="fgroup">
+        <h4>输出模态 <a href="#" data-clear="mod">重置</a></h4>
+        ${['text','image','video','audio'].map(k => `
+          <label class="fitem"><input type="checkbox" data-f="mod" value="${k}" ${state.mod.has(k)?'checked':''}>
+            ${modIcon(k)}<span>${MOD_LABEL[k]}</span><span class="n">${c[k]}</span></label>`).join('')}
+      </div>
+      <div class="fgroup">
+        <h4>输入模态 <a href="#" data-clear="inm">重置</a></h4>
+        ${['text','image','audio'].map(k => `
+          <label class="fitem"><input type="checkbox" data-f="inm" value="${k}" ${state.inm.has(k)?'checked':''}>
+            ${modIcon(k)}<span>${MOD_LABEL[k]}</span><span class="n">${c.inm[k]}</span></label>`).join('')}
+      </div>
+      <div class="fgroup">
+        <h4>能力 <span style="font-weight:400">枚举</span> <a href="#" data-clear="caps">重置</a></h4>
+        <div>${CAP_ORDER.map(k => `<button class="fchip" data-cap="${k}" aria-pressed="${state.caps.has(k)}">${CAP_LABEL[k]}<span style="opacity:.55;margin-left:4px">${c.caps[k]||0}</span></button>`).join('')}</div>
+      </div>
+      <div class="fgroup">
+        <h4>上下文 <span style="font-weight:400">仅文本</span></h4>
+        ${ctxOpts.map(o => `<label class="fitem radio"><input type="radio" name="ctx" value="${o.v}" ${state.ctx===o.v?'checked':''}><span>${o.l}</span></label>`).join('')}
+      </div>
+      <div class="fgroup">
+        <h4>计价维度</h4>
+        ${[['','不限'],['text','按 token'],['video','按秒（视频）'],['image','按张'],['audio','按秒（语音）']].map(([v,l]) => `<label class="fitem radio"><input type="radio" name="bill" value="${v}" ${state.bill===v?'checked':''}><span>${l}</span></label>`).join('')}
+      </div>
+      <div class="fgroup">
+        <h4>输入价（文本）</h4>
+        ${priceOpts.map(o => `<label class="fitem radio"><input type="radio" name="price" value="${o.v}" ${state.price===o.v?'checked':''}><span>${o.l}</span></label>`).join('')}
+      </div>
+      <div class="fgroup">
+        <h4>供应商 <span style="font-weight:400">按线路</span> <a href="#" data-clear="sup">重置</a></h4>
+        ${c.sup.map(s => `<label class="fitem"><input type="checkbox" data-f="sup" value="${s}" ${state.sup.has(s)?'checked':''}><span>${s}</span>
+          <span class="n">${MODELS.reduce((a,m) => a + m.r.filter(r => r.s===s).length, 0)}</span></label>`).join('')}
+      </div>
+      <div class="foot-note">能力来自枚举字段，不由标签推导；标签只用于检索。</div>
+    `;
+  }
+
+  function renderGroupBar(){
+    const g = GROUPS.find(x => x.id === state.group);
+    $('#groupbar').innerHTML = `
+      <span>计价分组</span>
+      <div class="seg">${GROUPS.map(x => `<button data-group="${x.id}" aria-pressed="${x.id===state.group}">${x.name}</button>`).join('')}</div>
+      <span class="hint">${g.mult===1 ? '分组倍率 1.00×，与官方价一致' : `分组倍率 ${g.mult.toFixed(2)}×，全站价格已折算`}</span>`;
+  }
+
+  function avatarFor(m){
+    const initials = (m.v || m.n).replace(/[^\u4e00-\u9fa5a-zA-Z]/g,'').slice(0,2).toUpperCase();
+    return `<div class="avatar" title="${m.v}">${initials || 'M'}</div>`;
+  }
+
+  function priceBlock(m){
+    const cheapest = m.r.slice().sort((a,b) => priceIn(a) - priceIn(b))[0];
+    const u = UNITS[priceUnit(m)];
+    const officialIn = m.off && m.off.i ? highestOffPrice(cheapest, 'i') : null;
+    if(m.m !== 'text'){
+      return `<div class="pricebox">
+        <div class="pitem"><span class="k">单价（起）</span><span class="v">¥${fmt(priceIn(cheapest))}<span class="c">${u}</span></span>
+          ${officialIn?`<span class="offprice">官方 <s>¥${fmt(officialIn)}</s></span>`:''}</div>
+        <div class="pitem"><span class="k">计费维度</span><span class="v" style="font-size:12.5px;font-weight:400;color:var(--text-2)">${m.m==='video'?'时长 · 分辨率':m.m==='image'?'张数 · 尺寸':'音频时长'}</span></div>
+        <div class="pfrom">${bestDiscount(m) ? `<span class="off-badge">${fmt(bestDiscount(m)/10)} 折</span>` : '<span class="off-badge full">统一价</span>'}<b>${m.r.length} 条线路</b></div>
+      </div>`;
+    }
+    const po = priceOut(cheapest), pc = priceCache(cheapest);
+    return `<div class="pricebox">
+      <div class="pitem"><span class="k">输入</span><span class="v">¥${fmt(priceIn(cheapest))}<span class="c">/M</span></span>
+        ${officialIn?`<span class="offprice">官方 <s>¥${fmt(officialIn)}</s></span>`:''}</div>
+      <div class="pitem"><span class="k">输出</span><span class="v">¥${fmt(po)}<span class="c">/M</span></span>
+        ${m.off && m.off.o ? `<span class="offprice">官方 <s>¥${fmt(highestOffPrice(cheapest,'o'))}</s></span>`:''}</div>
+      <div class="pitem"><span class="k">缓存读取</span><span class="v">¥${fmt(pc)}<span class="c">/M</span></span>
+        ${m.off && m.off.c ? `<span class="offprice">官方 <s>¥${fmt(highestOffPrice(cheapest,'c'))}</s></span>`:''}</div>
+      <div class="pfrom">${bestDiscount(m) ? `<span class="off-badge">${fmt(bestDiscount(m)/10)} 折</span>` : '<span class="off-badge full">统一价</span>'}<b>${m.r.length} 条线路</b></div>
+    </div>`;
+  }
+
+  function perfLine(m){
+    const sr = successRate(m), tt = avgTtft(m), qr = qualityRange(m);
+    if(sr == null) return `<div class="perf"><span class="dot none"></span><span class="nodata">性能暂无数据</span><span class="dot-sep">·</span><span>质量 ${qr || '未评级'}</span></div>`;
+    return `<div class="perf"><span class="dot ${sr<98?'warn':''}"></span><span>成功率 ${sr.toFixed(1)}%</span>
+      <span class="dot-sep">·</span><span>首字 ${tt ? tt.toFixed(1)+'s' : '—'}</span>
+      <span class="dot-sep">·</span><span>${m.tps} tok/s</span>
+      <span class="dot-sep">·</span><span>质量 ${qr || '未评级'}</span></div>`;
+  }
+
+  function routeRows(m){
+    const cheap = Math.min(...m.r.map(r => priceIn(r)));
+    return m.r.map((r, idx) => {
+      const p = priceIn(r), po = priceOut(r), pc = priceCache(r);
+      const isCheap = p === cheap;
+      const d = r.dp;
+      const disc = d > 100
+        ? `<span class="disc over">溢价 ${(d/100).toFixed(2)}×</span>`
+        : d >= 100 ? `<span class="disc full">原价</span>`
+        : `<span class="disc">${fmt(d/10)} 折</span>`;
+      const priceCell = m.m === 'text'
+        ? `<span class="p">¥${fmt(p)}<i>入</i>¥${fmt(po)}<i>出</i>¥${fmt(pc)}<i>缓</i></span>`
+        : `<span class="p">¥${fmt(p)}<i>${UNITS[priceUnit(m)]}</i></span>`;
+      return `<tr class="${isCheap?'cheap':''}">
+        <td><span class="sup">${r.s}</span><span class="alias">${r.a}</span>
+          <span class="sub">TPM ${r.tpm?fmtSpeed(r.tpm):'—'} · RPM ${r.rpm||'—'}</span></td>
+        <td>${r.q?`<span class="qbadge ${r.q}">${r.q}</span>`:'<span class="nodata">—</span>'}</td>
+        <td>${r.sr!=null?r.sr.toFixed(1)+'%':'<span class="nodata">暂无</span>'}</td>
+        <td>${r.tt!=null?r.tt.toFixed(1)+'s':'<span class="nodata">暂无</span>'}</td>
+        <td>${priceCell}</td>
+        <td>${disc}</td>
+        <td style="text-align:right"><button class="btn sm ghost" data-pick="${m.i}:${idx}">选这条</button></td>
+      </tr>`;
+    }).join('');
+  }
+  const fmtSpeed = n => n >= 1e6 ? (n/1e6).toFixed(0)+'M' : n >= 1e3 ? (n/1e3).toFixed(0)+'K' : String(n);
+
+  function statusPill(m){
+    if(m.st === 'deprecated') return '<span class="status deprecated">即将下线</span>';
+    if(m.st === 'preview') return '<span class="status preview">预览</span>';
+    return '';
+  }
+
+  function card(m, rank){
+    const open = state.open.has(m.i);
+    const showRank = state.sort === 'hot' && rank < 3;
+    const caps = (m.caps||[]).filter(c => c !== 'image_in').slice(0,4);
+    return `<article class="card ${open?'expanded':''}" data-card="${m.i}">
+      <div class="card-head">
+        ${avatarFor(m)}
+        <div class="card-title" data-detail="${m.i}" title="查看详情">
+          <h3>${m.n}${m.new?`<span class="tag new" title="上线 ${m.rel}">NEW</span>`:''}${statusPill(m)}</h3>
+          <div class="card-sub">${showRank?`<span class="rank-tag">TOP ${rank+1}</span>`:''}${m.v}<span class="dot-sep">·</span>${m.oss?'<span class="tag oss">开源</span>':'<span class="tag oss">闭源</span>'}<span class="dot-sep">·</span><span title="输入 → 输出">${modFlow(m)}</span>${m.c?`<span class="dot-sep">·</span>${m.c}K`:''}</div>
+        </div>
+        <label class="pick"><input type="checkbox" data-cmp="${m.i}" ${state.cmp.has(m.i)?'checked':''} aria-label="加入对比"></label>
+      </div>
+      <p class="desc">${m.d ? truncate(m.d, 96) : '暂无描述'}</p>
+      <div class="tagrow">${caps.map(c => `<span class="cap">${CAP_LABEL[c]}</span>`).join('')}
+        ${!caps.length ? '<span class="tag more">无额外能力</span>' : ''}
+        ${(m.caps||[]).length > caps.length ? `<span class="tag more">+${(m.caps||[]).length-caps.length}</span>` : ''}</div>
+      ${priceBlock(m)}
+      ${perfLine(m)}
+      <div class="card-foot">
+        <button class="btn sm ghost" data-expand="${m.i}" aria-expanded="${open}">${open?'收起线路':'线路比价'} (${m.r.length})</button>
+        <button class="btn sm ghost" data-detail="${m.i}" data-tab="docs">文档</button>
+        <button class="btn sm primary" style="margin-left:auto" data-detail="${m.i}" data-tab="docs">接入</button>
+      </div>
+      ${open?`<div class="routes">
+        <div class="rhead"><span>线路比价</span><small>按价格升序，最低价高亮；TPM/RPM 为线路配额</small></div>
+        <div class="rtable-wrap"><table class="rtable">
+          <thead><tr><th>线路</th><th>质量</th><th>成功率</th><th>首字</th><th>价格</th><th>折扣</th><th></th></tr></thead>
+          <tbody>${routeRows(m)}</tbody>
+        </table></div>
+      </div>`:''}
+    </article>`;
+  }
+
+  function matrixView(list){
+    const cols = ['tool','json','vision','reason','cache','stream','async'];
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;color:var(--text-3)">
+        <span>能力矩阵 · 一行一模型，✓ 表示具备该能力 · ${['text','image','audio','video'].map(k=>`<span class="lg">${modIcon(k)}${MOD_LABEL[k]}</span>`).join('')}</span><span>${list.length} 个模型</span>
+      </div><div class="matrix-wrap"><table class="mx">
+      <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>上下文</th>${cols.map(c => `<th>${CAP_LABEL[c]}</th>`).join('')}<th>计价</th><th>线路</th></tr></thead>
+      <tbody>${list.map(m => `<tr>
+        <td><b>${m.n}</b>${m.new?' <span class="tag new">NEW</span>':''}${statusPill(m)?' '+statusPill(m):''}<span class="sub">${m.v} · ${m.proto}</span></td>
+        <td>${modIcons(m.min)}</td>
+        <td>${modIcons(m.mout,'out')}</td>
+        <td>${m.c?m.c+'K':'—'}</td>
+        ${cols.map(c => `<td class="${(m.caps||[]).includes(c)?'yes':'no'}">${(m.caps||[]).includes(c)?'✓':'·'}</td>`).join('')}
+        <td>${BILL_LABEL[m.m]}</td>
+        <td>${m.r.length}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  const truncate = (s, n) => s.length > n ? s.slice(0, n).replace(/[，。、,;；]?$/, '') + '…' : s;
+
+  function tableView(list){
+    return `<div style="border:1px solid var(--line);border-radius:14px;overflow:auto;background:var(--surface)">
+      <table class="cmp" style="min-width:900px">
+        <thead><tr><th>模型</th><th>输入 → 输出</th><th>上下文</th><th>价格（起）</th><th>输出价</th><th>线路</th><th>成功率</th><th>首字</th><th></th></tr></thead>
+        <tbody>${list.map(m => {
+          const cheap = m.r.slice().sort((a,b)=>priceIn(a)-priceIn(b))[0];
+          const sr = successRate(m), tt = avgTtft(m);
+          const u = UNITS[priceUnit(m)];
+          return `<tr>
+            <td><b>${m.n}</b>${m.new?' <span class="tag new">NEW</span>':''}<div class="muted" style="font-size:11px">${m.v}</div></td>
+            <td>${modFlow(m)}</td>
+            <td>${m.c?m.c+'K':'—'}</td>
+            <td>¥${fmt(priceIn(cheap))}<span class="muted" style="font-size:11px">${u}</span></td>
+            <td>${m.m==='text'?'¥'+fmt(priceOut(cheap))+'<span class="muted" style="font-size:11px">/M</span>':'<span class="muted">—</span>'}</td>
+            <td>${m.r.length}</td>
+            <td>${sr!=null?sr.toFixed(1)+'%':'<span class="muted">暂无</span>'}</td>
+            <td>${tt!=null?tt.toFixed(1)+'s':'<span class="muted">—</span>'}</td>
+            <td><button class="btn sm ghost" data-detail="${m.i}">详情</button></td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>`;
+  }
+
+  function render(){
+    const list = sorted(MODELS.filter(matches));
+    $('#count').innerHTML = `找到 <b>${list.length}</b> 个模型 · ${list.reduce((a,m)=>a+m.r.length,0)} 条线路`;
+    const host = $('#list');
+    if(!list.length){
+      host.innerHTML = `<div class="empty">
+        <svg class="empty-art" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <rect x="8" y="14" width="34" height="30" rx="4"/><path d="M8 34l8-7 7 6 6-5 13 9"/><circle cx="44" cy="44" r="10"/><path d="m51 51 6 6"/>
+        </svg>
+        <h3>没有匹配的模型</h3>
+        <p>${state.q ? `没有找到与“${state.q}”匹配的模型。` : ''}${state.caps.size ? `同时具备「${[...state.caps].map(c=>CAP_LABEL[c]).join('、')}」的模型为 0，` : ''}试试去掉一个条件，或按场景重新找。</p>
+        <div class="sug">
+          <button class="btn sm" data-reset>清除全部筛选</button>
+          <button class="btn sm ghost" data-scene="long">长文档</button>
+          <button class="btn sm ghost" data-scene="video">生视频</button>
+        </div>
+      </div>`;
+      return;
+    }
+    host.innerHTML = state.view === 'card'
+      ? `<div class="grid">${list.map((m,i) => card(m,i)).join('')}</div>`
+      : state.view === 'matrix' ? matrixView(list) : tableView(list);
+    queueSync();
+  }
+
+  function renderTray(){
+    const items = MODELS.filter(m => state.cmp.has(m.i));
+    $('#tray').classList.toggle('show', items.length > 0);
+    $('#mini').innerHTML = items.map(m => `<span class="mini-chip">${m.n}<button data-uncmp="${m.i}" aria-label="移除">×</button></span>`).join('');
+    $('#cmpBtn').disabled = items.length < 2;
+    $('#cmpBtn').style.opacity = items.length < 2 ? .45 : 1;
+  }
+
+  let urlReady = false;
+  function syncURL(){
+    if(!urlReady) return;
+    const p = new URLSearchParams();
+    if(state.q) p.set('q', state.q);
+    if(state.mod.size) p.set('mod', [...state.mod].join(','));
+    if(state.inm.size) p.set('inm', [...state.inm].join(','));
+    if(state.caps.size) p.set('caps', [...state.caps].join(','));
+    if(state.ctx) p.set('ctx', String(state.ctx));
+    if(state.price) p.set('price', String(state.price));
+    if(state.sup.size) p.set('sup', [...state.sup].join(','));
+    if(state.bill) p.set('bill', state.bill);
+    if(state.sort !== 'rec') p.set('sort', state.sort);
+    if(state.view !== 'card') p.set('view', state.view);
+    if(state.group !== 'default') p.set('group', state.group);
+    if(document.documentElement.dataset.theme === 'dark') p.set('theme', 'dark');
+    if(new URLSearchParams(location.search).get('static')) p.set('static', '1');
+    const qs = p.toString();
+    history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
+  }
+  let urlTimer;
+  function queueSync(){ clearTimeout(urlTimer); urlTimer = setTimeout(syncURL, 200); }
+  function renderAll(){ renderFilters(); renderGroupBar(); render(); renderTray(); queueSync(); }
+
+  /* ---------- detail sheet ---------- */
+  let sheetModel = null, sheetTab = 'overview';
+  function openSheet(id, tab){
+    sheetModel = findModel(id);
+    sheetEp = null;
+    if(!sheetModel) return;
+    sheetTab = ['overview','docs','routes','perf'].includes(tab) ? tab : 'overview';
+    const m = sheetModel;
+    $('#sAvatar').outerHTML = avatarFor(m).replace('class="avatar"','class="avatar" id="sAvatar"');
+    $('#sName').textContent = m.n;
+    $('#sSub').innerHTML = `${m.v}<span class="dot-sep">·</span>${MOD_LABEL[m.m]}${m.c?`<span class="dot-sep">·</span>${m.c}K 上下文`:''}${m.x?'<span class="dep" style="margin-left:6px">即将下线</span>':''}`;
+    $$('#sTabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === sheetTab)));
+    $('#sheet').classList.add('show');
+    $('#scrim').classList.add('show');
+    document.body.style.overflow = 'hidden';
+    $('#sheet').setAttribute('aria-hidden','false');
+    renderSheetBody();
+  }
+  function closeSheet(){
+    $('#sheet').classList.remove('show');
+    $('#scrim').classList.remove('show');
+    document.body.style.overflow = '';
+    $('#sheet').setAttribute('aria-hidden','true');
+  }
+
+  function copyBtn(text){
+    return `<button class="btn sm ghost" data-copy="${encodeURIComponent(text)}">复制</button>`;
+  }
+
+  // 端点（渠道能力 ID）→ 协议 + 调用角色。多对一：18 个入口归并到 6 套协议。
+  // 一个模型有多个入口时，用户先选“走哪条路”，参数形状由协议决定，不由入口决定。
+  const ENDPOINT_META = {
+    'openai':                          { proto:'openai-chat',      role:'sync',   label:'OpenAI 兼容',    note:'任意 OpenAI SDK 可直接用' },
+    'image-generation':                { proto:'image-generation', role:'sync',   label:'图像生成',       note:'同步返回图片 URL' },
+    'tencentcloud-vod-image':          { proto:'image-generation', role:'sync',   label:'腾讯云点播图像', note:'参数一致，尺寸档位不同' },
+    'seedance-video':                  { proto:'ark-video',        role:'submit', label:'方舟视频',       note:'提交后轮询 task_id' },
+    'volc-seedance-video':             { proto:'ark-video',        role:'submit', label:'火山方舟',       note:'提交后轮询 task_id' },
+    'volc-seedance-video-v1':          { proto:'ark-video',        role:'submit', label:'火山方舟 v1',    note:'旧版本，参数一致' },
+    'ali-video':                       { proto:'ark-video',        role:'submit', label:'阿里视频',       note:'参数一致，分辨率档位不同' },
+    'tencentcloud-vod-video':          { proto:'ark-video',        role:'submit', label:'腾讯云点播',     note:'提交后轮询 task_id' },
+    'kling-4-text-to-video':           { proto:'ark-video',        role:'submit', label:'可灵 · 文生视频', note:'不接受 image，只按 prompt 生成', overrides:{ image:'off' } },
+    'kling-4-image-to-video':          { proto:'ark-video',        role:'submit', label:'可灵 · 图生视频', note:'image 必填，prompt 给运动描述', overrides:{ image:'required' } },
+    'kling-4-omni-video':              { proto:'ark-video',        role:'submit', label:'可灵 · 多模态',  note:'支持参考图与首尾帧' },
+    'kling-4-tasks':                   { proto:'ark-video',        role:'query',  label:'可灵 · 任务查询', note:'只查任务，不能提交' },
+    'minimax-h3-video':                { proto:'minimax-video',    role:'submit', label:'海螺视频',       note:'duration 仅 6 / 10 秒' },
+    'minimax-h3-video-official':       { proto:'minimax-video',    role:'submit', label:'海螺官方直连',   note:'同上，走官方通道' },
+    'minimax-h3-video-official-query': { proto:'minimax-video',    role:'query',  label:'海螺 · 任务查询', note:'只查任务，不能提交' },
+    'ali-asr-sync':                    { proto:'audio-asr',        role:'sync',   label:'语音识别 · 同步', note:'短音频，一次返回' },
+    'ali-asr-async':                   { proto:'audio-asr',        role:'submit', label:'语音识别 · 异步', note:'长音频，先提交再查' },
+    'volc-tts':                        { proto:'audio-tts',        role:'sync',   label:'语音合成',       note:'返回音频流' }
+  };
+
+  const ROLE_LABEL = { sync:'同步', submit:'异步提交', query:'任务查询' };
+
+  const endpointList = m => (m.eps || []).map(id => Object.assign({ id }, ENDPOINT_META[id] || {
+    proto: m.proto, role: 'sync', label: id, note: '未登记的调用入口'
+  }));
+
+  const defaultEndpoint = m => {
+    const list = endpointList(m);
+    return list.find(e => e.role === 'sync')
+      || list.find(e => e.role === 'submit' && !/image-to-video|omni|official|query|-v1$/.test(e.id))
+      || list.find(e => e.role === 'submit')
+      || list[0] || null;
+  };
+
+  // role=query 用契约里的 query 子视图（GET + 路径参数），其余用提交视图
+  function endpointView(m, ep){
+    const base = CONTRACTS[ep ? ep.proto : m.proto];
+    if(!base) return null;
+    const role = ep ? ep.role : 'sync';
+    const q = role === 'query' ? (base.query || null) : null;
+    if(role === 'query' && !q) return null;
+    const ov = (ep && ep.overrides) || {};
+    const params = (q ? q.params : base.params).map(p => {
+      if(ov[p.n] === 'off') return Object.assign({}, p, { req:false, disabled:true });
+      if(ov[p.n] === 'required') return Object.assign({}, p, { req:true, disabled:false });
+      return p;
+    });
+    return {
+      proto: ep ? ep.proto : m.proto,
+      role,
+      title: base.label,
+      method: q ? q.method : base.method,
+      path: q ? q.path : base.path,
+      params,
+      resp: q ? q.resp : base.resp,
+      respEx: q ? q.respEx : base.respEx,
+      errors: q ? (q.errors || base.errors) : base.errors,
+      retry: q ? (q.retry || base.retry) : base.retry,
+      billing: base.billing,
+      multipart: !q && !!base.multipart,
+      body: q ? null : base.body,
+      curl: q ? q.curl : base.curl
+    };
+  }
+
+  const CONTRACTS = {
+    'openai-chat': {
+      label:'对话补全', method:'POST', path:'/v1/chat/completions', billing:'token',
+      body:n=>({model:n, messages:[{role:'user',content:'你好'}], max_tokens:64}),
+      params:[
+        {n:'model',t:'string',req:true,d:'模型调用名',ex:'deepseek-v4-flash'},
+        {n:'messages',t:'array',req:true,d:'对话消息；视觉模型允许 content 为多模态数组',ex:'[{"role":"user","content":"你好"}]'},
+        {n:'stream',t:'boolean',req:false,d:'流式返回（SSE）',ex:'false',cap:'stream'},
+        {n:'temperature',t:'number',req:false,d:'0–2，默认 1',ex:'1'},
+        {n:'max_tokens',t:'integer',req:false,d:'输出上限，不得超过 max_output',ex:'4096'},
+        {n:'tools',t:'array',req:false,d:'函数调用定义',ex:'[{"type":"function",…}]',cap:'tool'},
+        {n:'response_format',t:'object',req:false,d:'强制 JSON 输出',ex:'{"type":"json_object"}',cap:'json'}
+      ],
+      resp:'choices[0].message.content；usage.prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens',
+      respEx:`{
+  "id": "chatcmpl-9f2c",
+  "object": "chat.completion",
+  "choices": [{
+    "index": 0,
+    "message": { "role": "assistant", "content": "你好！" },
+    "finish_reason": "stop"
+  }],
+  "usage": {
+    "prompt_tokens": 8,
+    "completion_tokens": 5,
+    "total_tokens": 13,
+    "prompt_tokens_details": { "cached_tokens": 0 }
+  }
+}`,
+      retry:'429 按 Retry-After 退避；5xx 指数退避 1s / 2s / 4s，最多 3 次；4xx 不重试，先改参数',
+      errors:[['400','messages 为空、超出上下文或参数越界'],['429','分组限流（TPM / RPM）'],['502','上游失败，按 retry_action 重试']],
+      curl:n=>`curl https://api.example.com/v1/chat/completions \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${n}","messages":[{"role":"user","content":"你好"}]}'`
+    },
+    'image-generation': {
+      label:'图像生成', method:'POST', path:'/v1/images/generations', billing:'image',
+      body:n=>({model:n, prompt:'一只在窗台晒太阳的猫', n:1, size:'1024x1024'}),
+      params:[
+        {n:'model',t:'string',req:true,d:'模型调用名',ex:'qwen-image-2.0-pro'},
+        {n:'prompt',t:'string',req:true,d:'画面描述',ex:'一只在窗台晒太阳的猫'},
+        {n:'n',t:'integer',req:false,d:'生成张数，多为 1–4',ex:'1'},
+        {n:'size',t:'string',req:false,d:'分辨率，按模型支持档位',ex:'1024x1024'},
+        {n:'image',t:'string',req:false,d:'图生图的输入图 URL',ex:'https://…/in.png',cap:'image_in'},
+        {n:'response_format',t:'string',req:false,d:'url 或 b64_json',ex:'url'}
+      ],
+      resp:'data[0].url 或 data[0].b64_json；usage 可能为空',
+      respEx:`{
+  "created": 1795474310,
+  "data": [{ "url": "https://cdn.example.com/out/9f2c.png", "revised_prompt": "…" }]
+}`,
+      retry:'429 等待后重试；5xx 最多重试 2 次；内容审核类 400 不要重试',
+      errors:[['400','prompt 为空或尺寸不支持'],['429','并发或配额受限'],['502','上游失败，可重试']],
+      curl:n=>`curl https://api.example.com/v1/images/generations \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${n}","prompt":"一只在窗台晒太阳的猫","n":1}'`
+    },
+    'ark-video': {
+      label:'方舟视频任务', method:'POST', path:'/v1/video/generations', billing:'second',
+      body:n=>({model:n, prompt:'海边日落，镜头缓慢推进', duration:5, resolution:'720p'}),
+      params:[
+        {n:'model',t:'string',req:true,d:'模型调用名',ex:'Seedance 2.0'},
+        {n:'prompt',t:'string',req:true,d:'分镜描述',ex:'海边日落，镜头缓慢推进'},
+        {n:'image',t:'string',req:false,d:'参考图 / 首帧图 URL',ex:'https://…/frame.jpg',cap:'image_in'},
+        {n:'duration',t:'integer',req:false,d:'时长（秒），按模型档位',ex:'5'},
+        {n:'resolution',t:'string',req:false,d:'720p / 1080p',ex:'720p'},
+        {n:'ratio',t:'string',req:false,d:'16:9 / 9:16 / 1:1',ex:'16:9'}
+      ],
+      resp:'202 {"task_id":"…"}；GET /v1/video/generations/{task_id} 轮询，status=queued|running|succeeded|failed，终态返回 video_url',
+      respEx:`// POST 202
+{ "task_id": "cgt-20261124-9f2c", "status": "queued" }
+
+// GET 终态
+{
+  "task_id": "cgt-20261124-9f2c",
+  "status": "succeeded",
+  "video_url": "https://cdn.example.com/out/9f2c.mp4",
+  "duration": 5
+}`,
+      retry:'提交失败可重试；查询失败不要重复提交，按 task_id 继续轮询；连续两次失败才判终态',
+      errors:[['400','时长或分辨率越界'],['429','任务并发受限'],['502','上游失败，按任务状态重试']],
+      curl:n=>`curl https://api.example.com/v1/video/generations \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${n}","prompt":"海边日落，镜头缓慢推进","duration":5}'`,
+      query:{
+        method:'GET', path:'/v1/video/generations/{task_id}',
+        params:[
+          {n:'task_id', t:'string', req:true, d:'提交返回的任务 ID，放在路径里', ex:'cgt-20261124-9f2c'},
+          {n:'model', t:'string', req:false, d:'可选，多数实现不校验', ex:'Seedance 2.0'}
+        ],
+        resp:'200 {task_id, status, video_url, duration}；status=queued|running 时继续轮询，succeeded 才有 video_url',
+        respEx:`{
+  "task_id": "cgt-20261124-9f2c",
+  "status": "running",
+  "progress": 0.62
+}`,
+        errors:[['404','task_id 不存在；检查是否用了别的账号提交'],['410','任务结果已清理（通常保留 7 天）'],['429','查询过于频繁，按 Retry-After 退避']],
+        retry:'404 / 410 不要重试，任务已失效；429 退避后继续查询，不要重新提交',
+        curl:n=>`curl https://api.example.com/v1/video/generations/cgt-20261124-9f2c \\
+  -H "Authorization: Bearer $API_KEY"`
+      }
+    },
+    'minimax-video': {
+      label:'海螺视频任务', method:'POST', path:'/v1/video/generations', billing:'second',
+      body:n=>({model:n, prompt:'雨夜霓虹街道，慢镜头', duration:6, resolution:'768P'}),
+      params:[
+        {n:'model',t:'string',req:true,d:'模型调用名',ex:'MiniMax-H3'},
+        {n:'prompt',t:'string',req:true,d:'分镜描述',ex:'雨夜霓虹街道，慢镜头'},
+        {n:'duration',t:'integer',req:false,d:'6 或 10 秒',ex:'6'},
+        {n:'resolution',t:'string',req:false,d:'768P / 1080P',ex:'768P'}
+      ],
+      resp:'202 {"task_id":"…"}；GET /v1/video/generations/{task_id} 轮询',
+      respEx:`// POST 202
+{ "task_id": "h3-20261124-9f2c", "status": "queued" }
+
+// GET 终态
+{ "task_id": "h3-20261124-9f2c", "status": "succeeded", "video_url": "https://cdn.example.com/out/9f2c.mp4" }`,
+      retry:'提交失败可重试；查询失败沿用 task_id 轮询，不要重复提交',
+      errors:[['400','时长或分辨率不支持'],['429','并发受限'],['502','上游失败']],
+      curl:n=>`curl https://api.example.com/v1/video/generations \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${n}","prompt":"雨夜霓虹街道，慢镜头","duration":6}'`,
+      query:{
+        method:'GET', path:'/v1/video/generations/{task_id}',
+        params:[
+          {n:'task_id', t:'string', req:true, d:'提交返回的任务 ID，放在路径里', ex:'h3-20261124-9f2c'},
+          {n:'model', t:'string', req:false, d:'可选，多数实现不校验', ex:'MiniMax-H3'}
+        ],
+        resp:'200 {task_id, status, video_url}；status=queued|running 继续轮询',
+        respEx:`{ "task_id": "h3-20261124-9f2c", "status": "succeeded", "video_url": "https://cdn.example.com/out/9f2c.mp4" }`,
+        errors:[['404','task_id 不存在；官方与中转的任务 ID 不互通'],['410','任务结果已清理'],['429','查询过于频繁']],
+        retry:'404 / 410 不要重试；官方入口与中转入口的 task_id 不能混用',
+        curl:n=>`curl https://api.example.com/v1/video/generations/h3-20261124-9f2c \\
+  -H "Authorization: Bearer $API_KEY"`
+      }
+    },
+    'audio-asr': {
+      label:'语音识别', method:'POST', path:'/v1/audio/transcriptions', billing:'second', multipart:true,
+      params:[
+        {n:'file',t:'file',req:true,d:'音频文件，multipart 上传',ex:'meeting.m4a'},
+        {n:'model',t:'string',req:true,d:'模型调用名',ex:'ali-asr'},
+        {n:'language',t:'string',req:false,d:'语言代码，留空自动识别',ex:'zh'},
+        {n:'response_format',t:'string',req:false,d:'json / text / srt',ex:'json'}
+      ],
+      resp:'text；可选 segments[] 带时间戳',
+      respEx:`{
+  "text": "今天我们讨论三件事。",
+  "segments": [{ "start": 0.0, "end": 2.4, "text": "今天我们讨论三件事。" }]
+}`,
+      retry:'文件类 400 不重试；5xx 重试 2 次；超长音频先分片',
+      errors:[['400','文件格式或时长超限'],['429','并发受限'],['502','上游失败']],
+      curl:n=>`curl https://api.example.com/v1/audio/transcriptions \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -F model="${n}" -F file=@meeting.m4a`
+    },
+    'audio-tts': {
+      label:'语音合成', method:'POST', path:'/v1/audio/speech', billing:'second',
+      body:n=>({model:n, input:'欢迎使用模型广场', voice:'female-01'}),
+      params:[
+        {n:'model',t:'string',req:true,d:'模型调用名',ex:'seed-tts-2.0'},
+        {n:'input',t:'string',req:true,d:'待合成文本',ex:'欢迎使用模型广场'},
+        {n:'voice',t:'string',req:false,d:'音色 ID',ex:'female-01'},
+        {n:'response_format',t:'string',req:false,d:'mp3 / wav',ex:'mp3'}
+      ],
+      resp:'音频二进制流（Content-Type: audio/mpeg）',
+      respEx:`// 二进制响应，不是 JSON
+Content-Type: audio/mpeg
+Content-Length: 48213`,
+      retry:'429 退避重试；5xx 重试 2 次；文本超长会 400，先截断',
+      errors:[['400','文本为空或超长'],['429','并发受限'],['502','上游失败']],
+      curl:n=>`curl https://api.example.com/v1/audio/speech \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${n}","input":"欢迎使用模型广场","voice":"female-01"}' -o out.mp3`
+    }
+  };
+
+
+  const pyRepr = v => JSON.stringify(v, null, 4).replace(/\btrue\b/g,'True').replace(/\bfalse\b/g,'False').replace(/\bnull\b/g,'None');
+  const CODE_LANGS = [['curl','curl'],['python','Python'],['node','Node']];
+  let codeLang = 'curl';
+  let sheetEp = null;
+
+  function snippet(lang, c, name){
+    if(!c.body) return c.curl(name);            // 查询端点没有请求体，只给 curl
+    const url = `https://api.example.com${c.path}`;
+    if(c.multipart){
+      return lang === 'curl'
+        ? c.curl(name)
+        : `# 文件上传接口需要用 multipart/form-data 构造\n# 见 curl 标签，或参考文档中的 -F 写法`;
+    }
+    const body = c.body(name);
+    if(lang === 'curl'){
+      return `curl -X ${c.method} ${url} \\\n  -H "Authorization: Bearer $API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(body)}'`;
+    }
+    if(lang === 'python'){
+      return `import requests\n\nresp = requests.post(\n    "${url}",\n    headers={"Authorization": f"Bearer {API_KEY}"},\n    json=${pyRepr(body)},\n    timeout=120,\n)\nprint(resp.status_code, resp.json())`;
+    }
+    return `const res = await fetch("${url}", {\n  method: "${c.method}",\n  headers: {\n    "Authorization": "Bearer " + process.env.API_KEY,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${JSON.stringify(body, null, 2)}),\n});\nconsole.log(res.status, await res.json());`;
+  }
+
+  const SCENARIOS = [['ok','正常返回'],['401','401 鉴权失败'],['429','429 分组限流'],['500','500 上游失败'],['504','504 上游超时']];
+  const RETRY_NOTE = {
+    '401':'检查 Authorization 头：key 是否已删除、是否属于当前分组。鉴权失败重试无意义。',
+    '429':'按 Retry-After 退避，不要立即重发；先确认 TPM / RPM 配额。',
+    '500':'可指数退避重试（1s / 2s / 4s，最多 3 次）。',
+    '504':'上游超时，可重试一次；持续超时联系运营，不要加大并发。'
+  };
+
+  const fnv = str => {
+    let h = 2166136261;
+    for(let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  };
+  const hex8 = str => fnv(str).toString(16).padStart(8, '0');
+
+  // 中英混排粗估：CJK 1 字 ≈ 1 token，其余 4 字符 ≈ 1 token
+  function estimateTokens(text){
+    const str = String(text == null ? '' : text);
+    const cjk = (str.match(/[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f]/g) || []).length;
+    return Math.max(1, cjk + Math.ceil((str.length - cjk) / 4));
+  }
+
+  function apiErr(status, message, param, type){
+    const t = type || (status === 401 ? 'authentication_error' : status === 429 ? 'rate_limit_error' : status >= 500 ? 'upstream_error' : 'invalid_request_error');
+    const e = { message, type: t };
+    if(param) e.param = param;
+    return { error: e };
+  }
+
+  // === 沙箱唯一出口 ==================================================
+  // 上线时只替换本函数体：改为 POST /api/playground/run（后端 loopback 到 relay 主链路），
+  // 入参 { model, endpoint, body } 与出参 { status, latency, json, cost, rid } 保持不变，
+  // 上面的文档渲染、下面的响应渲染都不需要改。
+  async function runSandbox({ m, c, raw, fault, stream }){
+    const mode = fault || 'ok';
+    const rid = 'req_' + hex8(m.i + raw + mode);
+    const base = 260 + fnv(m.i + mode) % 780;
+    const latency = c.billing === 'image' ? base + 900 : c.billing === 'second' ? base + 120 : base;
+    const cheap = m.r.slice().sort((a,b)=>priceIn(a)-priceIn(b))[0];
+    const fail = (status, message, param, type, extra) => Object.assign(
+      { status, latency: status === 504 ? 30000 : latency, rid, fault: mode, json: apiErr(status, message, param, type) },
+      extra || {}
+    );
+
+    // 鉴权先于参数校验，与真实网关顺序一致
+    if(mode === '401') return fail(401, 'Invalid API key provided: sk-…4f2a', null, 'authentication_error');
+
+    let body;
+    try { body = JSON.parse(raw); }
+    catch { return { status:400, latency:9, rid, fault:mode, json: apiErr(400, '请求体不是合法 JSON', null, 'invalid_request_error') }; }
+    if(body.model !== m.n){
+      return { status:400, latency:9, rid, fault:mode, json: apiErr(400, `model 必须是 ${m.n}，收到 ${JSON.stringify(body.model)}`, 'model') };
+    }
+
+    const miss = (c.params || []).find(p => p.req && p.n !== 'file' && (body[p.n] == null || body[p.n] === '' || (Array.isArray(body[p.n]) && !body[p.n].length)));
+    if(miss) return { status:400, latency:11, rid, fault:mode, json: apiErr(400, `缺少必填参数 ${miss.n}`, miss.n) };
+
+    if(mode === '429'){
+      return fail(429, 'Rate limit reached for group default (60 RPM / 200K TPM)', null, 'rate_limit_error', { retry_after: 12 });
+    }
+
+    if(c.billing === 'token'){
+      const msgs = body.messages || [];
+      const promptText = msgs.map(x => typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')).join('\n');
+      const pt = estimateTokens(promptText) + msgs.length * 4;
+      const limit = (m.c || 128) * 1024;
+      if(pt > limit){
+        return { status:400, latency, rid, fault:mode, json: apiErr(400, `请求约 ${pt} tokens，超过该模型上下文上限 ${limit}`, 'messages', 'context_length_exceeded') };
+      }
+      if(body.max_tokens && m.mo && body.max_tokens > m.mo){
+        return { status:400, latency, rid, fault:mode, json: apiErr(400, `max_tokens ${body.max_tokens} 超过该模型上限 ${m.mo}`, 'max_tokens') };
+      }
+      if(mode === '500') return fail(500, 'Upstream provider returned 500', null, 'upstream_error');
+      if(mode === '504') return fail(504, 'Upstream did not respond within 30s', null, 'upstream_timeout');
+
+      const sandboxCap = 64;                       // 沙箱硬上限，超过按 64 结算
+      const requested = body.max_tokens || sandboxCap;
+      const cap = Math.min(requested, sandboxCap);
+      const truncated = requested > sandboxCap;
+      const fullAnswer = `我是 ${m.n}。这是沙箱按契约生成的回答，用于验证请求形状、usage 与计费口径，不代表模型真实输出。`;
+      const cut = estimateTokens(fullAnswer) > cap;
+      const answer = cut
+        ? fullAnswer.slice(0, Math.max(6, Math.floor(fullAnswer.length * cap / estimateTokens(fullAnswer)))) + '…'
+        : fullAnswer;
+      const ct = estimateTokens(answer);
+      const cached = msgs.length > 2 ? Math.min(pt, 24) : 0;
+      const cost = ((pt - cached) / 1e6) * priceIn(cheap)
+        + (cached / 1e6) * (priceCache(cheap) || priceIn(cheap))
+        + (ct / 1e6) * (priceOut(cheap) || 0);
+      return { status:200, latency, rid, fault:mode, cost, answer, truncated, stream: !!stream, json:{
+        id: 'chatcmpl-' + hex8(m.i + raw), object: 'chat.completion', created: 1795474310, model: m.n,
+        choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: cut ? 'length' : 'stop' }],
+        usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct,
+                 prompt_tokens_details: { cached_tokens: cached } }
+      }};
+    }
+
+    if(c.billing === 'image'){
+      const sizes = ['auto', '512x512', '768x768', '1024x1024', '1024x1792', '1792x1024'];
+      if(body.size && !sizes.includes(body.size)){
+        return { status:400, latency, rid, fault:mode, json: apiErr(400, `不支持的尺寸 ${body.size}，可选 ${sizes.join(' / ')}`, 'size') };
+      }
+      if(mode === '500') return fail(500, 'Upstream image provider returned 500', null, 'upstream_error');
+      if(mode === '504') return fail(504, 'Upstream did not respond within 30s', null, 'upstream_timeout');
+      const n = Math.max(1, Math.min(4, +body.n || 1));
+      return { status:200, latency, rid, fault:mode, cost: priceIn(cheap) * n, json:{
+        created: 1795474310,
+        data: Array.from({ length: n }, (_, i) => ({
+          url: `https://cdn.example.com/out/${hex8(m.i + raw)}-${i}.png`,
+          revised_prompt: body.prompt || ''
+        }))
+      }};
+    }
+
+    if(c.billing === 'second'){
+      if(mode === '500') return fail(500, 'Upstream task submission failed with 500', null, 'upstream_error');
+      if(mode === '504') return fail(504, 'Upstream did not respond within 30s', null, 'upstream_timeout');
+      if(c.proto === 'audio-tts'){
+        return { status:200, latency, rid, fault:mode, cost: priceIn(cheap) * 2, json:{
+          note: '音频二进制响应，此处以 JSON 描述响应头',
+          'content-type': 'audio/mpeg',
+          bytes: 48213
+        }};
+      }
+      const durs = c.proto === 'minimax-video' ? [6, 10] : [4, 5, 8, 10, 12];
+      if(body.duration != null && !durs.includes(+body.duration)){
+        return { status:400, latency, rid, fault:mode, json: apiErr(400, `不支持的时长 ${body.duration}s，可选 ${durs.join(' / ')}s`, 'duration') };
+      }
+      return { status:202, latency, rid, fault:mode, json:{
+        task_id: 'cgt-20261124-' + hex8(m.i + raw).slice(0, 6),
+        status: 'queued',
+        hint: '点击右侧“查询任务”查看终态'
+      }};
+    }
+
+    return { status:400, latency, rid, fault:mode, json: apiErr(400, '该协议暂不支持沙箱调试', null, 'unsupported_endpoint') };
+  }
+
+  function fitFor(m){
+    const out = [];
+    if((m.mout||[]).includes('video')) out.push('分镜与短视频素材', '广告创意批量生成');
+    else if((m.mout||[]).includes('image')) out.push('海报与配图', '电商主图');
+    else if((m.min||[]).includes('audio')) out.push('会议转写', '字幕生成');
+    else if((m.mout||[]).includes('audio')) out.push('有声内容', '配音');
+    else {
+      if((m.caps||[]).includes('tool')) out.push('函数调用 / Agent');
+      if((m.caps||[]).includes('vision')) out.push('图文理解');
+      if((m.caps||[]).includes('reason')) out.push('多步推理');
+      if((m.c||0) >= 200) out.push('长文档分析');
+      if(!out.length) out.push('通用对话');
+    }
+    return out.slice(0,3);
+  }
+  function notFor(m){
+    if((m.mout||[]).includes('video')) return ['实时交互', '纯文本改写'];
+    if((m.mout||[]).includes('image')) return ['视频生成'];
+    if((m.min||[]).includes('audio')) return ['实时双向对话'];
+    if((m.mout||[]).includes('audio')) return ['语音识别'];
+    return ['图像 / 视频生成'];
+  }
+
+  function docDiffs(m, c){
+    const out = [];
+    (c.params || []).forEach(p => {
+      if(p.cap && !(m.caps||[]).includes(p.cap)) out.push(`不支持参数 ${p.n}（${CAP_LABEL[p.cap]}）`);
+    });
+    if(c.role !== 'query' && c.billing === 'second' && (m.caps||[]).includes('async')) out.push('异步任务：先拿 task_id 再轮询终态；连续两次失败才落终态');
+    return out;
+  }
+
+  function paramsTable(m, c){
+    return `<table class="ptable">
+      <thead><tr><th style="width:34%">参数</th><th style="width:14%">类型</th><th>说明</th><th style="width:26%">示例</th></tr></thead>
+      <tbody>${(c.params||[]).map(p => {
+        const off = p.disabled || (p.cap && !(m.caps||[]).includes(p.cap));
+        return `<tr class="${off?'off':''}">
+          <td class="n">${p.n}${p.req?'<span class="req">必填</span>':''}</td>
+          <td>${p.t}</td><td class="d">${p.d}</td><td class="ex">${p.n === 'model' ? m.n : p.ex}</td>
+        </tr>`;
+      }).join('')}</tbody></table>`;
+  }
+
+  function respHTML(m, res){
+    const ok = res.status < 300;
+    const label = ({ 200:'OK', 202:'Accepted', 400:'Bad Request', 401:'Unauthorized',
+                     429:'Too Many Requests', 500:'Internal Server Error', 504:'Gateway Timeout' })[res.status] || '';
+    const cost = res.cost != null ? `<span>≈ ${res.cost < 0.0001 ? '<¥0.0001' : '¥' + res.cost.toFixed(4)}</span>` : '';
+    const injected = res.fault && res.fault !== 'ok';
+    const badge = injected ? '<span class="pill warn">故障注入</span>' : '<span class="pill">模拟</span>';
+    const query = res.status === 202 && (m.caps||[]).includes('async')
+      ? '<button class="btn sm ghost" id="tryQuery" style="margin-left:10px">查询任务</button>' : '';
+    const note = injected
+      ? `<div class="resp-note"><b>${res.status}</b> ${RETRY_NOTE[res.fault] || ''}</div>`
+      : res.truncated
+        ? '<div class="resp-note"><b>沙箱</b> max_tokens 超过沙箱上限，已按 64 计算输出上限</div>'
+        : '';
+    return `<div class="resp">
+      <div class="resp-head">
+        <span class="resp-status ${ok?'ok':'bad'}">${res.status} ${label}</span>
+        ${badge}
+        <span>${res.latency} ms</span>${cost}
+        <span style="margin-left:auto" class="mono" title="request id，可用于对账与复现">${res.rid || ''}</span>
+        ${query}
+      </div>
+      <pre class="code">${JSON.stringify(res.json, null, 2)}</pre>
+      ${note}
+    </div>`;
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  async function streamInto(host, m, res){
+    const cost = res.cost < 0.0001 ? '<¥0.0001' : '¥' + res.cost.toFixed(4);
+    host.innerHTML = `<div class="resp">
+      <div class="resp-head">
+        <span class="resp-status ok">200 OK</span>
+        <span class="pill">模拟流</span>
+        <span>首字 ${res.latency} ms</span><span>总 ${res.latency + (res.answer || '').length * 26} ms</span><span>≈ ${cost}</span>
+        <span style="margin-left:auto" class="mono">${res.rid || ''}</span>
+      </div>
+      <div class="sse-live" id="sseLive"></div>
+      <details class="sse-raw"><summary>原始 SSE 事件</summary><pre id="sseOut"></pre></details>
+    </div>`;
+    const live = host.querySelector('#sseLive');
+    const raw = host.querySelector('#sseOut');
+    const id = 'chatcmpl-' + hex8(m.i + 'stream');
+    const chars = [...(res.answer || '')];
+    let buf = '';
+    let shown = '';
+
+    for(let i = 0; i < chars.length; i++){
+      buf += `data: ${JSON.stringify({ id, object:'chat.completion.chunk', model:m.n,
+        choices:[{ index:0, delta:{ content: chars[i] }, finish_reason:null }] })}\n\n`;
+      shown += chars[i];
+      if(i % 2 === 1 || i === chars.length - 1){
+        live.innerHTML = shown + '<span class="sse-caret"></span>';
+        raw.textContent = buf;
+        raw.scrollTop = raw.scrollHeight;
+        await sleep(26);
+      }
+    }
+    buf += `data: ${JSON.stringify({ id, object:'chat.completion.chunk', model:m.n,
+      choices:[{ index:0, delta:{}, finish_reason:'stop' }], usage: res.json.usage })}\n\n`;
+    buf += 'data: [DONE]\n\n';
+    live.textContent = shown;
+    raw.textContent = buf;
+    raw.scrollTop = raw.scrollHeight;
+  }
+
+  function bindDocs(m, c){
+    $$('#sBody [data-code]').forEach(b => b.addEventListener('click', () => {
+      codeLang = b.dataset.code;
+      $$('#sBody [data-code]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.code === codeLang)));
+      $('#codeBlock').textContent = snippet(codeLang, c, m.n);
+      $('#codeCopy').innerHTML = copyBtn(snippet(codeLang, c, m.n));
+    }));
+
+    const qbtn = $('#tryQueryBtn');
+    if(qbtn){
+      qbtn.addEventListener('click', () => {
+        const input = $('#tryTaskId');
+        const id = ((input && input.value) || '').trim();
+        const valid = /^[A-Za-z0-9_-]{6,}$/.test(id);
+        $('#tryResp').innerHTML = respHTML(m, valid
+          ? { status:200, latency:214, rid:'task_' + hex8(id), json:{
+              task_id:id, status:'succeeded',
+              video_url:'https://cdn.example.com/out/' + hex8(id).slice(0,6) + '.mp4', duration:5 } }
+          : { status:404, latency:176, rid:'task_' + hex8(id), json:{
+              error:{ message:`任务 ${id || '(空)'} 不存在或已过期`, type:'invalid_request_error' } } });
+      });
+      return;
+    }
+
+    const send = $('#trySend');
+    if(!send) return;
+    const reset = () => { $('#tryBody').value = JSON.stringify(c.body(m.n), null, 2); $('#tryResp').innerHTML = ''; };
+    $('#tryReset').addEventListener('click', reset);
+
+    // 勾选流式时同步请求体，避免“开关说流式、请求体没带”
+    const st = $('#tryStream');
+    if(st) st.addEventListener('change', () => {
+      try {
+        const b = JSON.parse($('#tryBody').value);
+        if(st.checked) b.stream = true; else delete b.stream;
+        $('#tryBody').value = JSON.stringify(b, null, 2);
+        $('#tryBody').scrollTop = $('#tryBody').scrollHeight;
+      } catch { /* 非法 JSON 交给发送时校验 */ }
+    });
+
+    send.addEventListener('click', async () => {
+      const raw = $('#tryBody').value;
+      const faultEl = $('#tryFault');
+      const fault = faultEl ? faultEl.value : 'ok';
+      const stream = !!(st && st.checked);
+      send.disabled = true;
+      send.textContent = '发送中…';
+      $('#tryResp').innerHTML = '<div class="resp"><div class="resp-head"><span class="resp-status">…</span><span>等待响应</span></div></div>';
+      try {
+        const res = await runSandbox({ m, c, raw, fault, stream });
+        if(res.stream && res.status === 200){
+          await streamInto($('#tryResp'), m, res);
+        } else {
+          $('#tryResp').innerHTML = respHTML(m, res);
+          const q = $('#tryQuery');
+          if(q) q.addEventListener('click', () => {
+            $('#tryResp').innerHTML = respHTML(m, {
+              status: 200, latency: 2140, rid: 'task_' + hex8(m.i + 'query'),
+              json: { task_id: 'cgt-20261124-' + hex8(m.i + raw).slice(0, 6), status: 'succeeded',
+                      video_url: 'https://cdn.example.com/out/9f2c.mp4', duration: 5 }
+            });
+          });
+        }
+      } finally {
+        send.disabled = false;
+        send.textContent = '发送请求';
+      }
+    });
+  }
+
+  function costSection(m, c, cheap){
+    if(c.role === 'query'){
+      return `<h5>计费</h5>
+        <p style="font-size:12.5px;color:var(--text-2);line-height:1.75">查询任务不单独计费。费用在提交时按${priceWord(m)}结算一次，重复查询不会重复扣费。</p>`;
+    }
+    return `<h5>成本估算</h5>
+        ${m.m === 'text' ? `
+        <div class="calc">
+          <div class="row"><span>每请求输入 tokens</span><b id="cinv">2,000</b></div>
+          <input type="range" id="cin" min="200" max="32000" step="200" value="2000">
+          <div class="row" style="margin-top:10px"><span>每请求输出 tokens</span><b id="coutv">500</b></div>
+          <input type="range" id="cout" min="100" max="8000" step="100" value="500">
+          <div class="row" style="margin-top:10px"><span>每月请求数</span><b id="creqv">100,000</b></div>
+          <input type="range" id="creq" min="1000" max="1000000" step="1000" value="100000">
+          <div class="total" id="ctotal">¥0 <small>/ 月，按最低价线路</small></div>
+        </div>` : `
+        <div class="calc">
+          <div class="row"><span>每次${m.m === 'image' ? '张数' : '时长（秒）'}</span><b id="cinv">${m.m === 'image' ? '1' : '5'}</b></div>
+          <input type="range" id="cin" min="1" max="${m.m === 'image' ? '8' : '60'}" step="1" value="${m.m === 'image' ? '1' : '5'}">
+          <div class="row" style="margin-top:10px"><span>每月调用次数</span><b id="creqv">1,000</b></div>
+          <input type="range" id="creq" min="100" max="100000" step="100" value="1000">
+          <div class="total" id="ctotal">¥0 <small>/ 月，按最低价线路</small></div>
+        </div>`}
+        <h5>计费说明</h5>
+        <p style="font-size:12.5px;color:var(--text-2);line-height:1.75">${m.m === 'text'
+          ? `按 token 计价，输入 ¥${fmt(priceIn(cheap))} · 输出 ¥${fmt(priceOut(cheap))} · 缓存读取 ¥${fmt(priceCache(cheap))}（/M，当前分组 ${groupMult().toFixed(2)}×）。缓存命中按缓存价结算。`
+          : `按${priceWord(m)}计价，单价 ¥${fmt(priceIn(cheap))}${UNITS[priceUnit(m)]}（当前分组 ${groupMult().toFixed(2)}×）。实际扣费可能随分辨率、时长档位变化，以账单为准。`}</p>`;
+
+  }
+
+  function bindCalc(m){
+    if(!$('#cin')) return;
+    const cheap = m.r.slice().sort((a,b)=>priceIn(a)-priceIn(b))[0];
+    const update = () => {
+      const i = +$('#cin').value, r = +$('#creq').value;
+      $('#cinv').textContent = i.toLocaleString();
+      $('#creqv').textContent = r.toLocaleString();
+      let total;
+      if(m.m === 'text'){
+        const o = +$('#cout').value;
+        $('#coutv').textContent = o.toLocaleString();
+        total = r * ((i/1e6)*priceIn(cheap) + (o/1e6)*(priceOut(cheap)||0));
+      } else {
+        total = r * i * priceIn(cheap);
+      }
+      $('#ctotal').innerHTML = `¥${total.toFixed(2)} <small>/ 月，按最低价线路</small>`;
+    };
+    ['cin','cout','creq'].forEach(id => { const el = $('#'+id); if(el) el.addEventListener('input', update); });
+    update();
+  }
+
+  function renderSheetBody(){
+    const m = sheetModel;
+    if(!m) return;
+    const body = $('#sBody');
+    const cheap = m.r.slice().sort((a,b)=>priceIn(a)-priceIn(b))[0];
+
+    if(sheetTab === 'overview'){
+      body.innerHTML = `
+        <h5>说明</h5>
+        <p style="font-size:13.5px;line-height:1.75;color:var(--text-2)">${m.d || '该模型暂无描述。运营补一句“适合什么、不适合什么”，比参数表更能降低选择成本。'}</p>
+        <div style="display:grid;gap:6px;margin-top:10px;font-size:12.5px">
+          <div><span style="color:var(--ok);margin-right:8px">适合</span>${fitFor(m).map(x=>`<span class="tag">${x}</span>`).join(' ')}</div>
+          <div><span style="color:var(--warn);margin-right:8px">不适合</span>${notFor(m).map(x=>`<span class="tag" style="background:transparent;border:1px dashed var(--line-strong)">${x}</span>`).join(' ')}</div>
+        </div>
+        <h5>身份</h5>
+        <dl class="kv">
+          <dt>调用名</dt><dd><span class="mono">${m.n}</span></dd>
+          <dt>别名</dt><dd><span class="aliases">${m.alias}</span></dd>
+          <dt>厂商</dt><dd>${m.v}</dd>
+          <dt>协议</dt><dd><span class="proto">${m.proto}</span> · ${CONTRACTS[m.proto]?.label || '—'}</dd>
+          <dt>状态</dt><dd>${m.st==='deprecated'?'即将下线':m.st==='preview'?'预览':'正式'}${m.new?' · <span style="color:var(--brand)">上新</span>':''}</dd>
+          <dt>上线时间</dt><dd>${m.rel || '—'}</dd>
+          <dt>输入模态</dt><dd><span class="mi-row">${(m.min||[]).map(x=>modIcon(x)).join('')}</span> ${modNames(m.min)}</dd>
+          <dt>输出模态</dt><dd><span class="mi-row">${(m.mout||[]).map(x=>modIcon(x,'out')).join('')}</span> ${modNames(m.mout)}</dd>
+          <dt>上下文</dt><dd>${m.c?m.c+'K tokens':'不适用（按'+priceWord(m)+'计费）'}</dd>
+          ${m.mo?`<dt>最大输出</dt><dd>${m.mo.toLocaleString()} tokens</dd>`:''}
+          <dt>调用入口</dt><dd>${endpointList(m).map(e => `<span class="mono">${e.id}</span> <span class="proto">${ROLE_LABEL[e.role]}</span> · ${e.label}`).join('<br>') || '—'}</dd>
+        </dl>
+        <h5>能力（枚举）</h5>
+        <div class="tagrow">${CAP_ORDER.map(c => `<span class="cap ${(m.caps||[]).includes(c)?'':'dim'}">${CAP_LABEL[c]}</span>`).join('')}</div>
+        <h5>计价维度</h5>
+        <div style="font-size:13px;color:var(--text-2)">${BILL_LABEL[m.m]} · 当前分组 ¥${fmt(priceIn(cheap))}${UNITS[priceUnit(m)]} 起，共 ${m.r.length} 条线路</div>`;
+      return;
+    }
+
+    if(sheetTab === 'docs'){
+      const list = endpointList(m);
+      const ep = (sheetEp && list.find(x => x.id === sheetEp)) || defaultEndpoint(m)
+        || { id: m.proto, proto: m.proto, role: 'sync', label: m.proto, note: '' };
+      const c = endpointView(m, ep);
+      if(!c){ body.innerHTML = '<p class="nodata">该入口暂无契约。</p>'; return; }
+      const diffs = docDiffs(m, c);
+      body.innerHTML = `
+        ${list.length > 1 ? `<div class="epbar">
+          <span class="epbar-label">调用入口</span>
+          <div class="epchips">${list.map(x => `
+            <button class="epchip" data-ep="${x.id}" aria-pressed="${x.id === ep.id}" title="${x.note}">
+              <b>${x.label}</b>
+              <span>${x.id} · ${ROLE_LABEL[x.role] || x.role}</span>
+            </button>`).join('')}</div>
+        </div>
+        <p class="epnote">${ep.note}${list.length > 1 ? '；同协议的不同入口参数一致，只有路由与配额不同' : ''}</p>` : ''}
+        <div class="doc-head">
+          <span class="doc-method">${c.method}</span><span class="doc-path">${c.path}</span>
+          <span class="pill">${c.proto}</span>
+          <span class="pill">${ROLE_LABEL[c.role]}</span>
+          <span class="doc-meta">契约核对 2026-11-20</span>
+        </div>
+        ${diffs.length
+          ? `<div class="difflist"><b>该模型的差异</b><ul>${diffs.map(d=>`<li>${d}</li>`).join('')}</ul></div>`
+          : `<div style="font-size:12px;color:var(--ok);background:var(--ok-weak);border-radius:8px;padding:7px 10px;margin-bottom:8px">参数与协议默认一致，无模型级差异</div>`}
+        <h5>请求参数</h5>
+        ${paramsTable(m,c)}
+        <h5>响应</h5>
+        <p style="font-size:12.5px;color:var(--text-2);line-height:1.7">${c.resp}</p>
+        <div class="code" style="margin-top:8px">${c.respEx}</div>
+        <h5>错误码与重试</h5>
+        <div>${c.errors.map(([code,msg]) => `<div class="errline"><code>${code}</code><span>${msg}</span></div>`).join('')}</div>
+        <p style="font-size:11.5px;color:var(--text-3);margin-top:8px">${c.retry}</p>
+        <h5>调用示例</h5>
+        <div class="code-tabs">
+          ${(c.body ? CODE_LANGS : [['curl','curl']]).map(([id,label])=>`<button data-code="${id}" aria-pressed="${codeLang===id}">${label}</button>`).join('')}
+          <span style="margin-left:auto" id="codeCopy">${copyBtn(snippet(codeLang,c,m.n))}</span>
+        </div>
+        <div class="code" id="codeBlock">${snippet(codeLang,c,m.n)}</div>
+        <h5>试一试</h5>
+        ${c.role === 'query'
+          ? `<div class="tryit">
+              <div class="tokline"><span class="pill">查询端点</span><span>GET 无请求体，task_id 放在路径里</span></div>
+              <input class="tin" id="tryTaskId" value="cgt-20261124-9f2c" spellcheck="false" aria-label="task_id">
+              <div class="tryit-bar">
+                <button class="btn sm primary" id="tryQueryBtn">查询任务</button>
+                <span class="tryit-note">任务不存在返回 404；查询不重复扣费</span>
+              </div>
+              <div id="tryResp"></div>
+            </div>`
+          : c.multipart
+          ? `<p style="font-size:12.5px;color:var(--text-2);line-height:1.7">文件上传接口需要在 <code>multipart/form-data</code> 里带文件，浏览器内无法模拟；请用上面的 curl 示例（<code>-F file=@…</code>）在本地跑。</p>`
+          : `<div class="tryit">
+              <div class="tokline">
+                <span class="pill">本地模拟</span>
+                <span>不发网络请求 · 不产生费用</span>
+                <span style="margin-left:auto">真实调用需 token</span>
+              </div>
+              <textarea id="tryBody" spellcheck="false">${JSON.stringify(c.body(m.n), null, 2)}</textarea>
+              <div class="tryit-bar">
+                <button class="btn sm primary" id="trySend">发送请求</button>
+                <button class="btn sm ghost" id="tryReset">重置</button>
+                <label class="tryopt">场景
+                  <select id="tryFault">
+                    ${SCENARIOS.map(([v,l]) => `<option value="${v}">${l}</option>`).join('')}
+                  </select>
+                </label>
+                ${c.billing === 'token' ? `<label class="tryopt"><input type="checkbox" id="tryStream"> 流式</label>` : ''}
+                <span class="tryit-note">${c.billing === 'token' ? '输出上限 64 tokens · 费用按最低价线路估算' : '一次提交 · 状态与用量可复现'}</span>
+              </div>
+              <div id="tryResp"></div>
+            </div>`}
+        <h5>Base URL 与调用名</h5>
+        <div class="copyline"><span>Base URL</span>${copyBtn('https://api.example.com/v1')}</div>
+        <div class="code">https://api.example.com/v1</div>
+        <div class="copyline" style="margin-top:10px"><span>model</span>${copyBtn(m.n)}</div>
+        <div class="code">${m.n}</div>
+        ${costSection(m, c, cheap)}`;
+      bindCalc(m);
+      bindDocs(m, c);
+      return;
+    }
+
+    if(sheetTab === 'routes'){
+      body.innerHTML = `
+        <h5>全部线路（${m.r.length}）</h5>
+        <div class="rtable-wrap"><table class="rtable" style="min-width:100%">
+          <thead><tr><th>线路</th><th>质量</th><th>成功率</th><th>首字</th><th>价格</th><th>折扣</th></tr></thead>
+          <tbody>${routeRows(m).replace(/<td style="text-align:right">[\s\S]*?<\/td>/g,'')}</tbody>
+        </table></div>
+        <p style="font-size:11.5px;color:var(--text-3);margin-top:10px">折扣以该线路声明为准；超过 100% 表示高于官方价，应解释原因而不是隐藏。</p>`;
+      return;
+    }
+
+    const rows = m.r.map(r => `<div class="perfbar">
+      <span class="lab">${r.s} · ${r.a}</span>
+      <span class="bar"><i class="${r.sr==null?'none':r.sr<98?'low':''}" style="width:${r.sr==null?100:r.sr}%"></i></span>
+      <span class="num">${r.sr!=null?r.sr.toFixed(1)+'%':'—'}</span>
+    </div>`).join('');
+    body.innerHTML = `
+      <h5>24 小时成功率（按线路）</h5>
+      ${rows}
+      <p style="font-size:11.5px;color:var(--text-3);margin-top:8px">数据窗口 24h，样本量按线路单独统计。无样本显示为斜纹条与“—”，不参与排序。</p>
+      <h5>首字延迟</h5>
+      <div class="kv">${m.r.slice(0,6).map(r => `<dt>${r.s} · ${r.a}</dt><dd>${r.tt!=null?r.tt.toFixed(1)+'s':'<span class="nodata">暂无数据</span>'}</dd>`).join('')}</div>`;
+  }
+
+  /* ---------- compare ---------- */
+  function openCompare(){
+    const items = [...state.cmp].map(findModel).filter(Boolean);
+    if(items.length < 2) return;
+    const textItems = items.filter(m => m.m === 'text');
+    const allText = textItems.length === items.length;
+    const best = {
+      price: allText ? Math.min(...items.map(m => minPrice(m))) : null,
+      ctx: Math.max(...items.map(m => m.c || 0)),
+      routes: Math.max(...items.map(m => m.r.length)),
+      sr: Math.max(...items.map(m => successRate(m) || 0)),
+      tt: Math.min(...items.map(m => avgTtft(m) ?? Infinity)),
+      disc: Math.min(...items.map(m => bestDiscount(m) ?? Infinity)),
+      mo: Math.max(...items.map(m => m.mo || 0))
+    };
+    const row = (label, fn, bestKey, fmtFn) => `<tr><th>${label}</th>${items.map(m => {
+      const v = fn(m);
+      const isBest = bestKey && v != null && best[bestKey] != null && Math.abs(v - best[bestKey]) < 1e-9;
+      return `<td class="${isBest?'best':''}">${fmtFn ? fmtFn(v) : (v ?? '—')}</td>`;
+    }).join('')}</tr>`;
+    const modRow = (label, pick, cls) => `<tr><th>${label}</th>${items.map(m => {
+      const list = pick(m) || [];
+      return `<td>${list.length ? `<span class="mi-row">${list.map(x=>modIcon(x, cls)).join('')}</span> <span style="color:var(--text-2);font-size:12px">${modNames(list)}</span>` : '<span class="muted">—</span>'}</td>`;
+    }).join('')}</tr>`;
+    $('#cmpBody').innerHTML = `<div style="overflow:auto"><table class="cmp" style="min-width:${items.length*180+120}px;width:100%">
+      <thead><tr><th></th>${items.map(m => `<th>${m.n}<div class="muted" style="font-size:11px;font-weight:400">${m.v}</div></th>`).join('')}</tr></thead>
+      <tbody>
+        ${modRow('输入模态', m => m.min, 'in')}
+        ${modRow('输出模态', m => m.mout, 'out')}
+        ${allText ? row('上下文', m => m.c || 0, 'ctx', v => v ? v+'K' : '—') : ''}
+        ${allText ? row('最大输出', m => m.mo || 0, 'mo', v => v ? v.toLocaleString() : '—') : ''}
+        ${row('输入 ¥/M', m => m.m==='text'?minPrice(m):null, allText ? 'price' : null, v => v!=null ? '¥'+fmt(v) : '—')}
+        ${row('输出 ¥/M', m => m.m==='text'?Math.min(...m.r.map(priceOut)):null, null, v => v!=null ? '¥'+fmt(v) : '—')}
+        ${row('线路数', m => m.r.length, 'routes', v => v)}
+        ${row('成功率', m => successRate(m), 'sr', v => v!=null ? v.toFixed(1)+'%' : '暂无')}
+        ${row('首字延迟', m => avgTtft(m), 'tt', v => v!=null ? v.toFixed(1)+'s' : '暂无')}
+        ${row('最低折扣', m => bestDiscount(m), 'disc', v => v?fmt(v/10)+' 折':'—')}
+        ${row('能力', m => CAP_ORDER.filter(c => (m.caps||[]).includes(c)).map(c=>CAP_LABEL[c]).slice(0,5).join(' / '), null, v => v || '—')}
+        ${row('协议', m => m.proto, null, v => v || '—')}
+        ${row('端点', m => (m.eps||[]).join(' / '), null, v => v || '—')}
+      </tbody></table></div>
+      <p style="font-size:11.5px;color:var(--text-3);margin-top:12px">绿色为该行最优项。价格按当前分组倍率折算。</p>`;
+    $('#cmpModal').classList.add('show');
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-expand],[data-detail],[data-cmp],[data-pick],[data-scene],[data-cap],[data-group],[data-reset],[data-close],[data-uncmp],[data-clear],[data-copy],[data-ep]');
+    if(!t) return;
+    if(t.tagName === 'A') e.preventDefault();
+
+    if(t.dataset.expand){
+      const id = t.dataset.expand;
+      state.open.has(id) ? state.open.delete(id) : state.open.add(id);
+      render(); return;
+    }
+    if(t.dataset.detail){ openSheet(t.dataset.detail, t.dataset.tab); return; }
+    if(t.dataset.pick){ toast('已设为默认线路（原型演示，不改真实路由）'); return; }
+    if(t.dataset.scene){
+      const s = SCENES.find(x => x.id === t.dataset.scene);
+      state.scene = s.id;
+      state.q = ''; $('#q').value = '';
+      state.mod = new Set(); state.inm = new Set(); state.caps = new Set(); state.ctx = 0; state.price = 0; state.sup = new Set(); state.bill = ''; state.newOnly = false;
+      s.apply();
+      renderScenes(); renderAll(); return;
+    }
+    if(t.dataset.cap){
+      const a = t.dataset.cap;
+      state.caps.has(a) ? state.caps.delete(a) : state.caps.add(a);
+      renderAll(); return;
+    }
+    if(t.dataset.group){
+      state.group = t.dataset.group;
+      renderAll(); return;
+    }
+    if(t.dataset.reset){
+      state.q=''; state.mod=new Set(); state.inm=new Set(); state.caps=new Set(); state.ctx=0; state.price=0; state.sup=new Set(); state.bill=''; state.newOnly=false; state.scene='all';
+      $('#q').value=''; renderScenes(); renderAll(); return;
+    }
+    if(t.dataset.clear){
+      const k = t.dataset.clear;
+      if(k==='mod') state.mod = new Set();
+      if(k==='inm') state.inm = new Set();
+      if(k==='caps') state.caps = new Set();
+      if(k==='sup') state.sup = new Set();
+      renderAll(); return;
+    }
+    if(t.id === 'filterClose'){ toggleFilters(false); return; }
+    if(t.dataset.ep){
+      sheetEp = t.dataset.ep;
+      renderSheetBody();
+      $('#sBody').scrollTop = 0;
+      return;
+    }
+    if(t.dataset.copy){
+      const text = decodeURIComponent(t.dataset.copy);
+      const done = () => toast('已复制到剪贴板');
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(done).catch(() => toast('复制失败，请手动选择'));
+      } else { toast('当前环境不支持自动复制'); }
+      return;
+    }
+    if(t.dataset.uncmp){ state.cmp.delete(t.dataset.uncmp); render(); renderTray(); return; }
+    if('close' in t.dataset){ 
+      $('#cmpModal').classList.remove('show');
+      $('#notesModal').classList.remove('show');
+    }
+  });
+
+  document.addEventListener('change', e => {
+    const el = e.target;
+    if(el.dataset.f === 'mod'){
+      el.checked ? state.mod.add(el.value) : state.mod.delete(el.value);
+      state.scene='all'; renderScenes(); renderAll(); return;
+    }
+    if(el.dataset.f === 'inm'){
+      el.checked ? state.inm.add(el.value) : state.inm.delete(el.value);
+      renderAll(); return;
+    }
+    if(el.dataset.f === 'sup'){
+      el.checked ? state.sup.add(el.value) : state.sup.delete(el.value);
+      renderAll(); return;
+    }
+    if(el.name === 'ctx'){ state.ctx = +el.value; renderAll(); return; }
+    if(el.name === 'price'){ state.price = +el.value; renderAll(); return; }
+    if(el.name === 'bill'){ state.bill = el.value; renderAll(); return; }
+    if(el.dataset.cmp){
+      const id = el.dataset.cmp;
+      if(el.checked){
+        if(state.cmp.size >= 4){ el.checked = false; toast('最多同时对比 4 个模型'); return; }
+        state.cmp.add(id);
+      } else state.cmp.delete(id);
+      renderTray(); return;
+    }
+  });
+
+  $('#q').addEventListener('input', e => {
+    state.q = e.target.value.trim();
+    state.scene = 'all';
+    renderScenes(); render();
+  });
+  $('#sort').addEventListener('change', e => { state.sort = e.target.value; render(); });
+  $('#viewSeg').addEventListener('click', e => {
+    const b = e.target.closest('[data-view]'); if(!b) return;
+    state.view = b.dataset.view;
+    $$('#viewSeg button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.view === state.view)));
+    render();
+  });
+  $('#scenes').addEventListener('click', () => {});
+  $('#sTabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-tab]'); if(!b) return;
+    sheetTab = b.dataset.tab;
+    $$('#sTabs button').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === sheetTab)));
+    renderSheetBody();
+  });
+  $('#sClose').addEventListener('click', closeSheet);
+  $('#scrim').addEventListener('click', closeSheet);
+  $('#cmpBtn').addEventListener('click', openCompare);
+  $('#cmpClear').addEventListener('click', () => { state.cmp.clear(); render(); renderTray(); });
+  $('#notesBtn').addEventListener('click', () => $('#notesModal').classList.add('show'));
+  $('#shareBtn').addEventListener('click', () => {
+    const url = location.href;
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(url).then(() => toast('链接已复制，包含当前筛选状态')).catch(() => toast('复制失败，请手动复制地址栏'));
+    } else toast('当前环境不支持自动复制');
+  });
+  $('#themeBtn').addEventListener('click', () => {
+    const cur = document.documentElement.dataset.theme;
+    const next = cur === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('plaza-theme', next);
+  });
+  const toggleFilters = show => {
+    const on = show === undefined ? !$('#filters').classList.contains('show') : show;
+    $('#filters').classList.toggle('show', on);
+    $('#filterScrim').classList.toggle('show', on);
+  };
+  $('#mFilter').addEventListener('click', () => toggleFilters());
+  $('#filterScrim').addEventListener('click', () => toggleFilters(false));
+  document.addEventListener('keydown', e => {
+    if(e.key === '/' && document.activeElement.tagName !== 'INPUT'){ e.preventDefault(); $('#q').focus(); }
+    if(e.key === 'Escape'){ closeSheet(); $('#cmpModal').classList.remove('show'); $('#notesModal').classList.remove('show'); toggleFilters(false); }
+  });
+
+  let toastTimer;
+  function toast(msg){
+    const el = $('#toast');
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  const saved = localStorage.getItem('plaza-theme');
+  if(saved) document.documentElement.dataset.theme = saved;
+  else if(window.matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
+
+  const params = new URLSearchParams(location.search);
+  const setOf = key => (params.get(key) || '').split(',').filter(Boolean);
+
+  if(params.get('theme')) document.documentElement.dataset.theme = params.get('theme');
+  if(params.get('static')) document.documentElement.classList.add('no-anim');
+  if(params.get('q')){ state.q = params.get('q'); $('#q').value = state.q; }
+  setOf('mod').forEach(x => state.mod.add(x));
+  setOf('inm').forEach(x => state.inm.add(x));
+  setOf('caps').forEach(x => state.caps.add(x));
+  setOf('sup').forEach(x => state.sup.add(x));
+  if(params.get('ctx')) state.ctx = +params.get('ctx');
+  if(params.get('price')) state.price = +params.get('price');
+  if(params.get('bill')) state.bill = params.get('bill');
+  if(params.get('sort')){ state.sort = params.get('sort'); $('#sort').value = state.sort; }
+  if(params.get('view')){ state.view = params.get('view'); $$('#viewSeg button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.view === state.view))); }
+  if(params.get('group')) state.group = params.get('group');
+  if(params.get('expand')){ const m = findModel(params.get('expand')); if(m) state.open.add(m.i); }
+
+  renderScenes();
+  renderTicker();
+  urlReady = true;
+  renderAll();
+
+  if(params.get('sheet')) setTimeout(() => {
+    openSheet(params.get('sheet'), params.get('tab') || 'overview');
+    if(params.get('ep')){ sheetEp = params.get('ep'); renderSheetBody(); }
+  }, 60);
+  if(params.get('scroll')) setTimeout(() => { const el = $('#' + params.get('scroll')); if(el) el.scrollIntoView({block:'center'}); }, 200);
+  // 抽屉是异步打开的，控件要等它渲染完再预置
+  if(params.get('fault') || params.get('stream')) setTimeout(() => {
+    const f = $('#tryFault'); if(f && params.get('fault')) f.value = params.get('fault');
+    const st = $('#tryStream'); if(st && params.get('stream')) st.checked = true;
+  }, 180);
+  if(params.get('try')) setTimeout(() => {
+    const f = $('#tryFault'); if(f && params.get('fault')) f.value = params.get('fault');
+    const st = $('#tryStream');
+    if(st && params.get('stream')) st.checked = true;
+    if(st && st.checked){
+      try { const b = JSON.parse($('#tryBody').value); b.stream = true; $('#tryBody').value = JSON.stringify(b, null, 2); } catch {}
+    }
+    const b = $('#trySend');
+    if(b){ b.click(); const el = $('#tryResp'); if(el) el.scrollIntoView({block:'center'}); }
+  }, 320);
+  if(params.get('cmp')){ params.get('cmp').split(',').forEach(id => { const m = findModel(id); if(m) state.cmp.add(m.i); }); render(); renderTray(); }
+  if(params.get('compare')) setTimeout(openCompare, 80);
+  if(params.get('notes')) $('#notesModal').classList.add('show');
+  if(params.get('filters')) toggleFilters(true);
+})();
+</script>
+</body>
+</html>

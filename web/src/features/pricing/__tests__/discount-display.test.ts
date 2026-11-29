@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, it } from 'vitest'
 
 import { buildDiscountedPrices } from '../lib/discount-display'
@@ -38,7 +20,9 @@ function makeModel(overrides: Partial<PricingModel> = {}): PricingModel {
 
 describe('getGroupDiscountInfo', () => {
   it('算出划线基准价、折后倍率与相对降幅', () => {
-    const model = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.7 } } })
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
     const info = getGroupDiscountInfo(model, 'vip')
     expect(info).not.toBeNull()
     expect(info?.baseRatio).toBe(0.9)
@@ -48,14 +32,18 @@ describe('getGroupDiscountInfo', () => {
   })
 
   it('分组不可用时不展示折扣', () => {
-    const model = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.7 } } })
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
     expect(getGroupDiscountInfo(model, 'team-x')).toBeNull()
   })
 
   it('选「全部」时按折扣后最低价归因，不再返回 null', () => {
     // 默认视图就是「全部」。这里返回 null 会让标价停在跨组组价上，
     // 而用户实付更低——标价与账单对不上。
-    const model = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.7 } } })
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
     for (const filter of [undefined, 'all']) {
       const info = getGroupDiscountInfo(model, filter)
       expect(info).not.toBeNull()
@@ -121,7 +109,10 @@ describe('getGroupDiscountInfo', () => {
   it('免费模型不标折扣（划线价与现价同为 0）', () => {
     // 0 元模型挂「-44%」既没信息量，又自相矛盾：划掉的价和现价一样。
     for (const model of [
-      makeModel({ model_ratio: 0, user_discount_ratios: { vip: { '*': 0.5 } } }),
+      makeModel({
+        model_ratio: 0,
+        user_discount_ratios: { vip: { '*': 0.5 } },
+      }),
       makeModel({
         model_ratio: 0,
         model_price: 0,
@@ -133,7 +124,9 @@ describe('getGroupDiscountInfo', () => {
   })
 
   it('降价时 isIncrease 为 false', () => {
-    const model = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.7 } } })
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
     const info = getGroupDiscountInfo(model, 'vip')
     expect(info?.isIncrease).toBe(false)
     expect(info?.offPercent).toBeGreaterThan(0)
@@ -182,7 +175,9 @@ describe('buildDiscountedPrices', () => {
   })
 
   it('折后价严格低于划线原价', () => {
-    const model = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.7 } } })
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
     const discounted = formatPrice(model, 'input', 'M', false, 1, 1, 'vip')
     const original = formatPriceAtRatio(model, 'input', 'M', 0.9, false, 1, 1)
 
@@ -194,7 +189,9 @@ describe('buildDiscountedPrices', () => {
   })
 
   it('多个价格类型各自产出原价，顺序与传入一致', () => {
-    const model = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.7 } } })
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
     const prices = buildDiscountedPrices(
       model,
       ['input', 'output'],

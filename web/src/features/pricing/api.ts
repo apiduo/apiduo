@@ -1,24 +1,12 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { api } from '@/lib/api'
 
-import type { PricingData } from './types'
+// APIDUO:plaza:BEGIN
+import type {
+  ModelCatalogResponse,
+  ModelUsageResponse,
+  PricingData,
+} from './types'
+// APIDUO:plaza:END
 
 // ----------------------------------------------------------------------------
 // Pricing APIs
@@ -29,3 +17,22 @@ export async function getPricing(): Promise<PricingData> {
   const res = await api.get('/api/pricing')
   return res.data
 }
+
+// APIDUO:plaza:BEGIN
+// Get the sellable model catalog: description, tags, context window, modalities
+// and capabilities. Pricing owns the money; this owns the selection fields.
+export async function getModelCatalog(): Promise<ModelCatalogResponse> {
+  const res = await api.get('/api/models')
+  return res.data
+}
+
+/**
+ * Per-model traffic for the "most used" ordering. A separate call because the
+ * gateway aggregates it from the log store; the plaza renders prices first and
+ * fills popularity in when it arrives (or never, on an empty deployment).
+ */
+export async function getModelUsage(): Promise<ModelUsageResponse> {
+  const res = await api.get('/api/models-usage')
+  return res.data
+}
+// APIDUO:plaza:END

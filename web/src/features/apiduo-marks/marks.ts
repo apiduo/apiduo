@@ -5,6 +5,7 @@ import {
   LayoutTemplate,
   PanelsTopLeft,
   Plug,
+  Tags,
   Sparkles,
 } from 'lucide-react'
 
@@ -108,6 +109,8 @@ const APIDUO_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   'login-theme',
   'observability',
   'mcp',
+  // Plaza scene editor: catalog-facing, but still an apiduo-only surface.
+  'plaza-scenes',
 ])
 
 /**
@@ -127,6 +130,8 @@ const APIDUO_SETTINGS_SECTION_ICONS: Record<string, LucideIcon> = {
   'login-theme': LayoutTemplate,
   observability: Activity,
   mcp: Plug,
+  // Scene chips are filters, so the tag glyph says what the page edits.
+  'plaza-scenes': Tags,
 }
 
 export function apiduoSettingsSectionIcon(
@@ -142,9 +147,7 @@ export function apiduoSettingsSectionIcon(
  * paints the container, which makes `color` transparent and erases that icon;
  * `self` colours only the label and leaves the icon alone.
  */
-export function apiduoSettingsSectionMark(
-  section: string
-): string | undefined {
+export function apiduoSettingsSectionMark(section: string): string | undefined {
   return APIDUO_SETTINGS_SECTIONS.has(section) ? 'self' : undefined
 }
 

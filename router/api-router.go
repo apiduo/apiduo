@@ -33,7 +33,17 @@ func SetApiRouter(router *gin.Engine) {
 		registerApiduoRoutes(apiRouter)
 		// APIDUO:routes:END
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
-		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
+		// APIDUO:model-catalog:BEGIN
+		// 模型广场的模型目录。上游这行返回的是「渠道类型 -> adaptor 宣称的模型名」：
+		// 实测 599 个名字里只有 8 个在售，与调用方需要的「能调什么」无关，且 18 天无一次
+		// 成功调用。这里换成按 abilities 聚合的目录，可见性与 /api/pricing 共享同一个开关。
+		// DisableCache 与 /api/pricing 对齐：运营改完元数据，广场要立刻变。
+		// 少了它浏览器会按启发式缓存 GET /api/models，页面停在旧目录上。
+		apiRouter.GET("/models", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetModelCatalog)
+		// 广场的「按热度」：单独一个端点，因为它扫 ClickHouse 日志表，而目录是一次小查询。
+		// 路径不挂 /models/ 下面，避开管理端 /api/models/:id 的同层静态/参数冲突。
+		apiRouter.GET("/models-usage", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetModelUsage)
+		// APIDUO:model-catalog:END
 		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
 		apiRouter.GET("/notice", controller.GetNotice)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)
@@ -437,9 +447,23 @@ func SetApiRouter(router *gin.Engine) {
 			modelsRoute.GET("/missing", controller.GetMissingModels)
 			modelsRoute.GET("/", controller.GetAllModelsMeta)
 			modelsRoute.GET("/search", controller.SearchModelsMeta)
+			// 给 agent/脚本用：字段表与枚举值，省得读 Go 源码。放在 ":id" 之前。
+			modelsRoute.GET("/schema", controller.GetModelPatchSchema)
+			// 广场场景片（chips）的 agent 管理面。静态段放 ":id" 之前；
+			// 存的还是 console_setting.plaza_scenes，控制台与 /api/models 同源。
+			modelsRoute.GET("/scenes", controller.GetPlazaScenes)
+			modelsRoute.GET("/scenes/schema", controller.GetPlazaSceneSchema)
+			modelsRoute.POST("/scenes", controller.CreatePlazaScene)
+			modelsRoute.POST("/scenes/batch", controller.BatchPatchPlazaScenes)
+			modelsRoute.PUT("/scenes/order", controller.SetPlazaSceneOrder)
+			modelsRoute.PATCH("/scenes/:id", controller.PatchPlazaSceneMeta)
+			modelsRoute.DELETE("/scenes/:id", controller.DeletePlazaSceneMeta)
+			// 只传要改的字段：PUT 是整体更新，漏字段会被写成空值。
+			modelsRoute.POST("/batch", controller.BatchPatchModelMeta)
 			modelsRoute.GET("/:id", controller.GetModelMeta)
 			modelsRoute.POST("/", controller.CreateModelMeta)
 			modelsRoute.PUT("/", controller.UpdateModelMeta)
+			modelsRoute.PATCH("/:id", controller.PatchModelMeta)
 			modelsRoute.DELETE("/:id", controller.DeleteModelMeta)
 		}
 
