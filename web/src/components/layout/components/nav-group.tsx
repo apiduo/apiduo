@@ -160,8 +160,8 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
                 void openApp(appHref)
               }}
             />
-            // APIDUO:dynamic-nav:END
           ) : (
+            // APIDUO:dynamic-nav:END
             <Link
               to={item.url}
               preload={isMobile ? false : undefined}

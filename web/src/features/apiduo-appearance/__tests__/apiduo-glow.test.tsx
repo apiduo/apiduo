@@ -1,9 +1,9 @@
 import { render } from '@testing-library/react'
 import { expect, test } from 'vitest'
 
-import type { ApiduoAppearance } from '../types'
 import { ApiduoGlow } from '../components/apiduo-glow'
 import { ApiduoAppearanceContext } from '../context'
+import type { ApiduoAppearance } from '../types'
 
 function renderGlow(appearance: Partial<ApiduoAppearance>) {
   const value: ApiduoAppearance = {
@@ -38,9 +38,9 @@ test('flow renders the border layer and keeps the glow switch on it', () => {
 
 test('the glow switch is carried on the layer, not in a class name', () => {
   const { container } = renderGlow({ style: 'flow', glow: false })
-  expect(container.querySelector('.ap-glow')?.getAttribute('data-ap-glow')).toBe(
-    'off'
-  )
+  expect(
+    container.querySelector('.ap-glow')?.getAttribute('data-ap-glow')
+  ).toBe('off')
 })
 
 test('rainbow keeps the same mask and swaps the colour stops', () => {

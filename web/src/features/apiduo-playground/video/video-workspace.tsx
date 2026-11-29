@@ -26,18 +26,18 @@ import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { cn } from '@/lib/utils'
 
-import { BillPanelSlot, MoneyChip } from '../components/message-billing'
-import { Composer } from '../v2/composer'
-import { ExamplesShelf } from '../v2/examples'
-import type { BillingLedger } from '../hooks/use-billing-ledger'
-import { useApiduoSpring } from '../hooks/use-motion'
 import {
   findModel,
   fixedUnitPrice,
   resolveGroupRatio,
 } from '../billing/pricing'
+import { BillPanelSlot, MoneyChip } from '../components/message-billing'
+import type { BillingLedger } from '../hooks/use-billing-ledger'
+import { useApiduoSpring } from '../hooks/use-motion'
 import type { RequestMeta } from '../lib/request-meta'
 import type { PlaygroundMode, VideoTask, VideoTaskStatus } from '../types'
+import { Composer } from '../v2/composer'
+import { ExamplesShelf } from '../v2/examples'
 import type { RefImage } from '../v2/types'
 import {
   createVideoTask,
@@ -232,10 +232,7 @@ export function VideoWorkspace({
   const handleSubmit = async () => {
     const trimmed = prompt.trim()
     if (!trimmed) return
-    if (
-      running >= VIDEO_CONCURRENCY ||
-      inFlight.current >= VIDEO_CONCURRENCY
-    ) {
+    if (running >= VIDEO_CONCURRENCY || inFlight.current >= VIDEO_CONCURRENCY) {
       return
     }
 
@@ -268,9 +265,7 @@ export function VideoWorkspace({
       const firstFrame = frames.first
         ? await fileToDataUrl(frames.first.file)
         : ''
-      const lastFrame = frames.last
-        ? await fileToDataUrl(frames.last.file)
-        : ''
+      const lastFrame = frames.last ? await fileToDataUrl(frames.last.file) : ''
       const { snapshot, error } = await createVideoTask({
         model,
         prompt: trimmed,
@@ -281,7 +276,10 @@ export function VideoWorkspace({
       })
 
       if (error || !snapshot) {
-        patchTask(localId, { status: 'failed', error: error ?? 'Request failed' })
+        patchTask(localId, {
+          status: 'failed',
+          error: error ?? 'Request failed',
+        })
         toast.error(error ?? 'Request failed')
         return
       }
@@ -315,153 +313,162 @@ export function VideoWorkspace({
     >
       <div className='apg-stage' ref={scrollRef}>
         <div className='apg-stage-inner'>
-        {tasks.length === 0 ? (
-          <ExamplesShelf
-            available={models.map((item) => item.value)}
-            kind='video'
-            model={model}
-            onPick={({ prompt: next, ratio: nextRatio, model: nextModel }) => {
-              // A card is a claim about one model in one shape. 16:9 and 9:16
-              // are the two sizes this API accepts, so the badge on the card
-              // picks the segment rather than being a caption nobody follows.
-              if (nextModel !== model && models.some((item) => item.value === nextModel)) {
-                onModelChange(nextModel)
-              }
-              setPrompt(next)
-              setResolution(
-                nextRatio === '9:16'
-                  ? VIDEO_RESOLUTIONS[1]
-                  : VIDEO_RESOLUTIONS[0]
-              )
-            }}
-          />
-        ) : (
-          <div className='flex w-full flex-col gap-3'>
-            {tasks.map((task) => {
-              const billing = ledger.billingByKey[task.id]
-              const expanded = expandedBillingKey === task.id
-              const running =
-                task.status !== 'succeeded' && task.status !== 'failed'
+          {tasks.length === 0 ? (
+            <ExamplesShelf
+              available={models.map((item) => item.value)}
+              kind='video'
+              model={model}
+              onPick={({
+                prompt: next,
+                ratio: nextRatio,
+                model: nextModel,
+              }) => {
+                // A card is a claim about one model in one shape. 16:9 and 9:16
+                // are the two sizes this API accepts, so the badge on the card
+                // picks the segment rather than being a caption nobody follows.
+                if (
+                  nextModel !== model &&
+                  models.some((item) => item.value === nextModel)
+                ) {
+                  onModelChange(nextModel)
+                }
+                setPrompt(next)
+                setResolution(
+                  nextRatio === '9:16'
+                    ? VIDEO_RESOLUTIONS[1]
+                    : VIDEO_RESOLUTIONS[0]
+                )
+              }}
+            />
+          ) : (
+            <div className='flex w-full flex-col gap-3'>
+              {tasks.map((task) => {
+                const billing = ledger.billingByKey[task.id]
+                const expanded = expandedBillingKey === task.id
+                const running =
+                  task.status !== 'succeeded' && task.status !== 'failed'
 
-              return (
-                <div
-                  className='apd-rise border-border/60 bg-background rounded-xl border p-3'
-                  key={task.id}
-                >
-                  <div className='mb-2 flex flex-wrap items-center gap-2'>
-                    <span
-                      className={cn(
-                        'apd-nudge rounded px-1.5 py-0.5 text-[10px] font-medium capitalize',
-                        STATUS_STYLE[task.status]
-                      )}
-                      key={task.status}
-                    >
-                      {t(STATUS_KEY[task.status])}
-                    </span>
-                    <span className='text-muted-foreground font-mono text-[10.5px]'>
-                      {task.durationSeconds}s · {task.resolution}
-                    </span>
-                    {/* The inputs belong on the receipt: after a few clips nobody
-                        remembers which one used frames. */}
-                    {task.frameCount ? (
-                      <span className='text-muted-foreground text-[10.5px]'>
-                        {task.frameCount >= 2
-                          ? t('First and last frame')
-                          : t('Image to video')}
+                return (
+                  <div
+                    className='apd-rise border-border/60 bg-background rounded-xl border p-3'
+                    key={task.id}
+                  >
+                    <div className='mb-2 flex flex-wrap items-center gap-2'>
+                      <span
+                        className={cn(
+                          'apd-nudge rounded px-1.5 py-0.5 text-[10px] font-medium capitalize',
+                          STATUS_STYLE[task.status]
+                        )}
+                        key={task.status}
+                      >
+                        {t(STATUS_KEY[task.status])}
                       </span>
-                    ) : null}
-                    <span className='text-muted-foreground truncate text-[11px]'>
-                      {task.prompt}
-                    </span>
-                    <div className='ml-auto flex items-center gap-2'>
-                      {running ? (
-                        <span className='text-muted-foreground flex items-center gap-1.5 font-mono text-[11px]'>
-                          <Loader2Icon className='size-3 animate-spin' />
-                          {task.progress > 0 ? `${Math.round(task.progress)}%` : t('Queued')}
+                      <span className='text-muted-foreground font-mono text-[10.5px]'>
+                        {task.durationSeconds}s · {task.resolution}
+                      </span>
+                      {/* The inputs belong on the receipt: after a few clips nobody
+                        remembers which one used frames. */}
+                      {task.frameCount ? (
+                        <span className='text-muted-foreground text-[10.5px]'>
+                          {task.frameCount >= 2
+                            ? t('First and last frame')
+                            : t('Image to video')}
                         </span>
                       ) : null}
-                      {billing ? (
-                        <MoneyChip
-                          billing={billing}
-                          expanded={expanded}
-                          onToggle={() => onToggleBilling(task.id)}
+                      <span className='text-muted-foreground truncate text-[11px]'>
+                        {task.prompt}
+                      </span>
+                      <div className='ml-auto flex items-center gap-2'>
+                        {running ? (
+                          <span className='text-muted-foreground flex items-center gap-1.5 font-mono text-[11px]'>
+                            <Loader2Icon className='size-3 animate-spin' />
+                            {task.progress > 0
+                              ? `${Math.round(task.progress)}%`
+                              : t('Queued')}
+                          </span>
+                        ) : null}
+                        {billing ? (
+                          <MoneyChip
+                            billing={billing}
+                            expanded={expanded}
+                            onToggle={() => onToggleBilling(task.id)}
+                          />
+                        ) : null}
+                        <button
+                          aria-label={t('Remove')}
+                          className='text-muted-foreground hover:text-destructive transition-colors'
+                          onClick={() =>
+                            setTasks((prev) =>
+                              prev.filter((item) => item.id !== task.id)
+                            )
+                          }
+                          type='button'
+                        >
+                          <Trash2Icon className='size-3.5' />
+                        </button>
+                      </div>
+                    </div>
+
+                    {running ? (
+                      <div className='bg-muted h-1.5 w-full overflow-hidden rounded-full'>
+                        <motion.div
+                          animate={{ width: `${Math.max(6, task.progress)}%` }}
+                          className='bg-primary h-full rounded-full'
+                          initial={false}
+                          transition={progressSpring}
                         />
-                      ) : null}
-                      <button
-                        aria-label={t('Remove')}
-                        className='text-muted-foreground hover:text-destructive transition-colors'
-                        onClick={() =>
-                          setTasks((prev) =>
-                            prev.filter((item) => item.id !== task.id)
-                          )
-                        }
-                        type='button'
-                      >
-                        <Trash2Icon className='size-3.5' />
-                      </button>
-                    </div>
-                  </div>
+                      </div>
+                    ) : null}
 
-                  {running ? (
-                    <div className='bg-muted h-1.5 w-full overflow-hidden rounded-full'>
-                      <motion.div
-                        animate={{ width: `${Math.max(6, task.progress)}%` }}
-                        className='bg-primary h-full rounded-full'
-                        initial={false}
-                        transition={progressSpring}
+                    {task.error ? (
+                      <p className='text-destructive mt-2 text-[11.5px]'>
+                        {task.error}
+                      </p>
+                    ) : null}
+
+                    {task.url ? (
+                      <video
+                        className='apd-fade-up bg-muted mt-2 w-full rounded-lg'
+                        controls
+                        playsInline
+                        src={task.url}
                       />
-                    </div>
-                  ) : null}
+                    ) : null}
 
-                  {task.error ? (
-                    <p className='text-destructive mt-2 text-[11.5px]'>
-                      {task.error}
-                    </p>
-                  ) : null}
-
-                  {task.url ? (
-                    <video
-                      className='apd-fade-up bg-muted mt-2 w-full rounded-lg'
-                      controls
-                      playsInline
-                      src={task.url}
+                    <BillPanelSlot
+                      billing={billing}
+                      modelName={model}
+                      onCopyCurl={() =>
+                        onCopyCurl(task.id, {
+                          prompt: task.prompt,
+                          model: task.model,
+                          params: {
+                            seconds: task.durationSeconds,
+                            size: task.resolution,
+                            firstFrame: task.hasFirstFrame ? 1 : 0,
+                            lastFrame: task.hasLastFrame ? 1 : 0,
+                          },
+                        })
+                      }
+                      onOpenRequest={() =>
+                        onOpenRequest(task.id, {
+                          prompt: task.prompt,
+                          model: task.model,
+                          params: {
+                            seconds: task.durationSeconds,
+                            size: task.resolution,
+                            firstFrame: task.hasFirstFrame ? 1 : 0,
+                            lastFrame: task.hasLastFrame ? 1 : 0,
+                          },
+                        })
+                      }
+                      open={expanded}
                     />
-                  ) : null}
-
-                  <BillPanelSlot
-                    billing={billing}
-                    modelName={model}
-                    onCopyCurl={() =>
-                      onCopyCurl(task.id, {
-                        prompt: task.prompt,
-                        model: task.model,
-                        params: {
-                          seconds: task.durationSeconds,
-                          size: task.resolution,
-                          firstFrame: task.hasFirstFrame ? 1 : 0,
-                          lastFrame: task.hasLastFrame ? 1 : 0,
-                        },
-                      })
-                    }
-                    onOpenRequest={() =>
-                      onOpenRequest(task.id, {
-                        prompt: task.prompt,
-                        model: task.model,
-                        params: {
-                          seconds: task.durationSeconds,
-                          size: task.resolution,
-                          firstFrame: task.hasFirstFrame ? 1 : 0,
-                          lastFrame: task.hasLastFrame ? 1 : 0,
-                        },
-                      })
-                    }
-                    open={expanded}
-                  />
-                </div>
-              )
-            })}
-          </div>
-        )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       </div>
 

@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<!--
+  PandaWiki 最终形态原型（2026-11-27）
+  仅用于评审，不参与构建；数据为构造。
+
+  三屏：
+  1. 访客端：帮助中心 + 右下角问答挂件（引用可点、动态事实只给入口）
+  2. 知识运营：文档/片段/未命中/模型配置（PandaWiki 后台的产品化包装）
+  3. 渠道配置：网页挂件 + 企微/钉钉/飞书 + 兜底文案
+
+  边界：没有坐席台、没有工单、没有 SLA；答不了引导到邮件/企微。
+  品牌渐变只做装饰（cyan #35D6F0 → violet #7C5CF6 → pink #FF8FC7）。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apiduo 帮助中心 · PandaWiki 最终形态</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);overflow:hidden;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif;
+  font-size:13.5px;line-height:1.6;-webkit-font-smoothing:antialiased;
+}
+:root{
+  --bg:#F4F5F9;--panel:#fff;--panel-2:#FAFBFD;
+  --ink:#0D1020;--ink-2:#3F4659;--ink-3:#767D92;--ink-4:#A5ABBA;
+  --line:#E6E9F1;--line-2:#EFF1F7;
+  --brand:#6B4EF5;--brand-2:#4B32D6;--cyan:#12C5E3;--pink:#FF8FC7;
+  --ok:#0E9F6E;--warn:#B7791F;--danger:#D33B4C;
+  --grad:linear-gradient(135deg,#22D3EE 0%,#7C5CF6 55%,#FF8FC7 100%);
+  --mono:ui-monospace,SFMono-Regular,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgba(15,18,32,.04),0 14px 34px -18px rgba(15,18,32,.18);
+  --shadow-sm:0 1px 2px rgba(15,18,32,.05);
+}
+::selection{background:rgba(124,92,246,.18)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+.mono{font-family:var(--mono);font-size:11px;letter-spacing:-.01em}
+
+/* 布局 */
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);height:100vh;overflow:hidden}
+.rail{display:flex;flex-direction:column;padding:18px 14px 14px;background:#FBFBFD;border-right:1px solid var(--line);z-index:3}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}
+.brand .mark{width:26px;height:26px}
+.brand b{display:block;font-size:14px;font-weight:650;letter-spacing:-.01em}
+.brand span{display:block;font-size:10.5px;color:var(--ink-3);letter-spacing:.06em;margin-top:-2px}
+.nav-label{font-size:10.5px;color:var(--ink-4);letter-spacing:.08em;padding:6px 10px 4px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;color:var(--ink-2);font-size:13px;text-align:left;transition:.16s}
+.nav button svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;opacity:.75;flex:none}
+.nav button:hover{background:#F2F3F8;color:var(--ink)}
+.nav button.active{background:#fff;border:1px solid var(--line);color:var(--brand-2);box-shadow:var(--shadow-sm)}
+.nav button.active svg{opacity:1}
+.nav button .kbd{margin-left:auto;font-size:10px;color:var(--ink-4);border:1px solid var(--line);border-radius:4px;padding:0 4px;line-height:15px}
+.rail-foot{margin-top:auto;border-top:1px solid var(--line);padding:12px 8px 2px;font-size:11.5px;color:var(--ink-3)}
+.rail-foot .env{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+.rail-foot .env i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(14,159,110,.12)}
+.main{display:flex;flex-direction:column;min-width:0;height:100vh}
+.topbar{height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 24px;background:rgba(255,255,255,.85);backdrop-filter:saturate(160%) blur(10px);border-bottom:1px solid var(--line);z-index:2}
+.crumb{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3)}
+.crumb b{color:var(--ink);font-weight:600}
+.crumb .sep{color:var(--ink-4)}
+.top-right{display:flex;align-items:center;gap:10px}
+.demo-pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--brand-2);background:#F0EDFE;border:1px solid #E2DBFD;border-radius:999px;padding:3px 9px}
+.demo-pill i{width:5px;height:5px;border-radius:50%;background:var(--brand)}
+.avatar-sm{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#E8E3FF,#FFE7F3);display:grid;place-items:center;font-size:10.5px;font-weight:700;color:var(--brand-2);border:1px solid #fff;box-shadow:var(--shadow-sm)}
+.stage{flex:1;overflow:auto;padding:20px 24px 28px;min-height:0;background:
+  radial-gradient(900px 380px at 80% -10%,rgba(124,92,246,.06),transparent 70%),
+  radial-gradient(700px 320px at 6% 0%,rgba(34,211,238,.05),transparent 70%),var(--bg)}
+.view{display:none;animation:rise .3s cubic-bezier(.22,1,.36,1)}
+.view.active{display:block}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.view-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:14px}
+.view-head h1{margin:0 0 3px;font-size:19px;line-height:1.3;letter-spacing:-.02em;font-weight:650}
+.view-head p{margin:0;color:var(--ink-3);font-size:12.5px;max-width:760px}
+.head-actions{display:flex;gap:8px;flex:none}
+
+/* 通用 */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow-sm)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 11px;font-size:12.5px;color:var(--ink-2);transition:.16s;white-space:nowrap}
+.btn:hover{border-color:#D7DAE6;background:#FCFCFE}
+.btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.brand{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.brand:hover{background:var(--brand-2)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--ink-3)}
+.btn.ghost:hover{background:#F2F3F8;color:var(--ink)}
+.btn.sm{padding:4px 8px;font-size:11.5px;border-radius:7px}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:10px;line-height:17px;padding:0 6px;border-radius:5px;background:#F2F3F8;color:var(--ink-3);border:1px solid transparent;white-space:nowrap}
+.tag.ok{background:#EAF7F1;color:#0B7A55;border-color:#D5EEE3}
+.tag.warn{background:#FDF4E6;color:#8A5A10;border-color:#F3E3C6}
+.tag.danger{background:#FDECEE;color:#A92A38;border-color:#F6D6DA}
+.tag.brand{background:#F0EDFE;color:var(--brand-2);border-color:#E2DBFD}
+.tag.dot::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.8}
+.card-title{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line-2);font-size:12.5px;font-weight:600}
+.card-title .sub{font-weight:400;color:var(--ink-3);font-size:11px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);z-index:80;background:rgba(13,16,32,.94);color:#fff;font-size:12.5px;padding:8px 14px;border-radius:9px;opacity:0;pointer-events:none;transition:.22s;display:flex;align-items:center;gap:7px;box-shadow:0 10px 30px rgba(13,16,32,.25)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast svg{width:14px;height:14px;stroke:#6EE7B7;fill:none;stroke-width:2}
+
+/* 访客端 */
+.doc-shell{position:relative;border:1px solid var(--line);border-radius:15px;overflow:hidden;background:#fff;box-shadow:var(--shadow);height:calc(100vh - 170px);min-height:600px}
+.doc-top{height:58px;display:flex;align-items:center;gap:18px;padding:0 24px;border-bottom:1px solid var(--line-2);background:#fff;position:relative;z-index:2}
+.doc-brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px;letter-spacing:-.01em}
+.doc-brand svg{width:22px;height:22px}
+.doc-brand .sep{color:#D7DAE6;font-weight:400;margin:0 2px}
+.doc-brand span{font-size:12px;color:var(--ink-3);font-weight:400}
+.doc-search{flex:1;max-width:470px;height:34px;display:flex;align-items:center;gap:8px;padding:0 11px;border:1px solid var(--line);border-radius:9px;background:#FAFBFD;color:var(--ink-3);font-size:12px;margin-left:12px}
+.doc-search svg{width:14px;height:14px;stroke:var(--ink-4);fill:none;stroke-width:1.8;flex:none}
+.doc-search kbd{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-4);border:1px solid var(--line);border-radius:4px;padding:1px 4px;background:#fff}
+.doc-links{margin-left:auto;display:flex;align-items:center;gap:16px;font-size:12px;color:var(--ink-3)}
+.doc-links .on{color:var(--ink);font-weight:600}
+.doc-links .cta{background:#111427;color:#fff;border-radius:7px;padding:5px 11px;font-size:11.5px;font-weight:600}
+.doc-body{display:grid;grid-template-columns:218px minmax(0,1fr) 168px;height:calc(100% - 58px);min-height:0}
+.doc-side{border-right:1px solid var(--line-2);background:#FBFBFD;padding:16px 12px;overflow:auto}
+.side-group{margin-bottom:16px}
+.side-group .g{font-size:9.5px;color:var(--ink-4);letter-spacing:.08em;text-transform:uppercase;padding:0 8px 5px;font-weight:600}
+.side-item{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:6px;font-size:12px;color:var(--ink-2);line-height:1.5}
+.side-item:hover{background:#F2F3F8}
+.side-item.on{background:#F1EEFE;color:var(--brand-2);font-weight:600}
+.side-item svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7;opacity:.6;flex:none}
+.doc-main{overflow:auto;padding:30px 210px 80px 42px;min-width:0}
+.crumb2{font-size:11px;color:var(--ink-4);margin-bottom:10px}
+.crumb2 b{color:var(--ink-3);font-weight:500}
+.doc-main h2{margin:0 0 8px;font-size:27px;letter-spacing:-.035em;line-height:1.25;font-weight:680;color:#10132A}
+.doc-lead{margin:0 0 18px;color:var(--ink-3);font-size:13px;max-width:640px}
+.doc-main h3{font-size:15px;margin:24px 0 8px;letter-spacing:-.01em}
+.doc-main p{color:var(--ink-2);font-size:12.8px;line-height:1.75;max-width:660px}
+.doc-main ul,.doc-main ol{color:var(--ink-2);font-size:12.8px;line-height:1.75;padding-left:20px;max-width:660px}
+.code-dark{margin:10px 0 14px;background:#14172A;border-radius:10px;padding:12px 14px;font-family:var(--mono);font-size:11px;line-height:1.7;color:#D8DDF0;overflow:auto;max-width:660px}
+.code-dark .k{color:#C4B5FD}.code-dark .s{color:#8FE3C0}.code-dark .c{color:#6B7280}
+.callout{display:flex;gap:9px;align-items:flex-start;border:1px solid #E4DDFD;background:#FBFAFF;border-radius:9px;padding:9px 11px;margin:14px 0;max-width:660px}
+.callout svg{width:14px;height:14px;stroke:var(--brand);fill:none;stroke-width:1.8;flex:none;margin-top:2px}
+.callout div{font-size:11.8px;color:#4A416B;line-height:1.65}
+.callout b{color:#3A2D86}
+.endpoint{width:100%;max-width:660px;table-layout:fixed;border:1px solid var(--line);border-radius:9px;border-collapse:collapse;font-size:11.5px;margin:8px 0 14px}
+.endpoint th:nth-child(1),.endpoint td:nth-child(1){width:22%}
+.endpoint th:nth-child(2),.endpoint td:nth-child(2){width:46%}
+.endpoint th:nth-child(3),.endpoint td:nth-child(3){width:32%}
+.endpoint td{word-break:break-word}
+.endpoint th{text-align:left;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-4);background:#FAFBFD;padding:7px 10px;border-bottom:1px solid var(--line-2)}
+.endpoint td{padding:7px 10px;border-bottom:1px solid #F3F4F9;color:var(--ink-2)}
+.endpoint tr:last-child td{border-bottom:0}
+.endpoint .m{font-family:var(--mono);font-size:10px;color:#3A2D86;background:#F3F0FF;border-radius:4px;padding:1px 4px}
+.doc-toc{padding:24px 16px;border-left:1px solid var(--line-2);font-size:11px}
+.doc-toc .t{font-size:9.5px;color:var(--ink-4);letter-spacing:.08em;text-transform:uppercase;margin-bottom:7px;font-weight:600}
+.doc-toc a{display:block;color:var(--ink-3);padding:3px 0;line-height:1.5}
+.doc-toc a.on{color:var(--brand-2);font-weight:600;border-left:2px solid var(--brand);padding-left:7px;margin-left:-9px}
+.doc-toc a:hover{color:var(--ink)}
+
+/* 挂件 */
+.widget{position:absolute;right:22px;bottom:20px;width:350px;height:540px;z-index:5;background:#fff;border:1px solid #E3E6EF;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 70px -24px rgba(20,24,45,.35),0 2px 8px rgba(20,24,45,.06)}
+.w-head{flex:none;display:flex;align-items:center;gap:9px;padding:10px 12px;border-bottom:1px solid #EFF1F7;background:linear-gradient(180deg,#FDFDFF,#fff)}
+.w-ava{width:31px;height:31px;border-radius:9px;background:linear-gradient(135deg,#EAFBFF,#F0EDFE 55%,#FFEAF4);display:grid;place-items:center;flex:none;border:1px solid #EDEAFB}
+.w-ava svg{width:19px;height:19px}
+.w-id{min-width:0}
+.w-id b{display:block;font-size:12.5px;line-height:1.35;color:#14172A;font-weight:650}
+.w-id span{display:flex;align-items:center;gap:4px;font-size:9.8px;color:#8A90A2;line-height:1.4}
+.w-id span i{width:5px;height:5px;border-radius:50%;background:#12B886;flex:none}
+.w-actions{margin-left:auto;display:flex;gap:5px}
+.w-handoff{font-size:10px;color:var(--brand-2);background:#F2EFFE;border:1px solid #E4DDFD;border-radius:6px;padding:3px 7px;white-space:nowrap}
+.w-handoff:hover{background:#EAE5FE}
+.w-body{flex:1;overflow:auto;padding:12px 12px 6px;background:radial-gradient(300px 160px at 88% 0,rgba(124,92,246,.05),transparent 70%),#fff}
+.w-day{text-align:center;font-size:9.5px;color:#AEB3C2;margin-bottom:9px}
+.msg{display:flex;gap:7px;margin-bottom:11px;align-items:flex-start}
+.msg .m-ava{width:21px;height:21px;border-radius:6px;background:linear-gradient(135deg,#EAFBFF,#F0EDFE);border:1px solid #EDEAFB;display:grid;place-items:center;flex:none;margin-top:1px}
+.msg .m-ava svg{width:13px;height:13px}
+.msg.user{flex-direction:row-reverse}
+.bubble{max-width:266px;border-radius:11px;padding:8px 10px;font-size:12.1px;line-height:1.62;color:#22263A}
+.bubble.bot{background:#F5F6FA;border:1px solid #EFF0F6;border-top-left-radius:4px}
+.bubble.user{background:linear-gradient(135deg,#6B4EF5,#7C5CF6 60%,#8B63F8);color:#fff;border-top-right-radius:4px}
+.bubble p{margin:0 0 5px}.bubble p:last-child{margin-bottom:0}
+.bubble .lead b{color:#14172A}
+.steps{margin:5px 0 6px;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding-left:18px;margin-bottom:3px;color:#3F4659;font-size:11.6px;line-height:1.55}
+.steps li::before{content:counter(s);position:absolute;left:0;top:1px;width:13px;height:13px;border-radius:50%;background:#EDE9FE;color:#5B3FE0;font-size:8.5px;font-weight:700;display:grid;place-items:center;line-height:1}
+.cites{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.cite{display:flex;align-items:center;gap:5px;font-size:9.8px;color:#3F4659;background:#fff;border:1px solid #E9EBF3;border-radius:6px;padding:5px 6px;line-height:1.4;text-align:left}
+.cite:hover{border-color:#D8CFFC;background:#FBFAFF}
+.cite svg{width:11px;height:11px;stroke:#7C5CF6;fill:none;stroke-width:1.7;flex:none}
+.cite b{font-weight:600;color:#3A2D86}
+.cite span{margin-left:auto;color:#A5ABBA;font-size:8.5px;flex:none}
+.price-card{border:1px solid #E4DDFD;background:#FBFAFF;border-radius:8px;padding:7px 8px;margin:5px 0 2px}
+.price-card .p-top{display:flex;align-items:center;gap:6px;font-size:10px;color:#5B3FE0;font-weight:600;margin-bottom:2px}
+.price-card .p-top svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.8}
+.price-card p{font-size:10.5px;color:#4A416B;margin:0 0 4px;line-height:1.5}
+.price-card a{font-size:10px;color:var(--brand-2);font-weight:600}
+.w-fallback{display:flex;align-items:center;gap:6px;font-size:10px;color:#8A5A10;background:#FFFCF5;border:1px solid #F3E3C6;border-radius:6px;padding:5px 7px;margin-top:6px;line-height:1.4}
+.w-fallback svg{width:11px;height:11px;stroke:#B7791F;fill:none;stroke-width:1.8;flex:none}
+.m-actions{display:flex;align-items:center;gap:5px;margin-top:4px;color:#A5ABBA}
+.m-actions button{width:19px;height:19px;border-radius:5px;display:grid;place-items:center}
+.m-actions button:hover{background:#F1F2F8;color:#3F4659}
+.m-actions svg{width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:1.7}
+.m-actions .txt{font-size:9px;color:#AEB3C2;margin-left:1px}
+.w-composer{flex:none;border-top:1px solid #EFF1F7;padding:8px 10px 7px;background:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.chip{font-size:9.6px;color:#4B5165;background:#F7F8FC;border:1px solid #E9EBF3;border-radius:999px;padding:3px 7px;line-height:1.5}
+.chip:hover{background:#F1EEFE;border-color:#DED6FD;color:#4B32D6}
+.w-input{display:flex;align-items:flex-end;gap:6px;border:1px solid #E3E6EF;border-radius:9px;padding:4px 4px 4px 9px;background:#FCFCFE}
+.w-input textarea{flex:1;border:0;background:transparent;resize:none;height:20px;max-height:60px;font-size:11.6px;line-height:1.5;outline:none;padding:1px 0;color:#22263A}
+.w-input textarea::placeholder{color:#AEB3C2}
+.w-send{width:23px;height:23px;border-radius:6px;background:var(--brand);display:grid;place-items:center;flex:none}
+.w-send svg{width:11px;height:11px;stroke:#fff;fill:none;stroke-width:2}
+.w-foot{text-align:center;font-size:8.6px;color:#B4B9C7;padding-top:3px}
+.handoff-card{border:1px solid #E4DDFD;background:linear-gradient(180deg,#FBFAFF,#fff);border-radius:8px;padding:8px;margin-top:6px;font-size:10.3px;color:#4A416B;line-height:1.55}
+.handoff-card b{display:block;color:#3A2D86;font-size:10.8px;margin-bottom:2px}
+.handoff-card .row{display:flex;align-items:center;gap:5px;margin-top:4px;font-size:9.8px;color:#5B3FE0}
+.handoff-card .row svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.8}
+
+.welcome-card{margin-top:6px;border:1px solid #EFF1F7;background:#FAFBFD;border-radius:8px;padding:7px 9px;max-width:266px}
+.welcome-card .h{font-size:9.2px;color:#8A90A2;margin-bottom:3px}
+.welcome-card .r{display:flex;align-items:center;gap:6px;font-size:10.2px;color:#3F4659;padding:2px 0}
+.welcome-card .r i{width:14px;height:14px;border-radius:4px;background:#EDE9FE;color:#5B3FE0;font-size:8px;font-style:normal;display:grid;place-items:center;flex:none}
+/* 知识运营 */
+.console{display:grid;grid-template-columns:186px minmax(0,1fr);border:1px solid var(--line);border-radius:13px;overflow:hidden;background:#fff;box-shadow:var(--shadow-sm);min-height:640px}
+.c-side{border-right:1px solid var(--line-2);background:#FBFBFD;padding:14px 10px}
+.c-side .g{font-size:9.5px;color:var(--ink-4);letter-spacing:.08em;padding:6px 9px 4px;text-transform:uppercase;font-weight:600}
+.c-item{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:7px;font-size:12px;color:var(--ink-2)}
+.c-item:hover{background:#F2F3F8}
+.c-item.on{background:#F1EEFE;color:var(--brand-2);font-weight:600}
+.c-item svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;opacity:.65;flex:none}
+.c-item .n{margin-left:auto;font-size:9px;background:#FDECEE;color:#A92A38;border-radius:999px;padding:0 5px;line-height:15px}
+.c-main{min-width:0;padding:16px 18px 20px;overflow:auto}
+.c-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.c-head h2{margin:0 0 2px;font-size:16px;letter-spacing:-.02em;font-weight:650}
+.c-head p{margin:0;font-size:11.5px;color:var(--ink-3)}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px}
+.kpi{border:1px solid var(--line-2);border-radius:9px;padding:8px 10px;background:#FCFCFE}
+.kpi span{display:block;font-size:9.5px;color:var(--ink-4);margin-bottom:1px}
+.kpi b{font-size:16px;letter-spacing:-.03em;font-weight:660}
+.kpi b small{font-size:9.5px;color:var(--ink-3);font-weight:400}
+.kpi em{display:block;font-style:normal;font-size:9px;color:var(--ink-4);margin-top:1px}
+.kpi em.up{color:#0B7A55}
+.c-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,.75fr);gap:12px;align-items:start}
+.kb-table{width:100%;border-collapse:collapse;font-size:11.3px}
+.kb-table th{text-align:left;font-size:9.2px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-4);background:#FAFBFD;padding:7px 10px;border-bottom:1px solid var(--line-2);font-weight:600}
+.kb-table td{padding:8px 10px;border-bottom:1px solid #F3F4F9;vertical-align:middle}
+.kb-table tr:last-child td{border-bottom:0}
+.kb-table .doc{display:flex;align-items:center;gap:6px;min-width:0}
+.kb-table .doc svg{width:12px;height:12px;stroke:var(--ink-4);fill:none;stroke-width:1.6;flex:none}
+.kb-table .doc b{font-size:11.2px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+.kb-table .doc span{display:block;font-size:9px;color:var(--ink-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+.kb-table .num{font-family:var(--mono);font-size:9.8px;color:var(--ink-2)}
+.hitbar{width:36px;height:3px;border-radius:2px;background:#EEF0F6;overflow:hidden;display:inline-block;vertical-align:middle;margin-left:5px}
+.hitbar i{display:block;height:100%;background:linear-gradient(90deg,#22D3EE,#7C5CF6)}
+.blocked td{background:#FFFBFC}
+.blocked .doc b{color:#A92A38}
+.side-stack{display:flex;flex-direction:column;gap:10px}
+.gap-item{display:flex;gap:7px;padding:7px 12px;border-bottom:1px solid #F3F4F9;align-items:flex-start}
+.gap-item:last-child{border-bottom:0}
+.gap-item .n{font-family:var(--mono);font-size:8.5px;color:var(--brand-2);background:#F0EDFE;border-radius:4px;padding:1px 4px;flex:none;margin-top:1px}
+.gap-item .b{min-width:0;flex:1}
+.gap-item b{display:block;font-size:10.8px;font-weight:500;color:#22263A;line-height:1.45}
+.gap-item span{font-size:9px;color:var(--ink-4)}
+.gap-item button{font-size:9px;color:var(--brand-2);border:1px solid #E4DDFD;border-radius:5px;padding:2px 4px;flex:none;background:#FBFAFF}
+.model-row{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px dashed #F0F2F7;font-size:10.5px}
+.model-row:last-child{border-bottom:0}
+.model-row span{color:var(--ink-3);width:62px;flex:none}
+.model-row b{font-weight:500;color:var(--ink-2);font-family:var(--mono);font-size:9.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.model-row .tag{margin-left:auto;font-size:8.5px;line-height:14px}
+.note{padding:9px 12px;font-size:10px;color:var(--ink-3);line-height:1.55;background:#FAFBFD;border-top:1px solid var(--line-2)}
+
+/* 渠道 */
+.ch-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,.9fr);gap:14px;align-items:start}
+.widget-preview{background:#F7F8FC;border:1px solid var(--line);border-radius:13px;padding:16px;display:flex;justify-content:center}
+.mini-widget{width:300px;background:#fff;border:1px solid #E3E6EF;border-radius:14px;overflow:hidden;box-shadow:0 14px 34px -18px rgba(15,18,32,.3)}
+.mw-head{padding:9px 10px;display:flex;align-items:center;gap:7px;border-bottom:1px solid #EFF1F7}
+.mw-head .a{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,#EAFBFF,#F0EDFE);display:grid;place-items:center}
+.mw-head .a svg{width:16px;height:16px}
+.mw-head b{display:block;font-size:11px}
+.mw-head span{display:block;font-size:8.5px;color:#8A90A2}
+.mw-body{padding:10px;background:#fff}
+.mw-msg{background:#F5F6FA;border:1px solid #EFF0F6;border-radius:9px;border-top-left-radius:3px;padding:7px 8px;font-size:10px;color:#3F4659;line-height:1.55;max-width:230px}
+.mw-chips{display:flex;flex-wrap:wrap;gap:3px;margin-top:7px}
+.mw-chip{font-size:8px;border:1px solid #E9EBF3;background:#F7F8FC;border-radius:999px;padding:2px 5px;color:#4B5165}
+.mw-input{margin:8px 10px 10px;border:1px solid #E3E6EF;border-radius:8px;padding:5px 7px;font-size:9px;color:#AEB3C2;display:flex;align-items:center;gap:5px}
+.mw-input .s{margin-left:auto;width:18px;height:18px;border-radius:5px;background:var(--brand);display:grid;place-items:center}
+.mw-input .s svg{width:9px;height:9px;stroke:#fff;fill:none;stroke-width:2}
+.settings{padding:12px 14px}
+.field{margin-bottom:10px}
+.field label{display:block;font-size:10.5px;color:var(--ink-3);margin-bottom:4px;font-weight:500}
+.field input,.field textarea{width:100%;border:1px solid var(--line);background:#FCFCFE;border-radius:7px;padding:6px 8px;font-size:11.5px;outline:none;line-height:1.5}
+.field textarea{resize:vertical;min-height:48px}
+.field .hint{font-size:9.5px;color:var(--ink-4);margin-top:3px}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed #F0F2F7;font-size:11px}
+.switch-row:last-child{border-bottom:0}
+.switch-row .l b{display:block;font-size:11px;font-weight:500}
+.switch-row .l span{font-size:9.5px;color:var(--ink-4)}
+.switch{width:32px;height:18px;border-radius:999px;background:#DDE1EC;position:relative;flex:none;transition:.18s}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15);transition:.18s}
+.switch.on{background:var(--brand)}
+.switch.on::after{transform:translateX(14px)}
+.channel{display:flex;align-items:center;gap:10px;padding:11px 13px;border-bottom:1px solid #F3F4F9}
+.channel:last-child{border-bottom:0}
+.channel .ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:#F5F6FA;flex:none}
+.channel .ic svg{width:16px;height:16px;stroke:var(--ink-3);fill:none;stroke-width:1.6}
+.channel .b{min-width:0;flex:1}
+.channel .b b{display:block;font-size:11.5px}
+.channel .b span{font-size:9.5px;color:var(--ink-4)}
+.channel .act{margin-left:auto;display:flex;align-items:center;gap:6px}
+.embed{padding:12px 14px}
+.embed .code{background:#14172A;border-radius:8px;padding:10px 11px;font-family:var(--mono);font-size:9.8px;line-height:1.65;color:#D8DDF0;overflow:auto;white-space:pre}
+.embed .code .t{color:#8FE3C0}
+.embed .row{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:var(--ink-4)}
+.embed .row button{margin-left:auto}
+
+/* 弹窗 */
+.modal{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(13,16,32,.38);backdrop-filter:blur(3px)}
+.modal.show{display:flex}
+.modal-card{width:440px;background:#fff;border-radius:14px;box-shadow:0 30px 80px -30px rgba(13,16,32,.5);overflow:hidden;animation:pop .22s cubic-bezier(.22,1,.36,1)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 10px}
+.modal-head b{font-size:13.5px}
+.modal-head button{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--ink-4)}
+.modal-head button:hover{background:#F2F3F8;color:var(--ink)}
+.modal-body{padding:0 16px 14px}
+.modal-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line-2);background:#FAFBFD}
+.steps2{display:flex;flex-direction:column;gap:8px;margin:4px 0 10px}
+.step2{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink-3)}
+.step2 i{width:16px;height:16px;border-radius:50%;border:1.5px solid #DDE1EC;flex:none;display:grid;place-items:center;font-size:8px;font-style:normal;color:var(--ink-4)}
+.step2.done i{background:#EAF7F1;border-color:#BDE6D3;color:#0B7A55}
+.step2.done{color:var(--ink-2)}
+.step2.on i{border-color:var(--brand);color:var(--brand-2)}
+.bar{height:5px;border-radius:3px;background:#EEF0F6;overflow:hidden;margin:6px 0 2px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#22D3EE,#7C5CF6);transition:width .35s}
+.draft{background:#FAFBFD;border:1px solid var(--line-2);border-radius:8px;padding:9px 10px;font-size:11px;color:var(--ink-2);line-height:1.65;max-height:160px;overflow:auto}
+.draft b{color:var(--ink)}
+.hidden{display:none}
+
+@media (max-width:1180px){
+  .app{grid-template-columns:64px minmax(0,1fr)}
+  .brand b,.brand span,.nav-label,.nav button .lbl,.nav button .kbd,.rail-foot{display:none}
+  .brand{justify-content:center;padding:6px 0 16px}
+  .nav button{justify-content:center;padding:10px}
+  .doc-body{grid-template-columns:190px minmax(0,1fr)}
+  .doc-toc{display:none}
+  .console{grid-template-columns:64px minmax(0,1fr)}
+  .c-side .g,.c-item span:not(.n){display:none}
+  .c-item{justify-content:center}
+  .c-grid,.ch-grid{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="gA" x1="6" y1="6" x2="22" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#35D6F0"/><stop offset="1" stop-color="#7C5CF6"/>
+    </linearGradient>
+    <linearGradient id="gB" x1="25" y1="10" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CF6"/><stop offset="1" stop-color="#FF8FC7"/>
+    </linearGradient>
+  </defs>
+</svg>
+
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg>
+      <div><b>apiduo</b><span>HELP CENTER</span></div>
+    </div>
+    <div class="nav-label">最终形态</div>
+    <nav class="nav">
+      <button data-nav="visitor" class="active">
+        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span class="lbl">访客端</span><span class="kbd">1</span>
+      </button>
+      <button data-nav="admin">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span class="lbl">知识运营</span><span class="kbd">2</span>
+      </button>
+      <button data-nav="channels">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="lbl">渠道配置</span><span class="kbd">3</span>
+      </button>
+    </nav>
+    <div class="nav-label" style="margin-top:12px">边界</div>
+    <nav class="nav">
+      <button data-toast="没有坐席台：回答不了的会话，引导到邮件或企业微信">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+        <span class="lbl">没有坐席台</span>
+      </button>
+      <button data-toast="价格、可用模型、余额只给入口，不进知识库">
+        <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg>
+        <span class="lbl">动态事实不进库</span>
+      </button>
+    </nav>
+    <div class="rail-foot">
+      <div class="env"><i></i>预发 · 演示数据</div>
+      <div class="mono">help.jieapi.com</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb"><span>apiduo 帮助中心</span><span class="sep">/</span><b id="crumbTitle">访客端</b><span class="tag brand" style="margin-left:6px">PandaWiki 形态</span></div>
+      <div class="top-right">
+        <span class="demo-pill"><i></i>演示数据 · 非真实计费</span>
+        <button class="btn sm" data-toast="这是 PandaWiki 品牌化后的最终形态；不是自研的坐席系统">评审说明</button>
+        <div class="avatar-sm">AP</div>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- ═════════ 1. 访客端 ═════════ -->
+      <section class="view active" id="view-visitor">
+        <div class="view-head">
+          <div>
+            <h1>访客只看到两个东西：一个帮助中心，一个挂件</h1>
+            <p>搜索即提问；每条回答带引用和更新时间；价格、余额这类动态事实只给入口，不背数字。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" data-toast="搜索框与挂件共用同一个知识库">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              搜索与问答同源
+            </button>
+            <button class="btn primary" data-nav="admin">看知识运营 →</button>
+          </div>
+        </div>
+
+        <div class="doc-shell">
+          <div class="doc-top">
+            <div class="doc-brand">
+              <svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg>
+              apiduo <span class="sep">/</span> <span>帮助中心</span>
+            </div>
+            <div class="doc-search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              搜索文档，或直接提问：图片 502 怎么办？
+              <kbd>⌘K</kbd>
+            </div>
+            <div class="doc-links"><span class="on">文档</span><span>模型广场</span><span>价格</span><span class="cta">控制台</span></div>
+          </div>
+
+          <div class="doc-body">
+            <aside class="doc-side">
+              <div class="side-group">
+                <div class="g">开始</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>快速开始</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>计费与额度</div>
+              </div>
+              <div class="side-group">
+                <div class="g">接入</div>
+                <div class="side-item on"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>OpenAI SDK</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>MCP</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M9 9h6v6H9z"/></svg>模型与能力</div>
+              </div>
+              <div class="side-group">
+                <div class="g">模态</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>图片生成</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg>视频生成</div>
+              </div>
+              <div class="side-group">
+                <div class="g">排错</div>
+                <div class="side-item"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>错误码与处置</div>
+              </div>
+            </aside>
+
+            <article class="doc-main">
+              <div class="crumb2">接入 <b>/</b> OpenAI SDK</div>
+              <h2>用 OpenAI SDK 接入 apiduo</h2>
+              <p class="doc-lead">只改两处：<span class="mono">base_url</span> 指向 apiduo，<span class="mono">api_key</span> 用控制台令牌。模型名填公开名，不要填上游原名。</p>
+
+              <h3>最小示例</h3>
+              <div class="code-dark"><span class="k">from</span> openai <span class="k">import</span> OpenAI
+<span class="k">import</span> os
+
+client = OpenAI(
+    base_url=<span class="s">"https://jieapi.com/v1"</span>,
+    api_key=os.environ[<span class="s">"APIDUO_KEY"</span>],
+)
+
+resp = client.chat.completions.create(
+    model=<span class="s">"deepseek-v4-flash"</span>,
+    messages=[{<span class="s">"role"</span>: <span class="s">"user"</span>, <span class="s">"content"</span>: <span class="s">"你好"</span>}],
+)</div>
+
+              <div class="callout">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+                <div><b>base_url 必须带 <span class="mono">/v1</span>。</b>少一段会 404；模型名不存在会 404/400，不是 Key 的问题。</div>
+              </div>
+
+              <h3>接口速查</h3>
+              <table class="endpoint">
+                <thead><tr><th>用途</th><th>方法与路径</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr><td>文本对话</td><td><span class="m">POST /v1/chat/completions</span></td><td>OpenAI 兼容，支持流式</td></tr>
+                  <tr><td>图片生成</td><td><span class="m">POST /v1/images/generations</span></td><td>图生图在同一个端点加 <span class="mono">image</span></td></tr>
+                  <tr><td>异步图片</td><td><span class="m">POST /async/v1/images/generations</span></td><td>返回 <span class="mono">task_id</span>，再 GET 轮询</td></tr>
+                  <tr><td>MCP</td><td><span class="m">POST /mcp</span></td><td>工具与模型统一入口</td></tr>
+                </tbody>
+              </table>
+
+              <h3>常见问题</h3>
+              <ul>
+                <li>401：Key 缺失、过期或分组无权限；先换一个同组 Key 试。</li>
+                <li>429：并发/额度触发限流；降并发，按退避重试，不要原地连点。</li>
+                <li>502 + <span class="mono">upstream returned no image</span>：上游没出图，先换提示词，不是换 Key。</li>
+              </ul>
+            </article>
+
+            <aside class="doc-toc">
+              <div class="t">本页目录</div>
+              <a class="on">最小示例</a>
+              <a>接口速查</a>
+              <a>常见问题</a>
+              <div class="t" style="margin-top:17px">相关</div>
+              <a>图片协议契约</a>
+              <a>错误码与处置</a>
+            </aside>
+          </div>
+
+          <!-- 挂件 -->
+          <div class="widget" id="widget">
+            <div class="w-head">
+              <div class="w-ava"><svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg></div>
+              <div class="w-id"><b>apiduo 助手</b><span><i></i>基于官方文档 · 引用可点</span></div>
+              <div class="w-actions"><button class="w-handoff" id="handoffBtn">联系人工</button></div>
+            </div>
+            <div class="w-body" id="chatBody">
+              <div class="w-day">今天 02:45</div>
+              <div class="msg bot">
+                <div class="m-ava"><svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg></div>
+                <div><div class="bubble bot"><p>我是 apiduo 助手。模型能力、接入方式、报错排查都能问；价格和余额我给你实时入口，不背数字。</p></div><div class="welcome-card"><div class="h">可以这样问</div><div class="r"><i>1</i>图片 502 / invalid b64_json 怎么排查</div><div class="r"><i>2</i>OpenAI SDK / MCP 怎么接</div><div class="r"><i>3</i>某个模型支持什么模态</div></div></div>
+              </div>
+            </div>
+            <div class="w-composer">
+              <div class="chips" id="chips">
+                <button class="chip" data-q="502">图片接口 502 怎么排查</button>
+                <button class="chip" data-q="price">gemini-3-pro-image 多少钱</button>
+                <button class="chip" data-q="sdk">OpenAI SDK 怎么接</button>
+              </div>
+              <div class="w-input">
+                <textarea id="chatInput" rows="1" placeholder="描述你的问题，或粘贴报错…"></textarea>
+                <button class="w-send" id="sendBtn"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></button>
+              </div>
+              <div class="w-foot">AI 生成，请核对引用与更新时间 · 答不了可联系人工</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═════════ 2. 知识运营 ═════════ -->
+      <section class="view" id="view-admin">
+        <div class="view-head">
+          <div>
+            <h1>对内只有一个后台：文档、未命中、模型</h1>
+            <p>没有工单队列。运营的核心动作只有三个：导入文档、看未命中、补内容。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" data-toast="已打开问答记录（原型占位）">问答记录</button>
+            <button class="btn primary" id="importBtn">
+              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+              导入 ZIP
+            </button>
+          </div>
+        </div>
+
+        <div class="console">
+          <aside class="c-side">
+            <div class="g">知识库</div>
+            <div class="c-item on"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>apiduo 帮助中心</span></div>
+            <div class="c-item"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><span>文档</span></div>
+            <div class="c-item"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>问答记录</span></div>
+            <div class="c-item"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg><span>未命中</span><span class="n">18</span></div>
+            <div class="g" style="margin-top:10px">配置</div>
+            <div class="c-item"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V10a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg><span>模型设置</span></div>
+            <div class="c-item"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>挂件</span></div>
+            <div class="c-item"><svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span>渠道</span></div>
+          </aside>
+
+          <div class="c-main">
+            <div class="c-head">
+              <div><h2>apiduo 帮助中心</h2><p>更新于 2 分钟前 · 导入来源：docs/public（42 篇公开文档）</p></div>
+              <div class="head-actions"><button class="btn sm" data-toast="已打开检索测试（原型占位）">检索测试</button><button class="btn sm" data-toast="已打开新建文档（原型占位）">新建文档</button></div>
+            </div>
+
+            <div class="kpis">
+              <div class="kpi"><span>文档</span><b>42</b><em>公开白名单</em></div>
+              <div class="kpi"><span>片段</span><b>1,846</b><em>已索引</em></div>
+              <div class="kpi"><span>7 日问答</span><b>312</b><em class="up">↑ 18%</em></div>
+              <div class="kpi"><span>未命中</span><b>18</b><em>待补内容</em></div>
+              <div class="kpi"><span>解决率</span><b>71<small>%</small></b><em class="up">↑ 4pt</em></div>
+            </div>
+
+            <div class="c-grid">
+              <div class="panel">
+                <div class="card-title">文档与片段<span class="sub">按 7 日引用排序</span></div>
+                <table class="kb-table">
+                  <thead><tr><th>文档</th><th>片段</th><th>7 日引用</th><th>状态</th></tr></thead>
+                  <tbody>
+                    <tr><td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>图片协议契约</b><span>docs/public/03-image-video.md</span></div></div></td><td class="num">42</td><td><span class="num">186</span><span class="hitbar"><i style="width:92%"></i></span></td><td><span class="tag ok">已索引</span></td></tr>
+                    <tr><td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>错误码与处置</b><span>docs/public/04-errors.md</span></div></div></td><td class="num">28</td><td><span class="num">143</span><span class="hitbar"><i style="width:78%"></i></span></td><td><span class="tag ok">已索引</span></td></tr>
+                    <tr><td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>接入指南 · OpenAI SDK</b><span>docs/public/01-access.md</span></div></div></td><td class="num">19</td><td><span class="num">97</span><span class="hitbar"><i style="width:56%"></i></span></td><td><span class="tag ok">已索引</span></td></tr>
+                    <tr><td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>计费口径（公开节选）</b><span>docs/public/02-billing.md</span></div></div></td><td class="num">12</td><td><span class="num">61</span><span class="hitbar"><i style="width:38%"></i></span></td><td><span class="tag warn">需复核</span></td></tr>
+                    <tr><td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>模型与能力</b><span>docs/public/05-models.md</span></div></div></td><td class="num">16</td><td><span class="num">74</span><span class="hitbar"><i style="width:44%"></i></span></td><td><span class="tag ok">已索引</span></td></tr>
+                    <tr class="blocked"><td><div class="doc"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><div><b>渠道运维手册（ops-hosts）</b><span>命中白名单拦截</span></div></div></td><td class="num">—</td><td><span class="num">已拒绝</span></td><td><span class="tag danger">已拦截</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="side-stack">
+                <div class="panel">
+                  <div class="card-title">未命中 Top<span class="sub">本周 18 条</span></div>
+                  <div class="gap-item"><span class="n">12×</span><div class="b"><b>seedance 2.0 首帧和尾帧能分别指定吗</b><span>视频 · 建议补文档</span></div><button data-draft="seedance">生成草稿</button></div>
+                  <div class="gap-item"><span class="n">9×</span><div class="b"><b>发票怎么开，能开专票吗</b><span>事务 · 引导人工</span></div><button data-draft="invoice">看话术</button></div>
+                  <div class="gap-item"><span class="n">7×</span><div class="b"><b>分组倍率和模型倍率谁先算</b><span>计费 · 文档有歧义</span></div><button data-draft="billing">生成草稿</button></div>
+                  <div class="gap-item" style="border-bottom:0"><span class="n">4×</span><div class="b"><b>claude-sonnet-4.5 支持图片输入吗</b><span>模型 · 应走模型页</span></div><button data-toast="已标记为“指向模型页”，不写进知识库">标记</button></div>
+                </div>
+
+                <div class="panel">
+                  <div class="card-title">模型配置<span class="sub">走 apiduo</span></div>
+                  <div class="model-row"><span>对话</span><b>deepseek-v4-flash</b><span class="tag ok">正常</span></div>
+                  <div class="model-row"><span>Base URL</span><b>https://jieapi.com/v1</b></div>
+                  <div class="model-row"><span>向量</span><b>内置 bge-m3</b><span class="tag ok">正常</span></div>
+                  <div class="model-row"><span>重排</span><b>内置 bge-reranker</b><span class="tag ok">正常</span></div>
+                  <div class="note">模型换对话不会重建索引；换向量模型必须重新导入。价格与模型清单不进知识库。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═════════ 3. 渠道配置 ═════════ -->
+      <section class="view" id="view-channels">
+        <div class="view-head">
+          <div>
+            <h1>三个入口，一套知识：网页、企微、钉钉/飞书</h1>
+            <p>挂件是主入口；IM 机器人复用同一份知识库。兜底文案统一引导到人工邮箱/企微，不做坐席排队。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" data-toast="已保存草稿（原型占位）">保存草稿</button>
+            <button class="btn primary" id="publishBtn">发布</button>
+          </div>
+        </div>
+
+        <div class="ch-grid">
+          <div>
+            <div class="panel">
+              <div class="card-title">挂件预览<span class="sub">会出现在右下角</span></div>
+              <div class="widget-preview">
+                <div class="mini-widget">
+                  <div class="mw-head"><div class="a"><svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg></div><div><b>apiduo 助手</b><span>基于官方文档</span></div></div>
+                  <div class="mw-body"><div class="mw-msg">我是 apiduo 助手。模型能力、接入方式、报错排查都能问；价格和余额我给你实时入口。</div><div class="mw-chips"><span class="mw-chip">图片 502 怎么排查</span><span class="mw-chip">SDK 怎么接</span><span class="mw-chip">支持哪些视频模型</span></div></div>
+                  <div class="mw-input">描述你的问题…<span class="s"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-top:12px">
+              <div class="card-title">文案<span class="sub">决定第一印象</span></div>
+              <div class="settings">
+                <div class="field"><label>欢迎语</label><textarea>我是 apiduo 助手。模型能力、接入方式、报错排查都能问；价格和余额我给你实时入口，不背数字。</textarea></div>
+                <div class="field"><label>建议问题</label><input value="图片接口 502 怎么排查 / gemini-3-pro-image 多少钱 / OpenAI SDK 怎么接"></div>
+                <div class="field"><label>兜底文案</label><textarea>这个问题我没在官方文档里找到依据。你可以发邮件到 support@jieapi.com，或加企业微信找人工。</textarea><div class="hint">不要写“转人工客服”，这里没有坐席系统。</div></div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel">
+              <div class="card-title">渠道<span class="sub">同一份知识库</span></div>
+              <div class="channel">
+                <div class="ic"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></div>
+                <div class="b"><b>网页挂件</b><span>3 个页面 · 今日 86 次会话</span></div>
+                <div class="act"><span class="tag ok" id="webTag">已启用</span><div class="switch on" data-ch="web"></div></div>
+              </div>
+              <div class="channel">
+                <div class="ic"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.2a8.4 8.4 0 1 1 16.1-4.3z"/></svg></div>
+                <div class="b"><b>企业微信</b><span>机器人「apiduo 助手」· 今日 24</span></div>
+                <div class="act"><span class="tag ok" id="wecomTag">已启用</span><div class="switch on" data-ch="wecom"></div></div>
+              </div>
+              <div class="channel">
+                <div class="ic"><svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
+                <div class="b"><b>钉钉</b><span>未配置回调地址</span></div>
+                <div class="act"><span class="tag" id="dingTag">未启用</span><div class="switch" data-ch="ding"></div></div>
+              </div>
+              <div class="channel">
+                <div class="ic"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></div>
+                <div class="b"><b>飞书</b><span>未配置回调地址</span></div>
+                <div class="act"><span class="tag" id="feishuTag">未启用</span><div class="switch" data-ch="feishu"></div></div>
+              </div>
+              <div class="note">IM 渠道需要公网 HTTPS 回调；token 当密钥存，定期轮换。</div>
+            </div>
+
+            <div class="panel" style="margin-top:12px">
+              <div class="card-title">嵌入代码<span class="sub">示例占位，以 PandaWiki 后台为准</span></div>
+              <div class="embed">
+                <div class="code">&lt;!-- 放到 &lt;/body&gt; 前 --&gt;
+&lt;script
+  src=<span class="t">"https://help.jieapi.com/embed.js"</span>
+  data-site=<span class="t">"apiduo"</span>
+  data-position=<span class="t">"right"</span>
+  defer&gt;&lt;/script&gt;</div>
+                <div class="row"><span>只放定价页、文档页、控制台；先观察一周再全站。</span><button class="btn sm" id="copyCode">复制</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- 导入弹窗 -->
+<div class="modal" id="importModal">
+  <div class="modal-card">
+    <div class="modal-head"><b>导入知识库</b><button data-close="importModal"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="modal-body">
+      <p style="font-size:11.5px;color:#767D92;margin:0 0 10px">apiduo-kb-20261127-0232.zip · 42 篇 · 已通过敏感信息检查</p>
+      <div class="steps2">
+        <div class="step2" id="st1"><i>1</i>解析文档与目录结构</div>
+        <div class="step2" id="st2"><i>2</i>切片并写入向量库</div>
+        <div class="step2" id="st3"><i>3</i>生成引用锚点与索引</div>
+        <div class="step2" id="st4"><i>4</i>完成，可用于问答</div>
+      </div>
+      <div class="bar"><i id="importBar"></i></div>
+      <p style="font-size:10px;color:#A5ABBA;margin:6px 0 0" id="importHint">等待开始…</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close="importModal">取消</button><button class="btn brand" id="startImport">开始导入</button></div>
+  </div>
+</div>
+
+<!-- 草稿弹窗 -->
+<div class="modal" id="draftModal">
+  <div class="modal-card">
+    <div class="modal-head"><b>根据未命中生成草稿</b><button data-close="draftModal"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="modal-body">
+      <p style="font-size:11.5px;color:#767D92;margin:0 0 8px" id="draftQuestion">seedance 2.0 首帧和尾帧能分别指定吗</p>
+      <div class="draft" id="draftText"><b>结论：</b>以模型页当前的参数说明为准；如果模型支持首尾帧，分别传首帧和尾帧字段；不支持就只传首帧。<br><br><b>依据：</b>模型广场 → 视频模型 → 参数说明。不要把“支持/不支持”写死在知识库里，按模型页链接回答。</div>
+      <p style="font-size:10px;color:#A5ABBA;margin:7px 0 0">草稿不会自动发布；需要人工确认参数与链接。</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close="draftModal">取消</button><button class="btn brand" id="addDraft">加入知识库</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span id="toastText">已操作</span></div>
+
+<script>
+const views={visitor:{t:'访客端',el:'view-visitor'},admin:{t:'知识运营',el:'view-admin'},channels:{t:'渠道配置',el:'view-channels'}};
+function go(name){
+  const v=views[name]; if(!v) return;
+  document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
+  document.getElementById(v.el).classList.add('active');
+  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===name));
+  document.getElementById('crumbTitle').textContent=v.t;
+  document.querySelector('.stage').scrollTop=0;
+}
+document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.nav)));
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('input,textarea')) return;
+  const m={'1':'visitor','2':'admin','3':'channels'}; if(m[e.key]) go(m[e.key]);
+});
+
+let tt; function toast(t){const el=document.getElementById('toast');document.getElementById('toastText').textContent=t;el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),2200);}
+document.querySelectorAll('[data-toast]').forEach(b=>b.addEventListener('click',()=>toast(b.dataset.toast)));
+
+/* 聊天 */
+const body=document.getElementById('chatBody'), input=document.getElementById('chatInput'), sendBtn=document.getElementById('sendBtn'), chips=document.getElementById('chips');
+const botAva='<svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg>';
+let busy=false, msg=0;
+function scrollChat(){body.scrollTo({top:body.scrollHeight,behavior:'smooth'});}
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function user(t){const el=document.createElement('div');el.className='msg user';el.innerHTML='<div class="bubble user">'+esc(t)+'</div>';body.appendChild(el);scrollChat();}
+function bot(html){const el=document.createElement('div');el.className='msg bot';el.innerHTML='<div class="m-ava">'+botAva+'</div><div><div class="bubble bot">'+html+'</div><div class="m-actions"><button aria-label="有帮助"><svg viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg></button><button aria-label="没帮助"><svg viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg></button><span class="txt">有帮助吗？</span></div></div>';body.appendChild(el);el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>toast(b.getAttribute('aria-label')==='有帮助'?'已记录：有帮助':'已记录：没帮助，进入缺口队列')));scrollChat();}
+function typing(){const el=document.createElement('div');el.className='msg bot';el.id='typing';el.innerHTML='<div class="m-ava">'+botAva+'</div><div class="bubble bot"><span style="display:inline-flex;gap:3px"><i style="width:5px;height:5px;border-radius:50%;background:#B9BDCC;display:block"></i><i style="width:5px;height:5px;border-radius:50%;background:#B9BDCC;display:block"></i><i style="width:5px;height:5px;border-radius:50%;background:#B9BDCC;display:block"></i></span></div>';body.appendChild(el);scrollChat();}
+function rm(){const t=document.getElementById('typing');if(t)t.remove();}
+
+const ans={
+  '502':'<p class="lead"><b>结论：</b>不是 Key 的问题，是上游没出图（<span class="mono">finishReason=IMAGE_RECITATION</span>）。先换提示词，别连续重试。</p><ol class="steps"><li>去掉「重绘 / repaint」，改成主体 + 风格 + 构图。</li><li>别用纯色底 + 一个点这类极简提示。</li><li>同一请求最多重试 1 次；是否计费以账单为准。</li></ol><div class="cites"><button class="cite"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><b>图片协议契约 §4.2</b><span>更新 11-25</span></button><button class="cite"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><b>错误码与处置 · 502</b><span>更新 11-24</span></button></div>',
+  'price':'<p class="lead">价格是动态的，我不背数字。当前价目表里 <b>gemini-3-pro-image</b> 按张计费，同组还有更便宜的 flash 版本。</p><div class="price-card"><div class="p-top"><svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>实时价目表</div><p>按分组、按次/按 token 计费；折扣与倍率以控制台为准。</p><a>查看 gemini-3-pro-image 实时价格 →</a></div><p style="font-size:9.8px;color:#8A90A2;margin:4px 0 0">数据来自价目接口，不读知识库。</p>',
+  'sdk':'<p class="lead">只改两处：<span class="mono">base_url</span> 指向 <span class="mono">https://jieapi.com/v1</span>，Key 用控制台令牌；模型名填公开名。</p><div class="code-dark" style="font-size:9.2px">client = OpenAI(\n  base_url=<span class="s">"https://jieapi.com/v1"</span>,\n  api_key=os.environ[<span class="s">"APIDUO_KEY"</span>]\n)</div><div class="cites"><button class="cite"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><b>接入 · OpenAI SDK</b><span>更新 11-20</span></button></div>',
+  fallback:'<p class="lead">这个问题我没在官方文档里找到依据，先不猜。你可以：</p><ol class="steps"><li>换个说法再问一次；</li><li>发邮件到 support@jieapi.com；</li><li>加企业微信找人工。</li></ol><div class="w-fallback"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>这里没有坐席台，人工通过邮件/企微回复。</div>'
+};
+function pick(t){if(/502|报错|错误|no image/i.test(t))return '502';if(/多少|价格|计费|收费/i.test(t))return 'price';if(/sdk|接入|base_url|代码/i.test(t))return 'sdk';return 'fallback';}
+function send(text,kind){
+  if(busy)return; const t=(text||input.value).trim(); if(!t)return;
+  busy=true; sendBtn.disabled=true; input.value=''; input.style.height='20px';
+  user(t); chips.style.display='none';
+  const k=kind||pick(t);
+  setTimeout(()=>{typing();setTimeout(()=>{rm();bot(ans[k]||ans.fallback);busy=false;sendBtn.disabled=false;if(k==='fallback')toast('未命中，已进入缺口队列');},850);},260);
+}
+sendBtn.addEventListener('click',()=>send());
+input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
+input.addEventListener('input',()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,60)+'px';});
+chips.querySelectorAll('.chip').forEach(c=>c.addEventListener('click',()=>send(c.textContent.trim(),c.dataset.q)));
+
+document.getElementById('handoffBtn').addEventListener('click',()=>{
+  const el=document.createElement('div');el.className='msg bot';
+  el.innerHTML='<div class="m-ava">'+botAva+'</div><div><div class="bubble bot"><div class="handoff-card"><b>这里没有坐席排队</b>把问题发到 <b>support@jieapi.com</b>，或加企业微信；附上 request_id 会更快。<div class="row"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="m4 6 8 6 8-6"/></svg>support@jieapi.com</div></div></div></div>';
+  body.appendChild(el);scrollChat();toast('已展示人工入口');
+});
+
+/* 导入 */
+const importModal=document.getElementById('importModal');
+document.getElementById('importBtn').addEventListener('click',()=>importModal.classList.add('show'));
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>document.getElementById(b.dataset.close).classList.remove('show')));
+document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('show')}));
+document.getElementById('startImport').addEventListener('click',()=>{
+  const steps=['st1','st2','st3','st4'], bar=document.getElementById('importBar'), hint=document.getElementById('importHint');
+  let i=0; bar.style.width='0'; hint.textContent='开始解析…';
+  steps.forEach(s=>document.getElementById(s).className='step2');
+  const tick=setInterval(()=>{
+    if(i>0)document.getElementById(steps[i-1]).className='step2 done';
+    if(i<steps.length){document.getElementById(steps[i]).className='step2 on';bar.style.width=((i+1)/steps.length*100)+'%';hint.textContent=['解析 42 篇文档…','切片 1,846 段…','写入向量索引…','完成，可以提问了'][i];i++;}
+    else{clearInterval(tick);hint.textContent='导入完成 · 42 篇 / 1,846 段';toast('知识库已更新');setTimeout(()=>importModal.classList.remove('show'),600);}
+  },600);
+});
+
+/* 草稿 */
+const draftModal=document.getElementById('draftModal');
+document.querySelectorAll('[data-draft]').forEach(b=>b.addEventListener('click',()=>{
+  const q={seedance:'seedance 2.0 首帧和尾帧能分别指定吗',invoice:'发票怎么开，能开专票吗',billing:'分组倍率和模型倍率谁先算'}[b.dataset.draft];
+  document.getElementById('draftQuestion').textContent=q;
+  document.getElementById('draftText').innerHTML = b.dataset.draft==='invoice'
+    ? '<b>话术：</b>发票问题需要人工核对抬头与税号，请发邮件到 support@jieapi.com，附上订单号与开票信息。<br><br><b>不要：</b>承诺能开专票、承诺时效。'
+    : b.dataset.draft==='billing'
+    ? '<b>结论：</b>先算模型倍率，再乘分组倍率；具体以计费文档的公式为准。<br><br><b>依据：</b>计费口径 §3。若文档仍有歧义，先补一张算例，不要让模型自行推断。'
+    : '<b>结论：</b>以模型页当前的参数说明为准；支持就分别传首帧/尾帧，不支持只传首帧。<br><br><b>依据：</b>模型广场 → 视频模型 → 参数说明。不要把“支持/不支持”写死在知识库里。';
+  draftModal.classList.add('show');
+}));
+document.getElementById('addDraft').addEventListener('click',()=>{draftModal.classList.remove('show');toast('草稿已加入待评审，不会自动发布');});
+
+/* 渠道开关 */
+document.querySelectorAll('.switch[data-ch]').forEach(s=>s.addEventListener('click',()=>{
+  s.classList.toggle('on');
+  const on=s.classList.contains('on');
+  const map={web:'webTag',wecom:'wecomTag',ding:'dingTag',feishu:'feishuTag'};
+  const tag=document.getElementById(map[s.dataset.ch]);
+  if(tag){tag.textContent=on?'已启用':'未启用';tag.className='tag'+(on?' ok':'');}
+  toast(on?'渠道已启用':'渠道已停用');
+}));
+
+/* 发布 / 复制 */
+document.getElementById('publishBtn').addEventListener('click',()=>toast('已发布（原型占位）'));
+document.getElementById('copyCode').addEventListener('click',()=>{
+  const t=document.querySelector('.embed .code').innerText;
+  if(navigator.clipboard){navigator.clipboard.writeText(t).then(()=>toast('嵌入代码已复制')).catch(()=>toast('复制失败，请手动选中'));}
+  else toast('复制失败，请手动选中');
+});
+</script>
+</body>
+</html>

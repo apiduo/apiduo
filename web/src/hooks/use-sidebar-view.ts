@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useLocation } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,7 +8,10 @@ import type {
   ResolvedSidebarView,
   SidebarBadges,
 } from '@/components/layout/types'
-import { navAppPlacementSide, navAppPlacementBoth } from '@/features/nav-apps/constants'
+import {
+  navAppPlacementSide,
+  navAppPlacementBoth,
+} from '@/features/nav-apps/constants'
 import {
   useNavAppGroupOrder,
   useNavAppGroupTitle,
@@ -96,7 +81,9 @@ export function useSidebarView(): ResolvedSidebarView {
   const customGroupOrder = useNavAppGroupOrder()
   const rootNavGroupsWithApps = useMemo<NavGroup[]>(() => {
     const sideApps = customApps.filter(
-      (app) => app.placement === navAppPlacementSide || app.placement === navAppPlacementBoth
+      (app) =>
+        app.placement === navAppPlacementSide ||
+        app.placement === navAppPlacementBoth
     )
     const projected = navAppsToSidebarGroups(
       sideApps,
@@ -104,8 +91,12 @@ export function useSidebarView(): ResolvedSidebarView {
       i18n.languages,
       customGroupTitle || t('Apps')
     )
-    if (projected.length === 0) return orderSidebarGroups(rootNavGroups, customGroupOrder)
-    return orderSidebarGroups([...projected, ...rootNavGroups], customGroupOrder)
+    if (projected.length === 0)
+      return orderSidebarGroups(rootNavGroups, customGroupOrder)
+    return orderSidebarGroups(
+      [...projected, ...rootNavGroups],
+      customGroupOrder
+    )
   }, [
     customApps,
     customGroupTitle,

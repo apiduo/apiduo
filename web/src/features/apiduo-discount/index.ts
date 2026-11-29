@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export { DiscountEditor, type DiscountEditorProps } from './components/discount-editor'
+export {
+  DiscountEditor,
+  type DiscountEditorProps,
+} from './components/discount-editor'
 export { getUserDiscounts, updateUserDiscounts } from './api'
 export {
   MAX_DISCOUNT_RULES,

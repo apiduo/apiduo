@@ -45,7 +45,9 @@ function bsk(args) {
   try {
     return JSON.parse(raw)
   } catch {
-    throw new Error(`bsk returned non-JSON for ${args[0]}: ${raw.slice(0, 200)}`)
+    throw new Error(
+      `bsk returned non-JSON for ${args[0]}: ${raw.slice(0, 200)}`
+    )
   }
 }
 
@@ -65,12 +67,18 @@ function untargeted(session, args) {
     try {
       return bsk([
         ...args,
-        '--session', session,
-        '--context', receipt.context_id,
-        '--observation', receipt.observation_id,
+        '--session',
+        session,
+        '--context',
+        receipt.context_id,
+        '--observation',
+        receipt.observation_id,
       ])
     } catch (error) {
-      const retryable = /observation_changed|observation_required|control_context_invalid/.test(error.message)
+      const retryable =
+        /observation_changed|observation_required|control_context_invalid/.test(
+          error.message
+        )
       if (!retryable || attempt === 2) throw error
       console.log(`  retry ${args[0]} with a fresh observation`)
     }
@@ -116,7 +124,9 @@ function handleRefs(text) {
 }
 
 function groupOrderLine(text) {
-  const line = text.split('\n').find((row) => /^\s*list "/.test(row) && row.includes('内置'))
+  const line = text
+    .split('\n')
+    .find((row) => /^\s*list "/.test(row) && row.includes('内置'))
   return line ? line.trim() : ''
 }
 
@@ -178,16 +188,32 @@ async function main() {
 
     if (phase === 'login') {
       bsk([
-        'fill', refFor(text, 'textbox'), '--value', USER,
-        '--session', session, '--context', receipt.context_id,
+        'fill',
+        refFor(text, 'textbox'),
+        '--value',
+        USER,
+        '--session',
+        session,
+        '--context',
+        receipt.context_id,
       ])
       bsk([
-        'fill', 'input[name="password"]', '--value', PASSWORD,
-        '--session', session, '--context', receipt.context_id,
+        'fill',
+        'input[name="password"]',
+        '--value',
+        PASSWORD,
+        '--session',
+        session,
+        '--context',
+        receipt.context_id,
       ])
       bsk([
-        'click', refFor(text, `button "${LOGIN_LABEL}"`),
-        '--session', session, '--context', receipt.context_id,
+        'click',
+        refFor(text, `button "${LOGIN_LABEL}"`),
+        '--session',
+        session,
+        '--context',
+        receipt.context_id,
       ])
       // Login is asynchronous. Navigating before the token is stored makes
       // the route guard bounce straight back to /sign-in, so wait for the
@@ -207,8 +233,14 @@ async function main() {
     }
     untargeted(session, ['navigate', `${BASE}/system-settings/site/nav-apps`])
     const ready = bsk([
-      'wait-for-element', '#nav-app-group-title',
-      '--state', 'attached', '--timeout', '20s', '--session', session,
+      'wait-for-element',
+      '#nav-app-group-title',
+      '--state',
+      'attached',
+      '--timeout',
+      '20s',
+      '--session',
+      session,
     ])
     if (ready.satisfied !== true) {
       const probe = sync(session)
@@ -236,20 +268,35 @@ async function main() {
     const expectedIndex = wasLast ? 0 : -1
 
     bsk([
-      'drag', groupHandle, '--to', target,
-      '--session', session, '--context', receipt.context_id,
-      '--hold', '200ms', '--duration', '1200ms',
+      'drag',
+      groupHandle,
+      '--to',
+      target,
+      '--session',
+      session,
+      '--context',
+      receipt.context_id,
+      '--hold',
+      '200ms',
+      '--duration',
+      '1200ms',
     ])
     receipt = sync(session)
     text = textOf(receipt)
     const after = groupOrderLine(text)
     console.log(`  after:  ${after}`)
-    assert(Boolean(after) && after !== before,
-      'real mouse drag changed the sidebar order')
+    assert(
+      Boolean(after) && after !== before,
+      'real mouse drag changed the sidebar order'
+    )
 
     bsk([
-      'click', refFor(text, 'button "保存导航入口"'),
-      '--session', session, '--context', receipt.context_id,
+      'click',
+      refFor(text, 'button "保存导航入口"'),
+      '--session',
+      session,
+      '--context',
+      receipt.context_id,
     ])
     receipt = sync(session)
 
@@ -288,11 +335,17 @@ async function main() {
     assert(reloaded === after, 'order survives a full page reload')
 
     const custom = (stored.data ?? []).find((app) => app.icon_url)
-    assert(Boolean(custom) && custom.icon_url.startsWith('https://') && Boolean(custom.icon),
-      'preset and custom https icon URL coexist in stored data')
+    assert(
+      Boolean(custom) &&
+        custom.icon_url.startsWith('https://') &&
+        Boolean(custom.icon),
+      'preset and custom https icon URL coexist in stored data'
+    )
 
     untargeted(session, [
-      'screenshot', '--out', path.join(OUT_DIR, 'bsk-regression.png'),
+      'screenshot',
+      '--out',
+      path.join(OUT_DIR, 'bsk-regression.png'),
     ])
     console.log(`  screenshot ${path.join(OUT_DIR, 'bsk-regression.png')}`)
     console.log('RESULT: PASS')

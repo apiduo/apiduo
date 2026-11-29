@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -24,7 +6,6 @@ import { toast } from 'sonner'
 
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { cn } from '@/lib/utils'
 import {
   APPEARANCE_PRESETS,
   matchPreset,
@@ -33,6 +14,7 @@ import {
   type ApiduoEffectStyle,
 } from '@/features/apiduo-appearance'
 import { APIDUO_HOLIDAYS } from '@/features/apiduo-appearance/holidays'
+import { cn } from '@/lib/utils'
 
 import {
   SettingsFormGrid,
@@ -133,9 +115,7 @@ function normalize(state: ApiduoAppearance): ApiduoAppearance {
  * slider the numbers are theirs, and saving a preset name would quietly discard
  * that edit on the next load.
  */
-export function AppearanceSettingsSection(props: {
-  settings: SiteSettings
-}) {
+export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
   const { t } = useTranslation()
   const updateOptions = useUpdateOptionsBatch()
   const queryClient = useQueryClient()
@@ -319,7 +299,7 @@ export function AppearanceSettingsSection(props: {
             <Input
               type='color'
               aria-label={t('Custom colour')}
-              className='size-7 cursor-pointer appearance-none rounded-full border border-black/10 bg-transparent p-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0'
+              className='size-7 cursor-pointer appearance-none rounded-full border border-black/10 bg-transparent p-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0'
               value={state.color || '#3b82f6'}
               onChange={(event) => patch({ color: event.target.value })}
             />

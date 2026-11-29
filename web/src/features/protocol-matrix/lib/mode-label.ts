@@ -1,6 +1,4 @@
-import {
-  ADVANCED_CUSTOM_CONVERTER_OPTIONS,
-} from '@/features/channels/lib/advanced-custom'
+import { ADVANCED_CUSTOM_CONVERTER_OPTIONS } from '@/features/channels/lib/advanced-custom'
 import type { AdvancedCustomConverter } from '@/features/channels/types'
 
 import type { GridCellMode } from './grid'

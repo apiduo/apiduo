@@ -45,7 +45,10 @@ export async function signIn(
   }
 
   return {
-    cookies: parseSetCookie(response.headers.getSetCookie(), new URL(baseUrl).hostname),
+    cookies: parseSetCookie(
+      response.headers.getSetCookie(),
+      new URL(baseUrl).hostname
+    ),
     accessToken: payload.data?.access_token ?? '',
   }
 }
@@ -76,7 +79,10 @@ function parseSetCookie(headers: string[], domain: string): Cookie[] {
   })
 }
 
-export async function applySession(page: Page, session: Session): Promise<void> {
+export async function applySession(
+  page: Page,
+  session: Session
+): Promise<void> {
   const client = await page.createCDPSession()
   await client.send('Network.enable')
   for (const cookie of session.cookies) {

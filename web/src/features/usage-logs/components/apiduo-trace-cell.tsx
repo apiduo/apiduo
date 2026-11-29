@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 /**
  * Trace cell for the usage log table: one icon per row, one drawer per click.
  *
@@ -54,14 +36,18 @@ import {
   payloadFromDecoded,
   type ParsedPayload,
 } from '../lib/conversation'
-import { scanMedia } from '../lib/payload-media'
 import { parseLogOther } from '../lib/format'
-import { buildDeepTraceUrl, buildTraceUrl, type TraceConfig } from '../lib/trace-link'
+import { scanMedia } from '../lib/payload-media'
 import {
   getTraceDetail,
   type TraceDetailResult,
   type TraceObservation,
 } from '../lib/trace-detail-api'
+import {
+  buildDeepTraceUrl,
+  buildTraceUrl,
+  type TraceConfig,
+} from '../lib/trace-link'
 import { MediaStrip } from './apiduo-media-strip'
 import { JsonTree } from './payload-tree'
 
@@ -299,7 +285,12 @@ function ApiduoTraceSheet({
                 并排分不清谁是谁。 */}
             {(() => {
               const deep = obs
-                ? buildDeepTraceUrl(traceConfig, obs.trace_id, obs.observation_id, obs.start_time)
+                ? buildDeepTraceUrl(
+                    traceConfig,
+                    obs.trace_id,
+                    obs.observation_id,
+                    obs.start_time
+                  )
                 : null
               const url = deep || buildTraceUrl(traceConfig, traceId)
               if (!url) return null
@@ -369,7 +360,8 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
   // wrote completion_start_time outside the span, or the clock jumped). Showing
   // "first token at 166s" on a 2-second request is worse than showing nothing.
   const ttft = obs.ttft_s > 0 && obs.ttft_s <= total ? obs.ttft_s : 0
-  const ttftPct = total > 0 && ttft > 0 ? Math.min(100, (ttft / total) * 100) : 0
+  const ttftPct =
+    total > 0 && ttft > 0 ? Math.min(100, (ttft / total) * 100) : 0
   // A local upstream answers in 1ms, and "0.00s" reads as "not measured".
   // Two decimals below 10ms is the honest floor, not a rounded zero.
   const ttftText = ttft > 0 && ttft < 0.01 ? '<0.01' : ttft.toFixed(2)
@@ -445,7 +437,7 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
       {obs.status_message && (
         <section>
           <SectionTitle>{t('Failure reason')}</SectionTitle>
-          <pre className='bg-destructive/5 text-destructive border-destructive/30 max-h-40 overflow-auto rounded-lg border p-3 text-xs whitespace-pre-wrap break-words'>
+          <pre className='bg-destructive/5 text-destructive border-destructive/30 max-h-40 overflow-auto rounded-lg border p-3 text-xs break-words whitespace-pre-wrap'>
             {obs.status_message}
           </pre>
         </section>
@@ -456,14 +448,22 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
       {hasBody && (
         <section>
           <SectionTitle meta={t('Input')}>{t('Request')}</SectionTitle>
-          <PayloadView text={obs.input} empty={t('Not captured')} kind='request' />
+          <PayloadView
+            text={obs.input}
+            empty={t('Not captured')}
+            kind='request'
+          />
         </section>
       )}
 
       {hasBody && (
         <section>
           <SectionTitle meta={t('Output')}>{t('Response')}</SectionTitle>
-          <PayloadView text={obs.output} empty={t('Not captured')} kind='response' />
+          <PayloadView
+            text={obs.output}
+            empty={t('Not captured')}
+            kind='response'
+          />
         </section>
       )}
 
@@ -595,7 +595,9 @@ function StreamNote({
             count: frames,
             shown: shown ?? frames,
           })}
-      {bad > 0 ? ` · ${t('{{count}} frame(s) did not decode', { count: bad })}` : ''}
+      {bad > 0
+        ? ` · ${t('{{count}} frame(s) did not decode', { count: bad })}`
+        : ''}
     </p>
   )
 }
@@ -681,7 +683,7 @@ function PayloadView({
   const content = (() => {
     if (raw) {
       return (
-        <pre className='bg-muted/50 max-h-52 overflow-auto rounded-lg border p-3 text-xs whitespace-pre-wrap break-words'>
+        <pre className='bg-muted/50 max-h-52 overflow-auto rounded-lg border p-3 text-xs break-words whitespace-pre-wrap'>
           {body}
         </pre>
       )
@@ -714,7 +716,7 @@ function PayloadView({
       )
     }
     return (
-      <pre className='bg-muted/50 max-h-52 overflow-auto rounded-lg border p-3 text-xs whitespace-pre-wrap break-words'>
+      <pre className='bg-muted/50 max-h-52 overflow-auto rounded-lg border p-3 text-xs break-words whitespace-pre-wrap'>
         {body}
       </pre>
     )
@@ -803,7 +805,9 @@ function TurnBubble({ turn }: { turn: ParsedPayload['turns'][number] }) {
           )}
           aria-hidden
         />
-        <span className='text-[11px] font-semibold capitalize'>{turn.role}</span>
+        <span className='text-[11px] font-semibold capitalize'>
+          {turn.role}
+        </span>
         {turn.name ? (
           <span className='text-muted-foreground truncate text-[10.5px]'>
             {turn.name}
@@ -827,8 +831,10 @@ function TurnBubble({ turn }: { turn: ParsedPayload['turns'][number] }) {
             breaking a 100 KB paragraph before hiding it. Slicing means the
             folded state really is cheap; the full text appears only when the
             reader asks for it. */}
-        <div className='px-2.5 py-2 text-xs whitespace-pre-wrap break-words'>
-          {open || !long ? turn.text : `${turn.text.slice(0, TURN_COLLAPSE_AT)}…`}
+        <div className='px-2.5 py-2 text-xs break-words whitespace-pre-wrap'>
+          {open || !long
+            ? turn.text
+            : `${turn.text.slice(0, TURN_COLLAPSE_AT)}…`}
         </div>
         {long && !open && (
           <div className='from-background pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t to-transparent' />

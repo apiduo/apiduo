@@ -36,9 +36,9 @@ describe('mergeModelSelection', () => {
 
   it('新加 * 会清掉所有具体名字', () => {
     expect(mergeModelSelection('gpt-4o,claude-3.7', ['*'])).toBe('*')
-    expect(
-      mergeModelSelection('gpt-4o', ['gpt-4o', 'claude-3.7', '*'])
-    ).toBe('*')
+    expect(mergeModelSelection('gpt-4o', ['gpt-4o', 'claude-3.7', '*'])).toBe(
+      '*'
+    )
   })
 
   it('在 * 之上新加具体模型会丢掉 *', () => {

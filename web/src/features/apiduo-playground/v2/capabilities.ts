@@ -93,7 +93,10 @@ const snap = (value: number) => Math.max(16, Math.round(value / 16) * 16)
  * Pixel size for a (ratio, resolution) pair. Returns `undefined` for `auto`,
  * where sending a size at all would override the model's own choice.
  */
-export function sizeFor(ratioId: string, resolutionId: string): string | undefined {
+export function sizeFor(
+  ratioId: string,
+  resolutionId: string
+): string | undefined {
   const ratio = ratioOf(ratioId)
   if (ratio.auto) return undefined
   const { area } = resolutionOf(resolutionId)

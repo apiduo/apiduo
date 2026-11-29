@@ -6,13 +6,13 @@ import type {
   AdvancedCustomRoute,
 } from '@/features/channels/types'
 
+import type { Matrix } from '../../types'
 import {
   converterOptionsForPath,
   decodeMatrix,
   encodeMatrix,
   validateMatrix,
 } from '../matrix'
-import type { Matrix } from '../../types'
 
 function nativeRoute(
   path: string,
@@ -392,7 +392,11 @@ describe('adversarial round trip', () => {
         incoming_path: '/v1/messages',
         upstream_path: '/v1/custom/chat-endpoint',
         converter: 'anthropic_messages_to_openai_chat_completions',
-        auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+        auth: {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        },
       },
     ]
     const decoded = decodeMatrix(routes)

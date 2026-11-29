@@ -24,7 +24,6 @@ import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import type { ModelOption } from '@/features/playground/types'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 
-import type { PlaygroundMode } from '../types'
 import {
   findModel,
   fixedUnitPrice,
@@ -34,6 +33,7 @@ import { BillPanelSlot, MoneyChip } from '../components/message-billing'
 import type { BillingLedger } from '../hooks/use-billing-ledger'
 import { editImages, generateImages } from '../image/api'
 import type { RequestMeta } from '../lib/request-meta'
+import type { PlaygroundMode } from '../types'
 import { capabilityFor, sizeFor } from './capabilities'
 import { Composer } from './composer'
 import { ExamplesShelf } from './examples'
@@ -337,7 +337,8 @@ export function ImageStage({
           imageCount: input.count,
         })
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Request failed'
+        const message =
+          error instanceof Error ? error.message : 'Request failed'
         setRuns((prev) =>
           prev.map((item) =>
             item.id === id ? { ...item, status: 'error', error: message } : item
@@ -369,7 +370,10 @@ export function ImageStage({
     const text = prompt.trim()
     if (!text || inFlight.current >= IMAGE_CONCURRENCY) return
     const at = Date.now()
-    if (text === lastSubmit.current.text && at - lastSubmit.current.at < DUPLICATE_WINDOW_MS) {
+    if (
+      text === lastSubmit.current.text &&
+      at - lastSubmit.current.at < DUPLICATE_WINDOW_MS
+    ) {
       return
     }
     lastSubmit.current = { text, at }
@@ -388,7 +392,8 @@ export function ImageStage({
     // (DALL·E has no 16:9 and no 2K). Normalising here, rather than in each
     // picker, is what keeps an invalid pair from ever reaching the wire.
     const capability = capabilityFor(model)
-    if (!capability.ratios.includes(ratio)) setRatio(capability.ratios[0] ?? '1:1')
+    if (!capability.ratios.includes(ratio))
+      setRatio(capability.ratios[0] ?? '1:1')
     if (!capability.resolutions.includes(resolution)) {
       setResolution(capability.resolutions[0] ?? '1024')
     }
@@ -414,7 +419,11 @@ export function ImageStage({
             <ExamplesShelf
               available={models.map((item) => item.value)}
               model={model}
-              onPick={({ prompt: next, ratio: nextRatio, model: nextModel }) => {
+              onPick={({
+                prompt: next,
+                ratio: nextRatio,
+                model: nextModel,
+              }) => {
                 // A card is a claim about one model in one shape. Taking the
                 // prompt but leaving the composer on another model would run
                 // exactly the combination the card never showed — and the

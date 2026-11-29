@@ -79,12 +79,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
 // APIDUO:primary-endpoint:BEGIN
 import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
-import { PrimaryEndpointEditor } from '../primary-endpoint-editor'
-import { withPrimaryFallbackRoutes } from '../../lib/primary-endpoint'
-// APIDUO:primary-endpoint:END
+import { cn } from '@/lib/utils'
 
 import {
   ADVANCED_CUSTOM_BALANCE_LABEL,
@@ -124,12 +121,15 @@ import {
 // APIDUO:primary-endpoint:BEGIN
 import type { ImageProtocolSettings } from '../../lib/image-protocol-settings'
 // APIDUO:primary-endpoint:END
+import { withPrimaryFallbackRoutes } from '../../lib/primary-endpoint'
+// APIDUO:primary-endpoint:END
 import type {
   AdvancedCustomAuthType,
   AdvancedCustomConfig,
   AdvancedCustomConverter,
   AdvancedCustomRoute,
 } from '../../types'
+import { PrimaryEndpointEditor } from '../primary-endpoint-editor'
 
 type AdvancedCustomEditorDialogProps = {
   open: boolean
@@ -856,7 +856,8 @@ export function AdvancedCustomEditorDialog({
               replaceRoutes(
                 nextRoutes,
                 nextRoutes.map(
-                  (_, index) => `advanced-custom-primary-endpoint-${index}-${stamp}`
+                  (_, index) =>
+                    `advanced-custom-primary-endpoint-${index}-${stamp}`
                 )
               )
             }}

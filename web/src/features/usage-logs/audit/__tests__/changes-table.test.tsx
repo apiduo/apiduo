@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { render, screen } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import type { TFunction } from 'i18next'
@@ -61,7 +43,9 @@ async function renderChanges(params: Record<string, unknown>) {
 // 三态是这一页最容易看错的地方：0 不是「小一点的上限」，是「禁止」。
 // 端到端断言它真的渲染成「未声明 / 0 明确不支持」，而不是两个数字。
 it('三态字段渲染出「未声明」与「明确不支持」', async () => {
-  await renderChanges({ changed: { max_ref_images: { before: null, after: 0 } } })
+  await renderChanges({
+    changed: { max_ref_images: { before: null, after: 0 } },
+  })
 
   expect(screen.getByText('变更')).toBeVisible()
   expect(screen.getByText('max_ref_images')).toBeVisible()

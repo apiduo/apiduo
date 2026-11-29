@@ -115,7 +115,7 @@ export function EffectivePricePanel({
 
       <div
         aria-label='预览分组'
-        className='flex gap-1 overflow-x-auto px-2.5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+        className='flex [scrollbar-width:none] gap-1 overflow-x-auto px-2.5 pb-2 [&::-webkit-scrollbar]:hidden'
         role='tablist'
       >
         {groupList.map((group) => {
@@ -141,7 +141,12 @@ export function EffectivePricePanel({
                   transition={
                     reduceMotion
                       ? { duration: 0 }
-                      : { type: 'spring', stiffness: 520, damping: 40, mass: 0.7 }
+                      : {
+                          type: 'spring',
+                          stiffness: 520,
+                          damping: 40,
+                          mass: 0.7,
+                        }
                   }
                 />
               )}
@@ -223,7 +228,9 @@ export function EffectivePricePanel({
                         <span
                           className={cn(
                             'shrink-0 font-mono text-[10.5px] tabular-nums',
-                            delta < 0 ? 'text-destructive' : 'text-muted-foreground'
+                            delta < 0
+                              ? 'text-destructive'
+                              : 'text-muted-foreground'
                           )}
                           title='相对该分组倍率的实际变化'
                         >
@@ -265,7 +272,10 @@ export function EffectivePricePanel({
 
         {trialOpen || trialModel ? (
           <div className='border-border/40 mt-2.5 flex items-center gap-1.5 border-t pt-2.5'>
-            <Search aria-hidden className='text-muted-foreground/70 size-3 shrink-0' />
+            <Search
+              aria-hidden
+              className='text-muted-foreground/70 size-3 shrink-0'
+            />
             <Input
               aria-label='试算模型'
               autoFocus={trialOpen}

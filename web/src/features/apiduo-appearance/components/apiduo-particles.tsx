@@ -167,7 +167,10 @@ export function ApiduoParticles() {
         })
       }
       if (mode === 'firework' && Math.random() < 0.012) {
-        firework(Math.random() * width * 0.8 + width * 0.1, Math.random() * height * 0.45 + 20)
+        firework(
+          Math.random() * width * 0.8 + width * 0.1,
+          Math.random() * height * 0.45 + 20
+        )
       }
       if (mode === 'confetti' && frame % 110 === 0) {
         burst(Math.random() * width, -6)

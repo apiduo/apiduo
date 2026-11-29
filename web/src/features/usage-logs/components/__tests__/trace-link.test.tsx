@@ -1,26 +1,8 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { ApiduoTraceLink } from '../trace-link'
 import { buildDeepTraceUrl, buildTraceUrl } from '../../lib/trace-link'
+import { ApiduoTraceLink } from '../trace-link'
 
 // The component fetches its config through the shared api client; mock the
 // feature api module so tests never touch the network.
@@ -67,9 +49,13 @@ describe('buildTraceUrl', () => {
   })
 
   test('null when disabled, hostless, or projectless', () => {
-    expect(buildTraceUrl({ ...GOOD_CONFIG, enabled: false }, VALID_ID)).toBeNull()
+    expect(
+      buildTraceUrl({ ...GOOD_CONFIG, enabled: false }, VALID_ID)
+    ).toBeNull()
     expect(buildTraceUrl({ ...GOOD_CONFIG, host: '' }, VALID_ID)).toBeNull()
-    expect(buildTraceUrl({ ...GOOD_CONFIG, project_id: '' }, VALID_ID)).toBeNull()
+    expect(
+      buildTraceUrl({ ...GOOD_CONFIG, project_id: '' }, VALID_ID)
+    ).toBeNull()
   })
 
   test('null for malformed trace ids — never a dead link', () => {
@@ -124,9 +110,7 @@ describe('ApiduoTraceLink', () => {
     const { container } = renderLink(VALID_ID)
     await waitFor(() => expect(mockConfig).toHaveBeenCalled())
     // Wait past the resolution microtask; still nothing rendered.
-    await waitFor(() =>
-      expect(container.querySelector('a')).toBeNull()
-    )
+    await waitFor(() => expect(container.querySelector('a')).toBeNull())
   })
 
   test('hidden when tracing is disabled on the server', async () => {
@@ -138,12 +122,21 @@ describe('ApiduoTraceLink', () => {
 })
 
 describe('deep link', () => {
-  const config = { enabled: true, host: 'https://langfuse.example/', project_id: 'apiduo' }
+  const config = {
+    enabled: true,
+    host: 'https://langfuse.example/',
+    project_id: 'apiduo',
+  }
   const TRACE = 'd60b7f3c843d6a7b9e3a12bf6a942c4d'
   const SPAN = 'c7307b0be5b65c42d7aa9d3404ca5ae7'
 
   test('lands on the span and opens the preview pane', () => {
-    const url = buildDeepTraceUrl(config, TRACE, SPAN, '2026-11-10T12:50:31.000Z')
+    const url = buildDeepTraceUrl(
+      config,
+      TRACE,
+      SPAN,
+      '2026-11-10T12:50:31.000Z'
+    )
     expect(url).not.toBeNull()
     const parsed = new URL(url as string)
     expect(parsed.pathname).toBe('/project/apiduo/traces')
@@ -153,7 +146,9 @@ describe('deep link', () => {
     expect(parsed.searchParams.get('observation')).toBe(SPAN)
     expect(parsed.searchParams.get('traceId')).toBe(TRACE)
     expect(parsed.searchParams.get('traceTab')).toBe('preview')
-    expect(parsed.searchParams.get('timestamp')).toBe('2026-11-10T12:50:31.000Z')
+    expect(parsed.searchParams.get('timestamp')).toBe(
+      '2026-11-10T12:50:31.000Z'
+    )
   })
 
   test('refuses a missing span so the caller falls back to the trace page', () => {

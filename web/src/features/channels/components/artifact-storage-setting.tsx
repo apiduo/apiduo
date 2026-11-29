@@ -16,10 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { HardDrive } from 'lucide-react'
 import { useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { HardDrive } from 'lucide-react'
 
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -33,11 +33,11 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import {
   ARTIFACT_STORAGE_PROVIDERS,
   providerDefaults,
 } from '@/features/system-settings/artifact-storage-types'
-import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 
 import type { ChannelFormValues } from '../lib/channel-form'
 
@@ -120,7 +120,9 @@ export function ArtifactStorageSetting(props: { disabled?: boolean }) {
   const settings = parseSettingsObject(form.watch('settings'))
   const config = readArtifactStorageConfig(settings)
   const enabled = config.enabled === true
-  const [override, setOverride] = useState(() => Boolean(config.endpoint?.trim()))
+  const [override, setOverride] = useState(() =>
+    Boolean(config.endpoint?.trim())
+  )
 
   const write = (next: ChannelArtifactStorageConfig) => {
     const pruned = pruneConfig(next)
@@ -373,7 +375,10 @@ export function ArtifactStorageBlock(props: {
           {t('Object storage')}
         </h3>
       </div>
-      <fieldset disabled={props.locked} className='space-y-4 disabled:opacity-60'>
+      <fieldset
+        disabled={props.locked}
+        className='space-y-4 disabled:opacity-60'
+      >
         <ArtifactStorageSetting disabled={props.disabled} />
       </fieldset>
     </div>

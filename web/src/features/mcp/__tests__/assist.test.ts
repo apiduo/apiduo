@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -73,8 +55,7 @@ describe('parseAssistReply', () => {
   })
 
   it('剥掉 markdown 围栏与前后废话', () => {
-    const fenced =
-      '```json\n{"summary":"视频模型","tags":["文生视频"]}\n```'
+    const fenced = '```json\n{"summary":"视频模型","tags":["文生视频"]}\n```'
     expect(parseAssistReply(fenced)?.patch.summary).toBe('视频模型')
 
     const chatty =
@@ -89,9 +70,7 @@ describe('parseAssistReply', () => {
   })
 
   it('null 表示「未声明」，原样保留', () => {
-    const out = mustParse(
-      reply({ summary: '图像模型', max_ref_images: null })
-    )
+    const out = mustParse(reply({ summary: '图像模型', max_ref_images: null }))
     expect(out.patch.max_ref_images).toBeNull()
   })
 
@@ -143,18 +122,19 @@ describe('parseAssistReply', () => {
 
   it('一个可用字段都没有时返回 null', () => {
     expect(parseAssistReply(reply({ foo: 'bar' }))).toBeNull()
-    expect(
-      parseAssistReply(reply({ summary: '   ', tags: [] }))
-    ).toBeNull()
+    expect(parseAssistReply(reply({ summary: '   ', tags: [] }))).toBeNull()
   })
 
   it('置信度只认 high / medium，其余按 low', () => {
-    expect(mustParse(reply({ summary: 'x', confidence: 'high' })).confidence)
-      .toBe('high')
-    expect(mustParse(reply({ summary: 'x', confidence: 'low' })).confidence)
-      .toBe('low')
-    expect(mustParse(reply({ summary: 'x', confidence: 'bogus' })).confidence)
-      .toBe('low')
+    expect(
+      mustParse(reply({ summary: 'x', confidence: 'high' })).confidence
+    ).toBe('high')
+    expect(
+      mustParse(reply({ summary: 'x', confidence: 'low' })).confidence
+    ).toBe('low')
+    expect(
+      mustParse(reply({ summary: 'x', confidence: 'bogus' })).confidence
+    ).toBe('low')
   })
 })
 
@@ -177,7 +157,7 @@ describe('ruleAssist', () => {
       ...FACTS,
       modelId: 'doubao-seedance-1-0-pro',
       kind: 'video',
-          async: true,
+      async: true,
     })
     expect(out.patch.summary).toContain('视频')
     expect(out.patch.tags).toContain('文生视频')

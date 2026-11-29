@@ -18,8 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Route } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 import type { UseFormReturn } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,10 +49,7 @@ type AdvancedAsyncPanelProps = {
 //
 // 编辑器放在组件内部而不是 drawer 根节点：DialogContent 自带 portal，
 // 渲染位置不影响 DOM 结构，这样 open 状态与面板同生共死，不必再往 drawer 传。
-export function AdvancedAsyncPanel({
-  form,
-  locked,
-}: AdvancedAsyncPanelProps) {
+export function AdvancedAsyncPanel({ form, locked }: AdvancedAsyncPanelProps) {
   const { t } = useTranslation()
   const [editorOpen, setEditorOpen] = useState(false)
   const value = form.watch('advanced_async')

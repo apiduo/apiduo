@@ -21,6 +21,7 @@ import { useForm } from 'react-hook-form'
 import { describe, expect, test } from 'vitest'
 
 import { Form, FormField } from '@/components/ui/form'
+
 import { MULTI_KEY_STATUS } from '../../constants'
 import { MinActiveKeysField } from '../min-active-keys-field'
 
@@ -38,7 +39,9 @@ function Harness({
   limit: number
   statusList?: Record<string, number>
 }) {
-  const form = useForm({ defaultValues: { key: keyText, min_active_keys: limit } })
+  const form = useForm({
+    defaultValues: { key: keyText, min_active_keys: limit },
+  })
   return (
     <Form {...form}>
       <form>
@@ -56,9 +59,7 @@ function Harness({
 
 describe('MinActiveKeysField', () => {
   test('reports how many of the available keys are in rotation', () => {
-    const { container } = render(
-      <Harness keyText={'a\nb\nc'} limit={2} />
-    )
+    const { container } = render(<Harness keyText={'a\nb\nc'} limit={2} />)
     expect(container.textContent).toContain(
       '2 of 3 available keys are in rotation now.'
     )

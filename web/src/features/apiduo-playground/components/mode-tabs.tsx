@@ -114,7 +114,9 @@ export function ModeTabs({ value, onChange, disabled }: ModeTabsProps) {
               // sideways on every switch. The travelling pill carries "active".
               'apd-press relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium',
               'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
-              active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+              active
+                ? 'text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
               disabled && 'cursor-not-allowed opacity-50'
             )}
             disabled={disabled}

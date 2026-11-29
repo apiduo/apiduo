@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { AdvancedCustomRoute } from '@/features/channels/types'
 
+import { MATRIX_DEFAULT_PATHS } from '../../types'
 import {
   buildCoverage,
   collectEndpoints,
@@ -10,12 +11,8 @@ import {
   findRouteForModel,
   rejectedCells,
 } from '../coverage'
-import { MATRIX_DEFAULT_PATHS } from '../../types'
 
-function nativeRoute(
-  path: string,
-  models?: string[]
-): AdvancedCustomRoute {
+function nativeRoute(path: string, models?: string[]): AdvancedCustomRoute {
   return {
     incoming_path: path,
     upstream_path: path,
@@ -36,7 +33,11 @@ const seedreamRoutes: AdvancedCustomRoute[] = [
 
 describe('findRouteForModel', () => {
   it('matches a route that lists the model', () => {
-    const hit = findRouteForModel(seedreamRoutes, '/v1/images/edits', 'seedream-4')
+    const hit = findRouteForModel(
+      seedreamRoutes,
+      '/v1/images/edits',
+      'seedream-4'
+    )
     expect(hit?.index).toBe(1)
   })
 
@@ -48,9 +49,9 @@ describe('findRouteForModel', () => {
 
   it('falls back to the catch-all route', () => {
     const routes = [nativeRoute('/v1/chat/completions')]
-    expect(findRouteForModel(routes, '/v1/chat/completions', 'anything')?.index).toBe(
-      0
-    )
+    expect(
+      findRouteForModel(routes, '/v1/chat/completions', 'anything')?.index
+    ).toBe(0)
   })
 
   it('prefers the model rule when it comes before the catch-all', () => {
@@ -58,10 +59,12 @@ describe('findRouteForModel', () => {
       nativeRoute('/v1/chat/completions', ['gpt-4o']),
       nativeRoute('/v1/chat/completions'),
     ]
-    expect(findRouteForModel(routes, '/v1/chat/completions', 'gpt-4o')?.index).toBe(0)
-    expect(findRouteForModel(routes, '/v1/chat/completions', 'gpt-4o-mini')?.index).toBe(
-      1
-    )
+    expect(
+      findRouteForModel(routes, '/v1/chat/completions', 'gpt-4o')?.index
+    ).toBe(0)
+    expect(
+      findRouteForModel(routes, '/v1/chat/completions', 'gpt-4o-mini')?.index
+    ).toBe(1)
   })
 
   it('supports regex model rules', () => {
@@ -99,9 +102,9 @@ describe('buildCoverage', () => {
 
     expect(coverage.forwarded).toBe(3)
     expect(coverage.rejected).toBe(1)
-    expect(rejectedCells(coverage).map((cell) => [cell.endpoint, cell.model])).toEqual([
-      ['/v1/images/edits', 'seedream-3'],
-    ])
+    expect(
+      rejectedCells(coverage).map((cell) => [cell.endpoint, cell.model])
+    ).toEqual([['/v1/images/edits', 'seedream-3']])
   })
 
   it('carries the converter onto the forwarded cell', () => {
@@ -152,7 +155,9 @@ describe('buildCoverage', () => {
 describe('collectModels', () => {
   it('lists concrete model names', () => {
     expect(
-      collectModels([nativeRoute('/v1/chat/completions', ['gpt-4o', 'gpt-4o-mini'])])
+      collectModels([
+        nativeRoute('/v1/chat/completions', ['gpt-4o', 'gpt-4o-mini']),
+      ])
     ).toEqual(['gpt-4o', 'gpt-4o-mini'])
   })
 

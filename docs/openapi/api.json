@@ -351,9 +351,9 @@
     },
     "/api/models": {
       "get": {
-        "summary": "获取模型列表",
+        "summary": "获取模型目录",
         "deprecated": false,
-        "description": "🔐 需要登录（User权限）",
+        "description": "🌐 公开（随定价页开关）。返回当前可售的模型及其分组、端点与元数据；元数据缺失时描述为空。",
         "tags": [
           "系统"
         ],
@@ -361,17 +361,66 @@
         "responses": {
           "200": {
             "description": "成功",
-            "headers": {}
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "model_name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "vendor_id": {
+                            "type": "integer"
+                          },
+                          "vendor_name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "integer"
+                          },
+                          "enable_groups": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "endpoints": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
-        "security": [
-          {
-            "Combination343": []
-          },
-          {
-            "Combination1243": []
-          }
-        ]
+        "security": []
       }
     },
     "/api/ratio_config": {

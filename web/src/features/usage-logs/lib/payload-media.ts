@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 /**
  * Pulls images out of a trace payload so the drawer can draw them.
  *
@@ -74,7 +56,8 @@ const HTTP_URL = /^https?:\/\//i
  * trace store, not in the payload, so the tile loads a 512 px JPEG instead of
  * the multi-megabyte original; `full` keeps the original for the zoom layer.
  */
-const APIDUO_MEDIA_URL = /\/api\/apiduo\/trace\/media\/[A-Za-z0-9_-]{6,64}\.(png|jpe?g|webp|gif)(?:[?#]|$)/i
+const APIDUO_MEDIA_URL =
+  /\/api\/apiduo\/trace\/media\/[A-Za-z0-9_-]{6,64}\.(png|jpe?g|webp|gif)(?:[?#]|$)/i
 const THUMB_WIDTH = 512
 /** SVG is excluded on purpose: it is a document, not a picture. */
 const SAFE_MIME = /^image\/(png|jpe?g|webp|gif|avif|bmp)$/i
@@ -84,7 +67,13 @@ const SAFE_MIME = /^image\/(png|jpe?g|webp|gif|avif|bmp)$/i
  * them again would extract the same picture twice and hand the second copy a
  * different marker.
  */
-const SKIP_KEYS = new Set(['b64_json', 'source', 'image_url', 'inlineData', 'inline_data'])
+const SKIP_KEYS = new Set([
+  'b64_json',
+  'source',
+  'image_url',
+  'inlineData',
+  'inline_data',
+])
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -206,7 +195,13 @@ export function scanMedia(root: unknown): MediaScan {
       if (items.length >= MAX_ITEMS) {
         return `[${label} · over the ${MAX_ITEMS}-image cap]`
       }
-      items.push({ key, src: thumbnailUrl(value), full: value, label, remote: true })
+      items.push({
+        key,
+        src: thumbnailUrl(value),
+        full: value,
+        label,
+        remote: true,
+      })
       return `[image ${items.length} · ${label}]`
     }
     return add(value, marker, true)
@@ -246,29 +241,47 @@ export function scanMedia(root: unknown): MediaScan {
         )
       } else {
         const src = buildDataUri(mime, b64)
-        if (src) put('b64_json', add(src, `${shortMime(mime)} · ${humanBytes(bytes)}`, false))
+        if (src)
+          put(
+            'b64_json',
+            add(src, `${shortMime(mime)} · ${humanBytes(bytes)}`, false)
+          )
       }
     }
 
     const url = rec.url
     if (typeof url === 'string' && HTTP_URL.test(url)) {
-      if (looksLikeRemoteImage(url) || isImageResult) put('url', takeUrl(url, 'URL'))
+      if (looksLikeRemoteImage(url) || isImageResult)
+        put('url', takeUrl(url, 'URL'))
     }
 
     // 2. Anthropic image block: {type:"image", source:{type:"base64", …}}.
     const source = asRecord(rec.source)
-    if (source && typeof source.data === 'string' && HTTP_URL.test(source.data)) {
+    if (
+      source &&
+      typeof source.data === 'string' &&
+      HTTP_URL.test(source.data)
+    ) {
       put('source', { ...source, data: takeUrl(source.data, 'URL') })
-    } else if (source && typeof source.data === 'string' && source.data.length > 40) {
+    } else if (
+      source &&
+      typeof source.data === 'string' &&
+      source.data.length > 40
+    ) {
       const mime =
-        typeof source.media_type === 'string' && SAFE_MIME.test(source.media_type)
+        typeof source.media_type === 'string' &&
+        SAFE_MIME.test(source.media_type)
           ? source.media_type
           : 'image/png'
       const src = buildDataUri(mime, source.data)
       if (src) {
         put('source', {
           ...source,
-          data: add(src, `${shortMime(mime)} · ${humanBytes(base64Bytes(source.data))}`, false),
+          data: add(
+            src,
+            `${shortMime(mime)} · ${humanBytes(base64Bytes(source.data))}`,
+            false
+          ),
         })
       }
     }
@@ -276,7 +289,8 @@ export function scanMedia(root: unknown): MediaScan {
     // 3. Gemini parts: `inlineData` / `inline_data` with `mimeType` + `data`.
     for (const key of ['inlineData', 'inline_data']) {
       const part = asRecord(rec[key])
-      if (!part || typeof part.data !== 'string' || part.data.length <= 40) continue
+      if (!part || typeof part.data !== 'string' || part.data.length <= 40)
+        continue
       if (HTTP_URL.test(part.data)) {
         put(key, { ...part, data: takeUrl(part.data, 'URL') })
         continue
@@ -300,14 +314,18 @@ export function scanMedia(root: unknown): MediaScan {
     // 4. Vision input: `image_url` is a string, a data URI, or `{url}`.
     const imageUrl = rec.image_url
     if (typeof imageUrl === 'string') {
-      const marker = takeUri(imageUrl) ?? (looksLikeRemoteImage(imageUrl) ? takeUrl(imageUrl, 'URL') : null)
+      const marker =
+        takeUri(imageUrl) ??
+        (looksLikeRemoteImage(imageUrl) ? takeUrl(imageUrl, 'URL') : null)
       if (marker) put('image_url', marker)
     } else {
       const holder = asRecord(imageUrl)
       if (holder) {
         const inner = holder.url
         if (typeof inner === 'string') {
-          const marker = takeUri(inner) ?? (HTTP_URL.test(inner) ? takeUrl(inner, 'URL') : null)
+          const marker =
+            takeUri(inner) ??
+            (HTTP_URL.test(inner) ? takeUrl(inner, 'URL') : null)
           if (marker) put('image_url', { ...holder, url: marker })
         }
       }
@@ -326,7 +344,11 @@ export function scanMedia(root: unknown): MediaScan {
       const next =
         typeof value === 'string'
           ? (takeUri(value) ?? value)
-          : visit(value, depth + 1, inImageResult || (inEnvelope && key === 'data'))
+          : visit(
+              value,
+              depth + 1,
+              inImageResult || (inEnvelope && key === 'data')
+            )
       if (next !== value) put(key, next)
     }
 

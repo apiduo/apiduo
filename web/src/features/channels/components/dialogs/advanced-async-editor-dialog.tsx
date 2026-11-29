@@ -20,10 +20,10 @@ import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog } from '@/components/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import {
@@ -43,10 +43,7 @@ import {
   validateAdvancedAsyncConfig,
   type AdvancedAsyncProtocol,
 } from '../../lib/advanced-async'
-import type {
-  AdvancedAsyncConfig,
-  AdvancedCustomRouteAuth,
-} from '../../types'
+import type { AdvancedAsyncConfig, AdvancedCustomRouteAuth } from '../../types'
 
 type AdvancedAsyncEditorDialogProps = {
   open: boolean
@@ -99,7 +96,9 @@ export function AdvancedAsyncEditorDialog({
   )
 
   const update = (patch: Partial<AdvancedAsyncConfig>) => {
-    setConfig((current) => normalizeAdvancedAsyncConfig({ ...current, ...patch }))
+    setConfig((current) =>
+      normalizeAdvancedAsyncConfig({ ...current, ...patch })
+    )
   }
 
   const updateSubmit = (patch: Partial<AdvancedAsyncConfig['submit']>) => {
@@ -126,8 +125,7 @@ export function AdvancedAsyncEditorDialog({
     target: 'submit' | 'query',
     patch: Partial<AdvancedCustomRouteAuth>
   ) => {
-    const current =
-      target === 'submit' ? config.submit.auth : config.query.auth
+    const current = target === 'submit' ? config.submit.auth : config.query.auth
     const next: AdvancedCustomRouteAuth = {
       type: current?.type || 'header',
       name: current?.name || '',
@@ -240,7 +238,11 @@ export function AdvancedAsyncEditorDialog({
         </>
       }
     >
-      <Tabs value={activeTab} onValueChange={switchTab} className='min-w-0 gap-0'>
+      <Tabs
+        value={activeTab}
+        onValueChange={switchTab}
+        className='min-w-0 gap-0'
+      >
         <div className='bg-popover sticky top-0 z-10 border-b px-4 py-3'>
           <TabsList className='grid h-auto w-full grid-cols-2 gap-1'>
             <TabsTrigger value='form'>{t('Form')}</TabsTrigger>
@@ -385,7 +387,9 @@ export function AdvancedAsyncEditorDialog({
                 <select
                   className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
                   value={config.query.method || 'GET'}
-                  onChange={(event) => updateQuery({ method: event.target.value })}
+                  onChange={(event) =>
+                    updateQuery({ method: event.target.value })
+                  }
                 >
                   {QUERY_METHODS.map((method) => (
                     <option key={method} value={method}>
@@ -549,7 +553,9 @@ export function AdvancedAsyncEditorDialog({
                 </div>
                 <Field
                   label={t('Status mapping')}
-                  hint={t('One vendor status per line: vendor = GATEWAY_STATUS')}
+                  hint={t(
+                    'One vendor status per line: vendor = GATEWAY_STATUS'
+                  )}
                 >
                   <textarea
                     className='border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 font-mono text-sm'

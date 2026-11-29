@@ -411,6 +411,12 @@ func UpdateOption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+	case "console_setting.plaza_scenes":
+		err = console_setting.ValidateConsoleSettings(option.Value.(string), "PlazaScenes")
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	if model.IsPasskeyDomainOption(option.Key) {
 		change, updateErr := model.UpdatePasskeyDomainOptions(map[string]string{option.Key: option.Value.(string)}, false, "")
@@ -432,6 +438,14 @@ func UpdateOption(c *gin.Context) {
 		}
 		return
 	}
+	// APIDUO:price-history:BEGIN
+	// 价格类配置落库后补一条指纹快照，广场用它显示「较 N 天前 ↓x%」。
+	// 写在 UpdateOption 成功之后：失败的价格变更不该留下历史行。慢在
+	// GetPricing 一次 + 64 个模型的指纹比较，保存是低频操作，不引入队列。
+	if model.IsPricingOptionKey(option.Key) {
+		model.RecordModelPriceSnapshot()
+	}
+	// APIDUO:price-history:END
 	// 出于安全考虑只记录被修改的配置项名称，不记录配置值（可能含密钥等敏感信息）。
 	recordManageAudit(c, "option.update", map[string]any{
 		"key": option.Key,

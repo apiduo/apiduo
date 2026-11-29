@@ -74,11 +74,7 @@ describe('applyPreset', () => {
   })
 
   it('skips an endpoint the matrix cannot rewrite', () => {
-    const grid = buildGrid(
-      [native(CHAT, ['re:^flash$'])],
-      MODELS,
-      [CHAT]
-    )
+    const grid = buildGrid([native(CHAT, ['re:^flash$'])], MODELS, [CHAT])
     const next = applyPreset(grid, findPreset('claude-upstream')!)
     expect(cellAt(next, CHAT, 'flash')?.mode).toBe('off')
   })
@@ -140,8 +136,9 @@ describe('presetToRoutes', () => {
     const previous = [native('/v1/images/edits')]
     const grid = buildGrid(previous, MODELS, ['/v1/images/edits'])
     const routes = presetToRoutes(grid, findPreset('image-dual')!, previous)
-    expect(routes.filter((route) => route.incoming_path === '/v1/images/edits'))
-      .toHaveLength(1)
+    expect(
+      routes.filter((route) => route.incoming_path === '/v1/images/edits')
+    ).toHaveLength(1)
     expect(routes[0].upstream_path).toBe('/v1/images/generations')
   })
 
@@ -157,9 +154,9 @@ describe('presetToRoutes', () => {
   it('leaves a conflicting endpoint untouched', () => {
     const previous = [native(CHAT, ['re:^flash$'], '/custom')]
     const grid = buildGrid(previous, MODELS, [CHAT])
-    expect(presetToRoutes(grid, findPreset('gemini-upstream')!, previous)).toEqual(
-      previous
-    )
+    expect(
+      presetToRoutes(grid, findPreset('gemini-upstream')!, previous)
+    ).toEqual(previous)
   })
 })
 
@@ -215,7 +212,8 @@ describe('routesToPresetEntries', () => {
       },
       {
         incoming_path: CHAT,
-        converter: 'openai_chat_completions_to_gemini_generate_content' as const,
+        converter:
+          'openai_chat_completions_to_gemini_generate_content' as const,
         models: ['pro'],
       },
     ]

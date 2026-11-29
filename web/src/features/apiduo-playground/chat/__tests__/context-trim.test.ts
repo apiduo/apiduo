@@ -22,7 +22,11 @@ import type { Message } from '@/features/playground/types'
 
 import { estimateTokens, trimToContext } from '../use-chat-handler'
 
-function message(key: string, content: string, from: 'user' | 'assistant' = 'user'): Message {
+function message(
+  key: string,
+  content: string,
+  from: 'user' | 'assistant' = 'user'
+): Message {
   return {
     key,
     from,
@@ -68,9 +72,8 @@ describe('trimToContext', () => {
 
   it('handles a message without versions', () => {
     const broken: Message = { key: 'x', from: 'assistant', versions: [] }
-    expect(trimToContext([broken, message('y', 'hi')], 1000).map((m) => m.key)).toEqual([
-      'x',
-      'y',
-    ])
+    expect(
+      trimToContext([broken, message('y', 'hi')], 1000).map((m) => m.key)
+    ).toEqual(['x', 'y'])
   })
 })

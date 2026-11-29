@@ -97,8 +97,8 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
                       >
                         {title}
                       </a>
-                      // APIDUO:dynamic-nav:END
                     ) : (
+                      // APIDUO:dynamic-nav:END
                       <Link
                         to={href}
                         className={!isActive ? 'text-muted-foreground' : ''}
@@ -123,31 +123,32 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
         )}
         {...props}
       >
-        {normalizedLinks.map(({ title, href, isActive, disabled, external, appLink }) =>
-          external ? (
-            // APIDUO:dynamic-nav:BEGIN
-            // Same rule as the mobile menu: a deep link keeps the current tab.
-            <a
-              key={`${title}-${href}`}
-              href={href}
-              target={appLink ? undefined : '_blank'}
-              rel={appLink ? undefined : 'noopener noreferrer'}
-              onClick={(event) => handleExternalClick(event, href)}
-              className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
-            >
-              {title}
-            </a>
-            // APIDUO:dynamic-nav:END
-          ) : (
-            <Link
-              key={`${title}-${href}`}
-              to={href}
-              disabled={disabled}
-              className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
-            >
-              {title}
-            </Link>
-          )
+        {normalizedLinks.map(
+          ({ title, href, isActive, disabled, external, appLink }) =>
+            external ? (
+              // APIDUO:dynamic-nav:BEGIN
+              // Same rule as the mobile menu: a deep link keeps the current tab.
+              <a
+                key={`${title}-${href}`}
+                href={href}
+                target={appLink ? undefined : '_blank'}
+                rel={appLink ? undefined : 'noopener noreferrer'}
+                onClick={(event) => handleExternalClick(event, href)}
+                className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
+              >
+                {title}
+              </a>
+            ) : (
+              // APIDUO:dynamic-nav:END
+              <Link
+                key={`${title}-${href}`}
+                to={href}
+                disabled={disabled}
+                className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
+              >
+                {title}
+              </Link>
+            )
         )}
       </nav>
     </>

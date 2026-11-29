@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -48,7 +30,9 @@ export const mcpApi = {
   overview: () => unwrap<Overview>(api.get('/api/mcp/overview')),
 
   profiles: () =>
-    unwrap<{ items: ModelProfile[]; total: number }>(api.get('/api/mcp/profiles')),
+    unwrap<{ items: ModelProfile[]; total: number }>(
+      api.get('/api/mcp/profiles')
+    ),
 
   // 「站点已启用、但还没声明」的模型 ID。只读、零出站，来自本地 abilities 表。
   // suggestions 是模型 ID → 协议建议；旧版后端没有这个字段，按空对象降级。
@@ -64,9 +48,12 @@ export const mcpApi = {
     unwrap<ModelProfile>(api.put(`/api/mcp/profiles/${id}`, body)),
 
   toggle: (id: number, enabled: boolean) =>
-    unwrap<ModelProfile>(api.post(`/api/mcp/profiles/${id}/toggle`, { enabled })),
+    unwrap<ModelProfile>(
+      api.post(`/api/mcp/profiles/${id}/toggle`, { enabled })
+    ),
 
-  remove: (id: number) => unwrap<unknown>(api.delete(`/api/mcp/profiles/${id}`)),
+  remove: (id: number) =>
+    unwrap<unknown>(api.delete(`/api/mcp/profiles/${id}`)),
 
   // model_id 为空时只回全局规则。
   rules: (modelId?: string) =>

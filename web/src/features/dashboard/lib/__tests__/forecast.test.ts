@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, test } from 'vitest'
 
 import {
@@ -65,7 +47,10 @@ describe('buildDailySeries', () => {
   })
 
   test('handles a missing response', () => {
-    const built = buildDailySeries(undefined, { days: 3, endDate: '2026-11-05' })
+    const built = buildDailySeries(undefined, {
+      days: 3,
+      endDate: '2026-11-05',
+    })
     expect(built).toHaveLength(3)
     expect(built.every((point) => point.quota === 0)).toBe(true)
   })
@@ -158,9 +143,13 @@ describe('forecastUsage', () => {
 
 describe('computeRunway', () => {
   test('divides the balance by the recent daily average', () => {
-    const runway = computeRunway(1000, series([100, 100, 100, 100, 100, 100, 100]), {
-      today: '2026-11-05',
-    })
+    const runway = computeRunway(
+      1000,
+      series([100, 100, 100, 100, 100, 100, 100]),
+      {
+        today: '2026-11-05',
+      }
+    )
     expect(runway.dailyAverage).toBeCloseTo(100, 5)
     expect(runway.daysLeft).toBeCloseTo(10, 5)
     expect(runway.emptyDate).toBe('2026-11-15')

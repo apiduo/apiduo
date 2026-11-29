@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
 import { describe, expect, test } from 'vitest'
 
 import { APIDUO_BLOCK_IDS, apiduoBlockMark } from '../marks'

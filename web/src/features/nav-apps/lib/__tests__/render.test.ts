@@ -46,7 +46,9 @@ describe('navAppToSidebarItem', () => {
 
   it('leaves a web target as a plain external link', () => {
     expect(
-      navAppToSidebarItem(navApp({ href: 'https://langfuse.example.com' }), ['en'])
+      navAppToSidebarItem(navApp({ href: 'https://langfuse.example.com' }), [
+        'en',
+      ])
     ).toMatchObject({
       url: 'https://langfuse.example.com',
       external: true,
@@ -68,7 +70,11 @@ describe('navAppToTopLink', () => {
   it('flags a client deep link', () => {
     expect(
       navAppToTopLink(navApp({ href: 'cherrystudio://providers' }), ['en'])
-    ).toMatchObject({ href: 'cherrystudio://providers', external: true, appLink: true })
+    ).toMatchObject({
+      href: 'cherrystudio://providers',
+      external: true,
+      appLink: true,
+    })
   })
 
   it('leaves a web target as a plain external link', () => {
@@ -80,17 +86,23 @@ describe('navAppToTopLink', () => {
 
 describe('canEmbed', () => {
   it('accepts a web target on another origin', () => {
-    vi.stubGlobal('window', { location: { origin: 'https://gateway.example.com' } })
+    vi.stubGlobal('window', {
+      location: { origin: 'https://gateway.example.com' },
+    })
     expect(canEmbed('https://langfuse.example.com')).toBe(true)
   })
 
   it('rejects a client deep link: there is no document to frame', () => {
-    vi.stubGlobal('window', { location: { origin: 'https://gateway.example.com' } })
+    vi.stubGlobal('window', {
+      location: { origin: 'https://gateway.example.com' },
+    })
     expect(canEmbed('cherrystudio://providers/api-keys')).toBe(false)
   })
 
   it('rejects the console itself', () => {
-    vi.stubGlobal('window', { location: { origin: 'https://gateway.example.com' } })
+    vi.stubGlobal('window', {
+      location: { origin: 'https://gateway.example.com' },
+    })
     expect(canEmbed('https://gateway.example.com/app')).toBe(false)
   })
 })

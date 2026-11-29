@@ -107,11 +107,7 @@ describe('findDeadRows', () => {
       rule({ groups: 'vip', models: '*', rate: 0.8 }),
       rule({ groups: 'svip', models: '*', rate: 0.9 }),
     ]
-    expect(findDeadRows(rules, groups, now)).toEqual([
-      false,
-      false,
-      false,
-    ])
+    expect(findDeadRows(rules, groups, now)).toEqual([false, false, false])
   })
 
   it('兜底行被顶到最前面时，后面全部失效', () => {
@@ -121,12 +117,7 @@ describe('findDeadRows', () => {
       rule({ groups: 'vip', models: '*', rate: 0.8 }),
       rule({ groups: 'svip', models: '*', rate: 0.9 }),
     ]
-    expect(findDeadRows(rules, groups, now)).toEqual([
-      false,
-      true,
-      true,
-      true,
-    ])
+    expect(findDeadRows(rules, groups, now)).toEqual([false, true, true, true])
   })
 
   it('重复的兜底行只有第一条存活', () => {

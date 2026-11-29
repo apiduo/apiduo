@@ -22,6 +22,9 @@ services:
     image: mysql:8.2
     container_name: apiduo-local-mysql
     restart: unless-stopped
+    # 仅本地 E2E：让宿主上的 Go 二进制直连，不经过 docker build
+    ports:
+      - "127.0.0.1:33306:3306"
     mem_limit: 2g
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set in deploy/local/.env}
@@ -51,6 +54,9 @@ services:
     image: clickhouse/clickhouse-server:25.8
     container_name: apiduo-local-clickhouse
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:38123:8123"
+      - "127.0.0.1:39000:9000"
     mem_limit: 2g
     environment:
       CLICKHOUSE_DB: apiduo_local_logs

@@ -116,11 +116,7 @@ describe('MoneyChip', () => {
   test('aria-expanded 跟随外部展开状态，点击触发切换', async () => {
     const onToggle = vi.fn()
     render(
-      <MoneyChip
-        billing={billing()}
-        expanded={false}
-        onToggle={onToggle}
-      />
+      <MoneyChip billing={billing()} expanded={false} onToggle={onToggle} />
     )
     const chip = screen.getByRole('button')
     expect(chip.getAttribute('aria-expanded')).toBe('false')

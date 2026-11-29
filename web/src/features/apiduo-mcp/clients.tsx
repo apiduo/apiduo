@@ -126,13 +126,7 @@ export function jsonTemplate(kind: 'std' | 'vscode', url: string) {
 }
 
 /** 品牌标：路径数据 + 固定 viewBox，尺寸由调用方给。 */
-export function Mark({
-  id,
-  className,
-}: {
-  id: string
-  className?: string
-}) {
+export function Mark({ id, className }: { id: string; className?: string }) {
   return (
     <svg
       viewBox='0 0 24 24'
@@ -152,7 +146,12 @@ const AUTH = `Authorization: Bearer ${TOKEN_SLOT}`
  * 所以模板收敛到一处：以后加客户端只写差异，别再复制四行。
  */
 const httpRows = (
-  over: Partial<{ name: string; url: string; headers: string; sep: ':' | '=' }> = {}
+  over: Partial<{
+    name: string
+    url: string
+    headers: string
+    sep: ':' | '='
+  }> = {}
 ): ClientRow[] => [
   { label: over.name ?? '名称', value: 'apiduo' },
   { label: '传输类型', value: 'HTTP' },

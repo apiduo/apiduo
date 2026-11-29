@@ -32,7 +32,9 @@ export type ChangelogKind = 'feature' | 'improvement' | 'fix'
  * 不回落成 `feature`：把一条没分类的更新标成「新增」是在替作者说话，
  * 而它可能只是一次修复。没有标签比错标签好。
  */
-export function changelogKind(item: { kind?: unknown }): ChangelogKind | undefined {
+export function changelogKind(item: {
+  kind?: unknown
+}): ChangelogKind | undefined {
   const kind = item.kind
   return kind === 'feature' || kind === 'improvement' || kind === 'fix'
     ? kind

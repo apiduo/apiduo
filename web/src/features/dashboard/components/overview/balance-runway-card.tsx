@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { CalendarClock, TriangleAlert, Wallet } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
@@ -29,8 +11,8 @@ import {
   roundTopUp,
   type RunwayResult,
 } from '@/features/dashboard/lib/forecast'
-import { formatQuota } from '@/lib/format'
 import { getCurrencyDisplay } from '@/lib/currency'
+import { formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -41,7 +23,9 @@ const RUNWAY_DAYS = 14
 const AVERAGE_DAYS = 7
 const TARGET_COVERAGE_DAYS = 30
 
-function levelOf(runway: RunwayResult): 'critical' | 'warning' | 'healthy' | 'idle' {
+function levelOf(
+  runway: RunwayResult
+): 'critical' | 'warning' | 'healthy' | 'idle' {
   if (runway.daysLeft === null) return 'idle'
   if (runway.daysLeft < 1) return 'critical'
   if (runway.daysLeft < 3) return 'warning'

@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 /* APIDUO:task-filters:BEGIN
    任务日志筛选栏整体重写：加模型/状态维度、重排布局、绘图日志保持原维度。
    这个组件在本仓已完全自有，逐段标记只会把合并面切得更碎，故整份入块。 */
@@ -308,8 +290,12 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         </>
       }
       mobileFilterCount={
-        [filterValue, filters.channel, taskFilters.model, taskFilters.status]
-          .filter(Boolean).length
+        [
+          filterValue,
+          filters.channel,
+          taskFilters.model,
+          taskFilters.status,
+        ].filter(Boolean).length
       }
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}

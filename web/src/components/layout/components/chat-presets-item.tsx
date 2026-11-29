@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useLocation } from '@tanstack/react-router'
-import { ExternalLink, Loader2, ChevronRight } from 'lucide-react'
+import { Loader2, ChevronRight } from 'lucide-react'
 import { useMemo, useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -41,6 +41,7 @@ import {
   SidebarMenuSubItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { ChatPresetIcon } from '@/features/chat/components/chat-preset-icon'
 import { fetchActiveChatKey } from '@/features/chat/hooks/use-active-chat-key'
 import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import {
@@ -88,6 +89,10 @@ function ChatMenuItem({
           <span className='min-w-0 flex-1 truncate whitespace-nowrap'>
             {preset.name}
           </span>
+          <ChatPresetIcon
+            type={preset.type}
+            className='ms-auto h-4 w-4 shrink-0 opacity-60'
+          />
         </SidebarMenuSubButton>
       </SidebarMenuSubItem>
     )
@@ -109,7 +114,7 @@ function ChatMenuItem({
         {loading ? (
           <Loader2 className='h-4 w-4 shrink-0 animate-spin' />
         ) : (
-          <ExternalLink className='h-4 w-4 shrink-0' />
+          <ChatPresetIcon type={preset.type} className='h-4 w-4 shrink-0' />
         )}
       </SidebarMenuSubButton>
     </SidebarMenuSubItem>
@@ -134,6 +139,10 @@ function DropdownPresetItem({
         render={<Link to='/chat/$chatId' params={{ chatId: preset.id }} />}
       >
         {preset.name}
+        <ChatPresetIcon
+          type={preset.type}
+          className='ml-auto h-4 w-4 opacity-70'
+        />
       </DropdownMenuItem>
     )
   }
@@ -149,7 +158,10 @@ function DropdownPresetItem({
       {loading ? (
         <Loader2 className='ml-auto h-4 w-4 animate-spin opacity-70' />
       ) : (
-        <ExternalLink className='ml-auto h-4 w-4 opacity-70' />
+        <ChatPresetIcon
+          type={preset.type}
+          className='ml-auto h-4 w-4 opacity-70'
+        />
       )}
     </DropdownMenuItem>
   )

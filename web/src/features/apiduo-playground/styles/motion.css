@@ -50,24 +50,127 @@ For commercial licensing, please contact support@quantumnous.com
 @supports (transition-timing-function: linear(0, 0.5, 1)) {
   :root {
     --apd-ease-settle: linear(
-      0, 0.0251, 0.0858, 0.1657, 0.2536, 0.3424, 0.4275, 0.5065, 0.5781,
-      0.6417, 0.6975, 0.7459, 0.7875, 0.823, 0.853, 0.8783, 0.8996, 0.9173,
-      0.932, 0.9443, 0.9544, 0.9627, 0.9696, 0.9752, 0.9799, 0.9836, 0.9867,
-      0.9892, 0.9913, 0.993, 0.9943, 0.9954, 0.9963, 0.997, 0.998, 1
+      0,
+      0.0251,
+      0.0858,
+      0.1657,
+      0.2536,
+      0.3424,
+      0.4275,
+      0.5065,
+      0.5781,
+      0.6417,
+      0.6975,
+      0.7459,
+      0.7875,
+      0.823,
+      0.853,
+      0.8783,
+      0.8996,
+      0.9173,
+      0.932,
+      0.9443,
+      0.9544,
+      0.9627,
+      0.9696,
+      0.9752,
+      0.9799,
+      0.9836,
+      0.9867,
+      0.9892,
+      0.9913,
+      0.993,
+      0.9943,
+      0.9954,
+      0.9963,
+      0.997,
+      0.998,
+      1
     );
     --apd-ease-pop: linear(
-      0, 0.0259, 0.0913, 0.1804, 0.2814, 0.3856, 0.487, 0.5815, 0.6666,
-      0.7411, 0.8048, 0.858, 0.9013, 0.9358, 0.9625, 0.9827, 0.9973, 1.0075,
-      1.0141, 1.0179, 1.0196, 1.0199, 1.0191, 1.0176, 1.0157, 1.0137, 1.0116,
-      1.0096, 1.0078, 1.0061, 1.0047, 1.0035, 1.0025, 1.0017, 1.0011, 1.0006,
-      1.0002, 1, 0.9998, 0.9997, 0.9996, 1
+      0,
+      0.0259,
+      0.0913,
+      0.1804,
+      0.2814,
+      0.3856,
+      0.487,
+      0.5815,
+      0.6666,
+      0.7411,
+      0.8048,
+      0.858,
+      0.9013,
+      0.9358,
+      0.9625,
+      0.9827,
+      0.9973,
+      1.0075,
+      1.0141,
+      1.0179,
+      1.0196,
+      1.0199,
+      1.0191,
+      1.0176,
+      1.0157,
+      1.0137,
+      1.0116,
+      1.0096,
+      1.0078,
+      1.0061,
+      1.0047,
+      1.0035,
+      1.0025,
+      1.0017,
+      1.0011,
+      1.0006,
+      1.0002,
+      1,
+      0.9998,
+      0.9997,
+      0.9996,
+      1
     );
     --apd-ease-sheet: linear(
-      0, 0.0259, 0.0908, 0.1789, 0.2786, 0.3813, 0.481, 0.5738, 0.6575,
-      0.7309, 0.7937, 0.8463, 0.8895, 0.9241, 0.9513, 0.9721, 0.9876, 0.9987,
-      1.0062, 1.0111, 1.0138, 1.015, 1.0151, 1.0144, 1.0132, 1.0118, 1.0103,
-      1.0087, 1.0072, 1.0059, 1.0047, 1.0037, 1.0028, 1.002, 1.0014, 1.0006,
-      1, 0.9998, 1
+      0,
+      0.0259,
+      0.0908,
+      0.1789,
+      0.2786,
+      0.3813,
+      0.481,
+      0.5738,
+      0.6575,
+      0.7309,
+      0.7937,
+      0.8463,
+      0.8895,
+      0.9241,
+      0.9513,
+      0.9721,
+      0.9876,
+      0.9987,
+      1.0062,
+      1.0111,
+      1.0138,
+      1.015,
+      1.0151,
+      1.0144,
+      1.0132,
+      1.0118,
+      1.0103,
+      1.0087,
+      1.0072,
+      1.0059,
+      1.0047,
+      1.0037,
+      1.0028,
+      1.002,
+      1.0014,
+      1.0006,
+      1,
+      0.9998,
+      1
     );
   }
 }
@@ -136,12 +239,10 @@ For commercial licensing, please contact support@quantumnous.com
  */
 @keyframes apd-halo {
   from {
-    box-shadow: 0 0 0 0
-      color-mix(in oklch, var(--apiduo-ink) 45%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--apiduo-ink) 45%, transparent);
   }
   to {
-    box-shadow: 0 0 0 7px
-      color-mix(in oklch, var(--apiduo-ink) 0%, transparent);
+    box-shadow: 0 0 0 7px color-mix(in oklch, var(--apiduo-ink) 0%, transparent);
   }
 }
 
@@ -336,7 +437,8 @@ For commercial licensing, please contact support@quantumnous.com
  * OLED-level blacks. */
 .dark .apd-tab-pill {
   background: color-mix(in oklch, var(--foreground) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 7%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklch, var(--foreground) 7%, transparent);
 }
 
 /* ── Stream progress ───────────────────────────────────────────────────────
@@ -356,8 +458,7 @@ For commercial licensing, please contact support@quantumnous.com
 
 @keyframes apd-progress-flash {
   0% {
-    box-shadow: 0 0 0 0
-      color-mix(in oklch, var(--apiduo-ink) 42%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--apiduo-ink) 42%, transparent);
   }
   40% {
     box-shadow: 0 0 10px 2px
@@ -430,7 +531,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 .apd-progress-head--failed {
   background: var(--destructive);
-  box-shadow: 0 0 9px 1px color-mix(in oklch, var(--destructive) 55%, transparent);
+  box-shadow: 0 0 9px 1px
+    color-mix(in oklch, var(--destructive) 55%, transparent);
   animation: none;
 }
 

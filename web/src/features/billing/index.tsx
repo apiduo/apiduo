@@ -16,10 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
 import { Download, Receipt } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import {
@@ -268,7 +268,8 @@ export function Billing({ search, onSearchChange }: BillingProps) {
               id: 'quota',
               header: t('Quota'),
               cellClassName: 'text-right tabular-nums',
-              cell: (row: BillingSummaryItem) => (row.quota ?? 0).toLocaleString(),
+              cell: (row: BillingSummaryItem) =>
+                (row.quota ?? 0).toLocaleString(),
             },
           ]
         : []),
@@ -458,66 +459,66 @@ export function Billing({ search, onSearchChange }: BillingProps) {
             </span>
           </div>
           <StaticDataTable
-          data={filteredUsers}
-          getRowKey={(row) => row.user_id}
-          columns={[
-            {
-              id: 'user',
-              header: t('User'),
-              cell: (row) => (
-                <button
-                  type='button'
-                  className='text-primary font-medium hover:underline'
-                  onClick={() =>
-                    onSearchChange({
-                      ...search,
-                      scope: 'self',
-                      period,
-                      user_id: row.user_id,
-                      tab: 'summary',
-                      model: undefined,
-                      group: undefined,
-                    })
-                  }
-                >
-                  {row.username || `#${row.user_id}`}
-                </button>
-              ),
-            },
-            {
-              id: 'requests',
-              header: t('Requests'),
-              cellClassName: 'text-right tabular-nums',
-              cell: (row) => row.requests.toLocaleString(),
-            },
-            {
-              id: 'errors',
-              header: t('Errors'),
-              cellClassName: 'text-right tabular-nums',
-              cell: (row) => row.errors.toLocaleString(),
-            },
-            {
-              id: 'refunds',
-              header: t('Refund'),
-              cellClassName: 'text-right tabular-nums',
-              cell: (row) => row.refunds.toLocaleString(),
-            },
-            {
-              id: 'amount',
-              header: t('Amount'),
-              cellClassName: 'text-right tabular-nums',
-              cell: (row) => formatMoney(row.amount, row.currency),
-            },
-            {
-              id: 'status',
-              header: t('Status'),
-              cell: (row) => (
-                <Badge variant={row.is_issued ? 'secondary' : 'outline'}>
-                  {row.is_issued ? t('Issued') : t('In progress (estimated)')}
-                </Badge>
-              ),
-            },
-          ]}
+            data={filteredUsers}
+            getRowKey={(row) => row.user_id}
+            columns={[
+              {
+                id: 'user',
+                header: t('User'),
+                cell: (row) => (
+                  <button
+                    type='button'
+                    className='text-primary font-medium hover:underline'
+                    onClick={() =>
+                      onSearchChange({
+                        ...search,
+                        scope: 'self',
+                        period,
+                        user_id: row.user_id,
+                        tab: 'summary',
+                        model: undefined,
+                        group: undefined,
+                      })
+                    }
+                  >
+                    {row.username || `#${row.user_id}`}
+                  </button>
+                ),
+              },
+              {
+                id: 'requests',
+                header: t('Requests'),
+                cellClassName: 'text-right tabular-nums',
+                cell: (row) => row.requests.toLocaleString(),
+              },
+              {
+                id: 'errors',
+                header: t('Errors'),
+                cellClassName: 'text-right tabular-nums',
+                cell: (row) => row.errors.toLocaleString(),
+              },
+              {
+                id: 'refunds',
+                header: t('Refund'),
+                cellClassName: 'text-right tabular-nums',
+                cell: (row) => row.refunds.toLocaleString(),
+              },
+              {
+                id: 'amount',
+                header: t('Amount'),
+                cellClassName: 'text-right tabular-nums',
+                cell: (row) => formatMoney(row.amount, row.currency),
+              },
+              {
+                id: 'status',
+                header: t('Status'),
+                cell: (row) => (
+                  <Badge variant={row.is_issued ? 'secondary' : 'outline'}>
+                    {row.is_issued ? t('Issued') : t('In progress (estimated)')}
+                  </Badge>
+                ),
+              },
+            ]}
           />
         </div>
       )
@@ -663,7 +664,9 @@ export function Billing({ search, onSearchChange }: BillingProps) {
                   getRowKey={(row) =>
                     `${row.request_id}-${row.created_at}-${row.type}`
                   }
-                  tableClassName={internal ? 'min-w-[1400px]' : 'min-w-[1080px]'}
+                  tableClassName={
+                    internal ? 'min-w-[1400px]' : 'min-w-[1080px]'
+                  }
                   columns={lineColumns}
                 />
                 <div className='flex items-center justify-between'>
@@ -707,7 +710,9 @@ export function Billing({ search, onSearchChange }: BillingProps) {
 
   return (
     <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Billing statement')}</SectionPageLayout.Title>
+      <SectionPageLayout.Title>
+        {t('Billing statement')}
+      </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         <Select
           value={period}
@@ -775,7 +780,9 @@ export function Billing({ search, onSearchChange }: BillingProps) {
                 {lastExport.rows.toLocaleString()} {t('Rows')}
               </span>
               <span>{formatFileSize(lastExport.bytes)}</span>
-              {lastExport.is_draft ? <Badge variant='outline'>{t('Draft')}</Badge> : null}
+              {lastExport.is_draft ? (
+                <Badge variant='outline'>{t('Draft')}</Badge>
+              ) : null}
             </div>
           ) : null}
           {body}

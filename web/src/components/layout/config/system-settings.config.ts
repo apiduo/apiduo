@@ -29,6 +29,11 @@ import {
   Puzzle,
 } from 'lucide-react'
 
+/* APIDUO:marks:BEGIN */
+import {
+  apiduoSettingsNavIcon,
+  apiduoSettingsNavMark,
+} from '@/features/apiduo-marks/marks'
 import { getAuthSectionNavItems } from '@/features/system-settings/auth/section-registry.tsx'
 import { getBillingSectionNavItems } from '@/features/system-settings/billing/section-registry.tsx'
 import { getContentSectionNavItems } from '@/features/system-settings/content/section-registry.tsx'
@@ -37,11 +42,6 @@ import { getOperationsSectionNavItems } from '@/features/system-settings/operati
 import { getPolicySectionNavItems } from '@/features/system-settings/request-policies/section-registry'
 import { getSecuritySectionNavItems } from '@/features/system-settings/security/section-registry.tsx'
 import { getSiteSectionNavItems } from '@/features/system-settings/site/section-registry.tsx'
-/* APIDUO:marks:BEGIN */
-import {
-  apiduoSettingsNavIcon,
-  apiduoSettingsNavMark,
-} from '@/features/apiduo-marks/marks'
 /* APIDUO:marks:END */
 
 import type { NavGroup, SidebarBadges, SidebarView } from '../types'

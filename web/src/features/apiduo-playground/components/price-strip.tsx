@@ -88,11 +88,13 @@ export function PriceStrip({ pricing, model, group, mode }: PriceStripProps) {
             className='apd-sheen-host rounded bg-emerald-500/12 px-1.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-400'
             key={`discount-${discount}`}
           >
-            {group} {t('{{rate}}% off', { rate: Math.round((1 - discount) * 100) })}
+            {group}{' '}
+            {t('{{rate}}% off', { rate: Math.round((1 - discount) * 100) })}
           </span>
         ) : (
           <span>
-            {t('Group')} <span className='font-mono'>×{effective.toFixed(2)}</span>
+            {t('Group')}{' '}
+            <span className='font-mono'>×{effective.toFixed(2)}</span>
           </span>
         )}
         <span>
@@ -139,11 +141,13 @@ export function PriceStrip({ pricing, model, group, mode }: PriceStripProps) {
           className='apd-sheen-host rounded bg-emerald-500/12 px-1.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-400'
           key={`discount-${discount}`}
         >
-          {group} {t('{{rate}}% off', { rate: Math.round((1 - discount) * 100) })}
+          {group}{' '}
+          {t('{{rate}}% off', { rate: Math.round((1 - discount) * 100) })}
         </span>
       ) : (
         <span>
-          {t('Group')} <span className='font-mono'>×{effective.toFixed(2)}</span>
+          {t('Group')}{' '}
+          <span className='font-mono'>×{effective.toFixed(2)}</span>
         </span>
       )}
       <span>

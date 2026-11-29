@@ -16,12 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { DownloadIcon, ImageIcon, Loader2Icon, RotateCcwIcon } from 'lucide-react'
+import {
+  DownloadIcon,
+  ImageIcon,
+  Loader2Icon,
+  RotateCcwIcon,
+} from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -30,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { cn } from '@/lib/utils'
 
 import { BillPanelSlot, MoneyChip } from '../components/message-billing'
@@ -238,14 +243,18 @@ export function ImageWorkspace({
                   className='apd-rise border-border/60 bg-background rounded-xl border p-3'
                   key={result.id}
                 >
-                  <div className='mb-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground'>
+                  <div className='text-muted-foreground mb-2 flex flex-wrap items-center gap-2 text-[11px]'>
                     <span className='font-mono'>
                       {new Date(result.createdAt).toLocaleTimeString()}
                     </span>
                     <span>·</span>
                     <span>{size}</span>
                     <span>·</span>
-                    <span>{t('{{count}} images', { count: result.items.length || count })}</span>
+                    <span>
+                      {t('{{count}} images', {
+                        count: result.items.length || count,
+                      })}
+                    </span>
                     <div className='ml-auto flex items-center gap-2'>
                       {result.error ? (
                         <span className='text-destructive'>{result.error}</span>

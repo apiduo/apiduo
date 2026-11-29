@@ -23,7 +23,11 @@ describe('resolveChatUrl', () => {
     const template =
       'https://aiaw.app/set-provider?provider={"type":"openai","settings":{"apiKey":"{key}","baseURL":"{base_url}","compatibility":"strict"}}'
 
-    const url = resolveChatUrl({ template, apiKey: KEY, serverAddress: ADDRESS })
+    const url = resolveChatUrl({
+      template,
+      apiKey: KEY,
+      serverAddress: ADDRESS,
+    })
     const raw = new URL(url).searchParams.get('provider')
     expect(raw).not.toBeNull()
 
@@ -40,8 +44,14 @@ describe('resolveChatUrl', () => {
     // address might contain `&` or `#`.
     const template =
       'https://aiaw.app/set-provider?provider={"type":"openai","settings":{"apiKey":"{key}","baseURL":"{address}"}}'
-    const url = resolveChatUrl({ template, apiKey: KEY, serverAddress: ADDRESS })
-    const provider = JSON.parse(new URL(url).searchParams.get('provider') as string)
+    const url = resolveChatUrl({
+      template,
+      apiKey: KEY,
+      serverAddress: ADDRESS,
+    })
+    const provider = JSON.parse(
+      new URL(url).searchParams.get('provider') as string
+    )
     expect(provider.settings.baseURL).toBe(ADDRESS)
   })
 

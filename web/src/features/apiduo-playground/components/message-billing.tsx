@@ -49,7 +49,11 @@ export function MoneyChip({ billing, expanded, onToggle }: MoneyChipProps) {
    * flashing — that is the state the bill should simply *be*, not an event.
    */
   useEffect(() => {
-    if (status === 'settled' && previousStatus.current && previousStatus.current !== 'settled') {
+    if (
+      status === 'settled' &&
+      previousStatus.current &&
+      previousStatus.current !== 'settled'
+    ) {
       setFresh(true)
       previousStatus.current = status
       const timer = window.setTimeout(() => setFresh(false), 900)
@@ -70,7 +74,8 @@ export function MoneyChip({ billing, expanded, onToggle }: MoneyChipProps) {
       className={cn(
         'apd-press inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11px] leading-4',
         'hover:bg-muted/60 focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
-        pending && 'border-muted-foreground/40 text-muted-foreground border-dashed',
+        pending &&
+          'border-muted-foreground/40 text-muted-foreground border-dashed',
         estimated &&
           'border-amber-500/50 text-amber-700 dark:text-amber-400 border-dashed',
         !pending && !estimated && 'border-border bg-background text-foreground',
@@ -168,7 +173,8 @@ export function BillPanel({
         <span
           className={cn(
             'ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium',
-            settled && 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
+            settled &&
+              'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
             estimated && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
             billing.status === 'pending' && 'bg-muted text-muted-foreground'
           )}
@@ -233,7 +239,9 @@ export function BillPanel({
             <BillRow
               emphasis
               label={t('Personal discount')}
-              note={t('Matched on this group and model, applied instead of the group ratio')}
+              note={t(
+                'Matched on this group and model, applied instead of the group ratio'
+              )}
               value={`×${breakdown.discountRate.toFixed(2)}`}
             />
           </>

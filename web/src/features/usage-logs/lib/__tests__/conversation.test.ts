@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -64,8 +46,13 @@ describe('parsePayload request', () => {
   })
 
   it('treats a Responses API string input as a single user turn', () => {
-    const parsed = parsePayload(JSON.stringify({ model: 'o3', input: 'ping' }), 'request')!
-    expect(parsed.turns).toEqual([{ role: 'user', name: undefined, text: 'ping' }])
+    const parsed = parsePayload(
+      JSON.stringify({ model: 'o3', input: 'ping' }),
+      'request'
+    )!
+    expect(parsed.turns).toEqual([
+      { role: 'user', name: undefined, text: 'ping' },
+    ])
   })
 
   it('keeps non-text parts visible as placeholders', () => {
@@ -75,7 +62,10 @@ describe('parsePayload request', () => {
           role: 'user',
           content: [
             { type: 'text', text: '这张图里是什么' },
-            { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } },
+            {
+              type: 'image_url',
+              image_url: { url: 'data:image/png;base64,AAA' },
+            },
           ],
         },
       ],
@@ -92,7 +82,10 @@ describe('parsePayload request', () => {
           role: 'assistant',
           content: '',
           tool_calls: [
-            { id: 'call_1', function: { name: 'get_weather', arguments: '{"city":"北京"}' } },
+            {
+              id: 'call_1',
+              function: { name: 'get_weather', arguments: '{"city":"北京"}' },
+            },
           ],
         },
       ],
@@ -102,7 +95,9 @@ describe('parsePayload request', () => {
   })
 
   it('keeps an empty turn instead of dropping it', () => {
-    const raw = JSON.stringify({ messages: [{ role: 'assistant', content: '' }] })
+    const raw = JSON.stringify({
+      messages: [{ role: 'assistant', content: '' }],
+    })
     const parsed = parsePayload(raw, 'request')!
     // Order matters to a reader reconstructing the exchange.
     expect(parsed.turns).toHaveLength(1)
@@ -118,7 +113,11 @@ describe('parsePayload response', () => {
     })
     const parsed = parsePayload(raw, 'response')!
     expect(parsed.turns).toEqual([
-      { role: 'assistant', name: undefined, text: '北京明天多云转晴。[REDACTED:api_key]' },
+      {
+        role: 'assistant',
+        name: undefined,
+        text: '北京明天多云转晴。[REDACTED:api_key]',
+      },
     ])
     expect(parsed.extras).toEqual([{ key: 'finish_reason', value: 'stop' }])
   })
@@ -136,7 +135,10 @@ describe('parsePayload response', () => {
     })
     const parsed = parsePayload(raw, 'response')!
     expect(parsed.turns[0].text).toBe('hello')
-    expect(parsed.extras).toContainEqual({ key: 'finish_reason', value: 'stop' })
+    expect(parsed.extras).toContainEqual({
+      key: 'finish_reason',
+      value: 'stop',
+    })
     expect(parsed.extras).toContainEqual({ key: 'prompt_tokens', value: '21' })
   })
 
@@ -147,7 +149,10 @@ describe('parsePayload response', () => {
     })
     const parsed = parsePayload(raw, 'response')!
     expect(parsed.turns[0].text).toBe('hi there')
-    expect(parsed.extras).toContainEqual({ key: 'stop_reason', value: 'end_turn' })
+    expect(parsed.extras).toContainEqual({
+      key: 'stop_reason',
+      value: 'end_turn',
+    })
   })
 })
 
@@ -155,7 +160,8 @@ describe('parsePayload fallbacks', () => {
   it('returns null for truncated JSON so the caller shows the raw text', () => {
     // headtail capture cuts the body at the byte level; a half-parsed view
     // would hide whichever fields were cut off.
-    const truncated = '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"端到'
+    const truncated =
+      '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"端到'
     expect(parsePayload(truncated, 'request')).toBeNull()
   })
 
@@ -190,7 +196,9 @@ describe('scrubBase64', () => {
       messages: [
         {
           role: 'user',
-          content: [{ type: 'text', text: `data:image/png;base64,${'B'.repeat(500)}` }],
+          content: [
+            { type: 'text', text: `data:image/png;base64,${'B'.repeat(500)}` },
+          ],
         },
       ],
     })

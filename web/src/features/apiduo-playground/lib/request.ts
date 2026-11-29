@@ -105,7 +105,10 @@ async function request<T>(
   }
 }
 
-export function postJson<T>(path: string, body: unknown): Promise<JsonResult<T>> {
+export function postJson<T>(
+  path: string,
+  body: unknown
+): Promise<JsonResult<T>> {
   return request<T>('POST', path, body)
 }
 
@@ -150,7 +153,12 @@ export async function postForm<T>(
     const data = (await response.json()) as T
     return { data, requestId, status: response.status }
   } catch {
-    return { data: null, requestId, status: response.status, error: 'Error parsing response data' }
+    return {
+      data: null,
+      requestId,
+      status: response.status,
+      error: 'Error parsing response data',
+    }
   }
 }
 

@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { usePlaygroundConversation } from '@/features/playground/hooks/use-playground-conversation'
 import {
@@ -31,19 +31,15 @@ import type {
   ParameterEnabled,
   PlaygroundConfig,
 } from '@/features/playground/types'
+import { formatCurrencyFromUSD } from '@/lib/currency'
 
-import {
-  estimateTokens,
-  type BillingLedger,
-} from '../hooks/use-billing-ledger'
+import { findModel, resolveGroupRatio } from '../billing/pricing'
+import { estimateTokens, type BillingLedger } from '../hooks/use-billing-ledger'
 import { compressImage } from '../lib/compress-image'
 import type { RequestMeta } from '../lib/request-meta'
 import type { PlaygroundMode } from '../types'
 import { Composer } from '../v2/composer'
 import type { RefImage } from '../v2/types'
-import { formatCurrencyFromUSD } from '@/lib/currency'
-
-import { findModel, resolveGroupRatio } from '../billing/pricing'
 import { ChatThread } from './chat-thread'
 import { useChatHandler, type RequestOutcome } from './use-chat-handler'
 
@@ -194,8 +190,11 @@ export function ChatWorkspace({
     []
   )
 
-
-  const { sendChat, stopGeneration, isGenerating: isRequesting } = useChatHandler({
+  const {
+    sendChat,
+    stopGeneration,
+    isGenerating: isRequesting,
+  } = useChatHandler({
     config,
     parameterEnabled,
     contextTokens,

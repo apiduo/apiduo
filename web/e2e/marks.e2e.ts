@@ -87,9 +87,7 @@ async function readTabStyles(page: Page) {
     return {
       marked: read(document.querySelector('[data-apiduo="source"]')),
       upstream: read(
-        document.querySelector(
-          '[data-slot="tabs-trigger"]:not([data-apiduo])'
-        )
+        document.querySelector('[data-slot="tabs-trigger"]:not([data-apiduo])')
       ),
       markedCount: document.querySelectorAll('[data-apiduo="source"]').length,
       badgeCount: document.querySelectorAll('[data-apiduo="admin-badge"]')

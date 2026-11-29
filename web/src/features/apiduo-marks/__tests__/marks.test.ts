@@ -60,7 +60,9 @@ describe('apiduoSettingsNavMark', () => {
   })
 
   test('leaves upstream settings sections alone', () => {
-    expect(apiduoSettingsNavMark('/system-settings/site/branding')).toBeUndefined()
+    expect(
+      apiduoSettingsNavMark('/system-settings/site/branding')
+    ).toBeUndefined()
     expect(apiduoSettingsNavMark('/system-settings/auth')).toBeUndefined()
   })
 

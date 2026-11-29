@@ -109,18 +109,21 @@ export function useBillingLedger() {
    * 查到了用日志的 quota 覆盖（已对账），查不到就保留估算并标注。
    */
   const settle = useCallback(
-    (messageKey: string, input: {
-      usage: ChatUsageTokens | null
-      fallbackPrompt: number
-      requestId: string
-      stopped: boolean
-      durationMs: number
-      firstTokenMs: number | null
-      context: BillingClientContext
-      /** image 按张结算，chat 按 token；两套口径不共用同一个公式 */
-      kind?: 'chat' | 'image'
-      imageCount?: number
-    }) => {
+    (
+      messageKey: string,
+      input: {
+        usage: ChatUsageTokens | null
+        fallbackPrompt: number
+        requestId: string
+        stopped: boolean
+        durationMs: number
+        firstTokenMs: number | null
+        context: BillingClientContext
+        /** image 按张结算，chat 按 token；两套口径不共用同一个公式 */
+        kind?: 'chat' | 'image'
+        imageCount?: number
+      }
+    ) => {
       const tokens: ChatUsageTokens = input.usage ?? {
         promptTokens: input.fallbackPrompt,
         completionTokens: 0,
@@ -168,44 +171,43 @@ export function useBillingLedger() {
 
       if (!input.requestId) return
 
-      void waitForRequestLog(
-        input.requestId,
-        () => cancelledRef.current
-      ).then((record) => {
-        if (cancelledRef.current) return
-        setBillingByKey((prev) => {
-          const existing = prev[messageKey]
-          if (!existing) return prev
-          if (!record) {
+      void waitForRequestLog(input.requestId, () => cancelledRef.current).then(
+        (record) => {
+          if (cancelledRef.current) return
+          setBillingByKey((prev) => {
+            const existing = prev[messageKey]
+            if (!existing) return prev
+            if (!record) {
+              return {
+                ...prev,
+                [messageKey]: { ...existing, status: 'estimated' },
+              }
+            }
+            // 日志里的 token 才是结算口径，用它重算可让对账单与日志逐位对齐
+            const settledTokens: ChatUsageTokens = {
+              promptTokens: record.promptTokens || existing.promptTokens,
+              completionTokens:
+                record.completionTokens || existing.completionTokens,
+              cacheTokens: existing.cacheTokens,
+            }
+            const settledBreakdown = computeFor(settledTokens)
             return {
               ...prev,
-              [messageKey]: { ...existing, status: 'estimated' },
+              [messageKey]: {
+                ...existing,
+                status: 'settled',
+                quota: record.quota,
+                promptTokens: settledTokens.promptTokens,
+                completionTokens: settledTokens.completionTokens,
+                breakdown: settledBreakdown,
+                channelId: record.channelId || null,
+                channelName: record.channelName,
+                source: 'usage',
+              },
             }
-          }
-          // 日志里的 token 才是结算口径，用它重算可让对账单与日志逐位对齐
-          const settledTokens: ChatUsageTokens = {
-            promptTokens: record.promptTokens || existing.promptTokens,
-            completionTokens:
-              record.completionTokens || existing.completionTokens,
-            cacheTokens: existing.cacheTokens,
-          }
-          const settledBreakdown = computeFor(settledTokens)
-          return {
-            ...prev,
-            [messageKey]: {
-              ...existing,
-              status: 'settled',
-              quota: record.quota,
-              promptTokens: settledTokens.promptTokens,
-              completionTokens: settledTokens.completionTokens,
-              breakdown: settledBreakdown,
-              channelId: record.channelId || null,
-              channelName: record.channelName,
-              source: 'usage',
-            },
-          }
-        })
-      })
+          })
+        }
+      )
     },
     [pricing]
   )

@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import {
   CartesianGrid,
   ComposedChart,
@@ -13,9 +12,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { toast } from 'sonner'
 
-import { ListPager } from '@/components/list-pager'
 import { SectionPageLayout } from '@/components/layout'
+import { ListPager } from '@/components/list-pager'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -83,7 +83,8 @@ export function ServiceHealth() {
 
   const series = useQuery({
     queryKey: ['ops-series', rangeKey, modelFilter],
-    queryFn: () => getOpsSeries({ from, to, bucket: range.bucket, model: modelFilter }),
+    queryFn: () =>
+      getOpsSeries({ from, to, bucket: range.bucket, model: modelFilter }),
     refetchInterval: 60_000,
   })
 
@@ -248,7 +249,11 @@ export function ServiceHealth() {
                 <ResponsiveContainer width='100%' height={300}>
                   <ComposedChart data={points}>
                     <CartesianGrid strokeDasharray='3 3' opacity={0.3} />
-                    <XAxis dataKey='label' tick={{ fontSize: 11 }} minTickGap={24} />
+                    <XAxis
+                      dataKey='label'
+                      tick={{ fontSize: 11 }}
+                      minTickGap={24}
+                    />
                     <YAxis
                       yAxisId='rate'
                       tick={{ fontSize: 11 }}
@@ -326,7 +331,9 @@ export function ServiceHealth() {
               <CardHeader>
                 <CardTitle>{t('Error clusters')}</CardTitle>
                 <CardDescription>
-                  {t('Grouped by message shape, not raw text, so the same root cause lands in one row')}
+                  {t(
+                    'Grouped by message shape, not raw text, so the same root cause lands in one row'
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -337,7 +344,9 @@ export function ServiceHealth() {
                       <th className='py-2 text-right font-medium'>
                         {t('Requests')}
                       </th>
-                      <th className='py-2 text-right font-medium'>{t('Users')}</th>
+                      <th className='py-2 text-right font-medium'>
+                        {t('Users')}
+                      </th>
                       <th className='py-2 text-right font-medium'>
                         {t('Channels')}
                       </th>
@@ -348,7 +357,10 @@ export function ServiceHealth() {
                   </thead>
                   <tbody>
                     {(clusters.data?.clusters ?? []).map((cl) => (
-                      <tr key={cl.fingerprint} className='border-b last:border-0'>
+                      <tr
+                        key={cl.fingerprint}
+                        className='border-b last:border-0'
+                      >
                         <td className='max-w-[420px] py-2'>
                           <p
                             className='truncate font-mono text-xs'
@@ -372,9 +384,12 @@ export function ServiceHealth() {
                                 <span
                                   key={sc.code}
                                   className='bg-muted rounded px-1 font-mono text-[10px]'
-                                  title={t('{{count}} occurrences in this cluster', {
-                                    count: sc.count,
-                                  })}
+                                  title={t(
+                                    '{{count}} occurrences in this cluster',
+                                    {
+                                      count: sc.count,
+                                    }
+                                  )}
                                 >
                                   {sc.code}
                                   <span className='text-muted-foreground'>
@@ -410,7 +425,9 @@ export function ServiceHealth() {
               <CardHeader>
                 <CardTitle>{t('Changes in this window')}</CardTitle>
                 <CardDescription>
-                  {t('Deploys, channel switches and manual notes, oldest first')}
+                  {t(
+                    'Deploys, channel switches and manual notes, oldest first'
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent className='space-y-2'>
@@ -444,7 +461,9 @@ export function ServiceHealth() {
               <div>
                 <CardTitle>{t('Breakdown')}</CardTitle>
                 <CardDescription>
-                  {t('Sorted by request volume, slow and failing are different columns')}
+                  {t(
+                    'Sorted by request volume, slow and failing are different columns'
+                  )}
                 </CardDescription>
               </div>
               <Tabs
@@ -459,7 +478,6 @@ export function ServiceHealth() {
                   <TabsTrigger value='group'>{t('By group')}</TabsTrigger>
                 </TabsList>
               </Tabs>
-
             </CardHeader>
             <CardContent>
               {breakdown.isLoading ? (
@@ -492,7 +510,7 @@ export function ServiceHealth() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(breakdownPageRows).map((r) => (
+                    {breakdownPageRows.map((r) => (
                       <tr key={r.key} className='border-b last:border-0'>
                         {/* 渠道维度加 # 前缀：毛利表和值班看板都用 #3 这种写法，
                             同一页里一处裸数字一处带井号，读起来像两个不同的东西。 */}
@@ -561,7 +579,9 @@ export function ServiceHealth() {
               <CardHeader>
                 <CardTitle>{t('Channel margin')}</CardTitle>
                 <CardDescription>
-                  {t('Revenue from logs, cost from the unit prices below. Unpriced channels show no cost, not zero cost')}
+                  {t(
+                    'Revenue from logs, cost from the unit prices below. Unpriced channels show no cost, not zero cost'
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -572,16 +592,26 @@ export function ServiceHealth() {
                       <th className='py-2 text-right font-medium'>
                         {t('Revenue')}
                       </th>
-                      <th className='py-2 text-right font-medium'>{t('Cost')}</th>
-                      <th className='py-2 text-right font-medium'>{t('Margin')}</th>
-                      <th className='py-2 text-right font-medium'>{t('Requests')}</th>
-                      <th className='py-2 text-right font-medium'>{t('Priced')}</th>
+                      <th className='py-2 text-right font-medium'>
+                        {t('Cost')}
+                      </th>
+                      <th className='py-2 text-right font-medium'>
+                        {t('Margin')}
+                      </th>
+                      <th className='py-2 text-right font-medium'>
+                        {t('Requests')}
+                      </th>
+                      <th className='py-2 text-right font-medium'>
+                        {t('Priced')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {(margins.data ?? []).map((m) => (
                       <tr key={m.channel_id} className='border-b last:border-0'>
-                        <td className='py-2 font-mono text-xs'>#{m.channel_id}</td>
+                        <td className='py-2 font-mono text-xs'>
+                          #{m.channel_id}
+                        </td>
                         {/* 三列统一：两位小数、货币符号紧贴数字。
                             同一行里 $ 1035.1919 / $1823.3970 / -$788.21 三种写法
                             会让人以为它们是不同精度的东西。 */}
@@ -639,7 +669,9 @@ export function ServiceHealth() {
               <CardHeader>
                 <CardTitle>{t('Upstream quota headroom')}</CardTitle>
                 <CardDescription>
-                  {t('Read from upstream rate-limit headers on every call, kept in memory, most constrained first')}
+                  {t(
+                    'Read from upstream rate-limit headers on every call, kept in memory, most constrained first'
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent className='space-y-2'>
@@ -817,7 +849,9 @@ function IncidentBoard() {
         <div>
           <CardTitle>{t('On-call board')}</CardTitle>
           <CardDescription>
-            {t('Claim before acting, close with a note, so the next shift can pick up')}
+            {t(
+              'Claim before acting, close with a note, so the next shift can pick up'
+            )}
           </CardDescription>
         </div>
         <Button
@@ -835,14 +869,15 @@ function IncidentBoard() {
         <div className='bg-muted/40 flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-xs'>
           {shift.data?.current ? (
             <span>
-              {t('On shift')}:{' '}
-              <strong>{shift.data.current.owner_name}</strong>{' '}
+              {t('On shift')}: <strong>{shift.data.current.owner_name}</strong>{' '}
               <span className='text-muted-foreground'>
                 {t('since')} {clock(shift.data.current.started_at)}
               </span>
             </span>
           ) : (
-            <span className='text-muted-foreground'>{t('Nobody on shift')}</span>
+            <span className='text-muted-foreground'>
+              {t('Nobody on shift')}
+            </span>
           )}
           <input
             className='border-input bg-background ml-auto h-7 w-56 rounded-md border px-2 text-xs'

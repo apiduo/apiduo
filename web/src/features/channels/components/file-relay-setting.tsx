@@ -87,10 +87,14 @@ export function FileRelaySetting(props: {
   if (!supportsFileRelay(props.channelType)) return null
 
   const writeMaxBytes = (next: FileRelayConfig) => {
-    form.setValue('settings', JSON.stringify({ ...settings, file_relay: next }), {
-      shouldDirty: true,
-      shouldTouch: true,
-    })
+    form.setValue(
+      'settings',
+      JSON.stringify({ ...settings, file_relay: next }),
+      {
+        shouldDirty: true,
+        shouldTouch: true,
+      }
+    )
   }
 
   const writeModels = (next: string) => {

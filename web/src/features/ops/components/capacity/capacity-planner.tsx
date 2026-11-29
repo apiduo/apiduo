@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowRight, ArrowUp, Gauge, TrendingUp } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -25,10 +7,8 @@ import { EmptyState } from '@/components/empty-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getUsageSeries } from '@/features/dashboard/api'
-import { getOpsBreakdown } from '../../api'
-import type { OpsBreakdownRow } from '../../types'
 import { ApiduoGlow } from '@/features/apiduo-appearance'
+import { getUsageSeries } from '@/features/dashboard/api'
 import {
   buildDailySeries,
   forecastUsage,
@@ -38,6 +18,9 @@ import {
 import { formatNumber, formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+
+import { getOpsBreakdown } from '../../api'
+import type { OpsBreakdownRow } from '../../types'
 
 const HISTORY_DAYS = 14
 const HORIZON_OPTIONS = [7, 14] as const
@@ -178,8 +161,14 @@ export function CapacityPlanner() {
       (total, row) => total + row.forecast.predictedTotal,
       0
     )
-    const lower = rows.reduce((total, row) => total + row.forecast.lowerTotal, 0)
-    const upper = rows.reduce((total, row) => total + row.forecast.upperTotal, 0)
+    const lower = rows.reduce(
+      (total, row) => total + row.forecast.lowerTotal,
+      0
+    )
+    const upper = rows.reduce(
+      (total, row) => total + row.forecast.upperTotal,
+      0
+    )
     const last7 = rows.reduce((total, row) => total + row.last7, 0)
     // Compare like with like: both sides are a 7-day window.
     const baseline7 = last7
@@ -193,7 +182,9 @@ export function CapacityPlanner() {
         row.forecast.predictedTotal > projected * 0.02
     ).length
     const weak = rows.filter(
-      (row) => row.forecast.confidence === 'low' || row.forecast.confidence === 'insufficient'
+      (row) =>
+        row.forecast.confidence === 'low' ||
+        row.forecast.confidence === 'insufficient'
     ).length
     return { projected, lower, upper, last7, changePct, growing, weak }
   }, [rows, horizon])
@@ -255,9 +246,7 @@ export function CapacityPlanner() {
       <div className='flex flex-wrap items-center gap-2'>
         <Tabs
           value={dimension}
-          onValueChange={(value) =>
-            setDimension(value as 'model' | 'channel')
-          }
+          onValueChange={(value) => setDimension(value as 'model' | 'channel')}
         >
           <TabsList>
             <TabsTrigger value='model' className='px-2.5 text-xs'>
@@ -394,7 +383,10 @@ export function CapacityPlanner() {
                     const advice = adviceOf(row)
                     return (
                       <tr key={row.label} className='border-b last:border-0'>
-                        <td className='max-w-[220px] truncate px-3 py-2 font-medium' title={row.label}>
+                        <td
+                          className='max-w-[220px] truncate px-3 py-2 font-medium'
+                          title={row.label}
+                        >
                           {row.label}
                         </td>
                         <td className='px-3 py-2 text-right font-mono tabular-nums'>
@@ -425,7 +417,12 @@ export function CapacityPlanner() {
                         <td className='px-3 py-2 text-right font-mono text-xs tabular-nums'>
                           {(() => {
                             const q = qualityByKey[row.key]
-                            if (!q) return <span className='text-muted-foreground/50'>—</span>
+                            if (!q)
+                              return (
+                                <span className='text-muted-foreground/50'>
+                                  —
+                                </span>
+                              )
                             return q.fail_rate >= 0.2 ? (
                               <span className='text-destructive font-semibold'>
                                 {(q.fail_rate * 100).toFixed(1)}%
@@ -440,7 +437,12 @@ export function CapacityPlanner() {
                         <td className='px-3 py-2 text-right font-mono text-xs tabular-nums'>
                           {(() => {
                             const q = qualityByKey[row.key]
-                            if (!q) return <span className='text-muted-foreground/50'>—</span>
+                            if (!q)
+                              return (
+                                <span className='text-muted-foreground/50'>
+                                  —
+                                </span>
+                              )
                             return q.p95_ms >= 10000 ? (
                               <span className='text-destructive font-semibold'>
                                 {(q.p95_ms / 1000).toFixed(1)}s
@@ -453,12 +455,7 @@ export function CapacityPlanner() {
                           })()}
                         </td>
                         <td className='px-3 py-2'>
-                          <span
-                            className={cn(
-                              'text-xs',
-                              ADVICE_CLASS[advice]
-                            )}
-                          >
+                          <span className={cn('text-xs', ADVICE_CLASS[advice])}>
                             {t(ADVICE_LABEL[advice])}
                           </span>
                         </td>

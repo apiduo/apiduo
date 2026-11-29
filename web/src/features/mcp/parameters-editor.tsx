@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { Plus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -109,7 +91,8 @@ function EnumEditor(props: {
     const next = values.filter((_, i) => i !== index)
     const patch: ParamSpec = { ...props.spec, enum: next }
     // 删掉的正好是默认值时，默认值也要跟着去掉，否则会留下一个指向不存在取值的默认。
-    if (JSON.stringify(values[index]) === JSON.stringify(current)) delete patch.default
+    if (JSON.stringify(values[index]) === JSON.stringify(current))
+      delete patch.default
     props.onChange(patch)
   }
 
@@ -200,7 +183,9 @@ function ParamRow(props: {
           </span>
         ) : null}
         <span className='ml-auto flex items-center gap-1 text-[11px]'>
-          <Badge variant='outline'>{isEnum ? props.t('Enum') : props.t('Range')}</Badge>
+          <Badge variant='outline'>
+            {isEnum ? props.t('Enum') : props.t('Range')}
+          </Badge>
           <Button
             type='button'
             size='sm'
@@ -222,7 +207,9 @@ function ParamRow(props: {
         />
       ) : (
         <div className='flex items-center gap-2'>
-          <span className='text-muted-foreground text-[11px]'>{props.t('Min')}</span>
+          <span className='text-muted-foreground text-[11px]'>
+            {props.t('Min')}
+          </span>
           <Input
             className='h-7 w-24 text-xs'
             type='number'
@@ -234,7 +221,9 @@ function ParamRow(props: {
               props.onChange(props.name, next)
             }}
           />
-          <span className='text-muted-foreground text-[11px]'>{props.t('Max')}</span>
+          <span className='text-muted-foreground text-[11px]'>
+            {props.t('Max')}
+          </span>
           <Input
             className='h-7 w-24 text-xs'
             type='number'

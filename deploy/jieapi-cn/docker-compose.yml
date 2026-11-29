@@ -1,0 +1,43 @@
+# ==========================================================================
+# jieapi.cn 主站 —— apiduo 单节点（core-4）
+#
+# 与线上 /www/docker/apiduo-cn/docker-compose.yml 一致，改这里之前先看 README.md。
+# 2026-11-24 由 0.0.121 升到 0.0.226；此前容器是 docker run 起的，从这次起归 compose 管。
+#
+# 日常操作：
+#   cd /www/docker/apiduo-cn && docker-compose up -d
+#   docker-compose ps
+#   docker logs --since 5m jieapi-cn-apiduo
+# ==========================================================================
+
+services:
+  apiduo:
+    image: ghcr.io/apiduo/apiduo:0.0.226
+    container_name: jieapi-cn-apiduo
+    restart: always
+    command: --log-dir /app/logs
+    ports:
+      # 现状是监听全部地址：应用可被公网直连，绕过 nginx 的 TLS/限流/RealIP。
+      # 收口成 "127.0.0.1:3000:3000" 需要一次重启，nginx 只走 127.0.0.1，不影响入口。
+      - "0.0.0.0:3000:3000"
+    extra_hosts:
+      # app.env 里的 MySQL / Redis 走 host.docker.internal
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - /www/docker/apiduo-cn/app.env       # 业务配置（DSN/密钥/限流）
+      - /www/docker/apiduo-cn/langfuse.env  # Langfuse 导出
+    volumes:
+      - /www/docker/apiduo-cn/data:/data        # 导出文件、日志 spool
+      - /www/docker/apiduo-cn/logs:/app/logs
+    networks:
+      - newapi-net
+      - shared-net
+
+networks:
+  # 复用既有网络：clickhouse 在同网络内，LOG_SQL_DSN 用容器名解析
+  newapi-net:
+    external: true
+    name: jieapi-master-cn_new-api-network
+  shared-net:
+    external: true
+    name: shared-net

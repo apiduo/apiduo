@@ -16,16 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { getFreshAuthHeaders } from '@/lib/api'
 import {
   isStreamDoneMessage,
   parseStreamMessageUpdates,
 } from '@/features/playground/lib'
-
 import type { ChatCompletionResponse } from '@/features/playground/types'
+import { getFreshAuthHeaders } from '@/lib/api'
 
-import { extractUsageFromChunk, readRequestId } from '../billing/usage'
 import type { ChatUsageTokens } from '../billing/types'
+import { extractUsageFromChunk, readRequestId } from '../billing/usage'
 
 export interface StreamCallbacks {
   onUpdate: (type: 'reasoning' | 'content', chunk: string) => void
@@ -69,7 +68,9 @@ function readFramePayload(frame: string): string | null {
   return dataLines.join('\n')
 }
 
-async function readErrorMessage(response: Response): Promise<[string, string?]> {
+async function readErrorMessage(
+  response: Response
+): Promise<[string, string?]> {
   try {
     const text = await response.text()
     if (!text) return [`HTTP ${response.status}`]

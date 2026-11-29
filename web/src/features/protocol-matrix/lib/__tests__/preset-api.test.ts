@@ -198,7 +198,7 @@ describe('listPresets cache', () => {
     expect(get).toHaveBeenCalledTimes(3)
   })
 
-  it('expires on its own so another admin\'s edit shows up', async () => {
+  it("expires on its own so another admin's edit shows up", async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
     get.mockResolvedValue(optionResponse([valid]))
 
@@ -214,7 +214,9 @@ describe('listPresets cache', () => {
   })
 
   it('retries after a failed read instead of caching the rejection', async () => {
-    get.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(optionResponse([valid]))
+    get
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(optionResponse([valid]))
 
     await expect(listPresets()).rejects.toThrow('offline')
     expect(await listPresets()).toEqual([valid])

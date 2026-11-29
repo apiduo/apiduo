@@ -22,6 +22,7 @@ import { useForm } from 'react-hook-form'
 import { describe, expect, test } from 'vitest'
 
 import { Form } from '@/components/ui/form'
+
 import type { ChannelFormValues } from '../../lib'
 import {
   ADVANCED_ASYNC_DEFAULT_INCOMING_PATH,
@@ -56,7 +57,9 @@ describe('AdvancedAsyncPanel', () => {
     const value = JSON.stringify(createAdvancedAsyncConfig())
     const { container } = render(<Harness value={value} locked={false} />)
     expect(container.textContent).toContain('Configured')
-    expect(container.textContent).toContain(ADVANCED_ASYNC_DEFAULT_INCOMING_PATH)
+    expect(container.textContent).toContain(
+      ADVANCED_ASYNC_DEFAULT_INCOMING_PATH
+    )
   })
 
   test('a locked sensitive field never opens the route editor', async () => {

@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle, Database, Pin } from 'lucide-react'
@@ -23,12 +5,12 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
-import { formatNumber, formatPercent } from '@/lib/format'
 import { getMissingModels, getModels } from '@/features/models/api'
 import type { Model } from '@/features/models/types'
+import { formatNumber, formatPercent } from '@/lib/format'
 
-import type { QuotaDataItem } from '../../types'
 import { buildCatalogHealth } from '../../lib/catalog-health'
+import type { QuotaDataItem } from '../../types'
 import { PanelWrapper } from '../ui/panel-wrapper'
 import { StatCard } from '../ui/stat-card'
 
@@ -195,63 +177,65 @@ export function CatalogHealthPanel(props: {
           >
             <h4 className='text-xs font-semibold'>{t('Gap list')}</h4>
             <div className='overflow-x-auto'>
-            <table className='w-full text-left text-xs'>
-              <thead className='text-muted-foreground border-b text-[11px]'>
-                <tr>
-                  <th className='py-2 pr-3 font-normal'>{t('Model')}</th>
-                  <th className='py-2 pr-3 font-normal'>{t('Missing fields')}</th>
-                  <th className='py-2 pr-3 text-right font-normal'>
-                    {t('Calls')}
-                  </th>
-                  <th className='py-2 pr-3 text-right font-normal'>
-                    {t('Share')}
-                  </th>
-                  <th className='py-2 text-right font-normal'>
-                    {t('Action')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.gaps.map((row) => (
-                  <tr key={row.name} className='border-b last:border-0'>
-                    <td className='max-w-[16rem] truncate py-2 pr-3 font-mono'>
-                      {row.name}
-                    </td>
-                    <td className='py-2 pr-3'>
-                      <span className='text-muted-foreground'>
-                        {row.missing.map((item) => t(item)).join(' · ')}
-                      </span>
-                    </td>
-                    <td className='py-2 pr-3 text-right tabular-nums'>
-                      {formatNumber(row.calls)}
-                    </td>
-                    <td className='text-muted-foreground py-2 pr-3 text-right tabular-nums'>
-                      {formatPercent(row.share)}
-                    </td>
-                    <td className='py-2 text-right'>
-                      <Link
-                        to='/models/$section'
-                        params={{ section: 'metadata' }}
-                        search={{ filter: row.name }}
-                        className='text-primary text-[11px] font-medium hover:underline'
-                      >
-                        {t('Fix')}
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-                {stats.gaps.length === 0 && (
+              <table className='w-full text-left text-xs'>
+                <thead className='text-muted-foreground border-b text-[11px]'>
                   <tr>
-                    <td
-                      colSpan={5}
-                      className='text-muted-foreground py-6 text-center'
-                    >
-                      {t('Every model has complete metadata')}
-                    </td>
+                    <th className='py-2 pr-3 font-normal'>{t('Model')}</th>
+                    <th className='py-2 pr-3 font-normal'>
+                      {t('Missing fields')}
+                    </th>
+                    <th className='py-2 pr-3 text-right font-normal'>
+                      {t('Calls')}
+                    </th>
+                    <th className='py-2 pr-3 text-right font-normal'>
+                      {t('Share')}
+                    </th>
+                    <th className='py-2 text-right font-normal'>
+                      {t('Action')}
+                    </th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {stats.gaps.map((row) => (
+                    <tr key={row.name} className='border-b last:border-0'>
+                      <td className='max-w-[16rem] truncate py-2 pr-3 font-mono'>
+                        {row.name}
+                      </td>
+                      <td className='py-2 pr-3'>
+                        <span className='text-muted-foreground'>
+                          {row.missing.map((item) => t(item)).join(' · ')}
+                        </span>
+                      </td>
+                      <td className='py-2 pr-3 text-right tabular-nums'>
+                        {formatNumber(row.calls)}
+                      </td>
+                      <td className='text-muted-foreground py-2 pr-3 text-right tabular-nums'>
+                        {formatPercent(row.share)}
+                      </td>
+                      <td className='py-2 text-right'>
+                        <Link
+                          to='/models/$section'
+                          params={{ section: 'metadata' }}
+                          search={{ filter: row.name }}
+                          className='text-primary text-[11px] font-medium hover:underline'
+                        >
+                          {t('Fix')}
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                  {stats.gaps.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className='text-muted-foreground py-6 text-center'
+                      >
+                        {t('Every model has complete metadata')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
 

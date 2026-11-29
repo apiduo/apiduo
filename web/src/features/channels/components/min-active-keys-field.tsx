@@ -17,12 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Ref } from 'react'
+import { useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { useFormContext, useWatch } from 'react-hook-form'
-
-import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
-import { countAvailableKeys, countServingKeys } from '../lib/multi-key-active'
 import {
   FormControl,
   FormDescription,
@@ -31,6 +28,9 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
+
+import { countAvailableKeys, countServingKeys } from '../lib/multi-key-active'
 
 type FieldLike = {
   value?: number | string
@@ -95,10 +95,13 @@ export function MinActiveKeysField({
         </span>
         {limit > 0 && available > 0 && (
           <span className='text-muted-foreground mt-1 block'>
-            {t('{{serving}} of {{available}} available keys are in rotation now.', {
-              serving,
-              available,
-            })}
+            {t(
+              '{{serving}} of {{available}} available keys are in rotation now.',
+              {
+                serving,
+                available,
+              }
+            )}
           </span>
         )}
       </FormDescription>

@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 /**
  * Foldable JSON tree for the trace drawer.
  *
@@ -97,7 +79,8 @@ function containerShape(value: Json): string {
  */
 function summarize(entries: Array<[string, Json]>, isArr: boolean): string {
   const parts = entries.slice(0, 4).map(([key, value]) => {
-    if (isContainer(value)) return isArr ? containerShape(value) : `${key}: ${containerShape(value)}`
+    if (isContainer(value))
+      return isArr ? containerShape(value) : `${key}: ${containerShape(value)}`
     const leaf = scalarText(value, 40)
     return isArr ? leaf : `${key}: ${leaf}`
   })
@@ -118,7 +101,10 @@ function Node({
 }) {
   const { t } = useTranslation()
   const container = isContainer(value)
-  const entries = useMemo(() => (container ? entriesOf(value) : []), [container, value])
+  const entries = useMemo(
+    () => (container ? entriesOf(value) : []),
+    [container, value]
+  )
   const [open, setOpen] = useState(depth < OPEN_DEPTH)
   const [full, setFull] = useState(false)
 

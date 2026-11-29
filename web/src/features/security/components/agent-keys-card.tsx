@@ -1,29 +1,10 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { toIntlLocale } from '@/i18n/languages'
-
-import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import { Dialog } from '@/components/dialog'
+import { LoadingState } from '@/components/loading-state'
 import { PermissionMatrix } from '@/components/permission-matrix'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,11 +15,11 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Dialog } from '@/components/dialog'
 import { Input } from '@/components/ui/input'
-import { LoadingState } from '@/components/loading-state'
-import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { ApiduoGlow } from '@/features/apiduo-appearance'
+import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import { toIntlLocale } from '@/i18n/languages'
 import { permissionMatrixToScopes } from '@/lib/admin-permissions'
 
 import { getAccessTokenCatalog } from '../api'
@@ -71,11 +52,13 @@ export function AgentKeysCard() {
     }).format(new Date(seconds * 1000))
 
   const [createOpen, setCreateOpen] = useState(false)
-  const [revokeTarget, setRevokeTarget] = useState<{ id: number; name: string } | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<{
+    id: number
+    name: string
+  } | null>(null)
 
   const groups = useMemo(
-    () =>
-      catalog.data ? accessTokenPermissionGroups(catalog.data) : [],
+    () => (catalog.data ? accessTokenPermissionGroups(catalog.data) : []),
     [catalog.data]
   )
 
@@ -126,7 +109,9 @@ export function AgentKeysCard() {
             >
               <div className='min-w-0 flex-1 space-y-1'>
                 <div className='flex flex-wrap items-center gap-2'>
-                  <span className='truncate text-sm font-medium'>{item.name}</span>
+                  <span className='truncate text-sm font-medium'>
+                    {item.name}
+                  </span>
                   <span className={AGENT_KEY_STATE_CLASS[state]}>
                     {AGENT_KEY_STATE_LABEL[state](t)}
                   </span>
@@ -162,7 +147,9 @@ export function AgentKeysCard() {
                   variant='ghost'
                   className='text-destructive hover:text-destructive'
                   disabled={keys.pending}
-                  onClick={() => setRevokeTarget({ id: item.id, name: item.name })}
+                  onClick={() =>
+                    setRevokeTarget({ id: item.id, name: item.name })
+                  }
                 >
                   <Trash2 data-icon='inline-start' />
                   {t('Revoke')}
@@ -270,17 +257,23 @@ export function AgentKeysCard() {
 type AgentKeyState = 'active' | 'revoked' | 'expired'
 
 /** A key is usable until it is revoked; expiry is the secondary axis. */
-function agentKeyState(item: { revoked_at: number; expires_at: number }): AgentKeyState {
+function agentKeyState(item: {
+  revoked_at: number
+  expires_at: number
+}): AgentKeyState {
   if (item.revoked_at !== 0) return 'revoked'
-  if (item.expires_at !== 0 && item.expires_at * 1000 < Date.now()) return 'expired'
+  if (item.expires_at !== 0 && item.expires_at * 1000 < Date.now())
+    return 'expired'
   return 'active'
 }
 
 const AGENT_KEY_STATE_CLASS: Record<AgentKeyState, string> = {
   active:
     'rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400',
-  revoked: 'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground',
-  expired: 'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground',
+  revoked:
+    'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground',
+  expired:
+    'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground',
 }
 
 const AGENT_KEY_STATE_LABEL: Record<
@@ -394,7 +387,9 @@ function AgentKeyCreateDialog(props: AgentKeyCreateDialogProps) {
             id='agent-key-public'
             className='border-input placeholder:text-muted-foreground focus-visible:ring-ring min-h-24 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:ring-1'
             value={publicKey}
-            placeholder={'-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----'}
+            placeholder={
+              '-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----'
+            }
             onChange={(event) => setPublicKey(event.target.value)}
           />
           <p className='text-muted-foreground text-[11px]'>

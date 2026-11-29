@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -23,11 +5,10 @@ import { createInstance, type i18n } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import en from '@/i18n/locales/en.json'
-import { api } from '@/lib/api'
-
 import { getSystemOptions } from '@/features/system-settings/api'
 import { updateSystemOptionsBatch } from '@/features/system-settings/apiduo-option-batch'
+import en from '@/i18n/locales/en.json'
+import { api } from '@/lib/api'
 
 import { ObservabilitySection } from '../observability-section'
 
@@ -104,7 +85,9 @@ beforeEach(async () => {
     success: true,
     data: { count: 6 },
   } as never)
-  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: traceConfig } })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: traceConfig },
+  })
 
   testI18n = createInstance()
   await testI18n.init({

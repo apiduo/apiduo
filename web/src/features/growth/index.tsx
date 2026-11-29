@@ -1,10 +1,15 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { ListPager } from '@/components/list-pager'
 import { SectionPageLayout } from '@/components/layout'
+import { ListPager } from '@/components/list-pager'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,6 +20,13 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -25,18 +37,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { useDebounce } from '@/hooks'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { DEFAULT_PAGE_SIZE } from '@/lib/pagination'
 
-import { RetentionBoard } from './components/retention/retention-board'
 import {
   createGrowthBatch,
   createGrowthTouch,
@@ -53,6 +57,7 @@ import {
   updateGrowthSettings,
   updateGrowthTier,
 } from './api'
+import { RetentionBoard } from './components/retention/retention-board'
 import type {
   GrowthAlertItem,
   GrowthBatch,
@@ -285,8 +290,7 @@ function TodayPanel({
                 ${fmtUsd(ov.weekly_billed_usd)}
               </p>
               <p className='text-muted-foreground mt-1 text-xs'>
-                {t('Last week same period')} $
-                {fmtUsd(ov.prev_week_billed_usd)}
+                {t('Last week same period')} ${fmtUsd(ov.prev_week_billed_usd)}
               </p>
             </div>
             <div className='text-right'>
@@ -314,7 +318,10 @@ function TodayPanel({
         <MetricCard label={t('Pending')} value={String(items.length)} />
         <MetricCard label={t('Triggered')} value={String(total)} />
         <MetricCard label={t('Resolved')} value={String(resolved)} />
-        <MetricCard label={t('Due follow-ups')} value={String(followUps.length)} />
+        <MetricCard
+          label={t('Due follow-ups')}
+          value={String(followUps.length)}
+        />
       </div>
       {followUps.length > 0 && (
         <Card>
@@ -328,7 +335,7 @@ function TodayPanel({
             {followUps.map((touch) => (
               <div
                 key={touch.id}
-                className='flex flex-wrap items-start justify-between gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3'
+                className='border-warning/40 bg-warning/5 flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3'
               >
                 <div className='min-w-0 flex-1 space-y-1'>
                   <div className='flex items-center gap-2'>
@@ -503,7 +510,7 @@ function SegmentPanel({
   return (
     <div className='space-y-3'>
       {stale && (
-        <div className='rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs'>
+        <div className='border-warning/40 bg-warning/10 rounded-lg border p-3 text-xs'>
           {t(
             'Growth data may be stale. Check that data export is enabled, then recompute.'
           )}
@@ -574,7 +581,9 @@ function SegmentPanel({
               <TableRow>
                 <TableHead>{t('Tier')}</TableHead>
                 <TableHead>{t('Username')}</TableHead>
-                <TableHead className='text-right'>{t('30-day usage')}</TableHead>
+                <TableHead className='text-right'>
+                  {t('30-day usage')}
+                </TableHead>
                 <TableHead className='text-right'>{t('Trend')}</TableHead>
                 <TableHead className='text-right'>{t('Requests')}</TableHead>
                 <TableHead className='text-right'>{t('Failed')}</TableHead>
@@ -727,7 +736,8 @@ function ProfilePanel({ userId }: { userId: number | null }) {
               `#${userId}`}
           </CardTitle>
           <CardDescription>
-            #{userId} · {t('Registered')} {formatDate(profile?.user.created_at ?? 0)}
+            #{userId} · {t('Registered')}{' '}
+            {formatDate(profile?.user.created_at ?? 0)}
             {stat && ` · ${t('Tier')} ${stat.manual_tier || stat.tier || '-'}`}
           </CardDescription>
         </CardHeader>
@@ -847,9 +857,7 @@ function ProfilePanel({ userId }: { userId: number | null }) {
               disabled={save.isPending || !feedback.trim()}
               onClick={() => save.mutate()}
             >
-              {save.isPending
-                ? t('Saving')
-                : t('Save and schedule follow-up')}
+              {save.isPending ? t('Saving') : t('Save and schedule follow-up')}
             </Button>
           </CardContent>
         </Card>
@@ -883,9 +891,7 @@ function ProfilePanel({ userId }: { userId: number | null }) {
                   <TableCell className='max-w-[420px] text-xs'>
                     {touch.feedback}
                   </TableCell>
-                  <TableCell className='text-xs'>
-                    {touch.conclusion}
-                  </TableCell>
+                  <TableCell className='text-xs'>{touch.conclusion}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -1182,7 +1188,9 @@ function RulePanel() {
     {
       key: 'tier_key_cap',
       label: t('K tier cap'),
-      hint: t('Hard ceiling so the key tier stays small enough to know by name'),
+      hint: t(
+        'Hard ceiling so the key tier stays small enough to know by name'
+      ),
       unit: t('people'),
     },
     {
@@ -1213,7 +1221,9 @@ function RulePanel() {
     {
       key: 'dormant_days',
       label: t('Dormant days'),
-      hint: t('No successful call for this many days after signup becomes dormant'),
+      hint: t(
+        'No successful call for this many days after signup becomes dormant'
+      ),
       unit: t('days'),
     },
   ]
@@ -1326,7 +1336,9 @@ function ModelShareCard() {
       <CardContent className='space-y-2'>
         {rows.slice(0, 8).map((r) => (
           <div key={r.model_name} className='flex items-center gap-3 text-sm'>
-            <span className='w-44 truncate font-mono text-xs'>{r.model_name}</span>
+            <span className='w-44 truncate font-mono text-xs'>
+              {r.model_name}
+            </span>
             <div className='bg-muted h-2 flex-1 overflow-hidden rounded-full'>
               <div
                 className='bg-primary h-full rounded-full'

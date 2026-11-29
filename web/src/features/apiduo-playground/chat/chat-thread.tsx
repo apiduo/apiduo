@@ -26,12 +26,9 @@ import {
 } from '@/components/ai-elements/conversation'
 import { Loader } from '@/components/ai-elements/loader'
 import { Message } from '@/components/ai-elements/message'
-import { ChatEmptyStage } from './chat-empty-stage'
-
 import { MessageActions } from '@/features/playground/components/message/message-actions'
 import { MessageErrorActions } from '@/features/playground/components/message/message-error-actions'
 import { PlaygroundMessageContent } from '@/features/playground/components/message/playground-message-content'
-import type { RequestMeta } from '../lib/request-meta'
 import { PlaygroundMessageEditor } from '@/features/playground/components/message/playground-message-editor'
 import {
   getChatMessageRenderState,
@@ -45,9 +42,11 @@ import type {
   PlaygroundMessageLayoutMode,
 } from '@/features/playground/types'
 
-import type { MessageBilling } from '../hooks/use-billing-ledger'
 import { BillPanelSlot, MoneyChip } from '../components/message-billing'
 import { StreamProgress } from '../components/stream-progress'
+import type { MessageBilling } from '../hooks/use-billing-ledger'
+import type { RequestMeta } from '../lib/request-meta'
+import { ChatEmptyStage } from './chat-empty-stage'
 
 const MAX_RENDERED_HISTORY_MESSAGES = 24
 
@@ -194,70 +193,72 @@ export function ChatThread({
                   ))}
                 </div>
               ) : null}
-            <PlaygroundMessageContent
-              alignment={alignment}
-              actions={
-                // items-start 会把子项收缩到内容宽度，对账单要显式拉满
-                <div className='flex w-full flex-col'>
-                  <div className='flex w-full flex-wrap items-center gap-2'>
-                    <MessageActions
-                      alwaysVisible={alwaysShowActions}
-                      className='mt-1.5'
-                      isGenerating={isGenerating}
-                      isSourceVisible={isSourceVisible}
-                      message={message}
-                      onCopy={onCopyMessage}
-                      onDelete={onDeleteMessage}
-                      onEdit={onEditMessage}
-                      onRegenerate={onRegenerateMessage}
-                      onToggleSource={handleToggleMessageSource}
+              <PlaygroundMessageContent
+                alignment={alignment}
+                actions={
+                  // items-start 会把子项收缩到内容宽度，对账单要显式拉满
+                  <div className='flex w-full flex-col'>
+                    <div className='flex w-full flex-wrap items-center gap-2'>
+                      <MessageActions
+                        alwaysVisible={alwaysShowActions}
+                        className='mt-1.5'
+                        isGenerating={isGenerating}
+                        isSourceVisible={isSourceVisible}
+                        message={message}
+                        onCopy={onCopyMessage}
+                        onDelete={onDeleteMessage}
+                        onEdit={onEditMessage}
+                        onRegenerate={onRegenerateMessage}
+                        onToggleSource={handleToggleMessageSource}
+                      />
+                      {billing ? (
+                        <div className='ml-auto'>
+                          <MoneyChip
+                            billing={billing}
+                            expanded={billingExpanded}
+                            onToggle={() => onToggleBilling(message.key)}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                    <BillPanelSlot
+                      billing={billing}
+                      modelName={modelName}
+                      onCopyCurl={() => onCopyCurl(message.key, requestMeta())}
+                      onOpenRequest={() =>
+                        onOpenRequest(message.key, requestMeta())
+                      }
+                      open={billingExpanded}
+                      vendor={vendor}
                     />
-                    {billing ? (
-                      <div className='ml-auto'>
-                        <MoneyChip
-                          billing={billing}
-                          expanded={billingExpanded}
-                          onToggle={() => onToggleBilling(message.key)}
-                        />
-                      </div>
-                    ) : null}
                   </div>
-                  <BillPanelSlot
-                    billing={billing}
-                    modelName={modelName}
-                    onCopyCurl={() => onCopyCurl(message.key, requestMeta())}
-                    onOpenRequest={() => onOpenRequest(message.key, requestMeta())}
-                    open={billingExpanded}
-                    vendor={vendor}
-                  />
-                </div>
-              }
-              errorActions={
-                isError ? (
-                  <MessageErrorActions
-                    disabled={isGenerating}
-                    onDelete={
-                      onDeleteMessage
-                        ? () => onDeleteMessage(message)
-                        : undefined
-                    }
-                    onEditPrompt={
-                      onEditMessage && previousUserMessage
-                        ? () => onEditMessage(previousUserMessage)
-                        : undefined
-                    }
-                    onRetry={
-                      onRegenerateMessage
-                        ? () => onRegenerateMessage(message)
-                        : undefined
-                    }
-                  />
-                ) : undefined
-              }
-              isSourceVisible={isSourceVisible}
-              message={message}
-              versionContent={content}
-            />
+                }
+                errorActions={
+                  isError ? (
+                    <MessageErrorActions
+                      disabled={isGenerating}
+                      onDelete={
+                        onDeleteMessage
+                          ? () => onDeleteMessage(message)
+                          : undefined
+                      }
+                      onEditPrompt={
+                        onEditMessage && previousUserMessage
+                          ? () => onEditMessage(previousUserMessage)
+                          : undefined
+                      }
+                      onRetry={
+                        onRegenerateMessage
+                          ? () => onRegenerateMessage(message)
+                          : undefined
+                      }
+                    />
+                  ) : undefined
+                }
+                isSourceVisible={isSourceVisible}
+                message={message}
+                versionContent={content}
+              />
             </>
           )}
           {/*
@@ -273,9 +274,7 @@ export function ChatThread({
   })
 
   if (visibleMessages.length === 0 && onSelectPrompt) {
-    chatContent = [
-      <ChatEmptyStage key='empty' />,
-    ]
+    chatContent = [<ChatEmptyStage key='empty' />]
   }
 
   if (isLoadingMessages) {

@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -59,7 +41,9 @@ interface TopUpDialogProps {
 export function TopUpDialog(props: TopUpDialogProps) {
   const { t } = useTranslation()
   const [amount, setAmount] = useState(() => {
-    const suggested = roundTopUp(quotaUnitsToDollars(props.runway.suggestedTopUp))
+    const suggested = roundTopUp(
+      quotaUnitsToDollars(props.runway.suggestedTopUp)
+    )
     return suggested > 0 ? String(suggested) : ''
   })
   const [loading, setLoading] = useState(false)
@@ -68,10 +52,14 @@ export function TopUpDialog(props: TopUpDialogProps) {
   const quotaValue = parseQuotaFromDollars(Math.abs(displayAmount))
   const afterQuota = props.user.quota + quotaValue
   const coveredDays =
-    props.runway.dailyAverage > 0 ? afterQuota / props.runway.dailyAverage : null
+    props.runway.dailyAverage > 0
+      ? afterQuota / props.runway.dailyAverage
+      : null
 
   const presets = (() => {
-    const suggested = roundTopUp(quotaUnitsToDollars(props.runway.suggestedTopUp))
+    const suggested = roundTopUp(
+      quotaUnitsToDollars(props.runway.suggestedTopUp)
+    )
     if (suggested <= 0) return []
     return [suggested, suggested * 2, suggested * 3]
   })()

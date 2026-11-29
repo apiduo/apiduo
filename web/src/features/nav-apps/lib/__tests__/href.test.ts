@@ -35,7 +35,9 @@ describe('classifyNavAppHref', () => {
   })
 
   it('accepts a placeholder outside the authority', () => {
-    expect(classifyNavAppHref('https://chat.example.com/?key={key}')).toBe('web')
+    expect(classifyNavAppHref('https://chat.example.com/?key={key}')).toBe(
+      'web'
+    )
     expect(
       classifyNavAppHref(
         'cherrystudio://providers/api-keys?v=1&data={cherryConfig}'

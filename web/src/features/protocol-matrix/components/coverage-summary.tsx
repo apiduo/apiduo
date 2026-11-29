@@ -12,9 +12,9 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { parseAdvancedCustomRouteModels } from '@/features/channels/lib/advanced-custom'
 import type { AdvancedCustomRoute } from '@/features/channels/types'
-import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { cn } from '@/lib/utils'
 
 import {
@@ -109,7 +109,7 @@ export function CoverageSummary({
             <table className='w-full border-collapse text-xs'>
               <thead>
                 <tr>
-                  <th className='text-muted-foreground pb-1 pr-2 text-left font-normal whitespace-nowrap'>
+                  <th className='text-muted-foreground pr-2 pb-1 text-left font-normal whitespace-nowrap'>
                     {t('Endpoint')}
                   </th>
                   {modelList.map((model) => (
@@ -130,8 +130,9 @@ export function CoverageSummary({
                     </td>
                     {modelList.map((model, columnIndex) => {
                       const outcome =
-                        coverage.cells[rowIndex * modelList.length + columnIndex]
-                          ?.outcome
+                        coverage.cells[
+                          rowIndex * modelList.length + columnIndex
+                        ]?.outcome
                       const converter =
                         outcome?.kind === 'forwarded'
                           ? outcome.converter

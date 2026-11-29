@@ -16,10 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ModelPriceCellOptions } from '@/features/pricing/components/model-price-cell'
 import { getGroupDiscountInfo } from '@/features/pricing/lib/model-helpers'
 import { formatPriceAtRatio } from '@/features/pricing/lib/price'
-import type { ModelPriceCellOptions } from '@/features/pricing/components/model-price-cell'
-import type { PriceType, PricingModel, TokenUnit } from '@/features/pricing/types'
+import type {
+  PriceType,
+  PricingModel,
+  TokenUnit,
+} from '@/features/pricing/types'
 
 export type DiscountDeltaProps = {
   model: PricingModel

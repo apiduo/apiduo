@@ -34,9 +34,6 @@ import { useTranslation } from 'react-i18next'
 import type { ModelOption } from '@/features/playground/types'
 
 import type { PlaygroundMode } from '../types'
-
-import type { RefImage } from './types'
-
 import {
   capabilityFor,
   RATIOS,
@@ -47,6 +44,7 @@ import {
 } from './capabilities'
 import { FluidPopover } from './popover'
 import { ProviderBadge, ProviderMark } from './provider-mark'
+import type { RefImage } from './types'
 
 const MODES: Array<{
   value: PlaygroundMode
@@ -152,7 +150,11 @@ function shapeOf(ar: number, auto?: boolean, size = 15) {
 /* Two facts a name cannot carry: how many shapes the model accepts and how
    large it can go. Both come from the same table the pickers read, so a row
    cannot promise a ratio the chip beside it will not offer. */
-function factsOf(model: string): { ratios: number; sizes: string; refs: number } {
+function factsOf(model: string): {
+  ratios: number
+  sizes: string
+  refs: number
+} {
   const capability = capabilityFor(model)
   const offered = RESOLUTIONS.filter((item) =>
     capability.resolutions.includes(item.id)
@@ -320,8 +322,7 @@ export function Composer({
      所以拖拽期间整个 composer 变成目标（drop-hint 蒙层）。 */
   const maxRefs = allowRefs ? (refCap ?? capability.maxRefs) : 0
   const hasFrameSlots = mode === 'video' && Boolean(onVideoFrame)
-  const frameCount =
-    (videoFrames?.first ? 1 : 0) + (videoFrames?.last ? 1 : 0)
+  const frameCount = (videoFrames?.first ? 1 : 0) + (videoFrames?.last ? 1 : 0)
   const framePicker = useRef<'first' | 'last' | null>(null)
   /* Files land in the first empty slot, in arrival order, so pasting two
      images fills 首帧 and 尾帧 without a second gesture. */
@@ -450,14 +451,17 @@ export function Composer({
   // 三种模式下「按什么计费」不是同一句话，标题也不能沿用图片模式那一句。
   let modelListTitle = t('Model · billed per image')
   if (mode === 'chat') modelListTitle = t('Chat models · per million tokens')
-  else if (mode === 'video') modelListTitle = t('Video models · billed per clip')
+  else if (mode === 'video')
+    modelListTitle = t('Video models · billed per clip')
 
   /* Video rows say what a clip is measured in; there is no ratio table for a
      model that renders seconds of footage. */
   const firstDuration = videoDurations?.[0]
   const lastDuration = videoDurations?.at(-1)
   const videoSpan =
-    firstDuration !== undefined && lastDuration !== undefined && firstDuration !== lastDuration
+    firstDuration !== undefined &&
+    lastDuration !== undefined &&
+    firstDuration !== lastDuration
       ? `${firstDuration}s–${lastDuration}s`
       : ''
   const videoFact = [videoSpan, t('First and last frame')]
@@ -522,9 +526,7 @@ export function Composer({
             const target = framePicker.current
             framePicker.current = null
             if (target) {
-              const file = picked.find((item) =>
-                item.type.startsWith('image/')
-              )
+              const file = picked.find((item) => item.type.startsWith('image/'))
               if (file) onVideoFrame?.(target, file)
             } else {
               attachFiles(picked)
@@ -539,7 +541,9 @@ export function Composer({
             rendered: a file changes what the request *is* (文生图 → 图生图).
             Every chip below only changes how it is drawn, so the files sit
             above the text they belong to, not in the parameter row. */}
-        {hasFrameSlots || (mode === 'chat' ? refs.length > 0 : maxRefs > 0) || refs.length > 0 ? (
+        {hasFrameSlots ||
+        (mode === 'chat' ? refs.length > 0 : maxRefs > 0) ||
+        refs.length > 0 ? (
           <div aria-label={t('References')} className='apg-refs'>
             <div className='apg-ref-row'>
               {hasFrameSlots ? (
@@ -598,23 +602,25 @@ export function Composer({
                   })}
                 </>
               ) : null}
-              {hasFrameSlots ? null : refs.map((ref) => (
-                <div
-                  className={`apg-ref${ref.id === freshId ? ' fresh' : ''}`}
-                  key={ref.id}
-                >
-                  <img alt='' src={ref.url} />
-                  <button
-                    aria-label={t('Remove reference')}
-                    className='apg-ref-x'
-                    onClick={() => onRemoveRef(ref.id)}
-                    title={t('Remove reference')}
-                    type='button'
-                  >
-                    <XIcon />
-                  </button>
-                </div>
-              ))}
+              {hasFrameSlots
+                ? null
+                : refs.map((ref) => (
+                    <div
+                      className={`apg-ref${ref.id === freshId ? ' fresh' : ''}`}
+                      key={ref.id}
+                    >
+                      <img alt='' src={ref.url} />
+                      <button
+                        aria-label={t('Remove reference')}
+                        className='apg-ref-x'
+                        onClick={() => onRemoveRef(ref.id)}
+                        title={t('Remove reference')}
+                        type='button'
+                      >
+                        <XIcon />
+                      </button>
+                    </div>
+                  ))}
               {!hasFrameSlots &&
               mode !== 'chat' &&
               maxRefs > 0 &&
@@ -632,9 +638,9 @@ export function Composer({
             </div>
             <span
               className={`apg-ref-cap${
-              !hasFrameSlots && maxRefs > 0 && refs.length >= maxRefs
-                ? ' full'
-                : ''
+                !hasFrameSlots && maxRefs > 0 && refs.length >= maxRefs
+                  ? ' full'
+                  : ''
               }`}
               title={refCapTitle}
             >
@@ -746,36 +752,36 @@ export function Composer({
           ) : null}
 
           {mode !== 'image' ? null : (
-          <>
-          <button
-            aria-haspopup='dialog'
-            aria-label={t('Aspect ratio')}
-            className='apg-chip'
-            onClick={(event) => openAt('ratio', event.currentTarget)}
-            type='button'
-          >
-            {/* A 16px picture of the frame: 1:1 and 16:9 are one character
+            <>
+              <button
+                aria-haspopup='dialog'
+                aria-label={t('Aspect ratio')}
+                className='apg-chip'
+                onClick={(event) => openAt('ratio', event.currentTarget)}
+                type='button'
+              >
+                {/* A 16px picture of the frame: 1:1 and 16:9 are one character
                 apart in text and nothing alike as shapes. */}
-            <span aria-hidden='true' className='apg-shape'>
-              <i style={shapeOf(currentRatio.ar, currentRatio.auto)} />
-            </span>
-            <span className='name mono'>
-              {ratio === 'auto' ? t('Auto') : ratio}
-            </span>
-            <ChevronDownIcon className='chev' />
-          </button>
+                <span aria-hidden='true' className='apg-shape'>
+                  <i style={shapeOf(currentRatio.ar, currentRatio.auto)} />
+                </span>
+                <span className='name mono'>
+                  {ratio === 'auto' ? t('Auto') : ratio}
+                </span>
+                <ChevronDownIcon className='chev' />
+              </button>
 
-          <button
-            aria-haspopup='dialog'
-            aria-label={t('Resolution')}
-            className='apg-chip'
-            onClick={(event) => openAt('res', event.currentTarget)}
-            type='button'
-          >
-            <span className='name mono'>{currentRes?.label}</span>
-            <ChevronDownIcon className='chev' />
-          </button>
-          </>
+              <button
+                aria-haspopup='dialog'
+                aria-label={t('Resolution')}
+                className='apg-chip'
+                onClick={(event) => openAt('res', event.currentTarget)}
+                type='button'
+              >
+                <span className='name mono'>{currentRes?.label}</span>
+                <ChevronDownIcon className='chev' />
+              </button>
+            </>
           )}
 
           {/* Price and the primary action travel together: once the chips wrap
@@ -786,16 +792,16 @@ export function Composer({
                 receipt side of the row — and it keeps the price from being the
                 only thing pushed onto a second line on a narrow screen. */}
             {mode === 'image' ? (
-            <button
-              aria-haspopup='dialog'
-              aria-label={t('How many')}
-              className='apg-chip'
-              onClick={(event) => openAt('count', event.currentTarget)}
-              type='button'
-            >
-              <span className='name mono'>×{count}</span>
-              <ChevronDownIcon className='chev' />
-            </button>
+              <button
+                aria-haspopup='dialog'
+                aria-label={t('How many')}
+                className='apg-chip'
+                onClick={(event) => openAt('count', event.currentTarget)}
+                type='button'
+              >
+                <span className='name mono'>×{count}</span>
+                <ChevronDownIcon className='chev' />
+              </button>
             ) : null}
 
             {priceLabel ? (
@@ -843,10 +849,13 @@ export function Composer({
                 className='apg-conc'
                 data-live={running > 0}
                 role='status'
-                title={t('{{running}} running · this mode allows {{cap}} at once', {
-                  running,
-                  cap,
-                })}
+                title={t(
+                  '{{running}} running · this mode allows {{cap}} at once',
+                  {
+                    running,
+                    cap,
+                  }
+                )}
               >
                 <i aria-hidden='true' />
                 <b>
@@ -859,7 +868,11 @@ export function Composer({
                 engine: a 42 % blue button in the default state reads as "this
                 page cannot do anything", and the click already no-ops. */}
             {busy && onStop ? (
-              <button className='apg-send apg-stop' onClick={onStop} type='button'>
+              <button
+                className='apg-send apg-stop'
+                onClick={onStop}
+                type='button'
+              >
                 {t('Stop')}
               </button>
             ) : (
@@ -877,7 +890,10 @@ export function Composer({
         </div>
       </div>
 
-      <p className={`apg-hint${refNote ? ' warn' : ''}`} role={refNote ? 'status' : undefined}>
+      <p
+        className={`apg-hint${refNote ? ' warn' : ''}`}
+        role={refNote ? 'status' : undefined}
+      >
         {refNote || hintFacts.join(' · ')}
       </p>
 
@@ -1148,7 +1164,11 @@ export function Composer({
             multiplication is spelled out. */}
         <div className='apg-pop-foot'>
           <span>{t('{{n}} images', { n: count })}</span>
-          {total ? <span className='r'>{t('Total {{amount}}', { amount: total })}</span> : null}
+          {total ? (
+            <span className='r'>
+              {t('Total {{amount}}', { amount: total })}
+            </span>
+          ) : null}
         </div>
       </FluidPopover>
 
@@ -1240,7 +1260,9 @@ export function Composer({
                 <CheckIcon className='apg-check apg-check-lead' />
                 <span className='apg-row-main'>
                   <span className='apg-row-which'>
-                    <span className='apg-row-name'>{item.label || item.value}</span>
+                    <span className='apg-row-name'>
+                      {item.label || item.value}
+                    </span>
                   </span>
                 </span>
                 <span className='apg-row-price'>

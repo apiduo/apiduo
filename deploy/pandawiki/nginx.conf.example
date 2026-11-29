@@ -1,0 +1,81 @@
+# /etc/nginx/conf.d/pandawiki.conf
+# 需要同时放进 http {} 的三行（放在 conf.d 的另一个文件里也可以）：
+#
+#   map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+#   limit_req_zone $binary_remote_addr zone=pw_api:10m rate=10r/s;
+#   limit_req_status 429;
+#
+# upstream 固定走本机 2443；PandaWiki 的 2443 不要对公网开放。
+
+server {
+    listen 80;
+    server_name support-qa.jieapi.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name support-qa.jieapi.com;
+
+    ssl_certificate     /etc/letsencrypt/live/support-qa.jieapi.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/support-qa.jieapi.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:SSL:10m;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    client_max_body_size 50m;
+
+    # ── 管理端：先确认真实路径（/admin 或 /web/admin），再收紧 ──
+    # 浏览器登录一次，看地址栏；不确定就不要凭猜写 allow/deny。
+    location ~ ^/(admin|web/admin) {
+        allow 203.0.113.0/24;   # 换成办公出口 / 堡垒机网段
+        deny  all;
+
+        # 可选：再加一层 Basic Auth
+        # auth_basic           "apiduo support admin";
+        # auth_basic_user_file /etc/nginx/.htpasswd-support;
+
+        proxy_pass http://127.0.0.1:2443;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+        proxy_read_timeout 300s;
+    }
+
+    # ── 问答 API：限流 + 关缓冲，保证流式 ──
+    location /api/ {
+        limit_req zone=pw_api burst=20 nodelay;
+
+        proxy_pass http://127.0.0.1:2443;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+    }
+
+    # ── Wiki 前台与静态资源 ──
+    location / {
+        proxy_pass http://127.0.0.1:2443;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+        proxy_read_timeout 300s;
+    }
+}

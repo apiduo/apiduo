@@ -19,13 +19,13 @@ bun run test:e2e
 
 ## 环境变量
 
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `E2E_BASE_URL` | `http://127.0.0.1:3000` | 目标实例，末尾斜杠会被去掉 |
-| `E2E_USERNAME` | `root` | 管理员账号 |
-| `E2E_PASSWORD` | 无，**必填** | 管理员密码 |
-| `E2E_CHROME` | 自动探测 | 浏览器路径；依次找 macOS Chrome、`/usr/bin/google-chrome`、chromium |
-| `E2E_OUTPUT` | `e2e/output` | 截图目录 |
+| 变量           | 默认值                  | 说明                                                                |
+| -------------- | ----------------------- | ------------------------------------------------------------------- |
+| `E2E_BASE_URL` | `http://127.0.0.1:3000` | 目标实例，末尾斜杠会被去掉                                          |
+| `E2E_USERNAME` | `root`                  | 管理员账号                                                          |
+| `E2E_PASSWORD` | 无，**必填**            | 管理员密码                                                          |
+| `E2E_CHROME`   | 自动探测                | 浏览器路径；依次找 macOS Chrome、`/usr/bin/google-chrome`、chromium |
+| `E2E_OUTPUT`   | `e2e/output`            | 截图目录                                                            |
 
 ## 为什么用 `puppeteer-core` 而不是 Playwright
 
@@ -43,8 +43,8 @@ bun run test:e2e
 
 ```ts
 const style = getComputedStyle(element)
-style.webkitBackgroundClip  // 'text' 才说明渐变裁剪生效
-style.backgroundImage       // 含 'gradient' 才说明渐变存在
+style.webkitBackgroundClip // 'text' 才说明渐变裁剪生效
+style.backgroundImage // 含 'gradient' 才说明渐变存在
 ```
 
 只断言 `data-apiduo` 存在等于重复单测，没有意义。

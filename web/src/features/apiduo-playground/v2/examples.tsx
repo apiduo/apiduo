@@ -271,7 +271,10 @@ function ArtMap() {
       </g>
       <g fill='none' stroke='#7d8a5c' strokeWidth='1.4'>
         <path d='M-6 118c34-10 52-34 76-32s30 26 56 22 42-22 60-18' />
-        <path d='M6 60c26 6 40 22 62 20s28-18 48-16 32 16 52 12' opacity='0.7' />
+        <path
+          d='M6 60c26 6 40 22 62 20s28-18 48-16 32 16 52 12'
+          opacity='0.7'
+        />
       </g>
       <g fill='none' stroke='#3f5f72' strokeWidth='1.2' opacity='0.85'>
         <path d='M118 4c-14 26 8 44-4 66s-26 30-18 52 30 26 26 54' />

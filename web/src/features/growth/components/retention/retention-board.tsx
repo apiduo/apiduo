@@ -1,33 +1,14 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { Users, Wallet } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ListPager } from '@/components/list-pager'
 import { EmptyState } from '@/components/empty-state'
+import { ListPager } from '@/components/list-pager'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { getUserBalanceSeries } from '@/features/dashboard/api'
 import { ApiduoGlow } from '@/features/apiduo-appearance'
-import { DEFAULT_PAGE_SIZE, slicePage } from '@/lib/pagination'
+import { getUserBalanceSeries } from '@/features/dashboard/api'
 import {
   computeRunway,
   roundTopUp,
@@ -39,6 +20,7 @@ import {
 import type { UserBalanceItem } from '@/features/dashboard/types'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
+import { DEFAULT_PAGE_SIZE, slicePage } from '@/lib/pagination'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -213,7 +195,10 @@ export function RetentionBoard() {
               >
                 <div className='flex items-center gap-1.5'>
                   <span
-                    className={cn('size-2 rounded-full', LEVEL_STYLE[level].dot)}
+                    className={cn(
+                      'size-2 rounded-full',
+                      LEVEL_STYLE[level].dot
+                    )}
                   />
                   <span className='text-muted-foreground truncate text-[10px] font-medium tracking-wide uppercase sm:text-[11px]'>
                     {t(LEVEL_LABEL[level])}
@@ -360,8 +345,7 @@ export function RetentionBoard() {
                             size='sm'
                             className='h-7 px-2 text-xs'
                             aria-label={t('Top up {{name}}', {
-                              name:
-                                row.user.username || `#${row.user.user_id}`,
+                              name: row.user.username || `#${row.user.user_id}`,
                             })}
                             onClick={() => setTopUpRow(row)}
                           >

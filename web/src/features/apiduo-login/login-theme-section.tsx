@@ -128,15 +128,15 @@ export function LoginThemeSection() {
                 style={{ background: swatch.bg }}
               >
                 <span
-                  className='absolute top-2.5 bottom-2.5 right-2.5 w-[46%] rounded-[3px] border border-white/15'
+                  className='absolute top-2.5 right-2.5 bottom-2.5 w-[46%] rounded-[3px] border border-white/15'
                   style={{ background: swatch.card }}
                 />
                 <span
-                  className='absolute left-2.5 top-3 h-1 w-8 rounded-full opacity-80'
+                  className='absolute top-3 left-2.5 h-1 w-8 rounded-full opacity-80'
                   style={{ background: swatch.bar }}
                 />
                 <span
-                  className='absolute left-2.5 top-6 h-1 w-5 rounded-full opacity-40'
+                  className='absolute top-6 left-2.5 h-1 w-5 rounded-full opacity-40'
                   style={{ background: swatch.bar }}
                 />
               </span>
@@ -160,7 +160,9 @@ export function LoginThemeSection() {
 
       <p className='text-muted-foreground mt-4 text-xs'>
         {t('Preview a skin without saving with')}{' '}
-        <code className='bg-muted rounded px-1 py-0.5'>/sign-in?theme=light</code>
+        <code className='bg-muted rounded px-1 py-0.5'>
+          /sign-in?theme=light
+        </code>
       </p>
     </SettingsSection>
   )

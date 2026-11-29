@@ -97,8 +97,7 @@ For commercial licensing, please contact support@quantumnous.com
     transparent calc(360deg - var(--ap-tail, 120deg)),
     color-mix(in oklch, var(--ap-color, var(--primary)) 45%, transparent)
       calc(360deg - var(--ap-tail, 120deg) * 0.5),
-    var(--ap-color, var(--primary))
-      calc(360deg - var(--ap-tail, 120deg) * 0.15),
+    var(--ap-color, var(--primary)) calc(360deg - var(--ap-tail, 120deg) * 0.15),
     transparent 360deg
   );
   mask:
@@ -114,7 +113,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 .ap-glow[data-ap-glow='on'] {
   filter: drop-shadow(
-    0 0 3px color-mix(in oklch, var(--ap-color, var(--primary)) 55%, transparent)
+    0 0 3px
+      color-mix(in oklch, var(--ap-color, var(--primary)) 55%, transparent)
   );
 }
 

@@ -18,13 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
-import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 
 import { formatQuota } from '../billing/quota'
 import type { MessageBilling } from '../hooks/use-billing-ledger'
@@ -94,7 +94,9 @@ export function RequestDrawer({
         side='right'
       >
         <SheetHeader className='border-border/70 border-b px-4 py-3'>
-          <SheetTitle className='text-[13px]'>{t('Request details')}</SheetTitle>
+          <SheetTitle className='text-[13px]'>
+            {t('Request details')}
+          </SheetTitle>
         </SheetHeader>
 
         <div className='flex flex-col gap-2 px-4 py-3'>
@@ -123,7 +125,9 @@ export function RequestDrawer({
               <span className='text-muted-foreground font-mono text-[10px] font-normal'>
                 POST {official.path}
               </span>
-              <span className='text-muted-foreground ml-auto text-[9px]'>▸</span>
+              <span className='text-muted-foreground ml-auto text-[9px]'>
+                ▸
+              </span>
             </summary>
             <div className='px-3 py-2.5'>
               <pre className='bg-muted/50 overflow-x-auto rounded-md p-2.5 font-mono text-[10.5px] leading-4'>
@@ -135,7 +139,9 @@ export function RequestDrawer({
           <details className='border-border/70 bg-background overflow-hidden rounded-lg border'>
             <summary className='bg-muted/40 hover:bg-muted/60 flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[11.5px] font-semibold transition-colors [&::-webkit-details-marker]:hidden'>
               {t('Routing and settlement')}
-              <span className='text-muted-foreground ml-auto text-[9px]'>▸</span>
+              <span className='text-muted-foreground ml-auto text-[9px]'>
+                ▸
+              </span>
             </summary>
             <div className='px-3 py-2'>
               <KvRow
@@ -184,10 +190,12 @@ export function RequestDrawer({
               <span className='text-muted-foreground font-mono text-[10px] font-normal'>
                 {t('Public API')}
               </span>
-              <span className='text-muted-foreground ml-auto text-[9px]'>▸</span>
+              <span className='text-muted-foreground ml-auto text-[9px]'>
+                ▸
+              </span>
             </summary>
             <div className='px-3 py-2.5'>
-              <pre className='bg-muted/50 overflow-x-auto rounded-md p-2.5 font-mono text-[10.5px] leading-4 whitespace-pre-wrap break-words'>
+              <pre className='bg-muted/50 overflow-x-auto rounded-md p-2.5 font-mono text-[10.5px] leading-4 break-words whitespace-pre-wrap'>
                 {official.curl}
               </pre>
               <p className='text-muted-foreground mt-2 text-[10.5px] leading-4'>

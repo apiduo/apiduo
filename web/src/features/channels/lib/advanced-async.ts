@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import type {
   AdvancedAsyncConfig,
   AdvancedAsyncFields,
@@ -81,21 +63,28 @@ export function createAdvancedAsyncConfig(): AdvancedAsyncConfig {
       upstream_path: '',
       method: 'POST',
       content_type: 'json',
-      auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+      auth: {
+        type: 'header',
+        name: 'Authorization',
+        value: 'Bearer {api_key}',
+      },
     },
     query: {
       upstream_path: '',
       method: 'GET',
       task_id_param: 'task_id',
       task_id_location: 'query',
-      auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+      auth: {
+        type: 'header',
+        name: 'Authorization',
+        value: 'Bearer {api_key}',
+      },
     },
     fields: {
       task_id_path: ['task_id'],
       status_path: ['status'],
       result_url_path: ['video_url'],
     },
-    billing: { mode: 'per_call' },
   }
 }
 
@@ -114,7 +103,9 @@ export function parseAdvancedAsyncConfig(
   }
 }
 
-export function stringifyAdvancedAsyncConfig(config: AdvancedAsyncConfig): string {
+export function stringifyAdvancedAsyncConfig(
+  config: AdvancedAsyncConfig
+): string {
   return JSON.stringify(normalizeAdvancedAsyncConfig(config), null, 2)
 }
 
@@ -178,7 +169,9 @@ function normalizeAuth(
   }
 }
 
-function normalizeFields(fields: AdvancedAsyncFields | undefined): AdvancedAsyncFields {
+function normalizeFields(
+  fields: AdvancedAsyncFields | undefined
+): AdvancedAsyncFields {
   const statusMap: Record<string, string> = {}
   for (const [vendorStatus, gatewayStatus] of Object.entries(
     fields?.status_map || {}
@@ -198,7 +191,9 @@ function normalizeFields(fields: AdvancedAsyncFields | undefined): AdvancedAsync
   return {
     task_id_path: taskIDCandidates[0] || taskIDPath,
     task_id_paths: taskIDCandidates.length > 0 ? taskIDCandidates : undefined,
-    status_path: (fields?.status_path || []).map((s) => s.trim()).filter(Boolean),
+    status_path: (fields?.status_path || [])
+      .map((s) => s.trim())
+      .filter(Boolean),
     result_url_path: (fields?.result_url_path || [])
       .map((s) => s.trim())
       .filter(Boolean),
@@ -234,7 +229,8 @@ export function validateAdvancedAsyncConfig(
   }
   if (!isFullHttpURLOrAbsolutePath(config.submit.upstream_path)) {
     return {
-      message: 'Submit upstream path must be a full URL or a path starting with /',
+      message:
+        'Submit upstream path must be a full URL or a path starting with /',
     }
   }
   if (!config.query?.upstream_path?.trim()) {
@@ -242,7 +238,8 @@ export function validateAdvancedAsyncConfig(
   }
   if (!isFullHttpURLOrAbsolutePath(config.query.upstream_path)) {
     return {
-      message: 'Query upstream path must be a full URL or a path starting with /',
+      message:
+        'Query upstream path must be a full URL or a path starting with /',
     }
   }
   if (
@@ -250,7 +247,8 @@ export function validateAdvancedAsyncConfig(
     !config.query.upstream_path.includes('{task_id}')
   ) {
     return {
-      message: 'Query path must contain {task_id} when the id travels in the path',
+      message:
+        'Query path must contain {task_id} when the id travels in the path',
     }
   }
   // 8001 只做异步，任何协议都不能接管同步入口：同步请求一旦落到异步渠道，
@@ -291,7 +289,9 @@ export function validateAdvancedAsyncConfig(
   return null
 }
 
-function validateAuth(auth: AdvancedCustomRouteAuth | undefined): string | null {
+function validateAuth(
+  auth: AdvancedCustomRouteAuth | undefined
+): string | null {
   if (!auth || auth.type === 'none') return null
   if (auth.type !== 'header' && auth.type !== 'query') {
     return 'Auth type is invalid'
@@ -334,7 +334,10 @@ export function parseStatusMapInput(value: string): Record<string, string> {
     const index = trimmed.indexOf(separator)
     if (index <= 0) continue
     const key = trimmed.slice(0, index).trim()
-    const status = trimmed.slice(index + 1).trim().toUpperCase()
+    const status = trimmed
+      .slice(index + 1)
+      .trim()
+      .toUpperCase()
     if (key && status) map[key] = status
   }
   return map

@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Check,
@@ -45,8 +27,8 @@ import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { updateSystemOptionsBatch } from '../apiduo-option-batch'
 import { getSystemOptions } from '../api'
+import { updateSystemOptionsBatch } from '../apiduo-option-batch'
 
 const OPTION_KEY = 'observability_setting'
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0] // Monday first, 0 = Sunday
@@ -468,9 +450,7 @@ export function ObservabilitySection() {
         [`${OPTION_KEY}.body_head_bytes`]: String(payload.body_head_bytes),
         [`${OPTION_KEY}.body_tail_bytes`]: String(payload.body_tail_bytes),
         [`${OPTION_KEY}.body_full_bytes`]: String(payload.body_full_bytes),
-        [`${OPTION_KEY}.error_sample_rate`]: String(
-          payload.error_sample_rate
-        ),
+        [`${OPTION_KEY}.error_sample_rate`]: String(payload.error_sample_rate),
         [`${OPTION_KEY}.redact`]: String(payload.redact),
         [`${OPTION_KEY}.environment`]: payload.environment,
         [`${OPTION_KEY}.export_host`]: payload.export_host,
@@ -558,7 +538,8 @@ export function ObservabilitySection() {
   // the cap; 1000 concurrent streams is the same reference point the head/tail
   // hint uses. The old copy hardcoded "2 MB … 768 MB", which was already wrong
   // by ~5x and would have gone stale the moment the cap became editable.
-  const fullBudgetGB = Math.round(((current.fullMB * 2 * 1000) / 1024) * 10) / 10
+  const fullBudgetGB =
+    Math.round(((current.fullMB * 2 * 1000) / 1024) * 10) / 10
 
   // Early returns instead of a nested ternary: the two sentences are
   // separate translations anyway, and nesting them hides that from the
@@ -1270,7 +1251,9 @@ export function ObservabilitySection() {
                         })
                       }
                     >
-                      {t(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day])}
+                      {t(
+                        ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day]
+                      )}
                     </Button>
                   )
                 })}

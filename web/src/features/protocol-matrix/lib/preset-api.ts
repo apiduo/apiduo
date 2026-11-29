@@ -43,7 +43,8 @@ export function newPresetId(): string {
 
 function isMode(value: unknown): value is GridCellMode {
   return (
-    value === 'off' || (typeof value === 'string' && KNOWN_CONVERTERS.has(value))
+    value === 'off' ||
+    (typeof value === 'string' && KNOWN_CONVERTERS.has(value))
   )
 }
 
@@ -66,7 +67,8 @@ function parseEntry(value: unknown): PresetEntry | null {
   if (!value || typeof value !== 'object') return null
   const entry = value as Record<string, unknown>
 
-  const endpoint = typeof entry.endpoint === 'string' ? entry.endpoint.trim() : ''
+  const endpoint =
+    typeof entry.endpoint === 'string' ? entry.endpoint.trim() : ''
   if (!endpoint.startsWith('/')) return null
   if (!isMode(entry.mode)) return null
 
@@ -203,7 +205,8 @@ export async function createPreset(
   })
   const created = { id, name, entries }
   // 就地插进缓存：下一次 listPresets 不必再拉整包，也就不会出现「刚存的模板要等一拍」。
-  if (cache) cache = { at: cache.at, presets: sorted([...cache.presets, created]) }
+  if (cache)
+    cache = { at: cache.at, presets: sorted([...cache.presets, created]) }
   return created
 }
 
@@ -211,6 +214,9 @@ export async function deletePreset(id: string): Promise<void> {
   await api.put('/api/option/', { key: presetKey(id), value: '' })
   // 墓碑写完之后，缓存里那条也得跟着消失，否则界面会把它继续画出来。
   if (cache) {
-    cache = { at: cache.at, presets: cache.presets.filter((preset) => preset.id !== id) }
+    cache = {
+      at: cache.at,
+      presets: cache.presets.filter((preset) => preset.id !== id),
+    }
   }
 }

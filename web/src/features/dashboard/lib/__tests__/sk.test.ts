@@ -1,24 +1,5 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, test } from 'vitest'
 
-import type { SkQuotaDataItem } from '@/features/dashboard/types'
 import {
   aggregateSkRows,
   buildSkStackRows,
@@ -30,6 +11,7 @@ import {
   sortSkRows,
   summarizeSkData,
 } from '@/features/dashboard/lib/sk'
+import type { SkQuotaDataItem } from '@/features/dashboard/types'
 
 function row(overrides: Partial<SkQuotaDataItem>): SkQuotaDataItem {
   return {
@@ -201,7 +183,12 @@ describe('buildSkStackRows', () => {
   test('splits one SK bar by model and keeps shares summing to 100', () => {
     const data = buildSkStackRows(
       [
-        row({ token_id: 11, token_name: 'primary', model_name: 'gpt-4o', quota: 300 }),
+        row({
+          token_id: 11,
+          token_name: 'primary',
+          model_name: 'gpt-4o',
+          quota: 300,
+        }),
         row({
           token_id: 11,
           token_name: 'primary',

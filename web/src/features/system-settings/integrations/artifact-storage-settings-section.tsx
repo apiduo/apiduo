@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -35,6 +17,12 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 
 import {
+  ARTIFACT_STORAGE_PROVIDERS,
+  parseArtifactStorageTargets,
+  providerDefaults,
+  type ArtifactStorageTarget,
+} from '../artifact-storage-types'
+import {
   SettingsFormGrid,
   SettingsFormGridItem,
   SettingsSwitchField,
@@ -42,12 +30,6 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBatch } from '../hooks/use-update-options-batch'
-import {
-  ARTIFACT_STORAGE_PROVIDERS,
-  parseArtifactStorageTargets,
-  providerDefaults,
-  type ArtifactStorageTarget,
-} from '../artifact-storage-types'
 import type { SiteSettings } from '../types'
 
 const MEGABYTE = 1024 * 1024
@@ -131,7 +113,9 @@ function serialize(state: StorageState): string {
   })
 }
 
-function emptyTarget(provider: ArtifactStorageTarget['provider']): ArtifactStorageTarget {
+function emptyTarget(
+  provider: ArtifactStorageTarget['provider']
+): ArtifactStorageTarget {
   const defaults = providerDefaults(provider)
   return {
     provider,
@@ -222,8 +206,7 @@ export function ArtifactStorageSettingsSection({
       options: {
         'artifact_storage_setting.enabled': next.enabled,
         'artifact_storage_setting.targets': JSON.stringify(next.targets),
-        'artifact_storage_setting.presign_ttl_seconds':
-          next.presignTTLSeconds,
+        'artifact_storage_setting.presign_ttl_seconds': next.presignTTLSeconds,
         'artifact_storage_setting.max_object_bytes': next.maxObjectBytes,
         'artifact_storage_setting.rewrite_paths': JSON.stringify(
           serializeRewritePaths(next.rewritePaths)
@@ -307,7 +290,9 @@ export function ArtifactStorageSettingsSection({
                 rows={4}
                 className='font-mono text-xs'
                 spellCheck={false}
-                placeholder={'$.data[*].url\n$.candidates[*].content.parts[*].inlineData.data\n$.content[*].source.data'}
+                placeholder={
+                  '$.data[*].url\n$.candidates[*].content.parts[*].inlineData.data\n$.content[*].source.data'
+                }
                 value={state.rewritePaths}
                 disabled={!state.enabled}
                 onChange={(event) =>

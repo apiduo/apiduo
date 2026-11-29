@@ -23,7 +23,9 @@ describe('announcementCategory', () => {
   })
 
   it('显式 announcement 保持公告', () => {
-    expect(announcementCategory({ category: 'announcement' })).toBe('announcement')
+    expect(announcementCategory({ category: 'announcement' })).toBe(
+      'announcement'
+    )
     expect(isChangelog({ category: 'announcement' })).toBe(false)
   })
 
@@ -54,8 +56,7 @@ describe('changelogKind', () => {
 
 describe('isFreshUpdate', () => {
   const now = Date.parse('2026-11-17T12:00:00+08:00')
-  const at = (days: number) =>
-    new Date(now - days * 86400_000).toISOString()
+  const at = (days: number) => new Date(now - days * 86400_000).toISOString()
 
   it('7 天内算新', () => {
     expect(isFreshUpdate({ publishDate: at(0) }, now)).toBe(true)

@@ -30,7 +30,12 @@ export function buildOfficialCurl(
 ): { path: string; body: string; curl: string } {
   if (mode === 'image') {
     const path = '/v1/images/generations'
-    const payload = { model: modelName, prompt: 'a cat', n: 1, size: '1024x1024' }
+    const payload = {
+      model: modelName,
+      prompt: 'a cat',
+      n: 1,
+      size: '1024x1024',
+    }
     return {
       path,
       body: JSON.stringify(payload, null, 2),

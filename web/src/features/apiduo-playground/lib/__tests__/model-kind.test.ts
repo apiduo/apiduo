@@ -42,9 +42,9 @@ describe('modelKind', () => {
     expect(modelKind('flux-3-image', ['image-generation', 'openai'])).toBe(
       'image'
     )
-    expect(modelKind('doubao-seedream-5-0-flash-260915', ['image-generation'])).toBe(
-      'image'
-    )
+    expect(
+      modelKind('doubao-seedream-5-0-flash-260915', ['image-generation'])
+    ).toBe('image')
   })
 
   it('recognises image families that only report openai', () => {
@@ -55,9 +55,9 @@ describe('modelKind', () => {
 
   it('leaves ordinary text models in chat', () => {
     expect(modelKind('gpt-4o-mini', ['openai'])).toBe('chat')
-    expect(modelKind('deepseek-v4-1-flash-261017', ['openai', 'anthropic'])).toBe(
-      'chat'
-    )
+    expect(
+      modelKind('deepseek-v4-1-flash-261017', ['openai', 'anthropic'])
+    ).toBe('chat')
     expect(modelKind('deepseek-search', ['deepseek-tools-search'])).toBe('chat')
     expect(modelKind('mystery-model', [])).toBe('chat')
   })

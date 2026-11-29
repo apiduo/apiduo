@@ -58,9 +58,7 @@ export interface VideoRequestOptions {
 export function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.addEventListener('load', () =>
-      resolve(String(reader.result ?? ''))
-    )
+    reader.addEventListener('load', () => resolve(String(reader.result ?? '')))
     reader.addEventListener('error', () =>
       reject(reader.error ?? new Error('read failed'))
     )
@@ -87,10 +85,7 @@ function parseProgress(value: unknown): number {
   return 0
 }
 
-function pickString(
-  source: Record<string, unknown>,
-  keys: string[]
-): string {
+function pickString(source: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = source[key]
     if (typeof value === 'string' && value) return value
@@ -100,13 +95,25 @@ function pickString(
 
 function normalizeStatus(raw: string): VideoTaskStatus {
   const value = raw.toLowerCase()
-  if (value.includes('fail') || value.includes('error') || value.includes('cancel')) {
+  if (
+    value.includes('fail') ||
+    value.includes('error') ||
+    value.includes('cancel')
+  ) {
     return 'failed'
   }
-  if (value.includes('succeed') || value.includes('complet') || value === 'success') {
+  if (
+    value.includes('succeed') ||
+    value.includes('complet') ||
+    value === 'success'
+  ) {
     return 'succeeded'
   }
-  if (value.includes('run') || value.includes('process') || value.includes('progress')) {
+  if (
+    value.includes('run') ||
+    value.includes('process') ||
+    value.includes('progress')
+  ) {
     return 'running'
   }
   // NOT_START / QUEUED / PENDING 都还在排队
@@ -131,9 +138,13 @@ export function parseTask(raw: unknown, fallbackId = ''): VideoTaskSnapshot {
       ? (root.data as Record<string, unknown>)
       : root
 
-  const taskId = pickString(root, ['id', 'task_id']) || pickString(dataNode, ['id', 'task_id']) || fallbackId
+  const taskId =
+    pickString(root, ['id', 'task_id']) ||
+    pickString(dataNode, ['id', 'task_id']) ||
+    fallbackId
   const status = normalizeStatus(
-    pickString(root, ['status', 'state']) || pickString(dataNode, ['status', 'state'])
+    pickString(root, ['status', 'state']) ||
+      pickString(dataNode, ['status', 'state'])
   )
 
   const urlKeys = ['video_url', 'url', 'result_url']
@@ -153,7 +164,10 @@ export function parseTask(raw: unknown, fallbackId = ''): VideoTaskSnapshot {
 
   const progress = Math.max(
     0,
-    Math.min(100, parseProgress(root.progress) || parseProgress(dataNode.progress))
+    Math.min(
+      100,
+      parseProgress(root.progress) || parseProgress(dataNode.progress)
+    )
   )
 
   return {

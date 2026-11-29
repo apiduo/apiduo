@@ -138,9 +138,7 @@ type ApiduoAppearanceProviderProps = {
  * Mounted once, inside the authenticated shell. Public marketing pages host no
  * apiduo surfaces, so paying for a request there would buy nothing.
  */
-export function ApiduoAppearanceProvider(
-  props: ApiduoAppearanceProviderProps
-) {
+export function ApiduoAppearanceProvider(props: ApiduoAppearanceProviderProps) {
   const { data } = useQuery({
     queryKey: ['apiduo-appearance'],
     queryFn: getApiduoAppearance,

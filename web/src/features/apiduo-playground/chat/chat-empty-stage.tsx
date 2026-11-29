@@ -26,7 +26,9 @@ export function ChatEmptyStage() {
 
   return (
     <StageEmpty
-      hint={t('The model and its parameters sit below, and travel with this message')}
+      hint={t(
+        'The model and its parameters sit below, and travel with this message'
+      )}
       icon={<MessageSquareIcon />}
       title={t('Start a conversation')}
     />

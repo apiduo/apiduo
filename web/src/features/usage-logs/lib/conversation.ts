@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 /**
  * Turns a captured request/response body into conversation turns.
  *
@@ -151,11 +133,14 @@ function toolCallsToText(calls: unknown): string {
 
 function scalarToString(value: unknown): string | null {
   if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (typeof value === 'number' || typeof value === 'boolean')
+    return String(value)
   return null
 }
 
-function collectExtras(obj: Record<string, unknown>): Array<{ key: string; value: string }> {
+function collectExtras(
+  obj: Record<string, unknown>
+): Array<{ key: string; value: string }> {
   const extras: Array<{ key: string; value: string }> = []
   for (const key of KNOB_KEYS) {
     const shown = scalarToString(obj[key])
@@ -263,7 +248,9 @@ function parseResponse(obj: Record<string, unknown>): ParsedPayload | null {
     : []
 
   const text = contentToText(obj.text ?? obj.content)
-  const calls = toolCallsToText(obj.tool_calls ?? obj.tool_use ?? anthropicCalls)
+  const calls = toolCallsToText(
+    obj.tool_calls ?? obj.tool_use ?? anthropicCalls
+  )
   const body = [text, calls].filter(Boolean).join('\n')
   if (body) turns.push({ role: 'assistant', text: body })
 
@@ -278,7 +265,10 @@ function parseResponse(obj: Record<string, unknown>): ParsedPayload | null {
     const choice = asRecord(choices[0])
     const message = asRecord(choice?.message)
     if (message) {
-      const turn = messageToTurn({ ...message, role: message.role ?? 'assistant' })
+      const turn = messageToTurn({
+        ...message,
+        role: message.role ?? 'assistant',
+      })
       if (turn) turns.push(turn)
     }
     const reason = scalarToString(choice?.finish_reason)

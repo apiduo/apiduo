@@ -88,9 +88,12 @@ export async function getOpsClusters(params: {
   to: number
   model?: string
 }): Promise<OpsClustersResponse> {
-  const res = await api.get<Envelope<OpsClustersResponse>>('/api/ops/clusters', {
-    params,
-  })
+  const res = await api.get<Envelope<OpsClustersResponse>>(
+    '/api/ops/clusters',
+    {
+      params,
+    }
+  )
   return res.data.data
 }
 
@@ -99,9 +102,9 @@ export async function reassignOpsIncident(id: number): Promise<void> {
 }
 
 export async function getOpsRateLimits(): Promise<OpsRateLimitSnapshot[]> {
-  const res = await api.get<
-    Envelope<{ channels: OpsRateLimitSnapshot[] }>
-  >('/api/ops/ratelimits')
+  const res = await api.get<Envelope<{ channels: OpsRateLimitSnapshot[] }>>(
+    '/api/ops/ratelimits'
+  )
   return res.data.data.channels
 }
 
@@ -109,9 +112,10 @@ export async function getOpsMargins(params: {
   from: number
   to: number
 }): Promise<OpsChannelMargin[]> {
-  const res = await api.get<
-    Envelope<{ channels: OpsChannelMargin[] }>
-  >('/api/ops/margins', { params })
+  const res = await api.get<Envelope<{ channels: OpsChannelMargin[] }>>(
+    '/api/ops/margins',
+    { params }
+  )
   return res.data.data.channels
 }
 

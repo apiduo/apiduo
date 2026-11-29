@@ -164,9 +164,7 @@ export function useNavAppOpener() {
           )
           return
         case 'invalid':
-          toast.error(
-            t('Invalid chat link. Please contact the administrator.')
-          )
+          toast.error(t('Invalid chat link. Please contact the administrator.'))
           return
         case 'client':
           // Assigning location keeps the click's user activation, which the

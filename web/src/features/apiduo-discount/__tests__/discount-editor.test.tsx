@@ -201,7 +201,9 @@ describe('DiscountEditor', () => {
 
   it('规则折后仍高于组价时，标出涨价幅度', async () => {
     render(
-      <Harness initial={[{ groups: 'vip', models: '*', rate: 0.95, until: 0 }]} />
+      <Harness
+        initial={[{ groups: 'vip', models: '*', rate: 0.95, until: 0 }]}
+      />
     )
     await userEvent.click(screen.getByRole('tab', { name: 'vip' }))
 
@@ -212,7 +214,9 @@ describe('DiscountEditor', () => {
 
   it('涨价的行内提示与面板数字一致', () => {
     render(
-      <Harness initial={[{ groups: 'vip', models: '*', rate: 0.95, until: 0 }]} />
+      <Harness
+        initial={[{ groups: 'vip', models: '*', rate: 0.95, until: 0 }]}
+      />
     )
     expect(
       screen.getByText('「vip」组价 0.90，这条 0.95 是涨价 5.6%')
@@ -222,7 +226,9 @@ describe('DiscountEditor', () => {
   it('模型名拼错时提示不在目录里', () => {
     render(
       <Harness
-        initial={[{ groups: 'vip', models: 'gpt-4o-mini2', rate: 0.8, until: 0 }]}
+        initial={[
+          { groups: 'vip', models: 'gpt-4o-mini2', rate: 0.8, until: 0 },
+        ]}
       />
     )
     expect(screen.getByText(/不在目录里，确认没拼错/)).toBeInTheDocument()

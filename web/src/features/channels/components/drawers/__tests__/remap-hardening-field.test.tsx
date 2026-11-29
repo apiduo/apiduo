@@ -22,7 +22,10 @@ import { describe, expect, test } from 'vitest'
 
 import { Form } from '@/components/ui/form'
 
-import { CHANNEL_FORM_DEFAULT_VALUES, type ChannelFormValues } from '../../../lib/channel-form'
+import {
+  CHANNEL_FORM_DEFAULT_VALUES,
+  type ChannelFormValues,
+} from '../../../lib/channel-form'
 import { RemapHardeningField } from '../remap-hardening-field'
 
 function Harness(props: {
@@ -56,9 +59,7 @@ describe('RemapHardeningField', () => {
   })
 
   test('unlocks with a mapping and reflects the saved value', () => {
-    render(
-      <Harness modelMapping='{"acme-pro":"deepseek-v3"}' checked={true} />
-    )
+    render(<Harness modelMapping='{"acme-pro":"deepseek-v3"}' checked={true} />)
     const control = screen.getByRole('switch')
     expect(control).not.toHaveAttribute('data-disabled')
     expect(control).toHaveAttribute('data-checked')
@@ -71,10 +72,7 @@ describe('RemapHardeningField', () => {
 
   test('stays disabled while the drawer is locked', () => {
     render(
-      <Harness
-        modelMapping='{"acme-pro":"deepseek-v3"}'
-        disabled={true}
-      />
+      <Harness modelMapping='{"acme-pro":"deepseek-v3"}' disabled={true} />
     )
     expect(screen.getByRole('switch')).toHaveAttribute('data-disabled')
   })

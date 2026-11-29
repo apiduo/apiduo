@@ -247,7 +247,7 @@ account_security:write         改密码 / 2FA / 绑定
 |---|---|---|---|
 | GET | `/api/status` | 公开 | 版本、注册开关 |
 | GET | `/api/user/self` | `profile:read` | 当前身份、角色、余额 |
-| GET | `/api/models` | `profile:read` | 可用模型目录 |
+| GET | `/api/models` | 公开 | 模型目录（可售模型 + 分组 + 端点 + 元数据） |
 | GET | `/api/token/` | `api_key:read` | API 密钥列表（掩码） |
 | GET | `/api/token/:id` | `api_key:read` | 单个密钥详情 |
 | GET | `/api/nav_apps/all` | `nav_app:read` | 导航入口全量 + revision |

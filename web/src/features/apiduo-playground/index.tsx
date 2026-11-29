@@ -25,19 +25,20 @@ import { usePlaygroundOptions } from '@/features/playground/hooks/use-playground
 import { usePlaygroundState } from '@/features/playground/hooks/use-playground-state'
 import type { ModelOption } from '@/features/playground/types'
 
+import { ChatWorkspace } from './chat/chat-workspace'
 import { ModeTabs } from './components/mode-tabs'
 import { SpendBadge } from './components/price-strip'
 import { RequestDrawer } from './components/request-drawer'
-import { ChatWorkspace } from './chat/chat-workspace'
-import { ImageStage } from './v2/image-stage'
 import { useBillingLedger } from './hooks/use-billing-ledger'
 import { useApiduoSpring } from './hooks/use-motion'
 import { modelKind } from './lib/model-kind'
 import { buildRequestCurl, type RequestMeta } from './lib/request-meta'
+import type { PlaygroundMode } from './types'
+
 import './styles/fluid.css'
 import './styles/motion.css'
+import { ImageStage } from './v2/image-stage'
 import { VideoWorkspace } from './video/video-workspace'
-import type { PlaygroundMode } from './types'
 
 const MODE_STORAGE_KEY = 'apiduo_playground_mode'
 
@@ -140,17 +141,14 @@ export function ApiduoPlayground() {
 
   const workspaceSpring = useApiduoSpring('settle')
 
-  const handleModeChange = useCallback(
-    (next: PlaygroundMode) => {
-      setMode(next)
-      setExpandedBillingKey(null)
-      setDrawerKey(null)
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem(MODE_STORAGE_KEY, next)
-      }
-    },
-    []
-  )
+  const handleModeChange = useCallback((next: PlaygroundMode) => {
+    setMode(next)
+    setExpandedBillingKey(null)
+    setDrawerKey(null)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(MODE_STORAGE_KEY, next)
+    }
+  }, [])
 
   const handleToggleBilling = useCallback((key: string) => {
     setExpandedBillingKey((current) => (current === key ? null : key))

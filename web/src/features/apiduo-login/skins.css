@@ -47,7 +47,8 @@ For commercial licensing, please contact support@quantumnous.com
   --al-btn-ink: #ffffff;
   --al-radius: 11px;
   --al-card-radius: 22px;
-  --al-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+  --al-font:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
     'Noto Sans SC', sans-serif;
   --al-serif: inherit;
   --al-title-weight: 600;
@@ -825,7 +826,8 @@ For commercial licensing, please contact support@quantumnous.com
   font-size: 14.5px;
   font-weight: 560;
   letter-spacing: 0.02em;
-  box-shadow: 0 10px 24px -14px color-mix(in srgb, var(--al-accent) 80%, transparent);
+  box-shadow: 0 10px 24px -14px
+    color-mix(in srgb, var(--al-accent) 80%, transparent);
 }
 
 .al-card form [data-slot='button'][type='submit']:hover {
@@ -884,8 +886,16 @@ For commercial licensing, please contact support@quantumnous.com
 
 [data-login-skin='light'] .al-bg {
   background:
-    radial-gradient(80% 55% at 78% -10%, rgba(199, 210, 254, 0.55), transparent 62%),
-    radial-gradient(60% 45% at 8% 4%, rgba(186, 230, 253, 0.4), transparent 60%),
+    radial-gradient(
+      80% 55% at 78% -10%,
+      rgba(199, 210, 254, 0.55),
+      transparent 62%
+    ),
+    radial-gradient(
+      60% 45% at 8% 4%,
+      rgba(186, 230, 253, 0.4),
+      transparent 60%
+    ),
     linear-gradient(180deg, #fbfcfe 0%, #f4f6fb 55%, #eef1f8 100%);
 }
 
@@ -900,7 +910,11 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 [data-login-skin='light'] .al-bg__vig {
-  background: linear-gradient(180deg, transparent 55%, rgba(238, 241, 248, 0.9));
+  background: linear-gradient(
+    180deg,
+    transparent 55%,
+    rgba(238, 241, 248, 0.9)
+  );
 }
 
 [data-login-skin='light'] .al-grad {
@@ -947,16 +961,24 @@ For commercial licensing, please contact support@quantumnous.com
   --al-btn-ink: #5cf2a0;
   --al-radius: 4px;
   --al-card-radius: 10px;
-  --al-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC',
-    sans-serif;
+  --al-font:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif;
   --al-card-shadow: 0 34px 70px -40px rgba(0, 0, 0, 1);
   --al-card-pad: 24px 26px 22px;
 }
 
 [data-login-skin='terminal'] .al-bg {
   background:
-    radial-gradient(60% 50% at 12% 0%, rgba(92, 242, 160, 0.055), transparent 62%),
-    radial-gradient(50% 45% at 92% 18%, rgba(255, 196, 107, 0.035), transparent 60%),
+    radial-gradient(
+      60% 50% at 12% 0%,
+      rgba(92, 242, 160, 0.055),
+      transparent 62%
+    ),
+    radial-gradient(
+      50% 45% at 92% 18%,
+      rgba(255, 196, 107, 0.035),
+      transparent 60%
+    ),
     linear-gradient(180deg, #070c0a, #050807 60%, #040706);
 }
 
@@ -977,7 +999,11 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 [data-login-skin='terminal'] .al-bg__vig {
-  background: radial-gradient(85% 65% at 50% 40%, transparent 45%, rgba(2, 4, 3, 0.7));
+  background: radial-gradient(
+    85% 65% at 50% 40%,
+    transparent 45%,
+    rgba(2, 4, 3, 0.7)
+  );
 }
 
 [data-login-skin='terminal'] .al-term {
@@ -1018,7 +1044,12 @@ For commercial licensing, please contact support@quantumnous.com
   right: 0;
   top: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(92, 242, 160, 0.5), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(92, 242, 160, 0.5),
+    transparent
+  );
 }
 
 [data-login-skin='terminal'] .al-card__meta,
@@ -1037,7 +1068,10 @@ For commercial licensing, please contact support@quantumnous.com
   box-shadow: none;
 }
 
-[data-login-skin='terminal'] .al-card form [data-slot='button'][type='submit']:hover {
+[data-login-skin='terminal']
+  .al-card
+  form
+  [data-slot='button'][type='submit']:hover {
   background: rgba(92, 242, 160, 0.16);
   box-shadow: 0 0 26px -6px rgba(92, 242, 160, 0.55);
 }
@@ -1063,10 +1097,10 @@ For commercial licensing, please contact support@quantumnous.com
   --al-btn-ink: #f6f2e9;
   --al-radius: 0;
   --al-card-radius: 0;
-  --al-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC',
-    sans-serif;
-  --al-serif: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', Georgia,
-    serif;
+  --al-font:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif;
+  --al-serif:
+    'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', Georgia, serif;
   --al-title-weight: 600;
   --al-title-track: -0.01em;
   --al-card-shadow: none;
@@ -1075,8 +1109,16 @@ For commercial licensing, please contact support@quantumnous.com
 
 [data-login-skin='editorial'] .al-bg {
   background:
-    radial-gradient(70% 55% at 78% 0%, rgba(255, 252, 244, 0.9), transparent 60%),
-    radial-gradient(60% 50% at 6% 92%, rgba(226, 216, 198, 0.55), transparent 62%),
+    radial-gradient(
+      70% 55% at 78% 0%,
+      rgba(255, 252, 244, 0.9),
+      transparent 60%
+    ),
+    radial-gradient(
+      60% 50% at 6% 92%,
+      rgba(226, 216, 198, 0.55),
+      transparent 62%
+    ),
     linear-gradient(180deg, #f7f3ea 0%, #f2ede3 60%, #ece6da 100%);
 }
 
@@ -1159,13 +1201,19 @@ For commercial licensing, please contact support@quantumnous.com
   font-size: 15px;
 }
 
-[data-login-skin='editorial'] .al-card form [data-slot='button'][type='submit'] {
+[data-login-skin='editorial']
+  .al-card
+  form
+  [data-slot='button'][type='submit'] {
   border-radius: 0;
   box-shadow: none;
   letter-spacing: 0.12em;
 }
 
-[data-login-skin='editorial'] .al-card form [data-slot='button'][type='button']:not(.absolute) {
+[data-login-skin='editorial']
+  .al-card
+  form
+  [data-slot='button'][type='button']:not(.absolute) {
   border-radius: 0;
 }
 
@@ -1185,14 +1233,27 @@ For commercial licensing, please contact support@quantumnous.com
   --al-btn-ink: #ffffff;
   --al-radius: 3px;
   --al-card-radius: 4px;
-  --al-card-shadow: 0 0 60px -18px rgba(255, 45, 149, 0.45), 0 34px 70px -40px #000;
+  --al-card-shadow:
+    0 0 60px -18px rgba(255, 45, 149, 0.45), 0 34px 70px -40px #000;
 }
 
 [data-login-skin='cyber'] .al-bg {
   background:
-    radial-gradient(70% 50% at 50% 108%, rgba(255, 45, 149, 0.3), transparent 60%),
-    radial-gradient(50% 40% at 82% 8%, rgba(34, 224, 255, 0.14), transparent 62%),
-    radial-gradient(45% 40% at 12% 12%, rgba(139, 92, 246, 0.22), transparent 60%),
+    radial-gradient(
+      70% 50% at 50% 108%,
+      rgba(255, 45, 149, 0.3),
+      transparent 60%
+    ),
+    radial-gradient(
+      50% 40% at 82% 8%,
+      rgba(34, 224, 255, 0.14),
+      transparent 62%
+    ),
+    radial-gradient(
+      45% 40% at 12% 12%,
+      rgba(139, 92, 246, 0.22),
+      transparent 60%
+    ),
     linear-gradient(180deg, #08030f 0%, #06020e 45%, #0a0416 100%);
 }
 
@@ -1221,13 +1282,29 @@ For commercial licensing, please contact support@quantumnous.com
   transform-origin: 50% 0;
   /* 可见区域只有元素最上面一小段，遮罩必须在 18% 内就到全黑，
      否则渐变展开在视口之外，网格等于被抹掉（78% + 旧遮罩时完全看不见） */
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, #000 18%, #000 60%, transparent 100%);
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, #000 18%, #000 60%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.5) 0%,
+    #000 18%,
+    #000 60%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.5) 0%,
+    #000 18%,
+    #000 60%,
+    transparent 100%
+  );
   opacity: 0.9;
 }
 
 [data-login-skin='cyber'] .al-bg__vig {
-  background: radial-gradient(80% 60% at 50% 38%, transparent 46%, rgba(4, 1, 10, 0.72) 100%);
+  background: radial-gradient(
+    80% 60% at 50% 38%,
+    transparent 46%,
+    rgba(4, 1, 10, 0.72) 100%
+  );
 }
 
 [data-login-skin='cyber'] .al-card {
@@ -1235,7 +1312,12 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 [data-login-skin='cyber'] .al-grad {
-  background-image: linear-gradient(96deg, #9fe9ff 0%, #c9a8ff 45%, #ff8fc7 100%);
+  background-image: linear-gradient(
+    96deg,
+    #9fe9ff 0%,
+    #c9a8ff 45%,
+    #ff8fc7 100%
+  );
 }
 
 [data-login-skin='cyber'] .al-card form [data-slot='button'][type='submit'] {
@@ -1266,9 +1348,17 @@ For commercial licensing, please contact support@quantumnous.com
 
 [data-login-skin='warm'] .al-bg {
   background:
-    radial-gradient(55% 45% at 88% 4%, rgba(217, 119, 87, 0.16), transparent 62%),
+    radial-gradient(
+      55% 45% at 88% 4%,
+      rgba(217, 119, 87, 0.16),
+      transparent 62%
+    ),
     radial-gradient(50% 45% at 6% 88%, rgba(29, 59, 50, 0.1), transparent 62%),
-    radial-gradient(60% 50% at 40% -10%, rgba(255, 255, 255, 0.9), transparent 60%),
+    radial-gradient(
+      60% 50% at 40% -10%,
+      rgba(255, 255, 255, 0.9),
+      transparent 60%
+    ),
     linear-gradient(180deg, #faf6ef 0%, #f6f0e6 58%, #f1e9dc 100%);
 }
 

@@ -14,7 +14,9 @@ describe('AdminOnlyBadge', () => {
 
   test('carries the mark attribute the stylesheet keys on', () => {
     const { container } = render(<AdminOnlyBadge visible />)
-    expect(container.querySelector('[data-apiduo="admin-badge"]')).not.toBeNull()
+    expect(
+      container.querySelector('[data-apiduo="admin-badge"]')
+    ).not.toBeNull()
   })
 
   test('renders nothing for a section every user can open', () => {

@@ -137,16 +137,12 @@ const MARKS: Record<string, MarkSpec> = {
     label: 'MiniMax',
   },
   Midjourney: {
-    Icon: mono(
-      () => import('@lobehub/icons/es/Midjourney/components/Mono.js')
-    ),
+    Icon: mono(() => import('@lobehub/icons/es/Midjourney/components/Mono.js')),
     tint: 'oklch(0.48 0.025 250)',
     label: 'Midjourney',
   },
   Stability: {
-    Icon: mono(
-      () => import('@lobehub/icons/es/Stability/components/Mono.js')
-    ),
+    Icon: mono(() => import('@lobehub/icons/es/Stability/components/Mono.js')),
     tint: 'oklch(0.56 0.13 290)',
     label: 'Stability AI',
   },
@@ -190,7 +186,11 @@ interface ProviderMarkProps {
  * The bare mark. Used where the mark sits inline with text and a background
  * would fight the row it lives in: the composer chip, example metadata.
  */
-export function ProviderMark({ model, size = 11, fallback }: ProviderMarkProps) {
+export function ProviderMark({
+  model,
+  size = 11,
+  fallback,
+}: ProviderMarkProps) {
   const spec = specOf(model)
   if (!spec) return fallback ? <span className='apg-by'>{fallback}</span> : null
   const Mark = spec.Icon

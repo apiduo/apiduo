@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { z } from 'zod'
 
 import type { Model } from '../types'
@@ -41,9 +23,26 @@ export const modelFormSchema = z.object({
   sync_official: z.boolean().default(true),
   enable_groups: z.array(z.string()).default([]),
   quota_types: z.array(z.number()).default([]),
+  // APIDUO:catalog-fields:BEGIN
+  // Selection fields the public catalog exposes. Stored comma-separated, like
+  // tags; the catalog endpoint turns them into arrays.
+  context_length: z.number().int().min(0).default(0),
+  max_output_tokens: z.number().int().min(0).default(0),
+  input_modalities: z.array(z.string()).default([]),
+  output_modalities: z.array(z.string()).default([]),
+  capabilities: z.array(z.string()).default([]),
+  release_date: z.string().default(''),
+  // model 走模型调用；tool 是固定 API（搜索/去水印）；file 是上传用途。
+  kind: z.enum(['model', 'tool', 'file']).default('model'),
+  // 开源 = 权重可下载自托管；空 = 没人标过，广场不显示徽章。
+  license: z.enum(['', 'open', 'closed']).default(''),
+  // APIDUO:catalog-fields:END
 })
 
 export type ModelFormValues = z.infer<typeof modelFormSchema>
+// APIDUO:catalog-fields:BEGIN
+export type ModelFormInput = z.input<typeof modelFormSchema>
+// APIDUO:catalog-fields:END
 
 export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   model_name: '',
@@ -57,6 +56,16 @@ export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   sync_official: true,
   enable_groups: [],
   quota_types: [],
+  context_length: 0,
+  max_output_tokens: 0,
+  input_modalities: [],
+  output_modalities: [],
+  // APIDUO:catalog-fields:BEGIN
+  capabilities: [],
+  release_date: '',
+  kind: 'model',
+  license: '',
+  // APIDUO:catalog-fields:END
 }
 
 // ============================================================================
@@ -97,6 +106,19 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     sync_official: model.sync_official === 1,
     enable_groups: model.enable_groups || [],
     quota_types: model.quota_types || [],
+    context_length: model.context_length ?? 0,
+    max_output_tokens: model.max_output_tokens ?? 0,
+    input_modalities: parseTagsFromUtils(model.input_modalities),
+    output_modalities: parseTagsFromUtils(model.output_modalities),
+    // APIDUO:catalog-fields:BEGIN
+    capabilities: parseTagsFromUtils(model.capabilities),
+    release_date: model.release_date || '',
+    kind: model.kind === 'tool' || model.kind === 'file' ? model.kind : 'model',
+    license:
+      model.license === 'open' || model.license === 'closed'
+        ? model.license
+        : '',
+    // APIDUO:catalog-fields:END
   }
 }
 
@@ -119,6 +141,16 @@ export function transformFormDataToModelPayload(
     sync_official: formData.sync_official ? 1 : 0,
     enable_groups: formData.enable_groups,
     quota_types: formData.quota_types,
+    context_length: formData.context_length,
+    max_output_tokens: formData.max_output_tokens,
+    input_modalities: formatTagsArray(formData.input_modalities),
+    output_modalities: formatTagsArray(formData.output_modalities),
+    // APIDUO:catalog-fields:BEGIN
+    capabilities: formatTagsArray(formData.capabilities),
+    release_date: formData.release_date,
+    kind: formData.kind,
+    license: formData.license,
+    // APIDUO:catalog-fields:END
   }
 }
 

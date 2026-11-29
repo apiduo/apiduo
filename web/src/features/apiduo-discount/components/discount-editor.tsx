@@ -37,10 +37,7 @@ import {
   untilToDateValue,
   zheToRate,
 } from '../lib/match'
-import {
-  mergeModelSelection,
-  selectionSummary,
-} from '../lib/model-selection'
+import { mergeModelSelection, selectionSummary } from '../lib/model-selection'
 import { MAX_DISCOUNT_RULES, type DiscountRule } from '../types'
 import { EffectivePricePanel } from './effective-price-panel'
 
@@ -135,7 +132,9 @@ export function DiscountEditor({
   )
 
   const update = (index: number, patch: Partial<DiscountRule>) => {
-    onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)))
+    onChange(
+      rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule))
+    )
   }
 
   const move = (index: number, offset: number) => {
@@ -192,11 +191,10 @@ export function DiscountEditor({
       </div>
 
       <div className='text-muted-foreground text-[11.5px]'>
-        分组 {groups.length} 个 · 该用户可用 {usableGroups.length} 个
-        {modelHint}
+        分组 {groups.length} 个 · 该用户可用 {usableGroups.length} 个{modelHint}
       </div>
 
-      <div className='hidden grid-cols-[18px_84px_minmax(0,1fr)_52px_96px_64px] items-center gap-2 border-b pb-1.5 text-[11.5px] text-muted-foreground sm:grid'>
+      <div className='text-muted-foreground hidden grid-cols-[18px_84px_minmax(0,1fr)_52px_96px_64px] items-center gap-2 border-b pb-1.5 text-[11.5px] sm:grid'>
         <span />
         <span>分组</span>
         <span>模型</span>
@@ -391,7 +389,9 @@ export function DiscountEditor({
                     </span>
                   ))}
                   {expired && (
-                    <span className='text-muted-foreground'>已过期，不生效</span>
+                    <span className='text-muted-foreground'>
+                      已过期，不生效
+                    </span>
                   )}
                   {isDead && (
                     <span className='text-amber-600 dark:text-amber-400'>

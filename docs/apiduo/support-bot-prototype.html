@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<!--
+  apiduo 智能客服 · 四屏产品原型（2026-11-27）
+  仅用于评审，不参与构建。演示数据均为构造，价格/接口以控制台为准。
+
+  评审路径
+  1. 访客端：点三个建议问题 → 看回答结构（结论 / 步骤 / 依据 / 数据时间）
+  2. 访客端：点「转人工」→ 状态切换，上下文卡写入会话
+  3. 工作台：看 AI 摘要、建议回复、客户 360
+  4. 知识库：白名单拦截、检索测试、未命中队列
+  5. 数据看板：自助率、成本、内容缺口
+
+  落地要点
+  - Widget 不直连模型；流式走 support-gateway 的 SSE，事实类问题由工具直查
+  - 会话事实源是 Chatwoot；本原型只表达产品形态，不表达其视觉还原
+  - 品牌渐变仅做装饰（cyan #35D6F0 → violet #7C5CF6 → pink #FF8FC7）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apiduo 智能客服 · 四屏原型</title>
+<style>
+/* ── 1. 基础 ───────────────────────────────────────────────── */
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif;
+  font-size:13.5px;line-height:1.6;-webkit-font-smoothing:antialiased;
+  overflow:hidden;
+}
+:root{
+  --bg:#F4F5F9;
+  --panel:#FFFFFF;
+  --panel-2:#FAFBFD;
+  --ink:#0D1020;
+  --ink-2:#3F4659;
+  --ink-3:#767D92;
+  --ink-4:#A5ABBA;
+  --line:#E6E9F1;
+  --line-2:#EFF1F7;
+  --brand:#6B4EF5;
+  --brand-2:#4B32D6;
+  --cyan:#12C5E3;
+  --pink:#FF8FC7;
+  --ok:#0E9F6E;
+  --warn:#B7791F;
+  --danger:#D33B4C;
+  --grad:linear-gradient(135deg,#22D3EE 0%,#7C5CF6 55%,#FF8FC7 100%);
+  --r:14px;
+  --shadow:0 1px 2px rgba(15,18,32,.04),0 14px 34px -16px rgba(15,18,32,.18);
+  --shadow-sm:0 1px 2px rgba(15,18,32,.05);
+  --mono:ui-monospace,SFMono-Regular,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+::selection{background:rgba(124,92,246,.18)}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid rgba(107,78,245,.45);outline-offset:2px;border-radius:6px}
+.mono{font-family:var(--mono);font-size:11.5px;letter-spacing:-.01em}
+
+/* ── 2. 布局骨架 ───────────────────────────────────────────── */
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);height:100vh;overflow:hidden}
+.rail{
+  display:flex;flex-direction:column;gap:6px;padding:18px 14px 14px;
+  background:#FBFBFD;border-right:1px solid var(--line);position:relative;z-index:3;
+}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}
+.brand .mark{width:26px;height:26px;flex:none}
+.brand b{font-size:14px;letter-spacing:-.01em;font-weight:650}
+.brand span{display:block;font-size:10.5px;color:var(--ink-3);letter-spacing:.08em;text-transform:uppercase;margin-top:-2px}
+.nav-label{font-size:10.5px;color:var(--ink-4);letter-spacing:.08em;padding:6px 10px 4px;text-transform:uppercase}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{
+  display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:9px;
+  color:var(--ink-2);font-size:13px;text-align:left;transition:background .16s,color .16s;
+}
+.nav button svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;opacity:.75;flex:none}
+.nav button:hover{background:#F2F3F8;color:var(--ink)}
+.nav button.active{background:#fff;color:var(--brand-2);box-shadow:var(--shadow-sm);border:1px solid var(--line)}
+.nav button.active svg{opacity:1}
+.nav button .kbd{margin-left:auto;font-size:10px;color:var(--ink-4);border:1px solid var(--line);border-radius:4px;padding:0 4px;line-height:15px}
+.rail-foot{margin-top:auto;border-top:1px solid var(--line);padding:12px 8px 2px;font-size:11.5px;color:var(--ink-3)}
+.rail-foot .env{display:flex;align-items:center;gap:7px;margin-bottom:6px}
+.rail-foot .env i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(14,159,110,.12)}
+.rail-foot .mono{color:var(--ink-4)}
+
+.main{display:flex;flex-direction:column;min-width:0;height:100vh}
+.topbar{
+  height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:0 26px;background:rgba(255,255,255,.82);backdrop-filter:saturate(160%) blur(10px);
+  border-bottom:1px solid var(--line);position:relative;z-index:2;
+}
+.crumb{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3)}
+.crumb b{color:var(--ink);font-weight:600}
+.crumb .sep{color:var(--ink-4)}
+.top-right{display:flex;align-items:center;gap:12px}
+.demo-pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--brand-2);background:#F0EDFE;border:1px solid #E2DBFD;border-radius:999px;padding:3px 9px}
+.demo-pill i{width:5px;height:5px;border-radius:50%;background:var(--brand);animation:breathe 2.8s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.45}50%{opacity:1}}
+.avatar-sm{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#E8E3FF,#FFE7F3);display:grid;place-items:center;font-size:10.5px;font-weight:700;color:var(--brand-2);border:1px solid #fff;box-shadow:var(--shadow-sm)}
+.stage{flex:1;overflow:auto;padding:22px 26px 34px;min-height:0;background:
+  radial-gradient(900px 380px at 78% -8%,rgba(124,92,246,.07),transparent 70%),
+  radial-gradient(700px 320px at 8% 0%,rgba(34,211,238,.06),transparent 70%),
+  var(--bg);}
+.view{display:none;animation:rise .32s cubic-bezier(.22,1,.36,1)}
+.view.active{display:block}
+#view-inbox.active{display:flex;flex-direction:column;height:100%}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.view-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:16px;flex:none}
+.view-head h1{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:0 0 4px;font-weight:650}
+.view-head p{margin:0;color:var(--ink-3);font-size:12.5px;max-width:720px}
+.head-actions{display:flex;gap:8px;flex:none}
+
+/* ── 3. 通用组件 ───────────────────────────────────────────── */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow-sm)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 11px;font-size:12.5px;color:var(--ink-2);transition:.16s;white-space:nowrap}
+.btn:hover{border-color:#D7DAE6;background:#FCFCFE}
+.btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7}
+.btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.primary:hover{background:#1B1F33}
+.btn.brand{background:var(--brand);color:#fff;border-color:var(--brand)}
+.btn.brand:hover{background:var(--brand-2)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--ink-3)}
+.btn.ghost:hover{background:#F2F3F8;color:var(--ink)}
+.btn.sm{padding:4px 8px;font-size:11.5px;border-radius:7px}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;line-height:17px;padding:0 7px;border-radius:5px;background:#F2F3F8;color:var(--ink-3);border:1px solid transparent;white-space:nowrap}
+.tag.ok{background:#EAF7F1;color:#0B7A55;border-color:#D5EEE3}
+.tag.warn{background:#FDF4E6;color:#8A5A10;border-color:#F3E3C6}
+.tag.danger{background:#FDECEE;color:#A92A38;border-color:#F6D6DA}
+.tag.brand{background:#F0EDFE;color:var(--brand-2);border-color:#E2DBFD}
+.tag.dot::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.8}
+.card-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 15px;border-bottom:1px solid var(--line-2);font-size:12.5px;font-weight:600}
+.card-title .sub{font-weight:400;color:var(--ink-3);font-size:11.5px}
+.divider{height:1px;background:var(--line-2)}
+.empty{color:var(--ink-4);font-size:12px;text-align:center;padding:30px 10px}
+.toast{
+  position:fixed;left:50%;bottom:26px;transform:translate(-50%,14px);z-index:50;
+  background:rgba(13,16,32,.94);color:#fff;font-size:12.5px;padding:9px 15px;border-radius:9px;
+  opacity:0;pointer-events:none;transition:.22s;box-shadow:0 10px 30px rgba(13,16,32,.25);
+  display:flex;align-items:center;gap:8px;backdrop-filter:blur(8px);
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast svg{width:15px;height:15px;stroke:#6EE7B7;fill:none;stroke-width:2}
+
+/* ── 4. 访客端 ─────────────────────────────────────────────── */
+.demo-grid{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:16px;align-items:start}
+.site{
+  position:relative;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#fff;
+  box-shadow:var(--shadow);min-height:684px;
+}
+.browser{height:38px;display:flex;align-items:center;gap:10px;padding:0 14px;background:#FAFBFD;border-bottom:1px solid var(--line);position:relative;z-index:2}
+.dots{display:flex;gap:5px}
+.dots i{width:8px;height:8px;border-radius:50%;background:#E3E6EF}
+.dots i:nth-child(1){background:#FFC2C8}.dots i:nth-child(2){background:#FFE0B3}.dots i:nth-child(3){background:#C6E9D4}
+.url{flex:1;max-width:420px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:6px;height:24px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--ink-3)}
+.url svg{width:11px;height:11px;stroke:var(--ok);fill:none;stroke-width:1.8}
+.site-body{padding:0 0 20px;background:#fff;pointer-events:none;user-select:none}
+.site-nav{height:54px;display:flex;align-items:center;gap:26px;padding:0 34px;border-bottom:1px solid #F1F2F7;font-size:12px;color:#6E7486}
+.site-nav .lock{display:flex;align-items:center;gap:8px;font-weight:650;color:#14172A;font-size:13.5px;letter-spacing:-.01em}
+.site-nav .lock svg{width:20px;height:20px}
+.site-nav .links{display:flex;gap:20px;margin-left:6px}
+.site-nav .links .on{color:#14172A;font-weight:600}
+.site-nav .right{margin-left:auto;display:flex;gap:10px;align-items:center}
+.site-nav .ghost-btn{border:1px solid #E6E8F0;border-radius:7px;padding:4px 10px;font-size:11.5px;color:#3A4053}
+.site-nav .solid-btn{background:#111427;color:#fff;border-radius:7px;padding:5px 11px;font-size:11.5px;font-weight:600}
+.hero{padding:34px 34px 18px}
+.hero .eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;color:#6B4EF5;background:#F3F0FF;border:1px solid #E7E0FE;border-radius:999px;padding:3px 9px;margin-bottom:12px}
+.hero h2{margin:0 0 8px;font-size:29px;line-height:1.25;letter-spacing:-.035em;color:#10132A;font-weight:680;max-width:560px}
+.hero h2 em{font-style:normal;background:linear-gradient(120deg,#12B8D6,#6B4EF5 55%,#F06BAE);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{margin:0;color:#6E7486;font-size:12.5px;max-width:520px}
+.hero-meta{display:flex;gap:16px;margin-top:16px;font-size:11px;color:#8A90A2}
+.hero-meta span{display:inline-flex;align-items:center;gap:5px}
+.hero-meta i{width:5px;height:5px;border-radius:50%;background:#12B886}
+.price-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:16px 34px 6px;max-width:690px}
+.price-card{border:1px solid #ECEEF5;border-radius:11px;padding:13px 14px;background:#FCFCFE}
+.price-card.hot{border-color:#DDD6FD;background:linear-gradient(180deg,#FBFAFF,#fff);box-shadow:0 8px 20px -14px rgba(107,78,245,.5)}
+.price-card b{display:block;font-size:12px;color:#1A1E33;margin-bottom:2px}
+.price-card .num{font-size:19px;letter-spacing:-.03em;font-weight:680;color:#10132A}
+.price-card .num small{font-size:10.5px;font-weight:500;color:#8A90A2;letter-spacing:0}
+.price-card .desc{font-size:10.5px;color:#8A90A2;margin-top:3px}
+.mini-table{margin:18px 34px 0;border:1px solid #ECEEF5;border-radius:10px;overflow:hidden;max-width:690px}
+.mini-table .tr{display:grid;grid-template-columns:1.6fr .8fr .9fr .7fr;gap:8px;padding:7px 12px;font-size:10.5px;color:#6E7486;border-top:1px solid #F3F4F9}
+.mini-table .tr:first-child{border-top:0;background:#FAFBFD;color:#8A90A2;font-weight:600;letter-spacing:.03em}
+.mini-table .tr b{color:#1A1E33;font-weight:600}
+.mini-table .mod{font-family:var(--mono);font-size:10px;color:#4B5165}
+.site-fade{position:absolute;left:0;right:0;bottom:0;height:70px;background:linear-gradient(180deg,transparent,#fff);pointer-events:none}
+
+/* Widget */
+.widget{
+  position:absolute;right:22px;bottom:20px;width:392px;height:560px;z-index:5;
+  background:#fff;border:1px solid #E3E6EF;border-radius:16px;overflow:hidden;
+  display:flex;flex-direction:column;box-shadow:0 24px 70px -24px rgba(20,24,45,.35),0 2px 8px rgba(20,24,45,.06);
+  pointer-events:auto;
+}
+.w-head{flex:none;display:flex;align-items:center;gap:9px;padding:11px 12px 10px;border-bottom:1px solid #EFF1F7;background:linear-gradient(180deg,#FDFDFF,#fff)}
+.w-ava{width:31px;height:31px;border-radius:9px;background:linear-gradient(135deg,#EAFBFF,#F0EDFE 55%,#FFEAF4);display:grid;place-items:center;flex:none;border:1px solid #EDEAFB}
+.w-ava svg{width:19px;height:19px}
+.w-id{min-width:0}
+.w-id b{display:block;font-size:12.5px;line-height:1.35;color:#14172A;font-weight:650}
+.w-id span{display:flex;align-items:center;gap:4px;font-size:10px;color:#8A90A2;line-height:1.4}
+.w-id span i{width:5px;height:5px;border-radius:50%;background:#12B886}
+.w-actions{margin-left:auto;display:flex;align-items:center;gap:5px}
+.w-icon{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:#9AA0B2}
+.w-icon:hover{background:#F3F4F9;color:#3F4659}
+.w-icon svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7}
+.w-handoff{font-size:10.5px;color:var(--brand-2);background:#F2EFFE;border:1px solid #E4DDFD;border-radius:6px;padding:3px 7px;white-space:nowrap}
+.w-handoff:hover{background:#EAE5FE}
+.w-body{flex:1;overflow:auto;padding:14px 12px 6px;background:
+  radial-gradient(300px 160px at 88% 0,rgba(124,92,246,.05),transparent 70%),#fff}
+.w-day{text-align:center;font-size:9.5px;color:#AEB3C2;margin:0 0 10px}
+.msg{display:flex;gap:7px;margin-bottom:12px;align-items:flex-start}
+.msg .m-ava{width:21px;height:21px;border-radius:6px;background:linear-gradient(135deg,#EAFBFF,#F0EDFE);border:1px solid #EDEAFB;display:grid;place-items:center;flex:none;margin-top:1px}
+.msg .m-ava svg{width:13px;height:13px}
+.msg.user{flex-direction:row-reverse}
+.bubble{max-width:304px;border-radius:11px;padding:9px 11px;font-size:12.3px;line-height:1.62;color:#22263A}
+.bubble.bot{background:#F5F6FA;border:1px solid #EFF0F6;border-top-left-radius:4px}
+.bubble.user{background:linear-gradient(135deg,#6B4EF5,#7C5CF6 60%,#8B63F8);color:#fff;border-top-right-radius:4px;box-shadow:0 6px 16px -10px rgba(107,78,245,.7)}
+.bubble p{margin:0 0 6px}
+.bubble p:last-child{margin-bottom:0}
+.bubble .lead b{color:#14172A}
+.bubble.user .lead b{color:#fff}
+.steps{margin:6px 0 7px;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding-left:19px;margin-bottom:4px;color:#3F4659;font-size:11.8px;line-height:1.55}
+.steps li::before{content:counter(s);position:absolute;left:0;top:1px;width:13px;height:13px;border-radius:50%;background:#EDE9FE;color:#5B3FE0;font-size:8.5px;font-weight:700;display:grid;place-items:center;line-height:1}
+.live{display:flex;align-items:center;gap:5px;background:#F4FBF7;border:1px solid #DFF1E8;border-radius:6px;padding:4px 7px;font-size:9.8px;color:#0B7A55;margin:6px 0 5px;line-height:1.4}
+.live i{width:5px;height:5px;border-radius:50%;background:#12B886;box-shadow:0 0 0 2px rgba(18,184,134,.14);flex:none}
+.live .mono{font-size:9px;color:#4E8C74;margin-left:auto}
+.cites{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.cite{display:inline-flex;align-items:center;gap:3px;font-size:9.5px;color:#5B4BC4;background:#FBFAFF;border:1px solid #E8E3FD;border-radius:5px;padding:2px 5px;line-height:1.4;text-align:left}
+.cite:hover{background:#F3F0FF;border-color:#D8CFFC}
+.cite svg{width:9px;height:9px;stroke:currentColor;fill:none;stroke-width:1.8;flex:none}
+.m-actions{display:flex;align-items:center;gap:5px;margin-top:5px;color:#A5ABBA}
+.m-actions button{width:20px;height:20px;border-radius:5px;display:grid;place-items:center}
+.m-actions button:hover{background:#F1F2F8;color:#3F4659}
+.m-actions button.on{color:#5B3FE0;background:#F2EFFE}
+.m-actions svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.7}
+.m-actions .txt{font-size:9.5px;color:#AEB3C2;margin-left:2px}
+.code{margin:6px 0;background:#14172A;border-radius:7px;padding:7px 8px;font-family:var(--mono);font-size:9.2px;line-height:1.6;color:#D8DDF0;overflow:auto;white-space:pre}
+.code b{color:#8FE3C0;font-weight:500}
+.sysrow{display:flex;flex-direction:column;align-items:center;gap:5px;margin:2px 0 12px}
+.sysrow .line{display:flex;align-items:center;gap:6px;font-size:9.5px;color:#8A90A2;background:#FAFBFD;border:1px solid #EFF1F7;border-radius:999px;padding:3px 9px}
+.sysrow .line i{width:5px;height:5px;border-radius:50%;background:#12B886}
+.syscard{width:100%;border:1px solid #E4DDFD;background:linear-gradient(180deg,#FBFAFF,#fff);border-radius:9px;padding:8px 9px;font-size:10.5px;color:#4A416B;line-height:1.55}
+.syscard b{display:block;color:#3A2D86;font-size:11px;margin-bottom:2px}
+.typing{display:inline-flex;gap:3px;padding:4px 2px}
+.typing i{width:5px;height:5px;border-radius:50%;background:#B9BDCC;animation:blink 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes blink{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-1px)}}
+.w-composer{flex:none;border-top:1px solid #EFF1F7;padding:8px 10px 7px;background:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px}
+.chip{font-size:10px;color:#4B5165;background:#F7F8FC;border:1px solid #E9EBF3;border-radius:999px;padding:3px 8px;line-height:1.5}
+.chip:hover{background:#F1EEFE;border-color:#DED6FD;color:#4B32D6}
+.w-input{display:flex;align-items:flex-end;gap:6px;border:1px solid #E3E6EF;border-radius:9px;padding:5px 5px 5px 9px;background:#FCFCFE}
+.w-input textarea{flex:1;border:0;background:transparent;resize:none;height:20px;max-height:64px;font-size:11.8px;line-height:1.5;outline:none;padding:1px 0;color:#22263A}
+.w-input textarea::placeholder{color:#AEB3C2}
+.w-send{width:24px;height:24px;border-radius:6px;background:var(--brand);display:grid;place-items:center;flex:none}
+.w-send:hover{background:var(--brand-2)}
+.w-send svg{width:12px;height:12px;stroke:#fff;fill:none;stroke-width:2}
+.w-send:disabled{background:#D9DCE8;cursor:not-allowed}
+.w-foot{text-align:center;font-size:8.8px;color:#B4B9C7;padding:4px 0 0;letter-spacing:.01em}
+
+/* 运行时面板 */
+.inspector{position:sticky;top:0;display:flex;flex-direction:column;gap:12px}
+.ins-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow-sm);overflow:hidden}
+.ins-head{display:flex;align-items:center;gap:7px;padding:11px 13px;border-bottom:1px solid var(--line-2);font-size:12px;font-weight:600}
+.ins-head svg{width:14px;height:14px;stroke:var(--brand);fill:none;stroke-width:1.7}
+.ins-head .tag{margin-left:auto}
+.ins-body{padding:8px 13px 11px}
+.kv{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed #F0F2F7;font-size:11.5px}
+.kv:last-child{border-bottom:0}
+.kv span{color:var(--ink-3)}
+.kv b{font-weight:600;color:var(--ink);font-family:var(--mono);font-size:10.8px;text-align:right}
+.ins-note{padding:10px 13px 12px;font-size:11px;color:var(--ink-3);line-height:1.65;background:#FAFBFD;border-top:1px solid var(--line-2)}
+.ins-note b{color:var(--ink-2)}
+.rules{list-style:none;margin:0;padding:10px 13px 12px;display:flex;flex-direction:column;gap:7px}
+.rules li{display:flex;gap:7px;font-size:11.2px;color:var(--ink-3);line-height:1.5}
+.rules li svg{width:12px;height:12px;stroke:var(--ok);fill:none;stroke-width:2;flex:none;margin-top:2px}
+.rules li b{color:var(--ink-2);font-weight:600}
+.script{padding:10px 13px 12px;font-size:11.2px;color:var(--ink-3);line-height:1.7}
+.script b{color:var(--ink-2)}
+.script ol{margin:5px 0 0;padding-left:16px}
+.script li{margin-bottom:3px}
+
+/* ── 5. 坐席工作台 ─────────────────────────────────────────── */
+.inbox{display:grid;grid-template-columns:286px minmax(0,1fr) 306px;gap:0;flex:1;min-height:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#fff;box-shadow:var(--shadow-sm)}
+.col{min-width:0;display:flex;flex-direction:column;height:100%;min-height:0}
+.col + .col{border-left:1px solid var(--line)}
+.col-head{flex:none;height:50px;display:flex;align-items:center;gap:8px;padding:0 13px;border-bottom:1px solid var(--line-2)}
+.col-head b{font-size:12.5px}
+.col-head .sub{font-size:11px;color:var(--ink-3);margin-left:auto}
+.list-tools{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px;margin:8px 10px;padding:3px;background:#F4F5F9;border:1px solid #EDEFF5;border-radius:8px}
+.seg{font-size:10.5px;color:var(--ink-3);padding:4px 3px;border-radius:6px;white-space:nowrap;text-align:center}
+.seg.on{background:#fff;color:#4B32D6;font-weight:600;box-shadow:var(--shadow-sm)}
+.conv-list{flex:1;min-height:0;overflow:auto;padding:5px}
+.conv{display:flex;gap:9px;padding:9px 9px;border-radius:9px;cursor:pointer;position:relative}
+.conv:hover{background:#FAFBFD}
+.conv.on{background:#F7F5FF;box-shadow:inset 0 0 0 1px #E7E1FD}
+.c-ava{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:10.5px;font-weight:700;color:#fff;letter-spacing:.02em}
+.c-ava.a{background:linear-gradient(135deg,#7C5CF6,#C06BF0)}
+.c-ava.b{background:linear-gradient(135deg,#12B8D6,#4E8CF6)}
+.c-ava.c{background:linear-gradient(135deg,#F08A5D,#E05C8A)}
+.c-ava.d{background:linear-gradient(135deg,#2FAE7E,#12B8A6)}
+.c-body{min-width:0;flex:1}
+.c-top{display:flex;align-items:center;gap:6px}
+.c-top b{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
+.c-top .t{margin-left:auto;font-size:9.5px;color:var(--ink-4);flex:none}
+.c-snip{font-size:10.8px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.c-tags{display:flex;gap:4px;margin-top:4px}
+.c-tags .tag{font-size:9px;line-height:15px;padding:0 5px}
+.unread{min-width:15px;height:15px;border-radius:999px;background:var(--brand);color:#fff;font-size:9px;display:grid;place-items:center;padding:0 4px;flex:none}
+.thread-head{flex:none;height:50px;display:flex;align-items:center;gap:9px;padding:0 14px;border-bottom:1px solid var(--line-2)}
+.thread-head .who b{font-size:12.5px}
+.thread-head .who span{font-size:10.5px;color:var(--ink-3);margin-left:6px}
+.thread-head .acts{margin-left:auto;display:flex;gap:6px}
+.thread{flex:1;min-height:0;overflow:auto;padding:14px 18px 8px;background:
+  radial-gradient(500px 200px at 50% 0,rgba(124,92,246,.035),transparent 70%),#fff}
+.summary{margin:0 auto 14px;max-width:660px;border:1px solid #E4DDFD;border-radius:11px;background:linear-gradient(180deg,#FBFAFF,#fff);padding:11px 13px;box-shadow:0 8px 24px -18px rgba(107,78,245,.5)}
+.summary .s-head{display:flex;align-items:center;gap:6px;font-size:10.5px;color:#5B3FE0;font-weight:600;margin-bottom:5px}
+.summary .s-head svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.8}
+.summary .s-head .tag{margin-left:auto;font-size:9px}
+.summary ul{margin:0;padding-left:15px;font-size:11.3px;color:#3F4659;line-height:1.65}
+.summary li{margin-bottom:2px}
+.summary li b{color:#14172A}
+.summary .s-foot{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;padding-top:7px;border-top:1px dashed #EDE8FD}
+.summary .s-foot .tag{font-size:9.5px;background:#fff}
+.t-msg{display:flex;gap:8px;max-width:660px;margin:0 auto 13px;align-items:flex-start}
+.t-msg.me{flex-direction:row-reverse}
+.t-ava{width:27px;height:27px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:9.5px;font-weight:700;color:#fff}
+.t-ava.bot{background:linear-gradient(135deg,#EAFBFF,#F0EDFE);color:#5B3FE0;border:1px solid #EDEAFB}
+.t-ava.agent{background:linear-gradient(135deg,#7C5CF6,#C06BF0)}
+.t-ava.user{background:linear-gradient(135deg,#12B8D6,#4E8CF6)}
+.t-body{min-width:0;max-width:520px}
+.t-meta{font-size:9.5px;color:var(--ink-4);margin-bottom:2px;display:flex;gap:6px;align-items:center}
+.t-meta b{color:var(--ink-2);font-weight:600;font-size:10.5px}
+.t-bubble{background:#F5F6FA;border:1px solid #EFF0F6;border-radius:10px;border-top-left-radius:3px;padding:8px 10px;font-size:12px;line-height:1.62;color:#22263A}
+.t-msg.me .t-bubble{background:#F3F0FF;border-color:#E7E0FE;border-top-left-radius:10px;border-top-right-radius:3px}
+.t-bubble .cite-row{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+.t-bubble .cite{font-size:9px}
+.sysline{display:flex;align-items:center;gap:7px;justify-content:center;margin:10px auto 14px;font-size:9.8px;color:#8A90A2;max-width:660px}
+.sysline::before,.sysline::after{content:"";height:1px;background:#F0F2F7;flex:1}
+.sysline b{color:#A92A38;font-weight:600}
+.composer2{flex:none;border-top:1px solid var(--line-2);background:#fff;padding:9px 14px 10px}
+.sugg{border:1px solid #E4DDFD;background:#FBFAFF;border-radius:9px;padding:8px 10px;margin-bottom:8px}
+.sugg .s-top{display:flex;align-items:center;gap:6px;font-size:9.8px;color:#5B3FE0;font-weight:600;margin-bottom:4px}
+.sugg .s-top svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.8}
+.sugg .s-top .acts{margin-left:auto;display:flex;gap:5px}
+.sugg .draft{font-size:11.5px;color:#3F4659;line-height:1.62;max-height:66px;overflow:auto}
+.sugg .s-foot{display:flex;gap:4px;margin-top:5px;align-items:center}
+.sugg .s-foot .tag{font-size:9px;background:#fff}
+.input2{display:flex;align-items:flex-end;gap:8px;border:1px solid #E3E6EF;border-radius:9px;padding:6px 6px 6px 10px;background:#FCFCFE}
+.input2 textarea{flex:1;border:0;background:transparent;resize:none;height:22px;max-height:80px;font-size:12px;line-height:1.5;outline:none;padding:2px 0}
+.input2 .send{width:28px;height:28px;border-radius:7px;background:var(--brand);display:grid;place-items:center;flex:none}
+.input2 .send svg{width:13px;height:13px;stroke:#fff;fill:none;stroke-width:2}
+.ctx{flex:1;min-height:0;overflow:auto;padding:12px 13px}
+.ctx-block{margin-bottom:14px}
+.ctx-block .h{font-size:10px;color:var(--ink-4);letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px;font-weight:600}
+.who-card{display:flex;gap:9px;align-items:center;margin-bottom:9px}
+.who-card .c-ava{width:36px;height:36px;font-size:12px}
+.who-card b{display:block;font-size:12.5px}
+.who-card span{font-size:10.5px;color:var(--ink-3)}
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.stat{border:1px solid var(--line-2);border-radius:8px;padding:7px 8px;background:#FCFCFE}
+.stat span{display:block;font-size:9.5px;color:var(--ink-4);margin-bottom:1px}
+.stat b{font-size:12.5px;letter-spacing:-.02em}
+.stat b small{font-size:9px;color:var(--ink-3);font-weight:400;letter-spacing:0}
+.err-item{display:flex;gap:7px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed #F0F2F7}
+.err-item:last-child{border-bottom:0}
+.err-item .mono{font-size:9.5px;color:#A92A38;background:#FDECEE;border-radius:4px;padding:1px 4px;flex:none;margin-top:1px}
+.err-item .e-body{min-width:0}
+.err-item b{display:block;font-size:10.5px;font-weight:600;color:#3F4659}
+.err-item span{font-size:9.5px;color:var(--ink-4)}
+.quick{display:flex;flex-direction:column;gap:5px}
+.quick button{display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:7px;padding:6px 8px;font-size:11px;color:var(--ink-2);background:#fff;text-align:left}
+.quick button:hover{border-color:#D8D2FB;background:#FBFAFF;color:#4B32D6}
+.quick button svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7;opacity:.7}
+.quick button .tag{margin-left:auto;font-size:8.5px;line-height:14px}
+.attr{display:flex;justify-content:space-between;font-size:10.5px;padding:4px 0;color:var(--ink-3);border-bottom:1px dashed #F3F4F9}
+.attr:last-child{border-bottom:0}
+.attr b{color:var(--ink-2);font-weight:500;font-family:var(--mono);font-size:9.8px}
+
+/* ── 6. 知识库 ─────────────────────────────────────────────── */
+.src-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.src{background:#fff;border:1px solid var(--line);border-radius:11px;padding:11px 12px;box-shadow:var(--shadow-sm)}
+.src .s-top{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3);margin-bottom:6px}
+.src .s-top svg{width:13px;height:13px;stroke:var(--ink-3);fill:none;stroke-width:1.7}
+.src .s-top .tag{margin-left:auto;font-size:9px}
+.src b{display:block;font-size:17px;letter-spacing:-.03em;line-height:1.2;font-weight:650}
+.src b small{font-size:10px;color:var(--ink-3);font-weight:400;letter-spacing:0;margin-left:3px}
+.src p{margin:3px 0 0;font-size:10px;color:var(--ink-4)}
+.kb-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(340px,.9fr);gap:14px;align-items:start}
+.kb-table{width:100%;border-collapse:collapse;font-size:11.5px}
+.kb-table th{text-align:left;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-4);font-weight:600;padding:8px 12px;background:#FAFBFD;border-bottom:1px solid var(--line-2)}
+.kb-table td{padding:9px 12px;border-bottom:1px solid #F3F4F9;vertical-align:middle}
+.kb-table tr:last-child td{border-bottom:0}
+.kb-table tr.row{cursor:pointer}
+.kb-table tr.row:hover td{background:#FBFAFF}
+.kb-table tr.on td{background:#F7F5FF}
+.kb-table .doc{display:flex;align-items:center;gap:7px;min-width:0}
+.kb-table .doc svg{width:13px;height:13px;stroke:var(--ink-4);fill:none;stroke-width:1.6;flex:none}
+.kb-table .doc b{font-weight:600;font-size:11.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
+.kb-table .doc span{display:block;font-size:9.5px;color:var(--ink-4);font-weight:400}
+.kb-table .num{font-family:var(--mono);font-size:10.5px;color:var(--ink-2)}
+.kb-table .hit{display:flex;align-items:center;gap:5px}
+.hitbar{width:42px;height:3px;border-radius:2px;background:#EEF0F6;overflow:hidden;flex:none}
+.hitbar i{display:block;height:100%;background:linear-gradient(90deg,#22D3EE,#7C5CF6);border-radius:2px}
+.blocked td{background:#FFFBFC}
+.blocked .doc b{color:#A92A38}
+.kb-side{display:flex;flex-direction:column;gap:12px}
+.test-box{padding:11px 12px 12px}
+.test-input{display:flex;gap:6px;align-items:center;border:1px solid #E3E6EF;border-radius:8px;padding:4px 4px 4px 9px;background:#FCFCFE}
+.test-input input{flex:1;border:0;background:transparent;outline:none;font-size:11.5px;min-width:0}
+.test-input button{width:24px;height:24px;border-radius:6px;background:var(--ink);display:grid;place-items:center;flex:none}
+.test-input button svg{width:12px;height:12px;stroke:#fff;fill:none;stroke-width:2}
+.test-meta{display:flex;align-items:center;gap:6px;font-size:9.5px;color:var(--ink-4);margin:7px 0 2px}
+.chunk{padding:8px 0;border-bottom:1px dashed #F0F2F7}
+.chunk:last-child{border-bottom:0;padding-bottom:2px}
+.chunk .ch-top{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--ink-3);margin-bottom:2px}
+.chunk .ch-top b{color:var(--ink-2);font-weight:600;font-size:10.5px}
+.chunk .score{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:#0B7A55;background:#EAF7F1;border-radius:4px;padding:0 4px}
+.chunk p{margin:0;font-size:10.8px;color:#4A5165;line-height:1.58}
+.chunk p em{font-style:normal;background:#FFF3D6;padding:0 1px;border-radius:2px}
+.gap{padding:8px 12px;border-bottom:1px solid #F3F4F9;display:flex;gap:8px;align-items:flex-start}
+.gap:last-child{border-bottom:0}
+.gap .g-num{font-family:var(--mono);font-size:9px;color:var(--brand-2);background:#F0EDFE;border-radius:4px;padding:1px 4px;flex:none;margin-top:1px}
+.gap .g-body{min-width:0;flex:1}
+.gap b{display:block;font-size:11.2px;font-weight:500;color:#22263A;line-height:1.5}
+.gap span{font-size:9.5px;color:var(--ink-4)}
+.gap button{font-size:9.5px;color:var(--brand-2);border:1px solid #E4DDFD;border-radius:5px;padding:2px 5px;flex:none;background:#FBFAFF}
+.gap button:hover{background:#F1EEFE}
+.callout{display:flex;gap:9px;align-items:flex-start;margin-top:14px;border:1px solid #F3E3C6;background:#FFFCF5;border-radius:10px;padding:10px 12px}
+.callout svg{width:15px;height:15px;stroke:#B7791F;fill:none;stroke-width:1.8;flex:none;margin-top:1px}
+.callout b{display:block;font-size:11.5px;color:#7A4F0D;margin-bottom:1px}
+.callout p{margin:0;font-size:10.8px;color:#8A6A33;line-height:1.6}
+
+/* ── 7. 数据看板 ───────────────────────────────────────────── */
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:11px;padding:11px 12px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
+.kpi::after{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--grad);opacity:.7}
+.kpi span{display:block;font-size:10px;color:var(--ink-3);margin-bottom:3px}
+.kpi b{font-size:21px;letter-spacing:-.035em;line-height:1.2;font-weight:660}
+.kpi b small{font-size:10.5px;font-weight:400;color:var(--ink-3);letter-spacing:0;margin-left:2px}
+.kpi em{display:block;font-style:normal;font-size:9.5px;color:var(--ink-4);margin-top:3px}
+.kpi em.up{color:#0B7A55}
+.kpi em.down{color:#A92A38}
+.charts{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,.85fr);gap:14px;margin-bottom:14px}
+.chart-pad{padding:10px 14px 12px}
+.legend{display:flex;gap:12px;align-items:center;font-size:9.5px;color:var(--ink-3)}
+.legend i{width:7px;height:7px;border-radius:2px;display:inline-block;margin-right:4px}
+.line-chart{width:100%;height:186px;display:block}
+.bar-list{padding:11px 14px 12px;display:flex;flex-direction:column;gap:9px}
+.bar-row{display:grid;grid-template-columns:74px 1fr 34px;gap:8px;align-items:center;font-size:10.5px;color:var(--ink-2)}
+.bar-track{height:7px;border-radius:4px;background:#F1F3F8;overflow:hidden}
+.bar-fill{height:100%;border-radius:4px;background:linear-gradient(90deg,#22D3EE,#7C5CF6)}
+.bar-fill.b2{background:linear-gradient(90deg,#7C5CF6,#C06BF0)}
+.bar-fill.b3{background:linear-gradient(90deg,#C06BF0,#FF8FC7)}
+.bar-fill.b4{background:linear-gradient(90deg,#22D3EE,#12B8D6)}
+.bar-fill.b5{background:linear-gradient(90deg,#98A2B3,#C3C9D6)}
+.bar-row .n{text-align:right;font-family:var(--mono);font-size:9.8px;color:var(--ink-3)}
+.bottom-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,.75fr);gap:14px}
+.gap-table{width:100%;border-collapse:collapse;font-size:11.2px}
+.gap-table th{text-align:left;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-4);font-weight:600;padding:7px 12px;background:#FAFBFD;border-bottom:1px solid var(--line-2)}
+.gap-table td{padding:8px 12px;border-bottom:1px solid #F3F4F9;vertical-align:middle}
+.gap-table tr:last-child td{border-bottom:0}
+.gap-table b{font-weight:600;font-size:11.3px}
+.gap-table .mono{font-size:9.5px;color:var(--ink-3)}
+.gap-table .tag{font-size:9px}
+.cost{padding:11px 14px 13px}
+.cost-bar{display:flex;height:20px;border-radius:6px;overflow:hidden;margin:8px 0 10px}
+.cost-bar i{display:block;height:100%}
+.cost-bar i:nth-child(1){background:#7C5CF6;width:46%}
+.cost-bar i:nth-child(2){background:#22D3EE;width:12%}
+.cost-bar i:nth-child(3){background:#E4E7F0;width:42%}
+.cost-legend{display:flex;flex-direction:column;gap:5px;font-size:10.5px;color:var(--ink-3)}
+.cost-legend div{display:flex;align-items:center;gap:6px}
+.cost-legend i{width:7px;height:7px;border-radius:2px}
+.cost-legend b{margin-left:auto;color:var(--ink-2);font-weight:600;font-family:var(--mono);font-size:9.8px}
+.cost-note{margin-top:9px;padding-top:8px;border-top:1px dashed #F0F2F7;font-size:10px;color:var(--ink-4);line-height:1.55}
+
+/* ── 8. 响应式 ─────────────────────────────────────────────── */
+@media (max-width:1320px){
+  .demo-grid{grid-template-columns:minmax(0,1fr) 288px}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+}
+@media (max-width:1180px){
+  .app{grid-template-columns:64px minmax(0,1fr)}
+  .brand b,.brand span,.nav-label,.nav button .label,.nav button .kbd,.rail-foot{display:none}
+  .brand{justify-content:center;padding:6px 0 16px}
+  .nav button{justify-content:center;padding:10px}
+  .demo-grid{grid-template-columns:1fr}
+  .inspector{position:static;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .inbox{grid-template-columns:250px minmax(0,1fr)}
+  .inbox .col.ctxcol{display:none}
+  .src-row{grid-template-columns:repeat(2,1fr)}
+  .kb-grid,.charts,.bottom-grid{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="gA" x1="6" y1="6" x2="22" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#35D6F0"/><stop offset="1" stop-color="#7C5CF6"/>
+    </linearGradient>
+    <linearGradient id="gB" x1="25" y1="10" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CF6"/><stop offset="1" stop-color="#FF8FC7"/>
+    </linearGradient>
+  </defs>
+</svg>
+
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/>
+        <path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/>
+      </svg>
+      <div><b>apiduo</b><span>Support OS</span></div>
+    </div>
+
+    <div class="nav-label">工作台</div>
+    <nav class="nav">
+      <button data-nav="widget" class="active" title="访客端">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="label">访客端</span><span class="kbd">1</span>
+      </button>
+      <button data-nav="inbox" title="坐席工作台">
+        <svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        <span class="label">坐席工作台</span><span class="kbd">2</span>
+      </button>
+      <button data-nav="kb" title="知识库">
+        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span class="label">知识库</span><span class="kbd">3</span>
+      </button>
+      <button data-nav="metrics" title="数据看板">
+        <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        <span class="label">数据看板</span><span class="kbd">4</span>
+      </button>
+    </nav>
+
+    <div class="nav-label" style="margin-top:12px">运营</div>
+    <nav class="nav">
+      <button title="内容缺口（原型内未展开）">
+        <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+        <span class="label">内容缺口</span><span class="tag danger" style="margin-left:auto;font-size:8.5px;line-height:14px">12</span>
+      </button>
+      <button title="评测集（原型内未展开）">
+        <svg viewBox="0 0 24 24"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span class="label">评测集</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="env"><i></i>预发环境</div>
+      <div class="mono">support.jieapi.com</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb">
+        <span>智能客服</span><span class="sep">/</span><b id="crumbTitle">访客端</b>
+        <span class="tag brand" style="margin-left:6px" id="crumbTag">AI 接待</span>
+      </div>
+      <div class="top-right">
+        <span class="demo-pill"><i></i>演示数据 · 非真实计费</span>
+        <button class="btn sm" data-toast="演示原型：数据为构造，交互可点；落地形态见 support-bot-solution.md">评审说明</button>
+        <div class="avatar-sm">AP</div>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- ══════════════ 1. 访客端 ══════════════ -->
+      <section class="view active" id="view-widget">
+        <div class="view-head">
+          <div>
+            <h1>访客端：把「敢信」做进回答里</h1>
+            <p>嵌入定价页与控制台右下角。事实类问题直查接口，知识类问题带引用；解决不了就带上下文转人工。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="resetChat">
+              <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+              重置对话
+            </button>
+            <button class="btn primary" data-nav="inbox">看转人工后的工作台 →</button>
+          </div>
+        </div>
+
+        <div class="demo-grid">
+          <div class="site">
+            <div class="browser">
+              <div class="dots"><i></i><i></i><i></i></div>
+              <div class="url">
+                <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                jieapi.com/pricing
+              </div>
+              <div style="width:44px"></div>
+            </div>
+
+            <div class="site-body">
+              <div class="site-nav">
+                <div class="lock">
+                  <svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg>
+                  apiduo
+                </div>
+                <div class="links"><span class="on">模型广场</span><span>价格</span><span>文档</span><span>MCP</span></div>
+                <div class="right"><span class="ghost-btn">登录</span><span class="solid-btn">控制台</span></div>
+              </div>
+
+              <div class="hero">
+                <div class="eyebrow">按量计费 · 不绑卡 · 余额永久有效</div>
+                <h2>一个 Key，调用<em>全球主流模型</em></h2>
+                <p>文本、图片、视频、工具统一入口。模型广场实时标价，渠道自动路由，失败不计费。</p>
+                <div class="hero-meta">
+                  <span><i></i>渠道健康 99.98%</span>
+                  <span><i></i>价格每 5 分钟同步</span>
+                  <span><i></i>OpenAI 兼容</span>
+                </div>
+              </div>
+
+              <div class="price-row">
+                <div class="price-card">
+                  <b>deepseek-v4-flash</b>
+                  <div class="num">¥1<small> / 百万 tokens</small></div>
+                  <div class="desc">日常问答、长上下文</div>
+                </div>
+                <div class="price-card hot">
+                  <b>gemini-3-pro-image</b>
+                  <div class="num">¥0.36<small> / 张</small></div>
+                  <div class="desc">图生图、多图融合</div>
+                </div>
+                <div class="price-card">
+                  <b>seedance-1-5-pro</b>
+                  <div class="num">¥0.9<small> / 条</small></div>
+                  <div class="desc">首尾帧、5–10 秒</div>
+                </div>
+              </div>
+
+              <div class="mini-table">
+                <div class="tr"><span>模型</span><span>模态</span><span>上下文</span><span>状态</span></div>
+                <div class="tr"><span class="mod">deepseek-v4-flash</span><span>文本</span><span>128k</span><span style="color:#0B7A55">正常</span></div>
+                <div class="tr"><span class="mod">gemini-3-pro-image</span><span>图生图</span><span>32k</span><span style="color:#0B7A55">正常</span></div>
+                <div class="tr"><span class="mod">seedance-1-5-pro</span><span>视频</span><span>—</span><span style="color:#B7791F">波动</span></div>
+              </div>
+              <div class="site-fade"></div>
+            </div>
+
+            <!-- Widget -->
+            <div class="widget" id="widget">
+              <div class="w-head">
+                <div class="w-ava">
+                  <svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg>
+                </div>
+                <div class="w-id">
+                  <b>apiduo 助手</b>
+                  <span><i></i><span id="wStatus">AI 接待中 · 事实类问题直查接口</span></span>
+                </div>
+                <div class="w-actions">
+                  <button class="w-handoff" id="handoffBtn">转人工</button>
+                  <button class="w-icon" aria-label="最小化" data-toast="原型不收起组件；真实形态可最小化为气泡"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+                </div>
+              </div>
+
+              <div class="w-body" id="chatBody">
+                <div class="w-day">今天 01:47</div>
+                <div class="msg bot">
+                  <div class="m-ava"><svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg></div>
+                  <div>
+                    <div class="bubble bot">
+                      <p>我是 apiduo 助手。价格、模型能力、接入、报错都能问；涉及账号和退款，我会直接转人工。</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="w-composer">
+                <div class="chips" id="chips">
+                  <button class="chip" data-q="error">图片接口 502 怎么排查</button>
+                  <button class="chip" data-q="price">gemini-3-pro-image 多少钱</button>
+                  <button class="chip" data-q="sdk">OpenAI SDK 怎么接</button>
+                </div>
+                <div class="w-input">
+                  <textarea id="chatInput" rows="1" placeholder="描述你的问题，或粘贴报错…"></textarea>
+                  <button class="w-send" id="sendBtn" aria-label="发送">
+                    <svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                  </button>
+                </div>
+                <div class="w-foot">AI 生成，请核对引用与数据时间 · 失败请求按规则不计费</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 运行时面板 -->
+          <aside class="inspector">
+            <div class="ins-card">
+              <div class="ins-head">
+                <svg viewBox="0 0 24 24"><path d="M12 2v4"/><path d="M12 18v4"/><path d="m4.93 4.93 2.83 2.83"/><path d="m16.24 16.24 2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="m4.93 19.07 2.83-2.83"/><path d="m16.24 7.76 2.83-2.83"/></svg>
+                本次请求运行时
+                <span class="tag" id="insState">AI 接待中</span>
+              </div>
+              <div class="ins-body">
+                <div class="kv"><span>意图</span><b id="insIntent">—</b></div>
+                <div class="kv"><span>置信度</span><b id="insConf">—</b></div>
+                <div class="kv"><span>检索</span><b id="insRetrieval">—</b></div>
+                <div class="kv"><span>工具</span><b id="insTool">—</b></div>
+                <div class="kv"><span>模型</span><b id="insModel">deepseek-v4-flash</b></div>
+                <div class="kv"><span>tokens</span><b id="insTokens">—</b></div>
+                <div class="kv"><span>成本</span><b id="insCost">—</b></div>
+                <div class="kv"><span>首字</span><b id="insLatency">—</b></div>
+              </div>
+              <div class="ins-note">
+                <b>事实类不生成：</b>价格、模型清单、余额、渠道状态都由工具返回字符串，模型只负责组织语言。
+              </div>
+            </div>
+
+            <div class="ins-card">
+              <div class="ins-head" style="border-bottom:0;padding-bottom:6px">
+                <svg viewBox="0 0 24 24"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                三条硬规则
+              </div>
+              <ul class="rules">
+                <li><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span><b>价格不进向量库</b>，只走价目接口，缓存 ≤ 60s</span></li>
+                <li><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span><b>知识必须带引用</b>，低于阈值就拒答，不猜</span></li>
+                <li><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span><b>越界立刻转人</b>，上下文卡随会话一起过去</span></li>
+              </ul>
+              <div class="ins-note" style="border-top:1px solid var(--line-2)">
+                <b>身份：</b>匿名访客只能查公开信息；登录态由 BFF 签发 30 分钟 JWT，<span class="mono">sub</span> 绑定用户，模型无法传 user_id。
+              </div>
+            </div>
+
+            <div class="ins-card">
+              <div class="ins-head" style="border-bottom:0;padding-bottom:6px">
+                <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                评审路径
+              </div>
+              <div class="script">
+                <b>按顺序点：</b>
+                <ol>
+                  <li>三个建议问题，看三种回答结构</li>
+                  <li>「转人工」，看状态与上下文卡</li>
+                  <li>切到工作台，看坐席接手</li>
+                  <li>知识库里的「已拦截」那一行</li>
+                </ol>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ══════════════ 2. 坐席工作台 ══════════════ -->
+      <section class="view" id="view-inbox">
+        <div class="view-head">
+          <div>
+            <h1>坐席工作台：接手时，不用再问一遍</h1>
+            <p>会话事实源是 Chatwoot。AI 只做摘要、建议与上下文卡，不替坐席执行写操作。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" data-toast="已全部标记已读（原型占位）">全部标记已读</button>
+            <button class="btn primary" data-toast="已打开新建工单（原型占位）">新建工单</button>
+          </div>
+        </div>
+
+        <div class="inbox">
+          <!-- 列表 -->
+          <div class="col">
+            <div class="col-head"><b>会话</b><span class="sub">12 待处理</span></div>
+            <div class="list-tools">
+              <button class="seg on">待接入 3</button>
+              <button class="seg">我的 5</button>
+              <button class="seg">AI 处理中 4</button>
+            </div>
+            <div class="conv-list">
+              <div class="conv on">
+                <div class="c-ava a">李</div>
+                <div class="c-body">
+                  <div class="c-top"><b>李明</b><span class="t">1 分钟</span></div>
+                  <div class="c-snip">这个 502 已经第三次了，key 换过还是不行…</div>
+                  <div class="c-tags"><span class="tag danger">需人工</span><span class="tag">图片</span></div>
+                </div>
+                <span class="unread">2</span>
+              </div>
+              <div class="conv">
+                <div class="c-ava b">王</div>
+                <div class="c-body">
+                  <div class="c-top"><b>王倩</b><span class="t">6 分钟</span></div>
+                  <div class="c-snip">发票抬头写错了，能重开吗？</div>
+                  <div class="c-tags"><span class="tag warn">事务</span><span class="tag">发票</span></div>
+                </div>
+                <span class="unread">1</span>
+              </div>
+              <div class="conv">
+                <div class="c-ava c">陈</div>
+                <div class="c-body">
+                  <div class="c-top"><b>陈默</b><span class="t">12 分钟</span></div>
+                  <div class="c-snip">seedance 首尾帧能分别指定吗</div>
+                  <div class="c-tags"><span class="tag brand">AI 已答</span><span class="tag">视频</span></div>
+                </div>
+              </div>
+              <div class="conv">
+                <div class="c-ava d">赵</div>
+                <div class="c-body">
+                  <div class="c-top"><b>赵一鸣</b><span class="t">18 分钟</span></div>
+                  <div class="c-snip">分组倍率是按哪个顺序叠加的？</div>
+                  <div class="c-tags"><span class="tag brand">AI 已答</span><span class="tag">计费</span></div>
+                </div>
+              </div>
+              <div class="conv">
+                <div class="c-ava b">周</div>
+                <div class="c-body">
+                  <div class="c-top"><b>周然</b><span class="t">27 分钟</span></div>
+                  <div class="c-snip">控制台登录不上，提示 security proof</div>
+                  <div class="c-tags"><span class="tag danger">账号安全</span></div>
+                </div>
+              </div>
+              <div class="conv">
+                <div class="c-ava a">吴</div>
+                <div class="c-body">
+                  <div class="c-top"><b>吴桐</b><span class="t">41 分钟</span></div>
+                  <div class="c-snip">想确认 claude-sonnet-4.5 的上下文</div>
+                  <div class="c-tags"><span class="tag">模型能力</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 会话 -->
+          <div class="col">
+            <div class="thread-head">
+              <div class="who"><b>李明</b><span>#4821 · Pro · 来自 /pricing</span></div>
+              <div class="acts">
+                <button class="btn sm" id="backToBot">退回 AI</button>
+                <button class="btn sm brand" id="takeOver">接管会话</button>
+              </div>
+            </div>
+
+            <div class="thread" id="thread">
+              <div class="summary">
+                <div class="s-head">
+                  <svg viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+                  AI 摘要 · 置信度 0.91
+                  <span class="tag warn">需人工：涉及计费</span>
+                </div>
+                <ul>
+                  <li><b>问题：</b>gemini-3-pro-image 连续 502，换 Key 无效，用户怀疑重复扣费</li>
+                  <li><b>判断：</b>上游内容策略拦截（IMAGE_RECITATION），非鉴权问题</li>
+                  <li><b>已尝试：</b>换 Key ✗ · 换模型 ✗ · 缩短提示词 ✓（第 3 次成功）</li>
+                  <li><b>建议：</b>核对 request_id 计费状态 → 补偿 1 次 → 给提示词模板</li>
+                </ul>
+                <div class="s-foot">
+                  <span class="tag">引用 2 篇</span>
+                  <span class="tag">渠道 #49 正常</span>
+                  <span class="tag">余额 ¥86.40</span>
+                  <span class="tag">近 7 日 502 × 6</span>
+                </div>
+              </div>
+
+              <div class="sysline"><b>13:42</b> AI 判定需人工 · 用户提到扣费</div>
+
+              <div class="t-msg me">
+                <div class="t-ava user">李</div>
+                <div class="t-body">
+                  <div class="t-meta"><b>李明</b><span>13:40</span></div>
+                  <div class="t-bubble">这个 502 已经第三次了，我 key 换过，还是不行。刚才那几次是不是也扣钱了？</div>
+                </div>
+              </div>
+
+              <div class="t-msg">
+                <div class="t-ava bot">AI</div>
+                <div class="t-body">
+                  <div class="t-meta"><b>apiduo 助手</b><span>13:41 · 0.8s</span></div>
+                  <div class="t-bubble">
+                    不是 Key 的问题：上游没有出图，finishReason=IMAGE_RECITATION。先换提示词，别连续重试。
+                    <div class="cite-row">
+                      <span class="cite">图片协议契约 §4.2</span>
+                      <span class="cite">错误码与处置 · 502</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="t-msg">
+                <div class="t-ava agent">张</div>
+                <div class="t-body">
+                  <div class="t-meta"><b>张倩（我）</b><span>13:45</span></div>
+                  <div class="t-bubble">我看了一下：三次里两次未计费、一次已计费，我给你补 1 次额度。后续同类 502 先换提示词，不要连点重试。</div>
+                </div>
+              </div>
+
+              <div class="sysline">用户正在输入…</div>
+            </div>
+
+            <div class="composer2">
+              <div class="sugg" id="sugg">
+                <div class="s-top">
+                  <svg viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+                  AI 建议回复 · 引用 2 条
+                  <span class="acts">
+                    <button class="btn sm" id="regen">重写</button>
+                    <button class="btn sm brand" id="accept">采纳</button>
+                  </span>
+                </div>
+                <div class="draft" id="draft">已核对 request_id：三次中 2 次未计费、1 次计费，已补 1 次额度。后续同类 502 先换提示词（去掉「重绘 / repaint」），不要连点重试；还不行直接回我。</div>
+                <div class="s-foot">
+                  <span class="tag">引用：计费规则 §3</span>
+                  <span class="tag">引用：图片协议契约 §4.2</span>
+                  <span class="tag ok">未执行写操作</span>
+                </div>
+              </div>
+              <div class="input2">
+                <textarea id="agentInput" rows="1" placeholder="回复李明…"></textarea>
+                <button class="send" id="agentSend" aria-label="发送">
+                  <svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 客户 360 -->
+          <div class="col ctxcol">
+            <div class="col-head"><b>客户 360</b><span class="sub">只读</span></div>
+            <div class="ctx">
+              <div class="ctx-block">
+                <div class="who-card">
+                  <div class="c-ava a">李</div>
+                  <div><b>李明</b><span>uid 10231 · Pro · 注册 94 天</span></div>
+                </div>
+                <div class="stat-grid">
+                  <div class="stat"><span>余额</span><b>¥86.40</b></div>
+                  <div class="stat"><span>近 30 天消费</span><b>¥1,284</b></div>
+                  <div class="stat"><span>今日请求</span><b>1,204</b></div>
+                  <div class="stat"><span>错误率</span><b>3.8<small>%</small></b></div>
+                </div>
+              </div>
+
+              <div class="ctx-block">
+                <div class="h">最近错误</div>
+                <div class="err-item"><span class="mono">502</span><div class="e-body"><b>upstream returned no image</b><span>01:31 · gemini-3-pro-image × 6</span></div></div>
+                <div class="err-item"><span class="mono">429</span><div class="e-body"><b>rate limit exceeded</b><span>00:58 · 并发超出 × 2</span></div></div>
+                <div class="err-item"><span class="mono">200</span><div class="e-body"><b>image generated</b><span>01:40 · 第 3 次重试成功</span></div></div>
+              </div>
+
+              <div class="ctx-block">
+                <div class="h">快捷动作</div>
+                <div class="quick">
+                  <button data-toast="补偿单已创建，等待审批（写操作需二次确认）">
+                    <svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                    补偿额度<span class="tag warn">需审批</span>
+                  </button>
+                  <button data-toast="已打开发送重置链接确认（不会直接改密码）">
+                    <svg viewBox="0 0 24 24"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+                    重置令牌<span class="tag">需本人</span>
+                  </button>
+                  <button data-toast="已升级为 P2 工单，并关联 request_id">
+                    <svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                    升级工单
+                  </button>
+                </div>
+              </div>
+
+              <div class="ctx-block">
+                <div class="h">会话属性</div>
+                <div class="attr"><span>来源</span><b>/pricing → Widget</b></div>
+                <div class="attr"><span>设备</span><b>macOS · Chrome 141</b></div>
+                <div class="attr"><span>首次访问</span><b>2026-11-26 22:14</b></div>
+                <div class="attr"><span>Chatwoot</span><b>#4821 · open</b></div>
+                <div class="attr"><span>trace</span><b>lf_9f2c81</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══════════════ 3. 知识库 ══════════════ -->
+      <section class="view" id="view-kb">
+        <div class="view-head">
+          <div>
+            <h1>知识运营：白名单、引用率、内容缺口</h1>
+            <p>内容与事实分开治理。文档走白名单同步，价格与模型清单永远走接口；未命中问题每周变成内容任务。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="syncBtn">
+              <svg viewBox="0 0 24 24"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+              从 docs 同步
+            </button>
+            <button class="btn primary" data-toast="已打开新建知识库文档（原型占位）">新建文档</button>
+          </div>
+        </div>
+
+        <div class="src-row">
+          <div class="src">
+            <div class="s-top">
+              <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              docs/public
+              <span class="tag ok">已同步</span>
+            </div>
+            <b>312<small>篇</small></b>
+            <p>2 分钟前 · 1,846 个片段</p>
+          </div>
+          <div class="src">
+            <div class="s-top">
+              <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+              模型能力描述
+              <span class="tag brand">实时</span>
+            </div>
+            <b>148<small>个模型</small></b>
+            <p>仅描述字段入库 · 价格走工具</p>
+          </div>
+          <div class="src">
+            <div class="s-top">
+              <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              公告与变更
+              <span class="tag ok">已同步</span>
+            </div>
+            <b>36<small>条</small></b>
+            <p>今天 00:10 · 历史公告保留</p>
+          </div>
+          <div class="src">
+            <div class="s-top">
+              <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+              故障规则表
+              <span class="tag warn">人工策展</span>
+            </div>
+            <b>38<small>条</small></b>
+            <p>现象 → 根因 → 处置 · 周更</p>
+          </div>
+        </div>
+
+        <div class="kb-grid">
+          <div class="panel">
+            <div class="card-title">文档与片段<span class="sub">按 7 日引用排序</span></div>
+            <table class="kb-table">
+              <thead><tr><th>文档</th><th>来源</th><th>片段</th><th>7 日引用</th><th>状态</th></tr></thead>
+              <tbody>
+                <tr class="row on" data-doc="contract">
+                  <td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>图片协议契约</b><span>docs/public/image-endpoint-contract.md</span></div></div></td>
+                  <td><span class="tag">公开文档</span></td>
+                  <td class="num">42</td>
+                  <td><div class="hit"><span class="num">186</span><span class="hitbar"><i style="width:92%"></i></span></div></td>
+                  <td><span class="tag ok">已索引</span></td>
+                </tr>
+                <tr class="row" data-doc="errors">
+                  <td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>错误码与处置</b><span>docs/public/error-codes.md</span></div></div></td>
+                  <td><span class="tag">公开文档</span></td>
+                  <td class="num">28</td>
+                  <td><div class="hit"><span class="num">143</span><span class="hitbar"><i style="width:78%"></i></span></div></td>
+                  <td><span class="tag ok">已索引</span></td>
+                </tr>
+                <tr class="row" data-doc="sdk">
+                  <td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>接入指南 · OpenAI SDK</b><span>docs/public/sdk-openai.md</span></div></div></td>
+                  <td><span class="tag">公开文档</span></td>
+                  <td class="num">19</td>
+                  <td><div class="hit"><span class="num">97</span><span class="hitbar"><i style="width:56%"></i></span></div></td>
+                  <td><span class="tag ok">已索引</span></td>
+                </tr>
+                <tr class="row" data-doc="billing">
+                  <td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>计费规则（公开节选）</b><span>docs/apiduo/billing-rules.md</span></div></div></td>
+                  <td><span class="tag warn">白名单</span></td>
+                  <td class="num">12</td>
+                  <td><div class="hit"><span class="num">61</span><span class="hitbar"><i style="width:38%"></i></span></div></td>
+                  <td><span class="tag warn">需复核</span></td>
+                </tr>
+                <tr class="row" data-doc="draft">
+                  <td><div class="doc"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><div><b>seedance 首尾帧说明</b><span>未命中生成 · 草稿</span></div></div></td>
+                  <td><span class="tag brand">AI 草稿</span></td>
+                  <td class="num">—</td>
+                  <td><div class="hit"><span class="num">0</span><span class="hitbar"><i style="width:2%"></i></span></div></td>
+                  <td><span class="tag">待评审</span></td>
+                </tr>
+                <tr class="blocked">
+                  <td><div class="doc"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><div><b>渠道运维手册（ops-hosts）</b><span>命中白名单拦截规则</span></div></div></td>
+                  <td><span class="tag">内部</span></td>
+                  <td class="num">—</td>
+                  <td><div class="hit"><span class="num">已拒绝</span></div></td>
+                  <td><span class="tag danger">已拦截</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="kb-side">
+            <div class="panel">
+              <div class="card-title">检索测试<span class="sub">混合检索 → rerank</span></div>
+              <div class="test-box">
+                <div class="test-input">
+                  <input id="kbQuery" value="图片 502 没有出图">
+                  <button id="kbSearch" aria-label="检索">
+                    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                  </button>
+                </div>
+                <div class="test-meta"><span id="kbMeta">3 条命中 · 62 ms</span><span style="margin-left:auto" class="mono">top_k=4 · rerank=on</span></div>
+                <div id="kbChunks">
+                  <div class="chunk">
+                    <div class="ch-top"><b>图片协议契约 §4.2</b><span class="score">0.84</span></div>
+                    <p>上游返回 <em>finishReason=IMAGE_RECITATION</em> 时不会产生图片，网关按内容策略拒绝处理，不写入计费。</p>
+                  </div>
+                  <div class="chunk">
+                    <div class="ch-top"><b>错误码与处置 · 502</b><span class="score">0.79</span></div>
+                    <p><em>upstream returned no image</em> 表示上游未产出图片，优先检查提示词是否触发内容策略，而不是更换 Key。</p>
+                  </div>
+                  <div class="chunk">
+                    <div class="ch-top"><b>故障复盘 2026-11-25</b><span class="score">0.61</span></div>
+                    <p>纯几何垫图 + 「repaint」、纯色底单个色块这类极简提示，都会稳定触发拦截。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="card-title">未命中队列<span class="sub">本周 12 条</span></div>
+              <div class="gap">
+                <span class="g-num">12×</span>
+                <div class="g-body"><b>seedance 2.0 首帧和尾帧能分别指定吗</b><span>视频 · 建议补文档</span></div>
+                <button data-toast="已生成 FAQ 草稿，进入待评审">生成草稿</button>
+              </div>
+              <div class="gap">
+                <span class="g-num">9×</span>
+                <div class="g-body"><b>发票怎么开，能开专票吗</b><span>事务 · 已转人工</span></div>
+                <button data-toast="已标记为人工事务，不生成答案">标记</button>
+              </div>
+              <div class="gap">
+                <span class="g-num">7×</span>
+                <div class="g-body"><b>分组倍率和模型倍率谁先算</b><span>计费 · 文档有歧义</span></div>
+                <button data-toast="已创建文档修订任务">修订</button>
+              </div>
+              <div class="gap" style="border-bottom:0">
+                <span class="g-num">4×</span>
+                <div class="g-body"><b>claude-sonnet-4.5 支不支持图片输入</b><span>模型能力 · 应走工具</span></div>
+                <button data-toast="已加入模型描述校验队列">校验</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout">
+          <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+          <div>
+            <b>价格、模型清单、余额、渠道状态不进向量库</b>
+            <p>这四类问题由只读工具直查，缓存上限 60 秒；模型只负责把工具返回的字符串放进句子里。上图「渠道运维手册」被拦截，是因为它以 <span class="mono">ops-</span> 开头且不在公开白名单——这类文档一旦入库，用户问一句「你们后端在哪」就可能被检索出来。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══════════════ 4. 数据看板 ══════════════ -->
+      <section class="view" id="view-metrics">
+        <div class="view-head">
+          <div>
+            <h1>数据看板：把「自助解决率」算诚实</h1>
+            <p>近 7 日演示数据。自助解决 = 24h 内无重复提问 + 未转人工 + CSAT ≥ 4，不含「用户放弃」。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn">近 7 日</button>
+            <button class="btn primary" data-toast="已导出 CSV（原型占位）">导出</button>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi"><span>会话量</span><b>1,842</b><em class="up">↑ 12.4% 环比</em></div>
+          <div class="kpi"><span>自助解决率</span><b>68.4<small>%</small></b><em class="up">↑ 6.1pt</em></div>
+          <div class="kpi"><span>转人工率</span><b>22.1<small>%</small></b><em class="down">↓ 3.8pt</em></div>
+          <div class="kpi"><span>首字延迟 P95</span><b>1.18<small>s</small></b><em>含检索与工具</em></div>
+          <div class="kpi"><span>成本 / 会话</span><b>¥0.028</b><em>模型 + 检索</em></div>
+          <div class="kpi"><span>CSAT</span><b>4.6<small>/5</small></b><em>回收率 31%</em></div>
+        </div>
+
+        <div class="charts">
+          <div class="panel">
+            <div class="card-title">
+              会话量与自助解决率
+              <div class="legend"><span><i style="background:#DCD5FD"></i>会话量</span><span><i style="background:#6B4EF5"></i>自助率</span></div>
+            </div>
+            <div class="chart-pad">
+              <svg class="line-chart" viewBox="0 0 660 186" preserveAspectRatio="none" aria-label="7 日会话量与自助率">
+                <g stroke="#F0F2F7" stroke-width="1">
+                  <line x1="0" y1="26" x2="660" y2="26"/><line x1="0" y1="72" x2="660" y2="72"/>
+                  <line x1="0" y1="118" x2="660" y2="118"/><line x1="0" y1="164" x2="660" y2="164"/>
+                </g>
+                <g fill="#DCD5FD">
+                  <rect x="26" y="92" width="34" height="72" rx="3"/><rect x="118" y="82" width="34" height="82" rx="3"/>
+                  <rect x="210" y="98" width="34" height="66" rx="3"/><rect x="302" y="74" width="34" height="90" rx="3"/>
+                  <rect x="394" y="66" width="34" height="98" rx="3"/><rect x="486" y="56" width="34" height="108" rx="3"/>
+                  <rect x="578" y="46" width="34" height="118" rx="3"/>
+                </g>
+                <polyline fill="none" stroke="#6B4EF5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                  points="43,104 135,96 227,92 319,84 411,78 503,66 595,58"/>
+                <g fill="#fff" stroke="#6B4EF5" stroke-width="2">
+                  <circle cx="43" cy="104" r="3.2"/><circle cx="135" cy="96" r="3.2"/><circle cx="227" cy="92" r="3.2"/>
+                  <circle cx="319" cy="84" r="3.2"/><circle cx="411" cy="78" r="3.2"/><circle cx="503" cy="66" r="3.2"/>
+                  <circle cx="595" cy="58" r="3.2"/>
+                </g>
+                <g fill="#9AA0B2" font-size="9.5" text-anchor="middle">
+                  <text x="43" y="182">11-21</text><text x="135" y="182">11-22</text><text x="227" y="182">11-23</text>
+                  <text x="319" y="182">11-24</text><text x="411" y="182">11-25</text><text x="503" y="182">11-26</text>
+                  <text x="595" y="182">今天</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="card-title">意图分布<span class="sub">按会话数</span></div>
+            <div class="bar-list">
+              <div class="bar-row"><span>报错诊断</span><div class="bar-track"><div class="bar-fill" style="width:88%"></div></div><span class="n">34%</span></div>
+              <div class="bar-row"><span>计费价格</span><div class="bar-track"><div class="bar-fill b2" style="width:67%"></div></div><span class="n">26%</span></div>
+              <div class="bar-row"><span>接入方式</span><div class="bar-track"><div class="bar-fill b3" style="width:47%"></div></div><span class="n">18%</span></div>
+              <div class="bar-row"><span>模型能力</span><div class="bar-track"><div class="bar-fill b4" style="width:36%"></div></div><span class="n">14%</span></div>
+              <div class="bar-row"><span>账号事务</span><div class="bar-track"><div class="bar-fill b5" style="width:21%"></div></div><span class="n">8%</span></div>
+            </div>
+            <div class="cost-note" style="margin:10px 14px 0;padding-top:9px">
+              报错诊断占比最高，也最适合做自动化：错误码有限、处置可枚举、且 apiduo 手里有渠道状态。
+            </div>
+          </div>
+        </div>
+
+        <div class="bottom-grid">
+          <div class="panel">
+            <div class="card-title">内容缺口 Top 5<span class="sub">未命中 → 任务</span></div>
+            <table class="gap-table">
+              <thead><tr><th>问题</th><th>次数</th><th>类型</th><th>处理</th><th>Owner</th></tr></thead>
+              <tbody>
+                <tr><td><b>seedance 2.0 首尾帧能分别指定吗</b></td><td class="mono">12</td><td><span class="tag">知识</span></td><td><span class="tag brand">生成草稿</span></td><td class="mono">@zhou</td></tr>
+                <tr><td><b>发票怎么开 / 能否开专票</b></td><td class="mono">9</td><td><span class="tag warn">事务</span></td><td><span class="tag">转人工</span></td><td class="mono">@finance</td></tr>
+                <tr><td><b>分组倍率与模型倍率的计算顺序</b></td><td class="mono">7</td><td><span class="tag">知识</span></td><td><span class="tag warn">文档有歧义</span></td><td class="mono">@li</td></tr>
+                <tr><td><b>claude-sonnet-4.5 是否支持图片输入</b></td><td class="mono">4</td><td><span class="tag">事实</span></td><td><span class="tag ok">工具已覆盖</span></td><td class="mono">@model</td></tr>
+                <tr><td><b>security proof 一直弹怎么办</b></td><td class="mono">3</td><td><span class="tag danger">安全</span></td><td><span class="tag">人工 SOP</span></td><td class="mono">@sec</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="panel">
+            <div class="card-title">成本构成<span class="sub">¥51.60 / 7 日</span></div>
+            <div class="cost">
+              <div class="cost-bar"><i></i><i></i><i></i></div>
+              <div class="cost-legend">
+                <div><i style="background:#7C5CF6"></i>模型调用<b>¥23.74</b></div>
+                <div><i style="background:#22D3EE"></i>检索与重排<b>¥6.19</b></div>
+                <div><i style="background:#E4E7F0"></i>基础设施摊销<b>¥21.67</b></div>
+              </div>
+              <div class="cost-note">
+                模型只占 46%。真正的成本是每周 2–4 小时的内容维护；按当前会话量，自助率过 30% 即覆盖全部投入。
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast">
+  <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+  <span id="toastText">已操作</span>
+</div>
+
+<script>
+/* ── 导航 ─────────────────────────────────────────────────── */
+const views = {
+  widget: { title: '访客端', tag: 'AI 接待', el: 'view-widget' },
+  inbox:  { title: '坐席工作台', tag: '人机协同', el: 'view-inbox' },
+  kb:     { title: '知识库', tag: '内容治理', el: 'view-kb' },
+  metrics:{ title: '数据看板', tag: '周报', el: 'view-metrics' }
+};
+function go(name){
+  const v = views[name]; if(!v) return;
+  document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
+  document.getElementById(v.el).classList.add('active');
+  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active', b.dataset.nav===name));
+  document.getElementById('crumbTitle').textContent = v.title;
+  document.getElementById('crumbTag').textContent = v.tag;
+  document.querySelector('.stage').scrollTop = 0;
+}
+document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.nav)));
+document.addEventListener('keydown', e=>{
+  if(e.target.matches('input,textarea')) return;
+  const map = {'1':'widget','2':'inbox','3':'kb','4':'metrics'};
+  if(map[e.key]) go(map[e.key]);
+});
+
+/* ── 提示 ─────────────────────────────────────────────────── */
+let toastTimer;
+function toast(text){
+  const t = document.getElementById('toast');
+  document.getElementById('toastText').textContent = text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove('show'), 2400);
+}
+document.querySelectorAll('[data-toast]').forEach(b=>{
+  b.addEventListener('click', ()=>toast(b.dataset.toast));
+});
+
+/* ── 访客聊天 ─────────────────────────────────────────────── */
+const chatBody = document.getElementById('chatBody');
+const chatInput = document.getElementById('chatInput');
+const sendBtn = document.getElementById('sendBtn');
+const chips = document.getElementById('chips');
+const botAvatar = '<svg viewBox="0 0 48 48"><path d="M22.5 6a15.6 15.6 0 0 0 0 31.2Z" fill="url(#gA)"/><path d="M25.5 10.2a15.6 15.6 0 0 1 0 31.2Z" fill="url(#gB)"/></svg>';
+let busy = false, handedOff = false, msgSeq = 0;
+
+function scrollChat(smooth){
+  chatBody.scrollTo({ top: chatBody.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+}
+function esc(s){ return s.replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function pushUser(text){
+  const el = document.createElement('div');
+  el.className = 'msg user';
+  el.innerHTML = '<div class="bubble user">' + esc(text) + '</div>';
+  chatBody.appendChild(el);
+  scrollChat(true);
+}
+function pushBot(html){
+  const el = document.createElement('div');
+  el.className = 'msg bot';
+  el.innerHTML = '<div class="m-ava">' + botAvatar + '</div><div><div class="bubble bot">' + html + '</div>' +
+    '<div class="m-actions">' +
+      '<button class="fb" data-fb="up" aria-label="有帮助"><svg viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg></button>' +
+      '<button class="fb" data-fb="down" aria-label="没帮助"><svg viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg></button>' +
+      '<span class="txt">这条回答有帮助吗？</span>' +
+    '</div></div>';
+  chatBody.appendChild(el);
+  el.querySelectorAll('.fb').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      el.querySelectorAll('.fb').forEach(x=>x.classList.remove('on'));
+      b.classList.add('on');
+      toast(b.dataset.fb === 'up' ? '已记录：有帮助' : '已记录：没帮助，会进入缺口队列');
+    });
+  });
+  scrollChat(true);
+}
+function pushTyping(){
+  const el = document.createElement('div');
+  el.className = 'msg bot';
+  el.id = 'typing';
+  el.innerHTML = '<div class="m-ava">' + botAvatar + '</div><div class="bubble bot"><span class="typing"><i></i><i></i><i></i></span></div>';
+  chatBody.appendChild(el);
+  scrollChat(true);
+}
+function removeTyping(){ const t = document.getElementById('typing'); if(t) t.remove(); }
+
+function setInspector(kind){
+  const map = {
+    error:   { intent:'diagnose', conf:'0.93', ret:'4 / 8 命中', tool:'status.get · 214 ms', tok:'812', cost:'¥0.0021', lat:'0.62 s' },
+    price:   { intent:'pricing',  conf:'0.99', ret:'—（不检索）', tool:'pricing.get · 96 ms', tok:'604', cost:'¥0.0014', lat:'0.31 s' },
+    sdk:     { intent:'howto',    conf:'0.88', ret:'3 / 8 命中', tool:'models.get · 118 ms', tok:'731', cost:'¥0.0018', lat:'0.74 s' },
+    fallback:{ intent:'fallback', conf:'0.41', ret:'0 / 8 命中', tool:'—', tok:'386', cost:'¥0.0009', lat:'0.88 s' }
+  };
+  const m = map[kind] || map.fallback;
+  document.getElementById('insIntent').textContent = m.intent;
+  document.getElementById('insConf').textContent = m.conf;
+  document.getElementById('insRetrieval').textContent = m.ret;
+  document.getElementById('insTool').textContent = m.tool;
+  document.getElementById('insTokens').textContent = m.tok;
+  document.getElementById('insCost').textContent = m.cost;
+  document.getElementById('insLatency').textContent = m.lat;
+}
+
+const answers = {
+  error: '<p class="lead"><b>结论：</b>不是 Key 的问题，是上游没有出图（<span class="mono">finishReason=IMAGE_RECITATION</span>）。换提示词比换 Key 有效。</p>' +
+    '<ol class="steps">' +
+      '<li>去掉「重绘 / repaint」这类词，改成描述主体 + 风格 + 构图。</li>' +
+      '<li>别用极简提示（纯色底上一个点），容易被判成内容策略命中。</li>' +
+      '<li>同请求最多重试 1 次；失败请求按规则不计费，可按 request_id 核对。</li>' +
+    '</ol>' +
+    '<div class="live"><i></i>gemini-3-pro-image · default 组 · 正常<span class="mono">01:47</span></div>' +
+    '<div class="cites"><button class="cite">图片协议契约 §4.2</button><button class="cite">错误码与处置 · 502</button></div>',
+  price: '<p class="lead">gemini-3-pro-image 在 default 组按次计费，当前价 <b>¥0.36 / 张</b>；同组的 gemini-2.5-flash-image 更便宜，适合批量草图。</p>' +
+    '<div class="live"><i></i>价目接口 · 缓存 42 秒<span class="mono">01:47</span></div>' +
+    '<div class="cites"><button class="cite">模型广场 · 图片模型</button><button class="cite">计费规则 §2</button></div>' +
+    '<p style="font-size:10px;color:#8A90A2;margin-top:6px">事实类问题我不读文档，直接查价目表。</p>',
+  sdk: '<p class="lead">用 OpenAI SDK 只改两处：<span class="mono">base_url</span> 指向 <span class="mono">https://jieapi.com/v1</span>，Key 用控制台令牌；模型名填公开名，不要填上游原名。</p>' +
+    '<div class="code">client = OpenAI(\n  base_url="<b>https://jieapi.com/v1</b>",\n  api_key=os.environ["APIDUO_KEY"]\n)</div>' +
+    '<div class="cites"><button class="cite">接入指南 · OpenAI SDK</button><button class="cite">模型公开名对照</button></div>',
+  fallback: '<p class="lead">这个问题我需要确认一下，先给你两个最相关的入口：模型广场（能力与价格）和接入文档（base_url / SDK）。</p>' +
+    '<p style="font-size:11px;color:#5A6076">如果还解决不了，点右上角「转人工」，我会把这段对话和已查到的信息一起带过去。</p>'
+};
+const intentOf = text => {
+  if(/502|报错|错误|失败|no image|b64/i.test(text)) return 'error';
+  if(/多少|价格|计费|收费|钱|便宜/i.test(text)) return 'price';
+  if(/sdk|接入|base_url|curl|代码/i.test(text)) return 'sdk';
+  return 'fallback';
+};
+
+function send(text, forcedKind){
+  if(busy || handedOff) return;
+  const t = (text || chatInput.value).trim();
+  if(!t) return;
+  busy = true; sendBtn.disabled = true;
+  chatInput.value = ''; chatInput.style.height = '20px';
+  pushUser(t);
+  chips.style.display = 'none';
+  const kind = forcedKind || intentOf(t);
+  setInspector(kind);
+  setTimeout(()=>{
+    pushTyping();
+    setTimeout(()=>{
+      removeTyping();
+      pushBot(answers[kind]);
+      busy = false; sendBtn.disabled = false;
+      if(kind === 'fallback') toast('未命中知识库，已进入缺口队列');
+    }, 900);
+  }, 320);
+}
+sendBtn.addEventListener('click', ()=>send());
+chatInput.addEventListener('keydown', e=>{
+  if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); }
+});
+chatInput.addEventListener('input', ()=>{
+  chatInput.style.height = 'auto';
+  chatInput.style.height = Math.min(chatInput.scrollHeight, 64) + 'px';
+});
+chips.querySelectorAll('.chip').forEach(c=>c.addEventListener('click', ()=>send(c.textContent.trim(), c.dataset.q)));
+
+/* 转人工 */
+document.getElementById('handoffBtn').addEventListener('click', ()=>{
+  if(handedOff){ toast('已在人工队列中，预计 2 分钟'); return; }
+  handedOff = true;
+  document.getElementById('wStatus').textContent = '人工接入中 · 计费与接入组';
+  document.getElementById('insState').textContent = '人工接入中';
+  document.getElementById('insState').className = 'tag warn';
+  const row = document.createElement('div');
+  row.className = 'sysrow';
+  row.innerHTML = '<div class="line"><i></i>已转人工 · 计费与接入组 · 预计 2 分钟</div>' +
+    '<div class="syscard"><b>上下文已同步给坐席</b>问题摘要 · 已尝试步骤 · request_id · 用户等级与余额。你不用再讲一遍。</div>';
+  chatBody.appendChild(row);
+  chatInput.disabled = true;
+  chatInput.placeholder = '人工客服接入中，可直接补充信息…';
+  sendBtn.disabled = true;
+  const hb = document.getElementById('handoffBtn');
+  hb.textContent = '接入中';
+  hb.disabled = true;
+  hb.style.opacity = '.55';
+  scrollChat(false);
+  setTimeout(()=>scrollChat(false), 80);
+  toast('已转人工，上下文卡已写入会话');
+});
+
+/* 重置 */
+document.getElementById('resetChat').addEventListener('click', ()=>{
+  handedOff = false; busy = false;
+  chatBody.innerHTML = '<div class="w-day">今天 01:47</div>' +
+    '<div class="msg bot"><div class="m-ava">' + botAvatar + '</div><div><div class="bubble bot"><p>我是 apiduo 助手。价格、模型能力、接入、报错都能问；涉及账号和退款，我会直接转人工。</p></div></div></div>';
+  chips.style.display = 'flex';
+  chatInput.disabled = false; chatInput.placeholder = '描述你的问题，或粘贴报错…';
+  chatInput.value = ''; sendBtn.disabled = false;
+  document.getElementById('wStatus').textContent = 'AI 接待中 · 事实类问题直查接口';
+  const hb = document.getElementById('handoffBtn');
+  hb.textContent = '转人工'; hb.disabled = false; hb.style.opacity = '';
+  document.getElementById('insState').textContent = 'AI 接待中';
+  document.getElementById('insState').className = 'tag';
+  ['insIntent','insConf','insRetrieval','insTool','insTokens','insCost','insLatency'].forEach(id=>document.getElementById(id).textContent='—');
+  toast('对话已重置');
+});
+
+/* ── 工作台 ───────────────────────────────────────────────── */
+document.getElementById('accept').addEventListener('click', ()=>{
+  document.getElementById('agentInput').value = document.getElementById('draft').textContent;
+  toast('建议已填入输入框，发送前请核对计费结论');
+});
+document.getElementById('regen').addEventListener('click', ()=>{
+  document.getElementById('draft').textContent = '我核对到三次请求里两次未计费、一次已计费，已补 1 次额度。之后遇到同类 502，先把提示词里的「重绘」去掉再试，别连点重试。';
+  toast('已重写建议');
+});
+document.getElementById('takeOver').addEventListener('click', ()=>{
+  document.getElementById('takeOver').textContent = '已接管';
+  document.getElementById('takeOver').disabled = true;
+  document.getElementById('backToBot').disabled = false;
+  toast('已接管会话，AI 已静默');
+});
+document.getElementById('backToBot').addEventListener('click', ()=>{
+  document.getElementById('backToBot').textContent = '已退回 AI';
+  toast('会话已退回 AI 队列（status=pending）');
+});
+document.getElementById('agentSend').addEventListener('click', ()=>{
+  const v = document.getElementById('agentInput').value.trim();
+  if(!v){ toast('先写点什么，或用上面的 AI 建议'); return; }
+  const thread = document.getElementById('thread');
+  const el = document.createElement('div');
+  el.className = 't-msg me';
+  el.innerHTML = '<div class="t-ava agent">张</div><div class="t-body"><div class="t-meta"><b>张倩（我）</b><span>刚刚</span></div><div class="t-bubble">' + esc(v) + '</div></div>';
+  const tail = thread.querySelector('.sysline:last-child');
+  thread.insertBefore(el, tail);
+  document.getElementById('agentInput').value = '';
+  toast('已发送（原型不写库）');
+});
+
+/* ── 知识库 ───────────────────────────────────────────────── */
+const docData = {
+  contract: { title:'图片协议契约', meta:'docs/public/image-endpoint-contract.md · 更新于 2026-11-25', count:'42 个片段 · 7 日引用 186 次' },
+  errors:   { title:'错误码与处置', meta:'docs/public/error-codes.md · 更新于 2026-11-24', count:'28 个片段 · 7 日引用 143 次' },
+  sdk:      { title:'接入指南 · OpenAI SDK', meta:'docs/public/sdk-openai.md · 更新于 2026-11-20', count:'19 个片段 · 7 日引用 97 次' },
+  billing:  { title:'计费规则（公开节选）', meta:'docs/apiduo/billing-rules.md · 白名单 · 待复核', count:'12 个片段 · 7 日引用 61 次' },
+  draft:    { title:'seedance 首尾帧说明', meta:'AI 草稿 · 未发布 · 待人工评审', count:'0 个片段 · 未索引' }
+};
+document.querySelectorAll('tr.row[data-doc]').forEach(tr=>{
+  tr.addEventListener('click', ()=>{
+    document.querySelectorAll('tr.row').forEach(x=>x.classList.remove('on'));
+    tr.classList.add('on');
+    const d = docData[tr.dataset.doc];
+    if(!d) return;
+    document.getElementById('kbQuery').value = tr.dataset.doc === 'draft' ? 'seedance 首尾帧 分别指定' : document.getElementById('kbQuery').value;
+    document.querySelector('.test-meta').innerHTML = '<span id="kbMeta">' + d.count + '</span><span style="margin-left:auto" class="mono">' + d.meta + '</span>';
+    toast('已切换到：' + d.title);
+  });
+});
+document.getElementById('kbSearch').addEventListener('click', ()=>{
+  const q = document.getElementById('kbQuery').value.trim();
+  if(!q){ toast('输入一个问题再检索'); return; }
+  document.getElementById('kbMeta').textContent = '3 条命中 · 58 ms';
+  toast('已检索：' + q + '（演示数据）');
+});
+document.getElementById('kbQuery').addEventListener('keydown', e=>{
+  if(e.key === 'Enter'){ e.preventDefault(); document.getElementById('kbSearch').click(); }
+});
+document.getElementById('syncBtn').addEventListener('click', ()=>{
+  toast('已触发同步：312 篇 · 白名单校验通过，1 篇被拦截');
+});
+</script>
+</body>
+</html>

@@ -63,7 +63,9 @@ export async function getGrowthAlerts(includeClosed = false): Promise<{
       stats: GrowthAlertStats[]
       follow_ups: GrowthTouch[]
     }>
-  >('/api/growth/alerts', { params: { status: includeClosed ? 'all' : 'open' } })
+  >('/api/growth/alerts', {
+    params: { status: includeClosed ? 'all' : 'open' },
+  })
   return unwrap(res.data)
 }
 
@@ -120,10 +122,7 @@ export async function createGrowthBatch(body: {
   window_days: number
   tier: string
 }): Promise<GrowthBatch> {
-  const res = await api.post<Envelope<GrowthBatch>>(
-    '/api/growth/batches',
-    body
-  )
+  const res = await api.post<Envelope<GrowthBatch>>('/api/growth/batches', body)
   return unwrap(res.data)
 }
 

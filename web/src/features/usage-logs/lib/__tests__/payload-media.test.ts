@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { describe, expect, it } from 'vitest'
 
 import { scanMedia } from '../payload-media'
@@ -81,7 +63,8 @@ describe('scanMedia images response', () => {
     // The collector lifts large pictures out of over-cap responses, so a body
     // that used to be megabytes of base64 now carries our own media URL.
     // The tile asks for 512 px; the zoom layer keeps the original.
-    const url = 'https://apiduo.cn/api/apiduo/trace/media/xftIi89u4fbLlJotoCq1QL.jpg'
+    const url =
+      'https://apiduo.cn/api/apiduo/trace/media/xftIi89u4fbLlJotoCq1QL.jpg'
     const { items, view } = scanMedia({ created: 1, data: [{ b64_json: url }] })
 
     expect(items).toHaveLength(1)
@@ -89,9 +72,9 @@ describe('scanMedia images response', () => {
     expect(items[0].full).toBe(url)
     expect(items[0].label).toBe('JPEG')
     expect(items[0].remote).toBe(true)
-    expect((view as { data: Array<{ b64_json: string }> }).data[0].b64_json).toBe(
-      '[image 1 · JPEG]'
-    )
+    expect(
+      (view as { data: Array<{ b64_json: string }> }).data[0].b64_json
+    ).toBe('[image 1 · JPEG]')
   })
 })
 
@@ -116,13 +99,15 @@ describe('scanMedia vision input', () => {
     expect(items[0].label).toBe('WEBP · 144 B')
 
     const part = (
-      view as { messages: Array<{ content: Array<{ image_url: { url: string } }> }> }
+      view as {
+        messages: Array<{ content: Array<{ image_url: { url: string } }> }>
+      }
     ).messages[0].content[1]
     expect(part.image_url.url).toBe('[image 1 · WEBP · 144 B]')
     // The text part is untouched.
     expect(
-      (view as { messages: Array<{ content: Array<{ text?: string }> }> }).messages[0]
-        .content[0].text
+      (view as { messages: Array<{ content: Array<{ text?: string }> }> })
+        .messages[0].content[0].text
     ).toBe('what is this')
   })
 
@@ -131,7 +116,9 @@ describe('scanMedia vision input', () => {
       messages: [
         {
           role: 'user',
-          content: [{ type: 'image_url', image_url: { url: 'https://x.test/a.png' } }],
+          content: [
+            { type: 'image_url', image_url: { url: 'https://x.test/a.png' } },
+          ],
         },
       ],
     })
@@ -148,7 +135,8 @@ describe('scanMedia vision input', () => {
       ],
     })
     expect(items[0].src).toBe(`data:image/png;base64,${B64}`)
-    const block = (view as { content: Array<{ source: { data: string } }> }).content[0]
+    const block = (view as { content: Array<{ source: { data: string } }> })
+      .content[0]
     expect(block.source.data).toBe('[image 1 · PNG · 144 B]')
   })
 
@@ -164,7 +152,10 @@ describe('scanMedia vision input', () => {
 
 describe('scanMedia limits', () => {
   it('leaves ordinary JSON untouched and returns the same reference', () => {
-    const body = { model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] }
+    const body = {
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hi' }],
+    }
     const { items, view } = scanMedia(body)
     expect(items).toHaveLength(0)
     // Copy-on-write: no media means no clone, which is what keeps a large chat
@@ -183,7 +174,9 @@ describe('scanMedia limits', () => {
     })
     // output_format falls back to png; an svg is never accepted as a source.
     expect(items[0].src.startsWith('data:image/png;base64,')).toBe(true)
-    expect(scanMedia({ u: `data:image/svg+xml;base64,${B64}` }).items).toHaveLength(0)
+    expect(
+      scanMedia({ u: `data:image/svg+xml;base64,${B64}` }).items
+    ).toHaveLength(0)
   })
 
   it('marks an oversized blob instead of putting it in the DOM', () => {

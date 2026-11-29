@@ -12,7 +12,8 @@ function cleanList(values: readonly string[]): string[] {
 }
 
 function modelMatchesRule(rule: string, model: string): boolean {
-  if (!rule.startsWith(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX)) return rule === model
+  if (!rule.startsWith(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX))
+    return rule === model
   try {
     return new RegExp(
       rule.slice(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX.length)
@@ -67,7 +68,8 @@ export function collectEndpoints(
     const path = (route.incoming_path ?? '').trim()
     // 管理路由（模型列表、余额查询）是控制面接口，不是客户端生成入口，
     // 放进覆盖矩阵只会让每一行都多出一个永远「已配置」的噪音行。
-    if (!path || isAdvancedCustomManagementPath(path) || seen.has(path)) continue
+    if (!path || isAdvancedCustomManagementPath(path) || seen.has(path))
+      continue
     seen.add(path)
     endpoints.push(path)
   }

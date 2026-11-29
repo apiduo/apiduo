@@ -37,7 +37,9 @@ export type UserDiscountSectionRef = {
    * 返回 null 表示没有改动（不发请求）；返回响应表示发过请求，调用方据此
    * 决定是否关闭抽屉——折扣没存上却关掉抽屉，运营会以为已经生效。
    */
-  flush: (userId: number) => Promise<{ success: boolean; message?: string } | null>
+  flush: (
+    userId: number
+  ) => Promise<{ success: boolean; message?: string } | null>
 }
 
 export type UserDiscountSectionProps = {
@@ -105,8 +107,7 @@ export const UserDiscountSection = forwardRef<
 
   useImperativeHandle(ref, () => ({
     flush: async (targetId: number) => {
-      const changed =
-        JSON.stringify(rules) !== JSON.stringify(loaded.current)
+      const changed = JSON.stringify(rules) !== JSON.stringify(loaded.current)
       if (!changed) return null
 
       const response = await updateUserDiscounts(targetId, rules)

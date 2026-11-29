@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+
 import { parseLogOther } from '../format'
 
 describe('parseLogOther model mapping lifting', () => {

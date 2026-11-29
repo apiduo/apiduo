@@ -67,8 +67,7 @@ function cleanList(values: readonly string[]): string[] {
 export function normalizeConverter(
   route: AdvancedCustomRoute
 ): AdvancedCustomConverter {
-  return ((route.converter ?? '').trim() ||
-    'none') as AdvancedCustomConverter
+  return ((route.converter ?? '').trim() || 'none') as AdvancedCustomConverter
 }
 
 function converterServesPath(
@@ -134,7 +133,9 @@ export function buildGrid(
         .map((rule) => rule.trim())
         .filter(Boolean)
       if (
-        rules.some((rule) => rule.startsWith(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX))
+        rules.some((rule) =>
+          rule.startsWith(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX)
+        )
       ) {
         conflict = conflict ?? 'regex-models'
         continue
@@ -164,7 +165,13 @@ export function buildGrid(
     if (conflict) conflicts[endpoint] = conflict
   }
 
-  return { endpoints: cleanEndpoints, models: cleanModels, cells, conflicts, orphans }
+  return {
+    endpoints: cleanEndpoints,
+    models: cleanModels,
+    cells,
+    conflicts,
+    orphans,
+  }
 }
 
 export function isCellEditable(grid: Grid, endpoint: string): boolean {
@@ -198,13 +205,14 @@ export function setCellMode(
 }
 
 /** 点格子：`off` ↔ `none`。选转换器走 `setCellMode`，不在这里循环。 */
-export function toggleCell(
-  grid: Grid,
-  endpoint: string,
-  model: string
-): Grid {
+export function toggleCell(grid: Grid, endpoint: string, model: string): Grid {
   const cell = cellAt(grid, endpoint, model)
-  return setCellMode(grid, endpoint, model, cell?.mode === 'off' ? 'none' : 'off')
+  return setCellMode(
+    grid,
+    endpoint,
+    model,
+    cell?.mode === 'off' ? 'none' : 'off'
+  )
 }
 
 /**
@@ -283,7 +291,11 @@ function buildRoute(
   const defaults = getAdvancedCustomConverterDefaults(mode, endpoint)
   // 模板按 converter 取——同一端点下不同转换器各有各的上游路径和鉴权，
   // 交叉沿用会把 A 的上游路径写到 B 上。
-  const auth = template ? template.auth : mode === 'none' ? undefined : defaults.auth
+  const auth = template
+    ? template.auth
+    : mode === 'none'
+      ? undefined
+      : defaults.auth
 
   return {
     incoming_path: endpoint,

@@ -104,8 +104,6 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-/* APIDUO:remap-hardening:BEGIN */
-import { RemapHardeningField } from './remap-hardening-field'
 /* APIDUO:remap-hardening:END */
 import { Textarea } from '@/components/ui/textarea'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
@@ -191,19 +189,6 @@ import {
   findMissingModelsInMapping,
   validateModelMappingJson,
 } from '../../lib'
-import {
-  getChannelConfigurationSection,
-  getChannelConfigurationState,
-  type ChannelConfigurationStatus,
-  type ChannelConfigurationSection,
-  type ChannelProviderTarget,
-} from '../../lib/channel-configuration'
-import {
-  getChannelPluginExtensions,
-  supportsChannelPluginExtensions,
-  supportsNewAPIUpstream,
-} from '../../lib/channel-plugin-extensions'
-import { getChannelTypeConfig } from '../../lib/channel-type-config'
 /* APIDUO:ext:BEGIN */
 // apiduo 在渠道抽屉里的全部扩展都从这个入口进来。上游文件只留这一个
 // import 块 —— 新增面板或工具改 lib/apiduo-channel-ext.ts，不动这里。
@@ -222,6 +207,19 @@ import {
   writeImageProtocol,
   writePrimaryEndpoint,
 } from '../../lib/apiduo-channel-ext'
+import {
+  getChannelConfigurationSection,
+  getChannelConfigurationState,
+  type ChannelConfigurationStatus,
+  type ChannelConfigurationSection,
+  type ChannelProviderTarget,
+} from '../../lib/channel-configuration'
+import {
+  getChannelPluginExtensions,
+  supportsChannelPluginExtensions,
+  supportsNewAPIUpstream,
+} from '../../lib/channel-plugin-extensions'
+import { getChannelTypeConfig } from '../../lib/channel-type-config'
 /* APIDUO:ext:END */
 import {
   collectInvalidStatusCodeEntries,
@@ -269,6 +267,8 @@ import { ChannelPluginConfigFields } from './channel-plugin-config-fields'
 import { ChannelProviderPicker } from './channel-provider-picker'
 import { ChannelRequestPluginsField } from './channel-request-plugins-field'
 import { PluginCredentialPanel } from './plugin-credential-panel'
+/* APIDUO:remap-hardening:BEGIN */
+import { RemapHardeningField } from './remap-hardening-field'
 import {
   ChannelApiAccessSection,
   ChannelAuthSection,
@@ -4949,19 +4949,19 @@ export function ChannelMutateDrawer({
                         {/* APIDUO:multi-key-sticky:BEGIN */}
                         {multiKeyType !== 'sticky' && (
                           <>
-                        {/* APIDUO:multi-key-sticky:END */}
-                        {multiKeyType === 'polling' ? (
-                          <span className='text-warning'>
-                            {t(
-                              'Polling mode requires Redis and memory cache, otherwise performance will be significantly degraded'
+                            {/* APIDUO:multi-key-sticky:END */}
+                            {multiKeyType === 'polling' ? (
+                              <span className='text-warning'>
+                                {t(
+                                  'Polling mode requires Redis and memory cache, otherwise performance will be significantly degraded'
+                                )}
+                              </span>
+                            ) : (
+                              t(
+                                'Randomly select a key from the pool for each request'
+                              )
                             )}
-                          </span>
-                        ) : (
-                          t(
-                            'Randomly select a key from the pool for each request'
-                          )
-                        )}
-                        {/* APIDUO:multi-key-sticky:BEGIN */}
+                            {/* APIDUO:multi-key-sticky:BEGIN */}
                           </>
                         )}
                         {multiKeyType === 'sticky' && (
@@ -4985,7 +4985,9 @@ export function ChannelMutateDrawer({
                     <MinActiveKeysField
                       field={field}
                       disabled={sensitiveLocked}
-                      statusList={currentRow?.channel_info?.multi_key_status_list}
+                      statusList={
+                        currentRow?.channel_info?.multi_key_status_list
+                      }
                     />
                   )}
                 />
@@ -5123,7 +5125,10 @@ export function ChannelMutateDrawer({
               role='group'
               aria-label={t('File relay')}
               data-apiduo={apiduoBlockMark('channel:file-relay')}
-              className={channelConfigurationBlockClassName('idle', 'space-y-4')}
+              className={channelConfigurationBlockClassName(
+                'idle',
+                'space-y-4'
+              )}
             >
               <CardHeading
                 status='idle'
@@ -5143,7 +5148,10 @@ export function ChannelMutateDrawer({
             {/* APIDUO:file-relay:END */}
             {/* APIDUO:artifact-storage:BEGIN */}
             <ArtifactStorageBlock
-              className={channelConfigurationBlockClassName('idle', 'space-y-4')}
+              className={channelConfigurationBlockClassName(
+                'idle',
+                'space-y-4'
+              )}
               locked={sensitiveLocked}
               disabled={sensitiveLocked || isSubmitting}
             />
@@ -5543,7 +5551,6 @@ export function ChannelMutateDrawer({
           }}
         />
       )}
-
 
       <SecureVerificationDialog {...verification.dialogProps} />
 

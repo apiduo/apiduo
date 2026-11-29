@@ -44,11 +44,9 @@ describe('buildGrid', () => {
   })
 
   it('only marks the listed model when the route carries model rules', () => {
-    const grid = buildGrid(
-      [native('/v1/images/edits', ['flash'])],
-      MODELS,
-      ['/v1/images/edits']
-    )
+    const grid = buildGrid([native('/v1/images/edits', ['flash'])], MODELS, [
+      '/v1/images/edits',
+    ])
     expect(grid.cells.map((cell) => cell.mode)).toEqual(['none', 'off'])
   })
 
@@ -101,11 +99,9 @@ describe('buildGrid', () => {
   })
 
   it('flags two routes claiming the same model', () => {
-    const grid = buildGrid(
-      [native(CHAT, ['flash']), native(CHAT)],
-      MODELS,
-      [CHAT]
-    )
+    const grid = buildGrid([native(CHAT, ['flash']), native(CHAT)], MODELS, [
+      CHAT,
+    ])
     expect(grid.conflicts[CHAT]).toBe('overlapping-routes')
   })
 
@@ -183,15 +179,20 @@ describe('cell edits', () => {
       'flash',
       'openai_chat_completions_to_anthropic_messages'
     )
-    expect(fillEndpoint(grid, CHAT, 'none').cells.map((cell) => cell.mode)).toEqual(
-      ['openai_chat_completions_to_anthropic_messages', 'none']
-    )
+    expect(
+      fillEndpoint(grid, CHAT, 'none').cells.map((cell) => cell.mode)
+    ).toEqual(['openai_chat_completions_to_anthropic_messages', 'none'])
   })
 
   it('keeps converters when selecting all', () => {
     const grid = buildGrid([], MODELS, [CHAT])
     const mixed = setCellMode(
-      setCellMode(grid, CHAT, 'flash', 'openai_chat_completions_to_anthropic_messages'),
+      setCellMode(
+        grid,
+        CHAT,
+        'flash',
+        'openai_chat_completions_to_anthropic_messages'
+      ),
       CHAT,
       'pro',
       'openai_chat_completions_to_openai_responses'
@@ -200,16 +201,16 @@ describe('cell edits', () => {
       'openai_chat_completions_to_anthropic_messages',
       'openai_chat_completions_to_openai_responses',
     ])
-    expect(fillAll(mixed, 'off').cells.every((cell) => cell.mode === 'off')).toBe(
-      true
-    )
+    expect(
+      fillAll(mixed, 'off').cells.every((cell) => cell.mode === 'off')
+    ).toBe(true)
   })
 
   it('does not touch conflicting endpoints when filling all', () => {
     const grid = buildGrid([native(CHAT, ['re:.*'])], MODELS, [CHAT])
-    expect(fillAll(grid, 'none').cells.every((cell) => cell.mode === 'off')).toBe(
-      true
-    )
+    expect(
+      fillAll(grid, 'none').cells.every((cell) => cell.mode === 'off')
+    ).toBe(true)
   })
 
   it('groups models by mode in table order', () => {
@@ -242,7 +243,10 @@ describe('cell edits', () => {
 
 describe('gridToRoutes', () => {
   it('collapses a fully selected endpoint into a catch-all route', () => {
-    const grid = fillAll(buildGrid([], MODELS, ['/v1/images/generations']), 'none')
+    const grid = fillAll(
+      buildGrid([], MODELS, ['/v1/images/generations']),
+      'none'
+    )
     expect(gridToRoutes(grid, [])).toEqual([native('/v1/images/generations')])
   })
 
@@ -250,7 +254,9 @@ describe('gridToRoutes', () => {
     const grid = buildGrid([native('/v1/images/edits', ['flash'])], MODELS, [
       '/v1/images/edits',
     ])
-    expect(gridToRoutes(grid, [])).toEqual([native('/v1/images/edits', ['flash'])])
+    expect(gridToRoutes(grid, [])).toEqual([
+      native('/v1/images/edits', ['flash']),
+    ])
   })
 
   it('emits one route per converter on the same endpoint', () => {
@@ -297,9 +303,9 @@ describe('gridToRoutes', () => {
     const grid = buildGrid([native('/v1/images/edits')], MODELS, [
       '/v1/images/edits',
     ])
-    expect(gridToRoutes(fillEndpoint(grid, '/v1/images/edits', 'off'), [])).toEqual(
-      []
-    )
+    expect(
+      gridToRoutes(fillEndpoint(grid, '/v1/images/edits', 'off'), [])
+    ).toEqual([])
   })
 
   it('keeps management routes untouched', () => {
@@ -324,7 +330,11 @@ describe('gridToRoutes', () => {
         incoming_path: '/v1/messages',
         upstream_path: '/v1/chat/completions',
         converter: 'anthropic_messages_to_openai_chat_completions',
-        auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+        auth: {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        },
       },
     ]
     const grid = fillAll(buildGrid(previous, MODELS, ['/v1/messages']), 'none')

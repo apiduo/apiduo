@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import type {
   AdvancedCustomAuthType,
   AdvancedCustomConfig,
@@ -616,7 +598,7 @@ export function getAdvancedCustomRegexModelPattern(modelRule: string): string {
 export function validateAdvancedCustomConfig(
   config: AdvancedCustomConfig | null,
   allowEmptyRoutes = false
-// APIDUO:image-channel:END
+  // APIDUO:image-channel:END
 ): AdvancedCustomValidationError | null {
   if (!config) {
     return { message: 'Advanced custom configuration is required' }
@@ -627,7 +609,7 @@ export function validateAdvancedCustomConfig(
   // APIDUO:image-channel:BEGIN
   // 图片协议的五个入口默认接管，路由表可以为空；非图片渠道仍然至少要一条。
   if (routes.length === 0 && !allowEmptyRoutes) {
-  // APIDUO:image-channel:END
+    // APIDUO:image-channel:END
     return {
       message: 'Advanced custom configuration requires at least one route',
     }
