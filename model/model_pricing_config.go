@@ -182,6 +182,7 @@ func effectiveModelPricing(values map[string]map[string]any, name string) Pricin
 	}
 	mode, _ := result["billing_setting.billing_mode"].(string)
 	if mode == "" {
+		// APIDUO:saved-expr-billing:BEGIN
 		// A stored expression is the pricing statement itself, exactly as
 		// GetBillingMode reads it; the built-in default below only applies when
 		// the administrator has not written one. Without this the pricing sheet
@@ -195,6 +196,7 @@ func effectiveModelPricing(values map[string]map[string]any, name string) Pricin
 				mode = "tiered_expr"
 			}
 		}
+		// APIDUO:saved-expr-billing:END
 	}
 	if mode == "tiered_expr" {
 		result["billing_setting.billing_mode"] = mode

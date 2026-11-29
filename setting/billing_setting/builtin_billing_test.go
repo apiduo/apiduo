@@ -211,6 +211,7 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 	}
 }
 
+// APIDUO:saved-expr-billing:BEGIN
 // A saved expression is itself the pricing statement. The pricing sheet writes
 // billing_expr alone, so requiring a matching billing_mode entry stored the
 // formula and never evaluated it; relay then charged a ratio that may not exist.
@@ -235,3 +236,5 @@ func TestSavedExpressionSelectsTieredBilling(t *testing.T) {
 	settings.BillingExpr["blank-expression"] = "   "
 	assert.Equal(t, billing_setting.BillingModeRatio, billing_setting.GetBillingMode("blank-expression"))
 }
+
+// APIDUO:saved-expr-billing:END

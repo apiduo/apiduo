@@ -1,10 +1,12 @@
-// APIDUO:artifact-storage:END
 // APIDUO:login-skin:BEGIN
 import { LoginThemeSection } from '@/features/apiduo-login/login-theme-section'
-// APIDUO:observability:END
+// APIDUO:login-skin:END
 // APIDUO:mcp-panel:BEGIN
 import { McpSection } from '@/features/mcp'
+// APIDUO:mcp-panel:END
+// APIDUO:mcp-panel:BEGIN
 import { NavAppsSection } from '@/features/nav-apps/admin/nav-apps-section'
+// APIDUO:mcp-panel:END
 
 import { SystemInfoSection } from '../general/system-info-section'
 // APIDUO:appearance:BEGIN
@@ -12,7 +14,7 @@ import { AppearanceSettingsSection } from '../integrations/appearance-settings-s
 // APIDUO:appearance:END
 // APIDUO:artifact-storage:BEGIN
 import { ArtifactStorageSettingsSection } from '../integrations/artifact-storage-settings-section'
-// APIDUO:plaza-scenes:END
+// APIDUO:artifact-storage:END
 import {
   parseHeaderNavModules,
   parseSidebarModulesAdmin,
@@ -24,12 +26,12 @@ import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
-// APIDUO:login-skin:END
 // APIDUO:observability:BEGIN
 import { ObservabilitySection } from './observability-section'
-// APIDUO:mcp-panel:END
+// APIDUO:observability:END
 // APIDUO:plaza-scenes:BEGIN
 import { PlazaScenesSection } from './plaza-scenes-section'
+// APIDUO:plaza-scenes:END
 
 const SITE_SECTIONS = [
   {

@@ -55,7 +55,6 @@ import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-// APIDUO:trace:END
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
 import {
@@ -89,6 +88,7 @@ import {
 // APIDUO:trace:BEGIN
 import { ApiduoTraceLink } from '../trace-link'
 import { DetailRow, DetailSection } from './log-detail-layout'
+// APIDUO:trace:END
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
 // to its i18n label key for display in the audit details.

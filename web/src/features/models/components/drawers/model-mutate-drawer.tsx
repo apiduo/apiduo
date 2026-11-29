@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-// APIDUO:catalog-fields:END
 import {
   SideDrawerSection,
   sideDrawerContentClassName,
@@ -67,6 +66,7 @@ import type { Model } from '../../types'
 import { ModelConnections } from '../model-connections'
 // APIDUO:catalog-fields:BEGIN
 import { ModelCatalogFields } from './model-catalog-fields'
+// APIDUO:catalog-fields:END
 
 export function ModelMutateDrawer(props: {
   open: boolean

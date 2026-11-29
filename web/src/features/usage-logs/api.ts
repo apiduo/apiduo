@@ -2,12 +2,12 @@ import { api, getFreshAuthHeaders, type ApiRequestConfig } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
 import type { UsageLog } from './data/schema'
-// APIDUO:trace:END
 import { buildQueryParams } from './lib/query-params'
 import { parseTaskArtifactsResponse } from './lib/task-artifacts'
 // APIDUO:trace:BEGIN
 import type { TraceConfig } from './lib/trace-link'
 import type {
+// APIDUO:trace:END
   GetLogsParams,
   GetLogsResponse,
   GetLogStatsParams,

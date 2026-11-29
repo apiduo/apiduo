@@ -4,12 +4,12 @@
 import type { ColumnDef } from '@tanstack/react-table'
 
 import { useCommonLogsColumns } from '../components/columns/common-logs-columns'
-// APIDUO:trace-column:END
 import { useDrawingLogsColumns } from '../components/columns/drawing-logs-columns'
 import { useTaskLogsColumns } from '../components/columns/task-logs-columns'
 import type { LogCategory } from '../types'
 // APIDUO:trace-column:BEGIN
 import { useApiduoTraceColumn } from './use-apiduo-trace-column'
+// APIDUO:trace-column:END
 
 /**
  * Get column definitions based on log category
