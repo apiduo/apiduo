@@ -1215,6 +1215,45 @@ func SearchTags(keyword string, group string, model string, idSort bool) ([]*str
 	return tags, nil
 }
 
+// APIDUO:advanced-async:BEGIN
+// validateAdvancedAsyncBillingFields rejects a saved config that still carries
+// the per-channel billing mode. The mode used to reinterpret ModelPrice as a
+// call or a second price, so one model cost different amounts depending on the
+// channel that served it. The price now belongs to the model's billing
+// expression; silently dropping the field would turn a per-second channel into
+// a per-call one at the next save.
+func validateAdvancedAsyncBillingFields(otherSettings string) error {
+	if strings.TrimSpace(otherSettings) == "" {
+		return nil
+	}
+	var raw struct {
+		AdvancedAsync struct {
+			Billing struct {
+				Mode   string            `json:"mode"`
+				Models map[string]string `json:"models"`
+			} `json:"billing"`
+		} `json:"advanced_async"`
+	}
+	// An unparsable settings body is reported by the struct decode below with
+	// the field path a reader can act on.
+	if err := common.UnmarshalJsonStr(otherSettings, &raw); err != nil {
+		return nil
+	}
+	retired := make([]string, 0, 2)
+	if strings.TrimSpace(raw.AdvancedAsync.Billing.Mode) != "" {
+		retired = append(retired, "mode")
+	}
+	if len(raw.AdvancedAsync.Billing.Models) > 0 {
+		retired = append(retired, "models")
+	}
+	if len(retired) == 0 {
+		return nil
+	}
+	return fmt.Errorf("advanced_async.billing.%s is retired: price the model with a billing expression instead (u(\"seconds\") reads the requested duration)", strings.Join(retired, " and "))
+}
+
+// APIDUO:advanced-async:END
+
 func (channel *Channel) ValidateSettings() error {
 	channelParams := &dto.ChannelSettings{}
 	if channel.Setting != nil && *channel.Setting != "" {
@@ -1250,6 +1289,9 @@ func (channel *Channel) ValidateSettings() error {
 	}
 	// APIDUO:primary-endpoint:END
 	// APIDUO:advanced-async:BEGIN
+	if err := validateAdvancedAsyncBillingFields(channel.OtherSettings); err != nil {
+		return err
+	}
 	if err := channelOtherSettings.AdvancedAsync.Validate(); err != nil {
 		return err
 	}

@@ -9,14 +9,15 @@ import (
 // AdvancedAsyncBillingFactor multiplies a task's price by the value the client
 // sent at Path, looked up in Values.
 //
-// The fixed billing modes express time (per_second) but nothing else, so a
-// vendor that charges 720P and 1080P at different rates had no way to bill what
-// it actually paid. A factor makes the price follow any request field.
+// It exists because the price expression sees one collapsed "factor" fact and
+// nothing else about the request body. A vendor that charges 720P and 1080P at
+// different rates needs that difference to reach the price somehow, and the
+// request is where the client states it.
 //
-// The result joins the same pre-charge ratio map as "seconds", so the final
-// price is ModelPrice × seconds × factor. A factor whose path is absent,
-// unreadable or unmatched falls back to Default (one when unset) and never
-// blocks the task.
+// The multiplier joins the pre-charge ratio map, so a per-call channel charges
+// ModelPrice × factor, and a per-second expression can read it through
+// u("factor"). A factor whose path is absent, unreadable or unmatched falls
+// back to Default (one when unset) and never blocks the task.
 type AdvancedAsyncBillingFactor struct {
 	// Key names the ratio in the estimate log, for example "resolution".
 	Key string `json:"key"`

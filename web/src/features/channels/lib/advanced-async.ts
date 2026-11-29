@@ -144,11 +144,6 @@ export function normalizeAdvancedAsyncConfig(
     query,
     fields,
     billing: {
-      mode: config.billing?.mode || 'per_call',
-      models:
-        config.billing?.models && Object.keys(config.billing.models).length > 0
-          ? config.billing.models
-          : undefined,
       duration_path: (config.billing?.duration_path || [])
         .map((s) => s.trim())
         .filter(Boolean),
@@ -403,7 +398,6 @@ const IMAGES_CONFIG: AdvancedAsyncConfig = {
       failed: 'FAILURE',
     },
   },
-  billing: { mode: 'per_call' },
 }
 
 // 内置方舟任务形状：提交与查询都在 /api/v3/contents/generations/tasks，
@@ -440,7 +434,6 @@ const ARK_CONFIG: AdvancedAsyncConfig = {
     },
   },
   billing: {
-    mode: 'per_second',
     duration_path: ['duration'],
     default_seconds: 5,
   },

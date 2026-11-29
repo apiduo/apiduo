@@ -210,3 +210,28 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 		assert.Equal(t, 375, result.ActualQuotaAfterGroup, model)
 	}
 }
+
+// A saved expression is itself the pricing statement. The pricing sheet writes
+// billing_expr alone, so requiring a matching billing_mode entry stored the
+// formula and never evaluated it; relay then charged a ratio that may not exist.
+func TestSavedExpressionSelectsTieredBilling(t *testing.T) {
+	settings := config.GlobalConfig.Get("billing_setting").(*billing_setting.BillingSetting)
+	saved := *settings
+	t.Cleanup(func() { *settings = saved })
+	*settings = billing_setting.BillingSetting{BillingMode: map[string]string{}, BillingExpr: map[string]string{}}
+
+	settings.BillingExpr["seedance-2-0-fast-260128"] = `tier("base", u("seconds") * u("factor") * 0.02)`
+	assert.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("seedance-2-0-fast-260128"))
+	expression, ok := billing_setting.GetBillingExpr("seedance-2-0-fast-260128")
+	require.True(t, ok)
+	assert.Equal(t, settings.BillingExpr["seedance-2-0-fast-260128"], expression)
+
+	// An explicit mode still wins, which keeps a stored formula as reference
+	// while the model is charged by ratio again.
+	settings.BillingMode["seedance-2-0-fast-260128"] = billing_setting.BillingModeRatio
+	assert.Equal(t, billing_setting.BillingModeRatio, billing_setting.GetBillingMode("seedance-2-0-fast-260128"))
+
+	// A blank expression is not a statement.
+	settings.BillingExpr["blank-expression"] = "   "
+	assert.Equal(t, billing_setting.BillingModeRatio, billing_setting.GetBillingMode("blank-expression"))
+}

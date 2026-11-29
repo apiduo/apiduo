@@ -221,9 +221,13 @@ export interface AdvancedAsyncBillingFactor {
   default?: number
 }
 
+/**
+ * Facts the model's billing expression reads. The price itself, and how the
+ * facts combine, live in the model pricing config: a channel that declared a
+ * billing mode could only reinterpret the same ModelPrice as a call price or a
+ * second price.
+ */
 export interface AdvancedAsyncBilling {
-  mode?: string
-  models?: Record<string, string>
   duration_path?: string[]
   default_seconds?: number
   token_fallback_price?: number

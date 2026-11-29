@@ -49,7 +49,7 @@ VALUES (1,'sk-hailuo',1,'hailuo-sync',1,UNIX_TIMESTAMP(),'https://hailuo.1task.c
 
 INSERT INTO channels (type,`key`,status,name,weight,created_time,base_url,models,`group`,priority,auto_ban,settings)
 VALUES (8001,'k',1,'fallback-async-fail',1,UNIX_TIMESTAMP(),'http://mock-upstream:18080','hailuo-fallback','default',10,0,
-  '{"advanced_async":{"protocol":"images","incoming_paths":[],"submit":{"upstream_path":"/mock/fail-500","method":"POST"},"query":{"upstream_path":"/mock/images/query/{task_id}","method":"GET"},"fields":{"task_id_path":["task_id"],"status_path":["status"],"result_url_path":["url"]},"billing":{"mode":"per_call"}}}');
+  '{"advanced_async":{"protocol":"images","incoming_paths":[],"submit":{"upstream_path":"/mock/fail-500","method":"POST"},"query":{"upstream_path":"/mock/images/query/{task_id}","method":"GET"},"fields":{"task_id_path":["task_id"],"status_path":["status"],"result_url_path":["url"]}}}');
 
 INSERT INTO channels (type,`key`,status,name,weight,created_time,base_url,models,`group`,priority,auto_ban,model_mapping)
 VALUES (1,'sk-hailuo',1,'hailuo-sync-fallback',1,UNIX_TIMESTAMP(),'https://hailuo.1task.cn','hailuo-fallback','default',0,0,
@@ -105,7 +105,7 @@ VALUES (1,'k',1,'tier-c',1,UNIX_TIMESTAMP(),'http://mock-upstream:18080','tier-t
 
 INSERT INTO channels (type,`key`,status,name,weight,created_time,base_url,models,`group`,priority,auto_ban,settings)
 VALUES (8001,'k',1,'bad-url-async',1,UNIX_TIMESTAMP(),'http://mock-upstream:18080','url-bad','default',0,0,
-  '{"advanced_async":{"protocol":"images","incoming_paths":[],"submit":{"upstream_path":"/mock/bad-url/submit","method":"POST"},"query":{"upstream_path":"/mock/bad-url/query/{task_id}","method":"GET"},"fields":{"task_id_path":["task_id"],"status_path":["status"],"result_url_path":["url"]},"billing":{"mode":"per_call"}}}');
+  '{"advanced_async":{"protocol":"images","incoming_paths":[],"submit":{"upstream_path":"/mock/bad-url/submit","method":"POST"},"query":{"upstream_path":"/mock/bad-url/query/{task_id}","method":"GET"},"fields":{"task_id_path":["task_id"],"status_path":["status"],"result_url_path":["url"]}}}');
 
 INSERT INTO abilities (`group`,model,channel_id,enabled,priority,weight)
 SELECT 'default', models, id, 1, priority, 1 FROM channels

@@ -182,10 +182,18 @@ func effectiveModelPricing(values map[string]map[string]any, name string) Pricin
 	}
 	mode, _ := result["billing_setting.billing_mode"].(string)
 	if mode == "" {
-		_, hasPrice := result["ModelPrice"]
-		_, hasRatio := result["ModelRatio"]
-		if _, builtin := billing_setting.GetBuiltinBillingExpr(name); builtin && !hasPrice && !hasRatio {
+		// A stored expression is the pricing statement itself, exactly as
+		// GetBillingMode reads it; the built-in default below only applies when
+		// the administrator has not written one. Without this the pricing sheet
+		// showed a model as ratio-priced while relay charged its expression.
+		if expression, _ := result["billing_setting.billing_expr"].(string); strings.TrimSpace(expression) != "" {
 			mode = "tiered_expr"
+		} else {
+			_, hasPrice := result["ModelPrice"]
+			_, hasRatio := result["ModelRatio"]
+			if _, builtin := billing_setting.GetBuiltinBillingExpr(name); builtin && !hasPrice && !hasRatio {
+				mode = "tiered_expr"
+			}
 		}
 	}
 	if mode == "tiered_expr" {

@@ -51,7 +51,7 @@ task id、状态码、状态词与 8001 完全一致。
 | 项 | 规则 |
 |---|---|
 | 请求体 | 存客户端原文（≤256 KB），只把 `model` 改写成渠道映射后的上游名；内联 base64 请改用 URL 引用 |
-| 定价 | 只支持按次（`per_call`）；tiered 表达式需要上游用量，同步渠道不报 |
+| 定价 | 只能按次：本地执行不发布用量事实，读 `u("seconds")` / `u("tokens")` 的表达式会因缺字段拒绝请求，模型请用 `ModelPrice` 或不含 `u()` 的固定价表达式 |
 | 重试 | 上游拒绝（4xx/5xx）可换渠道重试，8001 → 本地允许；上游已受理（2xx 后失败）不重试 |
 | 归属 | 本地任务 `execution_mode=local`、`platform=local-image-async`，轮询半边按这一列认领 |
 | 轮询 | 上游 poller 与超时清扫都排除 `execution_mode=local`；只有本地 worker 推进它 |

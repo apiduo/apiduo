@@ -60,13 +60,6 @@ const SUBMIT_METHODS = ['POST', 'PUT', 'PATCH'] as const
 const QUERY_METHODS = ['GET', 'POST'] as const
 const CONTENT_TYPES = ['json', 'multipart'] as const
 const TASK_ID_LOCATIONS = ['query', 'path'] as const
-const BILLING_MODES = ['per_call', 'per_second', 'per_token'] as const
-
-const BILLING_MODE_LABELS: Record<string, string> = {
-  per_call: 'Per call',
-  per_second: 'Per second',
-  per_token: 'Per token',
-}
 
 export function AdvancedAsyncEditorDialog({
   open,
@@ -206,7 +199,6 @@ export function AdvancedAsyncEditorDialog({
   // 方舟入口是网关内置的（ApiduoArkAliasDispatcher 按模型认领三条路径），
   // 渠道里的 incoming_paths 对它们没有作用，置灰免得运营以为改了会生效。
   const arkEntriesBuiltIn = protocol === 'ark'
-  const billingMode = config.billing?.mode || 'per_call'
   const fieldCount = [
     config.fields.task_id_path,
     config.fields.status_path,
@@ -436,69 +428,55 @@ export function AdvancedAsyncEditorDialog({
 
           <section className='space-y-3'>
             <h3 className='text-sm font-medium'>{t('Billing')}</h3>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.'
+              )}
+            </p>
             <div className='grid gap-3 sm:grid-cols-3'>
-              <Field label={t('Billing mode')}>
-                <select
+              <PathField
+                label={t('Duration path')}
+                value={config.billing?.duration_path}
+                onChange={(path) => updateBilling({ duration_path: path })}
+                placeholder='duration'
+              />
+              <Field
+                label={t('Default seconds')}
+                hint={t('Used when the request carries no duration')}
+              >
+                <input
+                  type='number'
+                  min={1}
                   className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                  value={billingMode}
-                  onChange={(event) => updateBilling({ mode: event.target.value })}
-                >
-                  {BILLING_MODES.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {t(BILLING_MODE_LABELS[mode])}
-                    </option>
-                  ))}
-                </select>
+                  value={config.billing?.default_seconds ?? ''}
+                  onChange={(event) =>
+                    updateBilling({
+                      default_seconds: event.target.value
+                        ? Number(event.target.value)
+                        : undefined,
+                    })
+                  }
+                />
               </Field>
-              {billingMode === 'per_second' ? (
-                <>
-                  <PathField
-                    label={t('Duration path')}
-                    value={config.billing?.duration_path}
-                    onChange={(path) => updateBilling({ duration_path: path })}
-                    placeholder='duration'
-                  />
-                  <Field
-                    label={t('Default seconds')}
-                    hint={t('Used when the request carries no duration')}
-                  >
-                    <input
-                      type='number'
-                      min={1}
-                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                      value={config.billing?.default_seconds ?? ''}
-                      onChange={(event) =>
-                        updateBilling({
-                          default_seconds: event.target.value
-                            ? Number(event.target.value)
-                            : undefined,
-                        })
-                      }
-                    />
-                  </Field>
-                </>
-              ) : null}
-              {billingMode === 'per_token' ? (
-                <Field
-                  label={t('Token fallback price')}
-                  hint={t('Charged when the vendor reports no token counts')}
-                >
-                  <input
-                    type='number'
-                    min={0}
-                    step='0.000001'
-                    className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                    value={config.billing?.token_fallback_price ?? ''}
-                    onChange={(event) =>
-                      updateBilling({
-                        token_fallback_price: event.target.value
-                          ? Number(event.target.value)
-                          : undefined,
-                      })
-                    }
-                  />
-                </Field>
-              ) : null}
+              <Field
+                label={t('Token fallback price')}
+                hint={t('Charged when the vendor reports no token counts')}
+              >
+                <input
+                  type='number'
+                  min={0}
+                  step='0.000001'
+                  className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                  value={config.billing?.token_fallback_price ?? ''}
+                  onChange={(event) =>
+                    updateBilling({
+                      token_fallback_price: event.target.value
+                        ? Number(event.target.value)
+                        : undefined,
+                    })
+                  }
+                />
+              </Field>
             </div>
           </section>
 

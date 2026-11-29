@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.",
     "Default priority": "Default priority",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.",
     "Cost note (optional)": "Cost note (optional)",

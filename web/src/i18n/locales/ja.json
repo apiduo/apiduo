@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "価格はモデルごとに課金式で設定します。ここではリクエストが読む事実の位置だけを指定します。",
     "Default priority": "デフォルト優先度",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "呼び出し側が model を省略した場合、優先度の高いものが選ばれます。同じ出力種別内でのみ競合し、同値は id 順です。",
     "Cost note (optional)": "コスト表記（任意）",

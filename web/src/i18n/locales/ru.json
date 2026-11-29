@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Цена задаётся для модели выражением оплаты; эти поля лишь указывают, где запрос содержит считываемые данные.",
     "Default priority": "Приоритет по умолчанию",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "Приоритет выше выигрывает, когда вызывающая сторона не указала model. Сравнение идёт только внутри одного типа результата; при равенстве — по id.",
     "Cost note (optional)": "Примечание о стоимости (необязательно)",

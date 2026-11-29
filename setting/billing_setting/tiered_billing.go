@@ -53,6 +53,14 @@ func GetBillingMode(model string) string {
 	if mode, ok := billingSetting.BillingMode[model]; ok {
 		return mode
 	}
+	// A saved expression is itself the statement that this model is priced by
+	// one. The pricing form writes billing_expr without a second switch, so
+	// requiring a matching billing_mode entry stored the formula and never
+	// evaluated it. An explicit mode still wins: that is the way back to ratio
+	// pricing while the expression is kept for reference.
+	if expression, ok := billingSetting.BillingExpr[model]; ok && strings.TrimSpace(expression) != "" {
+		return BillingModeTieredExpr
+	}
 	if _, ok := builtinBillingExpr[model]; ok {
 		// Existing administrator-configured legacy prices take precedence over
 		// a newly introduced built-in expression unless a mode was explicit.

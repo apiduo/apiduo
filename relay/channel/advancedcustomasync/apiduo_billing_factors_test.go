@@ -19,29 +19,23 @@ func resolutionFactor() kitdto.AdvancedAsyncBillingFactor {
 func TestEstimateBillingMultipliesResolutionFactor(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:    kitdto.AdvancedAsyncBillingPerSecond,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{resolutionFactor()},
 	}
 	adaptor := testAdaptor(t, config)
 	adaptor.submitBody = []byte(`{"model":"happyhorse11","duration":5,"resolution":"1080P"}`)
 
 	ratios := adaptor.EstimateBilling(nil, nil)
-	if ratios["seconds"] != 5 {
-		t.Fatalf("ratios = %v, want seconds=5", ratios)
+	if len(ratios) != 1 {
+		t.Fatalf("ratios = %v, want only the resolution factor", ratios)
 	}
 	if got := ratios["resolution"]; got != 4.0/3.0 {
 		t.Fatalf("resolution ratio = %v, want 4/3", got)
-	}
-	// The host multiplies every ratio, so the effective multiplier is 5 × 4/3.
-	if got := ratios["seconds"] * ratios["resolution"]; got < 6.66 || got > 6.67 {
-		t.Fatalf("effective multiplier = %v, want ≈6.667", got)
 	}
 }
 
 func TestEstimateBillingDropsFactorAtBaseTier(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:    kitdto.AdvancedAsyncBillingPerSecond,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{resolutionFactor()},
 	}
 	adaptor := testAdaptor(t, config)
@@ -56,7 +50,6 @@ func TestEstimateBillingDropsFactorAtBaseTier(t *testing.T) {
 func TestEstimateBillingFactorIgnoresCase(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:    kitdto.AdvancedAsyncBillingPerSecond,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{resolutionFactor()},
 	}
 	adaptor := testAdaptor(t, config)
@@ -71,22 +64,19 @@ func TestEstimateBillingFactorIgnoresCase(t *testing.T) {
 func TestEstimateBillingFactorAbsentKeepsPrice(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:    kitdto.AdvancedAsyncBillingPerSecond,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{resolutionFactor()},
 	}
 	adaptor := testAdaptor(t, config)
 	adaptor.submitBody = []byte(`{"model":"happyhorse11","duration":5}`)
 
-	ratios := adaptor.EstimateBilling(nil, nil)
-	if len(ratios) != 1 || ratios["seconds"] != 5 {
-		t.Fatalf("ratios = %v, want only seconds=5", ratios)
+	if ratios := adaptor.EstimateBilling(nil, nil); ratios != nil {
+		t.Fatalf("an unmatched factor must add no ratio: %v", ratios)
 	}
 }
 
-func TestEstimateBillingFactorAppliesWithoutPerSecond(t *testing.T) {
+func TestEstimateBillingFactorAppliesWithoutDuration(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:    kitdto.AdvancedAsyncBillingPerCall,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{resolutionFactor()},
 	}
 	adaptor := testAdaptor(t, config)
@@ -94,7 +84,7 @@ func TestEstimateBillingFactorAppliesWithoutPerSecond(t *testing.T) {
 
 	ratios := adaptor.EstimateBilling(nil, nil)
 	if _, present := ratios["seconds"]; present {
-		t.Fatalf("per_call must not add seconds: %v", ratios)
+		t.Fatalf("a channel never adds seconds to the ratio map: %v", ratios)
 	}
 	if got := ratios["resolution"]; got != 4.0/3.0 {
 		t.Fatalf("resolution ratio = %v, want 4/3", got)

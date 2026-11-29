@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Giá được đặt theo từng mô hình bằng biểu thức tính phí; các trường này chỉ mô tả vị trí dữ liệu mà biểu thức đọc.",
     "Default priority": "Độ ưu tiên mặc định",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "Ưu tiên cao hơn sẽ được chọn khi bên gọi bỏ qua model. Chỉ so sánh trong cùng loại đầu ra; bằng nhau thì theo id.",
     "Cost note (optional)": "Ghi chú chi phí (tùy chọn)",

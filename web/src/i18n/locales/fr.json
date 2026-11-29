@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Les prix sont définis par modèle sous forme d'expression de facturation ; ces champs indiquent seulement où la requête porte les données lues.",
     "Default priority": "Priorité par défaut",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "La priorité la plus élevée l'emporte lorsque l'appelant omet model. La comparaison se fait au sein du même type de sortie ; à égalité, l'id départage.",
     "Cost note (optional)": "Note de coût (facultatif)",

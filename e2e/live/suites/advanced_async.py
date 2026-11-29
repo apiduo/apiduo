@@ -91,7 +91,6 @@ def base_config(**overrides):
         "submit": {"upstream_path": "/v1/fake/tasks", "method": "POST", "content_type": "json"},
         "query": {"upstream_path": "/v1/fake/tasks/{task_id}", "method": "GET"},
         "fields": {"task_id_path": ["id"], "status_path": ["status"]},
-        "billing": {"mode": "per_call"},
     }
     config.update(overrides)
     return config
@@ -116,10 +115,10 @@ def main():
     check("A2 缺查询上游路径保存即拒", rejected(r, "query.upstream_path is required"),
           f"status={r.status_code} {error_of(r)[:90]}")
 
-    # ---------- A3 未知计费模式 ----------
-    bad_mode = base_config(billing={"mode": "per_call", "models": {"async-model": "per_hour"}})
+    # ---------- A3 已废弃的渠道计费模式 ----------
+    bad_mode = base_config(billing={"mode": "per_call"})
     r = create(at, "e2e-async", "async-model", bad_mode)
-    check("A3 billing.models 未知模式保存即拒", rejected(r, "is not supported"),
+    check("A3 已废弃的 billing.mode 保存即拒", rejected(r, "is retired"),
           f"status={r.status_code} {error_of(r)[:90]}")
 
     # ---------- A4 入站路径与 task_id 位置 ----------
@@ -132,23 +131,19 @@ def main():
     check("A4 task_id 放路径却没占位符被拒", rejected(r, "{task_id}"),
           f"status={r.status_code} {error_of(r)[:90]}")
 
-    # ---------- A5 完整配置 + 按秒计费 ----------
-    per_second = base_config(
+    # ---------- A5 完整配置 + 取数事实 ----------
+    facts_cfg = base_config(
         incoming_paths=["/v1/video/generations", "/v1/videos"],
-        billing={"mode": "per_call", "models": {"ASYNC-MODEL": "per_second"},
-                 "duration_path": ["parameters", "duration"], "default_seconds": 4},
+        billing={"duration_path": ["parameters", "duration"], "default_seconds": 4},
         fields={"task_id_path": ["id"], "status_path": ["status"],
                 "result_url_path": ["output", "url"], "completion_tokens_path": ["usage", "completion_tokens"]},
     )
-    r = create(at, "e2e-async", "async-model", per_second)
+    r = create(at, "e2e-async", "async-model", facts_cfg)
     check("A5 完整配置保存成功", r.status_code == 200, f"status={r.status_code} {r.text[:110]}")
 
     s = stored(at, "e2e-async")
     check("A5 入站路径原样落库", s.get("incoming_paths") == ["/v1/video/generations", "/v1/videos"],
           json.dumps(s.get("incoming_paths"), ensure_ascii=False))
-    check("A5 按模型覆盖的模式落库（大小写原样保留）",
-          (s.get("billing") or {}).get("models", {}).get("ASYNC-MODEL") == "per_second",
-          json.dumps(s.get("billing"), ensure_ascii=False))
     check("A5 duration_path 与 default_seconds 落库",
           (s.get("billing") or {}).get("duration_path") == ["parameters", "duration"]
           and (s.get("billing") or {}).get("default_seconds") == 4,
@@ -157,18 +152,18 @@ def main():
           (s.get("fields") or {}).get("completion_tokens_path") == ["usage", "completion_tokens"],
           json.dumps(s.get("fields"), ensure_ascii=False))
 
-    # ---------- A6 改成按 token + 兜底价 ----------
-    token_cfg = dict(per_second)
-    token_cfg["billing"] = {"mode": "per_token", "token_fallback_price": 0.25}
+    # ---------- A6 改成 token 兜底价 ----------
+    token_cfg = dict(facts_cfg)
+    token_cfg["billing"] = {"token_fallback_price": 0.25}
     item = channels(at)["e2e-async"]
     body = {k: item[k] for k in ("id", "name", "type", "key", "base_url", "models", "group", "priority", "weight")}
     body["settings"] = json.dumps({"advanced_async": token_cfg}, ensure_ascii=False)
     # PatchChannel 契约：字段在顶层、状态另外走开关接口，带 status 会被拒。
     r = api(at, "PUT", "/api/channel/", json=body)
-    check("A6 改按 token 计费成功", r.status_code == 200, f"status={r.status_code} {r.text[:110]}")
+    check("A6 改 token 兜底价成功", r.status_code == 200, f"status={r.status_code} {r.text[:110]}")
     billing = (stored(at, "e2e-async").get("billing") or {})
-    check("A6 模式与兜底价落库",
-          billing.get("mode") == "per_token" and billing.get("token_fallback_price") == 0.25,
+    check("A6 兜底价落库",
+          billing.get("token_fallback_price") == 0.25,
           json.dumps(billing, ensure_ascii=False))
 
     # ---------- B1 别名入口确实由中继接住 ----------

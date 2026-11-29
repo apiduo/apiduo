@@ -41,9 +41,6 @@ func TestAdvancedAsyncValidateAppliesDefaults(t *testing.T) {
 	if config.Query.TaskIDLocation != AdvancedAsyncTaskIDQuery {
 		t.Fatalf("task id location = %q, want query", config.Query.TaskIDLocation)
 	}
-	if config.Billing.Mode != AdvancedAsyncBillingPerCall {
-		t.Fatalf("billing mode = %q, want per_call", config.Billing.Mode)
-	}
 }
 
 func TestAdvancedAsyncTaskIDCandidatesHonorPriority(t *testing.T) {

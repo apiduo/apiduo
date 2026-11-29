@@ -307,39 +307,12 @@ func TestFetchTaskUsesPathPlaceholder(t *testing.T) {
 	}
 }
 
-func TestEstimateBillingScalesWithRequestedSeconds(t *testing.T) {
-	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{Mode: kitdto.AdvancedAsyncBillingPerSecond}
-	adaptor := testAdaptor(t, config)
-	adaptor.submitBody = []byte(`{"model":"vendor-model","duration":5}`)
-
-	ratios := adaptor.EstimateBilling(nil, nil)
-	if ratios["seconds"] != 5 {
-		t.Fatalf("ratios = %v, want seconds=5", ratios)
-	}
-}
-
-func TestEstimateBillingPerCallAddsNoRatio(t *testing.T) {
+func TestEstimateBillingWithoutFactorsAddsNoRatio(t *testing.T) {
 	adaptor := testAdaptor(t, testConfig())
 	adaptor.submitBody = []byte(`{"model":"vendor-model","duration":5}`)
 
 	if ratios := adaptor.EstimateBilling(nil, nil); ratios != nil {
-		t.Fatalf("per_call must not add ratios: %v", ratios)
-	}
-}
-
-func TestEstimateBillingFallsBackToDefaultSeconds(t *testing.T) {
-	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:           kitdto.AdvancedAsyncBillingPerSecond,
-		DefaultSeconds: 3,
-	}
-	adaptor := testAdaptor(t, config)
-	adaptor.submitBody = []byte(`{"model":"vendor-model"}`)
-
-	ratios := adaptor.EstimateBilling(nil, nil)
-	if ratios["seconds"] != 3 {
-		t.Fatalf("ratios = %v, want seconds=3", ratios)
+		t.Fatalf("a channel without factors must not add ratios: %v", ratios)
 	}
 }
 
@@ -376,38 +349,9 @@ func TestParseTaskResultSkipsUnsetTokenPaths(t *testing.T) {
 	}
 }
 
-func TestEstimateBillingUsesPerModelMode(t *testing.T) {
+func TestAdjustBillingOnCompleteFallsBackToConfiguredPrice(t *testing.T) {
 	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:   kitdto.AdvancedAsyncBillingPerCall,
-		Models: map[string]string{"video-per-second": kitdto.AdvancedAsyncBillingPerSecond},
-	}
-	adaptor := testAdaptor(t, config)
-	adaptor.submitBody = []byte(`{"model":"video-per-second","duration":5}`)
-
-	perSecond := &relaycommon.RelayInfo{
-		ChannelMeta:     adaptor.info.ChannelMeta,
-		OriginModelName: "video-per-second",
-	}
-	if ratios := adaptor.EstimateBilling(nil, perSecond); ratios["seconds"] != 5 {
-		t.Fatalf("per-second model ratios = %v, want seconds=5", ratios)
-	}
-
-	perCall := &relaycommon.RelayInfo{
-		ChannelMeta:     adaptor.info.ChannelMeta,
-		OriginModelName: "video-per-call",
-	}
-	if ratios := adaptor.EstimateBilling(nil, perCall); ratios != nil {
-		t.Fatalf("per-call model must not add ratios: %v", ratios)
-	}
-}
-
-func TestAdjustBillingOnCompleteFallsBackToPerCallPrice(t *testing.T) {
-	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:               kitdto.AdvancedAsyncBillingPerToken,
-		TokenFallbackPrice: 0.5,
-	}
+	config.Billing = kitdto.AdvancedAsyncBilling{TokenFallbackPrice: 0.5}
 	adaptor := testAdaptor(t, config)
 	task := &model.Task{ChannelId: 7, Group: "default"}
 	task.PrivateData.BillingContext = &model.TaskBillingContext{OriginModelName: "vendor-model", GroupRatio: 1}
@@ -418,33 +362,45 @@ func TestAdjustBillingOnCompleteFallsBackToPerCallPrice(t *testing.T) {
 	if got := adaptor.AdjustBillingOnComplete(task, &relaycommon.TaskInfo{TotalTokens: 100000}); got != 0 {
 		t.Fatalf("a task with tokens must return 0, got %d", got)
 	}
+}
 
-	config.Billing.Mode = kitdto.AdvancedAsyncBillingPerCall
-	perCall := testAdaptor(t, config)
-	if got := perCall.AdjustBillingOnComplete(task, &relaycommon.TaskInfo{}); got != 0 {
-		t.Fatalf("per-call mode must return 0, got %d", got)
+// A channel needs no billing block at all: the duration path defaults to
+// "duration" and the factor to 1, so the model's expression supplies both the
+// unit price and the formula. The block exists only for upstreams that spell
+// these fields differently or want a resolution surcharge.
+func TestExtractUsageFactsWithoutBillingBlock(t *testing.T) {
+	config := testConfig()
+	config.Billing = kitdto.AdvancedAsyncBilling{}
+	adaptor := testAdaptor(t, config)
+	adaptor.submitBody = []byte(`{"model":"vendor-model","duration":5}`)
+
+	facts := adaptor.ExtractUsageFacts(nil, nil)
+	if facts["seconds"] != float64(5) {
+		t.Fatalf("seconds = %v, want 5 from the default duration path", facts["seconds"])
+	}
+	if facts["factor"] != float64(1) {
+		t.Fatalf("factor = %v, want 1 with no factors declared", facts["factor"])
+	}
+	if facts["count"] != float64(1) || facts["tokens"] != float64(0) {
+		t.Fatalf("constants = %v, want count=1 tokens=0", facts)
 	}
 }
 
 // 时长不一定躺在顶层：方舟把 seconds 塞在参数对象里，配置必须能指到嵌套键。
-func TestEstimateBillingReadsNestedDurationPath(t *testing.T) {
+func TestExtractUsageFactsReadsNestedDurationPath(t *testing.T) {
 	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:         kitdto.AdvancedAsyncBillingPerSecond,
-		DurationPath: []string{"parameters", "duration"},
-	}
+	config.Billing = kitdto.AdvancedAsyncBilling{DurationPath: []string{"parameters", "duration"}}
 	adaptor := testAdaptor(t, config)
 	adaptor.submitBody = []byte(`{"model":"vendor-model","parameters":{"duration":"7"}}`)
 
-	if ratios := adaptor.EstimateBilling(nil, nil); ratios["seconds"] != 7 {
-		t.Fatalf("ratios = %v, want seconds=7", ratios)
+	if facts := adaptor.ExtractUsageFacts(nil, nil); facts["seconds"] != float64(7) {
+		t.Fatalf("seconds = %v, want 7", facts["seconds"])
 	}
 }
 
-// 读不出秒数又没有兜底价时不能瞎猜：预扣退回按次价（不附加 ratio）。
-func TestEstimateBillingIgnoresUnreadableDuration(t *testing.T) {
+// 读不出秒数又没有兜底值时不发布 seconds，表达式因此拿不到这一维。
+func TestExtractUsageFactsSkipsUnreadableDuration(t *testing.T) {
 	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{Mode: kitdto.AdvancedAsyncBillingPerSecond}
 
 	for _, body := range []string{
 		`{"model":"vendor-model"}`,
@@ -454,34 +410,16 @@ func TestEstimateBillingIgnoresUnreadableDuration(t *testing.T) {
 	} {
 		adaptor := testAdaptor(t, config)
 		adaptor.submitBody = []byte(body)
-		if ratios := adaptor.EstimateBilling(nil, nil); ratios != nil {
-			t.Fatalf("%s produced ratios %v, want nil", body, ratios)
+		if facts := adaptor.ExtractUsageFacts(nil, nil); facts["seconds"] != nil {
+			t.Fatalf("%s published seconds %v, want none", body, facts["seconds"])
 		}
 	}
 }
 
-// per_token 的预扣来自 ratio 估算，适配器自己不能再加一份 ratio，否则双计。
-func TestEstimateBillingPerTokenAddsNoRatio(t *testing.T) {
-	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{Mode: kitdto.AdvancedAsyncBillingPerToken}
-	adaptor := testAdaptor(t, config)
-	adaptor.submitBody = []byte(`{"model":"vendor-model","duration":5}`)
-
-	info := &relaycommon.RelayInfo{ChannelMeta: adaptor.info.ChannelMeta, OriginModelName: "vendor-model"}
-	if ratios := adaptor.EstimateBilling(nil, info); ratios != nil {
-		t.Fatalf("per_token must not add ratios: %v", ratios)
-	}
-}
-
-// 轮询重建适配器时 BillingContext 可能已经不在（老任务），模型名要能从任务属性里捞到，
-// 否则 per_token 模式识别不出来，兜底价永远不会生效。
+// 轮询重建适配器时 BillingContext 可能已经不在（老任务），兜底价仍要能结算。
 func TestAdjustBillingOnCompleteFallsBackToTaskProperties(t *testing.T) {
 	config := testConfig()
-	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:               kitdto.AdvancedAsyncBillingPerCall,
-		Models:             map[string]string{"vendor-model": kitdto.AdvancedAsyncBillingPerToken},
-		TokenFallbackPrice: 0.5,
-	}
+	config.Billing = kitdto.AdvancedAsyncBilling{TokenFallbackPrice: 0.5}
 	adaptor := testAdaptor(t, config)
 
 	task := &model.Task{ChannelId: 7, Group: "default"}
@@ -653,12 +591,11 @@ func TestValidateRequestRejectsArkCallbackURL(t *testing.T) {
 	}
 }
 
-// 三类模式共用同一组 facts：按次读 count、按秒读 seconds、按 token 读 tokens。
+// 三类表达式共用同一组 facts：按次读 count、按秒读 seconds、按 token 读 tokens。
 // 这里把三种表达式都真跑一遍，避免"接口实现了但表达式算不出来"这种情况。
 func TestExtractUsageFactsPowersPerSecondExpression(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode: kitdto.AdvancedAsyncBillingPerSecond,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{{
 			Key:     "resolution",
 			Path:    []string{"resolution"},
@@ -732,7 +669,6 @@ func TestExtractUsageFactsPowersPerCallAndPerTokenExpressions(t *testing.T) {
 func TestExtractUsageFactsFallsBackToConfiguredDefaults(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode:           kitdto.AdvancedAsyncBillingPerSecond,
 		DefaultSeconds: 3,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{{
 			Key:     "resolution",
@@ -804,7 +740,6 @@ func TestParseTaskResultLeavesUsageFactsNilWithoutTokens(t *testing.T) {
 func TestExtractUsageFactsMultipliesEveryFactor(t *testing.T) {
 	config := testConfig()
 	config.Billing = kitdto.AdvancedAsyncBilling{
-		Mode: kitdto.AdvancedAsyncBillingPerSecond,
 		Factors: []kitdto.AdvancedAsyncBillingFactor{
 			{
 				Key:     "resolution",

@@ -85,7 +85,6 @@ describe('advanced async billing factors', () => {
     const switched = applyAdvancedAsyncProtocol(configWithFactor(), 'ark')
 
     expect(switched.protocol).toBe('ark')
-    expect(switched.billing?.mode).toBe('per_second')
     expect(switched.billing?.factors).toEqual([resolutionFactor])
   })
 

@@ -1,69 +1,56 @@
 # 高级异步渠道（type=8001）· 计费配置说明
 
-一条渠道可以给**每个模型**配不同的计费方式：按次、按秒、按 token。三者可以共存。
+**价格只写在模型定价里。** 渠道侧只声明两件事：上游报文长什么样、请求把计价要读的事实放在哪里。
 
-## 一、配置形状
+## 一、分工
 
-渠道 `settings.advanced_async.billing`：
+| 位置 | 配什么 |
+|---|---|
+| 模型定价（系统设置 → 模型定价 → Expression billing） | 单价与公式，即一条 `tier(...)` 表达式 |
+| 渠道 `settings.advanced_async.billing` | 取数口径：从哪里读秒数、读不到怎么办、哪个字段是档位 |
 
-```json
-{
-  "billing": {
-    "mode": "per_call",
-    "models": {
-      "seedance-1-5-pro-250528": "per_token",
-      "seedance-2-0-fast-260128": "per_second"
-    },
-    "duration_path": ["duration"],
-    "default_seconds": 5,
-    "token_fallback_price": 0.5
-  }
-}
-```
+渠道的 `billing` 只有四个字段：
 
 | 字段 | 作用 |
 |---|---|
-| `mode` | 默认模式，未在 `models` 里列出的模型都用它 |
-| `models` | 按模型覆盖（模型名大小写不敏感，取客户端请求的名字） |
-| `duration_path` | 从请求体里取时长的路径，默认 `["duration"]`，只服务 `per_second` |
-| `default_seconds` | 取不到时长时的兜底秒数 |
-| `token_fallback_price` | 按 token 的任务没拿到用量时，按这个**每次价**结算 |
+| `duration_path` | 从请求体取时长的路径，默认 `["duration"]` |
+| `default_seconds` | 取不到时长时 `seconds` 事实的兜底值 |
+| `token_fallback_price` | 非表达式任务拿不到 token 用量时的结算价（见第五节） |
+| `factors` | 档位倍率表：`key` / `path` / `values` / `default` |
 
-同一个模型只能是一种模式：`models` 是**覆盖**，不是叠加。
+表达式只能读四个事实，全部由适配器 `ExtractUsageFacts` 发布：
 
-## 二、三种模式
+| 事实 | 含义 |
+|---|---|
+| `count` | 恒为 1 |
+| `seconds` | 请求时长，走 `duration_path`，取不到用 `default_seconds` |
+| `tokens` | 上游回包的 token 数，路径见第四节 |
+| `factor` | 所有 `factors` 倍率连乘后的单值 |
 
-| 模式 | 计费依据 | 价格配置 | 预扣 | 完成时 |
-|---|---|---|---|---|
-| `per_call` | 与用量无关 | `ModelPrice`（每次价） | 价 × 1 | 不重算 |
-| `per_second` | 请求里的时长 | `ModelPrice`（**每秒价**） | 价 × 秒数 | 不重算 |
-| `per_token` | 上游返回的 token 数 | `ModelRatio`（**不能有 ModelPrice**） | ratio/2 × QuotaPerUnit | 有 tokens 就按 token 重算；没有则按 `token_fallback_price` 结算 |
+`factor` 缺省时是 1；`seconds` 在既没有时长也没有兜底值时**不存在**——表达式若读 `u("seconds")` 会因缺字段拒绝请求，所以按秒计价必须配 `default_seconds`。
 
-`QuotaPerUnit` 默认 500000。
-
-## 三、价格怎么配
+## 二、三种计价
 
 ```
-按次：   ModelPrice[model] = 0.50          # 每次 0.5 美元
-按秒：   ModelPrice[model] = 0.02          # 每秒 0.02 美元（不是每次！）
-按 token：ModelRatio[model] = 0.1          # 且不要给该模型配 ModelPrice
+按次        tier("request", u("count") * 0.10)
+按秒        tier("base", u("seconds") * u("factor") * 0.02)
+按 token    u("tokens") > 0
+              ? tier("token", u("tokens") * 0.98 / 1000000)
+              : tier("call", u("count") * 0.10)
 ```
 
-⚠️ **按秒最容易配错**：`ModelPrice` 会被读成"一秒的价格"，写 0.02 表示每秒两分钱，5 秒就是 0.10。
+- 按秒的单价是**每秒价**，不是每次价。
+- 按 token 的表达式**必须**在不读 tokens 时也能算出正数，否则保存被拒（`TaskTokenPriceNeedsFallback`）：上游漏报用量时不能结算成 0。所以按 token 一律写成上面这种三元式。
+- **不要把两个 `tier()` 相加**：`tier(...) + tier(...)` 会通过校验、金额也确实相加，但结算快照的 `EstimatedTier` 只记最后一个名字，账对得上而"按哪一档算的"查不出来。
+- 同一模型只有一条表达式，也就是只有一个价。
 
-⚠️ **按 token 的模型必须只配 `ModelRatio`**。只要该模型存在 `ModelPrice`，任务就会被标记为按次计费，完成时的 token 结算会被直接跳过。
+## 三、保存即生效
 
-## 四、计费公式
+`billing_setting.billing_expr` 存在且非空，`GetBillingMode` 就判定该模型为 `tiered_expr`，不需要再手工往 `billing_setting.billing_mode` 补一条同名记录。显式写 `ratio` 仍然优先，用于「保留公式、暂时按倍率计费」的场合。
 
-```
-按次    quota = ModelPrice × QuotaPerUnit × groupRatio
-按秒    quota = ModelPrice × duration × QuotaPerUnit × groupRatio
-按 token quota = totalTokens × ModelRatio × groupRatio
-```
+定价面板的表达式编辑器直接写这里，保存后下一次请求就按新价预扣。
 
-按 token 的金额在任务**成功**时结算，失败全额退款；按次/按秒在提交时就定死，失败全额退款、成功不重算。
-
-## 五、按 token 的上游要求
+## 四、按 token 的上游要求
 
 上游查询接口必须返回 token 数，并在渠道里配好路径：
 
@@ -74,39 +61,49 @@
 }
 ```
 
-不配就完全不提取，任务停在预扣额度。
+不配就完全不提取，`tokens` 事实恒为 0，表达式只会命中兜底档。
 
-火山官方 Ark 的 Seedance 会返回 `usage.completion_tokens`；`aivideomaker` 兼容层**不返回**（任务视图恒为 `usage: null`），所以接 avm 只能用按次/按秒。
+火山官方 Ark 的 Seedance 会返回 `usage.completion_tokens`；`aivideomaker` 兼容层**不返回**（任务视图恒为 `usage: null`），所以接 avm 只能用按次或按秒计价。
+
+## 五、渠道 `token_fallback_price` 的适用范围
+
+它只覆盖**没有表达式**的模型：这些任务按 `ModelRatio` 估算预扣，完成时如果上游没报 token 数，就按这个每次价结算。配了表达式的模型不走这条路径——表达式自己的兜底档承担同一职责，而且能进价格历史。
+
+回退金额 = `token_fallback_price × QuotaPerUnit × groupRatio`，groupRatio 用提交时冻结的那份（含个人折扣）。
 
 ## 六、怎么验证生效
 
 查任务记录与消费日志：
 
-- 按次 → 日志 `Action generate`，无计费参数
-- 按秒 → 日志 `Action generate, Billing parameters: seconds: 5.00`
-- 按 token → 完成后再来一条 `Recalculated from tokens: tokens 100000, model ratio 0.10, ...`，
-  且任务 `quota` 是重算后的值，不是预扣值
+- 按次 → 日志只有 `Action generate`
+- 按秒 → 日志带 `Billing parameters: seconds: 5.00, resolution: 2.00`
+- 按 token → 完成后再来一条 `Recalculated from tokens: ...` 或兜底档的结算记录，任务 `quota` 是重算后的值
 
 ## 七、常见坑
 
-1. **按秒价格写成每次价** —— 实际扣费会被放大到"秒数倍"。
-2. **按 token 的模型残留了 `ModelPrice`** —— token 结算被静默跳过，按次收费。
-3. **在 UI 里保存渠道会重置计费** —— 前端只保留它认识的字段；`types.ts` 里没有的 billing 字段会被丢掉（已修，新增字段记得两处同步）。
-4. **`billing` 是渠道级配置** —— 一个渠道共用一套 `duration_path` / `default_seconds`，按模型只能切模式，不能切"取时长的路径"。
-5. **按 token 的预扣是 ratio/2** —— 余额不足会在**提交阶段**就失败，不是等到结算。
+1. **按秒单价写成每次价** —— 实际扣费会被放大到「秒数倍」。
+2. **按秒表达式没配 `default_seconds`** —— 客户端不传时长时请求直接 400（缺 `seconds` 事实），不是退回按次。
+3. **`factors` 的倍率不在价格历史里** —— 它写在渠道而不是模型定价，改倍率不产生价格快照。档位差异大的模型建议把倍率写进表达式，只把「客户端拼写 → 档位」的映射留在渠道。
+4. **`billing` 是渠道级配置** —— 一个渠道共用一套 `duration_path` / `default_seconds` / `factors`，按模型只能改价格，不能改取数路径。
+5. **老的 `billing.mode` / `billing.models` 已删除** —— 保存时会明确报错，见第八节。
 
-## 八、按 token 拿不到用量时
+## 八、迁移旧配置（`mode` / `models`）
 
-有些上游不返回 `usage`（例如 `aivideomaker` 兼容层的任务视图恒为 `usage: null`）。
-这时按 token 的任务会走回退：
+`billing.mode`（`per_call` / `per_second` / `per_token`）与按模型覆盖的 `billing.models` 已经删除。它们曾把同一个 `ModelPrice` 在不同渠道解释成不同单位，导致同一模型的单价随渠道变化。现在这两项出现在 settings 里会在保存时被拒绝：
 
 ```
-配了 token_fallback_price  →  按该价结算（等价于按次）
-没配                        →  保持预扣额度（ratio/2 × QuotaPerUnit）
+advanced_async.billing.mode is retired: price the model with a billing expression instead
 ```
 
-回退金额 = `token_fallback_price × QuotaPerUnit × groupRatio`，groupRatio 用**提交时冻结**的那份
-（含个人折扣），与预扣口径一致。
+迁移对照（按次/按秒单价取自原来的 `ModelPrice`，按 token 取自 `ModelRatio`）：
 
-所以按 token 的渠道建议始终配一个 `token_fallback_price`，否则上游偶尔漏返回用量时，
-用户会按 `ratio/2` 这种既不直观也不公平的额度被扣。
+| 旧配置 | 新写法 |
+|---|---|
+| `mode: per_call` | `tier("request", u("count") * ModelPrice)` |
+| `mode: per_second` | `tier("base", u("seconds") * u("factor") * ModelPrice)`，并确认渠道有 `default_seconds` |
+| `mode: per_token` | `u("tokens") > 0 ? tier("token", u("tokens") * ModelRatio / 1000) : tier("call", u("count") * token_fallback_price)` |
+| `models: {A: per_second}` | 只给模型 A 写表达式，其余模型按各自原价写 |
+
+迁移后渠道里只留 `duration_path` / `default_seconds` / `token_fallback_price` / `factors`。
+
+**升级前务必逐条检查存量 8001 渠道**：`mode` 不再生效，未迁移的渠道会按模型的 `ModelPrice` 按次计费（没有 `ModelPrice` 则按 `ModelRatio` 估预扣），**不会报错**。检查方式是查看每条渠道的 `settings.advanced_async.billing` 是否还带 `mode` 或 `models`。

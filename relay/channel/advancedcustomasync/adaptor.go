@@ -39,8 +39,9 @@ type Adaptor struct {
 
 var _ channel.TaskAdaptor = (*Adaptor)(nil)
 
-// TaskUsageFactsProvider is what lets a model on this channel use the tiered
-// expression pricing instead of the legacy billing.mode path.
+// TaskUsageFactsProvider is what lets a model on this channel price itself
+// with a billing expression: the adaptor publishes the facts, the model price
+// supplies the formula.
 var _ channel.TaskUsageFactsProvider = (*Adaptor)(nil)
 
 func (a *Adaptor) Init(info *relaycommon.RelayInfo) {
@@ -160,44 +161,39 @@ func advancedAsyncAction(body []byte) string {
 }
 
 func (a *Adaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
-	if a.config == nil {
+	// APIDUO:billing-factors:BEGIN A factor carries a price dimension the model
+	// expression cannot read from the client request. Its multiplier joins the
+	// same ratio map, so an unmatched or absent value stays at one and never
+	// blocks the task. The rest of the price is the expression's job.
+	if a.config == nil || len(a.submitBody) == 0 {
 		return nil
 	}
-	ratios := make(map[string]float64, 2)
-	if a.config.Billing.ModeFor(apiduoBillingModelName(info)) == kitdto.AdvancedAsyncBillingPerSecond {
-		seconds := a.requestedSeconds()
-		if seconds <= 0 {
-			seconds = a.config.Billing.DefaultSeconds
-		}
-		if seconds > 0 {
-			ratios["seconds"] = seconds
+	factors := a.config.Billing.Factors
+	if len(factors) == 0 {
+		return nil
+	}
+	var decoded any
+	if err := common.Unmarshal(a.submitBody, &decoded); err != nil {
+		return nil
+	}
+	ratios := make(map[string]float64, len(factors))
+	for _, factor := range factors {
+		multiplier, _, _ := factor.MultiplierOf(decoded)
+		if multiplier != 1 {
+			ratios[factor.Key] = multiplier
 		}
 	}
-	// APIDUO:billing-factors:BEGIN A factor carries a price dimension the mode
-	// cannot express. Its multiplier joins the same ratio map, so an unmatched
-	// or absent value stays at one and never blocks the task.
-	if factors := a.config.Billing.Factors; len(factors) > 0 && len(a.submitBody) > 0 {
-		var decoded any
-		if err := common.Unmarshal(a.submitBody, &decoded); err == nil {
-			for _, factor := range factors {
-				multiplier, _, _ := factor.MultiplierOf(decoded)
-				if multiplier != 1 {
-					ratios[factor.Key] = multiplier
-				}
-			}
-		}
-	}
-	// APIDUO:billing-factors:END
 	if len(ratios) == 0 {
 		return nil
 	}
 	return ratios
+	// APIDUO:billing-factors:END
 }
 
-// ExtractUsageFacts publishes the dimensions a tiered task expression prices.
-// Without it a model on this channel could only be billed through
-// billing.mode, so one model could not express per-call, per-second and
-// per-token pricing at the same time. The facts keep stable names:
+// ExtractUsageFacts publishes the dimensions a task billing expression prices.
+// It is the channel's only half of the price: the channel knows where the
+// request and the vendor reply carry each quantity, and the model price turns
+// them into money. The facts keep stable names:
 //
 //	per call    tier("request", u("count") * 0.10)
 //	per second  tier("base", u("seconds") * u("factor") * 0.01)
@@ -214,9 +210,17 @@ func (a *Adaptor) ExtractUsageFacts(c *gin.Context, info *relaycommon.RelayInfo)
 	if a.config == nil {
 		return facts
 	}
+	// One decode serves both facts: a submit body can carry an inline image, so
+	// parsing it twice per request is real work for no reason.
+	decoded := any(map[string]any{})
+	if len(a.submitBody) > 0 {
+		if err := common.Unmarshal(a.submitBody, &decoded); err != nil {
+			decoded = map[string]any{}
+		}
+	}
 	// Seconds: a client-declared duration wins, the channel fallback covers a
 	// body without one. Per-call and per-token expressions never read it.
-	seconds := a.requestedSeconds()
+	seconds := a.requestedSecondsIn(decoded)
 	if seconds <= 0 {
 		seconds = a.config.Billing.DefaultSeconds
 	}
@@ -227,12 +231,6 @@ func (a *Adaptor) ExtractUsageFacts(c *gin.Context, info *relaycommon.RelayInfo)
 	// single fixed fact, so an expression does not need to know how many
 	// factors a channel declares. An absent or unmatched value resolves to the
 	// configured default instead of nil.
-	decoded := any(map[string]any{})
-	if len(a.submitBody) > 0 {
-		if err := common.Unmarshal(a.submitBody, &decoded); err != nil {
-			decoded = map[string]any{}
-		}
-	}
 	factor := float64(1)
 	for _, entry := range a.config.Billing.Factors {
 		multiplier, _, _ := entry.MultiplierOf(decoded)
@@ -242,32 +240,16 @@ func (a *Adaptor) ExtractUsageFacts(c *gin.Context, info *relaycommon.RelayInfo)
 	return facts
 }
 
-// apiduoBillingModelName is the model name a per-model billing override is
-// keyed by. The client spelling wins: it is what the operator wrote in the
-// channel settings.
-func apiduoBillingModelName(info *relaycommon.RelayInfo) string {
-	if info == nil {
-		return ""
-	}
-	if name := strings.TrimSpace(info.OriginModelName); name != "" {
-		return name
-	}
-	return strings.TrimSpace(info.UpstreamModelName)
-}
-
-// requestedSeconds reads the client-declared duration from the submit body,
-// which validation has kept verbatim for the upstream call.
-func (a *Adaptor) requestedSeconds() float64 {
-	if len(a.submitBody) == 0 {
+// requestedSecondsIn reads the client-declared duration out of an already
+// decoded submit body, which validation has kept verbatim for the upstream
+// call.
+func (a *Adaptor) requestedSecondsIn(decoded any) float64 {
+	if a.config == nil {
 		return 0
 	}
 	path := a.config.Billing.DurationPath
 	if len(path) == 0 {
 		path = []string{"duration"}
-	}
-	var decoded any
-	if err := common.Unmarshal(a.submitBody, &decoded); err != nil {
-		return 0
 	}
 	raw, ok := kitdto.AdvancedAsyncStringAt(decoded, path)
 	if !ok {
@@ -284,10 +266,10 @@ func (a *Adaptor) AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskData []
 	return nil
 }
 
-// AdjustBillingOnComplete settles a per-token task that came back without
-// token counts at the configured fallback price. Returning zero lets the
-// poller recalculate from tokens, or leaves the reservation alone when the
-// channel sets no fallback price.
+// AdjustBillingOnComplete settles a ratio-estimated task that came back
+// without token counts at the configured fallback price. Returning zero leaves
+// the poller to recalculate from tokens, or keeps the reservation alone when
+// the channel sets no fallback price.
 func (a *Adaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
 	if task == nil {
 		return 0
@@ -301,19 +283,13 @@ func (a *Adaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycom
 	if taskResult != nil && (taskResult.TotalTokens > 0 || taskResult.CompletionTokens > 0) {
 		return 0
 	}
-	modelName := ""
+	// A model priced per call never reaches this hook: the poller settles it
+	// from the reservation before asking the adaptor. An expression-priced task
+	// carries its own no-token tier, which saving the price enforces. What is
+	// left is the ratio-estimated task whose vendor reported no counts.
 	groupRatio := 1.0
-	if billing := task.PrivateData.BillingContext; billing != nil {
-		modelName = billing.OriginModelName
-		if billing.GroupRatio > 0 {
-			groupRatio = billing.GroupRatio
-		}
-	}
-	if modelName == "" {
-		modelName = task.Properties.OriginModelName
-	}
-	if config.Billing.ModeFor(modelName) != kitdto.AdvancedAsyncBillingPerToken {
-		return 0
+	if billing := task.PrivateData.BillingContext; billing != nil && billing.GroupRatio > 0 {
+		groupRatio = billing.GroupRatio
 	}
 	quota, _ := common.QuotaFromFloatChecked(config.Billing.TokenFallbackPrice * common.QuotaPerUnit * groupRatio)
 	return quota

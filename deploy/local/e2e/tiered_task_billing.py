@@ -61,8 +61,7 @@ PER_CALL = "tier-bill-call"
 PER_SECOND = "tier-bill-second"
 PER_TOKEN = "tier-bill-token"
 LEGACY = "tier-bill-legacy"
-# 渠道自己的 per_second（不是表达式）与「上游不报用量」的观察样本。
-LEGACY_SECOND = "tier-bill-legacy-second"
+# 「上游不报用量」的观察样本。
 NO_USAGE = "tier-bill-nousage"
 NO_USAGE_CHANNEL = "tier-billing-nousage"
 
@@ -96,11 +95,9 @@ CHANNEL_SETTINGS = {
             "total_tokens_path": ["usage", "total_tokens"],
         },
         # 表达式不经过渠道的 legacy 模式；一个 factor 用来证明 u("factor")
-        # 拿到的就是估算阶段用的那组倍率。models 里给一个模型单独指定
-        # per_second，用作「老路径仍然按秒计价」的回归哨兵。
+        # 拿到的就是估算阶段用的那组倍率。计价模式只能在模型定价里声明，
+        # 渠道这里只保留取数事实。
         "billing": {
-            "mode": "per_call",
-            "models": {LEGACY_SECOND: "per_second"},
             "factors": [{
                 "key": "resolution",
                 "path": ["resolution"],
@@ -124,13 +121,12 @@ NO_USAGE_SETTINGS = {
             "result_url_path": ["url"],
             "total_tokens_path": ["usage", "total_tokens"],
         },
-        "billing": {"mode": "per_call"},
     }
 }
 
 SETUP_SQL_TEMPLATE = """
 DELETE FROM abilities WHERE model IN
-  ('@@PER_CALL@@','@@PER_SECOND@@','@@PER_TOKEN@@','@@LEGACY@@','@@LEGACY_SECOND@@','@@NO_USAGE@@');
+  ('@@PER_CALL@@','@@PER_SECOND@@','@@PER_TOKEN@@','@@LEGACY@@','@@NO_USAGE@@');
 -- 早期版本把渠道的 models 串整行插进 abilities，留下一条逗号串的假模型。
 DELETE FROM abilities WHERE model='@@MODELS@@';
 DELETE FROM channels WHERE name IN ('tier-billing-async','@@NO_USAGE_CHANNEL@@');
@@ -153,7 +149,6 @@ JOIN (
   UNION ALL SELECT 'tier-billing-async','@@PER_SECOND@@'
   UNION ALL SELECT 'tier-billing-async','@@PER_TOKEN@@'
   UNION ALL SELECT 'tier-billing-async','@@LEGACY@@'
-  UNION ALL SELECT 'tier-billing-async','@@LEGACY_SECOND@@'
   UNION ALL SELECT '@@NO_USAGE_CHANNEL@@','@@NO_USAGE@@'
 ) m ON m.channel_name = c.name;
 
@@ -181,10 +176,9 @@ def setup_sql():
         "@@PER_SECOND@@": PER_SECOND,
         "@@PER_TOKEN@@": PER_TOKEN,
         "@@LEGACY@@": LEGACY,
-        "@@LEGACY_SECOND@@": LEGACY_SECOND,
         "@@NO_USAGE@@": NO_USAGE,
         "@@NO_USAGE_CHANNEL@@": NO_USAGE_CHANNEL,
-        "@@MODELS@@": ",".join([PER_CALL, PER_SECOND, PER_TOKEN, LEGACY, LEGACY_SECOND]),
+        "@@MODELS@@": ",".join([PER_CALL, PER_SECOND, PER_TOKEN, LEGACY]),
         "@@SETTINGS@@": json.dumps(CHANNEL_SETTINGS).replace("'", "''"),
         "@@NO_USAGE_SETTINGS@@": json.dumps(NO_USAGE_SETTINGS).replace("'", "''"),
         "@@ADMIN@@": ADMIN_USER,
@@ -310,7 +304,7 @@ def pricing_versions(admin, models):
 
 def save_expressions(admin):
     """C1/C2: the save path an operator uses, same handler as the pricing UI."""
-    models = list(EXPRESSIONS) + [LEGACY, LEGACY_SECOND]
+    models = list(EXPRESSIONS) + [LEGACY]
     entries, empty_version = pricing_versions(admin, models)
     changes = []
     for model, expression in EXPRESSIONS.items():
@@ -323,8 +317,8 @@ def save_expressions(admin):
                 "billing_setting.billing_expr": expression,
             },
         })
-    # 对照组：不写表达式，走渠道自己的 per_call / per_second + 模型固定价。
-    for model in (LEGACY, LEGACY_SECOND):
+    # 对照组：不写表达式，模型只有一个固定价，走按次计费的旧口径。
+    for model in (LEGACY,):
         version = (entries.get(model) or {}).get("version") or empty_version
         changes.append({
             "model_name": model,
@@ -501,8 +495,6 @@ def main():
         ("no usage falls back to per call", NO_USAGE, {"duration": 5}, quota(0.20), quota(0.20)),
         ("no usage ignores duration in the call tier", NO_USAGE, {"duration": 30}, quota(0.20), quota(0.20)),
         ("legacy per_call channel path is unchanged", LEGACY, {"duration": 5}, quota(0.01), quota(0.01)),
-        ("legacy per_second channel path is unchanged", LEGACY_SECOND, {"duration": 5, "resolution": "480p"},
-         quota(5 * 0.01), quota(5 * 0.01)),
     ]
     # 先全部提交再统一等待：轮询器是批量扫的，串行等待会把墙钟拖到八倍。
     started = []

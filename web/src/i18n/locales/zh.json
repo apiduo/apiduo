@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "价格在模型定价里按表达式设置；这里只描述请求把计价要读的事实放在哪个字段。",
     "Default priority": "默认优先级",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "调用方不指定 model 时，优先级高的先被选中。只在同一产物类型内竞争；同值按 id 排序。",
     "Cost note (optional)": "价格说明（可选）",
