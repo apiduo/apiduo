@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import type { TimeGranularity } from '@/lib/time'
 
 // ============================================================================
@@ -284,6 +266,17 @@ export interface AnnouncementItem {
   publishDate?: string
   /** 失效时间。到点后后端不再下发，前端只做展示，不需要自己过滤。 */
   expiresAt?: string
+  /**
+   * 最后编辑时间。已读状态的版本键：改过内容的公告会重新变未读。
+   * 缺省表示从未被编辑过，读侧退回不带版本的 key。
+   */
+  updatedAt?: string
+  /**
+   * 展示位。缺省时后端按 dashboard+popover 处理（加字段前的行为）。
+   * 归档页不读它，但类型里留着 —— 少了这个字段，任何读 placements 的新调用点
+   * 都要再写一次 as unknown as。
+   */
+  placements?: Array<'dashboard' | 'popover' | 'banner' | 'login' | 'screen'>
   type?: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
   /** 可选时间线。存量公告没有这个字段，组件遇到就不渲染。 */

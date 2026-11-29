@@ -1,29 +1,11 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useQuery } from '@tanstack/react-query'
 import { useState, useMemo } from 'react'
 
+/* APIDUO:announcement:BEGIN */
+import { useConsoleAnnouncements } from '@/hooks/use-console-announcements'
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
-/* APIDUO:announcement:BEGIN */
-import { isChangelog } from '@/features/dashboard/lib/announcement-category'
 /* APIDUO:announcement:END */
 import { useNotificationStore } from '@/stores/notification-store'
 
@@ -44,11 +26,15 @@ function hashString(input: string): string {
  * Generate a unique key for an announcement
  * Prefer backend id, fall back to a content hash so edits register
  */
-function getAnnouncementKey(item: Record<string, unknown>): string {
+export function getAnnouncementKey(item: Record<string, unknown>): string {
   if (!item) return ''
 
   if (item.id !== undefined && item.id !== null) {
-    return `id:${item.id}`
+    // 公告改过内容要重新变未读。updatedAt 是版本键；没有它的存量数据必须
+    // 保持原来的 key —— 否则升级当天所有公告会集体重新弹一次。
+    const version =
+      typeof item.updatedAt === 'string' ? item.updatedAt.trim() : ''
+    return version ? `id:${item.id}:${version}` : `id:${item.id}`
   }
 
   const fingerprint = JSON.stringify({
@@ -83,25 +69,16 @@ export function useNotifications() {
     staleTime: 1000 * 60 * 5, // 5 minutes
   })
 
-  // Fetch Announcements from status
-  const { status, loading: statusLoading } = useStatus()
-  const announcementsEnabled = status?.announcements_enabled ?? false
-/* APIDUO:announcement:BEGIN */
-  // 两者共用同一个数组，按 category 分流：
-  // 公告进面板与铃铛，功能更新进顶部的横幅。
-  const announcements = useMemo<Record<string, unknown>[]>(() => {
-    if (!announcementsEnabled) return []
-    return ((status?.announcements || []) as Record<string, unknown>[])
-      .filter((item) => !isChangelog(item))
-      .slice(0, 20)
-  }, [announcementsEnabled, status?.announcements])
-
-  const changelogs = useMemo<Record<string, unknown>[]>(() => {
-    if (!announcementsEnabled) return []
-    return ((status?.announcements || []) as Record<string, unknown>[])
-      .filter((item) => isChangelog(item))
-      .slice(0, 20)
-  }, [announcementsEnabled, status?.announcements])
+  const { loading: statusLoading } = useStatus()
+  /* APIDUO:announcement:BEGIN */
+  // 公告不再走 /api/status：那个接口匿名可读，会把带计费与内部信息的公告
+  // 发给未登录访客。现在从需要登录的 /api/announcements/feed 取，
+  // 由一个共享 hook 管缓存，面板、铃铛、横幅读到的是同一份数据。
+  const {
+    announcements,
+    changelogs,
+    loading: announcementsLoading,
+  } = useConsoleAnnouncements()
 
   // Notification store
   const {
@@ -153,8 +130,30 @@ export function useNotifications() {
     unreadChangelogs,
     readAnnouncementKeys,
   ])
-/* APIDUO:announcement:END */
+  // 首屏横幅只认 critical：这是唯一会改变账单或条款的级别。
+  // 取最新一条未读的 type=error；key 与铃铛、面板完全一致，ack 后三处同时消失。
+  const criticalAnnouncement = useMemo<Record<string, unknown> | null>(() => {
+    const hit = announcements.find(
+      (item) =>
+        item.type === 'error' &&
+        !readAnnouncementKeys.includes(getAnnouncementKey(item))
+    )
+    return hit ?? null
+  }, [announcements, readAnnouncementKeys])
+  // 首页大屏公告：正在发生或必须确认的那一条。
+  //
+  // 只认 error / ongoing。其余级别（warning/success/default/功能更新）进面板
+  // 就够 —— 首屏是拿来干活的，一条「新增了某个功能」不值得占那块地方。
+  const featuredAnnouncement = useMemo<Record<string, unknown> | null>(() => {
+    const hit = announcements.find((item) => {
+      if (item.type !== 'error' && item.type !== 'ongoing') return false
+      return !readAnnouncementKeys.includes(getAnnouncementKey(item))
+    })
+    return hit ?? null
+  }, [announcements, readAnnouncementKeys])
+  /* APIDUO:announcement:END */
 
+  /* APIDUO:announcement:BEGIN */
   const markAnnouncementsAsRead = () => {
     if (announcements.length > 0) {
       const allKeys = announcements.map((item: Record<string, unknown>) =>
@@ -164,16 +163,25 @@ export function useNotifications() {
     }
   }
 
-  // Handle popover open
+  // 单条已读：横幅的「我已阅读」走这里
+  const markAnnouncementAsRead = (item: Record<string, unknown>) => {
+    if (item) markAnnouncementsRead([getAnnouncementKey(item)])
+  }
+
+  // 「全部标为已读」要名副其实：公告与上游 notice 一起清，否则只有 notice
+  // 未读时按钮点了没反应。
+  const markAllAsRead = () => {
+    markAnnouncementsAsRead()
+    if (noticeContent) markNoticeRead(noticeContent)
+  }
+
+  // 打开 popover 不置读：看见列表不等于看过内容。
+  // 只有显式「全部标为已读」或单条 ack 才清未读。
   const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
     const nextTab = tab || activeTab
 
-    // Mark currently visible content as read when opening the notification center
     if (noticeContent) {
       markNoticeRead(noticeContent)
-    }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
     }
 
     setActiveTab(nextTab)
@@ -189,27 +197,24 @@ export function useNotifications() {
     setPopoverOpen(false)
   }
 
-  // Handle tab change - mark announcements as read when switching to that tab
+  // 切 tab 同样不置读，理由同上
   const handleTabChange = (tab: 'notice' | 'announcements') => {
     setActiveTab(tab)
-
-    if (tab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
   }
+  /* APIDUO:announcement:END */
 
   return {
     // Data
     notice: noticeContent,
     announcements,
-    loading: noticeLoading || statusLoading,
+    loading: noticeLoading || statusLoading || announcementsLoading,
 
     // Unread counts
     unreadCount: unreadCounts.total,
     unreadNoticeCount: unreadCounts.notice,
     unreadAnnouncementsCount: unreadCounts.announcements,
 
-/* APIDUO:announcement:BEGIN */
+    /* APIDUO:announcement:BEGIN */
     // 功能更新：只服务顶部横幅，与铃铛分开计数
     unreadChangelogs,
     unreadChangelogCount: unreadCounts.changelog,
@@ -218,7 +223,15 @@ export function useNotifications() {
       if (keys.length > 0) markAnnouncementsRead(keys)
     },
 
-/* APIDUO:announcement:END */
+    // critical 公告：顶栏横幅优先于功能更新
+    criticalAnnouncement,
+    // 首页大屏：error / ongoing 里最新的一条未读
+    featuredAnnouncement,
+    markAnnouncementAsRead,
+    markAnnouncementsAsRead,
+    markAllAsRead,
+
+    /* APIDUO:announcement:END */
     // Popover state
     popoverOpen,
     setPopoverOpen: handlePopoverOpenChange,

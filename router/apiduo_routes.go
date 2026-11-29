@@ -43,6 +43,7 @@ var apiduoModules = []apiduoModule{
 	{"export-file", registerApiduoExportFile},
 	// 账单：这个文件本身是 apiduo 自有文件，不需要额外的合并标记。
 	{"billing-statement", registerApiduoBillingStatement},
+	{"model-catalog", registerApiduoModelCatalog},
 }
 
 // registerApiduoRoutes 是 `api-router.go` 里的唯一挂接点。
@@ -97,6 +98,15 @@ func registerApiduoAgentKeys(g *gin.RouterGroup) {
 // 单独开资源而不是复用 option:write —— agent key 会长期持有这个 scope，
 // 给它 option:write 等于把 OAuth 密钥和支付配置一起交出去。
 func registerApiduoAnnouncement(g *gin.RouterGroup) {
+	// 公告只给已登录读者看：未登录的人连站点名都不一定知道，不该先收到
+	// 维护窗口和计费变更。这条边界是产品决定，不是权限细节。
+	// RSS：匿名订阅源，只输出功能更新（changelog）—— 运营公告不进公网。
+	g.GET("/announcements/rss", controller.ListAnnouncementRSS)
+	// 控制台公告：需要登录。从 /api/status 摘出来的，那个接口是匿名的。
+	g.GET("/announcements/feed", middleware.UserAuth(), controller.ListConsoleAnnouncements)
+	// 归档：含已过期的公告，需要登录。过期即丢的是「面板口径」，不是归档。
+	g.GET("/announcements/archive", middleware.UserAuth(), controller.ListAnnouncementArchive)
+
 	group := g.Group("/announcements")
 	group.Use(middleware.RootAuth())
 	{
@@ -226,5 +236,18 @@ func registerApiduoBillingStatement(g *gin.RouterGroup) {
 		// 手动补跑出账与运行状态（管理员）：窗口外失败、或修完 bug 要立刻重算。
 		group.POST("/issue", controller.IssueBillingStatement)
 		group.GET("/issue", controller.GetBillingIssueStatus)
+	}
+}
+
+// 模型目录的回填：把「渠道在服务、元数据表里却没有」的模型补成空行，
+// 否则运营在后台看不到它们，也就无从填描述。
+//
+// 挂在 /models 下而不是新开一组，是因为它操作的对象就是 models 表；用管理员鉴权，
+// 它写库，且一次会插入几十行。
+func registerApiduoModelCatalog(g *gin.RouterGroup) {
+	group := g.Group("/models")
+	group.Use(middleware.AdminAuth())
+	{
+		group.POST("/backfill", controller.BackfillModelMeta)
 	}
 }

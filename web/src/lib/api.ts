@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { api } from '@/lib/http-client'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -90,6 +72,47 @@ export async function getNotice(): Promise<{
   })
   return res.data
 }
+
+/* APIDUO:announcement:BEGIN */
+/**
+ * 控制台公告，需要登录。
+ *
+ * 从 /api/status 摘出来的：那个接口是匿名的，把带计费与内部信息的公告
+ * 发给了未登录访客。这里是「已登录读者」的那一档，和站点元信息分开。
+ */
+export async function getConsoleAnnouncements(): Promise<{
+  success: boolean
+  message?: string
+  data?: Record<string, unknown>[]
+}> {
+  const res = await api.get('/api/announcements/feed', {
+    headers: { 'Cache-Control': null },
+  })
+  return res.data
+}
+
+/**
+ * 历史公告（含已过期的），需要登录。
+ *
+ * 归档和面板是两个口径：面板只回当前有效，过期即丢；归档要回答
+ * 「这个平台发过什么」。游标用 `before`，值是上一条的 `publishDate` 原样。
+ */
+export async function getAnnouncementArchive(params?: {
+  before?: string
+  limit?: number
+}): Promise<{
+  success: boolean
+  message?: string
+  data?: Record<string, unknown>[]
+  has_more?: boolean
+}> {
+  const res = await api.get('/api/announcements/archive', {
+    params: { before: params?.before, limit: params?.limit },
+    headers: { 'Cache-Control': null },
+  })
+  return res.data
+}
+/* APIDUO:announcement:END */
 
 // ============================================================================
 // 2FA Management APIs

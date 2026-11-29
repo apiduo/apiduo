@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -121,6 +122,9 @@ func CreateAnnouncement(c *gin.Context) {
 	}
 	// 服务端分配 id：让调用方决定 id 会撞车，也没法保证单调
 	payload["id"] = nextAnnouncementID(list)
+	// 创建即「首次发布」，updatedAt 与 publishDate 不一定相同（可以定时发布），
+	// 但它是已读状态的版本键，必须存在
+	payload["updatedAt"] = time.Now().Format(time.RFC3339)
 
 	if err := persistAnnouncements(append(list, payload)); err != nil {
 		common.ApiError(c, err)
@@ -169,6 +173,9 @@ func UpdateAnnouncement(c *gin.Context) {
 		list[index][key] = value
 	}
 	dropEmptyOptionalFields(list[index])
+	// 改过就换版本：已读 key 是 id + updatedAt，读者会重新看到这条。
+	// 不这么做的话，把正文改成另一回事，所有人那边仍然显示「已读」。
+	list[index]["updatedAt"] = time.Now().Format(time.RFC3339)
 
 	if err := persistAnnouncements(list); err != nil {
 		common.ApiError(c, err)
@@ -205,4 +212,41 @@ func DeleteAnnouncement(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"id": id})
+}
+
+// ListConsoleAnnouncements 是控制台公告的唯一数据源，需要登录。
+//
+// 从 /api/status 摘出来的原因：那个接口是匿名的，把全部公告（含计费变更、
+// 内部运营）一并发给了未登录访客。公告属于「已登录读者」的内容，和站点名、
+// 版本号、OAuth 开关不是一类东西，不该混在站点元信息里。
+//
+// 只回 dashboard/popover/banner 三个出口的并集：只勾 login 的公告在这里
+// 不可见，它是给公网那一档的。
+func ListConsoleAnnouncements(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    console_setting.GetConsoleAnnouncements(),
+	})
+}
+
+// ListAnnouncementArchive 返回历史公告，含已过期的，需要登录。
+//
+// 归档要回答的是「这个平台发过什么」，所以不能复用 GetAnnouncements ——
+// 那个函数的口径是「现在要显示什么」，过期即丢。
+func ListAnnouncementArchive(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	// 解析失败当作第一页：游标是给翻页用的，传坏值不该报错
+	before, _ := time.Parse(time.RFC3339, c.Query("before"))
+
+	items, hasMore := console_setting.GetAnnouncementArchive(before, limit)
+	c.JSON(http.StatusOK, gin.H{
+		"success":  true,
+		"message":  "",
+		"data":     items,
+		"has_more": hasMore,
+	})
 }

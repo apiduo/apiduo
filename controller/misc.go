@@ -133,9 +133,6 @@ func GetStatus(c *gin.Context) {
 	if cs.ApiInfoEnabled {
 		data["api_info"] = console_setting.GetApiInfo()
 	}
-	if cs.AnnouncementsEnabled {
-		data["announcements"] = console_setting.GetAnnouncements()
-	}
 	if cs.FAQEnabled {
 		data["faq"] = console_setting.GetFAQ()
 	}

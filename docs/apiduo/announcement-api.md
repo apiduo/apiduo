@@ -7,6 +7,36 @@
 
 ---
 
+## 实现现状
+
+一条公告从发布到读者，现在有六个出口：
+
+| 出口 | 数据源 | 鉴权 |
+|---|---|---|
+| 控制台面板 | `/api/announcements/feed` | 登录 |
+| 顶栏铃铛 | 同上 | 登录 |
+| 首屏横幅（critical + ack） | 同上 | 登录 |
+| 首页大屏（error / ongoing） | 同上 | 登录 |
+| 登录后强制弹窗（**仅 error**） | 同上 | 登录 |
+| `/announcements` 归档 | `/api/announcements/archive` | 登录 |
+| RSS | `/api/announcements/rss` | 匿名 |
+
+选哪几个由 `placements` 决定，见下文。
+
+弹窗不归 `placements` 管：它是 `type=error` 的**强制送达**通道，一年两三次，
+用来送计费和条款变更。关掉它的唯一方式是点「我已阅读」，✕ 只是本次跳过 ——
+下次打开站点还会弹（没确认过）。同一条公告在同一标签页只弹一次（sessionStorage），
+确认后写已读 key，横幅、大屏、铃铛同时消失。
+
+**尚未实现**：
+
+- `screen`（TV 大屏）只有字段没有消费端 —— 与首页的「公告大屏」不是一回事
+- 「我已阅读」写在 localStorage，换设备会重新出现。要落库需要新表
+  `announcement_acks(announcement_id, announcement_version, user_id)`
+- `require_ack` 字段不存在：现在所有公告都不强制确认，横幅只能关闭
+
+---
+
 ## 鉴权
 
 沿用现有的 personal access token（PAT）体系，与浏览器会话互相独立。
@@ -57,6 +87,8 @@ TOKEN=nap_xxxxxxxx
   "type": "warning",                          // 可选：default|ongoing|success|warning|error
   "kind": "feature",                          // 仅 category=changelog：feature|improvement|fix
   "extra": "补偿方案见工单",                    // 可选，≤100 字
+  "placements": ["dashboard", "popover"],     // 可选，展示位，见下
+  "updatedAt": "2026-11-20T09:12:00+08:00",   // 只读，服务端写入
   "phases": [                                 // 可选，最多 8 个
     {
       "at": "2026-11-20T02:00:00+08:00",      // 必填，RFC3339
@@ -69,6 +101,50 @@ TOKEN=nap_xxxxxxxx
 
 空字符串等于不设置：`title` / `expiresAt` / `extra` 传空串会被删除，
 而不是存一个空值。`title` 为空时，列表回落显示正文摘要。
+
+### updatedAt（版本键）
+
+**服务端写入，调用方不要传。** POST 创建、PATCH 更新时由服务端打戳。
+
+它是已读状态的版本：前端把「已读」记成 `id + updatedAt`，公告被改过之后
+这个 key 变了，读者会重新看到它一次。没有这个字段的存量公告按 `id` 记，
+所以升级当天不会出现「所有公告集体重新变未读」。
+
+控制台编辑器在保存时自己打戳（它走 `/api/option` 全量覆盖，不经过 PATCH），
+规则是**内容真的变了才换版本** —— 打开看一眼再点保存不会打扰任何人。
+
+RSS 的 `guid` 也用它：`announcement-<id>-<updatedAt>`，改过的公告会重新出现在
+订阅者的时间线上。
+
+### placements（展示位）
+
+一条公告可以同时出现在多个出口，所以这里是**数组**不是枚举：
+
+| 值 | 出口 | 约束 |
+|---|---|---|
+| `dashboard` | 仪表盘公告面板 | — |
+| `popover` | 顶栏铃铛 | — |
+| `banner` | 页面顶部横幅（仅 critical） | 全局同时只占 1 条；`/dashboard` 下让位给首页大屏 |
+| `login` | **已停用**：未登录不显示公告 | 存量数据仍可通过校验，但没有消费端 |
+| `screen` | 大屏 | 需另行绑定 screen_key |
+
+不填时按 `["dashboard", "popover"]` 处理 —— 这是加这个字段**之前**的行为，
+存量公告升级后不会从面板上消失。
+
+`login` **已停用**：公告只给已登录读者看，未登录的人不该先收到维护窗口和
+计费变更。编辑器不再提供这个选项，`GET /api/announcements/public` 也已下线。
+
+白名单仍然接受 `login`，只为让存量数据（已经勾了它的公告）还能保存 ——
+**不做数据迁移**：把存量 `login` 改写成 `dashboard`，等于让一条本来只给公网的
+公告突然出现在所有人的控制台里，宁可让它静默失效。
+
+存量里带 `login` 的公告可以通过 PATCH 手动清掉：
+
+```bash
+curl -X PATCH http://your-host/api/announcements/6 \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"placements":["dashboard","popover"]}'
+```
 
 ### category 与 kind
 
@@ -100,7 +176,26 @@ TOKEN=nap_xxxxxxxx
 
 ## 读者侧怎么看到它
 
-`GET /api/status` 的 `announcements` 字段按 `[publishDate, expiresAt)` 过滤：
+两个消费接口，按「读者有没有登录」分开，不要混用：
+
+| 接口 | 鉴权 | 返回 |
+|---|---|---|
+| `GET /api/announcements/feed` | 登录 | `placements` 含 `dashboard` / `popover` / `banner` 的并集 |
+| `GET /api/announcements/rss` | 匿名 | RSS 2.0，**只有** `category=changelog` 的功能更新 |
+| `GET /api/announcements/archive` | 登录 | 历史公告（含已过期），`?before=&limit=` 游标分页 |
+
+`/api/status` **不再返回公告内容**，只保留 `announcements_enabled` 这个开关。原因：
+status 是匿名接口，把带计费与内部信息的公告放在那里等于对外发布。
+
+RSS **只输出功能更新**（`category=changelog`）。维护、计费、条款这类运营公告一律不进
+公网：没登录的读者不该先收到它们，订阅源不能成为「未登录不显示公告」的旁路。
+功能更新不同 —— 它是「这个平台最近在做什么」，本来就是对外的。
+
+`guid` 是 `<id>-<publishDate>`，不是单纯的 id：公告改过内容要能被订阅者当成新条目，
+而 id 保持不变。`pubDate` 解析失败的条目会被跳过，不猜时间 —— 阅读器按 pubDate 排序，
+猜一个会让它在时间线上错位。
+
+两边都按 `[publishDate, expiresAt)` 过滤：
 
 - `publishDate` 在未来 → 不显示（到点自动出现）
 - `expiresAt` 已过 → 不显示（到点自动消失）

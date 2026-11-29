@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,4 +174,64 @@ func TestListAnnouncementsIncludesExpired(t *testing.T) {
 
 	// 而读者侧应当看不到它
 	assert.Empty(t, console_setting.GetAnnouncements())
+}
+
+// TestAnnouncementFeedRendering 锁的是「正文里的裸尖括号不会毁掉整个订阅源」。
+// 公告允许 Markdown/HTML，而 RSS 是机器读的：一条非法 XML 会让所有订阅者
+// 解析失败，服务器这边却什么都不报。
+func TestAnnouncementFeedRendering(t *testing.T) {
+	items := []map[string]any{
+		{
+			"id":          7,
+			"title":       "维护 & 升级",
+			"content":     "02:00 <停止> 写入，请重试",
+			"publishDate": "2026-11-20T02:00:00+08:00",
+			"type":        "warning",
+		},
+		{
+			// 时间解析不了：跳过，而不是猜一个时间让它在时间线上错位
+			"id":          8,
+			"title":       "broken",
+			"content":     "x",
+			"publishDate": "not-a-time",
+		},
+	}
+
+	feed := buildAnnouncementFeed("https://example.com", items)
+	if len(feed.Channel.Items) != 1 {
+		t.Fatalf("expected 1 item (broken date skipped), got %d", len(feed.Channel.Items))
+	}
+
+	body, err := xml.MarshalIndent(feed, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(body), "<停止>") {
+		t.Fatal("content must be escaped, not emitted raw")
+	}
+
+	// 反序列化回来：既是合法性校验，也确认转义是可逆的
+	var back rssFeed
+	if err := xml.Unmarshal(body, &back); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(back.Channel.Items) != 1 {
+		t.Fatalf("round trip lost items: %d", len(back.Channel.Items))
+	}
+	got := back.Channel.Items[0]
+	if got.Title != "维护 & 升级" {
+		t.Fatalf("title round trip: %q", got.Title)
+	}
+	if !strings.Contains(got.Description, "<停止>") {
+		t.Fatalf("description round trip: %q", got.Description)
+	}
+	if got.GUID.IsPermaLink {
+		t.Fatal("guid must be a stable id, not a permalink")
+	}
+	if !strings.HasPrefix(got.GUID.Value, "announcement-7-") {
+		t.Fatalf("guid: %q", got.GUID.Value)
+	}
+	if got.Link != "https://example.com/announcements" {
+		t.Fatalf("link: %q", got.Link)
+	}
 }

@@ -16,25 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:announcement:BEGIN */
+import { AnnouncementBanner } from '@/components/announcement-banner'
+import { AnnouncementModal } from '@/components/announcement-modal'
+/* APIDUO:announcement:END */
 import { CommandMenu } from '@/components/command-menu'
 import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
-import { getCookie } from '@/lib/cookies'
-import { cn } from '@/lib/utils'
-import { useAuthStore } from '@/stores/auth-store'
-/* APIDUO:marks:BEGIN */
-import { ApiduoMarkDefs } from '@/features/apiduo-marks/mark-defs'
-/* APIDUO:marks:END */
 /* APIDUO:appearance:BEGIN */
 import { ApiduoAppearanceProvider } from '@/features/apiduo-appearance'
+/* APIDUO:marks:BEGIN */
+import { ApiduoMarkDefs } from '@/features/apiduo-marks/mark-defs'
+import { getCookie } from '@/lib/cookies'
+import { cn } from '@/lib/utils'
+/* APIDUO:marks:END */
 /* APIDUO:appearance:END */
-
-/* APIDUO:announcement:BEGIN */
-import { AnnouncementBanner } from '@/components/announcement-banner'
-/* APIDUO:announcement:END */
+import { useAuthStore } from '@/stores/auth-store'
 import { AppHeader } from './app-header'
 import { AppSidebar } from './app-sidebar'
 
@@ -92,6 +92,12 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
           </div>
         </SidebarProvider>
         <CommandMenu />
+        {/* APIDUO:announcement:BEGIN */}
+        {/* 强制确认弹窗：只对 type=error 生效，挂在布局里而不是某一页 ——
+            用户登录后可能先落在仪表盘，也可能被深链带到别处，
+            「必须看到」不该取决于他先打开哪个页面。 */}
+        <AnnouncementModal />
+        {/* APIDUO:announcement:END */}
       </SearchProvider>
     </LayoutProvider>
   )

@@ -1,26 +1,13 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Trash2, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 /* APIDUO:announcement:BEGIN */
-import { useFieldArray, useForm, useFormContext, useWatch } from 'react-hook-form'
+import {
+  useFieldArray,
+  useForm,
+  useFormContext,
+  useWatch,
+} from 'react-hook-form'
 /* APIDUO:announcement:END */
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -66,10 +53,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
-import { toLocalRFC3339 } from '@/lib/time'
-import { cn } from '@/lib/utils'
 import { formatTimestampRelative } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { toLocalRFC3339 } from '@/lib/time'
+import { cn } from '@/lib/utils'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
@@ -80,6 +67,14 @@ type AnnouncementPhase = {
   title: string
   desc?: string
 }
+
+// 展示位。同一条公告可以同时在面板和登录页出现，所以是数组不是枚举。
+type AnnouncementPlacement =
+  | 'dashboard'
+  | 'popover'
+  | 'banner'
+  | 'login'
+  | 'screen'
 
 type Announcement = {
   id: number
@@ -95,6 +90,11 @@ type Announcement = {
   type?: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
   phases?: AnnouncementPhase[]
+  // 缺省时按 dashboard+popover 处理，这是加字段前的行为
+  placements?: AnnouncementPlacement[]
+  // 已读状态的版本键。改过内容的公告要重新提醒读者，靠它区分版本；
+  // 缺省表示从未编辑过，读侧退回不带版本的 key。
+  updatedAt?: string
 }
 
 type AnnouncementsSectionProps = {
@@ -114,32 +114,37 @@ const phaseSchema = z.object({
     .optional(),
 })
 
-const announcementSchema = z.object({
-  category: z.enum(['announcement', 'changelog']).optional(),
-  kind: z.enum(['feature', 'improvement', 'fix']).optional(),
-  // 标题可选：留空时列表回落为正文摘要
-  title: z
-    .string()
-    .max(60, 'Title must be less than 60 characters')
-    .optional(),
-  content: z
-    .string()
-    .min(1, 'Content is required')
-    .max(500, 'Content must be less than 500 characters'),
-  publishDate: z.string().min(1, 'Publish date is required'),
-  // 失效时间可选，留空就一直显示
-  expiresAt: z.string().optional(),
-  type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
-  extra: z
-    .string()
-    .max(100, 'Extra must be less than 100 characters')
-    .optional(),
-  // 后端同样限制 8 个：288px 面板里再多就看不清顺序了
-  phases: z
-    .array(phaseSchema)
-    .max(8, 'An announcement cannot have more than 8 phases')
-    .optional(),
-})
+const announcementSchema = z
+  .object({
+    category: z.enum(['announcement', 'changelog']).optional(),
+    kind: z.enum(['feature', 'improvement', 'fix']).optional(),
+    // 标题可选：留空时列表回落为正文摘要
+    title: z
+      .string()
+      .max(60, 'Title must be less than 60 characters')
+      .optional(),
+    content: z
+      .string()
+      .min(1, 'Content is required')
+      .max(500, 'Content must be less than 500 characters'),
+    publishDate: z.string().min(1, 'Publish date is required'),
+    // 失效时间可选，留空就一直显示
+    expiresAt: z.string().optional(),
+    type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
+    extra: z
+      .string()
+      .max(100, 'Extra must be less than 100 characters')
+      .optional(),
+    // 后端同样限制 8 个：288px 面板里再多就看不清顺序了
+    phases: z
+      .array(phaseSchema)
+      .max(8, 'An announcement cannot have more than 8 phases')
+      .optional(),
+    placements: z
+      .array(z.enum(['dashboard', 'popover', 'banner', 'login', 'screen']))
+      .max(5)
+      .optional(),
+  })
   // 一发布就过期是配置错误，不是「立刻隐藏」；与后端校验同一条规则
   .refine(
     (data) =>
@@ -195,6 +200,34 @@ const kindOptions = [
   { value: 'fix', label: 'Fix', color: 'bg-gray-500' },
 ]
 
+// 顺序就是阅读顺序：从「管理台内」到「物理空间」，越往下受众越大。
+// login 出口已停用（未登录不显示公告），选项不再提供；存量数据里的
+// login 仍能通过校验，但没有任何消费端。
+const placementOptions = [
+  {
+    value: 'dashboard' as const,
+    label: 'Dashboard panel',
+    hint: 'Sticky in the right column',
+  },
+  {
+    value: 'popover' as const,
+    label: 'Bell',
+    hint: 'Unread count in the header',
+  },
+  {
+    value: 'banner' as const,
+    label: 'Top banner',
+    hint: 'Critical only, one at a time',
+  },
+  {
+    value: 'screen' as const,
+    label: 'Big screen',
+    hint: 'Bind a screen key after publishing',
+  },
+]
+
+const DEFAULT_PLACEMENTS: AnnouncementPlacement[] = ['dashboard', 'popover']
+
 /* APIDUO:announcement:END */
 
 export function AnnouncementsSection({
@@ -217,7 +250,7 @@ export function AnnouncementsSection({
   const form = useForm<AnnouncementFormValues>({
     resolver: zodResolver(announcementSchema),
     defaultValues: {
-/* APIDUO:announcement:BEGIN */
+      /* APIDUO:announcement:BEGIN */
       category: 'announcement',
       title: '',
       content: '',
@@ -226,6 +259,7 @@ export function AnnouncementsSection({
       type: 'default',
       extra: '',
       phases: [],
+      placements: DEFAULT_PLACEMENTS,
     },
   })
 
@@ -240,7 +274,7 @@ export function AnnouncementsSection({
   const category = useWatch({ control: form.control, name: 'category' })
   const isChangelog = category === 'changelog'
 
-/* APIDUO:announcement:END */
+  /* APIDUO:announcement:END */
   useEffect(() => {
     try {
       const parsed = JSON.parse(data || '[]')
@@ -277,7 +311,7 @@ export function AnnouncementsSection({
   const handleAdd = () => {
     setEditingAnnouncement(null)
     form.reset({
-/* APIDUO:announcement:BEGIN */
+      /* APIDUO:announcement:BEGIN */
       category: 'announcement',
       title: '',
       content: '',
@@ -286,6 +320,7 @@ export function AnnouncementsSection({
       type: 'default',
       extra: '',
       phases: [],
+      placements: DEFAULT_PLACEMENTS,
     })
     setShowDialog(true)
   }
@@ -301,7 +336,8 @@ export function AnnouncementsSection({
       type: announcement.type,
       extra: announcement.extra || '',
       phases: announcement.phases ?? [],
-/* APIDUO:announcement:END */
+      placements: announcement.placements ?? DEFAULT_PLACEMENTS,
+      /* APIDUO:announcement:END */
     })
     setShowDialog(true)
   }
@@ -345,7 +381,7 @@ export function AnnouncementsSection({
   }
 
   const handleSubmitForm = (values: AnnouncementFormValues) => {
-/* APIDUO:announcement:BEGIN */
+    /* APIDUO:announcement:BEGIN */
     // 阶段按时间排序后存，用户不用关心输入顺序；
     // 全空的 desc 不落库，避免渲染时出现一个空的描述行
     const phases = (values.phases ?? [])
@@ -364,26 +400,58 @@ export function AnnouncementsSection({
     const payload = {
       ...values,
       ...(changelog
-        ? { type: undefined, expiresAt: undefined, phases: undefined }
+        ? {
+            type: undefined,
+            expiresAt: undefined,
+            phases: undefined,
+            placements: undefined,
+          }
         : { kind: undefined }),
       // 空标题不落库：存空串会让列表拿空标题渲染，回落逻辑也就失效了
       title: values.title?.trim() || undefined,
       // 空失效时间同理：留空就是「不过期」，不需要存一个空串
       expiresAt: values.expiresAt?.trim() || undefined,
       phases: phases.length > 0 ? phases : undefined,
+      // 空数组等于「哪儿都不显示」，那是配置错误不是意图
+      placements:
+        !changelog && values.placements?.length
+          ? values.placements
+          : undefined,
+    }
+
+    // 只有内容真的变了才换版本：打开看一眼再点保存，不该让所有人重新看到。
+    // 比较的是规范化之后的 payload，不是表单原始值 —— 空串在存储时会变成
+    // undefined，拿表单值比会永远判定为「改过」。
+    const revised =
+      editingAnnouncement !== null &&
+      (editingAnnouncement.title !== payload.title ||
+        editingAnnouncement.content !== payload.content ||
+        editingAnnouncement.type !== payload.type ||
+        editingAnnouncement.expiresAt !== payload.expiresAt ||
+        JSON.stringify(editingAnnouncement.phases ?? []) !==
+          JSON.stringify(payload.phases ?? []) ||
+        JSON.stringify(editingAnnouncement.placements ?? []) !==
+          JSON.stringify(payload.placements ?? []))
+
+    const stored = {
+      ...payload,
+      updatedAt:
+        revised || !editingAnnouncement
+          ? new Date().toISOString()
+          : editingAnnouncement.updatedAt,
     }
 
     if (editingAnnouncement) {
       setAnnouncements((prev) =>
         prev.map((item) =>
-          item.id === editingAnnouncement.id ? { ...item, ...payload } : item
+          item.id === editingAnnouncement.id ? { ...item, ...stored } : item
         )
       )
       toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
     } else {
       const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
-      setAnnouncements((prev) => [...prev, { id: newId, ...payload }])
-/* APIDUO:announcement:END */
+      setAnnouncements((prev) => [...prev, { id: newId, ...stored }])
+      /* APIDUO:announcement:END */
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
     setHasChanges(true)
@@ -489,8 +557,27 @@ export function AnnouncementsSection({
             {
               id: 'content',
               header: t('Content'),
-              cellClassName: 'max-w-xs truncate',
-              cell: (announcement) => announcement.content,
+              cellClassName: 'max-w-xs',
+              // 展示位放在正文下面一行：一条公告投到了哪几个出口，
+              // 是保存后最需要复核的信息，不该只在编辑弹窗里可见
+              cell: (announcement) => (
+                <div className='flex flex-col gap-0.5'>
+                  <span className='truncate'>{announcement.content}</span>
+                  {announcement.category !== 'changelog' && (
+                    <span className='text-muted-foreground truncate text-[11px]'>
+                      {(announcement.placements ?? DEFAULT_PLACEMENTS)
+                        .map(
+                          (value) =>
+                            placementOptions.find(
+                              (option) => option.value === value
+                            )?.label ?? value
+                        )
+                        .map((label) => t(label))
+                        .join(' · ')}
+                    </span>
+                  )}
+                </div>
+              ),
             },
             {
               id: 'publish-date',
@@ -585,7 +672,7 @@ export function AnnouncementsSection({
             onSubmit={form.handleSubmit(handleSubmitForm)}
             className='space-y-4'
           >
-{/* APIDUO:announcement:BEGIN */}
+            {/* APIDUO:announcement:BEGIN */}
             <FormField
               control={form.control}
               name='category'
@@ -622,6 +709,59 @@ export function AnnouncementsSection({
                 </FormItem>
               )}
             />
+            {!isChangelog && (
+              <FormField
+                control={form.control}
+                name='placements'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Placements')}</FormLabel>
+                    <div className='grid gap-2 sm:grid-cols-2'>
+                      {placementOptions.map((option) => {
+                        const checked = (field.value ?? []).includes(
+                          option.value
+                        )
+                        return (
+                          <label
+                            key={option.value}
+                            className='hover:bg-muted/40 flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 transition-colors'
+                          >
+                            <Checkbox
+                              className='mt-0.5'
+                              checked={checked}
+                              onCheckedChange={(next) => {
+                                const current = field.value ?? []
+                                field.onChange(
+                                  next === true
+                                    ? [...current, option.value]
+                                    : current.filter(
+                                        (value) => value !== option.value
+                                      )
+                                )
+                              }}
+                            />
+                            <span className='min-w-0'>
+                              <span className='block text-sm'>
+                                {t(option.label)}
+                              </span>
+                              <span className='text-muted-foreground block text-xs'>
+                                {t(option.hint)}
+                              </span>
+                            </span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                    <FormDescription>
+                      {t(
+                        'One announcement can appear in more than one place. Placements decide which surfaces can see it.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
             {isChangelog && (
               <FormField
                 control={form.control}
@@ -696,7 +836,7 @@ export function AnnouncementsSection({
                 </FormItem>
               )}
             />
-{/* APIDUO:announcement:END */}
+            {/* APIDUO:announcement:END */}
             <FormField
               control={form.control}
               name='content'
@@ -728,10 +868,11 @@ export function AnnouncementsSection({
                   <FormControl>
                     <DateTimePicker
                       value={field.value ? new Date(field.value) : undefined}
-                      onChange={(date) =>
-/* APIDUO:announcement:BEGIN */
-                        field.onChange(date ? toLocalRFC3339(date) : '')
-/* APIDUO:announcement:END */
+                      onChange={
+                        (date) =>
+                          /* APIDUO:announcement:BEGIN */
+                          field.onChange(date ? toLocalRFC3339(date) : '')
+                        /* APIDUO:announcement:END */
                       }
                       placeholder={t('Select publish date')}
                     />
@@ -745,85 +886,90 @@ export function AnnouncementsSection({
                 </FormItem>
               )}
             />
-{/* APIDUO:announcement:BEGIN */}
+            {/* APIDUO:announcement:BEGIN */}
             {!isChangelog && (
               <>
-            <FormField
-              control={form.control}
-              name='expiresAt'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('End time (Optional)')}</FormLabel>
-                  <FormControl>
-                    <DateTimePicker
-                      value={field.value ? new Date(field.value) : undefined}
-                      onChange={(date) =>
-                        field.onChange(date ? toLocalRFC3339(date) : '')
-                      }
-                      placeholder={t('Keep showing until cleared')}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Announcement stops appearing after this time. Leave empty to keep it visible.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-{/* APIDUO:announcement:END */}
-            <FormField
-              control={form.control}
-              name='type'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Type')}</FormLabel>
-                  <Select
-                    items={typeOptions.map((option) => ({
-                      value: option.value,
-                      label: (
-                        <div className='flex items-center gap-2'>
-                          <div
-                            className={`h-3 w-3 rounded-full ${option.color}`}
-                          />
-                          {option.label}
-                        </div>
-                      ),
-                    }))}
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue
-                          placeholder={t('Select announcement type')}
+                <FormField
+                  control={form.control}
+                  name='expiresAt'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('End time (Optional)')}</FormLabel>
+                      <FormControl>
+                        <DateTimePicker
+                          value={
+                            field.value ? new Date(field.value) : undefined
+                          }
+                          onChange={(date) =>
+                            field.onChange(date ? toLocalRFC3339(date) : '')
+                          }
+                          placeholder={t('Keep showing until cleared')}
                         />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        {typeOptions.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Announcement stops appearing after this time. Leave empty to keep it visible.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                {/* APIDUO:announcement:END */}
+                <FormField
+                  control={form.control}
+                  name='type'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Type')}</FormLabel>
+                      <Select
+                        items={typeOptions.map((option) => ({
+                          value: option.value,
+                          label: (
                             <div className='flex items-center gap-2'>
                               <div
                                 className={`h-3 w-3 rounded-full ${option.color}`}
                               />
                               {option.label}
                             </div>
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-{/* APIDUO:announcement:BEGIN */}
+                          ),
+                        }))}
+                        onValueChange={field.onChange}
+                        value={field.value}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue
+                              placeholder={t('Select announcement type')}
+                            />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            {typeOptions.map((option) => (
+                              <SelectItem
+                                key={option.value}
+                                value={option.value}
+                              >
+                                <div className='flex items-center gap-2'>
+                                  <div
+                                    className={`h-3 w-3 rounded-full ${option.color}`}
+                                  />
+                                  {option.label}
+                                </div>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                {/* APIDUO:announcement:BEGIN */}
               </>
             )}
-{/* APIDUO:announcement:END */}
+            {/* APIDUO:announcement:END */}
             <FormField
               control={form.control}
               name='extra'
@@ -845,7 +991,7 @@ export function AnnouncementsSection({
                 </FormItem>
               )}
             />
-{/* APIDUO:announcement:BEGIN */}
+            {/* APIDUO:announcement:BEGIN */}
 
             <div className={cn('space-y-2', isChangelog && 'hidden')}>
               <div className='flex items-center justify-between gap-2'>
@@ -863,7 +1009,11 @@ export function AnnouncementsSection({
                   variant='outline'
                   disabled={phaseFields.length >= 8}
                   onClick={() =>
-                    appendPhase({ at: toLocalRFC3339(new Date()), title: '', desc: '' })
+                    appendPhase({
+                      at: toLocalRFC3339(new Date()),
+                      title: '',
+                      desc: '',
+                    })
                   }
                 >
                   <Plus className='mr-1 h-3.5 w-3.5' />
@@ -892,7 +1042,7 @@ export function AnnouncementsSection({
                 </p>
               )}
             </div>
-{/* APIDUO:announcement:END */}
+            {/* APIDUO:announcement:END */}
           </form>
         </Form>
       </Dialog>

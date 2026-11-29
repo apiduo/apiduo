@@ -342,3 +342,227 @@ func TestValidateAnnouncementsKind(t *testing.T) {
 		})
 	}
 }
+
+// announcementsWithPlacements 与 announcementsWithCategory 同构：placements
+// 决定一条公告出现在哪几个出口，写错就等于发到了错误的地方。
+func announcementsWithPlacements(placements string, extra string) string {
+	const head = `[{"content":"维护公告","publishDate":"2026-11-16T10:00:00+08:00"`
+	if extra == "" {
+		return head + `,"placements":` + placements + `}]`
+	}
+	return head + `,"placements":` + placements + `,` + extra + `}]`
+}
+
+func TestValidateAnnouncementsPlacements(t *testing.T) {
+	const expiry = `"expiresAt":"2026-11-20T00:00:00+08:00"`
+
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "字段不存在（存量数据）", body: announcementsJSON("")},
+		{name: "空数组", body: announcementsWithPlacements(`[]`, "")},
+		{name: "只进控制台面板", body: announcementsWithPlacements(`["dashboard"]`, "")},
+		{name: "面板加铃铛", body: announcementsWithPlacements(`["dashboard","popover"]`, "")},
+		{name: "登录页带失效时间", body: announcementsWithPlacements(`["login"]`, expiry)},
+		{
+			name:    "登录页缺失效时间",
+			body:    announcementsWithPlacements(`["login"]`, ""),
+			wantErr: "must have an expiry time",
+		},
+		{
+			name:    "登录页放紧急公告",
+			body:    announcementsWithPlacements(`["login"]`, expiry+`,"type":"error"`),
+			wantErr: "critical announcement",
+		},
+		{
+			name:    "登录页放功能更新",
+			body:    announcementsWithPlacements(`["login"]`, expiry+`,"category":"changelog"`),
+			wantErr: "changelog entry",
+		},
+		{
+			name:    "未知展示位",
+			body:    announcementsWithPlacements(`["sidebar"]`, ""),
+			wantErr: "invalid placement",
+		},
+		{
+			name:    "不是数组",
+			body:    announcementsWithPlacements(`"dashboard"`, ""),
+			wantErr: "must be an array",
+		},
+		{
+			name:    "超过展示位总数",
+			body:    announcementsWithPlacements(`["dashboard","dashboard","dashboard","dashboard","dashboard","dashboard"]`, ""),
+			wantErr: "too many placements",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateConsoleSettings(tc.body, "Announcements")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %q", tc.wantErr, err.Error())
+			}
+		})
+	}
+}
+
+// TestGetConsoleAnnouncements 锁的是控制台三个出口的并集：
+// 「存量公告不能因为加字段而消失」，以及 login 出口停用后不再有消费端。
+func TestGetConsoleAnnouncements(t *testing.T) {
+	original := consoleSetting.Announcements
+	t.Cleanup(func() { consoleSetting.Announcements = original })
+
+	now := time.Now()
+	ago := func(h int) string { return now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339) }
+	consoleSetting.Announcements = fmt.Sprintf(`[
+		{"content":"legacy","publishDate":%q},
+		{"content":"panel","publishDate":%q,"placements":["dashboard","popover"]},
+		{"content":"banner","publishDate":%q,"placements":["banner"]},
+		{"content":"login-only","publishDate":%q,"placements":["login"]}
+	]`, ago(4), ago(3), ago(2), ago(1))
+
+	got := make([]string, 0, 4)
+	for _, item := range GetConsoleAnnouncements() {
+		got = append(got, item["content"].(string))
+	}
+
+	// 没有 placements 的存量公告按面板+铃铛兜底，banner 显式勾选也在并集里
+	if len(got) != 3 || got[0] != "banner" || got[1] != "panel" || got[2] != "legacy" {
+		t.Fatalf("console got %v, want [banner panel legacy]", got)
+	}
+	for _, content := range got {
+		if content == "login-only" {
+			t.Fatal("login 出口已停用，不该有控制台消费端")
+		}
+	}
+}
+
+// TestGetAnnouncementArchive 锁的是「归档不等于面板」：
+// 面板要的是现在有效，归档要的是全部发生过。
+func TestGetAnnouncementArchive(t *testing.T) {
+	original := consoleSetting.Announcements
+	t.Cleanup(func() { consoleSetting.Announcements = original })
+
+	now := time.Now()
+	at := func(h int) string {
+		return now.Add(time.Duration(h) * time.Hour).Format(time.RFC3339)
+	}
+	consoleSetting.Announcements = fmt.Sprintf(`[
+		{"content":"future","publishDate":%q},
+		{"content":"expired","publishDate":%q,"expiresAt":%q},
+		{"content":"active","publishDate":%q}
+	]`, at(24), at(-48), at(-24), at(-2))
+
+	items, hasMore := GetAnnouncementArchive(time.Time{}, 50)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 archived items, got %d", len(items))
+	}
+	// 未发布的不进归档：那件事还没发生
+	if items[0]["content"] != "active" || items[1]["content"] != "expired" {
+		t.Fatalf("expected newest-first [active expired], got [%v %v]",
+			items[0]["content"], items[1]["content"])
+	}
+	if hasMore {
+		t.Fatal("two items fit in one page")
+	}
+
+	// 分页：一页一条，第一页还剩
+	page1, more1 := GetAnnouncementArchive(time.Time{}, 1)
+	if len(page1) != 1 || page1[0]["content"] != "active" || !more1 {
+		t.Fatalf("page 1 got %v hasMore=%v", page1, more1)
+	}
+
+	// 游标必须用条目的原始 publishDate：重新构造一个「大致相同」的时间会因
+	// 格式化截断丢掉亚秒精度，导致同一条在下一页再出现一次
+	cursor, err := time.Parse(time.RFC3339, page1[0]["publishDate"].(string))
+	if err != nil {
+		t.Fatalf("cursor parse: %v", err)
+	}
+	page2, more2 := GetAnnouncementArchive(cursor, 50)
+	if len(page2) != 1 || page2[0]["content"] != "expired" || more2 {
+		t.Fatalf("page 2 got %v hasMore=%v", page2, more2)
+	}
+}
+
+// TestGetPublicFeed 锁的是 RSS 的边界：只有功能更新进公网，运营公告一律不进。
+// 未登录不显示公告是产品决定，订阅源不能成为它的旁路。
+func TestGetPublicFeed(t *testing.T) {
+	original := consoleSetting.Announcements
+	t.Cleanup(func() { consoleSetting.Announcements = original })
+
+	now := time.Now()
+	ago := func(h int) string { return now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339) }
+	consoleSetting.Announcements = fmt.Sprintf(`[
+		{"content":"ops-only","publishDate":%q,"placements":["dashboard"]},
+		{"content":"maintenance","publishDate":%q,"placements":["dashboard","login"],"expiresAt":%q},
+		{"content":"changelog","publishDate":%q,"category":"changelog","kind":"feature"}
+	]`, ago(1), ago(2), ago(1), ago(3))
+
+	feed := GetPublicFeed(50)
+	if len(feed) != 1 {
+		t.Fatalf("expected only the changelog entry, got %d items", len(feed))
+	}
+	if feed[0]["content"] != "changelog" {
+		t.Fatalf("expected changelog, got %v", feed[0]["content"])
+	}
+	// 维护公告曾经靠 login 出口进订阅源，现在两个出口都不通
+	for _, item := range feed {
+		if item["content"] == "maintenance" || item["content"] == "ops-only" {
+			t.Fatalf("%v must not reach the public feed", item["content"])
+		}
+	}
+}
+
+// announcementsWithExtra 拼一条带任意附加字段的公告。
+func announcementsWithExtra(extra string) string {
+	const head = `[{"content":"测试公告","publishDate":"2026-11-16T10:00:00+08:00"`
+	if extra == "" {
+		return head + `}]`
+	}
+	return head + `,` + extra + `}]`
+}
+
+// TestValidateAnnouncementsUpdatedAt 锁的是版本键的格式。
+// updatedAt 是已读状态的版本，写坏了会让公告要么永远不重新提醒，要么每次
+// 加载都被当成新版本。
+func TestValidateAnnouncementsUpdatedAt(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "字段不存在（存量数据）", body: announcementsJSON("")},
+		{name: "合法时间", body: announcementsWithExtra(`"updatedAt":"2026-11-20T10:00:00+08:00"`)},
+		{name: "空串当作未编辑", body: announcementsWithExtra(`"updatedAt":""`)},
+		{name: "不是时间", body: announcementsWithExtra(`"updatedAt":"昨天"`), wantErr: "invalid updatedAt"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateConsoleSettings(tc.body, "Announcements")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %q", tc.wantErr, err.Error())
+			}
+		})
+	}
+}

@@ -41,10 +41,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 /* APIDUO:announcement:BEGIN */
-import {
-  ANNOUNCEMENT_DOT_COLORS,
-  type AnnouncementType,
-} from '@/lib/colors'
+import { ANNOUNCEMENT_DOT_COLORS, type AnnouncementType } from '@/lib/colors'
 /* APIDUO:announcement:END */
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -66,6 +63,10 @@ interface NotificationPopoverProps {
   notice: string
   announcements: AnnouncementItem[]
   loading: boolean
+  /* APIDUO:announcement:BEGIN */
+  // 打开 popover 不再自动置读，这里是唯一的显式清角标入口
+  onMarkAllRead: () => void
+  /* APIDUO:announcement:END */
   className?: string
 }
 
@@ -132,14 +133,14 @@ function getRelativeTime(publishDate: string | Date, t: TFunction): string {
  * Announcement status dot indicator
  */
 function AnnouncementDot({ type }: { type?: string }) {
-/* APIDUO:announcement:BEGIN */
+  /* APIDUO:announcement:BEGIN */
   const kind = (type || 'default') as AnnouncementType
   return (
     <span
       className='mt-1.5 inline-block size-2 shrink-0 rounded-full'
       // 与仪表盘面板的色条取同一组颜色，避免同一条公告在两处显示成两种色
       style={{ background: ANNOUNCEMENT_DOT_COLORS[kind] }}
-/* APIDUO:announcement:END */
+      /* APIDUO:announcement:END */
     />
   )
 }
@@ -266,9 +267,22 @@ function AnnouncementsContent({
                 <div className='flex items-start gap-3'>
                   <AnnouncementDot type={item.type} />
                   <div className='flex min-w-0 flex-1 flex-col gap-2'>
-                    <div className='text-sm'>
-                      <RichContent breaks content={item.content || ''} />
-                    </div>
+                    {/* 有标题就用标题当主行：铃铛里塞整段正文，读者扫不出
+                        哪条是哪条。正文退成两行摘要，完整内容去详情看。 */}
+                    {(item as { title?: string }).title?.trim() ? (
+                      <div className='flex min-w-0 flex-col gap-1'>
+                        <div className='text-sm font-medium'>
+                          {(item as { title?: string }).title}
+                        </div>
+                        <div className='text-muted-foreground line-clamp-2 text-xs'>
+                          {item.content || ''}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className='text-sm'>
+                        <RichContent breaks content={item.content || ''} />
+                      </div>
+                    )}
 
                     {item.extra ? (
                       <div className='text-muted-foreground text-xs'>
@@ -306,6 +320,7 @@ export function NotificationPopover({
   notice,
   announcements,
   loading,
+  onMarkAllRead,
   className,
 }: NotificationPopoverProps) {
   const { t } = useTranslation()
@@ -355,7 +370,7 @@ export function NotificationPopover({
             </TabsTrigger>
             <TabsTrigger value='announcements' className='gap-1.5'>
               <Megaphone className='size-3.5' />
-              {t('Timeline')}
+              {t('Announcements')}
             </TabsTrigger>
           </TabsList>
 
@@ -372,7 +387,14 @@ export function NotificationPopover({
           </TabsContent>
         </Tabs>
 
-        <div className='flex justify-end'>
+        <div className='flex items-center justify-between gap-2'>
+          {unreadCount > 0 ? (
+            <Button size='sm' variant='ghost' onClick={onMarkAllRead}>
+              {t('Mark all as read')}
+            </Button>
+          ) : (
+            <span />
+          )}
           <Button size='sm' onClick={() => onOpenChange(false)}>
             {t('Close')}
           </Button>

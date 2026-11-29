@@ -14,6 +14,20 @@ import (
 var (
 	urlRegex       = regexp.MustCompile(`^https?://(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))(?:\:[0-9]{1,5})?(?:/.*)?$`)
 	dangerousChars = []string{"<script", "<iframe", "javascript:", "onload=", "onerror=", "onclick="}
+	/* APIDUO:announcement:BEGIN */
+	// 公告的展示位。存数组而不是枚举：同一条公告可以同时在面板和登录页出现，
+	// 这两个不是互斥关系。没有这个字段的存量公告按 dashboard+popover 兜底，
+	// 升级不能把已经在面板上的公告变没。
+	announcementPlacements = map[string]bool{
+		"dashboard": true,
+		"popover":   true,
+		"banner":    true,
+		// login 已停用（未登录不显示公告），白名单保留只为让存量数据仍能保存。
+		// 编辑器不再提供这个选项，新公告写不进来。
+		"login": true,
+		"screen":    true,
+	}
+	/* APIDUO:announcement:END */
 	validColors    = map[string]bool{
 		"blue": true, "green": true, "cyan": true, "purple": true, "pink": true,
 		"red": true, "orange": true, "amber": true, "yellow": true, "lime": true,
@@ -203,7 +217,16 @@ func validateAnnouncements(announcementsStr string) error {
 		if exceedsMaxCharacters(content, 500) {
 			return common.NewMessage("Announcement #{{index}} content cannot exceed 500 characters", map[string]any{"index": i + 1})
 		}
-/* APIDUO:announcement:BEGIN */
+		/* APIDUO:announcement:BEGIN */
+		// updatedAt 是已读状态的版本键：改了内容要能重新提醒读者。
+		// 缺省表示这条从未被编辑过，读侧会退回「不带版本的 key」。
+		if updatedAt, exists := ann["updatedAt"]; exists {
+			if updatedAtStr, ok := updatedAt.(string); ok && updatedAtStr != "" {
+				if _, err := time.Parse(time.RFC3339, updatedAtStr); err != nil {
+					return common.NewMessage("Announcement #{{index}} has an invalid updatedAt format", map[string]any{"index": i + 1})
+				}
+			}
+		}
 		if title, exists := ann["title"]; exists {
 			if titleStr, ok := title.(string); ok && exceedsMaxCharacters(titleStr, 60) {
 				return common.NewMessage("Announcement #{{index}} title cannot exceed 60 characters", map[string]any{"index": i + 1})
@@ -235,6 +258,44 @@ func validateAnnouncements(announcementsStr string) error {
 				return err
 			}
 		}
+		/* APIDUO:announcement:BEGIN */
+		// 展示位。写错等于公告发到了错误的出口，所以比 title 严格：
+		// 非数组、含未知值一律拒绝，不当成「未提供」。
+		if placements, exists := ann["placements"]; exists {
+			placementList, ok := placements.([]any)
+			if !ok {
+				return common.NewMessage("Announcement #{{index}} placements must be an array", map[string]any{"index": i + 1})
+			}
+			if len(placementList) > len(announcementPlacements) {
+				return common.NewMessage("Announcement #{{index}} has too many placements", map[string]any{"index": i + 1})
+			}
+			hasLogin := false
+			for _, value := range placementList {
+				place, ok := value.(string)
+				if !ok || !announcementPlacements[place] {
+					return common.NewMessage("Announcement #{{index}} has an invalid placement", map[string]any{"index": i + 1})
+				}
+				if place == "login" {
+					hasLogin = true
+				}
+			}
+			if hasLogin {
+				// 登录页在公网，等于对外发布。没有失效时间就会一直挂在那里，
+				// 这是这一档唯一能被机器判断的硬约束（「是不是内部信息」判断不了）。
+				if expires, _ := ann["expiresAt"].(string); expires == "" {
+					return common.NewMessage("An announcement on the login page must have an expiry time", map[string]any{"index": i + 1})
+				}
+				// 功能更新是「有什么新东西」，不是需要对外告知的运营事项
+				if category, _ := ann["category"].(string); category == "changelog" {
+					return common.NewMessage("A changelog entry cannot be shown on the login page", map[string]any{"index": i + 1})
+				}
+				// 登录页是提前告知，不是事故通告。红色留给已登录的控制台。
+				if annType, _ := ann["type"].(string); annType == "error" {
+					return common.NewMessage("A critical announcement cannot be shown on the login page", map[string]any{"index": i + 1})
+				}
+			}
+		}
+		/* APIDUO:announcement:END */
 		if expires, exists := ann["expiresAt"]; exists {
 			if expiresStr, ok := expires.(string); ok && expiresStr != "" {
 				expiresAt, err := time.Parse(time.RFC3339, expiresStr)
@@ -286,7 +347,7 @@ func validateAnnouncementPhases(raw any, index int) error {
 		if desc, ok := phase["desc"].(string); ok && exceedsMaxCharacters(desc, 200) {
 			return common.NewMessage("Announcement #{{index}} phase #{{phase}} description cannot exceed 200 characters", map[string]any{"index": index, "phase": j + 1})
 		}
-/* APIDUO:announcement:END */
+		/* APIDUO:announcement:END */
 	}
 	return nil
 }
@@ -364,7 +425,103 @@ func GetAnnouncements() []map[string]any {
 		return ti.After(tj)
 	})
 	return visible
-/* APIDUO:announcement:END */
+}
+
+// GetAnnouncementArchive 返回历史公告，按 publishDate 倒序分页。
+//
+// 与 GetAnnouncements 的区别是「不按有效期过滤」：过期的一并返回，否则归档页
+// 永远只有当前那几条。未发布的仍然排除 —— 那件事还没发生。
+//
+// before 为零值时取第一页；hasMore 表示还有更旧的，调用方拿最后一条的
+// publishDate **原样**当下一页的 before。
+//
+// 「原样」不是措辞讲究：时间字符串格式化会丢掉亚秒精度，重新构造一个
+// 「大致相同」的游标会让区间的端点漂移，同一条公告在两页各出现一次。
+func GetAnnouncementArchive(before time.Time, limit int) ([]map[string]any, bool) {
+	list := getJSONList(GetConsoleSetting().Announcements)
+	now := time.Now()
+	items := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		at, hasTime := announcementTime(item, "publishDate")
+		if hasTime && at.After(now) {
+			continue
+		}
+		if !before.IsZero() && hasTime && !at.Before(before) {
+			continue
+		}
+		items = append(items, item)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		ti, _ := announcementTime(items[i], "publishDate")
+		tj, _ := announcementTime(items[j], "publishDate")
+		return ti.After(tj)
+	})
+	if limit <= 0 || len(items) <= limit {
+		return items, false
+	}
+	return items[:limit], true
+}
+
+// GetPublicFeed 返回 RSS 订阅源的内容：只有功能更新。
+//
+// 运营公告（维护、计费、条款）一律不进公网 —— 读者没登录时不该先收到这些，
+// 这是产品决定。功能更新不同：它是「这个平台最近在做什么」，本来就是对外的。
+//
+// 不按有效期过滤：订阅者要的是时间线，三个月前的版本说明仍然成立。
+func GetPublicFeed(limit int) []map[string]any {
+	items, _ := GetAnnouncementArchive(time.Time{}, 0)
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		category, _ := item["category"].(string)
+		if category != "changelog" {
+			continue
+		}
+		out = append(out, item)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// announcementInPlace 判断一条公告是否投到了某个出口。
+//
+// 没有 placements 字段的存量公告按 dashboard+popover 处理 —— 那是加这个字段
+// 之前的行为，升级不能让已经在面板上的公告变没。
+func announcementInPlace(item map[string]any, place string) bool {
+	raw, tracked := item["placements"]
+	if !tracked {
+		return place == "dashboard" || place == "popover"
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	for _, value := range list {
+		if settled, ok := value.(string); ok && settled == place {
+			return true
+		}
+	}
+	return false
+}
+
+// GetConsoleAnnouncements 是控制台三个出口的并集：面板、铃铛、顶栏横幅。
+//
+// 只勾了 login 的存量公告不出现在这里 —— 那个出口已停用，它的语义是
+// 「公网访客可见」，而现在公告只给已登录读者。存量数据不迁移：改一次就会
+// 让它意外出现在控制台，保持原样最安全。
+func GetConsoleAnnouncements() []map[string]any {
+	visible := GetAnnouncements()
+	out := make([]map[string]any, 0, len(visible))
+	for _, item := range visible {
+		if announcementInPlace(item, "dashboard") ||
+			announcementInPlace(item, "popover") ||
+			announcementInPlace(item, "banner") {
+			out = append(out, item)
+		}
+	}
+	return out
+	/* APIDUO:announcement:END */
 }
 
 func GetFAQ() []map[string]any {

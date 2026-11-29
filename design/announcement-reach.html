@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>公告触达 · 四个出口 · apiduo 产品原型</title>
+<style>
+  /* 全部取自 web/src/styles/theme.css，亮暗两套同源 */
+  :root{
+    --radius:1rem;
+    --background:oklch(1 0 0);
+    --foreground:oklch(0.145 0 0);
+    --card:oklch(1 0 0);
+    --muted:oklch(0.97 0 0);
+    --muted-foreground:oklch(0.49 0 0);
+    --border:oklch(0.93 0 0);
+    --primary:oklch(0.692 0.141 243.716);
+    --primary-foreground:oklch(1 0 0);
+    --destructive:oklch(0.577 0.245 27.325);
+    --success:oklch(0.596 0.145 163.225);
+    --warning:oklch(0.681 0.162 75.834);
+    --info:oklch(0.588 0.158 241.966);
+    --page:#f5f5f4;
+    --sidebar:oklch(0.985 0 0);
+    --overlay:oklch(0.145 0 0 / 55%);
+  }
+  html[data-theme="dark"]{
+    --background:oklch(0.235 0 0);
+    --foreground:oklch(0.965 0 0);
+    --card:oklch(0.285 0 0);
+    --muted:oklch(0.305 0 0);
+    --muted-foreground:oklch(0.78 0 0);
+    --border:oklch(1 0 0 / 10%);
+    --primary:oklch(0.54 0.142 248.516);
+    --destructive:oklch(0.704 0.191 22.216);
+    --success:oklch(0.696 0.17 162.48);
+    --warning:oklch(0.769 0.188 70.08);
+    --info:oklch(0.613 0.14 239.919);
+    --page:#151515;
+    --sidebar:oklch(0.265 0 0);
+    --overlay:oklch(0 0 0 / 62%);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--page);color:var(--foreground);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;font-size:14px;
+  }
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+
+  /* ============ 审阅工具条（不属于产品界面） ============ */
+  .bar{
+    position:sticky;top:0;z-index:60;height:52px;display:flex;align-items:center;gap:10px;
+    padding:0 16px;background:var(--card);border-bottom:1px solid var(--border);
+  }
+  .bar .tag{font-size:10px;letter-spacing:.06em;color:var(--muted-foreground);border:1px solid var(--border);border-radius:5px;padding:2px 6px}
+  .bar strong{font-size:13px;font-weight:600}
+  .bar .seg{display:inline-flex;background:var(--muted);border-radius:9px;padding:2px;gap:2px;margin-left:8px}
+  .bar .seg button{
+    appearance:none;border:0;background:transparent;color:var(--muted-foreground);
+    font-family:inherit;font-size:12px;padding:5px 10px;border-radius:7px;cursor:pointer;white-space:nowrap;
+  }
+  .bar .seg button:hover{color:var(--foreground)}
+  .bar .seg button.on{background:var(--card);color:var(--foreground);font-weight:600;box-shadow:0 1px 2px oklch(0 0 0 / 8%)}
+  .bar .sp{flex:1}
+  .bar .btn{
+    appearance:none;border:1px solid var(--border);background:var(--card);color:var(--foreground);
+    font-family:inherit;font-size:12px;padding:6px 11px;border-radius:8px;cursor:pointer;text-decoration:none;
+  }
+  .bar .btn:hover{border-color:var(--muted-foreground)}
+
+  main{padding:26px 20px 80px;max-width:1400px;margin:0 auto}
+  .view{display:none}
+  .view.on{display:block}
+  .head{max-width:1400px;margin:0 0 18px}
+  .head h1{margin:0 0 6px;font-size:19px;font-weight:700;letter-spacing:-.01em}
+  .head p{margin:0;font-size:12.5px;line-height:1.65;color:var(--muted-foreground);max-width:840px}
+  .head p b{color:var(--foreground);font-weight:600}
+
+  .pair{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+  .pair > *{min-width:0}
+
+  /* 一个「屏幕」 */
+  .frame{
+    border:1px solid var(--border);border-radius:16px;overflow:hidden;
+    background:var(--background);flex:1 1 0;min-width:380px;
+    box-shadow:0 1px 3px oklch(0 0 0 / 5%);
+  }
+  .fbar{
+    display:flex;align-items:center;gap:8px;padding:7px 12px;
+    border-bottom:1px solid var(--border);background:var(--muted);
+    font-size:11.5px;color:var(--muted-foreground);
+  }
+  .fbar b{color:var(--foreground);font-weight:600;font-size:11.5px}
+  .fbar .pill{
+    margin-left:auto;font-size:10px;padding:2px 7px;border-radius:999px;
+    border:1px solid var(--border);background:var(--card);
+  }
+  .fbar .pill.bad{color:var(--destructive);border-color:color-mix(in oklab,var(--destructive) 35%,var(--border))}
+  .fbar .pill.good{color:var(--success);border-color:color-mix(in oklab,var(--success) 35%,var(--border))}
+
+  /* ============ 登录页 ============ */
+  .auth{position:relative;height:604px;display:flex;flex-direction:column;background:var(--background)}
+  .auth-brand{position:absolute;top:22px;left:24px;display:flex;align-items:center;gap:9px;z-index:2}
+  .auth-brand .mark{
+    width:30px;height:30px;border-radius:50%;display:grid;place-items:center;
+    background:var(--foreground);color:var(--background);font-weight:700;font-size:14px;
+  }
+  .auth-brand span{font-size:15px;font-weight:600}
+  .auth-body{
+    flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:0 26px;gap:14px;
+  }
+  .auth-body h2{margin:0;font-size:22px;font-weight:700;letter-spacing:-.015em}
+  .auth-body .sub{margin:-6px 0 8px;font-size:13px;color:var(--muted-foreground)}
+  .field{width:100%;max-width:330px}
+  .field label{display:block;font-size:12px;font-weight:500;margin:0 0 6px 2px}
+  .field .input{
+    height:38px;border:1px solid var(--border);border-radius:8px;background:var(--card);
+    display:flex;align-items:center;padding:0 11px;font-size:13px;color:var(--muted-foreground);
+  }
+  .field .input.filled{color:var(--foreground)}
+  .field .input.focus{border-color:var(--primary);box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 16%,transparent)}
+  .field .input.pw{letter-spacing:2.5px;font-size:15px;line-height:1}
+  .btn-primary{
+    width:100%;max-width:330px;height:38px;border:0;border-radius:8px;cursor:pointer;
+    background:var(--foreground);color:var(--background);font-family:inherit;font-size:13px;font-weight:600;margin-top:4px;
+  }
+  .auth-foot{padding:14px 24px;font-size:11px;color:var(--muted-foreground);text-align:center}
+
+  /* 维护条幅 */
+  .maint{
+    display:flex;align-items:center;gap:9px;padding:9px 14px;
+    background:color-mix(in oklab,var(--warning) 14%,var(--background));
+    border-bottom:1px solid color-mix(in oklab,var(--warning) 30%,var(--border));
+    font-size:12px;line-height:1.4;
+  }
+  .maint .ic{width:14px;height:14px;flex:0 0 auto;color:color-mix(in oklab,var(--warning) 70%,var(--foreground))}
+  .maint b{font-weight:600;white-space:nowrap}
+  .maint span{color:color-mix(in oklab,var(--foreground) 78%,var(--muted-foreground))}
+  .maint a{margin-left:auto;color:var(--foreground);font-weight:600;text-decoration:none;border-bottom:1px solid currentColor;white-space:nowrap}
+  .maint .x{border:0;background:transparent;color:var(--muted-foreground);cursor:pointer;font-size:14px;line-height:1;padding:2px 4px;margin-left:4px;flex:0 0 auto}
+
+  /* 登录页卡片式公告（critical 专用） */
+  .login-card{
+    width:100%;max-width:330px;border-radius:12px;padding:11px 13px;
+    background:color-mix(in oklab,var(--destructive) 8%,var(--card));
+    border:1px solid color-mix(in oklab,var(--destructive) 26%,var(--border));
+    display:flex;gap:9px;align-items:flex-start;
+  }
+  .login-card .ic{width:15px;height:15px;color:var(--destructive);flex:0 0 auto;margin-top:1px}
+  .login-card .t{font-size:12.5px;font-weight:600;line-height:1.45}
+  .login-card .d{font-size:11.5px;color:var(--muted-foreground);line-height:1.5;margin-top:2px}
+
+  /* ============ 控制台骨架 ============ */
+  .app{display:flex;height:660px;background:var(--background);position:relative;overflow:hidden}
+  .side{
+    width:210px;flex:0 0 210px;background:var(--sidebar);border-right:1px solid var(--border);
+    display:flex;flex-direction:column;padding:10px 9px;gap:2px;
+  }
+  .side .brand{display:flex;align-items:center;gap:8px;padding:6px 8px 12px}
+  .side .brand .mark{width:24px;height:24px;border-radius:7px;background:var(--foreground);color:var(--background);display:grid;place-items:center;font-size:12px;font-weight:700}
+  .side .brand span{font-size:13px;font-weight:600}
+  .side .item{
+    display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:7px;
+    font-size:12.5px;color:var(--muted-foreground);cursor:default;
+  }
+  .side .item svg{width:15px;height:15px;flex:0 0 auto;opacity:.65}
+  .side .item.on svg{opacity:1}
+  .side .item.on{background:var(--muted);color:var(--foreground);font-weight:600}
+  .side .grp{font-size:10px;letter-spacing:.07em;color:var(--muted-foreground);opacity:.75;padding:12px 9px 5px}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--background)}
+  .top{
+    height:48px;flex:0 0 48px;border-bottom:1px solid var(--border);display:flex;align-items:center;
+    gap:10px;padding:0 16px;background:var(--background);
+  }
+  .top .crumb{font-size:12px;color:var(--muted-foreground)}
+  .top .sp{flex:1}
+  .top .ic{width:18px;height:18px;color:var(--muted-foreground);position:relative}
+  .top .badge{
+    position:absolute;top:-6px;right:-7px;min-width:15px;height:15px;border-radius:999px;
+    background:var(--destructive);color:#fff;font-size:9.5px;font-weight:700;
+    display:grid;place-items:center;padding:0 4px;border:1.5px solid var(--background);
+  }
+  .top .avatar{width:24px;height:24px;border-radius:50%;background:var(--muted);border:1px solid var(--border)}
+  .content{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+
+  /* 全站横幅的收放容器：grid-template-rows 0fr→1fr，不需要测量内容高度。
+     收起时内容同步淡出并上移 4px，避免文字被压扁的过程感。 */
+  .banner-slot{display:grid;grid-template-rows:minmax(0,1fr);transition:grid-template-rows .3s cubic-bezier(.2,.9,.2,1)}
+  .banner-slot > .bslot-inner{overflow:hidden;min-height:0;opacity:1;transform:none;
+    transition:opacity .16s ease,transform .18s cubic-bezier(.2,.9,.2,1);transition-delay:.05s}
+  .banner-slot[data-open="false"]{grid-template-rows:minmax(0,0fr);transition-duration:.24s}
+  .banner-slot[data-open="false"] > .bslot-inner{opacity:0;transform:translateY(-4px);transition-delay:0s;transition-duration:.14s}
+
+  /* 全站横幅 */
+  .banner{
+    display:flex;align-items:flex-start;gap:10px;padding:10px 16px;
+    border-bottom:1px solid color-mix(in oklab,var(--destructive) 26%,var(--border));
+    background:color-mix(in oklab,var(--destructive) 7%,var(--background));
+  }
+  .banner .ic{width:16px;height:16px;color:var(--destructive);flex:0 0 auto;margin-top:1px}
+  .banner .txt{min-width:0;flex:1}
+  .banner .t{font-size:12.5px;font-weight:600;line-height:1.45}
+  .banner .t em{font-style:normal;font-weight:500;color:var(--muted-foreground);margin-left:6px;font-size:11.5px}
+  .banner .d{font-size:11.5px;color:var(--muted-foreground);line-height:1.5;margin-top:2px}
+  .banner .acts{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+  .btn-s{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--foreground);
+    font-family:inherit;font-size:11.5px;padding:4px 9px;border-radius:7px;cursor:pointer;white-space:nowrap}
+  .btn-s.strong{background:var(--foreground);color:var(--background);border-color:var(--foreground);font-weight:600}
+  .btn-s.ghost{border-color:transparent;background:transparent;color:var(--muted-foreground)}
+  .btn-s.warn{border-color:color-mix(in oklab,var(--warning) 40%,var(--border));background:var(--card)}
+
+  /* 仪表盘内容 */
+  .dash{padding:16px 18px;overflow:hidden;flex:1}
+  .dash h3{margin:0 0 3px;font-size:16px;font-weight:600;letter-spacing:-.01em}
+  .dash .dsub{font-size:11.5px;color:var(--muted-foreground);margin:0 0 14px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+  .stat{border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--card)}
+  .stat .k{font-size:11px;color:var(--muted-foreground)}
+  .stat .v{font-size:22px;font-weight:600;margin-top:3px;letter-spacing:-.02em;line-height:1.15}
+  .stat .v small{font-size:11px;font-weight:400;color:var(--muted-foreground);margin-left:3px}
+  .cols{display:grid;grid-template-columns:1.55fr 1fr;gap:10px}
+  .panel{border:1px solid var(--border);border-radius:12px;background:var(--card);overflow:hidden}
+  .phead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border)}
+  .ptitle{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600}
+  .ptitle .ico{width:19px;height:19px;border-radius:6px;display:grid;place-items:center;background:color-mix(in oklab,var(--warning) 16%,transparent);color:var(--warning)}
+  .ptitle .ico svg{width:11px;height:11px}
+  .pdesc{font-size:11px;color:var(--muted-foreground);margin-top:3px}
+  .unread{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;font-size:11px;font-weight:600;border-radius:999px;background:var(--muted);color:var(--foreground);font-variant-numeric:tabular-nums;flex:0 0 auto}
+  .row{padding:9px 14px;border-top:1px solid var(--border)}
+  .row:first-child{border-top:0}
+  .row .rt{font-size:12px;font-weight:500;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .rm{font-size:10.5px;color:var(--muted-foreground);margin-top:2px;display:flex;gap:5px;align-items:center}
+  .row .rm b{font-weight:600}
+  .chart{height:166px;padding:12px 14px 2px}
+  .xrow{display:flex;padding:0 14px 9px}
+  .xrow span{flex:1;text-align:center;font-size:10px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
+  .chart svg{width:100%;height:100%}
+
+  /* ============ 铃铛 ============ */
+  .bellstage{
+    position:relative;height:600px;border-radius:12px;overflow:hidden;
+    background:linear-gradient(160deg,color-mix(in oklab,var(--muted) 70%,var(--background)),var(--background));
+    display:flex;align-items:flex-start;justify-content:center;padding:40px 0;
+  }
+  .bellstage .ghost{position:absolute;inset:0;opacity:.5;padding:16px 18px}
+  .pop{
+    position:relative;z-index:2;width:352px;border:1px solid var(--border);border-radius:14px;
+    background:color-mix(in oklab,var(--card) 94%,transparent);
+    backdrop-filter:blur(20px) saturate(1.8);-webkit-backdrop-filter:blur(20px) saturate(1.8);
+    box-shadow:0 10px 32px oklch(0 0 0 / 12%),0 1px 2px oklch(0 0 0 / 6%);
+    padding:12px;display:flex;flex-direction:column;gap:10px;
+    transform-origin:top right;animation:pop-in .32s cubic-bezier(.2,.9,.2,1) both;
+  }
+  @keyframes pop-in{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+  .pop h4{margin:0;font-size:13px;font-weight:600}
+  .pop .ps{font-size:11px;color:var(--muted-foreground);margin:2px 0 0}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--muted);border-radius:8px;padding:2px;gap:2px}
+  .tabs div{display:flex;align-items:center;justify-content:center;gap:5px;font-size:11.5px;padding:5px;border-radius:6px;color:var(--muted-foreground)}
+  .tabs div.on{background:var(--card);color:var(--foreground);font-weight:600;box-shadow:0 1px 2px oklch(0 0 0 / 8%)}
+  .tabs svg{width:11px;height:11px;opacity:.65;flex:0 0 auto}
+  .plist{display:flex;flex-direction:column;max-height:300px;overflow:hidden}
+  .pitem{display:flex;gap:8px;padding:9px 2px;border-top:1px solid var(--border);align-items:flex-start}
+  .pitem:first-child{border-top:0}
+  /* 已读=空心环，未读=实心大点。形状+尺寸+颜色三重编码，灰度下仍可分辨 */
+  .pdot{width:5px;height:5px;border-radius:50%;margin-top:6px;flex:0 0 auto;border:1.4px solid var(--muted-foreground);background:transparent}
+  .pdot.new{width:7px;height:7px;border:0;background:var(--foreground);margin-top:5px}
+  .pitem .b{min-width:0;flex:1}
+  .pitem .t{font-size:12px;line-height:1.45;font-weight:500}
+  .pitem .m{font-size:10.5px;color:var(--muted-foreground);margin-top:2px}
+  .pitem .lv{font-weight:600}
+  .pop .foot{display:flex;align-items:center;gap:8px;border-top:1px solid var(--border);padding-top:9px}
+  .pop .foot .sp{flex:1}
+
+  /* ============ 公告页 ============ */
+  .feed{padding:18px 20px;flex:1;overflow:hidden}
+  .feed-head{display:flex;align-items:flex-end;gap:12px;margin-bottom:14px}
+  .feed-head h3{margin:0;font-size:17px;font-weight:700;letter-spacing:-.01em}
+  .feed-head .cnt{font-size:11.5px;color:var(--muted-foreground);padding-bottom:2px}
+  .feed-head .sp{flex:1}
+  .feed-body{display:grid;grid-template-columns:150px 1fr;gap:18px;align-items:start}
+  .filters{display:flex;flex-direction:column;gap:1px}
+  .filters .fg{font-size:10px;letter-spacing:.06em;color:var(--muted-foreground);padding:8px 8px 4px}
+  .filters a{
+    display:flex;align-items:center;justify-content:space-between;gap:6px;
+    font-size:12px;padding:6px 8px;border-radius:7px;color:var(--muted-foreground);text-decoration:none;
+  }
+  .filters a.on{background:var(--muted);color:var(--foreground);font-weight:600}
+  .filters a .n{font-size:10.5px;opacity:.7;font-variant-numeric:tabular-nums}
+  .feed-list{display:flex;flex-direction:column}
+  .day{font-size:11px;color:var(--muted-foreground);padding:0 0 7px;font-weight:600;letter-spacing:.02em}
+  .entry{display:flex;gap:14px;padding:11px 0 13px;border-top:1px solid var(--border)}
+  .entry:first-child{border-top:0;padding-top:0}
+  .entry .when{flex:0 0 74px;font-size:10.5px;color:var(--muted-foreground);padding-top:2px}
+  .entry .body{min-width:0;flex:1}
+  .entry .et{font-size:13px;font-weight:600;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .tag-s{font-size:10px;font-weight:600;padding:2px 6px;border-radius:5px;line-height:1.3}
+  .tag-s.crit{color:var(--destructive);background:color-mix(in oklab,var(--destructive) 12%,transparent)}
+  .tag-s.warn{color:color-mix(in oklab,var(--warning) 74%,var(--foreground));background:color-mix(in oklab,var(--warning) 16%,transparent)}
+  .tag-s.info{color:var(--info);background:color-mix(in oklab,var(--info) 12%,transparent)}
+  .tag-s.ok{color:var(--success);background:color-mix(in oklab,var(--success) 12%,transparent)}
+  .entry .ed{font-size:12px;color:var(--muted-foreground);line-height:1.6;margin-top:4px}
+  .phases{display:flex;gap:0;margin-top:8px;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .phase{flex:1;padding:6px 9px;font-size:10.5px;border-left:1px solid var(--border)}
+  .phase:first-child{border-left:0}
+  .phase .pt{color:var(--muted-foreground);font-variant-numeric:tabular-nums}
+  .phase .pn{font-weight:600;margin-top:1px}
+  .phase.now{background:color-mix(in oklab,var(--info) 9%,transparent)}
+  .phase.done{opacity:.55}
+
+  /* ============ 说明块 ============ */
+  .notes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:22px}
+  .note{font-size:12px;line-height:1.72;color:var(--muted-foreground);margin:0}
+  .note b{color:var(--foreground);font-weight:600}
+  .note code{font-family:ui-monospace,monospace;font-size:11px;background:var(--muted);padding:1px 5px;border-radius:4px;color:var(--foreground)}
+  .note .hd{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--foreground);font-weight:600;margin-bottom:5px}
+
+  /* 状态小卡 */
+  .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+  .mini{border:1px solid var(--border);border-radius:12px;background:var(--card);overflow:hidden}
+  .mini .mb{padding:8px 11px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted-foreground)}
+  .mini .mb b{color:var(--foreground);font-weight:600}
+  .mini .mc{padding:12px 11px;min-height:96px;display:flex;align-items:center;justify-content:center}
+  .mini .mc .inner{width:100%}
+
+  /* 分配表 */
+  .matrix{margin-top:26px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--card)}
+  .matrix .mh{padding:12px 16px;border-bottom:1px solid var(--border)}
+  .matrix .mh b{font-size:13px;font-weight:600}
+  .matrix .mh span{font-size:11.5px;color:var(--muted-foreground);margin-left:8px}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{text-align:left;font-weight:600;font-size:11px;color:var(--muted-foreground);padding:9px 16px;border-bottom:1px solid var(--border);letter-spacing:.03em}
+  td{padding:10px 16px;border-bottom:1px solid var(--border);vertical-align:top;line-height:1.5}
+  tr:last-child td{border-bottom:0}
+  td.mono{font-size:11px;color:var(--muted-foreground)}
+  .yes{color:var(--success);font-weight:600}
+  .no{color:var(--muted-foreground);opacity:.55}
+
+  /* changelog 细条：critical 占用时降级为 28px，不再抢第二个 56px */
+  .clstrip{
+    display:flex;align-items:center;gap:8px;padding:5px 16px;background:var(--muted);
+    border-bottom:1px solid var(--border);font-size:11.5px;color:var(--muted-foreground);
+  }
+  .clstrip b{color:var(--foreground);font-weight:600}
+  .clstrip .x{margin-left:2px;border:0;background:transparent;color:var(--muted-foreground);cursor:pointer;font-size:12px;padding:0 3px}
+
+  /* 发布面板 */
+  .pub{display:grid;grid-template-columns:1fr 326px;gap:16px;padding:14px 16px;height:auto;min-height:646px;overflow:hidden;align-items:start}
+  .pub .form{display:flex;flex-direction:column;gap:9px;overflow:hidden}
+  .fg2{border:1px solid var(--border);border-radius:10px;padding:9px 11px;background:var(--card)}
+  .fg2 > .lbl{font-size:11px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+  .fg2 > .lbl i{font-style:normal;font-weight:400;color:var(--muted-foreground);margin-left:auto;font-variant-numeric:tabular-nums}
+  .inp{height:30px;border:1px solid var(--border);border-radius:7px;background:var(--background);display:flex;align-items:center;padding:0 9px;font-size:12px}
+  .inp.area{height:auto;padding:7px 9px;min-height:58px;line-height:1.55;color:var(--muted-foreground);align-items:flex-start}
+  .seg2{display:inline-flex;background:var(--muted);border-radius:7px;padding:2px;gap:2px}
+  .seg2 span{font-size:11.5px;padding:4px 9px;border-radius:5px;color:var(--muted-foreground);white-space:nowrap}
+  .seg2 span.on{background:var(--card);color:var(--foreground);font-weight:600;box-shadow:0 1px 2px oklch(0 0 0 / 8%)}
+  .chk{display:flex;align-items:flex-start;gap:7px;padding:4px 0;font-size:12px;line-height:1.4}
+  .chk .box{width:14px;height:14px;border-radius:4px;border:1.4px solid var(--muted-foreground);margin-top:1px;flex:0 0 auto;display:grid;place-items:center;font-size:9px;font-weight:700;color:var(--background)}
+  .chk .box.on{background:var(--foreground);border-color:var(--foreground)}
+  .chk .box.err{border-color:var(--destructive);background:color-mix(in oklab,var(--destructive) 15%,transparent);color:var(--destructive)}
+  .chk .hint{font-size:10.5px;color:var(--muted-foreground);display:block;margin-top:1px;line-height:1.4}
+  .chk .hint.bad{color:var(--destructive)}
+  .sw{width:28px;height:16px;border-radius:999px;background:var(--muted);border:1px solid var(--border);position:relative;flex:0 0 auto;margin-top:1px}
+  .sw.on{background:var(--foreground);border-color:var(--foreground)}
+  .sw::after{content:'';position:absolute;top:1.5px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--card);transition:left .14s}
+  .sw.on::after{left:13px;background:var(--background)}
+  .sw.off{opacity:.45}
+  .checks{border:1px solid var(--border);border-radius:10px;padding:9px 11px;background:var(--card);display:flex;flex-direction:column;gap:4px}
+  .checks .ch{font-size:10.5px;font-weight:600;letter-spacing:.04em;color:var(--muted-foreground);margin-bottom:2px}
+  .ck{display:flex;gap:7px;font-size:11.5px;line-height:1.45}
+  .ck .m{flex:0 0 auto;font-weight:700;font-size:11px;width:12px}
+  .ck.ok{color:var(--muted-foreground)}
+  .ck.ok .m{color:var(--success)}
+  .ck.bad{color:var(--destructive)}
+  .ck.warn2{color:color-mix(in oklab,var(--warning) 76%,var(--foreground))}
+  .pv{display:flex;flex-direction:column;gap:9px}
+  .pv .box2{border:1px solid var(--border);border-radius:10px;background:var(--card);overflow:hidden}
+  .pv .bh{padding:6px 9px;border-bottom:1px solid var(--border);font-size:10px;color:var(--muted-foreground);display:flex;align-items:center;gap:5px}
+  .pv .bb{padding:9px}
+  .foot2{display:flex;align-items:center;gap:7px;padding-top:2px}
+  .foot2 .sp{flex:1}
+  .btn-d{appearance:none;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);font-family:inherit;font-size:12px;padding:6px 12px;border-radius:8px;cursor:not-allowed}
+
+  /* 按下即响应：0.972 取自 design-contract.md 第 7 节，不另立规范 */
+  button,.pressable{transition:transform .16s cubic-bezier(.4,0,.2,1),background-color .09s ease,border-color .09s ease}
+  button:active,.pressable:active{transform:scale(.972)}
+  /* 光学字号：11px 以下给正字距，笔画之间才有空气 */
+  .fbar,.ps,.pitem .m,.row .rm,.entry .when,.phase,.ck,.chk .hint,.xrow span,.bh,.tag-s{letter-spacing:.012em}
+
+  /* 无障碍三件套 */
+  @media (prefers-reduced-motion: reduce){
+    .banner-slot{transition:none}
+    .banner-slot > .bslot-inner{transition:opacity .12s !important;transform:none !important}
+    .pop{animation:none}
+    button:active,.pressable:active{transform:none}
+  }
+  @media (prefers-reduced-transparency: reduce){
+    .pop{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
+  }
+  html[data-slow="1"] .banner-slot{transition-duration:2.4s !important}
+  html[data-slow="1"] .banner-slot > .bslot-inner{transition-duration:1.4s !important}
+
+  @media (prefers-contrast: more){
+    .banner{border-bottom-width:2px}
+    .pdot{border-width:2px}
+    .pdot.new{outline:2px solid var(--foreground);outline-offset:1px}
+    .banner-slot > .bslot-inner{outline:1px solid var(--foreground);outline-offset:-1px}
+  }
+
+  .link{color:var(--primary);text-decoration:none;border-bottom:1px solid color-mix(in oklab,var(--primary) 40%,transparent)}
+  @media (max-width:1100px){
+    .notes{grid-template-columns:1fr}
+    .pair{flex-direction:column}
+    .trio{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <span class="tag">原型 v0.1</span>
+  <strong>公告触达 · 四个出口</strong>
+  <nav class="seg" id="seg">
+    <button data-go="login" class="on">1 登录页</button>
+    <button data-go="console">2 首屏横幅</button>
+    <button data-go="bell">3 铃铛</button>
+    <button data-go="feed">4 公告页</button>
+    <button data-go="publish">5 发布面板</button>
+  </nav>
+  <span class="sp"></span>
+  <a class="btn" href="announcement-bigscreen.html" target="_blank">大屏原型 ↗</a>
+  <button class="btn" id="themeBtn">暗色</button>
+</header>
+
+<main>
+
+<!-- ==================== 1 登录页 ==================== -->
+<section class="view on" data-view="login">
+  <div class="head">
+    <h1>1 · 登录页（未登录可见）</h1>
+    <p>数据源是匿名的 <code>GET /api/status</code>，已有 <b>announcements</b> 字段，不需要登录态。
+       约束：<b>只能放维护/计划类</b>，不能放计费、条款、内部运营 —— 这个页面在公网，等于对外发布。
+       所以它需要一个新字段 <code>placement: login</code>，不能按级别推断。</p>
+  </div>
+
+  <div class="pair">
+
+    <!-- 现状 -->
+    <div class="frame">
+      <div class="fbar"><b>现状</b><span>登录页没有任何公告位</span><span class="pill">维护窗口只能靠邮件</span></div>
+      <div class="auth">
+        <div class="auth-brand"><div class="mark">a</div><span>apiduo</span></div>
+        <div class="auth-body">
+          <h2>登录到 apiduo</h2>
+          <p class="sub">使用你的账号继续</p>
+          <div class="field"><label>用户名</label><div class="input filled">root</div></div>
+          <div class="field"><label>密码</label><div class="input filled pw">••••••••••</div></div>
+          <button class="btn-primary">登录</button>
+          <p class="sub" style="margin:6px 0 0;font-size:11.5px">忘记密码？</p>
+        </div>
+        <div class="auth-foot">© 2026 apiduo · 服务条款 · 隐私政策</div>
+      </div>
+    </div>
+
+    <!-- A 顶部条幅 -->
+    <div class="frame">
+      <div class="fbar"><b>A · 顶部条幅</b><span>警告级别，可关闭</span><span class="pill good">推荐</span></div>
+      <div class="auth">
+        <div class="maint">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+          <b>11/27 02:00–04:00 计划维护</b>
+          <span>期间请求可能重试</span>
+          <a href="#">详情</a>
+          <button class="x" aria-label="关闭">✕</button>
+        </div>
+        <div class="auth-brand" style="top:56px"><div class="mark">a</div><span>apiduo</span></div>
+        <div class="auth-body">
+          <h2>登录到 apiduo</h2>
+          <p class="sub">使用你的账号继续</p>
+          <div class="field"><label>用户名</label><div class="input filled">root</div></div>
+          <div class="field"><label>密码</label><div class="input filled pw">••••••••••</div></div>
+          <button class="btn-primary">登录</button>
+          <p class="sub" style="margin:6px 0 0;font-size:11.5px">忘记密码？</p>
+        </div>
+        <div class="auth-foot">© 2026 apiduo · 服务条款 · 隐私政策</div>
+      </div>
+    </div>
+
+    <!-- B 表单上方卡片 -->
+    <div class="frame">
+      <div class="fbar"><b>B · 表单上方卡片</b><span>仅 critical</span><span class="pill">二级形态</span></div>
+      <div class="auth">
+        <div class="auth-brand"><div class="mark">a</div><span>apiduo</span></div>
+        <div class="auth-body">
+          <div class="login-card">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+            <div>
+              <div class="t">11/27 全站维护，预计 2 小时</div>
+              <div class="d">02:00 起 API 与面板同时不可用。请提前安排批量任务。</div>
+            </div>
+          </div>
+          <h2 style="margin-top:4px">登录到 apiduo</h2>
+          <p class="sub">使用你的账号继续</p>
+          <div class="field"><label>用户名</label><div class="input filled">root</div></div>
+          <div class="field"><label>密码</label><div class="input filled pw">••••••••••</div></div>
+          <button class="btn-primary">登录</button>
+          <p class="sub" style="margin:6px 0 0;font-size:11.5px">忘记密码？</p>
+        </div>
+        <div class="auth-foot">© 2026 apiduo · 服务条款 · 隐私政策</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="notes">
+    <p class="note"><span class="hd">为什么不是弹窗</span>未登录的人还没决定要不要进来，弹窗在这里是<b>劝退</b>而不是告知。条幅不阻断表单，读者可以看，也可以直接略过。业界（Stripe、Vercel、Cloudflare）的登录页维护提示全部是条幅，没有一家用 modal。</p>
+    <p class="note"><span class="hd">什么时候升级成卡片</span>只有「全站不可用」这种会让登录本身失败的维护，才值得占据表单上方的位置。判断标准不是级别，是<b>它会不会影响登录这个动作</b>。普通的慢、部分模型降级，留在条幅。</p>
+    <p class="note"><span class="hd">退出条件</span>条幅可关闭，关掉后 <code>sessionStorage</code> 记 12 小时，不再重复出现。卡片不可关闭 —— 它描述的是「你现在登进来也可能用不了」。<code>expiresAt</code> 到点自动消失，两端都不需要定时任务。</p>
+  </div>
+</section>
+
+<!-- ==================== 2 首屏横幅 ==================== -->
+<section class="view" data-view="console">
+  <div class="head">
+    <h1>2 · 控制台首屏横幅（登录后必经）</h1>
+    <p><code>LoginSessionTTL = 30 天</code>，登录是低频事件；<code>/dashboard</code> 才是每次都经过的位置。
+       横幅挂在 <b>SidebarInset 顶部</b>（<code>AnnouncementBanner</code> 已经在那里，现在只服务 changelog），推内容而不盖内容。
+       只有 <b>critical</b> 才占用它，且全局最多一条。下面这一屏是<b>两条并存</b>的真实形态：critical 占 56px，changelog 自动降为 28px 细条 —— 不做这个降级，第一周就会叠出 90px 的双横条。</p>
+  </div>
+
+  <div class="frame" style="min-width:900px">
+    <div class="fbar"><b>改后 · 仪表盘</b><span>critical 公告 + 要求确认</span><span class="pill good">全局唯一</span></div>
+    <div class="app">
+      <aside class="side">
+        <div class="brand"><div class="mark">a</div><span>apiduo</span></div>
+        <div class="item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></svg>仪表盘</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 20.4 7v10L12 21.4 3.6 17V7z"/><path d="m3.6 7 8.4 4.8L20.4 7"/><path d="M12 21.4v-9.6"/></svg>模型广场</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7.6" cy="15.4" r="4.4"/><path d="m11 12 9-9"/><path d="m16.6 6.4 3 3"/></svg>API 令牌</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"/><path d="M3.6 6.5h.01M3.6 12h.01M3.6 17.5h.01"/></svg>使用日志</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12V8.5a2 2 0 0 0-2-2H5.2a2 2 0 0 0 0 4H19a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.5"/><path d="M17.6 14.4h.01"/></svg>钱包</div>
+        <div class="grp">接入</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-4.6"/><path d="M9 8V2.6"/><path d="M15 8V2.6"/><path d="M18 8v3.2A6 6 0 0 1 6 11.2V8z"/></svg>MCP 服务</div>
+        <div class="grp">管理</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.4v2.8M12 18.8v2.8M2.4 12h2.8M18.8 12h2.8M5.2 5.2l2 2M16.8 16.8l2 2M18.8 5.2l-2 2M7.2 16.8l-2 2"/></svg>系统设置</div>
+      </aside>
+      <div class="main">
+        <div class="top">
+          <div class="crumb">控制台 / 仪表盘</div>
+          <div class="sp"></div>
+          <div class="ic">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <span class="badge" id="bellBadge">2</span>
+          </div>
+          <div class="avatar"></div>
+        </div>
+        <div class="content">
+          <div class="banner-slot" id="bannerSlot" data-open="true">
+            <div class="bslot-inner">
+              <div class="banner">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                <div class="txt">
+                  <div class="t">计费单位调整：12/01 起按 token 精确计费<em>需要你确认</em></div>
+                  <div class="d">旧口径「按次计费」同日停止。历史账单不受影响，新请求按实际输入/输出 token 结算。</div>
+                </div>
+                <div class="acts">
+                  <button class="btn-s" data-dismiss-banner>查看详情</button>
+                  <button class="btn-s strong" data-dismiss-banner>我已阅读</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="clstrip">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+            <span><b>1 条功能更新</b> · 公告支持阶段时间线</span>
+            <button class="x" aria-label="查看" style="margin-left:auto;font-size:11px;border:1px solid var(--border);border-radius:6px;padding:1px 7px">查看</button>
+            <button class="x" aria-label="关闭" id="clClose">✕</button>
+          </div>
+          <div class="dash">
+            <h3>仪表盘</h3>
+            <p class="dsub">今天 · 2026-11-27 02:06</p>
+            <div class="stats">
+              <div class="stat"><div class="k">今日请求</div><div class="v">12,480</div></div>
+              <div class="stat"><div class="k">今日消耗</div><div class="v">¥6.12</div></div>
+              <div class="stat"><div class="k">成功率</div><div class="v">99.4<small>%</small></div></div>
+              <div class="stat"><div class="k">余额</div><div class="v">¥128.40</div></div>
+            </div>
+            <div class="cols">
+              <div class="panel">
+                <div class="phead"><div><div class="ptitle">用量趋势</div><div class="pdesc">最近 7 天 · 请求数</div></div></div>
+                <div class="chart">
+                  <svg viewBox="0 0 420 170" preserveAspectRatio="none">
+                    <g stroke="var(--border)" stroke-width="1">
+                      <line x1="0" y1="46" x2="420" y2="46"/><line x1="0" y1="92" x2="420" y2="92"/><line x1="0" y1="138" x2="420" y2="138"/>
+                    </g>
+                    <g fill="var(--primary)" fill-opacity=".2">
+                      <rect x="15" y="62" width="34" height="88" rx="3"/>
+                      <rect x="73" y="52" width="34" height="98" rx="3"/>
+                      <rect x="131" y="66" width="34" height="84" rx="3"/>
+                      <rect x="189" y="42" width="34" height="108" rx="3"/>
+                      <rect x="247" y="50" width="34" height="100" rx="3"/>
+                      <rect x="305" y="32" width="34" height="118" rx="3"/>
+                    </g>
+                    <rect x="363" y="24" width="34" height="126" rx="3" fill="var(--primary)" fill-opacity=".58"/>
+                    <line x1="0" y1="150" x2="420" y2="150" stroke="var(--border)"/>
+                  </svg>
+                </div>
+                <div class="xrow"><span>11-21</span><span>11-22</span><span>11-23</span><span>11-24</span><span>11-25</span><span>11-26</span><span>11-27</span></div>
+              </div>
+              <div class="panel">
+                <div class="phead">
+                  <div><div class="ptitle"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>公告</div><div class="pdesc">最新平台动态与通知</div></div>
+                  <span class="unread">2</span>
+                </div>
+                <div class="row"><div class="rt">计费单位调整为按 token 精确计费</div><div class="rm"><span class="mono">11-26 10:00</span>·<b style="color:var(--destructive)">紧急</b></div></div>
+                <div class="row"><div class="rt">11/27 02:00–04:00 计划维护</div><div class="rm"><span class="mono">11-26 09:00</span>·<b style="color:color-mix(in oklab,var(--warning) 74%,var(--foreground))">警告</b></div></div>
+                <div class="row"><div class="rt">DeepSeek-V4 已上线，支持 1M 上下文</div><div class="rm"><span class="mono">11-16 10:00</span>·<b style="color:var(--success)">成功</b></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="trio">
+    <div class="mini">
+      <div class="mb"><b>warning</b> · 可关闭</div>
+      <div class="mc"><div class="inner">
+        <div class="maint" style="border-radius:8px;border:1px solid color-mix(in oklab,var(--warning) 30%,var(--border));border-bottom:1px solid color-mix(in oklab,var(--warning) 30%,var(--border))">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+          <b>11/27 02:00–04:00 计划维护</b>
+          <button class="x">✕</button>
+        </div>
+      </div></div>
+    </div>
+    <div class="mini">
+      <div class="mb"><b>critical</b> · 必须 ack</div>
+      <div class="mc"><div class="inner">
+        <div class="banner" style="border-radius:8px;border:1px solid color-mix(in oklab,var(--destructive) 26%,var(--border));padding:9px 10px">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+          <div class="txt"><div class="t" style="font-size:11.5px">计费单位调整</div></div>
+          <div class="acts"><button class="btn-s strong" style="font-size:10.5px;padding:3px 7px">我已阅读</button></div>
+        </div>
+      </div></div>
+    </div>
+    <div class="mini">
+      <div class="mb"><b>ack 之后</b> · 横幅消失，角标减一</div>
+      <div class="mc"><div class="inner" style="display:flex;align-items:center;justify-content:center;gap:18px">
+        <div style="text-align:center">
+          <div style="font-size:10px;color:var(--muted-foreground);margin-bottom:4px">确认前</div>
+          <div class="ic" style="position:relative;width:22px;height:22px;margin:0 auto;color:var(--muted-foreground)">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <span class="badge">2</span>
+          </div>
+        </div>
+        <div style="color:var(--muted-foreground);font-size:14px">→</div>
+        <div style="text-align:center">
+          <div style="font-size:10px;color:var(--muted-foreground);margin-bottom:4px">确认后</div>
+          <div class="ic" style="position:relative;width:22px;height:22px;margin:0 auto;color:var(--muted-foreground)">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <span class="badge">1</span>
+          </div>
+        </div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p class="note"><span class="hd">为什么不 sticky</span>sticky 横幅会盖住内容、压缩可视区，长页面滚动时一直占着 56px。推内容只在顶部出现一次，滚下去就自然离开 —— 需要回看的人可以去公告页，而不是要求所有人一直看着它。</p>
+    <p class="note"><span class="hd">谁能占用这一条</span>全局最多 1 条，按 <code>priority</code> 排序，同级按 <code>publishDate</code> 倒序。新的一条抢占时，前一条自动退到铃铛，不并行。并行三条横幅等于没有横幅。</p>
+    <p class="note"><span class="hd">已读落在哪</span>ack 必须落库 <code>announcement_reads(id, version, user_id)</code>，不能用 localStorage：换设备就重新弹，而计费变更的「已确认」是有意义的承诺。公告被编辑后 <code>version+1</code>，重新进入未确认。</p>
+  </div>
+</section>
+
+<!-- ==================== 3 铃铛 ==================== -->
+<section class="view" data-view="bell">
+  <div class="head">
+    <h1>3 · 铃铛（高频、低打断）</h1>
+    <p>现状有两个独立问题：<b>文案错了</b>（tab 叫「Notice / Timeline」，没有一个字是公告），
+       <b>已读逻辑错了</b>（切到 announcements tab 就把 20 条全标已读，看见列表被当成看过内容）。
+       改后是单列表、未读点、显式「标为已读」。</p>
+  </div>
+
+  <div class="pair">
+
+    <!-- 现状 -->
+    <div class="frame" style="min-width:400px">
+      <div class="fbar"><b>现状</b><span>打开即全读</span><span class="pill bad">角标 3 → 0</span></div>
+      <div class="bellstage" style="height:560px">
+        <div class="pop">
+          <div>
+            <h4>System Announcements</h4>
+            <p class="ps">Latest platform updates and notices</p>
+          </div>
+          <div class="tabs">
+            <div class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>Notice</div>
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>Timeline</div>
+          </div>
+          <div class="plist">
+            <div class="pitem">
+              <span class="pdot"></span>
+              <div class="b">
+                <div class="t">计费单位调整为按 token 精确计费，旧口径「按次计费」将于 12/01 停止，历史账单不受影响…</div>
+                <div class="m">1 天前 • 2026-11-26 10:00</div>
+              </div>
+            </div>
+            <div class="pitem">
+              <span class="pdot"></span>
+              <div class="b">
+                <div class="t">11/27 02:00–04:00 计划维护。期间边缘节点滚动重启，请求可能触发重试，建议避开该时段…</div>
+                <div class="m">1 天前 • 2026-11-26 09:00</div>
+              </div>
+            </div>
+            <div class="pitem">
+              <span class="pdot"></span>
+              <div class="b">
+                <div class="t">DeepSeek-V4 已上线，支持 1M 上下文与结构化输出，定价见模型广场…</div>
+                <div class="m">11 天前 • 2026-11-16 10:00</div>
+              </div>
+            </div>
+          </div>
+          <div class="foot"><span class="sp"></span><button class="btn-s">Close</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 改后 -->
+    <div class="frame" style="min-width:400px">
+      <div class="fbar"><b>改后</b><span>打开不置读</span><span class="pill good">角标 2 保留</span></div>
+      <div class="bellstage" style="height:560px">
+        <div class="pop">
+          <div style="display:flex;align-items:flex-start;gap:8px">
+            <div style="flex:1;min-width:0">
+              <h4>公告</h4>
+              <p class="ps">2 条未读 · 共 5 条</p>
+            </div>
+            <span class="unread">2</span>
+          </div>
+          <div class="plist">
+            <div class="pitem">
+              <span class="pdot new"></span>
+              <div class="b">
+                <div class="t">计费单位调整为按 token 精确计费</div>
+                <div class="m"><span class="mono">11-26 10:00</span> · <span class="lv" style="color:color-mix(in oklab,var(--destructive) 90%,var(--foreground))">紧急</span></div>
+              </div>
+            </div>
+            <div class="pitem">
+              <span class="pdot new"></span>
+              <div class="b">
+                <div class="t">11/27 02:00–04:00 计划维护</div>
+                <div class="m"><span class="mono">11-26 09:00</span> · <span class="lv" style="color:color-mix(in oklab,var(--warning) 74%,var(--foreground))">警告</span></div>
+              </div>
+            </div>
+            <div class="pitem">
+              <span class="pdot"></span>
+              <div class="b">
+                <div class="t">DeepSeek-V4 已上线，支持 1M 上下文</div>
+                <div class="m"><span class="mono">11-16 10:00</span> · <span class="lv" style="color:var(--success)">成功</span></div>
+              </div>
+            </div>
+            <div class="pitem" style="opacity:.7">
+              <span class="pdot"></span>
+              <div class="b">
+                <div class="t">新增 Gemini 3 Pro 渠道</div>
+                <div class="m"><span class="mono">11-14 00:00</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="foot">
+            <button class="btn-s" style="font-size:11px;color:var(--muted-foreground)">全部标为已读</button>
+            <span class="sp"></span>
+            <button class="btn-s strong" style="font-size:11px">查看全部 →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="notes">
+    <p class="note"><span class="hd">文案</span>「Timeline」这个名字来自上游对 <code>phases</code> 的翻译，和公告本身无关。改后整个入口只有一个词：<b>公告</b>。顶栏 aria-label 也必须是「公告」，否则读屏用户听到的还是 Notifications。</p>
+    <p class="note"><span class="hd">已读的判定</span>打开 popover 什么都不标。条目<b>滚入可视区</b>才算「见过」，用 IntersectionObserver 收集；点「全部标为已读」才清角标。<code>Notice</code>（上游的单条 notice）保留，但并进列表第一项，不再做 tab。</p>
+    <p class="note"><span class="hd">为什么合并 tab</span>两个 tab 里装的是同一类东西的两个来源，用户不关心。合并后「查看全部」才有意义 —— 它指向 <code>/announcements</code>，那里才有筛选和归档。</p>
+  </div>
+
+  <div class="mini" style="max-width:440px;margin-top:16px">
+    <div class="mb"><b>空状态</b> · 上线第一个月最可能看到的就是这一屏</div>
+    <div class="mc" style="padding:14px 12px;align-items:stretch">
+      <div class="inner" style="border:1px solid var(--border);border-radius:12px;background:var(--card);padding:11px 12px">
+        <div style="display:flex;align-items:flex-start;gap:8px">
+          <div style="flex:1"><h4 style="margin:0;font-size:13px;font-weight:600">公告</h4><p style="margin:2px 0 0;font-size:11px;color:var(--muted-foreground)">暂无未读</p></div>
+          <span class="unread" style="background:var(--muted);color:var(--muted-foreground)">0</span>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:18px 0 14px">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--muted-foreground)" stroke-width="1.6" stroke-linecap="round" style="opacity:.55"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+          <div style="font-size:12px;font-weight:500">暂无公告</div>
+          <div style="font-size:11px;color:var(--muted-foreground);text-align:center;line-height:1.5">新公告会出现在这里，<br>也会进 RSS</div>
+        </div>
+        <div class="foot" style="display:flex;border-top:1px solid var(--border);padding-top:8px">
+          <span class="sp" style="flex:1"></span>
+          <button class="btn-s" style="font-size:11px">查看历史 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 4 公告页 ==================== -->
+<section class="view" data-view="feed">
+  <div class="head">
+    <h1>4 · <code>/announcements</code>（沉淀层）</h1>
+    <p>现在没有这个路由（11-26 已核实），公告只存在于仪表盘右栏和铃铛里 —— 过期即消失，没有可回溯的地方。
+       这一页解决三件事：<b>归档</b>、<b>筛选</b>、<b>订阅</b>（RSS）。它也是 ZenMux 唯一真正在做的公告形态。</p>
+  </div>
+
+  <div class="frame" style="min-width:900px">
+    <div class="fbar"><b>新增路由</b><span>登录后可见 · 只读</span><span class="pill bad">归档接口未实现</span><span class="pill good">含 RSS</span></div>
+    <div class="app" style="height:620px">
+      <aside class="side">
+        <div class="brand"><div class="mark">a</div><span>apiduo</span></div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></svg>仪表盘</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 20.4 7v10L12 21.4 3.6 17V7z"/><path d="m3.6 7 8.4 4.8L20.4 7"/><path d="M12 21.4v-9.6"/></svg>模型广场</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7.6" cy="15.4" r="4.4"/><path d="m11 12 9-9"/><path d="m16.6 6.4 3 3"/></svg>API 令牌</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"/><path d="M3.6 6.5h.01M3.6 12h.01M3.6 17.5h.01"/></svg>使用日志</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12V8.5a2 2 0 0 0-2-2H5.2a2 2 0 0 0 0 4H19a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.5"/><path d="M17.6 14.4h.01"/></svg>钱包</div>
+        <div class="grp">接入</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-4.6"/><path d="M9 8V2.6"/><path d="M15 8V2.6"/><path d="M18 8v3.2A6 6 0 0 1 6 11.2V8z"/></svg>MCP 服务</div>
+        <div class="grp">管理</div>
+        <div class="item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.4v2.8M12 18.8v2.8M2.4 12h2.8M18.8 12h2.8M5.2 5.2l2 2M16.8 16.8l2 2M18.8 5.2l-2 2M7.2 16.8l-2 2"/></svg>系统设置</div>
+      </aside>
+      <div class="main">
+        <div class="top">
+          <div class="crumb">控制台 / 公告</div>
+          <div class="sp"></div>
+          <div class="ic">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <span class="badge">2</span>
+          </div>
+          <div class="avatar"></div>
+        </div>
+        <div class="content">
+          <div class="feed">
+            <div class="feed-head">
+              <h3>公告</h3>
+              <span class="cnt">5 条 · 2 条未读</span>
+              <span class="sp"></span>
+              <button class="btn-s ghost">全部标为已读</button>
+              <button class="btn-s">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="vertical-align:-2px;margin-right:4px"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
+                RSS
+              </button>
+            </div>
+            <div class="feed-body">
+              <div class="filters">
+                <div class="fg">级别</div>
+                <a href="#" class="on">全部<span class="n">5</span></a>
+                <a href="#">紧急<span class="n">1</span></a>
+                <a href="#">警告<span class="n">1</span></a>
+                <a href="#">信息<span class="n">3</span></a>
+                <div class="fg">时间</div>
+                <a href="#" class="on">不限</a>
+                <a href="#">最近 30 天</a>
+                <a href="#">2026-10</a>
+                <a href="#">2026-09</a>
+              </div>
+              <div class="feed-list">
+                <div class="day">2026 年 11 月</div>
+
+                <div class="entry">
+                  <div class="when mono">11-26<br>10:00</div>
+                  <div class="body">
+                    <div class="et">计费单位调整为按 token 精确计费
+                      <span class="tag-s crit">紧急</span>
+                      <span class="tag-s" style="background:var(--muted);color:var(--muted-foreground)">待确认</span>
+                    </div>
+                    <div class="ed">旧口径「按次计费」将于 12/01 停止，历史账单不受影响。新请求按实际输入/输出 token 结算，单价见定价页。</div>
+                  </div>
+                </div>
+
+                <div class="entry">
+                  <div class="when mono">11-26<br>09:00</div>
+                  <div class="body">
+                    <div class="et">11/27 02:00–04:00 计划维护
+                      <span class="tag-s warn">维护</span>
+                    </div>
+                    <div class="ed">边缘节点滚动重启，期间请求可能触发重试。建议避开该时段发布批量任务。</div>
+                    <div class="phases">
+                      <div class="phase now"><div class="pt">02:00</div><div class="pn">开始维护</div></div>
+                      <div class="phase"><div class="pt">03:00</div><div class="pn">核心切换</div></div>
+                      <div class="phase"><div class="pt">04:00</div><div class="pn">恢复服务</div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="entry">
+                  <div class="when mono">11-16<br>10:00</div>
+                  <div class="body">
+                    <div class="et">DeepSeek-V4 已上线，支持 1M 上下文
+                      <span class="tag-s ok">新增</span>
+                    </div>
+                    <div class="ed">定价见模型广场。支持结构化输出与工具调用，上下文上限 1,048,576 token。</div>
+                  </div>
+                </div>
+
+                <div class="entry">
+                  <div class="when mono">11-14<br>00:00</div>
+                  <div class="body">
+                    <div class="et">新增 Gemini 3 Pro 渠道
+                      <span class="tag-s info">信息</span>
+                    </div>
+                    <div class="ed">全量开放，无需申请白名单。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p class="note"><span class="hd">空状态</span>没有公告时不留空白：写「暂无公告，最近一次更新是 2026-11-26」+ 一个 RSS 入口。空白页会让人以为加载失败。</p>
+    <p class="note"><span class="hd">RSS 的成本</span>一个 <code>GET /announcements.rss</code>，读同一份数据，<code>guid</code> 用 <code>id + version</code>。它服务的正是那批「不想被打断、但想跟上变化」的开发者 —— 也是 ZenMux 唯一的公告订阅手段。</p>
+    <p class="note"><span class="hd">与上游的关系</span>这一页是新路由，不碰上游任何文件；侧栏项在 <code>section-registry</code> 之外单独注册（公告不是系统设置节），因此需要在侧栏导航表里加一条。</p>
+  </div>
+
+  <div class="trio" style="grid-template-columns:1fr 1.25fr">
+    <div class="mini">
+      <div class="mb"><b>空状态</b> · 没有公告时不留空白</div>
+      <div class="mc" style="min-height:132px">
+        <div class="inner" style="text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--muted-foreground)" stroke-width="1.6" stroke-linecap="round" style="opacity:.55"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+          <div style="font-size:13px;font-weight:600">暂无公告</div>
+          <div style="font-size:11.5px;color:var(--muted-foreground);line-height:1.6">最近一次更新是 2026-11-26 10:00<br>订阅 RSS 不会漏掉下一条</div>
+          <button class="btn-s" style="margin-top:4px;font-size:11px">订阅 RSS</button>
+        </div>
+      </div>
+    </div>
+    <div class="mini">
+      <div class="mb"><b>数据源缺口</b> · 归档页要能翻到已过期的公告</div>
+      <div class="mc" style="min-height:132px;align-items:stretch;padding:12px 14px">
+        <div class="inner" style="display:flex;flex-direction:column;gap:7px">
+          <div style="font-size:11.5px;color:var(--muted-foreground);line-height:1.6">
+            <code style="font-family:ui-monospace,monospace;font-size:10.5px;background:var(--muted);padding:1px 5px;border-radius:4px;color:var(--foreground)">GetAnnouncements()</code>
+            只返回当前有效项，过期即丢。普通用户也没有 <code style="font-family:ui-monospace,monospace;font-size:10.5px">announcement:read</code> 去调管理端。
+          </div>
+          <div class="mono" style="font-size:10.5px;line-height:1.7;background:var(--muted);border-radius:7px;padding:8px 10px;color:var(--foreground)">
+            GET /api/announcements/archive<br>
+            <span style="color:var(--muted-foreground)">&nbsp;&nbsp;?before=2026-11-01T00:00:00%2B08:00</span><br>
+            <span style="color:var(--muted-foreground)">&nbsp;&nbsp;&amp;limit=50</span><br>
+            <span style="color:var(--success)">200</span> [{id, version, title, type, publishDate, expiresAt}]
+          </div>
+          <div style="font-size:10.5px;color:var(--muted-foreground)">RSS 走同一份数据，只输出 <code style="font-family:ui-monospace,monospace">placement</code> 含 <code style="font-family:ui-monospace,monospace">public</code> 的条目，<code>guid</code> = id + version。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 分配表 -->
+  <div class="matrix">
+    <div class="mh"><b>级别 × 出口 分配表</b><span>同一份公告只占一档；跨档必须显式勾选，且挤占而非并列</span></div>
+    <table>
+      <thead>
+        <tr><th style="width:110px">级别</th><th>登录页</th><th>首屏横幅</th><th>铃铛</th><th>公告页 / RSS</th><th>大屏</th><th style="width:150px">典型内容</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b style="color:var(--destructive)">紧急</b></td>
+          <td class="no">仅维护类</td>
+          <td class="yes">✓ 抢占，需 ack</td>
+          <td class="yes">✓ 未读</td>
+          <td class="yes">✓</td>
+          <td class="yes">✓ 钉住 + 红条</td>
+          <td>计费变更、条款、删除</td>
+        </tr>
+        <tr>
+          <td><b style="color:color-mix(in oklab,var(--warning) 74%,var(--foreground))">警告</b></td>
+          <td class="yes">✓ 可关闭</td>
+          <td class="no">排队等空位</td>
+          <td class="yes">✓ 未读</td>
+          <td class="yes">✓</td>
+          <td class="yes">✓ 轮播</td>
+          <td>维护窗口、降级</td>
+        </tr>
+        <tr>
+          <td><b style="color:var(--info)">信息</b></td>
+          <td class="no">—</td>
+          <td class="no">—</td>
+          <td class="yes">✓ 未读</td>
+          <td class="yes">✓</td>
+          <td class="no">仅复合版式</td>
+          <td>渠道上线、模型上新</td>
+        </tr>
+        <tr>
+          <td><b style="color:var(--success)">成功</b></td>
+          <td class="no">—</td>
+          <td class="no">—</td>
+          <td class="yes">✓ 未读</td>
+          <td class="yes">✓</td>
+          <td class="no">—</td>
+          <td>恢复通知、里程碑</td>
+        </tr>
+        <tr>
+          <td><b style="color:var(--muted-foreground)">功能更新</b></td>
+          <td class="no">—</td>
+          <td class="yes">✓ 不占位，独立一行</td>
+          <td class="no">不进未读</td>
+          <td class="yes">✓</td>
+          <td class="no">—</td>
+          <td>changelog</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ==================== 5 发布面板 ==================== -->
+<section class="view" data-view="publish">
+  <div class="head">
+    <h1>5 · 发布面板（系统设置 → 内容 → 公告）</h1>
+    <p>前四屏都是消费端。这一屏是<b>生产端</b> —— 没有它，前面四个出口一个都指定不了。
+       现状编辑器（<code>announcements-section.tsx</code>）只有 title / content / publishDate / expiresAt / type / kind / extra / phases，
+       没有 <code>placement</code>、没有 <code>requireAck</code>、没有 <code>audience</code>。
+       重点看底部的<b>发布前检查</b>：约束写在表单里，不是写在文档里。</p>
+  </div>
+
+  <div class="frame" style="min-width:900px">
+    <div class="fbar"><b>编辑抽屉 · 新建公告</b><span>级别=紧急 · 误勾了登录页</span><span class="pill bad">发布被 1 项检查拦住</span></div>
+    <div class="pub">
+      <div class="form">
+
+        <div class="fg2">
+          <div class="lbl">标题<i>18 / 60</i></div>
+          <div class="inp">计费单位调整为按 token 精确计费</div>
+        </div>
+
+        <div class="fg2">
+          <div class="lbl">正文<i>Markdown · 62 / 500</i></div>
+          <div class="inp area">旧口径「按次计费」将于 12/01 停止，历史账单不受影响。新请求按实际输入/输出 token 结算。</div>
+        </div>
+
+        <div class="fg2">
+          <div class="lbl">级别<i>决定默认展示位与默认置顶</i></div>
+          <div class="seg2">
+            <span>信息</span><span>成功</span><span>警告</span><span class="on">紧急</span>
+          </div>
+        </div>
+
+        <div class="fg2">
+          <div class="lbl">展示位<i>多选 · 只列当前场景允许的</i></div>
+          <div class="chk"><span class="box on">✓</span><span>控制台面板<span class="hint">仪表盘右栏，随会话常驻</span></span></div>
+          <div class="chk"><span class="box on">✓</span><span>铃铛<span class="hint">未读计数，打开不置读</span></span></div>
+          <div class="chk"><span class="box on">✓</span><span>全站横幅<span class="hint">将挤掉「11/27 计划维护」，全局只允许 1 条</span></span></div>
+          <div class="chk"><span class="box err">!</span><span>登录页<span class="hint bad">登录页只接受维护类。本条级别为紧急且不属维护 → 取消勾选，或改为「警告」并标注维护窗口</span></span></div>
+          <div class="chk"><span class="box">&nbsp;</span><span>大屏<span class="hint">需发布后绑定 screen_key，URL 里只有只读 key</span></span></div>
+        </div>
+
+        <div class="fg2" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+          <div>
+            <div class="lbl">受众</div>
+            <div class="inp" style="justify-content:space-between">全部登录用户<span style="color:var(--muted-foreground)">▾</span></div>
+          </div>
+          <div>
+            <div class="lbl">要求确认<i>仅紧急可用</i></div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:12px;height:30px"><span class="sw on"></span>必须点「我已阅读」</div>
+          </div>
+        </div>
+
+        <div class="fg2">
+          <div class="lbl">生效窗口<i>状态由 now 派生，不落库</i></div>
+          <div style="display:flex;gap:7px">
+            <div class="inp mono" style="flex:1;font-size:11px">2026-11-26 10:00</div>
+            <div class="inp mono" style="flex:1;font-size:11px">2026-12-05 00:00</div>
+          </div>
+        </div>
+
+        <div class="checks">
+          <div class="ch">发布前检查 · 3 项</div>
+          <div class="ck ok"><span class="m">✓</span><span>生效窗口有效：结束晚于开始</span></div>
+          <div class="ck warn2"><span class="m">!</span><span>横幅已被「11/27 计划维护」占用，发布将把它挤到铃铛</span></div>
+          <div class="ck bad"><span class="m">✕</span><span>登录页不支持紧急/计费类公告。取消该展示位后才能发布</span></div>
+        </div>
+
+        <div class="foot2">
+          <button class="btn-s" style="font-size:11.5px">以普通用户预览</button>
+          <span class="sp"></span>
+          <button class="btn-s" style="font-size:12px">存草稿</button>
+          <button class="btn-d">发布（被 1 项检查拦住）</button>
+        </div>
+      </div>
+
+      <div class="pv">
+        <div class="box2">
+          <div class="bh">预览 · 首屏横幅</div>
+          <div class="bb">
+            <div class="banner" style="border-radius:8px;border:1px solid color-mix(in oklab,var(--destructive) 26%,var(--border));padding:8px 9px;gap:8px">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:13px;height:13px"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+              <div class="txt"><div class="t" style="font-size:11.5px">计费单位调整为按 token 精确计费</div><div class="d" style="font-size:10.5px;margin-top:1px">12/01 起生效 · 需确认</div></div>
+            </div>
+            <div style="font-size:10.5px;color:var(--muted-foreground);margin-top:6px;line-height:1.55">占 56px，不 sticky。挤掉的「11/27 计划维护」退到铃铛，不并行。</div>
+          </div>
+        </div>
+
+        <div class="box2">
+          <div class="bh">预览 · 登录页<span style="margin-left:auto;color:var(--destructive);font-weight:600">不可用</span></div>
+          <div class="bb">
+            <div style="opacity:.35;filter:grayscale(1);pointer-events:none">
+              <div class="maint" style="border-radius:7px;border:1px solid var(--border);padding:7px 9px;font-size:10.5px">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px;height:12px"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+                <b style="font-size:10.5px">计费单位调整</b>
+              </div>
+            </div>
+            <div style="font-size:10.5px;color:var(--destructive);margin-top:6px;line-height:1.55">登录页在公网，等于对外发布。计费类不应出现在这里。</div>
+          </div>
+        </div>
+
+        <div class="box2">
+          <div class="bh">预览 · 铃铛</div>
+          <div class="bb">
+            <div class="pitem" style="padding:0;border:0">
+              <span class="pdot new"></span>
+              <div class="b">
+                <div class="t" style="font-size:11.5px">计费单位调整为按 token 精确计费</div>
+                <div class="m"><span class="mono">11-26 10:00</span> · <span class="lv" style="color:color-mix(in oklab,var(--destructive) 90%,var(--foreground))">紧急</span></div>
+              </div>
+            </div>
+            <div style="font-size:10.5px;color:var(--muted-foreground);margin-top:7px;line-height:1.55">未读点 + 文字级别。灰度或红绿色觉障碍下，级别文字仍然可读。</div>
+          </div>
+        </div>
+
+        <div class="box2">
+          <div class="bh">触达预估</div>
+          <div class="bb" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div>
+              <div style="font-size:10.5px;color:var(--muted-foreground)">受众</div>
+              <div style="font-size:19px;font-weight:600;letter-spacing:-.02em;margin-top:1px">3,120</div>
+              <div style="font-size:10px;color:var(--muted-foreground)">全部登录用户</div>
+            </div>
+            <div>
+              <div style="font-size:10.5px;color:var(--muted-foreground)">要求确认</div>
+              <div style="font-size:19px;font-weight:600;letter-spacing:-.02em;margin-top:1px">3,120</div>
+              <div style="font-size:10px;color:var(--muted-foreground)">确认前横幅常驻</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p class="note"><span class="hd">为什么约束放在表单里</span>写进文档的规则会过期。级别选「紧急」时自动勾选横幅并禁用登录页；选「信息」时自动取消「要求确认」。<b>能自动推导的不要让人选</b>，剩下的才需要发布前检查兜底。</p>
+    <p class="note"><span class="hd">受众为什么现在就要有</span>没有受众字段时，一条计费变更会推给包括只试用过一次的全部用户。分组是既有概念（<code>vip</code> / <code>default</code>），复用不需要新表；服务端过滤，前端不判断。</p>
+    <p class="note"><span class="hd">挤占要说出代价</span>勾「全站横幅」时立刻告诉发布者「它会把谁挤下去」。不说的话，运营会以为两条能同时挂 —— 然后两条都没人看。</p>
+  </div>
+</section>
+
+</main>
+
+<script>
+  const seg = document.getElementById('seg');
+  const themeBtn = document.getElementById('themeBtn');
+
+  function go(name) {
+    document.querySelectorAll('.view').forEach((v) => {
+      v.classList.toggle('on', v.dataset.view === name);
+    });
+    seg.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.go === name);
+    });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    history.replaceState(null, '', '#' + name);
+  }
+
+  seg.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-go]');
+    if (btn) go(btn.dataset.go);
+  });
+
+  themeBtn.addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    themeBtn.textContent = dark ? '暗色' : '亮色';
+  });
+
+  const bannerSlot = document.getElementById('bannerSlot')
+  const bellBadge = document.getElementById('bellBadge')
+
+  function dismissBanner() {
+    if (!bannerSlot || bannerSlot.dataset.open === 'false') return
+    bannerSlot.dataset.open = 'false'
+    if (bellBadge) bellBadge.textContent = '1'
+  }
+
+  document.querySelectorAll('[data-dismiss-banner]').forEach((el) => {
+    el.addEventListener('click', dismissBanner)
+  })
+
+  document.getElementById('clClose')?.addEventListener('click', (e) => {
+    e.currentTarget.closest('.clstrip').remove()
+  })
+
+  if (new URLSearchParams(location.search).get('theme') === 'dark') {
+    document.documentElement.dataset.theme = 'dark';
+    themeBtn.textContent = '亮色';
+  }
+
+  const qs = new URLSearchParams(location.search)
+  if (qs.get('slow') === '1') document.documentElement.dataset.slow = '1'
+
+  // ?collapsed=1 直接进收起态，便于对比「收起前后」布局是否连续
+  if (qs.get('collapsed') === '1') dismissBanner()
+
+  const initial = location.hash.replace('#', '');
+  if (['login', 'console', 'bell', 'feed', 'publish'].includes(initial)) go(initial);
+</script>
+</body>
+</html>

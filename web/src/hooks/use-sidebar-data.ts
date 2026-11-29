@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import {
   Activity,
   Boxes,
@@ -42,6 +24,9 @@ import {
   /* APIDUO:billing-entry:BEGIN */
   Receipt,
   /* APIDUO:billing-entry:END */
+  /* APIDUO:announcement-entry:BEGIN */
+  Megaphone,
+  /* APIDUO:announcement-entry:END */
   User,
   Users,
   Wallet,
@@ -51,7 +36,10 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
 /* APIDUO:mcp-entry:BEGIN */
-import { CLIENTS as MCP_CLIENTS, CLIENT_ICONS as MCP_CLIENT_ICONS } from '@/features/apiduo-mcp/clients'
+import {
+  CLIENTS as MCP_CLIENTS,
+  CLIENT_ICONS as MCP_CLIENT_ICONS,
+} from '@/features/apiduo-mcp/clients'
 /* APIDUO:mcp-entry:END */
 import { ROLE } from '@/lib/roles'
 
@@ -138,6 +126,15 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: Receipt,
           },
           /* APIDUO:billing-entry:END */
+          /* APIDUO:announcement-entry:BEGIN */
+          // 进一级导航而不是只挂铃铛：公告是平台对用户的正式沟通，和账单同属
+          // 「事后要能查」的东西。铃铛只承载「现在需要你知道」那部分。
+          {
+            title: t('Announcements'),
+            url: '/announcements',
+            icon: Megaphone,
+          },
+          /* APIDUO:announcement-entry:END */
         ],
       },
       {

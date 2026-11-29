@@ -25,10 +25,7 @@ import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
 import './skins.css'
-import {
-  readSkinOverride,
-  resolveLoginSkin,
-} from './skin'
+import { readSkinOverride, resolveLoginSkin } from './skin'
 
 /** 官网一致的三方列表，纯展示，不参与任何登录逻辑。 */
 const MODEL_NAMES = [
@@ -59,12 +56,10 @@ export function ApiduoSignIn() {
 
   // `login_theme` 是新字段，上游的 SystemStatus 类型里没有，这里就地取窄类型，
   // 避免为一个可选字段去改上游的类型声明。
-  const configured = (
-    status as
-      | { login_theme?: string; data?: { login_theme?: string } }
-      | null
-      | undefined
-  )
+  const configured = status as
+    | { login_theme?: string; data?: { login_theme?: string } }
+    | null
+    | undefined
   const skin = resolveLoginSkin(
     configured?.login_theme ?? configured?.data?.login_theme,
     readSkinOverride()
@@ -171,7 +166,10 @@ export function ApiduoSignIn() {
                 https://api.apiduo.cn/v1/chat/completions \
               </div>
               <div className='al-ind'>
-                -H <span className='k'>&quot;Authorization: Bearer sk-••••&quot;</span>{' '}
+                -H{' '}
+                <span className='k'>
+                  &quot;Authorization: Bearer sk-••••&quot;
+                </span>{' '}
                 \
               </div>
               <div className='al-ind'>

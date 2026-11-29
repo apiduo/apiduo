@@ -142,6 +142,7 @@ export function AppHeader({
               notice={notifications.notice}
               announcements={notifications.announcements}
               loading={notifications.loading}
+              onMarkAllRead={notifications.markAllAsRead}
             />
           )}
           <LanguageSwitcher />
