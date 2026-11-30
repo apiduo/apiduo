@@ -20,6 +20,15 @@ import "github.com/QuantumNous/new-api/pkg/endpoint"
 // with c.Set would be gone before the handler that writes the log runs.
 type ApiduoClientPathKey struct{}
 
+// ApiduoSyncBridgeKey marks a request whose response must be rendered from the
+// task it created instead of from the submission.
+//
+// The synchronous Images entry normally never reaches the task pipeline. When
+// an advanced-async channel enables its sync bridge, the gateway submits the
+// work and waits here, so the presenter has to know that the client asked for
+// an image and not for a task id.
+const ApiduoSyncBridgeKey ContextKey = "apiduo_sync_bridge"
+
 const (
 	// ApiduoImageAsyncIncomingPath is the client path of the built-in Images
 	// async protocol, and also its submit landing route.

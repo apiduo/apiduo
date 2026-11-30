@@ -322,3 +322,51 @@ func TestChannelSatisfiesFiltersExcludeChannels(t *testing.T) {
 	assert.True(t, ok)
 }
 /* APIDUO:async:END */
+
+/* APIDUO:sync-bridge:BEGIN */
+// 同步桥是渠道级开关，判据只有一条路径。放开多了，同步渠道会被选中然后失败；
+// 放开少了，运营打开开关却看不到任何变化。
+func TestChannelSatisfiesFiltersSyncBridge(t *testing.T) {
+	settings := func(bridge string) string {
+		if bridge == "" {
+			return `{"advanced_async":{"protocol":"images","incoming_paths":["/async/v1/images/generations"],"submit":{"upstream_path":"/v1/submit"},"query":{"upstream_path":"/v1/query"},"fields":{"task_id_path":["task_id"],"status_path":["status"]}}}`
+		}
+		return `{"advanced_async":{"protocol":"images","incoming_paths":["/async/v1/images/generations"],"submit":{"upstream_path":"/v1/submit"},"query":{"upstream_path":"/v1/query"},"fields":{"task_id_path":["task_id"],"status_path":["status"]},"sync_bridge":` + bridge + `}}`
+	}
+	bridged := &Channel{Id: 900201, Type: constant.ChannelTypeAdvancedAsync}
+	bridged.OtherSettings = settings(`{"enabled":true,"max_wait_seconds":30}`)
+	plain := &Channel{Id: 900202, Type: constant.ChannelTypeAdvancedAsync}
+	plain.OtherSettings = settings("")
+
+	syncPath := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/images/generations"}}
+
+	ok, kind := ChannelSatisfiesFilters(bridged, "flux-3", syncPath)
+	require.True(t, ok, "an enabled bridge serves the synchronous images entry")
+	assert.Equal(t, dto.ChannelFilterKind(""), kind)
+
+	ok, kind = ChannelSatisfiesFilters(plain, "flux-3", syncPath)
+	assert.False(t, ok, "without the bridge the synchronous entry stays closed")
+	assert.Equal(t, dto.FilterRequestPath, kind)
+
+	ok, _ = ChannelSatisfiesFilters(bridged, "flux-3", []dto.ChannelFilter{{
+		Kind:        dto.FilterRequestPath,
+		RequestPath: "/v1/images/edits",
+	}})
+	assert.False(t, ok, "edits is not part of the bridge")
+
+	// 桥的请求必须能约束在 8001 上：重试落到同步渠道时没有任务适配器。
+	ok, kind = ChannelSatisfiesFilters(bridged, "flux-3", []dto.ChannelFilter{{
+		Kind:         dto.FilterChannelTypes,
+		ChannelTypes: []int{constant.ChannelTypeOpenAI},
+	}})
+	assert.False(t, ok)
+	assert.Equal(t, dto.FilterChannelTypes, kind)
+
+	ok, _ = ChannelSatisfiesFilters(bridged, "flux-3", []dto.ChannelFilter{{
+		Kind:         dto.FilterChannelTypes,
+		ChannelTypes: []int{constant.ChannelTypeAdvancedAsync},
+	}})
+	assert.True(t, ok)
+}
+
+/* APIDUO:sync-bridge:END */

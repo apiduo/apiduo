@@ -566,6 +566,15 @@ func RelayNotFound(c *gin.Context) {
 // existing handler while claimed requests enter the generation-pinned
 // host-owned protocol bridge.
 func RelayTaskPluginEndpoint(c *gin.Context, fallback gin.HandlerFunc) {
+	/* APIDUO:sync-bridge:BEGIN */
+	// A channel that enabled the sync bridge answers the synchronous Images
+	// entry through the task pipeline. The claim matches one exact path, so
+	// edits and the other plugin protocols are never diverted, and a pinned
+	// plugin endpoint cannot reach here: its channel type is not the bridge's.
+	if ApiduoSyncBridgeServe(c) {
+		return
+	}
+	/* APIDUO:sync-bridge:END */
 	pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
 	if !exists {
 		fallback(c)
@@ -1088,6 +1097,14 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		}
 	}
 	/* APIDUO:async:BEGIN */
+	// A sync-bridge request answers from the task it created: the client asked
+	// the synchronous entry and cannot poll, so the wait happened just above
+	// this presenter, before the response was written.
+	if c.GetBool(string(constant.ApiduoSyncBridgeKey)) {
+		diagnostics.present(outcome.Task, "sync_bridge")
+		apiduoSyncBridgePresent(c, outcome)
+		return
+	}
 	// APIDUO:image-async:BEGIN
 	// 图像异步（protocol=images）的客户端只要一个任务号：这类上游受理就是
 	// 202 + {task_id}，网关再塞 status/model/created_at 只是把自己的任务形状

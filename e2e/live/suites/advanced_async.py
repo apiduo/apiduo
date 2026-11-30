@@ -166,6 +166,34 @@ def main():
           billing.get("token_fallback_price") == 0.25,
           json.dumps(billing, ensure_ascii=False))
 
+    # ---------- A7 同步桥：协议与等待预算 ----------
+    # 桥只对 images 协议成立：ark/custom 的客户端契约是任务对象，没有同步形状。
+    wrong_protocol = base_config(protocol="custom",
+                                 sync_bridge={"enabled": True, "max_wait_seconds": 60})
+    r = create(at, "e2e-async", "async-model", wrong_protocol)
+    check("A7 非 images 协议开桥被拒", rejected(r, "only supported for the images protocol"),
+          f"status={r.status_code} {error_of(r)[:90]}")
+
+    no_budget = base_config(protocol="images",
+                            sync_bridge={"enabled": True, "max_wait_seconds": 0})
+    r = create(at, "e2e-async", "async-model", no_budget)
+    check("A7 开桥却没写等待预算被拒", rejected(r, "max_wait_seconds"),
+          f"status={r.status_code} {error_of(r)[:90]}")
+
+    bridged = base_config(protocol="images",
+                          sync_bridge={"enabled": True, "max_wait_seconds": 60})
+    # A5 已经建过同名渠道；渠道名唯一，重建前先删。
+    drop(at, ["e2e-async"])
+    r = create(at, "e2e-async", "async-model", bridged)
+    check("A7 images 协议 + 等待预算保存成功", r.status_code == 200,
+          f"status={r.status_code} {r.text[:110]}")
+    bridge = (stored(at, "e2e-async") or {}).get("sync_bridge") or {}
+    check("A7 桥配置原样落库",
+          bridge.get("enabled") is True and bridge.get("max_wait_seconds") == 60,
+          json.dumps(bridge, ensure_ascii=False))
+    check("A7 轮询间隔补默认值", bridge.get("poll_interval_ms") == 2000,
+          json.dumps(bridge, ensure_ascii=False))
+
     # ---------- B1 别名入口确实由中继接住 ----------
     # 用一个没有任何渠道认领的模型：命中中继就会是 503（无可用渠道），
     # 没命中则是 gin 的 404 文本。

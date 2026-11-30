@@ -416,6 +416,14 @@
     "at least": "at least",
     "at most": "at most",
     "Condition operator": "Condition operator",
-    "Hidden from the plaza": "Hidden from the plaza"
+    "Hidden from the plaza": "Hidden from the plaza",
+    "Sync bridge": "Sync bridge",
+    "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.": "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.",
+    "Max wait (seconds)": "Max wait (seconds)",
+    "Must stay below the entry read timeout minus 10 seconds": "Must stay below the entry read timeout minus 10 seconds",
+    "Poll interval (ms)": "Poll interval (ms)",
+    "Between 500 and 10000; empty uses 2000": "Between 500 and 10000; empty uses 2000",
+    "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.",
+    "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves."
   }
 }

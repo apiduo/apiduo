@@ -24,12 +24,16 @@ import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import {
   ADVANCED_ASYNC_ARK_ENTRY_PATHS,
   ADVANCED_ASYNC_LEGACY_PROTOCOL,
   ADVANCED_ASYNC_PROTOCOLS,
+  ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS,
+  ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS,
+  ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS,
   applyAdvancedAsyncProtocol,
   createAdvancedAsyncConfig,
   detectAdvancedAsyncProtocol,
@@ -118,6 +122,14 @@ export function AdvancedAsyncEditorDialog({
   ) => {
     update({
       billing: { ...(config.billing || { mode: 'per_call' }), ...patch },
+    })
+  }
+
+  const updateSyncBridge = (
+    patch: Partial<NonNullable<AdvancedAsyncConfig['sync_bridge']>>
+  ) => {
+    update({
+      sync_bridge: { enabled: true, ...(config.sync_bridge || {}), ...patch },
     })
   }
 
@@ -429,6 +441,86 @@ export function AdvancedAsyncEditorDialog({
               label={t('Query auth')}
             />
           </section>
+
+          {protocol === 'images' ? (
+            <section className='space-y-3'>
+              <div className='flex items-start justify-between gap-3'>
+                <div className='space-y-1'>
+                  <h3 className='text-sm font-medium'>{t('Sync bridge')}</h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.'
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(config.sync_bridge?.enabled)}
+                  onCheckedChange={(checked) =>
+                    updateSyncBridge({ enabled: checked })
+                  }
+                />
+              </div>
+              {config.sync_bridge?.enabled ? (
+                <div className='space-y-3'>
+                  <div className='grid gap-3 sm:grid-cols-2'>
+                    <Field
+                      label={t('Max wait (seconds)')}
+                      hint={t(
+                        'Must stay below the entry read timeout minus 10 seconds'
+                      )}
+                    >
+                      <input
+                        type='number'
+                        min={1}
+                        max={ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS}
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                        value={config.sync_bridge?.max_wait_seconds ?? ''}
+                        onChange={(event) =>
+                          updateSyncBridge({
+                            max_wait_seconds: event.target.value
+                              ? Number(event.target.value)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Poll interval (ms)')}
+                      hint={t('Between 500 and 10000; empty uses 2000')}
+                    >
+                      <input
+                        type='number'
+                        min={ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS}
+                        max={ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS}
+                        step={100}
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                        value={config.sync_bridge?.poll_interval_ms ?? ''}
+                        onChange={(event) =>
+                          updateSyncBridge({
+                            poll_interval_ms: event.target.value
+                              ? Number(event.target.value)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                  <div className='space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2'>
+                    <p className='text-xs text-amber-700 dark:text-amber-400'>
+                      {t(
+                        'Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.'
+                      )}
+                    </p>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className='space-y-3'>
             <h3 className='text-sm font-medium'>{t('Billing')}</h3>

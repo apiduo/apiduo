@@ -17,6 +17,12 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	// filters keeps a retried task from re-reading a plugin's route table.
 	dto.FilterExcludeChannels,
 	// APIDUO:exclude-channels:END
+	// APIDUO:sync-bridge:BEGIN
+	// Before the path filter: a bridge retry must be narrowed to channels
+	// with a task adaptor, and running it first keeps the path filter from
+	// letting a synchronous channel into the candidate set at all.
+	dto.FilterChannelTypes,
+	// APIDUO:sync-bridge:END
 	dto.FilterRequestPath,
 	dto.FilterTaskPluginEndpoint,
 	dto.FilterTaskPluginIdentity,
@@ -108,6 +114,8 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
 /* APIDUO:async:BEGIN */
+	case dto.FilterChannelTypes:
+		return slices.Contains(filter.ChannelTypes, ch.Type)
 	case dto.FilterExcludeChannels:
 		// APIDUO:exclude-channels:BEGIN
 		return !slices.Contains(filter.ExcludeChannelIDs, ch.Id)
@@ -115,8 +123,7 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true
-		}
-		// APIDUO:async-endpoint-filter:BEGIN
+		}		// APIDUO:async-endpoint-filter:BEGIN
 		// A built-in asynchronous endpoint has no synchronous implementation:
 		// only an advanced-async channel speaks its protocol. Any other type
 		// would take the body it received and execute it as a different
@@ -155,6 +162,12 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 		if ch.Type == constant.ChannelTypeAdvancedAsync {
 			asyncConfig := ch.GetOtherSettings().AdvancedAsync
 			if asyncConfig.SupportsIncomingPath(filter.RequestPath) {
+				return true
+			}
+			// A channel that enabled the sync bridge answers the synchronous
+			// Images entry from its task API. Without it this path stays
+			// outside the candidate set, which is the pre-bridge behaviour.
+			if asyncConfig.SyncBridgeServes(filter.RequestPath) {
 				return true
 			}
 			// 自定义入站端点会在分发之前被改写成任务中继路径，此时过滤器看到的

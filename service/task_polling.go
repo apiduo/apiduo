@@ -566,6 +566,51 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	return nil
 }
 
+/* APIDUO:sync-bridge:BEGIN */
+// PollTaskOnce advances one task with a single upstream query and settles it
+// when it reaches a terminal state.
+//
+// A synchronous bridge calls this in a loop while the client waits; the
+// background poller calls the same function on its own schedule. Sharing the
+// path is what keeps the two from inventing a second state machine: the CAS in
+// updateVideoSingleTask decides which caller finalizes, so a bridge and the
+// poller may race without ever settling the same task twice.
+func PollTaskOnce(ctx context.Context, task *model.Task) error {
+	if task == nil {
+		return fmt.Errorf("task is nil")
+	}
+	upstreamID := task.GetUpstreamTaskID()
+	if upstreamID == "" {
+		return fmt.Errorf("task %s has no upstream task id", task.TaskID)
+	}
+	if GetTaskAdaptorFunc == nil {
+		return fmt.Errorf("task adaptor factory is not wired")
+	}
+	ch, err := model.CacheGetChannel(task.ChannelId)
+	if err != nil {
+		return fmt.Errorf("load channel for task %s: %w", task.TaskID, err)
+	}
+	adaptor := GetTaskAdaptorFunc(task.Platform)
+	if adaptor == nil {
+		return fmt.Errorf("no task adaptor for platform %s", task.Platform)
+	}
+	// Same metadata the batch poller builds: an adaptor reads the channel from
+	// here, and handing it nil would make every adaptor a special case.
+	info := &relaycommon.RelayInfo{}
+	info.ChannelMeta = &relaycommon.ChannelMeta{
+		ChannelType:     ch.Type,
+		ChannelId:       ch.Id,
+		ChannelBaseUrl:  ch.GetBaseURL(),
+		ChannelSetting:  ch.GetSetting(),
+		HeadersOverride: ch.GetHeaderOverride(),
+	}
+	info.ApiKey = ch.Key
+	adaptor.Init(info)
+	return updateVideoSingleTask(ctx, adaptor, ch, upstreamID, map[string]*model.Task{upstreamID: task})
+}
+
+/* APIDUO:sync-bridge:END */
+
 func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

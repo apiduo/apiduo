@@ -384,6 +384,14 @@
     "at least": "au moins",
     "at most": "au plus",
     "Condition operator": "Opérateur de condition",
-    "Hidden from the plaza": "Masquée dans la place"
+    "Hidden from the plaza": "Masquée dans la place",
+    "Sync bridge": "Pont synchrone",
+    "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.": "Répondre à l'entrée Images synchrone depuis cette API de tâches : la passerelle soumet le travail, attend la tâche, puis renvoie l'image.",
+    "Max wait (seconds)": "Attente maximale (secondes)",
+    "Must stay below the entry read timeout minus 10 seconds": "Doit rester sous le délai de lecture de l'entrée moins 10 secondes",
+    "Poll interval (ms)": "Intervalle de scrutation (ms)",
+    "Between 500 and 10000; empty uses 2000": "Entre 500 et 10000 ; vide utilise 2000",
+    "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Seul POST /v1/images/generations est concerné. Une attente épuisée répond 202 avec l'id de tâche, et l'amont termine et facture quand même ; /v1/images/edits et les protocoles vidéo ne sont pas touchés.",
+    "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "Si un autre canal sert le même modèle en synchrone, les requêtes se répartissent par poids : le corps de succès est identique, mais seule la passerelle peut répondre 202. Ne l'activez que pour les modèles servis par ce canal seul."
   }
 }

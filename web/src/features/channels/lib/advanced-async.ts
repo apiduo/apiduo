@@ -29,6 +29,12 @@ export const ADVANCED_ASYNC_SYNC_ENTRY_PATHS = [
   '/v1/images/edits',
 ]
 
+// 同步桥的上下限与后端 Validate 一致：前端先拦，运营不必等到保存失败。
+export const ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS = 300
+export const ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS = 500
+export const ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS = 10000
+export const ADVANCED_ASYNC_SYNC_BRIDGE_DEFAULT_POLL_MS = 2000
+
 /**
  * 内置图像异步协议的默认入口（下游端点，可改）。
  *
@@ -126,6 +132,16 @@ export function normalizeAdvancedAsyncConfig(
     auth: normalizeAuth(config.query?.auth),
   }
   const fields = normalizeFields(config.fields)
+  // A disabled bridge is dropped instead of stored: a permanent
+  // `enabled:false` block reads like a switch someone forgot to flip, and the
+  // backend treats an absent block as "this channel serves async only".
+  const bridge = config.sync_bridge?.enabled
+    ? {
+        enabled: true,
+        max_wait_seconds: config.sync_bridge.max_wait_seconds || undefined,
+        poll_interval_ms: config.sync_bridge.poll_interval_ms || undefined,
+      }
+    : undefined
   return {
     protocol: (config.protocol || 'custom').trim().toLowerCase(),
     incoming_paths: (config.incoming_paths || [])
@@ -134,6 +150,7 @@ export function normalizeAdvancedAsyncConfig(
     submit,
     query,
     fields,
+    sync_bridge: bridge,
     billing: {
       duration_path: (config.billing?.duration_path || [])
         .map((s) => s.trim())
@@ -251,8 +268,8 @@ export function validateAdvancedAsyncConfig(
         'Query path must contain {task_id} when the id travels in the path',
     }
   }
-  // 8001 只做异步，任何协议都不能接管同步入口：同步请求一旦落到异步渠道，
-  // 客户端拿到的会是任务号而不是图片。
+  // 8001 的入站列表不能声明同步入口：那会把同步请求交给异步配置去处理。
+  // 同步入口只能由渠道级的 sync_bridge 显式认领，见下面的校验。
   if (
     (config.incoming_paths || []).some((path) =>
       ADVANCED_ASYNC_SYNC_ENTRY_PATHS.includes(path.trim())
@@ -261,6 +278,29 @@ export function validateAdvancedAsyncConfig(
     return {
       message:
         'Async channels never serve synchronous traffic; /v1/images/generations cannot be an incoming path',
+    }
+  }
+  if (config.sync_bridge?.enabled) {
+    if ((config.protocol || 'custom').trim().toLowerCase() !== 'images') {
+      return {
+        message: 'sync_bridge is only supported for the images protocol',
+      }
+    }
+    const wait = config.sync_bridge.max_wait_seconds || 0
+    if (wait < 1 || wait > ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS) {
+      return {
+        message: `sync_bridge.max_wait_seconds must be between 1 and ${ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS} seconds`,
+      }
+    }
+    const interval = config.sync_bridge.poll_interval_ms
+    if (
+      interval !== undefined &&
+      (interval < ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS ||
+        interval > ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS)
+    ) {
+      return {
+        message: `sync_bridge.poll_interval_ms must be between ${ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS} and ${ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS} ms`,
+      }
     }
   }
   const hasTaskIDPath =

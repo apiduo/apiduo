@@ -390,6 +390,14 @@
     "at least": "以上",
     "at most": "以下",
     "Condition operator": "条件の演算子",
-    "Hidden from the plaza": "広場で非表示"
+    "Hidden from the plaza": "広場で非表示",
+    "Sync bridge": "同期ブリッジ",
+    "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.": "このタスク API で同期 Images エントリに応答します。ゲートウェイが処理を投入し、タスクを待ってから画像を返します。",
+    "Max wait (seconds)": "最大待機（秒）",
+    "Must stay below the entry read timeout minus 10 seconds": "入口の読み取りタイムアウトから 10 秒を引いた値より小さくする",
+    "Poll interval (ms)": "ポーリング間隔（ミリ秒）",
+    "Between 500 and 10000; empty uses 2000": "500 から 10000。空欄は 2000",
+    "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "影響するのは POST /v1/images/generations のみです。待機が尽きるとタスク ID とともに 202 を返し、上流は完了して課金されます。/v1/images/edits と動画プロトコルは影響を受けません。",
+    "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "同じモデルを同期で提供する別チャネルがある場合、リクエストは重みで分散されます。成功時の本文は同じですが、202 を返せるのはブリッジだけです。このチャネルだけが提供するモデルでのみ有効にしてください。"
   }
 }

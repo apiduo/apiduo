@@ -29,6 +29,27 @@ POST /v1/images/generations/async        → 直接命中（静态路由，与�
 
 自定义业务分段（`/jimeng/...`）仍然走渠道声明制，规则不变。
 
+## 同步桥：同步入口由 8001 代客等待
+
+有些客户端只会说同步的 OpenAI Images 契约（`POST /v1/images/generations` → `{data:[{url}]}`），
+不能轮询。渠道级开关 `advanced_async.sync_bridge` 让这条路径由本渠道的任务 API 应答：网关照常
+提交任务、计价、结算，只是把「等」放在请求里。
+
+- 只对 `protocol=images` 生效，只认 `POST /v1/images/generations`。edits 与视频协议不受影响。
+- 开关关闭时行为与之前一致：仅挂 8001 的模型在同步入口仍是「无可用渠道」。
+- 成功后回标准 Images 体（不带 `task_id`/`status`），并带 `X-Apiduo-Task-Id` 便于对账。
+- 终态失败回 502 + `task_failed`；任务此时已退款，客户端重试等价于一次新请求。
+- 等待超时回 **202** + `{task_id,status}`。这是唯一不会让 SDK 自动重试的表达：504 会被
+  openai-python 重试两次，等于三次计费。
+- `max_wait_seconds` 必须小于入口读超时（nginx `proxy_read_timeout`、CDN 的 100 秒）减 10 秒。
+  客户端自身的 HTTP 超时也要大于它，否则客户先断开，网关收到 ctx 取消后退出，任务交给后台 poller。
+- 每个等待占一个渠道槽位（32 个），满了在**提交前**回 429 `sync_bridge_busy`：提交后拒绝会
+  让客户为一个拿不到结果的请求付费。
+- 轮询复用 `service.PollTaskOnce`，与后台 poller 共用同一条状态机；CAS 保证终态只结算一次。
+
+**运营约束**：同一模型如果还有同步渠道，`Distribute` 按权重分流，桥只能约束重试、约束不了首选。
+要确定的尾部，就让这个模型只由开桥的 8001 服务。
+
 ## 本地执行：同步渠道也能服务异步端点
 
 `LOCAL_IMAGE_ASYNC_ENABLED=true` 时，异步端点可以选中**同步**渠道：提交只落一行任务和一份

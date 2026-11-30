@@ -165,6 +165,9 @@ agent 不指定 model 时拿到 `working` + task_id，很可能以为出错了�
 - **8001 渠道只能服务异步路径**。`endpoint.LookupAsync(path)` 命中才放行
   （`channel_constraint.go`）。同步路径上它会一路走到 `config.SupportsPathForModel`，
   而 8001 渠道没有 `advanced_custom` 配置 → `false`。
+  > 2026-12-01 追加：开了 `advanced_async.sync_bridge` 的 8001 渠道例外，可用任务 API 应答
+  > 同步的 `/v1/images/generations`（见 `advanced-async-incoming-paths.md`「同步桥」）。
+  > 这是一条新的客户端入口，不是给异步入口换形状；MCP 仍走 `/async`，三层判据不变。
 - **同步渠道默认只能服务同步路径**。`LOCAL_IMAGE_ASYNC_ENABLED=true` 时才允许它服务
   异步路径（网关落任务、worker 重放），但它**不会**因此获得同步路径之外的任何能力。
 

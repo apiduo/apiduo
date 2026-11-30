@@ -385,6 +385,14 @@
     "at least": "не меньше",
     "at most": "не больше",
     "Condition operator": "Оператор условия",
-    "Hidden from the plaza": "Скрыта с площадки"
+    "Hidden from the plaza": "Скрыта с площадки",
+    "Sync bridge": "Синхронный мост",
+    "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.": "Отвечать на синхронную точку Images из этого API задач: шлюз отправляет работу, ждёт задачу и возвращает изображение.",
+    "Max wait (seconds)": "Максимальное ожидание (секунды)",
+    "Must stay below the entry read timeout minus 10 seconds": "Должно быть меньше таймаута чтения входа минус 10 секунд",
+    "Poll interval (ms)": "Интервал опроса (мс)",
+    "Between 500 and 10000; empty uses 2000": "От 500 до 10000; пусто — 2000",
+    "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Затрагивается только POST /v1/images/generations. При исчерпании ожидания возвращается 202 с id задачи, и вышестоящий сервис всё равно завершит работу и спишет средства; /v1/images/edits и видеопротоколы не затронуты.",
+    "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "Если ту же модель синхронно обслуживает другой канал, запросы распределяются по весу: тело успеха одинаково, но только мост может ответить 202. Включайте только для моделей, которые обслуживает лишь этот канал."
   }
 }

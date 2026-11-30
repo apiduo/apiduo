@@ -20,10 +20,13 @@ import { describe, expect, test } from 'vitest'
 
 import { channelSchema, type AdvancedAsyncBillingFactor } from '../../types'
 import {
+  ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS,
+  ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS,
   applyAdvancedAsyncProtocol,
   createAdvancedAsyncConfig,
   parseAdvancedAsyncConfig,
   stringifyAdvancedAsyncConfig,
+  validateAdvancedAsyncConfig,
 } from '../advanced-async'
 import {
   transformChannelToFormDefaults,
@@ -102,5 +105,80 @@ describe('advanced async billing factors', () => {
     const saved = JSON.parse(stringifyAdvancedAsyncConfig(config))
 
     expect(saved.billing).not.toHaveProperty('factors')
+  })
+})
+
+describe('advanced async sync bridge', () => {
+  function bridgedConfig(wait: number | null = 60) {
+    const config = createAdvancedAsyncConfig()
+    config.protocol = 'images'
+    config.submit.upstream_path = '/v1/images/generations'
+    config.query.upstream_path = '/v1/tasks/{task_id}'
+    config.query.task_id_location = 'path'
+    config.sync_bridge = { enabled: true, max_wait_seconds: wait ?? undefined }
+    return config
+  }
+
+  // 关闭的桥不写进配置：一个长期存在的 enabled:false 块会让人以为开关坏了，
+  // 而后端只把「没有这个块」当成「这条渠道只做异步」。
+  test('a disabled bridge is dropped from the saved config', () => {
+    const config = createAdvancedAsyncConfig()
+    config.protocol = 'images'
+    config.sync_bridge = { enabled: false, max_wait_seconds: 60 }
+
+    const saved = parseAdvancedAsyncConfig(stringifyAdvancedAsyncConfig(config))
+
+    expect(saved?.sync_bridge).toBeUndefined()
+  })
+
+  test('an enabled bridge survives a load/save round trip', () => {
+    const saved = parseAdvancedAsyncConfig(
+      stringifyAdvancedAsyncConfig(bridgedConfig())
+    )
+
+    expect(saved?.sync_bridge).toEqual({
+      enabled: true,
+      max_wait_seconds: 60,
+      poll_interval_ms: undefined,
+    })
+  })
+
+  test('a bridge without a wait budget is rejected before saving', () => {
+    const error = validateAdvancedAsyncConfig(bridgedConfig(null))
+
+    expect(error?.message).toContain('max_wait_seconds')
+  })
+
+  test('a bridge above the wait cap is rejected before saving', () => {
+    const error = validateAdvancedAsyncConfig(
+      bridgedConfig(ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS + 1)
+    )
+
+    expect(error?.message).toContain('max_wait_seconds')
+  })
+
+  test('a bridge outside the images protocol is rejected before saving', () => {
+    const config = bridgedConfig()
+    config.protocol = 'ark'
+
+    const error = validateAdvancedAsyncConfig(config)
+
+    expect(error?.message).toContain('images protocol')
+  })
+
+  test('a poll interval below the floor is rejected before saving', () => {
+    const config = bridgedConfig()
+    config.sync_bridge = {
+      ...config.sync_bridge,
+      poll_interval_ms: ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS - 1,
+    }
+
+    const error = validateAdvancedAsyncConfig(config)
+
+    expect(error?.message).toContain('poll_interval_ms')
+  })
+
+  test('a valid bridge passes validation', () => {
+    expect(validateAdvancedAsyncConfig(bridgedConfig())).toBeNull()
   })
 })

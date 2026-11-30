@@ -3,6 +3,7 @@ package dto
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func validAdvancedAsyncConfig() *AdvancedAsyncConfig {
@@ -190,5 +191,118 @@ func TestNormalizeAdvancedAsyncStatus(t *testing.T) {
 		if got := fields.NormalizeAdvancedAsyncStatus(input); got != want {
 			t.Fatalf("normalize(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+// 同步桥只认一条路径：同步的 Images 入口。多认一条，客户端的重试就会拿到
+// 它没要求的形状；少认一条，配置打开了却永远不生效。
+func TestSyncBridgeServesOnlyTheSynchronousImagesEntry(t *testing.T) {
+	config := validAdvancedAsyncConfig()
+	config.Protocol = AdvancedAsyncProtocolImages
+	config.SyncBridge = &AdvancedAsyncSyncBridge{Enabled: true, MaxWaitSeconds: 60}
+
+	if !config.SyncBridgeServes(AdvancedAsyncSyncImagesPath) {
+		t.Fatal("the synchronous images entry must be served when the bridge is on")
+	}
+	for _, path := range []string{
+		AdvancedAsyncSyncImagesPath + "/",
+		AdvancedAsyncSyncImagesEditsPath,
+		"/async/v1/images/generations",
+		"/v1/chat/completions",
+		"",
+	} {
+		if config.SyncBridgeServes(path) {
+			t.Fatalf("path %q must not be claimed by the bridge", path)
+		}
+	}
+
+	config.SyncBridge.Enabled = false
+	if config.SyncBridgeServes(AdvancedAsyncSyncImagesPath) {
+		t.Fatal("a disabled bridge claims nothing")
+	}
+
+	config.SyncBridge.Enabled = true
+	config.Protocol = AdvancedAsyncProtocolArk
+	if config.SyncBridgeServes(AdvancedAsyncSyncImagesPath) {
+		t.Fatal("a protocol whose client contract is a task object has no synchronous shape")
+	}
+}
+
+// 桥的等待时长是两个来源的较小值：运营填的数字，与进程能承受的上限。
+// 超过上限不报错而是夹住，因为配置已经写在库里的渠道不该在请求时炸掉。
+func TestSyncBridgeWaitAndInterval(t *testing.T) {
+	var missing *AdvancedAsyncConfig
+	if got := missing.SyncBridgeWait(); got != 0 {
+		t.Fatalf("nil config wait = %v, want 0", got)
+	}
+
+	config := validAdvancedAsyncConfig()
+	if got := config.SyncBridgeWait(); got != 0 {
+		t.Fatalf("config without a bridge wait = %v, want 0", got)
+	}
+
+	config.SyncBridge = &AdvancedAsyncSyncBridge{Enabled: true, MaxWaitSeconds: 60}
+	if got := config.SyncBridgeWait(); got != 60*time.Second {
+		t.Fatalf("wait = %v, want 60s", got)
+	}
+	config.SyncBridge.MaxWaitSeconds = AdvancedAsyncSyncBridgeMaxWaitSeconds + 1
+	if got := config.SyncBridgeWait(); got != AdvancedAsyncSyncBridgeMaxWaitSeconds*time.Second {
+		t.Fatalf("wait = %v, want the cap", got)
+	}
+
+	config.SyncBridge.PollIntervalMS = 0
+	if got := config.SyncBridgePollInterval(); got != AdvancedAsyncSyncBridgeDefaultPollIntervalMS*time.Millisecond {
+		t.Fatalf("interval = %v, want the default", got)
+	}
+	config.SyncBridge.PollIntervalMS = 1500
+	if got := config.SyncBridgePollInterval(); got != 1500*time.Millisecond {
+		t.Fatalf("interval = %v, want 1.5s", got)
+	}
+}
+
+func TestAdvancedAsyncValidateSyncBridge(t *testing.T) {
+	images := func() *AdvancedAsyncConfig {
+		config := validAdvancedAsyncConfig()
+		config.Protocol = AdvancedAsyncProtocolImages
+		config.SyncBridge = &AdvancedAsyncSyncBridge{Enabled: true, MaxWaitSeconds: 60}
+		return config
+	}
+
+	config := images()
+	if err := config.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if config.SyncBridge.PollIntervalMS != AdvancedAsyncSyncBridgeDefaultPollIntervalMS {
+		t.Fatalf("interval = %d, want the default", config.SyncBridge.PollIntervalMS)
+	}
+
+	otherProtocol := images()
+	otherProtocol.Protocol = AdvancedAsyncProtocolCustom
+	if err := otherProtocol.Validate(); err == nil || !strings.Contains(err.Error(), "images protocol") {
+		t.Fatalf("custom protocol must reject the bridge, got %v", err)
+	}
+
+	noWait := images()
+	noWait.SyncBridge.MaxWaitSeconds = 0
+	if err := noWait.Validate(); err == nil || !strings.Contains(err.Error(), "max_wait_seconds") {
+		t.Fatalf("a bridge without a wait budget must be rejected, got %v", err)
+	}
+
+	tooLong := images()
+	tooLong.SyncBridge.MaxWaitSeconds = AdvancedAsyncSyncBridgeMaxWaitSeconds + 1
+	if err := tooLong.Validate(); err == nil || !strings.Contains(err.Error(), "max_wait_seconds") {
+		t.Fatalf("a wait above the cap must be rejected, got %v", err)
+	}
+
+	tooFast := images()
+	tooFast.SyncBridge.PollIntervalMS = AdvancedAsyncSyncBridgeMinPollIntervalMS - 1
+	if err := tooFast.Validate(); err == nil || !strings.Contains(err.Error(), "poll_interval_ms") {
+		t.Fatalf("an interval below the floor must be rejected, got %v", err)
+	}
+
+	disabled := images()
+	disabled.SyncBridge.Enabled = false
+	if err := disabled.Validate(); err != nil {
+		t.Fatalf("a disabled bridge keeps the rest of the config valid: %v", err)
 	}
 }

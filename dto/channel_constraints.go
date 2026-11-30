@@ -46,6 +46,15 @@ const (
 	// is what a task needs after a rate-limited attempt.
 	FilterExcludeChannels ChannelFilterKind = "exclude_channels"
 	// APIDUO:exclude-channels:END
+	// APIDUO:sync-bridge:BEGIN
+	// FilterChannelTypes restricts selection to a set of channel types.
+	//
+	// A sync bridge serves the synchronous Images path through the task
+	// pipeline. Its retries must stay on channels that have a task adaptor:
+	// a synchronous channel selected on the retry has none, and the image body
+	// would be handed to whatever plugin claims that channel type.
+	FilterChannelTypes ChannelFilterKind = "channel_type"
+	// APIDUO:sync-bridge:END
 )
 
 type ChannelFilter struct {
@@ -60,6 +69,9 @@ type ChannelFilter struct {
 	// APIDUO:exclude-channels:BEGIN
 	ExcludeChannelIDs []int
 	// APIDUO:exclude-channels:END
+	// APIDUO:sync-bridge:BEGIN
+	ChannelTypes []int
+	// APIDUO:sync-bridge:END
 }
 
 type ChannelConstraints struct {

@@ -165,8 +165,25 @@ export interface AdvancedAsyncConfig {
   submit: AdvancedAsyncSubmit
   query: AdvancedAsyncQuery
   fields: AdvancedAsyncFields
+  /* APIDUO:sync-bridge:BEGIN */
+  sync_bridge?: AdvancedAsyncSyncBridge
+  /* APIDUO:sync-bridge:END */
   billing?: AdvancedAsyncBilling
 }
+
+/* APIDUO:sync-bridge:BEGIN */
+/**
+ * Answers the synchronous Images entry from the task API: the gateway submits
+ * the work, waits for the task, and returns {data:[{url}]} instead of a task
+ * id. Only the images protocol has a synchronous shape to answer with.
+ */
+export interface AdvancedAsyncSyncBridge {
+  enabled?: boolean
+  /** How long the gateway waits before answering 202 with the task id. */
+  max_wait_seconds?: number
+  poll_interval_ms?: number
+}
+/* APIDUO:sync-bridge:END */
 
 export interface AdvancedAsyncSubmit {
   upstream_path: string

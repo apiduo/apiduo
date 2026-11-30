@@ -477,6 +477,14 @@
     "at least": "不小於",
     "at most": "不大於",
     "Condition operator": "條件算子",
-    "Hidden from the plaza": "已從廣場隱藏"
+    "Hidden from the plaza": "已從廣場隱藏",
+    "Sync bridge": "同步橋",
+    "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.": "用這條渠道的任務 API 應答同步 Images 入口：閘道提交任務、等待結果，然後直接回傳圖片。",
+    "Max wait (seconds)": "最長等待（秒）",
+    "Must stay below the entry read timeout minus 10 seconds": "必須小於入口讀取逾時減 10 秒",
+    "Poll interval (ms)": "輪詢間隔（毫秒）",
+    "Between 500 and 10000; empty uses 2000": "500 到 10000；留空按 2000",
+    "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "只影響 POST /v1/images/generations。等待逾時會回 202 與任務號，上游仍會跑完並計費；/v1/images/edits 與影片協議不受影響。",
+    "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "如果同一模型還有同步渠道，請求會依權重在兩者間分流：成功體一致，但只有橋可能回 202。建議只在僅由本渠道服務的模型上開啟。"
   }
 }

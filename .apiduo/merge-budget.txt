@@ -9,7 +9,17 @@
 # token 写入校验、/v1/models 列表与单模型、两处测试夹具。
 # deleted +90 不是本次改动 —— 是 sync-base 相对上次 -update 的漂移；
 # 本次改动纯新增（git diff 各文件 0 行删除）。
+# 2026-12-01 上调 blocks+8 / added+151：渠道级同步桥
+# （advanced_async.sync_bridge，product 原型见本轮对话）。
+# 8001 渠道可在 /v1/images/generations 上代客等待并回标准 Images 体。
+# 后端 5 个块落在 4 个上游文件：过滤器新种类与字段（dto）、过滤器求值顺序
+# （model）、RelayTaskPluginEndpoint 的桥分支（controller）、导出的单任务
+# 轮询 PollTaskOnce（service）；8001 的放行分支与 presenter 分支复用已有块。
+# 前端 2 个块在 channels/types.ts（sync_bridge 字段与接口），1 个块在
+# model/channel_constraint_test.go（新增用例）。
+# 新文件 controller/apiduo_sync_bridge.go、编辑器对话框、lib/advanced-async.ts
+# 与 i18n 覆盖层都不是上游文件，不计入。
 files	267
-blocks	796
-added	11639
+blocks	804
+added	11791
 deleted	3805

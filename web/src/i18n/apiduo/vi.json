@@ -384,6 +384,14 @@
     "at least": "ít nhất",
     "at most": "nhiều nhất",
     "Condition operator": "Toán tử điều kiện",
-    "Hidden from the plaza": "Đã ẩn khỏi sàn"
+    "Hidden from the plaza": "Đã ẩn khỏi sàn",
+    "Sync bridge": "Cầu đồng bộ",
+    "Answer the synchronous Images entry from this task API: the gateway submits the work, waits for the task, and returns the image.": "Trả lời điểm vào Images đồng bộ từ API tác vụ này: cổng gửi yêu cầu, chờ tác vụ rồi trả về ảnh.",
+    "Max wait (seconds)": "Thời gian chờ tối đa (giây)",
+    "Must stay below the entry read timeout minus 10 seconds": "Phải nhỏ hơn thời gian đọc của điểm vào trừ 10 giây",
+    "Poll interval (ms)": "Khoảng thăm dò (ms)",
+    "Between 500 and 10000; empty uses 2000": "Từ 500 đến 10000; để trống dùng 2000",
+    "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Chỉ ảnh hưởng POST /v1/images/generations. Hết thời gian chờ sẽ trả 202 kèm id tác vụ, thượng nguồn vẫn chạy xong và vẫn tính phí; /v1/images/edits và các giao thức video không bị ảnh hưởng.",
+    "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "Nếu một kênh khác phục vụ cùng mô hình theo cách đồng bộ, yêu cầu sẽ chia theo trọng số: nội dung thành công giống nhau, nhưng chỉ cầu mới có thể trả 202. Chỉ bật cho mô hình mà chỉ kênh này phục vụ."
   }
 }

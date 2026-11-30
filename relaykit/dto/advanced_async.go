@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AdvancedAsyncConfig describes a generic submit-then-poll upstream for an
@@ -30,11 +31,41 @@ type AdvancedAsyncConfig struct {
 	// IncomingPaths are the client paths this channel serves through its task
 	// API. The distributor matches them before the synchronous route table, so
 	// an async channel does not need a dummy sync route for the same path.
-	IncomingPaths []string             `json:"incoming_paths,omitempty"`
-	Submit        AdvancedAsyncSubmit  `json:"submit"`
-	Query         AdvancedAsyncQuery   `json:"query"`
-	Fields        AdvancedAsyncFields  `json:"fields"`
-	Billing       AdvancedAsyncBilling `json:"billing,omitempty"`
+	IncomingPaths []string            `json:"incoming_paths,omitempty"`
+	Submit        AdvancedAsyncSubmit `json:"submit"`
+	Query         AdvancedAsyncQuery  `json:"query"`
+	Fields        AdvancedAsyncFields `json:"fields"`
+	// SyncBridge makes the synchronous Images entry wait for the task this
+	// channel just created. It is the opposite direction of the async entry:
+	// the client asks once and gets the image, instead of polling.
+	SyncBridge *AdvancedAsyncSyncBridge `json:"sync_bridge,omitempty"`
+	Billing    AdvancedAsyncBilling     `json:"billing,omitempty"`
+}
+
+// AdvancedAsyncSyncBridge answers the synchronous Images entry from the task
+// API instead of returning 202 with an id.
+//
+// It exists because some clients only speak the synchronous contract and
+// cannot poll: their SDK calls POST /v1/images/generations and expects
+// {data:[{url}]}. The gateway still creates a task — billing, settlement and
+// the async entry keep working unchanged — but it waits for that task inside
+// the request and renders the finished result.
+//
+// The switch is per channel because upstream latency differs by an order of
+// magnitude between providers, and because a channel whose model also has a
+// synchronous source must not quietly become the fast path.
+type AdvancedAsyncSyncBridge struct {
+	// Enabled turns the bridge on for this channel. A channel that does not
+	// enable it keeps failing the synchronous entry with "no available
+	// channel", which is today's behaviour.
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxWaitSeconds bounds the wait. It is required — no default — because
+	// the right value comes from the edge's read timeout, not from a guess
+	// the operator accepts by not reading the field.
+	MaxWaitSeconds int `json:"max_wait_seconds,omitempty"`
+	// PollIntervalMS is the delay between two upstream queries. Empty keeps
+	// the default so an older configuration does not poll in a tight loop.
+	PollIntervalMS int `json:"poll_interval_ms,omitempty"`
 }
 
 // AdvancedAsyncSubmit is the vendor endpoint that creates a task.
@@ -157,6 +188,15 @@ const (
 	AdvancedAsyncProtocolArk    = "ark"
 	AdvancedAsyncProtocolCustom = "custom"
 
+	// Sync-bridge limits. The wait cap is a resource bound, not a product
+	// decision: every waiting request holds a goroutine and one client
+	// connection, and an operator who needs longer should question the
+	// upstream instead of the number.
+	AdvancedAsyncSyncBridgeMaxWaitSeconds        = 300
+	AdvancedAsyncSyncBridgeMinPollIntervalMS     = 500
+	AdvancedAsyncSyncBridgeMaxPollIntervalMS     = 10000
+	AdvancedAsyncSyncBridgeDefaultPollIntervalMS = 2000
+
 	// AdvancedAsyncSyncImagesPath is the synchronous OpenAI Images endpoint.
 	// Advanced-async channels (type 8001) never serve synchronous traffic, so
 	// no protocol may claim it as an inbound entry: a channel that did would be
@@ -233,6 +273,51 @@ func (c *AdvancedAsyncConfig) NormalizedProtocol() string {
 // IsImageProtocol reports whether the channel speaks the built-in Images shape.
 func (c *AdvancedAsyncConfig) IsImageProtocol() bool {
 	return c != nil && c.NormalizedProtocol() == AdvancedAsyncProtocolImages
+}
+
+// SyncBridgeServes reports whether the synchronous Images entry is answered by
+// this channel's task API on the client's behalf.
+//
+// It is deliberately separate from SupportsIncomingPath. That method refuses
+// the synchronous paths so an operator cannot declare them as inbound entries;
+// the guard exists because a channel that lists them would be picked for plain
+// synchronous traffic that this type cannot serve. The bridge is the same
+// decision made in code instead of configuration: the gateway owns the path,
+// and only a channel that enabled the bridge claims it.
+func (c *AdvancedAsyncConfig) SyncBridgeServes(requestPath string) bool {
+	if c == nil || c.SyncBridge == nil || !c.SyncBridge.Enabled {
+		return false
+	}
+	if !c.IsImageProtocol() {
+		return false
+	}
+	return strings.TrimSpace(requestPath) == AdvancedAsyncSyncImagesPath
+}
+
+// SyncBridgeWait is how long the gateway waits for the task before answering
+// with the accepted shape. Zero disables waiting.
+func (c *AdvancedAsyncConfig) SyncBridgeWait() time.Duration {
+	if c == nil || c.SyncBridge == nil || !c.SyncBridge.Enabled {
+		return 0
+	}
+	seconds := min(c.SyncBridge.MaxWaitSeconds, AdvancedAsyncSyncBridgeMaxWaitSeconds)
+	if seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// SyncBridgePollInterval is the delay between two upstream queries while
+// waiting. A configuration written before the field existed falls back to the
+// default instead of polling as fast as the loop allows.
+func (c *AdvancedAsyncConfig) SyncBridgePollInterval() time.Duration {
+	interval := AdvancedAsyncSyncBridgeDefaultPollIntervalMS
+	if c != nil && c.SyncBridge != nil &&
+		c.SyncBridge.PollIntervalMS >= AdvancedAsyncSyncBridgeMinPollIntervalMS &&
+		c.SyncBridge.PollIntervalMS <= AdvancedAsyncSyncBridgeMaxPollIntervalMS {
+		interval = c.SyncBridge.PollIntervalMS
+	}
+	return time.Duration(interval) * time.Millisecond
 }
 
 // IsEnabled reports whether the channel carries an async configuration.
@@ -362,6 +447,30 @@ func (c *AdvancedAsyncConfig) Validate() error {
 		}
 		if !IsAdvancedAsyncTaskStatus(gatewayStatus) {
 			return fmt.Errorf("advanced_async.fields.status_map[%s] is not a task status: %s", vendorStatus, gatewayStatus)
+		}
+	}
+
+	if c.SyncBridge != nil && c.SyncBridge.Enabled {
+		// The bridge answers the synchronous Images entry, so it has no
+		// meaning for a protocol whose client contract is a task object.
+		if !c.IsImageProtocol() {
+			return fmt.Errorf("advanced_async.sync_bridge is only supported for the images protocol")
+		}
+		if c.SyncBridge.MaxWaitSeconds <= 0 || c.SyncBridge.MaxWaitSeconds > AdvancedAsyncSyncBridgeMaxWaitSeconds {
+			return fmt.Errorf(
+				"advanced_async.sync_bridge.max_wait_seconds must be between 1 and %d",
+				AdvancedAsyncSyncBridgeMaxWaitSeconds,
+			)
+		}
+		switch interval := c.SyncBridge.PollIntervalMS; {
+		case interval == 0:
+			c.SyncBridge.PollIntervalMS = AdvancedAsyncSyncBridgeDefaultPollIntervalMS
+		case interval < AdvancedAsyncSyncBridgeMinPollIntervalMS || interval > AdvancedAsyncSyncBridgeMaxPollIntervalMS:
+			return fmt.Errorf(
+				"advanced_async.sync_bridge.poll_interval_ms must be between %d and %d",
+				AdvancedAsyncSyncBridgeMinPollIntervalMS,
+				AdvancedAsyncSyncBridgeMaxPollIntervalMS,
+			)
 		}
 	}
 
