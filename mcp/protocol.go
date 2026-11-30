@@ -1,15 +1,22 @@
 package mcp
 
-// 协议族（transport）是「生成端点 + 查询端点」的绑定，三者必须同源。
+// 协议族（transport）把 kind 绑定到端点：生成类有「提交 + 查询」两半，
+// 工具类（search / fetch）是同步单发的一个端点。
 //
-// 两个端点都是 apiduo 自己的路由，上游统一是方舟：
+// 端点都是 apiduo 自己的路由；上游厂商差异由渠道吸收：
 //
-//	图片  /v1/images/generations            方舟的图片接口本身就兼容这个形状
-//	视频  /v1/contents/generations/tasks    方舟任务形状，见 router/apiduo_ark_task_alias.go
+//	图片    /v1/images/generations            方舟的图片接口本身就兼容这个形状
+//	视频    /v1/contents/generations/tasks    方舟任务形状，见 router/apiduo_ark_task_alias.go
+//	search  /v1/tools/search                  DeepSeek 搜索，无 model 字段
+//	fetch   /v1/tools/fetch                   DeepSeek 抓取，无 model 字段
+//	audio   /v1/audio/speech                  语音合成，返回字节流
 //
 // 视频为什么不用 /v1/video/generations：那是 OpenAI 形状的别名，和方舟形状共用
 // 同一套插件链路，但响应会把任务对象包进 {code,data}。协议既然对外叫 ark，
 // 就用 ark 的形状 —— 少一层解包，任务号与状态直接可读。
+//
+// search / fetch 不进 generate 管线（入参不是提示词，产物是文本而不是文件），
+// transport 在这里只承担「kind → 路径」。两者都没有任务半边，Query 留空。
 type transport struct {
 	Name string
 	// Generate 是同步提交端点（相对 base_url）。
@@ -57,6 +64,22 @@ var transports = map[string]transport{
 		AsyncGenerate: "/contents/generations/tasks",
 		Query:         "/contents/generations/tasks/{id}",
 	},
+	// search / fetch 是同步单发工具：一次请求一次响应，没有任务号可查。
+	// 声明成异步会在保存时被拒，这里留空 AsyncGenerate 是第二道保险。
+	"search": {
+		Name:     "search",
+		Generate: "/tools/search",
+	},
+	"fetch": {
+		Name:     "fetch",
+		Generate: "/tools/fetch",
+	},
+	// audio 目前只接 TTS（/audio/speech）。ASR 是另一个端点、另一种编码，
+	// 接入时要另立 kind（transcription），不要把它塞进 audio。
+	"audio": {
+		Name:     "audio",
+		Generate: "/audio/speech",
+	},
 }
 
 // ErrUnknownTransport 表示模型声明里写了不认识的协议。
@@ -64,9 +87,9 @@ type ErrUnknownTransport struct{ Name string }
 
 func (e *ErrUnknownTransport) Error() string {
 	// 区分「类型写错」与「类型合法但端点还没接」：能力注册允许先声明
-	// files / search / audio，真调用时才需要说清是后者。
+	// files / audio，真调用时才需要说清是后者。
 	if knownKinds[e.Name] {
-		return e.Name + " 的生成端点尚未接入（当前可用: image, video）"
+		return e.Name + " 的端点尚未接入（当前可用: image, video, search, fetch, audio）"
 	}
 	return "未知产物类型: " + e.Name + "（可用: " + kindList() + "）"
 }

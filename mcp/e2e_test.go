@@ -313,7 +313,7 @@ func TestEndToEndProtocol(t *testing.T) {
 		t.Fatalf("serverInfo.name = %v", info["name"])
 	}
 
-	// 2) tools/list：四个工具都得在
+	// 2) tools/list：七个工具都得在
 	tl := rpc(t, srv.URL, "sk-test", "tools/list", nil)
 	rawTools, _ := tl["tools"].([]any)
 	names := map[string]bool{}
@@ -322,7 +322,7 @@ func TestEndToEndProtocol(t *testing.T) {
 			names[fmt.Sprint(m["name"])] = true
 		}
 	}
-	for _, want := range []string{"models.list", "image.generate", "video.generate", "task.get"} {
+	for _, want := range []string{"models.list", "search.query", "fetch.url", "audio.speech", "image.generate", "video.generate", "task.get"} {
 		if !names[want] {
 			t.Fatalf("工具缺失: %s（实际 %v）", want, names)
 		}

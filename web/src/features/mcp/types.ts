@@ -1,4 +1,4 @@
-export type McpKind = 'image' | 'video' | 'files' | 'search' | 'audio'
+export type McpKind = 'image' | 'video' | 'files' | 'search' | 'fetch' | 'audio'
 /**
  * 服务端（mcp/suggest.go）对候选模型的产物类型建议。
  *
@@ -14,9 +14,9 @@ export type McpKind = 'image' | 'video' | 'files' | 'search' | 'audio'
  * 但标签必须加问号，不能当成干净结论。
  */
 /**
- * 下拉分组的展示分类。比 McpKind 宽：MCP 只服务 image/video 两种协议，
- * 但候选里混着文本、检索、向量模型 —— 它们不适用，却需要被看见，
- * 否则整片都是「未识别?」，真正能声明的模型反而被淹没。
+ * 下拉分组的展示分类。比 McpKind 宽：建议层只自动填 image/video
+ * （search/fetch 靠名字分不开），但候选里混着文本、检索、向量模型 ——
+ * 它们需要被看见，否则整片都是「未识别?」，真正能声明的模型反而被淹没。
  */
 export type HintCategory =
   | 'image'

@@ -30,10 +30,13 @@ type Settings struct {
 	PollAfterMS int `json:"poll_after_ms"`
 	// TaskIDTTLHours 是签名句柄的有效期。
 	TaskIDTTLHours int `json:"task_id_ttl_hours"`
-	// 三个超时：生成、任务查询、模型清单。
+	// 四个超时：生成、任务查询、模型清单、搜索/抓取。
 	UpstreamTimeoutS int `json:"upstream_timeout_seconds"`
 	TaskTimeoutS     int `json:"task_timeout_seconds"`
 	ModelsTimeoutS   int `json:"models_timeout_seconds"`
+	// ToolsTimeoutS 是 search / fetch 单次调用的预算：抓一个慢页面比查任务久，
+	// 但也不该占用生成那 8 分钟。
+	ToolsTimeoutS int `json:"tools_timeout_seconds"`
 	// FanoutParallel 是 n>1 拆单时的最大并发数。
 	FanoutParallel int `json:"fanout_parallel"`
 	// RecordTaskErrors 决定 task.get 失败时是否落观察样本。
@@ -53,6 +56,7 @@ var defaultSettings = Settings{
 	UpstreamTimeoutS: 480,
 	TaskTimeoutS:     30,
 	ModelsTimeoutS:   15,
+	ToolsTimeoutS:    60,
 	FanoutParallel:   4,
 	RecordTaskErrors: true,
 }
@@ -118,6 +122,7 @@ func normalizeSettings(s Settings) Settings {
 	s.UpstreamTimeoutS = clampInt(s.UpstreamTimeoutS, 10, 1800, defaultSettings.UpstreamTimeoutS)
 	s.TaskTimeoutS = clampInt(s.TaskTimeoutS, 3, 300, defaultSettings.TaskTimeoutS)
 	s.ModelsTimeoutS = clampInt(s.ModelsTimeoutS, 3, 300, defaultSettings.ModelsTimeoutS)
+	s.ToolsTimeoutS = clampInt(s.ToolsTimeoutS, 5, 300, defaultSettings.ToolsTimeoutS)
 	s.FanoutParallel = clampInt(s.FanoutParallel, 1, 16, defaultSettings.FanoutParallel)
 	return s
 }

@@ -53,7 +53,10 @@ const (
 	// CodeUpstreamTimeout：同步生成超时。上游往往仍在继续并最终计费，
 	// 所以不能标可重试 —— 重试很可能就是第二次扣费。
 	CodeUpstreamTimeout = "UPSTREAM_TIMEOUT"
-	CodeInternal        = "INTERNAL_ERROR"
+	// CodeAudioStorageUnavailable：音频已生成（可能已计费），但没有可用的
+	// 公开存储，给不出可播放地址。不能标可重试 —— 重试就是再合成一次。
+	CodeAudioStorageUnavailable = "AUDIO_STORAGE_UNAVAILABLE"
+	CodeInternal                = "INTERNAL_ERROR"
 )
 
 // paramError 是「本地能判定、不需要问上游」的错误。

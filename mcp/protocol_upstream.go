@@ -108,15 +108,24 @@ func (c *upClient) url(path string) string {
 // 一次消费」在日志页上是两条互不相干的记录，只能靠同秒猜。
 // 失败路径也返回它 —— 恰恰是失败时最需要对上账。
 func (c *upClient) do(ctx context.Context, apiKey, method, path string, body any) ([]byte, string, error) {
+	data, _, relayRequestId, err := c.doWithAccept(ctx, apiKey, method, path, body, "application/json")
+	return data, relayRequestId, err
+}
+
+// doWithAccept 与 do 同一条实现，额外返回 Content-Type。
+//
+// 音频端点返回的是字节流，不是 JSON：Accept 写死 application/json 会让部分
+// 网关回 406；同时落存储时要知道真实的 MIME，不能按请求参数猜。
+func (c *upClient) doWithAccept(ctx context.Context, apiKey, method, path string, body any, accept string) ([]byte, string, string, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		return nil, "", &upError{Status: http.StatusUnauthorized, Msg: "缺少 api_key"}
+		return nil, "", "", &upError{Status: http.StatusUnauthorized, Msg: "缺少 api_key"}
 	}
 	var rdr io.Reader
 	contentType := ""
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return nil, "", &errNotSent{Err: fmt.Errorf("编码请求失败: %w", err)}
+			return nil, "", "", &errNotSent{Err: fmt.Errorf("编码请求失败: %w", err)}
 		}
 		rdr = bytes.NewReader(raw)
 		contentType = "application/json"
@@ -124,27 +133,27 @@ func (c *upClient) do(ctx context.Context, apiKey, method, path string, body any
 
 	req, err := http.NewRequestWithContext(ctx, method, c.url(path), rdr)
 	if err != nil {
-		return nil, "", &errNotSent{Err: fmt.Errorf("构造请求失败: %w", err)}
+		return nil, "", "", &errNotSent{Err: fmt.Errorf("构造请求失败: %w", err)}
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, "", c.wrapNetErr(err, apiKey)
+		return nil, "", "", c.wrapNetErr(err, apiKey)
 	}
 	defer resp.Body.Close()
 	relayRequestId := resp.Header.Get(common.RequestIdKey)
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return nil, relayRequestId, fmt.Errorf("读取上游响应失败: %w", err)
+		return nil, "", relayRequestId, fmt.Errorf("读取上游响应失败: %w", err)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return data, relayRequestId, nil
+		return data, resp.Header.Get("Content-Type"), relayRequestId, nil
 	}
 
 	up := parseUpError(resp.StatusCode, data)
@@ -154,7 +163,7 @@ func (c *upClient) do(ctx context.Context, apiKey, method, path string, body any
 	up.Msg = redact(up.Msg, apiKey)
 	up.Code = redact(up.Code, apiKey)
 	up.Method, up.Path = method, path
-	return nil, relayRequestId, up
+	return nil, "", relayRequestId, up
 }
 
 // errNotSent 表示请求根本没离开本进程（编码失败、构造失败、拨号失败）。

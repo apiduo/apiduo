@@ -34,9 +34,12 @@ import (
 // 这比猜一个默认值更安全：猜错会被当成「已声明」静默生效。
 type ProtocolHint struct {
 	Kind string `json:"kind,omitempty"`
-	// Category 是给下拉分组的展示分类，比 Kind 宽：kind 只服务 image/video
-	// 两种协议，而候选里混着文本、检索、向量模型，它们不适用但需要被看见 ——
-	// 平铺成一片「未识别?」等于把所有模型都变成噪音。
+	// Category 是给下拉分组的展示分类，比 Kind 宽：自动建议的 Kind 只覆盖
+	// image/video，而候选里混着文本、检索、向量模型 —— 平铺成一片「未识别?」
+	// 等于把所有模型都变成噪音。
+	//
+	// search/fetch 不自动填 Kind：名字里的 search/fetch/browse/crawl 无法区分
+	// 「搜索」与「抓取」，而两者是不同端点。让运营在下拉里选，比猜一个更安全。
 	// 取值：image / video / search / audio / embedding / text / unknown。
 	Category string `json:"category"`
 	// Confidence 为 high / medium 时 Kind 可直接带出；low 带出但需确认。
@@ -109,8 +112,8 @@ func nameKind(modelID string) (kind, reason string) {
 }
 
 // Category 把模型分到下拉分组里。它与 Kind 是两件事：
-// Kind 决定协议与拦截行为，只有 image/video 有值；Category 只影响展示，
-// 让「文本/检索/向量」这些不适用 MCP 的模型也有归属，而不是统一显示成未识别。
+// 自动 Kind 只覆盖 image/video（search/fetch 靠名字分不开），
+// Category 只影响展示，还要给检索、音频、向量一个归属。
 //
 // 顺序即优先级，且复用 nameKind 的判据 —— 图像/视频的家族名可能包含
 // 其它词（qwen-image、doubao-seedance），必须先判，否则会被 text 抢走。

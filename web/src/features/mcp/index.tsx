@@ -48,6 +48,8 @@ export function McpSection() {
     image: t('Image'),
     video: t('Video'),
     search: t('Search'),
+    fetch: t('Fetch'),
+    audio: t('Audio'),
   }
   const kindParts = summary
     ? Object.entries(summary.kinds).map(

@@ -55,6 +55,9 @@ const FALLBACK: Record<string, string> = {
   Image: '图片',
   Video: '视频',
   Search: '搜索',
+  Fetch: '抓取网页',
+  'Image, video, search, fetch and audio are live. Files can be declared now; its endpoint is not connected yet.':
+    '图片、视频、搜索、抓取、语音合成已可用；文件现在可以先登记，端点接通后即可调用。',
   'Sync response': '同步直返',
   'Async task · task.get': '异步任务 · task.get',
   Undeclared: '未声明',

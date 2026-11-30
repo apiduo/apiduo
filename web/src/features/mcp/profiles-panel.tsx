@@ -134,13 +134,14 @@ const CATEGORY_LABEL: Record<
   unknown: (t) => t('Other'),
 }
 
-// 产物类型是唯一的「协议」维度：端点由它决定。files / search / audio 现在
-// 只能声明、调不通（后端会回「端点尚未接入」），但目录要先能挂上去。
+// 产物类型是唯一的「协议」维度：端点由它决定。image / video / search / fetch /
+// audio（TTS）已接端点；files 仍只能声明、调不通（后端会回「端点尚未接入」）。
 const KIND_LABEL: Record<McpKind, (t: (key: string) => string) => string> = {
   image: (t) => t('Image'),
   video: (t) => t('Video'),
   files: (t) => t('Files'),
   search: (t) => t('Search'),
+  fetch: (t) => t('Fetch'),
   audio: (t) => t('Audio'),
 }
 
@@ -799,12 +800,13 @@ export function ProfilesPanel(props: ProfilesPanelProps) {
                         <SelectItem value='video'>{t('Video')}</SelectItem>
                         <SelectItem value='files'>{t('Files')}</SelectItem>
                         <SelectItem value='search'>{t('Search')}</SelectItem>
+                        <SelectItem value='fetch'>{t('Fetch')}</SelectItem>
                         <SelectItem value='audio'>{t('Audio')}</SelectItem>
                       </SelectContent>
                     </Select>
                     <p className='text-muted-foreground text-[11px]'>
                       {t(
-                        'Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.'
+                        'Image, video, search, fetch and audio are live. Files can be declared now; its endpoint is not connected yet.'
                       )}
                     </p>
                   </div>

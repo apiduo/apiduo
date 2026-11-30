@@ -200,7 +200,8 @@ func TestCategoryGroups(t *testing.T) {
 		if got.Category != c.want {
 			t.Errorf("%s: category 期望 %q，实际 %q", c.modelID, c.want, got.Category)
 		}
-		// 分类不能把 kind 带出来：文本/检索/向量一律不适用 MCP 协议。
+		// 分类不能把 kind 带出来：建议层只自动填 image/video。
+		// search/fetch 靠名字分不开，留给运营在下拉里选。
 		if c.want != "image" && c.want != "video" && got.Kind != "" {
 			t.Errorf("%s: 非生成类模型不应有 kind，实际 %q", c.modelID, got.Kind)
 		}

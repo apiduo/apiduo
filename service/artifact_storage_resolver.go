@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"sync"
 
@@ -327,14 +328,90 @@ func PersistArtifactBytes(ctx context.Context, channelID int, objectKey, content
 	if err := blobstore.ValidateKey(objectKey); err != nil {
 		return nil, err
 	}
+	return persistToTargets(ctx, chain.Targets, objectKey, contentType, data)
+}
 
+// ErrPublicArtifactStorageUnavailable 表示没有任何配置了公开访问前缀的目标。
+var ErrPublicArtifactStorageUnavailable = errors.New("no artifact storage target with a public base URL is configured")
+
+// ResolvePublicGlobalArtifactTargets 返回网关级、带公开前缀的存储目标。
+//
+// 与渠道链的区别是「没有渠道」：MCP 生成的音频是网关自己的产物，不是某个
+// 渠道的商品，而 ResolveArtifactStorageChainForChannelID 对 channelID <= 0
+// 直接返回 nil。这里只取全局池，并跳过没有 PublicBaseURL 的目标 —— 没有公开
+// 前缀只能出 15 分钟预签名链接，放进聊天记录等于死链。
+func ResolvePublicGlobalArtifactTargets() []*ResolvedArtifactStorage {
+	global := system_setting.GetArtifactStorageSetting()
+	targets := make([]*ResolvedArtifactStorage, 0, len(global.Targets))
+	seen := make(map[string]struct{}, len(global.Targets))
+	for _, target := range global.EffectiveTargets() {
+		if strings.TrimSpace(target.PublicBaseURL) == "" {
+			continue
+		}
+		config, ok := target.BlobConfig(global.PresignTTLSeconds)
+		if !ok {
+			continue
+		}
+		key := storageTargetKey(config)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		if resolved := newResolvedArtifactStorage(config, target.PublicBaseURL, ArtifactStorageSourceGlobal, global.MaxObjectBytes); resolved != nil {
+			targets = append(targets, resolved)
+		}
+	}
+	return targets
+}
+
+// PublicArtifactStorageStatus 返回公开存储的配置状态与当下可用性。
+//
+// 两个状态必须分开：没配置是运维要改配置，全部冷却只是等一会儿。预检用它，
+// 避免「所有目标都在冷却，仍然发起合成，然后再计费失败」。
+func PublicArtifactStorageStatus() (configured, ready bool) {
+	targets := ResolvePublicGlobalArtifactTargets()
+	if len(targets) == 0 {
+		return false, false
+	}
+	for _, target := range targets {
+		if !artifactTargetCoolingDown(target.healthKey) {
+			return true, true
+		}
+	}
+	return true, false
+}
+
+// PersistPublicArtifact 把字节写入公开存储池并返回永久地址。
+//
+// 没有公开目标时返回 ErrPublicArtifactStorageUnavailable，而不是退回预签名：
+// 调用方（MCP 音频）需要一个能长期打开的链接。
+func PersistPublicArtifact(ctx context.Context, objectKey, contentType string, data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", errors.New("artifact is empty")
+	}
+	if err := blobstore.ValidateKey(objectKey); err != nil {
+		return "", err
+	}
+	targets := ResolvePublicGlobalArtifactTargets()
+	if len(targets) == 0 {
+		return "", ErrPublicArtifactStorageUnavailable
+	}
+	stored, err := persistToTargets(ctx, targets, objectKey, contentType, data)
+	if err != nil {
+		return "", err
+	}
+	return stored.URL, nil
+}
+
+// persistToTargets 按顺序写目标，第一个成功即返回。
+func persistToTargets(ctx context.Context, targets []*ResolvedArtifactStorage, objectKey, contentType string, data []byte) (*StoredArtifact, error) {
 	options := blobstore.PutOptions{
 		ContentType:   strings.TrimSpace(contentType),
 		ContentLength: int64(len(data)),
 	}
 
 	var lastErr error
-	for _, target := range chain.Targets {
+	for _, target := range targets {
 		if artifactTargetCoolingDown(target.healthKey) {
 			continue
 		}

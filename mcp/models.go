@@ -75,19 +75,22 @@ func (ModelProfile) TableName() string { return "mcp_model_profiles" }
 
 // knownKinds 是全部可声明的产物类型。
 //
-// 之所以在这里一次列全、而 getTransport 只实现 image/video：声明可以先建，
+// 之所以在这里一次列全、而 getTransport 只实现了一部分：声明可以先建，
 // 端点晚点接。产品上这是「能力目录」与「运行时」的分离 —— 面板能提前把模型
 // 挂上去，调用方在端点接好之前会收到明确的「尚未接入」，而不是「未知类型」。
+//
+// 已接端点：image / video / search / fetch / audio（仅 TTS）；files 仍只能声明。
 var knownKinds = map[string]bool{
 	"image":  true,
 	"video":  true,
 	"files":  true,
 	"search": true,
+	"fetch":  true,
 	"audio":  true,
 }
 
 // kindList 按产品口径输出，顺序稳定（不要用 map 遍历顺序）。
-func kindList() string { return "image / video / files / search / audio" }
+func kindList() string { return "image / video / files / search / fetch / audio" }
 
 // ErrorRule 是错误到「agent 该不该重试」的映射。
 //
@@ -386,6 +389,24 @@ func validateProfileShape(p *ModelProfile) error {
 		if !knownKinds[p.Kind] {
 			return userErrf("产物类型只能是 %s，收到 %q", kindList(), p.Kind)
 		}
+	}
+	// search / fetch 是一次请求一次响应的工具端点：没有任务号，也没有查询半边。
+	// 声明成异步只会让 models.list 写一句「异步」，而工具仍然同步返回 ——
+	// 这种不一致比直接拒绝更难排查。
+	if p.Async && (p.Kind == "search" || p.Kind == "fetch" || p.Kind == "audio") {
+		return userErrf("%s 不支持异步执行", p.Kind)
+	}
+	// search / fetch 的入参是 query / url，没有参考图，也没有提示词。
+	// 允许这些字段会让 models.list 向 agent 承诺一个工具根本不读的参数 ——
+	// agent 照着传，收到的是「未声明参数」。
+	if (p.Kind == "search" || p.Kind == "fetch") &&
+		(p.MaxRefImages != nil || p.MaxRefVideos != nil || p.MaxPromptChars != nil) {
+		return userErrf("%s 不接受参考图 / 参考视频 / 提示词上限，这些字段只对生成类模型生效", p.Kind)
+	}
+	// audio 的入参是文本：max_prompt_chars 用来限制可合成长度，但参考图/视频
+	// 没有对应能力。
+	if p.Kind == "audio" && (p.MaxRefImages != nil || p.MaxRefVideos != nil) {
+		return userErrf("audio 不接受参考图 / 参考视频上限")
 	}
 	for _, f := range []struct {
 		name  string
