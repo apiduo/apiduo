@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Key 模型映射 · 产品原型</title>
+<style>
+  :root{
+    --bg:#fafafa; --card:#ffffff; --border:#e6e6e6; --border-strong:#d4d4d4;
+    --fg:#0f1115; --fg-soft:#3f4650; --muted:#79808a;
+    --accent:#2563eb; --accent-soft:#eff5ff; --accent-border:#bfd6ff;
+    --warn:#b45309; --warn-soft:#fff8ec; --warn-border:#f3d9a4;
+    --ok:#15803d; --ok-soft:#f0fdf4; --ok-border:#bbf7d0;
+    --danger:#b91c1c; --danger-soft:#fef2f2; --danger-border:#fecaca;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans SC",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .banner{background:var(--warn-soft);border-bottom:1px solid var(--warn-border);color:var(--warn);
+    font-size:12px;padding:8px 24px;display:flex;gap:8px;align-items:center;justify-content:center}
+  .banner b{font-weight:500}
+  .topbar{display:flex;align-items:center;gap:10px;padding:16px 24px;border-bottom:1px solid var(--border);background:var(--card)}
+  .crumb{color:var(--muted);font-size:13px}
+  .crumb b{color:var(--fg);font-weight:500}
+  .topbar .spacer{flex:1}
+  .btn{appearance:none;border:1px solid var(--border-strong);background:var(--card);color:var(--fg-soft);
+    border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+  .btn:hover{background:#f5f5f5}
+  .btn-primary{background:var(--fg);border-color:var(--fg);color:#fff}
+  .btn-primary:hover{opacity:.9;background:var(--fg)}
+  .btn-ghost{border-color:transparent;background:transparent;color:var(--muted)}
+  .btn-ghost:hover{background:#f2f2f2;color:var(--fg)}
+  .btn-sm{padding:4px 9px;font-size:12px;border-radius:7px}
+  main{max-width:1180px;margin:0 auto;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+  .card + .card{margin-top:16px}
+  .card-head{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}
+  .card-head h2{margin:0;font-size:14px;font-weight:500}
+  .card-head .sub{color:var(--muted);font-size:12px;font-weight:400}
+  .card-head .spacer{flex:1}
+  .card-body{padding:18px}
+  .tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;
+    padding:1px 6px;border-radius:5px;border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .field label{display:block;font-size:12px;color:var(--fg-soft);margin-bottom:6px}
+  .input,select{width:100%;height:34px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px;
+    background:var(--card);color:var(--fg);font:inherit;font-size:13px;outline:none}
+  .input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .input[disabled],select[disabled]{background:#f7f7f7;color:var(--muted);cursor:not-allowed}
+  .hint{color:var(--muted);font-size:12px;margin-top:6px}
+  .switch-row{display:flex;align-items:flex-start;gap:10px;justify-content:space-between;
+    padding:12px 14px;border:1px solid var(--border);border-radius:9px;background:#fcfcfc}
+  .switch-row + .switch-row{margin-top:10px}
+  .switch-row .t{font-size:13px}
+  .switch-row .d{font-size:12px;color:var(--muted);margin-top:2px}
+  .switch{position:relative;flex:0 0 auto;width:36px;height:20px;border-radius:999px;background:#d8d8d8;
+    border:none;cursor:pointer;transition:background .16s ease;margin-top:2px}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .16s ease}
+  .switch[aria-checked="true"]{background:var(--accent)}
+  .switch[aria-checked="true"]::after{transform:translateX(16px)}
+  table.map{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}
+  table.map th{text-align:left;font-weight:400;color:var(--muted);font-size:12px;
+    padding:0 8px 8px;border-bottom:1px solid var(--border)}
+  table.map td{padding:8px;border-bottom:1px solid #f0f0f0;vertical-align:top}
+  table.map tr:last-child td{border-bottom:none}
+  table.map .col-k{width:31%}
+  table.map .col-v{width:37%}
+  table.map .col-p{width:20%;white-space:nowrap;color:var(--fg-soft)}
+  table.map .col-x{width:12%;text-align:right}
+  table.map .input,table.map select{height:32px;font-size:12.5px}
+  table.map tr.err td{background:var(--danger-soft)}
+  table.map tr.err .input{border-color:var(--danger-border)}
+  .row-err{display:flex;gap:6px;color:var(--danger);font-size:11.5px;margin-top:4px}
+  .map-actions{display:flex;gap:8px;align-items:center;margin-top:14px}
+  .map-actions .spacer{flex:1}
+  .code{border:1px solid var(--border);border-radius:9px;background:#0f1115;color:#e6e6e6;
+    font-family:var(--mono);font-size:12px;line-height:1.7;padding:14px 14px;overflow:auto;white-space:pre}
+  .code .k{color:#93c5fd}
+  .code .s{color:#86efac}
+  .code .c{color:#8b949e}
+  .chain{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:12.5px}
+  .node{border:1px solid var(--border-strong);background:#fcfcfc;border-radius:7px;padding:4px 9px;font-family:var(--mono);font-size:12px}
+  .node.ours{border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent)}
+  .node.up{border-color:var(--ok-border);background:var(--ok-soft);color:var(--ok)}
+  .arrow{color:var(--muted)}
+  .side .card-body{padding:16px}
+  .side h3{margin:0 0 8px;font-size:13px;font-weight:500}
+  .side p{margin:0 0 10px;font-size:12.5px;color:var(--fg-soft);line-height:1.65}
+  .side ul{margin:0;padding-left:18px;font-size:12.5px;color:var(--fg-soft);line-height:1.75}
+  .side code{font-family:var(--mono);font-size:11.5px;background:#f3f4f6;padding:1px 4px;border-radius:4px}
+  .list-note{display:flex;gap:8px;font-size:12px;color:var(--muted);padding:10px 0 0;border-top:1px dashed var(--border);margin-top:12px}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);margin-top:7px;flex:0 0 auto}
+  .dot.warn{background:var(--warn)}
+  .badge-count{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:0 7px}
+  .warn-inline{display:none;margin-top:12px;border:1px solid var(--warn-border);background:var(--warn-soft);
+    color:var(--warn);font-size:12px;border-radius:8px;padding:8px 10px}
+  .warn-inline.on{display:block}
+  .empty{display:none;padding:22px 10px;text-align:center;color:var(--muted);font-size:12.5px}
+  .off table.map,.off .map-actions .add,.off .off-hide{display:none}
+  .off .empty{display:block}
+  .mono{font-family:var(--mono);font-size:12px}
+  .kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--border-strong);border-bottom-width:2px;
+    border-radius:5px;padding:0 5px;background:#fafafa}
+  @media (max-width:980px){
+    main{grid-template-columns:1fr}
+    .grid2{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+
+<div class="banner"><b>产品原型</b><span>交互与文案示意，未接入真实接口；模型与价格取自本地测试目录。</span></div>
+
+<div class="topbar">
+  <span class="crumb">API Keys / <b>acme-prod</b></span>
+  <span class="spacer"></span>
+  <button class="btn btn-ghost btn-sm">取消</button>
+  <button class="btn btn-primary btn-sm" id="save">保存</button>
+</div>
+
+<main>
+  <div>
+    <section class="card">
+      <div class="card-head"><h2>基本信息</h2><span class="sub">与现状一致，未改动</span></div>
+      <div class="card-body">
+        <div class="grid2">
+          <div class="field"><label>名称</label><input class="input" value="acme-prod"></div>
+          <div class="field"><label>分组</label>
+            <select><option>standard</option><option>economy</option></select>
+          </div>
+          <div class="field"><label>额度</label><input class="input" value="¥ 2,000.00 剩余"></div>
+          <div class="field"><label>可用模型限制</label>
+            <select><option>已启用 · 2 个模型</option><option>不限制</option></select>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="mapCard">
+      <div class="card-head">
+        <h2>模型映射</h2><span class="tag">新</span>
+        <span class="spacer"></span>
+        <span class="badge-count" id="count">2 条</span>
+      </div>
+      <div class="card-body">
+        <div class="switch-row">
+          <div>
+            <div class="t">启用自定义模型名</div>
+            <div class="d">客户代码里写自己的名字，请求进来后解析成平台模型；改名、换目录名都不用客户改代码。</div>
+          </div>
+          <button class="switch" role="switch" aria-checked="true" aria-label="启用自定义模型名" id="swEnable"></button>
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div class="t">未映射的名称按原名继续</div>
+            <div class="d">关闭（推荐）：拼错的模型名直接 400，不会悄悄按另一个模型计费。开启后未命中的名字按平台原名路由。</div>
+          </div>
+          <button class="switch" role="switch" aria-checked="false" aria-label="未映射的名称按原名继续" id="swPass"></button>
+        </div>
+
+        <div class="warn-inline" id="shadowWarn">
+          有一个键与平台模型同名，将按你的映射解析（不是平台同名模型）。
+        </div>
+
+        <table class="map" id="mapTable">
+          <thead>
+            <tr><th class="col-k">客户侧名称</th><th class="col-v">实际模型</th><th class="col-p">单价 / 1M 输入</th><th class="col-x"></th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty">尚未启用。关闭时所有请求按平台模型名直接路由。</div>
+
+        <div class="map-actions">
+          <button class="btn btn-sm add" id="addRow">+ 添加一条</button>
+          <button class="btn btn-sm add" id="pasteJson">粘贴 JSON</button>
+          <span class="spacer"></span>
+          <span class="hint" style="margin:0">最多 100 条 · 不允许指向另一个别名</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>调用预览</h2><span class="sub">保存前就能看到解析结果</span></div>
+      <div class="card-body">
+        <div class="code"><span class="c"># 客户代码里一直是这个名字</span>
+curl https://api.apiduo.cn/v1/chat/completions \
+  -H <span class="s">"Authorization: Bearer sk-acme-prod"</span> \
+  -d <span class="s">'{"model":"<span id="codeAlias">my-chat</span>","messages":[{"role":"user","content":"hi"}]}'</span></div>
+        <div class="chain">
+          <span class="muted" style="color:var(--muted)">解析</span>
+          <span class="node" id="chainAlias">my-chat</span><span class="arrow">→</span>
+          <span class="node ours" id="chainTarget">deepseek-chat</span><span class="arrow">→</span>
+          <span class="node">standard 组</span><span class="arrow">→</span>
+          <span class="node up">官方渠道</span>
+        </div>
+        <div class="hint" id="priceLine">按 deepseek-chat 计价 · 倍率 1.0 · 回包 model = "my-chat"</div>
+      </div>
+    </section>
+  </div>
+
+  <aside class="side">
+    <section class="card">
+      <div class="card-body">
+        <h3>这条规则怎么生效</h3>
+        <p>解析发生在选渠道和计价之前。平台内部的模型名、计费名、日志里的 <code>model_name</code> 都是目录名；客户名只出现在回包与日志的 <code>request_model_name</code>。</p>
+        <ul>
+          <li>可用模型限制检查的是<b>解析后</b>的名字，别名绕不过白名单。</li>
+          <li>分组倍率不变，别名不影响价格。</li>
+          <li>渠道映射仍在其后，客户看不到上游叫法。</li>
+        </ul>
+        <div class="list-note"><span class="dot"></span><span>客户在 Cursor、Cherry Studio 里看到的是别名，因为 <code>/v1/models</code> 也按映射返回。</span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-body">
+        <h3>保存时校验什么</h3>
+        <ul>
+          <li>客户名：字母数字开头，允许 <code>. _ - /</code>，≤ 64 字</li>
+          <li>目标必须是目录里存在的模型</li>
+          <li>目标不能是另一个别名（禁止多跳）</li>
+          <li>启用了可用模型限制时，目标必须在限制内</li>
+          <li>客户名与平台模型同名 → 保存但提示遮蔽</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-body">
+        <h3>报错长什么样</h3>
+        <p class="mono" style="background:#f7f7f8;border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--fg-soft)">
+          model "my-chat" is not mapped on this key.<br>
+          This key maps 2 names; unmapped names are rejected.
+        </p>
+        <div class="list-note"><span class="dot warn"></span><span>所有报错都同时给客户名和目录名，客户不会看到自己没写过的模型。</span></div>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<script>
+const MODELS = {
+  "deepseek-chat":    { vendor: "DeepSeek", price: "$0.27" },
+  "deepseek-reasoner":{ vendor: "DeepSeek", price: "$0.55" },
+  "gpt-6-astra":      { vendor: "OpenAI",   price: "$2.50" },
+  "claude-4-test":    { vendor: "Anthropic",price: "$3.00" }
+};
+const state = {
+  enabled: true,
+  passthrough: false,
+  rows: [
+    { alias: "my-chat",   target: "deepseek-chat" },
+    { alias: "my-reason", target: "deepseek-reasoner" }
+  ]
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const rowsEl = $("#rows");
+
+function el(tag, attrs = {}, text) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else node.setAttribute(k, v);
+  }
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function render() {
+  rowsEl.innerHTML = "";
+  state.rows.forEach((row, i) => {
+    const tr = el("tr");
+    if (!row.alias.trim() || !MODELS[row.target]) tr.classList.add("err");
+
+    const tdK = el("td");
+    const input = el("input", { class: "input", value: row.alias, placeholder: "例如 my-chat" });
+    input.addEventListener("input", (e) => {
+      state.rows[i].alias = e.target.value;
+      const dup = state.rows.filter((r, j) => j !== i && r.alias.trim() === e.target.value.trim()).length > 0;
+      tr.classList.toggle("err", !e.target.value.trim() || dup);
+      refreshErr(tr, e.target.value.trim(), dup);
+      updatePreview();
+      updateCount();
+    });
+    tdK.appendChild(input);
+    if (!row.alias.trim()) tdK.appendChild(el("div", { class: "row-err" }, "客户名不能为空"));
+    tr.appendChild(tdK);
+
+    const tdV = el("td");
+    const sel = el("select");
+    for (const name of Object.keys(MODELS)) {
+      const opt = el("option", { value: name }, name);
+      if (name === row.target) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener("change", (e) => {
+      state.rows[i].target = e.target.value;
+      updatePreview();
+      render();
+    });
+    tdV.appendChild(sel);
+    const hint = el("div", { class: "hint" }, MODELS[row.target] ? MODELS[row.target].vendor + " · 目录内模型" : "");
+    tdV.appendChild(hint);
+    tr.appendChild(tdV);
+
+    tr.appendChild(el("td", { class: "col-p" }, (MODELS[row.target] || {}).price || "—"));
+
+    const tdX = el("td", { class: "col-x" });
+    const del = el("button", { class: "btn btn-ghost btn-sm" }, "删除");
+    del.addEventListener("click", () => { state.rows.splice(i, 1); render(); updatePreview(); updateCount(); });
+    tdX.appendChild(del);
+    tr.appendChild(tdX);
+
+    rowsEl.appendChild(tr);
+  });
+  updatePreview();
+  updateCount();
+  updateShadowWarn();
+}
+
+function refreshErr(tr, value, dup) {
+  const existing = tr.querySelector(".row-err");
+  if (existing) existing.remove();
+  if (!value) tr.appendChild(el("div", { class: "row-err" }, "客户名不能为空"));
+  else if (dup) tr.appendChild(el("div", { class: "row-err" }, "这个客户名已经存在"));
+}
+
+function updateCount() {
+  $("#count").textContent = state.rows.length + " 条";
+}
+
+function updateShadowWarn() {
+  const shadow = state.rows.some((r) => Object.prototype.hasOwnProperty.call(MODELS, r.alias.trim()));
+  $("#shadowWarn").classList.toggle("on", state.enabled && shadow);
+}
+
+function updatePreview() {
+  const first = state.rows[0] || { alias: "—", target: "" };
+  const target = first.target && MODELS[first.target] ? first.target : "—";
+  $("#codeAlias").textContent = first.alias || "—";
+  $("#chainAlias").textContent = first.alias || "—";
+  $("#chainTarget").textContent = target;
+  const m = MODELS[target];
+  $("#priceLine").textContent = m
+    ? `按 ${target} 计价 · ${m.price} / 1M 输入 · 倍率 1.0 · 回包 model = "${first.alias || "—"}"`
+    : "尚未选择目标模型";
+}
+
+$("#swEnable").addEventListener("click", (e) => {
+  state.enabled = !state.enabled;
+  e.currentTarget.setAttribute("aria-checked", String(state.enabled));
+  $("#mapCard").querySelector(".card-body").classList.toggle("off", !state.enabled);
+  updateShadowWarn();
+});
+
+$("#swPass").addEventListener("click", (e) => {
+  state.passthrough = !state.passthrough;
+  e.currentTarget.setAttribute("aria-checked", String(state.passthrough));
+});
+
+$("#addRow").addEventListener("click", () => {
+  state.rows.push({ alias: "", target: "deepseek-chat" });
+  render();
+  const inputs = rowsEl.querySelectorAll("input");
+  if (inputs.length) inputs[inputs.length - 1].focus();
+});
+
+$("#pasteJson").addEventListener("click", () => {
+  const sample = { "my-vision": "gpt-6-astra" };
+  const name = Object.keys(sample)[0];
+  if (state.rows.some((r) => r.alias === name)) return;
+  state.rows.push({ alias: name, target: sample[name] });
+  render();
+});
+
+$("#save").addEventListener("click", () => {
+  const bad = state.rows.filter((r) => !r.alias.trim() || !MODELS[r.target]);
+  if (state.enabled && bad.length) {
+    alert("有 " + bad.length + " 条映射不完整，先修好再保存。");
+    return;
+  }
+  alert("原型：这里会调用 PUT /api/token/ 并返回 warning（若有同名遮蔽）。");
+});
+
+$("#mapCard").querySelector(".card-body").classList.remove("off");
+render();
+</script>
+</body>
+</html>
