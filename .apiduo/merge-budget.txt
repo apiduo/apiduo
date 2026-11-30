@@ -25,7 +25,10 @@
 # 行）。执行体本身（prepareBuiltin、fetchBuiltinTask、parseBuiltinTaskResult）已搬进
 # 新文件 builtin_upstream.go，不在预算内 —— 这是本功能唯一可以「挪出去」的部分，
 # 剩下的分支压在 8001 适配器的既有方法里，替换不了。
+# 同日 +3 行：channel-form.ts 的 base_url 规则增加「内置驱动不适用」判定
+# （apiduo.cn 首测被这条规则拦住，渠道创建不了）。条件长在既有 APIDUO 块内，
+# 不新增块，但行数计入。
 files	267
 blocks	807
-added	11817
+added	11820
 deleted	3805
