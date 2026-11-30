@@ -407,6 +407,9 @@ export const channelFormSchema = z
       }
       if (
         advancedAsyncConfig &&
+        // 内置驱动自带端点，base URL 不参与构建上游地址。旧版本保存的渠道
+        // 里可能留着预设写进去的 submit/query 路径，那条规则对它们不成立。
+        !advancedAsyncConfig.upstream?.trim() &&
         !data.base_url?.trim() &&
         (advancedAsyncConfig.submit.upstream_path.startsWith('/') ||
           advancedAsyncConfig.query.upstream_path.startsWith('/'))

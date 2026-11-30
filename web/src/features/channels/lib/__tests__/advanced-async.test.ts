@@ -29,6 +29,7 @@ import {
   validateAdvancedAsyncConfig,
 } from '../advanced-async'
 import {
+  channelFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToUpdatePayload,
 } from '../channel-form'
@@ -250,5 +251,59 @@ describe('built-in upstream', () => {
     expect(
       parseAdvancedAsyncConfig(JSON.stringify(config))?.upstream_config
     ).toEqual({ bucket: 'kept', region: 'ap-guangzhou' })
+  })
+})
+
+describe('built-in upstream form rules', () => {
+  // 线上首测就卡在这里：内置驱动不用 base URL，但预设写进去的 submit 路径
+  // 触发了「使用上游路径时必须填 Base URL」，渠道根本创建不了。
+  test('a stale submit path does not require a base URL when a driver is set', () => {
+    const config = {
+      ...createAdvancedAsyncConfig(),
+      protocol: 'images',
+      upstream: 'mps',
+      upstream_config: { bucket: 'chaofen-1436636638', region: 'ap-guangzhou' },
+      incoming_paths: ['/async/v1/images/generations'],
+      submit: { upstream_path: '/v1/images/generations', method: 'POST' },
+      query: {
+        upstream_path: '/v1/images/generations/{task_id}',
+        method: 'GET',
+      },
+    }
+    const parsed = channelFormSchema.safeParse({
+      name: 'mps',
+      type: 8001,
+      status: 1,
+      base_url: '',
+      key: 'sk-test',
+      models: 'super-resolution',
+      group: ['default'],
+      advanced_async: JSON.stringify(config),
+    })
+    expect(parsed.success).toBe(true)
+  })
+
+  test('a custom channel still needs a base URL for relative upstream paths', () => {
+    const config = {
+      ...createAdvancedAsyncConfig(),
+      submit: { upstream_path: '/v1/video_generation', method: 'POST' },
+      query: { upstream_path: '/v1/query', method: 'GET' },
+    }
+    const parsed = channelFormSchema.safeParse({
+      name: 'custom',
+      type: 8001,
+      status: 1,
+      base_url: '',
+      key: 'sk-test',
+      models: 'm',
+      group: ['default'],
+      advanced_async: JSON.stringify(config),
+    })
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      expect(
+        parsed.error.issues.some((issue) => issue.path[0] === 'base_url')
+      ).toBe(true)
+    }
   })
 })

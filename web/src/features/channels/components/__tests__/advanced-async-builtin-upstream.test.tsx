@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 
 import { AdvancedAsyncEditorDialog } from '../dialogs/advanced-async-editor-dialog'
@@ -59,5 +60,66 @@ describe('AdvancedAsyncEditorDialog with a built-in upstream', () => {
     // 内置模式下 submit/query 由驱动提供，再摆一排空输入只会让人以为没配完。
     expect(screen.queryByText('Upstream submit')).toBeNull()
     expect(screen.queryByText('Field paths and status mapping')).toBeNull()
+  })
+
+  // 线上首测：选中驱动后表单立刻变红，提示 sync_bridge.max_wait_seconds
+  // 必须在 1..300 之间，而输入框是空的 —— 用户不知道该填什么。
+  test('turning the sync bridge on seeds a valid wait budget', async () => {
+    const user = userEvent.setup()
+    const withoutBridge = JSON.stringify({
+      ...JSON.parse(builtinValue),
+      sync_bridge: undefined,
+    })
+    render(
+      <AdvancedAsyncEditorDialog
+        open
+        onOpenChange={() => {}}
+        value={withoutBridge}
+        onSave={() => {}}
+      />
+    )
+    await user.click(screen.getByRole('switch', { name: 'Sync bridge' }))
+    const wait = screen.getByRole('spinbutton', { name: /Max wait/i })
+    expect((wait as HTMLInputElement).value).toBe('180')
+  })
+
+  // 预设会把 images 的上游路径写进 submit/query；内置模式下那两段不生效，
+  // 留着会触发「使用上游路径时必须填 Base URL」，渠道创建不了。
+  test('switching to the built-in driver clears the preset wire paths', async () => {
+    const user = userEvent.setup()
+    const custom = JSON.stringify({
+      protocol: 'images',
+      incoming_paths: ['/v1/images/generations/async'],
+      submit: { upstream_path: '/v1/images/generations', method: 'POST' },
+      query: {
+        upstream_path: '/v1/images/generations/{task_id}',
+        method: 'GET',
+        task_id_param: 'task_id',
+        task_id_location: 'path',
+      },
+      fields: { task_id_path: ['id'], status_path: ['status'] },
+    })
+    render(
+      <AdvancedAsyncEditorDialog
+        open
+        onOpenChange={() => {}}
+        value={custom}
+        onSave={() => {}}
+      />
+    )
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /Upstream driver/i }),
+      'mps'
+    )
+    await user.click(screen.getByRole('tab', { name: 'Full JSON' }))
+    const areas = Array.from(document.querySelectorAll('textarea'))
+    const json = areas
+      .map((area) => area.value)
+      .find((text) => text.startsWith('{'))
+    expect(json).toBeTruthy()
+    const parsed = JSON.parse(json as string)
+    expect(parsed.upstream).toBe('mps')
+    expect(parsed.submit.upstream_path).toBe('')
+    expect(parsed.query.upstream_path).toBe('')
   })
 })

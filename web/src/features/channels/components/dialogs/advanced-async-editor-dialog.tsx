@@ -131,7 +131,14 @@ export function AdvancedAsyncEditorDialog({
     patch: Partial<NonNullable<AdvancedAsyncConfig['sync_bridge']>>
   ) => {
     update({
-      sync_bridge: { enabled: true, ...(config.sync_bridge || {}), ...patch },
+      sync_bridge: {
+        enabled: true,
+        ...(config.sync_bridge || {}),
+        // 开桥必须带一个合法上限：留空时表单立刻变红，而输入框是空的，
+        // 没人知道该填什么。180 是入口读超时内的常用上限。
+        max_wait_seconds: config.sync_bridge?.max_wait_seconds ?? 180,
+        ...patch,
+      },
     })
   }
 
@@ -171,6 +178,11 @@ export function AdvancedAsyncEditorDialog({
     }
     // 内置驱动决定了报文形状，协议必须跟着走：MPS 只会出图。
     const base = applyAdvancedAsyncProtocol(config, 'images')
+    // 预设会把 images 的上游路径写进来，内置模式下那两段不生效。留着不但
+    // 误导，还会触发「使用上游路径时必须填 Base URL」——而内置驱动根本
+    // 不用 base URL（上线首测就卡在这里）。
+    base.submit = { ...base.submit, upstream_path: '' }
+    base.query = { ...base.query, upstream_path: '' }
     setProtocol('images')
     setConfig(
       normalizeAdvancedAsyncConfig({
@@ -676,6 +688,7 @@ export function AdvancedAsyncEditorDialog({
                   </p>
                 </div>
                 <Switch
+                  aria-label={t('Sync bridge')}
                   checked={Boolean(config.sync_bridge?.enabled)}
                   onCheckedChange={(checked) =>
                     updateSyncBridge({ enabled: checked })
