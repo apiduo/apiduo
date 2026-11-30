@@ -161,6 +161,22 @@ export interface AdvancedAsyncConfig {
   /** Built-in client shape: images | ark | custom. */
   protocol?: string
   /* APIDUO:image-async:END */
+  /* APIDUO:builtin-upstream:BEGIN */
+  /**
+   * Built-in upstream driver (e.g. mps). Empty means the custom submit/query
+   * below describe the wire format.
+   *
+   * Orthogonal to `protocol`: the protocol decides the client-facing shape,
+   * the upstream decides who the gateway talks to.
+   */
+  upstream?: string
+  /**
+   * The driver's own settings. Passed through verbatim — the panel knows the
+   * fields of a driver it ships, but a config written by a newer build must
+   * survive an older one saving the channel.
+   */
+  upstream_config?: Record<string, unknown>
+  /* APIDUO:builtin-upstream:END */
   incoming_paths?: string[]
   submit: AdvancedAsyncSubmit
   query: AdvancedAsyncQuery

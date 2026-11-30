@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<!--
+  apiduo 登录/注册改造原型（2026-11-30）
+  仅用于评审，不参与构建。
+
+  覆盖四个场景：登录（验证码/密码）、注册（手机号）、绑定手机号、状态矩阵。
+  视觉沿用线上 aurora 皮肤（skins.css 的 --al-* token），只加 tab 与三方入口。
+  落地位置：web/src/features/apiduo-login/index.tsx（壳）+ features/auth/sign-in（表单）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Apiduo · 登录注册改造原型</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:#05070c;color:#eaf0fa;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans SC",sans-serif;
+  font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased;
+}
+:root{
+  --bg:#05070c;
+  --surface:rgba(18,22,33,.92);
+  --field:rgba(255,255,255,.035);
+  --ink:#eaf0fa;
+  --ink2:#9aa8bf;
+  --ink3:#7f8da5;
+  --line:rgba(255,255,255,.1);
+  --accent:#7fa6ff;
+  --btn:linear-gradient(96deg,#3b62f6,#5a5cf3 48%,#7250f5);
+  --ok:#3ddc97;
+  --warn:#f5b544;
+  --err:#ff6b6b;
+  --wx:#07c160;
+  --r:11px;
+  --card-r:22px;
+}
+
+/* ── 原型工具条 ───────────────────────────────────────── */
+.proto-bar{
+  position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:18px;
+  padding:9px 20px;background:rgba(8,10,18,.92);backdrop-filter:blur(18px);
+  border-bottom:1px solid var(--line);font-size:12px;color:var(--ink3);
+}
+.proto-bar b{color:var(--ink2);font-weight:600;letter-spacing:.02em}
+.proto-bar .dot{width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block;margin-right:6px}
+.scenes{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+.scenes button{
+  border:1px solid transparent;background:transparent;color:var(--ink3);
+  font:inherit;font-size:12px;padding:5px 11px;border-radius:7px;cursor:pointer;
+}
+.scenes button:hover{color:var(--ink)}
+.scenes button[aria-selected="true"]{
+  background:rgba(127,166,255,.12);border-color:rgba(127,166,255,.28);color:#c9d8ff;
+}
+
+/* ── 页面骨架 ─────────────────────────────────────────── */
+.page{
+  position:relative;isolation:isolate;min-height:calc(100svh - 40px);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.bg{position:absolute;inset:0;z-index:-1;overflow:hidden}
+.orb{position:absolute;border-radius:50%;filter:blur(80px);opacity:.5}
+.orb.a{width:620px;height:620px;left:-180px;top:-220px;background:radial-gradient(circle,#2a4ad0,transparent 68%)}
+.orb.b{width:520px;height:520px;right:-120px;top:8%;background:radial-gradient(circle,#6c3ad6,transparent 68%)}
+.orb.c{width:460px;height:460px;left:38%;bottom:-260px;background:radial-gradient(circle,#1d7fa8,transparent 70%)}
+.grid{
+  position:absolute;inset:0;
+  background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),
+                   linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
+  background-size:56px 56px;
+  mask-image:radial-gradient(ellipse at 50% 32%,#000 32%,transparent 76%);
+}
+.vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 44%,transparent 34%,rgba(5,7,12,.82) 100%)}
+
+/* ── 顶栏 ─────────────────────────────────────────────── */
+.top{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:22px 40px;font-size:13px;
+}
+.lockup{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
+.mark{
+  width:34px;height:34px;border-radius:9px;flex:0 0 auto;
+  background:conic-gradient(from 210deg,#3b62f6,#7250f5,#38d9ee,#3b62f6);
+  display:grid;place-items:center;box-shadow:0 0 0 1px rgba(255,255,255,.14) inset;
+}
+.mark::after{content:"";width:13px;height:13px;border-radius:3px;background:#05070c}
+.name{font-weight:600;letter-spacing:-.01em}
+.tag{
+  font-size:9.5px;letter-spacing:.16em;color:var(--ink3);
+  border:1px solid var(--line);border-radius:5px;padding:2px 6px;
+}
+.nav{display:flex;align-items:center;gap:22px;color:var(--ink2)}
+.nav a{color:inherit;text-decoration:none}
+.nav .status{display:flex;align-items:center;gap:6px;color:var(--ink3);font-size:12px}
+.nav .status i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+
+/* ── 主区 ─────────────────────────────────────────────── */
+.main{
+  flex:1;display:grid;grid-template-columns:minmax(0,1fr) 452px;
+  gap:64px;align-items:center;padding:8px 64px 56px;max-width:1320px;width:100%;margin:0 auto;
+}
+.hero{max-width:560px}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:8px;margin:0 0 20px;
+  font-size:12px;color:var(--ink2);letter-spacing:.04em;
+}
+.eyebrow i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.eyebrow em{font-style:normal;color:var(--ink3)}
+h1{margin:0 0 18px;font-size:44px;line-height:1.18;letter-spacing:-.03em;font-weight:600}
+.grad{
+  background:linear-gradient(96deg,#8fb2ff,#b79cff 52%,#7fe6f5);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.lede{margin:0 0 30px;color:var(--ink2);font-size:15px;line-height:1.8}
+.flow{
+  border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.022);
+  padding:18px;margin-bottom:22px;
+}
+.flow-row{display:flex;align-items:center;gap:8px}
+.node{
+  display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ink2);
+  border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:rgba(255,255,255,.03);
+  white-space:nowrap;
+}
+.node i{width:5px;height:5px;border-radius:50%;background:var(--ink3)}
+.node i.a{background:#38d9ee}.node i.c{background:#b79cff}
+.node.core{border-color:rgba(127,166,255,.45);color:var(--ink);background:rgba(127,166,255,.1)}
+.rail{flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--line),transparent);position:relative}
+.spark{
+  position:absolute;top:-2px;width:5px;height:5px;border-radius:50%;background:var(--accent);
+  box-shadow:0 0 8px var(--accent);animation:run 2.6s linear infinite;
+}
+.spark.two{animation-delay:1.3s}
+@keyframes run{from{left:0;opacity:0}12%{opacity:1}88%{opacity:1}to{left:100%;opacity:0}}
+.flow-foot{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:11px;color:var(--ink3)}
+.flow-foot code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--ink2)}
+.ok{color:var(--ok)}
+.models{display:flex;flex-wrap:wrap;align-items:center;gap:9px;font-size:12px;color:var(--ink3)}
+.models span{display:inline-flex;align-items:center;gap:9px}
+.models i{width:3px;height:3px;border-radius:50%;background:var(--ink3);opacity:.5}
+
+/* ── 卡片 ─────────────────────────────────────────────── */
+.panel{position:relative}
+.pbrand{display:flex;align-items:center;gap:9px;margin-bottom:16px;padding-left:4px}
+.pbrand .mark{width:30px;height:30px;border-radius:8px}
+.card{
+  position:relative;border-radius:var(--card-r);border:1px solid var(--line);
+  background:var(--surface);backdrop-filter:blur(28px) saturate(130%);
+  box-shadow:0 30px 80px -32px rgba(0,0,0,.95);padding:28px;
+}
+.card[hidden]{display:none}
+.meta{
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:9.5px;letter-spacing:.14em;color:var(--ink3);margin-bottom:18px;
+}
+.live{display:flex;align-items:center;gap:5px;letter-spacing:.1em;color:var(--ok)}
+.live i{width:5px;height:5px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px var(--ok)}
+h2{margin:0 0 6px;font-size:22px;font-weight:600;letter-spacing:-.022em}
+.sub{margin:0 0 20px;color:var(--ink2);font-size:13px}
+
+/* 微信入口 */
+.wx-btn{
+  width:100%;display:flex;align-items:center;justify-content:center;gap:9px;
+  height:44px;border-radius:var(--r);cursor:pointer;font:inherit;font-size:14px;
+  border:1px solid rgba(7,193,96,.36);background:rgba(7,193,96,.09);color:#9df0c3;
+  transition:.18s;
+}
+.wx-btn:hover{background:rgba(7,193,96,.16);border-color:rgba(7,193,96,.6)}
+.wx-btn svg{flex:0 0 auto}
+.divider{display:flex;align-items:center;gap:12px;margin:16px 0 14px;color:var(--ink3);font-size:11px}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
+
+/* Tab */
+.tabs{
+  display:flex;gap:2px;padding:3px;border-radius:9px;background:rgba(255,255,255,.04);
+  border:1px solid var(--line);margin-bottom:18px;
+}
+.tabs button{
+  flex:1;border:0;background:transparent;color:var(--ink2);font:inherit;font-size:13px;
+  padding:7px 0;border-radius:7px;cursor:pointer;transition:.15s;
+}
+.tabs button[aria-selected="true"]{background:rgba(255,255,255,.09);color:var(--ink);box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
+
+/* 表单 */
+.field{margin-bottom:13px}
+.field label{display:block;font-size:12px;color:var(--ink2);margin-bottom:6px}
+.input{
+  width:100%;height:42px;border-radius:var(--r);border:1px solid var(--line);
+  background:var(--field);color:var(--ink);font:inherit;font-size:14px;padding:0 12px;outline:none;
+  transition:.15s;
+}
+.input::placeholder{color:#5d6982}
+.input:focus{border-color:rgba(127,166,255,.55);background:rgba(127,166,255,.06);box-shadow:0 0 0 3px rgba(127,166,255,.1)}
+.input.err{border-color:rgba(255,107,107,.6)}
+.input-wrap{position:relative;display:flex;align-items:center}
+.input-wrap .input{padding-left:52px}
+.cc{
+  position:absolute;left:12px;font-size:13px;color:var(--ink2);
+  padding-right:9px;border-right:1px solid var(--line);line-height:1;user-select:none;
+}
+.code-row{display:flex;gap:8px}
+.code-row .input{flex:1;letter-spacing:.28em;font-variant-numeric:tabular-nums}
+.ghost{
+  flex:0 0 116px;height:42px;border-radius:var(--r);border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--ink2);font:inherit;font-size:12.5px;cursor:pointer;
+  transition:.15s;
+}
+.ghost:hover:not(:disabled){border-color:rgba(127,166,255,.45);color:var(--ink)}
+.ghost:disabled{opacity:.5;cursor:not-allowed}
+.primary{
+  width:100%;height:44px;border-radius:var(--r);border:0;cursor:pointer;
+  background:var(--btn);color:#fff;font:inherit;font-size:14px;font-weight:600;letter-spacing:.01em;
+  display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;
+  box-shadow:0 10px 26px -12px rgba(90,92,243,.9);
+}
+.primary:hover{filter:brightness(1.07)}
+.primary:disabled{opacity:.65;cursor:wait}
+.primary.done{background:linear-gradient(96deg,#1f9d6b,#2fbf82)}
+.spinner{
+  width:15px;height:15px;border-radius:50%;border:2px solid rgba(255,255,255,.35);
+  border-top-color:#fff;animation:spin .7s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.legal{display:flex;align-items:flex-start;gap:8px;margin-top:14px;font-size:11.5px;color:var(--ink3);line-height:1.6}
+.legal input{margin:2px 0 0;accent-color:#5a5cf3;width:13px;height:13px;flex:0 0 auto}
+.legal a{color:var(--ink2);text-underline-offset:2px}
+.foot{margin:18px 0 0;text-align:center;font-size:12.5px;color:var(--ink3)}
+.foot a{color:#a9c2ff;text-decoration:none}
+.foot a:hover{text-decoration:underline}
+.alt-hint{margin:12px 0 0;font-size:11.5px;color:var(--warn);display:none}
+.alt-hint.on{display:block}
+
+/* 场景说明条 */
+.note{
+  margin-top:16px;padding:11px 13px;border-radius:10px;border:1px solid rgba(127,166,255,.24);
+  background:rgba(127,166,255,.07);font-size:11.5px;color:#b9c9ea;line-height:1.65;
+}
+.note b{color:#d6e2ff;font-weight:600}
+
+/* 绑定卡 */
+.avatar-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025);margin-bottom:18px}
+.avatar{width:38px;height:38px;border-radius:50%;background:conic-gradient(from 140deg,#3b62f6,#7250f5,#38d9ee);flex:0 0 auto}
+.avatar-meta strong{display:block;font-size:13px;font-weight:600}
+.avatar-meta span{font-size:11.5px;color:var(--ink3)}
+.badge{margin-left:auto;font-size:10px;color:var(--warn);border:1px solid rgba(245,181,68,.35);background:rgba(245,181,68,.1);padding:2px 7px;border-radius:5px}
+
+/* 矩阵：该场景独占整行，表格才有足够宽度 */
+.main.matrix-mode{grid-template-columns:minmax(0,1fr);max-width:900px;align-items:start}
+.main.matrix-mode .hero{display:none}
+.card.wide{width:100%}
+code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  color:#b9c9ea;background:rgba(255,255,255,.05);border:1px solid var(--line);
+  border-radius:4px;padding:1px 5px;
+}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:top}
+th{color:var(--ink3);font-weight:500;font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+td:first-child{color:var(--ink2);white-space:nowrap}
+th:nth-child(1),td:nth-child(1){width:27%}
+th:nth-child(2),td:nth-child(2){width:44%}
+.pill{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:20px;margin:0 3px 3px 0}
+.pill.on{color:#9df0c3;background:rgba(61,220,151,.12);border:1px solid rgba(61,220,151,.28)}
+.pill.off{color:#9aa8bf;background:rgba(255,255,255,.05);border:1px solid var(--line)}
+.pill.warn{color:#ffd08a;background:rgba(245,181,68,.12);border:1px solid rgba(245,181,68,.28)}
+
+/* 弹层 */
+.modal{
+  position:fixed;inset:0;z-index:80;display:none;place-items:center;
+  background:rgba(3,5,10,.72);backdrop-filter:blur(6px);padding:20px;
+}
+.modal.open{display:grid}
+.modal-box{
+  width:100%;max-width:360px;border-radius:20px;border:1px solid var(--line);
+  background:#0d1119;padding:26px;box-shadow:0 40px 100px -30px #000;text-align:center;
+}
+.modal-box h3{margin:0 0 6px;font-size:16px;font-weight:600}
+.modal-box p{margin:0 0 18px;font-size:12px;color:var(--ink3)}
+.qr{
+  width:188px;height:188px;margin:0 auto 14px;border-radius:12px;background:#fff;
+  padding:9px;position:relative;
+}
+.qr canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.qr-logo{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:34px;height:34px;border-radius:8px;background:#fff;display:grid;place-items:center;
+  box-shadow:0 0 0 3px #fff;
+}
+.qr-logo i{width:22px;height:22px;border-radius:5px;background:linear-gradient(140deg,#3b62f6,#7250f5);display:block}
+.qr-tip{font-size:10.5px;color:var(--ink3);margin:0 0 16px}
+.modal-close{
+  width:100%;height:38px;border-radius:9px;border:1px solid var(--line);background:transparent;
+  color:var(--ink2);font:inherit;font-size:13px;cursor:pointer;
+}
+.modal-close:hover{color:var(--ink);border-color:rgba(255,255,255,.2)}
+.wx-state{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;color:var(--ink3);margin-bottom:16px}
+.wx-state i{width:5px;height:5px;border-radius:50%;background:var(--warn);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
+
+/* toast */
+.toast{
+  position:fixed;left:50%;bottom:34px;transform:translate(-50%,14px);z-index:90;
+  padding:11px 18px;border-radius:10px;border:1px solid rgba(61,220,151,.3);
+  background:rgba(16,40,30,.94);color:#b8f5d6;font-size:13px;
+  opacity:0;pointer-events:none;transition:.24s;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* 响应式 */
+@media (max-width:1080px){
+  .main{grid-template-columns:1fr;gap:36px;padding:8px 28px 48px;max-width:520px}
+  .hero{display:none}
+  .top{padding:18px 24px}
+  .nav{display:none}
+}
+@media (max-width:520px){
+  .card{padding:22px 18px;border-radius:18px}
+  .proto-bar{font-size:11px;gap:8px;padding:8px 12px}
+  .proto-bar b{display:none}
+}
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <span><span class="dot"></span><b>原型 · 登录注册改造</b></span>
+  <span>流程可点，数据不落库</span>
+  <div class="scenes" role="tablist">
+    <button role="tab" aria-selected="true" data-scene="login">登录</button>
+    <button role="tab" aria-selected="false" data-scene="register">注册</button>
+    <button role="tab" aria-selected="false" data-scene="bind">绑定手机号</button>
+    <button role="tab" aria-selected="false" data-scene="matrix">状态矩阵</button>
+  </div>
+</div>
+
+<div class="page">
+  <div class="bg" aria-hidden="true">
+    <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+    <div class="grid"></div><div class="vig"></div>
+  </div>
+
+  <header class="top">
+    <a class="lockup" href="#" onclick="return false">
+      <span class="mark"></span>
+      <span class="name">Apiduo</span>
+      <span class="tag">AI GATEWAY</span>
+    </a>
+    <nav class="nav">
+      <a href="#" onclick="return false">文档</a>
+      <a href="#" onclick="return false">定价</a>
+      <span class="status"><i></i>服务正常</span>
+    </nav>
+  </header>
+
+  <main class="main">
+    <section class="hero">
+      <p class="eyebrow"><i></i>多模型统一接入<em>· 单一密钥</em></p>
+      <h1>一个密钥，<br><span class="grad">连通所有模型</span></h1>
+      <p class="lede">统一协议接入 40+ 主流大模型。<br>智能路由、故障转移，用量与费用实时可见。</p>
+
+      <div class="flow" aria-hidden="true">
+        <div class="flow-row">
+          <span class="node"><i class="a"></i>你的应用</span>
+          <span class="rail"><span class="spark"></span><span class="spark two"></span></span>
+          <span class="node core">统一路由</span>
+          <span class="rail"><span class="spark"></span><span class="spark two"></span></span>
+          <span class="node"><i class="c"></i>40+ 模型</span>
+        </div>
+        <div class="flow-foot">
+          <code>POST /v1/chat/completions</code>
+          <span class="ok">200</span><span>SSE</span>
+        </div>
+      </div>
+
+      <div class="models">
+        <span>OpenAI</span><span><i></i>Anthropic</span><span><i></i>Gemini</span>
+        <span><i></i>DeepSeek</span><span><i></i>Qwen</span><span><i></i>Grok</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="pbrand">
+        <span class="mark"></span>
+        <span class="name">Apiduo</span>
+      </div>
+
+      <!-- ══════════ 登录 ══════════ -->
+      <div class="card" id="scene-login">
+        <div class="meta">
+          <span>SECURE CHANNEL · TLS 1.3</span>
+          <span class="live"><i></i>ONLINE</span>
+        </div>
+
+        <h2>登录</h2>
+        <p class="sub">统一接入 40+ 模型，一个账号通行</p>
+
+        <button class="wx-btn" type="button" onclick="openWx()">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M9.2 3C5.2 3 2 5.7 2 9c0 1.9 1.1 3.6 2.8 4.7L4 16.2l2.6-1.3c.8.2 1.7.4 2.6.4h.7a5.7 5.7 0 0 1-.2-1.5c0-3.2 3.1-5.8 6.9-5.8h.6C16.5 5.1 13.2 3 9.2 3Zm-2.4 3.3a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z"/>
+            <path d="M22 13.9c0-2.7-2.6-4.9-5.9-4.9s-5.9 2.2-5.9 4.9 2.6 4.9 5.9 4.9c.7 0 1.4-.1 2-.3l2.1 1.1-.6-1.9C21 16.7 22 15.4 22 13.9Zm-7.9-1.4a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6Zm4 0a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6Z"/>
+          </svg>
+          微信扫码登录
+        </button>
+
+        <div class="divider">或使用账号</div>
+
+        <div class="tabs" role="tablist" aria-label="登录方式">
+          <button role="tab" aria-selected="true" onclick="switchMode('mobile', this)">验证码登录</button>
+          <button role="tab" aria-selected="false" onclick="switchMode('password', this)">密码登录</button>
+        </div>
+
+        <!-- 验证码 -->
+        <div id="mode-mobile">
+          <div class="field">
+            <label for="login-phone">手机号</label>
+            <div class="input-wrap">
+              <span class="cc">+86</span>
+              <input class="input" id="login-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入手机号" autocomplete="tel-national">
+            </div>
+          </div>
+          <div class="field">
+            <label for="login-code">验证码</label>
+            <div class="code-row">
+              <input class="input" id="login-code" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code">
+              <button class="ghost" id="btn-login-code" type="button" onclick="sendCode('login')">获取验证码</button>
+            </div>
+          </div>
+          <button class="primary" id="btn-login" type="button" onclick="submitLogin()">登录 / 注册</button>
+          <p class="alt-hint" id="hint-need-register">该手机号尚未注册，请切换到「注册」完成开通。</p>
+        </div>
+
+        <!-- 密码 -->
+        <div id="mode-password" hidden>
+          <div class="field">
+            <label for="login-user">用户名或邮箱</label>
+            <input class="input" id="login-user" type="text" placeholder="请输入用户名或邮箱" autocomplete="username">
+          </div>
+          <div class="field">
+            <label for="login-pass">密码</label>
+            <input class="input" id="login-pass" type="password" placeholder="请输入密码" autocomplete="current-password">
+          </div>
+          <button class="primary" type="button" onclick="demoDone('登录成功（原型演示）')">登录</button>
+          <p class="foot" style="margin-top:10px;text-align:right"><a href="#" onclick="return false">忘记密码？</a></p>
+        </div>
+
+        <div class="legal">
+          <input type="checkbox" id="agree-login" checked>
+          <label for="agree-login">我已阅读并同意 <a href="#" onclick="return false">服务条款</a> 与 <a href="#" onclick="return false">隐私政策</a>，同意按《个人信息保护法》处理手机号用于账号识别与安全验证。</label>
+        </div>
+
+        <p class="foot">还没有账号？<a href="#" onclick="showScene('register');return false">立即注册</a></p>
+
+        <div class="note">
+          <b>原型说明</b>：验证码登录默认排在密码前，因为国内用户不记用户名；密码入口保留在第二个 tab，
+          老用户不受影响。微信按钮只在后台配置了开放平台 AppID 后出现。
+        </div>
+      </div>
+
+      <!-- ══════════ 注册 ══════════ -->
+      <div class="card" id="scene-register" hidden>
+        <div class="meta">
+          <span>CREATE ACCOUNT</span>
+          <span class="live"><i></i>OPEN</span>
+        </div>
+
+        <h2>创建账号</h2>
+        <p class="sub">手机号验证后即可使用，无需邮箱</p>
+
+        <div class="field">
+          <label for="reg-phone">手机号</label>
+          <div class="input-wrap">
+            <span class="cc">+86</span>
+            <input class="input" id="reg-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入手机号" autocomplete="tel-national">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="reg-code">验证码</label>
+          <div class="code-row">
+            <input class="input" id="reg-code" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code">
+            <button class="ghost" id="btn-reg-code" type="button" onclick="sendCode('register')">获取验证码</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="reg-invite">邀请码 <span style="color:#5d6982">（选填）</span></label>
+          <input class="input" id="reg-invite" type="text" placeholder="填写邀请码可获额外额度">
+        </div>
+
+        <div class="field">
+          <label for="reg-pass">设置密码 <span style="color:#5d6982">（选填，用于验证码不可用时登录）</span></label>
+          <input class="input" id="reg-pass" type="password" placeholder="至少 8 位，建议包含大小写与数字" autocomplete="new-password">
+        </div>
+
+        <button class="primary" type="button" onclick="submitRegister()">注册并登录</button>
+
+        <div class="legal">
+          <input type="checkbox" id="agree-reg">
+          <label for="agree-reg">我已阅读并同意 <a href="#" onclick="return false">服务条款</a> 与 <a href="#" onclick="return false">隐私政策</a>，并授权使用该手机号作为账号凭证。</label>
+        </div>
+
+        <p class="foot">已有账号？<a href="#" onclick="showScene('login');return false">去登录</a></p>
+
+        <div class="note">
+          <b>为什么密码是选填</b>：验证码登录是主路径，密码只在短信通道故障时兜底。
+          如果强制定密码，注册转化会掉一截；但完全不留密码，通道故障时用户就进不来。
+        </div>
+      </div>
+
+      <!-- ══════════ 绑定 ══════════ -->
+      <div class="card" id="scene-bind" hidden>
+        <div class="meta">
+          <span>ACCOUNT SECURITY</span>
+          <span class="live" style="color:var(--warn)"><i style="background:var(--warn);box-shadow:0 0 7px var(--warn)"></i>ACTION REQUIRED</span>
+        </div>
+
+        <h2>绑定手机号</h2>
+        <p class="sub">用于账号找回、异常登录提醒与实名制要求</p>
+
+        <div class="avatar-row">
+          <span class="avatar"></span>
+          <span class="avatar-meta">
+            <strong>微信用户 · 阿杰</strong>
+            <span>通过微信扫码创建，尚未绑定手机号</span>
+          </span>
+          <span class="badge">未实名</span>
+        </div>
+
+        <div class="field">
+          <label for="bind-phone">手机号</label>
+          <div class="input-wrap">
+            <span class="cc">+86</span>
+            <input class="input" id="bind-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入手机号" autocomplete="tel-national">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="bind-code">验证码</label>
+          <div class="code-row">
+            <input class="input" id="bind-code" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code">
+            <button class="ghost" id="btn-bind-code" type="button" onclick="sendCode('bind')">获取验证码</button>
+          </div>
+        </div>
+
+        <button class="primary" type="button" onclick="submitBind()">确认绑定</button>
+
+        <div class="note">
+          <b>绑定即合并的唯一入口</b>：如果该手机号已存在账号，不静默接管，而是提示「该手机号已绑定其他账号」并给申诉入口。
+          合并只能由用户显式确认，避免账号接管。
+        </div>
+      </div>
+
+      <!-- ══════════ 矩阵 ══════════ -->
+      <div class="card wide" id="scene-matrix" hidden>
+        <div class="meta">
+          <span>BEHAVIOR SPEC</span>
+          <span>后台开关 → 前端表现</span>
+        </div>
+        <h2>状态矩阵</h2>
+        <p class="sub">入口只按服务端状态渲染，未配置就不出现，避免「点了报错」</p>
+        <table>
+          <thead>
+            <tr><th>开关组合</th><th>登录页</th><th>注册入口</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>全部开启</td>
+              <td><span class="pill on">验证码 tab（默认）</span><span class="pill on">密码 tab</span><span class="pill on">微信按钮</span></td>
+              <td><span class="pill on">显示</span></td>
+            </tr>
+            <tr>
+              <td>关闭手机登录</td>
+              <td><span class="pill on">密码 tab（默认）</span><span class="pill off">无验证码</span><span class="pill on">微信按钮</span></td>
+              <td><span class="pill on">显示</span></td>
+            </tr>
+            <tr>
+              <td>关闭注册</td>
+              <td><span class="pill on">验证码 tab</span><span class="pill on">密码 tab</span></td>
+              <td><span class="pill off">隐藏链接</span><span class="pill off">注册页中断</span></td>
+            </tr>
+            <tr>
+              <td>自用模式开启<br><span style="color:#5d6982">（当前 jieapi.com 现状）</span></td>
+              <td><span class="pill on">正常</span></td>
+              <td><span class="pill warn">被连带隐藏 · 待解耦</span></td>
+            </tr>
+            <tr>
+              <td>短信通道故障</td>
+              <td><span class="pill warn">验证码 tab 置灰</span><span class="pill on">密码 tab 兜底</span></td>
+              <td><span class="pill warn">提示稍后再试</span></td>
+            </tr>
+            <tr>
+              <td>未配置微信 AppID</td>
+              <td><span class="pill off">不显示微信按钮</span></td>
+              <td><span class="pill off">不显示微信注册</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="note" style="margin-top:18px">
+          <b>关键修复</b>：注册入口只应由 <code>register_enabled</code> 决定。
+          现在的条件是 <code>!self_use_mode_enabled &amp;&amp; register_enabled !== false</code>，
+          两个语义不同的开关被串在一起，才有了「页面怎么没了」。
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 微信扫码弹层 -->
+<div class="modal" id="wx-modal" onclick="if(event.target===this)closeWx()">
+  <div class="modal-box">
+    <h3>微信扫码登录</h3>
+    <p>使用微信扫描二维码，并在手机上确认</p>
+    <div class="qr"><canvas id="qr-canvas" width="170" height="170"></canvas><span class="qr-logo"><i></i></span></div>
+    <p class="qr-tip">示意图形，不可扫描</p>
+    <div class="wx-state"><i></i>等待扫码…</div>
+    <button class="modal-close" type="button" onclick="closeWx()">取消</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ── 场景切换 ─────────────────────────────── */
+  var scenes = ['login', 'register', 'bind', 'matrix'];
+  function showScene(name) {
+    scenes.forEach(function (key) {
+      var card = document.getElementById('scene-' + key);
+      if (card) card.hidden = key !== name;
+    });
+    document.querySelector('.main').classList.toggle('matrix-mode', name === 'matrix');
+    document.querySelectorAll('.scenes button').forEach(function (btn) {
+      btn.setAttribute('aria-selected', String(btn.dataset.scene === name));
+    });
+  }
+  window.showScene = showScene;
+  document.querySelectorAll('.scenes button').forEach(function (btn) {
+    btn.addEventListener('click', function () { showScene(btn.dataset.scene); });
+  });
+
+  /* ── 登录方式切换 ─────────────────────────── */
+  window.switchMode = function (mode, btn) {
+    document.getElementById('mode-mobile').hidden = mode !== 'mobile';
+    document.getElementById('mode-password').hidden = mode !== 'password';
+    btn.parentNode.querySelectorAll('button').forEach(function (b) {
+      b.setAttribute('aria-selected', String(b === btn));
+    });
+  };
+
+  /* ── 手机号校验 ───────────────────────────── */
+  function validPhone(value) {
+    return /^1[3-9]\d{9}$/.test(value.trim());
+  }
+  function markInvalid(input, invalid) {
+    input.classList.toggle('err', invalid);
+  }
+
+  /* ── 发码倒计时 ───────────────────────────── */
+  var timer = null;
+  window.sendCode = function (scene) {
+    var phoneInput = document.getElementById(
+      scene === 'login' ? 'login-phone' : scene === 'register' ? 'reg-phone' : 'bind-phone'
+    );
+    var btn = document.getElementById('btn-' + scene + '-code');
+
+    if (!validPhone(phoneInput.value)) {
+      markInvalid(phoneInput, true);
+      phoneInput.focus();
+      return;
+    }
+    markInvalid(phoneInput, false);
+
+    if (btn.disabled) return;
+    btn.disabled = true;
+    var left = 60;
+    btn.textContent = left + 's 后重发';
+    toast('验证码已发送（原型演示，未真实下发）');
+
+    timer = setInterval(function () {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(timer);
+        btn.disabled = false;
+        btn.textContent = '获取验证码';
+      } else {
+        btn.textContent = left + 's 后重发';
+      }
+    }, 1000);
+  };
+
+  /* ── 提交 ─────────────────────────────────── */
+  function fail(input, msg) {
+    markInvalid(input, true);
+    input.focus();
+    toast(msg, true);
+  }
+
+  window.submitLogin = function () {
+    var phone = document.getElementById('login-phone');
+    var code = document.getElementById('login-code');
+    var agree = document.getElementById('agree-login');
+
+    if (!validPhone(phone.value)) return fail(phone, '请输入正确的手机号');
+    if (!/^\d{6}$/.test(code.value.trim())) return fail(code, '请输入 6 位验证码');
+    if (!agree.checked) return toast('请先阅读并同意服务条款', true);
+
+    // 演示：尾号 0000 视为未注册，触发引导
+    if (/0000$/.test(phone.value)) {
+      document.getElementById('hint-need-register').classList.add('on');
+      toast('该手机号尚未注册', true);
+      return;
+    }
+    demoDone('登录成功（原型演示）');
+  };
+
+  window.submitRegister = function () {
+    var phone = document.getElementById('reg-phone');
+    var code = document.getElementById('reg-code');
+    var agree = document.getElementById('agree-reg');
+
+    if (!validPhone(phone.value)) return fail(phone, '请输入正确的手机号');
+    if (!/^\d{6}$/.test(code.value.trim())) return fail(code, '请输入 6 位验证码');
+    if (!agree.checked) return toast('请先阅读并同意服务条款', true);
+    demoDone('注册成功，正在进入控制台（原型演示）');
+  };
+
+  window.submitBind = function () {
+    var phone = document.getElementById('bind-phone');
+    var code = document.getElementById('bind-code');
+
+    if (!validPhone(phone.value)) return fail(phone, '请输入正确的手机号');
+    if (!/^\d{6}$/.test(code.value.trim())) return fail(code, '请输入 6 位验证码');
+    demoDone('绑定成功，已同步为实名账号（原型演示）');
+  };
+
+  function demoDone(message) {
+    var buttons = document.querySelectorAll('.primary');
+    buttons.forEach(function (b) { b.disabled = true; });
+    setTimeout(function () {
+      buttons.forEach(function (b) { b.disabled = false; });
+      toast(message);
+    }, 800);
+  }
+
+  /* ── 微信弹层 ─────────────────────────────── */
+  window.openWx = function () {
+    document.getElementById('wx-modal').classList.add('open');
+    drawQr();
+  };
+  window.closeWx = function () {
+    document.getElementById('wx-modal').classList.remove('open');
+  };
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeWx();
+  });
+
+  /* 伪二维码：固定种子，三个定位角，中间被 logo 覆盖 */
+  function drawQr() {
+    var canvas = document.getElementById('qr-canvas');
+    var ctx = canvas.getContext('2d');
+    var n = 25, size = canvas.width / n;
+    var seed = 20261130;
+    function rnd() {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    }
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#0b0e15';
+
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        var inCorner =
+          (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
+        if (inCorner) continue;
+        if (rnd() > 0.52) ctx.fillRect(x * size, y * size, size, size);
+      }
+    }
+    // 三个定位角
+    [[0, 0], [n - 7, 0], [0, n - 7]].forEach(function (p) {
+      var ox = p[0] * size, oy = p[1] * size;
+      ctx.fillStyle = '#0b0e15';
+      ctx.fillRect(ox, oy, size * 7, size * 7);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(ox + size, oy + size, size * 5, size * 5);
+      ctx.fillStyle = '#0b0e15';
+      ctx.fillRect(ox + size * 2, oy + size * 2, size * 3, size * 3);
+    });
+  }
+
+  /* ── toast ────────────────────────────────── */
+  var toastTimer = null;
+  function toast(message, isError) {
+    var el = document.getElementById('toast');
+    el.textContent = message;
+    el.style.borderColor = isError ? 'rgba(255,107,107,.34)' : 'rgba(61,220,151,.3)';
+    el.style.background = isError ? 'rgba(46,18,18,.95)' : 'rgba(16,40,30,.94)';
+    el.style.color = isError ? '#ffc4c4' : '#b8f5d6';
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2400);
+  }
+  window.toast = toast;
+})();
+</script>
+</body>
+</html>

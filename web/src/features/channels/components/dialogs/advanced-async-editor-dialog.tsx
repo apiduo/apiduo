@@ -34,7 +34,9 @@ import {
   ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS,
   ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS,
   ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS,
+  ADVANCED_ASYNC_UPSTREAMS,
   applyAdvancedAsyncProtocol,
+  createMPSUpstreamConfig,
   createAdvancedAsyncConfig,
   detectAdvancedAsyncProtocol,
   formatPathInput,
@@ -147,6 +149,38 @@ export function AdvancedAsyncEditorDialog({
     if (target === 'submit') updateSubmit({ auth: next })
     else updateQuery({ auth: next })
   }
+
+  // APIDUO:builtin-upstream:BEGIN
+  const builtinUpstream = (config.upstream || '').trim()
+  const mpsConfig = (config.upstream_config || {}) as Record<string, unknown>
+  const mpsText = (key: string) => String(mpsConfig[key] ?? '')
+  const mpsNumber = (key: string) => {
+    const raw = mpsConfig[key]
+    return typeof raw === 'number' ? raw : ''
+  }
+
+  const updateUpstreamConfig = (patch: Record<string, unknown>) => {
+    update({ upstream_config: { ...mpsConfig, ...patch } })
+  }
+
+  const selectUpstream = (next: string) => {
+    if (!next) {
+      // 切回自定义：配置块保留，运营切回来不用重填。
+      update({ upstream: undefined })
+      return
+    }
+    // 内置驱动决定了报文形状，协议必须跟着走：MPS 只会出图。
+    const base = applyAdvancedAsyncProtocol(config, 'images')
+    setProtocol('images')
+    setConfig(
+      normalizeAdvancedAsyncConfig({
+        ...base,
+        upstream: next,
+        upstream_config: config.upstream_config || createMPSUpstreamConfig(),
+      })
+    )
+  }
+  // APIDUO:builtin-upstream:END
 
   const selectProtocol = (next: AdvancedAsyncProtocol) => {
     setProtocol(next)
@@ -323,124 +357,312 @@ export function AdvancedAsyncEditorDialog({
             </Field>
           </section>
 
-          <section className='space-y-3'>
-            <h3 className='text-sm font-medium'>{t('Upstream submit')}</h3>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Paths join the channel base URL; a full http(s) URL overrides it.'
+          {/* APIDUO:builtin-upstream:BEGIN */}
+          <section className='space-y-3 rounded-lg border p-3'>
+            <Field
+              label={t('Upstream driver')}
+              hint={t(
+                'A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.'
               )}
-            </p>
-            <div className='grid gap-3 sm:grid-cols-2'>
-              <Field label={t('Upstream path')}>
-                <input
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                  value={config.submit.upstream_path}
-                  placeholder='/v1/video_generation'
-                  onChange={(event) =>
-                    updateSubmit({ upstream_path: event.target.value })
-                  }
-                />
-              </Field>
-              <Field label={t('Method')}>
-                <select
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                  value={config.submit.method || 'POST'}
-                  onChange={(event) =>
-                    updateSubmit({ method: event.target.value })
-                  }
-                >
-                  {SUBMIT_METHODS.map((method) => (
-                    <option key={method} value={method}>
-                      {method}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={t('Content type')}>
-                <select
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                  value={config.submit.content_type || 'json'}
-                  onChange={(event) =>
-                    updateSubmit({ content_type: event.target.value })
-                  }
-                >
-                  {CONTENT_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {type}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <AuthEditor
-              auth={config.submit.auth}
-              onChange={(patch) => updateAuth('submit', patch)}
-              label={t('Submit auth')}
-            />
-          </section>
-
-          <section className='space-y-3'>
-            <h3 className='text-sm font-medium'>{t('Upstream query')}</h3>
-            <div className='grid gap-3 sm:grid-cols-2'>
-              <Field
-                label={t('Upstream path')}
-                hint={t('Use {task_id} to place the id in the path')}
+            >
+              <select
+                className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                value={builtinUpstream}
+                onChange={(event) => selectUpstream(event.target.value)}
               >
-                <input
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                  value={config.query.upstream_path}
-                  placeholder='/v1/query/video_generation'
-                  onChange={(event) =>
-                    updateQuery({ upstream_path: event.target.value })
-                  }
-                />
-              </Field>
-              <Field label={t('Method')}>
-                <select
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                  value={config.query.method || 'GET'}
-                  onChange={(event) =>
-                    updateQuery({ method: event.target.value })
-                  }
-                >
-                  {QUERY_METHODS.map((method) => (
-                    <option key={method} value={method}>
-                      {method}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={t('Task id location')}>
-                <select
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                  value={config.query.task_id_location || 'query'}
-                  onChange={(event) =>
-                    updateQuery({ task_id_location: event.target.value })
-                  }
-                >
-                  {TASK_ID_LOCATIONS.map((location) => (
-                    <option key={location} value={location}>
-                      {location}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={t('Task id parameter')}>
-                <input
-                  className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                  value={config.query.task_id_param || 'task_id'}
-                  onChange={(event) =>
-                    updateQuery({ task_id_param: event.target.value })
-                  }
-                />
-              </Field>
-            </div>
-            <AuthEditor
-              auth={config.query.auth}
-              onChange={(patch) => updateAuth('query', patch)}
-              label={t('Query auth')}
-            />
+                {ADVANCED_ASYNC_UPSTREAMS.map((candidate) => (
+                  <option key={candidate.value} value={candidate.value}>
+                    {t(candidate.label)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {builtinUpstream ? (
+              <>
+                <div className='bg-muted/40 text-muted-foreground space-y-0.5 rounded-md border p-2.5 font-mono text-xs'>
+                  <div>mps.tencentcloudapi.com</div>
+                  <div>ProcessImage · DescribeImageTaskDetail · 2019-06-12</div>
+                  <div>
+                    TC3-HMAC-SHA256 · {t('channel key as secretId|secretKey')}
+                  </div>
+                </div>
+                {builtinUpstream === 'mps' ? (
+                  <div className='grid gap-3 sm:grid-cols-2'>
+                    <Field
+                      label={t('COS bucket')}
+                      hint={t(
+                        'The upstream only reads objects from COS, so the gateway uploads the input first. The bucket must belong to the same account and region.'
+                      )}
+                    >
+                      <input
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                        value={mpsText('bucket')}
+                        placeholder='chaofen-1436636638'
+                        onChange={(event) =>
+                          updateUpstreamConfig({ bucket: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Bucket region')}
+                      hint={t('Must match where the bucket lives')}
+                    >
+                      <input
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                        value={mpsText('region')}
+                        placeholder='ap-guangzhou'
+                        onChange={(event) =>
+                          updateUpstreamConfig({ region: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Output bucket')}
+                      hint={t('Defaults to the input bucket')}
+                    >
+                      <input
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                        value={mpsText('output_bucket')}
+                        onChange={(event) =>
+                          updateUpstreamConfig({
+                            output_bucket: event.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Output region')}
+                      hint={t('Defaults to the input region')}
+                    >
+                      <input
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                        value={mpsText('output_region')}
+                        onChange={(event) =>
+                          updateUpstreamConfig({
+                            output_region: event.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Object prefix')}
+                      hint={t(
+                        'Every request writes a unique key under this prefix; the result is written back to the same key'
+                      )}
+                    >
+                      <input
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                        value={mpsText('object_prefix')}
+                        placeholder='apiduo/sr/'
+                        onChange={(event) =>
+                          updateUpstreamConfig({
+                            object_prefix: event.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field label={t('Enhancement type')}>
+                      <select
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                        value={mpsText('sr_type') || 'standard'}
+                        onChange={(event) =>
+                          updateUpstreamConfig({ sr_type: event.target.value })
+                        }
+                      >
+                        <option value='standard'>standard</option>
+                        <option value='ultra'>ultra</option>
+                      </select>
+                    </Field>
+                    <Field
+                      label={t('Max magnify')}
+                      hint={t('Requests above this are rejected locally')}
+                    >
+                      <input
+                        type='number'
+                        min={1}
+                        max={10}
+                        step={0.5}
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                        value={mpsNumber('percent_max')}
+                        placeholder='10'
+                        onChange={(event) =>
+                          updateUpstreamConfig({
+                            percent_max: event.target.value
+                              ? Number(event.target.value)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Max input edge')}
+                      hint={t(
+                        'An input already at the target is delivered without an upstream call. 0 disables the check.'
+                      )}
+                    >
+                      <input
+                        type='number'
+                        min={0}
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                        value={mpsNumber('max_input_edge')}
+                        placeholder='0'
+                        onChange={(event) =>
+                          updateUpstreamConfig({
+                            max_input_edge: event.target.value
+                              ? Number(event.target.value)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t('Max input bytes')}
+                      hint={t('0 disables the check')}
+                    >
+                      <input
+                        type='number'
+                        min={0}
+                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                        value={mpsNumber('max_input_bytes')}
+                        placeholder='0'
+                        onChange={(event) =>
+                          updateUpstreamConfig({
+                            max_input_bytes: event.target.value
+                              ? Number(event.target.value)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
           </section>
+          {/* APIDUO:builtin-upstream:END */}
+
+          {builtinUpstream ? null : (
+            <>
+              <section className='space-y-3'>
+                <h3 className='text-sm font-medium'>{t('Upstream submit')}</h3>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Paths join the channel base URL; a full http(s) URL overrides it.'
+                  )}
+                </p>
+                <div className='grid gap-3 sm:grid-cols-2'>
+                  <Field label={t('Upstream path')}>
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={config.submit.upstream_path}
+                      placeholder='/v1/video_generation'
+                      onChange={(event) =>
+                        updateSubmit({ upstream_path: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field label={t('Method')}>
+                    <select
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={config.submit.method || 'POST'}
+                      onChange={(event) =>
+                        updateSubmit({ method: event.target.value })
+                      }
+                    >
+                      {SUBMIT_METHODS.map((method) => (
+                        <option key={method} value={method}>
+                          {method}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={t('Content type')}>
+                    <select
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={config.submit.content_type || 'json'}
+                      onChange={(event) =>
+                        updateSubmit({ content_type: event.target.value })
+                      }
+                    >
+                      {CONTENT_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                <AuthEditor
+                  auth={config.submit.auth}
+                  onChange={(patch) => updateAuth('submit', patch)}
+                  label={t('Submit auth')}
+                />
+              </section>
+
+              <section className='space-y-3'>
+                <h3 className='text-sm font-medium'>{t('Upstream query')}</h3>
+                <div className='grid gap-3 sm:grid-cols-2'>
+                  <Field
+                    label={t('Upstream path')}
+                    hint={t('Use {task_id} to place the id in the path')}
+                  >
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={config.query.upstream_path}
+                      placeholder='/v1/query/video_generation'
+                      onChange={(event) =>
+                        updateQuery({ upstream_path: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field label={t('Method')}>
+                    <select
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={config.query.method || 'GET'}
+                      onChange={(event) =>
+                        updateQuery({ method: event.target.value })
+                      }
+                    >
+                      {QUERY_METHODS.map((method) => (
+                        <option key={method} value={method}>
+                          {method}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={t('Task id location')}>
+                    <select
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={config.query.task_id_location || 'query'}
+                      onChange={(event) =>
+                        updateQuery({ task_id_location: event.target.value })
+                      }
+                    >
+                      {TASK_ID_LOCATIONS.map((location) => (
+                        <option key={location} value={location}>
+                          {location}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={t('Task id parameter')}>
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={config.query.task_id_param || 'task_id'}
+                      onChange={(event) =>
+                        updateQuery({ task_id_param: event.target.value })
+                      }
+                    />
+                  </Field>
+                </div>
+                <AuthEditor
+                  auth={config.query.auth}
+                  onChange={(patch) => updateAuth('query', patch)}
+                  label={t('Query auth')}
+                />
+              </section>
+            </>
+          )}
 
           {protocol === 'images' ? (
             <section className='space-y-3'>
@@ -576,93 +798,97 @@ export function AdvancedAsyncEditorDialog({
             </div>
           </section>
 
-          <section className='rounded-lg border'>
-            <button
-              type='button'
-              onClick={() => setAdvancedOpen((current) => !current)}
-              className='flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left'
-            >
-              <span className='flex items-center gap-2 text-sm font-medium'>
-                {advancedOpen ? (
-                  <ChevronDown className='h-4 w-4' />
-                ) : (
-                  <ChevronRight className='h-4 w-4' />
-                )}
-                {t('Field paths and status mapping')}
-              </span>
-              <span className='text-muted-foreground text-xs'>
-                {t('{{count}} configured', { count: fieldCount })}
-              </span>
-            </button>
-            {advancedOpen ? (
-              <div className='space-y-3 border-t px-3 py-3'>
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    'Dot-separated paths into the vendor JSON, e.g. data.task.id'
+          {builtinUpstream ? null : (
+            <section className='rounded-lg border'>
+              <button
+                type='button'
+                onClick={() => setAdvancedOpen((current) => !current)}
+                className='flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left'
+              >
+                <span className='flex items-center gap-2 text-sm font-medium'>
+                  {advancedOpen ? (
+                    <ChevronDown className='h-4 w-4' />
+                  ) : (
+                    <ChevronRight className='h-4 w-4' />
                   )}
-                </p>
-                <div className='grid gap-3 sm:grid-cols-2'>
-                  <TaskIDPathField
-                    label={t('Task id path')}
-                    value={
-                      config.fields.task_id_paths?.length
-                        ? config.fields.task_id_paths
-                        : [config.fields.task_id_path].filter(
-                            (path) => (path || []).length > 0
-                          )
-                    }
-                    onChange={(paths) =>
-                      updateFields({
-                        task_id_path: paths[0] || [],
-                        task_id_paths: paths.length > 1 ? paths : undefined,
-                      })
-                    }
-                  />
-                  <PathField
-                    label={t('Status path')}
-                    value={config.fields.status_path}
-                    onChange={(path) => updateFields({ status_path: path })}
-                    placeholder='status'
-                  />
-                  <PathField
-                    label={t('Result URL path')}
-                    value={config.fields.result_url_path}
-                    onChange={(path) => updateFields({ result_url_path: path })}
-                    placeholder='content.video_url'
-                  />
-                  <PathField
-                    label={t('Progress path')}
-                    value={config.fields.progress_path}
-                    onChange={(path) => updateFields({ progress_path: path })}
-                    placeholder='progress'
-                  />
-                  <PathField
-                    label={t('Error path')}
-                    value={config.fields.error_path}
-                    onChange={(path) => updateFields({ error_path: path })}
-                    placeholder='error.message'
-                  />
+                  {t('Field paths and status mapping')}
+                </span>
+                <span className='text-muted-foreground text-xs'>
+                  {t('{{count}} configured', { count: fieldCount })}
+                </span>
+              </button>
+              {advancedOpen ? (
+                <div className='space-y-3 border-t px-3 py-3'>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Dot-separated paths into the vendor JSON, e.g. data.task.id'
+                    )}
+                  </p>
+                  <div className='grid gap-3 sm:grid-cols-2'>
+                    <TaskIDPathField
+                      label={t('Task id path')}
+                      value={
+                        config.fields.task_id_paths?.length
+                          ? config.fields.task_id_paths
+                          : [config.fields.task_id_path].filter(
+                              (path) => (path || []).length > 0
+                            )
+                      }
+                      onChange={(paths) =>
+                        updateFields({
+                          task_id_path: paths[0] || [],
+                          task_id_paths: paths.length > 1 ? paths : undefined,
+                        })
+                      }
+                    />
+                    <PathField
+                      label={t('Status path')}
+                      value={config.fields.status_path}
+                      onChange={(path) => updateFields({ status_path: path })}
+                      placeholder='status'
+                    />
+                    <PathField
+                      label={t('Result URL path')}
+                      value={config.fields.result_url_path}
+                      onChange={(path) =>
+                        updateFields({ result_url_path: path })
+                      }
+                      placeholder='content.video_url'
+                    />
+                    <PathField
+                      label={t('Progress path')}
+                      value={config.fields.progress_path}
+                      onChange={(path) => updateFields({ progress_path: path })}
+                      placeholder='progress'
+                    />
+                    <PathField
+                      label={t('Error path')}
+                      value={config.fields.error_path}
+                      onChange={(path) => updateFields({ error_path: path })}
+                      placeholder='error.message'
+                    />
+                  </div>
+                  <Field
+                    label={t('Status mapping')}
+                    hint={t(
+                      'One vendor status per line: vendor = GATEWAY_STATUS'
+                    )}
+                  >
+                    <textarea
+                      className='border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 font-mono text-sm'
+                      value={formatStatusMapInput(config.fields.status_map)}
+                      placeholder={'succeeded = SUCCESS\nfailed = FAILURE'}
+                      onChange={(event) =>
+                        updateFields({
+                          status_map: parseStatusMapInput(event.target.value),
+                        })
+                      }
+                    />
+                  </Field>
                 </div>
-                <Field
-                  label={t('Status mapping')}
-                  hint={t(
-                    'One vendor status per line: vendor = GATEWAY_STATUS'
-                  )}
-                >
-                  <textarea
-                    className='border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 font-mono text-sm'
-                    value={formatStatusMapInput(config.fields.status_map)}
-                    placeholder={'succeeded = SUCCESS\nfailed = FAILURE'}
-                    onChange={(event) =>
-                      updateFields({
-                        status_map: parseStatusMapInput(event.target.value),
-                      })
-                    }
-                  />
-                </Field>
-              </div>
-            ) : null}
-          </section>
+              ) : null}
+            </section>
+          )}
         </TabsContent>
 
         <TabsContent value='json' className='flex flex-col gap-3 p-4'>

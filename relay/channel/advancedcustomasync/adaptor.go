@@ -18,6 +18,8 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 
 	taskdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relay/channel/asyncdriver"
+	_ "github.com/QuantumNous/new-api/relay/channel/asyncdriver/mps"
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/MoeForge/moego/ojson"
@@ -35,6 +37,15 @@ type Adaptor struct {
 	info       *relaycommon.RelayInfo
 	config     *kitdto.AdvancedAsyncConfig
 	submitBody []byte
+	// APIDUO:builtin-upstream:BEGIN
+	// builtin 是内置上游驱动算出的提交请求；非 nil 时它取代 submit.* 与
+	// fields.*（那些描述的是"自定义"这一支）。
+	builtin       *asyncdriver.Request
+	builtinDriver asyncdriver.Driver
+	// pollKey 是轮询时用的渠道 key，FetchTask 与 ParseTaskResult 是同一次
+	// 轮询的两步，用它把产物换成 24h 链接。
+	pollKey string
+	// APIDUO:builtin-upstream:END
 }
 
 var _ channel.TaskAdaptor = (*Adaptor)(nil)
@@ -125,6 +136,13 @@ func (a *Adaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.
 		}
 	}
 	a.submitBody = body
+	// APIDUO:builtin-upstream:BEGIN
+	if a.config != nil && strings.TrimSpace(a.config.Upstream) != "" {
+		if taskErr := a.prepareBuiltin(c, body, info); taskErr != nil {
+			return taskErr
+		}
+	}
+	// APIDUO:builtin-upstream:END
 	if info != nil && info.Action == "" {
 		// 协议决定动作，body 形状不能：images 的请求体是 {model,prompt,size}，
 		// 没有 content 数组，落进下面的视频推断器必然得到 text_to_video ——
@@ -296,6 +314,9 @@ func (a *Adaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycom
 }
 
 func (a *Adaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
+	if a.builtin != nil {
+		return a.builtin.URL, nil
+	}
 	config, err := a.configOrError()
 	if err != nil {
 		return "", err
@@ -312,6 +333,12 @@ func (a *Adaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
 }
 
 func (a *Adaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo) error {
+	if a.builtin != nil {
+		for name, value := range a.builtin.Headers {
+			req.Header.Set(name, value)
+		}
+		return nil
+	}
 	config, err := a.configOrError()
 	if err != nil {
 		return err
@@ -329,6 +356,9 @@ func (a *Adaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *re
 }
 
 func (a *Adaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	if a.builtin != nil {
+		return bytes.NewReader(a.builtin.Body), nil
+	}
 	if _, err := a.configOrError(); err != nil {
 		return nil, err
 	}
@@ -344,6 +374,9 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 		return nil, err
 	}
 	method := config.Submit.Method
+	if a.builtin != nil {
+		method = a.builtin.Method
+	}
 	if method == "" {
 		method = http.MethodPost
 	}
@@ -365,6 +398,15 @@ func (a *Adaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relay
 	if err != nil {
 		return nil, taskError(err, "fail_to_fetch_task", http.StatusBadGateway)
 	}
+	// APIDUO:builtin-upstream:BEGIN
+	if a.builtinDriver != nil {
+		taskID, err := a.builtinDriver.ParseSubmit(body)
+		if err != nil {
+			return nil, taskError(err, "invalid_upstream_response", http.StatusBadGateway)
+		}
+		return &channel.TaskSubmitResponse{UpstreamTaskID: taskID, TaskData: body}, nil
+	}
+	// APIDUO:builtin-upstream:END
 	var decoded any
 	if err := common.Unmarshal(body, &decoded); err != nil {
 		return nil, taskError(fmt.Errorf("upstream returned invalid JSON: %w", err), "invalid_upstream_response", http.StatusBadGateway)
@@ -404,6 +446,11 @@ func (a *Adaptor) FetchTask(baseURL, key string, task *model.Task, proxy string)
 	if taskID == "" {
 		return nil, fmt.Errorf("task has no upstream task id")
 	}
+	// APIDUO:builtin-upstream:BEGIN
+	if strings.TrimSpace(config.Upstream) != "" {
+		return a.fetchBuiltinTask(config, key, taskID, proxy)
+	}
+	// APIDUO:builtin-upstream:END
 	target, err := buildQueryURL(baseURL, config.Query, taskID)
 	if err != nil {
 		return nil, err
@@ -432,6 +479,11 @@ func (a *Adaptor) ParseTaskResult(task *model.Task, resp *http.Response, respBod
 	if err != nil {
 		return nil, err
 	}
+	// APIDUO:builtin-upstream:BEGIN
+	if strings.TrimSpace(config.Upstream) != "" {
+		return a.parseBuiltinTaskResult(config, respBody)
+	}
+	// APIDUO:builtin-upstream:END
 	var decoded any
 	if err := common.Unmarshal(respBody, &decoded); err != nil {
 		return nil, fmt.Errorf("upstream returned invalid JSON: %w", err)

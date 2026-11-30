@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -31,10 +32,24 @@ type AdvancedAsyncConfig struct {
 	// IncomingPaths are the client paths this channel serves through its task
 	// API. The distributor matches them before the synchronous route table, so
 	// an async channel does not need a dummy sync route for the same path.
-	IncomingPaths []string            `json:"incoming_paths,omitempty"`
-	Submit        AdvancedAsyncSubmit `json:"submit"`
-	Query         AdvancedAsyncQuery  `json:"query"`
-	Fields        AdvancedAsyncFields `json:"fields"`
+	IncomingPaths []string `json:"incoming_paths,omitempty"`
+	// APIDUO:builtin-upstream:BEGIN
+	// Upstream names a built-in driver that owns the submit/query wire format.
+	//
+	// 空值表示"自定义"：地址、方法、字段路径全部由下面的 Submit/Query/Fields
+	// 描述。非空时那些字段由驱动提供，渠道里只留驱动自己的参数——一个上游的
+	// 地址、动作名、签名算法与状态词表是它的事实，不是运营的选择；让每个渠道
+	// 各填一遍，等于允许每个渠道各填错一遍。
+	Upstream string `json:"upstream,omitempty"`
+	// UpstreamConfig is the driver's own configuration, stored verbatim.
+	//
+	// 用 RawMessage 而不是具体结构体：relaykit/dto 是独立模块，不能 import
+	// relay 层的驱动包。驱动的校验在保存期由它自己完成，这里只保证能存取。
+	UpstreamConfig json.RawMessage `json:"upstream_config,omitempty"`
+	// APIDUO:builtin-upstream:END
+	Submit AdvancedAsyncSubmit `json:"submit"`
+	Query  AdvancedAsyncQuery  `json:"query"`
+	Fields AdvancedAsyncFields `json:"fields"`
 	// SyncBridge makes the synchronous Images entry wait for the task this
 	// channel just created. It is the opposite direction of the async entry:
 	// the client asks once and gets the image, instead of polling.
@@ -322,7 +337,16 @@ func (c *AdvancedAsyncConfig) SyncBridgePollInterval() time.Duration {
 
 // IsEnabled reports whether the channel carries an async configuration.
 func (c *AdvancedAsyncConfig) IsEnabled() bool {
-	return c != nil && (c.Submit.UpstreamPath != "" || c.Query.UpstreamPath != "")
+	if c == nil {
+		return false
+	}
+	// 内置上游自带端点，submit/query 留空是它的正常形态。只看那两段会把
+	// 一条完全可用的渠道判成「未配置」——症状是保存时回
+	// "advanced_async is required for this channel type"，而配置明明写全了。
+	if strings.TrimSpace(c.Upstream) != "" {
+		return true
+	}
+	return c.Submit.UpstreamPath != "" || c.Query.UpstreamPath != ""
 }
 
 // Validate rejects an async configuration the driver cannot execute. It must
@@ -331,7 +355,11 @@ func (c *AdvancedAsyncConfig) Validate() error {
 	if c == nil {
 		return nil
 	}
-	if c.Submit.UpstreamPath == "" && c.Query.UpstreamPath == "" {
+	// 内置上游（Upstream 非空）自带端点、动作、签名与字段路径，submit/query
+	// 那两段留空是合法的：它们描述的是"自定义"这一支。二者仍可共存，切回
+	// 自定义时不用重填。
+	builtin := strings.TrimSpace(c.Upstream) != ""
+	if !builtin && c.Submit.UpstreamPath == "" && c.Query.UpstreamPath == "" {
 		return fmt.Errorf("advanced_async requires submit.upstream_path and query.upstream_path")
 	}
 	switch protocol := strings.ToLower(strings.TrimSpace(c.Protocol)); protocol {
@@ -365,88 +393,90 @@ func (c *AdvancedAsyncConfig) Validate() error {
 		}
 	}
 
-	submitMethod, err := normalizeAdvancedAsyncMethod(c.Submit.Method, "POST", []string{"POST", "PUT", "PATCH"})
-	if err != nil {
-		return fmt.Errorf("advanced_async.submit.%w", err)
-	}
-	c.Submit.Method = submitMethod
-	contentType := strings.ToLower(strings.TrimSpace(c.Submit.ContentType))
-	switch contentType {
-	case "":
-		c.Submit.ContentType = AdvancedAsyncContentTypeJSON
-	case AdvancedAsyncContentTypeJSON, AdvancedAsyncContentTypeMultipart:
-		c.Submit.ContentType = contentType
-	default:
-		return fmt.Errorf("advanced_async.submit.content_type must be json or multipart: %s", c.Submit.ContentType)
-	}
-	if err := validateAdvancedAsyncTarget("submit", c.Submit.UpstreamPath); err != nil {
-		return err
-	}
-	if err := validateAdvancedCustomRouteAuth(0, c.Submit.Auth); err != nil {
-		return err
-	}
-
-	queryMethod, err := normalizeAdvancedAsyncMethod(c.Query.Method, "GET", []string{"GET", "POST"})
-	if err != nil {
-		return fmt.Errorf("advanced_async.query.%w", err)
-	}
-	c.Query.Method = queryMethod
-	if err := validateAdvancedAsyncTarget("query", c.Query.UpstreamPath); err != nil {
-		return err
-	}
-	location := strings.ToLower(strings.TrimSpace(c.Query.TaskIDLocation))
-	switch location {
-	case "":
-		c.Query.TaskIDLocation = AdvancedAsyncTaskIDQuery
-	case AdvancedAsyncTaskIDQuery, AdvancedAsyncTaskIDPath:
-		c.Query.TaskIDLocation = location
-	default:
-		return fmt.Errorf("advanced_async.query.task_id_location must be query or path: %s", c.Query.TaskIDLocation)
-	}
-	if c.Query.TaskIDParam == "" {
-		c.Query.TaskIDParam = advancedAsyncDefaultTaskIDParam
-	}
-	if c.Query.TaskIDLocation == AdvancedAsyncTaskIDPath && !strings.Contains(c.Query.UpstreamPath, "{task_id}") {
-		return fmt.Errorf("advanced_async.query.upstream_path must contain {task_id} when task_id_location is path")
-	}
-	if err := validateAdvancedCustomRouteAuth(0, c.Query.Auth); err != nil {
-		return err
-	}
-
-	if len(c.Fields.TaskIDCandidates()) == 0 {
-		return fmt.Errorf("advanced_async.fields.task_id_path or task_id_paths is required")
-	}
-	if len(c.Fields.StatusPath) == 0 {
-		return fmt.Errorf("advanced_async.fields.status_path is required")
-	}
-	for name, path := range map[string][]string{
-		"task_id_path":    c.Fields.TaskIDPath,
-		"status_path":     c.Fields.StatusPath,
-		"result_url_path": c.Fields.ResultURLPath,
-		"progress_path":   c.Fields.ProgressPath,
-		"error_path":      c.Fields.ErrorPath,
-	} {
-		if err := validateAdvancedAsyncFieldPath(name, path); err != nil {
+	if !builtin {
+		submitMethod, err := normalizeAdvancedAsyncMethod(c.Submit.Method, "POST", []string{"POST", "PUT", "PATCH"})
+		if err != nil {
+			return fmt.Errorf("advanced_async.submit.%w", err)
+		}
+		c.Submit.Method = submitMethod
+		contentType := strings.ToLower(strings.TrimSpace(c.Submit.ContentType))
+		switch contentType {
+		case "":
+			c.Submit.ContentType = AdvancedAsyncContentTypeJSON
+		case AdvancedAsyncContentTypeJSON, AdvancedAsyncContentTypeMultipart:
+			c.Submit.ContentType = contentType
+		default:
+			return fmt.Errorf("advanced_async.submit.content_type must be json or multipart: %s", c.Submit.ContentType)
+		}
+		if err := validateAdvancedAsyncTarget("submit", c.Submit.UpstreamPath); err != nil {
 			return err
 		}
-	}
-	for index, path := range c.Fields.TaskIDPaths {
-		// An empty alternative would be returned by TaskIDCandidates only after
-		// being dropped, so it never reaches the parser; reject it at save time
-		// instead of silently ignoring a line the operator wrote.
-		if len(path) == 0 {
-			return fmt.Errorf("advanced_async.fields.task_id_paths[%d] is empty", index)
-		}
-		if err := validateAdvancedAsyncFieldPath(fmt.Sprintf("task_id_paths[%d]", index), path); err != nil {
+		if err := validateAdvancedCustomRouteAuth(0, c.Submit.Auth); err != nil {
 			return err
 		}
-	}
-	for vendorStatus, gatewayStatus := range c.Fields.StatusMap {
-		if strings.TrimSpace(vendorStatus) == "" {
-			return fmt.Errorf("advanced_async.fields.status_map contains an empty vendor status")
+
+		queryMethod, err := normalizeAdvancedAsyncMethod(c.Query.Method, "GET", []string{"GET", "POST"})
+		if err != nil {
+			return fmt.Errorf("advanced_async.query.%w", err)
 		}
-		if !IsAdvancedAsyncTaskStatus(gatewayStatus) {
-			return fmt.Errorf("advanced_async.fields.status_map[%s] is not a task status: %s", vendorStatus, gatewayStatus)
+		c.Query.Method = queryMethod
+		if err := validateAdvancedAsyncTarget("query", c.Query.UpstreamPath); err != nil {
+			return err
+		}
+		location := strings.ToLower(strings.TrimSpace(c.Query.TaskIDLocation))
+		switch location {
+		case "":
+			c.Query.TaskIDLocation = AdvancedAsyncTaskIDQuery
+		case AdvancedAsyncTaskIDQuery, AdvancedAsyncTaskIDPath:
+			c.Query.TaskIDLocation = location
+		default:
+			return fmt.Errorf("advanced_async.query.task_id_location must be query or path: %s", c.Query.TaskIDLocation)
+		}
+		if c.Query.TaskIDParam == "" {
+			c.Query.TaskIDParam = advancedAsyncDefaultTaskIDParam
+		}
+		if c.Query.TaskIDLocation == AdvancedAsyncTaskIDPath && !strings.Contains(c.Query.UpstreamPath, "{task_id}") {
+			return fmt.Errorf("advanced_async.query.upstream_path must contain {task_id} when task_id_location is path")
+		}
+		if err := validateAdvancedCustomRouteAuth(0, c.Query.Auth); err != nil {
+			return err
+		}
+
+		if len(c.Fields.TaskIDCandidates()) == 0 {
+			return fmt.Errorf("advanced_async.fields.task_id_path or task_id_paths is required")
+		}
+		if len(c.Fields.StatusPath) == 0 {
+			return fmt.Errorf("advanced_async.fields.status_path is required")
+		}
+		for name, path := range map[string][]string{
+			"task_id_path":    c.Fields.TaskIDPath,
+			"status_path":     c.Fields.StatusPath,
+			"result_url_path": c.Fields.ResultURLPath,
+			"progress_path":   c.Fields.ProgressPath,
+			"error_path":      c.Fields.ErrorPath,
+		} {
+			if err := validateAdvancedAsyncFieldPath(name, path); err != nil {
+				return err
+			}
+		}
+		for index, path := range c.Fields.TaskIDPaths {
+			// An empty alternative would be returned by TaskIDCandidates only after
+			// being dropped, so it never reaches the parser; reject it at save time
+			// instead of silently ignoring a line the operator wrote.
+			if len(path) == 0 {
+				return fmt.Errorf("advanced_async.fields.task_id_paths[%d] is empty", index)
+			}
+			if err := validateAdvancedAsyncFieldPath(fmt.Sprintf("task_id_paths[%d]", index), path); err != nil {
+				return err
+			}
+		}
+		for vendorStatus, gatewayStatus := range c.Fields.StatusMap {
+			if strings.TrimSpace(vendorStatus) == "" {
+				return fmt.Errorf("advanced_async.fields.status_map contains an empty vendor status")
+			}
+			if !IsAdvancedAsyncTaskStatus(gatewayStatus) {
+				return fmt.Errorf("advanced_async.fields.status_map[%s] is not a task status: %s", vendorStatus, gatewayStatus)
+			}
 		}
 	}
 

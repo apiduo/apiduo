@@ -1,0 +1,228 @@
+package asyncdriver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	// ErrSizeRequired 表示客户端给的 size 无法折成一个长边。
+	ErrSizeRequired = errors.New("size is required and must be a pixel size or a tier")
+	// ErrNoUpstream 表示渠道没有声明内置上游。
+	ErrNoUpstream = errors.New("channel has no built-in upstream configured")
+)
+
+// PrepareInput 是一次完整准备所需的全部外部依赖。
+//
+// 全部显式传入，没有包级全局：这样才能在没有网络、没有桶的测试里跑通
+// 整条准备链路，而不是只测到"解析 JSON"为止。
+type PrepareInput struct {
+	// Payload 是客户端请求体（JSON）。
+	Payload []byte
+	// Config 是渠道的 advanced_async 配置。
+	Config Config
+	// Credentials 是签名密钥。
+	Credentials Credentials
+	// Fetch 取输入图；nil 时用 SSRF 防护的生产实现。
+	Fetch Fetcher
+	// Put 上传输入图；nil 表示没配对象存储，需要输入的上游会直接失败。
+	Put StageFunc
+	// Now 注入签名时间。
+	Now func() time.Time
+}
+
+// Config 是 Prepare 需要的配置视图。
+//
+// 只依赖这三个字段，而不是 dto.AdvancedAsyncConfig 全量：准备链路不该知道
+// 渠道还有哪些字段，否则每加一个渠道选项都要重新审一遍这里。
+type Config struct {
+	Upstream       string
+	UpstreamConfig json.RawMessage
+}
+
+// Prepare 把一次客户端请求变成一次可发送的上游提交请求。
+//
+// 顺序是有意的：先解析请求与倍数（纯计算，失败零成本），再下载、再上传、
+// 最后签名提交。任何一步失败都停在上游调用之前——这是"零成本拒绝"的
+// 实现位置，也是不变量 I4 的落点。
+func Prepare(ctx context.Context, in PrepareInput) (*Request, error) {
+	return PrepareWith(ctx, in, nil)
+}
+
+// PrepareWith 用调用方已构造好的驱动执行准备流程。
+//
+// 适配器在提交时已经 New 过一次（要拿 Staging 做校验），再 New 一次会重复
+// 解析同一份 JSON；传入 driver 与 config 让这条热路径只解析一次。
+func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Request, error) {
+	upstream := strings.TrimSpace(in.Config.Upstream)
+	if upstream == "" {
+		return nil, ErrNoUpstream
+	}
+	var (
+		driver Driver
+		config any
+		err    error
+	)
+	if prepared != nil && prepared.Driver != nil {
+		driver, config = prepared.Driver, prepared.Config
+	} else {
+		driver, config, err = New(upstream, in.Config.UpstreamConfig)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	submit := SubmitInput{
+		Config:      config,
+		Credentials: in.Credentials,
+		Now:         in.Now,
+	}
+
+	staging := driver.Staging()
+	if staging.RequiresImage {
+		ref, size, err := readImageRequest(in.Payload)
+		if err != nil {
+			return nil, err
+		}
+		target, err := ParseTargetEdge(size)
+		if err != nil {
+			return nil, err
+		}
+		input, err := ResolveInput(ctx, ref, staging.MaxBytes, in.Fetch)
+		if err != nil {
+			return nil, err
+		}
+		key, err := Stage(ctx, in.Put, staging, input, target)
+		if err != nil {
+			return nil, err
+		}
+		submit.Input = input
+		submit.ObjectKey = key
+		submit.TargetEdge = target
+	}
+
+	return driver.Submit(ctx, submit)
+}
+
+// Prepared 是一次解析的结果，供 PrepareWith 复用。
+type Prepared struct {
+	Driver Driver
+	Config any
+}
+
+// PrepareOne 解析并返回驱动，调用方可先拿 Staging 做校验再决定是否提交。
+func PrepareOne(upstream string, raw json.RawMessage) (*Prepared, error) {
+	driver, config, err := New(strings.TrimSpace(upstream), raw)
+	if err != nil {
+		return nil, err
+	}
+	return &Prepared{Driver: driver, Config: config}, nil
+}
+
+// SplitCredentials 把渠道 key 拆成一对密钥。
+//
+// 用 `${secretId}|${secretKey}` 的一行式，而不是两个渠道字段：渠道 key 在
+// 管理接口里是掩码显示的，而 settings JSON 会被原样回显——把密钥放进
+// settings 等于放进管理 API 的响应体。
+func SplitCredentials(apiKey string) (Credentials, bool) {
+	id, secret, found := strings.Cut(strings.TrimSpace(apiKey), "|")
+	id = strings.TrimSpace(id)
+	secret = strings.TrimSpace(secret)
+	if !found || id == "" || secret == "" {
+		return Credentials{}, false
+	}
+	return Credentials{SecretID: id, SecretKey: secret}, true
+}
+
+// readImageRequest 取 image 的第 0 项与 size。
+//
+// 只认 JSON body：任务插件的原生路由还支持 multipart，但内置上游走的是
+// Images 协议，客户端发的一定是 JSON。多支持一种载体就要多一套测试，
+// 而在没有调用方的路径上写代码是负收益。
+func readImageRequest(payload []byte) (string, string, error) {
+	var body struct {
+		Image json.RawMessage `json:"image"`
+		Size  string          `json:"size"`
+	}
+	if err := json.Unmarshal(payload, &body); err != nil {
+		return "", "", fmt.Errorf("request body must be a JSON object: %w", err)
+	}
+	image, err := firstImageReference(body.Image)
+	if err != nil {
+		return "", "", err
+	}
+	return image, strings.TrimSpace(body.Size), nil
+}
+
+// firstImageReference 接受字符串或数组，数组只取第 0 项。
+func firstImageReference(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", fmt.Errorf("%w: image is required", ErrSourceUnreachable)
+	}
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if strings.TrimSpace(single) == "" {
+			return "", fmt.Errorf("%w: image is empty", ErrSourceUnreachable)
+		}
+		return single, nil
+	}
+	var many []string
+	if err := json.Unmarshal(raw, &many); err != nil {
+		return "", fmt.Errorf("%w: image must be a string or an array of strings", ErrSourceUnreachable)
+	}
+	if len(many) == 0 || strings.TrimSpace(many[0]) == "" {
+		return "", fmt.Errorf("%w: image is empty", ErrSourceUnreachable)
+	}
+	return many[0], nil
+}
+
+// ParseTargetEdge 把客户端的 size 折成长边像素。
+//
+// 接受档位与像素，拒绝比例：比例描述的是"长宽比"，而超分的输出比例永远
+// 跟随输入图，收下一个无法兑现的值只会让客户端以为设置生效了。
+func ParseTargetEdge(size string) (int, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(size))
+	if trimmed == "" {
+		return 0, ErrSizeRequired
+	}
+	switch trimmed {
+	case "1k":
+		return 1024, nil
+	case "2k":
+		return 2048, nil
+	case "4k":
+		return 4096, nil
+	case "8k":
+		return 8192, nil
+	}
+	// 比例："16:9"、"16x9" 里的 x 会被下面的像素解析当成乘号，必须区分开。
+	if strings.Contains(trimmed, ":") {
+		return 0, fmt.Errorf("%w: %q is a ratio; the output ratio follows the input image", ErrSizeRequired, size)
+	}
+	width, height, ok := parsePixelSize(trimmed)
+	if !ok {
+		return 0, fmt.Errorf("%w: %q is neither a pixel size nor a tier", ErrSizeRequired, size)
+	}
+	return max(width, height), nil
+}
+
+func parsePixelSize(value string) (int, int, bool) {
+	left, right, found := strings.Cut(value, "x")
+	if !found {
+		return 0, 0, false
+	}
+	width, err := strconv.Atoi(strings.TrimSpace(left))
+	if err != nil || width <= 0 {
+		return 0, 0, false
+	}
+	height, err := strconv.Atoi(strings.TrimSpace(right))
+	if err != nil || height <= 0 {
+		return 0, 0, false
+	}
+	return width, height, true
+}

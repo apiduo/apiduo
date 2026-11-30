@@ -19,7 +19,13 @@
 # model/channel_constraint_test.go（新增用例）。
 # 新文件 controller/apiduo_sync_bridge.go、编辑器对话框、lib/advanced-async.ts
 # 与 i18n 覆盖层都不是上游文件，不计入。
+# 2026-12-01 上调 blocks+3 / added+26：MPS 超分内置上游（advanced_async.upstream="mps"）。
+# 上游文件里只剩「分支」：controller/channel.go 的保存期校验调用与驱动注册导入（2 块，
+# 6 行），advancedcustomasync/adaptor.go 的提交/构造/轮询三处判空分支（7 块，20
+# 行）。执行体本身（prepareBuiltin、fetchBuiltinTask、parseBuiltinTaskResult）已搬进
+# 新文件 builtin_upstream.go，不在预算内 —— 这是本功能唯一可以「挪出去」的部分，
+# 剩下的分支压在 8001 适配器的既有方法里，替换不了。
 files	267
-blocks	804
-added	11791
+blocks	807
+added	11817
 deleted	3805

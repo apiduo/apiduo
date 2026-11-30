@@ -306,3 +306,24 @@ func TestAdvancedAsyncValidateSyncBridge(t *testing.T) {
 		t.Fatalf("a disabled bridge keeps the rest of the config valid: %v", err)
 	}
 }
+
+// TestIsEnabledAcceptsBuiltinUpstream 钉住「内置上游不靠 submit/query 判启用」。
+//
+// 这两段在内置模式下本来就是空的，只看它们会让一条配置完整的 8001 渠道在
+// 保存时被拒：advanced_async is required for this channel type。
+func TestIsEnabledAcceptsBuiltinUpstream(t *testing.T) {
+	config := &AdvancedAsyncConfig{
+		Upstream:      "mps",
+		Protocol:      AdvancedAsyncProtocolImages,
+		IncomingPaths: []string{"/async/v1/images/generations"},
+	}
+	if !config.IsEnabled() {
+		t.Fatal("a built-in upstream channel must count as enabled")
+	}
+	if (&AdvancedAsyncConfig{}).IsEnabled() {
+		t.Fatal("an empty config must not count as enabled")
+	}
+	if !(&AdvancedAsyncConfig{Submit: AdvancedAsyncSubmit{UpstreamPath: "/v1/x"}}).IsEnabled() {
+		t.Fatal("a custom config must keep working")
+	}
+}

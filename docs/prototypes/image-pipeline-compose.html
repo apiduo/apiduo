@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>apiduo · 图片编排产品原型</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",Roboto,sans-serif;
+    background:var(--bg); color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+    font-size:13px; line-height:1.6;
+  }
+  :root{
+    --bg: oklch(0.986 0.003 255);
+    --surface: oklch(1 0 0);
+    --surface-2: oklch(0.972 0.004 255);
+    --surface-3: oklch(0.955 0.005 255);
+    --line: oklch(0.910 0.006 255);
+    --line-soft: oklch(0.946 0.005 255);
+    --ink: oklch(0.215 0.012 258);
+    --ink-2: oklch(0.455 0.012 258);
+    --ink-3: oklch(0.590 0.012 258);
+    --primary: oklch(0.600 0.185 258);
+    --primary-ink: oklch(0.450 0.190 258);
+    --primary-wash: oklch(0.962 0.024 258);
+    --ok: oklch(0.560 0.130 155);
+    --ok-wash: oklch(0.962 0.030 155);
+    --warn: oklch(0.640 0.140 75);
+    --warn-wash: oklch(0.968 0.034 85);
+    --danger: oklch(0.560 0.190 25);
+    --danger-wash: oklch(0.965 0.020 25);
+    --mono: ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --r-lg: 14px; --r-md: 10px; --r-sm: 7px;
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .055);
+  }
+  [data-theme="dark"]{
+    --bg: oklch(0.163 0.008 260);
+    --surface: oklch(0.198 0.009 260);
+    --surface-2: oklch(0.232 0.010 260);
+    --surface-3: oklch(0.262 0.011 260);
+    --line: oklch(0.310 0.010 260);
+    --line-soft: oklch(0.268 0.009 260);
+    --ink: oklch(0.945 0.004 260);
+    --ink-2: oklch(0.760 0.008 260);
+    --ink-3: oklch(0.620 0.010 260);
+    --primary: oklch(0.700 0.150 258);
+    --primary-ink: oklch(0.800 0.120 258);
+    --primary-wash: oklch(0.280 0.045 258);
+    --ok: oklch(0.720 0.130 155);
+    --ok-wash: oklch(0.275 0.040 155);
+    --warn: oklch(0.780 0.130 80);
+    --warn-wash: oklch(0.300 0.045 80);
+    --danger: oklch(0.700 0.160 25);
+    --danger-wash: oklch(0.290 0.050 25);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .35);
+  }
+
+  .app{display:flex;flex-direction:column;height:100%}
+  header{
+    display:flex;align-items:center;gap:20px;
+    padding:0 24px;height:56px;flex:0 0 auto;
+    background:var(--surface);border-bottom:1px solid var(--line);
+  }
+  .brand{font-size:14px;font-weight:500;letter-spacing:-.01em;white-space:nowrap}
+  .brand span{color:var(--ink-3);font-weight:400}
+  nav{display:flex;gap:2px;background:var(--surface-2);padding:3px;border-radius:9px}
+  nav button{
+    appearance:none;border:0;background:transparent;color:var(--ink-2);
+    font:inherit;font-size:12.5px;padding:5px 14px;border-radius:var(--r-sm);
+    cursor:pointer;transition:background .16s ease,color .16s ease;
+  }
+  nav button:hover{color:var(--ink)}
+  nav button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm)}
+  .spacer{flex:1}
+  .ghost{
+    appearance:none;border:1px solid var(--line);background:var(--surface);
+    color:var(--ink-2);font:inherit;font-size:12.5px;padding:5px 12px;
+    border-radius:var(--r-sm);cursor:pointer;
+  }
+  .ghost:hover{background:var(--surface-2);color:var(--ink)}
+
+  main{flex:1;min-height:0;overflow:auto}
+  .view{display:none;padding:24px;max-width:1180px;margin:0 auto}
+  .view[data-active="true"]{display:block}
+  .lead{color:var(--ink-2);margin:0 0 20px;max-width:760px}
+
+  .cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:20px;align-items:start}
+  @media (max-width:900px){.cols{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden}
+  .panel-hd{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:12px 16px;border-bottom:1px solid var(--line-soft);
+  }
+  .panel-hd h2{margin:0;font-size:12.5px;font-weight:500;color:var(--ink-2);letter-spacing:.02em}
+  .panel-bd{padding:16px}
+
+  .pipe{position:relative;padding-left:26px}
+  .pipe::before{
+    content:"";position:absolute;left:9px;top:14px;bottom:22px;width:1px;background:var(--line);
+  }
+  .step{position:relative;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin-bottom:12px}
+  .step::before{
+    content:"";position:absolute;left:-21px;top:17px;width:11px;height:11px;border-radius:50%;
+    background:var(--surface);border:1.5px solid var(--primary);
+  }
+  .step-hd{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .step-idx{font-family:var(--mono);font-size:11px;color:var(--primary-ink);background:var(--primary-wash);padding:1px 7px;border-radius:5px}
+  .step-hd input.id{
+    width:82px;font-family:var(--mono);font-size:12px;color:var(--ink);
+    background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:2px 6px;
+  }
+  .step-del{
+    margin-left:auto;appearance:none;border:0;background:transparent;color:var(--ink-3);
+    font:inherit;font-size:12px;cursor:pointer;padding:2px 6px;border-radius:5px;
+  }
+  .step-del:hover{background:var(--danger-wash);color:var(--danger)}
+
+  .row{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:6px}
+  .row > label{font-size:11.5px;color:var(--ink-3);font-family:var(--mono)}
+  .field{display:flex;gap:6px;align-items:center;min-width:0}
+  .field input[type=text]{
+    flex:1;min-width:0;font:inherit;font-size:12.5px;font-family:var(--mono);
+    background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:4px 8px;color:var(--ink);
+  }
+  .field input[type=text]:focus{outline:2px solid var(--primary-wash);border-color:var(--primary)}
+  .seg{display:flex;background:var(--surface-3);border-radius:5px;padding:2px;flex:0 0 auto}
+  .seg button{
+    appearance:none;border:0;background:transparent;font:inherit;font-size:11px;
+    color:var(--ink-3);padding:2px 7px;border-radius:4px;cursor:pointer;white-space:nowrap;
+  }
+  .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm)}
+  .seg button[aria-pressed="true"][data-kind="lit"]{color:var(--warn)}
+  .field.is-lit input[type=text]{border-color:var(--warn);background:var(--warn-wash)}
+
+  .add{
+    appearance:none;border:1px dashed var(--line);background:transparent;color:var(--ink-2);
+    font:inherit;font-size:12.5px;width:100%;padding:8px;border-radius:var(--r-md);cursor:pointer;
+  }
+  .add:hover{border-color:var(--primary);color:var(--primary-ink);background:var(--primary-wash)}
+  .add:disabled{opacity:.45;cursor:not-allowed}
+  .add:disabled:hover{border-color:var(--line);color:var(--ink-2);background:transparent}
+
+  pre{
+    margin:0;font-family:var(--mono);font-size:11.5px;line-height:1.65;
+    background:var(--surface-2);border:1px solid var(--line-soft);border-radius:var(--r-md);
+    padding:12px 14px;overflow:auto;color:var(--ink);white-space:pre;
+  }
+  pre .k{color:var(--primary-ink)}
+  pre .s{color:var(--ok)}
+  pre .m{color:var(--warn)}
+  pre .c{color:var(--ink-3)}
+
+  .checks{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .checks li{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--ink-2)}
+  .checks .dot{flex:0 0 auto;width:14px;height:14px;border-radius:50%;margin-top:2px;position:relative}
+  .checks .ok .dot{background:var(--ok-wash);border:1px solid var(--ok)}
+  .checks .ok .dot::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:7px;border-right:1.5px solid var(--ok);border-bottom:1.5px solid var(--ok);transform:rotate(42deg)}
+  .checks .bad .dot{background:var(--danger-wash);border:1px solid var(--danger)}
+  .checks .bad .dot::after{content:"";position:absolute;left:5px;top:2px;width:1.5px;height:8px;background:var(--danger)}
+
+  .hint{font-size:11.5px;color:var(--ink-3);margin:10px 0 0}
+  code{font-family:var(--mono);font-size:11.5px;background:var(--surface-3);padding:1px 5px;border-radius:4px}
+
+  .note{
+    display:flex;gap:10px;padding:12px 14px;border-radius:var(--r-md);
+    background:var(--primary-wash);border:1px solid color-mix(in oklch,var(--primary) 24%,transparent);
+    color:var(--primary-ink);font-size:12.5px;margin-bottom:16px;
+  }
+  .note b{font-weight:500}
+
+  .swap{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media (max-width:820px){.swap{grid-template-columns:1fr}}
+  .swap h3{margin:0 0 8px;font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.02em}
+
+  .tl{position:relative;padding-left:26px}
+  .tl::before{content:"";position:absolute;left:9px;top:12px;bottom:12px;width:1px;background:var(--line)}
+  .ev{position:relative;margin-bottom:16px}
+  .ev::before{
+    content:"";position:absolute;left:-21px;top:6px;width:11px;height:11px;border-radius:50%;
+    background:var(--surface);border:1.5px solid var(--line);
+  }
+  .ev.ok::before{border-color:var(--ok);background:var(--ok-wash)}
+  .ev-hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .ev-t{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);width:52px;flex:0 0 auto}
+  .ev-n{font-weight:500;font-size:13px}
+  .ev-sub{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);margin-left:52px}
+  .bar{height:5px;border-radius:3px;background:var(--surface-3);margin:7px 0 0 52px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--primary);border-radius:3px}
+  .bar.ok i{background:var(--ok)}
+
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  td{padding:7px 0;border-bottom:1px solid var(--line-soft);vertical-align:top}
+  td:first-child{color:var(--ink-3);width:104px;font-size:12px}
+  td.v{font-family:var(--mono);font-size:12px}
+  tr:last-child td{border-bottom:0}
+
+  .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:5px;font-family:var(--mono)}
+  .badge.ok{background:var(--ok-wash);color:var(--ok)}
+  .badge.ref{background:var(--primary-wash);color:var(--primary-ink)}
+  .badge.lit{background:var(--warn-wash);color:var(--warn)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">图片编排 <span>· 产品原型</span></div>
+    <nav>
+      <button data-view="ops" aria-selected="true">运营 · 编排配置</button>
+      <button data-view="client" aria-selected="false">客户端 · 一次请求</button>
+      <button data-view="trace" aria-selected="false">运维 · 执行时间线</button>
+    </nav>
+    <div class="spacer"></div>
+    <button class="ghost" id="theme">切换主题</button>
+  </header>
+
+  <main>
+    <section class="view" data-view="ops" data-active="true">
+      <p class="lead">
+        编排定义在渠道上，客户端完全不可见。每一处参数要么引用客户端输入，要么是固定字面量——
+        这正是「客户只给一句 prompt，第二步用固定精修指令」能被表达出来的原因。
+      </p>
+      <div class="cols">
+        <div class="panel">
+          <div class="panel-hd">
+            <h2>处理链</h2>
+            <span class="hint" id="stepCount">2 / 3 步</span>
+          </div>
+          <div class="panel-bd">
+            <div class="pipe" id="pipe"></div>
+            <button class="add" id="add">添加一步</button>
+            <p class="hint">
+              引用只能指向<strong>之前</strong>的步骤，用于禁止环。<code>$input.*</code> 是客户端原话。
+            </p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hd">
+            <h2>渠道配置</h2>
+            <span class="hint">image_protocol.pipeline</span>
+          </div>
+          <div class="panel-bd">
+            <pre id="json"></pre>
+            <ul class="checks" id="checks"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" data-view="client">
+      <p class="lead">
+        客户看到的是一个普通模型：一个请求、一个响应、一个 <code>data[]</code>。
+        没有 pipeline，没有步骤，也没有中间产物。
+      </p>
+      <div class="note">
+        <span><b>设计约束</b> —— 编排结构永远不出现在请求与响应里。二期把 pipeline 挪进请求时，
+        这个响应形状依然不变。</span>
+      </div>
+      <div class="swap">
+        <div>
+          <h3>请求</h3>
+          <pre id="clientReq"></pre>
+        </div>
+        <div>
+          <h3>响应</h3>
+          <pre id="clientRes"></pre>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:20px">
+        <div class="panel-hd"><h2>同一次请求的背后</h2><span class="hint">客户不可见</span></div>
+        <div class="panel-bd">
+          <table>
+            <tr><td>step 0</td><td class="v">t2i · seedream-4-5 · prompt 来自客户端 · 2048×2048</td></tr>
+            <tr><td>产物</td><td class="v">n=1 → 落存储 → URL_A</td></tr>
+            <tr><td>step 1</td><td class="v">i2i · seedream-4-5-edit · 垫图 = URL_A · prompt 固定 · 2048×2048</td></tr>
+            <tr><td>产物</td><td class="v">落存储 → URL_B</td></tr>
+            <tr><td>交付</td><td class="v">data[0].url = URL_B</td></tr>
+            <tr><td>计费</td><td class="v">1 次（按模型），上游实际调用 2 次</td></tr>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" data-view="trace">
+      <p class="lead">
+        用户不可见不等于运维不可见。出图不满意时，这一屏决定能不能在三十秒内定位是第一步还是第二步的问题。
+      </p>
+      <div class="panel">
+        <div class="panel-hd">
+          <h2>请求 req_9f21c</h2>
+          <span class="badge ok">成功 · 8.3s</span>
+        </div>
+        <div class="panel-bd">
+          <div class="tl">
+            <div class="ev">
+              <div class="ev-hd"><span class="ev-t">0.0s</span><span class="ev-n">受理</span><span class="badge ref">model = poster-v2</span></div>
+              <div class="ev-sub">size 2048x2048 · n 1 · 命中渠道 #12</div>
+            </div>
+            <div class="ev ok">
+              <div class="ev-hd"><span class="ev-t">+0.1s</span><span class="ev-n">step 0 · 文生图</span><span class="badge lit">seedream-4-5</span></div>
+              <div class="ev-sub">prompt ← $input.prompt · 上游 3.2s → 产物 A</div>
+              <div class="bar ok"><i style="width:38%"></i></div>
+            </div>
+            <div class="ev ok">
+              <div class="ev-hd"><span class="ev-t">+3.4s</span><span class="ev-n">step 1 · 图生图</span><span class="badge lit">seedream-4-5-edit</span></div>
+              <div class="ev-sub">image ← $steps.base.image（n=1，取第 1 张）· 上游 5.1s → 产物 B</div>
+              <div class="bar ok"><i style="width:61%"></i></div>
+            </div>
+            <div class="ev ok">
+              <div class="ev-hd"><span class="ev-t">+8.3s</span><span class="ev-n">完成</span><span class="badge ok">200</span></div>
+              <div class="ev-sub">data[0].url = 产物 B · 计费 1 次</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="cols" style="margin-top:20px">
+        <div class="panel">
+          <div class="panel-hd"><h2>失败时的形态</h2></div>
+          <div class="panel-bd">
+            <table>
+              <tr><td>step 1 失败</td><td class="v">step 0 的上游费用为沉没成本，<br>客户全额退款，不交付产物 A</td></tr>
+              <tr><td>step 0 失败</td><td class="v">后续步骤不执行，零上游成本</td></tr>
+              <tr><td>重试</td><td class="v">不自动重试。生成式重试 = 第二张图 + 第二次收费</td></tr>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-hd"><h2>定价必须覆盖</h2></div>
+          <div class="panel-bd">
+            <table>
+              <tr><td>上游成本</td><td class="v">step 0 + step 1</td></tr>
+              <tr><td>沉没成本</td><td class="v">失败率 × step 0 成本</td></tr>
+              <tr><td>存储</td><td class="v">2 次写入 + 1 次交付</td></tr>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function(){
+  var state = [
+    {id:"base",   mode:"t2i", model:"seedream-4-5",      image:null,
+     prompt:{kind:"ref", value:"$input.prompt"},
+     size:{kind:"ref", value:"$input.size"}},
+    {id:"refine", mode:"i2i", model:"seedream-4-5-edit", image:"$steps.base.image",
+     prompt:{kind:"lit", value:"refine: sharpen detail, keep composition"},
+     size:{kind:"ref", value:"$input.size"}}
+  ];
+
+  var pipe = document.getElementById("pipe");
+  var jsonEl = document.getElementById("json");
+  var checksEl = document.getElementById("checks");
+  var countEl = document.getElementById("stepCount");
+  var addBtn = document.getElementById("add");
+
+  function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+  function renderSteps(){
+    pipe.innerHTML = state.map(function(s, i){
+      var opts = ["t2i","i2i"].map(function(m){
+        return '<button data-act="mode" data-i="'+i+'" data-v="'+m+'" aria-pressed="'+(s.mode===m)+'">'+m+'</button>';
+      }).join("");
+      function field(key, label){
+        var f = s[key];
+        return '<div class="row"><label>'+label+'</label>'+
+          '<div class="field '+(f.kind==="lit"?"is-lit":"")+'">'+
+            '<div class="seg">'+
+              '<button data-act="kind" data-i="'+i+'" data-key="'+key+'" data-v="ref" aria-pressed="'+(f.kind==="ref")+'">引用</button>'+
+              '<button data-act="kind" data-i="'+i+'" data-key="'+key+'" data-v="lit" aria-pressed="'+(f.kind==="lit")+'">字面量</button>'+
+            '</div>'+
+            '<input type="text" data-act="value" data-i="'+i+'" data-key="'+key+'" value="'+esc(f.value)+'">'+
+          '</div></div>';
+      }
+      return '<div class="step">'+
+        '<div class="step-hd">'+
+          '<span class="step-idx">#'+i+'</span>'+
+          '<input class="id" data-act="id" data-i="'+i+'" value="'+esc(s.id)+'">'+
+          '<div class="seg">'+opts+'</div>'+
+          '<input type="text" data-act="model" data-i="'+i+'" value="'+esc(s.model)+'" style="width:190px;font-family:var(--mono);font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:2px 6px;color:var(--ink)">'+
+          (i>0 ? '<button class="step-del" data-act="del" data-i="'+i+'">移除</button>' : '')+
+        '</div>'+
+        (i>0 ? '<div class="row"><label>image</label><div class="field"><input type="text" data-act="image" data-i="'+i+'" value="'+esc(s.image||"")+'"></div></div>' : '')+
+        field("prompt","prompt")+
+        field("size","size")+
+      '</div>';
+    }).join("");
+    countEl.textContent = state.length + " / 3 步";
+    addBtn.disabled = state.length >= 3;
+  }
+
+  function buildConfig(){
+    return {
+      image_protocol: {
+        enabled: true,
+        upstream: "ark",
+        pipeline: state.map(function(s){
+          var o = {id:s.id, mode:s.mode, model:s.model};
+          if(s.mode === "i2i") o.image = s.image;
+          o.prompt = s.prompt.kind === "ref" ? s.prompt.value : s.prompt.value;
+          o.size = s.size.value;
+          return o;
+        })
+      }
+    };
+  }
+
+  function highlight(text){
+    return esc(text)
+      .replace(/(&quot;|\")([a-z_]+)(&quot;|\")(\s*:)/g, function(_,a,k,b,c){ return a+k+b+c; })
+      .replace(/(\"[^"]*\")(\s*:)/g, '<span class="k">$1</span>$2')
+      .replace(/:\s*(\"[^\"]*\")/g, ': <span class="s">$1</span>');
+  }
+
+  function renderJSON(){
+    var cfg = buildConfig();
+    var text = JSON.stringify(cfg, null, 2);
+    jsonEl.textContent = text;
+  }
+
+  function validate(){
+    var items = [];
+    var seen = {};
+    var okCount = true;
+
+    if(state.length <= 3){
+      items.push({ok:true, text:"步数 "+state.length+" ≤ 3"});
+    } else { items.push({ok:false, text:"步数不能超过 3"}); okCount=false; }
+
+    var dup = null;
+    state.forEach(function(s){
+      if(seen[s.id]) dup = s.id;
+      seen[s.id] = true;
+    });
+    items.push(dup ? {ok:false, text:"步骤 id 重复：" + dup} : {ok:true, text:"步骤 id 唯一"});
+
+    var badRef = null;
+    state.forEach(function(s, i){
+      var text = (s.image || "") + " " + s.prompt.value + " " + s.size.value;
+      var m = text.match(/\$steps\.([A-Za-z0-9_-]+)\./g) || [];
+      m.forEach(function(hit){
+        var id = hit.slice(7, -1);
+        var idx = -1;
+        for(var j=0;j<i;j++) if(state[j].id === id) idx = j;
+        if(idx === -1) badRef = id;
+      });
+    });
+    items.push(badRef
+      ? {ok:false, text:"引用了不存在或尚未执行的步骤：" + badRef}
+      : {ok:true, text:"引用均指向之前的步骤"});
+
+    var last = state[state.length-1];
+    items.push(last && last.mode
+      ? {ok:true, text:"最后一步产出图片（mode = " + last.mode + "）"}
+      : {ok:false, text:"最后一步必须产出图片"});
+
+    checksEl.innerHTML = items.map(function(it){
+      return '<li class="'+(it.ok?"ok":"bad")+'"><span class="dot"></span><span>'+esc(it.text)+'</span></li>';
+    }).join("");
+  }
+
+  function renderAll(){ renderSteps(); renderJSON(); validate(); }
+
+  pipe.addEventListener("click", function(e){
+    var b = e.target.closest("button[data-act]");
+    if(!b) return;
+    var act = b.dataset.act, i = +b.dataset.i, key = b.dataset.key, v = b.dataset.v;
+    if(act === "mode") state[i].mode = v;
+    if(act === "kind") state[i][key].kind = v;
+    if(act === "del") state.splice(i,1);
+    renderAll();
+  });
+
+  pipe.addEventListener("input", function(e){
+    var el = e.target.closest("[data-act]");
+    if(!el || el.tagName !== "INPUT") return;
+    var act = el.dataset.act, i = +el.dataset.i, key = el.dataset.key;
+    if(act === "id") state[i].id = el.value.trim();
+    else if(act === "model") state[i].model = el.value;
+    else if(act === "image") state[i].image = el.value;
+    else if(act === "value") state[i][key].value = el.value;
+    renderJSON(); validate();
+  });
+
+  addBtn.addEventListener("click", function(){
+    if(state.length >= 3) return;
+    var prev = state[state.length-1];
+    var id = "step" + state.length;
+    state.push({
+      id: id, mode: "i2i", model: prev ? prev.model : "",
+      image: prev ? "$steps." + prev.id + ".image" : "$input.image",
+      prompt: {kind:"lit", value:""},
+      size: {kind:"ref", value:"$input.size"}
+    });
+    renderAll();
+  });
+
+  document.querySelectorAll("nav button").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      document.querySelectorAll("nav button").forEach(function(b){ b.setAttribute("aria-selected", String(b === btn)); });
+      document.querySelectorAll(".view").forEach(function(v){
+        v.setAttribute("data-active", String(v.dataset.view === btn.dataset.view));
+      });
+    });
+  });
+
+  var root = document.documentElement;
+  document.getElementById("theme").addEventListener("click", function(){
+    root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  });
+
+  document.getElementById("clientReq").textContent =
+'POST /v1/images/generations\n{\n  "model": "poster-v2",\n  "prompt": "一只橘猫坐在窗台上，夕阳光",\n  "size": "2048x2048",\n  "response_format": "url"\n}';
+
+  document.getElementById("clientRes").textContent =
+'200 OK\n{\n  "created": 1796083200,\n  "data": [\n    { "url": "https://cdn.example.com/b.png" }\n  ],\n  "usage": { "generated_images": 1 }\n}';
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

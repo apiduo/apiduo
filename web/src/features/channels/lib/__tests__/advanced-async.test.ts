@@ -182,3 +182,73 @@ describe('advanced async sync bridge', () => {
     expect(validateAdvancedAsyncConfig(bridgedConfig())).toBeNull()
   })
 })
+
+describe('built-in upstream', () => {
+  // 这一组是白名单事故的回归锁：normalizeAdvancedAsyncConfig 是逐键重建，
+  // 任何没被显式带过的键都会在"打开对话框再保存"时消失。
+  test('a driver config survives normalize and stringify', () => {
+    const saved = parseAdvancedAsyncConfig(
+      JSON.stringify({
+        protocol: 'images',
+        upstream: 'mps',
+        upstream_config: {
+          bucket: 'chaofen-1436636638',
+          region: 'ap-guangzhou',
+          percent_max: 8,
+        },
+        incoming_paths: ['/async/v1/images/generations'],
+        submit: { upstream_path: '' },
+        query: { upstream_path: '' },
+        fields: {},
+      })
+    )
+    expect(saved?.upstream).toBe('mps')
+    expect(saved?.upstream_config).toEqual({
+      bucket: 'chaofen-1436636638',
+      region: 'ap-guangzhou',
+      percent_max: 8,
+    })
+    expect(JSON.parse(stringifyAdvancedAsyncConfig(saved!)).upstream).toBe(
+      'mps'
+    )
+  })
+
+  test('a built-in upstream does not need submit, query or field paths', () => {
+    const config = {
+      ...createAdvancedAsyncConfig(),
+      protocol: 'images',
+      incoming_paths: ['/async/v1/images/generations'],
+      submit: { upstream_path: '' },
+      query: { upstream_path: '' },
+      fields: { task_id_path: [], status_path: [] },
+      upstream: 'mps',
+      upstream_config: { bucket: 'b', region: 'ap-guangzhou' },
+    }
+    expect(validateAdvancedAsyncConfig(config as never)).toBeNull()
+  })
+
+  test('the driver own required fields are still enforced', () => {
+    const config = {
+      ...createAdvancedAsyncConfig(),
+      incoming_paths: ['/async/v1/images/generations'],
+      submit: { upstream_path: '' },
+      query: { upstream_path: '' },
+      fields: { task_id_path: [], status_path: [] },
+      upstream: 'mps',
+      upstream_config: { region: 'ap-guangzhou' },
+    }
+    const error = validateAdvancedAsyncConfig(config as never)
+    expect(error?.message).toContain('bucket')
+  })
+
+  test('clearing the upstream keeps the driver config for the next switch', () => {
+    const config = {
+      ...createAdvancedAsyncConfig(),
+      upstream: undefined,
+      upstream_config: { bucket: 'kept', region: 'ap-guangzhou' },
+    }
+    expect(
+      parseAdvancedAsyncConfig(JSON.stringify(config))?.upstream_config
+    ).toEqual({ bucket: 'kept', region: 'ap-guangzhou' })
+  })
+})

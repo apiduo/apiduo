@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>apiduo · 高级异步渠道 · MPS 内置上游原型</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",Roboto,sans-serif;
+    background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.6;
+  }
+  :root{
+    --bg:oklch(0.986 0.003 255);--surface:oklch(1 0 0);--surface-2:oklch(0.972 0.004 255);--surface-3:oklch(0.955 0.005 255);
+    --line:oklch(0.910 0.006 255);--line-soft:oklch(0.946 0.005 255);
+    --ink:oklch(0.215 0.012 258);--ink-2:oklch(0.455 0.012 258);--ink-3:oklch(0.590 0.012 258);
+    --primary:oklch(0.600 0.185 258);--primary-ink:oklch(0.450 0.190 258);--primary-wash:oklch(0.962 0.024 258);
+    --ok:oklch(0.560 0.130 155);--ok-wash:oklch(0.962 0.030 155);
+    --warn:oklch(0.640 0.140 75);--warn-wash:oklch(0.968 0.034 85);
+    --danger:oklch(0.560 0.190 25);--danger-wash:oklch(0.965 0.020 25);
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --r-lg:14px;--r-md:10px;--r-sm:7px;--shadow-sm:0 1px 2px oklch(0 0 0 / .055);--shadow-md:0 4px 16px oklch(0 0 0 / .07);
+  }
+  [data-theme="dark"]{
+    --bg:oklch(0.163 0.008 260);--surface:oklch(0.198 0.009 260);--surface-2:oklch(0.232 0.010 260);--surface-3:oklch(0.262 0.011 260);
+    --line:oklch(0.310 0.010 260);--line-soft:oklch(0.268 0.009 260);
+    --ink:oklch(0.945 0.004 260);--ink-2:oklch(0.760 0.008 260);--ink-3:oklch(0.620 0.010 260);
+    --primary:oklch(0.700 0.150 258);--primary-ink:oklch(0.800 0.120 258);--primary-wash:oklch(0.280 0.045 258);
+    --ok:oklch(0.720 0.130 155);--ok-wash:oklch(0.275 0.040 155);
+    --warn:oklch(0.780 0.130 80);--warn-wash:oklch(0.300 0.045 80);
+    --danger:oklch(0.700 0.160 25);--danger-wash:oklch(0.290 0.050 25);
+    --shadow-sm:0 1px 2px oklch(0 0 0 / .35);--shadow-md:0 4px 16px oklch(0 0 0 / .45);
+  }
+  .page{max-width:1220px;margin:0 auto;padding:26px 20px 56px}
+  .topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+  h1{font-size:15px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+  .lede{color:var(--ink-2);margin:0;font-size:12.5px;max-width:74ch}
+  .tag{display:inline-flex;align-items:center;font-size:11px;padding:2px 7px;border-radius:999px;background:var(--warn-wash);color:var(--warn);border:1px solid color-mix(in oklch,var(--warn) 30%,transparent);white-space:nowrap}
+  .ghost{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:var(--r-sm);padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  .ghost:hover{background:var(--surface-2);color:var(--ink)}
+  .stage{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:18px;align-items:start}
+  @media (max-width:980px){.stage{grid-template-columns:minmax(0,1fr)}}
+
+  .drawer{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-md);overflow:hidden}
+  .drawer-head{padding:13px 18px;border-bottom:1px solid var(--line);background:var(--surface-2);display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .drawer-head h2{font-size:14px;margin:0;font-weight:600}
+  .drawer-head .sub{font-size:11px;color:var(--ink-3);margin-top:1px}
+  .tabs{display:flex;gap:2px;padding:2px;background:var(--surface-3);border-radius:var(--r-sm)}
+  .tabs button{appearance:none;border:0;background:transparent;font-family:inherit;font-size:11.5px;padding:4px 11px;border-radius:5px;color:var(--ink-2);cursor:pointer}
+  .tabs button[aria-selected="true"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:var(--shadow-sm)}
+
+  .body{padding:0}
+  .section{padding:15px 18px;border-bottom:1px solid var(--line-soft)}
+  .section:last-child{border-bottom:0}
+  h3{font-size:12.5px;margin:0 0 2px;font-weight:600}
+  .sub{font-size:11.5px;color:var(--ink-3);margin:0 0 11px}
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field > label{font-size:11.5px;color:var(--ink-2)}
+  .hint{font-size:10.5px;color:var(--ink-3);line-height:1.4}
+  .input,select.input{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:var(--r-sm);padding:6px 8px;font-size:12px;color:var(--ink);font-family:inherit;outline:none}
+  .input:focus,select.input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-wash)}
+  .input.mono{font-family:var(--mono);font-size:11.5px}
+  textarea.input{min-height:56px;resize:vertical}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:640px){.grid2{grid-template-columns:1fr}}
+
+  .lockbox{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:var(--r-sm);background:var(--surface-2);font-size:11.5px}
+  .lockbox .k{color:var(--ink-3)}
+  .lockbox .v{font-family:var(--mono);font-size:11px;color:var(--ink-2);text-align:right}
+  .lockbox .lock{font-size:10px;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:6px}
+
+  .cred{display:flex;align-items:flex-start;gap:9px;padding:8px 11px;border-radius:var(--r-md);background:var(--ok-wash);border:1px solid color-mix(in oklch,var(--ok) 26%,transparent)}
+  .cred .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);margin-top:6px;flex:none}
+  .cred .txt{font-size:11.5px;color:var(--ink-2);line-height:1.5}
+  .cred .txt b{color:var(--ink);font-weight:600}
+  .cred code{font-family:var(--mono);font-size:10.5px;background:var(--surface);padding:0 4px;border-radius:4px;border:1px solid var(--line-soft)}
+
+  .switch{width:34px;height:19px;border-radius:999px;border:1px solid var(--line);background:var(--surface-3);position:relative;cursor:pointer;flex:none;transition:background .15s,border-color .15s}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:var(--surface);box-shadow:var(--shadow-sm);transition:transform .15s}
+  .switch[aria-checked="true"]{background:var(--primary);border-color:var(--primary)}
+  .switch[aria-checked="true"]::after{transform:translateX(15px);background:#fff}
+  .row-between{display:flex;align-items:center;justify-content:space-between;gap:12px}
+
+  .seg{display:inline-flex;padding:2px;background:var(--surface-3);border-radius:var(--r-sm);gap:2px}
+  .seg button{appearance:none;border:0;background:transparent;font-family:inherit;font-size:11.5px;padding:4px 12px;border-radius:5px;color:var(--ink-2);cursor:pointer}
+  .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm);font-weight:600}
+
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:var(--surface-2);border-top:1px solid var(--line)}
+  .btn{appearance:none;border-radius:var(--r-sm);padding:6px 14px;font-size:12px;font-family:inherit;cursor:pointer;border:1px solid transparent}
+  .btn.primary{background:var(--primary);color:#fff}
+  .btn.subtle{background:transparent;border-color:var(--line);color:var(--ink-2)}
+
+  .side{position:sticky;top:18px;display:flex;flex-direction:column;gap:12px}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);overflow:hidden}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px;border-bottom:1px solid var(--line-soft);background:var(--surface-2)}
+  .panel-head h4{margin:0;font-size:11.5px;font-weight:600}
+  .panel-head .badge{font-size:10px;color:var(--ink-3);font-family:var(--mono);background:var(--surface-3);padding:1px 5px;border-radius:4px}
+  pre{margin:0;padding:12px 13px;font-family:var(--mono);font-size:11px;line-height:1.62;color:var(--ink-2);overflow:auto;max-height:400px;white-space:pre}
+  pre .k{color:var(--primary-ink)}pre .s{color:var(--ok)}pre .n{color:var(--warn)}pre .p{color:var(--ink-3)}
+  .notes{padding:11px 13px;font-size:11.5px;color:var(--ink-2);line-height:1.55}
+  .notes ul{margin:0;padding-left:15px;display:flex;flex-direction:column;gap:6px}
+  .notes code{font-family:var(--mono);font-size:10.5px;background:var(--surface-3);padding:0 4px;border-radius:4px}
+  .notes .no{color:var(--danger);font-weight:600}
+
+  .count{display:flex;gap:8px;padding:11px 13px}
+  .count .box{flex:1;text-align:center;padding:7px 4px;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--line-soft)}
+  .count .box .n{font-size:17px;font-weight:600;font-family:var(--mono);line-height:1.2}
+  .count .box .l{font-size:10px;color:var(--ink-3)}
+  .count .box.on{background:var(--ok-wash);border-color:color-mix(in oklch,var(--ok) 30%,transparent)}
+  .count .box.on .n{color:var(--ok)}
+
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="topbar">
+    <div>
+      <h1>高级异步渠道 · MPS 作为内置上游</h1>
+      <p class="lede">产品原型。同一个对话框切换协议：<b>自定义</b>要填 22 个字段，<b>MPS</b> 只填 8 个——上游地址、签名、字段路径、状态词表全部收进驱动。左右对比的就是这个差额。</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span class="tag">PROTOTYPE</span>
+      <button class="ghost" id="theme">切换主题</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <h2>编辑渠道 · Tencent MPS</h2>
+          <div class="sub">类型 8001 · 高级异步 · 启用</div>
+        </div>
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected="true" data-tab="form">表单</button>
+          <button role="tab" aria-selected="false" data-tab="json">JSON</button>
+        </div>
+      </div>
+
+      <div class="body" id="paneForm">
+        <!-- 协议 -->
+        <div class="section">
+          <div class="field">
+            <label>协议</label>
+            <select class="input" id="protocol">
+              <option value="custom">自定义（字段全部手填）</option>
+              <option value="ark">Ark 任务（内置）</option>
+              <option value="images">Images 异步（内置）</option>
+              <option value="mps" selected>MPS 超分（内置）</option>
+            </select>
+          </div>
+          <p class="hint" id="protoDesc" style="margin-top:6px">
+            内置上游：提交、轮询、签名与字段解析都由驱动提供，下面只填这个上游特有的参数。
+          </p>
+
+          <div class="field" style="margin-top:10px">
+            <label>下游路径</label>
+            <textarea class="input mono" id="incoming" rows="1">/v1/images/generations/async</textarea>
+            <span class="hint" id="incomingHint">客户端 POST 这里拿到 task_id，GET 同路径 /{task_id} 取图。</span>
+          </div>
+        </div>
+
+        <!-- MPS 参数 -->
+        <div class="section" id="mpsSection">
+          <h3>MPS 参数</h3>
+          <p class="sub">只有 8 项，且都是这个上游特有的。</p>
+
+          <div class="cred">
+            <span class="dot"></span>
+            <div class="txt">
+              <b>凭证已配置</b> · 来源 <code>MPS_SECRET_ID</code> / <code>MPS_SECRET_KEY</code><br />
+              密钥不进这张表：渠道 JSON 会被管理接口原样回显。签名算法由驱动固定为 TC3。
+            </div>
+          </div>
+
+          <div class="grid2" style="margin-top:11px">
+            <div class="field">
+              <label>输入桶</label>
+              <input class="input mono" value="agi-1436636638" />
+              <span class="hint">MPS 只收 COS 路径，网关先把图传进来。</span>
+            </div>
+            <div class="field">
+              <label>地域</label>
+              <input class="input mono" value="ap-singapore" />
+              <span class="hint">COS 与 MPS 调用共用。</span>
+            </div>
+            <div class="field">
+              <label>输出桶</label>
+              <input class="input mono" value="agi-1436636638" />
+              <span class="hint">留空 = 同输入桶。</span>
+            </div>
+            <div class="field">
+              <label>对象前缀</label>
+              <input class="input mono" value="apiduo/sr/" />
+              <span class="hint">输入与产物分开，便于设生命周期。</span>
+            </div>
+            <div class="field">
+              <label>档位</label>
+              <div class="seg">
+                <button aria-pressed="true">standard</button>
+                <button aria-pressed="false">ultra</button>
+              </div>
+              <span class="hint">standard 约 14s，纹理更忠实。</span>
+            </div>
+            <div class="field">
+              <label>最大倍数</label>
+              <input class="input mono" value="10" />
+              <span class="hint">超过直接拒绝，不发任务。</span>
+            </div>
+            <div class="field">
+              <label>输入长边上限</label>
+              <input class="input mono" value="4096" />
+              <span class="hint">输入已达标时直接交付，零上游调用。</span>
+            </div>
+            <div class="field">
+              <label>输入体积上限</label>
+              <input class="input mono" value="20971520" />
+              <span class="hint">字节。</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 上游提交（锁定） -->
+        <div class="section" id="submitLocked">
+          <div class="row-between" style="margin-bottom:8px">
+            <h3>上游提交 <span class="lock">由驱动内置</span></h3>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div class="lockbox"><span class="k">地址</span><span class="v">https://mps.tencentcloudapi.com</span></div>
+            <div class="lockbox"><span class="k">动作</span><span class="v">ProcessImage · 2019-06-12</span></div>
+            <div class="lockbox"><span class="k">报文</span><span class="v">POST JSON · InputInfo / OutputStorage / ImageTask</span></div>
+            <div class="lockbox"><span class="k">认证</span><span class="v">TC3-HMAC-SHA256 · X-TC-Action</span></div>
+          </div>
+        </div>
+
+        <!-- 上游轮询（锁定） -->
+        <div class="section" id="queryLocked">
+          <h3 style="margin-bottom:8px">上游轮询 <span class="lock">由驱动内置</span></h3>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div class="lockbox"><span class="k">动作</span><span class="v">DescribeImageTaskDetail</span></div>
+            <div class="lockbox"><span class="k">成功判据</span><span class="v">Status = FINISH 且 ErrMsg 为空</span></div>
+            <div class="lockbox"><span class="k">产物</span><span class="v">Output.SignUrl → 网关重签 24h</span></div>
+          </div>
+        </div>
+
+        <!-- 自定义模式的完整字段（默认隐藏） -->
+        <div class="section hidden" id="customSection">
+          <h3>上游提交</h3>
+          <p class="sub">路径拼接渠道 Base URL；完整 http(s) 地址会覆盖它。</p>
+          <div class="grid2">
+            <div class="field"><label>Upstream path</label><input class="input mono" value="https://mps.tencentcloudapi.com" /></div>
+            <div class="field"><label>Method</label><select class="input"><option>POST</option><option>PUT</option><option>PATCH</option></select></div>
+            <div class="field"><label>Content type</label><select class="input"><option>json</option><option>multipart</option></select></div>
+            <div class="field"><label>Submit auth</label><select class="input"><option>无</option><option>Header</option><option>Query</option></select></div>
+          </div>
+        </div>
+
+        <div class="section hidden" id="customQuerySection">
+          <h3>上游轮询</h3>
+          <p class="sub">任务号放路径或查询参数。</p>
+          <div class="grid2">
+            <div class="field"><label>Upstream path</label><input class="input mono" value="https://mps.tencentcloudapi.com" /></div>
+            <div class="field"><label>Method</label><select class="input"><option>GET</option><option>POST</option></select></div>
+            <div class="field"><label>Task id location</label><select class="input"><option>query</option><option>path</option></select></div>
+            <div class="field"><label>Task id parameter</label><input class="input mono" value="task_id" /></div>
+          </div>
+        </div>
+
+        <div class="section hidden" id="fieldsSection">
+          <h3>字段路径与状态映射</h3>
+          <p class="sub">7 项路径 + 一张状态词表，全部手填。</p>
+          <div class="grid2">
+            <div class="field"><label>Task id path</label><input class="input mono" value="Response.TaskId" /></div>
+            <div class="field"><label>Status path</label><input class="input mono" value="Status" /></div>
+            <div class="field"><label>Result URL path</label><input class="input mono" value="Output.SignUrl" /></div>
+            <div class="field"><label>Progress path</label><input class="input mono" value="" /></div>
+            <div class="field"><label>Error path</label><input class="input mono" value="ErrMsg" /></div>
+            <div class="field"><label>Status mapping</label><input class="input mono" value="FINISH→SUCCESS, FAIL→FAILURE" /></div>
+          </div>
+        </div>
+
+        <!-- 同步桥 -->
+        <div class="section">
+          <div class="row-between">
+            <div>
+              <h3 style="margin:0">同步桥</h3>
+              <p class="sub" style="margin:2px 0 0">客户端同步等结果，超时回 task_id 让它续轮询。</p>
+            </div>
+            <button class="switch" role="switch" aria-checked="true" id="bridge"></button>
+          </div>
+          <div class="grid2" id="bridgeFields" style="margin-top:11px">
+            <div class="field">
+              <label>最长等待</label>
+              <input class="input mono" value="180" />
+              <span class="hint">秒。超时回 202 + task_id，不回 5xx（会触发客户端重试、重复计费）。</span>
+            </div>
+            <div class="field">
+              <label>轮询间隔</label>
+              <input class="input mono" value="2000" />
+              <span class="hint">毫秒。四核出图约 14–50s，180s 足够。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="body hidden" id="paneJson">
+        <pre id="jsonForm"></pre>
+      </div>
+
+      <div class="foot">
+        <span class="hint">保存后热加载生效；凭证变更需重启。</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn subtle">取消</button>
+          <button class="btn primary">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右栏 -->
+    <div class="side">
+      <div class="panel">
+        <div class="panel-head"><h4>要填多少字段</h4></div>
+        <div class="count">
+          <div class="box" id="boxCustom"><div class="n">22</div><div class="l">自定义</div></div>
+          <div class="box on" id="boxMps"><div class="n">8</div><div class="l">MPS 内置</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h4>实际存储</h4><span class="badge" id="storeBadge">advanced_async</span></div>
+        <pre id="json"></pre>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h4>为什么这样切</h4></div>
+        <div class="notes">
+          <ul>
+            <li><b>地址、方法、签名、字段路径都不是"配置"，是上游的事实。</b>让运营手填等于允许填错，而且每次接新渠道都要重抄一遍。</li>
+            <li><b>选内置上游后，那 14 项变成只读摘要。</b>不是藏起来——藏起来会让老运维以为功能丢了；只读能证明"我知道它填了什么"。</li>
+            <li><b>密钥始终在环境变量。</b>渠道 JSON 会被 <code>GET /api/channel/:id</code> 回显，密钥入库就等于进管理 API。</li>
+            <li><b class="no">切换协议不能清空其它块。</b>前端保存是白名单重建，切 custom→mps 若把 custom 的字段丢掉，运营切回来就没了。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = { protocol: 'mps', bridge: true, tab: 'form' };
+const el = (id) => document.getElementById(id);
+
+function show(id, on) { el(id).classList.toggle('hidden', !on); }
+
+const MPS_LOCKED = ['submitLocked', 'queryLocked'];
+const CUSTOM = ['customSection', 'customQuerySection', 'fieldsSection'];
+
+function render() {
+  const isMps = state.protocol === 'mps';
+  show('mpsSection', isMps);
+  MPS_LOCKED.forEach((id) => show(id, isMps));
+  CUSTOM.forEach((id) => show(id, !isMps && state.protocol === 'custom'));
+  show('bridgeFields', state.bridge);
+
+  el('protoDesc').textContent = isMps
+    ? '内置上游：提交、轮询、签名与字段解析都由驱动提供，下面只填这个上游特有的参数。'
+    : state.protocol === 'custom'
+      ? '自定义：提交地址、轮询地址、字段路径与状态词表全部由你填写。'
+      : '内置协议：端点与字段由宿主固定，下游路径与同步桥仍可配置。';
+
+  el('incoming').setAttribute('readonly', isMps ? 'readonly' : '');
+  el('incoming').value = isMps ? '/v1/images/generations/async' : '/v1/images/generations/async';
+  el('incomingHint').textContent = isMps
+    ? 'MPS 走异步入口：POST 拿 task_id，GET 同路径 /{task_id} 取图；开启同步桥后 POST 可直接等结果。'
+    : '客户端 POST 这里拿到 task_id，GET 同路径 /{task_id} 取图。';
+
+  el('boxMps').classList.toggle('on', isMps);
+  el('boxCustom').classList.toggle('on', !isMps);
+
+  el('bridge').setAttribute('aria-checked', String(state.bridge));
+
+  document.querySelectorAll('.tabs button').forEach((b) =>
+    b.setAttribute('aria-selected', String(b.dataset.tab === state.tab)));
+  show('paneForm', state.tab === 'form');
+  show('paneJson', state.tab === 'json');
+
+  el('json').innerHTML = highlight(buildConfig());
+  el('jsonForm').innerHTML = highlight(buildConfig());
+}
+
+function buildConfig() {
+  if (state.protocol !== 'mps') {
+    return {
+      advanced_async: {
+        protocol: state.protocol === 'custom' ? 'custom' : state.protocol,
+        incoming_paths: ['/v1/images/generations/async'],
+        submit: { upstream_path: 'https://…', method: 'POST', content_type: 'json' },
+        query: { upstream_path: 'https://…', method: 'POST', task_id_location: 'query' },
+        fields: {
+          task_id_path: ['Response', 'TaskId'],
+          status_path: ['Status'],
+          result_url_path: ['Output', 'SignUrl'],
+          status_map: { FINISH: 'SUCCESS' },
+        },
+        sync_bridge: { enabled: state.bridge, max_wait_seconds: 180, poll_interval_ms: 2000 },
+      },
+    };
+  }
+  return {
+    advanced_async: {
+      protocol: 'images',
+      upstream: 'mps',
+      incoming_paths: ['/v1/images/generations/async'],
+      mps: {
+        bucket: 'agi-1436636638',
+        region: 'ap-singapore',
+        output_bucket: '',
+        object_prefix: 'apiduo/sr/',
+        sr_type: 'standard',
+        percent_max: 10,
+        max_input_edge: 4096,
+        max_input_bytes: 20971520,
+      },
+      sync_bridge: { enabled: state.bridge, max_wait_seconds: 180, poll_interval_ms: 2000 },
+    },
+  };
+}
+
+function highlight(obj) {
+  return JSON.stringify(obj, null, 2)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/"([^"]+)":/g, '<span class="k">"$1"</span>:')
+    .replace(/: "([^"]*)"/g, ': <span class="s">"$1"</span>')
+    .replace(/: (\d+)/g, ': <span class="n">$1</span>')
+    .replace(/: (true|false)/g, ': <span class="n">$1</span>');
+}
+
+el('protocol').addEventListener('change', (e) => { state.protocol = e.target.value; render(); });
+el('bridge').addEventListener('click', () => { state.bridge = !state.bridge; render(); });
+document.querySelectorAll('.tabs button').forEach((b) =>
+  b.addEventListener('click', () => { state.tab = b.dataset.tab; render(); }));
+document.querySelectorAll('.seg button').forEach((b) =>
+  b.addEventListener('click', () => {
+    b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+el('theme').addEventListener('click', () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+});
+
+render();
+</script>
+</body>
+</html>

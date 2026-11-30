@@ -61,6 +61,50 @@ export const ADVANCED_ASYNC_ARK_ENTRY_PATHS = [
 ]
 // APIDUO:image-async:END
 
+// APIDUO:builtin-upstream:BEGIN
+/**
+ * 内置上游驱动：网关自己实现提交、签名、轮询与取件，渠道只声明参数。
+ *
+ * 与 protocol 正交 —— protocol 决定客户端看到的形状，upstream 决定网关跟谁
+ * 说话。选内置上游后 submit/query/fields 三段不再生效（留空即可），但配置
+ * 不会被清掉：切回自定义时还能用。
+ */
+export const ADVANCED_ASYNC_UPSTREAMS = [
+  { value: '', label: 'Custom wire format' },
+  { value: 'mps', label: 'Tencent MPS super resolution' },
+] as const
+
+/** MPS 驱动的默认参数。桶与地域必须同账号同地域，所以桶留空由运营填。 */
+export function createMPSUpstreamConfig(): Record<string, unknown> {
+  return {
+    bucket: '',
+    region: 'ap-guangzhou',
+    output_bucket: '',
+    output_region: '',
+    object_prefix: 'apiduo/sr/',
+    sr_type: 'standard',
+    percent_max: 10,
+  }
+}
+
+/** 内置上游的最小必填项。与驱动侧的 Validate 对齐，前端先拦一道。 */
+export function validateBuiltinUpstreamConfig(
+  upstream: string,
+  config: Record<string, unknown> | undefined
+): string | null {
+  if (!upstream) return null
+  if (upstream === 'mps') {
+    if (!String(config?.bucket ?? '').trim()) {
+      return 'MPS needs a bucket: the upstream only reads objects from COS'
+    }
+    if (!String(config?.region ?? '').trim()) {
+      return 'MPS needs the bucket region'
+    }
+  }
+  return null
+}
+// APIDUO:builtin-upstream:END
+
 export function createAdvancedAsyncConfig(): AdvancedAsyncConfig {
   return {
     protocol: 'custom',
@@ -142,8 +186,17 @@ export function normalizeAdvancedAsyncConfig(
         poll_interval_ms: config.sync_bridge.poll_interval_ms || undefined,
       }
     : undefined
+  // 内置上游的两个键必须原样带过：上游驱动的参数集合随驱动而异，白名单
+  // 重建会把新版本写的字段吞掉（与 billing.factors 是同一类事故）。
+  const upstream = (config.upstream || '').trim().toLowerCase()
+  const upstreamConfig =
+    config.upstream_config && Object.keys(config.upstream_config).length > 0
+      ? config.upstream_config
+      : undefined
   return {
     protocol: (config.protocol || 'custom').trim().toLowerCase(),
+    upstream: upstream || undefined,
+    upstream_config: upstreamConfig,
     incoming_paths: (config.incoming_paths || [])
       .map(normalizeIncomingPath)
       .filter(Boolean),
@@ -241,33 +294,6 @@ export function validateAdvancedAsyncConfig(
       return { message: 'Incoming path must start with /' }
     }
   }
-  if (!config.submit?.upstream_path?.trim()) {
-    return { message: 'Submit upstream path is required' }
-  }
-  if (!isFullHttpURLOrAbsolutePath(config.submit.upstream_path)) {
-    return {
-      message:
-        'Submit upstream path must be a full URL or a path starting with /',
-    }
-  }
-  if (!config.query?.upstream_path?.trim()) {
-    return { message: 'Query upstream path is required' }
-  }
-  if (!isFullHttpURLOrAbsolutePath(config.query.upstream_path)) {
-    return {
-      message:
-        'Query upstream path must be a full URL or a path starting with /',
-    }
-  }
-  if (
-    config.query.task_id_location === 'path' &&
-    !config.query.upstream_path.includes('{task_id}')
-  ) {
-    return {
-      message:
-        'Query path must contain {task_id} when the id travels in the path',
-    }
-  }
   // 8001 的入站列表不能声明同步入口：那会把同步请求交给异步配置去处理。
   // 同步入口只能由渠道级的 sync_bridge 显式认领，见下面的校验。
   if (
@@ -301,6 +327,43 @@ export function validateAdvancedAsyncConfig(
       return {
         message: `sync_bridge.poll_interval_ms must be between ${ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS} and ${ADVANCED_ASYNC_SYNC_BRIDGE_MAX_POLL_MS} ms`,
       }
+    }
+  }
+  const builtinUpstream = (config.upstream || '').trim()
+  if (builtinUpstream) {
+    // 内置驱动自带端点、动作、签名与字段路径，submit/query/fields 留空是
+    // 正常的；只有驱动自己的必填项要在保存前拦住。
+    const upstreamError = validateBuiltinUpstreamConfig(
+      builtinUpstream,
+      config.upstream_config
+    )
+    return upstreamError ? { message: upstreamError } : null
+  }
+  if (!config.submit?.upstream_path?.trim()) {
+    return { message: 'Submit upstream path is required' }
+  }
+  if (!isFullHttpURLOrAbsolutePath(config.submit.upstream_path)) {
+    return {
+      message:
+        'Submit upstream path must be a full URL or a path starting with /',
+    }
+  }
+  if (!config.query?.upstream_path?.trim()) {
+    return { message: 'Query upstream path is required' }
+  }
+  if (!isFullHttpURLOrAbsolutePath(config.query.upstream_path)) {
+    return {
+      message:
+        'Query upstream path must be a full URL or a path starting with /',
+    }
+  }
+  if (
+    config.query.task_id_location === 'path' &&
+    !config.query.upstream_path.includes('{task_id}')
+  ) {
+    return {
+      message:
+        'Query path must contain {task_id} when the id travels in the path',
     }
   }
   const hasTaskIDPath =

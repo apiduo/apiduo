@@ -18,6 +18,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
+	/* APIDUO:builtin-upstream:BEGIN */
+	_ "github.com/QuantumNous/new-api/relay/channel/asyncdriver/mps"
+	/* APIDUO:builtin-upstream:END */
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -593,6 +596,13 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if err := channel.ValidateSettings(); err != nil {
 		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
 	}
+	/* APIDUO:builtin-upstream:BEGIN */
+	// 内置上游的配置错误要在保存时暴露。填错桶名或地域时症状出现在第一次
+	// 出图的上传失败里，读起来像"客户传了坏图"，运营不会想到去查渠道。
+	if err := validateBuiltinUpstream(channel); err != nil {
+		return err
+	}
+	/* APIDUO:builtin-upstream:END */
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
 		if pluginKey == "" {

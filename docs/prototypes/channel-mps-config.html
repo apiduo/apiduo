@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>apiduo · 渠道 MPS 超分配置原型</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",Roboto,sans-serif;
+    background:var(--bg); color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+    font-size:13px; line-height:1.6;
+  }
+  :root{
+    --bg: oklch(0.986 0.003 255);
+    --surface: oklch(1 0 0);
+    --surface-2: oklch(0.972 0.004 255);
+    --surface-3: oklch(0.955 0.005 255);
+    --line: oklch(0.910 0.006 255);
+    --line-soft: oklch(0.946 0.005 255);
+    --ink: oklch(0.215 0.012 258);
+    --ink-2: oklch(0.455 0.012 258);
+    --ink-3: oklch(0.590 0.012 258);
+    --primary: oklch(0.600 0.185 258);
+    --primary-ink: oklch(0.450 0.190 258);
+    --primary-wash: oklch(0.962 0.024 258);
+    --ok: oklch(0.560 0.130 155);
+    --ok-wash: oklch(0.962 0.030 155);
+    --warn: oklch(0.640 0.140 75);
+    --warn-wash: oklch(0.968 0.034 85);
+    --danger: oklch(0.560 0.190 25);
+    --danger-wash: oklch(0.965 0.020 25);
+    --mono: ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --r-lg: 14px; --r-md: 10px; --r-sm: 7px;
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .055);
+    --shadow-md: 0 4px 16px oklch(0 0 0 / .07);
+  }
+  [data-theme="dark"]{
+    --bg: oklch(0.163 0.008 260);
+    --surface: oklch(0.198 0.009 260);
+    --surface-2: oklch(0.232 0.010 260);
+    --surface-3: oklch(0.262 0.011 260);
+    --line: oklch(0.310 0.010 260);
+    --line-soft: oklch(0.268 0.009 260);
+    --ink: oklch(0.945 0.004 260);
+    --ink-2: oklch(0.760 0.008 260);
+    --ink-3: oklch(0.620 0.010 260);
+    --primary: oklch(0.700 0.150 258);
+    --primary-ink: oklch(0.800 0.120 258);
+    --primary-wash: oklch(0.280 0.045 258);
+    --ok: oklch(0.720 0.130 155);
+    --ok-wash: oklch(0.275 0.040 155);
+    --warn: oklch(0.780 0.130 80);
+    --warn-wash: oklch(0.300 0.045 80);
+    --danger: oklch(0.700 0.160 25);
+    --danger-wash: oklch(0.290 0.050 25);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .35);
+    --shadow-md: 0 4px 16px oklch(0 0 0 / .45);
+  }
+
+  .page{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
+  .topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+  h1{font-size:15px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+  .lede{color:var(--ink-2);margin:0;font-size:12.5px;max-width:64ch}
+  .tag{
+    display:inline-flex;align-items:center;gap:5px;
+    font-size:11px;padding:2px 7px;border-radius:999px;
+    background:var(--warn-wash);color:var(--warn);
+    border:1px solid color-mix(in oklch,var(--warn) 30%,transparent);
+    white-space:nowrap;
+  }
+  .ghost{
+    appearance:none;border:1px solid var(--line);background:var(--surface);
+    color:var(--ink-2);border-radius:var(--r-sm);padding:5px 10px;
+    font-size:12px;cursor:pointer;font-family:inherit;
+  }
+  .ghost:hover{background:var(--surface-2);color:var(--ink)}
+
+  .stage{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+  @media (max-width:940px){.stage{grid-template-columns:minmax(0,1fr)}}
+
+  /* ── 抽屉 ─────────────────────────────────────────── */
+  .drawer{
+    background:var(--surface);border:1px solid var(--line);
+    border-radius:var(--r-lg);box-shadow:var(--shadow-md);overflow:hidden;
+  }
+  .drawer-head{
+    padding:14px 18px;border-bottom:1px solid var(--line);background:var(--surface-2);
+  }
+  .drawer-head .kicker{font-size:11px;color:var(--ink-3);letter-spacing:.02em;text-transform:uppercase}
+  .drawer-head h2{font-size:14px;margin:2px 0 8px;font-weight:600}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{
+    font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:var(--r-sm);
+    background:var(--primary-wash);color:var(--primary-ink);
+    border:1px solid color-mix(in oklch,var(--primary) 22%,transparent);
+  }
+  .chip.neutral{background:var(--surface-3);color:var(--ink-2);border-color:var(--line)}
+
+  .section{padding:16px 18px;border-bottom:1px solid var(--line-soft)}
+  .section:last-child{border-bottom:0}
+  .sec-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:2px}
+  .sec-title h3{font-size:13px;margin:0;font-weight:600}
+  .sec-sub{color:var(--ink-3);font-size:11.5px;margin:0 0 12px}
+
+  /* 开关 */
+  .switch{
+    width:34px;height:19px;border-radius:999px;border:1px solid var(--line);
+    background:var(--surface-3);position:relative;cursor:pointer;flex:none;
+    transition:background .15s,border-color .15s;
+  }
+  .switch::after{
+    content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
+    background:var(--surface);box-shadow:var(--shadow-sm);transition:transform .15s;
+  }
+  .switch[aria-checked="true"]{background:var(--primary);border-color:var(--primary)}
+  .switch[aria-checked="true"]::after{transform:translateX(15px);background:#fff}
+
+  /* 形状卡 */
+  .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  @media (max-width:620px){.cards{grid-template-columns:minmax(0,1fr)}}
+  .card{
+    text-align:left;border:1px solid var(--line);background:var(--surface-2);
+    border-radius:var(--r-md);padding:10px 11px;cursor:pointer;font-family:inherit;
+    color:inherit;transition:border-color .15s,background .15s,box-shadow .15s;position:relative;
+  }
+  .card:hover{border-color:color-mix(in oklch,var(--primary) 40%,var(--line))}
+  .card[aria-checked="true"]{
+    border-color:var(--primary);background:var(--surface);
+    box-shadow:0 0 0 1px var(--primary) inset;
+  }
+  .card .c-title{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+  .card .c-sub{font-size:10.5px;color:var(--ink-3);margin-top:1px}
+  .card .c-rows{margin-top:8px;display:flex;flex-direction:column;gap:3px}
+  .c-row{
+    display:grid;grid-template-columns:auto 1fr auto;gap:6px;align-items:center;
+    font-size:10.5px;color:var(--ink-2);
+  }
+  .c-row .lbl{white-space:nowrap}
+  .c-row .arrow{color:var(--ink-3);font-family:var(--mono);font-size:10px}
+  .c-row .enc{
+    font-family:var(--mono);font-size:9.5px;padding:0 4px;border-radius:4px;
+    background:var(--surface-3);color:var(--ink-3);white-space:nowrap;
+  }
+  .card .c-note{
+    margin-top:7px;font-size:10.5px;color:var(--ink-3);line-height:1.45;
+    padding-top:7px;border-top:1px dashed var(--line);
+  }
+  .card.is-new::before{
+    content:"NEW";position:absolute;top:-7px;right:8px;font-size:9px;font-weight:700;
+    letter-spacing:.04em;padding:1px 5px;border-radius:4px;
+    background:var(--ok);color:#fff;
+  }
+  .card.mps-card .c-row{grid-template-columns:auto minmax(0,1fr) auto;font-size:10px}
+  .card.mps-card .c-row .lbl{font-size:10px}
+  .card.mps-card .c-row .arrow{font-family:var(--mono);font-size:9.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card.mps-card .c-row .enc{font-size:9px}
+
+  /* 表单 */
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:620px){.grid2{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field > label{font-size:11.5px;color:var(--ink-2);display:flex;align-items:center;gap:5px}
+  .field .hint{font-size:10.5px;color:var(--ink-3);line-height:1.4}
+  .input{
+    width:100%;border:1px solid var(--line);background:var(--surface);
+    border-radius:var(--r-sm);padding:6px 8px;font-size:12px;color:var(--ink);
+    font-family:inherit;outline:none;
+  }
+  .input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-wash)}
+  .input.mono{font-family:var(--mono);font-size:11.5px}
+  .input.err{border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-wash)}
+  .input[readonly]{background:var(--surface-3);color:var(--ink-2);cursor:default}
+  .errmsg{font-size:10.5px;color:var(--danger)}
+
+  .seg{display:inline-flex;padding:2px;background:var(--surface-3);border-radius:var(--r-sm);gap:2px}
+  .seg button{
+    appearance:none;border:0;background:transparent;font-family:inherit;font-size:11.5px;
+    padding:4px 12px;border-radius:5px;color:var(--ink-2);cursor:pointer;
+  }
+  .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm);font-weight:600}
+
+  /* 凭证状态 */
+  .cred{
+    display:flex;align-items:flex-start;gap:9px;padding:9px 11px;border-radius:var(--r-md);
+    background:var(--ok-wash);border:1px solid color-mix(in oklch,var(--ok) 26%,transparent);
+  }
+  .cred.missing{background:var(--danger-wash);border-color:color-mix(in oklch,var(--danger) 26%,transparent)}
+  .cred .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);margin-top:6px;flex:none}
+  .cred.missing .dot{background:var(--danger)}
+  .cred .txt{font-size:11.5px;color:var(--ink-2);line-height:1.5}
+  .cred .txt b{color:var(--ink);font-weight:600}
+  .cred .txt code{font-family:var(--mono);font-size:10.5px;background:var(--surface);padding:0 4px;border-radius:4px;border:1px solid var(--line-soft)}
+
+  /* 只读行 */
+  .ro-row{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:8px 10px;border:1px dashed var(--line);border-radius:var(--r-sm);background:var(--surface-2);
+  }
+  .ro-row .k{font-size:11.5px;color:var(--ink-2)}
+  .ro-row .v{font-family:var(--mono);font-size:11px;color:var(--ink-3)}
+
+  .callout{
+    display:flex;gap:8px;padding:9px 11px;border-radius:var(--r-md);
+    background:var(--warn-wash);border:1px solid color-mix(in oklch,var(--warn) 26%,transparent);
+    font-size:11.5px;color:var(--ink-2);line-height:1.5;
+  }
+  .callout b{color:var(--ink)}
+
+  /* 底部动作 */
+  .drawer-foot{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:12px 18px;background:var(--surface-2);border-top:1px solid var(--line);
+  }
+  .foot-hint{font-size:11px;color:var(--ink-3)}
+  .btn-row{display:flex;gap:8px}
+  .btn{
+    appearance:none;border-radius:var(--r-sm);padding:6px 14px;font-size:12px;
+    font-family:inherit;cursor:pointer;border:1px solid transparent;
+  }
+  .btn.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .btn.primary:hover{filter:brightness(1.05)}
+  .btn.subtle{background:transparent;border-color:var(--line);color:var(--ink-2)}
+  .btn.subtle:hover{background:var(--surface-3);color:var(--ink)}
+  .btn.test{background:var(--surface);border-color:var(--line);color:var(--ink-2);display:inline-flex;align-items:center;gap:6px}
+  .btn.test:hover{background:var(--surface-3)}
+
+  /* ── 右侧 JSON ─────────────────────────────────── */
+  .side{position:sticky;top:20px;display:flex;flex-direction:column;gap:12px}
+  .panel{
+    background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);
+    box-shadow:var(--shadow-sm);overflow:hidden;
+  }
+  .panel-head{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:10px 13px;border-bottom:1px solid var(--line-soft);background:var(--surface-2);
+  }
+  .panel-head h4{margin:0;font-size:11.5px;font-weight:600;letter-spacing:.01em}
+  .panel-head .badge{
+    font-size:10px;color:var(--ink-3);font-family:var(--mono);
+    background:var(--surface-3);padding:1px 5px;border-radius:4px;
+  }
+  pre{
+    margin:0;padding:12px 13px;font-family:var(--mono);font-size:11px;line-height:1.62;
+    color:var(--ink-2);overflow:auto;max-height:420px;white-space:pre;
+  }
+  pre .k{color:var(--primary-ink)}
+  pre .s{color:var(--ok)}
+  pre .n{color:var(--warn)}
+  pre .p{color:var(--ink-3)}
+  pre .c{color:var(--ink-3);font-style:italic}
+
+  .notes{padding:11px 13px;font-size:11.5px;color:var(--ink-2);line-height:1.55}
+  .notes ul{margin:0;padding-left:15px;display:flex;flex-direction:column;gap:6px}
+  .notes li::marker{color:var(--ink-3)}
+  .notes code{font-family:var(--mono);font-size:10.5px;background:var(--surface-3);padding:0 4px;border-radius:4px}
+  .notes .no{color:var(--danger);font-weight:600}
+
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="topbar">
+    <div>
+      <h1>渠道编辑 · MPS 超分配置</h1>
+      <p class="lede">这是产品原型，不是真实页面。它回答一个问题：运营在渠道里配一条 MPS 超分渠道时，看到什么、填什么、存下来什么形状。</p>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <span class="tag">PROTOTYPE</span>
+      <button class="ghost" id="theme">切换主题</button>
+    </div>
+  </div>
+
+  <div class="stage">
+
+    <!-- ══ 抽屉 ══ -->
+    <div class="drawer">
+      <div class="drawer-head">
+        <div class="kicker">编辑渠道</div>
+        <h2>Tencent MPS · 超分</h2>
+        <div class="chips">
+          <span class="chip">super-resolution</span>
+          <span class="chip neutral">类型 58 · 高级自定义</span>
+          <span class="chip neutral">启用</span>
+        </div>
+      </div>
+
+      <!-- 协议开关 -->
+      <div class="section">
+        <div class="sec-title">
+          <h3>图像协议</h3>
+          <button class="switch" id="protoSwitch" role="switch" aria-checked="true" aria-label="图像协议"></button>
+        </div>
+        <p class="sec-sub">在发出之前，把五个图片入口折成一份 canonical 请求。</p>
+
+        <div id="protoBody">
+          <p style="font-size:11.5px;margin:0 0 10px;color:var(--ink-2)">主端点在上游落成什么？</p>
+
+          <div class="cards" role="radiogroup" aria-label="上游形状">
+            <!-- ark -->
+            <button class="card" role="radio" aria-checked="false" data-shape="ark">
+              <div class="c-title">一条上游路径</div>
+              <div class="c-sub">ARK protocol</div>
+              <div class="c-rows">
+                <div class="c-row"><span class="lbl">所有请求</span><span class="arrow">→</span><span class="enc">JSON</span></div>
+              </div>
+              <div class="c-note">图片引用留在 JSON body 里；mask 不转发。</div>
+            </button>
+
+            <!-- openai -->
+            <button class="card" role="radio" aria-checked="false" data-shape="openai">
+              <div class="c-title">两条上游路径</div>
+              <div class="c-sub">OpenAI protocol</div>
+              <div class="c-rows">
+                <div class="c-row"><span class="lbl">不带图</span><span class="arrow">→</span><span class="enc">JSON</span></div>
+                <div class="c-row"><span class="lbl">带图</span><span class="arrow">→</span><span class="enc">multipart</span></div>
+              </div>
+              <div class="c-note">图片与 mask 以文件上传。</div>
+            </button>
+
+            <!-- gemini -->
+            <button class="card" role="radio" aria-checked="false" data-shape="gemini">
+              <div class="c-title">一条上游路径</div>
+              <div class="c-sub">Gemini protocol</div>
+              <div class="c-rows">
+                <div class="c-row"><span class="lbl">所有请求</span><span class="arrow">→</span><span class="enc">JSON</span></div>
+              </div>
+              <div class="c-note">引用变成 inlineData；路径 = Base URL + 版本 + 模型动词。</div>
+            </button>
+
+            <!-- mps -->
+            <button class="card mps-card is-new" role="radio" aria-checked="true" data-shape="mps">
+              <div class="c-title">提交 · 轮询 · 取件</div>
+              <div class="c-sub">Tencent MPS protocol</div>
+              <div class="c-rows">
+                <div class="c-row"><span class="lbl">① 提交</span><span class="arrow">ProcessImage</span><span class="enc">JSON</span></div>
+                <div class="c-row"><span class="lbl">② 轮询</span><span class="arrow">DescribeTaskDetail</span><span class="enc">JSON</span></div>
+                <div class="c-row"><span class="lbl">③ 取件</span><span class="arrow">SignUrl</span><span class="enc">binary</span></div>
+              </div>
+              <div class="c-note">任务型上游：一次请求三次往返，网关等到终态再回图。</div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MPS 配置 -->
+      <div id="mpsPanel">
+
+        <div class="section">
+          <div class="sec-title"><h3>凭证</h3></div>
+          <p class="sec-sub">只从进程环境读，不进这张表。</p>
+          <div class="cred">
+            <span class="dot"></span>
+            <div class="txt">
+              <b>已配置</b> · 来源 <code>MPS_SECRET_ID</code> / <code>MPS_SECRET_KEY</code><br />
+              渠道 JSON 里不出现密钥，管理 API 也不会回显它。换账号要改环境变量并重启。
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-title"><h3>存储</h3></div>
+          <p class="sec-sub">MPS 只接受 COS 路径作为输入，URL 会被上游拒绝。</p>
+          <div class="grid2">
+            <div class="field">
+              <label>输入桶</label>
+              <input class="input mono" id="inBucket" value="agi-1436636638" />
+              <span class="hint">必须与 MPS 同账号、同地域，且网关有写权限。</span>
+            </div>
+            <div class="field">
+              <label>地域</label>
+              <input class="input mono" id="region" value="ap-singapore" />
+              <span class="hint">同时用于 COS 与 MPS 调用。</span>
+            </div>
+            <div class="field">
+              <label>输出桶</label>
+              <input class="input mono" id="outBucket" value="agi-1436636638" />
+              <span class="hint">留空 = 与输入桶相同。产物在这里生成后再转存到网关自己的存储。</span>
+            </div>
+            <div class="field">
+              <label>对象前缀</label>
+              <input class="input mono" id="prefix" value="apiduo/sr/" />
+              <span class="hint">输入与产物分开，便于设生命周期规则。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-title"><h3>超分</h3></div>
+          <p class="sec-sub">倍率是连续值，不是档位：网关按目标长边 ÷ 输入长边算出百分比。</p>
+          <div class="grid2">
+            <div class="field">
+              <label>档位</label>
+              <div class="seg" id="srType">
+                <button aria-pressed="true" data-v="standard">standard</button>
+                <button aria-pressed="false" data-v="ultra">ultra</button>
+              </div>
+              <span class="hint">standard 约 14s、纹理更忠实；ultra 约 27s、更平滑。</span>
+            </div>
+            <div class="field">
+              <label>最大倍数</label>
+              <input class="input mono" id="percentMax" value="10" />
+              <span class="hint">上游上限 10。超过这个倍数直接拒绝，不发任务。</span>
+              <span class="errmsg hidden" id="percentErr">必须是 1–10 的整数</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-title"><h3>输入限制</h3></div>
+          <p class="sec-sub">超限在网关本地拒绝，零上游调用。</p>
+          <div class="grid2">
+            <div class="field">
+              <label>输入长边上限</label>
+              <input class="input mono" id="maxEdge" value="4096" />
+              <span class="hint">像素。输入已达标时网关直接交付，不提交任务。</span>
+            </div>
+            <div class="field">
+              <label>输入体积上限</label>
+              <input class="input mono" id="maxBytes" value="20971520" />
+              <span class="hint">字节。留空 = 不限制（不推荐）。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-title"><h3>任务轮询</h3></div>
+          <p class="sec-sub">决定客户端等多久，以及超时后怎么算。</p>
+          <div class="grid2">
+            <div class="field">
+              <label>首次间隔</label>
+              <input class="input mono" id="pollInterval" value="2000" />
+              <span class="hint">毫秒，之后按 1.5 倍退避。</span>
+            </div>
+            <div class="field">
+              <label>总预算</label>
+              <input class="input mono" id="pollBudget" value="180000" />
+              <span class="hint">毫秒。超时不退款：任务可能已经完成并计费。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-title"><h3>端点</h3></div>
+          <p class="sec-sub">这一项由协议固定，不读主端点。</p>
+          <div class="ro-row">
+            <span class="k">上游地址</span>
+            <span class="v">mps.tencentcloudapi.com · 2019-06-12</span>
+          </div>
+          <div class="callout" style="margin-top:10px">
+            <span>⚠</span>
+            <div><b>与其它三种形状不同：</b>MPS 没有“主端点”这个概念。选它之后，渠道的 <code>primary_endpoint</code> 不参与构建上游地址，只影响入口路由的展示。</div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-title"><h3>连通性</h3></div>
+          <p class="sec-sub">验一次真实任务：凭证、桶权限、地域、输出格式。</p>
+          <button class="btn test" id="probe">
+            <span>▷</span> 用 1× 跑一张测试图
+          </button>
+          <p class="hint" style="margin-top:7px;color:var(--ink-3)">
+            会产生一次 MPS 任务费用（约 0.0x 元），结果不写日志。
+          </p>
+        </div>
+      </div>
+
+      <div class="drawer-foot">
+        <span class="foot-hint">保存后生效，无需重启；凭证变更需重启。</span>
+        <div class="btn-row">
+          <button class="btn subtle">取消</button>
+          <button class="btn primary">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ 右侧 ══ -->
+    <div class="side">
+      <div class="panel">
+        <div class="panel-head">
+          <h4>实际存储</h4>
+          <span class="badge">settings.image_protocol</span>
+        </div>
+        <pre id="json"></pre>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h4>为什么这样设计</h4></div>
+        <div class="notes">
+          <ul>
+            <li><b>密钥不在表里。</b>渠道 JSON 会被 <code>GET /api/channel/:id</code> 原样回显，密钥一旦入库就等于进了管理 API 的响应体。</li>
+            <li><b>没有“主端点”。</b>其它三种形状都在描述“主端点落成几条路径”，MPS 是固定 host + 三个动作，主端点填什么都无效。</li>
+            <li><b>倍率不是档位。</b>所以没有 <code>magnify_levels</code> 这种数组；只有 <code>percent_max</code> 一个上限。</li>
+            <li><b class="no">保存时不能白名单重建。</b>切换 upstream 只改 <code>upstream</code> 一个键，其它块要原样保留——否则运营切一次形状，配置就没了。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const state = {
+  shape: 'mps',
+  srType: 'standard',
+  protoOn: true,
+};
+
+const el = (id) => document.getElementById(id);
+
+function jsonEscape(s){ return s.replace(/"/g,'\\"'); }
+
+function highlight(obj){
+  const raw = JSON.stringify(obj, null, 2);
+  return raw
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/"([^"]+)":/g,'<span class="k">"$1"</span>:')
+    .replace(/: "([^"]*)"/g,': <span class="s">"$1"</span>')
+    .replace(/: (\d+)/g,': <span class="n">$1</span>')
+    .replace(/([{}])/g,'<span class="p">$1</span>')
+    .replace(/([\[\]])/g,'<span class="p">$1</span>');
+}
+
+function buildJson(){
+  const cfg = {
+    enabled: true,
+    upstream: state.shape,
+  };
+  if (state.shape === 'mps') {
+    cfg.mps = {
+      input_bucket: el('inBucket').value.trim(),
+      region: el('region').value.trim(),
+      output_bucket: el('outBucket').value.trim(),
+      object_prefix: el('prefix').value.trim(),
+      sr_type: state.srType,
+      percent_max: Number(el('percentMax').value) || 0,
+      max_input_edge: Number(el('maxEdge').value) || 0,
+      max_input_bytes: Number(el('maxBytes').value) || 0,
+      poll_interval_ms: Number(el('pollInterval').value) || 0,
+      poll_budget_ms: Number(el('pollBudget').value) || 0,
+    };
+  }
+  return { image_protocol: cfg };
+}
+
+function render(){
+  el('json').innerHTML = highlight(buildJson());
+  el('mpsPanel').classList.toggle('hidden', !(state.protoOn && state.shape === 'mps'));
+  el('protoBody').classList.toggle('hidden', !state.protoOn);
+  document.querySelectorAll('.card').forEach(c => {
+    c.setAttribute('aria-checked', String(c.dataset.shape === state.shape));
+  });
+  el('protoSwitch').setAttribute('aria-checked', String(state.protoOn));
+}
+
+document.querySelectorAll('.card').forEach(card => {
+  card.addEventListener('click', () => { state.shape = card.dataset.shape; render(); });
+});
+
+el('protoSwitch').addEventListener('click', () => { state.protoOn = !state.protoOn; render(); });
+
+el('srType').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.srType = b.dataset.v;
+  [...el('srType').children].forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  render();
+});
+
+['inBucket','region','outBucket','prefix','percentMax','maxEdge','maxBytes','pollInterval','pollBudget']
+  .forEach(id => el(id).addEventListener('input', () => {
+    if (id === 'percentMax') {
+      const v = Number(el('percentMax').value);
+      const bad = !(v >= 1 && v <= 10);
+      el('percentMax').classList.toggle('err', bad);
+      el('percentErr').classList.toggle('hidden', !bad);
+    }
+    render();
+  }));
+
+el('probe').addEventListener('click', () => {
+  const btn = el('probe');
+  const old = btn.innerHTML;
+  btn.innerHTML = '<span>◌</span> 已提交，约 14 秒…';
+  btn.disabled = true;
+  setTimeout(() => { btn.innerHTML = '<span>✓</span> 通过 · 输出 1024×1024'; }, 1500);
+  setTimeout(() => { btn.innerHTML = old; btn.disabled = false; }, 4200);
+});
+
+el('theme').addEventListener('click', () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+});
+
+render();
+</script>
+</body>
+</html>
