@@ -283,6 +283,10 @@ describe('API key expiry across editing sessions', () => {
         auto_groups: [],
         cross_group_retry: false,
         model_limits_enabled: false,
+        /* APIDUO:key-model-mapping:BEGIN */
+        model_mapping: '',
+        model_mapping_passthrough: false,
+        /* APIDUO:key-model-mapping:END */
         model_limits: '',
         allow_ips: '',
         allow_user_quota_query: true,

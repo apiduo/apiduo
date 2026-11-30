@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Model mapping": "Model mapping",
+    "Client name": "Client name",
+    "Catalog model": "Catalog model",
+    "Add mapping": "Add mapping",
+    "Remove mapping": "Remove mapping",
+    "No mapping yet. Add a row to let this key use its own names.": "No mapping yet. Add a row to let this key use its own names.",
+    "Let this key use its own model names. Billing and routing still use the catalog model.": "Let this key use its own model names. Billing and routing still use the catalog model.",
+    "Pass through unmapped names": "Pass through unmapped names",
+    "Off: a name that is not in the mapping is rejected. On: it is used as-is.": "Off: a name that is not in the mapping is rejected. On: it is used as-is.",
     "Important notice": "Important notice",
     "One announcement can appear in more than one place. Placements decide which surfaces can see it.": "One announcement can appear in more than one place. Placements decide which surfaces can see it.",
     "RSS feed": "RSS feed",

@@ -34,6 +34,16 @@ type Token struct {
 	AllowUserQuotaQuery bool   `json:"allow_user_quota_query"`
 	CacheExpiresAt      int64  `json:"-" gorm:"-"`
 	CacheMAC            string `json:"-" gorm:"-"`
+
+	/* APIDUO:key-model-mapping:BEGIN */
+	// ModelMapping 是这张 key 私有的「客户名 → 目录名」映射（JSON 对象）。
+	// 为空 = 未启用，走原有逻辑。解析发生在渠道选择与计价之前，
+	// 目录名仍是唯一的计费名，别名只在入口活一层。
+	ModelMapping string `json:"model_mapping" gorm:"type:text"`
+	// ModelMappingPassthrough 决定未命中的名字是否按原名继续。
+	// 默认 false（严格）：拼错一个字母应当 400，而不是悄悄按另一个模型计费。
+	ModelMappingPassthrough bool `json:"model_mapping_passthrough" gorm:"not null;default:false"`
+	/* APIDUO:key-model-mapping:END */
 }
 
 func (token *Token) GetAutoGroups() ([]string, error) {

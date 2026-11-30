@@ -76,6 +76,26 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
+		/* APIDUO:key-model-mapping:BEGIN */
+		// 客户名 → 目录名。必须在白名单、选渠道、计价之前完成：
+		// 后面的每一环都只认目录名，别名只在入口活一层。
+		// 未命中且非透传时拒绝 —— 拼错一个字母不该按另一个模型计费。
+		if shouldSelectChannel && modelRequest.Model != "" {
+			if raw, exists := c.Get("token_model_mapping"); exists {
+				if table, ok := raw.(map[string]string); ok && len(table) > 0 {
+					requestModel := modelRequest.Model
+					if target, hit := table[requestModel]; hit && target != "" {
+						c.Set("request_model", requestModel)
+						modelRequest.Model = target
+					} else if !c.GetBool("token_model_mapping_passthrough") {
+						abortWithOpenAiMessage(c, http.StatusBadRequest, fmt.Sprintf(
+							"model %q is not mapped on this key. This key maps %d names; unmapped names are rejected.", requestModel, len(table)))
+						return
+					}
+				}
+			}
+		}
+		/* APIDUO:key-model-mapping:END */
 		_, pinned, _ := constraints.ResolvedPin()
 		if !pinned {
 			// Select a channel for the user

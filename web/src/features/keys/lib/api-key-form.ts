@@ -21,6 +21,12 @@ export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
       expired_time: z.date().nullable(),
       unlimited_quota: z.boolean(),
       model_limits: z.array(z.string()),
+      /* APIDUO:key-model-mapping:BEGIN */
+      model_mapping: z.array(
+        z.object({ alias: z.string(), target: z.string() })
+      ),
+      model_mapping_passthrough: z.boolean(),
+      /* APIDUO:key-model-mapping:END */
       allow_ips: z.string().optional(),
       allow_user_quota_query: z.boolean(),
       group: z.string().optional(),
@@ -92,6 +98,10 @@ export const API_KEY_FORM_DEFAULT_VALUES: ApiKeyFormValues = {
   expired_time: null,
   unlimited_quota: true,
   model_limits: [],
+  /* APIDUO:key-model-mapping:BEGIN */
+  model_mapping: [],
+  model_mapping_passthrough: false,
+  /* APIDUO:key-model-mapping:END */
   allow_ips: '',
   allow_user_quota_query: true,
   group: DEFAULT_GROUP,
@@ -134,6 +144,10 @@ export function transformFormDataToPayload(
     unlimited_quota: data.unlimited_quota,
     model_limits_enabled: data.model_limits.length > 0,
     model_limits: data.model_limits.join(','),
+    /* APIDUO:key-model-mapping:BEGIN */
+    model_mapping: serializeModelMapping(data.model_mapping),
+    model_mapping_passthrough: data.model_mapping_passthrough,
+    /* APIDUO:key-model-mapping:END */
     allow_ips: data.allow_ips || '',
     allow_user_quota_query: data.allow_user_quota_query,
     group: data.group || '',
@@ -168,6 +182,10 @@ export function transformApiKeyToFormDefaults(
     expired_time:
       apiKey.expired_time > 0 ? new Date(apiKey.expired_time * 1000) : null,
     unlimited_quota: apiKey.unlimited_quota,
+    /* APIDUO:key-model-mapping:BEGIN */
+    model_mapping: parseModelMapping(apiKey.model_mapping),
+    model_mapping_passthrough: apiKey.model_mapping_passthrough ?? false,
+    /* APIDUO:key-model-mapping:END */
     model_limits: apiKey.model_limits
       ? apiKey.model_limits.split(',').filter(Boolean)
       : [],
@@ -180,3 +198,41 @@ export function transformApiKeyToFormDefaults(
     tokenCount: 1,
   }
 }
+
+/* APIDUO:key-model-mapping:BEGIN */
+/**
+ * 把表格行序列化成服务端要的 JSON 字符串。
+ *
+ * 空行被丢掉：用户在最后一格输入到一半时保存，不该因为半行数据整单失败。
+ * 全部为空返回空串 —— 服务端把空串当「未启用」，与「空对象」语义不同。
+ */
+export function serializeModelMapping(
+  rows: Array<{ alias: string; target: string }>
+): string {
+  const entries = rows
+    .map((row) => [row.alias.trim(), row.target.trim()] as const)
+    .filter(([alias, target]) => alias.length > 0 && target.length > 0)
+  if (entries.length === 0) return ''
+  return JSON.stringify(Object.fromEntries(entries))
+}
+
+/**
+ * 把服务端的 JSON 字符串还原成表格行。
+ *
+ * 坏数据返回空表而不是抛错：这条 key 的其余字段仍然可编辑，
+ * 不该因为一处历史脏数据让整个抽屉打不开。
+ */
+export function parseModelMapping(
+  raw: string | null | undefined
+): Array<{ alias: string; target: string }> {
+  if (!raw || raw.trim() === '') return []
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    return Object.entries(parsed)
+      .filter(([, target]) => typeof target === 'string')
+      .map(([alias, target]) => ({ alias, target: target as string }))
+  } catch {
+    return []
+  }
+}
+/* APIDUO:key-model-mapping:END */

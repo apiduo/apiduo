@@ -43,6 +43,9 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+/* APIDUO:key-model-mapping:BEGIN */
+import { KeyModelMappingEditor } from './key-model-mapping-editor'
+/* APIDUO:key-model-mapping:END */
 import { Textarea } from '@/components/ui/textarea'
 import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
 import { useStatus } from '@/hooks/use-status'
@@ -701,6 +704,59 @@ export function ApiKeysMutateDrawer({
                         </FormItem>
                       )}
                     />
+
+                    {/* APIDUO:key-model-mapping:BEGIN */}
+                    {/* 客户名 → 目录名。解析在选渠道与计价之前，账单仍按目录名聚合；
+                        未命中的名字在严格模式下直接 400，避免拼错后按别的模型计费。 */}
+                    <FormField
+                      control={form.control}
+                      name='model_mapping'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Model mapping')}</FormLabel>
+                          <FormControl>
+                            <KeyModelMappingEditor
+                              rows={field.value ?? []}
+                              onChange={field.onChange}
+                              models={models}
+                              idPrefix={`api-key-${form.watch('name') || 'new'}`}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Let this key use its own model names. Billing and routing still use the catalog model.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name='model_mapping_passthrough'
+                      render={({ field }) => (
+                        <FormItem className={sideDrawerSwitchItemClassName()}>
+                          <div className='flex flex-col gap-0.5'>
+                            <FormLabel className='text-sm'>
+                              {t('Pass through unmapped names')}
+                            </FormLabel>
+                            <FormDescription className='text-xs'>
+                              {t(
+                                'Off: a name that is not in the mapping is rejected. On: it is used as-is.'
+                              )}
+                            </FormDescription>
+                          </div>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </FormItem>
+                      )}
+                    />
+                    {/* APIDUO:key-model-mapping:END */}
 
                     <FormField
                       control={form.control}

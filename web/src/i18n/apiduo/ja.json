@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Model mapping": "モデルマッピング",
+    "Client name": "クライアント名",
+    "Catalog model": "カタログモデル",
+    "Add mapping": "マッピングを追加",
+    "Remove mapping": "マッピングを削除",
+    "No mapping yet. Add a row to let this key use its own names.": "マッピングはまだありません。行を追加すると、このキー独自の名前を使えます。",
+    "Let this key use its own model names. Billing and routing still use the catalog model.": "このキー独自のモデル名を使えます。課金とルーティングはカタログモデルのままです。",
+    "Pass through unmapped names": "未マッピング名をそのまま通す",
+    "Off: a name that is not in the mapping is rejected. On: it is used as-is.": "オフ：マッピングにない名前は拒否。オン：そのまま使用。",
     "Important notice": "重要なお知らせ",
     "One announcement can appear in more than one place. Placements decide which surfaces can see it.": "同じお知らせを複数の場所に表示できます。表示場所が、どこに表示されるかを決めます。",
     "RSS feed": "RSS フィード",

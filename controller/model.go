@@ -3,6 +3,9 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	/* APIDUO:key-model-mapping:BEGIN */
+	"sort"
+	/* APIDUO:key-model-mapping:END */
 	"strings"
 	"time"
 
@@ -260,6 +263,39 @@ func ListModels(c *gin.Context, modelType int) {
 	if len(ownerGroups) > 0 {
 		ownerByModel = getPreferredModelOwners(userModelNames, ownerGroups)
 	}
+	/* APIDUO:key-model-mapping:BEGIN */
+	// 配了映射的 key 在 /v1/models 里看到自己的名字，否则客户在 SDK 里
+	// 选不到别名，只能手写。严格模式只列别名（未映射的请求本来就会 400）；
+	// 透传模式别名在前、目录名随后，别名优先去重。
+	if raw, ok := c.Get("token_model_mapping"); ok {
+		if mapping, ok := raw.(map[string]string); ok && len(mapping) > 0 {
+			available := make(map[string]bool, len(userModelNames))
+			for _, name := range userModelNames {
+				available[name] = true
+			}
+			aliases := make([]string, 0, len(mapping))
+			for alias, target := range mapping {
+				// 目标不在本组或白名单里时不露出别名：列出来也用不了
+				if available[target] {
+					aliases = append(aliases, alias)
+					ownerByModel[alias] = ownerByModel[target]
+				}
+			}
+			sort.Strings(aliases)
+			if c.GetBool("token_model_mapping_passthrough") {
+				merged := append([]string{}, aliases...)
+				for _, name := range userModelNames {
+					if _, isAlias := mapping[name]; !isAlias {
+						merged = append(merged, name)
+					}
+				}
+				userModelNames = merged
+			} else {
+				userModelNames = aliases
+			}
+		}
+	}
+	/* APIDUO:key-model-mapping:END */
 	userOpenAiModels := make([]dto.OpenAIModels, 0, len(userModelNames))
 	for _, modelName := range userModelNames {
 		userOpenAiModels = append(userOpenAiModels, buildOpenAIModel(modelName, ownerByModel))
@@ -325,6 +361,31 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
+	/* APIDUO:key-model-mapping:BEGIN */
+	// 别名不在内置模型表里，直接查会 404，SDK 的模型探测就会失败。
+	// 先用映射换成目录名再查，回包的 id 用别名 —— 客户发什么就看到什么。
+	if raw, ok := c.Get("token_model_mapping"); ok {
+		if mapping, ok := raw.(map[string]string); ok {
+			if target, hit := mapping[modelId]; hit && target != "" {
+				if resolved, found := openAIModelsMap[target]; found {
+					alias := resolved
+					alias.Id = modelId
+					if modelType == constant.ChannelTypeAnthropic {
+						c.JSON(200, dto.AnthropicModel{
+							ID:          modelId,
+							CreatedAt:   time.Unix(int64(alias.Created), 0).UTC().Format(time.RFC3339),
+							DisplayName: modelId,
+							Type:        "model",
+						})
+						return
+					}
+					c.JSON(200, alias)
+					return
+				}
+			}
+		}
+	}
+	/* APIDUO:key-model-mapping:END */
 	if aiModel, ok := openAIModelsMap[modelId]; ok {
 		switch modelType {
 		case constant.ChannelTypeAnthropic:

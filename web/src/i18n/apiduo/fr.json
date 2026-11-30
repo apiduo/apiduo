@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Model mapping": "Mappage de modèles",
+    "Client name": "Nom client",
+    "Catalog model": "Modèle du catalogue",
+    "Add mapping": "Ajouter un mappage",
+    "Remove mapping": "Supprimer le mappage",
+    "No mapping yet. Add a row to let this key use its own names.": "Aucun mappage. Ajoutez une ligne pour que cette clé utilise ses propres noms.",
+    "Let this key use its own model names. Billing and routing still use the catalog model.": "Cette clé peut utiliser ses propres noms de modèles. La facturation et le routage restent sur le modèle du catalogue.",
+    "Pass through unmapped names": "Transmettre les noms non mappés",
+    "Off: a name that is not in the mapping is rejected. On: it is used as-is.": "Désactivé : un nom absent du mappage est refusé. Activé : il est utilisé tel quel.",
     "Important notice": "Avis important",
     "One announcement can appear in more than one place. Placements decide which surfaces can see it.": "Une annonce peut apparaître à plusieurs endroits. Les emplacements déterminent quelles surfaces la voient.",
     "RSS feed": "Flux RSS",

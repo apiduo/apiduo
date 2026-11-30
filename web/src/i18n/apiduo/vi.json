@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Model mapping": "Ánh xạ mô hình",
+    "Client name": "Tên phía khách",
+    "Catalog model": "Mô hình trong danh mục",
+    "Add mapping": "Thêm ánh xạ",
+    "Remove mapping": "Xóa ánh xạ",
+    "No mapping yet. Add a row to let this key use its own names.": "Chưa có ánh xạ. Thêm một dòng để khóa này dùng tên riêng.",
+    "Let this key use its own model names. Billing and routing still use the catalog model.": "Cho phép khóa này dùng tên mô hình riêng. Tính phí và định tuyến vẫn theo mô hình trong danh mục.",
+    "Pass through unmapped names": "Cho qua tên chưa ánh xạ",
+    "Off: a name that is not in the mapping is rejected. On: it is used as-is.": "Tắt: tên không có trong ánh xạ bị từ chối. Bật: dùng nguyên tên.",
     "Important notice": "Thông báo quan trọng",
     "One announcement can appear in more than one place. Placements decide which surfaces can see it.": "Một thông báo có thể xuất hiện ở nhiều nơi. Vị trí hiển thị quyết định nơi nào nhìn thấy nó.",
     "RSS feed": "Nguồn cấp RSS",

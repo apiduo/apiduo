@@ -296,6 +296,38 @@ func GetTokenUsage(c *gin.Context) {
 	})
 }
 
+/* APIDUO:key-model-mapping:BEGIN */
+// validateTokenModelMapping 是写时校验。
+//
+// 形状与条数在 model.ParseModelMapping 里，这里补三件需要数据库的事：
+// 目标存在、目标不在白名单之外、目标不是另一个别名（禁止多跳）。
+// 写时拦一次只为了早报错 —— 运行时 distributor 仍会按当时的分组与目录重新判断。
+func validateTokenModelMapping(token *model.Token) error {
+	mapping, err := model.ParseModelMapping(token.ModelMapping)
+	if err != nil {
+		return err
+	}
+	if len(mapping) == 0 {
+		return nil
+	}
+	catalog := make(map[string]bool)
+	for _, name := range model.GetEnabledModels() {
+		catalog[name] = true
+	}
+	var allowed map[string]bool
+	if token.ModelLimitsEnabled {
+		allowed = make(map[string]bool)
+		for _, name := range strings.Split(token.ModelLimits, ",") {
+			if trimmed := strings.TrimSpace(name); trimmed != "" {
+				allowed[trimmed] = true
+			}
+		}
+	}
+	return model.ValidateModelMappingAgainstCatalog(mapping, catalog, allowed)
+}
+
+/* APIDUO:key-model-mapping:END */
+
 func AddToken(c *gin.Context) {
 	request := tokenRequest{}
 	err := c.ShouldBindJSON(&request)
@@ -341,6 +373,12 @@ func AddToken(c *gin.Context) {
 		token.CrossGroupRetry = false
 		_ = token.SetAutoGroups(nil)
 	}
+	/* APIDUO:key-model-mapping:BEGIN */
+	if err := validateTokenModelMapping(&token); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	/* APIDUO:key-model-mapping:END */
 	key, err := common.GenerateKey()
 	if err != nil {
 		common.ApiErrorT(c, "Failed to generate token")
@@ -362,6 +400,10 @@ func AddToken(c *gin.Context) {
 		Group:              token.Group,
 		CrossGroupRetry:    token.CrossGroupRetry,
 		AutoGroups:         token.AutoGroups,
+		/* APIDUO:key-model-mapping:BEGIN */
+		ModelMapping:            token.ModelMapping,
+		ModelMappingPassthrough: token.ModelMappingPassthrough,
+		/* APIDUO:key-model-mapping:END */
 	}
 	cleanToken.AllowUserQuotaQuery = request.AllowUserQuotaQuery == nil || *request.AllowUserQuotaQuery
 	err = cleanToken.Insert()
@@ -461,6 +503,14 @@ func UpdateToken(c *gin.Context) {
 		}
 		cleanToken.Group = token.Group
 		cleanToken.CrossGroupRetry = token.CrossGroupRetry
+		/* APIDUO:key-model-mapping:BEGIN */
+		if err := validateTokenModelMapping(&token); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+		cleanToken.ModelMapping = token.ModelMapping
+		cleanToken.ModelMappingPassthrough = token.ModelMappingPassthrough
+		/* APIDUO:key-model-mapping:END */
 		if token.Group != "auto" {
 			cleanToken.CrossGroupRetry = false
 			_ = cleanToken.SetAutoGroups(nil)

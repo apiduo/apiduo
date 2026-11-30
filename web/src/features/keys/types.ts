@@ -27,6 +27,11 @@ export const apiKeySchema = z.object({
     .default(false),
   model_limits_enabled: z.boolean(),
   model_limits: z.string().nullish().default(''),
+  /* APIDUO:key-model-mapping:BEGIN */
+  // 服务端存的是 JSON 字符串；空串 = 未启用
+  model_mapping: z.string().nullish().default(''),
+  model_mapping_passthrough: z.boolean().optional().default(false),
+  /* APIDUO:key-model-mapping:END */
   allow_ips: z.string().nullish().default(''),
   allow_user_quota_query: z.boolean().optional().default(false),
 })
@@ -73,6 +78,10 @@ export interface ApiKeyFormData {
   unlimited_quota: boolean
   model_limits_enabled: boolean
   model_limits: string
+  /* APIDUO:key-model-mapping:BEGIN */
+  model_mapping: string
+  model_mapping_passthrough: boolean
+  /* APIDUO:key-model-mapping:END */
   allow_ips: string
   allow_user_quota_query: boolean
   group: string

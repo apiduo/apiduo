@@ -31,6 +31,10 @@ const baseApiKey: ApiKey = {
   auto_groups: null,
   cross_group_retry: true,
   model_limits_enabled: false,
+  /* APIDUO:key-model-mapping:BEGIN */
+  model_mapping: '',
+  model_mapping_passthrough: false,
+  /* APIDUO:key-model-mapping:END */
   model_limits: '',
   allow_ips: '',
   allow_user_quota_query: false,

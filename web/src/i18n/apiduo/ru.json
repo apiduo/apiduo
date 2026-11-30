@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Model mapping": "Сопоставление моделей",
+    "Client name": "Имя у клиента",
+    "Catalog model": "Модель каталога",
+    "Add mapping": "Добавить сопоставление",
+    "Remove mapping": "Удалить сопоставление",
+    "No mapping yet. Add a row to let this key use its own names.": "Сопоставлений нет. Добавьте строку, чтобы ключ использовал свои имена.",
+    "Let this key use its own model names. Billing and routing still use the catalog model.": "Ключ может использовать свои имена моделей. Биллинг и маршрутизация по-прежнему по модели каталога.",
+    "Pass through unmapped names": "Пропускать несопоставленные имена",
+    "Off: a name that is not in the mapping is rejected. On: it is used as-is.": "Выкл.: имя вне сопоставления отклоняется. Вкл.: используется как есть.",
     "Important notice": "Важное объявление",
     "One announcement can appear in more than one place. Placements decide which surfaces can see it.": "Одно объявление может отображаться в нескольких местах. Размещения определяют, где его видно.",
     "RSS feed": "RSS-лента",

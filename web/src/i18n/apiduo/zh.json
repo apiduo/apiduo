@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Model mapping": "模型映射",
+    "Client name": "客户名",
+    "Catalog model": "目录模型",
+    "Add mapping": "添加映射",
+    "Remove mapping": "删除映射",
+    "No mapping yet. Add a row to let this key use its own names.": "尚无映射。添加一行即可让这张 Key 使用自己的名字。",
+    "Let this key use its own model names. Billing and routing still use the catalog model.": "让这张 Key 使用自己的模型名。计费与路由仍按目录模型。",
+    "Pass through unmapped names": "透传未映射的名字",
+    "Off: a name that is not in the mapping is rejected. On: it is used as-is.": "关：不在映射里的名字直接拒绝。开：按原名使用。",
     "Important notice": "重要公告",
     "One announcement can appear in more than one place. Placements decide which surfaces can see it.": "同一条公告可以出现在多个位置。展示位决定哪几个出口能看到它。",
     "RSS feed": "RSS 订阅源",

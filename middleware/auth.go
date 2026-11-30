@@ -745,6 +745,18 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	} else {
 		c.Set("token_model_limit_enabled", false)
 	}
+	/* APIDUO:key-model-mapping:BEGIN */
+	// 解析一次放进 context：distributor 每个请求都要用，不想在那里反复解 JSON。
+	// 解析失败按「未启用」处理，但要留日志 —— 静默降级会让客户以为映射生效了。
+	if token.ModelMapping != "" {
+		if mapping, err := model.ParseModelMapping(token.ModelMapping); err != nil {
+			common.SysError(common.LogText("token %d has an invalid model mapping, treated as disabled: %v", token.Id, err))
+		} else if len(mapping) > 0 {
+			c.Set("token_model_mapping", mapping)
+			c.Set("token_model_mapping_passthrough", token.ModelMappingPassthrough)
+		}
+	}
+	/* APIDUO:key-model-mapping:END */
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, token.Group)
 	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, token.CrossGroupRetry)
 	if token.AutoGroups != "" {
