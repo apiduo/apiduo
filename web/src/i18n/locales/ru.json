@@ -1,14 +1,14 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Цена задаётся для модели выражением оплаты; эти поля лишь указывают, где запрос содержит считываемые данные.",
     "Default priority": "Приоритет по умолчанию",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "Приоритет выше выигрывает, когда вызывающая сторона не указала model. Сравнение идёт только внутри одного типа результата; при равенстве — по id.",
     "Cost note (optional)": "Примечание о стоимости (необязательно)",
     "$0.01/run — shown to agents verbatim": "0,01 $/запуск — показывается агентам как есть",
     "Free text: fixed price, ratio, or an expression. Never parsed into a number.": "Свободный текст: фиксированная цена, коэффициент или выражение. Не преобразуется в число.",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Files": "Файлы",
     "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.": "Изображения и видео доступны. Файлы, поиск и аудио можно объявить сейчас; их эндпоинты ещё не подключены.",
     "Catalog health": "目录健康",
@@ -8592,6 +8592,20 @@
     "The channels and models the plugin is made for, new ones included": "Каналы и модели, для которых создан плагин, включая добавленные позже",
     "The plugin changed where it runs. Saving confirms the new range.": "Плагин изменил область действия. Сохранение подтверждает новую область.",
     "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.": "Плагин больше не предлагает область действия, поэтому этот экземпляр не работает. Выберите для него другую область.",
-    "Where the plugin suggests": "Где предлагает плагин"
+    "Where the plugin suggests": "Где предлагает плагин",
+    "Pipeline enhancement": "Улучшение конвейером",
+    "Runs extra models after the base generation. Clients still send one request and receive one image.": "Запускает дополнительные модели после базовой генерации. Клиент по-прежнему отправляет один запрос и получает одно изображение.",
+    "Output cap (long edge)": "Предел вывода (длинная сторона)",
+    "Chain timeout (s)": "Таймаут конвейера (с)",
+    "0 = unlimited": "0 = без ограничений",
+    "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "Запрос выше предела усекается до него, а не отклоняется. Шлюз читает только длинную сторону.",
+    "Model name, e.g. super-resolution": "Имя модели, напр. super-resolution",
+    "Target size": "Целевой размер",
+    "Keep input size": "Сохранить размер входа",
+    "No prompt": "Без промпта",
+    "Client's prompt": "Промпт клиента",
+    "Fixed text": "Фиксированный текст",
+    "Instruction sent to this model": "Инструкция для этой модели",
+    "Add a step": "Добавить шаг"
   }
 }

@@ -1,14 +1,14 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.",
     "Default priority": "Default priority",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.",
     "Cost note (optional)": "Cost note (optional)",
     "$0.01/run — shown to agents verbatim": "$0.01/run — shown to agents verbatim",
     "Free text: fixed price, ratio, or an expression. Never parsed into a number.": "Free text: fixed price, ratio, or an expression. Never parsed into a number.",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Files": "Files",
     "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.": "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.",
     "Catalog health": "Catalog health",
@@ -8592,6 +8592,20 @@
     "The channels and models the plugin is made for, new ones included": "The channels and models the plugin is made for, new ones included",
     "The plugin changed where it runs. Saving confirms the new range.": "The plugin changed where it runs. Saving confirms the new range.",
     "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.": "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.",
-    "Where the plugin suggests": "Where the plugin suggests"
+    "Where the plugin suggests": "Where the plugin suggests",
+    "Pipeline enhancement": "Pipeline enhancement",
+    "Runs extra models after the base generation. Clients still send one request and receive one image.": "Runs extra models after the base generation. Clients still send one request and receive one image.",
+    "Output cap (long edge)": "Output cap (long edge)",
+    "Chain timeout (s)": "Chain timeout (s)",
+    "0 = unlimited": "0 = unlimited",
+    "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.",
+    "Model name, e.g. super-resolution": "Model name, e.g. super-resolution",
+    "Target size": "Target size",
+    "Keep input size": "Keep input size",
+    "No prompt": "No prompt",
+    "Client's prompt": "Client's prompt",
+    "Fixed text": "Fixed text",
+    "Instruction sent to this model": "Instruction sent to this model",
+    "Add a step": "Add a step"
   }
 }

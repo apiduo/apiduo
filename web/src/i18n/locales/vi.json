@@ -1,14 +1,14 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Giá được đặt theo từng mô hình bằng biểu thức tính phí; các trường này chỉ mô tả vị trí dữ liệu mà biểu thức đọc.",
     "Default priority": "Độ ưu tiên mặc định",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "Ưu tiên cao hơn sẽ được chọn khi bên gọi bỏ qua model. Chỉ so sánh trong cùng loại đầu ra; bằng nhau thì theo id.",
     "Cost note (optional)": "Ghi chú chi phí (tùy chọn)",
     "$0.01/run — shown to agents verbatim": "0,01 $/lần — hiển thị nguyên văn cho agent",
     "Free text: fixed price, ratio, or an expression. Never parsed into a number.": "Văn bản tự do: giá cố định, hệ số hoặc biểu thức. Không bao giờ được phân tích thành số.",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Files": "Tệp",
     "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.": "Hình ảnh và video đã hoạt động. Tệp, tìm kiếm và âm thanh có thể khai báo ngay; endpoint chưa được kết nối.",
     "Catalog health": "目录健康",
@@ -8592,6 +8592,20 @@
     "The channels and models the plugin is made for, new ones included": "Các kênh và mô hình plugin dành cho, kể cả những cái thêm sau",
     "The plugin changed where it runs. Saving confirms the new range.": "Plugin đã thay đổi phạm vi áp dụng. Lưu để xác nhận phạm vi mới.",
     "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.": "Plugin không còn gợi ý phạm vi áp dụng nên phiên bản này không chạy. Hãy chọn phạm vi khác cho nó.",
-    "Where the plugin suggests": "Theo gợi ý của plugin"
+    "Where the plugin suggests": "Theo gợi ý của plugin",
+    "Pipeline enhancement": "Tăng cường theo chuỗi",
+    "Runs extra models after the base generation. Clients still send one request and receive one image.": "Chạy thêm mô hình sau khi sinh ảnh gốc. Client vẫn gửi một yêu cầu và nhận một ảnh.",
+    "Output cap (long edge)": "Giới hạn đầu ra (cạnh dài)",
+    "Chain timeout (s)": "Thời gian chờ chuỗi (giây)",
+    "0 = unlimited": "0 = không giới hạn",
+    "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "Yêu cầu vượt giới hạn sẽ bị cắt về giới hạn thay vì bị từ chối. Gateway chỉ đọc cạnh dài.",
+    "Model name, e.g. super-resolution": "Tên mô hình, ví dụ super-resolution",
+    "Target size": "Kích thước đích",
+    "Keep input size": "Giữ nguyên kích thước đầu vào",
+    "No prompt": "Không gửi prompt",
+    "Client's prompt": "Prompt của client",
+    "Fixed text": "Văn bản cố định",
+    "Instruction sent to this model": "Chỉ dẫn gửi cho mô hình này",
+    "Add a step": "Thêm một bước"
   }
 }

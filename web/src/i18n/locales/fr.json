@@ -1,14 +1,14 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "Les prix sont définis par modèle sous forme d'expression de facturation ; ces champs indiquent seulement où la requête porte les données lues.",
     "Default priority": "Priorité par défaut",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "La priorité la plus élevée l'emporte lorsque l'appelant omet model. La comparaison se fait au sein du même type de sortie ; à égalité, l'id départage.",
     "Cost note (optional)": "Note de coût (facultatif)",
     "$0.01/run — shown to agents verbatim": "0,01 $/exécution — affiché tel quel aux agents",
     "Free text: fixed price, ratio, or an expression. Never parsed into a number.": "Texte libre : prix fixe, ratio ou expression. Jamais converti en nombre.",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Files": "Fichiers",
     "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.": "Les images et vidéos sont disponibles. Fichiers, recherche et audio peuvent être déclarés dès maintenant ; leurs points de terminaison ne sont pas encore connectés.",
     "Catalog health": "目录健康",
@@ -8592,6 +8592,20 @@
     "The channels and models the plugin is made for, new ones included": "Les canaux et modèles prévus par le plugin, y compris ceux ajoutés plus tard",
     "The plugin changed where it runs. Saving confirms the new range.": "Le plugin a changé là où il s’applique. Enregistrer confirme la nouvelle portée.",
     "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.": "Le plugin ne propose plus de portée, cette instance ne s’applique donc plus. Choisissez-lui une autre portée.",
-    "Where the plugin suggests": "Là où le plugin le propose"
+    "Where the plugin suggests": "Là où le plugin le propose",
+    "Pipeline enhancement": "Amélioration par pipeline",
+    "Runs extra models after the base generation. Clients still send one request and receive one image.": "Exécute des modèles supplémentaires après la génération de base. Le client envoie toujours une requête et reçoit une seule image.",
+    "Output cap (long edge)": "Plafond de sortie (grand côté)",
+    "Chain timeout (s)": "Délai du pipeline (s)",
+    "0 = unlimited": "0 = illimité",
+    "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "Une requête au-dessus du plafond est tronquée à cette valeur au lieu d'être rejetée. Seul le grand côté est lu.",
+    "Model name, e.g. super-resolution": "Nom du modèle, ex. super-resolution",
+    "Target size": "Taille cible",
+    "Keep input size": "Conserver la taille d'entrée",
+    "No prompt": "Sans prompt",
+    "Client's prompt": "Prompt du client",
+    "Fixed text": "Texte fixe",
+    "Instruction sent to this model": "Instruction envoyée à ce modèle",
+    "Add a step": "Ajouter une étape"
   }
 }

@@ -1,14 +1,14 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "價格在模型定價裡以表達式設定；這裡只描述請求把計價要讀的事實放在哪個欄位。",
     "Default priority": "預設優先級",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "呼叫方未指定 model 時，優先級高者先被選中。只在同一產物類型內競爭；同值按 id 排序。",
     "Cost note (optional)": "價格說明（選填）",
     "$0.01/run — shown to agents verbatim": "$0.01/次 —— 原樣顯示給 agent",
     "Free text: fixed price, ratio, or an expression. Never parsed into a number.": "自由文字：固定價、倍率或計費表達式。不會被解析成數字。",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Files": "檔案",
     "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.": "圖片和影片已可用；檔案、搜尋、音訊現在可以先登記，端點接通後即可呼叫。",
     "Catalog health": "目录健康",
@@ -8592,6 +8592,20 @@
     "The channels and models the plugin is made for, new ones included": "外掛適用的渠道和模型，之後新增的也會生效",
     "The plugin changed where it runs. Saving confirms the new range.": "外掛更新後改了適用範圍，儲存即確認新的範圍。",
     "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.": "外掛不再提供適用範圍，這個實例已停止生效。請為它另選生效範圍。",
-    "Where the plugin suggests": "依外掛建議"
+    "Where the plugin suggests": "依外掛建議",
+    "Pipeline enhancement": "編排增強",
+    "Runs extra models after the base generation. Clients still send one request and receive one image.": "基礎生圖之後再跑額外的模型。用戶端仍然只發一個請求、只收一張圖。",
+    "Output cap (long edge)": "輸出上限（長邊）",
+    "Chain timeout (s)": "鏈路逾時（秒）",
+    "0 = unlimited": "0 = 不限",
+    "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "超過上限的請求按上限截斷執行，不報錯。閘道只讀長邊這一個維度。",
+    "Model name, e.g. super-resolution": "模型名稱，例如 super-resolution",
+    "Target size": "目標尺寸",
+    "Keep input size": "保持輸入尺寸",
+    "No prompt": "不傳提示詞",
+    "Client's prompt": "用戶端原文",
+    "Fixed text": "固定文字",
+    "Instruction sent to this model": "發給這一步模型的指令",
+    "Add a step": "新增一步"
   }
 }

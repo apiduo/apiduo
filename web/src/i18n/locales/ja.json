@@ -1,14 +1,14 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Prices are set per model as a billing expression; these fields only describe where the request carries the facts it reads.": "価格はモデルごとに課金式で設定します。ここではリクエストが読む事実の位置だけを指定します。",
     "Default priority": "デフォルト優先度",
     "Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.": "呼び出し側が model を省略した場合、優先度の高いものが選ばれます。同じ出力種別内でのみ競合し、同値は id 順です。",
     "Cost note (optional)": "コスト表記（任意）",
     "$0.01/run — shown to agents verbatim": "$0.01/回 — agent にそのまま表示されます",
     "Free text: fixed price, ratio, or an expression. Never parsed into a number.": "自由記述：固定価格・倍率・計算式のいずれか。数値には変換されません。",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Files": "ファイル",
     "Image and video are live. Files, search and audio can be declared now; their endpoints are not connected yet.": "画像と動画は利用可能です。ファイル・検索・音声は今すぐ登録できますが、エンドポイントは未接続です。",
     "Catalog health": "目录健康",
@@ -8592,6 +8592,20 @@
     "The channels and models the plugin is made for, new ones included": "プラグインが対象とするチャネルとモデル。後から追加したものにも適用されます",
     "The plugin changed where it runs. Saving confirms the new range.": "プラグインの適用範囲が変わりました。保存すると新しい範囲を確定します。",
     "The plugin no longer suggests where it runs, so this instance does not run. Choose another place for it.": "プラグインが適用範囲を示さなくなったため、このインスタンスは動作しません。別の適用範囲を選んでください。",
-    "Where the plugin suggests": "プラグインの推奨どおり"
+    "Where the plugin suggests": "プラグインの推奨どおり",
+    "Pipeline enhancement": "パイプライン拡張",
+    "Runs extra models after the base generation. Clients still send one request and receive one image.": "ベース生成の後に追加モデルを実行します。クライアントは 1 リクエスト・1 画像のままです。",
+    "Output cap (long edge)": "出力上限（長辺）",
+    "Chain timeout (s)": "チェーンタイムアウト（秒）",
+    "0 = unlimited": "0 = 無制限",
+    "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "上限を超えるリクエストは拒否せず上限まで切り詰めて実行します。ゲートウェイが読むのは長辺だけです。",
+    "Model name, e.g. super-resolution": "モデル名（例: super-resolution）",
+    "Target size": "目標サイズ",
+    "Keep input size": "入力サイズを維持",
+    "No prompt": "プロンプトなし",
+    "Client's prompt": "クライアントのプロンプト",
+    "Fixed text": "固定テキスト",
+    "Instruction sent to this model": "このモデルに送る指示",
+    "Add a step": "ステップを追加"
   }
 }
