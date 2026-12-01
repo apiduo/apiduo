@@ -412,10 +412,10 @@
     "Max magnify": "Agrandissement maximal",
     "Requests above this are rejected locally": "Au-delà, la requête est refusée localement",
     "Max input edge": "Bord d'entrée maximal",
-    "An input already at the target is delivered without an upstream call. 0 disables the check.": "Une entrée déjà à la taille cible est livrée sans appel amont. 0 désactive le contrôle.",
     "Max input bytes": "Taille d'entrée maximale",
     "0 disables the check": "0 désactive le contrôle",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS exige un bucket : le service amont ne lit que des objets COS",
-    "MPS needs the bucket region": "MPS exige la région du bucket"
+    "MPS needs the bucket region": "MPS exige la région du bucket",
+    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "Rejette les entrées dont le grand côté dépasse cette valeur. 0 désactive le contrôle."
   }
 }

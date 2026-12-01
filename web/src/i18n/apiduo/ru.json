@@ -413,10 +413,10 @@
     "Max magnify": "Максимальное увеличение",
     "Requests above this are rejected locally": "Запросы выше этого отклоняются локально",
     "Max input edge": "Максимальная длинная сторона входа",
-    "An input already at the target is delivered without an upstream call. 0 disables the check.": "Вход, уже достигший целевого размера, выдаётся без обращения к сервису. 0 отключает проверку.",
     "Max input bytes": "Максимальный размер входа",
     "0 disables the check": "0 отключает проверку",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS требует бакет: сервис читает только объекты COS",
-    "MPS needs the bucket region": "MPS требует регион бакета"
+    "MPS needs the bucket region": "MPS требует регион бакета",
+    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "Отклонять входные изображения, длинная сторона которых больше этого значения. 0 отключает проверку."
   }
 }

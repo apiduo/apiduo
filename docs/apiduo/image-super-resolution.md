@@ -123,12 +123,11 @@ POST /v1/images/generations
 2. 归一成字节：http(s) → 下载；base64 / data URI → 解码
    ⚠ MPS 只收 COS 路径，URL 输入会被上游抓取器拒绝（实测卡在 PROCESSING，见 §12），
      所以这一步省不掉，必须拿到字节
-3. 读长边 L（image.DecodeConfig），校验 L ≤ max_input_edge 且字节 ≤ max_input_bytes
-   超了 → 400 source_too_large，不发上游
+3. 读长边 L（image.DecodeConfig），校验字节 ≤ max_input_bytes 且 L ≤ max_input_edge
+   超了 → 400 source_too_large，两个判定都在上传之前
 4. target = size 的长边
 5. if L >= target:
-     L == target → 直接交付，size_applied=exact，零上游调用
-     L >  target → 本地缩到 target，size_applied=downscaled，零上游调用
+     转存输入 → 直接交付原图（不缩小），零上游调用，照常计费（§5.1）
 6. percent = target / L
     > percent_max → 400 scale_unsupported，零上游调用
 7. 上传字节到 COS（PUT，q-sign-algorithm=sha1）→ objectKey
@@ -179,6 +178,19 @@ POST /v1/images/generations
 
 契约上要区分两个来源，否则会被误删：**网关自己算的 `size_applied` 要回显；上游返回的
 `size` / `model` / `size_applied` 仍不回显**（见 `image-endpoint-contract.md`）。
+
+### 5.0 输入上限与 8k
+
+两个上限都由渠道配置，都是 0 = 不检查，都在**上传之前**判定（拒绝的成本为零）：
+
+| 字段 | 含义 | 建议值 | 依据 |
+|---|---|---|---|
+| `max_input_bytes` | 输入体积上限 | `10485760`（10 MB） | 官方「使用限制」：图片处理单图 ≤ 10 MB |
+| `max_input_edge` | 输入长边上限 | `8192` | 等于我们卖的最大档；再大只会走直出，纯占存储 |
+
+**8k 档实测可用**：1024² → `size:"8k"`，产出 **8192×8192**，HTTP 200，35.3 s（2026-12-01，渠道 61）。
+同页文档写的「最大分辨率 7680×4320」属于图片处理/CI 的口径，对 `ProcessImage` + `SuperResolution`
+不成立——**以实测为准，8k 保留**。
 
 ### 5.1 直出（不调上游）
 

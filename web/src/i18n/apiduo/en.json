@@ -444,10 +444,10 @@
     "Max magnify": "Max magnify",
     "Requests above this are rejected locally": "Requests above this are rejected locally",
     "Max input edge": "Max input edge",
-    "An input already at the target is delivered without an upstream call. 0 disables the check.": "An input already at the target is delivered without an upstream call. 0 disables the check.",
     "Max input bytes": "Max input bytes",
     "0 disables the check": "0 disables the check",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS needs a bucket: the upstream only reads objects from COS",
-    "MPS needs the bucket region": "MPS needs the bucket region"
+    "MPS needs the bucket region": "MPS needs the bucket region",
+    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "Reject inputs whose long edge exceeds this value. 0 disables the check."
   }
 }

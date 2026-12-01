@@ -509,7 +509,7 @@ export function AdvancedAsyncEditorDialog({
                     <Field
                       label={t('Max input edge')}
                       hint={t(
-                        'An input already at the target is delivered without an upstream call. 0 disables the check.'
+                        'Reject inputs whose long edge exceeds this value. 0 disables the check.'
                       )}
                     >
                       <input

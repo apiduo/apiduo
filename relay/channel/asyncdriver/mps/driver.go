@@ -100,6 +100,7 @@ func (d *Driver) Staging() asyncdriver.Staging {
 		RequiresImage: true,
 		Prefix:        d.cfg.ObjectPrefix,
 		MaxBytes:      d.cfg.MaxInputBytes,
+		MaxEdge:       d.cfg.MaxInputEdge,
 		Bucket:        d.cfg.Bucket,
 		Region:        d.cfg.Region,
 	}

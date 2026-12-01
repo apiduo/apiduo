@@ -418,10 +418,10 @@
     "Max magnify": "最大拡大倍率",
     "Requests above this are rejected locally": "これを超える要求はローカルで拒否します",
     "Max input edge": "入力長辺の上限",
-    "An input already at the target is delivered without an upstream call. 0 disables the check.": "入力が既に目標サイズなら上流を呼ばずに返します。0 でチェックしません。",
     "Max input bytes": "入力サイズの上限",
     "0 disables the check": "0 でチェックしません",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS にはバケットが必要です（上流は COS のオブジェクトしか読みません）",
-    "MPS needs the bucket region": "MPS にはバケットのリージョンが必要です"
+    "MPS needs the bucket region": "MPS にはバケットのリージョンが必要です",
+    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "入力の長辺がこの値を超える場合は拒否します。0 でチェックしません。"
   }
 }

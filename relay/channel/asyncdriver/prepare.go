@@ -123,6 +123,11 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 		if err != nil {
 			return nil, nil, err
 		}
+		// 长边上限排在上传之前：它挡的是"不值得搬的图"，让它在桶里留个对象
+		// 就等于用存储空间换一次 400。
+		if staging.MaxEdge > 0 && input.LongEdge() > staging.MaxEdge {
+			return nil, nil, fmt.Errorf("%w: %d px exceeds %d", ErrSourceTooLarge, input.LongEdge(), staging.MaxEdge)
+		}
 		// 对象键里的数字用「目标，没有目标就用原图长边」，别写出 in-<hash>-0-。
 		keyEdge := target
 		if keyEdge <= 0 {

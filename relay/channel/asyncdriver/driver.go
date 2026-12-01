@@ -101,6 +101,10 @@ type Staging struct {
 	Prefix string
 	// MaxBytes 是允许的最大输入体积，0 表示不限制。
 	MaxBytes int64
+	// MaxEdge 是允许的最大输入长边（像素），0 表示不限制。
+	// 它守的不是"上游能不能算"，而是"我们愿不愿意为这张图付带宽与存储"：
+	// 直出路径会把原图整份写进桶，一张 2 万像素见方的图没有任何客户价值。
+	MaxEdge int
 	// Bucket 与 Region 是落地的目标对象存储。由驱动给出，因为"输入写进哪个
 	// 桶"是上游的事实：MPS 只能读同账号同地域的 COS，换桶就换不到。
 	Bucket string

@@ -260,3 +260,50 @@ func TestPrepareStillSubmitsWhenUpscaleIsPossible(t *testing.T) {
 		t.Fatalf("want percent 2 in the submit body, got %+v", request)
 	}
 }
+
+// TestPrepareRejectsOversizedEdgeBeforeUpload 钉住"长边超限在上传前拒绝"。
+//
+// 这条上限守的是成本，不是上游能力：直出路径会把原图整份写进桶，一张
+// 两万像素见方的图没有任何客户价值，但会实打实占存储与带宽。
+func TestPrepareRejectsOversizedEdgeBeforeUpload(t *testing.T) {
+	uploaded := false
+	_, _, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+		Payload: []byte(`{"image":"https://example.com/a.png","size":"1k"}`),
+		Config: asyncdriver.Config{
+			Upstream:       "mps",
+			UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore","max_input_edge":1200}`),
+		},
+		Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 1600, 1200), nil },
+		Put: func(context.Context, string, string, string, []byte, string) error {
+			uploaded = true
+			return nil
+		},
+	})
+	if !errors.Is(err, asyncdriver.ErrSourceTooLarge) {
+		t.Fatalf("want ErrSourceTooLarge, got %v", err)
+	}
+	if uploaded {
+		t.Fatal("an oversized edge must be rejected before the upload")
+	}
+}
+
+// TestPrepareAcceptsEdgeAtTheLimit 钉住边界是"超过才拒"，不是"达到就拒"。
+func TestPrepareAcceptsEdgeAtTheLimit(t *testing.T) {
+	_, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+		Payload: []byte(`{"image":"https://example.com/a.png","size":"1k"}`),
+		Config: asyncdriver.Config{
+			Upstream:       "mps",
+			UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore","max_input_edge":1024}`),
+		},
+		Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 1024, 768), nil },
+		Put:         func(context.Context, string, string, string, []byte, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatalf("edge == limit must pass: %v", err)
+	}
+	if pass == nil {
+		t.Fatal("1024 input at 1k target is a pass-through")
+	}
+}

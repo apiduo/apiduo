@@ -412,10 +412,10 @@
     "Max magnify": "Độ phóng đại tối đa",
     "Requests above this are rejected locally": "Yêu cầu vượt mức này bị từ chối cục bộ",
     "Max input edge": "Giới hạn cạnh dài đầu vào",
-    "An input already at the target is delivered without an upstream call. 0 disables the check.": "Ảnh đầu vào đã đạt kích thước mục tiêu sẽ được trả luôn, không gọi thượng nguồn. 0 là không kiểm tra.",
     "Max input bytes": "Giới hạn dung lượng đầu vào",
     "0 disables the check": "0 là không kiểm tra",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS cần bucket: thượng nguồn chỉ đọc đối tượng COS",
-    "MPS needs the bucket region": "MPS cần khu vực của bucket"
+    "MPS needs the bucket region": "MPS cần khu vực của bucket",
+    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "Từ chối ảnh có cạnh dài vượt giá trị này. 0 là không kiểm tra."
   }
 }

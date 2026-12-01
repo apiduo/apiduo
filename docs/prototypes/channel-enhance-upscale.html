@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>apiduo · 渠道能力增强（超分）配置原型</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",Roboto,sans-serif;
+    background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.6;
+  }
+  :root{
+    --bg: oklch(0.986 0.003 255);
+    --surface: oklch(1 0 0);
+    --surface-2: oklch(0.972 0.004 255);
+    --surface-3: oklch(0.955 0.005 255);
+    --line: oklch(0.910 0.006 255);
+    --line-soft: oklch(0.946 0.005 255);
+    --ink: oklch(0.215 0.012 258);
+    --ink-2: oklch(0.455 0.012 258);
+    --ink-3: oklch(0.590 0.012 258);
+    --primary: oklch(0.600 0.185 258);
+    --primary-ink: oklch(0.450 0.190 258);
+    --primary-wash: oklch(0.962 0.024 258);
+    --ok: oklch(0.560 0.130 155);
+    --ok-wash: oklch(0.962 0.030 155);
+    --warn: oklch(0.640 0.140 75);
+    --warn-wash: oklch(0.968 0.034 85);
+    --danger: oklch(0.560 0.190 25);
+    --danger-wash: oklch(0.965 0.020 25);
+    --mono: ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --r-lg:14px; --r-md:10px; --r-sm:7px;
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .055);
+  }
+  [data-theme="dark"]{
+    --bg: oklch(0.163 0.008 260); --surface: oklch(0.198 0.009 260);
+    --surface-2: oklch(0.232 0.010 260); --surface-3: oklch(0.262 0.011 260);
+    --line: oklch(0.310 0.010 260); --line-soft: oklch(0.268 0.009 260);
+    --ink: oklch(0.945 0.004 260); --ink-2: oklch(0.760 0.008 260); --ink-3: oklch(0.620 0.010 260);
+    --primary: oklch(0.700 0.150 258); --primary-ink: oklch(0.800 0.120 258); --primary-wash: oklch(0.280 0.045 258);
+    --ok: oklch(0.720 0.130 155); --ok-wash: oklch(0.275 0.040 155);
+    --warn: oklch(0.780 0.130 80); --warn-wash: oklch(0.300 0.045 80);
+    --danger: oklch(0.700 0.160 25); --danger-wash: oklch(0.290 0.050 25);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .35);
+  }
+
+  .app{display:flex;flex-direction:column;height:100%}
+  header{
+    display:flex;align-items:center;gap:14px;padding:0 20px;height:52px;flex:0 0 auto;
+    background:var(--surface);border-bottom:1px solid var(--line);
+  }
+  .crumb{font-size:12px;color:var(--ink-3)}
+  .crumb b{color:var(--ink);font-weight:500}
+  .spacer{flex:1}
+  .ghost{
+    appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+    font:inherit;font-size:12.5px;padding:5px 12px;border-radius:var(--r-sm);cursor:pointer;
+  }
+  .ghost:hover{background:var(--surface-2);color:var(--ink)}
+  .primary{
+    appearance:none;border:1px solid transparent;background:var(--primary);color:oklch(0.99 0 0);
+    font:inherit;font-size:12.5px;padding:5px 14px;border-radius:var(--r-sm);cursor:pointer;
+  }
+  .primary:hover{filter:brightness(1.06)}
+
+  main{flex:1;min-height:0;overflow:auto;padding:20px 24px 48px}
+  .stack{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start;max-width:1060px;margin:0 auto}
+  @media (max-width:1020px){.stack{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);margin-bottom:16px}
+  .panel-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 15px;border-bottom:1px solid var(--line-soft)}
+  .panel-hd h3{margin:0;font-size:12.5px;font-weight:500;color:var(--ink-2)}
+  .panel-bd{padding:15px}
+  .panel-hd .tag{font-size:11px;font-family:var(--mono);color:var(--ink-3)}
+
+  .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:9px 12px;align-items:center}
+  .kv label{font-size:12px;color:var(--ink-3)}
+  .kv .ro{font-family:var(--mono);font-size:12px;color:var(--ink-2);background:var(--surface-3);border-radius:5px;padding:3px 8px}
+  input[type=text],input[type=number],select{
+    font:inherit;font-size:12.5px;font-family:var(--mono);color:var(--ink);
+    background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 9px;min-width:0;
+  }
+  input:focus,select:focus{outline:2px solid var(--primary-wash);border-color:var(--primary)}
+  input[disabled],select[disabled]{opacity:.5}
+
+  .switch{display:inline-flex;align-items:center;gap:9px;cursor:pointer;user-select:none}
+  .switch input{position:absolute;opacity:0;width:0;height:0}
+  .track{
+    width:36px;height:20px;border-radius:11px;background:var(--surface-3);border:1px solid var(--line);
+    position:relative;transition:background .16s ease,border-color .16s ease;flex:0 0 auto;
+  }
+  .track::after{
+    content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;
+    background:var(--surface);box-shadow:var(--shadow-sm);transition:transform .18s cubic-bezier(.3,.9,.4,1.2);
+  }
+  .switch input:checked + .track{background:var(--primary);border-color:var(--primary)}
+  .switch input:checked + .track::after{transform:translateX(16px)}
+  .switch .txt{font-size:12.5px;color:var(--ink-2)}
+
+  .sub{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:13px 15px;margin-top:12px}
+  .sub[data-off="true"]{opacity:.55}
+  .sub-hd{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+  .sub-hd .nm{font-size:12.5px;font-weight:500}
+  .sub-hd .note{font-size:11.5px;color:var(--ink-3);margin-left:auto}
+
+  .chips{display:flex;gap:6px}
+  .chip{
+    appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+    font:inherit;font-size:12px;font-family:var(--mono);padding:3px 11px;border-radius:6px;cursor:pointer;
+  }
+  .chip[aria-pressed="true"]{border-color:var(--primary);background:var(--primary-wash);color:var(--primary-ink)}
+  .chip[disabled]{opacity:.4;cursor:not-allowed}
+
+  .preview{position:sticky;top:0}
+  .sim-target{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+  .sim-target input{width:90px}
+  .unit{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
+
+  .flow{list-style:none;margin:0;padding:0}
+  .flow li{position:relative;padding:0 0 16px 24px}
+  .flow li:last-child{padding-bottom:0}
+  .flow li::before{
+    content:"";position:absolute;left:4px;top:7px;width:9px;height:9px;border-radius:50%;
+    background:var(--surface);border:1.5px solid var(--line);
+  }
+  .flow li.on::before{border-color:var(--primary);background:var(--primary-wash)}
+  .flow li.ok::before{border-color:var(--ok);background:var(--ok-wash)}
+  .flow li.off::before{border-color:var(--line)}
+  .flow li::after{content:"";position:absolute;left:8px;top:19px;bottom:0;width:1px;background:var(--line)}
+  .flow li:last-child::after{display:none}
+  .flow .h{display:flex;align-items:center;gap:8px;font-size:12.5px}
+  .flow .h b{font-weight:500}
+  .flow .d{font-size:11.5px;color:var(--ink-3);margin-top:2px}
+  .flow .d code{font-family:var(--mono);background:var(--surface-3);padding:0 4px;border-radius:3px}
+  .dim{opacity:.45}
+
+  .verdict{margin-top:14px;padding:11px 13px;border-radius:var(--r-md);font-size:12px;border:1px solid var(--line-soft);background:var(--surface-2)}
+  .verdict b{font-family:var(--mono);font-size:12.5px}
+  .verdict.ok{background:var(--ok-wash);border-color:color-mix(in oklch,var(--ok) 34%,transparent)}
+  .verdict.bad{background:var(--danger-wash);border-color:color-mix(in oklch,var(--danger) 34%,transparent)}
+  .verdict.warn{background:var(--warn-wash);border-color:color-mix(in oklch,var(--warn) 32%,transparent)}
+
+  .hint{font-size:11.5px;color:var(--ink-3);margin:10px 0 0}
+  .hint code{font-family:var(--mono);font-size:11px;background:var(--surface-3);padding:0 4px;border-radius:3px}
+
+  .callout{
+    display:flex;gap:9px;padding:11px 13px;border-radius:var(--r-md);margin-bottom:16px;
+    background:var(--primary-wash);border:1px solid color-mix(in oklch,var(--primary) 26%,transparent);
+    color:var(--primary-ink);font-size:12px;max-width:1060px;margin:0 auto 16px;
+  }
+  .callout b{font-weight:500}
+  .badge{display:inline-block;font-size:10.5px;font-family:var(--mono);padding:0 6px;border-radius:4px;background:var(--surface-3);color:var(--ink-3)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <span class="crumb">渠道管理 · <b>#61 · seedream-4-5</b> · type 58</span>
+    <div class="spacer"></div>
+    <button class="ghost" id="theme">切换主题</button>
+    <button class="ghost">取消</button>
+    <button class="primary">保存</button>
+  </header>
+
+  <main>
+    <div class="callout">
+      <span><b>能力增强</b> —— 打开后这条渠道对外的最大尺寸从「生图上限」提升到「生图上限 × 超分倍数」。客户端仍然请求同一个模型名，不需要任何改动；关掉就完全回到今天的行为。</span>
+    </div>
+
+    <div class="stack">
+      <div>
+        <div class="panel">
+          <div class="panel-hd"><h3>图片协议</h3><span class="tag">image_protocol</span></div>
+          <div class="panel-bd">
+            <div class="kv">
+              <label>主端点</label><div class="ro">/v1/images/generations</div>
+              <label>上游形状</label><div class="ro">ark</div>
+              <label>产物存储</label><div class="ro">已开启</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hd"><h3>能力增强</h3><span class="tag">enhance</span></div>
+          <div class="panel-bd">
+            <div class="kv" style="margin-bottom:4px">
+              <label>启用</label>
+              <div>
+                <label class="switch">
+                  <input type="checkbox" id="enh" checked />
+                  <span class="track"></span>
+                  <span class="txt" id="enhTxt">已启用：本渠道最高可出 4096</span>
+                </label>
+              </div>
+              <label>生图上限</label>
+              <div style="display:flex;align-items:center;gap:7px">
+                <input type="number" id="maxEdge" value="1024" step="128" min="256" max="8192" />
+                <span class="unit">px · 这条渠道的生图模型最大长边</span>
+              </div>
+            </div>
+
+            <div class="sub" id="sub">
+              <div class="sub-hd">
+                <label class="switch">
+                  <input type="checkbox" id="ups" checked />
+                  <span class="track"></span>
+                  <span class="txt nm">超分</span>
+                </label>
+                <span class="note">同渠道内完成，不经过网关二次请求</span>
+              </div>
+              <div class="kv">
+                <label>倍数档位</label>
+                <div class="chips" id="levels">
+                  <button class="chip" data-v="2" aria-pressed="true">2x</button>
+                  <button class="chip" data-v="4" aria-pressed="true">4x</button>
+                </div>
+                <label>超分端点</label>
+                <div style="display:flex;align-items:center;gap:7px">
+                  <input type="text" id="upsPath" value="" placeholder="留空 = 与主端点相同的 base_url" style="flex:1" />
+                </div>
+              </div>
+              <p class="hint">
+                留空时用渠道的 <code>base_url</code> + 主端点路径发第二次上游请求；填了就用它。
+                两种都复用同一套 key，不选路、不影响其它渠道。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel preview">
+        <div class="panel-hd"><h3>这条渠道的实际行为</h3><span class="badge">实时</span></div>
+        <div class="panel-bd">
+          <div class="sim-target">
+            <span class="unit">客户端要</span>
+            <input type="number" id="target" value="4096" step="128" min="256" max="16384" />
+            <span class="unit">长边</span>
+          </div>
+          <ul class="flow" id="flow"></ul>
+          <div class="verdict" id="verdict"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+(function(){
+  var el = {
+    enh: document.getElementById("enh"),
+    enhTxt: document.getElementById("enhTxt"),
+    maxEdge: document.getElementById("maxEdge"),
+    ups: document.getElementById("ups"),
+    sub: document.getElementById("sub"),
+    levels: document.getElementById("levels"),
+    target: document.getElementById("target"),
+    flow: document.getElementById("flow"),
+    verdict: document.getElementById("verdict")
+  };
+
+  var levels = [2, 4];
+
+  function maxEdge(){ return Math.max(256, parseInt(el.maxEdge.value || "1024", 10)); }
+  function target(){ return Math.max(256, Math.min(16384, parseInt(el.target.value || "4096", 10))); }
+
+  function render(){
+    var on = el.enh.checked;
+    var upsOn = el.ups.checked;
+    var cap = maxEdge();
+    var tgt = target();
+    var best = Math.max.apply(null, levels.concat([1]));
+    var ceiling = on && upsOn ? cap * best : cap;
+
+    el.sub.dataset.off = String(!on || !upsOn);
+    el.ups.disabled = !on;
+    el.maxEdge.disabled = !on;
+    el.enhTxt.textContent = on
+      ? "已启用：本渠道最高可出 " + ceiling
+      : "未启用：本渠道最高只能出 " + cap;
+
+    var rows = [];
+    var verdict = {cls:"", html:""};
+
+    rows.push({cls:"on", h:"请求受理", d:'model <code>seedream-4-5</code> · size <code>' + tgt + '</code>'});
+
+    if(!on || !upsOn){
+      if(tgt <= cap){
+        rows.push({cls:"ok", h:"生图", d:'派发 <code>' + tgt + '</code>，直接交付'});
+        verdict.cls = "ok";
+        verdict.html = '交付 <b>' + tgt + '</b>，标 <b>exact</b>。未触发超分。';
+      } else {
+        rows.push({cls:"off", h:"无可用路径", d:'生图上限 <code>' + cap + '</code>，超分未启用'});
+        verdict.cls = "bad";
+        verdict.html = '返回 <b>400</b>：当前渠道最大 <b>' + cap + '</b>，不降档交付。';
+      }
+    } else if(tgt <= cap){
+      rows.push({cls:"ok", h:"生图", d:'派发 <code>' + tgt + '</code>，直接交付'});
+      rows.push({cls:"off dim", h:"超分", d:"未触发：生图已满足目标尺寸"});
+      verdict.cls = "ok";
+      verdict.html = '交付 <b>' + tgt + '</b>，标 <b>exact</b>。这次请求不产生超分费用。';
+    } else {
+      rows.push({cls:"ok", h:"生图", d:'派发 <code>' + cap + '</code>（上限），产出 <code>' + cap + '</code>'});
+      var req = tgt / cap;
+      var scale = 0;
+      for(var i=0;i<levels.length;i++){ if(levels[i] >= req){ scale = levels[i]; break; } }
+      if(!scale){
+        rows.push({cls:"off", h:"超分", d:'需要 <code>' + req.toFixed(2) + 'x</code>，超出 ' + best + 'x'});
+        verdict.cls = "bad";
+        verdict.html = '返回 <b>400</b>：需要 <b>' + req.toFixed(2) + 'x</b>，超出本渠道的 <b>' + best + 'x</b> 上限。';
+      } else {
+        var out = Math.min(cap * scale, tgt);
+        rows.push({cls:"ok", h:"超分", d:'<code>' + scale + 'x</code> → <code>' + cap * scale + '</code>' + (cap*scale > tgt ? '，缩到 <code>' + tgt + '</code>' : '')});
+        rows.push({cls:"ok", h:"交付", d:'<code>' + out + '</code>'});
+        verdict.cls = "ok";
+        verdict.html = '交付 <b>' + out + '</b>，标 <b>' + (out === tgt ? "exact" : "downscaled") + '</b>。上游调用 <b>2 次</b>（生图 + 超分）。';
+      }
+    }
+
+    el.flow.innerHTML = rows.map(function(r){
+      return '<li class="' + r.cls + '"><div class="h"><b>' + r.h + '</b></div><div class="d">' + r.d + '</div></li>';
+    }).join("");
+    el.verdict.className = "verdict " + verdict.cls;
+    el.verdict.innerHTML = verdict.html;
+  }
+
+  el.enh.addEventListener("change", render);
+  el.ups.addEventListener("change", render);
+  el.maxEdge.addEventListener("input", render);
+  el.target.addEventListener("input", render);
+
+  el.levels.addEventListener("click", function(e){
+    var b = e.target.closest(".chip");
+    if(!b) return;
+    var v = parseInt(b.dataset.v, 10);
+    var pressed = b.getAttribute("aria-pressed") === "true";
+    if(pressed && levels.length === 1) return;
+    b.setAttribute("aria-pressed", String(!pressed));
+    levels = pressed ? levels.filter(function(x){ return x !== v; }) : levels.concat([v]).sort(function(a,b){return a-b;});
+    render();
+  });
+
+  var root = document.documentElement;
+  document.getElementById("theme").addEventListener("click", function(){
+    root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
