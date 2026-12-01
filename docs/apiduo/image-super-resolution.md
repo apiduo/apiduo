@@ -258,6 +258,11 @@ POST /v1/images/generations
 直出（输入 ≥ 目标）按交付那张图的输入长边折算；`size` 折不出长边时按 1k 记，避免
 计价点因缺字段拒绝请求。
 
+**响应体带 `usage`**（image-adapter §0.2）：同步与异步终态都回
+`{"generated_images":1,"output_tokens":N,"total_tokens":N}`，N 取自任务行里持久化的
+计费快照（`BillingContext.TieredSnapshot.UsageFacts.tokens`），与实收同源。拿不到快照时
+**不带这个键**，不补零——0 会让人以为这次没计费。
+
 表达式（单价按 5 美元 / 1M token，即 1k ≈ 0.0205）：
 
 ```

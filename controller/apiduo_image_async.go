@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,6 +57,27 @@ func ApiduoImageAsyncTaskFetch(c *gin.Context) {
 // finished request as still-pending. The failure word is "failure" and the id
 // field is "task_id" for the same reason — those are the spellings the upstreams
 // use, and a client should not have to accept two vocabularies.
+// apiduoImageUsage 把这次任务实际计费的用量回给客户端。
+//
+// 图像协议的响应体里 usage 是计费依据（image-adapter §0.2），不能省。超分上游不回报
+// 用量，tokens 是我们按像素折算出来的，所以这里回的是"我们照什么收了钱"，与账一致。
+// 拿不到就返回 nil 而不是补零：0 会让人以为这次没计费。
+func apiduoImageUsage(task *model.Task) gin.H {
+	if task == nil || task.PrivateData.BillingContext == nil {
+		return nil
+	}
+	snapshot := task.PrivateData.BillingContext.TieredSnapshot
+	if snapshot == nil {
+		return nil
+	}
+	tokens, ok := snapshot.UsageFacts["tokens"].(float64)
+	if !ok || tokens <= 0 {
+		return nil
+	}
+	count := int(math.Round(tokens))
+	return gin.H{"generated_images": 1, "output_tokens": count, "total_tokens": count}
+}
+
 func apiduoImageAsyncView(task *model.Task) (int, gin.H) {
 	created := task.CreatedAt
 	if created == 0 {
@@ -78,7 +100,7 @@ func apiduoImageAsyncView(task *model.Task) (int, gin.H) {
 		}
 		// 终态必须带 status：客户端按 status 判定结束比「有没有 data」稳，
 		// 否则永远到不了"完成"这一跳。词表与进行中/失败同一套（succeeded）。
-		return http.StatusOK, gin.H{
+		body := gin.H{
 			"task_id": task.TaskID,
 			"id":      task.TaskID,
 			"object":  "image.generation",
@@ -86,6 +108,10 @@ func apiduoImageAsyncView(task *model.Task) (int, gin.H) {
 			"status":  apiduoImageAsyncStatus(task.Status),
 			"data":    []gin.H{{"url": url}},
 		}
+		if usage := apiduoImageUsage(task); usage != nil {
+			body["usage"] = usage
+		}
+		return http.StatusOK, body
 	case model.TaskStatusFailure:
 		reason := strings.TrimSpace(task.FailReason)
 		if reason == "" {

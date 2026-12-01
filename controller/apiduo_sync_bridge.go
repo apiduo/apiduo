@@ -206,10 +206,15 @@ func apiduoSyncBridgeRender(c *gin.Context, task *model.Task) {
 			apiduoSyncBridgeError(c, http.StatusBadGateway, "empty_result", "upstream reported success without a result url")
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{
+		body := gin.H{
 			"created": created,
 			"data":    []gin.H{{"url": url}},
-		})
+		}
+		// 同步出口与异步终态回同一份 usage：两条路对客户端应当一样。
+		if usage := apiduoImageUsage(task); usage != nil {
+			body["usage"] = usage
+		}
+		c.JSON(http.StatusOK, body)
 	case model.TaskStatusFailure:
 		reason := strings.TrimSpace(task.FailReason)
 		if reason == "" {

@@ -316,9 +316,9 @@
       return;
     }
 
-    var T0 = Math.min(target, base);
-    rows.push({cls:"ok", h:"生图", d:'派发 <code>'+T0+'</code>'+(T0<target?'（上游只出到这么多）':'')+' → 产出 <code>'+T0+'</code>'});
-    edge = T0;
+    var T0 = target;
+    rows.push({cls:"ok", h:"生图", d:'派发 <code>'+T0+'</code> → 产出 <code>'+base+'</code>'+(base<target?'（不够，需要放大）':'')});
+    edge = base;
     var calls = 1;
 
     chain.steps.forEach(function(s){
@@ -335,9 +335,7 @@
 
       if(m.det){
         if(edge >= T){
-          var out1 = Math.min(edge, T);
-          rows.push({cls:"ok", h:s.model, d:'输入 <code>'+edge+'</code> ≥ 目标 <code>'+T+'</code>，不发上游', tag:["noop", edge===T?"跳过":"本地缩小"]});
-          edge = out1;
+          rows.push({cls:"ok", h:s.model, d:'ratio <code>'+(T/edge).toFixed(2)+'</code> ≤ 1，输入 <code>'+edge+'</code> 已够，不发上游也不缩', tag:["noop", edge===T?"跳过":"原样交付"]});
         } else {
           var req = T / edge;
           var scale = req <= 2 ? 2 : req <= 4 ? 4 : 0;
@@ -346,8 +344,8 @@
             rows.push({cls:"bad", h:s.model, d:'需要 <code>'+req.toFixed(2)+'x</code>，超出 4x', tag:["fail","失败"]});
           } else {
             calls++;
-            var out2 = Math.min(edge * scale, T);
-            rows.push({cls:"ok", h:s.model, d:'输入 <code>'+edge+'</code> · <code>'+scale+'x</code> → <code>'+out2+'</code>', tag:["scale", scale+"x"]});
+            var out2 = edge * scale;
+            rows.push({cls:"ok", h:s.model, d:'ratio <code>'+req.toFixed(2)+'</code> → <code>'+scale+'x</code> · <code>'+edge+'</code> → <code>'+out2+'</code>'+(out2>target?'（超过目标，不缩）':''), tag:["scale", scale+"x"]});
             edge = out2;
           }
         }
@@ -362,7 +360,7 @@
       rows.push({cls:"bad", h:"本渠道不足", d:'最多到 <code>'+edge+'</code>，达不到 <code>'+target+'</code>'});
       setVerdict("bad", '本渠道判「不足」，<b>换下一条渠道重试</b>，不封禁本渠道。已付 <b>'+calls+'</b> 次上游；全组都不行才 400，文案带上实测上限 <b>'+edge+'</b>。');
     } else {
-      setVerdict("ok", '交付 <b>'+edge+'</b>（尺寸达标）。实际发上游 <b>'+calls+' 次</b>，客户计费 1 次。客户端只收到 <b>data[]</b>。');
+      setVerdict("ok", '交付 <b>'+edge+'</b>'+(edge>target?'（大于请求 <b>'+target+'</b>，原样交付不缩）':'（正好）')+'。实际发上游 <b>'+calls+' 次</b>，客户计费 1 次。客户端只收到 <b>data[]</b>。');
     }
 
     renderCapHint(base);

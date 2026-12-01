@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	channelconstraints "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/endpoint"
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -164,4 +165,44 @@ func TestApiduoSyncBridgeRender(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, recorder.Code)
 	assert.Equal(t, "3", recorder.Header().Get("Retry-After"))
 	assert.JSONEq(t, `{"task_id":"task_running","status":"in_progress"}`, recorder.Body.String())
+}
+
+// TestApiduoImageResponseCarriesUsage 钉住"图像响应体带 usage"。
+//
+// image-adapter §0.2：usage 是计费依据，响应里不许丢。超分上游不回报用量，
+// tokens 是我们按像素折算的，所以回的就是"照什么收了钱"，与任务行的计费快照同源。
+// 没有快照时不能补零——0 会让人以为这次没计费。
+func TestApiduoImageResponseCarriesUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	task := &model.Task{
+		TaskID:    "task_paid",
+		Status:    model.TaskStatusSuccess,
+		CreatedAt: 1700000000,
+		PrivateData: model.TaskPrivateData{
+			ResultURL: "https://cdn.example.com/a.png",
+			BillingContext: &model.TaskBillingContext{
+				TieredSnapshot: &billingexpr.BillingSnapshot{
+					TaskUsageBilling: true,
+					UsageFacts:       map[string]any{"tokens": float64(9216)},
+				},
+			},
+		},
+	}
+
+	recorder := renderSyncBridge(t, task)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.JSONEq(t, `{"created":1700000000,"data":[{"url":"https://cdn.example.com/a.png"}],
+		"usage":{"generated_images":1,"output_tokens":9216,"total_tokens":9216}}`, recorder.Body.String())
+
+	status, body := apiduoImageAsyncView(task)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "succeeded", body["status"])
+	assert.Equal(t, gin.H{"generated_images": 1, "output_tokens": 9216, "total_tokens": 9216}, body["usage"])
+
+	bare := &model.Task{TaskID: "task_bare", Status: model.TaskStatusSuccess, CreatedAt: 1,
+		PrivateData: model.TaskPrivateData{ResultURL: "https://cdn.example.com/b.png"}}
+	if _, got := apiduoImageAsyncView(bare); got["usage"] != nil {
+		t.Fatalf("a task without a billing snapshot must not report usage: %v", got["usage"])
+	}
 }
