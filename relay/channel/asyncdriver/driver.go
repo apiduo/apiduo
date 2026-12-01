@@ -133,6 +133,13 @@ type Staging struct {
 	// 桶"是上游的事实：MPS 只能读同账号同地域的 COS，换桶就换不到。
 	Bucket string
 	Region string
+	// OutputBucket 与 OutputRegion 是交付物的落点。
+	//
+	// 直出（不调上游）时交付物的来源就是我们自己写的那份，它应该和上游产物
+	// 落在同一个桶里：拆桶之后，交付物归交付桶管，输入件归输入桶管，两套
+	// 生命周期规则才不会互相误伤。
+	OutputBucket string
+	OutputRegion string
 }
 
 // Factory 把渠道配置的原始 JSON 变成驱动与它自己的配置结构。

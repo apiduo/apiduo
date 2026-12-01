@@ -137,21 +137,30 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 		if keyEdge <= 0 {
 			keyEdge = input.LongEdge()
 		}
-		key, err := Stage(ctx, in.Put, staging, input, keyEdge)
+		// 直出：没有可推导的目标，或者输入已经不小于目标。两者的上游调用都是
+		// 零收益——前者不知道要多清晰，后者再放大只会得到一样或更差的图。
+		//
+		// 判定必须排在上传之前：直出的那份字节就是交付物，它该落在**输出桶**
+		// 而不是输入桶。写在输入桶里，交付物会跟着"输入件当天清"的生命周期规则
+		// 一起消失，而客户手里的链接还剩二十多小时。
+		passThrough := sizeErr != nil || target <= input.LongEdge()
+		stageTarget := staging
+		if passThrough && strings.TrimSpace(staging.OutputBucket) != "" {
+			stageTarget.Bucket = staging.OutputBucket
+			stageTarget.Region = staging.OutputRegion
+		}
+		key, err := Stage(ctx, in.Put, stageTarget, input, keyEdge)
 		if err != nil {
 			return nil, nil, err
 		}
-		// 直出：没有可推导的目标，或者输入已经不小于目标。两者的上游调用都是
-		// 零收益——前者不知道要多清晰，后者再放大只会得到一样或更差的图。
-		// 输入已经转存，交付物就是它本身，由调用方签长期链接。
-		if sizeErr != nil || target <= input.LongEdge() {
+		if passThrough {
 			reason := PassThroughAlreadyMeetsTarget
 			if sizeErr != nil {
 				reason = PassThroughNoTargetEdge
 			}
 			return nil, &PassThrough{
-				Bucket:     staging.Bucket,
-				Region:     staging.Region,
+				Bucket:     stageTarget.Bucket,
+				Region:     stageTarget.Region,
 				ObjectKey:  key,
 				InputEdge:  input.LongEdge(),
 				TargetEdge: target,

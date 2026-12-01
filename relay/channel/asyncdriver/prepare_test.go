@@ -327,3 +327,64 @@ func TestImageFactsPixelsFollowTheAspectRatio(t *testing.T) {
 		}
 	}
 }
+
+// TestPassThroughStagesIntoTheOutputBucket 钉住"直出的交付物落在输出桶"。
+//
+// 拆桶之后输入桶按"搬运件"配生命周期（当天清），交付物要活到 24h 链接过期。
+// 直出是我们自己写的那一份，若留在输入桶，它会跟着输入件的规则一起消失。
+func TestPassThroughStagesIntoTheOutputBucket(t *testing.T) {
+	stagedBucket := ""
+	_, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+		Payload: []byte(`{"image":"https://example.com/a.png","size":"1k"}`),
+		Config: asyncdriver.Config{
+			Upstream: "mps",
+			UpstreamConfig: []byte(`{"bucket":"input-1","region":"ap-guangzhou",
+				"output_bucket":"delivery-1","output_region":"ap-guangzhou"}`),
+		},
+		Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 1024, 1024), nil },
+		Put: func(_ context.Context, bucket string, _ string, _ string, _ []byte, _ string) error {
+			stagedBucket = bucket
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if pass == nil {
+		t.Fatal("1024 at 1k is a pass-through")
+	}
+	if stagedBucket != "delivery-1" || pass.Bucket != "delivery-1" {
+		t.Fatalf("a pass-through must land in the output bucket: staged=%q delivered=%q",
+			stagedBucket, pass.Bucket)
+	}
+}
+
+// TestUpscaleStillStagesIntoTheInputBucket 钉住放大路径不变：输入写给上游读，
+// 它必须留在输入桶（MPS 只读同账号同地域的那个桶）。
+func TestUpscaleStillStagesIntoTheInputBucket(t *testing.T) {
+	stagedBucket := ""
+	_, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+		Payload: []byte(`{"image":"https://example.com/a.png","size":"2k"}`),
+		Config: asyncdriver.Config{
+			Upstream: "mps",
+			UpstreamConfig: []byte(`{"bucket":"input-1","region":"ap-guangzhou",
+				"output_bucket":"delivery-1","output_region":"ap-guangzhou"}`),
+		},
+		Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 1024, 1024), nil },
+		Put: func(_ context.Context, bucket string, _ string, _ string, _ []byte, _ string) error {
+			stagedBucket = bucket
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if pass != nil {
+		t.Fatalf("1024→2k must go upstream, got pass-through %+v", pass)
+	}
+	if stagedBucket != "input-1" {
+		t.Fatalf("an upscale input must stay in the input bucket, got %q", stagedBucket)
+	}
+}

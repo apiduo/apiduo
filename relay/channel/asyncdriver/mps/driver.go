@@ -131,6 +131,8 @@ func (d *Driver) Staging() asyncdriver.Staging {
 		MaxEdge:       d.cfg.MaxEdge(),
 		Bucket:        d.cfg.Bucket,
 		Region:        d.cfg.Region,
+		OutputBucket:  d.cfg.OutputBucket,
+		OutputRegion:  d.cfg.OutputRegion,
 	}
 }
 
