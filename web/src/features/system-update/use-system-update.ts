@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
@@ -113,6 +113,21 @@ function isBrowserOnline(): boolean {
 
 export function useSystemUpdate() {
   const { t } = useTranslation()
+  // The check calls GitHub, which from mainland networks regularly takes one to
+  // three seconds and sometimes never answers. It is a badge, not content, so it
+  // waits for an idle tick instead of joining the first-screen request burst.
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    // jsdom has no idle callback; the hook then behaves as before.
+    if (typeof window.requestIdleCallback !== 'function') {
+      setReady(true)
+      return
+    }
+    const handle = window.requestIdleCallback(() => setReady(true), {
+      timeout: 3000,
+    })
+    return () => window.cancelIdleCallback(handle)
+  }, [])
   const user = useAuthStore((state) => state.auth.user)
   const isAdmin = (user?.role ?? 0) >= ROLE.ADMIN
   const visible = useSyncExternalStore(focusManager.subscribe, isPageVisible)
@@ -121,7 +136,7 @@ export function useSystemUpdate() {
   const queryClient = useQueryClient()
   const query = useQuery({
     ...systemUpdateQueryOptions,
-    enabled: isAdmin && visible && online,
+    enabled: isAdmin && ready && visible && online,
   })
 
   useEffect(() => {
