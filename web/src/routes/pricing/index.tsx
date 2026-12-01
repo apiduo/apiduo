@@ -21,7 +21,7 @@ const pricingSearchSchema = z.object({
   // 价格与上下文区间（单选枚举，值由 constants 定义）。
   price: z.string().optional(),
   ctx: z.string().optional(),
-  view: z.enum(['card', 'table', 'matrix']).optional().catch(undefined),
+  view: z.enum(['card', 'table']).optional().catch(undefined),
   compare: z.string().optional(),
   // 场景与左栏分面。逗号分隔，与工具栏的筛选参数同样可分享。
   scene: z.string().optional(),

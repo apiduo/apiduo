@@ -163,9 +163,6 @@ export const DEFAULT_TOKEN_UNIT: TokenUnit = 'M'
 export const VIEW_MODES = {
   CARD: 'card',
   TABLE: 'table',
-  // APIDUO:plaza:BEGIN
-  MATRIX: 'matrix',
-  // APIDUO:plaza:END
 } as const
 
 export type ViewMode = (typeof VIEW_MODES)[keyof typeof VIEW_MODES]

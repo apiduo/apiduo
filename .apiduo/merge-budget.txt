@@ -3,11 +3,17 @@
 # 确认下降后跑 go run ./tools/markercheck -cost -update 收紧。
 # 格式：<key>	<value>
 #
+# 2026-12-01 上调：模型广场改版（视图切换 + 能力矩阵降级 + 广场预取 + 版本检查让位）。
+# 1) blocks +18：两个上游测试文件里新增 9 个独立用例块，彼此之间隔着上游用例，
+#    无法并块；其余落在 JSX 属性数组、hook import 与 useQuery 入参这类语法位置上，
+#    各自成块（JSX 属性中间不能放注释，只能整段包）。
+# 2) added +59 / deleted +44：工具栏与卡片是改写上游既有行，不是纯新增。
+#
 # 2026-12-01 上调：TV 大屏公告（screen 展示位的消费端）。
 # 上线 1 个只读接口 + 1 个免登录页面；3 处零散的 1 行新增落在 JSX 属性位置
 # 与已验证的 helper 里，加不了标记块（JSX props 中间不能放注释），
 # 记入遗留基线而不是拆函数绕过。
-files	270
-blocks	815
-added	12010
-deleted	3869
+files	271
+blocks	833
+added	12069
+deleted	3913

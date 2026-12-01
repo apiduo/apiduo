@@ -22,7 +22,7 @@ const modelDetailsSearchSchema = z.object({
   price: z.string().optional(),
   ctx: z.string().optional(),
   // 与列表页保持一致：从详情返回时要原样带回这些参数。
-  view: z.enum(['card', 'table', 'matrix']).optional().catch(undefined),
+  view: z.enum(['card', 'table']).optional().catch(undefined),
   compare: z.string().optional(),
   scene: z.string().optional(),
   out: z.string().optional(),

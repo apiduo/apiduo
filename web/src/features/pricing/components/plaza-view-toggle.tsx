@@ -1,4 +1,4 @@
-import { Grid2X2, Grid3X3, Table2 } from 'lucide-react'
+import { Grid2X2, Table2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -18,33 +18,25 @@ const SEGMENTS: {
 }[] = [
   { value: VIEW_MODES.CARD, icon: Grid2X2, label: 'Card view' },
   { value: VIEW_MODES.TABLE, icon: Table2, label: 'Table view' },
-  { value: VIEW_MODES.MATRIX, icon: Grid3X3, label: 'Capability matrix' },
 ]
 
 export interface PlazaViewToggleProps {
   value: ViewMode
   onChange: (value: ViewMode) => void
-  /**
-   * The matrix compares declared capabilities. When no model declares any, the
-   * table is blank and the third segment is a dead end, so it stays hidden.
-   */
-  showMatrix?: boolean
   className?: string
 }
 
 /**
- * View switch for the plaza.
+ * Two-way view switch for the plaza: browse (cards) and compare (table).
  *
- * Not `DataTableViewModeToggle`: that control is shared by every console table
- * and has two modes. The matrix segment is data-driven: it only appears when
- * some model declares a capability, otherwise it compares nothing.
+ * There used to be a third "capability matrix". It answered the same question
+ * as the table with fewer columns, and with no capability data declared it
+ * rendered an empty grid, so it was removed rather than kept as a dead end.
+ *
+ * Not `DataTableViewModeToggle`: that control is shared by every console table.
  */
 export function PlazaViewToggle(props: PlazaViewToggleProps) {
   const { t } = useTranslation()
-  const segments =
-    props.showMatrix === false
-      ? SEGMENTS.filter((segment) => segment.value !== VIEW_MODES.MATRIX)
-      : SEGMENTS
 
   return (
     <div
@@ -55,7 +47,7 @@ export function PlazaViewToggle(props: PlazaViewToggleProps) {
         props.className
       )}
     >
-      {segments.map((segment) => {
+      {SEGMENTS.map((segment) => {
         const Icon = segment.icon
         const active = segment.value === props.value
         return (

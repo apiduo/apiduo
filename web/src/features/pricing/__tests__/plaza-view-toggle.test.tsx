@@ -4,21 +4,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { PlazaViewToggle } from '../components/plaza-view-toggle'
 
 describe('plaza view toggle', () => {
-  it('hides the capability matrix when no model declares a capability', () => {
-    // 能力集为空时矩阵每格都是空白，第三个按钮只会把人带到一张空表。
-    render(
-      <PlazaViewToggle value='card' onChange={vi.fn()} showMatrix={false} />
-    )
+  it('offers exactly the two ways to browse the catalog', () => {
+    render(<PlazaViewToggle value='card' onChange={vi.fn()} />)
     expect(screen.getAllByRole('button')).toHaveLength(2)
-    expect(
-      screen.queryByRole('button', { name: 'Capability matrix' })
-    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Card view' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Table view' })).toBeVisible()
   })
 
-  it('keeps three views when there are capabilities to compare', () => {
-    render(<PlazaViewToggle value='card' onChange={vi.fn()} showMatrix />)
+  it('no longer exposes the capability matrix', () => {
+    // 矩阵与表格回答同一个问题，且没有能力数据时是一张空表，已移除。
+    render(<PlazaViewToggle value='table' onChange={vi.fn()} />)
     expect(
-      screen.getByRole('button', { name: 'Capability matrix' })
-    ).toBeVisible()
+      screen.queryByRole('button', { name: /matrix/i })
+    ).not.toBeInTheDocument()
   })
 })

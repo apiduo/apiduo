@@ -187,10 +187,12 @@ describe('model cards', () => {
     })
     expect(statusStrip).toHaveTextContent('—')
     expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
+// APIDUO:plaza-tests:BEGIN
     // 没有描述时不渲染占位句：卡片直接进入价格区，不为空白付一行高度。
     expect(
       screen.queryByText('No description available.')
     ).not.toBeInTheDocument()
+// APIDUO:plaza-tests:END
     expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
   })
 
@@ -677,6 +679,7 @@ describe('model cards', () => {
     // APIDUO:plaza:END
     expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(20)
+// APIDUO:plaza-tests:BEGIN
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
         params: {
@@ -686,15 +689,18 @@ describe('model cards', () => {
         paramsSerializer: { indexes: null },
       })
     )
+// APIDUO:plaza-tests:END
     await user.click(screen.getByRole('button', { name: 'Next page' }))
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'model-21' })).toBeVisible()
+// APIDUO:plaza-tests:BEGIN
     await waitFor(() =>
       expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
         params: { hours: 24, recent_model: ['model-21'] },
         paramsSerializer: { indexes: null },
       })
     )
+// APIDUO:plaza-tests:END
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Previous page' }))
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()

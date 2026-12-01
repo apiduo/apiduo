@@ -23,10 +23,12 @@ function toolbarProps(): PricingToolbarProps {
     vendorFilter: 'all',
     groupFilter: 'all',
     tagFilter: 'all',
+// APIDUO:plaza-tests:BEGIN
     licenseFilter: 'all',
     kindFilter: 'all',
     priceBandFilter: 'all',
     contextBandFilter: 'all',
+// APIDUO:plaza-tests:END
     onSortChange: vi.fn(),
     onTokenUnitChange: vi.fn(),
     onRechargePriceChange: vi.fn(),
@@ -36,10 +38,12 @@ function toolbarProps(): PricingToolbarProps {
     onVendorChange: vi.fn(),
     onGroupChange: vi.fn(),
     onTagChange: vi.fn(),
+// APIDUO:plaza-tests:BEGIN
     onLicenseChange: vi.fn(),
     onKindChange: vi.fn(),
     onPriceBandChange: vi.fn(),
     onContextBandChange: vi.fn(),
+// APIDUO:plaza-tests:END
     vendors: [],
     groups: ['default', 'premium'],
     groupRatios: { default: 1, premium: 3 },
@@ -203,6 +207,7 @@ describe('pricing controls', () => {
         expect(filterByQuotaType(models, quotaType)).toEqual(
           included ? [model] : []
         )
+// APIDUO:plaza-tests:BEGIN
         const name = new RegExp(`^${label}\\s*${included ? 1 : 0}$`)
         // 0 计数的选项整条不渲染：点了也没结果的筛选项只是噪音。
         if (included) {
@@ -210,6 +215,7 @@ describe('pricing controls', () => {
         } else {
           expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
         }
+// APIDUO:plaza-tests:END
       }
       expect(filterByQuotaType(models, 'all')).toEqual([model])
       expect(
@@ -287,14 +293,20 @@ describe('pricing controls', () => {
     expect(screen.getByRole('button', { name: /^Vendor A\s*1$/ })).toBeVisible()
     expect(screen.queryByRole('button', { name: /^Vendor B\s*1$/ })).toBeNull()
     expect(screen.getByRole('button', { name: /^Chat\s*1$/ })).toBeVisible()
+// APIDUO:plaza-tests:BEGIN
     // 0 计数的值整条隐藏，不留一个点了也没结果的筛选项。
     expect(screen.queryByRole('button', { name: /^Chat\s*0$/ })).toBeNull()
+// APIDUO:plaza-tests:END
     expect(
+// APIDUO:plaza-tests:BEGIN
       screen.queryByRole('button', { name: /^Token-based\s*0$/ })
     ).toBeNull()
+// APIDUO:plaza-tests:END
     expect(
+// APIDUO:plaza-tests:BEGIN
       screen.queryByRole('button', { name: /^Task billing\s*0$/ })
     ).toBeNull()
+// APIDUO:plaza-tests:END
   })
 
   it('changes the token unit and keeps the selected unit pressed when clicked again', async () => {

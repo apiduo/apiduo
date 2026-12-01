@@ -3,10 +3,12 @@ import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 
+// APIDUO:plaza-prefetch:BEGIN
 import { pricingQueryOptions } from '@/features/pricing/hooks/use-pricing-data'
+// APIDUO:plaza-prefetch:END
 import { installBuildMetadata } from '@/lib/build-metadata'
-import '@/lib/dayjs'
 import { applyFaviconToDom } from '@/lib/dom-utils'
+import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { createAppQueryClient } from '@/lib/query-client'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
@@ -30,12 +32,14 @@ const queryClient = createAppQueryClient(() => {
   void router.navigate({ to: '/500' })
 })
 
+// APIDUO:plaza-prefetch:BEGIN
 // The plaza is a public page and a common landing point. Its price table does
 // not depend on the session, so it starts here instead of after the auth
 // bootstrap — roughly 800ms earlier. The page's query adopts this cache entry.
 if (window.location.pathname.startsWith('/pricing')) {
   void queryClient.prefetchQuery(pricingQueryOptions)
 }
+// APIDUO:plaza-prefetch:END
 
 // Create a new router instance
 const router = createRouter({

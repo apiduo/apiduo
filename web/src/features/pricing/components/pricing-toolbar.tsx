@@ -43,8 +43,6 @@ import { PricingSidebar, type ModalityFacetProps } from './pricing-sidebar'
 export interface PricingToolbarProps extends ModalityFacetProps {
   filteredCount: number
   totalCount?: number
-  /** False hides the capability matrix: nothing to compare without facets. */
-  showMatrix?: boolean
   /** False hides "most used": an ordering nothing can satisfy reads as broken. */
   usageAvailable?: boolean
   /**
@@ -228,7 +226,6 @@ export function PricingToolbar(props: PricingToolbarProps) {
           <PlazaViewToggle
             value={props.viewMode}
             onChange={props.onViewModeChange}
-            showMatrix={props.showMatrix}
           />
         </div>
       </div>

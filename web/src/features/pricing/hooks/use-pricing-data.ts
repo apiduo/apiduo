@@ -1,4 +1,6 @@
+// APIDUO:plaza:BEGIN
 import { queryOptions, useQuery } from '@tanstack/react-query'
+// APIDUO:plaza:END
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
@@ -11,6 +13,7 @@ import { getModelCatalog, getModelUsage, getPricing } from '../api'
 import { resolveUsageSchema } from '../lib/async-usage'
 // APIDUO:async-usage:END
 
+// APIDUO:plaza:BEGIN
 /**
  * Pricing is a public read, so the plaza starts it beside the auth bootstrap
  * instead of waiting for the session to settle. The page's own query adopts
@@ -22,13 +25,18 @@ export const pricingQueryOptions = queryOptions({
   staleTime: 5 * 60 * 1000,
 })
 
+// APIDUO:plaza:END
 export function usePricingData(enabled = true) {
   const { status } = useStatus()
 
   const { data, isLoading, error, refetch } = useQuery({
+    // APIDUO:plaza:BEGIN
     ...pricingQueryOptions,
+    // APIDUO:plaza:END
+// APIDUO:plaza:BEGIN
     enabled,
   })
+// APIDUO:plaza:END
 
   // APIDUO:plaza:BEGIN
   // The catalog is an enhancement, not a dependency: a disabled square or a
@@ -177,10 +185,12 @@ export function usePricingData(enabled = true) {
 
   return {
     models,
+// APIDUO:plaza:BEGIN
     /** 运营自定义的场景片；没配置时是空数组，前端只用内置场景。 */
     catalogScenes: catalog?.scenes ?? [],
     /** 显式展示顺序（含内置场景）；没配过就是空数组。 */
     catalogSceneOrder: catalog?.scene_order ?? [],
+// APIDUO:plaza:END
     vendors: data?.vendors ?? [],
     groupRatio: data?.group_ratio ?? {},
     usableGroup: data?.usable_group ?? {},

@@ -9,7 +9,6 @@ import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 
 import {
-  CapabilityMatrix,
   CompareDialog,
   CompareTray,
   EmptyState,
@@ -249,21 +248,6 @@ export function Pricing() {
       )
     }
 
-    // A stale link can still say view=matrix; without capabilities the table
-    // would be empty, so fall through to the cards.
-    if (viewMode === VIEW_MODES.MATRIX && stats.capabilities > 0) {
-      return (
-        <CapabilityMatrix
-          models={filteredModels}
-          onModelClick={handleModelClick}
-          activeCapabilities={modalitySelection.capabilities}
-          onToggleCapability={(capability) =>
-            toggleModality('capabilities', capability)
-          }
-        />
-      )
-    }
-
     if (viewMode === VIEW_MODES.TABLE) {
       return (
         <PricingTable
@@ -378,7 +362,6 @@ export function Pricing() {
               <main className='min-w-0 space-y-3'>
                 <PricingToolbar
                   filteredCount={filteredModels.length}
-                  showMatrix={stats.capabilities > 0}
                   totalCount={models?.length}
                   usageAvailable={(models ?? []).some(
                     (model) => model.usage_tokens !== undefined

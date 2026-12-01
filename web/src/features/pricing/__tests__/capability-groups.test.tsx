@@ -1,7 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { CapabilityMatrix } from '../components/capability-matrix'
 import { PricingSidebar } from '../components/pricing-sidebar'
 import type { PricingModel } from '../types'
 
@@ -47,36 +46,7 @@ function sidebarProps() {
   }
 }
 
-describe('capability taxonomy', () => {
-  it('orders matrix columns model-first instead of by frequency', () => {
-    // streaming 出现在全部模型上，如果按出现次数排，它会占掉第一列；
-    // 固定顺序里它必须排在「视觉」「JSON 模式」之后。
-    const models: PricingModel[] = [
-      {
-        ...BASE,
-        model_name: 'wide',
-        capabilities: ['streaming', 'vision', 'json_mode'],
-      },
-      {
-        ...BASE,
-        model_name: 'narrow',
-        capabilities: ['streaming', 'vision'],
-      },
-    ]
-
-    render(<CapabilityMatrix models={models} onModelClick={vi.fn()} />)
-
-    const headers = screen
-      .getAllByRole('columnheader')
-      .map((cell) => cell.textContent?.trim())
-    const capabilityColumns = headers.filter((header) =>
-      ['Vision', 'Reasoning', 'JSON mode', 'Streaming'].includes(header ?? '')
-    )
-
-    expect(capabilityColumns).toEqual(['Vision', 'JSON mode', 'Streaming'])
-    expect(headers).not.toContain('Tools')
-  })
-
+describe('capability facets', () => {
   it('separates call-protocol facets from model capabilities', () => {
     render(
       <PricingSidebar

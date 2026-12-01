@@ -407,7 +407,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
           {props.onToggleCompare && kind === 'model' && (
             <label
-              className='group/pick hover:bg-muted/60 -mr-1 mt-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors'
+              className='group/pick hover:bg-muted/60 mt-0.5 -mr-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors'
               title={t('Add {{model}} to compare', {
                 model: props.model.model_name,
               })}
@@ -421,7 +421,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 aria-label={t('Compare {{model}}', {
                   model: props.model.model_name,
                 })}
-                className='border-border/80 text-primary focus-visible:ring-primary/40 accent-primary size-[17px] cursor-pointer rounded-[5px] border transition-[border-color,transform] duration-150 hover:border-foreground/40 active:scale-90'
+                className='border-border/80 text-primary focus-visible:ring-primary/40 accent-primary hover:border-foreground/40 size-[17px] cursor-pointer rounded-[5px] border transition-[border-color,transform] duration-150 active:scale-90'
               />
             </label>
           )}

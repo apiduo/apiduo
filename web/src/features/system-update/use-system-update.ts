@@ -6,7 +6,9 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
+// APIDUO:update-idle:BEGIN
 import { useEffect, useState, useSyncExternalStore } from 'react'
+// APIDUO:update-idle:END
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
@@ -113,6 +115,7 @@ function isBrowserOnline(): boolean {
 
 export function useSystemUpdate() {
   const { t } = useTranslation()
+  // APIDUO:update-idle:BEGIN
   // The check calls GitHub, which from mainland networks regularly takes one to
   // three seconds and sometimes never answers. It is a badge, not content, so it
   // waits for an idle tick instead of joining the first-screen request burst.
@@ -128,6 +131,7 @@ export function useSystemUpdate() {
     })
     return () => window.cancelIdleCallback(handle)
   }, [])
+  // APIDUO:update-idle:END
   const user = useAuthStore((state) => state.auth.user)
   const isAdmin = (user?.role ?? 0) >= ROLE.ADMIN
   const visible = useSyncExternalStore(focusManager.subscribe, isPageVisible)
@@ -136,7 +140,9 @@ export function useSystemUpdate() {
   const queryClient = useQueryClient()
   const query = useQuery({
     ...systemUpdateQueryOptions,
+    // APIDUO:update-idle:BEGIN
     enabled: isAdmin && ready && visible && online,
+    // APIDUO:update-idle:END
   })
 
   useEffect(() => {
