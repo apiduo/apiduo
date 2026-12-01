@@ -138,7 +138,9 @@ describe('image_protocol.enhance', () => {
     expect('enhance' in empty.image_protocol).toBe(false)
   })
 
-  it('缺 model 的步骤被丢弃，超过上限被截断', () => {
+  // 开关打开时第一步还没填模型。若在这里把它丢掉，写回就没有 enhance 键，
+  // 读回来是 null，开关永远打不开 —— 实测在渠道编辑页上就是这个表现。
+  it('未填模型的步骤保留，超过上限被截断', () => {
     const raw = writeImageProtocol('{}', {
       ...base,
       enhance: {
@@ -147,7 +149,16 @@ describe('image_protocol.enhance', () => {
       },
     })
     const steps = JSON.parse(raw).image_protocol.enhance.steps
-    expect(steps.map((s: { model: string }) => s.model)).toEqual(['a', 'b'])
+    expect(steps.map((s: { model: string }) => s.model)).toEqual(['', 'a'])
+  })
+
+  it('开关刚打开（空模型 + 零配额）也能往返', () => {
+    const raw = writeImageProtocol('{}', {
+      ...base,
+      enhance: { enabled: true, steps: [{ model: '', size: 'target', prompt: 'none' }] },
+    })
+    expect(readImageProtocol(raw)?.enhance?.enabled).toBe(true)
+    expect(readImageProtocol(raw)?.enhance?.steps).toHaveLength(1)
   })
 
   it('fixed 却没有文本时退回 none', () => {

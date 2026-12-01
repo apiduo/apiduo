@@ -98,8 +98,9 @@ function nonNegativeInt(value: unknown): number {
 function readEnhanceStep(raw: unknown): ImageEnhanceStep | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const step = raw as Record<string, unknown>
+  // model 为空也要保留：开关刚打开时第一步还没填，丢了它这个开关就永远打不开
+  // （写回时被过滤 → 读回来是 null → 开关回到关闭）。非法由后端校验拦。
   const model = trimmed(step.model)
-  if (!model) return null
   const size = trimmed(step.size).toLowerCase()
   const prompt = trimmed(step.prompt).toLowerCase()
   return {
@@ -152,7 +153,6 @@ function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<str
   const steps = (next.steps ?? [])
     .map((step) => {
       const model = trimmed(step.model)
-      if (!model) return null
       const entry: Record<string, unknown> = {
         model,
         size: step.size === 'none' ? 'none' : 'target',
@@ -169,7 +169,6 @@ function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<str
       }
       return entry
     })
-    .filter((entry): entry is Record<string, unknown> => entry !== null)
     .slice(0, MAX_ENHANCE_STEPS)
   if (steps.length === 0) return null
   const config: Record<string, unknown> = { enabled: true, steps }
