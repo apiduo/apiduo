@@ -2,25 +2,24 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>公告设置收敛 · 产品原型</title>
+<title>公告设置收敛 · 产品原型 v2</title>
 <style>
   :root{
     --bg:#f6f7f9; --card:#fff; --line:#e5e7eb; --ink:#1f2328; --muted:#6b7280;
     --faint:#9ca3af; --accent:#2563eb; --accent-soft:#eff4ff;
-    --danger:#dc2626; --warning:#d97706; --success:#16a34a; --info:#2563eb;
+    --danger:#dc2626; --warning:#d97706; --success:#16a34a;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
     font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
     -webkit-font-smoothing:antialiased}
-  .wrap{max-width:1180px;margin:0 auto;padding:40px 28px 80px}
-  header.top{margin-bottom:32px}
+  .wrap{max-width:1180px;margin:0 auto;padding:40px 28px 90px}
   .kicker{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
     letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
   h1{font-size:26px;line-height:1.3;margin:10px 0 8px;letter-spacing:-.01em}
-  .lede{color:var(--muted);max-width:640px;margin:0}
+  .lede{color:var(--muted);max-width:680px;margin:0}
 
-  .section{margin-top:40px}
+  .section{margin-top:42px}
   .section > h2{font-size:15px;margin:0 0 4px;letter-spacing:-.01em}
   .section > p.sub{margin:0 0 18px;color:var(--muted);font-size:13px}
 
@@ -34,29 +33,33 @@
   .tag.bad{background:#fef2f2;color:var(--danger)}
   .tag.good{background:#f0fdf4;color:var(--success)}
 
-  /* 缩略后台 */
-  .app{display:grid;grid-template-columns:176px 1fr;min-height:300px}
+  .app{display:grid;grid-template-columns:176px 1fr;min-height:322px}
   .side{border-right:1px solid var(--line);padding:12px 8px;background:#fcfcfd}
   .side-title{font-size:10px;letter-spacing:.1em;text-transform:uppercase;
     color:var(--faint);padding:0 8px 8px;font-family:ui-monospace,monospace}
   .nav-item{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:6px;
-    font-size:12.5px;color:#374151;cursor:default;position:relative}
+    font-size:12.5px;color:#374151;position:relative;transition:.25s ease}
   .nav-item:hover{background:#f1f3f6}
   .nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .nav-item.ghost{color:#b91c1c;background:#fef2f2;margin-top:2px}
-  .nav-item .dot{width:5px;height:5px;border-radius:99px;background:currentColor;opacity:.5}
   .nav-item .warn{position:absolute;right:6px;font:600 9px/1 ui-monospace,monospace;
-    background:#fef2f2;color:#b91c1c;padding:2px 4px;border-radius:4px}
+    background:#fff;color:#b91c1c;padding:2px 4px;border-radius:4px}
+  .nav-item.removing{opacity:0;transform:translateX(-6px);height:0;padding:0 8px;
+    margin:0;overflow:hidden}
 
   .main{padding:14px 16px}
   .main h3{font-size:14px;margin:0 0 2px}
   .main .desc{font-size:11.5px;color:var(--faint);margin:0 0 12px}
   .toolbar{display:flex;gap:6px;margin-bottom:10px}
   .btn{font-size:11.5px;padding:4px 9px;border:1px solid var(--line);border-radius:6px;
-    background:#fff;color:#374151}
+    background:#fff;color:#374151;cursor:pointer;font-family:inherit}
+  .btn:hover{background:#f7f8fa}
   .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{filter:brightness(1.05)}
 
   .row{display:flex;gap:10px;padding:8px 0;border-top:1px solid #f1f2f4;font-size:11.5px}
+  .row.new{animation:slidein .45s ease}
+  @keyframes slidein{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
   .row .time{width:52px;flex:0 0 52px;color:var(--faint);font-family:ui-monospace,monospace;font-size:10.5px}
   .row .body{min-width:0;flex:1}
   .row .body b{font-weight:600;font-size:12px}
@@ -67,23 +70,24 @@
   .chip.err{color:var(--danger);background:#fef2f2}
   .chip.warn{color:var(--warning);background:#fffbeb}
   .chip.ok{color:var(--success);background:#f0fdf4}
-  .chip.info{color:var(--info);background:#eff4ff}
 
   .notice-card{border:1px dashed #c7d2fe;background:#f8faff;border-radius:8px;
-    padding:10px 12px;margin-bottom:12px}
+    padding:10px 12px;margin-bottom:12px;transition:.3s ease}
+  .notice-card.done{border-style:solid;border-color:#bbf7d0;background:#f6fdf9}
   .notice-card .t{font-size:12px;font-weight:600;color:#1e40af;display:flex;
     align-items:center;gap:6px}
+  .notice-card.done .t{color:#15803d}
   .notice-card .t span{font:600 9.5px/1 ui-monospace,monospace;background:#e0e7ff;
     color:#3730a3;padding:2px 5px;border-radius:4px}
+  .notice-card.done .t span{background:#dcfce7;color:#166534}
   .notice-card p{margin:6px 0 8px;font-size:11.5px;color:#334155;
     font-family:ui-monospace,monospace;background:#fff;border:1px solid #e0e7ff;
     border-radius:5px;padding:6px 8px;white-space:pre-wrap}
-  .notice-card .acts{display:flex;gap:6px}
 
   .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
   @media (max-width:820px){.steps{grid-template-columns:1fr}}
-  .step{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;
-    position:relative}
+  .step{background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:14px 16px;position:relative}
   .step .n{font:700 11px/1 ui-monospace,monospace;color:#fff;background:var(--accent);
     width:20px;height:20px;border-radius:6px;display:grid;place-items:center;margin-bottom:10px}
   .step h4{margin:0 0 6px;font-size:13px}
@@ -92,36 +96,47 @@
     color:#c7ccd4;font-size:16px}
   @media (max-width:820px){.step .arrow{display:none}}
 
+  table.states{width:100%;border-collapse:collapse;background:var(--card);
+    border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:12.5px}
+  table.states th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--faint);font-weight:600;padding:10px 14px;background:#fbfbfc;
+    border-bottom:1px solid var(--line)}
+  table.states td{padding:11px 14px;border-bottom:1px solid #f1f2f4;vertical-align:top}
+  table.states tr:last-child td{border-bottom:none}
+  table.states td:first-child{white-space:nowrap;color:var(--muted);font-family:ui-monospace,monospace;font-size:11.5px}
+
   .notes{margin-top:34px;background:var(--card);border:1px solid var(--line);
     border-radius:12px;padding:18px 20px}
   .notes h3{margin:0 0 10px;font-size:13px}
   .notes ul{margin:0;padding-left:18px;color:var(--muted);font-size:12.5px}
-  .notes li{margin-bottom:7px}
+  .notes li{margin-bottom:8px}
   .notes li b{color:var(--ink);font-weight:600}
   code.k{font-family:ui-monospace,monospace;font-size:11.5px;background:#f1f3f6;
     padding:1px 5px;border-radius:4px;color:#334155}
+
+  .hint{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--accent);
+    background:var(--accent-soft);border-radius:99px;padding:3px 10px;margin-left:8px}
 </style>
 </head>
 <body>
 <div class="wrap">
 
-  <header class="top">
-    <div class="kicker">Apiduo · Prototype</div>
+  <header>
+    <div class="kicker">Apiduo · Prototype v2</div>
     <h1>后台只留一个「发公告」的地方</h1>
     <p class="lede">
-      现在后台有两个能发公告的入口：<code class="k">控制台内容 → 公告</code> 是多条、带级别和展示位的公告中心，
-      <code class="k">站点与品牌 → 系统公告</code> 是上游留下的单条纯文本。运营分不清该用哪个。
-      方案是把后者变成一次性的<strong>导入源</strong>，之后只保留一个入口。
+      现在有两个入口：<code class="k">控制台内容 → 公告</code> 是多条、带级别与展示位的公告中心，
+      <code class="k">站点与品牌 → 系统公告</code> 是上游留下的单条纯文本。
+      方案把后者变成一次性的<strong>导入源</strong>，之后只保留一个入口。
+      右边那栏可以点——试试点「导入为公告」。
     </p>
   </header>
 
   <section class="section">
-    <h2>收敛前后</h2>
-    <p class="sub">左边是线上现状，右边是收敛后的样子。差异只有两处：菜单少一项、公告页多一条导入提示。</p>
+    <h2>收敛前后 <span class="hint">右栏可交互</span></h2>
+    <p class="sub">差异只有两处：菜单少一项、公告页多一条导入条。公告本身的能力不变。</p>
 
     <div class="compare">
-
-      <!-- BEFORE -->
       <div class="panel">
         <div class="panel-head">
           <span class="tag bad">BEFORE</span>
@@ -159,16 +174,16 @@
         </div>
       </div>
 
-      <!-- AFTER -->
       <div class="panel">
         <div class="panel-head">
           <span class="tag good">AFTER</span>
           <span style="font-size:12px;color:var(--muted)">一个入口，旧内容可导入</span>
         </div>
         <div class="app">
-          <nav class="side">
+          <nav class="side" id="afterSide">
             <div class="side-title">系统管理</div>
             <div class="nav-item">站点与品牌</div>
+            <div class="nav-item ghost" id="noticeNav">系统公告<span class="warn">待下线</span></div>
             <div class="nav-item">身份验证</div>
             <div class="nav-item">模型</div>
             <div class="nav-item active">控制台内容</div>
@@ -179,12 +194,12 @@
             <h3>公告</h3>
             <p class="desc">多条 · 级别 · 展示位 · 有效期 · 归档</p>
 
-            <div class="notice-card">
-              <div class="t">发现 1 条旧「系统公告」<span>待迁移</span></div>
-              <p>双十一期间充值送 10% 额度，活动截至 11/15。</p>
-              <div class="acts">
-                <span class="btn primary">导入为公告</span>
-                <span class="btn">忽略（保留原文）</span>
+            <div class="notice-card" id="noticeCard">
+              <div class="t" id="noticeTitle">发现 1 条旧「系统公告」<span>待迁移</span></div>
+              <p id="noticeText">双十一期间充值送 10% 额度，活动截至 11/15。</p>
+              <div class="toolbar" style="margin-bottom:0">
+                <button class="btn primary" id="importBtn" type="button">导入为公告</button>
+                <button class="btn" id="ignoreBtn" type="button">忽略（保留原文）</button>
               </div>
             </div>
 
@@ -192,10 +207,13 @@
               <span class="btn primary">添加公告</span>
               <span class="btn">保存设置</span>
             </div>
-            <div class="row">
-              <div class="time">11-26<br>10:24</div>
-              <div class="body"><b>旧版客户端 12/01 起停止支持</b><span class="chip err">紧急</span>
-                <p>低于 0.0.200 的客户端将无法完成鉴权握手…</p></div>
+
+            <div id="listBefore">
+              <div class="row">
+                <div class="time">11-26<br>10:24</div>
+                <div class="body"><b>旧版客户端 12/01 起停止支持</b><span class="chip err">紧急</span>
+                  <p>低于 0.0.200 的客户端将无法完成鉴权握手…</p></div>
+              </div>
             </div>
           </div>
         </div>
@@ -204,19 +222,46 @@
   </section>
 
   <section class="section">
-    <h2>迁移怎么做</h2>
-    <p class="sub">不删数据、不强制迁移。旧文本一直在库里，导入只是把它变成一条可编辑的公告。</p>
+    <h2>三种状态</h2>
+    <p class="sub">导入条不是常驻的。没有旧数据的人永远看不到它，导入完也自动消失。</p>
+    <table class="states">
+      <thead>
+        <tr><th style="width:120px">状态</th><th style="width:180px">触发条件</th><th>界面表现</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>无旧公告</td>
+          <td><code class="k">Notice</code> 为空</td>
+          <td>导入条整块不渲染，公告页与现在完全一致——大多数新部署落在这里，等于没有这个改动。</td>
+        </tr>
+        <tr>
+          <td>待迁移</td>
+          <td><code class="k">Notice</code> 非空且未导入</td>
+          <td>顶部一条虚线卡片，正文是原文（等宽字体，一眼能看出是「旧东西」），两个动作：导入 / 忽略。</td>
+        </tr>
+        <tr>
+          <td>已处理</td>
+          <td>导入完成，或点了忽略</td>
+          <td>卡片变成绿色的「已导入 1 条」停留 3 秒后消失；忽略则直接消失。两种都在浏览器里记一个标记，不再重复打扰。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="section">
+    <h2>迁移三步</h2>
+    <p class="sub">不删数据、不自动迁移。旧文本一直在库里，导入只是把它变成一条可编辑的公告。</p>
     <div class="steps">
       <div class="step">
         <div class="n">1</div>
         <h4>检测</h4>
-        <p>公告页加载时读一次 <code class="k">Notice</code> 字段。非空就显示导入条，空则整块不出现——没有旧数据的人看不到任何变化。</p>
+        <p>公告页加载时读一次 <code class="k">Notice</code> 字段。非空就显示导入条，空则整块不出现。</p>
         <span class="arrow">→</span>
       </div>
       <div class="step">
         <div class="n">2</div>
         <h4>导入</h4>
-        <p>生成一条 <code class="k">placement=dashboard</code>、级别 <code class="k">default</code> 的公告，标题取首行、正文取全文。导入后原文继续保留，不覆盖。</p>
+        <p>生成一条 <code class="k">placement=dashboard</code>、级别 <code class="k">default</code> 的公告：标题取首行、正文取全文。导入后原文继续保留，不覆盖。</p>
         <span class="arrow">→</span>
       </div>
       <div class="step">
@@ -227,16 +272,92 @@
     </div>
   </section>
 
+  <section class="section">
+    <h2>边界与兜底</h2>
+    <p class="sub">这几条决定这个改动会不会变成新的麻烦。</p>
+    <table class="states">
+      <thead><tr><th style="width:190px">情况</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>直接访问旧 URL</td>
+          <td><code class="k">/system-settings/site/notice</code> 重定向到 <code class="k">/system-settings/content/announcements</code>，并带一句 toast「系统公告已并入公告」。不留 404，因为收藏夹里可能有。</td>
+        </tr>
+        <tr>
+          <td>旧文案很长</td>
+          <td>卡片正文限 4 行、超出折叠，但「导入」拿的是全文。截断只发生在预览，不发生在数据。</td>
+        </tr>
+        <tr>
+          <td>旧文案含换行 / HTML</td>
+          <td>按纯文本导入，不解析 HTML——旧字段本来就是纯文本，突然当富文本渲染等于给它新的执行面。</td>
+        </tr>
+        <tr>
+          <td>导入后想改</td>
+          <td>它就是一条普通公告，编辑、下线、加时间线都走既有路径。没有「迁移态」这种特殊状态。</td>
+        </tr>
+        <tr>
+          <td>多语言部署</td>
+          <td>旧文案原样保留，不翻译。它是历史数据，翻译反而失真。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
   <section class="notes">
-    <h3>几个需要你确认的取舍</h3>
+    <h3>需要你确认的取舍</h3>
     <ul>
-      <li><b>已读状态会重置一次。</b>旧系统公告的已读记在 <code class="k">lastReadNotice</code>，公告的已读记在 <code class="k">readAnnouncementKeys</code>，两套不通用。导入等于重新发布，用户会再看一遍——活动类公告无所谓，倒计时类要留意。</li>
-      <li><b>不自动迁移。</b>导入必须人工点一下，避免把一条三年前的促销文案变成「当前公告」推到所有人面前。</li>
-      <li><b>系统信息页不动。</b>那里的「系统名称」是公告的署名来源，不是公告的编辑器。合并只会让「改站点名」这件事更难找。</li>
-      <li><b>导入条可以忽略。</b>点「忽略」后同一浏览器不再提示，但字段仍在，换设备还能看到——不做永久关闭，免得运营换了人找不回这条旧文案。</li>
+      <li><b>已读状态会重置一次。</b>旧系统公告的已读记在 <code class="k">lastReadNotice</code>，公告的已读记在 <code class="k">readAnnouncementKeys</code>，两套不通用。导入等于重新发布，用户会再看一遍——活动类无所谓，倒计时类要留意。</li>
+      <li><b>不自动迁移。</b>导入必须人工点一下，避免把三年前的促销文案变成「当前公告」推给所有人。</li>
+      <li><b>系统信息页不动。</b>那里的「系统名称」是公告的署名来源，不是公告编辑器。合并只会让「改站点名」更难找。</li>
+      <li><b>忽略不是删除。</b>点了忽略只是本浏览器不再提示，字段仍在库、换设备还能看到——免得运营换了人找不回这条旧文案。</li>
     </ul>
   </section>
 
 </div>
+
+<script>
+  (function () {
+    const card = document.getElementById('noticeCard')
+    const title = document.getElementById('noticeTitle')
+    const importBtn = document.getElementById('importBtn')
+    const ignoreBtn = document.getElementById('ignoreBtn')
+    const nav = document.getElementById('noticeNav')
+    const list = document.getElementById('listBefore')
+    let done = false
+
+    function retractMenu() {
+      nav.classList.add('removing')
+      setTimeout(() => nav.remove(), 320)
+    }
+
+    function insertRow() {
+      const row = document.createElement('div')
+      row.className = 'row new'
+      row.innerHTML =
+        '<div class="time">今天<br>刚刚</div>' +
+        '<div class="body"><b>双十一期间充值送 10% 额度</b>' +
+        '<span class="chip ok">公告</span>' +
+        '<p>双十一期间充值送 10% 额度，活动截至 11/15。</p></div>'
+      list.prepend(row)
+    }
+
+    importBtn.addEventListener('click', function () {
+      if (done) return
+      done = true
+      insertRow()
+      card.classList.add('done')
+      title.innerHTML = '已导入 1 条公告<span>完成</span>'
+      importBtn.remove()
+      ignoreBtn.textContent = '撤销导入'
+      ignoreBtn.onclick = function () { location.reload() }
+      retractMenu()
+      setTimeout(() => { card.style.display = 'none' }, 2600)
+    })
+
+    ignoreBtn.addEventListener('click', function () {
+      if (done) return
+      card.style.display = 'none'
+    })
+  })()
+</script>
 </body>
 </html>
