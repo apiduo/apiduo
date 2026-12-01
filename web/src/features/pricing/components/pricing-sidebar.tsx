@@ -82,6 +82,8 @@ type FilterSectionProps = {
    * shape. "All" clears the group.
    */
   multi?: boolean
+  /** Modality facets arrive pre-filtered; never hide them as "empty". */
+  alwaysShow?: boolean
   onChange: (value: string) => void
   onReset?: () => void
   resetDisabled?: boolean
@@ -147,7 +149,7 @@ function FilterChip(props: {
       onClick={props.onClick}
       aria-pressed={props.active}
       className={cn(
-        'h-7 max-w-full justify-start gap-1.5 rounded-md px-1.5 text-[12.5px] font-normal',
+        'h-7 max-w-full justify-start gap-1.5 rounded-lg px-2 text-[12.5px] font-normal transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
         props.active ? 'text-foreground' : 'text-muted-foreground'
       )}
       title={props.option.label}
@@ -210,13 +212,25 @@ function FilterSection(props: FilterSectionProps) {
     props.onChange(next.length > 0 ? next.join(',') : FILTER_ALL)
   }
 
+  // Zero-count values are noise ("Free models 0" under a catalog with none).
+  // Drop them, and drop the whole group when nothing but "All" is left — a
+  // header plus a single chip filters nothing. A selected value survives at
+  // zero so it can still be cleared.
+  const visibleOptions = props.options.filter((option) => {
+    if (option.value === FILTER_ALL) return true
+    // No count means "not countable here" (groups carry a ratio instead).
+    if (option.count === undefined || option.count > 0) return true
+    return selected.includes(option.value) || props.value === option.value
+  })
+  if (!props.alwaysShow && visibleOptions.length <= 1) return null
+
   return (
     <Collapsible
       defaultOpen
       className='border-border/60 border-b py-1 last:border-b-0'
     >
       <div className='flex items-center justify-between gap-2'>
-        <CollapsibleTrigger className='group flex flex-1 items-center justify-between py-2 text-left'>
+        <CollapsibleTrigger className='group hover:bg-muted/40 -mx-1.5 flex flex-1 items-center justify-between rounded-lg px-1.5 py-2 text-left transition-colors'>
           <span className='text-foreground text-[12.5px] font-semibold'>
             {props.title}
           </span>
@@ -237,7 +251,7 @@ function FilterSection(props: FilterSectionProps) {
       </div>
       <CollapsibleContent>
         <div className='flex flex-col gap-0.5 pb-2'>
-          {props.options.map((option) => (
+          {visibleOptions.map((option) => (
             <FilterChip
               key={option.value}
               option={option}
@@ -656,6 +670,7 @@ export const PricingSidebar = memo(function PricingSidebar(
               <FilterSection
                 key={section.id}
                 title={section.title}
+                alwaysShow
                 values={selected}
                 options={section.options}
                 onChange={(value) =>

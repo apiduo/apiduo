@@ -173,14 +173,14 @@ describe('buildPlazaScenes', () => {
   })
 
   test('operator-written labels are not translated a second time', () => {
-    const scenes = buildPlazaScenes(
-      [
-        { id: 'audio', label: '音频', conditions: [] },
-        { id: 'open-weight', label: 'Open', conditions: [
-          { field: 'license', op: 'eq', value: 'open' },
-        ] },
-      ]
-    )
+    const scenes = buildPlazaScenes([
+      { id: 'audio', label: '音频', conditions: [] },
+      {
+        id: 'open-weight',
+        label: 'Open',
+        conditions: [{ field: 'license', op: 'eq', value: 'open' }],
+      },
+    ])
     // 内置改名：中文标签原样输出，不允许 t('音频') 再去查一次。
     expect(requireScene(scenes, 'audio').translated).toBe(true)
     // 自定义标签同理：运营写 "Open" 就是 "Open"，不能变成「打开」。

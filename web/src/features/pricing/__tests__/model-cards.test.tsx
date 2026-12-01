@@ -187,7 +187,10 @@ describe('model cards', () => {
     })
     expect(statusStrip).toHaveTextContent('—')
     expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
-    expect(screen.getByText('No description available.')).toBeVisible()
+    // 没有描述时不渲染占位句：卡片直接进入价格区，不为空白付一行高度。
+    expect(
+      screen.queryByText('No description available.')
+    ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
   })
 
@@ -674,27 +677,31 @@ describe('model cards', () => {
     // APIDUO:plaza:END
     expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(20)
-    expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
-      params: {
-        hours: 24,
-        recent_model: models.slice(0, 20).map((model) => model.model_name),
-      },
-      paramsSerializer: { indexes: null },
-    })
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
+        params: {
+          hours: 24,
+          recent_model: models.slice(0, 20).map((model) => model.model_name),
+        },
+        paramsSerializer: { indexes: null },
+      })
+    )
     await user.click(screen.getByRole('button', { name: 'Next page' }))
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'model-21' })).toBeVisible()
-    expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
-      params: { hours: 24, recent_model: ['model-21'] },
-      paramsSerializer: { indexes: null },
-    })
+    await waitFor(() =>
+      expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
+        params: { hours: 24, recent_model: ['model-21'] },
+        paramsSerializer: { indexes: null },
+      })
+    )
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Previous page' }))
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
   })
 
   // APIDUO:plaza:BEGIN
-  it('keeps the card grid at two columns from the xl breakpoint up', () => {
+  it('sizes the card grid by available width, not by breakpoint', () => {
     queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
       success: true,
       data: { models: [] },
@@ -707,9 +714,7 @@ describe('model cards', () => {
     const grid = screen
       .getByRole('heading', { name: 'example-model' })
       .closest('.grid')
-    expect(grid).toHaveClass('xl:grid-cols-2')
-    expect(grid).not.toHaveClass('xl:grid-cols-3')
-    expect(grid).not.toHaveClass('2xl:grid-cols-3')
+    expect(grid).toHaveClass('grid-cols-[repeat(auto-fill,minmax(360px,1fr))]')
   })
   // APIDUO:plaza:END
 

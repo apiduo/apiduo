@@ -58,7 +58,13 @@ export function PlazaTicker(props: PlazaTickerProps) {
           <Clock className='size-3' aria-hidden />
           {t('Recent updates')}
         </span>
-        <div className='relative flex-1 overflow-hidden'>
+        <div
+          className={cn(
+            'relative flex-1 overflow-hidden',
+            looping &&
+              '[mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]'
+          )}
+        >
           <div
             className={cn(
               'flex gap-6',

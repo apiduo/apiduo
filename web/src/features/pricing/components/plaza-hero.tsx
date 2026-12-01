@@ -47,7 +47,7 @@ export function PlazaHero(props: PlazaHeroProps) {
       <p className='text-muted-foreground/70 mb-2 text-[11px] font-medium tracking-[0.14em] uppercase'>
         {t('Model catalog · pricing · contracts')}
       </p>
-      <h1 className='text-[clamp(1.75rem,4vw,2.625rem)] leading-[1.12] font-semibold tracking-[-0.03em]'>
+      <h1 className='text-[clamp(1.75rem,4vw,2.625rem)] leading-[1.08] font-semibold tracking-[-0.045em]'>
         {t('Model Square')}
       </h1>
       <p className='text-muted-foreground mt-2.5 max-w-[640px] text-sm'>
@@ -57,7 +57,8 @@ export function PlazaHero(props: PlazaHeroProps) {
       </p>
 
       <div className='mt-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4'>
-        <dl className='flex flex-wrap items-end gap-x-10 gap-y-4'>
+        {/* 分隔线而不是纯留白：四个数字读成一排刻度，Apple 的 grouped 布局。 */}
+        <dl className='[&>div+div]:border-border/60 flex flex-wrap items-end gap-y-4 [&>div]:pr-8 [&>div+div]:border-l [&>div+div]:pl-8 [&>div:last-child]:pr-0'>
           <div>
             <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
               {props.stats.models}
@@ -82,14 +83,17 @@ export function PlazaHero(props: PlazaHeroProps) {
               {t('Vendors')}
             </dt>
           </div>
-          <div>
-            <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
-              {props.stats.capabilities}
-            </dd>
-            <dt className='text-muted-foreground mt-1 text-xs'>
-              {t('Capabilities')}
-            </dt>
-          </div>
+          {/* 没有模型声明能力时，这个 0 只是把「我们没数据」写成了一句话。 */}
+          {props.stats.capabilities > 0 && (
+            <div>
+              <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
+                {props.stats.capabilities}
+              </dd>
+              <dt className='text-muted-foreground mt-1 text-xs'>
+                {t('Capabilities')}
+              </dt>
+            </div>
+          )}
         </dl>
 
         {/* 搜索和统计同一行：分开堆叠时，第一张卡片要滚到 590px 才看得到。 */}
@@ -128,10 +132,10 @@ export function PlazaHero(props: PlazaHeroProps) {
                 disabled={empty}
                 onClick={() => props.onSceneChange(scene.id)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] transition-colors',
+                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] transition-[background-color,border-color,color,transform,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100',
                   active
-                    ? 'border-foreground bg-foreground text-background'
-                    : 'border-border/70 bg-background text-muted-foreground hover:text-foreground hover:border-border',
+                    ? 'border-foreground bg-foreground text-background shadow-sm'
+                    : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:bg-muted/40 hover:text-foreground',
                   empty &&
                     'cursor-not-allowed opacity-40 hover:border-border/70 hover:text-muted-foreground'
                 )}

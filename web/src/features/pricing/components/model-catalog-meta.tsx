@@ -75,7 +75,9 @@ export function ModelCapabilityChips(props: ModelCatalogMetaProps) {
       {shown.map((capability) => (
         <span
           key={capability}
-          className='bg-primary/10 text-primary rounded px-1.5 py-0.5 text-[11px]'
+          // 中性胶囊：能力是规格，不是状态。20 张卡片各挂 4 个蓝标签会把
+          // 颜色的注意力从「价格变动 / NEW」这些真正的状态上抢走。
+          className='bg-muted/70 text-muted-foreground ring-border/60 rounded-md px-1.5 py-0.5 text-[11px] ring-1'
         >
           {t(CAPABILITY_LABEL[capability])}
         </span>

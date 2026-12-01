@@ -203,11 +203,13 @@ describe('pricing controls', () => {
         expect(filterByQuotaType(models, quotaType)).toEqual(
           included ? [model] : []
         )
-        expect(
-          screen.getByRole('button', {
-            name: new RegExp(`^${label}\\s*${included ? 1 : 0}$`),
-          })
-        ).toBeVisible()
+        const name = new RegExp(`^${label}\\s*${included ? 1 : 0}$`)
+        // 0 计数的选项整条不渲染：点了也没结果的筛选项只是噪音。
+        if (included) {
+          expect(screen.getByRole('button', { name })).toBeVisible()
+        } else {
+          expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+        }
       }
       expect(filterByQuotaType(models, 'all')).toEqual([model])
       expect(
@@ -285,13 +287,14 @@ describe('pricing controls', () => {
     expect(screen.getByRole('button', { name: /^Vendor A\s*1$/ })).toBeVisible()
     expect(screen.queryByRole('button', { name: /^Vendor B\s*1$/ })).toBeNull()
     expect(screen.getByRole('button', { name: /^Chat\s*1$/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Chat\s*0$/ })).toBeVisible()
+    // 0 计数的值整条隐藏，不留一个点了也没结果的筛选项。
+    expect(screen.queryByRole('button', { name: /^Chat\s*0$/ })).toBeNull()
     expect(
-      screen.getByRole('button', { name: /^Token-based\s*0$/ })
-    ).toBeVisible()
+      screen.queryByRole('button', { name: /^Token-based\s*0$/ })
+    ).toBeNull()
     expect(
-      screen.getByRole('button', { name: /^Task billing\s*0$/ })
-    ).toBeVisible()
+      screen.queryByRole('button', { name: /^Task billing\s*0$/ })
+    ).toBeNull()
   })
 
   it('changes the token unit and keeps the selected unit pressed when clicked again', async () => {

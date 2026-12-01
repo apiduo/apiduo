@@ -316,12 +316,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const isNew = isRecentRelease(props.model.release_date)
 
   return (
-    <Card className='group hover:border-foreground/20 h-full min-w-0 gap-0 overflow-hidden py-0 transition-colors'>
+    <Card className='group hover:ring-foreground/20 h-full min-w-0 gap-0 overflow-hidden py-0 transition-[box-shadow,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-lg motion-reduce:transition-none motion-reduce:hover:translate-y-0'>
       <div className='flex flex-col gap-2.5 p-4 pb-3'>
         <div className='flex items-start gap-2.5'>
           <div
             aria-hidden
-            className='bg-muted/50 flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border'
+            className='bg-muted/50 ring-foreground/5 flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl ring-1'
           >
             {modelIcon || (
               <span className='text-muted-foreground text-xs font-bold'>
@@ -407,7 +407,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
           {props.onToggleCompare && kind === 'model' && (
             <label
-              className='group/pick mt-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center'
+              className='group/pick hover:bg-muted/60 -mr-1 mt-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors'
               title={t('Add {{model}} to compare', {
                 model: props.model.model_name,
               })}
@@ -421,7 +421,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 aria-label={t('Compare {{model}}', {
                   model: props.model.model_name,
                 })}
-                className='border-border text-primary focus-visible:ring-primary/40 accent-primary size-4 cursor-pointer rounded border'
+                className='border-border/80 text-primary focus-visible:ring-primary/40 accent-primary size-[17px] cursor-pointer rounded-[5px] border transition-[border-color,transform] duration-150 hover:border-foreground/40 active:scale-90'
               />
             </label>
           )}
@@ -433,9 +433,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           />
         </div>
 
-        <p className='text-muted-foreground line-clamp-2 min-h-[38px] text-[12.5px] leading-[1.55] break-words'>
-          {props.model.description || t('No description available.')}
-        </p>
+        {/* 一句「暂无描述」乘以 71 张卡片只是噪音；留白交给下面的价格区。 */}
+        {props.model.description && (
+          <p className='text-muted-foreground line-clamp-2 text-[12.5px] leading-[1.55] break-words'>
+            {props.model.description}
+          </p>
+        )}
 
         {kind === 'model' && <ModelCapabilityChips model={props.model} />}
 
@@ -461,7 +464,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div
         role='group'
         aria-label={t('Pricing')}
-        className='mt-auto flex min-w-0 flex-col gap-1.5 border-t px-4 pt-3 pb-3'
+        className='bg-muted/25 mt-auto flex min-w-0 flex-col gap-1.5 border-t px-4 pt-3 pb-3'
       >
         <div className='flex items-center justify-between gap-2'>
           <ModelBillingModeBadge model={props.model} appearance='caption' />
@@ -546,9 +549,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             </Button>
             {props.onOpenApi && (
               <Button
-                variant='ghost'
+                variant='secondary'
                 size='sm'
-                className='text-muted-foreground hover:text-foreground h-7 gap-1 px-2 text-xs'
+                className='h-7 gap-1 rounded-full px-2.5 text-xs font-medium'
                 onClick={() => props.onOpenApi?.(props.model.model_name || '')}
               >
                 <Code2 aria-hidden className='size-3.5' />

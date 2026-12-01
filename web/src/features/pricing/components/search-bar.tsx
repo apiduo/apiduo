@@ -59,11 +59,12 @@ export function SearchBar(props: SearchBarProps) {
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         className={cn(
-          'border-border/60 bg-background placeholder:text-muted-foreground/50',
-          'hover:border-border',
-          'focus:border-primary/50 focus:ring-primary/20 focus:ring-2',
+          'border-border/50 bg-muted/40 placeholder:text-muted-foreground/50',
+          'hover:border-border/80 hover:bg-muted/50',
+          // 聚焦是一圈很淡的光晕，不是描边变粗：输入时视觉重量不该跳。
+          'focus:border-primary/40 focus:bg-background focus:ring-primary/15 focus:ring-4',
           // APIDUO:plaza:BEGIN
-          'h-11 w-full rounded-lg border pr-24 pl-10 text-sm transition-all outline-none'
+          'h-11 w-full rounded-xl border pr-24 pl-10 text-sm transition-[background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none motion-reduce:transition-none'
           // APIDUO:plaza:END
         )}
         aria-label={t('Search models')}

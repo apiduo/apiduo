@@ -249,7 +249,9 @@ export function Pricing() {
       )
     }
 
-    if (viewMode === VIEW_MODES.MATRIX) {
+    // A stale link can still say view=matrix; without capabilities the table
+    // would be empty, so fall through to the cards.
+    if (viewMode === VIEW_MODES.MATRIX && stats.capabilities > 0) {
       return (
         <CapabilityMatrix
           models={filteredModels}
@@ -376,6 +378,7 @@ export function Pricing() {
               <main className='min-w-0 space-y-3'>
                 <PricingToolbar
                   filteredCount={filteredModels.length}
+                  showMatrix={stats.capabilities > 0}
                   totalCount={models?.length}
                   usageAvailable={(models ?? []).some(
                     (model) => model.usage_tokens !== undefined

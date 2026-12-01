@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 // APIDUO:plaza:BEGIN
-import { memo, useMemo } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 // APIDUO:plaza:END
 import { useTranslation } from 'react-i18next'
 
@@ -48,12 +48,30 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     const start = (currentPage - 1) * pageSize
     return props.models.slice(start, start + pageSize)
   }, [currentPage, pageSize, props.models])
-  const recentModels = pagedModels.map((model) => model.model_name || '')
+  // The catalog arrives in stages (prices first, usage second), so the first
+  // page can be assembled twice with a slightly different membership. Keying
+  // the query on that membership fired two identical 900ms summaries; wait for
+  // the list to settle instead.
+  const modelSignature = pagedModels
+    .map((model) => model.model_name || '')
+    .join(',')
+  const [requestedSignature, setRequestedSignature] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setRequestedSignature(modelSignature),
+      250
+    )
+    return () => window.clearTimeout(timer)
+  }, [modelSignature])
+  const requestedModels = useMemo(
+    () => (requestedSignature ? requestedSignature.split(',') : []),
+    [requestedSignature]
+  )
   const perfQuery = useQuery({
-    queryKey: ['perf-metrics-summary', 24, recentModels],
+    queryKey: ['perf-metrics-summary', 24, requestedModels],
     queryFn: async () =>
-      requireServerSuccess(await getPerfMetricsSummary(24, recentModels)),
-    enabled: recentModels.length > 0,
+      requireServerSuccess(await getPerfMetricsSummary(24, requestedModels)),
+    enabled: requestedModels.length > 0,
     staleTime: 60 * 1000,
     retry: false,
   })
@@ -87,11 +105,12 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 
   // APIDUO:plaza:BEGIN
   const compareSelected = new Set(props.compareSelected ?? [])
-  // Two columns from xl up: a plaza card carries price, context and
-  // endpoints, and three of them per row squeezed the labels.
+  // Column count follows the space, not the breakpoint. A card keeps its
+  // price grid legible at 360px, and at 1440 the old two-column rule left each
+  // card 560px wide — more whitespace than content.
   return (
     <div className='flex flex-col gap-4 sm:gap-5'>
-      <div className='grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2'>
+      <div className='grid grid-cols-[repeat(auto-fill,minmax(360px,1fr))] gap-3 sm:gap-4'>
         {pagedModels.map((model) => (
           <ModelCard
             key={model.id ?? model.model_name}

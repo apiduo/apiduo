@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
@@ -11,13 +11,22 @@ import { getModelCatalog, getModelUsage, getPricing } from '../api'
 import { resolveUsageSchema } from '../lib/async-usage'
 // APIDUO:async-usage:END
 
+/**
+ * Pricing is a public read, so the plaza starts it beside the auth bootstrap
+ * instead of waiting for the session to settle. The page's own query adopts
+ * this cache entry, which means one request either way.
+ */
+export const pricingQueryOptions = queryOptions({
+  queryKey: ['pricing'],
+  queryFn: async () => requireServerSuccess(await getPricing()),
+  staleTime: 5 * 60 * 1000,
+})
+
 export function usePricingData(enabled = true) {
   const { status } = useStatus()
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['pricing'],
-    queryFn: async () => requireServerSuccess(await getPricing()),
-    staleTime: 5 * 60 * 1000,
+    ...pricingQueryOptions,
     enabled,
   })
 
@@ -61,7 +70,7 @@ export function usePricingData(enabled = true) {
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
     // APIDUO:plaza:BEGIN
     const usageByName = new Map(
-      (Array.isArray(usage?.models) ? usage?.models : []).map(
+      (Array.isArray(usage?.models) ? usage.models : []).map(
         (row): [string, number] => [row.model_name, row.tokens]
       )
     )
