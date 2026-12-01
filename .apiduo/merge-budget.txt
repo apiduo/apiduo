@@ -3,32 +3,11 @@
 # 确认下降后跑 go run ./tools/markercheck -cost -update 收紧。
 # 格式：<key>	<value>
 #
-# 2026-11-30 上调 files+7 / blocks+21 / added+282 / deleted+90：
-# Key 级模型映射 P0（docs/apiduo/key-model-mapping-design.md）。
-# 7 个上游文件各增加 1–3 个块：token 结构、auth 上下文、distributor 解析、
-# token 写入校验、/v1/models 列表与单模型、两处测试夹具。
-# deleted +90 不是本次改动 —— 是 sync-base 相对上次 -update 的漂移；
-# 本次改动纯新增（git diff 各文件 0 行删除）。
-# 2026-12-01 上调 blocks+8 / added+151：渠道级同步桥
-# （advanced_async.sync_bridge，product 原型见本轮对话）。
-# 8001 渠道可在 /v1/images/generations 上代客等待并回标准 Images 体。
-# 后端 5 个块落在 4 个上游文件：过滤器新种类与字段（dto）、过滤器求值顺序
-# （model）、RelayTaskPluginEndpoint 的桥分支（controller）、导出的单任务
-# 轮询 PollTaskOnce（service）；8001 的放行分支与 presenter 分支复用已有块。
-# 前端 2 个块在 channels/types.ts（sync_bridge 字段与接口），1 个块在
-# model/channel_constraint_test.go（新增用例）。
-# 新文件 controller/apiduo_sync_bridge.go、编辑器对话框、lib/advanced-async.ts
-# 与 i18n 覆盖层都不是上游文件，不计入。
-# 2026-12-01 上调 blocks+3 / added+26：MPS 超分内置上游（advanced_async.upstream="mps"）。
-# 上游文件里只剩「分支」：controller/channel.go 的保存期校验调用与驱动注册导入（2 块，
-# 6 行），advancedcustomasync/adaptor.go 的提交/构造/轮询三处判空分支（7 块，20
-# 行）。执行体本身（prepareBuiltin、fetchBuiltinTask、parseBuiltinTaskResult）已搬进
-# 新文件 builtin_upstream.go，不在预算内 —— 这是本功能唯一可以「挪出去」的部分，
-# 剩下的分支压在 8001 适配器的既有方法里，替换不了。
-# 同日 +3 行：channel-form.ts 的 base_url 规则增加「内置驱动不适用」判定
-# （apiduo.cn 首测被这条规则拦住，渠道创建不了）。条件长在既有 APIDUO 块内，
-# 不新增块，但行数计入。
-files	267
-blocks	807
-added	11820
-deleted	3805
+# 2026-12-01 上调：TV 大屏公告（screen 展示位的消费端）。
+# 上线 1 个只读接口 + 1 个免登录页面；3 处零散的 1 行新增落在 JSX 属性位置
+# 与已验证的 helper 里，加不了标记块（JSX props 中间不能放注释），
+# 记入遗留基线而不是拆函数绕过。
+files	270
+blocks	815
+added	12010
+deleted	3869

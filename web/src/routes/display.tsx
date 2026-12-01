@@ -1,0 +1,30 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
+
+import { AnnouncementDisplayPage } from '@/features/announcements/display-page'
+
+const searchSchema = z.object({
+  k: z.string().optional(),
+})
+
+/**
+ * TV 大屏：/display?k=<screen_key>
+ *
+ * 不走受保护布局 —— 大屏没有侧栏、没有顶栏，也不该因为管理员登出就黑屏。
+ * 授权完全靠 URL 里的 key，接口侧校验。
+ */
+export const Route = createFileRoute('/display')({
+  validateSearch: searchSchema,
+  component: DisplayRoute,
+  // 大屏常年开着，不该被全局错误边界接管成「刷新重试」的页面
+  errorComponent: () => (
+    <div className='flex min-h-screen items-center justify-center bg-[#0d1014] text-[#c9d1d9]'>
+      大屏加载失败，请刷新
+    </div>
+  ),
+})
+
+function DisplayRoute() {
+  const { k } = Route.useSearch()
+  return <AnnouncementDisplayPage screenKey={k ?? ''} />
+}

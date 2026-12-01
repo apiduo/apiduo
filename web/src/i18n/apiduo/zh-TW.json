@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Loading…": "正在載入…",
+    "Display not enabled": "大屏未啟用",
+    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "請在「系統設定 → 內容 → 公告」產生大屏密鑰，再用帶密鑰的連結開啟本頁。",
+    "No announcements": "暫無公告",
+    "TV display": "大屏",
+    "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "掛在牆上的全屏頁面。只有勾選「大屏」的公告會出現在那裡。",
+    "Generate link": "產生連結",
+    "Regenerate link": "重新產生",
+    "No link yet. Generate one and open it on the display device.": "還沒有連結。產生後用展示裝置開啟。",
+    "Screen key generated": "大屏連結已產生",
+    "Screen key cleared": "大屏已停用",
     "Model mapping": "模型映射",
     "Client name": "客戶名",
     "Catalog model": "目錄模型",

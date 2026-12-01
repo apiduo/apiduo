@@ -100,6 +100,10 @@ type Announcement = {
 type AnnouncementsSectionProps = {
   enabled: boolean
   data: string
+  /* APIDUO:screen-display:BEGIN */
+  // TV 大屏的访问密钥；为空表示未启用
+  screenKey?: string
+  /* APIDUO:screen-display:END */
 }
 
 const phaseSchema = z.object({
@@ -233,6 +237,7 @@ const DEFAULT_PLACEMENTS: AnnouncementPlacement[] = ['dashboard', 'popover']
 export function AnnouncementsSection({
   enabled,
   data,
+  screenKey: initialScreenKey,
 }: AnnouncementsSectionProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -246,6 +251,9 @@ export function AnnouncementsSection({
   const [editingAnnouncement, setEditingAnnouncement] =
     useState<Announcement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
+  /* APIDUO:screen-display:BEGIN */
+  const [screenKey, setScreenKey] = useState(initialScreenKey ?? '')
+  /* APIDUO:screen-display:END */
 
   const form = useForm<AnnouncementFormValues>({
     resolver: zodResolver(announcementSchema),
@@ -307,6 +315,43 @@ export function AnnouncementsSection({
       handleServerError(error, t('Failed to update setting'))
     }
   }
+
+  /* APIDUO:screen-display:BEGIN */
+  // 32 位 hex：大屏免登录，密钥必须不可猜；用 crypto 而不是 Math.random。
+  const handleGenerateScreenKey = async () => {
+    const bytes = new Uint8Array(16)
+    crypto.getRandomValues(bytes)
+    const next = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    try {
+      await updateOption.mutateAsync({
+        key: 'console_setting.screen_key',
+        value: next,
+      })
+      setScreenKey(next)
+      toast.success(t('Screen key generated'))
+    } catch (error) {
+      handleServerError(error, t('Failed to update setting'))
+    }
+  }
+
+  const handleRevokeScreenKey = async () => {
+    try {
+      await updateOption.mutateAsync({
+        key: 'console_setting.screen_key',
+        value: '',
+      })
+      setScreenKey('')
+      toast.success(t('Screen key cleared'))
+    } catch (error) {
+      handleServerError(error, t('Failed to update setting'))
+    }
+  }
+
+  const screenUrl =
+    typeof window !== 'undefined' && screenKey
+      ? `${window.location.origin}/display?k=${screenKey}`
+      : ''
+  /* APIDUO:screen-display:END */
 
   const handleAdd = () => {
     setEditingAnnouncement(null)
@@ -492,6 +537,41 @@ export function AnnouncementsSection({
   return (
     <SettingsSection title={t('Announcements')}>
       <div className='space-y-4'>
+        {/* APIDUO:screen-display:BEGIN */}
+        {/* 大屏是挂在物理空间的一块屏：没人操作、免登录，所以只能用链接里的
+            key 授权。这里生成的链接直接投到那块屏的浏览器上即可。 */}
+        <div className='bg-muted/40 flex flex-col gap-2 rounded-lg border p-3'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='min-w-0'>
+              <p className='text-sm font-medium'>{t('TV display')}</p>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'A full-screen page for a wall display. Only announcements placed on "Big screen" appear there.'
+                )}
+              </p>
+            </div>
+            <div className='flex shrink-0 items-center gap-2'>
+              <Button size='sm' variant='outline' onClick={handleGenerateScreenKey}>
+                {screenKey ? t('Regenerate link') : t('Generate link')}
+              </Button>
+              {screenKey && (
+                <Button size='sm' variant='ghost' onClick={handleRevokeScreenKey}>
+                  {t('Disable')}
+                </Button>
+              )}
+            </div>
+          </div>
+          {screenUrl ? (
+            <code className='bg-background overflow-x-auto rounded border px-2 py-1.5 font-mono text-xs whitespace-nowrap'>
+              {screenUrl}
+            </code>
+          ) : (
+            <p className='text-muted-foreground text-xs'>
+              {t('No link yet. Generate one and open it on the display device.')}
+            </p>
+          )}
+        </div>
+        {/* APIDUO:screen-display:END */}
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
             <Button onClick={handleAdd} size='sm'>

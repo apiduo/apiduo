@@ -185,7 +185,7 @@ export function AnnouncementsPage() {
           <div className='space-y-8'>
             {groups.map(([month, items]) => (
               <section key={month}>
-                <h3 className='text-muted-foreground mb-3 font-mono text-xs tabular-nums'>
+                <h3 className='text-muted-foreground mb-3 font-mono text-[13px] font-medium tracking-wide tabular-nums'>
                   {month}
                 </h3>
                 <div className='divide-border divide-y rounded-lg border'>
@@ -197,9 +197,13 @@ export function AnnouncementsPage() {
                     return (
                       <article
                         key={item.id ?? `${month}-${index}`}
-                        className='flex gap-4 px-4 py-3.5'
+                        className='flex gap-5 px-5 py-5'
+                        // 左侧色条是扫视用的，级别文字仍在 —— 色觉障碍下靠字
+                        style={{
+                          boxShadow: `inset 3px 0 0 0 ${TYPE_TONE[type]}`,
+                        }}
                       >
-                        <div className='text-muted-foreground w-14 shrink-0 pt-0.5 font-mono text-xs tabular-nums'>
+                        <div className='text-muted-foreground w-16 shrink-0 pt-0.5 font-mono text-[13px] tabular-nums'>
                           {item.publishDate
                             ? dayjs(item.publishDate).format('MM-DD')
                             : '—'}
@@ -211,13 +215,16 @@ export function AnnouncementsPage() {
                         </div>
                         <div className='min-w-0 flex-1'>
                           <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-                            <span className='text-sm font-medium'>
+                            <span className='text-[15.5px] leading-snug font-semibold'>
                               {item.title?.trim() || item.content}
                             </span>
                             {/* 级别是文字不是色块：灰度或红绿色觉障碍下仍然可读 */}
                             <span
-                              className='text-[11px] font-semibold'
-                              style={{ color: TYPE_TONE[type] }}
+                              className='rounded-full px-2 py-0.5 text-[11px] font-semibold'
+                              style={{
+                                color: TYPE_TONE[type],
+                                backgroundColor: `color-mix(in oklab, ${TYPE_TONE[type]} 12%, transparent)`,
+                              }}
                             >
                               {t(typeLabel(type))}
                             </span>
@@ -239,7 +246,7 @@ export function AnnouncementsPage() {
                               )}
                           </div>
                           {item.title?.trim() && (
-                            <p className='text-muted-foreground mt-1 line-clamp-3 text-xs whitespace-pre-line'>
+                            <p className='text-muted-foreground mt-1.5 line-clamp-3 text-[13.5px] leading-relaxed whitespace-pre-line'>
                               {item.content}
                             </p>
                           )}

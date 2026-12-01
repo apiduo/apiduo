@@ -42,6 +42,7 @@ const CONTENT_SECTIONS = [
       <AnnouncementsSection
         enabled={settings['console_setting.announcements_enabled']}
         data={settings['console_setting.announcements']}
+        screenKey={settings['console_setting.screen_key']}
       />
     ),
   },

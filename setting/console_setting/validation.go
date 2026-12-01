@@ -24,11 +24,11 @@ var (
 		"banner":    true,
 		// login 已停用（未登录不显示公告），白名单保留只为让存量数据仍能保存。
 		// 编辑器不再提供这个选项，新公告写不进来。
-		"login": true,
-		"screen":    true,
+		"login":  true,
+		"screen": true,
 	}
 	/* APIDUO:announcement:END */
-	validColors    = map[string]bool{
+	validColors = map[string]bool{
 		"blue": true, "green": true, "cyan": true, "purple": true, "pink": true,
 		"red": true, "orange": true, "amber": true, "yellow": true, "lime": true,
 		"light-green": true, "teal": true, "light-blue": true, "indigo": true,
@@ -504,6 +504,30 @@ func announcementInPlace(item map[string]any, place string) bool {
 	}
 	return false
 }
+
+/* APIDUO:screen-display:BEGIN */
+// GetScreenAnnouncements 返回投到 TV 大屏的公告。
+//
+// 与 GetConsoleAnnouncements 的差别是只看 screen 展示位：大屏挂在公共区域，
+// 管理员显式勾选过才该出现在那里。仍按有效期过滤 —— 过期的维护公告
+// 留在屏上是错误信息。
+func GetScreenAnnouncements() []map[string]any {
+	visible := GetAnnouncements()
+	out := make([]map[string]any, 0, len(visible))
+	for _, item := range visible {
+		if announcementInPlace(item, "screen") {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// GetScreenKey 返回大屏密钥；为空表示未启用。
+func GetScreenKey() string {
+	return strings.TrimSpace(GetConsoleSetting().ScreenKey)
+}
+
+/* APIDUO:screen-display:END */
 
 // GetConsoleAnnouncements 是控制台三个出口的并集：面板、铃铛、顶栏横幅。
 //

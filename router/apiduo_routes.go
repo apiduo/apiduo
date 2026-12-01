@@ -102,6 +102,9 @@ func registerApiduoAnnouncement(g *gin.RouterGroup) {
 	// 维护窗口和计费变更。这条边界是产品决定，不是权限细节。
 	// RSS：匿名订阅源，只输出功能更新（changelog）—— 运营公告不进公网。
 	g.GET("/announcements/rss", controller.ListAnnouncementRSS)
+	// TV 大屏：screen_key 授权，免登录。物理屏没法输密码，只能靠链接里的 key；
+	// 只回 placement 含 screen 的公告，管理员显式勾选才会上屏。
+	g.GET("/display/announcements", controller.GetScreenAnnouncements)
 	// 控制台公告：需要登录。从 /api/status 摘出来的，那个接口是匿名的。
 	g.GET("/announcements/feed", middleware.UserAuth(), controller.ListConsoleAnnouncements)
 	// 归档：含已过期的公告，需要登录。过期即丢的是「面板口径」，不是归档。

@@ -12,6 +12,13 @@ type ConsoleSetting struct {
 	UptimeKumaEnabled    bool   `json:"uptime_kuma_enabled"`   // 是否启用 Uptime Kuma 面板
 	AnnouncementsEnabled bool   `json:"announcements_enabled"` // 是否启用系统公告面板
 	FAQEnabled           bool   `json:"faq_enabled"`           // 是否启用常见问答面板
+
+	/* APIDUO:screen-display:BEGIN */
+	// ScreenKey 是 TV 大屏的访问密钥：/display?k=<key>。
+	// 大屏免登录（物理屏没法输密码），所以它必须是不可猜的长随机串；
+	// 为空表示大屏未启用 —— 不生成默认值，避免上线即暴露一个公开页。
+	ScreenKey string `json:"screen_key"`
+	/* APIDUO:screen-display:END */
 }
 
 // 默认配置

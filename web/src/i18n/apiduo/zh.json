@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Loading…": "正在加载…",
+    "Display not enabled": "大屏未启用",
+    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "请在「系统设置 → 内容 → 公告」生成大屏密钥，再用带密钥的链接打开本页。",
+    "No announcements": "暂无公告",
+    "TV display": "大屏",
+    "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "挂在墙上的全屏页面。只有勾选「大屏」的公告会出现在那里。",
+    "Generate link": "生成链接",
+    "Regenerate link": "重新生成",
+    "No link yet. Generate one and open it on the display device.": "还没有链接。生成后用展示设备打开。",
+    "Screen key generated": "大屏链接已生成",
+    "Screen key cleared": "大屏已停用",
     "Model mapping": "模型映射",
     "Client name": "客户名",
     "Catalog model": "目录模型",

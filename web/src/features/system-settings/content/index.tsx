@@ -15,6 +15,9 @@ const defaultContentSettings: ContentSettings = {
   'console_setting.announcements_enabled': true,
   'console_setting.faq_enabled': true,
   'console_setting.uptime_kuma_enabled': false,
+  /* APIDUO:screen-display:BEGIN */
+  'console_setting.screen_key': '',
+  /* APIDUO:screen-display:END */
   DataExportEnabled: false,
   DataExportDefaultTime: 'hour',
   DataExportInterval: 5,

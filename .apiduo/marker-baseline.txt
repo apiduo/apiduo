@@ -32,7 +32,7 @@
 3	service/violation_fee.go
 1	setting/billing_setting/builtin_billing.go
 2	setting/console_setting/config.go
-2	setting/console_setting/validation.go
+3	setting/console_setting/validation.go
 9	web/src/components/ai-elements/__tests__/response-fade-render.test.tsx
 1	web/src/components/ai-elements/__tests__/response-fade.test.ts
 4	web/src/components/ai-elements/prompt-input.tsx
@@ -59,8 +59,10 @@
 16	web/src/features/dashboard/section-registry.tsx
 4	web/src/features/keys/components/data-table-row-actions.tsx
 12	web/src/features/models/lib/model-form.ts
+4	web/src/features/pricing/__tests__/model-cards.test.tsx
 8	web/src/features/pricing/__tests__/pricing-controls.test.tsx
 13	web/src/features/pricing/__tests__/sorting.test.ts
+22	web/src/features/pricing/components/model-card-grid.tsx
 28	web/src/features/pricing/components/model-details-api.tsx
 74	web/src/features/pricing/components/model-details.tsx
 27	web/src/features/pricing/components/pricing-table.tsx
@@ -74,10 +76,12 @@
 7	web/src/features/system-settings/__tests__/pricing-sync.test.tsx
 13	web/src/features/system-settings/auth/custom-oauth/components/preset-selector.tsx
 12	web/src/features/system-settings/components/settings-page.tsx
-67	web/src/features/system-settings/content/announcements-section.tsx
+68	web/src/features/system-settings/content/announcements-section.tsx
+1	web/src/features/system-settings/content/section-registry.tsx
 12	web/src/features/system-settings/models/__tests__/group-settings.test.tsx
 11	web/src/features/system-settings/models/upstream-ratio-sync-columns.tsx
 1	web/src/features/system-settings/types.ts
+10	web/src/features/system-update/use-system-update.ts
 1	web/src/features/task-plugins/__tests__/enabled-option.test.ts
 1	web/src/features/usage-logs/audit/components/audit-log-details-dialog.tsx
 3	web/src/features/usage-logs/components/__tests__/cost-display.test.tsx
