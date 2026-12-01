@@ -194,6 +194,17 @@ func finishImageNativeResponse(
 	decoded = deliverableImages(decoded, upstream)
 	decoded = decoded.withEstimatedUsage(info)
 	alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
+	// 编排：必须在载体归一之后 —— 那一步保证 Data[0] 有可用引用（url 或 data URI），
+	// 下一步才有输入。任一步失败即整链失败，不拿上一步的图冒充结果。
+	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded)
+	if err != nil {
+		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
+	if enhanced {
+		// 链产物可能只有 url（能力模型多回链接），客户端要 b64 时必须再归一一次。
+		// 只在真的换过产物时做：否则会把刚存好的链接重新下载再存一遍。
+		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
+	}
 	usage := decoded.billedUsageWith(info)
 	out, err := encodeImageResponse(decoded, usage)
 	if err != nil {

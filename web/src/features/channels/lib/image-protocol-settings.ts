@@ -10,7 +10,28 @@ export type ImageProtocolSettings = {
   enabled?: boolean
   upstream?: string
   edit_path?: string
+  enhance?: ImageEnhanceSettings | null
 }
+
+/** 编排里一次模型调用。size/prompt 的取值与后端 dto 包的 EnhanceSize / EnhancePrompt 常量一一对应。 */
+export type ImageEnhanceStep = {
+  model?: string
+  size?: 'target' | 'none'
+  prompt?: 'none' | 'client' | 'fixed'
+  prompt_value?: string
+}
+
+export type ImageEnhanceSettings = {
+  enabled?: boolean
+  /** 输出上限（长边）：请求超过就截断执行，不报错。0 表示不限。 */
+  max_output?: number
+  /** 整条链的预算秒数；0 用后端默认 90。 */
+  timeout_seconds?: number
+  steps?: ImageEnhanceStep[]
+}
+
+/** 后端 `dto.MaxEnhanceSteps`：基础生图之外最多再追加两步。 */
+export const MAX_ENHANCE_STEPS = 2
 
 /**
  * 上游的图像端点约定。label 只描述**协议形状**，不绑型号：
@@ -67,6 +88,98 @@ function trimmed(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** 非负整数；非法值一律 0（= 不设）。负数和 NaN 落到 0 比保留原值安全。 */
+function nonNegativeInt(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0
+  return Math.floor(parsed)
+}
+
+function readEnhanceStep(raw: unknown): ImageEnhanceStep | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const step = raw as Record<string, unknown>
+  const model = trimmed(step.model)
+  if (!model) return null
+  const size = trimmed(step.size).toLowerCase()
+  const prompt = trimmed(step.prompt).toLowerCase()
+  return {
+    model,
+    size: size === 'none' ? 'none' : 'target',
+    prompt:
+      prompt === 'client' || prompt === 'fixed'
+        ? (prompt as 'client' | 'fixed')
+        : 'none',
+    prompt_value: trimmed(step.prompt_value),
+  }
+}
+
+/**
+ * 读 `image_protocol.enhance`。
+ *
+ * `steps` 不是数组、或某一步没有 model 时整步丢弃：编排少一步比多一步安全 ——
+ * 多一步会真的多调一次上游，少一步只是行为退化成今天的样子。
+ */
+function readEnhance(raw: unknown): ImageEnhanceSettings | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const config = raw as Record<string, unknown>
+  const steps = Array.isArray(config.steps)
+    ? config.steps
+        .map(readEnhanceStep)
+        .filter((step): step is ImageEnhanceStep => step !== null)
+        .slice(0, MAX_ENHANCE_STEPS)
+    : []
+  const enabled = config.enabled === true
+  // 没开、或开了却没有一步可执行，都当没配：写回时同样不落键，
+  // 读与写对「空编排」的口径必须一致，否则页面保存一次就会多出一个空壳。
+  if (!enabled || steps.length === 0) return null
+  return {
+    enabled: true,
+    max_output: nonNegativeInt(config.max_output),
+    timeout_seconds: nonNegativeInt(config.timeout_seconds),
+    steps,
+  }
+}
+
+/**
+ * 写 `image_protocol.enhance`。
+ *
+ * 白名单重建：只保留这里列出的键。给 `ImageEnhanceStep` /
+ * `ImageEnhanceSettings` 加字段时必须同时改这里，否则新字段会被静默吞掉
+ * ——`normalizeAdvancedAsyncConfig` 吞掉 `billing.factors` 就是这么来的。
+ */
+function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<string, unknown> | null {
+  if (!next?.enabled) return null
+  const steps = (next.steps ?? [])
+    .map((step) => {
+      const model = trimmed(step.model)
+      if (!model) return null
+      const entry: Record<string, unknown> = {
+        model,
+        size: step.size === 'none' ? 'none' : 'target',
+        prompt:
+          step.prompt === 'client' || step.prompt === 'fixed'
+            ? step.prompt
+            : 'none',
+      }
+      // fixed 却没文本时退回 none：空指令是不合法的配置，不该写进存储。
+      if (entry.prompt === 'fixed') {
+        const value = trimmed(step.prompt_value)
+        if (value) entry.prompt_value = value
+        else entry.prompt = 'none'
+      }
+      return entry
+    })
+    .filter((entry): entry is Record<string, unknown> => entry !== null)
+    .slice(0, MAX_ENHANCE_STEPS)
+  if (steps.length === 0) return null
+  const config: Record<string, unknown> = { enabled: true, steps }
+  const maxOutput = nonNegativeInt(next.max_output)
+  if (maxOutput > 0) config.max_output = maxOutput
+  const timeout = nonNegativeInt(next.timeout_seconds)
+  if (timeout > 0) config.timeout_seconds = timeout
+  return config
+}
+
 export function readImageProtocol(
   settingsJson?: string
 ): ImageProtocolSettings | null {
@@ -74,12 +187,16 @@ export function readImageProtocol(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const config = raw as Record<string, unknown>
   const enabled = config.enabled === true
+  const enhance = readEnhance(config.enhance)
   return {
     enabled,
     upstream: normalizeImageUpstream(
       trimmed(config.upstream) || DEFAULT_UPSTREAM
     ),
     edit_path: trimmed(config.edit_path),
+    // 没配编排时不出现这个键：读取结果与「从来没有过功能」逐字相同，
+    // 老配置的往返断言不会被一个新出现的 null 打破。
+    ...(enhance ? { enhance } : {}),
   }
 }
 
@@ -100,6 +217,9 @@ export function writeImageProtocol(
   // 两个字段并存时谁生效取决于读取顺序，界面会照 A 显示、请求按 B 发。
   // 这里不写它，老配置下次保存时自然被清掉。
   if (trimmed(next.edit_path)) config.edit_path = trimmed(next.edit_path)
+  // 编排：没有步骤就不写键，避免存储里留一个「开了但没配」的空壳。
+  const enhance = writeEnhance(next.enhance)
+  if (enhance) config.enhance = enhance
   settings.image_protocol = config
   return JSON.stringify(settings)
 }

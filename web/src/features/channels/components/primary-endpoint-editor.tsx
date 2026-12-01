@@ -38,8 +38,11 @@ import {
   getAdvancedCustomIncomingPathLabel,
 } from '@/features/channels/lib/advanced-custom'
 import {
+  type ImageEnhanceSettings,
+  type ImageEnhanceStep,
   type ImageProtocolSettings,
   IMAGE_PROTOCOL_UPSTREAMS,
+  MAX_ENHANCE_STEPS,
 } from '@/features/channels/lib/image-protocol-settings'
 import {
   addDerivation,
@@ -143,6 +146,25 @@ export function PrimaryEndpointEditor(props: {
   // 从端点只存在于双端点布局：单端点没有第二个地址可覆盖，
   // 摆一个永远填不进去的输入框等于让用户怀疑自己配漏了。
   const dualEndpoint = upstreamLayout === IMAGE_PROTOCOL_UPSTREAMS[1].value
+
+  // 编排：没有步骤等同于没配，与读接口的口径一致（见 image-protocol-settings）。
+  const enhance = props.imageProtocol?.enhance ?? null
+  const enhanceOn = enhance?.enabled === true
+  const enhanceSteps = enhance?.steps ?? []
+  const updateEnhance = (patch: Partial<ImageEnhanceSettings>) => {
+    props.onImageProtocolChange?.({
+      ...props.imageProtocol,
+      enabled: true,
+      enhance: { ...(enhance ?? {}), ...patch },
+    })
+  }
+  const updateStep = (index: number, patch: Partial<ImageEnhanceStep>) => {
+    updateEnhance({
+      steps: enhanceSteps.map((step, i) =>
+        i === index ? { ...step, ...patch } : step
+      ),
+    })
+  }
 
   // 未声明时输入框用路由推导值当 placeholder：地址只出现一次，
   // 且用户能立刻看出「现在实际发到哪里」。
@@ -656,6 +678,199 @@ export function PrimaryEndpointEditor(props: {
                         </p>
                       </div>
                     ) : null}
+
+                    <div className='space-y-2 rounded-md border p-2.5'>
+                      <div className='flex items-start justify-between gap-3'>
+                        <div className='min-w-0'>
+                          <p className='text-xs'>{t('Pipeline enhancement')}</p>
+                          <p className='text-muted-foreground text-[11px] leading-relaxed'>
+                            {t(
+                              'Runs extra models after the base generation. Clients still send one request and receive one image.'
+                            )}
+                          </p>
+                        </div>
+                        <Switch
+                          checked={enhanceOn}
+                          aria-label={t('Pipeline enhancement')}
+                          onCheckedChange={(checked) => {
+                            if (!checked) {
+                              updateEnhance({ enabled: false })
+                              return
+                            }
+                            updateEnhance({
+                              enabled: true,
+                              steps:
+                                enhanceSteps.length > 0
+                                  ? enhanceSteps
+                                  : [{ model: '', size: 'target', prompt: 'none' }],
+                            })
+                          }}
+                        />
+                      </div>
+
+                      {enhanceOn ? (
+                        <div className='space-y-2'>
+                          <div className='grid grid-cols-2 gap-2'>
+                            <label className='space-y-1'>
+                              <span className='text-[11px]'>
+                                {t('Output cap (long edge)')}
+                              </span>
+                              <Input
+                                type='number'
+                                min={0}
+                                value={enhance?.max_output || ''}
+                                placeholder={t('0 = unlimited')}
+                                onChange={(event) =>
+                                  updateEnhance({
+                                    max_output: Number(event.target.value) || 0,
+                                  })
+                                }
+                              />
+                            </label>
+                            <label className='space-y-1'>
+                              <span className='text-[11px]'>
+                                {t('Chain timeout (s)')}
+                              </span>
+                              <Input
+                                type='number'
+                                min={0}
+                                value={enhance?.timeout_seconds || ''}
+                                placeholder='90'
+                                onChange={(event) =>
+                                  updateEnhance({
+                                    timeout_seconds:
+                                      Number(event.target.value) || 0,
+                                  })
+                                }
+                              />
+                            </label>
+                          </div>
+                          <p className='text-muted-foreground text-[11px] leading-relaxed'>
+                            {t(
+                              'A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.'
+                            )}
+                          </p>
+
+                          {enhanceSteps.map((step, index) => (
+                            <div
+                              key={index}
+                              className='space-y-1 rounded border p-2'
+                            >
+                              <div className='flex items-center gap-2'>
+                                <Input
+                                  value={step.model || ''}
+                                  spellCheck={false}
+                                  className='font-mono'
+                                  placeholder={t('Model name, e.g. super-resolution')}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      model: event.target.value,
+                                    })
+                                  }
+                                />
+                                <Button
+                                  type='button'
+                                  variant='ghost'
+                                  size='sm'
+                                  onClick={() =>
+                                    updateEnhance({
+                                      steps: enhanceSteps.filter(
+                                        (_, i) => i !== index
+                                      ),
+                                    })
+                                  }
+                                >
+                                  {t('Remove')}
+                                </Button>
+                              </div>
+                              <div className='flex flex-wrap items-center gap-1'>
+                                {(
+                                  [
+                                    ['target', t('Target size')],
+                                    ['none', t('Keep input size')],
+                                  ] as const
+                                ).map(([value, label]) => (
+                                  <Button
+                                    key={value}
+                                    type='button'
+                                    size='sm'
+                                    variant={
+                                      (step.size || 'target') === value
+                                        ? 'default'
+                                        : 'outline'
+                                    }
+                                    onClick={() =>
+                                      updateStep(index, { size: value })
+                                    }
+                                  >
+                                    {label}
+                                  </Button>
+                                ))}
+                                <span className='text-muted-foreground mx-1 text-[11px]'>
+                                  |
+                                </span>
+                                {(
+                                  [
+                                    ['none', t('No prompt')],
+                                    ['client', t("Client's prompt")],
+                                    ['fixed', t('Fixed text')],
+                                  ] as const
+                                ).map(([value, label]) => (
+                                  <Button
+                                    key={value}
+                                    type='button'
+                                    size='sm'
+                                    variant={
+                                      (step.prompt || 'none') === value
+                                        ? 'default'
+                                        : 'outline'
+                                    }
+                                    onClick={() =>
+                                      updateStep(index, { prompt: value })
+                                    }
+                                  >
+                                    {label}
+                                  </Button>
+                                ))}
+                              </div>
+                              {(step.prompt || 'none') === 'fixed' ? (
+                                <Input
+                                  value={step.prompt_value || ''}
+                                  placeholder={t('Instruction sent to this model')}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      prompt_value: event.target.value,
+                                    })
+                                  }
+                                />
+                              ) : null}
+                            </div>
+                          ))}
+
+                          {enhanceSteps.length < MAX_ENHANCE_STEPS ? (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='sm'
+                              onClick={() =>
+                                updateEnhance({
+                                  steps: [
+                                    ...enhanceSteps,
+                                    {
+                                      model: '',
+                                      size: 'target',
+                                      prompt: 'none',
+                                    },
+                                  ],
+                                })
+                              }
+                            >
+                              {t('Add a step')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </div>

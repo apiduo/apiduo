@@ -44,10 +44,153 @@ type ImageProtocolConfig struct {
 
 	// EditPath 从端点覆盖开关。空值由脚本按末段替换推导。
 	EditPath string `json:"edit_path,omitempty"`
+	// Enhance 让这条渠道在基础生图之上追加有序的模型调用（超分、去水印……）。
+	// 关闭或为空时整段不介入，行为与不带这个字段一字不差。
+	Enhance *ImageEnhanceConfig `json:"enhance,omitempty"`
 	// 注意：没有 allow_url_fetch 开关。上游只收 multipart 文件时，
 	// http(s) 垫图必然要下载成字节，关掉等于这个功能不可用；
 	// 防 SSRF 不是靠「关掉下载」，而是下载层强制校验（协议白名单、
 	// 逐跳重定向校验、连接前解析 IP、大小上限、并发上限）。
+}
+
+const (
+	// DefaultEnhanceTimeoutSeconds 是整条链的默认预算。生图 3–10s、超分 20–60s，
+	// 留一倍余量；上游更慢就显式调大，不要靠猜。
+	DefaultEnhanceTimeoutSeconds = 90
+	// MaxEnhanceSteps 是基础生图之外还能追加几步。超过两步是工作流，不是增强。
+	MaxEnhanceSteps = 2
+	// MinEnhanceMaxOutput 是 max_output 的最小合法值。更小的值等于锁死这条渠道。
+	MinEnhanceMaxOutput = 256
+	// 每一步的尺寸来源。网关不在本地缩放，所以只有这两种。
+	EnhanceSizeTarget = "target" // 派发客户端的目标长边
+	EnhanceSizeNone   = "none"   // 不改尺寸（去水印这类）
+	// 每一步的提示词来源。
+	EnhancePromptNone   = "none"   // 不传（超分）
+	EnhancePromptClient = "client" // 客户端原文
+	EnhancePromptFixed  = "fixed"  // 固定文本，见 PromptValue
+)
+
+// ImageEnhanceStep 是编排里的一次模型调用。
+//
+// Model 是网关里已注册的模型名，可能挂在本渠道，也可能在别的渠道 —— 编排配在
+// 渠道上，但执行走正常的模型选路，所以链条能跨渠道。
+type ImageEnhanceStep struct {
+	Model string `json:"model"`
+	// Size 见 EnhanceSize*；空值等同 target。
+	Size string `json:"size,omitempty"`
+	// Prompt 见 EnhancePrompt*；空值等同 none。
+	//
+	// 不要默认 client：prompt 是指令不是数据，把客户的「一只橘猫」传给去水印那一步，
+	// 上游会把它理解成「画一只橘猫」。只有显式声明才沿用。
+	Prompt string `json:"prompt,omitempty"`
+	// PromptValue 只在 Prompt == fixed 时使用。
+	PromptValue string `json:"prompt_value,omitempty"`
+}
+
+// ImageEnhanceConfig 是渠道级的编排配置。
+type ImageEnhanceConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxOutput 是这条渠道对外承接的输出上限（长边）：请求超过就截断到它执行，
+	// 不报错。0 表示不限。
+	//
+	// 它是**政策**不是能力声明 —— 后者不可知（等于基座产物 × 能力倍数，两个因子
+	// 都要跑完才知道），所以只能表达「我不接这么大的活」。
+	MaxOutput int `json:"max_output,omitempty"`
+	// TimeoutSeconds 是整条链的预算；0 用 DefaultEnhanceTimeoutSeconds。
+	TimeoutSeconds int                `json:"timeout_seconds,omitempty"`
+	Steps          []ImageEnhanceStep `json:"steps,omitempty"`
+}
+
+// NormalizeEnhanceSize 收敛存储值：空串按 target 处理是大写敏感的，
+// 所以统一转小写并 trim。
+func NormalizeEnhanceSize(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	switch value {
+	case "", EnhanceSizeTarget:
+		return EnhanceSizeTarget
+	case EnhanceSizeNone:
+		return EnhanceSizeNone
+	default:
+		return value
+	}
+}
+
+// NormalizeEnhancePrompt 收敛存储值；空串等同 none。
+func NormalizeEnhancePrompt(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	switch value {
+	case "", EnhancePromptNone:
+		return EnhancePromptNone
+	case EnhancePromptClient, EnhancePromptFixed:
+		return value
+	default:
+		return value
+	}
+}
+
+// EffectiveTimeout 返回整条链的预算秒数。
+func (e *ImageEnhanceConfig) EffectiveTimeout() int {
+	if e == nil || e.TimeoutSeconds <= 0 {
+		return DefaultEnhanceTimeoutSeconds
+	}
+	return e.TimeoutSeconds
+}
+
+// Validate 在保存期拦住配了但跑不通的编排。
+//
+// 模型是否存在、是否真有 images 渠道要查库，这里不做 —— 纯配置校验只守住
+// 与库无关的部分，避免这个包出现业务依赖。
+func (e *ImageEnhanceConfig) Validate() error {
+	if e == nil || !e.Enabled {
+		return nil
+	}
+	if e.MaxOutput != 0 && e.MaxOutput < MinEnhanceMaxOutput {
+		return fmt.Errorf(
+			"image_protocol.enhance.max_output must be 0 (unlimited) or >= %d, got %d",
+			MinEnhanceMaxOutput, e.MaxOutput,
+		)
+	}
+	if e.TimeoutSeconds != 0 && (e.TimeoutSeconds < 10 || e.TimeoutSeconds > 600) {
+		return fmt.Errorf(
+			"image_protocol.enhance.timeout_seconds must be 0 (default) or between 10 and 600, got %d",
+			e.TimeoutSeconds,
+		)
+	}
+	if len(e.Steps) > MaxEnhanceSteps {
+		return fmt.Errorf(
+			"image_protocol.enhance.steps allows at most %d steps, got %d",
+			MaxEnhanceSteps, len(e.Steps),
+		)
+	}
+	for i, step := range e.Steps {
+		if strings.TrimSpace(step.Model) == "" {
+			return fmt.Errorf("image_protocol.enhance.steps[%d].model is required", i)
+		}
+		if size := NormalizeEnhanceSize(step.Size); size != EnhanceSizeTarget && size != EnhanceSizeNone {
+			return fmt.Errorf(
+				"image_protocol.enhance.steps[%d].size must be %q or %q, got %q",
+				i, EnhanceSizeTarget, EnhanceSizeNone, step.Size,
+			)
+		}
+		prompt := NormalizeEnhancePrompt(step.Prompt)
+		switch prompt {
+		case EnhancePromptNone, EnhancePromptClient:
+		case EnhancePromptFixed:
+			// 显式声明固定文本却是空的，等于什么都没传，但配置写起来像是传了。
+			if strings.TrimSpace(step.PromptValue) == "" {
+				return fmt.Errorf(
+					"image_protocol.enhance.steps[%d].prompt_value is required when prompt is %q",
+					i, EnhancePromptFixed,
+				)
+			}
+		default:
+			return fmt.Errorf(
+				"image_protocol.enhance.steps[%d].prompt must be one of %q/%q/%q, got %q",
+				i, EnhancePromptNone, EnhancePromptClient, EnhancePromptFixed, step.Prompt,
+			)
+		}
+	}
+	return nil
 }
 
 // NormalizeImageUpstream 把历史型号名收敛成协议名。
@@ -97,7 +240,7 @@ func (c *ImageProtocolConfig) Validate() error {
 			return fmt.Errorf("image_protocol.%s %s: %q", name, err, value)
 		}
 	}
-	return nil
+	return c.Enhance.Validate()
 }
 
 // ServesPath 说明图片协议自己接管的入站入口。

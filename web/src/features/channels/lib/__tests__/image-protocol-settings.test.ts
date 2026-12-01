@@ -98,3 +98,95 @@ describe('writeImageProtocol', () => {
     expect(JSON.parse(raw).primary_endpoint).toBeUndefined()
   })
 })
+
+describe('image_protocol.enhance', () => {
+  const base = { enabled: true, upstream: 'ark' as const }
+
+  it('读写往返保留编排', () => {
+    const raw = writeImageProtocol('{}', {
+      ...base,
+      enhance: {
+        enabled: true,
+        max_output: 4096,
+        timeout_seconds: 120,
+        steps: [
+          { model: 'super-resolution', size: 'target', prompt: 'none' },
+          { model: 'watermark-removal', size: 'none', prompt: 'fixed', prompt_value: 'remove watermark' },
+        ],
+      },
+    })
+    expect(readImageProtocol(raw)?.enhance).toEqual({
+      enabled: true,
+      max_output: 4096,
+      timeout_seconds: 120,
+      steps: [
+        { model: 'super-resolution', size: 'target', prompt: 'none', prompt_value: '' },
+        { model: 'watermark-removal', size: 'none', prompt: 'fixed', prompt_value: 'remove watermark' },
+      ],
+    })
+  })
+
+  it('没开或没有步骤时不落键', () => {
+    const off = JSON.parse(
+      writeImageProtocol('{}', { ...base, enhance: { enabled: false, steps: [{ model: 'x' }] } })
+    )
+    expect('enhance' in off.image_protocol).toBe(false)
+
+    const empty = JSON.parse(
+      writeImageProtocol('{}', { ...base, enhance: { enabled: true, steps: [] } })
+    )
+    expect('enhance' in empty.image_protocol).toBe(false)
+  })
+
+  it('缺 model 的步骤被丢弃，超过上限被截断', () => {
+    const raw = writeImageProtocol('{}', {
+      ...base,
+      enhance: {
+        enabled: true,
+        steps: [{ model: '  ' }, { model: 'a' }, { model: 'b' }, { model: 'c' }],
+      },
+    })
+    const steps = JSON.parse(raw).image_protocol.enhance.steps
+    expect(steps.map((s: { model: string }) => s.model)).toEqual(['a', 'b'])
+  })
+
+  it('fixed 却没有文本时退回 none', () => {
+    const raw = writeImageProtocol('{}', {
+      ...base,
+      enhance: { enabled: true, steps: [{ model: 'a', prompt: 'fixed' }] },
+    })
+    const step = JSON.parse(raw).image_protocol.enhance.steps[0]
+    expect(step.prompt).toBe('none')
+    expect('prompt_value' in step).toBe(false)
+  })
+
+  it('缺省 size/prompt 归一成 target/none，非法数字回落 0 且不落键', () => {
+    const raw = writeImageProtocol('{}', {
+      ...base,
+      enhance: {
+        enabled: true,
+        max_output: Number.NaN,
+        steps: [{ model: 'a' }],
+      },
+    })
+    const enhance = JSON.parse(raw).image_protocol.enhance
+    expect(enhance.steps[0]).toEqual({ model: 'a', size: 'target', prompt: 'none' })
+    expect('max_output' in enhance).toBe(false)
+  })
+
+  it('读取时把未知 size/prompt 收敛成合法值', () => {
+    const config = readImageProtocol(
+      JSON.stringify({
+        image_protocol: {
+          enabled: true,
+          upstream: 'ark',
+          enhance: {
+            enabled: true,
+            steps: [{ model: 'a', size: 'CAP', prompt: 'inherit' }],
+          },
+        },
+      })
+    )
+    expect(config?.enhance?.steps?.[0]).toMatchObject({ size: 'target', prompt: 'none' })
+  })
+})

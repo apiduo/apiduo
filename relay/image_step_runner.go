@@ -1,0 +1,234 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+)
+
+// imageStepMaxResponseBytes 与图片主路径同一个上限：编排不会有更大的产物。
+const imageStepMaxResponseBytes = 64 << 20
+
+func init() {
+	// 依赖方向：relay → channel/advancedcustom。adaptor 不能反向 import relay，
+	// 所以由这里把实现注入进去。
+	advancedcustom.SetImageStepRunner(runImageStep)
+}
+
+// runImageStep 执行编排里的一次模型调用，返回这一步产物的引用。
+//
+// 它是一条**自我约束的单步路径**：不预扣、不写消费日志、不跑请求插件、不读
+// enhance 配置。最后一条是递归的边界 —— 内部调用永远不知道编排这回事。
+func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advancedcustom.ImageStepCall) (string, error) {
+	if parent == nil {
+		return "", errors.New("image enhance step: missing relay info")
+	}
+	modelName := strings.TrimSpace(call.Model)
+	if modelName == "" {
+		return "", errors.New("image enhance step: model is empty")
+	}
+	reference := strings.TrimSpace(call.Reference)
+	if reference == "" {
+		return "", errors.New("image enhance step: missing input reference")
+	}
+
+	channel, err := model.GetRandomSatisfiedChannel(parent.UsingGroup, modelName, 0, nil)
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	key, keyIndex, keyErr := channel.GetNextEnabledKey()
+	if keyErr != nil {
+		return "", fmt.Errorf("image enhance step %q: %s", modelName, keyErr.Error())
+	}
+
+	// 内部调用原样带一份 canonical 请求体：图片协议渠道的 prepareImageProtocol
+	// 会重新读原始 body 建 canonical，没有 body 会直接 panic（实测）。
+	rawRequest, err := json.Marshal(struct {
+		Model  string   `json:"model"`
+		Prompt string   `json:"prompt"`
+		Image  []string `json:"image"`
+		Size   string   `json:"size,omitempty"`
+	}{modelName, call.Prompt, []string{reference}, call.Size})
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	stepCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c := newImageStepContext(stepCtx, channel, key, keyIndex, modelName, rawRequest)
+
+	request := &dto.ImageRequest{
+		Model:  modelName,
+		Prompt: call.Prompt,
+		Size:   call.Size,
+	}
+	images, err := json.Marshal([]string{reference})
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	request.Images = images
+
+	info := &relaycommon.RelayInfo{
+		UsingGroup:      parent.UsingGroup,
+		OriginModelName: modelName,
+		RelayMode:       relayconstant.RelayModeImagesGenerations,
+		Request:         request,
+	}
+	info.InitChannelMeta(c)
+	// 模型映射：渠道可以把公开名映射成上游接入点，与主链路同一套 helper。
+	if err := helper.ModelMappedHelper(c, info, request); err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+
+	adaptor := GetAdaptor(info.ApiType)
+	if adaptor == nil {
+		return "", fmt.Errorf("image enhance step %q: unsupported channel type %d", modelName, info.ChannelType)
+	}
+	adaptor.Init(info)
+	converted, err := adaptor.ConvertImageRequest(c, info, *request)
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	body, err := imageStepBody(converted)
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+
+	resp, err := adaptor.DoRequest(c, info, body)
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	httpResp, ok := resp.(*http.Response)
+	if !ok || httpResp == nil {
+		return "", fmt.Errorf("image enhance step %q: unexpected response type %T", modelName, resp)
+	}
+	defer func() {
+		if httpResp.Body != nil {
+			_ = httpResp.Body.Close()
+		}
+	}()
+	raw, err := io.ReadAll(io.LimitReader(httpResp.Body, imageStepMaxResponseBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	if len(raw) > imageStepMaxResponseBytes {
+		return "", fmt.Errorf("image enhance step %q: response is too large", modelName)
+	}
+	if httpResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf(
+			"image enhance step %q: upstream returned %d: %s",
+			modelName, httpResp.StatusCode, imageStepErrorPreview(raw),
+		)
+	}
+
+	upstream := ""
+	if info.ChannelOtherSettings.ImageProtocol != nil {
+		upstream = info.ChannelOtherSettings.ImageProtocol.Upstream
+	}
+	refs, err := advancedcustom.DecodeImageReferences(raw, upstream)
+	if err != nil {
+		// 异步渠道回 {task_id} 而不是 data[]：编排不支持它，因为拿不到图就没法
+		// 交给下一步。这句话要写清楚，否则运维只会看到「no image」。
+		if bytes.Contains(raw, []byte(`"task_id"`)) {
+			return "", fmt.Errorf(
+				"image enhance step %q: the model is asynchronous and returns a task_id; enhance requires a synchronous image model",
+				modelName,
+			)
+		}
+		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
+	}
+	return refs[0], nil
+}
+
+// newImageStepContext 造一个只服务这次内部调用的 gin 上下文。
+//
+// 不复用客户端那个：`InitChannelMeta` 会按 c 上的渠道键重建 ChannelMeta，
+// 临时改写再恢复一旦漏掉一步，外层请求就会用错渠道收尾。新造一个的成本是
+// 几行赋值，换来的是「不存在需要恢复的东西」。
+// discardResponseWriter 吞掉任何写入：内部调用不产生客户端响应，
+// 但 gin.Context 需要一个 writer 才能构造。
+type discardResponseWriter struct{ header http.Header }
+
+func (w *discardResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = http.Header{}
+	}
+	return w.header
+}
+func (w *discardResponseWriter) Write(body []byte) (int, error) { return len(body), nil }
+func (w *discardResponseWriter) WriteHeader(int)                {}
+
+func newImageStepContext(
+	ctx context.Context,
+	channel *model.Channel,
+	key string,
+	keyIndex int,
+	modelName string,
+	body []byte,
+) *gin.Context {
+	c, _ := gin.CreateTestContext(&discardResponseWriter{})
+	request := &http.Request{
+		Method:        http.MethodPost,
+		URL:           &url.URL{Path: "/v1/images/generations"},
+		Header:        http.Header{"Content-Type": []string{"application/json"}},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+	}
+	c.Request = request.WithContext(ctx)
+
+	common.SetContextKey(c, constant.ContextKeyChannelId, channel.Id)
+	common.SetContextKey(c, constant.ContextKeyChannelType, channel.Type)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, channel.GetBaseURL())
+	common.SetContextKey(c, constant.ContextKeyChannelKey, key)
+	common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, channel.ChannelInfo.IsMultiKey)
+	common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, keyIndex)
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, channel.GetSetting())
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, channel.GetOtherSettings())
+	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
+	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, channel.GetParamOverride())
+	common.SetContextKey(c, constant.ContextKeyChannelHeaderOverride, channel.GetHeaderOverride())
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, modelName)
+	return c
+}
+
+// imageStepBody 把 ConvertImageRequest 的结果变成请求体。
+//
+// 与 ImageHelper 的 default 分支同一口径：能直接当 Reader 用的就用（图片协议
+// 渠道返回 *bytes.Buffer），其余先 marshal。区别在于这里**不跑 request plugin**：
+// 插件是给客户端请求用的，内部调用套一遍等于把客户的改写规则再施加一次。
+func imageStepBody(converted any) (io.Reader, error) {
+	if reader, ok := converted.(io.Reader); ok {
+		return reader, nil
+	}
+	raw, err := common.Marshal(converted)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(raw), nil
+}
+
+// imageStepErrorPreview 给错误消息留一小段上游原文，够定位即可。
+func imageStepErrorPreview(raw []byte) string {
+	const limit = 200
+	text := strings.TrimSpace(string(raw))
+	if len(text) > limit {
+		text = text[:limit] + "…"
+	}
+	return common.MaskSensitiveInfo(text)
+}
