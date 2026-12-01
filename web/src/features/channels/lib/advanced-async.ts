@@ -19,8 +19,6 @@ export const ADVANCED_ASYNC_TASK_STATUSES = [
 ] as const
 
 // APIDUO:image-async:BEGIN
-export const ADVANCED_ASYNC_DEFAULT_INCOMING_PATH = '/v1/video/generations'
-
 /** 同步的 OpenAI Images 入口。异步协议不得复用它。 */
 export const ADVANCED_ASYNC_SYNC_IMAGES_PATH = '/v1/images/generations'
 // 8001 只做异步，这些同步入口不能被任何协议声明为入站路径。
@@ -63,16 +61,181 @@ export const ADVANCED_ASYNC_ARK_ENTRY_PATHS = [
 
 // APIDUO:builtin-upstream:BEGIN
 /**
- * 内置上游驱动：网关自己实现提交、签名、轮询与取件，渠道只声明参数。
+ * 方舟任务协议的上游报文模板。
  *
- * 与 protocol 正交 —— protocol 决定客户端看到的形状，upstream 决定网关跟谁
- * 说话。选内置上游后 submit/query/fields 三段不再生效（留空即可），但配置
- * 不会被清掉：切回自定义时还能用。
+ * 单独成常量，而不是从协议预设里取：protocol 是客户端看到的形状，upstream
+ * 是网关跟上游说话的形状，两者可以交叉（客户端用 Images 形状、上游是方舟）。
+ * 固化成一份以后，运营只需要选一次，不用逐格填 dot-path、状态映射与 ID 位置。
+ *
+ * 模板只描述报文形状：路径是相对渠道 base URL 的，鉴权保留运营手填的值。
+ */
+export const ARK_TASK_UPSTREAM: Pick<
+  AdvancedAsyncConfig,
+  'submit' | 'query' | 'fields' | 'billing'
+> = {
+  submit: {
+    upstream_path: '/api/v3/contents/generations/tasks',
+    method: 'POST',
+    content_type: 'json',
+    auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+  },
+  query: {
+    upstream_path: '/api/v3/contents/generations/tasks/{task_id}',
+    method: 'GET',
+    task_id_param: 'task_id',
+    task_id_location: 'path',
+    auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+  },
+  fields: {
+    task_id_path: ['id'],
+    task_id_paths: [['id'], ['task_id']],
+    status_path: ['status'],
+    result_url_path: ['content', 'video_url'],
+    error_path: ['error', 'message'],
+    status_map: {
+      queued: 'QUEUED',
+      running: 'IN_PROGRESS',
+      succeeded: 'SUCCESS',
+      failed: 'FAILURE',
+      cancelled: 'FAILURE',
+      expired: 'FAILURE',
+    },
+  },
+  billing: {
+    duration_path: ['duration'],
+    default_seconds: 5,
+  },
+}
+
+/**
+ * 上游报文来源。ark 是固化模板（值仍然走自定义报文执行路径），mps 是网关
+ * 内置驱动（upstream 落库），custom 由运营逐格描述。
+ */
+export type AdvancedAsyncUpstreamDriver = 'ark' | 'custom' | 'mps'
+
+/**
+ * 第一项必须是方舟：它覆盖绝大多数异步渠道，选一次即可提交，不需要理解
+ * 报文形状。自定义报文排在后面，只有上游确实偏离模板时才需要它。
  */
 export const ADVANCED_ASYNC_UPSTREAMS = [
-  { value: '', label: 'Custom wire format' },
+  { value: 'ark', label: 'Ark task API' },
+  { value: 'custom', label: 'Custom wire format' },
   { value: 'mps', label: 'Tencent MPS super resolution' },
 ] as const
+
+/** 从配置推断当前用的是哪一档；模板被改过就退化成自定义。 */
+export function detectAdvancedAsyncUpstream(
+  config: AdvancedAsyncConfig
+): AdvancedAsyncUpstreamDriver {
+  const upstream = (config.upstream || '').trim().toLowerCase()
+  if (upstream) return upstream === 'mps' ? 'mps' : 'custom'
+  return isArkTaskUpstream(config) ? 'ark' : 'custom'
+}
+
+/**
+ * 判断配置是否原封不动地落在方舟模板上。
+ *
+ * 只比对决定执行结果的字段，鉴权不参与：模板从不覆盖运营填的密钥，换一个
+ * 密钥不该让「这是模板」失效。比对全部字段而不是只看路径，是为了让「改过
+ * 一处」的配置立刻回到可编辑的自定义视图 —— 否则运营改完再打开，改动会被
+ * 只读摘要藏起来。
+ */
+export function isArkTaskUpstream(config: AdvancedAsyncConfig): boolean {
+  const submit = config.submit
+  const query = config.query
+  const fields = config.fields
+  const billing = config.billing
+  const sortEntries = (map: Record<string, string> | undefined) =>
+    Object.entries(map || {}).sort(([left], [right]) =>
+      left.localeCompare(right)
+    )
+  return (
+    JSON.stringify({
+      submit: [
+        submit?.upstream_path,
+        (submit?.method || 'POST').toUpperCase(),
+        submit?.content_type || 'json',
+      ],
+      query: [
+        query?.upstream_path,
+        (query?.method || 'GET').toUpperCase(),
+        query?.task_id_param || 'task_id',
+        query?.task_id_location || 'query',
+      ],
+      fields: [
+        fields?.task_id_paths?.length
+          ? fields.task_id_paths
+          : [fields?.task_id_path || []],
+        fields?.status_path || [],
+        fields?.result_url_path || [],
+        fields?.progress_path || [],
+        fields?.error_path || [],
+        sortEntries(fields?.status_map),
+      ],
+      billing: [billing?.duration_path || [], billing?.default_seconds || 0],
+    }) ===
+    JSON.stringify({
+      submit: [
+        ARK_TASK_UPSTREAM.submit.upstream_path,
+        ARK_TASK_UPSTREAM.submit.method,
+        ARK_TASK_UPSTREAM.submit.content_type,
+      ],
+      query: [
+        ARK_TASK_UPSTREAM.query.upstream_path,
+        ARK_TASK_UPSTREAM.query.method,
+        ARK_TASK_UPSTREAM.query.task_id_param,
+        ARK_TASK_UPSTREAM.query.task_id_location,
+      ],
+      fields: [
+        ARK_TASK_UPSTREAM.fields.task_id_paths,
+        ARK_TASK_UPSTREAM.fields.status_path,
+        ARK_TASK_UPSTREAM.fields.result_url_path,
+        ARK_TASK_UPSTREAM.fields.progress_path || [],
+        ARK_TASK_UPSTREAM.fields.error_path,
+        sortEntries(ARK_TASK_UPSTREAM.fields.status_map),
+      ],
+      billing: [
+        ARK_TASK_UPSTREAM.billing?.duration_path,
+        ARK_TASK_UPSTREAM.billing?.default_seconds,
+      ],
+    })
+  )
+}
+
+/**
+ * 应用一档上游报文来源，只动上游那一段。
+ *
+ * 不碰 protocol / incoming_paths：客户端形状由协议下拉单独决定。鉴权与计费
+ * 系数保留，它们是模板永远无法重建的运营输入。
+ */
+export function applyAdvancedAsyncUpstream(
+  current: AdvancedAsyncConfig,
+  driver: AdvancedAsyncUpstreamDriver
+): AdvancedAsyncConfig {
+  if (driver === 'ark') {
+    return normalizeAdvancedAsyncConfig({
+      ...current,
+      upstream: undefined,
+      ...ARK_TASK_UPSTREAM,
+      submit: { ...ARK_TASK_UPSTREAM.submit, auth: current.submit?.auth },
+      query: { ...ARK_TASK_UPSTREAM.query, auth: current.query?.auth },
+      billing: {
+        ...ARK_TASK_UPSTREAM.billing,
+        factors: current.billing?.factors,
+      },
+    })
+  }
+  if (driver === 'mps') {
+    // 内置驱动自带端点，stale 路径会触发「必须填 Base URL」的校验。
+    return normalizeAdvancedAsyncConfig({
+      ...current,
+      upstream: 'mps',
+      submit: { ...current.submit, upstream_path: '' },
+      query: { ...current.query, upstream_path: '' },
+    })
+  }
+  return normalizeAdvancedAsyncConfig({ ...current, upstream: undefined })
+}
 
 /** MPS 驱动的默认参数。桶与地域必须同账号同地域，所以桶留空由运营填。 */
 export function createMPSUpstreamConfig(): Record<string, unknown> {
@@ -105,37 +268,16 @@ export function validateBuiltinUpstreamConfig(
 }
 // APIDUO:builtin-upstream:END
 
+/**
+ * 新建配置的默认值就是方舟模板：绝大多数异步渠道接的是方舟任务协议，
+ * 打开对话框即可保存，只有真正偏离模板的渠道才需要动下面的字段。
+ */
 export function createAdvancedAsyncConfig(): AdvancedAsyncConfig {
-  return {
-    protocol: 'custom',
-    incoming_paths: [ADVANCED_ASYNC_DEFAULT_INCOMING_PATH],
-    submit: {
-      upstream_path: '',
-      method: 'POST',
-      content_type: 'json',
-      auth: {
-        type: 'header',
-        name: 'Authorization',
-        value: 'Bearer {api_key}',
-      },
-    },
-    query: {
-      upstream_path: '',
-      method: 'GET',
-      task_id_param: 'task_id',
-      task_id_location: 'query',
-      auth: {
-        type: 'header',
-        name: 'Authorization',
-        value: 'Bearer {api_key}',
-      },
-    },
-    fields: {
-      task_id_path: ['task_id'],
-      status_path: ['status'],
-      result_url_path: ['video_url'],
-    },
-  }
+  return normalizeAdvancedAsyncConfig({
+    protocol: 'ark',
+    incoming_paths: [...ADVANCED_ASYNC_ARK_ENTRY_PATHS],
+    ...ARK_TASK_UPSTREAM,
+  })
 }
 
 export function parseAdvancedAsyncConfig(
@@ -508,41 +650,11 @@ const IMAGES_CONFIG: AdvancedAsyncConfig = {
 
 // 内置方舟任务形状：提交与查询都在 /api/v3/contents/generations/tasks，
 // 入站沿用网关自有的 /v1/video/generations；方舟原生路径由别名转发过来。
+// 上游那一段直接复用 ARK_TASK_UPSTREAM，模板只有一份。
 const ARK_CONFIG: AdvancedAsyncConfig = {
   protocol: 'ark',
   incoming_paths: [...ADVANCED_ASYNC_ARK_ENTRY_PATHS],
-  submit: {
-    upstream_path: '/api/v3/contents/generations/tasks',
-    method: 'POST',
-    content_type: 'json',
-    auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
-  },
-  query: {
-    upstream_path: '/api/v3/contents/generations/tasks/{task_id}',
-    method: 'GET',
-    task_id_param: 'task_id',
-    task_id_location: 'path',
-    auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
-  },
-  fields: {
-    task_id_path: ['id'],
-    task_id_paths: [['id'], ['task_id']],
-    status_path: ['status'],
-    result_url_path: ['content', 'video_url'],
-    error_path: ['error', 'message'],
-    status_map: {
-      queued: 'QUEUED',
-      running: 'IN_PROGRESS',
-      succeeded: 'SUCCESS',
-      failed: 'FAILURE',
-      cancelled: 'FAILURE',
-      expired: 'FAILURE',
-    },
-  },
-  billing: {
-    duration_path: ['duration'],
-    default_seconds: 5,
-  },
+  ...ARK_TASK_UPSTREAM,
 }
 
 export const ADVANCED_ASYNC_PROTOCOLS: AdvancedAsyncProtocolPreset[] = [

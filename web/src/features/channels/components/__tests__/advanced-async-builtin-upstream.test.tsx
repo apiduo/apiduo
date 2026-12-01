@@ -42,6 +42,69 @@ const builtinValue = JSON.stringify({
   sync_bridge: { enabled: true, max_wait_seconds: 180 },
 })
 
+describe('AdvancedAsyncEditorDialog with the Ark template', () => {
+  // 空配置打开即方舟模板：没有一串待填的空格，也没有红字提示。
+  test('an empty config opens on the Ark template with the wire fields folded away', () => {
+    render(
+      <AdvancedAsyncEditorDialog
+        open
+        onOpenChange={() => {}}
+        value=''
+        onSave={() => {}}
+      />
+    )
+
+    const driver = screen.getByRole('combobox', { name: /Upstream driver/i })
+    expect((driver as HTMLSelectElement).value).toBe('ark')
+    // 第一项就是方舟：运营不需要先认出「自定义报文」再去理解报文形状。
+    expect(
+      Array.from((driver as HTMLSelectElement).options)[0].textContent
+    ).toBe('Ark task API')
+    expect(screen.queryByText('Upstream driver')).toBeTruthy()
+    // 模板模式下没有可手填的报文输入，也没有需要展开的字段映射。
+    expect(
+      screen.queryByDisplayValue('/api/v3/contents/generations/tasks')
+    ).toBeNull()
+    expect(screen.queryByText('Field paths and status mapping')).toBeNull()
+    expect(
+      screen.getAllByText(
+        (_, node) =>
+          node?.tagName === 'DD' &&
+          (node.textContent || '').includes(
+            'POST /api/v3/contents/generations/tasks'
+          )
+      ).length
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText('Save changes')).toBeTruthy()
+  })
+
+  // 切到自定义报文只解锁输入，模板填好的值原样保留。
+  test('switching to the custom wire format keeps the template values', async () => {
+    const user = userEvent.setup()
+    render(
+      <AdvancedAsyncEditorDialog
+        open
+        onOpenChange={() => {}}
+        value=''
+        onSave={() => {}}
+      />
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Switch to custom wire format' })
+    )
+
+    const driver = screen.getByRole('combobox', { name: /Upstream driver/i })
+    expect((driver as HTMLSelectElement).value).toBe('custom')
+    expect(
+      screen.getByDisplayValue('/api/v3/contents/generations/tasks')
+    ).toBeTruthy()
+    expect(
+      screen.getByDisplayValue('/api/v3/contents/generations/tasks/{task_id}')
+    ).toBeTruthy()
+  })
+})
+
 describe('AdvancedAsyncEditorDialog with a built-in upstream', () => {
   test('the driver settings are editable and the hand-written wire format is hidden', () => {
     render(

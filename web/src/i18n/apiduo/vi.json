@@ -405,7 +405,6 @@
     "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Chỉ ảnh hưởng POST /v1/images/generations. Hết thời gian chờ sẽ trả 202 kèm id tác vụ, thượng nguồn vẫn chạy xong và vẫn tính phí; /v1/images/edits và các giao thức video không bị ảnh hưởng.",
     "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "Nếu một kênh khác phục vụ cùng mô hình theo cách đồng bộ, yêu cầu sẽ chia theo trọng số: nội dung thành công giống nhau, nhưng chỉ cầu mới có thể trả 202. Chỉ bật cho mô hình mà chỉ kênh này phục vụ.",
     "Upstream driver": "Trình điều khiển thượng nguồn",
-    "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.": "Trình điều khiển tích hợp sẽ dựng yêu cầu, ký, gửi và thăm dò tác vụ. «Tùy chỉnh» nghĩa là bạn tự mô tả định dạng bằng các trường bên dưới.",
     "Tencent MPS super resolution": "Siêu phân giải Tencent MPS",
     "Custom wire format": "Định dạng tùy chỉnh",
     "channel key as secretId|secretKey": "khóa kênh dạng secretId|secretKey",
@@ -427,6 +426,11 @@
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS cần bucket: thượng nguồn chỉ đọc đối tượng COS",
     "MPS needs the bucket region": "MPS cần khu vực của bucket",
     "Leave empty to use the driver default (8192). 0 disables the check.": "Để trống dùng mặc định của driver (8192). 0 là không kiểm tra.",
-    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Để trống dùng mặc định của driver (10 MB). 0 là không kiểm tra."
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Để trống dùng mặc định của driver (10 MB). 0 là không kiểm tra.",
+    "Ark task API": "API tác vụ Ark",
+    "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.": "Ark điền toàn bộ giao thức tác vụ dưới dạng mẫu; MPS là trình điều khiển tích hợp; Tùy chỉnh nghĩa là bạn tự mô tả định dạng bằng các trường bên dưới.",
+    "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.": "Mẫu này cố định: chỉ cần điền base URL của kênh, model và khóa. Chỉ chuyển sang tùy chỉnh khi dịch vụ thượng nguồn khác giao thức tác vụ Ark.",
+    "Switch to custom wire format": "Chuyển sang định dạng tùy chỉnh",
+    "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.": "Base URL của kênh chỉ đến host (ví dụ https://ark.cn-beijing.volces.com); /api/v3 đã có trong đường dẫn, lặp lại sẽ bị nhân đôi."
   }
 }

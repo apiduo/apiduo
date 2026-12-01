@@ -411,7 +411,6 @@
     "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "影響するのは POST /v1/images/generations のみです。待機が尽きるとタスク ID とともに 202 を返し、上流は完了して課金されます。/v1/images/edits と動画プロトコルは影響を受けません。",
     "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "同じモデルを同期で提供する別チャネルがある場合、リクエストは重みで分散されます。成功時の本文は同じですが、202 を返せるのはブリッジだけです。このチャネルだけが提供するモデルでのみ有効にしてください。",
     "Upstream driver": "上流ドライバー",
-    "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.": "組み込みドライバーがリクエストの構築・署名・送信・タスクのポーリングを行います。「カスタム」は以下の項目で报文を自分で記述します。",
     "Tencent MPS super resolution": "Tencent MPS 超解像",
     "Custom wire format": "カスタム报文",
     "channel key as secretId|secretKey": "チャネルキーは secretId|secretKey",
@@ -433,6 +432,11 @@
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS にはバケットが必要です（上流は COS のオブジェクトしか読みません）",
     "MPS needs the bucket region": "MPS にはバケットのリージョンが必要です",
     "Leave empty to use the driver default (8192). 0 disables the check.": "空欄ならドライバ既定値（8192）。0 でチェックしません。",
-    "Leave empty to use the driver default (10 MB). 0 disables the check.": "空欄ならドライバ既定値（10 MB）。0 でチェックしません。"
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "空欄ならドライバ既定値（10 MB）。0 でチェックしません。",
+    "Ark task API": "Ark タスク API",
+    "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.": "Ark はタスクプロトコル全体をテンプレートとして埋めます。MPS は組み込みドライバーです。「カスタム」は下のフィールドでリクエスト形式を記述します。",
+    "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.": "このテンプレートは固定です。入力するのはチャネルのベース URL、モデル、キーだけです。上流が Ark タスクプロトコルから外れる場合のみカスタムに切り替えてください。",
+    "Switch to custom wire format": "カスタム形式に切り替える",
+    "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.": "チャネルのベース URL はホストまでにしてください（例: https://ark.cn-beijing.volces.com）。/api/v3 はすでにパスに含まれるため、重複すると二重になります。"
   }
 }

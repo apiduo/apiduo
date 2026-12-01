@@ -493,7 +493,6 @@
     "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "只影响 POST /v1/images/generations。等待超时会回 202 与任务号，上游仍会跑完并计费；/v1/images/edits 与视频协议不受影响。",
     "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "如果同一模型还有同步渠道，请求会按权重在两者间分流：成功体一致，但只有桥可能回 202。建议只在仅由本渠道服务的模型上开启。",
     "Upstream driver": "上游驱动",
-    "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.": "内置驱动负责构造请求、签名、提交并轮询任务；选「自定义」则用下面的字段自行描述报文。",
     "Tencent MPS super resolution": "腾讯云 MPS 超分",
     "Custom wire format": "自定义报文",
     "channel key as secretId|secretKey": "渠道密钥填 secretId|secretKey",
@@ -515,6 +514,11 @@
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS 需要存储桶：上游只从 COS 读取对象",
     "MPS needs the bucket region": "MPS 需要桶所在地域",
     "Leave empty to use the driver default (8192). 0 disables the check.": "留空使用驱动默认值（8192）。填 0 表示不检查。",
-    "Leave empty to use the driver default (10 MB). 0 disables the check.": "留空使用驱动默认值（10 MB）。填 0 表示不检查。"
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "留空使用驱动默认值（10 MB）。填 0 表示不检查。",
+    "Ark task API": "方舟任务协议",
+    "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.": "方舟会把整套任务协议作为模板填好；MPS 是内置驱动；选「自定义」则用下面的字段自行描述报文。",
+    "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.": "模板是固定的：只需要填渠道 Base URL、模型与密钥。只有上游偏离方舟任务协议时才切到自定义。",
+    "Switch to custom wire format": "改用自定义报文",
+    "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.": "渠道 Base URL 填到域名即可（例如 https://ark.cn-beijing.volces.com）；/api/v3 已经在路径里，重复填写会拼出两段。"
   }
 }

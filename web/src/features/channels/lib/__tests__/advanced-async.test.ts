@@ -23,7 +23,9 @@ import {
   ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS,
   ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS,
   applyAdvancedAsyncProtocol,
+  applyAdvancedAsyncUpstream,
   createAdvancedAsyncConfig,
+  detectAdvancedAsyncUpstream,
   parseAdvancedAsyncConfig,
   stringifyAdvancedAsyncConfig,
   validateAdvancedAsyncConfig,
@@ -181,6 +183,78 @@ describe('advanced async sync bridge', () => {
 
   test('a valid bridge passes validation', () => {
     expect(validateAdvancedAsyncConfig(bridgedConfig())).toBeNull()
+  })
+})
+
+describe('Ark task protocol template', () => {
+  // 上游驱动第一项就是方舟模板：新建即完整，运营只需要填 base URL 与模型。
+  test('a new config starts on the Ark template and validates as is', () => {
+    const config = createAdvancedAsyncConfig()
+
+    expect(detectAdvancedAsyncUpstream(config)).toBe('ark')
+    expect(config.protocol).toBe('ark')
+    expect(config.submit.upstream_path).toBe(
+      '/api/v3/contents/generations/tasks'
+    )
+    expect(config.query.upstream_path).toBe(
+      '/api/v3/contents/generations/tasks/{task_id}'
+    )
+    expect(config.query.task_id_location).toBe('path')
+    expect(validateAdvancedAsyncConfig(config)).toBeNull()
+  })
+
+  test('switching to custom keeps the fields the template filled in', () => {
+    const custom = applyAdvancedAsyncUpstream(
+      createAdvancedAsyncConfig(),
+      'custom'
+    )
+
+    expect(custom.submit.upstream_path).toBe(
+      '/api/v3/contents/generations/tasks'
+    )
+    expect(custom.upstream).toBeUndefined()
+  })
+
+  // 模板只描述上游报文：客户端形状（protocol / 入站路径）与运营手填的鉴权
+  // 都不该被它覆盖。
+  test('applying the template keeps protocol, auth and billing factors', () => {
+    const base = createAdvancedAsyncConfig()
+    base.protocol = 'images'
+    base.incoming_paths = ['/async/v1/images/generations']
+    base.submit.auth = { type: 'header', name: 'X-Key', value: '{api_key}' }
+    base.billing = { ...base.billing, factors: [resolutionFactor] }
+
+    const applied = applyAdvancedAsyncUpstream(base, 'ark')
+
+    expect(applied.protocol).toBe('images')
+    expect(applied.incoming_paths).toEqual(['/async/v1/images/generations'])
+    expect(applied.submit.auth?.name).toBe('X-Key')
+    expect(applied.billing?.factors).toEqual([resolutionFactor])
+  })
+
+  // 改过路径就不再是模板：下拉要退成自定义，否则运营会以为改动来自模板。
+  test('an edited template path reads as a custom wire format', () => {
+    const edited = createAdvancedAsyncConfig()
+    edited.submit.upstream_path =
+      'https://ark.example.com/api/v3/contents/generations/tasks'
+
+    expect(detectAdvancedAsyncUpstream(edited)).toBe('custom')
+  })
+
+  // 只改计费时长同样要退成自定义：只读摘要会把改动藏起来。
+  test('an edited billing default reads as a custom wire format', () => {
+    const edited = createAdvancedAsyncConfig()
+    edited.billing = { ...edited.billing, default_seconds: 10 }
+
+    expect(detectAdvancedAsyncUpstream(edited)).toBe('custom')
+  })
+
+  test('the MPS driver drops the template paths but keeps its own settings', () => {
+    const mps = applyAdvancedAsyncUpstream(createAdvancedAsyncConfig(), 'mps')
+
+    expect(detectAdvancedAsyncUpstream(mps)).toBe('mps')
+    expect(mps.submit.upstream_path).toBe('')
+    expect(mps.query.upstream_path).toBe('')
   })
 })
 

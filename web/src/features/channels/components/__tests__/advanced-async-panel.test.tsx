@@ -25,7 +25,7 @@ import { Form } from '@/components/ui/form'
 
 import type { ChannelFormValues } from '../../lib'
 import {
-  ADVANCED_ASYNC_DEFAULT_INCOMING_PATH,
+  ADVANCED_ASYNC_ARK_ENTRY_PATHS,
   createAdvancedAsyncConfig,
 } from '../../lib/advanced-async'
 import { AdvancedAsyncPanel } from '../advanced-async-panel'
@@ -57,9 +57,7 @@ describe('AdvancedAsyncPanel', () => {
     const value = JSON.stringify(createAdvancedAsyncConfig())
     const { container } = render(<Harness value={value} locked={false} />)
     expect(container.textContent).toContain('Configured')
-    expect(container.textContent).toContain(
-      ADVANCED_ASYNC_DEFAULT_INCOMING_PATH
-    )
+    expect(container.textContent).toContain(ADVANCED_ASYNC_ARK_ENTRY_PATHS[0])
   })
 
   test('a locked sensitive field never opens the route editor', async () => {

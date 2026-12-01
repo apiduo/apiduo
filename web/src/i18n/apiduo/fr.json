@@ -405,7 +405,6 @@
     "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Seul POST /v1/images/generations est concerné. Une attente épuisée répond 202 avec l'id de tâche, et l'amont termine et facture quand même ; /v1/images/edits et les protocoles vidéo ne sont pas touchés.",
     "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "Si un autre canal sert le même modèle en synchrone, les requêtes se répartissent par poids : le corps de succès est identique, mais seule la passerelle peut répondre 202. Ne l'activez que pour les modèles servis par ce canal seul.",
     "Upstream driver": "Pilote amont",
-    "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.": "Un pilote intégré construit la requête, la signe, la soumet et interroge la tâche. Personnalisé signifie que vous décrivez le format avec les champs ci-dessous.",
     "Tencent MPS super resolution": "Super-résolution Tencent MPS",
     "Custom wire format": "Format personnalisé",
     "channel key as secretId|secretKey": "clé du canal au format secretId|secretKey",
@@ -427,6 +426,11 @@
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS exige un bucket : le service amont ne lit que des objets COS",
     "MPS needs the bucket region": "MPS exige la région du bucket",
     "Leave empty to use the driver default (8192). 0 disables the check.": "Laisser vide pour la valeur par défaut du pilote (8192). 0 désactive le contrôle.",
-    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Laisser vide pour la valeur par défaut du pilote (10 Mo). 0 désactive le contrôle."
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Laisser vide pour la valeur par défaut du pilote (10 Mo). 0 désactive le contrôle.",
+    "Ark task API": "API de tâches Ark",
+    "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.": "Ark remplit tout le protocole de tâche sous forme de modèle ; MPS est un pilote intégré ; Personnalisé vous laisse décrire le format avec les champs ci-dessous.",
+    "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.": "Ce modèle est fixe : seuls l'URL de base du canal, le modèle et la clé sont à remplir. Passez en personnalisé uniquement si l'amont s'écarte du protocole de tâche Ark.",
+    "Switch to custom wire format": "Passer au format personnalisé",
+    "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.": "L'URL de base du canal s'arrête à l'hôte (par exemple https://ark.cn-beijing.volces.com) ; le chemin contient déjà /api/v3, le répéter doublerait le segment."
   }
 }

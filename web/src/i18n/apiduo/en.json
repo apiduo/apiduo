@@ -437,7 +437,6 @@
     "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.",
     "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.",
     "Upstream driver": "Upstream driver",
-    "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.": "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.",
     "Tencent MPS super resolution": "Tencent MPS super resolution",
     "Custom wire format": "Custom wire format",
     "channel key as secretId|secretKey": "channel key as secretId|secretKey",
@@ -459,6 +458,11 @@
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS needs a bucket: the upstream only reads objects from COS",
     "MPS needs the bucket region": "MPS needs the bucket region",
     "Leave empty to use the driver default (8192). 0 disables the check.": "Leave empty to use the driver default (8192). 0 disables the check.",
-    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Leave empty to use the driver default (10 MB). 0 disables the check."
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Leave empty to use the driver default (10 MB). 0 disables the check.",
+    "Ark task API": "Ark task API",
+    "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.": "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.",
+    "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.": "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.",
+    "Switch to custom wire format": "Switch to custom wire format",
+    "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.": "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment."
   }
 }

@@ -406,7 +406,6 @@
     "Only POST /v1/images/generations is affected. A wait that runs out answers 202 with the task id, and the upstream still finishes and bills; /v1/images/edits and the video protocols are untouched.": "Затрагивается только POST /v1/images/generations. При исчерпании ожидания возвращается 202 с id задачи, и вышестоящий сервис всё равно завершит работу и спишет средства; /v1/images/edits и видеопротоколы не затронуты.",
     "If another channel serves the same model synchronously, requests split between the two by weight: the success body is identical, but only the bridge can answer 202. Enable it only for models this channel alone serves.": "Если ту же модель синхронно обслуживает другой канал, запросы распределяются по весу: тело успеха одинаково, но только мост может ответить 202. Включайте только для моделей, которые обслуживает лишь этот канал.",
     "Upstream driver": "Драйвер вышестоящего сервиса",
-    "A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.": "Встроенный драйвер формирует запрос, подписывает его, отправляет и опрашивает задачу. «Свой формат» означает, что вы описываете запрос полями ниже.",
     "Tencent MPS super resolution": "Суперразрешение Tencent MPS",
     "Custom wire format": "Свой формат запроса",
     "channel key as secretId|secretKey": "ключ канала в виде secretId|secretKey",
@@ -428,6 +427,11 @@
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS требует бакет: сервис читает только объекты COS",
     "MPS needs the bucket region": "MPS требует регион бакета",
     "Leave empty to use the driver default (8192). 0 disables the check.": "Пусто — значение драйвера по умолчанию (8192). 0 отключает проверку.",
-    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Пусто — значение драйвера по умолчанию (10 МБ). 0 отключает проверку."
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Пусто — значение драйвера по умолчанию (10 МБ). 0 отключает проверку.",
+    "Ark task API": "API задач Ark",
+    "Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.": "Ark заполняет весь протокол задачи по шаблону; MPS — встроенный драйвер; «Свой формат» означает, что формат запроса описывается полями ниже.",
+    "This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.": "Шаблон фиксирован: заполняются только базовый URL канала, модель и ключ. Переходите на свой формат, только если вышестоящий сервис отличается от протокола задач Ark.",
+    "Switch to custom wire format": "Перейти к своему формату",
+    "The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.": "Базовый URL канала указывается до хоста (например, https://ark.cn-beijing.volces.com); /api/v3 уже есть в пути, повторение удвоит сегмент."
   }
 }

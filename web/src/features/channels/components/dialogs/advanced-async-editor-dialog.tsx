@@ -36,9 +36,11 @@ import {
   ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS,
   ADVANCED_ASYNC_UPSTREAMS,
   applyAdvancedAsyncProtocol,
+  applyAdvancedAsyncUpstream,
   createMPSUpstreamConfig,
   createAdvancedAsyncConfig,
   detectAdvancedAsyncProtocol,
+  detectAdvancedAsyncUpstream,
   formatPathInput,
   formatStatusMapInput,
   normalizeAdvancedAsyncConfig,
@@ -48,6 +50,7 @@ import {
   stringifyAdvancedAsyncConfig,
   validateAdvancedAsyncConfig,
   type AdvancedAsyncProtocol,
+  type AdvancedAsyncUpstreamDriver,
 } from '../../lib/advanced-async'
 import type { AdvancedAsyncConfig, AdvancedCustomRouteAuth } from '../../types'
 
@@ -81,7 +84,9 @@ export function AdvancedAsyncEditorDialog({
     )
   )
   const [jsonError, setJsonError] = useState<string | null>(null)
-  const [protocol, setProtocol] = useState<AdvancedAsyncProtocol>('custom')
+  const [protocol, setProtocol] = useState<AdvancedAsyncProtocol>('ark')
+  const [upstreamDriver, setUpstreamDriver] =
+    useState<AdvancedAsyncUpstreamDriver>('ark')
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   useEffect(() => {
@@ -92,6 +97,7 @@ export function AdvancedAsyncEditorDialog({
     setJsonError(null)
     setActiveTab('form')
     setProtocol(detectAdvancedAsyncProtocol(next))
+    setUpstreamDriver(detectAdvancedAsyncUpstream(next))
     // 新建时字段映射还是默认的骨架，先展开比让人以为没有这些设置好。
     setAdvancedOpen(!next.submit.upstream_path.trim())
   }, [open, value])
@@ -158,46 +164,64 @@ export function AdvancedAsyncEditorDialog({
   }
 
   // APIDUO:builtin-upstream:BEGIN
-  const builtinUpstream = (config.upstream || '').trim()
   const mpsConfig = (config.upstream_config || {}) as Record<string, unknown>
   const mpsText = (key: string) => String(mpsConfig[key] ?? '')
   const mpsNumber = (key: string) => {
     const raw = mpsConfig[key]
     return typeof raw === 'number' ? raw : ''
   }
+  // 模板与内置驱动都不需要运营逐格填报文；只有自定义才摆出输入框。
+  const wireFormatHidden = upstreamDriver !== 'custom'
 
   const updateUpstreamConfig = (patch: Record<string, unknown>) => {
     update({ upstream_config: { ...mpsConfig, ...patch } })
   }
 
-  const selectUpstream = (next: string) => {
-    if (!next) {
-      // 切回自定义：配置块保留，运营切回来不用重填。
-      update({ upstream: undefined })
+  const selectUpstream = (next: AdvancedAsyncUpstreamDriver) => {
+    setUpstreamDriver(next)
+    if (next === 'ark') {
+      const applied = applyAdvancedAsyncUpstream(config, 'ark')
+      // 老配置的 protocol 可能写着 custom：方舟模板与方舟客户端形状是同一个
+      // 常见组合，一并落下来，省得存一个已经没人认识的协议名。
+      if (protocol === 'custom') {
+        setProtocol('ark')
+        setConfig({
+          ...applied,
+          protocol: 'ark',
+          incoming_paths: [...ADVANCED_ASYNC_ARK_ENTRY_PATHS],
+        })
+      } else {
+        setConfig(applied)
+      }
+      setAdvancedOpen(false)
       return
     }
-    // 内置驱动决定了报文形状，协议必须跟着走：MPS 只会出图。
-    const base = applyAdvancedAsyncProtocol(config, 'images')
-    // 预设会把 images 的上游路径写进来，内置模式下那两段不生效。留着不但
-    // 误导，还会触发「使用上游路径时必须填 Base URL」——而内置驱动根本
-    // 不用 base URL（上线首测就卡在这里）。
-    base.submit = { ...base.submit, upstream_path: '' }
-    base.query = { ...base.query, upstream_path: '' }
-    setProtocol('images')
-    setConfig(
-      normalizeAdvancedAsyncConfig({
-        ...base,
-        upstream: next,
+    if (next === 'mps') {
+      // 内置驱动只出图：协议跟着切到 images，stale 的报文路径由 apply 清掉。
+      const applied = applyAdvancedAsyncUpstream(
+        applyAdvancedAsyncProtocol(config, 'images'),
+        'mps'
+      )
+      setProtocol('images')
+      setConfig({
+        ...applied,
         upstream_config: config.upstream_config || createMPSUpstreamConfig(),
       })
-    )
+      return
+    }
+    // 切回自定义：字段与驱动参数都保留，运营切回来不用重填。
+    setConfig(applyAdvancedAsyncUpstream(config, 'custom'))
   }
   // APIDUO:builtin-upstream:END
 
   const selectProtocol = (next: AdvancedAsyncProtocol) => {
     setProtocol(next)
     if (next === 'custom') return
-    setConfig(applyAdvancedAsyncProtocol(config, next))
+    const applied = applyAdvancedAsyncProtocol(config, next)
+    setConfig(applied)
+    // 协议预设会重写上游报文的全部字段，驱动的显示必须跟着重新识别：
+    // 否则「方舟模板」的只读摘要会显示 Images 的路径。
+    setUpstreamDriver(detectAdvancedAsyncUpstream(applied))
     // 预设已经写全字段映射，收起高级区，把注意力留给真正还要填的东西：
     // 模型名与鉴权。
     setAdvancedOpen(false)
@@ -374,13 +398,17 @@ export function AdvancedAsyncEditorDialog({
             <Field
               label={t('Upstream driver')}
               hint={t(
-                'A built-in driver builds the request, signs it, submits it and polls the task. Custom means you describe the wire format with the fields below.'
+                'Ark fills in the whole task protocol as a template; MPS is a built-in driver; Custom means you describe the wire format with the fields below.'
               )}
             >
               <select
                 className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                value={builtinUpstream}
-                onChange={(event) => selectUpstream(event.target.value)}
+                value={upstreamDriver}
+                onChange={(event) =>
+                  selectUpstream(
+                    event.target.value as AdvancedAsyncUpstreamDriver
+                  )
+                }
               >
                 {ADVANCED_ASYNC_UPSTREAMS.map((candidate) => (
                   <option key={candidate.value} value={candidate.value}>
@@ -389,7 +417,65 @@ export function AdvancedAsyncEditorDialog({
                 ))}
               </select>
             </Field>
-            {builtinUpstream ? (
+            {upstreamDriver === 'ark' ? (
+              <div className='bg-muted/30 space-y-2.5 rounded-md border p-3'>
+                <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs'>
+                  <dt className='text-muted-foreground'>
+                    {t('Upstream submit')}
+                  </dt>
+                  <dd className='font-mono break-all'>
+                    {config.submit.method || 'POST'}{' '}
+                    {config.submit.upstream_path}
+                  </dd>
+                  <dt className='text-muted-foreground'>
+                    {t('Upstream query')}
+                  </dt>
+                  <dd className='font-mono break-all'>
+                    {config.query.method || 'GET'} {config.query.upstream_path}
+                  </dd>
+                  <dt className='text-muted-foreground'>{t('Task id path')}</dt>
+                  <dd className='font-mono break-all'>
+                    {(config.fields.task_id_paths?.length
+                      ? config.fields.task_id_paths
+                      : [config.fields.task_id_path]
+                    )
+                      .map((path) => formatPathInput(path))
+                      .filter(Boolean)
+                      .join(' → ')}
+                  </dd>
+                  <dt className='text-muted-foreground'>{t('Status path')}</dt>
+                  <dd className='font-mono break-all'>
+                    {formatPathInput(config.fields.status_path)}
+                  </dd>
+                  <dt className='text-muted-foreground'>
+                    {t('Result URL path')}
+                  </dt>
+                  <dd className='font-mono break-all'>
+                    {formatPathInput(config.fields.result_url_path)}
+                  </dd>
+                </dl>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'This template is fixed: only the channel base URL, the model and the key are yours to fill. Switch to custom only when the upstream deviates from the Ark task protocol.'
+                  )}
+                </p>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'The channel base URL stops at the host (for example https://ark.cn-beijing.volces.com); the path already carries /api/v3, so repeating it doubles the segment.'
+                  )}
+                </p>
+                <Button
+                  type='button'
+                  variant='link'
+                  size='sm'
+                  className='h-auto p-0 text-xs'
+                  onClick={() => selectUpstream('custom')}
+                >
+                  {t('Switch to custom wire format')}
+                </Button>
+              </div>
+            ) : null}
+            {upstreamDriver === 'mps' ? (
               <>
                 <div className='bg-muted/40 text-muted-foreground space-y-0.5 rounded-md border p-2.5 font-mono text-xs'>
                   <div>mps.tencentcloudapi.com</div>
@@ -398,164 +484,162 @@ export function AdvancedAsyncEditorDialog({
                     TC3-HMAC-SHA256 · {t('channel key as secretId|secretKey')}
                   </div>
                 </div>
-                {builtinUpstream === 'mps' ? (
-                  <div className='grid gap-3 sm:grid-cols-2'>
-                    <Field
-                      label={t('COS bucket')}
-                      hint={t(
-                        'The upstream only reads objects from COS, so the gateway uploads the input first. The bucket must belong to the same account and region.'
-                      )}
+                <div className='grid gap-3 sm:grid-cols-2'>
+                  <Field
+                    label={t('COS bucket')}
+                    hint={t(
+                      'The upstream only reads objects from COS, so the gateway uploads the input first. The bucket must belong to the same account and region.'
+                    )}
+                  >
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={mpsText('bucket')}
+                      placeholder='chaofen-1436636638'
+                      onChange={(event) =>
+                        updateUpstreamConfig({ bucket: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={t('Bucket region')}
+                    hint={t('Must match where the bucket lives')}
+                  >
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={mpsText('region')}
+                      placeholder='ap-guangzhou'
+                      onChange={(event) =>
+                        updateUpstreamConfig({ region: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={t('Output bucket')}
+                    hint={t('Defaults to the input bucket')}
+                  >
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={mpsText('output_bucket')}
+                      onChange={(event) =>
+                        updateUpstreamConfig({
+                          output_bucket: event.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={t('Output region')}
+                    hint={t('Defaults to the input region')}
+                  >
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={mpsText('output_region')}
+                      onChange={(event) =>
+                        updateUpstreamConfig({
+                          output_region: event.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={t('Object prefix')}
+                    hint={t(
+                      'Every request writes a unique key under this prefix; the result is written back to the same key'
+                    )}
+                  >
+                    <input
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
+                      value={mpsText('object_prefix')}
+                      placeholder='apiduo/sr/'
+                      onChange={(event) =>
+                        updateUpstreamConfig({
+                          object_prefix: event.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label={t('Enhancement type')}>
+                    <select
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={mpsText('sr_type') || 'standard'}
+                      onChange={(event) =>
+                        updateUpstreamConfig({ sr_type: event.target.value })
+                      }
                     >
-                      <input
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                        value={mpsText('bucket')}
-                        placeholder='chaofen-1436636638'
-                        onChange={(event) =>
-                          updateUpstreamConfig({ bucket: event.target.value })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label={t('Bucket region')}
-                      hint={t('Must match where the bucket lives')}
-                    >
-                      <input
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                        value={mpsText('region')}
-                        placeholder='ap-guangzhou'
-                        onChange={(event) =>
-                          updateUpstreamConfig({ region: event.target.value })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label={t('Output bucket')}
-                      hint={t('Defaults to the input bucket')}
-                    >
-                      <input
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                        value={mpsText('output_bucket')}
-                        onChange={(event) =>
-                          updateUpstreamConfig({
-                            output_bucket: event.target.value,
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label={t('Output region')}
-                      hint={t('Defaults to the input region')}
-                    >
-                      <input
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                        value={mpsText('output_region')}
-                        onChange={(event) =>
-                          updateUpstreamConfig({
-                            output_region: event.target.value,
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label={t('Object prefix')}
-                      hint={t(
-                        'Every request writes a unique key under this prefix; the result is written back to the same key'
-                      )}
-                    >
-                      <input
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 font-mono text-sm'
-                        value={mpsText('object_prefix')}
-                        placeholder='apiduo/sr/'
-                        onChange={(event) =>
-                          updateUpstreamConfig({
-                            object_prefix: event.target.value,
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label={t('Enhancement type')}>
-                      <select
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                        value={mpsText('sr_type') || 'standard'}
-                        onChange={(event) =>
-                          updateUpstreamConfig({ sr_type: event.target.value })
-                        }
-                      >
-                        <option value='standard'>standard</option>
-                        <option value='ultra'>ultra</option>
-                      </select>
-                    </Field>
-                    <Field
-                      label={t('Max magnify')}
-                      hint={t('Requests above this are rejected locally')}
-                    >
-                      <input
-                        type='number'
-                        min={1}
-                        max={10}
-                        step={0.5}
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                        value={mpsNumber('percent_max')}
-                        placeholder='10'
-                        onChange={(event) =>
-                          updateUpstreamConfig({
-                            percent_max: event.target.value
-                              ? Number(event.target.value)
-                              : undefined,
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label={t('Max input edge')}
-                      hint={t(
-                        'Leave empty to use the driver default (8192). 0 disables the check.'
-                      )}
-                    >
-                      <input
-                        type='number'
-                        min={0}
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                        value={mpsNumber('max_input_edge')}
-                        placeholder='0'
-                        onChange={(event) =>
-                          updateUpstreamConfig({
-                            max_input_edge: event.target.value
-                              ? Number(event.target.value)
-                              : undefined,
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label={t('Max input bytes')}
-                      hint={t(
-                        'Leave empty to use the driver default (10 MB). 0 disables the check.'
-                      )}
-                    >
-                      <input
-                        type='number'
-                        min={0}
-                        className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                        value={mpsNumber('max_input_bytes')}
-                        placeholder='0'
-                        onChange={(event) =>
-                          updateUpstreamConfig({
-                            max_input_bytes: event.target.value
-                              ? Number(event.target.value)
-                              : undefined,
-                          })
-                        }
-                      />
-                    </Field>
-                  </div>
-                ) : null}
+                      <option value='standard'>standard</option>
+                      <option value='ultra'>ultra</option>
+                    </select>
+                  </Field>
+                  <Field
+                    label={t('Max magnify')}
+                    hint={t('Requests above this are rejected locally')}
+                  >
+                    <input
+                      type='number'
+                      min={1}
+                      max={10}
+                      step={0.5}
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={mpsNumber('percent_max')}
+                      placeholder='10'
+                      onChange={(event) =>
+                        updateUpstreamConfig({
+                          percent_max: event.target.value
+                            ? Number(event.target.value)
+                            : undefined,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={t('Max input edge')}
+                    hint={t(
+                      'Leave empty to use the driver default (8192). 0 disables the check.'
+                    )}
+                  >
+                    <input
+                      type='number'
+                      min={0}
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={mpsNumber('max_input_edge')}
+                      placeholder='0'
+                      onChange={(event) =>
+                        updateUpstreamConfig({
+                          max_input_edge: event.target.value
+                            ? Number(event.target.value)
+                            : undefined,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={t('Max input bytes')}
+                    hint={t(
+                      'Leave empty to use the driver default (10 MB). 0 disables the check.'
+                    )}
+                  >
+                    <input
+                      type='number'
+                      min={0}
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
+                      value={mpsNumber('max_input_bytes')}
+                      placeholder='0'
+                      onChange={(event) =>
+                        updateUpstreamConfig({
+                          max_input_bytes: event.target.value
+                            ? Number(event.target.value)
+                            : undefined,
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
               </>
             ) : null}
           </section>
           {/* APIDUO:builtin-upstream:END */}
 
-          {builtinUpstream ? null : (
+          {wireFormatHidden ? null : (
             <>
               <section className='space-y-3'>
                 <h3 className='text-sm font-medium'>{t('Upstream submit')}</h3>
@@ -813,7 +897,7 @@ export function AdvancedAsyncEditorDialog({
             </div>
           </section>
 
-          {builtinUpstream ? null : (
+          {wireFormatHidden ? null : (
             <section className='rounded-lg border'>
               <button
                 type='button'
