@@ -71,7 +71,7 @@ POST /v1/images/generations
     "protocol": "images",
     "upstream": "mps",
     "upstream_config": {
-      "bucket": "chaofen-1436636638",
+      "bucket": "aigc-1436636638",
       "region": "ap-guangzhou",
       "output_bucket": "",          // 空 = 与输入桶相同
       "output_region": "",          // 空 = 与输入地域相同
@@ -199,7 +199,8 @@ MPS 的 `AdvancedSuperResolutionConfig` 有三种模式，目标尺寸走另两�
 
 ### 4.5 桶与生命周期
 
-**当前是单桶**：输入与交付都写 `bucket`（`output_bucket` 留空即回落）。一条规则统一覆盖：
+**当前是单桶**：`aigc-1436636638`（ap-guangzhou），输入与交付都写它，两个字段都显式配置
+（不依赖 `output_bucket` 留空回落——回落意味着改输入桶会静默改掉交付位置）。一条规则统一覆盖：
 
 ```xml
 <Rule>
