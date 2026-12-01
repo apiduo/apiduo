@@ -42,6 +42,9 @@ type Adaptor struct {
 	// fields.*（那些描述的是"自定义"这一支）。
 	builtin       *asyncdriver.Request
 	builtinDriver asyncdriver.Driver
+	// builtinPassThrough 非 nil 时这次请求不调上游：输入已转存，交付就是它。
+	// 它和 builtin 互斥，两个都为 nil 表示走"自定义"那一支。
+	builtinPassThrough *builtinPassThrough
 	// pollKey 是轮询时用的渠道 key，FetchTask 与 ParseTaskResult 是同一次
 	// 轮询的两步，用它把产物换成 24h 链接。
 	pollKey string
@@ -356,6 +359,11 @@ func (a *Adaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *re
 }
 
 func (a *Adaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	if a.builtinPassThrough != nil {
+		// 直出不发请求，但要给下游一个可读的 body：空请求体在后面几层会被
+		// 当成"没准备成功"，这里放一条能自解释的记录。
+		return bytes.NewReader(a.builtinPassThrough.marker()), nil
+	}
 	if a.builtin != nil {
 		return bytes.NewReader(a.builtin.Body), nil
 	}
@@ -372,6 +380,15 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 	config, err := a.configOrError()
 	if err != nil {
 		return nil, err
+	}
+	if a.builtinPassThrough != nil {
+		// 不发上游请求，直接合成一个 2xx：真正的负载由 ParseResponse 给出，
+		// 它是"即时终态"那条路，任务行照常落库、照常计费。
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(bytes.NewReader(a.builtinPassThrough.marker())),
+		}, nil
 	}
 	method := config.Submit.Method
 	if a.builtin != nil {
@@ -399,6 +416,18 @@ func (a *Adaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relay
 		return nil, taskError(err, "fail_to_fetch_task", http.StatusBadGateway)
 	}
 	// APIDUO:builtin-upstream:BEGIN
+	if pass := a.builtinPassThrough; pass != nil {
+		// 直出：任务在提交这一刻就是终态，进度拉满。Url 是刚签好的长期链接，
+		// 不填会让下游回落到 /v1/images/{id} 的代理地址。
+		return &channel.TaskSubmitResponse{
+			TaskData: body,
+			Immediate: &relaycommon.TaskInfo{
+				Status:   model.TaskStatusSuccess,
+				Progress: "100%",
+				Url:      pass.URL,
+			},
+		}, nil
+	}
 	if a.builtinDriver != nil {
 		taskID, err := a.builtinDriver.ParseSubmit(body)
 		if err != nil {

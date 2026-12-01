@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>apiduo · 图片编排后台原型</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",Roboto,sans-serif;
+    background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.6;
+  }
+  :root{
+    --bg: oklch(0.986 0.003 255);
+    --surface: oklch(1 0 0);
+    --surface-2: oklch(0.972 0.004 255);
+    --surface-3: oklch(0.955 0.005 255);
+    --line: oklch(0.910 0.006 255);
+    --line-soft: oklch(0.946 0.005 255);
+    --ink: oklch(0.215 0.012 258);
+    --ink-2: oklch(0.455 0.012 258);
+    --ink-3: oklch(0.590 0.012 258);
+    --primary: oklch(0.600 0.185 258);
+    --primary-ink: oklch(0.450 0.190 258);
+    --primary-wash: oklch(0.962 0.024 258);
+    --ok: oklch(0.560 0.130 155);
+    --ok-wash: oklch(0.962 0.030 155);
+    --warn: oklch(0.640 0.140 75);
+    --warn-wash: oklch(0.968 0.034 85);
+    --danger: oklch(0.560 0.190 25);
+    --danger-wash: oklch(0.965 0.020 25);
+    --mono: ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --r-lg:14px; --r-md:10px; --r-sm:7px;
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .055);
+  }
+  [data-theme="dark"]{
+    --bg: oklch(0.163 0.008 260); --surface: oklch(0.198 0.009 260);
+    --surface-2: oklch(0.232 0.010 260); --surface-3: oklch(0.262 0.011 260);
+    --line: oklch(0.310 0.010 260); --line-soft: oklch(0.268 0.009 260);
+    --ink: oklch(0.945 0.004 260); --ink-2: oklch(0.760 0.008 260); --ink-3: oklch(0.620 0.010 260);
+    --primary: oklch(0.700 0.150 258); --primary-ink: oklch(0.800 0.120 258); --primary-wash: oklch(0.280 0.045 258);
+    --ok: oklch(0.720 0.130 155); --ok-wash: oklch(0.275 0.040 155);
+    --warn: oklch(0.780 0.130 80); --warn-wash: oklch(0.300 0.045 80);
+    --danger: oklch(0.700 0.160 25); --danger-wash: oklch(0.290 0.050 25);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / .35);
+  }
+
+  .app{display:flex;flex-direction:column;height:100%}
+  header{
+    display:flex;align-items:center;gap:14px;padding:0 20px;height:52px;flex:0 0 auto;
+    background:var(--surface);border-bottom:1px solid var(--line);
+  }
+  .crumb{font-size:12px;color:var(--ink-3)}
+  .crumb b{color:var(--ink);font-weight:500}
+  .spacer{flex:1}
+  .ghost{
+    appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+    font:inherit;font-size:12.5px;padding:5px 12px;border-radius:var(--r-sm);cursor:pointer;
+  }
+  .ghost:hover{background:var(--surface-2);color:var(--ink)}
+  .primary{
+    appearance:none;border:1px solid transparent;background:var(--primary);color:oklch(0.99 0 0);
+    font:inherit;font-size:12.5px;padding:5px 14px;border-radius:var(--r-sm);cursor:pointer;
+  }
+  .primary:hover{filter:brightness(1.06)}
+  .primary[disabled]{opacity:.45;cursor:not-allowed}
+
+  .body{flex:1;min-height:0;display:grid;grid-template-columns:236px minmax(0,1fr);}
+  @media (max-width:860px){.body{grid-template-columns:1fr}}
+
+  .side{border-right:1px solid var(--line);background:var(--surface);padding:14px 10px;overflow:auto}
+  .side-hd{display:flex;align-items:center;justify-content:space-between;padding:0 6px 10px}
+  .side-hd h2{margin:0;font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.02em}
+  .item{
+    display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:var(--r-sm);
+    cursor:pointer;color:var(--ink-2);font-size:12.5px;
+  }
+  .item:hover{background:var(--surface-2)}
+  .item[aria-selected="true"]{background:var(--primary-wash);color:var(--primary-ink)}
+  .item .dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.5;flex:0 0 auto}
+  .item code{font-family:var(--mono);font-size:11.5px}
+
+  .main{min-width:0;overflow:auto;padding:20px 24px 40px}
+  .stack{display:grid;grid-template-columns:minmax(0,1fr) 328px;gap:20px;align-items:start;max-width:1080px}
+  @media (max-width:1080px){.stack{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg)}
+  .panel-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 15px;border-bottom:1px solid var(--line-soft)}
+  .panel-hd h3{margin:0;font-size:12.5px;font-weight:500;color:var(--ink-2)}
+  .panel-bd{padding:15px}
+
+  .meta{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px 12px;align-items:center}
+  .meta label{font-size:12px;color:var(--ink-3)}
+  .meta input{font:inherit;font-size:12.5px;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:5px 9px}
+  .meta input:focus{outline:2px solid var(--primary-wash);border-color:var(--primary)}
+  .meta input[readonly]{color:var(--ink-3);background:var(--surface-3)}
+
+  .steps{position:relative;padding-left:26px;margin-top:4px}
+  .steps::before{content:"";position:absolute;left:9px;top:16px;bottom:24px;width:1px;background:var(--line)}
+  .step{position:relative;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin-bottom:12px}
+  .step::before{content:"";position:absolute;left:-21px;top:16px;width:11px;height:11px;border-radius:50%;background:var(--surface);border:1.5px solid var(--primary)}
+  .step[data-warn="true"]::before{border-color:var(--warn)}
+  .step-hd{display:flex;align-items:center;gap:9px;margin-bottom:11px}
+  .step-idx{font-family:var(--mono);font-size:11px;color:var(--primary-ink);background:var(--primary-wash);padding:1px 7px;border-radius:5px}
+  .step-title{font-size:12.5px;font-weight:500}
+  .step-tools{margin-left:auto;display:flex;gap:2px}
+  .step-tools button{
+    appearance:none;border:0;background:transparent;color:var(--ink-3);font:inherit;font-size:11.5px;
+    padding:2px 6px;border-radius:5px;cursor:pointer;
+  }
+  .step-tools button:hover{background:var(--surface-3);color:var(--ink)}
+  .step-tools button[disabled]{opacity:.35;cursor:not-allowed}
+
+  .row{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:7px}
+  .row > label{font-size:11.5px;color:var(--ink-3)}
+  .seg{display:inline-flex;background:var(--surface-3);border-radius:5px;padding:2px;gap:1px}
+  .seg button{
+    appearance:none;border:0;background:transparent;font:inherit;font-size:11.5px;color:var(--ink-3);
+    padding:3px 9px;border-radius:4px;cursor:pointer;white-space:nowrap;
+  }
+  .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm)}
+  .seg button[disabled]{opacity:.4;cursor:not-allowed}
+  select,input[type=text],input[type=number]{
+    font:inherit;font-size:12px;font-family:var(--mono);color:var(--ink);
+    background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:3px 7px;min-width:0;
+  }
+  select{width:100%}
+  .inline{display:flex;gap:6px;align-items:center;min-width:0}
+  .inline input[type=number]{width:82px}
+  .unit{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
+
+  .add{
+    appearance:none;border:1px dashed var(--line);background:transparent;color:var(--ink-2);
+    font:inherit;font-size:12.5px;width:100%;padding:8px;border-radius:var(--r-md);cursor:pointer;
+  }
+  .add:hover:not([disabled]){border-color:var(--primary);color:var(--primary-ink);background:var(--primary-wash)}
+  .add[disabled]{opacity:.45;cursor:not-allowed}
+
+  .sim-target{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+  .sim-target input{width:88px}
+  .sim{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+  .sim li{display:grid;grid-template-columns:38px minmax(0,1fr);gap:8px;font-size:12px}
+  .sim .n{font-family:var(--mono);font-size:11px;color:var(--ink-3);padding-top:1px}
+  .sim .d{color:var(--ink-2)}
+  .sim .d b{font-weight:500;color:var(--ink);font-family:var(--mono);font-size:11.5px}
+  .sim .flag{display:inline-block;margin-left:6px;font-size:11px;font-family:var(--mono);padding:0 5px;border-radius:4px}
+  .flag.noop{background:var(--ok-wash);color:var(--ok)}
+  .flag.scale{background:var(--primary-wash);color:var(--primary-ink)}
+  .flag.fail{background:var(--danger-wash);color:var(--danger)}
+  .result{margin-top:14px;padding:10px 12px;border-radius:var(--r-md);background:var(--surface-2);border:1px solid var(--line-soft);font-size:12px}
+  .result b{font-family:var(--mono);font-size:12.5px}
+  .result.ok{border-color:color-mix(in oklch,var(--ok) 34%,transparent);background:var(--ok-wash)}
+  .result.bad{border-color:color-mix(in oklch,var(--danger) 34%,transparent);background:var(--danger-wash)}
+
+  .hint{font-size:11.5px;color:var(--ink-3);margin:10px 0 0}
+  .hint code{font-family:var(--mono);font-size:11px;background:var(--surface-3);padding:0 4px;border-radius:3px}
+  .banner{
+    display:flex;gap:9px;padding:11px 13px;border-radius:var(--r-md);margin-bottom:16px;
+    background:var(--warn-wash);border:1px solid color-mix(in oklch,var(--warn) 30%,transparent);
+    color:var(--warn);font-size:12px;
+  }
+  .banner b{font-weight:500}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <span class="crumb">系统设置 · 扩展 · <b>图片编排</b></span>
+    <div class="spacer"></div>
+    <button class="ghost" id="theme">切换主题</button>
+    <button class="ghost">取消</button>
+    <button class="primary" id="save">保存</button>
+  </header>
+
+  <div class="body">
+    <aside class="side">
+      <div class="side-hd">
+        <h2>编排模型</h2>
+        <span class="hint" id="count">2</span>
+      </div>
+      <div id="list"></div>
+      <button class="add" style="margin-top:8px" id="newBtn">新建编排</button>
+      <p class="hint" style="padding:0 6px">这里的模型名就是对外的 API 模型名，不在渠道的模型名单里。</p>
+    </aside>
+
+    <main class="main">
+      <div class="banner">
+        <span><b>说明</b> —— 编排模型不需要占用渠道：请求在分发之前就被拦下，由执行器按步骤依次调用内部模型。所以它不出现在任何渠道的模型名单里，但会出现在 <code>/v1/models</code>。</span>
+      </div>
+
+      <div class="stack">
+        <div>
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-hd"><h3>基本信息</h3></div>
+            <div class="panel-bd">
+              <div class="meta">
+                <label>对外模型名</label>
+                <input type="text" id="modelName" value="poster-4k" />
+                <label>说明</label>
+                <input type="text" id="modelDesc" value="文生图 2048 后超分到客户要的尺寸" />
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-hd">
+              <h3>处理链</h3>
+              <span class="hint" id="stepCount">2 / 3 步</span>
+            </div>
+            <div class="panel-bd">
+              <div class="steps" id="steps"></div>
+              <button class="add" id="addStep">添加一步</button>
+              <p class="hint">
+                尺寸选「上限」表示这一步最多只能出这么大，执行器会派发 <code>min(客户端目标, 上限)</code>；
+                选「目标」表示直接拿客户端的目标值，模型自己判断够不够。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hd"><h3>执行预览</h3><span class="hint">模拟一次请求</span></div>
+          <div class="panel-bd">
+            <div class="sim-target">
+              <span class="unit">客户端要</span>
+              <input type="number" id="target" value="4096" step="128" min="256" max="16384" />
+              <span class="unit">长边</span>
+            </div>
+            <ul class="sim" id="sim"></ul>
+            <div class="result" id="simResult"></div>
+            <p class="hint">
+              预览按「生图直接出派发尺寸、超分按 2/4 档吸附、输入已达标则跳过」推算。
+              真实产出以上游为准。
+            </p>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+(function(){
+  var MODELS = [
+    {v:"seedream-4-5", label:"seedream-4-5", note:"生图"},
+    {v:"seedream-4-5-edit", label:"seedream-4-5-edit", note:"图生图"},
+    {v:"super-resolution", label:"super-resolution", note:"超分 · 渠道 61"},
+    {v:"gemini-nano-banana", label:"gemini-nano-banana", note:"生图"}
+  ];
+
+  var pipelines = {
+    "poster-4k": {
+      desc: "文生图 2048 后超分到客户要的尺寸",
+      steps: [
+        {model:"seedream-4-5", input:"client", sizeMode:"cap", sizeCap:2048, promptMode:"client", prompt:"", title:"生图"},
+        {model:"super-resolution", input:"prev", sizeMode:"target", sizeCap:2048, promptMode:"none", prompt:"", title:"超分"}
+      ]
+    },
+    "upscale-hd": {
+      desc: "纯超分：把客户原图放大到目标尺寸",
+      steps: [
+        {model:"super-resolution", input:"client", sizeMode:"target", sizeCap:2048, promptMode:"none", prompt:"", title:"超分"}
+      ]
+    }
+  };
+
+  var current = "poster-4k";
+  var el = {
+    list: document.getElementById("list"),
+    steps: document.getElementById("steps"),
+    sim: document.getElementById("sim"),
+    simResult: document.getElementById("simResult"),
+    target: document.getElementById("target"),
+    count: document.getElementById("count"),
+    stepCount: document.getElementById("stepCount"),
+    addStep: document.getElementById("addStep"),
+    modelName: document.getElementById("modelName"),
+    modelDesc: document.getElementById("modelDesc")
+  };
+
+  function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+  function renderList(){
+    el.list.innerHTML = Object.keys(pipelines).map(function(k){
+      return '<div class="item" data-key="'+esc(k)+'" aria-selected="'+(k===current)+'">'+
+             '<span class="dot"></span><code>'+esc(k)+'</code></div>';
+    }).join("");
+    el.count.textContent = Object.keys(pipelines).length;
+  }
+
+  function options(sel){
+    return MODELS.map(function(m){
+      return '<option value="'+esc(m.v)+'" '+(m.v===sel?"selected":"")+'>'+esc(m.label)+'　·　'+esc(m.note)+'</option>';
+    }).join("");
+  }
+
+  function renderSteps(){
+    var p = pipelines[current];
+    el.steps.innerHTML = p.steps.map(function(s, i){
+      var first = i === 0;
+      var inputSeg = first
+        ? '<div class="seg"><button aria-pressed="true">客户端原图</button></div>'
+        : '<div class="seg">'+
+            '<button data-act="input" data-i="'+i+'" data-v="prev" aria-pressed="'+(s.input==="prev")+'">上一步产物</button>'+
+            '<button data-act="input" data-i="'+i+'" data-v="client" aria-pressed="'+(s.input==="client")+'">客户端原图</button>'+
+          '</div>';
+      var sizeSeg =
+        '<div class="inline">'+
+          '<div class="seg">'+
+            '<button data-act="sizeMode" data-i="'+i+'" data-v="target" aria-pressed="'+(s.sizeMode==="target")+'">目标尺寸</button>'+
+            '<button data-act="sizeMode" data-i="'+i+'" data-v="cap" aria-pressed="'+(s.sizeMode==="cap")+'">上限</button>'+
+          '</div>'+
+          (s.sizeMode==="cap"
+            ? '<input type="number" data-act="cap" data-i="'+i+'" value="'+s.sizeCap+'" step="128" min="256" max="8192"><span class="unit">px</span>'
+            : '<span class="unit">客户端目标值</span>')+
+        '</div>';
+      var promptSeg =
+        '<div class="seg">'+
+          '<button data-act="promptMode" data-i="'+i+'" data-v="none" aria-pressed="'+(s.promptMode==="none")+'">不传</button>'+
+          '<button data-act="promptMode" data-i="'+i+'" data-v="client" aria-pressed="'+(s.promptMode==="client")+'">沿用客户端</button>'+
+          '<button data-act="promptMode" data-i="'+i+'" data-v="literal" aria-pressed="'+(s.promptMode==="literal")+'">固定</button>'+
+        '</div>'+
+        (s.promptMode==="literal"
+          ? '<input type="text" data-act="prompt" data-i="'+i+'" value="'+esc(s.prompt)+'" placeholder="例如：提升细节，保持构图" style="margin-top:6px;width:100%">'
+          : '');
+
+      return '<div class="step">'+
+        '<div class="step-hd">'+
+          '<span class="step-idx">'+i+'</span>'+
+          '<span class="step-title">'+esc(s.title||"步骤")+'</span>'+
+          '<div class="step-tools">'+
+            '<button data-act="up" data-i="'+i+'" '+(first?"disabled":"")+'>上移</button>'+
+            '<button data-act="down" data-i="'+i+'" '+(i===p.steps.length-1?"disabled":"")+'>下移</button>'+
+            '<button data-act="del" data-i="'+i+'" '+(p.steps.length===1?"disabled":"")+'>移除</button>'+
+          '</div>'+
+        '</div>'+
+        '<div class="row"><label>模型</label><div class="inline"><select data-act="model" data-i="'+i+'">'+options(s.model)+'</select></div></div>'+
+        '<div class="row"><label>输入</label><div class="inline">'+inputSeg+'</div></div>'+
+        '<div class="row"><label>尺寸</label>'+sizeSeg+'</div>'+
+        '<div class="row"><label>提示词</label><div class="inline" style="flex-direction:column;align-items:flex-start">'+promptSeg+'</div></div>'+
+      '</div>';
+    }).join("");
+    el.stepCount.textContent = p.steps.length + " / 3 步";
+    el.addStep.disabled = p.steps.length >= 3;
+  }
+
+  function simulate(){
+    var p = pipelines[current];
+    var target = Math.max(256, Math.min(16384, parseInt(el.target.value || "4096", 10)));
+    var edge = null;
+    var rows = [];
+    var failed = false;
+
+    p.steps.forEach(function(s, i){
+      var dispatch = s.sizeMode === "cap" ? Math.min(target, s.sizeCap) : target;
+      var fromClient = s.input === "client" || i === 0;
+
+      if(fromClient){
+        rows.push({i:i, text:'派发 <b>'+dispatch+'</b>，产出 <b>'+dispatch+'</b>', flag:""});
+        edge = dispatch;
+        return;
+      }
+
+      if(edge >= dispatch){
+        rows.push({i:i, text:'派发 <b>'+dispatch+'</b>，输入 <b>'+edge+'</b> 已达标', flag:'noop', label:'跳过'});
+        edge = dispatch;
+        return;
+      }
+
+      var req = dispatch / edge;
+      var scale = req <= 2 ? 2 : req <= 4 ? 4 : 0;
+      if(!scale){
+        rows.push({i:i, text:'派发 <b>'+dispatch+'</b>，需要 <b>'+req.toFixed(2)+'x</b>，超出 4x 上限', flag:'fail', label:'失败'});
+        failed = true;
+        return;
+      }
+      var out = Math.min(edge * scale, dispatch);
+      rows.push({i:i, text:'派发 <b>'+dispatch+'</b>，输入 <b>'+edge+'</b> · <b>'+scale+'x</b>，产出 <b>'+out+'</b>', flag:'scale', label:scale+'x'});
+      edge = out;
+    });
+
+    el.sim.innerHTML = rows.map(function(r){
+      return '<li><span class="n">#'+r.i+'</span><span class="d">'+r.text+
+             (r.label ? '<span class="flag '+r.flag+'">'+r.label+'</span>' : '')+'</span></li>';
+    }).join("");
+
+    if(failed){
+      el.simResult.className = "result bad";
+      el.simResult.innerHTML = '请求失败：中间尺寸超出超分能力，应 400 而不是降档交付。';
+    } else if(edge < target){
+      el.simResult.className = "result bad";
+      el.simResult.innerHTML = '交付 <b>'+edge+'</b>，低于目标 <b>'+target+'</b>：标 <b>capped</b>，不能假装 exact。';
+    } else {
+      el.simResult.className = "result ok";
+      el.simResult.innerHTML = '交付 <b>'+edge+'</b>，等于目标：标 <b>exact</b>。';
+    }
+  }
+
+  function renderAll(){ renderList(); renderSteps(); simulate(); }
+
+  el.steps.addEventListener("click", function(e){
+    var b = e.target.closest("button[data-act]");
+    if(!b || b.disabled) return;
+    var p = pipelines[current], i = +b.dataset.i, act = b.dataset.act, v = b.dataset.v;
+    if(act === "input") p.steps[i].input = v;
+    if(act === "sizeMode") p.steps[i].sizeMode = v;
+    if(act === "promptMode") p.steps[i].promptMode = v;
+    if(act === "up" && i > 0) p.steps.splice(i-1, 0, p.steps.splice(i,1)[0]);
+    if(act === "down" && i < p.steps.length-1) p.steps.splice(i+1, 0, p.steps.splice(i,1)[0]);
+    if(act === "del" && p.steps.length > 1) p.steps.splice(i,1);
+    renderAll();
+  });
+
+  el.steps.addEventListener("input", function(e){
+    var t = e.target, act = t.dataset.act;
+    if(!act) return;
+    var p = pipelines[current], i = +t.dataset.i;
+    if(act === "cap") p.steps[i].sizeCap = Math.max(256, parseInt(t.value||"2048",10));
+    if(act === "prompt") p.steps[i].prompt = t.value;
+    simulate();
+  });
+
+  el.steps.addEventListener("change", function(e){
+    var t = e.target;
+    if(t.dataset.act === "model"){
+      pipelines[current].steps[+t.dataset.i].model = t.value;
+      simulate();
+    }
+  });
+
+  el.target.addEventListener("input", simulate);
+
+  document.getElementById("addStep").addEventListener("click", function(){
+    var p = pipelines[current];
+    if(p.steps.length >= 3) return;
+    p.steps.push({model:"super-resolution", input:"prev", sizeMode:"target", sizeCap:2048, promptMode:"none", prompt:"", title:"超分"});
+    renderAll();
+  });
+
+  el.list.addEventListener("click", function(e){
+    var item = e.target.closest(".item");
+    if(!item) return;
+    current = item.dataset.key;
+    el.modelName.value = current;
+    el.modelDesc.value = pipelines[current].desc || "";
+    renderAll();
+  });
+
+  document.getElementById("newBtn").addEventListener("click", function(){
+    var name = "chain-" + (Object.keys(pipelines).length + 1);
+    pipelines[name] = {
+      desc: "",
+      steps: [{model:"seedream-4-5", input:"client", sizeMode:"target", sizeCap:2048, promptMode:"client", prompt:"", title:"生图"}]
+    };
+    current = name;
+    el.modelName.value = name;
+    el.modelDesc.value = "";
+    renderAll();
+  });
+
+  document.getElementById("modelName").addEventListener("change", function(e){
+    var val = e.target.value.trim();
+    if(!val || val === current) return;
+    pipelines[val] = pipelines[current];
+    delete pipelines[current];
+    current = val;
+    renderAll();
+  });
+
+  var root = document.documentElement;
+  document.getElementById("theme").addEventListener("click", function(){
+    root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  });
+
+  document.getElementById("save").addEventListener("click", function(){
+    this.textContent = "已保存";
+    var btn = this;
+    setTimeout(function(){ btn.textContent = "保存"; }, 1400);
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

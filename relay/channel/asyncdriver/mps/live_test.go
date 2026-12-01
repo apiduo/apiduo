@@ -100,7 +100,7 @@ func TestLiveSuperResolution(t *testing.T) {
 	}
 
 	var stagedKey string
-	request, err := asyncdriver.Prepare(ctx, asyncdriver.PrepareInput{
+	request, _, err := asyncdriver.Prepare(ctx, asyncdriver.PrepareInput{
 		Payload: payload,
 		Config: asyncdriver.Config{
 			Upstream:       "mps",

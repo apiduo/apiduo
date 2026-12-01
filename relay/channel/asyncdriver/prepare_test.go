@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func TestPrepareEndToEnd(t *testing.T) {
 		body []byte
 		mime string
 	}
-	request, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+	request, _, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
 		Payload: payload,
 		Config: asyncdriver.Config{
 			Upstream:       "mps",
@@ -96,13 +97,13 @@ func TestPrepareEndToEnd(t *testing.T) {
 	}
 }
 
-// TestPrepareStopsBeforeUploadOnBadSize 钉住"非法 size 不上传、不提交"。
+// TestPreparePassesThroughOnUnusableSize 钉住"size 折不出长边也交付原图"。
 //
-// 上传虽然不收费，但它是一次真实的写操作：为一个注定 400 的请求往桶里写
-// 一个对象，会让生命周期规则与审计都多出一堆垃圾。
-func TestPrepareStopsBeforeUploadOnBadSize(t *testing.T) {
-	uploaded := false
-	_, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+// 客户端只给 "16:9" 这种含糊值时，网关不知道要多清晰，就不该替它猜像素、也
+// 不该拒单：把输入转存一份、签个长期链接还回去，是最不容易错的决定。
+func TestPreparePassesThroughOnUnusableSize(t *testing.T) {
+	uploaded := ""
+	request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
 		Payload: []byte(`{"image":"https://example.com/a.png","size":"16:9"}`),
 		Config: asyncdriver.Config{
 			Upstream:       "mps",
@@ -110,22 +111,34 @@ func TestPrepareStopsBeforeUploadOnBadSize(t *testing.T) {
 		},
 		Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
 		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 800, 600), nil },
-		Put: func(context.Context, string, string, string, []byte, string) error {
-			uploaded = true
+		Put: func(_ context.Context, _ string, _ string, key string, _ []byte, _ string) error {
+			uploaded = key
 			return nil
 		},
 	})
-	if !errors.Is(err, asyncdriver.ErrSizeRequired) {
-		t.Fatalf("want asyncdriver.ErrSizeRequired, got %v", err)
+	if err != nil {
+		t.Fatalf("an unusable size must not fail: %v", err)
 	}
-	if uploaded {
-		t.Fatal("an invalid size must not upload anything")
+	if request != nil {
+		t.Fatalf("a pass-through must not build an upstream request, got %+v", request)
+	}
+	if pass == nil {
+		t.Fatal("want a pass-through result")
+	}
+	if pass.Reason != asyncdriver.PassThroughNoTargetEdge {
+		t.Fatalf("want reason %q, got %q", asyncdriver.PassThroughNoTargetEdge, pass.Reason)
+	}
+	if pass.ObjectKey == "" || pass.ObjectKey != uploaded {
+		t.Fatalf("the delivered object must be the uploaded one: key=%q uploaded=%q", pass.ObjectKey, uploaded)
+	}
+	if pass.InputEdge != 800 {
+		t.Fatalf("want the real input long edge 800, got %d", pass.InputEdge)
 	}
 }
 
 // TestPrepareRefusesScaleBeyondLimit 钉住"倍数超限在提交前拒绝"。
 func TestPrepareRefusesScaleBeyondLimit(t *testing.T) {
-	_, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+	_, _, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
 		Payload: []byte(`{"image":"https://example.com/a.png","size":"8k"}`),
 		Config: asyncdriver.Config{
 			Upstream:       "mps",
@@ -142,7 +155,7 @@ func TestPrepareRefusesScaleBeyondLimit(t *testing.T) {
 
 // TestPrepareRequiresUpstream 钉住"没选内置上游时不要走进这条链路"。
 func TestPrepareRequiresUpstream(t *testing.T) {
-	if _, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{}); !errors.Is(err, asyncdriver.ErrNoUpstream) {
+	if _, _, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{}); !errors.Is(err, asyncdriver.ErrNoUpstream) {
 		t.Fatalf("want asyncdriver.ErrNoUpstream, got %v", err)
 	}
 }
@@ -150,7 +163,7 @@ func TestPrepareRequiresUpstream(t *testing.T) {
 // TestPrepareTakesFirstImage 钉住"多图只取第 0 张"。
 func TestPrepareTakesFirstImage(t *testing.T) {
 	fetched := ""
-	_, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+	_, _, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
 		Payload: []byte(`{"image":["https://example.com/first.png","https://example.com/second.png"],"size":"2k"}`),
 		Config: asyncdriver.Config{
 			Upstream:       "mps",
@@ -168,5 +181,82 @@ func TestPrepareTakesFirstImage(t *testing.T) {
 	}
 	if fetched != "https://example.com/first.png" {
 		t.Fatalf("fetched %q, want the first image", fetched)
+	}
+}
+
+// TestPreparePassesThroughWhenInputAlreadyMeetsTarget 钉住"够大就直出、不缩小"。
+//
+// 相等和"原图更大"都走这条路：MPS 没有降采样能力，硬调上游只会得到一张
+// 一样大或更小的图，还白花一次钱。交付的是转存后的对象，不是客户给的地址。
+func TestPreparePassesThroughWhenInputAlreadyMeetsTarget(t *testing.T) {
+	cases := []struct {
+		name  string
+		size  string
+		edge  int
+		keyAt int
+	}{
+		{"equal", "1k", 1024, 1024},
+		{"input larger", "1k", 2048, 2048},
+		{"no size", "", 1024, 1024},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var staged string
+			request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+				Payload: []byte(`{"image":"https://example.com/a.png","size":"` + tc.size + `"}`),
+				Config: asyncdriver.Config{
+					Upstream:       "mps",
+					UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore"}`),
+				},
+				Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+				Fetch: func(context.Context, string) ([]byte, error) {
+					return samplePNG(t, tc.edge, tc.edge), nil
+				},
+				Put: func(_ context.Context, _ string, _ string, key string, _ []byte, _ string) error {
+					staged = key
+					return nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("pass-through must not fail: %v", err)
+			}
+			if request != nil {
+				t.Fatalf("no upstream request expected, got %+v", request)
+			}
+			if pass == nil || pass.ObjectKey == "" || pass.ObjectKey != staged {
+				t.Fatalf("want the uploaded object delivered, got %+v (staged %q)", pass, staged)
+			}
+			if pass.InputEdge != tc.edge {
+				t.Fatalf("input edge = %d, want %d", pass.InputEdge, tc.edge)
+			}
+			// 对象键里的数字必须是"目标，没有目标就原图长边"，不能出现 -0-。
+			if strings.Contains(pass.ObjectKey, "-0-") {
+				t.Fatalf("object key must not carry a zero edge: %s", pass.ObjectKey)
+			}
+		})
+	}
+}
+
+// TestPrepareStillSubmitsWhenUpscaleIsPossible 钉住"能放大还是要调上游"，避免
+// 修直出时把正常路径一起关掉。
+func TestPrepareStillSubmitsWhenUpscaleIsPossible(t *testing.T) {
+	request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+		Payload: []byte(`{"image":"https://example.com/a.png","size":"2k"}`),
+		Config: asyncdriver.Config{
+			Upstream:       "mps",
+			UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore"}`),
+		},
+		Credentials: asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 1024, 1024), nil },
+		Put:         func(context.Context, string, string, string, []byte, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if pass != nil {
+		t.Fatalf("1024→2048 must go upstream, got pass-through %+v", pass)
+	}
+	if request == nil || !strings.Contains(string(request.Body), `"Percent":2`) {
+		t.Fatalf("want percent 2 in the submit body, got %+v", request)
 	}
 }

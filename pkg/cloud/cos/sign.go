@@ -67,7 +67,7 @@ func (c Credentials) Authorization(r Request) string {
 	sort.Strings(keys)
 
 	// 格式：method\npath\nquery\nheaders\n。header 段一期恒空。
-	httpString := strings.ToLower(r.Method) + "\n" + r.Path + "\n" +
+	httpString := strings.ToLower(r.Method) + "\n" + r.objectPath() + "\n" +
 		encodedQuery + "\n\n"
 	stringToSign := "sha1\n" + keyTime + "\n" + sha1Hex([]byte(httpString)) + "\n"
 	signature := hmacSHA1Hex([]byte(signKey), stringToSign)
@@ -81,12 +81,25 @@ func (c Credentials) Authorization(r Request) string {
 		"&q-signature=" + signature
 }
 
+// objectPath 把对象键补成以 / 开头的路径。
+//
+// 签名与 URL 必须用同一个值：少一个斜杠，URL 会拼成
+// "<host>apiduo/..."（404），而签名本身签的是不带斜杠的串——两处不一致时
+// 报的是 403，排查方向还完全相反。调用方给裸键（如 Stage 产出的 object key）
+// 也应该得到可用链接，所以在这里统一，而不是要求每个调用点自己记得加。
+func (r Request) objectPath() string {
+	if strings.HasPrefix(r.Path, "/") {
+		return r.Path
+	}
+	return "/" + r.Path
+}
+
 // PresignedURL 返回带签名的下载地址。
 //
 // authority 形如 "<bucket>-<appid>.cos.<region>.myqcloud.com"；region 不参与
 // 签名字符串但构成 host，所以换区域即换 URL——这不是缺陷，COS 就是这么定义的。
 func (c Credentials) PresignedURL(authority string, r Request) string {
-	target := "https://" + authority + r.Path
+	target := "https://" + authority + r.objectPath()
 	if r.Query == nil || len(r.Query) == 0 {
 		return target + "?" + c.Authorization(r)
 	}

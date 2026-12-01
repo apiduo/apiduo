@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/cloud/cos"
@@ -23,6 +24,21 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// builtinPassThrough 是一次不调上游的交付：URL 指向刚转存的对象。
+type builtinPassThrough struct {
+	URL    string
+	Reason string
+}
+
+// marker 是给下游看的一行记录，说明这次没有上游任务。
+func (p *builtinPassThrough) marker() []byte {
+	reason := p.Reason
+	if reason == "" {
+		reason = "pass_through"
+	}
+	return []byte(`{"pass_through":true,"reason":"` + reason + `"}`)
+}
 
 // prepareBuiltin 把客户端请求交给内置驱动，产出要发往上游的请求。
 //
@@ -47,7 +63,7 @@ func (a *Adaptor) prepareBuiltin(c *gin.Context, body []byte, info *relaycommon.
 		// 提交之后不能再用它（任务已在跑并计费），那一层在驱动外的轮询里。
 		ctx = c.Request.Context()
 	}
-	request, err := asyncdriver.PrepareWith(ctx, asyncdriver.PrepareInput{
+	request, pass, err := asyncdriver.PrepareWith(ctx, asyncdriver.PrepareInput{
 		Payload:     body,
 		Config:      asyncdriver.Config{Upstream: upstream, UpstreamConfig: a.config.UpstreamConfig},
 		Credentials: creds,
@@ -57,6 +73,20 @@ func (a *Adaptor) prepareBuiltin(c *gin.Context, body []byte, info *relaycommon.
 	}, prepared)
 	if err != nil {
 		return taskError(err, builtinErrorCode(err), builtinErrorStatus(err))
+	}
+	if pass != nil {
+		// 输入已经落桶，这里只把链接签长（上游那种 1 小时链接不能交给客户）。
+		url := store.PresignedURL(cos.Authority(pass.Bucket, pass.Region), cos.Request{
+			Method: "GET",
+			Path:   pass.ObjectKey,
+			TTL:    24 * time.Hour,
+			Now:    time.Now(),
+		})
+		if url == "" {
+			return taskError(errors.New("could not sign the pass-through object"), "upstream_prepare_failed", http.StatusBadGateway)
+		}
+		a.builtinPassThrough = &builtinPassThrough{URL: url, Reason: pass.Reason}
+		return nil
 	}
 	a.builtin = request
 	a.builtinDriver = prepared.Driver

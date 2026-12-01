@@ -17,6 +17,31 @@ var (
 	ErrNoUpstream = errors.New("channel has no built-in upstream configured")
 )
 
+// PassThrough 是一次「不用调上游」的准备结果：输入已经转存进桶，交付物就是它本身。
+//
+// 两种情况走到这里，都不该报错：
+//   - 客户端给的 size 折不出长边（缺省、"16:9"），没说要多清晰就不该替他决定；
+//   - 输入长边已经不小于目标（相等或更大），调上游只会得到一样或更差的图。
+//
+// 交付链接必须由调用方重新签，指向刚转存的那个对象：客户端传进来的 URL 可能
+// 随时失效，把别人的链接原样丢回去，一周后就是一条死链。
+type PassThrough struct {
+	Bucket     string
+	Region     string
+	ObjectKey  string
+	InputEdge  int
+	TargetEdge int
+	// Reason 只用于日志与响应，值是下面两个常量之一。
+	Reason string
+}
+
+const (
+	// PassThroughNoTargetEdge 表示 size 折不出长边。
+	PassThroughNoTargetEdge = "no_target_edge"
+	// PassThroughAlreadyMeetsTarget 表示输入已经不小于目标。
+	PassThroughAlreadyMeetsTarget = "already_meets_target"
+)
+
 // PrepareInput 是一次完整准备所需的全部外部依赖。
 //
 // 全部显式传入，没有包级全局：这样才能在没有网络、没有桶的测试里跑通
@@ -50,7 +75,7 @@ type Config struct {
 // 顺序是有意的：先解析请求与倍数（纯计算，失败零成本），再下载、再上传、
 // 最后签名提交。任何一步失败都停在上游调用之前——这是"零成本拒绝"的
 // 实现位置，也是不变量 I4 的落点。
-func Prepare(ctx context.Context, in PrepareInput) (*Request, error) {
+func Prepare(ctx context.Context, in PrepareInput) (*Request, *PassThrough, error) {
 	return PrepareWith(ctx, in, nil)
 }
 
@@ -58,10 +83,10 @@ func Prepare(ctx context.Context, in PrepareInput) (*Request, error) {
 //
 // 适配器在提交时已经 New 过一次（要拿 Staging 做校验），再 New 一次会重复
 // 解析同一份 JSON；传入 driver 与 config 让这条热路径只解析一次。
-func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Request, error) {
+func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Request, *PassThrough, error) {
 	upstream := strings.TrimSpace(in.Config.Upstream)
 	if upstream == "" {
-		return nil, ErrNoUpstream
+		return nil, nil, ErrNoUpstream
 	}
 	var (
 		driver Driver
@@ -73,7 +98,7 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 	} else {
 		driver, config, err = New(upstream, in.Config.UpstreamConfig)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -87,26 +112,50 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 	if staging.RequiresImage {
 		ref, size, err := readImageRequest(in.Payload)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		target, err := ParseTargetEdge(size)
-		if err != nil {
-			return nil, err
+		// size 折不出长边不再算错误：客户端没说要多少清晰度，就没理由拒单。
+		target, sizeErr := ParseTargetEdge(size)
+		if sizeErr != nil && !errors.Is(sizeErr, ErrSizeRequired) {
+			return nil, nil, sizeErr
 		}
 		input, err := ResolveInput(ctx, ref, staging.MaxBytes, in.Fetch)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		key, err := Stage(ctx, in.Put, staging, input, target)
+		// 对象键里的数字用「目标，没有目标就用原图长边」，别写出 in-<hash>-0-。
+		keyEdge := target
+		if keyEdge <= 0 {
+			keyEdge = input.LongEdge()
+		}
+		key, err := Stage(ctx, in.Put, staging, input, keyEdge)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		// 直出：没有可推导的目标，或者输入已经不小于目标。两者的上游调用都是
+		// 零收益——前者不知道要多清晰，后者再放大只会得到一样或更差的图。
+		// 输入已经转存，交付物就是它本身，由调用方签长期链接。
+		if sizeErr != nil || target <= input.LongEdge() {
+			reason := PassThroughAlreadyMeetsTarget
+			if sizeErr != nil {
+				reason = PassThroughNoTargetEdge
+			}
+			return nil, &PassThrough{
+				Bucket:     staging.Bucket,
+				Region:     staging.Region,
+				ObjectKey:  key,
+				InputEdge:  input.LongEdge(),
+				TargetEdge: target,
+				Reason:     reason,
+			}, nil
 		}
 		submit.Input = input
 		submit.ObjectKey = key
 		submit.TargetEdge = target
 	}
 
-	return driver.Submit(ctx, submit)
+	request, err := driver.Submit(ctx, submit)
+	return request, nil, err
 }
 
 // Prepared 是一次解析的结果，供 PrepareWith 复用。

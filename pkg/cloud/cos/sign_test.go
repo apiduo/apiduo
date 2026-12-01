@@ -109,3 +109,24 @@ func TestPresignedURLKeepsSignatureVerbatim(t *testing.T) {
 		t.Errorf("the signature separators must stay literal: %s", signed)
 	}
 }
+
+// TestPresignedURLTakesBareObjectKey 钉住"裸对象键也能签出可用链接"。
+//
+// Stage 产出的对象键不带前导斜杠；直接拼 URL 会得到 "<host>apiduo/..."，
+// 少一个斜杠就是 404，而签名签的又是另一个串。这里同时断言 URL 形状与
+// "带不带斜杠签出同一串"——两者不一致时，线上表现为 403 而不是 404。
+func TestPresignedURLTakesBareObjectKey(t *testing.T) {
+	creds := Credentials{SecretID: "ak", SecretKey: "sk"}
+	now := time.Unix(1700000000, 0)
+	withSlash := creds.PresignedURL("chaofen-1.cos.ap-guangzhou.myqcloud.com",
+		Request{Method: "GET", Path: "/apiduo/sr/a.png", TTL: time.Hour, Now: now})
+	bare := creds.PresignedURL("chaofen-1.cos.ap-guangzhou.myqcloud.com",
+		Request{Method: "GET", Path: "apiduo/sr/a.png", TTL: time.Hour, Now: now})
+
+	if withSlash != bare {
+		t.Fatalf("a bare key must sign identically:\n%s\n%s", withSlash, bare)
+	}
+	if !strings.Contains(withSlash, ".myqcloud.com/apiduo/sr/a.png?") {
+		t.Fatalf("host and path must be joined by a slash: %s", withSlash)
+	}
+}
