@@ -46,11 +46,28 @@ type BillingSnapshot struct {
 
 // CurrentBillingSnapshot 读取当前配置。调用方应在出账开始时取一次并贯穿整个过程，
 // 避免中途被管理员改动导致同一份账单里两种汇率。
+//
+// 换算口径必须与日志、余额、定价页同源：那三处都由 QuotaDisplayType 决定
+// （USD 直接除 QuotaPerUnit，CNY 再乘汇率）。出账若自己另挑一个汇率，就会得到
+// 一份与任何页面都对不上的账单 —— 日志里每条请求的金额加起来是 A，账单却是 B。
 func CurrentBillingSnapshot() BillingSnapshot {
+	rate := 1.0
+	currency := "USD"
+	switch operation_setting.GetQuotaDisplayType() {
+	case operation_setting.QuotaDisplayTypeCNY:
+		currency = "CNY"
+		rate = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+	case operation_setting.QuotaDisplayTypeCustom:
+		// 自定义币种没有 ISO 代码，前端会按「数字 + 符号」兜底渲染。
+		currency = operation_setting.GetCurrencySymbol()
+		rate = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+	case operation_setting.QuotaDisplayTypeTokens:
+		// 账单结算的是钱，不是 token：TOKENS 只影响控制台展示，不改变收款口径。
+	}
 	return BillingSnapshot{
 		QuotaPerUnit: common.QuotaPerUnit,
-		SettleRate:   operation_setting.USDExchangeRate,
-		Currency:     "CNY",
+		SettleRate:   rate,
+		Currency:     currency,
 	}
 }
 
@@ -206,11 +223,12 @@ func billingLineFromLog(log *model.Log, snapshot BillingSnapshot) *model.Billing
 		signedQuota = -signedQuota
 	}
 
-	// 输入 token 只算未命中缓存的部分，否则缓存读会被算两次钱。
-	inputTokens := log.PromptTokens - other.CacheTokens - other.CacheWriteTokens
-	if inputTokens < 0 {
-		inputTokens = 0
-	}
+	// 输入 token 直接取日志里的 prompt_tokens，不做减法。
+	// 上游口径不统一：OpenAI 系 prompt 含缓存，MiniMax / Anthropic 系 prompt 不含，
+	// 而 other 里没有语义标记 —— 任何「prompt 减缓存」的推导都会对其中一家错
+	// （出现在生产的表现是 2,316 行被减成负数后 clamp 成 0，凭空丢掉 139 万 token）。
+	// 账单是日志的投影，列名按上游口径写。
+	inputTokens := log.PromptTokens
 
 	return &model.BillingStatementLine{
 		RequestId:        log.RequestId,

@@ -143,8 +143,8 @@ func TestBillingExportMatchesStatementTotals(t *testing.T) {
 	assert.Equal(t, []string{"时间", "请求 ID", "类型", "令牌", "模型", "分组", "请求类型", "输入 token",
 		"缓存读", "缓存写", "输出 token", "总 token", "Quota", "金额", "任务 ID", "耗时(ms)"}, detail.Rows[0])
 	assert.Equal(t, "消费", detail.Rows[1][2])
-	assert.Equal(t, "700", detail.Rows[1][7], "输入 token 要扣掉缓存读与缓存写")
-	assert.Equal(t, "1500", detail.Rows[1][11], "总 token 为四项之和：700 + 200 + 100 + 500")
+	assert.Equal(t, "1000", detail.Rows[1][7], "输入 token 直接取日志的 prompt_tokens")
+	assert.Equal(t, "1500", detail.Rows[1][11], "总 token = 输入 + 输出（与上游 total_tokens 同义）")
 	assert.Equal(t, "/v1/messages", detail.Rows[1][6])
 	assert.Equal(t, "退款", detail.Rows[2][2])
 	assert.Equal(t, "-0.292000", detail.Rows[2][13], "退款金额为负，6 位小数")
@@ -204,7 +204,7 @@ func TestBillingDraftReadsLogsInRealTime(t *testing.T) {
 	// 请求数只数消费与失败；退款是独立一笔，不并进请求数，否则退款率会被稀释。
 	assert.EqualValues(t, 1, report.Summary[0].Requests)
 	assert.EqualValues(t, 0, report.Summary[0].Errors)
-	assert.EqualValues(t, 250, report.Summary[0].InputTokens, "300 - 50 cache read")
+	assert.EqualValues(t, 300, report.Summary[0].InputTokens, "直接取日志 prompt_tokens")
 	assert.EqualValues(t, 1, report.Summary[0].Refunds)
 }
 

@@ -109,7 +109,7 @@ func TestBuildBillingStatementFoldsLogs(t *testing.T) {
 
 	// 时间正序：消费 → 退款 → 错误
 	assert.Equal(t, "a-1", lines[0].RequestId)
-	assert.Equal(t, 700, lines[0].InputTokens, "prompt minus cache read and write")
+	assert.Equal(t, 1000, lines[0].InputTokens, "账单直接取日志 prompt_tokens，不做减法")
 	assert.Equal(t, 200, lines[0].CacheReadTokens)
 	assert.Equal(t, 100, lines[0].CacheWriteTokens)
 	assert.Equal(t, "1.460000", lines[0].Amount, "100000 quota = 0.2 USD = 1.46 CNY")
@@ -161,6 +161,12 @@ func TestBuildBillingStatementChoosesSnapshotOnce(t *testing.T) {
 	previousRate := operation_setting.USDExchangeRate
 	t.Cleanup(func() { operation_setting.USDExchangeRate = previousRate })
 	operation_setting.USDExchangeRate = 7.3
+	// 这个用例测的是「快照不随后续改动漂移」，所以显式站在 CNY 展示口径上；
+	// 默认的 USD 口径由 TestCurrentBillingSnapshotFollowsDisplayType 覆盖。
+	settings := operation_setting.GetGeneralSetting()
+	previousDisplayType := settings.QuotaDisplayType
+	t.Cleanup(func() { settings.QuotaDisplayType = previousDisplayType })
+	settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
 
 	statement, _, err := BuildBillingStatement(context.Background(), "2026-10", 1, "alice", CurrentBillingSnapshot())
 	require.NoError(t, err)
@@ -171,6 +177,40 @@ func TestBuildBillingStatementChoosesSnapshotOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "7.300000", reloaded.TotalAmount, "the statement keeps its own snapshot")
 	assert.InDelta(t, 7.3, reloaded.SettleRate, 1e-9)
+}
+
+// 账单金额是「日志里那些金额的合计」，而日志金额由展示类型决定。
+// 出账若固定乘 USDExchangeRate，USD 站点的账单会比日志大 7.3 倍。
+func TestCurrentBillingSnapshotFollowsDisplayType(t *testing.T) {
+	settings := operation_setting.GetGeneralSetting()
+	previousType := settings.QuotaDisplayType
+	previousRate := operation_setting.USDExchangeRate
+	t.Cleanup(func() {
+		settings.QuotaDisplayType = previousType
+		operation_setting.USDExchangeRate = previousRate
+	})
+	operation_setting.USDExchangeRate = 7.3
+	previousQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = previousQuotaPerUnit })
+	common.QuotaPerUnit = 500000
+
+	settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	snapshot := CurrentBillingSnapshot()
+	assert.Equal(t, "USD", snapshot.Currency)
+	assert.InDelta(t, 1.0, snapshot.SettleRate, 1e-9)
+	assert.Equal(t, "1.000000", snapshot.AmountOf(500000))
+
+	settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	snapshot = CurrentBillingSnapshot()
+	assert.Equal(t, "CNY", snapshot.Currency)
+	assert.InDelta(t, 7.3, snapshot.SettleRate, 1e-9)
+	assert.Equal(t, "7.300000", snapshot.AmountOf(500000))
+
+	// TOKENS 只改控制台展示，账单仍按美元额度结算。
+	settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
+	snapshot = CurrentBillingSnapshot()
+	assert.Equal(t, "USD", snapshot.Currency)
+	assert.Equal(t, "1.000000", snapshot.AmountOf(500000))
 }
 
 func TestCurrentBillingPeriodUsesShanghai(t *testing.T) {
@@ -266,7 +306,7 @@ func TestBuildBillingStatementDatabaseMatrix(t *testing.T) {
 			lines, err := model.ListBillingStatementLines(statement.Id, model.BillingLineFilter{}, 0, 10)
 			require.NoError(t, err)
 			require.Len(t, lines, 2)
-			assert.Equal(t, 400, lines[0].InputTokens, "800 - 300 - 100")
+			assert.Equal(t, 800, lines[0].InputTokens, "上游口径的 prompt_tokens 原值")
 			assert.EqualValues(t, -50000, lines[1].Quota)
 
 			// 唯一键必须真的挡住第二次出账

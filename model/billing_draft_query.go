@@ -287,8 +287,9 @@ func streamBillingLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 
 // SummarizeUserLogsForBilling 按 (model, group) 汇总当月用量。
 //
-// 输入 token 逐行 clamp 到 0 再求和，与明细的展示口径一致；先 SUM 再 clamp
-// 会让个别异常行抵消其他行的用量，对不上账。
+// 输入 token 直接 SUM(prompt_tokens)：账单是日志的投影，不做推导。
+// 「prompt 减缓存」只对 OpenAI 系口径成立，MiniMax / Anthropic 系的 prompt
+// 本就不含缓存，减完会变成负数再被 clamp 掉，合计反而比日志少。
 func SummarizeUserLogsForBilling(ctx context.Context, userId int, start, end int64) ([]BillingSummaryRow, error) {
 	read := billingJSONInt("cache_tokens")
 	write := billingJSONInt("cache_write_tokens")
@@ -306,8 +307,7 @@ func SummarizeUserLogsForBilling(ctx context.Context, userId int, start, end int
 				completion_tokens AS output_tokens,
 				`+read+` AS cache_read_tokens,
 				`+write+` AS cache_write_tokens,
-				CASE WHEN prompt_tokens - `+read+` - `+write+` < 0 THEN 0
-					ELSE prompt_tokens - `+read+` - `+write+` END AS input_tokens`).
+				prompt_tokens AS input_tokens`).
 			Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 				userId, start, end, billingConsumeTypes())
 		return LOG_DB.WithContext(aggCtx).Table("(?) AS billing_draft", inner).

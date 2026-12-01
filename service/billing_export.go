@@ -201,7 +201,7 @@ func billingInfoSheet(report *BillingReport) XLSXSheet {
 				{"请求数", fmt.Sprintf("%d", statement.Requests)},
 				{"失败数", fmt.Sprintf("%d", statement.Errors)},
 				{"退款笔数", fmt.Sprintf("%d", statement.Refunds)},
-				{"输入 token（未缓存）", fmt.Sprintf("%d", totals.input)},
+				{"输入 token（上游口径）", fmt.Sprintf("%d", totals.input)},
 				{"缓存读 token", fmt.Sprintf("%d", totals.cacheRead)},
 				{"缓存写 token", fmt.Sprintf("%d", totals.cacheWrite)},
 				{"输出 token", fmt.Sprintf("%d", totals.output)},
@@ -210,7 +210,7 @@ func billingInfoSheet(report *BillingReport) XLSXSheet {
 				pairs = append(pairs,
 					[2]string{"内部 quota 合计", fmt.Sprintf("%d", statement.TotalQuota)},
 					[2]string{"quota 折算率", fmt.Sprintf("%.0f / USD", statement.QuotaPerUnit)},
-					[2]string{"结算汇率", fmt.Sprintf("%.4f", statement.SettleRate)},
+					[2]string{"计价倍率", fmt.Sprintf("%.4f（1 USD 额度 → 该币种）", statement.SettleRate)},
 				)
 			}
 			if statement.IssuedAt > 0 {
@@ -354,7 +354,10 @@ func billingDetailSheet(report *BillingReport, written *int64) XLSXSheet {
 				if line.Type == model.LogTypeError {
 					return nil
 				}
-				totalTokens := int64(line.InputTokens + line.CacheReadTokens + line.CacheWriteTokens + line.OutputTokens)
+				// 总 token = 输入 + 输出，与上游 total_tokens（prompt + completion）同义。
+				// 不能把缓存读/写再加进来：OpenAI 系口径下缓存本就包含在 prompt 里，
+				// 四项相加会把缓存算两遍。
+				totalTokens := int64(line.InputTokens + line.OutputTokens)
 				cells := []XLSXCell{
 					TextCell(formatBillingTime(line.CreatedAt)),
 					TextCell(line.RequestId),
