@@ -40,16 +40,6 @@ import type { PricingModel, PricingVendor, TokenUnit } from '../types'
 import { PlazaViewToggle } from './plaza-view-toggle'
 import { PricingSidebar, type ModalityFacetProps } from './pricing-sidebar'
 
-/**
- * Segmented-control item shared by the toolbar switches. The track is the
- * group; the selected item is the raised surface, the same language as the
- * view toggle.
- */
-const SEGMENT_ITEM =
-  // spacing=0 时 ToggleGroupItem 自带 rounded-none，必须用同一个 group-data
-  // 变体把它盖掉，否则选中段是一个方角块，在圆角轨道里露出缺口。
-  'h-7 rounded-[8px] px-2.5 text-xs group-data-[spacing=0]/toggle-group:rounded-[8px] aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
-
 export interface PricingToolbarProps extends ModalityFacetProps {
   filteredCount: number
   totalCount?: number
@@ -156,17 +146,12 @@ export function PricingToolbar(props: PricingToolbarProps) {
                 props.onRechargePriceChange(values[0] === 'recharge')
               }
             }}
-            variant='default'
+            variant='outline'
             size='sm'
             aria-label={t('Price display mode')}
-            className='bg-muted/70 border-border/60 h-8 rounded-[11px] border p-0.5'
           >
-            <ToggleGroupItem value='standard' className='h-7 rounded-[8px] px-2.5 text-xs aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_1px_2px_rgba(0,0,0,0.08)]'>
-              {t('Standard')}
-            </ToggleGroupItem>
-            <ToggleGroupItem value='recharge' className='h-7 rounded-[8px] px-2.5 text-xs aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_1px_2px_rgba(0,0,0,0.08)]'>
-              {t('Recharge')}
-            </ToggleGroupItem>
+            <ToggleGroupItem value='standard'>{t('Standard')}</ToggleGroupItem>
+            <ToggleGroupItem value='recharge'>{t('Recharge')}</ToggleGroupItem>
           </ToggleGroup>
           <ToggleGroup
             value={[props.tokenUnit]}
@@ -175,17 +160,12 @@ export function PricingToolbar(props: PricingToolbarProps) {
                 props.onTokenUnitChange(values[0])
               }
             }}
-            variant='default'
+            variant='outline'
             size='sm'
             aria-label={t('Token unit')}
-            className='bg-muted/70 border-border/60 h-8 rounded-[11px] border p-0.5'
           >
-            <ToggleGroupItem value='M' className={SEGMENT_ITEM}>
-              /1M
-            </ToggleGroupItem>
-            <ToggleGroupItem value='K' className={SEGMENT_ITEM}>
-              /1K
-            </ToggleGroupItem>
+            <ToggleGroupItem value='M'>/1M</ToggleGroupItem>
+            <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
           </ToggleGroup>
 
           <Button
