@@ -307,3 +307,23 @@ func TestPrepareAcceptsEdgeAtTheLimit(t *testing.T) {
 		t.Fatal("1024 input at 1k target is a pass-through")
 	}
 }
+
+// TestImageFactsPixelsFollowTheAspectRatio 钉住像素折算的两种形态：
+// 放大按比例缩放面积，直出就是原面积。
+func TestImageFactsPixelsFollowTheAspectRatio(t *testing.T) {
+	cases := []struct {
+		name  string
+		facts asyncdriver.ImageFacts
+		want  int
+	}{
+		{"square upscale", asyncdriver.ImageFacts{Width: 1024, Height: 1024, TargetEdge: 2048}, 2048 * 2048},
+		{"16:9 upscale", asyncdriver.ImageFacts{Width: 1920, Height: 1080, TargetEdge: 2048}, 2048 * 1152},
+		{"pass-through", asyncdriver.ImageFacts{Width: 1920, Height: 1080, TargetEdge: 1024}, 1920 * 1080},
+		{"equal edge", asyncdriver.ImageFacts{Width: 2048, Height: 1024, TargetEdge: 2048}, 2048 * 1024},
+	}
+	for _, tc := range cases {
+		if got := tc.facts.Pixels(); got != tc.want {
+			t.Fatalf("%s: Pixels() = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -69,6 +70,29 @@ type Request struct {
 	Method  string
 	Headers map[string]string
 	Body    []byte
+	// Image 是这次请求解析出的输入尺寸与目标长边。调用方用它折算计费用的像素，
+	// 别再从 size 反推：宽高比只有原图知道。
+	Image *ImageFacts
+}
+
+// ImageFacts 是一次图片请求的尺寸事实。
+type ImageFacts struct {
+	Width      int
+	Height     int
+	TargetEdge int
+}
+
+// Pixels 返回这次会产出的像素数。
+//
+// 放大：输出保持输入宽高比，长边顶到 TargetEdge，所以按比例缩放面积。
+// 直出（TargetEdge <= 长边）：原样交付，面积就是输入面积。
+func (f ImageFacts) Pixels() int {
+	longEdge := max(f.Width, f.Height)
+	if longEdge <= 0 || f.TargetEdge <= 0 || f.TargetEdge <= longEdge {
+		return f.Width * f.Height
+	}
+	scale := float64(f.TargetEdge) / float64(longEdge)
+	return int(math.Round(float64(f.Width) * float64(f.Height) * scale * scale))
 }
 
 // TaskResult 是轮询结果的归一形态。

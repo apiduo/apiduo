@@ -31,6 +31,9 @@ type PassThrough struct {
 	ObjectKey  string
 	InputEdge  int
 	TargetEdge int
+	// Width / Height 是交付出去那张图的实际尺寸（直出时就是输入尺寸）。
+	Width  int
+	Height int
 	// Reason 只用于日志与响应，值是下面两个常量之一。
 	Reason string
 }
@@ -109,6 +112,7 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 	}
 
 	staging := driver.Staging()
+	var facts *ImageFacts
 	if staging.RequiresImage {
 		ref, size, err := readImageRequest(in.Payload)
 		if err != nil {
@@ -151,15 +155,21 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 				ObjectKey:  key,
 				InputEdge:  input.LongEdge(),
 				TargetEdge: target,
+				Width:      input.Width,
+				Height:     input.Height,
 				Reason:     reason,
 			}, nil
 		}
 		submit.Input = input
 		submit.ObjectKey = key
 		submit.TargetEdge = target
+		facts = &ImageFacts{Width: input.Width, Height: input.Height, TargetEdge: target}
 	}
 
 	request, err := driver.Submit(ctx, submit)
+	if request != nil {
+		request.Image = facts
+	}
 	return request, nil, err
 }
 

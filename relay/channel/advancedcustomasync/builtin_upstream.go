@@ -31,6 +31,9 @@ type builtinPassThrough struct {
 	Reason string
 	// InputEdge 是交付出去那张图的长边：直出没有目标尺寸，计费按它折算像素。
 	InputEdge int
+	// Width / Height 是交付出去那张图的实际尺寸，计费按 w*h 算，不再按长边平方估。
+	Width  int
+	Height int
 }
 
 // marker 是给下游看的一行记录，说明这次没有上游任务。
@@ -91,11 +94,14 @@ func (a *Adaptor) prepareBuiltin(c *gin.Context, body []byte, info *relaycommon.
 			URL:       url,
 			Reason:    pass.Reason,
 			InputEdge: pass.InputEdge,
+			Width:     pass.Width,
+			Height:    pass.Height,
 		}
 		return nil
 	}
 	a.builtin = request
 	a.builtinDriver = prepared.Driver
+	a.builtinImage = request.Image
 	return nil
 }
 

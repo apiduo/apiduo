@@ -170,3 +170,41 @@ func TestImageUsageFactsSkipCustomChannels(t *testing.T) {
 		t.Fatal("a channel without a built-in upstream must keep tokens at 0")
 	}
 }
+
+// TestImageUsageFactsUseRealPixels 钉住"按 w*h 算，不按长边平方估"。
+//
+// 1920×1080 放大到 2k，输出是 2048×1152 = 2 359 296 像素；按长边平方会算成
+// 2048² = 4 194 304，虚高 78%。输入尺寸在准备阶段就量过，没理由再估。
+func TestImageUsageFactsUseRealPixels(t *testing.T) {
+	t.Run("upscale keeps the aspect ratio", func(t *testing.T) {
+		adaptor := &Adaptor{
+			config:       &kitdto.AdvancedAsyncConfig{Upstream: "mps", Protocol: "images"},
+			builtinImage: &asyncdriver.ImageFacts{Width: 1920, Height: 1080, TargetEdge: 2048},
+		}
+		tokens, edge, passThrough, ok := adaptor.imageUsageFacts(map[string]any{"size": "2k"})
+		if !ok || passThrough || edge != 1920 {
+			t.Fatalf("ok=%v pass=%v edge=%d", ok, passThrough, edge)
+		}
+		// 2 359 296 / 256
+		if tokens != 9216 {
+			t.Fatalf("tokens = %v, want 9216", tokens)
+		}
+	})
+
+	t.Run("pass-through bills the delivered area", func(t *testing.T) {
+		adaptor := &Adaptor{
+			config: &kitdto.AdvancedAsyncConfig{Upstream: "mps", Protocol: "images"},
+			builtinPassThrough: &builtinPassThrough{
+				URL: "u", InputEdge: 1920, Width: 1920, Height: 1080,
+			},
+		}
+		tokens, _, passThrough, ok := adaptor.imageUsageFacts(map[string]any{"size": "1k"})
+		if !ok || !passThrough {
+			t.Fatalf("ok=%v pass=%v", ok, passThrough)
+		}
+		// 2 073 600 / 256
+		if tokens != 8100 {
+			t.Fatalf("tokens = %v, want 8100", tokens)
+		}
+	})
+}

@@ -45,6 +45,8 @@ type Adaptor struct {
 	// builtinPassThrough 非 nil 时这次请求不调上游：输入已转存，交付就是它。
 	// 它和 builtin 互斥，两个都为 nil 表示走"自定义"那一支。
 	builtinPassThrough *builtinPassThrough
+	// builtinImage 是准备阶段量到的输入尺寸与目标长边，计费按 w*h 折算像素。
+	builtinImage *asyncdriver.ImageFacts
 	// pollKey 是轮询时用的渠道 key，FetchTask 与 ParseTaskResult 是同一次
 	// 轮询的两步，用它把产物换成 24h 链接。
 	pollKey string
@@ -285,6 +287,15 @@ func (a *Adaptor) imageUsageFacts(decoded any) (tokens float64, edge int, passTh
 	if a.builtinPassThrough != nil {
 		edge = a.builtinPassThrough.InputEdge
 		passThrough = true
+		if a.builtinPassThrough.Width > 0 && a.builtinPassThrough.Height > 0 {
+			pixels := a.builtinPassThrough.Width * a.builtinPassThrough.Height
+			return float64(pixels) / imageTokensPerPixel, edge, passThrough, true
+		}
+	} else if a.builtinImage != nil && a.builtinImage.Width > 0 && a.builtinImage.Height > 0 {
+		// 输入尺寸在准备阶段已经量过，输出保持宽高比、长边顶到目标——像素
+		// 就是缩放过后的面积，比按长边平方估准，16:9 那种能差 78%。
+		edge = max(a.builtinImage.Width, a.builtinImage.Height)
+		return float64(a.builtinImage.Pixels()) / imageTokensPerPixel, edge, false, true
 	} else {
 		size, _ := kitdto.AdvancedAsyncStringAt(decoded, []string{"size"})
 		resolved, err := asyncdriver.ParseTargetEdge(size)
