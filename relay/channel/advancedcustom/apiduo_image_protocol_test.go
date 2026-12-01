@@ -732,9 +732,9 @@ func TestEmptyImageDataKeepsChatContentShape(t *testing.T) {
 	}
 }
 
-// 非 gemini 上游同样回填交付像素：上游自己的 size 字段仍然丢弃。
-// duck 实测 size=1024x1024 给 1295x1214，不回填客户端就只能猜。
-func TestDecodeImageResponseAnnotatesDeliveredSize(t *testing.T) {
+// 产物像素不进回包：decode 不注解，encode 不出现 size 键。
+// 上游自己的 size 字段同样丢弃（§5.1）。真实宽高只用于网关内部校验。
+func TestDecodeImageResponseDropsDeliveredSize(t *testing.T) {
 	blob := testPNGImage(t, 1295, 1214)
 	raw, err := json.Marshal(map[string]any{
 		"created": 1730000000,
@@ -750,8 +750,8 @@ func TestDecodeImageResponseAnnotatesDeliveredSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := decoded.Data[0].Extras["size"]; got != "1295x1214" {
-		t.Fatalf("size = %v, want the delivered 1295x1214", got)
+	if got, exists := decoded.Data[0].Extras["size"]; exists {
+		t.Fatalf("decoded item must not carry a size: %v", got)
 	}
 
 	body, err := encodeImageResponse(decoded, nil)
@@ -763,8 +763,8 @@ func TestDecodeImageResponseAnnotatesDeliveredSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := envelope["data"].([]any)[0].(map[string]any)
-	if entry["size"] != "1295x1214" {
-		t.Fatalf("envelope size = %v, want 1295x1214", entry["size"])
+	if got, exists := entry["size"]; exists {
+		t.Fatalf("envelope must not carry a size: %v", got)
 	}
 
 	// URL 引用没有字节可读：不填，不猜。

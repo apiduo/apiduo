@@ -117,12 +117,9 @@ func decodeImageResponse(raw []byte) (*imageResponse, error) {
 		if revised, ok := object["revised_prompt"]; ok {
 			item.Extras["revised_prompt"] = revised
 		}
-		// 上游的 size / model / size_applied 一律不回显（§5.1）；但交付字节里的
-		// 宽高要回填 —— 客户端传 1024x1024、上游实际给 1295x1214（duck 实测），
-		// 不回就是让客户端以为尺寸精确生效了。URL 引用没有字节，不填。
-		if width, height, ok := imagePixelSize(item.B64JSON); ok {
-			item.Extras["size"] = fmt.Sprintf("%dx%d", width, height)
-		}
+		// 上游与产物的 size / model / size_applied 一律不回显（§5.1）。裸 size 是
+		// 三选一里的错误项：没有 size_requested / size_applied 配套时，客户端分不清
+		// 它是产物事实还是请求意图。产物真实宽高只用于网关内部校验，不进回包。
 		result.Data = append(result.Data, item)
 	}
 	return result, nil
@@ -799,12 +796,8 @@ func decodeGeminiImageResponse(raw []byte, fallbackCreated int64) (*imageRespons
 			if !strings.HasPrefix(strings.ToLower(part.InlineData.MimeType), "image/") {
 				continue
 			}
+			// 产物真实宽高不进回包（裸 size 是陷阱，口径同 decodeImageResponse）。
 			item := imageResponseItem{B64JSON: part.InlineData.Data}
-			// size 是入站契约的另一半：客户端传 size=2048x2048，上游实际给
-			// 2752x1536 时必须能看到真实像素，否则「size <=> 档位」只有去的方向。
-			if width, height, ok := imagePixelSize(part.InlineData.Data); ok {
-				item.Extras = map[string]any{"size": fmt.Sprintf("%dx%d", width, height)}
-			}
 			items = append(items, item)
 		}
 	}

@@ -8,7 +8,7 @@
 | 项 | 值 |
 |---|---|
 | 主机 | `core-4` @ 110.42.51.129，125 GB RAM / 902 GB 盘 |
-| 入口 | nginx `server_name jieapi.cn` → `http://127.0.0.1:3000`，**单上游，无备节点** |
+| 入口 | nginx `server_name jieapi.cn` → `http://127.0.0.1:3000`，**单上游，无备节点**；2026-12-01 起前置七层反代 `64.81.112.31`（东京） |
 | 容器 | `jieapi-cn-apiduo`，compose 项目 `apiduo-cn`（目录名），`restart=always` |
 | 数据 | MySQL `jieapi-master-cn`（宿主 `127.0.0.1:3306`）、Redis db8（宿主 `6379`）、CH `new_api_logs`（容器 `clickhouse`） |
 | 规模 | 1887 用户 / 41 张实表 / CH 2350 万行 / 峰值约 3400 请求每小时 |
@@ -31,6 +31,18 @@ sed -i 's#apiduo:[0-9.]*#apiduo:<tag>#' docker-compose.yml
 docker-compose config -q && docker-compose up -d apiduo
 curl -s http://127.0.0.1:3000/api/status | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['version'])"
 ```
+
+**第 4 步：入站真实 IP 还原（一次性，与本次升级一起做）。** 源站不加 `real_ip`，`$remote_addr`
+与 `ClientIP()` 会恒为反代地址，令牌 `allow_ips` 失真。这一步在**仓库侧**执行，脚本经
+`bash -s` 送进 core-4：
+
+```bash
+ssh jump "ssh core-4 bash -s -- 64.81.112.31" < apply-real-ip.sh
+```
+
+脚本幂等（已存在则只 reload），末尾会自动打印 reload 后最近 10 条请求的来源地址：
+应是长尾分布；若仍是 `64.81.112.31`，说明边缘回源没带 `X-Forwarded-For`，
+`real_ip` 无从还原，需改边缘或启用 PROXY protocol。通用判据见 `docs/apiduo/proxy-trust.md`。
 
 ## 四个坑
 

@@ -358,8 +358,8 @@ func TestGeminiSizeRoundTripThroughResponse(t *testing.T) {
 			t.Fatalf("%dx%d: encode: %v", w, h, err)
 		}
 		entry := decodeGeminiPlanBody(t, body)["data"].([]any)[0].(map[string]any)
-		if want := fmt.Sprintf("%dx%d", w, h); entry["size"] != want {
-			t.Fatalf("round trip: size = %v, want %s", entry["size"], want)
+		if echoed, ok := entry["size"]; ok {
+			t.Fatalf("round trip: size must not be echoed, got %v", echoed)
 		}
 	}
 }
@@ -427,7 +427,7 @@ func geminiImageEnvelope(t *testing.T, blob []byte) []byte {
 
 // 回包必须带真实像素：size -> (aspectRatio, imageSize) 只有去的方向不够，
 // 客户端要能看见上游实际给了什么。
-func TestGeminiResponseCarriesDeliveredSize(t *testing.T) {
+func TestGeminiResponseDoesNotEchoDeliveredSize(t *testing.T) {
 	blob := testPNGImage(t, 1376, 768)
 
 	response, err := decodeGeminiImageResponse(geminiImageEnvelope(t, blob), 0)
@@ -443,11 +443,11 @@ func TestGeminiResponseCarriesDeliveredSize(t *testing.T) {
 		t.Fatalf("data = %#v", data)
 	}
 	entry := data[0].(map[string]any)
-	if entry["size"] != "1376x768" {
-		t.Fatalf("size = %v, want 1376x768", entry["size"])
+	if echoed, ok := entry["size"]; ok {
+		t.Fatalf("size must not be echoed, got %v", echoed)
 	}
 	if entry["b64_json"] == "" {
-		t.Fatal("b64_json must survive the size annotation")
+		t.Fatal("b64_json must survive without the size annotation")
 	}
 }
 
