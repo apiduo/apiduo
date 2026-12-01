@@ -501,9 +501,9 @@
     "Requests above this are rejected locally": "超过此值的请求在本地直接拒绝",
     "Max input edge": "输入长边上限",
     "Max input bytes": "输入体积上限",
-    "0 disables the check": "0 表示不检查",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS 需要存储桶：上游只从 COS 读取对象",
     "MPS needs the bucket region": "MPS 需要桶所在地域",
-    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "输入长边超过此值时拒绝。0 表示不检查。"
+    "Leave empty to use the driver default (8192). 0 disables the check.": "留空使用驱动默认值（8192）。填 0 表示不检查。",
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "留空使用驱动默认值（10 MB）。填 0 表示不检查。"
   }
 }

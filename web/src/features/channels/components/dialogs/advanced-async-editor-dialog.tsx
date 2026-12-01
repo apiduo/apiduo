@@ -509,7 +509,7 @@ export function AdvancedAsyncEditorDialog({
                     <Field
                       label={t('Max input edge')}
                       hint={t(
-                        'Reject inputs whose long edge exceeds this value. 0 disables the check.'
+                        'Leave empty to use the driver default (8192). 0 disables the check.'
                       )}
                     >
                       <input
@@ -529,7 +529,9 @@ export function AdvancedAsyncEditorDialog({
                     </Field>
                     <Field
                       label={t('Max input bytes')}
-                      hint={t('0 disables the check')}
+                      hint={t(
+                        'Leave empty to use the driver default (10 MB). 0 disables the check.'
+                      )}
                     >
                       <input
                         type='number'

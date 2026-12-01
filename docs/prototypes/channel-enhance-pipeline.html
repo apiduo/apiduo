@@ -206,7 +206,7 @@
           <ul class="flow" id="flow"></ul>
           <div class="verdict" id="verdict"></div>
           <p class="hint">
-            尺寸只在「确定性」步骤上换算：读输入长边 → 算倍数 → 吸附档位 → 超了就缩。生成式步骤直接按目标重画。
+            这一栏是管理视角，客户端看不到。尺寸只在「确定性」步骤上换算：读输入长边 → 算倍数 → 吸附档位 → 超了就缩。生成式步骤直接按目标重画。
           </p>
         </div>
       </div>
@@ -356,11 +356,11 @@
     setFlow(rows);
 
     if(failed){
-      setVerdict("bad", '返回 <b>400</b>：中间步骤超出能力，不降档交付。');
+      setVerdict("bad", '返回 <b>400</b>：中间步骤超出能力，不降档交付。客户端只收到错误码。');
     } else if(edge < target){
-      setVerdict("warn", '交付 <b>'+edge+'</b> 低于目标 <b>'+target+'</b>：标 <b>capped</b>，不能假装 exact。');
+      setVerdict("bad", '返回 <b>400</b>：链路最多到 <b>'+edge+'</b>，达不到 <b>'+target+'</b>。不静默给小图。');
     } else {
-      setVerdict("ok", '交付 <b>'+edge+'</b>，标 <b>exact</b>。实际发上游 <b>'+calls+' 次</b>，客户计费 1 次。');
+      setVerdict("ok", '交付 <b>'+edge+'</b>（尺寸达标）。实际发上游 <b>'+calls+' 次</b>，客户计费 1 次。客户端只收到 <b>data[]</b>。');
     }
   }
 

@@ -192,3 +192,40 @@ func TestParseResultNormalizes(t *testing.T) {
 		t.Fatalf("got %s", processing.Status)
 	}
 }
+
+// TestLimitsDefaultToUpstreamFacts 钉住"上限由驱动给，渠道不必手填"。
+//
+// 这两个数是上游与产品的事实，不是运营的决策：漏配就应该按默认值生效，
+// 而不是变成"不设防"。显式写 0 仍然可以关掉，这是唯一的三态表达。
+func TestLimitsDefaultToUpstreamFacts(t *testing.T) {
+	var cfg Config
+	cfg.Defaults()
+	if got := cfg.MaxEdge(); got != DefaultMaxInputEdge {
+		t.Fatalf("default edge = %d, want %d", got, DefaultMaxInputEdge)
+	}
+	if got := cfg.MaxBytes(); got != DefaultMaxInputBytes {
+		t.Fatalf("default bytes = %d, want %d", got, DefaultMaxInputBytes)
+	}
+
+	zeroEdge, zeroBytes := 0, int64(0)
+	cfg.MaxInputEdge, cfg.MaxInputBytes = &zeroEdge, &zeroBytes
+	if cfg.MaxEdge() != 0 || cfg.MaxBytes() != 0 {
+		t.Fatalf("an explicit 0 must disable the check, got edge=%d bytes=%d", cfg.MaxEdge(), cfg.MaxBytes())
+	}
+
+	edge, bytesLimit := 4096, int64(1<<20)
+	cfg.MaxInputEdge, cfg.MaxInputBytes = &edge, &bytesLimit
+	if cfg.MaxEdge() != 4096 || cfg.MaxBytes() != 1<<20 {
+		t.Fatalf("an explicit value must win, got edge=%d bytes=%d", cfg.MaxEdge(), cfg.MaxBytes())
+	}
+}
+
+// TestValidateRejectsNegativeLimits 钉住负数在保存期就被拦下。
+func TestValidateRejectsNegativeLimits(t *testing.T) {
+	negative := -1
+	cfg := Config{Bucket: "b", Region: "r", MaxInputEdge: &negative}
+	cfg.Defaults()
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("a negative limit must fail validation")
+	}
+}

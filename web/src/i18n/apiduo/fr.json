@@ -413,9 +413,9 @@
     "Requests above this are rejected locally": "Au-delà, la requête est refusée localement",
     "Max input edge": "Bord d'entrée maximal",
     "Max input bytes": "Taille d'entrée maximale",
-    "0 disables the check": "0 désactive le contrôle",
     "MPS needs a bucket: the upstream only reads objects from COS": "MPS exige un bucket : le service amont ne lit que des objets COS",
     "MPS needs the bucket region": "MPS exige la région du bucket",
-    "Reject inputs whose long edge exceeds this value. 0 disables the check.": "Rejette les entrées dont le grand côté dépasse cette valeur. 0 désactive le contrôle."
+    "Leave empty to use the driver default (8192). 0 disables the check.": "Laisser vide pour la valeur par défaut du pilote (8192). 0 désactive le contrôle.",
+    "Leave empty to use the driver default (10 MB). 0 disables the check.": "Laisser vide pour la valeur par défaut du pilote (10 Mo). 0 désactive le contrôle."
   }
 }

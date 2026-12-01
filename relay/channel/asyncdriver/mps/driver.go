@@ -18,15 +18,43 @@ import (
 // 版本、host、状态词表——都不在这里：它们换账号也不变，写进配置只会多一处
 // 可以填错的地方。
 type Config struct {
-	Bucket        string  `json:"bucket"`
-	Region        string  `json:"region"`
-	OutputBucket  string  `json:"output_bucket,omitempty"`
-	OutputRegion  string  `json:"output_region,omitempty"`
-	ObjectPrefix  string  `json:"object_prefix,omitempty"`
-	SRType        string  `json:"sr_type,omitempty"`
-	PercentMax    float64 `json:"percent_max,omitempty"`
-	MaxInputEdge  int     `json:"max_input_edge,omitempty"`
-	MaxInputBytes int64   `json:"max_input_bytes,omitempty"`
+	Bucket       string  `json:"bucket"`
+	Region       string  `json:"region"`
+	OutputBucket string  `json:"output_bucket,omitempty"`
+	OutputRegion string  `json:"output_region,omitempty"`
+	ObjectPrefix string  `json:"object_prefix,omitempty"`
+	SRType       string  `json:"sr_type,omitempty"`
+	PercentMax   float64 `json:"percent_max,omitempty"`
+	// MaxInputEdge / MaxInputBytes 是**覆盖值**：留空（nil）用下面的驱动默认，
+	// 显式写 0 才表示不检查。指针是为了把"没填"和"填了 0"分开——用零值表达
+	// 三态，运营就没法关掉默认限制。
+	MaxInputEdge  *int   `json:"max_input_edge,omitempty"`
+	MaxInputBytes *int64 `json:"max_input_bytes,omitempty"`
+}
+
+const (
+	// DefaultMaxInputBytes 是上游对单图体积的硬上限（官方「使用限制」：图片处理
+	// 单图 ≤ 10 MB）。超过它上游必拒，与其上传完再被拒，不如在这里挡掉。
+	DefaultMaxInputBytes int64 = 10 << 20
+	// DefaultMaxInputEdge 取我们能卖的最大档（8k = 8192）。它守的是成本而不是
+	// 上游能力：再大的输入只会走直出，整份写进桶换一个没人要的文件。
+	DefaultMaxInputEdge = 8192
+)
+
+// MaxEdge 返回生效的输入长边上限，0 表示不检查。
+func (c Config) MaxEdge() int {
+	if c.MaxInputEdge == nil {
+		return DefaultMaxInputEdge
+	}
+	return *c.MaxInputEdge
+}
+
+// MaxBytes 返回生效的输入体积上限，0 表示不检查。
+func (c Config) MaxBytes() int64 {
+	if c.MaxInputBytes == nil {
+		return DefaultMaxInputBytes
+	}
+	return *c.MaxInputBytes
 }
 
 // Defaults 填充可选字段。集中在一处，避免 Submit 里散落一串 if。
@@ -59,7 +87,7 @@ func (c *Config) Validate() error {
 	if c.PercentMax < PercentMin || c.PercentMax > PercentMax {
 		return fmt.Errorf("mps.percent_max must be within [%.1f, %.1f]", PercentMin, PercentMax)
 	}
-	if c.MaxInputEdge < 0 || c.MaxInputBytes < 0 {
+	if (c.MaxInputEdge != nil && *c.MaxInputEdge < 0) || (c.MaxInputBytes != nil && *c.MaxInputBytes < 0) {
 		return fmt.Errorf("mps limits must not be negative")
 	}
 	return nil
@@ -99,8 +127,8 @@ func (d *Driver) Staging() asyncdriver.Staging {
 	return asyncdriver.Staging{
 		RequiresImage: true,
 		Prefix:        d.cfg.ObjectPrefix,
-		MaxBytes:      d.cfg.MaxInputBytes,
-		MaxEdge:       d.cfg.MaxInputEdge,
+		MaxBytes:      d.cfg.MaxBytes(),
+		MaxEdge:       d.cfg.MaxEdge(),
 		Bucket:        d.cfg.Bucket,
 		Region:        d.cfg.Region,
 	}
