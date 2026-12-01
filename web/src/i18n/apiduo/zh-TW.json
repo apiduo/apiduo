@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Found a legacy system notice": "發現 1 條舊「系統公告」",
+    "Import as announcement": "匯入為公告",
+    "Imported as an announcement": "已匯入為公告",
+    "Importing…": "正在匯入…",
+    "Import failed": "匯入失敗",
     "Loading…": "正在載入…",
     "Display not enabled": "大屏未啟用",
     "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "請在「系統設定 → 內容 → 公告」產生大屏密鑰，再用帶密鑰的連結開啟本頁。",

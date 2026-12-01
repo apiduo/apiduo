@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Found a legacy system notice": "发现 1 条旧「系统公告」",
+    "Import as announcement": "导入为公告",
+    "Imported as an announcement": "已导入为公告",
+    "Importing…": "正在导入…",
+    "Import failed": "导入失败",
     "Loading…": "正在加载…",
     "Display not enabled": "大屏未启用",
     "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "请在「系统设置 → 内容 → 公告」生成大屏密钥，再用带密钥的链接打开本页。",

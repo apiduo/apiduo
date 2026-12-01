@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Megaphone, Rss } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
@@ -17,7 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { AnnouncementTimeline } from '@/features/dashboard/components/overview/announcement-timeline'
 import type { AnnouncementItem } from '@/features/dashboard/types'
-import { getAnnouncementArchive } from '@/lib/api'
+import { api, getAnnouncementArchive } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 /* APIDUO:announcement:BEGIN */
@@ -79,9 +80,52 @@ function typeLabel(type: string | undefined): string {
  * 不做服务端筛选：一年不到 120 条，一次取回 200 条在前端筛，比给筛选再开
  * 一组查询参数简单。超过这个规模再说。
  */
+/* APIDUO:notice-merge:BEGIN */
+const LEGACY_DISMISSED_KEY = 'apiduo:legacy-notice-dismissed'
+/* APIDUO:notice-merge:END */
+
 export function AnnouncementsPage() {
   const { t } = useTranslation()
   const [filter, setFilter] = useState<Filter>('all')
+  /* APIDUO:notice-merge:BEGIN */
+  // 旧的单条「系统公告」：读到非空且未导入时，给一次性的导入入口。
+  const queryClient = useQueryClient()
+  const [dismissed, setDismissed] = useState(
+    () => localStorage.getItem(LEGACY_DISMISSED_KEY) === '1'
+  )
+  const [importing, setImporting] = useState(false)
+  const { data: legacy } = useQuery({
+    queryKey: ['legacy-notice'],
+    staleTime: 1000 * 60 * 5,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get('/api/announcements/legacy-notice')
+      return (response.data?.data ?? { notice: '', imported: false }) as {
+        notice: string
+        imported: boolean
+      }
+    },
+  })
+
+  const handleImportLegacy = async () => {
+    setImporting(true)
+    try {
+      await api.post('/api/announcements/import-notice')
+      toast.success(t('Imported as an announcement'))
+      setDismissed(true)
+      await queryClient.invalidateQueries({ queryKey: ['announcement-archive'] })
+    } catch {
+      toast.error(t('Import failed'))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const dismissLegacy = () => {
+    localStorage.setItem(LEGACY_DISMISSED_KEY, '1')
+    setDismissed(true)
+  }
+  /* APIDUO:notice-merge:END */
 
   const { data, isLoading } = useQuery({
     queryKey: ['announcement-archive'],
@@ -153,6 +197,30 @@ export function AnnouncementsPage() {
         </Button>
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
+        {/* APIDUO:notice-merge:BEGIN */}
+        {legacy?.notice && !legacy.imported && !dismissed && (
+          <div className='border-primary/40 bg-primary/5 mb-4 rounded-lg border border-dashed p-4'>
+            <p className='text-primary text-sm font-medium'>
+              {t('Found a legacy system notice')}
+            </p>
+            <p className='text-muted-foreground mt-2 max-h-24 overflow-y-auto font-mono text-xs whitespace-pre-wrap'>
+              {legacy.notice}
+            </p>
+            <div className='mt-3 flex gap-2'>
+              <Button
+                size='sm'
+                onClick={handleImportLegacy}
+                disabled={importing}
+              >
+                {importing ? t('Importing…') : t('Import as announcement')}
+              </Button>
+              <Button size='sm' variant='ghost' onClick={dismissLegacy}>
+                {t('Ignore')}
+              </Button>
+            </div>
+          </div>
+        )}
+        {/* APIDUO:notice-merge:END */}
         {/* 三个条件互斥，用 && 而不是嵌套三元：一屏里只有一个分支成立，
             写成 ?: 嵌套后很难看出到底有几层 */}
         {isLoading && (

@@ -115,6 +115,12 @@ func registerApiduoAnnouncement(g *gin.RouterGroup) {
 	{
 		group.GET("", controller.ListAnnouncements)
 		group.POST("", controller.CreateAnnouncement)
+		/* APIDUO:notice-merge:BEGIN */
+		// 旧「系统公告」的收口：读一次原文决定要不要显示导入条，导入是一次性动作。
+		// 放在 root 组里 —— 公告页本来就只有 root 能进。
+		group.GET("/legacy-notice", controller.GetLegacyNotice)
+		group.POST("/import-notice", controller.ImportLegacyNotice)
+		/* APIDUO:notice-merge:END */
 		group.PATCH("/:id", controller.UpdateAnnouncement)
 		group.DELETE("/:id", controller.DeleteAnnouncement)
 	}

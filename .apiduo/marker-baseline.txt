@@ -59,8 +59,6 @@
 16	web/src/features/dashboard/section-registry.tsx
 4	web/src/features/keys/components/data-table-row-actions.tsx
 12	web/src/features/models/lib/model-form.ts
-4	web/src/features/pricing/__tests__/model-cards.test.tsx
-8	web/src/features/pricing/__tests__/pricing-controls.test.tsx
 13	web/src/features/pricing/__tests__/sorting.test.ts
 22	web/src/features/pricing/components/model-card-grid.tsx
 28	web/src/features/pricing/components/model-details-api.tsx
@@ -68,7 +66,6 @@
 27	web/src/features/pricing/components/pricing-table.tsx
 15	web/src/features/pricing/components/search-bar.tsx
 18	web/src/features/pricing/constants.ts
-4	web/src/features/pricing/hooks/use-pricing-data.ts
 18	web/src/features/pricing/types.ts
 5	web/src/features/redemption-codes/components/__tests__/redemptions-export.test.tsx
 1	web/src/features/security/components/dialogs/access-token-create-dialog.tsx
@@ -81,7 +78,6 @@
 12	web/src/features/system-settings/models/__tests__/group-settings.test.tsx
 11	web/src/features/system-settings/models/upstream-ratio-sync-columns.tsx
 1	web/src/features/system-settings/types.ts
-10	web/src/features/system-update/use-system-update.ts
 1	web/src/features/task-plugins/__tests__/enabled-option.test.ts
 1	web/src/features/usage-logs/audit/components/audit-log-details-dialog.tsx
 3	web/src/features/usage-logs/components/__tests__/cost-display.test.tsx
