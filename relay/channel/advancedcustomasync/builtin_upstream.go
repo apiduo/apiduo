@@ -29,6 +29,8 @@ import (
 type builtinPassThrough struct {
 	URL    string
 	Reason string
+	// InputEdge 是交付出去那张图的长边：直出没有目标尺寸，计费按它折算像素。
+	InputEdge int
 }
 
 // marker 是给下游看的一行记录，说明这次没有上游任务。
@@ -85,7 +87,11 @@ func (a *Adaptor) prepareBuiltin(c *gin.Context, body []byte, info *relaycommon.
 		if url == "" {
 			return taskError(errors.New("could not sign the pass-through object"), "upstream_prepare_failed", http.StatusBadGateway)
 		}
-		a.builtinPassThrough = &builtinPassThrough{URL: url, Reason: pass.Reason}
+		a.builtinPassThrough = &builtinPassThrough{
+			URL:       url,
+			Reason:    pass.Reason,
+			InputEdge: pass.InputEdge,
+		}
 		return nil
 	}
 	a.builtin = request

@@ -169,10 +169,10 @@
                   <span class="txt" id="enhTxt"></span>
                 </label>
               </div>
-              <label>最大输出</label>
+              <label>输出上限</label>
               <div class="inline">
-                <input type="number" id="maxOut" value="4096" step="128" min="256" max="16384" />
-                <span class="unit">px · 分发时按此过滤渠道</span>
+                <input type="number" id="limit" value="4096" step="128" min="256" max="16384" />
+                <span class="unit">px · 超过就直接拒绝，不发上游</span>
               </div>
             </div>
 
@@ -205,6 +205,7 @@
           </div>
           <ul class="flow" id="flow"></ul>
           <div class="verdict" id="verdict"></div>
+          <p class="hint" id="capHint" style="margin-top:8px"></p>
           <p class="hint">
             这一栏是管理视角，客户端看不到。尺寸只在「确定性」步骤上换算：读输入长边 → 算倍数 → 吸附档位 → 超了就缩。生成式步骤直接按目标重画。
           </p>
@@ -225,7 +226,7 @@
 
   var chain = {
     enabled: true,
-    maxOut: 4096,
+    limit: 4096,
     steps: [
       { model:"super-resolution", sizeMode:"target", cap:2048 }
     ]
@@ -235,12 +236,13 @@
     enh: document.getElementById("enh"),
     enhTxt: document.getElementById("enhTxt"),
     assumeBase: document.getElementById("assumeBase"),
-    maxOut: document.getElementById("maxOut"),
+    limit: document.getElementById("limit"),
     chain: document.getElementById("chain"),
     addStep: document.getElementById("addStep"),
     target: document.getElementById("target"),
     flow: document.getElementById("flow"),
-    verdict: document.getElementById("verdict")
+    verdict: document.getElementById("verdict"),
+    capHint: document.getElementById("capHint")
   };
 
   function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
@@ -284,7 +286,7 @@
       }).join("");
     }
     el.addStep.disabled = chain.steps.length >= 2 || !on;
-    el.maxOut.disabled = !on;
+    el.limit.disabled = !on;
     el.enhTxt.textContent = on ? "已启用" : "未启用：行为与今天一致";
   }
 
@@ -298,21 +300,24 @@
 
     rows.push({cls:"on", h:"请求受理", d:'model <code>seedream-4-5</code> · size <code>'+target+'</code>'});
 
+    if(on && target > chain.limit){
+      rows.push({cls:"bad", h:"输出上限", d:'目标 <code>'+target+'</code> > 上限 <code>'+chain.limit+'</code>，<b>不发上游</b>'});
+      setFlow(rows);
+      setVerdict("bad", '零成本拒绝，换下一条渠道。全组上限都不够才 400，文案直接写 <b>'+chain.limit+'</b>。');
+      renderCapHint(base);
+      return;
+    }
+
     if(!on){
-      if(target <= base){
-        rows.push({cls:"ok", h:"生图", d:'派发 <code>'+target+'</code>，直接交付'});
-        setFlow(rows);
-        setVerdict("ok", '交付 <b>'+target+'</b>，标 <b>exact</b>。编排未启用。');
-      } else {
-        rows.push({cls:"bad", h:"无可用路径", d:'生图实际出 <code>'+base+'</code>，编排未启用'});
-        setFlow(rows);
-        setVerdict("bad", '返回 <b>400</b>：这条渠道最大 <b>'+base+'</b>，不降档交付。');
-      }
+      rows.push({cls:"ok", h:"生图", d:'派发 <code>'+target+'</code> → 上游返回 <code>'+base+'</code>'});
+      setFlow(rows);
+      setVerdict("ok", '交付 <b>'+base+'</b>。编排未启用，上游给多少就交付多少——与今天完全一致。');
+      renderCapHint(base);
       return;
     }
 
     var T0 = Math.min(target, base);
-    rows.push({cls:"ok", h:"生图", d:'派发 <code>'+T0+'</code>'+(T0<target?'（受上限约束）':'')+' → 产出 <code>'+T0+'</code>'});
+    rows.push({cls:"ok", h:"生图", d:'派发 <code>'+T0+'</code>'+(T0<target?'（上游只出到这么多）':'')+' → 产出 <code>'+T0+'</code>'});
     edge = T0;
     var calls = 1;
 
@@ -353,15 +358,24 @@
       }
     });
 
-    setFlow(rows);
-
-    if(failed){
-      setVerdict("bad", '返回 <b>400</b>：中间步骤超出能力，不降档交付。客户端只收到错误码。');
-    } else if(edge < target){
-      setVerdict("bad", '返回 <b>400</b>：链路最多到 <b>'+edge+'</b>，达不到 <b>'+target+'</b>。不静默给小图。');
+    if(failed || edge < target){
+      rows.push({cls:"bad", h:"本渠道不足", d:'最多到 <code>'+edge+'</code>，达不到 <code>'+target+'</code>'});
+      setVerdict("bad", '本渠道判「不足」，<b>换下一条渠道重试</b>，不封禁本渠道。已付 <b>'+calls+'</b> 次上游；全组都不行才 400，文案带上实测上限 <b>'+edge+'</b>。');
     } else {
       setVerdict("ok", '交付 <b>'+edge+'</b>（尺寸达标）。实际发上游 <b>'+calls+' 次</b>，客户计费 1 次。客户端只收到 <b>data[]</b>。');
     }
+
+    renderCapHint(base);
+  }
+
+  function renderCapHint(base){
+    var hasDet = chain.steps.some(function(s){
+      var m = modelOf(s.model);
+      return m.det && s.sizeMode !== "none";
+    });
+    var maxScale = (chain.enabled && hasDet) ? 4 : 1;
+    el.capHint.innerHTML = '上限 <code>'+chain.limit+'</code> 是<b>拒绝阈值</b>：超过就不接，零成本。实际能到多少仍由产物决定（<code>'+base+'×'+maxScale+'='+(base*maxScale)+'</code>）。'+
+      '两个数不一致时，产物闸会替你发现——代价是一次已经付过的生图。';
   }
 
   function setFlow(rows){
@@ -402,7 +416,7 @@
 
   el.enh.addEventListener("change", function(){ chain.enabled = el.enh.checked; renderAll(); });
   el.assumeBase.addEventListener("input", simulate);
-  el.maxOut.addEventListener("input", function(){ chain.maxOut = Math.max(256, parseInt(el.maxOut.value||"4096",10)); simulate(); });
+  el.limit.addEventListener("input", function(){ chain.limit = Math.max(256, parseInt(el.limit.value||"4096",10)); simulate(); });
   el.target.addEventListener("input", simulate);
 
   el.addStep.addEventListener("click", function(){

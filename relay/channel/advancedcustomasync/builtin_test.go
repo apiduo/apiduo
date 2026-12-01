@@ -1,6 +1,7 @@
 package advancedcustomasync
 
 import (
+	"encoding/json"
 	"io"
 	"testing"
 
@@ -109,5 +110,63 @@ func TestPassThroughDeliversWithoutUpstreamCall(t *testing.T) {
 	}
 	if parsed.UpstreamTaskID != "" {
 		t.Fatalf("a pass-through has no upstream task id, got %q", parsed.UpstreamTaskID)
+	}
+}
+
+// TestImageUsageFactsFollowTheTargetEdge 钉住"像素/256"这条计价口径。
+//
+// 内置超分上游不回报用量，像素就是它的用量：1k→4096、2k→16384、4k→65536、
+// 8k→262144 token。直出时没有目标尺寸，按交付出去那张图的长边算。
+func TestImageUsageFactsFollowTheTargetEdge(t *testing.T) {
+	cases := []struct {
+		name   string
+		body   string
+		pass   *builtinPassThrough
+		tokens float64
+		edge   int
+	}{
+		{name: "1k", body: `{"size":"1k"}`, tokens: 4096, edge: 1024},
+		{name: "2k", body: `{"size":"2k"}`, tokens: 16384, edge: 2048},
+		// 像素写法必须是 WxH（裸数字不是合法 size），长边取 max。
+		{name: "4k pixels", body: `{"size":"4096x2304"}`, tokens: 65536, edge: 4096},
+		{name: "8k", body: `{"size":"8k"}`, tokens: 262144, edge: 8192},
+		{
+			name:   "pass-through uses the delivered edge",
+			body:   `{"size":"1k"}`,
+			pass:   &builtinPassThrough{URL: "u", InputEdge: 2048},
+			tokens: 16384,
+			edge:   2048,
+		},
+		{name: "unusable size falls back to 1k", body: `{"size":"16:9"}`, tokens: 4096, edge: 1024},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			adaptor := &Adaptor{
+				config:             &kitdto.AdvancedAsyncConfig{Upstream: "mps", Protocol: "images"},
+				builtinPassThrough: tc.pass,
+			}
+			var decoded any
+			if err := json.Unmarshal([]byte(tc.body), &decoded); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			tokens, edge, _, ok := adaptor.imageUsageFacts(decoded)
+			if !ok {
+				t.Fatal("image facts must be published for a built-in upstream")
+			}
+			if tokens != tc.tokens || edge != tc.edge {
+				t.Fatalf("got tokens=%v edge=%d, want tokens=%v edge=%d", tokens, edge, tc.tokens, tc.edge)
+			}
+		})
+	}
+}
+
+// TestImageUsageFactsSkipCustomChannels 钉住"自定义报文的渠道不受影响"：
+// 它们没有像素口径，发 tokens=0 让按次表达式照常工作。
+func TestImageUsageFactsSkipCustomChannels(t *testing.T) {
+	adaptor := &Adaptor{config: &kitdto.AdvancedAsyncConfig{Protocol: "images"}}
+	var decoded any
+	_ = json.Unmarshal([]byte(`{"size":"2k"}`), &decoded)
+	if _, _, _, ok := adaptor.imageUsageFacts(decoded); ok {
+		t.Fatal("a channel without a built-in upstream must keep tokens at 0")
 	}
 }

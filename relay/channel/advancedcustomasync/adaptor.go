@@ -258,7 +258,48 @@ func (a *Adaptor) ExtractUsageFacts(c *gin.Context, info *relaycommon.RelayInfo)
 		factor *= multiplier
 	}
 	facts["factor"] = factor
+	// 内置超分上游不回报用量，像素就是它的用量：tokens = 像素 / 256。
+	// 计价点在 ValidateRequestAndSetAction 之后，尺寸与"是否直出"都已经知道，
+	// 所以这里给的是这张图真实的输出像素，不是按档位猜的。
+	if tokens, edge, passThrough, ok := a.imageUsageFacts(decoded); ok {
+		facts["tokens"] = tokens
+		facts["edge"] = float64(edge)
+		facts["pass_through"] = passThrough
+	}
 	return facts
+}
+
+// imageTokensPerPixel 是「像素 → token」的折算分母。取 256 是因为它与图片协议
+// 既有的分块口径同量级，运营看数字时不必换算两套单位。
+const imageTokensPerPixel = 256
+
+// imageUsageFacts 给内置超分上游算用量。
+//
+// 长边是已知的（客户端 size，或直出时的输入长边），宽高比未知——按长边平方估，
+// 对正方形精确，对 16:9 高估约 78%。宁可高估：这是一次确定性变换，按上限收费
+// 比按低估收费更容易解释，也不会出现"做完了倒贴"。
+func (a *Adaptor) imageUsageFacts(decoded any) (tokens float64, edge int, passThrough bool, ok bool) {
+	if a.config == nil || strings.TrimSpace(a.config.Upstream) == "" {
+		return 0, 0, false, false
+	}
+	if a.builtinPassThrough != nil {
+		edge = a.builtinPassThrough.InputEdge
+		passThrough = true
+	} else {
+		size, _ := kitdto.AdvancedAsyncStringAt(decoded, []string{"size"})
+		resolved, err := asyncdriver.ParseTargetEdge(size)
+		if err != nil {
+			// size 折不出长边时走直出，长度由输入决定；此时没有可靠的长边，
+			// 按 1k 记，避免计价点因缺字段拒绝请求。
+			resolved = 1024
+			passThrough = true
+		}
+		edge = resolved
+	}
+	if edge <= 0 {
+		return 0, 0, false, false
+	}
+	return float64(edge*edge) / imageTokensPerPixel, edge, passThrough, true
 }
 
 // requestedSecondsIn reads the client-declared duration out of an already
