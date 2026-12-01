@@ -36,10 +36,7 @@
     --shadow-sm: 0 1px 2px oklch(0 0 0 / .35);
   }
   .app{display:flex;flex-direction:column;height:100%}
-  header{
-    display:flex;align-items:center;gap:14px;padding:0 20px;height:52px;flex:0 0 auto;
-    background:var(--surface);border-bottom:1px solid var(--line);
-  }
+  header{display:flex;align-items:center;gap:14px;padding:0 20px;height:52px;flex:0 0 auto;background:var(--surface);border-bottom:1px solid var(--line)}
   .crumb{font-size:12px;color:var(--ink-3)}
   .crumb b{color:var(--ink);font-weight:500}
   .spacer{flex:1}
@@ -70,9 +67,9 @@
 
   .chain{position:relative;padding-left:26px;margin-top:6px}
   .chain::before{content:"";position:absolute;left:9px;top:16px;bottom:26px;width:1px;background:var(--line)}
+  .chain[data-empty="true"]::before{display:none}
   .step{position:relative;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:11px 13px;margin-bottom:10px}
   .step::before{content:"";position:absolute;left:-21px;top:15px;width:11px;height:11px;border-radius:50%;background:var(--surface);border:1.5px solid var(--primary)}
-  .step[data-bad="true"]::before{border-color:var(--danger)}
   .step-hd{display:flex;align-items:center;gap:9px;margin-bottom:10px}
   .idx{font-family:var(--mono);font-size:11px;color:var(--primary-ink);background:var(--primary-wash);padding:1px 7px;border-radius:5px}
   .sname{font-size:12.5px;font-weight:500}
@@ -86,6 +83,7 @@
   .seg{display:inline-flex;background:var(--surface-3);border-radius:5px;padding:2px;gap:1px}
   .seg button{appearance:none;border:0;background:transparent;font:inherit;font-size:11.5px;color:var(--ink-3);padding:3px 8px;border-radius:4px;cursor:pointer;white-space:nowrap}
   .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-sm)}
+  .seg button[disabled]{opacity:.4;cursor:not-allowed}
   .inline{display:flex;gap:6px;align-items:center;min-width:0}
   .inline input[type=number]{width:80px}
   .unit{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
@@ -94,6 +92,10 @@
   .add[disabled]{opacity:.45;cursor:not-allowed}
   .hint{font-size:11.5px;color:var(--ink-3);margin:10px 0 0}
   .hint code{font-family:var(--mono);font-size:11px;background:var(--surface-3);padding:0 4px;border-radius:3px}
+  .basecard{background:var(--surface-3);border:1px dashed var(--line);border-radius:var(--r-md);padding:10px 13px;margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .basecard .nm{font-size:12.5px;font-weight:500}
+  .basecard .nm code{font-family:var(--mono);font-size:12px;font-weight:400}
+  .basecard .hint{margin:0}
 
   .preview{position:sticky;top:0}
   .sim-target{display:flex;align-items:center;gap:8px;margin-bottom:14px}
@@ -123,6 +125,8 @@
   .verdict.warn{background:var(--warn-wash);border-color:color-mix(in oklch,var(--warn) 32%,transparent)}
   .callout{display:flex;gap:9px;padding:11px 13px;border-radius:var(--r-md);margin:0 auto 16px;max-width:1080px;background:var(--primary-wash);border:1px solid color-mix(in oklch,var(--primary) 26%,transparent);color:var(--primary-ink);font-size:12px}
   .callout b{font-weight:500}
+  .callout code{font-family:var(--mono);background:oklch(1 0 0 / .45);padding:0 4px;border-radius:3px}
+  [data-theme="dark"] .callout code{background:oklch(0 0 0 / .25)}
 </style>
 </head>
 <body>
@@ -137,7 +141,7 @@
 
   <main>
     <div class="callout">
-      <span><b>编排</b> —— 客户端仍然请求 <code>seedream-4-5</code>，网关按下面的顺序把一次请求变成最多 3 次模型调用。关掉开关就完全回到今天的行为。</span>
+      <span><b>编排</b> —— 客户端仍然请求 <code>seedream-4-5</code>。生图这一步不需要配置：网关先用它出图，再按下面的顺序做增强。关掉开关就完全回到今天的行为。</span>
     </div>
 
     <div class="stack">
@@ -156,7 +160,7 @@
         <div class="panel">
           <div class="panel-hd"><h3>编排</h3><span class="tag">enhance</span></div>
           <div class="panel-bd">
-            <div class="kv" style="margin-bottom:6px">
+            <div class="kv" style="margin-bottom:12px">
               <label>启用</label>
               <div>
                 <label class="switch">
@@ -172,11 +176,15 @@
               </div>
             </div>
 
+            <div class="basecard">
+              <span class="nm">生图　<code>seedream-4-5</code></span>
+              <span class="hint">客户端请求的模型，固定第一步，不需要配置</span>
+            </div>
+
             <div class="chain" id="chain"></div>
             <button class="add" id="addStep">添加一步</button>
             <p class="hint">
-              第一步固定是 <code>base</code>（客户端请求的那个模型），<code>cap</code> 是它这一跳最多能出的尺寸。
-              后续每步是一个模型名，按自己的渠道选路。
+              后续每步是一个模型名，各自按自己的渠道选路。最多再加 2 步，整条链合计 3 次上游调用。
             </p>
           </div>
         </div>
@@ -189,6 +197,11 @@
             <span class="unit">客户端要</span>
             <input type="number" id="target" value="4096" step="128" min="256" max="16384" />
             <span class="unit">长边</span>
+          </div>
+          <div class="sim-target">
+            <span class="unit">假设生图出</span>
+            <input type="number" id="assumeBase" value="1024" step="128" min="256" max="8192" />
+            <span class="unit">px · 预览用，不保存</span>
           </div>
           <ul class="flow" id="flow"></ul>
           <div class="verdict" id="verdict"></div>
@@ -204,17 +217,16 @@
 <script>
 (function(){
   var MODELS = [
-    {v:"super-resolution",  label:"super-resolution",  kind:"确定性", det:true,  max:4},
-    {v:"watermark-removal", label:"watermark-removal", kind:"生成式", det:false, max:1},
-    {v:"outpaint",          label:"outpaint",          kind:"生成式", det:false, max:1},
-    {v:"crop",              label:"crop",              kind:"确定性", det:true,  max:1}
+    {v:"super-resolution",  label:"super-resolution",  kind:"确定性", det:true},
+    {v:"watermark-removal", label:"watermark-removal", kind:"生成式", det:false},
+    {v:"outpaint",          label:"outpaint",          kind:"生成式", det:false},
+    {v:"crop",              label:"crop",              kind:"确定性", det:true}
   ];
 
   var chain = {
     enabled: true,
     maxOut: 4096,
     steps: [
-      { base:true, cap:1024 },
       { model:"super-resolution", sizeMode:"target", cap:2048 }
     ]
   };
@@ -222,6 +234,7 @@
   var el = {
     enh: document.getElementById("enh"),
     enhTxt: document.getElementById("enhTxt"),
+    assumeBase: document.getElementById("assumeBase"),
     maxOut: document.getElementById("maxOut"),
     chain: document.getElementById("chain"),
     addStep: document.getElementById("addStep"),
@@ -231,7 +244,7 @@
   };
 
   function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
-  function modelOf(v){ for(var i=0;i<MODELS.length;i++) if(MODELS[i].v===v) return MODELS[i]; return null; }
+  function modelOf(v){ for(var i=0;i<MODELS.length;i++) if(MODELS[i].v===v) return MODELS[i]; return {v:v,label:v,kind:"生成式",det:false}; }
   function tgt(){ return Math.max(256, Math.min(16384, parseInt(el.target.value||"4096",10))); }
 
   function modelOptions(cur){
@@ -242,19 +255,21 @@
 
   function renderChain(){
     var on = chain.enabled;
-    el.chain.innerHTML = chain.steps.map(function(s, i){
-      var first = i === 0;
-      var hd, body;
-
-      if(first){
-        hd = '<span class="sname">base　<code>seedream-4-5</code></span><span class="tagx dim">客户端请求的模型</span>';
-        body = '<div class="row"><label>上限</label><div class="inline">'+
-          '<input type="number" data-act="cap" data-i="'+i+'" value="'+s.cap+'" step="128" min="256" max="8192" '+(on?"":"disabled")+'>'+
-          '<span class="unit">px · 这一跳最多出这么大</span></div></div>';
-      } else {
-        hd = '<span class="sname"><code>'+esc(s.model)+'</code></span>';
+    if(chain.steps.length === 0){
+      el.chain.dataset.empty = "true";
+      el.chain.innerHTML = '<div class="hint" style="margin:0">还没有增强步骤。只有生图这一跳，等同于今天的普通模型。</div>';
+    } else {
+      el.chain.dataset.empty = "false";
+      el.chain.innerHTML = chain.steps.map(function(s, i){
         var sm = s.sizeMode;
-        body =
+        return '<div class="step">'+
+          '<div class="step-hd"><span class="idx">'+i+'</span><span class="sname"><code>'+esc(s.model)+'</code></span>'+
+            '<div class="tools">'+
+              '<button data-act="up" data-i="'+i+'" '+(i===0||!on?"disabled":"")+'>上移</button>'+
+              '<button data-act="down" data-i="'+i+'" '+(i===chain.steps.length-1||!on?"disabled":"")+'>下移</button>'+
+              '<button data-act="del" data-i="'+i+'" '+(!on?"disabled":"")+'>移除</button>'+
+            '</div>'+
+          '</div>'+
           '<div class="row"><label>模型</label><div class="inline">'+
             '<select data-act="model" data-i="'+i+'" '+(on?"":"disabled")+'>'+modelOptions(s.model)+'</select></div></div>'+
           '<div class="row"><label>尺寸</label><div class="inline">'+
@@ -264,26 +279,18 @@
               '<button data-act="sizeMode" data-i="'+i+'" data-v="none" aria-pressed="'+(sm==="none")+'" '+(on?"":"disabled")+'>跟随输入</button>'+
             '</div>'+
             (sm==="cap" ? '<input type="number" data-act="cap" data-i="'+i+'" value="'+s.cap+'" step="128" min="256" max="8192" '+(on?"":"disabled")+'>' : '')+
-          '</div></div>';
-      }
-
-      return '<div class="step">'+
-        '<div class="step-hd"><span class="idx">'+i+'</span>'+hd+
-          '<div class="tools">'+
-            '<button data-act="up" data-i="'+i+'" '+(first||!on?"disabled":"")+'>上移</button>'+
-            '<button data-act="down" data-i="'+i+'" '+(i===chain.steps.length-1||!on?"disabled":"")+'>下移</button>'+
-            '<button data-act="del" data-i="'+i+'" '+(first||chain.steps.length===1||!on?"disabled":"")+'>移除</button>'+
-          '</div>'+
-        '</div>'+ body +
-      '</div>';
-    }).join("");
-    el.addStep.disabled = chain.steps.length >= 3 || !on;
+          '</div></div>'+
+        '</div>';
+      }).join("");
+    }
+    el.addStep.disabled = chain.steps.length >= 2 || !on;
     el.maxOut.disabled = !on;
     el.enhTxt.textContent = on ? "已启用" : "未启用：行为与今天一致";
   }
 
   function simulate(){
     var target = tgt();
+    var base = Math.max(256, Math.min(16384, parseInt(el.assumeBase.value||"1024",10)));
     var on = chain.enabled;
     var rows = [];
     var edge = null;
@@ -292,57 +299,57 @@
     rows.push({cls:"on", h:"请求受理", d:'model <code>seedream-4-5</code> · size <code>'+target+'</code>'});
 
     if(!on){
-      var cap0 = chain.steps[0].cap;
-      if(target <= cap0){
+      if(target <= base){
         rows.push({cls:"ok", h:"生图", d:'派发 <code>'+target+'</code>，直接交付'});
+        setFlow(rows);
         setVerdict("ok", '交付 <b>'+target+'</b>，标 <b>exact</b>。编排未启用。');
       } else {
-        rows.push({cls:"bad", h:"无可用路径", d:'生图上限 <code>'+cap0+'</code>，编排未启用'});
-        setVerdict("bad", '返回 <b>400</b>：这条渠道最大 <b>'+cap0+'</b>，不降档交付。');
+        rows.push({cls:"bad", h:"无可用路径", d:'生图实际出 <code>'+base+'</code>，编排未启用'});
+        setFlow(rows);
+        setVerdict("bad", '返回 <b>400</b>：这条渠道最大 <b>'+base+'</b>，不降档交付。');
       }
-      setFlow(rows); return;
+      return;
     }
 
-    chain.steps.forEach(function(s, i){
+    var T0 = Math.min(target, base);
+    rows.push({cls:"ok", h:"生图", d:'派发 <code>'+T0+'</code>'+(T0<target?'（受上限约束）':'')+' → 产出 <code>'+T0+'</code>'});
+    edge = T0;
+    var calls = 1;
+
+    chain.steps.forEach(function(s){
       if(failed) return;
-      if(s.base){
-        var T = Math.min(target, s.cap);
-        rows.push({cls:"ok", h:"生图", d:'派发 <code>'+T+'</code>'+(T<target?'（受上限约束）':'')+' → 产出 <code>'+T+'</code>'});
-        edge = T;
-        return;
-      }
-      var m = modelOf(s.model) || {det:false, max:1};
+      var m = modelOf(s.model);
+
       if(s.sizeMode === "none"){
+        calls++;
         rows.push({cls:"ok", h:s.model, d:'尺寸跟随输入 <code>'+edge+'</code>', tag:["dim","不改尺寸"]});
         return;
       }
-      var T2 = s.sizeMode === "cap" ? Math.min(target, s.cap) : target;
 
-      if(edge === null){
-        rows.push({cls:"ok", h:s.model, d:'派发 <code>'+T2+'</code> → 产出 <code>'+T2+'</code>'});
-        edge = T2; return;
-      }
+      var T = s.sizeMode === "cap" ? Math.min(target, s.cap) : target;
 
       if(m.det){
-        if(edge >= T2){
-          var out1 = Math.min(edge, T2);
-          rows.push({cls:"ok", h:s.model, d:'输入 <code>'+edge+'</code> ≥ 目标 <code>'+T2+'</code>', tag:["noop", edge===T2?"跳过":"缩小"]});
+        if(edge >= T){
+          var out1 = Math.min(edge, T);
+          rows.push({cls:"ok", h:s.model, d:'输入 <code>'+edge+'</code> ≥ 目标 <code>'+T+'</code>，不发上游', tag:["noop", edge===T?"跳过":"本地缩小"]});
           edge = out1;
         } else {
-          var req = T2 / edge;
+          var req = T / edge;
           var scale = req <= 2 ? 2 : req <= 4 ? 4 : 0;
           if(!scale){
             failed = true;
             rows.push({cls:"bad", h:s.model, d:'需要 <code>'+req.toFixed(2)+'x</code>，超出 4x', tag:["fail","失败"]});
           } else {
-            var out2 = Math.min(edge * scale, T2);
+            calls++;
+            var out2 = Math.min(edge * scale, T);
             rows.push({cls:"ok", h:s.model, d:'输入 <code>'+edge+'</code> · <code>'+scale+'x</code> → <code>'+out2+'</code>', tag:["scale", scale+"x"]});
             edge = out2;
           }
         }
       } else {
-        rows.push({cls:"ok", h:s.model, d:'按目标 <code>'+T2+'</code> 重新生成'});
-        edge = T2;
+        calls++;
+        rows.push({cls:"ok", h:s.model, d:'按目标 <code>'+T+'</code> 重新生成'});
+        edge = T;
       }
     });
 
@@ -353,7 +360,7 @@
     } else if(edge < target){
       setVerdict("warn", '交付 <b>'+edge+'</b> 低于目标 <b>'+target+'</b>：标 <b>capped</b>，不能假装 exact。');
     } else {
-      setVerdict("ok", '交付 <b>'+edge+'</b>，标 <b>exact</b>。上游调用 <b>'+ (chain.steps.length) +' 次</b>，计费 1 次。');
+      setVerdict("ok", '交付 <b>'+edge+'</b>，标 <b>exact</b>。实际发上游 <b>'+calls+' 次</b>，客户计费 1 次。');
     }
   }
 
@@ -375,9 +382,9 @@
     if(!b || b.disabled) return;
     var act = b.dataset.act, i = +b.dataset.i, v = b.dataset.v;
     if(act === "sizeMode") chain.steps[i].sizeMode = v;
-    if(act === "up" && i > 1) chain.steps.splice(i-1, 0, chain.steps.splice(i,1)[0]);
+    if(act === "up" && i > 0) chain.steps.splice(i-1, 0, chain.steps.splice(i,1)[0]);
     if(act === "down" && i < chain.steps.length-1) chain.steps.splice(i+1, 0, chain.steps.splice(i,1)[0]);
-    if(act === "del" && i > 0 && chain.steps.length > 1) chain.steps.splice(i,1);
+    if(act === "del") chain.steps.splice(i,1);
     renderAll();
   });
 
@@ -394,11 +401,12 @@
   });
 
   el.enh.addEventListener("change", function(){ chain.enabled = el.enh.checked; renderAll(); });
+  el.assumeBase.addEventListener("input", simulate);
   el.maxOut.addEventListener("input", function(){ chain.maxOut = Math.max(256, parseInt(el.maxOut.value||"4096",10)); simulate(); });
   el.target.addEventListener("input", simulate);
 
   el.addStep.addEventListener("click", function(){
-    if(chain.steps.length >= 3) return;
+    if(chain.steps.length >= 2) return;
     chain.steps.push({model:"watermark-removal", sizeMode:"none", cap:2048});
     renderAll();
   });
