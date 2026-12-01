@@ -95,9 +95,13 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh --proxy-peer'
 
 - 采到 **回环** ⇒ 可以写 `TRUSTED_PROXIES=127.0.0.1/32`，比默认更窄且不影响 ClientIP。
 - 采到 **网桥网关**（如 `172.18.0.1`）⇒ 写 `127.0.0.1/32` 会让 ClientIP 恒定成网关，
-  日志与 `allow_ips` 一起失效。**保持未设置**，靠端口回环绑定挡住伪造。
+  日志与 `allow_ips` 一起失效；**正确值是该网关的 `/32`**，比默认值窄且不影响 ClientIP。
+  不要写网段——同网络的其它容器能直连应用端口，写 `/24` 等于把它们变成可信代理。
 
 改 `.env` 后必须 `up -d --force-recreate`，`docker restart` 不重读 `env_file`。
+
+判据、五类错误取值、前置代理（CDN/七层反代）场景与验证三连，统一见
+**`docs/apiduo/proxy-trust.md`**。
 
 ## 三、发版（push main 自动发版）
 
@@ -190,8 +194,10 @@ curl -s --noproxy '*' http://127.0.0.1:39047/api/setup    # root_init 必须为 
    正式上线前建议直接停掉；要留就先 `docker network connect` 到别的网络。
 2. **`/opt/apiduo-cn/.env` 是 0 字节**。那是 compose 变量插值文件，不是应用 env；
    应用的 env 在 `/www/data/apiduo-cn/.env`。两份别混。
-3. **不设 `TRUSTED_PROXIES` 是有意的**。nginx 在宿主机，设成回环会让 ClientIP 变内网地址，
-   令牌 `allow_ips` 白名单直接失效。
+3. **不设 `TRUSTED_PROXIES` 是有意的**（2026-11-12 的结论）。当时只有「回环/网关」两个选项，
+   设回环会让 ClientIP 变内网地址，令牌 `allow_ips` 白名单直接失效。
+   现行做法：用 `preflight.sh --proxy-peer` 采到真实对端后钉成**该对端的 `/32`**，
+   比默认私网更窄且不改变 ClientIP，见 `docs/apiduo/proxy-trust.md`。
 4. **端口只能绑 `127.0.0.1`**。裸绑 `0.0.0.0` 后同私网主机可伪造 `X-Forwarded-For` 绕过白名单。
 5. **healthcheck 里 CH 密码必须 `$$VAR`**。单引号会让变量不展开，CH 永远 unhealthy，
    进而卡死应用的 `depends_on`。

@@ -179,20 +179,27 @@ POST /v1/images/generations
 契约上要区分两个来源，否则会被误删：**网关自己算的 `size_applied` 要回显；上游返回的
 `size` / `model` / `size_applied` 仍不回显**（见 `image-endpoint-contract.md`）。
 
-### 4.5 桶的划分
+### 4.5 桶与生命周期
 
-输入与交付分两个桶：
+**当前是单桶**：输入与交付都写 `bucket`（`output_bucket` 留空即回落）。一条规则统一覆盖：
 
-| 桶 | 存什么 | 生命周期 |
-|---|---|---|
-| `bucket` | 输入件（写给 MPS 读的搬运件） | 可当天清 |
-| `output_bucket` | 交付物（MPS 产物 + 直出的那份转存） | 至少留到 24h 链接过期 |
+```xml
+<Rule>
+  <Filter><Prefix>apiduo/sr/</Prefix></Filter>
+  <Status>Enabled</Status>
+  <Expiration><Days>1</Days></Expiration>
+</Rule>
+```
 
-**直出也要落输出桶**。判定排在 `Stage` 之前，就是为了这件事：直出的字节就是交付物，
-留在输入桶会跟着"输入件当天清"一起消失，而客户手里的链接还剩二十多小时。
+**规则必须限定 `apiduo/sr/` 前缀**。这个桶不是本功能专用的——实测根下还有 `mps-superres/`、
+`output/` 两个前缀和其他对象，整桶过期会误删别人的数据。
 
-`output_bucket` 留空时回落输入桶（`Defaults()`），此时输入输出同桶、只靠前缀区分——
-能跑，但拆过桶之后再依赖回落，意味着改输入桶会静默改掉交付位置。
+1 天是够的：交付链接有效期就是 24 小时，对象活过链接寿命即无价值。这也意味着
+**输入件与交付物同寿**——搬运件本该更早清掉，但为这点差异多维护一个桶不值。
+
+`output_bucket` / `output_region` 仍然可用（按桶更划算或要分开管生命周期时再拆）。
+拆桶时注意：直出的交付物由我们 `Stage` 上去，判定排在写之前就是为了让它跟着
+`output_bucket` 走，不要留在输入桶里被"输入件当天清"的规则带走。
 
 ### 5.0 输入上限与 8k
 

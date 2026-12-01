@@ -51,5 +51,13 @@ curl -s http://127.0.0.1:3000/api/status | python3 -c "import sys,json;print(jso
 - 容器端口仍是 `0.0.0.0:3000:3000`，应用可被公网直连，绕过 nginx 的 TLS/限流/RealIP。要收口就改
   `127.0.0.1:3000:3000`，需要一次重启。
 - `SESSION_COOKIE_SECURE`、`TRUSTED_PROXIES` 均未设置，启动时各有告警，与 jieapi.com 同口径。
+- **入站加七层反代后，源站必须还原真实 IP**。2026-12-01 入站改为经 `64.81.112.31`（东京，七层）
+  转发，本机 `set_real_ip_from` 计数为 0，当天 49,233 次请求的 `$remote_addr` 全部记成该地址，
+  `ClientIP()` 随之塌缩，令牌 `allow_ips` 与按 IP 的限流一起失真。修法：源站 nginx 加
+  `set_real_ip_from 64.81.112.31;` + `real_ip_header X-Forwarded-For;` + `real_ip_recursive on;`，
+  reload 后看访问日志的 `$remote_addr` 是否恢复成长尾分布；若不变说明边缘回源没带 XFF。
+  通用判据与案例见 `docs/apiduo/proxy-trust.md` 第五节。
+- 主机同时持有 `110.42.51.144`（eth0 主地址）与 `110.42.51.129`（secondary alias），
+  白名单里两种地址都可能被用到。
 - 出账：master 每天 00:10–06:00 对上一自然月出账，可用
   `POST /api/billing/issue?period=YYYY-MM` 手动补跑（管理员 + master）。

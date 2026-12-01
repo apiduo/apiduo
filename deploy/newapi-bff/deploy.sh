@@ -6,7 +6,8 @@
 # 应急/回滚用 --cold：直接停旧容器再起，有停机窗口。
 #   ./deploy.sh 0.0.227 --cold
 #
-# 环境变量来自同目录 apiduo.env（docker inspect 导出，勿手改）。
+# 环境变量来自同目录 apiduo.env（唯一来源，改配置就改它；不要改 docker run 参数）。
+# TRUSTED_PROXIES 的取值理由与验证见 README「代理信任与令牌 IP 白名单」。
 # 非 compose 创建：同名容器存在时 docker run 会失败，脚本内部先 rm。
 #
 # 注：--add-host langfuse-minio 是历史遗留 —— Langfuse 媒体 endpoint 已是
@@ -55,6 +56,33 @@ run_app() { # $1=name $2=host_port $3=update_task $4=data_dir $5=logs_dir $6=res
     "$IMAGE" --log-dir /app/logs
 }
 
+# 代理信任自检：TRUSTED_PROXIES 决定 c.ClientIP()，也就决定令牌 IP 白名单能否被 XFF 伪造。
+# 期望值随拓扑变化，推导过程见 README「代理信任与令牌 IP 白名单」。
+EXPECTED_TRUSTED_PROXIES="${EXPECTED_TRUSTED_PROXIES:-192.168.144.1/32}"
+
+check_proxy_trust() {
+  local got conf
+  got=$(docker inspect "$NAME" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+    | sed -n 's/^TRUSTED_PROXIES=//p' | head -1 || true)
+  if [ "$got" = "$EXPECTED_TRUSTED_PROXIES" ]; then
+    log "代理信任 OK: TRUSTED_PROXIES=$got"
+  else
+    log "WARNING 代理信任与期望不符：期望 [$EXPECTED_TRUSTED_PROXIES] 实际 [$got]"
+    case "$got" in
+      ""|*0.0.0.0/0*|*::/0*)
+        log "WARNING 当前信任所有来源，令牌 IP 白名单可被 X-Forwarded-For 伪造；按 README 收口"
+        ;;
+    esac
+  fi
+
+  # nginx 侧：/v1 若是 append 型 XFF，客户端能自行声明来源，白名单同样失效。
+  conf="$NGINX_DIR/workbuddy.oneapis.cn.conf"
+  if [ -f "$conf" ] && awk '/location \^~ \/v1/{inblock=1} inblock{print} inblock&&/^[[:space:]]*\}/{exit}' "$conf" \
+      | grep -qF 'X-Forwarded-For $proxy_add_x_forwarded_for'; then
+    log "WARNING nginx /v1 仍是 append 型 XFF（应改为 \$remote_addr）；见 README 落地第一步"
+  fi
+}
+
 switch_nginx() { # $1=from_port $2=to_port
   local from=$1 to=$2 f
   for f in "${CONFS[@]}"; do
@@ -83,6 +111,7 @@ if [ "$MODE" = "--cold" ]; then
   docker stop -t 150 "$NAME" >/dev/null 2>&1 || true
   run_app "$NAME" "$PORT" true "$DIR/data" "$DIR/logs" always
   wait_version "$PORT" 180 || { log "未在 180s 内就绪"; exit 1; }
+  check_proxy_trust
   log "完成"
   exit 0
 fi
@@ -132,4 +161,5 @@ log "停第二槽位"
 docker stop -t 60 "$NEXT" >/dev/null 2>&1 || true
 docker rm -f "$NEXT" >/dev/null 2>&1 || true
 
+check_proxy_trust
 log "完成：${IMAGE}；nginx 已回到 ${PORT}；配置备份 ${BACKUP_DIR}"
