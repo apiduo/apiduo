@@ -72,9 +72,10 @@ func runTaskChannelImageStep(
 		HTTP:        imageStepUploadClient(),
 	}
 	submit, pass, err := asyncdriver.PrepareWith(ctx, asyncdriver.PrepareInput{
-		Payload:     payload,
-		Config:      asyncdriver.Config{Upstream: config.Upstream, UpstreamConfig: config.UpstreamConfig},
-		Credentials: creds,
+		Payload:              payload,
+		Config:               asyncdriver.Config{Upstream: config.Upstream, UpstreamConfig: config.UpstreamConfig},
+		Credentials:          creds,
+		SkipPassThroughStage: true,
 		Put: func(ctx context.Context, bucket, region, objectKey string, body []byte, contentType string) error {
 			err := store.Put(ctx, bucket, region, objectKey, body, contentType)
 			if err == nil {
@@ -92,19 +93,14 @@ func runTaskChannelImageStep(
 		return "", fmt.Errorf("image enhance step %q: %w", call.Model, err)
 	}
 	if pass != nil {
-		// 输入已经不小于目标：这一步的产物就是转存后的原图。签一条长链交给
-		// 下一步 —— 上游给的临时链接活不过一个轮询周期。
+		// 编排内直出：不上传 MPS 桶、原样沿用输入引用。最终的载体归一
+		// （落自家存储或转 b64）由外层入口在整条链结束后统一做一次，
+		// 避免把同一张 4K/8K 图在对象存储之间来回搬运两遍。
 		logger.LogInfo(ctx, common.LogText(
 			"image enhance step model=%s pass-through input=%dpx target=%dpx reason=%s",
 			call.Model, pass.InputEdge, pass.TargetEdge, pass.Reason,
 		))
-		url := store.Credentials.PresignedURL(cos.Authority(pass.Bucket, pass.Region), cos.Request{
-			Method: "GET", Path: pass.ObjectKey, TTL: 24 * time.Hour, Now: time.Now(),
-		})
-		if url == "" {
-			return "", fmt.Errorf("image enhance step %q: could not sign the pass-through object", call.Model)
-		}
-		return url, nil
+		return call.Reference, nil
 	}
 
 	client, err := service.GetHttpClientWithProxySettings(channel.GetSetting().Proxy, dto.ChannelSettings{})

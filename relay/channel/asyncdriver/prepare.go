@@ -60,6 +60,12 @@ type PrepareInput struct {
 	Fetch Fetcher
 	// Put 上传输入图；nil 表示没配对象存储，需要输入的上游会直接失败。
 	Put StageFunc
+	// SkipPassThroughStage 为 true 时，直出分支不把输入转存进对象存储：
+	// 供编排内部调用使用——外层响应出口会统一做一次载体归一，这里再上传
+	// 等于把同一张 4K/8K 图在对象存储之间来回搬运两遍；若 size 本身折不出
+	// 长边（如 chat 入口），甚至连下载输入图都可以直接省掉。
+	// 直调超分接口必须保持 false，否则客户端外部链接无法换成长期链接。
+	SkipPassThroughStage bool
 	// Now 注入签名时间。
 	Now func() time.Time
 }
@@ -123,6 +129,14 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 		if sizeErr != nil && !errors.Is(sizeErr, ErrSizeRequired) {
 			return nil, nil, sizeErr
 		}
+		// 编排内部且没有目标长边（如 chat / responses 入口、size=none）：
+		// 必然直出且不需要在这里转存，直接零网络返回。
+		if sizeErr != nil && in.SkipPassThroughStage {
+			return nil, &PassThrough{
+				TargetEdge: 0,
+				Reason:     PassThroughNoTargetEdge,
+			}, nil
+		}
 		input, err := ResolveInput(ctx, ref, staging.MaxBytes, in.Fetch)
 		if err != nil {
 			return nil, nil, err
@@ -144,6 +158,19 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 		// 而不是输入桶。写在输入桶里，交付物会跟着"输入件当天清"的生命周期规则
 		// 一起消失，而客户手里的链接还剩二十多小时。
 		passThrough := sizeErr != nil || target <= input.LongEdge()
+		if passThrough && in.SkipPassThroughStage {
+			reason := PassThroughAlreadyMeetsTarget
+			if sizeErr != nil {
+				reason = PassThroughNoTargetEdge
+			}
+			return nil, &PassThrough{
+				InputEdge:  input.LongEdge(),
+				TargetEdge: target,
+				Width:      input.Width,
+				Height:     input.Height,
+				Reason:     reason,
+			}, nil
+		}
 		stageTarget := staging
 		if passThrough && strings.TrimSpace(staging.OutputBucket) != "" {
 			stageTarget.Bucket = staging.OutputBucket

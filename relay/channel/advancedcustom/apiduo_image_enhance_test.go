@@ -246,3 +246,55 @@ func TestRunImageEnhanceForEntryMapsConfigError(t *testing.T) {
 		t.Fatalf("apiErr = %+v, want 500 get_channel_failed", apiErr)
 	}
 }
+
+// 编排步骤原样透传（返回与输入相同的引用）时，不能把 b64_json 改写成
+// data URI 塞进 URL 字段；并且仍需把多图收敛成单图。
+func TestRunImageEnhancePassThroughPreservesB64Carrier(t *testing.T) {
+	// 1x1 透明 PNG
+	const b64PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+	var seenRef string
+	SetImageStepRunner(func(_ context.Context, _ *common.RelayInfo, call ImageStepCall) (string, error) {
+		seenRef = call.Reference
+		return call.Reference, nil
+	})
+	t.Cleanup(func() { SetImageStepRunner(nil) })
+
+	cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "sr"}}}
+	decoded := &imageResponse{Data: []imageResponseItem{
+		{B64JSON: b64PNG},
+		{B64JSON: b64PNG},
+	}}
+	changed, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded, "")
+	if err != nil {
+		t.Fatalf("runImageEnhance() = %v", err)
+	}
+	if changed {
+		t.Fatal("pass-through must report changed=false")
+	}
+	if seenRef != "data:image/png;base64,"+b64PNG {
+		t.Fatalf("step received %q, want data URI", seenRef)
+	}
+	if len(decoded.Data) != 1 || decoded.Data[0].B64JSON != b64PNG || decoded.Data[0].URL != "" {
+		t.Fatalf("decoded = %+v, want original b64_json preserved as single item", decoded.Data)
+	}
+}
+
+// 步骤产出 data URI 时应归位到 B64JSON，而不是当成 URL 写进 data[].url。
+func TestRunImageEnhanceUnwrapsDataURIIntoB64(t *testing.T) {
+	const b64PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+	var got []ImageStepCall
+	respondWith(t, &got, "data:image/png;base64,"+b64PNG)
+
+	cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "sr"}}}
+	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.png"}}}
+	changed, err := runImageEnhance(context.Background(), enhanceInfo("4096x4096", "", cfg), decoded, "")
+	if err != nil {
+		t.Fatalf("runImageEnhance() = %v", err)
+	}
+	if !changed {
+		t.Fatal("want changed=true")
+	}
+	if len(decoded.Data) != 1 || decoded.Data[0].B64JSON != b64PNG || decoded.Data[0].URL != "" {
+		t.Fatalf("decoded = %+v, want unwrapped b64_json", decoded.Data)
+	}
+}

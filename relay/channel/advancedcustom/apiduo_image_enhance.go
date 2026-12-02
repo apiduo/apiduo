@@ -78,17 +78,17 @@ func enhanceConfigOf(info *relaycommon.RelayInfo) *dto.ImageEnhanceConfig {
 
 // runImageEnhance 在基础生图产物之上依次执行编排步骤，并把 decoded 收敛成最终一张图。
 //
-// 顺序：必须在 alignImageCarriers 之后 —— 那一步保证 Data[0] 有一个可用的引用
-// （url 或 data URI）；step 拿不到引用就等于没有输入。
-//
-// 任何一步失败都整链失败：不拿上一步的图冒充结果。失败按普通渠道错误上抛，
-// 由现有的重试与封禁机制处理。
-// 返回的 bool 表示「产物被替换过」。调用方据此决定要不要重新归一载体：
-// 没跑编排时再归一一次会把刚存好的链接重新下载再存一遍。
-//
-// targetSize 是 canonical 归一后的目标尺寸（调用方从 adaptor 带进来）：
-// Gemini 的尺寸在 imageConfig 里、chat / responses 没有尺寸字段，只有从
-// canonical 读才能让五个入口口径一致。
+	// 顺序：编排先于载体归一执行 —— 中间产物不需要提前落自家存储，只有最终
+	// 交付给客户端的那一张才在 runImageEnhanceForEntry 收尾时做唯一一次
+	// alignImageCarriers。
+	//
+	// 任何一步失败都整链失败：不拿上一步的图冒充结果。失败按普通渠道错误上抛，
+	// 由现有的重试与封禁机制处理。
+	// 返回的 bool 表示「产物被替换过」（任一步产出了新引用）。
+	//
+	// targetSize 是 canonical 归一后的目标尺寸（调用方从 adaptor 带进来）：
+	// Gemini 的尺寸在 imageConfig 里、chat / responses 没有尺寸字段，只有从
+	// canonical 读才能让五个入口口径一致。
 func runImageEnhance(
 	ctx context.Context,
 	info *relaycommon.RelayInfo,
@@ -104,7 +104,7 @@ func runImageEnhance(
 		// 编排生效了，而客户拿到的是没有增强的图 —— 那是「收钱不办事」。
 		return false, errors.New("image enhance is configured but no step runner is installed")
 	}
-	reference := decoded.Data[0].URL
+	reference := strings.TrimSpace(decoded.Data[0].URL)
 	if reference == "" && decoded.Data[0].B64JSON != "" {
 		dataURI, err := decoded.Data[0].referenceForItem()
 		if err != nil {
@@ -115,6 +115,7 @@ func runImageEnhance(
 	if reference == "" {
 		return false, nil
 	}
+	initialReference := reference
 
 	chainCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.EffectiveTimeout())*time.Second)
 	defer cancel()
@@ -152,7 +153,20 @@ func runImageEnhance(
 		info.OriginModelName, len(cfg.Steps), time.Since(started).Milliseconds(),
 	))
 
+	// 整条链每一步都原样透传时，不要把 B64JSON 改写成 data URI 塞进 URL 字段
+	// （data URI 进 URL 会破坏 images/gemini 的载体契约）；保留第 0 项原始形态，
+	// 仍收敛成单图。
+	if reference == initialReference {
+		decoded.Data = decoded.Data[:1]
+		return false, nil
+	}
 	// 整个链路只交付一张图：客户端拿到的是最后一步的产物。
+	if strings.HasPrefix(reference, "data:") {
+		if _, payload, ok := strings.Cut(reference, ";base64,"); ok {
+			decoded.Data = []imageResponseItem{{B64JSON: payload}}
+			return true, nil
+		}
+	}
 	decoded.Data = []imageResponseItem{{URL: reference}}
 	return true, nil
 }

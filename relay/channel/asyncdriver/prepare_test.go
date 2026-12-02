@@ -388,3 +388,88 @@ func TestUpscaleStillStagesIntoTheInputBucket(t *testing.T) {
 		t.Fatalf("an upscale input must stay in the input bucket, got %q", stagedBucket)
 	}
 }
+
+// TestPrepareSkipPassThroughStageSkipsUploadAndFetchOnNoTarget 钉住编排内部直出的
+// 零冗余路径：
+//   - size 折不出长边（如 chat 入口 / size=none）：连下载和上传都不做；
+//   - 输入已经达标：只下载量尺寸，不上传 COS 桶；
+//   - 需要放大时：仍正常上传输入桶并提交任务。
+func TestPrepareSkipPassThroughStageSkipsUploadAndFetchOnNoTarget(t *testing.T) {
+	t.Run("no target edge skips both fetch and upload", func(t *testing.T) {
+		fetched, uploaded := false, false
+		request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+			Payload:              []byte(`{"image":"https://example.com/a.png"}`),
+			Config:               asyncdriver.Config{Upstream: "mps", UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore"}`)},
+			Credentials:          asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+			SkipPassThroughStage: true,
+			Fetch: func(context.Context, string) ([]byte, error) {
+				fetched = true
+				return samplePNG(t, 1024, 1024), nil
+			},
+			Put: func(context.Context, string, string, string, []byte, string) error {
+				uploaded = true
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		if request != nil || pass == nil {
+			t.Fatalf("want pass-through without upstream request, got req=%+v pass=%+v", request, pass)
+		}
+		if pass.Reason != asyncdriver.PassThroughNoTargetEdge {
+			t.Fatalf("reason = %q, want %q", pass.Reason, asyncdriver.PassThroughNoTargetEdge)
+		}
+		if fetched || uploaded {
+			t.Fatalf("no-target pass-through must touch neither fetch nor put: fetched=%v uploaded=%v", fetched, uploaded)
+		}
+	})
+
+	t.Run("already meets target skips upload", func(t *testing.T) {
+		uploaded := false
+		request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+			Payload:              []byte(`{"image":"https://example.com/a.png","size":"4k"}`),
+			Config:               asyncdriver.Config{Upstream: "mps", UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore"}`)},
+			Credentials:          asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+			SkipPassThroughStage: true,
+			Fetch:                func(context.Context, string) ([]byte, error) { return samplePNG(t, 4096, 4096), nil },
+			Put: func(context.Context, string, string, string, []byte, string) error {
+				uploaded = true
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		if request != nil || pass == nil {
+			t.Fatalf("want pass-through, got req=%+v pass=%+v", request, pass)
+		}
+		if pass.Reason != asyncdriver.PassThroughAlreadyMeetsTarget || pass.InputEdge != 4096 || pass.ObjectKey != "" {
+			t.Fatalf("unexpected pass-through: %+v", pass)
+		}
+		if uploaded {
+			t.Fatal("pass-through with SkipPassThroughStage must not upload to COS")
+		}
+	})
+
+	t.Run("upscale still uploads and submits", func(t *testing.T) {
+		uploaded := false
+		request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+			Payload:              []byte(`{"image":"https://example.com/a.png","size":"8k"}`),
+			Config:               asyncdriver.Config{Upstream: "mps", UpstreamConfig: []byte(`{"bucket":"agi-1","region":"ap-singapore"}`)},
+			Credentials:          asyncdriver.Credentials{SecretID: "a", SecretKey: "b"},
+			SkipPassThroughStage: true,
+			Fetch:                func(context.Context, string) ([]byte, error) { return samplePNG(t, 4096, 4096), nil },
+			Put: func(context.Context, string, string, string, []byte, string) error {
+				uploaded = true
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		if pass != nil || request == nil || !uploaded {
+			t.Fatalf("upscale must still stage and submit: req=%v pass=%v uploaded=%v", request != nil, pass, uploaded)
+		}
+	})
+}

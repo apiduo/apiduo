@@ -193,23 +193,8 @@ func finishImageNativeResponse(
 	}
 	decoded = deliverableImages(decoded, upstream)
 	decoded = decoded.withEstimatedUsage(info)
-	alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
-	// 编排：必须在载体归一之后 —— 那一步保证 Data[0] 有可用引用（url 或 data URI），
-	// 下一步才有输入。任一步失败即整链失败，不拿上一步的图冒充结果。
-	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded, a.imageTargetSize)
-	if err != nil {
-		// 步骤模型在当前分组里没有渠道是配置问题：回 500 并跳过重试。
-		// 归到 bad_response_body 会让客户当成上游抖动，每次重试都白付一次基座。
-		var stepConfig *ImageStepConfigError
-		if errors.As(err, &stepConfig) {
-			return nil, types.NewOpenAIError(err, types.ErrorCodeGetChannelFailed, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
-		}
-		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
-	}
-	if enhanced {
-		// 链产物可能只有 url（能力模型多回链接），客户端要 b64 时必须再归一一次。
-		// 只在真的换过产物时做：否则会把刚存好的链接重新下载再存一遍。
-		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
+	if apiErr := runImageEnhanceForEntry(c, info, decoded, a.imageTargetSize, a.imageWantURL); apiErr != nil {
+		return nil, apiErr
 	}
 	usage := decoded.billedUsageWith(info)
 	out, err := encodeImageResponse(decoded, usage)
@@ -630,12 +615,13 @@ func wrapChatCompletionStream(response *imageResponse, model string) ([]byte, er
 	return buf.Bytes(), nil
 }
 
-// finishImageChatResponse 是 chat 入口的 DoResponse 实现。
-// 只有 image protocol 启用且入站是 chat 时才调用；其它情况一概不介入。
-// runImageEnhanceForEntry 是 chat / responses / gemini 三个入口共用的编排调用。
+// runImageEnhanceForEntry 是五个入口（images / edits / chat / responses / gemini）
+// 共用的「编排 → 载体归一」收口。
 //
-// 它们的回包形状不同，但「在哪一步编排」是同一条：解码 → 载体归一 → 编排 →
-// 再归一（链产物可能只有 url，而 Gemini 只认 inlineData）。
+// 顺序是有意的：先编排、最后只对最终交付物做一次 alignImageCarriers。
+// 此前在编排前后各归一一次，同一张 4K/8K 图会被重复下载并上传对象存储 2–3 遍，
+// 而且不交付给客户端的基座中间图也会在自家桶里留一份垃圾副本。
+// 没开编排或步骤直出时，runImageEnhance 原样保留基座产物，最后这一次归一照常完成。
 func runImageEnhanceForEntry(
 	c *gin.Context,
 	info *common.RelayInfo,
@@ -643,8 +629,7 @@ func runImageEnhanceForEntry(
 	targetSize string,
 	wantURL bool,
 ) *types.NewAPIError {
-	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded, targetSize)
-	if err != nil {
+	if _, err := runImageEnhance(c.Request.Context(), info, decoded, targetSize); err != nil {
 		// 步骤模型选不到渠道是配置问题：500 + skipRetry，别让客户当成上游抖动。
 		var stepConfig *ImageStepConfigError
 		if errors.As(err, &stepConfig) {
@@ -652,7 +637,7 @@ func runImageEnhanceForEntry(
 		}
 		return types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
-	if enhanced && info != nil {
+	if info != nil {
 		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, wantURL)
 	}
 	return nil
@@ -718,11 +703,6 @@ func finishImageChatResponse(
 	}
 	decoded = deliverableImages(decoded, upstream)
 	decoded = decoded.withEstimatedUsage(info)
-	// 客户端要链接、上游只给 base64：先落存储换成地址，再走折形。
-	// 失败就保留 base64 —— 那正是「没配存储就透传」的行为。
-	if info != nil {
-		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, wantURL)
-	}
 	if apiErr := runImageEnhanceForEntry(c, info, decoded, targetSize, wantURL); apiErr != nil {
 		return nil, apiErr
 	}
@@ -1010,10 +990,7 @@ func finishImageGeminiResponse(c *gin.Context, resp *http.Response, info *common
 		return nil, types.NewOpenAIError(decodeErr, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 	decoded = decoded.withEstimatedUsage(info)
-	if info != nil {
-		// Gemini 只认 inlineData：这里强制 b64，不换链接。
-		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, false)
-	}
+	// Gemini 只认 inlineData：runImageEnhanceForEntry 内部在编排后强制 b64 归一。
 	if apiErr := runImageEnhanceForEntry(c, info, decoded, a.imageTargetSize, false); apiErr != nil {
 		return nil, apiErr
 	}
@@ -1113,7 +1090,6 @@ func finishImageResponsesResponse(c *gin.Context, resp *http.Response, info *com
 	decoded = decoded.withEstimatedUsage(info)
 	if info != nil {
 		model = info.OriginModelName
-		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
 	}
 	if apiErr := runImageEnhanceForEntry(c, info, decoded, a.imageTargetSize, a.imageWantURL); apiErr != nil {
 		return nil, apiErr
