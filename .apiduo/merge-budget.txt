@@ -15,7 +15,14 @@
 # 2026-12-02 下午：编排 target 改从 canonical 取。
 # +4 行，全在 advancedcustom/adaptor.go 已有的 image-protocol 块里：
 # imageTargetSize 字段与注释。不加上去，Gemini 入口的 8K 请求会永远直出。
+#
+# 2026-12-02 傍晚：图片协议渠道的空路由表不再标「未完成」。
+# +1 块 / +18 行，全在 web/src/features/channels/lib/advanced-custom.ts 的
+# getAdvancedCustomStats：加 allowEmptyRoutes 参数并整块补标记。这个函数是
+# apiduo 早期加的，一直没进标记块（基线记 0），这次顺手补上欠账；不补，0 条
+# 路由的图片渠道会一直显示红色「未完成」，而弹窗里五个入口都在正常服务。
+# deleted +2 是同一函数整块包标记后，diff 对齐把两行旧注释算成了上游删除。
 files	272
-blocks	835
-added	12090
-deleted	3939
+blocks	836
+added	12108
+deleted	3941

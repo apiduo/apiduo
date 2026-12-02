@@ -746,9 +746,10 @@ export function advancedCustomConfigUsesRelativeUpstreamPath(
   )
 }
 
-// allowEmptyRoutes 由调用方按「这个渠道是不是图片协议渠道」决定。协议开着时
-// 五个入口默认接管，空路由表是合法状态 —— 后端 ValidateForImageChannel 同样
-// 放行；不带这个参数，摘要会把正常配置标成「未完成」，而弹窗里五个入口都在服务。
+/* APIDUO:image-channel:BEGIN */
+// allowEmptyRoutes 由调用方按渠道类型决定：协议开着时五个入口默认接管，空
+// 路由表是合法状态（后端 ValidateForImageChannel 同样放行）。不带这个参数，
+// 摘要会把正常配置标成「未完成」，而弹窗里五个入口都在服务。
 export function getAdvancedCustomStats(
   value: string | undefined,
   options?: { allowEmptyRoutes?: boolean }
@@ -781,6 +782,7 @@ export function getAdvancedCustomStats(
     routeTypeLabels,
   }
 }
+/* APIDUO:image-channel:END */
 
 export function getAdvancedCustomAuthMode(
   route: AdvancedCustomRoute
