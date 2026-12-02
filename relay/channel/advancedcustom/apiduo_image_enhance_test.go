@@ -3,7 +3,11 @@ package advancedcustom
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -196,5 +200,49 @@ func TestRequestedSizePrefersCanonicalOverRequestBody(t *testing.T) {
 		Enabled: true, MaxOutput: 4096, Steps: []dto.ImageEnhanceStep{{Model: "sr"}},
 	})); got != "4096x4096" {
 		t.Fatalf("requestedSize(capped) = %q, want 4096x4096", got)
+	}
+}
+
+// 三个非 images 入口（chat / responses / gemini）共用这一个调用点：
+// 编排成功要替换载体，失败要映射成入口可用的错误。
+func TestRunImageEnhanceForEntryReplacesCarrier(t *testing.T) {
+	cfg := &dto.ImageEnhanceConfig{Enabled: true, MaxOutput: 8192, Steps: []dto.ImageEnhanceStep{{Model: "sr"}}}
+	info := enhanceInfo("", "", cfg)
+	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.jpg"}}}
+
+	var calls []ImageStepCall
+	respondWith(t, &calls, "https://cdn/upscaled.jpg")
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	if apiErr := runImageEnhanceForEntry(c, info, decoded, "8192x8192", true); apiErr != nil {
+		t.Fatalf("runImageEnhanceForEntry() = %v, want nil", apiErr)
+	}
+	if len(calls) != 1 || calls[0].Size != "8192x8192" {
+		t.Fatalf("step calls = %+v, want one call with the canonical target", calls)
+	}
+	if decoded.Data[0].URL != "https://cdn/upscaled.jpg" {
+		t.Fatalf("carrier = %q, want the step product", decoded.Data[0].URL)
+	}
+}
+
+// 步骤选不到渠道必须回 get_channel_failed，而不是让入口把它当上游坏包。
+func TestRunImageEnhanceForEntryMapsConfigError(t *testing.T) {
+	cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "sr"}}}
+	info := enhanceInfo("", "", cfg)
+	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.jpg"}}}
+
+	SetImageStepRunner(func(_ context.Context, _ *common.RelayInfo, _ ImageStepCall) (string, error) {
+		return "", &ImageStepConfigError{Model: "sr", Group: "vip"}
+	})
+	t.Cleanup(func() { SetImageStepRunner(nil) })
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	apiErr := runImageEnhanceForEntry(c, info, decoded, "8192x8192", true)
+	if apiErr == nil || apiErr.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("apiErr = %+v, want 500 get_channel_failed", apiErr)
 	}
 }

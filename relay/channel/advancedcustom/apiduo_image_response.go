@@ -632,6 +632,32 @@ func wrapChatCompletionStream(response *imageResponse, model string) ([]byte, er
 
 // finishImageChatResponse 是 chat 入口的 DoResponse 实现。
 // 只有 image protocol 启用且入站是 chat 时才调用；其它情况一概不介入。
+// runImageEnhanceForEntry 是 chat / responses / gemini 三个入口共用的编排调用。
+//
+// 它们的回包形状不同，但「在哪一步编排」是同一条：解码 → 载体归一 → 编排 →
+// 再归一（链产物可能只有 url，而 Gemini 只认 inlineData）。
+func runImageEnhanceForEntry(
+	c *gin.Context,
+	info *common.RelayInfo,
+	decoded *imageResponse,
+	targetSize string,
+	wantURL bool,
+) *types.NewAPIError {
+	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded, targetSize)
+	if err != nil {
+		// 步骤模型选不到渠道是配置问题：500 + skipRetry，别让客户当成上游抖动。
+		var stepConfig *ImageStepConfigError
+		if errors.As(err, &stepConfig) {
+			return types.NewOpenAIError(err, types.ErrorCodeGetChannelFailed, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+		}
+		return types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
+	if enhanced && info != nil {
+		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, wantURL)
+	}
+	return nil
+}
+
 func finishImageChatResponse(
 	c *gin.Context,
 	resp *http.Response,
@@ -640,6 +666,7 @@ func finishImageChatResponse(
 	requestedCount int,
 	stream bool,
 	wantURL bool,
+	targetSize string,
 ) (any, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		return nil, types.NewOpenAIError(
@@ -695,6 +722,9 @@ func finishImageChatResponse(
 	// 失败就保留 base64 —— 那正是「没配存储就透传」的行为。
 	if info != nil {
 		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, wantURL)
+	}
+	if apiErr := runImageEnhanceForEntry(c, info, decoded, targetSize, wantURL); apiErr != nil {
+		return nil, apiErr
 	}
 	// 空 data[] 不在这里升格成 5xx：入口的契约是「回包形状完整」
 	// （chat 要有 choices/message/content），不是替上游判定业务成败。
@@ -984,6 +1014,9 @@ func finishImageGeminiResponse(c *gin.Context, resp *http.Response, info *common
 		// Gemini 只认 inlineData：这里强制 b64，不换链接。
 		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, false)
 	}
+	if apiErr := runImageEnhanceForEntry(c, info, decoded, a.imageTargetSize, false); apiErr != nil {
+		return nil, apiErr
+	}
 	out, err := wrapGeminiResponse(decoded, model)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
@@ -1081,6 +1114,9 @@ func finishImageResponsesResponse(c *gin.Context, resp *http.Response, info *com
 	if info != nil {
 		model = info.OriginModelName
 		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
+	}
+	if apiErr := runImageEnhanceForEntry(c, info, decoded, a.imageTargetSize, a.imageWantURL); apiErr != nil {
+		return nil, apiErr
 	}
 	if a.imageStream {
 		markdown, markdownErr := chatImageMarkdown(decoded)

@@ -381,7 +381,7 @@ func (a *Adaptor) doImageProtocolResponse(
 	}
 	if info.RelayMode == relayconstant.RelayModeChatCompletions {
 		usage, apiErr := finishImageChatResponse(
-			c, resp, info, a.imageClientModel, a.imageRequestCount, a.imageStream, a.imageWantURL,
+			c, resp, info, a.imageClientModel, a.imageRequestCount, a.imageStream, a.imageWantURL, a.imageTargetSize,
 		)
 		return usage, apiErr, true
 	}
