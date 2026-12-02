@@ -173,3 +173,26 @@ func TestRunTaskChannelImageStepStopsBeforeNetwork(t *testing.T) {
 		t.Fatalf("runTaskChannelImageStep(unpaired key) = %v, want a key-shape error", err)
 	}
 }
+
+// 步骤声明了分组就按声明的选路：编排是渠道内部实现，客户的分组不该决定
+// 内部模型能不能用。
+func TestRunImageStepHonoursDeclaredGroup(t *testing.T) {
+	previousMemoryCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousMemoryCache })
+
+	info := &relaycommon.RelayInfo{UsingGroup: "vip"}
+	call := advancedcustom.ImageStepCall{
+		Model:     "no-such-model-in-any-group",
+		Group:     "pipeline-internal",
+		Reference: "https://cdn/a.png",
+	}
+	_, err := runImageStep(context.Background(), info, call)
+	var configErr *advancedcustom.ImageStepConfigError
+	if !errors.As(err, &configErr) {
+		t.Fatalf("runImageStep() = %T %v, want *ImageStepConfigError", err, err)
+	}
+	if configErr.Group != "pipeline-internal" {
+		t.Fatalf("config error group = %q, want the declared group", configErr.Group)
+	}
+}

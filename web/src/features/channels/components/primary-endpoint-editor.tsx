@@ -798,6 +798,17 @@ export function PrimaryEndpointEditor(props: {
                                     })
                                   }
                                 />
+                                <Input
+                                  value={step.group || ''}
+                                  spellCheck={false}
+                                  className='w-40 shrink-0 font-mono'
+                                  placeholder={t('Group (optional)')}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      group: event.target.value,
+                                    })
+                                  }
+                                />
                                 <Button
                                   type='button'
                                   variant='ghost'

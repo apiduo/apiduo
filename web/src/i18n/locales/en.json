@@ -8603,6 +8603,7 @@
     "0 = unlimited": "0 = unlimited",
     "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.",
     "Model name, e.g. super-resolution": "Model name, e.g. super-resolution",
+    "Group (optional)": "Group (optional)",
     "Target size": "Target size",
     "Keep input size": "Keep input size",
     "No prompt": "No prompt",

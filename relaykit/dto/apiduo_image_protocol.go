@@ -76,6 +76,12 @@ const (
 // 渠道上，但执行走正常的模型选路，所以链条能跨渠道。
 type ImageEnhanceStep struct {
 	Model string `json:"model"`
+	// Group 是这一步选路用的分组；空表示继承调用方的分组。
+	//
+	// 为什么需要它：编排是渠道的内部实现，客户请求的是基座模型，不该被迫让
+	// 内部模型也暴露到他的分组里。渠道在 vip、超分渠道只在 default 时，
+	// 这一步写 group=default 就能跑通，不必把超分渠道加进 vip。
+	Group string `json:"group,omitempty"`
 	// Size 见 EnhanceSize*；空值等同 target。
 	Size string `json:"size,omitempty"`
 	// Prompt 见 EnhancePrompt*；空值等同 none。

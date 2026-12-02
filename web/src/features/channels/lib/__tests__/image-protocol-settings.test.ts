@@ -126,6 +126,30 @@ describe('image_protocol.enhance', () => {
     })
   })
 
+  // 白名单重建最容易出的错：字段能输入、一保存就被剪掉，读回来显示未设置。
+  // 这里锁住 base_max_size 与步骤级 group 的往返。
+  it('读写往返保留基座上限与步骤分组', () => {
+    const raw = writeImageProtocol('{}', {
+      ...base,
+      enhance: {
+        enabled: true,
+        max_output: 8192,
+        base_max_size: 4096,
+        timeout_seconds: 300,
+        steps: [
+          { model: 'super-resolution', group: 'default', size: 'target', prompt: 'none' },
+        ],
+      },
+    })
+    const stored = JSON.parse(raw).image_protocol.enhance
+    expect(stored.base_max_size).toBe(4096)
+    expect(stored.steps[0].group).toBe('default')
+
+    const read = readImageProtocol(raw)?.enhance
+    expect(read?.base_max_size).toBe(4096)
+    expect(read?.steps?.[0].group).toBe('default')
+  })
+
   it('没开或没有步骤时不落键', () => {
     const off = JSON.parse(
       writeImageProtocol('{}', { ...base, enhance: { enabled: false, steps: [{ model: 'x' }] } })

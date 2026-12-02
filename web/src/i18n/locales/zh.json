@@ -8603,6 +8603,7 @@
     "0 = unlimited": "0 = 不限",
     "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "超过上限的请求按上限截断执行，不报错。网关只读长边这一个维度。",
     "Model name, e.g. super-resolution": "模型名，例如 super-resolution",
+    "Group (optional)": "分组（可选）",
     "Target size": "目标尺寸",
     "Keep input size": "保持输入尺寸",
     "No prompt": "不传提示词",

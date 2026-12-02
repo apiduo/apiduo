@@ -103,3 +103,50 @@ func TestValidateImageEnhanceSkipsWhenDisabled(t *testing.T) {
 		t.Fatalf("validateImageEnhanceSteps() = %v, want nil when enhance is disabled", err)
 	}
 }
+
+// 步骤声明了 group 就按声明查：渠道在 vip、超分只在 default 时，
+// 不应该要求运营把超分渠道也暴露到 vip。
+func TestValidateImageEnhanceStepUsesDeclaredGroup(t *testing.T) {
+	previous := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previous })
+
+	channel := buildEnhanceChannel("vip", "base-image")
+	settings := dto.ChannelOtherSettings{ImageProtocol: &dto.ImageProtocolConfig{
+		Enabled:  true,
+		Upstream: dto.ImageUpstreamARK,
+		Enhance: &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{
+			{Model: "no-such-model-in-any-group", Group: "pipeline-internal"},
+		}},
+	}}
+	raw, _ := common.Marshal(settings)
+	channel.OtherSettings = string(raw)
+
+	err := validateImageEnhanceSteps(channel)
+	if err == nil {
+		t.Fatal("validateImageEnhanceSteps() = nil, want a missing-channel error")
+	}
+	if !strings.Contains(err.Error(), "pipeline-internal") {
+		t.Fatalf("error = %q, want the declared group to be queried", err.Error())
+	}
+	if strings.Contains(err.Error(), "group \"vip\"") {
+		t.Fatalf("error = %q, want the caller group not to be used when a step declares one", err.Error())
+	}
+}
+
+// 渠道接多个分组时逐组校验：只查一个会让另一组在第一次请求时失败，
+// 而且是在基座已经出图并计费之后。
+func TestValidateImageEnhanceStepChecksEveryChannelGroup(t *testing.T) {
+	previous := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previous })
+
+	channel := buildEnhanceChannel("default,vip", "base-image", "no-such-model-in-any-group")
+	err := validateImageEnhanceSteps(channel)
+	if err == nil {
+		t.Fatal("validateImageEnhanceSteps() = nil, want a missing-channel error")
+	}
+	if !strings.Contains(err.Error(), "group default") {
+		t.Fatalf("error = %q, want the first channel group to be checked", err.Error())
+	}
+}

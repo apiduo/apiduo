@@ -49,7 +49,13 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 		return "", errors.New("image enhance step: missing input reference")
 	}
 
-	channel, err := model.GetRandomSatisfiedChannel(parent.UsingGroup, modelName, 0, nil)
+	// 分组默认跟随调用方，步骤声明了就按声明的走：编排是渠道内部实现，
+	// 不该要求运营把内部模型也暴露到客户的分组里。
+	group := strings.TrimSpace(call.Group)
+	if group == "" {
+		group = parent.UsingGroup
+	}
+	channel, err := model.GetRandomSatisfiedChannel(group, modelName, 0, nil)
 	if err != nil {
 		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
 	}
@@ -57,7 +63,7 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 		// 没有可路由渠道时选路返回 (nil, nil)，不是错误。不判空就会在
 		// GetNextEnabledKey 上解引用 panic（2026-12-02 apiduo.cn 事故：
 		// 步骤模型挂在 default，调用方令牌是 vip）。
-		return "", &advancedcustom.ImageStepConfigError{Model: modelName, Group: parent.UsingGroup}
+		return "", &advancedcustom.ImageStepConfigError{Model: modelName, Group: group}
 	}
 	if err := ImageStepChannelSupport(modelName, channel); err != nil {
 		return "", err

@@ -21,6 +21,8 @@ import (
 // 被执行模型自己的实现细节，编排层不持有（见 docs/apiduo/image-enhance-pipeline.md）。
 type ImageStepCall struct {
 	Model string
+	// Group 是选路分组；空表示跟随调用方的分组。
+	Group string
 	// Reference 是上一步的产物引用（URL 或 data URI），作为这一步的 image。
 	Reference string
 	// Size 是目标尺寸；空表示这一步不改尺寸（size=none 的步骤）。
@@ -119,6 +121,7 @@ func runImageEnhance(
 	for _, step := range cfg.Steps {
 		call := ImageStepCall{
 			Model:     strings.TrimSpace(step.Model),
+			Group:     strings.TrimSpace(step.Group),
 			Reference: reference,
 			Prompt:    stepPrompt(step, info),
 		}

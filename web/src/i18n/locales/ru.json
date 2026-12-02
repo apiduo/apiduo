@@ -8603,6 +8603,7 @@
     "0 = unlimited": "0 = без ограничений",
     "A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.": "Запрос выше предела усекается до него, а не отклоняется. Шлюз читает только длинную сторону.",
     "Model name, e.g. super-resolution": "Имя модели, напр. super-resolution",
+    "Group (optional)": "Группа (необязательно)",
     "Target size": "Целевой размер",
     "Keep input size": "Сохранить размер входа",
     "No prompt": "Без промпта",

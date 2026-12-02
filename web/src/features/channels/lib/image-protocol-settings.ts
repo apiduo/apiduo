@@ -16,6 +16,8 @@ export type ImageProtocolSettings = {
 /** 编排里一次模型调用。size/prompt 的取值与后端 dto 包的 EnhanceSize / EnhancePrompt 常量一一对应。 */
 export type ImageEnhanceStep = {
   model?: string
+  /** 选路分组；空 = 跟随调用方的分组。 */
+  group?: string
   size?: 'target' | 'none'
   prompt?: 'none' | 'client' | 'fixed'
   prompt_value?: string
@@ -111,7 +113,7 @@ function readEnhanceStep(raw: unknown): ImageEnhanceStep | null {
   const model = trimmed(step.model)
   const size = trimmed(step.size).toLowerCase()
   const prompt = trimmed(step.prompt).toLowerCase()
-  return {
+  const result: ImageEnhanceStep = {
     model,
     size: size === 'none' ? 'none' : 'target',
     prompt:
@@ -120,6 +122,10 @@ function readEnhanceStep(raw: unknown): ImageEnhanceStep | null {
         : 'none',
     prompt_value: trimmed(step.prompt_value),
   }
+  // 空分组不落键：缺这个键才等于「跟随调用方」，也保证老配置的往返结果不变。
+  const group = trimmed(step.group)
+  if (group) result.group = group
+  return result
 }
 
 /**
@@ -141,12 +147,17 @@ function readEnhance(raw: unknown): ImageEnhanceSettings | null {
   // 没开、或开了却没有一步可执行，都当没配：写回时同样不落键，
   // 读与写对「空编排」的口径必须一致，否则页面保存一次就会多出一个空壳。
   if (!enabled || steps.length === 0) return null
-  return {
+  const settings: ImageEnhanceSettings = {
     enabled: true,
     max_output: nonNegativeInt(config.max_output),
     timeout_seconds: nonNegativeInt(config.timeout_seconds),
     steps,
   }
+  // 0 不落键：读取结果必须与「从来没有过这个字段」逐字相同，否则老配置的
+  // 往返断言会被一个新出现的 0 打破。
+  const baseMaxSize = nonNegativeInt(config.base_max_size)
+  if (baseMaxSize > 0) settings.base_max_size = baseMaxSize
+  return settings
 }
 
 /**
@@ -169,6 +180,10 @@ function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<str
             ? step.prompt
             : 'none',
       }
+      // 空分组不落键：存储里缺这个键才等于「跟随调用方」，
+      // 写成 "" 会让后端拿空串去选路。
+      const group = trimmed(step.group)
+      if (group) entry.group = group
       // fixed 却没文本时退回 none：空指令是不合法的配置，不该写进存储。
       if (entry.prompt === 'fixed') {
         const value = trimmed(step.prompt_value)
@@ -182,6 +197,8 @@ function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<str
   const config: Record<string, unknown> = { enabled: true, steps }
   const maxOutput = nonNegativeInt(next.max_output)
   if (maxOutput > 0) config.max_output = maxOutput
+  const baseMaxSize = nonNegativeInt(next.base_max_size)
+  if (baseMaxSize > 0) config.base_max_size = baseMaxSize
   const timeout = nonNegativeInt(next.timeout_seconds)
   if (timeout > 0) config.timeout_seconds = timeout
   return config
