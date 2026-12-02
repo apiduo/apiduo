@@ -53,6 +53,15 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 	if err != nil {
 		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
 	}
+	if channel == nil {
+		// 没有可路由渠道时选路返回 (nil, nil)，不是错误。不判空就会在
+		// GetNextEnabledKey 上解引用 panic（2026-12-02 apiduo.cn 事故：
+		// 步骤模型挂在 default，调用方令牌是 vip）。
+		return "", &advancedcustom.ImageStepConfigError{Model: modelName, Group: parent.UsingGroup}
+	}
+	if err := ImageStepChannelSupport(modelName, channel.Id, channel.Type); err != nil {
+		return "", err
+	}
 	key, keyIndex, keyErr := channel.GetNextEnabledKey()
 	if keyErr != nil {
 		return "", fmt.Errorf("image enhance step %q: %s", modelName, keyErr.Error())
@@ -154,6 +163,22 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
 	}
 	return refs[0], nil
+}
+
+// ImageStepChannelSupport 判断这个渠道能不能当编排的一步。
+//
+// 8001 是纯任务渠道：提交与轮询由路由层的同步桥负责，而这条内部调用不经过
+// 路由层。更要紧的是 ChannelType2APIType(8001) 没有映射，返回的零值恰好等于
+// APITypeOpenAI —— 不拦住就会拿 OpenAI 报文去打任务上游，失败得莫名其妙。
+// 这里显式拒绝，等异步步骤落地再放开。
+func ImageStepChannelSupport(modelName string, channelID, channelType int) error {
+	if channelType != constant.ChannelTypeAdvancedAsync {
+		return nil
+	}
+	return fmt.Errorf(
+		"image enhance step %q: channel #%d is a task-only channel (type %d); the synchronous answer only exists on the HTTP entry, so a step needs a synchronous image channel for now",
+		modelName, channelID, channelType,
+	)
 }
 
 // newImageStepContext 造一个只服务这次内部调用的 gin 上下文。

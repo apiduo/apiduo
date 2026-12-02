@@ -27,6 +27,24 @@ type ImageStepCall struct {
 	Prompt string
 }
 
+// ImageStepConfigError 表示编排步骤的模型在当前分组里选不到渠道。
+//
+// 这是运营配置错误，不是上游故障：选路失败时 GetRandomSatisfiedChannel 返回
+// (nil, nil)，执行器若照常取 key 就会解引用 panic（2026-12-02 线上事故）。
+// 调用方据此回 500 + get_channel_failed 并跳过重试 —— 否则客户每重试一次，
+// 平台都要白付一次已经成功的基座生图。
+type ImageStepConfigError struct {
+	Model string
+	Group string
+}
+
+func (e *ImageStepConfigError) Error() string {
+	return fmt.Sprintf(
+		"image enhance step %q: no available channel in group %q; add the model to that group or point the step at a model the group can route",
+		e.Model, e.Group,
+	)
+}
+
 // ImageStepRunner 执行一次增强步骤，返回这一步产物的引用。
 //
 // 由 relay 包在初始化时注入：adaptor 位于 relay 的下游，直接 import relay 会成环。

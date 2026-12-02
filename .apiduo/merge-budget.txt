@@ -6,7 +6,12 @@
 # 2026-12-01 晚：旧「系统公告」并入公告中心。
 # +1 块（路由两行）、+10 行（重定向判断 + 导入条不需要标记的新文件）、
 # deleted +26 是删掉 site/notice 注册块与既有标记 —— 这次是净减少一个功能入口。
+#
+# 2026-12-02 中午：编排步骤选不到渠道时不再 panic（线上 500 new_api_panic）。
+# +1 块 / +7 行，全部在 controller/channel.go 的 validateChannel：保存期拦下
+# 「步骤模型不在本组」的配置。选路判空与错误分类落在新文件与 advancedcustom
+# 内，不进上游合并面。不上调就是让这个 panic 留在线上。
 files	272
-blocks	834
-added	12079
+blocks	835
+added	12086
 deleted	3939

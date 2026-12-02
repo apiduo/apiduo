@@ -603,6 +603,13 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		return err
 	}
 	/* APIDUO:builtin-upstream:END */
+	/* APIDUO:image-enhance-check:BEGIN */
+	// 编排步骤的模型不在本组时，症状出现在基座出图并计费之后：运营只看到
+	// 「客户请求 500」，而平台已经白付了一次上游生图。保存期就拦下。
+	if err := validateImageEnhanceSteps(channel); err != nil {
+		return err
+	}
+	/* APIDUO:image-enhance-check:END */
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
 		if pluginKey == "" {

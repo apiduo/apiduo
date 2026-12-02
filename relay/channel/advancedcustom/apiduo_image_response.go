@@ -198,6 +198,12 @@ func finishImageNativeResponse(
 	// 下一步才有输入。任一步失败即整链失败，不拿上一步的图冒充结果。
 	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded)
 	if err != nil {
+		// 步骤模型在当前分组里没有渠道是配置问题：回 500 并跳过重试。
+		// 归到 bad_response_body 会让客户当成上游抖动，每次重试都白付一次基座。
+		var stepConfig *ImageStepConfigError
+		if errors.As(err, &stepConfig) {
+			return nil, types.NewOpenAIError(err, types.ErrorCodeGetChannelFailed, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+		}
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 	if enhanced {

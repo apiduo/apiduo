@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
@@ -49,6 +52,31 @@ func TestRunImageStepRejectsBadInputWithoutTouchingChannel(t *testing.T) {
 				t.Fatalf("runImageStep() = %v, want substring %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// 选路在无可用渠道时返回 (nil, nil)。不判空就会在 GetNextEnabledKey 上
+// 解引用 panic —— 2026-12-02 apiduo.cn 的 new_api_panic 500 就是这个。
+func TestRunImageStepReportsMissingChannelInsteadOfPanicking(t *testing.T) {
+	previousMemoryCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousMemoryCache })
+
+	info := &relaycommon.RelayInfo{UsingGroup: "vip"}
+	call := advancedcustom.ImageStepCall{
+		Model:     "no-such-model-in-any-group",
+		Reference: "https://cdn/a.png",
+	}
+	_, err := runImageStep(context.Background(), info, call)
+	if err == nil {
+		t.Fatal("runImageStep() = nil, want a missing-channel error")
+	}
+	var configErr *advancedcustom.ImageStepConfigError
+	if !errors.As(err, &configErr) {
+		t.Fatalf("runImageStep() = %T %v, want *ImageStepConfigError", err, err)
+	}
+	if configErr.Group != "vip" || configErr.Model != call.Model {
+		t.Fatalf("config error = %+v, want model/group of the failed step", configErr)
 	}
 }
 
@@ -94,5 +122,18 @@ func TestImageStepErrorPreviewTruncates(t *testing.T) {
 	}
 	if got := imageStepErrorPreview([]byte("  short  ")); got != "short" {
 		t.Fatalf("preview = %q, want trimmed original", got)
+	}
+}
+
+// 8001 的零值事故：ChannelType2APIType(8001) 返回 (0, false)，而 0 就是
+// APITypeOpenAI，于是任务渠道会被当成 OpenAI 同步渠道发出去。这里锁住拒绝。
+func TestImageStepChannelSupportRejectsTaskOnlyChannels(t *testing.T) {
+	if err := ImageStepChannelSupport("super-resolution", 61, constant.ChannelTypeAdvancedAsync); err == nil {
+		t.Fatal("ImageStepChannelSupport(8001) = nil, want a rejection")
+	}
+	for _, channelType := range []int{constant.ChannelTypeOpenAI, constant.ChannelTypeAdvancedCustom} {
+		if err := ImageStepChannelSupport("m", 7, channelType); err != nil {
+			t.Fatalf("ImageStepChannelSupport(%d) = %v, want nil", channelType, err)
+		}
 	}
 }
