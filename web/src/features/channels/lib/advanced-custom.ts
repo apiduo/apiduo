@@ -746,7 +746,13 @@ export function advancedCustomConfigUsesRelativeUpstreamPath(
   )
 }
 
-export function getAdvancedCustomStats(value: string | undefined): {
+// allowEmptyRoutes 由调用方按「这个渠道是不是图片协议渠道」决定。协议开着时
+// 五个入口默认接管，空路由表是合法状态 —— 后端 ValidateForImageChannel 同样
+// 放行；不带这个参数，摘要会把正常配置标成「未完成」，而弹窗里五个入口都在服务。
+export function getAdvancedCustomStats(
+  value: string | undefined,
+  options?: { allowEmptyRoutes?: boolean }
+): {
   routeCount: number
   valid: boolean
   routeTypeLabels: string[]
@@ -769,7 +775,9 @@ export function getAdvancedCustomStats(value: string | undefined): {
 
   return {
     routeCount: routes.length,
-    valid: validateAdvancedCustomConfig(normalized) === null,
+    valid:
+      validateAdvancedCustomConfig(normalized, options?.allowEmptyRoutes) ===
+      null,
     routeTypeLabels,
   }
 }

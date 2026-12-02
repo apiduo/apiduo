@@ -781,13 +781,19 @@ export function ChannelMutateDrawer({
 
   /* APIDUO:primary-endpoint:BEGIN */
   // 声明了主端点时，空 upstream 不算缺配置：统计看补齐后的副本。
+  // 图片协议渠道允许空路由表（五个入口默认接管），校验要带上这个前提，
+  // 否则 0 条路由的图片渠道会被摘要标成「未完成」。
   const advancedCustomStats = useMemo(
     () =>
       getAdvancedCustomStats(
         fillPrimaryForStats(
           currentAdvancedCustom,
           readPrimaryEndpoint(formValues.settings)
-        )
+        ),
+        {
+          allowEmptyRoutes:
+            readImageProtocol(formValues.settings)?.enabled === true,
+        }
       ),
     [currentAdvancedCustom, formValues.settings]
   )

@@ -211,10 +211,14 @@ export function PrimaryEndpointEditor(props: {
   const servedEntries = useMemo(() => {
     const declaredEntries = derivations.map((row) => row.incomingPath)
     if (!protocolOn) return declaredEntries
-    const missing = IMAGE_PROTOCOL_DEFAULT_ENTRIES.filter(
-      (entry) => !declaredEntries.some((path) => path === entry)
+    // 五个默认入口按协议里的固定顺序排（generations → edits → chat → responses →
+    // gemini），不跟随路由表的书写顺序。否则同一条链路会因为「先加了哪几条路由」
+    // 排出不同的入口顺序：4 条路由的渠道把 Responses 顶到最后，3 条路由的渠道
+    // 又把它排在 Gemini 前面。路由表里的其它入口（tools/search 等）附在末尾。
+    const extras = declaredEntries.filter(
+      (entry) => !IMAGE_PROTOCOL_DEFAULT_ENTRIES.some((path) => path === entry)
     )
-    return [...declaredEntries, ...missing]
+    return [...IMAGE_PROTOCOL_DEFAULT_ENTRIES, ...extras]
   }, [derivations, protocolOn])
 
   // 协议接管、路由表里却没有的那几条：列表里补成只读行。数字与行数同源，
@@ -953,75 +957,84 @@ export function PrimaryEndpointEditor(props: {
             </p>
           ) : (
             <div className='divide-y border-t'>
-              {derivations.map((row) => (
-                <DerivationRow
-                  key={row.incomingPath}
-                  row={row}
-                  primary={primary}
-                  protocolOn={protocolOn}
-                  editing={editingPath === row.incomingPath}
-                  onStartEdit={() => setEditingPath(row.incomingPath)}
-                  onStopEdit={() => setEditingPath(null)}
-                  onPatch={(patch) =>
-                    props.onChange(
-                      patchDerivation(props.routes, row.incomingPath, patch)
-                    )
-                  }
-                  onRemove={() =>
-                    props.onChange(
-                      removeDerivation(props.routes, row.incomingPath)
-                    )
-                  }
-                />
-              ))}
-              {/* 协议接管但没有路由的入口：只读行。
-                  结构必须与 DerivationRow 逐列对齐 —— 之前这行把「图片协议接管」
-                  放在第三列（操作列）右对齐，于是在同一张表里同一个事实有了两个
-                  位置、两个叫法（协议接管 / 图片协议接管）。只读性由「没有操作按钮」
-                  表达即可，不需要换一个位置去说。 */}
-              {protocolOnlyEntries.map((incomingPath) => (
-                <div
-                  key={incomingPath}
-                  className={ENTRY_ROW_GRID}
-                  title={t(
-                    'The image protocol serves this entry without a route; there is nothing to edit here.'
-                  )}
-                >
-                  <div className='min-w-0'>
-                    <p className='truncate text-xs font-medium'>
-                      {t(getAdvancedCustomIncomingPathLabel(incomingPath))}
-                    </p>
-                    <p className='text-muted-foreground truncate font-mono text-[11px]'>
-                      {incomingPath}
-                    </p>
-                  </div>
-                  <div className='flex min-w-0 items-center gap-1.5'>
-                    <span className='text-muted-foreground inline-flex min-w-0 items-center gap-1.5 text-[11px]'>
-                      <ArrowRight
-                        className='size-3 shrink-0'
-                        aria-hidden='true'
-                      />
-                      <span className='truncate'>{t('Primary endpoint')}</span>
-                      <Badge
-                        variant='outline'
-                        className='text-muted-foreground shrink-0 font-normal'
-                      >
-                        {isConversationalEntry(incomingPath)
-                          ? t('Turned into an image task')
-                          : t('Protocol')}
-                      </Badge>
-                    </span>
-                  </div>
-                  {/* 操作列留一个破折号：这行没有路由记录，改不了也删不掉。
-                      空白会被读成「渲染漏了」，破折号是表格里的「本条无操作」。 */}
+              {/* 单一列表：顺序完全由 servedEntries 决定。分成「先渲染路由行、
+                  再渲染只读行」两段时，只读行永远沉底，4 条路由的渠道就会把
+                  Responses 排到 Gemini 后面，与 3 条路由的渠道正好相反。 */}
+              {servedEntries.map((entry) => {
+                const row = derivations.find(
+                  (item) => item.incomingPath === entry
+                )
+                if (row) {
+                  return (
+                    <DerivationRow
+                      key={entry}
+                      row={row}
+                      primary={primary}
+                      protocolOn={protocolOn}
+                      editing={editingPath === row.incomingPath}
+                      onStartEdit={() => setEditingPath(row.incomingPath)}
+                      onStopEdit={() => setEditingPath(null)}
+                      onPatch={(patch) =>
+                        props.onChange(
+                          patchDerivation(props.routes, row.incomingPath, patch)
+                        )
+                      }
+                      onRemove={() =>
+                        props.onChange(
+                          removeDerivation(props.routes, row.incomingPath)
+                        )
+                      }
+                    />
+                  )
+                }
+                // 协议接管但没有路由的入口：只读行。结构必须与 DerivationRow
+                // 逐列对齐；只读性由「没有操作按钮 + 破折号」表达，不换位置去说。
+                return (
                   <div
-                    className='text-muted-foreground/50 flex items-center justify-end pr-3 text-[11px]'
-                    aria-hidden='true'
+                    key={entry}
+                    className={ENTRY_ROW_GRID}
+                    title={t(
+                      'The image protocol serves this entry without a route; there is nothing to edit here.'
+                    )}
                   >
-                    —
+                    <div className='min-w-0'>
+                      <p className='truncate text-xs font-medium'>
+                        {t(getAdvancedCustomIncomingPathLabel(entry))}
+                      </p>
+                      <p className='text-muted-foreground truncate font-mono text-[11px]'>
+                        {entry}
+                      </p>
+                    </div>
+                    <div className='flex min-w-0 items-center gap-1.5'>
+                      <span className='text-muted-foreground inline-flex min-w-0 items-center gap-1.5 text-[11px]'>
+                        <ArrowRight
+                          className='size-3 shrink-0'
+                          aria-hidden='true'
+                        />
+                        <span className='truncate'>
+                          {t('Primary endpoint')}
+                        </span>
+                        <Badge
+                          variant='outline'
+                          className='text-muted-foreground shrink-0 font-normal'
+                        >
+                          {isConversationalEntry(entry)
+                            ? t('Turned into an image task')
+                            : t('Protocol')}
+                        </Badge>
+                      </span>
+                    </div>
+                    {/* 操作列留一个破折号：这行没有路由记录，改不了也删不掉。
+                        空白会被读成「渲染漏了」，破折号是表格里的「本条无操作」。 */}
+                    <div
+                      className='text-muted-foreground/50 flex items-center justify-end pr-3 text-[11px]'
+                      aria-hidden='true'
+                    >
+                      —
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
 

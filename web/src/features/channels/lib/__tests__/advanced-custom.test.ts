@@ -25,6 +25,7 @@ import {
   getAdvancedCustomConverterOptions,
   getAdvancedCustomIncomingPathLabel,
   getAdvancedCustomIncomingPathOptions,
+  getAdvancedCustomStats,
   isAdvancedCustomIncomingPathAllowed,
 } from '../advanced-custom'
 
@@ -107,5 +108,17 @@ describe('advanced custom incoming path options', () => {
     expect(nativePaths).toContain('/v1/tools/fetch')
     expect(convertedPaths).not.toContain('/v1/tools/search')
     expect(convertedPaths).not.toContain('/v1/tools/fetch')
+  })
+
+  // 图片协议的五个入口默认接管，后端 ValidateForImageChannel 允许空路由表。
+  // 摘要必须能拿到同一个前提，否则 0 条路由的图片渠道会被标成「未完成」，
+  // 而弹窗里五个入口都在正常服务 —— 前端参数漏传时就是这样对客户说谎的。
+  test('an image-protocol channel with no routes is complete, a plain one is not', () => {
+    const emptyRoutes = JSON.stringify({ advanced_routes: [] })
+
+    expect(getAdvancedCustomStats(emptyRoutes).valid).toBe(false)
+    expect(
+      getAdvancedCustomStats(emptyRoutes, { allowEmptyRoutes: true }).valid
+    ).toBe(true)
   })
 })
