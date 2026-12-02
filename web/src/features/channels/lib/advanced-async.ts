@@ -117,10 +117,11 @@ export type AdvancedAsyncUpstreamDriver = 'ark' | 'custom' | 'mps'
  * 第一项必须是方舟：它覆盖绝大多数异步渠道，选一次即可提交，不需要理解
  * 报文形状。自定义报文排在后面，只有上游确实偏离模板时才需要它。
  */
+// 顺序即推荐顺序：方舟是默认档，排第一；自定义是兜底，永远垫底。
 export const ADVANCED_ASYNC_UPSTREAMS = [
   { value: 'ark', label: 'Ark task API' },
-  { value: 'custom', label: 'Custom wire format' },
   { value: 'mps', label: 'Tencent MPS super resolution' },
+  { value: 'custom', label: 'Custom wire format' },
 ] as const
 
 /** 从配置推断当前用的是哪一档；模板被改过就退化成自定义。 */

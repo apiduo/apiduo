@@ -22,6 +22,7 @@ import { channelSchema, type AdvancedAsyncBillingFactor } from '../../types'
 import {
   ADVANCED_ASYNC_SYNC_BRIDGE_MAX_WAIT_SECONDS,
   ADVANCED_ASYNC_SYNC_BRIDGE_MIN_POLL_MS,
+  ADVANCED_ASYNC_UPSTREAMS,
   applyAdvancedAsyncProtocol,
   applyAdvancedAsyncUpstream,
   createAdvancedAsyncConfig,
@@ -259,6 +260,18 @@ describe('Ark task protocol template', () => {
 })
 
 describe('built-in upstream', () => {
+  // 选项顺序即推荐顺序：方舟是默认档排第一，自定义是兜底垫底。
+  test('drivers are listed with ark first and custom last', () => {
+    const values = ADVANCED_ASYNC_UPSTREAMS.map((c) => c.value)
+    expect(values[0]).toBe('ark')
+    expect(values[values.length - 1]).toBe('custom')
+  })
+
+  test('a brand-new config starts on the ark template', () => {
+    const fresh = createAdvancedAsyncConfig()
+    expect(detectAdvancedAsyncUpstream(fresh)).toBe('ark')
+  })
+
   // 这一组是白名单事故的回归锁：normalizeAdvancedAsyncConfig 是逐键重建，
   // 任何没被显式带过的键都会在"打开对话框再保存"时消失。
   test('a driver config survives normalize and stringify', () => {
