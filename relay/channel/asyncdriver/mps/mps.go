@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 )
 
@@ -44,8 +43,9 @@ var (
 // 上限」：后者是能力边界，不是这张图的尺寸，遇到 1500×1100 这种非标准输入
 // 会算错，而客户传的绝大多数正是这类。
 //
-// 结果保留三位小数：上游接受浮点倍数，多保留只会把浮点噪声写进请求体，
-// 让同一张图在两次计算里得到不同的 Percent。
+// 不做小数位截断：3 位舍入会把倍率抬高最多 0.05%，在 4096 这类长边上就是
+// 1–2 像素的误差（5000/4096=1.220703 → 1.221 → 4096×1.221=5001）。
+// 同样的输入必然得到同样的 float，确定性不需要靠截断来保证。
 func Percent(inputEdge, targetEdge int, maxMagnify float64) (float64, error) {
 	if inputEdge <= 0 || targetEdge <= 0 {
 		return 0, fmt.Errorf("image edges must be positive, got input=%d target=%d", inputEdge, targetEdge)
@@ -60,7 +60,7 @@ func Percent(inputEdge, targetEdge int, maxMagnify float64) (float64, error) {
 	if required > maxMagnify {
 		return 0, fmt.Errorf("%w: %.3fx exceeds %.1fx", ErrScaleUnsupported, required, maxMagnify)
 	}
-	return math.Round(required*1000) / 1000, nil
+	return required, nil
 }
 
 // Status 是网关侧归一后的任务状态。

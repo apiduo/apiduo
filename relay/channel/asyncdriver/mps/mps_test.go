@@ -20,10 +20,10 @@ func TestPercent(t *testing.T) {
 		want   float64
 	}{
 		{"exact double", 2048, 4096, 2},
-		{"non round ratio", 2048, 3000, 1.465},
+		{"non round ratio", 2048, 3000, 1.46484375},
 		{"eight times", 1024, 8192, 8},
-		{"odd source size", 1500, 4096, 2.731},
-		{"just above one", 2000, 2001, 1.001},
+		{"odd source size", 1500, 4096, 2.7306666666666666},
+		{"just above one", 2000, 2001, 1.0005},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,7 +69,7 @@ func TestPercentUsesInputEdgeNotCapability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if math.Abs(got-2.731) > 1e-9 {
+	if math.Abs(got-2.7306666666666666) > 1e-9 {
 		t.Fatalf("got %v; a capability-based divisor would give about 2.13", got)
 	}
 }
