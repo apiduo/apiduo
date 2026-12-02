@@ -1001,6 +1001,14 @@ export function PrimaryEndpointEditor(props: {
                       </Badge>
                     </span>
                   </div>
+                  {/* 操作列留一个破折号：这行没有路由记录，改不了也删不掉。
+                      空白会被读成「渲染漏了」，破折号是表格里的「本条无操作」。 */}
+                  <div
+                    className='text-muted-foreground/50 flex items-center justify-end pr-3 text-[11px]'
+                    aria-hidden='true'
+                  >
+                    —
+                  </div>
                 </div>
               ))}
             </div>
@@ -1152,6 +1160,11 @@ function DerivationRow(props: {
   // 转换器与透传收进菜单：这两个字段在「路由转发」页签里已经有一整行可编辑，
   // 在这里再摆两列，等于让同一份配置在页面上出现两次。
   const hasAdvanced = row.converter !== 'none' || row.passThrough
+  // 协议接管时这两个字段不参与决策：转换器改出来的是请求体，随后被
+  // prepareImageProtocol 的 plan.Body 整份覆盖，发出去的端点也来自 plan。
+  // 让它们保持可点，等于允许运营配一个「看着生效、实际不生效」的值——
+  // 而这正是这排徽标被投诉「乱」的来源。锁在菜单层：读得到当前值，改不动。
+  const converterLocked = foldedByProtocol
 
   // 落点单元格三态：协议接管 / 可编辑输入 / 跟随主端点。写成变量而不是嵌套三元，
   // 一是 lint 禁止，二是这三态各自有完整说明，塞进一个表达式读不出主次。
@@ -1249,7 +1262,9 @@ function DerivationRow(props: {
 
       <div className='flex min-w-0 items-center gap-1.5'>
         {landingCell}
-        {hasAdvanced ? (
+        {/* 协议接管时不再展示转换器/透传徽标：它讲的是一个不生效的配置。
+            存量渠道可能带着旧值，点开菜单能看到当前值并知道为什么是灰的。 */}
+        {hasAdvanced && !converterLocked ? (
           <Badge variant='secondary' className='shrink-0'>
             {row.converter !== 'none'
               ? t(converterLabel(row.converter))
@@ -1283,6 +1298,7 @@ function DerivationRow(props: {
               <p className='text-xs font-medium'>{t('Converter')}</p>
               <Select
                 value={row.converter}
+                disabled={converterLocked}
                 onValueChange={(value) => {
                   if (typeof value !== 'string') return
                   props.onPatch({
@@ -1311,14 +1327,20 @@ function DerivationRow(props: {
               <span>{t('Pass through')}</span>
               <Switch
                 checked={row.passThrough}
-                disabled={row.converter !== 'none'}
+                disabled={converterLocked || row.converter !== 'none'}
                 onCheckedChange={(checked) =>
                   props.onPatch({ passThrough: checked })
                 }
               />
             </label>
             <p className='text-muted-foreground text-[11px] leading-relaxed'>
-              {t('The same fields are editable in the Forwarding Routes tab.')}
+              {converterLocked
+                ? t(
+                    'The image protocol serves this entry: the converter and passthrough here have no effect. Clear legacy values in the Forwarding Routes tab.'
+                  )
+                : t(
+                    'The same fields are editable in the Forwarding Routes tab.'
+                  )}
             </p>
           </PopoverContent>
         </Popover>
