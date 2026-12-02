@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
@@ -63,13 +65,25 @@ func runTaskChannelImageStep(
 	if err != nil {
 		return "", fmt.Errorf("image enhance step %q: %w", call.Model, err)
 	}
-	store := cos.Client{Credentials: cos.Credentials{SecretID: creds.SecretID, SecretKey: creds.SecretKey}}
+	store := cos.Client{
+		Credentials: cos.Credentials{SecretID: creds.SecretID, SecretKey: creds.SecretKey},
+		HTTP:        imageStepUploadClient(),
+	}
 	submit, pass, err := asyncdriver.PrepareWith(ctx, asyncdriver.PrepareInput{
 		Payload:     payload,
 		Config:      asyncdriver.Config{Upstream: config.Upstream, UpstreamConfig: config.UpstreamConfig},
 		Credentials: creds,
 		Put: func(ctx context.Context, bucket, region, objectKey string, body []byte, contentType string) error {
-			return store.Put(ctx, bucket, region, objectKey, body, contentType)
+			err := store.Put(ctx, bucket, region, objectKey, body, contentType)
+			if err == nil {
+				return nil
+			}
+			// 池里那条连接可能已经被对端关掉（编排在基座生图的几十秒里没有
+			// 任何 COS 请求）。PUT 同 key 同内容是幂等的，换一条连接再试一次。
+			if errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) {
+				return store.Put(ctx, bucket, region, objectKey, body, contentType)
+			}
+			return err
 		},
 	}, prepared)
 	if err != nil {
@@ -100,6 +114,20 @@ func runTaskChannelImageStep(
 		return "", fmt.Errorf("image enhance step %q: %w", call.Model, err)
 	}
 	return imageStepWaitForTask(ctx, client, prepared.Driver, creds, call.Model, taskID)
+}
+
+// imageStepUploadClient 给编排的上传用：每次新建连接。
+//
+// 默认的共享池会在编排这里撞上 "use of closed network connection"：基座生图
+// 的几十秒里没有任何 COS 请求，池里那条连接早被对端关掉，第一次上传正好
+// 复用到它。每步最多传一张图，省下的 TLS 握手远不值得一次失败的代价。
+func imageStepUploadClient() *http.Client {
+	return &http.Client{
+		Timeout: 90 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+		},
+	}
 }
 
 // imageStepDriverRequest 发一个驱动构造的请求。与 adaptor 的差别只有载体：
