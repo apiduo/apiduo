@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	hostcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/trace"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -629,16 +630,27 @@ func runImageEnhanceForEntry(
 	targetSize string,
 	wantURL bool,
 ) *types.NewAPIError {
-	if _, err := runImageEnhance(c.Request.Context(), info, decoded, targetSize); err != nil {
-		// 步骤模型选不到渠道是配置问题：500 + skipRetry，别让客户当成上游抖动。
+	ctx := service.WithArtifactFetchScope(c.Request.Context())
+	if _, err := runImageEnhance(ctx, info, decoded, targetSize); err != nil {
+		// 基座已成功，失败来自内部步骤：必须作为本地编排错误停止整链重试，
+		// 不把成功的基座禁用。这里有意不包装原始 error 链：深层 channel:*
+		// 会优先于 SkipRetry，被重试与健康策略当成基座凭据故障。
+		code := types.ErrorCode("image_enhance_failed")
+		status := http.StatusBadGateway
 		var stepConfig *ImageStepConfigError
 		if errors.As(err, &stepConfig) {
-			return types.NewOpenAIError(err, types.ErrorCodeGetChannelFailed, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+			code, status = types.ErrorCodeGetChannelFailed, http.StatusInternalServerError
 		}
-		return types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		apiErr := types.NewErrorWithStatusCode(
+			fmt.Errorf("image enhancement failed after base generation: %v", err),
+			code, status, types.ErrOptionWithSkipRetry(),
+		)
+		// 原因留在管理日志；客户端不暴露内部步骤模型、渠道与任务标识。
+		apiErr.SetClientFacing(c.GetString(hostcommon.RequestIdKey))
+		return apiErr
 	}
 	if info != nil {
-		alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, wantURL)
+		alignImageCarriers(ctx, info.GetChannelID(), decoded, wantURL)
 	}
 	return nil
 }

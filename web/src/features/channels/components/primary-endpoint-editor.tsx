@@ -151,11 +151,15 @@ export function PrimaryEndpointEditor(props: {
   const enhance = props.imageProtocol?.enhance ?? null
   const enhanceOn = enhance?.enabled === true
   const enhanceSteps = enhance?.steps ?? []
+  // 仅用于编辑器的稳定行标识，不落渠道配置；删除前一步时后一步不复用旧 DOM。
+  const [enhanceStepKeys, setEnhanceStepKeys] = useState(() =>
+    Array.from({ length: MAX_ENHANCE_STEPS }, () => crypto.randomUUID())
+  )
   const updateEnhance = (patch: Partial<ImageEnhanceSettings>) => {
     props.onImageProtocolChange?.({
       ...props.imageProtocol,
       enabled: true,
-      enhance: { ...(enhance ?? {}), ...patch },
+      enhance: { ...enhance, ...patch },
     })
   }
   const updateStep = (index: number, patch: Partial<ImageEnhanceStep>) => {
@@ -608,12 +612,12 @@ export function PrimaryEndpointEditor(props: {
                                   说明比双端点卡高出一行，三张卡的正文对不齐。 */}
                               <span className='mt-2.5 grid min-h-[3.25rem] content-start gap-1'>
                                 {card.rows.map((row) => {
-                                  const target =
-                                    row.target === 'edit'
-                                      ? editPathPreview
-                                      : row.target === 'gemini'
-                                        ? t('Built from Base URL')
-                                        : primary
+                                  let target = primary
+                                  if (row.target === 'edit') {
+                                    target = editPathPreview
+                                  } else if (row.target === 'gemini') {
+                                    target = t('Built from Base URL')
+                                  }
                                   return (
                                     <span
                                       key={row.label}
@@ -772,9 +776,27 @@ export function PrimaryEndpointEditor(props: {
                               />
                             </label>
                           </div>
+                          <label className='block space-y-1'>
+                            <span className='text-[11px]'>
+                              {t('Output area limit (pixels)')}
+                            </span>
+                            <Input
+                              type='number'
+                              min={0}
+                              step={1}
+                              value={enhance?.max_output_pixels || ''}
+                              placeholder={t('0 = unlimited')}
+                              onChange={(event) =>
+                                updateEnhance({
+                                  max_output_pixels:
+                                    Number(event.target.value) || 0,
+                                })
+                              }
+                            />
+                          </label>
                           <p className='text-muted-foreground text-[11px] leading-relaxed'>
                             {t(
-                              'A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.'
+                              'The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.'
                             )}
                           </p>
                           <p className='text-muted-foreground text-[11px] leading-relaxed'>
@@ -785,7 +807,7 @@ export function PrimaryEndpointEditor(props: {
 
                           {enhanceSteps.map((step, index) => (
                             <div
-                              key={index}
+                              key={enhanceStepKeys[index]}
                               className='space-y-1 rounded border p-2'
                             >
                               <div className='flex items-center gap-2'>
@@ -817,13 +839,17 @@ export function PrimaryEndpointEditor(props: {
                                   type='button'
                                   variant='ghost'
                                   size='sm'
-                                  onClick={() =>
+                                  onClick={() => {
+                                    setEnhanceStepKeys((keys) => [
+                                      ...keys.filter((_, i) => i !== index),
+                                      crypto.randomUUID(),
+                                    ])
                                     updateEnhance({
                                       steps: enhanceSteps.filter(
                                         (_, i) => i !== index
                                       ),
                                     })
-                                  }
+                                  }}
                                 >
                                   {t('Remove')}
                                 </Button>

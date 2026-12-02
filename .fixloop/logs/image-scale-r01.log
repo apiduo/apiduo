@@ -1,0 +1,10 @@
+=== RUN   TestPrepareUnsupportedScaleDoesNotUpload
+    prepare_test.go:176: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/asyncdriver/prepare_test.go:176
+        	Error:      	Should be zero, but was 1
+        	Test:       	TestPrepareUnsupportedScaleDoesNotUpload
+        	Messages:   	a known unsupported scale must fail before staging
+--- FAIL: TestPrepareUnsupportedScaleDoesNotUpload (0.01s)
+FAIL
+FAIL	github.com/QuantumNous/new-api/relay/channel/asyncdriver	0.706s
+FAIL

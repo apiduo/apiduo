@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/cloud/cos"
 	"github.com/QuantumNous/new-api/pkg/cloud/tencent"
 	"github.com/QuantumNous/new-api/relay/channel/asyncdriver"
@@ -106,7 +107,7 @@ func init() {
 func New(raw json.RawMessage) (asyncdriver.Driver, any, error) {
 	var cfg Config
 	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
+		if err := common.Unmarshal(raw, &cfg); err != nil {
 			return nil, nil, fmt.Errorf("mps config is not valid JSON: %w", err)
 		}
 	}
@@ -134,6 +135,19 @@ func (d *Driver) Staging() asyncdriver.Staging {
 		OutputBucket:  d.cfg.OutputBucket,
 		OutputRegion:  d.cfg.OutputRegion,
 	}
+}
+
+// ValidateInput 在准备层上传之前校验所需倍率，分母仍然是实际输入长边。
+func (d *Driver) ValidateInput(in asyncdriver.SubmitInput) error {
+	if in.Input == nil {
+		return fmt.Errorf("mps submit needs a resolved input")
+	}
+	cfg := d.cfg
+	if specific, ok := in.Config.(*Config); ok && specific != nil {
+		cfg = *specific
+	}
+	_, err := Percent(in.Input.LongEdge(), in.TargetEdge, cfg.PercentMax)
+	return err
 }
 
 // Submit 构造 ProcessImage 请求。
@@ -191,7 +205,7 @@ func (d *Driver) ParseSubmit(raw []byte) (string, error) {
 // 动作名是硬约束：DescribeTaskDetail 对图片任务只回 "Unknown Error!"，
 // 换掉它会让每一次轮询都"成功但看不懂"。
 func (d *Driver) Query(_ context.Context, taskID string, creds asyncdriver.Credentials) (*asyncdriver.Request, error) {
-	body, err := json.Marshal(map[string]string{"TaskId": taskID})
+	body, err := common.Marshal(map[string]string{"TaskId": taskID})
 	if err != nil {
 		return nil, err
 	}

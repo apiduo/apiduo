@@ -8,9 +8,15 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	hostcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 func enhanceInfo(size, prompt string, cfg *dto.ImageEnhanceConfig) *common.RelayInfo {
@@ -244,6 +250,63 @@ func TestRunImageEnhanceForEntryMapsConfigError(t *testing.T) {
 	apiErr := runImageEnhanceForEntry(c, info, decoded, "8192x8192", true)
 	if apiErr == nil || apiErr.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("apiErr = %+v, want 500 get_channel_failed", apiErr)
+	}
+}
+
+// 编排的失败不能越过已经成功的基座重放，更不能误停基座渠道。
+func TestImageEnhanceFailuresDoNotReplayOrDisableBase(t *testing.T) {
+	previousDisable := hostcommon.AutomaticDisableChannelEnabled
+	previousRanges := operation_setting.AutomaticDisableStatusCodeRanges
+	previousRetryRanges := operation_setting.AutomaticRetryStatusCodeRanges
+	previousRunner := imageStepRunner
+	t.Cleanup(func() {
+		hostcommon.AutomaticDisableChannelEnabled = previousDisable
+		operation_setting.AutomaticDisableStatusCodeRanges = previousRanges
+		operation_setting.AutomaticRetryStatusCodeRanges = previousRetryRanges
+		SetImageStepRunner(previousRunner)
+	})
+	hostcommon.AutomaticDisableChannelEnabled = true
+	operation_setting.AutomaticDisableStatusCodeRanges = []operation_setting.StatusCodeRange{{Start: 400, End: 599}}
+	operation_setting.AutomaticRetryStatusCodeRanges = []operation_setting.StatusCodeRange{{Start: 400, End: 599}}
+
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		code   types.ErrorCode
+	}{
+		{"upstream failure", errors.New("enhancement unavailable"), http.StatusBadGateway, types.ErrorCode("image_enhance_failed")},
+		{"poll timeout", context.DeadlineExceeded, http.StatusBadGateway, types.ErrorCode("image_enhance_failed")},
+		{"missing step channel", &ImageStepConfigError{Model: "sr", Group: "internal"}, http.StatusInternalServerError, types.ErrorCodeGetChannelFailed},
+		// 图片来自已成功的基座，不是客户端上传：此时的体积/倍率拒绝不能诬为客户 400。
+		{"base product too large", errors.New("base product exceeds step input limit"), http.StatusBadGateway, types.ErrorCode("image_enhance_failed")},
+		{"nested channel failure", types.NewError(errors.New("step key unavailable"), types.ErrorCodeChannelNoAvailableKey), http.StatusBadGateway, types.ErrorCode("image_enhance_failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			SetImageStepRunner(func(context.Context, *common.RelayInfo, ImageStepCall) (string, error) {
+				calls++
+				return "", tc.err
+			})
+			cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "sr"}}}
+			decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://example.invalid/base.png"}}}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			apiErr := runImageEnhanceForEntry(c, enhanceInfo("8192x8192", "", cfg), decoded, "8192x8192", true)
+			require.NotNil(t, apiErr)
+			assert.Equal(t, tc.status, apiErr.StatusCode)
+			assert.Equal(t, tc.code, apiErr.GetErrorCode())
+			assert.True(t, types.IsSkipRetryError(apiErr))
+			assert.False(t, service.ShouldRetryRelayError(c, apiErr, 3), "the base image must not be generated again")
+			assert.False(t, service.ShouldDisableChannel(apiErr), "the base channel succeeded")
+			assert.Equal(t, "local", service.RelayErrorSource(apiErr), "a step failure is not a failure of the base upstream")
+			visible := apiErr.ToOpenAIError()
+			assert.NotContains(t, visible.Message, "sr")
+			assert.NotContains(t, visible.Message, "internal")
+			assert.Contains(t, apiErr.Error(), tc.err.Error(), "the cause must remain available in admin logs")
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, "https://example.invalid/base.png", decoded.Data[0].URL)
+		})
 	}
 }
 

@@ -1,0 +1,5 @@
+
+$ GOWORK=off go test ./dto -run TestImageEnhance|TestImageProtocol -count=1
+ok  	github.com/QuantumNous/new-api/relaykit/dto	0.673s
+
+$ GOWORK=off go build ./...

@@ -1,0 +1,54 @@
+$ vitest run src/features/channels/lib/__tests__/image-protocol-settings.test.ts
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.4 [39m[90m/Users/macstudio/WorkBuddy/apiduo/web[39m
+
+ [31m❯[39m src/features/channels/lib/__tests__/image-protocol-settings.test.ts [2m([22m[2m17 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 17[2mms[22m[39m
+   [32m✓[39m readImageProtocol [2m(4)[22m
+     [32m✓[39m 没有配置时返回 null[32m 1[2mms[22m[39m
+     [32m✓[39m 旧型号名归一成协议名[32m 1[2mms[22m[39m
+     [32m✓[39m 读取启用态与从端点，缺 upstream 时回落到默认布局[32m 1[2mms[22m[39m
+     [32m✓[39m 忽略历史 primary_path[32m 1[2mms[22m[39m
+   [32m✓[39m writeImageProtocol [2m(4)[22m
+     [32m✓[39m 启用时剪掉空路径并保留其它设置[32m 0[2mms[22m[39m
+     [32m✓[39m 关闭时删键而不是写 enabled:false[32m 0[2mms[22m[39m
+     [32m✓[39m 空上游回落默认值[32m 0[2mms[22m[39m
+     [32m✓[39m gemini 上游往返保留协议名[32m 0[2mms[22m[39m
+   [31m❯[39m image_protocol.enhance [2m(9)[22m
+     [32m✓[39m 读写往返保留编排[32m 2[2mms[22m[39m
+     [32m✓[39m 读写往返保留基座上限与步骤分组[32m 0[2mms[22m[39m
+[31m     [31m×[31m 面积准入上限读写往返保留且旧配置不新增键[39m[32m 4[2mms[22m[39m
+     [32m✓[39m 没开或没有步骤时不落键[32m 0[2mms[22m[39m
+     [32m✓[39m 未填模型的步骤保留，超过上限被截断[32m 0[2mms[22m[39m
+     [32m✓[39m 开关刚打开（空模型 + 零配额）也能往返[32m 1[2mms[22m[39m
+     [32m✓[39m fixed 却没有文本时退回 none[32m 0[2mms[22m[39m
+     [32m✓[39m 缺省 size/prompt 归一成 target/none，非法数字回落 0 且不落键[32m 0[2mms[22m[39m
+     [32m✓[39m 读取时把未知 size/prompt 收敛成合法值[32m 1[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/features/channels/lib/__tests__/image-protocol-settings.test.ts[2m > [22mimage_protocol.enhance[2m > [22m面积准入上限读写往返保留且旧配置不新增键
+[31m[1mAssertionError[22m: expected { enabled: true, …(4) } to have property "max_output_pixels" with value 100000000[39m
+
+[32m- Expected:[39m
+100000000
+
+[31m+ Received:[39m
+undefined
+
+[36m [2m❯[22m src/features/channels/lib/__tests__/image-protocol-settings.test.ts:[2m168:27[22m[39m
+    [90m166|[39m     })
+    [90m167|[39m     const read = readImageProtocol(current)
+    [90m168|[39m     expect(read?.enhance).toHaveProperty('max_output_pixels', 10000000…
+    [90m   |[39m                           [31m^[39m
+    [90m169|[39m     const saved = JSON.parse(writeImageProtocol(current, read))
+    [90m170|[39m     expect(saved.image_protocol.enhance.max_output_pixels).toBe(100000…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m16 passed[39m[22m[90m (17)[39m
+[2m   Start at [22m 23:14:12
+[2m   Duration [22m 2.65s[2m (environment 70%, setup 26%, transform 3%, tests 1%)[22m
+
+error: script "test" exited with code 1

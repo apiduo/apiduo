@@ -78,17 +78,12 @@ func enhanceConfigOf(info *relaycommon.RelayInfo) *dto.ImageEnhanceConfig {
 
 // runImageEnhance 在基础生图产物之上依次执行编排步骤，并把 decoded 收敛成最终一张图。
 //
-	// 顺序：编排先于载体归一执行 —— 中间产物不需要提前落自家存储，只有最终
-	// 交付给客户端的那一张才在 runImageEnhanceForEntry 收尾时做唯一一次
-	// alignImageCarriers。
-	//
-	// 任何一步失败都整链失败：不拿上一步的图冒充结果。失败按普通渠道错误上抛，
-	// 由现有的重试与封禁机制处理。
-	// 返回的 bool 表示「产物被替换过」（任一步产出了新引用）。
-	//
-	// targetSize 是 canonical 归一后的目标尺寸（调用方从 adaptor 带进来）：
-	// Gemini 的尺寸在 imageConfig 里、chat / responses 没有尺寸字段，只有从
-	// canonical 读才能让五个入口口径一致。
+// 编排先于载体归一：只有最终交付物在 runImageEnhanceForEntry 中做一次归一。
+// 任何一步失败都整链失败，不拿基座图冒充结果；出口将失败隔离为本地编排错误，
+// 禁止重放已成功的基座，也不影响基座渠道健康。
+// 返回的 bool 表示「产物被替换过」。
+//
+// targetSize 来自入口折叠后的 canonical，取值早于基座尺寸截断。
 func runImageEnhance(
 	ctx context.Context,
 	info *relaycommon.RelayInfo,

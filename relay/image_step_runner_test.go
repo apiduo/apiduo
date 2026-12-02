@@ -3,11 +3,18 @@ package relay
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -172,6 +179,29 @@ func TestRunTaskChannelImageStepStopsBeforeNetwork(t *testing.T) {
 		!strings.Contains(err.Error(), "secretId|secretKey") {
 		t.Fatalf("runTaskChannelImageStep(unpaired key) = %v, want a key-shape error", err)
 	}
+}
+
+// 比例偏差只告警：已达标时仍原样返回，不提交任务、不裁剪、不重编码。
+func TestRunTaskChannelImageStepWarnsOnRatioMismatchWithoutChangingImage(t *testing.T) {
+	var input bytes.Buffer
+	require.NoError(t, png.Encode(&input, image.NewRGBA(image.Rect(0, 0, 320, 180))))
+	reference := "data:image/png;base64," + base64.StdEncoding.EncodeToString(input.Bytes())
+	channel := &model.Channel{
+		Id: 61, Type: constant.ChannelTypeAdvancedAsync,
+		OtherSettings: `{"advanced_async":{"upstream":"mps","upstream_config":{"bucket":"fixture-1","region":"ap-singapore"}}}`,
+	}
+	previous := gin.DefaultErrorWriter
+	var messages bytes.Buffer
+	gin.DefaultErrorWriter = &messages
+	t.Cleanup(func() { gin.DefaultErrorWriter = previous })
+	result, err := runTaskChannelImageStep(context.Background(), channel, "fixture-id|fixture-secret", advancedcustom.ImageStepCall{
+		Model: "sr", Reference: reference, Size: "256x256",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, reference, result)
+	assert.Contains(t, messages.String(), "ratio_mismatch")
+	assert.Contains(t, messages.String(), "input=320x180")
+	assert.Contains(t, messages.String(), `target="256x256"`)
 }
 
 // 步骤声明了分组就按声明的选路：编排是渠道内部实现，客户的分组不该决定

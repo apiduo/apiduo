@@ -1,0 +1,5 @@
+ok  	github.com/QuantumNous/new-api/relay	1.215s
+ok  	github.com/QuantumNous/new-api/relay/channel/advancedcustom	1.079s
+ok  	github.com/QuantumNous/new-api/relay/channel/asyncdriver	1.583s
+ok  	github.com/QuantumNous/new-api/relay/channel/asyncdriver/mps	0.913s [no tests to run]
+ok  	github.com/QuantumNous/new-api/service	1.060s

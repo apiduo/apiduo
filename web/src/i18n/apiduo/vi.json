@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Output area limit (pixels)": "Giới hạn diện tích đầu ra (pixel)",
+    "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "Giới hạn cạnh dài thu nhỏ cả hai chiều theo cùng tỷ lệ. Yêu cầu vẫn vượt giới hạn diện tích tùy chọn sẽ bị từ chối trước khi tạo ảnh gốc. Việc nâng độ phân giải giữ tỷ lệ thực tế của ảnh gốc, không cắt hay kéo giãn.",
     "Loading…": "Loading…",
     "Display not enabled": "Display not enabled",
     "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "Generate a screen key under Settings → Content → Announcements, then open this page with that key.",

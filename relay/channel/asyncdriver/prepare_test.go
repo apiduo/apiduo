@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/QuantumNous/new-api/relay/channel/asyncdriver"
 	// 注册 mps 驱动，让 Prepare 的端到端用例走真实实现而不是桩。
 	_ "github.com/QuantumNous/new-api/relay/channel/asyncdriver/mps"
@@ -151,6 +154,26 @@ func TestPrepareRefusesScaleBeyondLimit(t *testing.T) {
 	if err == nil {
 		t.Fatal("8x against a 4x limit must fail before submitting")
 	}
+}
+
+func TestPrepareUnsupportedScaleDoesNotUpload(t *testing.T) {
+	uploads := 0
+	request, pass, err := asyncdriver.Prepare(context.Background(), asyncdriver.PrepareInput{
+		Payload: []byte(`{"image":"https://example.invalid/a.png","size":"8k"}`),
+		Config: asyncdriver.Config{
+			Upstream: "mps", UpstreamConfig: []byte(`{"bucket":"input-1","region":"ap-singapore","percent_max":4}`),
+		},
+		Credentials: asyncdriver.Credentials{SecretID: "fixture-id", SecretKey: "fixture-secret"},
+		Fetch:       func(context.Context, string) ([]byte, error) { return samplePNG(t, 1024, 512), nil },
+		Put: func(context.Context, string, string, string, []byte, string) error {
+			uploads++
+			return nil
+		},
+	})
+	require.ErrorContains(t, err, "magnification")
+	assert.Nil(t, request)
+	assert.Nil(t, pass)
+	assert.Zero(t, uploads, "a known unsupported scale must fail before staging")
 }
 
 // TestPrepareRequiresUpstream 钉住"没选内置上游时不要走进这条链路"。
@@ -325,6 +348,28 @@ func TestImageFactsPixelsFollowTheAspectRatio(t *testing.T) {
 		if got := tc.facts.Pixels(); got != tc.want {
 			t.Fatalf("%s: Pixels() = %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestImageFactsRatioDeviation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		width  int
+		height int
+		target string
+		warn   bool
+	}{
+		{"same landscape", 4096, 3277, "5000x4000", false},
+		{"same portrait", 3277, 4096, "4000x5000", false},
+		{"one pixel rounding", 5001, 4001, "5000x4000", false},
+		{"square became landscape", 2816, 1584, "2048x2048", true},
+		{"portrait became landscape", 3072, 2304, "2304x3072", true},
+		{"no target ratio", 4096, 2304, "8k", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := asyncdriver.ImageFacts{Width: tc.width, Height: tc.height}
+			assert.Equal(t, tc.warn, facts.RatioDeviation(tc.target) > 0.05)
+		})
 	}
 }
 

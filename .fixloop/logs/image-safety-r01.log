@@ -1,0 +1,160 @@
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:00:36 | SYSTEM | image enhance start model= steps=1 budget=90s 
+    apiduo_image_enhance_test.go:302: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:302
+        	Error:      	Not equal: 
+        	            	expected: "local"
+        	            	actual  : "upstream"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-local
+        	            	+upstream
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure
+        	Messages:   	a step failure is not a failure of the base upstream
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:00:36 | SYSTEM | image enhance start model= steps=1 budget=90s 
+    apiduo_image_enhance_test.go:302: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:302
+        	Error:      	Not equal: 
+        	            	expected: "local"
+        	            	actual  : "upstream"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-local
+        	            	+upstream
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout
+        	Messages:   	a step failure is not a failure of the base upstream
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:00:36 | SYSTEM | image enhance start model= steps=1 budget=90s 
+    apiduo_image_enhance_test.go:302: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:302
+        	Error:      	Not equal: 
+        	            	expected: "local"
+        	            	actual  : "upstream"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-local
+        	            	+upstream
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel
+        	Messages:   	a step failure is not a failure of the base upstream
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:00:36 | SYSTEM | image enhance start model= steps=1 budget=90s 
+    apiduo_image_enhance_test.go:297: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:297
+        	Error:      	Not equal: 
+        	            	expected: 502
+        	            	actual  : 400
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+    apiduo_image_enhance_test.go:298: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:298
+        	Error:      	Not equal: 
+        	            	expected: "bad_response_body"
+        	            	actual  : "invalid_request"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,2 +1,2 @@
+        	            	-(types.ErrorCode) (len=17) "bad_response_body"
+        	            	+(types.ErrorCode) (len=15) "invalid_request"
+        	            	 
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+    apiduo_image_enhance_test.go:302: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:302
+        	Error:      	Not equal: 
+        	            	expected: "local"
+        	            	actual  : "upstream"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-local
+        	            	+upstream
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+        	Messages:   	a step failure is not a failure of the base upstream
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:00:36 | SYSTEM | image enhance start model= steps=1 budget=90s 
+    apiduo_image_enhance_test.go:297: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:297
+        	Error:      	Not equal: 
+        	            	expected: 502
+        	            	actual  : 500
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+    apiduo_image_enhance_test.go:298: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:298
+        	Error:      	Not equal: 
+        	            	expected: "bad_response_body"
+        	            	actual  : "channel:no_available_key"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,2 +1,2 @@
+        	            	-(types.ErrorCode) (len=17) "bad_response_body"
+        	            	+(types.ErrorCode) (len=24) "channel:no_available_key"
+        	            	 
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+    apiduo_image_enhance_test.go:300: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:300
+        	Error:      	Should be false
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+        	Messages:   	the base image must not be generated again
+    apiduo_image_enhance_test.go:301: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:301
+        	Error:      	Should be false
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+        	Messages:   	the base channel succeeded
+    apiduo_image_enhance_test.go:302: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:302
+        	Error:      	Not equal: 
+        	            	expected: "local"
+        	            	actual  : "channel"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-local
+        	            	+channel
+        	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+        	Messages:   	a step failure is not a failure of the base upstream
+--- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase (0.00s)
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure (0.00s)
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout (0.00s)
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel (0.00s)
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large (0.00s)
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure (0.00s)
+FAIL
+FAIL	github.com/QuantumNous/new-api/relay/channel/advancedcustom	0.834s
+FAIL

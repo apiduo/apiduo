@@ -1,0 +1,39 @@
+
+$ bun run oxfmt -c .oxfmtrc.json --write src/features/channels/components/primary-endpoint-editor.tsx src/features/channels/components/__tests__/primary-endpoint-editor.test.tsx src/features/channels/lib/image-protocol-settings.ts src/features/channels/lib/__tests__/image-protocol-settings.test.ts
+Finished in 229ms on 4 files using 30 threads.
+
+$ bun run oxlint -c .oxlintrc.json src/features/channels/components/primary-endpoint-editor.tsx src/features/channels/components/__tests__/primary-endpoint-editor.test.tsx src/features/channels/lib/image-protocol-settings.ts src/features/channels/lib/__tests__/image-protocol-settings.test.ts
+
+  ! unicorn(no-useless-fallback-in-spread): Empty fallbacks in spreads are unnecessary
+     ,-[src/features/channels/components/primary-endpoint-editor.tsx:158:18]
+ 157 |       enabled: true,
+ 158 |       enhance: { ...(enhance ?? {}), ...patch },
+     :                  ^^^^^^^^^^^^^^^^^^
+ 159 |     })
+     `----
+  help: Spreading falsy values in object literals won't add any unexpected properties, so it's unnecessary to add an empty object as fallback.
+
+  x eslint(no-nested-ternary): Do not nest ternary expressions.
+     ,-[src/features/channels/components/primary-endpoint-editor.tsx:612:37]
+ 611 |                                       const target =
+ 612 | ,->                                     row.target === 'edit'
+ 613 | |                                         ? editPathPreview
+ 614 | |                                         : row.target === 'gemini'
+ 615 | |                                           ? t('Built from Base URL')
+ 616 | `->                                         : primary
+ 617 |                                       return (
+     `----
+  help: Refactor nested ternary expressions into if-else statements for better readability.
+
+  x react(no-array-index-key): Usage of Array index in keys is not allowed
+     ,-[src/features/channels/components/primary-endpoint-editor.tsx:806:31]
+ 805 |                             <div
+ 806 |                               key={index}
+     :                               ^^^^^^^^^^^
+ 807 |                               className='space-y-1 rounded border p-2'
+     `----
+  help: Use a unique data-dependent key to avoid unnecessary rerenders
+
+Found 1 warning and 2 errors.
+Finished in 459ms on 4 files with 187 rules using 30 threads.
+error: "oxlint" exited with code 1

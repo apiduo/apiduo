@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Output area limit (pixels)": "Output area limit (pixels)",
+    "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.",
     "Found a legacy system notice": "Found a legacy system notice",
     "Import as announcement": "Import as announcement",
     "Imported as an announcement": "Imported as an announcement",

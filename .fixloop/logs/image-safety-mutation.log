@@ -1,0 +1,79 @@
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:49:07 | SYSTEM | image enhance start model= steps=1 budget=90s 
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:49:07 | SYSTEM | image enhance start model= steps=1 budget=90s 
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:49:07 | SYSTEM | image enhance start model= steps=1 budget=90s 
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:49:07 | SYSTEM | image enhance start model= steps=1 budget=90s 
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:49:07 | SYSTEM | image enhance start model= steps=1 budget=90s 
+--- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase (0.00s)
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure (0.00s)
+        apiduo_image_enhance_test.go:299: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:299
+            	Error:      	Should be true
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure
+        apiduo_image_enhance_test.go:300: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:300
+            	Error:      	Should be false
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure
+            	Messages:   	the base image must not be generated again
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout (0.00s)
+        apiduo_image_enhance_test.go:299: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:299
+            	Error:      	Should be true
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout
+        apiduo_image_enhance_test.go:300: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:300
+            	Error:      	Should be false
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout
+            	Messages:   	the base image must not be generated again
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel (0.00s)
+        apiduo_image_enhance_test.go:299: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:299
+            	Error:      	Should be true
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel
+        apiduo_image_enhance_test.go:300: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:300
+            	Error:      	Should be false
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel
+            	Messages:   	the base image must not be generated again
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large (0.00s)
+        apiduo_image_enhance_test.go:299: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:299
+            	Error:      	Should be true
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+        apiduo_image_enhance_test.go:300: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:300
+            	Error:      	Should be false
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+            	Messages:   	the base image must not be generated again
+    --- FAIL: TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure (0.00s)
+        apiduo_image_enhance_test.go:299: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:299
+            	Error:      	Should be true
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+        apiduo_image_enhance_test.go:300: 
+            	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_test.go:300
+            	Error:      	Should be false
+            	Test:       	TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+            	Messages:   	the base image must not be generated again
+FAIL
+FAIL	github.com/QuantumNous/new-api/relay/channel/advancedcustom	1.421s
+FAIL

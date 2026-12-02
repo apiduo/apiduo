@@ -1,0 +1,29 @@
+=== RUN   TestPrepareEnhanceEstimateUsesEffectiveTarget
+=== RUN   TestPrepareEnhanceEstimateUsesEffectiveTarget/8K
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:107: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:107
+        	Error:      	Not equal: 
+        	            	expected: 12544
+        	            	actual  : 196
+        	Test:       	TestPrepareEnhanceEstimateUsesEffectiveTarget/8K
+=== RUN   TestPrepareEnhanceEstimateUsesEffectiveTarget/16384x16384
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:107: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:107
+        	Error:      	Not equal: 
+        	            	expected: 12544
+        	            	actual  : 50176
+        	Test:       	TestPrepareEnhanceEstimateUsesEffectiveTarget/16384x16384
+--- FAIL: TestPrepareEnhanceEstimateUsesEffectiveTarget (0.00s)
+    --- FAIL: TestPrepareEnhanceEstimateUsesEffectiveTarget/8K (0.00s)
+    --- FAIL: TestPrepareEnhanceEstimateUsesEffectiveTarget/16384x16384 (0.00s)
+FAIL
+FAIL	github.com/QuantumNous/new-api/relay/channel/advancedcustom	0.902s
+FAIL

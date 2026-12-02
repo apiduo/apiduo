@@ -1,0 +1,339 @@
+
+$ go test ./relay/... ./controller ./service -count=1
+ok  	github.com/QuantumNous/new-api/relay	1.255s
+ok  	github.com/QuantumNous/new-api/relay/channel	1.342s
+ok  	github.com/QuantumNous/new-api/relay/channel/advancedcustom	5.202s
+ok  	github.com/QuantumNous/new-api/relay/channel/advancedcustomasync	1.311s
+?   	github.com/QuantumNous/new-api/relay/channel/ai360	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/ali	0.852s
+ok  	github.com/QuantumNous/new-api/relay/channel/asyncdriver	1.864s
+ok  	github.com/QuantumNous/new-api/relay/channel/asyncdriver/mps	0.793s
+ok  	github.com/QuantumNous/new-api/relay/channel/aws	1.341s
+?   	github.com/QuantumNous/new-api/relay/channel/baidu	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/baidu_v2	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/claude	1.338s
+?   	github.com/QuantumNous/new-api/relay/channel/cloudflare	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/codex	1.317s
+?   	github.com/QuantumNous/new-api/relay/channel/cohere	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/coze	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/deepseek	1.322s
+?   	github.com/QuantumNous/new-api/relay/channel/dify	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/gemini	1.296s
+?   	github.com/QuantumNous/new-api/relay/channel/jimeng	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/jina	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/lingyiwanwu	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/minimax	0.936s
+?   	github.com/QuantumNous/new-api/relay/channel/mistral	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/mokaai	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/moonshot	0.913s
+?   	github.com/QuantumNous/new-api/relay/channel/newapi	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/ollama	0.915s
+ok  	github.com/QuantumNous/new-api/relay/channel/openai	1.360s
+?   	github.com/QuantumNous/new-api/relay/channel/openrouter	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/palm	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/perplexity	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/providerplugin	1.352s
+?   	github.com/QuantumNous/new-api/relay/channel/replicate	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/siliconflow	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/sub2api	1.324s
+?   	github.com/QuantumNous/new-api/relay/channel/submodel	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/task/jsplugin	2.216s
+?   	github.com/QuantumNous/new-api/relay/channel/task/taskcommon	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/channel/tencent	1.326s
+ok  	github.com/QuantumNous/new-api/relay/channel/vertex	1.373s
+?   	github.com/QuantumNous/new-api/relay/channel/volcengine	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/xai	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/xinference	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/xunfei	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/zhipu	[no test files]
+?   	github.com/QuantumNous/new-api/relay/channel/zhipu_4v	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/common	1.059s
+?   	github.com/QuantumNous/new-api/relay/common_handler	[no test files]
+ok  	github.com/QuantumNous/new-api/relay/constant	0.956s
+ok  	github.com/QuantumNous/new-api/relay/helper	3.975s
+ok  	github.com/QuantumNous/new-api/relay/requestplugin	2.439s
+ok  	github.com/QuantumNous/new-api/controller	58.212s
+ok  	github.com/QuantumNous/new-api/service	15.480s
+
+$ go build ./...
+
+$ go run ./tools/markercheck -cost
+基线 8542c9d6490b  fix(pricing): 修复模型广场显示私有分组的问题
+
+blocks added  del    file
+0      348    359    web/src/features/dashboard/components/overview/overview-dashboard.tsx
+1      297    147    web/src/features/pricing/components/model-card.tsx
+1      305    115    web/src/features/pricing/index.tsx
+16     679    76     web/src/features/system-settings/content/announcements-section.tsx
+1      436    70     web/src/features/pricing/components/pricing-sidebar.tsx
+1      121    68     web/src/features/pricing/components/pricing-toolbar.tsx
+2      107    67     web/src/features/dashboard/components/overview/announcements-panel.tsx
+5      78     54     controller/model.go
+4      103    48     web/src/hooks/use-notifications.ts
+3      16     43     relay/helper/model_mapped.go
+15     185    42     web/src/features/channels/components/drawers/channel-mutate-drawer.tsx
+12     243    40     web/src/features/pricing/components/model-details.tsx
+1      119    38     web/src/features/usage-logs/components/task-logs-filter-bar.tsx
+9      130    37     web/src/features/pricing/__tests__/model-cards.test.tsx
+15     161    36     web/src/features/pricing/hooks/use-pricing-data.ts
+0      17     35     web/src/lib/__tests__/server-error-notifications.test.ts
+0      11     31     web/src/features/system-settings/models/upstream-ratio-sync-columns.tsx
+14     105    30     model/log.go
+3      62     30     web/src/components/ui/combobox-input.tsx
+1      273    30     web/src/features/pricing/lib/filters.ts
+6      33     28     web/src/features/pricing/__tests__/pricing-controls.test.tsx
+4      49     28     web/src/features/pricing/components/model-card-grid.tsx
+1      400    27     web/src/features/pricing/hooks/use-filters.ts
+1      40     27     web/src/features/usage-logs/audit/components/audit-log-columns.tsx
+0      7      27     web/src/features/system-settings/__tests__/pricing-sync.test.tsx
+0      13     27     web/src/features/system-settings/auth/custom-oauth/components/preset-selector.tsx
+14     79     25     web/src/features/system-settings/site/section-registry.tsx
+10     58     24     web/src/features/pricing/lib/dynamic-price.ts
+4      50     24     web/src/components/layout/components/top-nav.tsx
+3      38     24     web/src/features/pricing/components/search-bar.tsx
+1      43     24     web/src/features/pricing/components/pricing-columns.tsx
+1      34     24     web/src/features/pricing/components/pricing-table.tsx
+0      4      24     web/src/features/keys/components/data-table-row-actions.tsx
+3      26     23     web/src/features/usage-logs/audit/components/audit-log-filter-bar.tsx
+0      5      23     web/src/features/redemption-codes/components/__tests__/redemptions-export.test.tsx
+23     145    22     web/src/features/channels/lib/channel-form.ts
+12     105    22     web/src/features/pricing/lib/billing-expression/task-display.ts
+5      81     22     web/src/features/dashboard/index.tsx
+3      20     22     web/src/features/channels/lib/advanced-custom.ts
+3      24     22     web/src/features/system-settings/components/settings-page.tsx
+2      13     22     web/src/features/dashboard/hooks/use-status-data.ts
+1      11     22     web/src/routes/_authenticated/usage-logs/$section.tsx
+0      12     22     web/src/features/system-settings/models/__tests__/group-settings.test.tsx
+0      1      22     web/src/features/task-plugins/__tests__/enabled-option.test.ts
+0      1      22     web/src/lib/session-hint.ts
+14     126    21     web/src/features/channels/types.ts
+7      76     21     web/src/features/pricing/components/model-price-cell.tsx
+2      10     21     web/src/features/usage-logs/audit/__tests__/viewer.test.tsx
+1      5      21     web/src/features/security/components/privacy-card.tsx
+0      17     21     web/src/features/dashboard/section-registry.tsx
+9      61     20     web/src/hooks/use-sidebar-data.ts
+5      42     20     web/src/features/usage-logs/components/dialogs/details-dialog.tsx
+4      19     20     web/src/routes/(auth)/sign-in.tsx
+3      23     20     web/src/features/system-update/use-system-update.ts
+3      32     20     web/src/hooks/use-top-nav-links.ts
+2      25     20     web/src/features/pricing/__tests__/dynamic-price.test.ts
+2      10     20     web/src/features/pricing/__tests__/task-matrix-display.test.ts
+2      14     20     web/src/features/security/components/__tests__/privacy-card.test.tsx
+2      8      20     web/src/features/usage-logs/components/dialogs/task-details-dialog.tsx
+2      8      20     web/src/routes/_authenticated/playground/index.tsx
+1      37     20     web/src/features/pricing/components/model-details-api.tsx
+1      55     20     web/src/hooks/use-sidebar-view.ts
+0      20     20     web/src/features/auth/auth-layout.tsx
+0      10     20     web/src/features/chat/lib/chat-links.ts
+5      125    19     web/src/features/pricing/types.ts
+4      56     19     web/src/features/usage-logs/components/columns/task-logs-columns.tsx
+3      35     19     web/src/features/pricing/constants.ts
+3      138    19     web/src/features/pricing/lib/model-helpers.ts
+3      11     19     web/src/features/pricing/lib/task-price-display.ts
+3      12     19     web/src/features/usage-logs/lib/columns.ts
+3      27     19     web/src/features/usage-logs/lib/format.ts
+2      26     19     web/src/features/pricing/api.ts
+2      15     19     web/src/lib/query-client.ts
+1      36     19     web/src/features/dashboard/components/overview/announcement-detail-dialog.tsx
+1      5      19     web/src/features/profile/lib/user-settings.ts
+1      6      19     web/src/features/system-settings/models/model-pricing-sheet.tsx
+1      6      19     web/src/features/usage-logs/components/columns/common-logs-columns.tsx
+1      17     19     web/src/features/usage-logs/components/task-artifacts.tsx
+1      7      19     web/src/features/usage-logs/lib/utils.ts
+0      1      19     web/src/features/dashboard/components/overview/__tests__/setup-guide.test.tsx
+0      3      19     web/src/features/usage-logs/components/__tests__/cost-display.test.tsx
+7      44     18     web/src/features/usage-logs/types.ts
+6      42     18     web/src/features/security/components/dialogs/access-token-create-dialog.tsx
+5      56     18     web/src/features/keys/lib/api-key-form.ts
+5      50     18     web/src/features/models/lib/model-form.ts
+5      40     18     web/src/features/usage-logs/audit/components/audit-log-details-dialog.tsx
+4      39     18     web/src/features/security/components/dialogs/access-token-edit-dialog.tsx
+4      24     18     web/src/features/system-settings/types.ts
+4      30     18     web/src/features/users/components/users-mutate-drawer.tsx
+3      10     18     web/src/features/security/api.ts
+3      28     18     web/src/features/system-settings/site/index.tsx
+3      10     18     web/src/features/usage-logs/audit/components/audit-log-viewer.tsx
+2      56     18     web/src/features/keys/components/api-keys-mutate-drawer.tsx
+2      9      18     web/src/features/keys/types.ts
+2      6      18     web/src/features/models/components/drawers/model-mutate-drawer.tsx
+2      16     18     web/src/features/pricing/components/cached-price-cell.tsx
+2      17     18     web/src/features/usage-logs/api.ts
+2      27     18     web/src/features/usage-logs/audit/lib/audit-details.ts
+2      27     18     web/src/features/usage-logs/constants.ts
+2      35     18     web/src/i18n/config.ts
+2      12     18     web/src/main.tsx
+1      96     18     web/src/features/dashboard/types.ts
+1      4      18     web/src/features/keys/components/__tests__/api-keys-mutate-drawer.test.tsx
+1      4      18     web/src/features/keys/lib/__tests__/auto-group-form.test.ts
+1      11     18     web/src/features/models/types.ts
+1      9      18     web/src/features/pricing/components/index.ts
+1      4      18     web/src/features/pricing/lib/billing-expr.ts
+1      4      18     web/src/features/pricing/lib/billing-expression/display.ts
+1      46     18     web/src/features/pricing/lib/price.ts
+1      13     18     web/src/features/profile/__tests__/settings.test.tsx
+1      6      18     web/src/features/rankings/lib/format.ts
+1      13     18     web/src/features/security/components/access-token-item.tsx
+1      3      18     web/src/features/security/components/access-tokens-card.tsx
+1      3      18     web/src/features/system-settings/content/index.tsx
+1      4      18     web/src/features/usage-logs/__tests__/mobile-layout.test.ts
+1      6      18     web/src/features/usage-logs/audit/api.ts
+1      7      18     web/src/features/usage-logs/components/__tests__/detail-preview.test.tsx
+1      4      18     web/src/features/usage-logs/lib/filter.ts
+1      3      18     web/src/features/usage-logs/lib/task-mobile-layout.ts
+1      46     18     web/src/features/users/components/users-columns.tsx
+1      6      18     web/src/features/users/types.ts
+1      3      18     web/src/hooks/use-sidebar-config.ts
+1      41     18     web/src/lib/api.ts
+1      71     18     web/src/lib/colors.ts
+1      10     18     web/src/lib/http-client.ts
+1      40     18     web/src/lib/time.ts
+1      10     18     web/src/routes/_authenticated/system-settings/site/$section.tsx
+1      17     18     web/src/routes/pricing/$modelId/index.tsx
+1      15     18     web/src/routes/pricing/index.tsx
+0      1      18     web/src/features/channels/lib/channel-form-errors.ts
+0      75     18     web/src/features/dashboard/api.ts
+0      14     18     web/src/features/pricing/__tests__/sorting.test.ts
+0      1      18     web/src/features/system-settings/__tests__/task-public-address.test.ts
+0      1      18     web/src/features/system-settings/content/section-registry.tsx
+0      1      18     web/src/features/usage-logs/__tests__/access.test.ts
+0      1      18     web/src/features/usage-logs/__tests__/task-details.test.ts
+6      107    15     service/task_billing.go
+5      304    12     setting/console_setting/validation.go
+4      52     11     relay/channel/gemini/relay-gemini.go
+3      39     10     web/src/components/notification-popover.tsx
+17     141    9      web/src/features/channels/components/dialogs/advanced-custom-editor-dialog.tsx
+13     73     9      middleware/distributor.go
+4      22     9      controller/video_proxy.go
+0      9      9      web/src/components/ai-elements/__tests__/response-fade-render.test.tsx
+5      24     8      relay/response_model_test.go
+10     98     7      middleware/access_token_routes.go
+6      68     7      web/src/components/layout/components/nav-group.tsx
+1      10     7      common/endpoint_type.go
+14     151    6      service/task_polling.go
+8      141    6      model/model_meta.go
+4      26     5      router/relay-router.go
+1      15     5      setting/billing_setting/builtin_billing.go
+14     152    4      model/channel.go
+11     61     4      controller/channel.go
+7      119    4      service/task_polling_test.go
+0      1      4      web/src/components/ai-elements/response-renderer-inline.tsx
+22     191    3      controller/relay.go
+8      56     3      relay/relay_task.go
+7      80     3      relay/image_handler.go
+6      67     3      controller/log.go
+4      25     3      service/log_info_generate.go
+3      12     3      controller/user.go
+3      40     3      model/model_pricing_config.go
+3      34     3      web/src/components/layout/config/system-settings.config.ts
+2      20     3      relay/common/relay_info.go
+2      13     3      service/text_quota.go
+2      19     3      web/src/features/channels/components/dialogs/multi-key-manage-dialog.tsx
+1      13     3      constant/endpoint_type.go
+1      6      3      controller/misc.go
+1      5      3      service/relay_error.go
+1      6      3      service/violation_fee.go
+0      1      3      web/src/components/ai-elements/__tests__/response-fade.test.ts
+0      15     3      web/src/components/layout/components/chat-presets-item.tsx
+6      47     2      router/api-router.go
+6      29     2      service/quota.go
+6      40     2      web/src/components/layout/components/authenticated-layout.tsx
+4      22     2      web/src/components/multi-select.tsx
+3      25     2      web/src/components/__tests__/command-menu.test.tsx
+2      20     2      service/error.go
+2      12     2      service/task_plugin_audit.go
+2      13     2      web/src/features/channels/components/channels-columns.tsx
+1      9      2      router/plugin_router_test.go
+0      2      2      service/billing_session.go
+0      2      2      web/src/styles/theme-presets.css
+14     213    1      model/task.go
+13     71     1      relaykit/dto/channel_settings.go
+12     126    1      relay/channel/advancedcustom/adaptor.go
+9      90     1      model/channel_constraint.go
+7      72     1      controller/access_token.go
+4      26     1      relay/helper/price.go
+4      24     1      relaykit/dto/user_settings.go
+3      20     1      common/constants.go
+2      13     1      controller/user_manage_test.go
+2      17     1      middleware/audit.go
+2      12     1      web/src/features/channels/components/__tests__/provider-selection.test.tsx
+1      11     1      common/endpoint_defaults.go
+1      13     1      controller/billing_option_test.go
+1      10     1      controller/token_test.go
+1      18     1      relay/relay_task_test.go
+1      10     1      service/access_token_scope.go
+1      5      1      web/src/components/ui/sidebar.tsx
+1      10     1      web/src/features/channels/constants.ts
+1      6      1      web/src/features/channels/hooks/use-channel-mutate-form.ts
+0      1      1      service/billing.go
+0      1      1      service/image_billing.go
+0      4      1      web/src/components/ai-elements/prompt-input.tsx
+0      1      1      web/src/features/channels/components/dialogs/inference-status-dialog.tsx
+0      4      1      web/src/features/channels/components/drawers/channel-provider-picker.tsx
+14     113    0      model/main.go
+7      58     0      middleware/auth.go
+6      57     0      controller/task.go
+6      42     0      main.go
+6      27     0      model/option.go
+5      27     0      router/access_token_scope_test.go
+5      17     0      router/main.go
+4      50     0      controller/token.go
+4      21     0      dto/channel_constraints.go
+4      117    0      model/channel_constraint_test.go
+4      46     0      service/security_verification.go
+3      15     0      constant/channel.go
+3      23     0      controller/pricing.go
+3      29     0      docker-compose.yml
+3      35     0      middleware/distributor_test.go
+3      14     0      relay/relay_adaptor.go
+3      55     0      relaykit/types/error.go
+3      15     0      web/src/features/auth/secure-verification/types.ts
+2      58     0      model/log_other.go
+2      12     0      pkg/jsplugin/routing.go
+2      6      0      relay/channel/api_request.go
+2      17     0      relay/compatible_handler.go
+2      19     0      relay/convert_request_error.go
+2      8      0      relay/helper/stream_scanner.go
+2      6      0      service/http.go
+2      58     0      setting/billing_setting/tiered_billing.go
+2      26     0      web/src/components/layout/types.ts
+2      6      0      web/src/styles/index.css
+1      10     0      .gitignore
+1      6      0      common/init.go
+1      7      0      constant/task.go
+1      7      0      controller/audit.go
+1      7      0      controller/channel-test.go
+1      3      0      controller/channel_authz.go
+1      54     0      controller/log_export_test.go
+1      14     0      controller/option.go
+1      4      0      dto/task.go
+1      16     0      middleware/rate-limit.go
+1      33     0      middleware/trusted_proxies.go
+1      9      0      model/audit_log.go
+1      10     0      model/pricing.go
+1      33     0      model/pricing_usage_schema_test.go
+1      10     0      model/token.go
+1      57     0      model/user_access_token.go
+1      23     0      model/user_cache.go
+1      28     0      pkg/billingexpr/billingexpr_test.go
+1      9      0      pkg/billingexpr/compile.go
+1      9      0      relay/claude_handler.go
+1      5      0      relaykit/dto/gemini.go
+1      5      0      router/plugin-router.go
+1      7      0      router/video-router.go
+1      27     0      service/task_billing_test.go
+1      28     0      setting/billing_setting/builtin_billing_test.go
+1      42     0      setting/billing_setting/tiered_billing_test.go
+1      9      0      setting/console_setting/config.go
+1      10     0      web/src/components/layout/components/section-page-layout.tsx
+1      3      0      web/src/features/channels/components/__tests__/channel-configuration.test.tsx
+0      1      0      docker-compose.dev.yml
+0      24     0      middleware/auth_test.go
+0      8      0      model/audit_other.go
+0      1      0      relaykit/types/endpoint_type.go
+0      12     0      service/channel.go
+0      1      0      web/src/components/layout/components/app-header.tsx
+0      1      0      web/src/components/layout/components/public-header.tsx
+
+合计：上游文件 272 个，标记块 836 个，新增 12108 行，删除上游 3941 行
+
+$ git diff --check

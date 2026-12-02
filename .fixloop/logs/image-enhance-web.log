@@ -1,0 +1,112 @@
+
+$ bun run test src/features/channels/lib/__tests__/image-protocol-settings.test.ts src/features/channels/components/__tests__/primary-endpoint-editor.test.tsx src/i18n/__tests__/apiduo-locales.test.ts
+$ vitest run src/features/channels/lib/__tests__/image-protocol-settings.test.ts src/features/channels/components/__tests__/primary-endpoint-editor.test.tsx "src/i18n/__tests__/apiduo-locales.test.ts"
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.4 [39m[90m/Users/macstudio/WorkBuddy/apiduo/web[39m
+
+ [32m✓[39m src/features/channels/lib/__tests__/image-protocol-settings.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+[90mstdout[2m | src/i18n/__tests__/apiduo-locales.test.ts[2m > [22m[2mapiduo locale overlays[2m > [22m[2mconfig merges the overlay into the runtime resources
+[22m[39mi18next: languageChanged en
+i18next: initialized {
+  debug: [33mtrue[39m,
+  initAsync: [33mtrue[39m,
+  ns: [ [32m'translation'[39m ],
+  defaultNS: [ [32m'translation'[39m ],
+  fallbackLng: [ [32m'en'[39m ],
+  fallbackNS: [33mfalse[39m,
+  supportedLngs: [
+    [32m'en'[39m,   [32m'zhCN'[39m,
+    [32m'fr'[39m,   [32m'ru'[39m,
+    [32m'ja'[39m,   [32m'vi'[39m,
+    [32m'zhTW'[39m, [32m'cimode'[39m
+  ],
+  nonExplicitSupportedLngs: [33mfalse[39m,
+  load: [32m'currentOnly'[39m,
+  preload: [33mfalse[39m,
+  keySeparator: [32m'.'[39m,
+  nsSeparator: [33mfalse[39m,
+  pluralSeparator: [32m'_'[39m,
+  contextSeparator: [32m'_'[39m,
+  enableSelector: [33mfalse[39m,
+  partialBundledLanguages: [33mfalse[39m,
+  saveMissing: [33mfalse[39m,
+  updateMissing: [33mfalse[39m,
+  saveMissingTo: [32m'fallback'[39m,
+  saveMissingPlurals: [33mtrue[39m,
+  missingKeyHandler: [33mfalse[39m,
+  missingInterpolationHandler: [33mfalse[39m,
+  postProcess: [33mfalse[39m,
+  postProcessPassResolved: [33mfalse[39m,
+  returnNull: [33mfalse[39m,
+  returnEmptyString: [33mtrue[39m,
+  returnObjects: [33mfalse[39m,
+  joinArrays: [33mfalse[39m,
+  returnedObjectHandler: [33mfalse[39m,
+  parseMissingKeyHandler: [33mfalse[39m,
+  appendNamespaceToMissingKey: [33mfalse[39m,
+  appendNamespaceToCIMode: [33mfalse[39m,
+  overloadTranslationOptionHandler: [36m[Function: overloadTranslationOptionHandler][39m,
+  interpolation: {
+    escapeValue: [33mfalse[39m,
+    prefix: [32m'{{'[39m,
+    suffix: [32m'}}'[39m,
+    formatSeparator: [32m','[39m,
+    unescapePrefix: [32m'-'[39m,
+    nestingPrefix: [32m'$t('[39m,
+    nestingSuffix: [32m')'[39m,
+    nestingOptionsSeparator: [32m','[39m,
+    maxReplaces: [33m1000[39m,
+    skipOnVariables: [33mtrue[39m,
+    format: [36m[Function: bound format][39m
+  },
+  cacheInBuiltFormats: [33mtrue[39m,
+  lng: [32m'en'[39m,
+  resources: {
+    en: { translation: [36m[Object][39m },
+    zhCN: { translation: [36m[Object][39m },
+    fr: { translation: [36m[Object][39m },
+    ru: { translation: [36m[Object][39m },
+    ja: { translation: [36m[Object][39m },
+    vi: { translation: [36m[Object][39m },
+    zhTW: { translation: [36m[Object][39m }
+  },
+  ignoreJSONStructure: [33mtrue[39m,
+  detection: {
+    order: [ [32m'localStorage'[39m, [32m'navigator'[39m ],
+    caches: [ [32m'localStorage'[39m ],
+    convertDetectedLanguage: [36m[Function: convertDetectedLanguage][39m,
+    lookupQuerystring: [32m'lng'[39m,
+    lookupCookie: [32m'i18next'[39m,
+    lookupLocalStorage: [32m'i18nextLng'[39m,
+    lookupSessionStorage: [32m'i18nextLng'[39m,
+    excludeCacheFor: [ [32m'cimode'[39m ]
+  },
+  userDefinedNsSeparator: [33mfalse[39m
+}
+
+[90mstderr[2m | src/i18n/__tests__/apiduo-locales.test.ts[2m > [22m[2mapiduo locale overlays[2m > [22m[2mconfig merges the overlay into the runtime resources
+[22m[39mi18next: init: i18next is already initialized. You should call init just once!
+
+ [32m✓[39m src/i18n/__tests__/apiduo-locales.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 657[2mms[22m[39m
+   [32m✓[39m apiduo locale overlays [2m(3)[22m
+     [33m[2m✓[22m[39m config merges the overlay into the runtime resources[33m 597[2mms[22m[39m
+[90mstderr[2m | src/features/channels/components/__tests__/primary-endpoint-editor.test.tsx[2m > [22m[2mediting the pipeline area policy preserves the edge policy and steps
+[22m[39mBase UI: A component that acts as a button expected a non-<button> because the `nativeButton` prop is false. Rendering a <button> keeps native behavior while Base UI applies non-native attributes and handlers, which can add unintended extra attributes (such as `role` or `aria-disabled`). Use a non-<button> in the `render` prop, or set `nativeButton` to `true`.
+    at Button (/Users/macstudio/WorkBuddy/apiduo/web/src/components/ui/button.tsx:65:57)
+    at InputGroupButton (/Users/macstudio/WorkBuddy/apiduo/web/src/components/ui/input-group.tsx:91:57)
+    at ComboboxInput (/Users/macstudio/WorkBuddy/apiduo/web/src/components/ui/combobox.tsx:287:80)
+    at OptionCombobox (/Users/macstudio/WorkBuddy/apiduo/web/src/components/ui/combobox.tsx:124:63)
+    at Combobox (/Users/macstudio/WorkBuddy/apiduo/web/src/components/ui/combobox.tsx:60:88)
+    at PrimaryEndpointEditor (/Users/macstudio/WorkBuddy/apiduo/web/src/features/channels/components/primary-endpoint-editor.tsx:1151:65)
+
+ [32m✓[39m src/features/channels/components/__tests__/primary-endpoint-editor.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 270[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[32m21 passed[39m[22m[90m (21)[39m
+[2m   Start at [22m 23:33:21
+[2m   Duration [22m 11.49s[2m (import 47%, environment 33%, setup 11%, tests 5%, transform 3%)[22m
+
+
+$ bun run typecheck
+$ bun check -b
+✓ No type errors in 1,774 files across 2 projects [854.01ms]

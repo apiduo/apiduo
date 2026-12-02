@@ -102,6 +102,9 @@ type ImageEnhanceConfig struct {
 	// 它是**政策**不是能力声明 —— 后者不可知（等于基座产物 × 能力倍数，两个因子
 	// 都要跑完才知道），所以只能表达「我不接这么大的活」。
 	MaxOutput int `json:"max_output,omitempty"`
+	// MaxOutputPixels 是显式的面积准入政策（W*H）。长边政策生效后仍超过它，
+	// 在基座生成前拒绝，不静默降档。0 表示不声明；不是任何供应商的能力常量。
+	MaxOutputPixels int64 `json:"max_output_pixels,omitempty"`
 	// BaseMaxSize 是基座这一步自己能出的长边上限（像素）。0 表示不声明。
 	//
 	// 它不参与定价，也不参与倍率计算：倍率永远是「步骤要交付的 size ÷ 基座
@@ -162,6 +165,9 @@ func (e *ImageEnhanceConfig) Validate() error {
 			"image_protocol.enhance.max_output must be 0 (unlimited) or >= %d, got %d",
 			MinEnhanceMaxOutput, e.MaxOutput,
 		)
+	}
+	if e.MaxOutputPixels < 0 {
+		return fmt.Errorf("image_protocol.enhance.max_output_pixels must be non-negative, got %d", e.MaxOutputPixels)
 	}
 	if e.TimeoutSeconds != 0 && (e.TimeoutSeconds < 10 || e.TimeoutSeconds > 600) {
 		return fmt.Errorf(

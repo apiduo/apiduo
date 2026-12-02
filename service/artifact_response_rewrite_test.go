@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -580,6 +582,61 @@ func TestFetchArtifactBytesDownloadsAndSniffsType(t *testing.T) {
 	if contentType != "image/png" {
 		t.Errorf("contentType = %q, want image/png", contentType)
 	}
+}
+
+// 同一请求复用已下载字节，但不能跨请求泄漏或在取消后继续交付缓存。
+func TestArtifactFetchScopeReusesOnlyCurrentRequest(t *testing.T) {
+	allowLoopbackFetches(t)
+	previousClient := artifactFetchClient
+	artifactFetchClient = &http.Client{Timeout: 5 * time.Second}
+	t.Cleanup(func() { artifactFetchClient = previousClient })
+	var calls atomic.Int32
+	payload := []byte("\x89PNG\r\n\x1a\nfixture")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(server.Close)
+
+	ctx := WithArtifactFetchScope(context.Background())
+	first, mime, err := FetchArtifactBytesWith(ctx, server.URL+"/a.png", func(fetchCtx context.Context, raw string) ([]byte, error) {
+		request, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, raw, nil)
+		if err != nil {
+			return nil, err
+		}
+		response, err := server.Client().Do(request)
+		if err != nil {
+			return nil, err
+		}
+		defer response.Body.Close()
+		return io.ReadAll(response.Body)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "image/png", mime)
+	assert.Equal(t, payload, first)
+	_, _, err = FetchArtifactBytes(ctx, server.URL+"/a.png")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, calls.Load(), "the final storage path must reuse the step download")
+
+	_, _, err = FetchArtifactBytes(WithArtifactFetchScope(context.Background()), server.URL+"/a.png")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, calls.Load(), "a new request must fetch independently")
+	ClearArtifactFetchScope(ctx)
+	_, _, err = FetchArtifactBytes(ctx, server.URL+"/a.png")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, calls.Load(), "a released intermediate product must not remain cached")
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, _, err = FetchArtifactBytes(canceled, server.URL+"/a.png")
+	require.ErrorIs(t, err, context.Canceled)
+
+	originalValidator := artifactFetchURLValidator
+	artifactFetchURLValidator = func(string) (*url.URL, error) { return nil, errors.New("source blocked") }
+	t.Cleanup(func() { artifactFetchURLValidator = originalValidator })
+	_, _, err = FetchArtifactBytes(ctx, server.URL+"/a.png")
+	require.ErrorContains(t, err, "blocked", "a cache hit must still pass URL validation")
 }
 
 // 上游返回非 2xx 时必须报错，让调用方保留原引用而不是写入一段错误页。

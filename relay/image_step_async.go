@@ -3,7 +3,6 @@ package relay
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -60,7 +59,7 @@ func runTaskChannelImageStep(
 
 	// 任务渠道的报文只有输入图与目标尺寸：提示词是同步生成模型的参数，
 	// 超分这类工具型上游不读它（dto.ImageEnhanceStep 的 Prompt 也默认 none）。
-	payload, err := json.Marshal(struct {
+	payload, err := common.Marshal(struct {
 		Image []string `json:"image"`
 		Size  string   `json:"size,omitempty"`
 	}{[]string{call.Reference}, call.Size})
@@ -76,6 +75,10 @@ func runTaskChannelImageStep(
 		Config:               asyncdriver.Config{Upstream: config.Upstream, UpstreamConfig: config.UpstreamConfig},
 		Credentials:          creds,
 		SkipPassThroughStage: true,
+		Fetch: func(ctx context.Context, reference string) ([]byte, error) {
+			raw, _, err := service.FetchArtifactBytesWith(ctx, reference, asyncdriver.SSRFProtectedFetcher)
+			return raw, err
+		},
 		Put: func(ctx context.Context, bucket, region, objectKey string, body []byte, contentType string) error {
 			err := store.Put(ctx, bucket, region, objectKey, body, contentType)
 			if err == nil {
@@ -92,6 +95,19 @@ func runTaskChannelImageStep(
 	if err != nil {
 		return "", fmt.Errorf("image enhance step %q: %w", call.Model, err)
 	}
+	var facts asyncdriver.ImageFacts
+	if pass != nil {
+		facts = asyncdriver.ImageFacts{Width: pass.Width, Height: pass.Height, TargetEdge: pass.TargetEdge}
+	} else if submit != nil && submit.Image != nil {
+		facts = *submit.Image
+	}
+	if deviation := facts.RatioDeviation(call.Size); deviation > 0.05 {
+		// 只告警：percent 沿用实际输入比例，不为修比例裁剪、拉伸或重新生成。
+		logger.LogWarn(ctx, common.LogText(
+			"image enhance ratio_mismatch model=%s input=%dx%d target=%q deviation=%.4f",
+			call.Model, facts.Width, facts.Height, call.Size, deviation,
+		))
+	}
 	if pass != nil {
 		// 编排内直出：不上传 MPS 桶、原样沿用输入引用。最终的载体归一
 		// （落自家存储或转 b64）由外层入口在整条链结束后统一做一次，
@@ -102,6 +118,8 @@ func runTaskChannelImageStep(
 		))
 		return call.Reference, nil
 	}
+	// 真超分的输入已进任务桶，不会作为最终交付物；等待任务时不继续持有它。
+	service.ClearArtifactFetchScope(ctx)
 
 	client, err := service.GetHttpClientWithProxySettings(channel.GetSetting().Proxy, dto.ChannelSettings{})
 	if err != nil {

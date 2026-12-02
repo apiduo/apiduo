@@ -1,0 +1,55 @@
+=== RUN   TestRunImageEnhanceForEntryReplacesCarrier
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance step model=sr target="8192x8192" done in 0ms 
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance done model= steps=1 in 0ms 
+--- PASS: TestRunImageEnhanceForEntryReplacesCarrier (0.00s)
+=== RUN   TestRunImageEnhanceForEntryMapsConfigError
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+--- PASS: TestRunImageEnhanceForEntryMapsConfigError (0.00s)
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+=== RUN   TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[INFO] 2026/12/02 - 23:04:16 | SYSTEM | image enhance start model= steps=1 budget=90s 
+--- PASS: TestImageEnhanceFailuresDoNotReplayOrDisableBase (0.00s)
+    --- PASS: TestImageEnhanceFailuresDoNotReplayOrDisableBase/upstream_failure (0.00s)
+    --- PASS: TestImageEnhanceFailuresDoNotReplayOrDisableBase/poll_timeout (0.00s)
+    --- PASS: TestImageEnhanceFailuresDoNotReplayOrDisableBase/missing_step_channel (0.00s)
+    --- PASS: TestImageEnhanceFailuresDoNotReplayOrDisableBase/base_product_too_large (0.00s)
+    --- PASS: TestImageEnhanceFailuresDoNotReplayOrDisableBase/nested_channel_failure (0.00s)
+PASS
+ok  	github.com/QuantumNous/new-api/relay/channel/advancedcustom	0.952s

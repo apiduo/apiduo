@@ -1,0 +1,21 @@
+$ rsbuild build
+Rsbuild v2.2.0
+
+Warning: Route file "/Users/macstudio/WorkBuddy/apiduo/web/src/routes/__tests__/admin-guard.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Users/macstudio/WorkBuddy/apiduo/web/src/routes/__tests__/-admin-guard.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+info    build started...
+error   Failed to build.
+error     × Rspack FS Error: IO error: Error: No such file or directory (os error 2)
+  │     at createBrokerHostOperationError (/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/vendor/sandbox-center-runtime-kit/shim/node-brokered-fs-shim.cjs:238:19)
+  │     at handleBrokerHostOperationResponse (/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/vendor/sandbox-center-runtime-kit/shim/node-brokered-fs-shim.cjs:263:15)
+  │     at tryBrokerHostOperation (/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/vendor/sandbox-center-runtime-kit/shim/node-brokered-fs-shim.cjs:515:16)
+  │ 
+
+error: script "build" exited with code 1

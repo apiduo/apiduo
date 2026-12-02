@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -252,6 +253,34 @@ func storeRemoteArtifact(ctx context.Context, channelID int, raw string) (any, b
 	return persistAndDescribe(ctx, channelID, data, contentTypeFor(response.Header.Get("Content-Type"), data), raw)
 }
 
+type artifactFetchScopeKey struct{}
+
+type artifactFetchScope struct {
+	mu   sync.Mutex
+	url  string
+	data []byte
+	mime string
+}
+
+// WithArtifactFetchScope 让一次编排与最后的载体归一复用最近一次下载。
+// 单条目且仅限请求生命周期，不跨用户/请求缓存私有图片，也不重复持有整条链的图。
+func WithArtifactFetchScope(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(artifactFetchScopeKey{}).(*artifactFetchScope); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, artifactFetchScopeKey{}, &artifactFetchScope{})
+}
+
+// ClearArtifactFetchScope 在中间图已上传给步骤之后释放引用，不让大图字节驻留整个任务等待期。
+// 直出不调用它，最后的载体归一仍能复用同一份字节。
+func ClearArtifactFetchScope(ctx context.Context) {
+	if scope, ok := ctx.Value(artifactFetchScopeKey{}).(*artifactFetchScope); ok {
+		scope.mu.Lock()
+		scope.url, scope.data, scope.mime = "", nil, ""
+		scope.mu.Unlock()
+	}
+}
+
 // FetchArtifactBytes downloads one remote reference and hands back the bytes.
 //
 // The response rewriter stores what it fetches; a caller that must honour
@@ -259,8 +288,42 @@ func storeRemoteArtifact(ctx context.Context, channelID int, raw string) (any, b
 // validator and client so the SSRF rules, the size ceiling and the timeout are
 // identical - a second download path would be a second thing to get wrong.
 func FetchArtifactBytes(ctx context.Context, raw string) ([]byte, string, error) {
+	return FetchArtifactBytesWith(ctx, raw, nil)
+}
+
+// FetchArtifactBytesWith 在同一个请求级复用范围内使用调用方的受保护下载器。
+// 编排沿用原有 DNS/重定向/大小防护；最终载体归一可复用同一份字节，无需换弱校验客户端。
+func FetchArtifactBytesWith(ctx context.Context, raw string, fetch func(context.Context, string) ([]byte, error)) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if _, err := artifactFetchURLValidator(raw); err != nil {
 		return nil, "", err
+	}
+	scope, _ := ctx.Value(artifactFetchScopeKey{}).(*artifactFetchScope)
+	if scope != nil {
+		scope.mu.Lock()
+		defer scope.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		if scope.url == raw && len(scope.data) > 0 {
+			return scope.data, scope.mime, nil
+		}
+	}
+	if fetch != nil {
+		data, err := fetch(ctx, raw)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(data) == 0 || len(data) > artifactRewriteMaxObject {
+			return nil, "", errors.New("reference is empty or exceeds the artifact size ceiling")
+		}
+		mime := sniffContentType(data)
+		if scope != nil {
+			scope.url, scope.data, scope.mime = raw, data, mime
+		}
+		return data, mime, nil
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
@@ -285,7 +348,11 @@ func FetchArtifactBytes(ctx context.Context, raw string) ([]byte, string, error)
 	if len(data) > artifactRewriteMaxObject {
 		return nil, "", errors.New("reference exceeds the artifact size ceiling")
 	}
-	return data, contentTypeFor(response.Header.Get("Content-Type"), data), nil
+	mime := contentTypeFor(response.Header.Get("Content-Type"), data)
+	if scope != nil {
+		scope.url, scope.data, scope.mime = raw, data, mime
+	}
+	return data, mime, nil
 }
 
 // persistAndDescribe stores the bytes and returns the address to write back.

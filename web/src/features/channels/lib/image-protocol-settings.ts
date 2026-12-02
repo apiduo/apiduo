@@ -27,6 +27,8 @@ export type ImageEnhanceSettings = {
   enabled?: boolean
   /** 输出上限（长边）：请求超过就截断执行，不报错。0 表示不限。 */
   max_output?: number
+  /** 面积准入上限（总像素）；超限在基座生成前拒绝，0 或缺席不额外限制。 */
+  max_output_pixels?: number
   /**
    * 基座这一步能出的长边上限（像素）。0 表示不声明。
    *
@@ -157,6 +159,8 @@ function readEnhance(raw: unknown): ImageEnhanceSettings | null {
   // 往返断言会被一个新出现的 0 打破。
   const baseMaxSize = nonNegativeInt(config.base_max_size)
   if (baseMaxSize > 0) settings.base_max_size = baseMaxSize
+  const maxOutputPixels = nonNegativeInt(config.max_output_pixels)
+  if (maxOutputPixels > 0) settings.max_output_pixels = maxOutputPixels
   return settings
 }
 
@@ -167,7 +171,9 @@ function readEnhance(raw: unknown): ImageEnhanceSettings | null {
  * `ImageEnhanceSettings` 加字段时必须同时改这里，否则新字段会被静默吞掉
  * ——`normalizeAdvancedAsyncConfig` 吞掉 `billing.factors` 就是这么来的。
  */
-function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<string, unknown> | null {
+function writeEnhance(
+  next: ImageEnhanceSettings | null | undefined
+): Record<string, unknown> | null {
   if (!next?.enabled) return null
   const steps = (next.steps ?? [])
     .map((step) => {
@@ -197,6 +203,8 @@ function writeEnhance(next: ImageEnhanceSettings | null | undefined): Record<str
   const config: Record<string, unknown> = { enabled: true, steps }
   const maxOutput = nonNegativeInt(next.max_output)
   if (maxOutput > 0) config.max_output = maxOutput
+  const maxOutputPixels = nonNegativeInt(next.max_output_pixels)
+  if (maxOutputPixels > 0) config.max_output_pixels = maxOutputPixels
   const baseMaxSize = nonNegativeInt(next.base_max_size)
   if (baseMaxSize > 0) config.base_max_size = baseMaxSize
   const timeout = nonNegativeInt(next.timeout_seconds)

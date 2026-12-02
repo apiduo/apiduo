@@ -117,8 +117,9 @@ func (a *Adaptor) prepareImageProtocol(
 	}
 	// 编排声明了对外上限与基座上限时，尺寸走同一条推导：入站按 MaxOutput 放行，
 	// 发基座前截到 BaseMaxSize，倍率 = 步骤 target ÷ 基座实际产物（不配置）。
-	if enhance := cfg.Enhance; enhance != nil && enhance.Enabled {
+	if enhance := cfg.Enhance; enhance != nil && enhance.Enabled && len(enhance.Steps) > 0 {
 		canonical.outputLimit = enhance.MaxOutput
+		canonical.outputPixels = enhance.MaxOutputPixels
 		canonical.baseLimit = enhance.BaseMaxSize
 	}
 	if err := canonical.normalize(); err != nil {
@@ -170,15 +171,20 @@ func (a *Adaptor) prepareImageProtocol(
 	// 五个入口在这里收敛。images 入口的估算在 relay/image_handler.go 里算，
 	// 其余四个入口不经过那段代码 —— 不在这里补，ark / gemini 上游不返 usage
 	// 时就落 {1,0,1}：实测同一模型 gemini 入口扣 38 quota、images 入口扣 170063
-	// （差 4475 倍，客户走 gemini 入口几乎免费）。只在缺席时补，不覆盖
-	// image_handler 已算好的那份。
-	if info.EstimatedImageUsage == nil {
+	// （差 4475 倍，客户走 gemini 入口几乎免费）。普通渠道只在缺席时补；
+	// 编排必须按落实政策后的目标刷新，不能用原始 8K token 的 1K 回落，
+	// 也不能按超过 max_output 的原始尺寸或截断后的基座尺寸估算。
+	pipeline := enhanceConfigOf(info) != nil
+	if info.EstimatedImageUsage == nil || pipeline {
 		estimateModel := strings.TrimSpace(info.UpstreamModelName)
 		if !imageusage.Supported(estimateModel) {
 			estimateModel = strings.TrimSpace(info.OriginModelName)
 		}
 		prompt, _ := canonical.fields["prompt"].(string)
-		size, _ := canonical.fields["size"].(string)
+		size := canonical.sizeString()
+		if pipeline {
+			size = a.imageTargetSize
+		}
 		quality, _ := canonical.fields["quality"].(string)
 		if estimate, ok := imageusage.ForRequest(
 			estimateModel, prompt, size, quality,

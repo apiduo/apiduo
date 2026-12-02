@@ -1,0 +1,15 @@
+{
+  "recorded_image_runs": 27,
+  "nonempty_logs": 27,
+  "missing_logs": [],
+  "failing_final_gates": [],
+  "mutation_guards_caught": 2,
+  "diff_check_exit": 0,
+  "latest_exit_before_integrity_check": 0,
+  "uncovered": [
+    "真实计费生成及线上性能",
+    "真实后台保存回读",
+    "非中文母语审校"
+  ],
+  "commit": "blocked: prescribed commit entry unavailable"
+}

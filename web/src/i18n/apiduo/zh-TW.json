@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Output area limit (pixels)": "輸出面積上限（總像素）",
+    "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "長邊上限會等比縮放寬高；若仍超過可選的面積上限，會在基座生成前拒絕。超解析度沿用基座實際圖片比例，不裁切、不拉伸。",
     "Found a legacy system notice": "發現 1 條舊「系統公告」",
     "Import as announcement": "匯入為公告",
     "Imported as an announcement": "已匯入為公告",

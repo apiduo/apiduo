@@ -1,0 +1,5 @@
+# github.com/QuantumNous/new-api/service [github.com/QuantumNous/new-api/service.test]
+service/artifact_response_rewrite_test.go:601:9: undefined: WithArtifactFetchScope
+service/artifact_response_rewrite_test.go:610:33: undefined: WithArtifactFetchScope
+FAIL	github.com/QuantumNous/new-api/service [build failed]
+FAIL

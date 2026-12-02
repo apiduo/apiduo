@@ -1,0 +1,83 @@
+=== RUN   TestPrepareEnhanceSizePolicy
+=== RUN   TestPrepareEnhanceSizePolicy/8K_square
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:128: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:128
+        	Error:      	Received unexpected error:
+        	            	size must be a pixel size like "1024x1024", a ratio like "1:1", a tier like "4K", or "auto", got "8K"
+        	Test:       	TestPrepareEnhanceSizePolicy/8K_square
+=== RUN   TestPrepareEnhanceSizePolicy/8K_landscape
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:128: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:128
+        	Error:      	Received unexpected error:
+        	            	size must be a pixel size like "1024x1024", a ratio like "1:1", a tier like "4K", or "auto", got "8k"
+        	Test:       	TestPrepareEnhanceSizePolicy/8K_landscape
+=== RUN   TestPrepareEnhanceSizePolicy/8K_portrait
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:128: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:128
+        	Error:      	Received unexpected error:
+        	            	size must be a pixel size like "1024x1024", a ratio like "1:1", a tier like "4K", or "auto", got "8K"
+        	Test:       	TestPrepareEnhanceSizePolicy/8K_portrait
+=== RUN   TestPrepareEnhanceSizePolicy/8K_not_covered
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+=== RUN   TestPrepareEnhanceSizePolicy/numeric_cap_applied_before_base_call
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:128: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:128
+        	Error:      	Received unexpected error:
+        	            	size 16384x8192 exceeds the largest supported image (5504x3072 for 16:9)
+        	Test:       	TestPrepareEnhanceSizePolicy/numeric_cap_applied_before_base_call
+=== RUN   TestPrepareEnhanceSizePolicy/area_ceiling_rejects_square
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+    apiduo_image_enhance_size_test.go:124: 
+        	Error Trace:	/Users/macstudio/WorkBuddy/apiduo/relay/channel/advancedcustom/apiduo_image_enhance_size_test.go:124
+        	Error:      	An error is expected but got nil.
+        	Test:       	TestPrepareEnhanceSizePolicy/area_ceiling_rejects_square
+=== RUN   TestPrepareEnhanceSizePolicy/same_long_edge_allowed_with_smaller_area
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+=== RUN   TestPrepareEnhanceSizePolicy/area_exactly_at_boundary
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+=== RUN   TestPrepareEnhanceSizePolicy/legacy_area_unspecified_unchanged
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+--- FAIL: TestPrepareEnhanceSizePolicy (0.00s)
+    --- FAIL: TestPrepareEnhanceSizePolicy/8K_square (0.00s)
+    --- FAIL: TestPrepareEnhanceSizePolicy/8K_landscape (0.00s)
+    --- FAIL: TestPrepareEnhanceSizePolicy/8K_portrait (0.00s)
+    --- PASS: TestPrepareEnhanceSizePolicy/8K_not_covered (0.00s)
+    --- FAIL: TestPrepareEnhanceSizePolicy/numeric_cap_applied_before_base_call (0.00s)
+    --- FAIL: TestPrepareEnhanceSizePolicy/area_ceiling_rejects_square (0.00s)
+    --- PASS: TestPrepareEnhanceSizePolicy/same_long_edge_allowed_with_smaller_area (0.00s)
+    --- PASS: TestPrepareEnhanceSizePolicy/area_exactly_at_boundary (0.00s)
+    --- PASS: TestPrepareEnhanceSizePolicy/legacy_area_unspecified_unchanged (0.00s)
+FAIL
+FAIL	github.com/QuantumNous/new-api/relay/channel/advancedcustom	0.838s
+FAIL

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Output area limit (pixels)": "输出面积上限（总像素）",
+    "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "长边上限会等比缩放宽高；若仍超过可选的面积上限，会在基座生成前拒绝。超分沿用基座实际图片比例，不裁剪、不拉伸。",
     "Found a legacy system notice": "发现 1 条旧「系统公告」",
     "Import as announcement": "导入为公告",
     "Imported as an announcement": "已导入为公告",

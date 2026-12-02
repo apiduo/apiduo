@@ -56,6 +56,11 @@ func TestImageEnhanceValidateRejects(t *testing.T) {
 			want: "max_output",
 		},
 		{
+			name: "negative output pixel limit",
+			cfg:  &ImageEnhanceConfig{Enabled: true, MaxOutputPixels: -1},
+			want: "max_output_pixels",
+		},
+		{
 			name: "timeout out of range",
 			cfg:  &ImageEnhanceConfig{Enabled: true, TimeoutSeconds: 5},
 			want: "timeout_seconds",

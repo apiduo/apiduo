@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,6 +49,12 @@ type Driver interface {
 	ParseResult(raw []byte) (TaskResult, error)
 }
 
+// ImageInputValidator 可选地在输入已解析、尚未上传时校验驱动自身的参数边界。
+// 各驱动自行声明能力；公共准备链路不按供应商名推断倍率等限制。
+type ImageInputValidator interface {
+	ValidateInput(in SubmitInput) error
+}
+
 // SubmitInput 是一次提交的全部输入。
 type SubmitInput struct {
 	// Input 是已落地的输入：字节、MIME、原始尺寸。
@@ -80,6 +87,18 @@ type ImageFacts struct {
 	Width      int
 	Height     int
 	TargetEdge int
+}
+
+// RatioDeviation 返回实际图片相对显式 WxH 目标的比例偏差；没有目标比例时为 0。
+// 使用比例的相对误差而非宽高绝对差，正常的整数像素舍入不会触发大幅偏差告警。
+func (f ImageFacts) RatioDeviation(size string) float64 {
+	width, height, ok := parsePixelSize(strings.ToLower(strings.TrimSpace(size)))
+	if !ok || f.Width <= 0 || f.Height <= 0 {
+		return 0
+	}
+	actual := float64(f.Width) / float64(f.Height)
+	target := float64(width) / float64(height)
+	return math.Abs(actual/target - 1)
 }
 
 // Pixels 返回这次会产出的像素数。

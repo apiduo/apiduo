@@ -33,6 +33,8 @@ type imageCanonical struct {
 	// outputLimit 是渠道对外承接的长边上限（enhance.max_output）。>0 时放宽
 	// normalizeSize 的 4K 档校验：客户要 8K 是被编排承诺过的，不是错误。
 	outputLimit int
+	// outputPixels 是渠道显式声明的面积政策；0 不额外限制。
+	outputPixels int64
 	// baseLimit 是基座能出的长边上限（enhance.base_max_size）。>0 时发往上游
 	// 之前把 size 截到它，落差交给 steps 放大。
 	baseLimit int
@@ -258,7 +260,10 @@ func (c *imageCanonical) normalize() error {
 			return errors.New("prompt is required when no image is provided")
 		}
 	}
-	return c.normalizeSize()
+	if err := c.normalizeSize(); err != nil {
+		return err
+	}
+	return c.applyOutputPolicy()
 }
 
 // normalizeSize 把 size 收敛成 canonical 的唯一形态：WxH。
@@ -311,22 +316,44 @@ func (c *imageCanonical) normalizeSize() error {
 		}
 	}
 
+	// 8K 是本渠道编排提供的长边目标，不是新增上游原生档位。仅在明确声明
+	// >=8192 的输出政策时接受；比例如未提供则沿用档位便利写法的方形默认。
+	if strings.EqualFold(sizeText, "8K") {
+		if c.outputLimit < 8192 {
+			return fmt.Errorf("size 8K requires pipeline max_output >= 8192")
+		}
+		width, height := 8192, 8192
+		if ratio != "" {
+			left, right, _ := strings.Cut(ratio, ":")
+			a, _ := strconv.Atoi(left)
+			b, _ := strconv.Atoi(right)
+			if a >= b {
+				height = max(int(math.Round(8192*float64(b)/float64(a))), 1)
+			} else {
+				width = max(int(math.Round(8192*float64(a)/float64(b))), 1)
+			}
+		}
+		sizeText = fmt.Sprintf("%dx%d", width, height)
+		c.fields["size"] = sizeText
+	}
+
 	if sizeText != "" && !strings.EqualFold(sizeText, "auto") {
 		if w, h, ok := parsePixelSize(sizeText); ok {
+			if c.outputLimit > 0 || c.outputPixels > 0 {
+				// 编排接手时保留精确目标，统一在 applyOutputPolicy 落实长边与面积
+				// 政策，再由 clampToBase 计算基座请求；不能先按旧 4K 表拒单。
+				return nil
+			}
 			nearest, pixels := nearestGeminiAspectRatio(w, h)
 			requested := int64(w) * int64(h)
-			// 超上限在归一化就拦住：放行到各上游，ark 会 400、gemini 会被静默降档。
-			// 例外是开了编排且声明了更大的 max_output：这时候「8K」是渠道承诺过的
-			// 交付物，基座按 base_max_size 截断、剩下的由 steps 放大。
-			if int64(pixels[2][0])*int64(pixels[2][1])*2 < requested &&
-				(c.outputLimit <= 0 || max(w, h) > c.outputLimit) {
+			// 未声明编排输出政策时保留历史尺寸护栏，不在本次改动中扩大原生能力。
+			if int64(pixels[2][0])*int64(pixels[2][1])*2 < requested {
 				return fmt.Errorf(
 					"size %dx%d exceeds the largest supported image (%dx%d for %s)",
 					w, h, pixels[2][0], pixels[2][1], nearest)
 			}
-			if ratio == "" || c.outputLimit > 0 {
-				// 已经是最终像素；编排接手时也不能投影回 4K 档，那会把客户
-				// 要的 8K 悄悄丢掉。缩放交给 clampToBase + steps。
+			if ratio == "" {
+				// 精确像素在没有显式比例覆盖时原样保留，不吸附到档位表。
 				return nil
 			}
 			// 显式比例覆盖：按该像素所在的档位，换成目标比例的像素。
@@ -361,6 +388,25 @@ func (c *imageCanonical) normalizeSize() error {
 		return err
 	}
 	c.fields["size"] = size
+	return nil
+}
+
+// applyOutputPolicy 在归一后、基座请求前落实渠道的输出政策。面积是准入上限，
+// 不暗示供应商原生能力；没有像素目标时不替客户端臆造尺寸。
+func (c *imageCanonical) applyOutputPolicy() error {
+	width, height, ok := parsePixelSize(c.sizeString())
+	if !ok {
+		return nil
+	}
+	long := max(width, height)
+	if c.outputLimit > 0 && long > c.outputLimit {
+		width = max(int(math.Round(float64(width)*float64(c.outputLimit)/float64(long))), 1)
+		height = max(int(math.Round(float64(height)*float64(c.outputLimit)/float64(long))), 1)
+		c.fields["size"] = fmt.Sprintf("%dx%d", width, height)
+	}
+	if c.outputPixels > 0 && int64(width)*int64(height) > c.outputPixels {
+		return fmt.Errorf("size %dx%d exceeds pipeline max_output_pixels %d", width, height, c.outputPixels)
+	}
 	return nil
 }
 

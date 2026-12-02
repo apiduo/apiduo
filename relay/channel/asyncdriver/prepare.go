@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 var (
@@ -171,6 +173,15 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 				Reason:     reason,
 			}, nil
 		}
+		submit.Input = input
+		submit.TargetEdge = target
+		if !passThrough {
+			if validator, ok := driver.(ImageInputValidator); ok {
+				if err := validator.ValidateInput(submit); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
 		stageTarget := staging
 		if passThrough && strings.TrimSpace(staging.OutputBucket) != "" {
 			stageTarget.Bucket = staging.OutputBucket
@@ -196,9 +207,7 @@ func PrepareWith(ctx context.Context, in PrepareInput, prepared *Prepared) (*Req
 				Reason:     reason,
 			}, nil
 		}
-		submit.Input = input
 		submit.ObjectKey = key
-		submit.TargetEdge = target
 		facts = &ImageFacts{Width: input.Width, Height: input.Height, TargetEdge: target}
 	}
 
@@ -249,7 +258,7 @@ func readImageRequest(payload []byte) (string, string, error) {
 		Image json.RawMessage `json:"image"`
 		Size  string          `json:"size"`
 	}
-	if err := json.Unmarshal(payload, &body); err != nil {
+	if err := common.Unmarshal(payload, &body); err != nil {
 		return "", "", fmt.Errorf("request body must be a JSON object: %w", err)
 	}
 	image, err := firstImageReference(body.Image)
@@ -265,14 +274,14 @@ func firstImageReference(raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("%w: image is required", ErrSourceUnreachable)
 	}
 	var single string
-	if err := json.Unmarshal(raw, &single); err == nil {
+	if err := common.Unmarshal(raw, &single); err == nil {
 		if strings.TrimSpace(single) == "" {
 			return "", fmt.Errorf("%w: image is empty", ErrSourceUnreachable)
 		}
 		return single, nil
 	}
 	var many []string
-	if err := json.Unmarshal(raw, &many); err != nil {
+	if err := common.Unmarshal(raw, &many); err != nil {
 		return "", fmt.Errorf("%w: image must be a string or an array of strings", ErrSourceUnreachable)
 	}
 	if len(many) == 0 || strings.TrimSpace(many[0]) == "" {

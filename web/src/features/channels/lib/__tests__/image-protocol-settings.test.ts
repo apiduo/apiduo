@@ -111,7 +111,12 @@ describe('image_protocol.enhance', () => {
         timeout_seconds: 120,
         steps: [
           { model: 'super-resolution', size: 'target', prompt: 'none' },
-          { model: 'watermark-removal', size: 'none', prompt: 'fixed', prompt_value: 'remove watermark' },
+          {
+            model: 'watermark-removal',
+            size: 'none',
+            prompt: 'fixed',
+            prompt_value: 'remove watermark',
+          },
         ],
       },
     })
@@ -120,8 +125,18 @@ describe('image_protocol.enhance', () => {
       max_output: 4096,
       timeout_seconds: 120,
       steps: [
-        { model: 'super-resolution', size: 'target', prompt: 'none', prompt_value: '' },
-        { model: 'watermark-removal', size: 'none', prompt: 'fixed', prompt_value: 'remove watermark' },
+        {
+          model: 'super-resolution',
+          size: 'target',
+          prompt: 'none',
+          prompt_value: '',
+        },
+        {
+          model: 'watermark-removal',
+          size: 'none',
+          prompt: 'fixed',
+          prompt_value: 'remove watermark',
+        },
       ],
     })
   })
@@ -137,7 +152,12 @@ describe('image_protocol.enhance', () => {
         base_max_size: 4096,
         timeout_seconds: 300,
         steps: [
-          { model: 'super-resolution', group: 'default', size: 'target', prompt: 'none' },
+          {
+            model: 'super-resolution',
+            group: 'default',
+            size: 'target',
+            prompt: 'none',
+          },
         ],
       },
     })
@@ -150,14 +170,53 @@ describe('image_protocol.enhance', () => {
     expect(read?.steps?.[0].group).toBe('default')
   })
 
+  it('面积准入上限读写往返保留且旧配置不新增键', () => {
+    const current = JSON.stringify({
+      image_protocol: {
+        enabled: true,
+        upstream: 'ark',
+        enhance: {
+          enabled: true,
+          max_output: 12000,
+          max_output_pixels: 100000000,
+          base_max_size: 4096,
+          steps: [{ model: 'super-resolution', size: 'target' }],
+        },
+      },
+    })
+    const read = readImageProtocol(current)
+    expect(read?.enhance).toHaveProperty('max_output_pixels', 100000000)
+    const saved = JSON.parse(writeImageProtocol(current, read))
+    expect(saved.image_protocol.enhance.max_output_pixels).toBe(100000000)
+
+    const legacy = readImageProtocol(
+      JSON.stringify({
+        image_protocol: {
+          enabled: true,
+          enhance: { enabled: true, steps: [{ model: 'sr' }] },
+        },
+      })
+    )
+    expect(legacy?.enhance).not.toHaveProperty('max_output_pixels')
+    expect(
+      JSON.parse(writeImageProtocol('{}', legacy)).image_protocol.enhance
+    ).not.toHaveProperty('max_output_pixels')
+  })
+
   it('没开或没有步骤时不落键', () => {
     const off = JSON.parse(
-      writeImageProtocol('{}', { ...base, enhance: { enabled: false, steps: [{ model: 'x' }] } })
+      writeImageProtocol('{}', {
+        ...base,
+        enhance: { enabled: false, steps: [{ model: 'x' }] },
+      })
     )
     expect('enhance' in off.image_protocol).toBe(false)
 
     const empty = JSON.parse(
-      writeImageProtocol('{}', { ...base, enhance: { enabled: true, steps: [] } })
+      writeImageProtocol('{}', {
+        ...base,
+        enhance: { enabled: true, steps: [] },
+      })
     )
     expect('enhance' in empty.image_protocol).toBe(false)
   })
@@ -169,7 +228,12 @@ describe('image_protocol.enhance', () => {
       ...base,
       enhance: {
         enabled: true,
-        steps: [{ model: '  ' }, { model: 'a' }, { model: 'b' }, { model: 'c' }],
+        steps: [
+          { model: '  ' },
+          { model: 'a' },
+          { model: 'b' },
+          { model: 'c' },
+        ],
       },
     })
     const steps = JSON.parse(raw).image_protocol.enhance.steps
@@ -179,7 +243,10 @@ describe('image_protocol.enhance', () => {
   it('开关刚打开（空模型 + 零配额）也能往返', () => {
     const raw = writeImageProtocol('{}', {
       ...base,
-      enhance: { enabled: true, steps: [{ model: '', size: 'target', prompt: 'none' }] },
+      enhance: {
+        enabled: true,
+        steps: [{ model: '', size: 'target', prompt: 'none' }],
+      },
     })
     expect(readImageProtocol(raw)?.enhance?.enabled).toBe(true)
     expect(readImageProtocol(raw)?.enhance?.steps).toHaveLength(1)
@@ -205,7 +272,11 @@ describe('image_protocol.enhance', () => {
       },
     })
     const enhance = JSON.parse(raw).image_protocol.enhance
-    expect(enhance.steps[0]).toEqual({ model: 'a', size: 'target', prompt: 'none' })
+    expect(enhance.steps[0]).toEqual({
+      model: 'a',
+      size: 'target',
+      prompt: 'none',
+    })
     expect('max_output' in enhance).toBe(false)
   })
 
@@ -222,6 +293,9 @@ describe('image_protocol.enhance', () => {
         },
       })
     )
-    expect(config?.enhance?.steps?.[0]).toMatchObject({ size: 'target', prompt: 'none' })
+    expect(config?.enhance?.steps?.[0]).toMatchObject({
+      size: 'target',
+      prompt: 'none',
+    })
   })
 })
