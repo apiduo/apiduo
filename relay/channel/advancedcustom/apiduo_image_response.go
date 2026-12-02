@@ -196,7 +196,7 @@ func finishImageNativeResponse(
 	alignImageCarriers(c.Request.Context(), info.GetChannelID(), decoded, a.imageWantURL)
 	// 编排：必须在载体归一之后 —— 那一步保证 Data[0] 有可用引用（url 或 data URI），
 	// 下一步才有输入。任一步失败即整链失败，不拿上一步的图冒充结果。
-	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded)
+	enhanced, err := runImageEnhance(c.Request.Context(), info, decoded, a.imageTargetSize)
 	if err != nil {
 		// 步骤模型在当前分组里没有渠道是配置问题：回 500 并跳过重试。
 		// 归到 bad_response_body 会让客户当成上游抖动，每次重试都白付一次基座。

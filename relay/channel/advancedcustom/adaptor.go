@@ -48,6 +48,10 @@ type Adaptor struct {
 	// imageWantURL is the client's response_format, resolved to a boolean at
 	// request time: canonical has already normalised it to url|b64_json.
 	imageWantURL bool
+	// imageTargetSize is the normalised size the client asked for, read from
+	// canonical rather than the entry's request body: Gemini carries it in
+	// imageConfig, and chat / responses have no size field at all.
+	imageTargetSize string
 	// APIDUO:image-protocol:END
 	// upstreamPath is the path a provider plugin chose for the request, in
 	// place of the route's upstream_path, and upstreamURL the whole address

@@ -85,10 +85,15 @@ func enhanceConfigOf(info *relaycommon.RelayInfo) *dto.ImageEnhanceConfig {
 // 由现有的重试与封禁机制处理。
 // 返回的 bool 表示「产物被替换过」。调用方据此决定要不要重新归一载体：
 // 没跑编排时再归一一次会把刚存好的链接重新下载再存一遍。
+//
+// targetSize 是 canonical 归一后的目标尺寸（调用方从 adaptor 带进来）：
+// Gemini 的尺寸在 imageConfig 里、chat / responses 没有尺寸字段，只有从
+// canonical 读才能让五个入口口径一致。
 func runImageEnhance(
 	ctx context.Context,
 	info *relaycommon.RelayInfo,
 	decoded *imageResponse,
+	targetSize string,
 ) (bool, error) {
 	cfg := enhanceConfigOf(info)
 	if cfg == nil || decoded == nil || len(decoded.Data) == 0 {
@@ -126,7 +131,7 @@ func runImageEnhance(
 			Prompt:    stepPrompt(step, info),
 		}
 		if dto.NormalizeEnhanceSize(step.Size) == dto.EnhanceSizeTarget {
-			call.Size = requestedSize(info)
+			call.Size = requestedSize(targetSize, info)
 		}
 		stepStarted := time.Now()
 		next, err := imageStepRunner(chainCtx, info, call)
@@ -178,18 +183,21 @@ func stepPrompt(step dto.ImageEnhanceStep, info *relaycommon.RelayInfo) string {
 
 // requestedSize 返回派发给下一步的 size（按 max_output 截断后）。
 //
-// 必须是**合法 size 形态**：canonical 只认 WxH / 比例 / 档位 / auto，裸数字会被
-// 400 拒掉（实测）。所以 WxH 按原比例重算另一条边，其余形态原样透传 —— 比例和
-// 档位没有绝对像素可截断，猜一个数比不截更糟。
-func requestedSize(info *relaycommon.RelayInfo) string {
+// raw 优先来自 canonical；为空时退回 images 入口的请求体（历史路径与直接
+// 构造 RelayInfo 的调用方）。必须是**合法 size 形态**：canonical 只认 WxH /
+// 比例 / 档位 / auto，裸数字会被 400 拒掉（实测）。所以 WxH 按原比例重算
+// 另一条边，其余形态原样透传 —— 比例和档位没有绝对像素可截断，猜一个数
+// 比不截更糟。
+func requestedSize(raw string, info *relaycommon.RelayInfo) string {
 	if info == nil {
 		return ""
 	}
-	req, ok := info.Request.(*dto.ImageRequest)
-	if !ok {
-		return ""
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		if req, ok := info.Request.(*dto.ImageRequest); ok {
+			raw = strings.TrimSpace(req.Size)
+		}
 	}
-	raw := strings.TrimSpace(req.Size)
 	width, height, ok := parsePixelSize(raw)
 	if !ok {
 		return raw

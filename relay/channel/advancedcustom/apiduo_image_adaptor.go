@@ -157,6 +157,9 @@ func (a *Adaptor) prepareImageProtocol(
 		a.imageWantURL = false
 	}
 	a.imageUpstreamPath = plan.UpstreamPath
+	// 编排的 target 从 canonical 取：Gemini 的尺寸在 imageConfig，chat /
+	// responses 没有尺寸字段，从入口请求体取会让前者永远空 target。
+	a.imageTargetSize = canonical.sizeString()
 	// 计费张数只读客户端的 n（2026-11-25 用户确认：按 n 收，不改原有口径）。
 	// 上游一次只产出一张，n 不是扇出指令（planImageRequestWithModel 把它改写成 1）；
 	// chat / responses / Gemini 原生三个入口的折叠函数刻意不搬 n，所以那里恒为 1。

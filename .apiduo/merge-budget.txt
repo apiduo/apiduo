@@ -11,7 +11,11 @@
 # +1 块 / +7 行，全部在 controller/channel.go 的 validateChannel：保存期拦下
 # 「步骤模型不在本组」的配置。选路判空与错误分类落在新文件与 advancedcustom
 # 内，不进上游合并面。不上调就是让这个 panic 留在线上。
+#
+# 2026-12-02 下午：编排 target 改从 canonical 取。
+# +4 行，全在 advancedcustom/adaptor.go 已有的 image-protocol 块里：
+# imageTargetSize 字段与注释。不加上去，Gemini 入口的 8K 请求会永远直出。
 files	272
 blocks	835
-added	12086
+added	12090
 deleted	3939

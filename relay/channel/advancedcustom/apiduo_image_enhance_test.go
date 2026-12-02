@@ -42,7 +42,7 @@ func TestRunImageEnhanceSkipsWhenDisabledOrEmpty(t *testing.T) {
 			return "", nil
 		})
 		decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/a.png"}}}
-		if _, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded); err != nil {
+		if _, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded, ""); err != nil {
 			t.Fatalf("runImageEnhance() = %v, want nil", err)
 		}
 		if calls != 0 {
@@ -68,7 +68,7 @@ func TestRunImageEnhancePassesTargetAndKeepsOneImage(t *testing.T) {
 		{URL: "https://cdn/base.png"},
 		{URL: "https://cdn/base-2.png"},
 	}}
-	changed, err := runImageEnhance(context.Background(), enhanceInfo("8192x6144", "", cfg), decoded)
+	changed, err := runImageEnhance(context.Background(), enhanceInfo("8192x6144", "", cfg), decoded, "")
 	if err != nil {
 		t.Fatalf("runImageEnhance() = %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRunImageEnhanceChainsReference(t *testing.T) {
 	}
 	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.png"}}}
 	info := enhanceInfo("3000x2000", "一只橘猫", cfg)
-	if _, err := runImageEnhance(context.Background(), info, decoded); err != nil {
+	if _, err := runImageEnhance(context.Background(), info, decoded, ""); err != nil {
 		t.Fatalf("runImageEnhance() = %v", err)
 	}
 	if got[1].Reference != "https://cdn/s1.png" {
@@ -129,7 +129,7 @@ func TestRunImageEnhanceFailsTheChainOnFailure(t *testing.T) {
 
 	cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "super-resolution"}}}
 	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.png"}}}
-	if _, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded); err == nil {
+	if _, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded, ""); err == nil {
 		t.Fatal("runImageEnhance() = nil, want error")
 	}
 	// 不拿上一步的图冒充结果。
@@ -143,7 +143,7 @@ func TestRunImageEnhanceRejectsEmptyStepOutput(t *testing.T) {
 	respondWith(t, &got, "   ")
 	cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "super-resolution"}}}
 	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.png"}}}
-	_, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded)
+	_, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded, "")
 	var empty *emptyEnhanceResultError
 	if !errors.As(err, &empty) {
 		t.Fatalf("runImageEnhance() = %v, want emptyEnhanceResultError", err)
@@ -173,7 +173,28 @@ func TestRunImageEnhanceFailsWhenRunnerMissing(t *testing.T) {
 	SetImageStepRunner(nil)
 	cfg := &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "super-resolution"}}}
 	decoded := &imageResponse{Data: []imageResponseItem{{URL: "https://cdn/base.png"}}}
-	if _, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded); err == nil {
+	if _, err := runImageEnhance(context.Background(), enhanceInfo("2048x2048", "", cfg), decoded, ""); err == nil {
 		t.Fatal("runImageEnhance() = nil, want an explicit failure")
+	}
+}
+
+// 编排的 target 必须能从 canonical 拿到：Gemini 的尺寸在 imageConfig 里，
+// 入口请求体是 GeminiChatRequest，从 Request 取会永远空 target 而直出。
+func TestRequestedSizePrefersCanonicalOverRequestBody(t *testing.T) {
+	cfg := &dto.ImageEnhanceConfig{Enabled: true, MaxOutput: 8192, Steps: []dto.ImageEnhanceStep{{Model: "sr"}}}
+
+	// 请求体没有 size（Gemini / chat 入口就是这样），canonical 给了 8K。
+	if got := requestedSize("8192x8192", enhanceInfo("", "", cfg)); got != "8192x8192" {
+		t.Fatalf("requestedSize(canonical) = %q, want 8192x8192", got)
+	}
+	// canonical 为空时回退到 images 请求体。
+	if got := requestedSize("", enhanceInfo("2048x1536", "", cfg)); got != "2048x1536" {
+		t.Fatalf("requestedSize(fallback) = %q, want 2048x1536", got)
+	}
+	// 截断仍然生效：对外上限决定派发给下一步的尺寸。
+	if got := requestedSize("8192x8192", enhanceInfo("", "", &dto.ImageEnhanceConfig{
+		Enabled: true, MaxOutput: 4096, Steps: []dto.ImageEnhanceStep{{Model: "sr"}},
+	})); got != "4096x4096" {
+		t.Fatalf("requestedSize(capped) = %q, want 4096x4096", got)
 	}
 }

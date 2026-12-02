@@ -364,6 +364,19 @@ func (c *imageCanonical) normalizeSize() error {
 	return nil
 }
 
+// sizeString 返回归一后的目标尺寸（WxH / 档位 / 比例），没有则空。
+//
+// 编排的 target 必须从 canonical 取，而不是从入口的请求体取：Gemini 的尺寸
+// 在 imageConfig 里，chat / responses 则根本没有尺寸字段。从请求体取会让
+// 「canonical 明明有 8K」的请求在步骤里变成空 target 而直出。
+func (c *imageCanonical) sizeString() string {
+	if c == nil {
+		return ""
+	}
+	raw, _ := c.fields["size"].(string)
+	return strings.TrimSpace(raw)
+}
+
 // clampToBase 把发往基座的 size 截到基座能力（enhance.base_max_size）。
 //
 // 「客户要 8K、基座只出 4K」的唯一落点：入站按 max_output 放行，这里降档到
