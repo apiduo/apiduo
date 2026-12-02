@@ -113,6 +113,20 @@ ssh ai-prod "docker pull ghcr.io/apiduo/apiduo:$V && cd /opt/apiduo-cn && APIDUO
 ssh ai-prod 'curl -s --noproxy "*" http://127.0.0.1:39047/api/status | grep -o "\"version\": *\"[^\"]*\""'
 ```
 
+**优先用锁脚本**：`deploy-apiduo-cn.sh` 把 pull / up / 健康检查包在一个
+`flock` 里，并在启动前清掉上一次中断留下的半成品容器。
+
+```bash
+scp deploy/prod/deploy-apiduo-cn.sh ai-prod:/opt/apiduo-cn/
+ssh ai-prod '/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.287'
+```
+
+为什么需要它：`docker compose up -d` 不是原子操作，先 Removed 旧容器再建新的。
+两个 compose 同时跑时第二个会撞名（`Conflict: /<id>_apiduo-cn already in use`），
+重试则可能停在「旧容器已删、新容器 Created 未 Start」——站点没有实例。
+2026-12-02 升 0.0.287 时实测中断 1–2 分钟。手工执行时也要先 `docker ps` 确认
+没有别的部署在跑，撞到 Conflict 先 `docker ps -a` 看有没有 `Created` 残留。
+
 注意：`/opt/apiduo-cn/` 里**没有** `docker-compose.yml`，只有 `docker-compose.apiduo-cn.yml`，
 所以必须带 `-f`，否则报 `no configuration file provided`。
 
