@@ -115,9 +115,16 @@ func (a *Adaptor) prepareImageProtocol(
 	if err != nil {
 		return nil, true, err
 	}
+	// 编排声明了对外上限与基座上限时，尺寸走同一条推导：入站按 MaxOutput 放行，
+	// 发基座前截到 BaseMaxSize，倍率 = 步骤 target ÷ 基座实际产物（不配置）。
+	if enhance := cfg.Enhance; enhance != nil && enhance.Enabled {
+		canonical.outputLimit = enhance.MaxOutput
+		canonical.baseLimit = enhance.BaseMaxSize
+	}
 	if err := canonical.normalize(); err != nil {
 		return nil, true, err
 	}
+	canonical.clampToBase()
 
 	// 请求 ctx：客户端断开时，正在下载的垫图不再继续跑满整批预算。
 	requestCtx := context.Background()

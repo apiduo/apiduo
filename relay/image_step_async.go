@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/cloud/cos"
 	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
@@ -92,6 +94,10 @@ func runTaskChannelImageStep(
 	if pass != nil {
 		// 输入已经不小于目标：这一步的产物就是转存后的原图。签一条长链交给
 		// 下一步 —— 上游给的临时链接活不过一个轮询周期。
+		logger.LogInfo(ctx, common.LogText(
+			"image enhance step model=%s pass-through input=%dpx target=%dpx reason=%s",
+			call.Model, pass.InputEdge, pass.TargetEdge, pass.Reason,
+		))
 		url := store.Credentials.PresignedURL(cos.Authority(pass.Bucket, pass.Region), cos.Request{
 			Method: "GET", Path: pass.ObjectKey, TTL: 24 * time.Hour, Now: time.Now(),
 		})
@@ -113,6 +119,14 @@ func runTaskChannelImageStep(
 	if err != nil {
 		return "", fmt.Errorf("image enhance step %q: %w", call.Model, err)
 	}
+	target := 0
+	if submit.Image != nil {
+		target = submit.Image.TargetEdge
+	}
+	logger.LogInfo(ctx, common.LogText(
+		"image enhance step model=%s submitted task=%s channel=#%d target=%dpx",
+		call.Model, taskID, channel.Id, target,
+	))
 	return imageStepWaitForTask(ctx, client, prepared.Driver, creds, call.Model, taskID)
 }
 
@@ -174,6 +188,7 @@ func imageStepWaitForTask(
 ) (string, error) {
 	timer := time.NewTimer(imageStepPollInterval)
 	defer timer.Stop()
+	started := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -207,6 +222,10 @@ func imageStepWaitForTask(
 					modelName,
 				)
 			}
+			logger.LogInfo(ctx, common.LogText(
+				"image enhance step model=%s task=%s done in %dms",
+				modelName, taskID, time.Since(started).Milliseconds(),
+			))
 			return link, nil
 		case "FAILURE":
 			reason := strings.TrimSpace(result.Reason)

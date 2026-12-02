@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
@@ -49,7 +51,7 @@ func (e *ImageStepConfigError) Error() string {
 //
 // 由 relay 包在初始化时注入：adaptor 位于 relay 的下游，直接 import relay 会成环。
 // 注入的实现在调用被测模型时必须跳过编排展开 —— 否则链条会自我复制。
-type ImageStepRunner func(ctx context.Context, info *common.RelayInfo, call ImageStepCall) (string, error)
+type ImageStepRunner func(ctx context.Context, info *relaycommon.RelayInfo, call ImageStepCall) (string, error)
 
 var imageStepRunner ImageStepRunner
 
@@ -59,7 +61,7 @@ func SetImageStepRunner(runner ImageStepRunner) {
 }
 
 // enhanceConfigOf 取本渠道的编排配置；任何一层缺失都返回 nil。
-func enhanceConfigOf(info *common.RelayInfo) *dto.ImageEnhanceConfig {
+func enhanceConfigOf(info *relaycommon.RelayInfo) *dto.ImageEnhanceConfig {
 	// ChannelMeta 是嵌入的指针：没经过 InitChannelMeta 的路径上它是 nil，
 	// 直接读提升字段会 panic。这里只是配置读取，不该有这种副作用。
 	if info == nil || info.ChannelMeta == nil || info.ChannelOtherSettings.ImageProtocol == nil {
@@ -83,7 +85,7 @@ func enhanceConfigOf(info *common.RelayInfo) *dto.ImageEnhanceConfig {
 // 没跑编排时再归一一次会把刚存好的链接重新下载再存一遍。
 func runImageEnhance(
 	ctx context.Context,
-	info *common.RelayInfo,
+	info *relaycommon.RelayInfo,
 	decoded *imageResponse,
 ) (bool, error) {
 	cfg := enhanceConfigOf(info)
@@ -109,6 +111,11 @@ func runImageEnhance(
 
 	chainCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.EffectiveTimeout())*time.Second)
 	defer cancel()
+	logger.LogInfo(ctx, common.LogText(
+		"image enhance start model=%s steps=%d budget=%ds",
+		info.OriginModelName, len(cfg.Steps), cfg.EffectiveTimeout(),
+	))
+	started := time.Now()
 	for _, step := range cfg.Steps {
 		call := ImageStepCall{
 			Model:     strings.TrimSpace(step.Model),
@@ -118,6 +125,7 @@ func runImageEnhance(
 		if dto.NormalizeEnhanceSize(step.Size) == dto.EnhanceSizeTarget {
 			call.Size = requestedSize(info)
 		}
+		stepStarted := time.Now()
 		next, err := imageStepRunner(chainCtx, info, call)
 		if err != nil {
 			return false, err
@@ -125,8 +133,16 @@ func runImageEnhance(
 		if strings.TrimSpace(next) == "" {
 			return false, &emptyEnhanceResultError{model: call.Model}
 		}
+		logger.LogInfo(ctx, common.LogText(
+			"image enhance step model=%s target=%q done in %dms",
+			call.Model, call.Size, time.Since(stepStarted).Milliseconds(),
+		))
 		reference = next
 	}
+	logger.LogInfo(ctx, common.LogText(
+		"image enhance done model=%s steps=%d in %dms",
+		info.OriginModelName, len(cfg.Steps), time.Since(started).Milliseconds(),
+	))
 
 	// 整个链路只交付一张图：客户端拿到的是最后一步的产物。
 	decoded.Data = []imageResponseItem{{URL: reference}}
@@ -145,7 +161,7 @@ func (e *emptyEnhanceResultError) Error() string {
 //
 // 缺省 none 不是偷懒：prompt 是指令不是数据，把客户的「一只橘猫」传给去水印
 // 那一步，上游会把它当成「画一只橘猫」。沿用必须是显式的。
-func stepPrompt(step dto.ImageEnhanceStep, info *common.RelayInfo) string {
+func stepPrompt(step dto.ImageEnhanceStep, info *relaycommon.RelayInfo) string {
 	switch dto.NormalizeEnhancePrompt(step.Prompt) {
 	case dto.EnhancePromptClient:
 		if req, ok := info.Request.(*dto.ImageRequest); ok {
@@ -162,7 +178,7 @@ func stepPrompt(step dto.ImageEnhanceStep, info *common.RelayInfo) string {
 // 必须是**合法 size 形态**：canonical 只认 WxH / 比例 / 档位 / auto，裸数字会被
 // 400 拒掉（实测）。所以 WxH 按原比例重算另一条边，其余形态原样透传 —— 比例和
 // 档位没有绝对像素可截断，猜一个数比不截更糟。
-func requestedSize(info *common.RelayInfo) string {
+func requestedSize(info *relaycommon.RelayInfo) string {
 	if info == nil {
 		return ""
 	}

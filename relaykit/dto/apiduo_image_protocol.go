@@ -96,6 +96,13 @@ type ImageEnhanceConfig struct {
 	// 它是**政策**不是能力声明 —— 后者不可知（等于基座产物 × 能力倍数，两个因子
 	// 都要跑完才知道），所以只能表达「我不接这么大的活」。
 	MaxOutput int `json:"max_output,omitempty"`
+	// BaseMaxSize 是基座这一步自己能出的长边上限（像素）。0 表示不声明。
+	//
+	// 它不参与定价，也不参与倍率计算：倍率永远是「步骤要交付的 size ÷ 基座
+	// 实际出图的 size」。它只回答一个问题 —— 客户端要 8K、基座只出得了 4K 时，
+	// 发给基座的 size 该截到多少。没有它，8K 请求要么在入站被 4K 档拒掉，
+	// 要么原样发给基座再被上游 400。
+	BaseMaxSize int `json:"base_max_size,omitempty"`
 	// TimeoutSeconds 是整条链的预算；0 用 DefaultEnhanceTimeoutSeconds。
 	TimeoutSeconds int                `json:"timeout_seconds,omitempty"`
 	Steps          []ImageEnhanceStep `json:"steps,omitempty"`
@@ -154,6 +161,18 @@ func (e *ImageEnhanceConfig) Validate() error {
 		return fmt.Errorf(
 			"image_protocol.enhance.timeout_seconds must be 0 (default) or between 10 and 600, got %d",
 			e.TimeoutSeconds,
+		)
+	}
+	if e.BaseMaxSize != 0 && e.BaseMaxSize < MinEnhanceMaxOutput {
+		return fmt.Errorf(
+			"image_protocol.enhance.base_max_size must be 0 (unset) or >= %d, got %d",
+			MinEnhanceMaxOutput, e.BaseMaxSize,
+		)
+	}
+	if e.BaseMaxSize > 0 && e.MaxOutput > 0 && e.BaseMaxSize > e.MaxOutput {
+		return fmt.Errorf(
+			"image_protocol.enhance.base_max_size (%d) must not exceed max_output (%d): the base is the smaller side of the gap the steps are meant to close",
+			e.BaseMaxSize, e.MaxOutput,
 		)
 	}
 	if len(e.Steps) > MaxEnhanceSteps {

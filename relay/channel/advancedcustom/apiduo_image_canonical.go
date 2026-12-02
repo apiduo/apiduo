@@ -30,6 +30,12 @@ type imageCanonical struct {
 	// 入口的方言，只有 gemini 上游认；发给 ark / openai 形状的上游之前必须删掉
 	// （折叠层已经把两者折成 size），否则就是「收下再丢」。
 	geminiEntry bool
+	// outputLimit 是渠道对外承接的长边上限（enhance.max_output）。>0 时放宽
+	// normalizeSize 的 4K 档校验：客户要 8K 是被编排承诺过的，不是错误。
+	outputLimit int
+	// baseLimit 是基座能出的长边上限（enhance.base_max_size）。>0 时发往上游
+	// 之前把 size 截到它，落差交给 steps 放大。
+	baseLimit int
 }
 
 func newImageCanonical() *imageCanonical {
@@ -310,13 +316,18 @@ func (c *imageCanonical) normalizeSize() error {
 			nearest, pixels := nearestGeminiAspectRatio(w, h)
 			requested := int64(w) * int64(h)
 			// 超上限在归一化就拦住：放行到各上游，ark 会 400、gemini 会被静默降档。
-			if int64(pixels[2][0])*int64(pixels[2][1])*2 < requested {
+			// 例外是开了编排且声明了更大的 max_output：这时候「8K」是渠道承诺过的
+			// 交付物，基座按 base_max_size 截断、剩下的由 steps 放大。
+			if int64(pixels[2][0])*int64(pixels[2][1])*2 < requested &&
+				(c.outputLimit <= 0 || max(w, h) > c.outputLimit) {
 				return fmt.Errorf(
 					"size %dx%d exceeds the largest supported image (%dx%d for %s)",
 					w, h, pixels[2][0], pixels[2][1], nearest)
 			}
-			if ratio == "" {
-				return nil // 已经是最终像素
+			if ratio == "" || c.outputLimit > 0 {
+				// 已经是最终像素；编排接手时也不能投影回 4K 档，那会把客户
+				// 要的 8K 悄悄丢掉。缩放交给 clampToBase + steps。
+				return nil
 			}
 			// 显式比例覆盖：按该像素所在的档位，换成目标比例的像素。
 			column := geminiColumnForArea(requested, pixels)
@@ -351,6 +362,32 @@ func (c *imageCanonical) normalizeSize() error {
 	}
 	c.fields["size"] = size
 	return nil
+}
+
+// clampToBase 把发往基座的 size 截到基座能力（enhance.base_max_size）。
+//
+// 「客户要 8K、基座只出 4K」的唯一落点：入站按 max_output 放行，这里降档到
+// 基座能表达的像素，剩下的倍率由 steps 按 target / 实际产物推导。
+// 只处理 WxH —— 比例与档位没有绝对像素，猜一个数比不截更糟。
+func (c *imageCanonical) clampToBase() {
+	if c.baseLimit <= 0 {
+		return
+	}
+	raw, _ := c.fields["size"].(string)
+	width, height, ok := parsePixelSize(raw)
+	if !ok {
+		return
+	}
+	long, short := max(width, height), min(width, height)
+	if long <= c.baseLimit {
+		return
+	}
+	scaled := max(int(math.Round(float64(short)*float64(c.baseLimit)/float64(long))), 1)
+	if width >= height {
+		c.fields["size"] = fmt.Sprintf("%dx%d", c.baseLimit, scaled)
+		return
+	}
+	c.fields["size"] = fmt.Sprintf("%dx%d", scaled, c.baseLimit)
 }
 
 // geminiColumnForArea 在该比例的三档里按面积取最近；输出不足请求面积的三分之二

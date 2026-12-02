@@ -87,6 +87,18 @@ func TestImageEnhanceValidateRejects(t *testing.T) {
 			cfg:  &ImageEnhanceConfig{Enabled: true, Steps: []ImageEnhanceStep{{Model: "a", Prompt: "inherit"}}},
 			want: "prompt must be one of",
 		},
+		{
+			// 基座比对外上限还大，等于声明了一个不存在的落差：不是配置错误就是
+			// 把 max_output 当成基座上限填了。
+			name: "base_max_size above max_output",
+			cfg:  &ImageEnhanceConfig{Enabled: true, MaxOutput: 4096, BaseMaxSize: 8192},
+			want: "base_max_size",
+		},
+		{
+			name: "base_max_size below floor",
+			cfg:  &ImageEnhanceConfig{Enabled: true, BaseMaxSize: 128},
+			want: "base_max_size",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

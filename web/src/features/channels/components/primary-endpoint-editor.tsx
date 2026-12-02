@@ -710,7 +710,7 @@ export function PrimaryEndpointEditor(props: {
 
                       {enhanceOn ? (
                         <div className='space-y-2'>
-                          <div className='grid grid-cols-2 gap-2'>
+                          <div className='grid grid-cols-3 gap-2'>
                             <label className='space-y-1'>
                               <span className='text-[11px]'>
                                 {t('Output cap (long edge)')}
@@ -723,6 +723,23 @@ export function PrimaryEndpointEditor(props: {
                                 onChange={(event) =>
                                   updateEnhance({
                                     max_output: Number(event.target.value) || 0,
+                                  })
+                                }
+                              />
+                            </label>
+                            <label className='space-y-1'>
+                              <span className='text-[11px]'>
+                                {t('Base max size (long edge)')}
+                              </span>
+                              <Input
+                                type='number'
+                                min={0}
+                                value={enhance?.base_max_size || ''}
+                                placeholder={t('0 = unset')}
+                                onChange={(event) =>
+                                  updateEnhance({
+                                    base_max_size:
+                                      Number(event.target.value) || 0,
                                   })
                                 }
                               />
@@ -748,6 +765,11 @@ export function PrimaryEndpointEditor(props: {
                           <p className='text-muted-foreground text-[11px] leading-relaxed'>
                             {t(
                               'A request above the cap is truncated to it instead of being rejected. The long edge is the only dimension the gateway reads.'
+                            )}
+                          </p>
+                          <p className='text-muted-foreground text-[11px] leading-relaxed'>
+                            {t(
+                              'Base max size is what the base model can produce. A larger request is sent at this size and the gap is closed by the steps; the scale factor is derived from the actual output, never configured.'
                             )}
                           </p>
 

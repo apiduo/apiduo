@@ -25,6 +25,14 @@ export type ImageEnhanceSettings = {
   enabled?: boolean
   /** 输出上限（长边）：请求超过就截断执行，不报错。0 表示不限。 */
   max_output?: number
+  /**
+   * 基座这一步能出的长边上限（像素）。0 表示不声明。
+   *
+   * 不参与倍率计算：倍率永远是「步骤要交付的 size ÷ 基座实际出图的 size」。
+   * 它只决定发往基座的 size 截到多少，让「客户要 8K、基座只出 4K」成为
+   * 可交付的请求而不是 400。
+   */
+  base_max_size?: number
   /** 整条链的预算秒数；0 用后端默认 90。 */
   timeout_seconds?: number
   steps?: ImageEnhanceStep[]
