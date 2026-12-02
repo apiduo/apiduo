@@ -702,7 +702,13 @@ export function PrimaryEndpointEditor(props: {
                               steps:
                                 enhanceSteps.length > 0
                                   ? enhanceSteps
-                                  : [{ model: '', size: 'target', prompt: 'none' }],
+                                  : [
+                                      {
+                                        model: '',
+                                        size: 'target',
+                                        prompt: 'none',
+                                      },
+                                    ],
                             })
                           }}
                         />
@@ -783,7 +789,9 @@ export function PrimaryEndpointEditor(props: {
                                   value={step.model || ''}
                                   spellCheck={false}
                                   className='font-mono'
-                                  placeholder={t('Model name, e.g. super-resolution')}
+                                  placeholder={t(
+                                    'Model name, e.g. super-resolution'
+                                  )}
                                   onChange={(event) =>
                                     updateStep(index, {
                                       model: event.target.value,
@@ -858,7 +866,9 @@ export function PrimaryEndpointEditor(props: {
                               {(step.prompt || 'none') === 'fixed' ? (
                                 <Input
                                   value={step.prompt_value || ''}
-                                  placeholder={t('Instruction sent to this model')}
+                                  placeholder={t(
+                                    'Instruction sent to this model'
+                                  )}
                                   onChange={(event) =>
                                     updateStep(index, {
                                       prompt_value: event.target.value,
@@ -953,15 +963,25 @@ export function PrimaryEndpointEditor(props: {
                   }
                 />
               ))}
-              {/* 协议接管但没有路由的入口：只读行。它们也是「入口」，数字要能落到行上。 */}
+              {/* 协议接管但没有路由的入口：只读行。
+                  结构必须与 DerivationRow 逐列对齐 —— 之前这行把「图片协议接管」
+                  放在第三列（操作列）右对齐，于是在同一张表里同一个事实有了两个
+                  位置、两个叫法（协议接管 / 图片协议接管）。只读性由「没有操作按钮」
+                  表达即可，不需要换一个位置去说。 */}
               {protocolOnlyEntries.map((incomingPath) => (
-                <div key={incomingPath} className={ENTRY_ROW_GRID}>
+                <div
+                  key={incomingPath}
+                  className={ENTRY_ROW_GRID}
+                  title={t(
+                    'The image protocol serves this entry without a route; there is nothing to edit here.'
+                  )}
+                >
                   <div className='min-w-0'>
+                    <p className='truncate text-xs font-medium'>
+                      {t(getAdvancedCustomIncomingPathLabel(incomingPath))}
+                    </p>
                     <p className='text-muted-foreground truncate font-mono text-[11px]'>
                       {incomingPath}
-                    </p>
-                    <p className='text-muted-foreground truncate text-[11px]'>
-                      {t(entryRouteKey(incomingPath))}
                     </p>
                   </div>
                   <div className='flex min-w-0 items-center gap-1.5'>
@@ -971,12 +991,15 @@ export function PrimaryEndpointEditor(props: {
                         aria-hidden='true'
                       />
                       <span className='truncate'>{t('Primary endpoint')}</span>
+                      <Badge
+                        variant='outline'
+                        className='text-muted-foreground shrink-0 font-normal'
+                      >
+                        {isConversationalEntry(incomingPath)
+                          ? t('Turned into an image task')
+                          : t('Protocol')}
+                      </Badge>
                     </span>
-                  </div>
-                  <div className='flex items-center justify-end gap-1'>
-                    <Badge variant='outline' className='shrink-0 font-normal'>
-                      {t('Folded by the image protocol')}
-                    </Badge>
                   </div>
                 </div>
               ))}
@@ -1030,35 +1053,18 @@ export function PrimaryEndpointEditor(props: {
   )
 }
 
-function isChatEntry(incomingPath: string): boolean {
-  return incomingPath.replace(/\/+$/, '').endsWith('/v1/chat/completions')
-}
-
 /**
- * 协议接管但路由表里没有的入口，被图片协议怎么处理。判据与后端
- * `prepareImageProtocol` 的 switch 一一对应：generations / edits / chat /
- * responses / generateContent 五个分支接管，其余走 default 原样转发。
+ * 对话类入口：chat 与 responses 都不是图片入口，协议会把它们转成一次出图请求。
+ * 后端是两个折叠函数（canonicalFromChat / canonicalFromResponses），但站在客户端
+ * 看是同一件事：发的是对话，收回的是图。所以两行挂同一个徽标。
  *
- * 只在这些行里用：它们的存在前提就是协议开着，所以没有「协议关闭」分支。
+ * 之前只认 chat，responses 落到「协议接管」——同一张表里，同样的处理被写成了
+ * 两个不同的标签，还额外用副标题解释了一遍（而那句副标题说的「先转成出图任务」
+ * 与后端「不经过 chat 直接折成 canonical」也不符）。
  */
-function entryRouteKey(incomingPath: string): string {
+function isConversationalEntry(incomingPath: string): boolean {
   const path = incomingPath.replace(/\/+$/, '')
-  if (
-    path.endsWith('/v1/images/generations') ||
-    path.endsWith('/v1/images/edits')
-  ) {
-    return 'Converted from the primary endpoint'
-  }
-  if (isChatEntry(incomingPath) || path.endsWith('/v1/responses')) {
-    return 'Turned into an image task, then converted from the primary endpoint'
-  }
-  if (
-    path.includes(':generateContent') ||
-    path.includes(':streamGenerateContent')
-  ) {
-    return 'Converted from the primary endpoint'
-  }
-  return 'Not intercepted; keeps its own landing'
+  return path.endsWith('/v1/chat/completions') || path.endsWith('/v1/responses')
 }
 
 /**
@@ -1203,9 +1209,13 @@ function DerivationRow(props: {
       <span className='truncate'>{t('Primary endpoint')}</span>
       {/* 两个徽标各说一件事：这条被怎么处理（转出图 / 协议），以及「存了覆盖值但
           不会生效」。不能让后者顶掉前者——恰好是存了失效覆盖的行，最需要知道它被
-          协议接管了，否则看不懂为什么改不动。 */}
-      <Badge variant='outline' className='shrink-0 font-normal'>
-        {isChatEntry(row.incomingPath)
+          协议接管了，否则看不懂为什么改不动。
+          文字色压到与「主端点」同档：它是备注（为什么改不动），不是状态重点。 */}
+      <Badge
+        variant='outline'
+        className='text-muted-foreground shrink-0 font-normal'
+      >
+        {isConversationalEntry(row.incomingPath)
           ? t('Turned into an image task')
           : t('Protocol')}
       </Badge>
