@@ -124,6 +124,10 @@ func (a *Adaptor) prepareImageProtocol(
 	if err := canonical.normalize(); err != nil {
 		return nil, true, err
 	}
+	// 编排的 target 是**客户端请求的尺寸**（截断前）：发给基座的 size 才是
+	// 截到 base_max_size 之后的值。取晚了 target 会跟着降档，8K 请求变成
+	// 「input 已达标」而直出 —— 实测 Gemini 16:9 4K 第一次就是这样。
+	a.imageTargetSize = canonical.sizeString()
 	canonical.clampToBase()
 
 	// 请求 ctx：客户端断开时，正在下载的垫图不再继续跑满整批预算。
@@ -157,9 +161,6 @@ func (a *Adaptor) prepareImageProtocol(
 		a.imageWantURL = false
 	}
 	a.imageUpstreamPath = plan.UpstreamPath
-	// 编排的 target 从 canonical 取：Gemini 的尺寸在 imageConfig，chat /
-	// responses 没有尺寸字段，从入口请求体取会让前者永远空 target。
-	a.imageTargetSize = canonical.sizeString()
 	// 计费张数只读客户端的 n（2026-11-25 用户确认：按 n 收，不改原有口径）。
 	// 上游一次只产出一张，n 不是扇出指令（planImageRequestWithModel 把它改写成 1）；
 	// chat / responses / Gemini 原生三个入口的折叠函数刻意不搬 n，所以那里恒为 1。
