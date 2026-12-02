@@ -1,0 +1,12 @@
+{
+  "gate": "single-download-byte-identity",
+  "pass": true,
+  "nginx": {
+    "download_count": 1,
+    "entries": [
+      "172.30.47.3 - - [03/Dec/2026:00:58:28 +0800] \"GET /logo.png?e2e-image291=single-download HTTP/2.0\" 200 24915 \"-\" \"Go-http-client/2.0\""
+    ]
+  },
+  "source_sha256": "7b65a378b354db7af4087834ab5f3b616cdb6c75665f2987121ab0e5090eae5c",
+  "returned_sha256": "7b65a378b354db7af4087834ab5f3b616cdb6c75665f2987121ab0e5090eae5c"
+}

@@ -1,0 +1,82 @@
+{
+  "case": "ratio-mismatch",
+  "pass": true,
+  "response": {
+    "bitmap": {
+      "height": 144,
+      "width": 256
+    },
+    "carrier": "b64_json",
+    "count": 1,
+    "extent": {
+      "height": 144,
+      "width": 256
+    },
+    "sha256": "725492d87e43250cb62576d827c13a628d6bf81ca8fce3b122f2fb7c7a4381f8",
+    "status": 200,
+    "usage": {
+      "generated_images": 1,
+      "input_tokens": 1,
+      "input_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 1
+      },
+      "output_tokens": 0,
+      "output_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 0
+      },
+      "total_tokens": 1
+    }
+  },
+  "before": {
+    "mode": "ratio_mismatch",
+    "step_failure": false,
+    "base_calls": 5,
+    "step_calls": 4,
+    "last_base": {
+      "model": "image291-e2e-base",
+      "size": "256x256",
+      "n": 1,
+      "prompt": "fixture pass-url",
+      "response_format": "b64_json",
+      "references": 0,
+      "carriers": []
+    },
+    "last_step": {
+      "model": "image291-e2e-step",
+      "size": "512x512",
+      "n": null,
+      "prompt": "",
+      "response_format": null,
+      "references": 0,
+      "carriers": []
+    }
+  },
+  "after": {
+    "mode": "ratio_mismatch",
+    "step_failure": false,
+    "base_calls": 6,
+    "step_calls": 4,
+    "last_base": {
+      "model": "image291-e2e-base",
+      "size": "256x256",
+      "n": 1,
+      "prompt": "fixture ratio-mismatch",
+      "response_format": "b64_json",
+      "references": 0,
+      "carriers": []
+    },
+    "last_step": {
+      "model": "image291-e2e-step",
+      "size": "512x512",
+      "n": null,
+      "prompt": "",
+      "response_format": null,
+      "references": 0,
+      "carriers": []
+    }
+  },
+  "base_health": null,
+  "error": ""
+}

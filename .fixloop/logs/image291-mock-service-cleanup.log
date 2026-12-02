@@ -1,0 +1,3 @@
+
+[1mai-prod ← set -e; docker stop -t 5 apiduo-image291-mock; docker rm apiduo-image291-mock; docker ps --filter name=^apiduo-cn$ --format "{{.Names}} | {{.Status}} | {{.Image}}"; docker inspect apiduo-cn --format "oom={{.State.OOMKilled}} restarts={{.RestartCount}}"; docker ps -a --filter name=^apiduo-image291-mock$ --format "{{.Names}}"[0m
+    [ai-prod] template error while templating string: unexpected '.'. String: set -e; docker stop -t 5 apiduo-image291-mock; docker rm apiduo-image291-mock; docker ps --filter name=^apiduo-cn$ --format "{{.Names}} | {{.Status}} | {{.Image}}"; docker inspect apiduo-cn --format "oom={{.State.OOMKilled}} restarts={{.RestartCount}}"; docker ps -a --filter name=^apiduo-image291-mock$ --format "{{.Names}}". unexpected '.'

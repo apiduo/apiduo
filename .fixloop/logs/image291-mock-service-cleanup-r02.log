@@ -1,0 +1,6 @@
+
+[1mai-prod ← printf %s c2V0IC1lOyBkb2NrZXIgc3RvcCAtdCA1IGFwaWR1by1pbWFnZTI5MS1tb2NrOyBkb2NrZXIgcm0gYXBpZHVvLWltYWdlMjkxLW1vY2s7IGRvY2tlciBwcyAtLWZpbHRlciBuYW1lPV5hcGlkdW8tY24kIC0tZm9ybWF0ICJ7ey5OYW1lc319IHwge3suU3RhdHVzfX0gfCB7ey5JbWFnZX19IjsgZG9ja2VyIGluc3BlY3QgYXBpZHVvLWNuIC0tZm9ybWF0ICJvb209e3suU3RhdGUuT09NS2lsbGVkfX0gcmVzdGFydHM9e3suUmVzdGFydENvdW50fX0iOyBkb2NrZXIgcHMgLWEgLS1maWx0ZXIgbmFtZT1eYXBpZHVvLWltYWdlMjkxLW1vY2skIC0tZm9ybWF0ICJ7ey5OYW1lc319Ig== | base64 -d | bash[0m
+    [ai-prod] apiduo-image291-mock
+             apiduo-image291-mock
+             apiduo-cn | Up 27 minutes (healthy) | ghcr.io/apiduo/apiduo:0.0.291
+             oom=false restarts=0

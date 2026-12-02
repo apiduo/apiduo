@@ -1,0 +1,71 @@
+{
+  "case": "step-failure",
+  "pass": true,
+  "response": {
+    "body": {
+      "error": {
+        "code": "upstream_unavailable",
+        "message": "The model is temporarily unavailable. (request id: 202612021657531891135908268d9d6oXEzLpTE)",
+        "param": "",
+        "type": "server_error"
+      }
+    },
+    "message": "The model is temporarily unavailable. (request id: 202612021657531891135908268d9d6oXEzLpTE)",
+    "status": 502
+  },
+  "before": {
+    "mode": "b64",
+    "step_failure": true,
+    "base_calls": 3,
+    "step_calls": 3,
+    "last_base": {
+      "model": "image291-e2e-base",
+      "size": "2304x4096",
+      "n": 1,
+      "prompt": "fixture 8k-portrait",
+      "response_format": "b64_json",
+      "references": 0,
+      "carriers": []
+    },
+    "last_step": {
+      "model": "image291-e2e-step",
+      "size": "4608x8192",
+      "n": null,
+      "prompt": "",
+      "response_format": null,
+      "references": 0,
+      "carriers": []
+    }
+  },
+  "after": {
+    "mode": "b64",
+    "step_failure": true,
+    "base_calls": 4,
+    "step_calls": 4,
+    "last_base": {
+      "model": "image291-e2e-base",
+      "size": "512x512",
+      "n": 1,
+      "prompt": "fixture step-failure",
+      "response_format": "b64_json",
+      "references": 0,
+      "carriers": []
+    },
+    "last_step": {
+      "model": "image291-e2e-step",
+      "size": "512x512",
+      "n": null,
+      "prompt": "",
+      "response_format": null,
+      "references": 0,
+      "carriers": []
+    }
+  },
+  "base_health": {
+    "auto_ban": 1,
+    "id": 67,
+    "name": "image291-e2e-base",
+    "status": 1
+  },
+  "error": ""
+}

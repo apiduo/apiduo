@@ -1,0 +1,23 @@
+{
+  "pass": true,
+  "version": "0.0.291",
+  "release_commit": "dc069bbde3dee65f9112f029b614d4f56112b09d",
+  "tag_commit": "dc069bbde3dee65f9112f029b614d4f56112b09d",
+  "gate_count": 16,
+  "failing_gates": [],
+  "missing_logs": [],
+  "recorded_online_runs": 24,
+  "fixture_failure_curve": [
+    1,
+    1,
+    1,
+    0
+  ],
+  "billable_supplier_requests": 0,
+  "known_limits": [
+    "真实供应商付费生成、质量与时延未验证",
+    "非中文翻译未母语审校",
+    "浏览器操作记录容量丢6条，333网络请求全部保留"
+  ],
+  "cleanup_verified": ".fixloop/logs/image291-mock-service-cleanup-final-r04.log"
+}

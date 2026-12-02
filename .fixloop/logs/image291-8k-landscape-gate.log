@@ -1,0 +1,82 @@
+{
+  "case": "8k-landscape",
+  "pass": true,
+  "response": {
+    "bitmap": {
+      "height": 4608,
+      "width": 8192
+    },
+    "carrier": "b64_json",
+    "count": 1,
+    "extent": {
+      "height": 4608,
+      "width": 8192
+    },
+    "sha256": "fa2c74921ebf4ae2a4d169e78423bf3ca4fd0aefd834229be61b2a2eaab2828b",
+    "status": 200,
+    "usage": {
+      "generated_images": 1,
+      "input_tokens": 1,
+      "input_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 1
+      },
+      "output_tokens": 0,
+      "output_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 0
+      },
+      "total_tokens": 1
+    }
+  },
+  "before": {
+    "mode": "b64",
+    "step_failure": false,
+    "base_calls": 1,
+    "step_calls": 1,
+    "last_base": {
+      "model": "image291-e2e-base",
+      "size": "4096x4096",
+      "n": 1,
+      "prompt": "fixture 8K square",
+      "response_format": "b64_json",
+      "references": 0,
+      "carriers": []
+    },
+    "last_step": {
+      "model": "image291-e2e-step",
+      "size": "8192x8192",
+      "n": null,
+      "prompt": "",
+      "response_format": null,
+      "references": 0,
+      "carriers": []
+    }
+  },
+  "after": {
+    "mode": "b64",
+    "step_failure": false,
+    "base_calls": 2,
+    "step_calls": 2,
+    "last_base": {
+      "model": "image291-e2e-base",
+      "size": "4096x2304",
+      "n": 1,
+      "prompt": "fixture 8k-landscape",
+      "response_format": "b64_json",
+      "references": 0,
+      "carriers": []
+    },
+    "last_step": {
+      "model": "image291-e2e-step",
+      "size": "8192x4608",
+      "n": null,
+      "prompt": "",
+      "response_format": null,
+      "references": 0,
+      "carriers": []
+    }
+  },
+  "base_health": null,
+  "error": ""
+}

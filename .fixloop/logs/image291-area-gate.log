@@ -1,0 +1,23 @@
+{
+  "gate": "area-before-base",
+  "pass": true,
+  "response": {
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "size 12000x12000 exceeds pipeline max_output_pixels 80000000",
+        "param": "",
+        "type": "invalid_request"
+      }
+    },
+    "status": 400
+  },
+  "mock": {
+    "mode": "b64",
+    "step_failure": false,
+    "base_calls": 0,
+    "step_calls": 0,
+    "last_base": null,
+    "last_step": null
+  }
+}

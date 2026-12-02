@@ -1,0 +1,37 @@
+{
+  "deleted": [
+    {
+      "id": 67,
+      "name": "image291-e2e-base",
+      "success": true
+    },
+    {
+      "id": 66,
+      "name": "image291-e2e-pass",
+      "success": true
+    },
+    {
+      "id": 65,
+      "name": "image291-e2e-step",
+      "success": true
+    }
+  ],
+  "fixtureChannelsRemaining": 0,
+  "originalChannelsRetained": [
+    {
+      "id": 61,
+      "models": "super-resolution",
+      "name": "mps-super-resolution",
+      "status": 1
+    },
+    {
+      "id": 62,
+      "models": "doubao-seedream-5-0-pro-260628",
+      "name": "e2e-chain-274",
+      "status": 1
+    }
+  ],
+  "pass": true,
+  "pricingReset": true,
+  "version": "0.0.291"
+}

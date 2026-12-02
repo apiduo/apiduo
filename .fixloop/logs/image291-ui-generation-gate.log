@@ -1,0 +1,53 @@
+{
+  "clientReady": true,
+  "consume": [
+    {
+      "id": 1,
+      "model_name": "image291-e2e-base",
+      "quota": 0,
+      "type": 2
+    },
+    {
+      "id": 2,
+      "model_name": "image291-e2e-base",
+      "quota": 0,
+      "type": 2
+    },
+    {
+      "id": 3,
+      "model_name": "image291-e2e-base",
+      "quota": 0,
+      "type": 2
+    },
+    {
+      "id": 5,
+      "model_name": "image291-e2e-base",
+      "quota": 0,
+      "type": 2
+    },
+    {
+      "id": 6,
+      "model_name": "image291-e2e-base",
+      "quota": 0,
+      "type": 2
+    },
+    {
+      "id": 7,
+      "model_name": "image291-e2e-base",
+      "quota": 0,
+      "type": 2
+    }
+  ],
+  "image": {
+    "alt": "image291-e2e UI smoke: solid blue fixture only",
+    "complete": true,
+    "height": 1024,
+    "width": 1024
+  },
+  "pass": true,
+  "usage": {
+    "consume_count": 6,
+    "failure_count": 5,
+    "total_quota": 0
+  }
+}

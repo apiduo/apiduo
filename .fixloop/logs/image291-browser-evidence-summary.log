@@ -1,0 +1,35 @@
+{
+  "raw_evidence_sha256": "aec2d8d84edd71ccc559f4e91c0e08f198fa3c737913a668a6d6bb3e4bf15ad1",
+  "run_id": "d3eb77a13a7f5",
+  "requests": 333,
+  "dropped_requests": 0,
+  "operations": 64,
+  "dropped_operations": 6,
+  "console_entries": 17,
+  "unexpected_js_exceptions": [],
+  "rules": 0,
+  "replays": 0,
+  "selected_requests": [
+    {
+      "id": "d3eb77a13a7f5:n131",
+      "method": "PUT",
+      "url": "https://apiduo.cn/api/channel/",
+      "status": 200,
+      "resource_type": "XHR",
+      "duration_ms": 502.81,
+      "state": "complete",
+      "initiator": " https://apiduo.cn/static/js/76261.4ccee42e1b.js:2"
+    },
+    {
+      "id": "d3eb77a13a7f5:n327",
+      "method": "POST",
+      "url": "https://apiduo.cn/pg/images/generations",
+      "status": 200,
+      "resource_type": "Fetch",
+      "duration_ms": 467.96,
+      "state": "complete",
+      "initiator": "rt https://apiduo.cn/static/js/async/23933.96811d4b45.js:20"
+    }
+  ],
+  "limits": "Large base64 response bodies were omitted/truncated by browser capture; image extent, decoding and hashes were separately asserted. Full operation history hit 64-entry capacity; 6 operations dropped, requests retained."
+}

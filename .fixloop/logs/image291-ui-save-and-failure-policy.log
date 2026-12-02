@@ -1,0 +1,75 @@
+{
+  "base": {
+    "auto_ban": 1,
+    "id": 67,
+    "status": 1
+  },
+  "failure": {
+    "policy": [
+      {
+        "attempt": 1,
+        "channel_id": 67,
+        "decision": {
+          "action": "attempt",
+          "reason": "channel_selected",
+          "source": "routing"
+        },
+        "elapsed_ms": 2,
+        "group": "default"
+      },
+      {
+        "attempt": 1,
+        "channel_id": 67,
+        "decision": {
+          "action": "failure",
+          "reason": "local_rejection",
+          "source": "local"
+        },
+        "elapsed_ms": 19,
+        "error_code": "image_enhance_failed",
+        "error_source": "local",
+        "group": "default",
+        "status": 502
+      },
+      {
+        "attempt": 1,
+        "channel_id": 67,
+        "decision": {
+          "action": "stop",
+          "reason": "non_retryable_error",
+          "source": "system"
+        },
+        "elapsed_ms": 19,
+        "error_code": "image_enhance_failed",
+        "error_source": "local",
+        "group": "default",
+        "health": "unchanged",
+        "status": 502
+      }
+    ],
+    "quota": 0
+  },
+  "pass": true,
+  "policySaved": {
+    "base_max_size": 4096,
+    "enabled": true,
+    "max_output": 12000,
+    "max_output_pixels": 80000000,
+    "steps": [
+      {
+        "group": "default",
+        "model": "image291-e2e-step",
+        "prompt": "none",
+        "size": "target"
+      }
+    ],
+    "timeout_seconds": 30
+  },
+  "ui_save": {
+    "request_id": "d3eb77a13a7f5:n131",
+    "status": 200,
+    "business_success": true,
+    "persisted_value": 80000000,
+    "reopened_screenshot": ".fixloop/logs/image291-ui-area-visible.png"
+  }
+}

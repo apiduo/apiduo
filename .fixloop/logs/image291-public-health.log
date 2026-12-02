@@ -1,0 +1,2 @@
+public success=true version=0.0.291
+container healthy at post-deploy check; rollback=/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.290

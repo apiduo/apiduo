@@ -1,0 +1,43 @@
+{
+  "pass": true,
+  "ratio_alerts": [
+    "[WARN] 2026/12/03 - 00:59:08 | 202612021659088963808808268d9d6VFxb7YNg | image enhance ratio_mismatch model=image291-e2e-pass input=256x144 target=\"256x256\" deviation=0.7778 "
+  ],
+  "enhance_logs": [
+    "[INFO] 2026/12/03 - 00:51:43 | 202612021651430876933648268d9d6kxthWLtX | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:51:43 | 202612021651430876933648268d9d6kxthWLtX | record error log: userId=1, channelId=67, modelName=image291-e2e-base, tokenName=playground-default, content=status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": advanced_custom is required ",
+    "[ERR] 2026/12/03 - 00:51:43 | 202612021651430876933648268d9d6kxthWLtX | channel error (channel #67, status code: 502): status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": advanced_custom is required ",
+    "[INFO] 2026/12/03 - 00:53:27 | 202612021653266579189048268d9d6I4cvZhuJ | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:53:27 | 202612021653266579189048268d9d6I4cvZhuJ | record error log: userId=1, channelId=67, modelName=image291-e2e-base, tokenName=playground-default, content=status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": size 8192x8192 exceeds the largest supported image (4096x4096 for 1:1) ",
+    "[ERR] 2026/12/03 - 00:51:43 | 202612021651430876933648268d9d6kxthWLtX | relay error: image enhancement failed after base generation: image enhance step \"image291-e2e-step\": advanced_custom is required ",
+    "[ERR] 2026/12/03 - 00:53:27 | 202612021653266579189048268d9d6I4cvZhuJ | channel error (channel #67, status code: 502): status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": size 8192x8192 exceeds the largest supported image (4096x4096 for 1:1) ",
+    "[ERR] 2026/12/03 - 00:53:27 | 202612021653266579189048268d9d6I4cvZhuJ | relay error: image enhancement failed after base generation: image enhance step \"image291-e2e-step\": size 8192x8192 exceeds the largest supported image (4096x4096 for 1:1) ",
+    "[INFO] 2026/12/03 - 00:54:32 | 202612021654319242627118268d9d6q6T3IPFx | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:54:32 | 202612021654319242627118268d9d6q6T3IPFx | record error log: userId=1, channelId=67, modelName=image291-e2e-base, tokenName=playground-default, content=status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": upstream returned 404: {\"error\":\"fixture route not found\"} ",
+    "[ERR] 2026/12/03 - 00:54:32 | 202612021654319242627118268d9d6q6T3IPFx | channel error (channel #67, status code: 502): status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": upstream returned 404: {\"error\":\"fixture route not found\"} ",
+    "[ERR] 2026/12/03 - 00:54:32 | 202612021654319242627118268d9d6q6T3IPFx | relay error: image enhancement failed after base generation: image enhance step \"image291-e2e-step\": upstream returned 404: {\"error\":\"fixture route not found\"} ",
+    "[INFO] 2026/12/03 - 00:55:53 | 202612021655528079040328268d9d6prpqiDcS | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:55:56 | 202612021655528079040328268d9d6prpqiDcS | image enhance step model=image291-e2e-step target=\"8192x8192\" done in 2705ms ",
+    "[INFO] 2026/12/03 - 00:55:56 | 202612021655528079040328268d9d6prpqiDcS | image enhance done model=image291-e2e-base steps=1 in 2705ms ",
+    "[INFO] 2026/12/03 - 00:56:53 | 202612021656526555960648268d9d6fezUxCUz | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:56:54 | 202612021656526555960648268d9d6fezUxCUz | image enhance step model=image291-e2e-step target=\"8192x4608\" done in 1735ms ",
+    "[INFO] 2026/12/03 - 00:56:54 | 202612021656526555960648268d9d6fezUxCUz | image enhance done model=image291-e2e-base steps=1 in 1735ms ",
+    "[INFO] 2026/12/03 - 00:56:57 | 202612021656576328871478268d9d6HXKBuBAJ | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:56:59 | 202612021656576328871478268d9d6HXKBuBAJ | image enhance step model=image291-e2e-step target=\"4608x8192\" done in 1780ms ",
+    "[INFO] 2026/12/03 - 00:56:59 | 202612021656576328871478268d9d6HXKBuBAJ | image enhance done model=image291-e2e-base steps=1 in 1781ms ",
+    "[INFO] 2026/12/03 - 00:57:53 | 202612021657531891135908268d9d6oXEzLpTE | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:57:53 | 202612021657531891135908268d9d6oXEzLpTE | record error log: userId=1, channelId=67, modelName=image291-e2e-base, tokenName=playground-default, content=status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": upstream returned 503: {\"error\":{\"code\":\"fixture_step_unavailable\",\"message\":\"fixture enhancement failure internal-step-291\"}} ",
+    "[INFO] 2026/12/03 - 00:58:26 | 202612021658268617249578268d9d6UpaY48zl | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:58:28 | 202612021658268617249578268d9d6UpaY48zl | image enhance step model=image291-e2e-pass pass-through input=256px target=256px reason=already_meets_target ",
+    "[INFO] 2026/12/03 - 00:58:28 | 202612021658268617249578268d9d6UpaY48zl | image enhance step model=image291-e2e-pass target=\"256x256\" done in 1450ms ",
+    "[INFO] 2026/12/03 - 00:58:28 | 202612021658268617249578268d9d6UpaY48zl | image enhance done model=image291-e2e-base steps=1 in 1450ms ",
+    "[ERR] 2026/12/03 - 00:57:53 | 202612021657531891135908268d9d6oXEzLpTE | channel error (channel #67, status code: 502): status_code=502, image enhancement failed after base generation: image enhance step \"image291-e2e-step\": upstream returned 503: {\"error\":{\"code\":\"fixture_step_unavailable\",\"message\":\"fixture enhancement failure internal-step-291\"}} ",
+    "[ERR] 2026/12/03 - 00:57:53 | 202612021657531891135908268d9d6oXEzLpTE | relay error: image enhancement failed after base generation: image enhance step \"image291-e2e-step\": upstream returned 503: {\"error\":{\"code\":\"fixture_step_unavailable\",\"message\":\"fixture enhancement failure internal-step-291\"}} ",
+    "[INFO] 2026/12/03 - 00:59:08 | 202612021659088963808808268d9d6VFxb7YNg | image enhance start model=image291-e2e-base steps=1 budget=30s ",
+    "[INFO] 2026/12/03 - 00:59:08 | 202612021659088963808808268d9d6VFxb7YNg | image enhance step model=image291-e2e-pass pass-through input=256px target=256px reason=already_meets_target ",
+    "[INFO] 2026/12/03 - 00:59:08 | 202612021659088963808808268d9d6VFxb7YNg | image enhance step model=image291-e2e-pass target=\"256x256\" done in 0ms ",
+    "[INFO] 2026/12/03 - 00:59:08 | 202612021659088963808808268d9d6VFxb7YNg | image enhance done model=image291-e2e-base steps=1 in 0ms ",
+    "[WARN] 2026/12/03 - 00:59:08 | 202612021659088963808808268d9d6VFxb7YNg | image enhance ratio_mismatch model=image291-e2e-pass input=256x144 target=\"256x256\" deviation=0.7778 "
+  ],
+  "panic_lines": []
+}

@@ -1,0 +1,39 @@
+
+[1mai-prod ← set -o pipefail; printf %s IyEvdXNyL2Jpbi9lbnYgYmFzaApzZXQgLWV1byBwaXBlZmFpbAp2ZXJzaW9uPTAuMC4yOTEKZGlyPS9vcHQvYXBpZHVvLWNuCmJhY2t1cD0iJGRpci9iYWNrdXAtJChkYXRlICslWSVtJWQtJUglTSVTKS1pbWFnZTI5MSIKWyAtZiAiJGRpci9kb2NrZXItY29tcG9zZS5hcGlkdW8tY24ueW1sIiBdCm1rZGlyIC1tIDcwMCAiJGJhY2t1cCIKY3AgLWEgIiRkaXIvZG9ja2VyLWNvbXBvc2UuYXBpZHVvLWNuLnltbCIgIiRkaXIvZGVwbG95LWFwaWR1by1jbi5zaCIgIiRiYWNrdXAvIgppZiBbIC1mICIkZGlyLy5lbnYiIF07IHRoZW4gY3AgLWEgIiRkaXIvLmVudiIgIiRiYWNrdXAvIjsgZmkKZG9ja2VyIGluc3BlY3QgYXBpZHVvLWNuIC0tZm9ybWF0ICd7ey5Db25maWcuSW1hZ2V9fSB7ey5JbWFnZX19JyA+ICIkYmFja3VwL3ByZXZpb3VzLWltYWdlLnR4dCIKc3RhcnQ9JChkYXRlIC11ICslWS0lbS0lZFQlSDolTTolU1opCnByaW50ZiAnYmFja3VwPSVzXG5zdGFydGVkPSVzXG4nICIkYmFja3VwIiAiJHN0YXJ0IgoiJGRpci9kZXBsb3ktYXBpZHVvLWNuLnNoIiAiJHZlcnNpb24iCmN1cmwgLWZzUyAtLW5vcHJveHkgJyonIC1tIDEwIGh0dHA6Ly8xMjcuMC4wLjE6MzkwNDcvYXBpL3N0YXR1cyA+ICIkYmFja3VwL2FmdGVyLXN0YXR1cy5qc29uIgpweXRob24zIC0gIiRiYWNrdXAvYWZ0ZXItc3RhdHVzLmpzb24iICIkdmVyc2lvbiIgPDwnUFknCmltcG9ydCBqc29uLCBzeXMKYm9keSA9IGpzb24ubG9hZChvcGVuKHN5cy5hcmd2WzFdKSkKYXNzZXJ0IGJvZHkuZ2V0KCdzdWNjZXNzJykgaXMgVHJ1ZSwgJ3N0YXR1cyBzdWNjZXNzIGlzIGZhbHNlJwphc3NlcnQgYm9keS5nZXQoJ2RhdGEnLCB7fSkuZ2V0KCd2ZXJzaW9uJykgPT0gc3lzLmFyZ3ZbMl0sICd3cm9uZyBkZXBsb3llZCB2ZXJzaW9uJwpwcmludCgndmVyc2lvbl9hc3NlcnRpb249UEFTUyB2ZXJzaW9uPScgKyBzeXMuYXJndlsyXSkKUFkKZG9ja2VyIHBzIC0tZmlsdGVyIG5hbWU9XmFwaWR1by1jbiQgLS1mb3JtYXQgJ3t7Lk5hbWVzfX0gfCB7ey5TdGF0dXN9fSB8IHt7LkltYWdlfX0gfCB7ey5Qb3J0c319Jwpkb2NrZXIgaW5zcGVjdCBhcGlkdW8tY24gLS1mb3JtYXQgJ29vbT17ey5TdGF0ZS5PT01LaWxsZWR9fSByZXN0YXJ0cz17ey5SZXN0YXJ0Q291bnR9fScKcHJpbnRmICdkZXBsb3ltZW50X3N0YXJ0ZWQ9JXNcbnJvbGxiYWNrPSVzL2RlcGxveS1hcGlkdW8tY24uc2ggMC4wLjI5MFxuJyAiJHN0YXJ0IiAiJGRpciIK | base64 -d | bash[0m
+    [ai-prod] backup=/opt/apiduo-cn/backup-20261203-004121-image291
+             started=2026-12-02T16:41:21Z
+             0.0.291: Pulling from apiduo/apiduo
+             5dc5bf80fb89: Pulling fs layer
+             ef4acccb192a: Pulling fs layer
+             709e93c759b5: Pulling fs layer
+             d5ceb825abca: Pulling fs layer
+             6db0909c4473: Pulling fs layer
+             6db0909c4473: Already exists
+             d5ceb825abca: Download complete
+             e48cd6206ef0: Download complete
+             5dc5bf80fb89: Download complete
+             ef4acccb192a: Download complete
+             ef4acccb192a: Pull complete
+             709e93c759b5: Download complete
+             709e93c759b5: Pull complete
+             d5ceb825abca: Pull complete
+             d5ceb825abca: Pull complete
+             5dc5bf80fb89: Pull complete
+             Digest: sha256:a47883ad4e80351d65990beffc267e5c757e04def4d6abaf1390998de6b67156
+             Status: Downloaded newer image for ghcr.io/apiduo/apiduo:0.0.291
+             ghcr.io/apiduo/apiduo:0.0.291
+             done: "version":"0.0.291"  (Up 7 seconds (health: starting))
+             version_assertion=PASS version=0.0.291
+             apiduo-cn | Up 7 seconds (health: starting) | ghcr.io/apiduo/apiduo:0.0.291 | 127.0.0.1:39047->3000/tcp
+             oom=false restarts=0
+             deployment_started=2026-12-02T16:41:21Z
+             rollback=/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.290 Container apiduo-cn-clickhouse Running 
+              Container apiduo-cn-mysql Running 
+              Container apiduo-cn Recreate 
+              Container apiduo-cn Recreated 
+              Container apiduo-cn-clickhouse Waiting 
+              Container apiduo-cn-mysql Waiting 
+              Container apiduo-cn-clickhouse Healthy 
+              Container apiduo-cn-mysql Healthy 
+              Container apiduo-cn Starting 
+              Container apiduo-cn Started 
