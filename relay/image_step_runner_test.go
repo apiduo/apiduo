@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
@@ -126,14 +127,49 @@ func TestImageStepErrorPreviewTruncates(t *testing.T) {
 }
 
 // 8001 的零值事故：ChannelType2APIType(8001) 返回 (0, false)，而 0 就是
-// APITypeOpenAI，于是任务渠道会被当成 OpenAI 同步渠道发出去。这里锁住拒绝。
+// APITypeOpenAI，于是任务渠道会被当成 OpenAI 同步渠道发出去。
+//
+// 判据不是「8001 一律拒绝」：声明了内置驱动的任务渠道能作为一步（驱动层直接
+// 提交 + 轮询，不经计费）；没有驱动的才只能走 HTTP 入口的同步桥，编排用不了。
 func TestImageStepChannelSupportRejectsTaskOnlyChannels(t *testing.T) {
-	if err := ImageStepChannelSupport("super-resolution", 61, constant.ChannelTypeAdvancedAsync); err == nil {
-		t.Fatal("ImageStepChannelSupport(8001) = nil, want a rejection")
+	noDriver := &model.Channel{Id: 61, Type: constant.ChannelTypeAdvancedAsync}
+	if err := ImageStepChannelSupport("super-resolution", noDriver); err == nil {
+		t.Fatal("ImageStepChannelSupport(8001 without driver) = nil, want a rejection")
+	}
+	withDriver := &model.Channel{
+		Id:            61,
+		Type:          constant.ChannelTypeAdvancedAsync,
+		OtherSettings: `{"advanced_async":{"upstream":"mps","upstream_config":{}}}`,
+	}
+	if err := ImageStepChannelSupport("super-resolution", withDriver); err != nil {
+		t.Fatalf("ImageStepChannelSupport(8001 with driver) = %v, want nil", err)
 	}
 	for _, channelType := range []int{constant.ChannelTypeOpenAI, constant.ChannelTypeAdvancedCustom} {
-		if err := ImageStepChannelSupport("m", 7, channelType); err != nil {
+		if err := ImageStepChannelSupport("m", &model.Channel{Id: 7, Type: channelType}); err != nil {
 			t.Fatalf("ImageStepChannelSupport(%d) = %v, want nil", channelType, err)
 		}
+	}
+}
+
+// 任务渠道当步骤的两个前置条件各自有明确报错：缺驱动、缺成对密钥。
+// 都是在产生任何网络请求之前就停住，所以这两个用例不碰上游。
+func TestRunTaskChannelImageStepStopsBeforeNetwork(t *testing.T) {
+	ctx := context.Background()
+	call := advancedcustom.ImageStepCall{Model: "super-resolution", Reference: "https://cdn/a.png"}
+
+	noDriver := &model.Channel{Id: 61, Type: constant.ChannelTypeAdvancedAsync}
+	if _, err := runTaskChannelImageStep(ctx, noDriver, "k", call); err == nil ||
+		!strings.Contains(err.Error(), "without a built-in upstream driver") {
+		t.Fatalf("runTaskChannelImageStep(no driver) = %v, want a missing-driver error", err)
+	}
+
+	withDriver := &model.Channel{
+		Id:            61,
+		Type:          constant.ChannelTypeAdvancedAsync,
+		OtherSettings: `{"advanced_async":{"upstream":"mps","upstream_config":{}}}`,
+	}
+	if _, err := runTaskChannelImageStep(ctx, withDriver, "single-key", call); err == nil ||
+		!strings.Contains(err.Error(), "secretId|secretKey") {
+		t.Fatalf("runTaskChannelImageStep(unpaired key) = %v, want a key-shape error", err)
 	}
 }

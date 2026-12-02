@@ -36,7 +36,7 @@ func validateImageEnhanceSteps(channel *model.Channel) error {
 		if name == "" {
 			continue
 		}
-		selectedID, selectedType := channel.Id, channel.Type
+		target := channel
 		if !own[name] {
 			selected, err := model.GetRandomSatisfiedChannel(group, name, 0, nil)
 			if err != nil {
@@ -48,11 +48,12 @@ func validateImageEnhanceSteps(channel *model.Channel) error {
 					map[string]any{"model": name, "group": group},
 				)
 			}
-			selectedID, selectedType = selected.Id, selected.Type
+			target = selected
 		}
-		// 与运行期同一条判据：任务渠道（8001）拿不到同步产物，编排用不了。
-		// 放在保存期是为了让运营看到「这条步骤跑不通」，而不是等客户 502。
-		if err := relay.ImageStepChannelSupport(name, selectedID, selectedType); err != nil {
+		// 与运行期同一条判据：没配内置驱动的任务渠道（8001）拿不到同步产物，
+		// 编排用不了。放在保存期是为了让运营看到「这条步骤跑不通」，
+		// 而不是等客户 502。
+		if err := relay.ImageStepChannelSupport(name, target); err != nil {
 			return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
 		}
 	}

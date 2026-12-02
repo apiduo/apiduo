@@ -59,12 +59,17 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 		// 步骤模型挂在 default，调用方令牌是 vip）。
 		return "", &advancedcustom.ImageStepConfigError{Model: modelName, Group: parent.UsingGroup}
 	}
-	if err := ImageStepChannelSupport(modelName, channel.Id, channel.Type); err != nil {
+	if err := ImageStepChannelSupport(modelName, channel); err != nil {
 		return "", err
 	}
 	key, keyIndex, keyErr := channel.GetNextEnabledKey()
 	if keyErr != nil {
 		return "", fmt.Errorf("image enhance step %q: %s", modelName, keyErr.Error())
+	}
+	// 任务渠道没有同步 adaptor 可用；它走驱动层的提交 + 轮询，跳过下面的
+	// 同步请求构造。判据在上面刚查过，到这里的 8001 一定有内置驱动。
+	if channel.Type == constant.ChannelTypeAdvancedAsync {
+		return runTaskChannelImageStep(ctx, channel, key, call)
 	}
 
 	// 内部调用原样带一份 canonical 请求体：图片协议渠道的 prepareImageProtocol
@@ -167,17 +172,26 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 
 // ImageStepChannelSupport 判断这个渠道能不能当编排的一步。
 //
-// 8001 是纯任务渠道：提交与轮询由路由层的同步桥负责，而这条内部调用不经过
-// 路由层。更要紧的是 ChannelType2APIType(8001) 没有映射，返回的零值恰好等于
-// APITypeOpenAI —— 不拦住就会拿 OpenAI 报文去打任务上游，失败得莫名其妙。
-// 这里显式拒绝，等异步步骤落地再放开。
-func ImageStepChannelSupport(modelName string, channelID, channelType int) error {
-	if channelType != constant.ChannelTypeAdvancedAsync {
+// 同步渠道总能当一步。任务渠道（8001）只有在声明了内置上游驱动时才行：
+// 那种渠道的提交与轮询可以复用 asyncdriver（提交报文、签名、结果解析都是
+// 驱动的事实），编排直接驱动它、不建任务行也不计费；没配驱动的 8001 只剩
+// 路由层的同步桥，而内部调用不经过路由层，只能拒绝。
+//
+// 注意 ChannelType2APIType(8001) 没有映射、返回的零值恰好等于 APITypeOpenAI：
+// 不单独判类型，就会拿 OpenAI 报文去打任务上游。
+func ImageStepChannelSupport(modelName string, channel *model.Channel) error {
+	if channel == nil {
+		return fmt.Errorf("image enhance step %q: channel is missing", modelName)
+	}
+	if channel.Type != constant.ChannelTypeAdvancedAsync {
+		return nil
+	}
+	if config := channel.GetOtherSettings().AdvancedAsync; config != nil && strings.TrimSpace(config.Upstream) != "" {
 		return nil
 	}
 	return fmt.Errorf(
-		"image enhance step %q: channel #%d is a task-only channel (type %d); the synchronous answer only exists on the HTTP entry, so a step needs a synchronous image channel for now",
-		modelName, channelID, channelType,
+		"image enhance step %q: channel #%d is a task channel with no built-in upstream driver; without one the synchronous answer only exists on the HTTP entry, which a step cannot use",
+		modelName, channel.Id,
 	)
 }
 

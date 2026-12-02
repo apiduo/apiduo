@@ -52,18 +52,39 @@ func TestValidateImageEnhanceStepOnOwnModel(t *testing.T) {
 	}
 }
 
-// 步骤落在任务渠道（8001）上同样要在保存期拦下：运行期的同步通路拿不到产物，
-// 客户只会收到 502，读起来像上游故障。
+// 步骤落在没配内置驱动的任务渠道（8001）上要在保存期拦下：那种渠道的同步
+// 产物只存在于 HTTP 入口，编排拿不到，客户只会收到 502。
 func TestValidateImageEnhanceStepRejectsTaskOnlyChannel(t *testing.T) {
 	channel := buildEnhanceChannel("vip", "super-resolution", "super-resolution")
 	channel.Type = constant.ChannelTypeAdvancedAsync
 
 	err := validateImageEnhanceSteps(channel)
 	if err == nil {
-		t.Fatal("validateImageEnhanceSteps() = nil, want a task-only rejection")
+		t.Fatal("validateImageEnhanceSteps() = nil, want a driver-less rejection")
 	}
-	if !strings.Contains(err.Error(), "task-only") {
-		t.Fatalf("error = %q, want a task-only explanation", err.Error())
+	if !strings.Contains(err.Error(), "no built-in upstream driver") {
+		t.Fatalf("error = %q, want a missing-driver explanation", err.Error())
+	}
+}
+
+// 同一个 8001 渠道声明了内置驱动就必须放行：编排直接驱动协议层，
+// 不建任务行也不计费。
+func TestValidateImageEnhanceStepAllowsDriverBackedTaskChannel(t *testing.T) {
+	channel := buildEnhanceChannel("vip", "super-resolution", "super-resolution")
+	channel.Type = constant.ChannelTypeAdvancedAsync
+	settings := dto.ChannelOtherSettings{
+		ImageProtocol: &dto.ImageProtocolConfig{
+			Enabled:  true,
+			Upstream: dto.ImageUpstreamARK,
+			Enhance:  &dto.ImageEnhanceConfig{Enabled: true, Steps: []dto.ImageEnhanceStep{{Model: "super-resolution"}}},
+		},
+		AdvancedAsync: &dto.AdvancedAsyncConfig{Upstream: "mps"},
+	}
+	raw, _ := common.Marshal(settings)
+	channel.OtherSettings = string(raw)
+
+	if err := validateImageEnhanceSteps(channel); err != nil {
+		t.Fatalf("validateImageEnhanceSteps() = %v, want nil for a driver-backed task channel", err)
 	}
 }
 
