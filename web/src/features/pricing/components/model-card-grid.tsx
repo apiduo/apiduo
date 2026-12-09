@@ -105,12 +105,10 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 
   // APIDUO:plaza:BEGIN
   const compareSelected = new Set(props.compareSelected ?? [])
-  // Column count follows the space, not the breakpoint. A card keeps its
-  // price grid legible at 360px, and at 1440 the old two-column rule left each
-  // card 560px wide — more whitespace than content.
+  // Cap the minimum track width at the container width for narrow phones.
   return (
     <div className='flex flex-col gap-4 sm:gap-5'>
-      <div className='grid grid-cols-[repeat(auto-fill,minmax(360px,1fr))] gap-3 sm:gap-4'>
+      <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 sm:gap-4'>
         {pagedModels.map((model) => (
           <ModelCard
             key={model.id ?? model.model_name}
@@ -130,7 +128,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
       </div>
 
       {totalPages > 1 && (
-        <div className='text-muted-foreground flex flex-col items-center justify-between gap-3 border-t px-4 py-3 text-sm sm:flex-row'>
+        <div className='text-muted-foreground bg-card flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-sm sm:px-4'>
           <p className='text-muted-foreground'>
             {t('Page {{current}} of {{total}}', {
               current: currentPage,

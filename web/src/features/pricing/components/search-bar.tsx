@@ -2,14 +2,18 @@ import { Search, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group'
 import { cn } from '@/lib/utils'
 
 export interface SearchBarProps {
   value: string
   onChange: (value: string) => void
   onClear: () => void
-  placeholder?: string
   /** Result count shown inside the box, so typing has feedback right here. */
   hint?: string
   className?: string
@@ -49,54 +53,53 @@ export function SearchBar(props: SearchBarProps) {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  // APIDUO:plaza:BEGIN
   return (
-    <div className={cn('relative', props.className)}>
-      <Search className='text-muted-foreground/60 pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2' />
-      <input
+    <InputGroup
+      className={cn(
+        'h-11 rounded-xl border-white/50 bg-white text-slate-950 shadow-md dark:border-white/20 dark:bg-slate-950/60 dark:text-white',
+        props.className
+      )}
+    >
+      <InputGroupAddon className='pl-3 text-slate-500 dark:text-indigo-200'>
+        <Search aria-hidden='true' className='size-4' />
+      </InputGroupAddon>
+      <InputGroupInput
         ref={inputRef}
-        type='text'
-        placeholder={props.placeholder || t('Search models...')}
+        type='search'
+        placeholder={t('Search models...')}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className={cn(
-          // APIDUO:plaza:BEGIN
-          'border-border/50 bg-muted/40 placeholder:text-muted-foreground/50',
-          'hover:border-border/80 hover:bg-muted/50',
-          // 聚焦是一圈很淡的光晕，不是描边变粗：输入时视觉重量不该跳。
-          'focus:border-primary/40 focus:bg-background focus:ring-primary/15 focus:ring-4',
-          'h-11 w-full rounded-xl border pr-24 pl-10 text-sm transition-[background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none motion-reduce:transition-none'
-          // APIDUO:plaza:END
-        )}
         aria-label={t('Search models')}
+        aria-keyshortcuts='/ Control+k Meta+k'
+        className='h-full placeholder:text-slate-500 dark:placeholder:text-indigo-200/80 [&::-webkit-search-cancel-button]:hidden'
       />
-      <div className='absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1'>
+      <InputGroupAddon align='inline-end' className='pr-3'>
         {props.value ? (
-          <Button
-            variant='ghost'
-            size='icon'
-            onClick={() => {
-              props.onClear()
-              // 清空后焦点留在框里：想换词重搜不用再点一次。
-              inputRef.current?.focus()
-            }}
-            className='text-muted-foreground/60 hover:text-foreground size-7'
-            aria-label={t('Clear search')}
-          >
-            <X className='size-4' />
-          </Button>
+          <>
+            {props.hint && (
+              <span className='hidden text-xs tabular-nums sm:inline'>
+                {props.hint}
+              </span>
+            )}
+            <InputGroupButton
+              size='icon-sm'
+              onClick={() => {
+                props.onClear()
+                inputRef.current?.focus()
+              }}
+              aria-label={t('Clear search')}
+            >
+              <X aria-hidden='true' className='size-4' />
+            </InputGroupButton>
+          </>
         ) : (
-          /* APIDUO:plaza:BEGIN */
-          <kbd className='bg-muted text-muted-foreground pointer-events-none hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block'>
+          <kbd className='hidden rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600 sm:inline-block dark:border-white/20 dark:bg-white/10 dark:text-indigo-100'>
             /
           </kbd>
-          /* APIDUO:plaza:END */
         )}
-        {props.value && props.hint && (
-          <span className='text-muted-foreground/70 pointer-events-none hidden pr-1 text-[11.5px] tabular-nums sm:inline'>
-            {props.hint}
-          </span>
-        )}
-      </div>
-    </div>
+      </InputGroupAddon>
+    </InputGroup>
   )
+  // APIDUO:plaza:END
 }

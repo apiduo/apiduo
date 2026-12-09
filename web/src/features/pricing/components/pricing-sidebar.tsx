@@ -8,6 +8,7 @@ import {
   FileText,
   Image as ImageIcon,
   RotateCcw,
+  SlidersHorizontal,
   Type,
   Video,
 } from 'lucide-react'
@@ -149,7 +150,7 @@ function FilterChip(props: {
       onClick={props.onClick}
       aria-pressed={props.active}
       className={cn(
-        'h-7 max-w-full justify-start gap-1.5 rounded-lg px-2 text-[12.5px] font-normal transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
+        'h-7 max-w-full justify-start gap-1.5 rounded-md px-2 text-[12.5px] font-normal aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200',
         props.active ? 'text-foreground' : 'text-muted-foreground'
       )}
       title={props.option.label}
@@ -563,10 +564,37 @@ export const PricingSidebar = memo(function PricingSidebar(
     }
   }
 
+  const catalogFilters = new Map(
+    modalitySections.map((section) => {
+      const selected = props.modalitySelection?.[section.kind] ?? []
+      const ownsSelection = section.options.some((option) =>
+        selected.includes(option.value)
+      )
+
+      return [
+        section.id,
+        <FilterSection
+          key={section.id}
+          title={section.title}
+          alwaysShow
+          values={selected}
+          options={section.options}
+          onChange={(value) => props.onModalityToggle?.(section.kind, value)}
+          onReset={() => props.onModalityClear?.(section.kind)}
+          resetDisabled={!ownsSelection}
+        />,
+      ] as const
+    })
+  )
+
   return (
     <aside className={cn('flex flex-col', props.className)}>
       <div className='mb-1 flex items-center justify-between gap-2'>
-        <h2 className='text-foreground text-[12.5px] font-semibold'>
+        <h2 className='text-foreground flex items-center gap-1.5 text-sm font-semibold'>
+          <SlidersHorizontal
+            aria-hidden='true'
+            className='size-3.5 text-indigo-600 dark:text-indigo-300'
+          />
           {t('Filter')}
         </h2>
         <Button
@@ -592,22 +620,9 @@ export const PricingSidebar = memo(function PricingSidebar(
           options={vendorOptions}
           onChange={props.onVendorChange}
         />
-        <FilterSection
-          title={t('License')}
-          multi
-          value={props.licenseFilter}
-          values={splitFilterValues(props.licenseFilter)}
-          options={licenseOptions}
-          onChange={props.onLicenseChange}
-        />
-        <FilterSection
-          title={t('Type')}
-          multi
-          value={props.kindFilter}
-          values={splitFilterValues(props.kindFilter)}
-          options={kindOptions}
-          onChange={props.onKindChange}
-        />
+        {catalogFilters.get('output')}
+        {catalogFilters.get('input')}
+        {catalogFilters.get('capabilities')}
         <FilterSection
           title={t('Price range')}
           value={props.priceBandFilter}
@@ -621,20 +636,21 @@ export const PricingSidebar = memo(function PricingSidebar(
           onChange={props.onContextBandChange}
         />
         <FilterSection
-          title={t('Pricing Type')}
-          multi
-          value={props.quotaTypeFilter}
-          values={splitFilterValues(props.quotaTypeFilter)}
-          options={quotaOptions}
-          onChange={props.onQuotaTypeChange}
-        />
-        <FilterSection
           title={t('Endpoint Type')}
           multi
           value={props.endpointTypeFilter}
           values={splitFilterValues(props.endpointTypeFilter)}
           options={endpointOptions}
           onChange={props.onEndpointTypeChange}
+        />
+        {catalogFilters.get('protocol')}
+        <FilterSection
+          title={t('Pricing Type')}
+          multi
+          value={props.quotaTypeFilter}
+          values={splitFilterValues(props.quotaTypeFilter)}
+          options={quotaOptions}
+          onChange={props.onQuotaTypeChange}
         />
         {props.showGroups !== false && (
           <FilterSection
@@ -645,6 +661,14 @@ export const PricingSidebar = memo(function PricingSidebar(
           />
         )}
         <FilterSection
+          title={t('Type')}
+          multi
+          value={props.kindFilter}
+          values={splitFilterValues(props.kindFilter)}
+          options={kindOptions}
+          onChange={props.onKindChange}
+        />
+        <FilterSection
           title={t('Model Tags')}
           multi
           value={props.tagFilter}
@@ -652,37 +676,15 @@ export const PricingSidebar = memo(function PricingSidebar(
           options={tagOptions}
           onChange={props.onTagChange}
         />
+        <FilterSection
+          title={t('License')}
+          multi
+          value={props.licenseFilter}
+          values={splitFilterValues(props.licenseFilter)}
+          options={licenseOptions}
+          onChange={props.onLicenseChange}
+        />
       </div>
-
-      {props.modalityFacets && modalitySections.length > 0 && (
-        <>
-          <div className='mb-1 flex items-center justify-between gap-2'>
-            <h2 className='text-foreground text-[12.5px] font-semibold'>
-              {t('Refine')}
-            </h2>
-          </div>
-          {modalitySections.map((section) => {
-            const selected = props.modalitySelection?.[section.kind] ?? []
-            const ownsSelection = section.options.some((option) =>
-              selected.includes(option.value)
-            )
-            return (
-              <FilterSection
-                key={section.id}
-                title={section.title}
-                alwaysShow
-                values={selected}
-                options={section.options}
-                onChange={(value) =>
-                  props.onModalityToggle?.(section.kind, value)
-                }
-                onReset={() => props.onModalityClear?.(section.kind)}
-                resetDisabled={!ownsSelection}
-              />
-            )
-          })}
-        </>
-      )}
     </aside>
   )
 })

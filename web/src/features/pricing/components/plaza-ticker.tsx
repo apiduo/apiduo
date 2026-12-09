@@ -1,4 +1,4 @@
-import { Clock } from 'lucide-react'
+import { History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
@@ -20,93 +20,56 @@ export interface PlazaTickerProps {
   className?: string
 }
 
-/**
- * Rolling "what changed" strip above the title.
- *
- * Every item is derived from a model's own `release_date`, so the strip is
- * empty rather than fabricated when the catalog has no dates. The track is
- * duplicated once to make the loop seamless; screen readers read the first
- * copy only.
- *
- * Below MIN_LOOP_ITEMS the strip is static: two or three entries duplicated on
- * one screen read as a content bug, not an animation.
- */
-const MIN_LOOP_ITEMS = 6
-
 export function PlazaTicker(props: PlazaTickerProps) {
   const { t } = useTranslation()
   if (props.items.length === 0) return null
 
-  const looping = props.items.length >= MIN_LOOP_ITEMS
-  const copies = looping ? [0, 1] : [0]
-
-  const latest = props.items.reduce(
-    (newest, item) => (item.date > newest ? item.date : newest),
-    props.items[0].date
-  )
-
   return (
     <div
-      className={cn('border-y bg-card/40', props.className)}
-      aria-label={t('Recent updates')}
-    >
-      {looping && (
-        <style>{`@keyframes plaza-ticker{from{transform:translateX(0)}to{transform:translateX(-50%)}}`}</style>
+      className={cn(
+        'bg-card flex min-w-0 items-center gap-3 rounded-xl border px-3 sm:gap-4 sm:px-4',
+        props.className
       )}
-      <div className='flex h-8 items-center gap-3 overflow-hidden px-3 text-[12px] sm:px-6 xl:px-8'>
-        <span className='text-muted-foreground/70 flex shrink-0 items-center gap-1 text-[11.5px]'>
-          <Clock className='size-3' aria-hidden />
-          {t('Recent updates')}
-        </span>
-        <div
-          className={cn(
-            'relative flex-1 overflow-hidden',
-            looping &&
-              '[mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]'
-          )}
-        >
-          <div
-            className={cn(
-              'flex gap-6',
-              looping
-                ? 'w-max [animation:plaza-ticker_52s_linear_infinite] hover:[animation-play-state:paused] motion-reduce:w-auto motion-reduce:[animation:none] motion-reduce:flex-wrap motion-reduce:gap-x-5 motion-reduce:gap-y-1'
-                : 'w-full flex-wrap gap-x-5 gap-y-1'
-            )}
-          >
-            {copies.map((copy) => (
-              <div
-                key={copy}
-                className='flex shrink-0 gap-6'
-                aria-hidden={copy === 1}
+    >
+      <span className='text-foreground flex shrink-0 items-center gap-1.5 text-xs font-medium'>
+        <History
+          className='size-4 text-indigo-600 dark:text-indigo-300'
+          aria-hidden='true'
+        />
+        {t('Recent updates')}
+      </span>
+      <div
+        role='region'
+        aria-label={t('Recent updates')}
+        tabIndex={0}
+        className='hover-scrollbar focus-visible:ring-ring/50 min-w-0 overflow-x-auto border-l py-2 pl-3 outline-none focus-visible:ring-2 sm:pl-4'
+      >
+        <ul className='flex w-max items-center gap-3 pr-1 sm:gap-4' role='list'>
+          {props.items.map((item) => (
+            <li
+              key={item.key}
+              className='flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap'
+            >
+              <span
+                className={cn(
+                  'rounded-md px-1.5 py-0.5 font-medium',
+                  item.kind === 'price'
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                )}
               >
-                {props.items.map((item) => (
-                  <span
-                    key={`${copy}-${item.key}`}
-                    className='text-muted-foreground flex shrink-0 items-center gap-1.5 whitespace-nowrap'
-                  >
-                    <span
-                      className={cn(
-                        'rounded px-1 py-px text-[10.5px]',
-                        item.kind === 'price'
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                          : 'bg-primary/10 text-primary'
-                      )}
-                    >
-                      {item.kind === 'price' ? t('Price drop') : t('New')}
-                    </span>
-                    <span className='text-foreground/80'>{item.text}</span>
-                    <span className='text-muted-foreground/50 font-mono text-[11px]'>
-                      {item.date.slice(5, 10)}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-        <span className='text-muted-foreground/50 hidden shrink-0 font-mono text-[11px] sm:inline'>
-          {t('As of')} {latest.slice(5, 10)}
-        </span>
+                {item.kind === 'price' ? t('Price drop') : t('New')}
+              </span>
+              <span className='font-medium'>{item.text}</span>
+              <time
+                dateTime={item.date}
+                className='text-muted-foreground font-mono'
+              >
+                {item.date.slice(5, 10)}
+              </time>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   )

@@ -47,6 +47,54 @@ function sidebarProps() {
 }
 
 describe('capability facets', () => {
+  it('puts model selection facets first and licensing last in keyboard order', () => {
+    render(
+      <PricingSidebar
+        {...sidebarProps()}
+        showGroups={false}
+        vendors={[{ id: 1, name: 'Vendor A' }]}
+        tags={['coding']}
+        models={[
+          {
+            ...BASE,
+            vendor_id: 1,
+            kind: 'model',
+            context_length: 128000,
+            license: 'open',
+            tags: 'coding',
+          },
+        ]}
+        modalityFacets={{
+          output: [{ value: 'text', count: 1 }],
+          input: [{ value: 'image', count: 1 }],
+          capabilities: [
+            { value: 'vision', count: 1 },
+            { value: 'streaming', count: 1 },
+          ],
+        }}
+      />
+    )
+
+    expect(
+      screen
+        .getAllByRole('button', { expanded: true })
+        .map((button) => button.textContent?.trim())
+    ).toEqual([
+      'Vendor',
+      'Output modality',
+      'Input modality',
+      'Capabilities',
+      'Price range',
+      'Context length',
+      'Endpoint Type',
+      'Call protocol',
+      'Pricing Type',
+      'Type',
+      'Model Tags',
+      'License',
+    ])
+  })
+
   it('separates call-protocol facets from model capabilities', () => {
     render(
       <PricingSidebar

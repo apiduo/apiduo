@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Columns2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
@@ -33,7 +33,7 @@ export function CompareTray(props: CompareTrayProps) {
   return createPortal(
     <div
       className={cn(
-        'bg-popover/95 supports-[backdrop-filter]:bg-popover/80 fixed inset-x-0 bottom-0 z-40 border-t backdrop-blur',
+        'bg-popover/95 supports-[backdrop-filter]:bg-popover/90 fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 mx-auto max-w-3xl rounded-xl border shadow-lg backdrop-blur sm:inset-x-6',
         props.className
       )}
       role='region'
@@ -41,27 +41,33 @@ export function CompareTray(props: CompareTrayProps) {
     >
       {/* 单行布局：以前这里是 flex-wrap，窄屏或 chip 多时「清空/对比」会被挤到
           下一行，落在视口之外看起来像没有按钮。chip 区改成横向滚动。 */}
-      <div className='mx-auto flex max-w-[1560px] items-center gap-2 px-3 py-2.5 sm:px-6 xl:px-8'>
-        <span className='text-muted-foreground shrink-0 text-[12px]'>
+      <div className='flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-2.5 py-2 sm:gap-x-3 sm:px-3'>
+        <span className='text-foreground flex shrink-0 items-center gap-1.5 text-xs font-medium'>
+          <Columns2
+            className='size-4 text-indigo-600 dark:text-indigo-300'
+            aria-hidden='true'
+          />
           {t('{{count}} selected', { count: props.selected.length })}
         </span>
-        <div className='flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto'>
+        <div className='hover-scrollbar order-last flex w-full min-w-0 items-center gap-1.5 overflow-x-auto sm:order-none sm:w-auto sm:flex-1'>
           {props.selected.map((name) => (
             <span
               key={name}
-              className='bg-muted inline-flex max-w-[220px] items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11.5px]'
+              className='bg-muted inline-flex max-w-48 shrink-0 items-center gap-1 rounded-md py-0.5 pl-2 text-xs'
             >
               <span className='truncate' title={name}>
                 {name}
               </span>
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='icon-xs'
                 onClick={() => props.onRemove(name)}
-                className='text-muted-foreground hover:text-foreground shrink-0'
+                className='text-muted-foreground'
                 aria-label={t('Remove {{model}}', { model: name })}
               >
-                <X className='size-3' />
-              </button>
+                <X className='size-3' aria-hidden='true' />
+              </Button>
             </span>
           ))}
         </div>

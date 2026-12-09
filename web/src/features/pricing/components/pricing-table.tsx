@@ -103,6 +103,7 @@ export function PricingTable(props: PricingTableProps) {
         emptyDescription={t('No models match your current filters.')}
         skeletonKeyPrefix='pricing-skeleton'
         applyHeaderSize
+        containerClassName='bg-card rounded-xl shadow-xs'
         tableClassName='w-full min-w-[1120px]'
         tableContainerClassName='overflow-x-auto'
         getColumnClassName={(_columnId, kind) =>

@@ -1,6 +1,7 @@
+import { Layers3 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 import { FILTER_ALL } from '../constants'
 
@@ -9,7 +10,6 @@ export interface PlazaGroupBarProps {
   activeGroup: string
   groupRatios?: Record<string, number>
   onChange: (group: string) => void
-  className?: string
 }
 
 function formatMultiplier(ratio: number | undefined): string {
@@ -33,47 +33,40 @@ export function PlazaGroupBar(props: PlazaGroupBarProps) {
       : (props.groupRatios?.[props.activeGroup] ?? 1)
 
   return (
-    <div
-      className={cn(
-        'bg-card/60 flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12.5px]',
-        props.className
-      )}
-    >
-      <span className='text-muted-foreground'>{t('Billing group')}</span>
-      <div className='flex flex-wrap items-center gap-1' role='group'>
-        <button
-          type='button'
-          aria-pressed={props.activeGroup === FILTER_ALL}
-          onClick={() => props.onChange(FILTER_ALL)}
-          className={cn(
-            'rounded-md px-2 py-0.5 text-[12px] transition-colors',
-            props.activeGroup === FILTER_ALL
-              ? 'bg-foreground text-background font-medium'
-              : 'text-muted-foreground hover:text-foreground'
-          )}
-        >
-          {t('All Groups')}
-        </button>
-        {props.groups.map((group) => (
-          <button
-            key={group}
-            type='button'
-            aria-pressed={props.activeGroup === group}
-            onClick={() => props.onChange(group)}
-            className={cn(
-              'rounded-md px-2 py-0.5 text-[12px] transition-colors',
-              props.activeGroup === group
-                ? 'bg-foreground text-background font-medium'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {group}
-          </button>
-        ))}
+    <div className='bg-card grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-xl border px-3 py-2 sm:flex sm:gap-3'>
+      <div className='flex shrink-0 items-center gap-1.5 text-xs font-medium'>
+        <Layers3
+          aria-hidden='true'
+          className='size-3.5 text-indigo-600 dark:text-indigo-300'
+        />
+        {t('Billing group')}
       </div>
-      <span className='text-muted-foreground/70 ml-auto text-[11.5px]'>
+      <div
+        className='hover-scrollbar order-last col-span-2 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 sm:order-none sm:border-l sm:pl-3'
+        role='group'
+        aria-label={t('Billing group')}
+      >
+        {[FILTER_ALL, ...props.groups].map((group) => {
+          const label = group === FILTER_ALL ? t('All Groups') : group
+          return (
+            <Button
+              key={group}
+              type='button'
+              aria-pressed={props.activeGroup === group}
+              onClick={() => props.onChange(group)}
+              variant='ghost'
+              size='sm'
+              title={label}
+              className='text-muted-foreground h-7 max-w-[90%] px-2 text-xs aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200'
+            >
+              <span className='truncate'>{label}</span>
+            </Button>
+          )
+        })}
+      </div>
+      <span className='text-muted-foreground shrink-0 text-xs'>
         {t('Group multiplier')}{' '}
-        <span className='text-foreground/80 font-medium tabular-nums'>
+        <span className='text-foreground font-mono font-medium tabular-nums'>
           {formatMultiplier(activeRatio)}
         </span>
       </span>

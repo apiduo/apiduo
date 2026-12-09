@@ -156,6 +156,26 @@ describe('model cards', () => {
     expect(onOpenApi).toHaveBeenCalledWith('example-model')
   })
 
+  it('exposes the compare selection and toggles it with the keyboard', async () => {
+    const user = userEvent.setup()
+    const onToggleCompare = vi.fn()
+    const props = {
+      model: pricingModel(),
+      onClick: vi.fn(),
+      onToggleCompare,
+    }
+    const { rerender } = render(<ModelCard {...props} />)
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Compare example-model',
+    })
+    expect(checkbox).not.toBeChecked()
+    checkbox.focus()
+    await user.keyboard(' ')
+    expect(onToggleCompare).toHaveBeenCalledWith('example-model')
+    rerender(<ModelCard {...props} compareSelected />)
+    expect(checkbox).toBeChecked()
+  })
+
   it('caps an absurd price move at >100% but keeps the exact value in the tooltip', () => {
     render(
       <ModelCard
@@ -707,7 +727,7 @@ describe('model cards', () => {
   })
 
   // APIDUO:plaza:BEGIN
-  it('sizes the card grid by available width, not by breakpoint', () => {
+  it('allows a single card column to shrink below the preferred track width', () => {
     queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
       success: true,
       data: { models: [] },
@@ -720,7 +740,9 @@ describe('model cards', () => {
     const grid = screen
       .getByRole('heading', { name: 'example-model' })
       .closest('.grid')
-    expect(grid).toHaveClass('grid-cols-[repeat(auto-fill,minmax(360px,1fr))]')
+    expect(grid).toHaveClass(
+      'grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))]'
+    )
   })
   // APIDUO:plaza:END
 

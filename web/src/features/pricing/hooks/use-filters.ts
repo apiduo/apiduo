@@ -107,7 +107,7 @@ type PlazaSearch = {
 }
 
 /** Address bar → filter state. The URL is the source; the router only signals. */
-function readQueryState(params: URLSearchParams): FilterState {
+export function readPricingFilterQuery(params: URLSearchParams): FilterState {
   const value = (key: string) => params.get(key) || undefined
   const tokenUnit = params.get('tokenUnit')
   const rawPage = Number(params.get('page'))
@@ -219,7 +219,7 @@ export function useFilters(
     const raw = typeof window === 'undefined' ? '' : window.location.search
     if (raw === appliedQuery.current) return
     appliedQuery.current = raw
-    setFilterState(readQueryState(new URLSearchParams(raw)))
+    setFilterState(readPricingFilterQuery(new URLSearchParams(raw)))
   }, [searchKey])
 
   // 场景与分面以前是组件 state，链接分享出去会丢掉这一屏。现在它们是 URL 的一部分：
@@ -263,17 +263,13 @@ export function useFilters(
         params.delete(key)
         continue
       }
-      if (Array.isArray(value)) {
-        if (value.length > 0) params.set(key, value.join(','))
-        else params.delete(key)
-        continue
-      }
       params.set(key, String(value))
     }
     const query = params.toString()
     const next = `${window.location.pathname}${query ? `?${query}` : ''}`
     if (next !== `${window.location.pathname}${window.location.search}`) {
       window.history.replaceState(window.history.state, '', next)
+      appliedQuery.current = window.location.search
     }
   }, [filterState])
 
@@ -294,18 +290,10 @@ export function useFilters(
   const viewMode = normalizeViewMode(filterState.view)
   const showRechargePrice = filterState.rechargePrice === true
 
-  const updateFilters = useCallback((updates: Record<string, unknown>) => {
+  const updateFilters = useCallback((updates: Partial<FilterState>) => {
     setFilterState((prev) => {
-      const next: Record<string, unknown> = { ...prev, ...updates }
-      // 改了筛选条件却停在第 3 页，用户会以为「搜出来就这么点」。只有翻页本身
-      // （updates 里带 page）才保留页码，其余任何变化都回到第 1 页。
-      if (!('page' in updates)) delete next.page
-      for (const key of Object.keys(next)) {
-        if (next[key] === undefined || next[key] === null) {
-          delete next[key]
-        }
-      }
-      return next as FilterState
+      // Keep empty keys so the URL effect can remove stale values.
+      return { ...prev, page: undefined, ...updates }
     })
   }, [])
 

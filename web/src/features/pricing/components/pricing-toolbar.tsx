@@ -2,7 +2,7 @@
 // The model plaza rebuilt this file: hero facts, scene tabs, metadata
 // facets, the card layout and the third view. Merge upstream changes by
 // hand against this block; the copyright header above stays upstream.
-import { ArrowUpDown, Check, Filter, Link2 } from 'lucide-react'
+import { ArrowUpDown, Check, Link2, SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -28,6 +28,9 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import {
@@ -89,21 +92,23 @@ export interface PricingToolbarProps extends ModalityFacetProps {
 }
 
 export function PricingToolbar(props: PricingToolbarProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
+  const { copyToClipboard } = useCopyToClipboard()
   const sortLabels = getSortLabels(t)
 
   return (
-    <div className='flex flex-col gap-3'>
+    <div className='bg-card rounded-xl border px-3 py-2.5 shadow-xs'>
       <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
         <Button
           type='button'
           variant='outline'
           size='sm'
           onClick={() => setMobileFiltersOpen(true)}
-          className='gap-1.5 xl:hidden'
+          className='h-8 gap-1.5 xl:hidden'
         >
-          <Filter className='size-4' />
+          <SlidersHorizontal aria-hidden='true' className='size-3.5' />
           {t('Filter')}
           {props.activeFilterCount > 0 && (
             <Badge className='ml-0.5 size-5 justify-center p-0 text-[10px]'>
@@ -112,14 +117,17 @@ export function PricingToolbar(props: PricingToolbarProps) {
           )}
         </Button>
 
-        <p className='text-muted-foreground text-[13px]'>
+        <p
+          role='status'
+          className='text-foreground text-sm font-semibold tabular-nums'
+        >
           {t('Found {{count}} models', {
             count: props.filteredCount,
           })}
           {props.totalCount != null &&
             props.filteredCount !== props.totalCount && (
-              <span className='text-muted-foreground/60 ml-1 text-xs'>
-                / {props.totalCount.toLocaleString()}
+              <span className='text-muted-foreground ml-1 text-xs font-normal'>
+                / {formatNumber(props.totalCount, locale)}
               </span>
             )}
         </p>
@@ -130,13 +138,19 @@ export function PricingToolbar(props: PricingToolbarProps) {
             variant='ghost'
             size='sm'
             onClick={props.onClearAll}
-            className='text-muted-foreground/80 h-6 px-1.5 text-[12px]'
+            className='text-muted-foreground h-7 px-2 text-xs'
           >
             {t('Clear all filters')}
           </Button>
         )}
 
-        <div className='ml-auto flex min-w-0 flex-wrap items-center gap-2'>
+        <PlazaViewToggle
+          value={props.viewMode}
+          onChange={props.onViewModeChange}
+          className='ml-auto'
+        />
+
+        <div className='flex min-w-0 basis-full flex-wrap items-center gap-2 sm:basis-auto'>
           <ToggleGroup
             value={[props.showRechargePrice ? 'recharge' : 'standard']}
             onValueChange={(values) => {
@@ -171,14 +185,11 @@ export function PricingToolbar(props: PricingToolbarProps) {
             variant='outline'
             size='sm'
             className='h-8 gap-1.5 px-2.5 text-xs'
-            onClick={() => {
-              // Share the exact view, not just the page: filters and the group
-              // live in the query string, so the URL is the state.
-              void navigator.clipboard?.writeText(window.location.href)
-            }}
+            onClick={() => void copyToClipboard(window.location.href)}
             title={t('Copy link to this view')}
+            aria-label={t('Copy link to this view')}
           >
-            <Link2 className='size-3.5' />
+            <Link2 aria-hidden='true' className='size-3.5' />
             <span className='hidden sm:inline'>{t('Copy link')}</span>
           </Button>
 
@@ -222,11 +233,6 @@ export function PricingToolbar(props: PricingToolbarProps) {
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <PlazaViewToggle
-            value={props.viewMode}
-            onChange={props.onViewModeChange}
-          />
         </div>
       </div>
 

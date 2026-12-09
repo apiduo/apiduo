@@ -64,7 +64,7 @@
 28	web/src/features/pricing/components/model-details-api.tsx
 74	web/src/features/pricing/components/model-details.tsx
 27	web/src/features/pricing/components/pricing-table.tsx
-15	web/src/features/pricing/components/search-bar.tsx
+11	web/src/features/pricing/components/search-bar.tsx
 18	web/src/features/pricing/constants.ts
 18	web/src/features/pricing/types.ts
 5	web/src/features/redemption-codes/components/__tests__/redemptions-export.test.tsx

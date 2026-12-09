@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import type { PlazaSceneId, PlazaStats } from '../lib/plaza'
 import { resolveSceneIcon } from '../lib/scene-icons'
@@ -26,134 +28,104 @@ export interface PlazaHeroProps {
   scenes: PlazaSceneItem[]
   activeScene: PlazaSceneId
   onSceneChange: (scene: PlazaSceneId) => void
-  className?: string
 }
 
-/**
- * The plaza's masthead: what this page is, how big the catalog is, and the two
- * entry points a caller actually uses — free text and a scene.
- *
- * Scenes are hidden when the catalog carries no metadata: a row of zeros is a
- * worse answer than no row at all.
- */
 export function PlazaHero(props: PlazaHeroProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const showScenes = props.scenes.some(
-    (scene) => scene.id !== 'all' && scene.count > 0
+    (scene) =>
+      scene.id !== 'all' && (scene.count > 0 || scene.id === props.activeScene)
   )
+  const stats = [
+    { label: t('Models'), value: props.stats.models },
+    { label: t('Vendors'), value: props.stats.vendors },
+    { label: t('Endpoints'), value: props.stats.endpoints },
+    ...(props.stats.capabilities > 0
+      ? [{ label: t('Capabilities'), value: props.stats.capabilities }]
+      : []),
+  ]
 
   return (
-    <header className={cn('flex flex-col', props.className)}>
-      <p className='text-muted-foreground/70 mb-2 text-[11px] font-medium tracking-[0.14em] uppercase'>
-        {t('Model catalog · pricing · contracts')}
-      </p>
-      <h1 className='text-[clamp(1.75rem,4vw,2.625rem)] leading-[1.08] font-semibold tracking-[-0.045em]'>
-        {t('Model Square')}
-      </h1>
-      <p className='text-muted-foreground mt-2.5 max-w-[640px] text-sm'>
-        {t(
-          'One place to see what a model can do, what it costs, and which endpoint carries it.'
-        )}
-      </p>
-
-      <div className='mt-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4'>
-        {/* 分隔线而不是纯留白：四个数字读成一排刻度，Apple 的 grouped 布局。 */}
-        <dl className='[&>div+div]:border-border/60 flex flex-wrap items-end gap-y-4 [&>div]:pr-8 [&>div+div]:border-l [&>div+div]:pl-8 [&>div:last-child]:pr-0'>
-          <div>
-            <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
-              {props.stats.models}
-            </dd>
-            <dt className='text-muted-foreground mt-1 text-xs'>
-              {t('Models')}
-            </dt>
-          </div>
-          <div>
-            <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
-              {props.stats.endpoints}
-            </dd>
-            <dt className='text-muted-foreground mt-1 text-xs'>
-              {t('Endpoints')}
-            </dt>
-          </div>
-          <div>
-            <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
-              {props.stats.vendors}
-            </dd>
-            <dt className='text-muted-foreground mt-1 text-xs'>
-              {t('Vendors')}
-            </dt>
-          </div>
-          {/* 没有模型声明能力时，这个 0 只是把「我们没数据」写成了一句话。 */}
-          {props.stats.capabilities > 0 && (
-            <div>
-              <dd className='text-[clamp(1.625rem,3vw,2.125rem)] leading-[1.05] font-semibold tracking-[-0.035em] tabular-nums'>
-                {props.stats.capabilities}
-              </dd>
-              <dt className='text-muted-foreground mt-1 text-xs'>
-                {t('Capabilities')}
-              </dt>
-            </div>
-          )}
-        </dl>
-
-        {/* 搜索和统计同一行：分开堆叠时，第一张卡片要滚到 590px 才看得到。 */}
-        <SearchBar
-          value={props.search}
-          onChange={props.onSearchChange}
-          onClear={props.onSearchClear}
-          hint={
-            props.search && props.resultCount !== undefined
-              ? t('{{count}} models', { count: props.resultCount })
-              : undefined
-          }
-          placeholder={t(
-            'Search model, vendor, capability or endpoint — try "video" or "function calling"'
-          )}
-          className='w-full sm:max-w-[460px]'
+    <header className='bg-card min-w-0 overflow-hidden rounded-2xl border shadow-xs'>
+      <div className='relative isolate grid items-end gap-5 overflow-hidden bg-[#12172e] px-4 py-5 sm:gap-6 sm:px-8 sm:py-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] lg:items-center lg:px-9 lg:py-9'>
+        <div
+          aria-hidden='true'
+          className='pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_85%_5%,#3d478c_0%,transparent_63%),linear-gradient(120deg,#12172e,#202a53)]'
         />
+        <div
+          aria-hidden='true'
+          className='pointer-events-none absolute inset-y-0 right-0 -z-10 w-4/5 bg-[linear-gradient(white_1px,transparent_1px),linear-gradient(90deg,white_1px,transparent_1px)] mask-[linear-gradient(to_left,black,transparent)] bg-size-[28px_28px] opacity-[0.09]'
+        />
+
+        <div className='min-w-0'>
+          <h1 className='text-[clamp(1.875rem,4vw,3.25rem)] leading-[1.12] font-semibold tracking-tight text-white'>
+            {t('Model Square')}
+          </h1>
+          <p className='mt-2 max-w-lg text-sm leading-relaxed text-indigo-100/85 sm:mt-3 sm:text-base'>
+            {t(
+              'One place to see what a model can do, what it costs, and which endpoint carries it.'
+            )}
+          </p>
+          <SearchBar
+            value={props.search}
+            onChange={props.onSearchChange}
+            onClear={props.onSearchClear}
+            hint={
+              props.search && props.resultCount !== undefined
+                ? t('{{count}} models', { count: props.resultCount })
+                : undefined
+            }
+            className='mt-4 max-w-xl sm:mt-5'
+          />
+        </div>
+
+        <dl className='grid min-w-0 auto-cols-fr grid-flow-col divide-x divide-white/15 rounded-xl border border-white/15 bg-white/[0.07] lg:ml-auto lg:w-full lg:max-w-lg'>
+          {stats.map((stat) => (
+            <div
+              key={stat.label}
+              className='flex min-w-0 flex-col gap-1 px-2 py-2.5 sm:px-4 sm:py-4'
+            >
+              <dt className='order-2 text-[11px] leading-tight [overflow-wrap:anywhere] text-indigo-100/85 sm:text-xs'>
+                {stat.label}
+              </dt>
+              <dd className='text-lg leading-none font-semibold tracking-tight [overflow-wrap:anywhere] text-white tabular-nums sm:text-2xl lg:text-3xl'>
+                {formatNumber(stat.value, locale)}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
       {showScenes && (
         <div
-          className='mt-4 flex flex-wrap gap-1.5'
+          className='hover-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2.5 sm:flex-wrap sm:px-5'
           role='group'
           aria-label={t('Scenes')}
         >
           {props.scenes.map((scene) => {
             const active = scene.id === props.activeScene
-            // 0 个模型的场景留着（看得出「我们有这类目，只是还没有货」），
-            // 但点进去必然空态，所以不可点；当前选中的那个例外，否则退不回来。
-            const empty = scene.count === 0 && !active
+            const Icon = resolveSceneIcon(scene.icon)
+            const label = scene.translated ? scene.label : t(scene.label)
+
             return (
-              <button
+              <Button
                 key={scene.id}
                 type='button'
+                variant='ghost'
+                size='sm'
                 aria-pressed={active}
-                disabled={empty}
+                disabled={scene.id !== 'all' && scene.count === 0 && !active}
                 onClick={() => props.onSceneChange(scene.id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] transition-[background-color,border-color,color,transform,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100',
-                  active
-                    ? 'border-foreground bg-foreground text-background shadow-sm'
-                    : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:bg-muted/40 hover:text-foreground',
-                  empty &&
-                    'cursor-not-allowed opacity-40 hover:border-border/70 hover:text-muted-foreground'
-                )}
+                className='text-muted-foreground h-9 max-w-[90%] justify-start gap-1.5 rounded-lg px-2.5 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200'
+                title={label}
               >
-                {(() => {
-                  const Icon = resolveSceneIcon(scene.icon)
-                  return Icon ? <Icon className='size-3.5 opacity-80' /> : null
-                })()}
-                {scene.translated ? scene.label : t(scene.label)}
-                <span
-                  className={cn(
-                    'text-[10.5px] tabular-nums',
-                    active ? 'opacity-65' : 'text-muted-foreground/70'
-                  )}
-                >
-                  {scene.count}
+                {Icon && <Icon aria-hidden='true' className='size-3.5' />}
+                <span className='truncate'>{label}</span>{' '}
+                <span className='bg-foreground/5 rounded-md px-1.5 text-[11px] tabular-nums'>
+                  {formatNumber(scene.count, locale)}
                 </span>
-              </button>
+              </Button>
             )
           })}
         </div>

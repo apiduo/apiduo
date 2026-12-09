@@ -22,7 +22,12 @@
 # apiduo 早期加的，一直没进标记块（基线记 0），这次顺手补上欠账；不补，0 条
 # 路由的图片渠道会一直显示红色「未完成」，而弹窗里五个入口都在正常服务。
 # deleted +2 是同一函数整块包标记后，diff 对齐把两行旧注释算成了上游删除。
-files	272
-blocks	836
-added	12108
-deleted	3941
+# 2026-12-08 晚：模型广场（pricing）界面重构为共享 UI 原语并重排版面。
+# files +3：empty-state / loading-skeleton / pricing-controls.test 首次进入合并面。
+# blocks +3：两个组件整文件成块，加一条「复制视图链接」用例。
+# added +113：plaza-hero / index / pricing-sidebar 的版面重写与骨架屏，均落在上游
+# 组件文件里，没有可替代的新文件位置。deleted +89 是重写时替换掉的上游 JSX。
+files	275
+blocks	839
+added	12221
+deleted	4030

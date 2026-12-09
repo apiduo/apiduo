@@ -1,3 +1,4 @@
+// APIDUO:plaza:BEGIN
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -10,13 +11,29 @@ export interface LoadingSkeletonProps {
 export function LoadingSkeleton(props: LoadingSkeletonProps) {
   return (
     <div aria-busy='true'>
-      <div className='mx-auto mb-5 flex max-w-3xl flex-col items-center pt-5 sm:mb-10 sm:pt-10'>
-        <Skeleton className='h-[clamp(2.3rem,6.325vw,4.025rem)] w-48 max-w-full sm:w-64' />
-        <Skeleton className='mt-3 h-5 w-56 max-w-full sm:mt-4 sm:h-6' />
-        <Skeleton className='mt-2 h-5 w-full max-w-xl' />
-        <Skeleton className='mt-4 h-10 w-full max-w-2xl sm:mt-6' />
+      <div className='bg-card mb-4 overflow-hidden rounded-2xl border'>
+        <div className='grid items-center gap-5 bg-[#12172e] px-4 py-5 sm:px-8 sm:py-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] lg:px-9 lg:py-9'>
+          <div className='min-w-0'>
+            <Skeleton className='h-[clamp(2.1rem,4.5vw,3.6rem)] w-56 max-w-full bg-white/15' />
+            <Skeleton className='mt-3 h-4 w-full max-w-md bg-white/15' />
+            <Skeleton className='mt-4 h-11 w-full max-w-xl rounded-xl bg-white/15 sm:mt-5' />
+          </div>
+          <div className='grid grid-cols-4 gap-2 rounded-xl border border-white/15 bg-white/[0.07] p-2.5 sm:p-4'>
+            {Array.from({ length: 4 }, (_, index) => (
+              <div key={index} className='space-y-1.5'>
+                <Skeleton className='h-5 w-8 max-w-full bg-white/15 sm:h-7' />
+                <Skeleton className='h-3 w-12 max-w-full bg-white/15' />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className='flex gap-2 overflow-hidden px-3 py-2.5 sm:px-5'>
+          {Array.from({ length: 6 }, (_, index) => (
+            <Skeleton key={index} className='h-9 w-20 shrink-0 rounded-lg' />
+          ))}
+        </div>
       </div>
-      <div className='grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]'>
+      <div className='grid gap-4 xl:grid-cols-[216px_minmax(0,1fr)] xl:gap-5'>
         <div className='hidden self-start rounded-xl border p-3 xl:block'>
           <Skeleton className='mb-4 h-5 w-24' />
           {Array.from({ length: 5 }, (_, index) => (
@@ -56,7 +73,7 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
               ))}
             </div>
           ) : (
-            <div className='grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3'>
+            <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 sm:gap-4'>
               {Array.from({ length: 6 }, (_, index) => (
                 <Card key={index} className='gap-3'>
                   <CardHeader className='flex flex-row gap-3'>
@@ -114,3 +131,4 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
     </div>
   )
 }
+// APIDUO:plaza:END

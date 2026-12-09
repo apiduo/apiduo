@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { DiscountDelta } from '@/features/apiduo-discount/components/discount-delta'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
@@ -78,7 +79,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const groups = props.model.enable_groups || []
   const endpoints = props.model.supported_endpoint_types || []
   const modelIconKey = props.model.icon || props.model.vendor_icon
-  const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
+  const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 25) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(model)
   const billingTime = useBillingTime(model.billing_expr)
@@ -316,12 +317,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const isNew = isRecentRelease(props.model.release_date)
 
   return (
-    <Card className='group hover:ring-foreground/20 h-full min-w-0 gap-0 overflow-hidden py-0 transition-[box-shadow,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-lg motion-reduce:transition-none motion-reduce:hover:translate-y-0'>
-      <div className='flex flex-col gap-2.5 p-4 pb-3'>
+    <Card className='h-full min-w-0 gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'>
+      <div className='flex flex-1 flex-col gap-2.5 p-4 pb-3'>
         <div className='flex items-start gap-2.5'>
           <div
             aria-hidden
-            className='bg-muted/50 ring-foreground/5 flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl ring-1'
+            className='bg-muted/50 flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border'
           >
             {modelIcon || (
               <span className='text-muted-foreground text-xs font-bold'>
@@ -331,7 +332,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
           <div className='min-w-0 flex-1'>
             <h3
-              className='flex flex-wrap items-center gap-1.5 font-mono text-[15px] leading-snug font-semibold'
+              className='flex flex-wrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight'
               title={props.model.model_name}
             >
               <span className='line-clamp-2 [overflow-wrap:anywhere]'>
@@ -346,8 +347,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 </span>
               )}
               {isNew && (
-                <span className='bg-primary/10 text-primary rounded px-1 py-px text-[10px] font-semibold uppercase'>
-                  NEW
+                <span className='rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300'>
+                  {t('New')}
                 </span>
               )}
             </h3>
@@ -405,37 +406,34 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               )}
             </div>
           </div>
-          {props.onToggleCompare && kind === 'model' && (
-            <label
-              className='group/pick hover:bg-muted/60 mt-0.5 -mr-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors'
-              title={t('Add {{model}} to compare', {
-                model: props.model.model_name,
-              })}
-            >
-              <input
-                type='checkbox'
+          <div className='flex shrink-0 items-center gap-2'>
+            {props.onToggleCompare && kind === 'model' && (
+              <Checkbox
                 checked={props.compareSelected === true}
-                onChange={() =>
+                onCheckedChange={() =>
                   props.onToggleCompare?.(props.model.model_name || '')
                 }
                 aria-label={t('Compare {{model}}', {
                   model: props.model.model_name,
                 })}
-                className='border-border/80 text-primary focus-visible:ring-primary/40 accent-primary hover:border-foreground/40 size-[17px] cursor-pointer rounded-[5px] border transition-[border-color,transform] duration-150 active:scale-90'
+                title={t('Add {{model}} to compare', {
+                  model: props.model.model_name,
+                })}
+                className='size-[18px] cursor-pointer after:-inset-x-1.5'
               />
-            </label>
-          )}
-          <CopyButton
-            value={props.model.model_name}
-            tooltip={t('Copy model name')}
-            className='size-7'
-            iconClassName='size-3.5'
-          />
+            )}
+            <CopyButton
+              value={props.model.model_name}
+              tooltip={t('Copy model name')}
+              className='text-muted-foreground size-7'
+              iconClassName='size-3.5'
+            />
+          </div>
         </div>
 
         {/* 一句「暂无描述」乘以 71 张卡片只是噪音；留白交给下面的价格区。 */}
         {props.model.description && (
-          <p className='text-muted-foreground line-clamp-2 text-[12.5px] leading-[1.55] break-words'>
+          <p className='text-muted-foreground line-clamp-2 text-sm leading-relaxed [overflow-wrap:anywhere]'>
             {props.model.description}
           </p>
         )}
@@ -464,7 +462,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div
         role='group'
         aria-label={t('Pricing')}
-        className='bg-muted/25 mt-auto flex min-w-0 flex-col gap-1.5 border-t px-4 pt-3 pb-3'
+        className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5'
       >
         <div className='flex items-center justify-between gap-2'>
           <ModelBillingModeBadge model={props.model} appearance='caption' />
@@ -482,7 +480,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               ` · ${t('Not configured for some providers')}`}
           </span>
         )}
-        <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>
+        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-x-3 gap-y-2 [overflow-wrap:anywhere]'>
           {priceSummary}
         </div>
       </div>
@@ -490,7 +488,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       {(groups.length > 0 || endpoints.length > 0) && (
         <dl
           className={cn(
-            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pb-3 text-[11.5px]',
+            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs',
             (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
           )}
         >
@@ -535,13 +533,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </dl>
       )}
 
-      <div className='mt-auto border-t px-4 py-2.5'>
-        <ModelPerfBadge perf={props.perf} className='border-0 pt-0'>
-          <div className='flex items-center gap-1'>
+      <div className='mt-3 border-t px-3 py-2.5'>
+        <ModelPerfBadge
+          perf={props.perf}
+          className='flex-wrap gap-2 [&>dl]:flex-wrap [&>dl]:gap-x-3 [&>dl]:gap-y-1.5'
+        >
+          <div className='ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1'>
             <Button
               variant='ghost'
               size='sm'
-              className='h-7 px-2 text-xs'
+              className='h-8 px-1.5 text-xs'
               onClick={() => props.onClick(props.model.model_name || '')}
             >
               {t('Details')}
@@ -551,7 +552,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <Button
                 variant='secondary'
                 size='sm'
-                className='h-7 gap-1 rounded-full px-2.5 text-xs font-medium'
+                className='h-8 gap-1.5 rounded-lg bg-indigo-50 px-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25'
                 onClick={() => props.onOpenApi?.(props.model.model_name || '')}
               >
                 <Code2 aria-hidden className='size-3.5' />

@@ -646,71 +646,79 @@ function ModelHeader(props: { model: PricingModel; standalone?: boolean }) {
   const shareUrl = useModelShareUrl(model.model_name || '')
 
   return (
-    <header className='pb-4'>
-      <div className='flex items-center gap-2.5'>
-        {modelIcon}
-        <h1 className='font-mono text-xl font-bold tracking-tight sm:text-2xl'>
-          {model.model_name}
-        </h1>
-        <CopyButton
-          value={model.model_name || ''}
-          className='size-6'
-          iconClassName='size-3'
-          tooltip={t('Copy model name')}
-          successTooltip={t('Copied!')}
-          aria-label={t('Copy model name')}
-        />
-        <div className='ml-auto flex items-center gap-1'>
+    <header className='to-card rounded-xl border border-indigo-200/70 bg-linear-to-br from-indigo-50 p-4 sm:p-5 dark:border-indigo-400/25 dark:from-indigo-500/10'>
+      <div className='flex flex-wrap items-start gap-2.5'>
+        <div className='flex min-w-0 flex-1 basis-48 items-start gap-2.5'>
+          {modelIcon && (
+            <div
+              aria-hidden='true'
+              className='bg-card flex size-10 shrink-0 items-center justify-center rounded-xl border'
+            >
+              {modelIcon}
+            </div>
+          )}
+          <div className='min-w-0'>
+            <h1 className='text-xl leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl'>
+              {model.model_name}
+            </h1>
+            <div className='mt-1.5 flex flex-wrap items-center gap-1.5 text-xs'>
+              {model.vendor_name && (
+                <span className='text-muted-foreground [overflow-wrap:anywhere]'>
+                  {model.vendor_name}
+                </span>
+              )}
+              {model.license && (model.kind ?? 'model') === 'model' && (
+                <span
+                  className={cn(
+                    'rounded border px-1.5 py-0.5 text-[11px]',
+                    model.license === 'open'
+                      ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                      : 'border-border text-muted-foreground'
+                  )}
+                >
+                  {model.license === 'open'
+                    ? t('Open weights')
+                    : t('Closed weights')}
+                </span>
+              )}
+              <ModelBillingModeBadge model={model} />
+            </div>
+          </div>
+        </div>
+        <div className='ml-auto flex shrink-0 flex-wrap items-center gap-1'>
+          <CopyButton
+            value={model.model_name || ''}
+            className='size-8'
+            iconClassName='size-3.5'
+            tooltip={t('Copy model name')}
+            successTooltip={t('Copied!')}
+          />
           <CopyButton
             value={shareUrl}
-            className='size-7'
+            className='size-8'
             iconClassName='size-3.5'
             tooltip={t('Copy link to this model')}
             successTooltip={t('Copied!')}
-            aria-label={t('Copy link to this model')}
           />
           {!props.standalone && (
             <a
               href={shareUrl}
               target='_blank'
               rel='noreferrer'
+              aria-label={t('Open in new page')}
               className={cn(
                 buttonVariants({ variant: 'ghost', size: 'sm' }),
-                'text-muted-foreground hover:text-foreground h-7 gap-1 px-2 text-xs'
+                'text-muted-foreground hover:text-foreground h-8 gap-1 px-2 text-xs'
               )}
             >
-              <ExternalLink className='size-3.5' aria-hidden />
+              <ExternalLink className='size-3.5' aria-hidden='true' />
               <span className='hidden sm:inline'>{t('Open in new page')}</span>
             </a>
           )}
         </div>
       </div>
-      <div className='mt-1 flex flex-wrap items-center gap-1.5 text-xs'>
-        {model.vendor_name && (
-          <span className='text-muted-foreground'>{model.vendor_name}</span>
-        )}
-        {model.license && (model.kind ?? 'model') === 'model' && (
-          <>
-            <span className='text-muted-foreground/30'>·</span>
-            <span
-              className={cn(
-                'rounded border px-1 py-px text-[10px] leading-none',
-                model.license === 'open'
-                  ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                  : 'border-border/70 text-muted-foreground'
-              )}
-            >
-              {model.license === 'open'
-                ? t('Open weights')
-                : t('Closed weights')}
-            </span>
-          </>
-        )}
-        <span className='text-muted-foreground/30'>·</span>
-        <ModelBillingModeBadge model={model} />
-      </div>
       {description && (
-        <p className='text-muted-foreground mt-2 text-sm leading-relaxed'>
+        <p className='text-muted-foreground mt-3 text-sm leading-relaxed [overflow-wrap:anywhere]'>
           {description}
         </p>
       )}
@@ -1660,15 +1668,14 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
           : { defaultValue: 'overview' })}
         className='gap-4'
       >
-        {/* APIDUO:plaza:END */}
-        <TabsList className='bg-muted/60 grid w-full grid-cols-3 gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto'>
+        <TabsList className='bg-muted/55 grid w-full grid-cols-3 gap-1 rounded-xl border p-1 group-data-horizontal/tabs:h-auto'>
           {TAB_VALUES.map((value) => {
             const Icon = TAB_META[value].icon
             return (
               <TabsTrigger
                 key={value}
                 value={value}
-                className='h-8 min-w-0 gap-1.5 rounded-md px-3 text-xs sm:text-sm'
+                className='h-9 min-w-0 gap-1.5 rounded-lg px-2 text-xs sm:text-sm'
               >
                 <Icon className='size-3.5' />
                 <span className='truncate'>{t(TAB_META[value].labelKey)}</span>
@@ -1676,6 +1683,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             )
           })}
         </TabsList>
+        {/* APIDUO:plaza:END */}
 
         <TabsContent value='overview' className='space-y-6 outline-none'>
           <OverviewSummaryGrid model={props.model} />

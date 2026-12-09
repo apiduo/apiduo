@@ -367,6 +367,24 @@ describe('pricing controls', () => {
     expect(props.onSortChange).toHaveBeenCalledWith('input-price-low')
   })
 
+  // APIDUO:plaza-tests:BEGIN
+  it('copies the current address after the filters update the URL', async () => {
+    const originalUrl = window.location.href
+    const user = userEvent.setup()
+    render(<PricingToolbar {...toolbarProps()} />)
+
+    try {
+      window.history.replaceState(null, '', '/pricing?scene=image&group=vip')
+      await user.click(
+        screen.getByRole('button', { name: 'Copy link to this view' })
+      )
+      expect(await navigator.clipboard.readText()).toBe(window.location.href)
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
+    }
+  })
+  // APIDUO:plaza-tests:END
+
   it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {
     const props = toolbarProps()
     const user = userEvent.setup()
