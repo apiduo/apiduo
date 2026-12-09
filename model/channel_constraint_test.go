@@ -229,6 +229,12 @@ func TestChannelSatisfiesFilters(t *testing.T) {
 // a synchronous channel win would execute the image body as whatever that
 // channel's task plugin expects — a video job, in the sora mapping's case.
 func TestChannelSatisfiesFiltersBuiltInAsyncEndpoint(t *testing.T) {
+	// 开关默认就是开启，而前半段要验"关闭"时的行为：钉死它，不依赖
+	// common.LocalImageAsyncEnabled 的默认值——默认值随运维口径变，测试不该跟着变。
+	previous := apiduoLocalImageAsyncEnabled
+	apiduoLocalImageAsyncEnabled = func() bool { return false }
+	t.Cleanup(func() { apiduoLocalImageAsyncEnabled = previous })
+
 	async := &Channel{Id: 900101, Type: constant.ChannelTypeAdvancedAsync}
 	syncImage := &Channel{Id: 900102, Type: constant.ChannelTypeOpenAI}
 	// A vendor channel whose images live on its own endpoint. It is the reason
@@ -251,9 +257,7 @@ func TestChannelSatisfiesFiltersBuiltInAsyncEndpoint(t *testing.T) {
 
 	// 本地执行打开后，任何渠道都可以接：能不能真的发出一次图像请求，由提交时
 	// 构造 URL 判定，不在这里按类型猜。
-	previous := apiduoLocalImageAsyncEnabled
 	apiduoLocalImageAsyncEnabled = func() bool { return true }
-	t.Cleanup(func() { apiduoLocalImageAsyncEnabled = previous })
 
 	for _, ch := range []*Channel{syncImage, doubao} {
 		ok, kind = ChannelSatisfiesFilters(ch, "flux-3", asyncFilters)
