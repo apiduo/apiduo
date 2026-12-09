@@ -60,10 +60,17 @@ function SheetContent({
   children,
   side = 'right',
   showCloseButton = true,
+  // APIDUO:i18n:BEGIN
+  closeLabel = 'Close',
+  // APIDUO:i18n:END
   ...props
 }: SheetPrimitive.Popup.Props & {
   side?: 'top' | 'right' | 'bottom' | 'left'
   showCloseButton?: boolean
+  // APIDUO:i18n:BEGIN
+  /** Accessible name of the built-in close button; English unless the caller translates it. */
+  closeLabel?: string
+  // APIDUO:i18n:END
 }) {
   // Side-specific classes are emitted via JS conditionals (rather than
   // `data-[side=*]:` variants) so consumer-provided width overrides such as
@@ -103,7 +110,9 @@ function SheetContent({
             }
           >
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-            <span className='sr-only'>Close</span>
+            {/* APIDUO:i18n:BEGIN */}
+            <span className='sr-only'>{closeLabel}</span>
+            {/* APIDUO:i18n:END */}
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Popup>
