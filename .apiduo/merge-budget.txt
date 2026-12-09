@@ -27,6 +27,10 @@
 # blocks +3：两个组件整文件成块，加一条「复制视图链接」用例。
 # added +113：plaza-hero / index / pricing-sidebar 的版面重写与骨架屏，均落在上游
 # 组件文件里，没有可替代的新文件位置。deleted +89 是重写时替换掉的上游 JSX。
+# 2026-12-09 深夜（补）：同步桥查询预算只截断查询，终态结算与转存改用
+# context.WithoutCancel —— 否则恰好卡在 deadline 的终态会留下「任务成功、
+# 差额没结」。blocks +1 / added +11 / deleted +1，全在 task_polling.go 的
+# 终态收尾处，没有新文件可放。
 # 2026-12-09 深夜：渠道 58/8001 架构评审第一批（三项）。
 # ① 步骤选路前按能力过滤：dto 加 FilterImageStepSupport、model 加判定与
 #   filterEvalOrder 条目、运行期与保存校验带过滤（blocks +3 / added +~60）；
@@ -45,6 +49,6 @@
 # files +1 是 ui/sheet.tsx 首次进入合并面；blocks +4 是三处最小标记与抽屉传参；
 # added +13 / deleted +1 是 prop 默认值、类型注释与那行 sr-only 的替换。
 files	276
-blocks	859
-added	12408
-deleted	4033
+blocks	860
+added	12419
+deleted	4034

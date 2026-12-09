@@ -886,11 +886,17 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 
 	if shouldFinalizeBilling {
-		finalizeTerminalTask(ctx, adaptor, task, taskResult)
+		/* APIDUO:sync-bridge-budget:BEGIN */
+		// 查询预算只该截断查询。终态已经拿到，结算（差额补扣/退还）与产物
+		// 转存必须继续：同步桥的 ctx 带截止时间，若直接在结算上复用，恰好
+		// 在 deadline 前返回的终态会留下「任务成功、差额没结」的账。
+		terminalCtx := context.WithoutCancel(ctx)
+		finalizeTerminalTask(terminalCtx, adaptor, task, taskResult)
+		/* APIDUO:sync-bridge-budget:END */
 		/* APIDUO:task-image-artifact:BEGIN */
 		// 终态与结算都已落定，再尝试把图片产物换成本渠道的存储地址。
 		// 失败、超时、未配置都保留上游原链，任务状态不回退。
-		PersistImageTaskResultURL(ctx, task)
+		PersistImageTaskResultURL(terminalCtx, task)
 		/* APIDUO:task-image-artifact:END */
 	}
 
