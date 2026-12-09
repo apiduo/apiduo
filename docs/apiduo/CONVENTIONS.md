@@ -123,6 +123,8 @@ gofmt 把「空行分隔的连续行」当作一个对齐组。把一个新条�
 ## 相关文档
 
 - `docs/apiduo/repo-blueprint.md` — **总纲**：第一性原理、分层归属、接口契约、成本指标、路线图
+- `docs/apiduo/request-forwarding-flow.md` — 请求转发链路：入口中间件顺序、Distribute 选路、
+  `controller.Relay` 重试循环、预扣/结算、三条典型入口、任务型端点差异、定制点落位
 - `docs/apiduo/module-isolation-plan.md` — 上游同步的成本模型、挂接点分档与预算规则
 - `docs/apiduo/endpoint-registry-design.md` — 无 model 端点的路由表、files 的 purpose 归属、新增端点手册
 - `.apiduo/merge-budget.txt` — 合并面预算基线，由 `go run ./tools/markercheck -cost` 校验

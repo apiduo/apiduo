@@ -23,6 +23,9 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 - `tokenkit/` is an independent Go module for text and image token counting and estimation; request parsing, file loading, and billing stay in the host.
 - JavaScript task plugins live in `plugins/tasks/`, run through `pkg/jsplugin/`, and integrate with host task polling and settlement.
 - `web/` is the React frontend (see `web/AGENTS.md`); `electron/` is the desktop wrapper.
+<!-- APIDUO:docs:BEGIN -->
+- `docs/apiduo/request-forwarding-flow.md` traces a request from route registration through channel selection, billing and task polling. Read it before changing anything under `router/`, `middleware/distributor.go`, `controller/relay.go` or `relay/`.
+<!-- APIDUO:docs:END -->
 
 ## Internationalization (i18n)
 
