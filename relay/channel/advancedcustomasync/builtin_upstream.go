@@ -132,7 +132,11 @@ func builtinErrorCode(err error) string {
 }
 
 // fetchBuiltinTask 用驱动构造的查询请求去轮询。
-func (a *Adaptor) fetchBuiltinTask(config *kitdto.AdvancedAsyncConfig, key, taskID, proxy string) (*http.Response, error) {
+// APIDUO:sync-bridge-budget:BEGIN
+// ctx 由调用方决定：后台轮询传 Background（任务已提交并计费，不能因为一次
+// 查询被取消就放弃），同步桥传自己的等待预算，让慢查询跟着截止时间结束。
+func (a *Adaptor) fetchBuiltinTask(ctx context.Context, config *kitdto.AdvancedAsyncConfig, key, taskID, proxy string) (*http.Response, error) {
+	// APIDUO:sync-bridge-budget:END
 	prepared, err := asyncdriver.PrepareOne(config.Upstream, config.UpstreamConfig)
 	if err != nil {
 		return nil, err
@@ -141,13 +145,11 @@ func (a *Adaptor) fetchBuiltinTask(config *kitdto.AdvancedAsyncConfig, key, task
 	if !ok {
 		return nil, fmt.Errorf("upstream %q needs a channel key of the form secretId|secretKey", config.Upstream)
 	}
-	// 轮询发生在后台，没有客户端 ctx：任务已经提交并计费，不能因为
-	// 某次轮询被取消就放弃这个任务。
-	request, err := prepared.Driver.Query(context.Background(), taskID, creds)
+	request, err := prepared.Driver.Query(ctx, taskID, creds)
 	if err != nil {
 		return nil, err
 	}
-	httpRequest, err := http.NewRequest(request.Method, request.URL, bytes.NewReader(request.Body))
+	httpRequest, err := http.NewRequestWithContext(ctx, request.Method, request.URL, bytes.NewReader(request.Body))
 	if err != nil {
 		return nil, err
 	}

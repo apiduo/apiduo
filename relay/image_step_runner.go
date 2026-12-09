@@ -15,6 +15,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	// APIDUO:image-step-support:BEGIN
+	channelconstraints "github.com/QuantumNous/new-api/dto"
+	// APIDUO:image-step-support:END
+
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -55,7 +59,14 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 	if group == "" {
 		group = parent.UsingGroup
 	}
-	channel, err := model.GetRandomSatisfiedChannel(group, modelName, 0, nil)
+	// APIDUO:image-step-support:BEGIN
+	// Filter before sampling: a mixed pool used to be sampled first and
+	// validated second, so a higher-priority channel that cannot run a step
+	// could win after the base image had already been generated and billed.
+	channel, err := model.GetRandomSatisfiedChannel(group, modelName, 0, []channelconstraints.ChannelFilter{
+		{Kind: channelconstraints.FilterImageStepSupport},
+	})
+	// APIDUO:image-step-support:END
 	if err != nil {
 		return "", fmt.Errorf("image enhance step %q: %w", modelName, err)
 	}
@@ -92,6 +103,10 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 	stepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c := newImageStepContext(stepCtx, channel, key, keyIndex, modelName, rawRequest)
+	// 内部上下文不走公网的 body_cleanup 中间件：图片协议 adaptor 会在它上面
+	// 建 BodyStorage（磁盘缓存开启且输入是大 data URI 时落临时文件）。不在这里
+	// 释放，连续大图步骤会留下文件和未归零的缓存计数。
+	defer common.CleanupBodyStorage(c)
 
 	request := &dto.ImageRequest{
 		Model:  modelName,

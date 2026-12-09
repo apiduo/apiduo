@@ -1,9 +1,13 @@
 package controller
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	// APIDUO:image-step-support:BEGIN
+	channelconstraints "github.com/QuantumNous/new-api/dto"
+	// APIDUO:image-step-support:END
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 )
@@ -33,7 +37,13 @@ func validateImageEnhanceSteps(channel *model.Channel) error {
 		if name == "" {
 			continue
 		}
-		if own[name] {
+		declared := strings.TrimSpace(step.Group)
+		// APIDUO:image-step-support:BEGIN
+		// 自身模型只在「步骤没声明别组」时才算命中。声明了另一个组却因为
+		// 模型名出现在本渠道就跳过查询，保存会通过，运行时那一步必然失败 ——
+		// 而且是在基座出图并计费之后。
+		if own[name] && (declared == "" || slices.Contains(channelGroups, declared)) {
+			// APIDUO:image-step-support:END
 			// 与运行期同一条判据：没配内置驱动的任务渠道拿不到同步产物。
 			if err := relay.ImageStepChannelSupport(name, channel); err != nil {
 				return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
@@ -41,11 +51,17 @@ func validateImageEnhanceSteps(channel *model.Channel) error {
 			continue
 		}
 		groups := channelGroups
-		if declared := strings.TrimSpace(step.Group); declared != "" {
+		if declared != "" {
 			groups = []string{declared}
 		}
 		for _, group := range groups {
-			selected, err := model.GetRandomSatisfiedChannel(group, name, 0, nil)
+			// APIDUO:image-step-support:BEGIN
+			// 先按可执行能力过滤再抽选：合格候选可能优先级更低，不过滤就会
+			// 抽到一个跑不了的渠道。
+			selected, err := model.GetRandomSatisfiedChannel(group, name, 0, []channelconstraints.ChannelFilter{
+				{Kind: channelconstraints.FilterImageStepSupport},
+			})
+			// APIDUO:image-step-support:END
 			if err != nil {
 				return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
 			}

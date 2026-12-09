@@ -2,6 +2,9 @@ package model
 
 import (
 	"slices"
+	// APIDUO:image-step-support:BEGIN
+	"strings"
+	// APIDUO:image-step-support:END
 
 /* APIDUO:async:BEGIN */
 	"github.com/QuantumNous/new-api/common"
@@ -23,6 +26,11 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	// letting a synchronous channel into the candidate set at all.
 	dto.FilterChannelTypes,
 	// APIDUO:sync-bridge:END
+	// APIDUO:image-step-support:BEGIN
+	// Before the path filter: the enhance step never goes through the route
+	// layer, so a channel that cannot run it must not be sampled at all.
+	dto.FilterImageStepSupport,
+	// APIDUO:image-step-support:END
 	dto.FilterRequestPath,
 	dto.FilterTaskPluginEndpoint,
 	dto.FilterTaskPluginIdentity,
@@ -116,6 +124,10 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 /* APIDUO:async:BEGIN */
 	case dto.FilterChannelTypes:
 		return slices.Contains(filter.ChannelTypes, ch.Type)
+	// APIDUO:image-step-support:BEGIN
+	case dto.FilterImageStepSupport:
+		return imageStepCapableChannel(ch)
+	// APIDUO:image-step-support:END
 	case dto.FilterExcludeChannels:
 		// APIDUO:exclude-channels:BEGIN
 		return !slices.Contains(filter.ExcludeChannelIDs, ch.Id)
@@ -251,3 +263,24 @@ func providerChannelServes(ch *Channel, requestPath, modelName string) bool {
 	_, ok = plugin.Meta.RelayRoute(requestPath, modelName)
 	return ok
 }
+
+// APIDUO:image-step-support:BEGIN
+// imageStepCapableChannel reports whether one channel can execute an image
+// enhance step.
+//
+// A synchronous channel can. An advanced-async channel only when it declares a
+// built-in upstream driver: the step drives submit/poll itself and never goes
+// through the route-level sync bridge, so a channel that only has the bridge
+// can answer a client request but not an internal step.
+func imageStepCapableChannel(ch *Channel) bool {
+	if ch == nil {
+		return false
+	}
+	if ch.Type != constant.ChannelTypeAdvancedAsync {
+		return true
+	}
+	config := ch.GetOtherSettings().AdvancedAsync
+	return config != nil && strings.TrimSpace(config.Upstream) != ""
+}
+
+// APIDUO:image-step-support:END

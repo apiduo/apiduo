@@ -6,9 +6,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
-/* APIDUO:async:BEGIN */
+	/* APIDUO:async:BEGIN */
 	"github.com/QuantumNous/new-api/pkg/endpoint"
-/* APIDUO:async:END */
+	/* APIDUO:async:END */
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
@@ -302,6 +302,7 @@ func TestTaskPluginChannelResponsesWebSocket(t *testing.T) {
 	ok, _ = ChannelSatisfiesFilters(channel("ws-missing", true), "m1", filters)
 	assert.False(t, ok)
 }
+
 /* APIDUO:async:BEGIN */
 
 // 排除过滤器：任务重试时要能说「不要再是这一条」。
@@ -321,6 +322,7 @@ func TestChannelSatisfiesFiltersExcludeChannels(t *testing.T) {
 	ok, _ = ChannelSatisfiesFilters(first, "m", []dto.ChannelFilter{{Kind: dto.FilterExcludeChannels}})
 	assert.True(t, ok)
 }
+
 /* APIDUO:async:END */
 
 /* APIDUO:sync-bridge:BEGIN */
@@ -370,3 +372,29 @@ func TestChannelSatisfiesFiltersSyncBridge(t *testing.T) {
 }
 
 /* APIDUO:sync-bridge:END */
+
+/* APIDUO:image-step-support:BEGIN */
+// 编排的一步不能落到「只有同步桥、没有内置驱动」的 8001 上：内部调用不经过
+// 路由层，选到它只能在基座出图并计费之后失败。
+func TestChannelSatisfiesFiltersImageStepSupport(t *testing.T) {
+	filters := []dto.ChannelFilter{{Kind: dto.FilterImageStepSupport}}
+
+	syncChannel := &Channel{Id: 900301, Type: constant.ChannelTypeOpenAI}
+	ok, kind := ChannelSatisfiesFilters(syncChannel, "flux-3", filters)
+	require.True(t, ok)
+	assert.Equal(t, dto.ChannelFilterKind(""), kind)
+
+	noDriver := &Channel{Id: 900302, Type: constant.ChannelTypeAdvancedAsync}
+	noDriver.OtherSettings = `{"advanced_async":{"protocol":"images"}}`
+	ok, kind = ChannelSatisfiesFilters(noDriver, "flux-3", filters)
+	assert.False(t, ok, "没有内置驱动的 8001 不能当编排的一步")
+	assert.Equal(t, dto.FilterImageStepSupport, kind)
+
+	withDriver := &Channel{Id: 900303, Type: constant.ChannelTypeAdvancedAsync}
+	withDriver.OtherSettings = `{"advanced_async":{"protocol":"images","upstream":"mps"}}`
+	ok, kind = ChannelSatisfiesFilters(withDriver, "flux-3", filters)
+	assert.True(t, ok)
+	assert.Equal(t, dto.ChannelFilterKind(""), kind)
+}
+
+/* APIDUO:image-step-support:END */

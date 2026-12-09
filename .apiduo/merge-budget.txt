@@ -27,11 +27,24 @@
 # blocks +3：两个组件整文件成块，加一条「复制视图链接」用例。
 # added +113：plaza-hero / index / pricing-sidebar 的版面重写与骨架屏，均落在上游
 # 组件文件里，没有可替代的新文件位置。deleted +89 是重写时替换掉的上游 JSX。
+# 2026-12-09 深夜：渠道 58/8001 架构评审第一批（三项）。
+# ① 步骤选路前按能力过滤：dto 加 FilterImageStepSupport、model 加判定与
+#   filterEvalOrder 条目、运行期与保存校验带过滤（blocks +3 / added +~60）；
+# ② 同步桥预算覆盖查询：task_polling 加可选 ContextTaskPollingAdaptor、取消
+#   不记失败，8001 adaptor 与内置驱动查询接 ctx（blocks +3 / added +~45）；
+# ③ 内部步骤释放 BodyStorage：image_step_runner 一行 defer（blocks +1）。
+# 这些挂接点都在上游状态机与选路器内部，没有可替代的新文件位置。
+# 2026-12-09 晚：异步任务产物转存 + 本地重放请求归一。
+# 转存挂在任务终态之后：轮询单条/批量、提交即终态、本地 worker 各一处；
+# 本地重放补 response_format=url（同步 canonical 的口径）；抓取校验器接受
+# 调用方 ctx，任务超时不再把共享存储目标打进冷却。
+# blocks +6 / added +49 / deleted +1 全是上游状态机里的挂接点，没有可替代的
+# 新文件位置：转存必须发生在 CAS 与结算之后，请求归一必须发生在重放之前。
 # 2026-12-09 上午：抽屉关闭按钮的可访问名称可翻译。
 # 共享 SheetContent 加 closeLabel（不传仍是 Close），详情抽屉传 t('Close')。
 # files +1 是 ui/sheet.tsx 首次进入合并面；blocks +4 是三处最小标记与抽屉传参；
 # added +13 / deleted +1 是 prop 默认值、类型注释与那行 sr-only 的替换。
 files	276
-blocks	843
-added	12234
-deleted	4031
+blocks	859
+added	12408
+deleted	4033

@@ -55,6 +55,18 @@ const (
 	// would be handed to whatever plugin claims that channel type.
 	FilterChannelTypes ChannelFilterKind = "channel_type"
 	// APIDUO:sync-bridge:END
+	// APIDUO:image-step-support:BEGIN
+	// FilterImageStepSupport narrows selection to channels that can execute one
+	// image enhance step. Every synchronous channel qualifies; an advanced-async
+	// channel qualifies only with a built-in upstream driver, because a step
+	// never passes through the route-level sync bridge.
+	//
+	// Filtering before selection is the point: a pool that mixes capable and
+	// incapable channels used to be sampled first and validated second, so an
+	// incompatible channel with higher priority could win and fail after the
+	// base image had already been generated and billed.
+	FilterImageStepSupport ChannelFilterKind = "image_step_support"
+	// APIDUO:image-step-support:END
 )
 
 type ChannelFilter struct {

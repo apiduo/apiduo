@@ -2,6 +2,9 @@ package advancedcustomasync
 
 import (
 	"bytes"
+	// APIDUO:sync-bridge-budget:BEGIN
+	"context"
+	// APIDUO:sync-bridge-budget:END
 	"fmt"
 	"io"
 	"net/http"
@@ -516,6 +519,20 @@ func (a *Adaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relay
 
 // FetchTask polls the vendor query endpoint with the configuration's auth.
 func (a *Adaptor) FetchTask(baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
+	// APIDUO:sync-bridge-budget:BEGIN
+	// Background keeps the background poller's behavior: a task already
+	// submitted and charged must not be abandoned because one query was
+	// cancelled. The bridge passes its own budget through the context-aware
+	// variant below.
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, task, proxy)
+	// APIDUO:sync-bridge-budget:END
+}
+
+// APIDUO:sync-bridge-budget:BEGIN
+// FetchTaskWithContext is the query used by callers that own a deadline: the
+// synchronous bridge waits for this task inside a client request, so the
+// outbound query must stop when the wait budget expires.
+func (a *Adaptor) FetchTaskWithContext(ctx context.Context, baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
 	config, err := a.taskConfig(task)
 	if err != nil {
 		return nil, err
@@ -529,7 +546,7 @@ func (a *Adaptor) FetchTask(baseURL, key string, task *model.Task, proxy string)
 	}
 	// APIDUO:builtin-upstream:BEGIN
 	if strings.TrimSpace(config.Upstream) != "" {
-		return a.fetchBuiltinTask(config, key, taskID, proxy)
+		return a.fetchBuiltinTask(ctx, config, key, taskID, proxy)
 	}
 	// APIDUO:builtin-upstream:END
 	target, err := buildQueryURL(baseURL, config.Query, taskID)
@@ -540,7 +557,7 @@ func (a *Adaptor) FetchTask(baseURL, key string, task *model.Task, proxy string)
 	if method == "" {
 		method = http.MethodGet
 	}
-	request, err := http.NewRequest(method, target, nil)
+	request, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -553,6 +570,8 @@ func (a *Adaptor) FetchTask(baseURL, key string, task *model.Task, proxy string)
 	}
 	return client.Do(request)
 }
+
+// APIDUO:sync-bridge-budget:END
 
 // ParseTaskResult maps the vendor reply onto the gateway task state machine.
 func (a *Adaptor) ParseTaskResult(task *model.Task, resp *http.Response, respBody []byte) (*relaycommon.TaskInfo, error) {

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -170,9 +171,18 @@ func apiduoSyncBridgeWait(c *gin.Context, task *model.Task, config *relaydto.Adv
 		case <-timer.C:
 		}
 		polls++
-		if err := service.PollTaskOnce(ctx, latest); err != nil {
+		// 本次查询只能用掉剩余预算：否则最后一个 timer 到期后仍会再发一次
+		// 上游查询，响应和渠道槽位都会晚于配置的等待时间才释放。
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		pollCtx, cancelPoll := context.WithTimeout(ctx, remaining)
+		pollErr := service.PollTaskOnce(pollCtx, latest)
+		cancelPoll()
+		if pollErr != nil && pollCtx.Err() == nil {
 			logger.LogWarn(ctx, common.LogText(
-				"sync bridge task=%s poll %d failed: %s", latest.TaskID, polls, err.Error(),
+				"sync bridge task=%s poll %d failed: %s", latest.TaskID, polls, pollErr.Error(),
 			))
 		}
 		// Re-read the row before the next decision: the poller writes the
