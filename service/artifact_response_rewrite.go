@@ -226,7 +226,7 @@ func storeBase64Artifact(ctx context.Context, channelID int, raw string) (any, b
 // storeRemoteArtifact downloads a referenced object, stores it, and hands back
 // the stored address.
 func storeRemoteArtifact(ctx context.Context, channelID int, raw string) (any, bool) {
-	if _, err := artifactFetchURLValidator(raw); err != nil {
+	if _, err := artifactFetchURLValidator(ctx, raw); err != nil {
 		// A private or malformed address is left untouched: refusing to fetch it
 		// is the point, and the upstream link keeps working for the client.
 		return raw, false
@@ -297,7 +297,7 @@ func FetchArtifactBytesWith(ctx context.Context, raw string, fetch func(context.
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	if _, err := artifactFetchURLValidator(raw); err != nil {
+	if _, err := artifactFetchURLValidator(ctx, raw); err != nil {
 		return nil, "", err
 	}
 	scope, _ := ctx.Value(artifactFetchScopeKey{}).(*artifactFetchScope)
@@ -357,7 +357,8 @@ func FetchArtifactBytesWith(ctx context.Context, raw string, fetch func(context.
 
 // persistAndDescribe stores the bytes and returns the address to write back.
 func persistAndDescribe(ctx context.Context, channelID int, data []byte, contentType, original string) (any, bool) {
-	stored, err := PersistArtifactBytes(ctx, channelID, artifactObjectKey(data, contentType), contentType, data)
+	key, storedType := ResponseArtifactObjectKey(data, contentType, ArtifactKindAuto)
+	stored, err := PersistArtifactBytes(ctx, channelID, key, storedType, data)
 	if err != nil || stored == nil || stored.URL == "" {
 		if err != nil && !errors.Is(err, ErrTaskArtifactStoreDisabled) {
 			common.SysError(common.LogText("artifact response rewrite failed to store object: %v", err))
@@ -633,7 +634,7 @@ var artifactFetchClient = &http.Client{
 		}
 		// Every hop is validated: a public URL must not bounce into the private
 		// network, which is the classic way around an initial check.
-		_, err := artifactFetchURLValidator(request.URL.String())
+		_, err := artifactFetchURLValidator(request.Context(), request.URL.String())
 		return err
 	},
 }
@@ -646,7 +647,7 @@ var artifactFetchClient = &http.Client{
 // in production replaces it.
 var artifactFetchURLValidator = validateArtifactFetchURL
 
-func validateArtifactFetchURL(rawURL string) (*url.URL, error) {
+func validateArtifactFetchURL(ctx context.Context, rawURL string) (*url.URL, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
@@ -659,7 +660,10 @@ func validateArtifactFetchURL(rawURL string) (*url.URL, error) {
 		return nil, errors.New("missing host")
 	}
 
-	addresses, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -676,12 +680,49 @@ func validateArtifactFetchURL(rawURL string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// artifactObjectKey derives the key from the content, so the same image served
-// twice lands on one object instead of accumulating duplicates.
-func artifactObjectKey(data []byte, contentType string) string {
+// ArtifactKind 说明一份产物是什么，决定它进哪个目录分区。
+type ArtifactKind int
+
+const (
+	// ArtifactKindAuto 由字节和声明类型判断，识别为图片才进 images/。
+	ArtifactKindAuto ArtifactKind = iota
+	// ArtifactKindImage 调用方已确认这是图片产物（图片生成端点、图片任务）。
+	ArtifactKindImage
+)
+
+// 日期分区固定用北京时间，不跟容器时区走：日期边界就是生命周期规则的边界，
+// 两台实例 TZ 不同会让同一天落进两个目录；固定偏移也省掉 tzdata 依赖。
+var artifactDateZone = time.FixedZone("CST", 8*3600)
+
+// artifactKeyNow 是日期分区的时钟接缝，测试用它固定日期；生产不改写。
+var artifactKeyNow = time.Now
+
+// ResponseArtifactObjectKey 返回一份产物应写入的对象 key 与 Content-Type。
+//
+// 两者出自同一次判定：同一份字节经 base64、经上游链接、经通用响应改写器都得到
+// 同一个地址，不会因为上游把 PNG 标成 image/jpeg 就分裂成两个对象。
+func ResponseArtifactObjectKey(data []byte, declaredType string, kind ArtifactKind) (key, contentType string) {
+	sniffed := sniffContentType(data)
+	storedType := contentTypeFor(declaredType, data)
+	switch {
+	case strings.HasPrefix(sniffed, "image/"):
+		contentType = sniffed
+	case strings.HasPrefix(storedType, "image/"):
+		contentType = storedType
+	case kind == ArtifactKindImage:
+		contentType = "image/png"
+	default:
+		contentType = storedType
+	}
+
+	dir := "response"
+	if strings.HasPrefix(contentType, "image/") {
+		dir = "images"
+	}
 	digest := sha256.Sum256(data)
-	return "response/" + time.Now().Format("2006/01/02") + "/" +
+	key = dir + "/" + artifactKeyNow().In(artifactDateZone).Format("2006/01/02") + "/" +
 		hex.EncodeToString(digest[:16]) + artifactExtension(contentType, data)
+	return key, contentType
 }
 
 var artifactExtensionByType = map[string]string{
@@ -697,11 +738,20 @@ var artifactExtensionByType = map[string]string{
 }
 
 func artifactExtension(contentType string, data []byte) string {
-	base := strings.TrimSpace(strings.Split(contentType, ";")[0])
-	if extension, ok := artifactExtensionByType[strings.ToLower(base)]; ok {
+	base, _, _ := strings.Cut(contentType, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	if extension, ok := artifactExtensionByType[base]; ok {
 		return extension
 	}
-	return artifactExtensionByType[sniffContentType(data)]
+	// 表外的图片类型按子类型命名，但带 "+" 的（svg+xml 这类）会产生非法
+	// 扩展名；它们在表里有明确后缀，走到这里只可能是新格式，交给字节兜底。
+	if subtype, ok := strings.CutPrefix(base, "image/"); ok && !strings.Contains(subtype, "+") {
+		return "." + subtype
+	}
+	if extension, ok := artifactExtensionByType[sniffContentType(data)]; ok {
+		return extension
+	}
+	return ".bin"
 }
 
 // sniffContentType identifies the common media formats from their magic bytes.

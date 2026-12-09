@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	// APIDUO:local-body:BEGIN
+	"github.com/QuantumNous/new-api/constant"
+	// APIDUO:local-body:END
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -248,9 +250,11 @@ func apiduoRunLocalTask(ctx context.Context, task *model.Task) {
 
 // apiduoLocalImageResultURL reads the image address out of the vendor reply.
 //
-// Only a URL is accepted. Inlining base64 would put the bytes into the task row
-// and then into every poll response, so a vendor configured to answer that way
-// is reported as a configuration problem instead of silently stored.
+// A URL wins even when another entry carries inline data: the task contract
+// delivers a link, and one usable link is enough. A reply that only carries
+// base64 stays a configuration error — accepting it would put the bytes into
+// the task row and into every poll response, and the local path has no
+// storage step that could turn it into a URL.
 func apiduoLocalImageResultURL(payload []byte) (string, error) {
 	var decoded struct {
 		Data []struct {
@@ -258,16 +262,18 @@ func apiduoLocalImageResultURL(payload []byte) (string, error) {
 			B64 string `json:"b64_json"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(payload, &decoded); err != nil {
+	if err := common.Unmarshal(payload, &decoded); err != nil {
 		return "", fmt.Errorf("upstream did not return valid JSON")
 	}
+	hasInline := false
 	for _, item := range decoded.Data {
-		if strings.TrimSpace(item.B64) != "" && strings.TrimSpace(item.URL) == "" {
-			return "", fmt.Errorf("upstream returned inline base64; this channel needs a URL response")
-		}
 		if url := strings.TrimSpace(item.URL); url != "" {
 			return urlguard.ValidateTaskResultURL(url)
 		}
+		hasInline = hasInline || strings.TrimSpace(item.B64) != ""
+	}
+	if hasInline {
+		return "", fmt.Errorf("upstream returned inline base64; this channel needs a URL response")
 	}
 	return "", fmt.Errorf("upstream reported success without an image url")
 }
@@ -281,7 +287,13 @@ func apiduoSucceedLocalTask(ctx context.Context, task *model.Task, resultURL str
 	won, err := task.UpdateWithStatus(from)
 	if err != nil || !won {
 		logger.LogWarn(ctx, common.LogText("local image task %s changed state before it could be completed", task.TaskID))
+		return
 	}
+	// APIDUO:task-image-artifact:BEGIN
+	// 与轮询路径同一件事：任务已成功落库，再尝试把上游产物换成本渠道的
+	// 存储地址。失败保留原链，任务状态与退款都不受影响。
+	PersistImageTaskResultURL(ctx, task)
+	// APIDUO:task-image-artifact:END
 }
 
 // apiduoFailLocalTask marks the task failed and refunds it.
@@ -738,18 +750,41 @@ func apiduoLocalImageAsyncRetryAfter(raw string) time.Duration {
 // RebuildLocalImageBody rewrites the one member a model mapping changes and
 // leaves every other byte's meaning intact.
 //
-// Decoded with UseNumber: a body carries interleaved integers (seeds, counts,
+// Decoded through RawMessage: a body carries interleaved values (seeds, counts,
 // ids) that float64 would round, and a silently altered seed is a different
-// image request.
+// image request. Re-encoding a raw message returns the exact bytes it held.
 func RebuildLocalImageBody(raw []byte, model string) ([]byte, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var payload map[string]any
-	if err := decoder.Decode(&payload); err != nil {
+	return rebuildLocalImageBody(raw, &model, true)
+}
+
+// rebuildLocalImageBody prepares one replay body for a channel.
+//
+// normalizeFormat mirrors the synchronous Images contract: a format that is
+// not exactly b64_json is delivered as url. Without it the upstream falls back
+// to its own default (usually b64_json), which the local task cannot deliver.
+// A caller that names b64_json keeps it untouched.
+func rebuildLocalImageBody(raw []byte, upstreamModel *string, normalizeFormat bool) ([]byte, error) {
+	var payload map[string]common.RawMessage
+	if err := common.Unmarshal(raw, &payload); err != nil {
 		return nil, err
 	}
-	payload["model"] = model
-	return json.Marshal(payload)
+	if payload == nil {
+		return nil, errors.New("image request body must be a JSON object")
+	}
+	if upstreamModel != nil {
+		encoded, err := common.Marshal(*upstreamModel)
+		if err != nil {
+			return nil, err
+		}
+		payload["model"] = encoded
+	}
+	if normalizeFormat {
+		var format string
+		if err := common.Unmarshal(payload["response_format"], &format); err != nil || format != "b64_json" {
+			payload["response_format"] = common.RawMessage(`"url"`)
+		}
+	}
+	return common.Marshal(payload)
 }
 
 // apiduoLocalImageBody prepares the stored client request for one channel.
@@ -762,10 +797,26 @@ func RebuildLocalImageBody(raw []byte, model string) ([]byte, error) {
 func apiduoLocalImageBody(channel *model.Channel, task *model.Task) ([]byte, string, error) {
 	snapshot := task.PrivateData.Execution
 	origin := snapshot.OriginRequest
+	// The synchronous Images layer decides the response format from the channel
+	// shape, not from the client body. Replay has to make the same decision: a
+	// native Gemini/Vertex/Ark channel is not an OpenAI Images endpoint and must
+	// not receive an OpenAI-only field.
+	normalizeFormat := channel.Type != constant.ChannelTypeGemini &&
+		channel.Type != constant.ChannelTypeVertexAi &&
+		channel.Type != constant.ChannelTypeVolcEngine &&
+		channel.Type != constant.ChannelTypeDoubaoVideo
+	if imageProtocol := channel.GetOtherSettings().ImageProtocol; imageProtocol != nil && imageProtocol.Enabled {
+		normalizeFormat = kitdto.NormalizeImageUpstream(imageProtocol.Upstream) == kitdto.ImageUpstreamOpenAI
+	}
 	if len(origin) == 0 {
 		// A row written before this field existed already holds a body prepared
 		// for the channel it names; sending it verbatim is the only safe reading.
-		return snapshot.Request, task.Properties.UpstreamModelName, nil
+		// The format still needs the same default the synchronous entry applies.
+		if !normalizeFormat {
+			return snapshot.Request, task.Properties.UpstreamModelName, nil
+		}
+		body, err := rebuildLocalImageBody(snapshot.Request, nil, true)
+		return body, task.Properties.UpstreamModelName, err
 	}
 	// Always resolved from the client's model through this channel's mapping: the
 	// task may run on a channel other than the one that accepted it, and each may
@@ -774,7 +825,7 @@ func apiduoLocalImageBody(channel *model.Channel, task *model.Task) ([]byte, str
 	if err != nil {
 		return nil, "", err
 	}
-	body, err := RebuildLocalImageBody(origin, upstream)
+	body, err := rebuildLocalImageBody(origin, &upstream, normalizeFormat)
 	if err != nil {
 		return nil, "", err
 	}

@@ -662,7 +662,10 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		upstreamID := task.GetUpstreamTaskID()
 		_ = service.UpdateVideoTasks(context.Background(), task.Platform,
 			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
-	} else {
+		/* APIDUO:task-image-artifact:BEGIN */
+	} else if task.Action != constant.TaskActionImageGeneration ||
+		(snap.Status != model.TaskStatusSuccess && snap.Status != model.TaskStatusFailure) {
+		/* APIDUO:task-image-artifact:END */
 		// 将上游最新状态更新到 task
 		if ti.Status != "" {
 			task.Status = status

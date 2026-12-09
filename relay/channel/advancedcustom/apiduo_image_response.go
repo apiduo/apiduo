@@ -3,10 +3,8 @@ package advancedcustom
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -435,7 +433,8 @@ func alignImageCarriers(ctx context.Context, channelID int, response *imageRespo
 				if err != nil {
 					mime = "image/png"
 				}
-				stored, err := service.PersistArtifactBytes(ctx, channelID, imageObjectKey(raw, mime), mime, raw)
+				key, storedType := service.ResponseArtifactObjectKey(raw, mime, service.ArtifactKindImage)
+				stored, err := service.PersistArtifactBytes(ctx, channelID, key, storedType, raw)
 				if err != nil {
 					continue
 				}
@@ -455,10 +454,8 @@ func alignImageCarriers(ctx context.Context, channelID int, response *imageRespo
 			if fetchErr != nil || len(raw) == 0 {
 				continue
 			}
-			if mime == "" {
-				mime = "image/png"
-			}
-			stored, storeErr := service.PersistArtifactBytes(ctx, channelID, imageObjectKey(raw, mime), mime, raw)
+			key, storedType := service.ResponseArtifactObjectKey(raw, mime, service.ArtifactKindImage)
+			stored, storeErr := service.PersistArtifactBytes(ctx, channelID, key, storedType, raw)
 			if storeErr != nil || stored == nil || stored.URL == "" {
 				continue
 			}
@@ -479,16 +476,6 @@ func alignImageCarriers(ctx context.Context, channelID int, response *imageRespo
 		changed = true
 	}
 	return changed
-}
-
-// imageObjectKey 按内容寻址：同一张图重复生成只占一份存储，写两次也是同一个地址。
-func imageObjectKey(raw []byte, mime string) string {
-	ext := strings.TrimPrefix(mime, "image/")
-	if ext == "jpeg" {
-		ext = "jpg"
-	}
-	sum := sha256.Sum256(raw)
-	return "images/" + hex.EncodeToString(sum[:16]) + "." + ext
 }
 
 // chatImageMarkdown 把 canonical 的图片列表拼成 Markdown。

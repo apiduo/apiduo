@@ -105,7 +105,7 @@ func withGlobalArtifactStorage(t *testing.T, mutate func(*system_setting.Artifac
 func allowLoopbackFetches(t *testing.T) {
 	t.Helper()
 	previous := artifactFetchURLValidator
-	artifactFetchURLValidator = func(raw string) (*url.URL, error) { return url.Parse(raw) }
+	artifactFetchURLValidator = func(_ context.Context, raw string) (*url.URL, error) { return url.Parse(raw) }
 	t.Cleanup(func() { artifactFetchURLValidator = previous })
 }
 
@@ -140,6 +140,55 @@ func pngBytes() []byte {
 	return append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x42}, 4096)...)
 }
 
+func TestResponseArtifactObjectKeyPartitionsByDate(t *testing.T) {
+	now := time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC) // 北京时间 12 月 9 日零点
+	artifactKeyNow = func() time.Time { return now }
+	defer func() { artifactKeyNow = time.Now }()
+
+	png := pngBytes()
+	key, contentType := ResponseArtifactObjectKey(png, "", ArtifactKindAuto)
+	require.Regexp(t, `^images/2026/12/09/[0-9a-f]{32}\.png$`, key)
+	assert.Equal(t, "image/png", contentType)
+
+	now = now.Add(24*time.Hour - time.Second)
+	sameDay, _ := ResponseArtifactObjectKey(png, "", ArtifactKindAuto)
+	assert.Equal(t, key, sameDay)
+
+	now = now.Add(time.Second)
+	nextDay, _ := ResponseArtifactObjectKey(png, "", ArtifactKindAuto)
+	assert.Equal(t, "images/2026/12/10/"+strings.TrimPrefix(key, "images/2026/12/09/"), nextDay)
+
+	other, _ := ResponseArtifactObjectKey(append(png, 1), "", ArtifactKindAuto)
+	assert.Regexp(t, `^images/2026/12/10/[0-9a-f]{32}\.png$`, other)
+	assert.NotEqual(t, nextDay, other)
+}
+
+func TestResponseArtifactObjectKeyPrefersBytesOverDeclaration(t *testing.T) {
+	png := pngBytes()
+	for _, declared := range []string{"image/jpeg", "application/octet-stream"} {
+		key, contentType := ResponseArtifactObjectKey(png, declared, ArtifactKindAuto)
+		assert.Equal(t, "image/png", contentType, declared)
+		assert.Equal(t, ".png", filepath.Ext(key), declared)
+	}
+
+	data := []byte(`{"status":"ok"}`)
+	key, contentType := ResponseArtifactObjectKey(data, "application/json", ArtifactKindAuto)
+	assert.True(t, strings.HasPrefix(key, "response/"), key)
+	assert.Equal(t, ".bin", filepath.Ext(key))
+	assert.Equal(t, "application/json", contentType)
+}
+
+func TestResponseArtifactObjectKeyUnifiesSyncAndAsync(t *testing.T) {
+	artifactKeyNow = func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) }
+	defer func() { artifactKeyNow = time.Now }()
+
+	png := pngBytes()
+	imageKey, imageType := ResponseArtifactObjectKey(png, "image/png", ArtifactKindImage)
+	autoKey, autoType := ResponseArtifactObjectKey(png, "image/jpeg", ArtifactKindAuto)
+	assert.Equal(t, imageKey, autoKey)
+	assert.Equal(t, imageType, autoType)
+}
+
 func TestRewriteStoresRemoteImageAndRewritesURL(t *testing.T) {
 	setupRewriteTestDB(t)
 	resetArtifactTargetHealth(t)
@@ -165,7 +214,7 @@ func TestRewriteStoresRemoteImageAndRewritesURL(t *testing.T) {
 
 	text := string(rewritten)
 	assert.NotContains(t, text, cdn.URL, "the upstream link must not survive")
-	assert.Contains(t, text, "https://cdn.example.com/response/")
+	assert.Contains(t, text, "https://cdn.example.com/images/")
 	assert.Contains(t, text, ".png")
 	assert.Equal(t, 1, storage.count())
 	for _, stored := range storage.objects {
@@ -193,7 +242,7 @@ func TestRewriteStoresB64JSON(t *testing.T) {
 	rewritten, changed := RewriteResponseArtifacts(context.Background(), channelID, body)
 	require.True(t, changed)
 	assert.NotContains(t, string(rewritten), encoded)
-	assert.Contains(t, string(rewritten), "https://cdn.example.com/response/")
+	assert.Contains(t, string(rewritten), "https://cdn.example.com/images/")
 	assert.Equal(t, 1, storage.count())
 }
 
@@ -212,7 +261,7 @@ func TestRewriteStoresDataURL(t *testing.T) {
 
 	rewritten, changed := RewriteResponseArtifacts(context.Background(), channelID, body)
 	require.True(t, changed)
-	assert.Contains(t, string(rewritten), "https://cdn.example.com/response/")
+	assert.Contains(t, string(rewritten), "https://cdn.example.com/images/")
 	assert.Equal(t, 1, storage.count())
 }
 
@@ -363,7 +412,7 @@ func TestRewriteUsesCustomSelector(t *testing.T) {
 	require.True(t, changed)
 	text := string(rewritten)
 	assert.NotContains(t, text, encoded, "the selected field must be replaced")
-	assert.Contains(t, text, "https://cdn.example.com/response/")
+	assert.Contains(t, text, "https://cdn.example.com/images/")
 	assert.Contains(t, text, "https://untouched.example.com/x.png",
 		"a field outside the selectors must stay untouched")
 	assert.Equal(t, 1, storage.count())
@@ -466,7 +515,7 @@ func TestSelectorArrowWritesToSiblingField(t *testing.T) {
 	require.True(t, changed)
 	text := string(rewritten)
 	assert.NotContains(t, text, encoded, "the payload must be cleared")
-	assert.Contains(t, text, `"url":"https://cdn.example.com/response/`)
+	assert.Contains(t, text, `"url":"https://cdn.example.com/images/`)
 	assert.Equal(t, 1, storage.count())
 }
 
@@ -566,7 +615,7 @@ func TestFetchArtifactBytesDownloadsAndSniffsType(t *testing.T) {
 	defer srv.Close()
 
 	previousValidator, previousClient := artifactFetchURLValidator, artifactFetchClient
-	artifactFetchURLValidator = func(raw string) (*url.URL, error) { return url.Parse(raw) }
+	artifactFetchURLValidator = func(_ context.Context, raw string) (*url.URL, error) { return url.Parse(raw) }
 	artifactFetchClient = &http.Client{Timeout: 5 * time.Second}
 	t.Cleanup(func() {
 		artifactFetchURLValidator, artifactFetchClient = previousValidator, previousClient
@@ -633,7 +682,7 @@ func TestArtifactFetchScopeReusesOnlyCurrentRequest(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 
 	originalValidator := artifactFetchURLValidator
-	artifactFetchURLValidator = func(string) (*url.URL, error) { return nil, errors.New("source blocked") }
+	artifactFetchURLValidator = func(context.Context, string) (*url.URL, error) { return nil, errors.New("source blocked") }
 	t.Cleanup(func() { artifactFetchURLValidator = originalValidator })
 	_, _, err = FetchArtifactBytes(ctx, server.URL+"/a.png")
 	require.ErrorContains(t, err, "blocked", "a cache hit must still pass URL validation")
@@ -647,7 +696,7 @@ func TestFetchArtifactBytesRejectsNon2xx(t *testing.T) {
 	defer srv.Close()
 
 	previousValidator, previousClient := artifactFetchURLValidator, artifactFetchClient
-	artifactFetchURLValidator = func(raw string) (*url.URL, error) { return url.Parse(raw) }
+	artifactFetchURLValidator = func(_ context.Context, raw string) (*url.URL, error) { return url.Parse(raw) }
 	artifactFetchClient = &http.Client{Timeout: 5 * time.Second}
 	t.Cleanup(func() {
 		artifactFetchURLValidator, artifactFetchClient = previousValidator, previousClient

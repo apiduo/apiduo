@@ -1325,12 +1325,12 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	assert.Len(t, reported, 1)
 
 	failed := newTask("fails", true)
-/* APIDUO:poll-failure-confirm:BEGIN */
+	/* APIDUO:poll-failure-confirm:BEGIN */
 	// 上游报失败要两次确认才落终态（见 TestPollReportedFailureNeedsSecondSighting）。
 	poll(failed, model.TaskStatusFailure)
 	assert.Len(t, reported, 1)
 	poll(reload(failed), model.TaskStatusFailure)
-/* APIDUO:poll-failure-confirm:END */
+	/* APIDUO:poll-failure-confirm:END */
 	assert.Equal(t, "fails:FAILURE", reported[1])
 
 	previousTimeout := constant.TaskTimeoutMinutes
@@ -1342,3 +1342,19 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	sweepTimedOutTasks(context.Background())
 	assert.Equal(t, []string{"report_once:SUCCESS", "fails:FAILURE", "times_out:FAILURE"}, reported)
 }
+
+// APIDUO:sync-bridge-budget:BEGIN
+// 桥的等待结束或客户端断开都会取消 ctx。把它记成一次查询失败，会让一个
+// 仍在出图的任务被提前判死；预算到期只该结束本次等待。
+func TestRecordPollFailureIgnoresCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	task := &model.Task{TaskID: "task_cancel", Status: model.TaskStatusInProgress}
+	task.PrivateData.PollFailures = 2
+
+	err := recordPollFailure(ctx, nil, task, model.TaskStatusInProgress, pollClassTransport, 0, "context canceled")
+	require.NoError(t, err)
+	require.Equal(t, 2, task.PrivateData.PollFailures, "调用方取消不能推进失败计数")
+}
+
+// APIDUO:sync-bridge-budget:END

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 
 	"github.com/glebarez/sqlite"
@@ -164,9 +165,50 @@ func TestApiduoLocalImageBodyPreparesPerChannel(t *testing.T) {
 	if !strings.Contains(string(body), "9007199254740993") {
 		t.Fatalf("seed lost precision: %s", body)
 	}
+	// 同步 Images 入口把缺省格式归一到 url；重放必须同口径，否则上游按
+	// 自己的默认回 b64_json，本地任务没有 URL 可交付。
+	if !strings.Contains(string(body), `"response_format":"url"`) {
+		t.Fatalf("response_format was not normalized: %s", body)
+	}
 }
 
-// 老行没有 origin：按原样发送，不去猜。
+// 客户端明确要 b64_json 时保留：改写格式等于替客户端换契约。
+func TestApiduoLocalImageBodyKeepsExplicitBase64Format(t *testing.T) {
+	channel := &model.Channel{Id: 7}
+	task := &model.Task{TaskID: "task_b64"}
+	task.Properties.OriginModelName = "client-model"
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+		OriginRequest: []byte(`{"model":"client-model","response_format":"b64_json"}`),
+	}
+
+	body, _, err := apiduoLocalImageBody(channel, task)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(string(body), `"response_format":"b64_json"`) {
+		t.Fatalf("explicit b64_json was changed: %s", body)
+	}
+}
+
+// 原生 Gemini 形状不是 OpenAI Images 端点，不能塞 OpenAI 专有字段。
+func TestApiduoLocalImageBodySkipsFormatForNativeShape(t *testing.T) {
+	channel := &model.Channel{Id: 9, Type: constant.ChannelTypeGemini}
+	task := &model.Task{TaskID: "task_gemini"}
+	task.Properties.OriginModelName = "client-model"
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+		OriginRequest: []byte(`{"model":"client-model","contents":[]}`),
+	}
+
+	body, _, err := apiduoLocalImageBody(channel, task)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Contains(string(body), "response_format") {
+		t.Fatalf("native shape received an OpenAI-only field: %s", body)
+	}
+}
+
+// 老行没有 origin：保留已决议的模型，只补同步入口同口径的格式。
 func TestApiduoLocalImageBodyFallsBackToStoredRequest(t *testing.T) {
 	channel := &model.Channel{Id: 8}
 	task := &model.Task{TaskID: "task_legacy"}
@@ -176,7 +218,7 @@ func TestApiduoLocalImageBodyFallsBackToStoredRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if string(body) != `{"model":"already-mapped"}` {
+	if string(body) != `{"model":"already-mapped","response_format":"url"}` {
 		t.Fatalf("legacy body changed: %s", body)
 	}
 }

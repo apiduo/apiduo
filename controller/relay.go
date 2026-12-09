@@ -1045,6 +1045,13 @@ func executeTaskSubmissionWith(
 	}
 	// APIDUO:task-usage-audit:END
 	diagnostics.complete(task, result.Quota)
+	/* APIDUO:task-image-artifact:BEGIN */
+	// 提交即终态的图片任务不经过轮询，这里补同一次转存尝试。调用点在
+	// durable、结算与用量审计之后：存储不可用只影响交付地址，不影响任务。
+	if immediateTerminal {
+		service.PersistImageTaskResultURL(c.Request.Context(), task)
+	}
+	/* APIDUO:task-image-artifact:END */
 
 	return &taskSubmissionOutcome{Result: result, Task: task, RelayInfo: relayInfo}, nil
 }

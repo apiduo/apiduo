@@ -69,10 +69,11 @@ $.data[*].b64_json => url clear   写地址，并把原字段清空
 
 转存后写进响应的是**对象存储自己的地址**，不是网关路径：
 
-- 目标配了 `public_base_url` → `https://cdn.example.com/response/2026/11/07/ab12….png`（永久）
+- 目标配了 `public_base_url` → `https://cdn.example.com/images/2026/12/09/ab12….png`（永久）
 - 没配 → presign 签名 URL（有有效期，是兜底方案）
 
-对象 key 由内容 SHA-256 前 16 字节决定，同一张图返回两次只存一份。
+对象按「字节 + 日期分区」寻址。文件名取内容 SHA-256 的前 16 字节，日期按北京时间计算。
+在同一存储目标里，同一张图同一天只存一份，跨日则写入不同对象。
 
 ## 支持的存储
 

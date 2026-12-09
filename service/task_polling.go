@@ -38,6 +38,21 @@ type TaskPollingAdaptor interface {
 	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
 }
 
+/* APIDUO:sync-bridge-budget:BEGIN */
+// ContextTaskPollingAdaptor is an optional extension for adaptor implementations
+// that can carry the caller's context into the outbound query.
+//
+// The synchronous bridge waits for a task inside a client request. Without a
+// context the query keeps running after the wait budget expired, so the response
+// and the channel slot are released later than the configured deadline. An
+// adaptor that does not implement this interface keeps the old behavior; the
+// caller cannot cancel a query it has no way to reach.
+type ContextTaskPollingAdaptor interface {
+	FetchTaskWithContext(ctx context.Context, baseURL string, key string, task *model.Task, proxy string) (*http.Response, error)
+}
+
+/* APIDUO:sync-bridge-budget:END */
+
 type BatchTaskPollingAdaptor interface {
 	TaskPollingAdaptor
 	FetchMode() string
@@ -391,6 +406,11 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 		return recordPollFailureForTasks(ctx, adaptor, tasks, pollClassHookError, resp.StatusCode, err.Error())
 	}
 	batch := make(map[string]*model.Task, len(tasks))
+	/* APIDUO:task-image-artifact:BEGIN */
+	// 本批里刚刚完成结算的图片任务：整批状态与账务先落定，再统一尝试转存，
+	// 避免一张慢图把同批其它任务的终态与退款堵在后面。
+	var imageResults []*model.Task
+	/* APIDUO:task-image-artifact:END */
 	for _, task := range tasks {
 		batch[task.GetUpstreamTaskID()] = task
 	}
@@ -404,6 +424,14 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 			continue
 		}
 		snap := task.Snapshot()
+		/* APIDUO:task-image-artifact:BEGIN */
+		// 已终态的图片行不再参与后续状态机：它的 URL 已经交付过，重跑一次
+		// 只会把已转存的地址按旧回包覆盖回上游链接。
+		if task.Action == constant.TaskActionImageGeneration &&
+			(snap.Status == model.TaskStatusSuccess || snap.Status == model.TaskStatusFailure) {
+			continue
+		}
+		/* APIDUO:task-image-artifact:END */
 		httpClass := classifyPollHTTP(resp.StatusCode)
 		parsedStatus := model.TaskStatus(responseItem.TaskInfo.Status)
 		if parsedStatus == model.TaskStatusUnknown || parsedStatus == "" || !knownPollStatus(parsedStatus) {
@@ -465,8 +493,28 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 		}
 		if terminalTransition {
 			finalizeTerminalTask(ctx, adaptor, task, &responseItem.TaskInfo)
+			/* APIDUO:task-image-artifact:BEGIN */
+			if task.Status == model.TaskStatusSuccess &&
+				task.Action == constant.TaskActionImageGeneration &&
+				task.PrivateData.ResultURL != "" {
+				imageResults = append(imageResults, task)
+			}
 		}
 	}
+	// 一批一个总预算：批量查询通常一次拿回多行，逐行给满预算会让一次性
+	// 100 张图的重建排队以分钟计。超出的行保留原链，下一轮不会再试 ——
+	// 它们已经终态，不会再次出现在候选集里。
+	if len(imageResults) > 0 {
+		artifactCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		for _, task := range imageResults {
+			if artifactCtx.Err() != nil {
+				break
+			}
+			PersistImageTaskResultURL(artifactCtx, task)
+		}
+	}
+	/* APIDUO:task-image-artifact:END */
 	return nil
 }
 
@@ -646,7 +694,20 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	// APIDUO:multi-key-task-binding:END
 	/* APIDUO:async:END */
 	snap := task.Snapshot()
-	resp, err := adaptor.FetchTask(baseURL, key, task, proxy)
+	/* APIDUO:sync-bridge-budget:BEGIN */
+	// 预算已经用完就不再发起查询：桥的截止时间必须覆盖「正在执行的查询」，
+	// 否则最后一个 timer 到期后仍会多打一次上游，响应与槽位也随之延后。
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var resp *http.Response
+	var err error
+	if withContext, ok := adaptor.(ContextTaskPollingAdaptor); ok {
+		resp, err = withContext.FetchTaskWithContext(ctx, baseURL, key, task, proxy)
+	} else {
+		resp, err = adaptor.FetchTask(baseURL, key, task, proxy)
+	}
+	/* APIDUO:sync-bridge-budget:END */
 	if err != nil {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassTransport, 0, err.Error())
 	}
@@ -826,6 +887,11 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	if shouldFinalizeBilling {
 		finalizeTerminalTask(ctx, adaptor, task, taskResult)
+		/* APIDUO:task-image-artifact:BEGIN */
+		// 终态与结算都已落定，再尝试把图片产物换成本渠道的存储地址。
+		// 失败、超时、未配置都保留上游原链，任务状态不回退。
+		PersistImageTaskResultURL(ctx, task)
+		/* APIDUO:task-image-artifact:END */
 	}
 
 	return nil
@@ -993,6 +1059,13 @@ func unrecognizedPollDetail(reason string, body []byte) string {
 }
 
 func recordPollFailure(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, fromStatus model.TaskStatus, class string, statusCode int, detail string) error {
+	/* APIDUO:sync-bridge-budget:BEGIN */
+	// 调用方自己的取消不是上游失败。桥的等待结束、客户端断开都会取消 ctx；
+	// 把这它计入连续失败，会让一个仍在出图的任务被提前判死。
+	if ctx.Err() != nil {
+		return nil
+	}
+	/* APIDUO:sync-bridge-budget:END */
 	/* APIDUO:async:BEGIN */
 	// APIDUO:task-poll-unrecognized:BEGIN
 	// 上游在 2xx 里给了一个我们读不懂（或根本没写）的状态：它**没有说失败**，

@@ -417,6 +417,14 @@ func persistToTargets(ctx context.Context, targets []*ResolvedArtifactStorage, o
 		}
 		object, putErr := target.Backend.Put(ctx, objectKey, bytes.NewReader(data), options)
 		if putErr != nil {
+			/* APIDUO:task-image-artifact:BEGIN */
+			// 调用方自己的超时/取消不是目标故障。把共享目标打进冷却，会让
+			// 同期所有请求一起跳过这个健康的桶 —— 任务转存用了较短的交付
+			// 预算，这种误伤必须有边界。
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			/* APIDUO:task-image-artifact:END */
 			lastErr = putErr
 			logArtifactTargetFailure(target.healthKey, putErr)
 			continue
