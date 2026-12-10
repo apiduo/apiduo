@@ -894,9 +894,18 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		finalizeTerminalTask(terminalCtx, adaptor, task, taskResult)
 		/* APIDUO:sync-bridge-budget:END */
 		/* APIDUO:task-image-artifact:BEGIN */
-		// 终态与结算都已落定，再尝试把图片产物换成本渠道的存储地址。
-		// 失败、超时、未配置都保留上游原链，任务状态不回退。
-		PersistImageTaskResultURL(terminalCtx, task)
+		// 转存移到独立协程，绝不能占住同步桥的等待栈（内部自带 4 槽限流与 10s 预算）。
+		//
+		// 快照只抄转存真正读的字段，不共享原对象：`*task` 会连 PrivateData 里的
+		// Execution / BillingContext（含 map）/ RequestPlugins 一起浅拷贝成同一块
+		// 内存，而本函数之后仍会写 task 的字段，转存协程就成了对共享结构的并发
+		// 访问。JSON 往返也不可用：PrivateData 带 `json:"-"`，会把 ResultURL 丢掉。
+		if task.Status == model.TaskStatusSuccess && constant.NormalizeTaskAction(task.Action) == constant.TaskActionImageGeneration {
+			snapshot := &model.Task{ID: task.ID, TaskID: task.TaskID, ChannelId: task.ChannelId, Action: task.Action, Status: task.Status}
+			snapshot.PrivateData.ResultURL = task.PrivateData.ResultURL
+			snapshot.PrivateData.ResultDiscarded = task.PrivateData.ResultDiscarded
+			go PersistImageTaskResultURL(context.Background(), snapshot)
+		}
 		/* APIDUO:task-image-artifact:END */
 	}
 

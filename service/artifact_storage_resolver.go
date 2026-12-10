@@ -92,6 +92,9 @@ type StoredArtifact struct {
 	// URL is the address to write back into the response. It is a permanent
 	// link when the target declares PublicBaseURL, otherwise a presigned URL.
 	URL string
+	// APIDUO:task-image-artifact:BEGIN
+	Expiring bool
+	// APIDUO:task-image-artifact:END
 	// Size is the number of stored bytes.
 	Size int64
 	// Backend identifies which target accepted the write.
@@ -412,6 +415,12 @@ func persistToTargets(ctx context.Context, targets []*ResolvedArtifactStorage, o
 
 	var lastErr error
 	for _, target := range targets {
+		// APIDUO:task-image-artifact:BEGIN
+		if target.MaxObjectBytes > 0 && options.ContentLength > target.MaxObjectBytes {
+			lastErr = errors.New("artifact exceeds the configured maximum object size")
+			continue
+		}
+		// APIDUO:task-image-artifact:END
 		if artifactTargetCoolingDown(target.healthKey) {
 			continue
 		}
@@ -439,6 +448,9 @@ func persistToTargets(ctx context.Context, targets []*ResolvedArtifactStorage, o
 			URL:     url,
 			Size:    object.Size,
 			Backend: target.TargetKey,
+			// APIDUO:task-image-artifact:BEGIN
+			Expiring: target.PublicBaseURL == "",
+			// APIDUO:task-image-artifact:END
 		}, nil
 	}
 

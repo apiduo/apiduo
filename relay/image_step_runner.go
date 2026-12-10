@@ -63,6 +63,11 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 	// Filter before sampling: a mixed pool used to be sampled first and
 	// validated second, so a higher-priority channel that cannot run a step
 	// could win after the base image had already been generated and billed.
+	//
+	// 这里不再在选路之后复检：选路用的就是 ImageStepChannelSupport 的同一条
+	// 判据，缓存与数据库两条路径都先过滤再按优先级抽样。复检只会把「同一判据
+	// 得出不可执行」变成一次硬失败，而那种情形下正确行为是继续降级到这条组里
+	// 其余合格渠道 —— 选路本身已经这么做了。
 	channel, err := model.GetRandomSatisfiedChannel(group, modelName, 0, []channelconstraints.ChannelFilter{
 		{Kind: channelconstraints.FilterImageStepSupport},
 	})
@@ -75,9 +80,6 @@ func runImageStep(ctx context.Context, parent *relaycommon.RelayInfo, call advan
 		// GetNextEnabledKey 上解引用 panic（2026-12-02 apiduo.cn 事故：
 		// 步骤模型挂在 default，调用方令牌是 vip）。
 		return "", &advancedcustom.ImageStepConfigError{Model: modelName, Group: group}
-	}
-	if err := ImageStepChannelSupport(modelName, channel); err != nil {
-		return "", err
 	}
 	key, keyIndex, keyErr := channel.GetNextEnabledKey()
 	if keyErr != nil {
@@ -205,6 +207,20 @@ func ImageStepChannelSupport(modelName string, channel *model.Channel) error {
 		return fmt.Errorf("image enhance step %q: channel is missing", modelName)
 	}
 	if channel.Type != constant.ChannelTypeAdvancedAsync {
+		// APIDUO:image-step-support:BEGIN
+		// 与选路同一条判据。此前这里只排除 8001，保存期与运行期却是两套口径：
+		// Ali 这类同步 adaptor 明确拒绝图片请求、图片能力另经任务插件提供的渠道，
+		// 会在基座出图并计费之后才被 adaptor 拒绝。8001 的缺驱动说明更具体，
+		// 留在下面单独给出，所以这条只覆盖同步类型。
+		if capable, kind := model.ChannelSatisfiesFilters(channel, modelName, []channelconstraints.ChannelFilter{
+			{Kind: channelconstraints.FilterImageStepSupport},
+		}); !capable && kind == channelconstraints.FilterImageStepSupport {
+			return fmt.Errorf(
+				"image enhance step %q: channel #%d (type %d) cannot run a step; its image capability is only reachable through a task plugin or an asynchronous entry",
+				modelName, channel.Id, channel.Type,
+			)
+		}
+		// APIDUO:image-step-support:END
 		return nil
 	}
 	if config := channel.GetOtherSettings().AdvancedAsync; config != nil && strings.TrimSpace(config.Upstream) != "" {

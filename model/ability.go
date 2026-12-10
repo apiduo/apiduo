@@ -116,7 +116,12 @@ func GetChannel(
 	if err != nil {
 		return nil, err
 	}
-	abilities = filterAbilitiesByConstraints(abilities, model, filters)
+	// APIDUO:image-step-support:BEGIN
+	abilities, channelSnapshots, err := filterAbilitiesByConstraints(abilities, model, filters)
+	if err != nil {
+		return nil, err
+	}
+	// APIDUO:image-step-support:END
 	// Like the memory cache, retry with the routing name (for example without
 	// @ modifiers) when no channel serves the exact name.
 	if normalized := ratio_setting.RoutingMatchModelName(model); len(abilities) == 0 && normalized != "" && normalized != model {
@@ -124,7 +129,12 @@ func GetChannel(
 		if err != nil {
 			return nil, err
 		}
-		abilities = filterAbilitiesByConstraints(abilities, model, filters)
+		// APIDUO:image-step-support:BEGIN
+		abilities, channelSnapshots, err = filterAbilitiesByConstraints(abilities, model, filters)
+		if err != nil {
+			return nil, err
+		}
+		// APIDUO:image-step-support:END
 	}
 	if len(abilities) > 0 {
 		priorities := make([]int64, 0)
@@ -168,16 +178,38 @@ func GetChannel(
 	} else {
 		return nil, nil
 	}
+	// APIDUO:image-step-support:BEGIN
+	// 硬过滤下用过滤时读到的快照收尾：按 ID 复读会落进「读到别的配置」的窗口，
+	// 把已判定不可执行的渠道交出去。其余情况维持原语义，返回库里的最新整行。
+	if snapshot := channelSnapshots[channel.Id]; snapshot != nil && requiresImageStepSupport(filters) {
+		return snapshot, nil
+	}
+	// APIDUO:image-step-support:END
 	err = DB.First(&channel, "id = ?", channel.Id).Error
 	return &channel, err
 }
 
-// filterAbilitiesByConstraints applies the same ChannelSatisfiesFilters
-// predicate used by the memory-cache path. A failed channel lookup fails
-// closed when a task-plugin identity is required and fails open otherwise.
-func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters []dto.ChannelFilter) []Ability {
+// APIDUO:image-step-support:BEGIN
+func requiresImageStepSupport(filters []dto.ChannelFilter) bool {
+	for _, filter := range filters {
+		if filter.Kind == dto.FilterImageStepSupport {
+			return true
+		}
+	}
+	return false
+}
+
+// APIDUO:image-step-support:END
+
+// APIDUO:image-step-support:BEGIN
+// filterAbilitiesByConstraints applies the same predicate used by the memory cache.
+//
+// 返回过滤时实际使用的渠道快照。调用方若把候选按 ID 重新查一遍，就会落进
+// 「查到的配置已经变了」的窗口：先前通过判据的 8001，复读时可能已经清空
+// upstream，于是被当成可执行的步骤渠道。硬过滤下只能用同一份快照。
+func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters []dto.ChannelFilter) ([]Ability, map[int]*Channel, error) {
 	if len(abilities) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 
 	channelIds := make([]int, 0, len(abilities))
@@ -192,10 +224,15 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 
 	var channels []*Channel
 	if err := DB.Where("id IN ?", channelIds).Find(&channels).Error; err != nil {
-		if identityFilterRequiresKey(filters) {
-			return nil
+		for _, filter := range filters {
+			if filter.Kind == dto.FilterImageStepSupport {
+				return nil, nil, err
+			}
 		}
-		return abilities
+		if identityFilterRequiresKey(filters) {
+			return nil, nil, nil
+		}
+		return abilities, nil, nil
 	}
 
 	channelsByID := make(map[int]*Channel, len(channels))
@@ -210,8 +247,10 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 			filtered = append(filtered, ability)
 		}
 	}
-	return filtered
+	return filtered, channelsByID, nil
 }
+
+// APIDUO:image-step-support:END
 
 func identityFilterRequiresKey(filters []dto.ChannelFilter) bool {
 	for _, filter := range filters {

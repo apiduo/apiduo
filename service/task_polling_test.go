@@ -604,19 +604,22 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 		t.Fatal("slow channel did not start blocking")
 	}
 
+	// worker 会回写这些 Task 指针的字段，这里只能比较事先取好的 ID。
+	// 在 Eventually 里现调 GetUpstreamTaskID() 就是与被测代码并发读同一块内存。
+	fastIDs := []string{fastFirst.GetUpstreamTaskID(), fastSecond.GetUpstreamTaskID()}
 	require.Eventually(t, func() bool {
 		fetchedTaskIDs := adaptor.fetchedTaskIDs()
 		return len(fetchedTaskIDs) == 2 &&
-			fetchedTaskIDs[0] == fastFirst.GetUpstreamTaskID() &&
-			fetchedTaskIDs[1] == fastSecond.GetUpstreamTaskID()
+			fetchedTaskIDs[0] == fastIDs[0] &&
+			fetchedTaskIDs[1] == fastIDs[1]
 	}, 500*time.Millisecond, 10*time.Millisecond)
 
 	releaseBlockedTask()
 	require.NoError(t, <-errCh)
 	assert.ElementsMatch(t, []string{
 		slowTask.GetUpstreamTaskID(),
-		fastFirst.GetUpstreamTaskID(),
-		fastSecond.GetUpstreamTaskID(),
+		fastIDs[0],
+		fastIDs[1],
 	}, adaptor.fetchedTaskIDs())
 }
 

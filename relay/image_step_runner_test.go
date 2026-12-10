@@ -18,6 +18,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	channelconstraints "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -154,6 +155,24 @@ func TestImageStepChannelSupportRejectsTaskOnlyChannels(t *testing.T) {
 	for _, channelType := range []int{constant.ChannelTypeOpenAI, constant.ChannelTypeAdvancedCustom} {
 		if err := ImageStepChannelSupport("m", &model.Channel{Id: 7, Type: channelType}); err != nil {
 			t.Fatalf("ImageStepChannelSupport(%d) = %v, want nil", channelType, err)
+		}
+	}
+}
+
+// 同步 adaptor 明确拒绝图片请求、图片能力另经任务插件提供的渠道，运行期判据
+// 必须与选路一致地拒绝：否则混池里高优先级的这类渠道会在基座出图并计费之后
+// 才失败。
+func TestImageStepChannelSupportMatchesRouteFilter(t *testing.T) {
+	for _, channelType := range []int{
+		constant.ChannelTypeAli, constant.ChannelTypeTaskPlugin, constant.ChannelTypeKling,
+		constant.ChannelTypeVidu, constant.ChannelTypeSunoAPI, constant.ChannelTypeDoubaoVideo, constant.ChannelTypeSora,
+	} {
+		channel := &model.Channel{Id: 31, Type: channelType}
+		filter := []channelconstraints.ChannelFilter{{Kind: channelconstraints.FilterImageStepSupport}}
+		capable, _ := model.ChannelSatisfiesFilters(channel, "m", filter)
+		err := ImageStepChannelSupport("m", channel)
+		if capable == (err != nil) {
+			t.Fatalf("type %d: route filter capable=%v but support err=%v; the two must agree", channelType, capable, err)
 		}
 	}
 }

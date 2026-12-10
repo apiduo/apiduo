@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -59,10 +60,6 @@ func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
 	if original == "" || original == taskcommon.BuildProxyURL(task.TaskID) {
 		return
 	}
-	// 已在本存储（公开前缀或预签名都认得）时跳过：不必自己下载自己。
-	if ArtifactStorageCovers(task.ChannelId, original) {
-		return
-	}
 	source, err := urlguard.ValidateTaskResultURL(original)
 	if err != nil {
 		return
@@ -86,13 +83,50 @@ func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
 
 	bounded, cancel := context.WithTimeout(ctx, apiduoImageTaskArtifactTimeout)
 	defer cancel()
-	data, contentType, err := FetchArtifactBytes(bounded, source)
-	if err != nil || len(data) == 0 || bounded.Err() != nil {
+	// 槽位也覆盖渠道配置查询，让存储阻塞时的新任务直接放弃转存。
+	if ArtifactStorageCovers(task.ChannelId, original) {
 		return
 	}
+	// 目标声明的单对象上限比固定下载上限更小时，按更小的值限读：超限的字节
+	// 存不进去，下载它们只是白花带宽。
+	ceiling := int64(artifactRewriteMaxObject)
+	if chain := ResolveArtifactStorageChainForChannelID(task.ChannelId); chain != nil {
+		for _, target := range chain.Targets {
+			if target != nil && target.MaxObjectBytes > 0 && target.MaxObjectBytes < ceiling {
+				ceiling = target.MaxObjectBytes
+			}
+		}
+	}
+	// 一次请求定结果：失败就保留原链。不在这里回退到 FetchArtifactBytes ——
+	// 那会绕过上面按目标声明的 ceiling 再读一次，同一 URL 也白请求第二遍。
+	response, err := artifactFetchResponse(bounded, source)
+	if err != nil || bounded.Err() != nil {
+		return
+	}
+	if response.ContentLength > ceiling {
+		response.Body.Close()
+		logger.LogWarn(ctx, common.LogText(
+			"task %s kept its upstream image url because the artifact exceeds the configured size limit", task.TaskID,
+		))
+		return
+	}
+	response.Body = http.MaxBytesReader(nil, response.Body, ceiling)
+	data, contentType, readErr := readArtifactResponse(response, ceiling)
+	if readErr != nil || len(data) == 0 || bounded.Err() != nil || !isImageTaskArtifact(data, contentType) {
+		return
+	}
+	persistDownloadedImageTaskArtifact(bounded, task, original, data, contentType)
+}
+
+// persistDownloadedImageTaskArtifact 把已下载的图片写入存储并条件回写交付地址。
+func persistDownloadedImageTaskArtifact(ctx context.Context, task *model.Task, original string, data []byte, contentType string) {
 	key, storedType := ResponseArtifactObjectKey(data, contentType, ArtifactKindImage)
-	stored, err := PersistArtifactBytes(bounded, task.ChannelId, key, storedType, data)
-	if err != nil || stored == nil || stored.URL == "" || bounded.Err() != nil {
+	stored, err := PersistArtifactBytes(ctx, task.ChannelId, key, storedType, data)
+	if err != nil || stored == nil || stored.URL == "" || ctx.Err() != nil {
+		return
+	}
+	if stored.Expiring {
+		logger.LogWarn(ctx, common.LogText("task %s kept its upstream image url because the storage link expires", task.TaskID))
 		return
 	}
 	target, err := urlguard.ValidateTaskResultURL(stored.URL)
@@ -101,7 +135,7 @@ func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
 	}
 	// 条件更新而不是整行覆盖：同一任务可能被同步桥、后台 poller 或本地 worker
 	// 同时推进，旧快照写回会把别的字段一起回滚。只替换同一个旧地址下的 URL。
-	won, err := model.CompareAndSwapImageTaskResultURL(bounded, task.ID, task.ChannelId, original, target)
+	won, err := model.CompareAndSwapImageTaskResultURL(ctx, task.ID, task.ChannelId, original, target)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText(
 			"task %s could not save its stored image url", task.TaskID,

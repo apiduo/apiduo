@@ -13,6 +13,10 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	// APIDUO:image-step-support:BEGIN
+	"errors"
+	"gorm.io/gorm"
+	// APIDUO:image-step-support:END
 )
 
 func TestFilterCandidateIDs(t *testing.T) {
@@ -399,6 +403,76 @@ func TestChannelSatisfiesFiltersImageStepSupport(t *testing.T) {
 	ok, kind = ChannelSatisfiesFilters(withDriver, "flux-3", filters)
 	assert.True(t, ok)
 	assert.Equal(t, dto.ChannelFilterKind(""), kind)
+}
+
+func TestImageStepMixedPoolSelection(t *testing.T) {
+	useScheduledChannelDatabase(t)
+	for i, channelType := range []int{constant.ChannelTypeAli, constant.ChannelTypeOpenAI} {
+		priority := int64(100 - i)
+		channel := Channel{Name: "step", Type: channelType, Models: "upscale", Group: "vip", Status: common.ChannelStatusEnabled, Priority: &priority}
+		require.NoError(t, DB.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(DB))
+	}
+	for _, cached := range []bool{false, true} {
+		common.MemoryCacheEnabled = cached
+		InitChannelCache()
+		selected, err := GetRandomSatisfiedChannel("vip", "upscale", 0, []dto.ChannelFilter{{Kind: dto.FilterImageStepSupport}})
+		require.NoError(t, err)
+		require.NotNil(t, selected)
+		assert.Equal(t, constant.ChannelTypeOpenAI, selected.Type, "cached=%v", cached)
+	}
+}
+
+func TestImageStepDetailQueryError(t *testing.T) {
+	useScheduledChannelDatabase(t)
+	channel := Channel{Name: "step", Type: constant.ChannelTypeOpenAI, Models: "upscale", Group: "vip", Status: common.ChannelStatusEnabled}
+	require.NoError(t, DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(DB))
+	failure := errors.New("channel details unavailable")
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register("fail_candidate_details", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]*Channel); ok {
+			tx.AddError(failure)
+		}
+	}))
+	selected, err := GetChannel("vip", "upscale", 0, []dto.ChannelFilter{{Kind: dto.FilterImageStepSupport}})
+	assert.ErrorIs(t, err, failure)
+	assert.Nil(t, selected)
+	selected, err = GetChannel("vip", "upscale", 0, nil)
+	require.NoError(t, err)
+	require.NotNil(t, selected)
+	assert.Equal(t, channel.Id, selected.Id)
+}
+
+// 过滤与收尾之间不能隔着一次「按 ID 复读」：那会让判据与交付的配置不是同一份。
+// 这里在两次读取之间把 upstream 清空，返回的必须是过滤时那份（带驱动）的快照，
+// 而不是库里的新配置 —— 后者会让步骤渠道在运行期缺驱动。
+func TestImageStepSelectionUsesFilteredSnapshot(t *testing.T) {
+	useScheduledChannelDatabase(t)
+	priority := int64(10)
+	channel := Channel{
+		Name: "step", Type: constant.ChannelTypeAdvancedAsync, Models: "upscale", Group: "vip",
+		Status: common.ChannelStatusEnabled, Priority: &priority,
+		OtherSettings: `{"advanced_async":{"upstream":"mps","upstream_config":{}}}`,
+	}
+	require.NoError(t, DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(DB))
+	swapped := false
+	require.NoError(t, DB.Callback().Query().After("gorm:query").Register("clear_upstream_after_filter", func(tx *gorm.DB) {
+		if swapped {
+			return
+		}
+		if _, ok := tx.Statement.Dest.(*[]*Channel); ok {
+			swapped = true
+			require.NoError(t, DB.Model(&Channel{}).Where("id = ?", channel.Id).
+				UpdateColumn("settings", `{"advanced_async":{"upstream":""}}`).Error)
+		}
+	}))
+
+	selected, err := GetChannel("vip", "upscale", 0, []dto.ChannelFilter{{Kind: dto.FilterImageStepSupport}})
+	require.NoError(t, err)
+	require.NotNil(t, selected)
+	assert.Equal(t, "mps", selected.GetOtherSettings().AdvancedAsync.Upstream,
+		"交付的渠道必须与通过判据的那一份一致，不能是之后复读到的配置")
 }
 
 /* APIDUO:image-step-support:END */

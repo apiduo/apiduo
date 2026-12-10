@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	// APIDUO:artifact-fetch:BEGIN
+	"net"
+	// APIDUO:artifact-fetch:END
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -105,9 +108,71 @@ func withGlobalArtifactStorage(t *testing.T, mutate func(*system_setting.Artifac
 func allowLoopbackFetches(t *testing.T) {
 	t.Helper()
 	previous := artifactFetchURLValidator
+	// APIDUO:artifact-fetch:BEGIN
+	previousClient := artifactFetchClient
+	artifactFetchClient = &http.Client{Timeout: artifactRewriteTimeout, CheckRedirect: previousClient.CheckRedirect}
+	t.Cleanup(func() { artifactFetchClient = previousClient })
+	// APIDUO:artifact-fetch:END
 	artifactFetchURLValidator = func(_ context.Context, raw string) (*url.URL, error) { return url.Parse(raw) }
 	t.Cleanup(func() { artifactFetchURLValidator = previous })
 }
+
+// APIDUO:artifact-fetch:BEGIN
+func TestArtifactFetchPinsIPAndValidatesRedirect(t *testing.T) {
+	server := httptest.NewServer(http.RedirectHandler("http://127.0.0.1/private", http.StatusFound))
+	defer server.Close()
+	dialed := make(chan string, 2)
+	client := newArtifactFetchClient(staticSSRFResolver{"cdn.test": {{IP: net.ParseIP("8.8.8.8")}}}, func(ctx context.Context, network, address string) (net.Conn, error) {
+		dialed <- address
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	})
+	defer client.CloseIdleConnections()
+	client.Transport.(*artifactFetchTransport).proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	_, err := client.Get("http://cdn.test/image")
+	require.ErrorContains(t, err, "refusing to fetch private address")
+	require.Len(t, dialed, 1)
+	assert.Equal(t, "8.8.8.8:80", <-dialed)
+}
+
+func TestArtifactFetchProxyTunnelsToValidatedIP(t *testing.T) {
+	targets, hosts := make(chan string, 1), make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodConnect {
+			http.Error(w, "CONNECT required", http.StatusMethodNotAllowed)
+			return
+		}
+		targets <- req.Host
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\n\r\n")
+		origin, err := http.ReadRequest(rw.Reader)
+		if err != nil {
+			return
+		}
+		hosts <- origin.Host
+		_, _ = io.WriteString(conn, "HTTP/1.1 204 No Content\r\n\r\n")
+	}))
+	defer proxy.Close()
+	client := newArtifactFetchClient(staticSSRFResolver{
+		"cdn.test":     {{IP: net.ParseIP("8.8.8.8")}},
+		"private.test": {{IP: net.ParseIP("127.0.0.1")}},
+	}, (&net.Dialer{}).DialContext)
+	client.Transport.(*artifactFetchTransport).proxy = http.ProxyURL(mustParseURL(t, proxy.URL))
+	_, err := client.Get("http://private.test/image")
+	require.ErrorContains(t, err, "private IP")
+	require.Empty(t, targets)
+	resp, err := client.Get("http://cdn.test/image")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, "8.8.8.8:80", <-targets)
+	assert.Equal(t, "cdn.test", <-hosts)
+}
+
+// APIDUO:artifact-fetch:END
 
 func createRewriteTestChannel(t *testing.T, settings string) int {
 	t.Helper()

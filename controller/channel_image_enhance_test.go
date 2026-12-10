@@ -8,6 +8,9 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	// APIDUO:image-step-support:BEGIN
+	"github.com/stretchr/testify/require"
+	// APIDUO:image-step-support:END
 )
 
 // buildEnhanceChannel 造一个只带编排配置的渠道；models 用逗号串，与库里同形。
@@ -55,6 +58,11 @@ func TestValidateImageEnhanceStepOnOwnModel(t *testing.T) {
 // 步骤落在没配内置驱动的任务渠道（8001）上要在保存期拦下：那种渠道的同步
 // 产物只存在于 HTTP 入口，编排拿不到，客户只会收到 502。
 func TestValidateImageEnhanceStepRejectsTaskOnlyChannel(t *testing.T) {
+	// APIDUO:image-step-support:BEGIN
+	previous := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previous })
+	// APIDUO:image-step-support:END
 	channel := buildEnhanceChannel("vip", "super-resolution", "super-resolution")
 	channel.Type = constant.ChannelTypeAdvancedAsync
 
@@ -150,3 +158,29 @@ func TestValidateImageEnhanceStepChecksEveryChannelGroup(t *testing.T) {
 		t.Fatalf("error = %q, want the first channel group to be checked", err.Error())
 	}
 }
+
+// APIDUO:image-step-support:BEGIN
+func TestValidateImageEnhanceEditGroups(t *testing.T) {
+	previousDB, previousLog, previousCache := model.DB, model.LOG_DB, common.MemoryCacheEnabled
+	t.Cleanup(func() { model.DB, model.LOG_DB, common.MemoryCacheEnabled = previousDB, previousLog, previousCache })
+	db := setupModelListControllerTestDB(t)
+	common.MemoryCacheEnabled = false
+	channel := buildEnhanceChannel("default, vip ", "upscale", "upscale")
+	channel.Type, channel.Status = constant.ChannelTypeOpenAI, common.ChannelStatusEnabled
+	require.NoError(t, validateImageEnhanceSteps(channel))
+	require.Equal(t, "default,vip", channel.Group)
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, channel.AddAbilities(db))
+	found, err := model.GetRandomSatisfiedChannel("vip", "upscale", 0, nil)
+	require.NoError(t, err)
+	require.NotNil(t, found)
+	require.Equal(t, channel.Id, found.Id)
+
+	channel.Group = "default"
+	settings := channel.GetOtherSettings()
+	settings.ImageProtocol.Enhance.Steps[0].Group = "vip"
+	channel.SetOtherSettings(settings)
+	require.ErrorContains(t, validateImageEnhanceSteps(channel), "group vip")
+}
+
+// APIDUO:image-step-support:END

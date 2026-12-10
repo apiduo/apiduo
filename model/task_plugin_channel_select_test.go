@@ -72,7 +72,12 @@ func TestSharedPluginKeysFilterBothChannelSources(t *testing.T) {
 		matches, _ := ChannelSatisfiesFilters(&channel, "shared", filters)
 		assert.Equal(t, index < 2, matches)
 	}
-	assert.Equal(t, abilities[:2], filterAbilitiesByConstraints(abilities, "shared", filters))
+	// APIDUO:image-step-support:BEGIN
+	filtered, snapshots, err := filterAbilitiesByConstraints(abilities, "shared", filters)
+	require.NoError(t, err)
+	assert.Equal(t, abilities[:2], filtered)
+	assert.NotEmpty(t, snapshots)
+	// APIDUO:image-step-support:END
 	InitChannelCache()
 	channelSyncLock.RLock()
 	kept, emptied := filterCandidateIDs([]int{910001, 910002, 910003}, "shared", filters)

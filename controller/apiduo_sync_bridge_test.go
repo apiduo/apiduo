@@ -17,6 +17,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	// APIDUO:sync-bridge-budget:BEGIN
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"gorm.io/gorm"
+	// APIDUO:sync-bridge-budget:END
 )
 
 func syncBridgeTestContext(t *testing.T, path string, channelType int, channelID int, bridge *relaydto.AdvancedAsyncSyncBridge) (*gin.Context, *httptest.ResponseRecorder) {
@@ -87,6 +91,60 @@ func TestApiduoSyncBridgeClaim(t *testing.T) {
 	assert.Equal(t, []int{constant.ChannelTypeAdvancedAsync}, filters[0].ChannelTypes,
 		"a bridge retry must stay on channels that have a task adaptor")
 }
+
+// APIDUO:sync-bridge-budget:BEGIN
+type pendingBridgeAdaptor struct {
+	terminalSettlementPollingAdaptor
+	queries int
+}
+
+func (a *pendingBridgeAdaptor) ParseTaskResult(*model.Task, *http.Response, []byte) (*relaycommon.TaskInfo, error) {
+	a.queries++
+	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
+}
+
+func TestSyncBridgeShortWaitReadsBackgroundCompletion(t *testing.T) {
+	db, _ := openTaskDialectDatabase(t, &model.Channel{}, &model.Task{})
+	oldDB, oldCache, oldFactory := model.DB, common.MemoryCacheEnabled, service.GetTaskAdaptorFunc
+	model.DB, common.MemoryCacheEnabled = db, false
+	t.Cleanup(func() { model.DB, common.MemoryCacheEnabled, service.GetTaskAdaptorFunc = oldDB, oldCache, oldFactory })
+	channel := &model.Channel{Type: constant.ChannelTypeAdvancedAsync}
+	require.NoError(t, db.Create(channel).Error)
+	task := &model.Task{TaskID: "short-bridge", UserId: 1, ChannelId: channel.Id, Platform: "8001", Status: model.TaskStatusInProgress}
+	require.NoError(t, db.Create(task).Error)
+	adaptor := &pendingBridgeAdaptor{}
+	service.GetTaskAdaptorFunc = func(constant.TaskPlatform) service.TaskPollingAdaptor { return adaptor }
+
+	firstRead := make(chan struct{})
+	finished := make(chan error, 1)
+	reads := 0
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("observe_bridge_read", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*model.Task); ok {
+			reads++
+			if reads == 1 {
+				close(firstRead)
+			}
+		}
+	}))
+	go func() {
+		select {
+		case <-firstRead:
+			finished <- db.Model(&model.Task{}).Where("id = ?", task.ID).Updates(map[string]any{
+				"status": model.TaskStatusSuccess, "private_data": `{"result_url":"https://cdn.test/done.png"}`,
+			}).Error
+		case <-t.Context().Done():
+		}
+	}()
+	bridge := &relaydto.AdvancedAsyncSyncBridge{Enabled: true, MaxWaitSeconds: 1}
+	c, recorder := syncBridgeTestContext(t, "/v1/images/generations", channel.Type, channel.Id, bridge)
+	apiduoSyncBridgePresent(c, &taskSubmissionOutcome{Task: task})
+	require.Equal(t, 1, adaptor.queries)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.NoError(t, <-finished)
+	assert.Contains(t, recorder.Body.String(), "https://cdn.test/done.png")
+}
+
+// APIDUO:sync-bridge-budget:END
 
 // 桥只认一条路径，而这条路径在仓库里有定义两处：`pkg/endpoint` 的同步入口
 // （路由与适配器用它）和 `relaykit/dto` 的常量（渠道配置判定用它）。relaykit

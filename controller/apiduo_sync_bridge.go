@@ -148,50 +148,53 @@ func apiduoSyncBridgeWait(c *gin.Context, task *model.Task, config *relaydto.Adv
 	started := time.Now()
 	polls := 0
 	latest := task
-	for {
-		if latest.Status == model.TaskStatusSuccess || latest.Status == model.TaskStatusFailure {
-			break
+	// APIDUO:sync-bridge-budget:BEGIN
+	for latest.Status != model.TaskStatusSuccess && latest.Status != model.TaskStatusFailure {
+		if polls > 0 {
+			timer := time.NewTimer(min(interval, time.Until(deadline)))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				logger.LogInfo(ctx, common.LogText(
+					"sync bridge task=%s abandoned by client after %d ms (%d polls)",
+					latest.TaskID, time.Since(started).Milliseconds(), polls,
+				))
+				return latest
+			case <-timer.C:
+			}
 		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			break
-		}
-		timer := time.NewTimer(min(interval, remaining))
-		select {
-		case <-ctx.Done():
-			// The client gave up. The task keeps running and the background
-			// poller settles it; failing it here would charge the client for
-			// work the upstream is still doing.
-			timer.Stop()
-			logger.LogInfo(ctx, common.LogText(
-				"sync bridge task=%s abandoned by client after %d ms (%d polls)",
-				latest.TaskID, time.Since(started).Milliseconds(), polls,
-			))
+		if ctx.Err() != nil {
 			return latest
-		case <-timer.C:
 		}
-		polls++
-		// 本次查询只能用掉剩余预算：否则最后一个 timer 到期后仍会再发一次
-		// 上游查询，响应和渠道槽位都会晚于配置的等待时间才释放。
-		remaining = time.Until(deadline)
-		if remaining <= 0 {
-			break
+		if time.Until(deadline) > 0 {
+			pollCtx, cancelPoll := context.WithDeadline(ctx, deadline)
+			polls++
+			pollErr := service.PollTaskOnce(pollCtx, latest)
+			ctxErr := pollCtx.Err()
+			cancelPoll()
+			if pollErr != nil && ctxErr == nil {
+				logger.LogWarn(ctx, common.LogText(
+					"sync bridge task=%s poll %d failed: %s", latest.TaskID, polls, pollErr.Error(),
+				))
+			}
 		}
-		pollCtx, cancelPoll := context.WithTimeout(ctx, remaining)
-		pollErr := service.PollTaskOnce(pollCtx, latest)
-		cancelPoll()
-		if pollErr != nil && pollCtx.Err() == nil {
-			logger.LogWarn(ctx, common.LogText(
-				"sync bridge task=%s poll %d failed: %s", latest.TaskID, polls, pollErr.Error(),
-			))
+		// 到期后只读一次本地状态，数据库不可用时也要释放等待槽位。
+		remaining := time.Until(deadline)
+		readBudget := 250 * time.Millisecond
+		if remaining > 0 {
+			readBudget = min(readBudget, remaining)
 		}
-		// Re-read the row before the next decision: the poller writes the
-		// result URL and the final status to the database, while the task we
-		// hold is the submission's copy.
-		if fresh, exists, err := model.GetByTaskId(latest.UserId, latest.TaskID); err == nil && exists {
+		readCtx, cancelRead := context.WithTimeout(ctx, readBudget)
+		fresh, exists, err := model.GetTaskForProtocolObservation(readCtx, latest.UserId, latest.Platform, latest.TaskID)
+		cancelRead()
+		if err == nil && exists {
 			latest = fresh
 		}
+		if remaining <= 0 {
+			break
+		}
 	}
+	// APIDUO:sync-bridge-budget:END
 	logger.LogInfo(ctx, common.LogText(
 		"sync bridge task=%s waited %d ms with %d polls, status=%s",
 		latest.TaskID, time.Since(started).Milliseconds(), polls, latest.Status,

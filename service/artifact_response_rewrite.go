@@ -1,6 +1,10 @@
 package service
 
 import (
+	// APIDUO:artifact-fetch:BEGIN
+	"bufio"
+	"crypto/tls"
+	// APIDUO:artifact-fetch:END
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -334,25 +338,63 @@ func FetchArtifactBytesWith(ctx context.Context, raw string, fetch func(context.
 	if err != nil {
 		return nil, "", err
 	}
-	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		response.Body.Close()
 		return nil, "", fmt.Errorf("fetch reference: HTTP %d", response.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, artifactRewriteMaxObject+1))
+	data, mime, err := readArtifactResponse(response, artifactRewriteMaxObject)
+	if err != nil {
+		return nil, "", err
+	}
+	if scope != nil {
+		scope.url, scope.data, scope.mime = raw, data, mime
+	}
+	return data, mime, nil
+}
+
+// artifactFetchResponse 发一次受保护的 GET 并返回 2xx 响应；调用方负责关闭 Body。
+//
+// 与 FetchArtifactBytes 共用同一个客户端与 URL 校验：调用方需要按自己的上限
+// 限读（例如存储目标的 MaxObjectBytes）时，读主体这一步要留给自己做。
+func artifactFetchResponse(ctx context.Context, raw string) (*http.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := artifactFetchURLValidator(ctx, raw); err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "apiduo-artifact-fetcher")
+	response, err := artifactFetchClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		response.Body.Close()
+		return nil, fmt.Errorf("fetch reference: HTTP %d", response.StatusCode)
+	}
+	return response, nil
+}
+
+// readArtifactResponse 在给定上限内读完响应体并返回内容与类型。
+//
+// ceiling 是调用方允许的字节数；多读一个字节用来区分「刚好等于上限」与「超限」。
+func readArtifactResponse(response *http.Response, ceiling int64) ([]byte, string, error) {
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, ceiling+1))
 	if err != nil {
 		return nil, "", err
 	}
 	if len(data) == 0 {
 		return nil, "", errors.New("reference body is empty")
 	}
-	if len(data) > artifactRewriteMaxObject {
+	if int64(len(data)) > ceiling {
 		return nil, "", errors.New("reference exceeds the artifact size ceiling")
 	}
-	mime := contentTypeFor(response.Header.Get("Content-Type"), data)
-	if scope != nil {
-		scope.url, scope.data, scope.mime = raw, data, mime
-	}
-	return data, mime, nil
+	return data, contentTypeFor(response.Header.Get("Content-Type"), data), nil
 }
 
 // persistAndDescribe stores the bytes and returns the address to write back.
@@ -612,32 +654,124 @@ func rewriteBySelectors(ctx context.Context, channelID int, document any, select
 	return document, changed
 }
 
+// APIDUO:artifact-fetch:BEGIN
 // artifactFetchClient is a separate client from the storage one: it fetches from
 // arbitrary upstream CDNs and must never reuse the signed-request transport.
-var artifactFetchClient = &http.Client{
-	Timeout: artifactRewriteTimeout,
-	Transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+var artifactFetchClient = newArtifactFetchClient(net.DefaultResolver, (&net.Dialer{
+	Timeout: 10 * time.Second, KeepAlive: 30 * time.Second,
+}).DialContext)
+
+func newArtifactFetchClient(resolver ssrfResolver, dial func(context.Context, string, string) (net.Conn, error)) *http.Client {
+	dialer := protectedFetchDialer{
+		resolver:    resolver,
+		dialContext: dial,
+		getProtection: func() (*common.SSRFProtection, bool, error) {
+			return &common.SSRFProtection{ApplyIPFilterForDomain: true}, true, nil
+		},
+	}
+	direct := &http.Transport{
+		DialContext:           dialer.DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		MaxIdleConns:          16,
 		IdleConnTimeout:       60 * time.Second,
-	},
-	CheckRedirect: func(request *http.Request, via []*http.Request) error {
-		if len(via) >= 3 {
-			return errors.New("too many redirects")
-		}
-		// Every hop is validated: a public URL must not bounce into the private
-		// network, which is the classic way around an initial check.
-		_, err := artifactFetchURLValidator(request.Context(), request.URL.String())
-		return err
-	},
+	}
+	return &http.Client{
+		Timeout:   artifactRewriteTimeout,
+		Transport: &artifactFetchTransport{direct: direct, dialer: dialer, proxy: http.ProxyFromEnvironment},
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many redirects")
+			}
+			// Every hop is validated: a public URL must not bounce into the private
+			// network, which is the classic way around an initial check.
+			_, err := artifactFetchURLValidator(request.Context(), request.URL.String())
+			return err
+		},
+	}
 }
+
+type artifactFetchTransport struct {
+	direct *http.Transport
+	dialer protectedFetchDialer
+	proxy  func(*http.Request) (*url.URL, error)
+}
+
+func (t *artifactFetchTransport) CloseIdleConnections() { t.direct.CloseIdleConnections() }
+
+func (t *artifactFetchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxyURL, err := t.proxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL == nil {
+		return t.direct.RoundTrip(req)
+	}
+	// Tunnel to the validated IP. The outer HTTP transport keeps the origin hostname for Host and TLS.
+	transport := t.direct.Clone()
+	transport.DisableKeepAlives = true
+	dialer := t.dialer
+	switch proxyURL.Scheme {
+	case "http", "https":
+		dialer.dialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dialArtifactProxyTunnel(ctx, proxyURL, address)
+		}
+	case "socks5", "socks5h":
+		if err := configureProxyTransport(transport, proxyURL); err != nil {
+			return nil, err
+		}
+		dialer.dialContext = transport.DialContext
+	default:
+		return nil, errors.New("unsupported artifact proxy scheme")
+	}
+	transport.DialContext = dialer.DialContext
+	return transport.RoundTrip(req)
+}
+
+func dialArtifactProxyTunnel(ctx context.Context, proxyURL *url.URL, target string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	port := proxyURL.Port()
+	if port == "" {
+		port = proxyURL.Scheme
+	}
+	address := net.JoinHostPort(proxyURL.Hostname(), port)
+	var conn net.Conn
+	var err error
+	if proxyURL.Scheme == "https" {
+		conn, err = (&tls.Dialer{}).DialContext(ctx, "tcp", address)
+	} else {
+		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	}
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	connect := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target}, Host: target, Header: make(http.Header)}
+	if user := proxyURL.User; user != nil {
+		password, _ := user.Password()
+		connect.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user.Username()+":"+password)))
+	}
+	if err := connect.Write(conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	reader := bufio.NewReader(io.LimitReader(conn, 64<<10))
+	response, err := http.ReadResponse(reader, connect)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK || reader.Buffered() > 0 {
+		conn.Close()
+		return nil, fmt.Errorf("artifact proxy rejected CONNECT (HTTP %d)", response.StatusCode)
+	}
+	return conn, nil
+}
+
+// APIDUO:artifact-fetch:END
 
 // artifactFetchURLValidator rejects anything the gateway must not reach. The
 // upstream controls this value, so an unvalidated fetch is a request forgery
@@ -779,6 +913,16 @@ func isGenericBinaryType(value string) bool {
 	}
 	return false
 }
+
+// APIDUO:task-image-artifact:BEGIN
+func isImageTaskArtifact(data []byte, contentType string) bool {
+	base, _, _ := strings.Cut(contentType, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	return base == "" || isGenericBinaryType(base) || strings.HasPrefix(base, "image/") ||
+		strings.HasPrefix(sniffContentType(data), "image/")
+}
+
+// APIDUO:task-image-artifact:END
 
 func sniffContentType(data []byte) string {
 	if len(data) < 12 {

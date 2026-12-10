@@ -6,7 +6,7 @@ import (
 	"strings"
 	// APIDUO:image-step-support:END
 
-/* APIDUO:async:BEGIN */
+	/* APIDUO:async:BEGIN */
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -121,7 +121,7 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
-/* APIDUO:async:BEGIN */
+	/* APIDUO:async:BEGIN */
 	case dto.FilterChannelTypes:
 		return slices.Contains(filter.ChannelTypes, ch.Type)
 	// APIDUO:image-step-support:BEGIN
@@ -135,7 +135,7 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true
-		}		// APIDUO:async-endpoint-filter:BEGIN
+		} // APIDUO:async-endpoint-filter:BEGIN
 		// A built-in asynchronous endpoint has no synchronous implementation:
 		// only an advanced-async channel speaks its protocol. Any other type
 		// would take the body it received and execute it as a different
@@ -199,7 +199,7 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 			return true
 		}
 		// APIDUO:primary-endpoint:END
-/* APIDUO:async:END */
+		/* APIDUO:async:END */
 		return config != nil && config.SupportsPathForModel(filter.RequestPath, modelName)
 	case dto.FilterTaskPluginIdentity:
 		if filter.TaskPluginKey == "" {
@@ -268,7 +268,7 @@ func providerChannelServes(ch *Channel, requestPath, modelName string) bool {
 // imageStepCapableChannel reports whether one channel can execute an image
 // enhance step.
 //
-// A synchronous channel can. An advanced-async channel only when it declares a
+// An advanced-async channel qualifies only when it declares a
 // built-in upstream driver: the step drives submit/poll itself and never goes
 // through the route-level sync bridge, so a channel that only has the bridge
 // can answer a client request but not an internal step.
@@ -276,11 +276,16 @@ func imageStepCapableChannel(ch *Channel) bool {
 	if ch == nil {
 		return false
 	}
-	if ch.Type != constant.ChannelTypeAdvancedAsync {
+	switch ch.Type {
+	case constant.ChannelTypeAli, constant.ChannelTypeTaskPlugin, constant.ChannelTypeKling,
+		constant.ChannelTypeVidu, constant.ChannelTypeSunoAPI, constant.ChannelTypeDoubaoVideo, constant.ChannelTypeSora:
+		return false
+	case constant.ChannelTypeAdvancedAsync:
+		config := ch.GetOtherSettings().AdvancedAsync
+		return config != nil && strings.TrimSpace(config.Upstream) != ""
+	default:
 		return true
 	}
-	config := ch.GetOtherSettings().AdvancedAsync
-	return config != nil && strings.TrimSpace(config.Upstream) != ""
 }
 
 // APIDUO:image-step-support:END

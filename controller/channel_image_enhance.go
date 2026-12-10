@@ -21,11 +21,16 @@ import (
 // 指向本渠道自己的步骤跳过查找：新增渠道时它还没进选路缓存，查必然为空，
 // 但它自己的模型就是本渠道在服务。类型判据仍要过一遍。
 func validateImageEnhanceSteps(channel *model.Channel) error {
+	// APIDUO:image-step-support:BEGIN
+	channelGroups := splitChannelGroups(channel.Group)
+	if channel.Group != "" {
+		channel.Group = strings.Join(channelGroups, ",")
+	}
+	// APIDUO:image-step-support:END
 	protocol := channel.GetOtherSettings().ImageProtocol
 	if protocol == nil || protocol.Enhance == nil || !protocol.Enhance.Enabled {
 		return nil
 	}
-	channelGroups := splitChannelGroups(channel.Group)
 	own := make(map[string]bool, len(channel.GetModels()))
 	for _, name := range channel.GetModels() {
 		if trimmed := strings.TrimSpace(name); trimmed != "" {
@@ -39,17 +44,17 @@ func validateImageEnhanceSteps(channel *model.Channel) error {
 		}
 		declared := strings.TrimSpace(step.Group)
 		// APIDUO:image-step-support:BEGIN
-		// 自身模型只在「步骤没声明别组」时才算命中。声明了另一个组却因为
-		// 模型名出现在本渠道就跳过查询，保存会通过，运行时那一步必然失败 ——
-		// 而且是在基座出图并计费之后。
-		if own[name] && (declared == "" || slices.Contains(channelGroups, declared)) {
-			// APIDUO:image-step-support:END
-			// 与运行期同一条判据：没配内置驱动的任务渠道拿不到同步产物。
-			if err := relay.ImageStepChannelSupport(name, channel); err != nil {
-				return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
-			}
+		filters := []channelconstraints.ChannelFilter{{Kind: channelconstraints.FilterImageStepSupport}}
+		ownGroupModel := own[name] && (declared == "" || slices.Contains(channelGroups, declared))
+		if capable, _ := model.ChannelSatisfiesFilters(channel, name, filters); ownGroupModel && capable {
 			continue
 		}
+		if channel.Id > 0 {
+			filters = append(filters, channelconstraints.ChannelFilter{
+				Kind: channelconstraints.FilterExcludeChannels, ExcludeChannelIDs: []int{channel.Id},
+			})
+		}
+		// APIDUO:image-step-support:END
 		groups := channelGroups
 		if declared != "" {
 			groups = []string{declared}
@@ -58,21 +63,23 @@ func validateImageEnhanceSteps(channel *model.Channel) error {
 			// APIDUO:image-step-support:BEGIN
 			// 先按可执行能力过滤再抽选：合格候选可能优先级更低，不过滤就会
 			// 抽到一个跑不了的渠道。
-			selected, err := model.GetRandomSatisfiedChannel(group, name, 0, []channelconstraints.ChannelFilter{
-				{Kind: channelconstraints.FilterImageStepSupport},
-			})
+			selected, err := model.GetRandomSatisfiedChannel(group, name, 0, filters)
 			// APIDUO:image-step-support:END
 			if err != nil {
 				return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
 			}
 			if selected == nil {
+				// APIDUO:image-step-support:BEGIN
+				if ownGroupModel {
+					if err := relay.ImageStepChannelSupport(name, channel); err != nil {
+						return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
+					}
+				}
+				// APIDUO:image-step-support:END
 				return common.NewMessage(
 					"Image enhance step model {{model}} has no available channel in group {{group}}",
 					map[string]any{"model": name, "group": group},
 				)
-			}
-			if err := relay.ImageStepChannelSupport(name, selected); err != nil {
-				return common.NewMessage("Invalid image enhance step: {{error}}", map[string]any{"error": err.Error()})
 			}
 		}
 	}
