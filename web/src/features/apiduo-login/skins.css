@@ -769,15 +769,21 @@ For commercial licensing, please contact support@quantumnous.com
 .al-card__foot {
   margin: 18px 0 0;
   text-align: center;
-  font-size: 12.5px;
-  color: var(--al-ink3);
+  /* 2026-12-10：这一行是未登录用户唯一的注册入口。原先 12.5px、无下划线，
+     在 1920 宽的屏幕上几乎看不见（实测用户反馈「登录页看不到注册」）。
+     提到 14px 并给注册加下划线，与「忘记密码？」同一视觉等级。
+     颜色从 ink3 提为 ink2：warm 皮肤的 ink3 对比度只有 3.27:1，低于 AA 的 4.5。 */
+  font-size: 14px;
+  color: var(--al-ink2);
 }
 
 .al-card__foot a {
-  margin-left: 5px;
+  margin-left: 6px;
   color: var(--al-accent);
-  font-weight: 500;
-  text-decoration: none;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
 
 .al-terms {
