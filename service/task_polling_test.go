@@ -581,22 +581,29 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
+	/* APIDUO:log-rotation-race:BEGIN */
+	// 这些 ID 必须在 worker 启动前取好：UpdateVideoTasks 会把 terminal 结果
+	// 写回这几个 *Task，之后再读它们的字段就是与被测代码并发访问同一块内存。
+	slowID := slowTask.GetUpstreamTaskID()
+	fastFirstID, fastSecondID := fastFirst.GetUpstreamTaskID(), fastSecond.GetUpstreamTaskID()
+
 	errCh := make(chan error, 1)
 	gopool.Go(func() {
 		errCh <- UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), map[int][]string{
 			slowChannelID: {
-				slowTask.GetUpstreamTaskID(),
+				slowID,
 			},
 			fastChannelID: {
-				fastFirst.GetUpstreamTaskID(),
-				fastSecond.GetUpstreamTaskID(),
+				fastFirstID,
+				fastSecondID,
 			},
 		}, map[string]*model.Task{
-			slowTask.GetUpstreamTaskID():   slowTask,
-			fastFirst.GetUpstreamTaskID():  fastFirst,
-			fastSecond.GetUpstreamTaskID(): fastSecond,
+			slowID:       slowTask,
+			fastFirstID:  fastFirst,
+			fastSecondID: fastSecond,
 		})
 	})
+	/* APIDUO:log-rotation-race:END */
 
 	select {
 	case <-adaptor.blockStarted:
@@ -604,23 +611,24 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 		t.Fatal("slow channel did not start blocking")
 	}
 
+	/* APIDUO:log-rotation-race:BEGIN */
 	// worker 会回写这些 Task 指针的字段，这里只能比较事先取好的 ID。
 	// 在 Eventually 里现调 GetUpstreamTaskID() 就是与被测代码并发读同一块内存。
-	fastIDs := []string{fastFirst.GetUpstreamTaskID(), fastSecond.GetUpstreamTaskID()}
 	require.Eventually(t, func() bool {
 		fetchedTaskIDs := adaptor.fetchedTaskIDs()
 		return len(fetchedTaskIDs) == 2 &&
-			fetchedTaskIDs[0] == fastIDs[0] &&
-			fetchedTaskIDs[1] == fastIDs[1]
+			fetchedTaskIDs[0] == fastFirstID &&
+			fetchedTaskIDs[1] == fastSecondID
 	}, 500*time.Millisecond, 10*time.Millisecond)
 
 	releaseBlockedTask()
 	require.NoError(t, <-errCh)
 	assert.ElementsMatch(t, []string{
-		slowTask.GetUpstreamTaskID(),
-		fastIDs[0],
-		fastIDs[1],
+		slowID,
+		fastFirstID,
+		fastSecondID,
 	}, adaptor.fetchedTaskIDs())
+	/* APIDUO:log-rotation-race:END */
 }
 
 func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {

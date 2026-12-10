@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	// APIDUO:log-rotation-race:BEGIN
 	"sync/atomic"
+	// APIDUO:log-rotation-race:END
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -27,9 +29,16 @@ const (
 
 const maxLogCount = 1000000
 
+// APIDUO:log-rotation-race:BEGIN
+//
+// logCount 与 setupLogWorking 是跨 goroutine 共享的轮转状态，多个轮询 worker
+// 并发写日志时必须原子访问，否则 -race 直接报告数据竞争。
 var logCount atomic.Int64
-var setupLogLock sync.Mutex
 var setupLogWorking atomic.Bool
+
+// APIDUO:log-rotation-race:END
+
+var setupLogLock sync.Mutex
 var currentLogPath string
 var currentLogPathMu sync.RWMutex
 var currentLogFile *os.File
@@ -42,7 +51,9 @@ func GetCurrentLogPath() string {
 
 func SetupLogger() {
 	defer func() {
+		// APIDUO:log-rotation-race:BEGIN
 		setupLogWorking.Store(false)
+		// APIDUO:log-rotation-race:END
 	}()
 	if *common.LogDir != "" {
 		ok := setupLogLock.TryLock()
@@ -112,6 +123,7 @@ func logHelper(ctx context.Context, level string, msg string) {
 	}
 	_, _ = fmt.Fprintf(writer, "[%s] %v | %s | %s \n", level, now.Format("2006/01/02 - 15:04:05"), id, msg)
 	common.LogWriterMu.RUnlock()
+	// APIDUO:log-rotation-race:BEGIN
 	// 计数只用于触发轮转，不需要精确；但它是跨 goroutine 共享的状态，
 	// 不加同步会让轮询 worker 并发写日志时触发数据竞争（-race 下可复现）。
 	if count := logCount.Add(1); count > maxLogCount && setupLogWorking.CompareAndSwap(false, true) {
@@ -120,6 +132,7 @@ func logHelper(ctx context.Context, level string, msg string) {
 			SetupLogger()
 		})
 	}
+	// APIDUO:log-rotation-race:END
 }
 
 // LogQuota formats a quota for a server log line.

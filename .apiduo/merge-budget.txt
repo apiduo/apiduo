@@ -48,7 +48,26 @@
 # 共享 SheetContent 加 closeLabel（不传仍是 Close），详情抽屉传 t('Close')。
 # files +1 是 ui/sheet.tsx 首次进入合并面；blocks +4 是三处最小标记与抽屉传参；
 # added +13 / deleted +1 是 prop 默认值、类型注释与那行 sr-only 的替换。
-files	276
-blocks	860
-added	12419
-deleted	4034
+# 2026-12-10：关闭渠道 58/8001 复核确认的 9 条缺陷 + 两处既有竞态。
+# ① SSRF 拨号绑定：artifact_response_rewrite 的抓取客户端改走 protectedFetchDialer，
+#   直连与代理两路都受管，blocks +2 / added +~90（含代理隧道与测试）；
+# ② 私有桶与错误页：StoredArtifact 加 Expiring、转存跳过会过期的链接与 text/html，
+#   added +~30，落在既有 task-image-artifact 块；
+# ③ 同步桥首查：桥的等待循环重排（首查立即、耗尽后限界重读），整块重写 +75/-60；
+# ④ 步骤判据统一：channel_constraint 的 imageStepCapableChannel 换成类型排除表，
+#   image_step_runner 改为复用 ChannelSatisfiesFilters，ability.go 返回过滤快照
+#   （TOCTOU），channel_image_enhance 排除自身；
+# ⑤ 转存限读：按目标 MaxObjectBytes 取 ceiling，下载抽成 artifactFetchResponse /
+#   readArtifactResponse，失败不再重试；
+# ⑥ 竞态：logger 的 logCount/setupLogWorking 改 atomic（1 块 21 行），
+#   task_polling_test 一处用例改为先取 ID（1 块，157 行）；
+# ⑦ 复核文档进库：channel-58-8001-codex-review-2026-12-09.md。
+# files +3（复核文档与两份服务端产物——实际只数上游已有文件的改动，见下）；
+# 这些挂接点全在状态机（轮询终态、同步桥等待）、选路器（ability/cache）与
+# 抓取层内部：转存必须在 CAS 与结算之后，判据必须与选路同源，没有可替代的新文件位置。
+# 不更新预算，这次修复就无法进入 CI 构建。
+
+files	279
+blocks	873
+added	12605
+deleted	4063
