@@ -92,10 +92,6 @@ export type PricingModel = {
   // APIDUO:plaza:BEGIN
   /** Models that fold into this one; filled by the client, not the API. */
   aliases?: string[]
-  /** Unix seconds of the newest price change. */
-  price_changed_at?: number
-  /** Negative for a drop, e.g. -0.3 for "-30%". Absent when incomparable. */
-  price_change_percent?: number
   /** "model" (default) | "tool" | "file"; the catalog row decides. */
   kind?: ModelKind
   /** Tokens served in the aggregation window; absent when usage is unknown. */
@@ -176,10 +172,6 @@ export type ModelCatalogEntry = {
   // APIDUO:plaza:BEGIN
   /** Non-empty means this row folds into the named model. */
   alias_of?: string
-  /** Unix seconds of the newest price change. */
-  price_changed_at?: number
-  /** Negative for a drop, e.g. -0.3 for "-30%". Absent when incomparable. */
-  price_change_percent?: number
   // APIDUO:plaza:END
 }
 

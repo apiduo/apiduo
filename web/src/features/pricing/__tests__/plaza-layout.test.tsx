@@ -81,13 +81,11 @@ describe('plaza browsing layout', () => {
             key: 'release',
             date: '2026-12-05',
             text: 'new-model',
-            kind: 'release',
           },
           {
-            key: 'price',
+            key: 'another-release',
             date: '2026-12-04',
-            text: 'other-model · ↓20%',
-            kind: 'price',
+            text: 'other-model',
           },
         ]}
       />

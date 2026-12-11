@@ -3,6 +3,12 @@
 对照 OpenRouter、Hugging Face Models、SiliconFlow、AWS Bedrock 的模型目录，检查 apiduo 广场
 （`web/src/features/pricing`）的筛选、卡片、详情与对比。本文只记结论与落点，不重复实现细节。
 
+> 现状（2026-12-11）：价格变动徽标与 `model_price_histories` 已下线，顶部 ticker 只保留上新。
+> 原因是写入钩子只挂在旧的单键 `PUT /api/option/`：控制台的模型定价编辑器走
+> `PATCH /api/option/model_pricing`，完全不写历史；分组倍率虽走旧接口会触发扫描，但指纹
+> 不含 `GroupRatio`，也不会产生行。因此广场从未拿到过可用数据。下文「价格变动」的描述是
+> 当时状态，不再代表现行实现。
+
 ## 已经做到的
 
 - 搜索：模型名、描述、标签、厂商、能力/模态的本地化标签、上下文、别名。

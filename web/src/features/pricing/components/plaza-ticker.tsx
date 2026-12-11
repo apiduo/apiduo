@@ -8,11 +8,6 @@ export type PlazaTickerItem = {
   /** ISO date the row is about; rendered as MM-DD. */
   date: string
   text: string
-  /**
-   * What the row states. `release` is a new model, `price` is a price move.
-   * The badge differs because "上新" on a price drop reads as a product bug.
-   */
-  kind?: 'release' | 'price'
 }
 
 export interface PlazaTickerProps {
@@ -50,15 +45,8 @@ export function PlazaTicker(props: PlazaTickerProps) {
               key={item.key}
               className='flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap'
             >
-              <span
-                className={cn(
-                  'rounded-md px-1.5 py-0.5 font-medium',
-                  item.kind === 'price'
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
-                )}
-              >
-                {item.kind === 'price' ? t('Price drop') : t('New')}
+              <span className='rounded-md bg-indigo-500/10 px-1.5 py-0.5 font-medium text-indigo-700 dark:text-indigo-300'>
+                {t('New')}
               </span>
               <span className='font-medium'>{item.text}</span>
               <time

@@ -353,7 +353,6 @@ def main() -> int:
             break
     if not original_ratio:
         original_ratio = pricing(token).get("group_ratio") or {}
-    start_ts = int(time.time())
     browser: Browser | None = None
 
     try:
@@ -542,11 +541,6 @@ def main() -> int:
             print("规则与组倍率已还原")
         except Exception as exc:  # noqa: BLE001
             print(f"还原失败：{exc}")
-
-        # 改 GroupRatio 会触发价格快照；本次运行新增的行会让广场出现假的涨跌标签。
-        if db_available():
-            db(f"DELETE FROM model_price_histories WHERE effective_at >= {start_ts};")
-            print("本次运行产生的价格快照已删除")
 
         if browser is not None and browser.ok:
             goto(browser, "/pricing?group=vip", 4)

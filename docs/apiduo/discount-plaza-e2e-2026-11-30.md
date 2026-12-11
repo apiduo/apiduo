@@ -61,10 +61,9 @@ E2E_ROOT_PASSWORD=... python3 discount_plaza_e2e.py http://127.0.0.1:39047
 
 默认端口是本地 compose 的 39047，与其它脚本的 3000（dev server 形态）不同，可传参覆盖。
 
-脚本自己记录并还原折扣规则与 `GroupRatio`；改 `GroupRatio` 会触发价格快照
-（`RecordModelPriceSnapshot` 按指纹变化插入），结束时按本次运行的时间窗删除，避免广场
-出现假的涨跌标签。浏览器段缺 bsk 则跳过；扣费段优先 `E2E_TOKEN_KEY`，否则从库里读
-root 的无限额度令牌。
+脚本自己记录并还原折扣规则与 `GroupRatio`。浏览器段缺 bsk 则跳过；扣费段优先
+`E2E_TOKEN_KEY`，否则从库里读 root 的无限额度令牌。
+（2026-12-11 注：价格快照已下线，脚本里按时间窗清理历史表的那段已移除。）
 
 ## 坑
 
@@ -75,7 +74,7 @@ root 的无限额度令牌。
 3. **React 受控输入**：bsk 的 `fill` 对这类表单会被拒；用 native value setter +
    `input`/`change` 事件填，再点 submit。
 4. **公告弹窗**：登录后可能弹公告，挡住导航，需要先点「我已阅读」。
-5. **改价的副作用**：`GroupRatio` 属于定价类 option，每次保存都写价格快照。
-   测试脚本必须自己清理，否则广场的「最近更新」会出现一条假的涨跌。
+5. **改价的副作用**：`GroupRatio` 属于定价类 option，走旧单键 `PUT /api/option/`。价格快照
+   下线前，这个接口会触发一轮扫描，但指纹不含组倍率、不产生新行；现在连扫描也没有了。
 6. **不要用对象引用做语义判据**：`/api/pricing` 是 JSON 新对象，前端曾因此整页回退源码
    （见 MEMORY-DETAIL 十二），折扣判断一律按字段值算。

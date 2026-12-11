@@ -168,8 +168,6 @@ export function usePricingData(enabled = true) {
               ? meta.supported_endpoint_types
               : model.supported_endpoint_types,
             aliases: aliasesByMain.get(model.model_name) ?? [],
-            price_changed_at: meta?.price_changed_at,
-            price_change_percent: meta?.price_change_percent,
             kind: meta?.kind ?? 'model',
             license: meta?.license,
             usage_tokens: usageByName.get(model.model_name),

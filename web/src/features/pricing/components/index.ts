@@ -18,5 +18,4 @@ export { PlazaViewToggle } from './plaza-view-toggle'
 export { PlazaTicker } from './plaza-ticker'
 export { CompareTray } from './compare-tray'
 export { CompareDialog } from './compare-dialog'
-export { PriceChangeBadge } from './price-change-badge'
 // APIDUO:plaza:END

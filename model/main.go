@@ -456,13 +456,6 @@ func migrateDB() error {
 		return fmt.Errorf("migrate growth tables: %w", err)
 	}
 	/* APIDUO:growth:END */
-	/* APIDUO:price-history:BEGIN */
-	// 模型广场的「降价」徽章要一个旧价和一个时间点。只存指纹变化，不存时间序列：
-	// 每个模型最多 priceHistoryKeep 行，写点在价格类 option 保存之后。
-	if err := DB.AutoMigrate(&ModelPriceHistory{}); err != nil {
-		return fmt.Errorf("migrate model price history: %w", err)
-	}
-	/* APIDUO:price-history:END */
 	/* APIDUO:ops:BEGIN */
 	// 服务质量台只加一张变更事件表。错误与延迟都是从 logs 实时聚合的，
 	// 不落派生表——日志库是 ClickHouse，聚合本来就快。

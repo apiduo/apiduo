@@ -51,7 +51,7 @@ optional = {
     "description", "icon", "tags", "vendor_id", "vendor_name",
     "context_length", "max_output_tokens", "input_modalities",
     "output_modalities", "capabilities", "release_date", "alias_of",
-    "price_changed_at", "price_change_percent", "kind",
+    "kind", "license",
 }
 all_keys = set()
 if isinstance(rows, list) and rows:
@@ -64,7 +64,7 @@ if isinstance(rows, list) and rows:
     check(
         "kind 只有 model/tool/file",
         all(row.get("kind") in (None, "model", "tool", "file") for row in rows),
-        f"got {sorted({row.get('kind') for row in rows})}",
+        f"got {sorted({row.get('kind') for row in rows}, key=repr)}",
     )
     check(
         "模态为数组",
@@ -107,9 +107,6 @@ if isinstance(rows, list) and price_rows:
         not any(r["model_name"].startswith("@") for r in rows),
         f"多出 {[r['model_name'] for r in rows if r['model_name'].startswith('@')][:3]}",
     )
-    changed = [r for r in rows if r.get("price_change_percent") is not None]
-    check("价格变动字段成对出现", all("price_changed_at" in r for r in changed))
-    check("变动比例在合理区间", all(-1 < r["price_change_percent"] < 5 for r in changed))
 
 print("== 鉴权 ==")
 status, body = get("/api/models/backfill")

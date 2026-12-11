@@ -176,21 +176,6 @@ describe('model cards', () => {
     expect(checkbox).toBeChecked()
   })
 
-  it('caps an absurd price move at >100% but keeps the exact value in the tooltip', () => {
-    render(
-      <ModelCard
-        model={pricingModel({
-          // 换计费口径后的历史基准不可比时会出现这种量级。
-          price_change_percent: -56.69,
-          price_changed_at: 1795506803,
-        })}
-        onClick={vi.fn()}
-      />
-    )
-    const badge = screen.getByTitle(/5669%/)
-    expect(badge).toHaveTextContent('>100%')
-    expect(badge).not.toHaveTextContent('5669%')
-  })
   // APIDUO:plaza:END
 
   it('shows missing values without placeholder bars when metrics are unavailable', () => {

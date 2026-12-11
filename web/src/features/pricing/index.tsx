@@ -191,15 +191,18 @@ export function Pricing() {
     [allModels, endpointMap]
   )
 
-  // 条上只放目录自带的事实：发布日期与价格变动，没有数据就整条不显示。
-  // 以前只吃发布日期，结果「刚降价 50%」这种最有说服力的信息只在卡片角标里。
+  // 近期上新：与卡片的 NEW 同口径（未来日期不算），没有数据就整条不显示。
   const tickerItems = useMemo(() => {
     const cutoff = Date.now() - NEW_RELEASE_DAYS * 24 * 60 * 60 * 1000
-    const releases = allModels
+    return allModels
       .filter((model) => {
         if (!model.release_date) return false
         const released = Date.parse(model.release_date)
-        return !Number.isNaN(released) && released >= cutoff
+        return (
+          !Number.isNaN(released) &&
+          released >= cutoff &&
+          released <= Date.now()
+        )
       })
       .map((model) => ({
         key: model.model_name,
@@ -207,29 +210,7 @@ export function Pricing() {
         text: model.vendor_name
           ? `${model.model_name} · ${model.vendor_name}`
           : model.model_name,
-        kind: 'release' as const,
       }))
-
-    const drops = allModels
-      .filter(
-        (model) =>
-          (model.price_change_percent ?? 0) < 0 &&
-          (model.price_changed_at ?? 0) > 0
-      )
-      .map((model) => ({
-        key: `price-${model.model_name}`,
-        date: new Date((model.price_changed_at ?? 0) * 1000)
-          .toISOString()
-          .slice(0, 10),
-        text: `${model.model_name} · ↓${
-          Math.abs(Math.round((model.price_change_percent ?? 0) * 100)) > 100
-            ? '>100'
-            : Math.abs(Math.round((model.price_change_percent ?? 0) * 100))
-        }%`,
-        kind: 'price' as const,
-      }))
-
-    return [...releases, ...drops]
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 12)
   }, [allModels])

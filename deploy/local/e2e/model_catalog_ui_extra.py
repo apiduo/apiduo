@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""第二批：价格变动徽章、详情页接入示例、移动端布局、分组切换。"""
+"""第二批：详情页接入示例、移动端布局、分组切换。"""
 import json
 import re
 import subprocess
 import time
-import urllib.request
 import sys
 
-import os
-# 期望值取自「真实后端」而不是代理：跑故障注入时后端退到 3002。
-API = os.environ.get("E2E_API", "http://127.0.0.1:3000")
 BASE = "http://localhost:5174"
 passed, failed = [], []
 vom, obs = "", None
@@ -88,38 +84,6 @@ def fail(label, detail):
 
 
 def main() -> int:
-    print("== 价格变动徽章 ==")
-    # 期望值从接口现算：写死 35% 的话，改价用例每跑一次就把数据推歪，第二次必红。
-    def expected_badge(model: str) -> str | None:
-        try:
-            with urllib.request.urlopen(f"{API}/api/models", timeout=20) as resp:
-                for entry in json.loads(resp.read())["data"]:
-                    if entry["model_name"] == model:
-                        pct = entry.get("price_change_percent")
-                        return f"{abs(round(pct * 100))}%" if pct is not None else None
-        except Exception:
-            return None
-        return None
-
-    pro_badge = expected_badge("acme-pro")
-    open_url(f"{BASE}/pricing?search=acme-pro")
-    check("降价模型显示百分比",
-          pro_badge is not None and re.search(re.escape(pro_badge[:-1]) + r"\s*%", vom) is not None,
-          f"期望 {pro_badge}")
-    check("降价有日期提示", "降价" in vom or "since" in vom.lower() or "价格" in vom)
-
-    large_badge = expected_badge("acme-large")
-    open_url(f"{BASE}/pricing?search=acme-large")
-    check("涨价模型显示百分比",
-          large_badge is not None and re.search(re.escape(large_badge[:-1]) + r"\s*%", vom) is not None,
-          f"期望 {large_badge}")
-    open_url(f"{BASE}/pricing?search=acme-503")
-    # 顶部条现在也会出现「降价 ↓35%」，它属于全局信息，不是这张卡片的徽章；
-    # 断言只看标题以下的内容。
-    below_hero = vom.split('heading "模型广场"')[-1]
-    check("无变动的模型不显示徽章",
-          re.search(r"↓\s*\d+|↑\s*\d+", below_hero) is None)
-
     print("== 详情页 ==")
     open_url(f"{BASE}/pricing?search=acme-pro")
     if click(r'(@e\d+) button "详情"', "打开详情"):

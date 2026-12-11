@@ -38,7 +38,6 @@ import {
   ModelModalityFlow,
 } from './model-catalog-meta'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
-import { PriceChangeBadge } from './price-change-badge'
 
 /** A release is flagged NEW for the same window the plaza uses. */
 function isRecentRelease(releaseDate: string | undefined): boolean {
@@ -464,13 +463,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         aria-label={t('Pricing')}
         className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5'
       >
-        <div className='flex items-center justify-between gap-2'>
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
-          <PriceChangeBadge
-            percent={props.model.price_change_percent}
-            changedAt={props.model.price_changed_at}
-          />
-        </div>
+        <ModelBillingModeBadge model={props.model} appearance='caption' />
         {dynamicSummary?.providerCount && (
           <span className='text-muted-foreground text-xs break-words'>
             {t('{{count}} providers', {

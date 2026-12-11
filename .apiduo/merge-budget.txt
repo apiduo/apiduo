@@ -67,7 +67,13 @@
 # 抓取层内部：转存必须在 CAS 与结算之后，判据必须与选路同源，没有可替代的新文件位置。
 # 不更新预算，这次修复就无法进入 CI 构建。
 
+# 2026-12-11：下线模型价格历史表（ModelPriceHistory）。
+# 唯一写入点挂在旧的单键 PUT /api/option/，控制台定价编辑器走 PATCH /api/option/model_pricing
+# 从不写历史，功能在真实改价路径上从未生效。删掉两个 APIDUO:price-history 标记块与
+# 目录字段读取：blocks -2 / added -71，全部是净减少。files 与 deleted 不变。
+# 复核后补 ticker 的上界（未来 release_date 不再算上新，+4 行），净额仍比改动前低 67 行。
+
 files	279
-blocks	873
-added	12605
+blocks	871
+added	12538
 deleted	4063

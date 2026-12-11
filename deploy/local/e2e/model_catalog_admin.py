@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """模型广场管理端端到端测试。
 
-覆盖公开目录接口之外的另一半：管理端写入、字段校验、回填幂等、价格快照。
+覆盖公开目录接口之外的另一半：管理端写入、字段校验、回填幂等。
 这些路径在 UI 上点不到（需要 root 会话），但它们决定了广场上的数据对不对。
 
 前置：
   1. 本地后端已起（默认 http://127.0.0.1:3000）
   2. 有可登录的 root 账号（脚本用 E2E_ROOT_USER / E2E_ROOT_PASSWORD）
-  3. 可选：能 docker exec 到 apiduo-local-mysql，用于断言价格历史表；
+  3. 可选：能 docker exec 到 apiduo-local-mysql，用于核对能力表的真实写入；
      没有的话相关用例标记 SKIP，不算通过也不算失败。
 
 用法：
@@ -139,16 +139,6 @@ def find_admin_row(token: str, model_name: str) -> dict | None:
         if item.get("model_name") == model_name:
             return item
     return None
-
-
-def catalog_names() -> list[str]:
-    status, payload, _ = request("GET", "/api/models")
-    if status != 200:
-        return []
-    data = payload.get("data")
-    if not isinstance(data, list):
-        return []
-    return [entry.get("model_name", "") for entry in data]
 
 
 def catalog_entry(model_name: str) -> dict | None:
@@ -325,125 +315,6 @@ def main() -> int:
     check("重复回填结果相同", st2 == 200 and d2.get("created") == d1.get("created")
           and d2.get("skipped") == d1.get("skipped"),
           f"{d1} -> {d2}")
-
-    # ---------------------------------------------------------------- 价格快照
-    print("\n== 价格快照 ==")
-    if not db_available():
-        skip("价格快照用例", "无法连接本地 MySQL")
-    else:
-        history_rows = db(
-            "SELECT COUNT(*) FROM model_price_histories;"
-        )
-        base_rows = int(history_rows[0][0]) if history_rows else 0
-
-        st, opts, _ = request("GET", "/api/option/", token=token)
-        option_list = opts.get("data") if isinstance(opts.get("data"), list) else []
-        ratio_opt = next((o for o in option_list if o.get("key") == "ModelRatio"), None)
-        check("取到 ModelRatio 配置", ratio_opt is not None, f"status={st}")
-
-        if ratio_opt is not None:
-            original_value = ratio_opt.get("value")
-            ratios = json.loads(original_value)
-            # 选目录里存在的模型，否则快照任务不会为它取到价格行。
-            target = MAIN_MODEL if MAIN_MODEL in ratios else next(
-                (n for n in catalog_names() if n in ratios), None
-            )
-            check("选到可改价的目录模型", target is not None, f"target={target}")
-
-            if target is not None:
-                before = ratios[target]
-
-                def save_ratio(new_value: float) -> tuple[int, dict]:
-                    updated = dict(ratios)
-                    updated[target] = new_value
-                    return request(
-                        "PUT", "/api/option/",
-                        {"key": "ModelRatio", "value": json.dumps(updated)},
-                        token=token,
-                    )[:2]
-
-                def newest_hash(name: str) -> str:
-                    out = db(
-                        f"SELECT price_hash, comparable FROM model_price_histories "
-                        f"WHERE model_name = '{name}' ORDER BY effective_at DESC, id DESC LIMIT 1;"
-                    )
-                    return f"{out[0][0]}:{out[0][1]}" if out else ""
-
-                hash_before = newest_hash(target)
-                new_ratio = round(before * 0.5 + 0.01, 6)
-                st, pl = save_ratio(new_ratio)
-                check("保存 ModelRatio 成功", st == 200 and pl.get("success") is not False,
-                      f"status={st} msg={pl.get('message')}")
-
-                hash_after = newest_hash(target)
-                # 行数不是判据：单模型最多 4 行，到达上限后插入不改变总数。
-                check("价格变动写入历史（最新指纹变化）",
-                      bool(hash_after) and hash_after != hash_before,
-                      f"{hash_before} -> {hash_after}")
-                check("历史记录的可比价是新价",
-                      hash_after.split(":")[-1].startswith(str(round(new_ratio * 2, 3))[:5]),
-                      f"comparable={hash_after.split(':')[-1]} 期望≈{new_ratio * 2:.4f}")
-
-                # 快照写入与 /api/models 的读取之间有一个可观测量级的窗口；
-                # 断言「最终可见」而不是「立刻可见」，否则测的是调度运气。
-                deadline = time.time() + 8
-                entry: dict = {}
-                while time.time() - deadline < 0:
-                    entry = catalog_entry(target) or {}
-                    if isinstance(entry.get("price_change_percent"), (int, float)):
-                        break
-                    time.sleep(0.2)
-                pct = entry.get("price_change_percent")
-                check("目录最终下发价格变动幅度",
-                      isinstance(pct, (int, float)) and pct != 0,
-                      f"price_change_percent={pct}")
-                check("变动方向为降价", isinstance(pct, (int, float)) and pct < 0,
-                      f"price_change_percent={pct}")
-                check("变动带时间戳", int(entry.get("price_changed_at") or 0) > 0,
-                      f"price_changed_at={entry.get('price_changed_at')}")
-
-                # 同值再存：指纹相同，不该产生新行
-                rows_before_same = db(
-                    f"SELECT COUNT(*) FROM model_price_histories WHERE model_name = '{target}';"
-                )
-                st, pl = save_ratio(new_ratio)
-                rows_after_same = db(
-                    f"SELECT COUNT(*) FROM model_price_histories WHERE model_name = '{target}';"
-                )
-                check("相同价格重复保存不写历史",
-                      st == 200 and rows_before_same[0][0] == rows_after_same[0][0],
-                      f"{rows_before_same[0][0]} -> {rows_after_same[0][0]}")
-
-                # 连续改价 5 次，验证每模型最多 4 行
-                for i in range(5):
-                    save_ratio(round(before * (0.3 + i * 0.1) + 0.001, 6))
-                keep_rows = db(
-                    f"SELECT COUNT(*) FROM model_price_histories WHERE model_name = '{target}';"
-                )
-                check("单模型历史保留不超过 4 行",
-                      keep_rows is not None and int(keep_rows[0][0]) <= 4,
-                      f"rows={keep_rows[0][0] if keep_rows else '?'}")
-
-                # 非价格 key 不该触发快照
-                rows_before_site = db("SELECT COUNT(*) FROM model_price_histories;")
-                request("PUT", "/api/option/",
-                        {"key": "SystemName", "value": "APIDUO E2E"}, token=token)
-                rows_after_site = db("SELECT COUNT(*) FROM model_price_histories;")
-                check("非价格配置不写历史",
-                      rows_before_site[0][0] == rows_after_site[0][0],
-                      f"{rows_before_site[0][0]} -> {rows_after_site[0][0]}")
-
-                # 恢复原倍率
-                save_ratio(before)
-                restored = json.loads(
-                    next(
-                        (o.get("value") for o in (request("GET", "/api/option/", token=token)[1].get("data") or [])
-                         if o.get("key") == "ModelRatio"),
-                        "{}",
-                    )
-                )
-                check("恢复原倍率", abs(float(restored.get(target, 0)) - before) < 1e-9,
-                      f"{restored.get(target)} vs {before}")
 
     # ---------------------------------------------------------------- 汇总
     passed = sum(1 for ok, _, _ in results if ok)

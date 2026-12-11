@@ -43,11 +43,6 @@ type ModelCatalogEntry struct {
 	// AliasOf names the row this one folds into. The plaza renders the main
 	// model only and counts its aliases; search still finds aliases by name.
 	AliasOf string `json:"alias_of,omitempty"`
-
-	// Price movement, for the "↓30% since …" badge. Absolute prices stay in
-	// /api/pricing; only the delta and its timestamp ride along here.
-	PriceChangedAt     int64   `json:"price_changed_at,omitempty"`
-	PriceChangePercent float64 `json:"price_change_percent,omitempty"`
 }
 
 // splitCSV turns the comma-separated columns the metadata table stores into
@@ -162,21 +157,6 @@ func GetModelCatalog() ([]ModelCatalogEntry, error) {
 		}
 		entry.License = meta.License
 		entry.AliasOf = meta.AliasOf
-	}
-
-	names := make([]string, 0, len(entries))
-	for name := range entries {
-		names = append(names, name)
-	}
-	// A history read failure must not blank the catalog: the badge is an
-	// enhancement, the list is the answer.
-	if changes, err := GetModelPriceChanges(names); err == nil {
-		for name, change := range changes {
-			if entry, ok := entries[name]; ok {
-				entry.PriceChangedAt = change.ChangedAt
-				entry.PriceChangePercent = change.ChangePercent
-			}
-		}
 	}
 
 	catalog := make([]ModelCatalogEntry, 0, len(entries))

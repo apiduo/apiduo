@@ -28,10 +28,9 @@ docker exec -i apiduo-local-mysql mysql --default-character-set=utf8mb4 \
 python3 model_catalog_fixture.py http://127.0.0.1:3000
 ```
 
-把「降价 -35% / 涨价 +25% / 别名折叠 / 厂商关联」调成可复现的状态。
-**为什么必须有它**：价格历史来自真实改价，改价用例每跑一次就多几行，百分比会越滚
-越离谱（实测 5669%），写死 35% 的 UI 用例第二次必红。夹具把两个模型的历史清掉，
-再用固定倍率重放三次改价，最新两行恰好差 35% / 25%。
+把「固定倍率 / 别名折叠 / 厂商关联」调成可复现的状态：两个演示模型的倍率写死成
+0.65 / 2.5，`acme-filter` 指向 `acme-pro`，`acme-*` 挂到 OpenAI 名下。价格来自配置，
+不依赖历史积累，重复执行结果一致。
 
 ## 1. 后端契约（不需要浏览器）
 
@@ -41,7 +40,7 @@ python3 model_catalog_api.py http://127.0.0.1:3000
 
 断言：`/api/models` 的字段集合（不多不少）、必填项、模态是数组、不含渠道身份、
 `@` 前缀的内部能力名不出现、catalog ⊆ pricing、别名指向存在的主模型、
-价格变动字段成对出现且区间合理、`/api/models/backfill` 未登录被拒。
+`/api/models/backfill` 未登录被拒。
 
 ## 2. 管理端写入（需要 root 会话）
 
@@ -49,20 +48,20 @@ python3 model_catalog_api.py http://127.0.0.1:3000
 E2E_ROOT_PASSWORD=... python3 model_catalog_admin.py http://127.0.0.1:3000
 ```
 
-38 项，覆盖 UI 上点不到的另一半：斜杠差异（`/api/models` 公开目录 vs `/api/models/`
-管理分页）、写入到可见的时延、非法枚举 / 别名自指 / 别名链式被拒、回填幂等、
-价格快照的写入与保留策略。脚本会自己建 root 会话并按需还原被改的字段。
+管理端写入，覆盖 UI 上点不到的另一半：斜杠差异（`/api/models` 公开目录 vs `/api/models/`
+管理分页）、写入到可见的时延、非法枚举 / 别名自指 / 别名链式被拒、回填幂等。
+脚本会自己建 root 会话并按需还原被改的字段；项数以脚本末尾的汇总行为准。
 
 ## 3. 前端主流程（bsk 驱动真实浏览器）
 
 ```bash
 python3 model_catalog_ui.py        # 17 项
-python3 model_catalog_ui_extra.py  # 14 项
+python3 model_catalog_ui_extra.py  # 详情页接入示例、后端数据一致性、分组切换
 python3 model_catalog_interact.py  # 33 项
 ```
 
 覆盖：首屏统计、场景筛选（含空场景）、别名搜索与折叠、表格/矩阵视图、矩阵列头筛选、
-对比浮条与弹窗、价格变动徽章（涨/降/无变动）、详情页接入示例、分组倍率切换、移动端布局、
+对比浮条与弹窗、详情页接入示例、分组倍率切换、移动端布局、
 `/` 聚焦搜索，以及 `model_catalog_interact.py` 里的排序口径（上下文/最新/最低价）、
 多分面取交集、深链还原（供应商/矩阵/对比）、对比上限、空态与清除搜索，
 以及**分享与定位**：场景/分面/页码进 URL、分享链接还原同一屏、详情页复制链接带模型名与筛选、
@@ -82,8 +81,7 @@ E2E_ROOT_PASSWORD=... python3 discount_plaza_e2e.py http://127.0.0.1:39047
 default 组 -10%）、涨价提示（组倍率压到 0.4 时 0.6 的折扣率显示 +50% 且为 destructive
 样式）、还原后恢复 -40%。
 
-脚本自己记录并还原折扣规则与 GroupRatio。改 GroupRatio 会写价格快照，结束时按本次
-运行的时间窗删除，不污染广场的涨跌标签。浏览器段需要 bsk，缺失则跳过；扣费段需要库内
+脚本自己记录并还原折扣规则与 GroupRatio。浏览器段需要 bsk，缺失则跳过；扣费段需要库内
 有 root 的无限额度令牌（或传 `E2E_TOKEN_KEY`）。
 
 **这一套的由来**：2026-11-30 现场是 `web/dist` 里缺 `user_discount_ratios` 透传 ——
