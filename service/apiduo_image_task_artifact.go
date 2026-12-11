@@ -150,3 +150,25 @@ func persistDownloadedImageTaskArtifact(ctx context.Context, task *model.Task, o
 }
 
 // APIDUO:task-image-artifact:END
+
+// APIDUO:sync-bridge-artifact:BEGIN
+// syncBridgeArtifactKey marks a poll whose caller renders the response from the
+// task right after it returns. Such a caller accepts waiting for the transfer:
+// the first success response then carries the stored address instead of an
+// upstream link that expires.
+//
+// 后台轮询不带这个标记，继续异步转存 —— 整批任务不该被一张跨境大图拖住。
+type syncBridgeArtifactKey struct{}
+
+// WithSyncBridgeArtifactWait asks the poller to finish the image transfer before
+// it returns. Only the synchronous bridge uses it.
+func WithSyncBridgeArtifactWait(ctx context.Context) context.Context {
+	return context.WithValue(ctx, syncBridgeArtifactKey{}, true)
+}
+
+func syncBridgeArtifactWait(ctx context.Context) bool {
+	wait, _ := ctx.Value(syncBridgeArtifactKey{}).(bool)
+	return wait
+}
+
+// APIDUO:sync-bridge-artifact:END

@@ -904,7 +904,16 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			snapshot := &model.Task{ID: task.ID, TaskID: task.TaskID, ChannelId: task.ChannelId, Action: task.Action, Status: task.Status}
 			snapshot.PrivateData.ResultURL = task.PrivateData.ResultURL
 			snapshot.PrivateData.ResultDiscarded = task.PrivateData.ResultDiscarded
-			go PersistImageTaskResultURL(context.Background(), snapshot)
+			/* APIDUO:sync-bridge-artifact:BEGIN */
+			// 同步桥要在返回 200 之前拿到存储地址，所以这里同步等完；后台
+			// 轮询没有这个约束，继续异步，避免整批被一张跨境大图拖住。
+			if syncBridgeArtifactWait(ctx) {
+				PersistImageTaskResultURL(context.WithoutCancel(ctx), snapshot)
+				task.PrivateData.ResultURL = snapshot.PrivateData.ResultURL
+			} else {
+				go PersistImageTaskResultURL(context.Background(), snapshot)
+			}
+			/* APIDUO:sync-bridge-artifact:END */
 		}
 		/* APIDUO:task-image-artifact:END */
 	}

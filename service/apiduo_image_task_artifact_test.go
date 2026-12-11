@@ -327,3 +327,23 @@ func TestPersistImageTaskResultURLSkipsNonImageAndCovered(t *testing.T) {
 	require.Equal(t, int32(0), fixture.cdnHits.Load(), "已在本桶的地址不该再下载一次")
 	require.Equal(t, "https://cdn.example.test/response/already-stored.png", covered.PrivateData.ResultURL)
 }
+
+// APIDUO:sync-bridge-artifact:BEGIN
+// 同步桥靠这个标记决定「转存做完再返回」。值必须能穿过 WithDeadline 包装，
+// 否则桥上加的标记会在预算 ctx 上丢掉，200 又变回上游链接。
+func TestSyncBridgeArtifactWaitMarker(t *testing.T) {
+	require.False(t, syncBridgeArtifactWait(context.Background()))
+
+	marked := WithSyncBridgeArtifactWait(context.Background())
+	require.True(t, syncBridgeArtifactWait(marked))
+	_, hasDeadline := marked.Deadline()
+	require.False(t, hasDeadline, "标记本身不应引入截止时间")
+
+	timed, cancel := context.WithTimeout(marked, time.Second)
+	defer cancel()
+	require.True(t, syncBridgeArtifactWait(timed), "值必须穿过 WithTimeout/WithDeadline")
+	_, hasDeadline = timed.Deadline()
+	require.True(t, hasDeadline)
+}
+
+// APIDUO:sync-bridge-artifact:END

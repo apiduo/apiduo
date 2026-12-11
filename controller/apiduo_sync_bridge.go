@@ -168,6 +168,10 @@ func apiduoSyncBridgeWait(c *gin.Context, task *model.Task, config *relaydto.Adv
 		}
 		if time.Until(deadline) > 0 {
 			pollCtx, cancelPoll := context.WithDeadline(ctx, deadline)
+			/* APIDUO:sync-bridge-artifact:BEGIN */
+			// 渲染紧跟在这次 poll 之后：让它把图片转存做完，200 才会带存储地址。
+			pollCtx = service.WithSyncBridgeArtifactWait(pollCtx)
+			/* APIDUO:sync-bridge-artifact:END */
 			polls++
 			pollErr := service.PollTaskOnce(pollCtx, latest)
 			ctxErr := pollCtx.Err()
