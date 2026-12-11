@@ -12,6 +12,11 @@ import (
 // rendering the reason is not handed a document.
 const apiduoUpstreamReasonLimit = 300
 
+// apiduoMarkupHeadLimit bounds how much of the text is inspected for a document
+// opening. A real error page opens with its tag; prose that merely quotes a
+// fragment of one further in must stay readable.
+const apiduoMarkupHeadLimit = 64
+
 // SanitizeUpstreamReason renders a vendor error body as one readable line.
 //
 // Vendors answer failures with whatever their edge produced: an ALB's HTML 502
@@ -59,7 +64,12 @@ func apiduoIsJSONObject(text string) bool {
 
 func apiduoLooksLikeMarkup(text string) bool {
 	lower := strings.ToLower(text)
-	return strings.HasPrefix(lower, "<") ||
-		strings.Contains(lower, "<html") ||
-		strings.Contains(lower, "<!doctype")
+	if len(lower) > apiduoMarkupHeadLimit {
+		lower = lower[:apiduoMarkupHeadLimit]
+	}
+	// 判据必须锚定在**开头**：整页 HTML 以标签起头；而"上游的 JSON message
+	// 里引用了半张页面"是一条可读句子（`…（HTTP 403）：<HTML><HEAD>…`），
+	// 把它整句替换成 "upstream returned an HTML error page" 会把真正的状态码
+	// 和可行动结论一起吞掉（2026-12-11 jieapi channel 618 排障实证）。
+	return strings.HasPrefix(lower, "<")
 }

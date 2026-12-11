@@ -21,6 +21,22 @@ func TestSanitizeUpstreamReason(t *testing.T) {
 			want:       "upstream returned an HTML error page (HTTP 502)",
 		},
 		{
+			// 🔴 2026-12-11 channel 618 的真实形态：整段是一条**可读的 JSON
+			// message**，只是引用了上游 WAF 页的开头。旧实现的 Contains("<html")
+			// 把它整句替换成 "HTML error page (HTTP 200)"，真正的 403 被吞掉。
+			name:       "json message quoting mark up keeps its real status",
+			text:       "上游返回非 JSON（HTTP 403）：<HTML><HEAD><TITLE>Access Denied</TITLE>",
+			statusCode: 200,
+			want:       "上游返回非 JSON（HTTP 403）：<HTML><HEAD><TITLE>Access Denied</TITLE>",
+		},
+		{
+			// 整页 HTML 前面有空白时，TrimSpace 之后仍以标签起头 ⇒ 仍按页面处理。
+			name:       "leading whitespace before a markup document still collapses",
+			text:       "\n\n<!DOCTYPE html><html><body>502</body></html>",
+			statusCode: 502,
+			want:       "upstream returned an HTML error page (HTTP 502)",
+		},
+		{
 			// 结构化错误体必须原样保留：上层的 presenter 要从中读 code。
 			name: "json envelope is left verbatim",
 			text: `{"error":{"code":"upstream_error","message":"content rejected"}}`,
