@@ -28,9 +28,11 @@ import (
 //   - 渠道没有 opt-in（artifact_storage 未开启）时零开销：不解析、不发请求。
 //   - 只处理图片生成。视频产物可能是几百 MB，回源一次的成本与收益不成比例。
 //
-// 预算刻意偏短：转存发生在一个已经完成的任务上，它不该拖住轮询或同步桥的
-// 响应。超时即放弃，交付原链。
-const apiduoImageTaskArtifactTimeout = 10 * time.Second
+// 预算要覆盖一次跨境下载。实测 MPS 的 COS 预签名（576 KB）在 ai-prod 上下载
+// 需要 13 秒，10 秒预算会让每一次 2K 超分都停在「保留原链」。转存运行在独立
+// 协程里（槽位 4，满了直接放弃），所以这个值不再拖住轮询或同步桥的响应。
+// 8K 大图可能仍然超出，此时保留 24 小时预签名链接，不影响任务成功。
+const apiduoImageTaskArtifactTimeout = 45 * time.Second
 
 // apiduoImageTaskArtifactSlots 限制同一进程同时在途的转存数量。槽满直接
 // 放弃而不是排队：排队会让一次轮询等待一串与它无关的下载。

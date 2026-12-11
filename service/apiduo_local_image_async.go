@@ -291,8 +291,13 @@ func apiduoSucceedLocalTask(ctx context.Context, task *model.Task, resultURL str
 	}
 	// APIDUO:task-image-artifact:BEGIN
 	// 与轮询路径同一件事：任务已成功落库，再尝试把上游产物换成本渠道的
-	// 存储地址。失败保留原链，任务状态与退款都不受影响。
-	PersistImageTaskResultURL(ctx, task)
+	// 存储地址。放到独立协程，不占 worker 槽位 —— 跨境下载可能要几十秒，
+	// 同步等待会把一次 8 槽的图片吞吐拖成一半。失败保留原链，状态与退款
+	// 都不受影响。
+	snapshot := &model.Task{ID: task.ID, TaskID: task.TaskID, ChannelId: task.ChannelId, Action: task.Action, Status: task.Status}
+	snapshot.PrivateData.ResultURL = task.PrivateData.ResultURL
+	snapshot.PrivateData.ResultDiscarded = task.PrivateData.ResultDiscarded
+	go PersistImageTaskResultURL(context.Background(), snapshot)
 	// APIDUO:task-image-artifact:END
 }
 
