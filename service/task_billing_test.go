@@ -1,5 +1,6 @@
 package service
 
+/* APIDUO:task-refund:BEGIN */
 import (
 	"context"
 	"encoding/base64"
@@ -27,6 +28,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+/* APIDUO:task-refund:END */
 
 func TestMain(m *testing.M) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -142,6 +145,7 @@ func seedChargedAccounting(t *testing.T, userID, channelID, tokenID, quota, requ
 	}
 }
 
+/* APIDUO:task-refund:BEGIN */
 func makeTask(userId, channelId, quota, tokenId int, billingSource string, subscriptionId int) *model.Task {
 	return &model.Task{
 		TaskID:    "task_" + time.Now().Format("150405.000"),
@@ -168,6 +172,8 @@ func makeTask(userId, channelId, quota, tokenId int, billingSource string, subsc
 		},
 	}
 }
+
+/* APIDUO:task-refund:END */
 
 func TestPriceDataOtherRatiosFilterAndSnapshot(t *testing.T) {
 	priceData := types.PriceData{}
@@ -880,6 +886,7 @@ func TestRefundMidjourneyQuotaUsesLegacyChannelFallbackWithoutTokenAdjustment(t 
 // RefundTaskQuota tests
 // ===========================================================================
 
+/* APIDUO:task-refund:BEGIN */
 func TestRefundTaskQuota_Wallet(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()
@@ -922,6 +929,9 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 func TestRefundTaskQuota_Subscription(t *testing.T) {
 	useTaskRefundDatabase(t)
 	ctx := context.Background()
@@ -958,6 +968,8 @@ func TestRefundTaskQuota_Subscription(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
+
+/* APIDUO:task-refund:END */
 
 func TestRefundTaskQuota_ZeroQuota(t *testing.T) {
 	truncate(t)
@@ -1030,6 +1042,7 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
+/* APIDUO:task-refund:BEGIN */
 func useTaskRefundDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := useProviderPluginDatabase(t)
@@ -1039,6 +1052,9 @@ func useTaskRefundDatabase(t *testing.T) *gorm.DB {
 	return db
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 func TestRefundTaskQuota_RetryMissingToken(t *testing.T) {
 	db := useTaskRefundDatabase(t)
 	const userID, channelID, tokenID, quota = 9, 10, 11, 1200
@@ -1092,6 +1108,9 @@ func TestRefundTaskQuota_RetryMissingToken(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, getLastLog(t).Type)
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 func TestPollingResumesPendingRefund(t *testing.T) {
 	db := useTaskRefundDatabase(t)
 	const userID, channelID, tokenID, quota = 9, 10, 11, 1200
@@ -1137,6 +1156,9 @@ func TestPollingResumesPendingRefund(t *testing.T) {
 	assert.EqualValues(t, 1, countLogs(t))
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 func TestRefundLegacyRotatedTaskUsesOriginalChannel(t *testing.T) {
 	db := useTaskRefundDatabase(t)
 	const userID, original, current, quota = 9, 10, 11, 1200
@@ -1153,6 +1175,8 @@ func TestRefundLegacyRotatedTaskUsesOriginalChannel(t *testing.T) {
 	assert.EqualValues(t, 300, getChannelUsedQuota(t, current))
 	assert.Equal(t, original, getLastLog(t).ChannelId)
 }
+
+/* APIDUO:task-refund:END */
 
 // ===========================================================================
 // RecalculateTaskQuota tests
@@ -1197,6 +1221,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	assert.Equal(t, actualQuota-preConsumed, log.Quota)
 }
 
+/* APIDUO:task-refund:BEGIN */
 func TestRecalculate_NegativeDelta(t *testing.T) {
 	useTaskRefundDatabase(t)
 	ctx := context.Background()
@@ -1242,6 +1267,8 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	assert.Equal(t, channelID, log.ChannelId)
 	assert.Equal(t, preConsumed-actualQuota, log.Quota)
 }
+
+/* APIDUO:task-refund:END */
 
 func TestRecalculate_ZeroDelta(t *testing.T) {
 	truncate(t)
@@ -1973,6 +2000,7 @@ func TestRecordedUsageFallbackDetectsMissingTokens(t *testing.T) {
 
 // APIDUO:task-usage-audit:END
 
+/* APIDUO:task-refund:BEGIN */
 func TestTokenRecalculationUsesSubmittedRatios(t *testing.T) {
 	oldModel, oldGroup := ratio_setting.ModelRatio2JSONString(), ratio_setting.GroupRatio2JSONString()
 	t.Cleanup(func() {
@@ -2011,3 +2039,5 @@ func TestTokenRecalculationUsesSubmittedRatios(t *testing.T) {
 		})
 	}
 }
+
+/* APIDUO:task-refund:END */

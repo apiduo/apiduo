@@ -962,6 +962,7 @@ function getAdvancedCustomRouteUpstreamPath(
   return (route.upstream_path || '').trim()
 }
 
+/* APIDUO:playground-group:BEGIN */
 function getAdvancedCustomRouteSummaryLabel(
   incomingPath: string
 ): string | null {
@@ -972,6 +973,7 @@ function getAdvancedCustomRouteSummaryLabel(
     getAdvancedCustomIncomingPathLabel(path)
   )
 }
+/* APIDUO:playground-group:END */
 
 function isFullHttpURLOrAbsolutePath(value: string): boolean {
   if (value.startsWith('/')) return !value.startsWith('//')

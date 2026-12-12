@@ -62,7 +62,9 @@ type TaskAdaptor interface {
 	// Return nil if no adjustment is needed.
 	AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskData []byte) map[string]float64
 
+	/* APIDUO:apiduo-fix:BEGIN */
 	// AdjustBillingOnComplete returns the actual quota when a polled task succeeds.
+	/* APIDUO:apiduo-fix:END */
 	// Called by the polling loop after ParseTaskResult.
 	// Return a positive value to trigger delta settlement (supplement / refund).
 	// Return 0 to keep the pre-charged amount unchanged.

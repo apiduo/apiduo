@@ -19,7 +19,9 @@ import (
 	"github.com/QuantumNous/new-api/pkg/endpoint"
 	/* APIDUO:async:END */
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	/* APIDUO:playground-group:BEGIN */
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	/* APIDUO:playground-group:END */
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -119,11 +121,13 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 
+			/* APIDUO:playground-group:BEGIN */
 			if shouldSelectChannel && modelRequest.Model == "" {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
 				return
 			}
 		}
+		/* APIDUO:playground-group:END */
 		// APIDUO:playground-path-alias:BEGIN
 		if group := modelRequest.Group; group != "" && isPlaygroundRequest(c) {
 			userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
@@ -147,13 +151,17 @@ func Distribute() func(c *gin.Context) {
 			}
 			if channel == nil {
 				channel, _, selectErr = service.SelectChannelForRequest(c, modelRequest.Model, &service.RetryParam{
+					/* APIDUO:playground-group:BEGIN */
 					Ctx:        c,
 					ModelName:  modelRequest.Model,
 					TokenGroup: usingGroup,
+					/* APIDUO:playground-group:END */
 					/* APIDUO:async:BEGIN */
 					RequestPath: apiduoFilterRequestPath(c),
 					/* APIDUO:async:END */
+					/* APIDUO:playground-group:BEGIN */
 					Retry: common.GetPointer(0),
+					/* APIDUO:playground-group:END */
 				})
 			}
 			if selectErr != nil {
@@ -169,6 +177,7 @@ func Distribute() func(c *gin.Context) {
 				abortWithOpenAiMessage(c, selectErr.StatusCode, message, selectErr.Code)
 				return
 			}
+			/* APIDUO:playground-group:BEGIN */
 			// Auto routing determines the billable group only after channel selection.
 			if isPlaygroundRequest(c) && (modelRequest.Group == "auto" || modelRequest.Group == "") {
 				group := common.GetStringIfEmpty(common.GetContextKeyString(c, constant.ContextKeyAutoGroup), usingGroup)
@@ -177,6 +186,7 @@ func Distribute() func(c *gin.Context) {
 					return
 				}
 			}
+			/* APIDUO:playground-group:END */
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
@@ -382,6 +392,7 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	}
 	c.Request.Body = io.NopCloser(storage)
 
+	/* APIDUO:playground-group:BEGIN */
 	if values[1].Exists() && isPlaygroundRequest(c) {
 		raw, err := storage.Bytes()
 		if err != nil {
@@ -395,6 +406,7 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 			return nil, err
 		}
 	}
+	/* APIDUO:playground-group:END */
 	return &ModelRequest{
 		Model: model,
 		Group: group,
@@ -548,7 +560,9 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
+			/* APIDUO:playground-group:BEGIN */
 			modelRequest = *req
+			/* APIDUO:playground-group:END */
 			relayMode = relayconstant.RelayModeVideoSubmit
 		} else if c.Request.Method == http.MethodGet {
 			relayMode = relayconstant.RelayModeVideoFetchByID
@@ -571,7 +585,9 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
+		/* APIDUO:playground-group:BEGIN */
 		modelRequest = *req
+		/* APIDUO:playground-group:END */
 	}
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/realtime") {
 		//wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview-2024-10-01
@@ -597,25 +613,31 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	}
 	// APIDUO:endpoint-registry:END
 	/* APIDUO:async:END */
+	/* APIDUO:playground-group:BEGIN */
 	if isPlaygroundImageRequest(c) && c.ContentType() == gin.MIMEMultipartPOSTForm {
 		req, err := playgroundImageFormRequest(c)
 		if err != nil {
 			return nil, false, err
 		}
 		modelRequest = *req
+		/* APIDUO:playground-group:END */
 	} else if strings.HasPrefix(c.Request.URL.Path, "/v1/images/edits") {
 		//modelRequest.Model = common.GetStringIfEmpty(c.PostForm("model"), "gpt-image-1")
 		contentType := c.ContentType()
 		if slices.Contains([]string{gin.MIMEPOSTForm, gin.MIMEMultipartPOSTForm}, contentType) {
 			req, err := getModelFromRequest(c)
 			if err == nil && req.Model != "" {
+				/* APIDUO:playground-group:BEGIN */
 				modelRequest = *req
+				/* APIDUO:playground-group:END */
 			}
 		}
 	}
+	/* APIDUO:playground-group:BEGIN */
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/images/generations") {
 		modelRequest.Model = common.GetStringIfEmpty(modelRequest.Model, "dall-e")
 	}
+	/* APIDUO:playground-group:END */
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/audio") {
 		relayMode := relayconstant.RelayModeAudioSpeech
 		if strings.HasPrefix(c.Request.URL.Path, "/v1/audio/speech") {

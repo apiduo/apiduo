@@ -214,10 +214,14 @@ func waitTaskPluginImageTask(c *gin.Context, task *model.Task, deps pluginProtoc
 // same code path as the scheduled task poller, including status CAS and
 // completion settlement.
 func pollTaskPluginImageTask(ctx context.Context, task *model.Task) error {
+	/* APIDUO:plugin-params:BEGIN */
 	if task.GetUpstreamTaskID() == "" {
+		/* APIDUO:plugin-params:END */
 		return errors.New("task has no upstream id")
 	}
+	/* APIDUO:plugin-params:BEGIN */
 	return service.UpdateVideoTasks(ctx, task.Platform, map[int][]*model.Task{task.ChannelId: {task}})
+	/* APIDUO:plugin-params:END */
 }
 
 func taskPluginImageResponseFormat(request pluginruntime.ProtocolRequestContext) string {

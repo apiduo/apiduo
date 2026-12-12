@@ -1,5 +1,6 @@
 package service
 
+/* APIDUO:task-lifecycle:BEGIN */
 import (
 	"context"
 	"errors"
@@ -30,6 +31,9 @@ import (
 	"gorm.io/gorm"
 )
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // TaskPollingAdaptor 定义轮询所需的最小适配器接口，避免 service -> relay 的循环依赖
 type TaskPollingAdaptor interface {
 	Init(info *relaycommon.RelayInfo)
@@ -39,6 +43,8 @@ type TaskPollingAdaptor interface {
 	// 返回正数触发差额结算（补扣/退还），返回 0 保持预扣费金额不变。
 	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
 }
+
+/* APIDUO:task-lifecycle:END */
 
 /* APIDUO:sync-bridge-budget:BEGIN */
 // ContextTaskPollingAdaptor is an optional extension for adaptor implementations
@@ -98,6 +104,7 @@ func reportFinalTask(task *model.Task) {
 	}
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 // Save refund eligibility in the same CAS as the terminal status.
 func prepareTaskFailureRefund(task *model.Task) {
 	if task.SubmitTime > 0 && task.SubmitTime < model.TaskRefundLegacyCutoff {
@@ -107,6 +114,9 @@ func prepareTaskFailureRefund(task *model.Task) {
 	task.PrivateData.RefundPending = task.Quota > 0
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // sweepTimedOutTasks 在主轮询之前独立清理超时任务。
 // 每次最多处理 100 条，剩余的下个周期继续处理。
 // 使用 per-task CAS (UpdateWithStatus) 防止覆盖被正常轮询已推进的任务。
@@ -153,6 +163,8 @@ func sweepTimedOutTasks(ctx context.Context) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
 // TaskPollSummary is the result recorded on an async_task_poll system task row,
 // summarizing one polling pass.
 type TaskPollSummary struct {
@@ -161,9 +173,13 @@ type TaskPollSummary struct {
 	NullTasksFailed  int `json:"null_tasks_failed"`
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 // Rotate past permanently failing refunds so later tasks also get a turn.
 var lastPendingRefundID atomic.Int64
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func retryPendingTaskRefunds(ctx context.Context) {
 	const limit = 100
 	afterID := lastPendingRefundID.Load()
@@ -187,6 +203,9 @@ func retryPendingTaskRefunds(ctx context.Context) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // RunTaskPollingOnce performs one async-task (Suno/video) polling pass
 // synchronously. It honors ctx cancellation (the system-task runner cancels it
 // when the lease is lost) and, when report is non-nil, reports progress as
@@ -261,6 +280,9 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 	return summary
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // DispatchPlatformUpdate 按平台分发轮询更新
 func DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform, tasksByChannel map[int][]*model.Task) {
 	if ctx == nil {
@@ -282,6 +304,9 @@ func DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform,
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func UpdateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, tasksByChannel map[int][]*model.Task) error {
 	for channelId, tasks := range tasksByChannel {
 		if ctx.Err() != nil {
@@ -295,6 +320,9 @@ func UpdateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, task
 	return nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // A cache miss can precede a cache refresh. Only a confirmed deletion ends the tasks.
 func getTaskPollingChannel(ctx context.Context, channelID int, tasks []*model.Task) (*model.Channel, error) {
 	ch, cacheErr := model.CacheGetChannel(channelID)
@@ -311,6 +339,9 @@ func getTaskPollingChannel(ctx context.Context, channelID int, tasks []*model.Ta
 	return nil, fmt.Errorf("CacheGetChannel failed: %w", cacheErr)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, channelId int, tasks []*model.Task) error {
 	logger.LogInfo(ctx, common.LogText("channel #%d has %d unfinished tasks", channelId, len(tasks)))
 	if ctx.Err() != nil {
@@ -373,6 +404,9 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	return errors.Join(errs...)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // pollTaskBatch sends one batch query for tasks and applies the results it
 // returns for them.
 func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channelId int, baseURL, key, proxy string, tasks []*model.Task) error {
@@ -528,6 +562,9 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 	return nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // UpdateVideoTasks 按渠道更新所有视频任务
 func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, tasksByChannel map[int][]*model.Task) error {
 	channelIDs := make([]int, 0, len(tasksByChannel))
@@ -558,6 +595,9 @@ func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, tasks
 	return nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, tasks []*model.Task) error {
 	logger.LogInfo(ctx, common.LogText("Channel #%d pending video tasks: %d", channelId, len(tasks)))
 	if ctx.Err() != nil {
@@ -606,6 +646,8 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	return nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
 /* APIDUO:sync-bridge:BEGIN */
 // PollTaskOnce advances one task with a single upstream query and settles it
 // when it reaches a terminal state.
@@ -650,6 +692,7 @@ func PollTaskOnce(ctx context.Context, task *model.Task) error {
 
 /* APIDUO:sync-bridge:END */
 
+/* APIDUO:task-lifecycle:BEGIN */
 func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, task *model.Task) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -923,6 +966,8 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	return nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
 // finalizeTerminalTask 终态统一收尾（状态 CAS 赢家调用，恰好一次）：采样 + 结算 + 失败兜底退款。
 func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	perfmetrics.RecordTaskResult(task, taskResult)
@@ -976,6 +1021,7 @@ func truncateBase64(s string) string {
 	return s[:maxKeep] + "..."
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。
 // 返回 true 表示用量结算路径已接管最终计费；失败任务仅在返回 false 时补做全额退款。
 // 优先级：1. tiered snapshot → 2. adaptor 调整 → 3. token 重算。
@@ -1026,6 +1072,8 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	return false
 }
 
+/* APIDUO:task-lifecycle:END */
+
 func classifyPollHTTP(statusCode int) string {
 	switch {
 	case statusCode >= 200 && statusCode < 300:
@@ -1075,6 +1123,7 @@ func unrecognizedPollDetail(reason string, body []byte) string {
 	return reason + "; body=" + redacted
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func recordPollFailure(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, fromStatus model.TaskStatus, class string, statusCode int, detail string) error {
 	/* APIDUO:sync-bridge-budget:BEGIN */
 	// 调用方自己的取消不是上游失败。桥的等待结束、客户端断开都会取消 ctx；
@@ -1118,6 +1167,8 @@ func recordPollFailure(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 	return nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
 func recordPollFailureForTasks(ctx context.Context, adaptor TaskPollingAdaptor, tasks []*model.Task, class string, statusCode int, detail string) error {
 	var firstErr error
 	for _, task := range tasks {
@@ -1131,6 +1182,7 @@ func recordPollFailureForTasks(ctx context.Context, adaptor TaskPollingAdaptor, 
 	return firstErr
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func failTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, fromStatus model.TaskStatus, reason string) (bool, error) {
 	if fromStatus == model.TaskStatusSuccess || fromStatus == model.TaskStatusFailure {
 		return false, nil
@@ -1151,6 +1203,9 @@ func failTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 	return true, nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func failTasksFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, tasks []*model.Task, reason string) error {
 	var firstErr error
 	for _, task := range tasks {
@@ -1163,3 +1218,5 @@ func failTasksFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, tasks []
 	}
 	return firstErr
 }
+
+/* APIDUO:task-lifecycle:END */

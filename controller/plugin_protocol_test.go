@@ -325,7 +325,9 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 		service.DispatchPlatformUpdate(
 			context.Background(),
 			task.Platform,
+			/* APIDUO:plugin-params:BEGIN */
 			map[int][]*model.Task{channel.Id: {&task}},
+			/* APIDUO:plugin-params:END */
 		)
 	}()
 	go func() {

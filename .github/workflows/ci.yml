@@ -65,10 +65,12 @@ jobs:
         working-directory: tokenkit
         run: go build ./...
 
+      # APIDUO:ci-coverage:BEGIN
       - name: Check billing and task paths for data races
         run: |
           go test -race ./service
           go test -race -run 'Task|Billing|UpdateWithStatus' ./model
+      # APIDUO:ci-coverage:END
 
       - name: Test root, relaykit, and tokenkit modules
         run: make test
@@ -103,5 +105,7 @@ jobs:
       - name: Test
         run: bun run test
 
+      # APIDUO:ci-coverage:BEGIN
       - name: Build production frontend
         run: bun run build
+      # APIDUO:ci-coverage:END

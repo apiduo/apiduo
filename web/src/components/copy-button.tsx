@@ -17,7 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, Copy } from 'lucide-react'
+/* APIDUO:mcp-token:BEGIN */
 import type { ReactNode } from 'react'
+/* APIDUO:mcp-token:END */
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -31,7 +33,9 @@ import { cn } from '@/lib/utils'
 
 interface CopyButtonProps {
   value: string
+  /* APIDUO:mcp-token:BEGIN */
   disabled?: boolean
+  /* APIDUO:mcp-token:END */
   children?: ReactNode
   className?: string
   iconClassName?: string
@@ -44,7 +48,9 @@ interface CopyButtonProps {
 
 export function CopyButton({
   value,
+  /* APIDUO:mcp-token:BEGIN */
   disabled,
+  /* APIDUO:mcp-token:END */
   children,
   className,
   iconClassName,
@@ -66,7 +72,9 @@ export function CopyButton({
     <Button
       variant={variant}
       size={size}
+      /* APIDUO:mcp-token:BEGIN */
       disabled={disabled}
+      /* APIDUO:mcp-token:END */
       className={cn('shrink-0', className)}
       onClick={() => copyToClipboard(value)}
       aria-label={isCopied ? copiedAriaLabel : resolvedAriaLabel}
@@ -83,7 +91,9 @@ export function CopyButton({
   if (tooltip || successTooltip) {
     return (
       <Tooltip>
+        {/* APIDUO:mcp-token:BEGIN */}
         <TooltipTrigger render={button} />
+        {/* APIDUO:mcp-token:END */}
         <TooltipContent>
           <p>{isCopied ? resolvedSuccessTooltip : resolvedTooltip}</p>
         </TooltipContent>

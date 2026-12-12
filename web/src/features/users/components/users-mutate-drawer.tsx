@@ -175,7 +175,9 @@ export function UsersMutateDrawer({
       }
     }
 
+    /* APIDUO:discount-guard:BEGIN */
     const discounts = discountRef.current
+    /* APIDUO:discount-guard:END */
     setIsSubmitting(true)
     try {
       const payload = transformFormDataToPayload(

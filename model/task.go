@@ -1,5 +1,6 @@
 package model
 
+/* APIDUO:task-lifecycle:BEGIN */
 import (
 	"bytes"
 	"context"
@@ -16,6 +17,8 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"gorm.io/gorm"
 )
+
+/* APIDUO:task-lifecycle:END */
 
 type TaskStatus string
 
@@ -125,6 +128,7 @@ func (m Properties) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 type TaskPrivateData struct {
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
@@ -194,6 +198,8 @@ type TaskPrivateData struct {
 	RequestPlugins *TaskRequestPlugins `json:"request_plugins,omitempty"`
 }
 
+/* APIDUO:task-lifecycle:END */
+
 // TaskRequestPlugins is what the report of a task needs from its
 // submission. The request id and path are in Execution; the model, group,
 // user, channel and token are on the task.
@@ -259,6 +265,7 @@ type TaskPluginAuthorSnapshot struct {
 	URL  string `json:"url,omitempty"`
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
 type TaskBillingContext struct {
 	ModelPrice        float64                      `json:"model_price,omitempty"` // 模型单价
@@ -271,6 +278,8 @@ type TaskBillingContext struct {
 	PerCallBilling    bool                         `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
 	TieredSnapshot    *billingexpr.BillingSnapshot `json:"tiered_snapshot,omitempty"`
 }
+
+/* APIDUO:task-lifecycle:END */
 
 // ResultRetrievable reports whether retrieval surfaces (native query routes,
 // protocol retrieve endpoints, artifact projection) may serve this task.
@@ -287,6 +296,7 @@ func (t *Task) GetUpstreamTaskID() string {
 	return t.TaskID
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func (t *Task) GetBillingChannelId() int {
 	if t.PrivateData.BillingChannelId > 0 {
 		return t.PrivateData.BillingChannelId
@@ -300,6 +310,8 @@ func (t *Task) GetBillingChannelId() int {
 	}
 	return t.ChannelId
 }
+
+/* APIDUO:task-lifecycle:END */
 
 // GetResultURL 获取任务结果 URL（视频地址等）
 // 新数据存在 PrivateData.ResultURL 中；旧数据回退到 FailReason（历史兼容）
@@ -333,6 +345,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 	return common.Unmarshal(bytesValue, p)
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
@@ -351,6 +364,8 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
 // SyncTaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段
 type SyncTaskQueryParams struct {
 	Platform       constant.TaskPlatform
@@ -368,6 +383,7 @@ type SyncTaskQueryParams struct {
 	// APIDUO:task-filters:END
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) *Task {
 	properties := Properties{}
 	privateData := TaskPrivateData{}
@@ -415,6 +431,8 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 	}
 	return t
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func TaskGetAllUserTask(userId int, startIdx int, num int, queryParams SyncTaskQueryParams) []*Task {
 	var tasks []*Task
@@ -542,6 +560,7 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 	return tasks
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func pendingTaskRefunds(db *gorm.DB) *gorm.DB {
 	db = db.Where("status = ? AND quota > 0", TaskStatusFailure)
 	if db.Dialector.Name() == "postgres" {
@@ -550,6 +569,9 @@ func pendingTaskRefunds(db *gorm.DB) *gorm.DB {
 	return db.Where("json_extract(private_data, '$.refund_pending') = true")
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func GetPendingTaskRefunds(ctx context.Context, afterID int64, limit int) ([]*Task, error) {
 	var tasks []*Task
 	err := pendingTaskRefunds(DB.WithContext(ctx)).Where("id > ?", afterID).
@@ -557,6 +579,9 @@ func GetPendingTaskRefunds(ctx context.Context, afterID int64, limit int) ([]*Ta
 	return tasks, err
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // HasUnfinishedSyncTasks also wakes the scheduler for outstanding terminal refunds.
 func HasUnfinishedSyncTasks() bool {
 	var id int64
@@ -575,6 +600,8 @@ func HasUnfinishedSyncTasks() bool {
 	// APIDUO:local-image-async:END
 	return err == nil && id != 0
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func GetByOnlyTaskId(taskId string) (*Task, bool, error) {
 	if taskId == "" {
@@ -718,6 +745,7 @@ func (t *Task) UpdateQuota() error {
 	return DB.Model(t).Update("quota", t.Quota).Error
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 // Each credit and its checkpoint commit together under the task row lock.
 func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
 	var stored Task
@@ -743,6 +771,9 @@ func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) er
 	return err
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func (t *Task) RefundFunding(ctx context.Context) error {
 	var walletCredit int
 	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
@@ -784,6 +815,9 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 	return err
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // CompleteRefund returns the amount this caller cleared, for the refund log.
 func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
 	var refunded int
@@ -830,6 +864,9 @@ func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
 	return refunded, nil
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
 // Returns (true, nil) if this caller won the update, (false, nil) if
 // another process already moved the task out of fromStatus. MySQL commonly
@@ -849,6 +886,8 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 	}
 	return result.RowsAffected > 0, nil
 }
+
+/* APIDUO:task-lifecycle:END */
 
 // TaskBulkUpdateByID performs an unconditional bulk UPDATE by primary key IDs.
 // WARNING: This function has NO CAS (Compare-And-Swap) guard — it will overwrite

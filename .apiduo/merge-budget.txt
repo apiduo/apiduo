@@ -76,7 +76,18 @@
 # 目录字段读取：blocks -2 / added -71，全部是净减少。files 与 deleted 不变。
 # 复核后补 ticker 的上界（未来 release_date 不再算上新，+4 行），净额仍比改动前低 67 行。
 
-files	279
-blocks	872
-added	12547
-deleted	4063
+# 2026-12-12：异步计费 / 轮询 / 广场分组修复（20 项，三轮对抗审查收敛）。
+# 计费：本地异步图片预扣与资金来源、token 重算读冻结倍率、失败退款拆两段并续跑；
+# 轮询：按渠道与提交凭据分批、渠道删除判定、历史退款截止、单任务拒绝换 key、
+#   实时查询终态保护、记账渠道；图片：多图拒绝（含分层与原生数量）、出站剥离 group。
+# files +15 / blocks +134 / added +2070 / deleted +601：全部落在上游状态机
+# （task_polling、task_billing、declared relay 链路）与广场选路中间件内部——预扣必须
+# 在落库之前、退款必须在终态 CAS 之后、group 必须在出站构造处剥离，没有可替代的新文件位置。
+# added 的构成：service/task_polling*.go 与 task_billing*.go 的回归用例占约 1200 行，
+# 其余是 controller/relay.go 的快照字段与 middleware/distributor.go 的分组改写。
+# 后续可合并同函数内的相邻小块来回收 blocks，但不影响本次上线。
+
+files	294
+blocks	1006
+added	14617
+deleted	4664

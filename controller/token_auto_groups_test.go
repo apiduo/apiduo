@@ -117,12 +117,16 @@ func TestAddTokenPersistsOrderedAutoGroupsSnapshot(t *testing.T) {
 
 	ctx, recorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodPost, "/api/token/", request, user.Id)
 	AddToken(ctx)
+	/* APIDUO:mcp-token:BEGIN */
 	created := decodeAPIResponse(t, recorder)
 	require.True(t, created.Success)
+	/* APIDUO:mcp-token:END */
 
 	var token model.Token
 	require.NoError(t, model.DB.Where("name = ?", "ordered-snapshot").First(&token).Error)
+	/* APIDUO:mcp-token:BEGIN */
 	assert.JSONEq(t, `{"id":`+stringInt(token.Id)+`}`, string(created.Data))
+	/* APIDUO:mcp-token:END */
 	assert.JSONEq(t, `["vip","default"]`, token.AutoGroups)
 
 	getCtx, getRecorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodGet, "/api/token/"+stringInt(token.Id), nil, user.Id)

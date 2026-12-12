@@ -1,5 +1,6 @@
 package controller
 
+/* APIDUO:task-lifecycle:BEGIN */
 import (
 	"bytes"
 	"context"
@@ -37,6 +38,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
+
+/* APIDUO:task-lifecycle:END */
 
 type taskSubmissionTestBilling struct {
 	events     *[]string
@@ -551,6 +554,7 @@ func openTaskDialectDatabase(t *testing.T, models ...any) (*gorm.DB, common.Data
 	return db, dialect
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{})
@@ -568,6 +572,9 @@ func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 	return db
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestImmediateTaskSettlementDatabase(t *testing.T) {
 	db := setupTaskBillingDatabase(t)
 	const expression = `u("units") == 7 ? tier("missing", u("missing") * 1.0) : u("units") == 8 ? tier("invalid", -1.0) : u("units") > 3 ? tier("bulk", u("units") * 0.01) : tier("small", u("units") * 0.01)`
@@ -665,6 +672,8 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
 func TestAcceptedSubmitStreamNeverRetries(t *testing.T) {
 	c := taskSubmissionTestContext()
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "task_accepted", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: 502, LocalError: true, NoRetry: true}, 3))
@@ -704,6 +713,7 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.False(t, c.Writer.Written())
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestLocalImageSubmissionReservesSubscription(t *testing.T) {
 	// The dispatcher lives for the process lifetime and uses model.DB on every wake-up.
 	if os.Getenv("TEST_LOCAL_IMAGE_BILLING_WORKER") != "1" {
@@ -851,6 +861,9 @@ func TestLocalImageSubmissionReservesSubscription(t *testing.T) {
 	assert.Equal(t, cost, user.UsedQuota)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestFailedTaskRefundsDespiteTokenFallbackPrice(t *testing.T) {
 	db := setupTaskBillingDatabase(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -885,3 +898,5 @@ func TestFailedTaskRefundsDespiteTokenFallbackPrice(t *testing.T) {
 	assert.Equal(t, initial, user.Quota)
 	assert.Zero(t, user.UsedQuota)
 }
+
+/* APIDUO:task-lifecycle:END */

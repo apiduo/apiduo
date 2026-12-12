@@ -16,7 +16,9 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	/* APIDUO:task-lifecycle:BEGIN */
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	/* APIDUO:task-lifecycle:END */
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -115,7 +117,9 @@ func TestDocumentPluginRunsGenericBatchArtifactChain(t *testing.T) {
 	originalFactory := service.GetTaskAdaptorFunc
 	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(platform) }
 	t.Cleanup(func() { service.GetTaskAdaptorFunc = originalFactory })
+	/* APIDUO:task-lifecycle:BEGIN */
 	service.DispatchPlatformUpdate(context.Background(), "doc-parse", map[int][]*model.Task{channel.Id: {&task}})
+	/* APIDUO:task-lifecycle:END */
 	require.NoError(t, database.First(&task, task.ID).Error)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
 

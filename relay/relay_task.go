@@ -601,6 +601,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	return
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 // tryRealtimeFetch 尝试从上游实时拉取 Gemini/Vertex 任务状态。
 // 仅当渠道类型为 Gemini 或 Vertex 时触发；其他渠道或出错时返回 nil。
 // 当非 OpenAI Video API 时，还会构建自定义格式的响应体。
@@ -646,6 +647,9 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	return respBody
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func refreshRealtimeTask(task *model.Task, channelModel *model.Channel) []byte {
 	baseURL := constant.GetChannelBaseURL(channelModel.Type)
 	if channelModel.GetBaseURL() != "" {
@@ -713,6 +717,8 @@ func refreshRealtimeTask(task *model.Task, channelModel *model.Channel) []byte {
 
 	return body
 }
+
+/* APIDUO:task-lifecycle:END */
 
 // detectVideoFormat 从 Gemini/Vertex 原始响应中探测视频格式
 func detectVideoFormat(rawBody []byte) string {

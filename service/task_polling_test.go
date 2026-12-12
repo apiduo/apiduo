@@ -1,5 +1,6 @@
 package service
 
+/* APIDUO:task-lifecycle:BEGIN */
 import (
 	"bytes"
 	"context"
@@ -23,6 +24,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+/* APIDUO:task-lifecycle:END */
 
 type taskPollingFetchAdaptor struct {
 	mu           sync.Mutex
@@ -226,6 +229,7 @@ func seedPollingTask(t *testing.T, channelID int, publicID string, upstreamID st
 	return task
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	truncate(t)
 
@@ -250,6 +254,9 @@ func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	assert.Equal(t, 1, adaptor.fetchCount())
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	truncate(t)
 	const channelID = 112
@@ -283,6 +290,9 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	assert.Equal(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
 	truncate(t)
 	const channelID = 109
@@ -310,6 +320,9 @@ func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
 	GetTaskAdaptorFunc = previousFactory
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -389,6 +402,9 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 	truncate(t)
 
@@ -446,6 +462,9 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 	assert.Equal(t, map[string]any{"units": float64(5)}, facts)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateBatchTasksRefundsFailedTaskWithoutUsageSettlement(t *testing.T) {
 	truncate(t)
 
@@ -476,6 +495,9 @@ func TestUpdateBatchTasksRefundsFailedTaskWithoutUsageSettlement(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
 	truncate(t)
 
@@ -500,6 +522,9 @@ func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
 	assert.Equal(t, 2, adaptor.fetchCount())
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 	truncate(t)
 
@@ -528,6 +553,8 @@ func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ElementsMatch(t, []string{"upstream_a_1", "upstream_b_1"}, adaptor.fetchedTaskIDs())
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	truncate(t)
@@ -598,6 +625,7 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	/* APIDUO:log-rotation-race:END */
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	truncate(t)
 
@@ -627,6 +655,9 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	assert.ElementsMatch(t, []string{"upstream_sleepy_1", "upstream_fast_1", "upstream_fast_2"}, adaptor.fetchedTaskIDs())
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	truncate(t)
 
@@ -683,6 +714,8 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	assert.Equal(t, int64(1), countLogs(t))
 }
 
+/* APIDUO:task-lifecycle:END */
+
 func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
 	truncate(t)
 
@@ -711,6 +744,7 @@ func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestPollingMissingUpstreamIDWithoutBillingContext(t *testing.T) {
 	previousLimit, previousFactory := constant.TaskQueryLimit, GetTaskAdaptorFunc
 	previousTimeout := constant.TaskTimeoutMinutes
@@ -766,6 +800,9 @@ func TestPollingMissingUpstreamIDWithoutBillingContext(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestPollingSettlementWithoutAdaptorKeepsPrecharge(t *testing.T) {
 	task := &model.Task{Status: model.TaskStatusSuccess, Quota: 100}
 	settled := settleTaskBillingOnComplete(t.Context(), nil, task, &relaycommon.TaskInfo{})
@@ -773,6 +810,9 @@ func TestPollingSettlementWithoutAdaptorKeepsPrecharge(t *testing.T) {
 	assert.Equal(t, 100, task.Quota)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestReportedPollingFailureHonorsLegacyCutoff(t *testing.T) {
 	for _, mode := range []string{"batch", "per_task"} {
 		t.Run(mode, func(t *testing.T) {
@@ -804,6 +844,8 @@ func TestReportedPollingFailureHonorsLegacyCutoff(t *testing.T) {
 		})
 	}
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
 	previousLimit := constant.TaskQueryLimit
@@ -1012,9 +1054,13 @@ type scriptedBatchPollingAdaptor struct {
 }
 
 func (a *scriptedBatchPollingAdaptor) FetchMode() string { return "batch" }
+
+/* APIDUO:task-lifecycle:BEGIN */
 func (a *scriptedBatchPollingAdaptor) FetchBatchTasks(_ string, key string, _ []*model.Task, _ string) (*http.Response, error) {
 	return a.FetchTask("", key, nil, "")
 }
+
+/* APIDUO:task-lifecycle:END */
 func (a *scriptedBatchPollingAdaptor) ParseBatchResult([]*model.Task, *http.Response, []byte) (map[string]*BatchTaskResult, error) {
 	if a.parseErr != nil {
 		return nil, a.parseErr
@@ -1022,21 +1068,34 @@ func (a *scriptedBatchPollingAdaptor) ParseBatchResult([]*model.Task, *http.Resp
 	return a.results, nil
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 type channelResultPollingAdaptor struct {
 	scriptedBatchPollingAdaptor
 	mode string
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func (a *channelResultPollingAdaptor) FetchMode() string { return a.mode }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func (a *channelResultPollingAdaptor) Init(info *relaycommon.RelayInfo) {
 	result := relaycommon.TaskInfo{TaskID: "shared-id", Status: model.TaskStatusSuccess, Url: info.ChannelBaseUrl + "/result.mp4"}
 	a.parse = &result
 	a.results = map[string]*BatchTaskResult{result.TaskID: {TaskInfo: result}}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 type httpBatchPollingAdaptor struct{ batchPollingAdaptor }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func (*httpBatchPollingAdaptor) FetchBatchTasks(baseURL, key string, tasks []*model.Task, _ string) (*http.Response, error) {
 	ids := make([]string, 0, len(tasks))
 	for _, task := range tasks {
@@ -1050,12 +1109,18 @@ func (*httpBatchPollingAdaptor) FetchBatchTasks(baseURL, key string, tasks []*mo
 	return http.DefaultClient.Do(req)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func (*httpBatchPollingAdaptor) ParseBatchResult(_ []*model.Task, _ *http.Response, body []byte) (map[string]*BatchTaskResult, error) {
 	var results map[string]*BatchTaskResult
 	err := common.Unmarshal(body, &results)
 	return results, err
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestBatchPollingIsolatesSubmissionKeys(t *testing.T) {
 	useTaskRefundDatabase(t)
 	var headers []string
@@ -1103,6 +1168,9 @@ func TestBatchPollingIsolatesSubmissionKeys(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestBatchPollingKeepsAccountAndFallbackCredentials(t *testing.T) {
 	truncate(t)
 	channel := &model.Channel{Key: "account-one-config\naccount-two-config"}
@@ -1122,6 +1190,9 @@ func TestBatchPollingKeepsAccountAndFallbackCredentials(t *testing.T) {
 	assert.Equal(t, []string{channel.Key, channel.Key, channel.Key}, adaptor.gotKeys)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestBatchPollingUnavailableCredentials(t *testing.T) {
 	db := useTaskRefundDatabase(t)
 	const quota = 900
@@ -1152,6 +1223,9 @@ func TestBatchPollingUnavailableCredentials(t *testing.T) {
 	assert.EqualValues(t, 1, countLogs(t))
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestSingleTaskPollingRefusesSubstitutedCredential(t *testing.T) {
 	db := useTaskRefundDatabase(t)
 	const quota = 900
@@ -1181,6 +1255,9 @@ func TestSingleTaskPollingRefusesSubstitutedCredential(t *testing.T) {
 	assert.Equal(t, 5000+quota, getUserQuota(t, 1))
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestBatchPollPreservesLocalRefundDate(t *testing.T) {
 	db := useTaskRefundDatabase(t)
 	const quota = 900
@@ -1225,6 +1302,9 @@ func TestBatchPollPreservesLocalRefundDate(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestBatchPollingKeepsFirstDuplicate(t *testing.T) {
 	for _, statusCode := range []int{http.StatusOK, http.StatusNotFound} {
 		t.Run(http.StatusText(statusCode), func(t *testing.T) {
@@ -1260,6 +1340,9 @@ func TestBatchPollingKeepsFirstDuplicate(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestRunTaskPollingOnceIsolatesSharedUpstreamID(t *testing.T) {
 	previousLimit, previousFactory := constant.TaskQueryLimit, GetTaskAdaptorFunc
 	constant.TaskQueryLimit = 2
@@ -1295,6 +1378,9 @@ func TestRunTaskPollingOnceIsolatesSharedUpstreamID(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -1452,6 +1538,8 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
 // APIDUO:multi-key-polling:BEGIN
 // 多 key 渠道的 Channel.Key 是所有 key 换行拼起来的，直接拿去请求上游只会 401。
 // 轮询必须用提交任务时记下的那把 key（这里是按 fingerprint 反查到的第二把）。
@@ -1517,6 +1605,7 @@ func TestUpdateVideoSingleTaskKeepsSingleKey(t *testing.T) {
 
 // APIDUO:multi-key-polling:END
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestUpdateBatchTasksPollClassification(t *testing.T) {
 	testCases := []struct {
 		name         string
@@ -1596,6 +1685,9 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 // A task reports once, when it reaches its final state: not per poll, not
 // when another poller lost the race, never when no instance may report it.
 func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
@@ -1665,6 +1757,8 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	assert.Equal(t, []string{"report_once:SUCCESS", "fails:FAILURE", "times_out:FAILURE"}, reported)
 }
 
+/* APIDUO:task-lifecycle:END */
+
 // APIDUO:sync-bridge-budget:BEGIN
 // 桥的等待结束或客户端断开都会取消 ctx。把它记成一次查询失败，会让一个
 // 仍在出图的任务被提前判死；预算到期只该结束本次等待。
@@ -1681,6 +1775,7 @@ func TestRecordPollFailureIgnoresCallerCancellation(t *testing.T) {
 
 // APIDUO:sync-bridge-budget:END
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestPollingMissingIDsRefundOnlyCASWinner(t *testing.T) {
 	truncate(t)
 	previousLimit := constant.TaskQueryLimit
@@ -1734,6 +1829,9 @@ func TestPollingMissingIDsRefundOnlyCASWinner(t *testing.T) {
 	assert.Equal(t, int64(1), countLogs(t))
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestPollingConfirmsChannelDeletionBeforeRefund(t *testing.T) {
 	for _, mode := range []string{"batch", "per_task"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1814,3 +1912,5 @@ func TestPollingConfirmsChannelDeletionBeforeRefund(t *testing.T) {
 		})
 	}
 }
+
+/* APIDUO:task-lifecycle:END */

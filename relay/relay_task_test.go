@@ -1,5 +1,6 @@
 package relay
 
+/* APIDUO:task-lifecycle:BEGIN */
 import (
 	"encoding/base64"
 	"net/http"
@@ -31,6 +32,8 @@ import (
 	"gorm.io/gorm"
 )
 
+/* APIDUO:task-lifecycle:END */
+
 func setupRelayChannelDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	previousDB := model.DB
@@ -54,6 +57,7 @@ func setupRelayChannelDB(t *testing.T) *gorm.DB {
 	return database
 }
 
+/* APIDUO:task-lifecycle:BEGIN */
 func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	database := setupRelayChannelDB(t)
 	require.NoError(t, database.AutoMigrate(&model.Task{}))
@@ -88,6 +92,9 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	assert.Equal(t, "saved-key", request.Header.Get("X-Goog-Api-Key"))
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 	database := setupRelayChannelDB(t)
 	require.NoError(t, database.AutoMigrate(&model.Task{}, &model.User{}, &model.Log{}))
@@ -154,6 +161,9 @@ func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 	assert.Equal(t, 1100, user.Quota)
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestRealtimeFetchKeepsCompletedVideoAfterOperationExpires(t *testing.T) {
 	database := setupRelayChannelDB(t)
 	require.NoError(t, database.AutoMigrate(&model.Task{}, &model.User{}, &model.Log{}))
@@ -208,6 +218,9 @@ func TestRealtimeFetchKeepsCompletedVideoAfterOperationExpires(t *testing.T) {
 	}
 }
 
+/* APIDUO:task-lifecycle:END */
+
+/* APIDUO:task-lifecycle:BEGIN */
 func TestRealtimeFetchReturnsConcurrentSettlement(t *testing.T) {
 	db := setupRelayChannelDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Task{}))
@@ -239,6 +252,8 @@ func TestRealtimeFetchReturnsConcurrentSettlement(t *testing.T) {
 	assert.Equal(t, resultURL, response.Data.URL)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {
 	database := setupRelayChannelDB(t)

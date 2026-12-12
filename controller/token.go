@@ -327,7 +327,9 @@ func validateTokenModelMapping(token *model.Token) error {
 }
 
 /* APIDUO:key-model-mapping:END */
+/* APIDUO:mcp-token:BEGIN */
 
+/* APIDUO:mcp-token:END */
 func AddToken(c *gin.Context) {
 	request := tokenRequest{}
 	err := c.ShouldBindJSON(&request)
@@ -413,7 +415,9 @@ func AddToken(c *gin.Context) {
 	}
 	params["id"] = cleanToken.Id
 	common.SetContextKey(c, constant.ContextKeyTokenAuditSucceeded, true)
+	/* APIDUO:mcp-token:BEGIN */
 	common.ApiSuccess(c, gin.H{"id": cleanToken.Id})
+	/* APIDUO:mcp-token:END */
 }
 
 func DeleteToken(c *gin.Context) {

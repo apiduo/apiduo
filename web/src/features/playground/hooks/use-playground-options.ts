@@ -125,8 +125,10 @@ export function usePlaygroundOptions({
   }, [groupsData, currentGroup, setGroups, updateConfig])
 
   return {
+    /* APIDUO:playground-group:BEGIN */
     models: modelsData,
     isModelsError,
+    /* APIDUO:playground-group:END */
     isLoadingModels,
   }
 }

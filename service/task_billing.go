@@ -152,6 +152,7 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 	return model.IncreaseUserQuota(task.UserId, -delta, false)
 }
 
+/* APIDUO:task-refund:BEGIN */
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustTokenQuota(task *model.Task, delta int) error {
 	if task.PrivateData.TokenId <= 0 || delta == 0 {
@@ -170,6 +171,9 @@ func taskAdjustTokenQuota(task *model.Task, delta int) error {
 	return model.IncreaseTokenQuota(token.Id, token.Key, -delta)
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
 func taskBillingOther(task *model.Task) *model.LogOther {
 	other := model.NewLogOther()
@@ -213,6 +217,8 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 	appendTaskLogInfo(task, other)
 	return other
 }
+
+/* APIDUO:task-refund:END */
 
 // setTaskImageCount publishes the billed image quantity of an image task as
 // other.image_count, the same field the HTTP image relay writes, so the log
@@ -269,6 +275,7 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 	}
 }
 
+/* APIDUO:task-refund:BEGIN */
 func taskBillingContextPriceData(bc *model.TaskBillingContext) *types.PriceData {
 	priceData := &types.PriceData{}
 	if bc != nil {
@@ -285,6 +292,8 @@ func taskBillingContextPriceData(bc *model.TaskBillingContext) *types.PriceData 
 	return priceData
 }
 
+/* APIDUO:task-refund:END */
+
 // taskModelName 从 BillingContext 或 Properties 中获取模型名称。
 func taskModelName(task *model.Task) string {
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.OriginModelName != "" {
@@ -293,6 +302,7 @@ func taskModelName(task *model.Task) string {
 	return task.Properties.OriginModelName
 }
 
+/* APIDUO:task-refund:BEGIN */
 // RefundTaskQuota 统一的任务失败退款逻辑。
 // 当异步任务失败时，退还资金与令牌额度，并回减用户和渠道用量。
 // 资金和令牌都退还后才清零；未完成时保留 quota，供重试或对账。
@@ -335,6 +345,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	return true
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 // RecalculateTaskQuota 通用的异步差额结算。
 // actualQuota 是任务完成后的实际应扣额度，与预扣额度 (task.Quota) 做差额结算。
 // reason 写入日志内容（例如按 token 重算或 adaptor 调整）。
@@ -410,6 +423,9 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	})
 }
 
+/* APIDUO:task-refund:END */
+
+/* APIDUO:task-refund:BEGIN */
 // RecalculateTaskQuotaByTokens 根据实际 token 消耗重新计费（异步差额结算）。
 // 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
 // 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
@@ -463,6 +479,8 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
 	return true
 }
+
+/* APIDUO:task-refund:END */
 
 // EvaluateTaskCompletionUsage evaluates actual facts against the frozen task
 // expression. It neither mutates the snapshot nor moves funds: synchronous

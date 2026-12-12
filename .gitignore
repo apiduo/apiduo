@@ -22,10 +22,12 @@ web/node_modules
 .env
 one-api
 new-api
+# APIDUO:repo-hygiene:BEGIN
 /markercheck
 /\{\{range
 /bin/apiduo-server
 /bin/apiduo-server-linux-arm64
+# APIDUO:repo-hygiene:END
 /__debug_bin*
 .DS_Store
 tiktoken_cache
