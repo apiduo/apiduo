@@ -41,7 +41,12 @@ fi
 
 docker pull "$IMAGE"
 cd "$DIR"
-APIDUO_IMAGE_TAG="$VERSION" docker compose -f "$COMPOSE_FILE" up -d apiduo-cn
+# --no-deps：本机的 apiduo-cn-clickhouse 是早年 `docker run` 起的独立容器，
+# 没有 compose 的 project label，compose 认为它不存在、要按 container_name
+# 新建，于是每次 up 都撞 "name already in use" 并整单失败（2026-12-12 实测）。
+# mysql 有 label、CH 没有，所以不能只靠 compose 的依赖收敛；起应用即可，
+# 依赖是否就绪由下面的 /api/status 断言兜底（DB 连不上 success 不会为 true）。
+APIDUO_IMAGE_TAG="$VERSION" docker compose -f "$COMPOSE_FILE" up -d --no-deps apiduo-cn
 
 for _ in $(seq 1 30); do
   if body="$(curl -fsS --noproxy '*' -m 3 http://127.0.0.1:39047/api/status 2>/dev/null)"; then
