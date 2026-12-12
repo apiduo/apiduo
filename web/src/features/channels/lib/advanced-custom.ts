@@ -747,12 +747,65 @@ export function advancedCustomConfigUsesRelativeUpstreamPath(
 }
 
 /* APIDUO:image-channel:BEGIN */
-// allowEmptyRoutes 由调用方按渠道类型决定：协议开着时五个入口默认接管，空
-// 路由表是合法状态（后端 ValidateForImageChannel 同样放行）。不带这个参数，
-// 摘要会把正常配置标成「未完成」，而弹窗里五个入口都在服务。
+/**
+ * 图片协议默认接管的五个入口，顺序即界面展示顺序。
+ *
+ * 判据与后端 `ImageProtocolConfig.ServesPath` 一一对应：不看路由表，协议开启即接管。
+ * 列出来是为了让「路由表里没有 = 渠道不服务」这个推论不成立——摘要与入口表都读它。
+ */
+export const IMAGE_PROTOCOL_DEFAULT_ENTRIES = [
+  '/v1/images/generations',
+  '/v1/images/edits',
+  '/v1/chat/completions',
+  '/v1/responses',
+  '/v1beta/models/{model}:generateContent',
+] as const
+
+/** 与后端 ServesPath 同形状：四条精确路径 + Gemini 原生动词后缀。 */
+export function isImageProtocolEntry(path: string): boolean {
+  const normalized = path.trim().replace(/\/+$/, '')
+  if (
+    (IMAGE_PROTOCOL_DEFAULT_ENTRIES as readonly string[]).includes(normalized)
+  ) {
+    return true
+  }
+  return (
+    normalized.startsWith('/v1beta/models/') &&
+    (normalized.endsWith(':generateContent') ||
+      normalized.endsWith(':streamGenerateContent'))
+  )
+}
+
+/**
+ * 渠道实际服务的入口清单：协议接管时默认五条在前，路由表里的其它入口补在后面。
+ *
+ * 摘要是「服务什么」而不是「存了什么」。协议开启后 advanced_routes 只剩历史遗留，
+ * 拿它的行数当入口数，会把 5 个入口说成 1 个；0 条路由的渠道则被说成 0 个入口。
+ * 协议关闭时服务的就是路由表，同一入口的多行（不同模型）仍算一个入口。
+ */
+export function servedEntryPaths(
+  declared: readonly string[],
+  imageProtocol: boolean
+): string[] {
+  const paths: string[] = []
+  for (const entry of declared) {
+    const path = entry.trim()
+    if (!path || paths.includes(path)) continue
+    paths.push(path)
+  }
+  if (!imageProtocol) return paths
+  return [
+    ...IMAGE_PROTOCOL_DEFAULT_ENTRIES,
+    ...paths.filter((path) => !isImageProtocolEntry(path)),
+  ]
+}
+
+// allowEmptyRoutes / imageProtocol 由调用方按渠道类型决定：协议开着时五个入口
+// 默认接管，空路由表是合法状态（后端 ValidateForImageChannel 同样放行）。
+// 不传 imageProtocol 就会拿存储行数当入口数，而弹窗里五个入口都在服务。
 export function getAdvancedCustomStats(
   value: string | undefined,
-  options?: { allowEmptyRoutes?: boolean }
+  options?: { allowEmptyRoutes?: boolean; imageProtocol?: boolean }
 ): {
   routeCount: number
   valid: boolean
@@ -764,18 +817,22 @@ export function getAdvancedCustomStats(
   }
   const normalized = normalizeAdvancedCustomConfig(config)
   const routes = normalized.advanced_routes || []
+  const entries = servedEntryPaths(
+    routes.map((route) => route.incoming_path || ''),
+    options?.imageProtocol === true
+  )
   const routeTypeLabels: string[] = []
   const seenRouteTypeLabels = new Set<string>()
 
-  for (const route of routes) {
-    const label = getAdvancedCustomRouteSummaryLabel(route)
+  for (const path of entries) {
+    const label = getAdvancedCustomRouteSummaryLabel(path)
     if (!label || seenRouteTypeLabels.has(label)) continue
     routeTypeLabels.push(label)
     seenRouteTypeLabels.add(label)
   }
 
   return {
-    routeCount: routes.length,
+    routeCount: entries.length,
     valid:
       validateAdvancedCustomConfig(normalized, options?.allowEmptyRoutes) ===
       null,
@@ -906,13 +963,13 @@ function getAdvancedCustomRouteUpstreamPath(
 }
 
 function getAdvancedCustomRouteSummaryLabel(
-  route: AdvancedCustomRoute
+  incomingPath: string
 ): string | null {
-  const incomingPath = route.incoming_path?.trim() || ''
-  if (!incomingPath) return null
+  const path = incomingPath.trim()
+  if (!path) return null
   return (
-    ADVANCED_CUSTOM_ROUTE_SUMMARY_LABELS[incomingPath] ||
-    getAdvancedCustomIncomingPathLabel(incomingPath)
+    ADVANCED_CUSTOM_ROUTE_SUMMARY_LABELS[path] ||
+    getAdvancedCustomIncomingPathLabel(path)
   )
 }
 

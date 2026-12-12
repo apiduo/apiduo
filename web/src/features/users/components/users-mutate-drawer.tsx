@@ -175,6 +175,7 @@ export function UsersMutateDrawer({
       }
     }
 
+    const discounts = discountRef.current
     setIsSubmitting(true)
     try {
       const payload = transformFormDataToPayload(
@@ -234,7 +235,7 @@ export function UsersMutateDrawer({
       if (result.success) {
         // APIDUO:discount:BEGIN
         if (isUpdate && currentRow) {
-          const discountResult = await discountRef.current?.flush(currentRow.id)
+          const discountResult = await discounts?.flush(currentRow.id)
           if (discountResult && !discountResult.success) {
             handleServerError(discountResult, t('Failed to save discounts'))
             return
@@ -565,14 +566,16 @@ export function UsersMutateDrawer({
                 )}
 
               {/* APIDUO:discount:BEGIN */}
-              <SideDrawerSection>
-                <UserDiscountSection
-                  ref={discountRef}
-                  userId={currentRow?.id}
-                  groups={groups}
-                  enabled={open && isUpdate}
-                />
-              </SideDrawerSection>
+              {open && currentRow && (
+                <SideDrawerSection>
+                  <UserDiscountSection
+                    key={currentRow.id}
+                    ref={discountRef}
+                    userId={currentRow.id}
+                    groups={groups}
+                  />
+                </SideDrawerSection>
+              )}
               {/* APIDUO:discount:END */}
 
               {/* Binding Information (Read-only) */}

@@ -17,6 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import type { ModelOption } from '@/features/playground/types'
+
+import type { PricingSnapshot } from '../billing/types'
+
 export type ModelKind = 'chat' | 'image' | 'video'
 
 /**
@@ -25,7 +29,7 @@ export type ModelKind = 'chat' | 'image' | 'video'
  *
  * In production they are not always filled in: the hailuo video models report
  * `['openai']`, the same as a chat model, so a pure endpoint filter drops every
- * video model and the mode falls back to "show everything". The name patterns
+ * video model. The name patterns
  * below are the second authority — they only ever *narrow* a model to video or
  * image, never promote it back into chat.
  */
@@ -58,4 +62,32 @@ export function modelKind(name: string, endpointTypes: string[]): ModelKind {
   if (isVideoModelName(name)) return 'video'
   if (isImageModelName(name)) return 'image'
   return 'chat'
+}
+
+const CHAT_ENDPOINTS = new Set([
+  'openai',
+  'anthropic',
+  'gemini',
+  'openai-response',
+])
+
+export function filterModels(
+  models: ModelOption[],
+  pricing: PricingSnapshot | null,
+  mode: ModelKind
+): ModelOption[] {
+  if (!pricing) return []
+  return models.filter((model) => {
+    const info = pricing.models[model.value]
+    if (!info) return mode === 'chat'
+    const endpoints = info.endpointTypes
+    const kind = modelKind(model.value, endpoints)
+    if (kind !== mode) return false
+    // Unknown endpoints still count as chat: a channel that reports nothing
+    // should not lose its text models.
+    if (kind === 'chat' && endpoints.length > 0) {
+      return endpoints.some((type) => CHAT_ENDPOINTS.has(type))
+    }
+    return true
+  })
 }

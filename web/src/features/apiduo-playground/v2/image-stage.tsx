@@ -41,6 +41,8 @@ import { ResultCard } from './result-card'
 import { ambientOf, type RefImage, type StageRun } from './types'
 
 interface ImageStageProps {
+  runs: StageRun[]
+  setRuns: (update: (runs: StageRun[]) => StageRun[]) => void
   model: string
   group: string
   models: ModelOption[]
@@ -49,7 +51,7 @@ interface ImageStageProps {
   /** 工作区与切换：模型下拉头部的三档共用页面那一个状态。 */
   mode: PlaygroundMode
   onModeChange: (mode: PlaygroundMode) => void
-  modeCounts: Record<PlaygroundMode, number>
+  modeCounts: Record<PlaygroundMode, number> | null
   /** 计费分组。页头那一个在图片工作区撤掉了，改从价格 chip 上换。 */
   groups: Array<{ label: string; value: string; ratio: number | string }>
   onGroupChange: (group: string) => void
@@ -84,6 +86,8 @@ const fmtPrice = (usd: number) =>
   formatCurrencyFromUSD(usd, { digitsLarge: 4, digitsSmall: 4 })
 
 export function ImageStage({
+  runs,
+  setRuns,
   model,
   group,
   models,
@@ -104,7 +108,6 @@ export function ImageStage({
   const [ratio, setRatio] = useState('1:1')
   const [resolution, setResolution] = useState('1024')
   const [count, setCount] = useState(1)
-  const [runs, setRuns] = useState<StageRun[]>([])
   /* 参考图袋子。文件是请求的一部分（文生图 → 图生图），所以与 prompt 一样
      留在 composer 外面：提交不清空、换模型只按新模型的容量裁剪。 */
   const [refs, setRefs] = useState<RefImage[]>([])
@@ -211,6 +214,7 @@ export function ImageStage({
   // 换模型换容量：装不下的从头裁、撤销 object URL，再把裁掉的张数说出来。
   // 容量 0 也要裁——不收参考图的模型不能让请求带着 multipart 出门。
   useEffect(() => {
+    if (!model) return
     const cap = capabilityFor(model).maxRefs
     const prev = liveRefs.current
     if (prev.length <= cap) return
@@ -261,7 +265,14 @@ export function ImageStage({
       files: File[]
     }) => {
       const trimmed = input.prompt.trim()
-      if (!trimmed || inFlight.current >= IMAGE_CONCURRENCY) return
+      if (
+        !trimmed ||
+        !model ||
+        saturated ||
+        inFlight.current >= IMAGE_CONCURRENCY
+      ) {
+        return
+      }
       setRefNote('')
 
       const id = `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -293,6 +304,7 @@ export function ImageStage({
           input.files.length > 0
             ? await editImages({
                 model,
+                group,
                 prompt: trimmed,
                 n: input.count,
                 size: size ?? '1024x1024',
@@ -300,6 +312,7 @@ export function ImageStage({
               })
             : await generateImages({
                 model,
+                group,
                 prompt: trimmed,
                 n: input.count,
                 size: size ?? '1024x1024',
@@ -363,7 +376,7 @@ export function ImageStage({
         })
       }
     },
-    [group, ledger, model]
+    [group, ledger, model, saturated, setRuns]
   )
 
   const submit = useCallback(() => {
@@ -391,9 +404,11 @@ export function ImageStage({
     // A model swap can retire both the current ratio and the current bucket
     // (DALL·E has no 16:9 and no 2K). Normalising here, rather than in each
     // picker, is what keeps an invalid pair from ever reaching the wire.
+    if (!model) return
     const capability = capabilityFor(model)
-    if (!capability.ratios.includes(ratio))
+    if (!capability.ratios.includes(ratio)) {
       setRatio(capability.ratios[0] ?? '1:1')
+    }
     if (!capability.resolutions.includes(resolution)) {
       setResolution(capability.resolutions[0] ?? '1024')
     }
@@ -449,6 +464,7 @@ export function ImageStage({
                         />
                       ) : null
                     }
+                    retryDisabled={!model || saturated}
                     onRetry={(target) =>
                       void run({
                         prompt: target.prompt,
@@ -482,7 +498,7 @@ export function ImageStage({
         cap={IMAGE_CONCURRENCY}
         count={count}
         hasResults={runs.length > 0}
-        onClear={() => setRuns([])}
+        onClear={() => setRuns(() => [])}
         model={model}
         models={models}
         onCountChange={setCount}

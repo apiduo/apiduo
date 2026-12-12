@@ -119,12 +119,15 @@ func TestShouldFoldEditsToJSON(t *testing.T) {
 
 func TestFoldEditsKeepsTextFieldsAndEncodesImage(t *testing.T) {
 	form := apiduoTestForm(t,
-		[][2]string{{"prompt", "换成蓝底"}, {"model", "doubao-seedream-5-0"}, {"n", "2"}, {"size", "2048x2048"}},
+		[][2]string{{"prompt", "换成蓝底"}, {"model", "doubao-seedream-5-0"}, {"n", "2"}, {"size", "2048x2048"}, {"group", "internal"}},
 		[]apiduoTestPart{{field: "image", filename: "a.png", contentType: "image/png", data: apiduoTestPNG}},
 	)
 
 	body := apiduoTestDecode(t, form)
 
+	if _, exists := body["group"]; exists {
+		t.Fatal("folded upstream JSON contains the routing group")
+	}
 	if body["prompt"] != "换成蓝底" || body["model"] != "doubao-seedream-5-0" || body["size"] != "2048x2048" {
 		t.Fatalf("text fields not forwarded: %v", body)
 	}

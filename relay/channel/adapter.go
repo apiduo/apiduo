@@ -62,8 +62,7 @@ type TaskAdaptor interface {
 	// Return nil if no adjustment is needed.
 	AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskData []byte) map[string]float64
 
-	// AdjustBillingOnComplete returns the actual quota when a task reaches a
-	// terminal state (success/failure) during polling.
+	// AdjustBillingOnComplete returns the actual quota when a polled task succeeds.
 	// Called by the polling loop after ParseTaskResult.
 	// Return a positive value to trigger delta settlement (supplement / refund).
 	// Return 0 to keep the pre-charged amount unchanged.

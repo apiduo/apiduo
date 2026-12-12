@@ -65,6 +65,11 @@ jobs:
         working-directory: tokenkit
         run: go build ./...
 
+      - name: Check billing and task paths for data races
+        run: |
+          go test -race ./service
+          go test -race -run 'Task|Billing|UpdateWithStatus' ./model
+
       - name: Test root, relaykit, and tokenkit modules
         run: make test
 
@@ -97,3 +102,6 @@ jobs:
 
       - name: Test
         run: bun run test
+
+      - name: Build production frontend
+        run: bun run build

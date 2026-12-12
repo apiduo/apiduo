@@ -139,6 +139,7 @@ export function ImageWorkspace({
       try {
         const result = await generateImages({
           model,
+          group,
           prompt: trimmed,
           n: imageCount,
           size: imageSize,

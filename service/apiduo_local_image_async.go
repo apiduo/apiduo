@@ -86,7 +86,8 @@ func RunLocalImageAsyncPass(ctx context.Context, limit int) int {
 		if dispatched >= limit {
 			break
 		}
-		if !apiduoLocalImageAsyncHoldChannel(task.ChannelId, limit) {
+		heldChannelID := task.ChannelId
+		if !apiduoLocalImageAsyncHoldChannel(heldChannelID, limit) {
 			continue
 		}
 		// Take the process slot before claiming: a claimed row nobody runs
@@ -94,12 +95,12 @@ func RunLocalImageAsyncPass(ctx context.Context, limit int) int {
 		select {
 		case apiduoLocalImageAsyncSlots <- struct{}{}:
 		default:
-			apiduoLocalImageAsyncReleaseChannel(task.ChannelId)
+			apiduoLocalImageAsyncReleaseChannel(heldChannelID)
 			return dispatched
 		}
 		if !apiduoClaimLocalTask(task) {
 			<-apiduoLocalImageAsyncSlots
-			apiduoLocalImageAsyncReleaseChannel(task.ChannelId)
+			apiduoLocalImageAsyncReleaseChannel(heldChannelID)
 			continue
 		}
 		dispatched++
@@ -110,7 +111,7 @@ func RunLocalImageAsyncPass(ctx context.Context, limit int) int {
 		gopool.Go(func() {
 			defer func() {
 				<-apiduoLocalImageAsyncSlots
-				apiduoLocalImageAsyncReleaseChannel(task.ChannelId)
+				apiduoLocalImageAsyncReleaseChannel(heldChannelID)
 				// The slot is free; a queued task may be waiting for it.
 				KickLocalImageAsyncWorker()
 			}()
@@ -312,13 +313,14 @@ func apiduoFailLocalTask(ctx context.Context, task *model.Task, reason string) {
 	task.Progress = "100%"
 	task.FinishTime = now
 	task.FailReason = reason
+	prepareTaskFailureRefund(task)
 	won, err := task.UpdateWithStatus(from)
 	if err != nil || !won {
 		logger.LogWarn(ctx, common.LogText("local image task %s changed state before it could be failed", task.TaskID))
 		return
 	}
-	if task.Quota != 0 {
-		RefundTaskQuota(ctx, task, reason)
+	if task.Quota != 0 && !RefundTaskQuota(ctx, task, reason) {
+		logger.LogWarn(ctx, common.LogText("local image task %s has a pending refund", task.TaskID))
 	}
 }
 
@@ -631,7 +633,7 @@ var LocalImageURLResolver func(channel *model.Channel, upstreamModel string) (st
 const apiduoLocalImageAsyncMaxChannels = 3
 
 // apiduoRotateLocalTask moves a rate-limited task to another channel and reports
-// whether it did.
+// whether the move was committed. On failure the worker keeps its original task.
 //
 // Rate limiting is the one failure worth re-dispatching rather than refunding:
 // nothing was generated, so no image exists to duplicate. What cannot be retried
@@ -691,23 +693,29 @@ func apiduoRotateLocalTask(ctx context.Context, task *model.Task, exhausted *mod
 		return false
 	}
 
-	snapshot.TriedChannels = tried
-	snapshot.UpstreamURL = url
-	task.ChannelId = next.Id
-	task.Status = model.TaskStatusNotStart
-	task.Progress = ""
-	task.StartTime = 0
+	rotated := *task
+	nextSnapshot := *snapshot
+	nextSnapshot.TriedChannels = tried
+	nextSnapshot.UpstreamURL = url
+	rotated.PrivateData.Execution = &nextSnapshot
+	// Capture the current billing fallback before rotating a legacy row.
+	rotated.PrivateData.BillingChannelId = task.GetBillingChannelId()
+	rotated.ChannelId = next.Id
+	rotated.Status = model.TaskStatusNotStart
+	rotated.Progress = ""
+	rotated.StartTime = 0
 	// The credential binding belonged to the channel that just failed.
-	task.PrivateData.UpstreamKey = ""
-	task.PrivateData.UpstreamKeyAt = 0
-	task.PrivateData.MultiKeyIndex = 0
-	task.PrivateData.MultiKeyFingerprint = ""
-	task.Properties.UpstreamModelName = upstreamModel
+	rotated.PrivateData.UpstreamKey = ""
+	rotated.PrivateData.UpstreamKeyAt = 0
+	rotated.PrivateData.MultiKeyIndex = 0
+	rotated.PrivateData.MultiKeyFingerprint = ""
+	rotated.Properties.UpstreamModelName = upstreamModel
 
-	won, err := task.UpdateWithStatus(model.TaskStatusInProgress)
+	won, err := rotated.UpdateWithStatus(model.TaskStatusInProgress)
 	if err != nil || !won {
 		return false
 	}
+	*task = rotated
 	logger.LogInfo(ctx, common.LogText("local image task %s moved from channel %d to %d (model %s) after a rate limit",
 		task.TaskID, exhausted.Id, next.Id, served))
 	KickLocalImageAsyncWorker()

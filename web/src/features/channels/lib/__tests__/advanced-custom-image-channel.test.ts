@@ -32,4 +32,91 @@ describe('image-protocol channel summary', () => {
       getAdvancedCustomStats(emptyRoutes, { allowEmptyRoutes: true }).valid
     ).toBe(true)
   })
+
+  // 摘要回答的是「这个渠道服务几个入口」，不是「存了几行路由」。协议接管后
+  // advanced_routes 只是历史遗留：拿行数当入口数会把 5 个入口说成 1 个，
+  // 用户看到的就是「1 条路由」对着一张 5 行的入口表。
+  const chatOnly = JSON.stringify({
+    advanced_routes: [
+      {
+        incoming_path: '/v1/chat/completions',
+        upstream_path: '/v1/chat/completions',
+        converter: 'none',
+      },
+    ],
+  })
+
+  test('one stored chat route still serves the five protocol entries', () => {
+    const stats = getAdvancedCustomStats(chatOnly, { imageProtocol: true })
+
+    expect(stats.routeCount).toBe(5)
+    expect(stats.routeTypeLabels).toEqual([
+      'OpenAI Image Generations',
+      'OpenAI Image Edits',
+      'OpenAI Chat',
+      'OpenAI Responses',
+      'Gemini Generate Content',
+    ])
+  })
+
+  test('no routes still serves five entries when the protocol is on', () => {
+    const stats = getAdvancedCustomStats(
+      JSON.stringify({ advanced_routes: [] }),
+      { allowEmptyRoutes: true, imageProtocol: true }
+    )
+
+    expect(stats.routeCount).toBe(5)
+    expect(stats.valid).toBe(true)
+  })
+
+  test('a management route stays an entry of its own', () => {
+    // /v1/models 不在协议接管集合里，路由表声明了它就是第 6 个入口；
+    // 界面上的入口表把它放在「模型列表」页签，计数不该把它丢掉。
+    const stats = getAdvancedCustomStats(
+      JSON.stringify({
+        advanced_routes: [
+          {
+            incoming_path: '/v1/models',
+            upstream_path: '/v1/models',
+            converter: 'none',
+          },
+        ],
+      }),
+      { imageProtocol: true }
+    )
+
+    expect(stats.routeCount).toBe(6)
+    expect(stats.routeTypeLabels).toContain('OpenAI Models')
+  })
+
+  test('without the protocol the count follows the route table', () => {
+    const stats = getAdvancedCustomStats(chatOnly)
+
+    expect(stats.routeCount).toBe(1)
+    expect(stats.routeTypeLabels).toEqual(['OpenAI Chat'])
+  })
+
+  test('two rows of the same entry count as one entry', () => {
+    const stats = getAdvancedCustomStats(
+      JSON.stringify({
+        advanced_routes: [
+          {
+            incoming_path: '/v1/chat/completions',
+            upstream_path: '/v1/chat/completions',
+            converter: 'none',
+            models: ['gpt-4o'],
+          },
+          {
+            incoming_path: '/v1/chat/completions',
+            upstream_path: '/v1/chat/completions',
+            converter: 'none',
+            models: ['gpt-4o-mini'],
+          },
+        ],
+      })
+    )
+
+    expect(stats.routeCount).toBe(1)
+    expect(stats.routeTypeLabels).toEqual(['OpenAI Chat'])
+  })
 })

@@ -17,6 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 /**
  * A token as the list endpoint returns it. `key` is masked server-side
@@ -66,12 +70,12 @@ export function describeBlocker(
 
 export async function listTokens(): Promise<McpToken[]> {
   const res = await api.get('/api/token/?p=1&size=100')
-  return res.data?.data?.items ?? []
+  return requireServerSuccess(res.data)?.data?.items ?? []
 }
 
 export async function getTokenKey(id: number): Promise<string> {
   const res = await api.post(`/api/token/${id}/key`)
-  const key: string = res.data?.data?.key ?? ''
+  const key: string = requireServerSuccess(res.data)?.data?.key?.trim() ?? ''
   if (!key) return ''
   // The endpoint hands back the bare key; every client, and the gateway's own
   // auth middleware, expect the `sk-` prefix.
@@ -82,7 +86,9 @@ export async function getTokenKey(id: number): Promise<string> {
  * Create a token that works for MCP out of the box: no expiry, no quota cap,
  * no IP allowlist. Returns the new id so the caller can select and read it.
  */
-export async function createMcpToken(name: string): Promise<number> {
+export async function createMcpToken(
+  name: string
+): Promise<number | undefined> {
   const res = await api.post('/api/token/', {
     name,
     unlimited_quota: true,
@@ -92,5 +98,6 @@ export async function createMcpToken(name: string): Promise<number> {
     model_limits_enabled: false,
     model_limits: '',
   })
-  return res.data?.data?.id ?? 0
+  if (res.data?.success !== true) throw createServerError(res.data)
+  return res.data.data?.id
 }

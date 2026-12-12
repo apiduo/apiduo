@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, test } from 'vitest'
@@ -19,7 +19,49 @@ function translation(rel: string): Record<string, string> {
   return JSON.parse(readFileSync(join(ROOT, rel), 'utf8')).translation
 }
 
+function mergedTranslation(lang: string): Record<string, string> {
+  return {
+    ...translation(`src/i18n/locales/${lang}.json`),
+    ...translation(`src/i18n/apiduo/${lang}.json`),
+  }
+}
+
 describe('apiduo locale overlays', () => {
+  const english = mergedTranslation('en')
+
+  test.each(LANGS)('%s contains every merged English key', (lang) => {
+    const merged = mergedTranslation(lang)
+    expect(
+      Object.keys(english).filter((key) => !Object.hasOwn(merged, key))
+    ).toEqual([])
+  })
+
+  // A key missing in every language is invisible when comparing dictionaries.
+  test.each([
+    ...['appearance', 'discount', 'login', 'marks', 'mcp', 'playground'].map(
+      (feature) => `src/features/apiduo-${feature}/**/*.{js,jsx,ts,tsx}`
+    ),
+    // The personal discount editor is also used by the user management drawer.
+    'src/features/users/components/users-mutate-drawer.tsx',
+  ])('English covers the literal translation keys in %s', (pattern) => {
+    const files = globSync(pattern, {
+      cwd: ROOT,
+      exclude: ['**/__tests__/**', '**/*.test.*'],
+    })
+    expect(files.length).toBeGreaterThan(0)
+    const missing = new Set<string>()
+    for (const file of files) {
+      const source = readFileSync(join(ROOT, file), 'utf8')
+      for (const [, literal] of source.matchAll(
+        /\bt\(\s*'((?:[^'\\\n]|\\.)*)'\s*[,)]/g
+      )) {
+        const key = literal.replaceAll(/\\(['\\])/g, '$1')
+        if (!Object.hasOwn(english, key)) missing.add(`${file}: ${key}`)
+      }
+    }
+    expect([...missing]).toEqual([])
+  })
+
   test('the english overlay is the source string, never a translation', () => {
     // A translated value in en.json renders Chinese on the English console.
     // That already happened once while this overlay was being assembled from

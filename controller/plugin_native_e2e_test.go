@@ -230,8 +230,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	service.DispatchPlatformUpdate(
 		context.Background(),
 		persisted.Platform,
-		map[int][]string{channel.Id: {"kling-private-1"}},
-		map[string]*model.Task{"kling-private-1": &persisted},
+		map[int][]*model.Task{channel.Id: {&persisted}},
 	)
 
 	require.NoError(t, database.Where("task_id = ?", "task_kling_public").First(&persisted).Error)

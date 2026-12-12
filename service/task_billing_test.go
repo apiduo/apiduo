@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -161,7 +162,7 @@ func makeTask(userId, channelId, quota, tokenId int, billingSource string, subsc
 			TokenId:        tokenId,
 			BillingContext: &model.TaskBillingContext{
 				ModelPrice:      0.02,
-				GroupRatio:      1.0,
+				GroupRatio:      new(1.0),
 				OriginModelName: "test-model",
 			},
 		},
@@ -895,7 +896,10 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 	require.NoError(t, model.DB.Create(task).Error)
 
+	stale := *task
 	assert.True(t, RefundTaskQuota(ctx, task, "task failed: upstream error"))
+	assert.True(t, RefundTaskQuota(ctx, &stale, "same failed task"))
+	assert.EqualValues(t, 1, countLogs(t))
 
 	// User quota should increase by preConsumed
 	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
@@ -919,7 +923,7 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 }
 
 func TestRefundTaskQuota_Subscription(t *testing.T) {
-	truncate(t)
+	useTaskRefundDatabase(t)
 	ctx := context.Background()
 
 	const userID, tokenID, channelID, subID = 2, 2, 2, 1
@@ -1026,6 +1030,130 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
+func useTaskRefundDatabase(t *testing.T) *gorm.DB {
+	t.Helper()
+	db := useProviderPluginDatabase(t)
+	tables := []any{&model.Task{}, &model.Token{}, &model.UserSubscription{}, &model.Log{}}
+	require.NoError(t, db.AutoMigrate(tables...))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(tables...)) })
+	return db
+}
+
+func TestRefundTaskQuota_RetryMissingToken(t *testing.T) {
+	db := useTaskRefundDatabase(t)
+	const userID, channelID, tokenID, quota = 9, 10, 11, 1200
+	seedUser(t, userID, 5000)
+	seedChannel(t, channelID)
+	seedChargedAccounting(t, userID, channelID, 0, quota, 1)
+	task := makeTask(userID, channelID, quota, tokenID, BillingSourceWallet, 0)
+	task.Status = model.TaskStatusFailure
+	require.NoError(t, model.DB.Create(task).Error)
+
+	require.False(t, RefundTaskQuota(t.Context(), task, "upstream failure"))
+	assert.Equal(t, 5000+quota, getUserQuota(t, userID))
+	assert.Equal(t, quota, task.Quota)
+	assert.EqualValues(t, quota, getChannelUsedQuota(t, channelID))
+	assert.Zero(t, countLogs(t))
+
+	var stored model.Task
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.Equal(t, quota, stored.Quota)
+	assert.True(t, stored.PrivateData.FundingRefunded)
+	assert.False(t, stored.PrivateData.TokenRefunded)
+	seedToken(t, tokenID, userID, "sk-change-me", 800)
+	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", tokenID).Update("used_quota", quota).Error)
+	// Fail after the token UPDATE to exercise rollback as well as lookup failure.
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("test:token_refund_failure", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Model.(*model.Token); ok {
+			tx.AddError(errors.New("token write failed"))
+		}
+	}))
+	require.False(t, RefundTaskQuota(t.Context(), &stored, "token write failed"))
+	assert.Equal(t, 5000+quota, getUserQuota(t, userID))
+	assert.Equal(t, 800, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, quota, getTaskQuota(t, task.ID))
+	assert.Zero(t, countLogs(t))
+	require.NoError(t, db.Callback().Update().Remove("test:token_refund_failure"))
+	results := make(chan bool, 2)
+	go func() { results <- RefundTaskQuota(t.Context(), &stored, "retry") }()
+	go func() { results <- RefundTaskQuota(t.Context(), task, "stale retry") }()
+	first, second := <-results, <-results
+	assert.True(t, first)
+	assert.True(t, second)
+	assert.Equal(t, 5000+quota, getUserQuota(t, userID))
+	assert.Equal(t, 800+quota, getTokenRemainQuota(t, tokenID))
+	assert.Zero(t, getTokenUsedQuota(t, tokenID))
+	assert.Zero(t, getChannelUsedQuota(t, channelID))
+	assert.Zero(t, getTaskQuota(t, task.ID))
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.True(t, stored.PrivateData.FundingRefunded)
+	assert.True(t, stored.PrivateData.TokenRefunded)
+	assert.EqualValues(t, 1, countLogs(t))
+	assert.Equal(t, model.LogTypeRefund, getLastLog(t).Type)
+}
+
+func TestPollingResumesPendingRefund(t *testing.T) {
+	db := useTaskRefundDatabase(t)
+	const userID, channelID, tokenID, quota = 9, 10, 11, 1200
+	seedUser(t, userID, 5000)
+	seedChannel(t, channelID)
+	seedChargedAccounting(t, userID, channelID, 0, quota, 1)
+	historical := makeTask(userID, channelID, quota, 0, BillingSourceWallet, 0)
+	historical.Status = model.TaskStatusFailure
+	require.NoError(t, db.Create(historical).Error)
+	task := makeTask(userID, channelID, quota, tokenID, BillingSourceWallet, 0)
+	require.NoError(t, db.Create(task).Error)
+	won, err := failTaskFromPoll(t.Context(), nil, task, task.Status, "upstream failed")
+	require.NoError(t, err)
+	require.True(t, won)
+	assert.Equal(t, 5000+quota, getUserQuota(t, userID))
+	assert.Equal(t, quota, getTaskQuota(t, task.ID))
+	assert.True(t, model.HasUnfinishedSyncTasks(), "refund alone must wake the scheduler")
+	var pending model.Task
+	require.NoError(t, db.First(&pending, task.ID).Error)
+	assert.True(t, pending.PrivateData.RefundPending)
+	assert.True(t, pending.PrivateData.FundingRefunded)
+	assert.False(t, pending.PrivateData.TokenRefunded)
+
+	seedToken(t, tokenID, userID, "sk-change-me", 800)
+	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", tokenID).Update("used_quota", quota).Error)
+	for range 2 {
+		RunTaskPollingOnce(t.Context(), nil)
+	}
+	assert.False(t, model.HasUnfinishedSyncTasks())
+	var completed model.Task
+	require.NoError(t, db.First(&completed, task.ID).Error)
+	assert.False(t, completed.PrivateData.RefundPending)
+	assert.True(t, completed.PrivateData.TokenRefunded)
+	assert.Zero(t, getTaskQuota(t, task.ID))
+	assert.Equal(t, quota, getTaskQuota(t, historical.ID))
+	assert.Equal(t, 5000+quota, getUserQuota(t, userID))
+	assert.Equal(t, 800+quota, getTokenRemainQuota(t, tokenID))
+	assert.Zero(t, getTokenUsedQuota(t, tokenID))
+	used, count := getUserUsageAccounting(t, userID)
+	assert.Zero(t, used)
+	assert.Equal(t, 1, count)
+	assert.Zero(t, getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, 1, countLogs(t))
+}
+
+func TestRefundLegacyRotatedTaskUsesOriginalChannel(t *testing.T) {
+	db := useTaskRefundDatabase(t)
+	const userID, original, current, quota = 9, 10, 11, 1200
+	seedUser(t, userID, 5000)
+	seedChannel(t, original)
+	seedChannel(t, current)
+	seedChargedAccounting(t, userID, original, 0, quota, 1)
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", current).Update("used_quota", 300).Error)
+	task := makeTask(userID, current, quota, 0, BillingSourceWallet, 0)
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{TriedChannels: []int{0, original}}
+	require.NoError(t, db.Create(task).Error)
+	require.True(t, RefundTaskQuota(t.Context(), task, "upstream failed"))
+	assert.Zero(t, getChannelUsedQuota(t, original))
+	assert.EqualValues(t, 300, getChannelUsedQuota(t, current))
+	assert.Equal(t, original, getLastLog(t).ChannelId)
+}
+
 // ===========================================================================
 // RecalculateTaskQuota tests
 // ===========================================================================
@@ -1070,7 +1198,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 }
 
 func TestRecalculate_NegativeDelta(t *testing.T) {
-	truncate(t)
+	useTaskRefundDatabase(t)
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 11, 11, 11
@@ -1081,9 +1209,14 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-recalc-neg", tokenRemain)
 	seedChannel(t, channelID)
+	const executionChannelID = 12
+	seedChannel(t, executionChannelID)
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingChannelId = channelID
+	task.ChannelId = executionChannelID
+	require.NoError(t, model.DB.Create(task).Error)
 
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
 
@@ -1097,6 +1230,7 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	assert.Equal(t, actualQuota, usedQuota)
 	assert.Equal(t, 1, requestCount)
 	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.Zero(t, getChannelUsedQuota(t, executionChannelID))
 
 	// task.Quota updated
 	assert.Equal(t, actualQuota, task.Quota)
@@ -1105,6 +1239,7 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Equal(t, channelID, log.ChannelId)
 	assert.Equal(t, preConsumed-actualQuota, log.Quota)
 }
 
@@ -1837,3 +1972,42 @@ func TestRecordedUsageFallbackDetectsMissingTokens(t *testing.T) {
 }
 
 // APIDUO:task-usage-audit:END
+
+func TestTokenRecalculationUsesSubmittedRatios(t *testing.T) {
+	oldModel, oldGroup := ratio_setting.ModelRatio2JSONString(), ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldModel))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldGroup))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"test-model":4}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"repriced":3}`))
+
+	for _, tc := range []struct {
+		name, snapshot string
+		want           int
+	}{
+		{"personal discount", `{"group_ratio":0.5,"group_special_ratio":0.5,"has_special_ratio":true,"model_ratio":2}`, 100},
+		{"free group", `{"group_ratio":0,"model_ratio":2}`, 0},
+		{"free model", `{"group_ratio":0.5,"model_ratio":0}`, 0},
+		{"legacy model missing", `{"group_ratio":0.5}`, 200},
+		{"legacy group missing", `{"model_ratio":2}`, 600},
+		{"legacy both missing", `{}`, 1200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const userID, reserved = 88, 100
+			seedUser(t, userID, 2000-reserved)
+			task := makeTask(userID, 0, reserved, 0, BillingSourceWallet, 0)
+			task.Group = "repriced"
+			task.PrivateData.BillingContext = &model.TaskBillingContext{}
+			require.NoError(t, common.UnmarshalJsonStr(tc.snapshot, task.PrivateData.BillingContext))
+			require.NoError(t, model.DB.Create(task).Error)
+			var stored model.Task
+			require.NoError(t, model.DB.First(&stored, task.ID).Error)
+
+			require.True(t, RecalculateTaskQuotaByTokens(t.Context(), &stored, 100))
+			assert.Equal(t, tc.want, getTaskQuota(t, task.ID))
+			assert.Equal(t, 2000-tc.want, getUserQuota(t, userID))
+		})
+	}
+}

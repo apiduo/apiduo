@@ -279,17 +279,15 @@ func TestBatchPollsGroupTasksByAccount(t *testing.T) {
 	useCredentialTestDB(t, &model.Channel{}, &model.Task{})
 	stored := insertCredentialChannel(t, "task-cred-batch", upstream.URL,
 		taskCredentialLine(t, "task-cred-batch", "tok-1", "acct-1", 0)+"\n"+taskCredentialLine(t, "task-cred-batch", "tok-2", "acct-2", 0), true)
-	taskM := map[string]*model.Task{}
-	var ids []string
+	var tasks []*model.Task
 	for _, tc := range []struct{ id, account string }{{"up-1", "acct-1"}, {"up-2", "acct-2"}, {"up-3", "acct-1"}, {"up-4", "gone"}} {
 		task := &model.Task{TaskID: "task_" + tc.id, Platform: constant.TaskPlatform("61"), ChannelId: stored.Id, Status: model.TaskStatusInProgress,
 			PrivateData: model.TaskPrivateData{UpstreamTaskID: tc.id, CredentialAccount: tc.account}}
 		require.NoError(t, model.DB.Create(task).Error)
-		taskM[tc.id] = task
-		ids = append(ids, tc.id)
+		tasks = append(tasks, task)
 	}
 
-	require.NoError(t, service.UpdateBatchTasks(t.Context(), New(plugin), map[int][]string{stored.Id: ids}, taskM))
+	require.NoError(t, service.UpdateBatchTasks(t.Context(), New(plugin), map[int][]*model.Task{stored.Id: tasks}))
 
 	upstream.mu.Lock()
 	var batches []string

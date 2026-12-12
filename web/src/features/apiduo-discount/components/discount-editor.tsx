@@ -25,7 +25,7 @@ import { Input } from '@/components/ui/input'
 import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { cn } from '@/lib/utils'
 
-import { GROUP_LIST_ID, MODEL_LIST_ID } from '../lib/dom-ids'
+import { MODEL_LIST_ID } from '../lib/dom-ids'
 import {
   dateValueToUntil,
   diagnoseRule,
@@ -37,7 +37,7 @@ import {
   untilToDateValue,
   zheToRate,
 } from '../lib/match'
-import { mergeModelSelection, selectionSummary } from '../lib/model-selection'
+import { mergeListSelection, selectionSummary } from '../lib/model-selection'
 import { MAX_DISCOUNT_RULES, type DiscountRule } from '../types'
 import { EffectivePricePanel } from './effective-price-panel'
 
@@ -131,6 +131,17 @@ export function DiscountEditor({
     [models]
   )
 
+  // 分组同样走可搜索多选。原生 datalist 的候选会被输入框当前值过滤：
+  // 一旦这行已经填了 svip（或 "vip,default" 这种逗号串），下拉里只剩它自己，
+  // 运营根本挑不到别的分组。多选控件的搜索框始终为空，候选是全集。
+  const groupOptions = useMemo(
+    () => [
+      { label: '全部分组（*）', value: '*' },
+      ...groups.map((group) => ({ label: group, value: group })),
+    ],
+    [groups]
+  )
+
   const update = (index: number, patch: Partial<DiscountRule>) => {
     onChange(
       rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule))
@@ -163,12 +174,6 @@ export function DiscountEditor({
       data-apiduo={apiduoBlockMark('user:model-discounts')}
       className='space-y-4'
     >
-      <datalist id={GROUP_LIST_ID}>
-        {groups.map((group) => (
-          <option key={group} value={group} />
-        ))}
-        <option value='*' />
-      </datalist>
       <datalist id={MODEL_LIST_ID}>
         {models.map((model) => (
           <option key={model} value={model} />
@@ -194,7 +199,7 @@ export function DiscountEditor({
         分组 {groups.length} 个 · 该用户可用 {usableGroups.length} 个{modelHint}
       </div>
 
-      <div className='text-muted-foreground hidden grid-cols-[18px_84px_minmax(0,1fr)_52px_96px_64px] items-center gap-2 border-b pb-1.5 text-[11.5px] sm:grid'>
+      <div className='text-muted-foreground hidden grid-cols-[18px_112px_minmax(0,1fr)_52px_96px_64px] items-center gap-2 border-b pb-1.5 text-[11.5px] sm:grid'>
         <span />
         <span>分组</span>
         <span>模型</span>
@@ -209,6 +214,7 @@ export function DiscountEditor({
           const expired = isExpired(rule, nowSeconds)
           const isDead = deadRows[index] && !hasBlockingError(diagnosis)
           const selectedModels = splitList(rule.models)
+          const selectedGroups = splitList(rule.groups)
           const rowMessages = [
             ...(diagnosis.errors.groups ? [diagnosis.errors.groups] : []),
             ...(diagnosis.errors.models ? [diagnosis.errors.models] : []),
@@ -221,7 +227,7 @@ export function DiscountEditor({
               key={index}
               className={cn(
                 'grid grid-cols-2 gap-x-2 gap-y-1.5 rounded-lg border p-2',
-                'sm:grid-cols-[18px_84px_minmax(0,1fr)_52px_96px_64px] sm:items-center sm:gap-2 sm:rounded-none sm:border-0 sm:border-b sm:border-border/60 sm:p-0 sm:py-2',
+                'sm:grid-cols-[18px_112px_minmax(0,1fr)_52px_96px_64px] sm:items-center sm:gap-2 sm:rounded-none sm:border-0 sm:border-b sm:border-border/60 sm:p-0 sm:py-2',
                 (expired || isDead) && 'opacity-50'
               )}
             >
@@ -233,15 +239,26 @@ export function DiscountEditor({
                 <span className='text-muted-foreground mb-1 block text-[10.5px] sm:hidden'>
                   分组
                 </span>
-                <Input
-                  aria-label={`第 ${index + 1} 行分组`}
-                  className='h-8 px-2 font-mono text-[12px]'
+                <MultiSelect
+                  allowCreate
+                  ariaLabel={`第 ${index + 1} 行分组`}
+                  className='min-h-8 px-1.5 py-0.5 font-mono text-[12px]'
+                  createLabel='使用分组「{{value}}」'
                   disabled={disabled}
-                  list={GROUP_LIST_ID}
-                  value={rule.groups}
-                  onChange={(event) =>
-                    update(index, { groups: event.target.value })
+                  onChange={(values) =>
+                    update(index, {
+                      groups: mergeListSelection(rule.groups, values),
+                    })
                   }
+                  options={groupOptions}
+                  placeholder='分组或 * 表示全部'
+                  popupClassName='w-[min(18rem,calc(100vw-2rem))]'
+                  renderSelectedSummary={
+                    selectedGroups.length > 0
+                      ? (values) => selectionSummary(values, '全部分组')
+                      : undefined
+                  }
+                  selected={selectedGroups}
                 />
               </div>
 
@@ -257,7 +274,7 @@ export function DiscountEditor({
                   disabled={disabled}
                   onChange={(values) =>
                     update(index, {
-                      models: mergeModelSelection(rule.models, values),
+                      models: mergeListSelection(rule.models, values),
                     })
                   }
                   options={modelOptions}

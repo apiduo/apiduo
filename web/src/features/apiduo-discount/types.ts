@@ -29,7 +29,7 @@ export type DiscountRule = {
 }
 
 export type UserDiscountsPayload = {
-  rules: DiscountRule[]
+  rules: DiscountRule[] | null
   /** 按被编辑的用户算出的可用分组，不是当前登录管理员的 */
   usable_groups: string[]
 }

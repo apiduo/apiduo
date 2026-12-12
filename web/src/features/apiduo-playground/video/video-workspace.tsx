@@ -18,10 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Loader2Icon, Trash2Icon } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { nanoid } from 'nanoid'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Button } from '@/components/ui/button'
 import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { cn } from '@/lib/utils'
@@ -45,9 +54,17 @@ import {
   fileToDataUrl,
   VIDEO_DURATIONS,
   VIDEO_RESOLUTIONS,
+  type VideoTaskSnapshot,
 } from './api'
 
+type WorkspaceVideoTask = VideoTask & { pollingPaused?: boolean }
+
 interface VideoWorkspaceProps {
+  tasks: WorkspaceVideoTask[]
+  setTasks: (
+    update: (tasks: WorkspaceVideoTask[]) => WorkspaceVideoTask[]
+  ) => void
+  patchTask: (id: string, patch: Partial<WorkspaceVideoTask>) => void
   model: string
   group: string
   /** 可选的模型与计费分组：视频输入区自带这两个选择器，页头不再重复。 */
@@ -56,7 +73,7 @@ interface VideoWorkspaceProps {
   onModelChange: (value: string) => void
   onGroupChange: (value: string) => void
   mode: PlaygroundMode
-  modeCounts: Record<PlaygroundMode, number>
+  modeCounts: Record<PlaygroundMode, number> | null
   onModeChange: (mode: PlaygroundMode) => void
   ledger: BillingLedger
   onOpenRequest: (key: string, meta?: RequestMeta) => void
@@ -76,8 +93,9 @@ const STATUS_KEY: Record<VideoTaskStatus, string> = {
   failed: 'Failed',
 }
 const POLL_INTERVAL_MS = 2000
-/** 视频任务动辄几分钟，超过这个时间就不再自动轮询，避免长挂页面 */
-const MAX_POLL_MS = 10 * 60 * 1000
+const MAX_POLL_DELAY_MS = 30_000
+const MAX_POLL_FAILURES = 5
+const TASK_NOT_FOUND = 'Upstream task not found'
 
 const STATUS_STYLE: Record<string, string> = {
   queued: 'bg-muted text-muted-foreground',
@@ -86,7 +104,90 @@ const STATUS_STYLE: Record<string, string> = {
   failed: 'bg-destructive/10 text-destructive',
 }
 
+function isActiveTask(task: WorkspaceVideoTask): boolean {
+  return (
+    !task.pollingPaused &&
+    (task.status === 'queued' || task.status === 'running')
+  )
+}
+
+export function VideoTaskPoller({
+  task,
+  patchTask,
+  settle,
+}: {
+  task: WorkspaceVideoTask
+  patchTask: VideoWorkspaceProps['patchTask']
+  settle: BillingLedger['settle']
+}) {
+  const applySnapshot = useEffectEvent((snapshot: VideoTaskSnapshot) => {
+    patchTask(task.id, {
+      status: snapshot.status,
+      progress: snapshot.progress,
+      url: snapshot.url || task.url,
+      error: snapshot.error || task.error,
+    })
+    if (snapshot.status === 'succeeded') {
+      settle(task.id, {
+        usage: null,
+        fallbackPrompt: task.prompt.length,
+        requestId: task.requestId,
+        stopped: false,
+        durationMs: Date.now() - task.createdAt,
+        firstTokenMs: null,
+        context: { model: task.model, group: task.group },
+        kind: 'image',
+        imageCount: 1,
+      })
+    }
+  })
+
+  useEffect(() => {
+    if (task.pollingPaused) return
+    let cancelled = false
+    let failures = 0
+    async function poll() {
+      const result = await fetchVideoTask(task.id)
+      if (cancelled) return
+      if (result.kind === 'not-found') {
+        patchTask(task.id, { status: 'failed', error: TASK_NOT_FOUND })
+        return
+      }
+      if (result.kind === 'transient-error') {
+        failures += 1
+        if (failures >= MAX_POLL_FAILURES) {
+          patchTask(task.id, { pollingPaused: true })
+          return
+        }
+        const delay = Math.min(
+          POLL_INTERVAL_MS * 2 ** (failures - 1),
+          MAX_POLL_DELAY_MS
+        )
+        timer = window.setTimeout(poll, delay)
+        return
+      }
+      failures = 0
+      const { snapshot } = result
+      applySnapshot(snapshot)
+      if (snapshot.status === 'succeeded' || snapshot.status === 'failed') {
+        return
+      }
+      timer = window.setTimeout(poll, POLL_INTERVAL_MS)
+    }
+    let timer = window.setTimeout(poll, POLL_INTERVAL_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [task.id, task.pollingPaused, patchTask])
+
+  return null
+}
+
 export function VideoWorkspace({
+  tasks,
+  setTasks,
+  patchTask,
   model,
   group,
   models,
@@ -140,13 +241,19 @@ export function VideoWorkspace({
     first: RefImage | null
     last: RefImage | null
   }>({ first: null, last: null })
-  const [tasks, setTasks] = useState<VideoTask[]>([])
-  /* 上限是 2 条并发，不是「一次只能发一条」：任务进入队列后立刻释放名额，
-     所以用「尚未到终态的任务数」算占用，另外用一个 ref 挡住同一帧的连点。 */
+  // 提交中的任务和正在轮询的任务共用两个名额，暂停查询会归还名额。
   const inFlight = useRef(0)
-  const running = tasks.filter(
-    (task) => task.status !== 'succeeded' && task.status !== 'failed'
-  ).length
+  const running = tasks.filter(isActiveTask).length
+  const resumePolling = (id: string) => {
+    setTasks((current) => {
+      if (current.filter(isActiveTask).length >= VIDEO_CONCURRENCY) {
+        return current
+      }
+      return current.map((task) =>
+        task.id === id ? { ...task, pollingPaused: false } : task
+      )
+    })
+  }
   const scrollRef = useRef<HTMLDivElement | null>(null)
   // Progress arrives in jumps every 2 s; a spring turns each jump into motion
   // that decelerates into the new value instead of teleporting the bar.
@@ -176,75 +283,23 @@ export function VideoWorkspace({
     }
   }, [])
 
-  const patchTask = useCallback((id: string, patch: Partial<VideoTask>) => {
-    setTasks((prev) =>
-      prev.map((task) => (task.id === id ? { ...task, ...patch } : task))
-    )
-  }, [])
-
-  // 只轮询「还没到终态」的任务；终态任务保留在列表里供回看
-  useEffect(() => {
-    const active = tasks.filter(
-      (task) =>
-        task.status !== 'succeeded' &&
-        task.status !== 'failed' &&
-        // 提交还没回来时任务带着本地占位 id，拿它去查询必然 400。
-        // 等 createVideoTask 把真实 id 写回来再开始轮询。
-        !task.id.startsWith('vid-local-') &&
-        Date.now() - task.createdAt < MAX_POLL_MS
-    )
-    if (active.length === 0) return
-
-    let cancelled = false
-    const timer = window.setInterval(async () => {
-      if (cancelled) return
-      for (const task of active) {
-        const snapshot = await fetchVideoTask(task.id)
-        if (cancelled || !snapshot) continue
-        patchTask(task.id, {
-          status: snapshot.status,
-          progress: snapshot.progress,
-          url: snapshot.url || task.url,
-          error: snapshot.error || task.error,
-        })
-        if (snapshot.status === 'succeeded') {
-          ledger.settle(task.id, {
-            usage: null,
-            fallbackPrompt: task.prompt.length,
-            requestId: task.requestId,
-            stopped: false,
-            durationMs: Date.now() - task.createdAt,
-            firstTokenMs: null,
-            context: { model: task.model, group },
-            kind: 'image',
-            imageCount: 1,
-          })
-        }
-      }
-    }, POLL_INTERVAL_MS)
-
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [tasks, ledger, model, group, patchTask])
-
   const handleSubmit = async () => {
     const trimmed = prompt.trim()
-    if (!trimmed) return
+    if (!trimmed || !model) return
     if (running >= VIDEO_CONCURRENCY || inFlight.current >= VIDEO_CONCURRENCY) {
       return
     }
 
     inFlight.current += 1
     const createdAt = Date.now()
-    const localId = `vid-local-${createdAt}`
+    const localId = `vid-local-${nanoid()}`
     setTasks((prev) => [
       ...prev,
       {
         id: localId,
         prompt: trimmed,
         model,
+        group,
         createdAt,
         status: 'queued',
         progress: 0,
@@ -268,6 +323,7 @@ export function VideoWorkspace({
       const lastFrame = frames.last ? await fileToDataUrl(frames.last.file) : ''
       const { snapshot, error } = await createVideoTask({
         model,
+        group,
         prompt: trimmed,
         duration,
         resolution,
@@ -345,8 +401,7 @@ export function VideoWorkspace({
               {tasks.map((task) => {
                 const billing = ledger.billingByKey[task.id]
                 const expanded = expandedBillingKey === task.id
-                const running =
-                  task.status !== 'succeeded' && task.status !== 'failed'
+                const active = isActiveTask(task)
 
                 return (
                   <div
@@ -361,7 +416,9 @@ export function VideoWorkspace({
                         )}
                         key={task.status}
                       >
-                        {t(STATUS_KEY[task.status])}
+                        {task.pollingPaused
+                          ? t('Status checks paused')
+                          : t(STATUS_KEY[task.status])}
                       </span>
                       <span className='text-muted-foreground font-mono text-[10.5px]'>
                         {task.durationSeconds}s · {task.resolution}
@@ -379,13 +436,23 @@ export function VideoWorkspace({
                         {task.prompt}
                       </span>
                       <div className='ml-auto flex items-center gap-2'>
-                        {running ? (
+                        {active ? (
                           <span className='text-muted-foreground flex items-center gap-1.5 font-mono text-[11px]'>
                             <Loader2Icon className='size-3 animate-spin' />
                             {task.progress > 0
                               ? `${Math.round(task.progress)}%`
                               : t('Queued')}
                           </span>
+                        ) : null}
+                        {task.pollingPaused ? (
+                          <Button
+                            variant='outline'
+                            size='xs'
+                            disabled={running >= VIDEO_CONCURRENCY}
+                            onClick={() => resumePolling(task.id)}
+                          >
+                            {t('Retry')}
+                          </Button>
                         ) : null}
                         {billing ? (
                           <MoneyChip
@@ -409,7 +476,7 @@ export function VideoWorkspace({
                       </div>
                     </div>
 
-                    {running ? (
+                    {active ? (
                       <div className='bg-muted h-1.5 w-full overflow-hidden rounded-full'>
                         <motion.div
                           animate={{ width: `${Math.max(6, task.progress)}%` }}
@@ -422,7 +489,9 @@ export function VideoWorkspace({
 
                     {task.error ? (
                       <p className='text-destructive mt-2 text-[11.5px]'>
-                        {task.error}
+                        {task.error === TASK_NOT_FOUND
+                          ? t(TASK_NOT_FOUND)
+                          : task.error}
                       </p>
                     ) : null}
 
@@ -491,7 +560,7 @@ export function VideoWorkspace({
         onAddRefs={() => undefined}
         onVideoFrame={setFrame}
         videoFrames={frames}
-        onClear={() => setTasks([])}
+        onClear={() => setTasks(() => [])}
         onCountChange={() => undefined}
         onGroupChange={onGroupChange}
         onModeChange={onModeChange}

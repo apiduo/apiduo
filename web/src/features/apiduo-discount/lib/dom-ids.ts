@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /**
- * 规则行与生效面板共用同一份候选 datalist。
+ * 生效面板的「试算某个模型」输入框与规则行共用同一份候选 datalist。
  *
  * datalist 挂在编辑器根节点，面板只需要按 id 引用；把 id 放在这里，
  * 两个组件就不必互相 import。
+ *
+ * 分组列不要走这条路：原生 datalist 的候选会被输入框当前值过滤，
+ * 已经填了值的那一行就选不到别的分组。分组用的是 MultiSelect。
  */
-export const GROUP_LIST_ID = 'apiduo-discount-groups'
 export const MODEL_LIST_ID = 'apiduo-discount-models'

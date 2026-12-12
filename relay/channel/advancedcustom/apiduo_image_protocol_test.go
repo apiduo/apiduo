@@ -20,10 +20,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var protocolTestPNG = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
@@ -84,6 +87,18 @@ func TestSeedreamImageStaysOnPrimaryEndpoint(t *testing.T) {
 	if ref, _ := protocolDecode(t, plan)["image"].(string); !strings.HasPrefix(ref, "data:image/png;base64,") {
 		t.Fatalf("image reference was lost: %#v", protocolDecode(t, plan)["image"])
 	}
+}
+
+func TestImageProtocolPreservesVendorFieldsWithoutRoutingGroup(t *testing.T) {
+	const extra = `{"group":"nested","id":9007199254740995}`
+	canonical := protocolCanonical(t, `{"model":"m","prompt":"draw","group":"internal","seed":9007199254740993,"extra":`+extra+`}`)
+	plan, err := planImageRequest(canonical, &dto.ImageProtocolConfig{Enabled: true, Upstream: dto.ImageUpstreamARK})
+	require.NoError(t, err)
+	var body map[string]common.RawMessage
+	require.NoError(t, common.Unmarshal(plan.Body, &body))
+	assert.NotContains(t, body, "group")
+	assert.Equal(t, "9007199254740993", string(body["seed"]))
+	assert.Equal(t, extra, string(body["extra"]))
 }
 
 func TestSeedreamDropsMaskAndInlinesBareBase64(t *testing.T) {

@@ -466,7 +466,9 @@ func TestRecordChangeIsNonBlocking(t *testing.T) {
 		var n int64
 		DB.Model(&ChangeEvent{}).Count(&n)
 		return n > 0
-	}, 3*time.Second, 50*time.Millisecond, "异步写入应最终落库")
+	// 3s 在多包并发跑整组测试时会被后台批量刷盘拖过：这里的判据是「最终落库」，
+	// 而「不阻塞」由上面的 2s 单独度量，放宽等待不会削弱断言。
+	}, 10*time.Second, 50*time.Millisecond, "异步写入应最终落库")
 }
 
 // 归一化判据：HTTP 状态码是分类信息，不能被当普通数字抹掉。

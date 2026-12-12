@@ -39,9 +39,7 @@ func TestPollReportedFailureNeedsSecondSighting(t *testing.T) {
 		},
 	}
 	poll := func() model.Task {
-		require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-			task.GetUpstreamTaskID(): task,
-		}))
+		require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 		var stored model.Task
 		require.NoError(t, model.DB.First(&stored, task.ID).Error)
 		return stored

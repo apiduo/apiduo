@@ -125,6 +125,8 @@ export function usePlaygroundOptions({
   }, [groupsData, currentGroup, setGroups, updateConfig])
 
   return {
+    models: modelsData,
+    isModelsError,
     isLoadingModels,
   }
 }

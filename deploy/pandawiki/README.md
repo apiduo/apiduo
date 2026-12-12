@@ -45,20 +45,26 @@ docker compose pull
 docker compose up -d
 ```
 
+**启动完成的判据不是容器 Up：** 12 个服务里只有 postgres 配了健康检查，`nginx → api`、`api → postgres/nats/caddy/raglite` 都是「先启动，不等就绪」。至少再确认三件事：`docker compose ps` 没有反复 Restarting、导入一篇小文档能处理完成、挂件提问能命中这篇文档。
+
 **caddy 与宿主 nginx 的冲突要先验：** compose 里 `caddy` 用 `network_mode: host`，如果宿主机 80/443 已有 nginx，可能抢端口。上机后先跑：
 
 ```bash
 ss -lntp | grep -E ':(80|443|2443)\b'
 ```
 
-如果 caddy 占了 80/443，有三条路：让 caddy 做入口（不再用宿主 nginx）、把 caddy 改成 bridge 后验证证书流程、或退回官方安装器在独立机器上跑。**不要带着冲突上线。**
+caddy 未必在启动时就监听 80/443——它可能在后台发布站点、配置自定义域名时才接管。所以**发布完站点要再查一次** `ss -lntp`；如果这时才冲突，表现为 caddy 反复重启、自定义域名打不开，而 2443 的宿主反代仍然正常。
+
+处置只有一条是可验证的：**宿主 nginx 独占 80/443，PandaWiki 只监听回环 2443，自定义域名不要开**。让 caddy 做入口会失去宿主 nginx 上的 ACL 与限流；改成 bridge 需要重新验证书流程，没有现成结论。**不要带着冲突上线。**
 
 升级：
 
 ```bash
-# 改 docker-compose.yml 里 12 个 image 的 tag（保持同一版本号），然后
+# 拉取目标发行版的整份 compose，用它替换现有文件（不要逐个改 tag）
 docker compose pull && docker compose up -d
 ```
+
+整份替换的原因：这个栈里只有 `nginx/app/api/consumer` 四个镜像用 `v3.87.8`，PostgreSQL、Redis、Qdrant、MinIO、NATS、RagLite 各有自己的版本。把所有 tag 统一成应用版本号会直接拉错镜像。
 
 不要在生产重跑安装器；compose 固定下来之后就不需要它了。
 
@@ -74,6 +80,11 @@ curl -I https://support-qa.jieapi.com/
 ```
 
 **管理端路径先确认再收紧**：PandaWiki 的控制台入口可能是 `/admin` 或 `/web/admin`，以实际版本为准。确认后把 nginx 里的 `location ~ ^/(admin|web/admin)` 改成真实路径，再配办公出口 IP 白名单。
+
+注意两件事：
+
+- `^/(admin|web/admin)` 也会匹配 `/administrator` 这类前缀，写死前先列一遍真实路由。
+- 管理端的 XHR 通常走 `/api/`，那个 location 只有限流、没有 IP 白名单。只要后台 API 不在 `/admin` 前缀下，白名单就保护不到它——最稳的做法是管理端完全不公网，只走 SSH 隧道。
 
 ---
 
@@ -135,13 +146,15 @@ curl -I https://support-qa.jieapi.com/
 
 | 项 | 做法 |
 |---|---|
-| 备份 | `./backup.sh`（pg_dump + data/ + .env）；每季度做一次恢复演练 |
+| 备份 | `./backup.sh`（pg_dump + data/ + .env）；拷到另一台机器；每季度做一次空机恢复演练 |
 | 升级 | staging 先跑；固定镜像 tag；记录 changelog；失败回滚 compose + 数据快照 |
 | 监控 | 5xx、P95、token/日、未命中 Top 20、挂件加载失败率 |
 | 安全 | 管理端 IP 白名单 + 强密码；关闭匿名上传；上线前确认当前版本已修复「匿名上传 HTML 导致存储型 XSS」的公开 issue |
 | 成本 | 4C8G 约 ¥100–200/月；token 按 apiduo 计价，问答场景很低 |
 
 **周报只看三个数**：未命中率、转人工/邮件量、重复提问 Top 10。这三个决定下一周补什么文档。
+
+**备份的边界要说清**：只有 PostgreSQL 走 `pg_dump`，是一致的；MinIO / Qdrant / NATS / Redis / RagLite 是运行中的文件拷贝，不保证同一时点。恢复后如果检索为空或报 segment 错误，直接重新导入 `docs/public` 的 ZIP 重建向量，不要试图修 qdrant 文件。要严格一致就停栈冷备，代价是停服窗口。
 
 ---
 

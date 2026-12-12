@@ -1,24 +1,32 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relay/channel/advancedcustomasync"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -543,7 +551,8 @@ func openTaskDialectDatabase(t *testing.T, models ...any) (*gorm.DB, common.Data
 	return db, dialect
 }
 
-func TestImmediateTaskSettlementDatabase(t *testing.T) {
+func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
+	t.Helper()
 	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
@@ -556,7 +565,11 @@ func TestImmediateTaskSettlementDatabase(t *testing.T) {
 		common.SetDatabaseTypes(oldMain, oldLog)
 		common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.DataExportEnabled = oldRedis, oldMemory, oldBatch, oldConsume, oldExport
 	})
+	return db
+}
 
+func TestImmediateTaskSettlementDatabase(t *testing.T) {
+	db := setupTaskBillingDatabase(t)
 	const expression = `u("units") == 7 ? tier("missing", u("missing") * 1.0) : u("units") == 8 ? tier("invalid", -1.0) : u("units") > 3 ? tier("bulk", u("units") * 0.01) : tier("small", u("units") * 0.01)`
 	withTieredBillingConfig(t, map[string]string{"document-model": "tiered_expr"}, map[string]string{"document-model": expression})
 	const source = `
@@ -689,4 +702,186 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.Equal(t, []string{"reserve", "refund"}, events)
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
+}
+
+func TestLocalImageSubmissionReservesSubscription(t *testing.T) {
+	// The dispatcher lives for the process lifetime and uses model.DB on every wake-up.
+	if os.Getenv("TEST_LOCAL_IMAGE_BILLING_WORKER") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLocalImageSubmissionReservesSubscription$")
+		cmd.Env = append(os.Environ(), "TEST_LOCAL_IMAGE_BILLING_WORKER=1", "LOCAL_IMAGE_ASYNC_ENABLED=true")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	require.NoError(t, i18n.Init())
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{})
+	model.DB, model.LOG_DB = db, db
+	common.SetDatabaseTypes(dialect, dialect)
+	common.MemoryCacheEnabled, common.RedisEnabled, common.BatchUpdateEnabled = false, false, false
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"local-image":0.02}`))
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		var body struct{ Prompt, Model string }
+		if err := common.DecodeJson(r.Body, &body); err != nil || body.Prompt != "local-success" || body.Model != "vendor-image" {
+			http.Error(w, "generation failed", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"url":"https://cdn.example.com/image.png"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(finish)
+	const wallet = 100_000
+	cost := common.QuotaFromFloat(0.02 * common.QuotaPerUnit * 0.5)
+	user := model.User{Username: "subscriber", Quota: wallet}
+	plan := model.SubscriptionPlan{Title: "image quota"}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&plan).Error)
+	sub := model.UserSubscription{UserId: user.Id, PlanId: plan.Id, Status: "active", EndTime: time.Now().Add(time.Hour).Unix(), AmountTotal: int64(2 * cost)}
+	require.NoError(t, db.Create(&sub).Error)
+	ch := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "images", BaseURL: &server.URL, ModelMapping: new(`{"local-image":"vendor-image"}`)}
+	require.NoError(t, db.Create(&ch).Error)
+
+	submit := func(t *testing.T, id string, options map[string]any) (*taskSubmissionOutcome, *dto.TaskError) {
+		t.Helper()
+		c := taskSubmissionTestContext()
+		body := map[string]any{"model": "local-image", "prompt": id}
+		maps.Copy(body, options)
+		raw, err := common.Marshal(body)
+		require.NoError(t, err)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations/async", bytes.NewReader(raw))
+		c.Set("model_mapping", ch.GetModelMapping())
+		common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
+		common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+		info := taskSubmissionRelayInfo(nil)
+		info.UserId, info.UserGroup, info.OriginModelName = user.Id, "default", "local-image"
+		info.PublicTaskID, info.RequestId, info.LockedChannel = id, id, &ch
+		info.IsPlayground = true
+		info.UserSetting.BillingPreference = "subscription_only"
+		info.UserSetting.QuotaWarningEnabled = new(false)
+		info.UserSetting.ApiduoDiscounts = []byte(`[{"groups":"default","models":"local-image","rate":0.5}]`)
+		return executeTaskSubmission(c, info)
+	}
+
+	for _, tc := range []struct {
+		field string
+		value any
+	}{
+		{"n", 2},
+		{"sequential_image_generation", map[string]string{"type": "auto"}},
+		{"sequential_image_generation", "auto"},
+		{"sequential_image_generation", common.RawMessage(`{"type":"disabled","type":"auto"}`)},
+		{"max_images", 4},
+		{"num_images", " 3 "},
+		{"best_of", 2},
+		{"parameters", map[string]int{"n": 2}},
+		{"sequential_image_generation_options", map[string]int{"max_images": 4}},
+		{"layer_decomposition_options", map[string]int{"max_images": 3}},
+		{"layer_decomposition", true},
+		{"layer_decomposition_options", map[string]any{}},
+	} {
+		t.Run("reject_"+tc.field+"_before_reservation", func(t *testing.T) {
+			outcome, taskErr := submit(t, t.Name(), map[string]any{tc.field: tc.value})
+			var rows, reservations int64
+			require.NoError(t, db.Model(&model.Task{}).Count(&rows).Error)
+			require.NoError(t, db.Model(&model.SubscriptionPreConsumeRecord{}).Count(&reservations).Error)
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			assert.Zero(t, rows)
+			assert.Zero(t, reservations)
+			assert.Zero(t, sub.AmountUsed)
+			assert.Nil(t, outcome)
+			require.NotNil(t, taskErr)
+			assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+			assert.Equal(t, "invalid_request", taskErr.Code)
+			assert.Equal(t, "locally executed asynchronous image requests can generate only one image at a time", taskErr.Message)
+		})
+	}
+	if t.Failed() {
+		return
+	}
+
+	for i, tc := range []struct {
+		id      string
+		options map[string]any
+	}{
+		{"local-success", map[string]any{"n": 1, "sequential_image_generation": "disabled", "layer_decomposition_options": map[string]string{"type": "disabled"}}},
+		{"local-failure", map[string]any{"sequential_image_generation": map[string]string{"type": "disabled"}, "num_images": "unknown"}},
+	} {
+		outcome, taskErr := submit(t, tc.id, tc.options)
+		require.Nil(t, taskErr)
+		require.NotNil(t, outcome.RelayInfo.Billing)
+		assert.Equal(t, cost, outcome.RelayInfo.Billing.GetPreConsumedQuota())
+		var stored model.Task
+		require.NoError(t, db.First(&stored, outcome.Task.ID).Error)
+		assert.Equal(t, service.BillingSourceSubscription, stored.PrivateData.BillingSource)
+		assert.Equal(t, sub.Id, stored.PrivateData.SubscriptionId)
+		assert.Equal(t, cost, stored.Quota)
+		require.NotNil(t, stored.PrivateData.BillingContext)
+		assert.Equal(t, new(0.5), stored.PrivateData.BillingContext.GroupRatio)
+		assert.Equal(t, new(0.0), stored.PrivateData.BillingContext.ModelRatio)
+		assert.True(t, stored.PrivateData.BillingContext.HasSpecialRatio)
+		assert.Equal(t, 0.5, stored.PrivateData.BillingContext.GroupSpecialRatio)
+		require.NoError(t, db.First(&sub, sub.Id).Error)
+		assert.Equal(t, int64((i+1)*cost), sub.AmountUsed)
+	}
+	rejected, taskErr := submit(t, "local-rejected", map[string]any{"n": "unknown"})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, http.StatusForbidden, taskErr.StatusCode)
+	assert.Nil(t, rejected)
+	var rows int64
+	require.NoError(t, db.Model(&model.Task{}).Count(&rows).Error)
+	assert.Equal(t, int64(2), rows)
+
+	finish()
+	require.EventuallyWithT(t, func(check *assert.CollectT) {
+		var success, failed model.Task
+		require.NoError(check, db.Where("task_id = ?", "local-success").First(&success).Error)
+		require.NoError(check, db.Where("task_id = ?", "local-failure").First(&failed).Error)
+		assert.Equal(check, model.TaskStatus(model.TaskStatusSuccess), success.Status)
+		assert.Equal(check, cost, success.Quota)
+		assert.Equal(check, model.TaskStatus(model.TaskStatusFailure), failed.Status)
+		assert.Zero(check, failed.Quota)
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, db.First(&sub, sub.Id).Error)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, int64(cost), sub.AmountUsed)
+	assert.Equal(t, wallet, user.Quota)
+	assert.Equal(t, cost, user.UsedQuota)
+}
+
+func TestFailedTaskRefundsDespiteTokenFallbackPrice(t *testing.T) {
+	db := setupTaskBillingDatabase(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"failed"}`))
+	}))
+	t.Cleanup(server.Close)
+	cfg := &kitdto.AdvancedAsyncConfig{
+		Submit:  kitdto.AdvancedAsyncSubmit{UpstreamPath: "/submit"},
+		Query:   kitdto.AdvancedAsyncQuery{UpstreamPath: "/query"},
+		Fields:  kitdto.AdvancedAsyncFields{TaskIDPath: []string{"id"}, StatusPath: []string{"status"}},
+		Billing: kitdto.AdvancedAsyncBilling{TokenFallbackPrice: 0.5},
+	}
+	require.NoError(t, cfg.Validate())
+	ch := model.Channel{Type: constant.ChannelTypeAdvancedAsync, BaseURL: &server.URL}
+	ch.SetOtherSettings(kitdto.ChannelOtherSettings{AdvancedAsync: cfg})
+	require.NoError(t, db.Create(&ch).Error)
+	oldFactory := service.GetTaskAdaptorFunc
+	service.GetTaskAdaptorFunc = func(constant.TaskPlatform) service.TaskPollingAdaptor { return &advancedcustomasync.Adaptor{} }
+	t.Cleanup(func() { service.GetTaskAdaptorFunc = oldFactory })
+	const initial, reserved = 500_000, 10_000
+	user := model.User{Username: "fallback", Quota: initial - reserved, UsedQuota: reserved}
+	require.NoError(t, db.Create(&user).Error)
+	task := model.Task{TaskID: "no-tokens", Status: model.TaskStatusInProgress, UserId: user.Id, ChannelId: ch.Id, Quota: reserved}
+	require.NoError(t, db.Create(&task).Error)
+	for range 2 {
+		require.NoError(t, service.PollTaskOnce(t.Context(), &task))
+		require.NoError(t, db.First(&task, task.ID).Error)
+	}
+	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), task.Status)
+	assert.Zero(t, task.Quota)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, initial, user.Quota)
+	assert.Zero(t, user.UsedQuota)
 }

@@ -31,19 +31,22 @@ export const IMAGE_SIZES = [
 
 export interface ImageRequestOptions {
   model: string
+  group: string
   prompt: string
   n: number
   size: string
   quality?: string
 }
 
+interface ImageApiItem {
+  url?: string
+  b64_json?: string
+  revised_prompt?: string
+}
+
 interface ImageApiResponse {
   created?: number
-  data?: Array<{
-    url?: string
-    b64_json?: string
-    revised_prompt?: string
-  }>
+  data?: ImageApiItem | ImageApiItem[]
 }
 
 export interface ImageApiResult {
@@ -70,6 +73,7 @@ export async function editImages(
 ): Promise<ImageApiResult> {
   const form = new FormData()
   form.append('model', options.model)
+  form.append('group', options.group)
   form.append('prompt', options.prompt)
   form.append('n', String(options.n))
   if (options.size) form.append('size', options.size)
@@ -89,7 +93,8 @@ export async function editImages(
 
 function parseImageItems(data: ImageApiResponse): ImageGenerationResultItem[] {
   const items: ImageGenerationResultItem[] = []
-  for (const item of data.data ?? []) {
+  if (!data.data) return items
+  for (const item of Array.isArray(data.data) ? data.data : [data.data]) {
     // 优先 url：b64 在部分渠道会被截断，url 更省内存
     if (item.url) {
       items.push({ url: item.url, revisedPrompt: item.revised_prompt })
@@ -108,6 +113,7 @@ export async function generateImages(
 ): Promise<ImageApiResult> {
   const payload: Record<string, unknown> = {
     model: options.model,
+    group: options.group,
     prompt: options.prompt,
     n: options.n,
     size: options.size,

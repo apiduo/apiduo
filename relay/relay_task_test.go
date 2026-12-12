@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -55,6 +56,7 @@ func setupRelayChannelDB(t *testing.T) *gorm.DB {
 
 func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.Task{}))
 	service.InitHttpClient()
 	requests := make(chan *http.Request, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +78,7 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 		},
 	}
 
+	require.NoError(t, database.Create(task).Error)
 	tryRealtimeFetch(task, true)
 
 	require.Len(t, requests, 1)
@@ -149,6 +152,92 @@ func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 	assert.Zero(t, stored.Quota, "the failed task is refunded")
 	require.NoError(t, database.First(&user, 7).Error)
 	assert.Equal(t, 1100, user.Quota)
+}
+
+func TestRealtimeFetchKeepsCompletedVideoAfterOperationExpires(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.Task{}, &model.User{}, &model.Log{}))
+	previousLogDB := model.LOG_DB
+	model.LOG_DB = database
+	t.Cleanup(func() { model.LOG_DB = previousLogDB })
+	service.InitHttpClient()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"done":true,"error":{"code":5,"message":"operation expired"}}`))
+	}))
+	t.Cleanup(server.Close)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "video-owner", Quota: 200}).Error)
+	for _, channelType := range []int{constant.ChannelTypeGemini, constant.ChannelTypeVertexAi} {
+		t.Run(strconv.Itoa(channelType), func(t *testing.T) {
+			ch := &model.Channel{Name: "expired-operation", Type: channelType, Key: "sk-change-me", BaseURL: &server.URL}
+			require.NoError(t, database.Create(ch).Error)
+			task := &model.Task{
+				TaskID: "completed-" + t.Name(), Platform: constant.TaskPlatform(strconv.Itoa(channelType)),
+				UserId: 7, ChannelId: ch.Id, Quota: 300, Status: model.TaskStatusSuccess, Progress: "100%", FinishTime: 123,
+				PrivateData: model.TaskPrivateData{ResultURL: "https://example.test/stored.mp4",
+					UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("projects/test/locations/global/publishers/google/models/veo/operations/expired"))},
+			}
+			require.NoError(t, database.Create(task).Error)
+			before := requests.Load()
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/video/generations/"+task.TaskID, nil)
+			c.Set("id", task.UserId)
+			c.Set("task_id", task.TaskID)
+			body, taskErr := videoFetchByIDRespBodyBuilder(c)
+			require.Nil(t, taskErr)
+			var response struct{ Data struct{ Status, URL string } }
+			require.NoError(t, common.Unmarshal(body, &response))
+			assert.Equal(t, "succeeded", response.Data.Status)
+			assert.Equal(t, task.PrivateData.ResultURL, response.Data.URL)
+			assert.Equal(t, before, requests.Load())
+			var stored model.Task
+			require.NoError(t, database.First(&stored, task.ID).Error)
+			assert.Equal(t, task.Status, stored.Status)
+			assert.Equal(t, task.Progress, stored.Progress)
+			assert.Equal(t, task.FinishTime, stored.FinishTime)
+			assert.Empty(t, stored.FailReason)
+			assert.Equal(t, task.Quota, stored.Quota)
+			var logs int64
+			require.NoError(t, database.Model(&model.Log{}).Where("type = ?", model.LogTypeRefund).Count(&logs).Error)
+			assert.Zero(t, logs)
+			var user model.User
+			require.NoError(t, database.First(&user, task.UserId).Error)
+			assert.Equal(t, 200, user.Quota)
+		})
+	}
+}
+
+func TestRealtimeFetchReturnsConcurrentSettlement(t *testing.T) {
+	db := setupRelayChannelDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	service.InitHttpClient()
+	const taskID = "realtime-race"
+	const resultURL = "https://example.test/completed.mp4"
+	won := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		won <- db.Model(&model.Task{}).Where("task_id = ?", taskID).Updates(map[string]any{
+			"status": model.TaskStatusSuccess, "progress": "100%", "finish_time": 123,
+			"private_data": model.TaskPrivateData{ResultURL: resultURL},
+		}).Error
+		_, _ = w.Write([]byte(`{"name":"operations/race","done":false}`))
+	}))
+	t.Cleanup(server.Close)
+	ch := &model.Channel{Name: "realtime-race", Type: constant.ChannelTypeGemini, Key: "sk-change-me", BaseURL: &server.URL}
+	require.NoError(t, db.Create(ch).Error)
+	task := &model.Task{
+		TaskID: taskID, UserId: 7, ChannelId: ch.Id, Status: model.TaskStatusSubmitted,
+		PrivateData: model.TaskPrivateData{UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/race"))},
+	}
+	require.NoError(t, db.Create(task).Error)
+	body := tryRealtimeFetch(task, false)
+	require.NotEmpty(t, body)
+	require.NoError(t, <-won)
+	var response struct{ Data struct{ Status, URL string } }
+	require.NoError(t, common.Unmarshal(body, &response))
+	assert.Equal(t, "succeeded", response.Data.Status)
+	assert.Equal(t, resultURL, response.Data.URL)
+	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
 }
 
 func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {

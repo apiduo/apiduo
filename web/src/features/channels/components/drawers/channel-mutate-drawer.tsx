@@ -780,35 +780,35 @@ export function ChannelMutateDrawer({
   )
 
   /* APIDUO:primary-endpoint:BEGIN */
+  const declaredPrimary = readPrimaryEndpoint(formValues.settings)
+  const imageProtocolOn =
+    readImageProtocol(formValues.settings)?.enabled === true
   // 声明了主端点时，空 upstream 不算缺配置：统计看补齐后的副本。
   // 图片协议渠道允许空路由表（五个入口默认接管），校验要带上这个前提，
   // 否则 0 条路由的图片渠道会被摘要标成「未完成」。
+  // 计数与入口表共用 `servedEntryPaths`：摘要回答「服务几个入口」，不是
+  // 「存了几行路由」——协议开启后后者只剩历史遗留，0 行也能服务 5 个入口。
   const advancedCustomStats = useMemo(
     () =>
       getAdvancedCustomStats(
-        fillPrimaryForStats(
-          currentAdvancedCustom,
-          readPrimaryEndpoint(formValues.settings)
-        ),
+        fillPrimaryForStats(currentAdvancedCustom, declaredPrimary),
         {
-          allowEmptyRoutes:
-            readImageProtocol(formValues.settings)?.enabled === true,
+          allowEmptyRoutes: imageProtocolOn,
+          imageProtocol: imageProtocolOn,
         }
       ),
-    [currentAdvancedCustom, formValues.settings]
+    [currentAdvancedCustom, declaredPrimary, imageProtocolOn]
   )
-  // 摘要分两层读：先「几条路由、中心在哪」，再是入口清单。原来五个 badge 平铺，
+  // 摘要分两层读：先「几个入口、中心在哪」，再是入口清单。原来五个 badge 平铺，
   // 计数、状态、入口三类信息同权，读起来像五个并列项；入口名又是英文全称，
   // 一换行第二行就只剩两个，参差。
-  const declaredPrimary = readPrimaryEndpoint(formValues.settings)
-  const imageProtocolSettings = readImageProtocol(formValues.settings)
   let primaryCenter = t('Primary endpoint off')
   if (declaredPrimary) {
     primaryCenter = t('Primary endpoint: {{path}}', { path: declaredPrimary })
-  } else if (imageProtocolSettings?.enabled) {
+  } else if (imageProtocolOn) {
     primaryCenter = t('Image protocol on')
   }
-  const primarySummary = `${t('{{count}} routes', {
+  const primarySummary = `${t('{{count}} entries', {
     count: advancedCustomStats.routeCount,
   })} · ${primaryCenter}`
   /* APIDUO:primary-endpoint:END */

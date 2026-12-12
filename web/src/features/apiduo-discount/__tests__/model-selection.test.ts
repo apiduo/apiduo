@@ -18,40 +18,40 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
-import { mergeModelSelection, selectionSummary } from '../lib/model-selection'
+import { mergeListSelection, selectionSummary } from '../lib/model-selection'
 
-describe('mergeModelSelection', () => {
+describe('mergeListSelection', () => {
   it('多选结果按逗号拼接', () => {
-    expect(mergeModelSelection('gpt-4o', ['gpt-4o', 'claude-3.7'])).toBe(
+    expect(mergeListSelection('gpt-4o', ['gpt-4o', 'claude-3.7'])).toBe(
       'gpt-4o,claude-3.7'
     )
   })
 
   it('删除芯片后只留剩下的名字', () => {
-    expect(mergeModelSelection('gpt-4o,claude-3.7', ['claude-3.7'])).toBe(
+    expect(mergeListSelection('gpt-4o,claude-3.7', ['claude-3.7'])).toBe(
       'claude-3.7'
     )
-    expect(mergeModelSelection('gpt-4o', [])).toBe('')
+    expect(mergeListSelection('gpt-4o', [])).toBe('')
   })
 
   it('新加 * 会清掉所有具体名字', () => {
-    expect(mergeModelSelection('gpt-4o,claude-3.7', ['*'])).toBe('*')
-    expect(mergeModelSelection('gpt-4o', ['gpt-4o', 'claude-3.7', '*'])).toBe(
+    expect(mergeListSelection('gpt-4o,claude-3.7', ['*'])).toBe('*')
+    expect(mergeListSelection('gpt-4o', ['gpt-4o', 'claude-3.7', '*'])).toBe(
       '*'
     )
   })
 
   it('在 * 之上新加具体模型会丢掉 *', () => {
-    expect(mergeModelSelection('*', ['gpt-4o'])).toBe('gpt-4o')
+    expect(mergeListSelection('*', ['gpt-4o'])).toBe('gpt-4o')
     // 一次粘贴多个名字同样顶掉 *
-    expect(mergeModelSelection('*', ['gpt-4o', 'claude-3.7'])).toBe(
+    expect(mergeListSelection('*', ['gpt-4o', 'claude-3.7'])).toBe(
       'gpt-4o,claude-3.7'
     )
   })
 
   it('* 与名字并存时以最后新增的一侧为准', () => {
-    expect(mergeModelSelection('gpt-4o', ['gpt-4o', '*'])).toBe('*')
-    expect(mergeModelSelection('*', ['*', 'claude-3.7'])).toBe('claude-3.7')
+    expect(mergeListSelection('gpt-4o', ['gpt-4o', '*'])).toBe('*')
+    expect(mergeListSelection('*', ['*', 'claude-3.7'])).toBe('claude-3.7')
   })
 })
 

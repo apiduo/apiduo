@@ -84,12 +84,12 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other.SetPublic("user_group_ratio", info.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
-/* APIDUO:remap-hardening:BEGIN */
+	/* APIDUO:remap-hardening:BEGIN */
 	if info.IsModelMapped {
 		other.SetAdmin("is_model_mapped", true)
 		other.SetAdmin("upstream_model_name", info.UpstreamModelName)
 	}
-/* APIDUO:remap-hardening:END */
+	/* APIDUO:remap-hardening:END */
 	if snap := info.TieredBillingSnapshot; snap != nil {
 		other.SetPublic("billing_mode", "tiered_expr")
 		other.SetPublic("expr_b64", base64.StdEncoding.EncodeToString([]byte(snap.ExprString)))
@@ -153,24 +153,21 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
-// 需要通过 resolveTokenKey 运行时获取 key（不从 PrivateData 中读取）。
-func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
+func taskAdjustTokenQuota(task *model.Task, delta int) error {
 	if task.PrivateData.TokenId <= 0 || delta == 0 {
-		return
+		return nil
 	}
-	tokenKey := resolveTokenKey(ctx, task.PrivateData.TokenId, task.TaskID)
-	if tokenKey == "" {
-		return
-	}
-	var err error
-	if delta > 0 {
-		err = model.DecreaseTokenQuota(task.PrivateData.TokenId, tokenKey, delta)
-	} else {
-		err = model.IncreaseTokenQuota(task.PrivateData.TokenId, tokenKey, -delta)
-	}
+	token, err := model.GetTokenById(task.PrivateData.TokenId)
 	if err != nil {
-		logger.LogWarn(ctx, common.LogText("failed to adjust token quota (delta=%d, task=%s): %s", delta, task.TaskID, err.Error()))
+		return err
 	}
+	if token.Key == "" {
+		return fmt.Errorf("missing key for token %d", token.Id)
+	}
+	if delta > 0 {
+		return model.DecreaseTokenQuota(token.Id, token.Key, delta)
+	}
+	return model.IncreaseTokenQuota(token.Id, token.Key, -delta)
 }
 
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
@@ -180,15 +177,18 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 	other.SetPublic("is_task", true)
 	if bc := task.PrivateData.BillingContext; bc != nil {
 		other.SetPublic("model_price", bc.ModelPrice)
-		if bc.ModelRatio > 0 {
-			other.SetPublic("model_ratio", bc.ModelRatio)
+		priceData := taskBillingContextPriceData(bc)
+		if priceData.ModelRatio > 0 {
+			other.SetPublic("model_ratio", priceData.ModelRatio)
 		}
-		other.SetPublic("group_ratio", bc.GroupRatio)
-		if priceData := taskBillingContextPriceData(bc); priceData != nil {
-			for k, v := range priceData.OtherRatios() {
-				if !other.SetPublic(k, v) {
-					common.SysError(common.LogText("task billing other ratio key rejected: %s", k))
-				}
+		other.SetPublic("group_ratio", priceData.GroupRatioInfo.GroupRatio)
+		if priceData.GroupRatioInfo.HasSpecialRatio {
+			other.SetPublic("user_group_ratio", priceData.GroupRatioInfo.GroupSpecialRatio)
+		}
+		ratios := priceData.OtherRatios()
+		for k, v := range ratios {
+			if !other.SetPublic(k, v) {
+				common.SysError(common.LogText("task billing other ratio key rejected: %s", k))
 			}
 		}
 		if snap := bc.TieredSnapshot; snap != nil {
@@ -199,17 +199,17 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 				other.SetPublic("usage_facts", snap.UsageFacts)
 			}
 			setTaskImageCount(other, snap.UsageFacts["image_count"])
-		} else if priceData := taskBillingContextPriceData(bc); priceData != nil {
-			setTaskImageCount(other, priceData.OtherRatios()["image_count"])
+		} else if len(ratios) > 0 {
+			setTaskImageCount(other, ratios["image_count"])
 		}
 	}
 	props := task.Properties
-/* APIDUO:remap-hardening:BEGIN */
+	/* APIDUO:remap-hardening:BEGIN */
 	if props.UpstreamModelName != "" && props.UpstreamModelName != props.OriginModelName {
 		other.SetAdmin("is_model_mapped", true)
 		other.SetAdmin("upstream_model_name", props.UpstreamModelName)
 	}
-/* APIDUO:remap-hardening:END */
+	/* APIDUO:remap-hardening:END */
 	appendTaskLogInfo(task, other)
 	return other
 }
@@ -270,12 +270,17 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 }
 
 func taskBillingContextPriceData(bc *model.TaskBillingContext) *types.PriceData {
-	if bc == nil || len(bc.OtherRatios) == 0 {
-		return nil
-	}
 	priceData := &types.PriceData{}
-	if !priceData.ReplaceOtherRatios(bc.OtherRatios) {
-		return nil
+	if bc != nil {
+		if bc.GroupRatio != nil {
+			priceData.GroupRatioInfo.GroupRatio = *bc.GroupRatio
+		}
+		priceData.GroupRatioInfo.GroupSpecialRatio = bc.GroupSpecialRatio
+		priceData.GroupRatioInfo.HasSpecialRatio = bc.HasSpecialRatio
+		if bc.ModelRatio != nil {
+			priceData.ModelRatio = *bc.ModelRatio
+		}
+		priceData.ReplaceOtherRatios(bc.OtherRatios)
 	}
 	return priceData
 }
@@ -290,34 +295,36 @@ func taskModelName(task *model.Task) string {
 
 // RefundTaskQuota 统一的任务失败退款逻辑。
 // 当异步任务失败时，退还资金与令牌额度，并回减用户和渠道用量。
-// 返回资金来源是否已成功退还；失败时保留 quota，供显式重试或人工对账。
+// 资金和令牌都退还后才清零；未完成时保留 quota，供重试或对账。
 func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool {
-	quota := task.Quota
-	if quota == 0 {
+	if task.ID == 0 && task.Quota == 0 {
 		return true
 	}
 
-	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	// A disconnected observer cannot cancel an already owed refund.
+	ctx = context.WithoutCancel(ctx)
+	if err := task.RefundFunding(ctx); err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
-
-	// 2. 退还令牌额度
-	taskAdjustTokenQuota(ctx, task, -quota)
-
-	// 3. 回减预扣时累计的用户和渠道用量，请求次数保持不变
-	model.UpdateUserUsedQuota(task.UserId, -quota)
-	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
-
-	// 4. 记录日志
+	if task.Quota == 0 {
+		return true
+	}
+	quota, err := task.CompleteRefund(ctx)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("failed to complete task refund, task %s: %s", task.TaskID, err.Error()))
+		return false
+	}
+	if quota == 0 {
+		return true
+	}
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
 	other.SetPublic("reason", reason)
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:    task.UserId,
 		LogType:   model.LogTypeRefund,
-		ChannelId: task.ChannelId,
+		ChannelId: task.GetBillingChannelId(),
 		ModelName: taskModelName(task),
 		Quota:     quota,
 		TokenId:   task.PrivateData.TokenId,
@@ -325,12 +332,6 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		Other:     other,
 	})
 
-	// 5. 资金退款完成后再清除持久化标记。
-	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
-	task.Quota = 0
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, common.LogText("refund succeeded but clearing the task quota failed, task %s: %s", task.TaskID, err.Error()))
-	}
 	return true
 }
 
@@ -366,7 +367,9 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	}
 
 	// 调整令牌额度
-	taskAdjustTokenQuota(ctx, task, quotaDelta)
+	if err := taskAdjustTokenQuota(task, quotaDelta); err != nil {
+		logger.LogWarn(ctx, common.LogText("failed to adjust token quota (delta=%d, task=%s): %s", quotaDelta, task.TaskID, err.Error()))
+	}
 
 	task.Quota = actualQuota
 	if err := task.UpdateQuota(); err != nil {
@@ -375,7 +378,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
 	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
-	model.UpdateChannelUsedQuota(task.ChannelId, quotaDelta)
+	model.UpdateChannelUsedQuota(task.GetBillingChannelId(), quotaDelta)
 
 	var logType int
 	var logQuota int
@@ -397,7 +400,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		UserId:    task.UserId,
 		LogType:   logType,
 		Content:   []*common.Message{reason},
-		ChannelId: task.ChannelId,
+		ChannelId: task.GetBillingChannelId(),
 		ModelName: taskModelName(task),
 		Quota:     logQuota,
 		TokenId:   task.PrivateData.TokenId,
@@ -417,49 +420,38 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	modelName := taskModelName(task)
 
-	// 获取模型价格和倍率
-	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
-	// 只有配置了倍率(非固定价格)时才按 token 重新计费
-	if !hasRatioSetting || modelRatio <= 0 {
-		return false
-	}
-
-	// 获取用户和组的倍率信息
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
-			group = user.Group
+	// APIDUO:discount:BEGIN
+	// 按字段回退，提交时明确记录的零倍率同样是有效价格。
+	bc := task.PrivateData.BillingContext
+	snapshot := taskBillingContextPriceData(bc)
+	modelRatio := snapshot.ModelRatio
+	if bc == nil || bc.ModelRatio == nil {
+		var ok bool
+		modelRatio, ok, _ = ratio_setting.GetModelRatio(modelName)
+		if !ok || modelRatio <= 0 {
+			return false
 		}
 	}
-	if group == "" {
-		return false
-	}
-
-	// 计算 OtherRatios 乘积（视频折扣、时长等）
-	otherMultiplier := 1.0
-	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
-		otherMultiplier = priceData.OtherRatioMultiplier()
-	}
-
-	// APIDUO:discount:BEGIN
-	// 优先使用创建时冻结的组倍率，和预扣同一口径（个人折扣已包含在里面）；
-	// 没有快照的老任务才按当前配置重算，不补折扣。
-	snapshot := taskBillingContextPriceData(task.PrivateData.BillingContext)
-	var finalGroupRatio float64
-	if snapshot != nil && (snapshot.GroupRatioInfo.GroupRatio > 0 || snapshot.GroupRatioInfo.HasSpecialRatio) {
-		finalGroupRatio = snapshot.GroupRatioInfo.GroupRatio
-	} else {
-		groupRatio := ratio_setting.GetGroupRatio(group)
+	finalGroupRatio := snapshot.GroupRatioInfo.GroupRatio
+	if bc == nil || bc.GroupRatio == nil {
+		group := task.Group
+		if group == "" {
+			user, err := model.GetUserById(task.UserId, false)
+			if err != nil || user.Group == "" {
+				return false
+			}
+			group = user.Group
+		}
 		if userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group); hasUserGroupRatio {
 			finalGroupRatio = userGroupRatio
 		} else {
-			finalGroupRatio = groupRatio
+			finalGroupRatio = ratio_setting.GetGroupRatio(group)
 		}
 	}
 	// APIDUO:discount:END
 
 	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
+	otherMultiplier := snapshot.OtherRatioMultiplier()
 	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
 
 	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, model ratio {{model_ratio}}, group ratio {{group_ratio}}, other multiplier {{other_multiplier}}", map[string]any{

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/blobstore"
@@ -110,8 +111,7 @@ const (
 	maxCachedBlobBackends = 64
 )
 
-// blobBackendKey identifies a target by every field that changes the signature
-// or the address, and doubles as the identity of its failure record.
+// blobBackendKey identifies a connection and its shared failure record.
 //
 // The secret is hashed rather than stored: correcting a wrong secret must start
 // a clean slate, but the plaintext does not belong in a key that may end up in
@@ -125,9 +125,15 @@ type blobBackendKey struct {
 	pathStyle     bool
 }
 
+type blobBackendCacheKey struct {
+	connection blobBackendKey
+	prefix     string
+	presignTTL time.Duration
+}
+
 var (
 	blobBackendMu    sync.Mutex
-	blobBackendCache = make(map[blobBackendKey]blobstore.Backend, 4)
+	blobBackendCache = make(map[blobBackendCacheKey]blobstore.Backend, 4)
 )
 
 // ResolveArtifactStorageChainForChannelID is the entry point for a request that
@@ -250,6 +256,7 @@ func channelArtifactStorage(channel *model.Channel) *dto.ChannelArtifactStorageC
 	return channel.GetOtherSettings().ArtifactStorage
 }
 
+// All targets arrive with the prefix and default TTL normalized by BlobConfig.
 func newResolvedArtifactStorage(config blobstore.Config, publicBaseURL, source string, maxObjectBytes int64) *ResolvedArtifactStorage {
 	backend, err := cachedBlobBackend(config)
 	if err != nil || backend == nil {
@@ -272,7 +279,11 @@ func storageTargetKey(config blobstore.Config) string {
 }
 
 func cachedBlobBackend(config blobstore.Config) (blobstore.Backend, error) {
-	key := blobBackendKeyOf(config)
+	key := blobBackendCacheKey{
+		connection: blobBackendKeyOf(config),
+		prefix:     config.Prefix,
+		presignTTL: config.PresignTTL,
+	}
 
 	blobBackendMu.Lock()
 	defer blobBackendMu.Unlock()
@@ -290,7 +301,6 @@ func cachedBlobBackend(config blobstore.Config) (blobstore.Backend, error) {
 	return backend, nil
 }
 
-// blobBackendKeyOf is the identity of a client, and also of its failure record.
 func blobBackendKeyOf(config blobstore.Config) blobBackendKey {
 	digest := sha256.Sum256([]byte(config.SecretKey))
 	return blobBackendKey{

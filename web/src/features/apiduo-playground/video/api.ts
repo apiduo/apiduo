@@ -46,6 +46,7 @@ const RESOLUTION_PRESETS: Record<string, ResolutionPreset> = {
 
 export interface VideoRequestOptions {
   model: string
+  group: string
   prompt: string
   duration: number
   resolution: string
@@ -214,6 +215,7 @@ export async function createVideoTask(
     VIDEO_ENDPOINT,
     {
       model: options.model,
+      group: options.group,
       content,
       duration: options.duration,
       ratio: preset.ratio,
@@ -229,13 +231,23 @@ export async function createVideoTask(
   return { snapshot: { ...snapshot, requestId } }
 }
 
+type VideoTaskQueryResult =
+  | { kind: 'success'; snapshot: VideoTaskSnapshot }
+  | { kind: 'not-found' }
+  | { kind: 'transient-error' }
+
 export async function fetchVideoTask(
   taskId: string
-): Promise<VideoTaskSnapshot | null> {
-  if (!taskId) return null
-  const { data, error } = await getJson<Record<string, unknown>>(
-    `${VIDEO_ENDPOINT}/${encodeURIComponent(taskId)}`
-  )
-  if (error || !data) return null
-  return parseTask(data, taskId)
+): Promise<VideoTaskQueryResult> {
+  if (!taskId) return { kind: 'transient-error' }
+  try {
+    const { data, error, status } = await getJson<Record<string, unknown>>(
+      `${VIDEO_ENDPOINT}/${encodeURIComponent(taskId)}`
+    )
+    if (status === 404 || status === 410) return { kind: 'not-found' }
+    if (error || !data) return { kind: 'transient-error' }
+    return { kind: 'success', snapshot: parseTask(data, taskId) }
+  } catch {
+    return { kind: 'transient-error' }
+  }
 }

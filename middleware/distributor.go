@@ -15,12 +15,12 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
-/* APIDUO:async:BEGIN */
+	/* APIDUO:async:BEGIN */
 	"github.com/QuantumNous/new-api/pkg/endpoint"
-/* APIDUO:async:END */
+	/* APIDUO:async:END */
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -68,7 +68,7 @@ func Distribute() func(c *gin.Context) {
 		constraints.AddFilter(taskdto.ChannelFilter{
 			Kind:        taskdto.FilterRequestPath,
 			RequestPath: apiduoFilterRequestPath(c),
-/* APIDUO:async:END */
+			/* APIDUO:async:END */
 		})
 		service.AppendTaskPluginIdentityFilter(c, c.GetString("expected_task_plugin_key"))
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
@@ -119,34 +119,22 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 
-			if shouldSelectChannel {
-				if modelRequest.Model == "" {
-					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
-					return
-				}
-				// check path is /pg/chat/completions
-/* APIDUO:async:BEGIN */
-				// APIDUO:playground-path-alias:BEGIN
-				if isPlaygroundChatRequest(c) {
-					// APIDUO:playground-path-alias:END
-/* APIDUO:async:END */
-					usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-					playgroundRequest := &dto.PlayGroundRequest{}
-					err = common.UnmarshalBodyReusable(c, playgroundRequest)
-					if err != nil {
-						abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidPlayground, map[string]any{"Error": err.Error()}))
-						return
-					}
-					if playgroundRequest.Group != "" {
-						if !service.GroupInUserUsableGroups(usingGroup, playgroundRequest.Group) && playgroundRequest.Group != usingGroup {
-							abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
-							return
-						}
-						common.SetContextKey(c, constant.ContextKeyUsingGroup, playgroundRequest.Group)
-					}
-				}
+			if shouldSelectChannel && modelRequest.Model == "" {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
+				return
 			}
 		}
+		// APIDUO:playground-path-alias:BEGIN
+		if group := modelRequest.Group; group != "" && isPlaygroundRequest(c) {
+			userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+			if !playgroundGroupAllowed(userGroup, group) {
+				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
+				return
+			}
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
+		}
+		// APIDUO:playground-path-alias:END
 		if pinned || shouldSelectChannel {
 			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
@@ -159,13 +147,13 @@ func Distribute() func(c *gin.Context) {
 			}
 			if channel == nil {
 				channel, _, selectErr = service.SelectChannelForRequest(c, modelRequest.Model, &service.RetryParam{
-					Ctx:         c,
-					ModelName:   modelRequest.Model,
-					TokenGroup:  usingGroup,
-/* APIDUO:async:BEGIN */
+					Ctx:        c,
+					ModelName:  modelRequest.Model,
+					TokenGroup: usingGroup,
+					/* APIDUO:async:BEGIN */
 					RequestPath: apiduoFilterRequestPath(c),
-/* APIDUO:async:END */
-					Retry:       common.GetPointer(0),
+					/* APIDUO:async:END */
+					Retry: common.GetPointer(0),
 				})
 			}
 			if selectErr != nil {
@@ -180,6 +168,14 @@ func Distribute() func(c *gin.Context) {
 				}
 				abortWithOpenAiMessage(c, selectErr.StatusCode, message, selectErr.Code)
 				return
+			}
+			// Auto routing determines the billable group only after channel selection.
+			if isPlaygroundRequest(c) && (modelRequest.Group == "auto" || modelRequest.Group == "") {
+				group := common.GetStringIfEmpty(common.GetContextKeyString(c, constant.ContextKeyAutoGroup), usingGroup)
+				if !(service.GetUserGroupRatio(common.GetContextKeyString(c, constant.ContextKeyUserGroup), group) > 0) {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
+					return
+				}
 			}
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
@@ -386,6 +382,19 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	}
 	c.Request.Body = io.NopCloser(storage)
 
+	if values[1].Exists() && isPlaygroundRequest(c) {
+		raw, err := storage.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		doc := ojson.NewDoc(raw)
+		if err := relaycommon.DeleteJSONMember(doc, "group"); err != nil {
+			return nil, err
+		}
+		if err := replacePlaygroundBody(c, doc.Bytes()); err != nil {
+			return nil, err
+		}
+	}
 	return &ModelRequest{
 		Model: model,
 		Group: group,
@@ -539,7 +548,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			modelRequest.Model = req.Model
+			modelRequest = *req
 			relayMode = relayconstant.RelayModeVideoSubmit
 		} else if c.Request.Method == http.MethodGet {
 			relayMode = relayconstant.RelayModeVideoFetchByID
@@ -562,7 +571,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		modelRequest.Model = req.Model
+		modelRequest = *req
 	}
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/realtime") {
 		//wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview-2024-10-01
@@ -580,25 +589,32 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	}
 	// The routing name is also the billing name, so a model named in the body
 	// must not replace it: DeepSeek ignores that field.
-/* APIDUO:async:BEGIN */
+	/* APIDUO:async:BEGIN */
 	// APIDUO:endpoint-registry:BEGIN One table owns every endpoint whose path
 	// implies the model. Adding an endpoint must not add a branch here.
 	if spec, ok := endpoint.Match(c.Request.Method, c.Request.URL.Path); ok {
 		modelRequest.Model = spec.Model
 	}
 	// APIDUO:endpoint-registry:END
-/* APIDUO:async:END */
-	if strings.HasPrefix(c.Request.URL.Path, "/v1/images/generations") {
-		modelRequest.Model = common.GetStringIfEmpty(modelRequest.Model, "dall-e")
+	/* APIDUO:async:END */
+	if isPlaygroundImageRequest(c) && c.ContentType() == gin.MIMEMultipartPOSTForm {
+		req, err := playgroundImageFormRequest(c)
+		if err != nil {
+			return nil, false, err
+		}
+		modelRequest = *req
 	} else if strings.HasPrefix(c.Request.URL.Path, "/v1/images/edits") {
 		//modelRequest.Model = common.GetStringIfEmpty(c.PostForm("model"), "gpt-image-1")
 		contentType := c.ContentType()
 		if slices.Contains([]string{gin.MIMEPOSTForm, gin.MIMEMultipartPOSTForm}, contentType) {
 			req, err := getModelFromRequest(c)
 			if err == nil && req.Model != "" {
-				modelRequest.Model = req.Model
+				modelRequest = *req
 			}
 		}
+	}
+	if strings.HasPrefix(c.Request.URL.Path, "/v1/images/generations") {
+		modelRequest.Model = common.GetStringIfEmpty(modelRequest.Model, "dall-e")
 	}
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/audio") {
 		relayMode := relayconstant.RelayModeAudioSpeech
@@ -622,21 +638,6 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		}
 		c.Set("relay_mode", relayMode)
 	}
-/* APIDUO:async:BEGIN */
-	// APIDUO:playground-path-alias:BEGIN
-	if isPlaygroundChatRequest(c) {
-		// APIDUO:playground-path-alias:END
-/* APIDUO:async:END */
-		// playground chat completions
-		req, err := getModelFromRequest(c)
-		if err != nil {
-			return nil, false, err
-		}
-		modelRequest.Model = req.Model
-		modelRequest.Group = req.Group
-		common.SetContextKey(c, constant.ContextKeyTokenGroup, modelRequest.Group)
-	}
-
 	return &modelRequest, shouldSelectChannel, nil
 }
 
@@ -773,11 +774,11 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 
 	key, index, newAPIError := channel.GetNextEnabledKey()
-/* APIDUO:async:BEGIN */
+	/* APIDUO:async:BEGIN */
 	// APIDUO:multi-key-sticky:BEGIN
 	key, index, newAPIError = overrideStickyChannelKey(c, channel, key, index, newAPIError)
 	// APIDUO:multi-key-sticky:END
-/* APIDUO:async:END */
+	/* APIDUO:async:END */
 	if newAPIError != nil {
 		return newAPIError
 	}

@@ -354,7 +354,7 @@ func TestAdjustBillingOnCompleteFallsBackToConfiguredPrice(t *testing.T) {
 	config.Billing = kitdto.AdvancedAsyncBilling{TokenFallbackPrice: 0.5}
 	adaptor := testAdaptor(t, config)
 	task := &model.Task{ChannelId: 7, Group: "default"}
-	task.PrivateData.BillingContext = &model.TaskBillingContext{OriginModelName: "vendor-model", GroupRatio: 1}
+	task.PrivateData.BillingContext = &model.TaskBillingContext{OriginModelName: "vendor-model", GroupRatio: new(1.0)}
 
 	if got := adaptor.AdjustBillingOnComplete(task, &relaycommon.TaskInfo{Status: "SUCCESS"}); got != 250000 {
 		t.Fatalf("fallback quota = %d, want 250000", got)

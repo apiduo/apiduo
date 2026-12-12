@@ -36,6 +36,8 @@ import {
   ADVANCED_CUSTOM_INCOMING_PATH_OPTIONS,
   getAdvancedCustomConverterOptions,
   getAdvancedCustomIncomingPathLabel,
+  isImageProtocolEntry,
+  servedEntryPaths,
 } from '@/features/channels/lib/advanced-custom'
 import {
   type ImageEnhanceSettings,
@@ -210,20 +212,16 @@ export function PrimaryEndpointEditor(props: {
   const textChannel = modelList.length > 0 && !imageOnlyChannel
 
   // 协议接管时，五个默认入口即使没写路由也在服务；把它们并进「入口去向」，
-  // 否则表格里只有一条，读者会以为其余四条不生效。协议关闭时服务的就是路由表，
-  // 计数必须跟着同一个集合走，否则会出现「5 个入口」对着一张 1 行的表。
-  const servedEntries = useMemo(() => {
-    const declaredEntries = derivations.map((row) => row.incomingPath)
-    if (!protocolOn) return declaredEntries
-    // 五个默认入口按协议里的固定顺序排（generations → edits → chat → responses →
-    // gemini），不跟随路由表的书写顺序。否则同一条链路会因为「先加了哪几条路由」
-    // 排出不同的入口顺序：4 条路由的渠道把 Responses 顶到最后，3 条路由的渠道
-    // 又把它排在 Gemini 前面。路由表里的其它入口（tools/search 等）附在末尾。
-    const extras = declaredEntries.filter(
-      (entry) => !IMAGE_PROTOCOL_DEFAULT_ENTRIES.some((path) => path === entry)
-    )
-    return [...IMAGE_PROTOCOL_DEFAULT_ENTRIES, ...extras]
-  }, [derivations, protocolOn])
+  // 否则表格里只有一条，读者会以为其余四条不生效。协议关闭时服务的就是路由表。
+  // 顺序与抽屉摘要共用 `servedEntryPaths`：默认入口固定在前，其它入口附在末尾。
+  const servedEntries = useMemo(
+    () =>
+      servedEntryPaths(
+        derivations.map((row) => row.incomingPath),
+        protocolOn
+      ),
+    [derivations, protocolOn]
+  )
 
   // 协议接管、路由表里却没有的那几条：列表里补成只读行。数字与行数同源，
   // 否则「5 个入口」只能靠页脚那串小字去解释。
@@ -1153,35 +1151,10 @@ function upstreamEndpointLabel(baseUrl?: string): string {
 }
 
 /**
- * 图片协议自己接管的入口：两个图片入口 + 对话（对话会被转成出图任务）。
- * 与后端 `ImageProtocolConfig.ServesPath` 保持同一判断，chat 那一条来自
- * `prepareImageProtocol` 的 `RelayModeChatCompletions` 分支——它不看主端点是不是
- * 图片路径，只要协议开着就折叠。
+ * 图片协议默认接管的入口见 `servedEntryPaths` / `isImageProtocolEntry`
+ * （`lib/advanced-custom.ts`）：那里与后端 `ImageProtocolConfig.ServesPath`
+ * 一一对应，抽屉摘要与这里的入口表共用同一份判据，避免两处各说各话。
  */
-/**
- * 图片协议默认接管的入口。判据与后端 `ImageProtocolConfig.ServesPath` 一一对应：
- * 五个入口不看路由表，只要协议开启就接管。这里列出来是为了让「不需要写路由」
- * 这件事在页面上可见——路由表里没有它们，不代表渠道不服务它们。
- */
-const IMAGE_PROTOCOL_DEFAULT_ENTRIES = [
-  '/v1/images/generations',
-  '/v1/images/edits',
-  '/v1/chat/completions',
-  '/v1/responses',
-  '/v1beta/models/{model}:generateContent',
-] as const
-
-function isFoldedByImageProtocol(incomingPath: string): boolean {
-  const path = incomingPath.replace(/\/+$/, '')
-  if (IMAGE_PROTOCOL_DEFAULT_ENTRIES.some((entry) => entry === path)) {
-    return true
-  }
-  if (path.endsWith('/v1/chat/completions')) return true
-  return (
-    path.includes(':generateContent') || path.includes(':streamGenerateContent')
-  )
-}
-
 function DerivationRow(props: {
   row: RouteDerivation
   primary: string
@@ -1204,7 +1177,7 @@ function DerivationRow(props: {
   // 一个「落点」，说的就是一件不会发生的事——端到端实测过：给 chat 配
   // /v1/chat/completions，请求仍然打在主端点上。
   const foldedByProtocol =
-    props.protocolOn && isFoldedByImageProtocol(row.incomingPath)
+    props.protocolOn && isImageProtocolEntry(row.incomingPath)
   const overridden = !row.followsPrimary
   const showInput = !foldedByProtocol && (props.editing || overridden)
   // 转换器与透传收进菜单：这两个字段在「路由转发」页签里已经有一整行可编辑，

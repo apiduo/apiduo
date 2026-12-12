@@ -88,7 +88,7 @@ export function TokenPicker({
 
   // No usable token: turn the trigger itself into the create action, so a
   // brand-new account never has to leave the page for the token list.
-  if (!selected) {
+  if (!selected && tokens.length === 0) {
     return (
       <button
         type='button'
@@ -135,10 +135,10 @@ export function TokenPicker({
           )}
         />
         <span className='max-w-[132px] truncate font-sans text-[11.5px] font-medium'>
-          {selected.name}
+          {selected?.name ?? t('Select a token')}
         </span>
         <span className='text-muted-foreground font-mono text-[10.5px]'>
-          {shortMask(selected.key)}
+          {shortMask(selected?.key ?? '')}
         </span>
         <ChevronDown
           className={cn(
@@ -178,7 +178,7 @@ export function TokenPicker({
                 key={token.id}
                 type='button'
                 role='option'
-                aria-selected={token.id === selected.id}
+                aria-selected={token.id === selected?.id}
                 onClick={() => {
                   onSelect(token.id)
                   setOpen(false)
@@ -206,7 +206,7 @@ export function TokenPicker({
                     </span>
                   )}
                 </span>
-                {token.id === selected.id && (
+                {token.id === selected?.id && (
                   <Check className='text-primary size-3.5 shrink-0' />
                 )}
               </button>

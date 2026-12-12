@@ -8,11 +8,13 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -103,5 +105,10 @@ func PlaygroundVideoFetch(c *gin.Context) {
 		respondPlaygroundError(c, newAPIError)
 		return
 	}
-	RelayTaskFetch(c)
+	if taskErr := relay.RelayTaskFetch(c, relayconstant.RelayModeVideoFetchByID); taskErr != nil {
+		if taskErr.StatusCode == http.StatusBadRequest && taskErr.Code == "task_not_exist" {
+			taskErr.StatusCode = http.StatusNotFound
+		}
+		respondTaskError(c, taskErr)
+	}
 }

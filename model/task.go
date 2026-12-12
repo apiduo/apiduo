@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"gorm.io/gorm"
 )
 
 type TaskStatus string
@@ -131,11 +133,15 @@ type TaskPrivateData struct {
 	// other private task state so public task DTOs cannot expose it by accident.
 	Execution *TaskExecutionSnapshot `json:"execution,omitempty"`
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
-	SubscriptionId int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
-	TokenId        int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
-	NodeName       string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
-	BillingContext *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
+	BillingSource    string              `json:"billing_source,omitempty"` // "wallet" 或 "subscription"
+	BillingChannelId int                 `json:"billing_channel_id,omitempty"`
+	RefundPending    bool                `json:"refund_pending,omitempty"`
+	FundingRefunded  bool                `json:"funding_refunded,omitempty"`
+	TokenRefunded    bool                `json:"token_refunded,omitempty"`
+	SubscriptionId   int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
+	TokenId          int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
+	NodeName         string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
+	BillingContext   *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
 	// ResponsesBackground records that the openai_responses create request
 	// asked for background:true. Every task is durable and survives client
 	// disconnect regardless; this only echoes the protocol-level request
@@ -255,13 +261,15 @@ type TaskPluginAuthorSnapshot struct {
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
 type TaskBillingContext struct {
-	ModelPrice      float64                      `json:"model_price,omitempty"`       // 模型单价
-	GroupRatio      float64                      `json:"group_ratio,omitempty"`       // 分组倍率
-	ModelRatio      float64                      `json:"model_ratio,omitempty"`       // 模型倍率
-	OtherRatios     map[string]float64           `json:"other_ratios,omitempty"`      // 附加倍率（时长、分辨率等）
-	OriginModelName string                       `json:"origin_model_name,omitempty"` // 模型名称，必须为OriginModelName
-	PerCallBilling  bool                         `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
-	TieredSnapshot  *billingexpr.BillingSnapshot `json:"tiered_snapshot,omitempty"`
+	ModelPrice        float64                      `json:"model_price,omitempty"` // 模型单价
+	GroupRatio        *float64                     `json:"group_ratio,omitempty"` // nil 表示历史任务未记录该倍率
+	GroupSpecialRatio float64                      `json:"group_special_ratio,omitempty"`
+	HasSpecialRatio   bool                         `json:"has_special_ratio,omitempty"`
+	ModelRatio        *float64                     `json:"model_ratio,omitempty"`
+	OtherRatios       map[string]float64           `json:"other_ratios,omitempty"`      // 附加倍率（时长、分辨率等）
+	OriginModelName   string                       `json:"origin_model_name,omitempty"` // 模型名称，必须为OriginModelName
+	PerCallBilling    bool                         `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
+	TieredSnapshot    *billingexpr.BillingSnapshot `json:"tiered_snapshot,omitempty"`
 }
 
 // ResultRetrievable reports whether retrieval surfaces (native query routes,
@@ -277,6 +285,20 @@ func (t *Task) GetUpstreamTaskID() string {
 		return t.PrivateData.UpstreamTaskID
 	}
 	return t.TaskID
+}
+
+func (t *Task) GetBillingChannelId() int {
+	if t.PrivateData.BillingChannelId > 0 {
+		return t.PrivateData.BillingChannelId
+	}
+	if execution := t.PrivateData.Execution; execution != nil {
+		for _, id := range execution.TriedChannels {
+			if id > 0 {
+				return id
+			}
+		}
+	}
+	return t.ChannelId
 }
 
 // GetResultURL 获取任务结果 URL（视频地址等）
@@ -314,6 +336,8 @@ func (p *TaskPrivateData) Scan(val any) error {
 func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
+		p.BillingChannelId == 0 && !p.RefundPending && !p.FundingRefunded && !p.TokenRefunded &&
+		p.MultiKeyFingerprint == "" && p.UpstreamKey == "" && p.CredentialAccount == "" &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
 		!p.ResultDiscarded && p.RequestPlugins == nil {
@@ -348,6 +372,7 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 	properties := Properties{}
 	privateData := TaskPrivateData{}
 	if relayInfo != nil && relayInfo.ChannelMeta != nil {
+		privateData.BillingChannelId = relayInfo.ChannelId
 		// A New API channel may rotate between several gateway tokens, so the
 		// task keeps the key that submitted it and polls with the same identity.
 		if relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeGemini ||
@@ -517,10 +542,22 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 	return tasks
 }
 
-// HasUnfinishedSyncTasks reports whether at least one async (Suno/video) task is
-// still in progress. It is a cheap existence check (LIMIT 1) used to decide
-// whether the async_task_poll system task needs to run; when no task is pending
-// the scheduler skips creating a row entirely.
+func pendingTaskRefunds(db *gorm.DB) *gorm.DB {
+	db = db.Where("status = ? AND quota > 0", TaskStatusFailure)
+	if db.Dialector.Name() == "postgres" {
+		return db.Where("private_data->>'refund_pending' = 'true'")
+	}
+	return db.Where("json_extract(private_data, '$.refund_pending') = true")
+}
+
+func GetPendingTaskRefunds(ctx context.Context, afterID int64, limit int) ([]*Task, error) {
+	var tasks []*Task
+	err := pendingTaskRefunds(DB.WithContext(ctx)).Where("id > ?", afterID).
+		Order("id").Limit(limit).Find(&tasks).Error
+	return tasks, err
+}
+
+// HasUnfinishedSyncTasks also wakes the scheduler for outstanding terminal refunds.
 func HasUnfinishedSyncTasks() bool {
 	var id int64
 	// APIDUO:local-image-async:BEGIN
@@ -532,6 +569,7 @@ func HasUnfinishedSyncTasks() bool {
 	err := DB.Model(&Task{}).
 		Where("status != ?", TaskStatusFailure).
 		Where("status != ?", TaskStatusSuccess).
+		Or(pendingTaskRefunds(DB)).
 		Limit(1).
 		Pluck("id", &id).Error
 	// APIDUO:local-image-async:END
@@ -680,6 +718,118 @@ func (t *Task) UpdateQuota() error {
 	return DB.Model(t).Update("quota", t.Quota).Error
 }
 
+// Each credit and its checkpoint commit together under the task row lock.
+func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
+	var stored Task
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Select("id", "user_id", "channel_id", "quota", "private_data").First(&stored, t.ID).Error; err != nil {
+			return err
+		}
+		if stored.Quota == 0 {
+			return nil
+		}
+		if stored.Quota < 0 {
+			return errors.New("task refund quota cannot be negative")
+		}
+		if err := adjust(tx, &stored); err != nil {
+			return err
+		}
+		return tx.Model(&stored).Select("quota", "private_data").Updates(&stored).Error
+	})
+	if err == nil {
+		t.UserId, t.ChannelId = stored.UserId, stored.ChannelId
+		t.Quota, t.PrivateData = stored.Quota, stored.PrivateData
+	}
+	return err
+}
+
+func (t *Task) RefundFunding(ctx context.Context) error {
+	var walletCredit int
+	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
+		if task.PrivateData.FundingRefunded {
+			return nil
+		}
+		if task.PrivateData.BillingSource == "subscription" && task.PrivateData.SubscriptionId > 0 {
+			var sub UserSubscription
+			if err := lockForUpdate(tx).First(&sub, task.PrivateData.SubscriptionId).Error; err != nil {
+				return err
+			}
+			sub.AmountUsed = max(0, sub.AmountUsed-int64(task.Quota))
+			if sub.AmountTotal > 0 && sub.AmountUsed > sub.AmountTotal {
+				return errors.New("subscription used exceeds total")
+			}
+			if err := tx.Model(&sub).Select("amount_used", "updated_at").Updates(&sub).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := common.ValidateWalletQuota(task.Quota); err != nil {
+				return err
+			}
+			result := tx.Model(&User{}).Where("id = ? AND quota <= ?", task.UserId, common.MaxWalletQuota-task.Quota).
+				Update("quota", gorm.Expr("quota + ?", task.Quota))
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errors.New("wallet missing or refund exceeds quota limit")
+			}
+			walletCredit = task.Quota
+		}
+		task.PrivateData.FundingRefunded = true
+		return nil
+	})
+	if err == nil {
+		syncCreditUserQuotaCache(t.UserId, walletCredit, "task refund")
+	}
+	return err
+}
+
+// CompleteRefund returns the amount this caller cleared, for the refund log.
+func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
+	var refunded int
+	var token Token
+	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
+		if !task.PrivateData.FundingRefunded {
+			return errors.New("task funding refund is pending")
+		}
+		if id := task.PrivateData.TokenId; id > 0 && !task.PrivateData.TokenRefunded {
+			if err := lockForUpdate(tx).Select("id", "key").Where("user_id = ?", task.UserId).First(&token, id).Error; err != nil {
+				return err
+			}
+			if token.Key == "" {
+				return errors.New("task token key is missing")
+			}
+			if err := tx.Model(&token).Updates(map[string]any{
+				"remain_quota":  gorm.Expr("remain_quota + ?", task.Quota),
+				"used_quota":    gorm.Expr("used_quota - ?", task.Quota),
+				"accessed_time": common.GetTimestamp(),
+			}).Error; err != nil {
+				return err
+			}
+		}
+		usage := gorm.Expr("used_quota - ?", task.Quota)
+		if err := tx.Model(&User{}).Where("id = ?", task.UserId).Update("used_quota", usage).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&Channel{}).Where("id = ?", task.GetBillingChannelId()).Update("used_quota", usage).Error; err != nil {
+			return err
+		}
+		task.PrivateData.TokenRefunded = true
+		task.PrivateData.RefundPending = false
+		refunded, task.Quota = task.Quota, 0
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if token.Id > 0 && common.RedisEnabled {
+		if _, err := cacheApplyTokenQuotaDelta(token.Id, token.Key, int64(refunded)); err != nil {
+			common.SysLog(common.LogText("failed to increase token quota: %s", err.Error()))
+		}
+	}
+	return refunded, nil
+}
+
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
 // Returns (true, nil) if this caller won the update, (false, nil) if
 // another process already moved the task out of fromStatus. MySQL commonly
@@ -690,7 +840,10 @@ func (t *Task) UpdateQuota() error {
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
-	result := DB.Model(t).Where("status = ?", fromStatus).Select("*").Updates(t)
+	// A concurrent poll can fill submit_time without changing status. Its date governs refunds.
+	result := DB.Model(t).Where("status = ?", fromStatus).
+		Where("COALESCE(submit_time, 0) IN (0, ?)", t.SubmitTime).
+		Select("*").Updates(t)
 	if result.Error != nil {
 		return false, result.Error
 	}

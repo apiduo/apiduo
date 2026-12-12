@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/bytedance/gopkg/util/gopool"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -240,14 +242,8 @@ func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		channelID: {
-			first.GetUpstreamTaskID(),
-			second.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		first.GetUpstreamTaskID():  first,
-		second.GetUpstreamTaskID(): second,
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{
+		channelID: {first, second},
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -263,14 +259,13 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	gateway.SetOtherSettings(dto.ChannelOtherSettings{DisableTaskPollingSleep: true})
 	require.NoError(t, model.DB.Create(gateway).Error)
 	task := seedPollingTask(t, channelID, "task_gateway", "upstream_gateway")
-	taskChannels := map[int][]string{channelID: {task.GetUpstreamTaskID()}}
-	tasks := map[string]*model.Task{task.GetUpstreamTaskID(): task}
+	taskChannels := map[int][]*model.Task{channelID: {task}}
 
 	perTask := &taskPollingFetchAdaptor{}
 	previousFactory := GetTaskAdaptorFunc
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return perTask }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
-	require.NoError(t, UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), taskChannels, tasks))
+	require.NoError(t, UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), taskChannels))
 	meta := perTask.initChannelMeta()
 	require.NotNil(t, meta, "per-task polling initializes the adaptor with channel metadata")
 	assert.Equal(t, constant.ChannelTypeNewAPI, meta.ChannelType, "the adaptor derives the upstream kind from the channel type")
@@ -279,7 +274,7 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	assert.Equal(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
 
 	batch := &batchPollingAdaptor{}
-	require.NoError(t, UpdateBatchTasks(context.Background(), batch, taskChannels, tasks))
+	require.NoError(t, UpdateBatchTasks(context.Background(), batch, taskChannels))
 	meta = batch.initChannelMeta()
 	require.NotNil(t, meta, "batch polling initializes the adaptor with channel metadata")
 	assert.Equal(t, constant.ChannelTypeNewAPI, meta.ChannelType)
@@ -293,13 +288,12 @@ func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
 	const channelID = 109
 	seedTaskPollingChannel(t, channelID, true)
 	task := seedPollingTask(t, channelID, "task_batch", "upstream_batch")
-	taskChannels := map[int][]string{channelID: {task.GetUpstreamTaskID()}}
-	tasks := map[string]*model.Task{task.GetUpstreamTaskID(): task}
+	taskChannels := map[int][]*model.Task{channelID: {task}}
 
 	batch := &batchPollingAdaptor{}
 	previousFactory := GetTaskAdaptorFunc
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return batch }
-	DispatchPlatformUpdate(context.Background(), "batch-plugin", taskChannels, tasks)
+	DispatchPlatformUpdate(context.Background(), "batch-plugin", taskChannels)
 	assert.Equal(t, 1, batch.batchCalls)
 	assert.Equal(t, 0, batch.fetchCount())
 	var persisted model.Task
@@ -308,11 +302,11 @@ func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
 
 	perTask := &taskPollingFetchAdaptor{}
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return perTask }
-	DispatchPlatformUpdate(context.Background(), "per-task-plugin", taskChannels, tasks)
+	DispatchPlatformUpdate(context.Background(), "per-task-plugin", taskChannels)
 	assert.Equal(t, 1, perTask.fetchCount())
 
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return nil }
-	assert.NotPanics(t, func() { DispatchPlatformUpdate(context.Background(), "missing-plugin", taskChannels, tasks) })
+	assert.NotPanics(t, func() { DispatchPlatformUpdate(context.Background(), "missing-plugin", taskChannels) })
 	GetTaskAdaptorFunc = previousFactory
 }
 
@@ -367,10 +361,9 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 				UsageFacts: map[string]any{"units": testCase.units},
 			}}
 			adaptor := &batchPollingAdaptor{results: map[string]*BatchTaskResult{upstreamID: result}}
-			taskIDs := []string{upstreamID}
-			taskMap := map[string]*model.Task{upstreamID: task}
+			taskChannels := map[int][]*model.Task{channelID: {task}}
 
-			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: taskIDs}, taskMap))
+			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, taskChannels))
 
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
@@ -389,7 +382,7 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 			}
 
 			// A duplicate terminal response must not settle the same task twice.
-			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: taskIDs}, taskMap))
+			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, taskChannels))
 			assert.Equal(t, initialQuota+(preConsumedQuota-testCase.actualQuota), getUserQuota(t, userID))
 			assert.Equal(t, int64(1), countLogs(t))
 		})
@@ -431,7 +424,7 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 			UsageFacts: map[string]any{"units": float64(5)},
 		}},
 	}}
-	require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: {upstreamID}}, map[string]*model.Task{upstreamID: task}))
+	require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]*model.Task{channelID: {task}}))
 
 	var persisted model.Task
 	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
@@ -474,7 +467,7 @@ func TestUpdateBatchTasksRefundsFailedTaskWithoutUsageSettlement(t *testing.T) {
 	adaptor := &batchPollingAdaptor{results: map[string]*BatchTaskResult{
 		upstreamID: {TaskInfo: relaycommon.TaskInfo{TaskID: upstreamID, Status: model.TaskStatusFailure, Reason: "upstream failed", TotalTokens: 123}},
 	}}
-	require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: {upstreamID}}, map[string]*model.Task{upstreamID: task}))
+	require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]*model.Task{channelID: {task}}))
 
 	assert.Equal(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain+preConsumedQuota, getTokenRemainQuota(t, tokenID))
@@ -499,14 +492,8 @@ func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		channelID: {
-			first.GetUpstreamTaskID(),
-			second.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		first.GetUpstreamTaskID():  first,
-		second.GetUpstreamTaskID(): second,
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{
+		channelID: {first, second},
 	})
 
 	require.NoError(t, err)
@@ -533,20 +520,9 @@ func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		firstChannelID: {
-			firstChannelFirst.GetUpstreamTaskID(),
-			firstChannelSecond.GetUpstreamTaskID(),
-		},
-		secondChannelID: {
-			secondChannelFirst.GetUpstreamTaskID(),
-			secondChannelSecond.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		firstChannelFirst.GetUpstreamTaskID():   firstChannelFirst,
-		firstChannelSecond.GetUpstreamTaskID():  firstChannelSecond,
-		secondChannelFirst.GetUpstreamTaskID():  secondChannelFirst,
-		secondChannelSecond.GetUpstreamTaskID(): secondChannelSecond,
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{
+		firstChannelID:  {firstChannelFirst, firstChannelSecond},
+		secondChannelID: {secondChannelFirst, secondChannelSecond},
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -589,18 +565,9 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	gopool.Go(func() {
-		errCh <- UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), map[int][]string{
-			slowChannelID: {
-				slowID,
-			},
-			fastChannelID: {
-				fastFirstID,
-				fastSecondID,
-			},
-		}, map[string]*model.Task{
-			slowID:       slowTask,
-			fastFirstID:  fastFirst,
-			fastSecondID: fastSecond,
+		errCh <- UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), map[int][]*model.Task{
+			slowChannelID: {slowTask},
+			fastChannelID: {fastFirst, fastSecond},
 		})
 	})
 	/* APIDUO:log-rotation-race:END */
@@ -651,20 +618,9 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		sleepyChannelID: {
-			sleepyFirst.GetUpstreamTaskID(),
-			sleepySecond.GetUpstreamTaskID(),
-		},
-		fastChannelID: {
-			fastFirst.GetUpstreamTaskID(),
-			fastSecond.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		sleepyFirst.GetUpstreamTaskID():  sleepyFirst,
-		sleepySecond.GetUpstreamTaskID(): sleepySecond,
-		fastFirst.GetUpstreamTaskID():    fastFirst,
-		fastSecond.GetUpstreamTaskID():   fastSecond,
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{
+		sleepyChannelID: {sleepyFirst, sleepySecond},
+		fastChannelID:   {fastFirst, fastSecond},
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -715,12 +671,8 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []string{upstreamTaskID}, map[string]*model.Task{
-		upstreamTaskID: &firstPollTask,
-	}))
-	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []string{upstreamTaskID}, map[string]*model.Task{
-		upstreamTaskID: &staleSecondPollTask,
-	}))
+	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []*model.Task{&firstPollTask}))
+	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []*model.Task{&staleSecondPollTask}))
 
 	var reloaded model.Task
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
@@ -757,6 +709,100 @@ func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
 	assert.Equal(t, initialQuota, getUserQuota(t, userID))
 	assert.Equal(t, taskQuota, getTaskQuota(t, task.ID))
 	assert.Equal(t, int64(0), countLogs(t))
+}
+
+func TestPollingMissingUpstreamIDWithoutBillingContext(t *testing.T) {
+	previousLimit, previousFactory := constant.TaskQueryLimit, GetTaskAdaptorFunc
+	previousTimeout := constant.TaskTimeoutMinutes
+	constant.TaskTimeoutMinutes = 0 // Exercise the missing-ID path even for historical rows.
+	t.Cleanup(func() { constant.TaskTimeoutMinutes = previousTimeout })
+	constant.TaskQueryLimit = 1
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return nil }
+	t.Cleanup(func() { constant.TaskQueryLimit, GetTaskAdaptorFunc = previousLimit, previousFactory })
+
+	for _, tc := range []struct {
+		name       string
+		submitTime int64
+		reserved   int
+		refund     int
+		reason     string
+	}{
+		{"with precharge", model.TaskRefundLegacyCutoff, 100, 100, "Missing upstream task ID"},
+		{"without precharge", common.GetTimestamp(), 0, 0, "Missing upstream task ID"},
+		{"historical precharge", model.TaskRefundLegacyCutoff - 1, 100, 0, "Task timed out (a task left by the old system is not refunded; contact the administrator)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const userID, startingBalance = 529, 700
+			seedUser(t, userID, startingBalance-tc.reserved)
+			task := &model.Task{
+				Platform:   "kling",
+				Action:     constant.TaskActionTextToVideo,
+				Status:     model.TaskStatusInProgress,
+				SubmitTime: tc.submitTime,
+				UserId:     userID,
+				Quota:      tc.reserved,
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+
+			summary := RunTaskPollingOnce(t.Context(), nil)
+			assert.Equal(t, 1, summary.NullTasksFailed)
+			var stored model.Task
+			require.NoError(t, model.DB.First(&stored, task.ID).Error)
+			assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+			assert.Equal(t, tc.reason, stored.FailReason)
+			assert.Zero(t, stored.Quota)
+			assert.Equal(t, startingBalance-tc.reserved+tc.refund, getUserQuota(t, userID))
+			if tc.refund == 0 {
+				assert.Zero(t, countLogs(t))
+				return
+			}
+			require.EqualValues(t, 1, countLogs(t))
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, model.LogTypeRefund, log.Type)
+			assert.Equal(t, tc.refund, log.Quota)
+		})
+	}
+}
+
+func TestPollingSettlementWithoutAdaptorKeepsPrecharge(t *testing.T) {
+	task := &model.Task{Status: model.TaskStatusSuccess, Quota: 100}
+	settled := settleTaskBillingOnComplete(t.Context(), nil, task, &relaycommon.TaskInfo{})
+	assert.False(t, settled)
+	assert.Equal(t, 100, task.Quota)
+}
+
+func TestReportedPollingFailureHonorsLegacyCutoff(t *testing.T) {
+	for _, mode := range []string{"batch", "per_task"} {
+		t.Run(mode, func(t *testing.T) {
+			truncate(t)
+			const userID, reserved = 540, 100
+			seedUser(t, userID, 600)
+			task := makeTask(userID, 100, reserved, 0, BillingSourceWallet, 0)
+			task.SubmitTime = model.TaskRefundLegacyCutoff - 1
+			task.PrivateData.PendingFailureAt = task.SubmitTime
+			require.NoError(t, model.DB.Create(task).Error)
+			result := relaycommon.TaskInfo{Status: model.TaskStatusFailure, Reason: "upstream failed"}
+			if mode == "batch" {
+				adaptor := &scriptedBatchPollingAdaptor{results: map[string]*BatchTaskResult{
+					task.TaskID: {TaskInfo: result, SubmitTime: model.TaskRefundLegacyCutoff},
+				}}
+				require.NoError(t, pollTaskBatch(t.Context(), adaptor, task.ChannelId, "", "", "", []*model.Task{task}))
+			} else {
+				adaptor := &scriptedPollingAdaptor{parse: &result}
+				ch := &model.Channel{Id: task.ChannelId, Type: constant.ChannelTypeKling}
+				require.NoError(t, updateVideoSingleTask(t.Context(), adaptor, ch, task))
+			}
+			var stored model.Task
+			require.NoError(t, model.DB.First(&stored, task.ID).Error)
+			assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+			assert.Contains(t, stored.FailReason, "old system")
+			assert.Zero(t, stored.Quota)
+			assert.Equal(t, 600, getUserQuota(t, userID))
+			assert.Zero(t, countLogs(t))
+		})
+	}
 }
 
 func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
@@ -966,14 +1012,287 @@ type scriptedBatchPollingAdaptor struct {
 }
 
 func (a *scriptedBatchPollingAdaptor) FetchMode() string { return "batch" }
-func (a *scriptedBatchPollingAdaptor) FetchBatchTasks(string, string, []*model.Task, string) (*http.Response, error) {
-	return a.FetchTask("", "", nil, "")
+func (a *scriptedBatchPollingAdaptor) FetchBatchTasks(_ string, key string, _ []*model.Task, _ string) (*http.Response, error) {
+	return a.FetchTask("", key, nil, "")
 }
 func (a *scriptedBatchPollingAdaptor) ParseBatchResult([]*model.Task, *http.Response, []byte) (map[string]*BatchTaskResult, error) {
 	if a.parseErr != nil {
 		return nil, a.parseErr
 	}
 	return a.results, nil
+}
+
+type channelResultPollingAdaptor struct {
+	scriptedBatchPollingAdaptor
+	mode string
+}
+
+func (a *channelResultPollingAdaptor) FetchMode() string { return a.mode }
+
+func (a *channelResultPollingAdaptor) Init(info *relaycommon.RelayInfo) {
+	result := relaycommon.TaskInfo{TaskID: "shared-id", Status: model.TaskStatusSuccess, Url: info.ChannelBaseUrl + "/result.mp4"}
+	a.parse = &result
+	a.results = map[string]*BatchTaskResult{result.TaskID: {TaskInfo: result}}
+}
+
+type httpBatchPollingAdaptor struct{ batchPollingAdaptor }
+
+func (*httpBatchPollingAdaptor) FetchBatchTasks(baseURL, key string, tasks []*model.Task, _ string) (*http.Response, error) {
+	ids := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, task.GetUpstreamTaskID())
+	}
+	req, err := http.NewRequest(http.MethodPost, baseURL, strings.NewReader(strings.Join(ids, ",")))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	return http.DefaultClient.Do(req)
+}
+
+func (*httpBatchPollingAdaptor) ParseBatchResult(_ []*model.Task, _ *http.Response, body []byte) (map[string]*BatchTaskResult, error) {
+	var results map[string]*BatchTaskResult
+	err := common.Unmarshal(body, &results)
+	return results, err
+}
+
+func TestBatchPollingIsolatesSubmissionKeys(t *testing.T) {
+	useTaskRefundDatabase(t)
+	var headers []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		headers = append(headers, header)
+		ids, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		wantIDs := "shared"
+		if header == "Bearer key-one" {
+			wantIDs = "shared,another"
+		}
+		assert.Equal(t, wantIDs, string(ids))
+		progress := map[string]string{"Bearer key-one": "40%", "Bearer key-two": "80%"}[header]
+		body, err := common.Marshal(map[string]*BatchTaskResult{
+			"shared": {TaskInfo: relaycommon.TaskInfo{Status: model.TaskStatusInProgress, Progress: progress}},
+		})
+		assert.NoError(t, err)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+	channel := &model.Channel{Type: constant.ChannelTypeSunoAPI, Key: "key-one\nkey-two", BaseURL: &server.URL}
+	channel.ChannelInfo.IsMultiKey = true
+	require.NoError(t, model.DB.Create(channel).Error)
+	first := seedPollingTask(t, channel.Id, "public-one", "shared")
+	first.PrivateData.UpstreamKey = "key-one"
+	first.PrivateData.MultiKeyFingerprint = model.MultiKeyFingerprint("key-one")
+	require.NoError(t, model.DB.Save(first).Error)
+	second := seedPollingTask(t, channel.Id, "public-two", "shared")
+	second.PrivateData.MultiKeyFingerprint = model.MultiKeyFingerprint("key-two")
+	require.NoError(t, model.DB.Save(second).Error)
+	third := seedPollingTask(t, channel.Id, "public-three", "another")
+	third.PrivateData.UpstreamKey = "retired"
+	third.PrivateData.UpstreamKeyAt = time.Now().Add(-25 * time.Hour).Unix()
+	third.PrivateData.MultiKeyFingerprint = model.MultiKeyFingerprint("key-one")
+	require.NoError(t, model.DB.Save(third).Error)
+
+	require.NoError(t, updateBatchTasks(t.Context(), &httpBatchPollingAdaptor{}, channel.Id, model.GetAllUnFinishSyncTasks(3)))
+	server.Close()
+	assert.ElementsMatch(t, []string{"Bearer key-one", "Bearer key-two"}, headers)
+	for task, progress := range map[*model.Task]string{first: "40%", second: "80%"} {
+		var stored model.Task
+		require.NoError(t, model.DB.First(&stored, task.ID).Error)
+		assert.Equal(t, progress, stored.Progress, task.TaskID)
+	}
+}
+
+func TestBatchPollingKeepsAccountAndFallbackCredentials(t *testing.T) {
+	truncate(t)
+	channel := &model.Channel{Key: "account-one-config\naccount-two-config"}
+	require.NoError(t, model.DB.Create(channel).Error)
+	var tasks []*model.Task
+	for _, row := range []struct{ id, account, key string }{
+		{"one", "account-one", "old-one"}, {"two", "account-two", "old-two"},
+		{"three", "account-one", "new-one"}, {"unbound", "", ""},
+	} {
+		task := seedPollingTask(t, channel.Id, row.id, row.id)
+		task.PrivateData.CredentialAccount = row.account
+		task.PrivateData.UpstreamKey = row.key
+		tasks = append(tasks, task)
+	}
+	adaptor := &scriptedBatchPollingAdaptor{}
+	require.NoError(t, updateBatchTasks(t.Context(), adaptor, channel.Id, tasks))
+	assert.Equal(t, []string{channel.Key, channel.Key, channel.Key}, adaptor.gotKeys)
+}
+
+func TestBatchPollingUnavailableCredentials(t *testing.T) {
+	db := useTaskRefundDatabase(t)
+	const quota = 900
+	ch := &model.Channel{Key: "active-one\nactive-two"}
+	ch.ChannelInfo.IsMultiKey = true
+	require.NoError(t, db.Create(ch).Error)
+	seedUser(t, 1, 5000)
+	seedChargedAccounting(t, 1, ch.Id, 0, quota*2, 2)
+	adaptor := &scriptedBatchPollingAdaptor{}
+	for i, key := range []string{"expired", ""} {
+		task := makeTask(1, ch.Id, quota, 0, BillingSourceWallet, 0)
+		task.SubmitTime = model.TaskRefundLegacyCutoff - int64(i)
+		task.PrivateData.UpstreamKey = key
+		task.PrivateData.UpstreamKeyAt = time.Now().Add(-25 * time.Hour).Unix()
+		require.NoError(t, db.Create(task).Error)
+		require.NoError(t, updateBatchTasks(t.Context(), adaptor, ch.Id, []*model.Task{task}))
+		var stored model.Task
+		require.NoError(t, db.First(&stored, task.ID).Error)
+		assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+		if i == 0 {
+			assert.Contains(t, stored.FailReason, "credential")
+		}
+		assert.Zero(t, stored.Quota)
+	}
+	assert.Empty(t, adaptor.gotKeys)
+	assert.Equal(t, 5000+quota, getUserQuota(t, 1))
+	assert.EqualValues(t, quota, getChannelUsedQuota(t, ch.Id))
+	assert.EqualValues(t, 1, countLogs(t))
+}
+
+func TestSingleTaskPollingRefusesSubstitutedCredential(t *testing.T) {
+	db := useTaskRefundDatabase(t)
+	const quota = 900
+	ch := &model.Channel{Key: "active-one\nactive-two"}
+	ch.ChannelInfo.IsMultiKey = true
+	require.NoError(t, db.Create(ch).Error)
+	seedUser(t, 1, 5000)
+	seedChargedAccounting(t, 1, ch.Id, 0, quota, 1)
+
+	task := makeTask(1, ch.Id, quota, 0, BillingSourceWallet, 0)
+	task.Status = model.TaskStatusInProgress
+	// The credential that submitted this task is no longer in the list. Falling
+	// back to "some other key" would query another account's namespace and then
+	// fail the task on a 404.
+	task.PrivateData.MultiKeyFingerprint = model.MultiKeyFingerprint("retired-key")
+	require.NoError(t, db.Create(task).Error)
+
+	adaptor := &scriptedPollingAdaptor{}
+	require.NoError(t, updateVideoSingleTask(t.Context(), adaptor, ch, task))
+	assert.Empty(t, adaptor.gotKeys, "must not substitute another credential")
+
+	var stored model.Task
+	require.NoError(t, db.First(&stored, task.ID).Error)
+	assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+	assert.Contains(t, stored.FailReason, "credential")
+	assert.Zero(t, stored.Quota)
+	assert.Equal(t, 5000+quota, getUserQuota(t, 1))
+}
+
+func TestBatchPollPreservesLocalRefundDate(t *testing.T) {
+	db := useTaskRefundDatabase(t)
+	const quota = 900
+	seedUser(t, 1, 5000)
+	seedChannel(t, 1)
+	seedChargedAccounting(t, 1, 1, 0, quota*3, 3)
+	for _, tc := range []struct {
+		local, upstream, want int64
+	}{
+		{model.TaskRefundLegacyCutoff - 1, model.TaskRefundLegacyCutoff, model.TaskRefundLegacyCutoff - 1},
+		{model.TaskRefundLegacyCutoff, model.TaskRefundLegacyCutoff - 1, model.TaskRefundLegacyCutoff},
+		{0, model.TaskRefundLegacyCutoff - 1, model.TaskRefundLegacyCutoff - 1},
+	} {
+		task := makeTask(1, 1, quota, 0, BillingSourceWallet, 0)
+		task.SubmitTime = tc.local
+		require.NoError(t, db.Create(task).Error)
+		result := &BatchTaskResult{SubmitTime: tc.upstream, TaskInfo: relaycommon.TaskInfo{Status: model.TaskStatusInProgress}}
+		adaptor := &batchPollingAdaptor{results: map[string]*BatchTaskResult{task.GetUpstreamTaskID(): result}}
+		before := getUserQuota(t, 1)
+		stale := *task
+		for _, status := range []string{model.TaskStatusInProgress, model.TaskStatusFailure} {
+			result.TaskInfo.Status = status
+			require.NoError(t, pollTaskBatch(t.Context(), adaptor, 1, "", "", "", []*model.Task{task}))
+			require.NoError(t, db.First(task, task.ID).Error)
+			assert.Equal(t, tc.want, task.SubmitTime)
+			if tc.local == 0 && status == model.TaskStatusInProgress {
+				// A second poll started before the first one filled the local date.
+				racing := &batchPollingAdaptor{results: map[string]*BatchTaskResult{task.GetUpstreamTaskID(): {
+					SubmitTime: model.TaskRefundLegacyCutoff, TaskInfo: relaycommon.TaskInfo{Status: model.TaskStatusFailure},
+				}}}
+				require.NoError(t, pollTaskBatch(t.Context(), racing, 1, "", "", "", []*model.Task{&stale}))
+				require.NoError(t, db.First(task, task.ID).Error)
+				assert.Equal(t, tc.want, task.SubmitTime)
+				assert.EqualValues(t, model.TaskStatusInProgress, task.Status)
+			}
+		}
+		wantQuota := before
+		if tc.want >= model.TaskRefundLegacyCutoff {
+			wantQuota += quota
+		}
+		assert.Equal(t, wantQuota, getUserQuota(t, 1))
+	}
+}
+
+func TestBatchPollingKeepsFirstDuplicate(t *testing.T) {
+	for _, statusCode := range []int{http.StatusOK, http.StatusNotFound} {
+		t.Run(http.StatusText(statusCode), func(t *testing.T) {
+			truncate(t)
+			first := seedPollingTask(t, 100, "public-first", "shared")
+			second := seedPollingTask(t, 100, "public-dropped", "shared")
+			adaptor := &scriptedBatchPollingAdaptor{scriptedPollingAdaptor: scriptedPollingAdaptor{statusCode: statusCode},
+				results: map[string]*BatchTaskResult{"shared": {TaskInfo: relaycommon.TaskInfo{Status: model.TaskStatusSuccess}}}}
+
+			var logs bytes.Buffer
+			common.LogWriterMu.Lock()
+			oldWriter := gin.DefaultErrorWriter
+			gin.DefaultErrorWriter = &logs
+			common.LogWriterMu.Unlock()
+			t.Cleanup(func() {
+				common.LogWriterMu.Lock()
+				gin.DefaultErrorWriter = oldWriter
+				common.LogWriterMu.Unlock()
+			})
+			require.NoError(t, pollTaskBatch(t.Context(), adaptor, 100, "", "key", "", []*model.Task{first, second}))
+			assert.Regexp(t, `\[WARN\][^\n]*duplicate[^\n]*public-dropped`, logs.String())
+			var storedFirst, storedSecond model.Task
+			require.NoError(t, model.DB.First(&storedFirst, first.ID).Error)
+			require.NoError(t, model.DB.First(&storedSecond, second.ID).Error)
+			if statusCode == http.StatusOK {
+				assert.EqualValues(t, model.TaskStatusSuccess, storedFirst.Status)
+			} else {
+				assert.EqualValues(t, model.TaskStatusFailure, storedFirst.Status)
+			}
+			assert.EqualValues(t, model.TaskStatusInProgress, storedSecond.Status)
+			assert.Equal(t, "30%", storedSecond.Progress)
+		})
+	}
+}
+
+func TestRunTaskPollingOnceIsolatesSharedUpstreamID(t *testing.T) {
+	previousLimit, previousFactory := constant.TaskQueryLimit, GetTaskAdaptorFunc
+	constant.TaskQueryLimit = 2
+	t.Cleanup(func() { constant.TaskQueryLimit, GetTaskAdaptorFunc = previousLimit, previousFactory })
+	for _, mode := range []string{"batch", "per_task"} {
+		t.Run(mode, func(t *testing.T) {
+			truncate(t)
+			GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return &channelResultPollingAdaptor{mode: mode} }
+			expectedURLs := make(map[int64]string)
+			for _, name := range []string{"first", "second"} {
+				base := "https://" + name + ".example"
+				channel := &model.Channel{Type: constant.ChannelTypeKling, BaseURL: &base, Key: "sk-change-me", Status: common.ChannelStatusEnabled}
+				require.NoError(t, model.DB.Create(channel).Error)
+				task := &model.Task{
+					TaskID: "public-" + name, Platform: "kling", ChannelId: channel.Id,
+					Status: model.TaskStatusSubmitted, SubmitTime: time.Now().Unix(),
+					PrivateData: model.TaskPrivateData{UpstreamTaskID: "shared-id"},
+				}
+				require.NoError(t, model.DB.Create(task).Error)
+				expectedURLs[task.ID] = base + "/result.mp4"
+			}
+
+			summary := RunTaskPollingOnce(t.Context(), nil)
+			require.Equal(t, 2, summary.UnfinishedTasks)
+			require.Equal(t, 1, summary.PlatformsScanned)
+			for id, url := range expectedURLs {
+				var stored model.Task
+				require.NoError(t, model.DB.First(&stored, id).Error)
+				assert.EqualValues(t, model.TaskStatusSuccess, stored.Status, stored.TaskID)
+				assert.Equal(t, url, stored.GetResultURL(), stored.TaskID)
+			}
+		})
+	}
 }
 
 func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
@@ -1103,9 +1422,7 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			require.NoError(t, model.DB.Create(task).Error)
 
 			adaptor := &scriptedPollingAdaptor{statusCode: testCase.statusCode, fetchErr: testCase.fetchErr, parse: testCase.parse, parseErr: testCase.parseErr}
-			require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-				task.GetUpstreamTaskID(): task,
-			}))
+			require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
@@ -1164,9 +1481,7 @@ func TestUpdateVideoSingleTaskUsesBoundMultiKey(t *testing.T) {
 	require.NoError(t, model.DB.Create(task).Error)
 
 	adaptor := &scriptedPollingAdaptor{statusCode: http.StatusOK}
-	require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-		task.GetUpstreamTaskID(): task,
-	}))
+	require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 
 	require.Len(t, adaptor.gotKeys, 1)
 	assert.Equal(t, "sk-key-two", adaptor.gotKeys[0])
@@ -1194,9 +1509,7 @@ func TestUpdateVideoSingleTaskKeepsSingleKey(t *testing.T) {
 	require.NoError(t, model.DB.Create(task).Error)
 
 	adaptor := &scriptedPollingAdaptor{statusCode: http.StatusOK}
-	require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-		task.GetUpstreamTaskID(): task,
-	}))
+	require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 
 	require.Len(t, adaptor.gotKeys, 1)
 	assert.Equal(t, "sk-only-key", adaptor.gotKeys[0])
@@ -1264,7 +1577,7 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 				}
 			}
 
-			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: {upstreamID}}, map[string]*model.Task{upstreamID: task}))
+			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]*model.Task{channelID: {task}}))
 
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
@@ -1314,9 +1627,7 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	}
 	poll := func(task *model.Task, status model.TaskStatus) {
 		adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{Status: string(status), Url: "https://cdn.example.com/v.mp4"}}
-		require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-			task.GetUpstreamTaskID(): task,
-		}))
+		require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 	}
 
 	task := newTask("report_once", true)
@@ -1369,3 +1680,137 @@ func TestRecordPollFailureIgnoresCallerCancellation(t *testing.T) {
 }
 
 // APIDUO:sync-bridge-budget:END
+
+func TestPollingMissingIDsRefundOnlyCASWinner(t *testing.T) {
+	truncate(t)
+	previousLimit := constant.TaskQueryLimit
+	constant.TaskQueryLimit = 4
+	t.Cleanup(func() { constant.TaskQueryLimit = previousLimit })
+	const userID, reserved = 528, 100
+	seedUser(t, userID, 600)
+	seedTaskPollingChannel(t, 9876, true)
+	previousFactory := GetTaskAdaptorFunc
+	GetTaskAdaptorFunc = func(platform constant.TaskPlatform) TaskPollingAdaptor {
+		if platform == "batch" {
+			return &batchPollingAdaptor{}
+		}
+		return &scriptedPollingAdaptor{}
+	}
+	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
+
+	var tasks []*model.Task
+	for _, entry := range []struct{ platform, upstreamID string }{
+		{"single", ""}, {"single", ""}, {"single", "single-id"}, {"batch", "batch-id"},
+	} {
+		task := makeTask(userID, 9876, reserved, 0, BillingSourceWallet, 0)
+		task.Platform = constant.TaskPlatform(entry.platform)
+		task.TaskID = entry.upstreamID
+		task.SubmitTime = common.GetTimestamp()
+		require.NoError(t, model.DB.Create(task).Error)
+		tasks = append(tasks, task)
+	}
+	// The progress callback runs after the poller reads its unfinished rows.
+	summary := RunTaskPollingOnce(t.Context(), func(processed, total int) {
+		if processed == 0 {
+			tasks[1].Status = model.TaskStatusSuccess
+			won, err := tasks[1].UpdateWithStatus(model.TaskStatusInProgress)
+			require.NoError(t, err)
+			require.True(t, won)
+		}
+	})
+
+	assert.Equal(t, 1, summary.NullTasksFailed)
+	for i, want := range []model.TaskStatus{model.TaskStatusFailure, model.TaskStatusSuccess, model.TaskStatusInProgress, model.TaskStatusInProgress} {
+		var stored model.Task
+		require.NoError(t, model.DB.First(&stored, tasks[i].ID).Error)
+		assert.Equal(t, want, stored.Status)
+		if want == model.TaskStatusFailure {
+			assert.Zero(t, stored.Quota)
+		} else {
+			assert.Equal(t, reserved, stored.Quota)
+		}
+	}
+	assert.Equal(t, 700, getUserQuota(t, userID))
+	assert.Equal(t, int64(1), countLogs(t))
+}
+
+func TestPollingConfirmsChannelDeletionBeforeRefund(t *testing.T) {
+	for _, mode := range []string{"batch", "per_task"} {
+		t.Run(mode, func(t *testing.T) {
+			db := useProviderPluginDatabase(t)
+			require.NoError(t, db.AutoMigrate(&model.Task{}, &model.Log{}))
+			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.Task{}, &model.Log{})) })
+			const userID, channelID, reserved = 630, 4630, 75
+			seedUser(t, userID, 600)
+			seedTaskPollingChannel(t, channelID, true)
+			seedTaskPollingChannel(t, channelID+1, true)
+			var tasks []*model.Task
+			for _, name := range []string{"current", "historical", "stale"} {
+				task := makeTask(userID, channelID, reserved, 0, BillingSourceWallet, 0)
+				task.TaskID = name
+				task.SubmitTime = model.TaskRefundLegacyCutoff
+				if name == "historical" {
+					task.SubmitTime--
+				}
+				require.NoError(t, db.Create(task).Error)
+				tasks = append(tasks, task)
+			}
+			healthy := seedPollingTask(t, channelID+1, "healthy", "healthy-upstream")
+			firstWindow := model.GetAllUnFinishSyncTasks(3)
+			require.Len(t, firstWindow, 3)
+			assert.Equal(t, tasks[2].ID, firstWindow[2].ID)
+
+			common.MemoryCacheEnabled = true // The database has the channel but the cache does not.
+			poll := func() error {
+				if mode == "batch" {
+					return updateBatchTasks(t.Context(), nil, channelID, firstWindow)
+				}
+				return updateVideoTasks(t.Context(), "kling", channelID, firstWindow)
+			}
+			require.Error(t, poll(), "a cache miss alone must be retried")
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			model.DB = db.WithContext(ctx)
+			err := poll()
+			model.DB = db
+			assert.ErrorIs(t, err, context.Canceled, "return the database probe error")
+			assert.EqualValues(t, 0, countLogs(t))
+			assert.Equal(t, 600, getUserQuota(t, userID))
+			retry := model.GetAllUnFinishSyncTasks(1)
+			require.Len(t, retry, 1)
+			assert.Equal(t, tasks[0].ID, retry[0].ID)
+
+			require.NoError(t, db.Delete(&model.Channel{}, channelID).Error)
+			tasks[2].Status = model.TaskStatusSuccess
+			won, err := tasks[2].UpdateWithStatus(model.TaskStatusInProgress)
+			require.NoError(t, err)
+			require.True(t, won)
+			require.NoError(t, poll())
+			for i, task := range tasks {
+				var stored model.Task
+				require.NoError(t, db.First(&stored, task.ID).Error)
+				if i == 2 {
+					assert.EqualValues(t, model.TaskStatusSuccess, stored.Status)
+					assert.Equal(t, reserved, stored.Quota)
+					continue
+				}
+				assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+				assert.Zero(t, stored.Quota)
+				if i == 0 {
+					assert.Equal(t, "the channel was deleted", stored.FailReason)
+				} else {
+					assert.Contains(t, stored.FailReason, "old system")
+				}
+			}
+			assert.Equal(t, 600+reserved, getUserQuota(t, userID))
+			require.EqualValues(t, 1, countLogs(t))
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, model.LogTypeRefund, log.Type)
+			assert.Equal(t, reserved, log.Quota)
+			next := model.GetAllUnFinishSyncTasks(3)
+			require.Len(t, next, 1)
+			assert.Equal(t, healthy.ID, next[0].ID)
+		})
+	}
+}

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, Copy } from 'lucide-react'
-import { type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils'
 
 interface CopyButtonProps {
   value: string
+  disabled?: boolean
   children?: ReactNode
   className?: string
   iconClassName?: string
@@ -43,6 +44,7 @@ interface CopyButtonProps {
 
 export function CopyButton({
   value,
+  disabled,
   children,
   className,
   iconClassName,
@@ -64,6 +66,7 @@ export function CopyButton({
     <Button
       variant={variant}
       size={size}
+      disabled={disabled}
       className={cn('shrink-0', className)}
       onClick={() => copyToClipboard(value)}
       aria-label={isCopied ? copiedAriaLabel : resolvedAriaLabel}
@@ -80,7 +83,7 @@ export function CopyButton({
   if (tooltip || successTooltip) {
     return (
       <Tooltip>
-        <TooltipTrigger render={button}></TooltipTrigger>
+        <TooltipTrigger render={button} />
         <TooltipContent>
           <p>{isCopied ? resolvedSuccessTooltip : resolvedTooltip}</p>
         </TooltipContent>

@@ -19,6 +19,10 @@ fi
 
 if [ -f .env ]; then
     echo ".env 已存在，不覆盖。要重建请先备份并删除 .env。" >&2
+    if grep -q 'CHANGE_ME' .env; then
+        echo ".env 里还有 CHANGE_ME 占位值，拒绝启动。先改掉或用 deploy.sh 重新生成。" >&2
+        exit 1
+    fi
 else
     umask 077
     gen() { openssl rand -hex 24; }
@@ -41,9 +45,16 @@ fi
 
 mkdir -p /run/pandawiki data
 
+ADMIN_PORT_VALUE="$(grep '^ADMIN_PORT=' .env | cut -d= -f2- | tr -d '[:space:]')"
+ADMIN_PORT_VALUE="${ADMIN_PORT_VALUE:-2443}"
+if [ "$ADMIN_PORT_VALUE" != "2443" ]; then
+    echo "警告：ADMIN_PORT=${ADMIN_PORT_VALUE}，而 nginx.conf.example 的上游写的是 2443；" >&2
+    echo "      反代前先把它改成同一个端口。" >&2
+fi
+
 if command -v ss >/dev/null 2>&1; then
-    if ss -lntp | grep -q ':2443 '; then
-        echo "2443 已被占用，先停掉占用进程。" >&2
+    if ss -lntp | grep -q ":${ADMIN_PORT_VALUE} "; then
+        echo "${ADMIN_PORT_VALUE} 已被占用，先停掉占用进程。" >&2
         exit 1
     fi
     if ss -lntp | grep -qE ':(80|443) '; then
@@ -58,10 +69,10 @@ echo "拉取 12 个镜像（首次约 1–2 GB）…"
 docker compose pull
 docker compose up -d
 
-echo "等待 127.0.0.1:2443…"
+echo "等待 127.0.0.1:${ADMIN_PORT_VALUE}…"
 ok=0
 for _ in $(seq 1 60); do
-    if curl -fsS -o /dev/null http://127.0.0.1:2443/; then ok=1; break; fi
+    if curl -fsS -o /dev/null "http://127.0.0.1:${ADMIN_PORT_VALUE}/"; then ok=1; break; fi
     sleep 2
 done
 if [ "$ok" -ne 1 ]; then
@@ -70,8 +81,11 @@ if [ "$ok" -ne 1 ]; then
 fi
 
 echo
-echo "OK  http://127.0.0.1:2443/"
-echo "admin 密码：$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-)"
+echo "OK  http://127.0.0.1:${ADMIN_PORT_VALUE}/"
+echo "admin 密码在 .env 的 ADMIN_PASSWORD（不在终端回显，避免留在日志里）"
+echo
+echo "注意：首页能打开不等于可用。12 个容器里只有 postgres 有健康检查，"
+echo "      导入、检索、IM 回调都要按 README §7 再验一遍。"
 echo
 echo "下一步："
 echo "  1. 按 nginx.conf.example 反代到公网域名（2443 不要直接暴露）"

@@ -2,16 +2,119 @@ package service
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestApiduoLocalImageAsyncRotation(t *testing.T) {
+	// Run one dispatch pass without starting the process-wide background dispatcher.
+	if os.Getenv("TEST_LOCAL_IMAGE_ROTATION") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestApiduoLocalImageAsyncRotation$")
+		cmd.Env = append(os.Environ(), "TEST_LOCAL_IMAGE_ROTATION=1", "LOCAL_IMAGE_ASYNC_ENABLED=true")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	apiduoLocalImageAsyncKickOnce.Do(func() {})
+
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path == "/b" {
+			http.Error(w, "generation failed", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(upstream.Close)
+	useTaskRefundDatabase(t)
+	channels := []model.Channel{
+		{Name: "A", Type: constant.ChannelTypeOpenAI, BaseURL: &upstream.URL},
+		{Name: "B", Type: constant.ChannelTypeOpenAI, BaseURL: new(upstream.URL + "/b")},
+	}
+	for i := range channels {
+		ch := &channels[i]
+		ch.Models, ch.Group, ch.Status = "image", "default", common.ChannelStatusEnabled
+		ch.OtherSettings = `{"local_worker":{"concurrency":1}}`
+		require.NoError(t, model.DB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(model.DB))
+	}
+	common.MemoryCacheEnabled = true
+	model.InitChannelCache()
+	a, b := &channels[0], &channels[1]
+	LocalImageURLResolver = func(ch *model.Channel, _ string) (string, error) { return ch.GetBaseURL(), nil }
+	const quota = 300
+	seedUser(t, 7, 100)
+	info := &relaycommon.RelayInfo{
+		UserId: 7, UsingGroup: a.Group, OriginModelName: "image",
+		ChannelMeta:   &relaycommon.ChannelMeta{ChannelId: a.Id, UpstreamModelName: "image-a"},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: constant.TaskActionImageGeneration},
+	}
+	info.PriceData.Quota = quota
+	task := model.InitTask("local", info)
+	task.Quota, task.ExecutionMode = quota, model.TaskExecutionModeLocal
+	task.PrivateData.UpstreamKey, task.PrivateData.MultiKeyIndex = "sk-change-me", 2
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{OriginRequest: []byte(`{"model":"image"}`), UpstreamURL: upstream.URL}
+	require.NoError(t, task.Insert())
+	callLogTaskConsumption(t, info, task)
+	assert.EqualValues(t, quota, getChannelUsedQuota(t, a.Id))
+
+	t.Run("lost CAS preserves the worker's channel", func(t *testing.T) {
+		worker := *task
+		worker.Status, worker.StartTime = model.TaskStatusInProgress, 123
+		before := worker
+		before.PrivateData.Execution = new(*worker.PrivateData.Execution)
+		require.False(t, apiduoRotateLocalTask(t.Context(), &worker, a))
+		assert.Equal(t, before, worker)
+	})
+
+	require.True(t, apiduoLocalImageAsyncHoldChannel(b.Id, 2))
+	require.Equal(t, 1, RunLocalImageAsyncPass(t.Context(), 2))
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		apiduoLocalImageAsyncInFlightMu.Lock()
+		defer apiduoLocalImageAsyncInFlightMu.Unlock()
+		assert.Zero(c, apiduoLocalImageAsyncInFlight[a.Id])
+		assert.Equal(c, 1, apiduoLocalImageAsyncInFlight[b.Id])
+	}, 3*time.Second, time.Millisecond)
+	var stored model.Task
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.EqualValues(t, 1, requests.Load())
+	assert.Equal(t, b.Id, stored.ChannelId)
+	assert.Equal(t, a.Id, stored.PrivateData.BillingChannelId)
+	assert.Equal(t, model.TaskStatusNotStart, stored.Status)
+	require.NotNil(t, stored.PrivateData.Execution)
+	assert.Equal(t, []int{a.Id}, stored.PrivateData.Execution.TriedChannels)
+	assert.Equal(t, b.GetBaseURL(), stored.PrivateData.Execution.UpstreamURL)
+	require.True(t, apiduoClaimLocalTask(&stored))
+	apiduoRunLocalTask(t.Context(), &stored)
+	assert.EqualValues(t, 2, requests.Load())
+	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+	assert.Zero(t, getTaskQuota(t, task.ID))
+	assert.Equal(t, 100+quota, getUserQuota(t, info.UserId))
+	assert.Zero(t, getChannelUsedQuota(t, a.Id))
+	assert.Zero(t, getChannelUsedQuota(t, b.Id))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Equal(t, a.Id, log.ChannelId)
+}
 
 // Worker 里的一次 panic 不能带走进程：这条 goroutine 处理的是上游报文，
 // 一个 nil 解引用会连带打死网关上所有无关请求。

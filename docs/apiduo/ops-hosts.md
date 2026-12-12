@@ -4,25 +4,66 @@
 
 ## jieapi.com（core-1）
 
-- 入口 nginx → `upstream jieapi_apiduo`：`127.0.0.1:3002` 为主，core-3 `61.111.253.243:3003 backup`。
+- 入口 nginx → `upstream jieapi_apiduo`：`127.0.0.1:3002` 主，`127.0.0.1:3003 backup`（同机 standby，
+  `--profile local-standby`）。切流共 **3 处活引用**：本 upstream、`aapi.cn.conf` 的 `proxy_pass`、
+  `cn.jieapi.com.conf` 的 upstream（后两者有真实流量，必须一起切）。`0.apiduo-canary.conf` 里
+  `map $apiduo_split` 的 `"1"` 分支当前没有 `proxy_pass` 引用，是死配置。
+- core-3 备节点已下线，`61.111.253.243:3003` 的 backup 已注释。
 - 容器 `jieapi-apiduo` 跑后台任务（billing 出账、增长派生、保留期清理），`app.env` 在
   `/www/docker/apiduo/`。**`CRYPTO_SECRET` 与 `SESSION_SECRET` 不可换** —— 换了等于所有会话与密文作废。
-- core-3 是 slave（回库延迟 137 ms，只做灾难接管），另有 `cn.jieapi.com` / `aapi.cn` 两个入口；
-  **停它之前必须反查所有 nginx upstream**，别只看 jieapi.com。
+- 升级**禁止 stop-then-up**。无 schema 变更可走 `deploy/jieapi/rolling.sh <tag>`；**带 schema 变更
+  （新代码读新列）的版本不能先升备槽位**（slave 不迁移），顺序为「切流到旧版备槽 → 升主槽位跑迁移 →
+  回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
+  直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
+- 当前版本 `0.0.300`（2026-12-11）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`
+  （含 0.0.297：`docs/apiduo/jieapi-upgrade-0.0.297-2026-12-11.md`）。
+- **管理接口凭据在 jump**：`/root/.config/apiduo/pats.yml`（0600，由 auto-ansible 下发，勿手改）。
+  jieapi.com 的 `jump-pat`（user 1，含 `channel:sensitive_write`）**只允许 jump 出口 IP** 调用，
+  从本机或 core-1 直连会 403。改渠道用 `GET /api/channel/:id` → 改 `settings` → `PUT /api/channel/`，
+  只提交 `id/name/type/models/group/settings` 即可（`Updates` 忽略零值，密钥与 base_url 不提交就保持不变）。
+- 预演环境在 `/www/docker/apiduo-rehearsal/`：env `app-0296.env`，MySQL `jieapi_apiduo_rehearsal`、
+  CH `new_api_logs_rehearsal`、Redis db9、`127.0.0.1:3005`；容器 `apiduo-rehearsal`
+  （**必须 master + `UPDATE_TASK=false`**），`docker start` 即复用。预演报告：
+  `docs/apiduo/jieapi-upgrade-rehearsal-0.0.297-2026-12-11.md`（0.0.297 为当前目标版本）。
+
+## core-1 的 Langfuse（可观测性）
+
+- 单机栈：`langfuse-web` / `langfuse-worker` / `langfuse-clickhouse`（8123）/ `langfuse-postgres` /
+  `langfuse-redis`，web 在 `127.0.0.1:3100`；数据目录 `/www/docker/langfuse/`，env 在
+  `/www/docker/apiduo-langfuse*.env`。
+- 事件在 ClickHouse `langfuse.events_full`（原始负载）与 `events_core`（索引），**均按
+  `toYYYYMM(start_time)` 分区**；`traces`/`observations` 在 v4 基本为空。S3 事件桶
+  `langfuse-event` 从 **2026-12-01** 起才有对象（此前只进 CH）；媒体走 `oss.s3ai.cn` 的
+  `langfuse-media` 桶（本地 MinIO 另留有同名历史目录 238 MB）。
+- **按月清理**：`ALTER TABLE langfuse.events_full DROP PARTITION '202611'`。单分区 >50 GB 会被
+  `max_table_size_to_drop` 拦下，需临时 `touch /var/lib/clickhouse/flags/force_drop_table`
+  并在删完后立即移除（语句级 `SETTINGS max_table_size_to_drop=0` 在 26.8 上不生效）。
+  S3 侧按前缀删：`otel/apiduo-platform/YYYY/MM/`。
+- **容量**：2026-12 单月 `events_full` 约 546 GiB、`events_core` 8.3 GiB，增长约 50 GB/天，
+  项目 `retention_days` 为空（未启用自动保留）。不设保留策略约两周就会吃满磁盘。
 
 ## jieapi.cn（core-4）
 
 - `110.42.51.129`，容器 `jieapi-cn-apiduo`，目录 `/www/docker/apiduo-cn/`。
 - 数据：MySQL `jieapi-master-cn`、Redis db8、ClickHouse `new_api_logs`（同机 `clickhouse` 容器）。
-- nginx 单上游 `127.0.0.1:3000`，**没有备节点**：任何重建窗口都是必然 502（2026-11-24 升 0.0.226
-  实测 6 s / 22 条）。
+- nginx 单上游 `127.0.0.1:3000`。**compose 里其实有备槽位** `apiduo-standby`
+  （`profiles: ["local-standby"]`，`127.0.0.1:3002`，`NODE_TYPE=slave`，容器
+  `jieapi-cn-apiduo-standby`），平时停着；升级时启它接流即可避免重建窗口的批量 502。
+  2026-11-24 升 0.0.226 时还不知道，用了 stop-then-up（6 s / 22 条）。
+- **升级套路（2026-12-11 升 0.0.297 实测）**：备份 → 起旧版 standby → nginx 三处
+  `3000→3002`（`jieapi.cn.conf`、`chatfire.cn.conf`、`test.jieapi.cn.conf`）→ 等旧 worker 退出 →
+  `docker stop -t 120 jieapi-cn-apiduo` → `up -d --no-deps apiduo`（跑迁移）→ 回切 3000 →
+  等旧 worker 退出 → 优雅停 standby 再升它 → 停回。窗口 182 请求 / **1 条 502**
+  （旧 worker 在停机瞬间发出的请求）。`chatfire.cn` 与 `jieapi.cn` 共用该实例，必须一起切。
 - **拉镜像**：该机直连 GHCR 只有 ~200KB/s，走 `ghcr.nju.edu.cn` 拉到本地再 `docker tag` 成官方名，
-  **必须比对 digest** 才算同一镜像。
+  **必须比对 digest** 才算同一镜像（0.0.297 实测 digest 与官方一致）。
 - **升级容器**：2026-11-24 之前是 `docker run` 创建（无 compose 标签），`docker-compose up -d` 会报
   name conflict，需先 `stop -t 5` + `rm`；现已归 compose 管理。
 - **自助注册是关的**（`RegisterEnabled=false`、`PasswordRegisterEnabled=false`，Turnstile 开着）：
   要验客户视角只能后台建号；root 的「我的账单」就是客户投影（导出名带 `-u1-draft-customer`）。
 - 备份与回滚：`/www/backup/jieapi-cn-upgrade/`，报告
+  `docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`（当前版本 0.0.300）、
+  `docs/apiduo/jieapi-cn-upgrade-0.0.297-2026-12-11.md`、
   `docs/apiduo/jieapi-cn-upgrade-0.0.226-2026-11-24.md`，部署档 `deploy/jieapi-cn/`。
 
 ## newapi-bff.oneapis.cn（apps）

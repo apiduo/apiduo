@@ -44,6 +44,7 @@ export interface ImageGenerationResult {
 export type VideoTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 
 export interface VideoTask {
+  group: string
   id: string
   prompt: string
   model: string

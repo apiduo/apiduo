@@ -19,7 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { NavLinkItem } from '@/components/layout/components/nav-link-item'
 import { TermsFooter } from '@/features/auth/components/terms-footer'
+// APIDUO:signup-guard:BEGIN
+import { registrationAvailability } from '@/features/auth/lib/registration-availability'
+// APIDUO:signup-guard:END
 import { UserAuthForm } from '@/features/auth/sign-in/components/user-auth-form'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
@@ -38,6 +42,18 @@ const MODEL_NAMES = [
   'Mistral',
 ]
 
+function documentationHref(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  const href = value.trim()
+  if (!href || href.startsWith('#')) return
+  try {
+    const url = new URL(href, document.baseURI)
+    if (url.protocol === 'https:' || url.protocol === 'http:') return href
+  } catch {
+    return
+  }
+}
+
 /**
  * apiduo 登录页。
  *
@@ -53,6 +69,7 @@ export function ApiduoSignIn() {
   const { redirect } = useSearch({ from: '/(auth)/sign-in' })
   const { status } = useStatus()
   const { systemName, logo, loading } = useSystemConfig()
+  const docsLink = documentationHref(status?.docs_link)
 
   // `login_theme` 是新字段，上游的 SystemStatus 类型里没有，这里就地取窄类型，
   // 避免为一个可选字段去改上游的类型声明。
@@ -92,32 +109,34 @@ export function ApiduoSignIn() {
           <span className='al-name'>{systemName}</span>
           <span className='al-tag'>AI GATEWAY</span>
         </Link>
-        <nav className='al-nav'>
-          <a href='#'>文档</a>
-          <a href='#' className='al-nav__status'>
-            <i />
-            服务状态
-          </a>
-        </nav>
+        {docsLink && (
+          <nav className='al-nav'>
+            <NavLinkItem
+              link={{ href: docsLink, title: t('Docs'), external: true }}
+            />
+          </nav>
+        )}
       </header>
 
       <main className='al-main'>
         <section className='al-hero'>
           <p className='al-eyebrow'>
             <i />
-            多模型统一接入<em>· 单一密钥</em>
+            {t('Unified model access')} <em>· {t('Single Key')}</em>
           </p>
 
           <h1 className='al-title'>
-            一个密钥，
+            {t('One key,')}
             <br />
-            <span className='al-grad'>连通所有模型</span>
+            <span className='al-grad'>{t('access to every model')}</span>
           </h1>
 
           <p className='al-lede'>
-            统一协议接入 40+ 主流大模型。
+            {t('Access 40+ leading AI models through one protocol.')}
             <br />
-            智能路由、故障转移，用量与费用实时可见。
+            {t(
+              'Smart routing and failover, with real-time usage and cost tracking.'
+            )}
           </p>
 
           {/* aurora / light / cyber：请求链路 */}
@@ -125,7 +144,7 @@ export function ApiduoSignIn() {
             <div className='al-flow__row'>
               <span className='al-node'>
                 <i className='a' />
-                你的应用
+                {t('Your app')}
               </span>
               <span className='al-rail'>
                 <span className='al-spark' />
@@ -133,7 +152,7 @@ export function ApiduoSignIn() {
               </span>
               <span className='al-node al-node--core'>
                 <img src={logo} alt='' />
-                统一路由
+                {t('Unified routing')}
               </span>
               <span className='al-rail'>
                 <span className='al-spark' />
@@ -141,7 +160,7 @@ export function ApiduoSignIn() {
               </span>
               <span className='al-node'>
                 <i className='c' />
-                40+ 模型
+                {t('40+ models')}
               </span>
             </div>
             <div className='al-flow__foot'>
@@ -194,27 +213,33 @@ export function ApiduoSignIn() {
             <div className='al-note'>
               <span className='al-note__no'>01</span>
               <div>
-                <div className='al-note__t'>统一协议</div>
+                <div className='al-note__t'>{t('Unified protocol')}</div>
                 <div className='al-note__d'>
-                  OpenAI 兼容，切换模型只改一个字段。
+                  {t('OpenAI compatible. Change one field to switch models.')}
                 </div>
               </div>
             </div>
             <div className='al-note'>
               <span className='al-note__no'>02</span>
               <div>
-                <div className='al-note__t'>智能路由与故障转移</div>
+                <div className='al-note__t'>
+                  {t('Smart routing and failover')}
+                </div>
                 <div className='al-note__d'>
-                  上游 5xx 或超时，自动落到备用线路，调用方无感。
+                  {t(
+                    'If a provider returns a 5xx error or times out, the gateway automatically tries a backup route.'
+                  )}
                 </div>
               </div>
             </div>
             <div className='al-note'>
               <span className='al-note__no'>03</span>
               <div>
-                <div className='al-note__t'>用量透明</div>
+                <div className='al-note__t'>{t('Transparent usage')}</div>
                 <div className='al-note__d'>
-                  每次调用都有记录：模型、token、耗时、金额。
+                  {t(
+                    'Each request records the model, tokens, latency, and cost.'
+                  )}
                 </div>
               </div>
             </div>
@@ -225,27 +250,33 @@ export function ApiduoSignIn() {
             <li>
               <span className='al-dot' />
               <div>
-                <div className='al-note__t'>少维护一套东西</div>
+                <div className='al-note__t'>{t('Less to maintain')}</div>
                 <div className='al-note__d'>
-                  密钥、配额、重试、计费，网关里都替你管好了。
+                  {t(
+                    'The gateway manages keys, quotas, retries, and billing for you.'
+                  )}
                 </div>
               </div>
             </li>
             <li>
               <span className='al-dot' />
               <div>
-                <div className='al-note__t'>上游挂了不掉线</div>
+                <div className='al-note__t'>
+                  {t('Stay online when a provider goes down')}
+                </div>
                 <div className='al-note__d'>
-                  自动切到备用线路，调用方不用改代码。
+                  {t(
+                    'Switch to a backup route automatically without changing your code.'
+                  )}
                 </div>
               </div>
             </li>
             <li>
               <span className='al-dot' />
               <div>
-                <div className='al-note__t'>每一笔都看得见</div>
+                <div className='al-note__t'>{t('See every charge')}</div>
                 <div className='al-note__d'>
-                  按模型、按成员拆分的用量与费用明细。
+                  {t('See usage and costs by model and team member.')}
                 </div>
               </div>
             </li>
@@ -283,17 +314,18 @@ export function ApiduoSignIn() {
             </div>
 
             <h2 className='al-card__title'>{t('Sign in')}</h2>
-            <p className='al-card__sub'>统一接入 40+ 模型，一个账号通行</p>
+            <p className='al-card__sub'>
+              {t('Access 40+ models with one account')}
+            </p>
 
             <UserAuthForm redirectTo={redirect} />
 
-            {!status?.self_use_mode_enabled &&
-              status?.register_enabled !== false && (
-                <p className='al-card__foot'>
-                  {t("Don't have an account?")}{' '}
-                  <Link to='/sign-up'>{t('Sign up')}</Link>
-                </p>
-              )}
+            {status && registrationAvailability(status).any && (
+              <p className='al-card__foot'>
+                {t("Don't have an account?")}{' '}
+                <Link to='/sign-up'>{t('Sign up')}</Link>
+              </p>
+            )}
 
             <TermsFooter
               variant='sign-in'

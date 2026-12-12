@@ -17,43 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Check, ChevronDown, Copy } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { nanoid } from 'nanoid'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import { SectionPageLayout } from '@/components/layout'
+import { Button } from '@/components/ui/button'
+import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import {
-  createMcpToken,
-  getTokenKey,
-  isUsable,
-  listTokens,
-  type McpToken,
-} from './api'
+import { createMcpToken, getTokenKey, isUsable, listTokens } from './api'
 import { CLIENTS, jsonTemplate, Mark, MCP_PATH, TOKEN_SLOT } from './clients'
 import { TokenPicker } from './components/token-picker'
 
 import './mcp.css'
-
-async function writeClipboard(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return
-  } catch {
-    // Older browsers and non-secure origins reject the async API; fall back to
-    // a hidden textarea so the copy button never silently does nothing.
-  }
-  const area = document.createElement('textarea')
-  area.value = text
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  document.execCommand('copy')
-  document.body.removeChild(area)
-}
 
 /** Single pass so a key's quotes are never re-matched as a value. */
 function highlightJson(src: string) {
@@ -94,8 +74,7 @@ function highlightJson(src: string) {
 
 export function ApiduoMcp({ clientId }: { clientId?: string }) {
   const { t } = useTranslation()
-  const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>()
 
   const tokensQuery = useQuery({
     queryKey: ['apiduo-mcp-tokens'],
@@ -103,13 +82,11 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
     staleTime: 60_000,
   })
 
-  const tokens = useMemo(() => tokensQuery.data ?? [], [tokensQuery.data])
-
+  const tokens = tokensQuery.data ?? []
+  const defaultId = (tokens.find(isUsable) ?? tokens[0])?.id
   useEffect(() => {
-    if (selectedId != null || tokens.length === 0) return
-    setSelectedId((tokens.find(isUsable) ?? tokens[0]).id)
-  }, [tokens, selectedId])
-
+    if (selectedId === undefined && defaultId != null) setSelectedId(defaultId)
+  }, [defaultId, selectedId])
   const selected = tokens.find((token) => token.id === selectedId) ?? null
 
   const keyQuery = useQuery({
@@ -118,45 +95,33 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
     enabled: selectedId != null,
     staleTime: 5 * 60_000,
     retry: 0,
+    meta: { errorPage: false, errorToast: false },
   })
 
   const createMutation = useMutation({
-    mutationFn: () => createMcpToken(`MCP ${new Date().toLocaleDateString()}`),
-    onSuccess: async () => {
-      // The create endpoint answers `{success}` and no id, so the new token is
-      // found in the refreshed list instead: it is ordered by id desc.
+    mutationFn: createMcpToken,
+    onSuccess: async (id, name) => {
+      setSelectedId(id ?? selectedId ?? null)
       const fresh = await tokensQuery.refetch()
-      const newest = (fresh.data ?? []).reduce<McpToken | null>(
-        (best, token) => (!best || token.id > best.id ? token : best),
-        null
-      )
-      if (newest) setSelectedId(newest.id)
+      // Older gateways omit the ID. Match this request's unique name in the refreshed list.
+      if (id == null && fresh.isSuccess) {
+        const matches = fresh.data.filter((token) => token.name === name)
+        if (matches.length === 1) setSelectedId(matches[0].id)
+      }
       toast.success(t('Token created'))
     },
-    onError: () => toast.error(t('Could not create a token')),
+    onError: (error) => handleServerError(error, t('Could not create a token')),
   })
 
   const client = CLIENTS.find((item) => item.id === clientId) ?? CLIENTS[0]
+  const noteNeedsKey = client.note.includes(TOKEN_SLOT)
   const mcpUrl = `${window.location.origin}${MCP_PATH}`
-  const plainKey = keyQuery.data ?? ''
+  const plainKey = keyQuery.isSuccess ? keyQuery.data : ''
 
   const fill = (value: string) =>
-    value
-      .split('{url}')
-      .join(mcpUrl)
-      .split(TOKEN_SLOT)
-      .join(plainKey || TOKEN_SLOT)
+    value.split('{url}').join(mcpUrl).split(TOKEN_SLOT).join(plainKey)
 
-  const json = client.json ? fill(jsonTemplate(client.json, mcpUrl)) : ''
-
-  const copy = async (slot: string, text: string) => {
-    await writeClipboard(text)
-    setCopiedKey(slot)
-    window.setTimeout(
-      () => setCopiedKey((current) => (current === slot ? null : current)),
-      1100
-    )
-  }
+  const json = client.json ? jsonTemplate(client.json, mcpUrl) : ''
 
   /**
    * 把值里的令牌占位符换成真正的选择器 —— 令牌就长在它被使用的那一行里，
@@ -173,9 +138,14 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
         <TokenPicker
           tokens={tokens}
           selected={selected}
+          disabled={tokensQuery.isPending}
           creating={createMutation.isPending}
           onSelect={setSelectedId}
-          onCreate={() => createMutation.mutate()}
+          onCreate={() =>
+            createMutation.mutate(
+              `MCP ${new Date().toLocaleDateString()} ${nanoid(8)}`
+            )
+          }
         />
         {fill(tail)}
       </>
@@ -183,36 +153,26 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
   }
 
   const rowsText = client.rows
-    .map((row) => `${row.label}: ${fill(row.value)}`)
+    .map((row) => `${row.label}: ${row.value}`)
     .join('\n')
-
-  const copyButton = (
-    slot: string,
-    text: string,
-    label: string,
-    wide = false
-  ) => {
-    const done = copiedKey === slot
+  const copyButton = (template: string, label: string, wide = false) => {
+    const className = cn(
+      'apiduo-mcp-press h-[26px] rounded-md text-[11.5px]',
+      wide ? 'min-w-[86px]' : 'w-[26px]'
+    )
+    const needsKey = !plainKey && template.includes(TOKEN_SLOT)
     return (
-      <button
-        type='button'
-        title={label}
-        onClick={() => copy(slot, text)}
-        className={cn(
-          'apiduo-mcp-press inline-flex h-[26px] items-center justify-center rounded-md border text-[11.5px]',
-          done
-            ? 'border-emerald-300 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400'
-            : 'border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-          wide ? 'min-w-[86px] gap-1.5 px-2.5' : 'w-[26px]'
-        )}
+      <CopyButton
+        disabled={needsKey}
+        value={needsKey ? '' : fill(template)}
+        aria-label={label}
+        className={className}
+        size='sm'
+        variant='outline'
+        iconClassName='size-3.5'
       >
-        {done ? (
-          <Check className='apiduo-mcp-pop size-3.5' strokeWidth={2.4} />
-        ) : (
-          <Copy className='size-3.5' strokeWidth={1.9} />
-        )}
-        {wide && (done ? t('Copied') : label)}
-      </button>
+        {wide && label}
+      </CopyButton>
     )
   }
 
@@ -243,7 +203,7 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
                 {client.where}
               </span>
               <span className='ml-auto shrink-0'>
-                {copyButton('all', rowsText, t('Copy all'), true)}
+                {copyButton(rowsText, t('Copy all'), true)}
               </span>
             </div>
 
@@ -264,20 +224,38 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
                     {renderValue(row.value)}
                   </span>
                   <span className='justify-self-end max-sm:col-start-3 max-sm:row-span-2 max-sm:row-start-1 max-sm:self-center'>
-                    {copyButton(
-                      `${client.id}:${index}`,
-                      `${row.label}: ${fill(row.value)}`,
-                      t('Copy'),
-                      false
-                    )}
+                    {copyButton(`${row.label}: ${row.value}`, t('Copy'), false)}
                   </span>
                 </div>
               ))}
             </div>
 
-            <p className='border-border bg-muted/20 text-muted-foreground rounded-b-xl border-t px-3.5 py-2.5 text-xs leading-relaxed'>
-              {client.note}
-            </p>
+            {selectedId != null && !plainKey && (
+              <div
+                role='status'
+                className='text-muted-foreground flex items-center gap-2 px-3.5 py-2 text-xs'
+              >
+                {keyQuery.isFetching ? (
+                  t('Loading...')
+                ) : (
+                  <>
+                    {t('Failed to read token key')}
+                    <Button
+                      size='xs'
+                      variant='outline'
+                      onClick={() => void keyQuery.refetch()}
+                    >
+                      {t('Retry')}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {!noteNeedsKey && (
+              <p className='border-border bg-muted/20 text-muted-foreground rounded-b-xl border-t px-3.5 py-2.5 text-xs leading-relaxed'>
+                {client.note}
+              </p>
+            )}
           </section>
 
           <div className='mt-4 grid gap-3 xl:grid-cols-[repeat(auto-fit,minmax(300px,1fr))]'>
@@ -302,12 +280,12 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
                       e.stopPropagation()
                     }}
                   >
-                    {copyButton('json', json, t('Copy'))}
+                    {copyButton(json, t('Copy'))}
                   </span>
                 </summary>
                 <div className='border-border bg-muted/20 border-t px-3 py-2.5'>
                   <pre className='overflow-x-auto font-mono text-[11.8px] leading-relaxed'>
-                    {highlightJson(json)}
+                    {plainKey && highlightJson(fill(json))}
                   </pre>
                 </div>
               </details>
@@ -319,14 +297,16 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
                 {t('Verify and troubleshoot')}
               </summary>
               <div className='border-border text-muted-foreground space-y-1.5 border-t px-3.5 py-3 text-[12.8px] leading-relaxed'>
+                {noteNeedsKey && plainKey && <p>{fill(client.note)}</p>}
                 <p>
                   {t(
                     'Confirm the token and network first; four tool names should come back:'
                   )}
                 </p>
                 <pre className='border-border bg-muted/20 overflow-x-auto rounded-lg border px-3 py-2 font-mono text-[11.4px]'>
-                  {`curl -s ${mcpUrl} \\
-  -H "Authorization: Bearer ${plainKey || TOKEN_SLOT}" \\
+                  {plainKey &&
+                    `curl -s ${mcpUrl} \\
+  -H "Authorization: Bearer ${plainKey}" \\
   -H "Content-Type: application/json" \\
   -H "Accept: application/json, text/event-stream" \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`}

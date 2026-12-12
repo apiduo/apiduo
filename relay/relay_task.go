@@ -23,7 +23,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel"
-	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -614,6 +613,40 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		return nil
 	}
 
+	body := []byte(task.Data)
+	// The caller loaded this row through GetByTaskId. Terminal operations can
+	// expire upstream while their settled result remains available here.
+	if task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
+		candidate := *task
+		body = refreshRealtimeTask(&candidate, channelModel)
+		// A poller may have won the status CAS during the upstream request.
+		stored, exists, err := model.GetByTaskId(task.UserId, task.TaskID)
+		if err != nil || !exists {
+			return nil
+		}
+		*task = *stored
+		if task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure {
+			body = task.Data
+		} else if body == nil {
+			return nil
+		}
+	}
+	if isOpenAIVideoAPI {
+		return nil
+	}
+	out := map[string]any{
+		"error":    nil,
+		"format":   detectVideoFormat(body),
+		"metadata": nil,
+		"status":   mapTaskStatusToSimple(task.Status),
+		"task_id":  task.TaskID,
+		"url":      task.GetResultURL(),
+	}
+	respBody, _ := common.Marshal(dto.TaskResponse[any]{Code: "success", Data: out})
+	return respBody
+}
+
+func refreshRealtimeTask(task *model.Task, channelModel *model.Channel) []byte {
 	baseURL := constant.GetChannelBaseURL(channelModel.Type)
 	if channelModel.GetBaseURL() != "" {
 		baseURL = channelModel.GetBaseURL()
@@ -656,16 +689,12 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	snap := task.Snapshot()
 	status := model.TaskStatus(ti.Status)
 	finished := status == model.TaskStatusSuccess || status == model.TaskStatusFailure
-	if finished && snap.Status != model.TaskStatusSuccess && snap.Status != model.TaskStatusFailure {
+	if finished {
 		// Finishing a task settles or refunds it. Let the poller record the
 		// final status, as it does for every other task, so that happens once.
-		upstreamID := task.GetUpstreamTaskID()
 		_ = service.UpdateVideoTasks(context.Background(), task.Platform,
-			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
-		/* APIDUO:task-image-artifact:BEGIN */
-	} else if task.Action != constant.TaskActionImageGeneration ||
-		(snap.Status != model.TaskStatusSuccess && snap.Status != model.TaskStatusFailure) {
-		/* APIDUO:task-image-artifact:END */
+			map[int][]*model.Task{task.ChannelId: {task}})
+	} else {
 		// 将上游最新状态更新到 task
 		if ti.Status != "" {
 			task.Status = status
@@ -673,13 +702,8 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		if ti.Progress != "" {
 			task.Progress = ti.Progress
 		}
-		if strings.HasPrefix(ti.Url, "data:") {
-			// data: URI — kept in Data, not ResultURL
-		} else if ti.Url != "" {
+		if ti.Url != "" && !strings.HasPrefix(ti.Url, "data:") {
 			task.PrivateData.ResultURL = ti.Url
-		} else if task.Status == model.TaskStatusSuccess {
-			// No URL from adaptor — construct proxy URL using public task ID
-			task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
 		}
 
 		if !snap.Equal(task.Snapshot()) {
@@ -687,26 +711,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		}
 	}
 
-	// OpenAI Video API 由调用者的 ConvertToOpenAIVideo 分支处理
-	if isOpenAIVideoAPI {
-		return nil
-	}
-
-	// 非 OpenAI Video API: 构建自定义格式响应
-	format := detectVideoFormat(body)
-	out := map[string]any{
-		"error":    nil,
-		"format":   format,
-		"metadata": nil,
-		"status":   mapTaskStatusToSimple(task.Status),
-		"task_id":  task.TaskID,
-		"url":      task.GetResultURL(),
-	}
-	respBody, _ := common.Marshal(dto.TaskResponse[any]{
-		Code: "success",
-		Data: out,
-	})
-	return respBody
+	return body
 }
 
 // detectVideoFormat 从 Gemini/Vertex 原始响应中探测视频格式

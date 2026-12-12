@@ -21,64 +21,33 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { LoadingState } from '@/components/loading-state'
 import { usePlaygroundOptions } from '@/features/playground/hooks/use-playground-options'
 import { usePlaygroundState } from '@/features/playground/hooks/use-playground-state'
-import type { ModelOption } from '@/features/playground/types'
 
 import { ChatWorkspace } from './chat/chat-workspace'
 import { ModeTabs } from './components/mode-tabs'
 import { SpendBadge } from './components/price-strip'
 import { RequestDrawer } from './components/request-drawer'
 import { useBillingLedger } from './hooks/use-billing-ledger'
+import { useMediaHistory } from './hooks/use-media-history'
 import { useApiduoSpring } from './hooks/use-motion'
-import { modelKind } from './lib/model-kind'
+import { filterModels } from './lib/model-kind'
 import { buildRequestCurl, type RequestMeta } from './lib/request-meta'
-import type { PlaygroundMode } from './types'
+import type { PlaygroundMode, VideoTask } from './types'
 
 import './styles/fluid.css'
 import './styles/motion.css'
 import { ImageStage } from './v2/image-stage'
-import { VideoWorkspace } from './video/video-workspace'
+import type { StageRun } from './v2/types'
+import { VideoTaskPoller, VideoWorkspace } from './video/video-workspace'
 
 const MODE_STORAGE_KEY = 'apiduo_playground_mode'
-
-const CHAT_ENDPOINTS = new Set([
-  'openai',
-  'anthropic',
-  'gemini',
-  'openai-response',
-])
 
 function readStoredMode(): PlaygroundMode {
   if (typeof window === 'undefined') return 'chat'
   const stored = window.localStorage.getItem(MODE_STORAGE_KEY)
   return stored === 'image' || stored === 'video' ? stored : 'chat'
-}
-
-/**
- * 模型按端点类型分到三个工作区，端点缺失时按名字兜底（见 model-kind.ts）。
- * 一个模型都没匹配上时退回全量列表，宁可选错也不要让用户面对空下拉框——
- * 很多自建渠道并不上报 endpoint 类型。
- */
-function filterModels(
-  models: ModelOption[],
-  pricing: ReturnType<typeof useBillingLedger>['pricing'],
-  mode: PlaygroundMode
-): ModelOption[] {
-  if (!pricing) return models
-  const matched = models.filter((model) => {
-    const info = pricing.models[model.value]
-    if (!info) return mode === 'chat'
-    const kind = modelKind(model.value, info.endpointTypes)
-    if (kind !== mode) return false
-    // Unknown endpoints still count as chat: a channel that reports nothing
-    // should not lose its text models.
-    if (kind === 'chat' && info.endpointTypes.length > 0) {
-      return info.endpointTypes.some((type) => CHAT_ENDPOINTS.has(type))
-    }
-    return true
-  })
-  return matched.length > 0 ? matched : models
 }
 
 export function ApiduoPlayground() {
@@ -95,7 +64,6 @@ export function ApiduoPlayground() {
     parameterEnabled,
     messages,
     isLoadingMessages,
-    models,
     groups,
     updateMessages,
     setModels,
@@ -107,7 +75,18 @@ export function ApiduoPlayground() {
 
   const ledger = useBillingLedger()
 
-  const { isLoadingModels } = usePlaygroundOptions({
+  const [runs, setRuns] = useMediaHistory<StageRun>('image')
+  const [tasks, setTasks] = useMediaHistory<VideoTask>('video')
+  const patchTask = useCallback(
+    (id: string, patch: Partial<VideoTask>) => {
+      setTasks((items) =>
+        items.map((task) => (task.id === id ? { ...task, ...patch } : task))
+      )
+    },
+    [setTasks]
+  )
+
+  const { models, isLoadingModels, isModelsError } = usePlaygroundOptions({
     currentGroup: config.group,
     currentModel: config.model,
     setGroups,
@@ -115,30 +94,42 @@ export function ApiduoPlayground() {
     updateConfig,
   })
 
-  const visibleModels = useMemo(
-    () => filterModels(models, ledger.pricing, mode),
-    [models, ledger.pricing, mode]
-  )
-
-  /* The tab bar states how many models each workspace holds. Counting all
-     three every render is three filters over a list that is already in memory,
-     and it keeps the number honest while a channel is being edited. */
-  const modeCounts = useMemo(
-    () => ({
-      chat: filterModels(models, ledger.pricing, 'chat').length,
-      image: filterModels(models, ledger.pricing, 'image').length,
-      video: filterModels(models, ledger.pricing, 'video').length,
-    }),
-    [models, ledger.pricing]
-  )
-
-  // 切模式后如果当前模型不在该模式的可选范围内，自动落到第一个可用模型
+  const modelsByMode = useMemo(() => {
+    if (!models || !ledger.pricing) return null
+    return {
+      chat: filterModels(models, ledger.pricing, 'chat'),
+      image: filterModels(models, ledger.pricing, 'image'),
+      video: filterModels(models, ledger.pricing, 'video'),
+    }
+  }, [models, ledger.pricing])
+  const visibleModels = modelsByMode?.[mode] ?? []
+  const modeCounts = modelsByMode && {
+    chat: modelsByMode.chat.length,
+    image: modelsByMode.image.length,
+    video: modelsByMode.video.length,
+  }
+  const model =
+    visibleModels.find((item) => item.value === config.model)?.value ??
+    visibleModels[0]?.value ??
+    ''
   useEffect(() => {
-    if (visibleModels.length === 0) return
-    if (visibleModels.some((model) => model.value === config.model)) return
-    updateConfig('model', visibleModels[0].value)
-  }, [visibleModels, config.model, updateConfig])
+    if (model && model !== config.model) updateConfig('model', model)
+  }, [model, config.model, updateConfig])
 
+  let modelNotice = ''
+  if (
+    !modelsByMode &&
+    ((!ledger.pricing && ledger.pricingLoadFailed) || isModelsError)
+  ) {
+    modelNotice = t('Failed to load playground models')
+  } else if (modelsByMode && visibleModels.length === 0) {
+    const emptyLabels = {
+      chat: t('No chat models are available in this group.'),
+      image: t('No image models are available in this group.'),
+      video: t('No video models are available in this group.'),
+    }
+    modelNotice = emptyLabels[mode]
+  }
   const workspaceSpring = useApiduoSpring('settle')
 
   const handleModeChange = useCallback((next: PlaygroundMode) => {
@@ -179,6 +170,20 @@ export function ApiduoPlayground() {
 
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+      {tasks
+        .filter(
+          (task) =>
+            (task.status === 'queued' || task.status === 'running') &&
+            !task.id.startsWith('vid-local-')
+        )
+        .map((task) => (
+          <VideoTaskPoller
+            key={task.id}
+            task={task}
+            patchTask={patchTask}
+            settle={ledger.settle}
+          />
+        ))}
       <header className='border-border/60 flex flex-wrap items-center gap-2 border-b px-4 py-2'>
         {/*
           The header no longer repeats any of the three choices. Each workspace
@@ -205,15 +210,14 @@ export function ApiduoPlayground() {
         />
       </header>
 
-      {/* The price lives on the composer's price chip in every mode now, so the
-          strip that used to repeat it above the workspace is gone. */}
-
-      {/*
-        One motion.div keyed by mode, not three siblings that get swapped. The
-        key change is what makes the workspace arrive with a spring; the point
-        is that switching feels like moving within one surface rather than
-        loading a different page.
-      */}
+      {modelNotice && (
+        <p role='status' className='px-4 py-2 text-sm'>
+          {modelNotice}
+        </p>
+      )}
+      {!modelsByMode && !modelNotice && (
+        <LoadingState inline message={t('Loading...')} className='px-4 py-2' />
+      )}
       <motion.div
         animate={{ opacity: 1, y: 0 }}
         className='flex min-h-0 flex-1 flex-col overflow-hidden'
@@ -224,7 +228,7 @@ export function ApiduoPlayground() {
         {mode === 'chat' ? (
           <ChatWorkspace
             clearMessages={clearMessages}
-            config={config}
+            config={model === config.model ? config : { ...config, model }}
             expandedBillingKey={expandedBillingKey}
             groups={groups}
             isLoadingMessages={isLoadingMessages}
@@ -247,13 +251,15 @@ export function ApiduoPlayground() {
 
         {mode === 'image' ? (
           <ImageStage
+            runs={runs}
+            setRuns={setRuns}
             expandedBillingKey={expandedBillingKey}
             group={config.group}
             ledger={ledger}
             groups={groups}
             mode={mode}
             modeCounts={modeCounts}
-            model={config.model}
+            model={model}
             models={visibleModels}
             onCopyCurl={handleCopyCurl}
             onGroupChange={(value) => updateConfig('group', value)}
@@ -266,11 +272,14 @@ export function ApiduoPlayground() {
 
         {mode === 'video' ? (
           <VideoWorkspace
+            tasks={tasks}
+            setTasks={setTasks}
+            patchTask={patchTask}
             expandedBillingKey={expandedBillingKey}
             group={config.group}
             groups={groups}
             ledger={ledger}
-            model={config.model}
+            model={model}
             mode={mode}
             modeCounts={modeCounts}
             models={visibleModels}

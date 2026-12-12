@@ -364,8 +364,8 @@ func (a *Adaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycom
 	// carries its own no-token tier, which saving the price enforces. What is
 	// left is the ratio-estimated task whose vendor reported no counts.
 	groupRatio := 1.0
-	if billing := task.PrivateData.BillingContext; billing != nil && billing.GroupRatio > 0 {
-		groupRatio = billing.GroupRatio
+	if billing := task.PrivateData.BillingContext; billing != nil && billing.GroupRatio != nil {
+		groupRatio = *billing.GroupRatio
 	}
 	quota, _ := common.QuotaFromFloatChecked(config.Billing.TokenFallbackPrice * common.QuotaPerUnit * groupRatio)
 	return quota

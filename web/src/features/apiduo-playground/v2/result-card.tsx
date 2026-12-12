@@ -36,6 +36,7 @@ interface ResultCardProps {
   run: StageRun
   onReuse: (run: StageRun) => void
   onRetry: (run: StageRun) => void
+  retryDisabled: boolean
   meta?: React.ReactNode
 }
 
@@ -100,7 +101,13 @@ function Tools({
   )
 }
 
-export function ResultCard({ run, onReuse, onRetry, meta }: ResultCardProps) {
+export function ResultCard({
+  run,
+  onReuse,
+  onRetry,
+  retryDisabled,
+  meta,
+}: ResultCardProps) {
   const { t } = useTranslation()
   const artRef = useRef<HTMLDivElement | null>(null)
 
@@ -165,6 +172,7 @@ export function ResultCard({ run, onReuse, onRetry, meta }: ResultCardProps) {
           {run.error ? (
             <button
               className='apg-chip'
+              disabled={retryDisabled}
               onClick={() => onRetry(run)}
               type='button'
             >

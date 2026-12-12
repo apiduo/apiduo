@@ -66,7 +66,7 @@ interface ChatWorkspaceProps {
   updateParameterEnabled: (key: keyof ParameterEnabled, value: boolean) => void
   clearMessages: () => void
   mode: PlaygroundMode
-  modeCounts: Record<PlaygroundMode, number>
+  modeCounts: Record<PlaygroundMode, number> | null
   onModeChange: (mode: PlaygroundMode) => void
   ledger: BillingLedger
   onOpenRequest: (messageKey: string, meta?: RequestMeta) => void
@@ -315,10 +315,16 @@ export function ChatWorkspace({
           onDeleteMessage={handleDeleteMessage}
           onEditMessage={handleEditMessage}
           onOpenRequest={onOpenRequest}
-          onRegenerateMessage={handleRegenerateMessage}
+          onRegenerateMessage={
+            config.model ? handleRegenerateMessage : undefined
+          }
           onSaveEdit={(newContent) => applyEdit(newContent, false)}
-          onSaveEditAndSubmit={(newContent) => applyEdit(newContent, true)}
-          onSelectPrompt={send}
+          onSaveEditAndSubmit={
+            config.model
+              ? (newContent) => applyEdit(newContent, true)
+              : undefined
+          }
+          onSelectPrompt={config.model ? send : undefined}
           onToggleBilling={onToggleBilling}
         />
       </div>

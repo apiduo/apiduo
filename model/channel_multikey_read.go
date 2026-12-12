@@ -28,13 +28,36 @@ func GetTaskKey(channel *Channel, task *Task) (string, int) {
 	if task == nil {
 		return "", -1
 	}
-	if key := strings.TrimSpace(task.PrivateData.UpstreamKey); key != "" {
-		recordedAt := task.PrivateData.UpstreamKeyAt
-		if recordedAt <= 0 || time.Now().Unix()-recordedAt <= taskKeyRetentionSeconds {
-			return key, task.PrivateData.MultiKeyIndex
-		}
+	if key := task.PrivateData.retainedTaskKey(); key != "" {
+		return key, task.PrivateData.MultiKeyIndex
 	}
 	return channel.GetKeyByFingerprint(task.PrivateData.MultiKeyIndex, task.PrivateData.MultiKeyFingerprint)
+}
+
+func (p *TaskPrivateData) retainedTaskKey() string {
+	if p.UpstreamKeyAt > 0 && time.Now().Unix()-p.UpstreamKeyAt > taskKeyRetentionSeconds {
+		return ""
+	}
+	return strings.TrimSpace(p.UpstreamKey)
+}
+
+// Batch queries must never substitute another account for a missing binding.
+func GetBatchTaskKey(channel *Channel, task *Task) (string, bool) {
+	p := &task.PrivateData
+	if key := p.retainedTaskKey(); key != "" {
+		return key, true
+	}
+	if p.MultiKeyFingerprint == "" {
+		if channel.ChannelInfo.IsMultiKey || p.UpstreamKey != "" {
+			return "", false
+		}
+		return channel.Key, true
+	}
+	key, _ := channel.GetKeyByFingerprint(p.MultiKeyIndex, p.MultiKeyFingerprint)
+	if MultiKeyFingerprint(key) != p.MultiKeyFingerprint {
+		return "", false
+	}
+	return key, true
 }
 
 // MultiKeyFingerprint is the stable identity of a key: a hash, never the secret.

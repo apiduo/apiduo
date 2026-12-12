@@ -102,6 +102,9 @@ func foldEditsMultipart(form *multipart.Form) ([]byte, error) {
 
 	for _, key := range keys {
 		field, arrayShape := imageFieldName(key)
+		if field == "group" {
+			continue
+		}
 
 		if field == "image" || field == "mask" {
 			refs, used, err := foldImageReferences(form, key)

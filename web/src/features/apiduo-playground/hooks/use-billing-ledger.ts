@@ -64,6 +64,7 @@ export function useBillingLedger() {
   const [pricing, setPricing] = useState<PricingSnapshot | null>(
     getCachedPricing
   )
+  const [pricingLoadFailed, setPricingLoadFailed] = useState(false)
   const [billingByKey, setBillingByKey] = useState<
     Record<string, MessageBilling>
   >({})
@@ -76,7 +77,7 @@ export function useBillingLedger() {
         if (!cancelledRef.current) setPricing(snapshot)
       })
       .catch(() => {
-        // 定价拉不到时对账单会退化成「倍率未知」，不影响对话
+        if (!cancelledRef.current) setPricingLoadFailed(true)
       })
     return () => {
       cancelledRef.current = true
@@ -239,6 +240,7 @@ export function useBillingLedger() {
 
   return {
     pricing,
+    pricingLoadFailed,
     billingByKey,
     totals,
     settle,

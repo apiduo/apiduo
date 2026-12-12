@@ -1,13 +1,13 @@
 package controller
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -121,22 +121,20 @@ func apiduoLocalImageAsyncSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*
 	}
 	info.Action = constant.TaskActionImageGeneration
 
-	// Admission before pricing: a refused submission must not reserve quota, and
-	// the refusal has to be the cheapest thing the gateway does. NoRetry because
-	// a full queue is global — another channel cannot make room.
+	info.UpstreamModelName = info.OriginModelName
+	if err := relayhelper.ModelMappedHelper(c, info, nil); err != nil {
+		return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
+	}
+	origin, taskErr := apiduoLocalImageAsyncRequestBody(c, info)
+	if taskErr != nil {
+		return nil, taskErr
+	}
+
+	// A full queue is global and another channel cannot make room.
 	if err := service.AdmitLocalImageAsync(c.GetInt("id")); err != nil {
 		taskErr := service.TaskErrorWrapperLocal(err, "queue_full", http.StatusTooManyRequests)
 		taskErr.NoRetry = true
 		return nil, taskErr
-	}
-
-	// The relay path maps the model inside RelayTaskSubmit, which this branch
-	// never reaches. The mapping decides both the price and the model name the
-	// upstream will read, so it has to run here too — and before the body is
-	// frozen, because the frozen body carries that name.
-	info.UpstreamModelName = info.OriginModelName
-	if err := relayhelper.ModelMappedHelper(c, info, nil); err != nil {
-		return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 	}
 
 	priceData, err := relayhelper.ModelPriceHelperPerCall(c, info)
@@ -145,16 +143,21 @@ func apiduoLocalImageAsyncSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*
 	}
 	info.PriceData = priceData
 
-	origin, taskErr := apiduoLocalImageAsyncRequestBody(c, info)
-	if taskErr != nil {
-		return nil, taskErr
-	}
 	upstreamURL, urlErr := apiduoLocalImageUpstreamURL(info)
 	if urlErr != nil {
 		// Rejected now rather than stored and failed later: the client is about
 		// to be told the work was accepted, and a task whose destination is a
 		// guess would fail minutes after that promise.
 		return nil, service.TaskErrorWrapperLocal(urlErr, "channel_cannot_serve_images", http.StatusBadGateway)
+	}
+	if info.Billing != nil || !priceData.FreeModel {
+		info.ForcePreConsume = true
+		if apiErr := service.PreConsumeBilling(c, priceData.Quota, info); apiErr != nil {
+			taskErr := service.TaskErrorFromAPIError(apiErr)
+			taskErr.LocalError = true
+			taskErr.NoRetry = true
+			return nil, taskErr
+		}
 	}
 	c.Set(apiduoLocalImageAsyncPlanKey, &apiduoLocalImageAsyncPlan{Origin: origin, URL: upstreamURL})
 
@@ -227,10 +230,7 @@ func apiduoLocalImageUpstreamURL(info *relaycommon.RelayInfo) (string, error) {
 // The dispatcher already peeked at it to find the model, so the reader has to be
 // seekable — reading the wire body directly would silently return nothing.
 //
-// The stored copy carries the mapped model name, for the same reason the
-// synchronous relay rewrites it: a channel mapping ("alias" → "vendor-model")
-// is resolved before the request leaves, and the worker is the only thing that
-// will send this one.
+// Validate the submitting channel's mapped request and retain the origin for failover.
 func apiduoLocalImageAsyncRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (origin []byte, taskErr *dto.TaskError) {
 	seeker, err := common.GetRequestBody(c)
 	if err != nil {
@@ -252,25 +252,66 @@ func apiduoLocalImageAsyncRequestBody(c *gin.Context, info *relaycommon.RelayInf
 			errors.New("request body is too large for an asynchronous task; send image references instead of inline data"),
 			"request_too_large_for_async", http.StatusRequestEntityTooLarge)
 	}
-	if !json.Valid(raw) {
-		return nil, service.TaskErrorWrapperLocal(errors.New("request body is not JSON"), "invalid_request", http.StatusBadRequest)
+	mapped, taskErr := apiduoLocalImageAsyncWithModel(raw, info.UpstreamModelName)
+	if taskErr != nil {
+		return nil, taskErr
 	}
-	// The body is stored exactly as the client sent it. The channel's model
-	// mapping is applied at execution instead, because the task may run on a
-	// different channel than the one that accepted it.
+	// Local tasks intentionally accept only one image: the row retains one URL
+	// and discards the upstream body, so silently taking the first loses the rest.
+	if apiduoLocalImageMayGenerateMultiple(mapped) {
+		return nil, service.TaskErrorWrapperLocal(errors.New("locally executed asynchronous image requests can generate only one image at a time"), "invalid_request", http.StatusBadRequest)
+	}
 	return raw, nil
+}
+
+func apiduoLocalImageMayGenerateMultiple(body []byte) bool {
+	if ojson.GetBytesNoCopy(body, "layer_decomposition").Bool() {
+		return true
+	}
+	for _, options := range ojson.GetManyBytesNoCopy(nil, body, "@this", "parameters", "sequential_image_generation_options", "layer_decomposition_options") {
+		multiple := false
+		options.ForEach(func(key, value ojson.Result) bool {
+			switch key.Str {
+			case "n", "max_images", "num_images", "best_of":
+				value.Str = strings.TrimSpace(value.Str)
+				multiple = value.Float() > 1
+			}
+			return !multiple
+		})
+		if multiple {
+			return true
+		}
+	}
+	for _, mode := range ojson.GetManyBytesNoCopy(nil, body, "sequential_image_generation", "layer_decomposition_options") {
+		if !mode.Exists() {
+			continue
+		}
+		disabled := mode.Type == ojson.String && mode.Str == "disabled"
+		if mode.IsObject() {
+			// Every type member must agree before the mode is unambiguously disabled.
+			mode.ForEach(func(key, value ojson.Result) bool {
+				if key.Str != "type" {
+					return true
+				}
+				disabled = value.Type == ojson.String && value.Str == "disabled"
+				return disabled
+			})
+		}
+		if !disabled {
+			return true
+		}
+	}
+	return false
 }
 
 // apiduoLocalImageAsyncWithModel rewrites the one member the mapping changes and
 // leaves every other byte's meaning intact.
 //
-// Decoded with UseNumber: a body carries interleaved integers (seeds, counts,
-// ids) that float64 would round, and a silently altered seed is a different
-// image request.
+// Raw JSON preserves large integer seeds and IDs when replacing the model.
 func apiduoLocalImageAsyncWithModel(raw []byte, model string) ([]byte, *dto.TaskError) {
 	encoded, err := service.RebuildLocalImageBody(raw, model)
 	if err != nil {
-		return nil, service.TaskErrorWrapperLocal(err, "read_request_body_failed", http.StatusBadRequest)
+		return nil, service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
 	}
 	return encoded, nil
 }

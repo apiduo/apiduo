@@ -22,6 +22,10 @@ web/node_modules
 .env
 one-api
 new-api
+/markercheck
+/\{\{range
+/bin/apiduo-server
+/bin/apiduo-server-linux-arm64
 /__debug_bin*
 .DS_Store
 tiktoken_cache

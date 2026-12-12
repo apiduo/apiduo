@@ -64,7 +64,7 @@ interface ComposerProps {
   mode: PlaygroundMode
   onModeChange: (mode: PlaygroundMode) => void
   /** 每个模式下有几个模型，标签上的数字。 */
-  modeCounts: Record<PlaygroundMode, number>
+  modeCounts: Record<PlaygroundMode, number> | null
   /** 计费分组：价格 chip 点开就是它，原型也是把分组挂在价格上。 */
   groups: Array<{ label: string; value: string; ratio: number | string }>
   onGroupChange: (group: string) => void
@@ -313,9 +313,9 @@ export function Composer({
   )
 
   const submit = useCallback(() => {
-    if (busy || !prompt.trim()) return
+    if (busy || !model || !prompt.trim()) return
     onSubmit()
-  }, [busy, onSubmit, prompt])
+  }, [busy, model, onSubmit, prompt])
 
   /* 参考图。文件从三个方向进来：点加号（file input）、剪贴板粘贴、
      拖到整个 composer 上。前两个是显式入口，第三个没有可视的落点，
@@ -450,9 +450,11 @@ export function Composer({
 
   // 三种模式下「按什么计费」不是同一句话，标题也不能沿用图片模式那一句。
   let modelListTitle = t('Model · billed per image')
-  if (mode === 'chat') modelListTitle = t('Chat models · per million tokens')
-  else if (mode === 'video')
+  if (mode === 'chat') {
+    modelListTitle = t('Chat models · per million tokens')
+  } else if (mode === 'video') {
     modelListTitle = t('Video models · billed per clip')
+  }
 
   /* Video rows say what a clip is measured in; there is no ratio table for a
      model that renders seconds of footage. */
@@ -686,7 +688,9 @@ export function Composer({
             type='button'
           >
             <ProviderMark fallback={<ImageIcon />} model={model} size={13} />
-            <span className='name'>{currentModel?.label ?? model}</span>
+            <span className='name'>
+              {currentModel?.label ?? t('Select model')}
+            </span>
             <ChevronDownIcon className='chev' />
           </button>
 
@@ -804,7 +808,7 @@ export function Composer({
               </button>
             ) : null}
 
-            {priceLabel ? (
+            {priceLabel || groups.length > 0 ? (
               /* Unit price, always. Quoting the total with a "/image" suffix
                  prints a number that is neither the price of one nor of the
                  batch; the count chip sits next to it, so the multiplication
@@ -818,10 +822,17 @@ export function Composer({
                 title={t('Billing group')}
                 type='button'
               >
-                {priceApprox ? <span aria-hidden='true'>≈</span> : null}
-                <b>{priceLabel}</b>
-                <span>/{priceUnit ?? t('per image')}</span>
-                <span className='apg-price-grp'>· {group}</span>
+                {priceLabel && (
+                  <>
+                    {priceApprox && <span aria-hidden='true'>≈</span>}
+                    <b>{priceLabel}</b>
+                    <span>/{priceUnit ?? t('per image')}</span>
+                  </>
+                )}
+                <span className={priceLabel ? 'apg-price-grp' : undefined}>
+                  {priceLabel && '· '}
+                  {group}
+                </span>
                 <ChevronDownIcon className='chev' />
               </button>
             ) : null}
@@ -878,7 +889,7 @@ export function Composer({
             ) : (
               <button
                 className='apg-send'
-                disabled={busy}
+                disabled={busy || !model}
                 onClick={submit}
                 type='button'
               >
@@ -929,7 +940,7 @@ export function Composer({
                 >
                   <Icon aria-hidden='true' />
                   <span>{t(item.label)}</span>
-                  <span className='n'>{modeCounts[item.value]}</span>
+                  <span className='n'>{modeCounts?.[item.value] ?? '…'}</span>
                 </button>
               )
             })}

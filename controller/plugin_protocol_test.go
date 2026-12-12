@@ -325,8 +325,7 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 		service.DispatchPlatformUpdate(
 			context.Background(),
 			task.Platform,
-			map[int][]string{channel.Id: {"upstream-terminal"}},
-			map[string]*model.Task{"upstream-terminal": &task},
+			map[int][]*model.Task{channel.Id: {&task}},
 		)
 	}()
 	go func() {

@@ -55,8 +55,8 @@ for f in "${files[@]}"; do
     fi
 
     if hits=$(grep -nE "$PATTERN" "$f" 2>/dev/null); then
-        echo "BLOCKED 敏感信息：$rel" >&2
-        printf '%s\n' "$hits" | sed 's/^/    /' >&2
+        echo "BLOCKED 敏感信息：${rel}（第 $(printf '%s\n' "$hits" | cut -d: -f1 | paste -sd, -) 行）" >&2
+        echo "    只报行号、不打印内容：命中行本身可能就是密钥。" >&2
         blocked=1
     fi
 done
@@ -70,6 +70,10 @@ fi
 STAMP="$(date +%Y%m%d-%H%M)"
 ZIP="$OUT/apiduo-kb-$STAMP.zip"
 MANIFEST="$OUT/apiduo-kb-$STAMP.manifest.txt"
+
+# zip 是「更新」语义：同一分钟重跑会保留上一版里已删除的成员。
+# 每次从空文件开始，保证包里的文件就是这次清单里的文件。
+rm -f "$ZIP"
 
 if command -v sha256sum >/dev/null 2>&1; then
     SHA="sha256sum"

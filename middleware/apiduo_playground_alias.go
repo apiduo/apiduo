@@ -1,10 +1,18 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/url"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -60,10 +68,98 @@ func playgroundClientPath(c *gin.Context) string {
 	return path
 }
 
-// isPlaygroundChatRequest 判断这条请求是否来自 playground 的 chat 入口。
-//
-// 路径已被 PlaygroundPathAlias 改写成 /v1/chat/completions，光看 URL.Path
-// 无法与对外 API 的同名入口区分，只能读客户端原始路径。
-func isPlaygroundChatRequest(c *gin.Context) bool {
-	return strings.HasPrefix(playgroundClientPath(c), "/pg/chat/completions")
+// 路径归一化后，只有原始路径能区分广场会话请求与令牌直连。
+func isPlaygroundRequest(c *gin.Context) bool {
+	return strings.HasPrefix(playgroundClientPath(c), "/pg/")
+}
+
+func playgroundGroupAllowed(userGroup, group string) bool {
+	if !service.GroupInUserUsableGroups(userGroup, group) {
+		return false
+	}
+	if group == "auto" {
+		return true
+	}
+	// GetGroupRatio supplies a default of 1 even after a price has been removed.
+	if ratio, ok := ratio_setting.GetGroupGroupRatio(userGroup, group); ok {
+		return ratio > 0
+	}
+	ratio, _ := ratio_setting.GetGroupRatioSetting().GroupRatio.Get(group)
+	return ratio > 0
+}
+
+func isPlaygroundImageRequest(c *gin.Context) bool {
+	path := playgroundClientPath(c)
+	return path == "/pg/images/edits" || path == "/pg/images/generations"
+}
+
+// Both pass-through relay and channel retries read from BodyStorage.
+func replacePlaygroundBody(c *gin.Context, data []byte) error {
+	stored, err := common.CreateBodyStorage(data)
+	if err != nil {
+		return err
+	}
+	common.CleanupBodyStorage(c)
+	c.Set(common.KeyBodyStorage, stored)
+	c.Set(common.KeyRequestBody, nil)
+	c.Request.Body = io.NopCloser(stored)
+	c.Request.ContentLength = stored.Size()
+	c.Request.GetBody = stored.NewReader
+	return nil
+}
+
+func playgroundImageFormRequest(c *gin.Context) (*ModelRequest, error) {
+	form, err := common.ParseMultipartFormReusable(c)
+	if err != nil {
+		return nil, err
+	}
+	defer form.RemoveAll()
+	values := url.Values(form.Value)
+	request := &ModelRequest{Model: values.Get("model"), Group: values.Get("group")}
+	if !values.Has("group") && len(form.File["group"]) == 0 {
+		return request, nil
+	}
+
+	_, params, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err != nil {
+		return nil, err
+	}
+	boundary := params["boundary"]
+	reader := multipart.NewReader(c.Request.Body, boundary)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.SetBoundary(boundary); err != nil {
+		return nil, err
+	}
+	for {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if part.FormName() == "group" {
+			continue
+		}
+		out, err := writer.CreatePart(part.Header)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(out, part); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	if err := replacePlaygroundBody(c, body.Bytes()); err != nil {
+		return nil, err
+	}
+	if parsed := c.Request.MultipartForm; parsed != nil {
+		_ = parsed.RemoveAll()
+		c.Request.MultipartForm = nil
+	}
+	c.Request.PostForm, c.Request.Form = nil, nil
+	return request, nil
 }

@@ -69,7 +69,11 @@ describe('DiscountEditor', () => {
     render(<Harness />)
     expect(screen.getByText('模型折扣')).toBeInTheDocument()
     expect(screen.getByText('3/20')).toBeInTheDocument()
-    expect(screen.getByLabelText('第 1 行分组')).toHaveValue('vip')
+    // 分组列与模型列一样是搜索式多选：一个值时直接显示名字
+    const groupCell = screen
+      .getByLabelText('第 1 行分组')
+      .closest('[data-slot="combobox-chips"]')
+    expect(groupCell).toHaveTextContent('vip')
     // 模型列是搜索式多选：一个值时直接显示名字，多值时显示首个 + 计数
     expect(screen.getByText('gpt-4o')).toBeInTheDocument()
     expect(screen.getAllByText('全部模型').length).toBeGreaterThan(0)
@@ -138,9 +142,49 @@ describe('DiscountEditor', () => {
   it('空分组给出阻断级错误', async () => {
     render(<Harness />)
     const input = screen.getByLabelText('第 1 行分组')
-    await userEvent.clear(input)
+    await userEvent.click(input)
+    await userEvent.type(input, '{backspace}')
     expect(screen.getByText('填分组，或 * 表示全部')).toBeInTheDocument()
     expect(screen.getByText(/保存会被拒绝/)).toBeInTheDocument()
+  })
+
+  it('已填的分组用不到，也能从下拉里换掉', async () => {
+    const onChange = vi.fn()
+    render(
+      <Harness
+        onChange={onChange}
+        initial={[{ groups: 'svip', models: '*', rate: 0.9, until: 0 }]}
+      />
+    )
+
+    // 回归：原生 datalist 会把候选按当前值过滤，填了 svip 就只剩 svip 可选
+    await userEvent.click(screen.getByLabelText('第 1 行分组'))
+    await userEvent.click(await screen.findByRole('option', { name: 'vip' }))
+
+    const last = onChange.mock.calls.at(-1)?.[0] as DiscountRule[]
+    expect(last[0].groups).toBe('svip,vip')
+
+    // 取消勾选原来的分组，只留下能命中的那个
+    await userEvent.click(screen.getByRole('option', { name: 'svip' }))
+    const final = onChange.mock.calls.at(-1)?.[0] as DiscountRule[]
+    expect(final[0].groups).toBe('vip')
+  })
+
+  it('分组下拉会列出全部分组，与当前填的值无关', async () => {
+    render(
+      <Harness
+        initial={[
+          { groups: 'default,vip', models: '*', rate: 0.9, until: 0 },
+        ]}
+      />
+    )
+
+    await userEvent.click(screen.getByLabelText('第 1 行分组'))
+    for (const group of ['全部分组（*）', 'default', 'vip', 'svip']) {
+      expect(
+        await screen.findByRole('option', { name: group })
+      ).toBeInTheDocument()
+    }
   })
 
   it('该用户用不到的分组给出警告，但不阻断保存', async () => {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
@@ -46,11 +47,23 @@ func newImageCanonical() *imageCanonical {
 
 // canonicalFromJSON 用于 /v1/images/generations 入口。
 func canonicalFromJSON(raw []byte) (*imageCanonical, error) {
-	var fields map[string]any
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	var members map[string]json.RawMessage
+	if err := common.Unmarshal(raw, &members); err != nil || members == nil {
 		return nil, errors.New("image request body must be a JSON object")
 	}
-	return &imageCanonical{fields: fields}, nil
+	delete(members, "group")
+	canonical := newImageCanonical()
+	for key, value := range members {
+		// 数字和复合透传字段保留原始 JSON，避免大整数种子在重新编码时被舍入。
+		var field any = value
+		if key == "n" || key == "image" || key == "mask" || value[0] == '"' || string(value) == "null" {
+			if err := common.Unmarshal(value, &field); err != nil {
+				return nil, err
+			}
+		}
+		canonical.fields[key] = field
+	}
+	return canonical, nil
 }
 
 // canonicalFromForm 用于 /v1/images/edits 的 multipart 入口（转换点 ①）。

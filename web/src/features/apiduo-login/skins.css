@@ -1439,10 +1439,6 @@ For commercial licensing, please contact support@quantumnous.com
     gap: 14px;
   }
 
-  .al-nav a:first-child {
-    display: none;
-  }
-
   .al-nav__skin {
     display: none;
   }
