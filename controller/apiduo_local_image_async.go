@@ -356,6 +356,12 @@ func apiduoLocalImageURLFor(channel *model.Channel, upstreamModel string) (strin
 // The worker lives in service, which cannot import relay (relay imports
 // service). Handing it the resolver keeps the resolution logic in one place
 // instead of duplicating the adaptor table.
+//
+// The executor goes through the same door for a second reason: replaying a
+// request is the adaptor's job — image-protocol channels only become an
+// executable upstream request after ConvertImageRequest, and a raw POST cannot
+// reproduce that.
 func init() {
 	service.LocalImageURLResolver = apiduoLocalImageURLFor
+	service.LocalImageReplayExecutor = relay.ReplayLocalImageForTask
 }

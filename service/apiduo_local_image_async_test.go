@@ -2,8 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,19 +35,10 @@ func TestApiduoLocalImageAsyncRotation(t *testing.T) {
 	apiduoLocalImageAsyncKickOnce.Do(func() {})
 
 	var requests atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if r.URL.Path == "/b" {
-			http.Error(w, "generation failed", http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(upstream.Close)
 	useTaskRefundDatabase(t)
 	channels := []model.Channel{
-		{Name: "A", Type: constant.ChannelTypeOpenAI, BaseURL: &upstream.URL},
-		{Name: "B", Type: constant.ChannelTypeOpenAI, BaseURL: new(upstream.URL + "/b")},
+		{Name: "A", Type: constant.ChannelTypeOpenAI, BaseURL: common.GetPointer("http://upstream.invalid")},
+		{Name: "B", Type: constant.ChannelTypeOpenAI, BaseURL: common.GetPointer("http://upstream.invalid/b")},
 	}
 	for i := range channels {
 		ch := &channels[i]
@@ -60,6 +51,15 @@ func TestApiduoLocalImageAsyncRotation(t *testing.T) {
 	model.InitChannelCache()
 	a, b := &channels[0], &channels[1]
 	LocalImageURLResolver = func(ch *model.Channel, _ string) (string, error) { return ch.GetBaseURL(), nil }
+	// 执行器由 relay 注入；这里按渠道给答案：A 恒 429（换道），B 恒 400（失败）。
+	LocalImageReplayExecutor = func(_ context.Context, ch *model.Channel, _ string, _ int, _ string, _ []byte) (string, int, time.Duration, error) {
+		requests.Add(1)
+		if ch.Id == channels[1].Id {
+			return "", http.StatusBadRequest, 0, errors.New("upstream returned 400: generation failed")
+		}
+		return "", http.StatusTooManyRequests, 0, errors.New("upstream returned 429: slow down")
+	}
+	t.Cleanup(func() { LocalImageReplayExecutor = nil })
 	const quota = 300
 	seedUser(t, 7, 100)
 	info := &relaycommon.RelayInfo{
@@ -71,7 +71,7 @@ func TestApiduoLocalImageAsyncRotation(t *testing.T) {
 	task := model.InitTask("local", info)
 	task.Quota, task.ExecutionMode = quota, model.TaskExecutionModeLocal
 	task.PrivateData.UpstreamKey, task.PrivateData.MultiKeyIndex = "sk-change-me", 2
-	task.PrivateData.Execution = &model.TaskExecutionSnapshot{OriginRequest: []byte(`{"model":"image"}`), UpstreamURL: upstream.URL}
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{OriginRequest: []byte(`{"model":"image"}`), UpstreamURL: channels[0].GetBaseURL()}
 	require.NoError(t, task.Insert())
 	callLogTaskConsumption(t, info, task)
 	assert.EqualValues(t, quota, getChannelUsedQuota(t, a.Id))

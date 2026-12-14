@@ -1,11 +1,9 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -23,7 +21,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/endpoint"
 	"github.com/QuantumNous/new-api/pkg/modelalias"
-	"github.com/QuantumNous/new-api/pkg/urlguard"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/bytedance/gopkg/util/gopool"
 )
@@ -181,35 +178,37 @@ func apiduoRunLocalTask(ctx context.Context, task *model.Task) {
 	// task, so it is the channel's own answer and not one this worker could
 	// reproduce. Absent means the row predates that field, and guessing a path
 	// would post the request somewhere no channel approved.
+	//
+	// 发送本身已改为交给渠道 adaptor（LocalImageReplayExecutor）：地址仍要
+	// 有，因为提交时拒绝一个解析不出地址的渠道，比 202 之后再失败要诚实。
 	if strings.TrimSpace(body.UpstreamURL) == "" {
 		apiduoFailLocalTask(ctx, task, "the stored request has no upstream address")
 		return
 	}
-	url := body.UpstreamURL
 	// Prepared per channel, not inherited from submission: a task that failed
 	// over to another channel has to be re-mapped for it.
-	requestBody, _, prepareErr := apiduoLocalImageBody(channel, task)
+	requestBody, upstreamModel, prepareErr := apiduoLocalImageBody(channel, task)
 	if prepareErr != nil || len(requestBody) == 0 {
 		apiduoFailLocalTask(ctx, task, "the stored request cannot be prepared for this channel")
 		return
 	}
-	key, _ := model.GetTaskKey(channel, task)
+	// An empty key is not rejected here: a channel without credentials (a local
+	// mock, for instance) is a legitimate upstream, and the adaptor decides
+	// whether to send an Authorization header at all.
+	key, keyIndex := model.GetTaskKey(channel, task)
 
 	requestCtx, cancel := context.WithTimeout(ctx, apiduoLocalImageAsyncTimeout)
 	defer cancel()
-	setting := channel.GetSetting()
-	client, err := GetHttpClientWithProxySettings(setting.Proxy, kitdto.ChannelSettings{})
-	if err != nil {
-		apiduoFailLocalTask(ctx, task, "failed to build the upstream client")
-		return
-	}
 
-	var payload []byte
+	var resultURL string
 	var requestErr error
 	for attempt := 1; ; attempt++ {
-		replay, err := apiduoReplayLocalTask(requestCtx, client, url, key, requestBody)
-		payload, requestErr = replay.Payload, err
-		if err == nil || replay.Status != http.StatusTooManyRequests {
+		var status int
+		var retryAfter time.Duration
+		resultURL, status, retryAfter, requestErr = apiduoLocalImageReplay(
+			requestCtx, channel, key, keyIndex, upstreamModel, requestBody,
+		)
+		if requestErr == nil || status != http.StatusTooManyRequests {
 			break
 		}
 		// Rate limited. Another channel is the better answer — it can serve the
@@ -225,7 +224,7 @@ func apiduoRunLocalTask(ctx context.Context, task *model.Task) {
 		if attempt >= apiduoLocalImageAsyncRateLimitAttempts {
 			break
 		}
-		delay := replay.RetryAfter
+		delay := retryAfter
 		if delay <= 0 {
 			delay = apiduoLocalImageAsyncRetryDelay(attempt)
 		}
@@ -240,43 +239,7 @@ func apiduoRunLocalTask(ctx context.Context, task *model.Task) {
 		apiduoFailLocalTask(ctx, task, requestErr.Error())
 		return
 	}
-
-	url2, parseErr := apiduoLocalImageResultURL(payload)
-	if parseErr != nil {
-		apiduoFailLocalTask(ctx, task, parseErr.Error())
-		return
-	}
-	apiduoSucceedLocalTask(ctx, task, url2)
-}
-
-// apiduoLocalImageResultURL reads the image address out of the vendor reply.
-//
-// A URL wins even when another entry carries inline data: the task contract
-// delivers a link, and one usable link is enough. A reply that only carries
-// base64 stays a configuration error — accepting it would put the bytes into
-// the task row and into every poll response, and the local path has no
-// storage step that could turn it into a URL.
-func apiduoLocalImageResultURL(payload []byte) (string, error) {
-	var decoded struct {
-		Data []struct {
-			URL string `json:"url"`
-			B64 string `json:"b64_json"`
-		} `json:"data"`
-	}
-	if err := common.Unmarshal(payload, &decoded); err != nil {
-		return "", fmt.Errorf("upstream did not return valid JSON")
-	}
-	hasInline := false
-	for _, item := range decoded.Data {
-		if url := strings.TrimSpace(item.URL); url != "" {
-			return urlguard.ValidateTaskResultURL(url)
-		}
-		hasInline = hasInline || strings.TrimSpace(item.B64) != ""
-	}
-	if hasInline {
-		return "", fmt.Errorf("upstream returned inline base64; this channel needs a URL response")
-	}
-	return "", fmt.Errorf("upstream reported success without an image url")
+	apiduoSucceedLocalTask(ctx, task, resultURL)
 }
 
 func apiduoSucceedLocalTask(ctx context.Context, task *model.Task, resultURL string) {
@@ -322,13 +285,6 @@ func apiduoFailLocalTask(ctx context.Context, task *model.Task, reason string) {
 	if task.Quota != 0 && !RefundTaskQuota(ctx, task, reason) {
 		logger.LogWarn(ctx, common.LogText("local image task %s has a pending refund", task.TaskID))
 	}
-}
-
-func apiduoTruncate(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[:limit]
 }
 
 // APIDUO:local-image-async END
@@ -573,55 +529,44 @@ func apiduoLocalImageAsyncReleaseChannel(channelID int) {
 	delete(apiduoLocalImageAsyncInFlight, channelID)
 }
 
-// apiduoLocalReplay is what one attempt at a vendor answered.
-type apiduoLocalReplay struct {
-	Payload    []byte
-	Status     int
-	RetryAfter time.Duration
-}
-
-// apiduoReplayLocalTask posts the frozen request once.
-//
-// One attempt per call; the caller decides whether another is worth making. The
-// retry that matters here is not a network retry — a synchronous image
-// generation is not idempotent, so a 5xx may mean "an image exists and the reply
-// was lost". Only a rate limit is retried, because it proves the vendor rejected
-// the request before doing anything.
-func apiduoReplayLocalTask(ctx context.Context, client *http.Client, url, key string, body []byte) (apiduoLocalReplay, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return apiduoLocalReplay{}, errors.New("failed to build the upstream request")
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
-	if strings.TrimSpace(key) != "" {
-		request.Header.Set("Authorization", "Bearer "+key)
-	}
-
-	response, err := client.Do(request)
-	if err != nil {
-		return apiduoLocalReplay{}, fmt.Errorf("the upstream request failed: %w", err)
-	}
-	defer response.Body.Close()
-	payload, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if readErr != nil {
-		return apiduoLocalReplay{Status: response.StatusCode}, errors.New("failed to read the upstream response")
-	}
-	replay := apiduoLocalReplay{
-		Payload:    payload,
-		Status:     response.StatusCode,
-		RetryAfter: apiduoLocalImageAsyncRetryAfter(response.Header.Get("Retry-After")),
-	}
-	if response.StatusCode/100 != 2 {
-		return replay, fmt.Errorf("upstream returned %d: %s",
-			response.StatusCode, apiduoTruncate(string(payload), 512))
-	}
-	return replay, nil
-}
-
 // APIDUO:local-image-async END
 
 // APIDUO:local-failover:BEGIN
+
+// LocalImageReplayExecutor executes one synchronous image request through the
+// channel's own adaptor and returns the product URL, the upstream status code
+// and its Retry-After hint.
+//
+// It is injected by the controller for the same reason as the URL resolver:
+// executing a request needs the relay adaptors, and relay imports this package.
+// There is deliberately no fallback — posting the raw body to a stored address
+// is the behaviour this indirection exists to remove.
+var LocalImageReplayExecutor func(
+	ctx context.Context,
+	channel *model.Channel,
+	key string,
+	keyIndex int,
+	upstreamModel string,
+	body []byte,
+) (string, int, time.Duration, error)
+
+// apiduoLocalImageReplay runs one attempt through the injected executor.
+//
+// A missing executor is a configuration error, not a reason to fall back: the
+// process would otherwise answer a task that can never succeed.
+func apiduoLocalImageReplay(
+	ctx context.Context,
+	channel *model.Channel,
+	key string,
+	keyIndex int,
+	upstreamModel string,
+	body []byte,
+) (string, int, time.Duration, error) {
+	if LocalImageReplayExecutor == nil {
+		return "", 0, 0, errors.New("this deployment cannot execute a synchronous image request")
+	}
+	return LocalImageReplayExecutor(ctx, channel, key, keyIndex, upstreamModel, body)
+}
 
 // LocalImageURLResolver turns one channel plus one model into the address that
 // channel serves images at. It is injected by the controller because resolving a
@@ -744,16 +689,6 @@ func apiduoLocalImageAsyncRetryDelay(attempt int) time.Duration {
 		delay *= 2
 	}
 	return min(delay, apiduoLocalImageAsyncRetryMaxDelay)
-}
-
-// apiduoLocalImageAsyncRetryAfter reads the vendor's own instruction, capped:
-// waiting a minute inside a five-minute task leaves no room for the generation.
-func apiduoLocalImageAsyncRetryAfter(raw string) time.Duration {
-	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || seconds <= 0 {
-		return 0
-	}
-	return min(time.Duration(seconds)*time.Second, apiduoLocalImageAsyncRetryMaxDelay)
 }
 
 // APIDUO:local-rate-limit:END
