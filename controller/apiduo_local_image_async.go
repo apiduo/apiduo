@@ -261,7 +261,15 @@ func apiduoLocalImageAsyncRequestBody(c *gin.Context, info *relaycommon.RelayInf
 	if apiduoLocalImageMayGenerateMultiple(mapped) {
 		return nil, service.TaskErrorWrapperLocal(errors.New("locally executed asynchronous image requests can generate only one image at a time"), "invalid_request", http.StatusBadRequest)
 	}
+	if apiduoLocalImageWantsBase64(mapped) {
+		return nil, service.TaskErrorWrapperLocal(errors.New("asynchronous image requests only deliver URLs; use the synchronous image endpoint for base64 responses"), "invalid_request", http.StatusBadRequest)
+	}
 	return raw, nil
+}
+
+func apiduoLocalImageWantsBase64(body []byte) bool {
+	responseFormat := ojson.GetBytesNoCopy(body, "response_format")
+	return responseFormat.Type == ojson.String && responseFormat.Str == "b64_json"
 }
 
 func apiduoLocalImageMayGenerateMultiple(body []byte) bool {

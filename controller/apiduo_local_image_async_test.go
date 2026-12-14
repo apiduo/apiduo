@@ -112,6 +112,25 @@ func TestApiduoLocalImageAsyncWithModel(t *testing.T) {
 	assert.Equal(t, "1", count.String())
 }
 
+func TestApiduoLocalImageWantsBase64(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "missing", body: `{}`, want: false},
+		{name: "url", body: `{"response_format":"url"}`, want: false},
+		{name: "png", body: `{"response_format":"png"}`, want: false},
+		{name: "null", body: `{"response_format":null}`, want: false},
+		{name: "number", body: `{"response_format":1}`, want: false},
+		{name: "base64", body: `{"response_format":"b64_json"}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, apiduoLocalImageWantsBase64([]byte(tc.body)))
+		})
+	}
+}
+
 // 重试会换渠道：上下文里的 channel_type 是本次尝试的真相，ChannelMeta 还停在
 // 上一次尝试上。读错就会把「8001 失败后回落到同步渠道」重新送回 8001 链路，
 // 而那正是这条特性存在的理由。

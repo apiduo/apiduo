@@ -808,6 +808,17 @@ func TestLocalImageSubmissionReservesSubscription(t *testing.T) {
 			assert.Equal(t, "locally executed asynchronous image requests can generate only one image at a time", taskErr.Message)
 		})
 	}
+	t.Run("reject_explicit_base64_before_submission", func(t *testing.T) {
+		outcome, taskErr := submit(t, "base64-rejected", map[string]any{"response_format": "b64_json"})
+		var rows int64
+		require.NoError(t, db.Model(&model.Task{}).Count(&rows).Error)
+		assert.Zero(t, rows)
+		assert.Nil(t, outcome)
+		require.NotNil(t, taskErr)
+		assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+		assert.Equal(t, "invalid_request", taskErr.Code)
+		assert.Equal(t, "asynchronous image requests only deliver URLs; use the synchronous image endpoint for base64 responses", taskErr.Message)
+	})
 	if t.Failed() {
 		return
 	}

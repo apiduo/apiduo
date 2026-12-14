@@ -102,7 +102,13 @@
 # ② filters：价格排序并列时按名称兜底，否则翻页与刷新会出现不同的顺序（0.125 档最明显）。
 # ③ sorting.test 增加并列用例并包标记块。
 # blocks +1（新增那条用例的块）/ added +58（两处读取口径与排序判据、回归用例）/ deleted +1。
+
+# 2026-12-14 晚：异步图片入口在提交阶段拒绝显式 response_format=b64_json。
+# +8 行：controller/apiduo_local_image_async.go 的判据（函数 4 行 + 调用 3 行）与
+# relay_task_plugin_test.go 的提交级用例进入合并面的 1 行。判据必须与同步 canonical
+# 同源（ojson 字符串精确匹配）且紧邻既有多图拒绝，没有可替代的新文件位置；
+# 不拒绝就会 202 接单、上游生成成功后才失败退款，白付一次生成。
 files	294
 blocks	1007
-added	14649
+added	14657
 deleted	4693
