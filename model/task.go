@@ -383,6 +383,9 @@ type SyncTaskQueryParams struct {
 	// 任务表不存 username（Task.Username 是 gorm:"-"），按用户名筛走 users
 	// 子查询换成 user_id 集合，见 applyApiduoTaskUsernameFilter。
 	Username string
+	// 「用户」关键词：复用用户管理页的搜索语义（username / email / display_name /
+	// 数字 id），由 applyApiduoTaskUserKeywordFilter 解析成 user_id 集合。
+	UserKeyword string
 	// APIDUO:task-filters:END
 }
 

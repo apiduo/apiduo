@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest'
 
 import { buildSearchParams } from '../filter'
 
-// 用户维度的 URL 透传：任务日志同时支持用户名与用户 ID，普通日志只加用户 ID
-// （用户名早就有了）。
-describe('buildSearchParams user filters', () => {
-  it('carries username and user id for task logs', () => {
-    expect(
-      buildSearchParams({ username: 'alice', userId: '9101' }, 'task')
-    ).toMatchObject({ username: 'alice', userId: '9101' })
+// 用户维度用一个关键词参数 `user`（用户名 / 姓名 / 邮箱 / 数字 ID，同用户管理页搜索），
+// 任务与通用日志都走它，不再分别发 username 与 userId。
+describe('buildSearchParams user keyword', () => {
+  it('carries the user keyword for task logs', () => {
+    expect(buildSearchParams({ user: 'alice' }, 'task')).toMatchObject({
+      user: 'alice',
+    })
   })
 
-  it('carries user id for common logs', () => {
-    expect(buildSearchParams({ userId: '42' }, 'common')).toMatchObject({
-      userId: '42',
+  it('carries the user keyword for common logs', () => {
+    expect(buildSearchParams({ user: '9101' }, 'common')).toMatchObject({
+      user: '9101',
     })
   })
 })

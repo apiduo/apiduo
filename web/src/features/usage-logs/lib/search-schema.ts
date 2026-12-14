@@ -30,7 +30,9 @@ export const usageLogsSearchSchema = z.object({
   // 任务日志的状态是多值（一个选项对应库里多个状态），用逗号串走 URL；
   // 不给这个键，validateSearch 会把它从 search 里剥掉。
   status: textParam,
-  // 用户维度：任务日志按用户名/用户 ID 筛，普通日志也支持按用户 ID 筛。
+  // 「用户」关键词（用户名 / 姓名 / 邮箱 / 数字 ID），与用户管理页搜索同语义。
+  // username / userId 是 0.0.309 的旧参数，留键位做一次兼容回显（见 filter bar 的 fallback）。
+  user: textParam,
   userId: textParam,
   token: textParam,
   channel: textParam,

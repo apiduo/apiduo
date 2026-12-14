@@ -73,9 +73,8 @@ function buildSearchSourceKey(values: {
   model?: unknown
   token?: unknown
   group?: unknown
-  username?: unknown
   // APIDUO:log-user-filter:BEGIN
-  userId?: unknown
+  user?: unknown
   // APIDUO:log-user-filter:END
   requestId?: unknown
   upstreamRequestId?: unknown
@@ -88,9 +87,8 @@ function buildSearchSourceKey(values: {
     values.model,
     values.token,
     values.group,
-    values.username,
     // APIDUO:log-user-filter:BEGIN
-    values.userId,
+    values.user,
     // APIDUO:log-user-filter:END
     values.requestId,
     values.upstreamRequestId,
@@ -143,9 +141,8 @@ export function CommonLogsFilterBar<TData>(
       model: searchParams.model,
       token: searchParams.token,
       group: searchParams.group,
-      username: searchParams.username,
       // APIDUO:log-user-filter:BEGIN
-      userId: searchParams.userId,
+      user: searchParams.user || searchParams.username || searchParams.userId,
       // APIDUO:log-user-filter:END
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
@@ -160,9 +157,8 @@ export function CommonLogsFilterBar<TData>(
       model: searchParams.model || undefined,
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
-      username: searchParams.username || undefined,
       // APIDUO:log-user-filter:BEGIN
-      userId: searchParams.userId || undefined,
+      user: searchParams.user || searchParams.username || searchParams.userId || undefined,
       // APIDUO:log-user-filter:END
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
@@ -179,8 +175,9 @@ export function CommonLogsFilterBar<TData>(
     searchParams.model,
     searchParams.token,
     searchParams.group,
-    searchParams.username,
     // APIDUO:log-user-filter:BEGIN
+    searchParams.user,
+    searchParams.username,
     searchParams.userId,
     // APIDUO:log-user-filter:END
     searchParams.requestId,
@@ -261,9 +258,8 @@ export function CommonLogsFilterBar<TData>(
 
   const hasExpandedFilters =
     !!filters.token ||
-    !!filters.username ||
     // APIDUO:log-user-filter:BEGIN
-    !!filters.userId ||
+    !!filters.user ||
     // APIDUO:log-user-filter:END
     !!filters.channel ||
     !!filters.requestId ||
@@ -275,9 +271,8 @@ export function CommonLogsFilterBar<TData>(
 
   const expandedFilterCount = [
     filters.token,
-    isAdmin ? filters.username : undefined,
     // APIDUO:log-user-filter:BEGIN
-    isAdmin ? filters.userId : undefined,
+    isAdmin ? filters.user : undefined,
     // APIDUO:log-user-filter:END
     isAdmin ? filters.channel : undefined,
     filters.requestId,
@@ -447,24 +442,14 @@ export function CommonLogsFilterBar<TData>(
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
-      {isAdmin && (
-        <LogsFilterField>
-          <LogsFilterInput
-            placeholder={t('Username')}
-            className={sensitiveInputClass}
-            value={filters.username || ''}
-            onChange={(e) => handleChange('username', e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </LogsFilterField>
-      )}
       {/* APIDUO:log-user-filter:BEGIN */}
       {isAdmin && (
         <LogsFilterField>
           <LogsFilterInput
-            placeholder={t('User ID')}
-            value={filters.userId || ''}
-            onChange={(e) => handleChange('userId', e.target.value)}
+            aria-label={t('User')}
+            placeholder={t('Filter by username, name or email...')}
+            value={filters.user || ''}
+            onChange={(e) => handleChange('user', e.target.value)}
             onKeyDown={handleKeyDown}
           />
         </LogsFilterField>

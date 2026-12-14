@@ -237,6 +237,20 @@ func TestApiduoTaskUsernameFilter(t *testing.T) {
 		listApiduoTaskIDs(t, SyncTaskQueryParams{UserID: "9101"}),
 		"user_id and username must select the same rows",
 	)
+	assert.ElementsMatch(t,
+		[]string{"origin-only", "mapped"},
+		listApiduoTaskIDs(t, SyncTaskQueryParams{UserKeyword: "apiduo-filter-alice"}),
+		"the user keyword resolves through the same search as the users page",
+	)
+	assert.ElementsMatch(t,
+		[]string{"origin-only", "mapped"},
+		listApiduoTaskIDs(t, SyncTaskQueryParams{UserKeyword: "9101"}),
+		"a numeric keyword also matches the user id",
+	)
+	assert.Empty(t,
+		listApiduoTaskIDs(t, SyncTaskQueryParams{UserKeyword: "apiduo-filter-nobody"}),
+		"an unmatched keyword must match nothing, not everything",
+	)
 }
 
 func TestParseApiduoTaskStatuses(t *testing.T) {

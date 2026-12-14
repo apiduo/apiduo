@@ -99,8 +99,14 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           ...(searchParams.filter ? { taskId: searchParams.filter } : {}),
           ...(searchParams.model ? { model: searchParams.model } : {}),
           ...(searchParams.status ? { status: searchParams.status } : {}),
-          ...(searchParams.username ? { username: searchParams.username } : {}),
-          ...(searchParams.userId ? { userId: searchParams.userId } : {}),
+          ...(searchParams.user || searchParams.username || searchParams.userId
+            ? {
+                user:
+                  searchParams.user ||
+                  searchParams.username ||
+                  searchParams.userId,
+              }
+            : {}),
         }
       : {
           ...baseFilters,
@@ -116,6 +122,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.filter,
     searchParams.model,
     searchParams.status,
+    searchParams.user,
     searchParams.username,
     searchParams.userId,
   ])
@@ -197,8 +204,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     !!filters.channel ||
     !!taskFilters.model ||
     !!taskFilters.status ||
-    !!taskFilters.username ||
-    !!taskFilters.userId
+    !!taskFilters.user
 
   const dateRangeFilter = (
     <LogsFilterField wide>
@@ -273,27 +279,29 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       />
     </LogsFilterField>
   ) : null
-  const usernameFilter = isAdmin ? (
+  // 「用户」一个框复用用户管理页的搜索语义：用户名 / 姓名 / 邮箱 / 数字 ID 都认。
+  const userFilter = isAdmin ? (
     <LogsFilterField>
       <LogsFilterInput
-        aria-label={t('Username')}
-        placeholder={t('Username')}
-        value={taskFilters.username || ''}
-        onChange={(e) => handleChange('username', e.target.value)}
+        aria-label={t('User')}
+        placeholder={t('Filter by username, name or email...')}
+        value={taskFilters.user || ''}
+        onChange={(e) => handleChange('user', e.target.value)}
         onKeyDown={handleKeyDown}
       />
     </LogsFilterField>
   ) : null
-  const userIdFilter = isAdmin ? (
-    <LogsFilterField>
-      <LogsFilterInput
-        aria-label={t('User ID')}
-        placeholder={t('User ID')}
-        value={taskFilters.userId || ''}
-        onChange={(e) => handleChange('userId', e.target.value)}
-        onKeyDown={handleKeyDown}
-      />
-    </LogsFilterField>
+
+  // 管理维度（渠道 / 用户）低频，收进「展开」：默认一行只留日期、模型、状态、
+  // 任务 ID，不再挤 7 个框（与通用日志的展开区同一形态）。
+  const advancedFilterCount = [filters.channel, taskFilters.user].filter(
+    Boolean
+  ).length
+  const advancedFilters = isAdmin ? (
+    <>
+      {channelFilter}
+      {userFilter}
+    </>
   ) : null
 
   return (
@@ -305,11 +313,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {modelFilter}
           {statusFilter}
           {taskIdFilter}
-          {channelFilter}
-          {usernameFilter}
-          {userIdFilter}
         </>
       }
+      advancedFilters={advancedFilters}
       mobilePinnedFilters={dateRangeFilter}
       mobileFilters={
         <>
@@ -317,8 +323,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {statusFilter}
           {taskIdFilter}
           {channelFilter}
-          {usernameFilter}
-          {userIdFilter}
+          {userFilter}
         </>
       }
       mobileFilterCount={
@@ -327,10 +332,11 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           filters.channel,
           taskFilters.model,
           taskFilters.status,
-          taskFilters.username,
-          taskFilters.userId,
+          taskFilters.user,
         ].filter(Boolean).length
       }
+      hasAdvancedActiveFilters={advancedFilterCount > 0}
+      advancedFilterCount={advancedFilterCount}
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}
       searchLoading={fetchingLogs > 0}

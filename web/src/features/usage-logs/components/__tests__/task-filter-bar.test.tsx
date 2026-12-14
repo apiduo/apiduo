@@ -160,27 +160,33 @@ it('does not offer task-only dimensions for drawing logs', async () => {
   expect(screen.queryByRole('combobox', { name: '状态' })).toBeNull()
 })
 
-it('submits the username and user id filters through the URL', async () => {
+it('keeps the admin-only user field behind the expand toggle', async () => {
+  renderFilterBar({})
+
+  // 默认一行只有日期 / 模型 / 状态 / 任务 ID；渠道与用户维度收在「展开」里。
+  await screen.findByLabelText('任务 ID')
+  expect(screen.queryByLabelText('用户')).toBeNull()
+
+  fireEvent.click(await screen.findByRole('button', { name: /展开/ }))
+
+  expect(await screen.findByLabelText('用户')).toBeTruthy()
+})
+
+it('submits the user keyword through the URL', async () => {
   const router = renderFilterBar({})
 
-  await typeInto('用户名', 'alice')
-  await typeInto('用户 ID', '9101')
+  fireEvent.click(await screen.findByRole('button', { name: /展开/ }))
+  await typeInto('用户', 'alice')
   fireEvent.click(await screen.findByRole('button', { name: '搜索' }))
 
   await waitFor(() => {
-    expect(router.state.location.search).toMatchObject({
-      username: 'alice',
-      userId: '9101',
-    })
+    expect(router.state.location.search).toMatchObject({ user: 'alice' })
   })
 })
 
-it('restores the username and user id filters from the URL', async () => {
-  renderFilterBar({ search: '?username=alice&userId=9101' })
+it('restores the user keyword from the URL', async () => {
+  renderFilterBar({ search: '?user=apiduo' })
 
-  expect(await screen.findByLabelText('用户名')).toHaveProperty(
-    'value',
-    'alice'
-  )
-  expect(await screen.findByLabelText('用户 ID')).toHaveProperty('value', '9101')
+  fireEvent.click(await screen.findByRole('button', { name: /展开/ }))
+  expect(await screen.findByLabelText('用户')).toHaveProperty('value', 'apiduo')
 })

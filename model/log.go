@@ -521,8 +521,11 @@ type LogFilter struct {
 	RequestId         string
 	UpstreamRequestId string
 	// APIDUO:log-user-filter:BEGIN
-	// UserId 只在管理员查询时从查询串解析（logFilterFromQuery 的 admin 分支）。
-	UserId int
+	// UserId 与 UserKeyword 只在管理员查询时从查询串解析（logFilterFromQuery 的
+	// admin 分支）。UserKeyword 复用用户管理页的搜索语义（username / email /
+	// display_name / 数字 id），先解析成 user_id 集合再走 IN。
+	UserId      int
+	UserKeyword string
 	// APIDUO:log-user-filter:END
 }
 
@@ -558,6 +561,18 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	// APIDUO:log-user-filter:BEGIN
 	if f.UserId > 0 {
 		tx = tx.Where("logs.user_id = ?", f.UserId)
+	}
+	if f.UserKeyword != "" {
+		ids, err := FindUserIDsByKeyword(f.UserKeyword, 0)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			// 关键词解析成空集：没人匹配就返回空结果，不能退化成「不过滤」。
+			tx = tx.Where("1 = 0")
+		} else {
+			tx = tx.Where("logs.user_id IN ?", ids)
+		}
 	}
 	// APIDUO:log-user-filter:END
 	if f.Group != "" {

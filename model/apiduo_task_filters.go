@@ -52,7 +52,21 @@ func applyApiduoTaskFilters(query *gorm.DB, params SyncTaskQueryParams) *gorm.DB
 	if username := strings.TrimSpace(params.Username); username != "" {
 		query = applyApiduoTaskUsernameFilter(query, username)
 	}
+	if keyword := strings.TrimSpace(params.UserKeyword); keyword != "" {
+		query = applyApiduoTaskUserKeywordFilter(query, keyword)
+	}
 	return query
+}
+
+// applyApiduoTaskUserKeywordFilter 把「用户」关键词解析成 user_id 集合再过滤。
+// 解析走与用户管理页搜索同源的 FindUserIDsByKeyword（username / email /
+// display_name 子串，纯数字加 id 精确）。空集或解析失败都给空结果，不能放行全量。
+func applyApiduoTaskUserKeywordFilter(query *gorm.DB, keyword string) *gorm.DB {
+	ids, err := FindUserIDsByKeyword(keyword, 0)
+	if err != nil || len(ids) == 0 {
+		return query.Where("1 = 0")
+	}
+	return query.Where("user_id IN ?", ids)
 }
 
 // applyApiduoTaskUsernameFilter 把用户名解析成 user_id 集合再过滤。

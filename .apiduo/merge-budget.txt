@@ -138,3 +138,16 @@ files	296
 blocks	1026
 added	14858
 deleted	4732
+
+# 2026-12-14 深夜：用户维度筛选收成「一个框」——复用用户管理页搜索语义。
+# 任务/通用日志原先分别有「用户名」「用户 ID」两个框（任务页在 0.0.309 上线），
+# 一行挤 7 个控件。改为单个「用户」关键词框：后端 model/apiduo_user_lookup.go 的
+# FindUserIDsByKeyword 复用 SearchUsers 的条件（username / email / display_name 子串，
+# 纯数字加 id 精确）解析成 user_id 集合再 IN；空集给 1=0 而不是放行全量。
+# 参数名 `user`；旧的 username / user_id / userId 仍兼容（前端回显做一次 fallback）。
+# added +23 / deleted +15：合并两个框的 JSX、类型与参数透传（删掉的行计入 deleted），
+# 挂接点都在既有筛选栏与 LogFilter.apply / applyApiduoTaskFilters 内部，无替代位置。
+files	296
+blocks	1026
+added	14881
+deleted	4747

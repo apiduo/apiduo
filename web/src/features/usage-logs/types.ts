@@ -35,9 +35,9 @@ export interface CommonLogFilters extends CommonFilters {
   model?: string
   token?: string
   group?: string
-  username?: string
   // APIDUO:log-user-filter:BEGIN
-  userId?: string
+  /** 用户关键词：用户名 / 姓名 / 邮箱 / 数字 id，与用户管理页搜索同语义。 */
+  user?: string
   // APIDUO:log-user-filter:END
   requestId?: string
   upstreamRequestId?: string
@@ -63,9 +63,8 @@ export interface TaskLogFilters extends CommonFilters {
   taskId?: string
   model?: string
   status?: string
-  // 用户名走 users 子查询（tasks 表不存 username），user_id 是直查。
-  username?: string
-  userId?: string
+  /** 用户关键词：用户名 / 姓名 / 邮箱 / 数字 id（复用用户管理页的搜索语义）。 */
+  user?: string
 }
 // APIDUO:task-filters:END
 
@@ -545,6 +544,7 @@ export interface GetLogsParams {
   type?: number
   username?: string
   // APIDUO:log-user-filter:BEGIN
+  user?: string
   user_id?: number
   // APIDUO:log-user-filter:END
   token_name?: string
@@ -572,6 +572,7 @@ export interface GetLogStatsParams {
   type?: number
   username?: string
   // APIDUO:log-user-filter:BEGIN
+  user?: string
   user_id?: number
   // APIDUO:log-user-filter:END
   token_name?: string
@@ -617,6 +618,8 @@ export interface GetTaskLogsParams {
   model?: string
   /** Comma-separated task statuses; the backend narrows them to a whitelist. */
   status?: string
+  /** User keyword (username / display name / email / numeric id), same as the users page search. */
+  user?: string
   /** Owner's username; the backend resolves it through the users table. */
   username?: string
   /** Owner's numeric id. */

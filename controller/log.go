@@ -40,6 +40,7 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
 		// APIDUO:log-user-filter:BEGIN
 		filter.UserId, _ = strconv.Atoi(c.Query("user_id"))
+		filter.UserKeyword = c.Query("user")
 		// APIDUO:log-user-filter:END
 	}
 	return filter
