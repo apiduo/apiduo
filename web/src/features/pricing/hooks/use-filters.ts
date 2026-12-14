@@ -106,31 +106,54 @@ type PlazaSearch = {
   page?: number
 }
 
+/** 与路由默认 parseSearch 相同的前缀判据：这些值会被 JSON.parse。 */
+const JSON_VALUE_START = /^(?:\s|["[{\d-]|fa|nu|tr)/
+
+/**
+ * 地址栏值 → 文本。
+ *
+ * 路由对每个值先 JSON.parse（`?search=1` 到手是数字 1，`?search=null` 是 null），
+ * 回写时又把「看起来像 JSON 的字符串」加引号（`?search=1` 变成 `?search=%221%22`）。
+ * 这里和路由读同一份 URL，口径必须一致：数字还原成 "1"，null 当作没有，普通
+ * 文本原样。否则搜索框会显示 `"1"`、搜不到东西，或者分享链接里的词直接消失。
+ */
+function readUrlText(params: URLSearchParams, key: string): string | undefined {
+  const raw = params.get(key)
+  if (raw === null || raw === '') return undefined
+  if (!JSON_VALUE_START.test(raw)) return raw
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return parsed === null ? undefined : String(parsed)
+  } catch {
+    return raw
+  }
+}
+
 /** Address bar → filter state. The URL is the source; the router only signals. */
 export function readPricingFilterQuery(params: URLSearchParams): FilterState {
-  const value = (key: string) => params.get(key) || undefined
-  const tokenUnit = params.get('tokenUnit')
-  const rawPage = Number(params.get('page'))
+  const text = (key: string) => readUrlText(params, key)
+  const tokenUnit = text('tokenUnit')
+  const rawPage = Number(text('page'))
   return {
-    search: value('search'),
-    sort: value('sort'),
-    vendor: value('vendor'),
-    group: value('group'),
-    quotaType: value('quotaType'),
-    endpointType: value('endpointType'),
-    tag: value('tag'),
-    license: value('license'),
-    kind: value('kind'),
-    price: value('price'),
-    ctx: value('ctx'),
+    search: text('search'),
+    sort: text('sort'),
+    vendor: text('vendor'),
+    group: text('group'),
+    quotaType: text('quotaType'),
+    endpointType: text('endpointType'),
+    tag: text('tag'),
+    license: text('license'),
+    kind: text('kind'),
+    price: text('price'),
+    ctx: text('ctx'),
     tokenUnit: tokenUnit === 'K' || tokenUnit === 'M' ? tokenUnit : undefined,
-    view: (value('view') as ViewMode | undefined) ?? undefined,
-    rechargePrice: params.get('rechargePrice') === 'true' ? true : undefined,
-    compare: value('compare'),
-    scene: value('scene'),
-    out: value('out'),
-    in: value('in'),
-    caps: value('caps'),
+    view: (text('view') as ViewMode | undefined) ?? undefined,
+    rechargePrice: text('rechargePrice') === 'true' ? true : undefined,
+    compare: text('compare'),
+    scene: text('scene'),
+    out: text('out'),
+    in: text('in'),
+    caps: text('caps'),
     page: Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : undefined,
   }
 }
@@ -201,18 +224,26 @@ export function useFilters(
     }),
     [t]
   )
+  // 首屏直接读地址栏：`useSearch` 在首帧可能还没解析完（拿到的是空对象），
+  // 而下面的写回 effect 会立刻用这份空状态覆盖 URL —— 分享链接里的搜索词就
+  // 这样消失（2026-12-13 实测：直接打开 ?search=1 显示 336 条、URL 被清空）。
+  // 地址栏才是唯一真源，router 的 search 只作「变了」的信号。
   const [filterState, setFilterState] = useState<FilterState>(() =>
-    readFilterState(search)
+    typeof window === 'undefined'
+      ? readFilterState(search)
+      : readPricingFilterQuery(new URLSearchParams(window.location.search))
   )
   // The address bar is also an input: a shared link, a browser back, or a
   // same-page navigate with new params all must replace what is on screen.
   // `replaceState` below does not notify the router, so only a real search
   // change reaches this effect — our own writes cannot loop.
   const searchKey = JSON.stringify(search)
-  // Starts empty, not with the current URL: on the first paint the router may
-  // not have parsed the address bar yet, so the state above can still be
-  // default. The effect below then adopts the real URL once.
-  const appliedQuery = useRef('')
+  // Starts at the URL the page was opened with: the first read below would
+  // otherwise re-apply the same query, and a StrictMode double mount would
+  // leave the second pass skipping the restore.
+  const appliedQuery = useRef(
+    typeof window === 'undefined' ? '' : window.location.search
+  )
   useEffect(() => {
     // `useSearch` lags a pushState by one tick, so read the address bar
     // itself; the router value is only the signal that it changed.

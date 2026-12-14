@@ -122,3 +122,24 @@ it('ignores non-positive pages and unknown token units from the address bar', ()
   expect(state.out).toBeUndefined()
   expect(state.scene).toBeUndefined()
 })
+
+it('reads JSON-shaped values from the address bar as the text the user typed', () => {
+  // 路由默认 parseSearch 会 JSON.parse 每个值，回写时又给「像 JSON 的字符串」
+  // 加引号；两种写法都必须落到同一段文本，否则 ?search=1 会显示 "1" 且搜不到。
+  expect(readPricingFilterQuery(new URLSearchParams('search=1')).search).toBe(
+    '1'
+  )
+  expect(
+    readPricingFilterQuery(new URLSearchParams('search=%221%22')).search
+  ).toBe('1')
+  expect(
+    readPricingFilterQuery(new URLSearchParams('search=true')).search
+  ).toBe('true')
+  expect(
+    readPricingFilterQuery(new URLSearchParams('search=null')).search
+  ).toBeUndefined()
+  expect(readPricingFilterQuery(new URLSearchParams('page=2')).page).toBe(2)
+  expect(
+    readPricingFilterQuery(new URLSearchParams('page=%222%22')).page
+  ).toBe(2)
+})

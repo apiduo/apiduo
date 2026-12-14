@@ -153,3 +153,24 @@ test('sorts by popularity with unknown usage last', () => {
     sortModels(traffic, SORT_OPTIONS.POPULAR).map((m) => m.model_name)
   ).toEqual(['busy', 'mid', 'quiet', 'unknown'])
 })
+
+// APIDUO:plaza:BEGIN
+test('breaks equal input prices by name so a page shows the same models after a reload', () => {
+  // 0.125 是线上最常见的一档（gpt-5-mini / gemini-x-flash 系列都在这档）。
+  // 并列时没有次级判据，翻页与刷新会给出不同顺序，用户会在两页里同时看到
+  // 或同时错过同一个模型。
+  const later = pricingModel('zeta-model', {
+    model_ratio: 0.125,
+    completion_ratio: 8,
+  })
+  const earlier = pricingModel('alpha-model', {
+    model_ratio: 0.125,
+    completion_ratio: 8,
+  })
+  expect(
+    sortModels([later, earlier], SORT_OPTIONS.INPUT_PRICE_LOW).map(
+      (m) => m.model_name
+    )
+  ).toEqual(['alpha-model', 'zeta-model'])
+})
+// APIDUO:plaza:END

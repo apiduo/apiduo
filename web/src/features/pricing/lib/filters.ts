@@ -276,7 +276,12 @@ export function sortModels(
       if (priceA === undefined || priceB === undefined) {
         return Number(priceA === undefined) - Number(priceB === undefined)
       }
-      return priceSort.dir * (priceA - priceB)
+      // 同价按名称兜底：并列项没有次级判据时，翻页与刷新会给出不同的顺序，
+      // 用户会在两页里同时看到或同时错过同一个模型（2026-12-13 实测）。
+      return (
+        priceSort.dir * (priceA - priceB) ||
+        (a.model_name || '').localeCompare(b.model_name || '')
+      )
     })
     return sorted
   }

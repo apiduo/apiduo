@@ -87,7 +87,22 @@
 # 其余是 controller/relay.go 的快照字段与 middleware/distributor.go 的分组改写。
 # 后续可合并同函数内的相邻小块来回收 blocks，但不影响本次上线。
 
+# 2026-12-13：模型广场搜索「1」整页报错（线上 ?search=1 必现）。
+# 根因：路由默认解析器对每个 query 值先 JSON.parse，`?search=1` 到手是数字 1，
+# 两个 pricing 路由的裸 z.string() 抛错，validateSearch 失败把整页打进错误边界。
+# 修法：列表页与详情页的 search schema 收进新文件 lib/search-params.ts（文本参数
+# 统一把 JSON 标量还原成字符串，其余值退回 undefined），路由只留一行 import。
+# blocks 不变（删两处内联 schema 块、加两处 import 块）；added -26 是删掉的
+# 内联字段定义；deleted +28 是同一批上游 schema 行被移出路由文件，没有别的位置
+# 可放——schema 必须属于路由，判定必须共用一份，否则两边解析出不同的屏。
+# 2026-12-13 晚：模型广场搜索链接回读与同价排序（bsk 全量回归后补的两处）。
+# ① use-filters：首屏直接从地址栏读筛选（不再信 router 首帧的 search），并新增
+#   readUrlText 让 `?search=1` 与 `?search=%221%22` 都还原成同一段文本；
+#   不修则分享链接打开后搜索词丢失/显示带引号（实测 ?search=1 显示 336 条、URL 被清空）。
+# ② filters：价格排序并列时按名称兜底，否则翻页与刷新会出现不同的顺序（0.125 档最明显）。
+# ③ sorting.test 增加并列用例并包标记块。
+# blocks +1（新增那条用例的块）/ added +58（两处读取口径与排序判据、回归用例）/ deleted +1。
 files	294
-blocks	1006
-added	14617
-deleted	4664
+blocks	1007
+added	14649
+deleted	4693
