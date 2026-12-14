@@ -214,7 +214,9 @@ func TestPersistImageTaskResultURLDoesNotRetryAfterFetchFailure(t *testing.T) {
 	require.Equal(t, server.URL, reloadTask(t, task.ID).GetResultURL())
 }
 
-func TestPollTaskOnceReturnsWhileImageStorageIsBlocked(t *testing.T) {
+// 单条轮询就是异步接口的读取路径：success 一旦返回给客户端，它就不会再来
+// 查第二次，所以存储必须在 PollTaskOnce 返回前完成 —— 哪怕要等一次慢上传。
+func TestPollTaskOnceCompletesImageStorageBeforeReturn(t *testing.T) {
 	fixture := newTaskArtifactFixture(t, `{"artifact_storage":{"enabled":true}}`)
 	started, release := make(chan struct{}), make(chan struct{})
 	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -236,31 +238,32 @@ func TestPollTaskOnceReturnsWhileImageStorageIsBlocked(t *testing.T) {
 	}
 	defer func() { GetTaskAdaptorFunc = previous }()
 
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- PollTaskOnce(ctx, task) }()
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-ctx.Done():
-		unblock()
-		<-done
-		t.Fatal("poll waited for image storage")
-	}
-	require.Equal(t, original, task.GetResultURL())
+
 	select {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("storage upload did not start")
 	}
-	require.Equal(t, original, reloadTask(t, task.ID).GetResultURL())
+	select {
+	case <-done:
+		t.Fatal("poll returned before the stored address was ready")
+	case <-time.After(150 * time.Millisecond):
+	}
+
 	unblock()
-	require.Eventually(t, func() bool {
-		fresh, found, err := model.GetByTaskId(task.UserId, task.TaskID)
-		return err == nil && found && strings.HasPrefix(fresh.GetResultURL(), "https://cdn.example.test/images/")
-	}, 2*time.Second, 10*time.Millisecond)
-	require.Equal(t, original, task.GetResultURL())
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		unblock()
+		t.Fatal("poll did not return after the storage was released")
+	}
+	require.True(t, strings.HasPrefix(task.GetResultURL(), "https://cdn.example.test/images/"),
+		"returned address should already be the stored one: %s", task.GetResultURL())
 }
 
 // 转存协程拿到的是快照，不与正在被主干继续写入的 task 共享内存。
@@ -327,23 +330,3 @@ func TestPersistImageTaskResultURLSkipsNonImageAndCovered(t *testing.T) {
 	require.Equal(t, int32(0), fixture.cdnHits.Load(), "已在本桶的地址不该再下载一次")
 	require.Equal(t, "https://cdn.example.test/response/already-stored.png", covered.PrivateData.ResultURL)
 }
-
-// APIDUO:sync-bridge-artifact:BEGIN
-// 同步桥靠这个标记决定「转存做完再返回」。值必须能穿过 WithDeadline 包装，
-// 否则桥上加的标记会在预算 ctx 上丢掉，200 又变回上游链接。
-func TestSyncBridgeArtifactWaitMarker(t *testing.T) {
-	require.False(t, syncBridgeArtifactWait(context.Background()))
-
-	marked := WithSyncBridgeArtifactWait(context.Background())
-	require.True(t, syncBridgeArtifactWait(marked))
-	_, hasDeadline := marked.Deadline()
-	require.False(t, hasDeadline, "标记本身不应引入截止时间")
-
-	timed, cancel := context.WithTimeout(marked, time.Second)
-	defer cancel()
-	require.True(t, syncBridgeArtifactWait(timed), "值必须穿过 WithTimeout/WithDeadline")
-	_, hasDeadline = timed.Deadline()
-	require.True(t, hasDeadline)
-}
-
-// APIDUO:sync-bridge-artifact:END
