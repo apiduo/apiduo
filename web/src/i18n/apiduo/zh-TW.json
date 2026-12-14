@@ -471,7 +471,6 @@
     "Tools have no context window and do not answer /v1/chat/completions.": "工具沒有上下文視窗，也不走 /v1/chat/completions。",
     "Open means the weights are downloadable and self-hostable.": "「開放權重」表示權重可下載、可自架。",
     "Did you mean one of these?": "你是不是要找這些？",
-    "Model plaza scenes": "模型廣場場景",
     "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.": "場景片是價格列表上方那排快捷篩選。內建場景可以改名或隱藏；自訂場景需要同時滿足下面所有條件。",
     "Built-in scenes": "內建場景",
     "Custom scenes": "自訂場景",
@@ -566,6 +565,15 @@
     "Unified protocol": "統一協定",
     "Unified routing": "統一路由",
     "You can only sign up with a third-party account.": "本站僅支援透過第三方帳號註冊。",
-    "Your app": "你的應用程式"
+    "Your app": "你的應用程式",
+    "Light background image URL": "淺色背景圖 URL",
+    "Dark background image URL": "深色背景圖 URL",
+    "Leave empty to reuse the light image": "留空則沿用淺色圖",
+    "Enter an http(s) image URL, or leave empty.": "請輸入 http(s) 圖片網址，或留空。",
+    "Recommended 1600×480 or wider, landscape.": "建議使用 1600×480 以上的橫圖。",
+    "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.": "橫幅會自動疊加主題色遮罩，確保標題、統計與搜尋框可讀。",
+    "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.": "可選設定模型廣場頂部橫幅的背景圖。兩項都留空則使用內建極光背景；深色圖留空時沿用淺色圖。",
+    "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.": "右側帶輕微 CSS 光效動效；系統開啟「減少動態效果」時自動關閉。",
+    "Model plaza": "模型廣場"
   }
 }

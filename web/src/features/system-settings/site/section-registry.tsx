@@ -28,9 +28,9 @@ import { createSectionRegistry } from '../utils/section-registry'
 // APIDUO:observability:BEGIN
 import { ObservabilitySection } from './observability-section'
 // APIDUO:observability:END
-// APIDUO:plaza-scenes:BEGIN
-import { PlazaScenesSection } from './plaza-scenes-section'
-// APIDUO:plaza-scenes:END
+// APIDUO:plaza-settings:BEGIN
+import { PlazaSettingsSection } from './plaza-settings-section'
+// APIDUO:plaza-settings:END
 
 const SITE_SECTIONS = [
   {
@@ -133,18 +133,22 @@ const SITE_SECTIONS = [
     build: () => <McpSection />,
   },
   // APIDUO:mcp-panel:END
-  // APIDUO:plaza-scenes:BEGIN
+  // APIDUO:plaza-settings:BEGIN
   {
-    // The plaza's scene chips describe the product catalog, but the editor is
-    // an operator surface apiduo added, so it belongs to the Extensions group
-    // rather than to upstream's console content.
-    id: 'plaza-scenes',
-    titleKey: 'Model plaza scenes',
+    // Banner artwork and scene chips are the two operator surfaces of the
+    // public model plaza; one page keeps the sidebar entry and the save action
+    // in step. Operator-facing, so it stays in the Extensions group.
+    id: 'plaza',
+    titleKey: 'Model plaza',
     build: (settings: SiteSettings) => (
-      <PlazaScenesSection data={settings['console_setting.plaza_scenes']} />
+      <PlazaSettingsSection
+        scenes={settings['console_setting.plaza_scenes']}
+        bannerLight={settings['console_setting.plaza_banner_light']}
+        bannerDark={settings['console_setting.plaza_banner_dark']}
+      />
     ),
   },
-  // APIDUO:plaza-scenes:END
+  // APIDUO:plaza-settings:END
 ] as const
 
 export type SiteSectionId = (typeof SITE_SECTIONS)[number]['id']

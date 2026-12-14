@@ -19,6 +19,13 @@ type ConsoleSetting struct {
 	// 为空表示大屏未启用 —— 不生成默认值，避免上线即暴露一个公开页。
 	ScreenKey string `json:"screen_key"`
 	/* APIDUO:screen-display:END */
+
+	/* APIDUO:plaza-banner:BEGIN */
+	// 模型广场顶部横幅的自定义背景图（URL，浅色/深色各一张）。
+	// 留空 = 前端沿用主题令牌算出的默认底色。
+	PlazaBannerLight string `json:"plaza_banner_light"`
+	PlazaBannerDark  string `json:"plaza_banner_dark"`
+	/* APIDUO:plaza-banner:END */
 }
 
 // 默认配置

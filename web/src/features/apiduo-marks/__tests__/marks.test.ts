@@ -72,7 +72,7 @@ describe('apiduoSettingsNavMark', () => {
 })
 
 describe('apiduoSettingsSectionIcon', () => {
-  test.each(['nav-apps', 'artifact-storage'])(
+  test.each(['nav-apps', 'artifact-storage', 'plaza'])(
     'supplies an icon for the apiduo section %s',
     (section) => {
       expect(apiduoSettingsSectionIcon(section)).toBeDefined()

@@ -49,6 +49,85 @@ describe('plaza browsing layout', () => {
     expect(search).toHaveFocus()
   })
 
+  it('leads with catalog facts and an example-led search', () => {
+    render(
+      <PlazaHero
+        {...heroProps}
+        stats={{ models: 74, vendors: 7, endpoints: 7, capabilities: 6 }}
+      />
+    )
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Model Square' })
+    ).toBeVisible()
+    expect(
+      screen.getByText('Model catalog · pricing · contracts')
+    ).toBeVisible()
+    const facts = screen.getByText('Models').closest('dl')
+    expect(facts).not.toBeNull()
+    expect(within(facts!).getAllByRole('term')).toHaveLength(4)
+    expect(within(facts!).getByText('Capabilities')).toBeVisible()
+    expect(
+      screen.getByRole('searchbox', { name: 'Search models' })
+    ).toHaveAttribute(
+      'placeholder',
+      'Search model, vendor, capability or endpoint — try "video" or "function calling"'
+    )
+  })
+
+  it('hides the capabilities fact when the catalog reports none', () => {
+    render(<PlazaHero {...heroProps} />)
+    expect(screen.queryByText('Capabilities')).not.toBeInTheDocument()
+  })
+
+  it('paints configured banner images per theme and falls back without one', () => {
+    const { container, rerender } = render(
+      <PlazaHero
+        {...heroProps}
+        banner={{
+          light: 'https://cdn.example.com/light.webp',
+          dark: 'https://cdn.example.com/dark.webp',
+        }}
+      />
+    )
+
+    let layers = container.querySelectorAll('[data-plaza-banner]')
+    expect(layers).toHaveLength(2)
+    expect(layers[0]).toHaveClass('dark:hidden')
+    expect(layers[1]).toHaveClass('hidden', 'dark:block')
+    expect(layers[0].querySelector('img')).toHaveAttribute(
+      'src',
+      'https://cdn.example.com/light.webp'
+    )
+    expect(layers[1].querySelector('img')).toHaveAttribute(
+      'src',
+      'https://cdn.example.com/dark.webp'
+    )
+
+    rerender(
+      <PlazaHero
+        {...heroProps}
+        banner={{ light: 'https://cdn.example.com/light.webp' }}
+      />
+    )
+    layers = container.querySelectorAll('[data-plaza-banner]')
+    expect(layers).toHaveLength(1)
+    expect(layers[0]).not.toHaveClass('dark:hidden')
+
+    rerender(<PlazaHero {...heroProps} />)
+    layers = container.querySelectorAll('[data-plaza-banner]')
+    expect(layers).toHaveLength(2)
+    expect(layers[0].querySelector('img')).toHaveAttribute(
+      'src',
+      '/plaza/banner-light.webp'
+    )
+    expect(layers[1].querySelector('img')).toHaveAttribute(
+      'src',
+      '/plaza/banner-dark.webp'
+    )
+    expect(container.querySelector('.plaza-hero-motion')).not.toBeNull()
+  })
+
   it('keeps an empty selected scene reachable and disables empty alternatives', async () => {
     const onSceneChange = vi.fn()
     render(

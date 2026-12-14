@@ -4,11 +4,10 @@ import {
   ChevronDown,
   EyeOff,
   Plus,
-  Save,
   Trash2,
   X,
 } from 'lucide-react'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -19,7 +18,6 @@ import {
   CAPABILITY_LABEL,
   MODALITY_LABEL,
 } from '@/features/pricing/lib/catalog'
-import { BUILTIN_SCENE_CONDITIONS } from '@/features/pricing/lib/plaza'
 import {
   SCENE_ICON_NAMES,
   resolveSceneIcon,
@@ -27,215 +25,41 @@ import {
 import type { PlazaSceneCondition } from '@/features/pricing/types'
 import { cn } from '@/lib/utils'
 
-import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
 import {
   SCENE_FIELDS,
   SCENE_OPS,
   defaultValueFor,
-  loadSceneRows,
   opsFor,
-  serializeSceneRows,
   specFor,
-  validateSceneRows,
-  type BuiltinSceneRow,
-  type CustomSceneRow,
-  type SceneRow,
 } from './scene-config'
-
-type PlazaScenesSectionProps = {
-  data: string
-}
+import type { PlazaScenesDraft } from './use-plaza-scenes-draft'
 
 /**
- * Editor for the plaza's scene chips.
+ * Scene chip editor: preview row, built-in scene rows and custom scene cards.
  *
- * Built-ins are shown as rows too: hiding one is an ordinary decision and
- * should not require knowing its id. Only the differences are stored, so the
- * setting stays readable and a future built-in rename is not pinned by an old
- * save.
+ * Purely presentational over `usePlazaScenesDraft`: the combined model plaza
+ * settings page owns the save button so banner and scenes commit together.
  */
-export function PlazaScenesSection(props: PlazaScenesSectionProps) {
+export function PlazaScenesEditor(props: { draft: PlazaScenesDraft }) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
-
-  const [rows, setRows] = useState<SceneRow[]>(() => loadSceneRows(props.data))
-  // 内置场景默认收起条件：11 个全展开会把页面拉得很长。
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [savedSnapshot, setSavedSnapshot] = useState(() =>
-    serializeSceneRows(loadSceneRows(props.data))
-  )
-
-  const current = useMemo(() => serializeSceneRows(rows), [rows])
-  const dirty = current !== savedSnapshot
-  const errors = useMemo(() => validateSceneRows(rows), [rows])
-
-  // 别处保存过（或首次加载完成）时同步一次；有未保存改动就不覆盖。
-  useEffect(() => {
-    if (dirty) return
-    const next = loadSceneRows(props.data)
-    setRows(next)
-    setSavedSnapshot(serializeSceneRows(next))
-  }, [props.data, dirty])
-
-  const patchRow = (index: number, patch: Partial<CustomSceneRow>) => {
-    setRows((prev) =>
-      prev.map((row, i) =>
-        i === index ? ({ ...row, ...patch } as SceneRow) : row
-      )
-    )
-  }
-
-  const patchCondition = (
-    rowIndex: number,
-    conditionIndex: number,
-    patch: Partial<PlazaSceneCondition>
-  ) => {
-    setRows((prev) =>
-      prev.map((row, i) =>
-        i === rowIndex
-          ? {
-              ...row,
-              conditions: row.conditions.map((condition, j) =>
-                j === conditionIndex ? { ...condition, ...patch } : condition
-              ),
-            }
-          : row
-      )
-    )
-  }
-
-  const addCondition = (rowIndex: number) => {
-    setRows((prev) =>
-      prev.map((row, i) =>
-        i === rowIndex
-          ? {
-              ...row,
-              conditions: [
-                ...row.conditions,
-                {
-                  field: 'output_modalities',
-                  op: 'has' as const,
-                  value: defaultValueFor('output_modalities'),
-                },
-              ],
-            }
-          : row
-      )
-    )
-  }
-
-  const removeCondition = (rowIndex: number, conditionIndex: number) => {
-    setRows((prev) =>
-      prev.map((row, i) =>
-        i === rowIndex
-          ? {
-              ...row,
-              conditions: row.conditions.filter((_, j) => j !== conditionIndex),
-            }
-          : row
-      )
-    )
-  }
-
-  const resetConditions = (rowIndex: number) => {
-    setRows((prev) =>
-      prev.map((row, i) =>
-        i === rowIndex && row.kind === 'builtin'
-          ? {
-              ...row,
-              conditions: BUILTIN_SCENE_CONDITIONS[row.id] ?? [],
-            }
-          : row
-      )
-    )
-  }
-
-  const toggleExpanded = (id: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  const addScene = () => {
-    setRows((prev) => [
-      ...prev,
-      {
-        kind: 'custom',
-        id: '',
-        label: '',
-        enabled: true,
-        conditions: [
-          {
-            field: 'output_modalities',
-            op: 'has',
-            value: defaultValueFor('output_modalities'),
-          },
-        ],
-        icon: 'sparkles',
-      },
-    ])
-  }
-
-  const removeScene = (index: number) => {
-    setRows((prev) => prev.filter((_, i) => i !== index))
-  }
-
-  const moveScene = (index: number, direction: -1 | 1) => {
-    setRows((prev) => {
-      const target = index + direction
-      if (target < 0 || target >= prev.length) return prev
-      // 内置和自定义一起排：顺序是整行的属性，不是自定义场景的内部属性。
-      const next = [...prev]
-      ;[next[index], next[target]] = [next[target], next[index]]
-      return next
-    })
-  }
-
-  const handleSave = async () => {
-    // 内置场景：名字还是翻译后的默认值、而且没隐藏，就等于没改过，
-    // 存空 label 让序列化把它整条丢掉 —— 否则配置里留一行「enabled:true」
-    // 会把默认名钉死，以后改默认文案时它不跟着变。
-    const normalized = rows.map((row) =>
-      row.kind === 'builtin' &&
-      row.enabled &&
-      row.label.trim() === t(row.builtinLabel)
-        ? { ...row, label: '' }
-        : row
-    )
-    const value = serializeSceneRows(normalized)
-    await updateOption.mutateAsync({
-      key: 'console_setting.plaza_scenes',
-      value,
-    })
-    setRows(normalized)
-    setSavedSnapshot(value)
-  }
-
-  const builtInRows = rows
-    .map((row, index) => ({ row, index }))
-    .filter(
-      (entry): entry is { row: BuiltinSceneRow; index: number } =>
-        entry.row.kind === 'builtin'
-    )
-  const customRows = rows
-    .map((row, index) => ({ row, index }))
-    .filter(
-      (entry): entry is { row: CustomSceneRow; index: number } =>
-        entry.row.kind === 'custom'
-    )
+  const {
+    rows,
+    expanded,
+    builtInRows,
+    customRows,
+    patchRow,
+    patchCondition,
+    addCondition,
+    removeCondition,
+    resetConditions,
+    toggleExpanded,
+    addScene,
+    removeScene,
+    moveScene,
+  } = props.draft
 
   return (
-    <SettingsSection title={t('Model plaza scenes')}>
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.'
-        )}
-      </p>
-
+    <>
       {/* 所见即所得：这一排就是广场价格表上方那排 chip，顺序与显隐同步。 */}
       <div className='bg-muted/20 rounded-lg border p-3'>
         <div className='text-muted-foreground mb-2 text-xs font-medium'>
@@ -499,37 +323,7 @@ export function PlazaScenesSection(props: PlazaScenesSectionProps) {
           ))
         )}
       </div>
-
-      {errors.length > 0 && (
-        <ul className='text-destructive space-y-0.5 text-xs'>
-          {errors.map((error, index) => (
-            <li
-              // oxlint-disable-next-line react/no-array-index-key -- 提示是一次性渲染的，没有稳定标识。
-              key={index}
-            >
-              · {t(error.key, error.params)}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className='flex items-center gap-2'>
-        <Button
-          type='button'
-          size='sm'
-          onClick={handleSave}
-          disabled={!dirty || errors.length > 0 || updateOption.isPending}
-        >
-          <Save className='mr-1.5 size-3.5' />
-          {updateOption.isPending ? t('Saving...') : t('Save Settings')}
-        </Button>
-        {dirty && (
-          <span className='text-muted-foreground text-xs'>
-            {t('Unsaved changes')}
-          </span>
-        )}
-      </div>
-    </SettingsSection>
+    </>
   )
 }
 

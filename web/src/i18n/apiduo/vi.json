@@ -371,7 +371,6 @@
     "Tools have no context window and do not answer /v1/chat/completions.": "Công cụ không có cửa sổ ngữ cảnh và không phản hồi trên /v1/chat/completions.",
     "Open means the weights are downloadable and self-hostable.": "“Trọng số mở” nghĩa là có thể tải về và tự triển khai.",
     "Did you mean one of these?": "Có phải bạn muốn tìm một trong các mục này?",
-    "Model plaza scenes": "Kịch bản sàn mô hình",
     "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.": "Kịch bản là các bộ lọc nhanh phía trên bảng giá. Kịch bản có sẵn có thể đổi tên hoặc ẩn; kịch bản tùy chỉnh khớp khi thỏa tất cả điều kiện bên dưới.",
     "Built-in scenes": "Kịch bản có sẵn",
     "Custom scenes": "Kịch bản tùy chỉnh",
@@ -509,6 +508,15 @@
     "Unified protocol": "Giao thức thống nhất",
     "Unified routing": "Định tuyến thống nhất",
     "You can only sign up with a third-party account.": "Bạn chỉ có thể đăng ký bằng tài khoản bên thứ ba.",
-    "Your app": "Ứng dụng của bạn"
+    "Your app": "Ứng dụng của bạn",
+    "Light background image URL": "URL ảnh nền sáng",
+    "Dark background image URL": "URL ảnh nền tối",
+    "Leave empty to reuse the light image": "Để trống để dùng lại ảnh sáng",
+    "Enter an http(s) image URL, or leave empty.": "Nhập URL ảnh http(s), hoặc để trống.",
+    "Recommended 1600×480 or wider, landscape.": "Khuyến nghị ảnh ngang từ 1600×480 trở lên.",
+    "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.": "Biểu ngữ phủ một lớp màu theo chủ đề để tiêu đề, số liệu và ô tìm kiếm luôn dễ đọc.",
+    "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.": "Ảnh nền tùy chọn cho biểu ngữ đầu trang sàn mô hình. Để trống cả hai để dùng nền cực quang tích hợp sẵn; nếu ảnh tối để trống sẽ dùng lại ảnh sáng.",
+    "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.": "Phía bên phải có hiệu ứng ánh sáng CSS nhẹ, tự tắt khi bật giảm chuyển động.",
+    "Model plaza": "Sàn mô hình"
   }
 }

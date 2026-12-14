@@ -58,6 +58,7 @@ export function Pricing() {
     usdExchangeRate,
     catalogScenes,
     catalogSceneOrder,
+    plazaBanner,
   } = usePricingData()
 
   // 内置场景 + 运营在 console_setting.plaza_scenes 里配的。合并放在这里，
@@ -296,6 +297,7 @@ export function Pricing() {
             scenes={scenes}
             activeScene={activeScene}
             onSceneChange={setActiveScene}
+            banner={plazaBanner}
           />
 
           <PlazaTicker items={tickerItems} className='mt-3' />

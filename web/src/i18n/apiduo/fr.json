@@ -371,7 +371,6 @@
     "Tools have no context window and do not answer /v1/chat/completions.": "Les outils n’ont pas de fenêtre de contexte et ne répondent pas sur /v1/chat/completions.",
     "Open means the weights are downloadable and self-hostable.": "« Poids ouverts » signifie que les poids sont téléchargeables et auto-hébergeables.",
     "Did you mean one of these?": "Vouliez-vous dire l’un de ceux-ci ?",
-    "Model plaza scenes": "Scènes de la place des modèles",
     "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.": "Les scènes sont les filtres rapides au-dessus de la liste des prix. Les scènes intégrées peuvent être renommées ou masquées ; une scène personnalisée correspond à toutes les conditions ci-dessous.",
     "Built-in scenes": "Scènes intégrées",
     "Custom scenes": "Scènes personnalisées",
@@ -509,6 +508,15 @@
     "Unified protocol": "Protocole unifié",
     "Unified routing": "Routage unifié",
     "You can only sign up with a third-party account.": "L’inscription nécessite un compte tiers.",
-    "Your app": "Votre application"
+    "Your app": "Votre application",
+    "Light background image URL": "URL de l'image d'arrière-plan claire",
+    "Dark background image URL": "URL de l'image d'arrière-plan sombre",
+    "Leave empty to reuse the light image": "Laisser vide pour réutiliser l'image claire",
+    "Enter an http(s) image URL, or leave empty.": "Saisissez une URL d'image http(s), ou laissez vide.",
+    "Recommended 1600×480 or wider, landscape.": "Recommandé : 1600×480 ou plus large, en paysage.",
+    "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.": "La bannière applique un voile aux couleurs du thème pour que le titre, les statistiques et la recherche restent lisibles.",
+    "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.": "Images d'arrière-plan facultatives pour la bannière en haut de la place des modèles. Laissez les deux vides pour utiliser le fond aurore intégré ; si l'image sombre est vide, elle reprend l'image claire.",
+    "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.": "Le côté droit bénéficie d'un léger effet lumineux CSS, désactivé lorsque la réduction des animations est activée.",
+    "Model plaza": "Place des modèles"
   }
 }

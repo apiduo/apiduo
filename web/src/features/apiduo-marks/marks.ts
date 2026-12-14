@@ -2,10 +2,10 @@ import {
   type LucideIcon,
   Activity,
   Database,
+  Image as ImageIcon,
   LayoutTemplate,
   PanelsTopLeft,
   Plug,
-  Tags,
   Sparkles,
 } from 'lucide-react'
 
@@ -109,8 +109,9 @@ const APIDUO_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   'login-theme',
   'observability',
   'mcp',
-  // Plaza scene editor: catalog-facing, but still an apiduo-only surface.
-  'plaza-scenes',
+  // Model plaza settings (banner artwork + scene chips): catalog-facing, but
+  // still an apiduo-only surface.
+  'plaza',
 ])
 
 /**
@@ -130,8 +131,8 @@ const APIDUO_SETTINGS_SECTION_ICONS: Record<string, LucideIcon> = {
   'login-theme': LayoutTemplate,
   observability: Activity,
   mcp: Plug,
-  // Scene chips are filters, so the tag glyph says what the page edits.
-  'plaza-scenes': Tags,
+  // The plaza's look is artwork first, so the picture glyph names the page.
+  plaza: ImageIcon,
 }
 
 export function apiduoSettingsSectionIcon(

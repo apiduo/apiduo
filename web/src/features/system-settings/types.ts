@@ -140,9 +140,11 @@ export type SiteSettings = {
   'legal.privacy_policy': string
   HeaderNavModules: string
   SidebarModulesAdmin: string
-  // APIDUO:plaza-scenes:BEGIN
+  // APIDUO:plaza-settings:BEGIN
   'console_setting.plaza_scenes': string
-  // APIDUO:plaza-scenes:END
+  'console_setting.plaza_banner_light': string
+  'console_setting.plaza_banner_dark': string
+  // APIDUO:plaza-settings:END
   // APIDUO:appearance:BEGIN
   // One scalar per field, matching the flat struct on the server. Inline rather
   // than a separate type so the rows and the form stay in one place.

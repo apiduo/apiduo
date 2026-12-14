@@ -372,7 +372,6 @@
     "Tools have no context window and do not answer /v1/chat/completions.": "У инструментов нет контекстного окна, и они не отвечают на /v1/chat/completions.",
     "Open means the weights are downloadable and self-hostable.": "«Открытые веса» означают, что веса можно скачать и разместить у себя.",
     "Did you mean one of these?": "Возможно, вы искали одну из этих моделей:",
-    "Model plaza scenes": "Сцены площадки моделей",
     "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.": "Сцены — это быстрые фильтры над списком цен. Встроенные сцены можно переименовать или скрыть; пользовательская сцена совпадает по всем условиям ниже.",
     "Built-in scenes": "Встроенные сцены",
     "Custom scenes": "Пользовательские сцены",
@@ -510,6 +509,15 @@
     "Unified protocol": "Единый протокол",
     "Unified routing": "Единая маршрутизация",
     "You can only sign up with a third-party account.": "Зарегистрироваться можно только через стороннюю учётную запись.",
-    "Your app": "Ваше приложение"
+    "Your app": "Ваше приложение",
+    "Light background image URL": "URL фонового изображения для светлой темы",
+    "Dark background image URL": "URL фонового изображения для тёмной темы",
+    "Leave empty to reuse the light image": "Оставьте пустым, чтобы использовать светлое изображение",
+    "Enter an http(s) image URL, or leave empty.": "Введите URL изображения http(s) или оставьте поле пустым.",
+    "Recommended 1600×480 or wider, landscape.": "Рекомендуется горизонтальное изображение от 1600×480.",
+    "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.": "Баннер накладывает полупрозрачный слой в цветах темы, чтобы заголовок, статистика и поиск оставались читаемыми.",
+    "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.": "Необязательные фоновые изображения для баннера вверху витрины моделей. Оставьте оба поля пустыми, чтобы использовать встроенный фон «сияние»; если тёмное изображение не задано, используется светлое.",
+    "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.": "Справа добавлено лёгкое CSS-свечение, которое отключается при выборе уменьшения движения.",
+    "Model plaza": "Витрина моделей"
   }
 }

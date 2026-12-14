@@ -70,12 +70,12 @@
 
 ## 怎么改
 
-**后台 → 系统设置 → 拓展 → 模型广场场景**（`/system-settings/site/plaza-scenes`）。
+**后台 → 系统设置 → 拓展 → 模型广场**（`/system-settings/site/plaza`）。横幅背景图与场景片在同页配置、共用一个保存按钮；旧地址 `plaza-scenes` / `plaza-banner` 会自动跳到这里。
 
 apiduo 自建的后台页面统一挂在「拓展」组（`web/src/components/layout/config/system-settings.config.ts`
 按 `marks.ts` 登记表筛出），场景编辑器也按这条规矩归到这里，不再占用上游的「控制台内容」。
 
-页面上把内置场景整排列出来（开关 + id + 显示名 + 图标 + 条件入口），自定义场景是卡片：id、显示名、条件行（字段 / 算子 / 值）。
+页面上半部分是顶部横幅（浅色/深色背景图 URL 与预览），下半部分是场景片：把内置场景整排列出来（开关 + id + 显示名 + 图标 + 条件入口），自定义场景是卡片：id、显示名、条件行（字段 / 算子 / 值）。
 
 顶部有一条**实时预览**：就是广场价格表上方那排 chip，改名、隐藏、调顺序、加自定义场景都会立刻反映，不用保存就能看到最终效果。内置行按固定列宽排（开关 / id / 名称 / 图标 / 条件 / 排序），id 长短不一时右侧按钮不会左右跳；窄屏（<640px）自动折成两行（开关 + id + 名称 / 图标 + 条件 + 排序）。
 
@@ -116,7 +116,8 @@ curl -s "$BASE/api/models" | jq '.scenes'
   `agent-model-plaza-api.md` 的「3b 场景片」
 - 前端合并/求值：`web/src/features/pricing/lib/plaza.ts` 的 `buildPlazaScenes`，判据 `__tests__/custom-scenes.test.ts`
 - 场景片图标：`web/src/features/pricing/lib/scene-icons.ts`（名字 → lucide 组件 + 内置默认）
-- 后台编辑器：`web/src/features/system-settings/site/plaza-scenes-section.tsx`，
+- 后台编辑器：`web/src/features/system-settings/site/plaza-settings-section.tsx`（横幅 + 统一保存）
+  与 `plaza-scenes-editor.tsx` / `use-plaza-scenes-draft.ts`（场景表单），
   纯逻辑在 `scene-config.ts`（加载 / 序列化 / 校验），判据 `__tests__/scene-config.test.ts`
 - 三处的字段表必须同步改：Go 的 `plazaSceneFieldOps`、广场的 `matchesCondition`、
   编辑器的 `SCENE_FIELDS`

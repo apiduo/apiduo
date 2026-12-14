@@ -20,6 +20,18 @@ export const Route = createFileRoute(
       })
     }
     /* APIDUO:notice-merge:END */
+    /* APIDUO:plaza-settings:BEGIN */
+    // 模型广场的横幅与场景配置已合并为同一页；旧书签直接送到合并页。
+    if (
+      params.section === 'plaza-scenes' ||
+      params.section === 'plaza-banner'
+    ) {
+      throw redirect({
+        to: '/system-settings/site/$section',
+        params: { section: 'plaza' },
+      })
+    }
+    /* APIDUO:plaza-settings:END */
     const validSections = SITE_SECTION_IDS as unknown as string[]
     if (!validSections.includes(params.section)) {
       throw redirect({

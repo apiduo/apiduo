@@ -31,8 +31,9 @@ func GetModelCatalog(c *gin.Context) {
 		"success": true,
 		"data":    catalog,
 		// scene_order 是显式的展示顺序（含内置场景）；没配过就是空，前端用默认次序。
-		"scenes":      scenes,
-		"scene_order": sceneOrder,
+		"scenes":       scenes,
+		"scene_order":  sceneOrder,
+		"plaza_banner": console_setting.GetPlazaBanner(),
 	})
 }
 

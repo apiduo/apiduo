@@ -12,25 +12,25 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
   return (
     <div aria-busy='true'>
       <div className='bg-card mb-4 overflow-hidden rounded-2xl border'>
-        <div className='grid items-center gap-5 bg-[#12172e] px-4 py-5 sm:px-8 sm:py-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] lg:px-9 lg:py-9'>
+        <div className='grid gap-4 px-4 pt-4 pb-4 sm:px-6 sm:pt-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,30rem)] lg:items-center lg:gap-10 lg:px-8 lg:pt-6 lg:pb-6'>
           <div className='min-w-0'>
-            <Skeleton className='h-[clamp(2.1rem,4.5vw,3.6rem)] w-56 max-w-full bg-white/15' />
-            <Skeleton className='mt-3 h-4 w-full max-w-md bg-white/15' />
-            <Skeleton className='mt-4 h-11 w-full max-w-xl rounded-xl bg-white/15 sm:mt-5' />
+            <Skeleton className='h-3 w-40' />
+            <Skeleton className='mt-2.5 h-9 w-56 max-w-full sm:h-10' />
+            <Skeleton className='mt-2.5 h-4 w-full max-w-md' />
+            <div className='mt-3 flex flex-wrap gap-x-5 gap-y-1.5'>
+              {Array.from({ length: 4 }, (_, index) => (
+                <Skeleton key={index} className='h-4 w-16' />
+              ))}
+            </div>
           </div>
-          <div className='grid grid-cols-4 gap-2 rounded-xl border border-white/15 bg-white/[0.07] p-2.5 sm:p-4'>
-            {Array.from({ length: 4 }, (_, index) => (
-              <div key={index} className='space-y-1.5'>
-                <Skeleton className='h-5 w-8 max-w-full bg-white/15 sm:h-7' />
-                <Skeleton className='h-3 w-12 max-w-full bg-white/15' />
-              </div>
+          <Skeleton className='h-11 w-full rounded-xl' />
+        </div>
+        <div className='bg-muted/40 border-t px-2.5 py-2 sm:px-4'>
+          <div className='flex gap-1 overflow-hidden'>
+            {Array.from({ length: 6 }, (_, index) => (
+              <Skeleton key={index} className='h-8 w-20 shrink-0 rounded-lg' />
             ))}
           </div>
-        </div>
-        <div className='flex gap-2 overflow-hidden px-3 py-2.5 sm:px-5'>
-          {Array.from({ length: 6 }, (_, index) => (
-            <Skeleton key={index} className='h-9 w-20 shrink-0 rounded-lg' />
-          ))}
         </div>
       </div>
       <div className='grid gap-4 xl:grid-cols-[216px_minmax(0,1fr)] xl:gap-5'>

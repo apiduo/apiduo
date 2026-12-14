@@ -377,7 +377,6 @@
     "Tools have no context window and do not answer /v1/chat/completions.": "ツールにはコンテキストウィンドウがなく、/v1/chat/completions では応答しません。",
     "Open means the weights are downloadable and self-hostable.": "「オープンウェイト」は重みをダウンロードして自前でホストできることを意味します。",
     "Did you mean one of these?": "もしかして、こちらですか？",
-    "Model plaza scenes": "モデル広場のシーン",
     "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.": "シーンは価格リスト上のショートカットフィルターです。組み込みシーンは名前の変更や非表示ができ、カスタムシーンは以下の条件をすべて満たすモデルに一致します。",
     "Built-in scenes": "組み込みシーン",
     "Custom scenes": "カスタムシーン",
@@ -511,6 +510,15 @@
     "Unified protocol": "共通プロトコル",
     "Unified routing": "統合ルーティング",
     "You can only sign up with a third-party account.": "登録には外部サービスのアカウントが必要です。",
-    "Your app": "アプリ"
+    "Your app": "アプリ",
+    "Light background image URL": "ライト用背景画像 URL",
+    "Dark background image URL": "ダーク用背景画像 URL",
+    "Leave empty to reuse the light image": "空の場合はライト用画像を使用",
+    "Enter an http(s) image URL, or leave empty.": "http(s) の画像 URL を入力するか、空のままにしてください。",
+    "Recommended 1600×480 or wider, landscape.": "1600×480 以上の横長画像を推奨します。",
+    "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.": "バナーにはテーマ色のスクリムを重ね、タイトル・統計・検索を読みやすく保ちます。",
+    "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.": "モデル広場上部のバナーに使う背景画像（任意）。両方空にすると内蔵のオーロラ背景を使用し、ダーク用が空の場合はライト用を流用します。",
+    "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.": "右側には控えめな CSS の光の動きがあり、視差効果を減らす設定では無効になります。",
+    "Model plaza": "モデル広場"
   }
 }

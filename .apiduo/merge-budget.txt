@@ -161,3 +161,38 @@ files	296
 blocks	1028
 added	14897
 deleted	4756
+
+# 2026-12-14 深夜三：模型广场顶部大横幅重排（主题令牌底色、搜索框示例占位、骨架同步）。
+# 主要改动在 apiduo 自有文件 plaza-hero / loading-skeleton / plaza-layout.test，不进合并面。
+# search-bar 上游文件只换配色与占位符：示例占位符复用既有 apiduo 翻译键并折成多行，
+# added +2（14897 -> 14899）；不换就拿不到「搜模型、厂商、能力或端点」的引导文案。
+files	296
+blocks	1028
+added	14899
+deleted	4756
+
+# 2026-12-14 深夜四：模型广场顶部横幅支持自定义背景图（浅色/深色各一张，URL 配置）。
+# 后端：console_setting 加两个标量字段（config.go 一个块，校验/清洗/解析在新文件
+# plaza_banner.go，公开值随 /api/models 下发）；写入校验挂进 model 的 apiduo 校验清单。
+# 前端：/api/models 类型加 plaza_banner 字段、usePricingData 透传（pricing/types.ts 与
+# use-pricing-data.ts 都是在既有 APIDUO:plaza 块内补行）；设置页新增 plaza-banner
+# section，需要在站点设置默认值（index.tsx）、SiteSettings 类型（types.ts）和注册表
+# （section-registry.tsx 导入块 + 条目块各一）各挂一处，加 marks.ts 的扩展分组登记。
+# blocks +5 / added +42 全是这些不可替代的挂接点；页面与测试落在 apiduo 自有新文件。
+files	296
+blocks	1033
+added	14941
+deleted	4756
+
+# 2026-12-15 凌晨：模型广场配置页合并为一页（顶部横幅 + 场景片共用一个保存按钮）。
+# 设置侧栏原来的「模型广场场景」「模型广场横幅」两节合成「模型广场」一节，
+# registry / site 默认值 / SiteSettings 类型各处由两对标记并为一块；marks.ts 两节
+# 合登记为一节；场景保存改走批量接口（横幅 + 场景一次事务提交）。
+# model/apiduo_option_validate.go 补 plaza_scenes 校验（批量接口原先只校验横幅）。
+# 旧地址 plaza-scenes / plaza-banner 在 $section.tsx 里重定向到合并页（复用该文件
+# 已有上游标记文件，不新增合并文件）。
+# 上游合并面因此下降：blocks 1033 -> 1030，added 14941 -> 14936，文件数不变。
+files	296
+blocks	1030
+added	14936
+deleted	4756

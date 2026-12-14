@@ -408,7 +408,6 @@
     "Tools have no context window and do not answer /v1/chat/completions.": "Tools have no context window and do not answer /v1/chat/completions.",
     "Open means the weights are downloadable and self-hostable.": "Open means the weights are downloadable and self-hostable.",
     "Did you mean one of these?": "Did you mean one of these?",
-    "Model plaza scenes": "Model plaza scenes",
     "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.": "Scenes are the shortcut filters above the price list. Built-in scenes can be renamed or hidden; a custom scene matches every condition below.",
     "Built-in scenes": "Built-in scenes",
     "Custom scenes": "Custom scenes",
@@ -502,6 +501,15 @@
     "No chat models are available in this group.": "No chat models are available in this group.",
     "No image models are available in this group.": "No image models are available in this group.",
     "No video models are available in this group.": "No video models are available in this group.",
-    "Select a token": "Select a token"
+    "Select a token": "Select a token",
+    "Light background image URL": "Light background image URL",
+    "Dark background image URL": "Dark background image URL",
+    "Leave empty to reuse the light image": "Leave empty to reuse the light image",
+    "Enter an http(s) image URL, or leave empty.": "Enter an http(s) image URL, or leave empty.",
+    "Recommended 1600×480 or wider, landscape.": "Recommended 1600×480 or wider, landscape.",
+    "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.": "The banner overlays a theme-coloured scrim so the title, stats and search stay legible.",
+    "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.": "Optional background images for the banner at the top of the model plaza. Leave both empty to use the built-in aurora background; if the dark image is empty it reuses the light image.",
+    "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.": "The right side has a subtle CSS light motion that turns off when reduced motion is preferred.",
+    "Model plaza": "Model plaza"
   }
 }

@@ -20,10 +20,13 @@ const defaultSiteSettings: SiteSettings = {
   'legal.privacy_policy': '',
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
-  // APIDUO:plaza-scenes:BEGIN
-  // Stored as JSON: the condition list is a small tree, not a scalar.
+  // APIDUO:plaza-settings:BEGIN
+  // Scenes are stored as JSON: the condition list is a small tree, not a
+  // scalar. Banner URLs empty = use the hero's built-in aurora artwork.
   'console_setting.plaza_scenes': '[]',
-  // APIDUO:plaza-scenes:END
+  'console_setting.plaza_banner_light': '',
+  'console_setting.plaza_banner_dark': '',
+  // APIDUO:plaza-settings:END
   // APIDUO:artifact-storage:BEGIN
   // Off by default: an unconfigured gateway keeps proxying upstream artifacts.
   // The pool travels as JSON because the option store is a flat key/value map.

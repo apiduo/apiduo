@@ -214,6 +214,11 @@ export type ModelCatalogResponse = {
   scenes?: PlazaSceneConfig[]
   /** Explicit display order of scene ids (built-ins included). */
   scene_order?: string[]
+  /** Optional hero background images from console_setting.plaza_banner_*. */
+  plaza_banner?: {
+    light?: string
+    dark?: string
+  }
 }
 // APIDUO:plaza:END
 

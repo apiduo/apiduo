@@ -57,28 +57,30 @@ export function SearchBar(props: SearchBarProps) {
   return (
     <InputGroup
       className={cn(
-        'h-11 rounded-xl border-white/50 bg-white text-slate-950 shadow-md dark:border-white/20 dark:bg-slate-950/60 dark:text-white',
+        'border-border bg-background text-foreground hover:border-foreground/20 h-11 rounded-xl shadow-xs transition-colors dark:border-input dark:bg-background dark:hover:border-foreground/25',
         props.className
       )}
     >
-      <InputGroupAddon className='pl-3 text-slate-500 dark:text-indigo-200'>
+      <InputGroupAddon className='text-muted-foreground pl-3'>
         <Search aria-hidden='true' className='size-4' />
       </InputGroupAddon>
       <InputGroupInput
         ref={inputRef}
         type='search'
-        placeholder={t('Search models...')}
+        placeholder={t(
+          'Search model, vendor, capability or endpoint — try "video" or "function calling"'
+        )}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         aria-label={t('Search models')}
         aria-keyshortcuts='/ Control+k Meta+k'
-        className='h-full placeholder:text-slate-500 dark:placeholder:text-indigo-200/80 [&::-webkit-search-cancel-button]:hidden'
+        className='placeholder:text-muted-foreground h-full text-sm sm:text-[15px] [&::-webkit-search-cancel-button]:hidden'
       />
       <InputGroupAddon align='inline-end' className='pr-3'>
         {props.value ? (
           <>
             {props.hint && (
-              <span className='hidden text-xs tabular-nums sm:inline'>
+              <span className='text-muted-foreground hidden text-xs tabular-nums sm:inline'>
                 {props.hint}
               </span>
             )}
@@ -94,7 +96,7 @@ export function SearchBar(props: SearchBarProps) {
             </InputGroupButton>
           </>
         ) : (
-          <kbd className='hidden rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600 sm:inline-block dark:border-white/20 dark:bg-white/10 dark:text-indigo-100'>
+          <kbd className='border-border bg-muted text-muted-foreground hidden rounded-md border px-1.5 py-0.5 font-mono text-xs sm:inline-block'>
             /
           </kbd>
         )}

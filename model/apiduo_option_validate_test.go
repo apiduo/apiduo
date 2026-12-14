@@ -22,6 +22,15 @@ func TestOptionKeyWritableRejectsUnknown(t *testing.T) {
 	if !OptionKeyWritable("artifact_storage_setting.targets") {
 		t.Error("扩展模块的键应当可写，哪怕库里还没有这一行")
 	}
+	for _, key := range []string{
+		"console_setting.plaza_banner_light",
+		"console_setting.plaza_banner_dark",
+		"console_setting.plaza_scenes",
+	} {
+		if !OptionKeyWritable(key) {
+			t.Errorf("模型广场横幅背景图键 %q 应当可写", key)
+		}
+	}
 	for _, bad := range []string{
 		"not_a_real_option_key",
 		"artifact_storage_setting.targts", // 前缀对、后缀拼错
@@ -68,6 +77,12 @@ func TestValidateApiduoOptionValue(t *testing.T) {
 		{"observability_setting.export_host", "http://apiduo-langfuse-web:3000"},
 		{"observability_setting.export_host", ""}, // 空 = 跟随环境变量
 		{"observability_setting.console_url", "https://langfuse.1task.cn"},
+		{"console_setting.plaza_banner_light", ""},
+		{"console_setting.plaza_banner_light", "https://cdn.example.com/light.webp"},
+		{"console_setting.plaza_banner_dark", "http://127.0.0.1:8080/dark.png"},
+		{"console_setting.plaza_scenes", ""},
+		{"console_setting.plaza_scenes", "[]"},
+		{"console_setting.plaza_scenes", `[{"id":"open-weight","label":"Open weights","enabled":true,"conditions":[{"field":"license","op":"eq","value":"open"}]}]`},
 	}
 	for _, c := range ok {
 		if err := ValidateApiduoOptionValue(c.key, c.val); err != nil {
@@ -105,6 +120,11 @@ func TestValidateApiduoOptionValue(t *testing.T) {
 		{"observability_setting.export_host", "https://langfuse.1task.cn/langfuse", "源地址"},
 		{"observability_setting.console_url", "https://user:pw@langfuse.1task.cn", "源地址"},
 		{"observability_setting.console_url", "https://langfuse.1task.cn?x=1", "源地址"},
+		{"console_setting.plaza_banner_light", "javascript:alert(1)", "浅色背景图"},
+		{"console_setting.plaza_banner_dark", "ftp://cdn.example.com/dark.webp", "http(s)"},
+		{"console_setting.plaza_banner_dark", "https://cdn.example.com/" + strings.Repeat("a", 2050), "2048"},
+		{"console_setting.plaza_scenes", "not json", "模型广场场景"},
+		{"console_setting.plaza_scenes", `[{"id":"open-weight","label":"","conditions":[]}]`, "模型广场场景"},
 	}
 	for _, c := range bad {
 		err := ValidateApiduoOptionValue(c.key, c.val)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/trace"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/observability_setting"
 )
 
@@ -77,6 +78,10 @@ var apiduoOptionKeys = map[string]struct{}{
 	"observability_setting.environment":           {},
 	"observability_setting.export_host":           {},
 	"observability_setting.console_url":           {},
+
+	"console_setting.plaza_banner_light": {},
+	"console_setting.plaza_banner_dark":  {},
+	"console_setting.plaza_scenes":       {},
 }
 
 // apiduoAppearanceStyles 与前端的外观预设保持一致。
@@ -214,6 +219,16 @@ func ValidateApiduoOptionValue(key, value string) error {
 		}
 	case "observability_setting.export_host", "observability_setting.console_url":
 		return apiduoValidateOrigin(key, v)
+	case "console_setting.plaza_banner_light", "console_setting.plaza_banner_dark":
+		if err := console_setting.ValidatePlazaBannerURL(v); err != nil {
+			return fmt.Errorf("%s：%s", apiduoOptionLabel(key), err.Error())
+		}
+	case "console_setting.plaza_scenes":
+		// 场景配置走批量接口保存后，这条规则必须和单键接口一样生效，
+		// 否则组合表单会把未经校验的 JSON 写进配置。
+		if err := console_setting.ValidateConsoleSettings(v, "PlazaScenes"); err != nil {
+			return fmt.Errorf("%s：%s", apiduoOptionLabel(key), err.Error())
+		}
 	}
 	return nil
 }
@@ -315,6 +330,12 @@ func apiduoValidateOrigin(key, v string) error {
 // 定位；而地址类字段是纯手输，报错必须指回界面上的那一格。
 func apiduoOptionLabel(key string) string {
 	switch key {
+	case "console_setting.plaza_banner_light":
+		return "浅色背景图"
+	case "console_setting.plaza_banner_dark":
+		return "深色背景图"
+	case "console_setting.plaza_scenes":
+		return "模型广场场景"
 	case "observability_setting.export_host":
 		return "上报地址"
 	case "observability_setting.console_url":

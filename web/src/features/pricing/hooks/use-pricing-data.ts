@@ -188,6 +188,8 @@ export function usePricingData(enabled = true) {
     catalogScenes: catalog?.scenes ?? [],
     /** 显式展示顺序（含内置场景）；没配过就是空数组。 */
     catalogSceneOrder: catalog?.scene_order ?? [],
+    /** 顶部横幅自定义背景图；为空时 hero 用内置极光背景。 */
+    plazaBanner: catalog?.plaza_banner,
 // APIDUO:plaza:END
     vendors: data?.vendors ?? [],
     groupRatio: data?.group_ratio ?? {},
