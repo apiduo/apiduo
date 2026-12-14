@@ -151,3 +151,13 @@ files	296
 blocks	1026
 added	14881
 deleted	4747
+
+# 2026-12-14 深夜二：用户框从「展开」移回默认行（用户反馈：用户查询高频，展开太麻烦）。
+# 任务筛选栏默认行 = 日期 / 模型 / 状态 / 任务 ID / 用户；「展开」只剩渠道 ID（低频）。
+# 通用日志同样把用户框放回默认行；令牌 / 渠道 / 请求 ID 等仍留展开。
+# blocks +2 / added +16 / deleted +9：两个筛选栏的 primaryFilters / mobileFilters /
+# 计数数组各包一块标记，并把 mobileFilterCount 拆行便于包块。
+files	296
+blocks	1028
+added	14897
+deleted	4756

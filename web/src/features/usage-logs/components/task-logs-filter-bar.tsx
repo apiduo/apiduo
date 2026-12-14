@@ -292,17 +292,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     </LogsFilterField>
   ) : null
 
-  // 管理维度（渠道 / 用户）低频，收进「展开」：默认一行只留日期、模型、状态、
-  // 任务 ID，不再挤 7 个框（与通用日志的展开区同一形态）。
-  const advancedFilterCount = [filters.channel, taskFilters.user].filter(
-    Boolean
-  ).length
-  const advancedFilters = isAdmin ? (
-    <>
-      {channelFilter}
-      {userFilter}
-    </>
-  ) : null
+  // 用户查询是高频维度，留在默认行；只有渠道 ID 低频，收进「展开」。
+  const advancedFilterCount = [filters.channel].filter(Boolean).length
+  const advancedFilters = isAdmin ? <>{channelFilter}</> : null
 
   return (
     <LogsFilterToolbar
@@ -313,6 +305,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {modelFilter}
           {statusFilter}
           {taskIdFilter}
+          {userFilter}
         </>
       }
       advancedFilters={advancedFilters}

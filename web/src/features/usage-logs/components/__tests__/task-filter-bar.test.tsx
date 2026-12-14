@@ -160,22 +160,21 @@ it('does not offer task-only dimensions for drawing logs', async () => {
   expect(screen.queryByRole('combobox', { name: '状态' })).toBeNull()
 })
 
-it('keeps the admin-only user field behind the expand toggle', async () => {
+it('shows the user field up front and keeps only the channel id behind expand', async () => {
   renderFilterBar({})
 
-  // 默认一行只有日期 / 模型 / 状态 / 任务 ID；渠道与用户维度收在「展开」里。
-  await screen.findByLabelText('任务 ID')
-  expect(screen.queryByLabelText('用户')).toBeNull()
+  // 用户查询高频，留在默认行；只有渠道 ID 收在「展开」里。
+  expect(await screen.findByLabelText('用户')).toBeTruthy()
+  expect(screen.queryByLabelText('渠道 ID')).toBeNull()
 
   fireEvent.click(await screen.findByRole('button', { name: /展开/ }))
 
-  expect(await screen.findByLabelText('用户')).toBeTruthy()
+  expect(await screen.findByLabelText('渠道 ID')).toBeTruthy()
 })
 
 it('submits the user keyword through the URL', async () => {
   const router = renderFilterBar({})
 
-  fireEvent.click(await screen.findByRole('button', { name: /展开/ }))
   await typeInto('用户', 'alice')
   fireEvent.click(await screen.findByRole('button', { name: '搜索' }))
 
@@ -187,6 +186,5 @@ it('submits the user keyword through the URL', async () => {
 it('restores the user keyword from the URL', async () => {
   renderFilterBar({ search: '?user=apiduo' })
 
-  fireEvent.click(await screen.findByRole('button', { name: /展开/ }))
   expect(await screen.findByLabelText('用户')).toHaveProperty('value', 'apiduo')
 })

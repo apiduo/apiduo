@@ -258,22 +258,22 @@ export function CommonLogsFilterBar<TData>(
 
   const hasExpandedFilters =
     !!filters.token ||
-    // APIDUO:log-user-filter:BEGIN
-    !!filters.user ||
-    // APIDUO:log-user-filter:END
     !!filters.channel ||
     !!filters.requestId ||
     !!filters.upstreamRequestId
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
+  // APIDUO:log-user-filter:BEGIN
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    !!filters.model ||
+    !!filters.group ||
+    !!filters.user ||
+    hasTypeFilter ||
+    hasExpandedFilters
+  // APIDUO:log-user-filter:END
 
   const expandedFilterCount = [
     filters.token,
-    // APIDUO:log-user-filter:BEGIN
-    isAdmin ? filters.user : undefined,
-    // APIDUO:log-user-filter:END
     isAdmin ? filters.channel : undefined,
     filters.requestId,
     filters.upstreamRequestId,
@@ -431,6 +431,20 @@ export function CommonLogsFilterBar<TData>(
       </Select>
     </LogsFilterField>
   )
+  // APIDUO:log-user-filter:BEGIN
+  // 用户查询是高频维度，留在默认行；令牌 / 渠道 / 请求 ID 这些低频项才进「展开」。
+  const userFilter = isAdmin ? (
+    <LogsFilterField>
+      <LogsFilterInput
+        aria-label={t('User')}
+        placeholder={t('Filter by username, name or email...')}
+        value={filters.user || ''}
+        onChange={(e) => handleChange('user', e.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+    </LogsFilterField>
+  ) : null
+  // APIDUO:log-user-filter:END
   const advancedFilters = (
     <>
       <LogsFilterField>
@@ -442,19 +456,6 @@ export function CommonLogsFilterBar<TData>(
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
-      {/* APIDUO:log-user-filter:BEGIN */}
-      {isAdmin && (
-        <LogsFilterField>
-          <LogsFilterInput
-            aria-label={t('User')}
-            placeholder={t('Filter by username, name or email...')}
-            value={filters.user || ''}
-            onChange={(e) => handleChange('user', e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </LogsFilterField>
-      )}
-      {/* APIDUO:log-user-filter:END */}
       {isAdmin && (
         <LogsFilterField>
           <LogsFilterInput
@@ -497,6 +498,9 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
+          {/* APIDUO:log-user-filter:BEGIN */}
+          {userFilter}
+          {/* APIDUO:log-user-filter:END */}
         </>
       }
       advancedFilters={advancedFilters}
@@ -506,11 +510,21 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
+          {/* APIDUO:log-user-filter:BEGIN */}
+          {userFilter}
+          {/* APIDUO:log-user-filter:END */}
           {advancedFilters}
         </>
       }
       mobileFilterCount={
-        [filters.model, filters.group, hasTypeFilter].filter(Boolean).length +
+        // APIDUO:log-user-filter:BEGIN
+        [
+          filters.model,
+          filters.group,
+          isAdmin ? filters.user : undefined,
+          hasTypeFilter,
+        ].filter(Boolean).length +
+        // APIDUO:log-user-filter:END
         expandedFilterCount
       }
       hasAdvancedActiveFilters={hasExpandedFilters}
