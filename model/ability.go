@@ -136,6 +136,12 @@ func GetChannel(
 		}
 		// APIDUO:image-step-support:END
 	}
+	// APIDUO:sync-bridge-fallback:BEGIN
+	// 同步桥是兜底：同模型有直接渠道时不参与权重池，见 pruneSyncBridgeFallback。
+	abilities = pruneSyncBridgeFallback(abilities, filters, func(ability Ability) *Channel {
+		return channelSnapshots[ability.ChannelId]
+	})
+	// APIDUO:sync-bridge-fallback:END
 	if len(abilities) > 0 {
 		priorities := make([]int64, 0)
 		seen := make(map[int64]bool)

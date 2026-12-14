@@ -381,6 +381,41 @@ func TestChannelSatisfiesFiltersSyncBridge(t *testing.T) {
 
 /* APIDUO:sync-bridge:END */
 
+/* APIDUO:sync-bridge-fallback:BEGIN */
+// 同步桥是兜底而不是并行的候选：同名模型只要还有同步渠道，桥接渠道就不得
+// 进入权重池。否则同一客户端契约会按权重在 200 图片与 202 任务号之间随机。
+func TestSyncBridgeFallbackYieldsToDirectChannels(t *testing.T) {
+	useScheduledChannelDatabase(t)
+	priority := int64(100)
+	direct := Channel{Name: "direct", Type: constant.ChannelTypeOpenAI, Models: "flux-3", Group: "vip", Status: common.ChannelStatusEnabled, Priority: &priority}
+	require.NoError(t, DB.Create(&direct).Error)
+	require.NoError(t, direct.AddAbilities(DB))
+
+	bridged := Channel{Name: "bridged", Type: constant.ChannelTypeAdvancedAsync, Models: "flux-3,flux-bridge-only", Group: "vip", Status: common.ChannelStatusEnabled, Priority: &priority}
+	bridged.OtherSettings = `{"advanced_async":{"protocol":"images","incoming_paths":["/async/v1/images/generations"],"submit":{"upstream_path":"/v1/submit"},"query":{"upstream_path":"/v1/query"},"fields":{"task_id_path":["task_id"],"status_path":["status"]},"sync_bridge":{"enabled":true,"max_wait_seconds":30}}}`
+	require.NoError(t, DB.Create(&bridged).Error)
+	require.NoError(t, bridged.AddAbilities(DB))
+
+	filters := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/images/generations"}}
+	for _, cached := range []bool{false, true} {
+		common.MemoryCacheEnabled = cached
+		InitChannelCache()
+		for range 20 {
+			selected, err := GetRandomSatisfiedChannel("vip", "flux-3", 0, filters)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, direct.Id, selected.Id, "cached=%v", cached)
+		}
+		// 没有直接渠道时，同步桥照旧兜底。
+		selected, err := GetRandomSatisfiedChannel("vip", "flux-bridge-only", 0, filters)
+		require.NoError(t, err)
+		require.NotNil(t, selected)
+		assert.Equal(t, bridged.Id, selected.Id, "cached=%v", cached)
+	}
+}
+
+/* APIDUO:sync-bridge-fallback:END */
+
 /* APIDUO:image-step-support:BEGIN */
 // 编排的一步不能落到「只有同步桥、没有内置驱动」的 8001 上：内部调用不经过
 // 路由层，选到它只能在基座出图并计费之后失败。

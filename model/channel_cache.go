@@ -143,6 +143,13 @@ func GetRandomSatisfiedChannel(
 		channels, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
 	}
 
+	// APIDUO:sync-bridge-fallback:BEGIN
+	// 同步桥是兜底：同模型有直接渠道时不参与权重池，见 pruneSyncBridgeFallback。
+	channels = pruneSyncBridgeFallback(channels, filters, func(id int) *Channel {
+		return channelsIDM[id]
+	})
+	// APIDUO:sync-bridge-fallback:END
+
 	if len(channels) == 0 {
 		return nil, nil
 	}

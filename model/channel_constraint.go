@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/endpoint"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 var filterEvalOrder = []dto.ChannelFilterKind{
@@ -173,13 +174,9 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 		// APIDUO:advanced-async:BEGIN
 		if ch.Type == constant.ChannelTypeAdvancedAsync {
 			asyncConfig := ch.GetOtherSettings().AdvancedAsync
-			if asyncConfig.SupportsIncomingPath(filter.RequestPath) {
-				return true
-			}
-			// A channel that enabled the sync bridge answers the synchronous
-			// Images entry from its task API. Without it this path stays
-			// outside the candidate set, which is the pre-bridge behaviour.
-			if asyncConfig.SyncBridgeServes(filter.RequestPath) {
+			// 入站路径与同步桥是同一问题的两半（这条渠道服务哪些客户端入口），
+			// 判定收在 dto 一处，见 AdvancedAsyncConfig.ServesClientPath。
+			if asyncConfig.ServesClientPath(filter.RequestPath) {
 				return true
 			}
 			// 自定义入站端点会在分发之前被改写成任务中继路径，此时过滤器看到的
@@ -289,3 +286,56 @@ func imageStepCapableChannel(ch *Channel) bool {
 }
 
 // APIDUO:image-step-support:END
+
+// APIDUO:sync-bridge-fallback:BEGIN
+// syncBridgeFallbackRequestPath returns the client path named by the request
+// filters, or empty when the request carries no path constraint.
+func syncBridgeFallbackRequestPath(filters []dto.ChannelFilter) string {
+	for _, filter := range filters {
+		if filter.Kind == dto.FilterRequestPath && filter.RequestPath != "" {
+			return filter.RequestPath
+		}
+	}
+	return ""
+}
+
+// channelIsSyncBridgeOnly reports whether this channel reaches requestPath only
+// through the sync bridge. A native channel, and an 8001 that publishes the
+// path in its own entry table, answers the entry itself and is never bridge-only.
+func channelIsSyncBridgeOnly(ch *Channel, requestPath string) bool {
+	if ch == nil || ch.Type != constant.ChannelTypeAdvancedAsync || requestPath == "" {
+		return false
+	}
+	return ch.GetOtherSettings().AdvancedAsync.SyncBridgeServes(requestPath)
+}
+
+// pruneSyncBridgeFallback drops bridge-only candidates when at least one direct
+// candidate remains.
+//
+// 桥接是兜底：没有同步能力的 8001 代答同步入口。它若与同名同步渠道共用
+// 一个权重池，同一个客户端契约会按权重随机拿到 200 图片或 202 任务号 ——
+// 请求之间行为漂移，而运营在配置里看不出差别。有直接渠道时桥接不参与；
+// 没有直接渠道时它照旧兜底，与剪裁前行为一致。
+func pruneSyncBridgeFallback[T any](items []T, filters []dto.ChannelFilter, channelOf func(T) *Channel) []T {
+	if len(items) < 2 {
+		return items
+	}
+	// 同步桥只认这一条入口。先判路径再读配置：GetOtherSettings 每次都解析
+	// JSON，不能让其它路径的请求为它买单。
+	requestPath := syncBridgeFallbackRequestPath(filters)
+	if strings.TrimSpace(requestPath) != kitdto.AdvancedAsyncSyncImagesPath {
+		return items
+	}
+	direct := make([]T, 0, len(items))
+	for _, item := range items {
+		if !channelIsSyncBridgeOnly(channelOf(item), requestPath) {
+			direct = append(direct, item)
+		}
+	}
+	if len(direct) == 0 {
+		return items
+	}
+	return direct
+}
+
+// APIDUO:sync-bridge-fallback:END

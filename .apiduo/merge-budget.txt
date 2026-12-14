@@ -112,3 +112,18 @@ files	294
 blocks	1007
 added	14657
 deleted	4693
+
+# 2026-12-14 晚（续）：渠道能力开关架构收敛（同步桥兜底、协议切换清理、判定单一入口）。
+# ① 同步桥是兜底不是并行候选：同模型存在同步渠道时桥接渠道退出权重池，否则同一
+#   客户端契约按权重随机在 200 图片与 202 任务号之间跳。裁剪挂在选路器的两条
+#   路径（内存缓存 channel_cache.go、DB ability.go）上，没有可替代的新文件位置。
+# ② relaykit/dto 新增 ServesClientPath：入站路径与同步桥的唯一判定入口，
+#   channelMatchesFilter 改调它；protocol 非 images 时前端 normalize 丢弃残留的
+#   sync_bridge 块，避免「界面上看不到开关却保存被拒」。
+# files +1（model/channel_cache.go 首次进入合并面）/ blocks +4（ability、channel_cache、
+# channel_constraint、channel_constraint_test）/ added +95（含三处回归用例）。
+# 不加上去，桥接与同步渠道会继续按权重分流，配置里看不出任何差别。
+files	295
+blocks	1011
+added	14755
+deleted	4693

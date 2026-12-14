@@ -322,13 +322,19 @@ export function normalizeAdvancedAsyncConfig(
   // A disabled bridge is dropped instead of stored: a permanent
   // `enabled:false` block reads like a switch someone forgot to flip, and the
   // backend treats an absent block as "this channel serves async only".
-  const bridge = config.sync_bridge?.enabled
-    ? {
-        enabled: true,
-        max_wait_seconds: config.sync_bridge.max_wait_seconds || undefined,
-        poll_interval_ms: config.sync_bridge.poll_interval_ms || undefined,
-      }
-    : undefined
+  //
+  // 同步桥只属于 images 协议。切到 ark 后界面上不再显示这个开关，残留的块
+  // 却会让后端 Validate 拒绝保存（"sync_bridge is only supported for the
+  // images protocol"），而运营在表单里找不到任何相关控件。
+  const protocol = (config.protocol || 'custom').trim().toLowerCase()
+  const bridge =
+    protocol === 'images' && config.sync_bridge?.enabled
+      ? {
+          enabled: true,
+          max_wait_seconds: config.sync_bridge.max_wait_seconds || undefined,
+          poll_interval_ms: config.sync_bridge.poll_interval_ms || undefined,
+        }
+      : undefined
   // 内置上游的两个键必须原样带过：上游驱动的参数集合随驱动而异，白名单
   // 重建会把新版本写的字段吞掉（与 billing.factors 是同一类事故）。
   const upstream = (config.upstream || '').trim().toLowerCase()
@@ -337,7 +343,7 @@ export function normalizeAdvancedAsyncConfig(
       ? config.upstream_config
       : undefined
   return {
-    protocol: (config.protocol || 'custom').trim().toLowerCase(),
+    protocol,
     upstream: upstream || undefined,
     upstream_config: upstreamConfig,
     incoming_paths: (config.incoming_paths || [])

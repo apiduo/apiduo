@@ -185,6 +185,18 @@ describe('advanced async sync bridge', () => {
   test('a valid bridge passes validation', () => {
     expect(validateAdvancedAsyncConfig(bridgedConfig())).toBeNull()
   })
+
+  // 切到 ark 后界面上不再显示同步桥开关：残留的块会让保存被 Validate 拒绝，
+  // 而运营在表单里找不到任何相关控件。normalize 必须把它清掉。
+  test('switching away from images drops a residual bridge', () => {
+    const config = bridgedConfig()
+    config.protocol = 'ark'
+
+    const saved = parseAdvancedAsyncConfig(stringifyAdvancedAsyncConfig(config))
+
+    expect(saved?.sync_bridge).toBeUndefined()
+    expect(validateAdvancedAsyncConfig(saved)).toBeNull()
+  })
 })
 
 describe('Ark task protocol template', () => {

@@ -228,6 +228,33 @@ func TestSyncBridgeServesOnlyTheSynchronousImagesEntry(t *testing.T) {
 	}
 }
 
+// 8001 的客户端入口有两半：渠道自己发布的入站列表，与同步桥认领的同步
+// Images 入口。ServesClientPath 是两者的唯一判定点，任何一半都不能漏。
+func TestServesClientPathCoversBothEntries(t *testing.T) {
+	config := validAdvancedAsyncConfig()
+	config.IncomingPaths = []string{"/jimeng/v1/images/generations"}
+	config.Protocol = AdvancedAsyncProtocolImages
+
+	var nilConfig *AdvancedAsyncConfig
+	if nilConfig.ServesClientPath("/jimeng/v1/images/generations") {
+		t.Fatal("a nil config serves nothing")
+	}
+	if !config.ServesClientPath("/jimeng/v1/images/generations") {
+		t.Fatal("an incoming_paths entry must be served")
+	}
+	if config.ServesClientPath(AdvancedAsyncSyncImagesPath) {
+		t.Fatal("the synchronous images entry needs the bridge, not incoming_paths")
+	}
+
+	config.SyncBridge = &AdvancedAsyncSyncBridge{Enabled: true, MaxWaitSeconds: 60}
+	if !config.ServesClientPath(AdvancedAsyncSyncImagesPath) {
+		t.Fatal("the bridge must serve the synchronous images entry")
+	}
+	if config.ServesClientPath(AdvancedAsyncSyncImagesEditsPath) {
+		t.Fatal("edits is outside both entries")
+	}
+}
+
 // 桥的等待时长是两个来源的较小值：运营填的数字，与进程能承受的上限。
 // 超过上限不报错而是夹住，因为配置已经写在库里的渠道不该在请求时炸掉。
 func TestSyncBridgeWaitAndInterval(t *testing.T) {

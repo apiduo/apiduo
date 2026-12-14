@@ -309,6 +309,22 @@ func (c *AdvancedAsyncConfig) SyncBridgeServes(requestPath string) bool {
 	return strings.TrimSpace(requestPath) == AdvancedAsyncSyncImagesPath
 }
 
+// ServesClientPath reports whether a type-8001 channel serves this client path
+// through either of its two entries: the paths it publishes in
+// incoming_paths, or the synchronous Images entry the sync bridge claims on
+// its behalf.
+//
+// 这两个入口是同一问题的两半，调用方要回答「这条渠道能不能服务这个客户端
+// 路径」时只该问这一处。分两次调用会让每加一种入口都漏掉一个调用点：
+// channelMatchesFilter 之前正是把 SupportsIncomingPath 与 SyncBridgeServes
+// 并排写在一起，任何一处调整判断顺序都要改两个地方。
+func (c *AdvancedAsyncConfig) ServesClientPath(requestPath string) bool {
+	if c == nil {
+		return false
+	}
+	return c.SupportsIncomingPath(requestPath) || c.SyncBridgeServes(requestPath)
+}
+
 // SyncBridgeWait is how long the gateway waits for the task before answering
 // with the accepted shape. Zero disables waiting.
 func (c *AdvancedAsyncConfig) SyncBridgeWait() time.Duration {
