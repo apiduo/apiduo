@@ -99,6 +99,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           ...(searchParams.filter ? { taskId: searchParams.filter } : {}),
           ...(searchParams.model ? { model: searchParams.model } : {}),
           ...(searchParams.status ? { status: searchParams.status } : {}),
+          ...(searchParams.username ? { username: searchParams.username } : {}),
+          ...(searchParams.userId ? { userId: searchParams.userId } : {}),
         }
       : {
           ...baseFilters,
@@ -114,6 +116,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.filter,
     searchParams.model,
     searchParams.status,
+    searchParams.username,
+    searchParams.userId,
   ])
 
   const handleChange = useCallback(
@@ -192,7 +196,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     !!filterValue ||
     !!filters.channel ||
     !!taskFilters.model ||
-    !!taskFilters.status
+    !!taskFilters.status ||
+    !!taskFilters.username ||
+    !!taskFilters.userId
 
   const dateRangeFilter = (
     <LogsFilterField wide>
@@ -267,6 +273,28 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       />
     </LogsFilterField>
   ) : null
+  const usernameFilter = isAdmin ? (
+    <LogsFilterField>
+      <LogsFilterInput
+        aria-label={t('Username')}
+        placeholder={t('Username')}
+        value={taskFilters.username || ''}
+        onChange={(e) => handleChange('username', e.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+    </LogsFilterField>
+  ) : null
+  const userIdFilter = isAdmin ? (
+    <LogsFilterField>
+      <LogsFilterInput
+        aria-label={t('User ID')}
+        placeholder={t('User ID')}
+        value={taskFilters.userId || ''}
+        onChange={(e) => handleChange('userId', e.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+    </LogsFilterField>
+  ) : null
 
   return (
     <LogsFilterToolbar
@@ -278,6 +306,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {statusFilter}
           {taskIdFilter}
           {channelFilter}
+          {usernameFilter}
+          {userIdFilter}
         </>
       }
       mobilePinnedFilters={dateRangeFilter}
@@ -287,6 +317,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {statusFilter}
           {taskIdFilter}
           {channelFilter}
+          {usernameFilter}
+          {userIdFilter}
         </>
       }
       mobileFilterCount={
@@ -295,6 +327,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           filters.channel,
           taskFilters.model,
           taskFilters.status,
+          taskFilters.username,
+          taskFilters.userId,
         ].filter(Boolean).length
       }
       hasActiveFilters={hasAdditionalFilters}

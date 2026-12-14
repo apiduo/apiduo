@@ -380,6 +380,9 @@ type SyncTaskQueryParams struct {
 	// APIDUO:task-filters:BEGIN
 	Model    string
 	Statuses []string
+	// 任务表不存 username（Task.Username 是 gorm:"-"），按用户名筛走 users
+	// 子查询换成 user_id 集合，见 applyApiduoTaskUsernameFilter。
+	Username string
 	// APIDUO:task-filters:END
 }
 

@@ -1,42 +1,11 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import z from 'zod'
 
 import { UsageLogs } from '@/features/usage-logs'
+import { usageLogsSearchSchema } from '@/features/usage-logs/lib/search-schema'
 import {
   isUsageLogsSectionId,
   USAGE_LOGS_DEFAULT_SECTION,
 } from '@/features/usage-logs/section-registry'
-
-const logTypeValues = ['0', '1', '2', '3', '4', '5', '6', '7'] as const
-const logTypeSearchSchema = z
-  .preprocess(
-    (value) => {
-      if (value == null || value === '') return undefined
-      return Array.isArray(value) ? value : [value]
-    },
-    z.array(z.enum(logTypeValues)).optional()
-  )
-  .catch([])
-
-const usageLogsSearchSchema = z.object({
-  page: z.number().optional().catch(1),
-  pageSize: z.number().optional().catch(undefined),
-  type: logTypeSearchSchema.optional(),
-  filter: z.string().optional().catch(''),
-  model: z.string().optional().catch(''),
-  // APIDUO:task-filters:BEGIN 任务日志的状态是多值（一个选项对应库里多个状态），
-  // 用逗号串走 URL；不给这个键，validateSearch 会把它从 search 里剥掉。
-  status: z.string().optional().catch(''),
-  // APIDUO:task-filters:END
-  token: z.string().optional().catch(''),
-  channel: z.string().optional().catch(''),
-  group: z.string().optional().catch(''),
-  username: z.string().optional().catch(''),
-  requestId: z.string().optional().catch(''),
-  upstreamRequestId: z.string().optional().catch(''),
-  startTime: z.number().optional(),
-  endTime: z.number().optional(),
-})
 
 export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
   beforeLoad: ({ params, search }) => {

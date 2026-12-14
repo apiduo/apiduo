@@ -202,6 +202,43 @@ func TestApiduoTaskStatusFilterAndModelCombine(t *testing.T) {
 	assert.Empty(t, listApiduoTaskIDs(t, combined), "model and status must be ANDed")
 }
 
+// 任务表不存 username：按用户名筛走 users 子查询换成 user_id 集合。
+// 精确、模糊（含 %）与不存在的用户名都要有确定答案，且 user_id 与 username
+// 两条路径对同一批任务必须给出同样的结果。
+func TestApiduoTaskUsernameFilter(t *testing.T) {
+	useApiduoTaskTestDB(t)
+	newApiduoTaskFilterFixture(t)
+	require.NoError(t, DB.Where("id IN ?", []int{9101, 9102}).Delete(&User{}).Error)
+	require.NoError(t, DB.Create(&User{Id: 9101, Username: "apiduo-filter-alice", AffCode: "apiduo-filter-aff-1"}).Error)
+	require.NoError(t, DB.Create(&User{Id: 9102, Username: "apiduo-filter-bob", AffCode: "apiduo-filter-aff-2"}).Error)
+	t.Cleanup(func() { require.NoError(t, DB.Where("id IN ?", []int{9101, 9102}).Delete(&User{}).Error) })
+
+	// fixture 用 UserId 1/2；这里另建一组 user_id 匹配的行不如直接复用 1/2 的
+	// 语义：把 fixture 的两行任务挂到真实存在的用户名上，再验过滤。
+	require.NoError(t, DB.Model(&Task{}).Where("user_id = ?", 1).Update("user_id", 9101).Error)
+	require.NoError(t, DB.Model(&Task{}).Where("user_id = ?", 2).Update("user_id", 9102).Error)
+
+	assert.ElementsMatch(t,
+		[]string{"origin-only", "mapped"},
+		listApiduoTaskIDs(t, SyncTaskQueryParams{Username: "apiduo-filter-alice"}),
+	)
+	assert.ElementsMatch(t,
+		[]string{"empty-props", "literal-percent"},
+		listApiduoTaskIDs(t, SyncTaskQueryParams{Username: "apiduo-filter-bob"}),
+	)
+	assert.ElementsMatch(t,
+		[]string{"origin-only", "mapped"},
+		listApiduoTaskIDs(t, SyncTaskQueryParams{Username: "apiduo-filter-%alice"}),
+		"a value containing % is a LIKE pattern",
+	)
+	assert.Empty(t, listApiduoTaskIDs(t, SyncTaskQueryParams{Username: "apiduo-filter-nobody"}))
+	assert.ElementsMatch(t,
+		[]string{"origin-only", "mapped"},
+		listApiduoTaskIDs(t, SyncTaskQueryParams{UserID: "9101"}),
+		"user_id and username must select the same rows",
+	)
+}
+
 func TestParseApiduoTaskStatuses(t *testing.T) {
 	assert.Empty(t, ParseApiduoTaskStatuses(""))
 	assert.Empty(t, ParseApiduoTaskStatuses(" , ,"), "only separators means no filter")

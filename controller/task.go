@@ -454,6 +454,9 @@ func GetAllTask(c *gin.Context) {
 	queryParams.Model = c.Query("model")
 	queryParams.Statuses = model.ParseApiduoTaskStatuses(c.Query("status"))
 	queryParams.Status = ""
+	// 用户维度只在管理员接口解析：普通用户的 user_id 由 GetUserTask 固定为自己的 id。
+	queryParams.UserID = c.Query("user_id")
+	queryParams.Username = c.Query("username")
 	// APIDUO:task-filters:END
 	items := model.TaskGetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	pageInfo.SetTotal(int(model.TaskCountAllTasks(queryParams)))

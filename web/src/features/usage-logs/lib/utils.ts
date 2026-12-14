@@ -175,6 +175,11 @@ export function buildApiParams(config: {
     ...(isAdmin && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
+    // APIDUO:log-user-filter:BEGIN
+    ...(isAdmin && searchParams.userId
+      ? { user_id: Number(searchParams.userId) || 0 }
+      : {}),
+    // APIDUO:log-user-filter:END
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
@@ -258,6 +263,8 @@ export async function fetchLogsByCategory(
           task_id: searchParams.filter as string | undefined,
           model: (searchParams.model as string | undefined) || undefined,
           status: (searchParams.status as string | undefined) || undefined,
+          username: (searchParams.username as string | undefined) || undefined,
+          user_id: (searchParams.userId as string | undefined) || undefined,
         }
       : {}),
     // APIDUO:task-filters:END

@@ -520,6 +520,10 @@ type LogFilter struct {
 	Group             string
 	RequestId         string
 	UpstreamRequestId string
+	// APIDUO:log-user-filter:BEGIN
+	// UserId 只在管理员查询时从查询串解析（logFilterFromQuery 的 admin 分支）。
+	UserId int
+	// APIDUO:log-user-filter:END
 }
 
 func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
@@ -551,6 +555,11 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if f.Channel != 0 {
 		tx = tx.Where("logs.channel_id = ?", f.Channel)
 	}
+	// APIDUO:log-user-filter:BEGIN
+	if f.UserId > 0 {
+		tx = tx.Where("logs.user_id = ?", f.UserId)
+	}
+	// APIDUO:log-user-filter:END
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
 	}

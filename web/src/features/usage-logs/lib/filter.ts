@@ -36,6 +36,9 @@ export function buildSearchParams(
         ...(commonFilters.token && { token: commonFilters.token }),
         ...(commonFilters.group && { group: commonFilters.group }),
         ...(commonFilters.username && { username: commonFilters.username }),
+        // APIDUO:log-user-filter:BEGIN
+        ...(commonFilters.userId && { userId: commonFilters.userId }),
+        // APIDUO:log-user-filter:END
         ...(commonFilters.requestId && { requestId: commonFilters.requestId }),
         ...(commonFilters.upstreamRequestId && {
           upstreamRequestId: commonFilters.upstreamRequestId,
@@ -57,6 +60,8 @@ export function buildSearchParams(
         // APIDUO:task-filters:BEGIN
         ...(taskFilters.model && { model: taskFilters.model }),
         ...(taskFilters.status && { status: taskFilters.status }),
+        ...(taskFilters.username && { username: taskFilters.username }),
+        ...(taskFilters.userId && { userId: taskFilters.userId }),
         // APIDUO:task-filters:END
       }
     }

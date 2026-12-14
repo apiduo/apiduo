@@ -127,3 +127,14 @@ files	295
 blocks	1011
 added	14755
 deleted	4693
+
+# 2026-12-14 晚（四）：usage-logs 路由的 search schema 拆到 features/usage-logs/lib/search-schema.ts。
+# 根因：路由默认解析器对 URL 值先 JSON.parse，`?userId=2` 到手是 number 2，裸 z.string()
+# 校验失败后被 catch('') 吞成空串 —— 筛选刷新/收藏链接即丢（channel 一直是同一个坑）。
+# 文本字段统一换 textParam（标量还原成字符串、结构化值退回 undefined），schema 整体迁出
+# $section.tsx（自有新文件不进合并面）。$section.tsx 只剩 import 与 validateSearch 引用：
+# blocks -1 / added -12 / deleted +21（删掉的是内联 schema 的上游行）。
+files	296
+blocks	1026
+added	14858
+deleted	4732

@@ -88,5 +88,5 @@
 7	web/src/hooks/use-top-nav-links.ts
 17	web/src/lib/__tests__/server-error-notifications.test.ts
 1	web/src/lib/session-hint.ts
-7	web/src/routes/_authenticated/usage-logs/$section.tsx
+1	web/src/routes/_authenticated/usage-logs/$section.tsx
 2	web/src/styles/theme-presets.css

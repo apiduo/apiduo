@@ -49,7 +49,23 @@ func applyApiduoTaskFilters(query *gorm.DB, params SyncTaskQueryParams) *gorm.DB
 	if modelName := strings.TrimSpace(params.Model); modelName != "" {
 		query = applyApiduoTaskModelFilter(query, modelName)
 	}
+	if username := strings.TrimSpace(params.Username); username != "" {
+		query = applyApiduoTaskUsernameFilter(query, username)
+	}
 	return query
+}
+
+// applyApiduoTaskUsernameFilter 把用户名解析成 user_id 集合再过滤。
+//
+// tasks 表不存 username：Task.Username 是 gorm:"-"，列表按 user_id 反查后填。
+// 按用户名筛只能子查询 users 拿 id 集合。不含 % 时精确匹配，含 % 时按 LIKE，
+// 与日志的 username 过滤（applyExplicitLogTextFilter）同一语义。
+func applyApiduoTaskUsernameFilter(query *gorm.DB, username string) *gorm.DB {
+	owners := DB.Model(&User{}).Select("id")
+	if strings.Contains(username, "%") {
+		return query.Where("user_id IN (?)", owners.Where("username LIKE ?", username))
+	}
+	return query.Where("user_id IN (?)", owners.Where("username = ?", username))
 }
 
 // applyApiduoTaskModelFilter 按模型名做大小写不敏感的子串匹配。

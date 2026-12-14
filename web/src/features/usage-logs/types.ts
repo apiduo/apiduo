@@ -36,6 +36,9 @@ export interface CommonLogFilters extends CommonFilters {
   token?: string
   group?: string
   username?: string
+  // APIDUO:log-user-filter:BEGIN
+  userId?: string
+  // APIDUO:log-user-filter:END
   requestId?: string
   upstreamRequestId?: string
 }
@@ -60,6 +63,9 @@ export interface TaskLogFilters extends CommonFilters {
   taskId?: string
   model?: string
   status?: string
+  // 用户名走 users 子查询（tasks 表不存 username），user_id 是直查。
+  username?: string
+  userId?: string
 }
 // APIDUO:task-filters:END
 
@@ -538,6 +544,9 @@ export interface GetLogsParams {
   page_size?: number
   type?: number
   username?: string
+  // APIDUO:log-user-filter:BEGIN
+  user_id?: number
+  // APIDUO:log-user-filter:END
   token_name?: string
   model_name?: string
   start_timestamp?: number
@@ -562,6 +571,9 @@ export interface GetLogsResponse {
 export interface GetLogStatsParams {
   type?: number
   username?: string
+  // APIDUO:log-user-filter:BEGIN
+  user_id?: number
+  // APIDUO:log-user-filter:END
   token_name?: string
   model_name?: string
   start_timestamp?: number
@@ -605,6 +617,10 @@ export interface GetTaskLogsParams {
   model?: string
   /** Comma-separated task statuses; the backend narrows them to a whitelist. */
   status?: string
+  /** Owner's username; the backend resolves it through the users table. */
+  username?: string
+  /** Owner's numeric id. */
+  user_id?: string
   // APIDUO:task-filters:END
   start_timestamp?: number
   end_timestamp?: number

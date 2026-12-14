@@ -38,6 +38,9 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 	if admin {
 		filter.Username = c.Query("username")
 		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
+		// APIDUO:log-user-filter:BEGIN
+		filter.UserId, _ = strconv.Atoi(c.Query("user_id"))
+		// APIDUO:log-user-filter:END
 	}
 	return filter
 }
