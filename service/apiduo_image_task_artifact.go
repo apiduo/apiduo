@@ -43,35 +43,37 @@ var apiduoImageTaskArtifactSlots = make(chan struct{}, 4)
 //
 // 调用方必须在终态 CAS 与结算完成之后调用；它只修改 private_data.result_url
 // 一个字段，且只在库里仍是同一个上游地址时生效。
-func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
+// 返回值是本次确认可交付的地址：转存成功（或并发方已写入同一个对象）时是
+// 存储地址，其余情况为空，调用方继续用任务上的原值。
+func PersistImageTaskResultURL(ctx context.Context, task *model.Task) string {
 	if ctx == nil || task == nil || task.ID <= 0 {
-		return
+		return ""
 	}
 	if task.Status != model.TaskStatusSuccess || task.PrivateData.ResultDiscarded {
-		return
+		return ""
 	}
 	if constant.NormalizeTaskAction(task.Action) != constant.TaskActionImageGeneration {
-		return
+		return ""
 	}
 	if ctx.Err() != nil {
-		return
+		return ""
 	}
 	original := task.PrivateData.ResultURL
 	// 空地址和网关代理回退都不是上游产物：前者没有东西可转存，后者本来就是
 	// 本网关的长期地址，再套一层存储只会绕远路。
 	if original == "" || original == taskcommon.BuildProxyURL(task.TaskID) {
-		return
+		return ""
 	}
 	source, err := urlguard.ValidateTaskResultURL(original)
 	if err != nil {
-		return
+		return ""
 	}
 
 	select {
 	case apiduoImageTaskArtifactSlots <- struct{}{}:
 		defer func() { <-apiduoImageTaskArtifactSlots }()
 	default:
-		return
+		return ""
 	}
 
 	// 一次已开始的任务转存不应该因为一次 panic 带走轮询协程。
@@ -87,13 +89,13 @@ func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
 	defer cancel()
 	// 槽位也覆盖渠道配置查询，让存储阻塞时的新任务直接放弃转存。
 	if ArtifactStorageCovers(task.ChannelId, original) {
-		return
+		return ""
 	}
 	// 渠道没 opt-in 时链为空：直接返回，不要为一个注定失败的转存回源下载。
 	// 异步查询接口每次都会走到这里，未开转存的渠道必须零网络开销。
 	chain := ResolveArtifactStorageChainForChannelID(task.ChannelId)
 	if chain == nil || chain.Empty() {
-		return
+		return ""
 	}
 	// 目标声明的单对象上限比固定下载上限更小时，按更小的值限读：超限的字节
 	// 存不进去，下载它们只是白花带宽。
@@ -107,37 +109,37 @@ func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
 	// 那会绕过上面按目标声明的 ceiling 再读一次，同一 URL 也白请求第二遍。
 	response, err := artifactFetchResponse(bounded, source)
 	if err != nil || bounded.Err() != nil {
-		return
+		return ""
 	}
 	if response.ContentLength > ceiling {
 		response.Body.Close()
 		logger.LogWarn(ctx, common.LogText(
 			"task %s kept its upstream image url because the artifact exceeds the configured size limit", task.TaskID,
 		))
-		return
+		return ""
 	}
 	response.Body = http.MaxBytesReader(nil, response.Body, ceiling)
 	data, contentType, readErr := readArtifactResponse(response, ceiling)
 	if readErr != nil || len(data) == 0 || bounded.Err() != nil || !isImageTaskArtifact(data, contentType) {
-		return
+		return ""
 	}
-	persistDownloadedImageTaskArtifact(bounded, task, original, data, contentType)
+	return persistDownloadedImageTaskArtifact(bounded, task, original, data, contentType)
 }
 
 // persistDownloadedImageTaskArtifact 把已下载的图片写入存储并条件回写交付地址。
-func persistDownloadedImageTaskArtifact(ctx context.Context, task *model.Task, original string, data []byte, contentType string) {
+func persistDownloadedImageTaskArtifact(ctx context.Context, task *model.Task, original string, data []byte, contentType string) string {
 	key, storedType := ResponseArtifactObjectKey(data, contentType, ArtifactKindImage)
 	stored, err := PersistArtifactBytes(ctx, task.ChannelId, key, storedType, data)
 	if err != nil || stored == nil || stored.URL == "" || ctx.Err() != nil {
-		return
+		return ""
 	}
 	if stored.Expiring {
 		logger.LogWarn(ctx, common.LogText("task %s kept its upstream image url because the storage link expires", task.TaskID))
-		return
+		return ""
 	}
 	target, err := urlguard.ValidateTaskResultURL(stored.URL)
 	if err != nil || target == original {
-		return
+		return ""
 	}
 	// 条件更新而不是整行覆盖：同一任务可能被同步桥、后台 poller 或本地 worker
 	// 同时推进，旧快照写回会把别的字段一起回滚。只替换同一个旧地址下的 URL。
@@ -146,11 +148,14 @@ func persistDownloadedImageTaskArtifact(ctx context.Context, task *model.Task, o
 		logger.LogWarn(ctx, common.LogText(
 			"task %s could not save its stored image url", task.TaskID,
 		))
-		return
+		return ""
 	}
 	if won {
 		task.PrivateData.ResultURL = target
 	}
+	// CAS 输掉说明另一条路径（本地 worker / 批量轮询）先写了同一个对象。
+	// 上传已经完成，这个地址有效，直接交付它，不再回成上游链接。
+	return target
 }
 
 // APIDUO:task-image-artifact:END

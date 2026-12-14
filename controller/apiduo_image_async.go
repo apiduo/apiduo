@@ -91,9 +91,14 @@ func apiduoImageAsyncView(task *model.Task) (int, gin.H) {
 		// 查询是异步交付的最后一跳：success 返回后客户端不会再查。后台批量
 		// 路径的转存可能还没完成，这里同步补一次；已转存的命中 Covers 立即
 		// 返回，未开转存的渠道链为空也立即返回。
-		service.PersistImageTaskResultURL(context.Background(), task)
+		// 本地 worker 的转存可能与本请求并发：它先赢了条件更新时，本次 CAS
+		// 会失败。helper 返回的是已经上传好的地址，两种情况都直接用它。
+		delivered := service.PersistImageTaskResultURL(context.Background(), task)
 		// APIDUO:task-image-artifact:END
 		url := strings.TrimSpace(task.GetResultURL())
+		if delivered != "" {
+			url = delivered
+		}
 		if url == "" {
 			return http.StatusOK, gin.H{
 				"task_id": task.TaskID,
