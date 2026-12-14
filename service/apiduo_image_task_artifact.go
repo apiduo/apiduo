@@ -89,14 +89,18 @@ func PersistImageTaskResultURL(ctx context.Context, task *model.Task) {
 	if ArtifactStorageCovers(task.ChannelId, original) {
 		return
 	}
+	// 渠道没 opt-in 时链为空：直接返回，不要为一个注定失败的转存回源下载。
+	// 异步查询接口每次都会走到这里，未开转存的渠道必须零网络开销。
+	chain := ResolveArtifactStorageChainForChannelID(task.ChannelId)
+	if chain == nil || chain.Empty() {
+		return
+	}
 	// 目标声明的单对象上限比固定下载上限更小时，按更小的值限读：超限的字节
 	// 存不进去，下载它们只是白花带宽。
 	ceiling := int64(artifactRewriteMaxObject)
-	if chain := ResolveArtifactStorageChainForChannelID(task.ChannelId); chain != nil {
-		for _, target := range chain.Targets {
-			if target != nil && target.MaxObjectBytes > 0 && target.MaxObjectBytes < ceiling {
-				ceiling = target.MaxObjectBytes
-			}
+	for _, target := range chain.Targets {
+		if target != nil && target.MaxObjectBytes > 0 && target.MaxObjectBytes < ceiling {
+			ceiling = target.MaxObjectBytes
 		}
 	}
 	// 一次请求定结果：失败就保留原链。不在这里回退到 FetchArtifactBytes ——
