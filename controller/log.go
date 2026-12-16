@@ -269,15 +269,12 @@ func GetLogByKey(c *gin.Context) {
 }
 
 func GetLogsStat(c *gin.Context) {
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	tokenName := c.Query("token_name")
-	username := c.Query("username")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	// APIDUO:log-user-filter:BEGIN
+	// 统计与列表共用 logFilterFromQuery + LogFilter.apply：用户关键词、用户 ID、
+	// 请求 ID、类型等筛选必须同步收窄「用量 / RPM / TPM」，否则列表只剩一个用户
+	// 时顶部仍是全站数字。
+	stat, err := model.SumLogStats(logFilterFromQuery(c, true), 0)
+	// APIDUO:log-user-filter:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -296,22 +293,18 @@ func GetLogsStat(c *gin.Context) {
 }
 
 func GetLogsSelfStat(c *gin.Context) {
-	username := c.GetString("username")
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	// APIDUO:log-user-filter:BEGIN
+	filter := logFilterFromQuery(c, false)
 	if c.GetInt("role") < common.RoleAdminUser {
-		var err error
-		if startTimestamp, err = limitLogTimeRange(startTimestamp, endTimestamp); err != nil {
+		startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
+		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
+		filter.StartTimestamp = startTimestamp
 	}
-	tokenName := c.Query("token_name")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	quotaNum, err := model.SumLogStats(filter, c.GetInt("id"))
+	// APIDUO:log-user-filter:END
 	if err != nil {
 		common.ApiError(c, err)
 		return

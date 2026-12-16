@@ -197,6 +197,20 @@ blocks	1030
 added	14936
 deleted	4756
 
+# 2026-12-15 下午：通用日志「筛选与用量数据对不上」—— 统计与列表共用同一套筛选。
+# 根因：0.0.310 把旧 username 框换成 user 关键词框后，GetLogsStat / GetLogsSelfStat
+# 仍按位置参数调 SumUsedQuota（不认 user / user_id / request_id / upstream_request_id，
+# 且忽略 type），列表筛成一个人后顶部 用量 / RPM / TPM 仍是全站数字。
+# 修法：统计改走 model/apiduo_log_stats.go 的 SumLogStats，直接复用列表的
+# logFilterFromQuery + LogFilter.apply（新文件不进合并面，测试也在新文件）。
+# controller/log.go 两个统计 handler 的重复参数解析删除，换成带标记的调用：
+# blocks +2 / added +13 / deleted +20，挂接点在两个 handler 内部；不共用同一份
+# 筛选条件，统计就必然再次与列表分叉。
+files	296
+blocks	1032
+added	14949
+deleted	4776
+
 # 2026-12-16：模型广场元数据缺陷修复（PATCH 校验绕过、catalog 不认 name_rule、
 # 别名图一致性、release_date 校验、status_only 存在性）。
 # model/model_meta.go：新增 5 个 model-meta-aliases 标记块 —— 反向引用校验、
