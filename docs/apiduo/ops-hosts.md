@@ -15,8 +15,9 @@
   （新代码读新列）的版本不能先升备槽位**（slave 不迁移），顺序为「切流到旧版备槽 → 升主槽位跑迁移 →
   回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
   直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
-- 当前版本 `0.0.302`（2026-12-14）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`
-  （0.0.300：`docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`；
+- 当前版本 `0.0.312`（2026-12-15）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`
+  （0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
+  0.0.300：`docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`；
   0.0.297：`docs/apiduo/jieapi-upgrade-0.0.297-2026-12-11.md`）。
 - **管理接口凭据在 jump**：`/root/.config/apiduo/pats.yml`（0600，由 auto-ansible 下发，勿手改）。
   jieapi.com 的 `jump-pat`（user 1，含 `channel:sensitive_write`）**只允许 jump 出口 IP** 调用，
@@ -63,7 +64,8 @@
 - **自助注册是关的**（`RegisterEnabled=false`、`PasswordRegisterEnabled=false`，Turnstile 开着）：
   要验客户视角只能后台建号；root 的「我的账单」就是客户投影（导出名带 `-u1-draft-customer`）。
 - 备份与回滚：`/www/backup/jieapi-cn-upgrade/`，报告
-  `docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`（当前版本 0.0.302）、
+  `docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`（当前版本 0.0.312）、
+  `docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`、
   `docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`、
   `docs/apiduo/jieapi-cn-upgrade-0.0.297-2026-12-11.md`、
   `docs/apiduo/jieapi-cn-upgrade-0.0.226-2026-11-24.md`，部署档 `deploy/jieapi-cn/`。
