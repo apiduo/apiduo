@@ -196,3 +196,32 @@ files	296
 blocks	1030
 added	14936
 deleted	4756
+
+# 2026-12-16：模型广场元数据缺陷修复（PATCH 校验绕过、catalog 不认 name_rule、
+# 别名图一致性、release_date 校验、status_only 存在性）。
+# model/model_meta.go：新增 5 个 model-meta-aliases 标记块 —— 反向引用校验、
+# 事务内前置读取/改名迁移/删除清引用（blocks +5 / added +69 / deleted +2 来自
+# Select+return 改为 updateErr 显式判断）；
+# controller/model_meta.go：status_only 先做存在性查询（files +1 / blocks +1 / added +7）；
+# use-pricing-data.ts：alias 折叠跳过「目标是别名」的历史脏数据（added +2）。
+# 挂接点都在既有函数内部（validateModelAlias / Update / DeleteModelMetadata /
+# UpdateModelMeta / usePricingData 折叠循环），挪到新文件会让校验、迁移或折叠
+# 与事务/状态脱节，因此保留在上游文件；controller/model_meta_patch.go、model_catalog.go
+# 与新增测试均为自有文件，不进合并面。
+files	297
+blocks	1038
+added	15027
+deleted	4778
+
+# 2026-12-16 中午：模型广场公开目录加内存快照缓存。
+# 背景：/api/models 每次请求都做 abilities JOIN channels + models 全表（还带一次
+# 丢弃的 COUNT）+ vendors 全表，而它和定价快照读的是同一批表、同一批开关。
+# 缓存与失效函数都在 model/model_catalog.go（自有文件，不进合并面）；挂接点只有
+# 两处、且都必须在既有函数体内（函数被外部直接调用，外移会让缓存与快照脱节）：
+#   model/pricing.go InvalidatePricingCache：+1 块/+3 行（渠道、计费选项变更）；
+#   model/pricing_refresh.go RefreshPricing：+1 块/+3 行（模型元数据、厂商、定价配置写入）。
+# files +1（pricing_refresh.go 首次进入合并面）/ blocks +2 / added +6。
+files	298
+blocks	1040
+added	15033
+deleted	4778

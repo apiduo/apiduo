@@ -21,7 +21,12 @@ func setupModelCatalogDB(t testing.TB) *gorm.DB {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Ability{}, &Channel{}, &Model{}, &Vendor{}))
 	DB = db
-	t.Cleanup(func() { DB = previous })
+	// 目录是进程级缓存：换库必须清一次，否则上一个用例的结果会串进来。
+	invalidateModelCatalogCache()
+	t.Cleanup(func() {
+		DB = previous
+		invalidateModelCatalogCache()
+	})
 	return db
 }
 
@@ -155,4 +160,78 @@ func TestValidateCatalogFieldsRejectsUnknownValues(t *testing.T) {
 	assert.ErrorContains(t, validateCatalogFields(&Model{Capabilities: "vision,tool_calling"}), "tool_calling")
 	assert.ErrorContains(t, validateCatalogFields(&Model{OutputModalities: "video,3d"}), "3d")
 	assert.ErrorContains(t, validateCatalogFields(&Model{ContextLength: -1}), "negative")
+}
+
+func TestModelCatalogServesCacheUntilPricingCacheIsDropped(t *testing.T) {
+	db := setupModelCatalogDB(t)
+	require.NoError(t, db.Create(&Channel{
+		Id: 11, Type: 1, Name: "primary", Models: "cached-model", Status: common.ChannelStatusEnabled,
+	}).Error)
+	require.NoError(t, db.Create(&Ability{Group: "default", Model: "cached-model", ChannelId: 11, Enabled: true}).Error)
+	require.NoError(t, db.Create(&Model{ModelName: "cached-model", Description: "before", Status: 1}).Error)
+
+	first, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, "before", first[0].Description)
+
+	// 绕过定价钩子的写入不会让缓存失效：TTL 内仍回答旧快照，证明没有再次查库。
+	require.NoError(t, db.Model(&Model{}).Where("model_name = ?", "cached-model").Update("description", "after").Error)
+	cached, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, cached, 1)
+	assert.Equal(t, "before", cached[0].Description)
+
+	InvalidatePricingCache()
+	rebuilt, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, rebuilt, 1)
+	assert.Equal(t, "after", rebuilt[0].Description)
+}
+
+func TestRefreshPricingInvalidatesModelCatalogCache(t *testing.T) {
+	db := setupModelCatalogDB(t)
+	require.NoError(t, db.Create(&Channel{
+		Id: 12, Type: 1, Name: "primary", Models: "refreshed-model", Status: common.ChannelStatusEnabled,
+	}).Error)
+	require.NoError(t, db.Create(&Ability{Group: "default", Model: "refreshed-model", ChannelId: 12, Enabled: true}).Error)
+	require.NoError(t, db.Create(&Model{ModelName: "refreshed-model", Description: "old", Status: 1}).Error)
+
+	first, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, "old", first[0].Description)
+
+	// 模型元数据的写路径保存后会调用 RefreshPricing；这里复现同一步骤。
+	require.NoError(t, db.Model(&Model{}).Where("model_name = ?", "refreshed-model").Update("description", "new").Error)
+	RefreshPricing()
+
+	rebuilt, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, rebuilt, 1)
+	assert.Equal(t, "new", rebuilt[0].Description)
+}
+
+func TestModelCatalogCacheExpiresAfterTTL(t *testing.T) {
+	db := setupModelCatalogDB(t)
+	require.NoError(t, db.Create(&Channel{
+		Id: 13, Type: 1, Name: "primary", Models: "ttl-model", Status: common.ChannelStatusEnabled,
+	}).Error)
+	require.NoError(t, db.Create(&Ability{Group: "default", Model: "ttl-model", ChannelId: 13, Enabled: true}).Error)
+	require.NoError(t, db.Create(&Model{ModelName: "ttl-model", Description: "old", Status: 1}).Error)
+
+	first, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, "old", first[0].Description)
+
+	require.NoError(t, db.Model(&Model{}).Where("model_name = ?", "ttl-model").Update("description", "new").Error)
+	modelCatalogLock.Lock()
+	modelCatalogBuiltAt = time.Now().Add(-2 * modelCatalogCacheTTL)
+	modelCatalogLock.Unlock()
+
+	expired, err := GetModelCatalog()
+	require.NoError(t, err)
+	require.Len(t, expired, 1)
+	assert.Equal(t, "new", expired[0].Description)
 }

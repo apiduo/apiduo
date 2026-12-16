@@ -11,4 +11,7 @@ func RefreshPricing() {
 	defer modelSupportEndpointsLock.Unlock()
 
 	updatePricing()
+	// APIDUO:catalog-cache:BEGIN
+	invalidateModelCatalogCache()
+	// APIDUO:catalog-cache:END
 }

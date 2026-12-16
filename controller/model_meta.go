@@ -155,6 +155,13 @@ func UpdateModelMeta(c *gin.Context) {
 			common.ApiErrorMsg(c, "invalid catalog visibility")
 			return
 		}
+		// APIDUO:model-meta-status-guard:BEGIN
+		var existing model.Model
+		if err := model.DB.Select("id").First(&existing, m.Id).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		// APIDUO:model-meta-status-guard:END
 		// 只更新状态，防止误清空其他字段
 		if err := model.DB.Model(&model.Model{}).Where("id = ?", m.Id).Update("status", m.Status).Error; err != nil {
 			common.ApiError(c, err)

@@ -3,6 +3,8 @@ package model
 import (
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -64,6 +66,22 @@ func splitCSV(values string) []string {
 	return parts
 }
 
+// The catalog is derived from the same tables the pricing snapshot reads
+// (abilities, channels, models, vendors), and rebuilding it costs a full
+// abilities join plus full models and vendors scans. The rendered rows are
+// therefore cached: every path that invalidates or refreshes the pricing
+// snapshot drops this cache as well, and the one-minute cap mirrors
+// GetPricing so a write that bypassed those paths still converges.
+const modelCatalogCacheTTL = time.Minute
+
+var (
+	modelCatalogBuildLock sync.Mutex
+	modelCatalogLock      sync.Mutex
+	modelCatalogCache     []ModelCatalogEntry
+	modelCatalogBuiltAt   time.Time
+	modelCatalogEpoch     uint64
+)
+
 // GetModelCatalog returns every model a caller can buy right now.
 //
 // The set comes from abilities, not from the models table. A model that was
@@ -71,7 +89,65 @@ func splitCSV(values string) []string {
 // table as the set would hide it until an operator remembered to create one.
 // Metadata therefore only enriches: a missing row leaves the descriptive
 // fields empty and the frontend degrades to "no description".
+//
+// The returned slice is shared with the cache, like GetPricing's; callers
+// must treat it as read-only.
 func GetModelCatalog() ([]ModelCatalogEntry, error) {
+	if cached, ok := cachedModelCatalog(); ok {
+		return cached, nil
+	}
+	modelCatalogBuildLock.Lock()
+	defer modelCatalogBuildLock.Unlock()
+	if cached, ok := cachedModelCatalog(); ok {
+		return cached, nil
+	}
+	epoch := currentModelCatalogEpoch()
+	catalog, err := buildModelCatalog()
+	if err != nil {
+		return nil, err
+	}
+	storeModelCatalog(catalog, epoch)
+	return catalog, nil
+}
+
+func cachedModelCatalog() ([]ModelCatalogEntry, bool) {
+	modelCatalogLock.Lock()
+	defer modelCatalogLock.Unlock()
+	if modelCatalogCache == nil || time.Since(modelCatalogBuiltAt) > modelCatalogCacheTTL {
+		return nil, false
+	}
+	return modelCatalogCache, true
+}
+
+func currentModelCatalogEpoch() uint64 {
+	modelCatalogLock.Lock()
+	defer modelCatalogLock.Unlock()
+	return modelCatalogEpoch
+}
+
+// storeModelCatalog skips the write when an invalidation landed while the
+// caller was building, so a pre-change snapshot never overwrites a fresher one.
+func storeModelCatalog(entries []ModelCatalogEntry, epoch uint64) {
+	modelCatalogLock.Lock()
+	defer modelCatalogLock.Unlock()
+	if epoch != modelCatalogEpoch {
+		return
+	}
+	modelCatalogCache = entries
+	modelCatalogBuiltAt = time.Now()
+}
+
+// invalidateModelCatalogCache drops the cached catalog. It is only called from
+// InvalidatePricingCache and RefreshPricing: channels, abilities, model
+// metadata, vendors and pricing options all reach one of them on write.
+func invalidateModelCatalogCache() {
+	modelCatalogLock.Lock()
+	modelCatalogCache = nil
+	modelCatalogEpoch++
+	modelCatalogLock.Unlock()
+}
+
+func buildModelCatalog() ([]ModelCatalogEntry, error) {
 	// Endpoint inference reads the pricing snapshot, which the pricing query
 	// lazily builds. Ask for it first so the first catalog request of a process
 	// does not answer with an empty endpoint list.
@@ -126,18 +202,24 @@ func GetModelCatalog() ([]ModelCatalogEntry, error) {
 		sort.Strings(entry.SupportedEndpointTypes)
 	}
 
+	metadata := make([]Model, 0, len(metas))
 	for _, meta := range metas {
-		if isInternalAbilityName(meta.ModelName) {
-			continue
+		if meta != nil && !isInternalAbilityName(meta.ModelName) {
+			metadata = append(metadata, *meta)
 		}
-		entry, ok := entries[meta.ModelName]
-		if !ok {
-			// Metadata without a live channel is a draft: the caller cannot buy
-			// it, so it stays out of the catalog the same way /api/pricing does.
+	}
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	resolved := resolveModelMetadata(metadata, names)
+	for name, entry := range entries {
+		meta := resolved[name]
+		if meta == nil {
 			continue
 		}
 		if meta.Status != 1 {
-			delete(entries, meta.ModelName)
+			delete(entries, name)
 			continue
 		}
 		entry.Description = meta.Description

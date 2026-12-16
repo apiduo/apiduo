@@ -101,6 +101,8 @@ export function usePricingData(enabled = true) {
     const folded = new Set<string>()
     for (const entry of catalogEntries) {
       if (!entry.alias_of) continue
+      const aliasTarget = catalogMap.get(entry.alias_of)
+      if (aliasTarget?.alias_of) continue
       if (!pricedNames.has(entry.model_name)) continue
       if (!pricedNames.has(entry.alias_of)) continue
       folded.add(entry.model_name)

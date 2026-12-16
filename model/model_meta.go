@@ -4,6 +4,7 @@ import (
 	"errors"
 	// APIDUO:catalog-fields:BEGIN
 	"fmt"
+	"time"
 	// APIDUO:catalog-fields:END
 	"sort"
 	"strconv"
@@ -99,13 +100,16 @@ func (mi *Model) MatchesName(name string) bool {
 	}
 }
 
+// APIDUO:model-meta-aliases:BEGIN
 // resolveModelMetadata preserves catalog precedence: exact, prefix, suffix,
 // then contains. The first matching record within a rule type wins.
 func resolveModelMetadata(records []Model, names []string) map[string]*Model {
 	resolved := make(map[string]*Model)
 	for i := range records {
 		if records[i].NameRule == NameRuleExact {
-			resolved[records[i].ModelName] = &records[i]
+			if _, exists := resolved[records[i].ModelName]; !exists {
+				resolved[records[i].ModelName] = &records[i]
+			}
 		}
 	}
 	for _, rule := range []int{NameRulePrefix, NameRuleSuffix, NameRuleContains} {
@@ -123,6 +127,8 @@ func resolveModelMetadata(records []Model, names []string) map[string]*Model {
 	}
 	return resolved
 }
+
+// APIDUO:model-meta-aliases:END
 
 // FillModelSquareStates applies the same metadata policy as the public catalog
 // to live routes, then aggregates concrete models for metadata rule rows.
@@ -304,6 +310,12 @@ func validateCatalogFields(mi *Model) error {
 			return fmt.Errorf("license contains unknown value %q", mi.License)
 		}
 	}
+	if mi.ReleaseDate != "" {
+		parsed, err := time.Parse("2006-01-02", mi.ReleaseDate)
+		if err != nil || parsed.Format("2006-01-02") != mi.ReleaseDate {
+			return errors.New("release_date must be a valid date in YYYY-MM-DD format")
+		}
+	}
 	if alias := strings.TrimSpace(mi.AliasOf); alias != "" && alias == mi.ModelName {
 		return errors.New("alias_of cannot point to the model itself")
 	}
@@ -315,8 +327,16 @@ func validateCatalogFields(mi *Model) error {
 // renders one level anyway.
 func validateModelAlias(tx *gorm.DB, mi *Model) error {
 	alias := strings.TrimSpace(mi.AliasOf)
+	mi.AliasOf = alias
 	if alias == "" {
 		return nil
+	}
+	var references int64
+	if err := tx.Model(&Model{}).Where("alias_of = ? AND id <> ?", mi.ModelName, mi.Id).Count(&references).Error; err != nil {
+		return err
+	}
+	if references > 0 {
+		return fmt.Errorf("model %q cannot become an alias while alias_of references it", mi.ModelName)
 	}
 	var target Model
 	err := tx.Where("model_name = ?", alias).First(&target).Error
@@ -347,7 +367,11 @@ func validateModelEnumCSV(field, value string, allowed map[string]struct{}) erro
 
 func (mi *Model) Insert() error {
 	// APIDUO:catalog-fields:BEGIN
+	mi.AliasOf = strings.TrimSpace(mi.AliasOf)
 	if err := validateCatalogFields(mi); err != nil {
+		return err
+	}
+	if err := ValidateMetadataValues(MetadataValues{Endpoints: mi.Endpoints, Status: mi.Status, NameRule: mi.NameRule}); err != nil {
 		return err
 	}
 	// APIDUO:catalog-fields:END
@@ -382,11 +406,21 @@ func IsModelNameDuplicated(id int, name string) (bool, error) {
 
 func (mi *Model) Update() error {
 	// APIDUO:catalog-fields:BEGIN
+	mi.AliasOf = strings.TrimSpace(mi.AliasOf)
 	if err := validateCatalogFields(mi); err != nil {
+		return err
+	}
+	if err := ValidateMetadataValues(MetadataValues{Endpoints: mi.Endpoints, Status: mi.Status, NameRule: mi.NameRule}); err != nil {
 		return err
 	}
 	// APIDUO:catalog-fields:END
 	return metadataTransaction(func(tx *gorm.DB) error {
+		// APIDUO:model-meta-aliases:BEGIN
+		var previous Model
+		if err := lockForUpdate(tx).Where("id = ?", mi.Id).First(&previous).Error; err != nil {
+			return err
+		}
+		// APIDUO:model-meta-aliases:END
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
@@ -394,13 +428,33 @@ func (mi *Model) Update() error {
 		if err := validateModelAlias(tx, mi); err != nil {
 			return err
 		}
+		if previous.ModelName != mi.ModelName && mi.AliasOf != "" {
+			var references int64
+			if err := tx.Model(&Model{}).Where("alias_of = ? AND id <> ?", previous.ModelName, mi.Id).Count(&references).Error; err != nil {
+				return err
+			}
+			if references > 0 {
+				return fmt.Errorf("model %q cannot become an alias while alias_of references it", previous.ModelName)
+			}
+		}
 		// APIDUO:catalog-fields:END
 		mi.UpdatedTime = common.GetTimestamp()
-		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			// APIDUO:catalog-fields:BEGIN
+		// APIDUO:catalog-fields:BEGIN
+		updateErr := tx.Model(&Model{}).Where("id = ?", mi.Id).
 			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time",
 				"context_length", "max_output_tokens", "input_modalities", "output_modalities", "capabilities", "release_date", "alias_of", "kind", "license").Updates(mi).Error
+		if err := updateErr; err != nil {
+			return err
+		}
 		// APIDUO:catalog-fields:END
+		// APIDUO:model-meta-aliases:BEGIN
+		if previous.ModelName != mi.ModelName {
+			if err := tx.Model(&Model{}).Where("alias_of = ? AND id <> ?", previous.ModelName, mi.Id).Update("alias_of", mi.ModelName).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+		// APIDUO:model-meta-aliases:END
 	})
 }
 
@@ -449,6 +503,12 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 			}
 			names[record.ModelName] = struct{}{}
 		}
+		// APIDUO:model-meta-aliases:BEGIN
+		nameList := make([]string, 0, len(names))
+		for name := range names {
+			nameList = append(nameList, name)
+		}
+		// APIDUO:model-meta-aliases:END
 		if removeFromChannels {
 			var channels []Channel
 			// Read only routing fields. Lock channels in a consistent order, then
@@ -477,6 +537,13 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 				result.UpdatedChannels++
 			}
 		}
+		// APIDUO:model-meta-aliases:BEGIN
+		if len(names) > 0 {
+			if err := tx.Model(&Model{}).Where("alias_of IN ?", nameList).Update("alias_of", "").Error; err != nil {
+				return err
+			}
+		}
+		// APIDUO:model-meta-aliases:END
 		if err := tx.Where("id IN ?", modelIDs).Delete(&Model{}).Error; err != nil {
 			return err
 		}
