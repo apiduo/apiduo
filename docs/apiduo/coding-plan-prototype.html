@@ -1,0 +1,2467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>apiduo · Coding Plan 原型</title>
+  <style>
+    :root {
+      --bg: #FAFAF8;
+      --surface: #FFFFFF;
+      --surface-2: #F5F5F2;
+      --border: rgba(20,20,19,.09);
+      --border-strong: rgba(20,20,19,.16);
+      --text: #1C1C1A;
+      --text-2: #5F5E5A;
+      --text-3: #8A8983;
+      --primary: #534AB7;
+      --primary-soft: #EEEDFE;
+      --green: #0F6E56;
+      --green-soft: #E1F5EE;
+      --amber: #854F0B;
+      --amber-soft: #FAEEDA;
+      --red: #A32D2D;
+      --red-soft: #FCEBEB;
+      --gray: #5F5E5A;
+      --gray-soft: #F1EFE8;
+      --radius: 12px;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      min-width: 320px;
+      background: var(--bg);
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    .app {
+      width: min(1180px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 28px 0 38px;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 24px;
+    }
+
+    .brand-line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 5px;
+    }
+
+    .brand-mark {
+      width: 27px;
+      height: 27px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      background: var(--primary);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -1px;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -.4px;
+    }
+
+    .page-subtitle {
+      margin: 0;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .prototype-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 0 11px;
+      border: 1px solid rgba(133,79,11,.2);
+      border-radius: 999px;
+      color: var(--amber);
+      background: var(--amber-soft);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      margin-bottom: 22px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-2);
+      overflow-x: auto;
+    }
+
+    .tab {
+      flex: 1 0 auto;
+      min-height: 36px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--text-2);
+      background: transparent;
+      font-size: 12px;
+      transition: .18s ease;
+    }
+
+    .tab:hover {
+      color: var(--text);
+      background: rgba(255,255,255,.6);
+    }
+
+    .tab.active {
+      color: var(--primary);
+      background: var(--surface);
+      box-shadow: 0 1px 3px rgba(20,20,19,.08);
+      font-weight: 600;
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: block;
+    }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: 0 1px 1px rgba(20,20,19,.02);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 17px 19px 0;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 650;
+    }
+
+    .card-description {
+      margin: 4px 0 0;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .card-body {
+      padding: 17px 19px 19px;
+    }
+
+    .status-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 17px 19px;
+      margin-bottom: 16px;
+      border-color: rgba(83,74,183,.17);
+      background: linear-gradient(90deg, rgba(238,237,254,.65), rgba(255,255,255,.92));
+    }
+
+    .status-main {
+      min-width: 0;
+    }
+
+    .status-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+
+    .status-title {
+      font-size: 15px;
+      font-weight: 650;
+    }
+
+    .status-meta {
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .status-chips {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .status-chip,
+    .chip,
+    .mini-chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 23px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .status-chip {
+      color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .chip {
+      color: var(--text-2);
+      background: var(--gray-soft);
+    }
+
+    .chip.primary {
+      color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .chip.danger {
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .chip.warning {
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .mini-chip {
+      min-height: 20px;
+      padding: 0 7px;
+      color: var(--text-2);
+      background: var(--surface-2);
+      font-family: var(--mono);
+      font-size: 10px;
+    }
+
+    .btn {
+      min-height: 34px;
+      padding: 0 13px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      color: var(--text);
+      background: var(--surface);
+      font-size: 12px;
+      transition: .18s ease;
+    }
+
+    .btn:hover {
+      border-color: rgba(83,74,183,.38);
+      color: var(--primary);
+    }
+
+    .btn-primary {
+      border-color: var(--primary);
+      color: #fff;
+      background: var(--primary);
+    }
+
+    .btn-primary:hover {
+      border-color: #473fa0;
+      color: #fff;
+      background: #473fa0;
+    }
+
+    .btn-subtle {
+      border-color: rgba(83,74,183,.15);
+      color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .btn-danger {
+      border-color: rgba(163,45,45,.18);
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .btn:disabled,
+    .btn.disabled {
+      cursor: default;
+      border-color: var(--border);
+      color: var(--text-3);
+      background: var(--surface-2);
+    }
+
+    .plan-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 15px;
+    }
+
+    .plan-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 405px;
+      padding: 18px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+    }
+
+    .plan-card:hover {
+      border-color: rgba(83,74,183,.3);
+      box-shadow: 0 5px 18px rgba(20,20,19,.05);
+      transform: translateY(-1px);
+    }
+
+    .plan-card.current {
+      border: 1.5px solid var(--primary);
+      box-shadow: 0 0 0 3px rgba(83,74,183,.08);
+    }
+
+    .current-ribbon {
+      position: absolute;
+      top: 13px;
+      right: 13px;
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 0 8px;
+      border-radius: 999px;
+      color: var(--primary);
+      background: var(--primary-soft);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .plan-name {
+      margin: 0 0 8px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .plan-price {
+      display: flex;
+      align-items: baseline;
+      gap: 3px;
+      margin-bottom: 17px;
+    }
+
+    .price-number {
+      font-size: 27px;
+      font-weight: 700;
+      letter-spacing: -.6px;
+    }
+
+    .price-unit {
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .equivalent-label {
+      color: var(--text-2);
+      font-size: 11px;
+    }
+
+    .equivalent-value {
+      margin-top: 2px;
+      color: var(--primary);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -.3px;
+    }
+
+    .metric-list {
+      display: grid;
+      gap: 8px;
+      padding: 16px 0;
+      margin: 14px 0 14px;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .metric-row strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .allowlist-title {
+      margin-bottom: 8px;
+      color: var(--text-2);
+      font-size: 11px;
+    }
+
+    .allowlist {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-content: flex-start;
+      min-height: 66px;
+    }
+
+    .plan-footer {
+      display: flex;
+      align-items: flex-end;
+      flex: 1;
+      padding-top: 18px;
+    }
+
+    .plan-footer .btn {
+      width: 100%;
+    }
+
+    .note-card {
+      margin-top: 16px;
+    }
+
+    .bullet-list {
+      display: grid;
+      gap: 11px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .bullet-list li {
+      display: grid;
+      grid-template-columns: 21px 1fr;
+      gap: 8px;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .bullet-icon {
+      width: 19px;
+      height: 19px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      color: var(--primary);
+      background: var(--primary-soft);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .usage-summary {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    .usage-card {
+      min-height: 205px;
+    }
+
+    .usage-value {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      margin: 13px 0 4px;
+    }
+
+    .usage-value strong {
+      font-size: 24px;
+      letter-spacing: -.4px;
+    }
+
+    .usage-value span {
+      color: var(--text-2);
+      font-size: 11px;
+    }
+
+    .usage-subline {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .usage-subline strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .progress {
+      width: 100%;
+      height: 8px;
+      margin: 14px 0 10px;
+      overflow: hidden;
+      border-radius: 99px;
+      background: var(--gray-soft);
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0;
+      border-radius: inherit;
+      background: var(--primary);
+      transition: width .25s ease, background .25s ease;
+    }
+
+    .progress-bar.green {
+      background: var(--green);
+    }
+
+    .progress-bar.amber {
+      background: var(--amber);
+    }
+
+    .progress-bar.red {
+      background: var(--red);
+    }
+
+    .period-note {
+      margin-top: 14px;
+      color: var(--text-3);
+      font-size: 11px;
+    }
+
+    .countdown {
+      color: var(--primary);
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .slot-row {
+      display: flex;
+      gap: 7px;
+      margin: 17px 0 13px;
+    }
+
+    .slot {
+      flex: 1;
+      height: 38px;
+      border: 1px solid rgba(83,74,183,.2);
+      border-radius: 7px;
+      background: var(--primary-soft);
+    }
+
+    .slot.busy {
+      border-color: var(--primary);
+      background: var(--primary);
+    }
+
+    .slot-label {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      margin-bottom: 7px;
+    }
+
+    .slot-label strong {
+      font-size: 23px;
+      letter-spacing: -.4px;
+    }
+
+    .slot-label span {
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .helper-text {
+      color: var(--text-3);
+      font-size: 11px;
+    }
+
+    .usage-lower {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(270px, .9fr);
+      gap: 15px;
+      align-items: start;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    .usage-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .usage-table th,
+    .usage-table td {
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    .usage-table th {
+      color: var(--text-3);
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .usage-table td {
+      color: var(--text-2);
+    }
+
+    .usage-table td:first-child {
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .table-progress {
+      width: 104px;
+      height: 6px;
+      margin: 0;
+    }
+
+    .action-card {
+      display: grid;
+      gap: 9px;
+    }
+
+    .action-card .btn {
+      width: 100%;
+      text-align: left;
+    }
+
+    .action-caption {
+      margin: 1px 0 4px;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .error-banner {
+      display: none;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 13px 15px;
+      margin-bottom: 15px;
+      border: 1px solid;
+      border-radius: var(--radius);
+    }
+
+    .error-banner.visible {
+      display: flex;
+    }
+
+    .error-banner.red {
+      border-color: rgba(163,45,45,.22);
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .error-banner.amber {
+      border-color: rgba(133,79,11,.22);
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .error-icon {
+      width: 23px;
+      height: 23px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      border: 1px solid currentColor;
+      border-radius: 50%;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .error-content {
+      min-width: 0;
+    }
+
+    .error-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 3px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .error-code {
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .error-message {
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .error-action {
+      margin-top: 4px;
+      font-size: 11px;
+      opacity: .85;
+    }
+
+    .usage-footnote {
+      margin-top: 16px;
+      color: var(--text-3);
+      font-size: 11px;
+      text-align: right;
+    }
+
+    .admin-layout {
+      display: grid;
+      grid-template-columns: 235px minmax(0, 1fr);
+      gap: 15px;
+      align-items: start;
+    }
+
+    .plan-menu {
+      padding: 9px;
+    }
+
+    .plan-menu-title {
+      padding: 8px 9px 10px;
+      color: var(--text-3);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .2px;
+    }
+
+    .plan-menu-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      min-height: 48px;
+      padding: 0 10px;
+      margin-bottom: 4px;
+      border: 0;
+      border-radius: 8px;
+      color: var(--text-2);
+      background: transparent;
+      text-align: left;
+      transition: .18s ease;
+    }
+
+    .plan-menu-item:hover {
+      background: var(--surface-2);
+    }
+
+    .plan-menu-item.active {
+      color: var(--primary);
+      background: var(--primary-soft);
+      font-weight: 600;
+    }
+
+    .menu-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .enabled-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 3px var(--green-soft);
+    }
+
+    .menu-price {
+      color: var(--text-3);
+      font-size: 11px;
+      font-weight: 400;
+    }
+
+    .config-card {
+      min-width: 0;
+    }
+
+    .config-form {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      padding: 17px 19px 19px;
+    }
+
+    .form-field {
+      min-width: 0;
+    }
+
+    .form-field.full {
+      grid-column: 1 / -1;
+    }
+
+    .form-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .form-hint {
+      color: var(--text-3);
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    .input,
+    .select,
+    .textarea {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      outline: none;
+      color: var(--text);
+      background: var(--surface);
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+
+    .input,
+    .select {
+      height: 36px;
+      padding: 0 10px;
+    }
+
+    .textarea {
+      min-height: 138px;
+      padding: 10px;
+      resize: vertical;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.75;
+    }
+
+    .input:focus,
+    .select:focus,
+    .textarea:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(83,74,183,.1);
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 36px;
+      gap: 12px;
+    }
+
+    .switch-copy {
+      color: var(--text-2);
+      font-size: 12px;
+    }
+
+    .switch-copy small {
+      display: block;
+      margin-top: 2px;
+      color: var(--text-3);
+      font-size: 10px;
+    }
+
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      flex: 0 0 auto;
+    }
+
+    .switch input {
+      width: 0;
+      height: 0;
+      opacity: 0;
+    }
+
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--gray-soft);
+      box-shadow: inset 0 0 0 1px var(--border-strong);
+    }
+
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(20,20,19,.2);
+    }
+
+    .switch input:checked + .switch-track {
+      background: var(--primary);
+    }
+
+    .switch input:checked + .switch-track::after {
+      left: 19px;
+    }
+
+    .switch input:disabled + .switch-track {
+      opacity: .65;
+    }
+
+    .config-note {
+      grid-column: 1 / -1;
+      padding: 11px 12px;
+      border: 1px solid rgba(133,79,11,.16);
+      border-radius: 8px;
+      color: var(--amber);
+      background: var(--amber-soft);
+      font-size: 11px;
+      line-height: 1.65;
+    }
+
+    .config-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      grid-column: 1 / -1;
+      padding-top: 2px;
+    }
+
+    .margin-layout {
+      display: grid;
+      grid-template-columns: minmax(260px, .8fr) minmax(0, 1.4fr);
+      gap: 15px;
+      align-items: start;
+    }
+
+    .margin-inputs {
+      display: grid;
+      gap: 16px;
+      padding: 17px 19px 19px;
+    }
+
+    .input-with-prefix,
+    .input-with-suffix {
+      position: relative;
+    }
+
+    .input-with-prefix .input {
+      padding-left: 28px;
+    }
+
+    .input-with-suffix .input {
+      padding-right: 34px;
+    }
+
+    .input-prefix,
+    .input-suffix {
+      position: absolute;
+      top: 0;
+      height: 36px;
+      display: inline-flex;
+      align-items: center;
+      color: var(--text-3);
+      pointer-events: none;
+      font-size: 12px;
+    }
+
+    .input-prefix {
+      left: 10px;
+    }
+
+    .input-suffix {
+      right: 10px;
+    }
+
+    .small-caption {
+      margin-top: 5px;
+      color: var(--text-3);
+      font-size: 10px;
+      line-height: 1.5;
+    }
+
+    .margin-results {
+      padding: 17px 19px 19px;
+    }
+
+    .result-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 9px;
+      margin-bottom: 16px;
+    }
+
+    .result-item {
+      min-height: 77px;
+      padding: 11px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface-2);
+    }
+
+    .result-label {
+      color: var(--text-2);
+      font-size: 11px;
+    }
+
+    .result-value {
+      margin-top: 6px;
+      color: var(--text);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -.3px;
+    }
+
+    .result-value.green {
+      color: var(--green);
+    }
+
+    .result-value.amber {
+      color: var(--amber);
+    }
+
+    .result-value.red {
+      color: var(--red);
+    }
+
+    .health-status {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 11px 12px;
+      margin-bottom: 16px;
+      border: 1px solid;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .health-status.green {
+      border-color: rgba(15,110,86,.18);
+      color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .health-status.amber {
+      border-color: rgba(133,79,11,.2);
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .health-status.red {
+      border-color: rgba(163,45,45,.2);
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      flex: 0 0 auto;
+      margin-top: 5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .tier-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .tier-table th,
+    .tier-table td {
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+
+    .tier-table th {
+      color: var(--text-3);
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .tier-table td {
+      color: var(--text-2);
+    }
+
+    .tier-table td:first-child {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 0 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .state-pill.green {
+      color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .state-pill.amber {
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .state-pill.red {
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .formula-note {
+      padding: 10px 12px;
+      margin-top: 15px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-2);
+      background: var(--surface-2);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 27px;
+      z-index: 20;
+      min-width: 190px;
+      max-width: calc(100% - 32px);
+      padding: 10px 14px;
+      border: 1px solid rgba(20,20,19,.12);
+      border-radius: 9px;
+      color: var(--text);
+      background: #fff;
+      box-shadow: 0 8px 28px rgba(20,20,19,.14);
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 12px);
+      transition: opacity .2s ease, transform .2s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    .muted {
+      color: var(--text-3);
+    }
+
+    .mono {
+      font-family: var(--mono);
+    }
+
+    @media (max-width: 900px) {
+      .plan-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .plan-card {
+        min-height: 0;
+      }
+
+      .usage-summary {
+        grid-template-columns: 1fr;
+      }
+
+      .usage-lower {
+        grid-template-columns: 1fr;
+      }
+
+      .admin-layout {
+        grid-template-columns: 1fr;
+      }
+
+      .plan-menu {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 5px;
+      }
+
+      .plan-menu-title {
+        display: none;
+      }
+
+      .plan-menu-item {
+        margin-bottom: 0;
+      }
+
+      .menu-price {
+        display: none;
+      }
+    }
+
+    @media (max-width: 700px) {
+      .app {
+        width: min(100% - 22px, 1180px);
+        padding-top: 18px;
+      }
+
+      .page-header {
+        gap: 12px;
+        margin-bottom: 17px;
+      }
+
+      .page-title {
+        font-size: 18px;
+      }
+
+      .prototype-badge {
+        padding: 0 8px;
+        font-size: 10px;
+      }
+
+      .tabs {
+        margin-bottom: 16px;
+      }
+
+      .tab {
+        padding: 0 11px;
+        font-size: 11px;
+      }
+
+      .status-card {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .status-card .btn {
+        width: 100%;
+      }
+
+      .config-form {
+        grid-template-columns: 1fr;
+      }
+
+      .form-field.full,
+      .config-note,
+      .config-footer {
+        grid-column: auto;
+      }
+
+      .margin-layout {
+        grid-template-columns: 1fr;
+      }
+
+      .result-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .usage-footnote {
+        text-align: left;
+      }
+    }
+
+    @media (max-width: 460px) {
+      .page-header {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .plan-menu {
+        grid-template-columns: 1fr;
+      }
+
+      .plan-menu-item {
+        min-height: 42px;
+      }
+
+      .result-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .result-value {
+        font-size: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="page-header">
+      <div>
+        <div class="brand-line">
+          <span class="brand-mark">a·</span>
+          <h1 class="page-title">apiduo · Coding Plan</h1>
+        </div>
+        <p class="page-subtitle">面向 AI 编程模型的订阅、额度与运营估算原型</p>
+      </div>
+      <span class="prototype-badge">原型 · 非最终实现</span>
+    </header>
+
+    <nav class="tabs" aria-label="主导航">
+      <button class="tab active" data-tab="plans">① 套餐选择</button>
+      <button class="tab" data-tab="usage">② 用量面板</button>
+      <button class="tab" data-tab="config">③ 套餐配置</button>
+      <button class="tab" data-tab="margin">④ 毛利估算</button>
+    </nav>
+
+    <section class="tab-panel active" id="panel-plans">
+      <div class="card status-card">
+        <div class="status-main">
+          <div class="status-title-row">
+            <strong class="status-title">Pro 套餐</strong>
+            <span class="status-chip">生效中</span>
+          </div>
+          <div class="status-meta">有效至 2027-01-15 · 剩余 30 天 · 本月已用 35%</div>
+        </div>
+        <button class="btn btn-primary" id="renewButton">续费</button>
+      </div>
+
+      <div class="plan-grid">
+        <article class="plan-card" data-plan-card="Lite">
+          <h2 class="plan-name">Lite</h2>
+          <div class="plan-price">
+            <span class="price-number">¥39</span>
+            <span class="price-unit">/月</span>
+          </div>
+          <div class="equivalent-label">月等值额度</div>
+          <div class="equivalent-value">¥45</div>
+          <div class="metric-list">
+            <div class="metric-row">
+              <span>5h 窗口</span>
+              <strong>¥4</strong>
+            </div>
+            <div class="metric-row">
+              <span>周窗口</span>
+              <strong>¥16</strong>
+            </div>
+            <div class="metric-row">
+              <span>并发槽位</span>
+              <strong>2</strong>
+            </div>
+          </div>
+          <div class="allowlist-title">模型白名单</div>
+          <div class="allowlist">
+            <span class="mini-chip">claude-sonnet-*</span>
+            <span class="mini-chip">codex*</span>
+            <span class="mini-chip">gpt-5-mini*</span>
+            <span class="mini-chip">kimi-k2*</span>
+            <span class="mini-chip">glm-4*</span>
+            <span class="mini-chip">deepseek-*</span>
+            <span class="mini-chip">minimax-*</span>
+            <span class="chip danger">不含 claude-opus-*</span>
+          </div>
+          <div class="plan-footer">
+            <button class="btn" data-plan-action="Lite">切换到 Lite</button>
+          </div>
+        </article>
+
+        <article class="plan-card current" data-plan-card="Pro">
+          <span class="current-ribbon">当前套餐</span>
+          <h2 class="plan-name">Pro</h2>
+          <div class="plan-price">
+            <span class="price-number">¥99</span>
+            <span class="price-unit">/月</span>
+          </div>
+          <div class="equivalent-label">月等值额度</div>
+          <div class="equivalent-value">¥120</div>
+          <div class="metric-list">
+            <div class="metric-row">
+              <span>5h 窗口</span>
+              <strong>¥12</strong>
+            </div>
+            <div class="metric-row">
+              <span>周窗口</span>
+              <strong>¥45</strong>
+            </div>
+            <div class="metric-row">
+              <span>并发槽位</span>
+              <strong>4</strong>
+            </div>
+          </div>
+          <div class="allowlist-title">模型白名单</div>
+          <div class="allowlist">
+            <span class="mini-chip">claude-opus-*</span>
+            <span class="mini-chip">claude-sonnet-*</span>
+            <span class="mini-chip">gpt-5*</span>
+            <span class="mini-chip">gpt-6*</span>
+            <span class="mini-chip">codex*</span>
+            <span class="mini-chip">kimi-k2*</span>
+            <span class="mini-chip">glm-4*</span>
+            <span class="mini-chip">deepseek-*</span>
+            <span class="mini-chip">minimax-*</span>
+          </div>
+          <div class="plan-footer">
+            <button class="btn disabled" disabled>当前套餐</button>
+          </div>
+        </article>
+
+        <article class="plan-card" data-plan-card="Max">
+          <h2 class="plan-name">Max</h2>
+          <div class="plan-price">
+            <span class="price-number">¥199</span>
+            <span class="price-unit">/月</span>
+          </div>
+          <div class="equivalent-label">月等值额度</div>
+          <div class="equivalent-value">¥260</div>
+          <div class="metric-list">
+            <div class="metric-row">
+              <span>5h 窗口</span>
+              <strong>¥30</strong>
+            </div>
+            <div class="metric-row">
+              <span>周窗口</span>
+              <strong>¥100</strong>
+            </div>
+            <div class="metric-row">
+              <span>并发槽位</span>
+              <strong>8</strong>
+            </div>
+          </div>
+          <div class="allowlist-title">模型白名单</div>
+          <div class="allowlist">
+            <span class="mini-chip">claude-opus-*</span>
+            <span class="mini-chip">claude-sonnet-*</span>
+            <span class="mini-chip">gpt-5*</span>
+            <span class="mini-chip">gpt-6*</span>
+            <span class="mini-chip">codex*</span>
+            <span class="mini-chip">kimi-k2*</span>
+            <span class="mini-chip">glm-4*</span>
+            <span class="mini-chip">deepseek-*</span>
+            <span class="mini-chip">minimax-*</span>
+          </div>
+          <div class="plan-footer">
+            <button class="btn btn-primary" data-plan-action="Max">升级到 Max</button>
+          </div>
+        </article>
+      </div>
+
+      <article class="card note-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">说明</h2>
+            <p class="card-description">套餐按等值额度控制请求成本与可用模型范围</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <ul class="bullet-list">
+            <li>
+              <span class="bullet-icon">1</span>
+              <span>额度 = 按公开标价的等值额度，不是请求次数。贵模型消耗更快，例如 Opus。</span>
+            </li>
+            <li>
+              <span class="bullet-icon">2</span>
+              <span>额度用完即停：AllowWalletOverflow = false，不会回退扣钱包余额。</span>
+            </li>
+            <li>
+              <span class="bullet-icon">3</span>
+              <span>套餐不叠加促销折扣，模型白名单按前缀通配。</span>
+            </li>
+          </ul>
+        </div>
+      </article>
+    </section>
+
+    <section class="tab-panel" id="panel-usage">
+      <div id="usageErrorBanner" class="error-banner" role="status">
+        <span class="error-icon">!</span>
+        <div class="error-content">
+          <div class="error-title">
+            <span id="usageErrorStatus">HTTP 429</span>
+            <span id="usageErrorCode" class="error-code">window_limit_exceeded</span>
+          </div>
+          <div id="usageErrorMessage" class="error-message"></div>
+          <div id="usageErrorAction" class="error-action"></div>
+        </div>
+      </div>
+
+      <div class="usage-summary">
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">月度额度</h2>
+              <p class="card-description">当前 Pro 套餐 · 按月度总额度计算</p>
+            </div>
+            <span class="chip primary">monthly</span>
+          </div>
+          <div class="card-body">
+            <div class="usage-value">
+              <strong id="monthlyUsedValue">¥42.30</strong>
+              <span id="monthlyTotalValue">/ ¥120.00</span>
+            </div>
+            <div class="progress">
+              <div class="progress-bar" id="monthlyProgress"></div>
+            </div>
+            <div class="usage-subline">
+              <span>已用额度</span>
+              <strong id="monthlyRemainingValue">剩余 ¥77.70</strong>
+            </div>
+            <div class="period-note">本周期按 ResetDueSubscriptions 月度重置，对齐自然月</div>
+          </div>
+        </article>
+
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">5h 窗口</h2>
+              <p class="card-description">滚动窗口闸门 · 接近上限会变色</p>
+            </div>
+            <span class="chip warning">rolling</span>
+          </div>
+          <div class="card-body">
+            <div class="usage-value">
+              <strong id="windowUsedValue">¥6.40</strong>
+              <span id="windowTotalValue">/ ¥12.00</span>
+            </div>
+            <div class="progress">
+              <div class="progress-bar" id="windowProgress"></div>
+            </div>
+            <div class="usage-subline">
+              <span id="windowRemainingLabel">剩余额度</span>
+              <strong id="windowRemainingValue">¥5.60</strong>
+            </div>
+            <div class="period-note">距离重置 <span class="countdown" id="windowCountdown">02:14:33</span></div>
+          </div>
+        </article>
+
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">并发槽位</h2>
+              <p class="card-description">请求在途数量 · 先到先得</p>
+            </div>
+            <span class="chip">limit 4</span>
+          </div>
+          <div class="card-body">
+            <div class="slot-row" id="slotRow"></div>
+            <div class="slot-label">
+              <strong id="concurrencyValue">2 / 4</strong>
+              <span>当前占用</span>
+            </div>
+            <div class="helper-text">槽满立即 429，不排队；先到先得</div>
+          </div>
+        </article>
+      </div>
+
+      <div class="usage-lower">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">模型用量明细</h2>
+              <p class="card-description">按公开标价折算后的当前周期用量</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="usage-table">
+              <thead>
+                <tr>
+                  <th>模型</th>
+                  <th>已用</th>
+                  <th>占比</th>
+                  <th>占额度进度</th>
+                </tr>
+              </thead>
+              <tbody id="modelUsageBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card action-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">交互模拟</h2>
+              <p class="card-description">用于演示额度、窗口和并发闸门</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="action-caption">额度消耗</div>
+            <button class="btn btn-subtle" id="simulateCallButton">模拟一次调用（-¥0.85）</button>
+            <button class="btn" id="resetWindowButton">重置 5h 窗口</button>
+            <div class="action-caption" style="margin-top:10px;">并发占用</div>
+            <button class="btn btn-subtle" id="simulateConcurrencyButton">模拟一次并发请求（+1 槽）</button>
+            <button class="btn" id="releaseConcurrencyButton">释放槽位</button>
+            <button class="btn btn-danger" id="resetDemoButton">重置演示</button>
+          </div>
+        </article>
+      </div>
+
+      <div class="usage-footnote">计价口径：quota 为唯一真值（复用订阅 AmountTotal/AmountUsed），窗口与并发只做闸门。</div>
+    </section>
+
+    <section class="tab-panel" id="panel-config">
+      <div class="admin-layout">
+        <aside class="card plan-menu">
+          <div class="plan-menu-title">套餐档位</div>
+          <button class="plan-menu-item" data-config-plan="Lite">
+            <span class="menu-name">
+              <span class="enabled-dot"></span>
+              <span>Lite</span>
+            </span>
+            <span class="menu-price">¥39/月</span>
+          </button>
+          <button class="plan-menu-item active" data-config-plan="Pro">
+            <span class="menu-name">
+              <span class="enabled-dot"></span>
+              <span>Pro</span>
+            </span>
+            <span class="menu-price">¥99/月</span>
+          </button>
+          <button class="plan-menu-item" data-config-plan="Max">
+            <span class="menu-name">
+              <span class="enabled-dot"></span>
+              <span>Max</span>
+            </span>
+            <span class="menu-price">¥199/月</span>
+          </button>
+        </aside>
+
+        <article class="card config-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">套餐配置 · <span id="configPlanTitle">Pro</span></h2>
+              <p class="card-description">用于管理套餐参数与模型白名单</p>
+            </div>
+            <span class="chip primary">管理侧</span>
+          </div>
+
+          <form class="config-form" id="configForm">
+            <div class="form-field">
+              <label class="form-label" for="configTitle">标题</label>
+              <input class="input" id="configTitle" type="text" value="Pro">
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="configPrice">月费（¥）</label>
+              <input class="input" id="configPrice" type="number" min="0" step="0.01" value="99">
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="configTotalAmount">月等值额度（¥）</label>
+              <input class="input" id="configTotalAmount" type="number" min="0" step="0.01" value="120">
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="configWindowLimit">5h 窗口上限（¥）</label>
+              <input class="input" id="configWindowLimit" type="number" min="0" step="0.01" value="12">
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="configWeeklyLimit">周窗口上限（¥）</label>
+              <input class="input" id="configWeeklyLimit" type="number" min="0" step="0.01" value="45">
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="configConcurrency">并发槽位 <span class="form-hint">1–16</span></label>
+              <input class="input" id="configConcurrency" type="number" min="1" max="16" step="1" value="4">
+            </div>
+
+            <div class="form-field full">
+              <label class="form-label" for="configAllowlist">模型白名单 <span class="form-hint">每行一个前缀</span></label>
+              <textarea class="textarea" id="configAllowlist"></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="configResetCycle">重置周期</label>
+              <select class="select" id="configResetCycle">
+                <option value="monthly">monthly</option>
+                <option value="weekly">weekly</option>
+                <option value="daily">daily</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <div class="form-label">AllowWalletOverflow</div>
+              <div class="switch-row">
+                <div class="switch-copy">
+                  允许钱包余额回退
+                  <small>Coding Plan 固定关闭</small>
+                </div>
+                <label class="switch" aria-label="AllowWalletOverflow">
+                  <input id="configWalletOverflow" type="checkbox" disabled>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <div class="form-label">叠加促销折扣</div>
+              <div class="switch-row">
+                <div class="switch-copy">
+                  参与促销折扣
+                  <small>Coding Plan 固定关闭</small>
+                </div>
+                <label class="switch" aria-label="叠加促销折扣">
+                  <input id="configPromotion" type="checkbox" disabled>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="config-note">
+              模型白名单在订阅预扣阶段过滤。PreConsumeUserSubscription 目前未使用 modelName 参数，属 P0 改造点。
+            </div>
+
+            <div class="config-footer">
+              <button class="btn" type="button" id="configCancelButton">取消</button>
+              <button class="btn btn-primary" type="submit">保存</button>
+            </div>
+          </form>
+        </article>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="panel-margin">
+      <div class="margin-layout">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">输入参数</h2>
+              <p class="card-description">按满额使用场景估算单个套餐的毛利</p>
+            </div>
+            <span class="chip primary">管理侧</span>
+          </div>
+          <div class="margin-inputs">
+            <div class="form-field">
+              <label class="form-label" for="marginPrice">月费 P</label>
+              <div class="input-with-prefix">
+                <span class="input-prefix">¥</span>
+                <input class="input" id="marginPrice" type="number" min="0" step="0.01" value="99">
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="marginFaceValue">月等值额度 F</label>
+              <div class="input-with-prefix">
+                <span class="input-prefix">¥</span>
+                <input class="input" id="marginFaceValue" type="number" min="0" step="0.01" value="120">
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="marginCostRatio">上游成本比例 c</label>
+              <div class="input-with-suffix">
+                <input class="input" id="marginCostRatio" type="number" min="0" max="1" step="0.01" value="0.45">
+                <span class="input-suffix">比例</span>
+              </div>
+              <div class="small-caption">上游成本 ÷ 公开标价</div>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="marginTargetRate">目标毛利率 g</label>
+              <div class="input-with-suffix">
+                <input class="input" id="marginTargetRate" type="number" min="0" max="100" step="1" value="40">
+                <span class="input-suffix">%</span>
+              </div>
+            </div>
+
+            <div class="small-caption">c 无数据源（channel 无 cost 字段），先用 0.45 估计，跑 20–30 人 2–4 周后按真实账单校准。</div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">实时结果</h2>
+              <p class="card-description">输入变化后即时重算</p>
+            </div>
+          </div>
+          <div class="margin-results">
+            <div class="result-grid">
+              <div class="result-item">
+                <div class="result-label">满额成本</div>
+                <div class="result-value" id="resultCost">¥54.00</div>
+              </div>
+              <div class="result-item">
+                <div class="result-label">毛利额</div>
+                <div class="result-value" id="resultProfit">¥45.00</div>
+              </div>
+              <div class="result-item">
+                <div class="result-label">毛利率</div>
+                <div class="result-value green" id="resultMarginRate">45.5%</div>
+              </div>
+              <div class="result-item">
+                <div class="result-label">F 推荐上限</div>
+                <div class="result-value" id="resultRecommendedFaceValue">¥132.00</div>
+              </div>
+            </div>
+
+            <div class="health-status green" id="marginHealthStatus">
+              <span class="status-dot"></span>
+              <div id="marginHealthText">健康 · 安全垫 5.5%</div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="tier-table">
+                <thead>
+                  <tr>
+                    <th>套餐</th>
+                    <th>月费 P</th>
+                    <th>额度 F</th>
+                    <th>满额毛利率</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody id="marginTierBody"></tbody>
+              </table>
+            </div>
+
+            <div class="formula-note">公式：满额成本 = F×c；毛利率 = 1 − F×c/P；F 上限 = (1−g)P/c</div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      const planData = {
+        Lite: {
+          title: "Lite",
+          price: 39,
+          total: 45,
+          window: 4,
+          weekly: 16,
+          concurrency: 2,
+          allowlist: [
+            "claude-sonnet-*",
+            "codex*",
+            "gpt-5-mini*",
+            "kimi-k2*",
+            "glm-4*",
+            "deepseek-*",
+            "minimax-*"
+          ]
+        },
+        Pro: {
+          title: "Pro",
+          price: 99,
+          total: 120,
+          window: 12,
+          weekly: 45,
+          concurrency: 4,
+          allowlist: [
+            "claude-opus-*",
+            "claude-sonnet-*",
+            "gpt-5*",
+            "gpt-6*",
+            "codex*",
+            "kimi-k2*",
+            "glm-4*",
+            "deepseek-*",
+            "minimax-*"
+          ]
+        },
+        Max: {
+          title: "Max",
+          price: 199,
+          total: 260,
+          window: 30,
+          weekly: 100,
+          concurrency: 8,
+          allowlist: [
+            "claude-opus-*",
+            "claude-sonnet-*",
+            "gpt-5*",
+            "gpt-6*",
+            "codex*",
+            "kimi-k2*",
+            "glm-4*",
+            "deepseek-*",
+            "minimax-*"
+          ]
+        }
+      };
+
+      const initialUsage = {
+        monthly: {
+          total: 120,
+          used: 42.30
+        },
+        window: {
+          limit: 12,
+          used: 6.40,
+          remainingSeconds: 2 * 3600 + 14 * 60 + 33
+        },
+        concurrency: {
+          limit: 4,
+          used: 2
+        },
+        models: [
+          {
+            name: "claude-sonnet-4-5",
+            used: 28.10,
+            share: 66.4
+          },
+          {
+            name: "gpt-5.1-codex",
+            used: 9.80,
+            share: 23.2
+          },
+          {
+            name: "kimi-k2",
+            used: 4.40,
+            share: 10.4
+          }
+        ],
+        error: null
+      };
+
+      const usageState = JSON.parse(JSON.stringify(initialUsage));
+      let toastTimer = null;
+      let countdownTimer = null;
+      let concurrencyReleaseTimers = [];
+
+      const $ = function (selector) {
+        return document.querySelector(selector);
+      };
+
+      const $$ = function (selector) {
+        return Array.from(document.querySelectorAll(selector));
+      };
+
+      function formatMoney(value) {
+        return "¥" + Number(value).toFixed(2);
+      }
+
+      function formatPercent(value) {
+        return Number(value).toFixed(1) + "%";
+      }
+
+      function formatCountdown(seconds) {
+        const safeSeconds = Math.max(0, Math.floor(seconds));
+        const hours = Math.floor(safeSeconds / 3600);
+        const minutes = Math.floor((safeSeconds % 3600) / 60);
+        const remaining = safeSeconds % 60;
+        return [
+          String(hours).padStart(2, "0"),
+          String(minutes).padStart(2, "0"),
+          String(remaining).padStart(2, "0")
+        ].join(":");
+      }
+
+      function showToast(message) {
+        const toast = $("#toast");
+        toast.textContent = message;
+        toast.classList.add("show");
+        window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(function () {
+          toast.classList.remove("show");
+        }, 2200);
+      }
+
+      function switchTab(tabName) {
+        $$(".tab").forEach(function (tab) {
+          tab.classList.toggle("active", tab.dataset.tab === tabName);
+        });
+
+        $$(".tab-panel").forEach(function (panel) {
+          panel.classList.toggle("active", panel.id === "panel-" + tabName);
+        });
+      }
+
+      $$(".tab").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          switchTab(tab.dataset.tab);
+        });
+      });
+
+      $$(".plan-card [data-plan-action]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          showToast("已选择 " + button.dataset.planAction + "（原型示意）");
+        });
+      });
+
+      $("#renewButton").addEventListener("click", function () {
+        showToast("续费流程已触发（原型示意）");
+      });
+
+      function getUsageProgress(value, limit) {
+        if (!limit) {
+          return 0;
+        }
+        return Math.min(100, Math.max(0, value / limit * 100));
+      }
+
+      function getProgressTone(value, limit) {
+        const ratio = limit ? value / limit : 0;
+        if (ratio >= 1) {
+          return "red";
+        }
+        if (ratio >= .8) {
+          return "amber";
+        }
+        return "";
+      }
+
+      function updateProgressBar(element, value, limit) {
+        const tone = getProgressTone(value, limit);
+        element.style.width = getUsageProgress(value, limit) + "%";
+        element.classList.remove("green", "amber", "red");
+        if (tone) {
+          element.classList.add(tone);
+        }
+      }
+
+      function renderUsageError() {
+        const banner = $("#usageErrorBanner");
+        const error = usageState.error;
+
+        if (!error) {
+          banner.className = "error-banner";
+          return;
+        }
+
+        banner.className = "error-banner visible " + error.tone;
+        $("#usageErrorStatus").textContent = error.status;
+        $("#usageErrorCode").textContent = error.code;
+        $("#usageErrorMessage").textContent = error.message;
+        $("#usageErrorAction").textContent = error.action;
+      }
+
+      function renderModels() {
+        const body = $("#modelUsageBody");
+        body.innerHTML = usageState.models.map(function (model) {
+          const progress = getUsageProgress(model.used, usageState.monthly.total);
+          return [
+            "<tr>",
+            "<td>" + model.name + "</td>",
+            "<td>" + formatMoney(model.used) + "</td>",
+            "<td>" + formatPercent(model.share) + "</td>",
+            "<td>",
+            "<div class=\"progress table-progress\">",
+            "<div class=\"progress-bar\" style=\"width:" + progress + "%\"></div>",
+            "</div>",
+            "</td>",
+            "</tr>"
+          ].join("");
+        }).join("");
+      }
+
+      function renderSlots() {
+        const row = $("#slotRow");
+        const slots = [];
+        for (let index = 0; index < usageState.concurrency.limit; index += 1) {
+          slots.push(
+            "<span class=\"slot " +
+            (index < usageState.concurrency.used ? "busy" : "") +
+            "\" aria-label=\"" +
+            (index < usageState.concurrency.used ? "已占用" : "空闲") +
+            "\"></span>"
+          );
+        }
+        row.innerHTML = slots.join("");
+        $("#concurrencyValue").textContent =
+          usageState.concurrency.used + " / " + usageState.concurrency.limit;
+      }
+
+      function renderUsage() {
+        const monthly = usageState.monthly;
+        const windowUsage = usageState.window;
+
+        $("#monthlyUsedValue").textContent = formatMoney(monthly.used);
+        $("#monthlyTotalValue").textContent = " / " + formatMoney(monthly.total);
+        $("#monthlyRemainingValue").textContent =
+          "剩余 " + formatMoney(Math.max(0, monthly.total - monthly.used));
+        updateProgressBar($("#monthlyProgress"), monthly.used, monthly.total);
+
+        $("#windowUsedValue").textContent = formatMoney(windowUsage.used);
+        $("#windowTotalValue").textContent = " / " + formatMoney(windowUsage.limit);
+        $("#windowRemainingValue").textContent =
+          formatMoney(Math.max(0, windowUsage.limit - windowUsage.used));
+        $("#windowCountdown").textContent =
+          formatCountdown(windowUsage.remainingSeconds);
+        updateProgressBar($("#windowProgress"), windowUsage.used, windowUsage.limit);
+
+        renderSlots();
+        renderModels();
+        renderUsageError();
+      }
+
+      function setWindowError() {
+        const monthlyRemaining = Math.max(
+          0,
+          usageState.monthly.total - usageState.monthly.used
+        );
+        usageState.error = {
+          tone: "amber",
+          status: "HTTP 429",
+          code: "window_limit_exceeded",
+          message:
+            "5 小时窗口额度已用尽，将在 " +
+            formatCountdown(usageState.window.remainingSeconds) +
+            " 后重置。不会排队，也不会回退钱包；月度额度剩余 " +
+            formatMoney(monthlyRemaining) +
+            "。",
+          action: "下一步：等待窗口重置，或切换到更高档位。"
+        };
+      }
+
+      function setMonthlyError() {
+        const daysLeft = 30;
+        usageState.error = {
+          tone: "red",
+          status: "HTTP 403",
+          code: "subscription_quota_exhausted",
+          message:
+            "本月套餐额度已用尽（AllowWalletOverflow=false），不会扣钱包余额。可在 " +
+            daysLeft +
+            " 天后续费或升级。",
+          action: "下一步：续费、升级套餐，或等待下个自然月重置。"
+        };
+      }
+
+      function setConcurrencyError() {
+        usageState.error = {
+          tone: "red",
+          status: "HTTP 429",
+          code: "subscription_concurrency_limit",
+          message:
+            "并发槽位 " +
+            usageState.concurrency.used +
+            "/" +
+            usageState.concurrency.limit +
+            " 已占满，请等待在途请求结束后重试（先到先得，无排队）。",
+          action: "下一步：释放在途请求后再试。"
+        };
+      }
+
+      function simulateCall() {
+        if (usageState.monthly.used >= usageState.monthly.total) {
+          setMonthlyError();
+          renderUsage();
+          return;
+        }
+
+        if (usageState.window.used >= usageState.window.limit) {
+          setWindowError();
+          renderUsage();
+          return;
+        }
+
+        const amount = .85;
+        usageState.monthly.used = Math.min(
+          usageState.monthly.total,
+          usageState.monthly.used + amount
+        );
+        usageState.window.used = Math.min(
+          usageState.window.limit,
+          usageState.window.used + amount
+        );
+
+        if (usageState.monthly.used >= usageState.monthly.total) {
+          setMonthlyError();
+        } else if (usageState.window.used >= usageState.window.limit) {
+          setWindowError();
+        } else {
+          usageState.error = null;
+        }
+
+        const model = usageState.models[0];
+        model.used += amount;
+        model.share = model.used / usageState.monthly.used * 100;
+
+        const shareTotal = usageState.models.reduce(function (sum, item) {
+          return sum + item.used;
+        }, 0);
+
+        usageState.models.forEach(function (item) {
+          item.share = item.used / shareTotal * 100;
+        });
+
+        renderUsage();
+      }
+
+      function simulateConcurrency() {
+        if (usageState.concurrency.used >= usageState.concurrency.limit) {
+          setConcurrencyError();
+          renderUsage();
+          return;
+        }
+
+        usageState.concurrency.used += 1;
+        usageState.error = null;
+        renderUsage();
+
+        const timer = window.setTimeout(function () {
+          if (usageState.concurrency.used > 0) {
+            usageState.concurrency.used -= 1;
+            renderUsage();
+          }
+        }, 2000);
+
+        concurrencyReleaseTimers.push(timer);
+      }
+
+      function releaseConcurrency() {
+        if (usageState.concurrency.used > 0) {
+          usageState.concurrency.used -= 1;
+          usageState.error = null;
+          renderUsage();
+        }
+      }
+
+      function resetWindow() {
+        usageState.window.used = initialUsage.window.used;
+        usageState.window.remainingSeconds =
+          initialUsage.window.remainingSeconds;
+        usageState.error = null;
+        renderUsage();
+        showToast("5h 窗口已重置");
+      }
+
+      function resetDemo() {
+        usageState.monthly.used = initialUsage.monthly.used;
+        usageState.window.used = initialUsage.window.used;
+        usageState.window.remainingSeconds =
+          initialUsage.window.remainingSeconds;
+        usageState.concurrency.used = initialUsage.concurrency.used;
+        usageState.error = null;
+        usageState.models = JSON.parse(JSON.stringify(initialUsage.models));
+        concurrencyReleaseTimers.forEach(function (timer) {
+          window.clearTimeout(timer);
+        });
+        concurrencyReleaseTimers = [];
+        renderUsage();
+        showToast("演示状态已重置");
+      }
+
+      function tickCountdown() {
+        if (usageState.window.remainingSeconds <= 0) {
+          usageState.window.remainingSeconds = 5 * 3600;
+          usageState.window.used = 0;
+          usageState.error = null;
+          renderUsage();
+          showToast("5h 窗口已自动重置");
+          return;
+        }
+
+        usageState.window.remainingSeconds -= 1;
+        $("#windowCountdown").textContent =
+          formatCountdown(usageState.window.remainingSeconds);
+
+        if (
+          usageState.window.used >= usageState.window.limit &&
+          usageState.error &&
+          usageState.error.code === "window_limit_exceeded"
+        ) {
+          setWindowError();
+          renderUsageError();
+        }
+      }
+
+      $("#simulateCallButton").addEventListener("click", simulateCall);
+      $("#simulateConcurrencyButton").addEventListener("click", simulateConcurrency);
+      $("#releaseConcurrencyButton").addEventListener("click", releaseConcurrency);
+      $("#resetWindowButton").addEventListener("click", resetWindow);
+      $("#resetDemoButton").addEventListener("click", resetDemo);
+
+      function setFormValue(planName) {
+        const plan = planData[planName];
+        $("#configPlanTitle").textContent = plan.title;
+        $("#configTitle").value = plan.title;
+        $("#configPrice").value = plan.price;
+        $("#configTotalAmount").value = plan.total;
+        $("#configWindowLimit").value = plan.window;
+        $("#configWeeklyLimit").value = plan.weekly;
+        $("#configConcurrency").value = plan.concurrency;
+        $("#configAllowlist").value = plan.allowlist.join("\n");
+        $("#configResetCycle").value = "monthly";
+
+        $$(".plan-menu-item").forEach(function (item) {
+          item.classList.toggle(
+            "active",
+            item.dataset.configPlan === planName
+          );
+        });
+      }
+
+      $$(".plan-menu-item").forEach(function (item) {
+        item.addEventListener("click", function () {
+          setFormValue(item.dataset.configPlan);
+        });
+      });
+
+      $("#configForm").addEventListener("submit", function (event) {
+        event.preventDefault();
+        showToast("已保存（原型示意，不落库）");
+      });
+
+      $("#configCancelButton").addEventListener("click", function () {
+        setFormValue($("#configPlanTitle").textContent);
+        showToast("已恢复当前套餐配置");
+      });
+
+      const marginPlans = [
+        {
+          name: "Lite",
+          price: 39,
+          faceValue: 45
+        },
+        {
+          name: "Pro",
+          price: 99,
+          faceValue: 120
+        },
+        {
+          name: "Max",
+          price: 199,
+          faceValue: 260
+        }
+      ];
+
+      function readMarginInputs() {
+        const price = Number($("#marginPrice").value);
+        const faceValue = Number($("#marginFaceValue").value);
+        const costRatio = Number($("#marginCostRatio").value);
+        const targetRate = Number($("#marginTargetRate").value) / 100;
+
+        return {
+          price: Number.isFinite(price) ? Math.max(0, price) : 0,
+          faceValue: Number.isFinite(faceValue) ? Math.max(0, faceValue) : 0,
+          costRatio: Number.isFinite(costRatio) ? Math.min(1, Math.max(0, costRatio)) : 0,
+          targetRate: Number.isFinite(targetRate) ? Math.min(1, Math.max(0, targetRate)) : 0
+        };
+      }
+
+      function getMarginTone(rate, targetRate, faceValue, recommendedFaceValue) {
+        if (rate >= targetRate && faceValue <= recommendedFaceValue) {
+          return "green";
+        }
+        if (rate >= targetRate * .75) {
+          return "amber";
+        }
+        return "red";
+      }
+
+      function renderMargin() {
+        const inputs = readMarginInputs();
+        const cost = inputs.faceValue * inputs.costRatio;
+        const profit = inputs.price - cost;
+        const rate = inputs.price > 0 ? profit / inputs.price : 0;
+        const recommended =
+          inputs.costRatio > 0
+            ? (1 - inputs.targetRate) * inputs.price / inputs.costRatio
+            : 0;
+        const tone = getMarginTone(
+          rate,
+          inputs.targetRate,
+          inputs.faceValue,
+          recommended
+        );
+
+        $("#resultCost").textContent = formatMoney(cost);
+        $("#resultProfit").textContent = formatMoney(profit);
+        $("#resultMarginRate").textContent = formatPercent(rate * 100);
+        $("#resultRecommendedFaceValue").textContent = formatMoney(recommended);
+
+        $("#resultProfit").className = "result-value " + tone;
+        $("#resultMarginRate").className = "result-value " + tone;
+        $("#resultRecommendedFaceValue").className =
+          "result-value " + (recommended >= inputs.faceValue ? "green" : tone);
+
+        const healthStatus = $("#marginHealthStatus");
+        healthStatus.className = "health-status " + tone;
+
+        if (tone === "green") {
+          const safety = (rate - inputs.targetRate) * 100;
+          $("#marginHealthText").textContent =
+            "健康 · 安全垫 " + formatPercent(safety);
+        } else {
+          $("#marginHealthText").textContent =
+            "警戒：满额时毛利率 " +
+            formatPercent(rate * 100) +
+            " 低于目标 " +
+            formatPercent(inputs.targetRate * 100) +
+            "。建议把 F 降到 ≤ " +
+            formatMoney(recommended) +
+            " 或提价。";
+        }
+
+        const tierBody = $("#marginTierBody");
+        tierBody.innerHTML = marginPlans.map(function (plan) {
+          const tierCost = plan.faceValue * inputs.costRatio;
+          const tierRate =
+            plan.price > 0 ? (plan.price - tierCost) / plan.price : 0;
+          const tierRecommended =
+            inputs.costRatio > 0
+              ? (1 - inputs.targetRate) * plan.price / inputs.costRatio
+              : 0;
+          const tierTone = getMarginTone(
+            tierRate,
+            inputs.targetRate,
+            plan.faceValue,
+            tierRecommended
+          );
+          const stateText = tierTone === "green" ? "健康" : "警戒";
+
+          return [
+            "<tr>",
+            "<td>" + plan.name + "</td>",
+            "<td>" + formatMoney(plan.price) + "</td>",
+            "<td>" + formatMoney(plan.faceValue) + "</td>",
+            "<td>" + formatPercent(tierRate * 100) + "</td>",
+            "<td><span class=\"state-pill " + tierTone + "\">" + stateText + "</span></td>",
+            "</tr>"
+          ].join("");
+        }).join("");
+      }
+
+      ["marginPrice", "marginFaceValue", "marginCostRatio", "marginTargetRate"]
+        .forEach(function (id) {
+          $("#" + id).addEventListener("input", renderMargin);
+        });
+
+      setFormValue("Pro");
+      renderUsage();
+      renderMargin();
+      countdownTimer = window.setInterval(tickCountdown, 1000);
+    });
+  </script>
+</body>
+</html>
