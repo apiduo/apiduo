@@ -825,6 +825,18 @@
     "Inherit": "継承",
     "Show badge": "バッジを表示",
     "Hide badge": "バッジを隠す",
-    "Inherit site value": "サイト設定を継承"
+    "Inherit site value": "サイト設定を継承",
+    "Rate limit (per minute)": "レート制限（1分あたり）",
+    "Sliding 60-second window. Requests above the limit return 429.": "60 秒のスライディングウィンドウ。上限を超えるリクエストは 429 を返します。",
+    "Available models": "利用可能なモデル",
+    "Pick from the site model catalog to add exact model names to the allowlist.": "サイトのモデルカタログから選んで、正確なモデル名を許可リストに追加します。",
+    "No models left to add.": "追加できるモデルはありません。",
+    "Remove {{name}}": "{{name}} を削除",
+    "Requests per minute limit must be between 0 and 100000": "1分あたりのリクエスト上限は 0 から 100000 の範囲で指定してください",
+    "At most 200 model prefixes are allowed": "モデルプレフィックスは最大 200 件までです",
+    "Model prefix must be 128 characters or fewer": "モデルプレフィックスは 128 文字以内で入力してください",
+    "One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.": "1行に1つのプレフィックス。末尾の * はプレフィックス一致、* なしは完全一致です。大文字と小文字は区別されません。最大 {{count}} 件、各 {{length}} 文字以内。",
+    "Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.": "各購入に含まれるウィンドウのリセット回数。管理者はサブスクリプションに追加のリセットを付与することもできます。レート制限はサブスクリプションごとの 60 秒スライディングリクエスト上限です。0 は無制限を意味します。",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "サブスクリプション プランを Coding Plan として設定します：プロトコル許可リスト、モデル許可リスト、5 時間および週次のクォータウィンドウ、同時実行スロット、1 分あたりのリクエスト上限、トークン上限。保存は今後の購入のみに反映され、既存のサブスクリプションは購入時のスナップショットを保持します。"
   }
 }

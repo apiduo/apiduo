@@ -59,6 +59,7 @@ function makePlan(
     coding_window_long_seconds: 604800,
     coding_concurrency_limit: 4,
     coding_token_limit: 4,
+    coding_rpm_limit: 0,
     coding_reset_limit: 2,
     duration_unit: 'month',
     duration_value: 1,
@@ -179,5 +180,17 @@ describe('CodingPlanLanding', () => {
       await screen.findByText('Plans are not on sale right now.')
     ).toBeInTheDocument()
     expect(screen.queryByText('Pro')).not.toBeInTheDocument()
+  })
+
+  it('shows the per-minute request limit when the plan configures one', async () => {
+    renderLanding(makePayload({ plans: [makePlan({ coding_rpm_limit: 60 })] }))
+    const row = await screen.findByText(/^Requests per minute/)
+    expect(row).toHaveTextContent('Requests per minute: 60')
+  })
+
+  it('hides the per-minute request limit when it is unlimited', async () => {
+    renderLanding(makePayload({ plans: [makePlan({ coding_rpm_limit: 0 })] }))
+    expect(await screen.findByText('Pro')).toBeInTheDocument()
+    expect(screen.queryByText(/^Requests per minute/)).not.toBeInTheDocument()
   })
 })

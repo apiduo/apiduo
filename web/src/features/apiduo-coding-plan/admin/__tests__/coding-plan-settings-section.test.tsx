@@ -61,6 +61,7 @@ function makePlan(overrides: Partial<CodingPlanView> = {}): CodingPlanView {
     coding_reset_limit: 0,
     coding_concurrency_limit: 4,
     coding_token_limit: 4,
+    coding_rpm_limit: 0,
     coding_version: 'v1',
     allow_balance_pay: true,
     stripe_price_id: '',
@@ -84,6 +85,7 @@ function makePayload(
     display_currency: { mode: 'inherit' },
     site_branding: { site_name: '', logo: '' },
     protocol_options: ['/v1/messages', '/v1/responses', '/v1/chat/completions'],
+    model_options: [],
     plans: [makePlan()],
     ...overrides,
   }
@@ -187,6 +189,7 @@ describe('CodingPlanSettingsSection', () => {
         coding_reset_limit: 0,
         coding_concurrency_limit: 4,
         coding_token_limit: 4,
+        coding_rpm_limit: 0,
         allow_balance_pay: true,
         stripe_price_id: '',
         creem_product_id: '',
@@ -235,6 +238,7 @@ describe('CodingPlanSettingsSection', () => {
       coding_window_week_quota: 0,
       coding_concurrency_limit: 0,
       coding_token_limit: 0,
+      coding_rpm_limit: 0,
     })
     vi.mocked(createCodingPlanDraft).mockResolvedValue(created)
     renderSection()
@@ -298,6 +302,7 @@ describe('CodingPlanSettingsSection', () => {
             coding_window_week_quota: 0,
             coding_concurrency_limit: 0,
             coding_token_limit: 0,
+            coding_rpm_limit: 0,
           }),
         ],
       })
@@ -585,5 +590,89 @@ describe('CodingPlanSettingsSection', () => {
         })
       )
     )
+  })
+
+  it('shows and saves the per-minute rate limit', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+      makePlan({ coding_rpm_limit: 120 })
+    )
+    renderSection(makePayload({ plans: [makePlan({ coding_rpm_limit: 30 })] }))
+
+    const rpm = await screen.findByLabelText('Rate limit (per minute)')
+    expect(rpm).toHaveValue(30)
+    await user.clear(rpm)
+    await user.type(rpm, '120')
+    const save = screen.getByRole('button', { name: 'Save Changes' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ coding_rpm_limit: 120 })
+      )
+    )
+  })
+
+  it('blocks an out-of-range per-minute rate limit', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    const rpm = await screen.findByLabelText('Rate limit (per minute)')
+    await user.clear(rpm)
+    await user.type(rpm, '100001')
+    expect(
+      screen.getByText(/Requests per minute limit must be between 0 and 100000/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  })
+
+  it('adds and removes model allowlist entries from the site catalog', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({
+        model_options: ['claude-sonnet-4-5', 'gpt-5-codex', 'deepseek-v3'],
+      })
+    )
+
+    const prefixes = await screen.findByLabelText('Model prefix allowlist')
+    // claude-sonnet-4-5 已被 claude-sonnet-* 通配覆盖，不再出现在可添加列表。
+    expect(
+      screen.queryByRole('button', { name: 'claude-sonnet-4-5' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'gpt-5-codex' })
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'deepseek-v3' }))
+    expect(prefixes).toHaveValue('claude-sonnet-*\ncodex*\ndeepseek-v3')
+    expect(
+      screen.queryByRole('button', { name: 'deepseek-v3' })
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Remove codex*' }))
+    expect(prefixes).toHaveValue('claude-sonnet-*\ndeepseek-v3')
+
+    const search = screen.getByLabelText('Available models')
+    await user.type(search, 'gpt')
+    expect(
+      screen.getByRole('button', { name: 'gpt-5-codex' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'deepseek-v3' })
+    ).not.toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'claude-sonnet')
+    expect(screen.getByText('No models left to add.')).toBeInTheDocument()
+  })
+
+  it('hides the model picker when the catalog is empty', async () => {
+    renderSection()
+    expect(
+      await screen.findByLabelText('Model prefix allowlist')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Available models')).not.toBeInTheDocument()
   })
 })

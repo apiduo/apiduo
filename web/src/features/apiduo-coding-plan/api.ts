@@ -75,6 +75,7 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
       data?.display_currency
     ),
     protocol_options: data?.protocol_options ?? [],
+    model_options: data?.model_options ?? [],
     site_branding: normalizeBranding(data?.site_branding),
     plans: data?.plans ?? [],
   }

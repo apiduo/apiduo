@@ -44,6 +44,9 @@ export const DEFAULT_LONG_WINDOW_SECONDS = 7 * 24 * 60 * 60
 export const MIN_WINDOW_SECONDS = 60
 export const MAX_WINDOW_SECONDS = 366 * 24 * 60 * 60
 export const MAX_RESET_LIMIT = 100
+export const MAX_RPM_LIMIT = 100000
+export const MAX_MODEL_PREFIXES = 200
+export const MAX_MODEL_PREFIX_LENGTH = 128
 
 /** 把秒数拆成最大的整除单位，保证「读入 → 保存」往返后秒数不变。 */
 export function splitWindowSeconds(seconds: number): {
@@ -88,6 +91,7 @@ export type CodingPlanDraft = {
   resetLimit: number
   concurrencyLimit: number
   tokenLimit: number
+  rpmLimit: number
   allowBalancePay: boolean
   stripePriceId: string
   creemProductId: string
@@ -125,6 +129,7 @@ export function draftFromPlan(plan: CodingPlanView): CodingPlanDraft {
     resetLimit: plan.coding_reset_limit ?? 0,
     concurrencyLimit: plan.coding_concurrency_limit,
     tokenLimit: plan.coding_token_limit,
+    rpmLimit: plan.coding_rpm_limit ?? 0,
     allowBalancePay: plan.allow_balance_pay ?? true,
     stripePriceId: plan.stripe_price_id ?? '',
     creemProductId: plan.creem_product_id ?? '',
@@ -147,6 +152,26 @@ export function parseModelPrefixes(text: string): string[] {
     prefixes.push(normalized)
   }
   return prefixes
+}
+
+/**
+ * 判断模型名是否已被白名单覆盖（精确名或 `prefix*` 通配）。
+ * 与后端 codingplan.MatchModel 同口径：去空白、转小写、通配必须带非空前缀。
+ */
+export function modelCoveredByPrefixes(
+  prefixes: string[],
+  modelName: string
+): boolean {
+  const model = modelName.trim().toLowerCase()
+  if (!model) return false
+  return prefixes.some((prefix) => {
+    const normalized = prefix.trim().toLowerCase()
+    if (!normalized || normalized === '*') return false
+    if (normalized.endsWith('*')) {
+      return model.startsWith(normalized.slice(0, -1))
+    }
+    return model === normalized
+  })
 }
 
 /** 从草稿换算短窗/长窗秒数（与后端 /api/apiduo/codingplan 的取值域一致）。 */
@@ -200,6 +225,7 @@ export function buildUpdatePayload(
     coding_reset_limit: draft.resetLimit,
     coding_concurrency_limit: draft.concurrencyLimit,
     coding_token_limit: draft.tokenLimit,
+    coding_rpm_limit: draft.rpmLimit,
     allow_balance_pay: draft.allowBalancePay,
     stripe_price_id: draft.stripePriceId.trim(),
     creem_product_id: draft.creemProductId.trim(),
@@ -309,8 +335,14 @@ export function validateCodingPlanDraft(draft: CodingPlanDraft): string[] {
   if (prefixes.length === 0) {
     errors.push('At least one model prefix is required')
   }
+  if (prefixes.length > MAX_MODEL_PREFIXES) {
+    errors.push('At most 200 model prefixes are allowed')
+  }
   if (prefixes.includes('*')) {
     errors.push('Model prefix "*" would allow every model')
+  }
+  if (prefixes.some((prefix) => [...prefix].length > MAX_MODEL_PREFIX_LENGTH)) {
+    errors.push('Model prefix must be 128 characters or fewer')
   }
   // 校验换算后的内部 quota：展示值再小，四舍五入为 0 也不能保存。
   const totalQuota = parseQuotaFromDollars(draft.totalAmount)
@@ -337,6 +369,13 @@ export function validateCodingPlanDraft(draft: CodingPlanDraft): string[] {
   }
   if (draft.tokenLimit <= 0) {
     errors.push('Token limit must be at least 1')
+  }
+  if (
+    !Number.isInteger(draft.rpmLimit) ||
+    draft.rpmLimit < 0 ||
+    draft.rpmLimit > MAX_RPM_LIMIT
+  ) {
+    errors.push('Requests per minute limit must be between 0 and 100000')
   }
   return errors
 }

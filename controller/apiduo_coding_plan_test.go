@@ -121,6 +121,7 @@ func validCodingPlanBody() map[string]any {
 		"coding_window_week_quota": 45,
 		"coding_concurrency_limit": 4,
 		"coding_token_limit":       4,
+		"coding_rpm_limit":         60,
 	}
 }
 
@@ -148,11 +149,13 @@ func TestAdminListCodingPlansReturnsFieldsAndSwitch(t *testing.T) {
 	require.True(t, envelope.Success, envelope.Message)
 
 	var payload struct {
-		Enabled bool                  `json:"enabled"`
-		Plans   []CodingPlanAdminView `json:"plans"`
+		Enabled      bool                  `json:"enabled"`
+		Plans        []CodingPlanAdminView `json:"plans"`
+		ModelOptions []string              `json:"model_options"`
 	}
 	require.NoError(t, json.Unmarshal(envelope.Data, &payload))
 	assert.False(t, payload.Enabled, "开关未写入时按关闭处理")
+	require.NotNil(t, payload.ModelOptions, "配置页模型选择器依赖 model_options 字段（无可用模型时为空数组）")
 	require.Len(t, payload.Plans, 1)
 	view := payload.Plans[0]
 	assert.Equal(t, "Pro", view.Title)
@@ -163,6 +166,7 @@ func TestAdminListCodingPlansReturnsFieldsAndSwitch(t *testing.T) {
 	assert.EqualValues(t, 45, view.CodingWindowWeekQuota)
 	assert.Equal(t, 4, view.CodingConcurrencyLimit)
 	assert.Equal(t, 4, view.CodingTokenLimit)
+	assert.Equal(t, 0, view.CodingRPMLimit)
 	assert.Equal(t, "v1", view.CodingVersion)
 
 	require.NoError(t, model.SetCodingPlanEnabled(true))
@@ -197,6 +201,7 @@ func TestAdminUpdateCodingPlanNormalizesAndForcesWalletOff(t *testing.T) {
 	assert.Equal(t, "Pro", view.Title)
 	assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, view.CodingProtocols)
 	assert.Equal(t, []string{"claude-sonnet-*", "codex*"}, view.CodingModelPrefixes)
+	assert.Equal(t, 60, view.CodingRPMLimit)
 	assert.True(t, view.CodingEnabled)
 	assert.Equal(t, model.EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}), reloadCodingPlan(t, plan.Id).CodingModelPrefixes)
 	assert.Equal(t, "v"+strings.TrimPrefix(view.CodingVersion, "v"), view.CodingVersion)
@@ -213,6 +218,7 @@ func TestAdminUpdateCodingPlanNormalizesAndForcesWalletOff(t *testing.T) {
 	assert.EqualValues(t, 45, reloaded.CodingWindowWeekQuota)
 	assert.Equal(t, 4, reloaded.CodingConcurrencyLimit)
 	assert.Equal(t, 4, reloaded.CodingTokenLimit)
+	assert.Equal(t, 60, reloaded.CodingRPMLimit)
 }
 
 func TestAdminUpdateCodingPlanValidation(t *testing.T) {
@@ -253,6 +259,9 @@ func TestAdminUpdateCodingPlanValidation(t *testing.T) {
 		}, "shorter than long window"},
 		{"reset limit negative", func(b map[string]any) { b["coding_reset_limit"] = -1 }, "reset limit cannot be negative"},
 		{"reset limit too high", func(b map[string]any) { b["coding_reset_limit"] = 101 }, "reset limit cannot exceed"},
+		{"rate limit negative", func(b map[string]any) { b["coding_rpm_limit"] = -1 }, "requests per minute limit"},
+		{"rate limit too high", func(b map[string]any) { b["coding_rpm_limit"] = 100001 }, "requests per minute limit"},
+		{"model prefix too long", func(b map[string]any) { b["coding_model_prefixes"] = []string{strings.Repeat("a", 129)} }, "model prefix must be 128 characters or fewer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

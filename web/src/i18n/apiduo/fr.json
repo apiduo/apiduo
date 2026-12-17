@@ -822,6 +822,18 @@
     "Inherit": "Hériter",
     "Show badge": "Afficher le badge",
     "Hide badge": "Masquer le badge",
-    "Inherit site value": "Hériter du réglage du site"
+    "Inherit site value": "Hériter du réglage du site",
+    "Rate limit (per minute)": "Limite de débit (par minute)",
+    "Sliding 60-second window. Requests above the limit return 429.": "Fenêtre glissante de 60 secondes. Les requêtes au-delà de la limite renvoient 429.",
+    "Available models": "Modèles disponibles",
+    "Pick from the site model catalog to add exact model names to the allowlist.": "Choisissez dans le catalogue de modèles du site pour ajouter des noms de modèles exacts à la liste blanche.",
+    "No models left to add.": "Aucun modèle restant à ajouter.",
+    "Remove {{name}}": "Retirer {{name}}",
+    "Requests per minute limit must be between 0 and 100000": "La limite de requêtes par minute doit être comprise entre 0 et 100000",
+    "At most 200 model prefixes are allowed": "Jusqu'à 200 préfixes de modèles sont autorisés",
+    "Model prefix must be 128 characters or fewer": "Le préfixe de modèle doit contenir 128 caractères ou moins",
+    "One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.": "Un préfixe par ligne. Un * final signifie une correspondance par préfixe ; sans *, le nom doit correspondre exactement. La correspondance est insensible à la casse. Jusqu'à {{count}} entrées, {{length}} caractères chacune.",
+    "Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.": "Réinitialisations de fenêtre incluses avec chaque achat. Les administrateurs peuvent également accorder des crédits de réinitialisation supplémentaires à un abonnement. La limite de débit est un plafond glissant de requêtes sur 60 secondes par abonnement ; 0 signifie illimité.",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configurez les forfaits d'abonnement comme Coding Plans : liste blanche de protocoles, liste blanche de modèles, fenêtres de quota de 5 h et hebdomadaire, emplacements de concurrence, limite de requêtes par minute et limite de jetons. L'enregistrement n'affecte que les nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat."
   }
 }

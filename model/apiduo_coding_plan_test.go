@@ -29,6 +29,7 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 		CodingWindowWeekQuota:  45,
 		CodingConcurrencyLimit: 4,
 		CodingTokenLimit:       4,
+		CodingRPMLimit:         60,
 		CodingVersion:          "v1700000000",
 	}
 	require.NoError(t, DB.Create(plan).Error)
@@ -45,6 +46,7 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 	assert.EqualValues(t, 45, sub.CodingWindowWeekQuota)
 	assert.EqualValues(t, 4, sub.CodingConcurrencyLimit)
 	assert.EqualValues(t, 4, sub.CodingTokenLimit)
+	assert.EqualValues(t, 60, sub.CodingRPMLimit)
 	assert.Equal(t, "v1700000000", sub.CodingVersion)
 
 	// 改计划不得改变已购订阅快照。
@@ -53,6 +55,7 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 		"coding_window_5h_quota":   99,
 		"coding_window_week_quota": 199,
 		"coding_concurrency_limit": 8,
+		"coding_rpm_limit":         120,
 		"coding_version":           "v1700000100",
 	}).Error)
 
@@ -62,6 +65,7 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 	assert.EqualValues(t, 12, reloaded.CodingWindow5hQuota)
 	assert.EqualValues(t, 45, reloaded.CodingWindowWeekQuota)
 	assert.EqualValues(t, 4, reloaded.CodingConcurrencyLimit)
+	assert.EqualValues(t, 60, reloaded.CodingRPMLimit)
 	assert.Equal(t, "v1700000000", reloaded.CodingVersion)
 }
 

@@ -13,7 +13,7 @@ import (
 
 // Coding Plan 准入闸门（设计稿 §8.8–§8.20）。
 //
-// 一次 Coding 令牌请求的准入按「订阅级并发租约 → 短窗/长窗滚动窗口预留 → 月额度预扣」执行：
+// 一次 Coding 令牌请求的准入按「每分钟请求频控 → 订阅级并发租约 → 短窗/长窗滚动窗口预留 → 月额度预扣」执行：
 //   - 并发租约与两个窗口都放在 Redis，用一个 Lua 脚本原子检查与写入，时间统一取 Redis TIME；
 //   - 月额度与幂等记录仍在数据库事务里完成（SubscriptionPreConsumeRecord + UserSubscription.AmountUsed），
 //     并写入 CodingPlanReservation 作为窗口预留与结算/退款的关联记录；
@@ -85,6 +85,45 @@ func codingPlanWindowLongQuotaKey(subscriptionId int) string {
 func codingPlanConcurrencyKey(subscriptionId int) string {
 	return fmt.Sprintf("concurrency:v1:subscription:%d", subscriptionId)
 }
+
+// 订阅级每分钟请求频控（滑动 60 秒窗口）。成员为 requestId，score 为到达时间（毫秒）。
+func codingPlanRPMKey(subscriptionId int) string {
+	return fmt.Sprintf("coding:v1:rpm:subscription:%d", subscriptionId)
+}
+
+// codingPlanAcquireRPMScript 原子检查并记录一次请求的频控计数。
+//
+// KEYS: 订阅 rpm zset；ARGV: requestId, limit（每分钟请求上限，<=0 表示不限制）。
+// 同一个 requestId 重复进入视为幂等成功（不重复计数也不刷新位置）。
+// 返回: {OK, 0} / {RATE_LIMITED, retryAfterSeconds}
+const codingPlanAcquireRPMScript = `
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local windowMs = 60000
+local cutoff = now - windowMs
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
+if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+  return {'OK', 0}
+end
+local limit = tonumber(ARGV[2])
+if limit > 0 and redis.call('ZCARD', KEYS[1]) >= limit then
+  local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+  local wait = 1
+  if oldest and #oldest >= 2 then
+    wait = math.ceil((tonumber(oldest[2]) + windowMs - now) / 1000)
+    if wait < 1 then wait = 1 end
+  end
+  return {'RATE_LIMITED', wait}
+end
+redis.call('ZADD', KEYS[1], now, ARGV[1])
+redis.call('PEXPIRE', KEYS[1], windowMs * 2)
+return {'OK', 0}
+`
+
+const codingPlanReleaseRPMScript = `
+redis.call('ZREM', KEYS[1], ARGV[1])
+return 'OK'
+`
 
 // codingPlanReserveWindowsScript 原子检查并预占短窗 / 长窗两个滚动窗口。
 //
@@ -236,11 +275,12 @@ redis.call('PEXPIRE', KEYS[1], leaseMs * 4)
 return 'OK'
 `
 
-// CodingPlanGateUsage 是订阅当前滚动窗口与并发租约的实时占用。
+// CodingPlanGateUsage 是订阅当前滚动窗口、并发租约与每分钟请求频控的实时占用。
 type CodingPlanGateUsage struct {
 	Window5hUsed      int64
 	WindowWeekUsed    int64
 	ConcurrencyActive int
+	RPMUsed           int
 }
 
 const codingPlanGateUsageScript = `
@@ -259,10 +299,12 @@ local function sumActive(zsetKey, quotaKey, cutoff)
   return total
 end
 local active = redis.call('ZRANGEBYSCORE', KEYS[5], now + 1, '+inf')
+local rpmActive = redis.call('ZRANGEBYSCORE', KEYS[6], now - 60000 + 1, '+inf')
 return {
   sumActive(KEYS[1], KEYS[2], now - tonumber(ARGV[1])),
   sumActive(KEYS[3], KEYS[4], now - tonumber(ARGV[2])),
   #active,
+  #rpmActive,
 }
 `
 
@@ -277,13 +319,13 @@ func GetCodingPlanGateUsage(subscriptionId int, shortWindowSeconds int64, longWi
 		return CodingPlanGateUsage{}, err
 	}
 	shortSeconds, longSeconds := EffectiveCodingWindowSeconds(shortWindowSeconds, longWindowSeconds)
-	keys := append(codingPlanWindowKeys(subscriptionId), codingPlanConcurrencyKey(subscriptionId))
+	keys := append(codingPlanWindowKeys(subscriptionId), codingPlanConcurrencyKey(subscriptionId), codingPlanRPMKey(subscriptionId))
 	result, err := common.RDB.Eval(context.Background(), codingPlanGateUsageScript, keys, shortSeconds*1000, longSeconds*1000).Result()
 	if err != nil {
 		return CodingPlanGateUsage{}, err
 	}
 	values, ok := result.([]any)
-	if !ok || len(values) != 3 {
+	if !ok || len(values) != 4 {
 		return CodingPlanGateUsage{}, errors.New("invalid Coding Plan gate usage response")
 	}
 	usage := CodingPlanGateUsage{}
@@ -299,6 +341,8 @@ func GetCodingPlanGateUsage(subscriptionId int, shortWindowSeconds int64, longWi
 			usage.WindowWeekUsed = n
 		case 2:
 			usage.ConcurrencyActive = int(n)
+		case 3:
+			usage.RPMUsed = int(n)
 		}
 	}
 	return usage, nil
@@ -379,6 +423,60 @@ func releaseCodingPlanConcurrency(subscriptionId int, requestId string) error {
 		[]string{codingPlanConcurrencyKey(subscriptionId)},
 		requestId,
 	).Err()
+}
+
+// acquireCodingPlanRPM 申请一次每分钟请求频控额度；limit<=0 时不限制（不占 Redis）。
+// 超限返回带动态 Retry-After（到最早成员滑出 60 秒窗口的秒数）的 coding_rate_limited（429）。
+func acquireCodingPlanRPM(subscriptionId int, requestId string, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	out, err := common.RDB.Eval(context.Background(),
+		codingPlanAcquireRPMScript,
+		[]string{codingPlanRPMKey(subscriptionId)},
+		requestId, limit,
+	).Result()
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan rate limit gate failed for subscription %d: %s", subscriptionId, err.Error()))
+		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+	}
+	values, ok := out.([]any)
+	if !ok || len(values) != 2 {
+		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+	}
+	result, _ := values[0].(string)
+	switch result {
+	case "OK":
+		return nil
+	case "RATE_LIMITED":
+		gateErr := newCodingPlanGateError(codingplan.CodeRateLimited, "Coding Plan request rate limit reached")
+		if wait, ok := values[1].(int64); ok && wait > 0 {
+			gateErr.RetryAfter = int(wait)
+		}
+		return gateErr
+	default:
+		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+	}
+}
+
+func releaseCodingPlanRPM(subscriptionId int, requestId string) error {
+	if !common.RedisEnabled || common.RDB == nil {
+		return nil
+	}
+	return common.RDB.Eval(context.Background(),
+		codingPlanReleaseRPMScript,
+		[]string{codingPlanRPMKey(subscriptionId)},
+		requestId,
+	).Err()
+}
+
+// releaseCodingPlanFailedAdmission 回滚一次未能完成预扣的准入占用：频控计数、滚动窗口与并发租约。
+// 三者都用 ZREM/HDEL 对不存在成员做幂等清理，因此可以统一调用，不必区分失败发生在哪一步。
+func releaseCodingPlanFailedAdmission(subscriptionId int, requestId string) {
+	if err := releaseCodingPlanRPM(subscriptionId, requestId); err != nil {
+		common.SysLog(common.LogText("Coding Plan rate limit release failed for request %s: %s", requestId, err.Error()))
+	}
+	releaseCodingPlanGateState(subscriptionId, requestId)
 }
 
 func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64, limitShort int64, limitLong int64, shortWindowSeconds int64, longWindowSeconds int64) error {
@@ -508,20 +606,25 @@ func PreConsumeCodingPlanSubscription(req CodingPlanAdmissionRequest) (*Subscrip
 		return nil, newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan limit configuration is invalid")
 	}
 
-	// 1) 订阅级并发租约
-	if err := acquireCodingPlanConcurrency(sub.ID(), req.RequestId, sub.CodingConcurrencyLimit); err != nil {
+	// 1) 每分钟请求频控（limit=0 表示不限制，不触碰 Redis）
+	if err := acquireCodingPlanRPM(sub.ID(), req.RequestId, sub.CodingRPMLimit); err != nil {
 		return nil, err
 	}
-	// 2) 短窗 / 长窗滚动窗口预留（时长取订阅快照，零值/脏值回落默认 5h / 7d）
+	// 2) 订阅级并发租约
+	if err := acquireCodingPlanConcurrency(sub.ID(), req.RequestId, sub.CodingConcurrencyLimit); err != nil {
+		releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
+		return nil, err
+	}
+	// 3) 短窗 / 长窗滚动窗口预留（时长取订阅快照，零值/脏值回落默认 5h / 7d）
 	shortSeconds, longSeconds := sub.CodingWindowSeconds()
 	if err := reserveCodingPlanWindows(sub.ID(), req.RequestId, req.Amount, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, shortSeconds, longSeconds); err != nil {
-		_ = releaseCodingPlanConcurrency(sub.ID(), req.RequestId)
+		releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
 		return nil, err
 	}
-	// 3) 数据库月额度预扣 + reservation 记录
+	// 4) 数据库月额度预扣 + reservation 记录
 	result, duplicate, err := preConsumeCodingPlanSubscriptionTx(req, now)
 	if err != nil {
-		releaseCodingPlanGateState(sub.ID(), req.RequestId)
+		releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
 		return nil, err
 	}
 	if duplicate {

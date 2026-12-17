@@ -35,6 +35,7 @@ export type CodingPlanView = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_reset_limit: number
@@ -58,6 +59,8 @@ export type CodingPlanAdminPayload = {
   display_currency: CodingPlanCurrencySetting
   site_branding: CodingPlanSiteBranding
   protocol_options: string[]
+  /** 站点可用模型名列表（配置页模型选择器数据源）；无数据时为空数组。 */
+  model_options: string[]
   plans: CodingPlanView[]
 }
 
@@ -91,6 +94,7 @@ export type CodingPlanUpdatePayload = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_reset_limit: number
@@ -127,6 +131,7 @@ export type CodingPlanPublicView = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_reset_limit: number
@@ -164,12 +169,14 @@ export type CodingPlanCurrentSubscription = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_version: string
   window_5h_used: number
   window_week_used: number
   concurrency_active: number
+  rpm_used: number
   reset_total: number
   reset_used: number
   reset_remaining: number
@@ -245,6 +252,7 @@ export type CodingPlanLandingPlan = {
   coding_window_long_seconds: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_rpm_limit: number
   coding_reset_limit: number
   duration_unit: string
   duration_value: number

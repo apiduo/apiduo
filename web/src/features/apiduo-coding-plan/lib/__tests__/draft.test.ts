@@ -27,6 +27,7 @@ import type { CodingPlanView } from '../../types'
 import {
   buildUpdatePayload,
   draftFromPlan,
+  modelCoveredByPrefixes,
   parseModelPrefixes,
   serializeDraft,
   splitWindowSeconds,
@@ -59,6 +60,7 @@ function plan(overrides: Partial<CodingPlanView> = {}): CodingPlanView {
     coding_reset_limit: 0,
     coding_concurrency_limit: 4,
     coding_token_limit: 4,
+    coding_rpm_limit: 0,
     coding_version: 'v1',
     allow_balance_pay: true,
     stripe_price_id: '',
@@ -113,6 +115,7 @@ describe('coding plan draft helpers', () => {
       coding_reset_limit: 0,
       coding_concurrency_limit: 4,
       coding_token_limit: 4,
+      coding_rpm_limit: 0,
       allow_balance_pay: true,
       stripe_price_id: '',
       creem_product_id: '',
@@ -457,5 +460,48 @@ describe('coding plan draft helpers', () => {
       coding_window_long_seconds: 259200,
       coding_reset_limit: 2,
     })
+  })
+
+  it('validates the per-minute rate limit range and keeps 0 as unlimited', () => {
+    const base = draftFromPlan(plan({ coding_rpm_limit: 60 }))
+    expect(base.rpmLimit).toBe(60)
+    expect(validateCodingPlanDraft(base)).toEqual([])
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: 0 })).toEqual([])
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: -1 })).toContain(
+      'Requests per minute limit must be between 0 and 100000'
+    )
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: 100001 })).toContain(
+      'Requests per minute limit must be between 0 and 100000'
+    )
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: 1.5 })).toContain(
+      'Requests per minute limit must be between 0 and 100000'
+    )
+  })
+
+  it('matches models against exact and wildcard allowlist prefixes', () => {
+    const prefixes = ['claude-sonnet-*', 'codex*', 'kimi-k2']
+    expect(modelCoveredByPrefixes(prefixes, 'Claude-Sonnet-4-5')).toBe(true)
+    expect(modelCoveredByPrefixes(prefixes, 'codex-mini')).toBe(true)
+    expect(modelCoveredByPrefixes(prefixes, 'kimi-k2')).toBe(true)
+    expect(modelCoveredByPrefixes(prefixes, 'kimi-k2-turbo')).toBe(false)
+    expect(modelCoveredByPrefixes(prefixes, 'gpt-5-codex')).toBe(false)
+    expect(modelCoveredByPrefixes(['*'], 'anything')).toBe(false)
+  })
+
+  it('rejects oversized or too many model allowlist entries', () => {
+    const base = draftFromPlan(plan())
+    expect(
+      validateCodingPlanDraft({
+        ...base,
+        prefixesText: 'a'.repeat(129),
+      })
+    ).toContain('Model prefix must be 128 characters or fewer')
+    const tooMany = Array.from(
+      { length: 201 },
+      (_, index) => `m-${index}`
+    ).join('\n')
+    expect(
+      validateCodingPlanDraft({ ...base, prefixesText: tooMany })
+    ).toContain('At most 200 model prefixes are allowed')
   })
 })

@@ -1,6 +1,8 @@
 package codingplan
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -119,6 +121,16 @@ func TestValidateConfig(t *testing.T) {
 		{"windows equal", func(c *Config) { c.WindowShortSeconds = 3600; c.WindowLongSeconds = 3600 }, "shorter than long window"},
 		{"reset limit negative", func(c *Config) { c.ResetLimit = -1 }, "reset limit cannot be negative"},
 		{"reset limit too high", func(c *Config) { c.ResetLimit = MaxResetLimit + 1 }, "reset limit cannot exceed"},
+		{"rpm limit negative", func(c *Config) { c.RPMLimit = -1 }, "requests per minute limit"},
+		{"rpm limit too high", func(c *Config) { c.RPMLimit = MaxRPMLimit + 1 }, "requests per minute limit"},
+		{"model prefix too long", func(c *Config) { c.ModelPrefixes = []string{strings.Repeat("a", MaxModelPrefixLength+1)} }, "model prefix must be 128 characters or fewer"},
+		{"too many model prefixes", func(c *Config) {
+			prefixes := make([]string, MaxModelPrefixes+1)
+			for i := range prefixes {
+				prefixes[i] = fmt.Sprintf("model-%d", i)
+			}
+			c.ModelPrefixes = prefixes
+		}, "at most 200 model prefixes are allowed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,6 +153,28 @@ func TestValidateConfig(t *testing.T) {
 		cfg.WindowShortSeconds = 3600
 		cfg.WindowLongSeconds = 86400
 		cfg.ResetLimit = 2
+		require.NoError(t, Validate(cfg))
+	})
+
+	t.Run("requests per minute limit accepts zero and upper bound", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.RPMLimit = 0
+		require.NoError(t, Validate(cfg), "0 表示不限制，必须合法")
+		cfg.RPMLimit = 60
+		require.NoError(t, Validate(cfg))
+		cfg.RPMLimit = MaxRPMLimit
+		require.NoError(t, Validate(cfg))
+	})
+
+	t.Run("model prefix count and length bounds are accepted at the limit", func(t *testing.T) {
+		cfg := validConfig()
+		prefixes := make([]string, MaxModelPrefixes)
+		for i := range prefixes {
+			prefixes[i] = fmt.Sprintf("m%d", i)
+		}
+		cfg.ModelPrefixes = prefixes
+		require.NoError(t, Validate(cfg))
+		cfg.ModelPrefixes = []string{strings.Repeat("a", MaxModelPrefixLength)}
 		require.NoError(t, Validate(cfg))
 	})
 }
@@ -170,6 +204,7 @@ func TestErrorSemantics(t *testing.T) {
 		Code5hWindowExhausted:    60,
 		CodeWeekWindowExhausted:  300,
 		CodeConcurrencyExhausted: 5,
+		CodeRateLimited:          10,
 	} {
 		semantics, ok := ErrorSemanticsOf(code)
 		require.True(t, ok, code)

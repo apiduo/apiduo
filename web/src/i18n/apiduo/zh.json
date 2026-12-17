@@ -875,6 +875,18 @@
     "Inherit": "继承",
     "Show badge": "显示胶囊",
     "Hide badge": "隐藏胶囊",
-    "Inherit site value": "继承站点设置"
+    "Inherit site value": "继承站点设置",
+    "Rate limit (per minute)": "每分钟请求上限",
+    "Sliding 60-second window. Requests above the limit return 429.": "60 秒滑动窗口。超过上限的请求返回 429。",
+    "Available models": "可用模型",
+    "Pick from the site model catalog to add exact model names to the allowlist.": "从站点模型目录中选择，把精确模型名加入白名单。",
+    "No models left to add.": "没有可添加的模型。",
+    "Remove {{name}}": "移除 {{name}}",
+    "Requests per minute limit must be between 0 and 100000": "每分钟请求上限必须在 0 到 100000 之间",
+    "At most 200 model prefixes are allowed": "最多允许 200 条模型白名单",
+    "Model prefix must be 128 characters or fewer": "模型前缀不能超过 128 个字符",
+    "One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.": "每行一个前缀。以 * 结尾表示前缀匹配，不带 * 则必须精确匹配。匹配不区分大小写。最多 {{count}} 条，每条不超过 {{length}} 个字符。",
+    "Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.": "每次购买附带的窗口重置次数；管理员也可以为订阅额外赠送重置次数。请求频控为每个订阅的 60 秒滑动请求上限；0 表示不限制。",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "把订阅计划配置为 Coding Plan：协议白名单、模型白名单、5 小时与每周额度窗口、并发槽位、每分钟请求上限与令牌上限。保存只影响之后的新购买；已购订阅保留购买时的快照。"
   }
 }

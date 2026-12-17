@@ -892,3 +892,117 @@ func TestPreConsumeCodingPlanUsesCustomWindowDurations(t *testing.T) {
 	assert.EqualValues(t, codingplan.DefaultWindowShortSeconds, shortSeconds)
 	assert.EqualValues(t, codingplan.DefaultWindowLongSeconds, longSeconds)
 }
+
+func TestPreConsumeCodingPlanEnforcesPerMinuteRateLimit(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
+		sub.CodingRPMLimit = 2
+		sub.CodingConcurrencyLimit = 10
+		sub.CodingWindow5hQuota = 1000
+		sub.CodingWindowWeekQuota = 3000
+	})
+
+	for _, id := range []string{"req-rpm-1", "req-rpm-2"} {
+		_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, id, 10))
+		require.NoError(t, err, id)
+	}
+
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-rpm-3", 10))
+	require.Error(t, err)
+	var gateErr *CodingPlanGateError
+	require.True(t, errors.As(err, &gateErr), "expected CodingPlanGateError, got %v", err)
+	assert.Equal(t, codingplan.CodeRateLimited, gateErr.Code)
+	assert.Equal(t, 429, gateErr.Status)
+	assert.True(t, gateErr.Retryable)
+	assert.GreaterOrEqual(t, gateErr.RetryAfter, 1)
+	assert.LessOrEqual(t, gateErr.RetryAfter, 60)
+
+	// 被频控拒绝的请求不得占用并发、窗口、月额度或频控计数。
+	usage, err := GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, usage.RPMUsed)
+	assert.Equal(t, 2, usage.ConcurrencyActive)
+	assert.EqualValues(t, 20, usage.Window5hUsed)
+	var reloaded UserSubscription
+	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
+	assert.EqualValues(t, 20, reloaded.AmountUsed)
+	count, err := common.RDB.ZCard(common.RDB.Context(), codingPlanRPMKey(fx.sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, count, "被拒请求不应写入频控窗口")
+}
+
+func TestPreConsumeCodingPlanRateLimitZeroIsUnlimited(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
+		sub.CodingRPMLimit = 0
+		sub.CodingConcurrencyLimit = 8
+		sub.CodingWindow5hQuota = 1000
+		sub.CodingWindowWeekQuota = 3000
+	})
+
+	for i := range 5 {
+		_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-unlimited-"+strconv.Itoa(i), 10))
+		require.NoError(t, err)
+	}
+	exists, err := common.RDB.Exists(common.RDB.Context(), codingPlanRPMKey(fx.sub.Id)).Result()
+	require.NoError(t, err)
+	assert.Zero(t, exists, "0 表示不限制，不应写入频控键")
+}
+
+func TestPreConsumeCodingPlanReleasesRateLimitWhenLaterGateFails(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
+		sub.CodingRPMLimit = 5
+		sub.CodingConcurrencyLimit = 1
+		sub.CodingWindow5hQuota = 30
+		sub.CodingWindowWeekQuota = 100
+	})
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-hold", 10))
+	require.NoError(t, err)
+
+	// 并发槽已满：第二个请求先通过频控计数，再在并发闸门失败，频控计数必须回滚。
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-concurrency-fail", 10))
+	assertCodingGateError(t, err, codingplan.CodeConcurrencyExhausted, 429)
+	rpmCount, err := common.RDB.ZCard(common.RDB.Context(), codingPlanRPMKey(fx.sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, rpmCount, "并发失败后频控计数应回滚")
+	_, err = common.RDB.ZScore(common.RDB.Context(), codingPlanRPMKey(fx.sub.Id), "req-concurrency-fail").Result()
+	assert.ErrorIs(t, err, redis.Nil)
+	usage, err := GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, usage.RPMUsed)
+	assert.Equal(t, 1, usage.ConcurrencyActive)
+
+	// 窗口超限：提升并发上限后，第二个请求通过频控与并发，在窗口预留失败，频控与并发都必须回滚。
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", fx.sub.Id).Update("coding_concurrency_limit", 4).Error)
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-window-fail", 25))
+	assertCodingGateError(t, err, codingplan.Code5hWindowExhausted, 429)
+	rpmCount, err = common.RDB.ZCard(common.RDB.Context(), codingPlanRPMKey(fx.sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, rpmCount, "窗口失败后频控计数应回滚")
+	usage, err = GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, usage.RPMUsed)
+	assert.Equal(t, 1, usage.ConcurrencyActive)
+	assert.EqualValues(t, 10, usage.Window5hUsed)
+}
+
+func TestPreConsumeCodingPlanRateLimitWindowSlides(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
+		sub.CodingRPMLimit = 1
+		sub.CodingConcurrencyLimit = 4
+		sub.CodingWindow5hQuota = 1000
+		sub.CodingWindowWeekQuota = 3000
+	})
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-slide-1", 10))
+	require.NoError(t, err)
+
+	// 拨到 61 秒前：滑出 60 秒窗口后应允许新请求。
+	nowMs := codingAdmissionRedisNowMs(t)
+	require.NoError(t, common.RDB.ZAdd(common.RDB.Context(), codingPlanRPMKey(fx.sub.Id), &redis.Z{
+		Score:  float64(nowMs - 61*1000),
+		Member: "req-slide-1",
+	}).Err())
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-slide-2", 10))
+	require.NoError(t, err)
+	usage, err := GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, usage.RPMUsed)
+}

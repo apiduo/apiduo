@@ -67,6 +67,12 @@ function CodingPlanCard(props: {
     },
     { label: t('Token limit'), value: String(plan.coding_token_limit) },
   ]
+  if (plan.coding_rpm_limit > 0) {
+    rows.push({
+      label: t('Requests per minute'),
+      value: String(plan.coding_rpm_limit),
+    })
+  }
   if (plan.coding_reset_limit > 0) {
     rows.push({
       label: t('Included resets'),

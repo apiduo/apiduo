@@ -49,6 +49,7 @@ const (
 	Code5hWindowExhausted     = "coding_5h_window_exhausted"
 	CodeWeekWindowExhausted   = "coding_week_window_exhausted"
 	CodeConcurrencyExhausted  = "coding_concurrency_exhausted"
+	CodeRateLimited           = "coding_rate_limited"
 	CodeInvalidQuota          = "coding_invalid_quota"
 	CodeGateUnavailable       = "coding_gate_unavailable"
 	CodeResetUnavailable      = "coding_reset_unavailable"
@@ -80,9 +81,11 @@ var errorSemantics = map[string]ErrorSemantics{
 	Code5hWindowExhausted:     {Status: 429, Retryable: true, RetryAfterSeconds: 60},
 	CodeWeekWindowExhausted:   {Status: 429, Retryable: true, RetryAfterSeconds: 300},
 	CodeConcurrencyExhausted:  {Status: 429, Retryable: true, RetryAfterSeconds: 5},
-	CodeInvalidQuota:          {Status: 400, Retryable: false},
-	CodeGateUnavailable:       {Status: 503, Retryable: false},
-	CodeResetUnavailable:      {Status: 403, Retryable: false},
+	// 频控按 60 秒滑动窗口计数，实际 Retry-After 由准入闸门按最早成员到期时间覆盖。
+	CodeRateLimited:      {Status: 429, Retryable: true, RetryAfterSeconds: 10},
+	CodeInvalidQuota:     {Status: 400, Retryable: false},
+	CodeGateUnavailable:  {Status: 503, Retryable: false},
+	CodeResetUnavailable: {Status: 403, Retryable: false},
 }
 
 // ErrorSemanticsOf 返回错误码的 HTTP 语义；未知错误码返回 false。
@@ -98,6 +101,11 @@ const (
 	MinWindowSeconds          int64 = 60
 	MaxWindowSeconds          int64 = 366 * 24 * 60 * 60
 	MaxResetLimit                   = 100
+	// MaxRPMLimit 是每分钟请求上限（0 表示不限制）的合法上限。
+	MaxRPMLimit = 100000
+	// 模型白名单的条数上限与单条长度上限，避免配置行无限膨胀。
+	MaxModelPrefixes     = 200
+	MaxModelPrefixLength = 128
 )
 
 // Config 是一份 Coding Plan 配置的业务字段，不含持久化细节。
@@ -112,6 +120,8 @@ type Config struct {
 	WindowLongSeconds  int64
 	Concurrency        int
 	TokenLimit         int
+	// RPMLimit 是订阅级每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
+	RPMLimit int
 	// ResetLimit 是每次购买随订阅附带的窗口用量重置次数（0 表示不带）。
 	ResetLimit int
 }
@@ -206,6 +216,9 @@ func ValidateModelPrefixes(prefixes []string) error {
 	if len(prefixes) == 0 {
 		return errors.New("at least one model prefix is required")
 	}
+	if len(prefixes) > MaxModelPrefixes {
+		return fmt.Errorf("at most %d model prefixes are allowed", MaxModelPrefixes)
+	}
 	for _, prefix := range prefixes {
 		normalized := NormalizeModelName(prefix)
 		if normalized == "*" {
@@ -213,6 +226,9 @@ func ValidateModelPrefixes(prefixes []string) error {
 		}
 		if base, wildcard := strings.CutSuffix(normalized, "*"); wildcard && strings.TrimSpace(base) == "" {
 			return errors.New(`model prefix "*" would allow every model`)
+		}
+		if len([]rune(normalized)) > MaxModelPrefixLength {
+			return fmt.Errorf("model prefix must be %d characters or fewer", MaxModelPrefixLength)
 		}
 	}
 	return nil
@@ -251,6 +267,8 @@ func Validate(cfg Config) error {
 		return errors.New("concurrency limit must be at least 1")
 	case cfg.TokenLimit <= 0:
 		return errors.New("token limit must be at least 1")
+	case cfg.RPMLimit < 0 || cfg.RPMLimit > MaxRPMLimit:
+		return fmt.Errorf("requests per minute limit must be between 0 and %d", MaxRPMLimit)
 	case cfg.ResetLimit < 0:
 		return errors.New("reset limit cannot be negative")
 	case cfg.ResetLimit > MaxResetLimit:

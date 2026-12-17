@@ -87,6 +87,7 @@ function makeCatalog(
         coding_reset_limit: 0,
         coding_concurrency_limit: 4,
         coding_token_limit: 4,
+        coding_rpm_limit: 0,
         allow_balance_pay: true,
         supports_stripe: true,
         supports_creem: false,
@@ -258,10 +259,12 @@ describe('CodingPlanConsole', () => {
         coding_window_long_seconds: 604800,
         coding_concurrency_limit: 4,
         coding_token_limit: 4,
+        coding_rpm_limit: 0,
         coding_version: 'v1',
         window_5h_used: 500000,
         window_week_used: 1000000,
         concurrency_active: 1,
+        rpm_used: 0,
         reset_total: 0,
         reset_used: 0,
         reset_remaining: 0,
@@ -345,10 +348,12 @@ describe('CodingPlanConsole', () => {
           coding_window_long_seconds: 604800,
           coding_concurrency_limit: 4,
           coding_token_limit: 4,
+          coding_rpm_limit: 0,
           coding_version: 'v1',
           window_5h_used: 500000,
           window_week_used: 1000000,
           concurrency_active: 0,
+          rpm_used: 0,
           reset_total: 0,
           reset_used: 0,
           reset_remaining: 0,
@@ -406,10 +411,12 @@ describe('CodingPlanConsole', () => {
       coding_window_long_seconds: 604800,
       coding_concurrency_limit: 4,
       coding_token_limit: 4,
+      coding_rpm_limit: 0,
       coding_version: 'v1',
       window_5h_used: 500000,
       window_week_used: 1000000,
       concurrency_active: 1,
+      rpm_used: 0,
       reset_total: 0,
       reset_used: 0,
       reset_remaining: 0,
@@ -428,6 +435,7 @@ describe('CodingPlanConsole', () => {
       window_5h_used: 2000000,
       window_week_used: 4000000,
       concurrency_active: 2,
+      rpm_used: 0,
     }
     renderConsole(makeCatalog(), {
       enabled: true,
@@ -494,10 +502,12 @@ describe('CodingPlanConsole', () => {
       coding_window_long_seconds: 86400,
       coding_concurrency_limit: 4,
       coding_token_limit: 4,
+      coding_rpm_limit: 0,
       coding_version: 'v1',
       window_5h_used: 500000,
       window_week_used: 1000000,
       concurrency_active: 1,
+      rpm_used: 0,
       reset_total: 2,
       reset_used: 0,
       reset_remaining: 2,
@@ -538,5 +548,57 @@ describe('CodingPlanConsole', () => {
     await waitFor(() =>
       expect(resetCodingPlanSubscription).toHaveBeenCalledWith(9)
     )
+  })
+
+  it('shows the per-minute rate limit with live usage and in plan cards', async () => {
+    const user = userEvent.setup()
+    const catalog = makeCatalog()
+    catalog.plans = [{ ...catalog.plans[0], coding_rpm_limit: 60 }]
+    const current = {
+      user_subscription_id: 9,
+      plan_id: 1,
+      plan_title: 'Pro',
+      status: 'active',
+      amount_total: 120,
+      amount_used: 30,
+      start_time: 1700000000,
+      end_time: 1702592000,
+      coding_protocols: ['/v1/messages'],
+      coding_model_prefixes: ['claude-sonnet-*'],
+      coding_window_5h_quota: 6000000,
+      coding_window_week_quota: 22500000,
+      coding_window_short_seconds: 18000,
+      coding_window_long_seconds: 604800,
+      coding_concurrency_limit: 4,
+      coding_token_limit: 4,
+      coding_rpm_limit: 60,
+      coding_version: 'v1',
+      window_5h_used: 500000,
+      window_week_used: 1000000,
+      concurrency_active: 1,
+      rpm_used: 3,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(catalog, {
+      enabled: true,
+      display_name: 'Token Plan',
+      current,
+      subscriptions: [current],
+    })
+
+    expect(await screen.findByText('Requests per minute')).toBeInTheDocument()
+    expect(screen.getByText('3 / 60')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Sliding 60-second window. Requests above the limit return 429.'
+      )
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+    const label = await screen.findByText('Requests per minute')
+    expect(label.parentElement).toHaveTextContent('60')
   })
 })

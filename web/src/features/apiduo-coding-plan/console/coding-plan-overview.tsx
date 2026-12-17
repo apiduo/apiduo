@@ -24,6 +24,7 @@ import {
   Layers,
   RotateCcw,
   Timer,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -202,6 +203,33 @@ function ResetStrip(props: {
   )
 }
 
+function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
+  const { t } = useTranslation()
+  const { current } = props
+  return (
+    <div className='cs-reset'>
+      <div className='flex min-w-0 items-center gap-3'>
+        <span className='cs-reset-icon'>
+          <Zap className='size-4' aria-hidden />
+        </span>
+        <div className='min-w-0'>
+          <div className='cs-reset-title'>
+            {t('Requests per minute')}
+            <b>
+              {current.rpm_used} / {current.coding_rpm_limit}
+            </b>
+          </div>
+          <div className='cs-reset-note'>
+            {t(
+              'Sliding 60-second window. Requests above the limit return 429.'
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function SubscriptionOverview(props: {
   current: CodingPlanCurrentSubscription
   displayName: string
@@ -283,6 +311,10 @@ function SubscriptionOverview(props: {
         />
         <ConcurrencyCard current={current} />
       </div>
+
+      {current.coding_rpm_limit > 0 ? (
+        <RateLimitStrip current={current} />
+      ) : null}
 
       {current.reset_total > 0 ? (
         <ResetStrip current={current} onReset={props.onReset} />

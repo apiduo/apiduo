@@ -28,14 +28,20 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
 import {
+  getSubscriptionPayOrderStatus,
   paySubscriptionBalance,
   paySubscriptionCreem,
   paySubscriptionEpay,
   paySubscriptionStripe,
   paySubscriptionWaffoPancake,
 } from '@/features/subscriptions/api'
+import { OfficialQrPaymentDialog } from '@/features/wallet/components/dialogs/official-qr-payment-dialog'
 import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
-import type { PaymentMethod } from '@/features/wallet/types'
+import {
+  isMobileBrowser,
+  parseOfficialPaymentData,
+} from '@/features/wallet/lib'
+import type { OfficialQrPayment, PaymentMethod } from '@/features/wallet/types'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -68,6 +74,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   const { topupInfo } = useTopupInfo()
   const [paying, setPaying] = useState(false)
   const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
+  const [qrPayment, setQrPayment] = useState<OfficialQrPayment | null>(null)
 
   const plan = props.plan
   const selfQuery = useQuery({
@@ -93,6 +100,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   useEffect(() => {
     if (!open) {
       setSelectedEpayMethod('')
+      setQrPayment(null)
       return
     }
     if (epayMethods.length > 0) {
@@ -213,6 +221,42 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         plan_id: plan.id,
         payment_method: selectedEpayMethod,
       })
+      const official = parseOfficialPaymentData(res.data)
+      if (res.message === 'success' && official) {
+        if (official.pay_type === 'qr' && official.qr_code) {
+          let paymentName = selectedEpayMethod
+          if (selectedEpayMethod === 'alipay') {
+            paymentName = 'Alipay'
+          } else if (selectedEpayMethod === 'wxpay') {
+            paymentName = 'WeChat Pay'
+          }
+          setQrPayment({
+            tradeNo: official.trade_no,
+            provider: official.provider,
+            amount: official.amount,
+            qrCode: official.qr_code,
+            paymentName,
+          })
+          return
+        }
+        if (official.pay_type === 'redirect' && official.pay_url) {
+          toast.success(t('Redirecting to payment page...'))
+          if (isMobileBrowser()) {
+            window.location.href = official.pay_url
+          } else {
+            const opened = window.open(
+              official.pay_url,
+              '_blank',
+              'noopener,noreferrer'
+            )
+            if (!opened) {
+              window.location.href = official.pay_url
+            }
+          }
+          props.onOpenChange(false)
+          return
+        }
+      }
       if (res.message === 'success' && res.url) {
         const form = document.createElement('form')
         form.action = res.url
@@ -282,6 +326,26 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
               <CalendarClock className='h-3.5 w-3.5' />
               {formatCodingPlanDuration(plan, t)}
             </span>
+          </div>
+          <div className='flex items-center justify-between'>
+            <span className='text-muted-foreground text-sm'>
+              {t('Concurrency limit')}
+            </span>
+            <span className='text-sm'>{plan.coding_concurrency_limit}</span>
+          </div>
+          {plan.coding_rpm_limit > 0 ? (
+            <div className='flex items-center justify-between'>
+              <span className='text-muted-foreground text-sm'>
+                {t('Requests per minute')}
+              </span>
+              <span className='text-sm'>{plan.coding_rpm_limit}</span>
+            </div>
+          ) : null}
+          <div className='flex items-center justify-between'>
+            <span className='text-muted-foreground text-sm'>
+              {t('Token limit')}
+            </span>
+            <span className='text-sm'>{plan.coding_token_limit}</span>
           </div>
           <Separator />
           <div className='flex items-center justify-between'>
@@ -388,6 +452,18 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           </div>
         )}
       </div>
+
+      <OfficialQrPaymentDialog
+        payment={qrPayment}
+        queryStatus={getSubscriptionPayOrderStatus}
+        onClose={() => {
+          setQrPayment(null)
+          props.onOpenChange(false)
+        }}
+        onPaid={() => {
+          void props.onPurchased?.()
+        }}
+      />
     </Dialog>
   )
 }

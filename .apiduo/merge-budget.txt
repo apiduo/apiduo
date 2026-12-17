@@ -570,7 +570,12 @@ deleted	5500
 #     + SystemConfig 字段与默认值（既有块内 +3 行）。
 #   展示格式化由落地页/控制台/购买弹窗改用自有 hook（自有文件），不动上游 currency.ts / format.ts。
 #   实测合计：346 / 1240 / 17289 / 5500。
+# 2026-12-18：Token Plan 每分钟请求上限（RPM 滑动窗口）与模型白名单选择器。
+#   上游文件仅 model/subscription.go 在既有 APIDUO 块内 +5 行（两处字段与注释、购后快照复制）；
+#   其余（pkg/apiduo/codingplan、model/apiduo_coding_plan*.go、controller/apiduo_coding*.go、
+#   web/src/features/apiduo-coding-plan/**、web/src/i18n/apiduo/*.json）均为自有文件，不计。
+#   实测合计：346 / 1240 / 17294 / 5500。
 files	346
 blocks	1240
-added	17289
+added	17294
 deleted	5500

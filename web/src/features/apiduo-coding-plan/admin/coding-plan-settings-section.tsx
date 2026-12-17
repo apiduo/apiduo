@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, RotateCcw, Save } from 'lucide-react'
+import { Plus, RotateCcw, Save, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -51,12 +51,17 @@ import {
 import {
   DURATION_UNITS,
   FALLBACK_PROTOCOL_OPTIONS,
+  MAX_MODEL_PREFIX_LENGTH,
+  MAX_MODEL_PREFIXES,
   MAX_RESET_LIMIT,
+  MAX_RPM_LIMIT,
   WINDOW_UNITS,
   buildUpdatePayload,
   draftFromPlan,
   draftLongWindowSeconds,
   draftShortWindowSeconds,
+  modelCoveredByPrefixes,
+  parseModelPrefixes,
   serializeDraft,
   validateCodingPlanDraft,
   type CodingPlanDraft,
@@ -70,6 +75,10 @@ import type {
 
 /** Stable empty list so memo dependencies do not change on every render. */
 const NO_PLANS: CodingPlanView[] = []
+const NO_MODEL_OPTIONS: string[] = []
+
+/** 单次最多渲染的可选模型数：目录很大时避免一次铺满 DOM，仍可通过搜索缩小范围。 */
+const MAX_VISIBLE_MODEL_OPTIONS = 60
 
 /** 展示币种提交体：只带当前模式有效的字段，便于脏检查与后端规范化对齐。 */
 function currencyPayload(
@@ -177,6 +186,7 @@ export function CodingPlanSettingsSection() {
     useState<CodingPlanCurrencySetting | null>(null)
   const [brandingDraft, setBrandingDraft] =
     useState<CodingPlanSiteBranding | null>(null)
+  const [modelSearch, setModelSearch] = useState('')
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === selectedId) ?? plans[0] ?? null,
     [plans, selectedId]
@@ -217,6 +227,18 @@ export function CodingPlanSettingsSection() {
     )
     return [...base, ...extras]
   }, [data?.protocol_options, draft?.protocols])
+
+  const modelOptions = data?.model_options ?? NO_MODEL_OPTIONS
+  const activePrefixes = draft ? parseModelPrefixes(draft.prefixesText) : []
+  const normalizedModelSearch = modelSearch.trim().toLowerCase()
+  const addableModels = modelOptions
+    .filter((name) => !modelCoveredByPrefixes(activePrefixes, name))
+    .filter(
+      (name) =>
+        !normalizedModelSearch ||
+        name.toLowerCase().includes(normalizedModelSearch)
+    )
+    .slice(0, MAX_VISIBLE_MODEL_OPTIONS)
 
   const savedDisplayName = data?.display_name ?? 'Token Plan'
   const displayNameValue = displayNameDraft ?? savedDisplayName
@@ -423,6 +445,21 @@ export function CodingPlanSettingsSection() {
   const patchDraft = (patch: Partial<CodingPlanDraft>) => {
     if (!draft || !activePlanKey) return
     setDraftState({ key: activePlanKey, value: { ...draft, ...patch } })
+  }
+
+  const addModelPrefix = (prefix: string) => {
+    if (!draft) return
+    const next = parseModelPrefixes(`${draft.prefixesText}\n${prefix}`)
+    patchDraft({ prefixesText: next.join('\n') })
+  }
+
+  const removeModelPrefix = (prefix: string) => {
+    if (!draft) return
+    patchDraft({
+      prefixesText: parseModelPrefixes(draft.prefixesText)
+        .filter((item) => item !== prefix)
+        .join('\n'),
+    })
   }
 
   const handleSave = () => {
@@ -695,7 +732,7 @@ export function CodingPlanSettingsSection() {
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <p className='text-muted-foreground max-w-prose text-sm'>
             {t(
-              'Configure subscription plans as Coding Plans: protocol allowlist, model prefix allowlist, 5h and weekly quota windows, concurrency slots and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
+              'Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
             )}
           </p>
           <Button
@@ -1032,6 +1069,26 @@ export function CodingPlanSettingsSection() {
                 <Label htmlFor='coding-plan-prefixes'>
                   {t('Model prefix allowlist')}
                 </Label>
+                {activePrefixes.length > 0 ? (
+                  <div className='flex flex-wrap gap-1.5'>
+                    {activePrefixes.map((prefix) => (
+                      <span
+                        key={prefix}
+                        className='bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs'
+                      >
+                        <span className='truncate'>{prefix}</span>
+                        <button
+                          type='button'
+                          aria-label={t('Remove {{name}}', { name: prefix })}
+                          className='text-muted-foreground hover:text-foreground shrink-0'
+                          onClick={() => removeModelPrefix(prefix)}
+                        >
+                          <X className='size-3' />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <Textarea
                   id='coding-plan-prefixes'
                   rows={7}
@@ -1044,9 +1101,54 @@ export function CodingPlanSettingsSection() {
                 />
                 <p className='text-muted-foreground text-xs'>
                   {t(
-                    'One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive.'
+                    'One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.',
+                    {
+                      count: MAX_MODEL_PREFIXES,
+                      length: MAX_MODEL_PREFIX_LENGTH,
+                    }
                   )}
                 </p>
+                {modelOptions.length > 0 ? (
+                  <div className='space-y-2 rounded-lg border p-3'>
+                    <div className='space-y-0.5'>
+                      <Label
+                        htmlFor='coding-plan-model-search'
+                        className='text-sm'
+                      >
+                        {t('Available models')}
+                      </Label>
+                      <p className='text-muted-foreground text-xs'>
+                        {t(
+                          'Pick from the site model catalog to add exact model names to the allowlist.'
+                        )}
+                      </p>
+                    </div>
+                    <Input
+                      id='coding-plan-model-search'
+                      type='search'
+                      placeholder={t('Search models')}
+                      value={modelSearch}
+                      onChange={(event) => setModelSearch(event.target.value)}
+                    />
+                    <div className='flex max-h-40 flex-wrap gap-1.5 overflow-y-auto'>
+                      {addableModels.map((name) => (
+                        <button
+                          key={name}
+                          type='button'
+                          className='bg-background hover:bg-muted rounded-md border px-2 py-0.5 font-mono text-xs'
+                          onClick={() => addModelPrefix(name)}
+                        >
+                          {name}
+                        </button>
+                      ))}
+                      {addableModels.length === 0 ? (
+                        <span className='text-muted-foreground text-xs'>
+                          {t('No models left to add.')}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
               <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
@@ -1103,6 +1205,14 @@ export function CodingPlanSettingsSection() {
                   onChange={(value) => patchDraft({ tokenLimit: value })}
                 />
                 <NumberField
+                  id='coding-plan-rpm-limit'
+                  label={t('Rate limit (per minute)')}
+                  value={draft.rpmLimit}
+                  min={0}
+                  max={MAX_RPM_LIMIT}
+                  onChange={(value) => patchDraft({ rpmLimit: value })}
+                />
+                <NumberField
                   id='coding-plan-reset-limit'
                   label={t('Included resets')}
                   value={draft.resetLimit}
@@ -1113,7 +1223,7 @@ export function CodingPlanSettingsSection() {
               </div>
               <p className='text-muted-foreground -mt-2 text-xs'>
                 {t(
-                  'Window resets included with each purchase. Admins can also grant extra reset credits to a subscription.'
+                  'Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.'
                 )}
               </p>
 

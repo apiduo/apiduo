@@ -292,6 +292,7 @@ func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
 		WindowLongSeconds:  plan.CodingWindowLongSeconds,
 		Concurrency:        plan.CodingConcurrencyLimit,
 		TokenLimit:         plan.CodingTokenLimit,
+		RPMLimit:           plan.CodingRPMLimit,
 		ResetLimit:         plan.CodingResetLimit,
 	}))
 }
@@ -374,6 +375,7 @@ func CodingConfigFromPlan(plan *SubscriptionPlan) codingplan.Config {
 		WindowLongSeconds:  plan.CodingWindowLongSeconds,
 		Concurrency:        plan.CodingConcurrencyLimit,
 		TokenLimit:         plan.CodingTokenLimit,
+		RPMLimit:           plan.CodingRPMLimit,
 		ResetLimit:         plan.CodingResetLimit,
 	}
 }
@@ -400,6 +402,7 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_reset_limit", "`coding_reset_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_rpm_limit", "`coding_rpm_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
 			{"coding_version", "`coding_version` varchar(32) DEFAULT ''"},
@@ -420,6 +423,7 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_last_reset_at", "`coding_last_reset_at` bigint NOT NULL DEFAULT 0"},
 			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_rpm_limit", "`coding_rpm_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
 			{"coding_version", "`coding_version` varchar(32) DEFAULT ''"},

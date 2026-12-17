@@ -823,6 +823,18 @@
     "Inherit": "Kế thừa",
     "Show badge": "Hiện huy hiệu",
     "Hide badge": "Ẩn huy hiệu",
-    "Inherit site value": "Kế thừa thiết lập trang"
+    "Inherit site value": "Kế thừa thiết lập trang",
+    "Rate limit (per minute)": "Giới hạn tần suất (mỗi phút)",
+    "Sliding 60-second window. Requests above the limit return 429.": "Cửa sổ trượt 60 giây. Yêu cầu vượt giới hạn trả về 429.",
+    "Available models": "Mô hình khả dụng",
+    "Pick from the site model catalog to add exact model names to the allowlist.": "Chọn từ danh mục mô hình của trang để thêm tên mô hình chính xác vào danh sách cho phép.",
+    "No models left to add.": "Không còn mô hình nào để thêm.",
+    "Remove {{name}}": "Xóa {{name}}",
+    "Requests per minute limit must be between 0 and 100000": "Giới hạn yêu cầu mỗi phút phải từ 0 đến 100000",
+    "At most 200 model prefixes are allowed": "Cho phép tối đa 200 tiền tố mô hình",
+    "Model prefix must be 128 characters or fewer": "Tiền tố mô hình phải có tối đa 128 ký tự",
+    "One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.": "Mỗi dòng một tiền tố. * ở cuối nghĩa là khớp theo tiền tố; không có * thì phải khớp chính xác. Không phân biệt chữ hoa chữ thường. Tối đa {{count}} mục, mỗi mục tối đa {{length}} ký tự.",
+    "Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.": "Số lần đặt lại cửa sổ đi kèm mỗi lần mua. Quản trị viên cũng có thể tặng thêm lượt đặt lại cho một gói đăng ký. Giới hạn tần suất là giới hạn yêu cầu trượt 60 giây cho mỗi gói đăng ký; 0 nghĩa là không giới hạn.",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Cấu hình gói đăng ký thành Coding Plan: danh sách giao thức, danh sách mô hình, cửa sổ hạn mức 5 giờ và hàng tuần, khe đồng thời, giới hạn yêu cầu mỗi phút và giới hạn mã thông báo. Lưu chỉ ảnh hưởng đến lượt mua mới; các gói đăng ký hiện có giữ nguyên ảnh chụp tại thời điểm mua."
   }
 }

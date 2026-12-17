@@ -34,6 +34,8 @@ type CodingPlanAdminView struct {
 	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
 	CodingTokenLimit       int      `json:"coding_token_limit"`
+	// 每分钟请求上限（0 表示不限制）。
+	CodingRPMLimit int `json:"coding_rpm_limit"`
 	// 两个滚动窗口的时长（秒）；0 值在视图里按默认 5h / 7d 展示。
 	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds"`
 	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds"`
@@ -71,6 +73,7 @@ func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
 		CodingTokenLimit:         plan.CodingTokenLimit,
+		CodingRPMLimit:           plan.CodingRPMLimit,
 		CodingWindowShortSeconds: shortSeconds,
 		CodingWindowLongSeconds:  longSeconds,
 		CodingResetLimit:         plan.CodingResetLimit,
@@ -203,6 +206,7 @@ type CodingPlanPublicView struct {
 	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
 	CodingTokenLimit         int      `json:"coding_token_limit"`
+	CodingRPMLimit           int      `json:"coding_rpm_limit"`
 	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
 	CodingWindowLongSeconds  int64    `json:"coding_window_long_seconds"`
 	CodingResetLimit         int      `json:"coding_reset_limit"`
@@ -239,6 +243,7 @@ type CodingPlanCurrentView struct {
 	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
 	CodingTokenLimit       int      `json:"coding_token_limit"`
+	CodingRPMLimit         int      `json:"coding_rpm_limit"`
 	CodingVersion          string   `json:"coding_version"`
 	// 窗口已用字段沿用历史命名：window_5h_used = 短窗已用，window_week_used = 长窗已用。
 	Window5hUsed   int64 `json:"window_5h_used"`
@@ -247,6 +252,8 @@ type CodingPlanCurrentView struct {
 	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds"`
 	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds"`
 	ConcurrencyActive        int   `json:"concurrency_active"`
+	// 本分钟已发生的请求数（滑动 60 秒窗口）。
+	RPMUsed int `json:"rpm_used"`
 	// 窗口用量重置次数（活动赠送或购买附带）。
 	ResetTotal     int   `json:"reset_total"`
 	ResetUsed      int   `json:"reset_used"`
@@ -292,6 +299,7 @@ func UserListCodingPlans(c *gin.Context) {
 				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
 				CodingTokenLimit:         plan.CodingTokenLimit,
+				CodingRPMLimit:           plan.CodingRPMLimit,
 				CodingWindowShortSeconds: shortSeconds,
 				CodingWindowLongSeconds:  longSeconds,
 				CodingResetLimit:         plan.CodingResetLimit,
@@ -343,12 +351,14 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription) CodingPlanCurrentVi
 		CodingWindowWeekQuota:    sub.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   sub.CodingConcurrencyLimit,
 		CodingTokenLimit:         sub.CodingTokenLimit,
+		CodingRPMLimit:           sub.CodingRPMLimit,
 		CodingWindowShortSeconds: shortSeconds,
 		CodingWindowLongSeconds:  longSeconds,
 		CodingVersion:            sub.CodingVersion,
 		Window5hUsed:             usage.Window5hUsed,
 		WindowWeekUsed:           usage.WindowWeekUsed,
 		ConcurrencyActive:        usage.ConcurrencyActive,
+		RPMUsed:                  usage.RPMUsed,
 		ResetTotal:               sub.CodingResetTotal,
 		ResetUsed:                sub.CodingResetUsed,
 		ResetRemaining:           sub.CodingResetRemaining(),
@@ -559,8 +569,21 @@ func AdminListCodingPlans(c *gin.Context) {
 		"display_currency": model.GetCodingPlanCurrencySetting(),
 		"site_branding":    model.GetCodingPlanSiteBranding(),
 		"protocol_options": codingplan.AllProtocols,
+		"model_options":    codingPlanModelOptions(),
 		"plans":            views,
 	})
+}
+
+// codingPlanModelOptions 返回配置页可一键选择的站点在售模型名（fail-soft：为空时配置页只显示手填前缀框）。
+func codingPlanModelOptions() []string {
+	names, err := model.ListSellableModelNames()
+	if err != nil || names == nil {
+		if err != nil {
+			common.SysLog(common.LogText("failed to load model options for Coding Plan admin: %s", err.Error()))
+		}
+		return []string{}
+	}
+	return names
 }
 
 type updateCodingPlanSettingsRequest struct {
@@ -626,6 +649,7 @@ type updateCodingPlanRequest struct {
 	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
 	CodingTokenLimit       int      `json:"coding_token_limit"`
+	CodingRPMLimit         int      `json:"coding_rpm_limit"`
 	// 以下为销售配置；Enabled 省略时保持库中当前上架状态。
 	Enabled               *bool  `json:"enabled"`
 	SortOrder             int    `json:"sort_order"`
@@ -814,6 +838,7 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		WindowLongSeconds:  longSeconds,
 		Concurrency:        req.CodingConcurrencyLimit,
 		TokenLimit:         req.CodingTokenLimit,
+		RPMLimit:           req.CodingRPMLimit,
 		ResetLimit:         resetLimit,
 	})
 	if err := codingplan.Validate(cfg); err != nil {
@@ -899,6 +924,7 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		"coding_reset_limit":          cfg.ResetLimit,
 		"coding_concurrency_limit":    cfg.Concurrency,
 		"coding_token_limit":          cfg.TokenLimit,
+		"coding_rpm_limit":            cfg.RPMLimit,
 		"coding_version":              newCodingPlanVersion(),
 		"updated_at":                  now,
 	}

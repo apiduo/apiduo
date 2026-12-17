@@ -815,6 +815,18 @@
     "Inherit": "Inherit",
     "Show badge": "Show badge",
     "Hide badge": "Hide badge",
-    "Inherit site value": "Inherit site value"
+    "Inherit site value": "Inherit site value",
+    "Rate limit (per minute)": "Rate limit (per minute)",
+    "Sliding 60-second window. Requests above the limit return 429.": "Sliding 60-second window. Requests above the limit return 429.",
+    "Available models": "Available models",
+    "Pick from the site model catalog to add exact model names to the allowlist.": "Pick from the site model catalog to add exact model names to the allowlist.",
+    "No models left to add.": "No models left to add.",
+    "Remove {{name}}": "Remove {{name}}",
+    "Requests per minute limit must be between 0 and 100000": "Requests per minute limit must be between 0 and 100000",
+    "At most 200 model prefixes are allowed": "At most 200 model prefixes are allowed",
+    "Model prefix must be 128 characters or fewer": "Model prefix must be 128 characters or fewer",
+    "One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.": "One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.",
+    "Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.": "Window resets included with each purchase. Admins can also grant extra reset credits to a subscription. Rate limit is a sliding 60-second request cap per subscription; 0 means unlimited.",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time."
   }
 }

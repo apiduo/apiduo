@@ -173,6 +173,14 @@ function PlanCard(props: {
               {t('Token limit')}: <b>{plan.coding_token_limit}</b>
             </span>
           </li>
+          {plan.coding_rpm_limit > 0 ? (
+            <li>
+              <Check aria-hidden='true' />
+              <span>
+                {t('Requests per minute')}: <b>{plan.coding_rpm_limit}</b>
+              </span>
+            </li>
+          ) : null}
           {plan.coding_reset_limit > 0 ? (
             <li>
               <Check aria-hidden='true' />
