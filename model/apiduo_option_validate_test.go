@@ -13,7 +13,7 @@ import (
 // 线上实测：批量接口对任何键名都回 200 并落库，拼错的键名同样「保存成功」。
 func TestOptionKeyWritableRejectsUnknown(t *testing.T) {
 	old := common.OptionMap
-	common.OptionMap = map[string]string{"SystemName": "apiduo", "LoginTheme": "aurora"}
+	common.OptionMap = map[string]string{"SystemName": "apiduo"}
 	t.Cleanup(func() { common.OptionMap = old })
 
 	if !OptionKeyWritable("SystemName") {
@@ -45,7 +45,19 @@ func TestOptionKeyWritableRejectsUnknown(t *testing.T) {
 
 func TestValidateApiduoOptionValue(t *testing.T) {
 	ok := []struct{ key, val string }{
-		{"LoginTheme", "aurora"},
+		{"apiduo_appearance_setting.template", "classic"},
+		{"apiduo_appearance_setting.template", "neon"},
+		{"apiduo_appearance_setting.template", "glass"},
+		{"apiduo_appearance_setting.template", "swiss"},
+		{"apiduo_appearance_setting.template", "tech-aurora"},
+		{"apiduo_appearance_setting.template", "hud"},
+		{"apiduo_appearance_setting.template", "terminal"},
+		{"apiduo_appearance_setting.template", "bento"},
+		{"apiduo_appearance_setting.template", "brutal"},
+		{"apiduo_appearance_setting.template", "y2k"},
+		{"apiduo_appearance_setting.template", "enterprise"},
+		{"apiduo_appearance_setting.template", "christmas"},
+		{"apiduo_appearance_setting.template", "new-year"},
 		{"apiduo_appearance_setting.style", "sheen"},
 		{"apiduo_appearance_setting.color", "#16a34a"},
 		{"apiduo_appearance_setting.speed_ms", "3800"},
@@ -53,6 +65,19 @@ func TestValidateApiduoOptionValue(t *testing.T) {
 		{"apiduo_appearance_setting.tail_deg", "120"},
 		{"apiduo_appearance_setting.holiday", ""},
 		{"apiduo_appearance_setting.holiday", "2026-02-17"},
+		{"apiduo_appearance_setting.login_slogan", ""},
+		{"apiduo_appearance_setting.login_slogan", "万模归一，API 直达"},
+		{"apiduo_appearance_setting.login_subtitle", "多供应商 · 多渠道 · 多模型聚合"},
+		{"apiduo_appearance_setting.login_domain_slogan", "一个 API，就是 AAPI"},
+		{"apiduo_appearance_setting.login_domain", "aapi.cn"},
+		{"apiduo_appearance_setting.login_domain_url", ""},
+		{"apiduo_appearance_setting.login_domain_url", "https://aapi.cn"},
+		{"apiduo_appearance_setting.login_domain_enabled", "true"},
+		{"apiduo_appearance_setting.login_domain_enabled", "false"},
+		{"apiduo_appearance_setting.login_domain_rules", ""},
+		{"apiduo_appearance_setting.login_domain_rules", "[]"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn","slogan":"万模归一，API 直达","domain_slogan":"一个 API，就是 AAPI","domain_label":"aapi.cn","domain_url":"https://aapi.cn","domain_enabled":true}]`},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"*.example.com","subtitle":"子域副标题"}]`},
 		{"observability_setting.metadata_sample_rate", "0"},
 		{"observability_setting.content_sample_rate", "100"},
 		{"observability_setting.timezone", "Asia/Shanghai"},
@@ -91,13 +116,29 @@ func TestValidateApiduoOptionValue(t *testing.T) {
 	}
 
 	bad := []struct{ key, val, want string }{
-		{"LoginTheme", "neon-unknown", "登录页风格"},
+		{"apiduo_appearance_setting.template", "neon-unknown", "界面模板"},
 		{"apiduo_appearance_setting.style", "glitter", "外观预设"},
 		{"apiduo_appearance_setting.color", "green", "#RRGGBB"},
 		{"apiduo_appearance_setting.speed_ms", "999999", "超出范围"},
 		{"apiduo_appearance_setting.ring_px", "0.1", "超出范围"},
 		{"apiduo_appearance_setting.tail_deg", "400", "超出范围"},
 		{"apiduo_appearance_setting.holiday", "2026/02/17", "YYYY-MM-DD"},
+		{"apiduo_appearance_setting.login_slogan", strings.Repeat("长", 61), "不能超过 60 个字符"},
+		{"apiduo_appearance_setting.login_subtitle", strings.Repeat("长", 121), "不能超过 120 个字符"},
+		{"apiduo_appearance_setting.login_domain_slogan", "第一行\n第二行", "不能包含换行"},
+		{"apiduo_appearance_setting.login_domain", strings.Repeat("a", 65), "不能超过 64 个字符"},
+		{"apiduo_appearance_setting.login_domain_url", "javascript:alert(1)", "http(s)"},
+		{"apiduo_appearance_setting.login_domain_url", "aapi.cn", "http(s)"},
+		{"apiduo_appearance_setting.login_domain_enabled", "yes", "true 或 false"},
+		{"apiduo_appearance_setting.login_domain_rules", "not json", "域名映射格式不合法"},
+		{"apiduo_appearance_setting.login_domain_rules", `{"host":"aapi.cn"}`, "域名映射格式不合法"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn","slogn":"typo"}]`, "unknown field"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"bad host"}]`, "主机名不合法"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn"},{"host":"AAPI.CN"}]`, "主机名重复"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn","domain_enabled":"yes"}]`, "格式不合法"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn","domain_url":"javascript:alert(1)"}]`, "域名链接必须是 http(s)"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn","slogan":"` + strings.Repeat("长", 61) + `"}]`, "主 Slogan"},
+		{"apiduo_appearance_setting.login_domain_rules", `[{"host":"aapi.cn` + string(rune('\n')) + `"}]`, "域名映射格式不合法"},
 		{"observability_setting.metadata_sample_rate", "999", "超出范围"},
 		{"observability_setting.timezone", "Asia Shanghai", "时区名不合法"},
 		{"artifact_storage_setting.endpoint", "ftp://x", "http(s)"},

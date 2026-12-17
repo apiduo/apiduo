@@ -16,10 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
+import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { NavLinkItem } from '@/components/layout/components/nav-link-item'
+import { apiduoAppearanceQueryOptions } from '@/features/apiduo-appearance/hooks'
 import { TermsFooter } from '@/features/auth/components/terms-footer'
 // APIDUO:signup-guard:BEGIN
 import { registrationAvailability } from '@/features/auth/lib/registration-availability'
@@ -28,8 +31,9 @@ import { UserAuthForm } from '@/features/auth/sign-in/components/user-auth-form'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
+import { APIDUO_LOGIN_SLOGAN, resolveLoginSlogan } from './slogan'
+
 import './skins.css'
-import { readSkinOverride, resolveLoginSkin } from './skin'
 
 /** 官网一致的三方列表，纯展示，不参与任何登录逻辑。 */
 const MODEL_NAMES = [
@@ -40,6 +44,128 @@ const MODEL_NAMES = [
   'Qwen',
   'Grok',
   'Mistral',
+]
+
+type ModalityKey = 'text' | 'image' | 'video'
+
+interface ModalityGroup {
+  key: ModalityKey
+  labelKey: 'Text' | 'Image' | 'Video'
+  code: string
+  models: string[]
+}
+
+/** 右侧模型列：文本 / 图片 / 视频三模态各 4 个代表模型，纯展示。 */
+const MODALITY_GROUPS: readonly ModalityGroup[] = [
+  {
+    key: 'text',
+    labelKey: 'Text',
+    code: 'TXT',
+    models: ['GPT-5.2', 'Claude', 'Gemini', 'DeepSeek'],
+  },
+  {
+    key: 'image',
+    labelKey: 'Image',
+    code: 'IMG',
+    models: ['GPT Image', 'Seedream', 'FLUX', 'Midjourney'],
+  },
+  {
+    key: 'video',
+    labelKey: 'Video',
+    code: 'VID',
+    models: ['Sora 2', 'Veo 3', 'Seedance', 'Kling'],
+  },
+]
+
+/**
+ * 出站落点按右侧列几何计算（CSS：每组 = 18 标题 + 6 间距 + 4×24.5 胶囊 + 3×6 间隙
+ * = 140 高，组距 16，胶囊中心距 30.5）。viewBox 中心 450 对应布局垂直中心；
+ * 调整 skins.css 的 .al-modality / .al-models 尺寸时同步这里。
+ */
+const FLOW_CENTER_Y = 450
+const MODALITY_STRIDE = 156
+const CHIP_STRIDE = 30.5
+const CHIP_OFFSET = -34
+
+/**
+ * 背景聚合网络连线（viewBox 1440×900，中心 720,450）。
+ * 左侧 7 条入站曲线对准供应商胶囊列，右侧 12 条出站曲线按文本 / 图片 / 视频
+ * 三组对准模型胶囊列；每条路径同时驱动一个沿路径运动的数据包光点。
+ */
+const INBOUND_ROUTES = MODEL_NAMES.map((name, index) => {
+  const y = FLOW_CENTER_Y + (index - 3) * 36
+  return {
+    key: `in-${name}`,
+    tone: 'in' as const,
+    d: `M 190 ${y} C 400 ${y} 500 450 720 450`,
+    dur: `${4.6 + index * 0.32}s`,
+    begin: `${-index * 0.62}s`,
+  }
+})
+
+const OUTBOUND_ROUTES = MODALITY_GROUPS.flatMap((group, groupIndex) =>
+  group.models.map((name, index) => {
+    const y =
+      FLOW_CENTER_Y +
+      (groupIndex - 1) * MODALITY_STRIDE +
+      CHIP_OFFSET +
+      index * CHIP_STRIDE
+    return {
+      key: `out-${group.key}-${name}`,
+      tone: group.key,
+      d: `M 720 450 C 940 450 1040 ${y} 1250 ${y}`,
+      dur: `${4.2 + groupIndex * 0.42 + index * 0.18}s`,
+      begin: `${-0.3 - (groupIndex * 0.7 + index * 0.34)}s`,
+    }
+  })
+)
+
+const FLOW_ROUTES = [...INBOUND_ROUTES, ...OUTBOUND_ROUTES]
+
+/** 三种模态的小图标，只做类别提示，不参与布局。 */
+function ModalityIcon({ kind }: { kind: ModalityKey }) {
+  if (kind === 'image') {
+    return (
+      <svg viewBox='0 0 12 12' aria-hidden='true'>
+        <rect x='1.4' y='2' width='9.2' height='8' rx='1.6' />
+        <circle cx='8.3' cy='4.8' r='0.9' />
+        <path d='M1.8 8.6 4 6.5l1.8 1.6L7.3 6.7l2.9 2.5' />
+      </svg>
+    )
+  }
+  if (kind === 'video') {
+    return (
+      <svg viewBox='0 0 12 12' aria-hidden='true'>
+        <rect x='1.4' y='2.6' width='9.2' height='6.8' rx='1.6' />
+        <path d='M5 4.8 7.6 6 5 7.2Z' fill='currentColor' stroke='none' />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox='0 0 12 12' aria-hidden='true'>
+      <path d='M2.4 3.4h7.2M2.4 6h7.2M2.4 8.6h4.4' />
+    </svg>
+  )
+}
+
+/** 稀疏星点（top%, left%），纯装饰。 */
+const STARS: ReadonlyArray<readonly [number, number]> = [
+  [7, 11],
+  [13, 79],
+  [21, 33],
+  [28, 90],
+  [35, 6],
+  [42, 61],
+  [49, 22],
+  [56, 92],
+  [63, 47],
+  [70, 16],
+  [76, 72],
+  [82, 36],
+  [88, 83],
+  [93, 9],
+  [18, 51],
+  [69, 29],
 ]
 
 function documentationHref(value: unknown): string | undefined {
@@ -57,12 +183,18 @@ function documentationHref(value: unknown): string | undefined {
 /**
  * apiduo 登录页。
  *
- * 结构上只有一份 DOM，六套皮肤靠根节点的 `data-login-skin` 换 `skins.css` 里的
- * 一组变量与少量结构性覆盖。表单本身仍然是上游的 `UserAuthForm`——登录牵扯
- * 二次验证、通行密钥、Turnstile、协议同意，重写这些换视觉不划算，皮肤只负责
- * 壳与控件观感。
+ * 居中单栏 + 深空藏蓝/青绿玻璃卡片（参考 tokenhublink.cn 登录页）；背景层是
+ * 不占布局高度的聚合网络：7 个供应商胶囊 → 中心轨道 hub → 文本 / 图片 /
+ * 视频三模态共 12 个模型胶囊，带虚线流动与沿路径运动的数据包光点。
+ * 主 Slogan「万模归一，API 直达」收认知，副行域名 Slogan「一个 API，就是
+ * AAPI」+ aapi.cn 收记忆。三段文案都可在「界面模板」里按站点改写（留空用
+ * 内置多语言默认值），还可按访问域名配覆盖规则（精确主机或 *.通配），由
+ * slogan.ts 按 window.location.hostname 解析。
  *
- * 皮肤来源优先级：`?theme=`（预览）> `/api/status` 的 `login_theme` > aurora。
+ * 颜色与观感全部来自 skins.css 的 --al-* 令牌；站点模板由 styles/apiduo-tech.css
+ * 把 --al-* 接到各模板的 --ap-* 色板（classic 固定为深空藏蓝 + 青绿）。
+ * 表单本身仍然是上游的 UserAuthForm——登录牵扯二次验证、通行密钥、Turnstile、
+ * 协议同意，重写这些换视觉不划算，样式只负责壳与控件观感。
  */
 export function ApiduoSignIn() {
   const { t } = useTranslation()
@@ -70,45 +202,125 @@ export function ApiduoSignIn() {
   const { status } = useStatus()
   const { systemName, logo, loading } = useSystemConfig()
   const docsLink = documentationHref(status?.docs_link)
-
-  // `login_theme` 是新字段，上游的 SystemStatus 类型里没有，这里就地取窄类型，
-  // 避免为一个可选字段去改上游的类型声明。
-  const configured = status as
-    | { login_theme?: string; data?: { login_theme?: string } }
-    | null
-    | undefined
-  const skin = resolveLoginSkin(
-    configured?.login_theme ?? configured?.data?.login_theme,
-    readSkinOverride()
+  // Shares the ['apiduo-appearance'] cache entry with ApiduoSiteTemplate at the
+  // root, so this adds no request: the operator's copy overrides (if any) are
+  // already on the way for the site template.
+  const { data: appearanceData } = useQuery(apiduoAppearanceQueryOptions)
+  const copy = resolveLoginSlogan(
+    appearanceData?.data,
+    {
+      slogan: t(APIDUO_LOGIN_SLOGAN.sloganKey),
+      subtitle: t(APIDUO_LOGIN_SLOGAN.subtitleKey),
+      domainSlogan: t(APIDUO_LOGIN_SLOGAN.domainSloganKey),
+      domain: APIDUO_LOGIN_SLOGAN.domain,
+    },
+    typeof window === 'undefined' ? undefined : window.location.hostname
   )
+  const badge = copy.badge
 
   return (
-    <div
-      className='apiduo-login'
-      data-login-skin={skin}
-      data-apiduo='login-skin'
-    >
+    <div className='apiduo-login' data-apiduo='login-skin'>
       <div className='al-bg' aria-hidden='true'>
         <div className='al-bg__orb al-bg__orb--a' />
         <div className='al-bg__orb al-bg__orb--b' />
         <div className='al-bg__orb al-bg__orb--c' />
         <div className='al-bg__grid' />
-        <div className='al-bg__floor' />
         <div className='al-bg__vig' />
+        {STARS.map(([top, left], index) => (
+          <i
+            className='al-star'
+            key={`${top}-${left}`}
+            style={{
+              top: `${top}%`,
+              left: `${left}%`,
+              animationDelay: `${-index * 0.9}s`,
+            }}
+          />
+        ))}
+      </div>
+
+      <div className='al-flow' aria-hidden='true'>
+        <div className='al-flow__stage'>
+          <div className='al-flow__providers'>
+            {MODEL_NAMES.map((name, index) => (
+              <span
+                className='al-provider'
+                key={name}
+                style={{ '--al-i': index } as CSSProperties}
+              >
+                <i>{name.slice(0, 2).toUpperCase()}</i>
+                <b>{name}</b>
+                <em />
+              </span>
+            ))}
+          </div>
+
+          <div className='al-models'>
+            {MODALITY_GROUPS.map((group, groupIndex) => (
+              <div
+                className={`al-modality al-modality--${group.key}`}
+                key={group.key}
+              >
+                <div className='al-modality__head'>
+                  <span className='al-modality__badge'>
+                    <ModalityIcon kind={group.key} />
+                  </span>
+                  <span className='al-modality__label'>
+                    {t(group.labelKey)}
+                  </span>
+                  <span className='al-modality__code'>{group.code}</span>
+                </div>
+                <div className='al-modality__chips'>
+                  {group.models.map((name, index) => (
+                    <span
+                      key={name}
+                      style={
+                        {
+                          '--al-i': groupIndex * 4 + index,
+                        } as CSSProperties
+                      }
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className='al-hub'>
+            <span className='al-hub__ring' />
+            <span className='al-hub__ring al-hub__ring--inner' />
+          </div>
+
+          <svg
+            className='al-flow__map'
+            viewBox='0 0 1440 900'
+            preserveAspectRatio='xMidYMid slice'
+          >
+            {FLOW_ROUTES.map((route) => (
+              <g key={route.key} className={`al-route al-route--${route.tone}`}>
+                <path d={route.d} />
+                <circle r='2.4'>
+                  <animateMotion
+                    dur={route.dur}
+                    begin={route.begin}
+                    repeatCount='indefinite'
+                    path={route.d}
+                  />
+                </circle>
+              </g>
+            ))}
+          </svg>
+        </div>
+
+        <div className='al-flow__foot'>
+          <code>POST /v1/chat/completions · /v1/images/generations</code>
+          <span>· 200 · SSE · CH·01 CH·02 CH·03</span>
+        </div>
       </div>
 
       <header className='al-top'>
-        <Link to='/' className='al-lockup'>
-          <span className='al-mark'>
-            {loading ? (
-              <span className='al-mark__ph' />
-            ) : (
-              <img src={logo} alt='' width={34} height={34} />
-            )}
-          </span>
-          <span className='al-name'>{systemName}</span>
-          <span className='al-tag'>AI GATEWAY</span>
-        </Link>
         {docsLink && (
           <nav className='al-nav'>
             <NavLinkItem
@@ -120,202 +332,42 @@ export function ApiduoSignIn() {
 
       <main className='al-main'>
         <section className='al-hero'>
-          <p className='al-eyebrow'>
-            <i />
-            {t('Unified model access')} <em>· {t('Single Key')}</em>
-          </p>
-
-          <h1 className='al-title'>
-            {t('One key,')}
-            <br />
-            <span className='al-grad'>{t('access to every model')}</span>
-          </h1>
-
-          <p className='al-lede'>
-            {t('Access 40+ leading AI models through one protocol.')}
-            <br />
-            {t(
-              'Smart routing and failover, with real-time usage and cost tracking.'
+          <div className='al-logo'>
+            {loading ? (
+              <span className='al-mark__ph' />
+            ) : (
+              <img src={logo} alt='' width={64} height={64} />
             )}
-          </p>
-
-          {/* aurora / light / cyber：请求链路 */}
-          <div className='al-flow' aria-hidden='true'>
-            <div className='al-flow__row'>
-              <span className='al-node'>
-                <i className='a' />
-                {t('Your app')}
-              </span>
-              <span className='al-rail'>
-                <span className='al-spark' />
-                <span className='al-spark al-spark--2' />
-              </span>
-              <span className='al-node al-node--core'>
-                <img src={logo} alt='' />
-                {t('Unified routing')}
-              </span>
-              <span className='al-rail'>
-                <span className='al-spark' />
-                <span className='al-spark al-spark--2' />
-              </span>
-              <span className='al-node'>
-                <i className='c' />
-                {t('40+ models')}
-              </span>
-            </div>
-            <div className='al-flow__foot'>
-              <code>POST /v1/chat/completions</code>
-              <span className='al-sep' />
-              <span className='al-ok'>200</span>
-              <span>SSE</span>
-            </div>
           </div>
-
-          {/* terminal：命令行示例 */}
-          <div className='al-term' aria-hidden='true'>
-            <div className='al-term__bar'>
-              <i />
-              <i />
-              <i />
-              <span>bash — api.apiduo.cn</span>
-            </div>
-            <div className='al-term__body'>
-              <div>
-                <span className='p'>$</span> curl
-                https://api.apiduo.cn/v1/chat/completions \
-              </div>
-              <div className='al-ind'>
-                -H{' '}
-                <span className='k'>
-                  &quot;Authorization: Bearer sk-••••&quot;
-                </span>{' '}
-                \
-              </div>
-              <div className='al-ind'>
-                -d{' '}
-                <span className='k'>{`'{"model":"gpt-5.2","stream":true}'`}</span>
-              </div>
-              <div className='al-gap' />
-              <div>
-                <span className='ok'>✓ 200</span> routed →{' '}
-                <span className='s'>openai/gpt-5.2</span> fallback{' '}
-                <span className='c'>claude-opus-4.6</span>
-              </div>
-              <div className='c'>→ tokens 1,284 · cost ¥0.0031</div>
-              <div>
-                <span className='p'>$</span> <span className='al-caret' />
-              </div>
-            </div>
-          </div>
-
-          {/* editorial：三条编号说明 */}
-          <div className='al-notes'>
-            <div className='al-note'>
-              <span className='al-note__no'>01</span>
-              <div>
-                <div className='al-note__t'>{t('Unified protocol')}</div>
-                <div className='al-note__d'>
-                  {t('OpenAI compatible. Change one field to switch models.')}
-                </div>
-              </div>
-            </div>
-            <div className='al-note'>
-              <span className='al-note__no'>02</span>
-              <div>
-                <div className='al-note__t'>
-                  {t('Smart routing and failover')}
-                </div>
-                <div className='al-note__d'>
-                  {t(
-                    'If a provider returns a 5xx error or times out, the gateway automatically tries a backup route.'
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className='al-note'>
-              <span className='al-note__no'>03</span>
-              <div>
-                <div className='al-note__t'>{t('Transparent usage')}</div>
-                <div className='al-note__d'>
-                  {t(
-                    'Each request records the model, tokens, latency, and cost.'
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* warm：三点口语说明 */}
-          <ul className='al-points'>
-            <li>
-              <span className='al-dot' />
-              <div>
-                <div className='al-note__t'>{t('Less to maintain')}</div>
-                <div className='al-note__d'>
-                  {t(
-                    'The gateway manages keys, quotas, retries, and billing for you.'
-                  )}
-                </div>
-              </div>
-            </li>
-            <li>
-              <span className='al-dot' />
-              <div>
-                <div className='al-note__t'>
-                  {t('Stay online when a provider goes down')}
-                </div>
-                <div className='al-note__d'>
-                  {t(
-                    'Switch to a backup route automatically without changing your code.'
-                  )}
-                </div>
-              </div>
-            </li>
-            <li>
-              <span className='al-dot' />
-              <div>
-                <div className='al-note__t'>{t('See every charge')}</div>
-                <div className='al-note__d'>
-                  {t('See usage and costs by model and team member.')}
-                </div>
-              </div>
-            </li>
-          </ul>
-
-          <div className='al-models'>
-            {MODEL_NAMES.map((name, index) => (
-              <span key={name}>
-                {index > 0 && <i />}
-                {name}
-              </span>
-            ))}
-          </div>
+          <h1 className='al-title'>
+            <span className='al-grad'>{copy.slogan}</span>
+          </h1>
+          <p className='al-lede'>{copy.subtitle}</p>
+          {badge && (
+            <p className='al-aapi'>
+              <i className='al-aapi__gem' aria-hidden='true' />
+              <span className='al-aapi__line'>{badge.slogan}</span>
+              {badge.href ? (
+                <a
+                  className='al-aapi__domain'
+                  href={badge.href}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                >
+                  {badge.label}
+                </a>
+              ) : (
+                <span className='al-aapi__domain'>{badge.label}</span>
+              )}
+            </p>
+          )}
         </section>
 
         <section className='al-panel'>
-          <div className='al-mhead'>
-            <span className='al-mark'>
-              {loading ? (
-                <span className='al-mark__ph' />
-              ) : (
-                <img src={logo} alt='' width={40} height={40} />
-              )}
-            </span>
-            <span className='al-name'>{systemName}</span>
-          </div>
-
           <div className='al-card'>
-            <div className='al-card__meta'>
-              <span>SECURE CHANNEL · TLS 1.3</span>
-              <span className='al-live'>
-                <i />
-                ONLINE
-              </span>
-            </div>
-
-            <h2 className='al-card__title'>{t('Sign in')}</h2>
+            <h2 className='al-card__title'>{t('Welcome back')}</h2>
             <p className='al-card__sub'>
-              {t('Access 40+ models with one account')}
+              {t('Sign in to your account to continue')}
             </p>
 
             <UserAuthForm redirectTo={redirect} />
@@ -335,6 +387,10 @@ export function ApiduoSignIn() {
           </div>
         </section>
       </main>
+
+      <footer className='al-foot'>
+        © {new Date().getFullYear()} {systemName}
+      </footer>
     </div>
   )
 }

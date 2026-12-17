@@ -1,0 +1,1156 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apiduo Tech Aurora · 视觉重构原型与方案</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+:root{
+  --pbar:52px;
+  --bg:#06070d; --bg2:#0a0c16;
+  --panel:#0b0e1c; --panel2:#101428; --panel3:#151a33;
+  --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.15);
+  --text:#eef0ff; --text2:#9aa0c3; --text3:#666c8f;
+  --violet:#7c5cff; --violet2:#a78bfa; --cyan:#4ed3fb; --green:#47e27c; --amber:#f5b544; --red:#ff5c7a; --pink:#ff6b9d;
+  --grad:linear-gradient(100deg,#7c5cff 0%,#6b7bff 28%,#4ed3fb 62%,#47e27c 100%);
+  --sb:rgba(8,10,21,.78);
+  --glass:rgba(12,15,29,.72);
+  --shadow:0 30px 70px -34px rgba(0,0,0,.85);
+  --ok-bg:rgba(71,226,124,.12); --ok-fg:#6ff09a;
+  --warn-bg:rgba(245,181,68,.13); --warn-fg:#ffd27a;
+  --bad-bg:rgba(255,92,122,.13); --bad-fg:#ff8fa3;
+  --vio-bg:rgba(124,92,255,.16); --vio-fg:#c4b5ff;
+  --cy-bg:rgba(78,211,251,.12); --cy-fg:#8fe4ff;
+  --code-bg:rgba(255,255,255,.055);
+  --ring:rgba(124,92,255,.55);
+  --ambient:
+    radial-gradient(52% 42% at 88% -8%,rgba(108,77,255,.22),transparent 70%),
+    radial-gradient(42% 36% at 2% 0%,rgba(78,211,251,.1),transparent 70%),
+    radial-gradient(46% 34% at 50% 112%,rgba(71,226,124,.05),transparent 72%);
+  --lg-a:rgba(124,92,255,.4); --lg-b:rgba(78,211,251,.24);
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+html[data-theme="light"]{
+  --bg:#f4f5fb; --bg2:#eceef9;
+  --panel:#ffffff; --panel2:#f7f8fd; --panel3:#eef0fa;
+  --line:rgba(18,22,48,.09); --line2:rgba(18,22,48,.18);
+  --text:#11142b; --text2:#565d84; --text3:#7e85a6;
+  --violet:#5b43e8; --violet2:#6c55f5; --cyan:#0e9fd8; --green:#0f9d58; --amber:#b26a00; --red:#d9284a; --pink:#d64a8c;
+  --grad:linear-gradient(100deg,#5b43e8 0%,#4a66f5 35%,#0e9fd8 75%,#14a06a 100%);
+  --sb:rgba(251,251,255,.9);
+  --glass:rgba(255,255,255,.8);
+  --shadow:0 30px 60px -34px rgba(30,30,90,.35);
+  --ok-bg:#e4f6ec; --ok-fg:#0c7a45;
+  --warn-bg:#fdf1dd; --warn-fg:#955700;
+  --bad-bg:#fde8ec; --bad-fg:#b91f3d;
+  --vio-bg:#ece9fd; --vio-fg:#4a36cf;
+  --cy-bg:#e2f5fc; --cy-fg:#0879a8;
+  --code-bg:rgba(18,22,48,.05);
+  --ring:rgba(91,67,232,.45);
+  --ambient:
+    radial-gradient(52% 42% at 88% -8%,rgba(91,67,232,.1),transparent 70%),
+    radial-gradient(42% 36% at 2% 0%,rgba(14,159,216,.08),transparent 70%),
+    radial-gradient(46% 34% at 50% 112%,rgba(124,92,255,.05),transparent 72%);
+  --lg-a:rgba(91,67,232,.2); --lg-b:rgba(14,159,216,.16);
+}
+body{
+  font:400 14px/1.55 var(--sans);
+  color:var(--text);
+  background-color:var(--bg);
+  background-image:var(--ambient);
+  background-attachment:fixed;
+  -webkit-font-smoothing:antialiased;
+  min-height:100vh;
+}
+[hidden]{display:none!important}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:inherit;text-decoration:none}
+h1,h2,h3,h4,p{margin:0}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono)}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.sm{width:14px;height:14px}
+.ic.lg{width:18px;height:18px}
+
+/* ── 原型工具条（不属于产品 UI） ─────────────────────────────── */
+.pbar{
+  position:sticky;top:0;z-index:200;height:var(--pbar);
+  display:flex;align-items:center;gap:18px;padding:0 18px;
+  background:color-mix(in srgb,var(--bg) 82%,transparent);
+  border-bottom:1px solid var(--line);
+  backdrop-filter:blur(18px) saturate(1.4);
+}
+.pbar-brand{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.pmark{width:24px;height:24px;border-radius:8px;background:var(--grad);color:#06070d;display:grid;place-items:center;font:700 11px/1 var(--mono)}
+.pbar-brand em{font-style:normal;background:var(--grad);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.ptag{font:600 10px/1 var(--mono);letter-spacing:.08em;padding:4px 6px;border-radius:5px;border:1px solid var(--line2);color:var(--text2)}
+.pseg{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--code-bg);border:1px solid var(--line);margin-left:10px}
+.pseg button{height:28px;padding:0 12px;border-radius:7px;font-size:12.5px;color:var(--text2);transition:background .15s,color .15s;white-space:nowrap}
+.pseg button:hover{color:var(--text)}
+.pseg button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+html[data-theme="light"] .pseg button.on{background:#fff;box-shadow:0 1px 3px rgba(20,20,60,.12),inset 0 0 0 1px var(--line)}
+.pbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.pseg.small button{height:26px;padding:0 10px;font-size:12px}
+.pnote{font-size:11.5px;color:var(--text3)}
+
+/* ── 应用外壳 ─────────────────────────────────────────────── */
+.app{display:flex;align-items:flex-start;min-height:calc(100vh - var(--pbar))}
+.sb{
+  position:sticky;top:var(--pbar);height:calc(100vh - var(--pbar));
+  width:232px;flex:none;display:flex;flex-direction:column;
+  background:var(--sb);border-right:1px solid var(--line);
+  backdrop-filter:blur(18px);
+}
+.sb-brand{display:flex;align-items:center;gap:10px;padding:16px 16px 14px}
+.sb-logo{width:30px;height:30px;border-radius:9px;background:var(--grad);display:grid;place-items:center;color:#06070d;font:700 12px/1 var(--mono);box-shadow:0 6px 18px -6px rgba(108,77,255,.7)}
+.sb-name{display:flex;flex-direction:column;line-height:1.15}
+.sb-name b{font-size:14px;font-weight:650;letter-spacing:-.01em}
+.sb-name span{font-size:11px;color:var(--text3)}
+.sb-work{
+  margin:4px 12px 10px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);
+  background:var(--code-bg);display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2);
+}
+.sb-work .dot{width:7px;height:7px;border-radius:999px;background:var(--green);box-shadow:0 0 10px var(--green)}
+.sb-work b{color:var(--text);font-weight:550}
+.sb-work .ic{margin-left:auto;width:13px;height:13px;color:var(--text3)}
+.sb-scroll{flex:1;overflow:auto;padding:4px 10px 10px}
+.sb-g{margin:14px 8px 6px;font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--text3);text-transform:uppercase}
+.sb-i{
+  position:relative;display:flex;align-items:center;gap:10px;width:100%;
+  height:34px;padding:0 10px;border-radius:9px;color:var(--text2);font-size:13px;
+  transition:background .15s,color .15s;text-align:left;
+}
+.sb-i:hover{background:var(--code-bg);color:var(--text)}
+.sb-i.on{
+  color:var(--text);font-weight:550;
+  background:linear-gradient(90deg,rgba(124,92,255,.2),rgba(78,211,251,.06));
+  box-shadow:inset 2px 0 0 var(--violet),inset 0 0 0 1px rgba(124,92,255,.22),0 10px 24px -18px rgba(108,77,255,.8);
+}
+.sb-i.on .ic{color:var(--violet2)}
+.sb-i .badge{margin-left:auto;font:600 10.5px/1 var(--mono);padding:3px 6px;border-radius:999px;background:var(--vio-bg);color:var(--vio-fg)}
+.sb-i .soon{margin-left:auto;font-size:10.5px;color:var(--text3)}
+.sb-foot{padding:10px 12px 14px;border-top:1px solid var(--line)}
+.sb-user{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:10px}
+.sb-user:hover{background:var(--code-bg)}
+.sb-av{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#2b2f55,#1a1e3c);display:grid;place-items:center;font-weight:650;font-size:12px;color:#cfd4ff;border:1px solid var(--line2)}
+.sb-u-i{line-height:1.2;min-width:0}
+.sb-u-i b{display:block;font-size:12.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-u-i span{font-size:11px;color:var(--text3)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.hd{
+  position:sticky;top:var(--pbar);z-index:50;height:56px;
+  display:flex;align-items:center;gap:12px;padding:0 24px;
+  background:color-mix(in srgb,var(--bg) 78%,transparent);
+  border-bottom:1px solid var(--line);backdrop-filter:blur(16px);
+}
+.hd-ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--text2)}
+.hd-ic:hover{background:var(--code-bg);color:var(--text)}
+.crumb{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3)}
+.crumb b{color:var(--text);font-weight:550}
+.hd-search{
+  margin-left:auto;display:flex;align-items:center;gap:8px;height:32px;width:240px;padding:0 10px;
+  border-radius:10px;border:1px solid var(--line);background:var(--code-bg);color:var(--text3);font-size:12.5px;
+}
+.hd-search kbd{margin-left:auto;font:600 10.5px/1 var(--mono);padding:3px 5px;border-radius:5px;border:1px solid var(--line2);color:var(--text3)}
+.hd-ok{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(71,226,124,.22);background:var(--ok-bg);color:var(--ok-fg);font-size:12px;white-space:nowrap}
+.pulse{width:7px;height:7px;border-radius:999px;background:currentColor;box-shadow:0 0 0 0 currentColor;animation:pulse 2.4s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(71,226,124,.45)}70%{box-shadow:0 0 0 6px rgba(71,226,124,0)}100%{box-shadow:0 0 0 0 rgba(71,226,124,0)}}
+.avatar{width:30px;height:30px;border-radius:999px;background:var(--grad);color:#06070d;display:grid;place-items:center;font-weight:700;font-size:12px}
+
+/* ── 内容区 ──────────────────────────────────────────────── */
+.page{padding:22px 24px 56px;max-width:1360px;width:100%}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+.page-head h1{font-size:22px;font-weight:650;letter-spacing:-.02em;line-height:1.25}
+.page-head p{margin-top:4px;font-size:13px;color:var(--text2)}
+.head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px;border-radius:10px;font-size:13px;font-weight:550;border:1px solid var(--line2);background:var(--panel);color:var(--text);transition:background .15s,border-color .15s,filter .15s;white-space:nowrap}
+.btn:hover{background:var(--panel2)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--text2)}
+.btn.ghost:hover{background:var(--code-bg);color:var(--text)}
+.btn.primary{
+  border-color:transparent;color:#fff;
+  background-image:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,0)),linear-gradient(100deg,#6c4dff,#5670ff 58%,#4a8bff);
+  box-shadow:0 10px 22px -10px rgba(108,77,255,.55),inset 0 1px 0 rgba(255,255,255,.22);
+}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.sm{height:28px;padding:0 9px;font-size:12px;border-radius:8px}
+.seg{display:inline-flex;padding:3px;border-radius:10px;background:var(--code-bg);border:1px solid var(--line);gap:2px}
+.seg button{height:27px;padding:0 11px;border-radius:7px;font-size:12px;color:var(--text2)}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+
+.panel{
+  position:relative;border-radius:14px;border:1px solid var(--line);
+  background:var(--panel);
+  background-image:radial-gradient(120% 60% at 50% 0%,rgba(255,255,255,.045),transparent 62%);
+  overflow:hidden;
+}
+html[data-theme="light"] .panel{background-image:none;box-shadow:0 1px 2px rgba(20,24,60,.04),0 16px 36px -30px rgba(20,24,60,.35)}
+.panel-h{display:flex;align-items:center;gap:10px;padding:15px 18px 0}
+.panel-h h3{font-size:13.5px;font-weight:600;letter-spacing:-.005em}
+.panel-h .sub{font-size:12px;color:var(--text3)}
+.panel-h .r{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+/* KPI */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.kpi{padding:16px 16px 14px;border-radius:14px;border:1px solid var(--line);background:var(--panel);position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.18),transparent)}
+html[data-theme="light"] .kpi{box-shadow:0 1px 2px rgba(20,24,60,.04),0 16px 36px -32px rgba(20,24,60,.3)}
+.kpi-top{display:flex;align-items:center;justify-content:space-between}
+.kpi-lbl{font-size:12px;color:var(--text2);display:flex;align-items:center;gap:7px}
+.kpi-ic{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--vio-bg);color:var(--vio-fg)}
+.kpi-ic.cy{background:var(--cy-bg);color:var(--cy-fg)}
+.kpi-ic.ok{background:var(--ok-bg);color:var(--ok-fg)}
+.kpi-ic.wa{background:var(--warn-bg);color:var(--warn-fg)}
+.kpi-val{margin-top:12px;font-size:25px;font-weight:650;letter-spacing:-.02em;line-height:1.1;font-variant-numeric:tabular-nums}
+.kpi-val small{font-size:13px;font-weight:500;color:var(--text2);margin-left:2px}
+.kpi-foot{margin-top:9px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.delta{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:550;padding:2px 6px;border-radius:6px}
+.delta.up{background:var(--ok-bg);color:var(--ok-fg)}
+.delta.dn{background:var(--warn-bg);color:var(--warn-fg)}
+.delta.flat{background:var(--code-bg);color:var(--text2)}
+.kpi-foot .note{font-size:11.5px;color:var(--text3)}
+.spark{width:96px;height:32px;display:block}
+
+.ov-grid{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
+.chart-body{padding:8px 12px 14px}
+.chart-svg{width:100%;height:auto;display:block}
+.legend{display:flex;align-items:center;gap:14px;font-size:12px;color:var(--text2)}
+.legend i{width:8px;height:8px;border-radius:3px;display:inline-block;margin-right:6px;vertical-align:0}
+.axis-t{font:500 10.5px var(--mono);fill:var(--text3)}
+
+.side-col{display:flex;flex-direction:column;gap:14px}
+.bars{padding:14px 18px 16px;display:flex;flex-direction:column;gap:13px}
+.bar-row{display:grid;grid-template-columns:1fr auto;gap:5px 10px;font-size:12.5px}
+.bar-row .b-n{color:var(--text);font-weight:500}
+.bar-row .b-v{color:var(--text2);font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums}
+.bar-track{grid-column:1/-1;height:6px;border-radius:999px;background:var(--code-bg);overflow:hidden}
+.bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#4ed3fb)}
+.bar-fill.b2{background:linear-gradient(90deg,#4ed3fb,#47e27c)}
+.bar-fill.b3{background:linear-gradient(90deg,#ff6b9d,#a78bfa)}
+.bar-fill.b4{background:linear-gradient(90deg,#f5b544,#ff6b9d)}
+.bar-fill.b5{background:linear-gradient(90deg,#5b6cff,#7c5cff)}
+.sys-list{padding:8px 18px 14px;display:flex;flex-direction:column}
+.sys-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:12.5px}
+.sys-row:first-child{border-top:0}
+.sys-row .s-dot{width:7px;height:7px;border-radius:999px;background:var(--green);box-shadow:0 0 10px rgba(71,226,124,.7)}
+.sys-row span{color:var(--text2)}
+.sys-row b{margin-left:auto;font-weight:550;font-family:var(--mono);font-size:11.5px;color:var(--text);font-variant-numeric:tabular-nums}
+
+/* 表格 */
+.tbl-wrap{overflow-x:auto}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.tbl th{
+  text-align:left;font-weight:500;font-size:11.5px;color:var(--text3);letter-spacing:.02em;
+  padding:10px 14px;background:color-mix(in srgb,var(--panel2) 70%,transparent);
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line);white-space:nowrap;
+}
+.tbl td{padding:11px 14px;border-bottom:1px solid var(--line);white-space:nowrap;color:var(--text2)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover td{background:var(--code-bg)}
+.tbl td.strong{color:var(--text);font-weight:500}
+.tbl td.m{font-family:var(--mono);font-size:11.5px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:550;white-space:nowrap}
+.chip.ok{background:var(--ok-bg);color:var(--ok-fg)}
+.chip.wa{background:var(--warn-bg);color:var(--warn-fg)}
+.chip.bad{background:var(--bad-bg);color:var(--bad-fg)}
+.chip.vio{background:var(--vio-bg);color:var(--vio-fg)}
+.chip.cy{background:var(--cy-bg);color:var(--cy-fg)}
+.chip.mut{background:var(--code-bg);color:var(--text2)}
+.chip .d{width:5px;height:5px;border-radius:999px;background:currentColor}
+.tbl-foot{display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--text3)}
+.pager{display:flex;gap:4px}
+.pager button{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);display:grid;place-items:center;color:var(--text2);font-size:12px}
+.pager button.on{background:var(--vio-bg);color:var(--vio-fg);border-color:transparent}
+
+/* ── 模型广场 ─────────────────────────────────────────────── */
+.plaza-hero{
+  position:relative;border-radius:18px;border:1px solid var(--line);overflow:hidden;
+  padding:34px 32px 28px;margin-bottom:18px;
+  background:var(--panel);
+}
+.plaza-hero::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(60% 90% at 85% 0%,rgba(108,77,255,.32),transparent 62%),
+    radial-gradient(50% 80% at 0% 100%,rgba(78,211,251,.16),transparent 60%);
+}
+.plaza-hero::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(rgba(124,92,255,.09) 1px,transparent 1px),linear-gradient(90deg,rgba(124,92,255,.09) 1px,transparent 1px);
+  background-size:46px 46px;
+  -webkit-mask-image:radial-gradient(ellipse 75% 90% at 70% 0%,#000 10%,transparent 72%);
+  mask-image:radial-gradient(ellipse 75% 90% at 70% 0%,#000 10%,transparent 72%);
+}
+html[data-theme="light"] .plaza-hero::before{opacity:.55}
+.ph-in{position:relative;z-index:1;max-width:720px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;height:26px;padding:0 10px;border-radius:999px;border:1px solid rgba(124,92,255,.3);background:rgba(124,92,255,.1);font-size:12px;color:var(--vio-fg)}
+.eyebrow .d{width:6px;height:6px;border-radius:999px;background:var(--cyan);box-shadow:0 0 10px var(--cyan)}
+.plaza-hero h1{margin-top:16px;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:-.03em}
+.plaza-hero p{margin-top:10px;font-size:13.5px;color:var(--text2);max-width:520px}
+.ph-search{
+  margin-top:20px;display:flex;align-items:center;gap:10px;height:46px;padding:0 12px 0 14px;
+  border-radius:13px;border:1px solid var(--line2);background:var(--glass);backdrop-filter:blur(12px);
+  box-shadow:0 18px 40px -22px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
+}
+html[data-theme="light"] .ph-search{box-shadow:0 18px 36px -24px rgba(30,30,90,.35)}
+.ph-search .ic{color:var(--violet2)}
+.ph-search input{flex:1;border:0;background:none;outline:none;font-size:14px;color:var(--text);min-width:0}
+.ph-search input::placeholder{color:var(--text3)}
+.ph-search kbd{font:600 11px/1 var(--mono);padding:5px 7px;border-radius:6px;border:1px solid var(--line2);color:var(--text3);background:var(--code-bg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chipbtn{height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--code-bg);font-size:12.5px;color:var(--text2);display:inline-flex;align-items:center;gap:6px;transition:all .15s}
+.chipbtn:hover{border-color:var(--line2);color:var(--text)}
+.chipbtn.on{background:linear-gradient(100deg,rgba(124,92,255,.28),rgba(78,211,251,.16));border-color:rgba(124,92,255,.45);color:var(--text);font-weight:550}
+.plaza-bar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.plaza-bar .count{font-size:12.5px;color:var(--text3)}
+.plaza-bar .count b{color:var(--text);font-weight:600}
+.plaza-bar .r{margin-left:auto}
+.mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.mcard{position:relative;border-radius:14px;border:1px solid var(--line);background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:11px;transition:transform .18s,border-color .18s}
+.mcard:hover{transform:translateY(-2px);border-color:rgba(124,92,255,.4)}
+.mcard.feat{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;border:1px solid transparent}
+.m-top{display:flex;align-items:center;gap:11px}
+.m-logo{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font:700 15px/1 var(--mono);color:#fff;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+.m-name{line-height:1.25;min-width:0}
+.m-name b{display:block;font-size:14px;font-weight:600;letter-spacing:-.01em}
+.m-name span{font-size:11.5px;color:var(--text3)}
+.m-top .ic{margin-left:auto;color:var(--text3)}
+.mcard p{font-size:12.5px;color:var(--text2);line-height:1.55;min-height:38px}
+.m-tags{display:flex;gap:6px;flex-wrap:wrap}
+.m-tags span{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--code-bg);color:var(--text2);border:1px solid var(--line);font-family:var(--mono)}
+.m-price{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
+.m-price .p-l{font-size:11.5px;color:var(--text3)}
+.m-price .p-v{font:650 16px/1.2 var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
+.m-price .p-v small{font:500 11px var(--sans);color:var(--text3)}
+.m-price .p-r{font:11.5px var(--mono);color:var(--text2);text-align:right;line-height:1.5}
+.tag-rec{position:absolute;top:12px;right:12px;font:600 10.5px/1 var(--mono);padding:4px 7px;border-radius:6px;background:var(--grad);color:#06070d}
+
+/* ── 日志筛选 ─────────────────────────────────────────────── */
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.fld{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:12.5px;color:var(--text2)}
+.fld .ic{color:var(--text3)}
+.fld b{color:var(--text);font-weight:500}
+.fld input{border:0;background:none;outline:none;font-size:12.5px;color:var(--text);width:150px}
+.fld input::placeholder{color:var(--text3)}
+.filters .r{margin-left:auto;display:flex;gap:8px}
+.mini-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.mstat{padding:13px 15px;border-radius:12px;border:1px solid var(--line);background:var(--panel)}
+.mstat span{font-size:11.5px;color:var(--text3)}
+.mstat b{display:block;margin-top:5px;font-size:19px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+
+/* ── 登录页 ──────────────────────────────────────────────── */
+.login-stage{position:relative;min-height:calc(100vh - var(--pbar));overflow:hidden;display:grid;grid-template-columns:1.06fr .94fr}
+.login-bg{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.login-bg::before,.login-bg::after{content:"";position:absolute;border-radius:50%;filter:blur(110px)}
+.login-bg::before{width:52vw;height:52vw;left:-14vw;top:-18vw;background:radial-gradient(circle,var(--lg-a) 0%,transparent 66%);animation:drift1 22s ease-in-out infinite alternate}
+.login-bg::after{width:46vw;height:46vw;right:-12vw;bottom:-20vw;background:radial-gradient(circle,var(--lg-b) 0%,transparent 66%);animation:drift2 26s ease-in-out infinite alternate}
+@keyframes drift1{to{transform:translate(6vw,4vh) scale(1.1)}}
+@keyframes drift2{to{transform:translate(-5vw,-6vh) scale(1.08)}}
+.login-grid{
+  position:absolute;inset:0;
+  background-image:linear-gradient(rgba(124,92,255,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(124,92,255,.12) 1px,transparent 1px);
+  background-size:52px 52px;
+  -webkit-mask-image:radial-gradient(ellipse 80% 70% at 50% 40%,#000 20%,transparent 78%);
+  mask-image:radial-gradient(ellipse 80% 70% at 50% 40%,#000 20%,transparent 78%);
+}
+html[data-theme="light"] .login-grid{opacity:.55}
+.login-left{position:relative;z-index:1;padding:64px 56px 44px;display:flex;flex-direction:column}
+.lg-brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:650;letter-spacing:-.01em}
+.lg-brand .sb-logo{width:32px;height:32px}
+.lg-copy{margin:auto 0;max-width:520px}
+.lg-copy h1{margin-top:18px;font-size:44px;line-height:1.14;font-weight:700;letter-spacing:-.035em}
+.lg-copy p{margin-top:16px;font-size:14px;line-height:1.7;color:var(--text2);max-width:440px}
+.lg-feats{margin-top:28px;display:flex;flex-direction:column;gap:12px}
+.lg-feat{display:flex;align-items:center;gap:11px;font-size:13px;color:var(--text2)}
+.lg-feat .fi{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--vio-bg);color:var(--vio-fg);flex:none}
+.lg-stats{display:flex;gap:28px;font-size:12px;color:var(--text3)}
+.lg-stats b{display:block;font:650 18px/1.2 var(--mono);color:var(--text);font-variant-numeric:tabular-nums;margin-bottom:2px}
+.login-right{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;padding:40px 32px}
+.login-card{
+  width:100%;max-width:392px;padding:28px 28px 24px;border-radius:18px;
+  border:1px solid var(--line2);background:var(--glass);backdrop-filter:blur(22px) saturate(1.3);
+  box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.08);
+}
+.login-card h2{font-size:20px;font-weight:650;letter-spacing:-.02em}
+.login-card .sub{margin-top:5px;font-size:13px;color:var(--text2)}
+.oauth-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}
+.oauth{height:38px;border-radius:10px;border:1px solid var(--line2);background:var(--code-bg);display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;color:var(--text);font-weight:500}
+.oauth:hover{background:var(--panel2)}
+.divider{display:flex;align-items:center;gap:12px;margin:18px 0;font-size:11.5px;color:var(--text3)}
+.divider::before,.divider::after{content:"";height:1px;flex:1;background:var(--line)}
+.lf{margin-bottom:13px}
+.lf label{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text2);margin-bottom:6px}
+.lf label a{color:var(--vio-fg);font-size:11.5px}
+.lf-box{display:flex;align-items:center;gap:9px;height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--code-bg);font-size:13px;color:var(--text2)}
+.lf-box.focus{border-color:var(--violet);box-shadow:0 0 0 3px var(--ring)}
+.lf-box input{flex:1;border:0;background:none;outline:none;color:var(--text);font-size:13px;min-width:0}
+.lf-box input::placeholder{color:var(--text3)}
+.lc-btn{width:100%;height:40px;border-radius:10px;margin-top:6px;font-weight:600;font-size:13.5px}
+.lc-foot{margin-top:16px;text-align:center;font-size:12.5px;color:var(--text2)}
+.lc-foot a{color:var(--vio-fg);font-weight:550}
+.lc-legal{margin-top:14px;font-size:11px;line-height:1.6;color:var(--text3);text-align:center}
+
+/* ── 方案说明 ─────────────────────────────────────────────── */
+.doc{max-width:1120px;margin:0 auto;padding:34px 26px 90px}
+.doc-hero{
+  position:relative;border-radius:20px;border:1px solid var(--line);padding:36px 36px 32px;overflow:hidden;
+  background:var(--panel);
+}
+.doc-hero::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(60% 90% at 90% 0%,rgba(108,77,255,.28),transparent 62%),radial-gradient(50% 80% at 0% 100%,rgba(78,211,251,.14),transparent 60%)}
+.doc-hero > *{position:relative}
+.doc-hero h1{margin-top:14px;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:-.03em}
+.doc-hero .lede{margin-top:12px;max-width:760px;font-size:14px;line-height:1.75;color:var(--text2)}
+.doc-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.doc-meta span{font-size:11.5px;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:var(--code-bg);color:var(--text2);font-family:var(--mono)}
+.sec{margin-top:38px}
+.sec-h{display:flex;align-items:baseline;gap:12px;margin-bottom:14px}
+.sec-h .n{font:600 12px/1 var(--mono);color:var(--vio-fg);letter-spacing:.06em}
+.sec-h h2{font-size:19px;font-weight:650;letter-spacing:-.015em}
+.sec-h .hint{margin-left:auto;font-size:12px;color:var(--text3)}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.dcard{padding:18px 18px 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel)}
+.dcard h4{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
+.dcard h4 .k{font:600 10.5px/1 var(--mono);padding:3px 5px;border-radius:5px;background:var(--vio-bg);color:var(--vio-fg)}
+.dcard p{margin-top:8px;font-size:12.5px;line-height:1.7;color:var(--text2)}
+.dcard .callout{margin-top:12px;padding:9px 11px;border-radius:9px;background:var(--code-bg);border:1px solid var(--line);font-size:12px;color:var(--text2);line-height:1.65}
+.dcard .callout b{color:var(--text);font-weight:600}
+.layers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.layer{padding:18px;border-radius:14px;border:1px solid var(--line);background:var(--panel);position:relative;overflow:hidden}
+.layer::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--grad)}
+.layer .l-tag{font:600 10.5px/1 var(--mono);letter-spacing:.05em;color:var(--text3)}
+.layer h4{margin-top:8px;font-size:15px;font-weight:650;letter-spacing:-.01em}
+.layer p{margin-top:8px;font-size:12.5px;line-height:1.7;color:var(--text2)}
+.layer .kv{margin-top:12px;padding-top:11px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text3)}
+.layer .kv b{color:var(--text);font-weight:550}
+.sw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.sw{padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--panel)}
+.sw-chip{height:44px;border-radius:9px;border:1px solid var(--line2);margin-bottom:10px}
+.sw b{display:block;font-size:12.5px;font-weight:600}
+.sw code{display:block;margin-top:2px;font:11px/1.5 var(--mono);color:var(--text3);word-break:break-all}
+.sw .both{display:flex;gap:10px;font-size:11px;color:var(--text2);margin-top:6px;font-family:var(--mono)}
+.sw .both span{display:flex;align-items:center;gap:5px}
+.sw .both i{width:9px;height:9px;border-radius:3px;border:1px solid var(--line2);display:inline-block}
+.cmp{width:100%;border-collapse:collapse;font-size:12.5px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.cmp th{text-align:left;font-weight:550;font-size:11.5px;letter-spacing:.03em;color:var(--text3);padding:11px 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cmp td{padding:12px 14px;border-bottom:1px solid var(--line);color:var(--text2);vertical-align:top;line-height:1.65;background:var(--panel)}
+.cmp tr:last-child td{border-bottom:0}
+.cmp td:first-child{color:var(--text);font-weight:600;white-space:nowrap}
+.cmp tr.rec td{background:linear-gradient(90deg,rgba(124,92,255,.09),transparent 70%)}
+.badge-rec{display:inline-block;margin-left:6px;font:600 10px/1 var(--mono);padding:3px 5px;border-radius:5px;background:var(--grad);color:#06070d;vertical-align:1px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.step{padding:18px;border-radius:14px;border:1px solid var(--line);background:var(--panel)}
+.step .ph{font:600 10.5px/1 var(--mono);letter-spacing:.06em;color:var(--vio-fg)}
+.step h4{margin-top:8px;font-size:14.5px;font-weight:650}
+.step .time{font-size:11.5px;color:var(--text3);margin-top:3px}
+.step ul{margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.step li{position:relative;padding-left:20px;font-size:12.5px;line-height:1.6;color:var(--text2)}
+.step li::before{content:"";position:absolute;left:2px;top:7px;width:6px;height:6px;border-radius:2px;background:var(--grad)}
+.step li b{color:var(--text);font-weight:550}
+.checklist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 22px}
+.checklist div{display:flex;gap:9px;font-size:12.5px;color:var(--text2);line-height:1.6}
+.checklist .ic{color:var(--green);margin-top:2px}
+.checklist code{font:11.5px var(--mono);background:var(--code-bg);padding:1px 5px;border-radius:5px;color:var(--text)}
+.dont{display:flex;flex-wrap:wrap;gap:8px}
+.dont span{font-size:12px;padding:5px 10px;border-radius:8px;border:1px dashed var(--line2);color:var(--text2)}
+.doc-foot{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);font-size:12px;color:var(--text3);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+@media (max-width:1180px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ov-grid{grid-template-columns:1fr}
+  .mgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3,.layers,.steps{grid-template-columns:1fr}
+  .sw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .login-stage{grid-template-columns:1fr}
+  .login-left{display:none}
+}
+@media (max-width:820px){
+  .sb{display:none}
+  .mgrid{grid-template-columns:1fr}
+  .g2{grid-template-columns:1fr}
+  .mini-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pbar{overflow-x:auto}
+  .pnote{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.8 12.2L21 2m-3 0h3v3m-7 4l2 2"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.5 3.2-5.5 6.5-5.5s5.9 2 6.5 5.5"/><path d="M16 5.2a3.5 3.5 0 010 6.6M18 20c0-2.3-.8-4-2.2-5.2"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3 8-7.5 9.5-4.5-1.5-7.5-5-7.5-9.5V6L12 3z"/><path d="M9 12l2.2 2.2L15.5 10"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 10-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9z"/><path d="M10 20a2.2 2.2 0 004 0"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17L17 7M9 7h8v8"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5"/><path d="M19.4 10A8 8 0 004.6 8M4.6 14a8 8 0 0014.8 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 5 14L17 12h4"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v15H6.5A2.5 2.5 0 004 20.5v-15z"/><path d="M4 20.5A2.5 2.5 0 016.5 18H20v3H6.5"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-8 9"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.2-6-2.6m12 5.6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 00-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1.1-4.6A8 8 0 1121 12z"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M14 4c3-1 6-1 6-1s0 3-1 6c-1.4 3.8-5.5 7.5-9 9l-4-4c1.5-3.5 5.2-7.6 8-10z"/><circle cx="15" cy="9" r="1.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<!-- 原型工具条 -->
+<div class="pbar">
+  <div class="pbar-brand"><span class="pmark">a·</span><span>apiduo <em>Tech Aurora</em></span><span class="ptag">PROTOTYPE</span></div>
+  <nav class="pseg" id="pseg" aria-label="原型页面">
+    <button data-view="dashboard" class="on">控制台概览</button>
+    <button data-view="pricing">模型广场</button>
+    <button data-view="logs">用量日志</button>
+    <button data-view="login">登录页</button>
+    <button data-view="plan">方案说明</button>
+  </nav>
+  <div class="pbar-right">
+    <span class="pnote">不改代码 · 仅原型</span>
+    <div class="pseg small" id="ptheme" aria-label="主题预览">
+      <button data-theme="dark" class="on">深色</button>
+      <button data-theme="light">浅色</button>
+    </div>
+  </div>
+</div>
+
+<!-- 应用外壳 -->
+<div class="app" id="app">
+  <aside class="sb">
+    <div class="sb-brand">
+      <span class="sb-logo">a·</span>
+      <span class="sb-name"><b>接JieAPI</b><span>API 网关控制台</span></span>
+    </div>
+    <div class="sb-work"><span class="dot"></span>生产环境 <b>· 华东</b><svg class="ic"><use href="#i-chev"/></svg></div>
+    <div class="sb-scroll">
+      <div class="sb-g">工作台</div>
+      <button class="sb-i on"><svg class="ic"><use href="#i-grid"/></svg>数据概览</button>
+      <button class="sb-i"><svg class="ic"><use href="#i-spark"/></svg>模型广场</button>
+      <button class="sb-i"><svg class="ic"><use href="#i-list"/></svg>使用日志</button>
+      <div class="sb-g">资源</div>
+      <button class="sb-i"><svg class="ic"><use href="#i-key"/></svg>API 令牌<span class="badge">4</span></button>
+      <button class="sb-i"><svg class="ic"><use href="#i-wallet"/></svg>钱包与充值</button>
+      <button class="sb-i"><svg class="ic"><use href="#i-layers"/></svg>Token Plan<span class="badge">Pro</span></button>
+      <div class="sb-g">账户</div>
+      <button class="sb-i"><svg class="ic"><use href="#i-users"/></svg>个人资料</button>
+      <button class="sb-i"><svg class="ic"><use href="#i-shield"/></svg>安全设置</button>
+      <div class="sb-g">扩展</div>
+      <button class="sb-i"><svg class="ic"><use href="#i-terminal"/></svg>MCP 服务</button>
+      <button class="sb-i"><svg class="ic"><use href="#i-sliders"/></svg>系统设置</button>
+    </div>
+    <div class="sb-foot">
+      <div class="sb-user">
+        <span class="sb-av">R</span>
+        <span class="sb-u-i"><b>root@jieapi</b><span>管理员 · 额度无限制</span></span>
+        <svg class="ic sm" style="margin-left:auto;color:var(--text3)"><use href="#i-chev"/></svg>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="hd">
+      <span class="hd-ic"><svg class="ic lg"><use href="#i-panel"/></svg></span>
+      <div class="crumb"><span>工作台</span><span>/</span><b>数据概览</b></div>
+      <div class="hd-search"><svg class="ic sm"><use href="#i-search"/></svg><span>搜索模型、文档…</span><kbd>⌘K</kbd></div>
+      <span class="hd-ok"><span class="pulse"></span>全部服务正常</span>
+      <span class="hd-ic"><svg class="ic"><use href="#i-sun"/></svg></span>
+      <span class="hd-ic" style="position:relative"><svg class="ic"><use href="#i-bell"/></svg><span style="position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:999px;background:var(--violet)"></span></span>
+      <span class="avatar">R</span>
+    </header>
+
+    <!-- ══════════ 1. 控制台概览 ══════════ -->
+    <section class="view on" id="v-dashboard">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>下午好，root</h1>
+            <p>这是今天的调用概况 · 2026 年 12 月 18 日 01:49</p>
+          </div>
+          <div class="head-actions">
+            <div class="seg"><button class="on">今日</button><button>7 天</button><button>30 天</button></div>
+            <button class="btn"><svg class="ic sm"><use href="#i-download"/></svg>导出报表</button>
+            <button class="btn primary"><svg class="ic sm"><use href="#i-plus"/></svg>创建令牌</button>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-lbl"><span class="kpi-ic"><svg class="ic sm"><use href="#i-wallet"/></svg></span>账户余额</span></div>
+            <div class="kpi-val">$1,284.50 <small>≈ ¥9,286.20</small></div>
+            <div class="kpi-foot">
+              <span class="delta up"><svg class="ic sm" style="width:11px;height:11px"><use href="#i-arrow"/></svg>2.1%</span>
+              <svg class="spark" viewBox="0 0 96 32"><defs><linearGradient id="sg1" x1="0" x2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#4ed3fb"/></linearGradient></defs><path d="M2 24 L14 21 L26 23 L38 17 L50 19 L62 12 L74 14 L86 8 L94 10" fill="none" stroke="url(#sg1)" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-lbl"><span class="kpi-ic cy"><svg class="ic sm"><use href="#i-zap"/></svg></span>今日消耗</span></div>
+            <div class="kpi-val">$86.42</div>
+            <div class="kpi-foot">
+              <span class="delta dn">▲ 4.2% 较昨日</span>
+              <svg class="spark" viewBox="0 0 96 32"><defs><linearGradient id="sg2" x1="0" x2="1"><stop offset="0" stop-color="#4ed3fb"/><stop offset="1" stop-color="#47e27c"/></linearGradient></defs><path d="M2 25 L14 22 L26 18 L38 21 L50 15 L62 17 L74 9 L86 12 L94 6" fill="none" stroke="url(#sg2)" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-lbl"><span class="kpi-ic ok"><svg class="ic sm"><use href="#i-activity"/></svg></span>今日请求</span></div>
+            <div class="kpi-val">128,904</div>
+            <div class="kpi-foot">
+              <span class="delta up"><svg class="ic sm" style="width:11px;height:11px"><use href="#i-arrow"/></svg>12.6%</span>
+              <span class="note">其中流式 71%</span>
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-lbl"><span class="kpi-ic wa"><svg class="ic sm"><use href="#i-clock"/></svg></span>平均首字延迟</span></div>
+            <div class="kpi-val">412 <small>ms</small></div>
+            <div class="kpi-foot">
+              <span class="delta flat">P95 1.24s</span>
+              <span class="note">成功率 99.7%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ov-grid">
+          <section class="panel">
+            <div class="panel-h">
+              <h3>调用趋势</h3><span class="sub">按小时 · 费用 (USD)</span>
+              <div class="r">
+                <div class="legend"><span><i style="background:#7c5cff"></i>Claude 4.6</span><span><i style="background:#4ed3fb"></i>GPT-6.2</span><span><i style="background:#47e27c"></i>Gemini 3 Pro</span></div>
+              </div>
+            </div>
+            <div class="chart-body">
+              <svg class="chart-svg" viewBox="0 0 760 260" role="img" aria-label="调用趋势图">
+                <defs>
+                  <linearGradient id="areaV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c5cff" stop-opacity=".34"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></linearGradient>
+                  <linearGradient id="strokeV" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient>
+                  <linearGradient id="strokeC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4ed3fb"/><stop offset="1" stop-color="#4a8bff"/></linearGradient>
+                  <filter id="glow" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                </defs>
+                <g stroke="rgba(255,255,255,.07)" stroke-width="1">
+                  <line x1="44" y1="20" x2="744" y2="20"/><line x1="44" y1="75" x2="744" y2="75"/><line x1="44" y1="130" x2="744" y2="130"/><line x1="44" y1="185" x2="744" y2="185"/><line x1="44" y1="232" x2="744" y2="232"/>
+                </g>
+                <text class="axis-t" x="6" y="24">$120</text><text class="axis-t" x="8" y="79">$90</text><text class="axis-t" x="8" y="134">$60</text><text class="axis-t" x="8" y="189">$30</text><text class="axis-t" x="18" y="236">$0</text>
+                <g class="axis-t" text-anchor="middle"><text x="44" y="252">00:00</text><text x="184" y="252">06:00</text><text x="324" y="252">12:00</text><text x="464" y="252">18:00</text><text x="604" y="252">22:00</text><text x="730" y="252">NOW</text></g>
+                <path d="M44 182 C80 170 100 150 140 154 S200 116 240 124 S300 88 340 96 S400 62 444 70 S500 96 540 86 S600 52 644 58 S710 34 744 40 L744 232 L44 232 Z" fill="url(#areaV)"/>
+                <path d="M44 182 C80 170 100 150 140 154 S200 116 240 124 S300 88 340 96 S400 62 444 70 S500 96 540 86 S600 52 644 58 S710 34 744 40" fill="none" stroke="url(#strokeV)" stroke-width="2.2" stroke-linecap="round" filter="url(#glow)"/>
+                <path d="M44 204 C90 196 120 180 160 184 S230 160 270 166 S340 140 390 146 S460 122 510 128 S580 108 630 112 S710 92 744 98" fill="none" stroke="url(#strokeC)" stroke-width="1.9" stroke-linecap="round" opacity=".9"/>
+                <path d="M44 220 C100 214 140 206 190 208 S270 192 320 196 S400 178 450 182 S530 164 580 168 S670 150 744 156" fill="none" stroke="#47e27c" stroke-width="1.6" stroke-dasharray="3 5" opacity=".7"/>
+                <line x1="444" y1="20" x2="444" y2="232" stroke="rgba(124,92,255,.4)" stroke-width="1" stroke-dasharray="3 4"/>
+                <circle cx="444" cy="70" r="4.5" fill="#7c5cff" stroke="#fff" stroke-width="1.5"/>
+                <g transform="translate(360 12)">
+                  <rect width="168" height="42" rx="10" fill="#0e1224" stroke="rgba(124,92,255,.45)"/>
+                  <text x="12" y="17" style="font:500 10.5px var(--mono);fill:#9aa0c3">18:00 · $46.80</text>
+                  <text x="12" y="33" style="font:600 12px var(--mono);fill:#eef0ff">Claude 4.6 · 12,480 req</text>
+                </g>
+              </svg>
+            </div>
+          </section>
+
+          <div class="side-col">
+            <section class="panel">
+              <div class="panel-h"><h3>模型消耗 Top 5</h3><span class="sub">今日</span><div class="r"><span class="chip vio">占比 86%</span></div></div>
+              <div class="bars">
+                <div class="bar-row"><span class="b-n">Claude 4.6 Sonnet</span><span class="b-v">$38.20 · 44%</span><span class="bar-track"><span class="bar-fill" style="width:44%"></span></span></div>
+                <div class="bar-row"><span class="b-n">GPT-6.2</span><span class="b-v">$21.60 · 25%</span><span class="bar-track"><span class="bar-fill b2" style="width:25%"></span></span></div>
+                <div class="bar-row"><span class="b-n">Gemini 3 Pro</span><span class="b-v">$14.80 · 17%</span><span class="bar-track"><span class="bar-fill b5" style="width:17%"></span></span></div>
+                <div class="bar-row"><span class="b-n">Seedream 4.5</span><span class="b-v">$7.90 · 9%</span><span class="bar-track"><span class="bar-fill b3" style="width:9%"></span></span></div>
+                <div class="bar-row"><span class="b-n">DeepSeek V4</span><span class="b-v">$3.92 · 5%</span><span class="bar-track"><span class="bar-fill b4" style="width:5%"></span></span></div>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-h"><h3>系统状态</h3><div class="r"><span class="chip ok"><span class="d"></span>运行正常</span></div></div>
+              <div class="sys-list">
+                <div class="sys-row"><span class="s-dot"></span><span>API 网关</span><b>99.99%</b></div>
+                <div class="sys-row"><span class="s-dot"></span><span>上游渠道 · 24 条</span><b>23 正常</b></div>
+                <div class="sys-row"><span class="s-dot" style="background:var(--amber);box-shadow:0 0 10px rgba(245,181,68,.7)"></span><span>异步任务队列</span><b>12 进行中</b></div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <section class="panel">
+          <div class="panel-h"><h3>最近请求</h3><span class="sub">实时刷新</span><div class="r"><button class="btn sm ghost"><svg class="ic sm"><use href="#i-refresh"/></svg>刷新</button><button class="btn sm">全部日志<svg class="ic sm"><use href="#i-arrow"/></svg></button></div></div>
+          <div class="tbl-wrap" style="margin-top:12px">
+            <table class="tbl">
+              <thead><tr><th>时间</th><th>请求 ID</th><th>模型</th><th>令牌</th><th>输入 / 输出 tokens</th><th>耗时</th><th>状态</th></tr></thead>
+              <tbody>
+                <tr><td class="m">01:47:52</td><td class="m">req_9f3a…c21</td><td class="strong">claude-sonnet-4-6</td><td class="m">sk-prod-••••7f2a</td><td class="m">12.4k / 3.1k</td><td class="m">1.24s</td><td><span class="chip ok"><span class="d"></span>成功</span></td></tr>
+                <tr><td class="m">01:47:49</td><td class="m">req_71bd…8e4</td><td class="strong">gpt-6.2</td><td class="m">sk-prod-••••7f2a</td><td class="m">4.2k / 0.9k</td><td class="m">0.86s</td><td><span class="chip ok"><span class="d"></span>成功</span></td></tr>
+                <tr><td class="m">01:47:41</td><td class="m">req_c40e…1a9</td><td class="strong">gemini-3-pro</td><td class="m">sk-coding-••••3c01</td><td class="m">18.0k / 2.2k</td><td class="m">1.91s</td><td><span class="chip ok"><span class="d"></span>成功</span></td></tr>
+                <tr><td class="m">01:47:35</td><td class="m">req_5a12…d07</td><td class="strong">seedream-4.5</td><td class="m">sk-img-••••91be</td><td class="m">— / 2 张</td><td class="m">8.42s</td><td><span class="chip wa"><span class="d"></span>限流重试</span></td></tr>
+                <tr><td class="m">01:47:30</td><td class="m">req_0be6…4f3</td><td class="strong">deepseek-v4</td><td class="m">sk-prod-••••7f2a</td><td class="m">6.8k / 1.4k</td><td class="m">0.52s</td><td><span class="chip ok"><span class="d"></span>成功</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="tbl-foot"><span>共 128,904 条 · 显示最近 5 条</span><div class="pager"><button><svg class="ic sm"><use href="#i-chev"/></svg></button><button class="on">1</button><button>2</button><button>3</button></div></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ══════════ 2. 模型广场 ══════════ -->
+    <section class="view" id="v-pricing" hidden>
+      <div class="page">
+        <section class="plaza-hero">
+          <div class="ph-in">
+            <span class="eyebrow"><span class="d"></span>128 个模型 · 24 家厂商 · 价格实时同步</span>
+            <h1>找到最适合的 <span class="grad-text">模型与价格</span></h1>
+            <p>统一接口接入全部主流模型，按量计费、无隐藏加价。支持按能力、上下文与价格筛选。</p>
+            <div class="ph-search">
+              <svg class="ic"><use href="#i-search"/></svg>
+              <input placeholder="搜索模型、厂商或能力，如：多模态 / 128K / 图像…" aria-label="搜索模型">
+              <kbd>⌘K</kbd>
+            </div>
+            <div class="chips" id="chips">
+              <button class="chipbtn on">全部</button>
+              <button class="chipbtn"><svg class="ic sm"><use href="#i-chat"/></svg>文本生成</button>
+              <button class="chipbtn"><svg class="ic sm"><use href="#i-image"/></svg>图像生成</button>
+              <button class="chipbtn"><svg class="ic sm"><use href="#i-video"/></svg>视频生成</button>
+              <button class="chipbtn"><svg class="ic sm"><use href="#i-wave"/></svg>语音</button>
+              <button class="chipbtn"><svg class="ic sm"><use href="#i-code"/></svg>编程</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="plaza-bar">
+          <span class="count">共 <b>128</b> 个模型 · 当前 <b>全部</b></span>
+          <div class="r"><div class="seg"><button class="on">综合推荐</button><button>价格最低</button><button>最新发布</button></div></div>
+        </div>
+
+        <div class="mgrid">
+          <article class="mcard feat">
+            <span class="tag-rec">推荐</span>
+            <div class="m-top">
+              <span class="m-logo" style="background:linear-gradient(135deg,#d97757,#b85c3f)">A</span>
+              <span class="m-name"><b>Claude 4.6 Sonnet</b><span>Anthropic</span></span>
+              <svg class="ic"><use href="#i-arrow"/></svg>
+            </div>
+            <p>长上下文与代码能力均衡的主力模型，适合复杂推理、代码生成与 Agent 工作流。</p>
+            <div class="m-tags"><span>200K 上下文</span><span>工具调用</span><span>多模态</span></div>
+            <div class="m-price">
+              <div><div class="p-l">输入</div><div class="p-v">¥0.021 <small>/ 千 tokens</small></div></div>
+              <div class="p-r">输出 ¥0.105<br>缓存 ¥0.002</div>
+            </div>
+          </article>
+
+          <article class="mcard">
+            <div class="m-top">
+              <span class="m-logo" style="background:linear-gradient(135deg,#10a37f,#0b7a5f)">O</span>
+              <span class="m-name"><b>GPT-6.2</b><span>OpenAI</span></span>
+              <svg class="ic"><use href="#i-arrow"/></svg>
+            </div>
+            <p>通用旗舰模型，指令遵循与结构化输出稳定，覆盖对话、解析与轻量推理场景。</p>
+            <div class="m-tags"><span>128K 上下文</span><span>JSON 模式</span><span>推理</span></div>
+            <div class="m-price">
+              <div><div class="p-l">输入</div><div class="p-v">¥0.018 <small>/ 千 tokens</small></div></div>
+              <div class="p-r">输出 ¥0.072<br>缓存 ¥0.002</div>
+            </div>
+          </article>
+
+          <article class="mcard">
+            <div class="m-top">
+              <span class="m-logo" style="background:linear-gradient(135deg,#4a8bff,#7c5cff)">G</span>
+              <span class="m-name"><b>Gemini 3 Pro</b><span>Google</span></span>
+              <svg class="ic"><use href="#i-arrow"/></svg>
+            </div>
+            <p>原生多模态大模型，支持超长上下文与视频理解，适合文档、图像混合输入。</p>
+            <div class="m-tags"><span>1M 上下文</span><span>多模态</span><span>视频理解</span></div>
+            <div class="m-price">
+              <div><div class="p-l">输入</div><div class="p-v">¥0.014 <small>/ 千 tokens</small></div></div>
+              <div class="p-r">输出 ¥0.056<br>缓存 ¥0.001</div>
+            </div>
+          </article>
+
+          <article class="mcard">
+            <div class="m-top">
+              <span class="m-logo" style="background:linear-gradient(135deg,#4d6bfe,#3a52d9)">D</span>
+              <span class="m-name"><b>DeepSeek V4</b><span>DeepSeek</span></span>
+              <svg class="ic"><use href="#i-arrow"/></svg>
+            </div>
+            <p>高性价比推理模型，数学与代码能力突出，适合大批量调用与成本敏感场景。</p>
+            <div class="m-tags"><span>128K 上下文</span><span>深度思考</span><span>低延迟</span></div>
+            <div class="m-price">
+              <div><div class="p-l">输入</div><div class="p-v">¥0.002 <small>/ 千 tokens</small></div></div>
+              <div class="p-r">输出 ¥0.008<br>缓存 ¥0.0004</div>
+            </div>
+          </article>
+
+          <article class="mcard">
+            <div class="m-top">
+              <span class="m-logo" style="background:linear-gradient(135deg,#615ced,#8b5cf6)">Q</span>
+              <span class="m-name"><b>Qwen 3.5 Max</b><span>阿里云</span></span>
+              <svg class="ic"><use href="#i-arrow"/></svg>
+            </div>
+            <p>中文理解与生成表现优异，支持函数调用与长文档处理，国内延迟低。</p>
+            <div class="m-tags"><span>256K 上下文</span><span>中文优化</span><span>函数调用</span></div>
+            <div class="m-price">
+              <div><div class="p-l">输入</div><div class="p-v">¥0.004 <small>/ 千 tokens</small></div></div>
+              <div class="p-r">输出 ¥0.012<br>缓存 ¥0.001</div>
+            </div>
+          </article>
+
+          <article class="mcard">
+            <div class="m-top">
+              <span class="m-logo" style="background:linear-gradient(135deg,#ff6b9d,#f59e0b)">S</span>
+              <span class="m-name"><b>Seedream 4.5</b><span>图像生成</span></span>
+              <svg class="ic"><use href="#i-arrow"/></svg>
+            </div>
+            <p>高质感文生图与图生图模型，支持 4K 输出与多图一致性，适合营销素材与插画。</p>
+            <div class="m-tags"><span>4K 输出</span><span>图生图</span><span>异步任务</span></div>
+            <div class="m-price">
+              <div><div class="p-l">按张计费</div><div class="p-v">¥0.18 <small>/ 张</small></div></div>
+              <div class="p-r">1K ¥0.10<br>4K ¥0.36</div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ 3. 用量日志 ══════════ -->
+    <section class="view" id="v-logs" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>使用日志</h1>
+            <p>按请求维度查看调用明细、耗时与计费</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn"><svg class="ic sm"><use href="#i-refresh"/></svg>刷新</button>
+            <button class="btn primary"><svg class="ic sm"><use href="#i-download"/></svg>导出 CSV</button>
+          </div>
+        </div>
+
+        <div class="filters">
+          <div class="fld"><svg class="ic sm"><use href="#i-clock"/></svg><b>最近 24 小时</b><svg class="ic sm"><use href="#i-chev"/></svg></div>
+          <div class="fld"><svg class="ic sm"><use href="#i-spark"/></svg><b>全部模型</b><svg class="ic sm"><use href="#i-chev"/></svg></div>
+          <div class="fld"><svg class="ic sm"><use href="#i-check"/></svg><b>全部状态</b><svg class="ic sm"><use href="#i-chev"/></svg></div>
+          <div class="fld"><svg class="ic sm"><use href="#i-search"/></svg><input placeholder="请求 ID / 令牌 / 用户" aria-label="关键词"></div>
+          <div class="r"><button class="btn ghost"><svg class="ic sm"><use href="#i-filter"/></svg>高级筛选</button><button class="btn">查询</button></div>
+        </div>
+
+        <div class="mini-stats">
+          <div class="mstat"><span>请求数</span><b>128,904</b></div>
+          <div class="mstat"><span>总消耗</span><b>$86.42</b></div>
+          <div class="mstat"><span>平均耗时</span><b>1.12s</b></div>
+          <div class="mstat"><span>错误率</span><b>0.3%</b></div>
+        </div>
+
+        <section class="panel">
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>时间</th><th>请求 ID</th><th>用户</th><th>模型</th><th>令牌</th><th>输入 / 输出</th><th>耗时</th><th>状态</th><th style="text-align:right">费用</th></tr></thead>
+              <tbody>
+                <tr><td class="m">01:47:52</td><td class="m">req_9f3a…c21</td><td>root</td><td class="strong">claude-sonnet-4-6</td><td class="m">sk-prod-••••7f2a</td><td class="m">12,412 / 3,108</td><td class="m">1.24s</td><td><span class="chip ok"><span class="d"></span>成功</span></td><td class="m strong" style="text-align:right">$0.1042</td></tr>
+                <tr><td class="m">01:47:49</td><td class="m">req_71bd…8e4</td><td>root</td><td class="strong">gpt-6.2</td><td class="m">sk-prod-••••7f2a</td><td class="m">4,201 / 912</td><td class="m">0.86s</td><td><span class="chip ok"><span class="d"></span>成功</span></td><td class="m strong" style="text-align:right">$0.0294</td></tr>
+                <tr><td class="m">01:47:41</td><td class="m">req_c40e…1a9</td><td>alice</td><td class="strong">gemini-3-pro</td><td class="m">sk-coding-••••3c01</td><td class="m">18,004 / 2,214</td><td class="m">1.91s</td><td><span class="chip ok"><span class="d"></span>成功</span></td><td class="m strong" style="text-align:right">$0.0418</td></tr>
+                <tr><td class="m">01:47:35</td><td class="m">req_5a12…d07</td><td>alice</td><td class="strong">seedream-4.5</td><td class="m">sk-img-••••91be</td><td class="m">— / 2 张</td><td class="m">8.42s</td><td><span class="chip wa"><span class="d"></span>限流重试</span></td><td class="m strong" style="text-align:right">$0.3600</td></tr>
+                <tr><td class="m">01:47:30</td><td class="m">req_0be6…4f3</td><td>bob</td><td class="strong">deepseek-v4</td><td class="m">sk-team-••••2d90</td><td class="m">6,820 / 1,402</td><td class="m">0.52s</td><td><span class="chip ok"><span class="d"></span>成功</span></td><td class="m strong" style="text-align:right">$0.0086</td></tr>
+                <tr><td class="m">01:47:22</td><td class="m">req_a83d…6b2</td><td>bob</td><td class="strong">qwen-3.5-max</td><td class="m">sk-team-••••2d90</td><td class="m">3,114 / 640</td><td class="m">0.41s</td><td><span class="chip ok"><span class="d"></span>成功</span></td><td class="m strong" style="text-align:right">$0.0045</td></tr>
+                <tr><td class="m">01:47:15</td><td class="m">req_e92c…0a4</td><td>carol</td><td class="strong">claude-sonnet-4-6</td><td class="m">sk-test-••••5f11</td><td class="m">2,040 / 0</td><td class="m">30.01s</td><td><span class="chip bad"><span class="d"></span>上游超时</span></td><td class="m strong" style="text-align:right">$0.0000</td></tr>
+                <tr><td class="m">01:47:02</td><td class="m">req_1f7b…e58</td><td>root</td><td class="strong">gpt-6.2</td><td class="m">sk-prod-••••7f2a</td><td class="m">9,022 / 1,830</td><td class="m">1.08s</td><td><span class="chip ok"><span class="d"></span>成功</span></td><td class="m strong" style="text-align:right">$0.0520</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="tbl-foot">
+            <span>共 128,904 条 · 每页 100 条</span>
+            <div class="pager"><button><svg class="ic sm" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button><button class="on">1</button><button>2</button><button>3</button><button>…</button><button>1290</button><button><svg class="ic sm" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ══════════ 4. 登录页 ══════════ -->
+<div class="login-stage" id="v-login" hidden>
+  <div class="login-bg" aria-hidden="true"><div class="login-grid"></div></div>
+  <div class="login-left">
+    <div class="lg-brand"><span class="sb-logo">a·</span><span>接JieAPI</span><span style="font-weight:500;color:var(--text3);font-size:12px">控制台</span></div>
+    <div class="lg-copy">
+      <span class="eyebrow"><span class="d"></span>Unified AI Gateway</span>
+      <h1>一个 Key，<br>接入全球 <span class="grad-text">顶尖模型</span></h1>
+      <p>统一协议、统一计费、实时可观测。用同一套接口调用 24 家厂商的 128 个模型，不必为每家单独适配。</p>
+      <div class="lg-feats">
+        <div class="lg-feat"><span class="fi"><svg class="ic sm"><use href="#i-zap"/></svg></span>毫秒级路由与自动故障转移</div>
+        <div class="lg-feat"><span class="fi"><svg class="ic sm"><use href="#i-wallet"/></svg></span>按量计费，价格与上游实时同步</div>
+        <div class="lg-feat"><span class="fi"><svg class="ic sm"><use href="#i-shield"/></svg></span>细粒度令牌与用量审计</div>
+      </div>
+    </div>
+    <div class="lg-stats">
+      <div><b>99.99%</b>服务可用性</div>
+      <div><b>412ms</b>平均首字延迟</div>
+      <div><b>128+</b>模型与能力</div>
+    </div>
+  </div>
+  <div class="login-right">
+    <div class="login-card">
+      <h2>欢迎回来</h2>
+      <p class="sub">登录你的 接JieAPI 账号，继续使用控制台</p>
+      <div class="oauth-row">
+        <button class="oauth"><svg class="ic"><use href="#i-github"/></svg>GitHub</button>
+        <button class="oauth"><svg class="ic"><use href="#i-chat"/></svg>微信登录</button>
+      </div>
+      <div class="divider">或使用邮箱登录</div>
+      <div class="lf">
+        <label>邮箱</label>
+        <div class="lf-box"><svg class="ic sm"><use href="#i-mail"/></svg><input type="email" placeholder="you@example.com" value="root@jieapi.com"></div>
+      </div>
+      <div class="lf">
+        <label>密码 <a href="#">忘记密码？</a></label>
+        <div class="lf-box focus"><svg class="ic sm"><use href="#i-lock"/></svg><input type="password" value="••••••••••••" placeholder="请输入密码"><svg class="ic sm" style="color:var(--text3)"><use href="#i-eye"/></svg></div>
+      </div>
+      <button class="btn primary lc-btn">登录</button>
+      <div class="lc-foot">还没有账号？<a href="#">立即注册</a></div>
+      <div class="lc-legal">登录即表示同意《用户协议》与《隐私政策》</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ 5. 方案说明 ══════════ -->
+<div id="v-plan" hidden>
+  <div class="doc">
+    <header class="doc-hero">
+      <span class="eyebrow"><span class="d"></span>REDESIGN PROPOSAL · 2026-12-18</span>
+      <h1>Apiduo Tech Aurora <span class="grad-text">视觉重构方案</span></h1>
+      <p class="lede">结论先行：不改信息架构、不改路由、不改权限，也不逐个页面重写 JSX。用「一层令牌 + 一层自有 CSS 表面层 + 少量自有页面重排」三级改造，把全站统一到已经成型的深空极光语言。原型见本文件其余 4 个页面（可切换深 / 浅色）。</p>
+      <div class="doc-meta"><span>状态：原型 / 待确认</span><span>默认形态：深色</span><span>合并面增量：≈ +25 行</span><span>预估：P0 1 天 · P1 2–3 天</span></div>
+    </header>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">01</span><h2>诊断：为什么「丑」</h2><span class="hint">不是配色问题，是表面系统缺位</span></div>
+      <div class="g3">
+        <div class="dcard">
+          <h4><span class="k">A</span>表面没有层级</h4>
+          <p>上游默认主题是白底 + 浅灰 + <code style="font:11.5px var(--mono)">ring-1</code> 卡片 + 1rem 大圆角的通用后台皮。卡片、面板、表格、背景几乎同亮度，区块之间靠阴影硬分，信息密度一高就糊成一片。</p>
+          <div class="callout">Tech Aurora 把层级收敛成一件事：<b>发丝线</b>（1px 8% 白）与<b>顶部向心高光</b>，不用投影堆叠。</div>
+        </div>
+        <div class="dcard">
+          <h4><span class="k">B</span>强调色没有主次</h4>
+          <p>默认主色是接近 3:1 对白底的中亮蓝，按钮、链接、选中态、图表 5 色全都同权重。既不够「亮」，也没有唯一视觉锚点，看起来像组件库演示页而不是产品。</p>
+          <div class="callout">收敛为<b>唯一强调渐变</b>（紫 #7c5cff → 青 #4ed3fb → 绿 #47e27c），只出现在主 CTA、激活态、数据高亮与品牌字。</div>
+        </div>
+        <div class="dcard">
+          <h4><span class="k">C</span>自有页面已经领先</h4>
+          <p>Coding Plan 落地页（<code style="font:11.5px var(--mono)">coding-plan-landing.css</code>）与登录皮肤已验证「深空底 + 极光 + 网格 + 渐变字」这套语言；但控制台主体还是上游皮，用户从落地页进控制台会感到割裂。</p>
+          <div class="callout">这次不是发明新风格，而是把<b>已经存在的风格</b>沉淀成令牌，推广到全站。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">02</span><h2>设计语言：四条规则</h2><span class="hint">可以照着检查的约束</span></div>
+      <div class="g2">
+        <div class="dcard"><h4><span class="k">R1</span>深空画布，极光只在上方</h4><p>深色画布用 <code style="font:11.5px var(--mono)">#06070d</code>，极光只作为页面顶部的固定径向光晕（紫 22% / 青 11% / 绿 6%），不铺满、不随滚动位移。浅色对应冷白 <code style="font:11.5px var(--mono)">#f5f6fb</code> + 10% 同位置光晕。</p><div class="callout">目的：让内容区永远比背景亮，极光只负责区分「哪里是产品」。</div></div>
+        <div class="dcard"><h4><span class="k">R2</span>发丝线 + 顶部高光替代阴影</h4><p>卡片边框 <code style="font:11.5px var(--mono)">rgba(255,255,255,.08)</code>，面板内顶部 60% 高度一层 4.5% 白的径向高光。只有弹层保留大阴影，用来表达 z 轴。</p><div class="callout">目的：几十张卡同屏时不会互相「脏」，边界依然清晰。</div></div>
+        <div class="dcard"><h4><span class="k">R3</span>渐变只给一个主角</h4><p>主按钮（紫→蓝）、侧栏激活项（2px 紫条 + 底部柔光）、KPI 迷你走势、图表主线可用渐变；正文、标题、表格一律纯色文字，<b>不做渐变字</b>（仅落地页 / 登录页主标题可例外）。</p><div class="callout">目的：视线永远知道第一落点在哪里。</div></div>
+        <div class="dcard"><h4><span class="k">R4</span>数据即纹理</h4><p>数字一律 <code style="font:11.5px var(--mono)">tabular-nums</code>，请求 ID / 价格 / 耗时用等宽字体；状态用带圆点的语义 chip（成功绿 / 限流琥珀 / 失败红），不用裸色点。图表 5 色固定：紫、青、绿、琥珀、粉。</p><div class="callout">目的：控制台的核心是读数，科技感来自精度而不是装饰。</div></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">03</span><h2>令牌：一套色板，深 / 浅双态</h2><span class="hint">替换 theme.css :root 与 .dark 的同名变量</span></div>
+      <div class="sw-grid">
+        <div class="sw"><div class="sw-chip" style="background:#06070d"></div><b>background 画布</b><code>--background</code><div class="both"><span><i style="background:#06070d"></i>#06070d</span><span><i style="background:#f5f6fb"></i>#f5f6fb</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:#0b0e1c"></div><b>panel 面板</b><code>--card</code><div class="both"><span><i style="background:#0b0e1c"></i>#0b0e1c</span><span><i style="background:#ffffff"></i>#ffffff</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:linear-gradient(100deg,#7c5cff,#4ed3fb)"></div><b>primary 主色</b><code>--primary / --ring</code><div class="both"><span><i style="background:#6c4dff"></i>#6c4dff</span><span><i style="background:#5b43e8"></i>#5b43e8</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:linear-gradient(100deg,#7c5cff 0%,#4ed3fb 55%,#47e27c 100%)"></div><b>brand-gradient 强调</b><code>--ap-grad</code><div class="both"><span>仅装饰层 / 数据层</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:#eef0ff"></div><b>foreground 正文</b><code>--foreground</code><div class="both"><span><i style="background:#eef0ff"></i>#eef0ff</span><span><i style="background:#11142b"></i>#11142b</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:#9aa0c3"></div><b>muted-foreground 次级</b><code>--muted-foreground</code><div class="both"><span><i style="background:#9aa0c3"></i>#9aa0c3</span><span><i style="background:#565d84"></i>#565d84</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:#47e27c"></div><b>success 成功</b><code>--success</code><div class="both"><span>#47e27c / 12% 底</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:repeating-linear-gradient(90deg,#f5b544 0 14px,#ff5c7a 14px 28px)"></div><b>warning / destructive</b><code>--warning / --destructive</code><div class="both"><span>#f5b544</span><span>#ff5c7a</span></div></div>
+      </div>
+      <div class="g3" style="margin-top:14px">
+        <div class="dcard"><h4><span class="k">TYPE</span>字体与字号</h4><p>系统无衬线（PingFang / SF / Segoe）做正文，等宽做数据。页标题 22/650、面板标题 13.5/600、正文 13–14、辅助 12、微标 10.5–11。不引入外网字体 CDN。</p></div>
+        <div class="dcard"><h4><span class="k">SHAPE</span>圆角与间距</h4><p>卡片 14px、面板 14px、控件 10px、chip 999px（对应 <code style="font:11.5px var(--mono)">--radius: 0.875rem</code>）。4 基数间距，页面 padding 24，卡间距 14。</p></div>
+        <div class="dcard"><h4><span class="k">MOTION</span>动效</h4><p>hover 150ms、按压位移 1px；只动 opacity / transform / background；<code style="font:11.5px var(--mono)">prefers-reduced-motion</code> 下全部关闭。极光漂移只存在于登录 / 落地页，控制台内不做循环动画。</p></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">04</span><h2>实施路径：三层，自下而上</h2><span class="hint">L1 + L2 零 JSX，L3 只动自有文件</span></div>
+      <div class="layers">
+        <div class="layer">
+          <div class="l-tag">LAYER 1</div><h4>令牌层</h4>
+          <p>在 <code style="font:11.5px var(--mono)">theme.css</code> 的 <code style="font:11.5px var(--mono)">:root</code> / <code style="font:11.5px var(--mono)">.dark</code> 之外，新增自有样式文件 <code style="font:11.5px var(--mono)">styles/apiduo-tech.css</code>，重声明全部语义令牌（含派生令牌 --accent / --sidebar-* / --table-*，上游是 color-mix 写在 html 上，必须在 body 上重写）。</p>
+          <div class="kv"><span>覆盖：<b>全站 100% 页面</b></span><span>改 JSX：<b>0 行</b></span><span>合并面：<b>index.css 1 块 / +3 行</b></span></div>
+        </div>
+        <div class="layer">
+          <div class="l-tag">LAYER 2</div><h4>组件表面层</h4>
+          <p>同一自有 CSS 内，用 <code style="font:11.5px var(--mono)">[data-slot='card']</code>、<code style="font:11.5px var(--mono)">[data-slot='button'].bg-primary</code>、<code style="font:11.5px var(--mono)">[data-slot='sidebar-menu-button'][data-active]</code> 等既有属性选择器加材质：卡片顶部高光、主按钮渐变与 drop-shadow、侧栏激活紫条、选区与滚动条配色。</p>
+          <div class="kv"><span>覆盖：<b>所有 shadcn 原语实例</b></span><span>改 JSX：<b>0 行</b></span><span>合并面：<b>0（全部在自有文件）</b></span></div>
+        </div>
+        <div class="layer">
+          <div class="l-tag">LAYER 3</div><h4>自有页面重排</h4>
+          <p>只改 apiduo 自有或已重排的文件：登录皮肤（新增 <code style="font:11.5px var(--mono)">tech-aurora</code>）、<code style="font:11.5px var(--mono)">/console</code>、数据概览 KPI 区、模型广场卡片与横幅。这些文件不进上游合并面，可以放心做结构级改动。</p>
+          <div class="kv"><span>覆盖：<b>入口页 + 4 个高频页</b></span><span>改 JSX：<b>仅自有文件</b></span><span>合并面：<b>0</b></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">05</span><h2>落地方式：三选一</h2><span class="hint">推荐 A</span></div>
+      <table class="cmp">
+        <thead><tr><th style="width:150px">方式</th><th>做法</th><th>优点</th><th>代价 / 风险</th></tr></thead>
+        <tbody>
+          <tr class="rec">
+            <td>A · 新命名预设<span class="badge-rec">推荐</span></td>
+            <td>在 <code style="font:11.5px var(--mono)">THEME_PRESETS</code> 新增 <code style="font:11.5px var(--mono)">tech-aurora</code>，默认值改为它；令牌写进自有 <code style="font:11.5px var(--mono)">apiduo-tech.css</code> 的 <code style="font:11.5px var(--mono)">[data-theme-preset='tech-aurora']</code>；在 preset bridge 选择器里加 opt-out。</td>
+            <td>与现有 10 套预设同一机制，外观抽屉里可见可选、可切回；未选过预设的老用户自动落到新默认；纯 CSS 回退只需改回默认值。</td>
+            <td>动 2 个上游文件（THEME_PRESETS 枚举 + bridge 的 <code style="font:11.5px var(--mono)">:not()</code>），约 +25 行合并面；需补 1 条主题单测。</td>
+          </tr>
+          <tr>
+            <td>B · 直接覆盖 default</td>
+            <td>不改 TS，只用 <code style="font:11.5px var(--mono)">body:not([data-theme-preset])</code> 重定义默认主题。</td>
+            <td>合并面最小（仅 index.css 1 块）；零上游逻辑变更。</td>
+            <td>「默认」在色板里仍是旧彩条预览（要改就得动 config-drawer）；未来上游重定义 :root 时特异性打架；不如 A 可维护。</td>
+          </tr>
+          <tr>
+            <td>C · 逐页 JSX 重构</td>
+            <td>每个页面重写布局与组件类名。</td>
+            <td>单页上限最高，可任意改结构。</td>
+            <td>几十个页面、上千处 JSX；合并面爆炸，上游每次同步都冲突；工作量以周计。不推荐。</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="dcard" style="margin-top:12px">
+        <h4><span class="k">NOTE</span>选 A 前必须核对的两个细节</h4>
+        <p>① <code style="font:11.5px var(--mono)">theme-presets.css</code> 的「semantic surface bridge」会用 <code style="font:11.5px var(--mono)">:not([data-theme-preset='default'])</code> 把所有预设的 card / border / muted 改写成 primary 混色；<code style="font:11.5px var(--mono)">tech-aurora</code> 自带表面色，必须和 anthropic / simple-large 一样加进 opt-out，否则卡片会被染成紫灰、顶部高光层失效。</p>
+        <p>② 默认值变化只影响 localStorage 里 <b>没有存过 preset</b> 的用户（null → 跟随默认）；显式存过其它预设的老用户保持自己的选择，符合预期。若运营想强制全员体验新皮肤，是另一个开关（站点设置强制主题），不放进这次。</p>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">06</span><h2>分期与验收</h2><span class="hint">每期独立可上线、可回退</span></div>
+      <div class="steps">
+        <div class="step">
+          <div class="ph">PHASE 0</div><h4>令牌 + 表面层</h4><div class="time">约 1 天 · 不改 JSX</div>
+          <ul>
+            <li><b>P0-1</b> 新增 <code style="font:11.5px var(--mono)">apiduo-tech.css</code>（深浅双态、派生令牌、材质规则）</li>
+            <li><b>P0-2</b> 注册 <code style="font:11.5px var(--mono)">tech-aurora</code> 预设并设为默认，bridge 加 opt-out</li>
+            <li><b>P0-3</b> 跑通登录页 + 数据概览 + 模型广场 + 日志 + 外观抽屉深浅截图</li>
+            <li><b>P0-4</b> 单测：主题持久化、预设切换；markercheck + 预算更新</li>
+          </ul>
+        </div>
+        <div class="step">
+          <div class="ph">PHASE 1</div><h4>自有页面重排</h4><div class="time">约 2–3 天 · 仅自有文件</div>
+          <ul>
+            <li><b>P1-1</b> 登录皮肤加 <code style="font:11.5px var(--mono)">tech-aurora</code>（深空 + 极光 + 玻璃卡）</li>
+            <li><b>P1-2</b> 数据概览 KPI 区与图表配色换 Tech 色序</li>
+            <li><b>P1-3</b> 模型广场卡片 / 横幅对齐（渐变描边推荐位、mono 价格）</li>
+            <li><b>P1-4</b> <code style="font:11.5px var(--mono)">/console</code> 与 Coding 落地页细节对齐令牌</li>
+          </ul>
+        </div>
+        <div class="step">
+          <div class="ph">PHASE 2</div><h4>打磨与发布</h4><div class="time">约 1 天 · 验收后发版</div>
+          <ul>
+            <li><b>P2-1</b> 三档视口（1440 / 1024 / 390）走查，重点看日志表格横向滚动</li>
+            <li><b>P2-2</b> 对比度与焦点环审计（次级文字 ≥ 4.5:1、focus-visible 可辨）</li>
+            <li><b>P2-3</b> reduced-motion 验证；关闭外观特效时页面仍成立</li>
+            <li><b>P2-4</b> 灰度：先 jieapi.cn，观察 24h 无异常再推 jieapi.com</li>
+          </ul>
+        </div>
+      </div>
+      <div class="dcard" style="margin-top:14px">
+        <h4><span class="k">ACCEPT</span>验收清单</h4>
+        <div class="checklist" style="margin-top:10px">
+          <div><svg class="ic sm"><use href="#i-check"/></svg><span>深 / 浅两种模式所有页面无「白块漏底」：body、整页容器、卡片、弹层四层都跟随令牌</span></div>
+          <div><svg class="ic sm"><use href="#i-check"/></svg><span>切到其它 10 套预设，tech CSS 整份失效，原主题观感不变</span></div>
+          <div><svg class="ic sm"><use href="#i-check"/></svg><span>所有金额 / tokens / 耗时列右对齐或等宽，列与列纵向对齐（tabular-nums）</span></div>
+          <div><svg class="ic sm"><use href="#i-check"/></svg><span>初了按钮与激活项，没有任何正文使用渐变文字或彩色发光</span></div>
+          <div><svg class="ic sm"><use href="#i-check"/></svg><span><code>prefers-reduced-motion</code> 下无任何循环动画；外观特效关闭时样式完整</span></div>
+          <div><svg class="ic sm"><use href="#i-check"/></svg><span><code>go run ./tools/markercheck</code> 通过，预算只增 L1 必需的块并写明理由</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-h"><span class="n">07</span><h2>边界与不做</h2></div>
+      <div class="g2">
+        <div class="dcard"><h4>这次不做</h4>
+          <div class="dont" style="margin-top:10px"><span>不改路由 / 菜单结构</span><span>不改权限与角色</span><span>不改计费口径与数据接口</span><span>不重写第三方组件（地图 / 编辑器）</span><span>不引入外部字体或图标 CDN</span><span>不做页面切换动画</span><span>不改上游页面 JSX 结构</span></div>
+        </div>
+        <div class="dcard"><h4>风险与对策</h4>
+          <p><b style="color:var(--text)">上游同步冲突：</b>接口面只在 <code style="font:11.5px var(--mono)">THEME_PRESETS</code>、bridge 选择器、<code style="font:11.5px var(--mono)">index.css</code> 的 import 三处，全部进 APIDUO 标记块并写进 merge-budget。<br>
+          <b style="color:var(--text)">亮色场景刺眼：</b>深色是默认形态，但 <code style="font:11.5px var(--mono)">system</code> 模式下浅色用户看到冷白浅色方案；强对比元素只在深色启用。<br>
+          <b style="color:var(--text)">图表颜色不跟主题：</b>VChart 已走 <code style="font:11.5px var(--mono)">ThemeManager</code> 的 light / dark 两套内置主题，P1 只需替换其图表色序与令牌一致。</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="doc-foot"><span>Apiduo Tech Aurora · 原型与方案 · 2026-12-18</span><span>本文件为纯静态原型，未修改任何业务代码</span></footer>
+  </div>
+</div>
+
+<script>
+(function(){
+  var pseg = document.getElementById('pseg');
+  var views = ['dashboard','pricing','logs','login','plan'];
+  function setView(v){
+    if(views.indexOf(v) < 0) return;
+    pseg.querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.view === v); });
+    var app = document.getElementById('app');
+    var login = document.getElementById('v-login');
+    var plan = document.getElementById('v-plan');
+    app.hidden = (v === 'login' || v === 'plan');
+    login.hidden = (v !== 'login');
+    plan.hidden = (v !== 'plan');
+    document.querySelectorAll('.view').forEach(function(el){ el.classList.toggle('on', el.id === 'v-' + v); });
+    window.scrollTo(0, 0);
+  }
+  pseg.addEventListener('click', function(e){
+    var b = e.target.closest('button[data-view]');
+    if(b) setView(b.dataset.view);
+  });
+
+  var ptheme = document.getElementById('ptheme');
+  function setTheme(t){
+    document.documentElement.setAttribute('data-theme', t);
+    ptheme.querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.theme === t); });
+  }
+  ptheme.addEventListener('click', function(e){
+    var b = e.target.closest('button[data-theme]');
+    if(b) setTheme(b.dataset.theme);
+  });
+
+  document.querySelectorAll('.seg, #chips').forEach(function(group){
+    group.addEventListener('click', function(e){
+      var b = e.target.closest('button');
+      if(!b || !group.contains(b)) return;
+      group.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
+      b.classList.add('on');
+    });
+  });
+})();
+</script>
+</body>
+</html>

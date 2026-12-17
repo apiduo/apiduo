@@ -172,6 +172,9 @@ export function presetById(id: string): AppearancePreset | undefined {
 /** Expands a preset into the flat shape the server stores. */
 export function presetToAppearance(preset: AppearancePreset): ApiduoAppearance {
   return {
+    // Presets only describe the decorative effect; the site template is an
+    // independent, site-wide choice and callers preserve their current value.
+    template: 'classic',
     enabled: true,
     style: preset.style,
     color: preset.color,
@@ -179,11 +182,19 @@ export function presetToAppearance(preset: AppearancePreset): ApiduoAppearance {
     ring_px: preset.ringPx,
     tail_deg: preset.tailDeg,
     glow: preset.glow,
-    // Presets describe the effect only: the holiday palette is a separate,
-    // site-wide decision and picking a look must not clear it.
+    // Presets describe the effect only: the holiday palette and the sign-in
+    // copy are separate, site-wide decisions and picking a look must not clear
+    // them.
     holiday: '',
     holiday_from: '',
     holiday_to: '',
+    login_slogan: '',
+    login_subtitle: '',
+    login_domain_slogan: '',
+    login_domain: '',
+    login_domain_url: '',
+    login_domain_enabled: true,
+    login_domain_rules: [],
   }
 }
 

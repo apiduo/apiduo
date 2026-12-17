@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useTheme } from '@/context/theme-provider'
+/* APIDUO:site-template:BEGIN */
+import { applyApiduoChartTheme } from '@/lib/apiduo-chart-theme'
+/* APIDUO:site-template:END */
 
 /**
  * Lazy-load VChart's `ThemeManager` and switch its theme to follow the
@@ -30,7 +33,12 @@ export function useChartTheme() {
       const ThemeManager = await themeManagerPromise
       if (cancelled) return
       themeRef.current = ThemeManager
-      ThemeManager.setCurrentTheme(resolvedTheme === 'dark' ? 'dark' : 'light')
+      /* APIDUO:site-template:BEGIN */
+      applyApiduoChartTheme(
+        ThemeManager,
+        resolvedTheme === 'dark' ? 'dark' : 'light'
+      )
+      /* APIDUO:site-template:END */
       setThemeReady(true)
     }
     updateTheme()

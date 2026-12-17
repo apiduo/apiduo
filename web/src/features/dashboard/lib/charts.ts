@@ -6,6 +6,9 @@ import type {
   ProcessedChartData,
   ProcessedUserChartData,
 } from '@/features/dashboard/types'
+/* APIDUO:site-template:BEGIN */
+import { getApiduoChartPalette } from '@/lib/apiduo-chart-theme'
+/* APIDUO:site-template:END */
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 
@@ -22,6 +25,10 @@ type TooltipLineItem = {
 }
 
 export function getDashboardChartColors(domainLength: number): string[] {
+  /* APIDUO:site-template:BEGIN */
+  const templatePalette = getApiduoChartPalette(domainLength)
+  if (templatePalette) return templatePalette
+  /* APIDUO:site-template:END */
   const scheme =
     vchartDefaultDataScheme.find(
       (item) => !item.maxDomainLength || domainLength <= item.maxDomainLength
@@ -688,6 +695,11 @@ const USER_COLORS = [
   '#5D7092',
 ]
 
+/* APIDUO:site-template:BEGIN */
+function userChartColors(): string[] {
+  return getApiduoChartPalette(10) ?? USER_COLORS
+}
+/* APIDUO:site-template:END */
 export function processUserChartData(
   data: QuotaDataItem[],
   timeGranularity: TimeGranularity = 'day',
@@ -714,7 +726,9 @@ export function processUserChartData(
         subtext: tt('No data available'),
       },
       legends: { visible: false },
-      color: { type: 'ordinal', range: USER_COLORS },
+      /* APIDUO:site-template:BEGIN */
+      color: { type: 'ordinal', range: userChartColors() },
+      /* APIDUO:site-template:END */
       background: { fill: 'transparent' },
     },
     spec_user_trend: {
@@ -729,7 +743,9 @@ export function processUserChartData(
         subtext: tt('No data available'),
       },
       legends: { visible: true, selectMode: 'single' },
-      color: { type: 'ordinal', range: USER_COLORS },
+      /* APIDUO:site-template:BEGIN */
+      color: { type: 'ordinal', range: userChartColors() },
+      /* APIDUO:site-template:END */
       point: { visible: false },
       background: { fill: 'transparent' },
     },
@@ -757,7 +773,9 @@ export function processUserChartData(
 
   const userColorMap = topUsers.reduce<Record<string, string>>(
     (acc, user, i) => {
-      acc[user] = USER_COLORS[i % USER_COLORS.length]
+      /* APIDUO:site-template:BEGIN */
+      acc[user] = userChartColors()[i % userChartColors().length]
+      /* APIDUO:site-template:END */
       return acc
     },
     {}

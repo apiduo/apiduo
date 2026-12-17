@@ -148,6 +148,7 @@ export type SiteSettings = {
   // APIDUO:appearance:BEGIN
   // One scalar per field, matching the flat struct on the server. Inline rather
   // than a separate type so the rows and the form stay in one place.
+  'apiduo_appearance_setting.template': string
   'apiduo_appearance_setting.enabled': boolean
   'apiduo_appearance_setting.style': string
   'apiduo_appearance_setting.color': string
@@ -158,6 +159,13 @@ export type SiteSettings = {
   'apiduo_appearance_setting.holiday': string
   'apiduo_appearance_setting.holiday_from': string
   'apiduo_appearance_setting.holiday_to': string
+  'apiduo_appearance_setting.login_slogan': string
+  'apiduo_appearance_setting.login_subtitle': string
+  'apiduo_appearance_setting.login_domain_slogan': string
+  'apiduo_appearance_setting.login_domain': string
+  'apiduo_appearance_setting.login_domain_url': string
+  'apiduo_appearance_setting.login_domain_enabled': boolean
+  'apiduo_appearance_setting.login_domain_rules': string
   // APIDUO:appearance:END
 } & ArtifactStorageSettingKeys
 

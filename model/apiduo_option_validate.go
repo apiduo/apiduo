@@ -3,16 +3,19 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/trace"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/observability_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
 // apiduo 扩展设置（「设置 → 扩展」五个模块）的写入期校验。
@@ -24,7 +27,6 @@ import (
 //	artifact_storage_setting.targets = [{bad json
 //	observability_setting.rules      = days:[9] / metadata_rate:999 / end<start
 //	apiduo_appearance_setting.speed_ms = 999999
-//	LoginTheme                       = neon-unknown
 //
 // 它们在运行时会静默降级（非法皮肤回落默认、坏规则永不命中、坏 targets 解析失败当空），
 // 排查成本远高于在写入时拒掉。前端那几条规则原样搬到这里，文案保持能照着改。
@@ -37,8 +39,7 @@ import (
 // 显式列出来而不是按前缀放行：「artifact_storage_setting.targts」这种拼错
 // 落在前缀里，按前缀放行就永远发现不了。
 var apiduoOptionKeys = map[string]struct{}{
-	"LoginTheme": {},
-
+	"apiduo_appearance_setting.template":     {},
 	"apiduo_appearance_setting.enabled":      {},
 	"apiduo_appearance_setting.style":        {},
 	"apiduo_appearance_setting.color":        {},
@@ -49,6 +50,14 @@ var apiduoOptionKeys = map[string]struct{}{
 	"apiduo_appearance_setting.holiday":      {},
 	"apiduo_appearance_setting.holiday_from": {},
 	"apiduo_appearance_setting.holiday_to":   {},
+	// Sign-in page copy (main slogan, subtitle, domain badge).
+	"apiduo_appearance_setting.login_slogan":         {},
+	"apiduo_appearance_setting.login_subtitle":       {},
+	"apiduo_appearance_setting.login_domain_slogan":  {},
+	"apiduo_appearance_setting.login_domain":         {},
+	"apiduo_appearance_setting.login_domain_url":     {},
+	"apiduo_appearance_setting.login_domain_enabled": {},
+	"apiduo_appearance_setting.login_domain_rules":   {},
 
 	"artifact_storage_setting.enabled":             {},
 	"artifact_storage_setting.endpoint":            {},
@@ -89,9 +98,22 @@ var apiduoAppearanceStyles = map[string]struct{}{
 	"sheen": {}, "spotlight": {}, "pulse": {}, "flow": {}, "rainbow": {}, "none": {},
 }
 
-// apiduoLoginSkins 与 web/src/features/apiduo-login/skin.ts 的 LOGIN_SKIN_IDS 一致。
-var apiduoLoginSkins = map[string]struct{}{
-	"aurora": {}, "light": {}, "terminal": {}, "editorial": {}, "cyber": {}, "warm": {},
+// apiduoAppearanceTemplates 与 setting/system_setting.ApiduoTemplates 及前端
+// APIDUO_SITE_TEMPLATES 保持一致。
+var apiduoAppearanceTemplates = map[string]struct{}{
+	"classic":     {},
+	"neon":        {},
+	"glass":       {},
+	"swiss":       {},
+	"tech-aurora": {},
+	"hud":         {},
+	"terminal":    {},
+	"bento":       {},
+	"brutal":      {},
+	"y2k":         {},
+	"enterprise":  {},
+	"christmas":   {},
+	"new-year":    {},
 }
 
 var (
@@ -122,18 +144,18 @@ func ValidateApiduoOptionValue(key, value string) error {
 	bad := func(format string, a ...any) error { return fmt.Errorf(format, a...) }
 
 	switch key {
-	case "LoginTheme":
-		if _, ok := apiduoLoginSkins[v]; !ok {
-			return bad("登录页风格只能是 aurora / light / terminal / editorial / cyber / warm")
-		}
-
 	case "apiduo_appearance_setting.enabled", "apiduo_appearance_setting.glow",
+		"apiduo_appearance_setting.login_domain_enabled",
 		"artifact_storage_setting.enabled", "artifact_storage_setting.path_style",
 		"observability_setting.parent_based_sampling", "observability_setting.redact":
 		if v != "true" && v != "false" {
 			return bad("%s 只能是 true 或 false", key)
 		}
 
+	case "apiduo_appearance_setting.template":
+		if _, ok := apiduoAppearanceTemplates[v]; !ok {
+			return bad("界面模板不存在：%q", v)
+		}
 	case "apiduo_appearance_setting.style":
 		if _, ok := apiduoAppearanceStyles[v]; !ok {
 			return bad("外观预设不存在：%q", v)
@@ -153,6 +175,19 @@ func ValidateApiduoOptionValue(key, value string) error {
 		if v != "" && !apiduoDateOnly.MatchString(v) {
 			return bad("%s 需要 YYYY-MM-DD 或留空", key)
 		}
+	case "apiduo_appearance_setting.login_slogan", "apiduo_appearance_setting.login_subtitle",
+		"apiduo_appearance_setting.login_domain_slogan", "apiduo_appearance_setting.login_domain":
+		return apiduoValidateLoginCopy(key, v)
+	case "apiduo_appearance_setting.login_domain_url":
+		if v == "" {
+			return nil
+		}
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return bad("域名链接必须是 http(s) 地址，或留空")
+		}
+	case "apiduo_appearance_setting.login_domain_rules":
+		return apiduoValidateLoginDomainRules(value)
 
 	case "artifact_storage_setting.presign_ttl_seconds":
 		return apiduoRange(key, v, 60, 86400)
@@ -345,6 +380,99 @@ func apiduoOptionLabel(key string) string {
 }
 
 // apiduoRange 解析数字并检查区间，错误文案直接说清允许范围。
+// apiduoLoginRulesMaxBytes bounds the stored JSON. 50 rules with every field
+// at its rune ceiling stay well under this even when the text is multi-byte.
+const apiduoLoginRulesMaxBytes = 32768
+
+// apiduoValidateLoginDomainRules checks the per-domain copy overrides at save
+// time so the stored JSON is always a clean array of unique, well-formed hosts
+// with copy that fits the layout. Unknown fields are rejected: a typo such as
+// "slogn" would otherwise be stored and silently ignored by the browser.
+func apiduoValidateLoginDomainRules(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	if len(raw) > apiduoLoginRulesMaxBytes {
+		return fmt.Errorf("域名映射不能超过 %d 字节", apiduoLoginRulesMaxBytes)
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var rules []system_setting.ApiduoLoginDomainRule
+	if err := dec.Decode(&rules); err != nil {
+		return fmt.Errorf("域名映射格式不合法：%v", err)
+	}
+	if rules == nil {
+		return fmt.Errorf("域名映射必须是 JSON 数组")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return fmt.Errorf("域名映射必须是单个 JSON 数组")
+	}
+	if len(rules) > system_setting.ApiduoLoginRulesMax {
+		return fmt.Errorf("域名映射最多 %d 条", system_setting.ApiduoLoginRulesMax)
+	}
+
+	seen := make(map[string]struct{}, len(rules))
+	for i, rule := range rules {
+		host := system_setting.NormalizeApiduoLoginRuleHost(rule.Host)
+		if host == "" {
+			return fmt.Errorf("第 %d 条域名映射的主机名不合法：%q", i+1, rule.Host)
+		}
+		if _, dup := seen[host]; dup {
+			return fmt.Errorf("域名映射主机名重复：%q", host)
+		}
+		seen[host] = struct{}{}
+
+		copyFields := []struct {
+			label string
+			value string
+			max   int
+		}{
+			{"主 Slogan", rule.Slogan, system_setting.ApiduoLoginSloganMaxRunes},
+			{"副标题", rule.Subtitle, system_setting.ApiduoLoginSubtitleMaxRunes},
+			{"域名 Slogan", rule.DomainSlogan, system_setting.ApiduoLoginDomainSloganMaxRunes},
+			{"域名标签", rule.DomainLabel, system_setting.ApiduoLoginDomainMaxRunes},
+		}
+		for _, field := range copyFields {
+			if strings.ContainsAny(field.value, "\r\n\t") {
+				return fmt.Errorf("第 %d 条域名映射的%s不能包含换行或制表符", i+1, field.label)
+			}
+			if utf8.RuneCountInString(field.value) > field.max {
+				return fmt.Errorf("第 %d 条域名映射的%s不能超过 %d 个字符", i+1, field.label, field.max)
+			}
+		}
+		if rule.DomainURL != "" {
+			u, err := url.Parse(rule.DomainURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("第 %d 条域名映射的域名链接必须是 http(s) 地址，或留空", i+1)
+			}
+		}
+	}
+	return nil
+}
+
+// apiduoLoginCopyLimits 与 setting/system_setting 的 Normalize 上限同源。
+var apiduoLoginCopyLimits = map[string]struct {
+	label string
+	max   int
+}{
+	"apiduo_appearance_setting.login_slogan":        {"登录页主 Slogan", system_setting.ApiduoLoginSloganMaxRunes},
+	"apiduo_appearance_setting.login_subtitle":      {"登录页副标题", system_setting.ApiduoLoginSubtitleMaxRunes},
+	"apiduo_appearance_setting.login_domain_slogan": {"域名 Slogan", system_setting.ApiduoLoginDomainSloganMaxRunes},
+	"apiduo_appearance_setting.login_domain":        {"域名标签", system_setting.ApiduoLoginDomainMaxRunes},
+}
+
+func apiduoValidateLoginCopy(key, value string) error {
+	limit := apiduoLoginCopyLimits[key]
+	if strings.ContainsAny(value, "\r\n\t") {
+		return fmt.Errorf("%s 不能包含换行或制表符", limit.label)
+	}
+	if utf8.RuneCountInString(value) > limit.max {
+		return fmt.Errorf("%s 不能超过 %d 个字符", limit.label, limit.max)
+	}
+	return nil
+}
+
 func apiduoRange(key, v string, min, max float64) error {
 	n, err := strconv.ParseFloat(v, 64)
 	if err != nil {

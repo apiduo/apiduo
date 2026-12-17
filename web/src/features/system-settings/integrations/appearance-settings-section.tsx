@@ -8,10 +8,13 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   APPEARANCE_PRESETS,
+  APIDUO_SITE_TEMPLATES,
   matchPreset,
   presetToAppearance,
   type ApiduoAppearance,
   type ApiduoEffectStyle,
+  type ApiduoLoginDomainRule,
+  type ApiduoSiteTemplateId,
 } from '@/features/apiduo-appearance'
 import { APIDUO_HOLIDAYS } from '@/features/apiduo-appearance/holidays'
 import { cn } from '@/lib/utils'
@@ -44,8 +47,111 @@ const STYLE_LABELS: Record<ApiduoEffectStyle, string> = {
   none: 'None',
 }
 
+/** Swatch previews for the site-wide templates: [light, dark] canvases. */
+const SITE_TEMPLATE_PREVIEW: Record<
+  ApiduoSiteTemplateId,
+  { labelKey: string; hintKey: string; swatch: string; accent: string }
+> = {
+  classic: {
+    labelKey: 'Classic',
+    hintKey: 'Upstream look. Each user keeps their own colour preset.',
+    swatch: 'linear-gradient(135deg,#f8fafc 0%,#e2e8f0 55%,#cbd5e1 100%)',
+    accent: '#2f5cf6',
+  },
+  neon: {
+    labelKey: 'Neon Cyber',
+    hintKey:
+      'Dark canvas, cyan-pink neon glow, scanlines and perspective grid.',
+    swatch:
+      'radial-gradient(120% 100% at 85% 0%,#22d3ee 0%,#0c3a4a 35%,#05060c 72%), radial-gradient(90% 80% at 10% 100%,#ff2d95 0%,transparent 55%)',
+    accent: '#22d3ee',
+  },
+  glass: {
+    labelKey: 'Glassmorphism',
+    hintKey: 'Frosted translucent cards floating on a soft colour field.',
+    swatch:
+      'radial-gradient(70% 70% at 80% 10%,#a5b4fc 0%,transparent 65%), radial-gradient(70% 70% at 15% 85%,#f9a8d4 0%,transparent 60%), linear-gradient(135deg,#eef2ff,#e0f2fe)',
+    accent: '#6366f1',
+  },
+  swiss: {
+    labelKey: 'Swiss Minimal',
+    hintKey: 'Generous whitespace, strict grid, ink and one red accent.',
+    swatch:
+      'repeating-linear-gradient(0deg,#e4e4e7 0 1px,transparent 1px 14px), repeating-linear-gradient(90deg,#e4e4e7 0 1px,transparent 1px 14px), #fafafa',
+    accent: '#111113',
+  },
+  'tech-aurora': {
+    labelKey: 'Tech Aurora',
+    hintKey: 'Deep-space dark canvas with violet and cyan aurora light.',
+    swatch:
+      'radial-gradient(120% 90% at 85% 0%,#5b3fd9 0%,#241a66 38%,#06070d 78%), linear-gradient(135deg,#06070d,#0a3a4a)',
+    accent: '#7c5cff',
+  },
+  hud: {
+    labelKey: 'Hologram HUD',
+    hintKey: 'Deep-space HUD panels with cyan-amber instrumentation marks.',
+    swatch:
+      'radial-gradient(110% 90% at 20% 0%,#0ea5e9 0%,#071b2e 42%,#030a12 75%), linear-gradient(135deg,#030a12,#3b2a08)',
+    accent: '#38bdf8',
+  },
+  terminal: {
+    labelKey: 'Terminal',
+    hintKey: 'Green-screen monospace, prompt framing and log-stream panels.',
+    swatch:
+      'radial-gradient(110% 90% at 80% 0%,#22c55e 0%,#0a2a18 38%,#050806 75%), repeating-linear-gradient(0deg,rgba(34,197,94,.14) 0 1px,transparent 1px 6px)',
+    accent: '#22c55e',
+  },
+  bento: {
+    labelKey: 'Bento Grid',
+    hintKey: 'Bright tiled cards with vivid multi-colour accents and chips.',
+    swatch: 'linear-gradient(135deg,#4f46e5 0%,#f43f5e 48%,#f59e0b 100%)',
+    accent: '#4f46e5',
+  },
+  brutal: {
+    labelKey: 'Tech Brutalism',
+    hintKey: 'Thick ink borders, hard offset shadows, raw high contrast.',
+    swatch:
+      'linear-gradient(135deg,#fde047 0%,#facc15 55%,#f43f5e 56%,#f43f5e 100%)',
+    accent: '#facc15',
+  },
+  y2k: {
+    labelKey: 'Y2K Retro',
+    hintKey: 'Chrome gradients, pixel accents and pink-cyan star trails.',
+    swatch:
+      'radial-gradient(100% 90% at 15% 10%,#f472b6 0%,#3b1a55 45%,#120818 80%), radial-gradient(80% 70% at 90% 90%,#38bdf8 0%,transparent 55%)',
+    accent: '#f472b6',
+  },
+  enterprise: {
+    labelKey: 'Enterprise Trust',
+    hintKey: 'Light blue-slate canvas, clear forms and restrained motion.',
+    swatch: 'linear-gradient(160deg,#ffffff 0%,#eef4fc 45%,#dbe8f8 100%)',
+    accent: '#1d4ed8',
+  },
+  christmas: {
+    labelKey: 'Christmas Festive',
+    hintKey: 'Pine green, berry red, and warm gold with soft snowfall.',
+    swatch:
+      'radial-gradient(circle at 20% 20%,#fff 0 2%,transparent 3%),linear-gradient(135deg,#f8faf7,#dce9df 55%,#b8d0bd)',
+    accent: '#166534',
+  },
+  'new-year': {
+    labelKey: 'New Year Fireworks',
+    hintKey: 'Midnight navy, champagne gold, and sparkling fireworks.',
+    swatch:
+      'radial-gradient(circle at 75% 25%,#f6d58a 0 3%,transparent 4%),linear-gradient(135deg,#fffaf0,#dbe4f5 55%,#1e3a8a)',
+    accent: '#1e3a8a',
+  },
+}
+
+function toSiteTemplate(value: string | undefined): ApiduoSiteTemplateId {
+  return (APIDUO_SITE_TEMPLATES as readonly string[]).includes(value ?? '')
+    ? (value as ApiduoSiteTemplateId)
+    : 'classic'
+}
+
 /** What "Restore defaults" puts back: the values a fresh install starts with. */
 const DEFAULT_APPEARANCE: ApiduoAppearance = {
+  template: 'classic',
   enabled: true,
   style: 'flow',
   color: '',
@@ -56,6 +162,68 @@ const DEFAULT_APPEARANCE: ApiduoAppearance = {
   holiday: '',
   holiday_from: '',
   holiday_to: '',
+  login_slogan: '',
+  login_subtitle: '',
+  login_domain_slogan: '',
+  login_domain: '',
+  login_domain_url: '',
+  login_domain_enabled: true,
+  login_domain_rules: [],
+}
+
+/** How many per-domain rules the server accepts (ApiduoLoginRulesMax). */
+const DOMAIN_RULES_MAX = 50
+
+/** A rule plus a stable React key; the key never leaves the browser. */
+type EditableDomainRule = ApiduoLoginDomainRule & { key: string }
+
+let domainRuleKeySeed = 0
+function nextDomainRuleKey(): string {
+  domainRuleKeySeed += 1
+  return `domain-rule-${domainRuleKeySeed}`
+}
+
+/** Stored JSON → editable rules; malformed or legacy values degrade to []. */
+function parseDomainRules(raw: string | undefined): EditableDomainRule[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter(
+        (item): item is ApiduoLoginDomainRule =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as ApiduoLoginDomainRule).host === 'string'
+      )
+      .map((rule) => ({ ...rule, key: nextDomainRuleKey() }))
+  } catch {
+    return []
+  }
+}
+
+/** Editable rules → stored JSON: trims every value and drops empty fields so
+ * the persisted row stays compact and matches what Normalize would write. */
+function serializeDomainRules(rules: ApiduoLoginDomainRule[]): string {
+  const cleaned = rules.map((rule) => {
+    const entry: ApiduoLoginDomainRule = { host: rule.host.trim() }
+    const copyFields = [
+      'slogan',
+      'subtitle',
+      'domain_slogan',
+      'domain_label',
+      'domain_url',
+    ] as const
+    for (const field of copyFields) {
+      const value = rule[field]?.trim()
+      if (value) entry[field] = value
+    }
+    if (typeof rule.domain_enabled === 'boolean') {
+      entry.domain_enabled = rule.domain_enabled
+    }
+    return entry
+  })
+  return cleaned.length > 0 ? JSON.stringify(cleaned) : ''
 }
 
 const COLOR_SWATCHES = [
@@ -72,6 +240,7 @@ const COLOR_SWATCHES = [
 
 function buildState(settings: SiteSettings): ApiduoAppearance {
   return {
+    template: toSiteTemplate(settings['apiduo_appearance_setting.template']),
     enabled: settings['apiduo_appearance_setting.enabled'] ?? true,
     style:
       (settings['apiduo_appearance_setting.style'] as ApiduoEffectStyle) ??
@@ -87,6 +256,18 @@ function buildState(settings: SiteSettings): ApiduoAppearance {
       ] as ApiduoAppearance['holiday']) ?? '',
     holiday_from: settings['apiduo_appearance_setting.holiday_from'] ?? '',
     holiday_to: settings['apiduo_appearance_setting.holiday_to'] ?? '',
+    login_slogan: settings['apiduo_appearance_setting.login_slogan'] ?? '',
+    login_subtitle: settings['apiduo_appearance_setting.login_subtitle'] ?? '',
+    login_domain_slogan:
+      settings['apiduo_appearance_setting.login_domain_slogan'] ?? '',
+    login_domain: settings['apiduo_appearance_setting.login_domain'] ?? '',
+    login_domain_url:
+      settings['apiduo_appearance_setting.login_domain_url'] ?? '',
+    login_domain_enabled:
+      settings['apiduo_appearance_setting.login_domain_enabled'] ?? true,
+    login_domain_rules: parseDomainRules(
+      settings['apiduo_appearance_setting.login_domain_rules']
+    ),
   }
 }
 
@@ -140,13 +321,47 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
     if (!preset) return
     setState((current) => ({
       ...presetToAppearance(preset),
+      template: current.template,
       enabled: current.enabled,
-      // A look describes the effect; the site-wide palette is not part of it.
+      // A look describes the effect; the site-wide palette and the sign-in
+      // copy are not part of it.
       holiday: current.holiday,
       holiday_from: current.holiday_from,
       holiday_to: current.holiday_to,
+      login_slogan: current.login_slogan,
+      login_subtitle: current.login_subtitle,
+      login_domain_slogan: current.login_domain_slogan,
+      login_domain: current.login_domain,
+      login_domain_url: current.login_domain_url,
+      login_domain_enabled: current.login_domain_enabled,
+      login_domain_rules: current.login_domain_rules,
     }))
   }
+
+  const patchRule = (index: number, next: Partial<ApiduoLoginDomainRule>) =>
+    setState((current) => ({
+      ...current,
+      login_domain_rules: current.login_domain_rules.map((rule, i) =>
+        i === index ? { ...rule, ...next } : rule
+      ),
+    }))
+
+  const addRule = () =>
+    setState((current) => {
+      const rule: EditableDomainRule = { host: '', key: nextDomainRuleKey() }
+      return {
+        ...current,
+        login_domain_rules: [...current.login_domain_rules, rule],
+      }
+    })
+
+  const removeRule = (index: number) =>
+    setState((current) => ({
+      ...current,
+      login_domain_rules: current.login_domain_rules.filter(
+        (_, i) => i !== index
+      ),
+    }))
 
   const onSave = async () => {
     if (!dirty) {
@@ -158,6 +373,9 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
     // Only the fields the operator actually touched: an unchanged field must
     // not reach the audit trail as if it had been rewritten.
     const options: Record<string, string | boolean | number> = {}
+    if (next.template !== base.template) {
+      options['apiduo_appearance_setting.template'] = next.template
+    }
     if (next.enabled !== base.enabled) {
       options['apiduo_appearance_setting.enabled'] = next.enabled
     }
@@ -188,6 +406,34 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
     if (next.holiday_to !== base.holiday_to) {
       options['apiduo_appearance_setting.holiday_to'] = next.holiday_to
     }
+    if (next.login_slogan !== base.login_slogan) {
+      options['apiduo_appearance_setting.login_slogan'] = next.login_slogan
+    }
+    if (next.login_subtitle !== base.login_subtitle) {
+      options['apiduo_appearance_setting.login_subtitle'] = next.login_subtitle
+    }
+    if (next.login_domain_slogan !== base.login_domain_slogan) {
+      options['apiduo_appearance_setting.login_domain_slogan'] =
+        next.login_domain_slogan
+    }
+    if (next.login_domain !== base.login_domain) {
+      options['apiduo_appearance_setting.login_domain'] = next.login_domain
+    }
+    if (next.login_domain_url !== base.login_domain_url) {
+      options['apiduo_appearance_setting.login_domain_url'] =
+        next.login_domain_url
+    }
+    if (next.login_domain_enabled !== base.login_domain_enabled) {
+      options['apiduo_appearance_setting.login_domain_enabled'] =
+        next.login_domain_enabled
+    }
+    if (
+      JSON.stringify(next.login_domain_rules) !==
+      JSON.stringify(base.login_domain_rules)
+    ) {
+      options['apiduo_appearance_setting.login_domain_rules'] =
+        serializeDomainRules(next.login_domain_rules)
+    }
 
     if (Object.keys(options).length === 0) {
       setBaseline(next)
@@ -207,7 +453,7 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
   const onReset = () => setState(DEFAULT_APPEARANCE)
 
   return (
-    <SettingsSection title={t('Appearance effects')}>
+    <SettingsSection title={t('Site template')}>
       <SettingsPageFormActions
         onSave={onSave}
         onReset={onReset}
@@ -217,11 +463,377 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
       />
 
       <div className='space-y-8'>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Decorative highlight painted on the surfaces apiduo adds. It is what makes them readable as one family, and it follows the theme colour unless a colour is chosen below.'
+        <div className='space-y-3'>
+          <div>
+            <Label>{t('Template')}</Label>
+            <p className='text-muted-foreground mt-1 text-xs'>
+              {t(
+                'A site-wide look applied to every visitor: public pages, sign-in and the console. Users still pick light or dark; any template other than Classic replaces their personal colour preset.'
+              )}
+            </p>
+            <p className='text-muted-foreground mt-1 text-xs'>
+              {t(
+                'It also takes over the sign-in page, the holiday palette and chart colours.'
+              )}
+            </p>
+          </div>
+          <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-3'>
+            {APIDUO_SITE_TEMPLATES.map((id) => {
+              const option = SITE_TEMPLATE_PREVIEW[id]
+              const selected = state.template === id
+              return (
+                <button
+                  key={id}
+                  type='button'
+                  aria-pressed={selected}
+                  onClick={() => patch({ template: id })}
+                  className={cn(
+                    'group flex items-center gap-3 rounded-xl border p-3 text-left transition-colors',
+                    'hover:border-primary/40 hover:bg-primary/5',
+                    selected
+                      ? 'border-primary/60 bg-primary/5'
+                      : 'border-border'
+                  )}
+                >
+                  <span
+                    aria-hidden='true'
+                    className='relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg border border-black/10'
+                    style={{ background: option.swatch }}
+                  >
+                    <span
+                      className='h-3 w-9 rounded-full'
+                      style={{
+                        background: `linear-gradient(90deg, ${option.accent}, #4ed3fb)`,
+                      }}
+                    />
+                    {selected && (
+                      <Check className='absolute top-1 right-1 size-3.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,.7)]' />
+                    )}
+                  </span>
+                  <span className='min-w-0'>
+                    <span className='block text-sm font-medium'>
+                      {t(option.labelKey)}
+                    </span>
+                    <span className='text-muted-foreground mt-0.5 block text-xs leading-snug'>
+                      {t(option.hintKey)}
+                    </span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className='space-y-3'>
+          <div>
+            <Label>{t('Login page copy')}</Label>
+            <p className='text-muted-foreground mt-1 text-xs'>
+              {t(
+                'Login page copy is site-wide: once filled in, every language shows the same text. Empty fields fall back to the built-in localized default.'
+              )}
+            </p>
+          </div>
+          <div className='grid gap-4 sm:grid-cols-2'>
+            <div className='space-y-1.5'>
+              <Label htmlFor='apiduo-login-slogan'>{t('Main slogan')}</Label>
+              <Input
+                id='apiduo-login-slogan'
+                maxLength={60}
+                placeholder={t('All models, one direct API')}
+                value={state.login_slogan}
+                onChange={(event) =>
+                  patch({ login_slogan: event.target.value })
+                }
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('The large gradient headline above the sign-in card.')}
+              </p>
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='apiduo-login-subtitle'>{t('Subtitle')}</Label>
+              <Input
+                id='apiduo-login-subtitle'
+                maxLength={120}
+                placeholder={t(
+                  'Multi-provider, multi-channel, multi-model aggregation'
+                )}
+                value={state.login_subtitle}
+                onChange={(event) =>
+                  patch({ login_subtitle: event.target.value })
+                }
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Shown under the main slogan.')}
+              </p>
+            </div>
+            <div className='sm:col-span-2'>
+              <SettingsSwitchField
+                controlId='apiduo-login-domain-enabled'
+                checked={state.login_domain_enabled}
+                onCheckedChange={(checked) =>
+                  patch({ login_domain_enabled: checked })
+                }
+                label={t('Show domain badge')}
+                description={t(
+                  'Short slogan line plus domain shown in a pill between the subtitle and the sign-in card.'
+                )}
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='apiduo-login-domain-slogan'>
+                {t('Domain slogan')}
+              </Label>
+              <Input
+                id='apiduo-login-domain-slogan'
+                maxLength={60}
+                disabled={!state.login_domain_enabled}
+                placeholder={t("One API, that's AAPI")}
+                value={state.login_domain_slogan}
+                onChange={(event) =>
+                  patch({ login_domain_slogan: event.target.value })
+                }
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Short line shown inside the badge under the subtitle, e.g. 一个 API，就是 AAPI.'
+                )}
+              </p>
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='apiduo-login-domain'>{t('Domain label')}</Label>
+              <Input
+                id='apiduo-login-domain'
+                maxLength={64}
+                disabled={!state.login_domain_enabled}
+                placeholder='aapi.cn'
+                value={state.login_domain}
+                onChange={(event) =>
+                  patch({ login_domain: event.target.value })
+                }
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Domain shown at the right of the badge, e.g. aapi.cn.')}
+              </p>
+            </div>
+            <div className='space-y-1.5 sm:col-span-2'>
+              <Label htmlFor='apiduo-login-domain-url'>
+                {t('Domain link')}
+              </Label>
+              <Input
+                id='apiduo-login-domain-url'
+                maxLength={300}
+                disabled={!state.login_domain_enabled}
+                placeholder='https://aapi.cn'
+                value={state.login_domain_url}
+                onChange={(event) =>
+                  patch({ login_domain_url: event.target.value })
+                }
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Optional click-through link. Leave empty to link to https://<domain> automatically when the label looks like a domain.'
+                )}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className='space-y-3'>
+          <div className='flex flex-wrap items-start justify-between gap-3'>
+            <div>
+              <Label>{t('Domain mapping')}</Label>
+              <p className='text-muted-foreground mt-1 text-xs'>
+                {t(
+                  'Show different sign-in copy per hostname. Leave a field empty to inherit the site-wide value above. An exact host wins over *.example.com wildcards; among wildcards the longest suffix wins.'
+                )}
+              </p>
+            </div>
+            <button
+              type='button'
+              disabled={state.login_domain_rules.length >= DOMAIN_RULES_MAX}
+              onClick={addRule}
+              className={cn(
+                'rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
+                'hover:border-primary/40 hover:bg-primary/5',
+                'disabled:pointer-events-none disabled:opacity-50'
+              )}
+            >
+              {t('Add domain rule')}
+            </button>
+          </div>
+
+          {state.login_domain_rules.length === 0 ? (
+            <p className='text-muted-foreground rounded-lg border border-dashed px-3 py-4 text-center text-xs'>
+              {t('No domain rules yet.')}
+            </p>
+          ) : (
+            <div className='space-y-3'>
+              {(state.login_domain_rules as EditableDomainRule[]).map(
+                (rule, index) => (
+                  <div
+                    key={rule.key}
+                    className='space-y-3 rounded-xl border p-3'
+                    data-apiduo-domain-rule={index}
+                  >
+                    <div className='flex flex-wrap items-end gap-3'>
+                      <div className='min-w-52 flex-1 space-y-1.5'>
+                        <Label htmlFor={`apiduo-login-rule-host-${index}`}>
+                          {t('Hostname')}
+                        </Label>
+                        <Input
+                          id={`apiduo-login-rule-host-${index}`}
+                          maxLength={253}
+                          placeholder='aapi.cn / *.example.com'
+                          value={rule.host}
+                          onChange={(event) =>
+                            patchRule(index, { host: event.target.value })
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label htmlFor={`apiduo-login-rule-badge-${index}`}>
+                          {t('Domain badge')}
+                        </Label>
+                        <div
+                          id={`apiduo-login-rule-badge-${index}`}
+                          className='flex gap-1'
+                        >
+                          {(
+                            [
+                              { value: undefined, label: t('Inherit') },
+                              { value: true, label: t('Show badge') },
+                              { value: false, label: t('Hide badge') },
+                            ] as const
+                          ).map((option) => (
+                            <button
+                              key={String(option.value)}
+                              type='button'
+                              aria-pressed={
+                                rule.domain_enabled === option.value
+                              }
+                              onClick={() =>
+                                patchRule(index, {
+                                  domain_enabled: option.value,
+                                })
+                              }
+                              className={cn(
+                                'rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                                'hover:border-primary/40 hover:bg-primary/5',
+                                rule.domain_enabled === option.value
+                                  ? 'border-primary/50 bg-primary/5'
+                                  : 'border-border'
+                              )}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type='button'
+                        onClick={() => removeRule(index)}
+                        className='text-muted-foreground hover:text-destructive rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors'
+                      >
+                        {t('Remove')}
+                      </button>
+                    </div>
+                    <div className='grid gap-3 sm:grid-cols-2'>
+                      <div className='space-y-1.5'>
+                        <Label htmlFor={`apiduo-login-rule-slogan-${index}`}>
+                          {t('Main slogan')}
+                        </Label>
+                        <Input
+                          id={`apiduo-login-rule-slogan-${index}`}
+                          maxLength={60}
+                          placeholder={t('Inherit site value')}
+                          value={rule.slogan ?? ''}
+                          onChange={(event) =>
+                            patchRule(index, { slogan: event.target.value })
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label htmlFor={`apiduo-login-rule-subtitle-${index}`}>
+                          {t('Subtitle')}
+                        </Label>
+                        <Input
+                          id={`apiduo-login-rule-subtitle-${index}`}
+                          maxLength={120}
+                          placeholder={t('Inherit site value')}
+                          value={rule.subtitle ?? ''}
+                          onChange={(event) =>
+                            patchRule(index, { subtitle: event.target.value })
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label
+                          htmlFor={`apiduo-login-rule-domain-slogan-${index}`}
+                        >
+                          {t('Domain slogan')}
+                        </Label>
+                        <Input
+                          id={`apiduo-login-rule-domain-slogan-${index}`}
+                          maxLength={60}
+                          placeholder={t('Inherit site value')}
+                          value={rule.domain_slogan ?? ''}
+                          onChange={(event) =>
+                            patchRule(index, {
+                              domain_slogan: event.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label
+                          htmlFor={`apiduo-login-rule-domain-label-${index}`}
+                        >
+                          {t('Domain label')}
+                        </Label>
+                        <Input
+                          id={`apiduo-login-rule-domain-label-${index}`}
+                          maxLength={64}
+                          placeholder={t('Inherit site value')}
+                          value={rule.domain_label ?? ''}
+                          onChange={(event) =>
+                            patchRule(index, {
+                              domain_label: event.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5 sm:col-span-2'>
+                        <Label
+                          htmlFor={`apiduo-login-rule-domain-url-${index}`}
+                        >
+                          {t('Domain link')}
+                        </Label>
+                        <Input
+                          id={`apiduo-login-rule-domain-url-${index}`}
+                          maxLength={300}
+                          placeholder={t('Inherit site value')}
+                          value={rule.domain_url ?? ''}
+                          onChange={(event) =>
+                            patchRule(index, { domain_url: event.target.value })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
           )}
-        </p>
+        </div>
+
+        <div className='space-y-2'>
+          <p className='text-xs font-medium'>{t('Appearance effects')}</p>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Decorative highlight painted on the surfaces apiduo adds. It is what makes them readable as one family, and it follows the theme colour unless a colour is chosen below.'
+            )}
+          </p>
+        </div>
 
         <SettingsFormGrid>
           <SettingsSwitchField
@@ -399,11 +1011,24 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
                 'Recolours the whole console — buttons, links, charts and the effect together. A colour picked above still wins for the effect itself.'
               )}
             </p>
+            {state.template !== 'classic' && (
+              <p className='text-muted-foreground mt-1 text-xs'>
+                {t(
+                  'The holiday palette belongs to the Classic template and is ignored while another template is active.'
+                )}
+              </p>
+            )}
           </div>
-          <div className='flex flex-wrap gap-2'>
+          <div
+            className={cn(
+              'flex flex-wrap gap-2',
+              state.template !== 'classic' && 'pointer-events-none opacity-50'
+            )}
+          >
             <button
               type='button'
               aria-pressed={state.holiday === ''}
+              disabled={state.template !== 'classic'}
               onClick={() =>
                 patch({ holiday: '', holiday_from: '', holiday_to: '' })
               }
@@ -445,13 +1070,19 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
             ))}
           </div>
           {state.holiday !== '' && (
-            <div className='flex flex-wrap items-end gap-3'>
+            <div
+              className={cn(
+                'flex flex-wrap items-end gap-3',
+                state.template !== 'classic' && 'pointer-events-none opacity-50'
+              )}
+            >
               <div className='space-y-1'>
                 <Label htmlFor='apiduo-holiday-from'>{t('From')}</Label>
                 <Input
                   id='apiduo-holiday-from'
                   className='w-28'
                   placeholder='MM-DD'
+                  disabled={state.template !== 'classic'}
                   value={state.holiday_from}
                   onChange={(event) =>
                     patch({ holiday_from: event.target.value })
@@ -464,6 +1095,7 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
                   id='apiduo-holiday-to'
                   className='w-28'
                   placeholder='MM-DD'
+                  disabled={state.template !== 'classic'}
                   value={state.holiday_to}
                   onChange={(event) =>
                     patch({ holiday_to: event.target.value })

@@ -4,7 +4,6 @@ import {
   Database,
   Image as ImageIcon,
   Layers,
-  LayoutTemplate,
   PanelsTopLeft,
   Plug,
   Sparkles,
@@ -107,7 +106,6 @@ const APIDUO_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   'nav-apps',
   'artifact-storage',
   'appearance',
-  'login-theme',
   'observability',
   'mcp',
   // Model plaza settings (banner artwork + scene chips): catalog-facing, but
@@ -131,7 +129,6 @@ const APIDUO_SETTINGS_SECTION_ICONS: Record<string, LucideIcon> = {
   'nav-apps': PanelsTopLeft,
   'artifact-storage': Database,
   appearance: Sparkles,
-  'login-theme': LayoutTemplate,
   observability: Activity,
   mcp: Plug,
   // The plaza's look is artwork first, so the picture glyph names the page.

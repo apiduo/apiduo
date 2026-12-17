@@ -1,0 +1,2079 @@
+/*
+ * Apiduo site templates — 站点级整套模板的视觉层。
+ *
+ * 作用域是 body 上的 data-ap-template=<id>（由 features/apiduo-appearance 的
+ * ApiduoSiteTemplate 根据 /api/appearance 写入）。管理员在「系统设置 → 扩展 →
+ * 界面模板」选定并保存后，全站（公开页 / 登录页 / 控制台 / 管理端）共用这一套；
+ * 选 classic 时属性被移除，本文件只有登录页例外：登录页作为 apiduo 自有页面，
+ * 在所有模板（含 classic）下都走同一套 --ap-* 映射，classic 直接取经典主题令牌，
+ * 其余页面与上游完全一致。
+ *
+ * 模板清单与后端 ApiduoTemplates、前端 APIDUO_SITE_TEMPLATES 三方同源：
+ *   neon / glass / swiss / tech-aurora / hud / terminal / bento / brutal / y2k / enterprise
+ *
+ * 三层结构：
+ *   1. 原始色板（--ap-*）：每个模板浅色 + 深色各一块，只放「原料」。
+ *   2. 令牌映射：把 --ap-* 映射成 shadcn 语义令牌（--background / --card /
+ *      --primary / --sidebar-* / --table-* ...）。theme-presets.css 的 semantic
+ *      surface bridge 特异性最高到 (0,5,0)，所以映射块用四个 :not() 把特异性
+ *      抬到 (0,5,1)，压过桥接而不改上游文件、不用 !important。
+ *   3. 表面材质：卡片 / 按钮 / 侧栏 / 登录页 / 光晕等令牌表达不了的细节，按模板追加。
+ *
+ * 模板天然接管颜色、圆角、字体（--ap-radius / --ap-font），并覆盖用户个人偏好。
+ * 新增模板时：后端 ApiduoTemplates + 前端 APIDUO_SITE_TEMPLATES +
+ * model/apiduo_option_validate.go 三处白名单，再加本文件两块色板与设置页预览。
+ */
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 原始变量默认值（与模板无关的兜底；模板块会按需覆盖）
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template] {
+  --ap-radius: 0.875rem;
+  --ap-font:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --ap-ambient: none;
+  --ap-btn-grad: linear-gradient(100deg, var(--ap-primary), var(--ap-accent-2));
+  --ap-btn-filter: none;
+  --ap-btn-hover: brightness(1.07);
+  --ap-active-shadow: inset 2px 0 0 0 var(--ap-primary);
+  --ap-selection: color-mix(in oklab, var(--ap-primary) 28%, transparent);
+  --ap-primary-ink: #ffffff;
+  --ap-danger: #dc2f4f;
+  --ap-danger-ink: #ffffff;
+  --ap-success: #0f9d58;
+  --ap-success-ink: #ffffff;
+  --ap-warning: #b26a00;
+  --ap-warning-ink: #ffffff;
+  --ap-info: #0b8fd1;
+  --ap-info-ink: #ffffff;
+  --ap-tailwind-primary: var(--ap-primary);
+  --ap-tailwind-accent: var(--ap-accent-2);
+  --ap-login-surface: color-mix(in oklab, var(--ap-card) 86%, transparent);
+  --ap-login-blur: blur(22px) saturate(125%);
+  --ap-login-shadow:
+    0 30px 80px -36px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ap-login-card-radius: 18px;
+  --ap-title-grad: linear-gradient(
+    100deg,
+    var(--ap-primary),
+    var(--ap-accent-2)
+  );
+  --ap-orb-1: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--ap-primary) 34%, transparent),
+    transparent 70%
+  );
+  --ap-orb-2: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--ap-accent-2) 28%, transparent),
+    transparent 72%
+  );
+  --ap-orb-3: radial-gradient(
+    circle at 50% 50%,
+    color-mix(
+      in oklab,
+      var(--ap-accent-3, var(--ap-accent-2)) 22%,
+      transparent
+    ),
+    transparent 72%
+  );
+  --ap-login-grid: color-mix(in oklab, var(--ap-fg) 7%, transparent);
+  --ap-vig: none;
+  --ap-glass-border: var(--ap-line-strong);
+  --ap-glass-shadow: none;
+  --ap-hard-shadow: 4px 4px 0 0 var(--ap-fg);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 语义令牌映射（四重 :not() 抬特异性，稳定压过主题预设桥接）
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template]:not([data-ap-template='classic']):not(
+    [data-ap-template='classic']
+  ):not([data-ap-template='classic']):not([data-ap-template='classic']) {
+  --background: var(--ap-bg);
+  --foreground: var(--ap-fg);
+  --card: var(--ap-card);
+  --card-foreground: var(--ap-fg);
+  --popover: var(--ap-pop);
+  --popover-foreground: var(--ap-fg);
+  --primary: var(--ap-primary);
+  --primary-foreground: var(--ap-primary-ink);
+  --secondary: color-mix(in oklab, var(--ap-fg) 12%, var(--ap-bg));
+  --secondary-foreground: var(--ap-fg);
+  --muted: color-mix(in oklab, var(--ap-fg) 7%, var(--ap-bg));
+  --muted-foreground: var(--ap-dim);
+  --accent: color-mix(in oklab, var(--ap-primary) 16%, var(--ap-bg));
+  --accent-foreground: var(--ap-fg);
+  --destructive: var(--ap-danger);
+  --destructive-foreground: var(--ap-danger-ink);
+  --success: var(--ap-success);
+  --success-foreground: var(--ap-success-ink);
+  --warning: var(--ap-warning);
+  --warning-foreground: var(--ap-warning-ink);
+  --info: var(--ap-info);
+  --info-foreground: var(--ap-info-ink);
+  --neutral: var(--ap-dim);
+  --neutral-foreground: var(--ap-bg);
+  --border: var(--ap-line);
+  --input: var(--ap-line-strong);
+  --ring: var(--ap-ring);
+  --chart-1: var(--ap-chart-1);
+  --chart-2: var(--ap-chart-2);
+  --chart-3: var(--ap-chart-3);
+  --chart-4: var(--ap-chart-4);
+  --chart-5: var(--ap-chart-5);
+  --overview-accent-1: var(--ap-chart-1);
+  --overview-accent-2: var(--ap-chart-2);
+  --overview-accent-3: var(--ap-chart-3);
+  --sidebar: color-mix(in oklab, var(--ap-fg) 3%, var(--ap-bg));
+  --sidebar-foreground: var(--ap-fg);
+  --sidebar-primary: var(--ap-primary);
+  --sidebar-primary-foreground: var(--ap-primary-ink);
+  --sidebar-accent: color-mix(in oklab, var(--ap-primary) 18%, var(--ap-bg));
+  --sidebar-accent-foreground: color-mix(
+    in oklab,
+    var(--ap-primary) 55%,
+    var(--ap-fg)
+  );
+  --sidebar-border: var(--ap-line);
+  --sidebar-ring: var(--ap-ring);
+  --skeleton-base: color-mix(in oklab, var(--ap-fg) 8%, var(--ap-bg));
+  --skeleton-highlight: color-mix(in oklab, var(--ap-fg) 14%, var(--ap-bg));
+  --table-row: color-mix(in oklab, var(--ap-fg) 2%, var(--ap-bg));
+  --table-header: color-mix(in oklab, var(--ap-fg) 5%, var(--ap-bg));
+  --table-header-hover: color-mix(in oklab, var(--ap-fg) 8%, var(--ap-bg));
+  --table-disabled: color-mix(in oklab, var(--ap-fg) 4%, var(--ap-bg));
+  --table-disabled-hover: color-mix(in oklab, var(--ap-fg) 6%, var(--ap-bg));
+  --table-disabled-border: var(--ap-line-strong);
+  --radius: var(--ap-radius);
+  --radius-sm: calc(var(--ap-radius) * 0.6);
+  --radius-md: calc(var(--ap-radius) * 0.8);
+  --radius-lg: var(--ap-radius);
+  --radius-xl: calc(var(--ap-radius) * 1.4);
+  --radius-2xl: calc(var(--ap-radius) * 1.8);
+  --radius-3xl: calc(var(--ap-radius) * 2.2);
+  --font-ui-sans: var(--ap-font);
+  --font-body: var(--ap-font);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Neon Cyber (深色霓虹 / 赛博科技)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='neon'] {
+  --ap-radius: 0.5rem;
+}
+
+body[data-ap-template='neon'] {
+  --ap-bg: #eef6fb;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #06121f;
+  --ap-dim: #4b6377;
+  --ap-line: rgba(8, 145, 178, 0.18);
+  --ap-line-strong: rgba(8, 145, 178, 0.4);
+  --ap-primary: #0891b2;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #db2777;
+  --ap-accent-3: #7c3aed;
+  --ap-ring: #06b6d4;
+  --ap-chart-1: #0891b2;
+  --ap-chart-2: #db2777;
+  --ap-chart-3: #7c3aed;
+  --ap-chart-4: #65a30d;
+  --ap-chart-5: #d97706;
+  --ap-chart-6: #2563eb;
+  --ap-chart-7: #c026d3;
+  --ap-chart-8: #059669;
+  --ap-chart-9: #ea580c;
+  --ap-chart-10: #475569;
+  --ap-tailwind-primary: #0e7490;
+  --ap-tailwind-accent: #db2777;
+  --ap-ambient:
+    radial-gradient(
+      48% 40% at 85% 0%,
+      rgba(8, 145, 178, 0.12),
+      transparent 70%
+    ),
+    radial-gradient(
+      42% 36% at 5% 5%,
+      rgba(219, 39, 119, 0.08),
+      transparent 70%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(8, 145, 178, 0.05) 0 1px,
+      transparent 1px 48px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(8, 145, 178, 0.05) 0 1px,
+      transparent 1px 48px
+    );
+  --ap-btn-grad: linear-gradient(100deg, #0891b2, #7c3aed);
+  --ap-btn-filter: drop-shadow(0 8px 16px rgba(8, 145, 178, 0.25));
+  --ap-btn-hover: brightness(1.07)
+    drop-shadow(0 10px 20px rgba(8, 145, 178, 0.35));
+  --ap-active-shadow: inset 2px 0 0 0 var(--ap-primary);
+  --ap-selection: rgba(8, 145, 178, 0.22);
+  --ap-login-surface: rgba(255, 255, 255, 0.9);
+  --ap-login-shadow:
+    0 30px 80px -36px rgba(8, 47, 73, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-title-grad: linear-gradient(100deg, #0891b2, #7c3aed 55%, #db2777);
+}
+
+.dark body[data-ap-template='neon'] {
+  --ap-bg: #05060c;
+  --ap-card: #0a0d1a;
+  --ap-pop: #0f1326;
+  --ap-fg: #eafcff;
+  --ap-dim: #7f99b5;
+  --ap-line: rgba(34, 211, 238, 0.16);
+  --ap-line-strong: rgba(34, 211, 238, 0.45);
+  --ap-primary: #22d3ee;
+  --ap-primary-ink: #04121a;
+  --ap-accent-2: #ff2d95;
+  --ap-accent-3: #a78bfa;
+  --ap-ring: #22d3ee;
+  --ap-chart-1: #22d3ee;
+  --ap-chart-2: #ff2d95;
+  --ap-chart-3: #a78bfa;
+  --ap-chart-4: #a3e635;
+  --ap-chart-5: #fbbf24;
+  --ap-chart-6: #38bdf8;
+  --ap-chart-7: #f472b6;
+  --ap-chart-8: #4ade80;
+  --ap-chart-9: #fb923c;
+  --ap-chart-10: #818cf8;
+  --ap-tailwind-primary: #22d3ee;
+  --ap-tailwind-accent: #ff2d95;
+  --ap-ambient:
+    radial-gradient(
+      50% 42% at 85% -5%,
+      rgba(34, 211, 238, 0.22),
+      transparent 70%
+    ),
+    radial-gradient(
+      44% 38% at 2% 8%,
+      rgba(255, 45, 149, 0.16),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 36% at 50% 112%,
+      rgba(139, 92, 246, 0.16),
+      transparent 72%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(34, 211, 238, 0.06) 0 1px,
+      transparent 1px 48px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(34, 211, 238, 0.06) 0 1px,
+      transparent 1px 48px
+    );
+  --ap-card-sheen: radial-gradient(
+    120% 70% at 50% 0%,
+    rgba(34, 211, 238, 0.1),
+    transparent 62%
+  );
+  --ap-btn-grad: linear-gradient(100deg, #22d3ee 0%, #7c3aed 60%, #ff2d95 100%);
+  --ap-btn-filter: drop-shadow(0 0 14px rgba(34, 211, 238, 0.42));
+  --ap-btn-hover: brightness(1.1) drop-shadow(0 0 20px rgba(34, 211, 238, 0.55));
+  --ap-active-shadow:
+    inset 2px 0 0 0 #22d3ee, 0 0 18px rgba(34, 211, 238, 0.45);
+  --ap-selection: rgba(34, 211, 238, 0.35);
+  --ap-login-surface: rgba(10, 13, 26, 0.86);
+  --ap-login-shadow:
+    0 34px 90px -36px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(34, 211, 238, 0.18);
+  --ap-login-card-radius: 14px;
+  --ap-title-grad: linear-gradient(100deg, #22d3ee, #a78bfa 55%, #ff2d95);
+  --ap-success: #4ade80;
+  --ap-success-ink: #04140a;
+  --ap-warning: #fbbf24;
+  --ap-warning-ink: #171003;
+  --ap-info: #22d3ee;
+  --ap-info-ink: #04121a;
+  --ap-danger: #ff4d6d;
+  --ap-danger-ink: #ffffff;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Christmas Festive (圣诞雪夜)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='christmas'] {
+  --ap-radius: 0.8rem;
+}
+
+body[data-ap-template='christmas'] {
+  --ap-bg: #f8faf7;
+  --ap-card: #ffffff;
+  --ap-pop: #fffdf8;
+  --ap-fg: #183126;
+  --ap-dim: #587064;
+  --ap-line: rgba(22, 101, 52, 0.18);
+  --ap-line-strong: rgba(22, 101, 52, 0.38);
+  --ap-primary: #166534;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #b4233c;
+  --ap-accent-3: #c9983e;
+  --ap-ring: #b4233c;
+  --ap-chart-1: #166534;
+  --ap-chart-2: #b4233c;
+  --ap-chart-3: #c9983e;
+  --ap-chart-4: #2f855a;
+  --ap-chart-5: #9f1239;
+  --ap-chart-6: #d4a94f;
+  --ap-chart-7: #3f6212;
+  --ap-chart-8: #be123c;
+  --ap-chart-9: #a16207;
+  --ap-chart-10: #475569;
+  --ap-tailwind-primary: #166534;
+  --ap-tailwind-accent: #b4233c;
+  --ap-ambient:
+    radial-gradient(
+      40% 35% at 80% 0%,
+      rgba(201, 152, 62, 0.14),
+      transparent 70%
+    ),
+    radial-gradient(35% 30% at 10% 10%, rgba(22, 101, 52, 0.1), transparent 70%);
+  --ap-btn-grad: linear-gradient(100deg, #166534, #b4233c);
+  --ap-btn-filter: drop-shadow(0 8px 16px rgba(22, 101, 52, 0.22));
+  --ap-btn-hover: brightness(1.06);
+  --ap-active-shadow: inset 2px 0 #b4233c;
+  --ap-selection: rgba(180, 35, 60, 0.2);
+  --ap-login-surface: rgba(255, 255, 255, 0.92);
+  --ap-login-shadow: 0 30px 70px -35px rgba(22, 60, 35, 0.35);
+  --ap-login-card-radius: 14px;
+  --ap-title-grad: linear-gradient(100deg, #166534, #b4233c, #c9983e);
+}
+
+.dark body[data-ap-template='christmas'] {
+  --ap-bg: #071811;
+  --ap-card: #0d2419;
+  --ap-pop: #12301f;
+  --ap-fg: #f3f8f1;
+  --ap-dim: #a8c0ad;
+  --ap-line: rgba(201, 152, 62, 0.2);
+  --ap-line-strong: rgba(201, 152, 62, 0.45);
+  --ap-primary: #d4a94f;
+  --ap-primary-ink: #1b2418;
+  --ap-accent-2: #ef5365;
+  --ap-accent-3: #62a878;
+  --ap-ring: #d4a94f;
+  --ap-chart-1: #d4a94f;
+  --ap-chart-2: #ef5365;
+  --ap-chart-3: #62a878;
+  --ap-chart-4: #f2c879;
+  --ap-chart-5: #b4233c;
+  --ap-chart-6: #8bc49a;
+  --ap-chart-7: #e7b85c;
+  --ap-chart-8: #d96b78;
+  --ap-chart-9: #4d9b69;
+  --ap-chart-10: #cbd5e1;
+  --ap-tailwind-primary: #d4a94f;
+  --ap-tailwind-accent: #ef5365;
+  --ap-ambient: radial-gradient(
+    45% 35% at 85% 0%,
+    rgba(212, 169, 79, 0.2),
+    transparent 70%
+  );
+  --ap-card-sheen: radial-gradient(
+    120% 65% at 50% 0%,
+    rgba(255, 240, 190, 0.14),
+    transparent 62%
+  );
+  --ap-btn-grad: linear-gradient(100deg, #d4a94f, #b4233c);
+  --ap-btn-filter: drop-shadow(0 0 14px rgba(212, 169, 79, 0.3));
+  --ap-btn-hover: brightness(1.1);
+  --ap-active-shadow: inset 2px 0 #d4a94f, 0 0 14px rgba(212, 169, 79, 0.25);
+  --ap-selection: rgba(212, 169, 79, 0.3);
+  --ap-login-surface: rgba(13, 36, 25, 0.9);
+  --ap-login-shadow:
+    0 34px 80px -35px #000, inset 0 1px rgba(255, 240, 190, 0.18);
+  --ap-login-card-radius: 14px;
+  --ap-title-grad: linear-gradient(100deg, #d4a94f, #ef5365, #8bc49a);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：New Year Fireworks (元旦焰火)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='new-year'] {
+  --ap-radius: 0.7rem;
+}
+
+body[data-ap-template='new-year'] {
+  --ap-bg: #fbfaf4;
+  --ap-card: #fffef9;
+  --ap-pop: #fffdf5;
+  --ap-fg: #172554;
+  --ap-dim: #59627d;
+  --ap-line: rgba(30, 58, 138, 0.18);
+  --ap-line-strong: rgba(30, 58, 138, 0.38);
+  --ap-primary: #1e3a8a;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #be185d;
+  --ap-accent-3: #c9983e;
+  --ap-ring: #c9983e;
+  --ap-chart-1: #1e3a8a;
+  --ap-chart-2: #c9983e;
+  --ap-chart-3: #be185d;
+  --ap-chart-4: #4338ca;
+  --ap-chart-5: #b45309;
+  --ap-chart-6: #64748b;
+  --ap-chart-7: #7c3aed;
+  --ap-chart-8: #db2777;
+  --ap-chart-9: #0f766e;
+  --ap-chart-10: #475569;
+  --ap-tailwind-primary: #1e3a8a;
+  --ap-tailwind-accent: #be185d;
+  --ap-ambient:
+    radial-gradient(
+      35% 30% at 80% 5%,
+      rgba(201, 152, 62, 0.18),
+      transparent 70%
+    ),
+    radial-gradient(
+      30% 25% at 15% 15%,
+      rgba(190, 24, 93, 0.08),
+      transparent 70%
+    );
+  --ap-btn-grad: linear-gradient(100deg, #1e3a8a, #c9983e);
+  --ap-btn-filter: drop-shadow(0 8px 16px rgba(30, 58, 138, 0.24));
+  --ap-btn-hover: brightness(1.06);
+  --ap-active-shadow: inset 2px 0 #c9983e;
+  --ap-selection: rgba(190, 24, 93, 0.18);
+  --ap-login-surface: rgba(255, 254, 249, 0.94);
+  --ap-login-shadow: 0 30px 70px -35px rgba(30, 58, 138, 0.3);
+  --ap-login-card-radius: 14px;
+  --ap-title-grad: linear-gradient(100deg, #1e3a8a, #c9983e, #be185d);
+}
+
+.dark body[data-ap-template='new-year'] {
+  --ap-bg: #070d24;
+  --ap-card: #0e1738;
+  --ap-pop: #14204a;
+  --ap-fg: #f5f3ff;
+  --ap-dim: #aeb8d6;
+  --ap-line: rgba(201, 152, 62, 0.2);
+  --ap-line-strong: rgba(201, 152, 62, 0.45);
+  --ap-primary: #f1c86b;
+  --ap-primary-ink: #211b0a;
+  --ap-accent-2: #f472b6;
+  --ap-accent-3: #818cf8;
+  --ap-ring: #f1c86b;
+  --ap-chart-1: #f1c86b;
+  --ap-chart-2: #818cf8;
+  --ap-chart-3: #f472b6;
+  --ap-chart-4: #60a5fa;
+  --ap-chart-5: #c4b5fd;
+  --ap-chart-6: #fbbf24;
+  --ap-chart-7: #fb7185;
+  --ap-chart-8: #38bdf8;
+  --ap-chart-9: #a78bfa;
+  --ap-chart-10: #cbd5e1;
+  --ap-tailwind-primary: #f1c86b;
+  --ap-tailwind-accent: #f472b6;
+  --ap-ambient:
+    radial-gradient(
+      40% 35% at 20% 0%,
+      rgba(129, 140, 248, 0.2),
+      transparent 70%
+    ),
+    radial-gradient(
+      32% 30% at 82% 12%,
+      rgba(241, 200, 107, 0.16),
+      transparent 70%
+    );
+  --ap-card-sheen: radial-gradient(
+    120% 65% at 50% 0%,
+    rgba(241, 200, 107, 0.16),
+    transparent 62%
+  );
+  --ap-btn-grad: linear-gradient(100deg, #f1c86b, #a78bfa);
+  --ap-btn-filter: drop-shadow(0 0 14px rgba(241, 200, 107, 0.32));
+  --ap-btn-hover: brightness(1.1);
+  --ap-active-shadow: inset 2px 0 #f1c86b, 0 0 16px rgba(241, 200, 107, 0.28);
+  --ap-selection: rgba(241, 200, 107, 0.3);
+  --ap-login-surface: rgba(14, 23, 56, 0.9);
+  --ap-login-shadow:
+    0 34px 80px -35px #000, inset 0 1px rgba(241, 200, 107, 0.2);
+  --ap-login-card-radius: 14px;
+  --ap-title-grad: linear-gradient(100deg, #f1c86b, #818cf8, #f472b6);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Glassmorphism (玻璃拟态)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='glass'] {
+  --ap-radius: 1.15rem;
+}
+
+body[data-ap-template='glass'] {
+  --ap-bg: #eef1ff;
+  --ap-card: rgba(255, 255, 255, 0.62);
+  --ap-pop: rgba(255, 255, 255, 0.84);
+  --ap-fg: #1b1f47;
+  --ap-dim: #5d628c;
+  --ap-line: rgba(99, 102, 241, 0.16);
+  --ap-line-strong: rgba(99, 102, 241, 0.3);
+  --ap-primary: #6366f1;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #0ea5e9;
+  --ap-accent-3: #ec4899;
+  --ap-ring: #818cf8;
+  --ap-chart-1: #6366f1;
+  --ap-chart-2: #0ea5e9;
+  --ap-chart-3: #ec4899;
+  --ap-chart-4: #10b981;
+  --ap-chart-5: #f59e0b;
+  --ap-chart-6: #8b5cf6;
+  --ap-chart-7: #06b6d4;
+  --ap-chart-8: #f97316;
+  --ap-chart-9: #14b8a6;
+  --ap-chart-10: #64748b;
+  --ap-tailwind-primary: #4f46e5;
+  --ap-tailwind-accent: #0ea5e9;
+  --ap-ambient:
+    radial-gradient(
+      48% 42% at 85% 0%,
+      rgba(139, 92, 246, 0.26),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 40% at 0% 20%,
+      rgba(56, 189, 248, 0.24),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 38% at 50% 112%,
+      rgba(244, 114, 182, 0.18),
+      transparent 72%
+    );
+  --ap-btn-grad: linear-gradient(100deg, #6366f1, #0ea5e9);
+  --ap-btn-filter: drop-shadow(0 10px 22px rgba(99, 102, 241, 0.25));
+  --ap-btn-hover: brightness(1.06)
+    drop-shadow(0 12px 26px rgba(99, 102, 241, 0.35));
+  --ap-active-shadow:
+    inset 0 0 0 1px rgba(99, 102, 241, 0.35),
+    0 8px 18px -12px rgba(99, 102, 241, 0.5);
+  --ap-selection: rgba(99, 102, 241, 0.22);
+  --ap-login-surface: rgba(255, 255, 255, 0.72);
+  --ap-login-blur: blur(26px) saturate(150%);
+  --ap-login-shadow:
+    0 30px 70px -30px rgba(60, 60, 140, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-glass-border: rgba(255, 255, 255, 0.7);
+  --ap-glass-shadow:
+    0 18px 40px -24px rgba(51, 65, 145, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.dark body[data-ap-template='glass'] {
+  --ap-bg: #0b1025;
+  --ap-card: rgba(22, 28, 56, 0.58);
+  --ap-pop: rgba(26, 33, 66, 0.86);
+  --ap-fg: #eef1ff;
+  --ap-dim: #98a2cc;
+  --ap-line: rgba(255, 255, 255, 0.12);
+  --ap-line-strong: rgba(255, 255, 255, 0.26);
+  --ap-primary: #818cf8;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #38bdf8;
+  --ap-accent-3: #f472b6;
+  --ap-ring: #a5b4fc;
+  --ap-chart-1: #818cf8;
+  --ap-chart-2: #38bdf8;
+  --ap-chart-3: #f472b6;
+  --ap-chart-4: #34d399;
+  --ap-chart-5: #fbbf24;
+  --ap-chart-6: #a78bfa;
+  --ap-chart-7: #22d3ee;
+  --ap-chart-8: #fb923c;
+  --ap-chart-9: #2dd4bf;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #818cf8;
+  --ap-tailwind-accent: #38bdf8;
+  --ap-ambient:
+    radial-gradient(
+      48% 42% at 85% 0%,
+      rgba(99, 102, 241, 0.32),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 40% at 0% 20%,
+      rgba(14, 165, 233, 0.22),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 38% at 50% 112%,
+      rgba(236, 72, 153, 0.18),
+      transparent 72%
+    );
+  --ap-btn-grad: linear-gradient(100deg, #6366f1, #38bdf8);
+  --ap-btn-filter: drop-shadow(0 10px 24px rgba(99, 102, 241, 0.38));
+  --ap-btn-hover: brightness(1.07)
+    drop-shadow(0 14px 30px rgba(99, 102, 241, 0.5));
+  --ap-active-shadow:
+    inset 0 0 0 1px rgba(129, 140, 248, 0.45),
+    0 10px 22px -14px rgba(99, 102, 241, 0.7);
+  --ap-selection: rgba(129, 140, 248, 0.45);
+  --ap-login-surface: rgba(18, 24, 50, 0.62);
+  --ap-login-blur: blur(28px) saturate(140%);
+  --ap-login-shadow:
+    0 34px 90px -36px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --ap-glass-border: rgba(255, 255, 255, 0.16);
+  --ap-glass-shadow:
+    0 22px 48px -26px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --ap-success: #34d399;
+  --ap-success-ink: #02140d;
+  --ap-warning: #fbbf24;
+  --ap-warning-ink: #1a1203;
+  --ap-info: #38bdf8;
+  --ap-info-ink: #04131b;
+  --ap-danger: #fb7185;
+  --ap-danger-ink: #2a0618;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Swiss Minimal (未来极简 / 瑞士网格)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='swiss'] {
+  --ap-radius: 0.25rem;
+}
+
+body[data-ap-template='swiss'] {
+  --ap-bg: #fafaf9;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #0c0c0d;
+  --ap-dim: #5f5f63;
+  --ap-line: #e4e4e7;
+  --ap-line-strong: #111113;
+  --ap-primary: #111113;
+  --ap-primary-ink: #fafafa;
+  --ap-accent-2: #e11d2e;
+  --ap-accent-3: #111113;
+  --ap-ring: #111113;
+  --ap-chart-1: #111113;
+  --ap-chart-2: #e11d2e;
+  --ap-chart-3: #71717a;
+  --ap-chart-4: #a1a1aa;
+  --ap-chart-5: #d4d4d8;
+  --ap-chart-6: #3f3f46;
+  --ap-chart-7: #52525b;
+  --ap-chart-8: #f87171;
+  --ap-chart-9: #18181b;
+  --ap-chart-10: #9ca3af;
+  --ap-tailwind-primary: #111113;
+  --ap-tailwind-accent: #e11d2e;
+  --ap-ambient:
+    repeating-linear-gradient(
+      0deg,
+      rgba(9, 9, 11, 0.04) 0 1px,
+      transparent 1px 32px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(9, 9, 11, 0.04) 0 1px,
+      transparent 1px 32px
+    );
+  --ap-btn-grad: linear-gradient(180deg, #1f1f22, #0a0a0b);
+  --ap-active-shadow: inset 2px 0 0 0 #111113;
+  --ap-selection: rgba(225, 29, 46, 0.22);
+  --ap-login-surface: #ffffff;
+  --ap-login-blur: blur(0px);
+  --ap-login-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06), 0 24px 48px -32px rgba(0, 0, 0, 0.25);
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #111113 30%, #e11d2e);
+}
+
+.dark body[data-ap-template='swiss'] {
+  --ap-bg: #0b0b0c;
+  --ap-card: #121214;
+  --ap-pop: #161618;
+  --ap-fg: #f4f4f5;
+  --ap-dim: #a1a1aa;
+  --ap-line: rgba(255, 255, 255, 0.12);
+  --ap-line-strong: rgba(255, 255, 255, 0.32);
+  --ap-primary: #fafafa;
+  --ap-primary-ink: #0b0b0c;
+  --ap-accent-2: #ff5c5c;
+  --ap-accent-3: #a1a1aa;
+  --ap-ring: #fafafa;
+  --ap-chart-1: #fafafa;
+  --ap-chart-2: #ff5c5c;
+  --ap-chart-3: #a1a1aa;
+  --ap-chart-4: #71717a;
+  --ap-chart-5: #3f3f46;
+  --ap-chart-6: #fca5a5;
+  --ap-chart-7: #d4d4d8;
+  --ap-chart-8: #ef4444;
+  --ap-chart-9: #e4e4e7;
+  --ap-chart-10: #52525b;
+  --ap-tailwind-primary: #fafafa;
+  --ap-tailwind-accent: #ff5c5c;
+  --ap-ambient:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.035) 0 1px,
+      transparent 1px 32px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.035) 0 1px,
+      transparent 1px 32px
+    );
+  --ap-btn-grad: linear-gradient(180deg, #ffffff, #d4d4d8);
+  --ap-btn-hover: brightness(0.96);
+  --ap-active-shadow: inset 2px 0 0 0 #fafafa;
+  --ap-selection: rgba(250, 250, 250, 0.25);
+  --ap-login-surface: rgba(18, 18, 20, 0.94);
+  --ap-login-blur: blur(0px);
+  --ap-login-shadow: 0 30px 80px -36px rgba(0, 0, 0, 0.9);
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #fafafa 30%, #ff5c5c);
+  --ap-danger: #ff5c5c;
+  --ap-danger-ink: #1a0404;
+  --ap-success: #4ade80;
+  --ap-success-ink: #04140a;
+  --ap-warning: #fbbf24;
+  --ap-warning-ink: #171003;
+  --ap-info: #93c5fd;
+  --ap-info-ink: #08111e;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Aurora Flow (流体渐变)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='tech-aurora'] {
+  --ap-radius: 0.875rem;
+}
+
+body[data-ap-template='tech-aurora'] {
+  --ap-bg: #f5f6fc;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #11142b;
+  --ap-dim: #5f6688;
+  --ap-line: #e1e4f2;
+  --ap-line-strong: #d8dcee;
+  --ap-primary: #5b43e8;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #0e9fd8;
+  --ap-accent-3: #7c5cff;
+  --ap-ring: #6c55f5;
+  --ap-chart-1: #5b43e8;
+  --ap-chart-2: #0e9fd8;
+  --ap-chart-3: #14a06a;
+  --ap-chart-4: #d08a1e;
+  --ap-chart-5: #d64a8c;
+  --ap-chart-6: #4a66f5;
+  --ap-chart-7: #7c5cff;
+  --ap-chart-8: #0b8fd1;
+  --ap-chart-9: #0f9d58;
+  --ap-chart-10: #b26a00;
+  --ap-tailwind-primary: #7c5cff;
+  --ap-tailwind-accent: #0e9fd8;
+  --ap-ambient:
+    radial-gradient(
+      52% 42% at 88% -8%,
+      rgba(91, 67, 232, 0.1),
+      transparent 70%
+    ),
+    radial-gradient(
+      42% 36% at 4% 0%,
+      rgba(14, 165, 217, 0.08),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 36% at 50% 112%,
+      rgba(124, 92, 255, 0.05),
+      transparent 72%
+    );
+  --ap-btn-grad: linear-gradient(100deg, #5b43e8, #6c55f5 58%, #3f7bf5);
+  --ap-btn-filter: drop-shadow(0 8px 16px rgba(91, 67, 232, 0.25));
+  --ap-btn-hover: brightness(1.06)
+    drop-shadow(0 10px 20px rgba(91, 67, 232, 0.32));
+  --ap-active-shadow:
+    inset 2px 0 0 0 var(--ap-primary), 0 10px 22px -16px rgba(91, 67, 232, 0.55);
+  --ap-selection: rgba(91, 67, 232, 0.22);
+  --ap-login-surface: rgba(255, 255, 255, 0.86);
+  --ap-login-shadow:
+    0 30px 80px -36px rgba(30, 32, 90, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-title-grad: linear-gradient(
+    100deg,
+    #5b43e8,
+    #6b7bff 32%,
+    #0e9fd8 68%,
+    #14a06a
+  );
+}
+
+.dark body[data-ap-template='tech-aurora'] {
+  --ap-bg: #06070d;
+  --ap-card: #0b0e1a;
+  --ap-pop: #0e1224;
+  --ap-fg: #e9ecfb;
+  --ap-dim: #8c93b8;
+  --ap-line: rgba(255, 255, 255, 0.09);
+  --ap-line-strong: rgba(255, 255, 255, 0.14);
+  --ap-primary: #6c4dff;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #4ed3fb;
+  --ap-accent-3: #47e27c;
+  --ap-ring: #7c5cff;
+  --ap-chart-1: #7c5cff;
+  --ap-chart-2: #4ed3fb;
+  --ap-chart-3: #47e27c;
+  --ap-chart-4: #f5b544;
+  --ap-chart-5: #ff6b9d;
+  --ap-chart-6: #5b8cff;
+  --ap-chart-7: #a78bfa;
+  --ap-chart-8: #22d3ee;
+  --ap-chart-9: #34d399;
+  --ap-chart-10: #fbbf24;
+  --ap-tailwind-primary: #7c5cff;
+  --ap-tailwind-accent: #4ed3fb;
+  --ap-ambient:
+    radial-gradient(
+      56% 46% at 88% -10%,
+      rgba(108, 77, 255, 0.22),
+      transparent 70%
+    ),
+    radial-gradient(
+      44% 38% at 2% 4%,
+      rgba(78, 211, 251, 0.11),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 34% at 50% 116%,
+      rgba(71, 226, 124, 0.06),
+      transparent 72%
+    );
+  --ap-card-sheen: radial-gradient(
+    120% 62% at 50% 0%,
+    rgba(255, 255, 255, 0.05),
+    transparent 62%
+  );
+  --ap-btn-grad: linear-gradient(100deg, #6c4dff 0%, #5670ff 58%, #4a8bff 100%);
+  --ap-btn-filter: drop-shadow(0 8px 16px rgba(108, 77, 255, 0.32));
+  --ap-btn-hover: brightness(1.07)
+    drop-shadow(0 10px 20px rgba(108, 77, 255, 0.42));
+  --ap-active-shadow:
+    inset 2px 0 0 0 var(--ap-primary), 0 12px 26px -18px rgba(108, 77, 255, 0.7);
+  --ap-selection: rgba(108, 77, 255, 0.45);
+  --ap-login-surface: rgba(11, 14, 26, 0.86);
+  --ap-login-shadow:
+    0 34px 90px -36px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ap-title-grad: linear-gradient(
+    100deg,
+    #a78bfa 0%,
+    #6b7bff 32%,
+    #4ed3fb 68%,
+    #47e27c 100%
+  );
+  --ap-success: #47e27c;
+  --ap-success-ink: #04140a;
+  --ap-warning: #f5b544;
+  --ap-warning-ink: #171003;
+  --ap-info: #4ed3fb;
+  --ap-info-ink: #04131b;
+  --ap-danger: #ff5c7a;
+  --ap-danger-ink: #ffffff;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Hologram HUD (3D 空间 / 全息 HUD)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='hud'] {
+  --ap-radius: 0.35rem;
+}
+
+body[data-ap-template='hud'] {
+  --ap-bg: #eef7fc;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #072033;
+  --ap-dim: #4c6b82;
+  --ap-line: rgba(2, 132, 199, 0.18);
+  --ap-line-strong: rgba(2, 132, 199, 0.42);
+  --ap-primary: #0284c7;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #d97706;
+  --ap-accent-3: #0891b2;
+  --ap-ring: #0ea5e9;
+  --ap-chart-1: #0284c7;
+  --ap-chart-2: #d97706;
+  --ap-chart-3: #0891b2;
+  --ap-chart-4: #7c3aed;
+  --ap-chart-5: #059669;
+  --ap-chart-6: #2563eb;
+  --ap-chart-7: #b45309;
+  --ap-chart-8: #0e7490;
+  --ap-chart-9: #db2777;
+  --ap-chart-10: #475569;
+  --ap-tailwind-primary: #0369a1;
+  --ap-tailwind-accent: #d97706;
+  --ap-ambient:
+    radial-gradient(
+      50% 40% at 85% 0%,
+      rgba(2, 132, 199, 0.12),
+      transparent 70%
+    ),
+    radial-gradient(40% 34% at 4% 6%, rgba(217, 119, 6, 0.08), transparent 70%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(2, 132, 199, 0.05) 0 1px,
+      transparent 1px 40px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(2, 132, 199, 0.05) 0 1px,
+      transparent 1px 40px
+    );
+  --ap-btn-grad: linear-gradient(100deg, #0369a1, #0ea5e9);
+  --ap-btn-filter: drop-shadow(0 8px 16px rgba(2, 132, 199, 0.22));
+  --ap-active-shadow: inset 2px 0 0 0 var(--ap-primary);
+  --ap-selection: rgba(2, 132, 199, 0.2);
+  --ap-login-surface: rgba(255, 255, 255, 0.9);
+  --ap-login-shadow:
+    0 30px 80px -36px rgba(3, 42, 64, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #0284c7, #d97706);
+}
+
+.dark body[data-ap-template='hud'] {
+  --ap-bg: #030a12;
+  --ap-card: #071523;
+  --ap-pop: #0a1c2e;
+  --ap-fg: #d8f6ff;
+  --ap-dim: #6f97b3;
+  --ap-line: rgba(56, 189, 248, 0.22);
+  --ap-line-strong: rgba(56, 189, 248, 0.5);
+  --ap-primary: #38bdf8;
+  --ap-primary-ink: #02121c;
+  --ap-accent-2: #f59e0b;
+  --ap-accent-3: #22d3ee;
+  --ap-ring: #38bdf8;
+  --ap-chart-1: #38bdf8;
+  --ap-chart-2: #f59e0b;
+  --ap-chart-3: #22d3ee;
+  --ap-chart-4: #a78bfa;
+  --ap-chart-5: #34d399;
+  --ap-chart-6: #60a5fa;
+  --ap-chart-7: #fbbf24;
+  --ap-chart-8: #2dd4bf;
+  --ap-chart-9: #fb7185;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #38bdf8;
+  --ap-tailwind-accent: #f59e0b;
+  --ap-ambient:
+    radial-gradient(
+      50% 42% at 85% -5%,
+      rgba(56, 189, 248, 0.2),
+      transparent 70%
+    ),
+    radial-gradient(42% 36% at 2% 8%, rgba(245, 158, 11, 0.1), transparent 70%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(56, 189, 248, 0.05) 0 1px,
+      transparent 1px 40px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(56, 189, 248, 0.05) 0 1px,
+      transparent 1px 40px
+    );
+  --ap-btn-grad: linear-gradient(100deg, #0ea5e9, #22d3ee);
+  --ap-btn-filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.45));
+  --ap-btn-hover: brightness(1.08)
+    drop-shadow(0 0 20px rgba(56, 189, 248, 0.55));
+  --ap-active-shadow:
+    inset 2px 0 0 0 #38bdf8, 0 0 16px rgba(56, 189, 248, 0.45);
+  --ap-selection: rgba(56, 189, 248, 0.35);
+  --ap-login-surface: rgba(7, 21, 35, 0.88);
+  --ap-login-shadow:
+    0 34px 90px -36px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(56, 189, 248, 0.15);
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #38bdf8, #f59e0b);
+  --ap-success: #34d399;
+  --ap-success-ink: #02140d;
+  --ap-warning: #f59e0b;
+  --ap-warning-ink: #1a1203;
+  --ap-info: #38bdf8;
+  --ap-info-ink: #02121c;
+  --ap-danger: #f87171;
+  --ap-danger-ink: #ffffff;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Terminal (终端 / 代码美学)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='terminal'] {
+  --ap-radius: 0.25rem;
+  --ap-font:
+    ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', monospace;
+}
+
+body[data-ap-template='terminal'] {
+  --ap-bg: #f3f7f1;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #0f2318;
+  --ap-dim: #55705f;
+  --ap-line: #d5e3d8;
+  --ap-line-strong: #9fbfae;
+  --ap-primary: #15803d;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #b45309;
+  --ap-accent-3: #0369a1;
+  --ap-ring: #15803d;
+  --ap-chart-1: #15803d;
+  --ap-chart-2: #0369a1;
+  --ap-chart-3: #b45309;
+  --ap-chart-4: #be185d;
+  --ap-chart-5: #6d28d9;
+  --ap-chart-6: #0e7490;
+  --ap-chart-7: #4d7c0f;
+  --ap-chart-8: #c2410c;
+  --ap-chart-9: #64748b;
+  --ap-chart-10: #065f46;
+  --ap-tailwind-primary: #166534;
+  --ap-tailwind-accent: #b45309;
+  --ap-ambient:
+    radial-gradient(50% 40% at 85% 0%, rgba(21, 128, 61, 0.1), transparent 70%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(21, 128, 61, 0.035) 0 1px,
+      transparent 1px 4px
+    );
+  --ap-btn-grad: linear-gradient(100deg, #166534, #15803d);
+  --ap-active-shadow: inset 2px 0 0 0 #15803d;
+  --ap-selection: rgba(21, 128, 61, 0.22);
+  --ap-login-surface: #ffffff;
+  --ap-login-blur: blur(0px);
+  --ap-login-shadow:
+    0 24px 60px -34px rgba(15, 35, 24, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #15803d, #b45309);
+}
+
+.dark body[data-ap-template='terminal'] {
+  --ap-bg: #050806;
+  --ap-card: #0a110d;
+  --ap-pop: #0d1712;
+  --ap-fg: #c8f7d4;
+  --ap-dim: #6a9a7c;
+  --ap-line: rgba(74, 222, 128, 0.16);
+  --ap-line-strong: rgba(74, 222, 128, 0.45);
+  --ap-primary: #22c55e;
+  --ap-primary-ink: #03130a;
+  --ap-accent-2: #facc15;
+  --ap-accent-3: #38bdf8;
+  --ap-ring: #22c55e;
+  --ap-chart-1: #22c55e;
+  --ap-chart-2: #38bdf8;
+  --ap-chart-3: #facc15;
+  --ap-chart-4: #f472b6;
+  --ap-chart-5: #a78bfa;
+  --ap-chart-6: #4ade80;
+  --ap-chart-7: #f59e0b;
+  --ap-chart-8: #2dd4bf;
+  --ap-chart-9: #fb7185;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #22c55e;
+  --ap-tailwind-accent: #38bdf8;
+  --ap-ambient:
+    radial-gradient(
+      50% 42% at 82% 0%,
+      rgba(34, 197, 94, 0.14),
+      transparent 70%
+    ),
+    radial-gradient(
+      40% 34% at 2% 6%,
+      rgba(56, 189, 248, 0.08),
+      transparent 70%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(34, 197, 94, 0.04) 0 1px,
+      transparent 1px 4px
+    );
+  --ap-btn-grad: linear-gradient(100deg, #16a34a, #22c55e);
+  --ap-btn-filter: drop-shadow(0 0 12px rgba(34, 197, 94, 0.35));
+  --ap-btn-hover: brightness(1.08) drop-shadow(0 0 18px rgba(34, 197, 94, 0.45));
+  --ap-active-shadow: inset 2px 0 0 0 #22c55e, 0 0 16px rgba(34, 197, 94, 0.4);
+  --ap-selection: rgba(34, 197, 94, 0.35);
+  --ap-login-surface: rgba(9, 17, 12, 0.92);
+  --ap-login-blur: blur(12px);
+  --ap-login-shadow:
+    0 30px 80px -36px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(74, 222, 128, 0.14);
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #4ade80, #facc15);
+  --ap-success: #4ade80;
+  --ap-success-ink: #03130a;
+  --ap-warning: #facc15;
+  --ap-warning-ink: #1a1403;
+  --ap-info: #38bdf8;
+  --ap-info-ink: #03131c;
+  --ap-danger: #f87171;
+  --ap-danger-ink: #ffffff;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Bento Grid (Bento / 参数化卡片)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='bento'] {
+  --ap-radius: 1.1rem;
+}
+
+body[data-ap-template='bento'] {
+  --ap-bg: #f5f4fb;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #141326;
+  --ap-dim: #5f5c7a;
+  --ap-line: #e4e1f2;
+  --ap-line-strong: #c9c4e6;
+  --ap-primary: #4f46e5;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #f43f5e;
+  --ap-accent-3: #f59e0b;
+  --ap-ring: #6366f1;
+  --ap-chart-1: #4f46e5;
+  --ap-chart-2: #f43f5e;
+  --ap-chart-3: #f59e0b;
+  --ap-chart-4: #10b981;
+  --ap-chart-5: #06b6d4;
+  --ap-chart-6: #8b5cf6;
+  --ap-chart-7: #f97316;
+  --ap-chart-8: #14b8a6;
+  --ap-chart-9: #ec4899;
+  --ap-chart-10: #64748b;
+  --ap-tailwind-primary: #4f46e5;
+  --ap-tailwind-accent: #f43f5e;
+  --ap-ambient:
+    radial-gradient(
+      48% 40% at 88% 0%,
+      rgba(79, 70, 229, 0.16),
+      transparent 70%
+    ),
+    radial-gradient(44% 38% at 2% 8%, rgba(244, 63, 94, 0.12), transparent 70%),
+    radial-gradient(
+      44% 36% at 55% 112%,
+      rgba(245, 158, 11, 0.1),
+      transparent 72%
+    );
+  --ap-btn-grad: linear-gradient(100deg, #4f46e5, #7c3aed);
+  --ap-btn-filter: drop-shadow(0 10px 20px rgba(79, 70, 229, 0.25));
+  --ap-btn-hover: brightness(1.06)
+    drop-shadow(0 12px 24px rgba(79, 70, 229, 0.35));
+  --ap-active-shadow:
+    inset 2px 0 0 0 var(--ap-primary), 0 10px 20px -14px rgba(79, 70, 229, 0.5);
+  --ap-selection: rgba(79, 70, 229, 0.2);
+  --ap-login-surface: rgba(255, 255, 255, 0.9);
+  --ap-login-shadow:
+    0 30px 70px -34px rgba(49, 46, 129, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-login-card-radius: 20px;
+  --ap-title-grad: linear-gradient(100deg, #4f46e5, #f43f5e 55%, #f59e0b);
+}
+
+.dark body[data-ap-template='bento'] {
+  --ap-bg: #0d0c18;
+  --ap-card: #161428;
+  --ap-pop: #1c1932;
+  --ap-fg: #f1efff;
+  --ap-dim: #9d98c4;
+  --ap-line: rgba(255, 255, 255, 0.1);
+  --ap-line-strong: rgba(255, 255, 255, 0.22);
+  --ap-primary: #818cf8;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #fb7185;
+  --ap-accent-3: #fbbf24;
+  --ap-ring: #a5b4fc;
+  --ap-chart-1: #818cf8;
+  --ap-chart-2: #fb7185;
+  --ap-chart-3: #fbbf24;
+  --ap-chart-4: #34d399;
+  --ap-chart-5: #22d3ee;
+  --ap-chart-6: #a78bfa;
+  --ap-chart-7: #fb923c;
+  --ap-chart-8: #2dd4bf;
+  --ap-chart-9: #f472b6;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #818cf8;
+  --ap-tailwind-accent: #fb7185;
+  --ap-ambient:
+    radial-gradient(
+      48% 40% at 88% 0%,
+      rgba(99, 102, 241, 0.24),
+      transparent 70%
+    ),
+    radial-gradient(44% 38% at 2% 8%, rgba(244, 63, 94, 0.14), transparent 70%),
+    radial-gradient(
+      44% 36% at 55% 112%,
+      rgba(245, 158, 11, 0.12),
+      transparent 72%
+    );
+  --ap-card-sheen: radial-gradient(
+    120% 62% at 50% 0%,
+    rgba(255, 255, 255, 0.06),
+    transparent 62%
+  );
+  --ap-btn-grad: linear-gradient(100deg, #6366f1, #8b5cf6);
+  --ap-btn-filter: drop-shadow(0 10px 22px rgba(99, 102, 241, 0.35));
+  --ap-active-shadow:
+    inset 2px 0 0 0 var(--ap-primary), 0 10px 22px -16px rgba(99, 102, 241, 0.6);
+  --ap-selection: rgba(129, 140, 248, 0.4);
+  --ap-login-surface: rgba(22, 20, 40, 0.88);
+  --ap-login-shadow:
+    0 34px 90px -36px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ap-login-card-radius: 20px;
+  --ap-title-grad: linear-gradient(100deg, #818cf8, #fb7185 55%, #fbbf24);
+  --ap-success: #34d399;
+  --ap-success-ink: #02140d;
+  --ap-warning: #fbbf24;
+  --ap-warning-ink: #1a1203;
+  --ap-info: #38bdf8;
+  --ap-info-ink: #04131b;
+  --ap-danger: #fb7185;
+  --ap-danger-ink: #2a0618;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Tech Brutalism (科技粗野主义)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='brutal'] {
+  --ap-radius: 0.2rem;
+}
+
+body[data-ap-template='brutal'] {
+  --ap-bg: #fff7d6;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #0a0a0a;
+  --ap-dim: #3f3f46;
+  --ap-line: #0a0a0a;
+  --ap-line-strong: #0a0a0a;
+  --ap-primary: #facc15;
+  --ap-primary-ink: #0a0a0a;
+  --ap-accent-2: #f43f5e;
+  --ap-accent-3: #2563eb;
+  --ap-ring: #0a0a0a;
+  --ap-chart-1: #0a0a0a;
+  --ap-chart-2: #f43f5e;
+  --ap-chart-3: #2563eb;
+  --ap-chart-4: #facc15;
+  --ap-chart-5: #16a34a;
+  --ap-chart-6: #f97316;
+  --ap-chart-7: #7c3aed;
+  --ap-chart-8: #0d9488;
+  --ap-chart-9: #be123c;
+  --ap-chart-10: #475569;
+  --ap-tailwind-primary: #2563eb;
+  --ap-tailwind-accent: #f43f5e;
+  --ap-ambient: none;
+  --ap-btn-grad: linear-gradient(180deg, #fde047, #facc15);
+  --ap-btn-hover: brightness(0.97);
+  --ap-active-shadow: inset 3px 0 0 0 #0a0a0a;
+  --ap-selection: rgba(250, 204, 21, 0.6);
+  --ap-login-surface: #ffffff;
+  --ap-login-blur: blur(0px);
+  --ap-login-shadow: 8px 8px 0 #0a0a0a;
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #0a0a0a, #f43f5e);
+  --ap-hard-shadow: 4px 4px 0 0 #0a0a0a;
+}
+
+.dark body[data-ap-template='brutal'] {
+  --ap-bg: #141414;
+  --ap-card: #1f1f1f;
+  --ap-pop: #262626;
+  --ap-fg: #fafafa;
+  --ap-dim: #bdbdbd;
+  --ap-line: #e4e4e7;
+  --ap-line-strong: #fafafa;
+  --ap-primary: #facc15;
+  --ap-primary-ink: #0a0a0a;
+  --ap-accent-2: #ff6b6b;
+  --ap-accent-3: #60a5fa;
+  --ap-ring: #facc15;
+  --ap-chart-1: #facc15;
+  --ap-chart-2: #ff6b6b;
+  --ap-chart-3: #60a5fa;
+  --ap-chart-4: #4ade80;
+  --ap-chart-5: #f472b6;
+  --ap-chart-6: #fb923c;
+  --ap-chart-7: #a78bfa;
+  --ap-chart-8: #2dd4bf;
+  --ap-chart-9: #fde047;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #60a5fa;
+  --ap-tailwind-accent: #ff6b6b;
+  --ap-ambient: none;
+  --ap-btn-grad: linear-gradient(180deg, #fde047, #facc15);
+  --ap-btn-hover: brightness(0.97);
+  --ap-active-shadow: inset 3px 0 0 0 #facc15;
+  --ap-selection: rgba(250, 204, 21, 0.35);
+  --ap-login-surface: #1f1f1f;
+  --ap-login-blur: blur(0px);
+  --ap-login-shadow: 8px 8px 0 #fafafa;
+  --ap-login-card-radius: 6px;
+  --ap-title-grad: linear-gradient(100deg, #facc15, #ff6b6b);
+  --ap-hard-shadow: 4px 4px 0 0 #fafafa;
+  --ap-danger: #ff6b6b;
+  --ap-danger-ink: #140404;
+  --ap-success: #4ade80;
+  --ap-success-ink: #04140a;
+  --ap-warning: #facc15;
+  --ap-warning-ink: #1a1403;
+  --ap-info: #60a5fa;
+  --ap-info-ink: #03101f;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Y2K Retro (Retro-Futurism / Y2K)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='y2k'] {
+  --ap-radius: 0.85rem;
+}
+
+body[data-ap-template='y2k'] {
+  --ap-bg: #faf0fb;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #1e0f2e;
+  --ap-dim: #6b4d85;
+  --ap-line: rgba(192, 38, 211, 0.18);
+  --ap-line-strong: rgba(37, 99, 235, 0.35);
+  --ap-primary: #c026d3;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #0284c7;
+  --ap-accent-3: #7c3aed;
+  --ap-ring: #d946ef;
+  --ap-chart-1: #c026d3;
+  --ap-chart-2: #0284c7;
+  --ap-chart-3: #7c3aed;
+  --ap-chart-4: #ca8a04;
+  --ap-chart-5: #059669;
+  --ap-chart-6: #db2777;
+  --ap-chart-7: #2563eb;
+  --ap-chart-8: #9333ea;
+  --ap-chart-9: #e11d48;
+  --ap-chart-10: #64748b;
+  --ap-tailwind-primary: #c026d3;
+  --ap-tailwind-accent: #0284c7;
+  --ap-ambient:
+    radial-gradient(
+      48% 40% at 88% 0%,
+      rgba(192, 38, 211, 0.14),
+      transparent 70%
+    ),
+    radial-gradient(44% 38% at 2% 6%, rgba(2, 132, 199, 0.12), transparent 70%),
+    radial-gradient(
+      44% 36% at 50% 112%,
+      rgba(124, 58, 237, 0.1),
+      transparent 72%
+    );
+  --ap-btn-grad: linear-gradient(100deg, #c026d3, #0ea5e9);
+  --ap-btn-filter: drop-shadow(0 10px 20px rgba(192, 38, 211, 0.25));
+  --ap-active-shadow: inset 2px 0 0 0 var(--ap-primary);
+  --ap-selection: rgba(192, 38, 211, 0.22);
+  --ap-login-surface: rgba(255, 255, 255, 0.9);
+  --ap-login-shadow:
+    0 30px 70px -34px rgba(88, 28, 135, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-login-card-radius: 20px;
+  --ap-title-grad: linear-gradient(
+    100deg,
+    #0284c7 0%,
+    #a78bfa 50%,
+    #c026d3 100%
+  );
+}
+
+.dark body[data-ap-template='y2k'] {
+  --ap-bg: #120818;
+  --ap-card: #1c0f2e;
+  --ap-pop: #24133a;
+  --ap-fg: #f7eaff;
+  --ap-dim: #b69ad6;
+  --ap-line: rgba(244, 114, 182, 0.22);
+  --ap-line-strong: rgba(56, 189, 248, 0.45);
+  --ap-primary: #f472b6;
+  --ap-primary-ink: #2a0618;
+  --ap-accent-2: #38bdf8;
+  --ap-accent-3: #c4b5fd;
+  --ap-ring: #f472b6;
+  --ap-chart-1: #f472b6;
+  --ap-chart-2: #38bdf8;
+  --ap-chart-3: #c4b5fd;
+  --ap-chart-4: #fde047;
+  --ap-chart-5: #4ade80;
+  --ap-chart-6: #a78bfa;
+  --ap-chart-7: #22d3ee;
+  --ap-chart-8: #fb7185;
+  --ap-chart-9: #facc15;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #f472b6;
+  --ap-tailwind-accent: #38bdf8;
+  --ap-ambient:
+    radial-gradient(
+      50% 42% at 85% -5%,
+      rgba(56, 189, 248, 0.24),
+      transparent 70%
+    ),
+    radial-gradient(
+      46% 40% at 4% 8%,
+      rgba(244, 114, 182, 0.24),
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 44% at 50% 112%,
+      rgba(167, 139, 250, 0.2),
+      transparent 72%
+    );
+  --ap-card-sheen: radial-gradient(
+    120% 62% at 50% 0%,
+    rgba(255, 255, 255, 0.08),
+    transparent 62%
+  );
+  --ap-btn-grad: linear-gradient(100deg, #f472b6, #38bdf8);
+  --ap-btn-filter: drop-shadow(0 0 14px rgba(244, 114, 182, 0.42));
+  --ap-btn-hover: brightness(1.08)
+    drop-shadow(0 0 20px rgba(244, 114, 182, 0.55));
+  --ap-active-shadow:
+    inset 2px 0 0 0 #f472b6, 0 0 16px rgba(244, 114, 182, 0.45);
+  --ap-selection: rgba(244, 114, 182, 0.4);
+  --ap-login-surface: rgba(28, 15, 46, 0.86);
+  --ap-login-shadow:
+    0 34px 90px -36px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --ap-login-card-radius: 20px;
+  --ap-title-grad: linear-gradient(100deg, #38bdf8, #c4b5fd 50%, #f472b6);
+  --ap-success: #4ade80;
+  --ap-success-ink: #04140a;
+  --ap-warning: #fde047;
+  --ap-warning-ink: #1a1403;
+  --ap-info: #38bdf8;
+  --ap-info-ink: #04131b;
+  --ap-danger: #fb7185;
+  --ap-danger-ink: #2a0618;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板：Enterprise Trust (企业可信 AI 风)
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template='enterprise'] {
+  --ap-radius: 0.65rem;
+}
+
+body[data-ap-template='enterprise'] {
+  --ap-bg: #f4f7fb;
+  --ap-card: #ffffff;
+  --ap-pop: #ffffff;
+  --ap-fg: #0f1b2d;
+  --ap-dim: #526077;
+  --ap-line: #dbe3ee;
+  --ap-line-strong: #c2cedd;
+  --ap-primary: #1d4ed8;
+  --ap-primary-ink: #ffffff;
+  --ap-accent-2: #0e7490;
+  --ap-accent-3: #334155;
+  --ap-ring: #2563eb;
+  --ap-chart-1: #1d4ed8;
+  --ap-chart-2: #0e7490;
+  --ap-chart-3: #475569;
+  --ap-chart-4: #b45309;
+  --ap-chart-5: #6d28d9;
+  --ap-chart-6: #2563eb;
+  --ap-chart-7: #0f766e;
+  --ap-chart-8: #94a3b8;
+  --ap-chart-9: #be123c;
+  --ap-chart-10: #4d7c0f;
+  --ap-tailwind-primary: #1d4ed8;
+  --ap-tailwind-accent: #0e7490;
+  --ap-ambient:
+    radial-gradient(
+      50% 40% at 85% 0%,
+      rgba(29, 78, 216, 0.08),
+      transparent 70%
+    ),
+    radial-gradient(40% 35% at 5% 0%, rgba(14, 116, 144, 0.06), transparent 70%);
+  --ap-btn-grad: linear-gradient(100deg, #1d4ed8, #2563eb);
+  --ap-active-shadow: inset 2px 0 0 0 var(--ap-primary);
+  --ap-selection: rgba(29, 78, 216, 0.2);
+  --ap-login-surface: #ffffff;
+  --ap-login-shadow:
+    0 24px 48px -30px rgba(15, 27, 45, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --ap-login-card-radius: 12px;
+  --ap-title-grad: linear-gradient(100deg, #1d4ed8, #0e7490);
+}
+
+.dark body[data-ap-template='enterprise'] {
+  --ap-bg: #0b1422;
+  --ap-card: #111d30;
+  --ap-pop: #16243a;
+  --ap-fg: #e6eefb;
+  --ap-dim: #93a4bd;
+  --ap-line: rgba(148, 163, 184, 0.18);
+  --ap-line-strong: rgba(148, 163, 184, 0.36);
+  --ap-primary: #60a5fa;
+  --ap-primary-ink: #08111e;
+  --ap-accent-2: #2dd4bf;
+  --ap-accent-3: #93c5fd;
+  --ap-ring: #60a5fa;
+  --ap-chart-1: #60a5fa;
+  --ap-chart-2: #2dd4bf;
+  --ap-chart-3: #93c5fd;
+  --ap-chart-4: #fbbf24;
+  --ap-chart-5: #c4b5fd;
+  --ap-chart-6: #3b82f6;
+  --ap-chart-7: #14b8a6;
+  --ap-chart-8: #fb923c;
+  --ap-chart-9: #f472b6;
+  --ap-chart-10: #94a3b8;
+  --ap-tailwind-primary: #60a5fa;
+  --ap-tailwind-accent: #2dd4bf;
+  --ap-ambient:
+    radial-gradient(
+      50% 40% at 85% 0%,
+      rgba(37, 99, 235, 0.18),
+      transparent 70%
+    ),
+    radial-gradient(40% 35% at 5% 0%, rgba(20, 184, 166, 0.08), transparent 70%);
+  --ap-btn-grad: linear-gradient(100deg, #2563eb, #3b82f6);
+  --ap-active-shadow: inset 2px 0 0 0 var(--ap-primary);
+  --ap-selection: rgba(96, 165, 250, 0.35);
+  --ap-login-surface: rgba(17, 29, 48, 0.9);
+  --ap-login-shadow:
+    0 30px 80px -36px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ap-login-card-radius: 12px;
+  --ap-title-grad: linear-gradient(100deg, #60a5fa, #2dd4bf);
+  --ap-success: #34d399;
+  --ap-success-ink: #02140d;
+  --ap-warning: #fbbf24;
+  --ap-warning-ink: #1a1403;
+  --ap-info: #60a5fa;
+  --ap-info-ink: #08111e;
+  --ap-danger: #f87171;
+  --ap-danger-ink: #ffffff;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板共用：页面背板、Tailwind 调色板重映射、通用表面
+ * ════════════════════════════════════════════════════════════════════════ */
+body[data-ap-template]:not([data-ap-template='classic']):not(
+    [data-ap-template='classic']
+  ):not([data-ap-template='classic']):not([data-ap-template='classic']) {
+  background-color: var(--ap-bg);
+  background-image: var(--ap-ambient);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+/* 整页容器（控制台内容区 / 公开页根组件）会把 body 背板盖回纯色，
+ * 这里把同一层背板铺到容器上，弹窗等 portal 到 body 的层也保持一致。 */
+body[data-ap-template] [data-slot='sidebar-inset'],
+body[data-ap-template] div.min-h-svh.bg-background {
+  background-color: var(--background);
+  background-image: var(--ap-ambient);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+/* 存量页面的蓝色系工具类（Tailwind v4 编译成 --color-* 变量）统一换成
+ * 模板的强调色；成功 / 警告 / 危险等语义色保留原义不动。 */
+body[data-ap-template] {
+  --color-blue-50: color-mix(in oklab, var(--ap-tailwind-primary) 8%, white);
+  --color-blue-100: color-mix(in oklab, var(--ap-tailwind-primary) 16%, white);
+  --color-blue-200: color-mix(in oklab, var(--ap-tailwind-primary) 28%, white);
+  --color-blue-300: color-mix(in oklab, var(--ap-tailwind-primary) 45%, white);
+  --color-blue-400: color-mix(in oklab, var(--ap-tailwind-primary) 72%, white);
+  --color-blue-500: var(--ap-tailwind-primary);
+  --color-blue-600: color-mix(in oklab, var(--ap-tailwind-primary) 88%, black);
+  --color-blue-700: color-mix(in oklab, var(--ap-tailwind-primary) 76%, black);
+  --color-blue-800: color-mix(in oklab, var(--ap-tailwind-primary) 64%, black);
+  --color-blue-900: color-mix(in oklab, var(--ap-tailwind-primary) 52%, black);
+  --color-blue-950: color-mix(in oklab, var(--ap-tailwind-primary) 38%, black);
+
+  --color-indigo-50: var(--color-blue-50);
+  --color-indigo-100: var(--color-blue-100);
+  --color-indigo-200: var(--color-blue-200);
+  --color-indigo-300: var(--color-blue-300);
+  --color-indigo-400: var(--color-blue-400);
+  --color-indigo-500: var(--ap-tailwind-primary);
+  --color-indigo-600: var(--color-blue-600);
+  --color-indigo-700: var(--color-blue-700);
+  --color-indigo-800: var(--color-blue-800);
+  --color-indigo-900: var(--color-blue-900);
+  --color-indigo-950: var(--color-blue-950);
+
+  --color-violet-50: var(--color-blue-50);
+  --color-violet-100: var(--color-blue-100);
+  --color-violet-200: var(--color-blue-200);
+  --color-violet-300: var(--color-blue-300);
+  --color-violet-400: var(--color-blue-400);
+  --color-violet-500: var(--ap-tailwind-primary);
+  --color-violet-600: var(--color-blue-600);
+  --color-violet-700: var(--color-blue-700);
+  --color-violet-800: var(--color-blue-800);
+  --color-violet-900: var(--color-blue-900);
+  --color-violet-950: var(--color-blue-950);
+
+  --color-purple-50: var(--color-blue-50);
+  --color-purple-100: var(--color-blue-100);
+  --color-purple-200: var(--color-blue-200);
+  --color-purple-300: var(--color-blue-300);
+  --color-purple-400: var(--color-blue-400);
+  --color-purple-500: var(--ap-tailwind-primary);
+  --color-purple-600: var(--color-blue-600);
+  --color-purple-700: var(--color-blue-700);
+  --color-purple-800: var(--color-blue-800);
+  --color-purple-900: var(--color-blue-900);
+  --color-purple-950: var(--color-blue-950);
+
+  --color-sky-50: color-mix(in oklab, var(--ap-tailwind-accent) 8%, white);
+  --color-sky-100: color-mix(in oklab, var(--ap-tailwind-accent) 16%, white);
+  --color-sky-200: color-mix(in oklab, var(--ap-tailwind-accent) 28%, white);
+  --color-sky-300: color-mix(in oklab, var(--ap-tailwind-accent) 45%, white);
+  --color-sky-400: color-mix(in oklab, var(--ap-tailwind-accent) 72%, white);
+  --color-sky-500: var(--ap-tailwind-accent);
+  --color-sky-600: color-mix(in oklab, var(--ap-tailwind-accent) 88%, black);
+  --color-sky-700: color-mix(in oklab, var(--ap-tailwind-accent) 76%, black);
+  --color-sky-800: color-mix(in oklab, var(--ap-tailwind-accent) 64%, black);
+  --color-sky-900: color-mix(in oklab, var(--ap-tailwind-accent) 52%, black);
+  --color-sky-950: color-mix(in oklab, var(--ap-tailwind-accent) 38%, black);
+
+  --color-cyan-50: var(--color-sky-50);
+  --color-cyan-100: var(--color-sky-100);
+  --color-cyan-200: var(--color-sky-200);
+  --color-cyan-300: var(--color-sky-300);
+  --color-cyan-400: var(--color-sky-400);
+  --color-cyan-500: var(--ap-tailwind-accent);
+  --color-cyan-600: var(--color-sky-600);
+  --color-cyan-700: var(--color-sky-700);
+  --color-cyan-800: var(--color-sky-800);
+  --color-cyan-900: var(--color-sky-900);
+  --color-cyan-950: var(--color-sky-950);
+
+  --color-teal-50: var(--color-sky-50);
+  --color-teal-100: var(--color-sky-100);
+  --color-teal-200: var(--color-sky-200);
+  --color-teal-300: var(--color-sky-300);
+  --color-teal-400: var(--color-sky-400);
+  --color-teal-500: var(--ap-tailwind-accent);
+  --color-teal-600: var(--color-sky-600);
+  --color-teal-700: var(--color-sky-700);
+  --color-teal-800: var(--color-sky-800);
+  --color-teal-900: var(--color-sky-900);
+  --color-teal-950: var(--color-sky-950);
+}
+
+/* 首页、CTA、排行榜与广场设置预览里写死的内联光晕：模板下换成强调色系。 */
+body[data-ap-template] [style*='radial-gradient(ellipse'] {
+  background:
+    radial-gradient(
+      ellipse 60% 55% at 20% 20%,
+      color-mix(in oklab, var(--ap-tailwind-primary) 62%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 50% 42% at 80% 15%,
+      color-mix(in oklab, var(--ap-tailwind-accent) 46%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 42% 38% at 46% 78%,
+      color-mix(
+          in oklab,
+          var(--ap-accent-3, var(--ap-tailwind-accent)) 34%,
+          transparent
+        )
+        0%,
+      transparent 72%
+    ) !important;
+}
+
+/* 卡片顶部向心高光（只给需要的模板 + 暗色，避免盖掉卡片自带的渐变类）。 */
+.dark body[data-ap-template='neon'] [data-slot='card'],
+.dark body[data-ap-template='christmas'] [data-slot='card'],
+.dark body[data-ap-template='new-year'] [data-slot='card'],
+.dark body[data-ap-template='tech-aurora'] [data-slot='card'],
+.dark body[data-ap-template='bento'] [data-slot='card'],
+.dark body[data-ap-template='y2k'] [data-slot='card'] {
+  background-image: var(--ap-card-sheen);
+}
+
+/* 主按钮：模板渐变 + 柔光。发光走 drop-shadow 而不是 box-shadow，
+ * focus-visible 的 ring 才不会被覆盖掉。 */
+body[data-ap-template] [data-slot='button'].bg-primary {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0)),
+    var(--ap-btn-grad);
+  filter: var(--ap-btn-filter);
+}
+
+body[data-ap-template] [data-slot='button'].bg-primary:hover {
+  filter: var(--ap-btn-hover);
+}
+
+/* 侧栏当前项：左侧强调条 + 模板定义的柔光。 */
+body[data-ap-template] [data-slot='sidebar-menu-button'][data-active] {
+  box-shadow: var(--ap-active-shadow);
+}
+
+/* 选中文字与滚动条跟着模板走。 */
+body[data-ap-template] ::selection {
+  background: var(--ap-selection);
+}
+
+.dark body[data-ap-template] * {
+  scrollbar-color: color-mix(in oklab, var(--ap-fg) 22%, transparent)
+    transparent;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 模板专属表面材质（写在通用规则之后，同特异性下覆盖前者）
+ * ════════════════════════════════════════════════════════════════════════ */
+
+/* ── neon：扫描线 + 霓虹卡片描边 ─────────────────────────────────────── */
+.dark body[data-ap-template='neon']::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(34, 211, 238, 0.035) 0 1px,
+    transparent 1px 4px
+  );
+  opacity: 0.55;
+}
+
+.dark body[data-ap-template='neon'] [data-slot='card'] {
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, 0.05),
+    0 0 26px -16px rgba(34, 211, 238, 0.55);
+}
+
+/* ── glass：半透明磨砂卡片与侧栏 ──────────────────────────────────────── */
+body[data-ap-template='glass'] [data-slot='card'],
+body[data-ap-template='glass'] [data-slot='dialog-content'],
+body[data-ap-template='glass'] [data-slot='popover-content'],
+body[data-ap-template='glass'] [data-slot='sheet-content'] {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--ap-glass-border);
+  box-shadow: var(--ap-glass-shadow);
+}
+
+body[data-ap-template='glass'] [data-slot='card'] {
+  border-radius: 1.2rem;
+}
+
+body[data-ap-template='glass'] [data-slot='sidebar-inner'] {
+  background-color: color-mix(in oklab, var(--ap-card) 78%, transparent);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+}
+
+/* ── swiss：平面卡片、无投影、直角激活条 ─────────────────────────────── */
+body[data-ap-template='swiss'] [data-slot='card'] {
+  border: 1px solid var(--ap-line);
+  box-shadow: none;
+}
+
+body[data-ap-template='swiss'] [data-slot='sidebar-menu-button'][data-active] {
+  border-radius: 0;
+}
+
+/* ── hud：卡片四角仪表标记 ───────────────────────────────────────────── */
+body[data-ap-template='hud'] [data-slot='card'] {
+  background-image:
+    linear-gradient(var(--ap-accent-2), var(--ap-accent-2)),
+    linear-gradient(var(--ap-accent-2), var(--ap-accent-2)),
+    linear-gradient(var(--ap-accent-2), var(--ap-accent-2)),
+    linear-gradient(var(--ap-accent-2), var(--ap-accent-2));
+  background-size:
+    10px 1px,
+    1px 10px,
+    10px 1px,
+    1px 10px;
+  background-position:
+    left top,
+    left top,
+    right top,
+    right top;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklab, var(--ap-primary) 14%, transparent);
+}
+
+/* ── terminal：卡片标题的命令行提示符 ────────────────────────────────── */
+.dark body[data-ap-template='terminal'] [data-slot='card'] {
+  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.06);
+}
+
+body[data-ap-template='terminal'] [data-slot='card-title']::before {
+  content: '> ';
+  color: var(--ap-accent-2);
+}
+
+/* ── bento：更圆的拼贴卡片 ───────────────────────────────────────────── */
+body[data-ap-template='bento'] [data-slot='card'] {
+  border-radius: 1.25rem;
+}
+
+/* ── brutal：粗黑描边 + 硬边投影 ─────────────────────────────────────── */
+body[data-ap-template='brutal'] [data-slot='card'] {
+  border: 2px solid var(--ap-fg);
+  border-radius: 8px;
+  box-shadow: var(--ap-hard-shadow);
+}
+
+body[data-ap-template='brutal'] [data-slot='button'].bg-primary {
+  border: 2px solid var(--ap-fg);
+  box-shadow: 3px 3px 0 0 var(--ap-fg);
+}
+
+body[data-ap-template='brutal'] [data-slot='button'].bg-primary:focus-visible {
+  outline: 2px solid var(--ap-ring);
+  outline-offset: 2px;
+}
+
+body[data-ap-template='brutal'] [data-slot='input'],
+body[data-ap-template='brutal'] [data-slot='textarea'] {
+  border-width: 2px;
+  border-color: var(--ap-fg);
+}
+
+body[data-ap-template='brutal'] [data-slot='sidebar-menu-button'][data-active] {
+  border: 1px solid var(--ap-fg);
+  border-radius: 4px;
+}
+
+/* ── y2k：暗色卡片霓虹描边 ───────────────────────────────────────────── */
+.dark body[data-ap-template='y2k'] [data-slot='card'] {
+  box-shadow:
+    0 0 0 1px rgba(196, 181, 253, 0.12),
+    0 0 28px -18px rgba(244, 114, 182, 0.6);
+}
+
+/* ── christmas：雪夜纹理与暖金卡片 ─────────────────────────────────── */
+body[data-ap-template='christmas']::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, rgba(22, 101, 52, 0.16) 0 1px, transparent 2px),
+    radial-gradient(circle, rgba(201, 152, 62, 0.2) 0 1px, transparent 2px);
+  background-size:
+    43px 47px,
+    71px 79px;
+  opacity: 0.55;
+}
+
+.dark body[data-ap-template='christmas']::after {
+  background-image:
+    radial-gradient(circle, rgba(255, 240, 190, 0.3) 0 1px, transparent 2px),
+    radial-gradient(circle, rgba(212, 169, 79, 0.28) 0 1.5px, transparent 2.5px);
+  opacity: 0.65;
+}
+
+body[data-ap-template='christmas'] [data-slot='card'] {
+  border-top: 2px solid color-mix(in oklab, var(--ap-accent-3) 65%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 190, 0.45),
+    0 10px 24px -20px rgba(22, 101, 52, 0.45);
+}
+
+.dark body[data-ap-template='christmas'] [data-slot='card'] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 190, 0.18),
+    0 0 24px -18px rgba(212, 169, 79, 0.5);
+}
+
+/* ── new-year：星尘烟花与香槟金卡片 ─────────────────────────────────── */
+body[data-ap-template='new-year']::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, rgba(201, 152, 62, 0.3) 0 1px, transparent 2px),
+    radial-gradient(
+      circle at 80% 15%,
+      rgba(30, 58, 138, 0.16) 0 2px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse at 20% 10%, rgba(190, 24, 93, 0.1), transparent 24%);
+  background-size:
+    53px 61px,
+    97px 103px,
+    auto;
+  opacity: 0.7;
+}
+
+.dark body[data-ap-template='new-year']::after {
+  background-image:
+    radial-gradient(circle, rgba(241, 200, 107, 0.42) 0 1px, transparent 2px),
+    radial-gradient(
+      circle at 78% 18%,
+      rgba(129, 140, 248, 0.3) 0 2px,
+      transparent 4px
+    ),
+    radial-gradient(
+      ellipse at 20% 10%,
+      rgba(244, 114, 182, 0.2),
+      transparent 28%
+    );
+  opacity: 0.8;
+}
+
+body[data-ap-template='new-year'] [data-slot='card'] {
+  border-top: 2px solid color-mix(in oklab, var(--ap-accent-3) 58%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(241, 200, 107, 0.35),
+    0 10px 26px -22px rgba(30, 58, 138, 0.45);
+}
+
+.dark body[data-ap-template='new-year'] [data-slot='card'] {
+  box-shadow:
+    inset 0 1px 0 rgba(241, 200, 107, 0.22),
+    0 0 28px -18px rgba(241, 200, 107, 0.55);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 登录页跟随站点令牌（classic 与全部模板共用）
+ *
+ * 登录页布局与控件规则在 features/apiduo-login/skins.css，只消费 --al-*。
+ * classic（body 无 data-ap-template）固定为 tokenhublink.cn 参考风格：
+ * 深空藏蓝 + 青绿极光 + 玻璃卡片（浅 / 深色开关下一致）；
+ * 其他模板仍由各自 --ap-* 色板接管 --al-*，与整套站点模板同色。
+ * --al-accent-2 / --al-accent-3 取模板的第二 / 第三强调色，用于聚合网络里
+ * 图片 / 视频模态的图标、胶囊与出站连线。
+ * ════════════════════════════════════════════════════════════════════════ */
+body:not([data-ap-template]) {
+  --ap-bg: #020617;
+  --ap-fg: #f3f4f6;
+  --ap-dim: #cbd5e1;
+  --ap-line: rgba(51, 65, 85, 0.5);
+  --ap-primary: #2dd4bf;
+  --ap-primary-ink: #ffffff;
+  /* 登录页聚合网络的图片 / 视频模态色（仅登录页消费） */
+  --ap-accent-2: #a78bfa;
+  --ap-accent-3: #38bdf8;
+  --ap-font:
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --ap-field: #1e293b;
+  --ap-ambient: linear-gradient(160deg, #020617 0%, #0f172a 52%, #020617 100%);
+  --ap-btn-grad: linear-gradient(to right, #14b8a6, #0d9488);
+  --ap-login-surface: rgba(30, 41, 59, 0.7);
+  --ap-login-blur: blur(24px) saturate(140%);
+  --ap-login-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.08), 0 24px 60px -24px rgba(0, 0, 0, 0.6);
+  --ap-login-card-radius: 16px;
+  --ap-title-grad: linear-gradient(
+    100deg,
+    #0d9488 0%,
+    #2dd4bf 55%,
+    #67e8f9 100%
+  );
+  --ap-orb-1: radial-gradient(
+    circle at 50% 50%,
+    rgba(45, 212, 191, 0.2),
+    transparent 70%
+  );
+  --ap-orb-2: radial-gradient(
+    circle at 50% 50%,
+    rgba(20, 184, 166, 0.15),
+    transparent 72%
+  );
+  --ap-orb-3: radial-gradient(
+    circle at 50% 50%,
+    rgba(94, 234, 212, 0.1),
+    transparent 72%
+  );
+  --ap-login-grid: rgba(20, 184, 166, 0.05);
+  --ap-vig: none;
+}
+
+body .apiduo-login {
+  --al-bg: var(--ap-bg);
+  --al-surface: var(--ap-login-surface);
+  --al-field: var(
+    --ap-field,
+    color-mix(in oklab, var(--ap-fg) 6%, transparent)
+  );
+  --al-ink: var(--ap-fg);
+  --al-ink2: var(--ap-dim);
+  --al-ink3: color-mix(in oklab, var(--ap-dim) 80%, transparent);
+  --al-line: var(--ap-line);
+  --al-accent: var(--ap-primary);
+  --al-accent-2: var(--ap-accent-2, var(--ap-primary));
+  --al-accent-3: var(--ap-accent-3, var(--ap-primary));
+  --al-accent-ink: var(--ap-primary-ink);
+  --al-btn: var(--ap-btn-grad);
+  --al-btn-ink: var(--ap-primary-ink);
+  --al-radius: 12px;
+  --al-card-radius: var(--ap-login-card-radius);
+  --al-card-shadow: var(--ap-login-shadow);
+  --al-card-blur: var(--ap-login-blur);
+  --al-font: var(--ap-font);
+  background-color: var(--ap-bg);
+  background-image: var(--ap-ambient);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+body .apiduo-login .al-bg__orb--a {
+  background: var(--ap-orb-1);
+}
+
+body .apiduo-login .al-bg__orb--b {
+  background: var(--ap-orb-2);
+}
+
+body .apiduo-login .al-bg__orb--c {
+  background: var(--ap-orb-3);
+}
+
+body .apiduo-login .al-bg__grid {
+  background-image:
+    linear-gradient(var(--ap-login-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--ap-login-grid) 1px, transparent 1px);
+}
+
+body .apiduo-login .al-bg__vig {
+  background: var(--ap-vig);
+}
+
+body .apiduo-login .al-grad {
+  background-image: var(--ap-title-grad);
+}
+
+body .apiduo-login .al-card {
+  border: 1px solid var(--ap-line);
+}

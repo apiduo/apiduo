@@ -12,6 +12,9 @@ import { useEffect } from 'react'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
+/* APIDUO:appearance:BEGIN */
+import { ApiduoSiteTemplate } from '@/features/apiduo-appearance'
+/* APIDUO:appearance:END */
 /* APIDUO:coding-surface:BEGIN */
 import {
   isCodingSurfacePathAllowed,
@@ -85,6 +88,10 @@ function RootComponent() {
 
   return (
     <ThemeCustomizationProvider>
+      {/* APIDUO:appearance:BEGIN */}
+      {/* 站点级模板挂在根上：公开页、登录页与控制台共用同一套外观。 */}
+      <ApiduoSiteTemplate />
+      {/* APIDUO:appearance:END */}
       <NavigationProgress />
       <Outlet />
       <Toaster closeButton duration={5000} position='top-center' richColors />

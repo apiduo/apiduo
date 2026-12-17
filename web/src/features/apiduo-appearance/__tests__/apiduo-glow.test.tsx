@@ -7,6 +7,7 @@ import type { ApiduoAppearance } from '../types'
 
 function renderGlow(appearance: Partial<ApiduoAppearance>) {
   const value: ApiduoAppearance = {
+    template: 'classic',
     enabled: true,
     style: 'flow',
     color: '',
@@ -17,6 +18,13 @@ function renderGlow(appearance: Partial<ApiduoAppearance>) {
     holiday: '',
     holiday_from: '',
     holiday_to: '',
+    login_slogan: '',
+    login_subtitle: '',
+    login_domain_slogan: '',
+    login_domain: '',
+    login_domain_url: '',
+    login_domain_enabled: true,
+    login_domain_rules: [],
     ...appearance,
   }
   return render(

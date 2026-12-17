@@ -15,6 +15,9 @@ import type {
   ModelAnalyticsChartTab,
   QuotaDataItem,
 } from '@/features/dashboard/types'
+/* APIDUO:site-template:BEGIN */
+import { applyApiduoChartTheme } from '@/lib/apiduo-chart-theme'
+/* APIDUO:site-template:END */
 import { useThemeRadiusPx } from '@/lib/theme-radius'
 import type { TimeGranularity } from '@/lib/time'
 import { VCHART_OPTION } from '@/lib/vchart'
@@ -71,7 +74,12 @@ export function ModelCharts(props: ModelChartsProps) {
 
       const ThemeManager = await themeManagerPromise
       themeManagerRef.current = ThemeManager
-      ThemeManager.setCurrentTheme(resolvedTheme === 'dark' ? 'dark' : 'light')
+      /* APIDUO:site-template:BEGIN */
+      applyApiduoChartTheme(
+        ThemeManager,
+        resolvedTheme === 'dark' ? 'dark' : 'light'
+      )
+      /* APIDUO:site-template:END */
       setThemeReady(true)
     }
 

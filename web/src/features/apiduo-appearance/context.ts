@@ -29,6 +29,7 @@ import type { ApiduoAppearance, ApiduoHoliday } from './types'
  * turns the effect off removes it before anything is drawn.
  */
 export const DEFAULT_APIDUO_APPEARANCE: ApiduoAppearance = {
+  template: 'classic',
   enabled: true,
   style: 'flow',
   color: '',
@@ -39,6 +40,13 @@ export const DEFAULT_APIDUO_APPEARANCE: ApiduoAppearance = {
   holiday: '',
   holiday_from: '',
   holiday_to: '',
+  login_slogan: '',
+  login_subtitle: '',
+  login_domain_slogan: '',
+  login_domain: '',
+  login_domain_url: '',
+  login_domain_enabled: true,
+  login_domain_rules: [],
 }
 
 export const ApiduoAppearanceContext = createContext<ApiduoAppearance>(

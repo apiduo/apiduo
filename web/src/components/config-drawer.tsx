@@ -52,6 +52,9 @@ import { useDirection } from '@/context/direction-provider'
 import { type Collapsible, useLayout } from '@/context/layout-provider'
 import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
+/* APIDUO:site-template:BEGIN */
+import { useApiduoTemplateActive } from '@/features/apiduo-appearance'
+/* APIDUO:site-template:END */
 import {
   type ContentLayout,
   resolveThemeFont,
@@ -74,6 +77,9 @@ export function ConfigDrawer() {
   const { resetTheme } = useTheme()
   const { resetLayout } = useLayout()
   const { resetCustomization } = useThemeCustomization()
+  /* APIDUO:site-template:BEGIN */
+  const templateActive = useApiduoTemplateActive()
+  /* APIDUO:site-template:END */
 
   const handleReset = () => {
     setOpen(true)
@@ -107,9 +113,21 @@ export function ConfigDrawer() {
         </SheetHeader>
         <div className={sideDrawerFormClassName()}>
           <ThemeConfig />
-          <PresetConfig />
-          <FontConfig />
-          <RadiusConfig />
+          {/* APIDUO:site-template:BEGIN */}
+          {templateActive ? (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'The site template controls colours, typography and corner radius for everyone.'
+              )}
+            </p>
+          ) : (
+            <>
+              <PresetConfig />
+              <FontConfig />
+              <RadiusConfig />
+            </>
+          )}
+          {/* APIDUO:site-template:END */}
           <ScaleConfig />
           <SidebarConfig />
           <LayoutConfig />

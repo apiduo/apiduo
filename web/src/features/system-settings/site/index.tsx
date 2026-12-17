@@ -40,6 +40,7 @@ const defaultSiteSettings: SiteSettings = {
   // APIDUO:appearance:BEGIN
   // Mirrors the server default so the first paint already matches what the
   // gateway will answer with.
+  'apiduo_appearance_setting.template': 'classic',
   'apiduo_appearance_setting.enabled': true,
   'apiduo_appearance_setting.style': 'flow',
   'apiduo_appearance_setting.color': '',
@@ -50,6 +51,13 @@ const defaultSiteSettings: SiteSettings = {
   'apiduo_appearance_setting.holiday': '',
   'apiduo_appearance_setting.holiday_from': '',
   'apiduo_appearance_setting.holiday_to': '',
+  'apiduo_appearance_setting.login_slogan': '',
+  'apiduo_appearance_setting.login_subtitle': '',
+  'apiduo_appearance_setting.login_domain_slogan': '',
+  'apiduo_appearance_setting.login_domain': '',
+  'apiduo_appearance_setting.login_domain_url': '',
+  'apiduo_appearance_setting.login_domain_enabled': true,
+  'apiduo_appearance_setting.login_domain_rules': '',
   // APIDUO:appearance:END
 }
 

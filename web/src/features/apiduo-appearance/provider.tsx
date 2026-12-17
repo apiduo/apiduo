@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { getApiduoAppearance } from './api'
 import { ApiduoParticles } from './components/apiduo-particles'
 import {
   ApiduoAppearanceContext,
@@ -27,6 +26,7 @@ import {
   DEFAULT_APIDUO_APPEARANCE,
 } from './context'
 import { isHolidayActive } from './holidays'
+import { apiduoAppearanceQueryOptions } from './hooks'
 import type { ApiduoAppearance, ApiduoHoliday } from './types'
 
 /**
@@ -55,13 +55,21 @@ function publish(appearance: ApiduoAppearance) {
   // [data-theme-preset] attribute in the stylesheet. A colour the operator
   // picked explicitly still wins for the effect itself: --ap-color is only
   // cleared above when empty, and the skin supplies --primary underneath.
-  const active = isHolidayActive(
-    appearance.holiday,
-    appearance.holiday_from,
-    appearance.holiday_to
-  )
-    ? appearance.holiday
-    : ''
+  //
+  // A site template other than classic owns the whole-site palette, so the
+  // holiday skin (another whole-site palette) is suppressed while one is
+  // active. An older server omits `template`; treat that as classic.
+  const templateOwnsPalette =
+    appearance.template != null && appearance.template !== 'classic'
+  const active =
+    !templateOwnsPalette &&
+    isHolidayActive(
+      appearance.holiday,
+      appearance.holiday_from,
+      appearance.holiday_to
+    )
+      ? appearance.holiday
+      : ''
   if (active) {
     document.body.dataset.apHoliday = active
   } else {
@@ -139,14 +147,7 @@ type ApiduoAppearanceProviderProps = {
  * apiduo surfaces, so paying for a request there would buy nothing.
  */
 export function ApiduoAppearanceProvider(props: ApiduoAppearanceProviderProps) {
-  const { data } = useQuery({
-    queryKey: ['apiduo-appearance'],
-    queryFn: getApiduoAppearance,
-    // Appearance changes at human pace. Five minutes keeps a tab from polling a
-    // value that only moves when an operator saves the settings page.
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
-  })
+  const { data } = useQuery(apiduoAppearanceQueryOptions)
 
   const appearance = data?.data ?? DEFAULT_APIDUO_APPEARANCE
   const style = appearance.enabled ? appearance.style : 'none'

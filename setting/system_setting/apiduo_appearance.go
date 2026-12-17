@@ -1,6 +1,8 @@
 package system_setting
 
 import (
+	"encoding/json"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +68,81 @@ const (
 	apiduoAppearanceMaxTailDeg = 350
 )
 
+// Apiduo site templates.
+//
+// A template is a complete site-wide look, not just an accent colour: the
+// stylesheet in web/src/styles/apiduo-tech.css draws every id in this list.
+// Classic is the upstream look and is what ships until an operator picks
+// another one, so upgrading never changes a site's appearance by surprise.
+const (
+	ApiduoTemplateClassic    = "classic"
+	ApiduoTemplateNeon       = "neon"
+	ApiduoTemplateGlass      = "glass"
+	ApiduoTemplateSwiss      = "swiss"
+	ApiduoTemplateTechAurora = "tech-aurora"
+	ApiduoTemplateHud        = "hud"
+	ApiduoTemplateTerminal   = "terminal"
+	ApiduoTemplateBento      = "bento"
+	ApiduoTemplateBrutal     = "brutal"
+	ApiduoTemplateY2K        = "y2k"
+	ApiduoTemplateEnterprise = "enterprise"
+	ApiduoTemplateChristmas  = "christmas"
+	ApiduoTemplateNewYear    = "new-year"
+)
+
+// ApiduoTemplates is the closed set above, in the order the console lists it.
+// The list follows the visual style families the console offers: dark neon,
+// glassmorphism, Swiss minimal, aurora flow, hologram HUD, terminal, bento,
+// tech brutalism, Y2K retro-futurism, enterprise trust, Christmas Festive and New Year Fireworks.
+var ApiduoTemplates = []string{
+	ApiduoTemplateClassic,
+	ApiduoTemplateNeon,
+	ApiduoTemplateGlass,
+	ApiduoTemplateSwiss,
+	ApiduoTemplateTechAurora,
+	ApiduoTemplateHud,
+	ApiduoTemplateTerminal,
+	ApiduoTemplateBento,
+	ApiduoTemplateBrutal,
+	ApiduoTemplateY2K,
+	ApiduoTemplateEnterprise,
+	ApiduoTemplateChristmas,
+	ApiduoTemplateNewYear,
+}
+
+// Bounds for the configurable sign-in copy. The console form, Normalize and
+// the option validator all share these numbers so a value the form accepts is
+// never silently truncated on the way to the browser.
+const (
+	ApiduoLoginSloganMaxRunes       = 60
+	ApiduoLoginSubtitleMaxRunes     = 120
+	ApiduoLoginDomainSloganMaxRunes = 60
+	ApiduoLoginDomainMaxRunes       = 64
+	// ApiduoLoginRulesMax caps the per-domain overrides. The list travels in
+	// the public snapshot; a few dozen hosts is plenty for white-label
+	// instances and keeps the payload bounded.
+	ApiduoLoginRulesMax = 50
+	// ApiduoLoginRuleHostMaxRunes is the DNS hostname ceiling (RFC 1035).
+	ApiduoLoginRuleHostMaxRunes = 253
+)
+
+// ApiduoLoginDomainRule overrides the sign-in copy for one hostname.
+//
+// Match semantics live in the browser (resolveLoginSlogan): an exact host wins
+// over a wildcard, and among wildcards the longest suffix wins. Empty text
+// fields inherit the site-wide login_* value (which itself falls back to the
+// localized built-in default); nil DomainEnabled inherits the site-wide
+// switch while an explicit value overrides it for this host only.
+type ApiduoLoginDomainRule struct {
+	Host          string `json:"host"`
+	Slogan        string `json:"slogan,omitempty"`
+	Subtitle      string `json:"subtitle,omitempty"`
+	DomainSlogan  string `json:"domain_slogan,omitempty"`
+	DomainLabel   string `json:"domain_label,omitempty"`
+	DomainURL     string `json:"domain_url,omitempty"`
+	DomainEnabled *bool  `json:"domain_enabled,omitempty"`
+}
+
 // ApiduoAppearanceSetting is the decoration apiduo paints on its own surfaces.
 //
 // Every field is a plain scalar. The console writes one option row per field,
@@ -75,6 +152,9 @@ const (
 // directly, and a value of 0ms would make the animation spin at an unbounded
 // rate.
 type ApiduoAppearanceSetting struct {
+	// Template names the site-wide look. Independent of Enabled: that switch
+	// only controls the decorative highlight, never the template palette.
+	Template string `json:"template"`
 	// Enabled is the master switch. Off renders exactly what upstream renders.
 	Enabled bool `json:"enabled"`
 	// Style picks the shape. Empty means "not configured yet" and resolves to
@@ -99,17 +179,37 @@ type ApiduoAppearanceSetting struct {
 	// date comparison because only it knows the visitor's local date.
 	HolidayFrom string `json:"holiday_from"`
 	HolidayTo   string `json:"holiday_to"`
+
+	// Login page copy. These are site content, not decoration: they reach the
+	// browser even when Enabled is false (same reasoning as Template). Empty
+	// means "use the built-in localized default" so a fresh install keeps the
+	// shipped slogan without configuring anything, while white-label
+	// deployments can set their own per domain or instance.
+	LoginSlogan       string `json:"login_slogan"`
+	LoginSubtitle     string `json:"login_subtitle"`
+	LoginDomainSlogan string `json:"login_domain_slogan"`
+	LoginDomain       string `json:"login_domain"`
+	LoginDomainURL    string `json:"login_domain_url"`
+	// LoginDomainEnabled hides the whole domain badge (slogan + domain) when
+	// an instance has no domain to show.
+	LoginDomainEnabled bool `json:"login_domain_enabled"`
+	// LoginDomainRules is a JSON array of ApiduoLoginDomainRule. Stored as a
+	// string like the other JSON typed options so the flat option-row model
+	// (one scalar per field) stays intact.
+	LoginDomainRules string `json:"login_domain_rules"`
 }
 
 const apiduoAppearanceSettingKey = "apiduo_appearance_setting"
 
 var defaultApiduoAppearanceSetting = ApiduoAppearanceSetting{
-	Enabled: true,
-	Style:   ApiduoAppearanceStyleFlow,
-	SpeedMS: 3200,
-	RingPX:  1.5,
-	TailDeg: 120,
-	Glow:    true,
+	Template:           ApiduoTemplateClassic,
+	Enabled:            true,
+	Style:              ApiduoAppearanceStyleFlow,
+	SpeedMS:            3200,
+	RingPX:             1.5,
+	TailDeg:            120,
+	Glow:               true,
+	LoginDomainEnabled: true,
 }
 
 func init() {
@@ -153,6 +253,9 @@ func GetApiduoAppearanceSetting() *ApiduoAppearanceSetting {
 // built, so a value written straight into the option table cannot reach the
 // browser as-is.
 func (s *ApiduoAppearanceSetting) Normalize() {
+	if !isApiduoTemplate(s.Template) {
+		s.Template = ApiduoTemplateClassic
+	}
 	if !isApiduoAppearanceStyle(s.Style) {
 		s.Style = ApiduoAppearanceStyleFlow
 	}
@@ -181,6 +284,182 @@ func (s *ApiduoAppearanceSetting) Normalize() {
 		s.HolidayFrom = ""
 		s.HolidayTo = ""
 	}
+
+	s.LoginSlogan = normalizeApiduoLoginText(s.LoginSlogan, ApiduoLoginSloganMaxRunes)
+	s.LoginSubtitle = normalizeApiduoLoginText(s.LoginSubtitle, ApiduoLoginSubtitleMaxRunes)
+	s.LoginDomainSlogan = normalizeApiduoLoginText(s.LoginDomainSlogan, ApiduoLoginDomainSloganMaxRunes)
+	s.LoginDomain = normalizeApiduoLoginText(s.LoginDomain, ApiduoLoginDomainMaxRunes)
+	s.LoginDomainURL = normalizeApiduoLoginURL(s.LoginDomainURL)
+	s.LoginDomainRules = normalizeApiduoLoginRulesRaw(s.LoginDomainRules)
+}
+
+// ParseApiduoLoginDomainRules decodes the stored JSON into normalized rules.
+// Malformed input degrades to an empty list rather than failing the snapshot:
+// Normalize already cleans the stored string, this is the delivery guard.
+func ParseApiduoLoginDomainRules(raw string) []ApiduoLoginDomainRule {
+	rules := []ApiduoLoginDomainRule{}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return rules
+	}
+	var parsed []ApiduoLoginDomainRule
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return rules
+	}
+	return normalizeApiduoLoginDomainRules(parsed)
+}
+
+// normalizeApiduoLoginRulesRaw canonicalizes the stored JSON string: invalid
+// JSON clears the field, valid rules are normalized, deduplicated and capped.
+func normalizeApiduoLoginRulesRaw(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" || raw == "[]" {
+		return ""
+	}
+	var parsed []ApiduoLoginDomainRule
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return ""
+	}
+	normalized := normalizeApiduoLoginDomainRules(parsed)
+	if len(normalized) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+// normalizeApiduoLoginDomainRules keeps the first rule per host, drops rules
+// with an unusable host, and clamps every copy field.
+func normalizeApiduoLoginDomainRules(rules []ApiduoLoginDomainRule) []ApiduoLoginDomainRule {
+	out := make([]ApiduoLoginDomainRule, 0, len(rules))
+	seen := make(map[string]struct{}, len(rules))
+	for _, rule := range rules {
+		if len(out) >= ApiduoLoginRulesMax {
+			break
+		}
+		host := normalizeApiduoLoginRuleHost(rule.Host)
+		if host == "" {
+			continue
+		}
+		if _, dup := seen[host]; dup {
+			continue
+		}
+		seen[host] = struct{}{}
+		out = append(out, ApiduoLoginDomainRule{
+			Host:          host,
+			Slogan:        normalizeApiduoLoginText(rule.Slogan, ApiduoLoginSloganMaxRunes),
+			Subtitle:      normalizeApiduoLoginText(rule.Subtitle, ApiduoLoginSubtitleMaxRunes),
+			DomainSlogan:  normalizeApiduoLoginText(rule.DomainSlogan, ApiduoLoginDomainSloganMaxRunes),
+			DomainLabel:   normalizeApiduoLoginText(rule.DomainLabel, ApiduoLoginDomainMaxRunes),
+			DomainURL:     normalizeApiduoLoginURL(rule.DomainURL),
+			DomainEnabled: normalizeApiduoLoginRuleBool(rule.DomainEnabled),
+		})
+	}
+	return out
+}
+
+// normalizeApiduoLoginRuleBool copies an explicit boolean so the normalized
+// rules never alias the caller's value.
+func normalizeApiduoLoginRuleBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
+// NormalizeApiduoLoginRuleHost exposes the host canonicalization to the
+// option validator so save-time checks and delivery agree on what is valid.
+func NormalizeApiduoLoginRuleHost(value string) string {
+	return normalizeApiduoLoginRuleHost(value)
+}
+
+// normalizeApiduoLoginRuleHost reduces user input to a matchable hostname:
+// lowercase, no scheme, no port, no path, no trailing dot. A leading "*." is
+// kept to mean "any subdomain of". Returns "" when nothing valid is left.
+func normalizeApiduoLoginRuleHost(value string) string {
+	host := strings.ToLower(strings.TrimSpace(value))
+	if host == "" {
+		return ""
+	}
+	wildcard := false
+	if rest, ok := strings.CutPrefix(host, "*."); ok {
+		wildcard = true
+		host = rest
+	}
+	if strings.Contains(host, "://") {
+		parsed, err := url.Parse(host)
+		if err != nil {
+			return ""
+		}
+		host = strings.ToLower(parsed.Hostname())
+	} else {
+		if slash := strings.IndexByte(host, '/'); slash >= 0 {
+			host = host[:slash]
+		}
+		if colon := strings.IndexByte(host, ':'); colon >= 0 {
+			host = host[:colon]
+		}
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || len(host) > ApiduoLoginRuleHostMaxRunes {
+		return ""
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 {
+			return ""
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return ""
+		}
+		for _, r := range label {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+				continue
+			}
+			return ""
+		}
+	}
+	if wildcard {
+		// "*.": nothing to match under a bare root.
+		if host == "" {
+			return ""
+		}
+		return "*." + host
+	}
+	return host
+}
+
+// normalizeApiduoLoginText collapses whitespace into single spaces and caps the
+// rune length. The sign-in copy is one line by design; a newline pasted from a
+// document would otherwise break the headline layout.
+func normalizeApiduoLoginText(value string, maxRunes int) string {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return ""
+	}
+	joined := strings.Join(fields, " ")
+	runes := []rune(joined)
+	if len(runes) > maxRunes {
+		return strings.TrimSpace(string(runes[:maxRunes]))
+	}
+	return joined
+}
+
+// normalizeApiduoLoginURL keeps only http(s) links; anything else clears the
+// link (the badge then falls back to deriving one from the domain label).
+func normalizeApiduoLoginURL(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	return value
 }
 
 // normalizeHolidayDate accepts MM-DD and returns "" for anything else.
@@ -216,24 +495,47 @@ func isApiduoAppearanceStyle(style string) bool {
 	return false
 }
 
+func isApiduoTemplate(template string) bool {
+	for _, candidate := range ApiduoTemplates {
+		if candidate == template {
+			return true
+		}
+	}
+	return false
+}
+
 // ApiduoAppearanceSnapshot is what the browser receives.
 //
 // It is a separate type rather than the setting struct so that a future admin
 // only field cannot leak into an endpoint that answers without authentication.
 type ApiduoAppearanceSnapshot struct {
-	Enabled bool    `json:"enabled"`
-	Style   string  `json:"style"`
-	Color   string  `json:"color"`
-	SpeedMS int     `json:"speed_ms"`
-	RingPX  float64 `json:"ring_px"`
-	TailDeg int     `json:"tail_deg"`
-	Glow    bool    `json:"glow"`
-	Holiday string  `json:"holiday"`
+	// Template stays in the reply even when Enabled is false: an operator can
+	// switch the site look without the decorative highlight.
+	Template string  `json:"template"`
+	Enabled  bool    `json:"enabled"`
+	Style    string  `json:"style"`
+	Color    string  `json:"color"`
+	SpeedMS  int     `json:"speed_ms"`
+	RingPX   float64 `json:"ring_px"`
+	TailDeg  int     `json:"tail_deg"`
+	Glow     bool    `json:"glow"`
+	Holiday  string  `json:"holiday"`
 	// The window stays in the reply even though the browser decides whether it
 	// is open: the console shows it, and a client that ignores it still gets a
 	// holiday name rather than silence.
 	HolidayFrom string `json:"holiday_from"`
 	HolidayTo   string `json:"holiday_to"`
+	// Sign-in page copy travels regardless of Enabled: it is content, not
+	// decoration. Empty values mean "use the localized built-in default".
+	LoginSlogan        string `json:"login_slogan"`
+	LoginSubtitle      string `json:"login_subtitle"`
+	LoginDomainSlogan  string `json:"login_domain_slogan"`
+	LoginDomain        string `json:"login_domain"`
+	LoginDomainURL     string `json:"login_domain_url"`
+	LoginDomainEnabled bool   `json:"login_domain_enabled"`
+	// Per-domain sign-in copy overrides, matched by the browser against the
+	// hostname the visitor actually used.
+	LoginDomainRules []ApiduoLoginDomainRule `json:"login_domain_rules"`
 }
 
 // Snapshot returns the normalized public view.
@@ -242,19 +544,39 @@ func (s ApiduoAppearanceSetting) Snapshot() ApiduoAppearanceSnapshot {
 	normalized.Normalize()
 	if !normalized.Enabled {
 		// The disabled shape carries no style so a stale cached stylesheet
-		// cannot decorate anything even if a client ignores the flag.
-		return ApiduoAppearanceSnapshot{Enabled: false, Style: ApiduoAppearanceStyleNone}
+		// cannot decorate anything even if a client ignores the flag. The
+		// template and the sign-in copy are not decoration, so they still travel.
+		return ApiduoAppearanceSnapshot{
+			Template:           normalized.Template,
+			Enabled:            false,
+			Style:              ApiduoAppearanceStyleNone,
+			LoginSlogan:        normalized.LoginSlogan,
+			LoginSubtitle:      normalized.LoginSubtitle,
+			LoginDomainSlogan:  normalized.LoginDomainSlogan,
+			LoginDomain:        normalized.LoginDomain,
+			LoginDomainURL:     normalized.LoginDomainURL,
+			LoginDomainEnabled: normalized.LoginDomainEnabled,
+			LoginDomainRules:   ParseApiduoLoginDomainRules(normalized.LoginDomainRules),
+		}
 	}
 	return ApiduoAppearanceSnapshot{
-		Enabled:     true,
-		Style:       normalized.Style,
-		Color:       normalized.Color,
-		SpeedMS:     normalized.SpeedMS,
-		RingPX:      normalized.RingPX,
-		TailDeg:     normalized.TailDeg,
-		Glow:        normalized.Glow,
-		Holiday:     normalized.Holiday,
-		HolidayFrom: normalized.HolidayFrom,
-		HolidayTo:   normalized.HolidayTo,
+		Template:           normalized.Template,
+		Enabled:            true,
+		Style:              normalized.Style,
+		Color:              normalized.Color,
+		SpeedMS:            normalized.SpeedMS,
+		RingPX:             normalized.RingPX,
+		TailDeg:            normalized.TailDeg,
+		Glow:               normalized.Glow,
+		Holiday:            normalized.Holiday,
+		HolidayFrom:        normalized.HolidayFrom,
+		HolidayTo:          normalized.HolidayTo,
+		LoginSlogan:        normalized.LoginSlogan,
+		LoginSubtitle:      normalized.LoginSubtitle,
+		LoginDomainSlogan:  normalized.LoginDomainSlogan,
+		LoginDomain:        normalized.LoginDomain,
+		LoginDomainURL:     normalized.LoginDomainURL,
+		LoginDomainEnabled: normalized.LoginDomainEnabled,
+		LoginDomainRules:   ParseApiduoLoginDomainRules(normalized.LoginDomainRules),
 	}
 }

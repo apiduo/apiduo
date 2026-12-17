@@ -34,6 +34,7 @@ For commercial licensing, please contact support@quantumnous.com
 /* APIDUO:marks:END */
 /* APIDUO:appearance:BEGIN */
 @import './apiduo-appearance.css';
+@import './apiduo-tech.css';
 /* APIDUO:appearance:END */
 
 @layer base {

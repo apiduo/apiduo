@@ -1,6 +1,3 @@
-// APIDUO:login-skin:BEGIN
-import { LoginThemeSection } from '@/features/apiduo-login/login-theme-section'
-// APIDUO:login-skin:END
 // APIDUO:mcp-panel:BEGIN
 import { McpSection } from '@/features/mcp'
 // APIDUO:mcp-panel:END
@@ -100,7 +97,7 @@ const SITE_SECTIONS = [
   // APIDUO:appearance:BEGIN
   {
     id: 'appearance',
-    titleKey: 'Appearance effects',
+    titleKey: 'Site template',
     build: (settings: SiteSettings) => (
       <AppearanceSettingsSection settings={settings} />
     ),
@@ -115,13 +112,6 @@ const SITE_SECTIONS = [
     ),
   },
   // APIDUO:artifact-storage:END
-  // APIDUO:login-skin:BEGIN
-  {
-    id: 'login-theme',
-    titleKey: 'Sign-in style',
-    build: () => <LoginThemeSection />,
-  },
-  // APIDUO:login-skin:END
   // APIDUO:observability:BEGIN
   {
     id: 'observability',
