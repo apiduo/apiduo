@@ -558,3 +558,19 @@ files	346
 blocks	1238
 added	17275
 deleted	5500
+
+# 2026-12-18 凌晨：Token Plan 独立页面显示币种（不影响站点全局「货币与展示」）。
+#   新增自有文件 features/apiduo-coding-plan/lib/currency.ts（解析/校验/格式化），
+#   上游文件只保留不可替代的挂接点：
+#   - model/apiduo_coding_plan.go、controller/apiduo_coding_plan.go（自有/非上游，不计）；
+#   - controller/misc.go：/api/status 下发 coding_plan_display_currency（+1 行，既有块内）；
+#   - web/src/lib/status-query.ts：导入 normalize 解析器（+1 块/+3 行）+ mapStatusDataToConfig
+#     在既有 coding-plan-display-name 块内映射 codingPlanCurrency（+3 行）；
+#   - web/src/stores/system-config-store.ts：导入 CodingPlanCurrencySetting 类型（+1 块/+3 行）
+#     + SystemConfig 字段与默认值（既有块内 +3 行）。
+#   展示格式化由落地页/控制台/购买弹窗改用自有 hook（自有文件），不动上游 currency.ts / format.ts。
+#   实测合计：346 / 1240 / 17289 / 5500。
+files	346
+blocks	1240
+added	17289
+deleted	5500

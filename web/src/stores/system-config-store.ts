@@ -1,7 +1,10 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+/* APIDUO:coding-plan-currency:BEGIN */
+import type { CodingPlanCurrencySetting } from '@/features/apiduo-coding-plan/lib/currency'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+/* APIDUO:coding-plan-currency:END */
 
 export type CurrencyDisplayType = 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM'
 
@@ -31,6 +34,8 @@ export interface SystemConfig {
   codingPlanDisplayName?: string
   /** 订阅套餐全局开关；由 /api/status 下发，控制主导航入口是否展示。 */
   codingPlanEnabled?: boolean
+  /** 独立页面（Token Plan 落地页与控制台）展示币种覆盖配置；缺省跟随站点币种。 */
+  codingPlanCurrency?: CodingPlanCurrencySetting
   /* APIDUO:coding-plan-display-name:END */
   /* APIDUO:coding-surface:BEGIN */
   /** 实例门面：full=apiduo 全站，coding=独立运营极简门面；由 /api/status 下发。 */
@@ -72,6 +77,7 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         /* APIDUO:coding-plan-display-name:BEGIN */
         codingPlanDisplayName: 'Token Plan',
         codingPlanEnabled: false,
+        codingPlanCurrency: { mode: 'inherit' },
         /* APIDUO:coding-plan-display-name:END */
         /* APIDUO:coding-surface:BEGIN */
         surface: 'full',

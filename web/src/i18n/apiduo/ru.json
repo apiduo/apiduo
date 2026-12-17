@@ -748,6 +748,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "Сбрасывает оба скользящих окна в ноль. Месячная квота не восстанавливается.",
     "Last used": "Последнее использование",
     "Revoke token": "Отозвать токен",
-    "New requests using this token are rejected immediately. This cannot be undone.": "Новые запросы с этим токеном будут немедленно отклонены. Действие нельзя отменить."
+    "New requests using this token are rejected immediately. This cannot be undone.": "Новые запросы с этим токеном будут немедленно отклонены. Действие нельзя отменить.",
+    "Standalone page display currency": "Валюта отображения на отдельной странице",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "Меняет только цены и квоты, отображаемые на лендинге и в консоли Token Plan. Фактические списания не изменяются.",
+    "Follow site setting": "Как в настройках сайта",
+    "Currency symbol": "Символ валюты",
+    "Exchange rate (1 USD = ?)": "Курс обмена (1 USD = ?)",
+    "Leave 0 to use the site USD exchange rate.": "Оставьте 0, чтобы использовать курс USD из настроек сайта.",
+    "Display currency saved": "Валюта отображения сохранена",
+    "Display currency exchange rate must be between 0 and 1000000": "Курс валюты отображения должен быть от 0 до 1000000",
+    "Custom currency symbol cannot be empty": "Символ пользовательской валюты не может быть пустым",
+    "Custom currency symbol must be 8 characters or fewer": "Символ пользовательской валюты должен быть не длиннее 8 символов",
+    "Custom currency exchange rate must be greater than 0": "Курс пользовательской валюты должен быть больше 0",
+    "Unsupported display currency": "Неподдерживаемая валюта отображения",
+    "Save currency": "Сохранить валюту"
   }
 }

@@ -740,6 +740,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "Resets both rolling windows to zero. Monthly quota is not restored.",
     "Last used": "Last used",
     "Revoke token": "Revoke token",
-    "New requests using this token are rejected immediately. This cannot be undone.": "New requests using this token are rejected immediately. This cannot be undone."
+    "New requests using this token are rejected immediately. This cannot be undone.": "New requests using this token are rejected immediately. This cannot be undone.",
+    "Standalone page display currency": "Standalone page display currency",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.",
+    "Follow site setting": "Follow site setting",
+    "Currency symbol": "Currency symbol",
+    "Exchange rate (1 USD = ?)": "Exchange rate (1 USD = ?)",
+    "Leave 0 to use the site USD exchange rate.": "Leave 0 to use the site USD exchange rate.",
+    "Display currency saved": "Display currency saved",
+    "Display currency exchange rate must be between 0 and 1000000": "Display currency exchange rate must be between 0 and 1000000",
+    "Custom currency symbol cannot be empty": "Custom currency symbol cannot be empty",
+    "Custom currency symbol must be 8 characters or fewer": "Custom currency symbol must be 8 characters or fewer",
+    "Custom currency exchange rate must be greater than 0": "Custom currency exchange rate must be greater than 0",
+    "Unsupported display currency": "Unsupported display currency",
+    "Save currency": "Save currency"
   }
 }

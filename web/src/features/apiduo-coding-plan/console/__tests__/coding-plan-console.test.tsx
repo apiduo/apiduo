@@ -291,9 +291,7 @@ describe('CodingPlanConsole', () => {
     expect(screen.getByTestId('quota-long-9')).toHaveTextContent(
       formatQuota(22500000)
     )
-    expect(screen.getByTestId('quota-concurrency-9')).toHaveTextContent(
-      '1 / 4'
-    )
+    expect(screen.getByTestId('quota-concurrency-9')).toHaveTextContent('1 / 4')
 
     await user.click(screen.getByRole('button', { name: 'Integration guide' }))
     expect(
@@ -320,6 +318,56 @@ describe('CodingPlanConsole', () => {
     expect(
       screen.queryByRole('button', { name: 'Purchase not available yet' })
     ).not.toBeInTheDocument()
+  })
+
+  it('formats active quotas in the configured standalone display currency', async () => {
+    useSystemConfigStore.getState().setConfig({
+      codingPlanCurrency: { mode: 'CNY', rate: 7.3 },
+    })
+    try {
+      renderConsole(makeCatalog({ enabled: false, plans: [] }), {
+        enabled: false,
+        display_name: 'Token Plan',
+        current: {
+          user_subscription_id: 9,
+          plan_id: 1,
+          plan_title: 'Pro',
+          status: 'active',
+          amount_total: 50000000,
+          amount_used: 5000000,
+          start_time: 1700000000,
+          end_time: 1702592000,
+          coding_protocols: ['/v1/messages'],
+          coding_model_prefixes: ['claude-sonnet-*'],
+          coding_window_5h_quota: 5000000,
+          coding_window_week_quota: 20000000,
+          coding_window_short_seconds: 18000,
+          coding_window_long_seconds: 604800,
+          coding_concurrency_limit: 4,
+          coding_token_limit: 4,
+          coding_version: 'v1',
+          window_5h_used: 500000,
+          window_week_used: 1000000,
+          concurrency_active: 0,
+          reset_total: 0,
+          reset_used: 0,
+          reset_remaining: 0,
+          last_reset_at: 0,
+        },
+      })
+
+      expect(await screen.findByText('Pro')).toBeInTheDocument()
+      expect(screen.getByTestId('quota-monthly-9')).toHaveTextContent('¥73')
+      expect(screen.getByTestId('quota-monthly-9')).toHaveTextContent('¥730')
+      expect(screen.getByTestId('quota-short-9')).toHaveTextContent('¥7.3')
+      expect(screen.getByTestId('quota-short-9')).toHaveTextContent('¥73')
+      expect(screen.getByTestId('quota-long-9')).toHaveTextContent('¥14.6')
+      expect(screen.getByTestId('quota-long-9')).toHaveTextContent('¥292')
+    } finally {
+      useSystemConfigStore.getState().setConfig({
+        codingPlanCurrency: { mode: 'inherit' },
+      })
+    }
   })
 
   it('shows a retry affordance when the API fails', async () => {
@@ -397,9 +445,7 @@ describe('CodingPlanConsole', () => {
     expect(screen.getByTestId('quota-short-12')).toHaveTextContent(
       formatQuota(2000000)
     )
-    expect(screen.getByTestId('quota-concurrency-9')).toHaveTextContent(
-      '1 / 4'
-    )
+    expect(screen.getByTestId('quota-concurrency-9')).toHaveTextContent('1 / 4')
     expect(screen.getByTestId('quota-concurrency-12')).toHaveTextContent(
       '2 / 4'
     )

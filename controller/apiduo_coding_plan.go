@@ -561,25 +561,27 @@ func AdminListCodingPlans(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{
 		"enabled":          model.IsCodingPlanEnabled(),
 		"display_name":     model.GetCodingPlanDisplayName(),
+		"display_currency": model.GetCodingPlanCurrencySetting(),
 		"protocol_options": codingplan.AllProtocols,
 		"plans":            views,
 	})
 }
 
 type updateCodingPlanSettingsRequest struct {
-	Enabled     *bool   `json:"enabled"`
-	DisplayName *string `json:"display_name"`
+	Enabled         *bool                            `json:"enabled"`
+	DisplayName     *string                          `json:"display_name"`
+	DisplayCurrency *model.CodingPlanCurrencySetting `json:"display_currency"`
 }
 
-// AdminUpdateCodingPlanSettings 开关 Coding Plan 与设置对外显示名（默认 Token Plan）。
+// AdminUpdateCodingPlanSettings 开关 Coding Plan、设置对外显示名与独立页面展示币种。
 //
-// 两个字段都可单独提交；同时省略视为无效请求。关闭开关时预扣与普通订阅完全等价。
+// 各字段都可单独提交；全部省略视为无效请求。关闭开关时预扣与普通订阅完全等价。
 func AdminUpdateCodingPlanSettings(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
 	}
 	var req updateCodingPlanSettingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil) {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil && req.DisplayCurrency == nil) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
@@ -595,9 +597,16 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 			return
 		}
 	}
+	if req.DisplayCurrency != nil {
+		if _, err := model.SetCodingPlanCurrencySetting(*req.DisplayCurrency); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	common.ApiSuccess(c, gin.H{
-		"enabled":      model.IsCodingPlanEnabled(),
-		"display_name": model.GetCodingPlanDisplayName(),
+		"enabled":          model.IsCodingPlanEnabled(),
+		"display_name":     model.GetCodingPlanDisplayName(),
+		"display_currency": model.GetCodingPlanCurrencySetting(),
 	})
 }
 

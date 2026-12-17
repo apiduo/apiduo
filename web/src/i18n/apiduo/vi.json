@@ -747,6 +747,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "Đặt lại cả hai cửa sổ cuộn về 0. Hạn mức tháng không được khôi phục.",
     "Last used": "Dùng gần nhất",
     "Revoke token": "Thu hồi token",
-    "New requests using this token are rejected immediately. This cannot be undone.": "Yêu cầu mới dùng token này sẽ bị từ chối ngay lập tức. Không thể hoàn tác."
+    "New requests using this token are rejected immediately. This cannot be undone.": "Yêu cầu mới dùng token này sẽ bị từ chối ngay lập tức. Không thể hoàn tác.",
+    "Standalone page display currency": "Đơn vị tiền tệ hiển thị trên trang độc lập",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "Chỉ thay đổi giá và hạn mức hiển thị trên trang đích và bảng điều khiển Token Plan. Số tiền thực tế thanh toán không thay đổi.",
+    "Follow site setting": "Theo cài đặt trang",
+    "Currency symbol": "Ký hiệu tiền tệ",
+    "Exchange rate (1 USD = ?)": "Tỷ giá (1 USD = ?)",
+    "Leave 0 to use the site USD exchange rate.": "Nhập 0 để dùng tỷ giá USD của trang.",
+    "Display currency saved": "Đã lưu đơn vị tiền tệ hiển thị",
+    "Display currency exchange rate must be between 0 and 1000000": "Tỷ giá tiền tệ hiển thị phải từ 0 đến 1000000",
+    "Custom currency symbol cannot be empty": "Ký hiệu tiền tệ tùy chỉnh không được để trống",
+    "Custom currency symbol must be 8 characters or fewer": "Ký hiệu tiền tệ tùy chỉnh không được quá 8 ký tự",
+    "Custom currency exchange rate must be greater than 0": "Tỷ giá tiền tệ tùy chỉnh phải lớn hơn 0",
+    "Unsupported display currency": "Đơn vị tiền tệ hiển thị không được hỗ trợ",
+    "Save currency": "Lưu tiền tệ"
   }
 }

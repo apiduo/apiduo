@@ -30,6 +30,7 @@ import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useSystemConfig } from '@/hooks/use-system-config'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -40,6 +41,13 @@ import {
   updateCodingPlanAdmin,
   updateCodingPlanSettings,
 } from '../api'
+import {
+  CODING_PLAN_CURRENCY_MAX_RATE,
+  CODING_PLAN_CURRENCY_MAX_SYMBOL_LENGTH,
+  DEFAULT_CODING_PLAN_CURRENCY,
+  type CodingPlanCurrencyMode,
+  type CodingPlanCurrencySetting,
+} from '../lib/currency'
 import {
   DURATION_UNITS,
   FALLBACK_PROTOCOL_OPTIONS,
@@ -58,6 +66,31 @@ import type { CodingPlanAdminPayload, CodingPlanView } from '../types'
 
 /** Stable empty list so memo dependencies do not change on every render. */
 const NO_PLANS: CodingPlanView[] = []
+
+/** 展示币种提交体：只带当前模式有效的字段，便于脏检查与后端规范化对齐。 */
+function currencyPayload(
+  value: CodingPlanCurrencySetting
+): CodingPlanCurrencySetting {
+  if (value.mode === 'USD') return { mode: 'USD' }
+  if (value.mode === 'CNY') {
+    const rate = Number(value.rate)
+    return Number.isFinite(rate) && rate > 0
+      ? { mode: 'CNY', rate }
+      : { mode: 'CNY' }
+  }
+  if (value.mode === 'CUSTOM') {
+    return {
+      mode: 'CUSTOM',
+      symbol: (value.symbol ?? '').trim(),
+      rate: Number.isFinite(Number(value.rate)) ? Number(value.rate) : 0,
+    }
+  }
+  return { mode: 'inherit' }
+}
+
+function currencySignature(value: CodingPlanCurrencySetting): string {
+  return JSON.stringify(currencyPayload(value))
+}
 
 function NumberField(props: {
   id: string
@@ -125,6 +158,7 @@ function WindowDurationField(props: {
 export function CodingPlanSettingsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const { currency: siteCurrency } = useSystemConfig()
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
     queryFn: getCodingPlanAdminConfig,
@@ -135,6 +169,8 @@ export function CodingPlanSettingsSection() {
   const [createOpen, setCreateOpen] = useState(false)
   const [newPlanTitle, setNewPlanTitle] = useState('')
   const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null)
+  const [currencyDraft, setCurrencyDraft] =
+    useState<CodingPlanCurrencySetting | null>(null)
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === selectedId) ?? plans[0] ?? null,
     [plans, selectedId]
@@ -188,6 +224,42 @@ export function CodingPlanSettingsSection() {
     displayNameError = t('Display name must be 40 characters or fewer')
   }
 
+  const savedCurrency = data?.display_currency ?? DEFAULT_CODING_PLAN_CURRENCY
+  const currencyValue = currencyDraft ?? savedCurrency
+  const currencyDirty =
+    currencySignature(currencyValue) !== currencySignature(savedCurrency)
+  let currencyError = ''
+  if (currencyValue.mode === 'CNY') {
+    const rate = Number(currencyValue.rate ?? 0)
+    if (
+      !Number.isFinite(rate) ||
+      rate < 0 ||
+      rate > CODING_PLAN_CURRENCY_MAX_RATE
+    ) {
+      currencyError = t(
+        'Display currency exchange rate must be between 0 and 1000000'
+      )
+    }
+  } else if (currencyValue.mode === 'CUSTOM') {
+    const symbol = (currencyValue.symbol ?? '').trim()
+    const rate = Number(currencyValue.rate ?? 0)
+    if (!symbol) {
+      currencyError = t('Custom currency symbol cannot be empty')
+    } else if ([...symbol].length > CODING_PLAN_CURRENCY_MAX_SYMBOL_LENGTH) {
+      currencyError = t('Custom currency symbol must be 8 characters or fewer')
+    } else if (!Number.isFinite(rate) || rate <= 0) {
+      currencyError = t('Custom currency exchange rate must be greater than 0')
+    } else if (rate > CODING_PLAN_CURRENCY_MAX_RATE) {
+      currencyError = t(
+        'Display currency exchange rate must be between 0 and 1000000'
+      )
+    }
+  }
+
+  const patchCurrency = (patch: Partial<CodingPlanCurrencySetting>) => {
+    setCurrencyDraft({ ...currencyValue, ...patch })
+  }
+
   const switchMutation = useMutation({
     mutationFn: (enabled: boolean) => updateCodingPlanSettings({ enabled }),
     onSuccess: (result) => {
@@ -233,6 +305,25 @@ export function CodingPlanSettingsSection() {
     },
     onError: (error) =>
       handleServerError(error, t('Failed to save display name')),
+  })
+
+  const currencyMutation = useMutation({
+    mutationFn: (value: CodingPlanCurrencySetting) =>
+      updateCodingPlanSettings({ display_currency: currencyPayload(value) }),
+    onSuccess: (result, value) => {
+      const saved = result.display_currency ?? currencyPayload(value)
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current ? { ...current, display_currency: saved } : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setCurrencyDraft(null)
+      toast.success(t('Display currency saved'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
 
   const createMutation = useMutation({
@@ -380,6 +471,116 @@ export function CodingPlanSettingsSection() {
               {displayNameMutation.isPending ? t('Saving...') : t('Save')}
             </Button>
           </div>
+        </div>
+        <div className='flex flex-col gap-3 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label
+              htmlFor='coding-plan-currency-mode'
+              className='text-sm font-semibold'
+            >
+              {t('Standalone page display currency')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.'
+              )}
+            </p>
+          </div>
+          <div className='flex flex-wrap items-start gap-3'>
+            <div className='w-56 space-y-1.5'>
+              <NativeSelect
+                id='coding-plan-currency-mode'
+                value={currencyValue.mode}
+                onChange={(event) =>
+                  patchCurrency({
+                    mode: event.target.value as CodingPlanCurrencyMode,
+                  })
+                }
+              >
+                <NativeSelectOption value='inherit'>
+                  {t('Follow site setting')}
+                </NativeSelectOption>
+                <NativeSelectOption value='USD'>USD ($)</NativeSelectOption>
+                <NativeSelectOption value='CNY'>CNY (¥)</NativeSelectOption>
+                <NativeSelectOption value='CUSTOM'>
+                  {t('Custom Currency')}
+                </NativeSelectOption>
+              </NativeSelect>
+            </div>
+            {currencyValue.mode === 'CUSTOM' ? (
+              <>
+                <div className='w-40 space-y-1.5'>
+                  <Label htmlFor='coding-plan-currency-symbol'>
+                    {t('Currency symbol')}
+                  </Label>
+                  <Input
+                    id='coding-plan-currency-symbol'
+                    maxLength={CODING_PLAN_CURRENCY_MAX_SYMBOL_LENGTH}
+                    placeholder='HK$'
+                    value={currencyValue.symbol ?? ''}
+                    onChange={(event) =>
+                      patchCurrency({ symbol: event.target.value })
+                    }
+                  />
+                </div>
+                <div className='w-44 space-y-1.5'>
+                  <Label htmlFor='coding-plan-currency-rate'>
+                    {t('Exchange rate (1 USD = ?)')}
+                  </Label>
+                  <Input
+                    id='coding-plan-currency-rate'
+                    type='number'
+                    min={0}
+                    step='0.01'
+                    value={currencyValue.rate ?? ''}
+                    onChange={(event) =>
+                      patchCurrency({ rate: Number(event.target.value) })
+                    }
+                  />
+                </div>
+              </>
+            ) : null}
+            {currencyValue.mode === 'CNY' ? (
+              <div className='w-56 space-y-1.5'>
+                <Label htmlFor='coding-plan-currency-rate'>
+                  {t('Exchange rate (1 USD = ?)')}
+                </Label>
+                <Input
+                  id='coding-plan-currency-rate'
+                  type='number'
+                  min={0}
+                  step='0.01'
+                  placeholder={String(siteCurrency?.usdExchangeRate ?? 7.3)}
+                  value={currencyValue.rate ?? ''}
+                  onChange={(event) =>
+                    patchCurrency({ rate: Number(event.target.value) })
+                  }
+                />
+                <p className='text-muted-foreground text-xs'>
+                  {t('Leave 0 to use the site USD exchange rate.')}
+                </p>
+              </div>
+            ) : null}
+            <div className='flex items-center gap-2 self-end'>
+              <Button
+                type='button'
+                size='sm'
+                onClick={() => currencyMutation.mutate(currencyValue)}
+                disabled={
+                  !currencyDirty ||
+                  Boolean(currencyError) ||
+                  currencyMutation.isPending
+                }
+              >
+                {currencyMutation.isPending
+                  ? t('Saving...')
+                  : t('Save currency')}
+              </Button>
+            </div>
+          </div>
+          {currencyError ? (
+            <p className='text-destructive text-xs'>{currencyError}</p>
+          ) : null}
         </div>
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <p className='text-muted-foreground max-w-prose text-sm'>

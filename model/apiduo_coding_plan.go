@@ -1,7 +1,9 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 
@@ -24,6 +26,110 @@ const (
 	DefaultCodingPlanDisplayName   = "Token Plan"
 	CodingPlanDisplayNameMaxLength = 40
 )
+
+// 独立页面（Token Plan 落地页 / 控制台）展示币种覆盖配置。
+//
+// 金额与额度仍以 USD / quota 存储与结算；这里只影响独立页面如何展示价格和额度，
+// 站点其他页面继续走「货币与展示」里的全局设置。空 / inherit 时跟随站点设置。
+const (
+	CodingPlanCurrencyOptionKey    = "coding_plan_setting.display_currency"
+	CodingPlanCurrencyInherit      = "inherit"
+	CodingPlanCurrencyUSD          = "USD"
+	CodingPlanCurrencyCNY          = "CNY"
+	CodingPlanCurrencyCustom       = "CUSTOM"
+	CodingPlanCurrencyMaxRate      = 1000000.0
+	CodingPlanCurrencyMaxSymbolLen = 8
+)
+
+// CodingPlanCurrencySetting 是独立页面展示币种覆盖配置。
+//
+// Mode：inherit（跟随站点）/ USD / CNY / CUSTOM。
+// Rate：1 USD 可兑换的目标币种数量；CNY 留 0 表示沿用站点 USD 汇率，CUSTOM 必填。
+// Symbol：仅 CUSTOM 使用（如 HK$）。
+type CodingPlanCurrencySetting struct {
+	Mode   string  `json:"mode"`
+	Symbol string  `json:"symbol,omitempty"`
+	Rate   float64 `json:"rate,omitempty"`
+}
+
+// DefaultCodingPlanCurrencySetting 默认跟随站点币种设置。
+func DefaultCodingPlanCurrencySetting() CodingPlanCurrencySetting {
+	return CodingPlanCurrencySetting{Mode: CodingPlanCurrencyInherit}
+}
+
+func validCodingPlanCurrencyRate(rate float64) bool {
+	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate <= CodingPlanCurrencyMaxRate
+}
+
+// NormalizeCodingPlanCurrencySetting 校验并规范化展示币种配置。
+func NormalizeCodingPlanCurrencySetting(in CodingPlanCurrencySetting) (CodingPlanCurrencySetting, error) {
+	raw := strings.TrimSpace(in.Mode)
+	if raw == "" || strings.EqualFold(raw, CodingPlanCurrencyInherit) {
+		return CodingPlanCurrencySetting{Mode: CodingPlanCurrencyInherit}, nil
+	}
+	mode := strings.ToUpper(raw)
+	switch mode {
+	case CodingPlanCurrencyUSD:
+		return CodingPlanCurrencySetting{Mode: CodingPlanCurrencyUSD}, nil
+	case CodingPlanCurrencyCNY:
+		rate := in.Rate
+		if !validCodingPlanCurrencyRate(rate) || rate < 0 {
+			return CodingPlanCurrencySetting{}, errors.New("Display currency exchange rate must be between 0 and 1000000")
+		}
+		return CodingPlanCurrencySetting{Mode: CodingPlanCurrencyCNY, Rate: rate}, nil
+	case CodingPlanCurrencyCustom:
+		symbol := strings.TrimSpace(in.Symbol)
+		if symbol == "" {
+			return CodingPlanCurrencySetting{}, errors.New("Custom currency symbol cannot be empty")
+		}
+		if len([]rune(symbol)) > CodingPlanCurrencyMaxSymbolLen {
+			return CodingPlanCurrencySetting{}, errors.New("Custom currency symbol must be 8 characters or fewer")
+		}
+		rate := in.Rate
+		if !validCodingPlanCurrencyRate(rate) || rate <= 0 {
+			return CodingPlanCurrencySetting{}, errors.New("Custom currency exchange rate must be greater than 0")
+		}
+		return CodingPlanCurrencySetting{Mode: CodingPlanCurrencyCustom, Symbol: symbol, Rate: rate}, nil
+	default:
+		return CodingPlanCurrencySetting{}, errors.New("Unsupported display currency")
+	}
+}
+
+// GetCodingPlanCurrencySetting 读取独立页面展示币种；未配置或脏数据回落跟随站点。
+func GetCodingPlanCurrencySetting() CodingPlanCurrencySetting {
+	if DB == nil {
+		return DefaultCodingPlanCurrencySetting()
+	}
+	value, found, err := GetOptionRaw(CodingPlanCurrencyOptionKey)
+	if err != nil || !found || strings.TrimSpace(value) == "" {
+		return DefaultCodingPlanCurrencySetting()
+	}
+	var parsed CodingPlanCurrencySetting
+	if err := json.Unmarshal([]byte(value), &parsed); err != nil {
+		return DefaultCodingPlanCurrencySetting()
+	}
+	normalized, err := NormalizeCodingPlanCurrencySetting(parsed)
+	if err != nil {
+		return DefaultCodingPlanCurrencySetting()
+	}
+	return normalized
+}
+
+// SetCodingPlanCurrencySetting 保存独立页面展示币种配置并返回规范化结果。
+func SetCodingPlanCurrencySetting(setting CodingPlanCurrencySetting) (CodingPlanCurrencySetting, error) {
+	normalized, err := NormalizeCodingPlanCurrencySetting(setting)
+	if err != nil {
+		return CodingPlanCurrencySetting{}, err
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return CodingPlanCurrencySetting{}, err
+	}
+	if err := SetOptionRaw(CodingPlanCurrencyOptionKey, string(encoded)); err != nil {
+		return CodingPlanCurrencySetting{}, err
+	}
+	return normalized, nil
+}
 
 // 专用令牌状态。
 const (

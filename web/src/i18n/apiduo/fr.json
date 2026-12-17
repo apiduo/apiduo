@@ -747,6 +747,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "Remet à zéro les deux fenêtres glissantes. Le quota mensuel n’est pas restauré.",
     "Last used": "Dernière utilisation",
     "Revoke token": "Révoquer le jeton",
-    "New requests using this token are rejected immediately. This cannot be undone.": "Les nouvelles requêtes utilisant ce jeton seront immédiatement rejetées. Cette action est irréversible."
+    "New requests using this token are rejected immediately. This cannot be undone.": "Les nouvelles requêtes utilisant ce jeton seront immédiatement rejetées. Cette action est irréversible.",
+    "Standalone page display currency": "Devise affichée sur la page autonome",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "Modifie uniquement les prix et quotas affichés sur la page d'atterrissage et la console Token Plan. Les montants réellement facturés restent inchangés.",
+    "Follow site setting": "Suivre le paramètre du site",
+    "Currency symbol": "Symbole de devise",
+    "Exchange rate (1 USD = ?)": "Taux de change (1 USD = ?)",
+    "Leave 0 to use the site USD exchange rate.": "Laissez 0 pour utiliser le taux de change USD du site.",
+    "Display currency saved": "Devise d'affichage enregistrée",
+    "Display currency exchange rate must be between 0 and 1000000": "Le taux de change de la devise d'affichage doit être compris entre 0 et 1000000",
+    "Custom currency symbol cannot be empty": "Le symbole de devise personnalisée ne peut pas être vide",
+    "Custom currency symbol must be 8 characters or fewer": "Le symbole de devise personnalisée doit contenir 8 caractères ou moins",
+    "Custom currency exchange rate must be greater than 0": "Le taux de change de la devise personnalisée doit être supérieur à 0",
+    "Unsupported display currency": "Devise d'affichage non prise en charge",
+    "Save currency": "Enregistrer la devise"
   }
 }

@@ -29,18 +29,17 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
   CODING_PLAN_LANDING_QUERY_KEY,
   getCodingPlanLandingCatalog,
 } from '../api'
+import { useCodingPlanMoney } from '../lib/currency'
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
-  formatPlanPrice,
 } from '../lib/format'
 import {
   codingPlanPath,
@@ -112,6 +111,7 @@ function PlanCard(props: {
   ctaHref: string
 }) {
   const { t } = useTranslation()
+  const money = useCodingPlanMoney()
   const { plan, featured } = props
   const shortWindowSeconds = plan.coding_window_short_seconds
   const longWindowSeconds = plan.coding_window_long_seconds
@@ -128,7 +128,7 @@ function PlanCard(props: {
         ) : null}
         <div className='cpl-price'>
           <span className='cpl-price-num'>
-            {formatPlanPrice(plan.price_amount)}
+            {money.formatPrice(plan.price_amount)}
           </span>
           <span className='cpl-price-per'>
             / {formatCodingPlanDuration(plan, t)}
@@ -141,7 +141,8 @@ function PlanCard(props: {
           <li>
             <Check aria-hidden='true' />
             <span>
-              {t('Monthly quota')}: <b>{formatQuota(plan.total_amount)}</b>
+              {t('Monthly quota')}:{' '}
+              <b>{money.formatQuota(plan.total_amount)}</b>
             </span>
           </li>
           <li>
@@ -149,7 +150,7 @@ function PlanCard(props: {
             <span>
               {t('Short window quota')} (
               {formatCodingWindowDuration(shortWindowSeconds, t)}):{' '}
-              <b>{formatQuota(plan.coding_window_5h_quota)}</b>
+              <b>{money.formatQuota(plan.coding_window_5h_quota)}</b>
             </span>
           </li>
           <li>
@@ -157,7 +158,7 @@ function PlanCard(props: {
             <span>
               {t('Long window quota')} (
               {formatCodingWindowDuration(longWindowSeconds, t)}):{' '}
-              <b>{formatQuota(plan.coding_window_week_quota)}</b>
+              <b>{money.formatQuota(plan.coding_window_week_quota)}</b>
             </span>
           </li>
           <li>

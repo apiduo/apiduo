@@ -1,7 +1,10 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
+/* APIDUO:coding-plan-currency:BEGIN */
+import { normalizeCodingPlanCurrencySetting } from '@/features/apiduo-coding-plan/lib/currency'
 import { getStatus } from '@/lib/api'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+/* APIDUO:coding-plan-currency:END */
 import {
   useSystemConfigStore,
   type CurrencyConfig,
@@ -78,6 +81,9 @@ export function mapStatusDataToConfig(
     (data.coding_plan_display_name as string | undefined)?.trim() ||
     'Token Plan'
   const codingPlanEnabled = data.coding_plan_enabled === true
+  const codingPlanCurrency = normalizeCodingPlanCurrencySetting(
+    data.coding_plan_display_currency
+  )
   /* APIDUO:coding-plan-display-name:END */
   /* APIDUO:coding-surface:BEGIN */
   const surface = data.surface === 'coding' ? 'coding' : 'full'
@@ -96,6 +102,7 @@ export function mapStatusDataToConfig(
     /* APIDUO:coding-plan-display-name:BEGIN */
     codingPlanDisplayName,
     codingPlanEnabled,
+    codingPlanCurrency,
     /* APIDUO:coding-plan-display-name:END */
     /* APIDUO:coding-surface:BEGIN */
     surface,

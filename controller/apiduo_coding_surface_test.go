@@ -205,6 +205,15 @@ func TestGetStatusExposesCodingPlanEnabled(t *testing.T) {
 	status := readStatus()
 	assert.Equal(t, true, status["coding_plan_enabled"])
 	assert.Equal(t, model.DefaultCodingPlanDisplayName, status["coding_plan_display_name"])
+	assert.Equal(t, map[string]any{"mode": model.CodingPlanCurrencyInherit}, status["coding_plan_display_currency"])
+
+	_, err := model.SetCodingPlanCurrencySetting(model.CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = model.SetCodingPlanCurrencySetting(model.DefaultCodingPlanCurrencySetting())
+	})
+	status = readStatus()
+	assert.Equal(t, map[string]any{"mode": "CNY", "rate": 7.3}, status["coding_plan_display_currency"])
 
 	require.NoError(t, model.SetCodingPlanEnabled(false))
 	status = readStatus()

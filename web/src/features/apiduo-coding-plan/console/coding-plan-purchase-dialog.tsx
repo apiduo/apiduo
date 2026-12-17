@@ -38,12 +38,12 @@ import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
 import type { PaymentMethod } from '@/features/wallet/types'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
-import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
+import { useCodingPlanMoney } from '../lib/currency'
 import { useCodingPlanDisplayName } from '../lib/display-name'
-import { formatCodingPlanDuration, formatPlanPrice } from '../lib/format'
+import { formatCodingPlanDuration } from '../lib/format'
 import { useCodingSurface } from '../lib/surface'
 import type { CodingPlanPublicView } from '../types'
 
@@ -63,6 +63,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   const { t } = useTranslation()
   const displayName = useCodingPlanDisplayName()
   const neon = useCodingSurface() === 'coding'
+  const money = useCodingPlanMoney()
   const { currency } = useSystemConfig()
   const { topupInfo } = useTopupInfo()
   const [paying, setPaying] = useState(false)
@@ -270,7 +271,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
             </span>
             <span className='flex items-center gap-1 text-sm'>
               <Package className='h-3.5 w-3.5' />
-              {formatQuota(plan.total_amount)}
+              {money.formatQuota(plan.total_amount)}
             </span>
           </div>
           <div className='flex items-center justify-between'>
@@ -286,7 +287,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           <div className='flex items-center justify-between'>
             <span className='text-sm font-medium'>{t('Amount Due')}</span>
             <span className='text-primary text-lg font-bold'>
-              {formatPlanPrice(plan.price_amount)}
+              {money.formatPrice(plan.price_amount)}
             </span>
           </div>
         </div>
@@ -304,11 +305,11 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           <div className='flex flex-col gap-2 rounded-md border p-3'>
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Required')}</span>
-              <span>{formatQuota(balanceCost)}</span>
+              <span>{money.formatQuota(balanceCost)}</span>
             </div>
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Available')}</span>
-              <span>{formatQuota(userQuota)}</span>
+              <span>{money.formatQuota(userQuota)}</span>
             </div>
             {insufficientBalance && (
               <Alert variant='destructive'>

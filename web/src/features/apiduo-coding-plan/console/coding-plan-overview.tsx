@@ -29,8 +29,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { formatTimestampToDate } from '@/lib/format'
 
+import { useCodingPlanMoney } from '../lib/currency'
 import { formatCodingWindowDuration } from '../lib/format'
 import type { CodingPlanCurrentSubscription } from '../types'
 import { CodingPlanTagList } from './coding-plan-tags'
@@ -56,6 +57,7 @@ function QuotaCard(props: {
   footnote: string
 }) {
   const { t } = useTranslation()
+  const money = useCodingPlanMoney()
   const Icon = props.icon
   const percent = percentOf(props.used, props.total)
   const remaining = Math.max(props.total - props.used, 0)
@@ -77,8 +79,8 @@ function QuotaCard(props: {
       </div>
 
       <div className='cs-metric-value'>
-        <strong>{formatQuota(props.used)}</strong>
-        <span>/ {formatQuota(props.total)}</span>
+        <strong>{money.formatQuota(props.used)}</strong>
+        <span>/ {money.formatQuota(props.total)}</span>
       </div>
 
       <div
@@ -88,15 +90,12 @@ function QuotaCard(props: {
         aria-valuemax={100}
         aria-valuenow={percent}
       >
-        <div
-          className={fillClass(percent)}
-          style={{ width: `${percent}%` }}
-        />
+        <div className={fillClass(percent)} style={{ width: `${percent}%` }} />
       </div>
 
       <div className='cs-metric-foot'>
         <span>
-          {t('Remaining')}: <b>{formatQuota(remaining)}</b>
+          {t('Remaining')}: <b>{money.formatQuota(remaining)}</b>
         </span>
         <span>{props.footnote}</span>
       </div>
@@ -134,9 +133,7 @@ function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
           {Array.from({ length: limit }, (_, index) => (
             <span
               key={index}
-              className={
-                index < active ? 'cs-slot is-on' : 'cs-slot'
-              }
+              className={index < active ? 'cs-slot is-on' : 'cs-slot'}
             />
           ))}
         </div>

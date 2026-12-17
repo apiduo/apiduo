@@ -72,20 +72,20 @@ describe('coding plan top navigation entry', () => {
     const config = mapStatusDataToConfig({
       coding_plan_enabled: true,
       coding_plan_display_name: 'Agent Plan',
+      coding_plan_display_currency: { mode: 'CNY', rate: 7.3 },
     })
     expect(config.codingPlanEnabled).toBe(true)
     expect(config.codingPlanDisplayName).toBe('Agent Plan')
-    expect(mapStatusDataToConfig({}).codingPlanEnabled).toBe(false)
+    expect(config.codingPlanCurrency).toEqual({ mode: 'CNY', rate: 7.3 })
+    const empty = mapStatusDataToConfig({})
+    expect(empty.codingPlanEnabled).toBe(false)
+    expect(empty.codingPlanCurrency).toEqual({ mode: 'inherit' })
   })
 
   it('shows the configured plan name next to Console for anonymous visitors on the landing page', () => {
     const { result } = renderLinks({ enabled: true })
     const titles = result.current.map((link) => link.title)
-    expect(titles.slice(0, 3)).toEqual([
-      'Home',
-      'Console',
-      'Agent Plan',
-    ])
+    expect(titles.slice(0, 3)).toEqual(['Home', 'Console', 'Agent Plan'])
     expect(
       result.current.find((link) => link.title === 'Agent Plan')?.href
     ).toBe('/coding-plan')

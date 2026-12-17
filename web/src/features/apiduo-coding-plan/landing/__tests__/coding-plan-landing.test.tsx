@@ -94,6 +94,7 @@ afterEach(() => {
   useSystemConfigStore.getState().setConfig({
     surface: 'full',
     codingPublicOrigin: '',
+    codingPlanCurrency: { mode: 'inherit' },
     currency: { ...DEFAULT_CURRENCY_CONFIG },
   })
 })
@@ -142,6 +143,34 @@ describe('CodingPlanLanding', () => {
     ).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: 'Subscribe Now' })
     expect(links[0]).toHaveAttribute('href', '/sign-in?redirect=%2Fconsole')
+  })
+
+  it('renders prices and quotas in the standalone display currency override', async () => {
+    useSystemConfigStore.getState().setConfig({
+      codingPlanCurrency: { mode: 'CNY', rate: 7.3 },
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaPerUnit: 500000,
+        usdExchangeRate: 7.2,
+      },
+    })
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            price_amount: 29,
+            total_amount: 50000000,
+            coding_window_5h_quota: 5000000,
+            coding_window_week_quota: 20000000,
+          }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('¥211.7')).toBeInTheDocument()
+    expect(screen.getByText('¥730')).toBeInTheDocument()
+    expect(screen.getByText('¥73')).toBeInTheDocument()
+    expect(screen.getByText('¥292')).toBeInTheDocument()
   })
 
   it('shows a not-on-sale state when the catalog is disabled', async () => {

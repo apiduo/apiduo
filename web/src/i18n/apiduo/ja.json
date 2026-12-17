@@ -749,6 +749,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "2 つのローリングウィンドウの使用量を 0 にします。月間クォータは復元されません。",
     "Last used": "最終使用",
     "Revoke token": "トークンを失効",
-    "New requests using this token are rejected immediately. This cannot be undone.": "このトークンを使用する新しいリクエストは直ちに拒否されます。元に戻すことはできません。"
+    "New requests using this token are rejected immediately. This cannot be undone.": "このトークンを使用する新しいリクエストは直ちに拒否されます。元に戻すことはできません。",
+    "Standalone page display currency": "独立ページの表示通貨",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "Token Plan のランディングページとコンソールに表示される価格とクォータのみを変更します。実際の課金は変わりません。",
+    "Follow site setting": "サイト設定に従う",
+    "Currency symbol": "通貨記号",
+    "Exchange rate (1 USD = ?)": "為替レート（1 USD = ?）",
+    "Leave 0 to use the site USD exchange rate.": "0 の場合はサイトの米ドル為替レートを使用します。",
+    "Display currency saved": "表示通貨を保存しました",
+    "Display currency exchange rate must be between 0 and 1000000": "表示通貨の為替レートは 0 から 1000000 の範囲で指定してください",
+    "Custom currency symbol cannot be empty": "カスタム通貨記号は空にできません",
+    "Custom currency symbol must be 8 characters or fewer": "カスタム通貨記号は 8 文字以内で入力してください",
+    "Custom currency exchange rate must be greater than 0": "カスタム通貨の為替レートは 0 より大きくする必要があります",
+    "Unsupported display currency": "サポートされていない表示通貨です",
+    "Save currency": "通貨を保存"
   }
 }

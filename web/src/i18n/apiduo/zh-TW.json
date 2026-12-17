@@ -804,6 +804,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "重置後清空短視窗與長視窗的已用額度，月額度不變。",
     "Last used": "最近使用",
     "Revoke token": "吊銷權杖",
-    "New requests using this token are rejected immediately. This cannot be undone.": "使用該權杖的新請求將被立即拒絕，且無法復原。"
+    "New requests using this token are rejected immediately. This cannot be undone.": "使用該權杖的新請求將被立即拒絕，且無法復原。",
+    "Standalone page display currency": "獨立頁面顯示幣種",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "僅改變 Token Plan 著陸頁與控制台顯示的價格與額度，實際扣款與結算不變。",
+    "Follow site setting": "跟隨站點設定",
+    "Currency symbol": "幣種符號",
+    "Exchange rate (1 USD = ?)": "匯率（1 USD = ?）",
+    "Leave 0 to use the site USD exchange rate.": "填 0 表示沿用站點「貨幣與展示」的美元匯率。",
+    "Display currency saved": "顯示幣種已儲存",
+    "Display currency exchange rate must be between 0 and 1000000": "顯示幣種匯率必須在 0 到 1000000 之間",
+    "Custom currency symbol cannot be empty": "自訂幣種符號不能為空",
+    "Custom currency symbol must be 8 characters or fewer": "自訂幣種符號不能超過 8 個字元",
+    "Custom currency exchange rate must be greater than 0": "自訂幣種匯率必須大於 0",
+    "Unsupported display currency": "不支援的顯示幣種",
+    "Save currency": "儲存幣種"
   }
 }

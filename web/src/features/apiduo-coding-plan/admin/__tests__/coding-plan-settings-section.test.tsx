@@ -81,6 +81,7 @@ function makePayload(
   return {
     enabled: false,
     display_name: 'Token Plan',
+    display_currency: { mode: 'inherit' },
     protocol_options: ['/v1/messages', '/v1/responses', '/v1/chat/completions'],
     plans: [makePlan()],
     ...overrides,
@@ -379,6 +380,81 @@ describe('CodingPlanSettingsSection', () => {
         display_name: 'Agent Plan',
       })
     )
+  })
+
+  it('saves the standalone page display currency separately from other settings', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      display_currency: { mode: 'CNY', rate: 7.3 },
+    })
+    renderSection()
+
+    const select = await screen.findByLabelText(
+      'Standalone page display currency'
+    )
+    expect(select).toHaveValue('inherit')
+    const save = screen.getByRole('button', { name: 'Save currency' })
+    expect(save).toBeDisabled()
+
+    await user.selectOptions(select, 'CNY')
+    const rate = screen.getByLabelText('Exchange rate (1 USD = ?)')
+    await user.type(rate, '7.3')
+    expect(
+      screen.getByText('Leave 0 to use the site USD exchange rate.')
+    ).toBeInTheDocument()
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        display_currency: { mode: 'CNY', rate: 7.3 },
+      })
+    )
+  })
+
+  it('validates and saves a custom standalone currency', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      display_currency: { mode: 'CUSTOM', symbol: 'HK$', rate: 8 },
+    })
+    renderSection()
+
+    const select = await screen.findByLabelText(
+      'Standalone page display currency'
+    )
+    await user.selectOptions(select, 'CUSTOM')
+    const save = screen.getByRole('button', { name: 'Save currency' })
+    expect(
+      await screen.findByText('Custom currency symbol cannot be empty')
+    ).toBeInTheDocument()
+    expect(save).toBeDisabled()
+
+    await user.type(screen.getByLabelText('Currency symbol'), 'HK$')
+    await user.type(screen.getByLabelText('Exchange rate (1 USD = ?)'), '8')
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        display_currency: { mode: 'CUSTOM', symbol: 'HK$', rate: 8 },
+      })
+    )
+  })
+
+  it('shows the saved override currency when the admin reopens the page', async () => {
+    renderSection(
+      makePayload({
+        display_currency: { mode: 'CNY', rate: 7.3 },
+      })
+    )
+    expect(
+      await screen.findByLabelText('Standalone page display currency')
+    ).toHaveValue('CNY')
+    expect(screen.getByLabelText('Exchange rate (1 USD = ?)')).toHaveValue(7.3)
   })
 
   it('saves custom window durations and included resets', async () => {

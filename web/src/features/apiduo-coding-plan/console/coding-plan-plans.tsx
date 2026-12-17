@@ -19,12 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { formatQuota } from '@/lib/format'
 
+import { useCodingPlanMoney } from '../lib/currency'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
-  formatPlanPrice,
 } from '../lib/format'
 import type { CodingPlanPublicView } from '../types'
 import { CodingPlanTagList } from './coding-plan-tags'
@@ -35,6 +34,7 @@ function CodingPlanCard(props: {
   onPurchase: () => void
 }) {
   const { t } = useTranslation()
+  const money = useCodingPlanMoney()
   const { plan, featured } = props
   const limitReached =
     plan.max_purchase_per_user > 0 &&
@@ -49,14 +49,17 @@ function CodingPlanCard(props: {
   )
 
   const rows: { label: string; value: string }[] = [
-    { label: t('Monthly quota'), value: formatQuota(plan.total_amount) },
+    {
+      label: t('Monthly quota'),
+      value: money.formatQuota(plan.total_amount),
+    },
     {
       label: `${t('Short window quota')} (${shortWindow})`,
-      value: formatQuota(plan.coding_window_5h_quota),
+      value: money.formatQuota(plan.coding_window_5h_quota),
     },
     {
       label: `${t('Long window quota')} (${longWindow})`,
-      value: formatQuota(plan.coding_window_week_quota),
+      value: money.formatQuota(plan.coding_window_week_quota),
     },
     {
       label: t('Concurrency limit'),
@@ -80,7 +83,7 @@ function CodingPlanCard(props: {
             <div className='cs-plan-sub'>{plan.subtitle}</div>
           ) : null}
           <div className='cs-plan-price'>
-            <strong>{formatPlanPrice(plan.price_amount)}</strong>
+            <strong>{money.formatPrice(plan.price_amount)}</strong>
             <span>/ {formatCodingPlanDuration(plan, t)}</span>
           </div>
         </div>
@@ -110,9 +113,7 @@ function CodingPlanCard(props: {
             disabled={limitReached}
             onClick={props.onPurchase}
           >
-            {limitReached
-              ? t('Purchase limit reached')
-              : t('Subscribe Now')}
+            {limitReached ? t('Purchase limit reached') : t('Subscribe Now')}
           </Button>
           {limitReached && (
             <p className='text-muted-foreground mt-1.5 text-center text-[11px]'>

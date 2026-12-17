@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { CodingPlanCurrencySetting } from './lib/currency'
+
 /** 与 controller.CodingPlanAdminView 一一对应。 */
 export type CodingPlanView = {
   id: number
@@ -51,19 +53,22 @@ export type CodingPlanView = {
 export type CodingPlanAdminPayload = {
   enabled: boolean
   display_name: string
+  display_currency: CodingPlanCurrencySetting
   protocol_options: string[]
   plans: CodingPlanView[]
 }
 
-/** PUT /api/apiduo/admin/coding/settings 的请求体（两个字段都可单独提交）。 */
+/** PUT /api/apiduo/admin/coding/settings 的请求体（各字段都可单独提交）。 */
 export type CodingPlanSettingsUpdatePayload = {
   enabled?: boolean
   display_name?: string
+  display_currency?: CodingPlanCurrencySetting
 }
 
 export type CodingPlanSettingsPayload = {
   enabled: boolean
   display_name: string
+  display_currency?: CodingPlanCurrencySetting
 }
 
 /** PUT /api/apiduo/admin/coding/plans/:id 的请求体。 */

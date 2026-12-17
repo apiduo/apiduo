@@ -799,6 +799,19 @@
     "Resets both rolling windows to zero. Monthly quota is not restored.": "重置后清空短窗口与长窗口的已用额度，月额度不变。",
     "Last used": "最近使用",
     "Revoke token": "吊销令牌",
-    "New requests using this token are rejected immediately. This cannot be undone.": "使用该令牌的新请求将被立即拒绝，且无法恢复。"
+    "New requests using this token are rejected immediately. This cannot be undone.": "使用该令牌的新请求将被立即拒绝，且无法恢复。",
+    "Standalone page display currency": "独立页面显示币种",
+    "Only changes prices and quotas displayed on the Token Plan landing page and console. Actual charges stay unchanged.": "仅改变 Token Plan 落地页与控制台展示的价格与额度，实际扣款与结算不变。",
+    "Follow site setting": "跟随站点设置",
+    "Currency symbol": "币种符号",
+    "Exchange rate (1 USD = ?)": "汇率（1 USD = ?）",
+    "Leave 0 to use the site USD exchange rate.": "填 0 表示沿用站点「货币与展示」的美元汇率。",
+    "Display currency saved": "显示币种已保存",
+    "Display currency exchange rate must be between 0 and 1000000": "展示币种汇率必须在 0 到 1000000 之间",
+    "Custom currency symbol cannot be empty": "自定义币种符号不能为空",
+    "Custom currency symbol must be 8 characters or fewer": "自定义币种符号不能超过 8 个字符",
+    "Custom currency exchange rate must be greater than 0": "自定义币种汇率必须大于 0",
+    "Unsupported display currency": "不支持的展示币种",
+    "Save currency": "保存币种"
   }
 }

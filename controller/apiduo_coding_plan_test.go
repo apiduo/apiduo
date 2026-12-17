@@ -496,21 +496,25 @@ func TestAdminUpdateCodingPlanSettings(t *testing.T) {
 	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
 	require.True(t, envelope.Success, envelope.Message)
 	var list struct {
-		Enabled     bool   `json:"enabled"`
-		DisplayName string `json:"display_name"`
+		Enabled         bool                            `json:"enabled"`
+		DisplayName     string                          `json:"display_name"`
+		DisplayCurrency model.CodingPlanCurrencySetting `json:"display_currency"`
 	}
 	require.NoError(t, json.Unmarshal(envelope.Data, &list))
 	assert.Equal(t, "Token Plan", list.DisplayName, "未配置时默认显示 Token Plan")
+	assert.Equal(t, model.CodingPlanCurrencyInherit, list.DisplayCurrency.Mode, "未配置时默认跟随站点币种")
 
 	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"enabled": true}))
 	require.True(t, envelope.Success, envelope.Message)
 	assert.True(t, model.IsCodingPlanEnabled())
 	var settings struct {
-		Enabled     bool   `json:"enabled"`
-		DisplayName string `json:"display_name"`
+		Enabled         bool                            `json:"enabled"`
+		DisplayName     string                          `json:"display_name"`
+		DisplayCurrency model.CodingPlanCurrencySetting `json:"display_currency"`
 	}
 	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
 	assert.Equal(t, "Token Plan", settings.DisplayName)
+	assert.Equal(t, model.CodingPlanCurrencyInherit, settings.DisplayCurrency.Mode)
 
 	// 单独改显示名，不影响开关。
 	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"display_name": "  Agent Plan  "}))
@@ -542,6 +546,48 @@ func TestAdminUpdateCodingPlanSettings(t *testing.T) {
 	require.True(t, envelope.Success)
 	assert.False(t, model.IsCodingPlanEnabled())
 	assert.Equal(t, "Agent Plan", model.GetCodingPlanDisplayName())
+
+	// 独立页面展示币种可单独保存，不影响开关与显示名。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"display_currency": map[string]any{"mode": "CNY", "rate": 7.3},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
+	assert.False(t, settings.Enabled)
+	assert.Equal(t, "Agent Plan", settings.DisplayName)
+	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3}, settings.DisplayCurrency)
+	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3}, model.GetCodingPlanCurrencySetting())
+
+	// 列表接口带出保存后的展示币种；自定义币种支持符号与汇率。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"display_currency": map[string]any{"mode": "custom", "symbol": " HK$ ", "rate": 8},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
+	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "CUSTOM", Symbol: "HK$", Rate: 8}, settings.DisplayCurrency)
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success)
+	require.NoError(t, json.Unmarshal(envelope.Data, &list))
+	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "CUSTOM", Symbol: "HK$", Rate: 8}, list.DisplayCurrency)
+
+	// 非法展示币种被拒且保留原值。
+	for _, body := range []map[string]any{
+		{"display_currency": map[string]any{"mode": "EUR"}},
+		{"display_currency": map[string]any{"mode": "CUSTOM", "rate": 8}},
+		{"display_currency": map[string]any{"mode": "CUSTOM", "symbol": "HK$", "rate": 0}},
+		{"display_currency": map[string]any{"mode": "CNY", "rate": -1}},
+	} {
+		envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", body))
+		assert.False(t, envelope.Success, "应拒绝非法展示币种：%v", body)
+	}
+	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "CUSTOM", Symbol: "HK$", Rate: 8}, model.GetCodingPlanCurrencySetting())
+
+	// 恢复跟随站点。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"display_currency": map[string]any{"mode": "inherit"},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "inherit"}, model.GetCodingPlanCurrencySetting())
 
 	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{}))
 	assert.False(t, envelope.Success)

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
+import { normalizeCodingPlanCurrencySetting } from './lib/currency'
 import type {
   CodingPlanAdminPayload,
   CodingPlanCatalogPayload,
@@ -58,12 +59,15 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
   return {
     enabled: data?.enabled ?? false,
     display_name: data?.display_name ?? 'Token Plan',
+    display_currency: normalizeCodingPlanCurrencySetting(
+      data?.display_currency
+    ),
     protocol_options: data?.protocol_options ?? [],
     plans: data?.plans ?? [],
   }
 }
 
-/** 读写全局开关与对外显示名：关闭态与改造前的普通订阅行为等价。 */
+/** 读写全局开关、对外显示名与独立页面展示币种：关闭态与改造前的普通订阅行为等价。 */
 export async function updateCodingPlanSettings(
   payload: CodingPlanSettingsUpdatePayload
 ): Promise<CodingPlanSettingsPayload> {
@@ -75,6 +79,13 @@ export async function updateCodingPlanSettings(
   return {
     enabled: data?.enabled ?? false,
     display_name: data?.display_name ?? 'Token Plan',
+    ...(data?.display_currency !== undefined
+      ? {
+          display_currency: normalizeCodingPlanCurrencySetting(
+            data.display_currency
+          ),
+        }
+      : {}),
   }
 }
 

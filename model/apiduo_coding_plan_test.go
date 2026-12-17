@@ -100,6 +100,59 @@ func TestCodingPlanEnabledSwitchDefaultsToOff(t *testing.T) {
 	assert.False(t, IsCodingPlanEnabled())
 }
 
+func TestCodingPlanCurrencySettingNormalizeAndPersist(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	t.Cleanup(func() { DB.Exec("DELETE FROM options") })
+
+	assert.Equal(t, CodingPlanCurrencyInherit, GetCodingPlanCurrencySetting().Mode, "未配置默认跟随站点币种")
+
+	// 脏数据回落默认，不 panic 不阻断状态接口。
+	require.NoError(t, SetOptionRaw(CodingPlanCurrencyOptionKey, "{not-json"))
+	assert.Equal(t, CodingPlanCurrencyInherit, GetCodingPlanCurrencySetting().Mode)
+
+	cases := []struct {
+		name    string
+		input   CodingPlanCurrencySetting
+		want    CodingPlanCurrencySetting
+		wantErr string
+	}{
+		{name: "empty mode follows site", input: CodingPlanCurrencySetting{}, want: CodingPlanCurrencySetting{Mode: "inherit"}},
+		{name: "usd", input: CodingPlanCurrencySetting{Mode: " usd ", Symbol: "x", Rate: 9}, want: CodingPlanCurrencySetting{Mode: "USD"}},
+		{name: "cny follows site rate", input: CodingPlanCurrencySetting{Mode: "CNY"}, want: CodingPlanCurrencySetting{Mode: "CNY"}},
+		{name: "cny explicit rate", input: CodingPlanCurrencySetting{Mode: "cny", Rate: 7.3}, want: CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3}},
+		{name: "custom", input: CodingPlanCurrencySetting{Mode: "custom", Symbol: " HK$ ", Rate: 8}, want: CodingPlanCurrencySetting{Mode: "CUSTOM", Symbol: "HK$", Rate: 8}},
+		{name: "unsupported mode", input: CodingPlanCurrencySetting{Mode: "EUR"}, wantErr: "Unsupported display currency"},
+		{name: "custom missing symbol", input: CodingPlanCurrencySetting{Mode: "CUSTOM", Rate: 8}, wantErr: "Custom currency symbol cannot be empty"},
+		{name: "custom symbol too long", input: CodingPlanCurrencySetting{Mode: "CUSTOM", Symbol: "123456789", Rate: 8}, wantErr: "Custom currency symbol must be 8 characters or fewer"},
+		{name: "custom zero rate", input: CodingPlanCurrencySetting{Mode: "CUSTOM", Symbol: "HK$"}, wantErr: "Custom currency exchange rate must be greater than 0"},
+		{name: "cny negative rate", input: CodingPlanCurrencySetting{Mode: "CNY", Rate: -1}, wantErr: "Display currency exchange rate must be between 0 and 1000000"},
+		{name: "rate too large", input: CodingPlanCurrencySetting{Mode: "CNY", Rate: CodingPlanCurrencyMaxRate + 1}, wantErr: "Display currency exchange rate must be between 0 and 1000000"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NormalizeCodingPlanCurrencySetting(tc.input)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Equal(t, tc.wantErr, err.Error())
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	saved, err := SetCodingPlanCurrencySetting(CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3}, saved)
+	assert.Equal(t, saved, GetCodingPlanCurrencySetting())
+
+	saved, err = SetCodingPlanCurrencySetting(CodingPlanCurrencySetting{Mode: "inherit"})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanCurrencySetting{Mode: "inherit"}, saved)
+	assert.Equal(t, saved, GetCodingPlanCurrencySetting())
+}
+
 func TestCodingStringListEncodeDecode(t *testing.T) {
 	assert.Equal(t, "[]", EncodeCodingStringList(nil))
 	assert.Equal(t, "[]", EncodeCodingStringList([]string{}))

@@ -169,6 +169,7 @@ func GetStatus(c *gin.Context) {
 	// 订阅套餐对外显示名（默认 Token Plan）与全局开关；侧栏、主导航、钱包卡与控制台据此展示，无需额外请求。
 	data["coding_plan_display_name"] = model.GetCodingPlanDisplayName()
 	data["coding_plan_enabled"] = model.IsCodingPlanEnabled()
+	data["coding_plan_display_currency"] = model.GetCodingPlanCurrencySetting()
 	/* APIDUO:coding-plan-display-name:END */
 	/* APIDUO:coding-surface:BEGIN */
 	// 实例级只读门面（full / coding）与 coding 门面对外 origin；前端据此决定壳、路由白名单与落地页。
