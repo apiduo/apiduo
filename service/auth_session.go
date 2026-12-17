@@ -339,6 +339,9 @@ func WriteRefreshCookie(c *gin.Context, rawToken string) {
 		HttpOnly: true,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
+		/* APIDUO:coding-domain:BEGIN */
+		Domain: common.SessionCookieDomain,
+		/* APIDUO:coding-domain:END */
 	})
 	writeSessionHintCookie(c, maxAge, expiresAt)
 }
@@ -353,6 +356,9 @@ func ClearRefreshCookie(c *gin.Context) {
 		HttpOnly: true,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
+		/* APIDUO:coding-domain:BEGIN */
+		Domain: common.SessionCookieDomain,
+		/* APIDUO:coding-domain:END */
 	})
 	clearSessionHintCookie(c)
 }
@@ -384,6 +390,9 @@ func writeSessionHintCookie(c *gin.Context, maxAge int, expiresAt time.Time) {
 		HttpOnly: false,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
+		/* APIDUO:coding-domain:BEGIN */
+		Domain: common.SessionCookieDomain,
+		/* APIDUO:coding-domain:END */
 	})
 }
 
@@ -397,6 +406,9 @@ func clearSessionHintCookie(c *gin.Context) {
 		HttpOnly: false,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
+		/* APIDUO:coding-domain:BEGIN */
+		Domain: common.SessionCookieDomain,
+		/* APIDUO:coding-domain:END */
 	})
 }
 

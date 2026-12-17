@@ -182,14 +182,14 @@ func TestSubscriptionReturnPaths(t *testing.T) {
 	}
 	require.NoError(t, legacyOrder.Insert())
 
-	assert.Equal(t, "https://dash.example.com/coding-plan/console?pay=success", subscriptionOrderReturnPath("coding-return-order", "success"))
-	assert.Equal(t, "https://dash.example.com/coding-plan/console?pay=fail", subscriptionOrderReturnPath("coding-return-order", "fail"))
-	assert.Equal(t, "https://dash.example.com/wallet?pay=success", subscriptionOrderReturnPath("legacy-return-order", "success"))
-	assert.Equal(t, "https://dash.example.com/wallet?pay=pending", subscriptionOrderReturnPath("missing-trade-no", "pending"))
+	assert.Equal(t, "https://dash.example.com/coding-plan/console?pay=success", subscriptionOrderReturnPath(nil, "coding-return-order", "success"))
+	assert.Equal(t, "https://dash.example.com/coding-plan/console?pay=fail", subscriptionOrderReturnPath(nil, "coding-return-order", "fail"))
+	assert.Equal(t, "https://dash.example.com/wallet?pay=success", subscriptionOrderReturnPath(nil, "legacy-return-order", "success"))
+	assert.Equal(t, "https://dash.example.com/wallet?pay=pending", subscriptionOrderReturnPath(nil, "missing-trade-no", "pending"))
 
-	assert.Equal(t, "https://dash.example.com/coding-plan/console?pay=success", subscriptionReturnPathForPlan(codingPlan, "success"))
-	assert.Equal(t, "https://dash.example.com/wallet?pay=fail", subscriptionReturnPathForPlan(legacyPlan, "fail"))
-	assert.Equal(t, "https://dash.example.com/wallet?pay=fail", subscriptionReturnPathForPlan(nil, "fail"))
+	assert.Equal(t, "https://dash.example.com/coding-plan/console?pay=success", subscriptionReturnPathForPlan(nil, codingPlan, "success"))
+	assert.Equal(t, "https://dash.example.com/wallet?pay=fail", subscriptionReturnPathForPlan(nil, legacyPlan, "fail"))
+	assert.Equal(t, "https://dash.example.com/wallet?pay=fail", subscriptionReturnPathForPlan(nil, nil, "fail"))
 }
 
 func TestBalancePayCreatesCodingSubscriptionWithSnapshot(t *testing.T) {

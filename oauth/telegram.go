@@ -50,11 +50,15 @@ func TelegramConfigurationError() error {
 	return nil
 }
 
-func NewTelegramOAuthFlow() (*TelegramOAuthFlow, error) {
+/* APIDUO:coding-domain:BEGIN */
+func NewTelegramOAuthFlow(c *gin.Context) (*TelegramOAuthFlow, error) {
+	/* APIDUO:coding-domain:END */
 	if err := TelegramConfigurationError(); err != nil {
 		return nil, err
 	}
-	redirectURI := strings.TrimRight(system_setting.ServerAddress, "/") + "/oauth/telegram"
+	/* APIDUO:coding-domain:BEGIN */
+	redirectURI := RedirectBaseForRequest(c) + "/oauth/telegram"
+	/* APIDUO:coding-domain:END */
 	parsed, err := url.Parse(redirectURI)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
 		return nil, ErrTelegramOAuthNotConfigured
@@ -111,11 +115,14 @@ func (p *TelegramProvider) ExchangeToken(ctx context.Context, code string, c *gi
 	value, _ := c.Get(TelegramOAuthFlowContextKey)
 	flow, ok := value.(*TelegramOAuthFlow)
 	settings := system_setting.GetTelegramSettings()
+	/* APIDUO:coding-domain:BEGIN */
+	expectedRedirectURI := RedirectBaseForRequest(c) + "/oauth/telegram"
 	if !ok || flow == nil || flow.CodeVerifier == "" || code == "" ||
 		flow.ClientID != strings.TrimSpace(settings.ClientID) ||
-		flow.RedirectURI != strings.TrimRight(system_setting.ServerAddress, "/")+"/oauth/telegram" {
+		flow.RedirectURI != expectedRedirectURI {
 		return nil, ErrTelegramOAuthFailed
 	}
+	/* APIDUO:coding-domain:END */
 	values := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},

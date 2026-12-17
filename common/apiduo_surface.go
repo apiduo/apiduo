@@ -138,6 +138,9 @@ func InitApiduoSurface() error {
 	if err != nil {
 		return err
 	}
+	if len(hosts) > 0 && origin == "" {
+		return fmt.Errorf("%s is required when %s is configured", ApiduoCodingPublicOriginEnv, ApiduoCodingHostsEnv)
+	}
 	if surface == SurfaceCoding || len(hosts) > 0 || origin != "" {
 		SysLog(LogText("apiduo surface initialized: surface=%s coding_hosts=%d public_origin=%s", surface, len(hosts), origin))
 	}

@@ -760,6 +760,14 @@
     "Custom currency symbol must be 8 characters or fewer": "Ký hiệu tiền tệ tùy chỉnh không được quá 8 ký tự",
     "Custom currency exchange rate must be greater than 0": "Tỷ giá tiền tệ tùy chỉnh phải lớn hơn 0",
     "Unsupported display currency": "Đơn vị tiền tệ hiển thị không được hỗ trợ",
-    "Save currency": "Lưu tiền tệ"
+    "Save currency": "Lưu tiền tệ",
+    "Standalone site branding": "Thương hiệu trang độc lập",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "Chỉ hiển thị trên giao diện Token Plan độc lập. Để trống để kế thừa thương hiệu trang chính.",
+    "Site name": "Tên trang",
+    "Logo URL": "URL logo",
+    "Save branding": "Lưu thương hiệu",
+    "Branding saved": "Đã lưu thương hiệu",
+    "Site name must be 40 characters or fewer": "Tên trang phải có tối đa 40 ký tự",
+    "Logo URL must be an http(s) URL or start with /": "URL logo phải là URL http(s) hoặc bắt đầu bằng /"
   }
 }

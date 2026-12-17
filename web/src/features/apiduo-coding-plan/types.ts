@@ -50,10 +50,13 @@ export type CodingPlanView = {
   updated_at: number
 }
 
+export type CodingPlanSiteBranding = { site_name: string; logo: string }
+
 export type CodingPlanAdminPayload = {
   enabled: boolean
   display_name: string
   display_currency: CodingPlanCurrencySetting
+  site_branding: CodingPlanSiteBranding
   protocol_options: string[]
   plans: CodingPlanView[]
 }
@@ -63,12 +66,14 @@ export type CodingPlanSettingsUpdatePayload = {
   enabled?: boolean
   display_name?: string
   display_currency?: CodingPlanCurrencySetting
+  site_branding?: CodingPlanSiteBranding
 }
 
 export type CodingPlanSettingsPayload = {
   enabled: boolean
   display_name: string
   display_currency?: CodingPlanCurrencySetting
+  site_branding?: CodingPlanSiteBranding
 }
 
 /** PUT /api/apiduo/admin/coding/plans/:id 的请求体。 */

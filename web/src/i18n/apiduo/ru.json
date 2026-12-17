@@ -761,6 +761,13 @@
     "Custom currency symbol must be 8 characters or fewer": "Символ пользовательской валюты должен быть не длиннее 8 символов",
     "Custom currency exchange rate must be greater than 0": "Курс пользовательской валюты должен быть больше 0",
     "Unsupported display currency": "Неподдерживаемая валюта отображения",
-    "Save currency": "Сохранить валюту"
+    "Save currency": "Сохранить валюту",
+    "Standalone site branding": "Брендинг отдельного сайта",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "Показывается только на отдельной поверхности Token Plan. Оставьте пустым для наследования бренда основного сайта.",
+    "Site name": "Название сайта",
+    "Save branding": "Сохранить брендинг",
+    "Branding saved": "Брендинг сохранён",
+    "Site name must be 40 characters or fewer": "Название сайта должно содержать не более 40 символов",
+    "Logo URL must be an http(s) URL or start with /": "URL логотипа должен быть http(s) URL или начинаться с /"
   }
 }

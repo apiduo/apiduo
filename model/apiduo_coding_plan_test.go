@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -199,4 +200,58 @@ func TestEnsureCodingPlanSchemaSkipsMissingTables(t *testing.T) {
 
 	require.NoError(t, EnsureCodingPlanSchema())
 	assert.False(t, db.Migrator().HasTable("subscription_plans"))
+}
+
+func TestCodingPlanSiteBrandingNormalizeAndPersist(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	t.Cleanup(func() { DB.Exec("DELETE FROM options") })
+
+	assert.Equal(t, CodingPlanSiteBranding{}, GetCodingPlanSiteBranding(), "未配置默认继承全局品牌")
+
+	require.NoError(t, SetOptionRaw(CodingPlanSiteBrandingOptionKey, "{not-json"))
+	assert.Equal(t, CodingPlanSiteBranding{}, GetCodingPlanSiteBranding(), "脏数据回落空配置")
+
+	cases := []struct {
+		name    string
+		input   CodingPlanSiteBranding
+		want    CodingPlanSiteBranding
+		wantErr string
+	}{
+		{name: "empty inherits", input: CodingPlanSiteBranding{}, want: CodingPlanSiteBranding{}},
+		{name: "trims fields", input: CodingPlanSiteBranding{SiteName: " Code Site ", Logo: " /logo.png "}, want: CodingPlanSiteBranding{SiteName: "Code Site", Logo: "/logo.png"}},
+		{name: "absolute https logo", input: CodingPlanSiteBranding{SiteName: "Code", Logo: "https://cdn.example.com/logo.png"}, want: CodingPlanSiteBranding{SiteName: "Code", Logo: "https://cdn.example.com/logo.png"}},
+		{name: "name too long", input: CodingPlanSiteBranding{SiteName: strings.Repeat("字", CodingPlanSiteNameMaxLength+1)}, wantErr: "Site name must be 40 characters or fewer"},
+		{name: "logo unsupported scheme", input: CodingPlanSiteBranding{Logo: "ftp://example.com/logo.png"}, wantErr: "Logo URL must be an http(s) URL or start with /"},
+		{name: "logo protocol relative", input: CodingPlanSiteBranding{Logo: "//evil.example.com/x.png"}, wantErr: "Logo URL must be an http(s) URL or start with /"},
+		{name: "logo too long", input: CodingPlanSiteBranding{Logo: "/" + strings.Repeat("a", CodingPlanSiteLogoMaxLength)}, wantErr: "Logo URL must be an http(s) URL or start with /"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NormalizeCodingPlanSiteBranding(tc.input)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Equal(t, tc.wantErr, err.Error())
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	saved, err := SetCodingPlanSiteBranding(CodingPlanSiteBranding{SiteName: "Code Site", Logo: "/logo.png"})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanSiteBranding{SiteName: "Code Site", Logo: "/logo.png"}, saved)
+	assert.Equal(t, saved, GetCodingPlanSiteBranding())
+
+	// Backend rejects an invalid update and keeps the stored value.
+	_, err = SetCodingPlanSiteBranding(CodingPlanSiteBranding{SiteName: "x", Logo: "javascript:alert(1)"})
+	require.Error(t, err)
+	assert.Equal(t, saved, GetCodingPlanSiteBranding())
+
+	// Clearing both fields returns to inheriting the global branding.
+	cleared, err := SetCodingPlanSiteBranding(CodingPlanSiteBranding{})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanSiteBranding{}, cleared)
+	assert.Equal(t, CodingPlanSiteBranding{}, GetCodingPlanSiteBranding())
 }

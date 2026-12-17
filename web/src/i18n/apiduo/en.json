@@ -753,6 +753,13 @@
     "Custom currency symbol must be 8 characters or fewer": "Custom currency symbol must be 8 characters or fewer",
     "Custom currency exchange rate must be greater than 0": "Custom currency exchange rate must be greater than 0",
     "Unsupported display currency": "Unsupported display currency",
-    "Save currency": "Save currency"
+    "Save currency": "Save currency",
+    "Standalone site branding": "Standalone site branding",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.",
+    "Site name": "Site name",
+    "Save branding": "Save branding",
+    "Branding saved": "Branding saved",
+    "Site name must be 40 characters or fewer": "Site name must be 40 characters or fewer",
+    "Logo URL must be an http(s) URL or start with /": "Logo URL must be an http(s) URL or start with /"
   }
 }

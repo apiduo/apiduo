@@ -462,3 +462,79 @@ func EnsureCodingPlanSchema() error {
 	}
 	return nil
 }
+
+// 独立门面品牌覆盖在 options 表里的键与上限。
+//
+// 仅按请求 Host 命中 coding 门面时由 /api/status 覆盖 system_name / logo；
+// 主站（full 门面）不受影响。空字段表示继承全局品牌。
+const (
+	CodingPlanSiteBrandingOptionKey = "coding_plan_setting.site_branding"
+	CodingPlanSiteNameMaxLength     = 40
+	CodingPlanSiteLogoMaxLength     = 1024
+)
+
+// CodingPlanSiteBranding 是独立门面的站点名称与 Logo 覆盖配置。
+type CodingPlanSiteBranding struct {
+	SiteName string `json:"site_name"`
+	Logo     string `json:"logo"`
+}
+
+// DefaultCodingPlanSiteBranding 返回继承全局品牌的空配置。
+func DefaultCodingPlanSiteBranding() CodingPlanSiteBranding {
+	return CodingPlanSiteBranding{}
+}
+
+// NormalizeCodingPlanSiteBranding 校验并规范化独立门面品牌配置。
+func NormalizeCodingPlanSiteBranding(in CodingPlanSiteBranding) (CodingPlanSiteBranding, error) {
+	in.SiteName = strings.TrimSpace(in.SiteName)
+	in.Logo = strings.TrimSpace(in.Logo)
+	if len([]rune(in.SiteName)) > CodingPlanSiteNameMaxLength {
+		return CodingPlanSiteBranding{}, errors.New("Site name must be 40 characters or fewer")
+	}
+	if len(in.Logo) > CodingPlanSiteLogoMaxLength {
+		return CodingPlanSiteBranding{}, errors.New("Logo URL must be an http(s) URL or start with /")
+	}
+	if in.Logo != "" &&
+		!strings.HasPrefix(in.Logo, "http://") &&
+		!strings.HasPrefix(in.Logo, "https://") &&
+		!(strings.HasPrefix(in.Logo, "/") && !strings.HasPrefix(in.Logo, "//")) {
+		return CodingPlanSiteBranding{}, errors.New("Logo URL must be an http(s) URL or start with /")
+	}
+	return in, nil
+}
+
+// GetCodingPlanSiteBranding 读取独立门面品牌配置；未配置、脏数据或校验失败回落继承全局。
+func GetCodingPlanSiteBranding() CodingPlanSiteBranding {
+	if DB == nil {
+		return DefaultCodingPlanSiteBranding()
+	}
+	value, found, err := GetOptionRaw(CodingPlanSiteBrandingOptionKey)
+	if err != nil || !found || strings.TrimSpace(value) == "" {
+		return DefaultCodingPlanSiteBranding()
+	}
+	var parsed CodingPlanSiteBranding
+	if err := common.Unmarshal([]byte(value), &parsed); err != nil {
+		return DefaultCodingPlanSiteBranding()
+	}
+	normalized, err := NormalizeCodingPlanSiteBranding(parsed)
+	if err != nil {
+		return DefaultCodingPlanSiteBranding()
+	}
+	return normalized
+}
+
+// SetCodingPlanSiteBranding 保存独立门面品牌配置并返回规范化结果。
+func SetCodingPlanSiteBranding(in CodingPlanSiteBranding) (CodingPlanSiteBranding, error) {
+	normalized, err := NormalizeCodingPlanSiteBranding(in)
+	if err != nil {
+		return CodingPlanSiteBranding{}, err
+	}
+	encoded, err := common.Marshal(normalized)
+	if err != nil {
+		return CodingPlanSiteBranding{}, err
+	}
+	if err := SetOptionRaw(CodingPlanSiteBrandingOptionKey, string(encoded)); err != nil {
+		return CodingPlanSiteBranding{}, err
+	}
+	return normalized, nil
+}

@@ -364,10 +364,14 @@ func genStripeLink(referenceId string, customerId string, email string, amount i
 
 	// Use custom URLs if provided, otherwise use defaults
 	if successURL == "" {
-		successURL = paymentReturnPath("/usage-logs")
+		/* APIDUO:coding-domain:BEGIN */
+		successURL = paymentReturnPath(nil, "/usage-logs")
+		/* APIDUO:coding-domain:END */
 	}
 	if cancelURL == "" {
-		cancelURL = paymentReturnPath("/wallet")
+		/* APIDUO:coding-domain:BEGIN */
+		cancelURL = paymentReturnPath(nil, "/wallet")
+		/* APIDUO:coding-domain:END */
 	}
 
 	params := &stripe.CheckoutSessionParams{

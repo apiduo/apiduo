@@ -82,6 +82,7 @@ function makePayload(
     enabled: false,
     display_name: 'Token Plan',
     display_currency: { mode: 'inherit' },
+    site_branding: { site_name: '', logo: '' },
     protocol_options: ['/v1/messages', '/v1/responses', '/v1/chat/completions'],
     plans: [makePlan()],
     ...overrides,
@@ -455,6 +456,93 @@ describe('CodingPlanSettingsSection', () => {
       await screen.findByLabelText('Standalone page display currency')
     ).toHaveValue('CNY')
     expect(screen.getByLabelText('Exchange rate (1 USD = ?)')).toHaveValue(7.3)
+  })
+
+  it('shows the saved standalone site branding values', async () => {
+    renderSection(
+      makePayload({
+        site_branding: {
+          site_name: 'Code Site',
+          logo: 'https://cdn.example.com/logo.png',
+        },
+      })
+    )
+
+    expect(await screen.findByLabelText('Site name')).toHaveValue('Code Site')
+    expect(screen.getByLabelText('Logo URL')).toHaveValue(
+      'https://cdn.example.com/logo.png'
+    )
+    expect(screen.getByRole('button', { name: 'Save branding' })).toBeDisabled()
+  })
+
+  it('validates the standalone logo URL and blocks saving', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    const logo = await screen.findByLabelText('Logo URL')
+    await user.type(logo, 'javascript:alert(1)')
+    expect(
+      await screen.findByText('Logo URL must be an http(s) URL or start with /')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save branding' })).toBeDisabled()
+
+    await user.clear(logo)
+    await user.type(logo, '//evil.example.com/logo.png')
+    expect(
+      screen.getByText('Logo URL must be an http(s) URL or start with /')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save branding' })).toBeDisabled()
+  })
+
+  it('saves the standalone site branding separately and can clear it', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      site_branding: { site_name: 'Code Site', logo: '/logo.png' },
+    })
+    renderSection()
+
+    const name = await screen.findByLabelText('Site name')
+    const logo = screen.getByLabelText('Logo URL')
+    await user.type(name, ' Code Site ')
+    await user.type(logo, ' /logo.png ')
+    const save = screen.getByRole('button', { name: 'Save branding' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        site_branding: { site_name: 'Code Site', logo: '/logo.png' },
+      })
+    )
+  })
+
+  it('clears the standalone branding override by saving empty values', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      site_branding: { site_name: '', logo: '' },
+    })
+    renderSection(
+      makePayload({
+        site_branding: { site_name: 'Code Site', logo: '/logo.png' },
+      })
+    )
+
+    const name = await screen.findByLabelText('Site name')
+    await user.clear(name)
+    await user.clear(screen.getByLabelText('Logo URL'))
+    const save = screen.getByRole('button', { name: 'Save branding' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        site_branding: { site_name: '', logo: '' },
+      })
+    )
   })
 
   it('saves custom window durations and included resets', async () => {

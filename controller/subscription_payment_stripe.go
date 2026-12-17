@@ -97,8 +97,8 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	/* APIDUO:coding-plan-purchase:BEGIN */
 	// Coding 订单支付完成后回控制台，取消/失败也回控制台并带标记；
 	// 历史普通计划订单保持回钱包页。
-	stripeSuccessURL := subscriptionReturnPathForPlan(plan, "success")
-	stripeCancelURL := subscriptionReturnPathForPlan(plan, "fail")
+	stripeSuccessURL := subscriptionReturnPathForPlan(c, plan, "success")
+	stripeCancelURL := subscriptionReturnPathForPlan(c, plan, "fail")
 	payLink, err := genStripeSubscriptionLink(referenceId, user.StripeCustomer, user.Email, plan.StripePriceId, stripeSuccessURL, stripeCancelURL)
 	/* APIDUO:coding-plan-purchase:END */
 	if err != nil {

@@ -499,6 +499,7 @@ func TestAdminUpdateCodingPlanSettings(t *testing.T) {
 		Enabled         bool                            `json:"enabled"`
 		DisplayName     string                          `json:"display_name"`
 		DisplayCurrency model.CodingPlanCurrencySetting `json:"display_currency"`
+		SiteBranding    model.CodingPlanSiteBranding    `json:"site_branding"`
 	}
 	require.NoError(t, json.Unmarshal(envelope.Data, &list))
 	assert.Equal(t, "Token Plan", list.DisplayName, "未配置时默认显示 Token Plan")
@@ -511,6 +512,7 @@ func TestAdminUpdateCodingPlanSettings(t *testing.T) {
 		Enabled         bool                            `json:"enabled"`
 		DisplayName     string                          `json:"display_name"`
 		DisplayCurrency model.CodingPlanCurrencySetting `json:"display_currency"`
+		SiteBranding    model.CodingPlanSiteBranding    `json:"site_branding"`
 	}
 	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
 	assert.Equal(t, "Token Plan", settings.DisplayName)
@@ -588,6 +590,50 @@ func TestAdminUpdateCodingPlanSettings(t *testing.T) {
 	}))
 	require.True(t, envelope.Success, envelope.Message)
 	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "inherit"}, model.GetCodingPlanCurrencySetting())
+
+	// 独立门面品牌可单独保存，不影响其它设置。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success)
+	require.NoError(t, json.Unmarshal(envelope.Data, &list))
+	assert.Equal(t, model.CodingPlanSiteBranding{}, list.SiteBranding, "未配置时品牌为空（继承全局）")
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"site_branding": map[string]any{"site_name": " Code Site ", "logo": " https://cdn.example.com/logo.png "},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
+	assert.False(t, settings.Enabled)
+	assert.Equal(t, "Agent Plan", settings.DisplayName)
+	assert.Equal(t, model.CodingPlanSiteBranding{SiteName: "Code Site", Logo: "https://cdn.example.com/logo.png"}, settings.SiteBranding)
+	assert.Equal(t, settings.SiteBranding, model.GetCodingPlanSiteBranding())
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success)
+	require.NoError(t, json.Unmarshal(envelope.Data, &list))
+	assert.Equal(t, settings.SiteBranding, list.SiteBranding)
+
+	// 非法名称 / Logo 被拒且保留原值。
+	for _, body := range []map[string]any{
+		{"site_branding": map[string]any{"site_name": strings.Repeat("字", 41)}},
+		{"site_branding": map[string]any{"logo": "javascript:alert(1)"}},
+		{"site_branding": map[string]any{"logo": "//evil.example.com/logo.png"}},
+	} {
+		envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", body))
+		assert.False(t, envelope.Success, "应拒绝非法品牌配置：%v", body)
+	}
+	assert.Equal(t, settings.SiteBranding, model.GetCodingPlanSiteBranding())
+
+	// 只改 Logo 不影响名称；清空两个字段恢复继承全局。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"site_branding": map[string]any{"site_name": "Code Site", "logo": "/logo.png"},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	assert.Equal(t, model.CodingPlanSiteBranding{SiteName: "Code Site", Logo: "/logo.png"}, model.GetCodingPlanSiteBranding())
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"site_branding": map[string]any{"site_name": "", "logo": ""},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	assert.Equal(t, model.CodingPlanSiteBranding{}, model.GetCodingPlanSiteBranding())
 
 	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{}))
 	assert.False(t, envelope.Success)

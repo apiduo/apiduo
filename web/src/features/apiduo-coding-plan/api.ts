@@ -34,9 +34,21 @@ import type {
   CodingPlanTokenCreatePayload,
   CodingPlanTokenListPayload,
   CodingPlanTokenUpdatePayload,
+  CodingPlanSiteBranding,
   CodingPlanUpdatePayload,
   CodingPlanView,
 } from './types'
+
+function normalizeBranding(value: unknown): CodingPlanSiteBranding {
+  const raw =
+    value && typeof value === 'object'
+      ? (value as Partial<CodingPlanSiteBranding>)
+      : {}
+  return {
+    site_name: typeof raw.site_name === 'string' ? raw.site_name.trim() : '',
+    logo: typeof raw.logo === 'string' ? raw.logo.trim() : '',
+  }
+}
 
 type ApiResponse<T> = {
   success: boolean
@@ -63,6 +75,7 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
       data?.display_currency
     ),
     protocol_options: data?.protocol_options ?? [],
+    site_branding: normalizeBranding(data?.site_branding),
     plans: data?.plans ?? [],
   }
 }
@@ -79,6 +92,9 @@ export async function updateCodingPlanSettings(
   return {
     enabled: data?.enabled ?? false,
     display_name: data?.display_name ?? 'Token Plan',
+    ...(data?.site_branding !== undefined
+      ? { site_branding: normalizeBranding(data.site_branding) }
+      : {}),
     ...(data?.display_currency !== undefined
       ? {
           display_currency: normalizeCodingPlanCurrencySetting(

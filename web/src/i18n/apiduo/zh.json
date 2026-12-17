@@ -812,6 +812,14 @@
     "Custom currency symbol must be 8 characters or fewer": "自定义币种符号不能超过 8 个字符",
     "Custom currency exchange rate must be greater than 0": "自定义币种汇率必须大于 0",
     "Unsupported display currency": "不支持的展示币种",
-    "Save currency": "保存币种"
+    "Save currency": "保存币种",
+    "Standalone site branding": "独立门面品牌",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "仅显示在独立 Token Plan 门面。留空以继承主站品牌。",
+    "Site name": "站点名称",
+    "Logo URL": "Logo 地址",
+    "Save branding": "保存品牌",
+    "Branding saved": "品牌已保存",
+    "Site name must be 40 characters or fewer": "站点名称不得超过 40 个字符",
+    "Logo URL must be an http(s) URL or start with /": "Logo URL 必须是 http(s) URL 或以 / 开头"
   }
 }

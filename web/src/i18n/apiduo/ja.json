@@ -762,6 +762,14 @@
     "Custom currency symbol must be 8 characters or fewer": "カスタム通貨記号は 8 文字以内で入力してください",
     "Custom currency exchange rate must be greater than 0": "カスタム通貨の為替レートは 0 より大きくする必要があります",
     "Unsupported display currency": "サポートされていない表示通貨です",
-    "Save currency": "通貨を保存"
+    "Save currency": "通貨を保存",
+    "Standalone site branding": "スタンドアロンサイトのブランディング",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "スタンドアロンのToken Plan画面だけに表示します。空欄でメインサイトのブランドを継承します。",
+    "Site name": "サイト名",
+    "Logo URL": "ロゴ URL",
+    "Save branding": "ブランディングを保存",
+    "Branding saved": "ブランディングを保存しました",
+    "Site name must be 40 characters or fewer": "サイト名は40文字以内にしてください",
+    "Logo URL must be an http(s) URL or start with /": "ロゴURLはhttp(s) URLまたは/で始めてください"
   }
 }

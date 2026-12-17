@@ -817,6 +817,14 @@
     "Custom currency symbol must be 8 characters or fewer": "自訂幣種符號不能超過 8 個字元",
     "Custom currency exchange rate must be greater than 0": "自訂幣種匯率必須大於 0",
     "Unsupported display currency": "不支援的顯示幣種",
-    "Save currency": "儲存幣種"
+    "Save currency": "儲存幣種",
+    "Standalone site branding": "獨立門面品牌",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "僅顯示於獨立 Token Plan 門面。留空以繼承主站品牌。",
+    "Site name": "網站名稱",
+    "Logo URL": "Logo 網址",
+    "Save branding": "儲存品牌",
+    "Branding saved": "品牌已儲存",
+    "Site name must be 40 characters or fewer": "網站名稱不得超過 40 個字元",
+    "Logo URL must be an http(s) URL or start with /": "Logo URL 必須是 http(s) URL 或以 / 開頭"
   }
 }

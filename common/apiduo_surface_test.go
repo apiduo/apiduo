@@ -84,6 +84,9 @@ func TestInitApiduoSurfaceFailsFastOnInvalidConfig(t *testing.T) {
 
 	t.Setenv(ApiduoSurfaceEnv, "full")
 	t.Setenv(ApiduoCodingHostsEnv, "coding.example.com")
+	t.Setenv(ApiduoCodingPublicOriginEnv, "")
+	assert.Error(t, InitApiduoSurface(), "coding hosts require an explicit public origin")
+
 	t.Setenv(ApiduoCodingPublicOriginEnv, "https://coding.example.com/")
 	assert.NoError(t, InitApiduoSurface())
 

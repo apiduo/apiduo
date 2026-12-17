@@ -219,3 +219,64 @@ func TestGetStatusExposesCodingPlanEnabled(t *testing.T) {
 	status = readStatus()
 	assert.Equal(t, false, status["coding_plan_enabled"])
 }
+
+func TestGetStatusBrandingOverrideByHost(t *testing.T) {
+	setupCodingPlanAdminAPI(t)
+	previousMap := common.OptionMap
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() { common.OptionMap = previousMap })
+	previousName, previousLogo := common.SystemName, common.Logo
+	common.SystemName, common.Logo = "Main Site", "https://main.example.com/logo.png"
+	t.Cleanup(func() {
+		common.SystemName, common.Logo = previousName, previousLogo
+		_, _ = model.SetCodingPlanSiteBranding(model.DefaultCodingPlanSiteBranding())
+	})
+	t.Setenv(common.ApiduoSurfaceEnv, common.SurfaceFull)
+	t.Setenv(common.ApiduoCodingHostsEnv, "coding.example.com")
+	t.Setenv(common.ApiduoCodingPublicOriginEnv, "https://coding.example.com")
+
+	readStatus := func(host string) map[string]any {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "https://"+host+"/api/status", nil)
+		ctx.Request.Host = host
+		GetStatus(ctx)
+		var payload struct {
+			Success bool           `json:"success"`
+			Data    map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+		require.True(t, payload.Success)
+		return payload.Data
+	}
+
+	// No override: both hosts keep the global branding.
+	assert.Equal(t, "Main Site", readStatus("coding.example.com")["system_name"])
+	assert.Equal(t, "https://main.example.com/logo.png", readStatus("coding.example.com")["logo"])
+
+	_, err := model.SetCodingPlanSiteBranding(model.CodingPlanSiteBranding{
+		SiteName: "Code Site",
+		Logo:     "https://cdn.example.com/code.png",
+	})
+	require.NoError(t, err)
+
+	// Coding host gets the override; main and unknown hosts stay on the global branding.
+	codingStatus := readStatus("coding.example.com")
+	assert.Equal(t, "Code Site", codingStatus["system_name"])
+	assert.Equal(t, "https://cdn.example.com/code.png", codingStatus["logo"])
+	assert.Equal(t, "coding", codingStatus["surface"])
+	mainStatus := readStatus("main.example.com")
+	assert.Equal(t, "Main Site", mainStatus["system_name"])
+	assert.Equal(t, "https://main.example.com/logo.png", mainStatus["logo"])
+	assert.Equal(t, "full", mainStatus["surface"])
+	unknownStatus := readStatus("evil.example.com")
+	assert.Equal(t, "Main Site", unknownStatus["system_name"])
+	assert.Equal(t, "https://main.example.com/logo.png", unknownStatus["logo"])
+
+	// Partial override: only the configured field is replaced.
+	_, err = model.SetCodingPlanSiteBranding(model.CodingPlanSiteBranding{SiteName: "Only Name"})
+	require.NoError(t, err)
+	partial := readStatus("coding.example.com")
+	assert.Equal(t, "Only Name", partial["system_name"])
+	assert.Equal(t, "https://main.example.com/logo.png", partial["logo"])
+}

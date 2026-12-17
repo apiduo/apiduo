@@ -251,7 +251,9 @@ func RequestWaffoPay(c *gin.Context) {
 	if setting.WaffoNotifyUrl != "" {
 		notifyUrl = setting.WaffoNotifyUrl
 	}
-	returnUrl := paymentReturnPath("/wallet?show_history=true")
+	/* APIDUO:coding-domain:BEGIN */
+	returnUrl := paymentReturnPath(c, "/wallet?show_history=true")
+	/* APIDUO:coding-domain:END */
 	if setting.WaffoReturnUrl != "" {
 		returnUrl = setting.WaffoReturnUrl
 	}

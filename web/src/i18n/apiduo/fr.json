@@ -760,6 +760,13 @@
     "Custom currency symbol must be 8 characters or fewer": "Le symbole de devise personnalisée doit contenir 8 caractères ou moins",
     "Custom currency exchange rate must be greater than 0": "Le taux de change de la devise personnalisée doit être supérieur à 0",
     "Unsupported display currency": "Devise d'affichage non prise en charge",
-    "Save currency": "Enregistrer la devise"
+    "Save currency": "Enregistrer la devise",
+    "Standalone site branding": "Image de marque du site autonome",
+    "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "Affiché uniquement sur la surface Token Plan autonome. Laisser vide pour hériter de la marque principale.",
+    "Site name": "Nom du site",
+    "Save branding": "Enregistrer la marque",
+    "Branding saved": "Marque enregistrée",
+    "Site name must be 40 characters or fewer": "Le nom du site doit comporter au plus 40 caractères",
+    "Logo URL must be an http(s) URL or start with /": "L URL du logo doit être une URL http(s) ou commencer par /"
   }
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
@@ -78,7 +77,9 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		}
 	}
 
-	callBackAddress := service.GetCallbackAddress()
+	/* APIDUO:coding-domain:BEGIN */
+	callBackAddress := paymentCallbackBaseForRequest(c)
+	/* APIDUO:coding-domain:END */
 	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return")
 	if err != nil {
 		common.ApiErrorT(c, "Callback URL configuration error")
@@ -191,7 +192,9 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	if c.Request.Method == "POST" {
 		// POST 请求：从 POST body 解析参数
 		if err := c.Request.ParseForm(); err != nil {
-			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+			/* APIDUO:coding-domain:BEGIN */
+			c.Redirect(http.StatusFound, paymentReturnPath(c, "/wallet?pay=fail"))
+			/* APIDUO:coding-domain:END */
 			return
 		}
 		params = lo.Reduce(lo.Keys(c.Request.PostForm), func(r map[string]string, t string, i int) map[string]string {
@@ -207,18 +210,24 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	}
 
 	if len(params) == 0 {
-		c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+		/* APIDUO:coding-domain:BEGIN */
+		c.Redirect(http.StatusFound, paymentReturnPath(c, "/wallet?pay=fail"))
+		/* APIDUO:coding-domain:END */
 		return
 	}
 
 	client := GetEpayClient()
 	if client == nil {
-		c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+		/* APIDUO:coding-domain:BEGIN */
+		c.Redirect(http.StatusFound, paymentReturnPath(c, "/wallet?pay=fail"))
+		/* APIDUO:coding-domain:END */
 		return
 	}
 	verifyInfo, err := client.Verify(params)
 	if err != nil || !verifyInfo.VerifyStatus {
-		c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+		/* APIDUO:coding-domain:BEGIN */
+		c.Redirect(http.StatusFound, paymentReturnPath(c, "/wallet?pay=fail"))
+		/* APIDUO:coding-domain:END */
 		return
 	}
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
@@ -227,16 +236,16 @@ func SubscriptionEpayReturn(c *gin.Context) {
 		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
 			/* APIDUO:coding-plan-purchase:BEGIN */
 			// Coding 订单回控制台并携带失败标记；历史普通订单仍回钱包页。
-			c.Redirect(http.StatusFound, subscriptionOrderReturnPath(verifyInfo.ServiceTradeNo, "fail"))
+			c.Redirect(http.StatusFound, subscriptionOrderReturnPath(c, verifyInfo.ServiceTradeNo, "fail"))
 			/* APIDUO:coding-plan-purchase:END */
 			return
 		}
 		/* APIDUO:coding-plan-purchase:BEGIN */
-		c.Redirect(http.StatusFound, subscriptionOrderReturnPath(verifyInfo.ServiceTradeNo, "success"))
+		c.Redirect(http.StatusFound, subscriptionOrderReturnPath(c, verifyInfo.ServiceTradeNo, "success"))
 		/* APIDUO:coding-plan-purchase:END */
 		return
 	}
 	/* APIDUO:coding-plan-purchase:BEGIN */
-	c.Redirect(http.StatusFound, subscriptionOrderReturnPath(verifyInfo.ServiceTradeNo, "pending"))
+	c.Redirect(http.StatusFound, subscriptionOrderReturnPath(c, verifyInfo.ServiceTradeNo, "pending"))
 	/* APIDUO:coding-plan-purchase:END */
 }

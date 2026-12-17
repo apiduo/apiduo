@@ -170,6 +170,17 @@ func GetStatus(c *gin.Context) {
 	data["coding_plan_display_name"] = model.GetCodingPlanDisplayName()
 	data["coding_plan_enabled"] = model.IsCodingPlanEnabled()
 	data["coding_plan_display_currency"] = model.GetCodingPlanCurrencySetting()
+	/* APIDUO:coding-domain:BEGIN */
+	if common.ApiduoSurfaceForHost(c.Request.Host) == common.SurfaceCoding {
+		b := model.GetCodingPlanSiteBranding()
+		if b.SiteName != "" {
+			data["system_name"] = b.SiteName
+		}
+		if b.Logo != "" {
+			data["logo"] = b.Logo
+		}
+	}
+	/* APIDUO:coding-domain:END */
 	/* APIDUO:coding-plan-display-name:END */
 	/* APIDUO:coding-surface:BEGIN */
 	// 实例级只读门面（full / coding）与 coding 门面对外 origin；前端据此决定壳、路由白名单与落地页。

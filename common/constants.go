@@ -47,6 +47,11 @@ var SessionSecret = uuid.New().String()
 var CryptoSecret = uuid.New().String()
 var SessionCookieSecure = false
 
+/* APIDUO:coding-domain:BEGIN */
+var SessionCookieDomain string
+
+/* APIDUO:coding-domain:END */
+
 // DefaultLanguage is the DEFAULT_LANGUAGE environment variable: the language of
 // server log lines and of text for a reader who states no language: en, zh-CN
 // or zh-TW. English when empty.

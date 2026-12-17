@@ -1,0 +1,38 @@
+# ============================================================================
+# Coding Plan 独立实例（形态 A：独立实例 + 独立域名）
+#
+# 用法：
+#   cp app.env.example app.env   # 填入数据库/Redis/会话密钥后 chmod 600
+#   docker compose up -d
+#
+# 应用端口只绑 127.0.0.1，公网流量必须经 nginx（见 nginx/coding.example.com.conf）。
+# 数据库可复用外部 MySQL/Redis/ClickHouse（按 app.env 的 DSN 连接），也可另外起
+# 容器；本编排只负责应用本体，避免与宿主已有的基础设施重复。
+# ============================================================================
+services:
+  coding:
+    image: ghcr.io/apiduo/apiduo:latest
+    container_name: apiduo-coding
+    restart: unless-stopped
+    env_file:
+      - app.env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./data:/data
+      - ./logs:/app/logs
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/status | grep -q '\"success\":true' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"

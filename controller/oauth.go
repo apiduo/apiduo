@@ -65,7 +65,9 @@ func GenerateOAuthCode(c *gin.Context) {
 	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff}
 	bindingStarted := false
 	if request.Provider == "telegram" {
-		telegramFlow, err := oauth.NewTelegramOAuthFlow()
+		/* APIDUO:coding-domain:BEGIN */
+		telegramFlow, err := oauth.NewTelegramOAuthFlow(c)
+		/* APIDUO:coding-domain:END */
 		if err != nil {
 			writeSecurityOperationError(c, err)
 			return

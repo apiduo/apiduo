@@ -62,7 +62,11 @@ import {
   type CodingPlanDraft,
 } from '../lib/draft'
 import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
-import type { CodingPlanAdminPayload, CodingPlanView } from '../types'
+import type {
+  CodingPlanAdminPayload,
+  CodingPlanSiteBranding,
+  CodingPlanView,
+} from '../types'
 
 /** Stable empty list so memo dependencies do not change on every render. */
 const NO_PLANS: CodingPlanView[] = []
@@ -171,6 +175,8 @@ export function CodingPlanSettingsSection() {
   const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null)
   const [currencyDraft, setCurrencyDraft] =
     useState<CodingPlanCurrencySetting | null>(null)
+  const [brandingDraft, setBrandingDraft] =
+    useState<CodingPlanSiteBranding | null>(null)
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === selectedId) ?? plans[0] ?? null,
     [plans, selectedId]
@@ -222,6 +228,32 @@ export function CodingPlanSettingsSection() {
     displayNameError = t('Display name cannot be empty')
   } else if ([...displayNameValue.trim()].length > 40) {
     displayNameError = t('Display name must be 40 characters or fewer')
+  }
+
+  const savedBranding = data?.site_branding ?? { site_name: '', logo: '' }
+  const brandingValue = brandingDraft ?? savedBranding
+  const brandingDirty =
+    JSON.stringify({
+      site_name: brandingValue.site_name.trim(),
+      logo: brandingValue.logo.trim(),
+    }) !==
+    JSON.stringify({
+      site_name: savedBranding.site_name.trim(),
+      logo: savedBranding.logo.trim(),
+    })
+  let brandingError = ''
+  if ([...brandingValue.site_name.trim()].length > 40) {
+    brandingError = t('Site name must be 40 characters or fewer')
+  } else {
+    const logo = brandingValue.logo.trim()
+    const logoValid =
+      logo === '' ||
+      (logo.length <= 1024 &&
+        (/^https?:\/\//.test(logo) ||
+          (logo.startsWith('/') && !logo.startsWith('//'))))
+    if (!logoValid) {
+      brandingError = t('Logo URL must be an http(s) URL or start with /')
+    }
   }
 
   const savedCurrency = data?.display_currency ?? DEFAULT_CODING_PLAN_CURRENCY
@@ -322,6 +354,24 @@ export function CodingPlanSettingsSection() {
       })
       setCurrencyDraft(null)
       toast.success(t('Display currency saved'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+
+  const brandingMutation = useMutation({
+    mutationFn: (value: CodingPlanSiteBranding) =>
+      updateCodingPlanSettings({ site_branding: value }),
+    onSuccess: (result, value) => {
+      const saved = result.site_branding ?? value
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) => (current ? { ...current, site_branding: saved } : current)
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setBrandingDraft(null)
+      toast.success(t('Branding saved'))
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
@@ -581,6 +631,66 @@ export function CodingPlanSettingsSection() {
           {currencyError ? (
             <p className='text-destructive text-xs'>{currencyError}</p>
           ) : null}
+        </div>
+        <div className='flex flex-col gap-3 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label className='text-sm font-semibold'>
+              {t('Standalone site branding')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.'
+              )}
+            </p>
+          </div>
+          <div className='grid gap-3 sm:grid-cols-2'>
+            <div>
+              <Label htmlFor='coding-plan-site-name'>{t('Site name')}</Label>
+              <Input
+                id='coding-plan-site-name'
+                maxLength={40}
+                value={brandingValue.site_name}
+                onChange={(e) =>
+                  setBrandingDraft({
+                    ...brandingValue,
+                    site_name: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor='coding-plan-logo'>{t('Logo URL')}</Label>
+              <Input
+                id='coding-plan-logo'
+                placeholder='https://cdn.example.com/logo.png'
+                value={brandingValue.logo}
+                onChange={(e) =>
+                  setBrandingDraft({ ...brandingValue, logo: e.target.value })
+                }
+              />
+            </div>
+          </div>
+          {brandingError ? (
+            <p className='text-destructive text-xs'>{brandingError}</p>
+          ) : null}
+          <Button
+            type='button'
+            size='sm'
+            className='self-start'
+            disabled={
+              !brandingDirty ||
+              Boolean(brandingError) ||
+              brandingMutation.isPending
+            }
+            onClick={() =>
+              brandingMutation.mutate({
+                site_name: brandingValue.site_name.trim(),
+                logo: brandingValue.logo.trim(),
+              })
+            }
+          >
+            {brandingMutation.isPending ? t('Saving...') : t('Save branding')}
+          </Button>
         </div>
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <p className='text-muted-foreground max-w-prose text-sm'>

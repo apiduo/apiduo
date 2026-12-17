@@ -262,3 +262,49 @@
 - 独立门面（`APIDUO_SURFACE=coding`）：左侧霓虹导航四栏 + 安全与访问、点击切换 `?tab=tokens` 与高亮同步、概览/令牌表/安全页正常；移动端 390px 下顶栏菜单呼出抽屉、`overflowX=false`，点分栏切换并自动关闭抽屉；截图 `docs/apiduo/e2e-coding-surface-screens/console-sidebar/03-coding-shell-sidebar-overview.png`、`04-coding-shell-sidebar-security.png`、`05-coding-shell-mobile-drawer.png`。
 - 联合门面（`full`）：从侧栏进入 Token Plan 后侧栏显示「返回控制台 + TOKEN PLAN + 四个分栏」，顶栏主导航（主页 / 控制台 / 模型广场 …）原样保留；四栏切换 URL 与 `aria-current` 同步、概览与令牌表（页头与内容左缘 x 均为 272）正常；侧栏「返回控制台」与顶栏「控制台」都能回到 `/dashboard/overview` 并恢复全站侧栏；`390px` 视口下抽屉侧栏含同一组导航、页面内兜底分栏条显示且无横向溢出；截图同目录 `01-full-sidebar-overview.png`、`02-full-sidebar-tokens.png`。
 - 自动化：`bun run typecheck` 0 错；`oxlint` 0 error / 0 warning；`coding-plan + layout + sidebar + i18n + routes` 14 个测试文件 120 用例通过（新增 `coding-plan-sidebar.test.tsx`：钻取视图注册 / 返回控制台 / `?tab=` 切换与高亮）；`go run ./tools/markercheck` 通过（预算已登记 `sidebar-view-registry.ts` / `app-sidebar.tsx` 两处挂接，撤销上一轮 `app-header.tsx` / `authenticated-layout.tsx`）。
+
+## 13. 独立域名 A/B 形态落地（2026-12-18）
+
+> 需求：用户确认「独立页面以后可以单独搞个域名」，随后要求把形态 A（独立实例 + 独立域名）与形态 B（同实例双域名）都实现。部署模板与操作手册见 `deploy/coding/README.md`。
+
+### 13.1 形态 A（独立实例，已可用）
+
+- 同镜像 + `APIDUO_SURFACE=coding` + 独立 `SQL_DSN`/Redis/ClickHouse/渠道/支付；`APIDUO_CODING_PUBLIC_ORIGIN=https://<coding 域名>`。
+- `SESSION_COOKIE_SECURE=true` + `SESSION_COOKIE_TRUSTED_URL=https://<coding 域名>`；`server_address=https://<coding 域名>`（支付回跳、OAuth 回调、邮件链接的基址）。
+- 模板：`deploy/coding/a-standalone/{docker-compose.yml,app.env.example,nginx/coding.example.com.conf}`；首启 `/setup` 后直链 `/system-settings/site/coding-plan` 配档位、显示名、展示币种、独立门面品牌。
+- 换域名零代码：DNS/TLS + nginx + env（`APIDUO_CODING_PUBLIC_ORIGIN`、`SESSION_COOKIE_TRUSTED_URL`）+ `server_address` + 第三方回调登记。
+
+### 13.2 形态 B（同实例双域名，缺口已补齐）
+
+基础：`APIDUO_CODING_HOSTS=coding.example.com`（按请求 Host 命中 coding 门面，未知 Host 回落 full）+ `APIDUO_CODING_PUBLIC_ORIGIN=https://coding.example.com`。启动时校验：`APIDUO_CODING_HOSTS` 非空必须同时配置 `APIDUO_CODING_PUBLIC_ORIGIN`，否则 fail-fast。
+
+本轮补齐：
+
+1. **按请求 Host 的支付回跳与回调基址**（`controller/return_path.go`、`controller/apiduo_coding_plan.go` 及各支付入口）：
+   - `paymentReturnPath(c, suffix)` 按请求 Host 命中门面判断：coding 请求把 `/wallet*`、`/coding-plan/console*` 改写为 `/console*`，基址取 `CodingPublicOriginForRequest(c)`（`APIDUO_CODING_PUBLIC_ORIGIN` → `server_address` → 请求 scheme+host）；其它请求沿用 `server_address` + 原路径（`c == nil` 的旧测试/后台调用按实例级门面兼容）。
+   - `paymentCallbackBaseForRequest(c)`：coding 请求返回 coding 公开 origin；否则 `service.GetCallbackAddress()`（`CustomCallbackAddress` 或 `server_address`）。官方支付宝/微信订阅支付的 notify/return、Epay 订阅与钱包回调、Stripe/Creem/Waffo 等调用点全部改用请求感知基址；`subscriptionReturnPathForPlan(c, plan, status)` / `subscriptionOrderReturnPath(c, tradeNo, status)` 按请求 Host 返回对应域名与路径。
+   - 不新增数据库列/表：支付回调落在哪个域名由发起支付时的请求 Host 推导出的 notify/return URL 决定，回调请求自身 Host 继续推导门面。
+2. **OAuth redirect_uri 按请求 Host**（`oauth/redirect_origin.go` + `discord`/`oidc`/`generic`/`telegram`）：
+   - `RedirectBaseForRequest(c)`：coding 门面请求优先 `APIDUO_CODING_PUBLIC_ORIGIN`，其次 `server_address`，再回落请求 scheme+host；其它请求（含未配置 Host）一律 `server_address`，绝不接受任意 Host 头。
+   - Telegram flow 创建（`NewTelegramOAuthFlow(c)`）与 `ExchangeToken` 校验都按同一口径；前端仍用 `window.location.origin` 拼 `/oauth/<provider>`，因此各域名下 redirect_uri 与后端交换一致。
+3. **跨子域会话 Cookie（可选 `SESSION_COOKIE_DOMAIN`）**：
+   - `common/session_cookie.go` 解析并严格校验：可选前导点、小写域名、至少两级、仅合法标签、≤253 字符、拒绝 IP/localhost/端口/路径/通配符；配置该 env 必须 `SESSION_COOKIE_SECURE=true`；`APIDUO_CODING_HOSTS` 与 `SESSION_COOKIE_TRUSTED_URL` 的每个 host 必须等于该 domain 或为其子域（点边界，`evil-example.com` 不通过）。
+   - `service/auth_session.go` 在 refresh cookie 与 `new_api_has_session` hint cookie 的写入/清除上同步 `Domain`，其余属性（`HttpOnly`、`Secure`、`SameSite=Strict`、Path、MaxAge）保持不变；未配置时维持 host-only。
+   - 安全（OWASP Session Management / CSRF）：公共后缀与不受控父域禁止使用；`SessionCookieOriginGuard` 未放宽（同源或 `SESSION_COOKIE_TRUSTED_URL` 精确 https origin）；refresh 轮换/撤销逻辑未变。残余风险：same-site 子域共享 Cookie，需确保该父域下不存在不受控子域。
+4. **独立门面品牌覆盖**：
+   - `model/apiduo_coding_plan.go`：option `coding_plan_setting.site_branding`（JSON `{site_name, logo}`），`site_name` ≤40 字符，`logo` ≤1024 字符且空 / `http(s)://` / 单 `/` 开头（拒绝 `//` 协议相对地址），脏数据回落空。
+   - 管理接口 `GET /api/apiduo/admin/coding/plans` 与 `PUT /api/apiduo/admin/coding/settings` 读写 `site_branding`；`/api/status` 在请求 Host 命中 coding 门面时用非空的 `site_name`/`logo` 覆盖 `system_name`/`logo`，full 门面与主站不受影响。
+   - 前端配置页新增「独立门面品牌 / Standalone site branding」卡片（站点名称 + Logo URL，留空继承全局），7 语言 overlay 同步。
+5. **模板与手册**：`deploy/coding/README.md`（A/B 接入手册、验收命令、换域名、回滚、安全清单）与 `deploy/coding/a-standalone/*`、`deploy/coding/b-dual-host/*`（compose/env/nginx 双 vhost 模板）。
+
+### 13.3 形态 B 运维约束与残余风险
+
+- 双域名必须处于同一可控父域才能共享 Cookie（如 `main.example.com` + `coding.example.com`，`SESSION_COOKIE_DOMAIN=.example.com`）；跨可注册域（`a.com` + `b.com`）无法共享登录态，只能各自登录或改用形态 A。
+- 支付网关若做域名白名单：coding Host 发起支付的 notify/return URL 指向 `APIDUO_CODING_PUBLIC_ORIGIN`，需同时登记两个域名（或让网关接受两域名）；`CustomCallbackAddress` 只作用于 full 门面请求。
+- OAuth 提供商后台需登记两个域名的 `/oauth/<provider>` 回调；只支持单一回调地址的提供商只能在一个域名启用该登录方式。
+- 端口不得公网直连（仅 `127.0.0.1` 暴露给 nginx），否则 Host 头可被伪造（虽只影响自身渲染，仍属预期外输入）。
+
+### 13.4 验收
+
+- 自动化：`common`（surface、cookie domain 校验）、`service`（refresh/hint cookie Domain 属性）、`oauth`（RedirectBaseForRequest 多场景）、`model`（品牌配置校验/持久化）、`controller`（回跳与回调基址主机分流、管理设置、`/api/status` 按 Host 品牌覆盖）定向用例通过；前端 typecheck / oxlint / vitest（配置页品牌卡片 + i18n overlay）通过；`go run ./tools/markercheck` 通过。
+- 手工（本地容器，见交付记录）：双 Host 下 `/api/status` 的 `surface` / `system_name` / `logo` / `coding_public_origin` 随 Host 切换；回跳与回调 URL 按 Host 输出 coding/full 两套；品牌保存后 coding Host 生效、main Host 不变；`SESSION_COOKIE_DOMAIN` 下 Set-Cookie 带 Domain 属性；形态 A 仍通过既有 E2E 回归。

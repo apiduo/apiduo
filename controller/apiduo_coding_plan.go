@@ -168,26 +168,21 @@ func newCodingPlanVersion() string {
 //
 // Coding 计划订单回到控制台并携带结果标记（success/fail/pending）；历史普通
 // 计划订单继续回钱包页，避免旧订单的浏览器回跳落到已无人使用的页面结构。
-func subscriptionReturnPathForPlan(plan *model.SubscriptionPlan, status string) string {
+func subscriptionReturnPathForPlan(c *gin.Context, plan *model.SubscriptionPlan, status string) string {
 	if plan != nil && plan.CodingEnabled {
-		return paymentReturnPath("/coding-plan/console?pay=" + status)
+		return paymentReturnPath(c, "/coding-plan/console?pay="+status)
 	}
-	return paymentReturnPath("/wallet?pay=" + status)
+	return paymentReturnPath(c, "/wallet?pay="+status)
 }
-
-// subscriptionOrderReturnPath 按订单号反查计划后选择回跳地址。
-//
-// 订单号不存在（伪造请求或已被清理）或计划读取失败时一律回钱包页：
-// 回跳只是展示层路由，不参与支付状态判定。
-func subscriptionOrderReturnPath(tradeNo string, status string) string {
+func subscriptionOrderReturnPath(c *gin.Context, tradeNo string, status string) string {
 	if model.DB != nil && tradeNo != "" {
 		if order := model.GetSubscriptionOrderByTradeNo(tradeNo); order != nil {
 			if plan, err := model.GetSubscriptionPlanById(order.PlanId); err == nil {
-				return subscriptionReturnPathForPlan(plan, status)
+				return subscriptionReturnPathForPlan(c, plan, status)
 			}
 		}
 	}
-	return paymentReturnPath("/wallet?pay=" + status)
+	return paymentReturnPath(c, "/wallet?pay="+status)
 }
 
 // CodingPlanPublicView 是用户侧计划列表里的单档权益视图。
@@ -562,6 +557,7 @@ func AdminListCodingPlans(c *gin.Context) {
 		"enabled":          model.IsCodingPlanEnabled(),
 		"display_name":     model.GetCodingPlanDisplayName(),
 		"display_currency": model.GetCodingPlanCurrencySetting(),
+		"site_branding":    model.GetCodingPlanSiteBranding(),
 		"protocol_options": codingplan.AllProtocols,
 		"plans":            views,
 	})
@@ -571,6 +567,7 @@ type updateCodingPlanSettingsRequest struct {
 	Enabled         *bool                            `json:"enabled"`
 	DisplayName     *string                          `json:"display_name"`
 	DisplayCurrency *model.CodingPlanCurrencySetting `json:"display_currency"`
+	SiteBranding    *model.CodingPlanSiteBranding    `json:"site_branding"`
 }
 
 // AdminUpdateCodingPlanSettings 开关 Coding Plan、设置对外显示名与独立页面展示币种。
@@ -581,7 +578,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		return
 	}
 	var req updateCodingPlanSettingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil && req.DisplayCurrency == nil) {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil && req.DisplayCurrency == nil && req.SiteBranding == nil) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
@@ -597,6 +594,12 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 			return
 		}
 	}
+	if req.SiteBranding != nil {
+		if _, err := model.SetCodingPlanSiteBranding(*req.SiteBranding); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	if req.DisplayCurrency != nil {
 		if _, err := model.SetCodingPlanCurrencySetting(*req.DisplayCurrency); err != nil {
 			common.ApiError(c, err)
@@ -607,6 +610,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		"enabled":          model.IsCodingPlanEnabled(),
 		"display_name":     model.GetCodingPlanDisplayName(),
 		"display_currency": model.GetCodingPlanCurrencySetting(),
+		"site_branding":    model.GetCodingPlanSiteBranding(),
 	})
 }
 
