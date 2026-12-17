@@ -44,6 +44,7 @@ import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import { formatCodingPlanDuration, formatPlanPrice } from '../lib/format'
+import { useCodingSurface } from '../lib/surface'
 import type { CodingPlanPublicView } from '../types'
 
 interface CodingPlanPurchaseDialogProps {
@@ -61,6 +62,7 @@ interface CodingPlanPurchaseDialogProps {
 export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   const { t } = useTranslation()
   const displayName = useCodingPlanDisplayName()
+  const neon = useCodingSurface() === 'coding'
   const { currency } = useSystemConfig()
   const { topupInfo } = useTopupInfo()
   const [paying, setPaying] = useState(false)
@@ -244,7 +246,11 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('Purchase {{name}}', { name: displayName })}
-      contentClassName='max-sm:w-[calc(100vw-1.5rem)] sm:max-w-md'
+      contentClassName={
+        neon
+          ? 'cs-surface cs-dialog max-sm:w-[calc(100vw-1.5rem)] sm:max-w-md'
+          : 'max-sm:w-[calc(100vw-1.5rem)] sm:max-w-md'
+      }
       contentHeight='auto'
       bodyClassName='space-y-4'
     >

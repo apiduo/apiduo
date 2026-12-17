@@ -361,6 +361,13 @@ func InitResources() error {
 	// 加载环境变量
 	common.InitEnv()
 
+	/* APIDUO:coding-surface:BEGIN */
+	// 独立运营门面是实例级只读 env 配置；非法值在这里失败，不静默回退。
+	if err := common.InitApiduoSurface(); err != nil {
+		return err
+	}
+	/* APIDUO:coding-surface:END */
+
 	logger.SetupLogger()
 
 	// Initialize model settings

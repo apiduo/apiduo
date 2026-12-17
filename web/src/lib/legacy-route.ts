@@ -76,6 +76,14 @@ export function resolveLegacyRoute(rawHref: string): string | null {
     return buildTargetHref(chatID ? `/chat/${chatID}` : '/dashboard', source)
   }
 
+  /* APIDUO:coding-surface:BEGIN */
+  // `/console` 现在是 Coding Plan 控制台入口（full 门面在该路由内重定向到
+  // /coding-plan/console），不能再按旧版 console 链接重定向到 /dashboard；
+  // /console/* 的 legacy 映射保持不变。
+  if (pathname === '/console') {
+    return null
+  }
+  /* APIDUO:coding-surface:END */
   const target = legacyConsoleRoutes[pathname]
   if (target) return buildTargetHref(target, source)
   if (pathname.startsWith('/console/')) {

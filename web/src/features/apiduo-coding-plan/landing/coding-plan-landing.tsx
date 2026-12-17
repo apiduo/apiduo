@@ -1,0 +1,598 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useQuery } from '@tanstack/react-query'
+import {
+  Activity,
+  Check,
+  CreditCard,
+  RefreshCw,
+  ShieldCheck,
+  Zap,
+} from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { useSystemConfig } from '@/hooks/use-system-config'
+import { formatQuota } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
+
+import {
+  CODING_PLAN_LANDING_QUERY_KEY,
+  getCodingPlanLandingCatalog,
+} from '../api'
+import { useCodingPlanDisplayName } from '../lib/display-name'
+import {
+  formatCodingPlanDuration,
+  formatCodingWindowDuration,
+  formatPlanPrice,
+} from '../lib/format'
+import {
+  codingPlanPath,
+  useCodingPublicOrigin,
+  useCodingSurface,
+} from '../lib/surface'
+import type { CodingPlanLandingPlan } from '../types'
+
+import './coding-plan-landing.css'
+
+const TOOLS = [
+  { name: 'Claude Code', color: '#d97757' },
+  { name: 'Codex CLI', color: '#10a37f' },
+  { name: 'Cursor', color: '#9aa0c3' },
+  { name: 'Cline', color: '#4ed3fb' },
+  { name: 'Roo Code', color: '#7c5cff' },
+  { name: 'Trae', color: '#00b4d8' },
+  { name: 'CodeBuddy', color: '#f5a623' },
+  { name: 'Qoder', color: '#47e27c' },
+  { name: 'Windsurf', color: '#4a9eff' },
+  { name: 'OpenCode', color: '#ff5c8a' },
+]
+
+function LandingNav(props: { consolePath: string; authenticated: boolean }) {
+  const { t } = useTranslation()
+  const { systemName, logo } = useSystemConfig()
+  const displayName = useCodingPlanDisplayName()
+
+  return (
+    <nav className='cpl-nav'>
+      <div className='cpl-nav-in'>
+        <a href='/' className='cpl-brand'>
+          <span className='cpl-brand-mark'>
+            {logo ? <img src={logo} alt='' /> : 'a·'}
+          </span>
+          <span>{systemName}</span>
+          <span className='cpl-grad-text'>{displayName}</span>
+        </a>
+        <div className='cpl-nav-links'>
+          <a href='#models'>{t('Models')}</a>
+          <a href='#pricing'>{t('Pricing')}</a>
+          <a href='#quick-start'>{t('Quick Start')}</a>
+          <a href='#faq'>{t('FAQ')}</a>
+        </div>
+        <div className='cpl-nav-right'>
+          {props.authenticated ? (
+            <a href={props.consolePath} className='cpl-btn cpl-btn-solid'>
+              {t('Console')}
+            </a>
+          ) : (
+            <>
+              <a href='/sign-in' className='cpl-nav-login'>
+                {t('Sign in')}
+              </a>
+              <a href='#pricing' className='cpl-btn cpl-btn-solid'>
+                {t('Get started')}
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+    </nav>
+  )
+}
+
+function PlanCard(props: {
+  plan: CodingPlanLandingPlan
+  featured: boolean
+  ctaHref: string
+}) {
+  const { t } = useTranslation()
+  const { plan, featured } = props
+  const shortWindowSeconds = plan.coding_window_short_seconds
+  const longWindowSeconds = plan.coding_window_long_seconds
+
+  return (
+    <div className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}`}>
+      {featured ? (
+        <div className='cpl-plan-tag'>{t('Most popular')}</div>
+      ) : null}
+      <div className='cpl-plan-inner'>
+        <div className='cpl-plan-name'>{plan.title}</div>
+        {plan.subtitle ? (
+          <div className='cpl-plan-sub'>{plan.subtitle}</div>
+        ) : null}
+        <div className='cpl-price'>
+          <span className='cpl-price-num'>
+            {formatPlanPrice(plan.price_amount)}
+          </span>
+          <span className='cpl-price-per'>
+            / {formatCodingPlanDuration(plan, t)}
+          </span>
+        </div>
+        <div className='cpl-price-note'>
+          {t('One-time purchase, no auto-renewal')}
+        </div>
+        <ul className='cpl-feats'>
+          <li>
+            <Check aria-hidden='true' />
+            <span>
+              {t('Monthly quota')}: <b>{formatQuota(plan.total_amount)}</b>
+            </span>
+          </li>
+          <li>
+            <Check aria-hidden='true' />
+            <span>
+              {t('Short window quota')} (
+              {formatCodingWindowDuration(shortWindowSeconds, t)}):{' '}
+              <b>{formatQuota(plan.coding_window_5h_quota)}</b>
+            </span>
+          </li>
+          <li>
+            <Check aria-hidden='true' />
+            <span>
+              {t('Long window quota')} (
+              {formatCodingWindowDuration(longWindowSeconds, t)}):{' '}
+              <b>{formatQuota(plan.coding_window_week_quota)}</b>
+            </span>
+          </li>
+          <li>
+            <Check aria-hidden='true' />
+            <span>
+              {t('Concurrency limit')}: <b>{plan.coding_concurrency_limit}</b>
+            </span>
+          </li>
+          <li>
+            <Check aria-hidden='true' />
+            <span>
+              {t('Token limit')}: <b>{plan.coding_token_limit}</b>
+            </span>
+          </li>
+          {plan.coding_reset_limit > 0 ? (
+            <li>
+              <Check aria-hidden='true' />
+              <span>
+                {t('Included resets')}: <b>{plan.coding_reset_limit}</b>
+              </span>
+            </li>
+          ) : null}
+        </ul>
+        <div className='cpl-plan-group'>
+          <span>{t('Protocols')}</span>
+          <div className='cpl-tags'>
+            {plan.coding_protocols.map((protocol) => (
+              <span key={protocol} className='cpl-tag'>
+                {protocol}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className='cpl-plan-group'>
+          <span>{t('Models')}</span>
+          <div className='cpl-tags'>
+            {plan.coding_model_prefixes.map((prefix) => (
+              <span key={prefix} className='cpl-tag'>
+                {prefix}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className='cpl-plan-cta'>
+          <a
+            href={props.ctaHref}
+            className={`cpl-btn ${featured ? 'cpl-btn-solid' : 'cpl-btn-ghost'}`}
+          >
+            {t('Subscribe Now')}
+          </a>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function LandingBrand(props: { displayName: string }) {
+  const { systemName } = useSystemConfig()
+  return (
+    <>
+      {systemName} <span className='cpl-grad-text'>{props.displayName}</span>
+    </>
+  )
+}
+
+export function CodingPlanLanding() {
+  const { t } = useTranslation()
+  const surface = useCodingSurface()
+  const fallbackDisplayName = useCodingPlanDisplayName()
+  const publicOrigin = useCodingPublicOrigin()
+  const user = useAuthStore((state) => state.auth.user)
+  const catalogQuery = useQuery({
+    queryKey: CODING_PLAN_LANDING_QUERY_KEY,
+    queryFn: getCodingPlanLandingCatalog,
+  })
+  const displayName = catalogQuery.data?.display_name || fallbackDisplayName
+  const plans = catalogQuery.data?.plans ?? []
+  const enabled = catalogQuery.data?.enabled ?? false
+  const consolePath = codingPlanPath(surface, 'console')
+  const ctaHref = user
+    ? consolePath
+    : `/sign-in?redirect=${encodeURIComponent(consolePath)}`
+  const featuredIndex = plans.length > 1 ? 1 : -1
+  const modelWall = [
+    ...new Set(plans.flatMap((plan) => plan.coding_model_prefixes)),
+  ]
+  const baseV1 = `${publicOrigin.replace(/\/+$/, '')}/v1`
+
+  let pricingContent: ReactNode
+  if (catalogQuery.isLoading) {
+    pricingContent = <div className='cpl-state'>{t('Loading...')}</div>
+  } else if (catalogQuery.isError) {
+    pricingContent = (
+      <div className='cpl-state'>
+        <strong>{t('Failed to load plans')}</strong>
+        <button
+          type='button'
+          className='cpl-btn cpl-btn-ghost'
+          onClick={() => void catalogQuery.refetch()}
+        >
+          <RefreshCw size={14} />
+          {t('Retry')}
+        </button>
+      </div>
+    )
+  } else if (enabled && plans.length > 0) {
+    pricingContent = (
+      <div className='cpl-plans'>
+        {plans.map((plan, index) => (
+          <PlanCard
+            key={plan.id}
+            plan={plan}
+            featured={index === featuredIndex}
+            ctaHref={ctaHref}
+          />
+        ))}
+      </div>
+    )
+  } else {
+    pricingContent = (
+      <div className='cpl-state'>
+        <strong>{t('Plans are not on sale right now.')}</strong>
+        {t('Please check back later.')}
+      </div>
+    )
+  }
+
+  return (
+    <div className='cpl-root'>
+      <div className='cpl-aurora' aria-hidden='true' />
+      <div className='cpl-grid' aria-hidden='true' />
+      <LandingNav consolePath={consolePath} authenticated={Boolean(user)} />
+      <main className='cpl-main'>
+        <section className='cpl-hero'>
+          <div className='cpl-chip'>
+            <span className='cpl-chip-dot' />
+            {t(
+              'Claude Code · Codex CLI · Cursor · Dedicated sk-coding- tokens'
+            )}
+          </div>
+          <h1>
+            <span className='cpl-grad-text'>{t('One Key')}</span>
+            <br />
+            {t('for every coding model in your subscription')}
+          </h1>
+          <p className='cpl-lead'>
+            {t(
+              'Flat monthly fee, flexible quota windows and concurrency — plug directly into Claude Code, Codex CLI and Cursor. Create a token in seconds and make your first call in minutes.'
+            )}
+          </p>
+          <div className='cpl-hero-cta'>
+            <a href='#pricing' className='cpl-btn cpl-btn-solid'>
+              {t('View plans')}
+            </a>
+            <a href={ctaHref} className='cpl-btn cpl-btn-ghost'>
+              {user ? t('Open console') : t('Sign in')} →
+            </a>
+          </div>
+
+          <div className='cpl-term' aria-label={t('Client setup example')}>
+            <div className='cpl-term-bar'>
+              <i style={{ background: '#ff5f57' }} />
+              <i style={{ background: '#febc2e' }} />
+              <i style={{ background: '#28c840' }} />
+              <span className='cpl-term-label'>claude code</span>
+            </div>
+            <div className='cpl-term-body'>
+              <div className='cpl-term-comment'>
+                # {t('One config, every model in your plan')}
+              </div>
+              <div>
+                <span className='cpl-term-k'>export</span> ANTHROPIC_BASE_URL=
+                <span className='cpl-term-c'>{baseV1}</span>
+              </div>
+              <div>
+                <span className='cpl-term-k'>export</span> ANTHROPIC_AUTH_TOKEN=
+                <span className='cpl-term-c'>sk-coding-••••••••</span>
+              </div>
+              <div>
+                <span className='cpl-term-g'>✓</span> {t('Connected')} ·
+                claude-sonnet-4-5 <span className='cpl-cursor' />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className='cpl-tools' aria-label={t('Supported coding tools')}>
+          <p className='cpl-tools-label'>
+            {t('Works with the coding tools you already use')}
+          </p>
+          <div className='cpl-tools-row'>
+            {TOOLS.map((tool) => (
+              <span key={tool.name} className='cpl-tool'>
+                <span
+                  className='cpl-tool-dot'
+                  style={{ background: tool.color }}
+                />
+                {tool.name}
+              </span>
+            ))}
+          </div>
+        </section>
+
+        <section className='cpl-sec' id='pricing'>
+          <div className='cpl-sec-label'>Pricing</div>
+          <h2>{t('Simple, transparent plans')}</h2>
+          <p className='cpl-sec-sub'>
+            {t(
+              'Requests are metered into quota at public list prices, not per call. Monthly quota, short rolling window and long window apply together: requests stop when exhausted and never fall back to your wallet.'
+            )}
+          </p>
+          {pricingContent}
+          <p className='cpl-price-note' style={{ marginTop: 18 }}>
+            {t('One-time purchase, no auto-renewal')} ·{' '}
+            {t('Refund terms follow the published policy')}
+          </p>
+        </section>
+
+        <section className='cpl-sec' id='models'>
+          <div className='cpl-sec-label'>Models</div>
+          <h2>{t('Allowlisted models, one endpoint')}</h2>
+          <p className='cpl-sec-sub'>
+            {t(
+              'The allowlist is snapshotted into each subscription at purchase time: editing a plan later only affects new purchases. Requests outside the allowlist never consume your plan quota.'
+            )}
+          </p>
+          {modelWall.length > 0 ? (
+            <div
+              className='cpl-tools-row'
+              style={{ justifyContent: 'flex-start' }}
+            >
+              {modelWall.map((prefix) => (
+                <span key={prefix} className='cpl-tag'>
+                  {prefix}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className='cpl-state'>
+              {t('Plans are not on sale right now.')}
+            </div>
+          )}
+        </section>
+
+        <section className='cpl-sec'>
+          <div className='cpl-sec-label'>Why it works</div>
+          <h2>{t('Built for predictable coding usage')}</h2>
+          <div className='cpl-cards'>
+            <div className='cpl-card'>
+              <span className='cpl-card-ic'>
+                <ShieldCheck size={18} />
+              </span>
+              <h4>{t('Snapshot at purchase')}</h4>
+              <p>
+                {t(
+                  'Allowlist, protocols, windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.'
+                )}
+              </p>
+            </div>
+            <div className='cpl-card'>
+              <span className='cpl-card-ic'>
+                <Activity size={18} />
+              </span>
+              <h4>{t('Traceable usage')}</h4>
+              <p>
+                {t(
+                  'Every request is pre-charged, settled or refunded with quota, window and concurrency occupancy visible. Models and channels are not silently rewritten.'
+                )}
+              </p>
+            </div>
+            <div className='cpl-card'>
+              <span className='cpl-card-ic'>
+                <Zap size={18} />
+              </span>
+              <h4>{t('Stop on exhaustion, no wallet fallback')}</h4>
+              <p>
+                {t(
+                  'When quota is exhausted requests are rejected with 403; window or concurrency limits return 429 with a retry hint. Wallet overflow is always disabled.'
+                )}
+              </p>
+            </div>
+            <div className='cpl-card'>
+              <span className='cpl-card-ic'>
+                <CreditCard size={18} />
+              </span>
+              <h4>{t('Revocable tokens, clear terms')}</h4>
+              <p>
+                {t(
+                  'One-time purchase with no auto-renewal. Dedicated tokens can be revoked instantly; refund terms follow the published policy.'
+                )}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className='cpl-sec' id='quick-start'>
+          <div className='cpl-sec-label'>Quick Start</div>
+          <h2>{t('Finish your first call in three minutes')}</h2>
+          <p className='cpl-sec-sub'>
+            {t('Tighten the path from payment to first successful request.')}
+          </p>
+          <div className='cpl-cards'>
+            <div className='cpl-card'>
+              <div className='cpl-step-num'>01</div>
+              <h4>{t('Subscribe and create a token')}</h4>
+              <p>
+                {t(
+                  'Pick a plan and pay; create a dedicated sk-coding- token in the console and copy it while it is shown once.'
+                )}
+              </p>
+            </div>
+            <div className='cpl-card'>
+              <div className='cpl-step-num'>02</div>
+              <h4>{t('Configure your client')}</h4>
+              <p>
+                {t(
+                  'Set ANTHROPIC_BASE_URL for Claude Code, OPENAI_BASE_URL for Codex CLI, or use /v1/chat/completions with Cursor and other tools.'
+                )}
+              </p>
+            </div>
+            <div className='cpl-card'>
+              <div className='cpl-step-num'>03</div>
+              <h4>{t('Start coding')}</h4>
+              <p>
+                {t(
+                  'Use the tools as usual; monthly quota, rolling windows, concurrency and token counts update live in the console.'
+                )}
+              </p>
+            </div>
+            <div className='cpl-card'>
+              <div className='cpl-step-num'>04</div>
+              <h4>{t('Understand limit errors')}</h4>
+              <p>
+                {t(
+                  '403 means quota exhausted, model not allowlisted or subscription inactive; 429 means a rolling window or concurrency slot is full.'
+                )}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className='cpl-faq' id='faq'>
+          <div className='cpl-sec-label'>FAQ</div>
+          <h2>{t('Frequently asked questions')}</h2>
+          <details open>
+            <summary>
+              {t('How is this different from a regular API key?')}
+            </summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'Regular API keys bill the wallet per request. A plan is a dedicated subscription with sk-coding- tokens, limited to allowlisted models and coding protocols, with its own monthly quota, rolling windows and concurrency slots. A plan never falls back to your wallet.'
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>{t('Which coding tools are supported?')}</summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'Claude Code, Codex CLI, Cursor, Cline, Roo Code, Trae, Windsurf, OpenCode and other tools that speak the supported protocols. Check each client version for exact settings.'
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>{t('How does quota work?')}</summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with two rolling windows; every plan card lists its exact limits.'
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>{t('What happens when I reach a limit?')}</summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'Monthly quota exhaustion returns 403; a full rolling window or concurrency slot returns 429 with Retry-After. Requests are never queued, downgraded or charged to your wallet.'
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>{t('Can I revoke a token?')}</summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'Yes. Dedicated tokens can be revoked or suspended at any time in the console; new requests using that token are rejected immediately.'
+              )}
+            </div>
+          </details>
+        </section>
+
+        <section className='cpl-cta'>
+          <div className='cpl-cta-in'>
+            <h2>{t('Ready to stop worrying about per-token bills?')}</h2>
+            <p>{t('Pick a plan, get a token and start coding in minutes.')}</p>
+            <a href={ctaHref} className='cpl-btn cpl-btn-solid'>
+              {t('Get started')} →
+            </a>
+          </div>
+        </section>
+      </main>
+
+      <footer className='cpl-footer'>
+        <div className='cpl-footer-in'>
+          <div>
+            <div className='cpl-footer-brand'>
+              <LandingBrand displayName={displayName} />
+            </div>
+            <div className='cpl-footer-desc'>
+              {t('One key for every coding model in your plan')}
+            </div>
+          </div>
+          <div className='cpl-footer-links'>
+            <div className='cpl-footer-col'>
+              <div className='cpl-footer-col-title'>{t('Product')}</div>
+              <a href='#pricing'>{t('Pricing')}</a>
+              <a href='#models'>{t('Models')}</a>
+              <a href='#quick-start'>{t('Quick Start')}</a>
+            </div>
+            <div className='cpl-footer-col'>
+              <div className='cpl-footer-col-title'>{t('Support')}</div>
+              <a href='#faq'>{t('FAQ')}</a>
+            </div>
+            <div className='cpl-footer-col'>
+              <div className='cpl-footer-col-title'>{t('Legal')}</div>
+              <a href='/user-agreement'>{t('User Agreement')}</a>
+              <a href='/privacy-policy'>{t('Privacy Policy')}</a>
+            </div>
+          </div>
+        </div>
+        <div className='cpl-footer-legal'>
+          <span>
+            © {new Date().getFullYear()}{' '}
+            <LandingBrand displayName={displayName} />
+          </span>
+          <span>{t('Dedicated subscription for coding agents.')}</span>
+        </div>
+      </footer>
+    </div>
+  )
+}

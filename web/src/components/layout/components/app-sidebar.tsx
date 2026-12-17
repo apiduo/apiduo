@@ -23,6 +23,10 @@ import { useLayout } from '@/context/layout-provider'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
 
+/* APIDUO:coding-plan-sidebar:BEGIN */
+import { CODING_PLAN_VIEW_ID } from '@/features/apiduo-coding-plan/lib/sidebar-view'
+import { CodingPlanSidebarNav } from '@/features/apiduo-coding-plan/standalone/coding-plan-sidebar'
+/* APIDUO:coding-plan-sidebar:END */
 import { NavGroup } from './nav-group'
 import { SidebarViewHeader } from './sidebar-view-header'
 
@@ -64,9 +68,15 @@ export function AppSidebar() {
             transition={MOTION_TRANSITION.fast}
             className='flex flex-col'
           >
-            {navGroups.map((props) => (
-              <NavGroup key={props.id || props.title} {...props} />
-            ))}
+            {/* APIDUO:coding-plan-sidebar:BEGIN */}
+            {view?.id === CODING_PLAN_VIEW_ID ? (
+              <CodingPlanSidebarNav />
+            ) : (
+              navGroups.map((props) => (
+                <NavGroup key={props.id || props.title} {...props} />
+              ))
+            )}
+            {/* APIDUO:coding-plan-sidebar:END */}
           </motion.div>
         </AnimatePresence>
       </SidebarContent>

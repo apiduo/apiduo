@@ -217,3 +217,33 @@ export type CodingPlanTokenUpdatePayload = {
   protocols?: string[]
   status?: string
 }
+
+/** 匿名落地页可见的公开档位（与 controller.CodingPlanLandingView 一一对应）。 */
+export type CodingPlanLandingPlan = {
+  id: number
+  title: string
+  subtitle: string
+  price_amount: number
+  currency: string
+  total_amount: number
+  sort_order: number
+  coding_protocols: string[]
+  coding_model_prefixes: string[]
+  coding_window_5h_quota: number
+  coding_window_week_quota: number
+  coding_window_short_seconds: number
+  coding_window_long_seconds: number
+  coding_concurrency_limit: number
+  coding_token_limit: number
+  coding_reset_limit: number
+  duration_unit: string
+  duration_value: number
+  custom_seconds: number
+}
+
+/** GET /api/apiduo/coding-plans/public 的返回体。 */
+export type CodingPlanLandingPayload = {
+  enabled: boolean
+  display_name: string
+  plans: CodingPlanLandingPlan[]
+}

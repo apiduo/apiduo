@@ -1,5 +1,8 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
+/* APIDUO:coding-surface:BEGIN */
+import { defaultAuthenticatedPath } from '@/features/apiduo-coding-plan/lib/surface'
+/* APIDUO:coding-surface:END */
 // APIDUO:signup-guard:BEGIN
 import { ApiduoSignUp } from '@/features/apiduo-login/sign-up-guard'
 // APIDUO:signup-guard:END
@@ -15,8 +18,11 @@ export const Route = createFileRoute('/(auth)/sign-up')({
     const { auth } = useAuthStore.getState()
 
     // 如果已经有用户信息，说明已登录，注册页对其无意义，跳转到 dashboard
+    /* APIDUO:coding-surface:BEGIN */
+    // coding 门面默认落点为 /console，full 门面维持 /dashboard。
     if (auth.user) {
-      throw redirect({ to: '/dashboard' })
+      throw redirect({ href: defaultAuthenticatedPath(), replace: true })
     }
+    /* APIDUO:coding-surface:END */
   },
 })

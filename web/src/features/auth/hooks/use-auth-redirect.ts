@@ -20,6 +20,9 @@ import { useNavigate } from '@tanstack/react-router'
 import i18n from 'i18next'
 import { useCallback, useEffect, useRef } from 'react'
 
+/* APIDUO:coding-surface:BEGIN */
+import { defaultAuthenticatedPath } from '@/features/apiduo-coding-plan/lib/surface'
+/* APIDUO:coding-surface:END */
 import {
   getSavedLanguage,
   sanitizeAuthRedirect,
@@ -63,8 +66,12 @@ export function useAuthRedirect() {
         await i18n.changeLanguage(savedLang)
       }
 
+      /* APIDUO:coding-surface:BEGIN */
+      // coding 门面登录后默认回 /console，full 门面维持 /dashboard。
       const targetPath =
-        sanitizeAuthRedirect(redirectTo, window.location.origin) ?? '/dashboard'
+        sanitizeAuthRedirect(redirectTo, window.location.origin) ??
+        defaultAuthenticatedPath()
+      /* APIDUO:coding-surface:END */
       await navigate({ href: targetPath, replace: true })
     },
     [navigate, sessionID]

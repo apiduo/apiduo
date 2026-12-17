@@ -16,6 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:coding-plan-sidebar:BEGIN */
+import { CODING_PLAN_VIEW } from '@/features/apiduo-coding-plan/lib/sidebar-view'
+/* APIDUO:coding-plan-sidebar:END */
 import { SYSTEM_SETTINGS_VIEW } from '../config/system-settings.config'
 import type { SidebarView } from '../types'
 
@@ -28,7 +31,12 @@ import type { SidebarView } from '../types'
  *
  * Match priority is array order; the first matching `pathPattern` wins.
  */
-const SIDEBAR_VIEWS: readonly SidebarView[] = [SYSTEM_SETTINGS_VIEW]
+/* APIDUO:coding-plan-sidebar:BEGIN */
+const SIDEBAR_VIEWS: readonly SidebarView[] = [
+  SYSTEM_SETTINGS_VIEW,
+  CODING_PLAN_VIEW,
+]
+/* APIDUO:coding-plan-sidebar:END */
 
 /**
  * Resolve the active nested view for the given path.

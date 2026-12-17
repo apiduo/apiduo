@@ -267,6 +267,9 @@ func registerApiduoModelCatalog(g *gin.RouterGroup) {
 // 计划本身仍是 SubscriptionPlan 行，下单与支付继续走 /api/subscription/*，
 // 这里只读写 Coding 专属字段与全局开关，不改上游路由。
 func registerApiduoCodingPlan(g *gin.RouterGroup) {
+	// 匿名落地页看价接口：不挂 UserAuth，不登记 PAT scope；沿用全局限流 + 禁缓存。
+	g.GET("/apiduo/coding-plans/public", middleware.DisableCache(), controller.UserListPublicCodingPlans)
+
 	// 用户侧：登录后可读在售档位与自己生效中的订阅快照，并管理专用令牌（sk-coding-*）。
 	userRoute := g.Group("/apiduo")
 	userRoute.Use(middleware.DisableCache(), middleware.UserAuth())

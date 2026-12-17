@@ -1,6 +1,8 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { AuthenticatedLayout } from '@/components/layout'
+/* APIDUO:coding-surface:BEGIN */
+import { AuthenticatedSurfaceLayout } from '@/features/apiduo-coding-plan/standalone/authenticated-surface-layout'
+/* APIDUO:coding-surface:END */
 import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -21,5 +23,7 @@ export const Route = createFileRoute('/_authenticated')({
       })
     }
   },
-  component: AuthenticatedLayout,
+  /* APIDUO:coding-surface:BEGIN */
+  component: AuthenticatedSurfaceLayout,
+  /* APIDUO:coding-surface:END */
 })

@@ -216,3 +216,49 @@
   2. §10.2 的六条分组闸门作为 P1 起步的必做项：Coding 令牌固定 `group=coding`（独立于 `users.group`，不用 `UpgradeGroup` 开通权益）、禁 `CrossGroupRetry`/`AutoGroups`/空组回落、`coding` 渠道组缺失时 fail closed、订阅额度与组倍率解耦（`coding` 组倍率必须为 1 或订阅计费忽略倍率）、白名单只靠订阅快照、旁路（固定渠道/任务插件）同样继承组约束。
   3. 第一个切片为**专用令牌生命周期**（`sk-coding-*` 生成/哈希/一次性明文/绑定订阅/令牌数上限/吊销/暂停/过期/收窄协议），随后是身份接入与分组约束、预扣闸门（协议、模型、5h、周、并发）、购买接线与结算退款。
   4. 方案 D（同实例 + 单域极简子站）与 §9 其余待拍板项（品牌、单模型价目页、匿名计划接口路径）**留待 B 验证后再定**。
+
+## 12. 控制台信息架构与独立视觉（2026-12-18 落地）
+
+> 需求：用户先要求「优化下页面布局 可以参考成熟产品比如智谱」，随后明确「独立页面为啥不炫酷一些 风格可以跟 apiduo 完全不一样」。本节记录落地形态。
+
+### 12.1 信息架构（两个门面共用 `CodingPlanConsole`）
+
+| 分栏 | 内容 | 说明 |
+|---|---|---|
+| 套餐概览 | 套餐状态条（名称 / 生效徽标 / 有效期 / 快照说明）+ 四张同权额度卡（月额度、短窗口、长窗口、并发上限）+ 重置条（仅 `reset_total > 0`）+ 协议/模型标签 | 用量 ≥90% 进度条转警示红；并发 ≤12 时画槽位格；空态给占位卡并直接接在售套餐 |
+| API 令牌 | 令牌表（名称+创建时间 / 掩码 / 状态 / 协议 / 最近使用 / 操作）；「创建令牌」弹窗（只有令牌名称；多订阅时多一个订阅选择）；一次性明文弹窗；吊销确认 | 创建时不再让用户选协议：留空由服务端按订阅快照授予全部支持协议；最近使用与创建时间精确到分钟 |
+| 接入指南 | Base URL 置顶可复制；Claude Code / Codex CLI 两张命令卡各自可复制；支持协议路径；`sk-coding-` 使用提示 | Base URL 取 `coding_public_origin` |
+| 套餐与续费 | 在售档位卡片网格（价格 / 周期 / 月额度 / 双窗口 / 并发 / 令牌 / 重置 / 协议 / 模型 / 立即订阅） | 第二个档位高亮推荐；限购展示计数 |
+
+- **联合门面（full）：分栏放在 apiduo 侧边栏，采用与「系统设置」同一套钻取视图（Vercel/Cloudflare drill-in）**。从侧栏「Token Plan」入口进入 `/coding-plan/console` 后，侧边栏整列换成该工作区的上下文导航：顶部「← 返回控制台」（`SidebarViewHeader`，指向 `/dashboard/overview`），下方一组四个分栏（套餐概览 / API 令牌 / 接入指南 / 套餐与续费），由 `CodingPlanSidebarNav` 自绘；**顶栏主导航（主页 / 控制台 / 模型广场 …）保持原样**，随时可以回到主控制台。侧栏常驻（`≥768px`）；`<768px` 收成抽屉（顶栏 Toggle Sidebar 打开后仍是同一组导航），页面内显示横向可滚兜底分栏条 `.cs-fallback-tabs`。
+- **独立门面（coding）：同样有左侧霓虹导航**（`CodingShellSidebar`，`standalone/coding-shell-sidebar.tsx`）。桌面端（`≥1024px`）在极简壳内左侧常驻 252px 霓虹侧栏：顶部品牌区（点击回落地页 `/`），`TOKEN PLAN` 分组四个分栏（套餐概览 / API 令牌 / 接入指南 / 套餐与续费），`个人` 分组放「安全与访问」；`<1024px` 侧栏收成左侧抽屉，由玻璃顶栏左端的菜单按钮呼出（点导航项 / 遮罩 / Esc 关闭）。顶栏左侧展示当前页标题（`Token Plan` / `安全与访问`），右侧保留 LIVE、语言切换与头像菜单。此前独立门面放在顶栏的胶囊分栏（`CodingPlanTopTabs`）已移除，页面内兜底分栏也不再显示。
+- 分栏状态写入 `?tab=overview|tokens|guide|plans`（overview 省略），侧栏 / 顶栏 / 兜底条与页面共用 `lib/console-tab.ts`（`useSyncExternalStore` + 自定义事件，刷新 / 前进后退保持）；侧栏项是真实 `<a href>`（新标签页可直开），普通左键拦截走 `setCodingPlanTab` 无刷新切换。
+- 上一轮「顶栏导航位替换为四个分栏 + 隐藏主导航侧栏」的做法已废弃：它让用户无法从页面回到主控制台，也丢掉了全站导航；分栏回到侧边栏后，顶栏「控制台」与侧栏「返回控制台」两个出口都在。
+- 页头与内容列同宽对齐：`SectionPageLayout` 页头在控制台根节点之外，由 CSS `main:has(.cs-console-root) > div:first-child { max-width: 1312px; margin-inline: auto; padding-inline: 12px/16px }` 让标题与 80rem 内容列左缘对齐（否则宽屏下标题贴主区左缘、内容居中会错位 60px+）。
+- 含两类门面：coding 门面 `/console`、full 门面 `/coding-plan/console`。
+
+### 12.1.1 从主页进入 Token Plan
+
+- **联合门面（full）**：`/api/status` 新增 `coding_plan_enabled`（仍复用 `coding_plan_display_name` 块），前端 `status-query` 映射为 `systemConfig.codingPlanEnabled`。全局订阅套餐开关开启时，`useTopNavLinks` 在主导航「控制台」之后插入一项 —— 标题取配置的显示名（默认 `Token Plan`），**登录用户直达 `/coding-plan/console` 工作区，匿名访客先到 `/coding-plan` 落地页**（落地页 CTA 再引导登录/控制台）；开关关闭时不展示该入口。顶栏 `PublicHeader`（主页 / 落地页）与 `AppHeader`（控制台内页）共用这份链接列表，因此两处同时出现。
+- **独立门面（coding）**：`/` 本身就是落地页，已登录的顶栏 / 侧栏品牌与 CTA 直达 `/console`；无需额外顶栏入口。
+
+### 12.2 双主题视觉体系（`features/apiduo-coding-plan/standalone/coding-surface.css`）
+
+同一套 `cs-*` 结构类按门面分流两套皮肤，**深色霓虹只属于独立门面**，嵌在 apiduo 控制台里的联合门面跟随主站明暗主题：
+
+| 门面 | 根节点类 | 视觉 |
+|---|---|---|
+| coding（独立运营） | `.cs-surface` | 深空底 `#05060D` + 主渐变 `#7C5CFF → #4ED3FB → #47E27C`；极光/网格画布、玻璃顶栏（品牌渐变块 + `LIVE` 呼吸点 + 胶囊导航、无主题切换）、渐变描边状态条、四张额度卡各自色相辉光、渐变主按钮、深色弹窗 |
+| full（联合运营） | `.cs-plain` | 不改任何主题变量，全部回落到 apiduo 的 `--card / --border / --primary / --muted / --success / --warning / --destructive`，随用户主题（浅色/深色）自动切换；卡片、标签、进度条、表格、状态徽标与 `Card`/`Badge`/`Table` 一致；主按钮回主色、无渐变无辉光 |
+
+- `.cs-surface` 覆盖 Tailwind 主题变量让共享 `Button`、`Dialog`、`Table`、`Input`、`Checkbox` 自动换装，不 fork 组件；`.cs-plain` 的覆盖规则追加在文件尾部，按 CSS 级联覆盖掉霓虹声明（卸载层样式优先于 Tailwind utilities 层）。
+- **弹窗在 body portal 里，不继承根节点主题类**：`CodingPlanTokensCard`、`CodingPlanPurchaseDialog`、重置确认框按 `useCodingSurface()` 决定是否把 `cs-surface cs-dialog` / `cs-btn-glow` / `cs-token-plaintext` 传给弹窗；full 门面走默认 Dialog 样式。
+- 标题与主按钮位于 `SectionPageLayout` 头部（在控制台根节点之外），由 `CodingPlanConsole` 按门面决定是否加 `.cs-title` / `.cs-btn-glow`，不能靠祖先类作用。
+- 落地页（`landing/coding-plan-landing.css`，`.cpl-root`）仍是极光深色系，独立门面 `/` 与 full 门面 `/coding-plan` 共用（这是营销页，不嵌在控制台壳里）。
+- 上一轮「full 门面内嵌时自带深色画布 `.cs-console-root`」的做法已废弃：深色块嵌在白色 apiduo 外壳里与整体风格格格不入，根因是只换了颜色没按门面分流，现改为双主题。
+
+### 12.3 验收
+
+- 独立门面（`APIDUO_SURFACE=coding`）：左侧霓虹导航四栏 + 安全与访问、点击切换 `?tab=tokens` 与高亮同步、概览/令牌表/安全页正常；移动端 390px 下顶栏菜单呼出抽屉、`overflowX=false`，点分栏切换并自动关闭抽屉；截图 `docs/apiduo/e2e-coding-surface-screens/console-sidebar/03-coding-shell-sidebar-overview.png`、`04-coding-shell-sidebar-security.png`、`05-coding-shell-mobile-drawer.png`。
+- 联合门面（`full`）：从侧栏进入 Token Plan 后侧栏显示「返回控制台 + TOKEN PLAN + 四个分栏」，顶栏主导航（主页 / 控制台 / 模型广场 …）原样保留；四栏切换 URL 与 `aria-current` 同步、概览与令牌表（页头与内容左缘 x 均为 272）正常；侧栏「返回控制台」与顶栏「控制台」都能回到 `/dashboard/overview` 并恢复全站侧栏；`390px` 视口下抽屉侧栏含同一组导航、页面内兜底分栏条显示且无横向溢出；截图同目录 `01-full-sidebar-overview.png`、`02-full-sidebar-tokens.png`。
+- 自动化：`bun run typecheck` 0 错；`oxlint` 0 error / 0 warning；`coding-plan + layout + sidebar + i18n + routes` 14 个测试文件 120 用例通过（新增 `coding-plan-sidebar.test.tsx`：钻取视图注册 / 返回控制台 / `?tab=` 切换与高亮）；`go run ./tools/markercheck` 通过（预算已登记 `sidebar-view-registry.ts` / `app-sidebar.tsx` 两处挂接，撤销上一轮 `app-header.tsx` / `authenticated-layout.tsx`）。

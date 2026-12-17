@@ -18,23 +18,24 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, Plus } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Badge } from '@/components/ui/badge'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -47,21 +48,20 @@ import {
   updateCodingPlanToken,
 } from '../api'
 import { useCodingPlanDisplayName } from '../lib/display-name'
+import { useCodingSurface } from '../lib/surface'
 import type { CodingPlanCurrentSubscription, CodingPlanToken } from '../types'
 
-function statusVariant(
-  status: string
-): 'default' | 'secondary' | 'destructive' | 'warning' | 'outline' {
+function statusClass(status: string): string {
   switch (status) {
     case 'active':
-      return 'default'
+      return 'cs-status cs-status--active'
     case 'suspended':
-      return 'warning'
+      return 'cs-status cs-status--suspended'
     case 'revoked':
     case 'expired':
-      return 'destructive'
+      return 'cs-status cs-status--revoked'
     default:
-      return 'outline'
+      return 'cs-status'
   }
 }
 
@@ -70,6 +70,9 @@ export function CodingPlanTokensCard(props: {
 }) {
   const { t } = useTranslation()
   const displayName = useCodingPlanDisplayName()
+  // 弹窗渲染在 body portal 里，不会继承控制台根节点的门面主题类，需要显式传入。
+  const neon = useCodingSurface() === 'coding'
+  const dialogClass = neon ? 'cs-surface cs-dialog' : undefined
   const { subscriptions } = props
   const queryClient = useQueryClient()
   const tokensQuery = useQuery({
@@ -90,53 +93,28 @@ export function CodingPlanTokensCard(props: {
     [subscriptions, selectedSubscriptionId]
   )
 
-  const availableProtocols = useMemo(
-    () => subscription?.coding_protocols ?? [],
-    [subscription?.coding_protocols]
-  )
+  const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('')
-  const [selectedProtocols, setSelectedProtocols] = useState<string[]>([])
   const [revealed, setRevealed] = useState<CodingPlanToken | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<CodingPlanToken | null>(
+    null
+  )
   const [formError, setFormError] = useState<string | null>(null)
-
-  // 订阅或协议列表变化时，默认全选。未手动编辑过前跟随。
-  const [protocolDraftFor, setProtocolDraftFor] = useState<string>('')
-  const protocolsKey = `${subscription?.user_subscription_id ?? 0}:${availableProtocols.join('|')}`
-  useEffect(() => {
-    setProtocolDraftFor('')
-    setSelectedProtocols([])
-  }, [protocolsKey])
-
-  const effectiveSelected =
-    protocolDraftFor === protocolsKey ? selectedProtocols : availableProtocols
-
-  const toggleProtocol = (protocol: string, checked: boolean) => {
-    setProtocolDraftFor(protocolsKey)
-    const base = effectiveSelected
-    setSelectedProtocols(
-      checked
-        ? availableProtocols.filter(
-            (item) => base.includes(item) || item === protocol
-          )
-        : base.filter((item) => item !== protocol)
-    )
-  }
 
   const refreshTokens = () =>
     queryClient.invalidateQueries({ queryKey: CODING_PLAN_TOKENS_QUERY_KEY })
 
   const createMutation = useMutation({
+    // 协议不再让用户选：留空由服务端按订阅快照授予全部支持协议，创建更简单。
     mutationFn: () =>
       createCodingPlanToken({
         name: name.trim(),
         subscription_id: subscription?.user_subscription_id,
-        protocols: effectiveSelected,
       }),
     onSuccess: (token) => {
       setName('')
-      setSelectedProtocols([])
-      setProtocolDraftFor('')
       setFormError(null)
+      setCreateOpen(false)
       setRevealed(token)
       void refreshTokens()
       toast.success(t('Coding Plan token created'))
@@ -156,13 +134,23 @@ export function CodingPlanTokensCard(props: {
 
   const revokeMutation = useMutation({
     mutationFn: (id: number) => revokeCodingPlanToken(id),
-    onSuccess: () => {
-      if (revealed) setRevealed(null)
+    onSuccess: (revoked) => {
+      if (revealed?.id === revoked.id) setRevealed(null)
+      setRevokeTarget(null)
       void refreshTokens()
       toast.success(t('Coding Plan token revoked'))
     },
-    onError: (error) => handleServerError(error, t('Failed to revoke token')),
+    onError: (error) => {
+      setRevokeTarget(null)
+      handleServerError(error, t('Failed to revoke token'))
+    },
   })
+
+  const openCreateDialog = () => {
+    setName('')
+    setFormError(null)
+    setCreateOpen(true)
+  }
 
   const handleCreate = () => {
     const trimmed = name.trim()
@@ -172,10 +160,6 @@ export function CodingPlanTokensCard(props: {
     }
     if ([...trimmed].length > 64) {
       setFormError('Coding Plan token name must be 64 characters or fewer')
-      return
-    }
-    if (effectiveSelected.length === 0) {
-      setFormError('Select at least one protocol')
       return
     }
     setFormError(null)
@@ -206,6 +190,7 @@ export function CodingPlanTokensCard(props: {
           type='button'
           size='sm'
           variant='outline'
+          className='cs-btn-ghost'
           onClick={() => void tokensQuery.refetch()}
         >
           {t('Retry')}
@@ -214,121 +199,195 @@ export function CodingPlanTokensCard(props: {
     )
   } else if (tokens.length === 0) {
     tokenList = (
-      <p className='text-muted-foreground text-sm'>
-        {t('No {{name}} tokens yet.', { name: displayName })}
-      </p>
+      <div className='cs-token-empty'>
+        <p>{t('No {{name}} tokens yet.', { name: displayName })}</p>
+      </div>
     )
   } else {
     tokenList = (
-      <div className='space-y-2'>
-        {tokens.map((token) => {
-          const terminal =
-            token.status === 'revoked' || token.status === 'expired'
-          return (
-            <div
-              key={token.id}
-              className='flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2'
-            >
-              <div className='min-w-0 space-y-1'>
-                <div className='flex flex-wrap items-center gap-2'>
-                  <span className='text-sm font-medium'>{token.name}</span>
-                  <Badge variant={statusVariant(token.status)}>
-                    {t(token.status)}
-                  </Badge>
-                </div>
-                <div className='text-muted-foreground font-mono text-xs'>
-                  {token.token_prefix}…
-                </div>
-                <div className='text-muted-foreground text-xs'>
-                  {t('Protocols')}:{' '}
-                  {token.protocols.length > 0
-                    ? token.protocols.join(', ')
-                    : '—'}
-                  {' · '}
-                  {t('Created')}: {formatTimestampToDate(token.created_at)}
-                </div>
-              </div>
-              <div className='flex shrink-0 items-center gap-2'>
-                {!terminal && (
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='outline'
-                    disabled={statusMutation.isPending}
-                    onClick={() =>
-                      statusMutation.mutate({
-                        id: token.id,
-                        status:
-                          token.status === 'suspended' ? 'active' : 'suspended',
-                      })
-                    }
-                  >
-                    {token.status === 'suspended' ? t('Resume') : t('Suspend')}
-                  </Button>
-                )}
-                {!terminal && (
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='destructive'
-                    disabled={revokeMutation.isPending}
-                    onClick={() => revokeMutation.mutate(token.id)}
-                  >
-                    {t('Revoke')}
-                  </Button>
-                )}
-              </div>
-            </div>
-          )
-        })}
+      <div className='cs-table-wrap'>
+        <Table withContainer={false}>
+          <TableHeader>
+            <TableRow>
+              <TableHead className='pl-4'>{t('Name')}</TableHead>
+              <TableHead>{t('Token')}</TableHead>
+              <TableHead>{t('Status')}</TableHead>
+              <TableHead>{t('Protocols')}</TableHead>
+              <TableHead>{t('Last used')}</TableHead>
+              <TableHead className='pr-4 text-right'>
+                {t('Actions')}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tokens.map((token) => {
+              const terminal =
+                token.status === 'revoked' || token.status === 'expired'
+              return (
+                <TableRow key={token.id}>
+                  <TableCell className='pl-4 whitespace-normal'>
+                    <div className='max-w-44 truncate text-[13px] font-medium'>
+                      {token.name}
+                    </div>
+                    <div className='text-muted-foreground mt-0.5 text-[11px]'>
+                      {t('Created')}:{' '}
+                      {formatTimestampToDate(token.created_at).slice(0, 16)}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <code className='cs-token-prefix'>
+                      {`${token.token_prefix}…`}
+                    </code>
+                  </TableCell>
+                  <TableCell>
+                    <span className={statusClass(token.status)}>
+                      {t(token.status)}
+                    </span>
+                  </TableCell>
+                  <TableCell className='whitespace-normal'>
+                    <div className='cs-tags max-w-40'>
+                      {token.protocols.length > 0 ? (
+                        token.protocols.map((protocol) => (
+                          <code key={protocol} className='cs-tag'>
+                            {protocol}
+                          </code>
+                        ))
+                      ) : (
+                        <span className='text-muted-foreground text-xs'>—</span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className='text-muted-foreground font-mono text-[11.5px] whitespace-nowrap'>
+                    {token.last_used_at
+                      ? formatTimestampToDate(token.last_used_at).slice(0, 16)
+                      : t('Never used')}
+                  </TableCell>
+                  <TableCell className='pr-4 text-right'>
+                    {terminal ? (
+                      <span className='text-muted-foreground text-xs'>—</span>
+                    ) : (
+                      <div className='flex justify-end gap-1.5'>
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='outline'
+                          className='cs-btn-ghost'
+                          disabled={statusMutation.isPending}
+                          onClick={() =>
+                            statusMutation.mutate({
+                              id: token.id,
+                              status:
+                                token.status === 'suspended'
+                                  ? 'active'
+                                  : 'suspended',
+                            })
+                          }
+                        >
+                          {token.status === 'suspended'
+                            ? t('Resume')
+                            : t('Suspend')}
+                        </Button>
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='outline'
+                          className='cs-btn-danger'
+                          disabled={revokeMutation.isPending}
+                          onClick={() => setRevokeTarget(token)}
+                        >
+                          {t('Revoke')}
+                        </Button>
+                      </div>
+                    )}
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       </div>
     )
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className='flex items-center gap-2'>
-          <KeyRound className='size-4' />
-          {t('Dedicated tokens')}
-        </CardTitle>
-        <CardDescription>
-          {t(
-            'Create dedicated sk-coding tokens bound to this subscription. The full token is shown only once.'
-          )}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className='space-y-5'>
-        {revealed?.plaintext ? (
-          <div className='bg-muted/50 space-y-2 rounded-lg border p-3'>
-            <p className='text-xs font-medium'>
-              {t('Copy this token now. It will not be shown again.')}
-            </p>
-            <div className='flex items-center gap-2'>
-              <code
-                data-testid='coding-plan-token-plaintext'
-                className='bg-background min-w-0 flex-1 overflow-x-auto rounded px-2 py-1.5 font-mono text-xs break-all'
-              >
-                {revealed.plaintext}
-              </code>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => void handleCopy()}
-              >
-                <Copy className='mr-1.5 size-3.5' />
-                {t('Copy')}
-              </Button>
+    <>
+      <section className='cs-panel'>
+        <div className='cs-panel-head'>
+          <div className='space-y-1'>
+            <div className='cs-panel-title'>
+              <span className='cs-panel-title-icon'>
+                <KeyRound className='size-4' aria-hidden />
+              </span>
+              {t('Dedicated tokens')}
             </div>
-            <p className='text-muted-foreground text-xs'>
-              {t('Token name')}: {revealed.name}
-            </p>
+            <div className='cs-panel-desc'>
+              {t(
+                'Create dedicated sk-coding tokens bound to this subscription. The full token is shown only once.'
+              )}
+            </div>
           </div>
-        ) : null}
+          {subscription ? (
+            <Button
+              type='button'
+              size='sm'
+              className='cs-btn-glow'
+              onClick={openCreateDialog}
+            >
+              <Plus className='size-3.5' aria-hidden />
+              {t('Create token')}
+            </Button>
+          ) : null}
+        </div>
+        <div className='cs-panel-body flex flex-col gap-4'>
+          {!subscription ? (
+            <div className='cs-token-notice'>
+              {t(
+                'An active {{name}} subscription is required before creating tokens.',
+                { name: displayName }
+              )}
+            </div>
+          ) : null}
 
+          {tokenList}
+        </div>
+      </section>
+
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (createMutation.isPending) return
+          setCreateOpen(open)
+          if (!open) setFormError(null)
+        }}
+        title={t('Create token')}
+        contentClassName={
+          neon ? 'cs-surface cs-dialog sm:max-w-md' : 'sm:max-w-md'
+        }
+        bodyClassName='space-y-4'
+        footer={
+          <>
+            <Button
+              type='button'
+              variant='outline'
+              className={neon ? 'cs-btn-ghost' : undefined}
+              disabled={createMutation.isPending}
+              onClick={() => setCreateOpen(false)}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              type='button'
+              className={neon ? 'cs-btn-glow' : undefined}
+              onClick={handleCreate}
+              disabled={createMutation.isPending}
+            >
+              {createMutation.isPending ? t('Creating...') : t('Confirm')}
+            </Button>
+          </>
+        }
+      >
         {subscription ? (
-          <div className='space-y-3 rounded-lg border p-3'>
+          <div className='space-y-4'>
             {subscriptions.length > 1 && (
               <div className='space-y-1.5'>
                 <Label htmlFor='coding-plan-token-subscription'>
@@ -353,70 +412,90 @@ export function CodingPlanTokensCard(props: {
                 </NativeSelect>
               </div>
             )}
-            <div className='flex flex-wrap items-end gap-3'>
-              <div className='min-w-48 flex-1 space-y-1.5'>
-                <Label htmlFor='coding-plan-token-name'>
-                  {t('Token name')}
-                </Label>
-                <Input
-                  id='coding-plan-token-name'
-                  maxLength={64}
-                  placeholder={t('e.g. Laptop')}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </div>
-              <Button
-                type='button'
-                size='sm'
-                onClick={handleCreate}
-                disabled={createMutation.isPending}
-              >
-                <Plus className='mr-1.5 size-3.5' />
-                {createMutation.isPending
-                  ? t('Creating...')
-                  : t('Create token')}
-              </Button>
-            </div>
             <div className='space-y-1.5'>
-              <Label>{t('Allowed protocols')}</Label>
-              <div className='flex flex-wrap gap-4'>
-                {availableProtocols.map((protocol) => (
-                  <label
-                    key={protocol}
-                    className='flex items-center gap-2 text-sm'
-                  >
-                    <Checkbox
-                      checked={effectiveSelected.includes(protocol)}
-                      onCheckedChange={(checked) =>
-                        toggleProtocol(protocol, Boolean(checked))
-                      }
-                    />
-                    <span className='font-mono text-xs'>{protocol}</span>
-                  </label>
-                ))}
-              </div>
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'Tokens can only use protocols allowed by the subscription.'
-                )}
-              </p>
+              <Label htmlFor='coding-plan-token-name'>
+                {t('Token name')}
+              </Label>
+              <Input
+                id='coding-plan-token-name'
+                maxLength={64}
+                placeholder={t('e.g. Laptop')}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
             </div>
             {formError ? (
               <p className='text-destructive text-xs'>{t(formError)}</p>
             ) : null}
           </div>
-        ) : (
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'An active {{name}} subscription is required before creating tokens.',
-              { name: displayName }
-            )}
-          </p>
-        )}
+        ) : null}
+      </Dialog>
 
-        {tokenList}
-      </CardContent>
-    </Card>
+      <Dialog
+        open={!!revealed}
+        onOpenChange={(open) => {
+          if (!open) setRevealed(null)
+        }}
+        title={t('Copy this token now. It will not be shown again.')}
+        description={
+          revealed ? `${t('Token name')}: ${revealed.name}` : undefined
+        }
+        contentClassName={
+          neon ? 'cs-surface cs-dialog sm:max-w-lg' : 'sm:max-w-lg'
+        }
+        footer={
+          <Button
+            type='button'
+            className={neon ? 'cs-btn-glow' : undefined}
+            onClick={() => setRevealed(null)}
+          >
+            {t('Done')}
+          </Button>
+        }
+      >
+        {revealed?.plaintext ? (
+          <div className='flex min-w-0 items-center gap-2'>
+            <code
+              data-testid='coding-plan-token-plaintext'
+              className={
+                neon
+                  ? 'cs-token-plaintext min-w-0 flex-1 overflow-x-auto'
+                  : 'bg-muted min-w-0 flex-1 overflow-x-auto rounded-md border px-3 py-2.5 font-mono text-xs break-all'
+              }
+            >
+              {revealed.plaintext}
+            </code>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              className={neon ? 'cs-btn-ghost shrink-0' : 'shrink-0'}
+              onClick={() => void handleCopy()}
+            >
+              <Copy className='size-3.5' aria-hidden />
+              {t('Copy')}
+            </Button>
+          </div>
+        ) : null}
+      </Dialog>
+
+      {revokeTarget ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !revokeMutation.isPending) setRevokeTarget(null)
+          }}
+          className={dialogClass}
+          title={t('Revoke token')}
+          desc={t(
+            'New requests using this token are rejected immediately. This cannot be undone.'
+          )}
+          confirmText={t('Revoke')}
+          destructive
+          handleConfirm={() => revokeMutation.mutate(revokeTarget.id)}
+          isLoading={revokeMutation.isPending}
+        />
+      ) : null}
+    </>
   )
 }

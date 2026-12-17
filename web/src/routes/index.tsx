@@ -1,7 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { Home } from '@/features/home'
+/* APIDUO:coding-surface:BEGIN */
+import { SurfaceHome } from '@/features/apiduo-coding-plan/landing/surface-home'
+/* APIDUO:coding-surface:END */
 
 export const Route = createFileRoute('/')({
-  component: Home,
+  /* APIDUO:coding-surface:BEGIN */
+  component: SurfaceHome,
+  /* APIDUO:coding-surface:END */
 })

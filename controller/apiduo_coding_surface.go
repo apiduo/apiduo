@@ -1,0 +1,100 @@
+package controller
+
+import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
+)
+
+// CodingPlanLandingView 是匿名落地页看价用的公开档位字段白名单。
+//
+// 不含购买计数、支付产品号、可用支付方式等运营/用户态信息；开关关闭或支付合规未确认时
+// 列表为空，落地页据此显示不可售空态。
+type CodingPlanLandingView struct {
+	Id                       int      `json:"id"`
+	Title                    string   `json:"title"`
+	Subtitle                 string   `json:"subtitle"`
+	PriceAmount              float64  `json:"price_amount"`
+	Currency                 string   `json:"currency"`
+	TotalAmount              int64    `json:"total_amount"`
+	SortOrder                int      `json:"sort_order"`
+	CodingProtocols          []string `json:"coding_protocols"`
+	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
+	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds  int64    `json:"coding_window_long_seconds"`
+	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit         int      `json:"coding_token_limit"`
+	CodingResetLimit         int      `json:"coding_reset_limit"`
+	DurationUnit             string   `json:"duration_unit"`
+	DurationValue            int      `json:"duration_value"`
+	CustomSeconds            int64    `json:"custom_seconds"`
+}
+
+// UserListPublicCodingPlans 返回落地页公开计划列表（匿名只读）。
+func UserListPublicCodingPlans(c *gin.Context) {
+	enabled := model.IsCodingPlanEnabled()
+	plans := make([]CodingPlanLandingView, 0)
+	if enabled && operation_setting.IsPaymentComplianceConfirmed() {
+		var rows []model.SubscriptionPlan
+		if err := model.DB.Where("enabled = ? AND coding_enabled = ?", true, true).
+			Order("sort_order desc, id desc").
+			Find(&rows).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		for _, plan := range rows {
+			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+			plans = append(plans, CodingPlanLandingView{
+				Id:                       plan.Id,
+				Title:                    plan.Title,
+				Subtitle:                 plan.Subtitle,
+				PriceAmount:              plan.PriceAmount,
+				Currency:                 plan.Currency,
+				TotalAmount:              plan.TotalAmount,
+				SortOrder:                plan.SortOrder,
+				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
+				CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
+				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
+				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
+				CodingWindowShortSeconds: shortSeconds,
+				CodingWindowLongSeconds:  longSeconds,
+				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
+				CodingTokenLimit:         plan.CodingTokenLimit,
+				CodingResetLimit:         plan.CodingResetLimit,
+				DurationUnit:             plan.DurationUnit,
+				DurationValue:            plan.DurationValue,
+				CustomSeconds:            plan.CustomSeconds,
+			})
+		}
+	}
+	common.ApiSuccess(c, gin.H{
+		"enabled":      enabled,
+		"display_name": model.GetCodingPlanDisplayName(),
+		"plans":        plans,
+	})
+}
+
+// CodingPublicOriginForRequest 返回 coding 门面对外公开 origin：
+// 优先 APIDUO_CODING_PUBLIC_ORIGIN，其次 server_address，最后按请求 Host 推导。
+func CodingPublicOriginForRequest(c *gin.Context) string {
+	if origin := common.ApiduoCodingPublicOrigin(); origin != "" {
+		return origin
+	}
+	if base := strings.TrimRight(strings.TrimSpace(system_setting.ServerAddress), "/"); base != "" {
+		return base
+	}
+	if c == nil || c.Request == nil || strings.TrimSpace(c.Request.Host) == "" {
+		return ""
+	}
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + strings.TrimSpace(c.Request.Host)
+}

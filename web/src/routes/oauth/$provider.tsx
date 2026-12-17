@@ -9,6 +9,9 @@ import i18next from 'i18next'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 
+/* APIDUO:coding-surface:BEGIN */
+import { defaultAuthenticatedPath } from '@/features/apiduo-coding-plan/lib/surface'
+/* APIDUO:coding-surface:END */
 import { OAuthCallbackScreen } from '@/features/auth/components/oauth-callback-screen'
 import {
   OAUTH_POPUP_CALLBACK_MESSAGE,
@@ -173,7 +176,12 @@ function OAuthCallback() {
       }
     }
 
-    const safeNavigate = (target: unknown, fallback = '/dashboard') => {
+    /* APIDUO:coding-surface:BEGIN */
+    const safeNavigate = (
+      target: unknown,
+      fallback: string = defaultAuthenticatedPath()
+    ) => {
+      /* APIDUO:coding-surface:END */
       const href =
         sanitizeAuthRedirect(target, window.location.origin) ?? fallback
       void navigate({ href, replace: true })

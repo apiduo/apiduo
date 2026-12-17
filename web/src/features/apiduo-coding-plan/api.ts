@@ -23,6 +23,7 @@ import type {
   CodingPlanAdminPayload,
   CodingPlanCatalogPayload,
   CodingPlanCreatePayload,
+  CodingPlanLandingPayload,
   CodingPlanCurrentSubscription,
   CodingPlanGrantResetResult,
   CodingPlanSettingsPayload,
@@ -46,6 +47,7 @@ export const CODING_PLAN_ADMIN_QUERY_KEY = ['coding-plan-admin-config']
 export const CODING_PLAN_CATALOG_QUERY_KEY = ['coding-plan-catalog']
 export const CODING_PLAN_STATUS_QUERY_KEY = ['coding-plan-status']
 export const CODING_PLAN_TOKENS_QUERY_KEY = ['coding-plan-tokens']
+export const CODING_PLAN_LANDING_QUERY_KEY = ['coding-plan-landing-catalog']
 
 /** 读取全部订阅计划的 Coding Plan 配置与全局开关。 */
 export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload> {
@@ -103,6 +105,19 @@ export async function updateCodingPlanAdmin(
 export async function getCodingPlanCatalog(): Promise<CodingPlanCatalogPayload> {
   const res = await api.get<ApiResponse<CodingPlanCatalogPayload>>(
     '/api/apiduo/coding-plans'
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    enabled: data?.enabled ?? false,
+    display_name: data?.display_name ?? 'Token Plan',
+    plans: data?.plans ?? [],
+  }
+}
+
+/** 匿名落地页公开计划列表：不登录即可看价；开关关闭或未确认合规时 plans 为空。 */
+export async function getCodingPlanLandingCatalog(): Promise<CodingPlanLandingPayload> {
+  const res = await api.get<ApiResponse<CodingPlanLandingPayload>>(
+    '/api/apiduo/coding-plans/public'
   )
   const data = requireServerSuccess(res.data).data
   return {

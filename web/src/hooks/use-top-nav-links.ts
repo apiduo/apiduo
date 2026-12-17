@@ -1,6 +1,13 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+/* APIDUO:coding-plan-nav:BEGIN */
+import { useCodingPlanDisplayName } from '@/features/apiduo-coding-plan/lib/display-name'
+import {
+  codingPlanPath,
+  useCodingSurface,
+} from '@/features/apiduo-coding-plan/lib/surface'
+/* APIDUO:coding-plan-nav:END */
 import {
   navAppPlacementTop,
   navAppPlacementBoth,
@@ -10,6 +17,9 @@ import { navAppToTopLink } from '@/features/nav-apps/lib/render'
 import { useStatus } from '@/hooks/use-status'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
+/* APIDUO:coding-plan-nav:BEGIN */
+import { useSystemConfigStore } from '@/stores/system-config-store'
+/* APIDUO:coding-plan-nav:END */
 
 export type TopNavLink = {
   title: string
@@ -39,6 +49,15 @@ export function useTopNavLinks(): TopNavLink[] {
   const { t, i18n } = useTranslation()
   const { status } = useStatus()
   const { auth } = useAuthStore()
+  /* APIDUO:coding-plan-nav:BEGIN */
+  // 订阅套餐（Token Plan）入口：开关打开时才出现在主导航；登录用户直达工作区，
+  // 匿名访客先看落地页的档位与价格，再由落地页 CTA 去登录/控制台。
+  const codingPlanDisplayName = useCodingPlanDisplayName()
+  const codingPlanEnabled = useSystemConfigStore(
+    (state) => state.config.codingPlanEnabled === true
+  )
+  const codingSurface = useCodingSurface()
+  /* APIDUO:coding-plan-nav:END */
 
   // Parse HeaderNavModules
   const modules = useMemo(() => {
@@ -63,6 +82,18 @@ export function useTopNavLinks(): TopNavLink[] {
   if (modules?.console !== false) {
     links.push({ title: t('Console'), href: '/dashboard' })
   }
+
+  /* APIDUO:coding-plan-nav:BEGIN */
+  if (codingPlanEnabled) {
+    links.push({
+      title: codingPlanDisplayName,
+      href: codingPlanPath(
+        codingSurface,
+        isAuthed ? 'console' : 'landing'
+      ),
+    })
+  }
+  /* APIDUO:coding-plan-nav:END */
 
   // Pricing
   const pricing = modules?.pricing

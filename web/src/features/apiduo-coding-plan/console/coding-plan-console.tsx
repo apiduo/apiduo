@@ -17,26 +17,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type ReactNode } from 'react'
+import {
+  ArrowUpRight,
+  CreditCard,
+  KeyRound,
+  LayoutDashboard,
+  Terminal,
+  type LucideIcon,
+} from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { SectionPageLayout } from '@/components/layout'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
-import { copyToClipboard } from '@/lib/copy-to-clipboard'
-import { formatQuota, formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 import {
   CODING_PLAN_CATALOG_QUERY_KEY,
@@ -45,299 +43,33 @@ import {
   getCodingPlanStatus,
   resetCodingPlanSubscription,
 } from '../api'
-import { useCodingPlanDisplayName } from '../lib/display-name'
 import {
-  formatCodingPlanDuration,
-  formatCodingWindowDuration,
-  formatPlanPrice,
-} from '../lib/format'
+  CODING_PLAN_TABS,
+  setCodingPlanTab,
+  useCodingPlanTab,
+  type CodingPlanTab,
+} from '../lib/console-tab'
+import { useCodingPlanDisplayName } from '../lib/display-name'
+import { useCodingSurface } from '../lib/surface'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanPublicView,
 } from '../types'
+import '../standalone/coding-surface.css'
+import { CodingPlanIntegrationCard } from './coding-plan-integration-guide'
+import {
+  CodingPlanEmptyState,
+  CodingPlanOverview,
+} from './coding-plan-overview'
+import { CodingPlanPlansSection } from './coding-plan-plans'
 import { CodingPlanPurchaseDialog } from './coding-plan-purchase-dialog'
 import { CodingPlanTokensCard } from './coding-plan-tokens-card'
 
-function LimitTile(props: { label: string; value: string }) {
-  return (
-    <div className='rounded-lg border px-3 py-2'>
-      <div className='text-muted-foreground text-xs'>{props.label}</div>
-      <div className='mt-0.5 font-mono text-sm font-medium'>{props.value}</div>
-    </div>
-  )
-}
-
-function TagList(props: { items: string[] }) {
-  if (props.items.length === 0) {
-    return <span className='text-muted-foreground text-xs'>—</span>
-  }
-  return (
-    <div className='flex flex-wrap gap-1.5'>
-      {props.items.map((item) => (
-        <span
-          key={item}
-          className='bg-muted rounded px-1.5 py-0.5 font-mono text-xs'
-        >
-          {item}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-function CurrentSubscriptionCard(props: {
-  current: CodingPlanCurrentSubscription
-  displayName: string
-  onReset: (current: CodingPlanCurrentSubscription) => void
-}) {
-  const { t } = useTranslation()
-  const { current, displayName } = props
-  const shortWindow = formatCodingWindowDuration(
-    current.coding_window_short_seconds,
-    t
-  )
-  const longWindow = formatCodingWindowDuration(
-    current.coding_window_long_seconds,
-    t
-  )
-  const total = Math.max(current.amount_total, 0)
-  const used = Math.max(current.amount_used, 0)
-  const percent =
-    total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0
-  const remaining = Math.max(total - used, 0)
-
-  return (
-    <Card>
-      <CardHeader>
-        <div className='flex flex-wrap items-start justify-between gap-3'>
-          <div className='space-y-1'>
-            <CardTitle className='flex flex-wrap items-center gap-2'>
-              {current.plan_title || displayName}
-              <Badge variant='secondary'>{t('Active')}</Badge>
-            </CardTitle>
-            <CardDescription>
-              {t(
-                'Limits below were captured when the subscription was purchased.'
-              )}
-            </CardDescription>
-          </div>
-          <div className='text-muted-foreground text-xs'>
-            {t('Valid')}: {formatTimestampToDate(current.start_time)} ~{' '}
-            {formatTimestampToDate(current.end_time)}
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent className='space-y-5'>
-        <div>
-          <div className='flex flex-wrap items-baseline justify-between gap-2 text-sm'>
-            <span className='font-medium'>{t('Monthly quota')}</span>
-            <span className='font-mono text-xs'>
-              {formatQuota(used)} / {formatQuota(total)} ({percent}%)
-            </span>
-          </div>
-          <Progress value={percent} className='mt-2 h-1.5' />
-          <p className='text-muted-foreground mt-1.5 text-xs'>
-            {t('Remaining')}: {formatQuota(remaining)}
-          </p>
-        </div>
-
-        <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
-          <LimitTile
-            label={`${t('Short window quota')} (${shortWindow})`}
-            value={`${formatQuota(current.window_5h_used)} / ${formatQuota(current.coding_window_5h_quota)}`}
-          />
-          <LimitTile
-            label={`${t('Long window quota')} (${longWindow})`}
-            value={`${formatQuota(current.window_week_used)} / ${formatQuota(current.coding_window_week_quota)}`}
-          />
-          <LimitTile
-            label={t('Concurrency limit')}
-            value={`${current.concurrency_active} / ${current.coding_concurrency_limit}`}
-          />
-          <LimitTile
-            label={t('Token limit')}
-            value={String(current.coding_token_limit)}
-          />
-        </div>
-
-        {current.reset_total > 0 ? (
-          <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2'>
-            <div>
-              <div className='text-muted-foreground text-xs'>
-                {t('Reset credits')}
-              </div>
-              <div className='mt-0.5 font-mono text-sm font-medium'>
-                {current.reset_remaining} / {current.reset_total}
-              </div>
-            </div>
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              disabled={current.reset_remaining <= 0}
-              onClick={() => props.onReset(current)}
-            >
-              {t('Reset window usage')}
-            </Button>
-          </div>
-        ) : null}
-
-        <div className='grid gap-3 sm:grid-cols-2'>
-          <div className='space-y-1.5'>
-            <div className='text-xs font-medium'>{t('Protocols')}</div>
-            <TagList items={current.coding_protocols} />
-          </div>
-          <div className='space-y-1.5'>
-            <div className='text-xs font-medium'>{t('Models')}</div>
-            <TagList items={current.coding_model_prefixes} />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-function CodingPlanIntegrationCard(props: { displayName: string }) {
-  const { t } = useTranslation()
-  const baseUrl = `${window.location.origin}/v1`
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          {t('{{name}} integration guide', { name: props.displayName })}
-        </CardTitle>
-        <CardDescription>
-          {t('Use the {{name}} token to connect your client.', {
-            name: props.displayName,
-          })}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className='space-y-3 text-sm'>
-        <div className='flex items-center gap-2'>
-          <span className='font-mono text-xs'>{baseUrl}</span>
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            onClick={() => void copyToClipboard(baseUrl)}
-          >
-            {t('Copy Base URL')}
-          </Button>
-        </div>
-        <div className='space-y-1 text-xs'>
-          <div>
-            {t('Claude Code')}: <code>ANTHROPIC_BASE_URL={baseUrl}</code>{' '}
-            {t('Example; follow your client version documentation.')}
-          </div>
-          <div>
-            {t('Codex CLI')}: <code>OPENAI_BASE_URL={baseUrl}</code>{' '}
-            {t('Example; follow your client version documentation.')}
-          </div>
-          <div>
-            {t('Supported paths')}: <code>/v1/messages</code>,{' '}
-            <code>/v1/responses</code>, <code>/v1/chat/completions</code>
-          </div>
-        </div>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Use a {{name}} token with the sk-coding- prefix. The plaintext token is shown only once when created; see the token card below.',
-            { name: props.displayName }
-          )}
-        </p>
-      </CardContent>
-    </Card>
-  )
-}
-
-function CodingPlanCard(props: {
-  plan: CodingPlanPublicView
-  onPurchase: () => void
-}) {
-  const { t } = useTranslation()
-  const { plan } = props
-  const limitReached =
-    plan.max_purchase_per_user > 0 &&
-    plan.purchased_count >= plan.max_purchase_per_user
-
-  return (
-    <Card className='flex flex-col'>
-      <CardHeader>
-        <CardTitle>{plan.title}</CardTitle>
-        {plan.subtitle ? (
-          <CardDescription>{plan.subtitle}</CardDescription>
-        ) : null}
-        <div className='flex items-baseline gap-1 pt-1'>
-          <span className='text-2xl font-semibold'>
-            {formatPlanPrice(plan.price_amount)}
-          </span>
-          <span className='text-muted-foreground text-xs'>
-            {formatCodingPlanDuration(plan, t)}
-          </span>
-        </div>
-      </CardHeader>
-      <CardContent className='flex flex-1 flex-col gap-4'>
-        <div className='grid grid-cols-2 gap-x-3 gap-y-2 text-xs'>
-          <div>
-            {t('Monthly quota')}:{' '}
-            <span className='font-mono'>{formatQuota(plan.total_amount)}</span>
-          </div>
-          <div>
-            {t('Short window quota')} (
-            {formatCodingWindowDuration(plan.coding_window_short_seconds, t)}):{' '}
-            <span className='font-mono'>
-              {formatQuota(plan.coding_window_5h_quota)}
-            </span>
-          </div>
-          <div>
-            {t('Long window quota')} (
-            {formatCodingWindowDuration(plan.coding_window_long_seconds, t)}):{' '}
-            <span className='font-mono'>
-              {formatQuota(plan.coding_window_week_quota)}
-            </span>
-          </div>
-          <div>
-            {t('Concurrency limit')}:{' '}
-            <span className='font-mono'>{plan.coding_concurrency_limit}</span>
-          </div>
-          <div>
-            {t('Token limit')}:{' '}
-            <span className='font-mono'>{plan.coding_token_limit}</span>
-          </div>
-          {plan.coding_reset_limit > 0 ? (
-            <div>
-              {t('Included resets')}:{' '}
-              <span className='font-mono'>{plan.coding_reset_limit}</span>
-            </div>
-          ) : null}
-        </div>
-
-        <div className='space-y-1.5'>
-          <div className='text-xs font-medium'>{t('Protocols')}</div>
-          <TagList items={plan.coding_protocols} />
-        </div>
-        <div className='space-y-1.5'>
-          <div className='text-xs font-medium'>{t('Models')}</div>
-          <TagList items={plan.coding_model_prefixes} />
-        </div>
-
-        <div className='mt-auto space-y-1.5 border-t pt-4'>
-          <Button
-            type='button'
-            className='w-full'
-            disabled={limitReached}
-            onClick={props.onPurchase}
-          >
-            {limitReached ? t('Purchase limit reached') : t('Subscribe Now')}
-          </Button>
-          {limitReached && (
-            <p className='text-muted-foreground text-center text-[11px]'>
-              {plan.purchased_count}/{plan.max_purchase_per_user}
-            </p>
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  )
+const TAB_ICONS: Record<CodingPlanTab, LucideIcon> = {
+  overview: LayoutDashboard,
+  tokens: KeyRound,
+  guide: Terminal,
+  plans: CreditCard,
 }
 
 function CodingPlanPayNotice(props: { status: string; displayName: string }) {
@@ -355,16 +87,24 @@ function CodingPlanPayNotice(props: { status: string; displayName: string }) {
   }
   const isError = props.status !== 'success' && props.status !== 'pending'
   return (
-    <Card className={isError ? 'border-destructive/50' : undefined}>
-      <CardContent className='py-3 text-sm'>{message}</CardContent>
-    </Card>
+    <div
+      role='status'
+      className={cn('cs-notice', isError && 'cs-notice--error')}
+    >
+      {message}
+    </div>
   )
 }
 
 export function CodingPlanConsole() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  // 视觉按门面分流：coding 门面用独立霓虹皮肤（.cs-surface），
+  // full 门面嵌在 apiduo 外壳里，改用跟随主站主题的中性样式（.cs-plain）。
+  const neon = useCodingSurface() === 'coding'
   const fallbackDisplayName = useCodingPlanDisplayName()
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const tab = useCodingPlanTab()
   const [purchasePlan, setPurchasePlan] = useState<CodingPlanPublicView | null>(
     null
   )
@@ -413,6 +153,12 @@ export function CodingPlanConsole() {
     }
     return undefined
   }, [queryClient])
+
+  const selectTab = (next: CodingPlanTab) => {
+    setCodingPlanTab(next)
+    const scroller = contentRef.current?.closest('.overflow-auto')
+    if (scroller) scroller.scrollTop = 0
+  }
 
   const refreshAfterPurchase = () => {
     void queryClient.invalidateQueries({
@@ -465,23 +211,67 @@ export function CodingPlanConsole() {
   let body: ReactNode
   if (loading) {
     body = (
-      <div className='space-y-4'>
-        <Skeleton className='h-56 w-full' />
-        <Skeleton className='h-64 w-full' />
+      <div className='space-y-3'>
+        <Skeleton className='h-[72px] w-full rounded-2xl' />
+        <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+          <Skeleton className='h-[136px] rounded-2xl' />
+          <Skeleton className='h-[136px] rounded-2xl' />
+          <Skeleton className='h-[136px] rounded-2xl' />
+          <Skeleton className='h-[136px] rounded-2xl' />
+        </div>
+        <Skeleton className='h-40 w-full rounded-2xl' />
       </div>
     )
   } else if (failed) {
     body = (
-      <div className='flex min-h-40 flex-col items-center justify-center gap-3 text-sm'>
-        <span className='text-muted-foreground'>
+      <div className='cs-empty'>
+        <span className='text-muted-foreground text-sm'>
           {t('Failed to load coding plan')}
         </span>
-        <Button type='button' size='sm' variant='outline' onClick={retry}>
-          {t('Retry')}
-        </Button>
+        <div className='mt-3'>
+          <Button type='button' size='sm' variant='outline' onClick={retry}>
+            {t('Retry')}
+          </Button>
+        </div>
       </div>
     )
   } else {
+    let tabBody: ReactNode
+    if (tab === 'tokens') {
+      tabBody = <CodingPlanTokensCard subscriptions={subscriptions} />
+    } else if (tab === 'guide') {
+      tabBody = <CodingPlanIntegrationCard displayName={displayName} />
+    } else if (tab === 'plans') {
+      tabBody = (
+        <CodingPlanPlansSection
+          displayName={displayName}
+          plans={plans}
+          onPurchase={setPurchasePlan}
+        />
+      )
+    } else if (subscriptions.length > 0) {
+      tabBody = (
+        <CodingPlanOverview
+          displayName={displayName}
+          subscriptions={subscriptions}
+          onReset={setResetTarget}
+        />
+      )
+    } else {
+      tabBody = (
+        <>
+          <CodingPlanEmptyState displayName={displayName} />
+          {enabled ? (
+            <CodingPlanPlansSection
+              displayName={displayName}
+              plans={plans}
+              onPurchase={setPurchasePlan}
+            />
+          ) : null}
+        </>
+      )
+    }
+
     body = (
       <>
         {payNotice && (
@@ -489,91 +279,22 @@ export function CodingPlanConsole() {
         )}
 
         {!enabled && (
-          <Card className='border-dashed'>
-            <CardContent className='py-4 text-sm'>
-              <p className='font-medium'>
-                {t('{{name}} is not on sale right now.', {
-                  name: displayName,
-                })}
-              </p>
-              <p className='text-muted-foreground mt-1 text-xs'>
-                {t(
-                  'Existing subscriptions stay visible here. Sales reopen when {{name}} is enabled.',
-                  { name: displayName }
-                )}
-              </p>
-            </CardContent>
-          </Card>
-        )}
-
-        {subscriptions.length > 0 ? (
-          <>
-            {subscriptions.length > 1 && (
-              <div className='flex items-baseline justify-between'>
-                <h3 className='text-sm font-semibold'>
-                  {t('Active subscriptions')} ({subscriptions.length})
-                </h3>
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    'Each subscription has its own quotas, windows and concurrency.'
-                  )}
-                </p>
-              </div>
-            )}
-            {subscriptions.map((subscription) => (
-              <CurrentSubscriptionCard
-                key={subscription.user_subscription_id}
-                current={subscription}
-                displayName={displayName}
-                onReset={setResetTarget}
-              />
-            ))}
-          </>
-        ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                {t('No active {{name}} subscription', { name: displayName })}
-              </CardTitle>
-              <CardDescription>
-                {t(
-                  '{{name}} quotas, windows and concurrency appear here after purchase.',
-                  { name: displayName }
-                )}
-              </CardDescription>
-            </CardHeader>
-          </Card>
-        )}
-
-        <CodingPlanIntegrationCard displayName={displayName} />
-
-        <CodingPlanTokensCard subscriptions={subscriptions} />
-
-        <section className='space-y-3'>
-          <div>
-            <h3 className='text-sm font-semibold'>{t('Plans')}</h3>
-            <p className='text-muted-foreground text-xs'>
+          <div className='cs-banner'>
+            <p className='font-medium'>
+              {t('{{name}} is not on sale right now.', {
+                name: displayName,
+              })}
+            </p>
+            <p className='text-muted-foreground mt-1 text-xs'>
               {t(
-                'Each plan is limited by monthly quota, rolling windows, concurrency slots and token count.'
+                'Existing subscriptions stay visible here. Sales reopen when {{name}} is enabled.',
+                { name: displayName }
               )}
             </p>
           </div>
-          {plans.length === 0 ? (
-            <p className='text-muted-foreground text-sm'>
-              {t('No {{name}} plans are on sale yet.', { name: displayName })}
-            </p>
-          ) : (
-            <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-3'>
-              {plans.map((plan) => (
-                <CodingPlanCard
-                  key={plan.id}
-                  plan={plan}
-                  onPurchase={() => setPurchasePlan(plan)}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+        )}
+
+        {tabBody}
       </>
     )
   }
@@ -581,10 +302,60 @@ export function CodingPlanConsole() {
   return (
     <>
       <SectionPageLayout>
-        <SectionPageLayout.Title>{displayName}</SectionPageLayout.Title>
+        <SectionPageLayout.Title>
+          {neon ? (
+            <span className='cs-title'>{displayName}</span>
+          ) : (
+            displayName
+          )}
+        </SectionPageLayout.Title>
+        <SectionPageLayout.Actions>
+          {current && enabled && plans.length > 0 && tab !== 'plans' ? (
+            <Button
+              type='button'
+              size='sm'
+              className={neon ? 'cs-btn-glow' : undefined}
+              onClick={() => selectTab('plans')}
+            >
+              <ArrowUpRight className='size-3.5' aria-hidden />
+              {t('Renew or upgrade')}
+            </Button>
+          ) : null}
+        </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='mx-auto flex w-full max-w-7xl flex-col gap-5'>
-            {body}
+          <div
+            className={cn(
+              'cs-console-root',
+              neon ? 'cs-surface' : 'cs-plain'
+            )}
+          >
+            <div ref={contentRef} className='cs-page'>
+              {/* 窄屏兜底：桌面端分栏标签在顶部栏（AppHeader / 独立门面顶栏）里。 */}
+              <nav
+                aria-label={t('Console')}
+                className='cs-tabsbar cs-fallback-tabs'
+              >
+                <div className='cs-tabs'>
+                  {CODING_PLAN_TABS.map((item) => {
+                    const Icon = TAB_ICONS[item.id]
+                    const active = tab === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type='button'
+                        onClick={() => selectTab(item.id)}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn('cs-tab', active && 'is-active')}
+                      >
+                        <Icon className='size-4' aria-hidden />
+                        {t(item.labelKey)}
+                      </button>
+                    )
+                  })}
+                </div>
+              </nav>
+              <div className='cs-content flex flex-col gap-5'>{body}</div>
+            </div>
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
@@ -602,6 +373,7 @@ export function CodingPlanConsole() {
           onOpenChange={(open) => {
             if (!open && !resetMutation.isPending) setResetTarget(null)
           }}
+          className={neon ? 'cs-surface cs-dialog' : undefined}
           title={t('Reset window usage')}
           desc={t(
             'This consumes 1 reset credit and clears the used quota in both rolling windows. Monthly quota is not restored. Continue?'

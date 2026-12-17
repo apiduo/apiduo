@@ -165,15 +165,16 @@ func GetStatus(c *gin.Context) {
 		data["custom_oauth_providers"] = providersInfo
 	}
 
-	// APIDUO:login-skin:BEGIN
-	// 放在 map 之后单独赋值：直接插进上面的字面量会打断 gofmt 的对齐，
-	// 让整段上游键值被算成"改动过"，合并面上不划算。
-	data["login_theme"] = common.LoginTheme
-	// APIDUO:login-skin:END
 	/* APIDUO:coding-plan-display-name:BEGIN */
-	// 订阅套餐对外显示名（默认 Token Plan）；侧栏、钱包卡与控制台据此展示，无需额外请求。
+	// 订阅套餐对外显示名（默认 Token Plan）与全局开关；侧栏、主导航、钱包卡与控制台据此展示，无需额外请求。
 	data["coding_plan_display_name"] = model.GetCodingPlanDisplayName()
+	data["coding_plan_enabled"] = model.IsCodingPlanEnabled()
 	/* APIDUO:coding-plan-display-name:END */
+	/* APIDUO:coding-surface:BEGIN */
+	// 实例级只读门面（full / coding）与 coding 门面对外 origin；前端据此决定壳、路由白名单与落地页。
+	data["surface"] = common.ApiduoSurfaceForHost(c.Request.Host)
+	data["coding_public_origin"] = CodingPublicOriginForRequest(c)
+	/* APIDUO:coding-surface:END */
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

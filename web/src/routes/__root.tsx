@@ -12,10 +12,16 @@ import { useEffect } from 'react'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
+/* APIDUO:coding-surface:BEGIN */
+import {
+  isCodingSurfacePathAllowed,
+  resolveCodingSurface,
+} from '@/features/apiduo-coding-plan/lib/surface'
 import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { getSetupStatus } from '@/features/setup/api'
+/* APIDUO:coding-surface:END */
 import { useSystemConfig } from '@/hooks/use-system-config'
 import {
   bootstrapAuthentication,
@@ -24,6 +30,9 @@ import {
 } from '@/lib/auth-session'
 import { subscribeAuthSessionEvents } from '@/lib/auth-session-sync'
 import { resolveLegacyRoute } from '@/lib/legacy-route'
+/* APIDUO:coding-surface:BEGIN */
+import { statusQueryOptions } from '@/lib/status-query'
+/* APIDUO:coding-surface:END */
 import { useAuthStore } from '@/stores/auth-store'
 
 function RootComponent() {
@@ -96,13 +105,28 @@ export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
 }>()({
   // 应用初始化与路由解析前统一校验会话
-  beforeLoad: async ({ location }) => {
+  /* APIDUO:coding-surface:BEGIN */
+  beforeLoad: async ({ location, context }) => {
+    /* APIDUO:coding-surface:END */
     const legacyTarget = resolveLegacyRoute(location.href)
     if (legacyTarget) {
       throw redirect({ href: legacyTarget, replace: true })
     }
 
     const pathname = location?.pathname || ''
+    /* APIDUO:coding-surface:BEGIN */
+    // 独立运营门面（surface=coding）的路由总闸：只放行白名单，其余页面一律回落地页。
+    // 状态查询失败或字段缺失按 full 处理，保证未加载时行为与现网一致。
+    const surfaceStatus = await context.queryClient
+      .fetchQuery(statusQueryOptions)
+      .catch(() => null)
+    if (
+      resolveCodingSurface(surfaceStatus?.surface) === 'coding' &&
+      !isCodingSurfacePathAllowed(pathname)
+    ) {
+      throw redirect({ to: '/', replace: true })
+    }
+    /* APIDUO:coding-surface:END */
     const needsSetupCheck =
       !setupStatusChecked && !pathname.startsWith('/setup')
     const authBootstrap = bootstrapAuthentication()

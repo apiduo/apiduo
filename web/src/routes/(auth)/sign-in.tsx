@@ -1,6 +1,9 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
 
+/* APIDUO:coding-surface:BEGIN */
+import { defaultAuthenticatedPath } from '@/features/apiduo-coding-plan/lib/surface'
+/* APIDUO:coding-surface:END */
 // APIDUO:login-skin:BEGIN
 import { ApiduoSignIn } from '@/features/apiduo-login'
 import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
@@ -39,9 +42,11 @@ export const Route = createFileRoute('/(auth)/sign-in')({
 
     // 如果已经有用户信息，说明已登录
     if (auth.user) {
+      /* APIDUO:coding-surface:BEGIN */
       const target =
         sanitizeAuthRedirect(search?.redirect, window.location.origin) ??
-        '/dashboard'
+        defaultAuthenticatedPath()
+      /* APIDUO:coding-surface:END */
       throw redirect({ href: target, replace: true })
     }
   },

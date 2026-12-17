@@ -1,0 +1,154 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
+
+import { getCodingPlanLandingCatalog } from '../../api'
+import type {
+  CodingPlanLandingPayload,
+  CodingPlanLandingPlan,
+} from '../../types'
+import { CodingPlanLanding } from '../coding-plan-landing'
+
+vi.mock('../../api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api')>()
+  return {
+    ...actual,
+    getCodingPlanLandingCatalog: vi.fn(),
+  }
+})
+
+function makePlan(
+  overrides: Partial<CodingPlanLandingPlan> = {}
+): CodingPlanLandingPlan {
+  return {
+    id: 1,
+    title: 'Pro',
+    subtitle: 'For daily coding',
+    price_amount: 99,
+    currency: 'USD',
+    total_amount: 120,
+    sort_order: 2,
+    coding_protocols: ['/v1/messages', '/v1/responses'],
+    coding_model_prefixes: ['claude-sonnet-*', 'codex*'],
+    coding_window_5h_quota: 12,
+    coding_window_week_quota: 45,
+    coding_window_short_seconds: 18000,
+    coding_window_long_seconds: 604800,
+    coding_concurrency_limit: 4,
+    coding_token_limit: 4,
+    coding_reset_limit: 2,
+    duration_unit: 'month',
+    duration_value: 1,
+    custom_seconds: 0,
+    ...overrides,
+  }
+}
+
+function makePayload(
+  overrides: Partial<CodingPlanLandingPayload> = {}
+): CodingPlanLandingPayload {
+  return {
+    enabled: true,
+    display_name: 'Token Plan',
+    plans: [makePlan()],
+    ...overrides,
+  }
+}
+
+function renderLanding(payload: CodingPlanLandingPayload = makePayload()) {
+  vi.mocked(getCodingPlanLandingCatalog).mockResolvedValue(payload)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <CodingPlanLanding />
+    </QueryClientProvider>
+  )
+}
+
+afterEach(() => {
+  useSystemConfigStore.getState().setConfig({
+    surface: 'full',
+    codingPublicOrigin: '',
+    currency: { ...DEFAULT_CURRENCY_CONFIG },
+  })
+})
+
+describe('CodingPlanLanding', () => {
+  it('renders anonymous public plans with pricing, limits and CTA', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan(),
+          makePlan({ id: 2, title: 'Max', price_amount: 199 }),
+        ],
+      })
+    )
+    expect(await screen.findByText('Pro')).toBeInTheDocument()
+    expect(screen.getAllByText('For daily coding').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/claude-sonnet-\*/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('/v1/messages').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Monthly quota/).length).toBeGreaterThan(0)
+    expect(screen.getByText('Most popular')).toBeInTheDocument()
+
+    // full 门面未登录：CTA 进登录页并回跳 /coding-plan/console。
+    const links = screen.getAllByRole('link', { name: 'Subscribe Now' })
+    expect(links[0]).toHaveAttribute(
+      'href',
+      '/sign-in?redirect=%2Fcoding-plan%2Fconsole'
+    )
+  })
+
+  it('uses the coding surface console path and public origin', async () => {
+    useSystemConfigStore.getState().setConfig({
+      surface: 'coding',
+      codingPublicOrigin: 'https://coding.example.com/',
+    })
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({ id: 1, title: 'Lite', price_amount: 39 }),
+          makePlan({ id: 2, title: 'Pro', price_amount: 99 }),
+        ],
+      })
+    )
+    expect(await screen.findByText('Lite')).toBeInTheDocument()
+    expect(
+      screen.getByText('https://coding.example.com/v1')
+    ).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'Subscribe Now' })
+    expect(links[0]).toHaveAttribute('href', '/sign-in?redirect=%2Fconsole')
+  })
+
+  it('shows a not-on-sale state when the catalog is disabled', async () => {
+    renderLanding(makePayload({ enabled: false, plans: [] }))
+    expect(
+      await screen.findByText('Plans are not on sale right now.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Pro')).not.toBeInTheDocument()
+  })
+})

@@ -77,7 +77,13 @@ export function mapStatusDataToConfig(
   const codingPlanDisplayName =
     (data.coding_plan_display_name as string | undefined)?.trim() ||
     'Token Plan'
+  const codingPlanEnabled = data.coding_plan_enabled === true
   /* APIDUO:coding-plan-display-name:END */
+  /* APIDUO:coding-surface:BEGIN */
+  const surface = data.surface === 'coding' ? 'coding' : 'full'
+  const codingPublicOrigin =
+    (data.coding_public_origin as string | undefined)?.trim() || ''
+  /* APIDUO:coding-surface:END */
 
   return {
     systemName: (data.system_name as string | undefined) || DEFAULT_SYSTEM_NAME,
@@ -89,7 +95,12 @@ export function mapStatusDataToConfig(
       | undefined,
     /* APIDUO:coding-plan-display-name:BEGIN */
     codingPlanDisplayName,
+    codingPlanEnabled,
     /* APIDUO:coding-plan-display-name:END */
+    /* APIDUO:coding-surface:BEGIN */
+    surface,
+    codingPublicOrigin,
+    /* APIDUO:coding-surface:END */
     currency,
   }
 }

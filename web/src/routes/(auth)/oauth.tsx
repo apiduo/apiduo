@@ -2,6 +2,9 @@ import { createFileRoute, useNavigate, useSearch } from '@tanstack/react-router'
 import i18next from 'i18next'
 import { useEffect } from 'react'
 
+/* APIDUO:coding-surface:BEGIN */
+import { defaultAuthenticatedPath } from '@/features/apiduo-coding-plan/lib/surface'
+/* APIDUO:coding-surface:END */
 import { wechatLoginByCode } from '@/features/auth/api'
 import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
 import { applyAuthBundle, isAuthBundle } from '@/lib/api'
@@ -25,9 +28,11 @@ function OAuthComponent() {
           const res = await wechatLoginByCode(search.code)
           if (res?.success && isAuthBundle(res.data)) {
             applyAuthBundle(res.data)
+            /* APIDUO:coding-surface:BEGIN */
             const target =
               sanitizeAuthRedirect(search?.redirect, window.location.origin) ??
-              '/dashboard'
+              defaultAuthenticatedPath()
+            /* APIDUO:coding-surface:END */
             navigate({ href: target, replace: true })
             return
           }

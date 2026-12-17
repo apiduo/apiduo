@@ -22,6 +22,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { formatQuota } from '@/lib/format'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   getCodingPlanCatalog,
@@ -125,6 +126,7 @@ function renderConsole(
 }
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/')
   vi.mocked(getCodingPlanCatalog).mockReset()
   vi.mocked(getCodingPlanStatus).mockReset()
   vi.mocked(getCodingPlanTokens).mockReset()
@@ -157,6 +159,28 @@ describe('CodingPlanConsole', () => {
     expect(
       screen.queryByText('Token Plan is not on sale right now.')
     ).not.toBeInTheDocument()
+  })
+
+  it('switches console sections and mirrors the active tab in the URL', async () => {
+    const user = userEvent.setup()
+    renderConsole()
+
+    expect(
+      await screen.findByText('No active Token Plan subscription')
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'API tokens' }))
+    expect(await screen.findByText('Dedicated tokens')).toBeInTheDocument()
+    expect(window.location.search).toBe('?tab=tokens')
+
+    await user.click(screen.getByRole('button', { name: 'Integration guide' }))
+    expect(
+      await screen.findByText('Token Plan integration guide')
+    ).toBeInTheDocument()
+    expect(window.location.search).toBe('?tab=guide')
+
+    await user.click(screen.getByRole('button', { name: 'Plan overview' }))
+    expect(window.location.search).toBe('')
   })
 
   it('disables checkout when the purchase limit is reached', async () => {
@@ -192,6 +216,8 @@ describe('CodingPlanConsole', () => {
           'Payment completed. Your Token Plan subscription will appear here shortly.'
         )
       ).toBeInTheDocument()
+      // 初始 tab 来自 URL（?tab=plans），清理 pay 后保留。
+      expect(screen.getByText('For full-time coding')).toBeInTheDocument()
       expect(window.location.search).toBe('?tab=plans')
     } finally {
       window.history.replaceState({}, '', '/')
@@ -211,6 +237,7 @@ describe('CodingPlanConsole', () => {
   })
 
   it('renders the active subscription snapshot and closes the shelf notice when disabled', async () => {
+    const user = userEvent.setup()
     renderConsole(makeCatalog({ enabled: false, plans: [] }), {
       enabled: false,
       display_name: 'Token Plan',
@@ -252,14 +279,26 @@ describe('CodingPlanConsole', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Pro')).toBeInTheDocument()
     expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByTestId('quota-short-9')).toHaveTextContent(
+      formatQuota(500000)
+    )
+    expect(screen.getByTestId('quota-short-9')).toHaveTextContent(
+      formatQuota(6000000)
+    )
+    expect(screen.getByTestId('quota-long-9')).toHaveTextContent(
+      formatQuota(1000000)
+    )
+    expect(screen.getByTestId('quota-long-9')).toHaveTextContent(
+      formatQuota(22500000)
+    )
+    expect(screen.getByTestId('quota-concurrency-9')).toHaveTextContent(
+      '1 / 4'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Integration guide' }))
     expect(
-      screen.getByText(`${formatQuota(500000)} / ${formatQuota(6000000)}`)
+      await screen.findByText('Token Plan integration guide')
     ).toBeInTheDocument()
-    expect(
-      screen.getByText(`${formatQuota(1000000)} / ${formatQuota(22500000)}`)
-    ).toBeInTheDocument()
-    expect(screen.getByText('1 / 4')).toBeInTheDocument()
-    expect(screen.getByText('Token Plan integration guide')).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Copy Base URL' })
     ).toBeInTheDocument()
@@ -273,8 +312,10 @@ describe('CodingPlanConsole', () => {
     expect(guideCode).toContain('/v1/messages')
     expect(guideCode).toContain('/v1/responses')
     expect(guideCode).toContain('/v1/chat/completions')
+
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
     expect(
-      screen.getByText('No Token Plan plans are on sale yet.')
+      await screen.findByText('No Token Plan plans are on sale yet.')
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Purchase not available yet' })
@@ -350,14 +391,42 @@ describe('CodingPlanConsole', () => {
     expect(await screen.findByText('Max')).toBeInTheDocument()
     expect(screen.getByText('Pro Monthly')).toBeInTheDocument()
     expect(screen.getByText('Active subscriptions (2)')).toBeInTheDocument()
+    expect(screen.getByTestId('quota-short-9')).toHaveTextContent(
+      formatQuota(500000)
+    )
+    expect(screen.getByTestId('quota-short-12')).toHaveTextContent(
+      formatQuota(2000000)
+    )
+    expect(screen.getByTestId('quota-concurrency-9')).toHaveTextContent(
+      '1 / 4'
+    )
+    expect(screen.getByTestId('quota-concurrency-12')).toHaveTextContent(
+      '2 / 4'
+    )
+  })
+
+  it('keeps embedded (full) consoles on the host theme and gives the coding surface its own skin', async () => {
+    const first = renderConsole()
     expect(
-      screen.getByText(`${formatQuota(500000)} / ${formatQuota(6000000)}`)
+      await screen.findByText('No active Token Plan subscription')
     ).toBeInTheDocument()
-    expect(
-      screen.getByText(`${formatQuota(2000000)} / ${formatQuota(15000000)}`)
-    ).toBeInTheDocument()
-    expect(screen.getByText('1 / 4')).toBeInTheDocument()
-    expect(screen.getByText('2 / 4')).toBeInTheDocument()
+    expect(first.container.querySelector('.cs-plain')).not.toBeNull()
+    expect(first.container.querySelector('.cs-surface')).toBeNull()
+    first.unmount()
+
+    useSystemConfigStore.getState().setConfig({ surface: 'coding' })
+    try {
+      const second = renderConsole()
+      expect(
+        await screen.findByText('No active Token Plan subscription')
+      ).toBeInTheDocument()
+      expect(
+        second.container.querySelector('.cs-surface.cs-console-root')
+      ).not.toBeNull()
+      expect(second.container.querySelector('.cs-plain')).toBeNull()
+    } finally {
+      useSystemConfigStore.getState().setConfig({ surface: 'full' })
+    }
   })
 
   it('shows reset credits and spends one to clear window usage', async () => {

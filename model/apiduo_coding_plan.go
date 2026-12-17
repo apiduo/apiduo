@@ -85,6 +85,10 @@ type CodingPlanReservation struct {
 
 // IsCodingPlanEnabled 读取全局开关；从未写入过按关闭处理（关闭态与改造前等价）。
 func IsCodingPlanEnabled() bool {
+	// 单元测试或极早期调用可能尚未初始化数据库：回落关闭，不 panic。
+	if DB == nil {
+		return false
+	}
 	value, found, err := GetOptionRaw(CodingPlanSwitchOptionKey)
 	if err != nil || !found {
 		return false
@@ -99,6 +103,10 @@ func SetCodingPlanEnabled(enabled bool) error {
 
 // GetCodingPlanDisplayName 读取对外显示名；未配置、空白或读取失败时回落默认 "Token Plan"。
 func GetCodingPlanDisplayName() string {
+	// 单元测试或极早期调用可能尚未初始化数据库：回落默认显示名，不 panic。
+	if DB == nil {
+		return DefaultCodingPlanDisplayName
+	}
 	value, found, err := GetOptionRaw(CodingPlanDisplayNameOptionKey)
 	if err != nil || !found {
 		return DefaultCodingPlanDisplayName

@@ -7,7 +7,6 @@ describe('legacy frontend route migration', () => {
     const routes = {
       '/login': '/sign-in',
       '/forbidden': '/403',
-      '/console': '/dashboard',
       '/console/models': '/models',
       '/console/deployment': '/models/deployments',
       '/console/subscription': '/subscriptions',
@@ -69,5 +68,9 @@ describe('legacy frontend route migration', () => {
     )
     expect(resolveLegacyRoute('/dashboard')).toBe(null)
     expect(resolveLegacyRoute('/api/status')).toBe(null)
+    /* APIDUO:coding-surface:BEGIN */
+    // /console 让位给 Coding Plan 控制台入口，不再按旧版 console 链接重定向。
+    expect(resolveLegacyRoute('/console')).toBe(null)
+    /* APIDUO:coding-surface:END */
   })
 })

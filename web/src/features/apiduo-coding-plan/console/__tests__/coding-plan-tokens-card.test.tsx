@@ -21,6 +21,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useSystemConfigStore } from '@/stores/system-config-store'
+
 import {
   createCodingPlanToken,
   getCodingPlanTokens,
@@ -140,14 +142,16 @@ describe('CodingPlanTokensCard', () => {
     )
     renderCard(makeSubscription())
 
+    await user.click(
+      await screen.findByRole('button', { name: 'Create token' })
+    )
     await user.type(await screen.findByLabelText('Token name'), 'Laptop')
-    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() =>
       expect(createCodingPlanToken).toHaveBeenCalledWith({
         name: 'Laptop',
         subscription_id: 9,
-        protocols: ['/v1/messages', '/v1/responses'],
       })
     )
     expect(
@@ -155,23 +159,26 @@ describe('CodingPlanTokensCard', () => {
     ).toHaveTextContent('sk-coding-plaintext-value')
   })
 
-  it('narrows protocols and blocks empty protocol selection', async () => {
+  it('keeps token creation to a single name field without protocol choices', async () => {
     const user = userEvent.setup()
     vi.mocked(getCodingPlanTokens).mockResolvedValue([])
     vi.mocked(createCodingPlanToken).mockResolvedValue(makeToken())
     renderCard(makeSubscription())
 
     await user.click(
-      await screen.findByRole('checkbox', { name: '/v1/responses' })
+      await screen.findByRole('button', { name: 'Create token' })
     )
-    await user.type(screen.getByLabelText('Token name'), 'CI')
-    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    expect(
+      screen.queryByRole('checkbox')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Allowed protocols')).not.toBeInTheDocument()
 
+    await user.type(screen.getByLabelText('Token name'), 'CI')
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
     await waitFor(() =>
       expect(createCodingPlanToken).toHaveBeenCalledWith({
         name: 'CI',
         subscription_id: 9,
-        protocols: ['/v1/messages'],
       })
     )
   })
@@ -184,6 +191,7 @@ describe('CodingPlanTokensCard', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Create token' })
     )
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(
       screen.getByText('Coding Plan token name cannot be empty')
     ).toBeInTheDocument()
@@ -223,6 +231,13 @@ describe('CodingPlanTokensCard', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Revoke' }))
+    // 吊销前先确认：弹窗里的确认按钮与行内按钮同名，取最后一个。
+    const confirmButtons = await screen.findAllByRole('button', {
+      name: 'Revoke',
+    })
+    const confirmButton = confirmButtons.at(-1)
+    if (!confirmButton) throw new Error('revoke confirm button not found')
+    await user.click(confirmButton)
     await waitFor(() => expect(revokeCodingPlanToken).toHaveBeenCalledWith(7))
   })
 
@@ -241,6 +256,9 @@ describe('CodingPlanTokensCard', () => {
     })
     renderCardWithSubscriptions([first, second])
 
+    await user.click(
+      await screen.findByRole('button', { name: 'Create token' })
+    )
     const picker = await screen.findByLabelText('Subscription')
     await user.selectOptions(picker, '12')
     expect(
@@ -248,54 +266,41 @@ describe('CodingPlanTokensCard', () => {
     ).toBeInTheDocument()
 
     await user.type(screen.getByLabelText('Token name'), 'CI')
-    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
     await waitFor(() =>
       expect(createCodingPlanToken).toHaveBeenCalledWith({
         name: 'CI',
         subscription_id: 12,
-        protocols: ['/v1/messages'],
       })
     )
   })
 
-  it('restores all default protocols after switching away and back', async () => {
+  it('themes the create dialog per surface (portal inherits nothing)', async () => {
     const user = userEvent.setup()
     vi.mocked(getCodingPlanTokens).mockResolvedValue([])
-    vi.mocked(createCodingPlanToken).mockResolvedValue(makeToken())
-    renderCardWithSubscriptions([
-      makeSubscription(),
-      makeSubscription({
-        user_subscription_id: 12,
-        plan_id: 2,
-        plan_title: 'Max',
-        coding_protocols: ['/v1/messages'],
-      }),
-    ])
+    const first = renderCard(makeSubscription())
 
-    const picker = await screen.findByLabelText('Subscription')
-    await user.selectOptions(picker, '9')
-    const responses = screen.getByRole('checkbox', { name: '/v1/responses' })
-    await user.click(responses)
-    expect(responses).not.toBeChecked()
-
-    await user.selectOptions(picker, '12')
-    expect(
-      screen.queryByRole('checkbox', { name: '/v1/responses' })
-    ).not.toBeInTheDocument()
-    await user.selectOptions(picker, '9')
-    expect(screen.getByRole('checkbox', { name: '/v1/messages' })).toBeChecked()
-    expect(
-      screen.getByRole('checkbox', { name: '/v1/responses' })
-    ).toBeChecked()
-
-    await user.type(screen.getByLabelText('Token name'), 'CI')
-    await user.click(screen.getByRole('button', { name: 'Create token' }))
-    await waitFor(() =>
-      expect(createCodingPlanToken).toHaveBeenCalledWith({
-        name: 'CI',
-        subscription_id: 9,
-        protocols: ['/v1/messages', '/v1/responses'],
-      })
+    await user.click(
+      await screen.findByRole('button', { name: 'Create token' })
     )
+    const plainDialog = document.querySelector('[data-slot="dialog-content"]')
+    expect(plainDialog).not.toBeNull()
+    expect(plainDialog?.className).not.toContain('cs-surface')
+    first.unmount()
+
+    useSystemConfigStore.getState().setConfig({ surface: 'coding' })
+    try {
+      renderCard(makeSubscription())
+      await user.click(
+        await screen.findByRole('button', { name: 'Create token' })
+      )
+      const neonDialog = document.querySelector(
+        '[data-slot="dialog-content"]'
+      )
+      expect(neonDialog?.className).toContain('cs-surface')
+    } finally {
+      useSystemConfigStore.getState().setConfig({ surface: 'full' })
+    }
   })
+
 })

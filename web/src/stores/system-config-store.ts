@@ -29,7 +29,15 @@ export interface SystemConfig {
   /* APIDUO:coding-plan-display-name:BEGIN */
   /** 订阅套餐对外显示名（默认 Token Plan）；由 /api/status 下发。 */
   codingPlanDisplayName?: string
+  /** 订阅套餐全局开关；由 /api/status 下发，控制主导航入口是否展示。 */
+  codingPlanEnabled?: boolean
   /* APIDUO:coding-plan-display-name:END */
+  /* APIDUO:coding-surface:BEGIN */
+  /** 实例门面：full=apiduo 全站，coding=独立运营极简门面；由 /api/status 下发。 */
+  surface?: string
+  /** coding 门面对外公开 origin（接入命令与回跳展示）。 */
+  codingPublicOrigin?: string
+  /* APIDUO:coding-surface:END */
   currency: CurrencyConfig
 }
 
@@ -63,7 +71,12 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         logo: DEFAULT_LOGO,
         /* APIDUO:coding-plan-display-name:BEGIN */
         codingPlanDisplayName: 'Token Plan',
+        codingPlanEnabled: false,
         /* APIDUO:coding-plan-display-name:END */
+        /* APIDUO:coding-surface:BEGIN */
+        surface: 'full',
+        codingPublicOrigin: '',
+        /* APIDUO:coding-surface:END */
         currency: { ...DEFAULT_CURRENCY_CONFIG },
       },
       loading: true,

@@ -387,3 +387,174 @@ files	314
 blocks	1125
 added	15914
 deleted	4945
+
+# 2026-12-18：支付宝 / 微信官方直连支付（钱包充值，参照 sub2api 的 payment/provider 设计，SDK 同款）。
+# 自有文件不进合并面：service/payment_official_{alipay,wechat,reconcile}.go、
+#   controller/topup_{official,alipay,wechat}.go、model/topup_official_test.go、service/payment_official_test.go、
+#   web/src/features/wallet/components/dialogs/official-qr-payment-dialog.tsx 与 i18n/apiduo overlay。
+# 上游文件挂接（全部是支付状态机/路由/配置的不可替代挂接点）：
+#   model/topup.go：provider 常量、ErrTopUpAmountMismatch、RechargeOfficial（行锁事务 + provider 绑定 +
+#     回调金额核对 + 幂等）、ListPendingOfficialTopUps，blocks +3 / added +~95；
+#   controller/topup.go：GetTopUpInfo 官方按钮过滤与 enable_* 字段、RequestEpay 官方路由，blocks +3 / added +~30；
+#   controller/payment_webhook_availability.go：官方渠道启用判据与按钮归一，blocks +2 / added +45；
+#   controller/option.go：保存官方凭证时的密钥格式校验，blocks +1 / added +4；
+#   router/api-router.go：支付宝/微信回调、回跳与订单状态路由，blocks +2 / added +7；
+#   middleware/access_token_routes.go：订单状态 PAT scope，blocks +1 / added +3；
+#   setting/operation_setting/payment_setting.go：官方凭证字段（secret/private_key 后缀被 GetOptions 隐藏），
+#     blocks +1 / added +15；
+#   web：payment-settings-section（schema/默认值/保存/两个新 tab）/ wallet（api, hooks, lib, types, index）/
+#     billing 默认值与 registry / system-settings types / epay 设置单测夹具，blocks +~30 / added +~420。
+# 相对上一行（314 / 1125 / 15914 / 4945）实测差值：files +13 / blocks +47 / added +1109 / deleted +321；
+# 其中含同时段其他并发会话的在途改动，本任务收口后按 -cost 实测收紧。
+files	327
+blocks	1175
+added	16907
+deleted	5126
+
+# 2026-12-18 凌晨：性能优化二批（与上面支付任务并发的另一个会话）：
+#   relay/helper/billing_expr_request.go（cloneRequestInput 共享只读 body，APIDUO:billing-input-body-share 1 块 / +4 行）、
+#   service/quota.go（通知阈值判断前置到 goroutine 之前，APIDUO:quota-notify-gate 2 块）、
+#   web/src/features/pricing/components/pricing-table.tsx（列定义 options memo 化，APIDUO:pricing-columns-memo 1 块）、
+#   web/src/features/usage-logs/components/columns/common-logs-columns.tsx（tiered 摘要延迟到非 task 分支，APIDUO:log-tiered-lazy 1 块）。
+#   以上与上一组合并实测：327 / 1175 / 16907 / 5126（含 pricing-columns.tsx 的 useMemo 包装，1 块 / +13 行；
+#   已按下限重算以避免把整段数组重新缩进算成新增行）。两任务同盘并发，未单独拆账。
+
+# 2026-12-18 凌晨（续）：支付宝 / 微信官方直连扩到 Coding Plan 订阅订单（第二期）。
+# 自有文件不进合并面：controller/subscription_payment_official.go（下单/回调/回跳/订单状态）、
+#   model/subscription_payment_official.go（金额核对 + provider 绑定的 CompleteOfficialSubscriptionOrder、
+#   待支付官方订阅单查询）、service/payment_official_reconcile.go 扩订阅单对账、controller/subscription_payment_official_test.go、
+#   model/subscription_payment_official_test.go、前端 coding-plan-purchase-dialog.tsx 的官方 QR/跳转分支。
+# 上游文件挂接（均为不可替代的路由/支付入口边界）：
+#   controller/subscription_payment_epay.go：购买入口按可见按钮路由到官方渠道（1 块 / +6 行）；
+#   router/api-router.go：订阅订单状态与支付宝/微信订阅回调、回跳路由（2 块 / +13 行）；
+#   middleware/access_token_routes.go：既有 official-payment 块内补订阅订单状态 scope（+1 行）；
+#   web/src/features/subscriptions/api.ts（首次进合并面）：订阅订单状态查询函数（1 块 / +15 行）。
+# 实测合计（含同盘并发会话在途改动）：328 / 1176 / 16922 / 5144。
+
+# 2026-12-18 00:40：JSON 请求体路由字段单遍解析（与上面编码计划改动同盘并发）。
+#   middleware/distributor.go：getModelFromJSONBody 原先把「ValidReader/ValidBytes 校验 → jsonModelKeyCounter
+#   统计重复 model 键 → ReadBodyJSONFields 取 model/group」串成 2~3 遍；改为 scanRequestJSONFields(storage)
+#   一遍完成（流式状态机在新文件 middleware/json_request_fields.go，不在合并面内）。旧 jsonModelKeyCounter
+#   与 getJSONStringValue 被替换删除（deleted +110）；新增 APIDUO:json-single-scan 1 块（blocks +1 / added +8）。
+#   实测合计（含并发会话 web/src/features/subscriptions/types.ts 的 7 行未标记新增）：
+#   328 / 1177 / 16937 / 5254。
+# 2026-12-18 00:40 续（用户「①和③一起做，先改①」的 ③）：web/src/lib/query-client.ts 全局查询重试
+#   从 failureCount > 3（5 次尝试、~15s 退避）收紧为 failureCount > 0（1 次重试），
+#   新增 APIDUO:query-retry 1 块；blocks +1 / added +7 / deleted +1（改的是上游行）。
+#   实测合计：328 / 1178 / 16944 / 5255。
+# 2026-12-18：独立运营门面（APIDUO_SURFACE=coding）：落地页 / 极简 /console / 路由白名单 / 支付回跳。
+# 自有新文件不进合并面：common/apiduo_surface.go、controller/apiduo_coding_surface.go、新测试、
+#   web/src/features/apiduo-coding-plan/{lib/surface.ts,landing/*,standalone/*}、routes/console.tsx、
+#   routes/coding-plan/index.tsx、surface-guard.test.ts。
+# 上游文件挂接（均为不可替代的边界：路由守卫、状态下发、支付回跳与默认落地页）：
+#   controller/return_path.go：APIDUO:coding-surface 块（回跳 /wallet、/coding-plan/console -> /console）
+#     + import 块；return_path_test.go 同块补测试（首次进合并面）。
+#   controller/misc.go：/api/status 既有块补 surface 与 coding_public_origin（+2 行，不新增块）。
+#   main.go：InitResources 启动时 InitApiduoSurface 1 块；router/apiduo_routes.go：匿名公开计划路由 1 行。
+#   web/src/routes/__root.tsx：beforeLoad 按 /api/status 缓存做 coding 白名单重定向 4 块。
+#   web/src/routes/{index,_authenticated/route,_authenticated/coding-plan/console,(auth)/sign-in,
+#     (auth)/sign-up,(auth)/oauth,oauth/$provider}.tsx：入口按门面分发与默认登录落点，各 1~2 块。
+#   web/src/lib/{legacy-route,status-query}.ts、stores/system-config-store.ts、
+#     features/auth/hooks/use-auth-redirect.ts：/console 不再落 legacy dashboard、surface/origin 映射、
+#     登录后默认落点，各 1~4 块。
+#   web/src/features/subscriptions/types.ts：给并发会话的官方支付字段补 marker 包裹（非本任务逻辑改动）。
+# 本任务增量：blocks +25 / added +197 / deleted +12（部分上游文件首次入合并面计入 files）；
+# files +10 为本次合计增量，其中含同期其他并发会话的在途改动。实测合计：
+files	338
+blocks	1209
+added	17119
+deleted	5392
+
+# 2026-12-18 凌晨：站点级整套模板配置（复用「系统设置 → 扩展」既有 appearance 入口）。
+# 自有新文件不进合并面：web/src/styles/apiduo-tech.css、features/apiduo-appearance/{template.ts,
+#   components/site-template.tsx}、apiduo_appearance 的 Go 与单测（setting/system_setting 与 model 校验均为自有文件）。
+# 上游文件挂接（不可替代的挂载点）：
+#   web/src/routes/__root.tsx：站点级模板必须挂在根路由才能覆盖公开页/登录页/控制台，
+#     2 块（import 与 <ApiduoSiteTemplate />）/ +7 行；
+#   web/src/styles/index.css：APIDUO:appearance 块内新增 @import './apiduo-tech.css'，+1 行；
+#   web/src/features/system-settings/types.ts：SiteSettings 键清单 +1 行（既有 APIDUO:appearance 块内）；
+#   web/src/features/system-settings/site/index.tsx：默认值镜像 +1 行（既有 APIDUO:appearance 块内）；
+#   section-registry.tsx 的 titleKey 改名与 appearance-settings-section.tsx 的模板选择器：均为自有文件改动，
+#   只在既有标记块内替换同一行，行数不变。
+# 实测合计：338 / 1211 / 17129 / 5392。
+files	338
+blocks	1211
+added	17129
+deleted	5392
+
+# 2026-12-18 凌晨（续）：模板改为「配置即整套站点风格」——覆盖用户配色/字体/圆角、
+# 节假日配色、登录页皮肤、存量蓝色工具类、图表色盘与内联光晕。
+# 自有文件：features/apiduo-appearance/{hooks.ts, template.ts, components/site-template.tsx}、
+#   styles/apiduo-tech.css、lib/apiduo-chart-theme.ts、新测试——不进合并面。
+# 上游文件挂接（全部是为了让各处的「另一套配色来源」在模板下让位，没有可替代的新文件位置）：
+#   web/src/components/config-drawer.tsx（首次进合并面）：模板启用时隐藏个人配色/字体/圆角三项
+#     并给说明，+3 块 / +21 行；config-drawer 已在同步点后有历史差异，deleted 一并入账。
+#   web/src/lib/use-chart-theme.ts（首次）：图表主题改走模板主题选择，+2 块 / +9 行。
+#   web/src/features/dashboard/components/models/model-charts.tsx（首次）：同上，+2 块 / +9 行。
+#   web/src/features/dashboard/components/users/user-charts.tsx（首次）：同上，+2 块 / +9 行。
+#   web/src/features/dashboard/components/models/consumption-distribution-chart.tsx（首次）：同上，+2 块 / +9 行。
+#   web/src/features/dashboard/lib/charts.ts（首次）：模型/用户图表色盘读模板色盘，+6 块 / +21 行。
+# 首次进合并面的 6 个上游文件带入各自同步点后的既有差异（deleted +100 的大部分），不是本次新删的上游行。
+# 实测合计：344 / 1228 / 17207 / 5492。
+files	344
+blocks	1228
+added	17207
+deleted	5492
+
+# 2026-12-18 凌晨（续）：Token Plan 控制台改为顶部栏分栏（与「主页」等主导航同位置的 AppHeader
+#   顶栏），进入控制台即独立工作区页面（隐藏主导航侧栏）。
+# 自有新文件不进合并面：features/apiduo-coding-plan/lib/console-tab.ts（?tab= 共享状态）、
+#   lib/workspace.ts、standalone/coding-plan-workspace.tsx（顶栏分栏与 AppHeader 包装）。
+# 上游文件挂接（顶部栏与侧栏只能在壳组件里改，没有可替代的新文件位置）：
+#   web/src/components/layout/components/app-header.tsx：AppHeader 顶栏导航插槽包一层
+#     CodingPlanHeaderNav（普通页面渲染原 TopNav，Token Plan 工作区换成四个分栏标签），+2 块/+7 行；
+#   web/src/components/layout/components/authenticated-layout.tsx：工作区路由隐藏 AppSidebar，
+#     +3 块/+10 行。
+# 两处各替换一行既有上游代码（deleted +2）。按 -cost 实测：blocks +5 / added +18 / deleted +2。
+files	344
+blocks	1233
+added	17225
+deleted	5494
+
+# 2026-12-18 凌晨（续）：公开页顶栏铃铛只对已登录用户显示。
+# web/src/components/layout/components/public-header.tsx：新增 bellVisible = showNotifications && isAuthenticated，
+# 顶栏分隔线与铃铛都用它（匿名访客看不到控制台通知入口，也不会触发登录后的公告/通知数据）。
+# 该条件就在渲染 JSX 里，没有新文件可放：+2 块 / +10 行 / 替换 4 行上游代码（deleted +4）。
+# 本任务增量按 344 / 1235 / 17235 / 5498 记；仓库同时另有并发会话在途改动未收口
+# （如 sidebar-view-registry.ts 等，涉及 files/blocks），其收口后需按 -cost 实测合并再收紧。
+files	344
+blocks	1235
+added	17235
+deleted	5498
+
+# 2026-12-18 凌晨（续）：Token Plan 分栏从「替换顶栏并隐藏侧栏」改为侧边栏钻取视图
+#   （与系统设置同一套 Vercel/Cloudflare drill-in），撤销上一轮 app-header / authenticated-layout
+#   的顶栏替换与隐藏侧栏（-5 块 / -18 行 / -2 删除）。
+# 自有新文件不进合并面：features/apiduo-coding-plan/lib/sidebar-view.ts（视图定义）、
+#   lib/console-tab.ts、standalone/coding-plan-sidebar.tsx（四个分栏）、
+#   standalone/coding-plan-top-tabs.tsx（独立门面壳顶栏分栏）。
+# 上游挂接（侧栏视图注册与渲染没有可替代的新文件位置）：
+#   web/src/components/layout/lib/sidebar-view-registry.ts：注册 CODING_PLAN_VIEW，+2 块 /
+#     +9 行 / 放大数组替换 1 行；数组整体在标记块内（否则外层括号会被记为未标记）。
+#   web/src/components/layout/components/app-sidebar.tsx：coding-plan 视图渲染
+#     CodingPlanSidebarNav，+2 块 / +13 行 / 替换 3 行（deleted +3）。
+# 另含并发会话在途改动收口（公开页顶栏铃铛等）。实测合计：346 / 1234 / 17238 / 5500。
+files	346
+blocks	1234
+added	17238
+deleted	5500
+
+# 2026-12-18 凌晨（续）：主页/主导航进入 Token Plan 的入口（Coding 套餐开关打开时才显示）。
+# 后端 /api/status 在既有 coding-plan-display-name 块内补 coding_plan_enabled（+1 行，model 里
+#   IsCodingPlanEnabled 加 DB==nil 回落——自有文件，不计合并面）。
+# 前端上游文件（都在已有 APIDUO 标记块内续写，挂接点在状态映射 / 顶栏链接两个必经之地）：
+#   controller/misc.go：+1 行；
+#   web/src/lib/status-query.ts：mapStatusDataToConfig 映射 codingPlanEnabled，+2 块续写/+2 行；
+#   web/src/stores/system-config-store.ts：SystemConfig 增加 codingPlanEnabled 字段与默认值，+3 行；
+#   web/src/hooks/use-top-nav-links.ts：Console 之后插入 Token Plan 入口（显示名取配置，
+#     登录用户直达工作区 / 匿名访客先进落地页），+4 块 / +31 行。
+# 实测合计：346 / 1238 / 17275 / 5500。
+files	346
+blocks	1238
+added	17275
+deleted	5500
