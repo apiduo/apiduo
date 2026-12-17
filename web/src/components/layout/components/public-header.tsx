@@ -96,6 +96,11 @@ export function PublicHeader(props: PublicHeaderProps) {
 
   const user = auth.user
   const isAuthenticated = !!user
+  /* APIDUO:announcement:BEGIN */
+  // 公告与通知是登录后的控制台数据，匿名访客不显示铃铛；否则点开是空态，
+  // 且会引发需要登录的请求（见 hooks/use-console-announcements）。
+  const bellVisible = showNotifications && isAuthenticated
+  /* APIDUO:announcement:END */
   const displaySiteName = customSiteName || systemName
   const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
 
@@ -281,15 +286,14 @@ export function PublicHeader(props: PublicHeaderProps) {
                 )
               })}
 
-              {(showLanguageSwitcher ||
-                showThemeSwitch ||
-                showNotifications) && (
+              {/* APIDUO:announcement:BEGIN */}
+              {(showLanguageSwitcher || showThemeSwitch || bellVisible) && (
                 <div className='bg-border/40 mx-2 h-4 w-px' />
               )}
 
               {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
-              {showNotifications && (
+              {bellVisible && (
                 <NotificationPopover
                   open={notifications.popoverOpen}
                   onOpenChange={notifications.setPopoverOpen}
@@ -302,6 +306,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                   onMarkAllRead={notifications.markAllAsRead}
                 />
               )}
+              {/* APIDUO:announcement:END */}
 
               {showAuthButtons && (
                 <>
