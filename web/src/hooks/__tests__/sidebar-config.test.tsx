@@ -77,7 +77,9 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
 }
 
 describe('security sidebar visibility', () => {
-  it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
+  /* APIDUO:coding-plan-entry:BEGIN */
+  it('old configurations show Coding Plan after Wallet, then Security & Access after Profile, and keep API Keys', () => {
+    /* APIDUO:coding-plan-entry:END */
     const { result } = sidebarFor(
       { personal: { enabled: true, personal: true, topup: true } },
       { personal: { enabled: true, personal: true } }
@@ -86,7 +88,9 @@ describe('security sidebar visibility', () => {
       result.current
         .find((group) => group.id === 'personal')
         ?.items.map((item) => item.title)
-    ).toEqual(['Wallet', 'Profile', 'Security & Access'])
+      /* APIDUO:coding-plan-entry:BEGIN */
+    ).toEqual(['Wallet', 'Token Plan', 'Profile', 'Security & Access'])
+    /* APIDUO:coding-plan-entry:END */
     expect(
       result.current
         .flatMap((group) => group.items)
@@ -302,3 +306,21 @@ describe('model pricing badge', () => {
     expect(badgedEntries()).toHaveLength(0)
   })
 })
+
+/* APIDUO:coding-plan-entry:BEGIN */
+describe('coding plan admin entry', () => {
+  it('replaces the legacy Subscriptions sidebar entry with Coding Plan settings', () => {
+    const { result } = sidebarFor()
+    const adminItems =
+      result.current.find((group) => group.id === 'admin')?.items ?? []
+    expect(adminItems.some((item) => item.title === 'Subscriptions')).toBe(
+      false
+    )
+    expect(
+      adminItems.find((item) => item.title === 'Token Plan')
+    ).toMatchObject({
+      url: '/system-settings/site/coding-plan',
+    })
+  })
+})
+/* APIDUO:coding-plan-entry:END */

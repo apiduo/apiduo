@@ -1,0 +1,684 @@
+package model
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
+	sqlmysql "github.com/go-sql-driver/mysql"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
+)
+
+// openCodingPlanMatrixDB 为 Coding Plan 集成测试打开指定方言的数据库。
+//
+// sqlite 用临时文件而不是 :memory:，避免单连接池与事务内非事务查询互相阻塞；
+// mysql/postgres 通过 TEST_MYSQL_DSN / TEST_POSTGRES_DSN 指向的实例建独立前缀表，
+// 测试结束删除这些表并恢复全局 DB / 方言。
+func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
+	t.Helper()
+	var driver gorm.Dialector
+	switch dialect {
+	case "sqlite":
+		driver = sqlite.Open(filepath.Join(t.TempDir(), "coding-plan-it.db"))
+	case "mysql":
+		dsn := strings.TrimSpace(os.Getenv("TEST_MYSQL_DSN"))
+		if dsn == "" {
+			t.Skip("TEST_MYSQL_DSN is not configured")
+		}
+		driver = mysql.Open(dsn)
+	case "postgres":
+		dsn := strings.TrimSpace(os.Getenv("TEST_POSTGRES_DSN"))
+		if dsn == "" {
+			t.Skip("TEST_POSTGRES_DSN is not configured")
+		}
+		driver = postgres.Open(dsn)
+	default:
+		t.Fatalf("unsupported dialect %q", dialect)
+	}
+	db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "coding_it_"}})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+
+	previousDB := DB
+	previousMain := common.MainDatabaseType()
+	DB = db
+	common.SetMainDatabaseType(common.DatabaseType(dialect))
+	initCol()
+	PurgeSubscriptionPlanCache()
+	t.Cleanup(func() {
+		_ = PurgeSubscriptionPlanCache()
+		_ = db.Migrator().DropTable(
+			&CodingPlanReservation{},
+			&SubscriptionPreConsumeRecord{},
+			&SubscriptionOrder{},
+			&UserSubscription{},
+			&SubscriptionPlan{},
+			&CodingPlanToken{},
+			&TopUp{},
+			&User{},
+			&Option{},
+		)
+		DB = previousDB
+		common.SetMainDatabaseType(previousMain)
+		initCol()
+		_ = sqlDB.Close()
+	})
+
+	var version string
+	versionQuery := "SELECT version()"
+	if dialect == "sqlite" {
+		versionQuery = "SELECT sqlite_version()"
+	}
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Logf("database version: %s", version)
+	return db
+}
+
+func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(
+		&Option{},
+		&User{},
+		&TopUp{},
+		&SubscriptionPlan{},
+		&UserSubscription{},
+		&SubscriptionOrder{},
+		&SubscriptionPreConsumeRecord{},
+		&CodingPlanToken{},
+		&CodingPlanReservation{},
+	))
+}
+
+func codingPlanMatrixPlan(title string, maxPurchase int) *SubscriptionPlan {
+	return &SubscriptionPlan{
+		Title:                  title,
+		Subtitle:               "For full-time coding",
+		PriceAmount:            99,
+		Currency:               "USD",
+		DurationUnit:           SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}),
+		CodingModelPrefixes:    EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+		MaxPurchasePerUser:     maxPurchase,
+	}
+}
+
+func createCodingPlanMatrixUser(t *testing.T, username string, quota int) *User {
+	t.Helper()
+	user := &User{
+		Username:    username,
+		Password:    "unused-password-hash",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		Quota:       quota,
+		AffCode:     "aff-" + username,
+		AuthVersion: 1,
+	}
+	require.NoError(t, DB.Create(user).Error)
+	return user
+}
+
+func TestCodingPlanPurchaseFlowDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			require.NoError(t, SetCodingPlanEnabled(true))
+
+			plan := codingPlanMatrixPlan("Pro", 1)
+			require.NoError(t, db.Create(plan).Error)
+			expectedQuota, err := calcSubscriptionBalanceQuota(plan.PriceAmount)
+			require.NoError(t, err)
+			require.Positive(t, expectedQuota)
+
+			user := createCodingPlanMatrixUser(t, "matrix-balance-payer", expectedQuota*2)
+			require.NoError(t, PurchaseSubscriptionWithBalance(user.Id, plan.Id))
+
+			var reloaded User
+			require.NoError(t, db.First(&reloaded, user.Id).Error)
+			assert.Equal(t, expectedQuota*2-expectedQuota, reloaded.Quota, "余额购买应扣除计划价格对应额度")
+			assert.Equal(t, "default", reloaded.Group, "Coding 计划不得修改用户全局分组")
+
+			var subscriptions []UserSubscription
+			require.NoError(t, db.Where("user_id = ? AND plan_id = ?", user.Id, plan.Id).Find(&subscriptions).Error)
+			require.Len(t, subscriptions, 1)
+			sub := subscriptions[0]
+			assert.True(t, sub.CodingEnabled)
+			assert.Equal(t, plan.CodingProtocols, sub.CodingProtocols)
+			assert.Equal(t, plan.CodingModelPrefixes, sub.CodingModelPrefixes)
+			assert.EqualValues(t, 12, sub.CodingWindow5hQuota)
+			assert.EqualValues(t, 45, sub.CodingWindowWeekQuota)
+			assert.Equal(t, 4, sub.CodingConcurrencyLimit)
+			assert.Equal(t, 4, sub.CodingTokenLimit)
+			assert.Equal(t, "v1", sub.CodingVersion)
+			assert.False(t, sub.AllowWalletOverflow)
+			assert.Equal(t, "", sub.UpgradeGroup)
+			assert.Equal(t, "", sub.DowngradeGroup)
+			assert.Equal(t, "active", sub.Status)
+
+			var orders []SubscriptionOrder
+			require.NoError(t, db.Where("user_id = ? AND plan_id = ?", user.Id, plan.Id).Find(&orders).Error)
+			require.Len(t, orders, 1)
+			assert.Equal(t, common.TopUpStatusSuccess, orders[0].Status)
+			assert.Equal(t, PaymentProviderBalance, orders[0].PaymentProvider)
+
+			// 限购 1：已有生效订阅后再次购买被拒，且不重复扣款。
+			err = PurchaseSubscriptionWithBalance(user.Id, plan.Id)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "Purchase limit for this plan has been reached")
+			reloaded = User{}
+			require.NoError(t, db.First(&reloaded, user.Id).Error)
+			assert.Equal(t, expectedQuota, reloaded.Quota)
+
+			// 全局开关关闭后不再接受新购。
+			require.NoError(t, SetCodingPlanEnabled(false))
+			other := createCodingPlanMatrixUser(t, "matrix-switch-off", expectedQuota)
+			err = PurchaseSubscriptionWithBalance(other.Id, plan.Id)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "Coding Plan is not on sale right now.")
+			reloaded = User{}
+			require.NoError(t, db.First(&reloaded, other.Id).Error)
+			assert.Equal(t, expectedQuota, reloaded.Quota)
+
+			// 历史普通计划（非 Coding）即使开关打开也被拒。
+			require.NoError(t, SetCodingPlanEnabled(true))
+			legacy := &SubscriptionPlan{
+				Title:         "Legacy",
+				PriceAmount:   9.9,
+				Currency:      "USD",
+				DurationUnit:  SubscriptionDurationMonth,
+				DurationValue: 1,
+				TotalAmount:   1000,
+				Enabled:       true,
+			}
+			require.NoError(t, db.Create(legacy).Error)
+			err = PurchaseSubscriptionWithBalance(other.Id, legacy.Id)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "Only Coding Plan plans can be purchased")
+
+			// 在途订单：开关关闭后仍允许 CompleteSubscriptionOrder 完成已有订单，且幂等。
+			inflightPlan := codingPlanMatrixPlan("Flight", 0)
+			require.NoError(t, db.Create(inflightPlan).Error)
+			inflightUser := createCodingPlanMatrixUser(t, "matrix-inflight", 0)
+			order := &SubscriptionOrder{
+				UserId:          inflightUser.Id,
+				PlanId:          inflightPlan.Id,
+				Money:           inflightPlan.PriceAmount,
+				TradeNo:         "matrix-inflight-order-1",
+				PaymentMethod:   PaymentMethodStripe,
+				PaymentProvider: PaymentProviderStripe,
+				Status:          common.TopUpStatusPending,
+			}
+			require.NoError(t, order.Insert())
+			require.NoError(t, SetCodingPlanEnabled(false))
+			require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, `{"event":"checkout.completed"}`, PaymentProviderStripe, ""))
+			require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, `{"event":"checkout.completed"}`, PaymentProviderStripe, ""))
+			var inflightCount int64
+			require.NoError(t, db.Model(&UserSubscription{}).Where("user_id = ? AND plan_id = ?", inflightUser.Id, inflightPlan.Id).Count(&inflightCount).Error)
+			assert.EqualValues(t, 1, inflightCount, "幂等重放不得重复创建订阅")
+
+			// 历史普通计划的在途订单按已付款履约：允许完成并创建订阅。
+			legacyOrder := &SubscriptionOrder{
+				UserId:          inflightUser.Id,
+				PlanId:          legacy.Id,
+				Money:           legacy.PriceAmount,
+				TradeNo:         "matrix-legacy-order-1",
+				PaymentMethod:   PaymentMethodStripe,
+				PaymentProvider: PaymentProviderStripe,
+				Status:          common.TopUpStatusPending,
+			}
+			require.NoError(t, legacyOrder.Insert())
+			require.NoError(t, SetCodingPlanEnabled(true))
+			require.NoError(t, CompleteSubscriptionOrder(legacyOrder.TradeNo, `{}`, PaymentProviderStripe, ""))
+			var legacyCount int64
+			require.NoError(t, db.Model(&UserSubscription{}).Where("user_id = ? AND plan_id = ?", inflightUser.Id, legacy.Id).Count(&legacyCount).Error)
+			assert.EqualValues(t, 1, legacyCount, "在途旧普通计划订单必须创建订阅")
+		})
+	}
+}
+
+// 并发购买同一限购 1 的 Coding 计划：行锁 + 限购计数必须保证只有一笔成功。
+func TestCodingPlanConcurrentPurchaseDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			if dialect == "sqlite" {
+				t.Skip("SQLite 写串行化由单文件锁保证，并发语义以 MySQL/PostgreSQL 为准")
+			}
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			require.NoError(t, SetCodingPlanEnabled(true))
+
+			plan := codingPlanMatrixPlan("Flash", 1)
+			require.NoError(t, db.Create(plan).Error)
+			expectedQuota, err := calcSubscriptionBalanceQuota(plan.PriceAmount)
+			require.NoError(t, err)
+			user := createCodingPlanMatrixUser(t, "matrix-concurrent-payer", expectedQuota*3)
+
+			const callers = 2
+			errs := make([]error, callers)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i := range callers {
+				wg.Add(1)
+				go func(index int) {
+					defer wg.Done()
+					<-start
+					errs[index] = PurchaseSubscriptionWithBalance(user.Id, plan.Id)
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+
+			successes := 0
+			for _, purchaseErr := range errs {
+				if purchaseErr == nil {
+					successes++
+				}
+			}
+			assert.Equal(t, 1, successes, "限购 1 的并发购买只允许一笔成功")
+			var count int64
+			require.NoError(t, db.Model(&UserSubscription{}).Where("user_id = ? AND plan_id = ?", user.Id, plan.Id).Count(&count).Error)
+			assert.EqualValues(t, 1, count)
+			var reloaded User
+			require.NoError(t, db.First(&reloaded, user.Id).Error)
+			assert.Equal(t, expectedQuota*2, reloaded.Quota, "只允许扣一笔计划价格")
+		})
+	}
+}
+
+func assertCodingPlanGateUsage(t *testing.T, subscriptionId int, want5h int64, wantWeek int64, wantConcurrency int) {
+	t.Helper()
+	usage, err := GetCodingPlanGateUsage(subscriptionId, 0, 0)
+	require.NoError(t, err)
+	assert.EqualValues(t, want5h, usage.Window5hUsed)
+	assert.EqualValues(t, wantWeek, usage.WindowWeekUsed)
+	assert.Equal(t, wantConcurrency, usage.ConcurrencyActive)
+}
+
+// Coding 令牌预扣 / 结算 / 退款 / 补扣在三种数据库上的持久化行为；
+// Redis 使用真实服务器（设置 TEST_REDIS_ADDR 时）或 miniredis。
+type codingMatrixAdmissionFixture struct {
+	sub  UserSubscription
+	plan SubscriptionPlan
+}
+
+// seedCodingPlanMatrixAdmission 在当前方言 DB 上创建一条生效的 Coding Plan 订阅与对应计划，
+// 并启用测试 Redis（TEST_REDIS_ADDR 时用真实服务器，否则 miniredis）。
+func seedCodingPlanMatrixAdmission(t *testing.T, _ *gorm.DB) codingMatrixAdmissionFixture {
+	t.Helper()
+	useCodingAdmissionMiniRedis(t)
+	now := GetDBTimestamp()
+	plan := SubscriptionPlan{
+		Title:                  "Pro",
+		PriceAmount:            99,
+		Currency:               "USD",
+		DurationUnit:           SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    100,
+		CodingWindowWeekQuota:  300,
+		CodingConcurrencyLimit: 2,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, DB.Create(&plan).Error)
+	sub := UserSubscription{
+		UserId:                 501,
+		PlanId:                 plan.Id,
+		AmountTotal:            120,
+		StartTime:              now,
+		EndTime:                now + 30*24*3600,
+		Status:                 "active",
+		CodingEnabled:          true,
+		CodingProtocols:        plan.CodingProtocols,
+		CodingModelPrefixes:    plan.CodingModelPrefixes,
+		CodingWindow5hQuota:    plan.CodingWindow5hQuota,
+		CodingWindowWeekQuota:  plan.CodingWindowWeekQuota,
+		CodingConcurrencyLimit: plan.CodingConcurrencyLimit,
+		CodingTokenLimit:       plan.CodingTokenLimit,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, DB.Create(&sub).Error)
+	return codingMatrixAdmissionFixture{sub: sub, plan: plan}
+}
+
+func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			fx := seedCodingPlanMatrixAdmission(t, db)
+			sub := fx.sub
+			sub.CodingWindow5hQuota = 100
+			sub.CodingWindowWeekQuota = 300
+			sub.CodingConcurrencyLimit = 2
+			require.NoError(t, db.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{
+				"coding_window_5h_quota":   sub.CodingWindow5hQuota,
+				"coding_window_week_quota": sub.CodingWindowWeekQuota,
+				"coding_concurrency_limit": sub.CodingConcurrencyLimit,
+			}).Error)
+			fx.sub = sub
+
+			// 预扣：月额度 + 幂等记录 + reservation + 窗口/并发占用。
+			result, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "matrix-req-1", 20))
+			require.NoError(t, err)
+			assert.EqualValues(t, 20, result.AmountUsedAfter)
+			assertCodingPlanGateUsage(t, fx.sub.Id, 20, 20, 1)
+
+			var reloaded UserSubscription
+			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
+			assert.EqualValues(t, 20, reloaded.AmountUsed)
+
+			// 并发上限 2：第二个请求占满并发。
+			second, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "matrix-req-2", 10))
+			require.NoError(t, err)
+			assert.EqualValues(t, 10, second.PreConsumed)
+			assertCodingPlanGateUsage(t, fx.sub.Id, 30, 30, 2)
+
+			// 第三个请求因并发已满被 429 拒绝，不修改月额度与窗口。
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "matrix-req-3", 5))
+			assertCodingGateError(t, err, "coding_concurrency_exhausted", 429)
+			assertCodingPlanGateUsage(t, fx.sub.Id, 30, 30, 2)
+			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
+			assert.EqualValues(t, 30, reloaded.AmountUsed)
+
+			// 结算 req-1：月额度差额 +5，reservation 置 settled，窗口放大，并发释放一个。
+			require.NoError(t, PostConsumeUserSubscriptionDelta(fx.sub.Id, 5))
+			require.NoError(t, SettleCodingPlanReservation("matrix-req-1", 5))
+			assertCodingPlanGateUsage(t, fx.sub.Id, 35, 35, 1)
+			reloaded = UserSubscription{}
+			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
+			assert.EqualValues(t, 35, reloaded.AmountUsed)
+			var reservation CodingPlanReservation
+			require.NoError(t, db.Where("request_id = ?", "matrix-req-1").First(&reservation).Error)
+			assert.Equal(t, CodingReservationStatusSettled, reservation.Status)
+			assert.EqualValues(t, 25, reservation.SettledQuota)
+
+			// 中途补扣 req-2 +10：reservation 的预留值与窗口同步放大，月额度不变。
+			require.NoError(t, AdjustCodingPlanWindowUsage("matrix-req-2", 10))
+			assertCodingPlanGateUsage(t, fx.sub.Id, 45, 45, 1)
+			reservation = CodingPlanReservation{}
+			require.NoError(t, db.Where("request_id = ?", "matrix-req-2").First(&reservation).Error)
+			assert.EqualValues(t, 20, reservation.ReservedQuota)
+			assert.EqualValues(t, 20, reservation.Window5hReserved)
+			assert.EqualValues(t, 20, reservation.WindowWeekReserved)
+
+			// 退款 req-2：月额度回冲记录上的 10，窗口与并发全部释放，重复退款幂等。
+			require.NoError(t, RefundCodingPlanSubscription("matrix-req-2"))
+			require.NoError(t, RefundCodingPlanSubscription("matrix-req-2"))
+			reloaded = UserSubscription{}
+			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
+			assert.EqualValues(t, 25, reloaded.AmountUsed)
+			assertCodingPlanGateUsage(t, fx.sub.Id, 25, 25, 0)
+			reservation = CodingPlanReservation{}
+			require.NoError(t, db.Where("request_id = ?", "matrix-req-2").First(&reservation).Error)
+			assert.Equal(t, CodingReservationStatusRefunded, reservation.Status)
+
+			// 幂等重放：同 requestId 同归属返回原预扣结果，不重复扣额度。
+			replay, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "matrix-req-1", 20))
+			require.NoError(t, err)
+			assert.EqualValues(t, 20, replay.PreConsumed)
+			reloaded = UserSubscription{}
+			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
+			assert.EqualValues(t, 25, reloaded.AmountUsed)
+
+			// 跨用户重放同一 requestId：拒绝且不改变任何额度。
+			foreign := admissionRequest(fx.sub, "matrix-req-1", 20)
+			foreign.UserId = fx.sub.UserId + 1
+			_, err = PreConsumeCodingPlanSubscription(foreign)
+			assertCodingGateError(t, err, "coding_invalid_quota", 400)
+		})
+	}
+}
+
+// createCodingMigrationDSN 准备一个空的隔离数据库用于验证真实迁移路径；
+// sqlite 返回 "local" 与临时文件路径，mysql/postgres 建独立数据库并在清理时删除。
+func createCodingMigrationDSN(t *testing.T, dialect string) (string, string) {
+	t.Helper()
+	switch dialect {
+	case "sqlite":
+		return "local", filepath.Join(t.TempDir(), "coding-migrate.db")
+	case "mysql":
+		base := strings.TrimSpace(os.Getenv("TEST_MYSQL_DSN"))
+		if base == "" {
+			t.Skip("TEST_MYSQL_DSN is not configured")
+		}
+		cfg, err := sqlmysql.ParseDSN(base)
+		require.NoError(t, err)
+		require.Equal(t, "tcp", cfg.Net)
+		name := fmt.Sprintf("newapi_coding_mig_%d", time.Now().UnixNano())
+		adminCfg := *cfg
+		adminCfg.DBName = ""
+		adminDB, err := gorm.Open(mysql.Open(adminCfg.FormatDSN()), &gorm.Config{})
+		require.NoError(t, err)
+		require.NoError(t, adminDB.Exec("CREATE DATABASE "+name+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error)
+		if sqlDB, dbErr := adminDB.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		target := *cfg
+		target.DBName = name
+		t.Cleanup(func() {
+			dropDB, err := gorm.Open(mysql.Open(adminCfg.FormatDSN()), &gorm.Config{})
+			if err != nil {
+				return
+			}
+			_ = dropDB.Exec("DROP DATABASE IF EXISTS " + name).Error
+			if sqlDB, dbErr := dropDB.DB(); dbErr == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		return target.FormatDSN(), ""
+	case "postgres":
+		base := strings.TrimSpace(os.Getenv("TEST_POSTGRES_DSN"))
+		if base == "" {
+			t.Skip("TEST_POSTGRES_DSN is not configured")
+		}
+		parsed, err := url.Parse(base)
+		require.NoError(t, err)
+		name := fmt.Sprintf("newapi_coding_mig_%d", time.Now().UnixNano())
+		adminDB, err := gorm.Open(postgres.Open(base), &gorm.Config{})
+		require.NoError(t, err)
+		require.NoError(t, adminDB.Exec(`CREATE DATABASE "`+name+`"`).Error)
+		if sqlDB, dbErr := adminDB.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		target := *parsed
+		target.Path = "/" + name
+		t.Cleanup(func() {
+			dropDB, err := gorm.Open(postgres.Open(base), &gorm.Config{})
+			if err != nil {
+				return
+			}
+			_ = dropDB.Exec(`DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`).Error
+			if sqlDB, dbErr := dropDB.DB(); dbErr == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		return target.String(), ""
+	default:
+		t.Fatalf("unsupported dialect %q", dialect)
+		return "", ""
+	}
+}
+
+// 真实迁移路径（migrateDB）在空库上建表建列且可重复执行，Coding 相关模型与 FileObject 宽文本列在迁移后的库上可读写。
+func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn, sqlitePath := createCodingMigrationDSN(t, dialect)
+			previousDB, previousLogDB := DB, LOG_DB
+			previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+			previousMaster, previousSQLitePath := common.IsMasterNode, common.SQLitePath
+			t.Setenv("SQL_DSN", dsn)
+			t.Setenv("LOG_SQL_DSN", "")
+			common.IsMasterNode = true
+			if dialect == "sqlite" {
+				common.SQLitePath = sqlitePath
+			}
+			t.Cleanup(func() {
+				if sqlDB, dbErr := DB.DB(); dbErr == nil {
+					_ = sqlDB.Close()
+				}
+				DB, LOG_DB = previousDB, previousLogDB
+				common.SetMainDatabaseType(previousMain)
+				common.SetLogDatabaseType(previousLog)
+				common.IsMasterNode, common.SQLitePath = previousMaster, previousSQLitePath
+				initCol()
+			})
+
+			db, dbType, err := chooseDB("SQL_DSN", false)
+			require.NoError(t, err)
+			common.SetMainDatabaseType(dbType)
+			common.SetLogDatabaseType(dbType)
+			initCol()
+			DB, LOG_DB = db, db
+			if dbType == common.DatabaseTypeMySQL {
+				require.NoError(t, checkMySQLChineseSupport(DB))
+			}
+			require.NoError(t, ensureUserQuotaColumns(DB, dbType))
+			require.NoError(t, migrateDB())
+			// 迁移必须可重复执行。
+			require.NoError(t, migrateDB())
+
+			var version string
+			versionQuery := "SELECT version()"
+			if dialect == "sqlite" {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Logf("migrated %s: %s", dialect, version)
+
+			for _, model := range []any{
+				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
+				&SubscriptionPreConsumeRecord{}, &CodingPlanToken{}, &CodingPlanReservation{},
+				&FileObject{},
+			} {
+				assert.True(t, db.Migrator().HasTable(model), "迁移后缺少表 %T", model)
+			}
+			codingColumns := []string{
+				"coding_enabled", "coding_protocols", "coding_model_prefixes",
+				"coding_window_5h_quota", "coding_window_week_quota", "coding_concurrency_limit",
+				"coding_token_limit", "coding_allow_closing_buffer", "coding_closing_buffer_quota", "coding_version",
+				"coding_window_short_seconds", "coding_window_long_seconds",
+			}
+			for _, column := range codingColumns {
+				assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, column), "subscription_plans 缺列 %s", column)
+				assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, column), "user_subscriptions 缺列 %s", column)
+			}
+			assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, "coding_reset_limit"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_total"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_used"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_last_reset_at"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "allow_wallet_overflow"))
+
+			// 迁移后的库上的读写冒烟：全局开关、计划/订阅快照、唯一索引。
+			require.NoError(t, SetCodingPlanEnabled(true))
+			value, found, err := GetOptionRaw(CodingPlanSwitchOptionKey)
+			require.NoError(t, err)
+			assert.True(t, found)
+			assert.Equal(t, "true", value)
+
+			plan := codingPlanMatrixPlan("Pro", 0)
+			require.NoError(t, db.Create(plan).Error)
+			user := createCodingPlanMatrixUser(t, "migration-smoke-user", 0)
+			// FileObject.inline_content 在三种数据库上都是可写的宽文本列：
+			// 写入超过 64 KiB 的内容并读回，MySQL 靠 longtext 不截断，PostgreSQL/SQLite 用 text。
+			largeInline := strings.Repeat("x", 70*1024)
+			fileObject := &FileObject{
+				GatewayId:     "file-apiduo-migration-smoke",
+				UserId:        user.Id,
+				Purpose:       "user_data",
+				Filename:      "inline.txt",
+				ContentKind:   FileContentKindText,
+				InlineContent: LongText(largeInline),
+			}
+			require.NoError(t, db.Create(fileObject).Error)
+			var loadedFileObject FileObject
+			require.NoError(t, db.First(&loadedFileObject, fileObject.Id).Error)
+			assert.Equal(t, largeInline, string(loadedFileObject.InlineContent))
+
+			now := common.GetTimestamp()
+			sub := &UserSubscription{
+				UserId:                 user.Id,
+				PlanId:                 plan.Id,
+				AmountTotal:            120,
+				StartTime:              now - 60,
+				EndTime:                now + 3600,
+				Status:                 "active",
+				CodingEnabled:          true,
+				CodingProtocols:        plan.CodingProtocols,
+				CodingModelPrefixes:    plan.CodingModelPrefixes,
+				CodingWindow5hQuota:    12,
+				CodingWindowWeekQuota:  45,
+				CodingConcurrencyLimit: 4,
+				CodingTokenLimit:       4,
+				CodingVersion:          "v1",
+			}
+			require.NoError(t, db.Create(sub).Error)
+			active, err := GetActiveCodingUserSubscription(user.Id)
+			require.NoError(t, err)
+			require.NotNil(t, active)
+			assert.Equal(t, sub.Id, active.Id)
+
+			record := &SubscriptionPreConsumeRecord{
+				RequestId:          "migration-dup-request",
+				UserId:             user.Id,
+				UserSubscriptionId: sub.Id,
+				PreConsumed:        1,
+				Status:             "consumed",
+			}
+			require.NoError(t, db.Create(record).Error)
+			duplicateErr := db.Create(&SubscriptionPreConsumeRecord{
+				RequestId:          "migration-dup-request",
+				UserId:             user.Id,
+				UserSubscriptionId: sub.Id,
+				PreConsumed:        1,
+				Status:             "consumed",
+			}).Error
+			assert.Error(t, duplicateErr, "request_id 唯一索引必须在迁移后的库上生效")
+
+			reservation := &CodingPlanReservation{
+				RequestId:          "migration-reservation-request",
+				UserId:             user.Id,
+				UserSubscriptionId: sub.Id,
+				TokenId:            7,
+				Window5hReserved:   10,
+				WindowWeekReserved: 10,
+				ReservedQuota:      10,
+				Status:             CodingReservationStatusReserved,
+				ReservedAt:         now,
+				UpdatedAt:          now,
+			}
+			require.NoError(t, db.Create(reservation).Error)
+			var loaded CodingPlanReservation
+			require.NoError(t, db.Where("request_id = ?", "migration-reservation-request").First(&loaded).Error)
+			assert.EqualValues(t, 10, loaded.ReservedQuota)
+		})
+	}
+}

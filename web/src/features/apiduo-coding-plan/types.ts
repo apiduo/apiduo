@@ -1,0 +1,219 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/** 与 controller.CodingPlanAdminView 一一对应。 */
+export type CodingPlanView = {
+  id: number
+  title: string
+  subtitle: string
+  price_amount: number
+  currency: string
+  total_amount: number
+  enabled: boolean
+  sort_order: number
+  coding_enabled: boolean
+  coding_protocols: string[]
+  coding_model_prefixes: string[]
+  coding_window_5h_quota: number
+  coding_window_week_quota: number
+  coding_concurrency_limit: number
+  coding_token_limit: number
+  coding_window_short_seconds: number
+  coding_window_long_seconds: number
+  coding_reset_limit: number
+  coding_version: string
+  allow_balance_pay: boolean
+  stripe_price_id: string
+  creem_product_id: string
+  waffo_pancake_product_id: string
+  max_purchase_per_user: number
+  duration_unit: string
+  duration_value: number
+  custom_seconds: number
+  updated_at: number
+}
+
+export type CodingPlanAdminPayload = {
+  enabled: boolean
+  display_name: string
+  protocol_options: string[]
+  plans: CodingPlanView[]
+}
+
+/** PUT /api/apiduo/admin/coding/settings 的请求体（两个字段都可单独提交）。 */
+export type CodingPlanSettingsUpdatePayload = {
+  enabled?: boolean
+  display_name?: string
+}
+
+export type CodingPlanSettingsPayload = {
+  enabled: boolean
+  display_name: string
+}
+
+/** PUT /api/apiduo/admin/coding/plans/:id 的请求体。 */
+export type CodingPlanUpdatePayload = {
+  title: string
+  subtitle: string
+  price_amount: number
+  total_amount: number
+  enabled: boolean
+  sort_order: number
+  coding_enabled: boolean
+  coding_protocols: string[]
+  coding_model_prefixes: string[]
+  coding_window_5h_quota: number
+  coding_window_week_quota: number
+  coding_concurrency_limit: number
+  coding_token_limit: number
+  coding_window_short_seconds: number
+  coding_window_long_seconds: number
+  coding_reset_limit: number
+  allow_balance_pay: boolean
+  stripe_price_id: string
+  creem_product_id: string
+  waffo_pancake_product_id: string
+  max_purchase_per_user: number
+  duration_unit: string
+  duration_value: number
+  custom_seconds: number
+}
+
+/** POST /api/apiduo/admin/coding/plans 的请求体：新建草稿默认按月，可同时指定时长。 */
+export type CodingPlanCreatePayload = {
+  title: string
+  duration_unit?: string
+  duration_value?: number
+  custom_seconds?: number
+}
+
+/** 与 controller.CodingPlanPublicView 一一对应：用户侧在售档位。 */
+export type CodingPlanPublicView = {
+  id: number
+  title: string
+  subtitle: string
+  price_amount: number
+  currency: string
+  total_amount: number
+  sort_order: number
+  coding_protocols: string[]
+  coding_model_prefixes: string[]
+  coding_window_5h_quota: number
+  coding_window_week_quota: number
+  coding_concurrency_limit: number
+  coding_token_limit: number
+  coding_window_short_seconds: number
+  coding_window_long_seconds: number
+  coding_reset_limit: number
+  /** 购买接线：可用支付方式与限购计数（不含 provider 产品号等内部字段）。 */
+  allow_balance_pay: boolean
+  supports_stripe: boolean
+  supports_creem: boolean
+  supports_waffo_pancake: boolean
+  max_purchase_per_user: number
+  purchased_count: number
+  duration_unit: string
+  duration_value: number
+  custom_seconds: number
+}
+
+export type CodingPlanCatalogPayload = {
+  enabled: boolean
+  display_name: string
+  plans: CodingPlanPublicView[]
+}
+
+/** 与 controller.CodingPlanCurrentView 一一对应：购买时快照。 */
+export type CodingPlanCurrentSubscription = {
+  user_subscription_id: number
+  plan_id: number
+  plan_title: string
+  status: string
+  amount_total: number
+  amount_used: number
+  start_time: number
+  end_time: number
+  coding_protocols: string[]
+  coding_model_prefixes: string[]
+  coding_window_5h_quota: number
+  coding_window_week_quota: number
+  coding_concurrency_limit: number
+  coding_token_limit: number
+  coding_window_short_seconds: number
+  coding_window_long_seconds: number
+  coding_version: string
+  window_5h_used: number
+  window_week_used: number
+  concurrency_active: number
+  reset_total: number
+  reset_used: number
+  reset_remaining: number
+  last_reset_at: number
+}
+
+export type CodingPlanStatusPayload = {
+  enabled: boolean
+  display_name: string
+  current: CodingPlanCurrentSubscription | null
+  /** 全部生效中的 Coding 订阅（按 end_time asc）；current 保留为第一条。 */
+  subscriptions?: CodingPlanCurrentSubscription[]
+}
+
+/** POST /api/apiduo/admin/coding/subscriptions/:id/resets 的返回体。 */
+export type CodingPlanGrantResetResult = {
+  user_subscription_id: number
+  reset_total: number
+  reset_used: number
+  reset_remaining: number
+}
+
+/** 与 controller.CodingPlanTokenView 一一对应；plaintext 只在创建成功时出现一次。 */
+export type CodingPlanToken = {
+  id: number
+  user_subscription_id: number
+  name: string
+  token_prefix: string
+  protocols: string[]
+  status: string
+  expires_at: number
+  revoked_at: number
+  last_used_at: number
+  created_at: number
+  updated_at: number
+  plaintext?: string
+}
+
+export type CodingPlanTokenListPayload = {
+  tokens: CodingPlanToken[]
+}
+
+/** POST /api/apiduo/coding-plan/tokens 的请求体。 */
+export type CodingPlanTokenCreatePayload = {
+  name: string
+  subscription_id?: number
+  expires_at?: number
+  protocols?: string[]
+}
+
+/** PATCH /api/apiduo/coding-plan/tokens/:id 的请求体。 */
+export type CodingPlanTokenUpdatePayload = {
+  name?: string
+  expires_at?: number
+  protocols?: string[]
+  status?: string
+}

@@ -1,0 +1,1381 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func setupCodingPlanAdminAPI(t *testing.T) *gin.Engine {
+	return setupCodingPlanAdminAPIWithDialect(t, "sqlite", "")
+}
+
+func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	// 走真实的 InitDB 路径：options 查询依赖 initCol 设置的列引用。
+	db := modelManagementDB(t, kind, dsn)
+	// 每个测试用独立 SQLite 库，计划 ID 会重复；清掉进程级计划缓存避免读到上一个测试的计划。
+	model.PurgeSubscriptionPlanCache()
+	t.Cleanup(func() { _ = model.PurgeSubscriptionPlanCache() })
+	require.NoError(t, db.AutoMigrate(
+		&model.SubscriptionPlan{},
+		&model.UserSubscription{},
+		&model.CodingPlanToken{},
+		&model.Option{},
+		&model.SystemTask{},
+		&model.SystemTaskLock{},
+	))
+
+	// 与上游订阅计划管理一致：未确认支付合规条款时计划变更被锁定。
+	paymentSetting := operation_setting.GetPaymentSetting()
+	previousConfirmed, previousVersion := paymentSetting.ComplianceConfirmed, paymentSetting.ComplianceTermsVersion
+	paymentSetting.ComplianceConfirmed = true
+	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+	t.Cleanup(func() {
+		paymentSetting.ComplianceConfirmed, paymentSetting.ComplianceTermsVersion = previousConfirmed, previousVersion
+	})
+
+	engine := gin.New()
+	engine.GET("/plans", AdminListCodingPlans)
+	engine.POST("/plans", AdminCreateCodingPlan)
+	engine.PUT("/plans/:id", AdminUpdateCodingPlan)
+	engine.PUT("/settings", AdminUpdateCodingPlanSettings)
+	engine.GET("/coding-plans", UserListCodingPlans)
+	engine.GET("/coding-plan", func(c *gin.Context) {
+		userId, _ := strconv.Atoi(c.GetHeader("X-Test-User-Id"))
+		c.Set("id", userId)
+		UserGetCodingPlanStatus(c)
+	})
+	engine.GET("/coding-plan/tokens", asTestUser(UserListCodingPlanTokens))
+	engine.POST("/coding-plan/tokens", asTestUser(UserCreateCodingPlanToken))
+	engine.PATCH("/coding-plan/tokens/:id", asTestUser(UserUpdateCodingPlanToken))
+	engine.POST("/coding-plan/tokens/:id/revoke", asTestUser(UserRevokeCodingPlanToken))
+	engine.POST("/coding-plan/subscriptions/:id/reset", asTestUser(UserResetCodingPlanSubscription))
+	engine.POST("/subscriptions/:id/resets", AdminGrantCodingPlanResets)
+	return engine
+}
+
+// asTestUser 用请求头 X-Test-User-Id 注入登录用户，替代 UserAuth 中间件。
+func asTestUser(handler gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userId, _ := strconv.Atoi(c.GetHeader("X-Test-User-Id"))
+		c.Set("id", userId)
+		handler(c)
+	}
+}
+
+func codingPlanRequest(engine *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+	var reader *bytes.Reader
+	if body == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		encoded, _ := json.Marshal(body)
+		reader = bytes.NewReader(encoded)
+	}
+	request := httptest.NewRequest(method, path, reader)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	return recorder
+}
+
+type codingPlanEnvelope struct {
+	Success bool            `json:"success"`
+	Message string          `json:"message"`
+	Code    string          `json:"code"`
+	Data    json.RawMessage `json:"data"`
+}
+
+func decodeCodingPlanEnvelope(t *testing.T, recorder *httptest.ResponseRecorder) codingPlanEnvelope {
+	t.Helper()
+	var envelope codingPlanEnvelope
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope), recorder.Body.String())
+	return envelope
+}
+
+func validCodingPlanBody() map[string]any {
+	return map[string]any{
+		"title":                    "Pro",
+		"price_amount":             99,
+		"total_amount":             120,
+		"coding_enabled":           true,
+		"coding_protocols":         []string{"/v1/messages", "/v1/responses"},
+		"coding_model_prefixes":    []string{"claude-sonnet-*", "codex*"},
+		"coding_window_5h_quota":   12,
+		"coding_window_week_quota": 45,
+		"coding_concurrency_limit": 4,
+		"coding_token_limit":       4,
+	}
+}
+
+func TestAdminListCodingPlansReturnsFieldsAndSwitch(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:                  "Pro",
+		PriceAmount:            99,
+		DurationUnit:           model.SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success, envelope.Message)
+
+	var payload struct {
+		Enabled bool                  `json:"enabled"`
+		Plans   []CodingPlanAdminView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+	assert.False(t, payload.Enabled, "开关未写入时按关闭处理")
+	require.Len(t, payload.Plans, 1)
+	view := payload.Plans[0]
+	assert.Equal(t, "Pro", view.Title)
+	assert.True(t, view.CodingEnabled)
+	assert.Equal(t, []string{"/v1/messages"}, view.CodingProtocols)
+	assert.Equal(t, []string{"claude-sonnet-*"}, view.CodingModelPrefixes)
+	assert.EqualValues(t, 12, view.CodingWindow5hQuota)
+	assert.EqualValues(t, 45, view.CodingWindowWeekQuota)
+	assert.Equal(t, 4, view.CodingConcurrencyLimit)
+	assert.Equal(t, 4, view.CodingTokenLimit)
+	assert.Equal(t, "v1", view.CodingVersion)
+
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success)
+	require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+	assert.True(t, payload.Enabled)
+}
+
+func TestAdminUpdateCodingPlanNormalizesAndForcesWalletOff(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	allowOverflow := true
+	plan := &model.SubscriptionPlan{
+		Title:               "Old",
+		PriceAmount:         10,
+		DurationUnit:        model.SubscriptionDurationMonth,
+		DurationValue:       1,
+		TotalAmount:         5,
+		AllowWalletOverflow: &allowOverflow,
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+
+	body := validCodingPlanBody()
+	body["coding_protocols"] = []string{"/v1/messages", " /v1/messages ", "/v1/responses"}
+	body["coding_model_prefixes"] = []string{" Claude-Sonnet-* ", "claude-sonnet-*", "codex*", ""}
+
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(plan.Id), body))
+	require.True(t, envelope.Success, envelope.Message)
+
+	var view CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &view))
+	assert.Equal(t, "Pro", view.Title)
+	assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, view.CodingProtocols)
+	assert.Equal(t, []string{"claude-sonnet-*", "codex*"}, view.CodingModelPrefixes)
+	assert.True(t, view.CodingEnabled)
+	assert.Equal(t, model.EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}), reloadCodingPlan(t, plan.Id).CodingModelPrefixes)
+	assert.Equal(t, "v"+strings.TrimPrefix(view.CodingVersion, "v"), view.CodingVersion)
+	assert.True(t, strings.HasPrefix(view.CodingVersion, "v"))
+
+	reloaded := reloadCodingPlan(t, plan.Id)
+	assert.True(t, reloaded.CodingEnabled)
+	require.NotNil(t, reloaded.AllowWalletOverflow)
+	assert.False(t, *reloaded.AllowWalletOverflow, "Coding Plan 必须把允许钱包回退钉死为 false")
+	assert.Equal(t, "Pro", reloaded.Title)
+	assert.InDelta(t, 99.0, reloaded.PriceAmount, 0.0001)
+	assert.EqualValues(t, 120, reloaded.TotalAmount)
+	assert.EqualValues(t, 12, reloaded.CodingWindow5hQuota)
+	assert.EqualValues(t, 45, reloaded.CodingWindowWeekQuota)
+	assert.Equal(t, 4, reloaded.CodingConcurrencyLimit)
+	assert.Equal(t, 4, reloaded.CodingTokenLimit)
+}
+
+func TestAdminUpdateCodingPlanValidation(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:         "Pro",
+		PriceAmount:   99,
+		DurationUnit:  model.SubscriptionDurationMonth,
+		DurationValue: 1,
+		TotalAmount:   120,
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+	path := "/plans/" + codingPlanID(plan.Id)
+
+	cases := []struct {
+		name    string
+		mutate  func(body map[string]any)
+		wantSub string
+	}{
+		{"empty title", func(b map[string]any) { b["title"] = "  " }, "Subscription plan title cannot be empty"},
+		{"negative price", func(b map[string]any) { b["price_amount"] = -1 }, "Price cannot be negative"},
+		{"price too high", func(b map[string]any) { b["price_amount"] = 10000 }, "Price cannot exceed 9999"},
+		{"negative total", func(b map[string]any) { b["total_amount"] = -1 }, "Total quota cannot be negative"},
+		{"zero monthly quota when coding on", func(b map[string]any) { b["total_amount"] = 0 }, "monthly quota greater than 0"},
+		{"unknown protocol", func(b map[string]any) { b["coding_protocols"] = []string{"/v1/embeddings"} }, "unsupported coding protocol"},
+		{"empty prefixes", func(b map[string]any) { b["coding_model_prefixes"] = []string{} }, "at least one model prefix"},
+		{"bare wildcard", func(b map[string]any) { b["coding_model_prefixes"] = []string{"*"} }, `model prefix "*"`},
+		{"long window zero", func(b map[string]any) { b["coding_window_week_quota"] = 0 }, "long window quota"},
+		{"short wider than long", func(b map[string]any) { b["coding_window_5h_quota"] = 50 }, "cannot exceed long window quota"},
+		{"zero concurrency", func(b map[string]any) { b["coding_concurrency_limit"] = 0 }, "concurrency limit"},
+		{"zero token limit", func(b map[string]any) { b["coding_token_limit"] = 0 }, "token limit"},
+		{"zero short window seconds", func(b map[string]any) { b["coding_window_short_seconds"] = 0 }, "Window duration must be greater than 0"},
+		{"short window too small", func(b map[string]any) { b["coding_window_short_seconds"] = 59 }, "short window duration must be at least"},
+		{"long window too large", func(b map[string]any) { b["coding_window_long_seconds"] = 367 * 24 * 60 * 60 }, "long window duration cannot exceed"},
+		{"windows inverted", func(b map[string]any) {
+			b["coding_window_short_seconds"] = 86400
+			b["coding_window_long_seconds"] = 3600
+		}, "shorter than long window"},
+		{"reset limit negative", func(b map[string]any) { b["coding_reset_limit"] = -1 }, "reset limit cannot be negative"},
+		{"reset limit too high", func(b map[string]any) { b["coding_reset_limit"] = 101 }, "reset limit cannot exceed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := validCodingPlanBody()
+			tc.mutate(body)
+			envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+			assert.False(t, envelope.Success)
+			assert.Contains(t, envelope.Message, tc.wantSub)
+		})
+	}
+
+	t.Run("missing plan", func(t *testing.T) {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/99999", validCodingPlanBody()))
+		assert.False(t, envelope.Success)
+		assert.Equal(t, "Subscription plan not found", envelope.Message)
+	})
+}
+
+func TestAdminUpdateCodingPlanDisabledSkipsValidation(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	allowOverflow := true
+	plan := &model.SubscriptionPlan{
+		Title:               "Standard",
+		PriceAmount:         10,
+		DurationUnit:        model.SubscriptionDurationMonth,
+		DurationValue:       1,
+		TotalAmount:         100,
+		AllowWalletOverflow: &allowOverflow,
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(plan.Id), map[string]any{
+		"title":        "Standard",
+		"price_amount": 10,
+		"total_amount": 100,
+		// coding_enabled=false：空配置合法，关闭态不校验
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+
+	reloaded := reloadCodingPlan(t, plan.Id)
+	assert.False(t, reloaded.CodingEnabled)
+	assert.False(t, reloaded.CodingVersion == "", "关闭保存也刷新版本戳，便于审计")
+	require.NotNil(t, reloaded.AllowWalletOverflow)
+	assert.True(t, *reloaded.AllowWalletOverflow, "关闭态不改普通订阅的钱包回退开关")
+}
+
+func TestAdminCreateCodingPlanCreatesDraftAndCanBeEnabled(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+
+	// 新计划是草稿：未上架、未开启 Coding，不能出现在在售列表。
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/plans", map[string]any{"title": "  Max  "}))
+	require.True(t, envelope.Success, envelope.Message)
+	var created CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &created))
+	assert.Equal(t, "Max", created.Title)
+	assert.False(t, created.Enabled)
+	assert.False(t, created.CodingEnabled)
+	assert.Equal(t, "USD", created.Currency)
+	assert.True(t, created.AllowBalancePay)
+	assert.Equal(t, 0, created.MaxPurchasePerUser)
+	assert.True(t, strings.HasPrefix(created.CodingVersion, "v"))
+	assert.NotZero(t, created.Id)
+
+	draft := reloadCodingPlan(t, created.Id)
+	assert.False(t, draft.Enabled, "enabled 列有 default:true，草稿创建后必须显式写回 false")
+	assert.Equal(t, model.SubscriptionDurationMonth, draft.DurationUnit)
+	assert.EqualValues(t, 1, draft.DurationValue)
+	require.NotNil(t, draft.AllowBalancePay)
+	assert.True(t, *draft.AllowBalancePay)
+	require.NotNil(t, draft.AllowWalletOverflow)
+	assert.True(t, *draft.AllowWalletOverflow)
+
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, envelope.Success)
+	var catalog struct {
+		Plans []CodingPlanPublicView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &catalog))
+	assert.Empty(t, catalog.Plans, "草稿未上架前不得出现在在售列表")
+
+	// 补齐 Coding 配置与销售配置并上架。
+	body := validCodingPlanBody()
+	body["title"] = "Max"
+	body["subtitle"] = "For heavy usage"
+	body["enabled"] = true
+	body["sort_order"] = 7
+	body["allow_balance_pay"] = false
+	body["stripe_price_id"] = " price_123 "
+	body["creem_product_id"] = " prod_456 "
+	body["waffo_pancake_product_id"] = " PROD_789 "
+	body["max_purchase_per_user"] = 2
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(created.Id), body))
+	require.True(t, envelope.Success, envelope.Message)
+	var saved CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &saved))
+	assert.True(t, saved.Enabled)
+	assert.True(t, saved.CodingEnabled)
+	assert.Equal(t, "Max", saved.Title)
+	assert.Equal(t, "For heavy usage", saved.Subtitle)
+	assert.Equal(t, 7, saved.SortOrder)
+	assert.False(t, saved.AllowBalancePay)
+	assert.Equal(t, "price_123", saved.StripePriceId)
+	assert.Equal(t, "prod_456", saved.CreemProductId)
+	assert.Equal(t, "PROD_789", saved.WaffoPancakeProductId)
+	assert.Equal(t, 2, saved.MaxPurchasePerUser)
+
+	reloaded := reloadCodingPlan(t, created.Id)
+	assert.True(t, reloaded.Enabled)
+	require.NotNil(t, reloaded.AllowBalancePay)
+	assert.False(t, *reloaded.AllowBalancePay)
+	assert.Equal(t, "price_123", reloaded.StripePriceId)
+	assert.Equal(t, "prod_456", reloaded.CreemProductId)
+	assert.Equal(t, "PROD_789", reloaded.WaffoPancakeProductId)
+	assert.Equal(t, 2, reloaded.MaxPurchasePerUser)
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, envelope.Success)
+	require.NoError(t, json.Unmarshal(envelope.Data, &catalog))
+	require.Len(t, catalog.Plans, 1)
+	assert.Equal(t, "Max", catalog.Plans[0].Title)
+	assert.False(t, catalog.Plans[0].AllowBalancePay)
+	assert.True(t, catalog.Plans[0].SupportsStripe)
+	assert.Equal(t, 2, catalog.Plans[0].MaxPurchasePerUser)
+}
+
+func TestAdminCreateCodingPlanValidation(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+
+	t.Run("empty title", func(t *testing.T) {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/plans", map[string]any{"title": "  "}))
+		assert.False(t, envelope.Success)
+		assert.Contains(t, envelope.Message, "Subscription plan title cannot be empty")
+	})
+
+	t.Run("title too long", func(t *testing.T) {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/plans", map[string]any{"title": strings.Repeat("字", 129)}))
+		assert.False(t, envelope.Success)
+		assert.Contains(t, envelope.Message, "must be 128 characters or fewer")
+	})
+
+	t.Run("payment compliance required", func(t *testing.T) {
+		paymentSetting := operation_setting.GetPaymentSetting()
+		paymentSetting.ComplianceConfirmed = false
+		t.Cleanup(func() { paymentSetting.ComplianceConfirmed = true })
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/plans", map[string]any{"title": "Pro"}))
+		assert.False(t, envelope.Success)
+		assert.Contains(t, envelope.Message, "compliance")
+	})
+}
+
+func TestAdminUpdateCodingPlanSaleSwitches(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:                  "Pro",
+		PriceAmount:            99,
+		DurationUnit:           model.SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+	path := "/plans/" + codingPlanID(plan.Id)
+
+	t.Run("negative max purchase per user is rejected", func(t *testing.T) {
+		body := validCodingPlanBody()
+		body["max_purchase_per_user"] = -1
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+		assert.False(t, envelope.Success)
+		assert.Contains(t, envelope.Message, "Purchase limit cannot be negative")
+	})
+
+	t.Run("subtitle too long is rejected", func(t *testing.T) {
+		body := validCodingPlanBody()
+		body["subtitle"] = strings.Repeat("字", 257)
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+		assert.False(t, envelope.Success)
+		assert.Contains(t, envelope.Message, "must be 256 characters or fewer")
+	})
+
+	t.Run("legacy draft cannot be put on sale", func(t *testing.T) {
+		legacy := &model.SubscriptionPlan{
+			Title:         "Legacy Draft",
+			DurationUnit:  model.SubscriptionDurationMonth,
+			DurationValue: 1,
+		}
+		require.NoError(t, model.DB.Create(legacy).Error)
+		require.NoError(t, model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", legacy.Id).Update("enabled", false).Error)
+		body := validCodingPlanBody()
+		body["coding_enabled"] = false
+		body["enabled"] = true
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(legacy.Id), body))
+		assert.False(t, envelope.Success)
+		assert.Contains(t, envelope.Message, "Only Coding Plan plans can be enabled")
+		assert.False(t, reloadCodingPlan(t, legacy.Id).Enabled)
+	})
+
+	t.Run("turning coding off takes the plan off sale", func(t *testing.T) {
+		body := map[string]any{
+			"title":          "Pro",
+			"price_amount":   99,
+			"total_amount":   120,
+			"coding_enabled": false,
+		}
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+		require.True(t, envelope.Success, envelope.Message)
+		reloaded := reloadCodingPlan(t, plan.Id)
+		assert.False(t, reloaded.CodingEnabled)
+		assert.False(t, reloaded.Enabled, "关闭 Coding 的计划不能保持上架")
+		require.NotNil(t, reloaded.AllowWalletOverflow)
+		assert.True(t, *reloaded.AllowWalletOverflow)
+	})
+
+	t.Run("coding plan can be taken off sale and back on", func(t *testing.T) {
+		body := validCodingPlanBody()
+		body["enabled"] = false
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+		require.True(t, envelope.Success, envelope.Message)
+		reloaded := reloadCodingPlan(t, plan.Id)
+		assert.True(t, reloaded.CodingEnabled)
+		assert.False(t, reloaded.Enabled)
+
+		body["enabled"] = true
+		envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+		require.True(t, envelope.Success, envelope.Message)
+		assert.True(t, reloadCodingPlan(t, plan.Id).Enabled)
+	})
+}
+
+func TestAdminUpdateCodingPlanSettings(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success, envelope.Message)
+	var list struct {
+		Enabled     bool   `json:"enabled"`
+		DisplayName string `json:"display_name"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &list))
+	assert.Equal(t, "Token Plan", list.DisplayName, "未配置时默认显示 Token Plan")
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"enabled": true}))
+	require.True(t, envelope.Success, envelope.Message)
+	assert.True(t, model.IsCodingPlanEnabled())
+	var settings struct {
+		Enabled     bool   `json:"enabled"`
+		DisplayName string `json:"display_name"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
+	assert.Equal(t, "Token Plan", settings.DisplayName)
+
+	// 单独改显示名，不影响开关。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"display_name": "  Agent Plan  "}))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
+	assert.True(t, settings.Enabled)
+	assert.Equal(t, "Agent Plan", settings.DisplayName)
+	assert.Equal(t, "Agent Plan", model.GetCodingPlanDisplayName())
+
+	// 空名与超长被拒，且保留原值。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"display_name": "   "}))
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "Display name cannot be empty")
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"display_name": strings.Repeat("字", 41)}))
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "Display name must be 40 characters or fewer")
+	assert.Equal(t, "Agent Plan", model.GetCodingPlanDisplayName())
+
+	// 公开列表与状态接口都带出显示名。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, envelope.Success)
+	var catalog struct {
+		DisplayName string `json:"display_name"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &catalog))
+	assert.Equal(t, "Agent Plan", catalog.DisplayName)
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"enabled": false}))
+	require.True(t, envelope.Success)
+	assert.False(t, model.IsCodingPlanEnabled())
+	assert.Equal(t, "Agent Plan", model.GetCodingPlanDisplayName())
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{}))
+	assert.False(t, envelope.Success)
+}
+
+func TestAdminUpdateCodingPlanRequiresPaymentCompliance(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:         "Pro",
+		PriceAmount:   99,
+		DurationUnit:  model.SubscriptionDurationMonth,
+		DurationValue: 1,
+		TotalAmount:   120,
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+
+	paymentSetting := operation_setting.GetPaymentSetting()
+	paymentSetting.ComplianceConfirmed = false
+
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(plan.Id), validCodingPlanBody()))
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "compliance")
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{"enabled": true}))
+	assert.False(t, envelope.Success)
+	assert.False(t, model.IsCodingPlanEnabled())
+}
+
+func TestUserListCodingPlansFiltersAndRespectsSwitch(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	visible := &model.SubscriptionPlan{
+		Title:                  "Pro",
+		Subtitle:               "For full-time coding",
+		PriceAmount:            99,
+		Currency:               "USD",
+		TotalAmount:            120,
+		Enabled:                true,
+		SortOrder:              20,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v-internal",
+	}
+	require.NoError(t, model.DB.Create(visible).Error)
+	disabled := &model.SubscriptionPlan{
+		Title: "Disabled plan", Enabled: false, CodingEnabled: true, TotalAmount: 100,
+		CodingProtocols:     model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes: model.EncodeCodingStringList([]string{"codex*"}),
+	}
+	require.NoError(t, model.DB.Create(disabled).Error)
+	// Enabled 列有 gorm default:true，Create 里的 false 会被默认值覆盖，必须显式落一次。
+	require.NoError(t, model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", disabled.Id).Update("enabled", false).Error)
+	require.NoError(t, model.DB.Create(&model.SubscriptionPlan{
+		Title: "Ordinary plan", Enabled: true, CodingEnabled: false, TotalAmount: 100,
+	}).Error)
+
+	t.Run("switch off closes the shelf", func(t *testing.T) {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+		require.True(t, envelope.Success, envelope.Message)
+		var payload struct {
+			Enabled bool                   `json:"enabled"`
+			Plans   []CodingPlanPublicView `json:"plans"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		assert.False(t, payload.Enabled)
+		assert.Empty(t, payload.Plans)
+	})
+
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+
+	t.Run("only enabled coding plans are listed", func(t *testing.T) {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+		require.True(t, envelope.Success, envelope.Message)
+		var payload struct {
+			Enabled bool                   `json:"enabled"`
+			Plans   []CodingPlanPublicView `json:"plans"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		require.True(t, payload.Enabled)
+		require.Len(t, payload.Plans, 1)
+		view := payload.Plans[0]
+		assert.Equal(t, visible.Id, view.Id)
+		assert.Equal(t, "Pro", view.Title)
+		assert.Equal(t, "For full-time coding", view.Subtitle)
+		assert.InDelta(t, 99.0, view.PriceAmount, 0.0001)
+		assert.EqualValues(t, 120, view.TotalAmount)
+		assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, view.CodingProtocols)
+		assert.Equal(t, []string{"claude-sonnet-*", "codex*"}, view.CodingModelPrefixes)
+		assert.EqualValues(t, 12, view.CodingWindow5hQuota)
+		assert.EqualValues(t, 45, view.CodingWindowWeekQuota)
+		assert.Equal(t, 4, view.CodingConcurrencyLimit)
+		assert.Equal(t, 4, view.CodingTokenLimit)
+		assert.NotContains(t, string(envelope.Data), "coding_version", "用户侧不暴露运营内部字段")
+	})
+
+	t.Run("payment compliance hides the shelf", func(t *testing.T) {
+		paymentSetting := operation_setting.GetPaymentSetting()
+		previous := paymentSetting.ComplianceConfirmed
+		paymentSetting.ComplianceConfirmed = false
+		defer func() { paymentSetting.ComplianceConfirmed = previous }()
+
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+		require.True(t, envelope.Success, envelope.Message)
+		var payload struct {
+			Enabled bool                   `json:"enabled"`
+			Plans   []CodingPlanPublicView `json:"plans"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		assert.True(t, payload.Enabled)
+		assert.Empty(t, payload.Plans)
+	})
+}
+
+func TestUserGetCodingPlanStatusReturnsActiveSnapshot(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:         "Pro",
+		PriceAmount:   99,
+		TotalAmount:   999,
+		Enabled:       true,
+		CodingEnabled: true,
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+
+	now := common.GetTimestamp()
+	earlierEnd := now + 3600
+	laterEnd := now + 7200
+	active := &model.UserSubscription{
+		UserId:                 42,
+		PlanId:                 plan.Id,
+		AmountTotal:            120,
+		AmountUsed:             30,
+		StartTime:              now - 60,
+		EndTime:                earlierEnd,
+		Status:                 "active",
+		AllowWalletOverflow:    false,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v-snapshot",
+	}
+	require.NoError(t, model.DB.Create(active).Error)
+	// 更晚到期的生效订阅：状态接口应展示先被扣减的那条（最早到期）。
+	require.NoError(t, model.DB.Create(&model.UserSubscription{
+		UserId: 42, PlanId: plan.Id, AmountTotal: 260, EndTime: laterEnd, Status: "active",
+		CodingEnabled: true, CodingProtocols: model.EncodeCodingStringList([]string{"/v1/responses"}),
+		CodingModelPrefixes: model.EncodeCodingStringList([]string{"codex*"}),
+		CodingWindow5hQuota: 30, CodingWindowWeekQuota: 100, CodingConcurrencyLimit: 8, CodingTokenLimit: 8,
+	}).Error)
+	// 已过期的 Coding 订阅不出现；生效中的普通订阅也不算 Coding Plan。
+	require.NoError(t, model.DB.Create(&model.UserSubscription{
+		UserId: 42, PlanId: plan.Id, AmountTotal: 500, EndTime: now - 1, Status: "active", CodingEnabled: true,
+	}).Error)
+	require.NoError(t, model.DB.Create(&model.UserSubscription{
+		UserId: 42, PlanId: plan.Id, AmountTotal: 800, EndTime: now + 10, Status: "active", CodingEnabled: false,
+	}).Error)
+
+	t.Run("active coding subscription snapshot wins", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
+		request.Header.Set("X-Test-User-Id", "42")
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		envelope := decodeCodingPlanEnvelope(t, recorder)
+		require.True(t, envelope.Success, envelope.Message)
+
+		var payload struct {
+			Enabled bool                   `json:"enabled"`
+			Current *CodingPlanCurrentView `json:"current"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		assert.False(t, payload.Enabled, "开关未打开不影响已购用户看到自己的订阅")
+		require.NotNil(t, payload.Current)
+		assert.Equal(t, active.Id, payload.Current.UserSubscriptionId)
+		assert.Equal(t, plan.Id, payload.Current.PlanId)
+		assert.Equal(t, "Pro", payload.Current.PlanTitle)
+		assert.EqualValues(t, 120, payload.Current.AmountTotal, "读购买时快照，不读计划当前值 999")
+		assert.EqualValues(t, 30, payload.Current.AmountUsed)
+		assert.Equal(t, earlierEnd, payload.Current.EndTime)
+		assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, payload.Current.CodingProtocols)
+		assert.Equal(t, []string{"claude-sonnet-*"}, payload.Current.CodingModelPrefixes)
+		assert.EqualValues(t, 12, payload.Current.CodingWindow5hQuota)
+		assert.EqualValues(t, 45, payload.Current.CodingWindowWeekQuota)
+		assert.Equal(t, 4, payload.Current.CodingConcurrencyLimit)
+		assert.Equal(t, 4, payload.Current.CodingTokenLimit)
+		assert.Equal(t, "v-snapshot", payload.Current.CodingVersion)
+	})
+
+	t.Run("ordinary subscription is not coding plan", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
+		request.Header.Set("X-Test-User-Id", "7")
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		envelope := decodeCodingPlanEnvelope(t, recorder)
+		require.True(t, envelope.Success, envelope.Message)
+
+		var payload struct {
+			Enabled bool                   `json:"enabled"`
+			Current *CodingPlanCurrentView `json:"current"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		assert.Nil(t, payload.Current)
+	})
+}
+
+func codingPlanUserRequest(engine *gin.Engine, method, path string, userId int, body any) *httptest.ResponseRecorder {
+	var reader *bytes.Reader
+	if body == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		encoded, _ := json.Marshal(body)
+		reader = bytes.NewReader(encoded)
+	}
+	request := httptest.NewRequest(method, path, reader)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Test-User-Id", strconv.Itoa(userId))
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func createCodingTestSubscription(t *testing.T, userId int, tokenLimit int) model.UserSubscription {
+	t.Helper()
+	now := common.GetTimestamp()
+	sub := model.UserSubscription{
+		UserId:                 userId,
+		PlanId:                 1,
+		AmountTotal:            120,
+		StartTime:              now - 60,
+		EndTime:                now + 3600,
+		Status:                 "active",
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       tokenLimit,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(&sub).Error)
+	return sub
+}
+
+func TestUserCodingPlanTokensCreateListAndRedemption(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	sub := createCodingTestSubscription(t, 42, 2)
+
+	// 创建：明文只在此响应里出现一次。
+	recorder := codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/tokens", 42, map[string]any{
+		"name": "Laptop",
+	})
+	envelope := decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var created CodingPlanTokenView
+	require.NoError(t, json.Unmarshal(envelope.Data, &created))
+	assert.True(t, strings.HasPrefix(created.Plaintext, "sk-coding-"))
+	assert.Equal(t, sub.Id, created.UserSubscriptionId)
+	assert.Equal(t, "Laptop", created.Name)
+	assert.Equal(t, model.CodingPlanTokenStatusActive, created.Status)
+	assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, created.Protocols)
+	assert.True(t, strings.HasPrefix(created.TokenPrefix, "sk-coding-"))
+	assert.Less(t, len(created.TokenPrefix), len(created.Plaintext))
+	assert.Greater(t, created.Id, 0)
+	assert.NotContains(t, string(envelope.Data), "token_hash")
+
+	// 收窄协议范围。
+	recorder = codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/tokens", 42, map[string]any{
+		"name":      "CI",
+		"protocols": []string{"/v1/messages", " /v1/messages "},
+	})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var narrowed CodingPlanTokenView
+	require.NoError(t, json.Unmarshal(envelope.Data, &narrowed))
+	assert.Equal(t, []string{"/v1/messages"}, narrowed.Protocols)
+
+	// 列表：只给掩码前缀，不含明文与摘要。
+	recorder = codingPlanUserRequest(engine, http.MethodGet, "/coding-plan/tokens", 42, nil)
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	assert.NotContains(t, string(envelope.Data), "plaintext")
+	assert.NotContains(t, string(envelope.Data), created.Plaintext)
+	assert.NotContains(t, string(envelope.Data), "token_hash")
+	var listed struct {
+		Tokens []CodingPlanTokenView `json:"tokens"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &listed))
+	require.Len(t, listed.Tokens, 2)
+	assert.Equal(t, narrowed.Id, listed.Tokens[0].Id, "新的在前")
+
+	// 上限：超过订阅快照的令牌数上限。
+	recorder = codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/tokens", 42, map[string]any{"name": "Third"})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "token limit reached")
+
+	// 另一个用户看不到、也改不了这个令牌。
+	recorder = codingPlanUserRequest(engine, http.MethodGet, "/coding-plan/tokens", 7, nil)
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success)
+	require.NoError(t, json.Unmarshal(envelope.Data, &listed))
+	assert.Empty(t, listed.Tokens)
+
+	recorder = codingPlanUserRequest(engine, http.MethodPatch, "/coding-plan/tokens/"+codingPlanID(created.Id), 7, map[string]any{"name": "Stolen"})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	assert.False(t, envelope.Success)
+	assert.Equal(t, "Coding Plan token not found", envelope.Message)
+}
+
+func TestUserCodingPlanTokenUpdateAndRevoke(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	sub := createCodingTestSubscription(t, 43, 4)
+
+	recorder := codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/tokens", 43, map[string]any{
+		"name": "Laptop", "protocols": []string{"/v1/messages"},
+	})
+	envelope := decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var created CodingPlanTokenView
+	require.NoError(t, json.Unmarshal(envelope.Data, &created))
+
+	path := "/coding-plan/tokens/" + codingPlanID(created.Id)
+	recorder = codingPlanUserRequest(engine, http.MethodPatch, path, 43, map[string]any{
+		"name": "Workstation", "status": "suspended", "expires_at": common.GetTimestamp() + 7200,
+	})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var updated CodingPlanTokenView
+	require.NoError(t, json.Unmarshal(envelope.Data, &updated))
+	assert.Equal(t, "Workstation", updated.Name)
+	assert.Equal(t, model.CodingPlanTokenStatusSuspended, updated.Status)
+	assert.NotEmpty(t, updated.ExpiresAt)
+	assert.NotContains(t, string(envelope.Data), "plaintext")
+
+	// 不能通过 PATCH 改成 revoked，必须走 revoke 接口。
+	recorder = codingPlanUserRequest(engine, http.MethodPatch, path, 43, map[string]any{"status": "revoked"})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "Unsupported Coding Plan token status")
+
+	// 吊销：幂等，且吊销后不可更新。
+	recorder = codingPlanUserRequest(engine, http.MethodPost, path+"/revoke", 43, nil)
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var revoked CodingPlanTokenView
+	require.NoError(t, json.Unmarshal(envelope.Data, &revoked))
+	assert.Equal(t, model.CodingPlanTokenStatusRevoked, revoked.Status)
+	assert.Greater(t, revoked.RevokedAt, int64(0))
+
+	recorder = codingPlanUserRequest(engine, http.MethodPost, path+"/revoke", 43, nil)
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var reRevoked CodingPlanTokenView
+	require.NoError(t, json.Unmarshal(envelope.Data, &reRevoked))
+	assert.Equal(t, revoked.RevokedAt, reRevoked.RevokedAt)
+
+	recorder = codingPlanUserRequest(engine, http.MethodPatch, path, 43, map[string]any{"name": "Nope"})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "has been revoked")
+
+	// 订阅已过期后，仍可查看与吊销既有令牌（令牌管理不依赖订阅在途状态）。
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", sub.Id).
+		Update("end_time", common.GetTimestamp()-10).Error)
+	recorder = codingPlanUserRequest(engine, http.MethodPost, path+"/revoke", 43, nil)
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+}
+
+func TestUserCreateCodingPlanTokenWithoutSubscription(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+
+	recorder := codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/tokens", 99, map[string]any{"name": "Laptop"})
+	envelope := decodeCodingPlanEnvelope(t, recorder)
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "subscription not found")
+}
+
+func reloadCodingPlan(t *testing.T, id int) model.SubscriptionPlan {
+	t.Helper()
+	var plan model.SubscriptionPlan
+	require.NoError(t, model.DB.Where("id = ?", id).First(&plan).Error)
+	return plan
+}
+
+func codingPlanID(value int) string { return strconv.Itoa(value) }
+
+func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	useCodingPlanIntegrationRedis(t)
+
+	plan := &model.SubscriptionPlan{Title: "Pro", PriceAmount: 99, TotalAmount: 999, Enabled: true, CodingEnabled: true}
+	require.NoError(t, model.DB.Create(plan).Error)
+	now := common.GetTimestamp()
+	sub := &model.UserSubscription{
+		UserId: 42, PlanId: plan.Id, AmountTotal: 120, AmountUsed: 30,
+		StartTime: now - 60, EndTime: now + 3600, Status: "active",
+		CodingEnabled: true, CodingProtocols: model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes: model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota: 1000000, CodingWindowWeekQuota: 5000000,
+		CodingConcurrencyLimit: 4, CodingTokenLimit: 4, CodingVersion: "v1",
+	}
+	require.NoError(t, model.DB.Create(sub).Error)
+
+	// 按闸门真实语义写入占用：
+	// 窗口 ZSET score = 请求开始时间（活跃区间 score > now - window）；
+	// 并发 ZSET score = 租约到期时间（活跃区间 score > now）。
+	nowMs := time.Now().UnixMilli()
+	id := strconv.Itoa(sub.Id)
+	ctx := common.RDB.Context()
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:short:subscription:"+id,
+		&redis.Z{Score: float64(nowMs), Member: "req-live"},
+		&redis.Z{Score: float64(nowMs - 5*60*60*1000 - 60000), Member: "req-expired"},
+	).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:short:quota:"+id,
+		"req-live", 300000, "req-expired", 900000).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:long:subscription:"+id,
+		&redis.Z{Score: float64(nowMs), Member: "req-live"},
+		&redis.Z{Score: float64(nowMs - 7*24*60*60*1000 - 60000), Member: "req-expired"},
+	).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:long:quota:"+id,
+		"req-live", 400000, "req-expired", 900000).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v1:subscription:"+id,
+		&redis.Z{Score: float64(nowMs + 60000), Member: "req-live"},
+		&redis.Z{Score: float64(nowMs - 60000), Member: "req-expired"},
+	).Err())
+
+	queryCurrent := func(t *testing.T) *CodingPlanCurrentView {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
+		request.Header.Set("X-Test-User-Id", "42")
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		envelope := decodeCodingPlanEnvelope(t, recorder)
+		require.True(t, envelope.Success, envelope.Message)
+		var payload struct {
+			Enabled bool                   `json:"enabled"`
+			Current *CodingPlanCurrentView `json:"current"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		require.NotNil(t, payload.Current)
+		return payload.Current
+	}
+
+	t.Run("returns live window and concurrency usage", func(t *testing.T) {
+		current := queryCurrent(t)
+		assert.EqualValues(t, 300000, current.Window5hUsed, "只计 5h 窗口内活跃成员")
+		assert.EqualValues(t, 400000, current.WindowWeekUsed, "只计周窗口内活跃成员")
+		assert.Equal(t, 1, current.ConcurrencyActive, "过期并发租约不计入")
+		assert.EqualValues(t, 30, current.AmountUsed)
+	})
+
+	t.Run("degrades to zero when Redis is unavailable", func(t *testing.T) {
+		previous := common.RedisEnabled
+		common.RedisEnabled = false
+		t.Cleanup(func() { common.RedisEnabled = previous })
+
+		current := queryCurrent(t)
+		assert.EqualValues(t, 0, current.Window5hUsed)
+		assert.EqualValues(t, 0, current.WindowWeekUsed)
+		assert.Equal(t, 0, current.ConcurrencyActive)
+		assert.EqualValues(t, 30, current.AmountUsed, "Redis 故障不影响快照字段")
+	})
+}
+
+func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	useCodingPlanIntegrationRedis(t)
+
+	plan := &model.SubscriptionPlan{Title: "Pro", PriceAmount: 99, TotalAmount: 999, Enabled: true, CodingEnabled: true}
+	require.NoError(t, model.DB.Create(plan).Error)
+	now := common.GetTimestamp()
+	buildSub := func(endTime int64) *model.UserSubscription {
+		return &model.UserSubscription{
+			UserId: 43, PlanId: plan.Id, AmountTotal: 120, AmountUsed: 30,
+			StartTime: now - 60, EndTime: endTime, Status: "active",
+			CodingEnabled: true, CodingProtocols: model.EncodeCodingStringList([]string{"/v1/messages"}),
+			CodingModelPrefixes: model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+			CodingWindow5hQuota: 1000000, CodingWindowWeekQuota: 5000000,
+			CodingConcurrencyLimit: 4, CodingTokenLimit: 4, CodingVersion: "v1",
+		}
+	}
+	earliest := buildSub(now + 3600)
+	later := buildSub(now + 7200)
+	expired := buildSub(now - 10)
+	expired.Status = "active" // end_time 已过：即使 status 尚未被后台任务改掉也不算生效
+	for _, sub := range []*model.UserSubscription{later, earliest, expired} {
+		require.NoError(t, model.DB.Create(sub).Error)
+	}
+
+	nowMs := time.Now().UnixMilli()
+	ctx := common.RDB.Context()
+	for _, item := range []struct {
+		sub    *model.UserSubscription
+		quota  int64
+		member string
+	}{
+		{sub: earliest, quota: 111, member: "req-early"},
+		{sub: later, quota: 222, member: "req-late"},
+	} {
+		id := strconv.Itoa(item.sub.Id)
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:short:quota:"+id, item.member, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:long:quota:"+id, item.member, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v1:subscription:"+id, &redis.Z{Score: float64(nowMs + 60000), Member: item.member}).Err())
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
+	request.Header.Set("X-Test-User-Id", "43")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	envelope := decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	var payload struct {
+		Enabled       bool                    `json:"enabled"`
+		Current       *CodingPlanCurrentView  `json:"current"`
+		Subscriptions []CodingPlanCurrentView `json:"subscriptions"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+	require.NotNil(t, payload.Current)
+	require.Len(t, payload.Subscriptions, 2, "只返回两条生效中的 Coding 订阅")
+	assert.Equal(t, earliest.Id, payload.Subscriptions[0].UserSubscriptionId, "按 end_time asc 排序")
+	assert.Equal(t, later.Id, payload.Subscriptions[1].UserSubscriptionId)
+	assert.Equal(t, earliest.Id, payload.Current.UserSubscriptionId, "current 保留最早到期的一条")
+	assert.EqualValues(t, 111, payload.Subscriptions[0].Window5hUsed)
+	assert.EqualValues(t, 222, payload.Subscriptions[1].Window5hUsed)
+	assert.EqualValues(t, 111, payload.Subscriptions[0].WindowWeekUsed)
+	assert.EqualValues(t, 222, payload.Subscriptions[1].WindowWeekUsed)
+	assert.Equal(t, 1, payload.Subscriptions[0].ConcurrencyActive)
+	assert.Equal(t, 1, payload.Subscriptions[1].ConcurrencyActive)
+
+	// 无订阅用户：subscriptions 必须是空数组 []，current 为 null。
+	request = httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
+	request.Header.Set("X-Test-User-Id", "44")
+	recorder = httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, envelope.Message)
+	assert.Contains(t, string(envelope.Data), `"subscriptions":[]`)
+	assert.Contains(t, string(envelope.Data), `"current":null`)
+}
+
+func TestAdminUpdateCodingPlanDurationFields(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:                  "Pro",
+		PriceAmount:            99,
+		DurationUnit:           model.SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+	path := "/plans/" + codingPlanID(plan.Id)
+
+	body := validCodingPlanBody()
+	body["duration_unit"] = "day"
+	body["duration_value"] = 7
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+	require.True(t, envelope.Success, envelope.Message)
+	var saved CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &saved))
+	assert.Equal(t, "day", saved.DurationUnit)
+	assert.Equal(t, 7, saved.DurationValue)
+	stored := reloadCodingPlan(t, plan.Id)
+	assert.Equal(t, model.SubscriptionDurationDay, stored.DurationUnit)
+	assert.Equal(t, 7, stored.DurationValue)
+
+	// 公开视图按计划时长返回，供购买弹窗显示有效期。
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, envelope.Success, envelope.Message)
+	var catalog struct {
+		Plans []CodingPlanPublicView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &catalog))
+	require.Len(t, catalog.Plans, 1)
+	assert.Equal(t, "day", catalog.Plans[0].DurationUnit)
+	assert.Equal(t, 7, catalog.Plans[0].DurationValue)
+
+	// 自定义秒数时长。
+	body = validCodingPlanBody()
+	body["duration_unit"] = "custom"
+	body["custom_seconds"] = 7200
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &saved))
+	assert.Equal(t, "custom", saved.DurationUnit)
+	assert.EqualValues(t, 7200, saved.CustomSeconds)
+
+	// 非法单位与零时长被拒绝且不覆盖原值。
+	body = validCodingPlanBody()
+	body["duration_unit"] = "week"
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "Invalid subscription duration unit")
+
+	body = validCodingPlanBody()
+	body["duration_unit"] = "day"
+	body["duration_value"] = 0
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+	assert.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "Subscription duration must be greater than 0")
+	stored = reloadCodingPlan(t, plan.Id)
+	assert.Equal(t, model.SubscriptionDurationCustom, stored.DurationUnit)
+	assert.EqualValues(t, 7200, stored.CustomSeconds)
+
+	// 省略时长字段时保持库中原值。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, validCodingPlanBody()))
+	require.True(t, envelope.Success, envelope.Message)
+	stored = reloadCodingPlan(t, plan.Id)
+	assert.Equal(t, model.SubscriptionDurationCustom, stored.DurationUnit)
+	assert.EqualValues(t, 7200, stored.CustomSeconds)
+}
+
+func TestAdminUpdateCodingPlanWindowAndResetFields(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	plan := &model.SubscriptionPlan{
+		Title:                  "Pro",
+		PriceAmount:            99,
+		DurationUnit:           model.SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+
+	body := validCodingPlanBody()
+	body["coding_window_short_seconds"] = 3600
+	body["coding_window_long_seconds"] = 86400
+	body["coding_reset_limit"] = 2
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(plan.Id), body))
+	require.True(t, envelope.Success, envelope.Message)
+	var saved CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &saved))
+	assert.EqualValues(t, 3600, saved.CodingWindowShortSeconds)
+	assert.EqualValues(t, 86400, saved.CodingWindowLongSeconds)
+	assert.Equal(t, 2, saved.CodingResetLimit)
+
+	stored := reloadCodingPlan(t, plan.Id)
+	assert.EqualValues(t, 3600, stored.CodingWindowShortSeconds)
+	assert.EqualValues(t, 86400, stored.CodingWindowLongSeconds)
+	assert.Equal(t, 2, stored.CodingResetLimit)
+
+	// 省略窗口字段时保持库中自定义值，不被重置成默认 5h/7d。
+	body = validCodingPlanBody()
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(plan.Id), body))
+	require.True(t, envelope.Success, envelope.Message)
+	stored = reloadCodingPlan(t, plan.Id)
+	assert.EqualValues(t, 3600, stored.CodingWindowShortSeconds)
+	assert.EqualValues(t, 86400, stored.CodingWindowLongSeconds)
+	assert.Equal(t, 2, stored.CodingResetLimit)
+
+	// 公开视图与用户状态视图带出窗口时长与重置次数快照。
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, envelope.Success)
+	var catalog struct {
+		Plans []CodingPlanPublicView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &catalog))
+	require.Len(t, catalog.Plans, 1)
+	assert.EqualValues(t, 3600, catalog.Plans[0].CodingWindowShortSeconds)
+	assert.EqualValues(t, 86400, catalog.Plans[0].CodingWindowLongSeconds)
+	assert.Equal(t, 2, catalog.Plans[0].CodingResetLimit)
+
+	// 历史未配置窗口的计划（全 0）在视图里展示默认 5h / 7d，保存时落默认值。
+	legacyPlan := &model.SubscriptionPlan{
+		Title:                  "LegacyPro",
+		PriceAmount:            99,
+		DurationUnit:           model.SubscriptionDurationMonth,
+		DurationValue:          1,
+		TotalAmount:            120,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(legacyPlan).Error)
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, envelope.Success)
+	var adminList struct {
+		Plans []CodingPlanAdminView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &adminList))
+	var legacyView *CodingPlanAdminView
+	for i := range adminList.Plans {
+		if adminList.Plans[i].Id == legacyPlan.Id {
+			legacyView = &adminList.Plans[i]
+		}
+	}
+	require.NotNil(t, legacyView)
+	assert.EqualValues(t, 5*60*60, legacyView.CodingWindowShortSeconds)
+	assert.EqualValues(t, 7*24*60*60, legacyView.CodingWindowLongSeconds)
+}
+
+func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	useCodingPlanIntegrationRedis(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+
+	plan := &model.SubscriptionPlan{Title: "Pro", PriceAmount: 99, TotalAmount: 120, Enabled: true, CodingEnabled: true}
+	require.NoError(t, model.DB.Create(plan).Error)
+	now := common.GetTimestamp()
+	sub := &model.UserSubscription{
+		UserId:                 42,
+		PlanId:                 plan.Id,
+		AmountTotal:            120,
+		AmountUsed:             10,
+		StartTime:              now - 60,
+		EndTime:                now + 3600,
+		Status:                 "active",
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+		CodingWindow5hQuota:    1000,
+		CodingWindowWeekQuota:  5000,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+		CodingResetTotal:       1,
+	}
+	require.NoError(t, model.DB.Create(sub).Error)
+
+	// 预置两个窗口的 Redis 占用。
+	ctx := context.Background()
+	id := strconv.Itoa(sub.Id)
+	nowMs := time.Now().UnixMilli()
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:short:quota:"+id, "req-seed", 300).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:long:quota:"+id, "req-seed", 300).Err())
+
+	// 订单状态接口看到重置次数与自定义/默认窗口时长。
+	statusEnvelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plan", sub.UserId, nil))
+	require.True(t, statusEnvelope.Success, statusEnvelope.Message)
+	var status struct {
+		DisplayName   string                  `json:"display_name"`
+		Subscriptions []CodingPlanCurrentView `json:"subscriptions"`
+	}
+	require.NoError(t, json.Unmarshal(statusEnvelope.Data, &status))
+	assert.Equal(t, "Token Plan", status.DisplayName)
+	require.Len(t, status.Subscriptions, 1)
+	assert.Equal(t, 1, status.Subscriptions[0].ResetTotal)
+	assert.Equal(t, 0, status.Subscriptions[0].ResetUsed)
+	assert.Equal(t, 1, status.Subscriptions[0].ResetRemaining)
+	assert.EqualValues(t, 5*60*60, status.Subscriptions[0].CodingWindowShortSeconds)
+	assert.EqualValues(t, 7*24*60*60, status.Subscriptions[0].CodingWindowLongSeconds)
+
+	// 用户消耗 1 次重置。
+	resetEnvelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/subscriptions/"+id+"/reset", sub.UserId, nil))
+	require.True(t, resetEnvelope.Success, resetEnvelope.Message)
+	var view CodingPlanCurrentView
+	require.NoError(t, json.Unmarshal(resetEnvelope.Data, &view))
+	assert.Equal(t, 1, view.ResetUsed)
+	assert.Zero(t, view.ResetRemaining)
+	assert.Positive(t, view.LastResetAt)
+	assert.Zero(t, view.Window5hUsed)
+	assert.Zero(t, view.WindowWeekUsed)
+	shortCount, err := common.RDB.ZCard(ctx, "coding:v1:window:short:subscription:"+id).Result()
+	require.NoError(t, err)
+	assert.Zero(t, shortCount)
+
+	var stored model.UserSubscription
+	require.NoError(t, model.DB.First(&stored, sub.Id).Error)
+	assert.EqualValues(t, 10, stored.AmountUsed, "重置不改月额度")
+
+	// 没有次数后再次重置返回稳定错误码。
+	denied := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/subscriptions/"+id+"/reset", sub.UserId, nil))
+	assert.False(t, denied.Success)
+	assert.Equal(t, "No Coding Plan reset credits available", denied.Message)
+	assert.Equal(t, "coding_reset_unavailable", denied.Code)
+
+	// 他人不能重置。
+	otherEnvelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/subscriptions/"+id+"/reset", 99, nil))
+	assert.False(t, otherEnvelope.Success)
+	assert.Equal(t, "coding_subscription_missing", otherEnvelope.Code)
+
+	// 管理端赠送 2 次重置。
+	grantEnvelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/subscriptions/"+id+"/resets", map[string]any{"count": 2}))
+	require.True(t, grantEnvelope.Success, grantEnvelope.Message)
+	var grant struct {
+		UserSubscriptionId int `json:"user_subscription_id"`
+		ResetTotal         int `json:"reset_total"`
+		ResetUsed          int `json:"reset_used"`
+		ResetRemaining     int `json:"reset_remaining"`
+	}
+	require.NoError(t, json.Unmarshal(grantEnvelope.Data, &grant))
+	assert.Equal(t, sub.Id, grant.UserSubscriptionId)
+	assert.Equal(t, 3, grant.ResetTotal)
+	assert.Equal(t, 1, grant.ResetUsed)
+	assert.Equal(t, 2, grant.ResetRemaining)
+
+	// 赠送后可再次重置。
+	resetAgain := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodPost, "/coding-plan/subscriptions/"+id+"/reset", sub.UserId, nil))
+	require.True(t, resetAgain.Success, resetAgain.Message)
+
+	// 参数与目标校验。
+	badCount := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/subscriptions/"+id+"/resets", map[string]any{"count": 0}))
+	assert.False(t, badCount.Success)
+	tooMany := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/subscriptions/"+id+"/resets", map[string]any{"count": 101}))
+	assert.False(t, tooMany.Success)
+	assert.Contains(t, tooMany.Message, "Reset count must be between 1 and 100")
+	missing := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/subscriptions/99999/resets", map[string]any{"count": 1}))
+	assert.False(t, missing.Success)
+	assert.Equal(t, "coding_subscription_missing", missing.Code)
+}

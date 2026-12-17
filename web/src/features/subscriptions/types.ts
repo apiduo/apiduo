@@ -49,6 +49,11 @@ export const userSubscriptionSchema = z.object({
   amount_total: z.number(),
   amount_used: z.number(),
   next_reset_time: z.number().optional(),
+  /* APIDUO:coding-plan-reset-fields:BEGIN */
+  coding_enabled: z.boolean().optional(),
+  coding_reset_total: z.number().optional(),
+  coding_reset_used: z.number().optional(),
+  /* APIDUO:coding-plan-reset-fields:END */
 })
 
 export type UserSubscription = z.infer<typeof userSubscriptionSchema>

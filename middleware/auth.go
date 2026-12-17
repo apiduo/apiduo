@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	/* APIDUO:coding-plan-auth:BEGIN */
+	"slices"
+	/* APIDUO:coding-plan-auth:END */
 	"strconv"
 	"strings"
 
@@ -14,6 +17,9 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	/* APIDUO:coding-plan-auth:BEGIN */
+	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	/* APIDUO:coding-plan-auth:END */
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -513,6 +519,12 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 		if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
 			key = strings.TrimSpace(key[7:])
 		}
+		/* APIDUO:coding-plan-auth:BEGIN */
+		if model.IsCodingPlanTokenKey(key) {
+			authenticateCodingPlanToken(c, key)
+			return
+		}
+		/* APIDUO:coding-plan-auth:END */
 		key = strings.TrimPrefix(key, "sk-")
 		parts := strings.Split(key, "-")
 		key = parts[0]
@@ -608,11 +620,23 @@ func TokenAuth() func(c *gin.Context) {
 		if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
 			key = strings.TrimSpace(key[7:])
 		}
+		/* APIDUO:coding-plan-auth:BEGIN */
+		if model.IsCodingPlanTokenKey(key) {
+			authenticateCodingPlanToken(c, key)
+			return
+		}
+		/* APIDUO:coding-plan-auth:END */
 		if key == "" || key == "midjourney-proxy" {
 			key = c.Request.Header.Get("mj-api-secret")
 			if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
 				key = strings.TrimSpace(key[7:])
 			}
+			/* APIDUO:coding-plan-auth:BEGIN */
+			if model.IsCodingPlanTokenKey(key) {
+				authenticateCodingPlanToken(c, key)
+				return
+			}
+			/* APIDUO:coding-plan-auth:END */
 			key = strings.TrimPrefix(key, "sk-")
 			parts = strings.Split(key, "-")
 			key = parts[0]
@@ -702,6 +726,110 @@ func TokenAuth() func(c *gin.Context) {
 		c.Next()
 	}
 }
+
+/* APIDUO:coding-plan-auth:BEGIN */
+func codingPlanProtocolForPath(path string) string {
+	for _, protocol := range codingplan.AllProtocols {
+		if path == protocol || strings.HasPrefix(path, protocol+"/") {
+			return protocol
+		}
+	}
+	return ""
+}
+
+func abortCodingPlanAuth(c *gin.Context, status int, code string, message string) {
+	abortWithOpenAiMessage(c, status, message, types.ErrorCode(code))
+}
+
+func authenticateCodingPlanToken(c *gin.Context, key string) {
+	if !model.IsCodingPlanEnabled() {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodePlanDisabled, "Coding Plan is disabled")
+		return
+	}
+
+	token, err := model.GetCodingPlanTokenByHash(model.HashCodingPlanToken(key))
+	if errors.Is(err, model.ErrCodingPlanTokenNotFound) {
+		abortCodingPlanAuth(c, http.StatusUnauthorized, codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
+		return
+	}
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan token lookup failed: %s", err.Error()))
+		abortWithOpenAiMessage(c, http.StatusInternalServerError, common.TranslateMessage(c, i18n.MsgDatabaseError))
+		return
+	}
+
+	status := model.EffectiveCodingPlanTokenStatus(token, common.GetTimestamp())
+	switch status {
+	case model.CodingPlanTokenStatusRevoked, model.CodingPlanTokenStatusSuspended:
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeTokenRevoked, "Coding Plan token has been revoked")
+		return
+	case model.CodingPlanTokenStatusExpired:
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeTokenExpired, "Coding Plan token has expired")
+		return
+	case model.CodingPlanTokenStatusActive:
+	default:
+		abortCodingPlanAuth(c, http.StatusUnauthorized, codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
+		return
+	}
+
+	subscription, err := model.GetCodingPlanSubscriptionForToken(token, common.GetTimestamp())
+	if errors.Is(err, model.ErrCodingPlanSubscriptionMissing) {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
+		return
+	}
+	if errors.Is(err, model.ErrCodingPlanSubscriptionExpired) {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSubscriptionExpired, "Coding Plan subscription has expired")
+		return
+	}
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan subscription lookup failed: %s", err.Error()))
+		abortWithOpenAiMessage(c, http.StatusInternalServerError, common.TranslateMessage(c, i18n.MsgDatabaseError))
+		return
+	}
+
+	protocol := codingPlanProtocolForPath(c.Request.URL.Path)
+	allowedProtocols := codingplan.NormalizeProtocols(model.DecodeCodingStringList(subscription.CodingProtocols))
+	if protocol == "" || !slices.Contains(allowedProtocols, protocol) {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeProtocolNotAllowed, "Coding Plan protocol is not allowed")
+		return
+	}
+	tokenProtocols := codingplan.NormalizeProtocols(model.DecodeCodingStringList(token.Protocols))
+	if len(tokenProtocols) > 0 && !slices.Contains(tokenProtocols, protocol) {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeProtocolNotAllowed, "Coding Plan protocol is not allowed")
+		return
+	}
+
+	userCache, err := model.GetUserCache(token.UserId)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		abortWithOpenAiMessage(c, http.StatusUnauthorized, common.TranslateMessage(c, i18n.MsgTokenInvalid))
+		return
+	}
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan GetUserCache error for user %d: %v", token.UserId, err))
+		abortWithOpenAiMessage(c, http.StatusInternalServerError, common.TranslateMessage(c, i18n.MsgDatabaseError))
+		return
+	}
+	if userCache.Status != common.UserStatusEnabled {
+		abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthUserBanned))
+		return
+	}
+
+	userCache.WriteContext(c)
+	c.Set("id", token.UserId)
+	c.Set("token_id", token.Id)
+	c.Set("token_name", token.Name)
+	c.Set("token_unlimited_quota", true)
+	common.SetContextKey(c, constant.ContextKeyTokenGroup, "coding")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "coding")
+	c.Set(model.CodingPlanTokenContextKey, token.Id)
+	c.Set(model.CodingPlanSubscriptionContextKey, subscription)
+	if err := model.CodingPlanTokenLastUsed(token.Id, common.GetTimestamp()); err != nil {
+		common.SysLog(common.LogText("Coding Plan token %d last-used update failed: %s", token.Id, err.Error()))
+	}
+	c.Next()
+}
+
+/* APIDUO:coding-plan-auth:END */
 
 func applyWebSocketSubprotocolAuthorization(header http.Header) bool {
 	key, ok := apiKeyFromWebSocketSubprotocol(strings.Join(header.Values("Sec-WebSocket-Protocol"), ","))

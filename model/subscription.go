@@ -197,6 +197,27 @@ type SubscriptionPlan struct {
 	QuotaResetPeriod        string `json:"quota_reset_period" gorm:"type:varchar(16);default:'never'"`
 	QuotaResetCustomSeconds int64  `json:"quota_reset_custom_seconds" gorm:"type:bigint;default:0"`
 
+	// APIDUO:coding-plan:BEGIN
+	// Coding Plan 配置。CodingEnabled=false 时以下字段全部保持零值，
+	// 预扣与展示与普通订阅完全一致（关闭态兼容）。列表列存 JSON 文本。
+	CodingEnabled          bool   `json:"coding_enabled" gorm:"default:false"`
+	CodingProtocols        string `json:"coding_protocols" gorm:"type:text"`
+	CodingModelPrefixes    string `json:"coding_model_prefixes" gorm:"type:text"`
+	CodingWindow5hQuota    int64  `json:"coding_window_5h_quota" gorm:"column:coding_window_5h_quota;type:bigint;not null;default:0"`
+	CodingWindowWeekQuota  int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
+	CodingConcurrencyLimit int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
+	CodingTokenLimit       int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
+	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
+	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds" gorm:"type:bigint;not null;default:0"`
+	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds" gorm:"type:bigint;not null;default:0"`
+	// 每次购买随订阅附带的窗口用量重置次数。
+	CodingResetLimit int `json:"coding_reset_limit" gorm:"type:int;not null;default:0"`
+	// P2 收尾余量预留：P0 不参与任何准入判断。
+	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
+	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`
+	CodingVersion            string `json:"coding_version" gorm:"type:varchar(32);default:''"`
+	// APIDUO:coding-plan:END
+
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
 	UpdatedAt int64 `json:"updated_at" gorm:"bigint"`
 }
@@ -287,6 +308,28 @@ type UserSubscription struct {
 
 	// Whether wallet fallback is allowed after this subscription's quota is exhausted (snapshot from plan)
 	AllowWalletOverflow bool `json:"allow_wallet_overflow"`
+
+	// APIDUO:coding-plan:BEGIN
+	// Coding Plan 购买时快照：计划之后再改也不影响已购订阅。
+	CodingEnabled          bool   `json:"coding_enabled" gorm:"default:false"`
+	CodingProtocols        string `json:"coding_protocols" gorm:"type:text"`
+	CodingModelPrefixes    string `json:"coding_model_prefixes" gorm:"type:text"`
+	CodingWindow5hQuota    int64  `json:"coding_window_5h_quota" gorm:"column:coding_window_5h_quota;type:bigint;not null;default:0"`
+	CodingWindowWeekQuota  int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
+	CodingConcurrencyLimit int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
+	CodingTokenLimit       int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
+	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
+	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds" gorm:"type:bigint;not null;default:0"`
+	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds" gorm:"type:bigint;not null;default:0"`
+	// 窗口用量重置次数：total 为已授予（含购买附带与活动赠送），used 为已使用次数。
+	CodingResetTotal  int   `json:"coding_reset_total" gorm:"type:int;not null;default:0"`
+	CodingResetUsed   int   `json:"coding_reset_used" gorm:"type:int;not null;default:0"`
+	CodingLastResetAt int64 `json:"coding_last_reset_at" gorm:"type:bigint;not null;default:0"`
+	// P2 收尾余量预留：P0 不参与任何准入判断。
+	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
+	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`
+	CodingVersion            string `json:"coding_version" gorm:"type:varchar(32);default:''"`
+	// APIDUO:coding-plan:END
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
 	UpdatedAt int64 `json:"updated_at" gorm:"bigint"`
@@ -427,11 +470,15 @@ func CountUserSubscriptionsByPlan(userId int, planId int) (int64, error) {
 		return 0, errors.New("invalid userId or planId")
 	}
 	var count int64
+	/* APIDUO:coding-plan-purchase:BEGIN */
+	// 普通订阅退场后的购买限购口径：只统计当前生效且未过期的订阅，
+	// 已过期/已取消的历史记录不能永久阻止再次购买。
 	if err := DB.Model(&UserSubscription{}).
-		Where("user_id = ? AND plan_id = ?", userId, planId).
+		Where("user_id = ? AND plan_id = ? AND status = ? AND end_time > ?", userId, planId, "active", GetDBTimestamp()).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
+	/* APIDUO:coding-plan-purchase:END */
 	return count, nil
 }
 
@@ -505,11 +552,14 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	}
 	if plan.MaxPurchasePerUser > 0 {
 		var count int64
+		/* APIDUO:coding-plan-purchase:BEGIN */
+		// 与 CountUserSubscriptionsByPlan 同口径：限购只数生效且未过期的订阅。
 		if err := tx.Model(&UserSubscription{}).
-			Where("user_id = ? AND plan_id = ?", userId, plan.Id).
+			Where("user_id = ? AND plan_id = ? AND status = ? AND end_time > ?", userId, plan.Id, "active", GetDBTimestamp()).
 			Count(&count).Error; err != nil {
 			return nil, err
 		}
+		/* APIDUO:coding-plan-purchase:END */
 		if count >= int64(plan.MaxPurchasePerUser) {
 			return nil, common.NewMessage("Purchase limit for this plan has been reached")
 		}
@@ -526,7 +576,17 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if nextReset > 0 {
 		lastReset = now.Unix()
 	}
-	upgradeGroup := strings.TrimSpace(plan.UpgradeGroup)
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 普通订阅退场后 Coding 计划是唯一在售订阅：Coding 计划不使用 UpgradeGroup/DowngradeGroup 修改用户全局分组。
+	upgradeGroup := ""
+	if plan.CodingEnabled {
+		snapshotPlan := *plan
+		snapshotPlan.DowngradeGroup = ""
+		plan = &snapshotPlan
+	} else {
+		upgradeGroup = strings.TrimSpace(plan.UpgradeGroup)
+	}
+	/* APIDUO:coding-plan-retire:END */
 	prevGroup := ""
 	if upgradeGroup != "" {
 		currentGroup, err := getUserGroupByIdTx(tx, userId)
@@ -545,6 +605,12 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if plan.AllowWalletOverflow != nil {
 		allowWalletOverflow = *plan.AllowWalletOverflow
 	}
+	// APIDUO:coding-plan:BEGIN
+	// Coding Plan 额度用尽即停，不回退钱包：不信任计划行上的历史值，实例层面钉死。
+	if plan.CodingEnabled {
+		allowWalletOverflow = false
+	}
+	// APIDUO:coding-plan:END
 	sub := &UserSubscription{
 		UserId:              userId,
 		PlanId:              plan.Id,
@@ -562,6 +628,22 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		AllowWalletOverflow: allowWalletOverflow,
 		CreatedAt:           common.GetTimestamp(),
 		UpdatedAt:           common.GetTimestamp(),
+		// APIDUO:coding-plan:BEGIN
+		// Coding Plan 购买时快照：与计划行解耦，之后改计划不影响已购订阅。
+		CodingEnabled:            plan.CodingEnabled,
+		CodingProtocols:          plan.CodingProtocols,
+		CodingModelPrefixes:      plan.CodingModelPrefixes,
+		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
+		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
+		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
+		CodingTokenLimit:         plan.CodingTokenLimit,
+		CodingWindowShortSeconds: plan.CodingWindowShortSeconds,
+		CodingWindowLongSeconds:  plan.CodingWindowLongSeconds,
+		CodingResetTotal:         plan.CodingResetLimit,
+		CodingAllowClosingBuffer: plan.CodingAllowClosingBuffer,
+		CodingClosingBufferQuota: plan.CodingClosingBufferQuota,
+		CodingVersion:            plan.CodingVersion,
+		// APIDUO:coding-plan:END
 	}
 	if err := tx.Create(sub).Error; err != nil {
 		return nil, err
@@ -772,6 +854,12 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	if userId <= 0 || planId <= 0 {
 		return errors.New("invalid userId or planId")
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 全局开关关闭时不再接受新购；已创建的在途订单回调（CompleteSubscriptionOrder）不受此限。
+	if !IsCodingPlanEnabled() {
+		return common.NewMessage("Coding Plan is not on sale right now.")
+	}
+	/* APIDUO:coding-plan-retire:END */
 
 	var logPlanTitle string
 	var logMoney float64
@@ -788,6 +876,18 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		if plan.PriceAmount < 0 {
 			return common.NewMessage("Price cannot be negative")
 		}
+		/* APIDUO:coding-plan-retire:BEGIN */
+		// 普通订阅退场：余额购买只接受 Coding 计划，且 Coding 计划不允许 0 元购。
+		if !plan.CodingEnabled {
+			return common.NewMessage("Only Coding Plan plans can be purchased")
+		}
+		if plan.PriceAmount <= 0 {
+			return common.NewMessage("Coding Plan price must be greater than 0")
+		}
+		if err := ValidateCodingPlanConfig(plan); err != nil {
+			return err
+		}
+		/* APIDUO:coding-plan-retire:END */
 		if plan.AllowBalancePay != nil && !*plan.AllowBalancePay {
 			return common.NewMessage("This plan does not allow balance redemption")
 		}

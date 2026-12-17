@@ -193,7 +193,7 @@ func FileCreate(c *gin.Context) {
 		Bytes:             result.Object.Bytes,
 		MimeType:          mimeType,
 		ContentKind:       result.ContentKind,
-		InlineContent:     string(result.Inline),
+		InlineContent:     model.LongText(result.Inline),
 		Status:            result.Object.Status,
 		UpstreamCreatedAt: result.Object.CreatedAt,
 		// CreatedAt is when the gateway accepted the file, not the timestamp the

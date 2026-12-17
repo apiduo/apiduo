@@ -26,6 +26,10 @@ export interface SystemConfig {
   footerHtml?: string
   demoSiteEnabled?: boolean
   displayTokenStatEnabled?: boolean
+  /* APIDUO:coding-plan-display-name:BEGIN */
+  /** 订阅套餐对外显示名（默认 Token Plan）；由 /api/status 下发。 */
+  codingPlanDisplayName?: string
+  /* APIDUO:coding-plan-display-name:END */
   currency: CurrencyConfig
 }
 
@@ -57,6 +61,9 @@ export const useSystemConfigStore = create<SystemConfigState>()(
       config: {
         systemName: DEFAULT_SYSTEM_NAME,
         logo: DEFAULT_LOGO,
+        /* APIDUO:coding-plan-display-name:BEGIN */
+        codingPlanDisplayName: 'Token Plan',
+        /* APIDUO:coding-plan-display-name:END */
         currency: { ...DEFAULT_CURRENCY_CONFIG },
       },
       loading: true,

@@ -1,0 +1,2204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>apiduo · Coding Plan 产品原型</title>
+  <style>
+    :root {
+      --bg: #FAFAF8;
+      --surface: #FFFFFF;
+      --surface-2: #F5F5F2;
+      --border: rgba(20,20,19,.09);
+      --border-strong: rgba(20,20,19,.16);
+      --text: #1C1C1A;
+      --text-2: #5F5E5A;
+      --text-3: #8A8983;
+      --primary: #534AB7;
+      --primary-soft: #EEEDFE;
+      --green: #0F6E56;
+      --green-soft: #E1F5EE;
+      --amber: #854F0B;
+      --amber-soft: #FAEEDA;
+      --red: #A32D2D;
+      --red-soft: #FCEBEB;
+      --gray: #5F5E5A;
+      --gray-soft: #F1EFE8;
+      --radius: 12px;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      min-width: 320px;
+      background: var(--bg);
+    }
+
+    body {
+      margin: 0;
+      color: var(--text);
+      background: var(--bg);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea { font-family: inherit; }
+    button { cursor: pointer; }
+
+    .app {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+    }
+
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+
+    .brand-line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      width: 30px;
+      height: 30px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: -.3px;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -.2px;
+    }
+
+    .page-subtitle {
+      margin: 6px 0 0 40px;
+      color: var(--text-2);
+      font-size: 12.5px;
+    }
+
+    .prototype-badge {
+      flex: 0 0 auto;
+      padding: 6px 10px;
+      border: 1px solid rgba(133,79,11,.18);
+      border-radius: 999px;
+      background: var(--amber-soft);
+      color: var(--amber);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      margin-bottom: 22px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-2);
+      overflow-x: auto;
+    }
+
+    .tab {
+      flex: 1 0 auto;
+      min-height: 36px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--text-2);
+      background: transparent;
+      font-size: 12px;
+      transition: .18s ease;
+    }
+
+    .tab:hover {
+      color: var(--text);
+      background: rgba(255,255,255,.6);
+    }
+
+    .tab.active {
+      color: var(--primary);
+      background: var(--surface);
+      box-shadow: 0 1px 3px rgba(20,20,19,.08);
+      font-weight: 600;
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: 0 1px 1px rgba(20,20,19,.02);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px 0;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 650;
+    }
+
+    .card-description {
+      margin: 4px 0 0;
+      color: var(--text-3);
+      font-size: 11.5px;
+    }
+
+    .card-body { padding: 14px 18px 18px; }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--gray-soft);
+      color: var(--gray);
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .chip.primary { color: var(--primary); background: var(--primary-soft); }
+    .chip.danger { color: var(--red); background: var(--red-soft); }
+    .chip.warning { color: var(--amber); background: var(--amber-soft); }
+    .chip.green { color: var(--green); background: var(--green-soft); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 34px;
+      padding: 0 13px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 550;
+      transition: .18s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover { background: var(--surface-2); }
+    .btn-primary { border-color: var(--primary); background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: #463ea1; }
+    .btn-subtle { border-color: transparent; background: var(--surface-2); }
+    .btn-danger { border-color: rgba(163,45,45,.25); color: var(--red); background: var(--red-soft); }
+    .btn:disabled,
+    .btn.disabled { opacity: .5; cursor: not-allowed; }
+
+    /* ---------- status card ---------- */
+    .status-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 15px 18px;
+      margin-bottom: 15px;
+    }
+
+    .status-title-row { display: flex; align-items: center; gap: 8px; }
+    .status-title { font-size: 15px; }
+    .status-chip {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+    .status-meta { margin-top: 5px; color: var(--text-2); font-size: 12px; }
+
+    /* ---------- billing cycle switcher ---------- */
+    .cycle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 15px;
+    }
+    .cycle-seg {
+      display: inline-flex;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-2);
+    }
+    .cycle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 32px;
+      padding: 0 13px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      transition: .18s ease;
+    }
+    .cycle-btn:hover { color: var(--text); }
+    .cycle-btn.active { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: 0 1px 3px rgba(20,20,19,.08); }
+    .cycle-save { color: var(--green); font-size: 10.5px; font-weight: 600; }
+    .cycle-note { color: var(--text-3); font-size: 11px; }
+
+    /* ---------- plans ---------- */
+    .plan-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    .plan-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      padding: 18px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+
+    .plan-card.current {
+      border-color: rgba(83,74,183,.42);
+      box-shadow: 0 4px 14px rgba(83,74,183,.08);
+    }
+
+    .current-ribbon {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+
+    .plan-name-row { display: flex; align-items: center; gap: 8px; }
+    .plan-name { margin: 0; font-size: 15px; font-weight: 650; }
+    .popular-tag {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .plan-price { display: flex; align-items: baseline; gap: 3px; margin: 9px 0 2px; }
+    .price-number { font-size: 26px; font-weight: 680; letter-spacing: -.5px; }
+    .price-unit { color: var(--text-3); font-size: 12px; }
+    .price-sub { color: var(--text-3); font-size: 10.5px; }
+    .anchor-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin: 8px 0 0;
+      padding: 4px 9px;
+      border: 1px solid rgba(83,74,183,.22);
+      border-radius: 8px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .equivalent-label { margin-top: 8px; color: var(--text-3); font-size: 10.5px; }
+    .equivalent-value { font-size: 19px; font-weight: 650; color: var(--primary); }
+
+    .metric-list { margin: 12px 0 4px; border-top: 1px solid var(--border); }
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-2);
+      font-size: 12px;
+    }
+    .metric-row strong { color: var(--text); font-weight: 600; }
+
+    .allowlist-title { margin: 10px 0 6px; color: var(--text-3); font-size: 10.5px; font-weight: 600; }
+    .allowlist { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; }
+    .mini-chip {
+      padding: 3px 7px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-family: var(--mono);
+      font-size: 10px;
+    }
+    .plan-footer { margin-top: auto; }
+    .plan-footer .btn { width: 100%; }
+
+    .trust-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 18px;
+      margin: -2px 0 15px;
+      padding: 10px 16px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 10px;
+      color: var(--text-2);
+      font-size: 11.5px;
+    }
+    .trust-strip span { display: inline-flex; align-items: center; gap: 6px; }
+    .trust-strip span::before { content: "✦"; color: var(--primary); font-size: 10px; }
+    .compat-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 15px;
+      padding: 12px 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .compat-label { margin-right: 6px; color: var(--text-3); font-size: 11px; font-weight: 600; }
+
+    .note-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 15px;
+    }
+
+    .bullet-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+    .bullet-list li { display: flex; gap: 9px; color: var(--text-2); font-size: 12px; line-height: 1.55; }
+    .bullet-icon {
+      flex: 0 0 auto;
+      display: inline-flex;
+      width: 18px;
+      height: 18px;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+      border-radius: 50%;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .ref-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .ref-table th,
+    .ref-table td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .ref-table th { color: var(--text-3); font-size: 10.5px; font-weight: 550; }
+    .ref-table td { color: var(--text-2); }
+    .ref-table td:first-child { color: var(--text); font-weight: 600; white-space: nowrap; }
+    .table-footnote { margin-top: 10px; color: var(--text-3); font-size: 10.5px; line-height: 1.6; }
+
+    /* ---------- usage ---------- */
+    .usage-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    .usage-card { min-height: 196px; }
+    .usage-value { display: flex; align-items: baseline; gap: 5px; margin: 12px 0 4px; }
+    .usage-value strong { font-size: 22px; letter-spacing: -.4px; }
+    .usage-value span { color: var(--text-2); font-size: 11px; }
+
+    .progress {
+      height: 7px;
+      margin: 8px 0 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0;
+      border-radius: inherit;
+      background: var(--primary);
+      transition: width .25s ease, background .25s ease;
+    }
+    .progress-bar.green { background: var(--green); }
+    .progress-bar.amber { background: #C6842A; }
+    .progress-bar.red { background: var(--red); }
+
+    .usage-subline {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-3);
+      font-size: 11px;
+    }
+    .usage-subline strong { color: var(--text-2); font-weight: 600; }
+
+    .period-note {
+      margin-top: 9px;
+      padding-top: 9px;
+      border-top: 1px dashed var(--border);
+      color: var(--text-3);
+      font-size: 10.5px;
+    }
+    .countdown { font-family: var(--mono); color: var(--text-2); font-weight: 600; }
+
+    .slot-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 10px; }
+    .slot {
+      width: 24px;
+      height: 8px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface-2);
+    }
+    .slot.busy { border-color: var(--primary); background: var(--primary); }
+    .slot-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      color: var(--text-3);
+      font-size: 11px;
+    }
+    .slot-label strong { color: var(--text); font-size: 15px; }
+    .helper-text { margin-top: 9px; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
+
+    .usage-lower {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(260px, .9fr);
+      gap: 15px;
+      align-items: start;
+    }
+
+    .table-wrap { overflow-x: auto; }
+
+    .usage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .usage-table th,
+    .usage-table td {
+      padding: 11px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+    .usage-table th { color: var(--text-3); font-size: 10.5px; font-weight: 500; }
+    .usage-table td { color: var(--text-2); }
+    .usage-table td:first-child { color: var(--text); font-family: var(--mono); font-size: 11px; }
+    .usage-table td.mono { font-family: var(--mono); font-size: 11px; }
+    .usage-table .btn { min-height: 26px; padding: 0 9px; font-size: 11px; }
+
+    .token-table td:first-child { font-family: var(--font); font-size: 12px; color: var(--text); font-weight: 550; }
+
+    .table-progress { width: 96px; height: 6px; margin: 0; }
+
+    .action-card { display: grid; gap: 9px; }
+    .action-card .btn { width: 100%; text-align: left; }
+    .action-caption { margin: 1px 0 4px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+
+    .error-banner {
+      display: none;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 13px 15px;
+      margin-bottom: 15px;
+      border: 1px solid;
+      border-radius: var(--radius);
+    }
+    .error-banner.visible { display: flex; }
+    .error-banner.red { border-color: rgba(163,45,45,.22); background: var(--red-soft); color: var(--red); }
+    .error-banner.amber { border-color: rgba(133,79,11,.22); background: var(--amber-soft); color: var(--amber); }
+    .error-icon {
+      flex: 0 0 auto;
+      display: inline-flex;
+      width: 20px;
+      height: 20px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: currentColor;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .error-icon { color: inherit; }
+    .error-icon::before { content: "!"; color: #fff; }
+    .error-content { min-width: 0; }
+    .error-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; font-weight: 650; }
+    .error-code { padding: 2px 6px; border-radius: 5px; background: rgba(255,255,255,.55); font-family: var(--mono); font-size: 10.5px; font-weight: 600; }
+    .error-message { margin-top: 5px; color: var(--text-2); font-size: 12px; line-height: 1.55; }
+    .error-action { margin-top: 4px; color: var(--text-3); font-size: 11px; }
+    .usage-footnote { margin-top: 12px; color: var(--text-3); font-size: 11px; line-height: 1.55; }
+
+    /* ---------- tokens & access ---------- */
+    .section-card { margin-bottom: 15px; }
+
+    .token-create-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
+      gap: 8px;
+      padding: 14px 18px 16px;
+      align-items: center;
+    }
+
+    .reveal-panel {
+      display: none;
+      margin: 0 18px 16px;
+      padding: 12px 14px;
+      border: 1px solid rgba(83,74,183,.25);
+      border-radius: 10px;
+      background: var(--primary-soft);
+    }
+    .reveal-panel.visible { display: block; }
+    .reveal-title { margin-bottom: 6px; color: var(--primary); font-size: 11px; font-weight: 650; }
+    .reveal-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .reveal-row code {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text);
+      word-break: break-all;
+    }
+    .small-caption { margin-top: 7px; color: var(--text-3); font-size: 10.5px; line-height: 1.55; }
+
+    .connect-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    .connect-card .card-body { padding: 14px 18px 18px; }
+    .code-block {
+      margin: 8px 0 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #1C1C1A;
+      color: #F5F5F2;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.65;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .model-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 10px; }
+    .connect-note { color: var(--text-3); font-size: 10.5px; line-height: 1.55; }
+    .chat-card { margin-bottom: 15px; }
+    .protocol-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+
+    /* ---------- config ---------- */
+    .admin-layout {
+      display: grid;
+      grid-template-columns: 225px minmax(0, 1fr);
+      gap: 15px;
+      align-items: start;
+    }
+
+    .plan-menu { padding: 9px; }
+    .plan-menu-title { padding: 8px 9px 10px; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .2px; }
+    .plan-menu-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      min-height: 48px;
+      padding: 0 10px;
+      margin-bottom: 4px;
+      border: 0;
+      border-radius: 8px;
+      color: var(--text-2);
+      background: transparent;
+      text-align: left;
+      transition: .18s ease;
+    }
+    .plan-menu-item:hover { background: var(--surface-2); }
+    .plan-menu-item.active { color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+    .menu-name { display: flex; align-items: center; gap: 8px; }
+    .enabled-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 3px var(--green-soft);
+    }
+    .menu-price { color: var(--text-3); font-size: 11px; font-weight: 400; }
+
+    .config-card { min-width: 0; }
+    .config-form {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 15px 16px;
+      padding: 17px 19px 19px;
+    }
+    .form-field { min-width: 0; }
+    .form-field.full { grid-column: 1 / -1; }
+    .form-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .form-hint { color: var(--text-3); font-size: 10px; font-weight: 400; }
+
+    .input, .select, .textarea {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      outline: none;
+      color: var(--text);
+      background: var(--surface);
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+    .input, .select { height: 36px; padding: 0 10px; font-size: 12px; }
+    .textarea { min-height: 118px; padding: 9px 10px; font-family: var(--mono); font-size: 11px; line-height: 1.6; resize: vertical; }
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(83,74,183,.12);
+    }
+
+    .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .check-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 9px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-family: var(--mono);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .check-item input { accent-color: var(--primary); }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+    .switch-copy { color: var(--text-2); font-size: 12px; }
+    .switch-copy small { display: block; color: var(--text-3); font-size: 10px; }
+    .switch { position: relative; display: inline-flex; width: 34px; height: 20px; flex: 0 0 auto; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .switch-track { position: absolute; inset: 0; border-radius: 999px; background: #D4D3CE; transition: .18s; }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: .18s;
+    }
+    .switch input:checked + .switch-track { background: var(--primary); }
+    .switch input:checked + .switch-track::after { transform: translateX(14px); }
+
+    .config-note {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--amber-soft);
+      color: var(--amber);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+    .config-footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+    /* ---------- margin ---------- */
+    .margin-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 15px;
+      align-items: start;
+    }
+    .margin-inputs { display: grid; gap: 14px; padding: 16px 19px 19px; }
+    .input-with-prefix, .input-with-suffix { position: relative; }
+    .input-with-prefix .input { padding-left: 24px; }
+    .input-with-suffix .input { padding-right: 42px; }
+    .input-prefix, .input-suffix {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-3);
+      font-size: 11px;
+    }
+    .input-prefix { left: 10px; }
+    .input-suffix { right: 10px; }
+
+    .margin-results { display: grid; gap: 13px; padding: 16px 19px 19px; }
+    .result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    .result-item { padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+    .result-label { color: var(--text-3); font-size: 10.5px; }
+    .result-value { margin-top: 4px; font-size: 18px; font-weight: 650; letter-spacing: -.3px; }
+    .result-value.green { color: var(--green); }
+    .result-value.amber { color: var(--amber); }
+    .result-value.red { color: var(--red); }
+
+    .health-status { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; font-size: 11.5px; font-weight: 600; }
+    .health-status.green { background: var(--green-soft); color: var(--green); }
+    .health-status.amber { background: var(--amber-soft); color: var(--amber); }
+    .health-status.red { background: var(--red-soft); color: var(--red); }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    .tier-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .tier-table th, .tier-table td { padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    .tier-table th { color: var(--text-3); font-size: 10.5px; font-weight: 550; }
+    .state-pill { display: inline-flex; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; }
+    .state-pill.green { background: var(--green-soft); color: var(--green); }
+    .state-pill.amber { background: var(--amber-soft); color: var(--amber); }
+    .state-pill.red { background: var(--red-soft); color: var(--red); }
+    .formula-note { color: var(--text-3); font-size: 10.5px; line-height: 1.6; }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 26px;
+      z-index: 50;
+      padding: 9px 15px;
+      border-radius: 999px;
+      background: #1C1C1A;
+      color: #fff;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 10px);
+      transition: .22s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 1020px) {
+      .plan-grid { grid-template-columns: 1fr; }
+      .usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .usage-lower, .admin-layout, .margin-layout, .note-grid, .connect-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 640px) {
+      .app { padding: 18px 14px 48px; }
+      .page-header { flex-direction: column; }
+      .page-subtitle { margin-left: 0; }
+      .usage-summary { grid-template-columns: 1fr; }
+      .config-form { grid-template-columns: 1fr; }
+      .check-grid { grid-template-columns: 1fr; }
+      .token-create-row { grid-template-columns: 1fr; }
+      .result-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="page-header">
+      <div>
+        <div class="brand-line">
+          <span class="brand-mark">a·</span>
+          <h1 class="page-title">apiduo · Coding Plan</h1>
+        </div>
+        <p class="page-subtitle">对标 Claude Code 与 Codex 的订阅套餐 · 产品原型</p>
+      </div>
+      <span class="prototype-badge">原型 · 非最终实现</span>
+    </header>
+
+    <nav class="tabs" aria-label="主导航">
+      <button class="tab active" type="button" data-tab="plans">① 套餐选择</button>
+      <button class="tab" type="button" data-tab="usage">② 当前订阅</button>
+      <button class="tab" type="button" data-tab="tokens">③ 令牌与接入</button>
+      <button class="tab" type="button" data-tab="config">④ 套餐配置</button>
+      <button class="tab" type="button" data-tab="margin">⑤ 成本估算</button>
+    </nav>
+
+    <!-- ==================== ① 套餐选择 ==================== -->
+    <section class="tab-panel active" id="panel-plans">
+      <div class="card status-card">
+        <div class="status-main">
+          <div class="status-title-row">
+            <strong class="status-title">Pro 套餐</strong>
+            <span class="status-chip">生效中</span>
+          </div>
+          <div class="status-meta">有效至 2027-01-15 · 剩余 30 天 · 本月已用 35.3%（¥42.30 / ¥120.00）· 独立渠道池 group=coding</div>
+        </div>
+        <button class="btn btn-primary" id="renewButton" type="button">续费</button>
+      </div>
+
+      <div class="cycle-row">
+        <div class="cycle-seg" id="cycleSeg" role="group" aria-label="计费周期">
+          <button class="cycle-btn active" type="button" data-cycle="m">单次 1 个月</button>
+          <button class="cycle-btn" type="button" data-cycle="q">包季 <span class="cycle-save">省 20%</span></button>
+          <button class="cycle-btn" type="button" data-cycle="y">包年 <span class="cycle-save">省 30%</span></button>
+        </div>
+        <div class="cycle-note">一次性购买，不自动续费 · 到期自动停止，不扣钱包</div>
+      </div>
+
+      <div class="plan-grid">
+        <article class="plan-card" data-plan-card="Lite">
+          <div class="plan-name-row"><h2 class="plan-name">Lite</h2></div>
+          <div class="plan-price">
+            <span class="price-number" data-price-for="Lite">¥39</span>
+            <span class="price-unit" data-unit-for="Lite">/月</span>
+          </div>
+          <div class="price-sub" data-sub-for="Lite">一次性购买 · 有效期 30 天</div>
+          <div class="anchor-badge">✦ 基础用量</div>
+          <div class="equivalent-label">月等值额度</div>
+          <div class="equivalent-value">¥45</div>
+          <div class="metric-list">
+            <div class="metric-row"><span>5h 窗口</span><strong>¥4</strong></div>
+            <div class="metric-row"><span>周窗口</span><strong>¥16</strong></div>
+            <div class="metric-row"><span>并发槽位</span><strong>2</strong></div>
+            <div class="metric-row"><span>令牌上限</span><strong>2</strong></div>
+          </div>
+          <div class="allowlist-title">模型白名单</div>
+          <div class="allowlist">
+            <span class="mini-chip">claude-sonnet-*</span>
+            <span class="mini-chip">codex*</span>
+            <span class="mini-chip">gpt-5-mini*</span>
+            <span class="mini-chip">kimi-k2*</span>
+            <span class="mini-chip">glm-4*</span>
+            <span class="mini-chip">deepseek-*</span>
+            <span class="mini-chip">minimax-*</span>
+            <span class="chip danger">不含 claude-opus-*</span>
+          </div>
+          <div class="plan-footer">
+            <button class="btn" type="button" data-plan-action="Lite">切换到 Lite</button>
+          </div>
+        </article>
+
+        <article class="plan-card current" data-plan-card="Pro">
+          <span class="current-ribbon">当前套餐</span>
+          <div class="plan-name-row"><h2 class="plan-name">Pro</h2><span class="popular-tag">最受欢迎</span></div>
+          <div class="plan-price">
+            <span class="price-number" data-price-for="Pro">¥99</span>
+            <span class="price-unit" data-unit-for="Pro">/月</span>
+          </div>
+          <div class="price-sub" data-sub-for="Pro">一次性购买 · 有效期 30 天</div>
+          <div class="anchor-badge">✦ 2.7 倍 Lite 用量</div>
+          <div class="equivalent-label">月等值额度</div>
+          <div class="equivalent-value">¥120</div>
+          <div class="metric-list">
+            <div class="metric-row"><span>5h 窗口</span><strong>¥12</strong></div>
+            <div class="metric-row"><span>周窗口</span><strong>¥45</strong></div>
+            <div class="metric-row"><span>并发槽位</span><strong>4</strong></div>
+            <div class="metric-row"><span>令牌上限</span><strong>4</strong></div>
+          </div>
+          <div class="allowlist-title">模型白名单</div>
+          <div class="allowlist">
+            <span class="mini-chip">claude-opus-*</span>
+            <span class="mini-chip">claude-sonnet-*</span>
+            <span class="mini-chip">gpt-5*</span>
+            <span class="mini-chip">gpt-6*</span>
+            <span class="mini-chip">codex*</span>
+            <span class="mini-chip">kimi-k2*</span>
+            <span class="mini-chip">glm-4*</span>
+            <span class="mini-chip">deepseek-*</span>
+            <span class="mini-chip">minimax-*</span>
+          </div>
+          <div class="plan-footer">
+            <button class="btn disabled" type="button" disabled>当前套餐</button>
+          </div>
+        </article>
+
+        <article class="plan-card" data-plan-card="Max">
+          <div class="plan-name-row"><h2 class="plan-name">Max</h2></div>
+          <div class="plan-price">
+            <span class="price-number" data-price-for="Max">¥199</span>
+            <span class="price-unit" data-unit-for="Max">/月</span>
+          </div>
+          <div class="price-sub" data-sub-for="Max">一次性购买 · 有效期 30 天</div>
+          <div class="anchor-badge">✦ 5.8 倍 Lite 用量</div>
+          <div class="equivalent-label">月等值额度</div>
+          <div class="equivalent-value">¥260</div>
+          <div class="metric-list">
+            <div class="metric-row"><span>5h 窗口</span><strong>¥30</strong></div>
+            <div class="metric-row"><span>周窗口</span><strong>¥100</strong></div>
+            <div class="metric-row"><span>并发槽位</span><strong>8</strong></div>
+            <div class="metric-row"><span>令牌上限</span><strong>8</strong></div>
+          </div>
+          <div class="allowlist-title">模型白名单</div>
+          <div class="allowlist">
+            <span class="mini-chip">claude-opus-*</span>
+            <span class="mini-chip">claude-sonnet-*</span>
+            <span class="mini-chip">gpt-5*</span>
+            <span class="mini-chip">gpt-6*</span>
+            <span class="mini-chip">codex*</span>
+            <span class="mini-chip">kimi-k2*</span>
+            <span class="mini-chip">glm-4*</span>
+            <span class="mini-chip">deepseek-*</span>
+            <span class="mini-chip">minimax-*</span>
+          </div>
+          <div class="plan-footer">
+            <button class="btn btn-primary" type="button" data-plan-action="Max">升级到 Max</button>
+          </div>
+        </article>
+      </div>
+
+      <div class="trust-strip">
+        <span>白名单购买时快照</span>
+        <span>用量明细逐条可查证</span>
+        <span>用完即停 · 不回退钱包</span>
+        <span>按未消耗天数比例退款（条款待定稿）</span>
+      </div>
+
+      <div class="note-grid">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">说明</h2>
+              <p class="card-description">套餐按等值 quota 控制请求成本与可用模型范围</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <ul class="bullet-list">
+              <li>
+                <span class="bullet-icon">1</span>
+                <span>额度 = 按公开标价的等值 quota（复用订阅 AmountTotal / AmountUsed），不是请求次数；贵模型消耗更快，如 Opus。</span>
+              </li>
+              <li>
+                <span class="bullet-icon">2</span>
+                <span>用完即停：AllowWalletOverflow = false，不回退扣钱包；月额度不足返回 403，5h / 周窗口或并发超限返回 429，绝不 5xx。</span>
+              </li>
+              <li>
+                <span class="bullet-icon">3</span>
+                <span>模型前缀白名单购买时快照到订阅（UserSubscription）；计划修改只影响新购买，不改变已购订阅。</span>
+              </li>
+              <li>
+                <span class="bullet-icon">4</span>
+                <span>专用令牌 sk-coding- 绑定订阅，走独立渠道池 group=coding；普通 API Key 不会自动获得套餐额度。</span>
+              </li>
+              <li>
+                <span class="bullet-icon">5</span>
+                <span>一级闸门顺序：协议白名单 → 模型规范化 → 前缀白名单 → 月额度 → 5h 窗口 → 周窗口 → 订阅级并发。</span>
+              </li>
+              <li>
+                <span class="bullet-icon">6</span>
+                <span>对外用相对倍数锚定（Pro = 2.7× Lite，Max = 5.8× Lite，按月等值额度如实计算），不写绝对数；包季 / 包年是一次性购买，不自动续费。</span>
+              </li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">设计参照</h2>
+              <p class="card-description">2026-12-16 调研口径，以官方结算页为准</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="table-wrap">
+              <table class="ref-table">
+                <thead>
+                  <tr>
+                    <th>产品</th>
+                    <th>入门</th>
+                    <th>主力</th>
+                    <th>高档</th>
+                    <th>窗口</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Claude Code</td>
+                    <td>Pro $20</td>
+                    <td>Max 5x $100（5×）</td>
+                    <td>Ultra $200（周 10×，无 5h 限）</td>
+                    <td>5h 滚动 + 周</td>
+                  </tr>
+                  <tr>
+                    <td>Codex</td>
+                    <td>ChatGPT Plus $20</td>
+                    <td>Pro 100 $100（10×，无 5h 限）</td>
+                    <td>Pro 500 $500（50×）</td>
+                    <td>5h + 周（高档去 5h）</td>
+                  </tr>
+                  <tr>
+                    <td>apiduo Coding Plan</td>
+                    <td>Lite ¥39</td>
+                    <td>Pro ¥99</td>
+                    <td>Max ¥199</td>
+                    <td>5h 滚动 + 7×24h 周 + 月总额</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-footnote">
+              显式并发槽位（2 / 4 / 8）与月度总额兜底是 apiduo 的差异化约束：官方订阅不公布订阅级并发数，客户端并发参数不等于服务端承诺。Max 是否取消 5h 硬限制留待 P2 按真实成本率验证。
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== ② 当前订阅 ==================== -->
+    <section class="tab-panel" id="panel-usage">
+      <div id="usageErrorBanner" class="error-banner" role="status">
+        <span class="error-icon" aria-hidden="true"></span>
+        <div class="error-content">
+          <div class="error-title">
+            <span id="usageErrorStatus">HTTP 429</span>
+            <span class="error-code" id="usageErrorCode">window_limit_exceeded</span>
+          </div>
+          <div class="error-message" id="usageErrorMessage"></div>
+          <div class="error-action" id="usageErrorAction"></div>
+        </div>
+      </div>
+
+      <div class="usage-summary">
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">月度额度</h2>
+              <p class="card-description">AmountTotal − AmountUsed</p>
+            </div>
+            <span class="chip primary">monthly</span>
+          </div>
+          <div class="card-body">
+            <div class="usage-value">
+              <strong id="monthlyUsedValue">¥42.30</strong>
+              <span id="monthlyTotalValue">/ ¥120.00</span>
+            </div>
+            <div class="progress">
+              <div class="progress-bar" id="monthlyProgress"></div>
+            </div>
+            <div class="usage-subline">
+              <span>已用额度</span>
+              <strong id="monthlyRemainingValue">剩余 ¥77.70</strong>
+            </div>
+            <div class="period-note">月度真值；5h / 周窗口重置不会清零 AmountUsed</div>
+          </div>
+        </article>
+
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">5h 窗口</h2>
+              <p class="card-description">滚动窗口 · 按预扣时刻归窗</p>
+            </div>
+            <span class="chip warning">5h rolling</span>
+          </div>
+          <div class="card-body">
+            <div class="usage-value">
+              <strong id="windowUsedValue">¥6.40</strong>
+              <span id="windowTotalValue">/ ¥12.00</span>
+            </div>
+            <div class="progress">
+              <div class="progress-bar" id="windowProgress"></div>
+            </div>
+            <div class="usage-subline">
+              <span>窗口剩余</span>
+              <strong id="windowRemainingValue">¥5.60</strong>
+            </div>
+            <div class="period-note">最早预扣释放倒计时 <span class="countdown" id="windowCountdown">02:14:33</span></div>
+          </div>
+        </article>
+
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">周窗口</h2>
+              <p class="card-description">滚动 7×24h · 与 5h 并行</p>
+            </div>
+            <span class="chip warning">weekly</span>
+          </div>
+          <div class="card-body">
+            <div class="usage-value">
+              <strong id="weeklyUsedValue">¥21.80</strong>
+              <span id="weeklyTotalValue">/ ¥45.00</span>
+            </div>
+            <div class="progress">
+              <div class="progress-bar" id="weeklyProgress"></div>
+            </div>
+            <div class="usage-subline">
+              <span>窗口剩余</span>
+              <strong id="weeklyRemainingValue">¥23.20</strong>
+            </div>
+            <div class="period-note">最早预扣释放倒计时 <span class="countdown" id="weeklyCountdown">03d 06:21:10</span></div>
+          </div>
+        </article>
+
+        <article class="card usage-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">并发槽位</h2>
+              <p class="card-description">订阅级在途请求 · 先到先得</p>
+            </div>
+            <span class="chip">limit 4</span>
+          </div>
+          <div class="card-body">
+            <div class="slot-row" id="slotRow"></div>
+            <div class="slot-label">
+              <strong id="concurrencyValue">2 / 4</strong>
+              <span>当前占用</span>
+            </div>
+            <div class="helper-text">槽满立即 429，不排队；令牌级与订阅级并发须同时通过</div>
+          </div>
+        </article>
+      </div>
+
+      <div class="usage-lower">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">模型用量明细</h2>
+              <p class="card-description">按公开标价折算后的当前周期用量</p>
+            </div>
+            <span class="chip">Pro 白名单内</span>
+          </div>
+          <div class="table-wrap">
+            <table class="usage-table">
+              <thead>
+                <tr>
+                  <th>模型</th>
+                  <th>协议</th>
+                  <th>已用</th>
+                  <th>占比</th>
+                  <th>占额度进度</th>
+                </tr>
+              </thead>
+              <tbody id="modelUsageBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card action-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">交互模拟</h2>
+              <p class="card-description">演示额度、窗口、并发三道闸门</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="action-caption">额度消耗</div>
+            <button class="btn btn-subtle" id="simulateCallButton" type="button">模拟一次请求（−¥0.85）</button>
+            <button class="btn" id="resetWindowButton" type="button">重置 5h 窗口</button>
+            <div class="action-caption" style="margin-top:10px;">并发占用</div>
+            <button class="btn btn-subtle" id="simulateConcurrencyButton" type="button">占用一个并发槽位</button>
+            <button class="btn" id="releaseConcurrencyButton" type="button">释放一个槽位</button>
+            <button class="btn btn-danger" id="resetDemoButton" type="button">重置演示</button>
+          </div>
+        </article>
+      </div>
+
+      <div class="usage-footnote">
+        计价口径：quota 为唯一真值（复用订阅 AmountTotal / AmountUsed），窗口与并发只做闸门；跨窗口完成的在途请求按预扣时刻归窗。月额度不足 403、窗口或并发超限 429，均不触发 SDK 自动重试。
+      </div>
+    </section>
+
+    <!-- ==================== ③ 令牌与接入 ==================== -->
+    <section class="tab-panel" id="panel-tokens">
+      <article class="card section-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">专用令牌</h2>
+            <p class="card-description">sk-coding- 前缀 · 绑定当前 Pro 订阅 · 明文只显示一次，服务端只存哈希</p>
+          </div>
+          <span class="chip primary" id="tokenCountChip">2 / 4 已用</span>
+        </div>
+        <div class="table-wrap">
+          <table class="usage-table token-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>令牌掩码</th>
+                <th>绑定订阅</th>
+                <th>协议范围</th>
+                <th>状态</th>
+                <th>最后使用</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="tokenBody"></tbody>
+          </table>
+        </div>
+        <div class="token-create-row">
+          <input class="input" id="tokenName" type="text" placeholder="令牌名称，如：Claude Code · 工作站">
+          <select class="select" id="tokenProtocol">
+            <option value="all">全部协议（/v1/messages、/v1/responses、/v1/chat/completions）</option>
+            <option value="messages">仅 Claude Messages（/v1/messages）</option>
+            <option value="responses">仅 OpenAI Responses（/v1/responses）</option>
+            <option value="chat">仅 Chat Completions（/v1/chat/completions）</option>
+          </select>
+          <button class="btn btn-primary" id="createTokenButton" type="button">新建令牌</button>
+        </div>
+        <div class="reveal-panel" id="tokenReveal">
+          <div class="reveal-title">令牌明文（仅本次显示，关闭后无法再次查看）</div>
+          <div class="reveal-row">
+            <code id="tokenRevealValue"></code>
+            <button class="btn btn-subtle" id="copyTokenButton" type="button">复制</button>
+          </div>
+          <div class="small-caption">列表只保留掩码与令牌 ID；日志与审计事件不记录令牌明文；撤销后新请求立即拒绝，不能通过同名重建恢复旧令牌。</div>
+        </div>
+      </article>
+
+      <div class="connect-grid">
+        <article class="card connect-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Claude Code</h2>
+              <p class="card-description">协议入口 /v1/messages · 命中订阅协议白名单</p>
+            </div>
+            <span class="chip primary">Anthropic Messages</span>
+          </div>
+          <div class="card-body">
+            <div class="code-block">export ANTHROPIC_BASE_URL=https://&lt;apiduo-domain&gt;/v1
+export ANTHROPIC_AUTH_TOKEN=sk-coding-xxxxxxxx</div>
+            <div class="model-chips">
+              <span class="mini-chip">claude-sonnet-4-5</span>
+              <span class="mini-chip">claude-opus-4-5</span>
+            </div>
+            <div class="connect-note">同时兼容 <code>x-api-key: sk-coding-…</code> 与 <code>Authorization: Bearer sk-coding-…</code>，统一解析为同一条计费路径。实际环境变量名以目标 Claude Code 版本为准（P1 验证项）。</div>
+          </div>
+        </article>
+
+        <article class="card connect-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Codex CLI</h2>
+              <p class="card-description">协议入口 /v1/responses · OpenAI 兼容 Base URL</p>
+            </div>
+            <span class="chip primary">OpenAI Responses</span>
+          </div>
+          <div class="card-body">
+            <div class="code-block">OPENAI_BASE_URL=https://&lt;apiduo-domain&gt;/v1
+Authorization: Bearer sk-coding-xxxxxxxx</div>
+            <div class="model-chips">
+              <span class="mini-chip">gpt-5.1-codex</span>
+              <span class="mini-chip">gpt-6.2-sol</span>
+            </div>
+            <div class="connect-note">请求同时要求：Coding Plan 令牌、active 订阅、协议白名单、模型前缀白名单、月额度 / 5h / 周窗口 / 并发全部通过。具体配置项以目标 Codex CLI 版本为准（P1 验证项）。</div>
+          </div>
+        </article>
+      </div>
+
+      <article class="card connect-card chat-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Chat Completions 兼容客户端（Cline / Cursor 等）</h2>
+            <p class="card-description">协议入口 /v1/chat/completions · 独立协议白名单，可按令牌收窄</p>
+          </div>
+          <span class="chip">兼容 ≠ 通用 API</span>
+        </div>
+        <div class="card-body">
+          <div class="protocol-list">
+            <span class="mini-chip">/v1/messages</span>
+            <span class="mini-chip">/v1/responses</span>
+            <span class="mini-chip">/v1/chat/completions</span>
+          </div>
+          <div class="connect-note">兼容 Chat Completions 不等于允许任意第三方业务调用：专用令牌 + 协议 + 模型白名单 + 请求形状（User-Agent / 工具字段）共同识别；明显的非交互批量脚本进入风控或 403，且不消耗 Coding Plan 额度。</div>
+        </div>
+      </article>
+
+      <div class="compat-strip">
+        <span class="compat-label">兼容客户端</span>
+        <span class="mini-chip">Claude Code</span>
+        <span class="mini-chip">Codex CLI</span>
+        <span class="mini-chip">Cursor</span>
+        <span class="mini-chip">Cline</span>
+        <span class="mini-chip">Roo Code</span>
+        <span class="mini-chip">Trae</span>
+        <span class="mini-chip">Windsurf</span>
+        <span class="mini-chip">OpenCode</span>
+      </div>
+
+      <article class="card section-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">错误语义</h2>
+            <p class="card-description">稳定业务错误码与 HTTP 状态，防止客户端自动重试放大（示例错误码，以最终接口契约为准）</p>
+          </div>
+          <span class="chip warning">禁止 5xx 响应业务拒绝</span>
+        </div>
+        <div class="table-wrap">
+          <table class="usage-table">
+            <thead>
+              <tr>
+                <th>HTTP</th>
+                <th>示例错误码</th>
+                <th>触发条件</th>
+                <th>客户端动作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>403</td>
+                <td class="mono">subscription_quota_exhausted</td>
+                <td>月等值额度用尽；AllowWalletOverflow=false，不回退钱包</td>
+                <td>不自动重试；提示续费 / 升级</td>
+              </tr>
+              <tr>
+                <td>403</td>
+                <td class="mono">model_not_allowed_in_plan</td>
+                <td>模型未命中订阅快照白名单（含别名、大小写、空模型）</td>
+                <td>不自动重试；切换模型或升级档位</td>
+              </tr>
+              <tr>
+                <td>429</td>
+                <td class="mono">window_limit_exceeded</td>
+                <td>5h 滚动窗口或周窗口超限</td>
+                <td>按 retry_after 等待窗口释放</td>
+              </tr>
+              <tr>
+                <td>429</td>
+                <td class="mono">subscription_concurrency_limit</td>
+                <td>订阅并发槽位已满（先到先得，无排队）</td>
+                <td>等待在途请求结束后重试</td>
+              </tr>
+              <tr>
+                <td>503</td>
+                <td class="mono">coding_plan_gate_unavailable</td>
+                <td>Redis 窗口 / 并发闸门不可用（fail closed）</td>
+                <td>稍后重试；月额度不因此丢失</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- ==================== ④ 套餐配置 ==================== -->
+    <section class="tab-panel" id="panel-config">
+      <div class="admin-layout">
+        <aside class="card plan-menu">
+          <div class="plan-menu-title">套餐档位</div>
+          <button class="plan-menu-item" type="button" data-config-plan="Lite">
+            <span class="menu-name"><span class="enabled-dot"></span><span>Lite</span></span>
+            <span class="menu-price">¥39/月</span>
+          </button>
+          <button class="plan-menu-item active" type="button" data-config-plan="Pro">
+            <span class="menu-name"><span class="enabled-dot"></span><span>Pro</span></span>
+            <span class="menu-price">¥99/月</span>
+          </button>
+          <button class="plan-menu-item" type="button" data-config-plan="Max">
+            <span class="menu-name"><span class="enabled-dot"></span><span>Max</span></span>
+            <span class="menu-price">¥199/月</span>
+          </button>
+        </aside>
+
+        <article class="card config-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">套餐配置 · <span id="configPlanTitle">Pro</span></h2>
+              <p class="card-description">计划字段与白名单；保存只影响新购买，已购订阅保持购买时快照</p>
+            </div>
+            <span class="chip primary">管理侧</span>
+          </div>
+
+          <form class="config-form" id="configForm">
+            <div class="form-field">
+              <label class="form-label" for="configTitle">标题</label>
+              <input class="input" id="configTitle" type="text" value="Pro">
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="configPrice">月费（¥）</label>
+              <input class="input" id="configPrice" type="number" min="0" step="0.01" value="99">
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="configTotalAmount">月等值额度（¥）</label>
+              <input class="input" id="configTotalAmount" type="number" min="0" step="0.01" value="120">
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="configWindowLimit">5h 窗口上限（¥）</label>
+              <input class="input" id="configWindowLimit" type="number" min="0" step="0.01" value="12">
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="configWeeklyLimit">周窗口上限（¥）<span class="form-hint">滚动 7×24h</span></label>
+              <input class="input" id="configWeeklyLimit" type="number" min="0" step="0.01" value="45">
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="configConcurrency">并发槽位 <span class="form-hint">1–16</span></label>
+              <input class="input" id="configConcurrency" type="number" min="1" max="16" step="1" value="4">
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="configTokenCap">令牌数上限 <span class="form-hint">每订阅</span></label>
+              <input class="input" id="configTokenCap" type="number" min="1" max="32" step="1" value="4">
+            </div>
+            <div class="form-field full">
+              <label class="form-label">协议白名单 <span class="form-hint">按令牌可再收窄</span></label>
+              <div class="check-grid">
+                <label class="check-item"><input type="checkbox" name="configProtocol" value="/v1/messages" checked><span>/v1/messages</span></label>
+                <label class="check-item"><input type="checkbox" name="configProtocol" value="/v1/responses" checked><span>/v1/responses</span></label>
+                <label class="check-item"><input type="checkbox" name="configProtocol" value="/v1/chat/completions" checked><span>/v1/chat/completions</span></label>
+              </div>
+            </div>
+            <div class="form-field full">
+              <label class="form-label" for="configAllowlist">模型白名单 <span class="form-hint">每行一个前缀通配；先规范化模型名再匹配</span></label>
+              <textarea class="textarea" id="configAllowlist" spellcheck="false">claude-opus-*
+claude-sonnet-*
+gpt-5*
+gpt-6*
+codex*
+kimi-k2*
+glm-4*
+deepseek-*
+minimax-*</textarea>
+            </div>
+
+            <div class="form-field">
+              <div class="form-label">AllowWalletOverflow</div>
+              <div class="switch-row">
+                <div class="switch-copy">
+                  允许钱包余额回退
+                  <small>Coding Plan 固定关闭，创建实例时显式保存 false</small>
+                </div>
+                <label class="switch" aria-label="AllowWalletOverflow 固定关闭">
+                  <input id="configWalletOverflow" type="checkbox" disabled>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+            <div class="form-field">
+              <div class="form-label">叠加促销折扣</div>
+              <div class="switch-row">
+                <div class="switch-copy">
+                  参与促销折扣
+                  <small>Coding Plan 固定关闭（ExcludeSubscription 方向）</small>
+                </div>
+                <label class="switch" aria-label="叠加促销折扣固定关闭">
+                  <input id="configPromotion" type="checkbox" disabled>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-field full">
+              <div class="config-note">
+                不通过 UpgradeGroup 修改用户全局分组（避免连带改走钱包流量路由）。修改计划只影响新购买；已购订阅保存购买时快照（白名单、协议、窗口、并发、AllowWalletOverflow=false）。保存将生成计划版本，已购订阅不追溯。
+              </div>
+            </div>
+
+            <div class="config-footer form-field full">
+              <button class="btn" type="button" id="configCancelButton">取消</button>
+              <button class="btn btn-primary" type="submit">保存</button>
+            </div>
+          </form>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== ⑤ 成本估算 ==================== -->
+    <section class="tab-panel" id="panel-margin">
+      <div class="margin-layout">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">输入参数</h2>
+              <p class="card-description">按满额使用场景估算单个套餐的毛利</p>
+            </div>
+            <span class="chip primary">管理侧</span>
+          </div>
+          <div class="margin-inputs">
+            <div class="form-field">
+              <label class="form-label" for="marginPrice">月费 P</label>
+              <div class="input-with-prefix">
+                <span class="input-prefix">¥</span>
+                <input class="input" id="marginPrice" type="number" min="0" step="0.01" value="99">
+              </div>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="marginFaceValue">月等值额度 F</label>
+              <div class="input-with-prefix">
+                <span class="input-prefix">¥</span>
+                <input class="input" id="marginFaceValue" type="number" min="0" step="0.01" value="120">
+              </div>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="marginCostRatio">上游成本比例 c</label>
+              <div class="input-with-suffix">
+                <input class="input" id="marginCostRatio" type="number" min="0" max="1" step="0.01" value="0.45">
+                <span class="input-suffix">比例</span>
+              </div>
+              <div class="small-caption">上游成本 ÷ 公开标价</div>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="marginTargetRate">目标毛利率 g</label>
+              <div class="input-with-suffix">
+                <input class="input" id="marginTargetRate" type="number" min="0" max="100" step="1" value="40">
+                <span class="input-suffix">%</span>
+              </div>
+            </div>
+            <div class="small-caption">
+              首期 F≈P 起步；channel 尚无成本字段，先用 c≈0.45 估计，20–30 名真实用户运行 2–4 周后按真实账单校准。Claude prompt cache 的 cache_read / cache_creation 需单独记录，不以全局均值掩盖单模型穿透。
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">实时结果</h2>
+              <p class="card-description">输入变化后即时重算</p>
+            </div>
+          </div>
+          <div class="margin-results">
+            <div class="result-grid">
+              <div class="result-item">
+                <div class="result-label">满额成本</div>
+                <div class="result-value" id="resultCost">¥54.00</div>
+              </div>
+              <div class="result-item">
+                <div class="result-label">毛利额</div>
+                <div class="result-value" id="resultProfit">¥45.00</div>
+              </div>
+              <div class="result-item">
+                <div class="result-label">毛利率</div>
+                <div class="result-value green" id="resultMarginRate">45.5%</div>
+              </div>
+              <div class="result-item">
+                <div class="result-label">F 推荐上限</div>
+                <div class="result-value" id="resultRecommendedFaceValue">¥132.00</div>
+              </div>
+            </div>
+
+            <div class="health-status green" id="marginHealthStatus">
+              <span class="status-dot"></span>
+              <div id="marginHealthText">健康 · 毛利率高于目标 5.5 个百分点</div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="tier-table">
+                <thead>
+                  <tr>
+                    <th>套餐</th>
+                    <th>月费 P</th>
+                    <th>额度 F</th>
+                    <th>满额毛利率</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody id="marginTierBody"></tbody>
+              </table>
+            </div>
+
+            <div class="formula-note">公式：满额成本 = F×c；毛利率 = 1 − F×c/P；F 推荐上限 = (1−g)×P/c。高价模型（如 Opus）应按模型单独核算成本比例，必要时增加模型成本系数或档位排除。</div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      const planData = {
+        Lite: {
+          title: "Lite",
+          price: 39,
+          total: 45,
+          window: 4,
+          weekly: 16,
+          concurrency: 2,
+          tokenCap: 2,
+          allowlist: [
+            "claude-sonnet-*",
+            "codex*",
+            "gpt-5-mini*",
+            "kimi-k2*",
+            "glm-4*",
+            "deepseek-*",
+            "minimax-*"
+          ],
+          protocols: ["/v1/messages", "/v1/responses", "/v1/chat/completions"]
+        },
+        Pro: {
+          title: "Pro",
+          price: 99,
+          total: 120,
+          window: 12,
+          weekly: 45,
+          concurrency: 4,
+          tokenCap: 4,
+          allowlist: [
+            "claude-opus-*",
+            "claude-sonnet-*",
+            "gpt-5*",
+            "gpt-6*",
+            "codex*",
+            "kimi-k2*",
+            "glm-4*",
+            "deepseek-*",
+            "minimax-*"
+          ],
+          protocols: ["/v1/messages", "/v1/responses", "/v1/chat/completions"]
+        },
+        Max: {
+          title: "Max",
+          price: 199,
+          total: 260,
+          window: 30,
+          weekly: 100,
+          concurrency: 8,
+          tokenCap: 8,
+          allowlist: [
+            "claude-opus-*",
+            "claude-sonnet-*",
+            "gpt-5*",
+            "gpt-6*",
+            "codex*",
+            "kimi-k2*",
+            "glm-4*",
+            "deepseek-*",
+            "minimax-*"
+          ],
+          protocols: ["/v1/messages", "/v1/responses", "/v1/chat/completions"]
+        }
+      };
+
+      const initialState = {
+        monthly: { total: 120, used: 42.30 },
+        window: { limit: 12, used: 6.40, remainingSeconds: 2 * 3600 + 14 * 60 + 33 },
+        weekly: { limit: 45, used: 21.80, remainingSeconds: 3 * 86400 + 6 * 3600 + 21 * 60 + 10 },
+        concurrency: { limit: 4, used: 2 },
+        models: [
+          { name: "claude-sonnet-4-5", protocol: "/v1/messages", used: 28.10, share: 66.4 },
+          { name: "gpt-5.1-codex", protocol: "/v1/responses", used: 9.80, share: 23.2 },
+          { name: "kimi-k2", protocol: "/v1/chat/completions", used: 4.40, share: 10.4 }
+        ],
+        error: null
+      };
+
+      const state = JSON.parse(JSON.stringify(initialState));
+      const tokens = [
+        {
+          name: "Claude Code · MacBook",
+          mask: "sk-coding-cl4a…9f2a",
+          planLabel: "Pro #1024",
+          protocolLabel: "/v1/messages",
+          status: "active",
+          lastUsed: "2 分钟前"
+        },
+        {
+          name: "Codex CLI · 台式机",
+          mask: "sk-coding-cdx7…7b1c",
+          planLabel: "Pro #1024",
+          protocolLabel: "/v1/responses",
+          status: "active",
+          lastUsed: "1 小时前"
+        }
+      ];
+
+      let currentConfigPlan = "Pro";
+      let toastTimer = null;
+
+      const $ = function (selector) { return document.querySelector(selector); };
+      const $$ = function (selector) { return Array.from(document.querySelectorAll(selector)); };
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, function (ch) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+        });
+      }
+
+      function formatMoney(value) { return "¥" + Number(value).toFixed(2); }
+      function formatPercent(value) { return Number(value).toFixed(1) + "%"; }
+
+      function formatCountdown(seconds) {
+        const safeSeconds = Math.max(0, Math.floor(seconds));
+        const days = Math.floor(safeSeconds / 86400);
+        const hours = Math.floor((safeSeconds % 86400) / 3600);
+        const minutes = Math.floor((safeSeconds % 3600) / 60);
+        const secs = safeSeconds % 60;
+        const clock = [hours, minutes, secs].map(function (n) { return String(n).padStart(2, "0"); }).join(":");
+        return days > 0 ? String(days).padStart(2, "0") + "d " + clock : clock;
+      }
+
+      function showToast(message) {
+        const toast = $("#toast");
+        toast.textContent = message;
+        toast.classList.add("show");
+        window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(function () { toast.classList.remove("show"); }, 2400);
+      }
+
+      function switchTab(tabName) {
+        $$(".tab").forEach(function (tab) { tab.classList.toggle("active", tab.dataset.tab === tabName); });
+        $$(".tab-panel").forEach(function (panel) { panel.classList.toggle("active", panel.id === "panel-" + tabName); });
+      }
+
+      $$(".tab").forEach(function (tab) {
+        tab.addEventListener("click", function () { switchTab(tab.dataset.tab); });
+      });
+
+      $$("[data-plan-action]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          showToast("已选择 " + button.dataset.planAction + " · 一次性订单（原型示意）");
+        });
+      });
+
+      $("#renewButton").addEventListener("click", function () { showToast("续费流程已触发（原型示意）"); });
+
+      /* ---------- usage ---------- */
+      function getUsageProgress(value, limit) { return limit ? Math.min(100, Math.max(0, value / limit * 100)) : 0; }
+
+      function getProgressTone(value, limit) {
+        const ratio = limit ? value / limit : 0;
+        if (ratio >= 1) { return "red"; }
+        if (ratio >= .8) { return "amber"; }
+        return "";
+      }
+
+      function updateProgressBar(element, value, limit) {
+        element.style.width = getUsageProgress(value, limit) + "%";
+        element.classList.remove("green", "amber", "red");
+        const tone = getProgressTone(value, limit);
+        if (tone) { element.classList.add(tone); }
+      }
+
+      function renderUsageError() {
+        const banner = $("#usageErrorBanner");
+        const error = state.error;
+        if (!error) {
+          banner.className = "error-banner";
+          return;
+        }
+        banner.className = "error-banner visible " + error.tone;
+        $("#usageErrorStatus").textContent = error.status;
+        $("#usageErrorCode").textContent = error.code;
+        $("#usageErrorMessage").textContent = error.message;
+        $("#usageErrorAction").textContent = error.action;
+      }
+
+      function renderModels() {
+        $("#modelUsageBody").innerHTML = state.models.map(function (model) {
+          const progress = getUsageProgress(model.used, state.monthly.total);
+          return [
+            "<tr>",
+            "<td>" + escapeHtml(model.name) + "</td>",
+            "<td class=\"mono\">" + escapeHtml(model.protocol) + "</td>",
+            "<td>" + formatMoney(model.used) + "</td>",
+            "<td>" + formatPercent(model.share) + "</td>",
+            "<td><div class=\"progress table-progress\"><div class=\"progress-bar\" style=\"width:" + progress + "%\"></div></div></td>",
+            "</tr>"
+          ].join("");
+        }).join("");
+      }
+
+      function renderSlots() {
+        const c = state.concurrency;
+        const slots = [];
+        for (let index = 0; index < c.limit; index += 1) {
+          const busy = index < c.used;
+          slots.push("<span class=\"slot " + (busy ? "busy" : "") + "\" aria-label=\"" + (busy ? "已占用" : "空闲") + "\"></span>");
+        }
+        $("#slotRow").innerHTML = slots.join("");
+        $("#concurrencyValue").textContent = c.used + " / " + c.limit;
+      }
+
+      function renderUsage() {
+        const monthly = state.monthly;
+        const windowUsage = state.window;
+        const weekly = state.weekly;
+
+        $("#monthlyUsedValue").textContent = formatMoney(monthly.used);
+        $("#monthlyTotalValue").textContent = " / " + formatMoney(monthly.total);
+        $("#monthlyRemainingValue").textContent = "剩余 " + formatMoney(Math.max(0, monthly.total - monthly.used));
+        updateProgressBar($("#monthlyProgress"), monthly.used, monthly.total);
+
+        $("#windowUsedValue").textContent = formatMoney(windowUsage.used);
+        $("#windowTotalValue").textContent = " / " + formatMoney(windowUsage.limit);
+        $("#windowRemainingValue").textContent = "¥" + Math.max(0, windowUsage.limit - windowUsage.used).toFixed(2);
+        $("#windowCountdown").textContent = formatCountdown(windowUsage.remainingSeconds);
+        updateProgressBar($("#windowProgress"), windowUsage.used, windowUsage.limit);
+
+        $("#weeklyUsedValue").textContent = formatMoney(weekly.used);
+        $("#weeklyTotalValue").textContent = " / " + formatMoney(weekly.limit);
+        $("#weeklyRemainingValue").textContent = "¥" + Math.max(0, weekly.limit - weekly.used).toFixed(2);
+        $("#weeklyCountdown").textContent = formatCountdown(weekly.remainingSeconds);
+        updateProgressBar($("#weeklyProgress"), weekly.used, weekly.limit);
+
+        renderSlots();
+        renderModels();
+        renderUsageError();
+      }
+
+      function setWindowError() {
+        state.error = {
+          tone: "amber",
+          status: "HTTP 429",
+          code: "window_limit_exceeded",
+          message: "5 小时窗口额度已用尽，最早预扣将在 " + formatCountdown(state.window.remainingSeconds) +
+            " 后滑出窗口；不会排队，也不会回退钱包。月度额度剩余 " + formatMoney(Math.max(0, state.monthly.total - state.monthly.used)) + "。",
+          action: "下一步：等待窗口释放，或切换到更高档位。"
+        };
+      }
+
+      function setWeeklyError() {
+        state.error = {
+          tone: "amber",
+          status: "HTTP 429",
+          code: "window_limit_exceeded",
+          message: "周窗口额度已用尽，最早预扣将在 " + formatCountdown(state.weekly.remainingSeconds) +
+            " 后滑出窗口；5h 窗口与月度额度不因此重置。",
+          action: "下一步：等待周窗口释放，或切换到更高档位。"
+        };
+      }
+
+      function setMonthlyError() {
+        state.error = {
+          tone: "red",
+          status: "HTTP 403",
+          code: "subscription_quota_exhausted",
+          message: "本月套餐额度已用尽（AllowWalletOverflow=false），不会扣钱包余额；窗口与并发不再消耗。",
+          action: "下一步：续费、升级套餐，或等待下个订阅周期重置。"
+        };
+      }
+
+      function setConcurrencyError() {
+        state.error = {
+          tone: "red",
+          status: "HTTP 429",
+          code: "subscription_concurrency_limit",
+          message: "并发槽位 " + state.concurrency.used + "/" + state.concurrency.limit +
+            " 已占满，请等待在途请求结束后重试（先到先得，无排队）。",
+          action: "下一步：释放在途请求后再试。"
+        };
+      }
+
+      function simulateCall() {
+        const amount = 0.85;
+        const m = state.monthly;
+        const w = state.window;
+        const k = state.weekly;
+
+        if (m.used >= m.total || m.used + amount > m.total) { setMonthlyError(); renderUsage(); return; }
+        if (w.used >= w.limit || w.used + amount > w.limit) { setWindowError(); renderUsage(); return; }
+        if (k.used >= k.limit || k.used + amount > k.limit) { setWeeklyError(); renderUsage(); return; }
+
+        m.used = Math.min(m.total, m.used + amount);
+        w.used = Math.min(w.limit, w.used + amount);
+        k.used = Math.min(k.limit, k.used + amount);
+        state.error = null;
+
+        if (m.used >= m.total) { setMonthlyError(); }
+        else if (w.used >= w.limit) { setWindowError(); }
+        else if (k.used >= k.limit) { setWeeklyError(); }
+        renderUsage();
+      }
+
+      function simulateConcurrency() {
+        const c = state.concurrency;
+        if (c.used >= c.limit) { setConcurrencyError(); renderUsage(); return; }
+        c.used += 1;
+        if (state.error && state.error.code === "subscription_concurrency_limit") { state.error = null; }
+        if (c.used >= c.limit) { setConcurrencyError(); }
+        renderUsage();
+      }
+
+      function releaseConcurrency() {
+        if (state.concurrency.used > 0) { state.concurrency.used -= 1; }
+        if (state.error && state.error.code === "subscription_concurrency_limit") { state.error = null; }
+        renderUsage();
+      }
+
+      function resetWindow() {
+        state.window.used = 0;
+        state.window.remainingSeconds = 5 * 3600;
+        if (state.error && state.error.code === "window_limit_exceeded") { state.error = null; }
+        renderUsage();
+        showToast("5h 窗口已重置（原型演示）");
+      }
+
+      function resetDemo() {
+        const fresh = JSON.parse(JSON.stringify(initialState));
+        state.monthly = fresh.monthly;
+        state.window = fresh.window;
+        state.weekly = fresh.weekly;
+        state.concurrency = fresh.concurrency;
+        state.error = null;
+        renderUsage();
+        showToast("演示已重置");
+      }
+
+      $("#simulateCallButton").addEventListener("click", simulateCall);
+      $("#resetWindowButton").addEventListener("click", resetWindow);
+      $("#simulateConcurrencyButton").addEventListener("click", simulateConcurrency);
+      $("#releaseConcurrencyButton").addEventListener("click", releaseConcurrency);
+      $("#resetDemoButton").addEventListener("click", resetDemo);
+
+      /* ---------- tokens ---------- */
+      function renderTokens() {
+        $("#tokenBody").innerHTML = tokens.map(function (token, index) {
+          const statusChip = token.status === "active"
+            ? "<span class=\"chip green\">活跃</span>"
+            : "<span class=\"chip\">已撤销</span>";
+          const action = token.status === "active"
+            ? "<button class=\"btn btn-danger\" data-revoke=\"" + index + "\" type=\"button\">撤销</button>"
+            : "<button class=\"btn\" type=\"button\" disabled>已撤销</button>";
+          return [
+            "<tr>",
+            "<td>" + escapeHtml(token.name) + "</td>",
+            "<td class=\"mono\">" + escapeHtml(token.mask) + "</td>",
+            "<td>" + escapeHtml(token.planLabel) + "</td>",
+            "<td class=\"mono\">" + escapeHtml(token.protocolLabel) + "</td>",
+            "<td>" + statusChip + "</td>",
+            "<td>" + escapeHtml(token.lastUsed) + "</td>",
+            "<td>" + action + "</td>",
+            "</tr>"
+          ].join("");
+        }).join("");
+
+        $$("[data-revoke]").forEach(function (button) {
+          button.addEventListener("click", function () {
+            const index = Number(button.dataset.revoke);
+            tokens[index].status = "revoked";
+            renderTokens();
+            showToast("令牌已撤销，新请求立即拒绝（原型示意）");
+          });
+        });
+
+        const activeCount = tokens.filter(function (token) { return token.status === "active"; }).length;
+        $("#tokenCountChip").textContent = activeCount + " / " + planData.Pro.tokenCap + " 已用";
+      }
+
+      $("#createTokenButton").addEventListener("click", function () {
+        const nameInput = $("#tokenName");
+        const protocolValue = $("#tokenProtocol").value;
+        const protocolLabels = {
+          all: "全部协议",
+          messages: "/v1/messages",
+          responses: "/v1/responses",
+          chat: "/v1/chat/completions"
+        };
+        const activeCount = tokens.filter(function (token) { return token.status === "active"; }).length;
+        const cap = planData.Pro.tokenCap;
+        if (activeCount >= cap) {
+          showToast("已达 Pro 令牌上限 " + cap + "，请先撤销旧令牌");
+          return;
+        }
+
+        const name = nameInput.value.trim() || ("Coding 令牌 " + (tokens.length + 1));
+        const suffix = Math.random().toString(36).slice(2, 10);
+        const plain = "sk-coding-demo-" + suffix + Math.random().toString(36).slice(2, 10);
+        const mask = "sk-coding-" + plain.slice(-12, -8) + "…" + plain.slice(-4);
+
+        tokens.unshift({
+          name: name,
+          mask: mask,
+          planLabel: "Pro #1024",
+          protocolLabel: protocolLabels[protocolValue] || "全部协议",
+          status: "active",
+          lastUsed: "刚刚"
+        });
+        nameInput.value = "";
+        $("#tokenRevealValue").textContent = plain;
+        $("#tokenReveal").classList.add("visible");
+        renderTokens();
+        showToast("令牌已创建：明文仅显示一次");
+      });
+
+      $("#copyTokenButton").addEventListener("click", function () {
+        const value = $("#tokenRevealValue").textContent;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(value).catch(function () {});
+        }
+        showToast("已复制令牌明文（原型示意）");
+      });
+
+      /* ---------- billing cycle ---------- */
+      const billingCycles = {
+        m: { label: "月", months: 1, discount: 1, validity: "30 天" },
+        q: { label: "季", months: 3, discount: 0.8, validity: "90 天" },
+        y: { label: "年", months: 12, discount: 0.7, validity: "365 天" }
+      };
+      let currentCycle = "m";
+
+      function formatCycleAmount(value) {
+        return Number.isInteger(value) ? String(value) : value.toFixed(1);
+      }
+
+      function setCycle(cycleKey) {
+        const cycle = billingCycles[cycleKey] || billingCycles.m;
+        currentCycle = cycleKey;
+        $$(".cycle-btn").forEach(function (button) {
+          button.classList.toggle("active", button.dataset.cycle === cycleKey);
+        });
+        ["Lite", "Pro", "Max"].forEach(function (name) {
+          const monthly = planData[name].price;
+          const total = Math.round(monthly * cycle.months * cycle.discount * 10) / 10;
+          const perMonth = cycle.months > 0 ? total / cycle.months : 0;
+          const priceEl = document.querySelector('[data-price-for="' + name + '"]');
+          const unitEl = document.querySelector('[data-unit-for="' + name + '"]');
+          const subEl = document.querySelector('[data-sub-for="' + name + '"]');
+          if (priceEl) priceEl.textContent = "¥" + formatCycleAmount(total);
+          if (unitEl) unitEl.textContent = "/" + cycle.label;
+          if (subEl) {
+            subEl.textContent = cycleKey === "m"
+              ? "一次性购买 · 有效期 " + cycle.validity
+              : "折合 ¥" + perMonth.toFixed(1) + "/月 · 一次性购买，不自动续费";
+          }
+        });
+      }
+
+      $$(".cycle-btn").forEach(function (button) {
+        button.addEventListener("click", function () { setCycle(button.dataset.cycle); });
+      });
+
+      /* ---------- config ---------- */
+      function setConfigPlan(name) {
+        currentConfigPlan = name;
+        const plan = planData[name];
+        $$("[data-config-plan]").forEach(function (button) {
+          button.classList.toggle("active", button.dataset.configPlan === name);
+        });
+        $("#configPlanTitle").textContent = name;
+        $("#configTitle").value = plan.title;
+        $("#configPrice").value = plan.price;
+        $("#configTotalAmount").value = plan.total;
+        $("#configWindowLimit").value = plan.window;
+        $("#configWeeklyLimit").value = plan.weekly;
+        $("#configConcurrency").value = plan.concurrency;
+        $("#configTokenCap").value = plan.tokenCap;
+        $("#configAllowlist").value = plan.allowlist.join("\n");
+        $$("input[name='configProtocol']").forEach(function (checkbox) {
+          checkbox.checked = plan.protocols.indexOf(checkbox.value) !== -1;
+        });
+      }
+
+      $$("[data-config-plan]").forEach(function (button) {
+        button.addEventListener("click", function () { setConfigPlan(button.dataset.configPlan); });
+      });
+
+      $("#configForm").addEventListener("submit", function (event) {
+        event.preventDefault();
+        const plan = planData[currentConfigPlan];
+        plan.title = $("#configTitle").value.trim() || currentConfigPlan;
+        plan.price = Number($("#configPrice").value) || 0;
+        plan.total = Number($("#configTotalAmount").value) || 0;
+        plan.window = Number($("#configWindowLimit").value) || 0;
+        plan.weekly = Number($("#configWeeklyLimit").value) || 0;
+        plan.concurrency = Number($("#configConcurrency").value) || 0;
+        plan.tokenCap = Number($("#configTokenCap").value) || 0;
+        plan.allowlist = $("#configAllowlist").value.split("\n").map(function (line) { return line.trim(); }).filter(Boolean);
+        plan.protocols = $$("input[name='configProtocol']:checked").map(function (checkbox) { return checkbox.value; });
+        showToast(currentConfigPlan + " 配置已保存（仅影响新购买，已购订阅保持快照）");
+        renderMargin();
+        setCycle(currentCycle);
+      });
+
+      $("#configCancelButton").addEventListener("click", function () {
+        setConfigPlan(currentConfigPlan);
+        showToast("已还原为已保存值");
+      });
+
+      /* ---------- margin ---------- */
+      function renderMargin() {
+        const price = Number($("#marginPrice").value) || 0;
+        const face = Number($("#marginFaceValue").value) || 0;
+        const costRatio = Number($("#marginCostRatio").value) || 0;
+        const targetRate = (Number($("#marginTargetRate").value) || 0) / 100;
+
+        const cost = face * costRatio;
+        const profit = price - cost;
+        const marginRate = price > 0 ? 1 - cost / price : 0;
+        const recommended = costRatio > 0 ? (1 - targetRate) * price / costRatio : 0;
+
+        $("#resultCost").textContent = formatMoney(cost);
+        $("#resultProfit").textContent = formatMoney(profit);
+        $("#resultMarginRate").textContent = formatPercent(marginRate * 100);
+        $("#resultMarginRate").className = "result-value " + (marginRate >= targetRate ? "green" : "red");
+        $("#resultRecommendedFaceValue").textContent = formatMoney(recommended);
+
+        const gapPoints = (marginRate - targetRate) * 100;
+        const healthy = marginRate >= targetRate;
+        $("#marginHealthStatus").className = "health-status " + (healthy ? "green" : "red");
+        $("#marginHealthText").textContent = healthy
+          ? "健康 · 毛利率高于目标 " + gapPoints.toFixed(1) + " 个百分点"
+          : "警戒 · 毛利率低于目标 " + Math.abs(gapPoints).toFixed(1) + " 个百分点";
+
+        const tiers = ["Lite", "Pro", "Max"].map(function (name) {
+          const plan = planData[name];
+          const rate = plan.price > 0 ? 1 - plan.total * costRatio / plan.price : 0;
+          return {
+            name: plan.title || name,
+            price: plan.price,
+            faceValue: plan.total,
+            rate: rate,
+            tone: rate >= targetRate ? "green" : "red"
+          };
+        });
+
+        $("#marginTierBody").innerHTML = tiers.map(function (tier) {
+          const stateText = tier.tone === "green" ? "健康" : "警戒";
+          return [
+            "<tr>",
+            "<td>" + escapeHtml(tier.name) + "</td>",
+            "<td>" + formatMoney(tier.price) + "</td>",
+            "<td>" + formatMoney(tier.faceValue) + "</td>",
+            "<td>" + formatPercent(tier.rate * 100) + "</td>",
+            "<td><span class=\"state-pill " + tier.tone + "\">" + stateText + "</span></td>",
+            "</tr>"
+          ].join("");
+        }).join("");
+      }
+
+      ["marginPrice", "marginFaceValue", "marginCostRatio", "marginTargetRate"].forEach(function (id) {
+        $("#" + id).addEventListener("input", renderMargin);
+      });
+
+      /* ---------- countdown ---------- */
+      function tickCountdown() {
+        if (state.window.remainingSeconds > 0) {
+          state.window.remainingSeconds -= 1;
+        } else {
+          state.window.used = 0;
+          state.window.remainingSeconds = 5 * 3600;
+          if (state.error && state.error.code === "window_limit_exceeded" && state.weekly.used < state.weekly.limit) {
+            state.error = null;
+          }
+        }
+        if (state.weekly.remainingSeconds > 0) {
+          state.weekly.remainingSeconds -= 1;
+        } else {
+          state.weekly.used = 0;
+          state.weekly.remainingSeconds = 7 * 86400;
+          if (state.error && state.error.code === "window_limit_exceeded" && state.window.used < state.window.limit) {
+            state.error = null;
+          }
+        }
+        renderUsage();
+      }
+
+      setConfigPlan("Pro");
+      setCycle("m");
+      renderUsage();
+      renderTokens();
+      renderMargin();
+      window.setInterval(tickCountdown, 1000);
+    });
+  </script>
+</body>
+</html>

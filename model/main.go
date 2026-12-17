@@ -412,6 +412,10 @@ func migrateDB() error {
 		&BillingStatementLine{},
 		&BillingStatementExport{},
 		// APIDUO:billing-statement:END
+		// APIDUO:coding-plan:BEGIN
+		&CodingPlanToken{},
+		&CodingPlanReservation{},
+		// APIDUO:coding-plan:END
 	)
 	if err != nil {
 		return err
@@ -445,6 +449,12 @@ func migrateDB() error {
 			return err
 		}
 	}
+	/* APIDUO:coding-plan:BEGIN */
+	// SQLite 上计划表不走 AutoMigrate，Coding Plan 新列在这里按列差集幂等补齐。
+	if err := EnsureCodingPlanSchema(); err != nil {
+		return fmt.Errorf("migrate coding plan schema: %w", err)
+	}
+	/* APIDUO:coding-plan:END */
 	/* APIDUO:growth:BEGIN */
 	// 增长运营只落两类表：每用户一行的聚合/分层结论，以及触达与批次两张业务表。
 	// 其余（预警队列、概览指标）都是实时派生，不建表。

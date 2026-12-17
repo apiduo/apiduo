@@ -40,6 +40,7 @@ import { Route as authUserResetRouteImport } from './routes/(auth)/user/reset'
 import { Route as AuthenticatedAppAppSlugRouteImport } from './routes/_authenticated/app/$appSlug'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChatChatIdRouteImport } from './routes/_authenticated/chat/$chatId'
+import { Route as AuthenticatedCodingPlanConsoleRouteImport } from './routes/_authenticated/coding-plan/console'
 import { Route as AuthenticatedConnectIndexRouteImport } from './routes/_authenticated/connect/index'
 import { Route as AuthenticatedConnectClientIdRouteImport } from './routes/_authenticated/connect/$clientId'
 import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authenticated/dashboard/index'
@@ -239,6 +240,12 @@ const AuthenticatedChatChatIdRoute = AuthenticatedChatChatIdRouteImport.update({
   path: '/chat/$chatId',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCodingPlanConsoleRoute =
+  AuthenticatedCodingPlanConsoleRouteImport.update({
+    id: '/coding-plan/console',
+    path: '/coding-plan/console',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedConnectIndexRoute =
   AuthenticatedConnectIndexRouteImport.update({
     id: '/connect/',
@@ -518,6 +525,7 @@ export interface FileRoutesByFullPath {
   '/user/reset': typeof authUserResetRoute
   '/app/$appSlug': typeof AuthenticatedAppAppSlugRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/coding-plan/console': typeof AuthenticatedCodingPlanConsoleRoute
   '/connect/$clientId': typeof AuthenticatedConnectClientIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -590,6 +598,7 @@ export interface FileRoutesByTo {
   '/user/reset': typeof authUserResetRoute
   '/app/$appSlug': typeof AuthenticatedAppAppSlugRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/coding-plan/console': typeof AuthenticatedCodingPlanConsoleRoute
   '/connect/$clientId': typeof AuthenticatedConnectClientIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -666,6 +675,7 @@ export interface FileRoutesById {
   '/(auth)/user/reset': typeof authUserResetRoute
   '/_authenticated/app/$appSlug': typeof AuthenticatedAppAppSlugRoute
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/_authenticated/coding-plan/console': typeof AuthenticatedCodingPlanConsoleRoute
   '/_authenticated/connect/$clientId': typeof AuthenticatedConnectClientIdRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -741,6 +751,7 @@ export interface FileRouteTypes {
     | '/user/reset'
     | '/app/$appSlug'
     | '/chat/$chatId'
+    | '/coding-plan/console'
     | '/connect/$clientId'
     | '/dashboard/$section'
     | '/errors/$error'
@@ -813,6 +824,7 @@ export interface FileRouteTypes {
     | '/user/reset'
     | '/app/$appSlug'
     | '/chat/$chatId'
+    | '/coding-plan/console'
     | '/connect/$clientId'
     | '/dashboard/$section'
     | '/errors/$error'
@@ -888,6 +900,7 @@ export interface FileRouteTypes {
     | '/(auth)/user/reset'
     | '/_authenticated/app/$appSlug'
     | '/_authenticated/chat/$chatId'
+    | '/_authenticated/coding-plan/console'
     | '/_authenticated/connect/$clientId'
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
@@ -1170,6 +1183,13 @@ declare module '@tanstack/react-router' {
       path: '/chat/$chatId'
       fullPath: '/chat/$chatId'
       preLoaderRoute: typeof AuthenticatedChatChatIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/coding-plan/console': {
+      id: '/_authenticated/coding-plan/console'
+      path: '/coding-plan/console'
+      fullPath: '/coding-plan/console'
+      preLoaderRoute: typeof AuthenticatedCodingPlanConsoleRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/connect/': {
@@ -1565,6 +1585,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedAppAppSlugRoute: typeof AuthenticatedAppAppSlugRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
+  AuthenticatedCodingPlanConsoleRoute: typeof AuthenticatedCodingPlanConsoleRoute
   AuthenticatedConnectClientIdRoute: typeof AuthenticatedConnectClientIdRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
@@ -1600,6 +1621,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedAppAppSlugRoute: AuthenticatedAppAppSlugRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
+  AuthenticatedCodingPlanConsoleRoute: AuthenticatedCodingPlanConsoleRoute,
   AuthenticatedConnectClientIdRoute: AuthenticatedConnectClientIdRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,

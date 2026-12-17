@@ -170,6 +170,10 @@ func GetStatus(c *gin.Context) {
 	// 让整段上游键值被算成"改动过"，合并面上不划算。
 	data["login_theme"] = common.LoginTheme
 	// APIDUO:login-skin:END
+	/* APIDUO:coding-plan-display-name:BEGIN */
+	// 订阅套餐对外显示名（默认 Token Plan）；侧栏、钱包卡与控制台据此展示，无需额外请求。
+	data["coding_plan_display_name"] = model.GetCodingPlanDisplayName()
+	/* APIDUO:coding-plan-display-name:END */
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -884,6 +884,33 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		if err == nil {
 			_ = connection.Close()
 		}
+		// APIDUO:test-db-cleanup:BEGIN
+		// 回收本用例刚创建的 newapi_audit_<nano> 隔离库，避免测试实例上累积残留；
+		// 只删自己建的库，env 提供的库绝不触碰。PostgreSQL 用 WITH (FORCE) 断开残留连接（PG 13+）。
+		dropSQL := "DROP DATABASE IF EXISTS " + name
+		if kind == "postgres" {
+			dropSQL = `DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`
+		}
+		var dropDialector gorm.Dialector
+		switch kind {
+		case "mysql":
+			dropDialector = mysql.Open(dsn)
+		case "postgres":
+			dropDialector = postgres.Open(dsn)
+		case "clickhouse":
+			dropDialector = clickhouse.Open(dsn)
+		}
+		if dropDialector != nil {
+			if adminConn, adminErr := gorm.Open(dropDialector, &gorm.Config{}); adminErr == nil {
+				if dropErr := adminConn.Exec(dropSQL).Error; dropErr != nil {
+					t.Logf("failed to drop isolated database %s: %v", name, dropErr)
+				}
+				if adminSQL, sqlErr := adminConn.DB(); sqlErr == nil {
+					_ = adminSQL.Close()
+				}
+			}
+		}
+		// APIDUO:test-db-cleanup:END
 	})
 	return db, newDSN
 }

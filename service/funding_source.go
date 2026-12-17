@@ -85,6 +85,14 @@ type SubscriptionFunding struct {
 	amount         int64 // 预扣的订阅额度（subConsume）
 	subscriptionId int
 	preConsumed    int64
+	/* APIDUO:coding-plan-admission:BEGIN */
+	// Coding Plan 令牌：预扣只作用于 boundSubscriptionId 指定的订阅，
+	// 参与订阅级并发 + 5h/周窗口闸门（见 model.PreConsumeCodingPlanSubscription）。
+	coding              bool
+	boundSubscriptionId int
+	tokenId             int
+	heartbeatStop       func()
+	/* APIDUO:coding-plan-admission:END */
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
 	AmountTotal     int64
 	AmountUsedAfter int64
@@ -95,6 +103,32 @@ type SubscriptionFunding struct {
 func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription }
 
 func (s *SubscriptionFunding) PreConsume(_ int) error {
+	/* APIDUO:coding-plan-admission:BEGIN */
+	if s.coding {
+		res, err := model.PreConsumeCodingPlanSubscription(model.CodingPlanAdmissionRequest{
+			RequestId:      s.requestId,
+			UserId:         s.userId,
+			SubscriptionId: s.boundSubscriptionId,
+			TokenId:        s.tokenId,
+			Amount:         s.amount,
+		})
+		if err != nil {
+			return err
+		}
+		s.subscriptionId = res.UserSubscriptionId
+		s.preConsumed = res.PreConsumed
+		if s.preConsumed > 0 {
+			s.startCodingPlanReservationHeartbeat()
+		}
+		s.AmountTotal = res.AmountTotal
+		s.AmountUsedAfter = res.AmountUsedAfter
+		if planInfo, err := model.GetSubscriptionPlanInfoByUserSubscriptionId(res.UserSubscriptionId); err == nil && planInfo != nil {
+			s.PlanId = planInfo.PlanId
+			s.PlanTitle = planInfo.PlanTitle
+		}
+		return nil
+	}
+	/* APIDUO:coding-plan-admission:END */
 	// amount 参数被忽略，使用内部 s.amount（已在构造时根据 preConsumedQuota 计算）
 	res, err := model.PreConsumeUserSubscription(s.requestId, s.userId, s.modelName, 0, s.amount)
 	if err != nil {
@@ -116,6 +150,11 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 	if delta == 0 {
 		return nil
 	}
+	/* APIDUO:coding-plan-admission:BEGIN */
+	if s.coding {
+		return s.settleCodingPlanAdmission(int64(delta))
+	}
+	/* APIDUO:coding-plan-admission:END */
 	return model.PostConsumeUserSubscriptionDelta(s.subscriptionId, int64(delta))
 }
 
@@ -123,6 +162,14 @@ func (s *SubscriptionFunding) Refund() error {
 	if s.preConsumed <= 0 {
 		return nil
 	}
+	/* APIDUO:coding-plan-admission:BEGIN */
+	if s.coding {
+		s.stopCodingPlanReservationHeartbeat()
+		return refundWithRetry(func() error {
+			return model.RefundCodingPlanSubscription(s.requestId)
+		})
+	}
+	/* APIDUO:coding-plan-admission:END */
 	return refundWithRetry(func() error {
 		return model.RefundSubscriptionPreConsume(s.requestId)
 	})

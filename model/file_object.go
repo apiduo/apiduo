@@ -49,9 +49,11 @@ type FileObject struct {
 	UpstreamCreatedAt int64 `json:"-" gorm:"bigint"`
 	// InlineContent keeps a provider extraction that cannot be fetched back by
 	// id. It is never serialised to clients directly.
-	InlineContent string `json:"-" gorm:"type:mediumtext"`
-	ExpiresAt     int64  `json:"expires_at" gorm:"bigint;index"`
-	CreatedAt     int64  `json:"created_at" gorm:"bigint"`
+	// LongText renders as longtext on MySQL (a bare text column caps at 64 KiB)
+	// and as text on PostgreSQL and SQLite, where mediumtext does not exist.
+	InlineContent LongText `json:"-"`
+	ExpiresAt     int64    `json:"expires_at" gorm:"bigint;index"`
+	CreatedAt     int64    `json:"created_at" gorm:"bigint"`
 }
 
 const (

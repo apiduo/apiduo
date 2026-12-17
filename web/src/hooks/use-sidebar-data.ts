@@ -18,6 +18,9 @@ import {
   Settings,
   ShieldCheck,
   Ticket,
+  /* APIDUO:coding-plan-entry:BEGIN */
+  Layers,
+  /* APIDUO:coding-plan-entry:END */
   /* APIDUO:growth-entry:BEGIN */
   TrendingUp,
   /* APIDUO:growth-entry:END */
@@ -35,6 +38,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+/* APIDUO:coding-plan-entry:BEGIN */
+import { useCodingPlanDisplayName } from '@/features/apiduo-coding-plan/lib/display-name'
+/* APIDUO:coding-plan-entry:END */
 /* APIDUO:mcp-entry:BEGIN */
 import {
   CLIENTS as MCP_CLIENTS,
@@ -51,6 +57,10 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  /* APIDUO:coding-plan-entry:BEGIN */
+  // 订阅套餐对外显示名（默认 Token Plan），与系统状态下发保持一致。
+  const codingPlanDisplayName = useCodingPlanDisplayName()
+  /* APIDUO:coding-plan-entry:END */
 
   return {
     navGroups: [
@@ -146,6 +156,15 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/wallet',
             icon: Wallet,
           },
+          /* APIDUO:coding-plan-entry:BEGIN */
+          // Coding Plan 与钱包同属个人账务入口：订阅额度与钱包余额是两套账，
+          // 放在 Wallet 之后方便用户对照，不混进 admin 组。
+          {
+            title: codingPlanDisplayName,
+            url: '/coding-plan/console',
+            icon: Layers,
+          },
+          /* APIDUO:coding-plan-entry:END */
           {
             title: t('Profile'),
             url: '/profile',
@@ -194,11 +213,15 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/redemption-codes',
             icon: Ticket,
           },
+          /* APIDUO:coding-plan-entry:BEGIN */
+          // 旧订阅管理页退场：普通订阅已停售，Coding Plan 配置在系统设置里维护；
+          // 侧栏入口改为直达 Coding Plan 配置页，历史订阅页仅保留路由给运维处理存量数据。
           {
-            title: t('Subscriptions'),
-            url: '/subscriptions',
+            title: codingPlanDisplayName,
+            url: '/system-settings/site/coding-plan',
             icon: CreditCard,
           },
+          /* APIDUO:coding-plan-entry:END */
           {
             title: t('System Info'),
             url: '/system-info',

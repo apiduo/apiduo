@@ -292,6 +292,23 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/growth/settings":                     accessTokenScopeRule("user:write"),
 	"POST /api/growth/recompute":                   accessTokenScopeRule("user:write"),
 	// APIDUO:growth:END
+	// APIDUO:coding-plan:BEGIN
+	// 用户侧读接口与 /api/subscription/plans、/api/subscription/self 同属订阅域，
+	// 沿用 wallet:read；配置页读写的是订阅计划上的 Coding 字段与全局开关，
+	// 与订阅计划管理同域，复用 billing 资源 scope。
+	"GET /api/apiduo/coding-plans":                           accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan":                            accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan/tokens":                     accessTokenScopeRule("wallet:read"),
+	"POST /api/apiduo/coding-plan/tokens":                    accessTokenScopeRule("wallet:write"),
+	"PATCH /api/apiduo/coding-plan/tokens/:id":               accessTokenScopeRule("wallet:write"),
+	"POST /api/apiduo/coding-plan/tokens/:id/revoke":         accessTokenScopeRule("wallet:write"),
+	"POST /api/apiduo/coding-plan/subscriptions/:id/reset":   accessTokenScopeRule("wallet:write"),
+	"GET /api/apiduo/admin/coding/plans":                     accessTokenScopeRule("billing:read"),
+	"POST /api/apiduo/admin/coding/plans":                    accessTokenScopeRule("billing:write"),
+	"PUT /api/apiduo/admin/coding/plans/:id":                 accessTokenScopeRule("billing:write"),
+	"PUT /api/apiduo/admin/coding/settings":                  accessTokenScopeRule("billing:write"),
+	"POST /api/apiduo/admin/coding/subscriptions/:id/resets": accessTokenScopeRule("billing:write"),
+	// APIDUO:coding-plan:END
 
 	// router/api-router.go: /api/group, /api/prefill_group
 	"GET /api/group/":               accessTokenScopeRule("group:read"),

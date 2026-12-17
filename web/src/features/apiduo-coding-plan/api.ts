@@ -1,0 +1,191 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
+
+import type {
+  CodingPlanAdminPayload,
+  CodingPlanCatalogPayload,
+  CodingPlanCreatePayload,
+  CodingPlanCurrentSubscription,
+  CodingPlanGrantResetResult,
+  CodingPlanSettingsPayload,
+  CodingPlanSettingsUpdatePayload,
+  CodingPlanStatusPayload,
+  CodingPlanToken,
+  CodingPlanTokenCreatePayload,
+  CodingPlanTokenListPayload,
+  CodingPlanTokenUpdatePayload,
+  CodingPlanUpdatePayload,
+  CodingPlanView,
+} from './types'
+
+type ApiResponse<T> = {
+  success: boolean
+  message?: string
+  data?: T
+}
+
+export const CODING_PLAN_ADMIN_QUERY_KEY = ['coding-plan-admin-config']
+export const CODING_PLAN_CATALOG_QUERY_KEY = ['coding-plan-catalog']
+export const CODING_PLAN_STATUS_QUERY_KEY = ['coding-plan-status']
+export const CODING_PLAN_TOKENS_QUERY_KEY = ['coding-plan-tokens']
+
+/** 读取全部订阅计划的 Coding Plan 配置与全局开关。 */
+export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload> {
+  const res = await api.get<ApiResponse<CodingPlanAdminPayload>>(
+    '/api/apiduo/admin/coding/plans'
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    enabled: data?.enabled ?? false,
+    display_name: data?.display_name ?? 'Token Plan',
+    protocol_options: data?.protocol_options ?? [],
+    plans: data?.plans ?? [],
+  }
+}
+
+/** 读写全局开关与对外显示名：关闭态与改造前的普通订阅行为等价。 */
+export async function updateCodingPlanSettings(
+  payload: CodingPlanSettingsUpdatePayload
+): Promise<CodingPlanSettingsPayload> {
+  const res = await api.put<ApiResponse<CodingPlanSettingsPayload>>(
+    '/api/apiduo/admin/coding/settings',
+    payload
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    enabled: data?.enabled ?? false,
+    display_name: data?.display_name ?? 'Token Plan',
+  }
+}
+
+/** 新建一个未上架的 Coding Plan 草稿，返回计划视图。 */
+export async function createCodingPlanDraft(
+  payload: CodingPlanCreatePayload
+): Promise<CodingPlanView> {
+  const res = await api.post<ApiResponse<CodingPlanView>>(
+    '/api/apiduo/admin/coding/plans',
+    payload
+  )
+  return requireServerSuccess(res.data).data as CodingPlanView
+}
+
+/** 保存单个订阅计划的 Coding Plan 配置，返回保存后的计划视图。 */
+export async function updateCodingPlanAdmin(
+  id: number,
+  payload: CodingPlanUpdatePayload
+): Promise<CodingPlanView> {
+  const res = await api.put<ApiResponse<CodingPlanView>>(
+    `/api/apiduo/admin/coding/plans/${id}`,
+    payload
+  )
+  return requireServerSuccess(res.data).data as CodingPlanView
+}
+
+/** 读取用户侧在售的 Coding Plan 档位（全局开关关闭或未确认支付合规时为空）。 */
+export async function getCodingPlanCatalog(): Promise<CodingPlanCatalogPayload> {
+  const res = await api.get<ApiResponse<CodingPlanCatalogPayload>>(
+    '/api/apiduo/coding-plans'
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    enabled: data?.enabled ?? false,
+    display_name: data?.display_name ?? 'Token Plan',
+    plans: data?.plans ?? [],
+  }
+}
+
+/** 读取全局开关与当前用户生效中的 Coding Plan 订阅快照。 */
+export async function getCodingPlanStatus(): Promise<CodingPlanStatusPayload> {
+  const res = await api.get<ApiResponse<CodingPlanStatusPayload>>(
+    '/api/apiduo/coding-plan'
+  )
+  const data = requireServerSuccess(res.data).data
+  const current = data?.current ?? null
+  return {
+    enabled: data?.enabled ?? false,
+    display_name: data?.display_name ?? 'Token Plan',
+    current,
+    subscriptions: data?.subscriptions ?? (current ? [current] : []),
+  }
+}
+
+/** 列出当前用户的 Coding Plan 专用令牌（只含掩码前缀）。 */
+export async function getCodingPlanTokens(): Promise<CodingPlanToken[]> {
+  const res = await api.get<ApiResponse<CodingPlanTokenListPayload>>(
+    '/api/apiduo/coding-plan/tokens'
+  )
+  return requireServerSuccess(res.data).data?.tokens ?? []
+}
+
+/** 创建专用令牌；返回值的 plaintext 只在这一次响应里出现。 */
+export async function createCodingPlanToken(
+  payload: CodingPlanTokenCreatePayload
+): Promise<CodingPlanToken> {
+  const res = await api.post<ApiResponse<CodingPlanToken>>(
+    '/api/apiduo/coding-plan/tokens',
+    payload
+  )
+  return requireServerSuccess(res.data).data as CodingPlanToken
+}
+
+/** 修改令牌名称/协议范围/状态（暂停或恢复）。 */
+export async function updateCodingPlanToken(
+  id: number,
+  payload: CodingPlanTokenUpdatePayload
+): Promise<CodingPlanToken> {
+  const res = await api.patch<ApiResponse<CodingPlanToken>>(
+    `/api/apiduo/coding-plan/tokens/${id}`,
+    payload
+  )
+  return requireServerSuccess(res.data).data as CodingPlanToken
+}
+
+/** 吊销令牌；重复吊销幂等。 */
+export async function revokeCodingPlanToken(
+  id: number
+): Promise<CodingPlanToken> {
+  const res = await api.post<ApiResponse<CodingPlanToken>>(
+    `/api/apiduo/coding-plan/tokens/${id}/revoke`
+  )
+  return requireServerSuccess(res.data).data as CodingPlanToken
+}
+
+/** 消耗一次重置次数，清空指定订阅的短窗/长窗已用占用（不恢复月额度）。 */
+export async function resetCodingPlanSubscription(
+  subscriptionId: number
+): Promise<CodingPlanCurrentSubscription> {
+  const res = await api.post<ApiResponse<CodingPlanCurrentSubscription>>(
+    `/api/apiduo/coding-plan/subscriptions/${subscriptionId}/reset`
+  )
+  return requireServerSuccess(res.data).data as CodingPlanCurrentSubscription
+}
+
+/** 管理端给指定订阅赠送窗口重置次数（活动赠送/客服补偿）。 */
+export async function grantCodingPlanResets(
+  subscriptionId: number,
+  count: number
+): Promise<CodingPlanGrantResetResult> {
+  const res = await api.post<ApiResponse<CodingPlanGrantResetResult>>(
+    `/api/apiduo/admin/coding/subscriptions/${subscriptionId}/resets`,
+    { count }
+  )
+  return requireServerSuccess(res.data).data as CodingPlanGrantResetResult
+}

@@ -1,0 +1,309 @@
+package middleware
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// setupCodingPlanAuthTest 走真实 InitDB 路径（options 查询依赖 initCol 设置的列引用），
+// 与 controller 的订阅测试同一套路，每个测试用独立 sqlite 文件。
+func setupCodingPlanAuthTest(t *testing.T) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousMaster, previousSQLite := common.IsMasterNode, common.SQLitePath
+	previousRedis, previousMemory := common.RedisEnabled, common.MemoryCacheEnabled
+	previousOptions := common.OptionMap
+
+	common.IsMasterNode = false
+	common.RedisEnabled, common.MemoryCacheEnabled = false, false
+	common.OptionMap = map[string]string{}
+	common.SQLitePath = filepath.Join(t.TempDir(), "coding-plan-auth.db")
+	t.Setenv("SQL_DSN", "local")
+	t.Setenv("LOG_SQL_DSN", "")
+
+	require.NoError(t, model.InitDB())
+	db := model.DB
+	model.LOG_DB = db
+	require.NoError(t, db.AutoMigrate(
+		&model.User{},
+		&model.Option{},
+		&model.SubscriptionPlan{},
+		&model.UserSubscription{},
+		&model.CodingPlanToken{},
+		&model.Token{},
+		&model.Log{},
+	))
+
+	t.Cleanup(func() {
+		common.OptionMap = previousOptions
+		common.IsMasterNode, common.SQLitePath = previousMaster, previousSQLite
+		common.RedisEnabled, common.MemoryCacheEnabled = previousRedis, previousMemory
+		common.SetDatabaseTypes(previousMain, previousLog)
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+	})
+}
+
+type codingPlanAuthFixture struct {
+	user  *model.User
+	sub   *model.UserSubscription
+	token *model.CodingPlanToken
+	key   string
+}
+
+func seedCodingPlanAuthFixture(t *testing.T, protocols []string) codingPlanAuthFixture {
+	t.Helper()
+	user := &model.User{
+		Username:    "coding-token-user",
+		Password:    "password-placeholder",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		AffCode:     "coding-plan-auth-aff",
+		AuthVersion: 1,
+	}
+	require.NoError(t, model.DB.Create(user).Error)
+
+	now := common.GetTimestamp()
+	sub := &model.UserSubscription{
+		UserId:                 user.Id,
+		PlanId:                 1,
+		AmountTotal:            1000,
+		AmountUsed:             0,
+		StartTime:              now - 60,
+		EndTime:                now + 3600,
+		Status:                 "active",
+		AllowWalletOverflow:    false,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList(protocols),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}),
+		CodingWindow5hQuota:    12,
+		CodingWindowWeekQuota:  45,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(sub).Error)
+
+	token, key, err := model.CreateCodingPlanToken(user.Id, sub.Id, "Laptop", 0, nil)
+	require.NoError(t, err)
+	return codingPlanAuthFixture{user: user, sub: sub, token: token, key: key}
+}
+
+func codingPlanAuthEngine() *gin.Engine {
+	engine := gin.New()
+	engine.Use(TokenAuth())
+	handler := func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"user_id":     c.GetInt("id"),
+			"token_id":    c.GetInt("token_id"),
+			"token_name":  c.GetString("token_name"),
+			"using_group": common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
+			"token_group": common.GetContextKeyString(c, constant.ContextKeyTokenGroup),
+		})
+	}
+	engine.POST("/v1/messages", handler)
+	engine.POST("/v1/responses", handler)
+	engine.POST("/v1/chat/completions", handler)
+	return engine
+}
+
+func postCodingPlanAuth(engine *gin.Engine, path, key string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, path, nil)
+	request.Header.Set("Authorization", "Bearer "+key)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func codingPlanAuthErrorCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body), recorder.Body.String())
+	return body.Error.Code
+}
+
+func TestCodingPlanTokenAuthAcceptsValidToken(t *testing.T) {
+	setupCodingPlanAuthTest(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	fixture := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+	engine := codingPlanAuthEngine()
+
+	for _, path := range codingplan.AllProtocols {
+		recorder := postCodingPlanAuth(engine, path, fixture.key)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+		assert.EqualValues(t, fixture.user.Id, body["user_id"])
+		assert.EqualValues(t, fixture.token.Id, body["token_id"])
+		assert.Equal(t, "Laptop", body["token_name"])
+		assert.Equal(t, "coding", body["using_group"])
+		assert.Equal(t, "coding", body["token_group"])
+	}
+}
+
+func TestCodingPlanTokenAuthRejectsInvalidStates(t *testing.T) {
+	setupCodingPlanAuthTest(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	fixture := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+	engine := codingPlanAuthEngine()
+
+	t.Run("unknown token is 401", func(t *testing.T) {
+		recorder := postCodingPlanAuth(engine, "/v1/messages", "sk-coding-does-not-exist")
+		assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+		assert.Equal(t, codingplan.CodeTokenInvalid, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("revoked token is 403", func(t *testing.T) {
+		_, err := model.RevokeCodingPlanToken(fixture.user.Id, fixture.token.Id)
+		require.NoError(t, err)
+		recorder := postCodingPlanAuth(engine, "/v1/messages", fixture.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeTokenRevoked, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("suspended token is rejected until resumed", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+		suspended := model.CodingPlanTokenStatusSuspended
+		_, err := model.UpdateCodingPlanToken(local.user.Id, local.token.Id, model.CodingPlanTokenPatch{Status: &suspended})
+		require.NoError(t, err)
+		recorder := postCodingPlanAuth(engine, "/v1/messages", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeTokenRevoked, codingPlanAuthErrorCode(t, recorder))
+
+		active := model.CodingPlanTokenStatusActive
+		_, err = model.UpdateCodingPlanToken(local.user.Id, local.token.Id, model.CodingPlanTokenPatch{Status: &active})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, postCodingPlanAuth(engine, "/v1/messages", local.key).Code)
+	})
+
+	t.Run("expired token is 403", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+		require.NoError(t, model.DB.Model(&model.CodingPlanToken{}).Where("id = ?", local.token.Id).
+			Update("expires_at", common.GetTimestamp()-10).Error)
+		recorder := postCodingPlanAuth(engine, "/v1/messages", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeTokenExpired, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("disabled coding plan switch is 403", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		local := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+		require.NoError(t, model.SetCodingPlanEnabled(false))
+		recorder := postCodingPlanAuth(engine, "/v1/messages", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodePlanDisabled, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("expired subscription is 403", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+		require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", local.sub.Id).
+			Update("end_time", common.GetTimestamp()-10).Error)
+		recorder := postCodingPlanAuth(engine, "/v1/messages", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeSubscriptionExpired, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("missing or non-coding subscription is 403", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+		require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", local.sub.Id).
+			Update("coding_enabled", false).Error)
+		recorder := postCodingPlanAuth(engine, "/v1/messages", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeSubscriptionMissing, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("protocol outside subscription snapshot is 403", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, []string{"/v1/messages"})
+		recorder := postCodingPlanAuth(engine, "/v1/responses", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
+
+		recorder = postCodingPlanAuth(engine, "/v1/messages", local.key)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	})
+
+	t.Run("ordinary api keys do not enter the coding branch", func(t *testing.T) {
+		recorder := postCodingPlanAuth(engine, "/v1/messages", "sk-ordinary-key")
+		assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+		assert.NotEqual(t, codingplan.CodeTokenInvalid, codingPlanAuthErrorCode(t, recorder))
+	})
+}
+
+func TestEnforceCodingPlanModelGate(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sub := &model.UserSubscription{
+		CodingEnabled:       true,
+		CodingModelPrefixes: model.EncodeCodingStringList([]string{"claude-sonnet-*", "codex*"}),
+	}
+
+	newContext := func() (*gin.Context, *httptest.ResponseRecorder) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		return c, recorder
+	}
+
+	t.Run("non-coding requests pass through", func(t *testing.T) {
+		c, _ := newContext()
+		assert.True(t, enforceCodingPlanModelGate(c, "gpt-5"))
+	})
+
+	t.Run("empty model name is left to downstream validation", func(t *testing.T) {
+		c, _ := newContext()
+		c.Set(model.CodingPlanSubscriptionContextKey, sub)
+		assert.True(t, enforceCodingPlanModelGate(c, "  "))
+	})
+
+	t.Run("whitelist hit is case-insensitive", func(t *testing.T) {
+		c, _ := newContext()
+		c.Set(model.CodingPlanSubscriptionContextKey, sub)
+		assert.True(t, enforceCodingPlanModelGate(c, " Claude-Sonnet-4-5 "))
+		assert.True(t, enforceCodingPlanModelGate(c, "codex-mini"))
+	})
+
+	t.Run("whitelist miss is 403 with stable code", func(t *testing.T) {
+		c, recorder := newContext()
+		c.Set(model.CodingPlanSubscriptionContextKey, sub)
+		assert.False(t, enforceCodingPlanModelGate(c, "gpt-5"))
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		var body struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+		assert.Equal(t, codingplan.CodeModelNotAllowed, body.Error.Code)
+	})
+}

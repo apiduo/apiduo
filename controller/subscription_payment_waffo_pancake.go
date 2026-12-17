@@ -40,6 +40,21 @@ func SubscriptionRequestWaffoPancakePay(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 全局开关关闭或计划配置不完整时不售出新的 Coding 计划（在途订单回调不受此限）。
+	if !model.IsCodingPlanEnabled() {
+		common.ApiErrorT(c, "Coding Plan is not on sale right now.")
+		return
+	}
+	if !plan.CodingEnabled {
+		common.ApiErrorT(c, "Only Coding Plan plans can be purchased")
+		return
+	}
+	if err := validateCodingPlanConfig(plan); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 	if strings.TrimSpace(plan.WaffoPancakeProductId) == "" {
 		common.ApiErrorT(c, "WaffoPancakeProductId is not configured for this plan")
 		return

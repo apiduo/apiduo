@@ -25,6 +25,9 @@ import { HeaderNavigationSection } from '../maintenance/header-navigation-sectio
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+// APIDUO:coding-plan-settings:BEGIN
+import { CodingPlanSettingsSection } from './coding-plan-settings-section'
+// APIDUO:coding-plan-settings:END
 // APIDUO:observability:BEGIN
 import { ObservabilitySection } from './observability-section'
 // APIDUO:observability:END
@@ -149,6 +152,15 @@ const SITE_SECTIONS = [
     ),
   },
   // APIDUO:plaza-settings:END
+  // APIDUO:coding-plan-settings:BEGIN
+  {
+    // Coding Plan 配置（扩展组）：订阅计划上的 Coding 专属字段与全局开关。
+    // 普通订阅管理照旧走 /subscriptions，这里只维护订阅套餐这一块。
+    id: 'coding-plan',
+    titleKey: 'Coding Plan',
+    build: () => <CodingPlanSettingsSection />,
+  },
+  // APIDUO:coding-plan-settings:END
 ] as const
 
 export type SiteSectionId = (typeof SITE_SECTIONS)[number]['id']

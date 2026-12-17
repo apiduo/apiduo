@@ -3,6 +3,7 @@ import {
   Activity,
   Database,
   Image as ImageIcon,
+  Layers,
   LayoutTemplate,
   PanelsTopLeft,
   Plug,
@@ -112,6 +113,8 @@ const APIDUO_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   // Model plaza settings (banner artwork + scene chips): catalog-facing, but
   // still an apiduo-only surface.
   'plaza',
+  // Coding Plan subscription plans: coding-only fields and the global switch.
+  'coding-plan',
 ])
 
 /**
@@ -133,6 +136,8 @@ const APIDUO_SETTINGS_SECTION_ICONS: Record<string, LucideIcon> = {
   mcp: Plug,
   // The plaza's look is artwork first, so the picture glyph names the page.
   plaza: ImageIcon,
+  // A plan stacks quota windows / concurrency / model lists: layers fits.
+  'coding-plan': Layers,
 }
 
 export function apiduoSettingsSectionIcon(

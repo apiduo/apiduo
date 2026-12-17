@@ -51,6 +51,13 @@ func modelPriceNotConfiguredError(c *gin.Context, modelName string, userId int) 
 
 // HandleGroupRatio checks for "auto_group" in the context and updates the group ratio and relayInfo.UsingGroup if present
 func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hosttypes.GroupRatioInfo {
+	/* APIDUO:coding-plan-pricing:BEGIN */
+	// Coding Plan 的订阅额度是固定 quota，不受组倍率 / 组对组倍率 / 个人折扣影响：
+	// 否则同一档位不同用户的额度消耗速度不同，后台改倍率还会影响存量订阅与对账。
+	if _, ok := ctx.Get(model.CodingPlanTokenContextKey); ok {
+		return hosttypes.GroupRatioInfo{GroupRatio: 1.0, GroupSpecialRatio: -1}
+	}
+	/* APIDUO:coding-plan-pricing:END */
 	groupRatioInfo := hosttypes.GroupRatioInfo{
 		GroupRatio:        1.0, // default ratio
 		GroupSpecialRatio: -1,

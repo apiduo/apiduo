@@ -35,10 +35,17 @@ func GetSubscriptionPlans(c *gin.Context) {
 	}
 
 	var plans []model.SubscriptionPlan
-	if err := model.DB.Where("enabled = ?", true).Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 普通订阅退场：全局开关关闭时不售出；公开计划列表只返回已启用的 Coding 计划。
+	if !model.IsCodingPlanEnabled() {
+		common.ApiSuccess(c, []SubscriptionPlanDTO{})
+		return
+	}
+	if err := model.DB.Where("enabled = ? AND coding_enabled = ?", true, true).Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	/* APIDUO:coding-plan-retire:END */
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
 	for _, p := range plans {
 		p.NormalizeDefaults()
@@ -80,7 +87,10 @@ func UpdateSubscriptionPreference(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	pref := common.NormalizeBillingPreference(req.BillingPreference)
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 普通订阅退场：新写入的计费偏好统一钉死为 wallet_only；读取旧值保持兼容以便存量订阅排空。
+	pref := "wallet_only"
+	/* APIDUO:coding-plan-retire:END */
 
 	user, err := model.GetUserById(userId, true)
 	if err != nil {
@@ -203,11 +213,35 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Custom reset cycle must be greater than 0 seconds")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 普通订阅退场：启用态或 Coding 计划必须通过与启用/购买共用的在售校验；非 Coding 只允许存为停用草稿。
+	if req.Plan.CodingEnabled || req.Plan.Enabled {
+		if err := validateCodingPlanForSale(&req.Plan); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	if req.Plan.CodingEnabled {
+		req.Plan.AllowWalletOverflow = common.GetPointer(false)
+		req.Plan.UpgradeGroup = ""
+		req.Plan.DowngradeGroup = ""
+		req.Plan.CodingVersion = newCodingPlanVersion()
+	}
+	/* APIDUO:coding-plan-retire:END */
 	err := model.DB.Create(&req.Plan).Error
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// enabled 列带 default:true，GORM 会忽略 false 零值；停用草稿需要在创建后显式落盘为 false。
+	if !req.Plan.Enabled {
+		if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", req.Plan.Id).Update("enabled", false).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	/* APIDUO:coding-plan-retire:END */
 	model.InvalidateSubscriptionPlanCache(req.Plan.Id)
 	common.ApiSuccess(c, req.Plan)
 }
@@ -227,6 +261,18 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 普通订阅退场：历史普通计划只读（仅允许通过状态接口停用），编辑只对 Coding 计划开放。
+	var existingPlan model.SubscriptionPlan
+	if err := model.DB.Where("id = ?", id).First(&existingPlan).Error; err != nil {
+		common.ApiErrorT(c, "Subscription plan not found")
+		return
+	}
+	if !existingPlan.CodingEnabled {
+		common.ApiErrorT(c, "Legacy subscription plans are read-only")
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 	if strings.TrimSpace(req.Plan.Title) == "" {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
@@ -277,6 +323,22 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Custom reset cycle must be greater than 0 seconds")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// Coding 计划不使用 UpgradeGroup/降级分组，也不允许回退钱包；保存前复用启用/创建共用的在售校验。
+	// Coding 配置列由 Coding 配置页维护，这里用库中现有配置与本次可编辑字段合成候选计划再校验。
+	req.Plan.UpgradeGroup = ""
+	req.Plan.DowngradeGroup = ""
+	req.Plan.AllowWalletOverflow = common.GetPointer(false)
+	candidatePlan := existingPlan
+	candidatePlan.Title = req.Plan.Title
+	candidatePlan.PriceAmount = req.Plan.PriceAmount
+	candidatePlan.TotalAmount = req.Plan.TotalAmount
+	candidatePlan.Enabled = req.Plan.Enabled
+	if err := validateCodingPlanForSale(&candidatePlan); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		// update plan (allow zero values updates with map)
@@ -339,6 +401,20 @@ func AdminUpdateSubscriptionPlanStatus(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 普通订阅退场：历史普通计划不能再被启用，只允许停用；启用前必须通过与创建/编辑共用的在售校验。
+	var statusPlan model.SubscriptionPlan
+	if err := model.DB.Where("id = ?", id).First(&statusPlan).Error; err != nil {
+		common.ApiErrorT(c, "Subscription plan not found")
+		return
+	}
+	if *req.Enabled {
+		if err := validateCodingPlanForSale(&statusPlan); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	/* APIDUO:coding-plan-retire:END */
 	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Update("enabled", *req.Enabled).Error; err != nil {
 		common.ApiError(c, err)
 		return
@@ -362,6 +438,13 @@ func AdminBindSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 管理端手工绑定只发放 Coding 计划；历史普通计划退场后不能再新增。
+	if err := validateSubscriptionBindablePlan(req.PlanId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 	msg, err := model.AdminBindSubscription(req.UserId, req.PlanId, "")
 	if err != nil {
 		common.ApiError(c, err)
@@ -443,6 +526,13 @@ func AdminCreateUserSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 管理端手工绑定只发放 Coding 计划；历史普通计划退场后不能再新增。
+	if err := validateSubscriptionBindablePlan(req.PlanId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 	msg, err := model.AdminBindSubscription(userId, req.PlanId, "")
 	if err != nil {
 		common.ApiError(c, err)

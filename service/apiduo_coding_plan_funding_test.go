@@ -1,0 +1,728 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
+)
+
+func setupCodingPlanFundingTest(t *testing.T) (*model.User, *model.UserSubscription) {
+	return setupCodingPlanFundingTestBackend(t, "sqlite", "")
+}
+
+// setupCodingPlanFundingTestBackend 按方言与 Redis 后端准备计费会话测试环境。
+//
+// sqlite 使用内存库；mysql/postgres 通过 TEST_MYSQL_DSN / TEST_POSTGRES_DSN 建独立前缀表并在结束时删除。
+// 设置 TEST_REDIS_ADDR 时使用真实 Redis 服务器（每例清空当前 DB），否则使用 miniredis。
+func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*model.User, *model.UserSubscription) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	previousDB := model.DB
+	previousMain := common.MainDatabaseType()
+	previousRedis := common.RedisEnabled
+	previousRDB := common.RDB
+	previousBatch := common.BatchUpdateEnabled
+
+	var db *gorm.DB
+	var err error
+	switch dialect {
+	case "sqlite":
+		db, err = gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	case "mysql":
+		db, err = gorm.Open(mysql.Open(dsn), &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "funding_it_"}})
+	case "postgres":
+		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "funding_it_"}})
+	default:
+		t.Fatalf("unsupported dialect %q", dialect)
+	}
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	if dialect == "sqlite" {
+		sqlDB.SetMaxOpenConns(1)
+	}
+	model.DB = db
+	common.SetMainDatabaseType(common.DatabaseType(dialect))
+	common.BatchUpdateEnabled = false
+	model.PurgeSubscriptionPlanCache()
+
+	useRealRedis := false
+	var redisClient *redis.Client
+	if addr := strings.TrimSpace(os.Getenv("TEST_REDIS_ADDR")); addr != "" {
+		options := &redis.Options{Addr: addr}
+		if dbIndex := strings.TrimSpace(os.Getenv("TEST_REDIS_DB")); dbIndex != "" {
+			if parsed, parseErr := strconv.Atoi(dbIndex); parseErr == nil {
+				options.DB = parsed
+			}
+		}
+		redisClient = redis.NewClient(options)
+		require.NoError(t, redisClient.FlushDB(context.Background()).Err())
+		useRealRedis = true
+		t.Logf("redis backend: real server %s (db %d)", addr, options.DB)
+	} else {
+		miniRedis := miniredis.RunT(t)
+		redisClient = redis.NewClient(&redis.Options{Addr: miniRedis.Addr()})
+	}
+	common.RedisEnabled = true
+	common.RDB = redisClient
+
+	t.Cleanup(func() {
+		if useRealRedis {
+			_ = redisClient.FlushDB(context.Background()).Err()
+		}
+		if dialect != "sqlite" {
+			_ = db.Migrator().DropTable(
+				&model.CodingPlanReservation{},
+				&model.SubscriptionPreConsumeRecord{},
+				&model.UserSubscription{},
+				&model.SubscriptionPlan{},
+				&model.Token{},
+				&model.User{},
+			)
+		}
+		_ = model.PurgeSubscriptionPlanCache()
+		common.SetMainDatabaseType(previousMain)
+		common.RedisEnabled = previousRedis
+		common.RDB = previousRDB
+		common.BatchUpdateEnabled = previousBatch
+		_ = redisClient.Close()
+		_ = sqlDB.Close()
+		model.DB = previousDB
+	})
+
+	require.NoError(t, db.AutoMigrate(
+		&model.User{},
+		&model.Token{},
+		&model.SubscriptionPlan{},
+		&model.UserSubscription{},
+		&model.SubscriptionPreConsumeRecord{},
+		&model.CodingPlanReservation{},
+	))
+
+	var version string
+	versionQuery := "SELECT version()"
+	if dialect == "sqlite" {
+		versionQuery = "SELECT sqlite_version()"
+	}
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Logf("database version: %s", version)
+
+	now := common.GetTimestamp()
+	user := &model.User{
+		Username:    "coding-funding-user",
+		Password:    "password-placeholder",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		AffCode:     "coding-funding-aff",
+		AuthVersion: 1,
+		Quota:       1_000_000,
+	}
+	require.NoError(t, db.Create(user).Error)
+
+	plan := &model.SubscriptionPlan{
+		Title:            "Pro",
+		PriceAmount:      99,
+		DurationUnit:     model.SubscriptionDurationMonth,
+		DurationValue:    1,
+		TotalAmount:      1000,
+		Enabled:          true,
+		CodingEnabled:    true,
+		CodingVersion:    "v1",
+		QuotaResetPeriod: model.SubscriptionResetNever,
+	}
+	require.NoError(t, db.Create(plan).Error)
+
+	sub := &model.UserSubscription{
+		UserId:                 user.Id,
+		PlanId:                 plan.Id,
+		AmountTotal:            1000,
+		AmountUsed:             0,
+		StartTime:              now - 60,
+		EndTime:                now + 3600,
+		Status:                 "active",
+		AllowWalletOverflow:    true,
+		CodingEnabled:          true,
+		CodingWindow5hQuota:    100,
+		CodingWindowWeekQuota:  500,
+		CodingConcurrencyLimit: 4,
+		CodingTokenLimit:       4,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, db.Create(sub).Error)
+	return user, sub
+}
+
+func codingPlanFundingContext() *gin.Context {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Set("token_unlimited_quota", true)
+	return c
+}
+
+func TestCodingPlanFundingCompensatesReservationRefundedBeforeSettle(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	ctx := codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "coding-refunded-before-settle", TokenUnlimited: true, OriginModelName: "claude-sonnet-4-5"}
+	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
+	_, err := model.SweepStaleCodingPlanReservations(0, 0)
+	require.NoError(t, err)
+	require.NoError(t, session.Settle(15))
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 15, reloaded.AmountUsed)
+	assert.True(t, session.settled)
+	assert.True(t, session.fundingSettled)
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", relayInfo.RequestId).First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusRefunded, reservation.Status)
+}
+
+func TestCodingPlanFundingCompensatesRefundedReservationOnZeroDelta(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	ctx := codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "coding-refunded-before-zero-settle", TokenUnlimited: true, OriginModelName: "claude-sonnet-4-5"}
+	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
+	_, err := model.SweepStaleCodingPlanReservations(0, 0)
+	require.NoError(t, err)
+	require.NoError(t, session.Settle(10))
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 10, reloaded.AmountUsed)
+	assert.True(t, session.settled)
+	assert.True(t, session.fundingSettled)
+}
+
+func TestCodingPlanReservationHeartbeatStopsAfterSettleAndRefund(t *testing.T) {
+	oldInterval := codingPlanReservationHeartbeatInterval
+	codingPlanReservationHeartbeatInterval = 20 * time.Millisecond
+	defer func() { codingPlanReservationHeartbeatInterval = oldInterval }()
+
+	user, sub := setupCodingPlanFundingTest(t)
+	ctx := codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "coding-heartbeat-settle", TokenUnlimited: true, OriginModelName: "claude-sonnet-4-5"}
+	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", relayInfo.RequestId).First(&reservation).Error)
+	initial := model.GetDBTimestamp() - 10
+	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", initial).Error)
+	require.Eventually(t, func() bool {
+		return model.DB.Where("request_id = ? AND status = ? AND updated_at > ?", relayInfo.RequestId, model.CodingReservationStatusReserved, initial).First(&reservation).Error == nil
+	}, time.Second, 10*time.Millisecond)
+	require.NoError(t, session.Settle(10))
+	require.NoError(t, model.DB.First(&reservation, reservation.Id).Error)
+	stopped := reservation.UpdatedAt
+	time.Sleep(70 * time.Millisecond)
+	require.NoError(t, model.DB.First(&reservation, reservation.Id).Error)
+	assert.Equal(t, stopped, reservation.UpdatedAt)
+
+	ctx = codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	refundInfo := *relayInfo
+	refundInfo.RequestId = "coding-heartbeat-refund"
+	session, apiErr = NewBillingSession(ctx, &refundInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	require.NoError(t, session.funding.Refund())
+	require.Eventually(t, func() bool {
+		return model.DB.Where("request_id = ?", relayInfo.RequestId).First(&reservation).Error == nil
+	}, time.Second, 10*time.Millisecond)
+	refundedAt := reservation.UpdatedAt
+	time.Sleep(70 * time.Millisecond)
+	require.NoError(t, model.DB.Where("request_id = ?", relayInfo.RequestId).First(&reservation).Error)
+	assert.Equal(t, refundedAt, reservation.UpdatedAt)
+}
+
+// 退款后结算且实际用量小于预扣额（负差额）：补偿必须按 preConsumed+delta 一次入账，不能被余额下限吞掉。
+func TestCodingPlanFundingCompensatesRefundedReservationWithNegativeDelta(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	ctx := codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "coding-refunded-before-negative-settle", TokenUnlimited: true, OriginModelName: "claude-sonnet-4-5"}
+	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
+	_, err := model.SweepStaleCodingPlanReservations(0, 0)
+	require.NoError(t, err)
+
+	// 预扣 10，实际用量 5：delta = -5；reaper 已回冲 10。
+	require.NoError(t, session.Settle(5))
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 5, reloaded.AmountUsed, "退款后负差额结算最终只能扣实际用量 5")
+	assert.True(t, session.settled)
+	assert.True(t, session.fundingSettled)
+}
+
+// Coding 令牌即使遇到 wallet_only 偏好与允许钱包回退的订阅，也必须走订阅预扣、不回退钱包。
+func TestNewBillingSessionCodingPlanTokenForcesSubscriptionFunding(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-req-1",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "wallet_only"},
+	}
+
+	// 对照：普通请求在 wallet_only 偏好下走钱包。
+	plainContext := codingPlanFundingContext()
+	walletSession, apiErr := NewBillingSession(plainContext, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, walletSession)
+	assert.Equal(t, BillingSourceWallet, walletSession.funding.Source())
+
+	// Coding 令牌：同一偏好下强制订阅预扣，并在订阅快照上累计 AmountUsed。
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	codingContext.Set(model.CodingPlanSubscriptionContextKey, sub)
+	codingRelayInfo := *relayInfo
+	codingRelayInfo.RequestId = "coding-plan-funding-req-2"
+	session, apiErr := NewBillingSession(codingContext, &codingRelayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	assert.Equal(t, BillingSourceSubscription, session.funding.Source())
+
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 10, reloaded.AmountUsed)
+	assert.EqualValues(t, 1000, reloaded.AmountTotal)
+
+	var record model.SubscriptionPreConsumeRecord
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-req-2").First(&record).Error)
+	assert.Equal(t, sub.Id, record.UserSubscriptionId)
+	assert.EqualValues(t, 10, record.PreConsumed)
+
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-req-2").First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusReserved, reservation.Status)
+
+	// 结算：实际用量比预扣多 5，窗口占用与 reservation 同步放大，并释放并发租约。
+	require.NoError(t, session.Settle(15))
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 15, reloaded.AmountUsed)
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-req-2").First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
+	assert.EqualValues(t, 15, reservation.SettledQuota)
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, leaseCount)
+}
+
+// 订阅额度耗尽时 Coding 令牌直接报错，不回落钱包（即使同一用户另有允许钱包回退的订阅）。
+func TestNewBillingSessionCodingPlanTokenDoesNotFallBackToWallet(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", sub.Id).
+		Updates(map[string]any{"amount_used": 995}).Error)
+
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	codingContext.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-req-3",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(codingContext, relayInfo, 10)
+	require.Nil(t, session)
+	require.NotNil(t, apiErr)
+	// 月额度不足现在返回稳定的 Coding 业务错误码（403），同样是客户端不可重试的拒绝语义。
+	assert.Equal(t, types.ErrorCode(codingplan.CodeMonthlyQuotaExhausted), apiErr.GetErrorCode())
+	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 995, reloaded.AmountUsed, "额度不足时不得扣减订阅")
+}
+
+// Coding 令牌缺少绑定订阅上下文时必须失败关闭，绝不落到通用订阅选择。
+func TestNewBillingSessionCodingPlanTokenWithoutBoundSubscriptionFailsClosed(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-req-4",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(codingContext, relayInfo, 10)
+	require.Nil(t, session)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, types.ErrorCode(codingplan.CodeSubscriptionMissing), apiErr.GetErrorCode())
+	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 0, reloaded.AmountUsed)
+}
+
+// Coding 预扣失败退款：月额度回冲、reservation 置 refunded、窗口与并发占用全部释放。
+func TestCodingPlanFundingRefundReleasesGateState(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	codingContext.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-refund-1",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(codingContext, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+
+	refundErr := session.funding.Refund()
+	require.NoError(t, refundErr)
+
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 0, reloaded.AmountUsed, "退款必须回冲月额度")
+
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-refund-1").First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusRefunded, reservation.Status)
+
+	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v1:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, window)
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, leaseCount)
+}
+
+// delta==0 的结算路径也必须把 reservation 置 settled 并释放并发租约。
+func TestCodingPlanFundingSettleWithoutDeltaReleasesLease(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	codingContext.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-settle-zero",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(codingContext, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+
+	require.NoError(t, session.Settle(10))
+
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-settle-zero").First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
+	assert.EqualValues(t, 10, reservation.SettledQuota)
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, leaseCount)
+}
+
+// delta==0 结算时若 reservation 清理失败，Settle 返回错误且不置 fundingSettled/settled，重试仍可完成结算。
+func TestCodingPlanFundingSettleWithoutDeltaRetriesAfterFinalizeFailure(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	codingContext.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-settle-retry",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(codingContext, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+
+	// 用已关闭的数据库连接模拟结算清理失败。
+	badDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	badSQL, err := badDB.DB()
+	require.NoError(t, err)
+	require.NoError(t, badSQL.Close())
+
+	originalDB := model.DB
+	model.DB = badDB
+	err = session.Settle(10)
+	model.DB = originalDB
+	require.Error(t, err, "结算清理失败必须返回错误")
+	assert.False(t, session.settled)
+	assert.False(t, session.fundingSettled)
+
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-settle-retry").First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusReserved, reservation.Status)
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, leaseCount, "清理失败时租约与 reservation 必须保留")
+
+	// 重试同一结算：成功落 settled 并释放租约。
+	require.NoError(t, session.Settle(10))
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-settle-retry").First(&reservation).Error)
+	assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
+	leaseCount, err = common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, leaseCount)
+}
+
+// 中途补扣时窗口/reservation 调整失败：回滚刚补扣的月额度并让请求失败，DB 与 Redis 不出现分叉。
+func TestCodingPlanFundingReserveRollsBackWhenWindowAdjustFails(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+
+	codingContext := codingPlanFundingContext()
+	codingContext.Set(model.CodingPlanTokenContextKey, 7)
+	codingContext.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          user.Id,
+		RequestId:       "coding-plan-funding-reserve-adjust-fail",
+		TokenUnlimited:  true,
+		OriginModelName: "claude-sonnet-4-5",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(codingContext, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+
+	// 关闭 Redis 客户端模拟窗口调整失败。
+	require.NoError(t, common.RDB.Close())
+
+	reserveErr := session.ReserveBeforeSubmit(20)
+	require.Error(t, reserveErr)
+	var reserveAPIErr *types.NewAPIError
+	require.ErrorAs(t, reserveErr, &reserveAPIErr)
+	assert.Equal(t, types.ErrorCode(codingplan.CodeGateUnavailable), reserveAPIErr.GetErrorCode())
+	assert.Equal(t, http.StatusServiceUnavailable, reserveAPIErr.StatusCode)
+
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+	assert.EqualValues(t, 10, reloaded.AmountUsed, "窗口调整失败必须回滚刚补扣的月额度")
+	var reservation model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-reserve-adjust-fail").First(&reservation).Error)
+	assert.EqualValues(t, 10, reservation.ReservedQuota)
+	assert.EqualValues(t, 10, reservation.Window5hReserved)
+	assert.EqualValues(t, 10, reservation.WindowWeekReserved)
+	assert.EqualValues(t, 0, session.extraReserved)
+}
+
+func codingFundingMatrixContext(sub *model.UserSubscription) *gin.Context {
+	ctx := codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	return ctx
+}
+
+// Coding 计费会话（预扣 / 结算 / 退款 / 中途补扣 / delta=0 结算）在三种数据库与真实或模拟 Redis 上的全链路验证。
+func TestCodingPlanFundingDatabaseMatrix(t *testing.T) {
+	dialects := []struct{ kind, dsnEnv string }{
+		{"sqlite", ""},
+		{"mysql", "TEST_MYSQL_DSN"},
+		{"postgres", "TEST_POSTGRES_DSN"},
+	}
+	for _, dialect := range dialects {
+		t.Run(dialect.kind, func(t *testing.T) {
+			dsn := ""
+			if dialect.dsnEnv != "" {
+				dsn = strings.TrimSpace(os.Getenv(dialect.dsnEnv))
+				if dsn == "" {
+					t.Skip(dialect.dsnEnv + " is not configured")
+				}
+			}
+			user, sub := setupCodingPlanFundingTestBackend(t, dialect.kind, dsn)
+
+			// 1) 预扣 10 并结算到 15。
+			relayInfo := &relaycommon.RelayInfo{
+				UserId:          user.Id,
+				RequestId:       "matrix-funding-1",
+				TokenUnlimited:  true,
+				OriginModelName: "claude-sonnet-4-5",
+				UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+			}
+			session, apiErr := NewBillingSession(codingFundingMatrixContext(sub), relayInfo, 10)
+			require.Nil(t, apiErr)
+			require.NotNil(t, session)
+			assert.Equal(t, BillingSourceSubscription, session.funding.Source())
+			usage, err := model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.NoError(t, err)
+			assert.EqualValues(t, 10, usage.Window5hUsed)
+			assert.EqualValues(t, 10, usage.WindowWeekUsed)
+			assert.Equal(t, 1, usage.ConcurrencyActive)
+
+			require.NoError(t, session.Settle(15))
+			var reloaded model.UserSubscription
+			require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+			assert.EqualValues(t, 15, reloaded.AmountUsed)
+			usage, err = model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.NoError(t, err)
+			assert.EqualValues(t, 15, usage.Window5hUsed)
+			assert.EqualValues(t, 15, usage.WindowWeekUsed)
+			assert.Equal(t, 0, usage.ConcurrencyActive)
+
+			// 2) 预扣 10 后退款：月额度回冲，窗口与并发释放。
+			refundInfo := &relaycommon.RelayInfo{
+				UserId:          user.Id,
+				RequestId:       "matrix-funding-2",
+				TokenUnlimited:  true,
+				OriginModelName: "claude-sonnet-4-5",
+				UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+			}
+			refundSession, apiErr := NewBillingSession(codingFundingMatrixContext(sub), refundInfo, 10)
+			require.Nil(t, apiErr)
+			require.NotNil(t, refundSession)
+			require.NoError(t, refundSession.funding.Refund())
+			reloaded = model.UserSubscription{}
+			require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+			assert.EqualValues(t, 15, reloaded.AmountUsed)
+			usage, err = model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.NoError(t, err)
+			assert.EqualValues(t, 15, usage.Window5hUsed)
+			assert.EqualValues(t, 15, usage.WindowWeekUsed)
+			assert.Equal(t, 0, usage.ConcurrencyActive)
+
+			// 3) 预扣 10 后中途补扣到 25，再以 delta=0 结算并释放租约。
+			reserveInfo := &relaycommon.RelayInfo{
+				UserId:          user.Id,
+				RequestId:       "matrix-funding-3",
+				TokenUnlimited:  true,
+				OriginModelName: "claude-sonnet-4-5",
+				UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+			}
+			reserveSession, apiErr := NewBillingSession(codingFundingMatrixContext(sub), reserveInfo, 10)
+			require.Nil(t, apiErr)
+			require.NotNil(t, reserveSession)
+			require.NoError(t, reserveSession.ReserveBeforeSubmit(25))
+
+			reloaded = model.UserSubscription{}
+			require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
+			assert.EqualValues(t, 40, reloaded.AmountUsed)
+			var reservation model.CodingPlanReservation
+			require.NoError(t, model.DB.Where("request_id = ?", "matrix-funding-3").First(&reservation).Error)
+			assert.Equal(t, model.CodingReservationStatusReserved, reservation.Status)
+			assert.EqualValues(t, 25, reservation.ReservedQuota)
+			usage, err = model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.NoError(t, err)
+			assert.EqualValues(t, 40, usage.Window5hUsed)
+			assert.EqualValues(t, 40, usage.WindowWeekUsed)
+			assert.Equal(t, 1, usage.ConcurrencyActive)
+
+			require.NoError(t, reserveSession.Settle(25))
+			reservation = model.CodingPlanReservation{}
+			require.NoError(t, model.DB.Where("request_id = ?", "matrix-funding-3").First(&reservation).Error)
+			assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
+			assert.EqualValues(t, 25, reservation.SettledQuota)
+			usage, err = model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.NoError(t, err)
+			assert.EqualValues(t, 40, usage.Window5hUsed)
+			assert.EqualValues(t, 40, usage.WindowWeekUsed)
+			assert.Equal(t, 0, usage.ConcurrencyActive)
+		})
+	}
+}
+
+func TestCodingPlanReservationHeartbeatRenewsConcurrencyLease(t *testing.T) {
+	oldInterval := codingPlanReservationHeartbeatInterval
+	codingPlanReservationHeartbeatInterval = 20 * time.Millisecond
+	defer func() { codingPlanReservationHeartbeatInterval = oldInterval }()
+
+	user, sub := setupCodingPlanFundingTest(t)
+	ctx := codingPlanFundingContext()
+	ctx.Set(model.CodingPlanTokenContextKey, 7)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+	relayInfo := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "coding-heartbeat-lease", TokenUnlimited: true, OriginModelName: "claude-sonnet-4-5"}
+	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+
+	// 并发租约短于长请求的执行时间：把租约改到过去，心跳必须把它续到未来。
+	leaseKey := "concurrency:v1:subscription:" + strconv.Itoa(sub.Id)
+	redisCtx := context.Background()
+	stale := time.Now().Add(-time.Minute).UnixMilli()
+	require.NoError(t, common.RDB.ZAdd(redisCtx, leaseKey, &redis.Z{Score: float64(stale), Member: relayInfo.RequestId}).Err())
+	require.Eventually(t, func() bool {
+		score, err := common.RDB.ZScore(redisCtx, leaseKey, relayInfo.RequestId).Result()
+		return err == nil && score > float64(time.Now().UnixMilli())
+	}, time.Second, 10*time.Millisecond, "心跳应把临近过期的并发租约续到未来")
+
+	require.NoError(t, session.Settle(10))
+	time.Sleep(70 * time.Millisecond)
+	_, err := common.RDB.ZScore(redisCtx, leaseKey, relayInfo.RequestId).Result()
+	assert.ErrorIs(t, err, redis.Nil, "结算释放租约后心跳不得复活")
+}
+
+func TestNewBillingSessionCodingPlanConcurrencyFailureReturnsRetryAfter(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", sub.Id).Update("coding_concurrency_limit", 1).Error)
+	sub.CodingConcurrencyLimit = 1
+
+	newSession := func(requestId string) (*BillingSession, *types.NewAPIError) {
+		ctx := codingPlanFundingContext()
+		ctx.Set(model.CodingPlanTokenContextKey, 7)
+		ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+		relayInfo := &relaycommon.RelayInfo{UserId: user.Id, RequestId: requestId, TokenUnlimited: true, OriginModelName: "claude-sonnet-4-5"}
+		return NewBillingSession(ctx, relayInfo, 10)
+	}
+
+	first, apiErr := newSession("coding-concurrency-first")
+	require.Nil(t, apiErr)
+	require.NotNil(t, first)
+
+	_, apiErr = newSession("coding-concurrency-second")
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusTooManyRequests, apiErr.StatusCode)
+	assert.Equal(t, types.ErrorCode(codingplan.CodeConcurrencyExhausted), apiErr.GetErrorCode())
+	var metadata map[string]string
+	require.NoError(t, json.Unmarshal(apiErr.Metadata, &metadata))
+	assert.Equal(t, "5", metadata["retry_after"])
+}

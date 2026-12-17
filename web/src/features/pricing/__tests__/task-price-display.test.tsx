@@ -14,14 +14,18 @@ import { DynamicPricingBreakdown } from '../components/dynamic-pricing-breakdown
 import { ModelCard } from '../components/model-card'
 import { ModelDetailsContent } from '../components/model-details'
 import { ModelPriceCell } from '../components/model-price-cell'
+/* APIDUO:pricing-usage:BEGIN */
 import { ASYNC_USAGE_SCHEMA } from '../lib/async-usage'
+/* APIDUO:pricing-usage:END */
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   hasSimpleTaskPricing,
   taskPriceLabel,
   taskEnumLabel,
   taskPricingConditions,
+  /* APIDUO:pricing-usage:BEGIN */
   taskTierConditions,
+  /* APIDUO:pricing-usage:END */
   taskUsageUnitLabel,
 } from '../lib/task-price-display'
 import type { PricingModel, BillingUsageSchema } from '../types'
@@ -333,6 +337,7 @@ it('labels even a single task price on model cards', async () => {
   expect(screen.getByText('生成歌曲单价')).toBeVisible()
 })
 
+/* APIDUO:pricing-usage:BEGIN */
 it('humanizes a numeric usage branch with its tier label and negated complement', () => {
   const expression =
     'u("factor") == 2 ? tier("720p", u("seconds") * 0.05) : tier("1080p", u("seconds") * 0.08)'
@@ -374,6 +379,8 @@ it('keeps a humanized usage threshold condition without its internal tier label'
     )
   ).toEqual(['Token 用量 > 0', 'Without Token 用量'])
 })
+
+/* APIDUO:pricing-usage:END */
 
 it('preserves condition tables, boolean states and additional charges', () => {
   render(

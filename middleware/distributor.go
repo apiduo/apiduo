@@ -98,6 +98,12 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		/* APIDUO:key-model-mapping:END */
+		/* APIDUO:coding-plan-gate:BEGIN */
+		// Coding Plan 令牌的模型白名单以订阅购买时快照为准，必须在选渠道与预扣之前拦截。
+		if !enforceCodingPlanModelGate(c, modelRequest.Model) {
+			return
+		}
+		/* APIDUO:coding-plan-gate:END */
 		_, pinned, _ := constraints.ResolvedPin()
 		if !pinned {
 			// Select a channel for the user

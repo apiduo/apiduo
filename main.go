@@ -180,6 +180,11 @@ func main() {
 	// Subscription quota reset task (daily/weekly/monthly/custom)
 	service.StartSubscriptionQuotaResetTask()
 
+	/* APIDUO:coding-plan-reaper:BEGIN */
+	// 回收进程崩溃/重启遗留的 reserved Coding Plan reservation，走退款路径冲回月额度并释放窗口/并发。
+	service.StartCodingPlanReservationReaperTask()
+	/* APIDUO:coding-plan-reaper:END */
+
 	/* APIDUO:growth:BEGIN */
 	// 增长运营的离线聚合。只读 quota_data 与 logs，写自己的派生表，
 	// 不参与转发路径，失败也只是数据不新鲜。

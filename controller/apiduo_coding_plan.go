@@ -1,0 +1,956 @@
+package controller
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+
+	"github.com/gin-gonic/gin"
+)
+
+// CodingPlanAdminView 是 Coding Plan 配置页看到的计划视图。
+//
+// 列表类字段（协议、模型前缀）解码为数组，配置页不必再解析 JSON 文本。
+type CodingPlanAdminView struct {
+	Id                     int      `json:"id"`
+	Title                  string   `json:"title"`
+	Subtitle               string   `json:"subtitle"`
+	PriceAmount            float64  `json:"price_amount"`
+	Currency               string   `json:"currency"`
+	TotalAmount            int64    `json:"total_amount"`
+	Enabled                bool     `json:"enabled"`
+	SortOrder              int      `json:"sort_order"`
+	CodingEnabled          bool     `json:"coding_enabled"`
+	CodingProtocols        []string `json:"coding_protocols"`
+	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit       int      `json:"coding_token_limit"`
+	// 两个滚动窗口的时长（秒）；0 值在视图里按默认 5h / 7d 展示。
+	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds"`
+	// 每次购买随订阅附带的重置次数。
+	CodingResetLimit int    `json:"coding_reset_limit"`
+	CodingVersion    string `json:"coding_version"`
+	// 销售与支付配置：编辑页一并维护，运营不必回到旧订阅管理页。
+	AllowBalancePay       bool   `json:"allow_balance_pay"`
+	StripePriceId         string `json:"stripe_price_id"`
+	CreemProductId        string `json:"creem_product_id"`
+	WaffoPancakeProductId string `json:"waffo_pancake_product_id"`
+	MaxPurchasePerUser    int    `json:"max_purchase_per_user"`
+	// 订阅时长（有效期）：month/day/year/hour/custom，配置页与旧订阅页均可维护。
+	DurationUnit  string `json:"duration_unit"`
+	DurationValue int    `json:"duration_value"`
+	CustomSeconds int64  `json:"custom_seconds"`
+	UpdatedAt     int64  `json:"updated_at"`
+}
+
+func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
+	shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+	return CodingPlanAdminView{
+		Id:                       plan.Id,
+		Title:                    plan.Title,
+		Subtitle:                 plan.Subtitle,
+		PriceAmount:              plan.PriceAmount,
+		Currency:                 plan.Currency,
+		TotalAmount:              plan.TotalAmount,
+		Enabled:                  plan.Enabled,
+		SortOrder:                plan.SortOrder,
+		CodingEnabled:            plan.CodingEnabled,
+		CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
+		CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
+		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
+		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
+		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
+		CodingTokenLimit:         plan.CodingTokenLimit,
+		CodingWindowShortSeconds: shortSeconds,
+		CodingWindowLongSeconds:  longSeconds,
+		CodingResetLimit:         plan.CodingResetLimit,
+		CodingVersion:            plan.CodingVersion,
+		AllowBalancePay:          plan.AllowBalancePay == nil || *plan.AllowBalancePay,
+		StripePriceId:            plan.StripePriceId,
+		CreemProductId:           plan.CreemProductId,
+		WaffoPancakeProductId:    plan.WaffoPancakeProductId,
+		MaxPurchasePerUser:       plan.MaxPurchasePerUser,
+		DurationUnit:             plan.DurationUnit,
+		DurationValue:            plan.DurationValue,
+		CustomSeconds:            plan.CustomSeconds,
+		UpdatedAt:                plan.UpdatedAt,
+	}
+}
+
+// validateCodingPlanConfig 校验计划行上的 Coding 配置（底层为 codingplan.Validate）。
+func validateCodingPlanConfig(plan *model.SubscriptionPlan) error {
+	return model.ValidateCodingPlanConfig(plan)
+}
+
+// validateCodingPlanForSale 校验计划是否满足「可作为在售 Coding 计划」的全部规则。
+//
+// 创建、编辑、启用与购买入口共用同一份口径：必须是 Coding 计划、价格与月额度大于 0、
+// 周窗口不超过月额度，且协议/模型前缀/5h 与周窗口/并发/令牌上限配置完整。
+func validateCodingPlanForSale(plan *model.SubscriptionPlan) error {
+	if plan == nil || !plan.CodingEnabled {
+		return common.NewMessage("Only Coding Plan plans can be enabled")
+	}
+	if plan.PriceAmount <= 0 {
+		return common.NewMessage("Coding Plan price must be greater than 0")
+	}
+	if plan.TotalAmount <= 0 {
+		return common.NewMessage("Coding Plan requires a monthly quota greater than 0")
+	}
+	if plan.CodingWindowWeekQuota > plan.TotalAmount {
+		return common.NewMessage("Coding Plan long window cannot exceed the monthly quota")
+	}
+	if err := validateCodingPlanConfig(plan); err != nil {
+		return common.NewMessage(err.Error())
+	}
+	return nil
+}
+
+// normalizeCodingPlanDuration 校验并规范化订阅时长。
+//
+// 与上游 calcPlanEndTime 的取值域一致：year/month/day/hour/custom；custom 使用 custom_seconds。
+func normalizeCodingPlanDuration(unit string, value int, customSeconds int64) (string, int, int64, error) {
+	unit = strings.TrimSpace(unit)
+	if unit == "" {
+		unit = model.SubscriptionDurationMonth
+	}
+	switch unit {
+	case model.SubscriptionDurationYear, model.SubscriptionDurationMonth, model.SubscriptionDurationDay, model.SubscriptionDurationHour:
+		if value <= 0 {
+			return "", 0, 0, common.NewMessage("Subscription duration must be greater than 0")
+		}
+		return unit, value, 0, nil
+	case model.SubscriptionDurationCustom:
+		if customSeconds <= 0 {
+			return "", 0, 0, common.NewMessage("Custom subscription duration must be greater than 0 seconds")
+		}
+		return unit, 0, customSeconds, nil
+	default:
+		return "", 0, 0, common.NewMessage("Invalid subscription duration unit")
+	}
+}
+
+// validateSubscriptionBindablePlan 校验管理端手工绑定订阅时计划是否可发放。
+//
+// 普通订阅退场后管理端只能发放配置完整的 Coding 计划；历史普通计划只保留存量排空，
+// 不能再通过管理端绑定/赠送接口新增。
+func validateSubscriptionBindablePlan(planId int) error {
+	plan, err := model.GetSubscriptionPlanById(planId)
+	if err != nil {
+		return err
+	}
+	if plan == nil || !plan.CodingEnabled {
+		return common.NewMessage("Legacy subscription plans cannot be bound to users")
+	}
+	if err := validateCodingPlanConfig(plan); err != nil {
+		return common.NewMessage(err.Error())
+	}
+	return nil
+}
+
+// newCodingPlanVersion 生成唯一的计划版本戳。
+//
+// 纳秒时间戳避免「同一秒连续保存」生成相同版本；保持 v 前缀兼容既有展示与测试。
+func newCodingPlanVersion() string {
+	return "v" + strconv.FormatInt(time.Now().UnixNano(), 10)
+}
+
+// subscriptionReturnPathForPlan 按订阅计划的类型选择支付回跳地址。
+//
+// Coding 计划订单回到控制台并携带结果标记（success/fail/pending）；历史普通
+// 计划订单继续回钱包页，避免旧订单的浏览器回跳落到已无人使用的页面结构。
+func subscriptionReturnPathForPlan(plan *model.SubscriptionPlan, status string) string {
+	if plan != nil && plan.CodingEnabled {
+		return paymentReturnPath("/coding-plan/console?pay=" + status)
+	}
+	return paymentReturnPath("/wallet?pay=" + status)
+}
+
+// subscriptionOrderReturnPath 按订单号反查计划后选择回跳地址。
+//
+// 订单号不存在（伪造请求或已被清理）或计划读取失败时一律回钱包页：
+// 回跳只是展示层路由，不参与支付状态判定。
+func subscriptionOrderReturnPath(tradeNo string, status string) string {
+	if model.DB != nil && tradeNo != "" {
+		if order := model.GetSubscriptionOrderByTradeNo(tradeNo); order != nil {
+			if plan, err := model.GetSubscriptionPlanById(order.PlanId); err == nil {
+				return subscriptionReturnPathForPlan(plan, status)
+			}
+		}
+	}
+	return paymentReturnPath("/wallet?pay=" + status)
+}
+
+// CodingPlanPublicView 是用户侧计划列表里的单档权益视图。
+//
+// 只包含购买前需要看到的权益字段：不含渠道池、成本、支付产品号等运营内部字段，
+// 白名单给出展示值，用户购买前能看到具体能用哪些协议与模型。
+type CodingPlanPublicView struct {
+	Id                       int      `json:"id"`
+	Title                    string   `json:"title"`
+	Subtitle                 string   `json:"subtitle"`
+	PriceAmount              float64  `json:"price_amount"`
+	Currency                 string   `json:"currency"`
+	TotalAmount              int64    `json:"total_amount"`
+	SortOrder                int      `json:"sort_order"`
+	CodingProtocols          []string `json:"coding_protocols"`
+	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit         int      `json:"coding_token_limit"`
+	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds  int64    `json:"coding_window_long_seconds"`
+	CodingResetLimit         int      `json:"coding_reset_limit"`
+	// 购买接线：只暴露「能不能用某种方式付」的布尔值与限购计数，
+	// 不暴露 provider 产品号、分组等内部字段。
+	AllowBalancePay      bool `json:"allow_balance_pay"`
+	SupportsStripe       bool `json:"supports_stripe"`
+	SupportsCreem        bool `json:"supports_creem"`
+	SupportsWaffoPancake bool `json:"supports_waffo_pancake"`
+	MaxPurchasePerUser   int  `json:"max_purchase_per_user"`
+	PurchasedCount       int  `json:"purchased_count"`
+	// 订阅时长，购买弹窗按计划显示有效期而不是写死一个固定周期。
+	DurationUnit  string `json:"duration_unit"`
+	DurationValue int    `json:"duration_value"`
+	CustomSeconds int64  `json:"custom_seconds"`
+}
+
+// CodingPlanCurrentView 是用户当前生效的 Coding Plan 订阅快照视图。
+//
+// 数据来自 UserSubscription（购买时快照），不是计划行的实时值：运营改计划
+// 不会改变已购用户的窗口与白名单，控制台展示也必须读快照。
+type CodingPlanCurrentView struct {
+	UserSubscriptionId     int      `json:"user_subscription_id"`
+	PlanId                 int      `json:"plan_id"`
+	PlanTitle              string   `json:"plan_title"`
+	Status                 string   `json:"status"`
+	AmountTotal            int64    `json:"amount_total"`
+	AmountUsed             int64    `json:"amount_used"`
+	StartTime              int64    `json:"start_time"`
+	EndTime                int64    `json:"end_time"`
+	CodingProtocols        []string `json:"coding_protocols"`
+	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit       int      `json:"coding_token_limit"`
+	CodingVersion          string   `json:"coding_version"`
+	// 窗口已用字段沿用历史命名：window_5h_used = 短窗已用，window_week_used = 长窗已用。
+	Window5hUsed   int64 `json:"window_5h_used"`
+	WindowWeekUsed int64 `json:"window_week_used"`
+	// 实际生效的窗口时长（秒）。
+	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds"`
+	ConcurrencyActive        int   `json:"concurrency_active"`
+	// 窗口用量重置次数（活动赠送或购买附带）。
+	ResetTotal     int   `json:"reset_total"`
+	ResetUsed      int   `json:"reset_used"`
+	ResetRemaining int   `json:"reset_remaining"`
+	LastResetAt    int64 `json:"last_reset_at"`
+}
+
+// UserListCodingPlans 返回在售的 Coding Plan 档位。
+//
+// 全局开关关闭、或支付合规条款未确认时返回空列表（enabled 仍是真实开关值）：
+// 关闭态下入口与在售列表都收口，与普通订阅 /api/subscription/plans 的口径一致。
+func UserListCodingPlans(c *gin.Context) {
+	enabled := model.IsCodingPlanEnabled()
+	plans := make([]CodingPlanPublicView, 0)
+	if enabled && operation_setting.IsPaymentComplianceConfirmed() {
+		var rows []model.SubscriptionPlan
+		if err := model.DB.Where("enabled = ? AND coding_enabled = ?", true, true).
+			Order("sort_order desc, id desc").
+			Find(&rows).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		userId := c.GetInt("id")
+		for _, plan := range rows {
+			purchased := 0
+			if userId > 0 {
+				if count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id); err == nil {
+					purchased = int(count)
+				}
+			}
+			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+			plans = append(plans, CodingPlanPublicView{
+				Id:                       plan.Id,
+				Title:                    plan.Title,
+				Subtitle:                 plan.Subtitle,
+				PriceAmount:              plan.PriceAmount,
+				Currency:                 plan.Currency,
+				TotalAmount:              plan.TotalAmount,
+				SortOrder:                plan.SortOrder,
+				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
+				CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
+				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
+				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
+				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
+				CodingTokenLimit:         plan.CodingTokenLimit,
+				CodingWindowShortSeconds: shortSeconds,
+				CodingWindowLongSeconds:  longSeconds,
+				CodingResetLimit:         plan.CodingResetLimit,
+				AllowBalancePay:          plan.AllowBalancePay == nil || *plan.AllowBalancePay,
+				SupportsStripe:           strings.TrimSpace(plan.StripePriceId) != "",
+				SupportsCreem:            strings.TrimSpace(plan.CreemProductId) != "",
+				SupportsWaffoPancake:     strings.TrimSpace(plan.WaffoPancakeProductId) != "",
+				MaxPurchasePerUser:       plan.MaxPurchasePerUser,
+				PurchasedCount:           purchased,
+				DurationUnit:             plan.DurationUnit,
+				DurationValue:            plan.DurationValue,
+				CustomSeconds:            plan.CustomSeconds,
+			})
+		}
+	}
+	common.ApiSuccess(c, gin.H{
+		"enabled":      enabled,
+		"display_name": model.GetCodingPlanDisplayName(),
+		"plans":        plans,
+	})
+}
+
+// buildCodingPlanCurrentView 把一条生效中的 Coding Plan 订阅快照转换为用户侧状态视图。
+//
+// 实时窗口/并发占用读取失败时降级为 0 并记日志，不影响其余快照字段返回。
+func buildCodingPlanCurrentView(sub *model.UserSubscription) CodingPlanCurrentView {
+	var plan model.SubscriptionPlan
+	title := ""
+	if err := model.DB.Select("title").Where("id = ?", sub.PlanId).First(&plan).Error; err == nil {
+		title = plan.Title
+	}
+	shortSeconds, longSeconds := sub.CodingWindowSeconds()
+	usage, usageErr := model.GetCodingPlanGateUsage(sub.Id, shortSeconds, longSeconds)
+	if usageErr != nil {
+		common.SysLog(common.LogText("failed to read Coding Plan gate usage for subscription %d: %s", sub.Id, usageErr.Error()))
+	}
+	return CodingPlanCurrentView{
+		UserSubscriptionId:       sub.Id,
+		PlanId:                   sub.PlanId,
+		PlanTitle:                title,
+		Status:                   sub.Status,
+		AmountTotal:              sub.AmountTotal,
+		AmountUsed:               sub.AmountUsed,
+		StartTime:                sub.StartTime,
+		EndTime:                  sub.EndTime,
+		CodingProtocols:          model.DecodeCodingStringList(sub.CodingProtocols),
+		CodingModelPrefixes:      model.DecodeCodingStringList(sub.CodingModelPrefixes),
+		CodingWindow5hQuota:      sub.CodingWindow5hQuota,
+		CodingWindowWeekQuota:    sub.CodingWindowWeekQuota,
+		CodingConcurrencyLimit:   sub.CodingConcurrencyLimit,
+		CodingTokenLimit:         sub.CodingTokenLimit,
+		CodingWindowShortSeconds: shortSeconds,
+		CodingWindowLongSeconds:  longSeconds,
+		CodingVersion:            sub.CodingVersion,
+		Window5hUsed:             usage.Window5hUsed,
+		WindowWeekUsed:           usage.WindowWeekUsed,
+		ConcurrencyActive:        usage.ConcurrencyActive,
+		ResetTotal:               sub.CodingResetTotal,
+		ResetUsed:                sub.CodingResetUsed,
+		ResetRemaining:           sub.CodingResetRemaining(),
+		LastResetAt:              sub.CodingLastResetAt,
+	}
+}
+
+// UserGetCodingPlanStatus 返回全局开关与当前用户生效中的 Coding Plan 订阅。
+//
+// subscriptions 为全部生效中的 Coding 订阅（按 end_time asc 排序，每条带各自实时窗口/并发占用）；
+// current 保留为第一条（无订阅时为 null）以兼容旧调用方。普通订阅不算。
+// 全局开关关闭时仍返回已有订阅，让已购用户能看到自己的订阅状态，但不再在售新档位。
+func UserGetCodingPlanStatus(c *gin.Context) {
+	userId := c.GetInt("id")
+	subs, err := model.GetActiveCodingUserSubscriptions(userId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	views := make([]CodingPlanCurrentView, 0, len(subs))
+	for i := range subs {
+		views = append(views, buildCodingPlanCurrentView(&subs[i]))
+	}
+	var current any
+	if len(views) > 0 {
+		current = views[0]
+	}
+	common.ApiSuccess(c, gin.H{
+		"enabled":       model.IsCodingPlanEnabled(),
+		"display_name":  model.GetCodingPlanDisplayName(),
+		"current":       current,
+		"subscriptions": views,
+	})
+}
+
+// CodingPlanTokenView 是用户侧专用令牌视图。
+//
+// 令牌明文只在创建成功响应里出现一次（plaintext 字段）；列表、更新、吊销响应不含明文。
+// status 叠加过期判定（active + 已过期 → expired），不改写库里的状态。
+type CodingPlanTokenView struct {
+	Id                 int      `json:"id"`
+	UserSubscriptionId int      `json:"user_subscription_id"`
+	Name               string   `json:"name"`
+	TokenPrefix        string   `json:"token_prefix"`
+	Protocols          []string `json:"protocols"`
+	Status             string   `json:"status"`
+	ExpiresAt          int64    `json:"expires_at"`
+	RevokedAt          int64    `json:"revoked_at"`
+	LastUsedAt         int64    `json:"last_used_at"`
+	CreatedAt          int64    `json:"created_at"`
+	UpdatedAt          int64    `json:"updated_at"`
+	Plaintext          string   `json:"plaintext,omitempty"`
+}
+
+func codingPlanTokenView(token *model.CodingPlanToken) CodingPlanTokenView {
+	now := common.GetTimestamp()
+	return CodingPlanTokenView{
+		Id:                 token.Id,
+		UserSubscriptionId: token.UserSubscriptionId,
+		Name:               token.Name,
+		TokenPrefix:        token.TokenPrefix,
+		Protocols:          model.DecodeCodingStringList(token.Protocols),
+		Status:             model.EffectiveCodingPlanTokenStatus(token, now),
+		ExpiresAt:          token.ExpiresAt,
+		RevokedAt:          token.RevokedAt,
+		LastUsedAt:         token.LastUsedAt,
+		CreatedAt:          token.CreatedAt,
+		UpdatedAt:          token.UpdatedAt,
+	}
+}
+
+func codingPlanTokenError(c *gin.Context, err error) {
+	if errors.Is(err, model.ErrCodingPlanTokenNotFound) {
+		common.ApiErrorT(c, "Coding Plan token not found")
+		return
+	}
+	common.ApiError(c, err)
+}
+
+// UserListCodingPlanTokens 列出当前用户名下的全部 Coding Plan 专用令牌（只给掩码前缀）。
+func UserListCodingPlanTokens(c *gin.Context) {
+	tokens, err := model.ListCodingPlanTokensByUser(c.GetInt("id"))
+	if err != nil {
+		codingPlanTokenError(c, err)
+		return
+	}
+	views := make([]CodingPlanTokenView, 0, len(tokens))
+	for i := range tokens {
+		views = append(views, codingPlanTokenView(&tokens[i]))
+	}
+	common.ApiSuccess(c, gin.H{"tokens": views})
+}
+
+type createCodingPlanTokenRequest struct {
+	SubscriptionId int      `json:"subscription_id"`
+	Name           string   `json:"name"`
+	ExpiresAt      int64    `json:"expires_at"`
+	Protocols      []string `json:"protocols"`
+}
+
+// UserCreateCodingPlanToken 为生效中的 Coding Plan 订阅创建专用令牌。
+//
+// 明文（sk-coding-*）只在本次响应里返回，之后任何接口都只给掩码前缀。
+func UserCreateCodingPlanToken(c *gin.Context) {
+	var req createCodingPlanTokenRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	token, plaintext, err := model.CreateCodingPlanToken(
+		c.GetInt("id"), req.SubscriptionId, req.Name, req.ExpiresAt, req.Protocols,
+	)
+	if err != nil {
+		codingPlanTokenError(c, err)
+		return
+	}
+	view := codingPlanTokenView(token)
+	view.Plaintext = plaintext
+	common.ApiSuccess(c, view)
+}
+
+type updateCodingPlanTokenRequest struct {
+	Name      *string   `json:"name"`
+	ExpiresAt *int64    `json:"expires_at"`
+	Protocols *[]string `json:"protocols"`
+	Status    *string   `json:"status"`
+}
+
+// UserUpdateCodingPlanToken 修改令牌名称、过期时间、协议范围（不得超出订阅协议白名单）或暂停/恢复。
+func UserUpdateCodingPlanToken(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid ID")
+		return
+	}
+	var req updateCodingPlanTokenRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	updated, err := model.UpdateCodingPlanToken(c.GetInt("id"), id, model.CodingPlanTokenPatch{
+		Name:      req.Name,
+		ExpiresAt: req.ExpiresAt,
+		Protocols: req.Protocols,
+		Status:    req.Status,
+	})
+	if err != nil {
+		codingPlanTokenError(c, err)
+		return
+	}
+	common.ApiSuccess(c, codingPlanTokenView(updated))
+}
+
+// UserRevokeCodingPlanToken 吊销令牌；重复吊销幂等。
+func UserRevokeCodingPlanToken(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid ID")
+		return
+	}
+	updated, err := model.RevokeCodingPlanToken(c.GetInt("id"), id)
+	if err != nil {
+		codingPlanTokenError(c, err)
+		return
+	}
+	common.ApiSuccess(c, codingPlanTokenView(updated))
+}
+
+// UserResetCodingPlanSubscription 消耗一次重置次数，清空指定 Coding 订阅的短窗/长窗已用占用。
+//
+// 只作用于当前用户名下生效中的订阅；不重置月额度，月额度仍按实际消耗记账。
+func UserResetCodingPlanSubscription(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid ID")
+		return
+	}
+	updated, err := model.ApplyCodingPlanReset(c.GetInt("id"), id)
+	if err != nil {
+		var gateErr *model.CodingPlanGateError
+		if errors.As(err, &gateErr) {
+			common.ApiErrorStatus(c, http.StatusOK, errors.New(gateErr.Message), gin.H{"code": gateErr.Code})
+			return
+		}
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, buildCodingPlanCurrentView(updated))
+}
+
+// AdminListCodingPlans 返回全部订阅计划及其 Coding Plan 配置与全局开关。
+//
+// 配置页按订阅计划逐条编辑 Coding 字段：普通订阅计划也在列表里（CodingEnabled=false），
+// 运营可以直接把已有的月度计划启用为 Coding Plan。
+func AdminListCodingPlans(c *gin.Context) {
+	var plans []model.SubscriptionPlan
+	if err := model.DB.Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	views := make([]CodingPlanAdminView, 0, len(plans))
+	for _, plan := range plans {
+		views = append(views, codingPlanAdminView(plan))
+	}
+	common.ApiSuccess(c, gin.H{
+		"enabled":          model.IsCodingPlanEnabled(),
+		"display_name":     model.GetCodingPlanDisplayName(),
+		"protocol_options": codingplan.AllProtocols,
+		"plans":            views,
+	})
+}
+
+type updateCodingPlanSettingsRequest struct {
+	Enabled     *bool   `json:"enabled"`
+	DisplayName *string `json:"display_name"`
+}
+
+// AdminUpdateCodingPlanSettings 开关 Coding Plan 与设置对外显示名（默认 Token Plan）。
+//
+// 两个字段都可单独提交；同时省略视为无效请求。关闭开关时预扣与普通订阅完全等价。
+func AdminUpdateCodingPlanSettings(c *gin.Context) {
+	if !requirePaymentCompliance(c) {
+		return
+	}
+	var req updateCodingPlanSettingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Enabled != nil {
+		if err := model.SetCodingPlanEnabled(*req.Enabled); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	if req.DisplayName != nil {
+		if err := model.SetCodingPlanDisplayName(*req.DisplayName); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	common.ApiSuccess(c, gin.H{
+		"enabled":      model.IsCodingPlanEnabled(),
+		"display_name": model.GetCodingPlanDisplayName(),
+	})
+}
+
+type updateCodingPlanRequest struct {
+	Title                  string   `json:"title"`
+	Subtitle               string   `json:"subtitle"`
+	PriceAmount            float64  `json:"price_amount"`
+	TotalAmount            int64    `json:"total_amount"`
+	CodingEnabled          bool     `json:"coding_enabled"`
+	CodingProtocols        []string `json:"coding_protocols"`
+	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit       int      `json:"coding_token_limit"`
+	// 以下为销售配置；Enabled 省略时保持库中当前上架状态。
+	Enabled               *bool  `json:"enabled"`
+	SortOrder             int    `json:"sort_order"`
+	AllowBalancePay       *bool  `json:"allow_balance_pay"`
+	StripePriceId         string `json:"stripe_price_id"`
+	CreemProductId        string `json:"creem_product_id"`
+	WaffoPancakeProductId string `json:"waffo_pancake_product_id"`
+	MaxPurchasePerUser    int    `json:"max_purchase_per_user"`
+	// 订阅时长：省略时保持库中原值（兼容旧调用方）。
+	DurationUnit  *string `json:"duration_unit"`
+	DurationValue *int    `json:"duration_value"`
+	CustomSeconds *int64  `json:"custom_seconds"`
+	// 窗口时长与重置次数：省略时保持库中原值；0 值明确拒绝，不静默回落默认。
+	CodingWindowShortSeconds *int64 `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds  *int64 `json:"coding_window_long_seconds"`
+	CodingResetLimit         *int   `json:"coding_reset_limit"`
+}
+
+// AdminCreateCodingPlan 在 Coding 配置页新建一个草稿计划。
+//
+// 草稿默认未上架、未启用 Coding（coding_enabled=false），运营在配置页补齐价格、额度、
+// 协议与模型白名单后开启 Coding 与上架开关；不再需要先到旧订阅管理页建草稿。
+func AdminCreateCodingPlan(c *gin.Context) {
+	if !requirePaymentCompliance(c) {
+		return
+	}
+	var req struct {
+		Title         string `json:"title"`
+		DurationUnit  string `json:"duration_unit"`
+		DurationValue int    `json:"duration_value"`
+		CustomSeconds int64  `json:"custom_seconds"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		common.ApiErrorT(c, "Subscription plan title cannot be empty")
+		return
+	}
+	if len([]rune(title)) > 128 {
+		common.ApiErrorT(c, "Subscription plan title must be 128 characters or fewer")
+		return
+	}
+	durationValue := req.DurationValue
+	if strings.TrimSpace(req.DurationUnit) == "" && durationValue == 0 {
+		durationValue = 1
+	}
+	durationUnit, durationValue, customSeconds, err := normalizeCodingPlanDuration(req.DurationUnit, durationValue, req.CustomSeconds)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	now := common.GetTimestamp()
+	plan := model.SubscriptionPlan{
+		Title:                    title,
+		Currency:                 "USD",
+		DurationUnit:             durationUnit,
+		DurationValue:            durationValue,
+		CustomSeconds:            customSeconds,
+		Enabled:                  false,
+		AllowBalancePay:          common.GetPointer(true),
+		AllowWalletOverflow:      common.GetPointer(true),
+		QuotaResetPeriod:         model.SubscriptionResetNever,
+		CodingEnabled:            false,
+		CodingProtocols:          model.EncodeCodingStringList([]string{}),
+		CodingModelPrefixes:      model.EncodeCodingStringList([]string{}),
+		CodingWindowShortSeconds: codingplan.DefaultWindowShortSeconds,
+		CodingWindowLongSeconds:  codingplan.DefaultWindowLongSeconds,
+		CodingVersion:            newCodingPlanVersion(),
+		UpdatedAt:                now,
+	}
+	if err := model.DB.Create(&plan).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	// enabled 列带 default:true，GORM 会忽略 false 零值；草稿需要在创建后显式落盘为 false。
+	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", plan.Id).Updates(map[string]any{
+		"enabled":                     false,
+		"coding_protocols":            plan.CodingProtocols,
+		"coding_model_prefixes":       plan.CodingModelPrefixes,
+		"coding_window_short_seconds": plan.CodingWindowShortSeconds,
+		"coding_window_long_seconds":  plan.CodingWindowLongSeconds,
+	}).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	if err := model.DB.Where("id = ?", plan.Id).First(&plan).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, codingPlanAdminView(plan))
+}
+
+// AdminUpdateCodingPlan 保存某个订阅计划的 Coding Plan 配置与销售配置。
+//
+// 保存只影响之后的购买：已购订阅在 UserSubscription 上持有购买时快照，不随计划变化。
+// Coding Plan 启用时强制 allow_wallet_overflow=false（额度用尽即停，不回退钱包）。
+// 历史非 Coding 草稿不能被上架；关闭 Coding 开关时同时下架，避免出现「已启用但不是 Coding」的计划。
+func AdminUpdateCodingPlan(c *gin.Context) {
+	if !requirePaymentCompliance(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid ID")
+		return
+	}
+	var req updateCodingPlanRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		common.ApiErrorT(c, "Subscription plan title cannot be empty")
+		return
+	}
+	if len([]rune(title)) > 128 {
+		common.ApiErrorT(c, "Subscription plan title must be 128 characters or fewer")
+		return
+	}
+	if req.PriceAmount < 0 {
+		common.ApiErrorT(c, "Price cannot be negative")
+		return
+	}
+	if req.PriceAmount > 9999 {
+		common.ApiErrorT(c, "Price cannot exceed 9999")
+		return
+	}
+	if req.TotalAmount < 0 {
+		common.ApiErrorT(c, "Total quota cannot be negative")
+		return
+	}
+	if req.MaxPurchasePerUser < 0 {
+		common.ApiErrorT(c, "Purchase limit cannot be negative")
+		return
+	}
+	subtitle := strings.TrimSpace(req.Subtitle)
+	if len([]rune(subtitle)) > 256 {
+		common.ApiErrorT(c, "Subscription plan subtitle must be 256 characters or fewer")
+		return
+	}
+	stripePriceId := strings.TrimSpace(req.StripePriceId)
+	creemProductId := strings.TrimSpace(req.CreemProductId)
+	waffoPancakeProductId := strings.TrimSpace(req.WaffoPancakeProductId)
+
+	if req.CodingWindowShortSeconds != nil && *req.CodingWindowShortSeconds <= 0 {
+		common.ApiErrorT(c, "Window duration must be greater than 0")
+		return
+	}
+	if req.CodingWindowLongSeconds != nil && *req.CodingWindowLongSeconds <= 0 {
+		common.ApiErrorT(c, "Window duration must be greater than 0")
+		return
+	}
+
+	var plan model.SubscriptionPlan
+	if err := model.DB.Where("id = ?", id).First(&plan).Error; err != nil {
+		common.ApiErrorT(c, "Subscription plan not found")
+		return
+	}
+
+	// 窗口时长与重置次数：省略时沿用库中已生效值（脏值先按有效值收敛），显式传入则按规则校验。
+	shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+	if req.CodingWindowShortSeconds != nil {
+		shortSeconds = *req.CodingWindowShortSeconds
+	}
+	if req.CodingWindowLongSeconds != nil {
+		longSeconds = *req.CodingWindowLongSeconds
+	}
+	resetLimit := plan.CodingResetLimit
+	if req.CodingResetLimit != nil {
+		resetLimit = *req.CodingResetLimit
+	}
+
+	cfg := codingplan.Normalize(codingplan.Config{
+		Enabled:            req.CodingEnabled,
+		Protocols:          req.CodingProtocols,
+		ModelPrefixes:      req.CodingModelPrefixes,
+		Window5hQuota:      req.CodingWindow5hQuota,
+		WindowWeekQuota:    req.CodingWindowWeekQuota,
+		WindowShortSeconds: shortSeconds,
+		WindowLongSeconds:  longSeconds,
+		Concurrency:        req.CodingConcurrencyLimit,
+		TokenLimit:         req.CodingTokenLimit,
+		ResetLimit:         resetLimit,
+	})
+	if err := codingplan.Validate(cfg); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if cfg.Enabled && req.PriceAmount <= 0 {
+		common.ApiErrorT(c, "Coding Plan price must be greater than 0")
+		return
+	}
+	if cfg.Enabled && req.TotalAmount <= 0 {
+		common.ApiErrorT(c, "Coding Plan requires a monthly quota greater than 0")
+		return
+	}
+	if cfg.Enabled && cfg.WindowWeekQuota > req.TotalAmount {
+		common.ApiErrorT(c, "Coding Plan long window cannot exceed the monthly quota")
+		return
+	}
+
+	enabled := plan.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	if !cfg.Enabled {
+		if req.Enabled != nil && *req.Enabled {
+			common.ApiErrorT(c, "Only Coding Plan plans can be enabled")
+			return
+		}
+		// 关闭 Coding 开关的计划不能保持上架状态。
+		enabled = false
+	}
+
+	// 有效期：请求未传时保持库中原值；传入时按上游同一取值域校验。
+	durationUnit := plan.DurationUnit
+	durationValue := plan.DurationValue
+	customSeconds := plan.CustomSeconds
+	if strings.TrimSpace(durationUnit) == "" {
+		durationUnit = model.SubscriptionDurationMonth
+		if durationValue <= 0 {
+			durationValue = 1
+		}
+	}
+	if req.DurationUnit != nil {
+		durationUnit = *req.DurationUnit
+	}
+	if req.DurationValue != nil {
+		durationValue = *req.DurationValue
+	}
+	if req.CustomSeconds != nil {
+		customSeconds = *req.CustomSeconds
+	}
+	if req.DurationUnit != nil || req.DurationValue != nil || req.CustomSeconds != nil {
+		var err error
+		durationUnit, durationValue, customSeconds, err = normalizeCodingPlanDuration(durationUnit, durationValue, customSeconds)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+
+	now := common.GetTimestamp()
+	updateMap := map[string]any{
+		"title":                       title,
+		"duration_unit":               durationUnit,
+		"duration_value":              durationValue,
+		"custom_seconds":              customSeconds,
+		"subtitle":                    subtitle,
+		"price_amount":                req.PriceAmount,
+		"total_amount":                req.TotalAmount,
+		"enabled":                     enabled,
+		"sort_order":                  req.SortOrder,
+		"max_purchase_per_user":       req.MaxPurchasePerUser,
+		"stripe_price_id":             stripePriceId,
+		"creem_product_id":            creemProductId,
+		"waffo_pancake_product_id":    waffoPancakeProductId,
+		"coding_enabled":              cfg.Enabled,
+		"coding_protocols":            model.EncodeCodingStringList(cfg.Protocols),
+		"coding_model_prefixes":       model.EncodeCodingStringList(cfg.ModelPrefixes),
+		"coding_window_5h_quota":      cfg.Window5hQuota,
+		"coding_window_week_quota":    cfg.WindowWeekQuota,
+		"coding_window_short_seconds": cfg.WindowShortSeconds,
+		"coding_window_long_seconds":  cfg.WindowLongSeconds,
+		"coding_reset_limit":          cfg.ResetLimit,
+		"coding_concurrency_limit":    cfg.Concurrency,
+		"coding_token_limit":          cfg.TokenLimit,
+		"coding_version":              newCodingPlanVersion(),
+		"updated_at":                  now,
+	}
+	if req.AllowBalancePay != nil {
+		updateMap["allow_balance_pay"] = *req.AllowBalancePay
+	}
+	if cfg.Enabled {
+		// 产品规则：Coding Plan 固定不回退钱包，也不使用 UpgradeGroup 修改用户全局分组。
+		updateMap["allow_wallet_overflow"] = false
+		updateMap["upgrade_group"] = ""
+		updateMap["downgrade_group"] = ""
+	} else {
+		// 关闭 Coding 时恢复普通订阅默认行为，避免残留 allow_wallet_overflow=false。
+		updateMap["allow_wallet_overflow"] = true
+	}
+	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Updates(updateMap).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.InvalidateSubscriptionPlanCache(id)
+
+	if err := model.DB.Where("id = ?", id).First(&plan).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, codingPlanAdminView(plan))
+}
+
+type adminGrantCodingPlanResetsRequest struct {
+	Count int `json:"count"`
+}
+
+// AdminGrantCodingPlanResets 给指定 Coding 订阅追加窗口重置次数（活动赠送/客服补偿）。
+func AdminGrantCodingPlanResets(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid ID")
+		return
+	}
+	var req adminGrantCodingPlanResetsRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.Count <= 0 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	updated, err := model.GrantCodingPlanResets(id, req.Count)
+	if err != nil {
+		var gateErr *model.CodingPlanGateError
+		if errors.As(err, &gateErr) {
+			common.ApiErrorStatus(c, http.StatusOK, errors.New(gateErr.Message), gin.H{"code": gateErr.Code})
+			return
+		}
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAudit(c, "coding_plan.reset_grant", map[string]any{
+		"target_user_id":       updated.UserId,
+		"user_subscription_id": updated.Id,
+		"count":                req.Count,
+		"reset_total":          updated.CodingResetTotal,
+		"reset_used":           updated.CodingResetUsed,
+	})
+	common.ApiSuccess(c, gin.H{
+		"user_subscription_id": updated.Id,
+		"reset_total":          updated.CodingResetTotal,
+		"reset_used":           updated.CodingResetUsed,
+		"reset_remaining":      updated.CodingResetRemaining(),
+	})
+}

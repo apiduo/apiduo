@@ -160,6 +160,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				newAPIError.StatusCode = catalogStatus
 			}
 			/* APIDUO:remap-hardening:END */
+			/* APIDUO:coding-plan-retry-after:BEGIN */
+			applyCodingPlanRetryAfterHeader(c, newAPIError)
+			/* APIDUO:coding-plan-retry-after:END */
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
 				writeRelayStreamError(c, relayFormat, newAPIError)

@@ -1,0 +1,425 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  createCodingPlanDraft,
+  getCodingPlanAdminConfig,
+  updateCodingPlanAdmin,
+  updateCodingPlanSettings,
+} from '../../api'
+import type { CodingPlanAdminPayload, CodingPlanView } from '../../types'
+import { CodingPlanSettingsSection } from '../coding-plan-settings-section'
+
+vi.mock('../../api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api')>()
+  return {
+    ...actual,
+    createCodingPlanDraft: vi.fn(),
+    getCodingPlanAdminConfig: vi.fn(),
+    updateCodingPlanAdmin: vi.fn(),
+    updateCodingPlanSettings: vi.fn(),
+  }
+})
+
+function makePlan(overrides: Partial<CodingPlanView> = {}): CodingPlanView {
+  return {
+    id: 1,
+    title: 'Pro',
+    subtitle: '',
+    price_amount: 99,
+    currency: 'USD',
+    total_amount: 60000000,
+    enabled: true,
+    sort_order: 0,
+    coding_enabled: true,
+    coding_protocols: ['/v1/messages', '/v1/responses'],
+    coding_model_prefixes: ['claude-sonnet-*', 'codex*'],
+    coding_window_5h_quota: 6000000,
+    coding_window_week_quota: 22500000,
+    coding_window_short_seconds: 18000,
+    coding_window_long_seconds: 604800,
+    coding_reset_limit: 0,
+    coding_concurrency_limit: 4,
+    coding_token_limit: 4,
+    coding_version: 'v1',
+    allow_balance_pay: true,
+    stripe_price_id: '',
+    creem_product_id: '',
+    waffo_pancake_product_id: '',
+    max_purchase_per_user: 0,
+    duration_unit: 'month',
+    duration_value: 1,
+    custom_seconds: 0,
+    updated_at: 0,
+    ...overrides,
+  }
+}
+
+function makePayload(
+  overrides: Partial<CodingPlanAdminPayload> = {}
+): CodingPlanAdminPayload {
+  return {
+    enabled: false,
+    display_name: 'Token Plan',
+    protocol_options: ['/v1/messages', '/v1/responses', '/v1/chat/completions'],
+    plans: [makePlan()],
+    ...overrides,
+  }
+}
+
+function renderSection(payload: CodingPlanAdminPayload = makePayload()) {
+  vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(payload)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <CodingPlanSettingsSection />
+    </QueryClientProvider>
+  )
+}
+
+beforeEach(() => {
+  vi.mocked(createCodingPlanDraft).mockReset()
+  vi.mocked(getCodingPlanAdminConfig).mockReset()
+  vi.mocked(updateCodingPlanAdmin).mockReset()
+  vi.mocked(updateCodingPlanSettings).mockReset()
+})
+
+describe('CodingPlanSettingsSection', () => {
+  it('shows the selected plan fields from the server', async () => {
+    renderSection()
+
+    expect(await screen.findByDisplayValue('Pro')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Monthly price/)).toHaveValue(99)
+    expect(screen.getByLabelText('Monthly quota')).toHaveValue(120)
+    expect(screen.getByLabelText(/^Short window quota/)).toHaveValue(12)
+    expect(screen.getByLabelText(/^Long window quota/)).toHaveValue(45)
+    expect(
+      screen.getByText(
+        'Quota fields use the display currency and are converted to internal quota units on save.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Concurrency limit')).toHaveValue(4)
+    expect(screen.getByLabelText('Token limit')).toHaveValue(4)
+    expect(screen.getByLabelText('Model prefix allowlist')).toHaveValue(
+      'claude-sonnet-*\ncodex*'
+    )
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  })
+
+  it('toggles the global Coding Plan switch', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: true,
+      display_name: 'Token Plan',
+    })
+    renderSection()
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'Enable Coding Plan',
+    })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({ enabled: true })
+    )
+  })
+
+  it('saves normalized fields of the edited plan', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+      makePlan({
+        coding_model_prefixes: ['claude-sonnet-*', 'codex*', 'glm-4*'],
+      })
+    )
+    renderSection()
+
+    const prefixes = await screen.findByLabelText('Model prefix allowlist')
+    await user.clear(prefixes)
+    await user.type(prefixes, 'Claude-Sonnet-*\ncodex*\n\n glm-4* ')
+    const window = screen.getByLabelText(/^Short window quota/)
+    await user.clear(window)
+    await user.type(window, '10')
+
+    const save = screen.getByRole('button', { name: 'Save Changes' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(1, {
+        title: 'Pro',
+        subtitle: '',
+        price_amount: 99,
+        total_amount: 60000000,
+        enabled: true,
+        sort_order: 0,
+        coding_enabled: true,
+        coding_protocols: ['/v1/messages', '/v1/responses'],
+        coding_model_prefixes: ['claude-sonnet-*', 'codex*', 'glm-4*'],
+        coding_window_5h_quota: 5000000,
+        coding_window_week_quota: 22500000,
+        coding_window_short_seconds: 18000,
+        coding_window_long_seconds: 604800,
+        coding_reset_limit: 0,
+        coding_concurrency_limit: 4,
+        coding_token_limit: 4,
+        allow_balance_pay: true,
+        stripe_price_id: '',
+        creem_product_id: '',
+        waffo_pancake_product_id: '',
+        max_purchase_per_user: 0,
+        duration_unit: 'month',
+        duration_value: 1,
+        custom_seconds: 0,
+      })
+    )
+  })
+
+  it('blocks saving with inline errors when validation fails', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    const prefixes = await screen.findByLabelText('Model prefix allowlist')
+    await user.clear(prefixes)
+
+    expect(
+      screen.getByText(/At least one model prefix is required/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+    expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
+  })
+
+  it('explains the empty state when no plans exist', async () => {
+    renderSection(makePayload({ plans: [] }))
+    expect(
+      await screen.findByText(
+        'No subscription plans yet. Create one here to start configuring a Coding Plan.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('creates a draft plan and selects it', async () => {
+    const user = userEvent.setup()
+    const created = makePlan({
+      id: 9,
+      title: 'Team',
+      enabled: false,
+      coding_enabled: false,
+      coding_protocols: [],
+      coding_model_prefixes: [],
+      coding_window_5h_quota: 0,
+      coding_window_week_quota: 0,
+      coding_concurrency_limit: 0,
+      coding_token_limit: 0,
+    })
+    vi.mocked(createCodingPlanDraft).mockResolvedValue(created)
+    renderSection()
+    vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
+      makePayload({ plans: [created, makePlan()] })
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'New plan' }))
+    const titleInput = await screen.findByLabelText('Plan title')
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeDisabled()
+    await user.type(titleInput, 'Team')
+    await user.click(screen.getByRole('button', { name: 'Create draft' }))
+
+    await waitFor(() =>
+      expect(createCodingPlanDraft).toHaveBeenCalledWith({ title: 'Team' })
+    )
+    expect(await screen.findByDisplayValue('Team')).toBeInTheDocument()
+  })
+
+  it('saves sale and payment fields', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanAdmin).mockResolvedValue(makePlan())
+    renderSection()
+
+    const subtitle = await screen.findByLabelText('Subtitle')
+    await user.type(subtitle, ' For heavy usage ')
+    const maxPurchase = screen.getByLabelText('Max purchases per user')
+    await user.clear(maxPurchase)
+    await user.type(maxPurchase, '2')
+    await user.click(
+      screen.getByRole('switch', { name: 'Allow balance payment' })
+    )
+    await user.type(screen.getByLabelText('Stripe price ID'), ' price_123 ')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          subtitle: 'For heavy usage',
+          max_purchase_per_user: 2,
+          allow_balance_pay: false,
+          stripe_price_id: 'price_123',
+          enabled: true,
+        })
+      )
+    )
+  })
+
+  it('blocks putting a non-coding draft on sale', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({
+        plans: [
+          makePlan({
+            coding_enabled: false,
+            enabled: false,
+            coding_protocols: [],
+            coding_model_prefixes: [],
+            coding_window_5h_quota: 0,
+            coding_window_week_quota: 0,
+            coding_concurrency_limit: 0,
+            coding_token_limit: 0,
+          }),
+        ],
+      })
+    )
+
+    const saleSwitch = await screen.findByRole('switch', { name: 'On sale' })
+    await user.click(saleSwitch)
+    expect(
+      screen.getByText(/Only Coding Plan plans can be enabled/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  })
+
+  it('edits subscription duration unit and value', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+      makePlan({ duration_unit: 'day', duration_value: 7 })
+    )
+    renderSection()
+
+    const unitSelect = await screen.findByLabelText('Subscription duration')
+    await user.selectOptions(unitSelect, 'day')
+    const value = screen.getByLabelText('Duration')
+    await user.clear(value)
+    await user.type(value, '7')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          duration_unit: 'day',
+          duration_value: 7,
+          custom_seconds: 0,
+        })
+      )
+    )
+  })
+
+  it('supports custom duration in seconds', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({ plans: [makePlan({ duration_unit: 'month' })] })
+    )
+
+    const unitSelect = await screen.findByLabelText('Subscription duration')
+    await user.selectOptions(unitSelect, 'custom')
+    const seconds = await screen.findByLabelText('Custom (seconds)')
+    await user.type(seconds, '3600')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          duration_unit: 'custom',
+          custom_seconds: 3600,
+        })
+      )
+    )
+  })
+
+  it('saves the custom display name separately from the switch', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Agent Plan',
+    })
+    renderSection()
+
+    const input = await screen.findByLabelText('Display name')
+    expect(input).toHaveValue('Token Plan')
+    await user.clear(input)
+    await user.type(input, 'Agent Plan')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        display_name: 'Agent Plan',
+      })
+    )
+  })
+
+  it('saves custom window durations and included resets', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+      makePlan({
+        coding_window_short_seconds: 7200,
+        coding_window_long_seconds: 259200,
+        coding_reset_limit: 3,
+      })
+    )
+    renderSection()
+
+    const shortValue = await screen.findByLabelText('Short window duration')
+    await user.clear(shortValue)
+    await user.type(shortValue, '2')
+    await user.selectOptions(
+      screen.getByLabelText('Short window duration unit'),
+      'hour'
+    )
+    const longValue = screen.getByLabelText('Long window duration')
+    await user.clear(longValue)
+    await user.type(longValue, '3')
+    await user.selectOptions(
+      screen.getByLabelText('Long window duration unit'),
+      'day'
+    )
+    const resetLimit = screen.getByLabelText('Included resets')
+    await user.clear(resetLimit)
+    await user.type(resetLimit, '3')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          coding_window_short_seconds: 7200,
+          coding_window_long_seconds: 259200,
+          coding_reset_limit: 3,
+        })
+      )
+    )
+  })
+})

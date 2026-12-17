@@ -52,6 +52,17 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	delta := actualQuota - s.preConsumedQuota
 	if delta == 0 {
+		/* APIDUO:coding-plan-admission:BEGIN */
+		// Coding 预扣在 delta==0 时也要把 reservation 置 settled 并释放并发租约；
+		// 失败时返回错误且不置 fundingSettled/settled，保留重试结算的机会，避免租约与 reservation 泄漏。
+		if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.coding && !s.fundingSettled {
+			if err := sub.finalizeCodingPlanAdmission(); err != nil {
+				common.SysLog(common.LogText("error finalizing coding plan admission for request %s: %s", sub.requestId, err.Error()))
+				return err
+			}
+			s.fundingSettled = true
+		}
+		/* APIDUO:coding-plan-admission:END */
 		s.settled = true
 		return nil
 	}
@@ -118,6 +129,11 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
 				common.SysLog(common.LogText("error refunding subscription extra reserved quota: %s", err.Error()))
 			}
+			/* APIDUO:coding-plan-admission:BEGIN */
+			if sub, ok := funding.(*SubscriptionFunding); ok && sub.coding {
+				_ = model.AdjustCodingPlanWindowUsage(sub.requestId, -int64(extraReserved))
+			}
+			/* APIDUO:coding-plan-admission:END */
 		}
 		// 2) 退还令牌额度
 		if tokenConsumed > 0 && !isPlayground {
@@ -246,6 +262,13 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 				types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
 				types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog(), quotaTopUp(userQuota))
 		}
+		/* APIDUO:coding-plan-admission:BEGIN */
+		// Coding Plan 准入闸门的业务错误：按稳定错误码与语义表返回 403/429/503，不落成 500。
+		var codingGateErr *model.CodingPlanGateError
+		if errors.As(err, &codingGateErr) {
+			return codingPlanGateAPIError(codingGateErr)
+		}
+		/* APIDUO:coding-plan-admission:END */
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "no active subscription") || strings.Contains(errMsg, "subscription quota insufficient") {
 			return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgQuotaSubscriptionInsufficient, map[string]any{"Error": errMsg})), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog(), quotaTopUp(0))
@@ -294,6 +317,28 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 				types.ErrOptionWithNoRecordErrorLog(),
 			)
 		}
+		/* APIDUO:coding-plan-admission:BEGIN */
+		// 中途补扣（ReserveBeforeSubmit / tiered settle）同步放大 Coding 窗口占用与 reservation。
+		// 窗口/reservation 调整失败时回滚刚补扣的月额度并返回错误，避免 DB 与 Redis 占用分叉。
+		if funding.coding {
+			if err := model.AdjustCodingPlanWindowUsage(funding.requestId, int64(delta)); err != nil {
+				if rollbackErr := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); rollbackErr != nil {
+					common.SysLog(common.LogText("error rolling back coding plan reserve delta after window adjust failure: %s", rollbackErr.Error()))
+				}
+				var codingGateErr *model.CodingPlanGateError
+				if errors.As(err, &codingGateErr) {
+					return codingPlanGateAPIError(codingGateErr)
+				}
+				return types.NewErrorWithStatusCode(
+					errors.New(i18n.Translate(s.lang, i18n.MsgQuotaSubscriptionInsufficient, map[string]any{"Error": err.Error()})),
+					types.ErrorCodeInsufficientUserQuota,
+					http.StatusForbidden,
+					types.ErrOptionWithSkipRetry(),
+					types.ErrOptionWithNoRecordErrorLog(),
+				)
+			}
+		}
+		/* APIDUO:coding-plan-admission:END */
 		return nil
 	default:
 		return types.NewError(fmt.Errorf("unsupported funding source: %s", s.funding.Source()), types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
@@ -312,6 +357,13 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
 		}
+		/* APIDUO:coding-plan-admission:BEGIN */
+		if funding.coding {
+			if err := model.AdjustCodingPlanWindowUsage(funding.requestId, -int64(delta)); err != nil {
+				common.SysLog(common.LogText("error rolling back coding plan window usage: %s", err.Error()))
+			}
+		}
+		/* APIDUO:coding-plan-admission:END */
 	}
 }
 
@@ -439,6 +491,21 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 				amount:    subConsume,
 			},
 		}
+		/* APIDUO:coding-plan-admission:BEGIN */
+		// Coding Plan 令牌：预扣只作用于令牌绑定的订阅，并参与订阅级并发与 5h/周窗口闸门。
+		// 只带令牌上下文而缺少绑定订阅时按 coding_subscription_missing 失败关闭，绝不落到通用选订阅逻辑。
+		if _, isCodingToken := c.Get(model.CodingPlanTokenContextKey); isCodingToken {
+			if sf, ok := session.funding.(*SubscriptionFunding); ok {
+				sf.coding = true
+				sf.tokenId = relayInfo.TokenId
+				if raw, ok := c.Get(model.CodingPlanSubscriptionContextKey); ok {
+					if sub, ok := raw.(*model.UserSubscription); ok && sub != nil {
+						sf.boundSubscriptionId = sub.Id
+					}
+				}
+			}
+		}
+		/* APIDUO:coding-plan-admission:END */
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
 		// preConsume 参数和 FinalPreConsumedQuota 三者一致，避免订阅多扣费。
 		if apiErr := session.preConsume(c, int(subConsume)); apiErr != nil {
@@ -447,6 +514,14 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return session, nil
 	}
 
+	/* APIDUO:coding-plan-funding:BEGIN */
+	// Coding Plan 令牌只走订阅预扣：不看 BillingPreference，也绝不回退钱包。
+	// 否则用户偏好 wallet_only、或另有一份允许钱包回退的普通订阅时，
+	// 订阅额度耗尽会静默回退到钱包扣费。
+	if _, ok := c.Get(model.CodingPlanTokenContextKey); ok {
+		return trySubscription()
+	}
+	/* APIDUO:coding-plan-funding:END */
 	switch pref {
 	case "subscription_only":
 		return trySubscription()

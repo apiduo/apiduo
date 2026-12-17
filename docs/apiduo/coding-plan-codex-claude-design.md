@@ -2895,9 +2895,177 @@ GET /api/apiduo/admin/coding-risk-events
 
 ---
 
+## 13. 吸收《TokenPlan 产品方案包》精华（2026-12-17）
+
+> 来源：外部方案包 `TokenPlan产品方案包.zip`（深度研究报告 + PRD v2.2 + 深色主页静态稿）。
+> 蒸馏与逐条裁决见 `docs/apiduo/tokenplan-package-distillation.md`；本章只写**已并入本方案的结论**。
+> 方案包的市场与政策数据按其口径引用，未独立复核。
+
+### 13.1 定位与合规红线（一票否决项）
+
+1. **不做订阅套利型 Coding Plan**（号池拆售）：方案包认为该模式 2026 年已被技术（OAuth 服务端校验）、经济（第三方出账）、监管（无证经营、未备案模型、数据出境）三面夹击；只做两类：**持牌合规的模型聚合**与**网关 / 成本治理**。apiduo 的 Coding Plan 属于「网关内生的订阅套餐」，不碰号池。
+2. **模型白名单的合规分叉（上线境内 C 端收款前必须拍板）**：现行白名单含 `claude-*`、`gpt-5*`、`gpt-6*`、`codex*` 等境外模型前缀；若面向境内公众提供生成式 AI 服务，只能接入**已完成备案的国产模型**（`glm-*` / `deepseek-*` / `kimi-*` / `qwen-*` / `doubao-*` / `minimax-*`）。若走该线，§6.3–§6.5 白名单整组替换，Lite 排除 `claude-opus-*` 的规则也随之重写。若走境外 / 非公众 C 端线，按当地与厂商条款另行评估（OpenAI 要求第三方事先获批；Anthropic 禁止转售 / 路由）。**本稿与原型默认保持现行白名单，不作静默替换。**
+3. **对外命名**：「Coding Plan / Token Plan / Agent Plan」均被厂商占用，对外另起品牌名，品类词仅用于描述。
+4. **对外文案**：证照号、持证经营、退款承诺等在原型里只是占位；未持证前不得对外展示，上线前须法务审校。
+
+### 13.2 定价展示手法（吸收）
+
+| 手法 | 我们的吸收方式 |
+|---|---|
+| 相对倍数锚定（不写绝对数） | 套餐卡写「✦ 2.7 倍 Lite 用量」「✦ 5.8 倍 Lite 用量」（按 45 / 120 / 260 如实计算；不照抄方案包的 4× / 15×） |
+| 只推一档 | Pro 卡加「最受欢迎」角标；保留「当前套餐」状态条 |
+| 计费周期切换 | 原型加「单次 1 个月 / 包季 8 折 / 包年 7 折」切换（按一次性购买，**不自动续费**）；该定价是否上线留到 P2 |
+| 三档差异刻在窗口 / 模型 / 并发 | 与现行设计一致；另保留协议白名单、令牌数上限两个维度 |
+| 首月特惠、裂变赠金 | 暂缓 P2；限量防羊毛与普通促销隔离 |
+
+价格锚点（方案包：¥39 / ¥99 / ¥249）仅作参考：我们保留 ¥39 / ¥99 / ¥199，Max 是否上调到 ¥249 由 P2 成本校准决定；**若改价，必须同步重算 5h / 周窗口上限，不能只改价不改闸门。**
+
+### 13.3 单位经济学与风控纪律（并入 P2 验收）
+
+- 订阅制的共同结构：**人人打满必亏**；盈利来自帕累托利用率分布（方案包示例：60% 轻度用 8% / 35% 中度用 35% / 5% 重度用满 → 期望利用率 22% → 期望毛利率 Lite 72% / Pro 55% / Max 34%）。
+- 三条纪律：
+  1. Max 薄利是设计使然；其利用率持续 > 40% 时**收窄窗口，不涨价**（且只能对**新购**生效，已购保持快照）。
+  2. **窗口是第一成本闸，月额度是兜底闸**——对应我们的 5h / 周窗口 + 月度 `AmountTotal` 硬上限（用尽即停 403，比"宽松软上限"更可执行）。
+  3. 经营例会固定看**头部 5% 用户边际成本**，超过月费 150% 进入人工审查（脚本滥用 / 共享令牌）。
+- P2 验收新增项：利用率分布报表（对照 60/35/5 与 22% 期望）；头部 5% 边际成本报表；单模型 `c` 穿透表（高价模型单独算，不用全局均值）；毛利率口径补齐支付手续费、税费、客服、退款准备金。
+- 对外换算说人话（方案包「一次提问约消耗 X」的启发）：展示「Pro = 2.7 倍 Lite 用量」+「5h 窗口可覆盖约 N 次典型编码会话」，数值由试运行校准后公布。
+
+### 13.4 主页 IA、信任区与转化指标
+
+- 主页结构（深色落地页原型）：Hero（一句话价值 + 主/副 CTA + 终端演示）→ 工具兼容墙 → 三档定价（相对锚定 + 周期切换 + Pro 高亮）→ 模型墙 → 信任四卡 → 三步接入 → FAQ → 底部 CTA。
+- 信任四卡的现稿：白名单购买时快照 / 用量明细逐条可查证 / 用完即停不回退钱包 / 按未消耗比例退款（条款待定稿）。合规类表述以上线时实际资质为准。
+- 转化指标：**支付 → 首次成功调用 < 5 分钟**；接入文档页（Claude Code / Codex CLI / Cursor 各一图流）比定价页更重要；令牌明文一次显示 + 一键复制。
+
+### 13.5 视觉规范（深色科技感，仅落地页）
+
+| 类别 | 取值 |
+|---|---|
+| 背景 | 基底 `#06070d`、卡片 `#0d1020`、卡片内渐变高光 |
+| 极光 & 网格 | 径向光斑（紫 `#3b2a8f` / 青 `#0e4a5e`，blur 120px，22–26s 漂移）；56px 网格线，顶部径向渐隐 |
+| 主渐变 | `linear-gradient(100deg,#7c5cff,#4ed3fb 55%,#47e27c)` |
+| 文字 | 主 `#eef0ff` / 次 `#9aa0c3` / 弱 `#5b6080` |
+| 圆角 | 卡片 20–22px、按钮 12px、徽章 999px |
+| 重点组件 | Pro 卡 conic-gradient 旋转光晕边框（`@property --a`，5s 旋转，`@supports` 降级）；终端演示闪烁光标；工具墙无限滚动（hover 暂停） |
+
+控制台内页（套餐选择 / 当前订阅 / 令牌与接入 / 套餐配置 / 成本估算）保持现行浅色风格，不套用深色落地页 tokens。
+
+### 13.6 与现行方案的冲突裁决（摘要）
+
+| 主题 | 方案包 | 本方案裁决 |
+|---|---|---|
+| 计量口径 | 5h 窗口按请求次数 + 月 Token 软上限 | **保留 quota 唯一真值 + 5h + 周 + 月硬上限**；吸收「窗口是主闸、月上限兜底」叙事 |
+| 架构 | newapi-subscribe 壳 + new-api 零改动 | **保留 apiduo 原生实现**（自身即网关，无双写漂移） |
+| 超额策略 | 窗口内排队 / 降级到轻量模型 | **不吸收**；用尽即停（403 / 429 + `retry_after`），不排队、不降级 |
+| 窗口粒度 | Key 级 | **订阅级**（多令牌共享，避免拆 Key 绕过） |
+| 端点分档 | Lite 无 Responses、Max 加 Realtime | **保留三协议全档位 + 令牌可收窄**；Realtime 列 Max 潜在卖点 P2 评估 |
+| 并发 | 2 / 5 / 10（「会话」） | **2 / 4 / 8**（定义为订阅级在途同步请求数），数值 P2 按数据调 |
+| 价格 | ¥39 / ¥99 / ¥249 | 保留 ¥39 / ¥99 / ¥199；Max 价位 P2 定 |
+| 竞品数据 | 与 12-16 调研有冲突 | 不引用单方断言；以官方结算页为准 |
+
+### 13.7 分期落点更新
+
+- **P0 追加**：对外品牌命名与商标核查；模型白名单合规分叉拍板；对外文案 / 证照占位审校清单。
+- **P1 追加**：深色落地页 + 定价页（相对锚定、一次性包季/包年切换）；接入文档一图流；「支付 → 首次成功调用 < 5 分钟」埋点。
+- **P2 追加**：利用率分布校准；头部 5% 边际成本报表；单模型 `c` 穿透表；首月特惠 / 裂变赠金 / 年付（含自动续费语义）与配套风控。
+
+---
+
+## 14. 并入 apiduo：模块骨架、页面落点与运营方式
+
+> 依据：`docs/apiduo/repo-blueprint.md` §2.1 新功能标准骨架、`docs/apiduo/CONVENTIONS.md`、`router/apiduo_routes.go` 的 `apiduoModules` 注册表、`web/src/hooks/use-sidebar-*.ts`、`web/src/features/system-settings/site/section-registry.tsx`、`web/src/features/apiduo-marks/marks.ts`。
+
+### 14.1 骨架选型（L2 零挂接面优先）
+
+按 repo-blueprint §2.1「照这个建，天然零挂接点」：
+
+| 层 | 落点 | 内容 |
+|---|---|---|
+| L1 逻辑 | `pkg/apiduo/codingplan/` | 白名单规范化与前缀匹配、计划配置校验、快照构造、窗口 key 计算、错误码常量（纯函数 + 单测） |
+| L2 接口 | `controller/apiduo_coding_plan.go`（可拆 `_token.go` / `_admin.go`） | 薄 handler：解析 → 调 L1 / 服务 → 写响应 |
+| L2 路由 | `router/apiduo_routes.go` | `apiduoModules` 追加一行 `{"coding-plan", registerApiduoCodingPlan}`，不碰 `api-router.go` |
+| 存储 | `model/apiduo_coding_plan.go` | `CodingPlanToken`、`CodingPlanReservation` 模型与查询（仿 `model/apiduo_growth.go` 命名） |
+| L2 前端 | `web/src/features/apiduo-coding-plan/` | 页面与组件（`apiduo-*` 是 L2 自由区，无挂接面） |
+| 挂接点 | 见 14.3 | 改引擎行为，必须打 `APIDUO:` 标记块并更新 `.apiduo/merge-budget.txt` |
+
+`mcp/` 本期不动（不向 Agent 暴露套餐管理工具）。
+
+### 14.2 接口与支付复用
+
+- 用户接口：`/api/apiduo/coding-plan/*`，`UserAuth()`：
+  - `GET /plans`（含 `enabled` 开关与三档）
+  - `GET /self`（当前订阅、月/5h/周余量、并发占用）
+  - `GET /usage`
+  - `GET/POST/PATCH/DELETE /tokens`
+- 管理接口：`/api/apiduo/admin/coding/*`，`AdminAuth()`：
+  - `GET/PUT /plans`（保存 = 生成计划版本，只影响新购）
+  - `GET /subscriptions`、`/windows`、`/reservations`、`/risk-events`
+- **购买与支付不新开一套**：复用现有 `/api/subscription/*`（`router/api-router.go:199-233`），`SubscriptionPlan` 加 `plan_kind='coding'` 后，计划列表、下单、Stripe/Creem/Waffo/Epay 回调、`CompleteSubscriptionOrder` 全部走既有流程；coding 特有字段（5h/周窗口、并发、协议、白名单、令牌上限）叠加其上。
+- **关闭态**：开关 `coding_plan_enabled=false` 时，coding 接口返回空态/明确错误，普通订阅计划、支付、预扣与改造前等价。
+
+### 14.3 引擎挂接点（进合并预算）
+
+| 文件 | 改动 | 方式 |
+|---|---|---|
+| `model/subscription.go` | `SubscriptionPlan` / `UserSubscription` 新列（快照）；`PreConsumeUserSubscription` 用起 `modelName`（协议 + 模型闸门）并挂窗口/并发预扣；`CountUserSubscriptionsByPlan` 过期计数语义修正 | 上游文件 → `APIDUO:` 标记块 |
+| `controller/subscription.go` | 计划创建/更新接收 coding 字段（`plan_kind` 默认普通） | 标记块 |
+| `service/billing_session.go` / `service/funding_source.go` | 订阅资金来源与预扣调用链（窗口/并发 reservation 只挂**一处**，建议下沉到 `PreConsumeUserSubscription` 相邻的唯一入口，避免两处判定漂移） | 标记块 |
+| `model/main.go` | AutoMigrate 新表 `coding_plan_tokens`、`coding_plan_reservations` | 标记块 |
+| `web/src/hooks/use-sidebar-data.ts` | `personal` 分组加 `/coding-plan/console` 条目 | `APIDUO:coding-plan-entry` 标记块 |
+| `web/src/features/system-settings/site/section-registry.tsx` | 加 `coding-plan` section（落在「扩展」组） | `APIDUO:coding-plan-settings` 标记块 |
+| `web/src/features/apiduo-marks/marks.ts` | `APIDUO_SETTINGS_SECTIONS` 加 `'coding-plan'`；`APIDUO_SETTINGS_SECTION_ICONS` 配图标 | 同文件登记 |
+| i18n | `web/src/i18n/apiduo/coding-plan.json` + `web/src/i18n/locales/*.json` 七语言 key | `bun run i18n:sync` |
+
+预算：新增标记块约 10 个，合并前跑 `go run ./tools/markercheck -cost`，验收后按四数更新 `.apiduo/merge-budget.txt` 并附理由。注意 `AutoMigrate` 不删列的既有坑：只加列/加表，不改名不删列。
+
+### 14.4 页面落点（三类页面，职责分开）
+
+| 页面 | 路由 | 代码落点 | 给谁看 |
+|---|---|---|---|
+| 对外落地页（深色原型） | `/coding-plan`（公开）：`web/src/routes/coding-plan/index.tsx` | `web/src/features/apiduo-coding-plan/landing/` | 访客：价值主张、三档定价（相对锚定 + 周期切换）、工具/模型墙、信任区、三步接入、FAQ；CTA → 登录 / 选套餐 |
+| 我的订阅控制台（浅色原型 ①–③） | `/coding-plan/console`：`web/src/routes/_authenticated/coding-plan/console.tsx` | `web/src/features/apiduo-coding-plan/`（`SectionPageLayout` 浅色） | 已登录用户：套餐选择、当前订阅（月/5h/周/并发）、令牌与接入；管理员另见「运营」Tab |
+| 套餐配置（浅色原型 ④ + 成本） | `/system-settings/site/coding-plan`（系统设置 → 扩展） | `web/src/features/system-settings/site/coding-plan-settings-section.tsx`（重组件放 `features/apiduo-coding-plan/admin/`） | 管理员：标题/月费/月额度/5h/周/并发/令牌上限、协议勾选、白名单、版本保存说明、成本估算 |
+| 侧栏入口 | Personal → Coding Plan（→ `/coding-plan/console`） | `hooks/use-sidebar-data.ts` + `hooks/use-sidebar-config.ts`（可选开关，默认 `codingPlan: true`） | 入口显示受 `coding_plan_enabled` 控制 |
+
+要点：
+
+- **路径不能撞名**：TanStack Router 下公开 `/coding-plan` 与 `_authenticated/coding-plan/index.tsx` 同路径互斥；落地页占 `/coding-plan`，控制台走 `/coding-plan/console`。
+- **管理端不另开 admin 导航页**：配置归「扩展」组设置页，运营数据（订阅快照/窗口/租约/风控/成本）做控制台页内管理员可见的 Tab，避免 admin 三处联动（sidebar `requiredRole` + 路由 `beforeLoad` 用 `role < ROLE.ADMIN` 抛 `/403` + 七语言 key；`routes/__tests__/admin-guard.test.ts` 会反查）新增面。
+- 侧栏 `URL_TO_CONFIG_MAP` 无映射时默认可见（与 `/billing` 同）；若要运营可关，再补 `DEFAULT_SIDEBAR_MODULES.personal.codingPlan` 与映射。
+- `routeTree.gen.ts` 由构建/开发自动生成，不手改。
+- 深色落地页样式独立（仿 `features/apiduo-mcp/mcp.css` 先例）；控制台用现有 Tailwind 组件与 `SectionPageLayout`，不套深色 tokens。
+
+### 14.5 运营方式（上线顺序与开关）
+
+1. **P0（可见起步）**：`coding_plan_enabled` 开关 + 扩展设置页（三档配置落库）+ `GET /api/apiduo/coding-plans` + 控制台页骨架（读真实 plans；购买按钮待 P1 接通，置灰并说明）+ 侧栏入口 + i18n。此时运营能配置三档、看到入口，关开关即恢复原状。
+2. **P1（可卖）**：复用 `/api/subscription/*` 下单与支付回调（`plan_kind='coding'`）；令牌 CRUD + 接入文案；预扣闸门（协议/模型/月额度/5h/周/并发）；错误语义；三库迁移。
+3. **P2（可放大）**：公开落地页上线（替换深色原型，先静态可点）；控制台管理员「运营」Tab（订阅/窗口/租约/风控/利用率/毛利）；`coding_plan_enabled` 按用户/白名单灰度。
+
+### 14.6 验收
+
+- Go：`go test ./pkg/apiduo/codingplan ./model ./controller ./router`、`go vet ./...`、`go run ./tools/markercheck`（预算过）、`gofmt -l` 干净。
+- Web：`cd web && bun run typecheck`、`bun run test -- src/features/apiduo-coding-plan src/routes/__tests__`、`bun run i18n:sync`（以及 `i18n/__tests__/apiduo-locales.test.ts`）。
+- 迁移：SQLite / MySQL / PostgreSQL 新库 + 旧库升级 + 重复启动三次；只加列/加表。
+- 关闭态回归：开关关闭时普通订阅计划、支付、预扣、`/api/subscription/*` 行为与改造前一致。
+- 对抗用例：`modelName` 为空/大小写/别名、白名单前缀穿越、窗口跨边界归窗、refund 幂等、Redis 故障 fail closed、`MaxPurchasePerUser` 含过期订阅、重复支付回调。
+
+### 14.7 独立域名与门面（surface）模式
+
+> 2026-12-17 用户提出：Coding Plan 后面可以单独配置域名；既要支持跟 apiduo 一起运营，也要支持独立运营（客群需要的功能更简单）。
+> 完整设计见 `docs/apiduo/coding-plan-domain-surface-design.md`，这里只记对本章的修订。
+
+- 新增只读实例级配置 `surface ∈ {full, coding}`（env：`APIDUO_SURFACE`；可选 `APIDUO_CODING_HOSTS` 用于同实例双域名），**不进 DB**。`surface` 不是权限边界，鉴权仍走 `UserAuth` / `AdminAuth` / 角色。
+- `full`（缺省）= 本章的现有落点：`/coding-plan` 落地、`/coding-plan/console` 控制台、系统设置→扩展→Coding Plan。
+- `coding` = 独立运营极简门面：落地页 `/`、控制台 `/console`、仅白名单路由（auth、security、docs、法务、setup、错误页）可达，其余重定向 `/`；极简壳无侧栏。
+- 推荐独立运营以**独立实例**（同镜像 + `APIDUO_SURFACE=coding` + 独立库/渠道/支付）落地；同实例双域名留到确有共享账号诉求时再做（需动会话 Cookie `Domain` 与安全评审）。
+- §14.2 用户接口清单更新：落地页需匿名看价，补匿名只读 `GET /api/apiduo/coding-plans/public`（公开字段、限流、开关关返回空）；`paymentReturnPath` 在 coding 门面回跳 `/console` 而不是 `/wallet`；登录后默认跳转 coding 门面为 `/console`。
+
+---
+
 ## 附：读取材料与未验证项
 
 ### 使用材料
+
+0. 外部材料：`TokenPlan产品方案包.zip`（2026-12-17 提供）——《CodingPlan 产品深度研究报告》《TokenPlan 产品设计方案 v2.2》《主页静态稿.html》；蒸馏与裁决见 `docs/apiduo/tokenplan-package-distillation.md`。
 
 1. 材料 1：`docs/apiduo/coding-plan-market-research.md`
    - 日期口径为 2026-12-16。

@@ -1,0 +1,895 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Plus, RotateCcw, Save } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
+
+import {
+  CODING_PLAN_ADMIN_QUERY_KEY,
+  createCodingPlanDraft,
+  getCodingPlanAdminConfig,
+  updateCodingPlanAdmin,
+  updateCodingPlanSettings,
+} from '../api'
+import {
+  DURATION_UNITS,
+  FALLBACK_PROTOCOL_OPTIONS,
+  MAX_RESET_LIMIT,
+  WINDOW_UNITS,
+  buildUpdatePayload,
+  draftFromPlan,
+  draftLongWindowSeconds,
+  draftShortWindowSeconds,
+  serializeDraft,
+  validateCodingPlanDraft,
+  type CodingPlanDraft,
+} from '../lib/draft'
+import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
+import type { CodingPlanAdminPayload, CodingPlanView } from '../types'
+
+/** Stable empty list so memo dependencies do not change on every render. */
+const NO_PLANS: CodingPlanView[] = []
+
+function NumberField(props: {
+  id: string
+  label: string
+  value: number
+  min: number
+  max?: number
+  onChange: (value: number) => void
+}) {
+  return (
+    <div className='space-y-1.5'>
+      <Label htmlFor={props.id}>{props.label}</Label>
+      <Input
+        id={props.id}
+        type='number'
+        min={props.min}
+        max={props.max}
+        step='any'
+        value={props.value}
+        onChange={(event) => props.onChange(Number(event.target.value))}
+      />
+    </div>
+  )
+}
+
+function WindowDurationField(props: {
+  idPrefix: string
+  label: string
+  value: number
+  unit: string
+  onChange: (value: number, unit: string) => void
+}) {
+  const { t } = useTranslation()
+  const valueId = `${props.idPrefix}-value`
+  return (
+    <div className='space-y-1.5'>
+      <Label htmlFor={valueId}>{props.label}</Label>
+      <div className='flex gap-2'>
+        <Input
+          id={valueId}
+          type='number'
+          min={1}
+          step='any'
+          value={props.value}
+          onChange={(event) =>
+            props.onChange(Number(event.target.value), props.unit)
+          }
+        />
+        <NativeSelect
+          aria-label={`${props.label} unit`}
+          value={props.unit}
+          onChange={(event) => props.onChange(props.value, event.target.value)}
+        >
+          {WINDOW_UNITS.map((unit) => (
+            <NativeSelectOption key={unit} value={unit}>
+              {t(`${unit}s`)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
+    </div>
+  )
+}
+
+export function CodingPlanSettingsSection() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+    queryFn: getCodingPlanAdminConfig,
+  })
+
+  const plans = data?.plans ?? NO_PLANS
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newPlanTitle, setNewPlanTitle] = useState('')
+  const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null)
+  const activePlan = useMemo(
+    () => plans.find((plan) => plan.id === selectedId) ?? plans[0] ?? null,
+    [plans, selectedId]
+  )
+
+  const savedDraft = useMemo(
+    () => (activePlan ? draftFromPlan(activePlan) : null),
+    [activePlan]
+  )
+  // 服务端版本键：切换计划或保存成功（updated_at / coding_version 变化）才丢弃本地草稿。
+  // 不能依赖 savedDraft 的对象身份 —— 后台 refetch 会换掉 plans 数组，把正在编辑的草稿抹掉。
+  const activePlanKey = activePlan
+    ? `${activePlan.id}:${activePlan.updated_at}:${activePlan.coding_version}`
+    : null
+  const [draftState, setDraftState] = useState<{
+    key: string
+    value: CodingPlanDraft
+  } | null>(null)
+  const draft =
+    savedDraft && activePlanKey && draftState?.key === activePlanKey
+      ? draftState.value
+      : savedDraft
+
+  const dirty =
+    draft !== null &&
+    savedDraft !== null &&
+    serializeDraft(draft) !== serializeDraft(savedDraft)
+  const errors = draft ? validateCodingPlanDraft(draft) : []
+  const blocked = errors.length > 0
+
+  const protocolOptions = useMemo(() => {
+    const base =
+      data?.protocol_options && data.protocol_options.length > 0
+        ? data.protocol_options
+        : FALLBACK_PROTOCOL_OPTIONS
+    const extras = (draft?.protocols ?? []).filter(
+      (protocol) => !base.includes(protocol)
+    )
+    return [...base, ...extras]
+  }, [data?.protocol_options, draft?.protocols])
+
+  const savedDisplayName = data?.display_name ?? 'Token Plan'
+  const displayNameValue = displayNameDraft ?? savedDisplayName
+  const displayNameDirty =
+    displayNameDraft !== null &&
+    displayNameValue.trim() !== savedDisplayName.trim()
+  let displayNameError = ''
+  if (!displayNameValue.trim()) {
+    displayNameError = t('Display name cannot be empty')
+  } else if ([...displayNameValue.trim()].length > 40) {
+    displayNameError = t('Display name must be 40 characters or fewer')
+  }
+
+  const switchMutation = useMutation({
+    mutationFn: (enabled: boolean) => updateCodingPlanSettings({ enabled }),
+    onSuccess: (result) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                enabled: result.enabled,
+                display_name: result.display_name,
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      toast.success(t('Coding Plan switch updated'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+
+  const displayNameMutation = useMutation({
+    mutationFn: (name: string) =>
+      updateCodingPlanSettings({ display_name: name }),
+    onSuccess: (result) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                enabled: result.enabled,
+                display_name: result.display_name,
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setDisplayNameDraft(null)
+      toast.success(t('Display name saved'))
+    },
+    onError: (error) =>
+      handleServerError(error, t('Failed to save display name')),
+  })
+
+  const createMutation = useMutation({
+    mutationFn: (title: string) => createCodingPlanDraft({ title }),
+    onSuccess: (created: CodingPlanView) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current ? { ...current, plans: [created, ...current.plans] } : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setSelectedId(created.id)
+      setCreateOpen(false)
+      setNewPlanTitle('')
+      toast.success(t('Coding Plan draft created'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to create plan')),
+  })
+
+  const saveMutation = useMutation({
+    mutationFn: (variables: { id: number; draft: CodingPlanDraft }) =>
+      updateCodingPlanAdmin(variables.id, buildUpdatePayload(variables.draft)),
+    onSuccess: (saved: CodingPlanView) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                plans: current.plans.map((plan) =>
+                  plan.id === saved.id ? saved : plan
+                ),
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setDraftState(null)
+      toast.success(t('Coding Plan settings saved'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+
+  const patchDraft = (patch: Partial<CodingPlanDraft>) => {
+    if (!draft || !activePlanKey) return
+    setDraftState({ key: activePlanKey, value: { ...draft, ...patch } })
+  }
+
+  const handleSave = () => {
+    if (!activePlan || !draft || !dirty || blocked) return
+    saveMutation.mutate({ id: activePlan.id, draft })
+  }
+
+  if (isLoading) {
+    return (
+      <div className='text-muted-foreground flex min-h-40 items-center justify-center text-sm'>
+        {t('Loading...')}
+      </div>
+    )
+  }
+
+  if (isError && !data) {
+    return (
+      <div className='flex min-h-40 flex-col items-center justify-center gap-3 text-sm'>
+        <span className='text-muted-foreground'>
+          {t('Failed to load settings')}
+        </span>
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          onClick={() => void refetch()}
+        >
+          {t('Retry')}
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <div className='flex flex-col gap-6'>
+      <section className='flex flex-col gap-3'>
+        <div className='flex items-start justify-between gap-4 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label
+              htmlFor='coding-plan-switch'
+              className='text-sm font-semibold'
+            >
+              {t('Enable Coding Plan')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'When off, Coding Plan entry points stay closed and subscription pre-consume behaves exactly as before.'
+              )}
+            </p>
+          </div>
+          <Switch
+            id='coding-plan-switch'
+            checked={data?.enabled ?? false}
+            onCheckedChange={(checked) =>
+              switchMutation.mutate(Boolean(checked))
+            }
+            disabled={switchMutation.isPending}
+          />
+        </div>
+        <div className='flex flex-col gap-3 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label
+              htmlFor='coding-plan-display-name'
+              className='text-sm font-semibold'
+            >
+              {t('Display name')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Shown in the sidebar, wallet card and console instead of Coding Plan.'
+              )}
+            </p>
+          </div>
+          <div className='flex flex-wrap items-start gap-2'>
+            <div className='min-w-56 flex-1 space-y-1'>
+              <Input
+                id='coding-plan-display-name'
+                value={displayNameValue}
+                aria-invalid={Boolean(displayNameError)}
+                onChange={(event) => setDisplayNameDraft(event.target.value)}
+              />
+              {displayNameDirty && displayNameError ? (
+                <p className='text-destructive text-xs'>{displayNameError}</p>
+              ) : null}
+            </div>
+            <Button
+              type='button'
+              size='sm'
+              onClick={() => displayNameMutation.mutate(displayNameValue)}
+              disabled={
+                !displayNameDirty ||
+                Boolean(displayNameError) ||
+                displayNameMutation.isPending
+              }
+            >
+              {displayNameMutation.isPending ? t('Saving...') : t('Save')}
+            </Button>
+          </div>
+        </div>
+        <div className='flex flex-wrap items-start justify-between gap-3'>
+          <p className='text-muted-foreground max-w-prose text-sm'>
+            {t(
+              'Configure subscription plans as Coding Plans: protocol allowlist, model prefix allowlist, 5h and weekly quota windows, concurrency slots and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
+            )}
+          </p>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus className='mr-1.5 size-3.5' />
+            {t('New plan')}
+          </Button>
+        </div>
+      </section>
+
+      {plans.length === 0 ? (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'No subscription plans yet. Create one here to start configuring a Coding Plan.'
+          )}
+        </p>
+      ) : (
+        <div className='grid items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]'>
+          <nav
+            className='flex flex-col gap-1 rounded-xl border p-2'
+            aria-label={t('Plans')}
+          >
+            {plans.map((plan) => {
+              const active = activePlan?.id === plan.id
+              return (
+                <button
+                  key={plan.id}
+                  type='button'
+                  onClick={() => setSelectedId(plan.id)}
+                  aria-current={active ? 'true' : undefined}
+                  className={cn(
+                    'flex flex-col gap-1 rounded-lg px-3 py-2 text-left text-sm transition-colors',
+                    active
+                      ? 'bg-primary/10 text-primary font-medium'
+                      : 'hover:bg-muted/60'
+                  )}
+                >
+                  <span className='flex items-center gap-2'>
+                    <span
+                      className={cn(
+                        'size-2 shrink-0 rounded-full',
+                        plan.coding_enabled
+                          ? 'bg-emerald-500'
+                          : 'bg-muted-foreground/30'
+                      )}
+                    />
+                    <span className='truncate font-medium'>{plan.title}</span>
+                    {!plan.enabled ? (
+                      <span className='text-muted-foreground text-[10px]'>
+                        {t('Disabled')}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className='text-muted-foreground text-xs font-normal'>
+                    {formatPlanPrice(plan.price_amount)}
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+
+          {activePlan && draft ? (
+            <article className='flex flex-col gap-5 rounded-xl border p-4'>
+              <header className='flex flex-wrap items-center justify-between gap-2'>
+                <div>
+                  <h3 className='text-base font-semibold'>
+                    {activePlan.title}
+                  </h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {t('Version')}: {activePlan.coding_version || '—'}
+                  </p>
+                </div>
+                <span className='text-muted-foreground text-xs'>
+                  {t(
+                    'Existing subscriptions keep their purchase-time snapshot.'
+                  )}
+                </span>
+              </header>
+
+              <div className='grid gap-4 sm:grid-cols-3'>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='coding-plan-duration-unit'>
+                    {t('Subscription duration')}
+                  </Label>
+                  <NativeSelect
+                    id='coding-plan-duration-unit'
+                    value={draft.durationUnit}
+                    onChange={(event) =>
+                      patchDraft({ durationUnit: event.target.value })
+                    }
+                  >
+                    {DURATION_UNITS.map((unit) => (
+                      <NativeSelectOption key={unit} value={unit}>
+                        {unit === 'custom' ? t('Custom') : t(`${unit}s`)}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </div>
+                {draft.durationUnit === 'custom' ? (
+                  <NumberField
+                    id='coding-plan-custom-seconds'
+                    label={t('Custom (seconds)')}
+                    value={draft.customSeconds}
+                    min={0}
+                    onChange={(value) => patchDraft({ customSeconds: value })}
+                  />
+                ) : (
+                  <NumberField
+                    id='coding-plan-duration-value'
+                    label={t('Duration')}
+                    value={draft.durationValue}
+                    min={0}
+                    onChange={(value) => patchDraft({ durationValue: value })}
+                  />
+                )}
+              </div>
+
+              <div className='grid gap-4 sm:grid-cols-3'>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='coding-plan-title'>{t('Title')}</Label>
+                  <Input
+                    id='coding-plan-title'
+                    value={draft.title}
+                    onChange={(event) =>
+                      patchDraft({ title: event.target.value })
+                    }
+                  />
+                </div>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='coding-plan-price'>
+                    {t('Monthly price')} ({activePlan.currency})
+                  </Label>
+                  <Input
+                    id='coding-plan-price'
+                    type='number'
+                    min={0}
+                    max={9999}
+                    step='0.01'
+                    value={draft.priceAmount}
+                    onChange={(event) =>
+                      patchDraft({ priceAmount: Number(event.target.value) })
+                    }
+                  />
+                </div>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='coding-plan-total'>
+                    {t('Monthly quota')}
+                  </Label>
+                  <Input
+                    id='coding-plan-total'
+                    type='number'
+                    min={0}
+                    step='any'
+                    value={draft.totalAmount}
+                    onChange={(event) =>
+                      patchDraft({ totalAmount: Number(event.target.value) })
+                    }
+                  />
+                </div>
+              </div>
+
+              <p className='text-muted-foreground -mt-1 text-xs'>
+                {t(
+                  'Quota fields use the display currency and are converted to internal quota units on save.'
+                )}
+              </p>
+
+              <div className='bg-muted/40 flex items-center justify-between gap-4 rounded-lg px-3 py-2'>
+                <div className='space-y-0.5'>
+                  <Label htmlFor='coding-plan-enabled' className='text-sm'>
+                    {t('Enable Coding Plan for this plan')}
+                  </Label>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Wallet overflow is always disabled for Coding Plan: requests stop when quota is exhausted instead of falling back to wallet balance.'
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  id='coding-plan-enabled'
+                  checked={draft.codingEnabled}
+                  onCheckedChange={(checked) =>
+                    patchDraft({ codingEnabled: Boolean(checked) })
+                  }
+                />
+              </div>
+
+              <div className='space-y-4 rounded-lg border p-3'>
+                <div className='grid gap-4 sm:grid-cols-3'>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='coding-plan-subtitle'>
+                      {t('Subtitle')}
+                    </Label>
+                    <Input
+                      id='coding-plan-subtitle'
+                      value={draft.subtitle}
+                      onChange={(event) =>
+                        patchDraft({ subtitle: event.target.value })
+                      }
+                    />
+                  </div>
+                  <NumberField
+                    id='coding-plan-sort-order'
+                    label={t('Sort order')}
+                    value={draft.sortOrder}
+                    min={0}
+                    onChange={(value) => patchDraft({ sortOrder: value })}
+                  />
+                  <NumberField
+                    id='coding-plan-max-purchase'
+                    label={t('Max purchases per user')}
+                    value={draft.maxPurchasePerUser}
+                    min={0}
+                    onChange={(value) =>
+                      patchDraft({ maxPurchasePerUser: value })
+                    }
+                  />
+                </div>
+                <p className='text-muted-foreground text-xs'>
+                  {t('0 means unlimited')}
+                </p>
+                <div className='grid gap-3 sm:grid-cols-2'>
+                  <div className='flex items-center justify-between gap-4'>
+                    <div className='space-y-0.5'>
+                      <Label
+                        htmlFor='coding-plan-allow-balance-pay'
+                        className='text-sm'
+                      >
+                        {t('Allow balance payment')}
+                      </Label>
+                    </div>
+                    <Switch
+                      id='coding-plan-allow-balance-pay'
+                      checked={draft.allowBalancePay}
+                      onCheckedChange={(checked) =>
+                        patchDraft({ allowBalancePay: Boolean(checked) })
+                      }
+                    />
+                  </div>
+                  <div className='flex items-center justify-between gap-4'>
+                    <div className='space-y-0.5'>
+                      <Label htmlFor='coding-plan-on-sale' className='text-sm'>
+                        {t('On sale')}
+                      </Label>
+                    </div>
+                    <Switch
+                      id='coding-plan-on-sale'
+                      checked={draft.enabled}
+                      onCheckedChange={(checked) =>
+                        patchDraft({ enabled: Boolean(checked) })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className='grid gap-4 sm:grid-cols-3'>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='coding-plan-stripe-price-id'>
+                      {t('Stripe price ID')}
+                    </Label>
+                    <Input
+                      id='coding-plan-stripe-price-id'
+                      value={draft.stripePriceId}
+                      onChange={(event) =>
+                        patchDraft({ stripePriceId: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='coding-plan-creem-product-id'>
+                      {t('Creem product ID')}
+                    </Label>
+                    <Input
+                      id='coding-plan-creem-product-id'
+                      value={draft.creemProductId}
+                      onChange={(event) =>
+                        patchDraft({ creemProductId: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='coding-plan-waffo-product-id'>
+                      {t('Waffo Pancake product ID')}
+                    </Label>
+                    <Input
+                      id='coding-plan-waffo-product-id'
+                      value={draft.waffoPancakeProductId}
+                      onChange={(event) =>
+                        patchDraft({
+                          waffoPancakeProductId: event.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className='space-y-2'>
+                <Label>{t('Protocol allowlist')}</Label>
+                <div className='flex flex-wrap gap-4'>
+                  {protocolOptions.map((protocol) => {
+                    const checked = draft.protocols.includes(protocol)
+                    return (
+                      <label
+                        key={protocol}
+                        className='flex items-center gap-2 text-sm'
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(nextChecked) => {
+                            const next = nextChecked
+                              ? [...draft.protocols, protocol]
+                              : draft.protocols.filter(
+                                  (item) => item !== protocol
+                                )
+                            patchDraft({
+                              protocols: protocolOptions.filter((item) =>
+                                next.includes(item)
+                              ),
+                            })
+                          }}
+                        />
+                        <span className='font-mono text-xs'>{protocol}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className='space-y-2'>
+                <Label htmlFor='coding-plan-prefixes'>
+                  {t('Model prefix allowlist')}
+                </Label>
+                <Textarea
+                  id='coding-plan-prefixes'
+                  rows={7}
+                  spellCheck={false}
+                  className='font-mono text-xs'
+                  value={draft.prefixesText}
+                  onChange={(event) =>
+                    patchDraft({ prefixesText: event.target.value })
+                  }
+                />
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive.'
+                  )}
+                </p>
+              </div>
+
+              <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+                <WindowDurationField
+                  idPrefix='coding-plan-short-window'
+                  label={t('Short window duration')}
+                  value={draft.shortWindowValue}
+                  unit={draft.shortWindowUnit}
+                  onChange={(value, unit) =>
+                    patchDraft({
+                      shortWindowValue: value,
+                      shortWindowUnit: unit,
+                    })
+                  }
+                />
+                <WindowDurationField
+                  idPrefix='coding-plan-long-window'
+                  label={t('Long window duration')}
+                  value={draft.longWindowValue}
+                  unit={draft.longWindowUnit}
+                  onChange={(value, unit) =>
+                    patchDraft({ longWindowValue: value, longWindowUnit: unit })
+                  }
+                />
+                <NumberField
+                  id='coding-plan-window-5h'
+                  label={`${t('Short window quota')} (${formatCodingWindowDuration(draftShortWindowSeconds(draft), t)})`}
+                  value={draft.window5hQuota}
+                  min={0}
+                  onChange={(value) => patchDraft({ window5hQuota: value })}
+                />
+                <NumberField
+                  id='coding-plan-window-week'
+                  label={`${t('Long window quota')} (${formatCodingWindowDuration(draftLongWindowSeconds(draft), t)})`}
+                  value={draft.windowWeekQuota}
+                  min={0}
+                  onChange={(value) => patchDraft({ windowWeekQuota: value })}
+                />
+              </div>
+
+              <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+                <NumberField
+                  id='coding-plan-concurrency'
+                  label={t('Concurrency limit')}
+                  value={draft.concurrencyLimit}
+                  min={0}
+                  onChange={(value) => patchDraft({ concurrencyLimit: value })}
+                />
+                <NumberField
+                  id='coding-plan-token-limit'
+                  label={t('Token limit')}
+                  value={draft.tokenLimit}
+                  min={0}
+                  onChange={(value) => patchDraft({ tokenLimit: value })}
+                />
+                <NumberField
+                  id='coding-plan-reset-limit'
+                  label={t('Included resets')}
+                  value={draft.resetLimit}
+                  min={0}
+                  max={MAX_RESET_LIMIT}
+                  onChange={(value) => patchDraft({ resetLimit: value })}
+                />
+              </div>
+              <p className='text-muted-foreground -mt-2 text-xs'>
+                {t(
+                  'Window resets included with each purchase. Admins can also grant extra reset credits to a subscription.'
+                )}
+              </p>
+
+              {errors.length > 0 && (
+                <ul className='text-destructive space-y-0.5 text-xs'>
+                  {errors.map((key) => (
+                    <li key={key}>· {t(key)}</li>
+                  ))}
+                </ul>
+              )}
+
+              <div className='flex flex-wrap items-center gap-2 border-t pt-4'>
+                <Button
+                  type='button'
+                  size='sm'
+                  onClick={handleSave}
+                  disabled={!dirty || blocked || saveMutation.isPending}
+                >
+                  <Save className='mr-1.5 size-3.5' />
+                  {saveMutation.isPending ? t('Saving...') : t('Save Changes')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  onClick={() => setDraftState(null)}
+                  disabled={!dirty || saveMutation.isPending}
+                >
+                  <RotateCcw className='mr-1.5 size-3.5' />
+                  {t('Reset')}
+                </Button>
+                {dirty && (
+                  <span className='text-muted-foreground text-xs'>
+                    {t('Unsaved changes')}
+                  </span>
+                )}
+              </div>
+            </article>
+          ) : null}
+        </div>
+      )}
+
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open)
+          if (!open) setNewPlanTitle('')
+        }}
+        title={t('New plan')}
+        description={t(
+          'Create a draft plan first, then configure Coding settings and put it on sale.'
+        )}
+        contentClassName='sm:max-w-md'
+        footer={
+          <>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              onClick={() => setCreateOpen(false)}
+              disabled={createMutation.isPending}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              onClick={() => createMutation.mutate(newPlanTitle)}
+              disabled={
+                createMutation.isPending || newPlanTitle.trim().length === 0
+              }
+            >
+              {createMutation.isPending ? t('Saving...') : t('Create draft')}
+            </Button>
+          </>
+        }
+      >
+        <div className='space-y-1.5'>
+          <Label htmlFor='coding-plan-new-title'>{t('Plan title')}</Label>
+          <Input
+            id='coding-plan-new-title'
+            value={newPlanTitle}
+            placeholder={t('e.g. Pro')}
+            onChange={(event) => setNewPlanTitle(event.target.value)}
+          />
+        </div>
+      </Dialog>
+    </div>
+  )
+}

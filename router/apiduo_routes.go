@@ -44,6 +44,7 @@ var apiduoModules = []apiduoModule{
 	// 账单：这个文件本身是 apiduo 自有文件，不需要额外的合并标记。
 	{"billing-statement", registerApiduoBillingStatement},
 	{"model-catalog", registerApiduoModelCatalog},
+	{"coding-plan", registerApiduoCodingPlan},
 }
 
 // registerApiduoRoutes 是 `api-router.go` 里的唯一挂接点。
@@ -258,5 +259,34 @@ func registerApiduoModelCatalog(g *gin.RouterGroup) {
 	group.Use(middleware.AdminAuth())
 	{
 		group.POST("/backfill", controller.BackfillModelMeta)
+	}
+}
+
+// Coding Plan 订阅套餐：用户侧读接口在 /api/apiduo/coding-plans 与
+// /api/apiduo/coding-plan，配置页的读写接口在 /api/apiduo/admin/coding。
+// 计划本身仍是 SubscriptionPlan 行，下单与支付继续走 /api/subscription/*，
+// 这里只读写 Coding 专属字段与全局开关，不改上游路由。
+func registerApiduoCodingPlan(g *gin.RouterGroup) {
+	// 用户侧：登录后可读在售档位与自己生效中的订阅快照，并管理专用令牌（sk-coding-*）。
+	userRoute := g.Group("/apiduo")
+	userRoute.Use(middleware.DisableCache(), middleware.UserAuth())
+	{
+		userRoute.GET("/coding-plans", controller.UserListCodingPlans)
+		userRoute.GET("/coding-plan", controller.UserGetCodingPlanStatus)
+		userRoute.GET("/coding-plan/tokens", controller.UserListCodingPlanTokens)
+		userRoute.POST("/coding-plan/tokens", middleware.CriticalRateLimit(), controller.UserCreateCodingPlanToken)
+		userRoute.PATCH("/coding-plan/tokens/:id", controller.UserUpdateCodingPlanToken)
+		userRoute.POST("/coding-plan/tokens/:id/revoke", controller.UserRevokeCodingPlanToken)
+		userRoute.POST("/coding-plan/subscriptions/:id/reset", controller.UserResetCodingPlanSubscription)
+	}
+
+	group := g.Group("/apiduo/admin/coding")
+	group.Use(middleware.DisableCache(), middleware.AdminAuth())
+	{
+		group.GET("/plans", controller.AdminListCodingPlans)
+		group.POST("/plans", controller.AdminCreateCodingPlan)
+		group.PUT("/plans/:id", controller.AdminUpdateCodingPlan)
+		group.PUT("/settings", controller.AdminUpdateCodingPlanSettings)
+		group.POST("/subscriptions/:id/resets", controller.AdminGrantCodingPlanResets)
 	}
 }

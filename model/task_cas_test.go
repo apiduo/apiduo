@@ -63,6 +63,14 @@ func TestMain(m *testing.M) {
 		&SystemTask{},
 		&SystemTaskLock{},
 		&UserAccessToken{},
+		// APIDUO:coding-plan:BEGIN
+		&Option{},
+		&CodingPlanToken{},
+		&CodingPlanReservation{},
+		// APIDUO:coding-plan-admission:BEGIN
+		&SubscriptionPreConsumeRecord{},
+		// APIDUO:coding-plan-admission:END
+		// APIDUO:coding-plan:END
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -96,6 +104,14 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM system_instances")
 		DB.Exec("DELETE FROM system_task_locks")
 		DB.Exec("DELETE FROM system_tasks")
+		// APIDUO:coding-plan:BEGIN
+		DB.Exec("DELETE FROM options")
+		DB.Exec("DELETE FROM coding_plan_tokens")
+		DB.Exec("DELETE FROM coding_plan_reservations")
+		// APIDUO:coding-plan-admission:BEGIN
+		DB.Exec("DELETE FROM subscription_pre_consume_records")
+		// APIDUO:coding-plan-admission:END
+		// APIDUO:coding-plan:END
 	})
 }
 

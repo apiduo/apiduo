@@ -38,9 +38,15 @@ describe('apiduo locale overlays', () => {
 
   // A key missing in every language is invisible when comparing dictionaries.
   test.each([
-    ...['appearance', 'discount', 'login', 'marks', 'mcp', 'playground'].map(
-      (feature) => `src/features/apiduo-${feature}/**/*.{js,jsx,ts,tsx}`
-    ),
+    ...[
+      'appearance',
+      'coding-plan',
+      'discount',
+      'login',
+      'marks',
+      'mcp',
+      'playground',
+    ].map((feature) => `src/features/apiduo-${feature}/**/*.{js,jsx,ts,tsx}`),
     // The personal discount editor is also used by the user management drawer.
     'src/features/users/components/users-mutate-drawer.tsx',
   ])('English covers the literal translation keys in %s', (pattern) => {

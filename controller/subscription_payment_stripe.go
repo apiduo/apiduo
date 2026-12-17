@@ -40,6 +40,21 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 全局开关关闭或计划配置不完整时不售出新的 Coding 计划（在途订单回调不受此限）。
+	if !model.IsCodingPlanEnabled() {
+		common.ApiErrorT(c, "Coding Plan is not on sale right now.")
+		return
+	}
+	if !plan.CodingEnabled {
+		common.ApiErrorT(c, "Only Coding Plan plans can be purchased")
+		return
+	}
+	if err := validateCodingPlanConfig(plan); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 	if plan.StripePriceId == "" {
 		common.ApiErrorT(c, "StripePriceId is not configured for this plan")
 		return
@@ -79,7 +94,13 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	reference := fmt.Sprintf("sub-stripe-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
 	referenceId := "sub_ref_" + common.Sha1([]byte(reference))
 
-	payLink, err := genStripeSubscriptionLink(referenceId, user.StripeCustomer, user.Email, plan.StripePriceId)
+	/* APIDUO:coding-plan-purchase:BEGIN */
+	// Coding 订单支付完成后回控制台，取消/失败也回控制台并带标记；
+	// 历史普通计划订单保持回钱包页。
+	stripeSuccessURL := subscriptionReturnPathForPlan(plan, "success")
+	stripeCancelURL := subscriptionReturnPathForPlan(plan, "fail")
+	payLink, err := genStripeSubscriptionLink(referenceId, user.StripeCustomer, user.Email, plan.StripePriceId, stripeSuccessURL, stripeCancelURL)
+	/* APIDUO:coding-plan-purchase:END */
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create subscription payment link trade_no=%s plan_id=%d error=%q", referenceId, plan.Id, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
@@ -109,13 +130,17 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	})
 }
 
-func genStripeSubscriptionLink(referenceId string, customerId string, email string, priceId string) (string, error) {
+/* APIDUO:coding-plan-purchase:BEGIN */
+func genStripeSubscriptionLink(referenceId string, customerId string, email string, priceId string, successURL string, cancelURL string) (string, error) {
+	/* APIDUO:coding-plan-purchase:END */
 	stripe.Key = setting.StripeApiSecret
 
 	params := &stripe.CheckoutSessionParams{
 		ClientReferenceID: stripe.String(referenceId),
-		SuccessURL:        stripe.String(paymentReturnPath("/wallet")),
-		CancelURL:         stripe.String(paymentReturnPath("/wallet")),
+		/* APIDUO:coding-plan-purchase:BEGIN */
+		SuccessURL: stripe.String(successURL),
+		CancelURL:  stripe.String(cancelURL),
+		/* APIDUO:coding-plan-purchase:END */
 		LineItems: []*stripe.CheckoutSessionLineItemParams{
 			{
 				Price:    stripe.String(priceId),

@@ -17,6 +17,11 @@ func setupGrowthScanDB(t testing.TB) *gorm.DB {
 	previous := DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	// :memory: SQLite 的每个连接是独立数据库：RecordChange 的后台写协程与测试主协程
+	// 必须复用同一条连接，否则后台协程可能永远写不进测试可见的库。限制单连接即可稳定。
+	if sqlDB, sqlErr := db.DB(); sqlErr == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	require.NoError(t, db.AutoMigrate(&QuotaData{}))
 	DB = db
 	t.Cleanup(func() {
@@ -466,8 +471,8 @@ func TestRecordChangeIsNonBlocking(t *testing.T) {
 		var n int64
 		DB.Model(&ChangeEvent{}).Count(&n)
 		return n > 0
-	// 3s 在多包并发跑整组测试时会被后台批量刷盘拖过：这里的判据是「最终落库」，
-	// 而「不阻塞」由上面的 2s 单独度量，放宽等待不会削弱断言。
+		// 3s 在多包并发跑整组测试时会被后台批量刷盘拖过：这里的判据是「最终落库」，
+		// 而「不阻塞」由上面的 2s 单独度量，放宽等待不会削弱断言。
 	}, 10*time.Second, 50*time.Millisecond, "异步写入应最终落库")
 }
 

@@ -41,6 +41,21 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
+	/* APIDUO:coding-plan-retire:BEGIN */
+	// 全局开关关闭或计划配置不完整时不售出新的 Coding 计划（在途订单回调不受此限）。
+	if !model.IsCodingPlanEnabled() {
+		common.ApiErrorT(c, "Coding Plan is not on sale right now.")
+		return
+	}
+	if !plan.CodingEnabled {
+		common.ApiErrorT(c, "Only Coding Plan plans can be purchased")
+		return
+	}
+	if err := validateCodingPlanConfig(plan); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:coding-plan-retire:END */
 	if plan.PriceAmount < 0.01 {
 		common.ApiErrorT(c, "Plan amount is too low")
 		return
@@ -210,11 +225,18 @@ func SubscriptionEpayReturn(c *gin.Context) {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
 		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
-			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+			/* APIDUO:coding-plan-purchase:BEGIN */
+			// Coding 订单回控制台并携带失败标记；历史普通订单仍回钱包页。
+			c.Redirect(http.StatusFound, subscriptionOrderReturnPath(verifyInfo.ServiceTradeNo, "fail"))
+			/* APIDUO:coding-plan-purchase:END */
 			return
 		}
-		c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
+		/* APIDUO:coding-plan-purchase:BEGIN */
+		c.Redirect(http.StatusFound, subscriptionOrderReturnPath(verifyInfo.ServiceTradeNo, "success"))
+		/* APIDUO:coding-plan-purchase:END */
 		return
 	}
-	c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=pending"))
+	/* APIDUO:coding-plan-purchase:BEGIN */
+	c.Redirect(http.StatusFound, subscriptionOrderReturnPath(verifyInfo.ServiceTradeNo, "pending"))
+	/* APIDUO:coding-plan-purchase:END */
 }

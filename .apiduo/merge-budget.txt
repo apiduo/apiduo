@@ -108,10 +108,6 @@
 # relay_task_plugin_test.go 的提交级用例进入合并面的 1 行。判据必须与同步 canonical
 # 同源（ojson 字符串精确匹配）且紧邻既有多图拒绝，没有可替代的新文件位置；
 # 不拒绝就会 202 接单、上游生成成功后才失败退款，白付一次生成。
-files	294
-blocks	1007
-added	14657
-deleted	4693
 
 # 2026-12-14 晚（续）：渠道能力开关架构收敛（同步桥兜底、协议切换清理、判定单一入口）。
 # ① 同步桥是兜底不是并行候选：同模型存在同步渠道时桥接渠道退出权重池，否则同一
@@ -123,10 +119,6 @@ deleted	4693
 # files +1（model/channel_cache.go 首次进入合并面）/ blocks +4（ability、channel_cache、
 # channel_constraint、channel_constraint_test）/ added +95（含三处回归用例）。
 # 不加上去，桥接与同步渠道会继续按权重分流，配置里看不出任何差别。
-files	295
-blocks	1011
-added	14755
-deleted	4693
 
 # 2026-12-14 晚（四）：usage-logs 路由的 search schema 拆到 features/usage-logs/lib/search-schema.ts。
 # 根因：路由默认解析器对 URL 值先 JSON.parse，`?userId=2` 到手是 number 2，裸 z.string()
@@ -134,10 +126,6 @@ deleted	4693
 # 文本字段统一换 textParam（标量还原成字符串、结构化值退回 undefined），schema 整体迁出
 # $section.tsx（自有新文件不进合并面）。$section.tsx 只剩 import 与 validateSearch 引用：
 # blocks -1 / added -12 / deleted +21（删掉的是内联 schema 的上游行）。
-files	296
-blocks	1026
-added	14858
-deleted	4732
 
 # 2026-12-14 深夜：用户维度筛选收成「一个框」——复用用户管理页搜索语义。
 # 任务/通用日志原先分别有「用户名」「用户 ID」两个框（任务页在 0.0.309 上线），
@@ -147,29 +135,17 @@ deleted	4732
 # 参数名 `user`；旧的 username / user_id / userId 仍兼容（前端回显做一次 fallback）。
 # added +23 / deleted +15：合并两个框的 JSX、类型与参数透传（删掉的行计入 deleted），
 # 挂接点都在既有筛选栏与 LogFilter.apply / applyApiduoTaskFilters 内部，无替代位置。
-files	296
-blocks	1026
-added	14881
-deleted	4747
 
 # 2026-12-14 深夜二：用户框从「展开」移回默认行（用户反馈：用户查询高频，展开太麻烦）。
 # 任务筛选栏默认行 = 日期 / 模型 / 状态 / 任务 ID / 用户；「展开」只剩渠道 ID（低频）。
 # 通用日志同样把用户框放回默认行；令牌 / 渠道 / 请求 ID 等仍留展开。
 # blocks +2 / added +16 / deleted +9：两个筛选栏的 primaryFilters / mobileFilters /
 # 计数数组各包一块标记，并把 mobileFilterCount 拆行便于包块。
-files	296
-blocks	1028
-added	14897
-deleted	4756
 
 # 2026-12-14 深夜三：模型广场顶部大横幅重排（主题令牌底色、搜索框示例占位、骨架同步）。
 # 主要改动在 apiduo 自有文件 plaza-hero / loading-skeleton / plaza-layout.test，不进合并面。
 # search-bar 上游文件只换配色与占位符：示例占位符复用既有 apiduo 翻译键并折成多行，
 # added +2（14897 -> 14899）；不换就拿不到「搜模型、厂商、能力或端点」的引导文案。
-files	296
-blocks	1028
-added	14899
-deleted	4756
 
 # 2026-12-14 深夜四：模型广场顶部横幅支持自定义背景图（浅色/深色各一张，URL 配置）。
 # 后端：console_setting 加两个标量字段（config.go 一个块，校验/清洗/解析在新文件
@@ -179,10 +155,6 @@ deleted	4756
 # section，需要在站点设置默认值（index.tsx）、SiteSettings 类型（types.ts）和注册表
 # （section-registry.tsx 导入块 + 条目块各一）各挂一处，加 marks.ts 的扩展分组登记。
 # blocks +5 / added +42 全是这些不可替代的挂接点；页面与测试落在 apiduo 自有新文件。
-files	296
-blocks	1033
-added	14941
-deleted	4756
 
 # 2026-12-15 凌晨：模型广场配置页合并为一页（顶部横幅 + 场景片共用一个保存按钮）。
 # 设置侧栏原来的「模型广场场景」「模型广场横幅」两节合成「模型广场」一节，
@@ -192,10 +164,6 @@ deleted	4756
 # 旧地址 plaza-scenes / plaza-banner 在 $section.tsx 里重定向到合并页（复用该文件
 # 已有上游标记文件，不新增合并文件）。
 # 上游合并面因此下降：blocks 1033 -> 1030，added 14941 -> 14936，文件数不变。
-files	296
-blocks	1030
-added	14936
-deleted	4756
 
 # 2026-12-15 下午：通用日志「筛选与用量数据对不上」—— 统计与列表共用同一套筛选。
 # 根因：0.0.310 把旧 username 框换成 user 关键词框后，GetLogsStat / GetLogsSelfStat
@@ -206,10 +174,6 @@ deleted	4756
 # controller/log.go 两个统计 handler 的重复参数解析删除，换成带标记的调用：
 # blocks +2 / added +13 / deleted +20，挂接点在两个 handler 内部；不共用同一份
 # 筛选条件，统计就必然再次与列表分叉。
-files	296
-blocks	1032
-added	14949
-deleted	4776
 
 # 2026-12-16：模型广场元数据缺陷修复（PATCH 校验绕过、catalog 不认 name_rule、
 # 别名图一致性、release_date 校验、status_only 存在性）。
@@ -222,10 +186,6 @@ deleted	4776
 # UpdateModelMeta / usePricingData 折叠循环），挪到新文件会让校验、迁移或折叠
 # 与事务/状态脱节，因此保留在上游文件；controller/model_meta_patch.go、model_catalog.go
 # 与新增测试均为自有文件，不进合并面。
-files	297
-blocks	1038
-added	15027
-deleted	4778
 
 # 2026-12-16 中午：模型广场公开目录加内存快照缓存。
 # 背景：/api/models 每次请求都做 abilities JOIN channels + models 全表（还带一次
@@ -235,7 +195,195 @@ deleted	4778
 #   model/pricing.go InvalidatePricingCache：+1 块/+3 行（渠道、计费选项变更）；
 #   model/pricing_refresh.go RefreshPricing：+1 块/+3 行（模型元数据、厂商、定价配置写入）。
 # files +1（pricing_refresh.go 首次进入合并面）/ blocks +2 / added +6。
-files	298
-blocks	1040
-added	15033
-deleted	4778
+
+# 2026-12-17：Coding Plan 订阅套餐 P0（后端数据模型 + 配置页）。
+# 自有文件不进合并面：pkg/apiduo/codingplan/（协议/模型前缀白名单与配置校验纯函数）、
+# model/apiduo_coding_plan.go（令牌/预留表、开关、列表列编解码、SQLite 补列）、
+# controller/apiduo_coding_plan.go（配置页 3 个管理接口）、
+# web/src/features/apiduo-coding-plan/（配置页 + api/draft 校验）、
+# web/src/features/system-settings/site/coding-plan-settings-section.tsx（section 入口）。
+# 上游文件挂接点：
+#   model/subscription.go（首次进合并面）：SubscriptionPlan / UserSubscription 快照字段
+#     各 1 块；创建实例钉死 AllowWalletOverflow=false 1 块；创建实例拷贝快照 1 块。
+#     共 +4 块 / +50 行 —— 字段属于上游模型、快照必须在 CreateUserSubscriptionFromPlanTx
+#     内与计划同事务写入，挪不出去。
+#   model/task_cas_test.go（首次进合并面）：测试库建表与清表各 1 块，+2 块 / +8 行。
+#   model/main.go：AutoMigrate 登记两张新表 1 块；SQLite 补列调用 1 块。+2 块 / +10 行。
+#   middleware/access_token_routes.go：3 个新路由的 PAT scope 声明 1 块 / +7 行。
+#   web/src/features/system-settings/site/section-registry.tsx：section import 与登记
+#     各 1 块，+2 块 / +12 行。
+# files +2（subscription.go、task_cas_test.go 首次进入）/ blocks +11 / added +87 / deleted 0。
+
+# 2026-12-17：Coding Plan P0 用户侧切片（GET /api/apiduo/coding-plans、GET /api/apiduo/coding-plan、
+# 控制台页 /coding-plan/console 与 personal 侧栏入口）。自有文件不进合并面：
+#   controller/apiduo_coding_plan.go（+2 个用户侧读 handler）、model/apiduo_coding_plan.go
+#   （GetActiveCodingUserSubscription）、pkg/apiduo/codingplan（错误语义常量 + Validate 自规范化）、
+#   web/src/features/apiduo-coding-plan/console/（控制台页）、routes/_authenticated/coding-plan/console.tsx。
+# 上游文件挂接：
+#   web/src/hooks/use-sidebar-data.ts（首次进合并面）：Layers 图标 import 1 块、
+#     personal 分组入口 1 块，+12 行 —— 侧栏入口只能挂在 side bar 数据表里。
+#   web/src/hooks/__tests__/sidebar-config.test.tsx（首次进合并面）：既有断言
+#     「personal 分组恰好 3 项」必须随新入口改写 2 行，各包 1 块标记；该文件进合并面
+#     后 deleted 口径多计 20 行（2 行本次改写 + 18 行既有基线差异随之入账）。
+#   middleware/access_token_routes.go：同一标记块内补 2 条用户侧读接口 scope
+#     （wallet:read，与 /api/subscription/self 一致），+3 行。
+# files +1 / blocks +4 / added +21 / deleted +20。
+
+# 2026-12-17：Coding Plan P1 切片一（专用令牌生命周期，B 起步：同实例 + coding 分组令牌）。
+# 自有文件不进合并面：model/apiduo_coding_plan_token.go（令牌生成/哈希/CRUD/吊销/上限/协议收窄）、
+# controller/apiduo_coding_plan.go（用户侧令牌 4 个 handler）、router/apiduo_routes.go（4 条用户路由）。
+# 上游文件挂接：middleware/access_token_routes.go 同一 APIDUO:coding-plan 标记块内补
+#   4 条令牌路由的 PAT scope（GET=wallet:read，POST/PATCH=wallet:write），+4 行。
+# added 15141 -> 15145。
+
+# 2026-12-17：Coding Plan P1 切片二（专用令牌认证 + coding 分组 + 首道白名单闸门；Codex 起草 + 调度方补全）。
+# 自有文件不进合并面：model/apiduo_coding_plan_auth.go（绑定订阅校验 / context key / last_used）、
+# middleware/apiduo_coding_plan_gate.go（模型白名单闸门 helper）、对应 *_test.go、
+# pkg/apiduo/codingplan 新错误码（token_invalid/expired/plan_disabled）。
+# 上游文件挂接：
+#   middleware/auth.go（首次进合并面）：import 2 行各 1 块 + TokenAuth/TokenAuthReadOnly 识别 sk-coding- 3 块
+#     + authenticateCodingPlanToken 实现 1 块，共 +6 块 / +126 行 —— sk-coding- 前缀会被原逻辑按 '-' 切错，
+#     认证分支只能落在 TokenAuth 入口；其余逻辑拆在自有的 middleware/apiduo_coding_plan_gate.go。
+#   middleware/distributor.go：模型白名单闸门调用 1 块 / +5 行（必须在选渠道与预扣之前）。
+#   service/billing_session.go：coding 令牌强制走订阅预扣、不看 BillingPreference 1 块 / +8 行。
+#   relay/helper/price.go：coding 令牌 HandleGroupRatio 固定 1.0 1 块 / +8 行。
+# blocks +9 / added +149 / files +1（auth.go 首次进合并面）。
+
+# 2026-12-17：普通订阅退场·切片一（普通订阅停售与只读化 + 关联 P0 口径修补）。
+# 自有文件不进合并面：controller/apiduo_coding_plan.go（codingPlanConfigForPlan / validateCodingPlanConfig /
+#   newCodingPlanVersion + AdminUpdateCodingPlan 校验与版本唯一）、controller/apiduo_coding_retire_test.go、
+#   model/apiduo_coding_retire_test.go、web/src/features/apiduo-coding-plan/console/coding-plan-wallet-card.tsx、
+#   i18n/apiduo/*.json。
+# 上游文件挂接（全部是「停售/只读/防绕过」闸门，只能落在上游 handler 与模型入口）：
+#   controller/subscription.go（首次进合并面）：公开计划过滤 1 块、偏好写死 wallet_only 1 块、
+#     创建/编辑/状态接口的 Coding 闸门 4 块 + 创建停用草稿显式写 enabled=false 1 块，blocks 7 / added 75 / deleted 2。
+#   model/subscription.go：Coding 计划跳过 UpgradeGroup/DowngradeGroup 1 块、
+#     余额购买拒绝非 Coding 与 0 元 1 块、旧订单完成拒绝非 Coding 1 块，blocks 3 / added 24 / deleted 1。
+#   controller/subscription_payment_{epay,stripe,creem,waffo_pancake}.go（均首次进合并面）：
+#     各 1 块拒绝非 Coding 计划，files +4 / blocks +4 / added +24。
+#   web/src/features/wallet/index.tsx（首次进合并面）：移除普通订阅卡/偏好并换 Coding Plan 入口，
+#     blocks 3 / added 9 / deleted 40。
+# files +6 / blocks +17 / added +134 / deleted +43。
+
+# 2026-12-17：普通订阅退场·切片二（Coding 购买接线：支付回跳按计划类型路由 + 限购计数修正）。
+# 自有文件不进合并面：controller/apiduo_coding_plan.go（公开视图补购买可用支付方式与限购计数；
+#   subscriptionReturnPathForPlan / subscriptionOrderReturnPath 两个回跳选择 helper）、
+#   controller/apiduo_coding_purchase_test.go、model/apiduo_coding_purchase_test.go、
+#   web/src/features/apiduo-coding-plan/console/coding-plan-purchase-dialog.tsx、console 页与测试、types.ts。
+# 上游文件挂接（支付回跳只能改在 handler 的 Redirect/SuccessURL 处）：
+#   controller/subscription_payment_epay.go：Return handler 成功/失败/待确认 3 处 Redirect 换 helper，
+#     blocks +3 / added +13 / deleted +3。
+#   controller/subscription_payment_stripe.go：下单处按 plan 类型算 success/cancel URL 1 块、
+#     genStripeSubscriptionLink 签名与 SuccessURL/CancelURL 3 块，blocks +4 / added +17 / deleted +4。
+#   model/subscription.go：CountUserSubscriptionsByPlan 与 CreateUserSubscriptionFromPlanTx 内联计数
+#     改为「status=active AND end_time>now」2 块，blocks +2 / added +5 / deleted +2。
+# blocks +9 / added +35 / deleted +9。
+
+# 2026-12-17：普通订阅退场·切片三（Coding 令牌绑定指定订阅 + 5h/周窗口 + 订阅级并发 + 结算/退款联动）。
+# 自有文件不进合并面：model/apiduo_coding_plan_admission.go（准入闸门：并发 Lua、窗口预留/调整/释放 Lua、
+#   绑定订阅预扣、CodingPlanReservation 结算/退款/补扣）、model/apiduo_coding_plan_admission_test.go、
+#   service/apiduo_coding_plan_funding_test.go（扩展）。
+# 上游文件挂接：
+#   service/funding_source.go（首次进合并面）：SubscriptionFunding 增 coding/boundSubscriptionId/tokenId 字段 1 块、
+#     PreConsume 走绑定订阅闸门 1 块、Settle 联动 reservation 1 块、finalizeCodingPlanAdmission 1 块、
+#     Refund 走 Coding 退款 1 块，blocks 5 / added 58。
+#   service/billing_session.go：Settle delta==0 结算并释放租约 1 块、Refund extraReserved 同步缩窗口 1 块、
+#     preConsume 将 CodingPlanGateError 映射为稳定错误码与 403/429/503 1 块、reserveFunding/rollbackFundingReserve
+#     各同步窗口 1 块、trySubscription 给 SubscriptionFunding 绑定令牌订阅上下文 1 块，blocks 6 / added 59。
+#   model/task_cas_test.go（测试夹具）：TestMain AutoMigrate 与 truncateTables 增 subscription_pre_consume_records，blocks 2 / added 14。
+#   model/apiduo_growth_scan_test.go（测试夹具，自有文件）：setupGrowthScanDB 限制单连接修复既有的
+#     :memory: SQLite 多连接偶发写丢（与该切片无关的测试稳定性修复）。
+# files +1 / blocks +13 / added +115 / deleted 0。
+
+# 2026-12-17：Codex 独立复审问题修复（普通订阅退场·切片一~四A 复审后加固）。
+# 上游文件挂接（全部扩在已有 APIDUO 块内，只有 model/subscription.go 新增 1 块）：
+#   controller/subscription.go：GetSubscriptionPlans 全局开关关时返回空列表（现有块内 +5 行）；
+#     创建/编辑/启用统一改走 validateCodingPlanForSale（现有块内改写）。
+#   controller/subscription_payment_{epay,stripe,creem,waffo_pancake}.go：购买入口现有块内补
+#     全局开关校验与 validateCodingPlanConfig 计划配置校验（各 +9 行，不新增块）。
+#   model/subscription.go：PurchaseSubscriptionWithBalance 函数开头新增全局开关校验 1 块（+7），
+#     现有块内补 ValidateCodingPlanConfig 校验（+3）。
+#   service/billing_session.go：Settle delta==0 清理失败返回错误且不置 fundingSettled；reserveFunding
+#     窗口调整失败时回滚补扣月额度并返回 503 语义错误（均在现有块内，+18）。
+#   model/task_cas_test.go：TestMain/truncateTables 夹具补 options 表（现有块内 +2）。
+# 并发提交说明：审查期间仓库出现另一提交 a53e87c3c（fix(pricing)，非本任务），其
+#   web/src/features/pricing/__tests__/task-price-display.test.tsx 改动未加标记导致 markercheck 失败；
+#   已把该提交新增的 3 处代码包进 APIDUO:pricing-usage 标记块（按 -cost 明细该文件贡献 files +1 / blocks +3 /
+#   added +51 / deleted +18）。
+# 本任务实际增量：files +0 / blocks +1 / added +85 / deleted +4。
+
+# 2026-12-17：修复 PostgreSQL 兼容与测试隔离库残留。
+# - model/file_object.go（不在合并面）：InlineContent 由 string `gorm:"type:mediumtext"` 改为 LongText
+#   （MySQL longtext / PostgreSQL、SQLite text）；PostgreSQL 空库全量 migrateDB 不再被
+#   type "mediumtext" does not exist 阻断，MySQL 仍保留 >64KiB 容量；controller/file.go（不在合并面）
+#   赋值同步转换 model.LongText，两处都在既有 APIDUO:file-relay 标记块内。
+# - controller/access_token_audit_test.go（首次进合并面，测试夹具）：newAuditTestDatabase 的
+#   t.Cleanup 在关闭测试连接后 DROP 自己创建的 newapi_audit_<nano> 隔离库（PostgreSQL 用
+#   WITH (FORCE)），只回收自建库、不动 env 提供的库；APIDUO:test-db-cleanup 1 块 / +27 行。
+# files +1 / blocks +1 / added +27 / deleted +0。
+
+# 2026-12-17：Coding Plan 后续优化（资金/口径/热路径/状态机）。
+# 自有文件不进合并面：model/apiduo_coding_plan_auth.go、model/apiduo_coding_plan_admission.go、
+#   model/apiduo_coding_plan.go、controller/apiduo_coding_plan.go、service/apiduo_coding_plan_reaper.go 及新测试。
+# 上游文件挂接变化：
+#   model/subscription.go：删除 CompleteSubscriptionOrder 里拒绝历史普通计划订单的 APIDUO 块（在途已付款订单
+#     必须履约；购买入口仍全部拒绝非 Coding 计划），块 -1 / added -5。
+#   main.go：在 StartSubscriptionQuotaResetTask 后新增 APIDUO:coding-plan-reaper 块启动孤儿 reservation
+#     回收任务，块 +1 / added +5 / deleted 0。
+# 净变化：blocks 0 / added -1；按 -cost 实际值收紧 added 15739 -> 15738。
+# 2026-12-17 晚：usage-logs 的 parseLogOther 加解析缓存（性能：日志表默认一页 100 行，
+# 每行十余个列与移动端卡片各自 parseLogOther，同一份 other 一次渲染被 JSON.parse 上千次）。
+# 全部落在上游文件 web/src/features/usage-logs/lib/format.ts 内：模块级缓存
+# APIDUO:log-other-cache 1 块 / 9 行，parseLogOther 的 APIDUO:remap-hardening 块内加
+# 缓存读写 7 行；无法落到新文件，因为函数签名与调用方都在同一个上游导出上。
+# blocks +1（1107 -> 1108）/ added +16（15738 -> 15754）。
+
+# 2026-12-17 深夜：Codex 复审四项修复 + 调度方复核修正。
+# 上游文件挂接：service/funding_source.go 只保留既有 APIDUO:coding-plan-admission 块内的字段/启动心跳/
+#   结算委派/退款前停心跳（4 块 / added 47）；心跳与结算补偿 helper 全部放在新自有文件
+#   service/apiduo_coding_plan_funding.go（不进合并面）。其余改动（model/apiduo_coding_plan_admission.go、
+#   model/apiduo_coding_plan_auth.go、前端 coding-plan-tokens-card.tsx 及其测试）均为自有文件或不在合并面。
+# 按 -cost 实际值收紧：files 310 / blocks 1107 / added 15743 / deleted 4872（相对上一行为 blocks -1 / added -11）。
+# 2026-12-17 深夜二：Coding Plan 长请求租约续租 + 429 Retry-After + 管理端绑定收口。
+# 自有文件不进合并面：model/apiduo_coding_plan_admission.go（并发租约续租 Lua/函数、GateError.RetryAfter）、
+#   pkg/apiduo/codingplan（ErrorSemantics.RetryAfterSeconds）、service/apiduo_coding_plan_funding.go（5 分钟心跳续租）、
+#   service/apiduo_coding_plan_gate_error.go（闸门错误 -> 中继错误 + retry_after 元数据）、
+#   controller/apiduo_coding_plan.go（validateSubscriptionBindablePlan）、
+#   controller/apiduo_coding_plan_retry_after.go（Retry-After 响应头 helper）、新测试、前端配置页与 i18n。
+# 上游文件挂接（全部在协议/接口边界，没有可替代的新文件位置）：
+#   controller/relay.go：中继错误渲染 defer 内新增 1 块 / 3 行调用 Retry-After 头 helper（必须在写出状态码之前）；
+#   controller/subscription.go：AdminBindSubscription 与 AdminCreateUserSubscription 各加 1 块 / 7 行拒绝历史
+#     普通计划绑定（手工绑定是最后一条绕过停售发放普通订阅的入口）；
+#   service/billing_session.go：仅在两处既有 APIDUO 块内把内联错误构造换成 helper（行数不变）。
+# blocks +3（1107 -> 1110）/ added +17（15743 -> 15760）/ deleted 不变（4872）/ files 不变（310）。
+
+files	310
+blocks	1110
+added	15760
+deleted	4872
+
+# 2026-12-17 深夜三：Coding Plan 灵活窗口 / 默认显示 Token Plan / 重置次数（活动赠送）。
+# 自有文件不进合并面：model/apiduo_coding_plan.go（显示名读取与 1..40 校验、EffectiveCodingWindowSeconds）、
+#   model/apiduo_coding_plan_admission.go（窗口时长参数化、short/long 窗口键、clearCodingPlanWindows）、
+#   model/apiduo_coding_plan_reset.go（Grant/Apply 重置次数）、pkg/apiduo/codingplan（窗口时长/重置限制校验、
+#   coding_reset_unavailable 错误码）、controller/apiduo_coding_plan.go（视图/请求字段、设置接口显示名、
+#   重置与赠送 handler）、router/apiduo_routes.go、新测试、前端 apiduo-coding-plan 与 i18n overlay。
+# 上游文件挂接（均为不可替代的边界）：
+#   model/subscription.go：两个快照结构体加窗口秒数与重置字段、购买快照拷贝（既有 APIDUO 块内 +15 行，块不变）；
+#   middleware/access_token_routes.go：既有块内新增重置/赠送 2 条 PAT scope（+2 行）；
+#   controller/misc.go：/api/status 新增 1 块（+4 行）下发 coding_plan_display_name，侧栏/钱包/控制台无需额外请求；
+#   web/src/hooks/use-sidebar-data.ts：既有块内显示名 hook 导入与调用（+2 块 / +7 行）；
+#   web/src/features/subscriptions/types.ts：用户订阅类型补 coding/reset 字段（首次进合并面，+1 块 / +5 行）；
+#   web/src/features/subscriptions/components/dialogs/user-subscriptions-dialog.tsx：用户订阅管理抽屉新增
+#     「赠送重置次数」入口与次数展示（首次进合并面，+7 块 / +105 行）；
+#   web/src/lib/status-query.ts、web/src/stores/system-config-store.ts：/api/status 显示名映射进 zustand
+#     系统配置（首次进合并面，各 +2 块 / +9 与 +7 行）。
+# 本轮增量（相对上一轮 310 / 1110 / 15760 / 4872）：files +4 / blocks +15 / added +154 / deleted +73
+#   （deleted +73 含 4 个首次入合并面的前端文件在同步点后缺失的版权头等既有工作区差异）。
+# 注：仓库此时另有并发会话正在修改支付/钱包相关上游文件（controller/topup*.go、model/topup.go、
+#   payment_setting.go、web/src/features/wallet/** 等）且未加标记；本次只登记本任务增量，待其收口后合并预算
+#   仍需按其增量再上调，markercheck 在其完成前会因这些文件报未标记。
+files	314
+blocks	1125
+added	15914
+deleted	4945

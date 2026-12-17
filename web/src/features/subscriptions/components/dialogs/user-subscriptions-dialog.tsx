@@ -1,4 +1,6 @@
-import { Ban, Plus, RotateCcw, Trash2 } from 'lucide-react'
+/* APIDUO:coding-plan-reset-grant:BEGIN */
+import { Ban, Gift, Plus, RotateCcw, Trash2 } from 'lucide-react'
+/* APIDUO:coding-plan-reset-grant:END */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -22,6 +24,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
+/* APIDUO:coding-plan-reset-grant:BEGIN */
+import { Input } from '@/components/ui/input'
+/* APIDUO:coding-plan-reset-grant:END */
 import {
   Sheet,
   SheetContent,
@@ -30,6 +35,9 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+/* APIDUO:coding-plan-reset-grant:BEGIN */
+import { grantCodingPlanResets } from '@/features/apiduo-coding-plan/api'
+/* APIDUO:coding-plan-reset-grant:END */
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getServerMessage } from '@/lib/server-error-message'
@@ -104,6 +112,35 @@ export function UserSubscriptionsDialog(props: Props) {
     type: 'invalidate' | 'delete'
     subId: number
   } | null>(null)
+  /* APIDUO:coding-plan-reset-grant:BEGIN */
+  const [grantResetAction, setGrantResetAction] = useState<{
+    subId: number
+    planTitle: string
+    count: number
+  } | null>(null)
+  const [grantingReset, setGrantingReset] = useState(false)
+
+  const handleGrantResetConfirm = async () => {
+    if (!grantResetAction) return
+    const count = Math.floor(grantResetAction.count)
+    if (!Number.isInteger(count) || count < 1 || count > 100) {
+      toast.error(t('Reset count must be between 1 and 100'))
+      return
+    }
+    setGrantingReset(true)
+    try {
+      await grantCodingPlanResets(grantResetAction.subId, count)
+      toast.success(t('Reset credits granted'))
+      setGrantResetAction(null)
+      await loadData()
+      props.onSuccess?.()
+    } catch (error) {
+      handleServerError(error, t('Operation failed'))
+    } finally {
+      setGrantingReset(false)
+    }
+  }
+  /* APIDUO:coding-plan-reset-grant:END */
 
   const planTitleMap = useMemo(() => {
     const map = new Map<number, string>()
@@ -285,6 +322,14 @@ export function UserSubscriptionsDialog(props: Props) {
                         <div className='text-muted-foreground text-sm'>
                           {t('Source')}: {sub.source || '-'}
                         </div>
+                        {/* APIDUO:coding-plan-reset-grant:BEGIN */}
+                        {sub.coding_enabled ? (
+                          <div className='text-muted-foreground text-xs'>
+                            {t('Resets')}: {sub.coding_reset_used ?? 0} /{' '}
+                            {sub.coding_reset_total ?? 0}
+                          </div>
+                        ) : null}
+                        {/* APIDUO:coding-plan-reset-grant:END */}
                       </div>
                     )
                   },
@@ -340,6 +385,27 @@ export function UserSubscriptionsDialog(props: Props) {
 
                     return (
                       <DataTableRowActionMenu ariaLabel={t('Actions')}>
+                        {/* APIDUO:coding-plan-reset-grant:BEGIN */}
+                        {sub.coding_enabled ? (
+                          <DropdownMenuItem
+                            disabled={!isActive}
+                            onClick={() =>
+                              setGrantResetAction({
+                                subId: sub.id,
+                                planTitle:
+                                  planTitleMap.get(sub.plan_id) ||
+                                  `#${sub.plan_id}`,
+                                count: 1,
+                              })
+                            }
+                          >
+                            {t('Gift reset credits')}
+                            <DropdownMenuShortcut>
+                              <Gift size={16} />
+                            </DropdownMenuShortcut>
+                          </DropdownMenuItem>
+                        ) : null}
+                        {/* APIDUO:coding-plan-reset-grant:END */}
                         <DropdownMenuItem
                           disabled={!isActive}
                           onClick={() => {
@@ -441,6 +507,44 @@ export function UserSubscriptionsDialog(props: Props) {
           </label>
         </ConfirmDialog>
       )}
+
+      {/* APIDUO:coding-plan-reset-grant:BEGIN */}
+      {grantResetAction && (
+        <ConfirmDialog
+          open
+          onOpenChange={(v) =>
+            !v && !grantingReset && setGrantResetAction(null)
+          }
+          title={t('Gift reset credits')}
+          desc={t(
+            'Grant window reset credits to this subscription. Users can spend one credit to clear their current window usage.'
+          )}
+          confirmText={t('Gift reset credits')}
+          handleConfirm={handleGrantResetConfirm}
+          isLoading={grantingReset}
+        >
+          <div className='space-y-1.5'>
+            <label htmlFor='grant-reset-count' className='text-sm font-medium'>
+              {t('Count')}
+            </label>
+            <Input
+              id='grant-reset-count'
+              type='number'
+              min={1}
+              max={100}
+              step={1}
+              value={grantResetAction.count}
+              onChange={(event) =>
+                setGrantResetAction({
+                  ...grantResetAction,
+                  count: Number(event.target.value),
+                })
+              }
+            />
+          </div>
+        </ConfirmDialog>
+      )}
+      {/* APIDUO:coding-plan-reset-grant:END */}
     </>
   )
 }

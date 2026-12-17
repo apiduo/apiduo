@@ -1,0 +1,350 @@
+package model
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+)
+
+// Coding Plan 总开关在 options 表里的键。
+//
+// 用 options 表而不是 console_setting：这是结算/准入域的功能开关，
+// 只被 admin 的配置接口读写，和外观类配置不是同一种东西。
+const CodingPlanSwitchOptionKey = "coding_plan_setting.enabled"
+
+// Coding Plan 对外显示名在 options 表里的键与默认值。
+//
+// 产品本质是订阅套餐：站点可以把对外名称配置成 Token Plan / Coding Plan / Agent Plan 等，
+// 套餐名本身在每个计划的 title 里自由填写。从未配置或清空时回落默认 "Token Plan"。
+const (
+	CodingPlanDisplayNameOptionKey = "coding_plan_setting.display_name"
+	DefaultCodingPlanDisplayName   = "Token Plan"
+	CodingPlanDisplayNameMaxLength = 40
+)
+
+// 专用令牌状态。
+const (
+	CodingPlanTokenStatusActive    = "active"
+	CodingPlanTokenStatusRevoked   = "revoked"
+	CodingPlanTokenStatusExpired   = "expired"
+	CodingPlanTokenStatusSuspended = "suspended"
+)
+
+// 窗口 reservation 状态（与设计稿 §8.7 一致）。
+const (
+	CodingReservationStatusReserved = "reserved"
+	CodingReservationStatusSettled  = "settled"
+	CodingReservationStatusRefunded = "refunded"
+)
+
+// CodingPlanToken 是 Coding Plan 专用令牌。
+//
+// 令牌明文只在创建成功时返回一次，库里只存哈希与掩码前缀。
+type CodingPlanToken struct {
+	Id                 int    `json:"id" gorm:"primaryKey"`
+	UserId             int    `json:"user_id" gorm:"index;index:idx_cpt_sub_status,priority:1"`
+	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpt_sub_status,priority:2"`
+	Name               string `json:"name" gorm:"type:varchar(64);not null"`
+	TokenHash          string `json:"-" gorm:"type:varchar(128);uniqueIndex"`
+	TokenPrefix        string `json:"token_prefix" gorm:"type:varchar(32);default:''"`
+	Protocols          string `json:"protocols" gorm:"type:text"`
+	Status             string `json:"status" gorm:"type:varchar(16);default:'active';index;index:idx_cpt_sub_status,priority:3"`
+	ExpiresAt          int64  `json:"expires_at" gorm:"type:bigint;default:0"`
+	RevokedAt          int64  `json:"revoked_at" gorm:"type:bigint;default:0"`
+	LastUsedAt         int64  `json:"last_used_at" gorm:"type:bigint;default:0"`
+	RiskState          string `json:"risk_state" gorm:"type:varchar(16);default:''"`
+	Version            int    `json:"version" gorm:"type:int;default:1"`
+	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
+	UpdatedAt          int64  `json:"updated_at" gorm:"bigint"`
+}
+
+// CodingPlanReservation 是一次请求在两个时间窗口里的预留记录。
+//
+// 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
+// 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
+type CodingPlanReservation struct {
+	Id                 int    `json:"id" gorm:"primaryKey"`
+	RequestId          string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
+	UserId             int    `json:"user_id" gorm:"index"`
+	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_sub_status,priority:1"`
+	TokenId            int    `json:"token_id" gorm:"default:0"`
+	Window5hReserved   int64  `json:"window_5h_reserved" gorm:"type:bigint;default:0"`
+	WindowWeekReserved int64  `json:"window_week_reserved" gorm:"type:bigint;default:0"`
+	Window5hBucket     string `json:"window_5h_bucket" gorm:"type:varchar(32);default:''"`
+	WindowWeekBucket   string `json:"window_week_bucket" gorm:"type:varchar(32);default:''"`
+	ReservedQuota      int64  `json:"reserved_quota" gorm:"type:bigint;default:0"`
+	SettledQuota       int64  `json:"settled_quota" gorm:"type:bigint;default:0"`
+	Status             string `json:"status" gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_sub_status,priority:2"`
+	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0"`
+	SettledAt          int64  `json:"settled_at" gorm:"type:bigint;default:0"`
+	UpdatedAt          int64  `json:"updated_at" gorm:"type:bigint;default:0"`
+}
+
+// IsCodingPlanEnabled 读取全局开关；从未写入过按关闭处理（关闭态与改造前等价）。
+func IsCodingPlanEnabled() bool {
+	value, found, err := GetOptionRaw(CodingPlanSwitchOptionKey)
+	if err != nil || !found {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(value), "true")
+}
+
+// SetCodingPlanEnabled 写入全局开关。
+func SetCodingPlanEnabled(enabled bool) error {
+	return SetOptionRaw(CodingPlanSwitchOptionKey, strconv.FormatBool(enabled))
+}
+
+// GetCodingPlanDisplayName 读取对外显示名；未配置、空白或读取失败时回落默认 "Token Plan"。
+func GetCodingPlanDisplayName() string {
+	value, found, err := GetOptionRaw(CodingPlanDisplayNameOptionKey)
+	if err != nil || !found {
+		return DefaultCodingPlanDisplayName
+	}
+	name := strings.TrimSpace(value)
+	if name == "" {
+		return DefaultCodingPlanDisplayName
+	}
+	return name
+}
+
+// SetCodingPlanDisplayName 写入对外显示名（1..40 个字符，去首尾空白）。
+func SetCodingPlanDisplayName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("Display name cannot be empty")
+	}
+	if len([]rune(name)) > CodingPlanDisplayNameMaxLength {
+		return errors.New("Display name must be 40 characters or fewer")
+	}
+	return SetOptionRaw(CodingPlanDisplayNameOptionKey, name)
+}
+
+// EffectiveCodingWindowSeconds 返回规范化后的短窗/长窗时长（秒）。
+//
+// 零值表示未配置，回落默认 5h / 7d；非零但越界或短窗不短于长窗（只可能来自手工改库的脏数据）
+// 也整体回落默认值，保证准入与统计不会拿到倒挂的滚动窗口。
+func EffectiveCodingWindowSeconds(shortSeconds, longSeconds int64) (int64, int64) {
+	if shortSeconds == 0 {
+		shortSeconds = codingplan.DefaultWindowShortSeconds
+	}
+	if longSeconds == 0 {
+		longSeconds = codingplan.DefaultWindowLongSeconds
+	}
+	if shortSeconds < codingplan.MinWindowSeconds ||
+		longSeconds > codingplan.MaxWindowSeconds ||
+		shortSeconds >= longSeconds {
+		return codingplan.DefaultWindowShortSeconds, codingplan.DefaultWindowLongSeconds
+	}
+	return shortSeconds, longSeconds
+}
+
+// CodingWindowSeconds 返回该订阅快照实际生效的短窗/长窗时长（秒）。
+func (s *UserSubscription) CodingWindowSeconds() (int64, int64) {
+	if s == nil {
+		return codingplan.DefaultWindowShortSeconds, codingplan.DefaultWindowLongSeconds
+	}
+	return EffectiveCodingWindowSeconds(s.CodingWindowShortSeconds, s.CodingWindowLongSeconds)
+}
+
+// CodingResetRemaining 返回该订阅还可使用的窗口重置次数。
+func (s *UserSubscription) CodingResetRemaining() int {
+	if s == nil {
+		return 0
+	}
+	remaining := s.CodingResetTotal - s.CodingResetUsed
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
+// ValidateCodingPlanConfig 校验计划行上的 Coding 配置是否完整可用。
+//
+// 管理端保存校验与购买入口防脏数据共用这一份口径（底层仍是 codingplan.Validate）。
+func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
+	if plan == nil {
+		return errors.New("Coding Plan is not on sale right now.")
+	}
+	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
+		Enabled:            plan.CodingEnabled,
+		Protocols:          DecodeCodingStringList(plan.CodingProtocols),
+		ModelPrefixes:      DecodeCodingStringList(plan.CodingModelPrefixes),
+		Window5hQuota:      plan.CodingWindow5hQuota,
+		WindowWeekQuota:    plan.CodingWindowWeekQuota,
+		WindowShortSeconds: plan.CodingWindowShortSeconds,
+		WindowLongSeconds:  plan.CodingWindowLongSeconds,
+		Concurrency:        plan.CodingConcurrencyLimit,
+		TokenLimit:         plan.CodingTokenLimit,
+		ResetLimit:         plan.CodingResetLimit,
+	}))
+}
+
+// EncodeCodingStringList 把列表列编码为 JSON 文本；空列表存 "[]"，与历史空串区分。
+func EncodeCodingStringList(values []string) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	encoded, err := common.Marshal(values)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
+}
+
+// DecodeCodingStringList 还原列表列。空串与历史脏值一律按空列表处理：
+// 配置页展示与准入路径都不该因为一行坏数据直接报错。
+func DecodeCodingStringList(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{}
+	}
+	var values []string
+	if err := common.Unmarshal([]byte(raw), &values); err != nil {
+		return []string{}
+	}
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
+// GetActiveCodingUserSubscriptions 返回用户全部生效中的 Coding Plan 订阅（没有则返回空切片）。
+//
+// 只认 status=active 且未到期的订阅，按 end_time asc, id asc 排序：多条同时生效时
+// 最早到期的一条是默认/兼容口径的「当前订阅」。
+func GetActiveCodingUserSubscriptions(userId int) ([]UserSubscription, error) {
+	if userId <= 0 {
+		return nil, nil
+	}
+	var subs []UserSubscription
+	err := DB.Where("user_id = ? AND status = ? AND end_time > ? AND coding_enabled = ?",
+		userId, "active", common.GetTimestamp(), true).
+		Order("end_time asc, id asc").
+		Find(&subs).Error
+	if err != nil {
+		return nil, err
+	}
+	return subs, nil
+}
+
+// GetActiveCodingUserSubscription 返回用户当前生效的 Coding Plan 订阅（没有则返回 nil）。
+//
+// 多条同时生效时取最早到期的一条，与 PreConsumeUserSubscription 的扣减顺序
+// （end_time asc, id asc）一致；状态接口另返回全部生效订阅，见 GetActiveCodingUserSubscriptions。
+func GetActiveCodingUserSubscription(userId int) (*UserSubscription, error) {
+	subs, err := GetActiveCodingUserSubscriptions(userId)
+	if err != nil {
+		return nil, err
+	}
+	if len(subs) == 0 {
+		return nil, nil
+	}
+	return &subs[0], nil
+}
+
+// CodingConfigFromPlan 把计划行上的列还原成业务配置。
+func CodingConfigFromPlan(plan *SubscriptionPlan) codingplan.Config {
+	if plan == nil {
+		return codingplan.Config{}
+	}
+	return codingplan.Config{
+		Enabled:            plan.CodingEnabled,
+		Protocols:          DecodeCodingStringList(plan.CodingProtocols),
+		ModelPrefixes:      DecodeCodingStringList(plan.CodingModelPrefixes),
+		Window5hQuota:      plan.CodingWindow5hQuota,
+		WindowWeekQuota:    plan.CodingWindowWeekQuota,
+		WindowShortSeconds: plan.CodingWindowShortSeconds,
+		WindowLongSeconds:  plan.CodingWindowLongSeconds,
+		Concurrency:        plan.CodingConcurrencyLimit,
+		TokenLimit:         plan.CodingTokenLimit,
+		ResetLimit:         plan.CodingResetLimit,
+	}
+}
+
+type codingPlanSQLiteColumn struct {
+	name string
+	ddl  string
+}
+
+var codingPlanSQLiteTableColumns = []struct {
+	table   string
+	columns []codingPlanSQLiteColumn
+}{
+	{
+		table: "subscription_plans",
+		columns: []codingPlanSQLiteColumn{
+			{"coding_enabled", "`coding_enabled` numeric DEFAULT 0"},
+			{"coding_protocols", "`coding_protocols` text"},
+			{"coding_model_prefixes", "`coding_model_prefixes` text"},
+			{"coding_window_5h_quota", "`coding_window_5h_quota` bigint NOT NULL DEFAULT 0"},
+			{"coding_window_week_quota", "`coding_window_week_quota` bigint NOT NULL DEFAULT 0"},
+			{"coding_window_short_seconds", "`coding_window_short_seconds` bigint NOT NULL DEFAULT 0"},
+			{"coding_window_long_seconds", "`coding_window_long_seconds` bigint NOT NULL DEFAULT 0"},
+			{"coding_reset_limit", "`coding_reset_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
+			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
+			{"coding_version", "`coding_version` varchar(32) DEFAULT ''"},
+		},
+	},
+	{
+		table: "user_subscriptions",
+		columns: []codingPlanSQLiteColumn{
+			{"coding_enabled", "`coding_enabled` numeric DEFAULT 0"},
+			{"coding_protocols", "`coding_protocols` text"},
+			{"coding_model_prefixes", "`coding_model_prefixes` text"},
+			{"coding_window_5h_quota", "`coding_window_5h_quota` bigint NOT NULL DEFAULT 0"},
+			{"coding_window_week_quota", "`coding_window_week_quota` bigint NOT NULL DEFAULT 0"},
+			{"coding_window_short_seconds", "`coding_window_short_seconds` bigint NOT NULL DEFAULT 0"},
+			{"coding_window_long_seconds", "`coding_window_long_seconds` bigint NOT NULL DEFAULT 0"},
+			{"coding_reset_total", "`coding_reset_total` integer NOT NULL DEFAULT 0"},
+			{"coding_reset_used", "`coding_reset_used` integer NOT NULL DEFAULT 0"},
+			{"coding_last_reset_at", "`coding_last_reset_at` bigint NOT NULL DEFAULT 0"},
+			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
+			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
+			{"coding_version", "`coding_version` varchar(32) DEFAULT ''"},
+		},
+	},
+}
+
+// EnsureCodingPlanSchema 给旧库补齐 Coding Plan 列（SQLite 幂等 ADD COLUMN）。
+//
+// SQLite 上 subscription_plans 走 ensureSubscriptionPlanTableSQLite 手工 DDL，
+// 不经过 GORM AutoMigrate，新列只能在这里按 PRAGMA table_info 的差集补齐。
+// MySQL / PostgreSQL 由前面的 AutoMigrate 处理，这里直接返回。
+func EnsureCodingPlanSchema() error {
+	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		return nil
+	}
+	for _, table := range codingPlanSQLiteTableColumns {
+		var cols []struct {
+			Name string `gorm:"column:name"`
+		}
+		if err := DB.Raw("PRAGMA table_info(`" + table.table + "`)").Scan(&cols).Error; err != nil {
+			return err
+		}
+		if len(cols) == 0 {
+			// 表还没建：前面的 AutoMigrate 会负责建表，这里不抢先。
+			continue
+		}
+		existing := make(map[string]struct{}, len(cols))
+		for _, col := range cols {
+			existing[col.Name] = struct{}{}
+		}
+		for _, column := range table.columns {
+			if _, ok := existing[column.name]; ok {
+				continue
+			}
+			if err := DB.Exec("ALTER TABLE `" + table.table + "` ADD COLUMN " + column.ddl).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

@@ -73,6 +73,12 @@ export function mapStatusDataToConfig(
     ),
   }
 
+  /* APIDUO:coding-plan-display-name:BEGIN */
+  const codingPlanDisplayName =
+    (data.coding_plan_display_name as string | undefined)?.trim() ||
+    'Token Plan'
+  /* APIDUO:coding-plan-display-name:END */
+
   return {
     systemName: (data.system_name as string | undefined) || DEFAULT_SYSTEM_NAME,
     logo: (data.logo as string | undefined) || DEFAULT_LOGO,
@@ -81,6 +87,9 @@ export function mapStatusDataToConfig(
     displayTokenStatEnabled: data.display_token_stat_enabled as
       | boolean
       | undefined,
+    /* APIDUO:coding-plan-display-name:BEGIN */
+    codingPlanDisplayName,
+    /* APIDUO:coding-plan-display-name:END */
     currency,
   }
 }
