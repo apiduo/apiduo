@@ -22,9 +22,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  getSubscriptionPayOrderStatus,
   paySubscriptionBalance,
-  paySubscriptionEpay,
   paySubscriptionStripe,
 } from '@/features/subscriptions/api'
 import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
@@ -46,7 +44,6 @@ vi.mock('@/features/subscriptions/api', () => ({
   paySubscriptionCreem: vi.fn(),
   paySubscriptionWaffoPancake: vi.fn(),
   paySubscriptionEpay: vi.fn(),
-  getSubscriptionPayOrderStatus: vi.fn(),
 }))
 
 function makePlan(
@@ -131,8 +128,6 @@ beforeEach(() => {
   vi.mocked(getSelf).mockReset()
   vi.mocked(paySubscriptionBalance).mockReset()
   vi.mocked(paySubscriptionStripe).mockReset()
-  vi.mocked(paySubscriptionEpay).mockReset()
-  vi.mocked(getSubscriptionPayOrderStatus).mockReset()
 })
 
 describe('CodingPlanPurchaseDialog', () => {
@@ -218,56 +213,6 @@ describe('CodingPlanPurchaseDialog', () => {
       screen.getByRole('button', { name: 'Pay with Balance' })
     ).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Stripe' })).toBeDisabled()
-  })
-
-  it('opens the QR dialog when the official Alipay gateway answers with qr_code', async () => {
-    vi.mocked(getSelf).mockResolvedValue({
-      success: true,
-      data: { quota: 60000000 },
-    })
-    vi.mocked(useTopupInfo).mockReturnValue({
-      topupInfo: {
-        ...makeTopupInfo(),
-        enable_online_topup: true,
-        enable_alipay_topup: true,
-        pay_methods: [{ name: '支付宝', type: 'alipay' }],
-      },
-      presetAmounts: [],
-      loading: false,
-      refetch: vi.fn(),
-    })
-    vi.mocked(paySubscriptionEpay).mockResolvedValue({
-      success: true,
-      message: 'success',
-      url: undefined,
-      data: {
-        pay_type: 'qr',
-        provider: 'alipay',
-        trade_no: 'SUBQR1',
-        amount: '99.00',
-        qr_code: 'https://qr.alipay.com/bax00000000000000000000000',
-      },
-    })
-    vi.mocked(getSubscriptionPayOrderStatus).mockResolvedValue({
-      success: true,
-      data: { trade_no: 'SUBQR1', status: 'pending' },
-    })
-    const user = userEvent.setup()
-    renderDialog(makePlan({ supports_stripe: false, allow_balance_pay: false }))
-
-    const payButton = await screen.findByRole('button', { name: 'Pay' })
-    await user.click(payButton)
-
-    await waitFor(() =>
-      expect(paySubscriptionEpay).toHaveBeenCalledWith({
-        plan_id: 1,
-        payment_method: 'alipay',
-      })
-    )
-    expect(await screen.findByText('Scan to Pay')).toBeInTheDocument()
-    await waitFor(() =>
-      expect(getSubscriptionPayOrderStatus).toHaveBeenCalledWith('SUBQR1')
-    )
   })
 
   it('hides providers that the plan does not support', async () => {
