@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest'
 import {
   ASYNC_USAGE_SCHEMA,
   formatAsyncUsageCondition,
+  isAsyncMultiplierCondition,
   resolveUsageSchema,
   usesAsyncMultiplier,
 } from '../lib/async-usage'
@@ -164,6 +165,61 @@ describe('type 8001 price summaries', () => {
         t
       )
     ).toBeNull()
+  })
+
+  test('inverts a negated comparison instead of dropping the negation', () => {
+    const t = (key: string, values?: Record<string, unknown>) =>
+      key.replaceAll(/\{\{(\w+)\}\}/g, (_, name: string) =>
+        String(values?.[name] ?? '')
+      )
+
+    expect(
+      formatAsyncUsageCondition(
+        '(u("factor") == 2)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
+    ).toBe('Price multiplier == 2')
+    expect(
+      formatAsyncUsageCondition(
+        '!(u("factor") == 2)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
+    ).toBe('Price multiplier != 2')
+    expect(
+      formatAsyncUsageCondition(
+        '!(u("seconds") > 5)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
+    ).toBe('Duration <= 5')
+    expect(
+      formatAsyncUsageCondition(
+        '!(u("tokens") > 0)',
+        ASYNC_USAGE_SCHEMA,
+        'en',
+        t
+      )
+    ).toBe('Without Token usage')
+  })
+
+  test('recognizes a multiplier comparison as an internal branch selector', () => {
+    expect(
+      isAsyncMultiplierCondition('(u("factor") == 2)', ASYNC_USAGE_SCHEMA)
+    ).toBe(true)
+    expect(
+      isAsyncMultiplierCondition('!(u("factor") == 2)', ASYNC_USAGE_SCHEMA)
+    ).toBe(true)
+    expect(
+      isAsyncMultiplierCondition('(u("seconds") > 5)', ASYNC_USAGE_SCHEMA)
+    ).toBe(false)
+    expect(isAsyncMultiplierCondition('(u("factor") == 2)', undefined)).toBe(
+      false
+    )
   })
 })
 

@@ -14,12 +14,14 @@ import { DynamicPricingBreakdown } from '../components/dynamic-pricing-breakdown
 import { ModelCard } from '../components/model-card'
 import { ModelDetailsContent } from '../components/model-details'
 import { ModelPriceCell } from '../components/model-price-cell'
+import { ASYNC_USAGE_SCHEMA } from '../lib/async-usage'
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   hasSimpleTaskPricing,
   taskPriceLabel,
   taskEnumLabel,
   taskPricingConditions,
+  taskTierConditions,
   taskUsageUnitLabel,
 } from '../lib/task-price-display'
 import type { PricingModel, BillingUsageSchema } from '../types'
@@ -329,6 +331,48 @@ it('labels even a single task price on model cards', async () => {
   expect(screen.getByText('Song generation unit price')).toBeVisible()
   await act(() => i18next.changeLanguage('zhCN'))
   expect(screen.getByText('生成歌曲单价')).toBeVisible()
+})
+
+it('humanizes a numeric usage branch with its tier label and negated complement', () => {
+  const expression =
+    'u("factor") == 2 ? tier("720p", u("seconds") * 0.05) : tier("1080p", u("seconds") * 0.08)'
+  const tiers = getTaskPricingDisplayTiers(expression, ASYNC_USAGE_SCHEMA)
+  const interpolate = (key: string, values?: Record<string, unknown>) =>
+    key.replaceAll(/\{\{(\w+)\}\}/g, (_, name: string) =>
+      String(values?.[name] ?? '')
+    )
+  expect(
+    tiers.map((tier) =>
+      taskTierConditions(tier, ASYNC_USAGE_SCHEMA, 'zh', interpolate)
+    )
+  ).toEqual(['720p', '1080p'])
+
+  render(
+    <DynamicPricingBreakdown
+      billingExpr={expression}
+      usageSchema={ASYNC_USAGE_SCHEMA}
+    />
+  )
+  expect(screen.getAllByText('720p').length).toBeTruthy()
+  expect(screen.getAllByText('1080p').length).toBeTruthy()
+  expect(screen.queryByText(/Price multiplier/)).not.toBeInTheDocument()
+  expect(screen.getAllByText('$0.05/s').length).toBeTruthy()
+  expect(screen.getAllByText('$0.08/s').length).toBeTruthy()
+})
+
+it('keeps a humanized usage threshold condition without its internal tier label', () => {
+  const expression =
+    'u("tokens") > 0 ? tier("token", u("tokens") * 10 / 1000000) : tier("call", u("count") * 0.20)'
+  const tiers = getTaskPricingDisplayTiers(expression, ASYNC_USAGE_SCHEMA)
+  const interpolate = (key: string, values?: Record<string, unknown>) =>
+    key.replaceAll(/\{\{(\w+)\}\}/g, (_, name: string) =>
+      String(values?.[name] ?? '')
+    )
+  expect(
+    tiers.map((tier) =>
+      taskTierConditions(tier, ASYNC_USAGE_SCHEMA, 'zh', interpolate)
+    )
+  ).toEqual(['Token 用量 > 0', 'Without Token 用量'])
 })
 
 it('preserves condition tables, boolean states and additional charges', () => {

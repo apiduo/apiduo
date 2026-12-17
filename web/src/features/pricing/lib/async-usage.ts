@@ -127,6 +127,33 @@ export function usesAsyncMultiplier(expression: string): boolean {
 }
 
 const USAGE_CONDITION = /^\(u\("([^"]+)"\)\s*(>=|<=|>|<|==|!=)\s*(-?[\d.]+)\)$/
+const NEGATED_OPERATORS: Record<string, string> = {
+  '==': '!=',
+  '!=': '==',
+  '>': '<=',
+  '>=': '<',
+  '<': '>=',
+  '<=': '>',
+}
+
+/**
+ * Whether a tier's only condition is a comparison on a multiplier fact such as
+ * `u("factor") == 2`. That fact is an internal channel mapping, not something
+ * the caller sets, so its comparison is not a user-facing condition; the tier
+ * label is.
+ */
+export function isAsyncMultiplierCondition(
+  conditionText: string | undefined,
+  schema: BillingUsageSchema | undefined
+): boolean {
+  if (!conditionText || !schema) return false
+  const text = conditionText.trim()
+  const body = text.startsWith('!') ? text.slice(1).trim() : text
+  const match = USAGE_CONDITION.exec(body)
+  if (!match) return false
+  const [, field] = match
+  return ASYNC_MULTIPLIER_KEYS.has(field) && schema[field]?.type === 'number'
+}
 
 /**
  * Name the usage threshold a tier depends on, e.g. `u("tokens") > 0`: the
@@ -148,14 +175,14 @@ export function formatAsyncUsageCondition(
   const [, field, operator, value] = match
   const definition = schema[field]
   if (!definition) return null
-  if (negated && operator === '>') {
+  if (negated && operator === '>' && value === '0') {
     return t('Without {{field}}', {
       field: resolveLocalizedText(definition.description, language) || field,
     })
   }
   return t('{{field}} {{operator}} {{value}}', {
     field: resolveLocalizedText(definition.description, language) || field,
-    operator,
+    operator: negated ? NEGATED_OPERATORS[operator] : operator,
     value,
   })
 }

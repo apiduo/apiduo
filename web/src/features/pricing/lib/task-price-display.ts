@@ -9,7 +9,10 @@ import type {
   PricingModel,
 } from '../types'
 // APIDUO:async-usage:BEGIN
-import { formatAsyncUsageCondition } from './async-usage'
+import {
+  formatAsyncUsageCondition,
+  isAsyncMultiplierCondition,
+} from './async-usage'
 import {
   splitBillingExprAndRequestRules,
   type ParsedTaskTier,
@@ -98,13 +101,25 @@ export function taskTierConditions(
   // APIDUO:async-usage:BEGIN
   // A usage threshold (`u("tokens") > 0`) names the metered quantity, so it is
   // shown as "Token usage > 0" rather than as raw expression source.
-  const time = tier.conditionText
+  const formatted = tier.conditionText
     ? (formatBillingCondition(tier.conditionText, t, language) ??
-      formatAsyncUsageCondition(tier.conditionText, schema, language, t) ??
-      tier.conditionText)
-    : ''
+      formatAsyncUsageCondition(tier.conditionText, schema, language, t))
+    : null
+  const time = tier.conditionText ? (formatted ?? tier.conditionText) : ''
+  const condition = [usage, time].filter(Boolean).join(' · ')
+  if (!usage && tier.label) {
+    // A multiplier comparison such as `u("factor") == 2` selects a branch by an
+    // internal channel mapping the caller cannot act on; the tier label from
+    // `tier("720p", ...)` is the readable condition.
+    if (isAsyncMultiplierCondition(tier.conditionText, schema)) {
+      return tier.label
+    }
+    // A raw condition the formatters do not understand cannot name the branch
+    // by itself, so keep the tier label visible beside it.
+    if (condition && formatted === null) return `${tier.label}: ${condition}`
+  }
+  return condition
   // APIDUO:async-usage:END
-  return [usage, time].filter(Boolean).join(' · ')
 }
 
 export function pricingDisplayFallbackKey(
