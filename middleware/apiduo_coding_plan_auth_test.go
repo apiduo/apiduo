@@ -121,11 +121,24 @@ func codingPlanAuthEngine() *gin.Engine {
 	engine.POST("/v1/messages", handler)
 	engine.POST("/v1/responses", handler)
 	engine.POST("/v1/chat/completions", handler)
+	engine.GET("/v1/models", handler)
+	engine.GET("/v1/models/:model", handler)
+	engine.GET("/v1beta/models", handler)
+	engine.GET("/v1beta/openai/models", handler)
+	engine.POST("/v1/models", handler)
 	return engine
 }
 
 func postCodingPlanAuth(engine *gin.Engine, path, key string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodPost, path, nil)
+	request.Header.Set("Authorization", "Bearer "+key)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func getCodingPlanAuth(engine *gin.Engine, path, key string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodGet, path, nil)
 	request.Header.Set("Authorization", "Bearer "+key)
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, request)
@@ -258,6 +271,41 @@ func TestCodingPlanTokenAuthRejectsInvalidStates(t *testing.T) {
 		recorder := postCodingPlanAuth(engine, "/v1/messages", "sk-ordinary-key")
 		assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 		assert.NotEqual(t, codingplan.CodeTokenInvalid, codingPlanAuthErrorCode(t, recorder))
+	})
+}
+
+func TestCodingPlanTokenAuthAllowsModelDiscovery(t *testing.T) {
+	setupCodingPlanAuthTest(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	fixture := seedCodingPlanAuthFixture(t, []string{codingplan.ProtocolMessages})
+	engine := codingPlanAuthEngine()
+
+	for _, path := range []string{"/v1/models", "/v1/models/claude-sonnet-4-5", "/v1beta/models", "/v1beta/openai/models"} {
+		recorder := getCodingPlanAuth(engine, path, fixture.key)
+		require.Equal(t, http.StatusOK, recorder.Code, path)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body), path)
+		assert.EqualValues(t, fixture.user.Id, body["user_id"], path)
+		assert.Equal(t, "coding", body["using_group"], path)
+	}
+
+	t.Run("discovery bypass is GET-only", func(t *testing.T) {
+		recorder := postCodingPlanAuth(engine, "/v1/models", fixture.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("billable protocols still follow the subscription allowlist", func(t *testing.T) {
+		recorder := postCodingPlanAuth(engine, "/v1/responses", fixture.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
+	})
+
+	t.Run("discovery still enforces token and plan state", func(t *testing.T) {
+		require.NoError(t, model.SetCodingPlanEnabled(false))
+		recorder := getCodingPlanAuth(engine, "/v1/models", fixture.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodePlanDisabled, codingPlanAuthErrorCode(t, recorder))
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	"github.com/QuantumNous/new-api/pkg/endpoint"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -96,10 +97,10 @@ func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 	}
 }
 
-// codingPlanModelsForPrefixes 把前缀白名单解析为站点在售模型的具体名字（只读展示）。
+// codingPlanModelsForPrefixes 把前缀白名单解析为 coding 分组可路由模型的具体名字（只读展示）。
 //
 // 匹配口径与预扣准入共用 codingplan.MatchModel：先规范化大小写，再按精确名或
-// `prefix*` 通配比较。真正的准入仍只认快照里的前缀白名单，本结果仅用于页面展示。
+// `prefix*` 通配比较。真正的准入仍只认快照里的前缀白名单，本结果仅用于页面展示与 /v1/models 同口径。
 func codingPlanModelsForPrefixes(prefixes, catalog []string) []string {
 	matched := make([]string, 0)
 	for _, name := range catalog {
@@ -620,15 +621,30 @@ func AdminListCodingPlans(c *gin.Context) {
 	})
 }
 
-// codingPlanModelOptions 返回配置页可一键选择的站点在售模型名（fail-soft：为空时配置页只显示手填前缀框）。
+// codingPlanModelOptions 返回 coding 分组当前可路由的模型名（最新版本优先，fail-soft：为空时配置页只显示手填前缀框）。
+//
+// 套餐流量只会落在 coding 分组，列表必须与真实可调用的模型一致：站点其他分组里
+// 即便命中前缀也调不通的模型不能出现在套餐卡上。每次请求实时读
+// abilities × channels，分组内增删模型或渠道停用后立即反映，不走站点目录缓存。
 func codingPlanModelOptions() []string {
-	names, err := model.ListSellableModelNames()
-	if err != nil || names == nil {
-		if err != nil {
-			common.SysLog(common.LogText("failed to load model options for Coding Plan admin: %s", err.Error()))
-		}
+	connections, err := model.GetModelConnections()
+	if err != nil {
+		common.SysLog(common.LogText("failed to load model options for Coding Plan: %s", err.Error()))
 		return []string{}
 	}
+	seen := make(map[string]struct{}, len(connections))
+	names := make([]string, 0, len(connections))
+	for _, connection := range connections {
+		if connection.Group != "coding" || endpoint.IsSynthetic(connection.Model) {
+			continue
+		}
+		if _, ok := seen[connection.Model]; ok {
+			continue
+		}
+		seen[connection.Model] = struct{}{}
+		names = append(names, connection.Model)
+	}
+	sortCodingPlanModelsNewestFirst(names)
 	return names
 }
 

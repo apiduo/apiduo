@@ -232,6 +232,9 @@ func ListModels(c *gin.Context, modelType int) {
 		}
 	}
 	models := service.GetGroupsEnabledModels(ownerGroups)
+	/* APIDUO:coding-plan-models:BEGIN */
+	models = filterCodingPlanModels(c, models)
+	/* APIDUO:coding-plan-models:END */
 	// APIDUO:endpoint-registry:BEGIN A routing name is not a model. No caller
 	// can send "@files/upload/batch" to /v1/chat/completions, so listing it here
 	// would put a name every SDK displays and none can use in front of the
@@ -386,6 +389,19 @@ func RetrieveModel(c *gin.Context, modelType int) {
 		}
 	}
 	/* APIDUO:key-model-mapping:END */
+	/* APIDUO:coding-plan-models:BEGIN */
+	if !codingPlanModelVisible(c, modelId) {
+		c.JSON(200, gin.H{
+			"error": types.OpenAIError{
+				Message: fmt.Sprintf("The model '%s' does not exist", modelId),
+				Type:    "invalid_request_error",
+				Param:   "model",
+				Code:    "model_not_found",
+			},
+		})
+		return
+	}
+	/* APIDUO:coding-plan-models:END */
 	if aiModel, ok := openAIModelsMap[modelId]; ok {
 		switch modelType {
 		case constant.ChannelTypeAnthropic:

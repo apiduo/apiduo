@@ -1669,6 +1669,10 @@ func TestCodingPlanViewsResolveModelNames(t *testing.T) {
 	for _, name := range []string{"qwen3.8-max", "glm-5-4", "gpt-4o"} {
 		require.NoError(t, model.DB.Create(&model.Ability{Group: "coding", Model: name, ChannelId: channel.Id, Enabled: true}).Error)
 	}
+	// 其他分组的模型即便命中前缀也不可路由，不得出现在套餐模型列表里。
+	openai := &model.Channel{Name: "default-only", Key: "test-key", Status: common.ChannelStatusEnabled, Group: "default"}
+	require.NoError(t, model.DB.Create(openai).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "glm-5-9", ChannelId: openai.Id, Enabled: true}).Error)
 	plan := &model.SubscriptionPlan{
 		Title:                  "Lite",
 		PriceAmount:            39,
@@ -1684,7 +1688,7 @@ func TestCodingPlanViewsResolveModelNames(t *testing.T) {
 		CodingVersion:          "v1",
 	}
 	require.NoError(t, model.DB.Create(plan).Error)
-	want := []string{"glm-5-4", "qwen3.8-max"}
+	want := []string{"qwen3.8-max", "glm-5-4"}
 
 	admin := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
 	require.True(t, admin.Success, admin.Message)

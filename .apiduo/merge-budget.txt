@@ -582,7 +582,13 @@ deleted	5500
 #   `go run ./tools/markercheck -cost` 实测为准。上游挂接点仅限路由/回调/支付设置/请求解析
 #   的不可替代边界；新增自有文件（official payment、json_request_fields、各测试）不进合并面。
 #   实测合计：355 / 1261 / 17553 / 5537。
+
+# 2026-12-18：Coding Plan 令牌模型发现（GET /v1/models、/v1/models/:model、/v1beta/models、
+#   /v1beta/openai/models 为只读元数据接口，不进协议白名单；列表/检索结果按订阅快照的模型
+#   前缀白名单 ∩ coding 分组启用能力收敛）：middleware/auth.go 在既有 APIDUO:coding-plan-auth
+#   块内追加，controller/model.go 新增两个 APIDUO:coding-plan-models 挂接块。合计按本次实测
+#   更新：355 / 1263 / 17564 / 5537。
 files	355
-blocks	1261
-added	17553
+blocks	1263
+added	17564
 deleted	5537
