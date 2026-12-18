@@ -424,6 +424,32 @@ describe('CodingPlanLanding', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('shows up to four common model names as decorative hero satellites', async () => {
+    const { container } = renderLanding(
+      makePayload({
+        common_models: [
+          'alpha-max',
+          'beta-m4',
+          'gamma-pro',
+          'delta-flash',
+          'epsilon-mini',
+        ],
+        plans: [makePlan({ id: 1, title: 'Pro' })],
+      })
+    )
+
+    await screen.findByText('Pro')
+    const wrap = container.querySelector('.cpl-hero-sats')
+    expect(wrap).toHaveAttribute('aria-hidden', 'true')
+    const sats = [...container.querySelectorAll('.cpl-sat')]
+    expect(sats.map((item) => item.textContent?.trim())).toEqual([
+      'alpha-max',
+      'beta-m4',
+      'gamma-pro',
+      'delta-flash',
+    ])
+  })
+
   it('shows a not-on-sale state when the catalog is disabled', async () => {
     renderLanding(makePayload({ enabled: false, plans: [] }))
     expect(

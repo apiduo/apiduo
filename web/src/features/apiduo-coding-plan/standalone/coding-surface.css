@@ -3649,6 +3649,10 @@ body:has(.cs-shell.cs-surface)
 .cs-surface .cs-team {
   --cs-tier-a: #0a84ff;
   --cs-tier-b: #5e5ce6;
+  /* 承载文字的渐变与文字色（由 tierStyle 按档位覆盖）：默认与 Pro 档同款深蓝→靛蓝 + 白字。 */
+  --cs-tier-cta-a: #0a6cf2;
+  --cs-tier-cta-b: #4f46e5;
+  --cs-tier-ink: #ffffff;
   --cs-i: 0;
   position: relative;
   isolation: isolate;
@@ -3924,12 +3928,12 @@ body:has(.cs-shell.cs-surface)
   color: #8bf0ad;
 }
 
+/* 首月特价：暖橙→珊瑚 + 深墨字（与落地页一致；白字在该橙上仅约 1.9:1）。 */
 .cs-surface .cs-plan-promo {
   border-color: transparent;
-  background: linear-gradient(135deg, var(--cs-tier-a), var(--cs-tier-b));
-  color: #ffffff;
-  box-shadow: 0 6px 18px -8px
-    color-mix(in srgb, var(--cs-tier-b) 86%, transparent);
+  background: linear-gradient(135deg, #ffb340, #ff7b54);
+  color: #1f0d00;
+  box-shadow: 0 6px 18px -8px rgba(255, 123, 84, 0.85);
 }
 
 .cs-surface .cs-plan-rows,
@@ -4020,17 +4024,20 @@ body:has(.cs-shell.cs-surface)
     color 220ms ease-out !important;
 }
 
+/* 承字渐变与文字色用 --cs-tier-cta-a/b + --cs-tier-ink（每档都核对过 AA ≥4.5:1）。
+   白字不能直接压在亮档位强调色（Lite 青蓝 / Max 紫红 / Ultra 金橙）上：
+   Ultra 金橙配白字只有约 1.9:1，必须换深墨字。 */
 .cs-surface .cs-plan-cta .cs-plan-btn:hover:not(:disabled),
 .cs-surface .cs-team-cta .cs-plan-btn:hover:not(:disabled) {
   border-color: transparent !important;
   background: linear-gradient(
     135deg,
-    var(--cs-tier-a),
-    var(--cs-tier-b)
+    var(--cs-tier-cta-a),
+    var(--cs-tier-cta-b)
   ) !important;
-  color: #ffffff !important;
+  color: var(--cs-tier-ink) !important;
   box-shadow: 0 12px 26px -12px
-    color-mix(in srgb, var(--cs-tier-b) 95%, transparent) !important;
+    color-mix(in srgb, var(--cs-tier-cta-b) 95%, transparent) !important;
 }
 
 .cs-surface .cs-plan--hot .cs-plan-btn,
@@ -4038,13 +4045,13 @@ body:has(.cs-shell.cs-surface)
   border-color: transparent !important;
   background: linear-gradient(
     135deg,
-    var(--cs-tier-a),
-    var(--cs-tier-b)
+    var(--cs-tier-cta-a),
+    var(--cs-tier-cta-b)
   ) !important;
-  color: #ffffff !important;
+  color: var(--cs-tier-ink) !important;
   box-shadow:
-    0 12px 28px -12px color-mix(in srgb, var(--cs-tier-b) 100%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+    0 12px 28px -12px color-mix(in srgb, var(--cs-tier-cta-b) 100%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
 }
 
 .cs-surface .cs-plan--hot .cs-plan-btn:hover:not(:disabled),
@@ -4052,13 +4059,14 @@ body:has(.cs-shell.cs-surface)
   border-color: transparent !important;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--cs-tier-a) 86%, white),
-    color-mix(in srgb, var(--cs-tier-b) 86%, white)
+    var(--cs-tier-cta-a),
+    var(--cs-tier-cta-b)
   ) !important;
-  color: #ffffff !important;
+  color: var(--cs-tier-ink) !important;
+  filter: saturate(1.08);
   box-shadow:
-    0 16px 34px -12px color-mix(in srgb, var(--cs-tier-b) 100%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34) !important;
+    0 16px 34px -12px color-mix(in srgb, var(--cs-tier-cta-b) 100%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3) !important;
 }
 
 .cs-surface .cs-plan-cta .cs-plan-btn:disabled,
@@ -4244,16 +4252,20 @@ body:has(.cs-shell.cs-surface)
 
 .cs-surface .cs-team-node--primary {
   border-color: transparent;
-  background: linear-gradient(135deg, var(--cs-tier-a), var(--cs-tier-b));
-  color: #ffffff;
+  background: linear-gradient(
+    135deg,
+    var(--cs-tier-cta-a),
+    var(--cs-tier-cta-b)
+  );
+  color: var(--cs-tier-ink);
   animation-delay: -1.6s;
   box-shadow: 0 10px 22px -10px
-    color-mix(in srgb, var(--cs-tier-b) 95%, transparent);
+    color-mix(in srgb, var(--cs-tier-cta-b) 95%, transparent);
 }
 
 .cs-surface .cs-team-node--primary::before {
-  background: #ffffff;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
 }
 
 .cs-surface .cs-team-node--end {
@@ -4384,10 +4396,11 @@ main:has(.cs-console-root.cs-surface) .cs-btn-glow {
   position: relative;
   overflow: hidden;
   border-color: transparent;
-  background: linear-gradient(135deg, #0a84ff, #5e5ce6 60%, #a855f7);
+  /* 白字压在亮蓝 #0a84ff 上只有 3.65:1，填充改为 #0a6cf2→#4f46e5（4.7–6.3:1），发光仍用亮蓝。 */
+  background: linear-gradient(135deg, #0a6cf2, #1e5fe8 55%, #4f46e5);
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 12px 28px -12px rgba(10, 132, 255, 0.95);
   transition:
     transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -4451,10 +4464,10 @@ main:has(.cs-console-root.cs-surface) .cs-btn-glow::after {
 
 .cs-surface .cs-tab.is-active {
   border-color: transparent;
-  background: linear-gradient(135deg, #0a84ff, #5e5ce6 85%);
+  background: linear-gradient(135deg, #0a6cf2, #4f46e5 85%);
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 8px 20px -10px rgba(10, 132, 255, 0.95);
 }
 
@@ -4649,10 +4662,10 @@ main:has(.cs-console-root.cs-surface) .cs-btn-glow::after {
 }
 
 .cs-surface .cs-step-index {
-  background: linear-gradient(135deg, #0a84ff, #5e5ce6 85%);
+  background: linear-gradient(135deg, #0a6cf2, #4f46e5 85%);
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 6px 16px -8px rgba(10, 132, 255, 0.95);
 }
 

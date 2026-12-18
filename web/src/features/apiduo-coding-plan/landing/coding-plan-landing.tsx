@@ -139,10 +139,46 @@ function SecLabel(props: { icon: LucideIcon; children: ReactNode }) {
   )
 }
 
+const NAV_SECTION_IDS = ['models', 'pricing', 'quick-start', 'faq'] as const
+
+/**
+ * 当前可视区块（scrollspy）：观察器只收窄到视口中带，落在带内比例最高的分区胜出。
+ * 不支持 IntersectionObserver 的环境（测试 / 旧浏览器）直接返回空串，导航无激活态。
+ */
+function useActiveSection(): string {
+  const [active, setActive] = useState('')
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined
+    const targets = NAV_SECTION_IDS.map((id) =>
+      document.querySelector<HTMLElement>(`#${id}`)
+    ).filter((item): item is HTMLElement => item !== null)
+    if (targets.length === 0) return undefined
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
+        if (visible) setActive(visible.target.id)
+      },
+      { rootMargin: '-38% 0px -52% 0px', threshold: [0, 0.2, 0.5] }
+    )
+    targets.forEach((section) => observer.observe(section))
+    return () => observer.disconnect()
+  }, [])
+  return active
+}
+
 function LandingNav(props: { consolePath: string; authenticated: boolean }) {
   const { t } = useTranslation()
   const { systemName, logo } = useSystemConfig()
   const displayName = useCodingPlanDisplayName()
+  const active = useActiveSection()
+  const links: { id: string; label: string }[] = [
+    { id: 'models', label: t('Models') },
+    { id: 'pricing', label: t('Pricing') },
+    { id: 'quick-start', label: t('Quick Start') },
+    { id: 'faq', label: t('FAQ') },
+  ]
 
   return (
     <nav className='cpl-nav'>
@@ -155,10 +191,19 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
           <span>{displayName}</span>
         </a>
         <div className='cpl-nav-links'>
-          <a href='#models'>{t('Models')}</a>
-          <a href='#pricing'>{t('Pricing')}</a>
-          <a href='#quick-start'>{t('Quick Start')}</a>
-          <a href='#faq'>{t('FAQ')}</a>
+          {links.map((link) => {
+            const isActive = active === link.id
+            return (
+              <a
+                key={link.id}
+                href={`#${link.id}`}
+                className={isActive ? 'cpl-nav-link--active' : undefined}
+                aria-current={isActive ? 'location' : undefined}
+              >
+                {link.label}
+              </a>
+            )
+          })}
         </div>
         <div className='cpl-nav-right'>
           {props.authenticated ? (
@@ -220,6 +265,7 @@ function PlanModelTags(props: {
           onClick={() => setExpanded(true)}
         >
           {t('+{{count}} more', { count: hiddenModelCount })}
+          <ChevronDown size={12} aria-hidden='true' className='cpl-tag-chev' />
         </button>
       ) : null}
       {expanded && models.length > PLAN_MODEL_PREVIEW_LIMIT ? (
@@ -230,6 +276,11 @@ function PlanModelTags(props: {
           onClick={() => setExpanded(false)}
         >
           {t('Collapse')}
+          <ChevronDown
+            size={12}
+            aria-hidden='true'
+            className='cpl-tag-chev cpl-tag-chev--up'
+          />
         </button>
       ) : null}
     </div>
@@ -963,6 +1014,8 @@ export function CodingPlanLanding() {
   const showcaseExtraModels = uniqueModels(
     plans.flatMap((plan) => plan.coding_extra_models ?? [])
   ).filter((name) => !showcaseCommonModels.includes(name))
+  // 首屏两侧的漂浮模型胶囊（≥1360px 才显示）：取目录里真实模型名，不写死任何型号。
+  const heroModels = showcaseCommonModels.slice(0, 4)
   const baseV1 = `${publicOrigin.replace(/\/+$/, '')}/v1`
 
   let pricingContent: ReactNode
@@ -1045,6 +1098,20 @@ export function CodingPlanLanding() {
             <span className='cpl-orb cpl-orb--c' />
             <span className='cpl-hero-grid' />
           </div>
+          {heroModels.length > 0 ? (
+            <div className='cpl-hero-sats' aria-hidden='true'>
+              {heroModels.map((name, index) => (
+                <span
+                  key={name}
+                  className={`cpl-sat cpl-sat--${index + 1}`}
+                  style={{ '--cs-i': index } as CSSProperties}
+                >
+                  <i />
+                  {name}
+                </span>
+              ))}
+            </div>
+          ) : null}
           <div className='cpl-chip'>
             <Sparkles size={13} aria-hidden='true' />
             {t(
