@@ -25,7 +25,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSystemConfig } from '@/hooks/use-system-config'
@@ -41,6 +41,11 @@ import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
 } from '../lib/format'
+import {
+  PLAN_MODEL_PREVIEW_LIMIT,
+  planDisplayModels,
+  planModelPreview,
+} from '../lib/models'
 import {
   codingPlanPath,
   useCodingPublicOrigin,
@@ -115,6 +120,12 @@ function PlanCard(props: {
   const { plan, featured } = props
   const shortWindowSeconds = plan.coding_window_short_seconds
   const longWindowSeconds = plan.coding_window_long_seconds
+  const models = planDisplayModels(plan)
+  const [modelsExpanded, setModelsExpanded] = useState(false)
+  const visibleModels = modelsExpanded
+    ? models
+    : planModelPreview(plan, PLAN_MODEL_PREVIEW_LIMIT)
+  const hiddenModelCount = models.length - visibleModels.length
 
   return (
     <div className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}`}>
@@ -203,11 +214,31 @@ function PlanCard(props: {
         <div className='cpl-plan-group'>
           <span>{t('Models')}</span>
           <div className='cpl-tags'>
-            {plan.coding_model_prefixes.map((prefix) => (
-              <span key={prefix} className='cpl-tag'>
-                {prefix}
+            {visibleModels.map((model) => (
+              <span key={model} className='cpl-tag'>
+                {model}
               </span>
             ))}
+            {hiddenModelCount > 0 ? (
+              <button
+                type='button'
+                className='cpl-tag cpl-tag--more'
+                aria-expanded={modelsExpanded}
+                onClick={() => setModelsExpanded(true)}
+              >
+                {t('+{{count}} more', { count: hiddenModelCount })}
+              </button>
+            ) : null}
+            {modelsExpanded && models.length > PLAN_MODEL_PREVIEW_LIMIT ? (
+              <button
+                type='button'
+                className='cpl-tag cpl-tag--more'
+                aria-expanded={modelsExpanded}
+                onClick={() => setModelsExpanded(false)}
+              >
+                {t('Collapse')}
+              </button>
+            ) : null}
           </div>
         </div>
         <div className='cpl-plan-cta'>
@@ -251,7 +282,7 @@ export function CodingPlanLanding() {
     : `/sign-in?redirect=${encodeURIComponent(consolePath)}`
   const featuredIndex = plans.length > 1 ? 1 : -1
   const modelWall = [
-    ...new Set(plans.flatMap((plan) => plan.coding_model_prefixes)),
+    ...new Set(plans.flatMap((plan) => planDisplayModels(plan))),
   ]
   const baseV1 = `${publicOrigin.replace(/\/+$/, '')}/v1`
 
@@ -398,9 +429,9 @@ export function CodingPlanLanding() {
               className='cpl-tools-row'
               style={{ justifyContent: 'flex-start' }}
             >
-              {modelWall.map((prefix) => (
-                <span key={prefix} className='cpl-tag'>
-                  {prefix}
+              {modelWall.map((model) => (
+                <span key={model} className='cpl-tag'>
+                  {model}
                 </span>
               ))}
             </div>

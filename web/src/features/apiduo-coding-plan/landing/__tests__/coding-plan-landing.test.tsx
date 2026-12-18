@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -172,6 +173,39 @@ describe('CodingPlanLanding', () => {
     expect(screen.getByText('¥730')).toBeInTheDocument()
     expect(screen.getByText('¥73')).toBeInTheDocument()
     expect(screen.getByText('¥292')).toBeInTheDocument()
+  })
+
+  it('shows resolved model names per plan and expands long lists', async () => {
+    const user = userEvent.setup()
+    const models = [
+      'glm-5-4',
+      'qwen3.5-omni-plus',
+      'qwen3.5-plus',
+      'qwen3.6-plus',
+      'qwen3.7-max',
+      'qwen3.7-plus',
+      'qwen3.8-flash-agent',
+    ]
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            coding_model_prefixes: ['qwen3*', 'glm-5*'],
+            coding_models: models,
+          }),
+        ],
+      })
+    )
+    expect((await screen.findAllByText('glm-5-4')).length).toBeGreaterThan(0)
+    // 模型墙汇总所有套餐模型；被折叠的模型在展开前只出现在模型墙（1 处）。
+    expect(screen.getAllByText('qwen3.7-plus')).toHaveLength(2)
+    expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(1)
+    expect(screen.queryAllByText('qwen3*')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: '+1 more' }))
+    expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Collapse' }))
+    expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(1)
   })
 
   it('shows a not-on-sale state when the catalog is disabled', async () => {

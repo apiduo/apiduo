@@ -1652,3 +1652,88 @@ func testCodingPlanReadiness(t *testing.T, engine *gin.Engine) {
 	common.RDB = client
 	assert.JSONEq(t, `{"ready":true,"issues":[],"checks":{"payment_compliance_confirmed":true,"coding_plan_enabled":true,"redis_ready":true,"group_ratio_coding":true,"on_sale_plans":1,"coding_channels":2}}`, get())
 }
+
+func TestCodingPlanModelsForPrefixes(t *testing.T) {
+	catalog := []string{"claude-sonnet-4-5", "glm-5-4", "gpt-4o", "qwen3.8-max", "qwen3.8-max-agent"}
+	assert.Equal(t, []string{"glm-5-4"}, codingPlanModelsForPrefixes([]string{"glm-5-4"}, catalog), "精确名仅命中同名模型")
+	assert.Equal(t, []string{"qwen3.8-max", "qwen3.8-max-agent"}, codingPlanModelsForPrefixes([]string{"QWEN3*"}, catalog), "通配按规范化前缀匹配并保持目录顺序")
+	assert.Equal(t, []string{"glm-5-4", "qwen3.8-max", "qwen3.8-max-agent"}, codingPlanModelsForPrefixes([]string{"qwen4*", "glm-5*", "qwen3*"}, catalog), "多个前缀按模型聚合")
+	assert.Equal(t, []string{}, codingPlanModelsForPrefixes([]string{"missing*"}, catalog), "无命中时返回空数组而非 null")
+	assert.Equal(t, []string{}, codingPlanModelsForPrefixes(nil, catalog))
+}
+
+func TestCodingPlanViewsResolveModelNames(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	channel := &model.Channel{Name: "coding-models", Key: "test-key", Status: common.ChannelStatusEnabled, Group: "coding"}
+	require.NoError(t, model.DB.Create(channel).Error)
+	for _, name := range []string{"qwen3.8-max", "glm-5-4", "gpt-4o"} {
+		require.NoError(t, model.DB.Create(&model.Ability{Group: "coding", Model: name, ChannelId: channel.Id, Enabled: true}).Error)
+	}
+	plan := &model.SubscriptionPlan{
+		Title:                  "Lite",
+		PriceAmount:            39,
+		TotalAmount:            1000,
+		Enabled:                true,
+		CodingEnabled:          true,
+		CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    model.EncodeCodingStringList([]string{"qwen3*", "glm-5-4"}),
+		CodingWindow5hQuota:    100,
+		CodingWindowWeekQuota:  200,
+		CodingConcurrencyLimit: 1,
+		CodingTokenLimit:       1,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(plan).Error)
+	want := []string{"glm-5-4", "qwen3.8-max"}
+
+	admin := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+	require.True(t, admin.Success, admin.Message)
+	var adminPayload struct {
+		Plans []CodingPlanAdminView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(admin.Data, &adminPayload))
+	require.Len(t, adminPayload.Plans, 1)
+	assert.Equal(t, want, adminPayload.Plans[0].CodingModels)
+
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	t.Cleanup(func() { _ = model.SetCodingPlanEnabled(false) })
+	catalog := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, catalog.Success, catalog.Message)
+	var catalogPayload struct {
+		Plans []CodingPlanPublicView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(catalog.Data, &catalogPayload))
+	require.Len(t, catalogPayload.Plans, 1)
+	assert.Equal(t, want, catalogPayload.Plans[0].CodingModels)
+
+	now := common.GetTimestamp()
+	sub := &model.UserSubscription{
+		UserId:                 7,
+		PlanId:                 plan.Id,
+		AmountTotal:            1000,
+		StartTime:              now - 60,
+		EndTime:                now + 3600,
+		Status:                 "active",
+		CodingEnabled:          true,
+		CodingProtocols:        plan.CodingProtocols,
+		CodingModelPrefixes:    plan.CodingModelPrefixes,
+		CodingWindow5hQuota:    100,
+		CodingWindowWeekQuota:  200,
+		CodingConcurrencyLimit: 1,
+		CodingTokenLimit:       1,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, model.DB.Create(sub).Error)
+	request := httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
+	request.Header.Set("X-Test-User-Id", "7")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	status := decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, status.Success, status.Message)
+	var statusPayload struct {
+		Current *CodingPlanCurrentView `json:"current"`
+	}
+	require.NoError(t, json.Unmarshal(status.Data, &statusPayload))
+	require.NotNil(t, statusPayload.Current)
+	assert.Equal(t, want, statusPayload.Current.CodingModels, "当前订阅按购买快照前缀解析展示模型")
+}

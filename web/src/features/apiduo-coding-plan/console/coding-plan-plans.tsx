@@ -25,6 +25,7 @@ import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
 } from '../lib/format'
+import { planDisplayModels } from '../lib/models'
 import {
   resolveCodingPlanPurchaseContext,
   type CodingPlanRelation,
@@ -136,7 +137,7 @@ function CodingPlanCard(props: {
         </div>
         <div className='cs-plan-section'>
           <div className='cs-tags-label'>{t('Models')}</div>
-          <CodingPlanTagList items={plan.coding_model_prefixes} />
+          <CodingPlanTagList items={planDisplayModels(plan)} />
         </div>
 
         <div className='cs-plan-cta'>

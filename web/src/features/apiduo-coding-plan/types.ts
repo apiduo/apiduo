@@ -39,6 +39,8 @@ export type CodingPlanView = {
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_reset_limit: number
+  /** 白名单解析到站点目录后的具体模型名（只读展示；缺省回退前缀）。 */
+  coding_models?: string[]
   coding_version: string
   allow_balance_pay: boolean
   stripe_price_id: string
@@ -135,6 +137,7 @@ export type CodingPlanPublicView = {
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_reset_limit: number
+  coding_models?: string[]
   /** 购买接线：可用支付方式与限购计数（不含 provider 产品号等内部字段）。 */
   allow_balance_pay: boolean
   supports_stripe: boolean
@@ -173,6 +176,7 @@ export type CodingPlanCurrentSubscription = {
   coding_window_short_seconds: number
   coding_window_long_seconds: number
   coding_version: string
+  coding_models?: string[]
   window_5h_used: number
   window_week_used: number
   /** 滚动窗口释放/清空时间（秒级时间戳，0 = 无活跃占用或用量数据降级）。 */
@@ -259,6 +263,7 @@ export type CodingPlanLandingPlan = {
   coding_token_limit: number
   coding_rpm_limit: number
   coding_reset_limit: number
+  coding_models?: string[]
   duration_unit: string
   duration_value: number
   custom_seconds: number

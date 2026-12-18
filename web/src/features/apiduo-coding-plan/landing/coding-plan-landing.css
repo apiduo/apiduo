@@ -572,6 +572,20 @@
   font-size: 0.7rem;
 }
 
+.cpl-tag--more {
+  border-color: rgba(124, 92, 255, 0.45);
+  background: rgba(124, 92, 255, 0.14);
+  color: var(--cpl-ink);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cpl-tag--more:hover,
+.cpl-tag--more:focus-visible {
+  border-color: rgba(124, 92, 255, 0.8);
+  background: rgba(124, 92, 255, 0.24);
+}
+
 .cpl-plan-cta {
   margin-top: auto;
   padding-top: 8px;

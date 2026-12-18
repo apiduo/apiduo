@@ -24,6 +24,7 @@ type CodingPlanLandingView struct {
 	SortOrder                int      `json:"sort_order"`
 	CodingProtocols          []string `json:"coding_protocols"`
 	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
+	CodingModels             []string `json:"coding_models"`
 	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
 	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
@@ -49,8 +50,10 @@ func UserListPublicCodingPlans(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+		catalog := codingPlanModelOptions()
 		for _, plan := range rows {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			plans = append(plans, CodingPlanLandingView{
 				Id:                       plan.Id,
 				Title:                    plan.Title,
@@ -60,7 +63,8 @@ func UserListPublicCodingPlans(c *gin.Context) {
 				TotalAmount:              plan.TotalAmount,
 				SortOrder:                plan.SortOrder,
 				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
-				CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
+				CodingModelPrefixes:      prefixes,
+				CodingModels:             codingPlanModelsForPrefixes(prefixes, catalog),
 				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 				CodingWindowShortSeconds: shortSeconds,

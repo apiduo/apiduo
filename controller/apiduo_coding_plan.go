@@ -22,17 +22,19 @@ import (
 //
 // 列表类字段（协议、模型前缀）解码为数组，配置页不必再解析 JSON 文本。
 type CodingPlanAdminView struct {
-	Id                     int      `json:"id"`
-	Title                  string   `json:"title"`
-	Subtitle               string   `json:"subtitle"`
-	PriceAmount            float64  `json:"price_amount"`
-	Currency               string   `json:"currency"`
-	TotalAmount            int64    `json:"total_amount"`
-	Enabled                bool     `json:"enabled"`
-	SortOrder              int      `json:"sort_order"`
-	CodingEnabled          bool     `json:"coding_enabled"`
-	CodingProtocols        []string `json:"coding_protocols"`
-	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
+	Id                  int      `json:"id"`
+	Title               string   `json:"title"`
+	Subtitle            string   `json:"subtitle"`
+	PriceAmount         float64  `json:"price_amount"`
+	Currency            string   `json:"currency"`
+	TotalAmount         int64    `json:"total_amount"`
+	Enabled             bool     `json:"enabled"`
+	SortOrder           int      `json:"sort_order"`
+	CodingEnabled       bool     `json:"coding_enabled"`
+	CodingProtocols     []string `json:"coding_protocols"`
+	CodingModelPrefixes []string `json:"coding_model_prefixes"`
+	// 白名单命中站点在售模型后的具体模型名（只读展示，准入仍按前缀白名单）。
+	CodingModels           []string `json:"coding_models"`
 	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
@@ -72,6 +74,7 @@ func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 		CodingEnabled:            plan.CodingEnabled,
 		CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
 		CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
+		CodingModels:             []string{},
 		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
@@ -91,6 +94,27 @@ func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 		CustomSeconds:            plan.CustomSeconds,
 		UpdatedAt:                plan.UpdatedAt,
 	}
+}
+
+// codingPlanModelsForPrefixes 把前缀白名单解析为站点在售模型的具体名字（只读展示）。
+//
+// 匹配口径与预扣准入共用 codingplan.MatchModel：先规范化大小写，再按精确名或
+// `prefix*` 通配比较。真正的准入仍只认快照里的前缀白名单，本结果仅用于页面展示。
+func codingPlanModelsForPrefixes(prefixes, catalog []string) []string {
+	matched := make([]string, 0)
+	for _, name := range catalog {
+		if codingplan.MatchModel(prefixes, name) {
+			matched = append(matched, name)
+		}
+	}
+	return matched
+}
+
+// codingPlanAdminViewWithModels 在管理视图上补上命中的具体模型名。
+func codingPlanAdminViewWithModels(plan model.SubscriptionPlan, catalog []string) CodingPlanAdminView {
+	view := codingPlanAdminView(plan)
+	view.CodingModels = codingPlanModelsForPrefixes(view.CodingModelPrefixes, catalog)
+	return view
 }
 
 // validateCodingPlanConfig 校验计划行上的 Coding 配置（底层为 codingplan.Validate）。
@@ -205,6 +229,7 @@ type CodingPlanPublicView struct {
 	SortOrder                int      `json:"sort_order"`
 	CodingProtocols          []string `json:"coding_protocols"`
 	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
+	CodingModels             []string `json:"coding_models"`
 	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
@@ -242,6 +267,7 @@ type CodingPlanCurrentView struct {
 	EndTime                int64    `json:"end_time"`
 	CodingProtocols        []string `json:"coding_protocols"`
 	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
+	CodingModels           []string `json:"coding_models"`
 	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
@@ -286,6 +312,7 @@ func UserListCodingPlans(c *gin.Context) {
 			return
 		}
 		userId := c.GetInt("id")
+		catalog := codingPlanModelOptions()
 		for _, plan := range rows {
 			purchased := 0
 			if userId > 0 {
@@ -294,6 +321,7 @@ func UserListCodingPlans(c *gin.Context) {
 				}
 			}
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			plans = append(plans, CodingPlanPublicView{
 				Id:                       plan.Id,
 				Title:                    plan.Title,
@@ -303,7 +331,8 @@ func UserListCodingPlans(c *gin.Context) {
 				TotalAmount:              plan.TotalAmount,
 				SortOrder:                plan.SortOrder,
 				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
-				CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
+				CodingModelPrefixes:      prefixes,
+				CodingModels:             codingPlanModelsForPrefixes(prefixes, catalog),
 				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
@@ -334,7 +363,7 @@ func UserListCodingPlans(c *gin.Context) {
 // buildCodingPlanCurrentView 把一条生效中的 Coding Plan 订阅快照转换为用户侧状态视图。
 //
 // 实时窗口/并发占用读取失败时降级为 0 并记日志，不影响其余快照字段返回。
-func buildCodingPlanCurrentView(sub *model.UserSubscription) CodingPlanCurrentView {
+func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string) CodingPlanCurrentView {
 	var plan model.SubscriptionPlan
 	title := ""
 	if err := model.DB.Select("title").Where("id = ?", sub.PlanId).First(&plan).Error; err == nil {
@@ -345,6 +374,7 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription) CodingPlanCurrentVi
 	if usageErr != nil {
 		common.SysLog(common.LogText("failed to read Coding Plan gate usage for subscription %d: %s", sub.Id, usageErr.Error()))
 	}
+	prefixes := model.DecodeCodingStringList(sub.CodingModelPrefixes)
 	return CodingPlanCurrentView{
 		UserSubscriptionId:       sub.Id,
 		PlanId:                   sub.PlanId,
@@ -355,7 +385,8 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription) CodingPlanCurrentVi
 		StartTime:                sub.StartTime,
 		EndTime:                  sub.EndTime,
 		CodingProtocols:          model.DecodeCodingStringList(sub.CodingProtocols),
-		CodingModelPrefixes:      model.DecodeCodingStringList(sub.CodingModelPrefixes),
+		CodingModelPrefixes:      prefixes,
+		CodingModels:             codingPlanModelsForPrefixes(prefixes, catalog),
 		CodingWindow5hQuota:      sub.CodingWindow5hQuota,
 		CodingWindowWeekQuota:    sub.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   sub.CodingConcurrencyLimit,
@@ -391,9 +422,10 @@ func UserGetCodingPlanStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	catalog := codingPlanModelOptions()
 	views := make([]CodingPlanCurrentView, 0, len(subs))
 	for i := range subs {
-		views = append(views, buildCodingPlanCurrentView(&subs[i]))
+		views = append(views, buildCodingPlanCurrentView(&subs[i], catalog))
 	}
 	var current any
 	if len(views) > 0 {
@@ -559,7 +591,7 @@ func UserResetCodingPlanSubscription(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, buildCodingPlanCurrentView(updated))
+	common.ApiSuccess(c, buildCodingPlanCurrentView(updated, codingPlanModelOptions()))
 }
 
 // AdminListCodingPlans 返回全部订阅计划及其 Coding Plan 配置与全局开关。
@@ -572,9 +604,10 @@ func AdminListCodingPlans(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	catalog := codingPlanModelOptions()
 	views := make([]CodingPlanAdminView, 0, len(plans))
 	for _, plan := range plans {
-		views = append(views, codingPlanAdminView(plan))
+		views = append(views, codingPlanAdminViewWithModels(plan, catalog))
 	}
 	common.ApiSuccess(c, gin.H{
 		"enabled":          model.IsCodingPlanEnabled(),
@@ -582,7 +615,7 @@ func AdminListCodingPlans(c *gin.Context) {
 		"display_currency": model.GetCodingPlanCurrencySetting(),
 		"site_branding":    model.GetCodingPlanSiteBranding(),
 		"protocol_options": codingplan.AllProtocols,
-		"model_options":    codingPlanModelOptions(),
+		"model_options":    catalog,
 		"plans":            views,
 	})
 }
@@ -756,7 +789,7 @@ func AdminCreateCodingPlan(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, codingPlanAdminView(plan))
+	common.ApiSuccess(c, codingPlanAdminViewWithModels(plan, codingPlanModelOptions()))
 }
 
 // AdminUpdateCodingPlan 部分更新计划，省略或 null 保留原值，显式零值参与校验。
@@ -1020,7 +1053,7 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, codingPlanAdminView(plan))
+	common.ApiSuccess(c, codingPlanAdminViewWithModels(plan, codingPlanModelOptions()))
 }
 
 type adminGrantCodingPlanResetsRequest struct {

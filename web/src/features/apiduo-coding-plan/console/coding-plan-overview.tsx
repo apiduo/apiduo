@@ -44,6 +44,7 @@ import { formatTimestampToDate } from '@/lib/format'
 import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanMoney } from '../lib/currency'
 import { formatCodingWindowDuration, formatShortDuration } from '../lib/format'
+import { planDisplayModels } from '../lib/models'
 import type { CodingPlanCurrentSubscription } from '../types'
 import { CodingPlanTagList } from './coding-plan-tags'
 import { CodingPlanUsagePanel } from './coding-plan-usage-panel'
@@ -489,7 +490,7 @@ function SubscriptionOverview(props: {
         </div>
         <div className='cs-plan-section'>
           <div className='cs-tags-label'>{t('Models')}</div>
-          <CodingPlanTagList items={current.coding_model_prefixes} />
+          <CodingPlanTagList items={planDisplayModels(current)} />
         </div>
       </div>
     </section>

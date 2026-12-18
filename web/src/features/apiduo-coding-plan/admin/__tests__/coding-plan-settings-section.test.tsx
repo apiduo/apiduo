@@ -668,6 +668,44 @@ describe('CodingPlanSettingsSection', () => {
     expect(screen.getByText('No models left to add.')).toBeInTheDocument()
   })
 
+  it('previews the models matched from the allowlist against the site catalog', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({
+        model_options: ['claude-sonnet-4-5', 'gpt-5-codex'],
+      })
+    )
+
+    expect(
+      await screen.findByText('Models included in this plan (1)')
+    ).toBeInTheDocument()
+    expect(screen.getByText('claude-sonnet-4-5')).toBeInTheDocument()
+
+    expect(screen.getAllByText('gpt-5-codex')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'gpt-5-codex' }))
+    expect(
+      screen.queryByRole('button', { name: 'gpt-5-codex' })
+    ).not.toBeInTheDocument()
+    // 添加后：白名单芯片 + 「本套餐包含的模型」预览各一处。
+    expect(screen.getAllByText('gpt-5-codex')).toHaveLength(2)
+    expect(
+      screen.getByText('Models included in this plan (2)')
+    ).toBeInTheDocument()
+  })
+
+  it('shows an empty hint when no catalog model matches the allowlist', async () => {
+    renderSection(
+      makePayload({
+        plans: [makePlan({ coding_model_prefixes: ['nothing-*'] })],
+        model_options: ['claude-sonnet-4-5'],
+      })
+    )
+
+    expect(
+      await screen.findByText('No catalog model matches the current allowlist.')
+    ).toBeInTheDocument()
+  })
+
   it('hides the model picker when the catalog is empty', async () => {
     renderSection()
     expect(

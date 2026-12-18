@@ -230,6 +230,9 @@ export function CodingPlanSettingsSection() {
 
   const modelOptions = data?.model_options ?? NO_MODEL_OPTIONS
   const activePrefixes = draft ? parseModelPrefixes(draft.prefixesText) : []
+  const matchedModels = modelOptions.filter((name) =>
+    modelCoveredByPrefixes(activePrefixes, name)
+  )
   const normalizedModelSearch = modelSearch.trim().toLowerCase()
   const addableModels = modelOptions
     .filter((name) => !modelCoveredByPrefixes(activePrefixes, name))
@@ -1108,6 +1111,37 @@ export function CodingPlanSettingsSection() {
                     }
                   )}
                 </p>
+                {modelOptions.length > 0 ? (
+                  <div className='space-y-2 rounded-lg border p-3'>
+                    <div className='space-y-0.5'>
+                      <Label className='text-sm'>
+                        {t('Models included in this plan')} (
+                        {matchedModels.length})
+                      </Label>
+                      <p className='text-muted-foreground text-xs'>
+                        {t(
+                          'Matched from the site model catalog. Requests can only use models that match this allowlist.'
+                        )}
+                      </p>
+                    </div>
+                    {matchedModels.length > 0 ? (
+                      <div className='flex flex-wrap gap-1.5'>
+                        {matchedModels.map((name) => (
+                          <span
+                            key={name}
+                            className='bg-primary/10 text-primary rounded-md px-2 py-0.5 font-mono text-xs'
+                          >
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className='text-muted-foreground text-xs'>
+                        {t('No catalog model matches the current allowlist.')}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
                 {modelOptions.length > 0 ? (
                   <div className='space-y-2 rounded-lg border p-3'>
                     <div className='space-y-0.5'>

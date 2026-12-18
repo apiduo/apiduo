@@ -21,6 +21,13 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 	t.Cleanup(func() { _ = model.SetCodingPlanEnabled(false) })
 
+	// 站点在售模型目录：只有命中前缀白名单的模型应解析进 coding_models。
+	channel := &model.Channel{Name: "coding-src", Key: "test-key", Status: common.ChannelStatusEnabled, Group: "coding"}
+	require.NoError(t, model.DB.Create(channel).Error)
+	for _, name := range []string{"claude-sonnet-4-5", "gpt-4o"} {
+		require.NoError(t, model.DB.Create(&model.Ability{Group: "coding", Model: name, ChannelId: channel.Id, Enabled: true}).Error)
+	}
+
 	visible := &model.SubscriptionPlan{
 		Title:                    "Pro",
 		Subtitle:                 "For daily coding",
@@ -92,6 +99,7 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 	assert.EqualValues(t, 2, plan["coding_reset_limit"])
 	assert.Equal(t, []any{"/v1/messages", "/v1/responses"}, plan["coding_protocols"])
 	assert.Equal(t, []any{"claude-sonnet-*"}, plan["coding_model_prefixes"])
+	assert.Equal(t, []any{"claude-sonnet-4-5"}, plan["coding_models"], "公开列表应把前缀解析为具体模型名")
 	for _, hidden := range []string{"purchased_count", "max_purchase_per_user", "allow_balance_pay", "stripe_price_id", "creem_product_id", "waffo_pancake_product_id"} {
 		_, exists := plan[hidden]
 		assert.False(t, exists, "匿名公共列表不应暴露用户态/运营字段 %s", hidden)
