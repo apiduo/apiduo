@@ -378,6 +378,7 @@ func TestAdminUpdateCodingPlanRetirePatches(t *testing.T) {
 			"title":        "Pro",
 			"price_amount": 99,
 			"total_amount": 120,
+			"coding_enabled": false,
 			// coding_enabled=false：关闭态不校验编码字段
 		}))
 		require.True(t, envelope.Success, envelope.Message)

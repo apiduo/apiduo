@@ -304,6 +304,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PATCH /api/apiduo/coding-plan/tokens/:id":               accessTokenScopeRule("wallet:write"),
 	"POST /api/apiduo/coding-plan/tokens/:id/revoke":         accessTokenScopeRule("wallet:write"),
 	"POST /api/apiduo/coding-plan/subscriptions/:id/reset":   accessTokenScopeRule("wallet:write"),
+	"GET /api/apiduo/admin/coding/readiness":                 accessTokenScopeRule("billing:read"),
+	"DELETE /api/apiduo/admin/coding/plans/:id":              accessTokenScopeRule("billing:write"),
 	"GET /api/apiduo/admin/coding/plans":                     accessTokenScopeRule("billing:read"),
 	"POST /api/apiduo/admin/coding/plans":                    accessTokenScopeRule("billing:write"),
 	"PUT /api/apiduo/admin/coding/plans/:id":                 accessTokenScopeRule("billing:write"),

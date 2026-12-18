@@ -287,6 +287,8 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 	group := g.Group("/apiduo/admin/coding")
 	group.Use(middleware.DisableCache(), middleware.AdminAuth())
 	{
+		group.GET("/readiness", controller.AdminGetCodingPlanReadiness)
+		group.DELETE("/plans/:id", controller.AdminDeleteCodingPlan)
 		group.GET("/plans", controller.AdminListCodingPlans)
 		group.POST("/plans", controller.AdminCreateCodingPlan)
 		group.PUT("/plans/:id", controller.AdminUpdateCodingPlan)

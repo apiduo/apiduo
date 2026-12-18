@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
@@ -52,6 +54,8 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 	})
 
 	engine := gin.New()
+	engine.GET("/readiness", AdminGetCodingPlanReadiness)
+	engine.DELETE("/plans/:id", AdminDeleteCodingPlan)
 	engine.GET("/plans", AdminListCodingPlans)
 	engine.POST("/plans", AdminCreateCodingPlan)
 	engine.PUT("/plans/:id", AdminUpdateCodingPlan)
@@ -1489,4 +1493,162 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	missing := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/subscriptions/99999/resets", map[string]any{"count": 1}))
 	assert.False(t, missing.Success)
 	assert.Equal(t, "coding_subscription_missing", missing.Code)
+}
+
+func TestCodingPlanAdminOperations(t *testing.T) {
+	for _, d := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(d.kind, func(t *testing.T) {
+			dsn := os.Getenv(d.env)
+			if d.env != "" && dsn == "" {
+				t.Skip(d.env + " is not configured")
+			}
+			engine := setupCodingPlanAdminAPIWithDialect(t, d.kind, dsn)
+			require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionOrder{}))
+			testCodingPlanPartialUpdate(t, engine)
+			testCodingPlanDeletion(t, engine)
+			testCodingPlanReadiness(t, engine)
+		})
+	}
+}
+
+func testCodingPlanPartialUpdate(t *testing.T, engine *gin.Engine) {
+	t.Helper()
+	plan := model.SubscriptionPlan{Title: "Draft"}
+	require.NoError(t, model.DB.Create(&plan).Error)
+	path := "/plans/" + strconv.Itoa(plan.Id)
+	put := func(body gin.H) codingPlanEnvelope {
+		return decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+	}
+	body := validCodingPlanBody()
+	for key, value := range (gin.H{"enabled": true, "subtitle": "Team", "sort_order": 7, "allow_balance_pay": false, "max_purchase_per_user": 3, "stripe_price_id": "price", "creem_product_id": "product", "waffo_pancake_product_id": "pancake", "duration_unit": "month", "duration_value": 2, "coding_window_short_seconds": 3600, "coding_window_long_seconds": 86400, "coding_reset_limit": 2}) {
+		body[key] = value
+	}
+	result := put(body)
+	require.True(t, result.Success, result.Message)
+	want := reloadCodingPlan(t, plan.Id)
+	require.True(t, want.Enabled && want.CodingEnabled)
+	for _, bad := range []gin.H{{"title": "  "}, {"coding_protocols": []string{}}, {"price_amount": 0}} {
+		result = put(bad)
+		require.False(t, result.Success)
+		if bad["title"] != nil {
+			assert.Equal(t, "Subscription plan title cannot be empty", result.Message)
+		}
+		assert.Equal(t, want, reloadCodingPlan(t, plan.Id))
+	}
+	check := func(patch gin.H) {
+		t.Helper()
+		response := put(patch)
+		require.True(t, response.Success, response.Message)
+		got := reloadCodingPlan(t, plan.Id)
+		assert.NotEqual(t, want.CodingVersion, got.CodingVersion)
+		want.CodingVersion, want.UpdatedAt = got.CodingVersion, got.UpdatedAt
+		require.Equal(t, want, got)
+		var view CodingPlanAdminView
+		require.NoError(t, common.Unmarshal(response.Data, &view))
+		assert.Equal(t, codingPlanAdminView(got), view)
+	}
+	result = put(gin.H{"price_amount": 0.0000001})
+	require.False(t, result.Success)
+	assert.Equal(t, "Coding Plan price must be greater than 0", result.Message)
+	assert.Equal(t, want, reloadCodingPlan(t, plan.Id))
+	want.PriceAmount = 0.000001
+	check(gin.H{"price_amount": 0.000001})
+	want.PriceAmount = 129
+	check(gin.H{"price_amount": 129})
+	want.Subtitle = ""
+	check(gin.H{"subtitle": ""})
+	want.CodingModelPrefixes = model.EncodeCodingStringList([]string{"qwen3*"})
+	check(gin.H{"coding_model_prefixes": []string{"qwen3*"}})
+	want.Enabled = false
+	check(gin.H{"enabled": false})
+	want.Enabled = true
+	check(gin.H{"enabled": true, "coding_enabled": nil, "stripe_price_id": nil})
+	want.SortOrder = 0
+	want.StripePriceId = ""
+	check(gin.H{"sort_order": 0, "stripe_price_id": ""})
+	want.Enabled, want.CodingEnabled = false, false
+	want.AllowWalletOverflow = common.GetPointer(true)
+	check(gin.H{"coding_enabled": false})
+
+	want.CodingWindowShortSeconds, want.CodingWindowLongSeconds = 86400, 3600
+	check(gin.H{"coding_window_short_seconds": 86400, "coding_window_long_seconds": 3600})
+	result = put(validCodingPlanBody())
+	require.False(t, result.Success)
+	assert.Contains(t, result.Message, "shorter than long window")
+	require.Equal(t, want, reloadCodingPlan(t, plan.Id))
+	want.CodingWindowLongSeconds = 172800
+	check(gin.H{"coding_window_long_seconds": 172800})
+}
+
+func testCodingPlanDeletion(t *testing.T, engine *gin.Engine) {
+	t.Helper()
+	remove := func(id string) codingPlanEnvelope {
+		return decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodDelete, "/plans/"+id, nil))
+	}
+	for id, message := range map[string]string{"bad": "Invalid ID", "0": "Invalid ID", "99999": "Subscription plan not found"} {
+		result := remove(id)
+		assert.False(t, result.Success)
+		assert.Equal(t, message, result.Message)
+	}
+	for _, kind := range []string{"draft", "active", "expired", "failed-order", "expired-order"} {
+		plan := model.SubscriptionPlan{Title: kind}
+		require.NoError(t, model.DB.Create(&plan).Error)
+		id := strconv.Itoa(plan.Id)
+		switch kind {
+		case "active", "expired":
+			require.NoError(t, model.DB.Create(&model.UserSubscription{PlanId: plan.Id, UserId: 1, Status: kind}).Error)
+		case "failed-order", "expired-order":
+			require.NoError(t, model.DB.Create(&model.SubscriptionOrder{PlanId: plan.Id, TradeNo: kind, Status: strings.TrimSuffix(kind, "-order")}).Error)
+		}
+		result := remove(id)
+		if kind == "draft" {
+			require.True(t, result.Success, result.Message)
+			assert.JSONEq(t, `{"id":`+id+`}`, string(result.Data))
+			var count int64
+			require.NoError(t, model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", plan.Id).Count(&count).Error)
+			assert.Zero(t, count)
+			continue
+		}
+		assert.False(t, result.Success)
+		assert.Equal(t, "Subscription plan has subscriptions or orders and cannot be deleted", result.Message)
+		assert.Equal(t, kind, reloadCodingPlan(t, plan.Id).Title)
+	}
+}
+
+func testCodingPlanReadiness(t *testing.T, engine *gin.Engine) {
+	t.Helper()
+	oldRatio := ratio_setting.GroupRatio2JSONString()
+	enabled, rdb := common.RedisEnabled, common.RDB
+	client := redis.NewClient(&redis.Options{})
+	t.Cleanup(func() {
+		common.RedisEnabled, common.RDB = enabled, rdb
+		assert.NoError(t, client.Close())
+		assert.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatio))
+	})
+	common.RedisEnabled, common.RDB = true, nil
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString("{}"))
+	get := func() string {
+		response := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/readiness", nil))
+		require.True(t, response.Success, response.Message)
+		return string(response.Data)
+	}
+	assert.JSONEq(t, `{"ready":false,"issues":["coding_plan_disabled","redis_disabled","group_ratio_missing","no_on_sale_plans","no_coding_channels"],"checks":{"payment_compliance_confirmed":true,"coding_plan_enabled":false,"redis_ready":false,"group_ratio_coding":false,"on_sale_plans":0,"coding_channels":0}}`, get())
+	operation_setting.GetPaymentSetting().ComplianceConfirmed = false
+	assert.Contains(t, get(), `"issues":["payment_compliance_unconfirmed","coding_plan_disabled"`)
+	operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+	require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Title: "Live", Enabled: true, CodingEnabled: true}).Error)
+	for _, ch := range []model.Channel{
+		{Group: "default,coding", Status: 1},
+		{Group: "coding,coding", Status: 1},
+		{Group: "default, coding", Status: 1},
+		{Group: "coding ", Status: 1},
+		{Group: "coding2", Status: 1},
+		{Group: "coding", Status: 2},
+	} {
+		require.NoError(t, model.DB.Create(&ch).Error)
+	}
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"coding":1}`))
+	common.RDB = client
+	assert.JSONEq(t, `{"ready":true,"issues":[],"checks":{"payment_compliance_confirmed":true,"coding_plan_enabled":true,"redis_ready":true,"group_ratio_coding":true,"on_sale_plans":1,"coding_channels":2}}`, get())
 }

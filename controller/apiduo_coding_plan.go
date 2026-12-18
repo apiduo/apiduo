@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // CodingPlanAdminView 是 Coding Plan 配置页看到的计划视图。
@@ -648,26 +651,26 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 }
 
 type updateCodingPlanRequest struct {
-	Title                  string   `json:"title"`
-	Subtitle               string   `json:"subtitle"`
-	PriceAmount            float64  `json:"price_amount"`
-	TotalAmount            int64    `json:"total_amount"`
-	CodingEnabled          bool     `json:"coding_enabled"`
-	CodingProtocols        []string `json:"coding_protocols"`
-	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
-	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
-	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
-	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
-	CodingTokenLimit       int      `json:"coding_token_limit"`
-	CodingRPMLimit         int      `json:"coding_rpm_limit"`
+	Title                  *string   `json:"title"`
+	Subtitle               *string   `json:"subtitle"`
+	PriceAmount            *float64  `json:"price_amount"`
+	TotalAmount            *int64    `json:"total_amount"`
+	CodingEnabled          *bool     `json:"coding_enabled"`
+	CodingProtocols        *[]string `json:"coding_protocols"`
+	CodingModelPrefixes    *[]string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota    *int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota  *int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit *int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit       *int      `json:"coding_token_limit"`
+	CodingRPMLimit         *int      `json:"coding_rpm_limit"`
 	// 以下为销售配置；Enabled 省略时保持库中当前上架状态。
-	Enabled               *bool  `json:"enabled"`
-	SortOrder             int    `json:"sort_order"`
-	AllowBalancePay       *bool  `json:"allow_balance_pay"`
-	StripePriceId         string `json:"stripe_price_id"`
-	CreemProductId        string `json:"creem_product_id"`
-	WaffoPancakeProductId string `json:"waffo_pancake_product_id"`
-	MaxPurchasePerUser    int    `json:"max_purchase_per_user"`
+	Enabled               *bool   `json:"enabled"`
+	SortOrder             *int    `json:"sort_order"`
+	AllowBalancePay       *bool   `json:"allow_balance_pay"`
+	StripePriceId         *string `json:"stripe_price_id"`
+	CreemProductId        *string `json:"creem_product_id"`
+	WaffoPancakeProductId *string `json:"waffo_pancake_product_id"`
+	MaxPurchasePerUser    *int    `json:"max_purchase_per_user"`
 	// 订阅时长：省略时保持库中原值（兼容旧调用方）。
 	DurationUnit  *string `json:"duration_unit"`
 	DurationValue *int    `json:"duration_value"`
@@ -756,7 +759,7 @@ func AdminCreateCodingPlan(c *gin.Context) {
 	common.ApiSuccess(c, codingPlanAdminView(plan))
 }
 
-// AdminUpdateCodingPlan 保存某个订阅计划的 Coding Plan 配置与销售配置。
+// AdminUpdateCodingPlan 部分更新计划，省略或 null 保留原值，显式零值参与校验。
 //
 // 保存只影响之后的购买：已购订阅在 UserSubscription 上持有购买时快照，不随计划变化。
 // Coding Plan 启用时强制 allow_wallet_overflow=false（额度用尽即停，不回退钱包）。
@@ -770,13 +773,74 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid ID")
 		return
 	}
+	var plan model.SubscriptionPlan
+	if err := model.DB.Where("id = ?", id).First(&plan).Error; err != nil {
+		common.ApiErrorT(c, "Subscription plan not found")
+		return
+	}
+
 	var req updateCodingPlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
 
-	title := strings.TrimSpace(req.Title)
+	merged := plan
+	protocols := model.DecodeCodingStringList(plan.CodingProtocols)
+	prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
+	if req.Title != nil {
+		merged.Title = *req.Title
+	}
+	if req.Subtitle != nil {
+		merged.Subtitle = strings.TrimSpace(*req.Subtitle)
+	}
+	if req.PriceAmount != nil {
+		merged.PriceAmount = *req.PriceAmount
+	}
+	if req.TotalAmount != nil {
+		merged.TotalAmount = *req.TotalAmount
+	}
+	if req.CodingEnabled != nil {
+		merged.CodingEnabled = *req.CodingEnabled
+	}
+	if req.CodingProtocols != nil {
+		protocols = *req.CodingProtocols
+	}
+	if req.CodingModelPrefixes != nil {
+		prefixes = *req.CodingModelPrefixes
+	}
+	if req.CodingWindow5hQuota != nil {
+		merged.CodingWindow5hQuota = *req.CodingWindow5hQuota
+	}
+	if req.CodingWindowWeekQuota != nil {
+		merged.CodingWindowWeekQuota = *req.CodingWindowWeekQuota
+	}
+	if req.CodingConcurrencyLimit != nil {
+		merged.CodingConcurrencyLimit = *req.CodingConcurrencyLimit
+	}
+	if req.CodingTokenLimit != nil {
+		merged.CodingTokenLimit = *req.CodingTokenLimit
+	}
+	if req.CodingRPMLimit != nil {
+		merged.CodingRPMLimit = *req.CodingRPMLimit
+	}
+	if req.SortOrder != nil {
+		merged.SortOrder = *req.SortOrder
+	}
+	if req.StripePriceId != nil {
+		merged.StripePriceId = strings.TrimSpace(*req.StripePriceId)
+	}
+	if req.CreemProductId != nil {
+		merged.CreemProductId = strings.TrimSpace(*req.CreemProductId)
+	}
+	if req.WaffoPancakeProductId != nil {
+		merged.WaffoPancakeProductId = strings.TrimSpace(*req.WaffoPancakeProductId)
+	}
+	if req.MaxPurchasePerUser != nil {
+		merged.MaxPurchasePerUser = *req.MaxPurchasePerUser
+	}
+	merged.PriceAmount = math.Round(merged.PriceAmount*1e6) / 1e6
+	title := strings.TrimSpace(merged.Title)
 	if title == "" {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
@@ -785,30 +849,30 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan title must be 128 characters or fewer")
 		return
 	}
-	if req.PriceAmount < 0 {
+	if merged.PriceAmount < 0 {
 		common.ApiErrorT(c, "Price cannot be negative")
 		return
 	}
-	if req.PriceAmount > 9999 {
+	if merged.PriceAmount > 9999 {
 		common.ApiErrorT(c, "Price cannot exceed 9999")
 		return
 	}
-	if req.TotalAmount < 0 {
+	if merged.TotalAmount < 0 {
 		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}
-	if req.MaxPurchasePerUser < 0 {
+	if merged.MaxPurchasePerUser < 0 {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
 		return
 	}
-	subtitle := strings.TrimSpace(req.Subtitle)
+	subtitle := merged.Subtitle
 	if len([]rune(subtitle)) > 256 {
 		common.ApiErrorT(c, "Subscription plan subtitle must be 256 characters or fewer")
 		return
 	}
-	stripePriceId := strings.TrimSpace(req.StripePriceId)
-	creemProductId := strings.TrimSpace(req.CreemProductId)
-	waffoPancakeProductId := strings.TrimSpace(req.WaffoPancakeProductId)
+	stripePriceId := merged.StripePriceId
+	creemProductId := merged.CreemProductId
+	waffoPancakeProductId := merged.WaffoPancakeProductId
 
 	if req.CodingWindowShortSeconds != nil && *req.CodingWindowShortSeconds <= 0 {
 		common.ApiErrorT(c, "Window duration must be greater than 0")
@@ -819,14 +883,8 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		return
 	}
 
-	var plan model.SubscriptionPlan
-	if err := model.DB.Where("id = ?", id).First(&plan).Error; err != nil {
-		common.ApiErrorT(c, "Subscription plan not found")
-		return
-	}
-
-	// 窗口时长与重置次数：省略时沿用库中已生效值（脏值先按有效值收敛），显式传入则按规则校验。
-	shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
+	// 保留草稿的原始窗口，合并后再归一化和校验。
+	shortSeconds, longSeconds := plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds
 	if req.CodingWindowShortSeconds != nil {
 		shortSeconds = *req.CodingWindowShortSeconds
 	}
@@ -839,31 +897,31 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 	}
 
 	cfg := codingplan.Normalize(codingplan.Config{
-		Enabled:            req.CodingEnabled,
-		Protocols:          req.CodingProtocols,
-		ModelPrefixes:      req.CodingModelPrefixes,
-		Window5hQuota:      req.CodingWindow5hQuota,
-		WindowWeekQuota:    req.CodingWindowWeekQuota,
+		Enabled:            merged.CodingEnabled,
+		Protocols:          protocols,
+		ModelPrefixes:      prefixes,
+		Window5hQuota:      merged.CodingWindow5hQuota,
+		WindowWeekQuota:    merged.CodingWindowWeekQuota,
 		WindowShortSeconds: shortSeconds,
 		WindowLongSeconds:  longSeconds,
-		Concurrency:        req.CodingConcurrencyLimit,
-		TokenLimit:         req.CodingTokenLimit,
-		RPMLimit:           req.CodingRPMLimit,
+		Concurrency:        merged.CodingConcurrencyLimit,
+		TokenLimit:         merged.CodingTokenLimit,
+		RPMLimit:           merged.CodingRPMLimit,
 		ResetLimit:         resetLimit,
 	})
 	if err := codingplan.Validate(cfg); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	if cfg.Enabled && req.PriceAmount <= 0 {
+	if cfg.Enabled && merged.PriceAmount <= 0 {
 		common.ApiErrorT(c, "Coding Plan price must be greater than 0")
 		return
 	}
-	if cfg.Enabled && req.TotalAmount <= 0 {
+	if cfg.Enabled && merged.TotalAmount <= 0 {
 		common.ApiErrorT(c, "Coding Plan requires a monthly quota greater than 0")
 		return
 	}
-	if cfg.Enabled && cfg.WindowWeekQuota > req.TotalAmount {
+	if cfg.Enabled && cfg.WindowWeekQuota > merged.TotalAmount {
 		common.ApiErrorT(c, "Coding Plan long window cannot exceed the monthly quota")
 		return
 	}
@@ -878,7 +936,9 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 			return
 		}
 		// 关闭 Coding 开关的计划不能保持上架状态。
-		enabled = false
+		if req.CodingEnabled != nil {
+			enabled = false
+		}
 	}
 
 	// 有效期：请求未传时保持库中原值；传入时按上游同一取值域校验。
@@ -916,11 +976,11 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		"duration_value":              durationValue,
 		"custom_seconds":              customSeconds,
 		"subtitle":                    subtitle,
-		"price_amount":                req.PriceAmount,
-		"total_amount":                req.TotalAmount,
+		"price_amount":                merged.PriceAmount,
+		"total_amount":                merged.TotalAmount,
 		"enabled":                     enabled,
-		"sort_order":                  req.SortOrder,
-		"max_purchase_per_user":       req.MaxPurchasePerUser,
+		"sort_order":                  merged.SortOrder,
+		"max_purchase_per_user":       merged.MaxPurchasePerUser,
 		"stripe_price_id":             stripePriceId,
 		"creem_product_id":            creemProductId,
 		"waffo_pancake_product_id":    waffoPancakeProductId,
@@ -946,7 +1006,7 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		updateMap["allow_wallet_overflow"] = false
 		updateMap["upgrade_group"] = ""
 		updateMap["downgrade_group"] = ""
-	} else {
+	} else if req.CodingEnabled != nil {
 		// 关闭 Coding 时恢复普通订阅默认行为，避免残留 allow_wallet_overflow=false。
 		updateMap["allow_wallet_overflow"] = true
 	}
@@ -1002,4 +1062,98 @@ func AdminGrantCodingPlanResets(c *gin.Context) {
 		"reset_used":           updated.CodingResetUsed,
 		"reset_remaining":      updated.CodingResetRemaining(),
 	})
+}
+
+// AdminDeleteCodingPlan 仅删除没有订阅和订单历史的计划。
+func AdminDeleteCodingPlan(c *gin.Context) {
+	if !requirePaymentCompliance(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid ID")
+		return
+	}
+	var plan model.SubscriptionPlan
+	referenced := errors.New("plan referenced")
+	err = model.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&plan, id).Error; err != nil {
+			return err
+		}
+		// 将引用检查放进 DELETE，避免先计数再删除的时间窗口。
+		subs := tx.Model(&model.UserSubscription{}).Select("1").Where("plan_id = ?", id)
+		orders := tx.Model(&model.SubscriptionOrder{}).Select("1").Where("plan_id = ?", id)
+		result := tx.Where("NOT EXISTS (?) AND NOT EXISTS (?)", subs, orders).Delete(&plan)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return referenced
+		}
+		return nil
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		common.ApiErrorT(c, "Subscription plan not found")
+		return
+	}
+	if errors.Is(err, referenced) {
+		common.ApiErrorT(c, "Subscription plan has subscriptions or orders and cannot be deleted")
+		return
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.InvalidateSubscriptionPlanCache(id)
+	recordManageAudit(c, "coding_plan.delete", gin.H{"plan_id": id, "title": plan.Title, "snapshot": gin.H{"enabled": plan.Enabled, "coding_enabled": plan.CodingEnabled, "coding_version": plan.CodingVersion}})
+	common.ApiSuccess(c, gin.H{"id": id})
+}
+
+// AdminGetCodingPlanReadiness 在支付合规尚未确认时也允许读取。
+func AdminGetCodingPlanReadiness(c *gin.Context) {
+	var plans int64
+	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("enabled = ? AND coding_enabled = ?", true, true).Count(&plans).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var groups []model.Channel
+	if err := model.DB.Model(&model.Channel{}).Where("status = ?", common.ChannelStatusEnabled).Select("Group").Find(&groups).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	channels := 0
+	for i := range groups {
+		for group := range strings.SplitSeq(groups[i].Group, ",") {
+			if group == "coding" {
+				channels++
+				break
+			}
+		}
+	}
+	payment := operation_setting.IsPaymentComplianceConfirmed()
+	enabled := model.IsCodingPlanEnabled()
+	redisReady := common.RedisEnabled && common.RDB != nil
+	ratio := ratio_setting.ContainsGroupRatio("coding")
+	issues := []string{}
+	if !payment {
+		issues = append(issues, "payment_compliance_unconfirmed")
+	}
+	if !enabled {
+		issues = append(issues, "coding_plan_disabled")
+	}
+	if !redisReady {
+		issues = append(issues, "redis_disabled")
+	}
+	if !ratio {
+		issues = append(issues, "group_ratio_missing")
+	}
+	if plans == 0 {
+		issues = append(issues, "no_on_sale_plans")
+	}
+	if channels == 0 {
+		issues = append(issues, "no_coding_channels")
+	}
+	common.ApiSuccess(c, gin.H{"ready": len(issues) == 0, "issues": issues, "checks": gin.H{
+		"payment_compliance_confirmed": payment, "coding_plan_enabled": enabled, "redis_ready": redisReady, "group_ratio_coding": ratio, "on_sale_plans": plans, "coding_channels": channels,
+	}})
 }
