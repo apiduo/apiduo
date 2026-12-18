@@ -34,6 +34,7 @@ export function CodingPlanModelTags(props: {
   plan: {
     coding_models?: string[] | null
     coding_model_prefixes?: string[] | null
+    coding_extra_models?: string[] | null
   }
   limit?: number
 }) {
@@ -47,10 +48,14 @@ export function CodingPlanModelTags(props: {
   const preview = planModelPreview(props.plan, limit)
   const hiddenCount = models.length - preview.length
   const visible = expanded ? models : preview
+  const extraSet = new Set(props.plan.coding_extra_models ?? [])
   return (
     <div className='cs-tags'>
       {visible.map((item) => (
-        <span key={item} className='cs-tag'>
+        <span
+          key={item}
+          className={extraSet.has(item) ? 'cs-tag cs-tag--extra' : 'cs-tag'}
+        >
           {item}
         </span>
       ))}

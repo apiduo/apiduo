@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1125,6 +1125,105 @@ describe('CodingPlanConsole', () => {
       screen.queryByRole('button', { name: 'Upgrade to Standard 10x' })
     ).not.toBeInTheDocument()
     expect(screen.getByText('$100')).toBeInTheDocument()
+  })
+
+  it('puts Lite/Pro/Max/Ultra in the first row, then first-month promo, with Team as a shared-pack banner', async () => {
+    const user = userEvent.setup()
+    const base = makeCatalog().plans[0]
+    const make = (overrides: Partial<CodingPlanPublicView>) => ({
+      ...base,
+      ...overrides,
+    })
+    const lite = make({
+      id: 4,
+      title: 'Lite',
+      price_amount: 9.9,
+      total_amount: 10000000,
+      sort_order: 40,
+    })
+    const promo = make({
+      id: 11,
+      title: 'Starter 首月特价',
+      subtitle: '新客专享',
+      price_amount: 59,
+      total_amount: 110000000,
+      coding_window_5h_quota: 11000000,
+      coding_window_week_quota: 110000000,
+      sort_order: 25,
+    })
+    const pro = make({
+      id: 7,
+      title: 'Pro',
+      price_amount: 160,
+      total_amount: 200000000,
+      sort_order: 20,
+    })
+    const max = make({
+      id: 8,
+      title: 'Max',
+      price_amount: 500,
+      total_amount: 1000000000,
+      sort_order: 10,
+    })
+    const ultra = make({
+      id: 15,
+      title: 'Ultra',
+      price_amount: 2000,
+      total_amount: 7500000000,
+      sort_order: 0,
+    })
+    const team = make({
+      id: 9,
+      title: 'Team',
+      subtitle: '团队旗舰 · 超大共享额度池与多成员并行开发',
+      price_amount: 1000,
+      total_amount: 2500000000,
+      coding_concurrency_limit: 32,
+      sort_order: 5,
+    })
+    const { container } = renderConsole(
+      makeCatalog({ plans: [lite, promo, pro, max, ultra, team] })
+    )
+
+    await screen.findByText('No active Token Plan subscription')
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+
+    const grid = await waitFor(() => {
+      const node = container.querySelector('.cs-plan-grid')
+      if (!node) throw new Error('grid not rendered')
+      return node as HTMLElement
+    })
+    const cards = [...grid.children]
+    expect(cards).toHaveLength(6)
+    expect(
+      cards
+        .slice(0, 4)
+        .map((card) => card.querySelector('.cs-plan-name')?.textContent)
+    ).toEqual(['Lite', 'Pro', 'Max', 'Ultra'])
+    expect(cards[4].querySelector('.cs-plan-name')?.textContent).toBe(
+      'Starter 首月特价'
+    )
+    expect(
+      within(cards[4] as HTMLElement).getByText('First-month offer')
+    ).toBeInTheDocument()
+
+    const banner = cards[5] as HTMLElement
+    expect(banner).toHaveClass('cs-team')
+    expect(
+      within(banner).getByRole('heading', { name: 'Team Shared Pack' })
+    ).toBeInTheDocument()
+    for (const feature of [
+      'Shared by the team',
+      'Flexible usage',
+      'Centralized management',
+      'Quick onboarding',
+    ]) {
+      expect(within(banner).getByText(feature)).toBeInTheDocument()
+    }
+    await user.click(
+      within(banner).getByRole('button', { name: 'Subscribe Now' })
+    )
+    expect(await screen.findByText('Purchase Token Plan')).toBeInTheDocument()
   })
 
   it('shows the derived quota multiplier and savings badge on plan cards', async () => {
