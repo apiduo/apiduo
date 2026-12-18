@@ -18,7 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
-import type { CSSProperties } from 'react'
+import {
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { NavLinkItem } from '@/components/layout/components/nav-link-item'
@@ -122,6 +127,56 @@ const OUTBOUND_ROUTES = MODALITY_GROUPS.flatMap((group, groupIndex) =>
 
 const FLOW_ROUTES = [...INBOUND_ROUTES, ...OUTBOUND_ROUTES]
 
+/**
+ * 背景「光纤束」：26 条贝塞尔曲线从左下扫向右上，参照 tokenhublink.cn 首页
+ * hero 的 weave（viewBox 1050×580，横向渐变描边）。每 4 条挑一条叠加高亮流光
+ * （flow），靠 pathLength=100 归一化后用 stroke-dashoffset 驱动。
+ */
+const WEAVE_FIBERS = Array.from({ length: 26 }, (_, index) => ({
+  id: `al-fiber-${index}`,
+  index,
+  d:
+    `M -20 ${410 + index * 5} ` +
+    `C 215 ${505 - index * 6} 205 ${65 + index * 18} 484 ${128 + index * 11} ` +
+    `S 838 ${380 + index * 6} 1100 ${-35 + index * 14}`,
+  flow: index % 4 === 1,
+}))
+
+/**
+ * 底部能力滚动带条目（两份列表 + translateX(-50%) 无缝循环）。
+ * code / live 是协议遥测（只保留 /v1/chat/completions 与 /v1/images/generations），
+ * cap 是能力词，tone 决定圆点颜色（对应文本 / 图片 / 视频三种模态色）。
+ */
+const TICKER_ITEMS: ReadonlyArray<
+  | { id: string; kind: 'code'; text: string }
+  | { id: string; kind: 'live'; text: string }
+  | { id: string; kind: 'cap'; textKey: string; tone: ModalityKey }
+> = [
+  { id: 'chat', kind: 'code', text: 'POST /v1/chat/completions' },
+  { id: 'text', kind: 'cap', textKey: 'Text generation', tone: 'text' },
+  { id: 'image', kind: 'cap', textKey: 'Image generation', tone: 'image' },
+  { id: 'images', kind: 'code', text: 'POST /v1/images/generations' },
+  { id: 'video', kind: 'cap', textKey: 'Video generation', tone: 'video' },
+  {
+    id: 'multimodal',
+    kind: 'cap',
+    textKey: 'Multimodal understanding',
+    tone: 'text',
+  },
+  { id: 'tools', kind: 'cap', textKey: 'Function calling', tone: 'text' },
+  { id: 'stream', kind: 'cap', textKey: 'Streaming', tone: 'text' },
+  { id: 'json', kind: 'cap', textKey: 'Structured output', tone: 'text' },
+  { id: 'long', kind: 'cap', textKey: 'Long context window', tone: 'text' },
+  { id: 'embed', kind: 'cap', textKey: 'Embeddings', tone: 'image' },
+  { id: 'rerank', kind: 'cap', textKey: 'Reranking', tone: 'image' },
+  { id: 'vision', kind: 'cap', textKey: 'Vision', tone: 'image' },
+  { id: 'batch', kind: 'cap', textKey: 'Batch inference', tone: 'text' },
+  { id: 'edit', kind: 'cap', textKey: 'Image editing', tone: 'image' },
+  { id: 'live', kind: 'live', text: '200 OK · SSE · CH·01 CH·02 CH·03' },
+]
+
+const TICKER_LOOPS = ['primary', 'clone'] as const
+
 /** 三种模态的小图标，只做类别提示，不参与布局。 */
 function ModalityIcon({ kind }: { kind: ModalityKey }) {
   if (kind === 'image') {
@@ -186,6 +241,8 @@ function documentationHref(value: unknown): string | undefined {
  * 居中单栏 + 深空藏蓝/青绿玻璃卡片（参考 tokenhublink.cn 登录页）；背景层是
  * 不占布局高度的聚合网络：7 个供应商胶囊 → 中心轨道 hub → 文本 / 图片 /
  * 视频三模态共 12 个模型胶囊，带虚线流动与沿路径运动的数据包光点。
+ * 动态层参照 tokenhublink.cn 首页补齐：weave 光纤束（26 条渐变贝塞尔 + 流光）、
+ * 底部能力滚动带（暂停/继续按钮、悬停暂停）、卡片指针聚光与网络指针视差。
  * 主 Slogan「万模归一，API 直达」收认知，副行域名 Slogan「一个 API，就是
  * AAPI」+ aapi.cn 收记忆。三段文案都可在「界面模板」里按站点改写（留空用
  * 内置多语言默认值），还可按访问域名配覆盖规则（精确主机或 *.通配），由
@@ -206,6 +263,46 @@ export function ApiduoSignIn() {
   // root, so this adds no request: the operator's copy overrides (if any) are
   // already on the way for the site template.
   const { data: appearanceData } = useQuery(apiduoAppearanceQueryOptions)
+  const [tickerPaused, setTickerPaused] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // 指针视差（聚合网络轻微平移）与卡片聚光的坐标都写进 CSS 变量，由 CSS 决定
+  // 是否消费（reduced-motion / 触屏下不生效）。这里不用 rAF 节流：每次 pointermove
+  // 只写 4 个变量，直接写反而在后台/隐藏标签页里也能同步生效。
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return
+    const root = rootRef.current
+    if (!root) return
+    const rect = root.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return
+    const card = root.querySelector<HTMLElement>('.al-card')
+    const box = card?.getBoundingClientRect()
+    root.style.setProperty(
+      '--al-px',
+      ((event.clientX - rect.left) / rect.width - 0.5).toFixed(3)
+    )
+    root.style.setProperty(
+      '--al-py',
+      ((event.clientY - rect.top) / rect.height - 0.5).toFixed(3)
+    )
+    if (!card || !box) return
+    card.style.setProperty(
+      '--al-mx',
+      `${Math.round(event.clientX - box.left)}px`
+    )
+    card.style.setProperty(
+      '--al-my',
+      `${Math.round(event.clientY - box.top)}px`
+    )
+  }
+
+  const handlePointerLeave = () => {
+    const root = rootRef.current
+    if (!root) return
+    root.style.removeProperty('--al-px')
+    root.style.removeProperty('--al-py')
+  }
+
   const copy = resolveLoginSlogan(
     appearanceData?.data,
     {
@@ -219,7 +316,14 @@ export function ApiduoSignIn() {
   const badge = copy.badge
 
   return (
-    <div className='apiduo-login' data-apiduo='login-skin'>
+    <div
+      ref={rootRef}
+      className='apiduo-login'
+      data-apiduo='login-skin'
+      data-ticker-paused={tickerPaused ? 'true' : undefined}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+    >
       <div className='al-bg' aria-hidden='true'>
         <div className='al-bg__orb al-bg__orb--a' />
         <div className='al-bg__orb al-bg__orb--b' />
@@ -241,6 +345,48 @@ export function ApiduoSignIn() {
 
       <div className='al-flow' aria-hidden='true'>
         <div className='al-flow__stage'>
+          <svg
+            className='al-flow__weave'
+            viewBox='0 0 1050 580'
+            preserveAspectRatio='none'
+            fill='none'
+          >
+            <defs>
+              <linearGradient id='al-weave-fade' x1='0' x2='1'>
+                <stop offset='0' stopColor='currentColor' stopOpacity='0' />
+                <stop
+                  offset='0.26'
+                  stopColor='currentColor'
+                  stopOpacity='0.72'
+                />
+                <stop offset='0.85' stopColor='currentColor' />
+                <stop offset='1' stopColor='currentColor' stopOpacity='0.7' />
+              </linearGradient>
+            </defs>
+            {WEAVE_FIBERS.map((fiber) => (
+              <path
+                key={fiber.id}
+                className='al-fiber'
+                d={fiber.d}
+                stroke='url(#al-weave-fade)'
+              />
+            ))}
+            {WEAVE_FIBERS.filter((fiber) => fiber.flow).map((fiber) => (
+              <path
+                key={`${fiber.id}-flow`}
+                className={`al-fiber al-fiber--flow al-fiber--tone-${fiber.index % 3}`}
+                d={fiber.d}
+                pathLength={100}
+                style={
+                  {
+                    '--al-dur': `${7.5 + (fiber.index % 3) * 2}s`,
+                    '--al-delay': `${-fiber.index * 0.55}s`,
+                  } as CSSProperties
+                }
+              />
+            ))}
+          </svg>
+
           <div className='al-flow__providers'>
             {MODEL_NAMES.map((name, index) => (
               <span
@@ -313,11 +459,56 @@ export function ApiduoSignIn() {
             ))}
           </svg>
         </div>
+      </div>
 
-        <div className='al-flow__foot'>
-          <code>POST /v1/chat/completions · /v1/images/generations</code>
-          <span>· 200 · SSE · CH·01 CH·02 CH·03</span>
+      <div className='al-ticker'>
+        <div className='al-ticker__belt' aria-hidden='true'>
+          <div className='al-ticker__track'>
+            {TICKER_LOOPS.map((loop) => (
+              <ul key={loop}>
+                {TICKER_ITEMS.map((item) => (
+                  <li
+                    key={item.id}
+                    data-kind={item.kind}
+                    data-tone={item.kind === 'cap' ? item.tone : undefined}
+                  >
+                    {item.kind === 'cap' ? (
+                      <>
+                        <i />
+                        <span>{t(item.textKey)}</span>
+                      </>
+                    ) : (
+                      <>
+                        {item.kind === 'live' && <i />}
+                        <code>{item.text}</code>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ))}
+          </div>
         </div>
+        <button
+          type='button'
+          className='al-ticker__toggle'
+          aria-pressed={tickerPaused}
+          aria-label={
+            tickerPaused ? t('Resume scrolling') : t('Pause scrolling')
+          }
+          onClick={() => setTickerPaused((paused) => !paused)}
+        >
+          {tickerPaused ? (
+            <svg viewBox='0 0 24 24' aria-hidden='true'>
+              <path d='M8 5l11 7-11 7z' fill='currentColor' stroke='none' />
+            </svg>
+          ) : (
+            <svg viewBox='0 0 24 24' aria-hidden='true'>
+              <path d='M8 5v14M16 5v14' />
+            </svg>
+          )}
+          <span>{tickerPaused ? t('Continue') : t('Pause')}</span>
+        </button>
       </div>
 
       <header className='al-top'>
@@ -365,6 +556,7 @@ export function ApiduoSignIn() {
 
         <section className='al-panel'>
           <div className='al-card'>
+            <span className='al-card__glow' aria-hidden='true' />
             <h2 className='al-card__title'>{t('Welcome back')}</h2>
             <p className='al-card__sub'>
               {t('Sign in to your account to continue')}

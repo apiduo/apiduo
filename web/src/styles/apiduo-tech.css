@@ -2029,7 +2029,10 @@ body .apiduo-login {
   );
   --al-ink: var(--ap-fg);
   --al-ink2: var(--ap-dim);
-  --al-ink3: color-mix(in oklab, var(--ap-dim) 80%, transparent);
+  /* 三级文字直接用模板的 dim：此前 `color-mix(in oklab, dim 80%, transparent)`
+   * 只有 0.8 alpha，在浅色模板（dim/bg 对比 5.0~5.8）上会把 lede、滚动带、
+   * 域名、页脚、占位符压到 2.2~4.4，低于 WCAG AA；层级的区分交给字号与字重。 */
+  --al-ink3: var(--ap-dim);
   --al-line: var(--ap-line);
   --al-accent: var(--ap-primary);
   --al-accent-2: var(--ap-accent-2, var(--ap-primary));

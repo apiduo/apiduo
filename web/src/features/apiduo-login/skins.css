@@ -28,6 +28,8 @@ For commercial licensing, please contact support@quantumnous.com
  * 2. 不依赖 Tailwind 的 dark: 变体：所有表单控件在这里显式取 --al-*。
  * 3. 颜色全部来自 --al-* 令牌 / color-mix / 透明叠加，兼容全部模板的
  *    浅色与深色色板。
+ * 4. 动态层参照 tokenhublink.cn 首页：weave 光纤束 + 流光、底部能力滚动带
+ *    （悬停暂停 / 暂停按钮 / reduced-motion 停用）、卡片指针聚光、网络指针视差。
  * ───────────────────────────────────────────────────────────────────────── */
 
 .apiduo-login {
@@ -44,6 +46,9 @@ For commercial licensing, please contact support@quantumnous.com
   --al-accent-2: #a78bfa;
   --al-accent-3: #38bdf8;
   --al-accent-ink: #ffffff;
+  /* 链接色：强调色与主文字色各半。纯强调色在浅色模板的白色卡片上不够读
+   * （brutal 浅色黄 #facc15 对白仅 1.5:1），混入 ink 后全部模板 ≥ 5:1。 */
+  --al-link: color-mix(in srgb, var(--al-accent) 50%, var(--al-ink));
   --al-btn: linear-gradient(to right, #14b8a6, #0d9488);
   --al-btn-ink: #ffffff;
   --al-radius: 12px;
@@ -57,6 +62,7 @@ For commercial licensing, please contact support@quantumnous.com
     'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --al-title-weight: 700;
   --al-title-track: -0.02em;
+  --al-ticker-h: 38px;
 
   /* 让上游表单组件跟着令牌走 */
   --background: var(--al-surface);
@@ -85,7 +91,8 @@ For commercial licensing, please contact support@quantumnous.com
   align-items: center;
   justify-content: center;
   min-height: 100svh;
-  padding: 16px 16px 14px;
+  /* 底部为能力滚动带（fixed）留出安全区，内容在剩余高度里垂直居中。 */
+  padding: 16px 16px calc(var(--al-ticker-h) + 12px);
   overflow-x: hidden;
   overflow-y: auto;
   background-color: var(--al-bg);
@@ -217,6 +224,51 @@ For commercial licensing, please contact support@quantumnous.com
 .al-flow__stage {
   position: absolute;
   inset: 0;
+  /* 指针视差：--al-px / --al-py 由 index.tsx 在 pointermove 里写入（-0.5..0.5）。 */
+  translate: calc(var(--al-px, 0) * 14px) calc(var(--al-py, 0) * 9px);
+  transition: translate 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 光纤束：参考 tokenhublink.cn 首页 hero 的 weave（26 条渐变贝塞尔 + 流光） */
+.al-flow__weave {
+  position: absolute;
+  top: 0;
+  left: 28%;
+  z-index: 0;
+  width: 74%;
+  height: 100%;
+  overflow: visible;
+  color: var(--al-accent);
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.al-flow__weave .al-fiber {
+  fill: none;
+  stroke-width: 0.9;
+  vector-effect: non-scaling-stroke;
+}
+
+.al-flow__weave .al-fiber--tone-0 {
+  --al-tone: var(--al-accent);
+}
+
+.al-flow__weave .al-fiber--tone-1 {
+  --al-tone: var(--al-accent-2);
+}
+
+.al-flow__weave .al-fiber--tone-2 {
+  --al-tone: var(--al-accent-3);
+}
+
+.al-flow__weave .al-fiber--flow {
+  stroke: var(--al-tone, var(--al-accent));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 11 89;
+  opacity: 0.85;
+  animation: al-fiber-flow var(--al-dur, 9s) linear infinite;
+  animation-delay: var(--al-delay, 0s);
 }
 
 .al-flow__providers,
@@ -300,7 +352,7 @@ For commercial licensing, please contact support@quantumnous.com
   border: 1px solid color-mix(in srgb, var(--al-tone) 38%, transparent);
   border-radius: 5px;
   background: color-mix(in srgb, var(--al-tone) 16%, transparent);
-  color: var(--al-tone);
+  color: color-mix(in srgb, var(--al-tone) 55%, var(--al-ink));
   box-shadow: 0 0 12px -4px color-mix(in srgb, var(--al-tone) 70%, transparent);
 }
 
@@ -315,7 +367,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .al-modality__label {
-  color: color-mix(in srgb, var(--al-tone) 72%, var(--al-ink));
+  color: color-mix(in srgb, var(--al-tone) 50%, var(--al-ink));
 }
 
 .al-modality__code {
@@ -351,9 +403,10 @@ For commercial licensing, please contact support@quantumnous.com
   font-size: 11px;
   font-weight: 600;
   line-height: 1.5;
-  color: color-mix(in srgb, var(--al-tone) 18%, var(--al-ink2));
+  /* 文字只混 10% 模态色并去掉整体透明度：18% + opacity .86 在浅色模板的
+   * 半透明胶囊底上只有 3.7~4.4，低于 AA；模态色仍由圆点、描边与底色承载。 */
+  color: color-mix(in srgb, var(--al-tone) 10%, var(--al-ink2));
   white-space: nowrap;
-  opacity: 0.86;
 }
 
 .al-provider i {
@@ -363,7 +416,8 @@ For commercial licensing, please contact support@quantumnous.com
   height: 20px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--al-accent) 16%, var(--al-field));
-  color: color-mix(in srgb, var(--al-accent) 72%, var(--al-ink));
+  /* 与卡片链接同源的 --al-link：45% 混色在 brutal 浅色（黄底）上只有 3.24:1。 */
+  color: var(--al-link);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 8px;
   font-style: normal;
@@ -495,26 +549,171 @@ For commercial licensing, please contact support@quantumnous.com
   animation: al-breathe 6s ease-in-out infinite;
 }
 
-.al-flow__foot {
+/* ── 底部能力滚动带（参考 tokenhublink.cn 首页的 ticker + 暂停按钮） ───────── */
+
+.al-ticker {
   position: fixed;
-  bottom: 10px;
-  left: 50%;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  align-items: stretch;
+  height: var(--al-ticker-h);
+  border-top: 1px solid color-mix(in srgb, var(--al-accent) 16%, var(--al-line));
+  background: color-mix(in srgb, var(--al-bg) 80%, var(--al-surface));
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
   color: var(--al-ink3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
-  opacity: 0.62;
-  transform: translateX(-50%);
+  font-size: 11.5px;
+  line-height: 1;
+  letter-spacing: 0.03em;
 }
 
-.al-flow__foot code {
-  color: color-mix(in srgb, var(--al-ink2) 88%, transparent);
+.al-ticker::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: 12%;
+  left: 12%;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--al-accent) 46%, transparent),
+    transparent
+  );
+}
+
+.al-ticker__belt {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 3%,
+    #000 97%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 3%,
+    #000 97%,
+    transparent
+  );
+}
+
+.al-ticker__track {
+  display: flex;
+  width: max-content;
+  height: 100%;
+  animation: al-ticker-slide 48s linear infinite reverse;
+}
+
+.al-ticker__belt:hover .al-ticker__track,
+.apiduo-login[data-ticker-paused='true'] .al-ticker__track {
+  animation-play-state: paused;
+}
+
+.al-ticker__track ul {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  height: 100%;
+  margin: 0;
+  padding: 0 0 0 26px;
+  list-style: none;
+}
+
+.al-ticker__track li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--al-ink3);
+  white-space: nowrap;
+}
+
+.al-ticker__track li[data-tone='text'] {
+  --al-tone: var(--al-accent);
+}
+
+.al-ticker__track li[data-tone='image'] {
+  --al-tone: var(--al-accent-2);
+}
+
+.al-ticker__track li[data-tone='video'] {
+  --al-tone: var(--al-accent-3);
+}
+
+.al-ticker__track li > i {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--al-tone, var(--al-accent));
+  box-shadow: 0 0 7px var(--al-tone, var(--al-accent));
+  opacity: 0.85;
+}
+
+.al-ticker__track li[data-kind='code'] {
+  color: var(--al-ink2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.al-ticker__track li[data-kind='live'] {
+  color: var(--al-ink2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+
+.al-ticker__track li[data-kind='live'] > i {
+  animation: al-live-ring 2.6s ease-out infinite;
+}
+
+.al-ticker__track code {
   font-family: inherit;
+}
+
+.al-ticker__toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 18px;
+  border: 0;
+  border-left: 1px solid var(--al-line);
+  background: transparent;
+  color: var(--al-ink3);
+  font: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    color 0.18s,
+    background-color 0.18s;
+}
+
+.al-ticker__toggle:hover {
+  color: var(--al-ink);
+  background: color-mix(in srgb, var(--al-accent) 8%, transparent);
+}
+
+.al-ticker__toggle svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* ── 顶栏（仅保留文档入口，绝对定位不占纵向空间） ──────────────────────── */
@@ -684,7 +883,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 a.al-aapi__domain:hover {
-  color: var(--al-accent);
+  color: var(--al-link);
 }
 
 /* ── 玻璃卡片 ───────────────────────────────────────────────────────────── */
@@ -699,6 +898,7 @@ a.al-aapi__domain:hover {
 
 .al-card {
   position: relative;
+  isolation: isolate;
   width: 100%;
   overflow: hidden;
   border: 1px solid var(--al-line);
@@ -743,6 +943,29 @@ a.al-aapi__domain:hover {
   );
   opacity: 0.8;
   animation: al-scan 7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 指针聚光：--al-mx / --al-my 由 pointermove 写入，悬停在卡片上时淡入（负 z-index
+ * 落在卡片自身背景之上、内容之下，不拦截表单交互）。 */
+.al-card__glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    280px circle at var(--al-mx, 50%) var(--al-my, 0%),
+    color-mix(in srgb, var(--al-accent) 20%, transparent),
+    transparent 68%
+  );
+  opacity: 0;
+  transition: opacity 0.28s ease-out;
+}
+
+@media (hover: hover) {
+  .al-card:hover .al-card__glow {
+    opacity: 1;
+  }
 }
 
 .al-card__title {
@@ -799,7 +1022,7 @@ a.al-aapi__domain:hover {
 
 .al-card form input:not([type='checkbox'])::placeholder {
   color: var(--al-ink3);
-  opacity: 0.72;
+  opacity: 1;
 }
 
 .al-card form input:not([type='checkbox']):hover {
@@ -850,7 +1073,7 @@ a.al-aapi__domain:hover {
 
 /* 忘记密码链接（上游定位在密码标签行右端） */
 .al-card form a[href='/forgot-password'] {
-  color: var(--al-accent);
+  color: var(--al-link);
   font-size: 13px;
   font-weight: 500;
   text-decoration: none;
@@ -858,7 +1081,7 @@ a.al-aapi__domain:hover {
 }
 
 .al-card form a[href='/forgot-password']:hover {
-  color: color-mix(in srgb, var(--al-accent) 82%, white);
+  color: color-mix(in srgb, var(--al-link) 72%, var(--al-ink));
 }
 
 /* 提交按钮：青绿渐变 + 柔光 */
@@ -943,14 +1166,14 @@ a.al-aapi__domain:hover {
 
 /* 卡片内文字链接 */
 .al-card a {
-  color: var(--al-accent);
+  color: var(--al-link);
   transition:
     color 0.18s,
     opacity 0.18s;
 }
 
 .al-card a:hover {
-  color: color-mix(in srgb, var(--al-accent) 82%, white);
+  color: color-mix(in srgb, var(--al-link) 72%, var(--al-ink));
 }
 
 .al-card__foot {
@@ -987,13 +1210,13 @@ a.al-aapi__domain:hover {
   font-size: 12px;
   letter-spacing: 0.01em;
   text-align: center;
-  opacity: 0.75;
 }
 
 /* ── 焦点环 ─────────────────────────────────────────────────────────────── */
 
 .al-nav a:focus-visible,
 .al-aapi__domain:focus-visible,
+.al-ticker__toggle:focus-visible,
 .al-card a:focus-visible,
 .al-card button:focus-visible,
 .al-card [data-slot='checkbox']:focus-visible {
@@ -1086,6 +1309,32 @@ a.al-aapi__domain:hover {
   }
 }
 
+@keyframes al-fiber-flow {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+@keyframes al-ticker-slide {
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes al-live-ring {
+  0% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--al-accent) 55%, transparent),
+      0 0 7px var(--al-accent);
+  }
+  70%,
+  100% {
+    box-shadow:
+      0 0 0 6px transparent,
+      0 0 7px var(--al-accent);
+  }
+}
+
 @keyframes al-link {
   0%,
   100% {
@@ -1113,6 +1362,7 @@ a.al-aapi__domain:hover {
 @media (max-width: 1180px) {
   .al-flow__providers,
   .al-models,
+  .al-flow__weave,
   .al-flow__map {
     display: none;
   }
@@ -1130,7 +1380,24 @@ a.al-aapi__domain:hover {
 
 @media (max-width: 500px) {
   .apiduo-login {
-    padding: 14px 14px 12px;
+    padding: 14px 14px calc(var(--al-ticker-h) + 10px);
+  }
+
+  .al-ticker {
+    font-size: 11px;
+  }
+
+  .al-ticker__track ul {
+    gap: 20px;
+    padding-left: 20px;
+  }
+
+  .al-ticker__toggle {
+    padding: 0 12px;
+  }
+
+  .al-ticker__toggle span {
+    display: none;
   }
 
   .al-logo {
@@ -1187,8 +1454,8 @@ a.al-aapi__domain:hover {
 }
 
 @media (max-height: 640px) {
-  .al-flow__foot {
-    display: none;
+  .apiduo-login {
+    --al-ticker-h: 34px;
   }
 
   .al-logo {
@@ -1217,14 +1484,30 @@ a.al-aapi__domain:hover {
     scroll-behavior: auto !important;
   }
 
-  .al-flow__map circle {
+  .al-flow__map circle,
+  .al-flow__weave .al-fiber--flow,
+  .al-ticker__toggle,
+  .al-card__glow {
     display: none;
+  }
+
+  .al-flow__stage {
+    translate: none !important;
+    transition: none !important;
+  }
+
+  .al-ticker__track {
+    animation: none !important;
   }
 }
 
 @media (prefers-contrast: more) {
   .al-card {
     border-color: color-mix(in srgb, var(--al-ink3) 70%, transparent);
+  }
+
+  .al-ticker {
+    border-top-color: var(--al-ink3);
   }
 
   .al-card form input:not([type='checkbox']) {

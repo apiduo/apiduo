@@ -30,7 +30,7 @@
 
 - SVG 出站连线由 5 条扩为 12 条（入站仍 7 条，共 19 条路径 + 19 个 `animateMotion` 数据包），每条 `<g>` 带 `al-route--in|text|image|video`，`--al-route` 决定虚线、数据包填充与外发光颜色。
 - 落点按 CSS 几何定量计算并实测对齐（1440×723 视口，±0.5px）：组高 = 18 标题 + 6 间距 + 4×24.5 胶囊 + 3×6 间隙 = 140，组距 16，胶囊中心距 30.5；实测胶囊中心 y：文本 171.8 / 202.3 / 232.8 / 263.3，图片 327.8 / 358.3 / 388.8 / 419.3，视频 483.8 / 514.3 / 544.8 / 575.3。
-- 底部遥测为 `POST /v1/chat/completions · /v1/images/generations` + `· 200 · SSE · CH·01 CH·02 CH·03`（最初曾带 `/v1/video/generations`，后按需求移除，只保留文本与图片两个端点）。
+- 底部遥测为 `POST /v1/chat/completions · /v1/images/generations` + `· 200 · SSE · CH·01 CH·02 CH·03`（最初曾带 `/v1/video/generations`，后按需求移除，只保留文本与图片两个端点）；05:2x 起该遥测并入底部能力滚动带 `.al-ticker`。
 - 令牌：`skins.css` 的 `.apiduo-login` 新增默认 `--al-accent-2: #a78bfa` / `--al-accent-3: #38bdf8`；`styles/apiduo-tech.css` 的 `body .apiduo-login` 新增 `--al-accent-2: var(--ap-accent-2, var(--ap-primary))`、`--al-accent-3: var(--ap-accent-3, var(--ap-primary))`，classic 固定的 `body:not([data-ap-template])` 色板 `--ap-accent-2: #a78bfa`、`--ap-accent-3: #38bdf8`（原先 `#14b8a6` 的 accent-2 改由 `--al-btn` 的 `--ap-btn-grad` 独立提供，按钮渐变不变）。
 
 ## 三、验证

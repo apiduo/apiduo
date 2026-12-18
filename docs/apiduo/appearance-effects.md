@@ -111,8 +111,21 @@ DOM，布局为参考 tokenhublink.cn 的居中单栏 + 深空藏蓝/青绿玻�
 - 背景是不占高度的聚合网络：7 供应商胶囊 → 中心轨道 hub → 文本（GPT-5.2 / Claude /
   Gemini / DeepSeek）、图片（GPT Image / Seedream / FLUX / Midjourney）、视频
   （Sora 2 / Veo 3 / Seedance / Kling）三组共 12 个模型胶囊，7 入 + 12 出虚线 +
-  沿路径运动的数据包光点（出站落点与 CSS 几何常量对应）+ 底部
-  `POST /v1/chat/completions · /v1/images/generations` 渠道遥测。
+  沿路径运动的数据包光点（出站落点与 CSS 几何常量对应）。
+- 动态层（2026-12-18 05:2x 参照 tokenhublink.cn/home 补齐）：weave 光纤束（26 条
+  渐变贝塞尔曲线 + 7 条流光）、底部能力滚动带 `.al-ticker`（两份列表无缝循环，
+  含 `POST /v1/chat/completions` / `POST /v1/images/generations` / `200 OK · SSE` /
+  `CH·01 CH·02 CH·03` 遥测与 12 个能力词；悬停暂停、右下暂停/继续按钮、移动端只留
+  图标）、卡片指针聚光 `.al-card__glow`、聚合网络指针视差（`--al-px/--al-py`）。
+  全部在 `prefers-reduced-motion: reduce` 下停用。
+- 全模板对比度（2026-12-18 06:0x 13 套 × 明暗 26 组巡检）：`--al-ink3` 直接取
+  `--ap-dim`（原 `color-mix(in oklab, dim 80%, transparent)` 只有 0.8 alpha，浅色模板
+  次级文字跌到 3.4~4.0）；`--al-link = color-mix(in srgb, accent 50%, ink)` 作链接、
+  忘记密码、域名 hover、供应商首字母的文字色（强调色直接做文字在 brutal 浅色仅 1.53）；
+  模态组名 tone 50% 混 ink、模态徽章图标 55% 混 ink、模型胶囊文字 tone 10% 混 ink2 且
+  去掉整体 opacity；滚动带 code/live 用不透明 ink2；页脚与 placeholder 去掉整体
+  opacity。26 组全部达到 WCAG AA（装饰性首字母徽标 ≥3:1），报告
+  `docs/apiduo/login-page-templates-audit-2026-12-18.md`。
 `styles/apiduo-tech.css` 的 `.apiduo-login` 规则在所有模板下把 `--al-*` 接到 `--ap-*`：
 非 classic 模板用模板原始色板；classic（body 无 `data-ap-template`）由
 `body:not([data-ap-template])` 块固定为 tokenhublink 参考色板（`#020617` / `#0f172a`、

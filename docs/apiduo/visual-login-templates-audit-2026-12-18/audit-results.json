@@ -1,0 +1,1380 @@
+[
+ {
+  "contrast": {
+   "aapi_domain": 12.48,
+   "aapi_line": 13.77,
+   "badge_icon_i": 9.32,
+   "card_sub": 11.17,
+   "card_title": 15.06,
+   "foot": 13.59,
+   "forgot": 11.29,
+   "input_ph": 9.85,
+   "input_text": 13.29,
+   "label": 11.17,
+   "lede": 13.59,
+   "model_chip": 10.45,
+   "model_label_i": 11.92,
+   "model_label_t": 13.74,
+   "model_label_v": 13.03,
+   "provider": 11.92,
+   "provider_init": 6.47,
+   "signup": 11.29,
+   "ticker_btn": 13.21,
+   "ticker_cap": 13.21,
+   "ticker_code": 13.21,
+   "ticker_live": 13.21
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "classic"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 12.48,
+   "aapi_line": 13.77,
+   "badge_icon_i": 9.32,
+   "card_sub": 11.17,
+   "card_title": 15.06,
+   "foot": 13.59,
+   "forgot": 11.29,
+   "input_ph": 9.85,
+   "input_text": 13.29,
+   "label": 11.17,
+   "lede": 13.59,
+   "model_chip": 10.45,
+   "model_label_i": 11.92,
+   "model_label_t": 13.74,
+   "model_label_v": 13.03,
+   "provider": 11.92,
+   "provider_init": 5.75,
+   "signup": 11.29,
+   "ticker_btn": 13.21,
+   "ticker_cap": 13.21,
+   "ticker_code": 13.21,
+   "ticker_live": 13.21
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "classic"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.74,
+   "aapi_line": 15.34,
+   "badge_icon_i": 7.87,
+   "card_sub": 6.61,
+   "card_title": 18.43,
+   "foot": 6.87,
+   "forgot": 13.72,
+   "input_ph": 5.87,
+   "input_text": 16.37,
+   "label": 6.61,
+   "lede": 6.87,
+   "model_chip": 6.41,
+   "model_label_i": 9.67,
+   "model_label_t": 14.25,
+   "model_label_v": 12.32,
+   "provider": 6.69,
+   "provider_init": 6.25,
+   "signup": 13.72,
+   "ticker_btn": 6.82,
+   "ticker_cap": 6.82,
+   "ticker_code": 6.82,
+   "ticker_live": 6.82
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "neon"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.98,
+   "aapi_line": 11.16,
+   "badge_icon_i": 7.06,
+   "card_sub": 6.21,
+   "card_title": 18.69,
+   "foot": 5.73,
+   "forgot": 8.6,
+   "input_ph": 5.5,
+   "input_text": 16.53,
+   "label": 6.21,
+   "lede": 5.73,
+   "model_chip": 5.39,
+   "model_label_i": 9.77,
+   "model_label_t": 7.94,
+   "model_label_v": 10.41,
+   "provider": 6.08,
+   "provider_init": 4.1,
+   "signup": 8.6,
+   "ticker_btn": 5.84,
+   "ticker_cap": 5.84,
+   "ticker_code": 5.84,
+   "ticker_live": 5.84
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "neon"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 7.33,
+   "aapi_line": 12.1,
+   "badge_icon_i": 8.77,
+   "card_sub": 7.18,
+   "card_title": 16.01,
+   "foot": 7.51,
+   "forgot": 10.19,
+   "input_ph": 6.27,
+   "input_text": 13.97,
+   "label": 7.18,
+   "lede": 7.51,
+   "model_chip": 6.6,
+   "model_label_i": 11.98,
+   "model_label_t": 10.66,
+   "model_label_v": 10.81,
+   "provider": 7.26,
+   "provider_init": 6.94,
+   "signup": 10.19,
+   "ticker_btn": 7.45,
+   "ticker_cap": 7.45,
+   "ticker_code": 7.45,
+   "ticker_live": 7.45
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "glass"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.44,
+   "aapi_line": 9.74,
+   "badge_icon_i": 4.53,
+   "card_sub": 5.66,
+   "card_title": 15.24,
+   "foot": 5.2,
+   "forgot": 8.23,
+   "input_ph": 5.07,
+   "input_text": 13.64,
+   "label": 5.66,
+   "lede": 5.2,
+   "model_chip": 5.06,
+   "model_label_i": 5.77,
+   "model_label_t": 7.55,
+   "model_label_v": 6.94,
+   "provider": 5.53,
+   "provider_init": 5.68,
+   "signup": 8.23,
+   "ticker_btn": 5.29,
+   "ticker_cap": 5.29,
+   "ticker_code": 5.29,
+   "ticker_live": 5.29
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "glass"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 7.5,
+   "aapi_line": 17.81,
+   "badge_icon_i": 8.27,
+   "card_sub": 7.33,
+   "card_title": 17.08,
+   "foot": 7.68,
+   "forgot": 17.52,
+   "input_ph": 6.45,
+   "input_text": 15.05,
+   "label": 7.33,
+   "lede": 7.68,
+   "model_chip": 7.18,
+   "model_label_i": 10.49,
+   "model_label_t": 18.36,
+   "model_label_v": 12.16,
+   "provider": 7.43,
+   "provider_init": 8.06,
+   "signup": 17.52,
+   "ticker_btn": 7.63,
+   "ticker_cap": 7.63,
+   "ticker_code": 7.63,
+   "ticker_live": 7.63
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "swiss"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.23,
+   "aapi_line": 18.9,
+   "badge_icon_i": 7.57,
+   "card_sub": 6.36,
+   "card_title": 19.55,
+   "foot": 6.09,
+   "forgot": 19.28,
+   "input_ph": 5.63,
+   "input_text": 17.31,
+   "label": 6.36,
+   "lede": 6.09,
+   "model_chip": 6.29,
+   "model_label_i": 10.53,
+   "model_label_t": 18.46,
+   "model_label_v": 18.46,
+   "provider": 6.28,
+   "provider_init": 8.34,
+   "signup": 19.28,
+   "ticker_btn": 6.14,
+   "ticker_cap": 6.14,
+   "ticker_code": 6.14,
+   "ticker_live": 6.14
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "swiss"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.57,
+   "aapi_line": 10.65,
+   "badge_icon_i": 10.26,
+   "card_sub": 6.44,
+   "card_title": 16.49,
+   "foot": 6.69,
+   "forgot": 8.26,
+   "input_ph": 5.75,
+   "input_text": 14.71,
+   "label": 6.44,
+   "lede": 6.69,
+   "model_chip": 5.89,
+   "model_label_i": 13.86,
+   "model_label_t": 8.57,
+   "model_label_v": 13.87,
+   "provider": 6.49,
+   "provider_init": 4.57,
+   "signup": 8.26,
+   "ticker_btn": 6.65,
+   "ticker_cap": 6.65,
+   "ticker_code": 6.65,
+   "ticker_live": 6.65
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "tech-aurora"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.38,
+   "aapi_line": 12.89,
+   "badge_icon_i": 5.43,
+   "card_sub": 5.55,
+   "card_title": 17.93,
+   "foot": 5.2,
+   "forgot": 11.12,
+   "input_ph": 4.92,
+   "input_text": 15.9,
+   "label": 5.55,
+   "lede": 5.2,
+   "model_chip": 5.04,
+   "model_label_i": 7.04,
+   "model_label_t": 10.42,
+   "model_label_v": 8.59,
+   "provider": 5.45,
+   "provider_init": 6.12,
+   "signup": 11.12,
+   "ticker_btn": 5.29,
+   "ticker_cap": 5.29,
+   "ticker_code": 5.29,
+   "ticker_live": 5.29
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "tech-aurora"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.19,
+   "aapi_line": 13.69,
+   "badge_icon_i": 9.64,
+   "card_sub": 6.02,
+   "card_title": 16.53,
+   "foot": 6.4,
+   "forgot": 11.91,
+   "input_ph": 5.27,
+   "input_text": 14.47,
+   "label": 6.02,
+   "lede": 6.4,
+   "model_chip": 5.8,
+   "model_label_i": 12.49,
+   "model_label_t": 12.66,
+   "model_label_v": 13.55,
+   "provider": 6.12,
+   "provider_init": 7.73,
+   "signup": 11.91,
+   "ticker_btn": 6.32,
+   "ticker_cap": 6.32,
+   "ticker_code": 6.32,
+   "ticker_live": 6.32
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "hud"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.39,
+   "aapi_line": 10.19,
+   "badge_icon_i": 5.48,
+   "card_sub": 5.58,
+   "card_title": 16.49,
+   "foot": 5.18,
+   "forgot": 8.3,
+   "input_ph": 4.97,
+   "input_text": 14.69,
+   "label": 5.58,
+   "lede": 5.18,
+   "model_chip": 4.96,
+   "model_label_i": 7.13,
+   "model_label_t": 7.71,
+   "model_label_v": 7.2,
+   "provider": 5.47,
+   "provider_init": 5.42,
+   "signup": 8.3,
+   "ticker_btn": 5.25,
+   "ticker_cap": 5.25,
+   "ticker_code": 5.25,
+   "ticker_live": 5.25
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "hud"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.12,
+   "aapi_line": 13.22,
+   "badge_icon_i": 10.68,
+   "card_sub": 5.98,
+   "card_title": 16.22,
+   "foot": 6.25,
+   "forgot": 11.6,
+   "input_ph": 5.3,
+   "input_text": 14.38,
+   "label": 5.98,
+   "lede": 6.25,
+   "model_chip": 5.75,
+   "model_label_i": 14.69,
+   "model_label_t": 12.13,
+   "model_label_v": 12.54,
+   "provider": 6.06,
+   "provider_init": 6.36,
+   "signup": 11.6,
+   "ticker_btn": 6.19,
+   "ticker_cap": 6.19,
+   "ticker_code": 6.19,
+   "ticker_live": 6.19
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "terminal"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.23,
+   "aapi_line": 10.91,
+   "badge_icon_i": 6.82,
+   "card_sub": 5.43,
+   "card_title": 16.48,
+   "foot": 5.01,
+   "forgot": 9.26,
+   "input_ph": 4.84,
+   "input_text": 14.69,
+   "label": 5.43,
+   "lede": 5.01,
+   "model_chip": 4.9,
+   "model_label_i": 9,
+   "model_label_t": 8.55,
+   "model_label_v": 9.49,
+   "provider": 5.31,
+   "provider_init": 4.34,
+   "signup": 9.26,
+   "ticker_btn": 5.1,
+   "ticker_cap": 5.1,
+   "ticker_code": 5.1,
+   "ticker_live": 5.1
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "terminal"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.92,
+   "aapi_line": 12.27,
+   "badge_icon_i": 8.53,
+   "card_sub": 6.7,
+   "card_title": 16.07,
+   "foot": 7.13,
+   "forgot": 10.18,
+   "input_ph": 5.85,
+   "input_text": 14.04,
+   "label": 6.7,
+   "lede": 7.13,
+   "model_chip": 6.27,
+   "model_label_i": 11,
+   "model_label_t": 10.84,
+   "model_label_v": 13.9,
+   "provider": 6.81,
+   "provider_init": 4.93,
+   "signup": 10.18,
+   "ticker_btn": 7.06,
+   "ticker_cap": 7.06,
+   "ticker_code": 7.06,
+   "ticker_live": 7.06
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "bento"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.08,
+   "aapi_line": 13.03,
+   "badge_icon_i": 6.02,
+   "card_sub": 6.31,
+   "card_title": 18.09,
+   "foot": 5.83,
+   "forgot": 11.26,
+   "input_ph": 5.59,
+   "input_text": 16.03,
+   "label": 6.31,
+   "lede": 5.83,
+   "model_chip": 5.72,
+   "model_label_i": 8.08,
+   "model_label_t": 10.39,
+   "model_label_v": 5.59,
+   "provider": 6.17,
+   "provider_init": 7.65,
+   "signup": 11.26,
+   "ticker_btn": 5.92,
+   "ticker_cap": 5.92,
+   "ticker_code": 5.92,
+   "ticker_live": 5.92
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "bento"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 9.29,
+   "aapi_line": 14.48,
+   "badge_icon_i": 8.11,
+   "card_sub": 8.77,
+   "card_title": 15.79,
+   "foot": 9.81,
+   "forgot": 12.88,
+   "input_ph": 7.42,
+   "input_text": 13.35,
+   "label": 8.77,
+   "lede": 9.81,
+   "model_chip": 8.15,
+   "model_label_i": 10.74,
+   "model_label_t": 14.39,
+   "model_label_v": 11.48,
+   "provider": 9.15,
+   "provider_init": 7.48,
+   "signup": 12.88,
+   "ticker_btn": 9.63,
+   "ticker_cap": 9.63,
+   "ticker_code": 9.63,
+   "ticker_live": 9.63
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "brutal"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 10.08,
+   "aapi_line": 8.13,
+   "badge_icon_i": 6.51,
+   "card_sub": 10.44,
+   "card_title": 19.8,
+   "foot": 9.71,
+   "forgot": 5.17,
+   "input_ph": 9.25,
+   "input_text": 17.53,
+   "label": 10.44,
+   "lede": 9.71,
+   "model_chip": 8.04,
+   "model_label_i": 8.86,
+   "model_label_t": 4.81,
+   "model_label_v": 10.57,
+   "provider": 10.23,
+   "provider_init": 3.66,
+   "signup": 5.17,
+   "ticker_btn": 9.88,
+   "ticker_cap": 9.88,
+   "ticker_code": 9.88,
+   "ticker_live": 9.88
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "brutal"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 7.73,
+   "aapi_line": 12.33,
+   "badge_icon_i": 9.27,
+   "card_sub": 7.5,
+   "card_title": 15.88,
+   "foot": 7.99,
+   "forgot": 10.45,
+   "input_ph": 6.57,
+   "input_text": 13.91,
+   "label": 7.5,
+   "lede": 7.99,
+   "model_chip": 7.01,
+   "model_label_i": 12.24,
+   "model_label_t": 11.14,
+   "model_label_v": 13.44,
+   "provider": 7.66,
+   "provider_init": 5.55,
+   "signup": 10.45,
+   "ticker_btn": 7.91,
+   "ticker_cap": 7.91,
+   "ticker_code": 7.91,
+   "ticker_live": 7.91
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "y2k"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.57,
+   "aapi_line": 11.69,
+   "badge_icon_i": 6.31,
+   "card_sub": 6.87,
+   "card_title": 17.88,
+   "foot": 6.25,
+   "forgot": 9.67,
+   "input_ph": 6.1,
+   "input_text": 15.88,
+   "label": 6.87,
+   "lede": 6.25,
+   "model_chip": 6.06,
+   "model_label_i": 8.39,
+   "model_label_t": 8.8,
+   "model_label_v": 9.66,
+   "provider": 6.7,
+   "provider_init": 4.42,
+   "signup": 9.67,
+   "ticker_btn": 6.39,
+   "ticker_cap": 6.39,
+   "ticker_code": 6.39,
+   "ticker_live": 6.39
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "y2k"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.98,
+   "aapi_line": 11.75,
+   "badge_icon_i": 8.74,
+   "card_sub": 6.73,
+   "card_title": 14.62,
+   "foot": 7.28,
+   "forgot": 10,
+   "input_ph": 5.81,
+   "input_text": 12.61,
+   "label": 6.73,
+   "lede": 7.28,
+   "model_chip": 6.31,
+   "model_label_i": 12.22,
+   "model_label_t": 10.82,
+   "model_label_v": 12.74,
+   "provider": 6.89,
+   "provider_init": 5.22,
+   "signup": 10,
+   "ticker_btn": 7.16,
+   "ticker_cap": 7.16,
+   "ticker_code": 7.16,
+   "ticker_live": 7.16
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "enterprise"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 6.15,
+   "aapi_line": 12.8,
+   "badge_icon_i": 7.05,
+   "card_sub": 6.37,
+   "card_title": 17.28,
+   "foot": 5.93,
+   "forgot": 11.33,
+   "input_ph": 5.68,
+   "input_text": 15.42,
+   "label": 6.37,
+   "lede": 5.93,
+   "model_chip": 5.83,
+   "model_label_i": 9.39,
+   "model_label_t": 10.55,
+   "model_label_v": 12.76,
+   "provider": 6.24,
+   "provider_init": 7.74,
+   "signup": 11.33,
+   "ticker_btn": 6.03,
+   "ticker_cap": 6.03,
+   "ticker_code": 6.03,
+   "ticker_live": 6.03
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "enterprise"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 8.96,
+   "aapi_line": 12.84,
+   "badge_icon_i": 7.51,
+   "card_sub": 8.59,
+   "card_title": 15.5,
+   "foot": 9.42,
+   "forgot": 10.99,
+   "input_ph": 7.32,
+   "input_text": 13.22,
+   "label": 8.59,
+   "lede": 9.42,
+   "model_chip": 7.86,
+   "model_label_i": 9.39,
+   "model_label_t": 12.05,
+   "model_label_v": 10.81,
+   "provider": 8.84,
+   "provider_init": 6.73,
+   "signup": 10.99,
+   "ticker_btn": 9.27,
+   "ticker_cap": 9.27,
+   "ticker_code": 9.27,
+   "ticker_live": 9.27
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "christmas"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.23,
+   "aapi_line": 10.93,
+   "badge_icon_i": 7.6,
+   "card_sub": 5.34,
+   "card_title": 13.89,
+   "foot": 5.11,
+   "forgot": 10.05,
+   "input_ph": 4.79,
+   "input_text": 12.46,
+   "label": 5.34,
+   "lede": 5.11,
+   "model_chip": 4.95,
+   "model_label_i": 10.31,
+   "model_label_t": 9.62,
+   "model_label_v": 5.56,
+   "provider": 5.28,
+   "provider_init": 5.4,
+   "signup": 10.05,
+   "ticker_btn": 5.15,
+   "ticker_cap": 5.15,
+   "ticker_code": 5.15,
+   "ticker_live": 5.15
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "christmas"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 9.35,
+   "aapi_line": 14.81,
+   "badge_icon_i": 8.69,
+   "card_sub": 8.95,
+   "card_title": 16.12,
+   "foot": 9.73,
+   "forgot": 13.32,
+   "input_ph": 7.8,
+   "input_text": 14.05,
+   "label": 8.95,
+   "lede": 9.73,
+   "model_chip": 8.46,
+   "model_label_i": 11.31,
+   "model_label_t": 14.49,
+   "model_label_v": 10.95,
+   "provider": 9.2,
+   "provider_init": 6.07,
+   "signup": 13.32,
+   "ticker_btn": 9.58,
+   "ticker_cap": 9.58,
+   "ticker_code": 9.58,
+   "ticker_live": 9.58
+  },
+  "dark": true,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "new-year"
+ },
+ {
+  "contrast": {
+   "aapi_domain": 5.91,
+   "aapi_line": 12.86,
+   "badge_icon_i": 7.48,
+   "card_sub": 5.98,
+   "card_title": 14.52,
+   "foot": 5.79,
+   "forgot": 12.22,
+   "input_ph": 5.35,
+   "input_text": 12.98,
+   "label": 5.98,
+   "lede": 5.79,
+   "model_chip": 5.65,
+   "model_label_i": 10.28,
+   "model_label_t": 11.82,
+   "model_label_v": 5.93,
+   "provider": 5.93,
+   "provider_init": 4.9,
+   "signup": 12.22,
+   "ticker_btn": 5.84,
+   "ticker_cap": 5.84,
+   "ticker_code": 5.84,
+   "ticker_live": 5.84
+  },
+  "dark": false,
+  "low": [],
+  "main": [
+   496,
+   28,
+   448,
+   601
+  ],
+  "overflow": {
+   "ih": 723,
+   "iw": 1440,
+   "sh": 723,
+   "sw": 1440
+  },
+  "ticker": [
+   0,
+   685,
+   1440,
+   38
+  ],
+  "toggle": [
+   1361,
+   686,
+   79,
+   37
+  ],
+  "tpl": "new-year"
+ }
+]
