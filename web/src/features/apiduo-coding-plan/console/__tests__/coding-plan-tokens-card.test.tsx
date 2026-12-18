@@ -21,6 +21,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
@@ -34,6 +35,10 @@ import type {
   CodingPlanToken,
 } from '../../types'
 import { CodingPlanTokensCard } from '../coding-plan-tokens-card'
+
+vi.mock('@/lib/copy-to-clipboard', () => ({
+  copyToClipboard: vi.fn(),
+}))
 
 vi.mock('../../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api')>()
@@ -119,6 +124,7 @@ beforeEach(() => {
   vi.mocked(createCodingPlanToken).mockReset()
   vi.mocked(updateCodingPlanToken).mockReset()
   vi.mocked(revokeCodingPlanToken).mockReset()
+  vi.mocked(copyToClipboard).mockReset()
 })
 
 describe('CodingPlanTokensCard', () => {
@@ -220,10 +226,16 @@ describe('CodingPlanTokensCard', () => {
     renderCard(makeSubscription())
 
     expect(await screen.findByText('sk-coding-abcdef…')).toBeInTheDocument()
-    expect(screen.getByText('active')).toBeInTheDocument()
-    expect(screen.getByText('revoked')).toBeInTheDocument()
+    expect(
+      screen.getByText('Active', { selector: 'span.cs-status' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Revoked', { selector: 'span.cs-status' })
+    ).toBeInTheDocument()
     // 已吊销的令牌没有操作按钮，只剩活跃那条有。
-    expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Suspend' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Open menu' })).toHaveLength(1)
 
     await user.click(screen.getByRole('button', { name: 'Suspend' }))
     await waitFor(() =>
@@ -232,15 +244,92 @@ describe('CodingPlanTokensCard', () => {
       })
     )
 
-    await user.click(screen.getByRole('button', { name: 'Revoke' }))
-    // 吊销前先确认：弹窗里的确认按钮与行内按钮同名，取最后一个。
-    const confirmButtons = await screen.findAllByRole('button', {
+    await user.click(screen.getByRole('button', { name: 'Open menu' }))
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Revoke token' })
+    )
+    const confirmButton = await screen.findByRole('button', {
       name: 'Revoke',
     })
-    const confirmButton = confirmButtons.at(-1)
-    if (!confirmButton) throw new Error('revoke confirm button not found')
     await user.click(confirmButton)
     await waitFor(() => expect(revokeCodingPlanToken).toHaveBeenCalledWith(7))
+  })
+
+  it('filters tokens by keyword and status, then clears filters', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([
+      makeToken(),
+      makeToken({
+        id: 8,
+        name: 'Old',
+        status: 'revoked',
+        token_prefix: 'sk-coding-zzzzzz',
+      }),
+    ])
+    renderCard(makeSubscription())
+
+    expect(await screen.findByText('sk-coding-abcdef…')).toBeInTheDocument()
+    const search = screen.getByRole('textbox', { name: 'Search tokens' })
+    await user.type(search, 'zzzz')
+    expect(screen.queryByText('sk-coding-abcdef…')).not.toBeInTheDocument()
+    expect(screen.getByText('sk-coding-zzzzzz…')).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.selectOptions(screen.getByLabelText('Status'), 'active')
+    expect(screen.getByText('sk-coding-abcdef…')).toBeInTheDocument()
+    expect(screen.queryByText('sk-coding-zzzzzz…')).not.toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Status'), 'suspended')
+    expect(screen.getByText('No tokens match')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(await screen.findByText('sk-coding-zzzzzz…')).toBeInTheDocument()
+  })
+
+  it('copies the token prefix and shows the one-time visibility note', async () => {
+    const user = userEvent.setup()
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([makeToken()])
+    renderCard(makeSubscription())
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Copy prefix' })
+    )
+    await waitFor(() =>
+      expect(copyToClipboard).toHaveBeenCalledWith('sk-coding-abcdef')
+    )
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Token prefix: sk-coding-abcdef',
+      })
+    )
+    expect(
+      await screen.findByText(
+        'The full token is shown only once at creation and cannot be retrieved again.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('edits a token name and sends the expiry alongside it', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([makeToken()])
+    vi.mocked(updateCodingPlanToken).mockResolvedValue(
+      makeToken({ name: 'Desktop' })
+    )
+    renderCard(makeSubscription())
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(await screen.findByText('Edit token')).toBeInTheDocument()
+    const nameInput = screen.getByLabelText('Token name')
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Desktop')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(updateCodingPlanToken).toHaveBeenCalledWith(7, {
+        name: 'Desktop',
+        expires_at: 0,
+      })
+    )
   })
 
   it('lets the user pick which active subscription a token binds to', async () => {

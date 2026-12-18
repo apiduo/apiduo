@@ -1060,6 +1060,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "该计划已有订阅或订单引用，无法删除",
     "Unsaved changes to this plan will be discarded.": "此套餐的未保存更改将一并丢弃。",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "把订阅计划配置为 Coding Plan：模型白名单、短窗口与长窗口额度、并发槽位、每分钟请求上限与令牌上限。保存只影响之后的新购买；已购订阅保留购买时的快照。",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "模型白名单、额度窗口与并发会在购买时快照进每份订阅。之后修改套餐只影响新购。"
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "模型白名单、额度窗口与并发会在购买时快照进每份订阅。之后修改套餐只影响新购。",
+    "Search tokens": "搜索令牌",
+    "Search tokens by name or prefix...": "按名称或前缀搜索令牌...",
+    "All statuses": "全部状态",
+    "Suspended": "已暂停",
+    "All subscriptions": "全部订阅",
+    "Follows subscription": "跟随订阅",
+    "Leave empty to follow the subscription expiry.": "留空则跟随订阅的到期时间。",
+    "Copy prefix": "复制前缀",
+    "Token prefix": "令牌前缀",
+    "The full token is shown only once at creation and cannot be retrieved again.": "完整令牌仅在创建时显示一次，之后无法再次查看。",
+    "Edit token": "编辑令牌",
+    "Coding Plan token expiration must be in the future": "令牌过期时间必须晚于当前时间",
+    "No tokens match": "没有匹配的令牌",
+    "Try a different search or status filter.": "换个搜索词或状态筛选试试。",
+    "Create a dedicated token to connect your coding tools.": "创建一张专用令牌来接入你的编码工具。",
+    "All protocols": "全部协议",
+    "{{count}} protocols": "{{count}} 个协议"
   }
 }

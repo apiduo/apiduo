@@ -17,17 +17,39 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, KeyRound, Plus } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import {
+  Check,
+  Copy,
+  Edit,
+  KeyRound,
+  Plus,
+  Power,
+  PowerOff,
+  Search,
+  Trash2,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
+import { DateTimePicker } from '@/components/datetime-picker'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import {
   Table,
   TableBody,
@@ -36,9 +58,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 import {
   CODING_PLAN_TOKENS_QUERY_KEY,
@@ -49,9 +79,26 @@ import {
 } from '../api'
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import { useCodingSurface } from '../lib/surface'
-import type { CodingPlanCurrentSubscription, CodingPlanToken } from '../types'
+import type {
+  CodingPlanCurrentSubscription,
+  CodingPlanToken,
+  CodingPlanTokenCreatePayload,
+} from '../types'
 
-function statusClass(status: string): string {
+const TOKEN_STATUS_FILTERS = [
+  'active',
+  'suspended',
+  'revoked',
+  'expired',
+] as const
+
+const NO_TOKENS: CodingPlanToken[] = []
+
+function isTerminalToken(status: string): boolean {
+  return status === 'revoked' || status === 'expired'
+}
+
+function tokenStatusClass(status: string): string {
   switch (status) {
     case 'active':
       return 'cs-status cs-status--active'
@@ -65,6 +112,211 @@ function statusClass(status: string): string {
   }
 }
 
+function tokenStatusLabelKey(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'Active'
+    case 'suspended':
+      return 'Suspended'
+    case 'revoked':
+      return 'Revoked'
+    case 'expired':
+      return 'Expired'
+    default:
+      return status
+  }
+}
+
+function formatShortDate(timestamp: number): string {
+  return formatTimestampToDate(timestamp).slice(0, 16)
+}
+
+function TokenPrefixCell(props: {
+  token: CodingPlanToken
+  copied: boolean
+  onCopy: (token: CodingPlanToken) => void
+}) {
+  const { t } = useTranslation()
+  const { token, copied } = props
+  return (
+    <div className='flex min-w-0 items-center gap-1'>
+      <Popover>
+        <PopoverTrigger
+          render={
+            <button
+              type='button'
+              className='cs-token-prefix max-w-full cursor-pointer truncate transition-colors hover:bg-secondary'
+              aria-label={`${t('Token prefix')}: ${token.token_prefix}`}
+            />
+          }
+        >
+          <span className='truncate'>{`${token.token_prefix}…`}</span>
+        </PopoverTrigger>
+        <PopoverContent
+          align='start'
+          className='w-auto max-w-[min(90vw,24rem)]'
+        >
+          <div className='space-y-2'>
+            <p className='text-muted-foreground text-xs'>
+              {t('Token prefix')}
+            </p>
+            <code className='bg-muted/50 block rounded-md border px-3 py-2 font-mono text-xs break-all'>
+              {token.token_prefix}
+            </code>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'The full token is shown only once at creation and cannot be retrieved again.'
+              )}
+            </p>
+          </div>
+        </PopoverContent>
+      </Popover>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon-sm'
+              className='shrink-0'
+              aria-label={t('Copy prefix')}
+              onClick={() => props.onCopy(token)}
+            />
+          }
+        >
+          {copied ? (
+            <Check className='size-3.5 text-green-600' aria-hidden='true' />
+          ) : (
+            <Copy className='size-3.5' aria-hidden='true' />
+          )}
+        </TooltipTrigger>
+        <TooltipContent>
+          {copied ? t('Copied!') : t('Copy prefix')}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  )
+}
+
+function TokenProtocolsCell(props: { protocols: string[] }) {
+  const { t } = useTranslation()
+  const { protocols } = props
+  if (protocols.length === 0) {
+    return <span className='text-muted-foreground text-xs'>—</span>
+  }
+  const label =
+    protocols.length === 3
+      ? t('All protocols')
+      : t('{{count}} protocols', { count: protocols.length })
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type='button'
+            className='cs-tag max-w-full cursor-default truncate'
+            aria-label={`${t('Protocols')}: ${protocols.join(', ')}`}
+          />
+        }
+      >
+        {label}
+      </TooltipTrigger>
+      <TooltipContent>
+        <div className='space-y-0.5 font-mono text-xs'>
+          {protocols.map((protocol) => (
+            <div key={protocol}>{protocol}</div>
+          ))}
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function TokenActions(props: {
+  token: CodingPlanToken
+  busy: boolean
+  onToggleStatus: (token: CodingPlanToken) => void
+  onEdit: (token: CodingPlanToken) => void
+  onCopyPrefix: (token: CodingPlanToken) => void
+  onRevoke: (token: CodingPlanToken) => void
+}) {
+  const { t } = useTranslation()
+  const { token } = props
+  if (isTerminalToken(token.status)) {
+    return <span className='text-muted-foreground pr-2 text-xs'>—</span>
+  }
+  const suspended = token.status === 'suspended'
+  const toggleLabel = suspended ? t('Resume') : t('Suspend')
+  return (
+    <div className='flex items-center justify-end gap-1'>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon-sm'
+              disabled={props.busy}
+              aria-label={toggleLabel}
+              className={cn(
+                suspended
+                  ? 'text-emerald-600 hover:text-emerald-600'
+                  : 'text-destructive hover:text-destructive'
+              )}
+              onClick={() => props.onToggleStatus(token)}
+            />
+          }
+        >
+          {suspended ? (
+            <Power className='size-4' aria-hidden='true' />
+          ) : (
+            <PowerOff className='size-4' aria-hidden='true' />
+          )}
+        </TooltipTrigger>
+        <TooltipContent>{toggleLabel}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon-sm'
+              aria-label={t('Edit')}
+              onClick={() => props.onEdit(token)}
+            />
+          }
+        >
+          <Edit className='size-4' aria-hidden='true' />
+        </TooltipTrigger>
+        <TooltipContent>{t('Edit')}</TooltipContent>
+      </Tooltip>
+      <DataTableRowActionMenu
+        ariaLabel={t('Open menu')}
+        contentClassName='w-44'
+        modal={false}
+      >
+        <DropdownMenuItem onClick={() => props.onCopyPrefix(token)}>
+          {t('Copy prefix')}
+          <DropdownMenuShortcut>
+            <Copy size={16} />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className='text-destructive focus:text-destructive'
+          onClick={() => props.onRevoke(token)}
+        >
+          {t('Revoke token')}
+          <DropdownMenuShortcut>
+            <Trash2 size={16} />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </DataTableRowActionMenu>
+    </div>
+  )
+}
+
 export function CodingPlanTokensCard(props: {
   subscriptions: CodingPlanCurrentSubscription[]
 }) {
@@ -73,6 +325,7 @@ export function CodingPlanTokensCard(props: {
   // 弹窗渲染在 body portal 里，不会继承控制台根节点的门面主题类，需要显式传入。
   const neon = useCodingSurface() === 'coding'
   const dialogClass = neon ? 'cs-surface cs-dialog' : undefined
+  const isMobile = useMediaQuery('(max-width: 640px)')
   const { subscriptions } = props
   const queryClient = useQueryClient()
   const tokensQuery = useQuery({
@@ -93,26 +346,47 @@ export function CodingPlanTokensCard(props: {
     [subscriptions, selectedSubscriptionId]
   )
 
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [subscriptionFilter, setSubscriptionFilter] = useState('all')
+  const [copiedId, setCopiedId] = useState<number | null>(null)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => {
+    return () => clearTimeout(copiedTimerRef.current)
+  }, [])
+
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('')
+  const [createExpiry, setCreateExpiry] = useState<Date | undefined>(undefined)
   const [revealed, setRevealed] = useState<CodingPlanToken | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<CodingPlanToken | null>(
     null
   )
   const [formError, setFormError] = useState<string | null>(null)
 
+  const [editTarget, setEditTarget] = useState<CodingPlanToken | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editExpiry, setEditExpiry] = useState<Date | undefined>(undefined)
+  const [editError, setEditError] = useState<string | null>(null)
+
   const refreshTokens = () =>
     queryClient.invalidateQueries({ queryKey: CODING_PLAN_TOKENS_QUERY_KEY })
 
   const createMutation = useMutation({
     // 协议不再让用户选：留空由服务端按订阅快照授予全部支持协议，创建更简单。
-    mutationFn: () =>
-      createCodingPlanToken({
-        name: name.trim(),
-        subscription_id: subscription?.user_subscription_id,
-      }),
+    mutationFn: (input: {
+      name: string
+      subscriptionId?: number
+      expiresAt?: number
+    }) => {
+      const payload: CodingPlanTokenCreatePayload = { name: input.name }
+      if (input.subscriptionId) payload.subscription_id = input.subscriptionId
+      if (input.expiresAt) payload.expires_at = input.expiresAt
+      return createCodingPlanToken(payload)
+    },
     onSuccess: (token) => {
       setName('')
+      setCreateExpiry(undefined)
       setFormError(null)
       setCreateOpen(false)
       setRevealed(token)
@@ -126,6 +400,20 @@ export function CodingPlanTokensCard(props: {
     mutationFn: (variables: { id: number; status: string }) =>
       updateCodingPlanToken(variables.id, { status: variables.status }),
     onSuccess: () => {
+      void refreshTokens()
+      toast.success(t('Coding Plan token updated'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update token')),
+  })
+
+  const editMutation = useMutation({
+    mutationFn: (variables: {
+      id: number
+      payload: { name: string; expires_at: number }
+    }) => updateCodingPlanToken(variables.id, variables.payload),
+    onSuccess: () => {
+      setEditTarget(null)
+      setEditError(null)
       void refreshTokens()
       toast.success(t('Coding Plan token updated'))
     },
@@ -146,8 +434,68 @@ export function CodingPlanTokensCard(props: {
     },
   })
 
+  const tokens = tokensQuery.data ?? NO_TOKENS
+
+  const findSubscription = (id: number) =>
+    subscriptions.find((item) => item.user_subscription_id === id)
+
+  const subscriptionText = (id: number) => {
+    const sub = findSubscription(id)
+    return sub
+      ? `${sub.plan_title || displayName} · #${id}`
+      : `#${id}`
+  }
+
+  const subscriptionOptions = useMemo(() => {
+    const ids: number[] = []
+    for (const token of tokens) {
+      if (!ids.includes(token.user_subscription_id)) {
+        ids.push(token.user_subscription_id)
+      }
+    }
+    return ids.map((id) => {
+      const sub = subscriptions.find(
+        (item) => item.user_subscription_id === id
+      )
+      return {
+        value: String(id),
+        label: sub ? `${sub.plan_title || displayName} · #${id}` : `#${id}`,
+      }
+    })
+  }, [tokens, subscriptions, displayName])
+
+  const filteredTokens = useMemo(() => {
+    const keyword = search.trim().toLowerCase()
+    return tokens.filter((token) => {
+      if (statusFilter !== 'all' && token.status !== statusFilter) return false
+      if (
+        subscriptionFilter !== 'all' &&
+        String(token.user_subscription_id) !== subscriptionFilter
+      ) {
+        return false
+      }
+      if (!keyword) return true
+      return (
+        token.name.toLowerCase().includes(keyword) ||
+        token.token_prefix.toLowerCase().includes(keyword)
+      )
+    })
+  }, [tokens, search, statusFilter, subscriptionFilter])
+
+  const filtersActive =
+    search.trim() !== '' ||
+    statusFilter !== 'all' ||
+    subscriptionFilter !== 'all'
+
+  const resetFilters = () => {
+    setSearch('')
+    setStatusFilter('all')
+    setSubscriptionFilter('all')
+  }
+
   const openCreateDialog = () => {
     setName('')
+    setCreateExpiry(undefined)
     setFormError(null)
     setCreateOpen(true)
   }
@@ -162,8 +510,73 @@ export function CodingPlanTokensCard(props: {
       setFormError('Coding Plan token name must be 64 characters or fewer')
       return
     }
+    let expiresAt: number | undefined
+    if (createExpiry) {
+      expiresAt = Math.floor(createExpiry.getTime() / 1000)
+      if (expiresAt <= Math.floor(Date.now() / 1000)) {
+        setFormError('Coding Plan token expiration must be in the future')
+        return
+      }
+    }
     setFormError(null)
-    createMutation.mutate()
+    createMutation.mutate({
+      name: trimmed,
+      subscriptionId: subscription?.user_subscription_id,
+      expiresAt,
+    })
+  }
+
+  const openEditDialog = (token: CodingPlanToken) => {
+    setEditTarget(token)
+    setEditName(token.name)
+    setEditExpiry(
+      token.expires_at > 0 ? new Date(token.expires_at * 1000) : undefined
+    )
+    setEditError(null)
+  }
+
+  const handleEditSubmit = () => {
+    if (!editTarget) return
+    const trimmed = editName.trim()
+    if (!trimmed) {
+      setEditError('Coding Plan token name cannot be empty')
+      return
+    }
+    if ([...trimmed].length > 64) {
+      setEditError('Coding Plan token name must be 64 characters or fewer')
+      return
+    }
+    const expiresAt = editExpiry
+      ? Math.floor(editExpiry.getTime() / 1000)
+      : 0
+    if (expiresAt > 0 && expiresAt <= Math.floor(Date.now() / 1000)) {
+      setEditError('Coding Plan token expiration must be in the future')
+      return
+    }
+    setEditError(null)
+    editMutation.mutate({
+      id: editTarget.id,
+      payload: { name: trimmed, expires_at: expiresAt },
+    })
+  }
+
+  const handleCopyPrefix = async (token: CodingPlanToken) => {
+    const ok = await copyToClipboard(token.token_prefix)
+    if (!ok) {
+      toast.error(t('Copy failed'))
+      return
+    }
+    setCopiedId(token.id)
+    clearTimeout(copiedTimerRef.current)
+    copiedTimerRef.current = setTimeout(() => setCopiedId(null), 2000)
+    toast.success(t('Copied to clipboard'))
+  }
+
+  const handleToggleStatus = (token: CodingPlanToken) => {
+    statusMutation.mutate({
+      id: token.id,
+      status: token.status === 'suspended' ? 'active' : 'suspended',
+    })
   }
 
   const handleCopy = async () => {
@@ -173,7 +586,41 @@ export function CodingPlanTokensCard(props: {
     else toast.error(t('Copy failed'))
   }
 
-  const tokens = tokensQuery.data ?? []
+  const pendingStatusId = statusMutation.isPending
+    ? statusMutation.variables?.id
+    : undefined
+
+  const renderActions = (token: CodingPlanToken) => (
+    <TokenActions
+      token={token}
+      busy={pendingStatusId === token.id}
+      onToggleStatus={handleToggleStatus}
+      onEdit={openEditDialog}
+      onCopyPrefix={(target) => void handleCopyPrefix(target)}
+      onRevoke={setRevokeTarget}
+    />
+  )
+
+  const renderExpiry = (token: CodingPlanToken) => {
+    if (token.expires_at <= 0) {
+      return (
+        <span className='text-muted-foreground text-[11.5px]'>
+          {t('Follows subscription')}
+        </span>
+      )
+    }
+    const expired = token.expires_at * 1000 <= Date.now()
+    return (
+      <span
+        className={cn(
+          'font-mono text-[11.5px] whitespace-nowrap',
+          expired ? 'text-destructive' : 'text-muted-foreground'
+        )}
+      >
+        {formatShortDate(token.expires_at)}
+      </span>
+    )
+  }
 
   let tokenList: ReactNode
   if (tokensQuery.isLoading) {
@@ -200,117 +647,268 @@ export function CodingPlanTokensCard(props: {
   } else if (tokens.length === 0) {
     tokenList = (
       <div className='cs-token-empty'>
-        <p>{t('No {{name}} tokens yet.', { name: displayName })}</p>
+        <span className='mb-1 flex size-10 items-center justify-center rounded-full border'>
+          <KeyRound className='size-5' aria-hidden='true' />
+        </span>
+        <p className='text-foreground text-sm font-medium'>
+          {t('No {{name}} tokens yet.', { name: displayName })}
+        </p>
+        <p className='max-w-sm text-xs'>
+          {t('Create a dedicated token to connect your coding tools.')}
+        </p>
       </div>
     )
   } else {
-    tokenList = (
-      <div className='cs-table-wrap'>
-        <Table withContainer={false}>
-          <TableHeader>
-            <TableRow>
-              <TableHead className='pl-4'>{t('Name')}</TableHead>
-              <TableHead>{t('Token')}</TableHead>
-              <TableHead>{t('Status')}</TableHead>
-              <TableHead>{t('Protocols')}</TableHead>
-              <TableHead>{t('Last used')}</TableHead>
-              <TableHead className='pr-4 text-right'>
-                {t('Actions')}
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {tokens.map((token) => {
-              const terminal =
-                token.status === 'revoked' || token.status === 'expired'
-              return (
-                <TableRow key={token.id}>
-                  <TableCell className='pl-4 whitespace-normal'>
-                    <div className='max-w-44 truncate text-[13px] font-medium'>
+    let listBody: ReactNode
+    if (filteredTokens.length === 0) {
+      listBody = (
+        <div className='cs-token-empty'>
+          <p className='text-foreground text-sm font-medium'>
+            {t('No tokens match')}
+          </p>
+          <p className='max-w-sm text-xs'>
+            {t('Try a different search or status filter.')}
+          </p>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            className='cs-btn-ghost mt-2'
+            onClick={resetFilters}
+          >
+            {t('Clear filters')}
+          </Button>
+        </div>
+      )
+    } else if (isMobile) {
+      listBody = (
+        <div className='flex flex-col gap-3'>
+          {filteredTokens.map((token) => {
+            const sub = findSubscription(token.user_subscription_id)
+            return (
+              <div
+                key={token.id}
+                className={cn(
+                  'min-w-0 rounded-xl border p-3',
+                  isTerminalToken(token.status) && 'opacity-70'
+                )}
+              >
+                <div className='flex items-start justify-between gap-2'>
+                  <div className='min-w-0'>
+                    <div className='truncate text-sm font-medium'>
                       {token.name}
                     </div>
                     <div className='text-muted-foreground mt-0.5 text-[11px]'>
-                      {t('Created')}:{' '}
-                      {formatTimestampToDate(token.created_at).slice(0, 16)}
+                      {t('Created')}: {formatShortDate(token.created_at)}
                     </div>
-                  </TableCell>
-                  <TableCell>
-                    <code className='cs-token-prefix'>
-                      {`${token.token_prefix}…`}
-                    </code>
-                  </TableCell>
-                  <TableCell>
-                    <span className={statusClass(token.status)}>
-                      {t(token.status)}
-                    </span>
-                  </TableCell>
-                  <TableCell className='whitespace-normal'>
-                    <div className='cs-tags max-w-40'>
-                      {token.protocols.length > 0 ? (
-                        token.protocols.map((protocol) => (
-                          <code key={protocol} className='cs-tag'>
-                            {protocol}
-                          </code>
-                        ))
-                      ) : (
-                        <span className='text-muted-foreground text-xs'>—</span>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className='text-muted-foreground font-mono text-[11.5px] whitespace-nowrap'>
-                    {token.last_used_at
-                      ? formatTimestampToDate(token.last_used_at).slice(0, 16)
-                      : t('Never used')}
-                  </TableCell>
-                  <TableCell className='pr-4 text-right'>
-                    {terminal ? (
-                      <span className='text-muted-foreground text-xs'>—</span>
-                    ) : (
-                      <div className='flex justify-end gap-1.5'>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='outline'
-                          className='cs-btn-ghost'
-                          disabled={statusMutation.isPending}
-                          onClick={() =>
-                            statusMutation.mutate({
-                              id: token.id,
-                              status:
-                                token.status === 'suspended'
-                                  ? 'active'
-                                  : 'suspended',
-                            })
-                          }
-                        >
-                          {token.status === 'suspended'
-                            ? t('Resume')
-                            : t('Suspend')}
-                        </Button>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='outline'
-                          className='cs-btn-danger'
-                          disabled={revokeMutation.isPending}
-                          onClick={() => setRevokeTarget(token)}
-                        >
-                          {t('Revoke')}
-                        </Button>
-                      </div>
+                  </div>
+                  <span className={tokenStatusClass(token.status)}>
+                    {t(tokenStatusLabelKey(token.status))}
+                  </span>
+                </div>
+                <div className='mt-2 flex min-w-0 items-center'>
+                  <TokenPrefixCell
+                    token={token}
+                    copied={copiedId === token.id}
+                    onCopy={(target) => void handleCopyPrefix(target)}
+                  />
+                </div>
+                <dl className='mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]'>
+                  <div className='min-w-0'>
+                    <dt className='text-muted-foreground'>
+                      {t('Subscription')}
+                    </dt>
+                    <dd className='truncate'>
+                      {sub
+                        ? `${sub.plan_title || displayName} · #${token.user_subscription_id}`
+                        : `#${token.user_subscription_id}`}
+                    </dd>
+                  </div>
+                  <div className='min-w-0'>
+                    <dt className='text-muted-foreground'>
+                      {t('Last used')}
+                    </dt>
+                    <dd className='font-mono'>
+                      {token.last_used_at
+                        ? formatShortDate(token.last_used_at)
+                        : t('Never used')}
+                    </dd>
+                  </div>
+                  <div className='min-w-0'>
+                    <dt className='text-muted-foreground'>{t('Expires')}</dt>
+                    <dd>{renderExpiry(token)}</dd>
+                  </div>
+                  <div className='min-w-0'>
+                    <dt className='text-muted-foreground'>
+                      {t('Protocols')}
+                    </dt>
+                    <dd><TokenProtocolsCell protocols={token.protocols} /></dd>
+                  </div>
+                </dl>
+                {!isTerminalToken(token.status) && (
+                  <div className='mt-2 flex justify-end border-t pt-2'>
+                    {renderActions(token)}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )
+    } else {
+      listBody = (
+        <div className='cs-table-wrap'>
+          <Table withContainer={false}>
+            <TableHeader>
+              <TableRow>
+                <TableHead className='pl-4'>{t('Name')}</TableHead>
+                <TableHead>{t('Status')}</TableHead>
+                <TableHead>{t('Token')}</TableHead>
+                <TableHead>{t('Subscription')}</TableHead>
+                <TableHead>{t('Protocols')}</TableHead>
+                <TableHead>{t('Last used')}</TableHead>
+                <TableHead>{t('Expires')}</TableHead>
+                <TableHead className='pr-4 text-right'>
+                  {t('Actions')}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredTokens.map((token) => {
+                const sub = findSubscription(token.user_subscription_id)
+                return (
+                  <TableRow
+                    key={token.id}
+                    className={cn(
+                      isTerminalToken(token.status) && 'opacity-70'
                     )}
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </div>
+                  >
+                    <TableCell className='pl-4 whitespace-normal'>
+                      <div className='max-w-44 truncate text-[13px] font-medium'>
+                        {token.name}
+                      </div>
+                      <div className='text-muted-foreground mt-0.5 text-[11px]'>
+                        {t('Created')}: {formatShortDate(token.created_at)}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className={tokenStatusClass(token.status)}>
+                        {t(tokenStatusLabelKey(token.status))}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <TokenPrefixCell
+                        token={token}
+                        copied={copiedId === token.id}
+                        onCopy={(target) => void handleCopyPrefix(target)}
+                      />
+                    </TableCell>
+                    <TableCell className='whitespace-normal'>
+                      {sub ? (
+                        <>
+                          <div className='max-w-40 truncate text-[12.5px]'>
+                            {sub.plan_title || displayName}
+                          </div>
+                          <div className='text-muted-foreground mt-0.5 text-[11px]'>
+                            #{token.user_subscription_id}
+                          </div>
+                        </>
+                      ) : (
+                        <span className='text-muted-foreground text-xs'>
+                          #{token.user_subscription_id}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className='whitespace-normal'>
+                      <TokenProtocolsCell protocols={token.protocols} />
+                    </TableCell>
+                    <TableCell className='text-muted-foreground font-mono text-[11.5px] whitespace-nowrap'>
+                      {token.last_used_at
+                        ? formatShortDate(token.last_used_at)
+                        : t('Never used')}
+                    </TableCell>
+                    <TableCell className='whitespace-nowrap'>
+                      {renderExpiry(token)}
+                    </TableCell>
+                    <TableCell className='pr-4 text-right'>
+                      {renderActions(token)}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )
+    }
+
+    tokenList = (
+      <>
+        <div className='flex flex-wrap items-center gap-2'>
+          <div className='relative w-full min-w-0 sm:w-64'>
+            <Search
+              className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
+              aria-hidden='true'
+            />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={t('Search tokens by name or prefix...')}
+              aria-label={t('Search tokens')}
+              className='pl-8'
+            />
+          </div>
+          <NativeSelect
+            aria-label={t('Status')}
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+            className='w-full sm:w-36'
+          >
+            <NativeSelectOption value='all'>
+              {t('All statuses')}
+            </NativeSelectOption>
+            {TOKEN_STATUS_FILTERS.map((status) => (
+              <NativeSelectOption key={status} value={status}>
+                {t(tokenStatusLabelKey(status))}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          {subscriptionOptions.length > 1 ? (
+            <NativeSelect
+              aria-label={t('Subscription')}
+              value={subscriptionFilter}
+              onChange={(event) => setSubscriptionFilter(event.target.value)}
+              className='w-full sm:w-48'
+            >
+              <NativeSelectOption value='all'>
+                {t('All subscriptions')}
+              </NativeSelectOption>
+              {subscriptionOptions.map((option) => (
+                <NativeSelectOption key={option.value} value={option.value}>
+                  {option.label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          ) : null}
+          {filtersActive ? (
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              className='cs-btn-ghost'
+              onClick={resetFilters}
+            >
+              {t('Reset')}
+            </Button>
+          ) : null}
+        </div>
+        {listBody}
+      </>
     )
   }
 
   return (
-    <>
+    <TooltipProvider delay={200}>
       <section className='cs-panel'>
         <div className='cs-panel-head'>
           <div className='space-y-1'>
@@ -357,7 +955,10 @@ export function CodingPlanTokensCard(props: {
         onOpenChange={(open) => {
           if (createMutation.isPending) return
           setCreateOpen(open)
-          if (!open) setFormError(null)
+          if (!open) {
+            setFormError(null)
+            setCreateExpiry(undefined)
+          }
         }}
         title={t('Create token')}
         contentClassName={
@@ -424,8 +1025,94 @@ export function CodingPlanTokensCard(props: {
                 onChange={(event) => setName(event.target.value)}
               />
             </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Expires')}</Label>
+              <DateTimePicker
+                value={createExpiry}
+                onChange={setCreateExpiry}
+                placeholder={t('Follows subscription')}
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Leave empty to follow the subscription expiry.')}
+              </p>
+            </div>
             {formError ? (
               <p className='text-destructive text-xs'>{t(formError)}</p>
+            ) : null}
+          </div>
+        ) : null}
+      </Dialog>
+
+      <Dialog
+        open={!!editTarget}
+        onOpenChange={(open) => {
+          if (editMutation.isPending) return
+          if (!open) {
+            setEditTarget(null)
+            setEditError(null)
+          }
+        }}
+        title={t('Edit token')}
+        description={
+          editTarget ? `${t('Token prefix')}: ${editTarget.token_prefix}…` : undefined
+        }
+        contentClassName={
+          neon ? 'cs-surface cs-dialog sm:max-w-md' : 'sm:max-w-md'
+        }
+        bodyClassName='space-y-4'
+        footer={
+          <>
+            <Button
+              type='button'
+              variant='outline'
+              className={neon ? 'cs-btn-ghost' : undefined}
+              disabled={editMutation.isPending}
+              onClick={() => setEditTarget(null)}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              type='button'
+              className={neon ? 'cs-btn-glow' : undefined}
+              onClick={handleEditSubmit}
+              disabled={editMutation.isPending}
+            >
+              {editMutation.isPending ? t('Saving...') : t('Save')}
+            </Button>
+          </>
+        }
+      >
+        {editTarget ? (
+          <div className='space-y-4'>
+            <div className='space-y-1.5'>
+              <Label htmlFor='coding-plan-token-edit-name'>
+                {t('Token name')}
+              </Label>
+              <Input
+                id='coding-plan-token-edit-name'
+                maxLength={64}
+                placeholder={t('e.g. Laptop')}
+                value={editName}
+                onChange={(event) => setEditName(event.target.value)}
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Expires')}</Label>
+              <DateTimePicker
+                value={editExpiry}
+                onChange={setEditExpiry}
+                placeholder={t('Follows subscription')}
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Leave empty to follow the subscription expiry.')}
+              </p>
+            </div>
+            <p className='text-muted-foreground text-xs'>
+              {t('Subscription')}:{' '}
+              {subscriptionText(editTarget.user_subscription_id)}
+            </p>
+            {editError ? (
+              <p className='text-destructive text-xs'>{t(editError)}</p>
             ) : null}
           </div>
         ) : null}
@@ -496,6 +1183,6 @@ export function CodingPlanTokensCard(props: {
           isLoading={revokeMutation.isPending}
         />
       ) : null}
-    </>
+    </TooltipProvider>
   )
 }

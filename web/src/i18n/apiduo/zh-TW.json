@@ -1065,6 +1065,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "此方案已有訂閱或訂單引用，無法刪除",
     "Unsaved changes to this plan will be discarded.": "此方案的未儲存變更將一併捨棄。",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "將訂閱方案配置為 Coding Plan：模型白名單、短視窗與長視窗額度、並行槽位、每分鐘請求上限與權杖上限。儲存只影響之後的新購買；已購訂閱保留購買時的快照。",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "模型白名單、額度視窗與並發會在購買時快照進每份訂閱。之後修改方案只影響新購。"
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "模型白名單、額度視窗與並發會在購買時快照進每份訂閱。之後修改方案只影響新購。",
+    "Search tokens": "搜尋權杖",
+    "Search tokens by name or prefix...": "依名稱或前綴搜尋權杖...",
+    "All statuses": "全部狀態",
+    "Suspended": "已暫停",
+    "All subscriptions": "全部訂閱",
+    "Follows subscription": "跟隨訂閱",
+    "Leave empty to follow the subscription expiry.": "留空則跟隨訂閱的到期時間。",
+    "Copy prefix": "複製前綴",
+    "Token prefix": "權杖前綴",
+    "The full token is shown only once at creation and cannot be retrieved again.": "完整權杖僅在建立時顯示一次，之後無法再次檢視。",
+    "Edit token": "編輯權杖",
+    "Coding Plan token expiration must be in the future": "權杖到期時間必須晚於目前時間",
+    "No tokens match": "沒有符合的權杖",
+    "Try a different search or status filter.": "換個搜尋字詞或狀態篩選試試。",
+    "Create a dedicated token to connect your coding tools.": "建立一張專用權杖來連接你的編碼工具。",
+    "All protocols": "全部協定",
+    "{{count}} protocols": "{{count}} 個協定"
   }
 }

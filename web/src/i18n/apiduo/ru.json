@@ -1008,6 +1008,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "План нельзя удалить, так как с ним связаны подписки или заказы",
     "Unsaved changes to this plan will be discarded.": "Несохранённые изменения этого плана будут потеряны.",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Настройте планы подписки как Coding Plan: белый список моделей, квоты короткого и длинного окон, слоты параллелизма, лимит запросов в минуту и лимит токенов. Сохранение влияет только на новые покупки; существующие подписки сохраняют снимок на момент покупки.",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Белый список моделей, окна квот и параллельность фиксируются в каждой подписке при покупке. Изменение тарифа позже влияет только на новые покупки."
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Белый список моделей, окна квот и параллельность фиксируются в каждой подписке при покупке. Изменение тарифа позже влияет только на новые покупки.",
+    "Search tokens": "Поиск токенов",
+    "Search tokens by name or prefix...": "Поиск токенов по имени или префиксу...",
+    "All statuses": "Все статусы",
+    "Suspended": "Приостановлен",
+    "All subscriptions": "Все подписки",
+    "Follows subscription": "По сроку подписки",
+    "Leave empty to follow the subscription expiry.": "Оставьте пустым, чтобы следовать сроку подписки.",
+    "Copy prefix": "Скопировать префикс",
+    "Token prefix": "Префикс токена",
+    "The full token is shown only once at creation and cannot be retrieved again.": "Полный токен показывается только один раз при создании и больше не может быть получен.",
+    "Edit token": "Изменить токен",
+    "Coding Plan token expiration must be in the future": "Срок действия токена Coding Plan должен быть в будущем",
+    "No tokens match": "Нет подходящих токенов",
+    "Try a different search or status filter.": "Попробуйте другой запрос или фильтр статуса.",
+    "Create a dedicated token to connect your coding tools.": "Создайте выделенный токен для подключения инструментов разработки.",
+    "All protocols": "Все протоколы",
+    "{{count}} protocols": "{{count}} протоколов"
   }
 }

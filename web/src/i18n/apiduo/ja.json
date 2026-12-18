@@ -1010,6 +1010,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "このプランにはサブスクリプションまたは注文が紐づいているため、削除できません",
     "Unsaved changes to this plan will be discarded.": "このプランの未保存の変更は破棄されます。",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "サブスクリプション プランを Coding Plan として設定します：モデル許可リスト、短期および長期のクォータウィンドウ、同時実行スロット、1 分あたりのリクエスト上限、トークン上限。保存は今後の購入のみに反映され、既存のサブスクリプションは購入時のスナップショットを保持します。",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "モデル許可リスト、クォータウィンドウ、同時実行数は購入時に各サブスクリプションへスナップショットされます。後からプランを変更しても新規購入のみに影響します。"
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "モデル許可リスト、クォータウィンドウ、同時実行数は購入時に各サブスクリプションへスナップショットされます。後からプランを変更しても新規購入のみに影響します。",
+    "Search tokens": "トークンを検索",
+    "Search tokens by name or prefix...": "名前またはプレフィックスでトークンを検索...",
+    "All statuses": "すべてのステータス",
+    "Suspended": "一時停止中",
+    "All subscriptions": "すべてのサブスクリプション",
+    "Follows subscription": "サブスクリプションに準拠",
+    "Leave empty to follow the subscription expiry.": "空欄の場合はサブスクリプションの有効期限に従います。",
+    "Copy prefix": "プレフィックスをコピー",
+    "Token prefix": "トークンのプレフィックス",
+    "The full token is shown only once at creation and cannot be retrieved again.": "完全なトークンは作成時に一度だけ表示され、後から再表示することはできません。",
+    "Edit token": "トークンを編集",
+    "Coding Plan token expiration must be in the future": "トークンの有効期限は未来の日時である必要があります",
+    "No tokens match": "一致するトークンがありません",
+    "Try a different search or status filter.": "検索語やステータスフィルターを変えてみてください。",
+    "Create a dedicated token to connect your coding tools.": "専用トークンを作成してコーディングツールに接続しましょう。",
+    "All protocols": "すべてのプロトコル",
+    "{{count}} protocols": "{{count}} 個のプロトコル"
   }
 }

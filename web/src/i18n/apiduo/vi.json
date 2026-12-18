@@ -1008,6 +1008,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "Không thể xóa gói vì đã có lượt đăng ký hoặc đơn hàng liên quan",
     "Unsaved changes to this plan will be discarded.": "Các thay đổi chưa lưu của gói này sẽ bị hủy.",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Cấu hình gói đăng ký thành Coding Plan: danh sách mô hình, hạn mức cửa sổ ngắn và dài, khe đồng thời, giới hạn yêu cầu mỗi phút và giới hạn mã thông báo. Lưu chỉ ảnh hưởng đến lượt mua mới; các gói đăng ký hiện tại giữ nguyên ảnh chụp tại thời điểm mua.",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Danh sách model, cửa sổ hạn mức và đồng thời được chụp vào từng gói khi mua. Sửa gói sau đó chỉ ảnh hưởng các lần mua mới."
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Danh sách model, cửa sổ hạn mức và đồng thời được chụp vào từng gói khi mua. Sửa gói sau đó chỉ ảnh hưởng các lần mua mới.",
+    "Search tokens": "Tìm kiếm token",
+    "Search tokens by name or prefix...": "Tìm token theo tên hoặc tiền tố...",
+    "All statuses": "Tất cả trạng thái",
+    "Suspended": "Đã tạm dừng",
+    "All subscriptions": "Tất cả gói đăng ký",
+    "Follows subscription": "Theo gói đăng ký",
+    "Leave empty to follow the subscription expiry.": "Để trống để theo thời hạn của gói đăng ký.",
+    "Copy prefix": "Sao chép tiền tố",
+    "Token prefix": "Tiền tố token",
+    "The full token is shown only once at creation and cannot be retrieved again.": "Token đầy đủ chỉ hiển thị một lần khi tạo và không thể xem lại.",
+    "Edit token": "Chỉnh sửa token",
+    "Coding Plan token expiration must be in the future": "Thời hạn token Coding Plan phải ở tương lai",
+    "No tokens match": "Không có token nào khớp",
+    "Try a different search or status filter.": "Hãy thử từ khóa hoặc bộ lọc trạng thái khác.",
+    "Create a dedicated token to connect your coding tools.": "Tạo một token chuyên dụng để kết nối các công cụ lập trình.",
+    "All protocols": "Tất cả giao thức",
+    "{{count}} protocols": "{{count}} giao thức"
   }
 }

@@ -1007,6 +1007,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "Ce forfait ne peut pas être supprimé, car il est associé à des abonnements ou à des commandes",
     "Unsaved changes to this plan will be discarded.": "Les modifications non enregistrées de ce forfait seront perdues.",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configurez les forfaits d'abonnement comme Coding Plans : liste blanche de modèles, fenêtres de quota courte et longue, emplacements de concurrence, limite de requêtes par minute et limite de jetons. L'enregistrement n'affecte que les nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat.",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Liste de modèles, fenêtres de quota et concurrence sont figées dans chaque abonnement. Modifier un forfait ensuite n'affecte que les nouveaux achats."
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Liste de modèles, fenêtres de quota et concurrence sont figées dans chaque abonnement. Modifier un forfait ensuite n'affecte que les nouveaux achats.",
+    "Search tokens": "Rechercher des jetons",
+    "Search tokens by name or prefix...": "Rechercher des jetons par nom ou préfixe...",
+    "All statuses": "Tous les statuts",
+    "Suspended": "Suspendu",
+    "All subscriptions": "Tous les abonnements",
+    "Follows subscription": "Suit l'abonnement",
+    "Leave empty to follow the subscription expiry.": "Laissez vide pour suivre l'expiration de l'abonnement.",
+    "Copy prefix": "Copier le préfixe",
+    "Token prefix": "Préfixe du jeton",
+    "The full token is shown only once at creation and cannot be retrieved again.": "Le jeton complet n'est affiché qu'une seule fois à la création et ne peut plus être récupéré.",
+    "Edit token": "Modifier le jeton",
+    "Coding Plan token expiration must be in the future": "L'expiration du jeton Coding Plan doit être dans le futur",
+    "No tokens match": "Aucun jeton ne correspond",
+    "Try a different search or status filter.": "Essayez une autre recherche ou un autre filtre de statut.",
+    "Create a dedicated token to connect your coding tools.": "Créez un jeton dédié pour connecter vos outils de codage.",
+    "All protocols": "Tous les protocoles",
+    "{{count}} protocols": "{{count}} protocoles"
   }
 }

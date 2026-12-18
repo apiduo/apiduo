@@ -1000,6 +1000,23 @@
     "Subscription plan has subscriptions or orders and cannot be deleted": "Subscription plan has subscriptions or orders and cannot be deleted",
     "Unsaved changes to this plan will be discarded.": "Unsaved changes to this plan will be discarded.",
     "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.",
-    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases."
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.",
+    "Search tokens": "Search tokens",
+    "Search tokens by name or prefix...": "Search tokens by name or prefix...",
+    "All statuses": "All statuses",
+    "Suspended": "Suspended",
+    "All subscriptions": "All subscriptions",
+    "Follows subscription": "Follows subscription",
+    "Leave empty to follow the subscription expiry.": "Leave empty to follow the subscription expiry.",
+    "Copy prefix": "Copy prefix",
+    "Token prefix": "Token prefix",
+    "The full token is shown only once at creation and cannot be retrieved again.": "The full token is shown only once at creation and cannot be retrieved again.",
+    "Edit token": "Edit token",
+    "Coding Plan token expiration must be in the future": "Coding Plan token expiration must be in the future",
+    "No tokens match": "No tokens match",
+    "Try a different search or status filter.": "Try a different search or status filter.",
+    "Create a dedicated token to connect your coding tools.": "Create a dedicated token to connect your coding tools.",
+    "All protocols": "All protocols",
+    "{{count}} protocols": "{{count}} protocols"
   }
 }
