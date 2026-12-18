@@ -180,8 +180,6 @@ func GetStatus(c *gin.Context) {
 			data["logo"] = b.Logo
 		}
 	}
-	// 浏览器只保留 HttpOnly Refresh Cookie 时补写脚本可读的会话提示，避免前端误判为登出。
-	service.ReissueSessionHintCookieIfMissing(c)
 	/* APIDUO:coding-domain:END */
 	/* APIDUO:coding-plan-display-name:END */
 	/* APIDUO:coding-surface:BEGIN */
