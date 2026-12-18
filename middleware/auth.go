@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	/* APIDUO:coding-plan-auth:BEGIN */
-	"slices"
-	/* APIDUO:coding-plan-auth:END */
 	"strconv"
 	"strings"
 
@@ -728,30 +725,6 @@ func TokenAuth() func(c *gin.Context) {
 }
 
 /* APIDUO:coding-plan-auth:BEGIN */
-func codingPlanProtocolForPath(path string) string {
-	for _, protocol := range codingplan.AllProtocols {
-		if path == protocol || strings.HasPrefix(path, protocol+"/") {
-			return protocol
-		}
-	}
-	return ""
-}
-
-// codingPlanModelDiscoveryRequest 判定请求是否属于只读的模型发现接口（列表/检索）。
-//
-// 这些 GET 接口既不参与计费，也不对应任何编码协议，只返回订阅白名单内的模型元数据；
-// 因此不套用订阅/令牌的协议白名单，否则只开单一协议的令牌连模型列表都取不到。
-// 其余路径（含同路径的非 GET 方法）仍按协议严格准入。
-func codingPlanModelDiscoveryRequest(method, path string) bool {
-	if method != http.MethodGet {
-		return false
-	}
-	return path == "/v1/models" ||
-		strings.HasPrefix(path, "/v1/models/") ||
-		path == "/v1beta/models" ||
-		path == "/v1beta/openai/models"
-}
-
 func abortCodingPlanAuth(c *gin.Context, status int, code string, message string) {
 	abortWithOpenAiMessage(c, status, message, types.ErrorCode(code))
 }
@@ -802,21 +775,8 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 		return
 	}
 
-	if !codingPlanModelDiscoveryRequest(c.Request.Method, c.Request.URL.Path) {
-		// 可调用的协议由网关路由路径决定（codingplan.AllProtocols 即 /v1/messages、
-		// /v1/responses、/v1/chat/completions），不读套餐/订阅上的协议配置；
-		// 令牌可在这组网关协议内收窄，非编码端点（如 /v1/embeddings）一律拒绝。
-		protocol := codingPlanProtocolForPath(c.Request.URL.Path)
-		if protocol == "" {
-			abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeProtocolNotAllowed, "Coding Plan protocol is not allowed")
-			return
-		}
-		tokenProtocols := codingplan.NormalizeProtocols(model.DecodeCodingStringList(token.Protocols))
-		if len(tokenProtocols) > 0 && !slices.Contains(tokenProtocols, protocol) {
-			abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeProtocolNotAllowed, "Coding Plan protocol is not allowed")
-			return
-		}
-	}
+	// 协议跟着模型走：网关支持什么端点就放行什么端点（文本、生图、embedding…），
+	// 由模型白名单（enforceCodingPlanModelGate）与渠道能力决定可用范围，与 new-api 一致。
 
 	userCache, err := model.GetUserCache(token.UserId)
 	if errors.Is(err, gorm.ErrRecordNotFound) {

@@ -17,14 +17,17 @@ import (
 	"strings"
 )
 
-// Coding Plan 首期覆盖的三类编码协议形状。
+// Coding Plan 早期记录的三类文本编码协议路径。
+//
+// 协议现在跟着模型走：网关支持哪些端点（文本、生图、embedding…）由网关路由与模型白名单决定，
+// 这组常量只保留为历史快照 / 令牌协议字段的登记值，不再参与运行时准入。
 const (
 	ProtocolMessages        = "/v1/messages"
 	ProtocolResponses       = "/v1/responses"
 	ProtocolChatCompletions = "/v1/chat/completions"
 )
 
-// AllProtocols 是协议白名单的合法取值全集，顺序即配置页展示顺序。
+// AllProtocols 是历史协议字段的缺省登记全集（套餐快照与令牌默认值）。
 var AllProtocols = []string{ProtocolMessages, ProtocolResponses, ProtocolChatCompletions}
 
 var knownProtocols = map[string]struct{}{

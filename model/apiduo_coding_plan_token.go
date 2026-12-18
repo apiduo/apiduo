@@ -92,10 +92,10 @@ func GetCodingPlanTokenByHash(hash string) (*CodingPlanToken, error) {
 	return &token, nil
 }
 
-// normalizeCodingPlanTokenProtocols 校验令牌协议范围并返回规范结果。
+// normalizeCodingPlanTokenProtocols 校验令牌协议登记值并返回规范结果。
 //
-// 网关支持哪些协议就是全部可选项（codingplan.AllProtocols）；空列表表示令牌不过滤协议，
-// 授予网关协议全集；非空时必须是网关协议的子集，令牌只能在这组协议内收窄或恢复。
+// 协议跟着模型走、由网关端点能力决定，这里只规范并登记取值（空列表记网关协议全集），
+// 运行时鉴权不再按令牌协议字段拦截。
 func normalizeCodingPlanTokenProtocols(protocols []string) ([]string, error) {
 	if len(protocols) == 0 {
 		return append([]string(nil), codingplan.AllProtocols...), nil
