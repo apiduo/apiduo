@@ -285,7 +285,7 @@ func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
 	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
 		Enabled:            plan.CodingEnabled,
 		Protocols:          DecodeCodingStringList(plan.CodingProtocols),
-		ModelPrefixes:      DecodeCodingStringList(plan.CodingModelPrefixes),
+		ModelPrefixes:      EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes)),
 		Window5hQuota:      plan.CodingWindow5hQuota,
 		WindowWeekQuota:    plan.CodingWindowWeekQuota,
 		WindowShortSeconds: plan.CodingWindowShortSeconds,
@@ -368,7 +368,7 @@ func CodingConfigFromPlan(plan *SubscriptionPlan) codingplan.Config {
 	return codingplan.Config{
 		Enabled:            plan.CodingEnabled,
 		Protocols:          DecodeCodingStringList(plan.CodingProtocols),
-		ModelPrefixes:      DecodeCodingStringList(plan.CodingModelPrefixes),
+		ModelPrefixes:      EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes)),
 		Window5hQuota:      plan.CodingWindow5hQuota,
 		WindowWeekQuota:    plan.CodingWindowWeekQuota,
 		WindowShortSeconds: plan.CodingWindowShortSeconds,
@@ -541,4 +541,73 @@ func SetCodingPlanSiteBranding(in CodingPlanSiteBranding) (CodingPlanSiteBrandin
 		return CodingPlanSiteBranding{}, err
 	}
 	return normalized, nil
+}
+
+// Coding Plan 通用模型前缀在 options 表里的键。
+//
+// 通用模型对所有套餐生效：计划自身的 coding_model_prefixes 视为「额外模型」，
+// 实际生效白名单 = 通用 ∪ 额外（购买时快照进订阅）。未配置时为空列表，行为与
+// 只有计划自身白名单时一致。运营在后台「通用模型」里统一维护，高阶套餐只需
+// 在计划上追加额外前缀。
+const CodingPlanCommonModelPrefixesOptionKey = "coding_plan_setting.common_model_prefixes"
+
+// NormalizeCodingPlanCommonModelPrefixes 校验并规范化通用模型前缀列表（允许清空）。
+func NormalizeCodingPlanCommonModelPrefixes(values []string) ([]string, error) {
+	normalized := codingplan.NormalizePrefixes(values)
+	if len(normalized) == 0 {
+		return []string{}, nil
+	}
+	if err := codingplan.ValidateModelPrefixes(normalized); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
+// GetCodingPlanCommonModelPrefixes 读取通用模型前缀；未配置或脏数据回落空列表。
+func GetCodingPlanCommonModelPrefixes() []string {
+	if DB == nil {
+		return []string{}
+	}
+	value, found, err := GetOptionRaw(CodingPlanCommonModelPrefixesOptionKey)
+	if err != nil || !found || strings.TrimSpace(value) == "" {
+		return []string{}
+	}
+	var parsed []string
+	if err := common.Unmarshal([]byte(value), &parsed); err != nil {
+		return []string{}
+	}
+	normalized, err := NormalizeCodingPlanCommonModelPrefixes(parsed)
+	if err != nil {
+		return []string{}
+	}
+	return normalized
+}
+
+// SetCodingPlanCommonModelPrefixes 保存通用模型前缀并返回规范化结果。
+func SetCodingPlanCommonModelPrefixes(values []string) ([]string, error) {
+	normalized, err := NormalizeCodingPlanCommonModelPrefixes(values)
+	if err != nil {
+		return []string{}, err
+	}
+	encoded, err := common.Marshal(normalized)
+	if err != nil {
+		return []string{}, err
+	}
+	if err := SetOptionRaw(CodingPlanCommonModelPrefixesOptionKey, string(encoded)); err != nil {
+		return []string{}, err
+	}
+	return normalized, nil
+}
+
+// MergeCodingModelPrefixes 合并通用模型前缀与套餐额外前缀：规范化、去重、保序（通用在前）。
+func MergeCodingModelPrefixes(common, extra []string) []string {
+	merged := make([]string, 0, len(common)+len(extra))
+	merged = append(merged, common...)
+	merged = append(merged, extra...)
+	return codingplan.NormalizePrefixes(merged)
+}
+
+// EffectiveCodingModelPrefixes 返回套餐实际生效的模型前缀：通用模型 ∪ 计划自身额外前缀。
+func EffectiveCodingModelPrefixes(planPrefixes []string) []string {
+	return MergeCodingModelPrefixes(GetCodingPlanCommonModelPrefixes(), planPrefixes)
 }

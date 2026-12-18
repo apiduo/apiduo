@@ -636,7 +636,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		// Coding Plan 购买时快照：与计划行解耦，之后改计划不影响已购订阅。
 		CodingEnabled:            plan.CodingEnabled,
 		CodingProtocols:          plan.CodingProtocols,
-		CodingModelPrefixes:      plan.CodingModelPrefixes,
+		CodingModelPrefixes:      EncodeCodingStringList(EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes))),
 		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,

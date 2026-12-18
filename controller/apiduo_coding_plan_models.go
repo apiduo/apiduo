@@ -154,3 +154,97 @@ func sortCodingPlanModelsNewestFirst(names []string) {
 		return names[i] < names[j]
 	})
 }
+
+// codingPlanCommonModels 返回所有在售套餐共同包含的模型（与 catalog 同序）。
+func codingPlanCommonModels(effectivePrefixes [][]string, catalog []string) []string {
+	common := make([]string, 0)
+	if len(effectivePrefixes) == 0 {
+		return common
+	}
+	for _, name := range catalog {
+		shared := true
+		for _, prefixes := range effectivePrefixes {
+			if !codingplan.MatchModel(prefixes, name) {
+				shared = false
+				break
+			}
+		}
+		if shared {
+			common = append(common, name)
+		}
+	}
+	return common
+}
+
+// codingPlanCommonModelList 返回通用模型清单：已配置通用前缀时按配置解析，
+// 未配置时取所有在售套餐模型列表的交集（所有人都有 = 通用）。
+func codingPlanCommonModelList(commonPrefixes []string, effectivePrefixes [][]string, catalog []string) []string {
+	if len(commonPrefixes) > 0 {
+		return codingPlanModelsForPrefixes(commonPrefixes, catalog)
+	}
+	return codingPlanCommonModels(effectivePrefixes, catalog)
+}
+
+// codingPlanExtraModels 返回套餐模型中超出通用模型的那部分（高阶套餐的额外模型）。
+func codingPlanExtraModels(planModels, commonModels []string) []string {
+	commonSet := make(map[string]struct{}, len(commonModels))
+	for _, name := range commonModels {
+		commonSet[name] = struct{}{}
+	}
+	extra := make([]string, 0)
+	for _, name := range planModels {
+		if _, ok := commonSet[name]; !ok {
+			extra = append(extra, name)
+		}
+	}
+	return extra
+}
+
+// CodingPlanModelDetail 是模型卡片展示用的只读元数据（描述、厂商、图标标识）。
+type CodingPlanModelDetail struct {
+	Description string `json:"description,omitempty"`
+	VendorName  string `json:"vendor_name,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+}
+
+// codingPlanModelDetails 按模型名查模型元数据（描述/厂商/图标），供落地页模型卡片展示。
+// 缺元数据行的模型省略，由前端按模型名回退厂商标识与通用描述。
+func codingPlanModelDetails(names []string) map[string]CodingPlanModelDetail {
+	details := make(map[string]CodingPlanModelDetail)
+	if len(names) == 0 {
+		return details
+	}
+	wanted := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		wanted[name] = struct{}{}
+	}
+	metas, _, err := model.SearchModels("", "", "", "", 0, -1)
+	if err != nil {
+		common.SysLog(common.LogText("failed to load model metadata for Coding Plan: %s", err.Error()))
+		return details
+	}
+	vendorNames := make(map[int]string)
+	if vendors, err := model.GetAllVendors(0, -1); err == nil {
+		for _, vendor := range vendors {
+			vendorNames[vendor.Id] = vendor.Name
+		}
+	}
+	for _, meta := range metas {
+		if meta == nil {
+			continue
+		}
+		if _, ok := wanted[meta.ModelName]; !ok {
+			continue
+		}
+		detail := CodingPlanModelDetail{
+			Description: strings.TrimSpace(meta.Description),
+			VendorName:  strings.TrimSpace(vendorNames[meta.VendorID]),
+			Icon:        strings.TrimSpace(meta.Icon),
+		}
+		if detail.Description == "" && detail.VendorName == "" && detail.Icon == "" {
+			continue
+		}
+		details[meta.ModelName] = detail
+	}
+	return details
+}

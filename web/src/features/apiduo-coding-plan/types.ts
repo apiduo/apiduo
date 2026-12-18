@@ -41,6 +41,8 @@ export type CodingPlanView = {
   coding_reset_limit: number
   /** 白名单解析到站点目录后的具体模型名（只读展示；缺省回退前缀）。 */
   coding_models?: string[]
+  /** 超出通用模型的额外模型名（高阶套餐额外包含）。 */
+  coding_extra_models?: string[]
   coding_version: string
   allow_balance_pay: boolean
   stripe_price_id: string
@@ -63,6 +65,10 @@ export type CodingPlanAdminPayload = {
   protocol_options: string[]
   /** 站点可用模型名列表（配置页模型选择器数据源）；无数据时为空数组。 */
   model_options: string[]
+  /** 通用模型前缀（对所有套餐生效）。 */
+  common_model_prefixes?: string[]
+  /** 通用模型前缀解析出的具体模型名。 */
+  common_models?: string[]
   plans: CodingPlanView[]
 }
 
@@ -72,6 +78,7 @@ export type CodingPlanSettingsUpdatePayload = {
   display_name?: string
   display_currency?: CodingPlanCurrencySetting
   site_branding?: CodingPlanSiteBranding
+  common_model_prefixes?: string[]
 }
 
 export type CodingPlanSettingsPayload = {
@@ -79,6 +86,7 @@ export type CodingPlanSettingsPayload = {
   display_name: string
   display_currency?: CodingPlanCurrencySetting
   site_branding?: CodingPlanSiteBranding
+  common_model_prefixes?: string[]
 }
 
 /** PUT /api/apiduo/admin/coding/plans/:id 的请求体。 */
@@ -139,6 +147,7 @@ export type CodingPlanPublicView = {
   coding_window_long_seconds: number
   coding_reset_limit: number
   coding_models?: string[]
+  coding_extra_models?: string[]
   /** 购买接线：可用支付方式与限购计数（不含 provider 产品号等内部字段）。 */
   allow_balance_pay: boolean
   supports_stripe: boolean
@@ -265,15 +274,32 @@ export type CodingPlanLandingPlan = {
   coding_rpm_limit: number
   coding_reset_limit: number
   coding_models?: string[]
+  coding_extra_models?: string[]
   duration_unit: string
   duration_value: number
   custom_seconds: number
+}
+
+/** 落地页模型卡片的只读元数据（来自模型广场的模型元数据行）。 */
+export type CodingPlanModelDetail = {
+  description?: string
+  vendor_name?: string
+  icon?: string
+  input_modalities?: string[]
+  output_modalities?: string[]
+  capabilities?: string[]
 }
 
 /** GET /api/apiduo/coding-plans/public 的返回体。 */
 export type CodingPlanLandingPayload = {
   enabled: boolean
   display_name: string
+  /** 通用模型前缀（对所有套餐生效）。 */
+  common_model_prefixes?: string[]
+  /** 通用模型解析出的具体模型名（所有在售套餐共同包含）。 */
+  common_models?: string[]
+  /** 模型名 → 展示元数据（描述/厂商/图标/模态能力）。 */
+  model_details?: Record<string, CodingPlanModelDetail>
   plans: CodingPlanLandingPlan[]
 }
 

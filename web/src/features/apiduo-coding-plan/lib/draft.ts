@@ -244,7 +244,10 @@ export function buildUpdatePayload(
  * 前端先拦截给出行内提示，服务端仍是最终边界。关闭 Coding Plan 时只校验
  * 标题/价格/额度这些基础字段，Coding 字段允许为空。
  */
-export function validateCodingPlanDraft(draft: CodingPlanDraft): string[] {
+export function validateCodingPlanDraft(
+  draft: CodingPlanDraft,
+  options?: { hasCommonModels?: boolean }
+): string[] {
   const errors: string[] = []
   if (!draft.title.trim()) {
     errors.push('Subscription plan title cannot be empty')
@@ -332,7 +335,7 @@ export function validateCodingPlanDraft(draft: CodingPlanDraft): string[] {
     errors.push('At least one coding protocol is required')
   }
   const prefixes = parseModelPrefixes(draft.prefixesText)
-  if (prefixes.length === 0) {
+  if (prefixes.length === 0 && !options?.hasCommonModels) {
     errors.push('At least one model prefix is required')
   }
   if (prefixes.length > MAX_MODEL_PREFIXES) {

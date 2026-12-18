@@ -79,6 +79,8 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
     ),
     protocol_options: data?.protocol_options ?? [],
     model_options: data?.model_options ?? [],
+    common_model_prefixes: data?.common_model_prefixes ?? [],
+    common_models: data?.common_models ?? [],
     site_branding: normalizeBranding(data?.site_branding),
     plans: data?.plans ?? [],
   }
@@ -105,6 +107,9 @@ export async function updateCodingPlanSettings(
             data.display_currency
           ),
         }
+      : {}),
+    ...(data?.common_model_prefixes !== undefined
+      ? { common_model_prefixes: data.common_model_prefixes }
       : {}),
   }
 }
@@ -154,6 +159,9 @@ export async function getCodingPlanLandingCatalog(): Promise<CodingPlanLandingPa
   return {
     enabled: data?.enabled ?? false,
     display_name: data?.display_name ?? 'Token Plan',
+    common_model_prefixes: data?.common_model_prefixes ?? [],
+    common_models: data?.common_models ?? [],
+    model_details: data?.model_details ?? {},
     plans: data?.plans ?? [],
   }
 }

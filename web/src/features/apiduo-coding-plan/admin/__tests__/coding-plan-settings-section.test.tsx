@@ -762,6 +762,68 @@ describe('CodingPlanSettingsSection', () => {
     ).toBeInTheDocument()
   })
 
+  it('configures common models separately from plan extra prefixes', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      common_model_prefixes: ['glm-5*', 'gpt-5-codex'],
+    })
+    renderSection(
+      makePayload({
+        model_options: ['claude-sonnet-4-5', 'glm-5-4', 'gpt-5-codex'],
+        plans: [makePlan({ coding_model_prefixes: ['claude-sonnet-*'] })],
+      })
+    )
+
+    const common = await screen.findByLabelText('Common models')
+    expect(
+      screen.getByText('Models included in this plan (1)')
+    ).toBeInTheDocument()
+
+    await user.type(common, 'glm-5*')
+
+    await user.type(screen.getByLabelText('Add common models'), 'gpt')
+    await user.click(
+      screen.getByRole('button', { name: 'Add gpt-5-codex to common models' })
+    )
+    expect(common).toHaveValue('glm-5*\ngpt-5-codex')
+    await user.click(screen.getByRole('button', { name: 'Save common models' }))
+    expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+      common_model_prefixes: ['glm-5*', 'gpt-5-codex'],
+    })
+  })
+
+  it('lets a plan keep an empty extra allowlist when common models exist', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({
+        common_model_prefixes: ['claude-sonnet-*'],
+        common_models: ['claude-sonnet-4-5'],
+        model_options: ['claude-sonnet-4-5', 'claude-haiku-5-5', 'gpt-5-codex'],
+        plans: [makePlan({ coding_model_prefixes: ['claude-haiku-*'] })],
+      })
+    )
+
+    const prefixes = await screen.findByLabelText('Model prefix allowlist')
+    expect(
+      screen.getByText('Models included in this plan (2)')
+    ).toBeInTheDocument()
+    // 已被通用模型覆盖的模型不再出现在「可添加」列表，但仍有额外模型可加。
+    expect(
+      screen.queryByRole('button', { name: 'claude-sonnet-4-5' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'gpt-5-codex' })
+    ).toBeInTheDocument()
+
+    await user.clear(prefixes)
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+    expect(
+      screen.getByText('Models included in this plan (1)')
+    ).toBeInTheDocument()
+  })
+
   it('hides the model picker when the catalog is empty', async () => {
     renderSection()
     expect(

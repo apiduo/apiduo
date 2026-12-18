@@ -7,24 +7,40 @@ import {
 } from '../value'
 
 describe('resolveCodingPlanValue', () => {
-  it('derives the quota multiplier, savings and discount percent from config', () => {
-    // ¥9.9 买 ¥20 额度（10,000,000 raw，QuotaPerUnit 500,000）
+  it('derives the quota multiplier from monthly quota / 10 and savings from price', () => {
+    // ¥20 额度（10,000,000 raw，QuotaPerUnit 500,000）→ 20/10 = 2
     const lite = resolveCodingPlanValue(
       { price_amount: 9.9, total_amount: 10000000 },
       500000
     )
     expect(lite).not.toBeNull()
-    expect(lite?.multiplier).toBeCloseTo(2.02, 2)
+    expect(lite?.multiplier).toBeCloseTo(2, 5)
     expect(lite?.savingsUSD).toBeCloseTo(10.1, 2)
     expect(lite?.savingsPercent).toBe(51)
 
+    // ¥5,000 额度（2,500,000,000 raw）→ 5000/10 = 500
     const team = resolveCodingPlanValue(
       { price_amount: 1000, total_amount: 2500000000 },
       500000
     )
-    expect(team?.multiplier).toBeCloseTo(5, 5)
+    expect(team?.multiplier).toBeCloseTo(500, 5)
     expect(team?.savingsUSD).toBeCloseTo(4000, 5)
     expect(team?.savingsPercent).toBe(80)
+  })
+
+  it('keeps the multiplier independent of price', () => {
+    const cheap = resolveCodingPlanValue(
+      { price_amount: 5, total_amount: 10000000 },
+      500000
+    )
+    const expensive = resolveCodingPlanValue(
+      { price_amount: 50, total_amount: 10000000 },
+      500000
+    )
+    expect(cheap?.multiplier).toBeCloseTo(2, 5)
+    expect(expensive?.multiplier).toBeCloseTo(2, 5)
+    expect(cheap?.savingsPercent).toBe(75)
+    expect(expensive?.savingsPercent).toBe(0)
   })
 
   it('clamps savings when the price exceeds the quota value', () => {
@@ -32,7 +48,7 @@ describe('resolveCodingPlanValue', () => {
       { price_amount: 30, total_amount: 5000000 },
       500000
     )
-    expect(value?.multiplier).toBeCloseTo(0.3333, 3)
+    expect(value?.multiplier).toBeCloseTo(1, 5)
     expect(value?.savingsUSD).toBe(0)
     expect(value?.savingsPercent).toBe(0)
   })

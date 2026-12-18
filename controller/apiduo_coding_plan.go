@@ -35,7 +35,9 @@ type CodingPlanAdminView struct {
 	CodingProtocols     []string `json:"coding_protocols"`
 	CodingModelPrefixes []string `json:"coding_model_prefixes"`
 	// 白名单命中站点在售模型后的具体模型名（只读展示，准入仍按前缀白名单）。
-	CodingModels           []string `json:"coding_models"`
+	CodingModels []string `json:"coding_models"`
+	// 超出通用模型的额外模型名（高阶套餐额外包含）。
+	CodingExtraModels      []string `json:"coding_extra_models"`
 	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
@@ -76,6 +78,7 @@ func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 		CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
 		CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
 		CodingModels:             []string{},
+		CodingExtraModels:        []string{},
 		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
@@ -114,7 +117,11 @@ func codingPlanModelsForPrefixes(prefixes, catalog []string) []string {
 // codingPlanAdminViewWithModels 在管理视图上补上命中的具体模型名。
 func codingPlanAdminViewWithModels(plan model.SubscriptionPlan, catalog []string) CodingPlanAdminView {
 	view := codingPlanAdminView(plan)
-	view.CodingModels = codingPlanModelsForPrefixes(view.CodingModelPrefixes, catalog)
+	commonPrefixes := model.GetCodingPlanCommonModelPrefixes()
+	effective := model.EffectiveCodingModelPrefixes(view.CodingModelPrefixes)
+	view.CodingModels = codingPlanModelsForPrefixes(effective, catalog)
+	commonModels := codingPlanCommonModelList(commonPrefixes, [][]string{effective}, catalog)
+	view.CodingExtraModels = codingPlanExtraModels(view.CodingModels, commonModels)
 	return view
 }
 
@@ -221,16 +228,18 @@ func subscriptionOrderReturnPath(c *gin.Context, tradeNo string, status string) 
 // 只包含购买前需要看到的权益字段：不含渠道池、成本、支付产品号等运营内部字段，
 // 白名单给出展示值，用户购买前能看到具体能用哪些协议与模型。
 type CodingPlanPublicView struct {
-	Id                       int      `json:"id"`
-	Title                    string   `json:"title"`
-	Subtitle                 string   `json:"subtitle"`
-	PriceAmount              float64  `json:"price_amount"`
-	Currency                 string   `json:"currency"`
-	TotalAmount              int64    `json:"total_amount"`
-	SortOrder                int      `json:"sort_order"`
-	CodingProtocols          []string `json:"coding_protocols"`
-	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
-	CodingModels             []string `json:"coding_models"`
+	Id                  int      `json:"id"`
+	Title               string   `json:"title"`
+	Subtitle            string   `json:"subtitle"`
+	PriceAmount         float64  `json:"price_amount"`
+	Currency            string   `json:"currency"`
+	TotalAmount         int64    `json:"total_amount"`
+	SortOrder           int      `json:"sort_order"`
+	CodingProtocols     []string `json:"coding_protocols"`
+	CodingModelPrefixes []string `json:"coding_model_prefixes"`
+	CodingModels        []string `json:"coding_models"`
+	// 超出通用模型的额外模型（高阶套餐配置的额外前缀解析结果）。
+	CodingExtraModels        []string `json:"coding_extra_models"`
 	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
 	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
@@ -314,7 +323,15 @@ func UserListCodingPlans(c *gin.Context) {
 		}
 		userId := c.GetInt("id")
 		catalog := codingPlanModelOptions()
-		for _, plan := range rows {
+		commonPrefixes := model.GetCodingPlanCommonModelPrefixes()
+		effectivePrefixes := make([][]string, len(rows))
+		planModels := make([][]string, len(rows))
+		for i, plan := range rows {
+			effectivePrefixes[i] = model.MergeCodingModelPrefixes(commonPrefixes, model.DecodeCodingStringList(plan.CodingModelPrefixes))
+			planModels[i] = codingPlanModelsForPrefixes(effectivePrefixes[i], catalog)
+		}
+		commonModels := codingPlanCommonModelList(commonPrefixes, effectivePrefixes, catalog)
+		for i, plan := range rows {
 			purchased := 0
 			if userId > 0 {
 				if count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id); err == nil {
@@ -333,7 +350,8 @@ func UserListCodingPlans(c *gin.Context) {
 				SortOrder:                plan.SortOrder,
 				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
 				CodingModelPrefixes:      prefixes,
-				CodingModels:             codingPlanModelsForPrefixes(prefixes, catalog),
+				CodingModels:             planModels[i],
+				CodingExtraModels:        codingPlanExtraModels(planModels[i], commonModels),
 				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
@@ -606,18 +624,21 @@ func AdminListCodingPlans(c *gin.Context) {
 		return
 	}
 	catalog := codingPlanModelOptions()
+	commonPrefixes := model.GetCodingPlanCommonModelPrefixes()
 	views := make([]CodingPlanAdminView, 0, len(plans))
 	for _, plan := range plans {
 		views = append(views, codingPlanAdminViewWithModels(plan, catalog))
 	}
 	common.ApiSuccess(c, gin.H{
-		"enabled":          model.IsCodingPlanEnabled(),
-		"display_name":     model.GetCodingPlanDisplayName(),
-		"display_currency": model.GetCodingPlanCurrencySetting(),
-		"site_branding":    model.GetCodingPlanSiteBranding(),
-		"protocol_options": codingplan.AllProtocols,
-		"model_options":    catalog,
-		"plans":            views,
+		"enabled":               model.IsCodingPlanEnabled(),
+		"display_name":          model.GetCodingPlanDisplayName(),
+		"display_currency":      model.GetCodingPlanCurrencySetting(),
+		"site_branding":         model.GetCodingPlanSiteBranding(),
+		"protocol_options":      codingplan.AllProtocols,
+		"model_options":         catalog,
+		"common_model_prefixes": commonPrefixes,
+		"common_models":         codingPlanModelsForPrefixes(commonPrefixes, catalog),
+		"plans":                 views,
 	})
 }
 
@@ -649,10 +670,11 @@ func codingPlanModelOptions() []string {
 }
 
 type updateCodingPlanSettingsRequest struct {
-	Enabled         *bool                            `json:"enabled"`
-	DisplayName     *string                          `json:"display_name"`
-	DisplayCurrency *model.CodingPlanCurrencySetting `json:"display_currency"`
-	SiteBranding    *model.CodingPlanSiteBranding    `json:"site_branding"`
+	Enabled             *bool                            `json:"enabled"`
+	DisplayName         *string                          `json:"display_name"`
+	DisplayCurrency     *model.CodingPlanCurrencySetting `json:"display_currency"`
+	SiteBranding        *model.CodingPlanSiteBranding    `json:"site_branding"`
+	CommonModelPrefixes *[]string                        `json:"common_model_prefixes"`
 }
 
 // AdminUpdateCodingPlanSettings 开关 Coding Plan、设置对外显示名与独立页面展示币种。
@@ -663,7 +685,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		return
 	}
 	var req updateCodingPlanSettingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil && req.DisplayCurrency == nil && req.SiteBranding == nil) {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil && req.DisplayCurrency == nil && req.SiteBranding == nil && req.CommonModelPrefixes == nil) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
@@ -691,11 +713,18 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 			return
 		}
 	}
+	if req.CommonModelPrefixes != nil {
+		if _, err := model.SetCodingPlanCommonModelPrefixes(*req.CommonModelPrefixes); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	common.ApiSuccess(c, gin.H{
-		"enabled":          model.IsCodingPlanEnabled(),
-		"display_name":     model.GetCodingPlanDisplayName(),
-		"display_currency": model.GetCodingPlanCurrencySetting(),
-		"site_branding":    model.GetCodingPlanSiteBranding(),
+		"enabled":               model.IsCodingPlanEnabled(),
+		"display_name":          model.GetCodingPlanDisplayName(),
+		"display_currency":      model.GetCodingPlanCurrencySetting(),
+		"site_branding":         model.GetCodingPlanSiteBranding(),
+		"common_model_prefixes": model.GetCodingPlanCommonModelPrefixes(),
 	})
 }
 
@@ -933,6 +962,10 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		return
 	}
 
+	// 计划自身的 coding_model_prefixes 只存「额外模型」；校验用 通用模型 ∪ 额外模型。
+	planPrefixes := codingplan.NormalizePrefixes(prefixes)
+	effectivePrefixes := model.MergeCodingModelPrefixes(model.GetCodingPlanCommonModelPrefixes(), planPrefixes)
+
 	// 保留草稿的原始窗口，合并后再归一化和校验。
 	shortSeconds, longSeconds := plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds
 	if req.CodingWindowShortSeconds != nil {
@@ -949,7 +982,7 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 	cfg := codingplan.Normalize(codingplan.Config{
 		Enabled:            merged.CodingEnabled,
 		Protocols:          protocols,
-		ModelPrefixes:      prefixes,
+		ModelPrefixes:      effectivePrefixes,
 		Window5hQuota:      merged.CodingWindow5hQuota,
 		WindowWeekQuota:    merged.CodingWindowWeekQuota,
 		WindowShortSeconds: shortSeconds,
@@ -1036,7 +1069,7 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		"waffo_pancake_product_id":    waffoPancakeProductId,
 		"coding_enabled":              cfg.Enabled,
 		"coding_protocols":            model.EncodeCodingStringList(cfg.Protocols),
-		"coding_model_prefixes":       model.EncodeCodingStringList(cfg.ModelPrefixes),
+		"coding_model_prefixes":       model.EncodeCodingStringList(planPrefixes),
 		"coding_window_5h_quota":      cfg.Window5hQuota,
 		"coding_window_week_quota":    cfg.WindowWeekQuota,
 		"coding_window_short_seconds": cfg.WindowShortSeconds,

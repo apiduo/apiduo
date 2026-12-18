@@ -1140,7 +1140,7 @@ describe('CodingPlanConsole', () => {
 
     await screen.findByText('No active Token Plan subscription')
     await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
-    expect(await screen.findByText('×5.0')).toBeInTheDocument()
+    expect(await screen.findByText('×500')).toBeInTheDocument()
     expect(screen.getByText('Save 80%')).toBeInTheDocument()
   })
 })

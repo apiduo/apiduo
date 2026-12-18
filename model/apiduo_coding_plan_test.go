@@ -259,3 +259,60 @@ func TestCodingPlanSiteBrandingNormalizeAndPersist(t *testing.T) {
 	assert.Equal(t, CodingPlanSiteBranding{}, cleared)
 	assert.Equal(t, CodingPlanSiteBranding{}, GetCodingPlanSiteBranding())
 }
+
+func TestCodingPlanCommonModelPrefixesAndSnapshot(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	t.Cleanup(func() { DB.Exec("DELETE FROM options") })
+
+	assert.Empty(t, GetCodingPlanCommonModelPrefixes(), "未配置通用模型时为空列表")
+
+	saved, err := SetCodingPlanCommonModelPrefixes([]string{" GLM-5* ", "qwen4*", "glm-5*"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"glm-5*", "qwen4*"}, saved, "规范化去空白、转小写并去重")
+	assert.Equal(t, []string{"glm-5*", "qwen4*"}, GetCodingPlanCommonModelPrefixes())
+
+	if _, err := SetCodingPlanCommonModelPrefixes([]string{"*"}); err == nil {
+		t.Fatal("裸 * 必须被拒绝")
+	}
+	assert.Equal(t, []string{"glm-5*", "qwen4*"}, GetCodingPlanCommonModelPrefixes(), "非法值不得覆盖已保存值")
+
+	assert.Equal(t, []string{"glm-5*", "qwen4*", "gpt-5-codex"}, MergeCodingModelPrefixes(saved, []string{"qwen4*", "gpt-5-codex"}))
+	assert.Equal(t, []string{"glm-5*", "qwen4*", "gpt-5-codex"}, EffectiveCodingModelPrefixes([]string{"gpt-5-codex"}))
+
+	// 通用模型非空时，计划只配额外前缀（甚至为空）也能通过校验；清空通用后必须至少留一个前缀。
+	allowOverflow := true
+	plan := &SubscriptionPlan{
+		Title:                  "Lite",
+		PriceAmount:            9.9,
+		TotalAmount:            1000,
+		Enabled:                true,
+		AllowWalletOverflow:    &allowOverflow,
+		CodingEnabled:          true,
+		CodingProtocols:        EncodeCodingStringList([]string{"/v1/messages"}),
+		CodingModelPrefixes:    EncodeCodingStringList([]string{"gpt-5-codex"}),
+		CodingWindow5hQuota:    100,
+		CodingWindowWeekQuota:  200,
+		CodingConcurrencyLimit: 1,
+		CodingTokenLimit:       1,
+		CodingVersion:          "v1",
+	}
+	require.NoError(t, ValidateCodingPlanConfig(plan))
+
+	require.NoError(t, DB.Create(plan).Error)
+	sub, err := CreateUserSubscriptionFromPlanTx(DB, 601, plan, "order")
+	require.NoError(t, err)
+	assert.Equal(t, EncodeCodingStringList([]string{"glm-5*", "qwen4*", "gpt-5-codex"}), sub.CodingModelPrefixes, "购买快照合并通用模型与额外模型")
+
+	require.NoError(t, DB.Model(&SubscriptionPlan{}).Where("id = ?", plan.Id).Update("coding_model_prefixes", EncodeCodingStringList(nil)).Error)
+	require.NoError(t, DB.Where("id = ?", plan.Id).First(plan).Error)
+	require.NoError(t, ValidateCodingPlanConfig(plan), "通用模型存在时空额外前缀仍可用")
+
+	_, err = SetCodingPlanCommonModelPrefixes([]string{})
+	require.NoError(t, err)
+	assert.Empty(t, GetCodingPlanCommonModelPrefixes())
+	require.NoError(t, DB.Where("id = ?", plan.Id).First(plan).Error)
+	err = ValidateCodingPlanConfig(plan)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "at least one model prefix is required")
+}

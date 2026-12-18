@@ -504,6 +504,19 @@ describe('coding plan draft helpers', () => {
     expect(modelCoveredByPrefixes(['*'], 'anything')).toBe(false)
   })
 
+  it('allows an empty extra allowlist when common models are configured', () => {
+    const base = draftFromPlan(plan())
+    expect(validateCodingPlanDraft({ ...base, prefixesText: '' })).toContain(
+      'At least one model prefix is required'
+    )
+    expect(
+      validateCodingPlanDraft(
+        { ...base, prefixesText: '' },
+        { hasCommonModels: true }
+      )
+    ).toEqual([])
+  })
+
   it('rejects oversized or too many model allowlist entries', () => {
     const base = draftFromPlan(plan())
     expect(

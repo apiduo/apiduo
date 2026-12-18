@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import type { CodingPlanModelDetail } from '../types'
 import { modelCoveredByPrefixes } from './draft'
 
 /** 落地页套餐卡默认最多直接展示的模型数，超出折叠为「+N」。 */
@@ -67,4 +68,79 @@ export function planModelPreview(
     take(name)
   }
   return picked
+}
+
+/** 落地页模型展示区默认折叠时最多直接展示的卡片数（两列 × 三行）。 */
+export const MODEL_SHOWCASE_PREVIEW_LIMIT = 6
+
+/** 模型展示分类（与模型卡片页签顺序一致）：语言 / 向量化 / 视觉 / 语音。 */
+export type CodingPlanModelCategory =
+  | 'language'
+  | 'embedding'
+  | 'vision'
+  | 'speech'
+
+export const MODEL_CATEGORY_ORDER: CodingPlanModelCategory[] = [
+  'language',
+  'embedding',
+  'vision',
+  'speech',
+]
+
+function includesAny(values: string[], needles: string[]): boolean {
+  return values.some((value) =>
+    needles.some((needle) => value.includes(needle))
+  )
+}
+
+/**
+ * 按模型元数据（模态 / 能力）归类模型，缺元数据默认归语言模型。
+ * 只用于落地页模型卡片页签分组，不影响准入与计费。
+ */
+export function modelCategoryOf(
+  name: string,
+  detail?: CodingPlanModelDetail | null
+): CodingPlanModelCategory {
+  const lower = name.trim().toLowerCase()
+  const caps = (detail?.capabilities ?? []).map((item) =>
+    item.trim().toLowerCase()
+  )
+  const modalities = [
+    ...(detail?.input_modalities ?? []),
+    ...(detail?.output_modalities ?? []),
+  ].map((item) => item.trim().toLowerCase())
+  if (
+    includesAny(caps, ['speech', 'tts', 'asr', 'transcription', 'audio']) ||
+    includesAny(modalities, ['audio', 'speech']) ||
+    /(?:^|[-_.])(?:tts|asr|whisper|speech|audio)(?:[-_.]|$)/.test(lower)
+  ) {
+    return 'speech'
+  }
+  if (
+    includesAny(caps, ['embed', 'rerank']) ||
+    /(?:^|[-_.])(?:embed|embedding|rerank|bge|m3e)(?:[-_.]|$)/.test(lower)
+  ) {
+    return 'embedding'
+  }
+  if (
+    includesAny(caps, ['vision', 'image']) ||
+    includesAny(modalities, ['image', 'vision']) ||
+    /(?:^|[-_.])(?:vision|vl)(?:[-_.]|$)/.test(lower)
+  ) {
+    return 'vision'
+  }
+  return 'language'
+}
+
+/** 去重并保持顺序的模型名列表（过滤空白）。 */
+export function uniqueModels(names: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of names) {
+    const name = raw.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    result.push(name)
+  }
+  return result
 }

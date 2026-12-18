@@ -206,6 +206,8 @@ export function CodingPlanSettingsSection() {
   const [brandingDraft, setBrandingDraft] =
     useState<CodingPlanSiteBranding | null>(null)
   const [modelSearch, setModelSearch] = useState('')
+  const [commonText, setCommonText] = useState<string | null>(null)
+  const [commonModelSearch, setCommonModelSearch] = useState('')
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === selectedId) ?? plans[0] ?? null,
     [plans, selectedId]
@@ -319,7 +321,27 @@ export function CodingPlanSettingsSection() {
       ? [Number(id)]
       : []
   )
-  const errors = draft ? validateCodingPlanDraft(draft) : []
+  const savedCommonPrefixes = data?.common_model_prefixes ?? NO_MODEL_OPTIONS
+  const commonValue = commonText ?? savedCommonPrefixes.join('\n')
+  const commonPrefixes = parseModelPrefixes(commonValue)
+  const commonDirty =
+    JSON.stringify(commonPrefixes) !== JSON.stringify(savedCommonPrefixes)
+  let commonError = ''
+  if (commonPrefixes.includes('*')) {
+    commonError = t('Model prefix "*" would allow every model')
+  } else if (commonPrefixes.length > MAX_MODEL_PREFIXES) {
+    commonError = t('At most 200 model prefixes are allowed')
+  } else if (
+    commonPrefixes.some(
+      (prefix) => [...prefix].length > MAX_MODEL_PREFIX_LENGTH
+    )
+  ) {
+    commonError = t('Model prefix must be 128 characters or fewer')
+  }
+  const hasCommonModels = savedCommonPrefixes.length > 0
+  const errors = draft
+    ? validateCodingPlanDraft(draft, { hasCommonModels })
+    : []
   const blocked = errors.length > 0
 
   const protocolOptions = useMemo(() => {
@@ -335,12 +357,29 @@ export function CodingPlanSettingsSection() {
 
   const modelOptions = data?.model_options ?? NO_MODEL_OPTIONS
   const activePrefixes = draft ? parseModelPrefixes(draft.prefixesText) : []
+  // 本套餐实际生效的白名单 = 通用模型 ∪ 本套餐额外前缀；额外前缀仍存在
+  // coding_model_prefixes 列里（购买时与通用模型合并后快照进订阅）。
+  const effectivePrefixes = [
+    ...new Set([...savedCommonPrefixes, ...activePrefixes]),
+  ]
   const matchedModels = modelOptions.filter((name) =>
-    modelCoveredByPrefixes(activePrefixes, name)
+    modelCoveredByPrefixes(effectivePrefixes, name)
   )
+  const commonMatchedModels = modelOptions.filter((name) =>
+    modelCoveredByPrefixes(savedCommonPrefixes, name)
+  )
+  const normalizedCommonModelSearch = commonModelSearch.trim().toLowerCase()
+  const addableCommonModels = modelOptions
+    .filter((name) => !modelCoveredByPrefixes(commonPrefixes, name))
+    .filter(
+      (name) =>
+        !normalizedCommonModelSearch ||
+        name.toLowerCase().includes(normalizedCommonModelSearch)
+    )
+    .slice(0, MAX_VISIBLE_MODEL_OPTIONS)
   const normalizedModelSearch = modelSearch.trim().toLowerCase()
   const addableModels = modelOptions
-    .filter((name) => !modelCoveredByPrefixes(activePrefixes, name))
+    .filter((name) => !modelCoveredByPrefixes(effectivePrefixes, name))
     .filter(
       (name) =>
         !normalizedModelSearch ||
@@ -485,6 +524,34 @@ export function CodingPlanSettingsSection() {
     },
     onError: (error) =>
       handleServerError(error, t('Failed to save display name')),
+  })
+
+  const commonModelsMutation = useMutation({
+    mutationFn: (values: string[]) =>
+      updateCodingPlanSettings({ common_model_prefixes: values }),
+    onSuccess: (result, values) => {
+      const saved = result.common_model_prefixes ?? values
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                common_model_prefixes: saved,
+                common_models: (current.model_options ?? []).filter((name) =>
+                  modelCoveredByPrefixes(saved, name)
+                ),
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setCommonText(null)
+      setCommonModelSearch('')
+      toast.success(t('Common models saved'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
 
   const currencyMutation = useMutation({
@@ -730,6 +797,158 @@ export function CodingPlanSettingsSection() {
               {displayNameMutation.isPending ? t('Saving...') : t('Save')}
             </Button>
           </div>
+        </div>
+        <div className='flex flex-col gap-3 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label
+              htmlFor='coding-plan-common-prefixes'
+              className='text-sm font-semibold'
+            >
+              {t('Common models')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Included in every plan. Higher-tier plans only need to configure extra models.'
+              )}
+            </p>
+          </div>
+          {commonPrefixes.length > 0 ? (
+            <div className='flex flex-wrap gap-1.5'>
+              {commonPrefixes.map((prefix) => (
+                <span
+                  key={prefix}
+                  className='bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs'
+                >
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    title={t('Click to copy')}
+                    aria-label={t('Copy {{name}}', { name: prefix })}
+                    onClick={() => copyToClipboard(prefix)}
+                    className='h-auto min-w-0 p-0 font-mono text-xs hover:underline'
+                  >
+                    <span className='truncate'>{prefix}</span>
+                  </Button>
+                  <button
+                    type='button'
+                    aria-label={t('Remove {{name}}', { name: prefix })}
+                    className='text-muted-foreground hover:text-foreground shrink-0'
+                    onClick={() =>
+                      setCommonText(
+                        commonPrefixes
+                          .filter((item) => item !== prefix)
+                          .join('\n')
+                      )
+                    }
+                  >
+                    <X className='size-3' />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <Textarea
+            id='coding-plan-common-prefixes'
+            rows={3}
+            spellCheck={false}
+            className='font-mono text-xs'
+            value={commonValue}
+            onChange={(event) => setCommonText(event.target.value)}
+          />
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.',
+              {
+                count: MAX_MODEL_PREFIXES,
+                length: MAX_MODEL_PREFIX_LENGTH,
+              }
+            )}
+          </p>
+          {commonError ? (
+            <p className='text-destructive text-xs'>{commonError}</p>
+          ) : null}
+          {modelOptions.length > 0 ? (
+            <div className='space-y-2 rounded-lg border p-3'>
+              <div className='space-y-0.5'>
+                <Label
+                  htmlFor='coding-plan-common-model-search'
+                  className='text-sm'
+                >
+                  {t('Add common models')}
+                </Label>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Search the site model catalog to add exact model names to the common allowlist.'
+                  )}
+                </p>
+              </div>
+              <Input
+                id='coding-plan-common-model-search'
+                type='search'
+                placeholder={t('Search models')}
+                value={commonModelSearch}
+                onChange={(event) => setCommonModelSearch(event.target.value)}
+              />
+              {normalizedCommonModelSearch ? (
+                <div className='flex max-h-32 flex-wrap gap-1.5 overflow-y-auto'>
+                  {addableCommonModels.length > 0 ? (
+                    addableCommonModels.map((name) => (
+                      <Button
+                        key={name}
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        aria-label={t('Add {{name}} to common models', {
+                          name,
+                        })}
+                        className='h-auto px-2 py-0.5 font-mono text-xs'
+                        onClick={() => {
+                          setCommonText([...commonPrefixes, name].join('\n'))
+                          setCommonModelSearch('')
+                        }}
+                      >
+                        <span className='truncate'>{name}</span>
+                      </Button>
+                    ))
+                  ) : (
+                    <span className='text-muted-foreground text-xs'>
+                      {t('No models left to add.')}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+              {commonMatchedModels.length > 0 ? (
+                <div className='flex flex-wrap items-center gap-1.5'>
+                  <span className='text-muted-foreground w-full text-xs'>
+                    {t('Common models')} ({commonMatchedModels.length})
+                  </span>
+                  {commonMatchedModels.map((name) => (
+                    <span
+                      key={name}
+                      className='bg-primary/10 text-primary rounded-md px-2 py-0.5 font-mono text-xs'
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <Button
+            type='button'
+            size='sm'
+            className='self-start'
+            disabled={
+              !commonDirty ||
+              Boolean(commonError) ||
+              commonModelsMutation.isPending
+            }
+            onClick={() => commonModelsMutation.mutate(commonPrefixes)}
+          >
+            {commonModelsMutation.isPending
+              ? t('Saving...')
+              : t('Save common models')}
+          </Button>
         </div>
         <div className='flex flex-col gap-3 rounded-xl border p-4'>
           <div className='space-y-1'>
@@ -1290,6 +1509,11 @@ export function CodingPlanSettingsSection() {
                 <Label htmlFor='coding-plan-prefixes'>
                   {t('Model prefix allowlist')}
                 </Label>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Common models apply to every plan. Add extra prefixes here to extend this plan.'
+                  )}
+                </p>
                 <div className='flex flex-wrap gap-2'>
                   <Button
                     type='button'
@@ -1391,7 +1615,12 @@ export function CodingPlanSettingsSection() {
                             title={t('Click to copy')}
                             aria-label={t('Copy {{name}}', { name })}
                             onClick={() => copyToClipboard(name)}
-                            className='bg-primary/10 text-primary hover:bg-primary/20 h-auto max-w-full rounded-md px-2 py-0.5 font-mono text-xs'
+                            className={cn(
+                              'h-auto max-w-full rounded-md px-2 py-0.5 font-mono text-xs',
+                              modelCoveredByPrefixes(savedCommonPrefixes, name)
+                                ? 'bg-muted text-muted-foreground hover:bg-muted/80'
+                                : 'bg-primary/10 text-primary hover:bg-primary/20'
+                            )}
                           >
                             <span className='truncate'>{name}</span>
                           </Button>

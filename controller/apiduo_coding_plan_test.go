@@ -1802,3 +1802,206 @@ func TestAdminUpdateCodingPlanVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestCodingPlanCommonModels(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.Vendor{}, &model.Channel{}, &model.Ability{}))
+	engine.GET("/public-plans", UserListPublicCodingPlans)
+
+	vendor := &model.Vendor{Name: "Alibaba", Icon: "Qwen.Color"}
+	require.NoError(t, model.DB.Create(vendor).Error)
+	require.NoError(t, model.DB.Create(&model.Model{
+		ModelName:   "qwen4-max",
+		Description: "新一代旗舰模型",
+		Icon:        "Qwen.Color",
+		VendorID:    vendor.Id,
+		Status:      1,
+		Kind:        "model",
+	}).Error)
+
+	channel := &model.Channel{Name: "coding-pool", Key: "test-key", Status: common.ChannelStatusEnabled, Group: "coding"}
+	require.NoError(t, model.DB.Create(channel).Error)
+	for _, name := range []string{"qwen4-max", "qwen3.8-max", "gpt-5-codex", "glm-5-4"} {
+		require.NoError(t, model.DB.Create(&model.Ability{Group: "coding", Model: name, ChannelId: channel.Id, Enabled: true}).Error)
+	}
+	// 非 coding 分组的模型不进目录。
+	other := &model.Channel{Name: "default-pool", Key: "test-key", Status: common.ChannelStatusEnabled, Group: "default"}
+	require.NoError(t, model.DB.Create(other).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "glm-5-9", ChannelId: other.Id, Enabled: true}).Error)
+
+	readAdmin := func() (string, []string, []string, []string, []CodingPlanAdminView) {
+		t.Helper()
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+		require.True(t, envelope.Success, envelope.Message)
+		var payload struct {
+			CommonModelPrefixes []string              `json:"common_model_prefixes"`
+			CommonModels        []string              `json:"common_models"`
+			ModelOptions        []string              `json:"model_options"`
+			ProtocolOptions     []string              `json:"protocol_options"`
+			Plans               []CodingPlanAdminView `json:"plans"`
+		}
+		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
+		return strings.Join(payload.CommonModelPrefixes, "|"), payload.CommonModels, payload.ModelOptions, payload.ProtocolOptions, payload.Plans
+	}
+
+	common, commonModels, modelOptions, _, _ := readAdmin()
+	assert.Empty(t, common)
+	assert.Empty(t, commonModels)
+	assert.Equal(t, []string{"qwen4-max", "qwen3.8-max", "gpt-5-codex", "glm-5-4"}, modelOptions, "目录只含 coding 分组启用模型并按版本从新到旧")
+
+	// 非法前缀被拒，不覆盖已保存值。
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"common_model_prefixes": []string{"*"},
+	}))
+	require.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, `model prefix "*"`)
+
+	// 保存通用模型：所有套餐默认包含。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"common_model_prefixes": []string{"glm-5*", "qwen4*"},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	var settings struct {
+		CommonModelPrefixes []string `json:"common_model_prefixes"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
+	assert.Equal(t, []string{"glm-5*", "qwen4*"}, settings.CommonModelPrefixes)
+
+	common, commonModels, _, _, _ = readAdmin()
+	assert.Equal(t, "glm-5*|qwen4*", common)
+	assert.Equal(t, []string{"qwen4-max", "glm-5-4"}, commonModels)
+
+	// 新建套餐：只配置额外模型前缀，生效模型 = 通用 ∪ 额外，落库仍只存额外前缀。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPost, "/plans", map[string]any{"title": "Lite"}))
+	require.True(t, envelope.Success, envelope.Message)
+	var created CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &created))
+	planPath := "/plans/" + strconv.Itoa(created.Id)
+	body := validCodingPlanBody()
+	body["title"] = "Lite"
+	body["enabled"] = true
+	body["coding_model_prefixes"] = []string{"gpt-5-codex"}
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, planPath, body))
+	require.True(t, envelope.Success, envelope.Message)
+	var view CodingPlanAdminView
+	require.NoError(t, json.Unmarshal(envelope.Data, &view))
+	assert.Equal(t, []string{"gpt-5-codex"}, view.CodingModelPrefixes, "计划列只存额外前缀")
+	assert.Equal(t, []string{"qwen4-max", "gpt-5-codex", "glm-5-4"}, view.CodingModels, "管理视图展示生效模型")
+	assert.Equal(t, []string{"gpt-5-codex"}, view.CodingExtraModels)
+	// 再存一次且不传前缀：通用模型仍在，额外前缀保持不变。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, planPath, map[string]any{"subtitle": "lite"}))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &view))
+	assert.Equal(t, []string{"gpt-5-codex"}, view.CodingModelPrefixes)
+	assert.Equal(t, []string{"qwen4-max", "gpt-5-codex", "glm-5-4"}, view.CodingModels)
+
+	// 显式清空额外前缀：通用模型仍在，保存通过。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, planPath, map[string]any{"coding_model_prefixes": []string{}}))
+	require.True(t, envelope.Success, envelope.Message)
+	require.NoError(t, json.Unmarshal(envelope.Data, &view))
+	assert.Empty(t, view.CodingModelPrefixes)
+	assert.Equal(t, []string{"qwen4-max", "glm-5-4"}, view.CodingModels)
+	assert.Equal(t, []string{}, view.CodingExtraModels)
+	stored := reloadCodingPlan(t, created.Id)
+	assert.Equal(t, "[]", strings.TrimSpace(stored.CodingModelPrefixes))
+
+	// 公开落地页：通用模型、生效模型、额外模型与模型元数据。
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	t.Cleanup(func() { _ = model.SetCodingPlanEnabled(false) })
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, planPath, map[string]any{"coding_model_prefixes": []string{"gpt-5-codex"}}))
+	require.True(t, envelope.Success, envelope.Message)
+
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/public-plans", nil))
+	require.True(t, envelope.Success, envelope.Message)
+	var landing struct {
+		CommonModelPrefixes []string                         `json:"common_model_prefixes"`
+		CommonModels        []string                         `json:"common_models"`
+		ModelDetails        map[string]CodingPlanModelDetail `json:"model_details"`
+		Plans               []CodingPlanLandingView          `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &landing))
+	assert.Equal(t, []string{"glm-5*", "qwen4*"}, landing.CommonModelPrefixes)
+	assert.Equal(t, []string{"qwen4-max", "glm-5-4"}, landing.CommonModels)
+	require.Len(t, landing.Plans, 1)
+	assert.Equal(t, []string{"qwen4-max", "gpt-5-codex", "glm-5-4"}, landing.Plans[0].CodingModels)
+	assert.Equal(t, []string{"gpt-5-codex"}, landing.Plans[0].CodingExtraModels)
+	detail := landing.ModelDetails["qwen4-max"]
+	assert.Equal(t, "新一代旗舰模型", detail.Description)
+	assert.Equal(t, "Alibaba", detail.VendorName)
+	assert.Equal(t, "Qwen.Color", detail.Icon)
+
+	// 用户侧在售列表同样带额外模型列表（用于控制台预览与标记）。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/coding-plans", nil))
+	require.True(t, envelope.Success, envelope.Message)
+	var catalog struct {
+		Plans []CodingPlanPublicView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &catalog))
+	require.Len(t, catalog.Plans, 1)
+	assert.Equal(t, []string{"qwen4-max", "gpt-5-codex", "glm-5-4"}, catalog.Plans[0].CodingModels)
+	assert.Equal(t, []string{"gpt-5-codex"}, catalog.Plans[0].CodingExtraModels)
+
+	// 清空通用模型后，空额外前缀的计划保存被拒（至少一个前缀）。
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", map[string]any{
+		"common_model_prefixes": []string{},
+	}))
+	require.True(t, envelope.Success, envelope.Message)
+	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, planPath, map[string]any{"coding_model_prefixes": []string{}}))
+	require.False(t, envelope.Success)
+	assert.Contains(t, envelope.Message, "at least one model prefix is required")
+	assert.Equal(t, model.EncodeCodingStringList([]string{"gpt-5-codex"}), reloadCodingPlan(t, created.Id).CodingModelPrefixes, "校验失败不写库")
+}
+
+func TestCodingPlanCommonModelsDeriveSharedWhenUnconfigured(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.Vendor{}, &model.Channel{}, &model.Ability{}))
+	engine.GET("/public-plans", UserListPublicCodingPlans)
+	channel := &model.Channel{Name: "coding-pool", Key: "test-key", Status: common.ChannelStatusEnabled, Group: "coding"}
+	require.NoError(t, model.DB.Create(channel).Error)
+	for _, name := range []string{"qwen4-max", "gpt-5-codex", "glm-5-4"} {
+		require.NoError(t, model.DB.Create(&model.Ability{Group: "coding", Model: name, ChannelId: channel.Id, Enabled: true}).Error)
+	}
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	t.Cleanup(func() { _ = model.SetCodingPlanEnabled(false) })
+
+	// 两个在售套餐：通用未配置时，两者模型列表的交集视为通用模型，其余为各自额外模型。
+	makePlan := func(title string, prefixes []string, sort int) int {
+		t.Helper()
+		plan := &model.SubscriptionPlan{
+			Title:                  title,
+			PriceAmount:            10,
+			TotalAmount:            1000,
+			Enabled:                true,
+			CodingEnabled:          true,
+			CodingProtocols:        model.EncodeCodingStringList([]string{"/v1/messages"}),
+			CodingModelPrefixes:    model.EncodeCodingStringList(prefixes),
+			CodingWindow5hQuota:    100,
+			CodingWindowWeekQuota:  200,
+			CodingConcurrencyLimit: 1,
+			CodingTokenLimit:       1,
+			CodingVersion:          "v1",
+			SortOrder:              sort,
+			DurationUnit:           "month",
+			DurationValue:          1,
+		}
+		require.NoError(t, model.DB.Create(plan).Error)
+		return plan.Id
+	}
+	makePlan("Lite", []string{"qwen4*", "glm-5*"}, 2)
+	makePlan("Pro", []string{"qwen4*", "glm-5*", "gpt-5-codex"}, 1)
+
+	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/public-plans", nil))
+	require.True(t, envelope.Success, envelope.Message)
+	var landing struct {
+		CommonModels []string                `json:"common_models"`
+		Plans        []CodingPlanLandingView `json:"plans"`
+	}
+	require.NoError(t, json.Unmarshal(envelope.Data, &landing))
+	assert.Equal(t, []string{"qwen4-max", "glm-5-4"}, landing.CommonModels, "未配置通用模型时取在售套餐交集")
+	require.Len(t, landing.Plans, 2)
+	// 默认按 sort_order desc：Pro(1) 在前，Lite(2) 在后。
+	assert.Equal(t, "Lite", landing.Plans[0].Title)
+	assert.Equal(t, []string{}, landing.Plans[0].CodingExtraModels)
+	assert.Equal(t, "Pro", landing.Plans[1].Title)
+	assert.Equal(t, []string{"gpt-5-codex"}, landing.Plans[1].CodingExtraModels)
+}

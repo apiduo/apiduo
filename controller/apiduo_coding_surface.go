@@ -25,6 +25,7 @@ type CodingPlanLandingView struct {
 	CodingProtocols          []string `json:"coding_protocols"`
 	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
 	CodingModels             []string `json:"coding_models"`
+	CodingExtraModels        []string `json:"coding_extra_models"`
 	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
 	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
@@ -42,6 +43,9 @@ type CodingPlanLandingView struct {
 func UserListPublicCodingPlans(c *gin.Context) {
 	enabled := model.IsCodingPlanEnabled()
 	plans := make([]CodingPlanLandingView, 0)
+	commonPrefixes := []string{}
+	commonModels := []string{}
+	modelDetails := map[string]CodingPlanModelDetail{}
 	if enabled && operation_setting.IsPaymentComplianceConfirmed() {
 		var rows []model.SubscriptionPlan
 		if err := model.DB.Where("enabled = ? AND coding_enabled = ?", true, true).
@@ -51,7 +55,18 @@ func UserListPublicCodingPlans(c *gin.Context) {
 			return
 		}
 		catalog := codingPlanModelOptions()
-		for _, plan := range rows {
+		commonPrefixes = model.GetCodingPlanCommonModelPrefixes()
+		effectivePrefixes := make([][]string, len(rows))
+		planModels := make([][]string, len(rows))
+		listedModels := make([]string, 0, len(catalog))
+		for i, plan := range rows {
+			effectivePrefixes[i] = model.MergeCodingModelPrefixes(commonPrefixes, model.DecodeCodingStringList(plan.CodingModelPrefixes))
+			planModels[i] = codingPlanModelsForPrefixes(effectivePrefixes[i], catalog)
+			listedModels = append(listedModels, planModels[i]...)
+		}
+		commonModels = codingPlanCommonModelList(commonPrefixes, effectivePrefixes, catalog)
+		modelDetails = codingPlanModelDetails(listedModels)
+		for i, plan := range rows {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			plans = append(plans, CodingPlanLandingView{
@@ -64,7 +79,8 @@ func UserListPublicCodingPlans(c *gin.Context) {
 				SortOrder:                plan.SortOrder,
 				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
 				CodingModelPrefixes:      prefixes,
-				CodingModels:             codingPlanModelsForPrefixes(prefixes, catalog),
+				CodingModels:             planModels[i],
+				CodingExtraModels:        codingPlanExtraModels(planModels[i], commonModels),
 				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
 				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 				CodingWindowShortSeconds: shortSeconds,
@@ -80,9 +96,12 @@ func UserListPublicCodingPlans(c *gin.Context) {
 		}
 	}
 	common.ApiSuccess(c, gin.H{
-		"enabled":      enabled,
-		"display_name": model.GetCodingPlanDisplayName(),
-		"plans":        plans,
+		"enabled":               enabled,
+		"display_name":          model.GetCodingPlanDisplayName(),
+		"common_model_prefixes": commonPrefixes,
+		"common_models":         commonModels,
+		"model_details":         modelDetails,
+		"plans":                 plans,
 	})
 }
 

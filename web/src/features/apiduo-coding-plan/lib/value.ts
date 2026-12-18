@@ -18,14 +18,22 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 /**
- * 套餐「额度价值」派生：刷满整档月额度时，用户拿到的额度面值是月费的多少倍。
+ * 套餐「额度价值」倍率基准：1x 对应 10 元（展示币种）月额度面值。
  *
- * 只从配置数值计算（月额度 / 价格），不看档位名、排序或标题，任意新增档位自动生效。
- * 价格与额度都是同一套 USD 量纲：额度先按站点 QuotaPerUnit 还原为 USD 再与价格相比；
- * 展示币种如何换算不影响倍数（两边同比例缩放）。
+ * 倍率按「月额度面值 / 10」计算，与套餐价格无关——同一档月额度无论定价多少
+ * 都显示同一个倍率（价格差异由「省 XX%」折扣百分比体现）。
+ */
+export const CODING_PLAN_VALUE_UNIT = 10
+
+/**
+ * 套餐「额度价值」派生：月额度按固定基准（10 额度 = 1x）折算的倍率，以及相对月费的折扣。
+ *
+ * 只从配置数值计算，不看档位名、排序或标题，任意新增档位自动生效。
+ * 月额度先按站点 QuotaPerUnit 还原为 USD 量纲后再除以基准，不随展示币种换算漂移；
+ * 折扣百分比仍按「月费 / 月额度面值」计算。
  */
 export type CodingPlanValue = {
-  /** 额度面值 / 月费，例如 2.02 表示花 ¥9.9 拿 ¥20 额度。 */
+  /** 月额度面值 / 10，例如月额度 ¥2,000 得 200。 */
   multiplier: number
   /** 刷满时省下的金额（USD 量纲，交给 money.formatPrice 按展示币种输出）。 */
   savingsUSD: number
@@ -41,7 +49,7 @@ export function resolveCodingPlanValue(
   if (!Number.isFinite(plan.total_amount) || plan.total_amount <= 0) return null
   if (!Number.isFinite(quotaPerUnit) || quotaPerUnit <= 0) return null
   const quotaUSD = plan.total_amount / quotaPerUnit
-  const multiplier = quotaUSD / plan.price_amount
+  const multiplier = quotaUSD / CODING_PLAN_VALUE_UNIT
   const savingsUSD = Math.max(quotaUSD - plan.price_amount, 0)
   const savingsPercent = Math.max(
     0,
@@ -60,8 +68,8 @@ export function formatCodingPlanMultiplier(multiplier: number): string {
 /**
  * 在所有在售档位里挑出额度倍率最高的一档（用于「最超值」角标）。
  *
- * 仅在倍率 ≥ 1（确有折扣）、至少两档可比且最高档严格大于其余档位时返回 id；
- * 并列或数据异常返回 null，避免把角标发给说不清谁更好的套餐。
+ * 仅在任何有效折扣（倍率 ≥ 1 且价格低于额度面值）、至少两档可比且最高档严格
+ * 大于其余档位时返回 id；并列或数据异常返回 null，避免把角标发给说不清谁更好的套餐。
  */
 export function pickBestValuePlanId(
   plans: ReadonlyArray<{
@@ -78,7 +86,7 @@ export function pickBestValuePlanId(
   let qualifying = 0
   for (const plan of plans) {
     const value = resolveCodingPlanValue(plan, quotaPerUnit)
-    if (!value || value.multiplier < 1) continue
+    if (!value || value.multiplier < 1 || value.savingsUSD <= 0) continue
     qualifying++
     if (value.multiplier > best) {
       if (bestId !== null) runnerUp = Math.max(runnerUp, best)

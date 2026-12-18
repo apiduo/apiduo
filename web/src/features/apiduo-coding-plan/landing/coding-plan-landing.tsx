@@ -20,7 +20,9 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
   Check,
+  ChevronDown,
   CreditCard,
+  Network,
   RefreshCw,
   ShieldCheck,
   Zap,
@@ -29,6 +31,8 @@ import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { getLobeIcon } from '@/lib/lobe-icon'
+import { resolveModelProvider } from '@/lib/model-provider'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -43,22 +47,28 @@ import {
   formatCodingShortWindowExemption,
 } from '../lib/format'
 import {
+  MODEL_CATEGORY_ORDER,
+  MODEL_SHOWCASE_PREVIEW_LIMIT,
+  modelCategoryOf,
   PLAN_MODEL_PREVIEW_LIMIT,
   planDisplayModels,
   planModelPreview,
+  uniqueModels,
+  type CodingPlanModelCategory,
 } from '../lib/models'
-import { groupCodingPlanOffers } from '../lib/promo'
+import { groupCodingPlanOffers, promoBaseTitle } from '../lib/promo'
 import {
   codingPlanPath,
   useCodingPublicOrigin,
   useCodingSurface,
 } from '../lib/surface'
+import { isTeamPackPlan } from '../lib/team-pack'
 import {
   formatCodingPlanMultiplier,
   pickBestValuePlanId,
   resolveCodingPlanValue,
 } from '../lib/value'
-import type { CodingPlanLandingPlan } from '../types'
+import type { CodingPlanLandingPlan, CodingPlanModelDetail } from '../types'
 
 import './coding-plan-landing.css'
 
@@ -117,40 +127,215 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
   )
 }
 
+function PlanModelTags(props: {
+  plan: CodingPlanLandingPlan
+  commonModels?: string[]
+}) {
+  const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const models = planDisplayModels(props.plan)
+  const visibleModels = expanded
+    ? models
+    : planModelPreview(props.plan, PLAN_MODEL_PREVIEW_LIMIT)
+  const hiddenModelCount = models.length - visibleModels.length
+  const commonSet =
+    props.commonModels && props.commonModels.length > 0
+      ? new Set(props.commonModels)
+      : null
+  return (
+    <div className='cpl-tags'>
+      {visibleModels.map((model) => (
+        <span
+          key={model}
+          className={
+            commonSet && !commonSet.has(model)
+              ? 'cpl-tag cpl-tag--extra'
+              : 'cpl-tag'
+          }
+        >
+          {model}
+        </span>
+      ))}
+      {hiddenModelCount > 0 ? (
+        <button
+          type='button'
+          className='cpl-tag cpl-tag--more'
+          aria-expanded={expanded}
+          onClick={() => setExpanded(true)}
+        >
+          {t('+{{count}} more', { count: hiddenModelCount })}
+        </button>
+      ) : null}
+      {expanded && models.length > PLAN_MODEL_PREVIEW_LIMIT ? (
+        <button
+          type='button'
+          className='cpl-tag cpl-tag--more'
+          aria-expanded={expanded}
+          onClick={() => setExpanded(false)}
+        >
+          {t('Collapse')}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+const EMPTY_MODEL_DETAILS: Record<string, CodingPlanModelDetail> = {}
+
+const MODEL_CATEGORY_LABELS: Record<CodingPlanModelCategory, string> = {
+  language: 'Language models',
+  embedding: 'Embedding models',
+  vision: 'Vision models',
+  speech: 'Speech models',
+}
+
+function ModelShowcase(props: {
+  commonModels: string[]
+  extraModels: string[]
+  details: Record<string, CodingPlanModelDetail>
+}) {
+  const { t } = useTranslation()
+  const [selectedCategory, setSelectedCategory] =
+    useState<CodingPlanModelCategory | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const extraSet = new Set(props.extraModels)
+  const models = uniqueModels([...props.commonModels, ...props.extraModels])
+  const categories = MODEL_CATEGORY_ORDER.map((category) => ({
+    category,
+    models: models.filter(
+      (name) => modelCategoryOf(name, props.details[name]) === category
+    ),
+  })).filter((group) => group.models.length > 0)
+  const active =
+    categories.find((group) => group.category === selectedCategory) ??
+    categories[0] ??
+    null
+  const activeModels = active ? active.models : []
+  const visibleModels = expanded
+    ? activeModels
+    : activeModels.slice(0, MODEL_SHOWCASE_PREVIEW_LIMIT)
+
+  if (!active) {
+    return (
+      <div className='cpl-state'>{t('Plans are not on sale right now.')}</div>
+    )
+  }
+
+  return (
+    <div className='cpl-models'>
+      <div className='cpl-model-tabs' role='tablist'>
+        {categories.map((group) => {
+          const selected = group.category === active.category
+          return (
+            <button
+              key={group.category}
+              type='button'
+              role='tab'
+              aria-selected={selected}
+              className={`cpl-model-tab${selected ? ' cpl-model-tab--active' : ''}`}
+              onClick={() => {
+                setSelectedCategory(group.category)
+                setExpanded(false)
+              }}
+            >
+              {t(MODEL_CATEGORY_LABELS[group.category])}
+            </button>
+          )
+        })}
+      </div>
+      <div className='cpl-model-grid'>
+        {visibleModels.map((name) => {
+          const detail = props.details[name]
+          const provider = resolveModelProvider(name)
+          const icon = detail?.icon || provider?.icon
+          const isExtra = extraSet.has(name)
+          const description =
+            detail?.description ||
+            (isExtra
+              ? t(
+                  'Included in higher-tier plans. Usage counts against your plan quota.'
+                )
+              : t(
+                  'Included in every plan. Usage counts against your plan quota.'
+                ))
+          return (
+            <div key={name} className='cpl-model-card'>
+              <span className='cpl-model-icon' aria-hidden='true'>
+                {icon ? (
+                  getLobeIcon(icon, 22)
+                ) : (
+                  <span className='cpl-model-initial'>
+                    {name.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+              </span>
+              <div className='cpl-model-body'>
+                <div className='cpl-model-head'>
+                  <span className='cpl-model-name'>{name}</span>
+                  {isExtra ? (
+                    <span className='cpl-model-badge'>
+                      {t('Higher-tier extra')}
+                    </span>
+                  ) : null}
+                </div>
+                <p className='cpl-model-desc' title={description}>
+                  {description}
+                </p>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {active.models.length > MODEL_SHOWCASE_PREVIEW_LIMIT ? (
+        <button
+          type='button'
+          className='cpl-model-more'
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? t('Collapse') : t('Show all models')}
+          <ChevronDown
+            size={14}
+            aria-hidden='true'
+            className={expanded ? 'cpl-model-more-icon--open' : undefined}
+          />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 function PlanCard(props: {
   plan: CodingPlanLandingPlan
   promo?: CodingPlanLandingPlan
+  promoTag?: boolean
   featured: boolean
   best: boolean
   ctaHref: string
+  commonModels?: string[]
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
   const { plan, promo, featured, best } = props
   const offerPlan = promo ?? plan
+  const showPromoTag = Boolean(promo) || Boolean(props.promoTag)
   const shortWindowSeconds = plan.coding_window_short_seconds
   const longWindowSeconds = plan.coding_window_long_seconds
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
-  const models = planDisplayModels(plan)
-  const [modelsExpanded, setModelsExpanded] = useState(false)
-  const visibleModels = modelsExpanded
-    ? models
-    : planModelPreview(plan, PLAN_MODEL_PREVIEW_LIMIT)
-  const hiddenModelCount = models.length - visibleModels.length
   const subtitle = promo?.subtitle || plan.subtitle
 
   return (
     <div
       className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}${promo ? ' cpl-plan--promo' : ''}`}
     >
-      {featured || best || promo ? (
+      {featured || best || showPromoTag ? (
         <div className='cpl-plan-tags'>
           {featured ? (
             <div className='cpl-plan-tag'>{t('Most popular')}</div>
           ) : null}
-          {promo ? (
+          {showPromoTag ? (
             <div className='cpl-plan-tag cpl-plan-tag--promo'>
               {t('First-month offer')}
             </div>
@@ -254,33 +439,7 @@ function PlanCard(props: {
         </ul>
         <div className='cpl-plan-group'>
           <span>{t('Models')}</span>
-          <div className='cpl-tags'>
-            {visibleModels.map((model) => (
-              <span key={model} className='cpl-tag'>
-                {model}
-              </span>
-            ))}
-            {hiddenModelCount > 0 ? (
-              <button
-                type='button'
-                className='cpl-tag cpl-tag--more'
-                aria-expanded={modelsExpanded}
-                onClick={() => setModelsExpanded(true)}
-              >
-                {t('+{{count}} more', { count: hiddenModelCount })}
-              </button>
-            ) : null}
-            {modelsExpanded && models.length > PLAN_MODEL_PREVIEW_LIMIT ? (
-              <button
-                type='button'
-                className='cpl-tag cpl-tag--more'
-                aria-expanded={modelsExpanded}
-                onClick={() => setModelsExpanded(false)}
-              >
-                {t('Collapse')}
-              </button>
-            ) : null}
-          </div>
+          <PlanModelTags plan={plan} commonModels={props.commonModels} />
         </div>
         <div className='cpl-plan-cta'>
           <a
@@ -291,6 +450,156 @@ function PlanCard(props: {
           </a>
         </div>
       </div>
+    </div>
+  )
+}
+
+function TeamPackCard(props: {
+  plan: CodingPlanLandingPlan
+  promo?: CodingPlanLandingPlan
+  best: boolean
+  ctaHref: string
+  commonModels?: string[]
+}) {
+  const { t } = useTranslation()
+  const money = useCodingPlanMoney()
+  const { plan, promo, best } = props
+  const offerPlan = promo ?? plan
+  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
+  const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
+  const showValue = value !== null && value.multiplier >= 1
+  const subtitle = promo?.subtitle || plan.subtitle
+  const models = planDisplayModels(plan)
+  const features = [
+    {
+      title: t('Shared by the team'),
+      desc: t('Team members share one quota pool and draw from it as needed.'),
+    },
+    {
+      title: t('Flexible usage'),
+      desc: t('No fixed seats to assign, so quota is never left idle.'),
+    },
+    {
+      title: t('Centralized management'),
+      desc: t(
+        'One owner buys once and manages quota, tokens and usage in one place.'
+      ),
+    },
+    {
+      title: t('Quick onboarding'),
+      desc: t(
+        'Create team tokens right after purchase and connect your tools.'
+      ),
+    },
+  ]
+
+  return (
+    <div className='cpl-team'>
+      <div className='cpl-team-main'>
+        <div className='cpl-team-info'>
+          <div className='cpl-team-head'>
+            <h3 className='cpl-team-name'>
+              {plan.title} {t('Shared Pack')}
+            </h3>
+            {promo ? (
+              <span className='cpl-plan-tag cpl-plan-tag--promo'>
+                {t('First-month offer')}
+              </span>
+            ) : null}
+            {best ? (
+              <span className='cpl-plan-tag cpl-plan-tag--best'>
+                {t('Best value')}
+              </span>
+            ) : null}
+          </div>
+          {subtitle ? <p className='cpl-team-sub'>{subtitle}</p> : null}
+          <div className='cpl-team-price'>
+            <span className='cpl-price-num'>
+              {money.formatPrice(offerPlan.price_amount)}
+            </span>
+            {promo ? (
+              <s className='cpl-price-orig'>
+                {money.formatPrice(plan.price_amount)}
+              </s>
+            ) : null}
+            <span className='cpl-price-per'>
+              / {formatCodingPlanDuration(plan, t)}
+            </span>
+            {showValue && value ? (
+              <span className='cpl-team-mult'>
+                ×{formatCodingPlanMultiplier(value.multiplier)}
+              </span>
+            ) : null}
+            {showValue && value && value.savingsPercent > 0 ? (
+              <span className='cpl-value-save'>
+                {t('Save {{percent}}%', { percent: value.savingsPercent })}
+              </span>
+            ) : null}
+          </div>
+          <p className='cpl-team-meta'>
+            <span>
+              {t('Monthly quota')}:{' '}
+              <b>{money.formatQuota(plan.total_amount)}</b>
+            </span>
+            {shortWindowExemption !== null ? (
+              <span>{shortWindowExemption}</span>
+            ) : (
+              <span>
+                {t('Short window quota')} (
+                {formatCodingWindowDuration(
+                  plan.coding_window_short_seconds,
+                  t
+                )}
+                ): <b>{money.formatQuota(plan.coding_window_5h_quota)}</b>
+              </span>
+            )}
+            <span>
+              {t('Concurrency limit')}: <b>{plan.coding_concurrency_limit}</b>
+            </span>
+          </p>
+          <div className='cpl-team-cta'>
+            <a href={props.ctaHref} className='cpl-btn cpl-btn-solid'>
+              {t('Subscribe Now')}
+            </a>
+          </div>
+        </div>
+        <div className='cpl-team-art' aria-hidden='true'>
+          <svg
+            className='cpl-team-lines'
+            viewBox='0 0 260 150'
+            fill='none'
+            preserveAspectRatio='none'
+          >
+            <path d='M52 75 H78 C96 75 96 21 114 21' />
+            <path d='M52 75 H132' />
+            <path d='M52 75 H78 C96 75 96 127 114 127' />
+            <circle cx='78' cy='75' r='3' />
+          </svg>
+          <span className='cpl-team-hub'>
+            <Network size={22} />
+          </span>
+          <span className='cpl-team-node'>Members</span>
+          <span className='cpl-team-node cpl-team-node--primary'>MEMBERS</span>
+          <span className='cpl-team-node cpl-team-node--end'>Management</span>
+        </div>
+      </div>
+      <ul className='cpl-team-feats'>
+        {features.map((feature) => (
+          <li key={feature.title}>
+            <span className='cpl-team-feat-title'>
+              <Check aria-hidden='true' />
+              {feature.title}
+            </span>
+            <p>{feature.desc}</p>
+          </li>
+        ))}
+      </ul>
+      {models.length > 0 ? (
+        <div className='cpl-team-models'>
+          <span>{t('Models')}</span>
+          <PlanModelTags plan={plan} commonModels={props.commonModels} />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -323,14 +632,35 @@ export function CodingPlanLanding() {
     ? consolePath
     : `/sign-in?redirect=${encodeURIComponent(consolePath)}`
   const offerGroups = groupCodingPlanOffers(plans)
-  const featuredIndex = offerGroups.length > 1 ? 1 : -1
+  const regularGroups = offerGroups.filter(
+    (group) => !isTeamPackPlan(group.base)
+  )
+  // 主档位（不含独立首月特价 SKU）排前：第一排固定为 4 个主力套餐
+  // （Lite / Pro / Max / Ultra 等），独立首月特价档紧随其后，Team 共享包横幅垫底。
+  const primaryGroups = regularGroups.filter(
+    (group) => promoBaseTitle(group.base.title) === null
+  )
+  const promoGroups = regularGroups.filter(
+    (group) => promoBaseTitle(group.base.title) !== null
+  )
+  const teamGroups = offerGroups.filter((group) => isTeamPackPlan(group.base))
+  const featuredIndex = primaryGroups.length > 1 ? 1 : -1
   const bestValueId = pickBestValuePlanId(
     offerGroups.map((group) => group.base),
     money.quotaPerUnit
   )
-  const modelWall = [
-    ...new Set(plans.flatMap((plan) => planDisplayModels(plan))),
-  ]
+  const modelDetails = catalogQuery.data?.model_details ?? EMPTY_MODEL_DETAILS
+  const configuredCommonModels = catalogQuery.data?.common_models ?? []
+  const planModelUnion = uniqueModels(
+    plans.flatMap((plan) => planDisplayModels(plan))
+  )
+  const showcaseCommonModels =
+    configuredCommonModels.length > 0
+      ? uniqueModels(configuredCommonModels)
+      : planModelUnion
+  const showcaseExtraModels = uniqueModels(
+    plans.flatMap((plan) => plan.coding_extra_models ?? [])
+  ).filter((name) => !showcaseCommonModels.includes(name))
   const baseV1 = `${publicOrigin.replace(/\/+$/, '')}/v1`
 
   let pricingContent: ReactNode
@@ -353,7 +683,7 @@ export function CodingPlanLanding() {
   } else if (enabled && plans.length > 0) {
     pricingContent = (
       <div className='cpl-plans'>
-        {offerGroups.map((group, index) => (
+        {primaryGroups.map((group, index) => (
           <PlanCard
             key={group.base.id}
             plan={group.base}
@@ -361,6 +691,29 @@ export function CodingPlanLanding() {
             featured={index === featuredIndex}
             best={group.base.id === bestValueId}
             ctaHref={ctaHref}
+            commonModels={showcaseCommonModels}
+          />
+        ))}
+        {promoGroups.map((group) => (
+          <PlanCard
+            key={group.base.id}
+            plan={group.base}
+            promo={group.promo}
+            promoTag
+            featured={false}
+            best={group.base.id === bestValueId}
+            ctaHref={ctaHref}
+            commonModels={showcaseCommonModels}
+          />
+        ))}
+        {teamGroups.map((group) => (
+          <TeamPackCard
+            key={group.base.id}
+            plan={group.base}
+            promo={group.promo}
+            best={group.base.id === bestValueId}
+            ctaHref={ctaHref}
+            commonModels={showcaseCommonModels}
           />
         ))}
       </div>
@@ -461,28 +814,21 @@ export function CodingPlanLanding() {
 
         <section className='cpl-sec' id='models'>
           <div className='cpl-sec-label'>Models</div>
-          <h2>{t('Allowlisted models, one endpoint')}</h2>
+          <h2>
+            {t('Buy {{name}} and enjoy mainstream and multimodal models', {
+              name: displayName,
+            })}
+          </h2>
           <p className='cpl-sec-sub'>
             {t(
-              'The allowlist is snapshotted into each subscription at purchase time: editing a plan later only affects new purchases. Requests outside the allowlist never consume your plan quota.'
+              'Common models work in every plan. Higher-tier plans can add extra models on top; the allowlist is snapshotted into each subscription at purchase time.'
             )}
           </p>
-          {modelWall.length > 0 ? (
-            <div
-              className='cpl-tools-row'
-              style={{ justifyContent: 'flex-start' }}
-            >
-              {modelWall.map((model) => (
-                <span key={model} className='cpl-tag'>
-                  {model}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <div className='cpl-state'>
-              {t('Plans are not on sale right now.')}
-            </div>
-          )}
+          <ModelShowcase
+            commonModels={showcaseCommonModels}
+            extraModels={showcaseExtraModels}
+            details={modelDetails}
+          />
         </section>
 
         <section className='cpl-sec'>

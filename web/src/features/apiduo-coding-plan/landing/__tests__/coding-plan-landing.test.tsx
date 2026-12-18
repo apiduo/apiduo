@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -138,7 +138,7 @@ describe('CodingPlanLanding', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('$59')).toBeInTheDocument()
     expect(screen.getByText('$100')).toBeInTheDocument()
-    expect(screen.getByText('×3.7')).toBeInTheDocument()
+    expect(screen.getByText('×22.0')).toBeInTheDocument()
   })
 
   it('shows the derived quota value multiplier and tags the best-value tier', async () => {
@@ -162,10 +162,64 @@ describe('CodingPlanLanding', () => {
     )
 
     expect(await screen.findByText('×2.0')).toBeInTheDocument()
-    expect(screen.getByText('×5.0')).toBeInTheDocument()
+    expect(screen.getByText('×500')).toBeInTheDocument()
     expect(screen.getByText('Save 51%')).toBeInTheDocument()
     expect(screen.getByText('Save 80%')).toBeInTheDocument()
     expect(screen.getByText('Best value')).toBeInTheDocument()
+  })
+
+  it('renders a Team plan as a full-width shared-pack banner after the personal cards', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            id: 1,
+            title: 'Lite',
+            price_amount: 9.9,
+            total_amount: 10000000,
+          }),
+          makePlan({
+            id: 2,
+            title: 'Pro',
+            price_amount: 160,
+            total_amount: 200000000,
+          }),
+          makePlan({
+            id: 3,
+            title: 'Team',
+            subtitle: '共享额度池 · 多成员并行',
+            price_amount: 1000,
+            total_amount: 2500000000,
+          }),
+        ],
+      })
+    )
+
+    const heading = await screen.findByRole('heading', {
+      name: 'Team Shared Pack',
+    })
+    const banner = heading.closest('.cpl-team') as HTMLElement | null
+    expect(banner).not.toBeNull()
+    expect(banner).toHaveTextContent('共享额度池 · 多成员并行')
+    for (const feature of [
+      'Shared by the team',
+      'Flexible usage',
+      'Centralized management',
+      'Quick onboarding',
+    ]) {
+      expect(
+        within(banner as HTMLElement).getByText(feature)
+      ).toBeInTheDocument()
+    }
+    expect(banner?.querySelector('.cpl-team-cta a')).toHaveAttribute(
+      'href',
+      '/sign-in?redirect=%2Fcoding-plan%2Fconsole'
+    )
+
+    const grid = banner?.parentElement as HTMLElement
+    expect(grid).toHaveClass('cpl-plans')
+    expect(grid.querySelectorAll('.cpl-plan')).toHaveLength(2)
+    expect(grid.lastElementChild).toHaveClass('cpl-team')
   })
 
   it('skips the quota value panel when a plan has no real discount', async () => {
@@ -279,15 +333,95 @@ describe('CodingPlanLanding', () => {
       })
     )
     expect((await screen.findAllByText('glm-5-4')).length).toBeGreaterThan(0)
-    // 模型墙汇总所有套餐模型；被折叠的模型在展开前只出现在模型墙（1 处）。
-    expect(screen.getAllByText('qwen3.7-plus')).toHaveLength(2)
-    expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(1)
+    expect(screen.getAllByText('qwen3.7-plus').length).toBeGreaterThan(1)
+    // 模型卡片默认折叠到 6 张，第 7 个模型（组合内显示在前）不出现。
+    expect(screen.queryAllByText('qwen3.8-flash-agent')).toHaveLength(0)
     expect(screen.queryAllByText('qwen3*')).toHaveLength(0)
 
-    await user.click(screen.getByRole('button', { name: '+1 more' }))
-    expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(2)
-    await user.click(screen.getByRole('button', { name: 'Collapse' }))
+    await user.click(screen.getByRole('button', { name: 'Show all models' }))
     expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Collapse' }))
+    expect(screen.queryAllByText('qwen3.8-flash-agent')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: '+1 more' }))
+    expect(screen.getAllByText('qwen3.8-flash-agent')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Collapse' }))
+    expect(screen.queryAllByText('qwen3.8-flash-agent')).toHaveLength(0)
+  })
+
+  it('shows common model cards with details and marks higher-tier extra models', async () => {
+    renderLanding(
+      makePayload({
+        common_models: ['qwen3.8-max', 'glm-5-4'],
+        model_details: {
+          'qwen3.8-max': {
+            description: '旗舰推理模型，开源权重。',
+            capabilities: ['reasoning'],
+          },
+        },
+        plans: [
+          makePlan({
+            coding_model_prefixes: ['gpt-5-codex'],
+            coding_models: ['qwen3.8-max', 'glm-5-4', 'gpt-5-codex'],
+            coding_extra_models: ['gpt-5-codex'],
+          }),
+        ],
+      })
+    )
+
+    expect(
+      await screen.findByText('旗舰推理模型，开源权重。')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Buy Token Plan and enjoy mainstream and multimodal models'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: 'Language models' })
+    ).toHaveAttribute('aria-selected', 'true')
+    // 全部模型都没有多模态元数据，只显示非空的语言模型页签。
+    expect(
+      screen.queryByRole('tab', { name: 'Vision models' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('旗舰推理模型，开源权重。')).toBeInTheDocument()
+    expect(
+      screen.getAllByText(
+        'Included in every plan. Usage counts against your plan quota.'
+      ).length
+    ).toBeGreaterThan(0)
+    const extraCards = screen.getAllByText('gpt-5-codex')
+    expect(extraCards.length).toBeGreaterThan(0)
+    expect(screen.getByText('Higher-tier extra')).toBeInTheDocument()
+    // 3 个模型都在预览上限内，不显示展开按钮。
+    expect(
+      screen.queryByRole('button', { name: 'Show all models' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('puts Lite, Pro, Max and Ultra first and standalone first-month promo cards after them', async () => {
+    const { container } = renderLanding(
+      makePayload({
+        plans: [
+          makePlan({ id: 4, title: 'Lite', sort_order: 40 }),
+          makePlan({ id: 11, title: 'Starter 首月特价', sort_order: 25 }),
+          makePlan({ id: 7, title: 'Pro', sort_order: 20 }),
+          makePlan({ id: 8, title: 'Max', sort_order: 10 }),
+          makePlan({ id: 15, title: 'Ultra', sort_order: 0 }),
+        ],
+      })
+    )
+
+    await screen.findByText('Ultra')
+    const cards = [...container.querySelectorAll('.cpl-plan')]
+    expect(
+      cards.map((card) => card.querySelector('.cpl-plan-name')?.textContent)
+    ).toEqual(['Lite', 'Pro', 'Max', 'Ultra', 'Starter 首月特价'])
+    const promoCard = cards[4] as HTMLElement
+    expect(within(promoCard).getByText('First-month offer')).toBeInTheDocument()
+    expect(
+      within(cards[0] as HTMLElement).queryByText('First-month offer')
+    ).not.toBeInTheDocument()
   })
 
   it('shows a not-on-sale state when the catalog is disabled', async () => {

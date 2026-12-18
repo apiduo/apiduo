@@ -18,7 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
-import { planDisplayModels, planModelPreview } from '../models'
+import {
+  modelCategoryOf,
+  planDisplayModels,
+  planModelPreview,
+  uniqueModels,
+} from '../models'
 
 describe('planDisplayModels', () => {
   it('prefers resolved model names when the server resolved them', () => {
@@ -76,5 +81,38 @@ describe('planModelPreview', () => {
         6
       )
     ).toEqual(['qwen3.8-max', 'glm-5-4'])
+  })
+})
+
+describe('modelCategoryOf', () => {
+  it('defaults to language when metadata is missing', () => {
+    expect(modelCategoryOf('glm-5-4')).toBe('language')
+    expect(modelCategoryOf('qwen3.5-omni-plus', {})).toBe('language')
+  })
+
+  it('derives embedding, vision and speech categories from capabilities, modalities or names', () => {
+    expect(
+      modelCategoryOf('qwen-embedding-4', { capabilities: ['embedding'] })
+    ).toBe('embedding')
+    expect(modelCategoryOf('bge-rerank-v3')).toBe('embedding')
+    expect(
+      modelCategoryOf('qwen-vl-max', { input_modalities: ['text', 'image'] })
+    ).toBe('vision')
+    expect(modelCategoryOf('glm-5-vision', { capabilities: ['vision'] })).toBe(
+      'vision'
+    )
+    expect(modelCategoryOf('cosyvoice', { output_modalities: ['audio'] })).toBe(
+      'speech'
+    )
+    expect(modelCategoryOf('whisper-large-v3')).toBe('speech')
+  })
+})
+
+describe('uniqueModels', () => {
+  it('dedupes names, trims whitespace and keeps insertion order', () => {
+    expect(uniqueModels([' glm-5-4 ', 'qwen4-max', 'glm-5-4', ''])).toEqual([
+      'glm-5-4',
+      'qwen4-max',
+    ])
   })
 })
