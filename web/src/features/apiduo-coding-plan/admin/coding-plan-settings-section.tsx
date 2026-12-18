@@ -26,7 +26,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
@@ -57,7 +56,6 @@ import {
 } from '../lib/currency'
 import {
   DURATION_UNITS,
-  FALLBACK_PROTOCOL_OPTIONS,
   MAX_MODEL_PREFIX_LENGTH,
   MAX_MODEL_PREFIXES,
   WINDOW_UNITS,
@@ -448,17 +446,6 @@ export function CodingPlanSettingsSection() {
       .map((issue) => t(issue.key))
   const invalid = (field: CodingPlanDraftField) =>
     issues.some((issue) => issue.field === field)
-
-  const protocolOptions = useMemo(() => {
-    const base =
-      data?.protocol_options && data.protocol_options.length > 0
-        ? data.protocol_options
-        : FALLBACK_PROTOCOL_OPTIONS
-    const extras = (draft?.protocols ?? []).filter(
-      (protocol) => !base.includes(protocol)
-    )
-    return [...base, ...extras]
-  }, [data?.protocol_options, draft?.protocols])
 
   const modelOptions = data?.model_options ?? NO_MODEL_OPTIONS
   const activePrefixes = draft ? parseModelPrefixes(draft.prefixesText) : []
@@ -1108,7 +1095,7 @@ export function CodingPlanSettingsSection() {
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <p className='text-muted-foreground max-w-prose text-sm'>
             {t(
-              'Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
+              'Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
             )}
           </p>
           <Button
@@ -1521,68 +1508,6 @@ export function CodingPlanSettingsSection() {
                     />
                   </div>
                 </div>
-              </div>
-
-              <div className='space-y-2'>
-                <Label>{t('Protocol allowlist')}</Label>
-                <p className='text-muted-foreground text-sm'>
-                  {t(
-                    'Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.'
-                  )}
-                </p>
-                <div className='flex flex-wrap gap-4'>
-                  {protocolOptions.map((protocol) => {
-                    const checked = draft.protocols.includes(protocol)
-                    return (
-                      <label
-                        key={protocol}
-                        className='flex items-center gap-2 text-sm'
-                      >
-                        <Checkbox
-                          aria-invalid={invalid('protocols')}
-                          aria-describedby={
-                            invalid('protocols')
-                              ? 'coding-plan-protocols-error'
-                              : undefined
-                          }
-                          checked={checked}
-                          onCheckedChange={(nextChecked) => {
-                            const next = nextChecked
-                              ? [...draft.protocols, protocol]
-                              : draft.protocols.filter(
-                                  (item) => item !== protocol
-                                )
-                            patchDraft({
-                              protocols: protocolOptions.filter((item) =>
-                                next.includes(item)
-                              ),
-                            })
-                          }}
-                        />
-                        <span className='font-mono text-xs'>{protocol}</span>
-                        {protocol === '/v1/messages' ? (
-                          <span className='text-muted-foreground text-xs'>
-                            {t('Claude Code (Anthropic Messages)')}
-                          </span>
-                        ) : null}
-                        {protocol === '/v1/responses' ? (
-                          <span className='text-muted-foreground text-xs'>
-                            {t('Codex CLI (OpenAI Responses)')}
-                          </span>
-                        ) : null}
-                        {protocol === '/v1/chat/completions' ? (
-                          <span className='text-muted-foreground text-xs'>
-                            {t('OpenAI-compatible tools (Chat Completions)')}
-                          </span>
-                        ) : null}
-                      </label>
-                    )
-                  })}
-                </div>
-                <FieldErrors
-                  id='coding-plan-protocols-error'
-                  errors={fieldErrors('protocols')}
-                />
               </div>
 
               <div className='space-y-2'>

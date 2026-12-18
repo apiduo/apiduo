@@ -124,7 +124,6 @@ describe('coding plan draft helpers', () => {
       enabled: true,
       sort_order: 0,
       coding_enabled: true,
-      coding_protocols: ['/v1/messages', '/v1/responses'],
       coding_model_prefixes: ['claude-sonnet-*', 'codex*'],
       coding_window_5h_quota: 6000000,
       coding_window_week_quota: 22500000,
@@ -169,9 +168,6 @@ describe('coding plan draft helpers', () => {
   it('rejects invalid coding fields only while enabled', () => {
     const base = draftFromPlan(plan())
 
-    expect(validateCodingPlanDraft({ ...base, protocols: [] })).toContain(
-      'At least one coding protocol is required'
-    )
     expect(
       validateCodingPlanDraft({ ...base, prefixesText: ' \n ' })
     ).toContain('At least one model prefix is required')
@@ -201,7 +197,6 @@ describe('coding plan draft helpers', () => {
       ...base,
       enabled: false,
       codingEnabled: false,
-      protocols: [],
       prefixesText: '',
       window5hQuota: '0',
       windowWeekQuota: '0',

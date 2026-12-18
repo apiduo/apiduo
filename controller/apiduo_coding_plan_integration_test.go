@@ -205,7 +205,8 @@ func TestCodingPlanRetireAndPurchaseDatabaseMatrix(t *testing.T) {
 			statusPath := "/subscription/admin/plans/" + codingPlanID(incomplete.Id)
 			envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPatch, statusPath, map[string]any{"enabled": true}))
 			assert.False(t, envelope.Success)
-			assert.Contains(t, envelope.Message, "at least one coding protocol is required")
+			// 协议由网关决定后，缺失的必填项首先是模型白名单。
+			assert.Contains(t, envelope.Message, "at least one model prefix is required")
 
 			// 编辑 Coding 计划同样校验：0 价、0 月额度、周窗口超月额度都被拒绝。
 			editPath := "/subscription/admin/plans/" + codingPlanID(coding.Id)

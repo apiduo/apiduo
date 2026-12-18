@@ -195,7 +195,8 @@ func TestAdminUpdateCodingPlanNormalizesAndForcesWalletOff(t *testing.T) {
 	require.NoError(t, model.DB.Create(plan).Error)
 
 	body := validCodingPlanBody()
-	body["coding_protocols"] = []string{"/v1/messages", " /v1/messages ", "/v1/responses"}
+	// 协议由网关决定：请求里旧的 coding_protocols 字段（哪怕含非法值）一律忽略。
+	body["coding_protocols"] = []string{"/v1/messages", "/v1/embeddings"}
 	body["coding_model_prefixes"] = []string{" Claude-Sonnet-* ", "claude-sonnet-*", "codex*", ""}
 
 	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/plans/"+codingPlanID(plan.Id), body))
@@ -204,7 +205,7 @@ func TestAdminUpdateCodingPlanNormalizesAndForcesWalletOff(t *testing.T) {
 	var view CodingPlanAdminView
 	require.NoError(t, json.Unmarshal(envelope.Data, &view))
 	assert.Equal(t, "Pro", view.Title)
-	assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, view.CodingProtocols)
+	assert.Equal(t, []string{"/v1/messages", "/v1/responses", "/v1/chat/completions"}, view.CodingProtocols)
 	assert.Equal(t, []string{"claude-sonnet-*", "codex*"}, view.CodingModelPrefixes)
 	assert.Equal(t, 60, view.CodingRPMLimit)
 	assert.True(t, view.CodingEnabled)
@@ -217,6 +218,7 @@ func TestAdminUpdateCodingPlanNormalizesAndForcesWalletOff(t *testing.T) {
 	require.NotNil(t, reloaded.AllowWalletOverflow)
 	assert.False(t, *reloaded.AllowWalletOverflow, "Coding Plan 必须把允许钱包回退钉死为 false")
 	assert.Equal(t, "Pro", reloaded.Title)
+	assert.Equal(t, model.EncodeCodingStringList([]string{"/v1/messages", "/v1/responses", "/v1/chat/completions"}), reloaded.CodingProtocols)
 	assert.InDelta(t, 99.0, reloaded.PriceAmount, 0.0001)
 	assert.EqualValues(t, 120, reloaded.TotalAmount)
 	assert.EqualValues(t, 12, reloaded.CodingWindow5hQuota)
@@ -248,7 +250,6 @@ func TestAdminUpdateCodingPlanValidation(t *testing.T) {
 		{"price too high", func(b map[string]any) { b["price_amount"] = 10000 }, "Price cannot exceed 9999"},
 		{"negative total", func(b map[string]any) { b["total_amount"] = -1 }, "Total quota cannot be negative"},
 		{"zero monthly quota when coding on", func(b map[string]any) { b["total_amount"] = 0 }, "monthly quota greater than 0"},
-		{"unknown protocol", func(b map[string]any) { b["coding_protocols"] = []string{"/v1/embeddings"} }, "unsupported coding protocol"},
 		{"empty prefixes", func(b map[string]any) { b["coding_model_prefixes"] = []string{} }, "at least one model prefix"},
 		{"bare wildcard", func(b map[string]any) { b["coding_model_prefixes"] = []string{"*"} }, `model prefix "*"`},
 		{"long window zero", func(b map[string]any) { b["coding_window_week_quota"] = 0 }, "long window quota"},
@@ -915,7 +916,7 @@ func TestUserCodingPlanTokensCreateListAndRedemption(t *testing.T) {
 	assert.Equal(t, sub.Id, created.UserSubscriptionId)
 	assert.Equal(t, "Laptop", created.Name)
 	assert.Equal(t, model.CodingPlanTokenStatusActive, created.Status)
-	assert.Equal(t, []string{"/v1/messages", "/v1/responses"}, created.Protocols)
+	assert.Equal(t, []string{"/v1/messages", "/v1/responses", "/v1/chat/completions"}, created.Protocols)
 	assert.True(t, strings.HasPrefix(created.TokenPrefix, "sk-coding-"))
 	assert.Less(t, len(created.TokenPrefix), len(created.Plaintext))
 	assert.Greater(t, created.Id, 0)
@@ -1527,7 +1528,7 @@ func testCodingPlanPartialUpdate(t *testing.T, engine *gin.Engine) {
 	require.True(t, result.Success, result.Message)
 	want := reloadCodingPlan(t, plan.Id)
 	require.True(t, want.Enabled && want.CodingEnabled)
-	for _, bad := range []gin.H{{"title": "  "}, {"coding_protocols": []string{}}, {"price_amount": 0}} {
+	for _, bad := range []gin.H{{"title": "  "}, {"price_amount": 0}} {
 		result = put(bad)
 		require.False(t, result.Success)
 		if bad["title"] != nil {
@@ -1829,7 +1830,7 @@ func TestCodingPlanCommonModels(t *testing.T) {
 	require.NoError(t, model.DB.Create(other).Error)
 	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "glm-5-9", ChannelId: other.Id, Enabled: true}).Error)
 
-	readAdmin := func() (string, []string, []string, []string, []CodingPlanAdminView) {
+	readAdmin := func() (string, []string, []string, []CodingPlanAdminView) {
 		t.Helper()
 		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
 		require.True(t, envelope.Success, envelope.Message)
@@ -1837,14 +1838,13 @@ func TestCodingPlanCommonModels(t *testing.T) {
 			CommonModelPrefixes []string              `json:"common_model_prefixes"`
 			CommonModels        []string              `json:"common_models"`
 			ModelOptions        []string              `json:"model_options"`
-			ProtocolOptions     []string              `json:"protocol_options"`
 			Plans               []CodingPlanAdminView `json:"plans"`
 		}
 		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
-		return strings.Join(payload.CommonModelPrefixes, "|"), payload.CommonModels, payload.ModelOptions, payload.ProtocolOptions, payload.Plans
+		return strings.Join(payload.CommonModelPrefixes, "|"), payload.CommonModels, payload.ModelOptions, payload.Plans
 	}
 
-	common, commonModels, modelOptions, _, _ := readAdmin()
+	common, commonModels, modelOptions, _ := readAdmin()
 	assert.Empty(t, common)
 	assert.Empty(t, commonModels)
 	assert.Equal(t, []string{"qwen4-max", "qwen3.8-max", "gpt-5-codex", "glm-5-4"}, modelOptions, "目录只含 coding 分组启用模型并按版本从新到旧")
@@ -1867,7 +1867,7 @@ func TestCodingPlanCommonModels(t *testing.T) {
 	require.NoError(t, json.Unmarshal(envelope.Data, &settings))
 	assert.Equal(t, []string{"glm-5*", "qwen4*"}, settings.CommonModelPrefixes)
 
-	common, commonModels, _, _, _ = readAdmin()
+	common, commonModels, _, _ = readAdmin()
 	assert.Equal(t, "glm-5*|qwen4*", common)
 	assert.Equal(t, []string{"qwen4-max", "glm-5-4"}, commonModels)
 

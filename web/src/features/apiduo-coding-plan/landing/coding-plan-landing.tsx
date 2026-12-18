@@ -1001,7 +1001,7 @@ export function CodingPlanLanding() {
               <h4>{t('Snapshot at purchase')}</h4>
               <p>
                 {t(
-                  'Allowlist, protocols, windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.'
+                  'Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.'
                 )}
               </p>
             </div>

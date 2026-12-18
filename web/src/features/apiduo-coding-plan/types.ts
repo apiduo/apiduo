@@ -62,7 +62,6 @@ export type CodingPlanAdminPayload = {
   display_name: string
   display_currency: CodingPlanCurrencySetting
   site_branding: CodingPlanSiteBranding
-  protocol_options: string[]
   /** 站点可用模型名列表（配置页模型选择器数据源）；无数据时为空数组。 */
   model_options: string[]
   /** 通用模型前缀（对所有套餐生效）。 */
@@ -99,7 +98,6 @@ export type CodingPlanUpdatePayload = {
   enabled: boolean
   sort_order: number
   coding_enabled: boolean
-  coding_protocols: string[]
   coding_model_prefixes: string[]
   coding_window_5h_quota: number
   coding_window_week_quota: number

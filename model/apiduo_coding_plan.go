@@ -278,13 +278,14 @@ func (s *UserSubscription) CodingResetRemaining() int {
 // ValidateCodingPlanConfig 校验计划行上的 Coding 配置是否完整可用。
 //
 // 管理端保存校验与购买入口防脏数据共用这一份口径（底层仍是 codingplan.Validate）。
+// 协议由网关路径决定，校验固定使用网关协议全集，不再读套餐上历史遗留的协议列。
 func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
 	if plan == nil {
 		return errors.New("Coding Plan is not on sale right now.")
 	}
 	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
 		Enabled:            plan.CodingEnabled,
-		Protocols:          DecodeCodingStringList(plan.CodingProtocols),
+		Protocols:          codingplan.AllProtocols,
 		ModelPrefixes:      EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes)),
 		Window5hQuota:      plan.CodingWindow5hQuota,
 		WindowWeekQuota:    plan.CodingWindowWeekQuota,

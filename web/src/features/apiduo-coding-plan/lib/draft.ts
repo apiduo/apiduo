@@ -20,13 +20,6 @@ import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 
 import type { CodingPlanUpdatePayload, CodingPlanView } from '../types'
 
-/** 后端未返回 protocol_options 时的兜底协议列表（与 pkg/apiduo/codingplan 一致）。 */
-export const FALLBACK_PROTOCOL_OPTIONS = [
-  '/v1/messages',
-  '/v1/responses',
-  '/v1/chat/completions',
-]
-
 /** 订阅时长单位，与后端 model.SubscriptionDuration* 常量一致。 */
 export const DURATION_UNITS = ['month', 'day', 'year', 'hour', 'custom']
 
@@ -80,7 +73,6 @@ export type CodingPlanDraft = {
   enabled: boolean
   sortOrder: string
   codingEnabled: boolean
-  protocols: string[]
   prefixesText: string
   window5hQuota: string
   windowWeekQuota: string
@@ -118,7 +110,6 @@ export function draftFromPlan(plan: CodingPlanView): CodingPlanDraft {
     enabled: plan.enabled,
     sortOrder: String(plan.sort_order ?? 0),
     codingEnabled: plan.coding_enabled,
-    protocols: plan.coding_protocols,
     prefixesText: plan.coding_model_prefixes.join('\n'),
     window5hQuota: String(quotaUnitsToDollars(plan.coding_window_5h_quota)),
     windowWeekQuota: String(quotaUnitsToDollars(plan.coding_window_week_quota)),
@@ -272,7 +263,6 @@ export function buildUpdatePayload(
     enabled: draft.enabled,
     sort_order: draftNumber(draft.sortOrder),
     coding_enabled: draft.codingEnabled,
-    coding_protocols: draft.protocols,
     coding_model_prefixes: parseModelPrefixes(draft.prefixesText),
     coding_window_5h_quota: parseQuotaFromDollars(
       draftNumber(draft.window5hQuota)
@@ -314,7 +304,6 @@ export type CodingPlanDraftField =
   | 'window5hQuota'
   | 'windowWeekQuota'
   | 'windowQuota'
-  | 'protocols'
   | 'prefixes'
   | 'concurrencyLimit'
   | 'tokenLimit'
@@ -455,9 +444,6 @@ export function validateCodingPlanDraftFields(
     )
   }
 
-  if (draft.protocols.length === 0) {
-    add('protocols', 'At least one coding protocol is required')
-  }
   const prefixes = parseModelPrefixes(draft.prefixesText)
   if (prefixes.length === 0 && !options?.hasCommonModels) {
     add('prefixes', 'At least one model prefix is required')

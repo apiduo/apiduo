@@ -255,16 +255,37 @@ func TestCodingPlanTokenAuthRejectsInvalidStates(t *testing.T) {
 		assert.Equal(t, codingplan.CodeSubscriptionMissing, codingPlanAuthErrorCode(t, recorder))
 	})
 
-	t.Run("protocol outside subscription snapshot is 403", func(t *testing.T) {
+	t.Run("protocols are decided by the gateway, not the subscription snapshot", func(t *testing.T) {
 		setupCodingPlanAuthTest(t)
 		require.NoError(t, model.SetCodingPlanEnabled(true))
 		local := seedCodingPlanAuthFixture(t, []string{"/v1/messages"})
-		recorder := postCodingPlanAuth(engine, "/v1/responses", local.key)
+		for _, path := range []string{"/v1/messages", "/v1/responses", "/v1/chat/completions"} {
+			recorder := postCodingPlanAuth(engine, path, local.key)
+			require.Equal(t, http.StatusOK, recorder.Code, path, recorder.Body.String())
+		}
+	})
+
+	t.Run("non-coding gateway endpoints stay rejected", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+		recorder := postCodingPlanAuth(engine, "/v1/embeddings", local.key)
 		assert.Equal(t, http.StatusForbidden, recorder.Code)
 		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
+	})
 
-		recorder = postCodingPlanAuth(engine, "/v1/messages", local.key)
+	t.Run("token protocol narrowing is still enforced", func(t *testing.T) {
+		setupCodingPlanAuthTest(t)
+		require.NoError(t, model.SetCodingPlanEnabled(true))
+		local := seedCodingPlanAuthFixture(t, []string{"/v1/messages"})
+		narrowed := []string{"/v1/messages"}
+		_, err := model.UpdateCodingPlanToken(local.user.Id, local.token.Id, model.CodingPlanTokenPatch{Protocols: &narrowed})
+		require.NoError(t, err)
+		recorder := postCodingPlanAuth(engine, "/v1/messages", local.key)
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		recorder = postCodingPlanAuth(engine, "/v1/responses", local.key)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
 	})
 
 	t.Run("ordinary api keys do not enter the coding branch", func(t *testing.T) {
@@ -295,8 +316,11 @@ func TestCodingPlanTokenAuthAllowsModelDiscovery(t *testing.T) {
 		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
 	})
 
-	t.Run("billable protocols still follow the subscription allowlist", func(t *testing.T) {
+	t.Run("billable protocols follow the gateway set regardless of subscription snapshot", func(t *testing.T) {
 		recorder := postCodingPlanAuth(engine, "/v1/responses", fixture.key)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+		recorder = postCodingPlanAuth(engine, "/v1/embeddings", fixture.key)
 		assert.Equal(t, http.StatusForbidden, recorder.Code)
 		assert.Equal(t, codingplan.CodeProtocolNotAllowed, codingPlanAuthErrorCode(t, recorder))
 	})

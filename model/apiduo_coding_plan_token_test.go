@@ -67,7 +67,7 @@ func TestCreateCodingPlanTokenLifecycle(t *testing.T) {
 	assert.Equal(t, "Laptop", first.Name)
 	assert.Equal(t, sub.Id, first.UserSubscriptionId)
 	assert.Equal(t, CodingPlanTokenStatusActive, first.Status)
-	assert.Equal(t, EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}), first.Protocols, "空协议列表跟随订阅快照")
+	assert.Equal(t, EncodeCodingStringList([]string{"/v1/messages", "/v1/responses", "/v1/chat/completions"}), first.Protocols, "空协议列表授予网关全部编码协议")
 	assert.True(t, strings.HasPrefix(plaintext, "sk-coding-"))
 	assert.Equal(t, HashCodingPlanToken(plaintext), first.TokenHash, "库里只存摘要")
 	assert.NotEqual(t, plaintext, first.TokenHash)
@@ -138,12 +138,12 @@ func TestCreateCodingPlanTokenRejectsInvalidRequests(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported coding protocol")
 
-	// 订阅快照没开的协议，令牌不能自行扩大。
+	// 协议由网关决定：订阅快照里历史遗留的协议列不再限制令牌，三条网关编码协议都可用。
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).
 		Update("coding_protocols", EncodeCodingStringList([]string{"/v1/messages"})).Error)
-	_, _, err = CreateCodingPlanToken(611, sub.Id, "Expand", 0, []string{"/v1/responses"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not allowed for this subscription")
+	gatewayWide, _, err := CreateCodingPlanToken(611, sub.Id, "Gateway", 0, []string{"/v1/responses"})
+	require.NoError(t, err)
+	assert.Equal(t, EncodeCodingStringList([]string{"/v1/responses"}), gatewayWide.Protocols)
 
 	_, _, err = CreateCodingPlanToken(612, 0, "NoSub", 0, nil)
 	require.Error(t, err)
@@ -190,15 +190,15 @@ func TestUpdateAndRevokeCodingPlanToken(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Unsupported Coding Plan token status")
 
-	notAllowed := []string{"/v1/chat/completions"}
+	notAllowed := []string{"/v1/embeddings"}
 	_, err = UpdateCodingPlanToken(621, token.Id, CodingPlanTokenPatch{Protocols: &notAllowed})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not allowed for this subscription")
+	assert.Contains(t, err.Error(), "unsupported coding protocol")
 
 	empty := []string{}
 	reset, err := UpdateCodingPlanToken(621, token.Id, CodingPlanTokenPatch{Protocols: &empty})
 	require.NoError(t, err)
-	assert.Equal(t, EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}), reset.Protocols, "空列表恢复继承订阅协议")
+	assert.Equal(t, EncodeCodingStringList([]string{"/v1/messages", "/v1/responses", "/v1/chat/completions"}), reset.Protocols, "空列表恢复网关全部编码协议")
 
 	_, err = UpdateCodingPlanToken(622, token.Id, CodingPlanTokenPatch{Name: &name})
 	assert.ErrorIs(t, err, ErrCodingPlanTokenNotFound, "不能改别人的令牌")

@@ -77,7 +77,6 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
     display_currency: normalizeCodingPlanCurrencySetting(
       data?.display_currency
     ),
-    protocol_options: data?.protocol_options ?? [],
     model_options: data?.model_options ?? [],
     common_model_prefixes: data?.common_model_prefixes ?? [],
     common_models: data?.common_models ?? [],

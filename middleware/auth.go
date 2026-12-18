@@ -803,9 +803,11 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 	}
 
 	if !codingPlanModelDiscoveryRequest(c.Request.Method, c.Request.URL.Path) {
+		// 可调用的协议由网关路由路径决定（codingplan.AllProtocols 即 /v1/messages、
+		// /v1/responses、/v1/chat/completions），不读套餐/订阅上的协议配置；
+		// 令牌可在这组网关协议内收窄，非编码端点（如 /v1/embeddings）一律拒绝。
 		protocol := codingPlanProtocolForPath(c.Request.URL.Path)
-		allowedProtocols := codingplan.NormalizeProtocols(model.DecodeCodingStringList(subscription.CodingProtocols))
-		if protocol == "" || !slices.Contains(allowedProtocols, protocol) {
+		if protocol == "" {
 			abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeProtocolNotAllowed, "Coding Plan protocol is not allowed")
 			return
 		}

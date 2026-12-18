@@ -688,7 +688,6 @@
     "reset limit cannot be negative": "reset limit cannot be negative",
     "reset limit cannot exceed 100": "reset limit cannot exceed 100",
     "403 means quota exhausted, model not allowlisted or subscription inactive; 429 means a rolling window or concurrency slot is full.": "403 means quota exhausted, model not allowlisted or subscription inactive; 429 means a rolling window or concurrency slot is full.",
-    "Allowlist, protocols, windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Allowlist, protocols, windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.",
     "Allowlisted models, one endpoint": "Allowlisted models, one endpoint",
     "Built for predictable coding usage": "Built for predictable coding usage",
     "Can I revoke a token?": "Can I revoke a token?",
@@ -992,10 +991,6 @@
     "Subscription {{index}}": "Subscription {{index}}",
     "Subscription #{{id}}": "Subscription #{{id}}",
     "Bind each token to one subscription; usage counts only against that subscription.": "Bind each token to one subscription; usage counts only against that subscription.",
-    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.",
-    "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
-    "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
-    "OpenAI-compatible tools (Chat Completions)": "OpenAI-compatible tools (Chat Completions)",
     "Resolve the highlighted fields before saving.": "Resolve the highlighted fields before saving.",
     "Sort order must be a non-negative whole number": "Sort order must be a non-negative whole number",
     "Delete plan": "Delete plan",
@@ -1003,6 +998,8 @@
     "Failed to delete plan": "Failed to delete plan",
     "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.",
     "Subscription plan has subscriptions or orders and cannot be deleted": "Subscription plan has subscriptions or orders and cannot be deleted",
-    "Unsaved changes to this plan will be discarded.": "Unsaved changes to this plan will be discarded."
+    "Unsaved changes to this plan will be discarded.": "Unsaved changes to this plan will be discarded.",
+    "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.",
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases."
   }
 }

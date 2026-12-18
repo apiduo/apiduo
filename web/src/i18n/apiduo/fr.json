@@ -695,7 +695,6 @@
     "reset limit cannot be negative": "La limite de réinitialisation ne peut pas être négative",
     "reset limit cannot exceed 100": "La limite de réinitialisation ne peut pas dépasser 100",
     "403 means quota exhausted, model not allowlisted or subscription inactive; 429 means a rolling window or concurrency slot is full.": "403 signifie quota épuisé, modèle non autorisé ou abonnement inactif ; 429 signifie qu’une fenêtre glissante ou un créneau de concurrence est plein.",
-    "Allowlist, protocols, windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Liste d’autorisation, protocoles, fenêtres et concurrence sont figés dans chaque abonnement. Modifier un forfait ensuite n’affecte que les nouveaux achats.",
     "Allowlisted models, one endpoint": "Modèles autorisés, un seul point d’accès",
     "Built for predictable coding usage": "Conçu pour une consommation de codage prévisible",
     "Can I revoke a token?": "Puis-je révoquer un jeton ?",
@@ -999,10 +998,6 @@
     "Subscription {{index}}": "Abonnement {{index}}",
     "Subscription #{{id}}": "Abonnement #{{id}}",
     "Bind each token to one subscription; usage counts only against that subscription.": "Chaque jeton est lié à un seul abonnement et son utilisation n'est comptée que sur cet abonnement.",
-    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Liste blanche de chemins appliquée par la passerelle, pas un filtre de modèles : un jeton ne peut appeler que les protocoles cochés ici. Les modifications ne s'appliquent qu'aux nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat. L'accès aux modèles est contrôlé par la liste blanche de modèles ci-dessous.",
-    "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
-    "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
-    "OpenAI-compatible tools (Chat Completions)": "Outils compatibles OpenAI (Chat Completions)",
     "Resolve the highlighted fields before saving.": "Corrigez les champs signalés avant d’enregistrer.",
     "Sort order must be a non-negative whole number": "L’ordre de tri doit être un entier positif ou nul",
     "Delete plan": "Supprimer le forfait",
@@ -1010,6 +1005,8 @@
     "Failed to delete plan": "Échec de la suppression du forfait",
     "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "Seuls les forfaits sans abonnement ni commande peuvent être supprimés. Les abonnements expirés et les commandes échouées ou expirées comptent aussi. Retirez le forfait de la vente pour conserver son historique.",
     "Subscription plan has subscriptions or orders and cannot be deleted": "Ce forfait ne peut pas être supprimé, car il est associé à des abonnements ou à des commandes",
-    "Unsaved changes to this plan will be discarded.": "Les modifications non enregistrées de ce forfait seront perdues."
+    "Unsaved changes to this plan will be discarded.": "Les modifications non enregistrées de ce forfait seront perdues.",
+    "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configurez les forfaits d'abonnement comme Coding Plans : liste blanche de modèles, fenêtres de quota courte et longue, emplacements de concurrence, limite de requêtes par minute et limite de jetons. L'enregistrement n'affecte que les nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat.",
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "Liste de modèles, fenêtres de quota et concurrence sont figées dans chaque abonnement. Modifier un forfait ensuite n'affecte que les nouveaux achats."
   }
 }

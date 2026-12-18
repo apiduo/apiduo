@@ -752,7 +752,6 @@
     "reset limit cannot be negative": "重置次數上限不能為負數",
     "reset limit cannot exceed 100": "重置次數上限不能超過 100",
     "403 means quota exhausted, model not allowlisted or subscription inactive; 429 means a rolling window or concurrency slot is full.": "403 表示額度耗盡、模型不在白名單或訂閱未生效；429 表示滾動視窗或並發槽位已滿。",
-    "Allowlist, protocols, windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "白名單、協定、視窗與並發會在購買時快照進每份訂閱。之後修改方案只影響新購。",
     "Allowlisted models, one endpoint": "白名單模型，一個入口",
     "Built for predictable coding usage": "為可預期的編碼用量而設計",
     "Can I revoke a token?": "可以撤銷權杖嗎？",
@@ -1057,10 +1056,6 @@
     "Subscription {{index}}": "訂閱 {{index}}",
     "Subscription #{{id}}": "訂閱 #{{id}}",
     "Bind each token to one subscription; usage counts only against that subscription.": "每張權杖綁定其中一份訂閱，用量只計入所綁定的訂閱。",
-    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "閘道層依請求路徑准入的白名單，不是模型篩選：權杖只能呼叫這裡勾選的協議路徑。修改只影響之後的購買，已購訂閱保留購買時的快照；模型範圍由下方模型白名單控制。",
-    "Claude Code (Anthropic Messages)": "Claude Code（Anthropic Messages）",
-    "Codex CLI (OpenAI Responses)": "Codex CLI（OpenAI Responses）",
-    "OpenAI-compatible tools (Chat Completions)": "OpenAI 相容工具（Chat Completions）",
     "Resolve the highlighted fields before saving.": "請先修正標紅的欄位再儲存。",
     "Sort order must be a non-negative whole number": "排序必須為非負整數",
     "Delete plan": "刪除套餐",
@@ -1068,6 +1063,8 @@
     "Failed to delete plan": "刪除套餐失敗",
     "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "僅未被訂閱或訂單引用的方案可以刪除。已過期的訂閱、失敗或已過期的訂單也算引用。若要保留歷史紀錄，請改為下架。",
     "Subscription plan has subscriptions or orders and cannot be deleted": "此方案已有訂閱或訂單引用，無法刪除",
-    "Unsaved changes to this plan will be discarded.": "此方案的未儲存變更將一併捨棄。"
+    "Unsaved changes to this plan will be discarded.": "此方案的未儲存變更將一併捨棄。",
+    "Configure subscription plans as Coding Plans: model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "將訂閱方案配置為 Coding Plan：模型白名單、短視窗與長視窗額度、並行槽位、每分鐘請求上限與權杖上限。儲存只影響之後的新購買；已購訂閱保留購買時的快照。",
+    "Model allowlist, quota windows and concurrency are snapshotted into each subscription. Editing a plan later only affects new purchases.": "模型白名單、額度視窗與並發會在購買時快照進每份訂閱。之後修改方案只影響新購。"
   }
 }

@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -96,21 +94,15 @@ func GetCodingPlanTokenByHash(hash string) (*CodingPlanToken, error) {
 
 // normalizeCodingPlanTokenProtocols 校验令牌协议范围并返回规范结果。
 //
-// 空列表表示跟随订阅快照（继承订阅的全部协议）；非空时必须是 AllProtocols 的子集，
-// 同时也要落在订阅快照的协议白名单里 —— 令牌不得超出订阅权益，可在白名单内收窄或恢复。
-func normalizeCodingPlanTokenProtocols(sub *UserSubscription, protocols []string) ([]string, error) {
-	allowed := DecodeCodingStringList(sub.CodingProtocols)
+// 网关支持哪些协议就是全部可选项（codingplan.AllProtocols）；空列表表示令牌不过滤协议，
+// 授予网关协议全集；非空时必须是网关协议的子集，令牌只能在这组协议内收窄或恢复。
+func normalizeCodingPlanTokenProtocols(protocols []string) ([]string, error) {
 	if len(protocols) == 0 {
-		return allowed, nil
+		return append([]string(nil), codingplan.AllProtocols...), nil
 	}
 	normalized := codingplan.NormalizeProtocols(protocols)
 	if err := codingplan.ValidateProtocols(normalized); err != nil {
 		return nil, err
-	}
-	for _, protocol := range normalized {
-		if !slices.Contains(allowed, protocol) {
-			return nil, fmt.Errorf("coding protocol %q is not allowed for this subscription", protocol)
-		}
 	}
 	return normalized, nil
 }
@@ -189,7 +181,7 @@ func CreateCodingPlanToken(userId int, subscriptionId int, name string, expiresA
 			}
 		}
 
-		grantedProtocols, err := normalizeCodingPlanTokenProtocols(sub, protocols)
+		grantedProtocols, err := normalizeCodingPlanTokenProtocols(protocols)
 		if err != nil {
 			return err
 		}
@@ -227,7 +219,7 @@ type CodingPlanTokenPatch struct {
 	Status    *string
 }
 
-// UpdateCodingPlanToken 修改令牌名称、过期时间、协议范围（不得超出订阅协议白名单）或暂停/恢复。
+// UpdateCodingPlanToken 修改令牌名称、过期时间、协议范围（不得超出网关支持的编码协议）或暂停/恢复。
 //
 // 令牌不能改绑用户或订阅，也不能把已吊销令牌恢复。
 func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) (*CodingPlanToken, error) {
@@ -263,18 +255,12 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 			}
 			changes["expires_at"] = *patch.ExpiresAt
 		}
-		if patch.Protocols != nil || patch.Status != nil {
-			var sub UserSubscription
-			if err := tx.Where("id = ?", token.UserSubscriptionId).First(&sub).Error; err != nil {
+		if patch.Protocols != nil {
+			protocols, err := normalizeCodingPlanTokenProtocols(*patch.Protocols)
+			if err != nil {
 				return err
 			}
-			if patch.Protocols != nil {
-				protocols, err := normalizeCodingPlanTokenProtocols(&sub, *patch.Protocols)
-				if err != nil {
-					return err
-				}
-				changes["protocols"] = EncodeCodingStringList(protocols)
-			}
+			changes["protocols"] = EncodeCodingStringList(protocols)
 		}
 		if patch.Status != nil {
 			switch *patch.Status {

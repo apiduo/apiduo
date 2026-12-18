@@ -634,7 +634,6 @@ func AdminListCodingPlans(c *gin.Context) {
 		"display_name":          model.GetCodingPlanDisplayName(),
 		"display_currency":      model.GetCodingPlanCurrencySetting(),
 		"site_branding":         model.GetCodingPlanSiteBranding(),
-		"protocol_options":      codingplan.AllProtocols,
 		"model_options":         catalog,
 		"common_model_prefixes": commonPrefixes,
 		"common_models":         codingPlanModelsForPrefixes(commonPrefixes, catalog),
@@ -735,7 +734,6 @@ type updateCodingPlanRequest struct {
 	PriceAmount            *float64  `json:"price_amount"`
 	TotalAmount            *int64    `json:"total_amount"`
 	CodingEnabled          *bool     `json:"coding_enabled"`
-	CodingProtocols        *[]string `json:"coding_protocols"`
 	CodingModelPrefixes    *[]string `json:"coding_model_prefixes"`
 	CodingWindow5hQuota    *int64    `json:"coding_window_5h_quota"`
 	CodingWindowWeekQuota  *int64    `json:"coding_window_week_quota"`
@@ -762,8 +760,9 @@ type updateCodingPlanRequest struct {
 
 // AdminCreateCodingPlan 在 Coding 配置页新建一个草稿计划。
 //
-// 草稿默认未上架、未启用 Coding（coding_enabled=false），运营在配置页补齐价格、额度、
-// 协议与模型白名单后开启 Coding 与上架开关；不再需要先到旧订阅管理页建草稿。
+// 草稿默认未上架、未启用 Coding（coding_enabled=false），运营在配置页补齐价格、额度
+// 与模型白名单后开启 Coding 与上架开关；不再需要先到旧订阅管理页建草稿。
+// 协议由网关路径决定（/v1/messages、/v1/responses、/v1/chat/completions），不再按套餐配置。
 func AdminCreateCodingPlan(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
@@ -808,7 +807,7 @@ func AdminCreateCodingPlan(c *gin.Context) {
 		AllowWalletOverflow:      common.GetPointer(true),
 		QuotaResetPeriod:         model.SubscriptionResetNever,
 		CodingEnabled:            false,
-		CodingProtocols:          model.EncodeCodingStringList([]string{}),
+		CodingProtocols:          model.EncodeCodingStringList(codingplan.AllProtocols),
 		CodingModelPrefixes:      model.EncodeCodingStringList([]string{}),
 		CodingWindowShortSeconds: codingplan.DefaultWindowShortSeconds,
 		CodingWindowLongSeconds:  codingplan.DefaultWindowLongSeconds,
@@ -865,7 +864,8 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 	}
 
 	merged := plan
-	protocols := model.DecodeCodingStringList(plan.CodingProtocols)
+	// 协议由网关路径决定，套餐不再配置协议白名单；保存时统一写回网关支持的全集。
+	protocols := codingplan.AllProtocols
 	prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 	if req.Title != nil {
 		merged.Title = *req.Title
@@ -881,9 +881,6 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 	}
 	if req.CodingEnabled != nil {
 		merged.CodingEnabled = *req.CodingEnabled
-	}
-	if req.CodingProtocols != nil {
-		protocols = *req.CodingProtocols
 	}
 	if req.CodingModelPrefixes != nil {
 		prefixes = *req.CodingModelPrefixes
