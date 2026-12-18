@@ -22,8 +22,10 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  CODING_PLAN_ADMIN_QUERY_KEY,
   createCodingPlanDraft,
   getCodingPlanAdminConfig,
+  getCodingPlanReadiness,
   updateCodingPlanAdmin,
   updateCodingPlanSettings,
 } from '../../api'
@@ -36,6 +38,7 @@ vi.mock('../../api', async (importOriginal) => {
     ...actual,
     createCodingPlanDraft: vi.fn(),
     getCodingPlanAdminConfig: vi.fn(),
+    getCodingPlanReadiness: vi.fn(),
     updateCodingPlanAdmin: vi.fn(),
     updateCodingPlanSettings: vi.fn(),
   }
@@ -96,14 +99,29 @@ function renderSection(payload: CodingPlanAdminPayload = makePayload()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <CodingPlanSettingsSection />
     </QueryClientProvider>
   )
+  return client
 }
 
 beforeEach(() => {
+  vi.mocked(getCodingPlanReadiness)
+    .mockReset()
+    .mockResolvedValue({
+      ready: true,
+      issues: [],
+      checks: {
+        payment_compliance_confirmed: true,
+        coding_plan_enabled: true,
+        redis_ready: true,
+        group_ratio_coding: true,
+        on_sale_plans: 1,
+        coding_channels: 2,
+      },
+    })
   vi.mocked(createCodingPlanDraft).mockReset()
   vi.mocked(getCodingPlanAdminConfig).mockReset()
   vi.mocked(updateCodingPlanAdmin).mockReset()
@@ -115,7 +133,7 @@ describe('CodingPlanSettingsSection', () => {
     renderSection()
 
     expect(await screen.findByDisplayValue('Pro')).toBeInTheDocument()
-    expect(screen.getByLabelText(/Monthly price/)).toHaveValue(99)
+    expect(screen.getByLabelText(/Purchase price/)).toHaveValue(99)
     expect(screen.getByLabelText('Monthly quota')).toHaveValue(120)
     expect(screen.getByLabelText(/^Short window quota/)).toHaveValue(12)
     expect(screen.getByLabelText(/^Long window quota/)).toHaveValue(45)
@@ -143,12 +161,14 @@ describe('CodingPlanSettingsSection', () => {
     const toggle = await screen.findByRole('switch', {
       name: 'Enable Coding Plan',
     })
+    expect(await screen.findByText('Ready for sale')).toBeInTheDocument()
     expect(toggle).not.toBeChecked()
     await user.click(toggle)
 
     await waitFor(() =>
       expect(updateCodingPlanSettings).toHaveBeenCalledWith({ enabled: true })
     )
+    await waitFor(() => expect(getCodingPlanReadiness).toHaveBeenCalledTimes(2))
   })
 
   it('saves normalized fields of the edited plan', async () => {
@@ -173,6 +193,7 @@ describe('CodingPlanSettingsSection', () => {
 
     await waitFor(() =>
       expect(updateCodingPlanAdmin).toHaveBeenCalledWith(1, {
+        coding_version: 'v1',
         title: 'Pro',
         subtitle: '',
         price_amount: 99,
@@ -713,4 +734,237 @@ describe('CodingPlanSettingsSection', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText('Available models')).not.toBeInTheDocument()
   })
+})
+
+it('keeps a conflicting draft until the operator reloads', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateCodingPlanAdmin).mockRejectedValue(
+    new Error('conflict', {
+      cause: { code: 'coding_plan_version_conflict' },
+    })
+  )
+  renderSection()
+  const title = await screen.findByLabelText('Title')
+  await user.type(title, ' local')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(
+    await screen.findByText(/modified by another request/)
+  ).toBeInTheDocument()
+  expect(title).toHaveValue('Pro local')
+  vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
+    makePayload({
+      plans: [makePlan({ title: 'Remote', coding_version: 'v2' })],
+    })
+  )
+  const readinessRequests = vi.mocked(getCodingPlanReadiness).mock.calls.length
+  await user.click(screen.getByRole('button', { name: 'Reload plan' }))
+  await waitFor(() => expect(title).toHaveValue('Remote'))
+  await waitFor(() =>
+    expect(getCodingPlanReadiness).toHaveBeenCalledTimes(readinessRequests + 1)
+  )
+})
+
+it('marks unsaved plans and restores the draft after switching', async () => {
+  const user = userEvent.setup()
+  renderSection(
+    makePayload({
+      plans: [
+        makePlan(),
+        makePlan({
+          id: 2,
+          title: 'Team',
+          enabled: false,
+          coding_enabled: false,
+        }),
+      ],
+    })
+  )
+  const title = await screen.findByLabelText('Title')
+  await user.type(title, ' local')
+  await user.click(
+    screen.getByRole('button', { name: /#2 Team.*Off sale.*Coding disabled/ })
+  )
+  expect(title).toHaveValue('Team')
+  expect(screen.getByRole('heading', { name: '#2 Team' })).toBeInTheDocument()
+  await user.click(
+    screen.getByRole('button', {
+      name: /#1 Pro.*On sale.*Coding enabled.*Unsaved draft/,
+    })
+  )
+  expect(title).toHaveValue('Pro local')
+})
+
+it('shows readiness issues, unknown codes and counts', async () => {
+  vi.mocked(getCodingPlanReadiness).mockResolvedValue({
+    ready: false,
+    issues: ['payment_compliance_unconfirmed', 'new_check'],
+    checks: {
+      payment_compliance_confirmed: false,
+      coding_plan_enabled: true,
+      redis_ready: true,
+      group_ratio_coding: true,
+      on_sale_plans: 1,
+      coding_channels: 2,
+    },
+  })
+  renderSection()
+  expect(await screen.findByText('Not ready')).toBeInTheDocument()
+  expect(
+    screen.getByText('Payment compliance is unconfirmed.')
+  ).toBeInTheDocument()
+  expect(screen.getByText('new_check')).toBeInTheDocument()
+  expect(screen.getByText('On-sale plans 1')).toBeInTheDocument()
+  expect(screen.getByText('Coding channels 2')).toBeInTheDocument()
+  expect(screen.getByText(/PATs cannot confirm/)).toBeInTheDocument()
+})
+
+it('previews the submitted quota and shows the equal-window rule', async () => {
+  const user = userEvent.setup()
+  renderSection()
+  const short = await screen.findByLabelText(/^Short window quota/)
+  expect(screen.getByText(/total_amount = 60,000,000/)).toBeInTheDocument()
+  expect(
+    screen.queryByText(/No separate short window limit/)
+  ).not.toBeInTheDocument()
+  await user.clear(short)
+  await user.type(short, '45')
+  expect(
+    screen.getByText(/coding_window_5h_quota = 22,500,000/)
+  ).toBeInTheDocument()
+  expect(
+    screen.getByText(/coding_window_week_quota = 22,500,000/)
+  ).toBeInTheDocument()
+  expect(screen.getByText(/No separate short window limit/)).toBeInTheDocument()
+})
+
+it('takes the draft off sale when Coding is disabled and saves only after confirmation', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+    makePlan({ enabled: false, coding_enabled: false })
+  )
+  renderSection()
+  await user.click(
+    await screen.findByRole('switch', {
+      name: 'Enable Coding Plan for this plan',
+    })
+  )
+  expect(screen.getByRole('switch', { name: 'On sale' })).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(
+    await screen.findByRole('alertdialog', { name: '#1 Pro' })
+  ).toBeInTheDocument()
+  expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Continue' }))
+  await waitFor(() =>
+    expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        coding_version: 'v1',
+        enabled: false,
+        coding_enabled: false,
+      })
+    )
+  )
+})
+
+it('requires confirmation before disabling Coding Plan globally', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+    enabled: false,
+    display_name: 'Token Plan',
+  })
+  renderSection(makePayload({ enabled: true }))
+  const toggle = await screen.findByRole('switch', {
+    name: 'Enable Coding Plan',
+  })
+  await user.click(toggle)
+  expect(
+    await screen.findByRole('alertdialog', {
+      name: 'Disable Coding Plan globally',
+    })
+  ).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(updateCodingPlanSettings).not.toHaveBeenCalled()
+  await user.click(toggle)
+  await user.click(await screen.findByRole('button', { name: 'Continue' }))
+  await waitFor(() =>
+    expect(updateCodingPlanSettings).toHaveBeenCalledWith({ enabled: false })
+  )
+})
+
+it('rebases edits made during a save onto the returned version', async () => {
+  const user = userEvent.setup()
+  let resolveSave!: (plan: CodingPlanView) => void
+  vi.mocked(updateCodingPlanAdmin).mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveSave = resolve
+    })
+  )
+  renderSection()
+  const title = await screen.findByLabelText('Title')
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  await user.type(title, ' submitted')
+  await user.click(save)
+  await waitFor(() => expect(updateCodingPlanAdmin).toHaveBeenCalledTimes(1))
+  await user.type(title, ' later')
+  const saved = makePlan({
+    title: 'Pro submitted',
+    coding_version: 'v2',
+    updated_at: 1,
+  })
+  vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
+    makePayload({ plans: [saved] })
+  )
+  resolveSave(saved)
+  const nextSave = await screen.findByRole('button', { name: 'Save Changes' })
+  expect(title).toHaveValue('Pro submitted later')
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValueOnce(saved)
+  await user.click(nextSave)
+  await waitFor(() =>
+    expect(updateCodingPlanAdmin).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({
+        title: 'Pro submitted later',
+        coding_version: 'v2',
+      })
+    )
+  )
+})
+
+it('keeps a reverted title when a refetch sees the pending save first', async () => {
+  const user = userEvent.setup()
+  let resolveSave!: (plan: CodingPlanView) => void
+  vi.mocked(updateCodingPlanAdmin).mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveSave = resolve
+    })
+  )
+  const client = renderSection()
+  const title = await screen.findByLabelText('Title')
+  await user.type(title, ' submitted')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await screen.findByRole('button', { name: 'Saving...' })
+  await user.clear(title)
+  await user.type(title, 'Pro')
+
+  const saved = makePlan({ title: 'Pro submitted', coding_version: 'v2' })
+  vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
+    makePayload({ plans: [saved] })
+  )
+  await client.refetchQueries({ queryKey: CODING_PLAN_ADMIN_QUERY_KEY })
+  await screen.findByRole('heading', { name: '#1 Pro submitted' })
+  expect(title).toHaveValue('Pro')
+  await user.type(screen.getByLabelText('Model prefix allowlist'), '\nextra*')
+
+  resolveSave(saved)
+  const nextSave = await screen.findByRole('button', { name: 'Save Changes' })
+  expect(title).toHaveValue('Pro')
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValueOnce(saved)
+  await user.click(nextSave)
+  await waitFor(() =>
+    expect(updateCodingPlanAdmin).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({ title: 'Pro', coding_version: 'v2' })
+    )
+  )
 })

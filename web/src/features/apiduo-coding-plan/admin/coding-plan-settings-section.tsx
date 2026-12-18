@@ -18,11 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RotateCcw, Save, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -31,11 +33,16 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, parseQuotaFromDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getServerErrorSources } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import {
   CODING_PLAN_ADMIN_QUERY_KEY,
+  CODING_PLAN_READINESS_QUERY_KEY,
+  getCodingPlanReadiness,
   createCodingPlanDraft,
   getCodingPlanAdminConfig,
   updateCodingPlanAdmin,
@@ -111,6 +118,7 @@ function NumberField(props: {
   value: number
   min: number
   max?: number
+  quotaField?: string
   onChange: (value: number) => void
 }) {
   return (
@@ -125,6 +133,9 @@ function NumberField(props: {
         value={props.value}
         onChange={(event) => props.onChange(Number(event.target.value))}
       />
+      {props.quotaField && (
+        <QuotaPreview field={props.quotaField} value={props.value} />
+      )}
     </div>
   )
 }
@@ -168,6 +179,12 @@ function WindowDurationField(props: {
   )
 }
 
+type PlanDraftEntry = {
+  baseline: CodingPlanView
+  value: CodingPlanDraft
+  conflict?: boolean
+}
+
 export function CodingPlanSettingsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -196,24 +213,110 @@ export function CodingPlanSettingsSection() {
     () => (activePlan ? draftFromPlan(activePlan) : null),
     [activePlan]
   )
-  // 服务端版本键：切换计划或保存成功（updated_at / coding_version 变化）才丢弃本地草稿。
-  // 不能依赖 savedDraft 的对象身份 —— 后台 refetch 会换掉 plans 数组，把正在编辑的草稿抹掉。
-  const activePlanKey = activePlan
-    ? `${activePlan.id}:${activePlan.updated_at}:${activePlan.coding_version}`
-    : null
-  const [draftState, setDraftState] = useState<{
-    key: string
-    value: CodingPlanDraft
+  const [drafts, setDrafts] = useState<
+    Record<number, PlanDraftEntry | undefined>
+  >({})
+  const [confirmation, setConfirmation] = useState<{
+    title: string
+    impacts: string[]
+    submit: () => void
   } | null>(null)
-  const draft =
-    savedDraft && activePlanKey && draftState?.key === activePlanKey
-      ? draftState.value
-      : savedDraft
+  const [reloading, setReloading] = useState(false)
+  const saveMutation = useMutation({
+    mutationFn: (submitted: PlanDraftEntry) =>
+      updateCodingPlanAdmin(submitted.baseline.id, {
+        ...buildUpdatePayload(submitted.value),
+        coding_version: submitted.baseline.coding_version,
+      }),
+    onSuccess: (saved: CodingPlanView, submitted) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                plans: current.plans.map((plan) =>
+                  plan.id === saved.id ? saved : plan
+                ),
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setDrafts((current) => {
+        const latest = current[saved.id]
+        if (!latest || latest === submitted) {
+          return { ...current, [saved.id]: undefined }
+        }
+        const edits = Object.fromEntries(
+          Object.entries(latest.value).filter(
+            ([field, value]) =>
+              value !== submitted.value[field as keyof CodingPlanDraft]
+          )
+        )
+        return {
+          ...current,
+          [saved.id]: {
+            baseline: saved,
+            value: { ...draftFromPlan(saved), ...edits },
+          },
+        }
+      })
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_READINESS_QUERY_KEY,
+      })
+      toast.success(t('Coding Plan settings saved'))
+    },
+    onError: (error, submitted) => {
+      if (
+        getServerErrorSources(error).some(
+          (source) => source.code === 'coding_plan_version_conflict'
+        )
+      ) {
+        const id = submitted.baseline.id
+        setDrafts((current) => ({
+          ...current,
+          [id]: { ...(current[id] ?? submitted), conflict: true },
+        }))
+        return
+      }
+      handleServerError(error, t('Failed to update setting'))
+    },
+  })
 
+  const savingActivePlan =
+    saveMutation.isPending &&
+    saveMutation.variables?.baseline.id === activePlan?.id
+  const entry = activePlan ? drafts[activePlan.id] : undefined
   const dirty =
-    draft !== null &&
-    savedDraft !== null &&
-    serializeDraft(draft) !== serializeDraft(savedDraft)
+    !!entry &&
+    serializeDraft(entry.value) !==
+      serializeDraft(draftFromPlan(entry.baseline))
+  const versionChanged =
+    !!entry &&
+    !!activePlan &&
+    (entry.baseline.updated_at !== activePlan.updated_at ||
+      entry.baseline.coding_version !== activePlan.coding_version)
+  const draft =
+    entry && (savingActivePlan || dirty || entry.conflict || !versionChanged)
+      ? entry.value
+      : savedDraft
+  const stale =
+    (dirty || entry?.conflict) &&
+    !!entry &&
+    !!activePlan &&
+    (entry.conflict ||
+      entry.baseline.updated_at !== activePlan.updated_at ||
+      entry.baseline.coding_version !== activePlan.coding_version)
+  const unsavedPlanIds = Object.entries(drafts).flatMap(([id, item]) =>
+    item &&
+    (item.conflict ||
+      serializeDraft(item.value) !==
+        serializeDraft(draftFromPlan(item.baseline)))
+      ? [Number(id)]
+      : []
+  )
   const errors = draft ? validateCodingPlanDraft(draft) : []
   const blocked = errors.length > 0
 
@@ -313,6 +416,21 @@ export function CodingPlanSettingsSection() {
     }
   }
 
+  const hasUnsavedChanges =
+    unsavedPlanIds.length > 0 ||
+    displayNameDirty ||
+    brandingDirty ||
+    currencyDirty
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasUnsavedChanges])
+
   const patchCurrency = (patch: Partial<CodingPlanCurrencySetting>) => {
     setCurrencyDraft({ ...currencyValue, ...patch })
   }
@@ -333,6 +451,9 @@ export function CodingPlanSettingsSection() {
       )
       void queryClient.invalidateQueries({
         queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_READINESS_QUERY_KEY,
       })
       toast.success(t('Coding Plan switch updated'))
     },
@@ -415,39 +536,29 @@ export function CodingPlanSettingsSection() {
       setSelectedId(created.id)
       setCreateOpen(false)
       setNewPlanTitle('')
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_READINESS_QUERY_KEY,
+      })
       toast.success(t('Coding Plan draft created'))
     },
     onError: (error) => handleServerError(error, t('Failed to create plan')),
   })
 
-  const saveMutation = useMutation({
-    mutationFn: (variables: { id: number; draft: CodingPlanDraft }) =>
-      updateCodingPlanAdmin(variables.id, buildUpdatePayload(variables.draft)),
-    onSuccess: (saved: CodingPlanView) => {
-      queryClient.setQueryData<CodingPlanAdminPayload>(
-        CODING_PLAN_ADMIN_QUERY_KEY,
-        (current) =>
-          current
-            ? {
-                ...current,
-                plans: current.plans.map((plan) =>
-                  plan.id === saved.id ? saved : plan
-                ),
-              }
-            : current
-      )
-      void queryClient.invalidateQueries({
-        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
-      })
-      setDraftState(null)
-      toast.success(t('Coding Plan settings saved'))
-    },
-    onError: (error) => handleServerError(error, t('Failed to update setting')),
-  })
-
   const patchDraft = (patch: Partial<CodingPlanDraft>) => {
-    if (!draft || !activePlanKey) return
-    setDraftState({ key: activePlanKey, value: { ...draft, ...patch } })
+    if (!activePlan || !draft) return
+    const id = activePlan.id
+    setDrafts((current) => {
+      const previous = current[id]
+      const baseline =
+        !savingActivePlan && versionChanged && !dirty && !entry?.conflict
+          ? activePlan
+          : (previous?.baseline ?? activePlan)
+      const value = { ...draft, ...patch }
+      return {
+        ...current,
+        [id]: { baseline, value, conflict: previous?.conflict },
+      }
+    })
   }
 
   const addModelPrefix = (prefix: string) => {
@@ -466,8 +577,29 @@ export function CodingPlanSettingsSection() {
   }
 
   const handleSave = () => {
-    if (!activePlan || !draft || !dirty || blocked) return
-    saveMutation.mutate({ id: activePlan.id, draft })
+    if (!entry || !dirty || blocked || stale || saveMutation.isPending) return
+    const { baseline, value } = entry
+    const impacts = []
+    if (baseline.enabled && !value.enabled) {
+      impacts.push(t('This plan will go off sale.'))
+    }
+    if (baseline.coding_enabled && !value.codingEnabled) {
+      impacts.push(
+        t(
+          'Disabling Coding takes this plan off sale and restores wallet fallback.'
+        )
+      )
+    }
+    if (impacts.length === 0) {
+      saveMutation.mutate(entry)
+      return
+    }
+    impacts.push(t('Existing subscriptions keep their purchase-time snapshot.'))
+    setConfirmation({
+      title: `#${baseline.id} ${baseline.title}`,
+      impacts,
+      submit: () => saveMutation.mutate(entry),
+    })
   }
 
   if (isLoading) {
@@ -498,6 +630,26 @@ export function CodingPlanSettingsSection() {
 
   return (
     <div className='flex flex-col gap-6'>
+      <CodingPlanReadinessCard />
+      <ConfirmDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmation(null)
+        }}
+        title={confirmation?.title}
+        desc={
+          <ul className='list-disc space-y-1 ps-5'>
+            {confirmation?.impacts.map((impact) => (
+              <li key={impact}>{impact}</li>
+            ))}
+          </ul>
+        }
+        destructive
+        handleConfirm={() => {
+          confirmation?.submit()
+          setConfirmation(null)
+        }}
+      />
       <section className='flex flex-col gap-3'>
         <div className='flex items-start justify-between gap-4 rounded-xl border p-4'>
           <div className='space-y-1'>
@@ -516,9 +668,24 @@ export function CodingPlanSettingsSection() {
           <Switch
             id='coding-plan-switch'
             checked={data?.enabled ?? false}
-            onCheckedChange={(checked) =>
-              switchMutation.mutate(Boolean(checked))
-            }
+            onCheckedChange={(checked) => {
+              if (checked) {
+                switchMutation.mutate(true)
+                return
+              }
+              setConfirmation({
+                title: t('Disable Coding Plan globally'),
+                impacts: [
+                  t(
+                    'Coding Plan entry points will close and ordinary subscription pre-consume will resume.'
+                  ),
+                  t(
+                    'Existing subscriptions keep their purchase-time snapshot.'
+                  ),
+                ],
+                submit: () => switchMutation.mutate(false),
+              })
+            }}
             disabled={switchMutation.isPending}
           />
         </div>
@@ -777,22 +944,13 @@ export function CodingPlanSettingsSection() {
                       : 'hover:bg-muted/60'
                   )}
                 >
-                  <span className='flex items-center gap-2'>
-                    <span
-                      className={cn(
-                        'size-2 shrink-0 rounded-full',
-                        plan.coding_enabled
-                          ? 'bg-emerald-500'
-                          : 'bg-muted-foreground/30'
-                      )}
-                    />
-                    <span className='truncate font-medium'>{plan.title}</span>
-                    {!plan.enabled ? (
-                      <span className='text-muted-foreground text-[10px]'>
-                        {t('Disabled')}
-                      </span>
-                    ) : null}
+                  <span className='font-medium'>
+                    #{plan.id} {plan.title}
                   </span>
+                  <PlanStatus plan={plan} />
+                  {unsavedPlanIds.includes(plan.id) && (
+                    <Badge variant='outline'>{t('Unsaved draft')}</Badge>
+                  )}
                   <span className='text-muted-foreground text-xs font-normal'>
                     {formatPlanPrice(plan.price_amount)}
                   </span>
@@ -806,9 +964,10 @@ export function CodingPlanSettingsSection() {
               <header className='flex flex-wrap items-center justify-between gap-2'>
                 <div>
                   <h3 className='text-base font-semibold'>
-                    {activePlan.title}
+                    #{activePlan.id} {activePlan.title}
                   </h3>
                   <p className='text-muted-foreground text-xs'>
+                    <PlanStatus plan={activePlan} />
                     {t('Version')}: {activePlan.coding_version || '—'}
                   </p>
                 </div>
@@ -818,6 +977,40 @@ export function CodingPlanSettingsSection() {
                   )}
                 </span>
               </header>
+              {stale && (
+                <div className='bg-muted flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm'>
+                  <p role='alert'>
+                    {t(
+                      'Coding Plan was modified by another request. Reload and review before saving.'
+                    )}
+                  </p>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    disabled={reloading || saveMutation.isPending}
+                    onClick={async () => {
+                      setReloading(true)
+                      try {
+                        await refetch({ throwOnError: true })
+                        setDrafts((current) =>
+                          current[activePlan.id] === entry
+                            ? { ...current, [activePlan.id]: undefined }
+                            : current
+                        )
+                        void queryClient.invalidateQueries({
+                          queryKey: CODING_PLAN_READINESS_QUERY_KEY,
+                        })
+                      } catch (error) {
+                        handleServerError(error, t('Failed to load settings'))
+                      } finally {
+                        setReloading(false)
+                      }
+                    }}
+                  >
+                    {t('Reload plan')}
+                  </Button>
+                </div>
+              )}
 
               <div className='grid gap-4 sm:grid-cols-3'>
                 <div className='space-y-1.5'>
@@ -870,7 +1063,7 @@ export function CodingPlanSettingsSection() {
                 </div>
                 <div className='space-y-1.5'>
                   <Label htmlFor='coding-plan-price'>
-                    {t('Monthly price')} ({activePlan.currency})
+                    {t('Purchase price')} ({activePlan.currency})
                   </Label>
                   <Input
                     id='coding-plan-price'
@@ -883,6 +1076,21 @@ export function CodingPlanSettingsSection() {
                       patchDraft({ priceAmount: Number(event.target.value) })
                     }
                   />
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'price_amount is stored as USD. Balance payment deducts price_amount × QuotaPerUnit. Epay uses price_amount directly. Stripe, Creem and Waffo use their product IDs and prices do not sync automatically.'
+                    )}
+                    {(draft.stripePriceId.trim() ||
+                      draft.creemProductId.trim() ||
+                      draft.waffoPancakeProductId.trim()) && (
+                      <>
+                        {' '}
+                        {t(
+                          'Verify the price in the payment provider dashboard.'
+                        )}
+                      </>
+                    )}
+                  </p>
                 </div>
                 <div className='space-y-1.5'>
                   <Label htmlFor='coding-plan-total'>
@@ -897,6 +1105,10 @@ export function CodingPlanSettingsSection() {
                     onChange={(event) =>
                       patchDraft({ totalAmount: Number(event.target.value) })
                     }
+                  />
+                  <QuotaPreview
+                    field='total_amount'
+                    value={draft.totalAmount}
                   />
                 </div>
               </div>
@@ -922,7 +1134,11 @@ export function CodingPlanSettingsSection() {
                   id='coding-plan-enabled'
                   checked={draft.codingEnabled}
                   onCheckedChange={(checked) =>
-                    patchDraft({ codingEnabled: Boolean(checked) })
+                    patchDraft(
+                      checked
+                        ? { codingEnabled: true }
+                        : { codingEnabled: false, enabled: false }
+                    )
                   }
                 />
               </div>
@@ -1209,6 +1425,7 @@ export function CodingPlanSettingsSection() {
                 />
                 <NumberField
                   id='coding-plan-window-5h'
+                  quotaField='coding_window_5h_quota'
                   label={`${t('Short window quota')} (${formatCodingWindowDuration(draftShortWindowSeconds(draft), t)})`}
                   value={draft.window5hQuota}
                   min={0}
@@ -1216,17 +1433,22 @@ export function CodingPlanSettingsSection() {
                 />
                 <NumberField
                   id='coding-plan-window-week'
+                  quotaField='coding_window_week_quota'
                   label={`${t('Long window quota')} (${formatCodingWindowDuration(draftLongWindowSeconds(draft), t)})`}
                   value={draft.windowWeekQuota}
                   min={0}
                   onChange={(value) => patchDraft({ windowWeekQuota: value })}
                 />
               </div>
-              <p className='text-muted-foreground -mt-2 text-xs'>
-                {t(
-                  'Set the short window quota equal to the long window quota to remove the short window limit.'
+              {parseQuotaFromDollars(draft.window5hQuota) > 0 &&
+                parseQuotaFromDollars(draft.window5hQuota) ===
+                  parseQuotaFromDollars(draft.windowWeekQuota) && (
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'No separate short window limit. The long window, total quota and other limits still apply.'
+                    )}
+                  </p>
                 )}
-              </p>
 
               <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
                 <NumberField
@@ -1279,7 +1501,9 @@ export function CodingPlanSettingsSection() {
                   type='button'
                   size='sm'
                   onClick={handleSave}
-                  disabled={!dirty || blocked || saveMutation.isPending}
+                  disabled={
+                    !dirty || blocked || stale || saveMutation.isPending
+                  }
                 >
                   <Save className='mr-1.5 size-3.5' />
                   {saveMutation.isPending ? t('Saving...') : t('Save Changes')}
@@ -1288,7 +1512,12 @@ export function CodingPlanSettingsSection() {
                   type='button'
                   size='sm'
                   variant='outline'
-                  onClick={() => setDraftState(null)}
+                  onClick={() =>
+                    setDrafts((current) => ({
+                      ...current,
+                      [activePlan.id]: undefined,
+                    }))
+                  }
                   disabled={!dirty || saveMutation.isPending}
                 >
                   <RotateCcw className='mr-1.5 size-3.5' />
@@ -1351,5 +1580,108 @@ export function CodingPlanSettingsSection() {
         </div>
       </Dialog>
     </div>
+  )
+}
+
+function PlanStatus(props: { plan: CodingPlanView }) {
+  const { t } = useTranslation()
+  return (
+    <span className='block text-xs'>
+      {props.plan.enabled ? t('On sale') : t('Off sale')}
+      {' · '}
+      {props.plan.coding_enabled ? t('Coding enabled') : t('Coding disabled')}
+    </span>
+  )
+}
+
+function QuotaPreview(props: { field: string; value: number }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  return (
+    <p className='text-muted-foreground text-xs'>
+      {t('Raw quota')}{' '}
+      <code>
+        {props.field} ={' '}
+        {formatNumber(parseQuotaFromDollars(props.value), locale)}
+      </code>
+    </p>
+  )
+}
+
+function CodingPlanReadinessCard() {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const query = useQuery({
+    queryKey: CODING_PLAN_READINESS_QUERY_KEY,
+    queryFn: getCodingPlanReadiness,
+    meta: { errorToast: false },
+  })
+  const issueLabels = new Map([
+    ['payment_compliance_unconfirmed', t('Payment compliance is unconfirmed.')],
+    ['coding_plan_disabled', t('Coding Plan is disabled globally.')],
+    ['redis_disabled', t('Redis is disabled.')],
+    ['group_ratio_missing', t('The coding group ratio is missing.')],
+    ['no_on_sale_plans', t('No Coding Plans are on sale.')],
+    ['no_coding_channels', t('No Coding channels are configured.')],
+  ])
+  const readiness = query.data
+  return (
+    <section className='space-y-2 rounded-xl border p-4 text-sm'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <h3 className='font-semibold'>{t('Configuration readiness')}</h3>
+        {readiness && !query.isError && (
+          <Badge variant={readiness.ready ? 'default' : 'secondary'}>
+            {readiness.ready ? t('Ready for sale') : t('Not ready')}
+          </Badge>
+        )}
+      </div>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Checks configuration only and skips live payment, Redis connectivity and model probes.'
+        )}
+      </p>
+      {query.isError && (
+        <div className='flex items-center gap-2'>
+          <span>{t('Failed to load readiness')}</span>
+          <Button
+            size='sm'
+            variant='outline'
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t('Retry')}
+          </Button>
+        </div>
+      )}
+      {query.isPending && <p>{t('Loading...')}</p>}
+      {readiness && !query.isError && (
+        <>
+          <div className='flex flex-wrap gap-x-4'>
+            <span>
+              {t('On-sale plans')}{' '}
+              {formatNumber(readiness.checks.on_sale_plans, locale)}
+            </span>
+            <span>
+              {t('Coding channels')}{' '}
+              {formatNumber(readiness.checks.coding_channels, locale)}
+            </span>
+          </div>
+          {readiness.issues.length > 0 && (
+            <ul className='list-disc space-y-1 ps-5'>
+              {readiness.issues.map((issue) => (
+                <li key={issue}>{issueLabels.get(issue) ?? issue}</li>
+              ))}
+            </ul>
+          )}
+          {readiness.issues.includes('payment_compliance_unconfirmed') && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.'
+              )}
+            </p>
+          )}
+        </>
+      )}
+    </section>
   )
 }

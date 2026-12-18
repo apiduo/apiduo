@@ -25,7 +25,7 @@
 PUT plans/:id 是部分更新，省略即保持原值；清空字符串显式传 ""；整包回传也兼容。
 JSON null 等同省略。显式 0、false、空数组均参与校验。
 标题去除首尾空白后不能为空。副标题和三个支付产品号都可清空。
-同一计划建议串行写入，避免旧快照覆盖其他操作员的修改。
+可传入最近读取的 `coding_version` 做乐观并发校验。版本冲突时返回 HTTP 200，响应包含 `success: false` 和 `code: "coding_plan_version_conflict"`。调用方应重新读取计划，核对修改后再保存。省略该字段或传 `null` 时不校验版本。显式传入字符串时，校验去除首尾空白后的版本，空字符串和纯空白均按空版本校验。
 
 - `enabled=false` 只下架，保留 Coding 配置。
 - `coding_enabled=false` 同时下架并恢复钱包回退，不要同时传 `enabled=true`。

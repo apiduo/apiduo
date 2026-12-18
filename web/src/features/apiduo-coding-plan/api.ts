@@ -22,6 +22,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { normalizeCodingPlanCurrencySetting } from './lib/currency'
 import type {
   CodingPlanAdminPayload,
+  CodingPlanReadiness,
   CodingPlanCatalogPayload,
   CodingPlanCreatePayload,
   CodingPlanLandingPayload,
@@ -267,4 +268,13 @@ export async function grantCodingPlanResets(
     { count }
   )
   return requireServerSuccess(res.data).data as CodingPlanGrantResetResult
+}
+
+export const CODING_PLAN_READINESS_QUERY_KEY = ['coding-plan-readiness']
+
+export async function getCodingPlanReadiness(): Promise<CodingPlanReadiness> {
+  const res = await api.get<ApiResponse<CodingPlanReadiness>>(
+    '/api/apiduo/admin/coding/readiness'
+  )
+  return requireServerSuccess(res.data).data as CodingPlanReadiness
 }

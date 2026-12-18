@@ -44,8 +44,7 @@ import './coding-surface.css'
 
 /**
  * 独立运营极简壳（surface=coding）：
- * 与主站视觉完全解耦的深色霓虹控制台——左侧霓虹导航（移动端抽屉）+ 玻璃顶栏
- * + 极光网格画布 + 内容 + 页脚。无管理员分组、无命令面板、无通知铃铛、无公告弹窗；
+ * 左侧导航在移动端收为抽屉，顶栏和页脚固定在内容区之外。
  * 鉴权仍由 `_authenticated` 路由守卫负责。
  */
 export function CodingStandaloneLayout() {
@@ -83,13 +82,6 @@ export function CodingStandaloneLayout() {
 
   return (
     <div className='cs-surface cs-shell flex h-svh flex-col overflow-hidden'>
-      <div className='cs-backdrop' aria-hidden>
-        <span className='cs-orb cs-orb--violet' />
-        <span className='cs-orb cs-orb--cyan' />
-        <span className='cs-orb cs-orb--rose' />
-        <span className='cs-gridlines' />
-      </div>
-
       <header className='cs-header'>
         <div className='cs-header-in'>
           <div className='flex min-w-0 items-center gap-2'>
@@ -109,16 +101,10 @@ export function CodingStandaloneLayout() {
               <span className='cs-brand-name'>{systemName}</span>
               <span className='cs-brand-tag'>{displayName}</span>
             </a>
-            <span className='cs-header-title'>
-              {pageTitle}
-            </span>
+            <span className='cs-header-title'>{pageTitle}</span>
           </div>
 
           <div className='cs-header-right'>
-            <span className='cs-live'>
-              <span className='cs-live-dot' />
-              LIVE
-            </span>
             <LanguageSwitcher />
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger

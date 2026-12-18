@@ -83,6 +83,7 @@ export type CodingPlanSettingsPayload = {
 
 /** PUT /api/apiduo/admin/coding/plans/:id 的请求体。 */
 export type CodingPlanUpdatePayload = {
+  coding_version?: string
   title: string
   subtitle: string
   price_amount: number
@@ -315,4 +316,17 @@ export type CodingPlanUsagePayload = {
   series: CodingPlanUsageDay[]
   models: CodingPlanUsageModel[]
   recent: CodingPlanUsageRecent[]
+}
+
+export type CodingPlanReadiness = {
+  ready: boolean
+  issues: string[]
+  checks: {
+    payment_compliance_confirmed: boolean
+    coding_plan_enabled: boolean
+    redis_ready: boolean
+    group_ratio_coding: boolean
+    on_sale_plans: number
+    coding_channels: number
+  }
 }

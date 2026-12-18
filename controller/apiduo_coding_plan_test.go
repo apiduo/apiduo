@@ -1741,3 +1741,64 @@ func TestCodingPlanViewsResolveModelNames(t *testing.T) {
 	require.NotNil(t, statusPayload.Current)
 	assert.Equal(t, want, statusPayload.Current.CodingModels, "当前订阅按购买快照前缀解析展示模型")
 }
+
+func TestAdminUpdateCodingPlanVersion(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			dsn := os.Getenv(dialect.env)
+			if dialect.env != "" && dsn == "" {
+				t.Skip(dialect.env + " is not configured")
+			}
+			engine := setupCodingPlanAdminAPIWithDialect(t, dialect.kind, dsn)
+			plan := model.SubscriptionPlan{Title: "Original", CodingVersion: "v-original"}
+			require.NoError(t, model.DB.Create(&plan).Error)
+			path := "/plans/" + codingPlanID(plan.Id)
+
+			recorder := codingPlanRequest(engine, http.MethodPut, path, gin.H{"title": "Current", "coding_version": plan.CodingVersion})
+			envelope := decodeCodingPlanEnvelope(t, recorder)
+			require.True(t, envelope.Success, envelope.Message)
+			var view CodingPlanAdminView
+			require.NoError(t, common.Unmarshal(envelope.Data, &view))
+			assert.NotEmpty(t, view.CodingVersion)
+			assert.NotEqual(t, plan.CodingVersion, view.CodingVersion)
+			current := reloadCodingPlan(t, plan.Id)
+			assert.Equal(t, "Current", current.Title)
+			assert.Equal(t, view.CodingVersion, current.CodingVersion)
+
+			recorder = codingPlanRequest(engine, http.MethodPut, path, gin.H{"title": "Stale", "coding_version": plan.CodingVersion})
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			envelope = decodeCodingPlanEnvelope(t, recorder)
+			assert.False(t, envelope.Success)
+			assert.Equal(t, "coding_plan_version_conflict", envelope.Code)
+			assert.Equal(t, current, reloadCodingPlan(t, plan.Id))
+
+			for _, version := range []string{"", "  "} {
+				recorder = codingPlanRequest(engine, http.MethodPut, path, gin.H{"title": "Blank", "coding_version": version})
+				assert.Equal(t, http.StatusOK, recorder.Code)
+				envelope = decodeCodingPlanEnvelope(t, recorder)
+				assert.False(t, envelope.Success)
+				assert.Equal(t, "coding_plan_version_conflict", envelope.Code)
+				assert.Equal(t, current, reloadCodingPlan(t, plan.Id))
+			}
+
+			legacy := model.SubscriptionPlan{Title: "Legacy"}
+			require.NoError(t, model.DB.Create(&legacy).Error)
+			legacyPath := "/plans/" + codingPlanID(legacy.Id)
+			recorder = codingPlanRequest(engine, http.MethodPut, legacyPath, gin.H{"title": "Updated legacy", "coding_version": ""})
+			envelope = decodeCodingPlanEnvelope(t, recorder)
+			require.True(t, envelope.Success, envelope.Message)
+			updatedLegacy := reloadCodingPlan(t, legacy.Id)
+			assert.Equal(t, "Updated legacy", updatedLegacy.Title)
+			assert.NotEmpty(t, updatedLegacy.CodingVersion)
+
+			for _, body := range []gin.H{
+				{"title": "Omitted"},
+				{"title": "Null", "coding_version": nil},
+			} {
+				envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
+				require.True(t, envelope.Success, envelope.Message)
+				assert.Equal(t, body["title"], reloadCodingPlan(t, plan.Id).Title)
+			}
+		})
+	}
+}

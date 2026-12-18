@@ -700,6 +700,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 }
 
 type updateCodingPlanRequest struct {
+	CodingVersion          *string   `json:"coding_version"`
 	Title                  *string   `json:"title"`
 	Subtitle               *string   `json:"subtitle"`
 	PriceAmount            *float64  `json:"price_amount"`
@@ -1059,8 +1060,27 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 		// 关闭 Coding 时恢复普通订阅默认行为，避免残留 allow_wallet_overflow=false。
 		updateMap["allow_wallet_overflow"] = true
 	}
-	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Updates(updateMap).Error; err != nil {
-		common.ApiError(c, err)
+	update := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id)
+	if req.CodingVersion != nil {
+		update = update.Where("coding_version = ?", strings.TrimSpace(*req.CodingVersion))
+	}
+	result := update.Updates(updateMap)
+	if result.Error != nil {
+		common.ApiError(c, result.Error)
+		return
+	}
+	if req.CodingVersion != nil && result.RowsAffected == 0 {
+		var current model.SubscriptionPlan
+		err := model.DB.Where("id = ?", id).First(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			common.ApiErrorT(c, "Subscription plan not found")
+			return
+		}
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Coding Plan was modified by another request. Reload and review before saving."), gin.H{"code": "coding_plan_version_conflict"})
 		return
 	}
 	model.InvalidateSubscriptionPlanCache(id)
