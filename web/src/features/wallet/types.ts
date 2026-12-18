@@ -21,6 +21,24 @@ export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
+/* APIDUO:official-payment:BEGIN */
+/**
+ * Response data of an official Alipay / WeChat Pay payment created through
+ * POST /api/user/pay. `qr` carries `qr_code`, `redirect` carries `pay_url`.
+ */
+export interface OfficialPaymentData {
+  pay_type: 'qr' | 'redirect'
+  provider: 'alipay' | 'wxpay' | string
+  trade_no: string
+  amount: string
+  qr_code?: string
+  pay_url?: string
+}
+export type PayOrderStatusResponse = ApiResponse<{
+  trade_no: string
+  status: 'pending' | 'success' | 'failed' | 'expired' | string
+}>
+/* APIDUO:official-payment:END */
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
 export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
@@ -104,6 +122,12 @@ export interface WaffoPayMethod {
 export interface TopupInfo {
   /** Whether online topup is enabled */
   enable_online_topup: boolean
+  /* APIDUO:official-payment:BEGIN */
+  /** Whether the official Alipay gateway is configured */
+  enable_alipay_topup?: boolean
+  /** Whether the official WeChat Pay gateway is configured */
+  enable_wechat_topup?: boolean
+  /* APIDUO:official-payment:END */
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
   /** Available payment methods */
@@ -139,6 +163,20 @@ export interface TopupInfo {
   /** Current compliance terms version */
   payment_compliance_terms_version?: string
 }
+
+/* APIDUO:official-payment:BEGIN */
+/**
+ * Active QR-code payment waiting for the user to scan (official gateways).
+ */
+export interface OfficialQrPayment {
+  tradeNo: string
+  provider: string
+  amount: string
+  qrCode: string
+  /** Display name of the visible payment button (e.g. "支付宝") */
+  paymentName: string
+}
+/* APIDUO:official-payment:END */
 
 /**
  * Preset amount option with optional discount

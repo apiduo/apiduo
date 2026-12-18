@@ -22,6 +22,23 @@ type PaymentSetting struct {
 	EpaySignType           string `json:"epay_sign_type"`
 	EpayMerchantPrivateKey string `json:"epay_merchant_private_key"`
 	EpayPlatformPublicKey  string `json:"epay_platform_public_key"`
+
+	/* APIDUO:official-payment:BEGIN */
+	// 支付宝官方（开放平台，RSA2）。三项齐全时 alipay 按钮走官方渠道。
+	AlipayAppId      string `json:"alipay_app_id"`
+	AlipayPrivateKey string `json:"alipay_private_key"`
+	AlipayPublicKey  string `json:"alipay_public_key"`
+
+	// 微信支付官方（APIv3）。证书齐全时 wxpay 按钮走官方渠道。
+	// 密钥字段名以 secret / private_key 结尾，GetOptions 会隐藏。
+	WechatPayAppId       string `json:"wechatpay_app_id"`
+	WechatPayMchId       string `json:"wechatpay_mch_id"`
+	WechatPayApiV3Key    string `json:"wechatpay_api_v3_secret"`
+	WechatPayPrivateKey  string `json:"wechatpay_private_key"`
+	WechatPaySerialNo    string `json:"wechatpay_serial_no"`
+	WechatPayPublicKey   string `json:"wechatpay_public_key"`
+	WechatPayPublicKeyId string `json:"wechatpay_public_key_id"`
+	/* APIDUO:official-payment:END */
 }
 
 const CurrentComplianceTermsVersion = "v1"

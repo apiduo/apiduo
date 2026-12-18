@@ -32,6 +32,30 @@ func GetTopUpInfo(c *gin.Context) {
 		payMethods = []map[string]string{}
 	}
 
+	/* APIDUO:official-payment:BEGIN */
+	alipayOfficialEnabled := isAlipayOfficialTopUpEnabled()
+	wechatOfficialEnabled := isWechatOfficialTopUpEnabled()
+	epayEnabled := isEpayTopUpEnabled()
+	if complianceConfirmed && !epayEnabled {
+		// Epay is unavailable: only expose buttons that an enabled official
+		// gateway can actually serve.
+		filtered := make([]map[string]string, 0, len(payMethods))
+		for _, method := range payMethods {
+			switch method["type"] {
+			case "alipay":
+				if alipayOfficialEnabled {
+					filtered = append(filtered, method)
+				}
+			case "wxpay":
+				if wechatOfficialEnabled {
+					filtered = append(filtered, method)
+				}
+			}
+		}
+		payMethods = filtered
+	}
+	/* APIDUO:official-payment:END */
+
 	// 如果启用了 Stripe 支付，添加到支付方法列表
 	if isStripeTopUpEnabled() {
 		// 检查是否已经包含 Stripe
@@ -98,7 +122,11 @@ func GetTopUpInfo(c *gin.Context) {
 	}
 
 	data := gin.H{
-		"enable_online_topup":              isEpayTopUpEnabled(),
+		/* APIDUO:official-payment:BEGIN */
+		"enable_online_topup": epayEnabled || alipayOfficialEnabled || wechatOfficialEnabled,
+		"enable_alipay_topup": alipayOfficialEnabled,
+		"enable_wechat_topup": wechatOfficialEnabled,
+		/* APIDUO:official-payment:END */
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
@@ -319,6 +347,13 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Payment method does not exist"))
 		return
 	}
+
+	/* APIDUO:official-payment:BEGIN */
+	if provider := officialProviderForPaymentMethod(req.PaymentMethod); provider != "" {
+		requestOfficialPayment(c, id, req.Amount, req.PaymentMethod, provider, payMoney)
+		return
+	}
+	/* APIDUO:official-payment:END */
 
 	callBackAddress := service.GetCallbackAddress()
 	/* APIDUO:coding-domain:BEGIN */

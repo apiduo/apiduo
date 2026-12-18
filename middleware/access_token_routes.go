@@ -423,6 +423,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/billing/statement/lines":  accessTokenScopeRule("billing:read"),
 	"GET /api/billing/statement/export": accessTokenScopeRule("billing:read"),
 	// APIDUO:billing-statement:END
+	// APIDUO:official-payment:BEGIN
+	"GET /api/user/pay/order/:trade_no":         accessTokenScopeRule("wallet:read"),
+	"GET /api/subscription/pay/order/:trade_no": accessTokenScopeRule("wallet:read"),
+	// APIDUO:official-payment:END
 }
 
 var (

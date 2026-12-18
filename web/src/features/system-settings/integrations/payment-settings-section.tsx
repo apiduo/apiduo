@@ -137,6 +137,18 @@ const paymentSchema = z.object({
       })
     }
   }),
+  /* APIDUO:official-payment:BEGIN */
+  AlipayAppId: z.string(),
+  AlipayPrivateKey: z.string(),
+  AlipayPublicKey: z.string(),
+  WechatPayAppId: z.string(),
+  WechatPayMchId: z.string(),
+  WechatPayApiV3Key: z.string(),
+  WechatPayPrivateKey: z.string(),
+  WechatPaySerialNo: z.string(),
+  WechatPayPublicKey: z.string(),
+  WechatPayPublicKeyId: z.string(),
+  /* APIDUO:official-payment:END */
   StripeApiSecret: z.string(),
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
@@ -426,6 +438,18 @@ export function PaymentSettingsSection({
       PayMethods: values.PayMethods.trim(),
       AmountOptions: values.AmountOptions.trim(),
       AmountDiscount: values.AmountDiscount.trim(),
+      /* APIDUO:official-payment:BEGIN */
+      AlipayAppId: values.AlipayAppId.trim(),
+      AlipayPrivateKey: values.AlipayPrivateKey.trim(),
+      AlipayPublicKey: values.AlipayPublicKey.trim(),
+      WechatPayAppId: values.WechatPayAppId.trim(),
+      WechatPayMchId: values.WechatPayMchId.trim(),
+      WechatPayApiV3Key: values.WechatPayApiV3Key.trim(),
+      WechatPayPrivateKey: values.WechatPayPrivateKey.trim(),
+      WechatPaySerialNo: values.WechatPaySerialNo.trim(),
+      WechatPayPublicKey: values.WechatPayPublicKey.trim(),
+      WechatPayPublicKeyId: values.WechatPayPublicKeyId.trim(),
+      /* APIDUO:official-payment:END */
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -473,6 +497,18 @@ export function PaymentSettingsSection({
       PayMethods: initialRef.current.PayMethods.trim(),
       AmountOptions: initialRef.current.AmountOptions.trim(),
       AmountDiscount: initialRef.current.AmountDiscount.trim(),
+      /* APIDUO:official-payment:BEGIN */
+      AlipayAppId: initialRef.current.AlipayAppId.trim(),
+      AlipayPrivateKey: initialRef.current.AlipayPrivateKey.trim(),
+      AlipayPublicKey: initialRef.current.AlipayPublicKey.trim(),
+      WechatPayAppId: initialRef.current.WechatPayAppId.trim(),
+      WechatPayMchId: initialRef.current.WechatPayMchId.trim(),
+      WechatPayApiV3Key: initialRef.current.WechatPayApiV3Key.trim(),
+      WechatPayPrivateKey: initialRef.current.WechatPayPrivateKey.trim(),
+      WechatPaySerialNo: initialRef.current.WechatPaySerialNo.trim(),
+      WechatPayPublicKey: initialRef.current.WechatPayPublicKey.trim(),
+      WechatPayPublicKeyId: initialRef.current.WechatPayPublicKeyId.trim(),
+      /* APIDUO:official-payment:END */
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -588,6 +624,87 @@ export function PaymentSettingsSection({
         value: sanitized.AmountDiscount,
       })
     }
+
+    /* APIDUO:official-payment:BEGIN */
+    if (sanitized.AlipayAppId !== initial.AlipayAppId) {
+      updates.push({
+        key: 'payment_setting.alipay_app_id',
+        value: sanitized.AlipayAppId,
+      })
+    }
+
+    if (
+      sanitized.AlipayPrivateKey &&
+      sanitized.AlipayPrivateKey !== initial.AlipayPrivateKey
+    ) {
+      updates.push({
+        key: 'payment_setting.alipay_private_key',
+        value: sanitized.AlipayPrivateKey,
+      })
+    }
+
+    if (sanitized.AlipayPublicKey !== initial.AlipayPublicKey) {
+      updates.push({
+        key: 'payment_setting.alipay_public_key',
+        value: sanitized.AlipayPublicKey,
+      })
+    }
+
+    if (sanitized.WechatPayAppId !== initial.WechatPayAppId) {
+      updates.push({
+        key: 'payment_setting.wechatpay_app_id',
+        value: sanitized.WechatPayAppId,
+      })
+    }
+
+    if (sanitized.WechatPayMchId !== initial.WechatPayMchId) {
+      updates.push({
+        key: 'payment_setting.wechatpay_mch_id',
+        value: sanitized.WechatPayMchId,
+      })
+    }
+
+    if (
+      sanitized.WechatPayApiV3Key &&
+      sanitized.WechatPayApiV3Key !== initial.WechatPayApiV3Key
+    ) {
+      updates.push({
+        key: 'payment_setting.wechatpay_api_v3_secret',
+        value: sanitized.WechatPayApiV3Key,
+      })
+    }
+
+    if (
+      sanitized.WechatPayPrivateKey &&
+      sanitized.WechatPayPrivateKey !== initial.WechatPayPrivateKey
+    ) {
+      updates.push({
+        key: 'payment_setting.wechatpay_private_key',
+        value: sanitized.WechatPayPrivateKey,
+      })
+    }
+
+    if (sanitized.WechatPaySerialNo !== initial.WechatPaySerialNo) {
+      updates.push({
+        key: 'payment_setting.wechatpay_serial_no',
+        value: sanitized.WechatPaySerialNo,
+      })
+    }
+
+    if (sanitized.WechatPayPublicKey !== initial.WechatPayPublicKey) {
+      updates.push({
+        key: 'payment_setting.wechatpay_public_key',
+        value: sanitized.WechatPayPublicKey,
+      })
+    }
+
+    if (sanitized.WechatPayPublicKeyId !== initial.WechatPayPublicKeyId) {
+      updates.push({
+        key: 'payment_setting.wechatpay_public_key_id',
+        value: sanitized.WechatPayPublicKeyId,
+      })
+    }
+    /* APIDUO:official-payment:END */
 
     if (
       sanitized.StripeApiSecret &&
@@ -907,9 +1024,17 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[44rem] grid-cols-6'>
+              {/* APIDUO:official-payment:BEGIN */}
+              <TabsList className='grid min-w-[60rem] grid-cols-8'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
+                <TabsTrigger value='alipay-official'>
+                  {t('Alipay Official')}
+                </TabsTrigger>
+                <TabsTrigger value='wechatpay-official'>
+                  {t('WeChat Pay Official')}
+                </TabsTrigger>
+                {/* APIDUO:official-payment:END */}
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
@@ -1369,6 +1494,251 @@ export function PaymentSettingsSection({
                 )}
               </div>
             </TabsContent>
+
+            {/* APIDUO:official-payment:BEGIN */}
+            <TabsContent
+              value='alipay-official'
+              className={paymentTabContentClassName}
+            >
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>
+                    {t('Alipay Official')}
+                  </h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Connect directly to the Alipay open platform (RSA2). When all three fields are filled, the Alipay button is routed to the official gateway instead of Epay.'
+                    )}
+                  </p>
+                </div>
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayAppId'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay AppID')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='2021000000000000'
+                            autoComplete='off'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'The AppID of the application created on the Alipay open platform'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='AlipayPublicKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay public key')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={3}
+                            placeholder={t('Alipay public key (PEM or base64)')}
+                            autoComplete='off'
+                            spellCheck={false}
+                            className='font-mono text-xs break-all'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <FormField
+                  control={form.control}
+                  name='AlipayPrivateKey'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Alipay application private key')}
+                      </FormLabel>
+                      <FormControl>
+                        <Textarea
+                          rows={4}
+                          placeholder='MIIEvQIBADANBgkqhkiG9w0BAQEFAASC...'
+                          autoComplete='off'
+                          spellCheck={false}
+                          className='font-mono text-xs break-all'
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t('Leave blank to keep the existing key')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+            </TabsContent>
+
+            <TabsContent
+              value='wechatpay-official'
+              className={paymentTabContentClassName}
+            >
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>
+                    {t('WeChat Pay Official')}
+                  </h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Connect directly to WeChat Pay APIv3 using the public key mode (platform certificates are not supported). When every field is filled, the WeChat Pay button is routed to the official gateway instead of Epay.'
+                    )}
+                  </p>
+                </div>
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='WechatPayAppId'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('WeChat Pay AppID')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='wx0000000000000000'
+                            autoComplete='off'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='WechatPayMchId'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Merchant ID (mchid)')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='1900000000'
+                            autoComplete='off'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='WechatPaySerialNo'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Merchant certificate serial number')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='5157F09EFDC096DE15EBE81A47057A76...'
+                            autoComplete='off'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='WechatPayPublicKeyId'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('WeChat Pay public key ID')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='PUB_KEY_ID_000000000000000000'
+                            autoComplete='off'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='WechatPayApiV3Key'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('APIv3 key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            placeholder={t('32-character APIv3 key')}
+                            autoComplete='new-password'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Leave blank to keep the existing key')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className='grid gap-6 md:grid-cols-2 md:items-start'>
+                  <FormField
+                    control={form.control}
+                    name='WechatPayPrivateKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Merchant API private key')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={4}
+                            placeholder='-----BEGIN PRIVATE KEY-----'
+                            autoComplete='off'
+                            spellCheck={false}
+                            className='font-mono text-xs break-all'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Leave blank to keep the existing key')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='WechatPayPublicKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('WeChat Pay public key')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={4}
+                            placeholder='-----BEGIN PUBLIC KEY-----'
+                            autoComplete='off'
+                            spellCheck={false}
+                            className='font-mono text-xs break-all'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+            </TabsContent>
+            {/* APIDUO:official-payment:END */}
 
             <TabsContent value='stripe' className={paymentTabContentClassName}>
               <div className='space-y-4'>

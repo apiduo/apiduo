@@ -334,6 +334,18 @@ export type BillingSettings = {
   'payment_setting.epay_sign_type': string
   'payment_setting.epay_merchant_private_key': string
   'payment_setting.epay_platform_public_key': string
+  /* APIDUO:official-payment:BEGIN */
+  'payment_setting.alipay_app_id': string
+  'payment_setting.alipay_private_key': string
+  'payment_setting.alipay_public_key': string
+  'payment_setting.wechatpay_app_id': string
+  'payment_setting.wechatpay_mch_id': string
+  'payment_setting.wechatpay_api_v3_secret': string
+  'payment_setting.wechatpay_private_key': string
+  'payment_setting.wechatpay_serial_no': string
+  'payment_setting.wechatpay_public_key': string
+  'payment_setting.wechatpay_public_key_id': string
+  /* APIDUO:official-payment:END */
   'payment_setting.compliance_confirmed': boolean
   'payment_setting.compliance_terms_version': string
   'payment_setting.compliance_confirmed_at': number

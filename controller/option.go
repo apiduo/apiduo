@@ -218,6 +218,12 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	/* APIDUO:official-payment:BEGIN */
+	if err := service.ValidateOfficialPaymentOption(option.Key, option.Value.(string)); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	/* APIDUO:official-payment:END */
 	if option.Key == "TaskPublicAddress" && option.Value.(string) != "" {
 		if err := service.ValidateTaskArtifactBaseURL(option.Value.(string)); err != nil {
 			common.ApiError(c, err)

@@ -124,6 +124,24 @@ const BILLING_SECTIONS = [
             settings['payment_setting.epay_merchant_private_key'],
           EpayPlatformPublicKey:
             settings['payment_setting.epay_platform_public_key'],
+          /* APIDUO:official-payment:BEGIN */
+          AlipayAppId: settings['payment_setting.alipay_app_id'] ?? '',
+          AlipayPrivateKey:
+            settings['payment_setting.alipay_private_key'] ?? '',
+          AlipayPublicKey: settings['payment_setting.alipay_public_key'] ?? '',
+          WechatPayAppId: settings['payment_setting.wechatpay_app_id'] ?? '',
+          WechatPayMchId: settings['payment_setting.wechatpay_mch_id'] ?? '',
+          WechatPayApiV3Key:
+            settings['payment_setting.wechatpay_api_v3_secret'] ?? '',
+          WechatPayPrivateKey:
+            settings['payment_setting.wechatpay_private_key'] ?? '',
+          WechatPaySerialNo:
+            settings['payment_setting.wechatpay_serial_no'] ?? '',
+          WechatPayPublicKey:
+            settings['payment_setting.wechatpay_public_key'] ?? '',
+          WechatPayPublicKeyId:
+            settings['payment_setting.wechatpay_public_key_id'] ?? '',
+          /* APIDUO:official-payment:END */
           Price: settings.Price,
           MinTopUp: settings.MinTopUp,
           CustomCallbackAddress: settings.CustomCallbackAddress,

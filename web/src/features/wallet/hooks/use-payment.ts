@@ -14,12 +14,20 @@ import {
   isApiSuccess,
 } from '../api'
 import {
+  /* APIDUO:official-payment:BEGIN */
+  isMobileBrowser,
+  /* APIDUO:official-payment:END */
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
+  /* APIDUO:official-payment:BEGIN */
+  parseOfficialPaymentData,
+  /* APIDUO:official-payment:END */
   submitPaymentForm,
 } from '../lib'
-import type { AmountRequest, AmountResponse } from '../types'
+/* APIDUO:official-payment:BEGIN */
+import type { AmountRequest, AmountResponse, OfficialQrPayment } from '../types'
+/* APIDUO:official-payment:END */
 
 // ============================================================================
 // Payment Hook
@@ -33,6 +41,13 @@ export interface PaymentAmountCalculators {
   waffo: AmountCalculator
   waffoPancake: AmountCalculator
 }
+
+/* APIDUO:official-payment:BEGIN */
+const paymentMethodNames: Record<string, string> = {
+  alipay: 'Alipay',
+  wxpay: 'WeChat Pay',
+}
+/* APIDUO:official-payment:END */
 
 const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
   regular: calculateAmount,
@@ -67,6 +82,11 @@ export function usePayment() {
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
+  /* APIDUO:official-payment:BEGIN */
+  const [qrPayment, setQrPayment] = useState<OfficialQrPayment | null>(null)
+
+  const clearQrPayment = useCallback(() => setQrPayment(null), [])
+  /* APIDUO:official-payment:END */
 
   // Calculate payment amount
   const calculatePaymentAmount = useCallback(
@@ -120,8 +140,41 @@ export function usePayment() {
           return true
         }
 
-        // Handle non-Stripe payment
+        /* APIDUO:official-payment:BEGIN */
+        // Handle official Alipay / WeChat Pay (QR code or redirect)
         if (!isStripe && response.data) {
+          const official = parseOfficialPaymentData(response.data)
+          if (official?.pay_type === 'qr' && official.qr_code) {
+            const methodName =
+              paymentMethodNames[paymentType] ?? official.provider
+            setQrPayment({
+              tradeNo: official.trade_no,
+              provider: official.provider,
+              amount: official.amount,
+              qrCode: official.qr_code,
+              paymentName: methodName,
+            })
+            return true
+          }
+          if (official?.pay_type === 'redirect' && official.pay_url) {
+            toast.success(i18next.t('Redirecting to payment page...'))
+            if (isMobileBrowser()) {
+              window.location.href = official.pay_url
+            } else {
+              const opened = window.open(
+                official.pay_url,
+                '_blank',
+                'noopener,noreferrer'
+              )
+              // The await above can lose the user gesture, letting popup
+              // blockers drop the tab; fall back to a same-tab navigation.
+              if (!opened) {
+                window.location.href = official.pay_url
+              }
+            }
+            return true
+          }
+          // Handle non-Stripe payment (Epay form submission)
           const url = (response as unknown as { url?: string }).url
           if (url) {
             submitPaymentForm(url, response.data)
@@ -129,6 +182,7 @@ export function usePayment() {
             return true
           }
         }
+        /* APIDUO:official-payment:END */
 
         return false
       } catch (error) {
@@ -145,6 +199,10 @@ export function usePayment() {
     amount,
     calculating,
     processing,
+    /* APIDUO:official-payment:BEGIN */
+    qrPayment,
+    clearQrPayment,
+    /* APIDUO:official-payment:END */
     calculatePaymentAmount,
     processPayment,
     setAmount,

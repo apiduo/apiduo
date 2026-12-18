@@ -180,6 +180,11 @@ func main() {
 	// Subscription quota reset task (daily/weekly/monthly/custom)
 	service.StartSubscriptionQuotaResetTask()
 
+	/* APIDUO:official-payment:BEGIN */
+	// 支付宝/微信官方直连的待支付订单对账与超时补单（仅主节点）。
+	service.StartOfficialPaymentReconcileTask()
+	/* APIDUO:official-payment:END */
+
 	/* APIDUO:coding-plan-reaper:BEGIN */
 	// 回收进程崩溃/重启遗留的 reserved Coding Plan reservation，走退款路径冲回月额度并释放窗口/并发。
 	service.StartCodingPlanReservationReaperTask()

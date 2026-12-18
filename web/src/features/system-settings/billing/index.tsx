@@ -54,6 +54,18 @@ const defaultBillingSettings: BillingSettings = {
   'payment_setting.epay_sign_type': 'MD5',
   'payment_setting.epay_merchant_private_key': '',
   'payment_setting.epay_platform_public_key': '',
+  /* APIDUO:official-payment:BEGIN */
+  'payment_setting.alipay_app_id': '',
+  'payment_setting.alipay_private_key': '',
+  'payment_setting.alipay_public_key': '',
+  'payment_setting.wechatpay_app_id': '',
+  'payment_setting.wechatpay_mch_id': '',
+  'payment_setting.wechatpay_api_v3_secret': '',
+  'payment_setting.wechatpay_private_key': '',
+  'payment_setting.wechatpay_serial_no': '',
+  'payment_setting.wechatpay_public_key': '',
+  'payment_setting.wechatpay_public_key_id': '',
+  /* APIDUO:official-payment:END */
   'payment_setting.compliance_confirmed': false,
   'payment_setting.compliance_terms_version': '',
   'payment_setting.compliance_confirmed_at': 0,

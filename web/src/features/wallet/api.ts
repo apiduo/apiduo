@@ -10,6 +10,9 @@ import type {
   RedemptionResponse,
   AmountResponse,
   PaymentResponse,
+  /* APIDUO:official-payment:BEGIN */
+  PayOrderStatusResponse,
+  /* APIDUO:official-payment:END */
   StripePaymentResponse,
   AffiliateCodeResponse,
   AffiliateTransferResponse,
@@ -102,6 +105,21 @@ export async function requestPayment(
     url: res.data.url || (res as unknown as { url?: string }).url,
   }
 }
+
+/* APIDUO:official-payment:BEGIN */
+/**
+ * Query a top-up order status. `sync=1` asks the server to reconcile the order
+ * with the official gateway first (throttled server-side).
+ */
+export async function getPayOrderStatus(
+  tradeNo: string
+): Promise<PayOrderStatusResponse> {
+  const res = await api.get(
+    `/api/user/pay/order/${encodeURIComponent(tradeNo)}?sync=1`
+  )
+  return res.data
+}
+/* APIDUO:official-payment:END */
 
 /**
  * Request Stripe payment

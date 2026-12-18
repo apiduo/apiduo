@@ -19,6 +19,18 @@ const defaults: PaymentValues = {
   EpaySignType: 'MD5',
   EpayMerchantPrivateKey: '',
   EpayPlatformPublicKey: '',
+  /* APIDUO:official-payment:BEGIN */
+  AlipayAppId: '',
+  AlipayPrivateKey: '',
+  AlipayPublicKey: '',
+  WechatPayAppId: '',
+  WechatPayMchId: '',
+  WechatPayApiV3Key: '',
+  WechatPayPrivateKey: '',
+  WechatPaySerialNo: '',
+  WechatPayPublicKey: '',
+  WechatPayPublicKeyId: '',
+  /* APIDUO:official-payment:END */
   Price: 7.3,
   MinTopUp: 1,
   CustomCallbackAddress: '',

@@ -65,6 +65,12 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
+	/* APIDUO:official-payment:BEGIN */
+	if provider := officialProviderForPaymentMethod(req.PaymentMethod); provider != "" {
+		requestSubscriptionOfficialPayment(c, userId, plan, req.PaymentMethod, provider)
+		return
+	}
+	/* APIDUO:official-payment:END */
 	if plan.MaxPurchasePerUser > 0 {
 		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
 		if err != nil {

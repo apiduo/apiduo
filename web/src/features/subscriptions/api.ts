@@ -183,6 +183,21 @@ export async function paySubscriptionEpay(
   }
 }
 
+/* APIDUO:official-payment:BEGIN */
+/**
+ * Query a subscription order status. `sync=1` asks the server to reconcile the
+ * order with the official Alipay / WeChat Pay gateway first.
+ */
+export async function getSubscriptionPayOrderStatus(
+  tradeNo: string
+): Promise<ApiResponse<{ trade_no: string; status: string }>> {
+  const res = await api.get(
+    `/api/subscription/pay/order/${encodeURIComponent(tradeNo)}?sync=1`
+  )
+  return res.data
+}
+/* APIDUO:official-payment:END */
+
 // ============================================================================
 // User Self Subscriptions
 // ============================================================================

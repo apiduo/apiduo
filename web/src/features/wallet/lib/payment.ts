@@ -6,7 +6,14 @@ import {
   DEFAULT_PAYMENT_TYPE,
   DEFAULT_MIN_TOPUP,
 } from '../constants'
-import type { PaymentMethod, PresetAmount, TopupInfo } from '../types'
+/* APIDUO:official-payment:BEGIN */
+import type {
+  OfficialPaymentData,
+  PaymentMethod,
+  PresetAmount,
+  TopupInfo,
+} from '../types'
+/* APIDUO:official-payment:END */
 
 // ============================================================================
 // Payment Processing Functions
@@ -199,3 +206,78 @@ export function mergePresetAmounts(
     discount: discounts[amount] || 1.0,
   }))
 }
+
+/* APIDUO:official-payment:BEGIN */
+/**
+ * Detect the official Alipay / WeChat Pay response of POST /api/user/pay.
+ * Epay answers use the same `data` field for form parameters and never carry
+ * a `pay_type`, so the check keys on the official envelope.
+ */
+export function parseOfficialPaymentData(
+  data: unknown
+): OfficialPaymentData | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return null
+  }
+  const record = data as Record<string, unknown>
+  const payType = record.pay_type
+  const tradeNo = record.trade_no
+  if (payType !== 'qr' && payType !== 'redirect') {
+    return null
+  }
+  if (typeof tradeNo !== 'string' || !tradeNo) {
+    return null
+  }
+  const amount = typeof record.amount === 'string' ? record.amount : ''
+  const provider = typeof record.provider === 'string' ? record.provider : ''
+  if (payType === 'qr') {
+    if (typeof record.qr_code !== 'string' || !record.qr_code) {
+      return null
+    }
+    return {
+      pay_type: payType,
+      provider,
+      trade_no: tradeNo,
+      amount,
+      qr_code: record.qr_code,
+    }
+  }
+  if (typeof record.pay_url !== 'string' || !isSafeHttpUrl(record.pay_url)) {
+    return null
+  }
+  return {
+    pay_type: payType,
+    provider,
+    trade_no: tradeNo,
+    amount,
+    pay_url: record.pay_url,
+  }
+}
+
+/**
+ * Only http/https URLs may be opened or navigated to from a backend-provided
+ * redirect target.
+ */
+export function isSafeHttpUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return false
+  }
+  try {
+    const url = new URL(trimmed)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Mobile browsers need same-tab navigation for H5 / WAP payment redirects.
+ */
+export function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false
+  }
+  return /mobile|android|iphone|ipad|ipod|harmonyos/i.test(navigator.userAgent)
+}
+/* APIDUO:official-payment:END */

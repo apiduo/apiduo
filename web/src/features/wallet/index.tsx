@@ -11,6 +11,7 @@ import { getSelf } from '@/lib/api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
+import { OfficialQrPaymentDialog } from './components/dialogs/official-qr-payment-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
@@ -77,6 +78,10 @@ export function Wallet(props: WalletProps) {
     amount: paymentAmount,
     calculating,
     processing,
+    /* APIDUO:official-payment:BEGIN */
+    qrPayment,
+    clearQrPayment,
+    /* APIDUO:official-payment:END */
     calculatePaymentAmount,
     processPayment,
   } = usePayment()
@@ -354,6 +359,14 @@ export function Wallet(props: WalletProps) {
         product={selectedCreemProduct}
         processing={creemProcessing}
       />
+
+      {/* APIDUO:official-payment:BEGIN */}
+      <OfficialQrPaymentDialog
+        payment={qrPayment}
+        onClose={clearQrPayment}
+        onPaid={fetchUser}
+      />
+      {/* APIDUO:official-payment:END */}
     </>
   )
 }

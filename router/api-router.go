@@ -106,6 +106,13 @@ func SetApiRouter(router *gin.Engine) {
 			//userRoute.POST("/tokenlog", middleware.CriticalRateLimit(), controller.TokenLog)
 			userRoute.POST("/epay/notify", anonymousRequestBodyLimit, controller.EpayNotify)
 			userRoute.GET("/epay/notify", controller.EpayNotify)
+			/* APIDUO:official-payment:BEGIN */
+			userRoute.POST("/alipay/notify", anonymousRequestBodyLimit, controller.AlipayNotify)
+			userRoute.GET("/alipay/notify", controller.AlipayNotify)
+			userRoute.GET("/alipay/return", controller.AlipayReturn)
+			userRoute.POST("/alipay/return", anonymousRequestBodyLimit, controller.AlipayReturn)
+			userRoute.POST("/wechat/notify", anonymousRequestBodyLimit, controller.WechatPayNotify)
+			/* APIDUO:official-payment:END */
 			userRoute.GET("/groups", controller.GetUserGroups)
 
 			selfRoute := userRoute.Group("/")
@@ -141,6 +148,9 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
+				/* APIDUO:official-payment:BEGIN */
+				selfRoute.GET("/pay/order/:trade_no", controller.GetPayOrderStatus)
+				/* APIDUO:official-payment:END */
 				selfRoute.POST("/amount", controller.RequestAmount)
 				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
 				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
@@ -207,6 +217,9 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestStripePay)
 			subscriptionRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestCreemPay)
 			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)
+			/* APIDUO:official-payment:BEGIN */
+			subscriptionRoute.GET("/pay/order/:trade_no", controller.GetSubscriptionPayOrderStatus)
+			/* APIDUO:official-payment:END */
 		}
 		subscriptionAdminRoute := apiRouter.Group("/subscription/admin")
 		subscriptionAdminRoute.Use(middleware.AdminAuth())
@@ -231,6 +244,13 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/subscription/epay/notify", controller.SubscriptionEpayNotify)
 		apiRouter.GET("/subscription/epay/return", controller.SubscriptionEpayReturn)
 		apiRouter.POST("/subscription/epay/return", anonymousRequestBodyLimit, controller.SubscriptionEpayReturn)
+		/* APIDUO:official-payment:BEGIN */
+		apiRouter.POST("/subscription/alipay/notify", anonymousRequestBodyLimit, controller.SubscriptionAlipayNotify)
+		apiRouter.GET("/subscription/alipay/notify", controller.SubscriptionAlipayNotify)
+		apiRouter.GET("/subscription/alipay/return", controller.SubscriptionAlipayReturn)
+		apiRouter.POST("/subscription/alipay/return", anonymousRequestBodyLimit, controller.SubscriptionAlipayReturn)
+		apiRouter.POST("/subscription/wechat/notify", anonymousRequestBodyLimit, controller.SubscriptionWechatNotify)
+		/* APIDUO:official-payment:END */
 		optionRoute := apiRouter.Group("/option")
 		optionRoute.Use(middleware.RootAuth())
 		{

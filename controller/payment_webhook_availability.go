@@ -3,6 +3,9 @@ package controller
 import (
 	"strings"
 
+	/* APIDUO:official-payment:BEGIN */
+	"github.com/QuantumNous/new-api/model"
+	/* APIDUO:official-payment:END */
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
@@ -113,3 +116,52 @@ func isEpayWebhookConfigured() bool {
 func isEpayWebhookEnabled() bool {
 	return isEpayTopUpEnabled()
 }
+
+/* APIDUO:official-payment:BEGIN */
+// isAlipayOfficialTopUpEnabled reports whether the official Alipay gateway is
+// fully configured. When enabled, the "alipay" payment button is routed to the
+// official gateway instead of Epay.
+func isAlipayOfficialTopUpEnabled() bool {
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	ps := operation_setting.GetPaymentSetting()
+	return strings.TrimSpace(ps.AlipayAppId) != "" &&
+		strings.TrimSpace(ps.AlipayPrivateKey) != "" &&
+		strings.TrimSpace(ps.AlipayPublicKey) != ""
+}
+
+// isWechatOfficialTopUpEnabled reports whether WeChat Pay APIv3 is fully
+// configured. When enabled, the "wxpay" payment button is routed to the
+// official gateway instead of Epay.
+func isWechatOfficialTopUpEnabled() bool {
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	ps := operation_setting.GetPaymentSetting()
+	return strings.TrimSpace(ps.WechatPayAppId) != "" &&
+		strings.TrimSpace(ps.WechatPayMchId) != "" &&
+		len(strings.TrimSpace(ps.WechatPayApiV3Key)) == 32 &&
+		strings.TrimSpace(ps.WechatPayPrivateKey) != "" &&
+		strings.TrimSpace(ps.WechatPaySerialNo) != "" &&
+		strings.TrimSpace(ps.WechatPayPublicKey) != "" &&
+		strings.TrimSpace(ps.WechatPayPublicKeyId) != ""
+}
+
+// officialProviderForPaymentMethod returns the official payment provider that
+// should handle the given visible payment method, or "" when Epay handles it.
+func officialProviderForPaymentMethod(paymentMethod string) string {
+	switch paymentMethod {
+	case "alipay":
+		if isAlipayOfficialTopUpEnabled() {
+			return model.PaymentProviderAlipay
+		}
+	case "wxpay":
+		if isWechatOfficialTopUpEnabled() {
+			return model.PaymentProviderWechatPay
+		}
+	}
+	return ""
+}
+
+/* APIDUO:official-payment:END */

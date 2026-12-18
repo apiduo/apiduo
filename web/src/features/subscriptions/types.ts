@@ -96,6 +96,15 @@ export interface SubscriptionPayResponse {
     order_id?: string
     token?: string
     token_expires_at?: number | string
+    /* APIDUO:official-payment:BEGIN */
+    // Official Alipay / WeChat Pay order creation payload.
+    pay_type?: 'qr' | 'redirect'
+    provider?: string
+    trade_no?: string
+    amount?: string
+    qr_code?: string
+    pay_url?: string
+    /* APIDUO:official-payment:END */
   }
   url?: string
 }

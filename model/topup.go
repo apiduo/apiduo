@@ -42,6 +42,14 @@ const (
 	PaymentProviderBalance      = "balance"
 )
 
+/* APIDUO:official-payment:BEGIN */
+const (
+	PaymentProviderAlipay    = "alipay"
+	PaymentProviderWechatPay = "wxpay"
+)
+
+/* APIDUO:official-payment:END */
+
 var (
 	ErrPaymentMethodMismatch = errors.New("payment method mismatch")
 	ErrTopUpNotFound         = errors.New("topup not found")
@@ -51,6 +59,11 @@ var (
 	ErrTopUpQuotaLimitExceeded  error = common.NewMessage("Top-up quota limit exceeded")
 	ErrWalletQuotaLimitExceeded error = common.NewMessage("Wallet quota limit exceeded")
 )
+
+/* APIDUO:official-payment:BEGIN */
+var ErrTopUpAmountMismatch = errors.New("topup amount mismatch")
+
+/* APIDUO:official-payment:END */
 
 func (topUp *TopUp) Insert() error {
 	var err error
@@ -232,6 +245,100 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
 	return false, nil
 }
+
+/* APIDUO:official-payment:BEGIN */
+// RechargeOfficial atomically completes a top-up order paid through an
+// official gateway (Alipay or WeChat Pay). The callback payload is already
+// signature-verified by the caller; this function additionally binds the order
+// to the expected provider and requires the paid amount to equal the order's
+// charged money before crediting quota. Duplicate callbacks are idempotent.
+func RechargeOfficial(tradeNo string, expectedProvider string, actualPaymentMethod string, paidMoney decimal.Decimal, callerIp string) (alreadyDone bool, err error) {
+	if tradeNo == "" {
+		return false, errors.New("payment order number not provided")
+	}
+	if expectedProvider != PaymentProviderAlipay && expectedProvider != PaymentProviderWechatPay {
+		return false, ErrPaymentMethodMismatch
+	}
+	if paidMoney.LessThanOrEqual(decimal.Zero) {
+		return false, ErrTopUpAmountMismatch
+	}
+
+	refCol := "`trade_no`"
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		refCol = `"trade_no"`
+	}
+
+	var quotaToAdd int
+	topUp := &TopUp{}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
+			return ErrTopUpNotFound
+		}
+		if topUp.PaymentProvider != expectedProvider {
+			return ErrPaymentMethodMismatch
+		}
+		if topUp.Status == common.TopUpStatusSuccess {
+			alreadyDone = true
+			return nil
+		}
+		if topUp.Status != common.TopUpStatusPending {
+			return ErrTopUpStatusInvalid
+		}
+		if !paidMoney.Round(2).Equal(decimal.NewFromFloat(topUp.Money).Round(2)) {
+			return ErrTopUpAmountMismatch
+		}
+		if actualPaymentMethod != "" && topUp.PaymentMethod != actualPaymentMethod {
+			topUp.PaymentMethod = actualPaymentMethod
+		}
+		var quotaErr error
+		quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
+			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+		)
+		if quotaErr != nil || quotaToAdd <= 0 {
+			return ErrInvalidTopUpQuota
+		}
+		topUp.CompleteTime = common.GetTimestamp()
+		topUp.Status = common.TopUpStatusSuccess
+		if err := tx.Save(topUp).Error; err != nil {
+			return err
+		}
+		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+	})
+	if err != nil {
+		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) && !errors.Is(err, ErrTopUpAmountMismatch) {
+			common.SysError(common.LogText("official topup failed: %s", err.Error()))
+		}
+		return false, err
+	}
+	if alreadyDone {
+		return true, nil
+	}
+	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("official topup"))
+
+	common.SysLog(common.LogText("Official top-up succeeded trade_no=%s provider=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.PaymentProvider, topUp.UserId, quotaToAdd, topUp.Money))
+	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", topUp.Money)}), callerIp, topUp.PaymentMethod, topUp.PaymentProvider)
+	return false, nil
+}
+
+// ListPendingOfficialTopUps returns pending top-up orders paid through the
+// official Alipay / WeChat Pay gateways, oldest first, for reconciliation.
+func ListPendingOfficialTopUps(limit int) ([]*TopUp, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	var topUps []*TopUp
+	err := DB.Where("status = ? AND payment_provider IN ?", common.TopUpStatusPending,
+		[]string{PaymentProviderAlipay, PaymentProviderWechatPay}).
+		Order("create_time ASC").
+		Limit(limit).
+		Find(&topUps).Error
+	if err != nil {
+		return nil, err
+	}
+	return topUps, nil
+}
+
+/* APIDUO:official-payment:END */
 
 func Recharge(referenceId string, customerId string, callerIp string) (err error) {
 	if referenceId == "" {
