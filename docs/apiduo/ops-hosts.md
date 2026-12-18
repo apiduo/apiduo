@@ -15,8 +15,9 @@
   （新代码读新列）的版本不能先升备槽位**（slave 不迁移），顺序为「切流到旧版备槽 → 升主槽位跑迁移 →
   回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
   直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
-- 当前版本 `0.0.312`（2026-12-15）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`
-  （0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
+- 当前版本 `0.0.313`（2026-12-17）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`
+  （0.0.312：`docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`；
+  0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
   0.0.300：`docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`；
   0.0.297：`docs/apiduo/jieapi-upgrade-0.0.297-2026-12-11.md`）。
 - **管理接口凭据在 jump**：`/root/.config/apiduo/pats.yml`（0600，由 auto-ansible 下发，勿手改）。
@@ -41,8 +42,22 @@
   `max_table_size_to_drop` 拦下，需临时 `touch /var/lib/clickhouse/flags/force_drop_table`
   并在删完后立即移除（语句级 `SETTINGS max_table_size_to_drop=0` 在 26.8 上不生效）。
   S3 侧按前缀删：`otel/apiduo-platform/YYYY/MM/`。
-- **容量**：2026-12 单月 `events_full` 约 546 GiB、`events_core` 8.3 GiB，增长约 50 GB/天，
-  项目 `retention_days` 为空（未启用自动保留）。不设保留策略约两周就会吃满磁盘。
+- **容量**：2026-12 单月 `events_full` 已约 700 GiB（1,089 万行）、`events_core` 8.3 GiB，
+  增长约 50 GB/天，项目 `retention_days` 为空（未启用自动保留）。不设保留策略约两周就会吃满磁盘。
+- **2026-12-17 内存上调 + 合并限流（修「该请求未记录追踪」批量丢 trace）**：`langfuse-clickhouse` 容器
+  `mem_limit` 8g → **12g**（`memswap_limit` 24g，`docker update --memory 12g --memory-swap 24g`
+  在线生效 + compose 同步改，防 recreate 回退）；`config.d/01-memory.xml`：`max_server_memory_usage`
+  6 → 10 GiB（被 0.8 比例夹到 ~9.6 GiB），**`merges_mutations_memory_usage_soft_limit`=2 GiB、
+  `background_pool_size`=2、`background_merges_mutations_concurrency_ratio`=1**（合并并发 32→2，
+  并把三个 `number_of_free_entries_in_pool_to_*` 降到 1，否则 sanityCheck 拒绝启动），
+  `ALTER TABLE langfuse.events_full MODIFY SETTING max_bytes_to_merge_at_max_space_in_pool = 1GiB`
+  （表级持久生效）。备份在 `/www/docker/langfuse/backup-20261217-langfuse-mem/`。
+  根因：worker 写 `events_full` 报 `(total) memory limit exceeded ... maximum: 6.00 GiB`
+  并 `non-retryable` 整批丢弃（日志从 12-16 18:31Z 起每小时 65–394 次），日志页有 trace_id 但
+  Langfuse 无此 trace，前端即显示「该请求未记录追踪（not_found）」。后台合并（未限时 18 并发吃
+  8.8 GiB）是内存大头；限流后峰值 ~4.9 GiB、稳态 2–3 GiB、OOM 归零（8g 容器也够用，12g 仅作上限）。
+  注意：`config.d/01-memory.xml` 改后必须 `docker restart langfuse-clickhouse`（重启 ~2–10s），
+  期间 worker 可能有零星 batch 丢弃。
 
 ## jieapi.cn（core-4）
 
@@ -64,7 +79,8 @@
 - **自助注册是关的**（`RegisterEnabled=false`、`PasswordRegisterEnabled=false`，Turnstile 开着）：
   要验客户视角只能后台建号；root 的「我的账单」就是客户投影（导出名带 `-u1-draft-customer`）。
 - 备份与回滚：`/www/backup/jieapi-cn-upgrade/`，报告
-  `docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`（当前版本 0.0.312）、
+  `docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`（当前版本 0.0.313）、
+  `docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`、
   `docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`、
   `docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`、
   `docs/apiduo/jieapi-cn-upgrade-0.0.297-2026-12-11.md`、
@@ -168,4 +184,3 @@
 - 计费走 zenmux 付费 key（存 `channels.key`）；**在 `default` 组意味着任何 default 令牌都能调用并消耗余额**，
   要限制就换到独立分组。
 - 2026-11-25 建，同日清理后按用户要求重建；配置模板见 `.workbuddy/memory/2026-11-25.md`。
-
