@@ -46,6 +46,23 @@ cd "$DIR"
 # 新建，于是每次 up 都撞 "name already in use" 并整单失败（2026-12-12 实测）。
 # mysql 有 label、CH 没有，所以不能只靠 compose 的依赖收敛；起应用即可，
 # 依赖是否就绪由下面的 /api/status 断言兜底（DB 连不上 success 不会为 true）。
+# Redis 先起并等它就绪：--no-deps 不会自动拉起依赖，而应用启动时 Redis ping
+# 失败会直接 FatalLog 退出。已在运行时此步是 no-op，不会重启 Redis。
+APIDUO_IMAGE_TAG="$VERSION" docker compose -f "$COMPOSE_FILE" up -d --no-deps apiduo-cn-redis
+redis_ready=0
+for _ in $(seq 1 30); do
+  if docker exec apiduo-cn-redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping' 2>/dev/null | grep -q PONG; then
+    redis_ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$redis_ready" != "1" ]]; then
+  echo "apiduo-cn-redis 30s 内未就绪，中止部署" >&2
+  docker ps -a --filter name=^apiduo-cn-redis\$ --format '{{.Names}} | {{.Status}} | {{.Image}}' >&2
+  exit 1
+fi
+
 APIDUO_IMAGE_TAG="$VERSION" docker compose -f "$COMPOSE_FILE" up -d --no-deps apiduo-cn
 
 for _ in $(seq 1 30); do

@@ -12,6 +12,7 @@
 | 应用 | 容器 `apiduo-cn`，`127.0.0.1:39047 → 3000`，当前 `0.0.119` |
 | 主库 | 容器 `apiduo-cn-mysql`（mysql 8.2，库 `apiduo_cn`），2.2G |
 | 日志库 | 容器 `apiduo-cn-clickhouse`（25.8，库 `apiduo_cn_logs`），TTL 360 天 |
+| Redis | 专用容器 `apiduo-cn-redis`（`redis:8-alpine`，仅 `apiduo-cn_default` 内网，无宿主端口）；`--appendonly yes`、`--maxmemory 192mb`、`noeviction`；数据 `/www/data/apiduo-cn/redis`；密码在 compose 插值文件 `/opt/apiduo-cn/.env` 的 `APIDUO_REDIS_PASSWORD`，容器 env 的 `REDIS_CONN_STRING=redis://:<pass>@apiduo-cn-redis:6379/0` |
 | 编排 | `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`（本目录同名文件是入库版） |
 | 应用密钥 | `/www/data/apiduo-cn/.env`（600） |
 | 数据目录 | `/www/data/apiduo-cn/{mysql,clickhouse,data}` |

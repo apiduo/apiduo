@@ -86,6 +86,30 @@
 - 备份与回滚：`/www/backup/apiduo-upgrade-20261124/`（含 `rollback-run.sh`），报告
   `docs/apiduo/newapi-bff-upgrade-0.0.226-2026-11-24.md`，部署档 `deploy/newapi-bff/`。
 
+## apiduo.cn（ai-prod）
+
+- 入口 `https://apiduo.cn`，容器 `apiduo-cn`（`127.0.0.1:39047 → 3000`）；编排
+  `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`，应用 env `/www/data/apiduo-cn/.env`（600）。
+- **Redis：专用容器 `apiduo-cn-redis`（`redis:8-alpine`）**，2026-12-18 12:46 容器化。
+  只挂 `apiduo-cn_default` 网络、不映射宿主端口；`--appendonly yes --maxmemory 192mb
+  --maxmemory-policy noeviction`，`mem_limit 256m`，数据目录 `/www/data/apiduo-cn/redis`（uid 999）。
+  密码在 compose 插值文件 `/opt/apiduo-cn/.env` 的 `APIDUO_REDIS_PASSWORD`；应用 env
+  `/www/data/apiduo-cn/.env` 的 `REDIS_CONN_STRING=redis://:<pass>@apiduo-cn-redis:6379/0`。
+  `deploy-apiduo-cn.sh` 在 `up -d --no-deps apiduo-cn` 前会先
+  `up -d --no-deps apiduo-cn-redis` 并等 `redis-cli ping` 返回 PONG（`--no-deps` 不拉起依赖，
+  Redis 不就绪时应用启动会直接 FatalLog 退出）。运行中的 Redis 不会因发版重启。
+- 历史：此前 apiduo.cn 从上线起就没配过 `REDIS_CONN_STRING`（所有 `.env.bak*` 都没有），
+  Coding Plan 准入闸门 fail-closed 返回 503 `coding_gate_unavailable`。12:40 曾临时接入同机宿主
+  `/www/server/redis` db8（`host.docker.internal:6379/8`），12:46 改为上面的专用容器并清空宿主 db8、
+  移除 compose 的 `extra_hosts`。宿主 Redis 现仍由 `apiduo-canary`/`newapi-legacy-bridge`（db0）与
+  `newapi-for-tasks`（db3）使用，未受影响。
+  备份：`/www/data/apiduo-cn/.env.bak-redis-ct-20261218-124627`、
+  `/opt/apiduo-cn/docker-compose.apiduo-cn.yml.bak-redis-ct-20261218-124627`、
+  `/opt/apiduo-cn/.env.bak-redis-ct-20261218-124627`、`/opt/apiduo-cn/deploy-apiduo-cn.sh.bak-redis-ct-20261218-124627`。
+- 说明：`MEMORY_CACHE_ENABLED=true` 在 compose `environment` 与 `.env` 里都写了（有 Redis 时代码也会强制开）。
+- `backup-cn.sh` 只备份 MySQL、/data 与 CH 表结构，不备份 Redis：Redis 里是限流、用户/会话缓存、
+  Coding 窗口计数，丢了可从库重建（代价是当次窗口计数归零）。
+
 ## apiduo.cn 的 ClickHouse
 
 - 配置在宿主机挂载目录 `/www/data/apiduo-cn/clickhouse-config/config.d/zz-apiduo-cn.xml`。

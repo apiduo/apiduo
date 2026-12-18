@@ -93,11 +93,36 @@ services:
       start_period: 30s
     logging: *default-logging
 
+  apiduo-cn-redis:
+    image: redis:8-alpine
+    container_name: apiduo-cn-redis
+    mem_limit: 256m
+    restart: unless-stopped
+    environment:
+      # 仅容器内 redis-server / healthcheck 使用；真实值来自 /opt/apiduo-cn/.env（600）。
+      REDIS_PASSWORD: ${APIDUO_REDIS_PASSWORD:?set APIDUO_REDIS_PASSWORD in /opt/apiduo-cn/.env}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      # AOF 持久化（appendonlydir）：缓存/限流/会话/窗口计数，丢了可重建但会踢会话。
+      - /www/data/apiduo-cn/redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    logging: *default-logging
+
   apiduo-cn:
     depends_on:
       apiduo-cn-mysql:
         condition: service_healthy
       apiduo-cn-clickhouse:
+        condition: service_healthy
+      apiduo-cn-redis:
         condition: service_healthy
     # 回滚：在 /opt/apiduo-cn/.env 写 APIDUO_IMAGE_TAG=0.0.118 再 up -d。
     # ⚠️ 这个 .env 是 compose 的变量插值文件，不是容器的 env_file，两者别混。
@@ -108,9 +133,7 @@ services:
     env_file:
       - /www/data/apiduo-cn/.env       # 真实密钥，权限 600，不入库
     environment:
-      # 这台机器没有 Redis，开关只由环境变量决定，而代码里默认是 false。
-      # 关掉就等于换了一套渠道选路代码（每请求直查库，高级异步渠道的别名
-      # 路由还会恒判 false）。写在这里是为了重建时不会跟着 .env 一起漏。
+      # 有 Redis 时启动会自动打开内存缓存；显式写死，重建不随 .env 漏。
       # compose 的 environment 优先级高于 env_file，重复声明无害。
       MEMORY_CACHE_ENABLED: "true"
     ports:
