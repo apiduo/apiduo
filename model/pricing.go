@@ -1,6 +1,10 @@
 package model
 
 import (
+	// APIDUO:plaza-snapshot-imports:BEGIN
+	"maps"
+	"sync/atomic"
+	// APIDUO:plaza-snapshot-imports:END
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +58,9 @@ type Pricing struct {
 	// pay the model-level price: chat requests to a plugin relaying the model,
 	// or requests to ordinary channels.
 	OrdinaryPricing bool `json:"ordinary_pricing,omitempty"`
+	// APIDUO:plaza-price-missing-field:BEGIN
+	PriceMissing bool `json:"price_missing,omitempty"`
+	// APIDUO:plaza-price-missing-field:END
 }
 
 type PricingVendor struct {
@@ -63,12 +70,23 @@ type PricingVendor struct {
 	Icon        string `json:"icon,omitempty"`
 }
 
+// APIDUO:plaza-pricing-snapshot:BEGIN
+// Published slices and maps are shared read-only, including their nested values.
+type pricingSnapshot struct {
+	entries   []Pricing
+	vendors   []PricingVendor
+	endpoints map[string]common.EndpointInfo
+	builtAt   time.Time
+}
+
+func (s *pricingSnapshot) fresh() bool {
+	return s != nil && len(s.entries) > 0 && time.Since(s.builtAt) <= time.Minute
+}
+
 var (
-	pricingMap           []Pricing
-	vendorsList          []PricingVendor
-	supportedEndpointMap map[string]common.EndpointInfo
-	lastGetPricingTime   time.Time
-	updatePricingLock    sync.Mutex
+	pricingCache      atomic.Pointer[pricingSnapshot]
+	updatePricingLock sync.Mutex
+	// APIDUO:plaza-pricing-snapshot:END
 
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
@@ -81,27 +99,34 @@ var (
 	modelSupportEndpointsLock = sync.RWMutex{}
 )
 
-func GetPricing() []Pricing {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		updatePricingLock.Lock()
-		defer updatePricingLock.Unlock()
-		// Double check after acquiring the lock
-		if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-			modelSupportEndpointsLock.Lock()
-			defer modelSupportEndpointsLock.Unlock()
-			updatePricing()
-		}
+// APIDUO:plaza-pricing-read:BEGIN
+func currentPricing() *pricingSnapshot {
+	if snapshot := pricingCache.Load(); snapshot.fresh() {
+		return snapshot
 	}
-	return pricingMap
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
+	if snapshot := pricingCache.Load(); snapshot.fresh() {
+		return snapshot
+	}
+	modelSupportEndpointsLock.Lock()
+	defer modelSupportEndpointsLock.Unlock()
+	updatePricing()
+	if snapshot := pricingCache.Load(); snapshot != nil {
+		return snapshot
+	}
+	return &pricingSnapshot{}
+}
+
+func GetPricing() []Pricing {
+	return currentPricing().entries
 }
 
 func InvalidatePricingCache() {
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()
 
-	pricingMap = nil
-	vendorsList = nil
-	lastGetPricingTime = time.Time{}
+	pricingCache.Store(nil)
 	// APIDUO:catalog-cache:BEGIN
 	invalidateModelCatalogCache()
 	// APIDUO:catalog-cache:END
@@ -109,12 +134,10 @@ func InvalidatePricingCache() {
 
 // GetVendors 返回当前定价接口使用到的供应商信息
 func GetVendors() []PricingVendor {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		// 保证先刷新一次
-		GetPricing()
-	}
-	return vendorsList
+	return currentPricing().vendors
 }
+
+// APIDUO:plaza-pricing-read:END
 
 func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
 	if model == "" {
@@ -226,7 +249,12 @@ func updatePricing() {
 	}
 	// 预加载模型元数据与供应商一次，避免循环查询
 	var allMeta []Model
-	_ = DB.Find(&allMeta).Error
+	// APIDUO:plaza-pricing-rule-order:BEGIN
+	if err := DB.Order("models.id DESC").Find(&allMeta).Error; err != nil {
+		common.SysLog(common.LogText("load pricing metadata error: %v", err))
+		return
+	}
+	// APIDUO:plaza-pricing-rule-order:END
 	names := make([]string, 0, len(enableAbilities))
 	for _, ability := range enableAbilities {
 		names = append(names, ability.Model)
@@ -235,7 +263,11 @@ func updatePricing() {
 
 	// 预加载供应商
 	var vendors []Vendor
-	_ = DB.Find(&vendors).Error
+	// APIDUO:plaza-pricing-vendors:BEGIN
+	if err := DB.Find(&vendors).Error; err != nil {
+		common.SysLog(common.LogText("load pricing vendors error: %v", err))
+		return
+	}
 	vendorMap := make(map[int]*Vendor)
 	for i := range vendors {
 		vendorMap[vendors[i].Id] = &vendors[i]
@@ -245,7 +277,8 @@ func updatePricing() {
 	initDefaultVendorMapping(metaMap, vendorMap, enableAbilities)
 
 	// 构建对前端友好的供应商列表
-	vendorsList = make([]PricingVendor, 0, len(vendorMap))
+	vendorsList := make([]PricingVendor, 0, len(vendorMap))
+	// APIDUO:plaza-pricing-vendors:END
 	for _, v := range vendorMap {
 		vendorsList = append(vendorsList, PricingVendor{
 			ID:          v.Id,
@@ -295,23 +328,51 @@ func updatePricing() {
 		modelSupportEndpointsStr[ability.Model] = endpoints
 	}
 
-	// 再补充模型自定义端点：若配置有效则追加到已有推断，不再裁剪渠道真实能力
-	for modelName, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
+	// APIDUO:plaza-pricing-endpoints:BEGIN
+	// Custom paths take precedence over defaults. The first model by name owns a shared key.
+	supportedEndpointMap := make(map[string]common.EndpointInfo)
+	for _, modelName := range slices.Sorted(maps.Keys(metaMap)) {
+		raw := strings.TrimSpace(metaMap[modelName].Endpoints)
+		if raw == "" {
 			continue
 		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			endpoints := modelSupportEndpointsStr[modelName]
-			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]any:
-					endpoints = appendPricingEndpoint(endpoints, k)
+		if strings.HasPrefix(raw, "[") {
+			// Legacy arrays declare protocols only, so they require a known default path.
+			names, err := declaredEndpointNames(raw)
+			if err != nil {
+				continue
+			}
+			for _, name := range names {
+				if _, ok := common.GetDefaultEndpointInfo(constant.EndpointType(name)); ok {
+					modelSupportEndpointsStr[modelName] = appendPricingEndpoint(modelSupportEndpointsStr[modelName], name)
 				}
 			}
-			if len(endpoints) > 0 {
-				modelSupportEndpointsStr[modelName] = endpoints
+			continue
+		}
+		var custom map[string]any
+		if err := common.UnmarshalJsonStr(raw, &custom); err != nil {
+			continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(custom)) {
+			ep := common.EndpointInfo{Method: "POST"}
+			switch val := custom[key].(type) {
+			case string:
+				ep.Path = val
+			case map[string]any:
+				ep.Path, _ = val["path"].(string)
+				if method, ok := val["method"].(string); ok {
+					ep.Method = strings.ToUpper(method)
+				}
+			default:
+				continue
 			}
+			modelSupportEndpointsStr[modelName] = appendPricingEndpoint(modelSupportEndpointsStr[modelName], key)
+			if first, exists := supportedEndpointMap[key]; exists && first != ep {
+				common.SysLog(common.LogText("ignoring conflicting endpoint %q for model %q: keeping %s %q, rejected %s %q",
+					key, modelName, first.Method, first.Path, ep.Method, ep.Path))
+				continue
+			}
+			supportedEndpointMap[key] = ep
 		}
 	}
 
@@ -325,9 +386,7 @@ func updatePricing() {
 		modelSupportEndpointTypes[model] = supportedEndpoints
 	}
 
-	// 构建全局 supportedEndpointMap（默认 + 自定义覆盖）
-	supportedEndpointMap = make(map[string]common.EndpointInfo)
-	// 1. 默认端点
+	// 仅为未被自定义配置覆盖的端点补齐默认路径。
 	for _, endpoints := range modelSupportEndpointTypes {
 		for _, et := range endpoints {
 			if info, ok := common.GetDefaultEndpointInfo(et); ok {
@@ -337,34 +396,9 @@ func updatePricing() {
 			}
 		}
 	}
-	// 2. 自定义端点（models 表）覆盖默认
-	for _, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
-			continue
-		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			for k, v := range raw {
-				switch val := v.(type) {
-				case string:
-					supportedEndpointMap[k] = common.EndpointInfo{Path: val, Method: "POST"}
-				case map[string]any:
-					ep := common.EndpointInfo{Method: "POST"}
-					if p, ok := val["path"].(string); ok {
-						ep.Path = p
-					}
-					if m, ok := val["method"].(string); ok {
-						ep.Method = strings.ToUpper(m)
-					}
-					supportedEndpointMap[k] = ep
-				default:
-					// ignore unsupported types
-				}
-			}
-		}
-	}
 
-	pricingMap = make([]Pricing, 0)
+	pricingMap := make([]Pricing, 0, len(modelGroupsMap))
+	// APIDUO:plaza-pricing-endpoints:END
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
 			ModelName:              model,
@@ -388,8 +422,11 @@ func updatePricing() {
 			pricing.ModelPrice = modelPrice
 			pricing.QuotaType = 1
 		} else {
-			modelRatio, _, _ := ratio_setting.GetModelRatio(model)
+			// APIDUO:plaza-price-missing-ratio:BEGIN
+			modelRatio, ratioFound, _ := ratio_setting.GetModelRatio(model)
 			pricing.ModelRatio = modelRatio
+			pricing.PriceMissing = !ratioFound
+			// APIDUO:plaza-price-missing-ratio:END
 			pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
 			pricing.QuotaType = 0
 		}
@@ -488,6 +525,23 @@ func updatePricing() {
 			// reject it.
 			pricing.OrdinaryPricing = (relayed || ordinaryChannelModels[model]) && !(tieredModel && billingexpr.UsedVars(pricing.BillingExpr)["u"])
 		}
+		// APIDUO:plaza-price-missing-resolved:BEGIN
+		// An expression-only model (or one priced by a provider override) has a
+		// real price even though no legacy ratio entry exists. Clearing the flag
+		// here keeps "missing" reserved for models with no price source at all.
+		if pricing.PriceMissing {
+			if pricing.BillingMode == billing_setting.BillingModeTieredExpr && strings.TrimSpace(pricing.BillingExpr) != "" {
+				pricing.PriceMissing = false
+			} else {
+				for _, variant := range pricing.BillingPluginVariants {
+					if strings.TrimSpace(variant.BillingExpr) != "" {
+						pricing.PriceMissing = false
+						break
+					}
+				}
+			}
+		}
+		// APIDUO:plaza-price-missing-resolved:END
 		pricingMap = append(pricingMap, pricing)
 	}
 
@@ -506,10 +560,15 @@ func updatePricing() {
 	}
 	modelEnableGroupsLock.Unlock()
 
-	lastGetPricingTime = time.Now()
+	// APIDUO:plaza-pricing-publish:BEGIN
+	pricingCache.Store(&pricingSnapshot{
+		entries: pricingMap, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now(),
+	})
 }
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
-	return supportedEndpointMap
+	return currentPricing().endpoints
 }
+
+// APIDUO:plaza-pricing-publish:END

@@ -68,14 +68,23 @@ import {
   type DynamicPriceEntry,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  getDisplayGroupRatio,
+  getAvailableGroups,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { resolveModelRoute, suggestModels } from '../lib/model-route'
 import {
   withBasePricing,
   withOrdinaryPricing,
   withPluginPricing,
 } from '../lib/plugin-pricing'
-import { formatFixedPrice, formatGroupPrice } from '../lib/price'
+import {
+  formatFixedPrice,
+  formatGroupPrice,
+  formatPrice,
+  formatRequestPrice,
+} from '../lib/price'
 import {
   evaluateTaskUsageExamples,
   getTaskEnumFields,
@@ -91,6 +100,8 @@ import {
 } from '../lib/task-price-display'
 import type {
   ModelCapability,
+  EndpointMap,
+  UsableGroups,
   PriceType,
   PricingModel,
   TokenUnit,
@@ -1106,7 +1117,9 @@ function getDynamicFormattedPricesByTier(
 type GroupPricingSectionProps = {
   model: PricingModel
   groupRatio: Record<string, number>
-  usableGroup: Record<string, { desc: string; ratio: number }>
+  // APIDUO:plaza:BEGIN
+  usableGroup: UsableGroups
+  // APIDUO:plaza:END
   autoGroups: string[]
   priceRate: number
   usdExchangeRate: number
@@ -1195,6 +1208,11 @@ function ProviderGroupPricingSection(
   const { t, i18n } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
 
+  // APIDUO:discount:BEGIN
+  const model = props.model.group_ratio
+    ? props.model
+    : { ...props.model, group_ratio: props.groupRatio }
+  // APIDUO:discount:END
   const availableGroups = useMemo(
     () => getAvailableGroups(props.model, props.usableGroup || {}),
     [props.model, props.usableGroup]
@@ -1306,7 +1324,9 @@ function ProviderGroupPricingSection(
     })
     const formattedPricesByGroup = new Map(
       availableGroups.map((group) => {
-        const ratio = props.groupRatio[group] || 1
+        // APIDUO:discount:BEGIN
+        const ratio = getDisplayGroupRatio(model, group)
+        // APIDUO:discount:END
         return [
           group,
           getDynamicFormattedPricesByTier(dynamicTiers, {
@@ -1330,7 +1350,9 @@ function ProviderGroupPricingSection(
         <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
         <div className='space-y-3'>
           {availableGroups.map((group) => {
-            const ratio = props.groupRatio[group] || 1
+            // APIDUO:discount:BEGIN
+            const ratio = getDisplayGroupRatio(model, group)
+            // APIDUO:discount:END
             const formattedPricesByTier =
               formattedPricesByGroup.get(group) ??
               new Map<DynamicPricingTier, Map<string, string>>()
@@ -1492,26 +1514,26 @@ function ProviderGroupPricingSection(
     )
   }
 
+  // APIDUO:discount:BEGIN
   const renderGroupPrice = (group: string, type: PriceType) =>
-    formatGroupPrice(
-      props.model,
-      group,
+    formatPrice(
+      model,
       type,
       props.tokenUnit,
       showRechargePrice,
       props.priceRate,
       props.usdExchangeRate,
-      props.groupRatio
+      group
     )
   const renderFixedGroupPrice = (group: string) =>
-    formatFixedPrice(
-      props.model,
-      group,
+    formatRequestPrice(
+      model,
       showRechargePrice,
       props.priceRate,
       props.usdExchangeRate,
-      props.groupRatio
+      group
     )
+  // APIDUO:discount:END
 
   return (
     <section>
@@ -1536,7 +1558,9 @@ function ProviderGroupPricingSection(
             header: t('Ratio'),
             className: thClass,
             cellClassName: 'text-muted-foreground py-2.5 font-mono',
-            cell: (group) => `${props.groupRatio[group] || 1}x`,
+            // APIDUO:discount:BEGIN
+            cell: (group) => `${getDisplayGroupRatio(model, group)}x`,
+            // APIDUO:discount:END
           },
           ...(isTokenBased
             ? [
@@ -1614,8 +1638,10 @@ function useModelShareUrl(modelName: string): string {
 export interface ModelDetailsContentProps {
   model: PricingModel
   groupRatio: Record<string, number>
-  usableGroup: Record<string, { desc: string; ratio: number }>
-  endpointMap: Record<string, { path?: string; method?: string }>
+  // APIDUO:plaza:BEGIN
+  usableGroup: UsableGroups
+  endpointMap: EndpointMap
+  // APIDUO:plaza:END
   autoGroups: string[]
   priceRate: number
   usdExchangeRate: number
@@ -1690,37 +1716,47 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
           <section className='bg-card/60 space-y-5 rounded-xl border p-4 shadow-sm'>
             <SectionTitle>{t('Pricing')}</SectionTitle>
-            {showBasePrices && (
-              <PriceSection
-                model={baseModel}
-                priceRate={props.priceRate}
-                usdExchangeRate={props.usdExchangeRate}
-                tokenUnit={props.tokenUnit}
-                showRechargePrice={showRechargePrice}
-              />
+            {/* APIDUO:plaza-pricing:BEGIN */}
+            {baseModel.price_missing ? (
+              <p className='text-muted-foreground text-sm'>
+                {t('Price not configured')}
+              </p>
+            ) : (
+              <>
+                {showBasePrices && (
+                  <PriceSection
+                    model={baseModel}
+                    priceRate={props.priceRate}
+                    usdExchangeRate={props.usdExchangeRate}
+                    tokenUnit={props.tokenUnit}
+                    showRechargePrice={showRechargePrice}
+                  />
+                )}
+                {isDynamic && !simpleTaskPricing && (
+                  <DynamicPricingBreakdown
+                    modelName={baseModel.model_name}
+                    billingExpr={baseModel.billing_expr}
+                    usageSchema={baseModel.billing_usage_schema}
+                    taskPriceOptions={{
+                      showRechargePrice,
+                      priceRate: props.priceRate,
+                      usdExchangeRate: props.usdExchangeRate,
+                    }}
+                  />
+                )}
+                <GroupPricingSection
+                  model={props.model}
+                  groupRatio={props.groupRatio}
+                  usableGroup={props.usableGroup}
+                  autoGroups={props.autoGroups}
+                  priceRate={props.priceRate}
+                  usdExchangeRate={props.usdExchangeRate}
+                  tokenUnit={props.tokenUnit}
+                  showRechargePrice={showRechargePrice}
+                />
+              </>
             )}
-            {isDynamic && !simpleTaskPricing && (
-              <DynamicPricingBreakdown
-                modelName={baseModel.model_name}
-                billingExpr={baseModel.billing_expr}
-                usageSchema={baseModel.billing_usage_schema}
-                taskPriceOptions={{
-                  showRechargePrice,
-                  priceRate: props.priceRate,
-                  usdExchangeRate: props.usdExchangeRate,
-                }}
-              />
-            )}
-            <GroupPricingSection
-              model={props.model}
-              groupRatio={props.groupRatio}
-              usableGroup={props.usableGroup}
-              autoGroups={props.autoGroups}
-              priceRate={props.priceRate}
-              usdExchangeRate={props.usdExchangeRate}
-              tokenUnit={props.tokenUnit}
-              showRechargePrice={showRechargePrice}
-            />
+            {/* APIDUO:plaza-pricing:END */}
           </section>
 
           <ModelBackendDetailsSection model={props.model} />
@@ -1942,12 +1978,7 @@ export function ModelDetails() {
           usdExchangeRate={usdExchangeRate ?? 1}
           tokenUnit={tokenUnit}
           showRechargePrice={search.rechargePrice ?? false}
-          endpointMap={
-            (endpointMap as Record<
-              string,
-              { path?: string; method?: string }
-            >) || {}
-          }
+          endpointMap={endpointMap}
         />
         {/* APIDUO:plaza:END */}
       </div>

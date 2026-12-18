@@ -9,6 +9,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { pricingQueryKey } from '@/features/pricing/hooks/use-pricing-data'
 import en from '@/i18n/locales/en.json'
 import {
   DEFAULT_CURRENCY_CONFIG,
@@ -93,7 +94,7 @@ beforeEach(async () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['status'], {}, { updatedAt: Date.now() + 60_000 })
   client.setQueryData(
-    ['pricing'],
+    pricingQueryKey(),
     { data: [], vendors: [] },
     { updatedAt: Date.now() + 60_000 }
   )
@@ -120,7 +121,7 @@ function renderPreview(other: LogOtherData) {
 // getTieredBillingSummary lookup used to run for them too and decoded the same
 // expression twice. Pin both branches so the lazy call cannot drift.
 test('tiered task rows render their task tier table without the generic summary', () => {
-  client.setQueryData(['pricing'], {
+  client.setQueryData(pricingQueryKey(), {
     data: [
       {
         model_name: 'wan2.5-i2v-preview',

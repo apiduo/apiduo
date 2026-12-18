@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 // PatchableModelFields lists the catalog columns an operator (or an agent
@@ -17,7 +20,7 @@ var PatchableModelFields = map[string]string{
 	"icon":              "string",
 	"tags":              "csv",
 	"vendor_id":         "int",
-	"endpoints":         "csv",
+	"endpoints":         "object",
 	"status":            "int",
 	"sync_official":     "int",
 	"name_rule":         "int",
@@ -43,12 +46,22 @@ func PatchFieldNames() []string {
 	return names
 }
 
+// Patch merges against the locked row, even when the caller holds an old snapshot.
+func (mi *Model) Patch(patch map[string]any) error {
+	return metadataTransaction(func(tx *gorm.DB) error {
+		var current Model
+		if err := lockForUpdate(tx).Where("id = ?", mi.Id).First(&current).Error; err != nil {
+			return err
+		}
+		*mi = current
+		if err := mi.ApplyPatch(patch); err != nil {
+			return err
+		}
+		return updateModelTx(tx, mi, current.ModelName)
+	})
+}
+
 // ApplyPatch merges a partial update into the row in memory.
-//
-// The caller then runs Update(), which validates the merged row and writes the
-// same column set the console writes. Applying a patch to the row instead of
-// building an UPDATE keeps one validation path: a patch that would break an
-// enum or the alias graph fails exactly where a full save would.
 func (mi *Model) ApplyPatch(patch map[string]any) error {
 	if len(patch) == 0 {
 		return fmt.Errorf("patch is empty")
@@ -78,6 +91,21 @@ func (mi *Model) ApplyPatch(patch map[string]any) error {
 			case "max_output_tokens":
 				mi.MaxOutputTokens = n
 			}
+		case "object":
+			raw, ok := value.(string)
+			if !ok {
+				encoded, err := common.Marshal(value)
+				if err != nil {
+					return fmt.Errorf("invalid endpoints: %w", err)
+				}
+				raw = string(encoded)
+			}
+			raw = strings.TrimSpace(raw)
+			// ValidateModelEndpoints also accepts legacy arrays for PUT and sync.
+			if strings.HasPrefix(raw, "[") {
+				return fmt.Errorf("invalid endpoints: PATCH requires a JSON object, not an array")
+			}
+			mi.Endpoints = raw
 		case "csv":
 			csv, err := patchCSV(value)
 			if err != nil {
@@ -86,8 +114,6 @@ func (mi *Model) ApplyPatch(patch map[string]any) error {
 			switch key {
 			case "tags":
 				mi.Tags = csv
-			case "endpoints":
-				mi.Endpoints = csv
 			case "input_modalities":
 				mi.InputModalities = csv
 			case "output_modalities":

@@ -18,7 +18,7 @@ import (
 
 // PatchModelMeta updates only the fields present in the body.
 //
-// Validation runs on the merged row through Model.Update, so a patch that would
+// Validation runs on the merged row in the write transaction, so a patch that would
 // break an enum, the alias graph, or the vendor reference fails exactly where
 // the console save would.
 func PatchModelMeta(c *gin.Context) {
@@ -37,16 +37,8 @@ func PatchModelMeta(c *gin.Context) {
 		return
 	}
 
-	var mi model.Model
-	if err := model.DB.First(&mi, id).Error; err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := mi.ApplyPatch(patch); err != nil {
-		common.ApiErrorMsg(c, err.Error())
-		return
-	}
-	if err := mi.Update(); err != nil {
+	mi := model.Model{Id: id}
+	if err := mi.Patch(patch); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -102,18 +94,9 @@ func BatchPatchModelMeta(c *gin.Context) {
 			failed = append(failed, failure{ID: id, Error: "invalid model id"})
 			continue
 		}
-		var mi model.Model
-		if err := model.DB.First(&mi, id).Error; err != nil {
-			failed = append(failed, failure{ID: id, Error: err.Error()})
-			continue
-		}
-		name := mi.ModelName
-		if err := mi.ApplyPatch(req.Patch); err != nil {
-			failed = append(failed, failure{ID: id, ModelName: name, Error: err.Error()})
-			continue
-		}
-		if err := mi.Update(); err != nil {
-			failed = append(failed, failure{ID: id, ModelName: name, Error: err.Error()})
+		mi := model.Model{Id: id}
+		if err := mi.Patch(req.Patch); err != nil {
+			failed = append(failed, failure{ID: id, ModelName: mi.ModelName, Error: err.Error()})
 			continue
 		}
 		updated = append(updated, id)
@@ -135,34 +118,25 @@ func BatchPatchModelMeta(c *gin.Context) {
 func GetModelPatchSchema(c *gin.Context) {
 	fields := make([]gin.H, 0, len(model.PatchableModelFields))
 	for _, name := range model.PatchFieldNames() {
-		entry := gin.H{"name": name}
+		entry := gin.H{"name": name, "type": model.PatchableModelFields[name]}
 		switch name {
 		case "capabilities":
-			entry["type"] = "csv"
-			entry["values"] = []string{
-				"function_calling", "streaming", "vision", "json_mode",
-				"structured_output", "reasoning", "system_prompt",
-				"web_search", "code_interpreter", "caching", "embeddings",
-			}
+			entry["values"] = model.AllowedModelCapabilities()
 		case "input_modalities", "output_modalities":
-			entry["type"] = "csv"
-			entry["values"] = []string{"text", "image", "audio", "video", "file"}
+			entry["values"] = model.AllowedModelModalities()
 		case "kind":
-			entry["type"] = "string"
-			entry["values"] = []string{"model", "tool", "file"}
+			entry["values"] = model.AllowedModelKinds()
 		case "license":
-			entry["type"] = "string"
-			entry["values"] = []string{"open", "closed", ""}
+			entry["values"] = model.AllowedModelLicenses()
+			entry["clear"] = ""
 		case "status", "sync_official":
-			entry["type"] = "int"
 			entry["values"] = []int{0, 1}
-		case "context_length", "max_output_tokens", "vendor_id", "name_rule":
-			entry["type"] = "int"
+		case "endpoints":
+			entry["format"] = "JSON object or encoded JSON object string, mapping endpoint types to paths or {path, method}"
+			entry["example"] = gin.H{"openai": "/v1/chat/completions"}
+			entry["clear"] = ""
 		case "release_date":
-			entry["type"] = "string"
 			entry["format"] = "YYYY-MM-DD"
-		default:
-			entry["type"] = "string"
 		}
 		fields = append(fields, entry)
 	}

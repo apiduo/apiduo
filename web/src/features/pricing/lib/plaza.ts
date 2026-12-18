@@ -303,13 +303,14 @@ export function buildPlazaScenes(
     if (override.enabled === false) continue
     const label = override.label?.trim()
     // 内置场景也能换条件：配置里带了 conditions 就用配置的，否则用代码里的判定。
-    const conditions = override.conditions?.length
-      ? override.conditions
-      : undefined
+    const conditions =
+      builtIn.id !== 'all' && override.conditions?.length
+        ? override.conditions
+        : undefined
     scenes.push({
       ...builtIn,
       icon: override.icon?.trim() || BUILTIN_SCENE_ICONS[builtIn.id],
-      ...(label ? { label, translated: true } : {}),
+      ...(label && label !== builtIn.label ? { label, translated: true } : {}),
       ...(conditions
         ? {
             matches: (model: PricingModel) =>

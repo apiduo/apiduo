@@ -374,12 +374,44 @@ func readBudget() (map[string]int, error) {
 }
 
 func writeBudget(totals map[string]int) error {
-	var out strings.Builder
-	out.WriteString(budgetHeader)
-	for _, key := range budgetKeys {
-		fmt.Fprintf(&out, "%s\t%d\n", key, totals[key])
+	return writeBudgetFile(budgetFile, totals)
+}
+
+func writeBudgetFile(path string, totals map[string]int) error {
+	content, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		content = []byte(budgetHeader)
+	} else if err != nil {
+		return err
 	}
-	return os.WriteFile(budgetFile, []byte(out.String()), 0o644)
+
+	// readBudget 以每个 key 最后一次出现的数字为准，前面的数字属于历史记录。
+	lines := strings.Split(string(content), "\n")
+	last := make(map[string]int)
+	for i, line := range lines {
+		key, value, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		if _, err := strconv.Atoi(strings.TrimSuffix(value, "\r")); err == nil {
+			last[key] = i
+		}
+	}
+	for _, key := range budgetKeys {
+		row := fmt.Sprintf("%s\t%d", key, totals[key])
+		if i, ok := last[key]; ok {
+			if strings.HasSuffix(lines[i], "\r") {
+				row += "\r"
+			}
+			lines[i] = row
+			continue
+		}
+		if lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		lines = append(lines, row, "")
+	}
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
 }
 
 // budgetGrowth 只比总量，不比单文件：单个功能多占几块是设计取舍，一百个功能

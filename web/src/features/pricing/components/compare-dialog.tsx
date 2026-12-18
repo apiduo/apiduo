@@ -15,6 +15,10 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
 import { CAPABILITY_LABEL, MODALITY_LABEL, formatContext } from '../lib/catalog'
+import {
+  getDisplayGroupRatio,
+  getGroupDiscountInfo,
+} from '../lib/model-helpers'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelModalityFlow } from './model-catalog-meta'
 import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
@@ -66,13 +70,13 @@ export function CompareDialog(props: CompareDialogProps) {
         // innerText 在 jsdom 里没有实现，测试环境退回 textContent；
         // 浏览器里 innerText 更贴近「看到的文本」，优先用它。
         (cell.innerText || cell.textContent || '')
-          .replace(/\s+/g, ' ')
+          .replaceAll(/\s+/g, ' ')
           .trim()
-          .replace(/\|/g, '\\|')
+          .replaceAll('|', '\\|')
       )
-      lines.push('| ' + cells.join(' | ') + ' |')
+      lines.push(`| ${cells.join(' | ')} |`)
       if (row.rowIndex === 0) {
-        lines.push('| ' + cells.map(() => '---').join(' | ') + ' |')
+        lines.push(`| ${cells.map(() => '---').join(' | ')} |`)
       }
     }
     void navigator.clipboard
@@ -104,13 +108,31 @@ export function CompareDialog(props: CompareDialogProps) {
       // 价格可能按 token / 按次 / 按表达式，无法用一个数值比高低；
       // 只比较「是否同价」，不为它评最优。
       compare: (model) =>
-        JSON.stringify([
-          model.quota_type,
-          model.model_ratio,
-          model.completion_ratio,
-          model.model_price,
-          model.billing_expr,
-        ]),
+        model.price_missing
+          ? 'missing'
+          : JSON.stringify(
+              [
+                getDisplayGroupRatio(model, props.priceOptions.selectedGroup),
+                getGroupDiscountInfo(model, props.priceOptions.selectedGroup),
+                model.quota_type,
+                model.model_ratio,
+                model.completion_ratio,
+                model.model_price,
+                model.billing_mode,
+                model.billing_expr,
+                model.billing_usage_schema,
+                model.billing_plugin_variants,
+                model.ordinary_pricing ?? false,
+              ],
+              (_key, value: unknown) =>
+                value && typeof value === 'object' && !Array.isArray(value)
+                  ? Object.fromEntries(
+                      Object.entries(value).sort(([a], [b]) =>
+                        a.localeCompare(b)
+                      )
+                    )
+                  : value
+            ),
     },
     {
       key: 'context',

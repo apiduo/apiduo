@@ -43,25 +43,31 @@ export function PricingTable(props: PricingTableProps) {
     onModelClick,
   } = props
 
+  // APIDUO:plaza-pagination:BEGIN
   const { page: controlledPage, onPageChange } = props
   const [innerPage, setInnerPage] = useState(1)
-  const page = controlledPage ?? innerPage
+  const [pageSize, setPageSize] = useState(DEFAULT_PRICING_PAGE_SIZE)
+  const pageCount = Math.ceil(models.length / pageSize)
+  const page = Math.min(controlledPage ?? innerPage, Math.max(pageCount, 1))
   const pagination = useMemo<PaginationState>(
     () => ({
       pageIndex: Math.max(page - 1, 0),
-      pageSize: DEFAULT_PRICING_PAGE_SIZE,
+      pageSize,
     }),
-    [page]
+    [page, pageSize]
   )
   const setPagination = useCallback(
     (updater: Updater<PaginationState>) => {
       const next = typeof updater === 'function' ? updater(pagination) : updater
-      const nextPage = next.pageIndex + 1
+      const resized = next.pageSize !== pagination.pageSize
+      if (resized) setPageSize(next.pageSize)
+      const nextPage = resized ? 1 : next.pageIndex + 1
       if (onPageChange) onPageChange(nextPage)
       else setInnerPage(nextPage)
     },
     [pagination, onPageChange]
   )
+  // APIDUO:plaza-pagination:END
 
   /* APIDUO:pricing-columns-memo:BEGIN */
   // Stable options object: usePricingColumns memoizes the column array on it,
@@ -82,7 +88,9 @@ export function PricingTable(props: PricingTableProps) {
   const { table } = useDataTable({
     data: models,
     columns,
-    pageCount: Math.ceil(models.length / pagination.pageSize),
+    // APIDUO:plaza-pagination:BEGIN
+    pageCount,
+    // APIDUO:plaza-pagination:END
     pagination,
     onPaginationChange: setPagination,
     manualPagination: false,

@@ -1,7 +1,8 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,14 +12,14 @@ import {
   isValidPlazaBannerUrl,
   resolvePlazaBannerUrls,
 } from '@/features/pricing/lib/plaza-banner'
+import { api } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
+import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { useUpdateOptionsBatch } from '../hooks/use-update-options-batch'
 import { PlazaScenesEditor } from './plaza-scenes-editor'
-import {
-  PLAZA_SCENES_OPTION_KEY,
-  usePlazaScenesDraft,
-} from './use-plaza-scenes-draft'
+import { usePlazaScenesDraft } from './use-plaza-scenes-draft'
 
 export type PlazaSettingsSectionProps = {
   scenes: string
@@ -138,13 +139,10 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
     }),
     [props.bannerLight, props.bannerDark]
   )
-  const [banner, setBanner] = useState(initialBanner)
+  const [bannerDraft, setBanner] = useState<typeof initialBanner | null>(null)
   const [bannerBaseline, setBannerBaseline] = useState(initialBanner)
-
-  useEffect(() => {
-    setBanner(initialBanner)
-    setBannerBaseline(initialBanner)
-  }, [initialBanner])
+  const banner = bannerDraft ?? bannerBaseline
+  useEffect(() => setBannerBaseline(initialBanner), [initialBanner])
 
   const draft = usePlazaScenesDraft(props.scenes)
 
@@ -171,8 +169,26 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
     BUILTIN_PLAZA_BANNER
   )
 
+  const replaceScenes = useMutation({
+    mutationFn: async (value: string) => {
+      const { data } = await api.put<{ success: boolean; message?: string }>(
+        '/api/models/scenes',
+        JSON.parse(value)
+      )
+      if (!data?.success) {
+        throw createServerError(data, t('Failed to update setting'))
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['system-options'] })
+      void queryClient.invalidateQueries({ queryKey: ['model-catalog'] })
+      void queryClient.invalidateQueries({ queryKey: ['pricing'] })
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+  const saving = updateOptions.isPending || replaceScenes.isPending
   const handleSave = async () => {
-    if (!dirty || blocked) return
+    if (!dirty || blocked || saving) return
     const options: Record<string, string> = {}
     if (trimmed.light !== bannerBaseline.light.trim()) {
       options[LIGHT_OPTION_KEY] = trimmed.light
@@ -180,21 +196,22 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
     if (trimmed.dark !== bannerBaseline.dark.trim()) {
       options[DARK_OPTION_KEY] = trimmed.dark
     }
-    let preparedScenes: ReturnType<typeof draft.prepareSave> | null = null
-    if (draft.dirty) {
-      preparedScenes = draft.prepareSave((key) => t(key))
-      options[PLAZA_SCENES_OPTION_KEY] = preparedScenes.value
+    try {
+      if (draft.dirty) {
+        const prepared = draft.prepareSave((key) => t(key))
+        await replaceScenes.mutateAsync(prepared.value)
+        draft.commitSaved(prepared)
+        if (!bannerDirty) toast.success(t('Setting updated successfully'))
+      }
+      if (bannerDirty) {
+        await updateOptions.mutateAsync({ options })
+        setBanner((current) => (current === bannerDraft ? null : current))
+        setBannerBaseline(trimmed)
+        void queryClient.invalidateQueries({ queryKey: ['model-catalog'] })
+      }
+    } catch {
+      // Each mutation reports its own failure and leaves unsaved changes available for retry.
     }
-    if (Object.keys(options).length === 0) return
-    await updateOptions.mutateAsync({ options })
-    setBanner(trimmed)
-    setBannerBaseline(trimmed)
-    if (preparedScenes) {
-      draft.commitSaved(preparedScenes.rows, preparedScenes.value)
-    }
-    // The public plaza reads both settings from /api/models; refresh it so
-    // opening the plaza in this tab immediately shows the new configuration.
-    void queryClient.invalidateQueries({ queryKey: ['model-catalog'] })
   }
 
   const handleResetBanner = () => {
@@ -211,7 +228,7 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
             size='sm'
             variant='outline'
             onClick={handleResetBanner}
-            disabled={!canResetBanner || updateOptions.isPending}
+            disabled={!canResetBanner || saving}
           >
             <RotateCcw className='mr-1.5 size-3.5' />
             {t('Restore defaults')}
@@ -233,7 +250,7 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
               value={banner.light}
               onChange={(event) =>
                 setBanner((current) => ({
-                  ...current,
+                  ...(current ?? bannerBaseline),
                   light: event.target.value,
                 }))
               }
@@ -254,7 +271,7 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
               value={banner.dark}
               onChange={(event) =>
                 setBanner((current) => ({
-                  ...current,
+                  ...(current ?? bannerBaseline),
                   dark: event.target.value,
                 }))
               }
@@ -325,10 +342,10 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
           type='button'
           size='sm'
           onClick={handleSave}
-          disabled={!dirty || blocked || updateOptions.isPending}
+          disabled={!dirty || blocked || saving}
         >
           <Save className='mr-1.5 size-3.5' />
-          {updateOptions.isPending ? t('Saving...') : t('Save Changes')}
+          {saving ? t('Saving...') : t('Save Changes')}
         </Button>
         {dirty && (
           <span className='text-muted-foreground text-xs'>

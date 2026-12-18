@@ -15,23 +15,16 @@ import {
 import { cn } from '@/lib/utils'
 
 import { aggregateUptime, type UptimeDayPoint } from '../lib/mock-stats'
-
-// ---------------------------------------------------------------------------
-// Uptime sparkline
-// ---------------------------------------------------------------------------
-//
-// Compact 30-day uptime visualisation: a row of small coloured bars where:
-//   - Bar colour reflects per-day uptime (green / amber / red)
-//   - Bar height reflects severity (the worse the day, the shorter the bar)
-//   - Hovering a bar reveals the exact date and uptime
-//
-// Useful as a header strip ("at-a-glance" status) and as a per-row visual
-// inside the per-group performance table.
+// APIDUO:plaza-uptime:BEGIN
+import type { UptimePoint } from '../lib/uptime'
+// APIDUO:plaza-uptime:END
 
 type SparklineSize = 'sm' | 'md'
 
 type UptimeSparklineProps = {
-  series: UptimeDayPoint[]
+  // APIDUO:plaza-uptime:BEGIN
+  series: UptimePoint[]
+  // APIDUO:plaza-uptime:END
   overallSuccessRate?: number
   size?: SparklineSize
   showOverall?: boolean
@@ -48,6 +41,9 @@ function heightFor(uptime: number): string {
 }
 
 export function UptimeSparkline(props: UptimeSparklineProps) {
+  // APIDUO:plaza-uptime:BEGIN
+  const { t } = useTranslation()
+  // APIDUO:plaza-uptime:END
   const size = props.size ?? 'md'
   const showOverall = props.showOverall ?? true
 
@@ -72,7 +68,9 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
       <div
         className={cn('flex items-end', containerHeight, gap)}
         role='img'
-        aria-label={`30 day uptime ${overall.toFixed(2)}%`}
+        /* APIDUO:plaza-uptime:BEGIN */
+        aria-label={`${t('Availability (last 24h)')} ${formatUptimePct(overall)}`}
+        /* APIDUO:plaza-uptime:END */
       >
         {props.series.map((day) => (
           <Tooltip key={day.date}>
@@ -100,11 +98,6 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
             <TooltipContent side='top' className='font-mono text-xs'>
               <div className='font-medium'>{day.date}</div>
               <div>{formatUptimePct(day.uptime_pct)}</div>
-              {day.outage_minutes > 0 && (
-                <div className='text-muted-foreground'>
-                  {day.outage_minutes} min outage
-                </div>
-              )}
             </TooltipContent>
           </Tooltip>
         ))}
@@ -150,7 +143,9 @@ export function UptimeStatusRow(props: {
   } else if (status === 'minor') {
     StatusIcon = Activity
     statusColour = 'text-emerald-600 dark:text-emerald-400'
-    statusLabel = t('Minor blips in the last 30 days')
+    // APIDUO:plaza-uptime:BEGIN
+    statusLabel = t('Degraded performance recently')
+    // APIDUO:plaza-uptime:END
   } else if (status === 'degraded') {
     statusColour = 'text-amber-600 dark:text-amber-400'
     statusLabel = t('Degraded performance recently')
@@ -165,7 +160,11 @@ export function UptimeStatusRow(props: {
     >
       <div className='flex items-center gap-2'>
         <StatusIcon className={cn('size-4 shrink-0', statusColour)} />
-        <span className='text-sm font-medium'>{t('Last 30 days uptime')}</span>
+        {/* APIDUO:plaza-uptime:BEGIN */}
+        <span className='text-sm font-medium'>
+          {t('Availability (last 24h)')}
+        </span>
+        {/* APIDUO:plaza-uptime:END */}
       </div>
 
       <UptimeSparkline series={props.series} className='ml-auto' />

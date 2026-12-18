@@ -9,34 +9,6 @@ import { getConfiguredGroupRatio, getDisplayGroupRatio } from './model-helpers'
 // ----------------------------------------------------------------------------
 
 /**
- * Strip trailing zeros from formatted price string while preserving currency symbols
- */
-export function stripTrailingZeros(formatted: string): string {
-  // Match currency symbol at start, number, and potential 'k' suffix
-  const match = formatted.match(/^([^\d-]*)([-\d,]+\.?\d*)(k?)$/)
-  if (!match) return formatted
-
-  const [, symbol, number, suffix] = match
-
-  // Remove commas for processing
-  const cleanNumber = number.replaceAll(',', '')
-
-  // Convert to number and back to remove trailing zeros
-  const parsed = Number.parseFloat(cleanNumber)
-  if (Number.isNaN(parsed)) return formatted
-
-  // Convert to string, which automatically removes trailing zeros
-  let result = parsed.toString()
-
-  // If the result is in scientific notation, format it properly
-  if (result.includes('e')) {
-    result = parsed.toFixed(20).replace(/\.?0+$/, '')
-  }
-
-  return `${symbol}${result}${suffix}`
-}
-
-/**
  * Calculate token price in USD.
  *
  * Returns NaN when the required ratio field is missing/null so callers can
@@ -47,6 +19,9 @@ export function calculateTokenPrice(
   type: PriceType,
   ratio: number
 ): number {
+  // APIDUO:plaza-pricing:BEGIN
+  if (model.price_missing) return Number.NaN
+  // APIDUO:plaza-pricing:END
   const base = model.model_ratio * 2 * ratio
 
   switch (type) {

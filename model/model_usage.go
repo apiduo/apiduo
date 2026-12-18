@@ -1,10 +1,12 @@
 package model
 
 import (
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"golang.org/x/sync/singleflight"
 )
 
 // ModelUsageRow is one model's traffic over the window, as the plaza shows it.
@@ -18,51 +20,64 @@ type ModelUsageRow struct {
 	Calls     int64  `json:"calls"`
 }
 
-// usageCache keeps the last aggregate for a few minutes. The query scans the
-// ClickHouse log table, which is the largest table in the deployment; the plaza
-// is a public page and must not turn every visitor into a scan.
-var usageCache struct {
-	mu         sync.Mutex
-	expires    time.Time
-	rows       []ModelUsageRow
-	total      int64
-	windowDays int
+type usageCacheEntry struct {
+	expires time.Time
+	rows    []ModelUsageRow
+	total   int64
 }
+
+var (
+	usageCacheMu sync.RWMutex
+	usageCache   = make(map[int]usageCacheEntry)
+	usageFlights singleflight.Group
+)
 
 const usageCacheTTL = 3 * time.Minute
 
+func cachedModelUsage(days int) (usageCacheEntry, bool) {
+	usageCacheMu.RLock()
+	entry := usageCache[days]
+	usageCacheMu.RUnlock()
+	return entry, time.Now().Before(entry.expires)
+}
+
 // GetModelUsage returns per-model traffic over the last `days` days, busiest
-// first. Reading a failed ClickHouse must not break the plaza: the caller
-// treats an error as "no popularity data" and keeps the default ordering.
+// first. The cached rows are shared across viewers and must remain read-only.
 func GetModelUsage(days int) ([]ModelUsageRow, int64, error) {
 	if days <= 0 {
 		days = 7
 	}
-	usageCache.mu.Lock()
-	defer usageCache.mu.Unlock()
-	now := time.Now()
-	if usageCache.rows != nil && now.Before(usageCache.expires) && usageCache.windowDays == days {
-		return usageCache.rows, usageCache.total, nil
+	if entry, ok := cachedModelUsage(days); ok {
+		return entry.rows, entry.total, nil
 	}
 
-	since := common.GetTimestamp() - int64(days)*86400
-	var rows []ModelUsageRow
-	err := LOG_DB.Model(&Log{}).
-		Select("model_name, COUNT(*) AS calls, SUM(prompt_tokens + completion_tokens) AS tokens").
-		Where("created_at >= ? AND model_name <> ''", since).
-		Group("model_name").
-		Order("tokens DESC").
-		Limit(500).
-		Scan(&rows).Error
+	value, err, _ := usageFlights.Do(strconv.Itoa(days), func() (any, error) {
+		if entry, ok := cachedModelUsage(days); ok {
+			return entry, nil
+		}
+		since := common.GetTimestamp() - int64(days)*86400
+		var entry usageCacheEntry
+		err := LOG_DB.Model(&Log{}).
+			Select("model_name, COUNT(*) AS calls, COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tokens").
+			Where("type = ? AND created_at >= ? AND model_name <> ''", LogTypeConsume, since).
+			Group("model_name").
+			Order("tokens DESC").
+			Scan(&entry.rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range entry.rows {
+			entry.total += row.Tokens
+		}
+		entry.expires = time.Now().Add(usageCacheTTL)
+		usageCacheMu.Lock()
+		usageCache[days] = entry
+		usageCacheMu.Unlock()
+		return entry, nil
+	})
 	if err != nil {
 		return nil, 0, err
 	}
-
-	var total int64
-	for _, row := range rows {
-		total += row.Tokens
-	}
-	usageCache.rows, usageCache.total, usageCache.expires = rows, total, now.Add(usageCacheTTL)
-	usageCache.windowDays = days
-	return rows, total, nil
+	entry := value.(usageCacheEntry)
+	return entry.rows, entry.total, nil
 }

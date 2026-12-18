@@ -5,7 +5,9 @@ import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { deleteVendor as deleteVendorAPI } from '../api'
-import { vendorsQueryKeys, modelsQueryKeys } from './query-keys'
+// APIDUO:plaza-catalog:BEGIN
+import { invalidateVendorData } from '../vendor-api'
+// APIDUO:plaza-catalog:END
 
 // ============================================================================
 // Vendor Actions
@@ -23,8 +25,9 @@ export async function handleDeleteVendor(
     const response = await deleteVendorAPI(id)
     if (response.success) {
       toast.success(i18next.t('Vendor deleted successfully'))
-      queryClient?.invalidateQueries({ queryKey: vendorsQueryKeys.lists() })
-      queryClient?.invalidateQueries({ queryKey: modelsQueryKeys.lists() })
+      // APIDUO:plaza-catalog:BEGIN
+      if (queryClient) await invalidateVendorData(queryClient)
+      // APIDUO:plaza-catalog:END
       onSuccess?.()
     } else {
       handleServerError(response, i18next.t('Failed to delete vendor'))

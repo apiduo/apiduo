@@ -2,7 +2,10 @@ package console_setting
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -89,6 +92,13 @@ var plazaSceneFieldOps = map[string][]string{
 	"release_days":      {"lte"}, // released within N days
 }
 
+// Keep these in sync with allowedModelCapabilities and allowedModelModalities in model/model_meta.go.
+var plazaSceneCapabilities = []string{
+	"function_calling", "streaming", "vision", "json_mode", "structured_output", "reasoning",
+	"system_prompt", "web_search", "code_interpreter", "caching", "embeddings",
+}
+var plazaSceneModalities = []string{"text", "image", "audio", "video", "file"}
+
 var (
 	plazaSceneIDRegex   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,31}$`)
 	plazaSceneIconRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
@@ -110,7 +120,7 @@ func ParsePlazaScenes(raw string) []PlazaSceneConfig {
 // ParsePlazaSceneSetting reads the stored value for delivery: scenes plus the
 // explicit display order (nil when the operator never reordered anything).
 func ParsePlazaSceneSetting(raw string) ([]PlazaSceneConfig, []string) {
-	setting, err := decodePlazaSceneSetting(raw)
+	setting, err := DecodeStoredPlazaScenes(raw)
 	if err != nil {
 		return nil, nil
 	}
@@ -147,6 +157,20 @@ func ParsePlazaSceneSetting(raw string) ([]PlazaSceneConfig, []string) {
 		}
 	}
 	return kept, order
+}
+
+// DecodeStoredPlazaScenes keeps edits from silently dropping damaged rows.
+func DecodeStoredPlazaScenes(raw string) (PlazaSceneSetting, error) {
+	setting, err := decodePlazaSceneSetting(raw)
+	if err != nil {
+		return PlazaSceneSetting{}, err
+	}
+	for i := range setting.Scenes {
+		if setting.Scenes[i].ID == "all" {
+			setting.Scenes[i].Conditions = nil
+		}
+	}
+	return setting, nil
 }
 
 // decodePlazaSceneSetting accepts both the legacy bare array and the current
@@ -225,6 +249,9 @@ func validatePlazaScene(scene PlazaSceneConfig) error {
 	}
 	// 条件可以留空：那是「只改内置场景的名字或把它隐藏」的写法。
 	// 新 id 却没有条件时前端会整条忽略，不会变成匹配一切的片子。
+	if scene.ID == "all" && len(scene.Conditions) > 0 {
+		return fmt.Errorf("scene all cannot have conditions")
+	}
 	if len(scene.Conditions) > MaxPlazaSceneConditions {
 		return fmt.Errorf("conditions cannot exceed %d entries", MaxPlazaSceneConditions)
 	}
@@ -260,10 +287,20 @@ func validatePlazaSceneCondition(condition PlazaSceneCondition) error {
 		if condition.Field == "license" && !containsString([]string{"open", "closed"}, value) {
 			return fmt.Errorf("license must be open or closed")
 		}
+		switch condition.Field {
+		case "capabilities":
+			if !slices.Contains(plazaSceneCapabilities, strings.ToLower(value)) {
+				return fmt.Errorf("unknown capability %q", value)
+			}
+		case "input_modalities", "output_modalities":
+			if !slices.Contains(plazaSceneModalities, strings.ToLower(value)) {
+				return fmt.Errorf("unknown modality %q", value)
+			}
+		}
 	case "gte", "lte":
 		number, ok := toFloat(condition.Value)
-		if !ok {
-			return fmt.Errorf("value for %s must be a number", condition.Op)
+		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
+			return fmt.Errorf("value for %s must be a finite number", condition.Op)
 		}
 		if number < 0 {
 			return fmt.Errorf("value for %s must not be negative", condition.Op)
@@ -308,11 +345,8 @@ func toFloat(value any) (float64, bool) {
 	case int64:
 		return float64(typed), true
 	case string:
-		var parsed float64
-		if _, err := fmt.Sscanf(strings.TrimSpace(typed), "%g", &parsed); err != nil {
-			return 0, false
-		}
-		return parsed, true
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		return parsed, err == nil
 	default:
 		return 0, false
 	}

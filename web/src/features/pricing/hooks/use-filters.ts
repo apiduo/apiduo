@@ -5,10 +5,12 @@
 import { useSearch } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { useDebounce } from '@/hooks/use-debounce'
 
 import {
+  getEndpointTypeLabels,
   FILTER_ALL,
   SORT_OPTIONS,
   QUOTA_TYPES,
@@ -26,7 +28,9 @@ import {
   type PlazaScene,
   type PlazaSceneId,
 } from '../lib/plaza'
-import type { PricingModel, TokenUnit } from '../types'
+import { textParam, pricingSearchSchema } from '../lib/search-params'
+import type { EndpointMap, PricingModel, TokenUnit } from '../types'
+import { usePricingTime } from './use-billing-time'
 
 /** 对比表最多 4 列，再多就要横向滚动。 */
 const COMPARE_LIMIT = 4
@@ -123,7 +127,7 @@ function readUrlText(params: URLSearchParams, key: string): string | undefined {
   if (!JSON_VALUE_START.test(raw)) return raw
   try {
     const parsed: unknown = JSON.parse(raw)
-    return parsed === null ? undefined : String(parsed)
+    return textParam.parse(parsed)
   } catch {
     return raw
   }
@@ -133,7 +137,7 @@ function readUrlText(params: URLSearchParams, key: string): string | undefined {
 export function readPricingFilterQuery(params: URLSearchParams): FilterState {
   const text = (key: string) => readUrlText(params, key)
   const tokenUnit = text('tokenUnit')
-  const rawPage = Number(text('page'))
+  const page = pricingSearchSchema.shape.page.parse(text('page'))
   return {
     search: text('search'),
     sort: text('sort'),
@@ -154,7 +158,7 @@ export function readPricingFilterQuery(params: URLSearchParams): FilterState {
     out: text('out'),
     in: text('in'),
     caps: text('caps'),
-    page: Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : undefined,
+    page,
   }
 }
 
@@ -188,11 +192,27 @@ export function useFilters(
   models: PricingModel[],
   // 内置 + 运营自定义（见 buildPlazaScenes）。传进来而不是直接读常量，
   // 否则 ?scene=<自定义 id> 会被当成未知值退回「全部」。
-  scenes: PlazaScene[] = PLAZA_SCENES
+  scenes: PlazaScene[] = PLAZA_SCENES,
+  endpointMap?: EndpointMap
 ) {
   const { t } = useTranslation()
   const search = useSearch({ from: '/pricing/' })
-  // Search has to match what the user reads, not the stored enum value.
+  const billingTime = usePricingTime(models)
+  // Keep both the short protocol labels and translated terms searchable.
+  const endpointLabels = useMemo(
+    () => ({
+      ...getEndpointTypeLabels(t),
+      openai: `Chat ${t('Chat')}`,
+      'openai-response': `Response ${t('Response')}`,
+      'openai-response-compact': `Response ${t('Response')} ${t('Compact')}`,
+      'jina-rerank': `Rerank ${t('Rerank')} ${t('Reranking')}`,
+      'image-generation': `${t('Image')} ${t('Image generation')}`,
+      'openai-alpha-search': t('Web search'),
+      'deepseek-tools-search': t('Web search'),
+      'deepseek-tools-fetch': t('Fetch'),
+    }),
+    [t]
+  )
   const capabilityLabels = useMemo(() => {
     const labels: Record<string, string> = {}
     for (const [key, label] of Object.entries(CAPABILITY_LABEL)) {
@@ -414,6 +434,9 @@ export function useFilters(
         contextBandFilter === FILTER_ALL ? undefined : contextBandFilter,
       sortBy,
       capabilityLabels,
+      endpointLabels,
+      endpointMap,
+      now: billingTime === undefined ? undefined : new Date(billingTime),
       modalityLabels,
       licenseLabels,
       kindLabels,
@@ -436,6 +459,9 @@ export function useFilters(
     contextBandFilter,
     sortBy,
     capabilityLabels,
+    endpointLabels,
+    endpointMap,
+    billingTime,
     modalityLabels,
     licenseLabels,
     kindLabels,
@@ -505,19 +531,19 @@ export function useFilters(
 
   const toggleCompare = useCallback(
     (modelName: string) => {
-      updateFilters({
-        compare: (() => {
-          const current = compareSelected.includes(modelName)
-          const next = current
-            ? compareSelected.filter((name) => name !== modelName)
-            : [...compareSelected, modelName]
-          // Four columns is the most the comparison table can show without
-          // horizontal scrolling on a laptop.
-          return next.slice(0, COMPARE_LIMIT).join(',') || undefined
-        })(),
-      })
+      const selected = compareSelected.includes(modelName)
+      if (!selected && compareSelected.length >= COMPARE_LIMIT) {
+        toast.error(
+          t('You can compare up to {{limit}} models.', { limit: COMPARE_LIMIT })
+        )
+        return
+      }
+      const next = selected
+        ? compareSelected.filter((name) => name !== modelName)
+        : [...compareSelected, modelName]
+      updateFilters({ compare: next.join(',') || undefined })
     },
-    [compareSelected, updateFilters]
+    [compareSelected, updateFilters, t]
   )
 
   const clearCompare = useCallback(
@@ -537,9 +563,13 @@ export function useFilters(
   )
 
   const clearModality = useCallback(
-    (kind: ModalityFacetKind) =>
-      updateFilters({ [FACET_KEYS[kind]]: undefined }),
-    [updateFilters]
+    (kind: ModalityFacetKind, values?: string[]) => {
+      const remaining = values
+        ? modalitySelection[kind].filter((value) => !values.includes(value))
+        : []
+      updateFilters({ [FACET_KEYS[kind]]: remaining.join(',') || undefined })
+    },
+    [modalitySelection, updateFilters]
   )
 
   const setActiveScene = useCallback(

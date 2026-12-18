@@ -444,7 +444,11 @@ describe('metadata editing', () => {
     useAuthStore.getState().auth.setUser({ id: 2, username: 'admin', role: 10 })
     const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
       if (url === '/api/models/7') {
-        return { data: { success: true, data: model } }
+        // APIDUO:model-meta-aliases:BEGIN
+        return {
+          data: { success: true, data: { ...model, alias_of: 'main-model' } },
+        }
+        // APIDUO:model-meta-aliases:END
       }
       if (url === '/api/vendors/') {
         return {
@@ -477,6 +481,9 @@ describe('metadata editing', () => {
         </ModelsProvider>
       </QueryClientProvider>
     )
+    // APIDUO:plaza-catalog:BEGIN
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    // APIDUO:plaza-catalog:END
     const description = await screen.findByLabelText('Description')
     await waitFor(() => expect(description).toHaveValue('Original'))
     expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue(
@@ -512,12 +519,20 @@ describe('metadata editing', () => {
     ).toBe(false)
     expect(put.mock.calls.every(([url]) => url === '/api/models/')).toBe(true)
     expect(put.mock.calls[0][1]).toMatchObject({
+      // APIDUO:model-meta-aliases:BEGIN
+      alias_of: 'main-model',
+      // APIDUO:model-meta-aliases:END
       description: 'Updated metadata',
       icon: '',
       model_name: 'example-model',
       vendor_id: 4,
       endpoints: '',
     })
+    // APIDUO:plaza-catalog:BEGIN
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-catalog'] })
+    )
+    // APIDUO:plaza-catalog:END
   })
   it('keeps metadata drafts while saving pricing independently and preserves the price draft across tabs', async () => {
     useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })

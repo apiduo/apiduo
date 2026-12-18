@@ -3,6 +3,10 @@ import { render, screen, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
+// APIDUO:plaza-pricing:BEGIN
+import { pricingQueryKey } from '@/features/pricing/hooks/use-pricing-data'
+// APIDUO:plaza-pricing:END
+
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
@@ -52,11 +56,13 @@ function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
   })
   const freshAt = Date.now() + 60_000
   queryClient.setQueryData(['status'], {}, { updatedAt: freshAt })
+  // APIDUO:plaza-pricing:BEGIN
   queryClient.setQueryData(
-    ['pricing'],
+    pricingQueryKey(),
     { data: [], vendors: [] },
     { updatedAt: freshAt }
   )
+  // APIDUO:plaza-pricing:END
 
   render(
     <QueryClientProvider client={queryClient}>
@@ -196,10 +202,12 @@ test('shows explicitly free cache writes as zero in the tier table', () => {
   expect(
     table.getByRole('columnheader', { name: 'Cache Write (12h)' })
   ).toBeVisible()
+  // APIDUO:plaza-pricing:BEGIN
   expect(table.getAllByRole('cell').slice(-2)).toEqual([
-    expect.objectContaining({ textContent: '$0.0000' }),
-    expect.objectContaining({ textContent: '$0.0000' }),
+    expect.objectContaining({ textContent: '$0' }),
+    expect.objectContaining({ textContent: '$0' }),
   ])
+  // APIDUO:plaza-pricing:END
   queryClient.clear()
 })
 

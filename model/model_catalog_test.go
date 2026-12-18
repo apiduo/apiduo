@@ -88,7 +88,8 @@ func TestModelCatalogKeepsModelWithoutMetadata(t *testing.T) {
 }
 
 func TestBackfillModelMetaSkipsExistingAndSoftDeleted(t *testing.T) {
-	db := setupModelCatalogDB(t)
+	setupModelMetaGuardDB(t)
+	db := DB
 	require.NoError(t, db.Create(&Model{ModelName: "already-there", Status: 1}).Error)
 	deleted := &Model{ModelName: "soft-deleted", Status: 1}
 	require.NoError(t, db.Create(deleted).Error)
@@ -126,7 +127,8 @@ func TestListSellableModelNamesDeduplicatesAcrossChannels(t *testing.T) {
 }
 
 func TestBackfillModelMetaStampsTimes(t *testing.T) {
-	db := setupModelCatalogDB(t)
+	setupModelMetaGuardDB(t)
+	db := DB
 	before := common.GetTimestamp()
 	_, err := BackfillModelMeta([]string{"fresh"})
 	require.NoError(t, err)

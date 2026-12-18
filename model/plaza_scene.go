@@ -2,26 +2,20 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
-
-// Plaza scene management for agents.
-//
-// The console edits the same setting through /api/option/, one whole string at
-// a time. That is fine for a form but poor for an agent: it has to read the
-// stored JSON, merge by hand, and a forgotten field rewrites the chip. These
-// helpers expose the operations an operator actually performs — rename, hide,
-// add a condition, reorder — and keep the merge in one place.
-//
-// Storage stays `console_setting.plaza_scenes`, so the console, /api/models and
-// this API all read the same value.
 
 const (
 	// PlazaScenesOptionKey is the option row this feature owns.
@@ -31,9 +25,7 @@ const (
 	PlazaSceneBatchLimit = 24
 )
 
-// plazaSceneWriteMu serialises read-modify-write cycles. Two agents editing two
-// scenes at once would otherwise each save a payload built from the old list,
-// and the second save would silently undo the first.
+// Keep local publication in commit order. The database serializes writers across nodes.
 var plazaSceneWriteMu sync.Mutex
 
 // PlazaScenePatch is a partial update. Pointers distinguish "not sent" from
@@ -74,9 +66,10 @@ type EffectivePlazaScene struct {
 
 // CurrentPlazaSceneSetting returns the stored rows and the explicit order.
 func CurrentPlazaSceneSetting() ([]console_setting.PlazaSceneConfig, []string) {
-	return console_setting.ParsePlazaSceneSetting(
-		console_setting.GetConsoleSetting().PlazaScenes,
-	)
+	common.OptionMapRWMutex.RLock()
+	raw := console_setting.GetConsoleSetting().PlazaScenes
+	common.OptionMapRWMutex.RUnlock()
+	return console_setting.ParsePlazaSceneSetting(raw)
 }
 
 // PlazaSceneSettingView is the raw stored value plus its parsed shape. Agents
@@ -99,22 +92,68 @@ func CurrentPlazaSceneSettingView() PlazaSceneSettingView {
 	return PlazaSceneSettingView{Scenes: scenes, Order: order}
 }
 
-func savePlazaSceneSetting(scenes []console_setting.PlazaSceneConfig, order []string) error {
-	if scenes == nil {
-		scenes = []console_setting.PlazaSceneConfig{}
-	}
-	payload := console_setting.PlazaSceneSetting{Scenes: scenes}
-	if len(order) > 0 {
-		payload.Order = order
-	}
-	raw, err := json.Marshal(payload)
+func mutatePlazaSceneSetting(change func(*console_setting.PlazaSceneSetting) error) error {
+	plazaSceneWriteMu.Lock()
+	defer plazaSceneWriteMu.Unlock()
+
+	var raw string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		row := Option{Key: PlazaScenesOptionKey, Value: ""}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+			return err
+		}
+		// The insert also acquires SQLite's write lock before the first read.
+		if err := lockForUpdate(tx).Where(commonKeyCol+" = ?", row.Key).First(&row).Error; err != nil {
+			return err
+		}
+		setting, err := console_setting.DecodeStoredPlazaScenes(row.Value)
+		if err != nil {
+			return err
+		}
+		if err := change(&setting); err != nil {
+			return err
+		}
+		if setting.Scenes == nil {
+			setting.Scenes = []console_setting.PlazaSceneConfig{}
+		}
+		encoded, err := common.Marshal(setting)
+		if err != nil {
+			return err
+		}
+		raw = string(encoded)
+		if err := console_setting.ValidatePlazaScenes(raw); err != nil {
+			return err
+		}
+		return tx.Model(&Option{}).Where(commonKeyCol+" = ?", row.Key).Update("value", raw).Error
+	})
 	if err != nil {
 		return err
 	}
-	if err := console_setting.ValidatePlazaScenes(string(raw)); err != nil {
-		return err
+	err = updateOptionMap(PlazaScenesOptionKey, raw)
+	BumpSyncTopic(SyncTopicOptions)
+	return err
+}
+
+func ReplacePlazaScenes(draft console_setting.PlazaSceneSetting) error {
+	if draft.Scenes == nil {
+		return errors.New("scenes must be an array")
 	}
-	return UpdateOption(PlazaScenesOptionKey, string(raw))
+	return mutatePlazaSceneSetting(func(setting *console_setting.PlazaSceneSetting) error {
+		if len(draft.Order) > 0 {
+			for _, id := range draft.Order {
+				if id == "" || id != strings.TrimSpace(id) {
+					return fmt.Errorf("scene %q not found", id)
+				}
+			}
+			order, err := normalizePlazaSceneOrder(draft.Order, draft.Scenes, nil)
+			if err != nil {
+				return err
+			}
+			draft.Order = order
+		}
+		*setting = draft
+		return nil
+	})
 }
 
 // applyPlazaScenePatch is the pure merge: one patch over the stored list.
@@ -169,6 +208,9 @@ func applyPlazaScenePatch(
 		next.Icon = strings.TrimSpace(*patch.Icon)
 	}
 	if patch.Conditions != nil {
+		if id == "all" && len(*patch.Conditions) > 0 {
+			return scenes, nil, fmt.Errorf("scene all cannot have conditions")
+		}
 		conditions := make([]console_setting.PlazaSceneCondition, len(*patch.Conditions))
 		copy(conditions, *patch.Conditions)
 		next.Conditions = conditions
@@ -201,15 +243,13 @@ func applyPlazaScenePatch(
 
 // PatchPlazaScene applies one partial update and persists the result.
 func PatchPlazaScene(id string, patch PlazaScenePatch) (*console_setting.PlazaSceneConfig, error) {
-	plazaSceneWriteMu.Lock()
-	defer plazaSceneWriteMu.Unlock()
-
-	scenes, order := CurrentPlazaSceneSetting()
-	merged, scene, err := applyPlazaScenePatch(scenes, id, patch)
+	var scene *console_setting.PlazaSceneConfig
+	err := mutatePlazaSceneSetting(func(setting *console_setting.PlazaSceneSetting) error {
+		var err error
+		setting.Scenes, scene, err = applyPlazaScenePatch(setting.Scenes, id, patch)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := savePlazaSceneSetting(merged, order); err != nil {
 		return nil, err
 	}
 	return scene, nil
@@ -234,29 +274,19 @@ func CreatePlazaScene(scene console_setting.PlazaSceneConfig) (*console_setting.
 		return nil, err
 	}
 
-	plazaSceneWriteMu.Lock()
-	defer plazaSceneWriteMu.Unlock()
-
-	scenes, order := CurrentPlazaSceneSetting()
-	if len(scenes) >= console_setting.MaxPlazaScenes {
-		return nil, fmt.Errorf(
-			"plaza scenes cannot exceed %d entries", console_setting.MaxPlazaScenes,
-		)
-	}
-	for _, existing := range scenes {
-		if existing.ID == scene.ID {
-			return nil, fmt.Errorf(
-				"scene %q already exists; PATCH /api/models/scenes/%s changes it",
-				scene.ID, scene.ID,
-			)
+	err := mutatePlazaSceneSetting(func(setting *console_setting.PlazaSceneSetting) error {
+		for _, existing := range setting.Scenes {
+			if existing.ID == scene.ID {
+				return fmt.Errorf("scene %q already exists; PATCH /api/models/scenes/%s changes it", scene.ID, scene.ID)
+			}
 		}
-	}
-
-	scenes = append(scenes, scene)
-	if len(order) > 0 {
-		order = append(order, scene.ID)
-	}
-	if err := savePlazaSceneSetting(scenes, order); err != nil {
+		setting.Scenes = append(setting.Scenes, scene)
+		if len(setting.Order) > 0 && !slices.Contains(setting.Order, scene.ID) {
+			setting.Order = append(setting.Order, scene.ID)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &scene, nil
@@ -276,39 +306,30 @@ func DeletePlazaScene(id string) (hidden bool, err error) {
 		return true, nil
 	}
 
-	plazaSceneWriteMu.Lock()
-	defer plazaSceneWriteMu.Unlock()
-
-	scenes, order := CurrentPlazaSceneSetting()
-	kept := make([]console_setting.PlazaSceneConfig, 0, len(scenes))
-	found := false
-	for _, scene := range scenes {
-		if scene.ID == id {
-			found = true
-			continue
+	return false, mutatePlazaSceneSetting(func(setting *console_setting.PlazaSceneSetting) error {
+		for i, scene := range setting.Scenes {
+			if scene.ID == id {
+				setting.Scenes = slices.Delete(setting.Scenes, i, i+1)
+				setting.Order = removeString(setting.Order, id)
+				return nil
+			}
 		}
-		kept = append(kept, scene)
-	}
-	if !found {
-		return false, fmt.Errorf("scene %q not found", id)
-	}
-	order = removeString(order, id)
-	return false, savePlazaSceneSetting(kept, order)
+		return fmt.Errorf("scene %q not found", id)
+	})
 }
 
 // SetPlazaSceneOrder rewrites the display order. Unlisted scenes keep their
 // relative position at the end, which is what the console does: a caller may
 // send only the ids it wants to move.
 func SetPlazaSceneOrder(ids []string) ([]string, error) {
-	plazaSceneWriteMu.Lock()
-	defer plazaSceneWriteMu.Unlock()
-
-	scenes, _ := CurrentPlazaSceneSetting()
-	order, err := normalizePlazaSceneOrder(ids, scenes)
+	var order []string
+	err := mutatePlazaSceneSetting(func(setting *console_setting.PlazaSceneSetting) error {
+		var err error
+		order, err = normalizePlazaSceneOrder(ids, setting.Scenes, setting.Order)
+		setting.Order = order
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := savePlazaSceneSetting(scenes, order); err != nil {
 		return nil, err
 	}
 	return order, nil
@@ -316,7 +337,7 @@ func SetPlazaSceneOrder(ids []string) ([]string, error) {
 
 // normalizePlazaSceneOrder validates the ids a caller sent and appends every
 // scene it did not mention. Pure so the rule is testable without a database.
-func normalizePlazaSceneOrder(ids []string, scenes []console_setting.PlazaSceneConfig) ([]string, error) {
+func normalizePlazaSceneOrder(ids []string, scenes []console_setting.PlazaSceneConfig, baseOrder []string) ([]string, error) {
 	known := make(map[string]struct{}, len(console_setting.BuiltinPlazaScenes)+len(scenes))
 	for _, scene := range console_setting.BuiltinPlazaScenes {
 		known[scene.ID] = struct{}{}
@@ -342,8 +363,16 @@ func normalizePlazaSceneOrder(ids []string, scenes []console_setting.PlazaSceneC
 		order = append(order, id)
 	}
 
-	// Append the rest: built-ins in shipped order, then custom scenes in their
-	// stored order. Stable, so a partial order never scrambles the tail.
+	// The effective tail is the saved order followed by any unlisted defaults and custom rows.
+	for _, id := range baseOrder {
+		if _, exists := known[id]; !exists {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			order = append(order, id)
+			seen[id] = struct{}{}
+		}
+	}
 	for _, scene := range console_setting.BuiltinPlazaScenes {
 		if _, ok := seen[scene.ID]; !ok {
 			order = append(order, scene.ID)
@@ -361,30 +390,29 @@ func normalizePlazaSceneOrder(ids []string, scenes []console_setting.PlazaSceneC
 
 // ApplyPlazaScenePatches applies several patches in one save. A bad entry is
 // reported without discarding the others, matching POST /api/models/batch.
-func ApplyPlazaScenePatches(items []PlazaScenePatchItem) (updated []string, failed []PlazaSceneFailure) {
-	plazaSceneWriteMu.Lock()
-	defer plazaSceneWriteMu.Unlock()
-
-	scenes, order := CurrentPlazaSceneSetting()
+func ApplyPlazaScenePatches(items []PlazaScenePatchItem) (updated []string, failed []PlazaSceneFailure, err error) {
 	updated = make([]string, 0, len(items))
 	failed = make([]PlazaSceneFailure, 0)
-
-	for _, item := range items {
-		merged, _, err := applyPlazaScenePatch(scenes, item.ID, item.Patch)
-		if err != nil {
-			failed = append(failed, PlazaSceneFailure{ID: item.ID, Error: err.Error()})
-			continue
+	noUpdates := errors.New("no valid scene patches")
+	err = mutatePlazaSceneSetting(func(setting *console_setting.PlazaSceneSetting) error {
+		for _, item := range items {
+			merged, _, err := applyPlazaScenePatch(setting.Scenes, item.ID, item.Patch)
+			if err != nil {
+				failed = append(failed, PlazaSceneFailure{ID: item.ID, Error: err.Error()})
+				continue
+			}
+			setting.Scenes = merged
+			updated = append(updated, item.ID)
 		}
-		scenes = merged
-		updated = append(updated, item.ID)
+		if len(updated) == 0 {
+			return noUpdates
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, noUpdates) {
+		return []string{}, failed, err
 	}
-	if len(updated) == 0 {
-		return updated, failed
-	}
-	if err := savePlazaSceneSetting(scenes, order); err != nil {
-		return []string{}, append(failed, PlazaSceneFailure{Error: err.Error()})
-	}
-	return updated, failed
+	return updated, failed, nil
 }
 
 // PlazaSceneFailure is one rejected entry of a batch.
@@ -393,11 +421,43 @@ type PlazaSceneFailure struct {
 	Error string `json:"error"`
 }
 
+// PlazaSceneCatalogModels folds aliases only when their main model is also for sale.
+func PlazaSceneCatalogModels(catalog []ModelCatalogEntry) []Model {
+	mains := make(map[string]bool, len(catalog))
+	for _, entry := range catalog {
+		if entry.Status == 1 && entry.AliasOf == "" {
+			mains[entry.ModelName] = true
+		}
+	}
+	models := make([]Model, 0, len(catalog))
+	for _, entry := range catalog {
+		if entry.Status != 1 || (entry.AliasOf != "" && mains[entry.AliasOf]) {
+			continue
+		}
+		kind := entry.Kind
+		if kind == "" {
+			kind = "model"
+		}
+		models = append(models, Model{
+			ModelName: entry.ModelName, Kind: kind, License: entry.License, Tags: entry.Tags,
+			ContextLength: entry.ContextLength, ReleaseDate: entry.ReleaseDate,
+			Capabilities:     strings.Join(entry.Capabilities, ","),
+			InputModalities:  strings.Join(entry.InputModalities, ","),
+			OutputModalities: strings.Join(entry.OutputModalities, ","),
+		})
+	}
+	return models
+}
+
 // EffectivePlazaScenes merges built-in defaults with the stored overrides and
 // counts matches. Passing a nil model list returns the merge with zero counts,
 // which is what a schema/read-only caller wants.
 func EffectivePlazaScenes(models []Model) []EffectivePlazaScene {
-	scenes, order := CurrentPlazaSceneSetting()
+	return CurrentPlazaSceneSettingView().EffectiveScenes(models)
+}
+
+func (view PlazaSceneSettingView) EffectiveScenes(models []Model) []EffectivePlazaScene {
+	scenes, order := view.Scenes, view.Order
 	byID := make(map[string]console_setting.PlazaSceneConfig, len(scenes))
 	for _, scene := range scenes {
 		byID[scene.ID] = scene
@@ -429,7 +489,7 @@ func EffectivePlazaScenes(models []Model) []EffectivePlazaScene {
 			}
 			// Empty conditions mean "the shipped default", not "match nothing":
 			// that is how the console stores a rename-only row.
-			if len(override.Conditions) > 0 {
+			if builtin.ID != "all" && len(override.Conditions) > 0 {
 				entry.Conditions = cloneConditions(override.Conditions)
 			}
 		}
@@ -494,8 +554,11 @@ func EffectivePlazaScenes(models []Model) []EffectivePlazaScene {
 // PlazaSceneMatchesModel is exported for tests and for future server-side
 // validation ("this scene matches nothing").
 func PlazaSceneMatchesModel(scene EffectivePlazaScene, mi Model) bool {
+	if scene.ID == "all" {
+		return true
+	}
 	if len(scene.Conditions) == 0 {
-		return scene.ID == "all"
+		return false
 	}
 	for _, condition := range scene.Conditions {
 		if !plazaSceneConditionMatches(condition, mi) {
@@ -522,9 +585,9 @@ func plazaSceneConditionMatches(condition console_setting.PlazaSceneCondition, m
 		if kind == "" {
 			kind = "model"
 		}
-		return condition.Op == "eq" && kind == conditionValueString(condition.Value)
+		return condition.Op == "eq" && strings.EqualFold(kind, conditionValueString(condition.Value))
 	case "license":
-		return condition.Op == "eq" && mi.License == conditionValueString(condition.Value)
+		return condition.Op == "eq" && strings.EqualFold(mi.License, conditionValueString(condition.Value))
 	case "capabilities":
 		return condition.Op == "has" &&
 			containsCSVValue(mi.Capabilities, conditionValueString(condition.Value))
@@ -553,19 +616,28 @@ func plazaSceneConditionMatches(condition console_setting.PlazaSceneCondition, m
 		if !ok {
 			return false
 		}
-		if mi.ReleaseDate == "" {
+		if condition.Op != "lte" || mi.ReleaseDate == "" {
 			return false
 		}
-		// 发布日期是「日期」不是 UTC 时刻：按本地时区取零点，否则东八区 00:00–08:00 期间
-		// 当天发布的模型会落到未来（age < 0）而被判定为「不是最近发布」。
 		released, err := time.ParseInLocation("2006-01-02", mi.ReleaseDate, time.Local)
 		if err != nil {
 			return false
 		}
-		age := time.Since(released)
-		return age >= 0 && age <= time.Duration(limit)*24*time.Hour
+		y, m, d := time.Now().Date()
+		today := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+		ageDays := calendarDaysBetween(released, today)
+		return ageDays >= 0 && float64(ageDays) <= limit
 	}
 	return false
+}
+
+// Compare calendar dates at UTC midnight so DST cannot add or remove a day.
+func calendarDaysBetween(from, to time.Time) int64 {
+	y, m, d := from.Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	y, m, d = to.Date()
+	end := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	return (end.Unix() - start.Unix()) / 86400
 }
 
 func conditionValueString(value any) string {
@@ -600,7 +672,7 @@ func containsCSVValue(values, target string) bool {
 		return false
 	}
 	for _, value := range splitCSV(values) {
-		if value == target {
+		if strings.EqualFold(value, target) {
 			return true
 		}
 	}

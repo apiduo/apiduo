@@ -136,6 +136,9 @@ export async function invalidateModelPricing(client: QueryClient) {
     client.invalidateQueries({ queryKey: ['model-pricing-preview'] }),
     client.invalidateQueries({ queryKey: ['system-options'] }),
     client.invalidateQueries({ queryKey: ['pricing'] }),
+    // APIDUO:plaza-catalog:BEGIN
+    client.invalidateQueries({ queryKey: ['model-catalog'] }),
+    // APIDUO:plaza-catalog:END
     client.invalidateQueries({ queryKey: ['models'] }),
   ])
 }

@@ -1,14 +1,26 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   RouterProvider,
   createRootRoute,
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  renderHook,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
+
 import { readPricingFilterQuery, useFilters } from '../hooks/use-filters'
+import { pricingQueryOptions, usePricingData } from '../hooks/use-pricing-data'
 
 it('removes cleared filters and reset pages from shared URLs while retaining other parameters', async () => {
   function FilterControls() {
@@ -63,7 +75,9 @@ it('rehydrates scene, facets, page and unit from a shared URL', async () => {
     return (
       <>
         <span data-testid='scene'>{filters.activeScene}</span>
-        <span data-testid='out'>{filters.modalitySelection.output.join('|')}</span>
+        <span data-testid='out'>
+          {filters.modalitySelection.output.join('|')}
+        </span>
         <span data-testid='caps'>
           {filters.modalitySelection.capabilities.join('|')}
         </span>
@@ -139,7 +153,115 @@ it('reads JSON-shaped values from the address bar as the text the user typed', (
     readPricingFilterQuery(new URLSearchParams('search=null')).search
   ).toBeUndefined()
   expect(readPricingFilterQuery(new URLSearchParams('page=2')).page).toBe(2)
-  expect(
-    readPricingFilterQuery(new URLSearchParams('page=%222%22')).page
-  ).toBe(2)
+  expect(readPricingFilterQuery(new URLSearchParams('page=%222%22')).page).toBe(
+    2
+  )
+})
+
+it('refetches personal pricing when the session is restored after anonymous prefetch', async () => {
+  const client = new QueryClient()
+  const previousAdapter = api.defaults.adapter
+  const authHeaders: unknown[] = []
+  api.defaults.adapter = async (config) => {
+    const auth = config.headers.get('Authorization')
+    if (config.url === '/api/pricing') authHeaders.push(auth)
+    return {
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: {
+        success: true,
+        data: [],
+        vendors: [],
+        usable_group: { default: 'Default' },
+        supported_endpoint: {
+          openai: { path: '/v1/chat/completions', method: 'POST' },
+        },
+        group_ratio: { default: auth ? 0.4 : 1 },
+      },
+    }
+  }
+  try {
+    await client.prefetchQuery(pricingQueryOptions())
+    const hook = renderHook(() => usePricingData(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    expect(hook.result.current.groupRatio).toEqual({ default: 1 })
+    act(() =>
+      useAuthStore.getState().auth.setBundle({
+        access_token: 'sk-change-me',
+        token_type: 'Bearer',
+        access_expires_at: 9999999999,
+        user: { id: 1, username: 'example', role: 1 },
+        session: {
+          sid: 'test-session',
+          current: true,
+          login_method: 'test',
+          ip: '',
+          user_agent: '',
+          created_at: 0,
+          last_active_at: 0,
+          expires_at: 9999999999,
+        },
+      })
+    )
+    await waitFor(() =>
+      expect(hook.result.current.groupRatio).toEqual({ default: 0.4 })
+    )
+    expect(authHeaders).toEqual([undefined, 'Bearer sk-change-me'])
+    expect(hook.result.current.usableGroup.default).toBe('Default')
+    expect(hook.result.current.endpointMap.openai.path).toBe(
+      '/v1/chat/completions'
+    )
+    act(() => useAuthStore.getState().auth.reset())
+    expect(hook.result.current.groupRatio).toEqual({ default: 1 })
+    hook.unmount()
+  } finally {
+    useAuthStore.getState().auth.reset()
+    client.clear()
+    api.defaults.adapter = previousAdapter
+  }
+})
+
+it('warns on a fifth comparison without discarding an existing selection', async () => {
+  function Controls() {
+    const filters = useFilters([])
+    return (
+      <button type='button' onClick={() => filters.toggleCompare('e')}>
+        {filters.compareSelected.join(',')}
+      </button>
+    )
+  }
+  const original = window.location.href
+  const error = vi.spyOn(toast, 'error')
+  window.history.replaceState(null, '', '/pricing/?compare=a,b,c,d')
+  const root = createRootRoute()
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: '/pricing/',
+    component: Controls,
+  })
+  const router = createRouter({ routeTree: root.addChildren([route]) })
+  const view = render(<RouterProvider router={router} />)
+  try {
+    const button = await screen.findByRole('button', { name: 'a,b,c,d' })
+    await userEvent.setup().click(button)
+    expect(error).toHaveBeenCalledWith('You can compare up to 4 models.')
+    expect(button).toHaveTextContent('a,b,c,d')
+  } finally {
+    view.unmount()
+    router.history.destroy()
+    window.history.replaceState(null, '', original)
+    error.mockRestore()
+  }
+})
+it('ignores structured search input and fractional pages', () => {
+  const state = readPricingFilterQuery(
+    new URLSearchParams('search=%5B1%5D&page=1.5')
+  )
+  expect(state.search).toBeUndefined()
+  expect(state.page).toBeUndefined()
 })

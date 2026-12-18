@@ -154,6 +154,11 @@ describe('server performance summaries', () => {
     renderModelDetails()
     expect(screen.getByText('100.00%')).toBeVisible()
     expect(screen.getByText('0.00%')).toBeVisible()
+    // APIDUO:plaza-uptime:BEGIN
+    expect(
+      screen.getAllByRole('img', { name: /Availability \(last 24h\)/ })
+    ).toHaveLength(2)
+    // APIDUO:plaza-uptime:END
   })
 
   it('displays the supplied group summary instead of averaging hourly percentages', () => {

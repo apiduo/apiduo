@@ -5819,7 +5819,6 @@
     "Rows are user groups, columns are billing groups. Empty cells fall back to the base ratio shown in gray.": "行為用戶分組，列為收費分組。空白單元格回退到灰色顯示的基礎倍率。",
     "Rows per page": "每頁行數",
     "RPM": "RPM",
-    "RPM = requests per minute, TPM = tokens per minute, RPD = requests per day. Limits apply per token group.": "RPM = 每分鐘請求數，TPM = 每分鐘 token 數，RPD = 每日請求數。限制按令牌分組生效。",
     "RSA Private Key (Production)": "RSA 私鑰（生產）",
     "RSA Private Key (Sandbox)": "RSA 私鑰（沙盒）",
     "Rule": "規則",

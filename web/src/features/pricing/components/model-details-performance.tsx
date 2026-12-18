@@ -15,14 +15,15 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
-import type {
-  PerformanceGroup,
-  PerformanceSeriesPoint,
-} from '@/features/performance-metrics/types'
+// APIDUO:plaza-uptime:BEGIN
+import type { PerformanceSeriesPoint } from '@/features/performance-metrics/types'
+// APIDUO:plaza-uptime:END
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import type { UptimeDayPoint } from '../lib/mock-stats'
+// APIDUO:plaza-uptime:BEGIN
+import { toUptimeSeries, type UptimePoint } from '../lib/uptime'
+// APIDUO:plaza-uptime:END
 import type { PricingModel } from '../types'
 import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
@@ -66,12 +67,6 @@ type PerformanceRow = {
   avg_tps: number
 }
 
-function toUptimePct(value: number): number {
-  if (!Number.isFinite(value)) return 0
-  const clamped = Math.min(100, Math.max(0, value))
-  return Math.round(clamped * 100) / 100
-}
-
 function toLatencySeries(series: PerformanceSeriesPoint[]) {
   return series
     .filter((point) => point.avg_ttft_ms > 0)
@@ -80,27 +75,6 @@ function toLatencySeries(series: PerformanceSeriesPoint[]) {
       group: 'latency',
       ttft_ms: point.avg_ttft_ms,
     }))
-}
-
-function toUptimeSeries(series: PerformanceSeriesPoint[]): UptimeDayPoint[] {
-  return series.map((point) => ({
-    date: new Date(point.ts * 1000).toISOString(),
-    uptime_pct: toUptimePct(point.success_rate),
-    incidents: point.success_rate < 100 ? 1 : 0,
-    outage_minutes: 0,
-  }))
-}
-
-function toGroupUptimeSeries(group: PerformanceGroup): UptimeDayPoint[] {
-  return group.series.map((point) => {
-    const successRate = toUptimePct(point.success_rate)
-    return {
-      date: new Date(point.ts * 1000).toISOString(),
-      uptime_pct: successRate,
-      incidents: successRate < 100 ? 1 : 0,
-      outage_minutes: 0,
-    }
-  })
 }
 
 export function ModelDetailsPerformance(props: { model: PricingModel }) {
@@ -132,14 +106,16 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
     [groups]
   )
   const latencySeries = useMemo(() => toLatencySeries(series), [series])
+  // APIDUO:plaza-uptime:BEGIN
   const uptimeSeries = useMemo(() => toUptimeSeries(series), [series])
-  const uptimeByGroup = useMemo<Record<string, UptimeDayPoint[]>>(() => {
-    const map: Record<string, UptimeDayPoint[]> = {}
+  const uptimeByGroup = useMemo<Record<string, UptimePoint[]>>(() => {
+    const map: Record<string, UptimePoint[]> = {}
     for (const group of groups) {
-      map[group.group] = toGroupUptimeSeries(group)
+      map[group.group] = toUptimeSeries(group.series)
     }
     return map
   }, [groups])
+  // APIDUO:plaza-uptime:END
 
   if (metricsQuery.isLoading || performances.length === 0) {
     return (
@@ -152,7 +128,17 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0
   const successRate = summary?.success_rate ?? Number.NaN
+  // APIDUO:plaza-uptime:BEGIN
   const incidentCount = uptimeSeries.reduce((s, p) => s + p.incidents, 0)
+  let incidentHint: string | undefined
+  if (incidentCount > 0) {
+    incidentHint = t('{{count}} incidents in the last 24 hours', {
+      count: incidentCount,
+    })
+  } else if (uptimeSeries.length) {
+    incidentHint = t('No incidents in the last 24 hours')
+  }
+  // APIDUO:plaza-uptime:END
 
   return (
     <div className='flex flex-col gap-4'>
@@ -168,19 +154,15 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
           label={t('Average latency')}
           value={formatLatency(avgLatency)}
         />
+        {/* APIDUO:plaza-uptime:BEGIN */}
         <StatCard
           icon={HeartPulse}
           label={t('Success rate')}
           value={formatUptimePct(successRate)}
-          hint={
-            incidentCount > 0
-              ? t('{{count}} incidents in the last 24 hours', {
-                  count: incidentCount,
-                })
-              : t('No incidents in the last 24 hours')
-          }
+          hint={incidentHint}
           valueClassName={getSuccessRateTextClass(successRate)}
         />
+        {/* APIDUO:plaza-uptime:END */}
       </div>
 
       <section>

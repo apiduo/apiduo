@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Performance for up to 24 hours with requests in the last 7 days": "Hiệu suất trong tối đa 24 giờ gần nhất có yêu cầu trong 7 ngày qua",
+    "Gemini also accepts the x-goog-api-key header.": "Gemini cũng chấp nhận tiêu đề x-goog-api-key.",
+    "Set NEW_API_KEY to your gateway API key before running the example.": "Trước khi chạy ví dụ, hãy đặt NEW_API_KEY thành khóa API của cổng kết nối.",
+    "For custom endpoints, check the required request fields before running the example.": "Với điểm cuối tùy chỉnh, hãy kiểm tra các trường bắt buộc trước khi chạy ví dụ.",
+    "Price not configured": "Chưa cấu hình giá",
+    "You can compare up to {{limit}} models.": "Bạn có thể so sánh tối đa {{limit}} mô hình.",
     "Extra models (this plan only)": "Mô hình bổ sung (chỉ gói này)",
     "Common models apply to every plan. Pick extra models below to add them to this plan.": "Mô hình chung áp dụng cho mọi gói. Chọn bên dưới các mô hình bổ sung cho gói này.",
     "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "Gói này có {{total}} mô hình (chung {{common}}, bổ sung {{extra}})",
@@ -67,7 +73,7 @@
     "Medium (8K–32K)": "Trung bình (8K–32K)",
     "Long (32K–128K)": "Dài (32K–128K)",
     "Ultra (≥128K)": "Rất dài (≥128K)",
-    "Example values, not the limits of your account. Real limits are configured per group on the gateway; check the console or your contract.": "Giá trị ví dụ, không phải hạn mức tài khoản của bạn. Hạn mức thật được cấu hình theo nhóm trên gateway; xem bảng điều khiển hoặc hợp đồng.",
+    "The gateway sets rate limits based on your group and token policy. To find your limits, check your group settings in the console or contact your administrator.": "Cổng API đặt giới hạn tần suất dựa trên nhóm của bạn và chính sách áp dụng cho token. Để biết giới hạn cụ thể, hãy xem phần cài đặt nhóm trong bảng điều khiển hoặc liên hệ với quản trị viên.",
     "Inferred from the capabilities registered for this model. A parameter that is not listed may still work; check the endpoint documentation before relying on it.": "Suy ra từ năng lực đã đăng ký của mô hình này. Tham số không có trong bảng vẫn có thể dùng được; hãy kiểm tra tài liệu endpoint trước khi dựa vào.",
     "Similar models": "Mô hình tương tự",
     "Differences only": "Chỉ khác biệt",

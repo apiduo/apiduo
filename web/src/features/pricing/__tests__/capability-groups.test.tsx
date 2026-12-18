@@ -1,4 +1,6 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { PricingSidebar } from '../components/pricing-sidebar'
@@ -134,4 +136,48 @@ describe('capability facets', () => {
     expect(streaming).toBeGreaterThan(protocolHeading)
     expect(jsonMode).toBeGreaterThan(protocolHeading)
   })
+})
+
+it('reflects independent capability and protocol selections and resets only the selected section', async () => {
+  const props = sidebarProps()
+  function Sidebar() {
+    const [caps, setCaps] = useState<string[]>([])
+    return (
+      <PricingSidebar
+        {...props}
+        modalityFacets={{
+          output: [],
+          input: [],
+          capabilities: [
+            { value: 'vision', count: 1 },
+            { value: 'streaming', count: 1 },
+          ],
+        }}
+        modalitySelection={{ output: [], input: [], capabilities: caps }}
+        onModalityToggle={(_, value) => setCaps([...caps, value])}
+        onModalityClear={(_, values) =>
+          setCaps(caps.filter((v) => !values?.includes(v)))
+        }
+      />
+    )
+  }
+  render(<Sidebar />)
+  const user = userEvent.setup()
+  const vision = screen.getByRole('button', { name: /^Vision/ })
+  const stream = screen.getByRole('button', { name: /^Streaming/ })
+  const [, reset, protocolReset] = screen.getAllByRole('button', {
+    name: 'Reset',
+  })
+  const [all] = screen.getAllByRole('button', { name: 'All', pressed: true })
+  await user.click(vision)
+  expect(vision).toHaveAttribute('aria-pressed', 'true')
+  expect(all).toHaveAttribute('aria-pressed', 'false')
+  expect(reset).toBeEnabled()
+  expect(protocolReset).toBeDisabled()
+  await user.click(stream)
+  expect(stream).toHaveAttribute('aria-pressed', 'true')
+  await user.click(reset)
+  expect(all).toHaveAttribute('aria-pressed', 'true')
+  expect(vision).toHaveAttribute('aria-pressed', 'false')
+  expect(stream).toHaveAttribute('aria-pressed', 'true')
 })

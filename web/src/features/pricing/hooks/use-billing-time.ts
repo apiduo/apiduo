@@ -1,7 +1,12 @@
-import { useSyncExternalStore } from 'react'
+// APIDUO:plaza-pricing:BEGIN
+import { useMemo, useSyncExternalStore } from 'react'
+// APIDUO:plaza-pricing:END
 
 import { compileBillingExpression } from '../lib/billing-expression/parser'
 import { TIME_FUNCTIONS } from '../lib/billing-expression/types'
+// APIDUO:plaza-pricing:BEGIN
+import type { PricingModel } from '../types'
+// APIDUO:plaza-pricing:END
 
 const listeners = new Set<() => void>()
 let timestamp = Date.now()
@@ -42,16 +47,33 @@ function getNoTime(): undefined {
   return undefined
 }
 
+// APIDUO:plaza-pricing:BEGIN
+function usesBillingTime(expression?: string | null): boolean {
+  const compiled = expression ? compileBillingExpression(expression) : null
+  return (
+    compiled?.status === 'ready' &&
+    TIME_FUNCTIONS.some((name) => compiled.functions.has(name))
+  )
+}
+
+export function usePricingTime(models: PricingModel[]) {
+  const expression = useMemo(
+    () =>
+      models.find((model) => usesBillingTime(model.billing_expr))?.billing_expr,
+    [models]
+  )
+  return useBillingTime(expression)
+}
+// APIDUO:plaza-pricing:END
+
 /** One minute clock for active time-dependent previews; never used by settlement logs. */
 export function useBillingTime(
   expression: string | null | undefined,
   enabled = true
 ): number | undefined {
-  const compiled =
-    expression && enabled ? compileBillingExpression(expression) : null
-  const needsTime =
-    compiled?.status === 'ready' &&
-    TIME_FUNCTIONS.some((name) => compiled.functions.has(name))
+  // APIDUO:plaza-pricing:BEGIN
+  const needsTime = enabled && usesBillingTime(expression)
+  // APIDUO:plaza-pricing:END
   return useSyncExternalStore(
     needsTime ? subscribeBillingTime : subscribeWithoutTime,
     needsTime ? getBillingTime : getNoTime,

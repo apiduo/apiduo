@@ -4,8 +4,8 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 
 // APIDUO:plaza-prefetch:BEGIN
-import { enforceHttpsOrigin } from '@/lib/apiduo-https-guard'
 import { pricingQueryOptions } from '@/features/pricing/hooks/use-pricing-data'
+import { enforceHttpsOrigin } from '@/lib/apiduo-https-guard'
 // APIDUO:plaza-prefetch:END
 import { installBuildMetadata } from '@/lib/build-metadata'
 import { applyFaviconToDom } from '@/lib/dom-utils'
@@ -37,11 +37,9 @@ const queryClient = createAppQueryClient(() => {
 // http 源上的页面读不到 Secure 提示 Cookie，也存不下 Secure Refresh Cookie；
 // 在挂载路由前整页换到 https，避免「登录后刷新即掉线」。本地与内网地址不跳。
 enforceHttpsOrigin()
-// The plaza is a public page and a common landing point. Its price table does
-// not depend on the session, so it starts here instead of after the auth
-// bootstrap — roughly 800ms earlier. The page's query adopts this cache entry.
+// Reuse the early quote only while the session identity stays the same.
 if (window.location.pathname.startsWith('/pricing')) {
-  void queryClient.prefetchQuery(pricingQueryOptions)
+  void queryClient.prefetchQuery(pricingQueryOptions())
 }
 // APIDUO:plaza-prefetch:END
 

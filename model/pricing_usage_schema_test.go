@@ -60,7 +60,11 @@ func TestPricingCarriesTaskUsageSchemaAndRefreshesWithPluginGeneration(t *testin
 }`)
 	_, err = jsplugin.DefaultRegistry.Register(updatedSource, jsplugin.Options{})
 	require.NoError(t, err)
-	lastGetPricingTime = time.Now().Add(-2 * time.Minute)
+	// APIDUO:plaza-expire-pricing:BEGIN
+	expired := *pricingCache.Load()
+	expired.builtAt = time.Now().Add(-2 * time.Minute)
+	pricingCache.Store(&expired)
+	// APIDUO:plaza-expire-pricing:END
 
 	refreshedPricing := pricingByModel(GetPricing())
 	require.Len(t, refreshedPricing["pricing-usage-model"].BillingUsageSchema, 2)
@@ -620,4 +624,5 @@ func TestPricingCarriesBuiltinTaskUsageFacts(t *testing.T) {
 	// A chat-only expression keeps the built-in facts to itself.
 	assert.Nil(t, prices["async-chat-model"].BillingUsageSchema)
 }
+
 // APIDUO:task-usage-facts:END

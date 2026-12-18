@@ -113,7 +113,7 @@ export function Pricing() {
     availableTags,
     clearFilters,
     clearSearch,
-  } = useFilters(models || [], plazaScenes)
+  } = useFilters(models || [], plazaScenes, endpointMap)
 
   const allModels = models ?? NO_MODELS
   const [compareOpen, setCompareOpen] = useState(false)
@@ -431,12 +431,7 @@ export function Pricing() {
               models={allModels}
               groupRatio={groupRatio || {}}
               usableGroup={usableGroup || {}}
-              endpointMap={
-                (endpointMap as Record<
-                  string,
-                  { path?: string; method?: string }
-                >) || {}
-              }
+              endpointMap={endpointMap}
               autoGroups={autoGroups || []}
               priceRate={priceRate ?? 1}
               usdExchangeRate={usdExchangeRate ?? 1}

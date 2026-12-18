@@ -12,6 +12,9 @@ import { parseModelTags as parseTagsFromUtils } from './model-utils'
  */
 export const modelFormSchema = z.object({
   id: z.number().optional(),
+  // APIDUO:model-meta-aliases:BEGIN
+  alias_of: z.string().default(''),
+  // APIDUO:model-meta-aliases:END
   model_name: z.string().min(1, 'Model name is required'),
   description: z.string().default(''),
   icon: z.string().default(''),
@@ -46,6 +49,9 @@ export type ModelFormInput = z.input<typeof modelFormSchema>
 
 export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   model_name: '',
+  // APIDUO:model-meta-aliases:BEGIN
+  alias_of: '',
+  // APIDUO:model-meta-aliases:END
   description: '',
   icon: '',
   tags: [],
@@ -95,6 +101,9 @@ export type VendorFormValues = z.infer<typeof vendorFormSchema>
 export function transformModelToFormDefaults(model: Model): ModelFormValues {
   return {
     id: model.id,
+    // APIDUO:model-meta-aliases:BEGIN
+    alias_of: model.alias_of ?? '',
+    // APIDUO:model-meta-aliases:END
     model_name: model.model_name,
     description: model.description || '',
     icon: model.icon || '',
@@ -130,6 +139,9 @@ export function transformFormDataToModelPayload(
 ): Partial<Model> {
   return {
     id: formData.id,
+    // APIDUO:model-meta-aliases:BEGIN
+    alias_of: formData.alias_of,
+    // APIDUO:model-meta-aliases:END
     model_name: formData.model_name,
     description: formData.description || '',
     icon: formData.icon || '',

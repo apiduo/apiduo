@@ -201,3 +201,19 @@ describe('buildPlazaScenes', () => {
     expect(sceneCount(models, requireScene(scenes, 'typo'))).toBe(0)
   })
 })
+
+test('keeps built-in source labels translatable and ignores historical conditions on all', () => {
+  const builtIn = requireScene(buildPlazaScenes(), 'all')
+  const scenes = buildPlazaScenes([
+    {
+      id: 'all',
+      label: ` ${builtIn.label} `,
+      conditions: [{ field: 'kind', op: 'eq', value: 'tool' }],
+      icon: 'star',
+    },
+  ])
+  const all = requireScene(scenes, 'all')
+  expect(all.label).toBe(builtIn.label)
+  expect(all.translated).toBeFalsy()
+  expect(sceneCount(models, all)).toBe(models.length)
+})

@@ -727,7 +727,9 @@ func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) 
 	defer modelPricingMutationMu.Unlock()
 	var committed map[string]map[string]any
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		values, existing, duplicated, err := readModelPricingMaps(lockForUpdate(tx))
+		// APIDUO:plaza-price-lock-order:BEGIN
+		values, existing, duplicated, err := readModelPricingMaps(lockForUpdate(tx).Order(commonKeyCol))
+		// APIDUO:plaza-price-lock-order:END
 		if err != nil {
 			return err
 		}
@@ -748,6 +750,15 @@ func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) 
 				return err
 			}
 		}
+		// APIDUO:plaza-price-initial-snapshot:BEGIN
+		if len(existing) < len(modelPricingOptionKeys) {
+			// A conflicting insert may have committed another node's prices.
+			values, _, _, err = readModelPricingMaps(lockForUpdate(tx).Order(commonKeyCol))
+			if err != nil {
+				return err
+			}
+		}
+		// APIDUO:plaza-price-initial-snapshot:END
 		if err := mutate(tx, values); err != nil {
 			return err
 		}

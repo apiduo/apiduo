@@ -9,7 +9,7 @@ import z from 'zod'
  * 文本字段统一走这里：标量还原成用户输入的那串文字，对象/数组这类无法
  * 解释的值退回 undefined，页面按「没有这个筛选」继续渲染。
  */
-const textParam = z
+export const textParam = z
   .union([z.string(), z.number(), z.boolean()])
   .nullish()
   .transform((value) => (value == null ? undefined : String(value)))

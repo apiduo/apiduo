@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,12 +201,42 @@ func TestPlazaSceneMatchesModelDefaultsKindAndCountsAll(t *testing.T) {
 	assert.False(t, PlazaSceneMatchesModel(empty, legacy))
 }
 
+func TestReplacePlazaScenesOrder(t *testing.T) {
+	setupModelMetaGuardDB(t)
+	setPlazaScenes(t, "")
+	previousOptions := common.OptionMap
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() { common.OptionMap = previousOptions })
+
+	draft := console_setting.PlazaSceneSetting{
+		Scenes: []console_setting.PlazaSceneConfig{{ID: "picks", Label: "Picks"}},
+		Order:  []string{"picks", "video"},
+	}
+	require.NoError(t, ReplacePlazaScenes(draft))
+	want := []string{"picks", "video"}
+	for _, builtin := range console_setting.BuiltinPlazaScenes {
+		if builtin.ID != "video" {
+			want = append(want, builtin.ID)
+		}
+	}
+	assert.Equal(t, want, CurrentPlazaSceneSettingView().Order)
+
+	draft.Order = []string{"missing"}
+	require.EqualError(t, ReplacePlazaScenes(draft), `scene "missing" not found`)
+	assert.Equal(t, want, CurrentPlazaSceneSettingView().Order)
+
+	draft.Order = []string{}
+	require.NoError(t, ReplacePlazaScenes(draft))
+	assert.Empty(t, CurrentPlazaSceneSettingView().Order)
+	assert.NotContains(t, common.OptionMap[PlazaScenesOptionKey], `"order"`)
+}
+
 func TestNormalizePlazaSceneOrder(t *testing.T) {
 	custom := []console_setting.PlazaSceneConfig{
 		{ID: "open-weight", Label: "Open weights"},
 	}
 
-	order, err := normalizePlazaSceneOrder([]string{"tool", "all"}, custom)
+	order, err := normalizePlazaSceneOrder([]string{"tool", "all"}, custom, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "tool", order[0])
 	assert.Equal(t, "all", order[1])
@@ -215,11 +246,79 @@ func TestNormalizePlazaSceneOrder(t *testing.T) {
 	assert.Equal(t, "open-weight", order[len(order)-1])
 	assert.Len(t, order, len(console_setting.BuiltinPlazaScenes)+1)
 
-	_, err = normalizePlazaSceneOrder([]string{"nope"}, custom)
+	order, err = normalizePlazaSceneOrder([]string{"all"}, custom, []string{"video", "removed", "open-weight", "all", "chat"})
+	require.NoError(t, err)
+	require.Len(t, order, len(console_setting.BuiltinPlazaScenes)+1)
+	assert.Equal(t, []string{"all", "video", "open-weight", "chat", "code"}, order[:5])
+	assert.NotContains(t, order, "removed")
+
+	_, err = normalizePlazaSceneOrder([]string{"nope"}, custom, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 
-	_, err = normalizePlazaSceneOrder([]string{"all", "all"}, custom)
+	_, err = normalizePlazaSceneOrder([]string{"all", "all"}, custom, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate")
+}
+
+func TestPlazaSceneCatalogModels(t *testing.T) {
+	models := PlazaSceneCatalogModels([]ModelCatalogEntry{
+		{ModelName: "main", Status: 1, Tags: "Beta,VIP", License: "Open", Capabilities: []string{"VISION", "reasoning"}, InputModalities: []string{"Image"}, OutputModalities: []string{"text"}},
+		{ModelName: "alias", Status: 1, AliasOf: "main"},
+		{ModelName: "hidden", Status: 0},
+		{ModelName: "orphan", Status: 1, AliasOf: "hidden"},
+		{ModelName: "chain", Status: 1, AliasOf: "alias"},
+	})
+	require.Len(t, models, 3)
+	assert.Equal(t, "main", models[0].ModelName)
+	assert.Equal(t, "orphan", models[1].ModelName)
+	assert.Equal(t, "chain", models[2].ModelName)
+	assert.Equal(t, "model", models[0].Kind)
+	probe := EffectivePlazaScene{ID: "probe", Conditions: []console_setting.PlazaSceneCondition{
+		{Field: "kind", Op: "eq", Value: "MODEL"}, {Field: "license", Op: "eq", Value: "open"},
+		{Field: "tags", Op: "has", Value: "vip"}, {Field: "capabilities", Op: "has", Value: "vision"},
+		{Field: "input_modalities", Op: "has", Value: "image"}, {Field: "output_modalities", Op: "has", Value: "TEXT"},
+	}}
+	assert.True(t, PlazaSceneMatchesModel(probe, models[0]))
+	setPlazaScenes(t, `[{"id":"all","label":"Everything","enabled":false,"conditions":[{"field":"kind","op":"eq","value":"file"}]}]`)
+	all := sceneByID(t, EffectivePlazaScenes(models), "all")
+	assert.Equal(t, 3, all.Matched)
+	assert.False(t, all.Enabled)
+	assert.Empty(t, all.Conditions)
+	all.Conditions = probe.Conditions
+	assert.True(t, PlazaSceneMatchesModel(all, models[1]))
+	_, _, err := applyPlazaScenePatch(nil, "all", PlazaScenePatch{Conditions: &probe.Conditions})
+	require.ErrorContains(t, err, "all cannot have conditions")
+}
+
+func TestPlazaSceneCatalogEnums(t *testing.T) {
+	for field, values := range map[string][]string{
+		"capabilities": AllowedModelCapabilities(), "input_modalities": AllowedModelModalities(), "output_modalities": AllowedModelModalities(),
+	} {
+		for _, value := range values {
+			assert.NoError(t, console_setting.ValidatePlazaScene(console_setting.PlazaSceneConfig{
+				ID: "test", Label: "Test", Conditions: []console_setting.PlazaSceneCondition{{Field: field, Op: "has", Value: value}},
+			}))
+		}
+	}
+}
+
+func TestPlazaSceneReleaseDays(t *testing.T) {
+	today := time.Now()
+	for _, tc := range []struct {
+		days  int
+		limit float64
+		want  bool
+	}{
+		{0, 0, true}, {1, 1, true}, {1, 0.99, false}, {2, 1.99, false}, {-1, 45, false},
+	} {
+		date := today.AddDate(0, 0, -tc.days).Format(time.DateOnly)
+		condition := console_setting.PlazaSceneCondition{Field: "release_days", Op: "lte", Value: tc.limit}
+		assert.Equal(t, tc.want, plazaSceneConditionMatches(condition, Model{ReleaseDate: date}))
+	}
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	for _, day := range []time.Time{time.Date(2026, 3, 8, 0, 0, 0, 0, loc), time.Date(2026, 11, 1, 0, 0, 0, 0, loc)} {
+		assert.EqualValues(t, 1, calendarDaysBetween(day, day.AddDate(0, 0, 1)))
+	}
 }

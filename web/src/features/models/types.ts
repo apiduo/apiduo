@@ -18,6 +18,9 @@ export interface BoundChannel {
 export type ModelSquareState = 'visible' | 'unavailable' | 'hidden' | 'partial'
 
 export interface Model {
+  // APIDUO:model-meta-aliases:BEGIN
+  alias_of?: string
+  // APIDUO:model-meta-aliases:END
   square_state?: ModelSquareState
   has_metadata?: boolean
   configured_channel_count?: number
@@ -261,6 +264,9 @@ export interface PrefillGroupsResponse {
 export const modelFormSchema = z.object({
   id: z.number().optional(),
   model_name: z.string().min(1, 'Model name is required'),
+  // APIDUO:model-meta-aliases:BEGIN
+  alias_of: z.string().default(''),
+  // APIDUO:model-meta-aliases:END
   description: z.string().default(''),
   icon: z.string().default(''),
   tags: z.array(z.string()).default([]),

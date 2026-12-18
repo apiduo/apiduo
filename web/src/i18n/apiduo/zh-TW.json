@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Performance for up to 24 hours with requests in the last 7 days": "近 7 天效能指標（取最近有請求的至多 24 個小時）",
+    "Gemini also accepts the x-goog-api-key header.": "Gemini 也支援使用 x-goog-api-key 請求標頭。",
+    "Set NEW_API_KEY to your gateway API key before running the example.": "執行範例前，請將環境變數 NEW_API_KEY 設為你的閘道 API 金鑰。",
+    "For custom endpoints, check the required request fields before running the example.": "使用自訂端點時，請先確認請求的必填欄位。",
+    "Price not configured": "價格未設定",
+    "You can compare up to {{limit}} models.": "最多可比較 {{limit}} 個模型。",
     "Extra models (this plan only)": "額外模型（僅本方案）",
     "Common models apply to every plan. Pick extra models below to add them to this plan.": "通用模型對所有方案生效；在下方選擇要為本方案額外新增的模型。",
     "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "本方案可用 {{total}} 個模型（通用 {{common}} · 額外 {{extra}}）",
@@ -73,7 +79,7 @@
     "Long (32K–128K)": "長（32K–128K）",
     "Ultra (≥128K)": "超長（≥128K）",
     "Example": "範例",
-    "Example values, not the limits of your account. Real limits are configured per group on the gateway; check the console or your contract.": "範例值，不是你帳號的實際限額。真實限額按分組在閘道側設定，以控制台或合約為準。",
+    "The gateway sets rate limits based on your group and token policy. To find your limits, check your group settings in the console or contact your administrator.": "閘道會依據你所屬的群組和權杖原則設定速率限制。請在控制台查看群組設定，或聯絡管理員確認實際限額。",
     "Inferred from the capabilities registered for this model. A parameter that is not listed may still work; check the endpoint documentation before relying on it.": "依據本模型已登記的能力推導，未列出的參數不代表不支援；接入前請以端點文件為準。",
     "Similar models": "相似模型",
     "Differences only": "只看差異",

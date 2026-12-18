@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Performance for up to 24 hours with requests in the last 7 days": "Показатели за последние 7 дней, до 24 последних часов с запросами",
+    "Gemini also accepts the x-goog-api-key header.": "Gemini также принимает заголовок x-goog-api-key.",
+    "Set NEW_API_KEY to your gateway API key before running the example.": "Перед запуском примера укажите API-ключ шлюза в переменной NEW_API_KEY.",
+    "For custom endpoints, check the required request fields before running the example.": "Для нестандартных эндпоинтов проверьте обязательные поля запроса перед запуском примера.",
+    "Price not configured": "Цена не настроена",
+    "You can compare up to {{limit}} models.": "Можно сравнить до {{limit}} моделей.",
     "Extra models (this plan only)": "Дополнительные модели (только этот тариф)",
     "Common models apply to every plan. Pick extra models below to add them to this plan.": "Общие модели действуют для всех тарифов. Выберите ниже модели, которые нужно добавить только для этого тарифа.",
     "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "Тариф включает {{total}} моделей (общих {{common}}, дополнительных {{extra}})",
@@ -67,7 +73,7 @@
     "Medium (8K–32K)": "Средний (8K–32K)",
     "Long (32K–128K)": "Длинный (32K–128K)",
     "Ultra (≥128K)": "Сверхдлинный (≥128K)",
-    "Example values, not the limits of your account. Real limits are configured per group on the gateway; check the console or your contract.": "Примерные значения, а не лимиты вашей учётной записи. Реальные лимиты задаются по группам на шлюзе; смотрите консоль или договор.",
+    "The gateway sets rate limits based on your group and token policy. To find your limits, check your group settings in the console or contact your administrator.": "Шлюз задаёт ограничения частоты запросов в зависимости от вашей группы и политики токена. Чтобы узнать свои лимиты, проверьте настройки группы в консоли или обратитесь к администратору.",
     "Inferred from the capabilities registered for this model. A parameter that is not listed may still work; check the endpoint documentation before relying on it.": "Выведено из заявленных возможностей модели. Отсутствующий в списке параметр может поддерживаться; перед использованием сверьтесь с документацией эндпоинта.",
     "Similar models": "Похожие модели",
     "Differences only": "Только различия",

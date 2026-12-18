@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { PlazaGroupBar } from '../components/plaza-group-bar'
 import { PlazaHero, type PlazaHeroProps } from '../components/plaza-hero'
 import { PlazaTicker } from '../components/plaza-ticker'
+import { PricingTable } from '../components/pricing-table'
 
 const stats = { models: 2, vendors: 1, endpoints: 1, capabilities: 0 }
 const scenes = [
@@ -64,9 +65,9 @@ describe('plaza browsing layout', () => {
       screen.getByText('Model catalog · pricing · contracts')
     ).toBeVisible()
     const facts = screen.getByText('Models').closest('dl')
-    expect(facts).not.toBeNull()
-    expect(within(facts!).getAllByRole('term')).toHaveLength(4)
-    expect(within(facts!).getByText('Capabilities')).toBeVisible()
+    if (!facts) throw new Error('Missing model facts')
+    expect(within(facts).getAllByRole('term')).toHaveLength(4)
+    expect(within(facts).getByText('Capabilities')).toBeVisible()
     expect(
       screen.getByRole('searchbox', { name: 'Search models' })
     ).toHaveAttribute(
@@ -199,4 +200,39 @@ describe('plaza browsing layout', () => {
     )
     expect(screen.getByText('×2.00')).toBeVisible()
   })
+})
+
+it('resets a controlled table to page one and changes its row count when selecting a page size', async () => {
+  const models = Array.from({ length: 25 }, (_, id) => ({
+    id,
+    model_name: `model-${id}`,
+    enable_groups: ['default'],
+    model_ratio: 1,
+    completion_ratio: 1,
+    quota_type: 0,
+  }))
+  const onPageChange = vi.fn()
+  function Table() {
+    const [page, setPage] = useState(2)
+    return (
+      <PricingTable
+        models={models}
+        page={page}
+        onPageChange={(next) => {
+          setPage(next)
+          onPageChange(next)
+        }}
+      />
+    )
+  }
+  const user = userEvent.setup()
+  render(<Table />)
+  expect(screen.getByText('model-20')).toBeVisible()
+  await user.click(screen.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: '10' }))
+  expect(onPageChange).toHaveBeenCalledWith(1)
+  expect(screen.getByText('model-0')).toBeVisible()
+  expect(screen.getByText('model-9')).toBeVisible()
+  expect(screen.queryByText('model-10')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Go to page 3/ })).toBeVisible()
 })

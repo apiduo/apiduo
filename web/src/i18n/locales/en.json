@@ -5819,7 +5819,6 @@
     "Rows are user groups, columns are billing groups. Empty cells fall back to the base ratio shown in gray.": "Rows are user groups, columns are billing groups. Empty cells fall back to the base ratio shown in gray.",
     "Rows per page": "Rows per page",
     "RPM": "RPM",
-    "RPM = requests per minute, TPM = tokens per minute, RPD = requests per day. Limits apply per token group.": "RPM = requests per minute, TPM = tokens per minute, RPD = requests per day. Limits apply per token group.",
     "RSA Private Key (Production)": "RSA Private Key (Production)",
     "RSA Private Key (Sandbox)": "RSA Private Key (Sandbox)",
     "Rule": "Rule",

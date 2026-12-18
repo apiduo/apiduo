@@ -5819,7 +5819,6 @@
     "Rows are user groups, columns are billing groups. Empty cells fall back to the base ratio shown in gray.": "Строки — группы пользователей, столбцы — тарифные группы. Пустые ячейки используют базовый коэффициент, показанный серым.",
     "Rows per page": "Строк на страницу",
     "RPM": "RPM",
-    "RPM = requests per minute, TPM = tokens per minute, RPD = requests per day. Limits apply per token group.": "RPM = запросов в минуту, TPM = токенов в минуту, RPD = запросов в день. Ограничения применяются к каждой группе токенов.",
     "RSA Private Key (Production)": "RSA-приватный ключ (Продакшн)",
     "RSA Private Key (Sandbox)": "RSA-приватный ключ (Песочница)",
     "Rule": "Правило",

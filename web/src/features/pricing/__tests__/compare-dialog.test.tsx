@@ -85,3 +85,41 @@ describe('compare dialog export', () => {
     expect(writeText).toHaveBeenCalledWith(window.location.href)
   })
 })
+
+it('keeps prices with different personal discounts or provider prices in differences only', async () => {
+  const user = userEvent.setup()
+  const a = model('a')
+  const view = (b: PricingModel) => (
+    <CompareDialog
+      open
+      onOpenChange={vi.fn()}
+      models={[a, b]}
+      tokenUnit='M'
+      priceOptions={PRICE_OPTIONS}
+    />
+  )
+  const { rerender } = render(
+    view(model('b', { user_discount_ratios: { default: { b: 0.4 } } }))
+  )
+  await user.click(screen.getByRole('switch'))
+  expect(screen.getByText('Price')).toBeVisible()
+  rerender(
+    view(
+      model('b', {
+        billing_plugin_variants: [
+          {
+            plugin_key: 'image',
+            plugin_name: 'Image',
+            billing_expr: 'tier("base", u("images") * 2)',
+            billing_usage_schema: { images: { type: 'number', unit: 'count' } },
+          },
+        ],
+      })
+    )
+  )
+  expect(screen.getByText('Price')).toBeVisible()
+  rerender(
+    view(model('b', { user_discount_ratios: { default: { unrelated: 0.4 } } }))
+  )
+  expect(screen.queryByText('Price')).not.toBeInTheDocument()
+})

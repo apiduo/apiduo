@@ -58,3 +58,25 @@ it('public notices keep their existing ETag revalidation policy', async () => {
   await getNotice()
   expect(adapter.mock.calls[0][0].headers.get('Cache-Control')).toBeNull()
 })
+
+// APIDUO:http-dedupe:BEGIN
+it('deduplicates simultaneous pricing requests only for identical name lists', async () => {
+  const adapter = vi.fn<AxiosAdapter>(async (config) => ({
+    config,
+    data: config.params.getAll('model'),
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+  }))
+  api.defaults.adapter = adapter
+  const responses = await Promise.all(
+    ['a', 'b', 'a'].map((name) =>
+      api.get('/api/option/model_pricing', {
+        params: new URLSearchParams({ model: name }),
+      })
+    )
+  )
+  expect(responses.map((r) => r.data)).toEqual([['a'], ['b'], ['a']])
+  expect(adapter).toHaveBeenCalledTimes(2)
+})
+// APIDUO:http-dedupe:END

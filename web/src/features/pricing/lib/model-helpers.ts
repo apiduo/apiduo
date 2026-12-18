@@ -1,5 +1,7 @@
 import { EXCLUDED_GROUPS, FILTER_ALL, QUOTA_TYPE_VALUES } from '../constants'
-import type { PricingModel } from '../types'
+// APIDUO:plaza:BEGIN
+import type { PricingModel, UsableGroups } from '../types'
+// APIDUO:plaza:END
 
 // ----------------------------------------------------------------------------
 // Model Helper Utilities
@@ -10,7 +12,9 @@ import type { PricingModel } from '../types'
  */
 export function getAvailableGroups(
   model: PricingModel,
-  usableGroup: Record<string, { desc: string; ratio: number }>
+  // APIDUO:plaza:BEGIN
+  usableGroup: UsableGroups
+  // APIDUO:plaza:END
 ): string[] {
   const modelEnableGroups = Array.isArray(model.enable_groups)
     ? model.enable_groups
@@ -140,7 +144,7 @@ function bestPricedGroup(
 
   for (const group of groups) {
     const baseRatio = getConfiguredGroupRatio(groupRatio, group)
-    if (!Number.isFinite(baseRatio) || baseRatio <= 0) continue
+    if (!Number.isFinite(baseRatio) || baseRatio < 0) continue
     const rate = discountRateForModelGroup(model, group)
     const effectiveRatio = rate ?? baseRatio
     if (best && effectiveRatio >= best.effectiveRatio) continue
@@ -180,6 +184,7 @@ export function getGroupDiscountInfo(
 ): GroupDiscountInfo | null {
   // 免费模型不打折扣标：基准价为 0 时现价和划线价都是 0，
   // 却挂着「-44%」，既是噪音也自相矛盾（划掉的价和现价一样）。
+  if (model.price_missing) return null
   const perRequest = model.quota_type === QUOTA_TYPE_VALUES.REQUEST
   const baseUnitPrice = perRequest ? model.model_price : model.model_ratio
   if (
@@ -201,7 +206,7 @@ export function getGroupDiscountInfo(
     // 「全部」：取折扣后最便宜的组，只有它确实来自个人折扣时才画划线价。
     // 不给折扣就会显示「跨组最低的组价」，而用户实付更低，标价与账单对不上。
     const best = bestPricedGroup(model, modelEnableGroups)
-    if (!best || !best.discounted) return null
+    if (!best || !best.discounted || best.baseRatio === 0) return null
     baseRatio = best.baseRatio
     effectiveRatio = best.effectiveRatio
   } else {

@@ -155,9 +155,11 @@ describe('vendor management', () => {
         expected_version: 'preview-v2',
       },
     ])
-    for (const key of ['vendors', 'models', 'pricing']) {
+    // APIDUO:plaza-catalog:BEGIN
+    for (const key of ['vendors', 'models', 'pricing', 'model-catalog']) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
     }
+    // APIDUO:plaza-catalog:END
   })
   it('requires an explicit merge target and previews only the remaining source vendors', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({

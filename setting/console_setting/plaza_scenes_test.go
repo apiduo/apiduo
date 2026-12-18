@@ -1,17 +1,18 @@
 package console_setting
 
 import (
-	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func mustJSON(t *testing.T, value any) string {
 	t.Helper()
-	encoded, err := json.Marshal(value)
+	encoded, err := common.Marshal(value)
 	require.NoError(t, err)
 	return string(encoded)
 }
@@ -40,6 +41,17 @@ func TestValidatePlazaScenesAcceptsWhitelistedConditions(t *testing.T) {
 }
 
 func TestValidatePlazaScenesRejectsBadValues(t *testing.T) {
+	for _, field := range []string{"capabilities", "input_modalities", "output_modalities"} {
+		assert.Error(t, ValidatePlazaScene(PlazaSceneConfig{ID: "xx", Label: "X", Conditions: []PlazaSceneCondition{
+			{Field: field, Op: "has", Value: "unknown"},
+		}}))
+	}
+	for _, value := range []any{"NaN", "Inf", "-Inf", "3days", math.NaN(), math.Inf(1)} {
+		assert.Error(t, ValidatePlazaScene(PlazaSceneConfig{ID: "xx", Label: "X", Conditions: []PlazaSceneCondition{
+			{Field: "release_days", Op: "lte", Value: value},
+		}}))
+	}
+	assert.ErrorContains(t, ValidatePlazaScenes(`[{"id":"all","label":"All","conditions":[{"field":"kind","op":"eq","value":"tool"}]}]`), "all cannot have conditions")
 	cases := map[string][]PlazaSceneConfig{
 		"unknown field": {{
 			ID: "x1", Label: "X",

@@ -400,6 +400,9 @@ export function getDynamicPricingSummary(
   model: PricingModel,
   options: DynamicPriceOptions
 ): DynamicPricingSummary | null {
+  // APIDUO:plaza-pricing:BEGIN
+  if (model.price_missing) return null
+  // APIDUO:plaza-pricing:END
   const variants = model.billing_plugin_variants
   if (variants?.length) {
     const summaries = variants.flatMap((variant) => {
@@ -642,6 +645,9 @@ export function getCardExamplePrice(
   model: PricingModel,
   options: DynamicPriceOptions
 ): CardExamplePrice | null {
+  // APIDUO:plaza-pricing:BEGIN
+  if (model.price_missing) return null
+  // APIDUO:plaza-pricing:END
   if (model.billing_plugin_variants?.length) {
     const variant = model.billing_plugin_variants.find(
       (provider) => provider.billing_expr

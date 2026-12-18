@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import {
+  filterAndSortModels,
   filterByContextBand,
   filterByEndpointType,
   filterByKind,
@@ -154,4 +155,60 @@ describe('price and context bands', () => {
       'no-context'
     )
   })
+})
+
+test('bands use the selected group override, include $10 in high and exclude unpriced rows', () => {
+  const rows = [
+    model('personal', {
+      enable_groups: ['default', 'vip'],
+      group_ratio: { default: 1, vip: 3 },
+      user_discount_ratios: { vip: { personal: 0.4 } },
+    }),
+    model('ten', { model_ratio: 5 }),
+    model('missing', { price_missing: true, model_ratio: 37.5 }),
+    model('dynamic', {
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", p * 2)',
+      group_ratio: { default: 0.5 },
+    }),
+  ]
+  expect(names(filterByPriceBand(rows, 'low'))).toEqual(['personal', 'dynamic'])
+  expect(names(filterByPriceBand(rows, 'medium', 'default'))).toEqual([
+    'personal',
+  ])
+  expect(names(filterByPriceBand(rows, 'high'))).toEqual(['ten'])
+})
+test('indexes original capability names, endpoint labels and paths, prioritizing exact names on default sort', () => {
+  const rows = [
+    model('a-gpt'),
+    model('gpt', {
+      supported_endpoint_types: ['embeddings'],
+      capabilities: ['function_calling'],
+    }),
+  ]
+  const search = (value: string) =>
+    names(
+      filterAndSortModels(rows, {
+        search: value,
+        vendor: 'all',
+        group: 'all',
+        quotaType: 'all',
+        endpointType: 'all',
+        tag: 'all',
+        sortBy: 'name',
+        capabilityLabels: { function_calling: '函数调用' },
+        endpointLabels: { embeddings: '嵌入' },
+        endpointMap: { embeddings: { path: '/v1/embeddings', method: 'POST' } },
+      })
+    )
+  for (const q of [
+    '函数调用',
+    'function_calling',
+    '嵌入',
+    'embeddings',
+    '/v1/embeddings',
+  ]) {
+    expect(search(q)).toEqual(['gpt'])
+  }
+  expect(search('GPT')).toEqual(['gpt', 'a-gpt'])
 })

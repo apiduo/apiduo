@@ -58,9 +58,18 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
       ? t('Success rate')
       : t('No performance data available')
 
+  // APIDUO:plaza-uptime:BEGIN
+  const windowLabel =
+    statusSamples.length > 0
+      ? t('Performance for up to 24 hours with requests in the last 7 days')
+      : t('Performance metrics for the last 24 hours')
+  // APIDUO:plaza-uptime:END
   return (
     <div
-      aria-label={t('Performance metrics for the last 24 hours')}
+      /* APIDUO:plaza-uptime:BEGIN */
+      aria-label={windowLabel}
+      title={windowLabel}
+      /* APIDUO:plaza-uptime:END */
       className={cn(
         'flex w-full min-w-0 items-center justify-between gap-3',
         props.className
@@ -82,7 +91,9 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
           <dd
             role='img'
             aria-label={statusLabel}
-            title={statusLabel}
+            /* APIDUO:plaza-uptime:BEGIN */
+            title={statusSamples.length > 0 ? windowLabel : statusLabel}
+            /* APIDUO:plaza-uptime:END */
             className='mt-1 flex h-3 w-24 items-center gap-px'
           >
             {statusSamples.length > 0 ? (

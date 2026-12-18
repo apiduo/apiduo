@@ -67,6 +67,9 @@ describe('metadata sync preview', () => {
         mutations: { retry: false },
       },
     })
+    // APIDUO:plaza-catalog:BEGIN
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    // APIDUO:plaza-catalog:END
     render(
       <QueryClientProvider client={client}>
         <SyncWizardDialog open onOpenChange={() => {}} />
@@ -113,6 +116,9 @@ describe('metadata sync preview', () => {
       screen.getByRole('button', { name: 'Apply 2 model changes' })
     )
     await screen.findByText('Metadata sync completed')
+    // APIDUO:plaza-catalog:BEGIN
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-catalog'] })
+    // APIDUO:plaza-catalog:END
     expect(post).toHaveBeenCalledWith('/api/models/sync_upstream', {
       locale: 'en',
       source_version: 'source-v1',

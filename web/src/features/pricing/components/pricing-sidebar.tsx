@@ -31,6 +31,7 @@ import {
   getEndpointTypeLabels,
   getQuotaTypeLabels,
 } from '../constants'
+import { usePricingTime } from '../hooks/use-billing-time'
 import {
   CAPABILITY_LABEL,
   MODALITY_LABEL,
@@ -38,7 +39,7 @@ import {
 } from '../lib/catalog'
 import {
   getModelQuotaType,
-  getSortPrice,
+  getPriceBand,
   parseTags,
   splitFilterValues,
 } from '../lib/filters'
@@ -61,7 +62,7 @@ export type ModalityFacetProps = {
   modalityFacets?: Record<ModalityFacetKind, FacetCount[]>
   modalitySelection?: ModalityFacetSelection
   onModalityToggle?: (kind: ModalityFacetKind, value: string) => void
-  onModalityClear?: (kind: ModalityFacetKind) => void
+  onModalityClear?: (kind: ModalityFacetKind, values?: string[]) => void
 }
 
 type FilterOption = {
@@ -178,7 +179,7 @@ function FilterChip(props: {
 function FilterSection(props: FilterSectionProps) {
   const { t } = useTranslation()
   const selected = useMemo(() => {
-    if (!props.multi) return []
+    if (!props.multi && !props.values) return []
     const source =
       props.values ??
       (props.value && props.value !== FILTER_ALL
@@ -188,7 +189,7 @@ function FilterSection(props: FilterSectionProps) {
   }, [props.multi, props.values, props.value])
 
   const isActive = (value: string) => {
-    if (props.multi) {
+    if (props.multi || props.values) {
       return value === FILTER_ALL
         ? selected.length === 0
         : selected.includes(value)
@@ -278,7 +279,9 @@ export const PricingSidebar = memo(function PricingSidebar(
   props: PricingSidebarProps
 ) {
   const { t } = useTranslation()
+  const billingTime = usePricingTime(props.models)
   const counts = useMemo(() => {
+    const now = billingTime === undefined ? undefined : new Date(billingTime)
     const vendors = new Map<string, number>()
     const tags = new Map<string, number>()
     const endpoints = new Map<string, number>()
@@ -313,12 +316,12 @@ export const PricingSidebar = memo(function PricingSidebar(
       }
       // Same bands the filter uses; counting them here keeps the chip count
       // and the result count from drifting.
-      const price = getSortPrice(model, 'input')
-      if (price !== undefined) {
-        if (price === 0) priceBands.free++
-        else if (price <= 1) priceBands.low++
-        else if (price <= 10) priceBands.medium++
-        else priceBands.high++
+      if (
+        props.groupFilter === FILTER_ALL ||
+        model.enable_groups?.includes(props.groupFilter)
+      ) {
+        const band = getPriceBand(model, props.groupFilter, now)
+        if (band) priceBands[band]++
       }
       const context = model.context_length ?? 0
       if (context > 0) {
@@ -338,7 +341,7 @@ export const PricingSidebar = memo(function PricingSidebar(
       priceBands,
       contextBands,
     }
-  }, [props.models])
+  }, [props.models, props.groupFilter, billingTime])
   const quotaTypeLabels = getQuotaTypeLabels(t)
   const endpointTypeLabels = getEndpointTypeLabels(t)
 
@@ -566,11 +569,10 @@ export const PricingSidebar = memo(function PricingSidebar(
 
   const catalogFilters = new Map(
     modalitySections.map((section) => {
-      const selected = props.modalitySelection?.[section.kind] ?? []
-      const ownsSelection = section.options.some((option) =>
-        selected.includes(option.value)
+      const selected = (props.modalitySelection?.[section.kind] ?? []).filter(
+        (value) => section.options.some((option) => option.value === value)
       )
-
+      const reset = () => props.onModalityClear?.(section.kind, selected)
       return [
         section.id,
         <FilterSection
@@ -578,10 +580,14 @@ export const PricingSidebar = memo(function PricingSidebar(
           title={section.title}
           alwaysShow
           values={selected}
-          options={section.options}
-          onChange={(value) => props.onModalityToggle?.(section.kind, value)}
-          onReset={() => props.onModalityClear?.(section.kind)}
-          resetDisabled={!ownsSelection}
+          options={[{ value: FILTER_ALL, label: t('All') }, ...section.options]}
+          onChange={(value) =>
+            value === FILTER_ALL
+              ? reset()
+              : props.onModalityToggle?.(section.kind, value)
+          }
+          onReset={reset}
+          resetDisabled={selected.length === 0}
         />,
       ] as const
     })

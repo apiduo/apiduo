@@ -13,16 +13,7 @@ import {
   type SceneRow,
 } from './scene-config'
 
-export const PLAZA_SCENES_OPTION_KEY = 'console_setting.plaza_scenes'
-
-/**
- * Editor state for `console_setting.plaza_scenes`.
- *
- * Lives outside the editor component so the combined model plaza settings page
- * can save the banner and the scenes in one batch: the page needs to know
- * whether the scenes form is dirty and which value it would write, while the
- * editor keeps owning every row interaction.
- */
+/** Scene edits and their last successfully saved snapshot. */
 export function usePlazaScenesDraft(data: string) {
   const [rows, setRows] = useState<SceneRow[]>(() => loadSceneRows(data))
   // 内置场景默认收起条件：11 个全展开会把页面拉得很长。
@@ -178,14 +169,17 @@ export function usePlazaScenesDraft(data: string) {
         : row
     )
     return {
+      submitted: rows,
       rows: normalized,
       value: serializeSceneRows(normalized),
     }
   }
 
-  const commitSaved = (savedRows: SceneRow[], value: string) => {
-    setRows(savedRows)
-    setSavedSnapshot(value)
+  const commitSaved = (prepared: ReturnType<typeof prepareSave>) => {
+    setRows((current) =>
+      current === prepared.submitted ? prepared.rows : current
+    )
+    setSavedSnapshot(prepared.value)
   }
 
   const builtInRows = rows

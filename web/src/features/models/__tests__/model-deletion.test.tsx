@@ -76,6 +76,9 @@ describe('model deletion', () => {
       params: { remove_from_channels: false, remove_pricing: false },
     })
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['channels'] })
+    // APIDUO:plaza-catalog:BEGIN
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-catalog'] })
+    // APIDUO:plaza-catalog:END
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 

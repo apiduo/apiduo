@@ -73,6 +73,13 @@ export function ModelPriceCell(props: {
     ]
   )
   // APIDUO:discount:BEGIN
+  if (model.price_missing) {
+    return (
+      <span className='text-muted-foreground text-sm'>
+        {t('Price not configured')}
+      </span>
+    )
+  }
   let metrics: Array<{
     label: string
     value: string

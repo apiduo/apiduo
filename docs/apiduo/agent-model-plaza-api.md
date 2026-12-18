@@ -7,7 +7,7 @@
 
 面板 → 个人设置 → 访问令牌 → 新建，勾 **`model:read` + `model:write`**。
 - 需要限制来源就把「允许的地址」填上出口 IP（空 = 不限制）。
-- `model:write` 能改目录，等于能改客户看到的价格说明，别给长期令牌。
+- 普通删除只需 `model:write`。单删和批删的 `remove_from_channels=true` 还要求账号有渠道写权限、PAT 有 `channel:write`。`remove_pricing=true` 还要求 Root 角色、PAT 有 `option:write`，会同时移除该模型的插件覆盖价。浏览器会话只检查账号权限和角色。
 
 ```bash
 export APIDUO_BASE=https://your-site
@@ -48,7 +48,7 @@ curl -s -X POST "$APIDUO_BASE/api/models/batch" \
 
 返回 `{updated:[...], failed:[{id, model_name, error}]}`。**失败不清空其他行**，按 failed 重试即可。
 
-**不要用 `PUT /api/models/`**：那是整体更新，没传的字段会被写成空值。它还在，是给面板表单用的。
+`PUT /api/models/` 用于整体更新，没传的字段会被写成空值。PATCH 的 `tags` 接受逗号串或字符串数组，`endpoints` 接受 JSON 对象（例如 `{"openai":"/v1/chat/completions"}`）或其 JSON 字符串，不能传数组。
 
 ## 3b. 场景片（chips）
 
@@ -65,7 +65,7 @@ curl -s -H "Authorization: Bearer $APIDUO_PAT" "$APIDUO_BASE/api/models/scenes/s
 ```
 
 `GET /api/models/scenes` 的 `scenes` 是**合并后**的视图（`builtin` 标出是否内置，`overridden` 标出是否被配置覆盖，
-`matched` 是当前命中的模型数）；`raw` 是库里原样的 `{scenes, order}`，要精确改覆盖行时看它。
+`matched` 按全站可售目录折叠别名后统计，不按某个用户的分组过滤）。`raw` 是存储配置的 `{scenes, order}` 视图，要精确改覆盖行时看它。
 
 ```bash
 # 隐藏一个内置场景（不删定义；DELETE 内置 id 也是这个效果）
@@ -101,12 +101,28 @@ curl -s -X POST "$APIDUO_BASE/api/models/scenes/batch" \
 
 规则：
 
-- **内置 11 个 id 固定**：`all/code/chat/long/reason/vision/image/audio/new/tool`。改内置用 PATCH，不要 POST 同名 id。
+- **内置 11 个 id 固定**，包括 `all/code/chat/long/reason/vision/image/video/audio/new/tool`。改内置用 PATCH，不要 POST 同名 id。`all` 恒真，不能设置非空条件。
 - `DELETE /api/models/scenes/:id` 对自定义场景是删除，对内置场景是**隐藏**（返回 `hidden:true`），定义删不掉。
 - 自定义场景必须至少一条条件；0 条件的自定义场景广场不渲染（读接口会在 `warning` 里说明）。
 - `matched: 0` 的片子在广场上会置灰，改条件前先读一次命中数。
 - label 最长 32 字，最多 12 个场景、每个最多 8 条条件。
 - 内置场景的 `label` 是英文源串（`Audio` 而不是「音频」），前端按语言翻译；API 写入同名英文串等价于「没改名」。
+
+### 整份替换
+
+面板保存整份场景草稿用 `PUT /api/models/scenes`，PAT 需要 `model:write`。请求体与 GET 的 `data.raw` 同形。下面的例子切换顺序，同时保留已有覆盖行、自定义场景和条件。
+
+```bash
+curl -fsS -H "Authorization: Bearer $APIDUO_PAT" "$APIDUO_BASE/api/models/scenes" |
+  jq -e '.data.raw | select(.scenes | type == "array") | .order = ["all","video","code"]' |
+  curl -fsS -X PUT "$APIDUO_BASE/api/models/scenes" \
+    -H "Authorization: Bearer $APIDUO_PAT" -H 'Content-Type: application/json' \
+    --data-binary @- | jq '{success, message, data: .data.raw}'
+```
+
+`scenes` 必填，最多 12 条存储记录。`[]` 清空覆盖和自定义场景，11 个内置定义仍在。`order` 可省略或传空数组，表示恢复默认顺序。`order` 里的未知 id 会被拒绝，未列出的 id 自动补在后面。响应含生效的 `data.scenes`、`data.order` 和存储视图 `data.raw`。
+
+整份替换会覆盖提交前其他人保存的内容。要保留的条件必须随草稿一起提交。只改个别字段或把部分场景移到前面时，优先用 PATCH 或 `PUT /api/models/scenes/order`。
 
 ## 4. 给 Codex 的一段话（可直接粘）
 
@@ -133,7 +149,7 @@ curl -s -X POST "$APIDUO_BASE/api/models/scenes/batch" \
 | `kind` | `model`（走模型调用）/ `tool`（搜索、去水印这类固定 API）/ `file`（上传用途）；工具不进能力分面与矩阵 |
 | `license` | `open` / `closed` / 空。**空 = 没人标过，广场不显示徽章**，不要为了好看随便填 |
 | `release_date` | `YYYY-MM-DD`；「上新」条只吃 45 天内的日期，别把批量导入日期填进去 |
-| `alias_of` | 只能指向一个已存在的**主**模型，不能自指、不能链式 |
+| `alias_of` | 可先指向尚不存在的主模型。主模型未出现在可售目录时别名单独显示，双方都可售后自动折叠。不能自指、不能链式引用 |
 | `vendor_id` | 必须是 `vendors` 表里的真实 id，内置负 id 是展示用，写进去会报错 |
 
 ## 6. 校验改动

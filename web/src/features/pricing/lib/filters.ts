@@ -11,7 +11,7 @@ import {
   type QuotaTypeOption,
   type SortOption,
 } from '../constants'
-import type { PricingModel } from '../types'
+import type { EndpointMap, PricingModel } from '../types'
 import { compileBillingExpression } from './billing-expression/parser'
 import { visitExpression } from './billing-expression/types'
 import { formatContext } from './catalog'
@@ -21,7 +21,7 @@ import {
   hasTaskUsageSchema,
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
-import { isTokenBasedModel } from './model-helpers'
+import { getDisplayGroupRatio, isTokenBasedModel } from './model-helpers'
 import { withBasePricing } from './plugin-pricing'
 import { calculateTokenPrice } from './price'
 
@@ -166,38 +166,47 @@ const PRICE_SORTS: Partial<
 }
 
 /**
- * Base USD price shown on the model card: input/output per 1M tokens, request
+ * Effective USD price shown on the model card: input/output per 1M tokens, request
  * per call (task models use their first usage example). Undefined when the
  * model has no price of that kind.
  */
 export function getSortPrice(
   listedModel: PricingModel,
-  kind: SortPriceKind
+  kind: SortPriceKind,
+  selectedGroup?: string,
+  now?: Date
 ): number | undefined {
+  if (listedModel.price_missing) return undefined
   const model = withBasePricing(listedModel)
+  const ratio = getDisplayGroupRatio(model, selectedGroup)
+  const options = { tokenUnit: 'M' as const, groupRatioMultiplier: ratio, now }
   if (kind === 'request') {
-    const example = getCardExamplePrice(model, { tokenUnit: 'M' })
-    if (example) return example.total
+    const example = getCardExamplePrice(model, options)
+    if (example) return example.total * ratio
   }
-  const summary = getDynamicPricingSummary(model, { tokenUnit: 'M' })
+  const summary = getDynamicPricingSummary(model, options)
+  // Summary values are raw USD. Only the formatted strings already include the ratio.
   if (kind === 'request') {
-    if (summary) {
-      return summary.entries.find(
-        (entry) => entry.field === 'fixedPrice' || entry.field === 'modelPrice'
-      )?.value
-    }
-    return isTokenBasedModel(model) ? undefined : model.model_price
+    const price = summary
+      ? summary.entries.find(
+          (entry) =>
+            entry.field === 'fixedPrice' || entry.field === 'modelPrice'
+        )?.value
+      : model.model_price
+    if (!summary && isTokenBasedModel(model)) return undefined
+    return price === undefined ? undefined : price * ratio
   }
   if (summary) {
     const field = kind === 'input' ? 'inputPrice' : 'outputPrice'
-    return summary.entries.find(
+    const price = summary.entries.find(
       (entry) => entry.field === field && entry.unit === 'token'
     )?.value
+    return price === undefined ? undefined : price * ratio
   }
   if (!isTokenBasedModel(model) || isUnconfiguredTaskUsageModel(model)) {
     return undefined
   }
-  return calculateTokenPrice(model, kind, 1)
+  return calculateTokenPrice(model, kind, ratio)
 }
 
 /**
@@ -207,27 +216,31 @@ export function getSortPrice(
  * when a band is picked; that is deliberate: a "cheap" claim about a per-image
  * model cannot be compared with $/M.
  */
+export function getPriceBand(
+  model: PricingModel,
+  selectedGroup?: string,
+  now?: Date
+) {
+  const price = getSortPrice(model, 'input', selectedGroup, now)
+  if (price === undefined || !Number.isFinite(price) || price < 0) {
+    return undefined
+  }
+  if (price === 0) return 'free'
+  if (price <= 1) return 'low'
+  if (price < 10) return 'medium'
+  return 'high'
+}
+
 export function filterByPriceBand(
   models: PricingModel[],
-  band: string
+  band: string,
+  selectedGroup?: string,
+  now?: Date
 ): PricingModel[] {
-  if (!band || band === FILTER_ALL) return models
-  return models.filter((model) => {
-    const price = getSortPrice(model, 'input')
-    if (price === undefined) return false
-    switch (band) {
-      case 'free':
-        return price === 0
-      case 'low':
-        return price > 0 && price <= 1
-      case 'medium':
-        return price > 1 && price <= 10
-      case 'high':
-        return price > 10
-      default:
-        return true
-    }
-  })
+  if (!['free', 'low', 'medium', 'high'].includes(band)) return models
+  return models.filter(
+    (model) => getPriceBand(model, selectedGroup, now) === band
+  )
 }
 
 /** Context window band. Rows without a context window never match. */
@@ -259,7 +272,9 @@ export function filterByContextBand(
  */
 export function sortModels(
   models: PricingModel[],
-  sortBy: string
+  sortBy: string,
+  selectedGroup?: string,
+  now?: Date
 ): PricingModel[] {
   const sorted = [...models]
 
@@ -267,7 +282,10 @@ export function sortModels(
   if (priceSort) {
     // Extracting the price parses the billing expression, so compute once
     const price = new Map(
-      sorted.map((m) => [m, getSortPrice(m, priceSort.kind)])
+      sorted.map((m) => [
+        m,
+        getSortPrice(m, priceSort.kind, selectedGroup, now),
+      ])
     )
     // Models without this kind of price stay last in both directions
     sorted.sort((a, b) => {
@@ -359,6 +377,9 @@ export function filterAndSortModels(
      * "function_calling", so the search index carries the displayed label.
      */
     capabilityLabels?: Record<string, string>
+    endpointLabels?: Record<string, string>
+    endpointMap?: EndpointMap
+    now?: Date
     /** Localized modality names, same purpose as capabilityLabels. */
     modalityLabels?: Record<string, string>
     /** Localized license/kind names, so "开源" finds `open`. */
@@ -379,7 +400,7 @@ export function filterAndSortModels(
   let result = filterBySearch(models, filters.search, (model) => {
     const parts: string[] = []
     for (const capability of model.capabilities ?? []) {
-      parts.push(filters.capabilityLabels?.[capability] ?? capability)
+      parts.push(capability, filters.capabilityLabels?.[capability] ?? '')
     }
     for (const modality of [
       ...(model.input_modalities ?? []),
@@ -400,7 +421,11 @@ export function filterAndSortModels(
     }
     // The placeholder promises endpoint search; the index has to deliver it.
     for (const endpoint of model.supported_endpoint_types ?? []) {
-      parts.push(endpoint)
+      parts.push(
+        endpoint,
+        filters.endpointLabels?.[endpoint] ?? '',
+        filters.endpointMap?.[endpoint]?.path ?? ''
+      )
     }
     if (model.license) {
       parts.push(model.license, filters.licenseLabels?.[model.license] ?? '')
@@ -427,7 +452,12 @@ export function filterAndSortModels(
     result = filterByKind(result, filters.kind)
   }
   if (filters.priceBand) {
-    result = filterByPriceBand(result, filters.priceBand)
+    result = filterByPriceBand(
+      result,
+      filters.priceBand,
+      filters.group,
+      filters.now
+    )
   }
   if (filters.contextBand) {
     result = filterByContextBand(result, filters.contextBand)
@@ -460,7 +490,14 @@ export function filterAndSortModels(
   if (filters.scene) {
     result = result.filter(filters.scene)
   }
-  result = sortModels(result, filters.sortBy)
+  result = sortModels(result, filters.sortBy, filters.group, filters.now)
+  if (filters.search && filters.sortBy === SORT_OPTIONS.NAME) {
+    const exact = filters.search.toLowerCase()
+    const index = result.findIndex(
+      (model) => model.model_name.toLowerCase() === exact
+    )
+    if (index > 0) result.unshift(...result.splice(index, 1))
+  }
 
   return result
 }

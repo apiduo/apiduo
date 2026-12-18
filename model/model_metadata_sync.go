@@ -8,6 +8,9 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	// APIDUO:plaza-endpoint-types:BEGIN
+	"github.com/QuantumNous/new-api/constant"
+	// APIDUO:plaza-endpoint-types:END
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -51,6 +54,9 @@ type MetadataValues struct {
 	Endpoints   string `json:"endpoints"`
 	NameRule    int    `json:"name_rule"`
 	Status      int    `json:"status"`
+	// APIDUO:plaza-local-sync-flag:BEGIN
+	SyncOfficial int `json:"-"` // Local policy, excluded from the upstream catalog version.
+	// APIDUO:plaza-local-sync-flag:END
 }
 
 type MetadataSyncSelection struct {
@@ -103,6 +109,11 @@ func ValidateMetadataValues(values MetadataValues) error {
 	if values.Status != 0 && values.Status != 1 {
 		return errors.New("invalid catalog visibility")
 	}
+	// APIDUO:plaza-validate-sync-flag:BEGIN
+	if values.SyncOfficial != 0 && values.SyncOfficial != 1 {
+		return errors.New("sync_official must be 0 or 1")
+	}
+	// APIDUO:plaza-validate-sync-flag:END
 	return ValidateModelEndpoints(values.Endpoints)
 }
 
@@ -119,9 +130,13 @@ func ValidateModelEndpoints(raw string) error {
 	switch endpoints := value.(type) {
 	case []any:
 		for _, endpoint := range endpoints {
+			// APIDUO:plaza-endpoint-types:BEGIN
 			if text, ok := endpoint.(string); !ok || strings.TrimSpace(text) == "" {
 				return errors.New("endpoint types must be non-empty strings")
+			} else if _, known := common.GetDefaultEndpointInfo(constant.EndpointType(strings.TrimSpace(text))); !known {
+				return fmt.Errorf("endpoint type %q has no default path", text)
 			}
+			// APIDUO:plaza-endpoint-types:END
 		}
 	case map[string]any:
 		for key, endpoint := range endpoints {

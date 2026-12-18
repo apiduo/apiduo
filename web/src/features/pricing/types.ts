@@ -41,7 +41,11 @@ export type PricingModel = {
   billing_plugin_variants?: BillingPluginVariant[]
   // Requests outside the plugin variants still pay the model-level price.
   ordinary_pricing?: boolean
-  id: number
+  // APIDUO:plaza:BEGIN
+  price_missing?: boolean
+  owner_by?: string
+  id?: number
+  // APIDUO:plaza:END
   model_name: string
   description?: string
   icon?: string
@@ -220,9 +224,18 @@ export type ModelCatalogResponse = {
     dark?: string
   }
 }
+
+export type EndpointMap = Record<string, { path?: string; method?: string }>
+export type UsableGroups = Record<
+  string,
+  string | { desc: string; ratio: number }
+>
 // APIDUO:plaza:END
 
 export type PricingData = {
+  // APIDUO:plaza:BEGIN
+  pricing_version?: string
+  // APIDUO:plaza:END
   success: boolean
   message?: string
   data: PricingModel[]
@@ -230,11 +243,13 @@ export type PricingData = {
   group_ratio: Record<string, number>
   // APIDUO:discount:BEGIN
   /** 个人折扣展开表，组 → 模型 → 最终倍率 */
-  user_discount_ratios?: Record<string, Record<string, number>>
+  user_discount_ratios?: Record<string, Record<string, number>> | null
   // APIDUO:discount:END
-  usable_group: Record<string, { desc: string; ratio: number }>
-  supported_endpoint: Record<string, string>
-  auto_groups: string[]
+  // APIDUO:plaza:BEGIN
+  usable_group?: UsableGroups
+  supported_endpoint?: EndpointMap
+  auto_groups?: string[]
+  // APIDUO:plaza:END
 }
 
 export type TokenUnit = 'M' | 'K'

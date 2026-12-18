@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Performance for up to 24 hours with requests in the last 7 days": "近 7 天性能指标（取最近有请求的至多 24 个小时）",
+    "Gemini also accepts the x-goog-api-key header.": "Gemini 也支持使用 x-goog-api-key 请求头。",
+    "Set NEW_API_KEY to your gateway API key before running the example.": "运行示例前，请将环境变量 NEW_API_KEY 设为你的网关 API 密钥。",
+    "For custom endpoints, check the required request fields before running the example.": "使用自定义端点时，请先核对请求必填字段。",
+    "Price not configured": "价格未配置",
+    "You can compare up to {{limit}} models.": "最多可对比 {{limit}} 个模型。",
     "Extra models (this plan only)": "额外模型（仅本套餐）",
     "Common models apply to every plan. Pick extra models below to add them to this plan.": "通用模型对所有套餐生效；在下方选择要为本套餐额外添加的模型。",
     "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "本套餐可用 {{total}} 个模型（通用 {{common}} · 额外 {{extra}}）",
@@ -72,7 +78,7 @@
     "Medium (8K–32K)": "中（8K–32K）",
     "Long (32K–128K)": "长（32K–128K）",
     "Ultra (≥128K)": "超长（≥128K）",
-    "Example values, not the limits of your account. Real limits are configured per group on the gateway; check the console or your contract.": "示例值，不是你账号的实际限额。真实限额按分组在网关侧配置，以控制台或合同为准。",
+    "The gateway sets rate limits based on your group and token policy. To find your limits, check your group settings in the console or contact your administrator.": "网关根据你所属的分组和令牌策略进行限流。具体限额请查看控制台中的分组配置，或联系管理员。",
     "Inferred from the capabilities registered for this model. A parameter that is not listed may still work; check the endpoint documentation before relying on it.": "依据本模型已登记的能力推导，未列出的参数并不代表不支持；接入前请以端点文档为准。",
     "Similar models": "相似模型",
     "Differences only": "只看差异",

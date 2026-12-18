@@ -15,7 +15,9 @@ import {
 } from '../lib/dynamic-price'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
-import { formatPrice, stripTrailingZeros } from '../lib/price'
+// APIDUO:plaza-pricing:BEGIN
+import { formatPrice } from '../lib/price'
+// APIDUO:plaza-pricing:END
 import type { PricingModel } from '../types'
 import type { ModelPriceCellOptions } from './model-price-cell'
 
@@ -61,6 +63,15 @@ export function CachedPriceCell(props: {
     ]
   )
 
+  // APIDUO:plaza-pricing:BEGIN
+  if (model.price_missing) {
+    return (
+      <span className='text-muted-foreground text-sm'>
+        {t('Price not configured')}
+      </span>
+    )
+  }
+  // APIDUO:plaza-pricing:END
   if (dynamicSummary) {
     if (dynamicSummary.isSpecialExpression) {
       return (
@@ -92,9 +103,11 @@ export function CachedPriceCell(props: {
                   : t('Cache Read')}
               </span>
             )}
+            {/* APIDUO:plaza-pricing:BEGIN */}
             <span className='font-mono text-sm tabular-nums'>
-              {stripTrailingZeros(entry.formatted)}
+              {entry.formatted}
             </span>
+            {/* APIDUO:plaza-pricing:END */}
           </div>
         ))}
         <div className='text-muted-foreground/50 text-[10px]'>
@@ -114,17 +127,17 @@ export function CachedPriceCell(props: {
     return <span className='text-muted-foreground/30 text-xs'>—</span>
   }
 
-  const cachedPrice = stripTrailingZeros(
-    formatPrice(
-      model,
-      'cache',
-      tokenUnit,
-      showRechargePrice,
-      priceRate,
-      usdExchangeRate,
-      selectedGroup
-    )
+  // APIDUO:plaza-pricing:BEGIN
+  const cachedPrice = formatPrice(
+    model,
+    'cache',
+    tokenUnit,
+    showRechargePrice,
+    priceRate,
+    usdExchangeRate,
+    selectedGroup
   )
+  // APIDUO:plaza-pricing:END
 
   return (
     <div className='max-w-full min-w-0'>

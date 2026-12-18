@@ -1,9 +1,32 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestWriteBudgetPreservesHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "merge-budget.txt")
+	totals := map[string]int{"files": 11, "blocks": 22, "added": 33, "deleted": 44}
+	const updated = "files\t11\nblocks\t22\nadded\t33\ndeleted\t44\n"
+	require.NoError(t, writeBudgetFile(path, totals))
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, budgetHeader+updated, string(got))
+
+	const history = "# 旧预算及理由\nfiles\t1\nblocks\t2\nadded\t3\ndeleted\t4\n\n# 本轮调整\n"
+	const tail = "\n# 后续备注\nother\t5\n"
+	require.NoError(t, os.WriteFile(path, []byte(history+"files\t10\nblocks\t20\nadded\t30\ndeleted\t40\n"+tail), 0o644))
+	require.NoError(t, writeBudgetFile(path, totals))
+	got, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, history+updated+tail, string(got))
+}
 
 func TestMarkedLinesCountsBlockBody(t *testing.T) {
 	content := []byte(`a

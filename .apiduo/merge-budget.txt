@@ -661,3 +661,33 @@ files	358
 blocks	1318
 added	17963
 deleted	5576
+
+# 2026-12-19 模型广场 + 管理 API Codex deep 审查修复（docs/apiduo/model-plaza-codex-deep-review-2026-12-19.md）。
+#   - 后端：controller/model_meta.go 与 model(model_meta/model_patch) 加删除副作用权限与事务内 PATCH
+#     （plaza-delete-permissions、plaza-update-tx 等块）；model/plaza_scene.go 场景写改 DB 事务+行锁并
+#     新增 PUT /api/models/scenes 整份替换（router/api-router.go、middleware/access_token_routes.go 各 1 块）；
+#     setting/console_setting/plaza_scenes.go 枚举/全场景/有限数校验；model/pricing.go 用
+#     plaza-price-missing-* 块加 price_missing（含表达式/插件价清零）；测试集中到新文件 controller/model_plaza_test.go。
+#   - 前端：35 个上游文件把本轮修复行补进/扩进 APIDUO 标记块（plaza 等既有 feature）；model-details-api.tsx
+#     的示例构造器整体移到新文件 lib/api-samples.ts、性能口径移到新文件 lib/uptime.ts，故删除上游行偏多；
+#     lib/http-client.ts、main.tsx、pricing 组件/测试等新增块较多。
+#   说明：这是 2026-12-19 审查落地的直接成本（权限收敛、事务写入、报价口径统一、场景面板改专用接口），
+#   不是可选的顺手改动；实测合计：376 / 1427 / 18776 / 6535。
+files	376
+blocks	1427
+added	18776
+deleted	6535
+
+# 2026-12-19 夜（二）：模型广场第二轮「必要优化」（热度口径/定价快照/端点冲突/并发重名/场景顺序/预算工具/限流文案）。
+#   - model/pricing.go：atomic 快照（plaza-pricing-snapshot / plaza-pricing-read / plaza-pricing-publish）
+#     与自定义端点冲突确定性处理（plaza-pricing-endpoints）；model/model_meta.go 事务内重名检查
+#     （plaza-unique-model-name）；model/model_metadata_sync.go 校验数组端点类型（plaza-endpoint-types）；
+#     model/plaza_scene.go 整份替换顺序规范化（plaza-scene-replace-order）。
+#   - 前端 model-details-api.tsx 移除随机限流表、mock-stats.ts 删除 buildRateLimits/formatRateLimit
+#     （删除上游行 ~50，新增 plaza-mock-stats 标记块 3 处）；i18n 旧 key 清理不改合并面（json 跳过）。
+#   - 工具 tools/markercheck 不在上游基线内，不占合并面。
+#   实测合计：377 / 1440 / 18919 / 6718。
+files	377
+blocks	1440
+added	18919
+deleted	6718

@@ -14,7 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // APIDUO:plaza:END
 import { createJSONStorage } from 'zustand/middleware'
 
+// APIDUO:plaza-pricing:BEGIN
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+// APIDUO:plaza-pricing:END
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -23,6 +27,9 @@ import {
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelCardGrid } from '../components/model-card-grid'
+// APIDUO:plaza-pricing:BEGIN
+import { ModelPriceCell } from '../components/model-price-cell'
+// APIDUO:plaza-pricing:END
 import type { PricingModel } from '../types'
 
 function pricingModel(overrides: Partial<PricingModel> = {}): PricingModel {
@@ -192,12 +199,12 @@ describe('model cards', () => {
     })
     expect(statusStrip).toHaveTextContent('—')
     expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
-// APIDUO:plaza-tests:BEGIN
+    // APIDUO:plaza-tests:BEGIN
     // 没有描述时不渲染占位句：卡片直接进入价格区，不为空白付一行高度。
     expect(
       screen.queryByText('No description available.')
     ).not.toBeInTheDocument()
-// APIDUO:plaza-tests:END
+    // APIDUO:plaza-tests:END
     expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
   })
 
@@ -264,9 +271,11 @@ describe('model cards', () => {
       params: { hours: 24, recent_model: ['active-model', 'idle-model'] },
       paramsSerializer: { indexes: null },
     })
+    // APIDUO:plaza-uptime:BEGIN
     const [active, idle] = screen.getAllByLabelText(
-      'Performance metrics for the last 24 hours'
+      'Performance for up to 24 hours with requests in the last 7 days'
     )
+    // APIDUO:plaza-uptime:END
     expect(within(active).getByText('1.20s')).toBeVisible()
     expect(
       within(active).getByRole('img', { name: 'Success rate' }).children[0]
@@ -684,7 +693,7 @@ describe('model cards', () => {
     // APIDUO:plaza:END
     expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(20)
-// APIDUO:plaza-tests:BEGIN
+    // APIDUO:plaza-tests:BEGIN
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
         params: {
@@ -694,18 +703,18 @@ describe('model cards', () => {
         paramsSerializer: { indexes: null },
       })
     )
-// APIDUO:plaza-tests:END
+    // APIDUO:plaza-tests:END
     await user.click(screen.getByRole('button', { name: 'Next page' }))
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'model-21' })).toBeVisible()
-// APIDUO:plaza-tests:BEGIN
+    // APIDUO:plaza-tests:BEGIN
     await waitFor(() =>
       expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
         params: { hours: 24, recent_model: ['model-21'] },
         paramsSerializer: { indexes: null },
       })
     )
-// APIDUO:plaza-tests:END
+    // APIDUO:plaza-tests:END
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Previous page' }))
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
@@ -941,3 +950,63 @@ describe('model cards with type 8001 price expressions', () => {
   })
 })
 // APIDUO:async-usage:END
+
+// APIDUO:plaza-pricing:BEGIN
+it('shows the missing price instead of the fallback ratio on cards and both table cells', () => {
+  const model = pricingModel({
+    price_missing: true,
+    model_ratio: 37.5,
+    cache_ratio: 1,
+  })
+  const { container } = render(
+    <>
+      <ModelCard model={model} onClick={vi.fn()} />
+      <ModelPriceCell model={model} />
+      <CachedPriceCell model={model} options={{}} />
+    </>
+  )
+  expect(container).not.toHaveTextContent('75')
+  expect(screen.getAllByText('Price not configured')).toHaveLength(3)
+})
+it.each(['zhCN', 'zhTW', 'en', 'fr', 'ru', 'ja', 'vi', 'invalid'])(
+  'preserves localized cache amounts for %s',
+  (language) => {
+    const locale = toIntlLocale(language)
+    const formatter = Intl.NumberFormat
+    const currency = formatBillingCurrencyFromUSD(0.125, {
+      locale,
+      abbreviate: false,
+      digitsLarge: 4,
+      digitsSmall: 6,
+    })
+    const spy = vi
+      .spyOn(Intl, 'NumberFormat')
+      .mockImplementation(function (_locales, options) {
+        return new formatter(locale, options)
+      })
+    try {
+      render(
+        <CachedPriceCell
+          model={pricingModel({ cache_ratio: 0.0625 })}
+          options={{ tokenUnit: 'M' }}
+        />
+      )
+      expect(
+        screen.getByText(currency, { normalizer: (value) => value })
+      ).toBeVisible()
+    } finally {
+      spy.mockRestore()
+    }
+  }
+)
+
+it('does not attribute a free group price to a different group’s personal discount', () => {
+  const model = pricingModel({
+    group_ratio: { default: 0, premium: 1 },
+    user_discount_ratios: { premium: { '*': 0.4 } },
+  })
+  const { container } = render(<ModelPriceCell model={model} />)
+  expect(screen.getAllByText('0').length).toBeGreaterThan(0)
+  expect(container.querySelector('s')).toBeNull()
+})
+// APIDUO:plaza-pricing:END

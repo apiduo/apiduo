@@ -10,24 +10,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Agent-facing scene management.
-//
-// A plaza scene is the chip row above the price list. The console edits the
-// whole `console_setting.plaza_scenes` JSON as one string, which forces a
-// caller to read, merge and write back. These endpoints expose the operations
-// themselves: read the merged view (with live match counts), patch one scene,
-// add or delete a custom one, and set the order.
-//
 // The contract is documented in docs/apiduo/agent-model-plaza-api.md.
 
-// sceneEvalColumns is the subset of models the scene predicates read. Scanning
-// the whole table would pull descriptions and endpoint JSON for no reason.
-const sceneEvalColumns = "kind, license, capabilities, input_modalities, output_modalities, tags, context_length, release_date"
-
 func loadModelsForScenes() ([]model.Model, error) {
-	var models []model.Model
-	err := model.DB.Select(sceneEvalColumns).Find(&models).Error
-	return models, err
+	catalog, err := model.GetModelCatalog()
+	if err != nil {
+		return nil, err
+	}
+	return model.PlazaSceneCatalogModels(catalog), nil
 }
 
 func plazaSceneLimits() gin.H {
@@ -43,6 +33,7 @@ func plazaSceneLimits() gin.H {
 func plazaSceneEndpoints() gin.H {
 	return gin.H{
 		"read":    "GET /api/models/scenes",
+		"replace": `PUT /api/models/scenes {"scenes":[],"order":[]}`,
 		"schema":  "GET /api/models/scenes/schema",
 		"create":  `POST /api/models/scenes {"id":"open-weight","label":"Open weights","conditions":[{"field":"license","op":"eq","value":"open"}]}`,
 		"patch":   `PATCH /api/models/scenes/:id {"enabled":false}`,
@@ -64,7 +55,29 @@ func GetPlazaScenes(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	scenes := model.EffectivePlazaScenes(models)
+	writePlazaSceneView(c, model.CurrentPlazaSceneSettingView(), models)
+}
+
+func ReplacePlazaScenes(c *gin.Context) {
+	var draft console_setting.PlazaSceneSetting
+	if err := c.ShouldBindJSON(&draft); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	models, err := loadModelsForScenes()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.ReplacePlazaScenes(draft); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writePlazaSceneView(c, model.CurrentPlazaSceneSettingView(), models)
+}
+
+func writePlazaSceneView(c *gin.Context, view model.PlazaSceneSettingView, models []model.Model) {
+	scenes := view.EffectiveScenes(models)
 	order := make([]string, 0, len(scenes))
 	for _, scene := range scenes {
 		order = append(order, scene.ID)
@@ -72,7 +85,7 @@ func GetPlazaScenes(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{
 		"scenes":      scenes,
 		"order":       order,
-		"raw":         model.CurrentPlazaSceneSettingView(),
+		"raw":         view,
 		"builtin_ids": console_setting.BuiltinPlazaSceneIDs(),
 		"limits":      plazaSceneLimits(),
 		"endpoints":   plazaSceneEndpoints(),
@@ -274,6 +287,10 @@ func BatchPatchPlazaScenes(c *gin.Context) {
 		common.ApiErrorMsg(c, "items must contain at most "+strconv.Itoa(model.PlazaSceneBatchLimit)+" entries")
 		return
 	}
-	updated, failed := model.ApplyPlazaScenePatches(request.Items)
+	updated, failed, err := model.ApplyPlazaScenePatches(request.Items)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	common.ApiSuccess(c, gin.H{"updated": updated, "failed": failed})
 }

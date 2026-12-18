@@ -8,6 +8,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	// APIDUO:plaza-delete-imports:BEGIN
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
+	// APIDUO:plaza-delete-imports:END
 
 	"github.com/gin-gonic/gin"
 )
@@ -114,10 +118,12 @@ func CreateModelMeta(c *gin.Context) {
 		common.ApiErrorT(c, "Model name cannot be empty")
 		return
 	}
-	if err := model.ValidateMetadataValues(model.MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule}); err != nil {
+	// APIDUO:plaza-create-sync-flag:BEGIN
+	if err := model.ValidateMetadataValues(model.MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule, SyncOfficial: m.SyncOfficial}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	// APIDUO:plaza-create-sync-flag:END
 	// 名称冲突检查
 	if dup, err := model.IsModelNameDuplicated(0, m.ModelName); err != nil {
 		common.ApiError(c, err)
@@ -173,10 +179,12 @@ func UpdateModelMeta(c *gin.Context) {
 			common.ApiErrorT(c, "Model name cannot be empty")
 			return
 		}
-		if err := model.ValidateMetadataValues(model.MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule}); err != nil {
+		// APIDUO:plaza-put-sync-flag:BEGIN
+		if err := model.ValidateMetadataValues(model.MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule, SyncOfficial: m.SyncOfficial}); err != nil {
 			common.ApiError(c, err)
 			return
 		}
+		// APIDUO:plaza-put-sync-flag:END
 		// 名称冲突检查
 		if dup, err := model.IsModelNameDuplicated(m.Id, m.ModelName); err != nil {
 			common.ApiError(c, err)
@@ -196,6 +204,37 @@ func UpdateModelMeta(c *gin.Context) {
 	common.ApiSuccess(c, &m)
 }
 
+// APIDUO:plaza-delete-permissions:BEGIN
+func authorizeModelDeletion(c *gin.Context, removeChannels, removePricing bool) bool {
+	role := c.GetInt("role")
+	if removePricing && role != common.RoleRootUser {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
+		return false
+	}
+	if removeChannels && !authz.Can(c.GetInt("id"), role, authz.ChannelWrite) {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return false
+	}
+	if !c.GetBool("use_access_token") {
+		return true
+	}
+	scopes := c.GetStringSlice("access_token_scopes")
+	channelScope := service.AccessTokenScopeOf(authz.ChannelWrite)
+	var missing string
+	switch {
+	case removeChannels && !service.AccessTokenScopeGranted(scopes, channelScope):
+		missing = channelScope
+	case removePricing && !service.AccessTokenScopeGranted(scopes, "option:write"):
+		missing = "option:write"
+	default:
+		return true
+	}
+	common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("The access token lacks the required permission: {{scope}}", map[string]any{"scope": missing}), gin.H{"code": "ACCESS_TOKEN_SCOPE_DENIED"})
+	return false
+}
+
+// APIDUO:plaza-delete-permissions:END
+
 // DeleteModelMeta 删除模型
 func DeleteModelMeta(c *gin.Context) {
 	idStr := c.Param("id")
@@ -214,10 +253,11 @@ func DeleteModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if removePricing && c.GetInt("role") != common.RoleRootUser {
-		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
+	// APIDUO:plaza-delete-single:BEGIN
+	if !authorizeModelDeletion(c, removeFromChannels, removePricing) {
 		return
 	}
+	// APIDUO:plaza-delete-single:END
 	result, err := model.DeleteModelMetadata([]int{id}, removeFromChannels, removePricing)
 	if err != nil {
 		common.ApiError(c, err)
@@ -237,10 +277,11 @@ func BatchDeleteModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if request.RemovePricing && c.GetInt("role") != common.RoleRootUser {
-		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
+	// APIDUO:plaza-delete-batch:BEGIN
+	if !authorizeModelDeletion(c, request.RemoveFromChannels, request.RemovePricing) {
 		return
 	}
+	// APIDUO:plaza-delete-batch:END
 	result, err := model.DeleteModelMetadata(request.ModelIDs, request.RemoveFromChannels, request.RemovePricing)
 	if err != nil {
 		common.ApiError(c, err)

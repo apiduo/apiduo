@@ -241,3 +241,19 @@ describe('validateSceneRows', () => {
     expect(keys).toContain('Scene "{{id}}" has a condition without a value')
   })
 })
+
+test('drops historical all conditions before replacing the scene configuration', () => {
+  const rows = loadSceneRows(
+    JSON.stringify([
+      {
+        id: 'all',
+        label: 'All',
+        enabled: false,
+        conditions: [{ field: 'kind', op: 'eq', value: 'tool' }],
+      },
+    ])
+  )
+  expect(JSON.parse(serializeSceneRows(rows)).scenes).toEqual([
+    expect.objectContaining({ id: 'all', conditions: [] }),
+  ])
+})

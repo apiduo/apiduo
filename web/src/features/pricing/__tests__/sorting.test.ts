@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'vitest'
 
 import { SORT_OPTIONS } from '../constants'
-import { sortModels } from '../lib/filters'
+// APIDUO:plaza:BEGIN
+import { getSortPrice, sortModels } from '../lib/filters'
+import { calculateTokenPrice } from '../lib/price'
+// APIDUO:plaza:END
 import type { PricingModel } from '../types'
 
 function pricingModel(
@@ -172,5 +175,41 @@ test('breaks equal input prices by name so a page shows the same models after a 
       (m) => m.model_name
     )
   ).toEqual(['alpha-model', 'zeta-model'])
+})
+
+test('price sorting follows the selected group, keeps zero and puts missing prices last', () => {
+  const missing = pricingModel('missing', {
+    model_ratio: 37.5,
+    price_missing: true,
+  })
+  const discounted = pricingModel('personal', {
+    enable_groups: ['default', 'vip'],
+    group_ratio: { default: 1, vip: 2 },
+    user_discount_ratios: { vip: { personal: 0.4 } },
+  })
+  const ordinary = pricingModel('ordinary', { model_ratio: 0.5 })
+  const free = pricingModel('free', { group_ratio: { default: 0 } })
+  const rows = [missing, ordinary, discounted, free]
+  expect(getSortPrice(missing, 'input')).toBeUndefined()
+  expect(calculateTokenPrice(missing, 'input', 1)).toBeNaN()
+  expect(sortModels(rows, SORT_OPTIONS.INPUT_PRICE_LOW)).toEqual([
+    free,
+    discounted,
+    ordinary,
+    missing,
+  ])
+  expect(sortModels(rows, SORT_OPTIONS.INPUT_PRICE_HIGH, 'default')).toEqual([
+    discounted,
+    ordinary,
+    free,
+    missing,
+  ])
+})
+test('applies the effective ratio once to dynamic, per-request and example prices', () => {
+  const prices = models.map((m) => ({ ...m, group_ratio: { default: 0.5 } }))
+  expect(getSortPrice(prices[2], 'output')).toBe(5)
+  expect(getSortPrice(prices[1], 'request')).toBe(0.025)
+  expect(getSortPrice(prices[5], 'request')).toBe(0.01)
+  expect(getSortPrice(prices[6], 'request')).toBe(0.25)
 })
 // APIDUO:plaza:END

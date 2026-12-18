@@ -371,6 +371,9 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/models/batch": accessTokenScopeRule("model:write"),
 	"GET /api/models/schema": accessTokenScopeRule("model:read"),
 	// 广场场景片：读走 model:read，写走 model:write（与模型目录同一权限面）
+	// APIDUO:plaza-scenes-replace-scope:BEGIN
+	"PUT /api/models/scenes": accessTokenScopeRule("model:write"),
+	// APIDUO:plaza-scenes-replace-scope:END
 	"GET /api/models/scenes":        accessTokenScopeRule("model:read"),
 	"GET /api/models/scenes/schema": accessTokenScopeRule("model:read"),
 	"POST /api/models/scenes":       accessTokenScopeRule("model:write"),

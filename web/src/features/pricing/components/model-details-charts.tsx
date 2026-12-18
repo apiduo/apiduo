@@ -9,7 +9,10 @@ import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
 import { VCHART_OPTION } from '@/lib/vchart'
 
-import type { LatencyTimePoint, UptimeDayPoint } from '../lib/mock-stats'
+// APIDUO:plaza-uptime:BEGIN
+import type { LatencyTimePoint } from '../lib/mock-stats'
+import type { UptimePoint } from '../lib/uptime'
+// APIDUO:plaza-uptime:END
 
 function formatHourLabel(iso: string): string {
   const date = new Date(iso)
@@ -174,7 +177,9 @@ export function LatencyTrendChart(props: {
 // ---------------------------------------------------------------------------
 
 export function UptimeTrendChart(props: {
-  series: UptimeDayPoint[]
+  // APIDUO:plaza-uptime:BEGIN
+  series: UptimePoint[]
+  // APIDUO:plaza-uptime:END
   className?: string
 }) {
   const { t } = useTranslation()
@@ -188,7 +193,6 @@ export function UptimeTrendChart(props: {
       date: formatDayLabel(point.date),
       uptime: toUptimeChartValue(point.uptime_pct),
       incidents: point.incidents,
-      outage: point.outage_minutes,
     }))
     const data =
       rawData.length === 1
@@ -231,10 +235,6 @@ export function UptimeTrendChart(props: {
             {
               key: t('Incidents'),
               value: (d: { incidents: number }) => `${d.incidents}`,
-            },
-            {
-              key: t('Outage'),
-              value: (d: { outage: number }) => `${d.outage} ${t('minutes')}`,
             },
           ],
         },

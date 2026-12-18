@@ -180,9 +180,10 @@ export function loadSceneRows(raw: string): SceneRow[] {
       // 控制台会把那行显示成英文。
       label: overrideLabel === scene.label ? '' : overrideLabel,
       enabled: override?.enabled !== false,
-      conditions: override?.conditions?.length
-        ? override.conditions
-        : (BUILTIN_SCENE_CONDITIONS[scene.id] ?? []),
+      conditions:
+        scene.id !== 'all' && override?.conditions?.length
+          ? override.conditions
+          : (BUILTIN_SCENE_CONDITIONS[scene.id] ?? []),
       icon: override?.icon?.trim() || (BUILTIN_SCENE_ICONS[scene.id] ?? 'grid'),
     })
   }

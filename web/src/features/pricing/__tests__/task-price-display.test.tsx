@@ -836,3 +836,70 @@ it('summarises the model-level token price in list and card views when ordinary 
   expect(screen.queryByText(/providers/)).not.toBeInTheDocument()
   expect(screen.queryByText(/price not configured/)).not.toBeInTheDocument()
 })
+
+// APIDUO:plaza-pricing:BEGIN
+it.each(['ratio', 'tiered_expr'])(
+  'shows both personal and zero group prices for %s',
+  (mode) => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+    const client = new QueryClient()
+    clients.push(client)
+    const groupRatio = { default: 2, free: 0 }
+    const priced = {
+      ...model,
+      enable_groups: ['default', 'free'],
+      group_ratio: groupRatio,
+      user_discount_ratios: { default: { '*': 0.4 } },
+      model_ratio: mode === 'ratio' ? 1 : 37.5,
+      billing_mode: mode,
+      billing_usage_schema: undefined,
+      billing_expr:
+        mode === 'ratio' ? undefined : 'tier("base", p * 2 + c * 3)',
+    }
+    const view = (row: PricingModel) => (
+      <QueryClientProvider client={client}>
+        <ModelDetailsContent
+          model={row}
+          groupRatio={groupRatio}
+          usableGroup={{ default: 'Default', free: 'Free' }}
+          endpointMap={{}}
+          autoGroups={[]}
+          priceRate={1}
+          usdExchangeRate={1}
+          tokenUnit='M'
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view(priced))
+    for (const text of ['0.4x', '0x', '$0.8', '$0']) {
+      expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+    }
+    rerender(
+      view({
+        ...priced,
+        billing_mode: undefined,
+        billing_expr: undefined,
+        model_ratio: 37.5,
+        price_missing: true,
+      })
+    )
+    expect(screen.getByText('Price not configured')).toBeVisible()
+    expect(screen.queryByText('Pricing by Group')).not.toBeInTheDocument()
+    expect(screen.queryByText('Tiered price table')).not.toBeInTheDocument()
+  }
+)
+it('formats token tiers with recharge conversion without rounding a small price to zero', () => {
+  render(
+    <DynamicPricingBreakdown
+      billingExpr='tier("base", p * 0.00002 + c * 6)'
+      taskPriceOptions={{
+        showRechargePrice: true,
+        priceRate: 1,
+        usdExchangeRate: 2,
+      }}
+    />
+  )
+  expect(screen.getAllByText('$0.00001').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('$3').length).toBeGreaterThan(0)
+})
+// APIDUO:plaza-pricing:END

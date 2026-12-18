@@ -63,6 +63,9 @@ import {
   type ModelFormValues,
 } from '../../lib/model-form'
 import type { Model } from '../../types'
+// APIDUO:plaza-catalog:BEGIN
+import { invalidateVendorData } from '../../vendor-api'
+// APIDUO:plaza-catalog:END
 import { ModelConnections } from '../model-connections'
 // APIDUO:catalog-fields:BEGIN
 import { ModelCatalogFields } from './model-catalog-fields'
@@ -193,11 +196,9 @@ export function ModelMutateDrawer(props: {
           response.data
         )
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: modelsQueryKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['pricing'] }),
-        queryClient.invalidateQueries({ queryKey: vendorsQueryKeys.all }),
-      ])
+      // APIDUO:plaza-catalog:BEGIN
+      await invalidateVendorData(queryClient)
+      // APIDUO:plaza-catalog:END
       toast.success(t('Model metadata saved'))
       if (!pricingDirty) props.onOpenChange(false)
     },

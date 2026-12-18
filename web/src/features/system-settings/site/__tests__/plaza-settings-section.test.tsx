@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { updateSystemOptionsBatch } from '@/features/system-settings/api-apiduo-batch'
+import { api } from '@/lib/api'
 
 import { PlazaSettingsSection } from '../plaza-settings-section'
 
@@ -40,6 +42,7 @@ function lastOptions() {
 }
 
 beforeEach(() => {
+  vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
   vi.mocked(updateSystemOptionsBatch).mockClear()
   vi.mocked(updateSystemOptionsBatch).mockResolvedValue({
     success: true,
@@ -174,12 +177,21 @@ describe('PlazaSettingsSection scenes', () => {
     await user.click(switches[0])
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
 
-    await waitFor(() => {
-      expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(1)
-    })
-    const options = lastOptions()
-    expect(Object.keys(options)).toEqual(['console_setting.plaza_scenes'])
-    const saved = JSON.parse(options['console_setting.plaza_scenes'])
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/models/scenes',
+        expect.objectContaining({
+          scenes: expect.any(Array),
+          order: expect.any(Array),
+        })
+      )
+    )
+    expect(updateSystemOptionsBatch).not.toHaveBeenCalled()
+    const saved = vi.mocked(api.put).mock.calls[0][1] as {
+      scenes: unknown[]
+      order: string[]
+    }
+    expect(saved.order).toContain('all')
     expect(saved.scenes).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: 'all', enabled: false }),
@@ -189,7 +201,7 @@ describe('PlazaSettingsSection scenes', () => {
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 
-  it('saves banner edits and scene edits together in one batch', async () => {
+  it('saves banner edits and scene edits through their separate endpoints', async () => {
     const user = userEvent.setup()
     renderSection()
 
@@ -209,12 +221,70 @@ describe('PlazaSettingsSection scenes', () => {
       'https://cdn.example.com/dark.webp'
     )
     expect(options).not.toHaveProperty('console_setting.plaza_banner_light')
-    const saved = JSON.parse(options['console_setting.plaza_scenes'])
+    expect(Object.keys(options)).toEqual(['console_setting.plaza_banner_dark'])
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/models/scenes',
+        expect.anything()
+      )
+    )
+    const saved = vi.mocked(api.put).mock.calls[0][1] as { scenes: unknown[] }
     expect(saved.scenes).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: 'all', enabled: false }),
       ])
     )
+  })
+
+  it('retains edits made while the scene request is pending and sends them on the next save', async () => {
+    const user = userEvent.setup()
+    let finish!: () => void
+    vi.mocked(api.put).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { success: true } })
+        })
+    )
+    renderSection()
+    const switches = screen.getAllByRole('switch', { name: 'Show scene' })
+    await user.click(switches[0])
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(
+      await screen.findByRole('button', { name: 'Saving...' })
+    ).toBeDisabled()
+    await user.click(switches[1])
+    finish()
+    const save = await screen.findByRole('button', { name: 'Save Changes' })
+    expect(switches[1]).not.toBeChecked()
+    expect(save).toBeEnabled()
+    await user.click(save)
+    expect(api.put).toHaveBeenLastCalledWith(
+      '/api/models/scenes',
+      expect.objectContaining({
+        scenes: [
+          expect.objectContaining({ enabled: false }),
+          expect.objectContaining({ enabled: false }),
+        ],
+      })
+    )
+  })
+  it('reports a rejected replacement and allows retry without losing the draft', async () => {
+    const user = userEvent.setup()
+    const error = vi.spyOn(toast, 'error')
+    vi.mocked(api.put).mockResolvedValueOnce({
+      data: { success: false, message: 'Scene save failed' },
+    })
+    renderSection()
+    await user.click(screen.getAllByRole('switch', { name: 'Show scene' })[0])
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(error).toHaveBeenCalled())
+    const retry = await screen.findByRole('button', { name: 'Save Changes' })
+    expect(retry).toBeEnabled()
+    await user.click(retry)
+    await waitFor(() =>
+      expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+    )
+    expect(api.put).toHaveBeenCalledTimes(2)
   })
 
   it('blocks saving while a custom scene is invalid', async () => {
@@ -229,4 +299,45 @@ describe('PlazaSettingsSection scenes', () => {
     ).toBeGreaterThan(0)
     expect(updateSystemOptionsBatch).not.toHaveBeenCalled()
   })
+})
+
+it('retries just the banner after saving scenes if the options request fails', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateSystemOptionsBatch).mockRejectedValueOnce(
+    new Error('Banner save failed')
+  )
+  renderSection({ light: 'https://example.com/light.webp' })
+  await user.clear(screen.getByLabelText('Light background image URL'))
+  await user.click(screen.getAllByRole('switch', { name: 'Show scene' })[0])
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(1))
+  const retry = await screen.findByRole('button', { name: 'Save Changes' })
+  await user.click(retry)
+  await waitFor(() =>
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+  )
+  expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(2)
+  expect(api.put).toHaveBeenCalledTimes(1)
+})
+
+it('preserves banner input typed while the banner request is pending', async () => {
+  const user = userEvent.setup()
+  let finish!: () => void
+  vi.mocked(updateSystemOptionsBatch).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ success: true })
+      })
+  )
+  renderSection({ light: 'https://example.com/light' })
+  const light = screen.getByLabelText('Light background image URL')
+  await user.type(light, '-saved')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await screen.findByRole('button', { name: 'Saving...' })
+  await user.type(light, '-local')
+  finish()
+  expect(
+    await screen.findByRole('button', { name: 'Save Changes' })
+  ).toBeEnabled()
+  expect(light).toHaveValue('https://example.com/light-saved-local')
 })

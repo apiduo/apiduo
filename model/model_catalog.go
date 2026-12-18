@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 // ModelCatalogEntry is one row of the public model catalog.
@@ -285,48 +286,49 @@ type ModelBackfillResult struct {
 	Skipped int `json:"skipped"`
 }
 
-// BackfillModelMeta creates the empty metadata rows the console needs to edit.
-//
-// A model served by a channel but absent from the models table is invisible in
-// the console, so operators cannot fill its description. This inserts the
-// missing rows and only the missing ones: existing rows — including soft
-// deleted ones, which still hold the unique key — are never touched.
+// BackfillModelMeta preserves active name rules and reserves soft-deleted names.
 func BackfillModelMeta(names []string) (*ModelBackfillResult, error) {
 	result := &ModelBackfillResult{}
 	if len(names) == 0 {
 		return result, nil
 	}
-
-	var existing []string
-	if err := DB.Model(&Model{}).Unscoped().Pluck("model_name", &existing).Error; err != nil {
-		return nil, err
-	}
-	known := make(map[string]struct{}, len(existing))
-	for _, name := range existing {
-		known[name] = struct{}{}
-	}
-
-	now := common.GetTimestamp()
-	pending := make([]Model, 0, len(names))
-	for _, name := range names {
-		if _, ok := known[name]; ok {
-			result.Skipped++
-			continue
+	err := metadataTransaction(func(tx *gorm.DB) error {
+		var records []Model
+		if err := tx.Unscoped().Select("model_name", "name_rule", "deleted_at").Order("models.id DESC").Find(&records).Error; err != nil {
+			return err
 		}
-		pending = append(pending, Model{
-			ModelName:    name,
-			Status:       1,
-			SyncOfficial: 1,
-			CreatedTime:  now,
-			UpdatedTime:  now,
-		})
-	}
-	if len(pending) == 0 {
-		return result, nil
-	}
-	if err := DB.CreateInBatches(pending, 50).Error; err != nil {
+		known := make(map[string]bool, len(records))
+		active := records[:0]
+		for _, record := range records {
+			known[record.ModelName] = true
+			if !record.DeletedAt.Valid {
+				active = append(active, record)
+			}
+		}
+		resolved := resolveModelMetadata(active, names)
+		now := common.GetTimestamp()
+		pending := make([]Model, 0, len(names))
+		for _, name := range names {
+			if known[name] || resolved[name] != nil {
+				result.Skipped++
+				continue
+			}
+			known[name] = true
+			pending = append(pending, Model{
+				ModelName: name, Status: 1, SyncOfficial: 1, CreatedTime: now, UpdatedTime: now,
+			})
+		}
+		result.Created = len(pending)
+		if result.Created == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(pending, 50).Error
+	})
+	if err != nil {
 		return nil, err
 	}
-	result.Created = len(pending)
+	if result.Created > 0 {
+		RefreshPricing()
+	}
 	return result, nil
 }

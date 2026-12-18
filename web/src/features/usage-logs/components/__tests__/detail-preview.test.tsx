@@ -9,6 +9,9 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+// APIDUO:plaza-pricing:BEGIN
+import { pricingQueryKey } from '@/features/pricing/hooks/use-pricing-data'
+// APIDUO:plaza-pricing:END
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
 import {
@@ -93,11 +96,13 @@ beforeEach(async () => {
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['status'], {}, { updatedAt: Date.now() + 60_000 })
+  // APIDUO:plaza-pricing:BEGIN
   client.setQueryData(
-    ['pricing'],
+    pricingQueryKey(),
     { data: [], vendors: [] },
     { updatedAt: Date.now() + 60_000 }
   )
+  // APIDUO:plaza-pricing:END
 })
 afterEach(() => {
   client.clear()
@@ -368,7 +373,8 @@ test.each([
 ])(
   'task expression $tier shows its recorded unit price',
   ({ expression, tier, expected }) => {
-    client.setQueryData(['pricing'], {
+    // APIDUO:plaza-pricing:BEGIN
+    client.setQueryData(pricingQueryKey(), {
       data: [
         {
           model_name: 'wan2.5-i2v-preview',
@@ -384,6 +390,7 @@ test.each([
       ],
       vendors: [],
     })
+    // APIDUO:plaza-pricing:END
     const preview = renderPreview({
       is_task: true,
       billing_mode: 'tiered_expr',
@@ -397,7 +404,8 @@ test.each([
 )
 
 test('task log prices use localized unit labels from pricing metadata', async () => {
-  client.setQueryData(['pricing'], {
+  // APIDUO:plaza-pricing:BEGIN
+  client.setQueryData(pricingQueryKey(), {
     data: [
       {
         model_name: 'wan2.5-i2v-preview',
@@ -412,6 +420,7 @@ test('task log prices use localized unit labels from pricing metadata', async ()
     ],
     vendors: [],
   })
+  // APIDUO:plaza-pricing:END
   const preview = renderPreview({
     is_task: true,
     billing_mode: 'tiered_expr',
@@ -426,7 +435,8 @@ test('task log prices use localized unit labels from pricing metadata', async ()
 })
 
 test('task log prices select the executing provider’s schema', () => {
-  client.setQueryData(['pricing'], {
+  // APIDUO:plaza-pricing:BEGIN
+  client.setQueryData(pricingQueryKey(), {
     data: [
       {
         model_name: 'wan2.5-i2v-preview',
@@ -449,6 +459,7 @@ test('task log prices select the executing provider’s schema', () => {
     ],
     vendors: [],
   })
+  // APIDUO:plaza-pricing:END
   const preview = renderPreview({
     is_task: true,
     billing_mode: 'tiered_expr',
@@ -465,7 +476,8 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
   'task pricing with %s preserves the saved tier without guessing prices',
   (scenario) => {
     if (scenario !== 'missing schema') {
-      client.setQueryData(['pricing'], {
+      // APIDUO:plaza-pricing:BEGIN
+      client.setQueryData(pricingQueryKey(), {
         data: [
           {
             model_name: 'wan2.5-i2v-preview',
@@ -474,6 +486,7 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
         ],
         vendors: [],
       })
+      // APIDUO:plaza-pricing:END
     }
     const expression =
       scenario === 'unsupported expression'

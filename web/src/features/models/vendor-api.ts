@@ -76,13 +76,15 @@ export function vendorErrorMessage(error: unknown): string {
   }
 }
 
+// APIDUO:plaza-catalog:BEGIN
 export async function invalidateVendorData(client: QueryClient) {
   await Promise.all(
-    ['vendors', 'models', 'pricing'].map((key) =>
+    ['vendors', 'models', 'pricing', 'model-catalog'].map((key) =>
       client.invalidateQueries({ queryKey: [key] })
     )
   )
 }
+// APIDUO:plaza-catalog:END
 
 export async function previewVendorOperation(
   operation: VendorOperation

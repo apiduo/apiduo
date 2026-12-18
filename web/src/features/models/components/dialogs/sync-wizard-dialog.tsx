@@ -31,6 +31,9 @@ import type {
   MetadataSyncSelection,
   SyncLocale,
 } from '../../types'
+// APIDUO:plaza-catalog:BEGIN
+import { invalidateVendorData } from '../../vendor-api'
+// APIDUO:plaza-catalog:END
 
 const FIELD_LABELS: Record<MetadataSyncField, string> = {
   description: 'Description',
@@ -111,11 +114,9 @@ export function SyncWizardDialog(props: {
       return response.data
     },
     onSuccess: async () => {
-      await Promise.all(
-        ['models', 'vendors', 'pricing'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] })
-        )
-      )
+      // APIDUO:plaza-catalog:BEGIN
+      await invalidateVendorData(queryClient)
+      // APIDUO:plaza-catalog:END
       setStep(3)
     },
     onError: (error) => handleServerError(error),

@@ -24,9 +24,7 @@ func GetModelCatalog(c *gin.Context) {
 	}
 	// 场景片随目录一起下发：它们是对这份数据的判读，分成两个请求只会让
 	// 首屏先画出一排错数字再跳一次。空配置时字段省略，前端只用内置场景。
-	scenes, sceneOrder := console_setting.ParsePlazaSceneSetting(
-		console_setting.GetConsoleSetting().PlazaScenes,
-	)
+	scenes, sceneOrder := model.CurrentPlazaSceneSetting()
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    catalog,

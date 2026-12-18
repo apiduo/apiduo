@@ -5,8 +5,9 @@ import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { requireServerSuccess } from '@/lib/server-error-message'
-
 // APIDUO:plaza:BEGIN
+import { useAuthStore } from '@/stores/auth-store'
+
 import { getModelCatalog, getModelUsage, getPricing } from '../api'
 // APIDUO:plaza:END
 // APIDUO:async-usage:BEGIN
@@ -14,36 +15,42 @@ import { resolveUsageSchema } from '../lib/async-usage'
 // APIDUO:async-usage:END
 
 // APIDUO:plaza:BEGIN
-/**
- * Pricing is a public read, so the plaza starts it beside the auth bootstrap
- * instead of waiting for the session to settle. The page's own query adopts
- * this cache entry, which means one request either way.
- */
-export const pricingQueryOptions = queryOptions({
-  queryKey: ['pricing'],
-  queryFn: async () => requireServerSuccess(await getPricing()),
-  staleTime: 5 * 60 * 1000,
-})
+export function pricingQueryKey(
+  sid = useAuthStore.getState().auth.session?.sid ?? 'anonymous'
+) {
+  return ['pricing', sid] as const
+}
+
+export function pricingQueryOptions(sid?: string) {
+  return queryOptions({
+    queryKey: pricingQueryKey(sid),
+    queryFn: async () => requireServerSuccess(await getPricing()),
+    staleTime: 5 * 60 * 1000,
+  })
+}
 
 // APIDUO:plaza:END
 export function usePricingData(enabled = true) {
   const { status } = useStatus()
+  // APIDUO:plaza:BEGIN
+  const sid = useAuthStore((state) => state.auth.session?.sid ?? 'anonymous')
+  // APIDUO:plaza:END
 
   const { data, isLoading, error, refetch } = useQuery({
     // APIDUO:plaza:BEGIN
-    ...pricingQueryOptions,
+    ...pricingQueryOptions(sid),
     // APIDUO:plaza:END
-// APIDUO:plaza:BEGIN
+    // APIDUO:plaza:BEGIN
     enabled,
   })
-// APIDUO:plaza:END
+  // APIDUO:plaza:END
 
   // APIDUO:plaza:BEGIN
   // The catalog is an enhancement, not a dependency: a disabled square or a
   // failing metadata table must not blank the pricing page. Failures fall back
   // to the fields pricing already carries.
   const { data: catalog } = useQuery({
-    queryKey: ['model-catalog'],
+    queryKey: ['model-catalog', sid],
     queryFn: async () => requireServerSuccess(await getModelCatalog()),
     staleTime: 5 * 60 * 1000,
     enabled,
@@ -53,7 +60,7 @@ export function usePricingData(enabled = true) {
   })
   // 热度是可选的：日志库为空或聚合失败时，页面照常按默认排序，只是没有「按热度」。
   const { data: usage } = useQuery({
-    queryKey: ['model-usage'],
+    queryKey: ['model-usage', sid],
     queryFn: async () => requireServerSuccess(await getModelUsage()).data,
     staleTime: 10 * 60 * 1000,
     enabled,
@@ -153,7 +160,7 @@ export function usePricingData(enabled = true) {
             group_ratio: data.group_ratio,
             // APIDUO:plaza:END
             // APIDUO:discount:BEGIN
-            user_discount_ratios: data.user_discount_ratios,
+            user_discount_ratios: data.user_discount_ratios ?? undefined,
             // APIDUO:discount:END
             // APIDUO:plaza:BEGIN
             description: meta?.description || model.description,
@@ -185,14 +192,14 @@ export function usePricingData(enabled = true) {
 
   return {
     models,
-// APIDUO:plaza:BEGIN
+    // APIDUO:plaza:BEGIN
     /** 运营自定义的场景片；没配置时是空数组，前端只用内置场景。 */
     catalogScenes: catalog?.scenes ?? [],
     /** 显式展示顺序（含内置场景）；没配过就是空数组。 */
     catalogSceneOrder: catalog?.scene_order ?? [],
     /** 顶部横幅自定义背景图；为空时 hero 用内置极光背景。 */
     plazaBanner: catalog?.plaza_banner,
-// APIDUO:plaza:END
+    // APIDUO:plaza:END
     vendors: data?.vendors ?? [],
     groupRatio: data?.group_ratio ?? {},
     usableGroup: data?.usable_group ?? {},

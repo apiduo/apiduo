@@ -474,6 +474,9 @@ func SetApiRouter(router *gin.Engine) {
 			// 广场场景片（chips）的 agent 管理面。静态段放 ":id" 之前；
 			// 存的还是 console_setting.plaza_scenes，控制台与 /api/models 同源。
 			modelsRoute.GET("/scenes", controller.GetPlazaScenes)
+			// APIDUO:plaza-scenes-replace-route:BEGIN
+			modelsRoute.PUT("/scenes", controller.ReplacePlazaScenes)
+			// APIDUO:plaza-scenes-replace-route:END
 			modelsRoute.GET("/scenes/schema", controller.GetPlazaSceneSchema)
 			modelsRoute.POST("/scenes", controller.CreatePlazaScene)
 			modelsRoute.POST("/scenes/batch", controller.BatchPatchPlazaScenes)

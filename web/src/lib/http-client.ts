@@ -43,7 +43,12 @@ const originalGet = api.get.bind(api)
 api.get = ((url: string, config: ApiRequestConfig = {}) => {
   if (config.disableDuplicate) return originalGet(url, config)
 
-  const params = config.params ? JSON.stringify(config.params) : '{}'
+  // APIDUO:http-dedupe:BEGIN
+  const params =
+    config.params instanceof URLSearchParams
+      ? config.params.toString()
+      : JSON.stringify(config.params ?? {})
+  // APIDUO:http-dedupe:END
   const sessionSID = useAuthStore.getState().auth.session?.sid || 'anonymous'
   const key = `${sessionSID}:${url}?${params}`
   const existingRequest = inFlightGet.get(key)
