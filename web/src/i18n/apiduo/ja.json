@@ -940,6 +940,9 @@
     "The coding group ratio is missing.": "coding グループの倍率が未設定です。",
     "No Coding Plans are on sale.": "販売中の Coding Plan がありません。",
     "No Coding channels are configured.": "Coding チャネルが未設定です。",
-    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "管理者がブラウザーセッションで決済コンプライアンスを確認する必要があります。PAT では確認できません。"
+    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "管理者がブラウザーセッションで決済コンプライアンスを確認する必要があります。PAT では確認できません。",
+    "Copy {{name}}": "{{name}} をコピー",
+    "Copy all prefixes": "すべての接頭辞をコピー",
+    "Clear all prefixes": "すべての接頭辞をクリア"
   }
 }

@@ -82,6 +82,12 @@ describe('coding plan draft helpers', () => {
     ).toEqual(['claude-sonnet-*', 'codex*'])
   })
 
+  it('normalizes mixed paste separators while preserving wildcard order', () => {
+    expect(parseModelPrefixes(' A*,b\uFF0CC;d\uFF1BE f\tg\r\na*,, B ')).toEqual(
+      ['a*', 'b', 'c', 'd', 'e', 'f', 'g']
+    )
+  })
+
   it('treats whitespace and duplicate prefixes as not dirty', () => {
     const base = draftFromPlan(plan())
     const edited = {

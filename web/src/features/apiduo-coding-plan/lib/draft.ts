@@ -145,7 +145,7 @@ export function draftFromPlan(plan: CodingPlanView): CodingPlanDraft {
 export function parseModelPrefixes(text: string): string[] {
   const seen = new Set<string>()
   const prefixes: string[] = []
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/[\s,\uFF0C;\uFF1B]+/)) {
     const normalized = line.trim().toLowerCase()
     if (!normalized || seen.has(normalized)) continue
     seen.add(normalized)

@@ -937,6 +937,9 @@
     "The coding group ratio is missing.": "Le coefficient du groupe coding est manquant.",
     "No Coding Plans are on sale.": "Aucun forfait Coding Plan n’est en vente.",
     "No Coding channels are configured.": "Aucun canal Coding n’est configuré.",
-    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "Un administrateur doit confirmer la conformité des paiements dans une session de navigateur. Un PAT ne suffit pas."
+    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "Un administrateur doit confirmer la conformité des paiements dans une session de navigateur. Un PAT ne suffit pas.",
+    "Copy {{name}}": "Copier {{name}}",
+    "Copy all prefixes": "Copier tous les préfixes",
+    "Clear all prefixes": "Effacer tous les préfixes"
   }
 }

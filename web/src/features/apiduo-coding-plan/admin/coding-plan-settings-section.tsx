@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, RotateCcw, Save, X } from 'lucide-react'
+import { Copy, Plus, RotateCcw, Save, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, parseQuotaFromDollars } from '@/lib/format'
@@ -188,6 +189,7 @@ type PlanDraftEntry = {
 export function CodingPlanSettingsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const { copyToClipboard } = useCopyToClipboard()
   const { currency: siteCurrency } = useSystemConfig()
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
@@ -1288,6 +1290,36 @@ export function CodingPlanSettingsSection() {
                 <Label htmlFor='coding-plan-prefixes'>
                   {t('Model prefix allowlist')}
                 </Label>
+                <div className='flex flex-wrap gap-2'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={!matchedModels.length}
+                    onClick={() => copyToClipboard(matchedModels.join('\n'))}
+                  >
+                    {t('Copy all models')}
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={!activePrefixes.length}
+                    onClick={() => copyToClipboard(activePrefixes.join('\n'))}
+                  >
+                    {t('Copy all prefixes')}
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    className='text-destructive'
+                    size='sm'
+                    disabled={!activePrefixes.length}
+                    onClick={() => patchDraft({ prefixesText: '' })}
+                  >
+                    {t('Clear all prefixes')}
+                  </Button>
+                </div>
                 {activePrefixes.length > 0 ? (
                   <div className='flex flex-wrap gap-1.5'>
                     {activePrefixes.map((prefix) => (
@@ -1295,7 +1327,16 @@ export function CodingPlanSettingsSection() {
                         key={prefix}
                         className='bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs'
                       >
-                        <span className='truncate'>{prefix}</span>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          title={t('Click to copy')}
+                          aria-label={t('Copy {{name}}', { name: prefix })}
+                          onClick={() => copyToClipboard(prefix)}
+                          className='h-auto min-w-0 p-0 font-mono text-xs hover:underline'
+                        >
+                          <span className='truncate'>{prefix}</span>
+                        </Button>
                         <button
                           type='button'
                           aria-label={t('Remove {{name}}', { name: prefix })}
@@ -1343,12 +1384,17 @@ export function CodingPlanSettingsSection() {
                     {matchedModels.length > 0 ? (
                       <div className='flex flex-wrap gap-1.5'>
                         {matchedModels.map((name) => (
-                          <span
+                          <Button
                             key={name}
-                            className='bg-primary/10 text-primary rounded-md px-2 py-0.5 font-mono text-xs'
+                            type='button'
+                            variant='ghost'
+                            title={t('Click to copy')}
+                            aria-label={t('Copy {{name}}', { name })}
+                            onClick={() => copyToClipboard(name)}
+                            className='bg-primary/10 text-primary hover:bg-primary/20 h-auto max-w-full rounded-md px-2 py-0.5 font-mono text-xs'
                           >
-                            {name}
-                          </span>
+                            <span className='truncate'>{name}</span>
+                          </Button>
                         ))}
                       </div>
                     ) : (
@@ -1382,14 +1428,29 @@ export function CodingPlanSettingsSection() {
                     />
                     <div className='flex max-h-40 flex-wrap gap-1.5 overflow-y-auto'>
                       {addableModels.map((name) => (
-                        <button
+                        <span
                           key={name}
-                          type='button'
-                          className='bg-background hover:bg-muted rounded-md border px-2 py-0.5 font-mono text-xs'
-                          onClick={() => addModelPrefix(name)}
+                          className='bg-background inline-flex max-w-full rounded-md border'
                         >
-                          {name}
-                        </button>
+                          <Button
+                            variant='ghost'
+                            type='button'
+                            className='h-auto min-w-0 px-2 py-0.5 font-mono text-xs'
+                            onClick={() => addModelPrefix(name)}
+                          >
+                            <span className='truncate'>{name}</span>
+                          </Button>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            title={t('Click to copy')}
+                            aria-label={t('Copy {{name}}', { name })}
+                            onClick={() => copyToClipboard(name)}
+                            className='size-6 shrink-0'
+                          >
+                            <Copy className='size-3' />
+                          </Button>
+                        </span>
                       ))}
                       {addableModels.length === 0 ? (
                         <span className='text-muted-foreground text-xs'>

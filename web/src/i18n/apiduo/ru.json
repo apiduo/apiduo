@@ -938,6 +938,9 @@
     "The coding group ratio is missing.": "Не задан коэффициент группы coding.",
     "No Coding Plans are on sale.": "Нет тарифов Coding Plan в продаже.",
     "No Coding channels are configured.": "Каналы Coding не настроены.",
-    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "Администратор должен подтвердить соответствие платёжным требованиям в браузере. PAT для этого не подходит."
+    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "Администратор должен подтвердить соответствие платёжным требованиям в браузере. PAT для этого не подходит.",
+    "Copy {{name}}": "Копировать {{name}}",
+    "Copy all prefixes": "Скопировать все префиксы",
+    "Clear all prefixes": "Очистить все префиксы"
   }
 }

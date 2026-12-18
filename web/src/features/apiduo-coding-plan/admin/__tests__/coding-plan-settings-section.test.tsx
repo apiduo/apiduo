@@ -689,6 +689,41 @@ describe('CodingPlanSettingsSection', () => {
     expect(screen.getByText('No models left to add.')).toBeInTheDocument()
   })
 
+  it('keeps copying independent from adding, removing and clearing prefixes', async () => {
+    const user = userEvent.setup()
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined)
+    renderSection(
+      makePayload({ model_options: ['claude-sonnet-4-5', 'gpt-5-codex'] })
+    )
+    const field = await screen.findByLabelText('Model prefix allowlist')
+    const button = (name: string) => screen.getByRole('button', { name })
+    await user.click(screen.getByText('claude-sonnet-4-5'))
+    await user.click(button('Copy gpt-5-codex'))
+    await user.click(screen.getByText('claude-sonnet-*'))
+    expect(field).toHaveValue('claude-sonnet-*\ncodex*')
+    await user.click(button('gpt-5-codex'))
+    expect(field).toHaveValue('claude-sonnet-*\ncodex*\ngpt-5-codex')
+    await user.click(button('Copy all models'))
+    await user.click(button('Copy all prefixes'))
+    await user.click(button('Remove codex*'))
+    expect(field).toHaveValue('claude-sonnet-*\ngpt-5-codex')
+    await user.click(button('Clear all prefixes'))
+    expect(field).toHaveValue('')
+    expect(button('Copy all models')).toBeDisabled()
+    expect(button('Copy all prefixes')).toBeDisabled()
+    expect(button('Clear all prefixes')).toBeDisabled()
+    expect(write.mock.calls).toEqual([
+      ['claude-sonnet-4-5'],
+      ['gpt-5-codex'],
+      ['claude-sonnet-*'],
+      ['claude-sonnet-4-5\ngpt-5-codex'],
+      ['claude-sonnet-*\ncodex*\ngpt-5-codex'],
+    ])
+    write.mockRestore()
+  })
+
   it('previews the models matched from the allowlist against the site catalog', async () => {
     const user = userEvent.setup()
     renderSection(

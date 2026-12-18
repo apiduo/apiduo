@@ -938,6 +938,9 @@
     "The coding group ratio is missing.": "Thiếu hệ số nhóm coding.",
     "No Coding Plans are on sale.": "Không có gói Coding Plan đang bán.",
     "No Coding channels are configured.": "Chưa cấu hình kênh Coding.",
-    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "Quản trị viên phải xác nhận tuân thủ thanh toán trong phiên trình duyệt. PAT không thể xác nhận thay."
+    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "Quản trị viên phải xác nhận tuân thủ thanh toán trong phiên trình duyệt. PAT không thể xác nhận thay.",
+    "Copy {{name}}": "Sao chép {{name}}",
+    "Copy all prefixes": "Sao chép tất cả tiền tố",
+    "Clear all prefixes": "Xóa tất cả tiền tố"
   }
 }

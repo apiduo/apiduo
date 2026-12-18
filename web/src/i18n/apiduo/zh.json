@@ -990,6 +990,9 @@
     "The coding group ratio is missing.": "缺少 coding 分组倍率。",
     "No Coding Plans are on sale.": "没有在售的 Coding Plan。",
     "No Coding channels are configured.": "未配置 Coding 渠道。",
-    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "需管理员在浏览器会话中完成支付合规确认，PAT 不能代确认。"
+    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "需管理员在浏览器会话中完成支付合规确认，PAT 不能代确认。",
+    "Copy {{name}}": "复制 {{name}}",
+    "Copy all prefixes": "复制全部前缀",
+    "Clear all prefixes": "清除全部前缀"
   }
 }

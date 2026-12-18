@@ -930,6 +930,9 @@
     "The coding group ratio is missing.": "The coding group ratio is missing.",
     "No Coding Plans are on sale.": "No Coding Plans are on sale.",
     "No Coding channels are configured.": "No Coding channels are configured.",
-    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it."
+    "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.": "An administrator must confirm payment compliance in a browser session. PATs cannot confirm it.",
+    "Copy {{name}}": "Copy {{name}}",
+    "Copy all prefixes": "Copy all prefixes",
+    "Clear all prefixes": "Clear all prefixes"
   }
 }
