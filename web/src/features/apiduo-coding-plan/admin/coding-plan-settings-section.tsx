@@ -166,6 +166,7 @@ function WindowDurationField(props: {
   value: string
   unit: string
   errors?: string[]
+  unitErrors?: string[]
   invalid?: boolean
   describedBy?: string
   onChange: (value: string, unit: string) => void
@@ -173,6 +174,7 @@ function WindowDurationField(props: {
   const { t } = useTranslation()
   const valueId = `${props.idPrefix}-value`
   const errorId = `${valueId}-error`
+  const unitErrorId = `${valueId}-unit-error`
   const describedBy =
     [props.errors?.length ? errorId : null, props.describedBy]
       .filter(Boolean)
@@ -191,10 +193,8 @@ function WindowDurationField(props: {
           onChange={(event) => props.onChange(event.target.value, props.unit)}
         />
         <NativeSelect
-          aria-invalid={
-            !!props.errors?.length && parseDraftNumber(props.value) !== null
-          }
-          aria-describedby={describedBy}
+          aria-invalid={!!props.unitErrors?.length}
+          aria-describedby={props.unitErrors?.length ? unitErrorId : undefined}
           aria-label={`${props.label} unit`}
           value={props.unit}
           onChange={(event) => props.onChange(props.value, event.target.value)}
@@ -207,6 +207,7 @@ function WindowDurationField(props: {
         </NativeSelect>
       </div>
       <FieldErrors id={errorId} errors={props.errors} />
+      <FieldErrors id={unitErrorId} errors={props.unitErrors} />
     </div>
   )
 }
@@ -434,6 +435,17 @@ export function CodingPlanSettingsSection() {
   const blocked = issues.length > 0
   const fieldErrors = (field: CodingPlanDraftField) =>
     issues.filter((issue) => issue.field === field).map((issue) => t(issue.key))
+  const windowDurationErrors = (
+    field: 'shortWindowDuration' | 'longWindowDuration',
+    forUnit: boolean
+  ) =>
+    issues
+      .filter(
+        (issue) =>
+          issue.field === field &&
+          (issue.key === 'Invalid window duration unit') === forUnit
+      )
+      .map((issue) => t(issue.key))
   const invalid = (field: CodingPlanDraftField) =>
     issues.some((issue) => issue.field === field)
 
@@ -1612,7 +1624,8 @@ export function CodingPlanSettingsSection() {
                   label={t('Short window duration')}
                   value={draft.shortWindowValue}
                   unit={draft.shortWindowUnit}
-                  errors={fieldErrors('shortWindowDuration')}
+                  errors={windowDurationErrors('shortWindowDuration', false)}
+                  unitErrors={windowDurationErrors('shortWindowDuration', true)}
                   invalid={invalid('windowDuration')}
                   describedBy={
                     invalid('windowDuration')
@@ -1631,7 +1644,8 @@ export function CodingPlanSettingsSection() {
                   label={t('Long window duration')}
                   value={draft.longWindowValue}
                   unit={draft.longWindowUnit}
-                  errors={fieldErrors('longWindowDuration')}
+                  errors={windowDurationErrors('longWindowDuration', false)}
+                  unitErrors={windowDurationErrors('longWindowDuration', true)}
                   invalid={invalid('windowDuration')}
                   describedBy={
                     invalid('windowDuration')

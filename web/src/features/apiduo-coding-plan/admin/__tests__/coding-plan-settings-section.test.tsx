@@ -1307,19 +1307,22 @@ it('shows the window ordering error by the window controls and blocks saving', a
   expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
 })
 
-it('marks only the short window value invalid when cleared', async () => {
-  const user = userEvent.setup()
-  renderSection()
-  const short = await screen.findByLabelText('Short window duration')
-  await user.clear(short)
-  const errorId = 'coding-plan-short-window-value-error'
-  expect(short).toHaveAttribute('aria-invalid', 'true')
-  expect(short).toHaveAttribute('aria-describedby', errorId)
-  expect(document.querySelector(`#${errorId}`)).toContainElement(
-    screen.getByRole('alert')
-  )
-  expect(screen.getByLabelText('Short window duration unit')).toHaveAttribute(
-    'aria-invalid',
-    'false'
-  )
-})
+it.each(['', '0'])(
+  'marks only the short window value invalid when set to "%s"',
+  async (value) => {
+    const user = userEvent.setup()
+    renderSection()
+    const short = await screen.findByLabelText('Short window duration')
+    await user.clear(short)
+    if (value) await user.type(short, value)
+    const errorId = 'coding-plan-short-window-value-error'
+    expect(short).toHaveAttribute('aria-invalid', 'true')
+    expect(short).toHaveAttribute('aria-describedby', errorId)
+    expect(document.querySelector(`#${errorId}`)).toContainElement(
+      screen.getByRole('alert')
+    )
+    const unit = screen.getByLabelText('Short window duration unit')
+    expect(unit).toHaveAttribute('aria-invalid', 'false')
+    expect(unit).not.toHaveAttribute('aria-describedby')
+  }
+)
