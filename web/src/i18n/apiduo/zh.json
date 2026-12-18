@@ -1055,6 +1055,14 @@
     "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "网关层按请求路径准入的白名单，不是模型筛选：令牌只能调用这里勾选的协议路径。修改只影响之后的购买，已购订阅保留购买时的快照；模型范围由下方模型白名单控制。",
     "Claude Code (Anthropic Messages)": "Claude Code（Anthropic Messages）",
     "Codex CLI (OpenAI Responses)": "Codex CLI（OpenAI Responses）",
-    "OpenAI-compatible tools (Chat Completions)": "OpenAI 兼容工具（Chat Completions）"
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI 兼容工具（Chat Completions）",
+    "Resolve the highlighted fields before saving.": "请先修正标红的字段再保存。",
+    "Sort order must be a non-negative whole number": "排序必须为非负整数",
+    "Delete plan": "删除套餐",
+    "Coding Plan deleted": "Coding Plan 已删除",
+    "Failed to delete plan": "删除套餐失败",
+    "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "仅未被订阅或订单引用的计划可以删除；过期订阅、失败或过期订单同样算作引用。若要保留历史，请改为下架。",
+    "Subscription plan has subscriptions or orders and cannot be deleted": "该计划已有订阅或订单引用，无法删除",
+    "Unsaved changes to this plan will be discarded.": "此套餐的未保存更改将一并丢弃。"
   }
 }

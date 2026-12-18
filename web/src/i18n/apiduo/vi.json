@@ -1003,6 +1003,14 @@
     "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Danh sách trắng theo đường dẫn ở tầng gateway, không phải bộ lọc mô hình: token chỉ gọi được các giao thức được chọn ở đây. Thay đổi chỉ áp dụng cho lượt mua mới; gói đăng ký hiện có giữ nguyên ảnh chụp lúc mua. Phạm vi mô hình do danh sách trắng mô hình bên dưới kiểm soát.",
     "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
     "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
-    "OpenAI-compatible tools (Chat Completions)": "Công cụ tương thích OpenAI (Chat Completions)"
+    "OpenAI-compatible tools (Chat Completions)": "Công cụ tương thích OpenAI (Chat Completions)",
+    "Resolve the highlighted fields before saving.": "Hãy sửa các trường được đánh dấu trước khi lưu.",
+    "Sort order must be a non-negative whole number": "Thứ tự sắp xếp phải là số nguyên không âm",
+    "Delete plan": "Xóa gói",
+    "Coding Plan deleted": "Đã xóa Coding Plan",
+    "Failed to delete plan": "Xóa gói thất bại",
+    "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "Chỉ có thể xóa gói không có lượt đăng ký hoặc đơn hàng. Lượt đăng ký đã hết hạn và đơn hàng thất bại hoặc hết hạn vẫn được tính. Hãy ngừng bán gói để giữ lại lịch sử.",
+    "Subscription plan has subscriptions or orders and cannot be deleted": "Không thể xóa gói vì đã có lượt đăng ký hoặc đơn hàng liên quan",
+    "Unsaved changes to this plan will be discarded.": "Các thay đổi chưa lưu của gói này sẽ bị hủy."
   }
 }

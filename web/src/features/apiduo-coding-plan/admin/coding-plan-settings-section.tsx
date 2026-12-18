@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, RotateCcw, Save } from 'lucide-react'
+import { Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -43,6 +43,7 @@ import {
   CODING_PLAN_READINESS_QUERY_KEY,
   getCodingPlanReadiness,
   createCodingPlanDraft,
+  deleteCodingPlan,
   getCodingPlanAdminConfig,
   updateCodingPlanAdmin,
   updateCodingPlanSettings,
@@ -59,8 +60,6 @@ import {
   FALLBACK_PROTOCOL_OPTIONS,
   MAX_MODEL_PREFIX_LENGTH,
   MAX_MODEL_PREFIXES,
-  MAX_RESET_LIMIT,
-  MAX_RPM_LIMIT,
   WINDOW_UNITS,
   buildUpdatePayload,
   draftFromPlan,
@@ -69,7 +68,10 @@ import {
   modelCoveredByPrefixes,
   parseModelPrefixes,
   serializeDraft,
-  validateCodingPlanDraft,
+  validateCodingPlanDraftFields,
+  draftNumber,
+  parseDraftNumber,
+  type CodingPlanDraftField,
   type CodingPlanDraft,
 } from '../lib/draft'
 import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
@@ -110,30 +112,50 @@ function currencySignature(value: CodingPlanCurrencySetting): string {
   return JSON.stringify(currencyPayload(value))
 }
 
+function FieldErrors({ errors, id }: { errors?: string[]; id?: string }) {
+  if (!errors?.length) return null
+  return (
+    <div id={id} className='space-y-0.5'>
+      {errors.map((message) => (
+        <p key={message} role='alert' className='text-destructive text-xs'>
+          {message}
+        </p>
+      ))}
+    </div>
+  )
+}
+
 function NumberField(props: {
   id: string
   label: string
-  value: number
-  min: number
-  max?: number
+  value: string
+  errors?: string[]
+  invalid?: boolean
+  describedBy?: string
   quotaField?: string
-  onChange: (value: number) => void
+  onChange: (value: string) => void
 }) {
+  const errorId = `${props.id}-error`
+  const describedBy =
+    [props.errors?.length ? errorId : null, props.describedBy]
+      .filter(Boolean)
+      .join(' ') || undefined
   return (
     <div className='space-y-1.5'>
       <Label htmlFor={props.id}>{props.label}</Label>
       <Input
         id={props.id}
-        type='number'
-        min={props.min}
-        max={props.max}
-        step='any'
+        type='text'
+        inputMode={props.quotaField ? 'decimal' : 'numeric'}
+        aria-invalid={props.invalid || !!props.errors?.length}
+        aria-describedby={describedBy}
         value={props.value}
-        onChange={(event) => props.onChange(Number(event.target.value))}
+        onChange={(event) => props.onChange(event.target.value)}
       />
       {props.quotaField && (
         <QuotaPreview field={props.quotaField} value={props.value} />
       )}
+      <FieldErrors id={errorId} errors={props.errors} />
     </div>
   )
 }
@@ -141,27 +163,38 @@ function NumberField(props: {
 function WindowDurationField(props: {
   idPrefix: string
   label: string
-  value: number
+  value: string
   unit: string
-  onChange: (value: number, unit: string) => void
+  errors?: string[]
+  invalid?: boolean
+  describedBy?: string
+  onChange: (value: string, unit: string) => void
 }) {
   const { t } = useTranslation()
   const valueId = `${props.idPrefix}-value`
+  const errorId = `${valueId}-error`
+  const describedBy =
+    [props.errors?.length ? errorId : null, props.describedBy]
+      .filter(Boolean)
+      .join(' ') || undefined
   return (
     <div className='space-y-1.5'>
       <Label htmlFor={valueId}>{props.label}</Label>
       <div className='flex gap-2'>
         <Input
           id={valueId}
-          type='number'
-          min={1}
-          step='any'
+          type='text'
+          inputMode='numeric'
+          aria-invalid={props.invalid || !!props.errors?.length}
+          aria-describedby={describedBy}
           value={props.value}
-          onChange={(event) =>
-            props.onChange(Number(event.target.value), props.unit)
-          }
+          onChange={(event) => props.onChange(event.target.value, props.unit)}
         />
         <NativeSelect
+          aria-invalid={
+            !!props.errors?.length && parseDraftNumber(props.value) !== null
+          }
+          aria-describedby={describedBy}
           aria-label={`${props.label} unit`}
           value={props.unit}
           onChange={(event) => props.onChange(props.value, event.target.value)}
@@ -173,6 +206,7 @@ function WindowDurationField(props: {
           ))}
         </NativeSelect>
       </div>
+      <FieldErrors id={errorId} errors={props.errors} />
     </div>
   )
 }
@@ -219,6 +253,7 @@ export function CodingPlanSettingsSection() {
   >({})
   const [confirmation, setConfirmation] = useState<{
     title: string
+    confirmText?: string
     impacts: string[]
     submit: () => void
   } | null>(null)
@@ -286,6 +321,38 @@ export function CodingPlanSettingsSection() {
     },
   })
 
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => deleteCodingPlan(id),
+    onSuccess: (_result, id) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                plans: current.plans.filter((plan) => plan.id !== id),
+              }
+            : current
+      )
+      setDrafts((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
+      setSelectedId((current) => (current === id ? null : current))
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_READINESS_QUERY_KEY,
+      })
+      toast.success(t('Coding Plan deleted'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to delete plan')),
+  })
+
+  const deletingActivePlan =
+    deleteMutation.isPending && deleteMutation.variables === activePlan?.id
   const savingActivePlan =
     saveMutation.isPending &&
     saveMutation.variables?.baseline.id === activePlan?.id
@@ -358,13 +425,17 @@ export function CodingPlanSettingsSection() {
     }
   }
   const hasCommonModels = savedCommonPrefixes.length > 0
-  const errors = draft
-    ? validateCodingPlanDraft(draft, {
+  const issues = draft
+    ? validateCodingPlanDraftFields(draft, {
         hasCommonModels,
         commonPrefixes: savedCommonPrefixes,
       })
     : []
-  const blocked = errors.length > 0
+  const blocked = issues.length > 0
+  const fieldErrors = (field: CodingPlanDraftField) =>
+    issues.filter((issue) => issue.field === field).map((issue) => t(issue.key))
+  const invalid = (field: CodingPlanDraftField) =>
+    issues.some((issue) => issue.field === field)
 
   const protocolOptions = useMemo(() => {
     const base =
@@ -623,7 +694,7 @@ export function CodingPlanSettingsSection() {
   })
 
   const patchDraft = (patch: Partial<CodingPlanDraft>) => {
-    if (!activePlan || !draft) return
+    if (deletingActivePlan || !activePlan || !draft) return
     const id = activePlan.id
     setDrafts((current) => {
       const previous = current[id]
@@ -640,7 +711,16 @@ export function CodingPlanSettingsSection() {
   }
 
   const handleSave = () => {
-    if (!entry || !dirty || blocked || stale || saveMutation.isPending) return
+    if (
+      !entry ||
+      !dirty ||
+      blocked ||
+      stale ||
+      saveMutation.isPending ||
+      deletingActivePlan
+    ) {
+      return
+    }
     const { baseline, value } = entry
     const impacts = []
     if (baseline.enabled && !value.enabled) {
@@ -700,6 +780,7 @@ export function CodingPlanSettingsSection() {
           if (!open) setConfirmation(null)
         }}
         title={confirmation?.title}
+        confirmText={confirmation?.confirmText}
         desc={
           <ul className='list-disc space-y-1 ps-5'>
             {confirmation?.impacts.map((impact) => (
@@ -1132,6 +1213,12 @@ export function CodingPlanSettingsSection() {
                   </Label>
                   <NativeSelect
                     id='coding-plan-duration-unit'
+                    aria-invalid={invalid('duration')}
+                    aria-describedby={
+                      invalid('duration')
+                        ? 'coding-plan-duration-error'
+                        : undefined
+                    }
                     value={draft.durationUnit}
                     onChange={(event) =>
                       patchDraft({ durationUnit: event.target.value })
@@ -1148,30 +1235,52 @@ export function CodingPlanSettingsSection() {
                   <NumberField
                     id='coding-plan-custom-seconds'
                     label={t('Custom (seconds)')}
+                    invalid={invalid('duration')}
+                    describedBy={
+                      invalid('duration')
+                        ? 'coding-plan-duration-error'
+                        : undefined
+                    }
                     value={draft.customSeconds}
-                    min={0}
                     onChange={(value) => patchDraft({ customSeconds: value })}
                   />
                 ) : (
                   <NumberField
                     id='coding-plan-duration-value'
                     label={t('Duration')}
+                    invalid={invalid('duration')}
+                    describedBy={
+                      invalid('duration')
+                        ? 'coding-plan-duration-error'
+                        : undefined
+                    }
                     value={draft.durationValue}
-                    min={0}
                     onChange={(value) => patchDraft({ durationValue: value })}
                   />
                 )}
               </div>
+              <FieldErrors
+                id='coding-plan-duration-error'
+                errors={fieldErrors('duration')}
+              />
 
               <div className='grid gap-4 sm:grid-cols-3'>
                 <div className='space-y-1.5'>
                   <Label htmlFor='coding-plan-title'>{t('Title')}</Label>
                   <Input
                     id='coding-plan-title'
+                    aria-invalid={invalid('title')}
+                    aria-describedby={
+                      invalid('title') ? 'coding-plan-title-error' : undefined
+                    }
                     value={draft.title}
                     onChange={(event) =>
                       patchDraft({ title: event.target.value })
                     }
+                  />
+                  <FieldErrors
+                    id='coding-plan-title-error'
+                    errors={fieldErrors('title')}
                   />
                 </div>
                 <div className='space-y-1.5'>
@@ -1180,13 +1289,17 @@ export function CodingPlanSettingsSection() {
                   </Label>
                   <Input
                     id='coding-plan-price'
-                    type='number'
-                    min={0}
-                    max={9999}
-                    step='0.01'
+                    aria-invalid={invalid('priceAmount')}
+                    aria-describedby={
+                      invalid('priceAmount')
+                        ? 'coding-plan-price-error'
+                        : undefined
+                    }
+                    type='text'
+                    inputMode='decimal'
                     value={draft.priceAmount}
                     onChange={(event) =>
-                      patchDraft({ priceAmount: Number(event.target.value) })
+                      patchDraft({ priceAmount: event.target.value })
                     }
                   />
                   <p className='text-muted-foreground text-xs'>
@@ -1204,6 +1317,10 @@ export function CodingPlanSettingsSection() {
                       </>
                     )}
                   </p>
+                  <FieldErrors
+                    id='coding-plan-price-error'
+                    errors={fieldErrors('priceAmount')}
+                  />
                 </div>
                 <div className='space-y-1.5'>
                   <Label htmlFor='coding-plan-total'>
@@ -1211,17 +1328,26 @@ export function CodingPlanSettingsSection() {
                   </Label>
                   <Input
                     id='coding-plan-total'
-                    type='number'
-                    min={0}
-                    step='any'
+                    aria-invalid={invalid('totalAmount')}
+                    aria-describedby={
+                      invalid('totalAmount')
+                        ? 'coding-plan-total-error'
+                        : undefined
+                    }
+                    type='text'
+                    inputMode='decimal'
                     value={draft.totalAmount}
                     onChange={(event) =>
-                      patchDraft({ totalAmount: Number(event.target.value) })
+                      patchDraft({ totalAmount: event.target.value })
                     }
                   />
                   <QuotaPreview
                     field='total_amount'
                     value={draft.totalAmount}
+                  />
+                  <FieldErrors
+                    id='coding-plan-total-error'
+                    errors={fieldErrors('totalAmount')}
                   />
                 </div>
               </div>
@@ -1242,9 +1368,19 @@ export function CodingPlanSettingsSection() {
                       'Wallet overflow is always disabled for Coding Plan: requests stop when quota is exhausted instead of falling back to wallet balance.'
                     )}
                   </p>
+                  <FieldErrors
+                    id='coding-plan-coding-enabled-error'
+                    errors={fieldErrors('codingEnabled')}
+                  />
                 </div>
                 <Switch
                   id='coding-plan-enabled'
+                  aria-invalid={invalid('codingEnabled')}
+                  aria-describedby={
+                    invalid('codingEnabled')
+                      ? 'coding-plan-coding-enabled-error'
+                      : undefined
+                  }
                   checked={draft.codingEnabled}
                   onCheckedChange={(checked) =>
                     patchDraft(
@@ -1264,24 +1400,34 @@ export function CodingPlanSettingsSection() {
                     </Label>
                     <Input
                       id='coding-plan-subtitle'
+                      aria-invalid={invalid('subtitle')}
+                      aria-describedby={
+                        invalid('subtitle')
+                          ? 'coding-plan-subtitle-error'
+                          : undefined
+                      }
                       value={draft.subtitle}
                       onChange={(event) =>
                         patchDraft({ subtitle: event.target.value })
                       }
+                    />
+                    <FieldErrors
+                      id='coding-plan-subtitle-error'
+                      errors={fieldErrors('subtitle')}
                     />
                   </div>
                   <NumberField
                     id='coding-plan-sort-order'
                     label={t('Sort order')}
                     value={draft.sortOrder}
-                    min={0}
+                    errors={fieldErrors('sortOrder')}
                     onChange={(value) => patchDraft({ sortOrder: value })}
                   />
                   <NumberField
                     id='coding-plan-max-purchase'
                     label={t('Max purchases per user')}
                     value={draft.maxPurchasePerUser}
-                    min={0}
+                    errors={fieldErrors('maxPurchasePerUser')}
                     onChange={(value) =>
                       patchDraft({ maxPurchasePerUser: value })
                     }
@@ -1381,6 +1527,12 @@ export function CodingPlanSettingsSection() {
                         className='flex items-center gap-2 text-sm'
                       >
                         <Checkbox
+                          aria-invalid={invalid('protocols')}
+                          aria-describedby={
+                            invalid('protocols')
+                              ? 'coding-plan-protocols-error'
+                              : undefined
+                          }
                           checked={checked}
                           onCheckedChange={(nextChecked) => {
                             const next = nextChecked
@@ -1415,6 +1567,10 @@ export function CodingPlanSettingsSection() {
                     )
                   })}
                 </div>
+                <FieldErrors
+                  id='coding-plan-protocols-error'
+                  errors={fieldErrors('protocols')}
+                />
               </div>
 
               <div className='space-y-2'>
@@ -1437,6 +1593,7 @@ export function CodingPlanSettingsSection() {
                   gridLabel={t('Extra model list')}
                   prefixFieldLabel={t('Model prefix allowlist')}
                   idPrefix='coding-plan'
+                  error={fieldErrors('prefixes').join(' ') || undefined}
                   matched={matchedModels}
                   summary={t(
                     'This plan includes {{total}} models (common {{common}}, extra {{extra}})',
@@ -1455,6 +1612,13 @@ export function CodingPlanSettingsSection() {
                   label={t('Short window duration')}
                   value={draft.shortWindowValue}
                   unit={draft.shortWindowUnit}
+                  errors={fieldErrors('shortWindowDuration')}
+                  invalid={invalid('windowDuration')}
+                  describedBy={
+                    invalid('windowDuration')
+                      ? 'coding-plan-window-duration-error'
+                      : undefined
+                  }
                   onChange={(value, unit) =>
                     patchDraft({
                       shortWindowValue: value,
@@ -1467,6 +1631,13 @@ export function CodingPlanSettingsSection() {
                   label={t('Long window duration')}
                   value={draft.longWindowValue}
                   unit={draft.longWindowUnit}
+                  errors={fieldErrors('longWindowDuration')}
+                  invalid={invalid('windowDuration')}
+                  describedBy={
+                    invalid('windowDuration')
+                      ? 'coding-plan-window-duration-error'
+                      : undefined
+                  }
                   onChange={(value, unit) =>
                     patchDraft({ longWindowValue: value, longWindowUnit: unit })
                   }
@@ -1475,22 +1646,42 @@ export function CodingPlanSettingsSection() {
                   id='coding-plan-window-5h'
                   quotaField='coding_window_5h_quota'
                   label={`${t('Short window quota')} (${formatCodingWindowDuration(draftShortWindowSeconds(draft), t)})`}
+                  invalid={invalid('windowQuota')}
+                  describedBy={
+                    invalid('windowQuota')
+                      ? 'coding-plan-window-quota-error'
+                      : undefined
+                  }
                   value={draft.window5hQuota}
-                  min={0}
+                  errors={fieldErrors('window5hQuota')}
                   onChange={(value) => patchDraft({ window5hQuota: value })}
                 />
                 <NumberField
                   id='coding-plan-window-week'
                   quotaField='coding_window_week_quota'
                   label={`${t('Long window quota')} (${formatCodingWindowDuration(draftLongWindowSeconds(draft), t)})`}
+                  invalid={invalid('windowQuota')}
+                  describedBy={
+                    invalid('windowQuota')
+                      ? 'coding-plan-window-quota-error'
+                      : undefined
+                  }
                   value={draft.windowWeekQuota}
-                  min={0}
+                  errors={fieldErrors('windowWeekQuota')}
                   onChange={(value) => patchDraft({ windowWeekQuota: value })}
                 />
               </div>
-              {parseQuotaFromDollars(draft.window5hQuota) > 0 &&
-                parseQuotaFromDollars(draft.window5hQuota) ===
-                  parseQuotaFromDollars(draft.windowWeekQuota) && (
+              <FieldErrors
+                id='coding-plan-window-duration-error'
+                errors={fieldErrors('windowDuration')}
+              />
+              <FieldErrors
+                id='coding-plan-window-quota-error'
+                errors={fieldErrors('windowQuota')}
+              />
+              {parseQuotaFromDollars(draftNumber(draft.window5hQuota)) > 0 &&
+                parseQuotaFromDollars(draftNumber(draft.window5hQuota)) ===
+                  parseQuotaFromDollars(draftNumber(draft.windowWeekQuota)) && (
                   <p className='text-muted-foreground text-xs'>
                     {t(
                       'No separate short window limit. The long window, total quota and other limits still apply.'
@@ -1503,30 +1694,28 @@ export function CodingPlanSettingsSection() {
                   id='coding-plan-concurrency'
                   label={t('Concurrency limit')}
                   value={draft.concurrencyLimit}
-                  min={0}
+                  errors={fieldErrors('concurrencyLimit')}
                   onChange={(value) => patchDraft({ concurrencyLimit: value })}
                 />
                 <NumberField
                   id='coding-plan-token-limit'
                   label={t('Token limit')}
                   value={draft.tokenLimit}
-                  min={0}
+                  errors={fieldErrors('tokenLimit')}
                   onChange={(value) => patchDraft({ tokenLimit: value })}
                 />
                 <NumberField
                   id='coding-plan-rpm-limit'
                   label={t('Rate limit (per minute)')}
                   value={draft.rpmLimit}
-                  min={0}
-                  max={MAX_RPM_LIMIT}
+                  errors={fieldErrors('rpmLimit')}
                   onChange={(value) => patchDraft({ rpmLimit: value })}
                 />
                 <NumberField
                   id='coding-plan-reset-limit'
                   label={t('Included resets')}
                   value={draft.resetLimit}
-                  min={0}
-                  max={MAX_RESET_LIMIT}
+                  errors={fieldErrors('resetLimit')}
                   onChange={(value) => patchDraft({ resetLimit: value })}
                 />
               </div>
@@ -1536,21 +1725,17 @@ export function CodingPlanSettingsSection() {
                 )}
               </p>
 
-              {errors.length > 0 && (
-                <ul className='text-destructive space-y-0.5 text-xs'>
-                  {errors.map((key) => (
-                    <li key={key}>· {t(key)}</li>
-                  ))}
-                </ul>
-              )}
-
               <div className='flex flex-wrap items-center gap-2 border-t pt-4'>
                 <Button
                   type='button'
                   size='sm'
                   onClick={handleSave}
                   disabled={
-                    !dirty || blocked || stale || saveMutation.isPending
+                    !dirty ||
+                    blocked ||
+                    stale ||
+                    saveMutation.isPending ||
+                    deletingActivePlan
                   }
                 >
                   <Save className='mr-1.5 size-3.5' />
@@ -1566,16 +1751,53 @@ export function CodingPlanSettingsSection() {
                       [activePlan.id]: undefined,
                     }))
                   }
-                  disabled={!dirty || saveMutation.isPending}
+                  disabled={
+                    !dirty || saveMutation.isPending || deletingActivePlan
+                  }
                 >
                   <RotateCcw className='mr-1.5 size-3.5' />
                   {t('Reset')}
                 </Button>
+                {blocked && (
+                  <span className='text-destructive text-xs'>
+                    {t('Resolve the highlighted fields before saving.')}
+                  </span>
+                )}
                 {dirty && (
                   <span className='text-muted-foreground text-xs'>
                     {t('Unsaved changes')}
                   </span>
                 )}
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='text-destructive ml-auto'
+                  disabled={deleteMutation.isPending || saveMutation.isPending}
+                  onClick={() =>
+                    setConfirmation({
+                      title: `#${activePlan.id} ${activePlan.title}`,
+                      confirmText: t('Delete'),
+                      impacts: [
+                        t('This action cannot be undone.'),
+                        t(
+                          'Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.'
+                        ),
+                        ...(dirty
+                          ? [
+                              t(
+                                'Unsaved changes to this plan will be discarded.'
+                              ),
+                            ]
+                          : []),
+                      ],
+                      submit: () => deleteMutation.mutate(activePlan.id),
+                    })
+                  }
+                >
+                  <Trash2 aria-hidden='true' />
+                  {t('Delete plan')}
+                </Button>
               </div>
             </article>
           ) : null}
@@ -1642,15 +1864,18 @@ function PlanStatus(props: { plan: CodingPlanView }) {
   )
 }
 
-function QuotaPreview(props: { field: string; value: number }) {
+function QuotaPreview(props: { field: string; value: string }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const value = parseDraftNumber(props.value)
   return (
     <p className='text-muted-foreground text-xs'>
       {t('Raw quota')}{' '}
       <code>
         {props.field} ={' '}
-        {formatNumber(parseQuotaFromDollars(props.value), locale)}
+        {value === null
+          ? '—'
+          : formatNumber(parseQuotaFromDollars(value), locale)}
       </code>
     </p>
   )

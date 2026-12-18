@@ -1005,6 +1005,14 @@
     "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "ゲートウェイがパスで許可するプロトコルのホワイトリストであり、モデルの絞り込みではありません。トークンはここで選択したプロトコルのみ呼び出せます。変更は新規購入のみに適用され、既存のサブスクリプションは購入時のスナップショットを保持します。モデルの範囲は下のモデルホワイトリストで制御します。",
     "Claude Code (Anthropic Messages)": "Claude Code（Anthropic Messages）",
     "Codex CLI (OpenAI Responses)": "Codex CLI（OpenAI Responses）",
-    "OpenAI-compatible tools (Chat Completions)": "OpenAI 互換ツール（Chat Completions）"
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI 互換ツール（Chat Completions）",
+    "Resolve the highlighted fields before saving.": "保存する前に強調表示された項目を修正してください。",
+    "Sort order must be a non-negative whole number": "並び順は非負の整数でなければなりません",
+    "Delete plan": "プランを削除",
+    "Coding Plan deleted": "Coding Plan を削除しました",
+    "Failed to delete plan": "プランの削除に失敗しました",
+    "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "サブスクリプションや注文に紐づいていないプランのみ削除できます。期限切れのサブスクリプションや、失敗または期限切れの注文も対象です。履歴を残すには、プランの販売を停止してください。",
+    "Subscription plan has subscriptions or orders and cannot be deleted": "このプランにはサブスクリプションまたは注文が紐づいているため、削除できません",
+    "Unsaved changes to this plan will be discarded.": "このプランの未保存の変更は破棄されます。"
   }
 }

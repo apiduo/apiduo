@@ -137,6 +137,14 @@ export async function updateCodingPlanAdmin(
   return requireServerSuccess(res.data).data as CodingPlanView
 }
 
+/** 删除从未被订阅或订单引用的计划（服务端最终裁定）。 */
+export async function deleteCodingPlan(id: number): Promise<{ id: number }> {
+  const res = await api.delete<ApiResponse<{ id: number }>>(
+    `/api/apiduo/admin/coding/plans/${id}`
+  )
+  return requireServerSuccess(res.data).data as { id: number }
+}
+
 /** 读取用户侧在售的 Coding Plan 档位（全局开关关闭或未确认支付合规时为空）。 */
 export async function getCodingPlanCatalog(): Promise<CodingPlanCatalogPayload> {
   const res = await api.get<ApiResponse<CodingPlanCatalogPayload>>(

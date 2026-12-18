@@ -1003,6 +1003,14 @@
     "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Белый список путей на уровне шлюза, а не фильтр моделей: токен может вызывать только отмеченные здесь протоколы. Изменения применяются только к новым покупкам; существующие подписки сохраняют снимок на момент покупки. Доступ к моделям настраивается в белом списке моделей ниже.",
     "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
     "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
-    "OpenAI-compatible tools (Chat Completions)": "OpenAI-совместимые инструменты (Chat Completions)"
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI-совместимые инструменты (Chat Completions)",
+    "Resolve the highlighted fields before saving.": "Исправьте выделенные поля перед сохранением.",
+    "Sort order must be a non-negative whole number": "Порядок сортировки должен быть целым неотрицательным числом",
+    "Delete plan": "Удалить план",
+    "Coding Plan deleted": "Coding Plan удалён",
+    "Failed to delete plan": "Не удалось удалить план",
+    "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "Удалить можно только планы без подписок и заказов. Истёкшие подписки, а также неудачные и просроченные заказы тоже учитываются. Чтобы сохранить историю, снимите план с продажи.",
+    "Subscription plan has subscriptions or orders and cannot be deleted": "План нельзя удалить, так как с ним связаны подписки или заказы",
+    "Unsaved changes to this plan will be discarded.": "Несохранённые изменения этого плана будут потеряны."
   }
 }

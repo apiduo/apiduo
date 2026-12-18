@@ -1002,6 +1002,14 @@
     "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Liste blanche de chemins appliquée par la passerelle, pas un filtre de modèles : un jeton ne peut appeler que les protocoles cochés ici. Les modifications ne s'appliquent qu'aux nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat. L'accès aux modèles est contrôlé par la liste blanche de modèles ci-dessous.",
     "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
     "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
-    "OpenAI-compatible tools (Chat Completions)": "Outils compatibles OpenAI (Chat Completions)"
+    "OpenAI-compatible tools (Chat Completions)": "Outils compatibles OpenAI (Chat Completions)",
+    "Resolve the highlighted fields before saving.": "Corrigez les champs signalés avant d’enregistrer.",
+    "Sort order must be a non-negative whole number": "L’ordre de tri doit être un entier positif ou nul",
+    "Delete plan": "Supprimer le forfait",
+    "Coding Plan deleted": "Coding Plan supprimé",
+    "Failed to delete plan": "Échec de la suppression du forfait",
+    "Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.": "Seuls les forfaits sans abonnement ni commande peuvent être supprimés. Les abonnements expirés et les commandes échouées ou expirées comptent aussi. Retirez le forfait de la vente pour conserver son historique.",
+    "Subscription plan has subscriptions or orders and cannot be deleted": "Ce forfait ne peut pas être supprimé, car il est associé à des abonnements ou à des commandes",
+    "Unsaved changes to this plan will be discarded.": "Les modifications non enregistrées de ce forfait seront perdues."
   }
 }

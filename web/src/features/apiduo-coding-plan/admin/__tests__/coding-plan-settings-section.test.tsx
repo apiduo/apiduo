@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CODING_PLAN_ADMIN_QUERY_KEY,
   createCodingPlanDraft,
+  deleteCodingPlan,
   getCodingPlanAdminConfig,
   getCodingPlanReadiness,
   updateCodingPlanAdmin,
@@ -37,6 +38,7 @@ vi.mock('../../api', async (importOriginal) => {
   return {
     ...actual,
     createCodingPlanDraft: vi.fn(),
+    deleteCodingPlan: vi.fn(),
     getCodingPlanAdminConfig: vi.fn(),
     getCodingPlanReadiness: vi.fn(),
     updateCodingPlanAdmin: vi.fn(),
@@ -123,27 +125,105 @@ beforeEach(() => {
       },
     })
   vi.mocked(createCodingPlanDraft).mockReset()
+  vi.mocked(deleteCodingPlan).mockReset()
   vi.mocked(getCodingPlanAdminConfig).mockReset()
   vi.mocked(updateCodingPlanAdmin).mockReset()
   vi.mocked(updateCodingPlanSettings).mockReset()
 })
 
 describe('CodingPlanSettingsSection', () => {
+  it('deletes the plan only after confirmation and selects the remaining plan', async () => {
+    const user = userEvent.setup()
+    const team = makePlan({ id: 2, title: 'Team' })
+    renderSection(makePayload({ plans: [makePlan(), team] }))
+    let resolveDelete!: (result: { id: number }) => void
+    vi.mocked(deleteCodingPlan).mockReturnValue(
+      new Promise((resolve) => {
+        resolveDelete = resolve
+      })
+    )
+
+    const deleteButton = await screen.findByRole('button', {
+      name: 'Delete plan',
+    })
+    await user.click(deleteButton)
+    const dialog = await screen.findByRole('alertdialog', { name: '#1 Pro' })
+    expect(
+      within(dialog).getByText('This action cannot be undone.')
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Only plans with no subscriptions or orders can be deleted. Expired subscriptions, failed or expired orders also count; take the plan off sale instead to keep history.'
+      )
+    ).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(deleteCodingPlan).not.toHaveBeenCalled()
+
+    vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
+      makePayload({ plans: [team] })
+    )
+    const price = screen.getByLabelText(/Purchase price/)
+    await user.type(price, '0')
+    await user.click(deleteButton)
+    const reopened = await screen.findByRole('alertdialog', { name: '#1 Pro' })
+    expect(
+      within(reopened).getByText(
+        'Unsaved changes to this plan will be discarded.'
+      )
+    ).toBeInTheDocument()
+    await user.click(within(reopened).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(deleteButton).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    await user.type(price, '1')
+    expect(price).toHaveValue('990')
+    resolveDelete({ id: 1 })
+
+    expect(
+      await screen.findByRole('heading', { name: '#2 Team' })
+    ).toBeInTheDocument()
+    expect(deleteCodingPlan).toHaveBeenCalledWith(1)
+    expect(
+      screen.queryByRole('button', { name: /#1 Pro/ })
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps a referenced plan in the editor and list when deletion is rejected', async () => {
+    const user = userEvent.setup()
+    const message =
+      'Subscription plan has subscriptions or orders and cannot be deleted'
+    vi.mocked(deleteCodingPlan).mockRejectedValue(
+      new Error(message, { cause: { message } })
+    )
+    renderSection()
+
+    await user.click(await screen.findByRole('button', { name: 'Delete plan' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '#1 Pro' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(deleteCodingPlan).toHaveBeenCalledWith(1))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Delete plan' })).toBeEnabled()
+    )
+    expect(screen.getByRole('heading', { name: '#1 Pro' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /#1 Pro/ })).toBeInTheDocument()
+  })
+
   it('shows the selected plan fields from the server', async () => {
     renderSection()
 
     expect(await screen.findByDisplayValue('Pro')).toBeInTheDocument()
-    expect(screen.getByLabelText(/Purchase price/)).toHaveValue(99)
-    expect(screen.getByLabelText('Monthly quota')).toHaveValue(120)
-    expect(screen.getByLabelText(/^Short window quota/)).toHaveValue(12)
-    expect(screen.getByLabelText(/^Long window quota/)).toHaveValue(45)
+    expect(screen.getByLabelText(/Purchase price/)).toHaveValue('99')
+    expect(screen.getByLabelText('Monthly quota')).toHaveValue('120')
+    expect(screen.getByLabelText(/^Short window quota/)).toHaveValue('12')
+    expect(screen.getByLabelText(/^Long window quota/)).toHaveValue('45')
     expect(
       screen.getByText(
         'Quota fields use the display currency and are converted to internal quota units on save.'
       )
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Concurrency limit')).toHaveValue(4)
-    expect(screen.getByLabelText('Token limit')).toHaveValue(4)
+    expect(screen.getByLabelText('Concurrency limit')).toHaveValue('4')
+    expect(screen.getByLabelText('Token limit')).toHaveValue('4')
     expect(screen.getByLabelText('Model prefix allowlist')).toHaveValue(
       'claude-sonnet-*\ncodex*'
     )
@@ -225,14 +305,18 @@ describe('CodingPlanSettingsSection', () => {
 
   it('blocks saving with inline errors when validation fails', async () => {
     const user = userEvent.setup()
-    renderSection()
+    renderSection(makePayload({ model_options: ['claude-sonnet-4-5'] }))
 
     const prefixes = await screen.findByLabelText('Model prefix allowlist')
     await user.clear(prefixes)
 
-    expect(
-      screen.getByText(/At least one model prefix is required/)
-    ).toBeInTheDocument()
+    const editor = screen.getByRole('group', {
+      name: 'Extra model list',
+    }).parentElement
+    if (!editor) throw new Error('Missing extra model editor')
+    expect(within(editor).getByRole('alert')).toHaveTextContent(
+      'At least one model prefix is required'
+    )
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
     expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
   })
@@ -621,7 +705,7 @@ describe('CodingPlanSettingsSection', () => {
     renderSection(makePayload({ plans: [makePlan({ coding_rpm_limit: 30 })] }))
 
     const rpm = await screen.findByLabelText('Rate limit (per minute)')
-    expect(rpm).toHaveValue(30)
+    expect(rpm).toHaveValue('30')
     await user.clear(rpm)
     await user.type(rpm, '120')
     const save = screen.getByRole('button', { name: 'Save Changes' })
@@ -1153,3 +1237,89 @@ it('keeps a reverted title when a refetch sees the pending save first', async ()
 function extraGrid() {
   return within(screen.getByRole('group', { name: 'Extra model list' }))
 }
+
+it('blocks an empty RPM and saves an explicit zero', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+    makePlan({ coding_rpm_limit: 0 })
+  )
+  renderSection(makePayload({ plans: [makePlan({ coding_rpm_limit: 30 })] }))
+  const rpm = await screen.findByLabelText('Rate limit (per minute)')
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  await user.clear(rpm)
+  expect(rpm).toHaveValue('')
+  expect(rpm).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByText('Enter a number')).toHaveAttribute('role', 'alert')
+  expect(save).toBeDisabled()
+  await user.click(save)
+  expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
+
+  await user.type(rpm, '0')
+  expect(screen.queryByText('Enter a number')).not.toBeInTheDocument()
+  expect(save).toBeEnabled()
+  await user.click(save)
+  await waitFor(() =>
+    expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ coding_rpm_limit: 0 })
+    )
+  )
+})
+
+it('shows a whole-number error for fractional concurrency', async () => {
+  const user = userEvent.setup()
+  renderSection()
+  const concurrency = await screen.findByLabelText('Concurrency limit')
+  await user.clear(concurrency)
+  await user.type(concurrency, '1.5')
+  expect(concurrency).toHaveValue('1.5')
+  expect(concurrency).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByText('Enter a whole number')).toHaveAttribute(
+    'role',
+    'alert'
+  )
+})
+
+it('shows the window ordering error by the window controls and blocks saving', async () => {
+  const user = userEvent.setup()
+  renderSection(
+    makePayload({ plans: [makePlan({ coding_window_long_seconds: 86400 })] })
+  )
+  const short = await screen.findByLabelText('Short window duration')
+  await user.clear(short)
+  await user.type(short, '1')
+  await user.selectOptions(
+    screen.getByLabelText('Short window duration unit'),
+    'week'
+  )
+  const message =
+    'short window duration must be shorter than long window duration'
+  const error = screen.getByText(message)
+  expect(error).toHaveAttribute('role', 'alert')
+  expect(short).toHaveAccessibleDescription(message)
+  expect(
+    screen.getByLabelText('Long window duration')
+  ).toHaveAccessibleDescription(message)
+  expect(screen.getByLabelText('Short window duration unit')).toHaveAttribute(
+    'aria-invalid',
+    'false'
+  )
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+})
+
+it('marks only the short window value invalid when cleared', async () => {
+  const user = userEvent.setup()
+  renderSection()
+  const short = await screen.findByLabelText('Short window duration')
+  await user.clear(short)
+  const errorId = 'coding-plan-short-window-value-error'
+  expect(short).toHaveAttribute('aria-invalid', 'true')
+  expect(short).toHaveAttribute('aria-describedby', errorId)
+  expect(document.querySelector(`#${errorId}`)).toContainElement(
+    screen.getByRole('alert')
+  )
+  expect(screen.getByLabelText('Short window duration unit')).toHaveAttribute(
+    'aria-invalid',
+    'false'
+  )
+})

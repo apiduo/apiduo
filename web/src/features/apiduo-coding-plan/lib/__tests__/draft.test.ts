@@ -32,6 +32,8 @@ import {
   serializeDraft,
   splitWindowSeconds,
   validateCodingPlanDraft,
+  validateCodingPlanDraftFields,
+  parseDraftNumber,
 } from '../draft'
 
 afterEach(() => {
@@ -145,15 +147,15 @@ describe('coding plan draft helpers', () => {
 
   it('edits quota fields in display currency and converts back to quota units', () => {
     const draft = draftFromPlan(plan())
-    expect(draft.totalAmount).toBe(120)
-    expect(draft.window5hQuota).toBe(12)
-    expect(draft.windowWeekQuota).toBe(45)
+    expect(draft.totalAmount).toBe('120')
+    expect(draft.window5hQuota).toBe('12')
+    expect(draft.windowWeekQuota).toBe('45')
 
     const payload = buildUpdatePayload({
       ...draft,
-      totalAmount: 50,
-      window5hQuota: 5,
-      windowWeekQuota: 20,
+      totalAmount: '50',
+      window5hQuota: '5',
+      windowWeekQuota: '20',
     })
     expect(payload.total_amount).toBe(25000000)
     expect(payload.coding_window_5h_quota).toBe(2500000)
@@ -176,22 +178,22 @@ describe('coding plan draft helpers', () => {
     expect(validateCodingPlanDraft({ ...base, prefixesText: '*' })).toContain(
       'Model prefix "*" would allow every model'
     )
-    expect(validateCodingPlanDraft({ ...base, totalAmount: 0 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, totalAmount: '0' })).toContain(
       'Coding Plan requires a monthly quota greater than 0'
     )
-    expect(validateCodingPlanDraft({ ...base, window5hQuota: 0 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, window5hQuota: '0' })).toContain(
       'short window quota must be greater than 0'
     )
-    expect(validateCodingPlanDraft({ ...base, windowWeekQuota: 0 })).toContain(
-      'Weekly window quota must be greater than 0'
-    )
-    expect(validateCodingPlanDraft({ ...base, window5hQuota: 50 })).toContain(
+    expect(
+      validateCodingPlanDraft({ ...base, windowWeekQuota: '0' })
+    ).toContain('Weekly window quota must be greater than 0')
+    expect(validateCodingPlanDraft({ ...base, window5hQuota: '50' })).toContain(
       'short window quota cannot exceed long window quota'
     )
-    expect(validateCodingPlanDraft({ ...base, concurrencyLimit: 0 })).toContain(
-      'Concurrency limit must be at least 1'
-    )
-    expect(validateCodingPlanDraft({ ...base, tokenLimit: 0 })).toContain(
+    expect(
+      validateCodingPlanDraft({ ...base, concurrencyLimit: '0' })
+    ).toContain('Concurrency limit must be at least 1')
+    expect(validateCodingPlanDraft({ ...base, tokenLimit: '0' })).toContain(
       'Token limit must be at least 1'
     )
 
@@ -201,10 +203,10 @@ describe('coding plan draft helpers', () => {
       codingEnabled: false,
       protocols: [],
       prefixesText: '',
-      window5hQuota: 0,
-      windowWeekQuota: 0,
-      concurrencyLimit: 0,
-      tokenLimit: 0,
+      window5hQuota: '0',
+      windowWeekQuota: '0',
+      concurrencyLimit: '0',
+      tokenLimit: '0',
     }
     expect(validateCodingPlanDraft(disabled)).toEqual([])
   })
@@ -240,14 +242,14 @@ describe('coding plan draft helpers', () => {
 
   it('rejects invalid sale fields', () => {
     const base = draftFromPlan(plan())
-    expect(validateCodingPlanDraft({ ...base, priceAmount: 0 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, priceAmount: '0' })).toContain(
       'Coding Plan price must be greater than 0'
     )
     expect(
-      validateCodingPlanDraft({ ...base, maxPurchasePerUser: -1 })
+      validateCodingPlanDraft({ ...base, maxPurchasePerUser: '-1' })
     ).toContain('Purchase limit cannot be negative')
     expect(
-      validateCodingPlanDraft({ ...base, maxPurchasePerUser: 1.5 })
+      validateCodingPlanDraft({ ...base, maxPurchasePerUser: '1.5' })
     ).toContain('Purchase limit must be a whole number')
     expect(
       validateCodingPlanDraft({ ...base, subtitle: '字'.repeat(257) })
@@ -258,8 +260,8 @@ describe('coding plan draft helpers', () => {
     const draft = {
       ...draftFromPlan(plan()),
       subtitle: '  For heavy usage  ',
-      sortOrder: 5,
-      maxPurchasePerUser: 2,
+      sortOrder: '5',
+      maxPurchasePerUser: '2',
       allowBalancePay: false,
       stripePriceId: ' price_123 ',
       creemProductId: ' prod_456 ',
@@ -282,8 +284,8 @@ describe('coding plan draft helpers', () => {
       enabled: false,
       codingEnabled: false,
       title: '  ',
-      priceAmount: 10000,
-      totalAmount: -1,
+      priceAmount: '10000',
+      totalAmount: '-1',
     }
     const errors = validateCodingPlanDraft(disabled)
     expect(errors).toContain('Subscription plan title cannot be empty')
@@ -315,9 +317,9 @@ describe('coding plan draft helpers', () => {
     })
 
     const base = draftFromPlan(plan())
-    expect(base.totalAmount).toBeCloseTo(110.4, 10)
-    expect(base.window5hQuota).toBeCloseTo(11.04, 10)
-    expect(base.windowWeekQuota).toBeCloseTo(41.4, 10)
+    expect(Number(base.totalAmount)).toBeCloseTo(110.4, 10)
+    expect(Number(base.window5hQuota)).toBeCloseTo(11.04, 10)
+    expect(Number(base.windowWeekQuota)).toBeCloseTo(41.4, 10)
     expect(buildUpdatePayload(base)).toMatchObject({
       total_amount: 60000000,
       coding_window_5h_quota: 6000000,
@@ -336,15 +338,15 @@ describe('coding plan draft helpers', () => {
     })
 
     const base = draftFromPlan(plan())
-    expect(base.totalAmount).toBeCloseTo(432, 10)
-    expect(base.window5hQuota).toBeCloseTo(43.2, 10)
-    expect(base.windowWeekQuota).toBeCloseTo(162, 10)
+    expect(Number(base.totalAmount)).toBeCloseTo(432, 10)
+    expect(Number(base.window5hQuota)).toBeCloseTo(43.2, 10)
+    expect(Number(base.windowWeekQuota)).toBeCloseTo(162, 10)
     expect(buildUpdatePayload(base)).toMatchObject({
       total_amount: 60000000,
       coding_window_5h_quota: 6000000,
       coding_window_week_quota: 22500000,
     })
-    expect(buildUpdatePayload({ ...base, totalAmount: 100 })).toMatchObject({
+    expect(buildUpdatePayload({ ...base, totalAmount: '100' })).toMatchObject({
       total_amount: 13888889,
       coding_window_5h_quota: 6000000,
       coding_window_week_quota: 22500000,
@@ -357,12 +359,12 @@ describe('coding plan draft helpers', () => {
     })
 
     const base = draftFromPlan(plan())
-    expect(base.totalAmount).toBe(60_000_000)
-    expect(base.window5hQuota).toBe(6_000_000)
-    expect(base.windowWeekQuota).toBe(22_500_000)
+    expect(base.totalAmount).toBe('60000000')
+    expect(base.window5hQuota).toBe('6000000')
+    expect(base.windowWeekQuota).toBe('22500000')
     expect(validateCodingPlanDraft(base)).toEqual([])
     expect(
-      buildUpdatePayload({ ...base, windowWeekQuota: 30_000_000 })
+      buildUpdatePayload({ ...base, windowWeekQuota: '30000000' })
     ).toMatchObject({
       total_amount: 60000000,
       coding_window_5h_quota: 6000000,
@@ -373,7 +375,7 @@ describe('coding plan draft helpers', () => {
   it('rejects a display amount that rounds down to zero internal quota', () => {
     const base = draftFromPlan(plan())
     expect(
-      validateCodingPlanDraft({ ...base, totalAmount: 0.0000001 })
+      validateCodingPlanDraft({ ...base, totalAmount: '0.0000001' })
     ).toContain('Coding Plan requires a monthly quota greater than 0')
   })
 
@@ -386,25 +388,31 @@ describe('coding plan draft helpers', () => {
       validateCodingPlanDraft({
         ...base,
         durationUnit: 'day',
-        durationValue: 0,
+        durationValue: '0',
       })
     ).toContain('Subscription duration must be greater than 0')
     expect(
       validateCodingPlanDraft({
         ...base,
         durationUnit: 'custom',
-        customSeconds: 0,
+        customSeconds: '0',
       })
     ).toContain('Custom subscription duration must be greater than 0 seconds')
     expect(
       validateCodingPlanDraft({
         ...base,
         durationUnit: 'custom',
-        customSeconds: 3600,
+        durationValue: '1.5',
+        customSeconds: '3600',
       })
     ).toEqual([])
     expect(
-      buildUpdatePayload({ ...base, durationUnit: 'day', durationValue: 7 })
+      buildUpdatePayload({
+        ...base,
+        durationUnit: 'day',
+        durationValue: '7',
+        customSeconds: '7200',
+      })
     ).toMatchObject({
       duration_unit: 'day',
       duration_value: 7,
@@ -414,11 +422,12 @@ describe('coding plan draft helpers', () => {
       buildUpdatePayload({
         ...base,
         durationUnit: 'custom',
-        durationValue: 1,
-        customSeconds: 7200,
+        durationValue: '1.5',
+        customSeconds: '7200',
       })
     ).toMatchObject({
       duration_unit: 'custom',
+      duration_value: 0,
       custom_seconds: 7200,
     })
   })
@@ -433,48 +442,48 @@ describe('coding plan draft helpers', () => {
 
   it('validates custom window durations into sensible bounds', () => {
     const base = draftFromPlan(plan())
-    expect(validateCodingPlanDraft({ ...base, shortWindowValue: 0 })).toContain(
-      'Window duration must be greater than 0'
-    )
+    expect(
+      validateCodingPlanDraft({ ...base, shortWindowValue: '0' })
+    ).toContain('Window duration must be greater than 0')
     expect(
       validateCodingPlanDraft({
         ...base,
-        shortWindowValue: 30,
+        shortWindowValue: '30',
         shortWindowUnit: 'second',
       })
     ).toContain('short window duration must be at least 60 seconds')
     expect(
       validateCodingPlanDraft({
         ...base,
-        longWindowValue: 367,
+        longWindowValue: '367',
         longWindowUnit: 'day',
       })
     ).toContain('long window duration cannot exceed 366 days')
     expect(
       validateCodingPlanDraft({
         ...base,
-        shortWindowValue: 8,
+        shortWindowValue: '8',
         shortWindowUnit: 'day',
-        longWindowValue: 7,
+        longWindowValue: '7',
         longWindowUnit: 'day',
       })
     ).toContain(
       'short window duration must be shorter than long window duration'
     )
-    expect(validateCodingPlanDraft({ ...base, resetLimit: -1 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, resetLimit: '-1' })).toContain(
       'reset limit cannot be negative'
     )
-    expect(validateCodingPlanDraft({ ...base, resetLimit: 101 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, resetLimit: '101' })).toContain(
       'reset limit cannot exceed 100'
     )
     expect(
       validateCodingPlanDraft({
         ...base,
-        shortWindowValue: 2,
+        shortWindowValue: '2',
         shortWindowUnit: 'hour',
-        longWindowValue: 3,
+        longWindowValue: '3',
         longWindowUnit: 'day',
-        resetLimit: 5,
+        resetLimit: '5',
       })
     ).toEqual([])
   })
@@ -483,11 +492,11 @@ describe('coding plan draft helpers', () => {
     const base = draftFromPlan(plan())
     const payload = buildUpdatePayload({
       ...base,
-      shortWindowValue: 2,
+      shortWindowValue: '2',
       shortWindowUnit: 'hour',
-      longWindowValue: 3,
+      longWindowValue: '3',
       longWindowUnit: 'day',
-      resetLimit: 2,
+      resetLimit: '2',
     })
     expect(payload).toMatchObject({
       coding_window_short_seconds: 7200,
@@ -498,17 +507,17 @@ describe('coding plan draft helpers', () => {
 
   it('validates the per-minute rate limit range and keeps 0 as unlimited', () => {
     const base = draftFromPlan(plan({ coding_rpm_limit: 60 }))
-    expect(base.rpmLimit).toBe(60)
+    expect(base.rpmLimit).toBe('60')
     expect(validateCodingPlanDraft(base)).toEqual([])
-    expect(validateCodingPlanDraft({ ...base, rpmLimit: 0 })).toEqual([])
-    expect(validateCodingPlanDraft({ ...base, rpmLimit: -1 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: '0' })).toEqual([])
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: '-1' })).toContain(
       'Requests per minute limit must be between 0 and 100000'
     )
-    expect(validateCodingPlanDraft({ ...base, rpmLimit: 100001 })).toContain(
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: '100001' })).toContain(
       'Requests per minute limit must be between 0 and 100000'
     )
-    expect(validateCodingPlanDraft({ ...base, rpmLimit: 1.5 })).toContain(
-      'Requests per minute limit must be between 0 and 100000'
+    expect(validateCodingPlanDraft({ ...base, rpmLimit: '1.5' })).toContain(
+      'Enter a whole number'
     )
   })
 
@@ -551,4 +560,93 @@ describe('coding plan draft helpers', () => {
       validateCodingPlanDraft({ ...base, prefixesText: tooMany })
     ).toContain('At most 200 model prefixes are allowed')
   })
+})
+
+it.each([
+  ['', null],
+  ['  ', null],
+  [null, null],
+  ['invalid', null],
+  ['Infinity', null],
+  ['0x10', null],
+  ['1,000', null],
+  ['1_000', null],
+  ['NaN', null],
+  ['1e999', null],
+  ['5', 5],
+  [' 5 ', 5],
+  ['5.0', 5],
+  ['.5', 0.5],
+  ['1.', 1],
+  ['-2', -2],
+  ['+3', 3],
+  ['1e3', 1000],
+  ['0', 0],
+  ['1.5', 1.5],
+])('parses draft number %s as %s', (value, expected) => {
+  expect(parseDraftNumber(value as string)).toBe(expected)
+})
+
+it('compares numeric input by its value and keeps empty input distinct', () => {
+  const base = draftFromPlan(plan())
+  expect(serializeDraft({ ...base, rpmLimit: '' })).not.toBe(
+    serializeDraft({ ...base, rpmLimit: '0' })
+  )
+  expect(serializeDraft({ ...base, rpmLimit: ' 5' })).toBe(
+    serializeDraft({ ...base, rpmLimit: '5' })
+  )
+  expect(serializeDraft({ ...base, rpmLimit: '5.0' })).toBe(
+    serializeDraft({ ...base, rpmLimit: '5' })
+  )
+  expect(serializeDraft({ ...base, shortWindowValue: '' })).not.toBe(
+    serializeDraft({ ...base, shortWindowValue: '0' })
+  )
+  expect(
+    serializeDraft({ ...base, longWindowValue: '1', longWindowUnit: 'week' })
+  ).toBe(
+    serializeDraft({ ...base, longWindowValue: '7', longWindowUnit: 'day' })
+  )
+})
+
+it('assigns number and cross-field errors to the corresponding fields', () => {
+  const base = draftFromPlan(plan())
+  expect(validateCodingPlanDraftFields({ ...base, rpmLimit: '' })).toEqual([
+    { field: 'rpmLimit', key: 'Enter a number' },
+  ])
+  expect(validateCodingPlanDraftFields({ ...base, rpmLimit: '0' })).toEqual([])
+  expect(validateCodingPlanDraftFields({ ...base, rpmLimit: '1.5' })).toEqual([
+    { field: 'rpmLimit', key: 'Enter a whole number' },
+  ])
+  expect(
+    validateCodingPlanDraftFields({
+      ...base,
+      shortWindowValue: '1',
+      shortWindowUnit: 'week',
+      longWindowValue: '1',
+      longWindowUnit: 'day',
+      window5hQuota: '50',
+    })
+  ).toEqual([
+    {
+      field: 'windowDuration',
+      key: 'short window duration must be shorter than long window duration',
+    },
+    {
+      field: 'windowQuota',
+      key: 'short window quota cannot exceed long window quota',
+    },
+  ])
+})
+
+it('ignores cleared custom seconds when switching back to a monthly plan', () => {
+  const base = draftFromPlan(
+    plan({ duration_unit: 'month', custom_seconds: 7200 })
+  )
+  const edited = { ...base, customSeconds: '' }
+  expect(serializeDraft(edited)).toBe(serializeDraft(base))
+  const custom = { ...edited, durationUnit: 'custom' }
+  expect(serializeDraft(custom)).not.toBe(serializeDraft(base))
+  expect(serializeDraft({ ...custom, durationUnit: 'month' })).toBe(
+    serializeDraft(base)
+  )
 })
