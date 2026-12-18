@@ -106,6 +106,24 @@
   备份：`/www/data/apiduo-cn/.env.bak-redis-ct-20261218-124627`、
   `/opt/apiduo-cn/docker-compose.apiduo-cn.yml.bak-redis-ct-20261218-124627`、
   `/opt/apiduo-cn/.env.bak-redis-ct-20261218-124627`、`/opt/apiduo-cn/deploy-apiduo-cn.sh.bak-redis-ct-20261218-124627`。
+- **Token Plan 独立域名 `tokenplan.apiduo.cn`**（形态 B 同实例双域名，2026-12-18 12:58 上线）：
+  DNS 阿里云 A 记录 → `154.40.45.22`（RR `tokenplan`，TTL 600）；nginx 两文件
+  `/www/server/panel/vhost/nginx/tokenplan.apiduo.cn.conf`（80 ACME+301）与
+  `tokenplan.apiduo.cn-ssl.conf`（443，独立 upstream `apiduo_tp_llm` / zone `apiduo_tp_api` /
+  map `$apiduo_tp_conn_upgrade` / TLS cache `APIDUO_TP_TLS` + ticket key，指向同一
+  `127.0.0.1:39047`）；证书 `/www/server/panel/vhost/cert/tokenplan.apiduo.cn/{fullchain,privkey}.pem`
+  （acme.sh webroot `/www/wwwroot/acme`，Let's Encrypt ECC，自动续期 reload nginx）。应用 env 追加
+  `APIDUO_SURFACE=full`、`APIDUO_CODING_HOSTS=tokenplan.apiduo.cn`、
+  `APIDUO_CODING_PUBLIC_ORIGIN=https://tokenplan.apiduo.cn`、`SESSION_COOKIE_DOMAIN=.apiduo.cn`，
+  `SESSION_COOKIE_TRUSTED_URL=https://apiduo.cn,https://tokenplan.apiduo.cn`；
+  env 备份 `/www/data/apiduo-cn/.env.bak-tokenplan-host-20261218-125759`。
+  共享登录态靠 `SESSION_COOKIE_DOMAIN`；代码在写/清共享 Cookie 时同时下发不带 Domain 的过期指令
+  清掉历史 host-only 副本（提交 `6bdae826c`，版本 0.0.319），避免浏览器先发旧 host-only
+  refresh cookie 触发复用检测。验证：tokenplan Host `/api/status` 为 `surface=coding`、
+  `coding_public_origin=https://tokenplan.apiduo.cn`；落地页 Base URL 显示
+  `https://tokenplan.apiduo.cn/v1`（当前 Token Plan 未开售，页面显示「暂停销售」）；
+  主站登录后访问 tokenplan Host `/console` 免登录进入独立门面控制台；未知 Host 仍回落 full。
+  截图 `docs/apiduo/e2e-coding-surface-screens/tokenplan-domain/`（3 张，未跟踪）。
 - 说明：`MEMORY_CACHE_ENABLED=true` 在 compose `environment` 与 `.env` 里都写了（有 Redis 时代码也会强制开）。
 - `backup-cn.sh` 只备份 MySQL、/data 与 CH 表结构，不备份 Redis：Redis 里是限流、用户/会话缓存、
   Coding 窗口计数，丢了可从库重建（代价是当次窗口计数归零）。
