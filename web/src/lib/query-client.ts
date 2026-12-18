@@ -29,7 +29,13 @@ export function createAppQueryClient(
     defaultOptions: {
       queries: {
         retry: (failureCount, error) => {
-          if (import.meta.env.DEV || failureCount > 3) return false
+          // APIDUO:query-retry:BEGIN
+          // One retry in production. The former limit (failureCount > 3) ran
+          // 5 attempts over ~15s of backoff for every failing query, which
+          // multiplied load during a 5xx outage and delayed the error page;
+          // a single quick retry still covers transient blips.
+          if (import.meta.env.DEV || failureCount > 0) return false
+          // APIDUO:query-retry:END
           return ![401, 403].includes(getServerErrorStatus(error) ?? 0)
         },
         refetchOnWindowFocus: false,

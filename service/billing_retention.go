@@ -36,6 +36,12 @@ type BillingPurgeResult struct {
 	Bytes      int64
 }
 
+// billingPurgeBatchSize 是一次清理批次里的账单头上限。历史账单是按月累积的：
+// 先把 cutoff 之前的账单头全部 Find 进内存、再逐个做 3 次以上删除，内存和
+// SQL 次数都随账龄线性增长；按主键游标分批后，每批只持有一批账单头，并用
+// 一条 IN 语句删掉整批的明细、导出记录与账单头。
+const billingPurgeBatchSize = 200
+
 // PurgeBillingBefore 删除 cutoff 之前的账单：明细 → 导出记录与文件 → 账单头。
 //
 // 顺序是有意的：先删最占空间的明细，再删记录，最后删头；中途失败时账单头还在，
@@ -43,54 +49,73 @@ type BillingPurgeResult struct {
 //
 // 只删完全早于 cutoff 的账期：cutoff 自身以及更新的账期一律不动。
 func PurgeBillingBefore(ctx context.Context, cutoff string) (BillingPurgeResult, error) {
+	return purgeBillingBefore(ctx, cutoff, billingPurgeBatchSize)
+}
+
+func purgeBillingBefore(ctx context.Context, cutoff string, batchSize int) (BillingPurgeResult, error) {
 	result := BillingPurgeResult{Cutoff: cutoff}
+	db := model.DB.WithContext(ctx)
+	lastID := 0
+	for {
+		var statements []*model.BillingStatement
+		if err := db.Where("period < ? AND id > ?", cutoff, lastID).
+			Order("id asc").
+			Limit(batchSize).
+			Find(&statements).Error; err != nil {
+			return result, err
+		}
+		if len(statements) == 0 {
+			return result, nil
+		}
+		lastID = statements[len(statements)-1].Id
+		ids := make([]int, len(statements))
+		for i, statement := range statements {
+			ids[i] = statement.Id
+		}
 
-	var statements []*model.BillingStatement
-	if err := model.DB.WithContext(ctx).
-		Where("period < ?", cutoff).
-		Order("period asc, user_id asc").
-		Find(&statements).Error; err != nil {
-		return result, err
-	}
-	if len(statements) == 0 {
-		return result, nil
-	}
-
-	for _, statement := range statements {
-		exports, err := model.ListBillingStatementExports(statement.Id)
-		if err != nil {
+		var exports []*model.BillingStatementExport
+		if err := db.Where("statement_id IN ?", ids).Find(&exports).Error; err != nil {
 			return result, err
 		}
 		for _, export := range exports {
-			if path, pathErr := ExportFilePath(export.ObjectKey); pathErr == nil {
-				if info, statErr := os.Stat(path); statErr == nil {
-					if removeErr := os.Remove(path); removeErr != nil {
-						common.SysError(common.LogText("billing purge: remove file failed: key=%s error=%s", export.ObjectKey, removeErr.Error()))
-					} else {
-						result.Files++
-						result.Bytes += info.Size()
-					}
-				}
+			path, pathErr := ExportFilePath(export.ObjectKey)
+			if pathErr != nil {
+				continue
 			}
+			info, statErr := os.Stat(path)
+			if statErr != nil {
+				continue
+			}
+			if removeErr := os.Remove(path); removeErr != nil {
+				common.SysError(common.LogText("billing purge: remove file failed: key=%s error=%s", export.ObjectKey, removeErr.Error()))
+				continue
+			}
+			result.Files++
+			result.Bytes += info.Size()
 		}
-		if err := model.DB.WithContext(ctx).Where("statement_id = ?", statement.Id).
-			Delete(&model.BillingStatementExport{}).Error; err != nil {
-			return result, err
-		}
-		result.Exports += len(exports)
 
-		deleted, err := model.DeleteBillingStatementLines(statement.Id)
-		if err != nil {
-			return result, err
+		deletedExports := db.Where("statement_id IN ?", ids).Delete(&model.BillingStatementExport{})
+		if deletedExports.Error != nil {
+			return result, deletedExports.Error
 		}
-		result.Lines += deleted
+		result.Exports += int(deletedExports.RowsAffected)
 
-		if err := model.DB.WithContext(ctx).Delete(statement).Error; err != nil {
-			return result, err
+		deletedLines := db.Where("statement_id IN ?", ids).Delete(&model.BillingStatementLine{})
+		if deletedLines.Error != nil {
+			return result, deletedLines.Error
 		}
-		result.Statements++
+		result.Lines += deletedLines.RowsAffected
+
+		deletedStatements := db.Where("id IN ?", ids).Delete(&model.BillingStatement{})
+		if deletedStatements.Error != nil {
+			return result, deletedStatements.Error
+		}
+		result.Statements += int(deletedStatements.RowsAffected)
+
+		if len(statements) < batchSize {
+			return result, nil
+		}
 	}
-	return result, nil
 }
 
 // PurgeBillingRetention 按保留期清理一次，cutoff 取「当前账期往前数 months-1 个月」。

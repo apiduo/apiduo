@@ -18,6 +18,15 @@ import { buildQuotaAuditOperation } from './quota-audit-operation'
 
 export { normalizeTierLabel }
 
+/* APIDUO:log-other-cache:BEGIN */
+// parseLogOther 的解析缓存：日志表默认一页 100 行，每行的十余个列与移动端卡片
+// 各自调用 parseLogOther。同一份 other（admin_info 里带 request_policy 时有数 KB）
+// 一次渲染会被 JSON.parse 上千次；按原串缓存解析结果后每个串只解析一次。
+// 有容量上限；命中时把该串移到队尾（Map 保留插入顺序），淘汰的总是最久没用的。
+const LOG_OTHER_CACHE_LIMIT = 512
+const logOtherCache = new Map<string, LogOtherData | null>()
+/* APIDUO:log-other-cache:END */
+
 const PARAM_OVERRIDE_ACTION_MAP: Record<string, string> = {
   set: 'Set',
   delete: 'Delete',
@@ -149,6 +158,14 @@ export function parseLogOther(other: string): LogOtherData | null {
   if (!other) return null
   try {
     /* APIDUO:remap-hardening:BEGIN */
+    const cached = logOtherCache.get(other)
+    if (cached !== undefined) {
+      // Touch: re-insert so the entries still on screen stay ahead of entries
+      // evicted by paging through older rows.
+      logOtherCache.delete(other)
+      logOtherCache.set(other, cached)
+      return cached
+    }
     // Current rows keep these under admin_info, historical rows at the top
     // level. Lifting them here keeps every reader (badge, dialogs, mobile card)
     // byte-identical to upstream. A user never receives admin_info, so there is
@@ -159,6 +176,11 @@ export function parseLogOther(other: string): LogOtherData | null {
       parsed.is_model_mapped ??= admin.is_model_mapped
       parsed.upstream_model_name ??= admin.upstream_model_name
       parsed.response_model ??= admin.response_model
+    }
+    logOtherCache.set(other, parsed)
+    if (logOtherCache.size > LOG_OTHER_CACHE_LIMIT) {
+      const oldest = logOtherCache.keys().next().value
+      if (oldest !== undefined) logOtherCache.delete(oldest)
     }
     return parsed
     /* APIDUO:remap-hardening:END */

@@ -163,7 +163,6 @@ function buildTypeDetailSegments(
     return showUnit ? `${text}/M` : text
   }
   const isTieredExpr = other.billing_mode === 'tiered_expr'
-  const tieredSummary = getTieredBillingSummary(other, log.model_name)
   if (isTieredExpr && other.is_task) {
     const tiers = parseTaskTiersFromExpr(
       decodeBillingExprB64(other.expr_b64),
@@ -198,6 +197,12 @@ function buildTypeDetailSegments(
       })
     }
   } else if (isTieredExpr) {
+    /* APIDUO:log-tiered-lazy:BEGIN */
+    // Task rows parse their own tier table above (parseTaskTiersFromExpr), so
+    // this summary is only needed on the non-task branch; computing it up front
+    // decoded and parsed the same expression twice for every task row.
+    const tieredSummary = getTieredBillingSummary(other, log.model_name)
+    /* APIDUO:log-tiered-lazy:END */
     if (tieredSummary) {
       const baseEntries = tieredSummary.priceEntries
         .filter((entry) => ['inputPrice', 'outputPrice'].includes(entry.field))

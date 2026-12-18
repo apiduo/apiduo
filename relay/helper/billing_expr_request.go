@@ -110,7 +110,13 @@ func cloneRequestInput(src billingexpr.RequestInput) billingexpr.RequestInput {
 		input.ImageCount = &count
 	}
 	if len(src.Body) > 0 {
-		input.Body = append([]byte(nil), src.Body...)
+		// APIDUO:billing-input-body-share:BEGIN
+		// The frozen body is read-only: billingexpr only reads it through
+		// ojson.GetBytes and no caller writes into input.Body. Sharing the
+		// slice avoids copying the whole request body on every re-resolve
+		// (e.g. compact repricing) while Headers still need their own map.
+		input.Body = src.Body
+		// APIDUO:billing-input-body-share:END
 	}
 	return input
 }

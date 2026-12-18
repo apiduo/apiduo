@@ -3,6 +3,7 @@
 // facets, the card layout and the third view. Merge upstream changes by
 // hand against this block; the copyright header above stays upstream.
 import type { ColumnDef } from '@tanstack/react-table'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -28,11 +29,24 @@ import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 
 export type PricingColumnsOptions = ModelPriceCellOptions
 
+type PricingColumnsTranslator = ReturnType<typeof useTranslation>['t']
+
 export function usePricingColumns(
   options: PricingColumnsOptions = {}
 ): ColumnDef<PricingModel>[] {
   const { t } = useTranslation()
 
+  // Column definitions feed useDataTable's column model: reuse the same array
+  // while the translator and options are unchanged instead of rebuilding it
+  // (and every cell closure) on each render. The caller must pass a stable
+  // options object (memoized by the table).
+  return useMemo(() => buildPricingColumns(t, options), [t, options])
+}
+
+function buildPricingColumns(
+  t: PricingColumnsTranslator,
+  options: PricingColumnsOptions
+): ColumnDef<PricingModel>[] {
   return [
     // Model column
     {

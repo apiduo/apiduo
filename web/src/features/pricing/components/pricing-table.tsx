@@ -63,13 +63,21 @@ export function PricingTable(props: PricingTableProps) {
     [pagination, onPageChange]
   )
 
-  const columns = usePricingColumns({
-    tokenUnit,
-    priceRate,
-    usdExchangeRate,
-    showRechargePrice,
-    selectedGroup,
-  })
+  /* APIDUO:pricing-columns-memo:BEGIN */
+  // Stable options object: usePricingColumns memoizes the column array on it,
+  // so an inline literal would rebuild every column on each render.
+  const columnsOptions = useMemo(
+    () => ({
+      tokenUnit,
+      priceRate,
+      usdExchangeRate,
+      showRechargePrice,
+      selectedGroup,
+    }),
+    [tokenUnit, priceRate, usdExchangeRate, showRechargePrice, selectedGroup]
+  )
+  const columns = usePricingColumns(columnsOptions)
+  /* APIDUO:pricing-columns-memo:END */
 
   const { table } = useDataTable({
     data: models,
