@@ -19,15 +19,43 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
-  Check,
+  AudioLines,
+  BadgePercent,
+  Binary,
+  Boxes,
+  CalendarRange,
   ChevronDown,
+  CircleAlert,
+  Code2,
   CreditCard,
+  Crown,
+  Eye,
+  Flame,
+  Gauge,
+  KeyRound,
+  Layers,
+  LayoutDashboard,
+  LayoutGrid,
+  LogIn,
+  MessageCircleQuestion,
+  MessageSquareText,
   Network,
+  PlugZap,
   RefreshCw,
+  Rocket,
+  RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Table2,
+  Terminal,
+  Timer,
+  Users,
+  Wallet,
   Zap,
+  type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSystemConfig } from '@/hooks/use-system-config'
@@ -70,6 +98,12 @@ import {
 } from '../lib/surface'
 import { isTeamPackPlan } from '../lib/team-pack'
 import {
+  planTier,
+  TIER_VISUALS,
+  tierStyle,
+  trackSpotlight,
+} from '../lib/tier-visual'
+import {
   formatCodingPlanMultiplier,
   pickBestValuePlanId,
   resolveCodingPlanValue,
@@ -92,6 +126,18 @@ const TOOLS = [
   { name: 'Windsurf', mark: 'Ws' },
   { name: 'OpenCode', mark: 'OC' },
 ]
+
+function SecLabel(props: { icon: LucideIcon; children: ReactNode }) {
+  const Icon = props.icon
+  return (
+    <div className='cpl-sec-label'>
+      <span className='cpl-sec-label-ic' aria-hidden='true'>
+        <Icon size={13} />
+      </span>
+      {props.children}
+    </div>
+  )
+}
 
 function LandingNav(props: { consolePath: string; authenticated: boolean }) {
   const { t } = useTranslation()
@@ -117,6 +163,7 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
         <div className='cpl-nav-right'>
           {props.authenticated ? (
             <a href={props.consolePath} className='cpl-btn cpl-btn-solid'>
+              <LayoutDashboard size={15} aria-hidden='true' />
               {t('Console')}
             </a>
           ) : (
@@ -125,6 +172,7 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
                 {t('Sign in')}
               </a>
               <a href='#pricing' className='cpl-btn cpl-btn-solid'>
+                <Rocket size={15} aria-hidden='true' />
                 {t('Get started')}
               </a>
             </>
@@ -197,6 +245,13 @@ const MODEL_CATEGORY_LABELS: Record<CodingPlanModelCategory, string> = {
   speech: 'Speech models',
 }
 
+const MODEL_CATEGORY_ICONS: Record<CodingPlanModelCategory, LucideIcon> = {
+  language: MessageSquareText,
+  embedding: Binary,
+  vision: Eye,
+  speech: AudioLines,
+}
+
 function ModelShowcase(props: {
   commonModels: string[]
   extraModels: string[]
@@ -234,6 +289,7 @@ function ModelShowcase(props: {
       <div className='cpl-model-tabs' role='tablist'>
         {categories.map((group) => {
           const selected = group.category === active.category
+          const CategoryIcon = MODEL_CATEGORY_ICONS[group.category]
           return (
             <button
               key={group.category}
@@ -246,13 +302,14 @@ function ModelShowcase(props: {
                 setExpanded(false)
               }}
             >
+              <CategoryIcon size={15} aria-hidden='true' />
               {t(MODEL_CATEGORY_LABELS[group.category])}
             </button>
           )
         })}
       </div>
       <div className='cpl-model-grid'>
-        {visibleModels.map((name) => {
+        {visibleModels.map((name, index) => {
           const detail = props.details[name]
           const provider = resolveModelProvider(name)
           const icon = detail?.icon || provider?.icon
@@ -267,7 +324,11 @@ function ModelShowcase(props: {
                   'Included in every plan. Usage counts against your plan quota.'
                 ))
           return (
-            <div key={name} className='cpl-model-card'>
+            <div
+              key={name}
+              className='cpl-model-card'
+              style={{ '--cs-i': index } as CSSProperties}
+            >
               <span className='cpl-model-icon' aria-hidden='true'>
                 {icon ? (
                   getLobeIcon(icon, 22)
@@ -282,6 +343,7 @@ function ModelShowcase(props: {
                   <span className='cpl-model-name'>{name}</span>
                   {isExtra ? (
                     <span className='cpl-model-badge'>
+                      <Crown size={10} aria-hidden='true' />
                       {t('Higher-tier extra')}
                     </span>
                   ) : null}
@@ -342,9 +404,9 @@ function ModelSection(props: {
     return () => window.removeEventListener('hashchange', syncFromHash)
   }, [])
 
-  const views: { id: ModelSectionView; label: string }[] = [
-    { id: 'cards', label: t('Model cards') },
-    { id: 'compare', label: t('Compare plans') },
+  const views: { id: ModelSectionView; label: string; icon: LucideIcon }[] = [
+    { id: 'cards', label: t('Model cards'), icon: LayoutGrid },
+    { id: 'compare', label: t('Compare plans'), icon: Table2 },
   ]
 
   let content: ReactNode
@@ -371,18 +433,22 @@ function ModelSection(props: {
         role='tablist'
         aria-label={t('Models')}
       >
-        {views.map((item) => (
-          <button
-            key={item.id}
-            type='button'
-            role='tab'
-            aria-selected={view === item.id}
-            className={`cpl-models-switch-btn${view === item.id ? ' cpl-models-switch-btn--active' : ''}`}
-            onClick={() => setView(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
+        {views.map((item) => {
+          const ViewIcon = item.icon
+          return (
+            <button
+              key={item.id}
+              type='button'
+              role='tab'
+              aria-selected={view === item.id}
+              className={`cpl-models-switch-btn${view === item.id ? ' cpl-models-switch-btn--active' : ''}`}
+              onClick={() => setView(item.id)}
+            >
+              <ViewIcon size={14} aria-hidden='true' />
+              {item.label}
+            </button>
+          )
+        })}
       </div>
       {content}
     </div>
@@ -402,6 +468,8 @@ function PlanCard(props: {
   /** 相对入门档的月额度倍数文案（如 2.25 / 4 / 12.5）；入门档自身或倍数过小时不传。 */
   quotaMultiple?: string
   entryTitle?: string
+  /** 网格内序号，用于入场动画的逐卡延迟。 */
+  index: number
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
@@ -414,30 +482,48 @@ function PlanCard(props: {
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
   const subtitle = promo?.subtitle || plan.subtitle
+  const tier = planTier(plan.title)
+  const TierIcon = TIER_VISUALS[tier].icon
 
   return (
     <div
-      className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}${promo ? ' cpl-plan--promo' : ''}`}
+      className={`cpl-plan cpl-plan--${tier}${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}${promo ? ' cpl-plan--promo' : ''}`}
+      style={tierStyle(tier, props.index)}
+      onPointerMove={trackSpotlight}
     >
+      <span className='cpl-plan-aurora' aria-hidden='true'>
+        <i />
+        <i />
+      </span>
       {featured || best || showPromoTag ? (
         <div className='cpl-plan-tags'>
           {featured ? (
-            <div className='cpl-plan-tag'>{t('Most popular')}</div>
+            <div className='cpl-plan-tag cpl-plan-tag--hot'>
+              <Flame size={12} aria-hidden='true' />
+              {t('Most popular')}
+            </div>
           ) : null}
           {showPromoTag ? (
             <div className='cpl-plan-tag cpl-plan-tag--promo'>
+              <Flame size={12} aria-hidden='true' />
               {t('First-month offer')}
             </div>
           ) : null}
           {best ? (
             <div className='cpl-plan-tag cpl-plan-tag--best'>
+              <Crown size={12} aria-hidden='true' />
               {t('Best value')}
             </div>
           ) : null}
         </div>
       ) : null}
       <div className='cpl-plan-inner'>
-        <div className='cpl-plan-name'>{plan.title}</div>
+        <div className='cpl-plan-top'>
+          <span className='cpl-plan-emblem' aria-hidden='true'>
+            <TierIcon size={18} strokeWidth={2} />
+          </span>
+          <div className='cpl-plan-name'>{plan.title}</div>
+        </div>
         {subtitle ? <div className='cpl-plan-sub'>{subtitle}</div> : null}
         <div className='cpl-price'>
           <span className='cpl-price-num'>
@@ -459,11 +545,13 @@ function PlanCard(props: {
           <div className='cpl-value' role='group' aria-label={t('Quota value')}>
             <div className='cpl-value-top'>
               <span className='cpl-value-mult'>
-                ×{formatCodingPlanMultiplier(value.multiplier)}
+                <Zap size={15} aria-hidden='true' />×
+                {formatCodingPlanMultiplier(value.multiplier)}
               </span>
               <span className='cpl-value-label'>{t('Quota value')}</span>
               {value.savingsPercent > 0 ? (
                 <span className='cpl-value-save'>
+                  <BadgePercent size={12} aria-hidden='true' />
                   {t('Save {{percent}}%', { percent: value.savingsPercent })}
                 </span>
               ) : null}
@@ -477,14 +565,14 @@ function PlanCard(props: {
         ) : null}
         <ul className='cpl-feats'>
           <li>
-            <Check aria-hidden='true' />
+            <Wallet aria-hidden='true' />
             <span>
               {t('Monthly quota')}:{' '}
               <b>{money.formatQuota(plan.total_amount)}</b>
             </span>
           </li>
           <li>
-            <Check aria-hidden='true' />
+            <Timer aria-hidden='true' />
             {shortWindowExemption === null ? (
               <span>
                 {t('Short window quota')} (
@@ -496,7 +584,7 @@ function PlanCard(props: {
             )}
           </li>
           <li>
-            <Check aria-hidden='true' />
+            <CalendarRange aria-hidden='true' />
             <span>
               {t('Long window quota')} (
               {formatCodingWindowDuration(longWindowSeconds, t)}):{' '}
@@ -504,14 +592,14 @@ function PlanCard(props: {
             </span>
           </li>
           <li>
-            <Check aria-hidden='true' />
+            <Layers aria-hidden='true' />
             <span>
               {t('Concurrency limit')}: <b>{plan.coding_concurrency_limit}</b>
             </span>
           </li>
           {plan.coding_rpm_limit > 0 ? (
             <li>
-              <Check aria-hidden='true' />
+              <Gauge aria-hidden='true' />
               <span>
                 {t('Requests per minute')}: <b>{plan.coding_rpm_limit}</b>
               </span>
@@ -519,7 +607,7 @@ function PlanCard(props: {
           ) : null}
           {plan.coding_reset_limit > 0 ? (
             <li>
-              <Check aria-hidden='true' />
+              <RotateCcw aria-hidden='true' />
               <span>
                 {t('Included resets')}: <b>{plan.coding_reset_limit}</b>
               </span>
@@ -527,7 +615,7 @@ function PlanCard(props: {
           ) : null}
           {props.quotaMultiple && props.entryTitle ? (
             <li>
-              <Check aria-hidden='true' />
+              <Zap aria-hidden='true' />
               <span>
                 {t('{{multiple}}× the {{plan}} monthly quota', {
                   multiple: props.quotaMultiple,
@@ -538,7 +626,7 @@ function PlanCard(props: {
           ) : null}
           {props.lowerTitle ? (
             <li>
-              <Check aria-hidden='true' />
+              <Boxes aria-hidden='true' />
               <span>
                 {t('Includes every model in {{plan}}', {
                   plan: props.lowerTitle,
@@ -548,17 +636,22 @@ function PlanCard(props: {
           ) : null}
         </ul>
         <div className='cpl-plan-group'>
-          <span>{t('Models')}</span>
+          <span className='cpl-plan-group-label'>
+            <Boxes size={13} aria-hidden='true' />
+            {t('Models')}
+          </span>
           <PlanModelTags plan={plan} commonModels={props.commonModels} />
         </div>
         <a href='#models-compare' className='cpl-plan-link'>
+          <Table2 size={13} aria-hidden='true' />
           {t('See model comparison')} ↓
         </a>
         <div className='cpl-plan-cta'>
           <a
             href={props.ctaHref}
-            className={`cpl-btn ${featured ? 'cpl-btn-solid' : 'cpl-btn-ghost'}`}
+            className={`cpl-btn cpl-plan-btn ${featured || promo ? 'cpl-btn-solid' : 'cpl-btn-ghost'}`}
           >
+            <Sparkles size={15} aria-hidden='true' />
             {t('Subscribe Now')}
           </a>
         </div>
@@ -573,6 +666,7 @@ function TeamPackCard(props: {
   best: boolean
   ctaHref: string
   commonModels?: string[]
+  index: number
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
@@ -583,22 +677,27 @@ function TeamPackCard(props: {
   const showValue = value !== null && value.multiplier >= 1
   const subtitle = promo?.subtitle || plan.subtitle
   const models = planDisplayModels(plan)
+  const TierIcon = TIER_VISUALS.team.icon
   const features = [
     {
+      icon: Users,
       title: t('Shared by the team'),
       desc: t('Team members share one quota pool and draw from it as needed.'),
     },
     {
+      icon: Gauge,
       title: t('Flexible usage'),
       desc: t('No fixed seats to assign, so quota is never left idle.'),
     },
     {
+      icon: SlidersHorizontal,
       title: t('Centralized management'),
       desc: t(
         'One owner buys once and manages quota, tokens and usage in one place.'
       ),
     },
     {
+      icon: Rocket,
       title: t('Quick onboarding'),
       desc: t(
         'Create team tokens right after purchase and connect your tools.'
@@ -607,20 +706,36 @@ function TeamPackCard(props: {
   ]
 
   return (
-    <div className='cpl-team'>
+    <div
+      className='cpl-team'
+      style={tierStyle('team', props.index)}
+      onPointerMove={trackSpotlight}
+    >
+      <span className='cpl-plan-aurora' aria-hidden='true'>
+        <i />
+        <i />
+      </span>
       <div className='cpl-team-main'>
         <div className='cpl-team-info'>
           <div className='cpl-team-head'>
+            <span
+              className='cpl-plan-emblem cpl-team-emblem'
+              aria-hidden='true'
+            >
+              <TierIcon size={20} strokeWidth={2} />
+            </span>
             <h3 className='cpl-team-name'>
               {plan.title} {t('Shared Pack')}
             </h3>
             {promo ? (
               <span className='cpl-plan-tag cpl-plan-tag--promo'>
+                <Flame size={12} aria-hidden='true' />
                 {t('First-month offer')}
               </span>
             ) : null}
             {best ? (
               <span className='cpl-plan-tag cpl-plan-tag--best'>
+                <Crown size={12} aria-hidden='true' />
                 {t('Best value')}
               </span>
             ) : null}
@@ -640,24 +755,31 @@ function TeamPackCard(props: {
             </span>
             {showValue && value ? (
               <span className='cpl-team-mult'>
-                ×{formatCodingPlanMultiplier(value.multiplier)}
+                <Zap size={13} aria-hidden='true' />×
+                {formatCodingPlanMultiplier(value.multiplier)}
               </span>
             ) : null}
             {showValue && value && value.savingsPercent > 0 ? (
               <span className='cpl-value-save'>
+                <BadgePercent size={12} aria-hidden='true' />
                 {t('Save {{percent}}%', { percent: value.savingsPercent })}
               </span>
             ) : null}
           </div>
           <p className='cpl-team-meta'>
             <span>
+              <Wallet size={13} aria-hidden='true' />
               {t('Monthly quota')}:{' '}
               <b>{money.formatQuota(plan.total_amount)}</b>
             </span>
             {shortWindowExemption !== null ? (
-              <span>{shortWindowExemption}</span>
+              <span>
+                <Timer size={13} aria-hidden='true' />
+                {shortWindowExemption}
+              </span>
             ) : (
               <span>
+                <Timer size={13} aria-hidden='true' />
                 {t('Short window quota')} (
                 {formatCodingWindowDuration(
                   plan.coding_window_short_seconds,
@@ -667,11 +789,16 @@ function TeamPackCard(props: {
               </span>
             )}
             <span>
+              <Layers size={13} aria-hidden='true' />
               {t('Concurrency limit')}: <b>{plan.coding_concurrency_limit}</b>
             </span>
           </p>
           <div className='cpl-team-cta'>
-            <a href={props.ctaHref} className='cpl-btn cpl-btn-solid'>
+            <a
+              href={props.ctaHref}
+              className='cpl-btn cpl-btn-solid cpl-plan-btn'
+            >
+              <Sparkles size={15} aria-hidden='true' />
               {t('Subscribe Now')}
             </a>
           </div>
@@ -683,10 +810,27 @@ function TeamPackCard(props: {
             fill='none'
             preserveAspectRatio='none'
           >
-            <path d='M52 75 H78 C96 75 96 21 114 21' />
-            <path d='M52 75 H132' />
-            <path d='M52 75 H78 C96 75 96 127 114 127' />
-            <circle cx='78' cy='75' r='3' />
+            <path
+              className='cpl-team-line'
+              d='M52 75 H78 C96 75 96 21 114 21'
+            />
+            <path className='cpl-team-line' d='M52 75 H132' />
+            <path
+              className='cpl-team-line'
+              d='M52 75 H78 C96 75 96 127 114 127'
+            />
+            <path
+              className='cpl-team-flow'
+              pathLength={100}
+              d='M52 75 H78 C96 75 96 21 114 21'
+            />
+            <path className='cpl-team-flow' pathLength={100} d='M52 75 H132' />
+            <path
+              className='cpl-team-flow'
+              pathLength={100}
+              d='M52 75 H78 C96 75 96 127 114 127'
+            />
+            <circle className='cpl-team-spark' cx='78' cy='75' r='3' />
           </svg>
           <span className='cpl-team-hub'>
             <Network size={22} />
@@ -697,19 +841,27 @@ function TeamPackCard(props: {
         </div>
       </div>
       <ul className='cpl-team-feats'>
-        {features.map((feature) => (
-          <li key={feature.title}>
-            <span className='cpl-team-feat-title'>
-              <Check aria-hidden='true' />
-              {feature.title}
-            </span>
-            <p>{feature.desc}</p>
-          </li>
-        ))}
+        {features.map((feature) => {
+          const FeatureIcon = feature.icon
+          return (
+            <li key={feature.title}>
+              <span className='cpl-team-feat-title'>
+                <span className='cpl-team-feat-ic' aria-hidden='true'>
+                  <FeatureIcon size={14} />
+                </span>
+                {feature.title}
+              </span>
+              <p>{feature.desc}</p>
+            </li>
+          )
+        })}
       </ul>
       {models.length > 0 ? (
         <div className='cpl-team-models'>
-          <span>{t('Models')}</span>
+          <span className='cpl-team-models-label'>
+            <Boxes size={13} aria-hidden='true' />
+            {t('Models')}
+          </span>
           <PlanModelTags plan={plan} commonModels={props.commonModels} />
         </div>
       ) : null}
@@ -842,10 +994,11 @@ export function CodingPlanLanding() {
             best={group.base.id === bestValueId}
             ctaHref={ctaHref}
             commonModels={showcaseCommonModels}
+            index={index}
             {...planComparisonProps(group.base, lowerMonthlyById, entryPlan)}
           />
         ))}
-        {promoGroups.map((group) => (
+        {promoGroups.map((group, index) => (
           <PlanCard
             key={group.base.id}
             plan={group.base}
@@ -855,10 +1008,11 @@ export function CodingPlanLanding() {
             best={group.base.id === bestValueId}
             ctaHref={ctaHref}
             commonModels={showcaseCommonModels}
+            index={primaryGroups.length + index}
             {...planComparisonProps(group.base, lowerMonthlyById, entryPlan)}
           />
         ))}
-        {teamGroups.map((group) => (
+        {teamGroups.map((group, index) => (
           <TeamPackCard
             key={group.base.id}
             plan={group.base}
@@ -866,6 +1020,7 @@ export function CodingPlanLanding() {
             best={group.base.id === bestValueId}
             ctaHref={ctaHref}
             commonModels={showcaseCommonModels}
+            index={primaryGroups.length + promoGroups.length + index}
           />
         ))}
       </div>
@@ -884,13 +1039,20 @@ export function CodingPlanLanding() {
       <LandingNav consolePath={consolePath} authenticated={Boolean(user)} />
       <main className='cpl-main'>
         <section className='cpl-hero'>
+          <div className='cpl-hero-bg' aria-hidden='true'>
+            <span className='cpl-orb cpl-orb--a' />
+            <span className='cpl-orb cpl-orb--b' />
+            <span className='cpl-orb cpl-orb--c' />
+            <span className='cpl-hero-grid' />
+          </div>
           <div className='cpl-chip'>
+            <Sparkles size={13} aria-hidden='true' />
             {t(
               'Claude Code · Codex CLI · Cursor · Dedicated sk-coding- tokens'
             )}
           </div>
           <h1>
-            <span>{t('One Key')}</span>
+            <span className='cpl-h1-key'>{t('One Key')}</span>
             <br />
             {t('for every coding model in your subscription')}
           </h1>
@@ -901,10 +1063,16 @@ export function CodingPlanLanding() {
           </p>
           <PlanPriceAnchor groups={offerGroups} />
           <div className='cpl-hero-cta'>
-            <a href='#pricing' className='cpl-btn cpl-btn-solid'>
+            <a href='#pricing' className='cpl-btn cpl-btn-solid cpl-btn-sheen'>
+              <Rocket size={16} aria-hidden='true' />
               {t('View plans')}
             </a>
             <a href={ctaHref} className='cpl-btn cpl-btn-ghost'>
+              {user ? (
+                <LayoutDashboard size={16} aria-hidden='true' />
+              ) : (
+                <LogIn size={16} aria-hidden='true' />
+              )}
               {user ? t('Open console') : t('Sign in')} →
             </a>
           </div>
@@ -914,7 +1082,10 @@ export function CodingPlanLanding() {
               <i />
               <i />
               <i />
-              <span className='cpl-term-label'>claude code</span>
+              <span className='cpl-term-label'>
+                <Terminal size={13} aria-hidden='true' />
+                claude code
+              </span>
             </div>
             <div className='cpl-term-body'>
               <div className='cpl-term-comment'>
@@ -931,6 +1102,7 @@ export function CodingPlanLanding() {
               <div>
                 <span className='cpl-term-g'>✓</span> {t('Connected')} ·
                 claude-sonnet-4-5
+                <span className='cpl-term-caret' aria-hidden='true' />
               </div>
             </div>
           </div>
@@ -938,11 +1110,16 @@ export function CodingPlanLanding() {
 
         <section className='cpl-tools' aria-label={t('Supported coding tools')}>
           <p className='cpl-tools-label'>
+            <PlugZap size={14} aria-hidden='true' />
             {t('Works with the coding tools you already use')}
           </p>
           <div className='cpl-tools-row'>
-            {TOOLS.map((tool) => (
-              <span key={tool.name} className='cpl-tool'>
+            {TOOLS.map((tool, index) => (
+              <span
+                key={tool.name}
+                className='cpl-tool'
+                style={{ '--cs-i': index } as CSSProperties}
+              >
                 <span className='cpl-tool-mark' aria-hidden='true'>
                   {tool.mark}
                 </span>
@@ -956,7 +1133,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec' id='pricing'>
-          <div className='cpl-sec-label'>Pricing</div>
+          <SecLabel icon={CreditCard}>Pricing</SecLabel>
           <h2>{t('Simple, transparent plans')}</h2>
           <p className='cpl-sec-sub'>
             {t(
@@ -971,7 +1148,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec' id='models'>
-          <div className='cpl-sec-label'>Models</div>
+          <SecLabel icon={Boxes}>Models</SecLabel>
           <h2>
             {t('Buy {{name}} and enjoy mainstream and multimodal models', {
               name: displayName,
@@ -991,10 +1168,13 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec'>
-          <div className='cpl-sec-label'>Why it works</div>
+          <SecLabel icon={ShieldCheck}>Why it works</SecLabel>
           <h2>{t('Built for predictable coding usage')}</h2>
           <div className='cpl-cards'>
-            <div className='cpl-card'>
+            <div
+              className='cpl-card cpl-card--why'
+              style={{ '--cs-i': 0 } as CSSProperties}
+            >
               <span className='cpl-card-ic'>
                 <ShieldCheck size={18} />
               </span>
@@ -1005,7 +1185,10 @@ export function CodingPlanLanding() {
                 )}
               </p>
             </div>
-            <div className='cpl-card'>
+            <div
+              className='cpl-card cpl-card--why'
+              style={{ '--cs-i': 1 } as CSSProperties}
+            >
               <span className='cpl-card-ic'>
                 <Activity size={18} />
               </span>
@@ -1016,7 +1199,10 @@ export function CodingPlanLanding() {
                 )}
               </p>
             </div>
-            <div className='cpl-card'>
+            <div
+              className='cpl-card cpl-card--why'
+              style={{ '--cs-i': 2 } as CSSProperties}
+            >
               <span className='cpl-card-ic'>
                 <Zap size={18} />
               </span>
@@ -1027,7 +1213,10 @@ export function CodingPlanLanding() {
                 )}
               </p>
             </div>
-            <div className='cpl-card'>
+            <div
+              className='cpl-card cpl-card--why'
+              style={{ '--cs-i': 3 } as CSSProperties}
+            >
               <span className='cpl-card-ic'>
                 <CreditCard size={18} />
               </span>
@@ -1042,14 +1231,22 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec' id='quick-start'>
-          <div className='cpl-sec-label'>Quick Start</div>
+          <SecLabel icon={Rocket}>Quick Start</SecLabel>
           <h2>{t('Finish your first call in three minutes')}</h2>
           <p className='cpl-sec-sub'>
             {t('Tighten the path from payment to first successful request.')}
           </p>
-          <div className='cpl-cards'>
-            <div className='cpl-card'>
-              <div className='cpl-step-num'>01</div>
+          <div className='cpl-cards cpl-cards--steps'>
+            <div
+              className='cpl-card cpl-card--step'
+              style={{ '--cs-i': 0 } as CSSProperties}
+            >
+              <div className='cpl-step-head'>
+                <div className='cpl-step-num'>01</div>
+                <span className='cpl-step-ic' aria-hidden='true'>
+                  <KeyRound size={16} />
+                </span>
+              </div>
               <h4>{t('Subscribe and create a token')}</h4>
               <p>
                 {t(
@@ -1057,8 +1254,16 @@ export function CodingPlanLanding() {
                 )}
               </p>
             </div>
-            <div className='cpl-card'>
-              <div className='cpl-step-num'>02</div>
+            <div
+              className='cpl-card cpl-card--step'
+              style={{ '--cs-i': 1 } as CSSProperties}
+            >
+              <div className='cpl-step-head'>
+                <div className='cpl-step-num'>02</div>
+                <span className='cpl-step-ic' aria-hidden='true'>
+                  <PlugZap size={16} />
+                </span>
+              </div>
               <h4>{t('Configure your client')}</h4>
               <p>
                 {t(
@@ -1066,8 +1271,16 @@ export function CodingPlanLanding() {
                 )}
               </p>
             </div>
-            <div className='cpl-card'>
-              <div className='cpl-step-num'>03</div>
+            <div
+              className='cpl-card cpl-card--step'
+              style={{ '--cs-i': 2 } as CSSProperties}
+            >
+              <div className='cpl-step-head'>
+                <div className='cpl-step-num'>03</div>
+                <span className='cpl-step-ic' aria-hidden='true'>
+                  <Code2 size={16} />
+                </span>
+              </div>
               <h4>{t('Start coding')}</h4>
               <p>
                 {t(
@@ -1075,8 +1288,16 @@ export function CodingPlanLanding() {
                 )}
               </p>
             </div>
-            <div className='cpl-card'>
-              <div className='cpl-step-num'>04</div>
+            <div
+              className='cpl-card cpl-card--step'
+              style={{ '--cs-i': 3 } as CSSProperties}
+            >
+              <div className='cpl-step-head'>
+                <div className='cpl-step-num'>04</div>
+                <span className='cpl-step-ic' aria-hidden='true'>
+                  <CircleAlert size={16} />
+                </span>
+              </div>
               <h4>{t('Understand limit errors')}</h4>
               <p>
                 {t(
@@ -1088,7 +1309,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-faq' id='faq'>
-          <div className='cpl-sec-label'>FAQ</div>
+          <SecLabel icon={MessageCircleQuestion}>FAQ</SecLabel>
           <h2>{t('Frequently asked questions')}</h2>
           <details open>
             <summary>
@@ -1154,9 +1375,14 @@ export function CodingPlanLanding() {
 
         <section className='cpl-cta'>
           <div className='cpl-cta-in'>
+            <div className='cpl-cta-aurora' aria-hidden='true'>
+              <i />
+              <i />
+            </div>
             <h2>{t('Ready to stop worrying about per-token bills?')}</h2>
             <p>{t('Pick a plan, get a token and start coding in minutes.')}</p>
-            <a href={ctaHref} className='cpl-btn cpl-btn-solid'>
+            <a href={ctaHref} className='cpl-btn cpl-btn-solid cpl-btn-sheen'>
+              <Rocket size={16} aria-hidden='true' />
               {t('Get started')} →
             </a>
           </div>

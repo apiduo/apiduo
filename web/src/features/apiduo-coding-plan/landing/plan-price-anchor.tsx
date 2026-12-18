@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Flame, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { useCodingPlanMoney } from '../lib/currency'
@@ -41,9 +42,13 @@ export function PlanPriceAnchor(props: {
   return (
     <p className='cpl-anchor'>
       {anchor.isFirstMonthOffer ? (
-        <span className='cpl-anchor-tag'>{t('First-month offer')}</span>
+        <span className='cpl-anchor-tag'>
+          <Flame size={12} aria-hidden='true' />
+          {t('First-month offer')}
+        </span>
       ) : null}
       <span className='cpl-anchor-price'>
+        <Sparkles size={14} aria-hidden='true' />
         {t('From {{price}}/month', {
           price: money.formatPrice(anchor.priceAmount),
         })}

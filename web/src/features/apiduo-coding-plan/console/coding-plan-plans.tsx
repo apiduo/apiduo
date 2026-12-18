@@ -17,12 +17,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
-import { Check, Network } from 'lucide-react'
+import {
+  ArrowUpRight,
+  BadgePercent,
+  Boxes,
+  CalendarRange,
+  Flame,
+  Gauge,
+  Layers,
+  Lock,
+  Network,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+  Users,
+  Wallet,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
-import { useCodingPlanMoney } from '../lib/currency'
+import { useCodingPlanMoney, type CodingPlanMoney } from '../lib/currency'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
@@ -35,6 +56,12 @@ import {
 import { groupCodingPlanOffers, promoBaseTitle } from '../lib/promo'
 import { isTeamPackPlan } from '../lib/team-pack'
 import {
+  planTier,
+  TIER_VISUALS,
+  tierStyle,
+  trackSpotlight,
+} from '../lib/tier-visual'
+import {
   formatCodingPlanMultiplier,
   resolveCodingPlanValue,
 } from '../lib/value'
@@ -43,6 +70,77 @@ import type {
   CodingPlanPublicView,
 } from '../types'
 import { CodingPlanModelTags } from './coding-plan-tags'
+
+type PlanQuotaRow = { icon: LucideIcon; label: string; value: string }
+
+function planQuotaRows(
+  plan: CodingPlanPublicView,
+  money: CodingPlanMoney,
+  t: TFunction
+): PlanQuotaRow[] {
+  const shortWindow = formatCodingWindowDuration(
+    plan.coding_window_short_seconds,
+    t
+  )
+  const longWindow = formatCodingWindowDuration(
+    plan.coding_window_long_seconds,
+    t
+  )
+  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
+  const rows: PlanQuotaRow[] = [
+    {
+      icon: Wallet,
+      label: t('Monthly quota'),
+      value: money.formatQuota(plan.total_amount),
+    },
+    shortWindowExemption === null
+      ? {
+          icon: Timer,
+          label: `${t('Short window quota')} (${shortWindow})`,
+          value: money.formatQuota(plan.coding_window_5h_quota),
+        }
+      : {
+          icon: Timer,
+          label: t('Short window quota'),
+          value: shortWindowExemption,
+        },
+    {
+      icon: CalendarRange,
+      label: `${t('Long window quota')} (${longWindow})`,
+      value: money.formatQuota(plan.coding_window_week_quota),
+    },
+    {
+      icon: Layers,
+      label: t('Concurrency limit'),
+      value: String(plan.coding_concurrency_limit),
+    },
+  ]
+  if (plan.coding_rpm_limit > 0) {
+    rows.push({
+      icon: Gauge,
+      label: t('Requests per minute'),
+      value: String(plan.coding_rpm_limit),
+    })
+  }
+  if (plan.coding_reset_limit > 0) {
+    rows.push({
+      icon: RotateCcw,
+      label: t('Included resets'),
+      value: String(plan.coding_reset_limit),
+    })
+  }
+  return rows
+}
+
+function planCtaIcon(
+  relation: CodingPlanRelation,
+  limitReached: boolean
+): LucideIcon {
+  if (limitReached) return Lock
+  if (relation === 'renew') return RefreshCw
+  if (relation === 'upgrade') return ArrowUpRight
+  return Sparkles
+}
 
 function planCtaLabel(
   plan: CodingPlanPublicView,
@@ -69,6 +167,8 @@ function CodingPlanCard(props: {
   promoTag?: boolean
   featured: boolean
   relation: CodingPlanRelation
+  /** 网格内序号，用于入场动画的逐卡延迟。 */
+  index: number
   onPurchase: () => void
 }) {
   const { t } = useTranslation()
@@ -80,79 +180,51 @@ function CodingPlanCard(props: {
     offerPlan.purchased_count >= offerPlan.max_purchase_per_user
   const isCurrent = relation === 'renew'
   const ctaLabel = planCtaLabel(plan, offerPlan, relation, t)
-  const shortWindow = formatCodingWindowDuration(
-    plan.coding_window_short_seconds,
-    t
-  )
-  const longWindow = formatCodingWindowDuration(
-    plan.coding_window_long_seconds,
-    t
-  )
-  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
   const subtitle = promo?.subtitle || plan.subtitle
-
-  const rows: { label: string; value: string }[] = [
-    {
-      label: t('Monthly quota'),
-      value: money.formatQuota(plan.total_amount),
-    },
-    shortWindowExemption === null
-      ? {
-          label: `${t('Short window quota')} (${shortWindow})`,
-          value: money.formatQuota(plan.coding_window_5h_quota),
-        }
-      : {
-          label: t('Short window quota'),
-          value: shortWindowExemption,
-        },
-    {
-      label: `${t('Long window quota')} (${longWindow})`,
-      value: money.formatQuota(plan.coding_window_week_quota),
-    },
-    {
-      label: t('Concurrency limit'),
-      value: String(plan.coding_concurrency_limit),
-    },
-  ]
-  if (plan.coding_rpm_limit > 0) {
-    rows.push({
-      label: t('Requests per minute'),
-      value: String(plan.coding_rpm_limit),
-    })
-  }
-  if (plan.coding_reset_limit > 0) {
-    rows.push({
-      label: t('Included resets'),
-      value: String(plan.coding_reset_limit),
-    })
-  }
+  const tier = planTier(plan.title)
+  const TierIcon = TIER_VISUALS[tier].icon
+  const CtaIcon = planCtaIcon(relation, limitReached)
+  const rows = planQuotaRows(plan, money, t)
 
   return (
     <div
       className={`cs-plan${featured ? ' cs-plan--hot' : ''}${isCurrent ? ' cs-plan--current' : ''}`}
+      style={tierStyle(tier, props.index)}
+      onPointerMove={trackSpotlight}
     >
+      <span className='cs-plan-aurora' aria-hidden='true'>
+        <i />
+        <i />
+      </span>
       <div className='cs-plan-body'>
         <div>
-          <div className='cs-plan-head'>
-            <div className='cs-plan-name'>{plan.title}</div>
-            {promo || props.promoTag ? (
-              <span className='cs-pill cs-plan-promo'>
-                {t('First-month offer')}
-              </span>
-            ) : null}
-            {showValue && value ? (
-              <span className='cs-pill cs-plan-mult' title={t('Quota value')}>
-                ×{formatCodingPlanMultiplier(value.multiplier)}
-              </span>
-            ) : null}
-            {isCurrent ? (
-              <span className='cs-pill cs-pill--live cs-plan-badge'>
-                <span className='cs-pill-dot' aria-hidden />
-                {t('Current plan')}
-              </span>
-            ) : null}
+          <div className='cs-plan-top'>
+            <span className='cs-plan-emblem' aria-hidden='true'>
+              <TierIcon size={18} strokeWidth={2} />
+            </span>
+            <div className='cs-plan-head'>
+              <div className='cs-plan-name'>{plan.title}</div>
+              {promo || props.promoTag ? (
+                <span className='cs-pill cs-plan-promo'>
+                  <Flame size={11} aria-hidden='true' />
+                  {t('First-month offer')}
+                </span>
+              ) : null}
+              {showValue && value ? (
+                <span className='cs-pill cs-plan-mult' title={t('Quota value')}>
+                  <Zap size={11} aria-hidden='true' />×
+                  {formatCodingPlanMultiplier(value.multiplier)}
+                </span>
+              ) : null}
+              {isCurrent ? (
+                <span className='cs-pill cs-pill--live cs-plan-badge'>
+                  <span className='cs-pill-dot' aria-hidden />
+                  {t('Current plan')}
+                </span>
+              ) : null}
+            </div>
           </div>
           {subtitle ? <div className='cs-plan-sub'>{subtitle}</div> : null}
           <div className='cs-plan-price'>
@@ -165,6 +237,7 @@ function CodingPlanCard(props: {
             <span>/ {formatCodingPlanDuration(plan, t)}</span>
             {showValue && value && value.savingsPercent > 0 ? (
               <span className='cs-plan-save'>
+                <BadgePercent size={12} aria-hidden='true' />
                 {t('Save {{percent}}%', { percent: value.savingsPercent })}
               </span>
             ) : null}
@@ -172,26 +245,40 @@ function CodingPlanCard(props: {
         </div>
 
         <dl className='cs-plan-rows'>
-          {rows.map((row) => (
-            <div key={row.label} className='cs-plan-row'>
-              <dt>{row.label}</dt>
-              <dd>{row.value}</dd>
-            </div>
-          ))}
+          {rows.map((row) => {
+            const RowIcon = row.icon
+            return (
+              <div key={row.label} className='cs-plan-row'>
+                <dt>
+                  <RowIcon
+                    className='cs-plan-row-ic'
+                    size={13}
+                    aria-hidden='true'
+                  />
+                  {row.label}
+                </dt>
+                <dd>{row.value}</dd>
+              </div>
+            )
+          })}
         </dl>
 
         <div className='cs-plan-section'>
-          <div className='cs-tags-label'>{t('Models')}</div>
+          <div className='cs-tags-label cs-plan-models-label'>
+            <Boxes size={13} aria-hidden='true' />
+            {t('Models')}
+          </div>
           <CodingPlanModelTags plan={plan} />
         </div>
 
         <div className='cs-plan-cta'>
           <Button
             type='button'
-            className={featured ? 'cs-btn-glow' : undefined}
+            className={cn('cs-plan-btn', featured && 'cs-btn-glow')}
             disabled={limitReached}
             onClick={props.onPurchase}
           >
+            <CtaIcon size={15} aria-hidden='true' />
             {ctaLabel}
           </Button>
           {limitReached && (
@@ -209,6 +296,7 @@ function TeamPackCard(props: {
   plan: CodingPlanPublicView
   promo?: CodingPlanPublicView
   relation: CodingPlanRelation
+  index: number
   onPurchase: () => void
 }) {
   const { t } = useTranslation()
@@ -220,69 +308,32 @@ function TeamPackCard(props: {
     offerPlan.max_purchase_per_user > 0 &&
     offerPlan.purchased_count >= offerPlan.max_purchase_per_user
   const ctaLabel = planCtaLabel(plan, offerPlan, relation, t)
-  const shortWindow = formatCodingWindowDuration(
-    plan.coding_window_short_seconds,
-    t
-  )
-  const longWindow = formatCodingWindowDuration(
-    plan.coding_window_long_seconds,
-    t
-  )
-  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
   const subtitle = promo?.subtitle || plan.subtitle
-  const rows: { label: string; value: string }[] = [
-    {
-      label: t('Monthly quota'),
-      value: money.formatQuota(plan.total_amount),
-    },
-    shortWindowExemption === null
-      ? {
-          label: `${t('Short window quota')} (${shortWindow})`,
-          value: money.formatQuota(plan.coding_window_5h_quota),
-        }
-      : {
-          label: t('Short window quota'),
-          value: shortWindowExemption,
-        },
-    {
-      label: `${t('Long window quota')} (${longWindow})`,
-      value: money.formatQuota(plan.coding_window_week_quota),
-    },
-    {
-      label: t('Concurrency limit'),
-      value: String(plan.coding_concurrency_limit),
-    },
-  ]
-  if (plan.coding_rpm_limit > 0) {
-    rows.push({
-      label: t('Requests per minute'),
-      value: String(plan.coding_rpm_limit),
-    })
-  }
-  if (plan.coding_reset_limit > 0) {
-    rows.push({
-      label: t('Included resets'),
-      value: String(plan.coding_reset_limit),
-    })
-  }
+  const rows = planQuotaRows(plan, money, t)
+  const TierIcon = TIER_VISUALS.team.icon
+  const CtaIcon = planCtaIcon(relation, limitReached)
   const features = [
     {
+      icon: Users,
       title: t('Shared by the team'),
       desc: t('Team members share one quota pool and draw from it as needed.'),
     },
     {
+      icon: Gauge,
       title: t('Flexible usage'),
       desc: t('No fixed seats to assign, so quota is never left idle.'),
     },
     {
+      icon: SlidersHorizontal,
       title: t('Centralized management'),
       desc: t(
         'One owner buys once and manages quota, tokens and usage in one place.'
       ),
     },
     {
+      icon: Rocket,
       title: t('Quick onboarding'),
       desc: t(
         'Create team tokens right after purchase and connect your tools.'
@@ -291,25 +342,39 @@ function TeamPackCard(props: {
   ]
 
   return (
-    <div className='cs-team'>
+    <div
+      className='cs-team'
+      style={tierStyle('team', props.index)}
+      onPointerMove={trackSpotlight}
+    >
+      <span className='cs-plan-aurora' aria-hidden='true'>
+        <i />
+        <i />
+      </span>
       <div className='cs-team-main'>
         <div className='cs-team-info'>
           <div className='cs-team-head'>
+            <span className='cs-plan-emblem cs-team-emblem' aria-hidden='true'>
+              <TierIcon size={20} strokeWidth={2} />
+            </span>
             <h3 className='cs-team-name'>
               {plan.title} {t('Shared Pack')}
             </h3>
             {promo ? (
               <span className='cs-pill cs-plan-promo'>
+                <Flame size={11} aria-hidden='true' />
                 {t('First-month offer')}
               </span>
             ) : null}
             {showValue && value ? (
               <span className='cs-pill cs-plan-mult' title={t('Quota value')}>
-                ×{formatCodingPlanMultiplier(value.multiplier)}
+                <Zap size={11} aria-hidden='true' />×
+                {formatCodingPlanMultiplier(value.multiplier)}
               </span>
             ) : null}
             {showValue && value && value.savingsPercent > 0 ? (
               <span className='cs-plan-save'>
+                <BadgePercent size={12} aria-hidden='true' />
                 {t('Save {{percent}}%', { percent: value.savingsPercent })}
               </span>
             ) : null}
@@ -331,24 +396,38 @@ function TeamPackCard(props: {
             <span>/ {formatCodingPlanDuration(plan, t)}</span>
           </div>
           <dl className='cs-team-rows'>
-            {rows.map((row) => (
-              <div key={row.label} className='cs-plan-row'>
-                <dt>{row.label}</dt>
-                <dd>{row.value}</dd>
-              </div>
-            ))}
+            {rows.map((row) => {
+              const RowIcon = row.icon
+              return (
+                <div key={row.label} className='cs-plan-row'>
+                  <dt>
+                    <RowIcon
+                      className='cs-plan-row-ic'
+                      size={13}
+                      aria-hidden='true'
+                    />
+                    {row.label}
+                  </dt>
+                  <dd>{row.value}</dd>
+                </div>
+              )
+            })}
           </dl>
           <div className='cs-plan-section'>
-            <div className='cs-tags-label'>{t('Models')}</div>
+            <div className='cs-tags-label cs-plan-models-label'>
+              <Boxes size={13} aria-hidden='true' />
+              {t('Models')}
+            </div>
             <CodingPlanModelTags plan={plan} />
           </div>
           <div className='cs-team-cta'>
             <Button
               type='button'
-              className='cs-btn-glow'
+              className='cs-btn-glow cs-plan-btn'
               disabled={limitReached}
               onClick={props.onPurchase}
             >
+              <CtaIcon size={15} aria-hidden='true' />
               {ctaLabel}
             </Button>
             {limitReached ? (
@@ -365,10 +444,24 @@ function TeamPackCard(props: {
             fill='none'
             preserveAspectRatio='none'
           >
-            <path d='M44 65 H68 C84 65 84 19 100 19' />
-            <path d='M44 65 H116' />
-            <path d='M44 65 H68 C84 65 84 111 100 111' />
-            <circle cx='68' cy='65' r='3' />
+            <path className='cs-team-line' d='M44 65 H68 C84 65 84 19 100 19' />
+            <path className='cs-team-line' d='M44 65 H116' />
+            <path
+              className='cs-team-line'
+              d='M44 65 H68 C84 65 84 111 100 111'
+            />
+            <path
+              className='cs-team-flow'
+              pathLength={100}
+              d='M44 65 H68 C84 65 84 19 100 19'
+            />
+            <path className='cs-team-flow' pathLength={100} d='M44 65 H116' />
+            <path
+              className='cs-team-flow'
+              pathLength={100}
+              d='M44 65 H68 C84 65 84 111 100 111'
+            />
+            <circle className='cs-team-spark' cx='68' cy='65' r='3' />
           </svg>
           <span className='cs-team-hub'>
             <Network size={20} />
@@ -379,15 +472,20 @@ function TeamPackCard(props: {
         </div>
       </div>
       <ul className='cs-team-feats'>
-        {features.map((feature) => (
-          <li key={feature.title}>
-            <span className='cs-team-feat-title'>
-              <Check aria-hidden='true' />
-              {feature.title}
-            </span>
-            <p>{feature.desc}</p>
-          </li>
-        ))}
+        {features.map((feature) => {
+          const FeatureIcon = feature.icon
+          return (
+            <li key={feature.title}>
+              <span className='cs-team-feat-title'>
+                <span className='cs-team-feat-ic' aria-hidden='true'>
+                  <FeatureIcon size={14} />
+                </span>
+                {feature.title}
+              </span>
+              <p>{feature.desc}</p>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -432,17 +530,18 @@ export function CodingPlanPlansGrid(props: {
   }
   return (
     <div className='cs-plan-grid'>
-      {primaryGroups.map((group) => (
+      {primaryGroups.map((group, index) => (
         <CodingPlanCard
           key={group.base.id}
           plan={group.base}
           promo={group.promo}
           featured={group.base.id === featuredId}
           relation={relationOf(group)}
+          index={index}
           onPurchase={() => props.onPurchase(group.promo ?? group.base)}
         />
       ))}
-      {promoGroups.map((group) => (
+      {promoGroups.map((group, index) => (
         <CodingPlanCard
           key={group.base.id}
           plan={group.base}
@@ -450,15 +549,17 @@ export function CodingPlanPlansGrid(props: {
           promoTag
           featured={false}
           relation={relationOf(group)}
+          index={primaryGroups.length + index}
           onPurchase={() => props.onPurchase(group.promo ?? group.base)}
         />
       ))}
-      {teamGroups.map((group) => (
+      {teamGroups.map((group, index) => (
         <TeamPackCard
           key={group.base.id}
           plan={group.base}
           promo={group.promo}
           relation={relationOf(group)}
+          index={primaryGroups.length + promoGroups.length + index}
           onPurchase={() => props.onPurchase(group.promo ?? group.base)}
         />
       ))}
@@ -475,14 +576,19 @@ export function CodingPlanPlansSection(props: {
 }) {
   const { t } = useTranslation()
   return (
-    <section className='flex flex-col gap-3'>
-      <div>
-        <h3 className='text-sm font-semibold'>{t('Plans')}</h3>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Each plan is limited by monthly quota, rolling windows, concurrency slots and token count.'
-          )}
-        </p>
+    <section className='cs-plans-sec flex flex-col gap-3'>
+      <div className='cs-plans-head'>
+        <span className='cs-plans-head-ic' aria-hidden='true'>
+          <Sparkles size={16} />
+        </span>
+        <div>
+          <h3 className='text-sm font-semibold'>{t('Plans')}</h3>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Each plan is limited by monthly quota, rolling windows, concurrency slots and token count.'
+            )}
+          </p>
+        </div>
       </div>
       {props.plans.length === 0 ? (
         <p className='text-muted-foreground text-sm'>

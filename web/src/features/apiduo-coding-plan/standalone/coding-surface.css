@@ -3405,3 +3405,1295 @@ body:has(.cs-shell.cs-surface)
 .cs-plain .cs-plan--current:hover {
   border-color: color-mix(in oklch, var(--success) 65%, transparent);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   AI 科技皮肤：套餐卡图标体系与动效（独立门面 .cs-surface）。
+
+   设计依据（Apple 流体交互）：
+   - 即时反馈：悬停 / 按下由 120–140ms 的短过渡立刻响应，按下缩放到 0.98；
+   - 弹簧物理：卡片抬升、徽章放大使用 cubic-bezier(0.32, 0.72, 0, 1) 与
+     (0.34, 1.56, 0.64, 1) 近似临界阻尼 / 轻微过冲，全部走 transition 以便中途打断；
+   - 深度与材质：极光光斑 + 指针聚光 + 玻璃徽章，强调色由每卡 --cs-tier-a/b 驱动；
+   - 无障碍：减弱动效、降低透明度、强制颜色均在文末给出退化样式。
+   .cs-plain（apiduo 控制台明暗主题）只保留中性的图标结构样式，不叠加动效。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+@property --cs-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes cs-plan-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cs-aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-10%, 14%, 0) scale(1.14);
+  }
+}
+
+@keyframes cs-border-spin {
+  to {
+    --cs-angle: 360deg;
+  }
+}
+
+@keyframes cs-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 60%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes cs-team-flow {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cs-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cs-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes cs-spark {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes cs-sheen {
+  0% {
+    transform: translateX(-160%) skewX(-18deg);
+  }
+  55%,
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+/* ── 两套皮肤共用的结构样式（颜色由下方各皮肤分别定义） ── */
+
+.cs-plans-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cs-plans-head-ic {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.cs-plan-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cs-plan-emblem {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.cs-plan-aurora {
+  display: none;
+}
+
+.cs-plan-row dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-plan-row-ic {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.cs-plan-models-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-plan-models-label svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.cs-plan-save,
+.cs-plan-mult,
+.cs-plan-promo {
+  gap: 4px;
+}
+
+.cs-plan-save {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cs-team-feat-ic {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.cs-team-flow {
+  display: none;
+}
+
+/* ── 深色门面：强调色、玻璃质感与动效 ── */
+
+.cs-surface .cs-plans-sec {
+  position: relative;
+  isolation: isolate;
+}
+
+.cs-surface .cs-plans-sec::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -48px -28px auto;
+  height: 360px;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      46% 62% at 14% 22%,
+      rgba(10, 132, 255, 0.16),
+      transparent 68%
+    ),
+    radial-gradient(
+      42% 58% at 82% 14%,
+      rgba(94, 92, 230, 0.15),
+      transparent 68%
+    ),
+    radial-gradient(
+      38% 52% at 54% 72%,
+      rgba(100, 210, 255, 0.08),
+      transparent 72%
+    );
+  filter: blur(8px);
+}
+
+.cs-surface .cs-plans-head-ic {
+  border: 1px solid color-mix(in srgb, #64d2ff 40%, transparent);
+  background: linear-gradient(
+    135deg,
+    rgba(10, 132, 255, 0.34),
+    rgba(94, 92, 230, 0.22)
+  );
+  color: #d6ecff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 10px 24px -10px rgba(10, 132, 255, 0.9);
+}
+
+.cs-surface .cs-plan,
+.cs-surface .cs-team {
+  --cs-tier-a: #0a84ff;
+  --cs-tier-b: #5e5ce6;
+  --cs-i: 0;
+  position: relative;
+  isolation: isolate;
+  border-color: color-mix(in srgb, var(--cs-tier-a) 20%, var(--border));
+  background:
+    radial-gradient(
+      120% 80% at 0% 0%,
+      color-mix(in srgb, var(--cs-tier-a) 9%, transparent),
+      transparent 46%
+    ),
+    var(--card);
+  transition:
+    transform 480ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 240ms ease-out,
+    box-shadow 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 240ms ease-out;
+  animation: cs-plan-rise 560ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
+  animation-delay: calc(var(--cs-i) * 70ms);
+}
+
+.cs-surface .cs-plan:hover,
+.cs-surface .cs-team:hover {
+  background:
+    radial-gradient(
+      120% 80% at 0% 0%,
+      color-mix(in srgb, var(--cs-tier-a) 13%, transparent),
+      transparent 48%
+    ),
+    var(--secondary);
+  border-color: color-mix(in srgb, var(--cs-tier-a) 56%, transparent);
+  box-shadow:
+    0 24px 52px -26px color-mix(in srgb, var(--cs-tier-b) 78%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--cs-tier-a) 26%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.cs-surface .cs-plan:hover {
+  transform: translateY(-4px);
+}
+
+.cs-surface .cs-team:hover {
+  transform: translateY(-2px);
+}
+
+/* 极光光斑：缓慢漂移的低透明色团，被卡片自身的圆角与 overflow 裁切。 */
+.cs-surface .cs-plan-aurora {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.cs-surface .cs-plan-aurora i {
+  position: absolute;
+  display: block;
+  border-radius: 999px;
+  filter: blur(46px);
+  opacity: 0.42;
+  will-change: transform;
+}
+
+.cs-surface .cs-plan-aurora i:first-child {
+  top: -78px;
+  right: -64px;
+  width: 196px;
+  height: 196px;
+  background: color-mix(in srgb, var(--cs-tier-a) 44%, transparent);
+  animation: cs-aurora-drift 12s ease-in-out infinite;
+}
+
+.cs-surface .cs-plan-aurora i:last-child {
+  bottom: -96px;
+  left: -76px;
+  width: 216px;
+  height: 216px;
+  background: color-mix(in srgb, var(--cs-tier-b) 36%, transparent);
+  animation: cs-aurora-drift 16s ease-in-out -7s infinite reverse;
+}
+
+.cs-surface .cs-team .cs-plan-aurora i:first-child {
+  top: -150px;
+  right: 6%;
+  width: 340px;
+  height: 340px;
+  opacity: 0.34;
+}
+
+.cs-surface .cs-team .cs-plan-aurora i:last-child {
+  bottom: -170px;
+  left: 16%;
+  width: 360px;
+  height: 360px;
+  opacity: 0.28;
+}
+
+/* 指针聚光：坐标由 onPointerMove 写入 --cs-mx / --cs-my。 */
+.cs-surface .cs-plan::after,
+.cs-surface .cs-team::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    320px circle at var(--cs-mx, 50%) var(--cs-my, 0%),
+    color-mix(in srgb, var(--cs-tier-a) 17%, transparent),
+    transparent 64%
+  );
+  transition: opacity 380ms ease-out;
+}
+
+.cs-surface .cs-plan:hover::after,
+.cs-surface .cs-team:hover::after {
+  opacity: 1;
+}
+
+.cs-surface .cs-plan-body,
+.cs-surface .cs-team > :not(.cs-plan-aurora) {
+  position: relative;
+  z-index: 2;
+}
+
+/* 当前套餐：绿色描边与呼吸光晕，徽章圆点持续扩散。 */
+.cs-surface .cs-plan--current {
+  border-color: color-mix(in srgb, var(--success) 48%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--success) 22%, transparent),
+    0 18px 44px -28px color-mix(in srgb, var(--success) 72%, transparent);
+}
+
+.cs-surface .cs-plan--current:hover {
+  border-color: color-mix(in srgb, var(--success) 68%, transparent);
+  box-shadow:
+    0 24px 52px -26px color-mix(in srgb, var(--success) 78%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--success) 30%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.cs-surface .cs-plan-badge {
+  border-color: color-mix(in srgb, var(--success) 40%, transparent);
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: #86f2ab;
+}
+
+.cs-surface .cs-pill-dot {
+  animation: cs-live-pulse 2.4s ease-out infinite;
+}
+
+/* 推荐档：沿圆角描边旋转的锥形流光。 */
+.cs-surface .cs-plan--hot {
+  border-color: transparent;
+  background:
+    radial-gradient(
+      130% 90% at 50% 0%,
+      color-mix(in srgb, var(--cs-tier-a) 16%, transparent),
+      transparent 52%
+    ),
+    var(--card);
+  box-shadow:
+    0 22px 50px -28px color-mix(in srgb, var(--cs-tier-b) 92%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--cs-tier-a) 22%, transparent);
+}
+
+.cs-surface .cs-plan--hot:hover {
+  border-color: transparent;
+  background:
+    radial-gradient(
+      130% 90% at 50% 0%,
+      color-mix(in srgb, var(--cs-tier-a) 20%, transparent),
+      transparent 54%
+    ),
+    var(--secondary);
+  box-shadow:
+    0 26px 58px -26px color-mix(in srgb, var(--cs-tier-b) 100%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--cs-tier-a) 30%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.cs-surface .cs-plan--hot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--cs-angle),
+    color-mix(in srgb, var(--cs-tier-a) 92%, white),
+    color-mix(in srgb, var(--cs-tier-b) 92%, white) 22%,
+    color-mix(in srgb, var(--cs-tier-a) 16%, transparent) 42%,
+    color-mix(in srgb, var(--cs-tier-b) 92%, white) 68%,
+    color-mix(in srgb, var(--cs-tier-a) 92%, white)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: cs-border-spin 6s linear infinite;
+}
+
+/* 档位玻璃徽章：渐变底 + 顶部高光内描边，悬停时弹性抬起并轻微旋转。 */
+.cs-surface .cs-plan-emblem {
+  border: 1px solid color-mix(in srgb, var(--cs-tier-a) 46%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cs-tier-a) 36%, transparent),
+    color-mix(in srgb, var(--cs-tier-b) 20%, transparent)
+  );
+  color: color-mix(in srgb, var(--cs-tier-a) 45%, white);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 8px 20px -10px color-mix(in srgb, var(--cs-tier-a) 85%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+  transition:
+    transform 440ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 320ms ease-out;
+}
+
+.cs-surface .cs-plan:hover .cs-plan-emblem,
+.cs-surface .cs-team:hover .cs-plan-emblem {
+  transform: translateY(-1px) scale(1.07) rotate(-4deg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 12px 26px -8px color-mix(in srgb, var(--cs-tier-a) 100%, transparent);
+}
+
+.cs-surface .cs-team-emblem {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.cs-surface .cs-plan-name {
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+
+/* 价格数字：白 → 档位强调色的金属渐变。 */
+.cs-surface .cs-plan-price strong,
+.cs-surface .cs-team-price strong {
+  font-size: 32px;
+  background: linear-gradient(
+    180deg,
+    #ffffff 18%,
+    color-mix(in srgb, var(--cs-tier-a) 58%, #ffffff) 110%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.cs-surface .cs-plan-mult {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 44%, transparent);
+  background: color-mix(in srgb, var(--cs-tier-a) 14%, transparent);
+  color: color-mix(in srgb, var(--cs-tier-a) 42%, white);
+}
+
+.cs-surface .cs-plan-save {
+  border-color: color-mix(in srgb, var(--success) 36%, transparent);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: #8bf0ad;
+}
+
+.cs-surface .cs-plan-promo {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--cs-tier-a), var(--cs-tier-b));
+  color: #ffffff;
+  box-shadow: 0 6px 18px -8px
+    color-mix(in srgb, var(--cs-tier-b) 86%, transparent);
+}
+
+.cs-surface .cs-plan-rows,
+.cs-surface .cs-team-rows {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 16%, var(--border));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 55%),
+    var(--cs-inset);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.cs-surface .cs-plan-row-ic {
+  color: var(--cs-tier-a);
+  opacity: 0.78;
+  transition: opacity 200ms ease-out;
+}
+
+.cs-surface .cs-plan:hover .cs-plan-row-ic,
+.cs-surface .cs-team:hover .cs-plan-row-ic {
+  opacity: 1;
+}
+
+.cs-surface .cs-plan-models-label svg {
+  color: var(--cs-tier-a);
+}
+
+.cs-surface .cs-plan .cs-tag,
+.cs-surface .cs-team .cs-tag {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 16%, var(--border));
+  background: color-mix(
+    in srgb,
+    var(--cs-tier-a) 7%,
+    rgba(255, 255, 255, 0.03)
+  );
+  transition:
+    border-color 180ms ease-out,
+    background-color 180ms ease-out,
+    color 180ms ease-out,
+    transform 320ms var(--cs-ease-spring);
+}
+
+.cs-surface .cs-plan .cs-tag:hover,
+.cs-surface .cs-team .cs-tag:hover {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 52%, transparent);
+  background: color-mix(in srgb, var(--cs-tier-a) 16%, transparent);
+  transform: translateY(-1px);
+}
+
+.cs-surface .cs-plan .cs-tag--extra,
+.cs-surface .cs-team .cs-tag--extra {
+  border-color: color-mix(in srgb, var(--primary) 48%, transparent);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: #cfe4ff;
+}
+
+/* 行动按钮：常规档为玻璃描边、悬停填充渐变；推荐档与团队横幅常亮渐变并带流光。 */
+.cs-surface .cs-plan-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  overflow: hidden;
+  border-radius: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* 文件前段 `.cs-surface :is(...)` 的共享按钮皮肤选择器特异性最高到 (0,7,1)，
+   且会对所有 button 强制 transition；套餐 CTA 的档位配色必须用 !important 才能生效。 */
+.cs-surface .cs-plan-cta .cs-plan-btn,
+.cs-surface .cs-team-cta .cs-plan-btn {
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--cs-tier-a) 42%, transparent) !important;
+  background: color-mix(
+    in srgb,
+    var(--cs-tier-a) 14%,
+    rgba(255, 255, 255, 0.04)
+  ) !important;
+  color: #f2f7ff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  transition:
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 220ms ease-out,
+    border-color 220ms ease-out,
+    box-shadow 280ms ease-out,
+    color 220ms ease-out !important;
+}
+
+.cs-surface .cs-plan-cta .cs-plan-btn:hover:not(:disabled),
+.cs-surface .cs-team-cta .cs-plan-btn:hover:not(:disabled) {
+  border-color: transparent !important;
+  background: linear-gradient(
+    135deg,
+    var(--cs-tier-a),
+    var(--cs-tier-b)
+  ) !important;
+  color: #ffffff !important;
+  box-shadow: 0 12px 26px -12px
+    color-mix(in srgb, var(--cs-tier-b) 95%, transparent) !important;
+}
+
+.cs-surface .cs-plan--hot .cs-plan-btn,
+.cs-surface .cs-team-cta .cs-plan-btn {
+  border-color: transparent !important;
+  background: linear-gradient(
+    135deg,
+    var(--cs-tier-a),
+    var(--cs-tier-b)
+  ) !important;
+  color: #ffffff !important;
+  box-shadow:
+    0 12px 28px -12px color-mix(in srgb, var(--cs-tier-b) 100%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+
+.cs-surface .cs-plan--hot .cs-plan-btn:hover:not(:disabled),
+.cs-surface .cs-team-cta .cs-plan-btn:hover:not(:disabled) {
+  border-color: transparent !important;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cs-tier-a) 86%, white),
+    color-mix(in srgb, var(--cs-tier-b) 86%, white)
+  ) !important;
+  color: #ffffff !important;
+  box-shadow:
+    0 16px 34px -12px color-mix(in srgb, var(--cs-tier-b) 100%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34) !important;
+}
+
+.cs-surface .cs-plan-cta .cs-plan-btn:disabled,
+.cs-surface .cs-team-cta .cs-plan-btn:disabled {
+  border-color: var(--border) !important;
+  background: var(--secondary) !important;
+  color: var(--muted-foreground) !important;
+  box-shadow: none !important;
+}
+
+.cs-surface .cs-plan-btn::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  width: 38%;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    rgba(255, 255, 255, 0.42),
+    transparent
+  );
+  opacity: 0;
+  transform: translateX(-160%) skewX(-18deg);
+}
+
+.cs-surface .cs-plan--hot .cs-plan-btn::after,
+.cs-surface .cs-team-cta .cs-plan-btn::after {
+  opacity: 1;
+  animation: cs-sheen 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.cs-surface .cs-plan-btn:hover:not(:disabled)::after {
+  opacity: 1;
+  animation: cs-sheen 1.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.cs-surface .cs-plan-btn:disabled::after {
+  display: none;
+}
+
+/* 团队共享包横幅：强调色氛围底 + 玻璃图标 + 流动数据线插画。 */
+.cs-surface .cs-team {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 22%, var(--border));
+  background:
+    radial-gradient(
+      70% 120% at 88% 0%,
+      color-mix(in srgb, var(--cs-tier-a) 12%, transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      50% 120% at 0% 100%,
+      color-mix(in srgb, var(--cs-tier-b) 9%, transparent),
+      transparent 62%
+    ),
+    var(--card);
+}
+
+.cs-surface .cs-team-name {
+  font-size: 21px;
+  letter-spacing: -0.015em;
+}
+
+.cs-surface .cs-team-feats {
+  border-top-color: color-mix(in srgb, var(--cs-tier-a) 20%, var(--border));
+}
+
+.cs-surface .cs-team-feats li {
+  transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.cs-surface .cs-team-feats li:hover {
+  transform: translateY(-2px);
+}
+
+.cs-surface .cs-team-feat-title {
+  gap: 8px;
+}
+
+.cs-surface .cs-team-feat-ic {
+  width: 24px;
+  height: 24px;
+  border: 1px solid color-mix(in srgb, var(--cs-tier-a) 30%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cs-tier-a) 12%, transparent);
+  color: color-mix(in srgb, var(--cs-tier-a) 45%, white);
+  transition:
+    border-color 200ms ease-out,
+    box-shadow 240ms ease-out;
+}
+
+.cs-surface .cs-team-feats li:hover .cs-team-feat-ic {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 58%, transparent);
+  box-shadow: 0 0 16px -4px
+    color-mix(in srgb, var(--cs-tier-a) 85%, transparent);
+}
+
+.cs-surface .cs-team-feat-title svg {
+  width: 13px;
+  height: 13px;
+  color: inherit;
+}
+
+.cs-surface .cs-team-hub {
+  border-color: color-mix(in srgb, var(--cs-tier-a) 48%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cs-tier-a) 42%, var(--card)),
+    color-mix(in srgb, var(--cs-tier-b) 24%, var(--card))
+  );
+  color: #f4f8ff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 10px 28px -8px color-mix(in srgb, var(--cs-tier-a) 85%, transparent);
+}
+
+.cs-surface .cs-team-hub::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 16px;
+  border: 1px dashed color-mix(in srgb, var(--cs-tier-b) 48%, transparent);
+  animation: cs-orbit 18s linear infinite;
+}
+
+.cs-surface .cs-team-lines .cs-team-line {
+  stroke: color-mix(in srgb, var(--cs-tier-b) 32%, var(--border));
+  stroke-width: 1.4;
+}
+
+.cs-surface .cs-team-lines .cs-team-flow {
+  display: block;
+  fill: none;
+  stroke: color-mix(in srgb, var(--cs-tier-a) 70%, white);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 12 88;
+  animation: cs-team-flow 2.8s linear infinite;
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--cs-tier-a) 85%, transparent)
+  );
+}
+
+.cs-surface .cs-team-lines .cs-team-flow:nth-child(5) {
+  animation-delay: -0.95s;
+}
+
+.cs-surface .cs-team-lines .cs-team-flow:nth-child(6) {
+  animation-delay: -1.9s;
+}
+
+.cs-surface .cs-team-lines .cs-team-spark {
+  fill: color-mix(in srgb, var(--cs-tier-a) 60%, white);
+  filter: drop-shadow(
+    0 0 6px color-mix(in srgb, var(--cs-tier-a) 90%, transparent)
+  );
+  animation: cs-spark 2.4s ease-in-out infinite;
+}
+
+.cs-surface .cs-team-node {
+  display: inline-flex;
+  align-items: center;
+  border-color: color-mix(in srgb, var(--cs-tier-a) 26%, var(--border));
+  background: color-mix(in srgb, var(--cs-tier-a) 10%, var(--cs-inset));
+  color: #e6efff;
+  box-shadow: 0 8px 18px -12px
+    color-mix(in srgb, var(--cs-tier-a) 80%, transparent);
+  animation: cs-float 4.8s ease-in-out infinite;
+}
+
+.cs-surface .cs-team-node::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-right: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--cs-tier-a);
+  box-shadow: 0 0 8px var(--cs-tier-a);
+}
+
+.cs-surface .cs-team-node--primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--cs-tier-a), var(--cs-tier-b));
+  color: #ffffff;
+  animation-delay: -1.6s;
+  box-shadow: 0 10px 22px -10px
+    color-mix(in srgb, var(--cs-tier-b) 95%, transparent);
+}
+
+.cs-surface .cs-team-node--primary::before {
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+}
+
+.cs-surface .cs-team-node--end {
+  animation-delay: -3.2s;
+}
+
+/* ── 联合门面 .cs-plain：保留图标结构，只做中性配色 ── */
+
+.cs-plain .cs-plan-aurora,
+.cs-plain .cs-team-flow,
+.cs-plain .cs-team-hub::after {
+  display: none;
+}
+
+.cs-plain .cs-plans-head-ic,
+.cs-plain .cs-plan-emblem {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.cs-plain .cs-team-emblem {
+  width: 38px;
+  height: 38px;
+}
+
+.cs-plain .cs-plan-row-ic,
+.cs-plain .cs-plan-models-label svg {
+  color: var(--muted-foreground);
+  opacity: 0.9;
+}
+
+.cs-plain .cs-plan-btn {
+  gap: 6px;
+}
+
+/* ── 无障碍与退化 ── */
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-surface .cs-plan:hover,
+  .cs-surface .cs-team:hover,
+  .cs-surface .cs-team-feats li:hover {
+    transform: none;
+  }
+
+  .cs-surface .cs-plan:hover .cs-plan-emblem,
+  .cs-surface .cs-team:hover .cs-plan-emblem {
+    transform: none;
+  }
+
+  .cs-surface .cs-plan-btn::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cs-surface .cs-plan-emblem {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .cs-surface .cs-plan-aurora i {
+    filter: none;
+    opacity: 0.16;
+  }
+}
+
+@media (forced-colors: active) {
+  .cs-surface .cs-plan-price strong,
+  .cs-surface .cs-team-price strong {
+    background: none;
+    color: CanvasText;
+    -webkit-text-fill-color: CanvasText;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   控制台整体 AI 科技氛围（仅独立门面 .cs-surface；概览 / 令牌 / 指南 / 套餐共用）。
+
+   与套餐卡同一套语言：极光氛围底、玻璃标签栏、渐变标题、发光图标与
+   流体抬升。只改视觉，不改任何布局尺寸或交互逻辑。.cs-plain 不受影响。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.cs-surface .cs-page {
+  position: relative;
+  isolation: isolate;
+}
+
+.cs-surface .cs-page::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -40px;
+  right: -24px;
+  left: -24px;
+  height: 340px;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      42% 68% at 12% 6%,
+      rgba(10, 132, 255, 0.17),
+      transparent 68%
+    ),
+    radial-gradient(
+      38% 62% at 88% 0%,
+      rgba(94, 92, 230, 0.16),
+      transparent 68%
+    ),
+    radial-gradient(
+      30% 50% at 56% 26%,
+      rgba(100, 210, 255, 0.08),
+      transparent 72%
+    );
+  filter: blur(8px);
+}
+
+/* 页面标题在 .cs-console-root 之外，按类名直接命中（仅独立门面渲染 .cs-title）。 */
+.cs-title {
+  background: linear-gradient(180deg, #ffffff 30%, #a9cbff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  letter-spacing: -0.025em;
+  filter: drop-shadow(0 0 22px rgba(10, 132, 255, 0.3));
+}
+
+main:has(.cs-console-root.cs-surface) .cs-btn-glow {
+  position: relative;
+  overflow: hidden;
+  border-color: transparent;
+  background: linear-gradient(135deg, #0a84ff, #5e5ce6 60%, #a855f7);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 12px 28px -12px rgba(10, 132, 255, 0.95);
+  transition:
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 280ms ease-out,
+    filter 200ms ease-out;
+}
+
+main:has(.cs-console-root.cs-surface) .cs-btn-glow:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 16px 34px -12px rgba(94, 92, 230, 0.95);
+}
+
+main:has(.cs-console-root.cs-surface) .cs-btn-glow::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    rgba(255, 255, 255, 0.4),
+    transparent
+  );
+  animation: cs-sheen 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.cs-surface .cs-brand-mark {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(135deg, #0a84ff, #5e5ce6 55%, #bf5af2);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 8px 20px -8px rgba(10, 132, 255, 0.9);
+}
+
+.cs-surface .cs-brand-mark img {
+  filter: brightness(0) invert(1);
+}
+
+/* 顶部标签栏：玻璃底 + 选中项渐变药丸 */
+.cs-surface .cs-tabsbar {
+  border-color: rgba(100, 210, 255, 0.16);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.055),
+      rgba(255, 255, 255, 0.02)
+    ),
+    rgba(15, 15, 18, 0.72);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 16px 40px -28px rgba(10, 132, 255, 0.75);
+}
+
+.cs-surface .cs-tab.is-active {
+  border-color: transparent;
+  background: linear-gradient(135deg, #0a84ff, #5e5ce6 85%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 8px 20px -10px rgba(10, 132, 255, 0.95);
+}
+
+/* 套餐状态条（概览顶部横幅） */
+.cs-surface .cs-hero {
+  border-color: rgba(100, 210, 255, 0.2);
+  background:
+    radial-gradient(
+      70% 140% at 0% 0%,
+      rgba(10, 132, 255, 0.2),
+      transparent 55%
+    ),
+    radial-gradient(
+      50% 120% at 100% 100%,
+      rgba(94, 92, 230, 0.16),
+      transparent 60%
+    ),
+    linear-gradient(180deg, #16171d, #111217);
+  box-shadow:
+    0 24px 60px -36px rgba(10, 132, 255, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.cs-surface .cs-hero::before {
+  content: '';
+  position: absolute;
+  top: -96px;
+  right: -70px;
+  width: 250px;
+  height: 250px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(100, 210, 255, 0.34),
+    transparent 68%
+  );
+  filter: blur(34px);
+  animation: cs-aurora-drift 12s ease-in-out infinite;
+}
+
+.cs-surface .cs-hero-title {
+  letter-spacing: -0.022em;
+}
+
+.cs-surface .cs-sub--grouped .cs-hero {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.cs-surface .cs-sub--grouped .cs-hero::before {
+  display: none;
+}
+
+/* 额度卡：极光底、悬停抬升、图标玻璃渐变 */
+.cs-surface .cs-metric {
+  border-color: rgba(255, 255, 255, 0.07);
+  background:
+    radial-gradient(
+      110% 90% at 0% 0%,
+      rgba(10, 132, 255, 0.09),
+      transparent 52%
+    ),
+    var(--card);
+  transition:
+    transform 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 220ms ease-out,
+    box-shadow 380ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 220ms ease-out;
+}
+
+.cs-surface .cs-metric::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(100, 210, 255, 0.65) 40%,
+    transparent
+  );
+  opacity: 0.55;
+  transition: opacity 240ms ease-out;
+}
+
+.cs-surface .cs-metric:hover {
+  border-color: rgba(100, 210, 255, 0.36);
+  background:
+    radial-gradient(
+      110% 90% at 0% 0%,
+      rgba(10, 132, 255, 0.13),
+      transparent 56%
+    ),
+    var(--secondary);
+  transform: translateY(-3px);
+  box-shadow:
+    0 22px 46px -28px rgba(10, 132, 255, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.cs-surface .cs-metric:hover::before {
+  opacity: 1;
+}
+
+.cs-surface .cs-metric-icon {
+  border: 1px solid rgba(100, 210, 255, 0.3);
+  background: linear-gradient(
+    145deg,
+    rgba(10, 132, 255, 0.3),
+    rgba(94, 92, 230, 0.14)
+  );
+  color: #d6ecff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 8px 18px -10px rgba(10, 132, 255, 0.9);
+  transition:
+    transform 440ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 300ms ease-out;
+}
+
+.cs-surface .cs-metric:hover .cs-metric-icon {
+  transform: translateY(-1px) scale(1.07) rotate(-4deg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 0 22px -2px rgba(10, 132, 255, 0.85);
+}
+
+/* 面板与用量分析 / 接入指南卡片 */
+.cs-surface .cs-panel {
+  border-color: rgba(255, 255, 255, 0.075);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 32%),
+    var(--card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.cs-surface .cs-panel-title-icon {
+  border: 1px solid rgba(100, 210, 255, 0.3);
+  background: linear-gradient(
+    145deg,
+    rgba(10, 132, 255, 0.3),
+    rgba(94, 92, 230, 0.14)
+  );
+  color: #d6ecff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 8px 18px -10px rgba(10, 132, 255, 0.9);
+}
+
+.cs-surface :is(.cs-feature, .cs-step, .cs-client, .cs-usage-stat) {
+  border-color: rgba(255, 255, 255, 0.075);
+  background:
+    radial-gradient(
+      110% 90% at 0% 0%,
+      rgba(10, 132, 255, 0.07),
+      transparent 52%
+    ),
+    var(--card);
+  transition:
+    transform 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 220ms ease-out,
+    box-shadow 380ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 220ms ease-out;
+}
+
+.cs-surface :is(.cs-feature, .cs-step, .cs-client, .cs-usage-stat):hover {
+  border-color: rgba(100, 210, 255, 0.32);
+  background:
+    radial-gradient(
+      110% 90% at 0% 0%,
+      rgba(10, 132, 255, 0.11),
+      transparent 56%
+    ),
+    var(--secondary);
+  transform: translateY(-2px);
+  box-shadow: 0 18px 40px -26px rgba(10, 132, 255, 0.85);
+}
+
+.cs-surface :is(.cs-usage-stat-icon, .cs-feature-icon, .cs-client-icon) {
+  border: 1px solid rgba(100, 210, 255, 0.26);
+  background: linear-gradient(
+    145deg,
+    rgba(10, 132, 255, 0.26),
+    rgba(94, 92, 230, 0.12)
+  );
+  color: #d6ecff;
+}
+
+.cs-surface .cs-step-index {
+  background: linear-gradient(135deg, #0a84ff, #5e5ce6 85%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 6px 16px -8px rgba(10, 132, 255, 0.95);
+}
+
+/* 令牌表与接入命令行 */
+.cs-surface .cs-table-wrap {
+  border-color: rgba(100, 210, 255, 0.14);
+  box-shadow: 0 24px 60px -42px rgba(10, 132, 255, 0.65);
+}
+
+.cs-surface .cs-codebox code,
+.cs-surface .cs-guide-url {
+  border-color: rgba(100, 210, 255, 0.16);
+  background: rgba(10, 132, 255, 0.06);
+}
+
+.cs-surface .cs-empty,
+.cs-surface .cs-token-empty {
+  border-color: rgba(100, 210, 255, 0.18);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cs-surface .cs-tabsbar {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-surface .cs-metric:hover,
+  .cs-surface :is(.cs-feature, .cs-step, .cs-client, .cs-usage-stat):hover,
+  .cs-surface .cs-metric:hover .cs-metric-icon {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cs-title,
+  main:has(.cs-console-root.cs-surface) .cs-btn-glow {
+    background: none;
+    color: CanvasText;
+    -webkit-text-fill-color: CanvasText;
+    filter: none;
+  }
+}
