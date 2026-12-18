@@ -965,6 +965,7 @@
     "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "將訂閱方案配置為 Coding Plan：協定白名單、模型白名單、短視窗與長視窗額度、並行槽位、每分鐘請求上限與權杖上限。儲存只影響之後的新購買；已購訂閱保留購買時的快照。",
     "Best value": "最超值",
     "Quota value": "額度價值",
-    "Save {{percent}}%": "省 {{percent}}%"
+    "Save {{percent}}%": "省 {{percent}}%",
+    "First-month offer": "首月特價"
   }
 }

@@ -900,6 +900,7 @@
     "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.",
     "Best value": "Best value",
     "Quota value": "Quota value",
-    "Save {{percent}}%": "Save {{percent}}%"
+    "Save {{percent}}%": "Save {{percent}}%",
+    "First-month offer": "First-month offer"
   }
 }

@@ -519,6 +519,11 @@
   box-shadow: 0 6px 22px -8px rgba(255, 159, 69, 0.8);
 }
 
+.cpl-plan-tag--promo {
+  background: linear-gradient(100deg, #ff7a59, #ff5c9a 60%, #ffd36e);
+  box-shadow: 0 6px 22px -8px rgba(255, 92, 154, 0.8);
+}
+
 .cpl-plan-inner {
   display: flex;
   flex-direction: column;
@@ -642,6 +647,14 @@
   font-size: 2.4rem;
   font-weight: 700;
   letter-spacing: -0.03em;
+}
+
+.cpl-price-orig {
+  color: var(--cpl-ink-faint);
+  font-size: 1.05rem;
+  font-weight: 500;
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 122, 89, 0.8);
 }
 
 .cpl-price-per {

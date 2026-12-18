@@ -102,6 +102,45 @@ afterEach(() => {
 })
 
 describe('CodingPlanLanding', () => {
+  it('merges a first-month promo SKU into its base plan card', async () => {
+    const shared = {
+      total_amount: 110000000,
+      coding_window_5h_quota: 11000000,
+      coding_window_week_quota: 110000000,
+      coding_reset_limit: 1,
+    }
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            id: 10,
+            title: 'Standard 10x',
+            subtitle: '效率升级',
+            price_amount: 100,
+            ...shared,
+          }),
+          makePlan({
+            id: 11,
+            title: 'Standard 10x 首月特价',
+            subtitle: '新客专享 · 首月 ¥59 享 ¥220 额度',
+            price_amount: 59,
+            ...shared,
+          }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('Standard 10x')).toBeInTheDocument()
+    expect(screen.queryByText('Standard 10x 首月特价')).not.toBeInTheDocument()
+    expect(screen.getByText('First-month offer')).toBeInTheDocument()
+    expect(
+      screen.getByText('新客专享 · 首月 ¥59 享 ¥220 额度')
+    ).toBeInTheDocument()
+    expect(screen.getByText('$59')).toBeInTheDocument()
+    expect(screen.getByText('$100')).toBeInTheDocument()
+    expect(screen.getByText('×3.7')).toBeInTheDocument()
+  })
+
   it('shows the derived quota value multiplier and tags the best-value tier', async () => {
     renderLanding(
       makePayload({

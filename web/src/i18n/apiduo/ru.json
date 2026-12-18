@@ -908,6 +908,7 @@
     "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Настройте планы подписки как Coding Plan: белый список протоколов, белый список моделей, квоты короткого и длинного окон, слоты параллелизма, лимит запросов в минуту и лимит токенов. Сохранение влияет только на новые покупки; существующие подписки сохраняют снимок на момент покупки.",
     "Best value": "Лучшая выгода",
     "Quota value": "Ценность квоты",
-    "Save {{percent}}%": "Выгода {{percent}}%"
+    "Save {{percent}}%": "Выгода {{percent}}%",
+    "First-month offer": "Предложение первого месяца"
   }
 }

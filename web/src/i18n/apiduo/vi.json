@@ -908,6 +908,7 @@
     "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Cấu hình gói đăng ký thành Coding Plan: danh sách giao thức, danh sách mô hình, hạn mức cửa sổ ngắn và dài, khe đồng thời, giới hạn yêu cầu mỗi phút và giới hạn mã thông báo. Lưu chỉ ảnh hưởng đến lượt mua mới; các gói đăng ký hiện có giữ nguyên ảnh chụp tại thời điểm mua.",
     "Best value": "Đáng giá nhất",
     "Quota value": "Giá trị hạn mức",
-    "Save {{percent}}%": "Tiết kiệm {{percent}}%"
+    "Save {{percent}}%": "Tiết kiệm {{percent}}%",
+    "First-month offer": "Ưu đãi tháng đầu"
   }
 }

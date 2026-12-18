@@ -47,6 +47,7 @@ import {
   planDisplayModels,
   planModelPreview,
 } from '../lib/models'
+import { groupCodingPlanOffers } from '../lib/promo'
 import {
   codingPlanPath,
   useCodingPublicOrigin,
@@ -118,17 +119,19 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
 
 function PlanCard(props: {
   plan: CodingPlanLandingPlan
+  promo?: CodingPlanLandingPlan
   featured: boolean
   best: boolean
   ctaHref: string
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
-  const { plan, featured, best } = props
+  const { plan, promo, featured, best } = props
+  const offerPlan = promo ?? plan
   const shortWindowSeconds = plan.coding_window_short_seconds
   const longWindowSeconds = plan.coding_window_long_seconds
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
-  const value = resolveCodingPlanValue(plan, money.quotaPerUnit)
+  const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
   const models = planDisplayModels(plan)
   const [modelsExpanded, setModelsExpanded] = useState(false)
@@ -136,15 +139,21 @@ function PlanCard(props: {
     ? models
     : planModelPreview(plan, PLAN_MODEL_PREVIEW_LIMIT)
   const hiddenModelCount = models.length - visibleModels.length
+  const subtitle = promo?.subtitle || plan.subtitle
 
   return (
     <div
-      className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}`}
+      className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}${promo ? ' cpl-plan--promo' : ''}`}
     >
-      {featured || best ? (
+      {featured || best || promo ? (
         <div className='cpl-plan-tags'>
           {featured ? (
             <div className='cpl-plan-tag'>{t('Most popular')}</div>
+          ) : null}
+          {promo ? (
+            <div className='cpl-plan-tag cpl-plan-tag--promo'>
+              {t('First-month offer')}
+            </div>
           ) : null}
           {best ? (
             <div className='cpl-plan-tag cpl-plan-tag--best'>
@@ -155,13 +164,16 @@ function PlanCard(props: {
       ) : null}
       <div className='cpl-plan-inner'>
         <div className='cpl-plan-name'>{plan.title}</div>
-        {plan.subtitle ? (
-          <div className='cpl-plan-sub'>{plan.subtitle}</div>
-        ) : null}
+        {subtitle ? <div className='cpl-plan-sub'>{subtitle}</div> : null}
         <div className='cpl-price'>
           <span className='cpl-price-num'>
-            {money.formatPrice(plan.price_amount)}
+            {money.formatPrice(offerPlan.price_amount)}
           </span>
+          {promo ? (
+            <s className='cpl-price-orig'>
+              {money.formatPrice(plan.price_amount)}
+            </s>
+          ) : null}
           <span className='cpl-price-per'>
             / {formatCodingPlanDuration(plan, t)}
           </span>
@@ -326,8 +338,12 @@ export function CodingPlanLanding() {
   const ctaHref = user
     ? consolePath
     : `/sign-in?redirect=${encodeURIComponent(consolePath)}`
-  const featuredIndex = plans.length > 1 ? 1 : -1
-  const bestValueId = pickBestValuePlanId(plans, money.quotaPerUnit)
+  const offerGroups = groupCodingPlanOffers(plans)
+  const featuredIndex = offerGroups.length > 1 ? 1 : -1
+  const bestValueId = pickBestValuePlanId(
+    offerGroups.map((group) => group.base),
+    money.quotaPerUnit
+  )
   const modelWall = [
     ...new Set(plans.flatMap((plan) => planDisplayModels(plan))),
   ]
@@ -353,12 +369,13 @@ export function CodingPlanLanding() {
   } else if (enabled && plans.length > 0) {
     pricingContent = (
       <div className='cpl-plans'>
-        {plans.map((plan, index) => (
+        {offerGroups.map((group, index) => (
           <PlanCard
-            key={plan.id}
-            plan={plan}
+            key={group.base.id}
+            plan={group.base}
+            promo={group.promo}
             featured={index === featuredIndex}
-            best={plan.id === bestValueId}
+            best={group.base.id === bestValueId}
             ctaHref={ctaHref}
           />
         ))}

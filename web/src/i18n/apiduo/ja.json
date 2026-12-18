@@ -910,6 +910,7 @@
     "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "サブスクリプション プランを Coding Plan として設定します：プロトコル許可リスト、モデル許可リスト、短期および長期のクォータウィンドウ、同時実行スロット、1 分あたりのリクエスト上限、トークン上限。保存は今後の購入のみに反映され、既存のサブスクリプションは購入時のスナップショットを保持します。",
     "Best value": "最もお得",
     "Quota value": "クォータ価値",
-    "Save {{percent}}%": "{{percent}}% お得"
+    "Save {{percent}}%": "{{percent}}% お得",
+    "First-month offer": "初月特価"
   }
 }

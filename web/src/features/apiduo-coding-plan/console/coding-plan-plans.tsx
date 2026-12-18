@@ -31,6 +31,7 @@ import {
   resolveCodingPlanPurchaseContext,
   type CodingPlanRelation,
 } from '../lib/plan-relation'
+import { groupCodingPlanOffers } from '../lib/promo'
 import {
   formatCodingPlanMultiplier,
   resolveCodingPlanValue,
@@ -43,16 +44,19 @@ import { CodingPlanTagList } from './coding-plan-tags'
 
 function CodingPlanCard(props: {
   plan: CodingPlanPublicView
+  /** 合并到该档位展示的首月特价 SKU；展示其价格，点击购买时用它下单。 */
+  promo?: CodingPlanPublicView
   featured: boolean
   relation: CodingPlanRelation
   onPurchase: () => void
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
-  const { plan, featured, relation } = props
+  const { plan, promo, featured, relation } = props
+  const offerPlan = promo ?? plan
   const limitReached =
-    plan.max_purchase_per_user > 0 &&
-    plan.purchased_count >= plan.max_purchase_per_user
+    offerPlan.max_purchase_per_user > 0 &&
+    offerPlan.purchased_count >= offerPlan.max_purchase_per_user
   const isCurrent = relation === 'renew'
   let ctaLabel = t('Subscribe Now')
   if (limitReached) {
@@ -71,8 +75,9 @@ function CodingPlanCard(props: {
     t
   )
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
-  const value = resolveCodingPlanValue(plan, money.quotaPerUnit)
+  const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
+  const subtitle = promo?.subtitle || plan.subtitle
 
   const rows: { label: string; value: string }[] = [
     {
@@ -119,6 +124,11 @@ function CodingPlanCard(props: {
         <div>
           <div className='cs-plan-head'>
             <div className='cs-plan-name'>{plan.title}</div>
+            {promo ? (
+              <span className='cs-pill cs-plan-promo'>
+                {t('First-month offer')}
+              </span>
+            ) : null}
             {showValue && value ? (
               <span className='cs-pill cs-plan-mult' title={t('Quota value')}>
                 ×{formatCodingPlanMultiplier(value.multiplier)}
@@ -131,11 +141,14 @@ function CodingPlanCard(props: {
               </span>
             ) : null}
           </div>
-          {plan.subtitle ? (
-            <div className='cs-plan-sub'>{plan.subtitle}</div>
-          ) : null}
+          {subtitle ? <div className='cs-plan-sub'>{subtitle}</div> : null}
           <div className='cs-plan-price'>
-            <strong>{money.formatPrice(plan.price_amount)}</strong>
+            <strong>{money.formatPrice(offerPlan.price_amount)}</strong>
+            {promo ? (
+              <s className='cs-plan-orig'>
+                {money.formatPrice(plan.price_amount)}
+              </s>
+            ) : null}
             <span>/ {formatCodingPlanDuration(plan, t)}</span>
             {showValue && value && value.savingsPercent > 0 ? (
               <span className='cs-plan-save'>
@@ -174,7 +187,7 @@ function CodingPlanCard(props: {
           </Button>
           {limitReached && (
             <p className='text-muted-foreground mt-1.5 text-center text-[11px]'>
-              {plan.purchased_count}/{plan.max_purchase_per_user}
+              {offerPlan.purchased_count}/{offerPlan.max_purchase_per_user}
             </p>
           )}
         </div>
@@ -189,19 +202,24 @@ export function CodingPlanPlansGrid(props: {
   onPurchase: (plan: CodingPlanPublicView) => void
 }) {
   const subscriptions = props.subscriptions ?? []
-  const featuredId = props.plans.length > 1 ? props.plans[1]?.id : null
+  const offerGroups = groupCodingPlanOffers(props.plans)
+  const featuredId = offerGroups.length > 1 ? offerGroups[1]?.base.id : null
   return (
     <div className='cs-plan-grid'>
-      {props.plans.map((plan) => (
+      {offerGroups.map((group) => (
         <CodingPlanCard
-          key={plan.id}
-          plan={plan}
-          featured={plan.id === featuredId}
+          key={group.base.id}
+          plan={group.base}
+          promo={group.promo}
+          featured={group.base.id === featuredId}
           relation={
-            resolveCodingPlanPurchaseContext(plan, props.plans, subscriptions)
-              .relation
+            resolveCodingPlanPurchaseContext(
+              group.base,
+              props.plans,
+              subscriptions
+            ).relation
           }
-          onPurchase={() => props.onPurchase(plan)}
+          onPurchase={() => props.onPurchase(group.promo ?? group.base)}
         />
       ))}
     </div>

@@ -1006,6 +1006,49 @@ describe('CodingPlanConsole', () => {
     expect(screen.queryByText(/^Short window quota \(/)).not.toBeInTheDocument()
   })
 
+  it('merges a first-month promo SKU into its base plan and buys the promo plan', async () => {
+    const user = userEvent.setup()
+    const shared = {
+      ...makeCatalog().plans[0],
+      total_amount: 110000000,
+      coding_window_5h_quota: 11000000,
+      coding_window_week_quota: 110000000,
+      coding_reset_limit: 1,
+    }
+    const base = {
+      ...shared,
+      id: 10,
+      title: 'Standard 10x',
+      subtitle: '效率升级',
+      price_amount: 100,
+      sort_order: 30,
+    }
+    const promo = {
+      ...shared,
+      id: 11,
+      title: 'Standard 10x 首月特价',
+      subtitle: '新客专享 · 首月 ¥59 享 ¥220 额度',
+      price_amount: 59,
+      sort_order: 25,
+    }
+    renderConsole(makeCatalog({ plans: [base, promo] }))
+
+    await screen.findByText('No active Token Plan subscription')
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+    expect(await screen.findByText('First-month offer')).toBeInTheDocument()
+    expect(screen.queryByText('Standard 10x 首月特价')).not.toBeInTheDocument()
+    expect(screen.getByText('$59')).toBeInTheDocument()
+    expect(screen.getByText('$100')).toBeInTheDocument()
+
+    // 点击订阅时用促销 SKU 下单：弹窗显示促销套餐名与 ¥59。
+    await user.click(screen.getByRole('button', { name: 'Subscribe Now' }))
+    expect(await screen.findByText('Purchase Token Plan')).toBeInTheDocument()
+    expect(screen.getAllByText('Standard 10x 首月特价').length).toBeGreaterThan(
+      0
+    )
+    expect(screen.getAllByText('$59').length).toBeGreaterThanOrEqual(2)
+  })
+
   it('shows the derived quota multiplier and savings badge on plan cards', async () => {
     const user = userEvent.setup()
     const team = {

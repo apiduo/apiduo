@@ -907,6 +907,7 @@
     "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configurez les forfaits d'abonnement comme Coding Plans : liste blanche de protocoles, liste blanche de modèles, fenêtres de quota courte et longue, emplacements de concurrence, limite de requêtes par minute et limite de jetons. L'enregistrement n'affecte que les nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat.",
     "Best value": "Meilleur rapport qualité-prix",
     "Quota value": "Valeur du quota",
-    "Save {{percent}}%": "Économisez {{percent}}%"
+    "Save {{percent}}%": "Économisez {{percent}}%",
+    "First-month offer": "Offre premier mois"
   }
 }
