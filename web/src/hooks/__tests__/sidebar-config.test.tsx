@@ -78,7 +78,7 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
 
 describe('security sidebar visibility', () => {
   /* APIDUO:coding-plan-entry:BEGIN */
-  it('old configurations show Coding Plan after Wallet, then Security & Access after Profile, and keep API Keys', () => {
+  it('old configurations show Wallet, Profile, then Security & Access in the personal group and keep API Keys', () => {
     /* APIDUO:coding-plan-entry:END */
     const { result } = sidebarFor(
       { personal: { enabled: true, personal: true, topup: true } },
@@ -89,7 +89,7 @@ describe('security sidebar visibility', () => {
         .find((group) => group.id === 'personal')
         ?.items.map((item) => item.title)
       /* APIDUO:coding-plan-entry:BEGIN */
-    ).toEqual(['Wallet', 'Token Plan', 'Profile', 'Security & Access'])
+    ).toEqual(['Wallet', 'Profile', 'Security & Access'])
     /* APIDUO:coding-plan-entry:END */
     expect(
       result.current

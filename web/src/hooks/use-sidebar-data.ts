@@ -18,9 +18,6 @@ import {
   Settings,
   ShieldCheck,
   Ticket,
-  /* APIDUO:coding-plan-entry:BEGIN */
-  Layers,
-  /* APIDUO:coding-plan-entry:END */
   /* APIDUO:growth-entry:BEGIN */
   TrendingUp,
   /* APIDUO:growth-entry:END */
@@ -156,15 +153,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/wallet',
             icon: Wallet,
           },
-          /* APIDUO:coding-plan-entry:BEGIN */
-          // Coding Plan 与钱包同属个人账务入口：订阅额度与钱包余额是两套账，
-          // 放在 Wallet 之后方便用户对照，不混进 admin 组。
-          {
-            title: codingPlanDisplayName,
-            url: '/coding-plan/console',
-            icon: Layers,
-          },
-          /* APIDUO:coding-plan-entry:END */
           {
             title: t('Profile'),
             url: '/profile',
