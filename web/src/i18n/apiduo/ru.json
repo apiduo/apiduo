@@ -967,6 +967,20 @@
     "Common models saved": "Общие модели сохранены",
     "Save common models": "Сохранить общие модели",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "Общие модели действуют во всех тарифах. Добавьте дополнительные префиксы здесь, чтобы расширить этот тариф.",
-    "Add {{name}} to common models": "Добавить {{name}} в общие модели"
+    "Add {{name}} to common models": "Добавить {{name}} в общие модели",
+    "From {{price}}/month": "От {{price}}/мес.",
+    "Includes every model in {{plan}}": "Включает все модели тарифа {{plan}}",
+    "{{multiple}}× the {{plan}} monthly quota": "Месячная квота ×{{multiple}} к тарифу {{plan}}",
+    "See model comparison": "Сравнить модели",
+    "Model list and plan comparison": "Список моделей и сравнение тарифов",
+    "Included in this plan": "Включено в тариф",
+    "Not included in this plan": "Не входит в тариф",
+    "Allowlist rule": "Правило белого списка",
+    "Can I have more than one plan at a time?": "Можно ли иметь несколько тарифов одновременно?",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "Да. Каждая покупка создаёт отдельную подписку со своей квотой, окнами, параллелизмом и токенами; текущая подписка действует до окончания срока, а консоль показывает каждую подписку отдельно.",
+    "Do quota windows reset on a fixed schedule?": "Окна квоты сбрасываются по фиксированному расписанию?",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "Месячная квота — это лимит на весь период подписки. Короткое и длинное окна скользящие, а не фиксированные: ёмкость освобождается по мере выпадения старых запросов; консоль показывает, когда каждое окно начинает восстанавливаться.",
+    "Model cards": "Карточки моделей",
+    "Compare plans": "Сравнить тарифы"
   }
 }

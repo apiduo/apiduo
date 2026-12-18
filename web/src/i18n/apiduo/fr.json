@@ -966,6 +966,20 @@
     "Common models saved": "Modèles communs enregistrés",
     "Save common models": "Enregistrer les modèles communs",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "Les modèles communs s'appliquent à tous les forfaits. Ajoutez des préfixes supplémentaires ici pour étendre ce forfait.",
-    "Add {{name}} to common models": "Ajouter {{name}} aux modèles communs"
+    "Add {{name}} to common models": "Ajouter {{name}} aux modèles communs",
+    "From {{price}}/month": "À partir de {{price}}/mois",
+    "Includes every model in {{plan}}": "Inclut tous les modèles de {{plan}}",
+    "{{multiple}}× the {{plan}} monthly quota": "Quota mensuel {{multiple}}× celui de {{plan}}",
+    "See model comparison": "Voir la comparaison des modèles",
+    "Model list and plan comparison": "Liste des modèles et comparaison des forfaits",
+    "Included in this plan": "Inclus dans ce forfait",
+    "Not included in this plan": "Non inclus dans ce forfait",
+    "Allowlist rule": "Règle de liste autorisée",
+    "Can I have more than one plan at a time?": "Puis-je avoir plusieurs forfaits en même temps ?",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "Oui. Chaque achat crée son propre abonnement avec sa propre quota, ses fenêtres, sa concurrence et ses jetons ; l'abonnement en cours reste actif jusqu'à son expiration et la console liste chaque abonnement séparément.",
+    "Do quota windows reset on a fixed schedule?": "Les fenêtres de quota se réinitialisent-elles à date fixe ?",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "Le quota mensuel est le plafond de la période d'abonnement. Les fenêtres courte et longue sont glissantes, pas des blocs fixes : la capacité est libérée à mesure que les anciennes consommations sortent ; la console indique quand chaque fenêtre commence à se rétablir.",
+    "Model cards": "Fiches modèles",
+    "Compare plans": "Comparer les forfaits"
   }
 }

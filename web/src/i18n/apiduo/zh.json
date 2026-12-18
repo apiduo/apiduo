@@ -1019,6 +1019,20 @@
     "Common models saved": "通用模型已保存",
     "Save common models": "保存通用模型",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "通用模型对所有套餐生效；在此添加前缀可为当前套餐扩展额外模型。",
-    "Add {{name}} to common models": "将 {{name}} 加入通用模型"
+    "Add {{name}} to common models": "将 {{name}} 加入通用模型",
+    "From {{price}}/month": "{{price}}/月起",
+    "Includes every model in {{plan}}": "包含 {{plan}} 的全部模型",
+    "{{multiple}}× the {{plan}} monthly quota": "月额度为 {{plan}} 的 {{multiple}} 倍",
+    "See model comparison": "查看模型对比",
+    "Model list and plan comparison": "模型清单与套餐对比",
+    "Included in this plan": "本套餐包含",
+    "Not included in this plan": "本套餐不包含",
+    "Allowlist rule": "白名单规则",
+    "Can I have more than one plan at a time?": "可以同时拥有多份套餐吗？",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "可以。每次购买都会生成一份独立订阅，各自拥有独立的额度、窗口、并发与令牌；当前订阅保留至到期，控制台会分别列出每一份订阅。",
+    "Do quota windows reset on a fixed schedule?": "额度窗口是固定周期重置的吗？",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "月额度是整段订阅期的总额度上限。短窗口与长窗口都是滚动窗口而非固定周期：较早的用量随时间滑出后额度自动释放；控制台会显示每个窗口何时开始恢复。",
+    "Model cards": "模型卡片",
+    "Compare plans": "套餐对比"
   }
 }

@@ -967,6 +967,20 @@
     "Common models saved": "Đã lưu mô hình chung",
     "Save common models": "Lưu mô hình chung",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "Mô hình chung áp dụng cho mọi gói. Thêm tiền tố bổ sung tại đây để mở rộng gói này.",
-    "Add {{name}} to common models": "Thêm {{name}} vào mô hình chung"
+    "Add {{name}} to common models": "Thêm {{name}} vào mô hình chung",
+    "From {{price}}/month": "Từ {{price}}/tháng",
+    "Includes every model in {{plan}}": "Bao gồm mọi mô hình của {{plan}}",
+    "{{multiple}}× the {{plan}} monthly quota": "Hạn mức tháng gấp {{multiple}} lần {{plan}}",
+    "See model comparison": "Xem so sánh mô hình",
+    "Model list and plan comparison": "Danh sách mô hình và so sánh gói",
+    "Included in this plan": "Có trong gói này",
+    "Not included in this plan": "Không có trong gói này",
+    "Allowlist rule": "Quy tắc danh sách cho phép",
+    "Can I have more than one plan at a time?": "Tôi có thể dùng nhiều gói cùng lúc không?",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "Có. Mỗi lần mua sẽ tạo một gói đăng ký riêng với hạn mức, cửa sổ, độ đồng thời và token riêng; gói hiện tại vẫn hiệu lực đến khi hết hạn và bảng điều khiển liệt kê từng gói riêng.",
+    "Do quota windows reset on a fixed schedule?": "Các cửa sổ hạn mức có được đặt lại theo lịch cố định không?",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "Hạn mức tháng là giới hạn cho toàn bộ kỳ đăng ký. Cửa sổ ngắn và dài đều là cửa sổ trượt, không phải mốc cố định: dung lượng được giải phóng khi mức sử dụng cũ trôi qua; bảng điều khiển hiển thị thời điểm mỗi cửa sổ bắt đầu hồi phục.",
+    "Model cards": "Thẻ mô hình",
+    "Compare plans": "So sánh gói"
   }
 }

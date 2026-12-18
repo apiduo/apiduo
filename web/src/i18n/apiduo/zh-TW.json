@@ -1024,6 +1024,20 @@
     "Common models saved": "通用模型已儲存",
     "Save common models": "儲存通用模型",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "通用模型對所有方案生效；在此新增前綴可為目前方案擴充額外模型。",
-    "Add {{name}} to common models": "將 {{name}} 加入通用模型"
+    "Add {{name}} to common models": "將 {{name}} 加入通用模型",
+    "From {{price}}/month": "{{price}}/月起",
+    "Includes every model in {{plan}}": "包含 {{plan}} 的全部模型",
+    "{{multiple}}× the {{plan}} monthly quota": "月額度為 {{plan}} 的 {{multiple}} 倍",
+    "See model comparison": "查看模型對比",
+    "Model list and plan comparison": "模型清單與套餐對比",
+    "Included in this plan": "本方案包含",
+    "Not included in this plan": "本方案不包含",
+    "Allowlist rule": "白名單規則",
+    "Can I have more than one plan at a time?": "可以同時擁有多份方案嗎？",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "可以。每次購買都會建立一份獨立訂閱，各自擁有獨立的額度、視窗、並行與權杖；目前訂閱保留至到期，控制台會分別列出每一份訂閱。",
+    "Do quota windows reset on a fixed schedule?": "額度視窗是固定週期重置的嗎？",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "月額度是整段訂閱期的總額度上限。短視窗與長視窗都是滾動視窗而非固定週期：較早的用量隨時間滑出後額度自動釋放；控制台會顯示每個視窗何時開始恢復。",
+    "Model cards": "模型卡片",
+    "Compare plans": "方案對比"
   }
 }

@@ -14,6 +14,11 @@ type Offer = {
   coding_reset_limit: number
   coding_protocols: string[]
   coding_model_prefixes: string[]
+  coding_window_short_seconds?: number
+  coding_window_long_seconds?: number
+  coding_rpm_limit?: number
+  duration_unit?: string
+  duration_value?: number
   max_purchase_per_user?: number
   purchased_count?: number
 }
@@ -119,6 +124,29 @@ describe('groupCodingPlanOffers', () => {
     const orphan = makePromo({ title: 'Ghost 首月特价' })
     const groups = groupCodingPlanOffers([makeOffer(), orphan])
     expect(groups.map((group) => group.base.id)).toEqual([1, 2])
+    expect(groups[0].promo).toBeUndefined()
+  })
+
+  it('does not merge when the period, windows or rate limit differ', () => {
+    for (const override of [
+      { duration_unit: 'week', duration_value: 1 },
+      { duration_value: 2 },
+      { coding_window_short_seconds: 3600 },
+      { coding_window_long_seconds: 86400 },
+      { coding_rpm_limit: 60 },
+    ]) {
+      const groups = groupCodingPlanOffers([makeOffer(), makePromo(override)])
+      expect(groups).toHaveLength(2)
+      expect(groups[0].promo).toBeUndefined()
+    }
+  })
+
+  it('compares allowlists by element instead of a joined string', () => {
+    const groups = groupCodingPlanOffers([
+      makeOffer({ coding_model_prefixes: ['a', 'b', 'c'] }),
+      makePromo({ coding_model_prefixes: ['a', 'b|c'] }),
+    ])
+    expect(groups).toHaveLength(2)
     expect(groups[0].promo).toBeUndefined()
   })
 })

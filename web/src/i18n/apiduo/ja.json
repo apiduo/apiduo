@@ -969,6 +969,20 @@
     "Common models saved": "共通モデルを保存しました",
     "Save common models": "共通モデルを保存",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "共通モデルはすべてのプランに適用されます。このプランを拡張するには追加のプレフィックスをここに入力します。",
-    "Add {{name}} to common models": "{{name}} を共通モデルに追加"
+    "Add {{name}} to common models": "{{name}} を共通モデルに追加",
+    "From {{price}}/month": "{{price}}/月から",
+    "Includes every model in {{plan}}": "{{plan}} の全モデルを含みます",
+    "{{multiple}}× the {{plan}} monthly quota": "月間クォータは {{plan}} の {{multiple}} 倍",
+    "See model comparison": "モデル比較を見る",
+    "Model list and plan comparison": "モデル一覧とプラン比較",
+    "Included in this plan": "このプランに含む",
+    "Not included in this plan": "このプランに含まない",
+    "Allowlist rule": "許可リストのルール",
+    "Can I have more than one plan at a time?": "複数のプランを同時に持てますか？",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "はい。購入ごとに独立したサブスクリプションが作成され、それぞれに独自のクォータ、ウィンドウ、同時実行数、トークンがあります。現在のサブスクリプションは期限まで有効で、コンソールにはすべてのサブスクリプションが個別に表示されます。",
+    "Do quota windows reset on a fixed schedule?": "クォータウィンドウは決まった周期でリセットされますか？",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "月間クォータはサブスクリプション期間全体の上限です。短期・長期ウィンドウは固定の区切りではなくローリング方式で、古い使用量が時間とともに外れて容量が解放されます。コンソールでは各ウィンドウが回復を始める時期を確認できます。",
+    "Model cards": "モデルカード",
+    "Compare plans": "プラン比較"
   }
 }

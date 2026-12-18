@@ -959,6 +959,20 @@
     "Common models saved": "Common models saved",
     "Save common models": "Save common models",
     "Common models apply to every plan. Add extra prefixes here to extend this plan.": "Common models apply to every plan. Add extra prefixes here to extend this plan.",
-    "Add {{name}} to common models": "Add {{name}} to common models"
+    "Add {{name}} to common models": "Add {{name}} to common models",
+    "From {{price}}/month": "From {{price}}/month",
+    "Includes every model in {{plan}}": "Includes every model in {{plan}}",
+    "{{multiple}}× the {{plan}} monthly quota": "{{multiple}}× the {{plan}} monthly quota",
+    "See model comparison": "See model comparison",
+    "Model list and plan comparison": "Model list and plan comparison",
+    "Included in this plan": "Included in this plan",
+    "Not included in this plan": "Not included in this plan",
+    "Allowlist rule": "Allowlist rule",
+    "Can I have more than one plan at a time?": "Can I have more than one plan at a time?",
+    "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.": "Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.",
+    "Do quota windows reset on a fixed schedule?": "Do quota windows reset on a fixed schedule?",
+    "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.",
+    "Model cards": "Model cards",
+    "Compare plans": "Compare plans"
   }
 }

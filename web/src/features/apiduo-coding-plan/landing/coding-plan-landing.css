@@ -411,27 +411,66 @@ body[data-ap-template]:has(.cpl-root) * {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   margin-top: 16px;
 }
 
+/* 工具瓦片：单色字母标 + 名称，像一排应用图标（参考智谱 Coding Plan 的工具墙）。 */
 .cpl-tool {
   display: inline-flex;
+  width: 90px;
+  flex-direction: column;
   align-items: center;
-  gap: 0.5em;
-  padding: 0.45em 0.65em;
+  gap: 8px;
+  padding: 12px 6px 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--card);
   color: var(--muted-foreground);
-  font-size: 0.83rem;
+  font-size: 0.78rem;
+  transition: var(--cs-hover-transition);
 }
 
-.cpl-tool-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--cs-tertiary);
+.cpl-tool:hover {
+  border-color: var(--input);
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.cpl-tool-mark {
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--cs-inset);
+  color: var(--foreground);
+  font-family: var(--cs-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.cpl-tool-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cpl-tools-link {
+  display: inline-block;
+  margin-top: 16px;
+  color: var(--primary);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.cpl-tools-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .cpl-sec {
@@ -677,6 +716,13 @@ body[data-ap-template]:has(.cpl-root) * {
   display: flex;
   gap: 8px;
   align-items: flex-start;
+  min-width: 0;
+}
+
+/* 合法套餐标题最长 128 字符；含在权益行里的标题必须能在窄卡片内断词，不能撑破卡片。 */
+.cpl-feats li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .cpl-feats svg {
@@ -1407,6 +1453,321 @@ body[data-ap-template]:has(.cpl-root) * {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     white-space: normal;
+  }
+}
+
+/* 模型展示区视图切换：模型卡片 / 套餐对比（分段控件，Apple 中性选中底） */
+.cpl-models-view {
+  margin-top: 24px;
+  scroll-margin-top: 84px;
+}
+
+.cpl-models-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--cs-inset);
+}
+
+.cpl-models-switch-btn {
+  appearance: none;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 160ms ease-out,
+    background-color 160ms ease-out;
+}
+
+.cpl-models-switch-btn:hover {
+  color: var(--foreground);
+}
+
+.cpl-models-switch-btn--active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+
+.cpl-models-view .cpl-models {
+  margin-top: 16px;
+}
+
+.cpl-models-view .cpl-mt {
+  margin-top: 16px;
+}
+
+/* ───────── 入门价锚点 / 卡片对比链接 / 模型清单与套餐对比表 ───────── */
+
+.cpl-anchor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  margin: 16px auto 0;
+  color: var(--muted-foreground);
+  font-size: 0.95rem;
+}
+
+.cpl-anchor-price {
+  color: var(--foreground);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cpl-anchor-orig {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+
+.cpl-anchor-tag {
+  padding: 0.12em 0.62em;
+  border-radius: 999px;
+  background: var(--cs-primary-fill);
+  color: var(--primary-foreground);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.cpl-plan-link {
+  align-self: flex-start;
+  border-bottom: 1px solid transparent;
+  color: var(--primary);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: border-color 160ms ease;
+}
+
+.cpl-plan-link:hover {
+  border-bottom-color: currentColor;
+}
+
+.cpl-mt {
+  margin-top: 28px;
+}
+
+.cpl-mt-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cpl-mt-search {
+  display: flex;
+  flex: 1 1 240px;
+  max-width: 360px;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--cs-control-border);
+  border-radius: 10px;
+  background: var(--cs-inset);
+  color: var(--muted-foreground);
+}
+
+.cpl-mt-search:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 28%, transparent);
+}
+
+.cpl-mt-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.86rem;
+}
+
+.cpl-mt-input:focus-visible {
+  outline: none;
+}
+
+.cpl-mt-input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+
+.cpl-mt-count {
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cpl-mt-copyall {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cpl-mt-copyall:hover:not(:disabled) {
+  border-color: var(--input);
+  background: var(--secondary);
+}
+
+.cpl-mt-copyall:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.cpl-mt-empty {
+  margin: 16px 0 0;
+  padding: 26px 18px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted-foreground);
+  font-size: 0.86rem;
+  text-align: center;
+}
+
+.cpl-mt-error {
+  margin: 10px 0 0;
+  color: var(--destructive);
+  font-size: 0.8rem;
+}
+
+.cpl-mt-scroll {
+  margin-top: 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.cpl-mt-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.cpl-mt-table {
+  width: 100%;
+  min-width: 480px;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.cpl-mt-table th,
+.cpl-mt-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--cs-divider);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.cpl-mt-table thead th {
+  background: var(--cs-inset);
+  color: var(--muted-foreground);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.cpl-mt-table tbody tr:last-child th,
+.cpl-mt-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cpl-mt-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cpl-mt-table .cpl-mt-th-plan,
+.cpl-mt-table .cpl-mt-cell {
+  width: 108px;
+  text-align: center;
+}
+
+.cpl-mt-model {
+  color: var(--foreground);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cpl-mt-model-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cpl-mt-name {
+  font-family: var(--cs-mono);
+  font-size: 0.82rem;
+}
+
+.cpl-mt-rule {
+  padding: 0.04em 0.45em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 0.68rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.cpl-mt-copy {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.cpl-mt-copy:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.cpl-mt-cell {
+  color: var(--muted-foreground);
+}
+
+/* Tailwind 预检把 svg 设为块级，text-align: center 不会居中块级图标。 */
+.cpl-mt-cell > svg {
+  display: inline-block;
+}
+
+.cpl-mt-cell.is-in {
+  color: var(--foreground);
+}
+
+@media (max-width: 640px) {
+  .cpl-mt-search {
+    max-width: none;
+  }
+
+  .cpl-mt-copyall {
+    margin-left: 0;
   }
 }
 

@@ -37,11 +37,18 @@ type PlanOfferShape = {
   total_amount: number
   coding_window_5h_quota: number
   coding_window_week_quota: number
+  coding_window_short_seconds?: number
+  coding_window_long_seconds?: number
   coding_concurrency_limit: number
   coding_token_limit: number
   coding_reset_limit: number
+  coding_rpm_limit?: number
   coding_protocols: string[]
   coding_model_prefixes: string[]
+  /** 有效期字段：旧夹具或旧接口缺省时按 1 个月、0 自定义秒处理。 */
+  duration_unit?: string
+  duration_value?: number
+  custom_seconds?: number
   /** 控制台公开视图带限购字段；落地页匿名目录不带，缺省视为可购买。 */
   max_purchase_per_user?: number
   purchased_count?: number
@@ -63,16 +70,34 @@ export function promoBaseTitle(title: string): string | null {
   return base || null
 }
 
+/** 逐项比较字符串数组：`join('|')` 会把 ['a','b|c'] 与 ['a','b','c'] 误判为相等。 */
+function sameStringList(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  return a.every((value, index) => value === b[index])
+}
+
+/**
+ * 权益等价判定：合并卡把促销 SKU 的权益当作基础档展示，因此有效期、窗口额度与时长、
+ * 并发/令牌/重置/频控、协议与模型白名单任一不同都不能合并。
+ */
 function sameBenefits<T extends PlanOfferShape>(a: T, b: T): boolean {
   return (
     a.total_amount === b.total_amount &&
     a.coding_window_5h_quota === b.coding_window_5h_quota &&
     a.coding_window_week_quota === b.coding_window_week_quota &&
+    (a.coding_window_short_seconds ?? 0) ===
+      (b.coding_window_short_seconds ?? 0) &&
+    (a.coding_window_long_seconds ?? 0) ===
+      (b.coding_window_long_seconds ?? 0) &&
     a.coding_concurrency_limit === b.coding_concurrency_limit &&
     a.coding_token_limit === b.coding_token_limit &&
     a.coding_reset_limit === b.coding_reset_limit &&
-    a.coding_protocols.join('|') === b.coding_protocols.join('|') &&
-    a.coding_model_prefixes.join('|') === b.coding_model_prefixes.join('|')
+    (a.coding_rpm_limit ?? 0) === (b.coding_rpm_limit ?? 0) &&
+    (a.duration_unit || 'month') === (b.duration_unit || 'month') &&
+    (a.duration_value || 1) === (b.duration_value || 1) &&
+    (a.custom_seconds ?? 0) === (b.custom_seconds ?? 0) &&
+    sameStringList(a.coding_protocols, b.coding_protocols) &&
+    sameStringList(a.coding_model_prefixes, b.coding_model_prefixes)
   )
 }
 

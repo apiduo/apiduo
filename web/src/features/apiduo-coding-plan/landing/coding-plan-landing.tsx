@@ -27,7 +27,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSystemConfig } from '@/hooks/use-system-config'
@@ -56,6 +56,12 @@ import {
   uniqueModels,
   type CodingPlanModelCategory,
 } from '../lib/models'
+import {
+  formatQuotaMultiple,
+  planCoversModels,
+  planQuotaMultiple,
+  rankMonthlyOffersByPrice,
+} from '../lib/plan-compare'
 import { groupCodingPlanOffers, promoBaseTitle } from '../lib/promo'
 import {
   codingPlanPath,
@@ -69,20 +75,22 @@ import {
   resolveCodingPlanValue,
 } from '../lib/value'
 import type { CodingPlanLandingPlan, CodingPlanModelDetail } from '../types'
+import { PlanModelTable } from './plan-model-table'
+import { PlanPriceAnchor } from './plan-price-anchor'
 
 import './coding-plan-landing.css'
 
 const TOOLS = [
-  { name: 'Claude Code' },
-  { name: 'Codex CLI' },
-  { name: 'Cursor' },
-  { name: 'Cline' },
-  { name: 'Roo Code' },
-  { name: 'Trae' },
-  { name: 'CodeBuddy' },
-  { name: 'Qoder' },
-  { name: 'Windsurf' },
-  { name: 'OpenCode' },
+  { name: 'Claude Code', mark: 'CC' },
+  { name: 'Codex CLI', mark: 'CX' },
+  { name: 'Cursor', mark: 'Cu' },
+  { name: 'Cline', mark: 'Cl' },
+  { name: 'Roo Code', mark: 'RC' },
+  { name: 'Trae', mark: 'Tr' },
+  { name: 'CodeBuddy', mark: 'CB' },
+  { name: 'Qoder', mark: 'Qo' },
+  { name: 'Windsurf', mark: 'Ws' },
+  { name: 'OpenCode', mark: 'OC' },
 ]
 
 function LandingNav(props: { consolePath: string; authenticated: boolean }) {
@@ -305,6 +313,82 @@ function ModelShowcase(props: {
   )
 }
 
+type ModelSectionView = 'cards' | 'compare'
+
+/**
+ * 模型展示区：两种视图二选一 ——
+ * 「模型卡片」按模型分类浏览（图标 / 描述 / 高阶额外标记），
+ * 「套餐对比」给出模型 × 套餐包含矩阵（搜索、复制、✓/– 标记）。
+ * 套餐卡上的「查看模型对比 ↓」锚点（#models-compare）会切到对比视图并滚动到这里。
+ */
+function ModelSection(props: {
+  commonModels: string[]
+  extraModels: string[]
+  details: Record<string, CodingPlanModelDetail>
+  comparePlans: CodingPlanLandingPlan[]
+}) {
+  const { t } = useTranslation()
+  const [view, setView] = useState<ModelSectionView>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#models-compare'
+      ? 'compare'
+      : 'cards'
+  )
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      if (window.location.hash === '#models-compare') setView('compare')
+    }
+    window.addEventListener('hashchange', syncFromHash)
+    return () => window.removeEventListener('hashchange', syncFromHash)
+  }, [])
+
+  const views: { id: ModelSectionView; label: string }[] = [
+    { id: 'cards', label: t('Model cards') },
+    { id: 'compare', label: t('Compare plans') },
+  ]
+
+  let content: ReactNode
+  if (view === 'cards') {
+    content = (
+      <ModelShowcase
+        commonModels={props.commonModels}
+        extraModels={props.extraModels}
+        details={props.details}
+      />
+    )
+  } else if (props.comparePlans.length > 0) {
+    content = <PlanModelTable plans={props.comparePlans} />
+  } else {
+    content = (
+      <div className='cpl-state'>{t('Plans are not on sale right now.')}</div>
+    )
+  }
+
+  return (
+    <div className='cpl-models-view' id='models-compare'>
+      <div
+        className='cpl-models-switch'
+        role='tablist'
+        aria-label={t('Models')}
+      >
+        {views.map((item) => (
+          <button
+            key={item.id}
+            type='button'
+            role='tab'
+            aria-selected={view === item.id}
+            className={`cpl-models-switch-btn${view === item.id ? ' cpl-models-switch-btn--active' : ''}`}
+            onClick={() => setView(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {content}
+    </div>
+  )
+}
+
 function PlanCard(props: {
   plan: CodingPlanLandingPlan
   promo?: CodingPlanLandingPlan
@@ -313,6 +397,11 @@ function PlanCard(props: {
   best: boolean
   ctaHref: string
   commonModels?: string[]
+  /** 相邻更低档位标题：仅当本档模型完整覆盖该档时传入，展示「包含上一档全部模型」。 */
+  lowerTitle?: string
+  /** 相对入门档的月额度倍数文案（如 2.25 / 4 / 12.5）；入门档自身或倍数过小时不传。 */
+  quotaMultiple?: string
+  entryTitle?: string
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
@@ -436,11 +525,35 @@ function PlanCard(props: {
               </span>
             </li>
           ) : null}
+          {props.quotaMultiple && props.entryTitle ? (
+            <li>
+              <Check aria-hidden='true' />
+              <span>
+                {t('{{multiple}}× the {{plan}} monthly quota', {
+                  multiple: props.quotaMultiple,
+                  plan: props.entryTitle,
+                })}
+              </span>
+            </li>
+          ) : null}
+          {props.lowerTitle ? (
+            <li>
+              <Check aria-hidden='true' />
+              <span>
+                {t('Includes every model in {{plan}}', {
+                  plan: props.lowerTitle,
+                })}
+              </span>
+            </li>
+          ) : null}
         </ul>
         <div className='cpl-plan-group'>
           <span>{t('Models')}</span>
           <PlanModelTags plan={plan} commonModels={props.commonModels} />
         </div>
+        <a href='#models-compare' className='cpl-plan-link'>
+          {t('See model comparison')} ↓
+        </a>
         <div className='cpl-plan-cta'>
           <a
             href={props.ctaHref}
@@ -613,6 +726,32 @@ function LandingBrand(props: { displayName: string }) {
   )
 }
 
+/**
+ * 套餐卡上的对比结论：相对入门档的月额度倍数、是否完整覆盖相邻更低档的全部模型。
+ * 只有计算结果成立时才给出对应 props，否则卡片不展示该条权益。
+ */
+function planComparisonProps(
+  base: CodingPlanLandingPlan,
+  lowerById: ReadonlyMap<number, CodingPlanLandingPlan>,
+  entryPlan: CodingPlanLandingPlan | undefined
+): {
+  lowerTitle?: string
+  quotaMultiple?: string
+  entryTitle?: string
+} {
+  const lowerPlan = lowerById.get(base.id)
+  const quotaMultiple = planQuotaMultiple(base, entryPlan)
+  return {
+    lowerTitle:
+      lowerPlan && planCoversModels(base, lowerPlan)
+        ? lowerPlan.title
+        : undefined,
+    quotaMultiple:
+      quotaMultiple === null ? undefined : formatQuotaMultiple(quotaMultiple),
+    entryTitle: entryPlan?.title,
+  }
+}
+
 export function CodingPlanLanding() {
   const { t } = useTranslation()
   const surface = useCodingSurface()
@@ -649,6 +788,17 @@ export function CodingPlanLanding() {
     offerGroups.map((group) => group.base),
     money.quotaPerUnit
   )
+  // 入门档与「相邻更低档」按单月标价排序取：sort_order 只是展示顺序，不代表档位高低。
+  const rankedMonthly = rankMonthlyOffersByPrice(primaryGroups)
+  const entryPlan = rankedMonthly[0]
+  const lowerMonthlyById = new Map<number, CodingPlanLandingPlan>()
+  rankedMonthly.forEach((plan, position) => {
+    if (position > 0) lowerMonthlyById.set(plan.id, rankedMonthly[position - 1])
+  })
+  const comparePlans = [
+    ...primaryGroups.map((group) => group.base),
+    ...teamGroups.map((group) => group.base),
+  ]
   const modelDetails = catalogQuery.data?.model_details ?? EMPTY_MODEL_DETAILS
   const configuredCommonModels = catalogQuery.data?.common_models ?? []
   const planModelUnion = uniqueModels(
@@ -692,6 +842,7 @@ export function CodingPlanLanding() {
             best={group.base.id === bestValueId}
             ctaHref={ctaHref}
             commonModels={showcaseCommonModels}
+            {...planComparisonProps(group.base, lowerMonthlyById, entryPlan)}
           />
         ))}
         {promoGroups.map((group) => (
@@ -704,6 +855,7 @@ export function CodingPlanLanding() {
             best={group.base.id === bestValueId}
             ctaHref={ctaHref}
             commonModels={showcaseCommonModels}
+            {...planComparisonProps(group.base, lowerMonthlyById, entryPlan)}
           />
         ))}
         {teamGroups.map((group) => (
@@ -747,6 +899,7 @@ export function CodingPlanLanding() {
               'Flat monthly fee, flexible quota windows and concurrency — plug directly into Claude Code, Codex CLI and Cursor. Create a token in seconds and make your first call in minutes.'
             )}
           </p>
+          <PlanPriceAnchor groups={offerGroups} />
           <div className='cpl-hero-cta'>
             <a href='#pricing' className='cpl-btn cpl-btn-solid'>
               {t('View plans')}
@@ -790,11 +943,16 @@ export function CodingPlanLanding() {
           <div className='cpl-tools-row'>
             {TOOLS.map((tool) => (
               <span key={tool.name} className='cpl-tool'>
-                <span className='cpl-tool-dot' />
-                {tool.name}
+                <span className='cpl-tool-mark' aria-hidden='true'>
+                  {tool.mark}
+                </span>
+                <span className='cpl-tool-name'>{tool.name}</span>
               </span>
             ))}
           </div>
+          <a href='#quick-start' className='cpl-tools-link'>
+            {t('Quick Start')} ↓
+          </a>
         </section>
 
         <section className='cpl-sec' id='pricing'>
@@ -824,10 +982,11 @@ export function CodingPlanLanding() {
               'Common models work in every plan. Higher-tier plans can add extra models on top; the allowlist is snapshotted into each subscription at purchase time.'
             )}
           </p>
-          <ModelShowcase
+          <ModelSection
             commonModels={showcaseCommonModels}
             extraModels={showcaseExtraModels}
             details={modelDetails}
+            comparePlans={comparePlans}
           />
         </section>
 
@@ -970,6 +1129,24 @@ export function CodingPlanLanding() {
             <div className='cpl-faq-body'>
               {t(
                 'Yes. Dedicated tokens can be revoked or suspended at any time in the console; new requests using that token are rejected immediately.'
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>{t('Can I have more than one plan at a time?')}</summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'Yes. Every purchase creates its own subscription with its own quota, windows, concurrency and tokens; the current subscription stays active until it expires, and the console lists every subscription separately.'
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>
+              {t('Do quota windows reset on a fixed schedule?')}
+            </summary>
+            <div className='cpl-faq-body'>
+              {t(
+                'The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.'
               )}
             </div>
           </details>
