@@ -287,7 +287,6 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
       label: t('Concurrency limit'),
       value: String(plan.coding_concurrency_limit),
     },
-    { label: t('Token limit'), value: String(plan.coding_token_limit) },
   ]
   if (plan.coding_rpm_limit > 0) {
     facts.push({

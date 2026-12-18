@@ -26,7 +26,6 @@ import {
   formatCodingWindowDuration,
   formatCodingShortWindowExemption,
 } from '../lib/format'
-import { planDisplayModels } from '../lib/models'
 import {
   resolveCodingPlanPurchaseContext,
   type CodingPlanRelation,
@@ -40,7 +39,7 @@ import type {
   CodingPlanCurrentSubscription,
   CodingPlanPublicView,
 } from '../types'
-import { CodingPlanTagList } from './coding-plan-tags'
+import { CodingPlanModelTags } from './coding-plan-tags'
 
 function CodingPlanCard(props: {
   plan: CodingPlanPublicView
@@ -101,7 +100,6 @@ function CodingPlanCard(props: {
       label: t('Concurrency limit'),
       value: String(plan.coding_concurrency_limit),
     },
-    { label: t('Token limit'), value: String(plan.coding_token_limit) },
   ]
   if (plan.coding_rpm_limit > 0) {
     rows.push({
@@ -168,12 +166,8 @@ function CodingPlanCard(props: {
         </dl>
 
         <div className='cs-plan-section'>
-          <div className='cs-tags-label'>{t('Protocols')}</div>
-          <CodingPlanTagList items={plan.coding_protocols} />
-        </div>
-        <div className='cs-plan-section'>
           <div className='cs-tags-label'>{t('Models')}</div>
-          <CodingPlanTagList items={planDisplayModels(plan)} />
+          <CodingPlanModelTags plan={plan} />
         </div>
 
         <div className='cs-plan-cta'>

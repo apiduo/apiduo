@@ -48,9 +48,8 @@ import {
   formatShortDuration,
   formatCodingShortWindowExemption,
 } from '../lib/format'
-import { planDisplayModels } from '../lib/models'
 import type { CodingPlanCurrentSubscription } from '../types'
-import { CodingPlanTagList } from './coding-plan-tags'
+import { CodingPlanModelTags } from './coding-plan-tags'
 import { CodingPlanUsagePanel } from './coding-plan-usage-panel'
 
 function percentOf(used: number, total: number): number {
@@ -234,12 +233,6 @@ function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
           />
         </div>
       )}
-
-      <div className='cs-metric-foot'>
-        <span>
-          {t('Token limit')}: <b>{current.coding_token_limit}</b>
-        </span>
-      </div>
     </div>
   )
 }
@@ -510,12 +503,8 @@ function SubscriptionOverview(props: {
 
       <div className='cs-tags-panel'>
         <div className='cs-plan-section'>
-          <div className='cs-tags-label'>{t('Protocols')}</div>
-          <CodingPlanTagList items={current.coding_protocols} />
-        </div>
-        <div className='cs-plan-section'>
           <div className='cs-tags-label'>{t('Models')}</div>
-          <CodingPlanTagList items={planDisplayModels(current)} />
+          <CodingPlanModelTags plan={current} />
         </div>
       </div>
     </section>

@@ -217,9 +217,8 @@ describe('CodingPlanConsole', () => {
       screen.getByText('No active Token Plan subscription')
     ).toBeInTheDocument()
     expect(screen.getByText('claude-sonnet-*')).toBeInTheDocument()
-    expect(screen.getAllByText('/v1/responses').length).toBeGreaterThanOrEqual(
-      1
-    )
+    expect(screen.queryAllByText('/v1/responses')).toHaveLength(0)
+    expect(screen.queryByText('Token limit')).not.toBeInTheDocument()
 
     const purchase = screen.getByRole('button', { name: 'Subscribe Now' })
     expect(purchase).toBeEnabled()

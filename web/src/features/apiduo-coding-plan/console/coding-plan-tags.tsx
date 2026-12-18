@@ -17,18 +17,56 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-/** 协议 / 模型前缀等只读标签的统一展示（霓虹胶囊）。 */
-export function CodingPlanTagList(props: { items: string[] }) {
-  if (props.items.length === 0) {
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  PLAN_MODEL_PREVIEW_LIMIT,
+  planDisplayModels,
+  planModelPreview,
+} from '../lib/models'
+
+/**
+ * 套餐模型标签（霓虹胶囊）：默认只展示折叠预览（每个白名单前缀取最新版本一个
+ * 代表），其余折叠为「+N more」，可展开/收起，避免长列表把卡片撑满。
+ */
+export function CodingPlanModelTags(props: {
+  plan: {
+    coding_models?: string[] | null
+    coding_model_prefixes?: string[] | null
+  }
+  limit?: number
+}) {
+  const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const models = planDisplayModels(props.plan)
+  if (models.length === 0) {
     return <span className='text-muted-foreground text-xs'>—</span>
   }
+  const limit = props.limit ?? PLAN_MODEL_PREVIEW_LIMIT
+  const preview = planModelPreview(props.plan, limit)
+  const hiddenCount = models.length - preview.length
+  const visible = expanded ? models : preview
   return (
     <div className='cs-tags'>
-      {props.items.map((item) => (
+      {visible.map((item) => (
         <span key={item} className='cs-tag'>
           {item}
         </span>
       ))}
+      {hiddenCount > 0 ? (
+        <button
+          type='button'
+          className='cs-tag'
+          style={{ cursor: 'pointer', fontFamily: 'inherit' }}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded
+            ? t('Collapse')
+            : t('+{{count}} more', { count: hiddenCount })}
+        </button>
+      ) : null}
     </div>
   )
 }

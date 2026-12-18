@@ -235,12 +235,6 @@ function PlanCard(props: {
               {t('Concurrency limit')}: <b>{plan.coding_concurrency_limit}</b>
             </span>
           </li>
-          <li>
-            <Check aria-hidden='true' />
-            <span>
-              {t('Token limit')}: <b>{plan.coding_token_limit}</b>
-            </span>
-          </li>
           {plan.coding_rpm_limit > 0 ? (
             <li>
               <Check aria-hidden='true' />
@@ -258,16 +252,6 @@ function PlanCard(props: {
             </li>
           ) : null}
         </ul>
-        <div className='cpl-plan-group'>
-          <span>{t('Protocols')}</span>
-          <div className='cpl-tags'>
-            {plan.coding_protocols.map((protocol) => (
-              <span key={protocol} className='cpl-tag'>
-                {protocol}
-              </span>
-            ))}
-          </div>
-        </div>
         <div className='cpl-plan-group'>
           <span>{t('Models')}</span>
           <div className='cpl-tags'>

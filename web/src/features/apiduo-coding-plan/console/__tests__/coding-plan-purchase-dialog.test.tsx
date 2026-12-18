@@ -383,7 +383,7 @@ describe('CodingPlanPurchaseDialog', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('shows concurrency, rate and token limits in the plan summary', async () => {
+  it('shows concurrency and rate limits in the plan summary without token limit noise', async () => {
     vi.mocked(getSelf).mockResolvedValue({
       success: true,
       data: { quota: 60000000 },
@@ -399,8 +399,7 @@ describe('CodingPlanPurchaseDialog', () => {
     expect(await screen.findByText('Concurrency limit')).toBeInTheDocument()
     expect(screen.getByText('Requests per minute')).toBeInTheDocument()
     expect(screen.getByText('60')).toBeInTheDocument()
-    expect(screen.getByText('Token limit')).toBeInTheDocument()
-    expect(screen.getByText('8')).toBeInTheDocument()
+    expect(screen.queryByText('Token limit')).not.toBeInTheDocument()
   })
 
   it('shows no 5-hour limit when the plan has no short window cap', async () => {

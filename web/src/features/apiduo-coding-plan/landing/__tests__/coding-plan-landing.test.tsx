@@ -195,7 +195,8 @@ describe('CodingPlanLanding', () => {
     expect(await screen.findByText('Pro')).toBeInTheDocument()
     expect(screen.getAllByText('For daily coding').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/claude-sonnet-\*/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('/v1/messages').length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('/v1/messages')).toHaveLength(0)
+    expect(screen.queryByText('Token limit')).not.toBeInTheDocument()
     expect(screen.getAllByText(/Monthly quota/).length).toBeGreaterThan(0)
     expect(screen.getByText('Most popular')).toBeInTheDocument()
 
