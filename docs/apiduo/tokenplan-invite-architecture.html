@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Token Plan · 邀请返利 · 接入设计</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 83% 0,#211b48,transparent 650px),#070911;color:#eef1ff;font:15px/1.7 system-ui,"PingFang SC",sans-serif;min-height:100vh}
+header,main,footer{max-width:1220px;margin:auto;padding:22px 28px}
+header,.row,nav,.flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #272b40}
+strong{font-size:20px}strong:before{content:"◈";color:#70ead9;margin-right:9px}
+small,p,footer,label{color:#acb3d0}code,em{color:#7ee7ff;font:14px/1.7 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+em{color:#b9a3ff;letter-spacing:2px}h1,h2,h3,p{margin:8px 0 16px}h1{font-size:clamp(32px,5vw,62px);line-height:1.19;letter-spacing:-.04em}
+b{color:#77efda}button,a,select,input{font:inherit;color:inherit;background:#15192c;border:1px solid #303650;border-radius:10px;padding:8px 14px;text-decoration:none;max-width:100%}
+button,a,select{cursor:pointer}button:hover,a:hover,.on{border-color:#9782ff;background:#302956;color:white}
+.primary{background:#7454ec;color:white;border-color:#9977ff;font-weight:600}
+input{accent-color:#977aff}input[type=number]{width:90px}
+section,article,dialog,.panel{background:#101425;border:1px solid #292f48;border-radius:18px;padding:22px;margin:14px 0;min-width:0;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:14px}
+.grid article{margin:0}.hero{position:relative;isolation:isolate;overflow:hidden;padding:44px 32px;background:linear-gradient(110deg,#12162c,#191635)}
+.hero:after{content:"";position:absolute;width:410px;height:220px;right:3%;top:9%;border:2px solid #74deff;border-radius:50%;transform:rotate(-26deg);box-shadow:0 0 28px #5fdfff,inset 0 0 40px #7255ff,0 0 0 18px #896aff55,0 0 0 40px #896aff30,0 0 0 68px #896aff18;z-index:-1}
+.flow{flex-wrap:nowrap;overflow:auto;padding:10px 0;color:#797fa5}.flow>*{white-space:nowrap;flex:1;text-align:center}
+.flow span{padding:10px;background:#1a2036;border-radius:9px;color:#c8d1f5}
+hr{border:0;border-top:1px solid #2c3149;margin:20px 0}
+.line{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #282e45;flex-wrap:wrap}
+dialog{margin:auto;width:min(490px,94vw);color:inherit}dialog::backdrop{background:#040511cb;backdrop-filter:blur(6px)}
+.warn{color:#ffb580}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:12px;border-bottom:1px solid #30344b;vertical-align:top}th{color:#8ee6ff}td:first-child{color:#c6baff}
+@media(max-width:800px){header,main,footer{padding:14px}section,article,.hero{padding:16px}.hero:after{opacity:.23}button,a,select{padding:7px 10px}td,th{padding:7px;font-size:13px}nav{gap:6px}.flow>*{flex:none}}
+</style></head><body>
+<header><strong>Token Plan　/　邀请返利 · 接入设计</strong><small>●　演示数据，非真实环境</small></header>
+<main><nav><a href="#s0">01 总览</a><a href="#s1">02 数据</a><a href="#s2">03 状态</a><a href="#s3">04 时序</a><a href="#s4">05 接入点</a><a href="#s5">06 配置</a><a href="#s6">07 隔离</a><a href="#s7">08 风控</a><a href="#s8">09 分期</a></nav>
+<section class="hero" id="s0"><em>01　/　SYSTEM MAP</em><h1>一次归因<br><b>两种奖励路径</b></h1>
+<p>一个活动只选一种 reward_asset。历史权益按发放快照履约。</p>
+<button class="on" onclick="asset(0)">P0　额度金</button> <button onclick="asset(1)">第二期　复购券</button>
+<p id="example">Pro ¥160 × 10% → 双方各 ¥16 额度金 · 不改变应付</p></section>
+<div class="grid">
+<article><em>CODING　/　先开放</em><h3>/ → /console</h3>落地捕获 ?invite=CODE → 登录确认 → 概览内邀请卡 → 套餐购买</article>
+<article><em>FULL　/　默认关</em><h3>/coding-plan → /coding-plan/console</h3>复用邀请中心，不增加顶级路由。系统设置 → 扩展管理活动。</article></div>
+<div class="flow"><span>↓ 用户入口</span><span>↓ 管理入口</span></div>
+<div class="grid"><article><code>/api/apiduo/coding-plan/invite/*</code><p>POST touch 匿名限流。GET self、coupons 和 POST preview、quote 用 UserAuth + wallet:read。POST bind、claim 仅会话。</p></article>
+<article><code>/api/apiduo/admin/coding/invite/*</code><p>AdminAuth · GET settings / overview / rewards 用 billing:read。POST rewards/:id/review 或 void 用 billing:write。PUT settings 另需 RootUser。</p></article></div>
+<section><em>↓　共享归因层　/　买家串行</em>
+<h2>首触 → 确认 → 首购槽 → 双边 grant</h2>
+<p>独立 8 位大写码。服务端校验后签发 __Host-tp_inv（HMAC 签名 code|exp，30 天，HttpOnly、Secure、SameSite=Lax、Path=/）。服务端保护首触不被覆盖，前端清 URL。无 touches 表。登录后显式确认，主站存量用户也可参加。邀请人须有外部实付历史。</p>
+<div class="grid"><article><b>成交 ↓</b><br>CompleteSubscriptionOrder<br>purchaseSubscriptionWithBalance<br>CreateUserSubscriptionFromPlanTx</article>
+<article><b>撤销 ↓</b><br>AdminInvalidateUserSubscription<br>AdminDeleteUserSubscription<br>ExpireSubscriptionOrder</article></div>
+<div class="flow"><span>coding_quota → amount_total</span> XOR <span>coupon → order.Money</span></div>
+<p>↓ 写 apiduo_invite_codes / apiduo_invite_bindings / apiduo_invite_rewards　↔　options + audit_logs</p>
+<code>↑ subscription_orders　→　user_subscriptions　→　coding_plan_reservations</code></section>
+<section id="s1"><em>02　/　DATA MODEL</em><h2>三张表与事实来源</h2>
+<p>PK 均为 id。U 为唯一键，I 为建议普通索引。时间为业务时间戳，金额按分保存，历史引用不级联删除。</p>
+<div class="grid"><article><b>apiduo_invite_codes</b><p>users.id 1 → 0..1 码</p>
+<code>id · user_id U · code U varchar(16) · status · campaign · created_at · updated_at</code>
+<p>active / disabled，规范化后防碰撞重试，永不转让。</p></article>
+<article><b>apiduo_invite_bindings</b><p>codes.code 1 → N 绑定，双方 → users.id</p>
+<code>id · invitee_user_id U · inviter_user_id · code · status · bound_at · bound_source · first_order_id · first_order_trade_no · first_subscription_id · first_paid_fen · first_provider · first_order_at</code>
+<p>I(inviter_user_id, bound_at) · 首购关联订单 id / trade_no 及订阅 id。</p></article></div>
+<article><b>apiduo_invite_rewards</b>　bindings.id 1 → N 奖励行
+<table>
+<tr><td>身份</td><td>id · binding_id · inviter_user_id · invitee_user_id · beneficiary_user_id → users.id · party (inviter / invitee)</td></tr>
+<tr><td>快照</td><td>kind (grant / clawback) · asset · unit · plan_id · paid_fen · rate_bp · cap_fen · quota · face_fen · eligible_plan_ids (JSON)</td></tr>
+<tr><td>来源</td><td>source_order_id / source_trade_no → subscription_orders.id / trade_no · source_subscription_id → user_subscriptions.id → coding_plan_reservations.user_subscription_id</td></tr>
+<tr><td>履约</td><td>status · vest_at · expires_at · reserved_order_id → 订单 trade_no · reserved_until · applied_order_id → 订单 id · applied_subscription_id → 订阅 id · applied_at · reason · created_at · updated_at</td></tr>
+<tr><td>约束</td><td>U(kind, source_order_id, party) · U(reserved_order_id) · U(applied_order_id)，两个可选唯一列空值用 NULL。I(beneficiary_user_id, status, expires_at) · I(inviter_user_id, created_at) · I(source_subscription_id)</td></tr>
+</table></article>
+<p>options 按键读取活动参数 → grant 固化。audit_logs 以业务 ID 记录管理动作。额度金用有符号 quota，券用有符号 face_fen。负行先抵后续同类奖励，不回扣存量订阅。奖励不新建订阅，不写 users.quota / aff_* / inviter_id。</p></section>
+<section id="s2"><em>03　/　LIFECYCLE</em><h2>状态与不可逆边界</h2>
+<h3>绑定 · 无改绑边</h3><div class="flow"><span>none</span> → <span>bound (active)</span> → <span>void</span></div>
+<h3>首购槽 · 仅首次更新成功者继续</h3><div class="flow"><span>first_order_id = 0</span> → <span>CAS WHERE = 0</span> → <span>order.id 永久占位</span></div>
+<h3>额度金 · 到账后可领取</h3><div class="flow"><span>pending</span> → <span>vested</span> → <span>applied → 随订阅到期失效</span></div>
+<h3>额度金旁路</h3><div class="flow"><span>pending / vested</span> → <span>void 或 vested → expired</span></div>
+<h3>复购券 · 到账即用</h3><div class="flow"><span>pending</span> → <span>available</span> → <span>reserved</span> → <span>applied</span></div>
+<h3>券旁路 · 未用退款作废</h3><div class="flow"><span>pending / available → void</span> → <span>available → expired</span> → <span>reserved → 关单后 void / expired / available</span></div>
+<h3>两类资产冲销 · 保留原履约证据</h3><div class="flow"><span>applied</span> → <span>追加 clawback 负行</span> → <span>clawed 展示</span></div>
+<h3>预占释放 · 超时仅触发复查</h3><div class="flow"><span>失败 / 放弃 / 本地过期</span> → <span>查单 + 确认关闭且未付</span> → <span>释放或到期</span></div>
+<p>支付日 D0 同时启动两只时钟。D0–D7 取该订阅窗口内已结算调用，D14 复核退款后的 Σ settled_quota &gt; 0，否则 void。风控待审不放行。额度金解冻起 180 天，券发放起 75 天。已并入的额度随订阅失效，账本保留 applied。</p></section>
+<section id="s3"><em>04　/　TRANSACTIONS</em><h2>时序 · 从左到右，按行推进</h2>
+<p>所有更改在对应事务内原子提交。锁用 lockForUpdate(tx)，SQLite 无 FOR UPDATE，写冲突回滚后有限重跑整个事务。网关调用放在事务外。</p>
+<details open><summary style="cursor:pointer;color:#87f1d8">01　绑定与首单竞争</summary><article>会话 → 锁买家 → 查全部 Coding 成功订单及全部历史订阅，含过期、作废、赠送。<hr>先绑定 → 唯一插入，支付等待后读到关系。先成交 → bind 重查拒绝。不同码争绑返回 409。</article></details>
+<details open><summary style="cursor:pointer;color:#87f1d8">02　官方支付成功</summary><article>网关 → 验签比价 → 锁订单 → success 早退 → 快照 → 锁买家 → CreateUserSubscriptionFromPlanTx → upsertSubscriptionTopUpTx。<hr>尾钩子 → CAS 首购槽 → 外部实付、SKU、Partner 校验 → 锁邀请人 invite_codes 行算滚动帽 → 写双方 pending grant → 如有预占券则核销 → 保存 success。<hr>固定订单 → 买家 users → 邀请人码 → rewards。绝不锁邀请人 users。建订阅尾部若需合并历史挂起金，先收集目标，支付路径延迟到码锁后统一按 id 锁奖励。</article></details>
+<details open><summary style="cursor:pointer;color:#87f1d8">03　余额、赠送与 CDK</summary><article>余额 → 锁计划 → 锁买家 → 扣余额 → 建订阅 → 写成功订单 → CAS 占槽 → 零 grant。<hr>admin / redemption 同样消耗资格。无订单的赠送建议在买家锁内写 void 资格墓碑并保留 first_subscription_id，不伪造订单 ID。</article></details>
+<details open><summary style="cursor:pointer;color:#87f1d8">04　额度金领取</summary><article>claim → 锁受益人 → 按 end_time、id 升序锁首条生效 Coding 订阅 → 锁奖励并复核来源与有效期。<hr>有订阅 → amount_total += 净 face_quota → applied。无订阅 → vested 挂起，下次任意方式购买在建订阅尾部合并，不刷新 180 天。</article></details>
+<details open><summary style="cursor:pointer;color:#87f1d8">05　复购券下单与核销</summary><article>quote → 服务端报价 → POST /api/subscription/epay/pay (wallet:write) → 官方分支锁计划行 → 锁券行 → 验归属、时效、原价 Pro、限购、一单一张、价格大于面额。<hr>同事务写原价 plan_snapshot、order.Money = ¥152，券 available → reserved，绑定 trade_no → 提交 → 网关发起 ¥152 → 回调比价 → 按 trade_no 标 applied，写 applied_order_id。</article></details>
+<details open><summary style="cursor:pointer;color:#87f1d8">06　放弃与惰性查单</summary><article>网关创建明确失败且确认未建单 → 过期释放。网络结果未知、用户退出或本地 TTL 到期 → 保持预占。<hr>30 分钟后 quote / 下单触发查单 → paid 走完成事务；仍可付或未知则延长；closed 且未付才锁订单 → 锁券 → ExpireSubscriptionOrder 同事务释放。迟到付款转人工。</article></details>
+<details open><summary style="cursor:pointer;color:#87f1d8">07　作废与硬删</summary><article>退款 / invalidate / delete → 锁源订阅 → 按 source_subscription_id 查双边 grant → 未用 void，已用追加唯一负行 → 再删或作废。<hr>reserved 先阻止复用并查单关单，已付按已用处理。抵扣订单退款不退券。硬删前保留资格证据，冲销失败整笔回滚。</article></details></section><section id="s4"><em>05　/　INTEGRATION</em><h2>接入清单 · 当前工作区</h2>
+<p>拟新增 model/apiduo_invite.go 承载三模型、锁与状态迁移，controller/apiduo_invite.go 承载校验、脱敏、审计。下表为现有锚点，行号随合并漂移。</p>
+<table><tr><th>文件与行号</th><th>当前行为 → 拟接入</th></tr>
+<tr><td>router/apiduo_routes.go:269</td><td>自有 registerApiduoCodingPlan 注册匿名、登录、管理三组路由。</td></tr>
+<tr><td>middleware/access_token_routes.go:295</td><td>APIDUO:coding-plan 内逐方法登记 PAT scope，bind / claim 用 accessTokenSessionRule。:133 已登记 epay/pay。</td></tr>
+<tr><td>model/main.go:415</td><td>APIDUO:coding-plan AutoMigrate 追加三模型。:452 的 EnsureCodingPlanSchema 用于计划列差集。</td></tr>
+<tr><td>model/subscription.go:477,552,617</td><td>CountUserSubscriptionsByPlan 只数同 plan_id 生效未过期。CreateUserSubscriptionFromPlanTx 在 Coding 赋值块后、取得订阅 ID 再并账。</td></tr>
+<tr><td>model/subscription.go:673–734</td><td>CompleteSubscriptionOrder 锁订单 :688 → 锁用户 :713 → 创建 :716 → upsertSubscriptionTopUpTx :723 → 拟加尾钩子 → :726 标成功、:734 保存。</td></tr>
+<tr><td>model/subscription.go:795,814</td><td>ExpireSubscriptionOrder 保存前接确认关单后的释放；未知状态保留待查。</td></tr>
+<tr><td>model/subscription.go:878,940,953,975</td><td>purchaseSubscriptionWithBalance 锁用户、建订阅、插单后消耗首购槽。AdminBindSubscription :821,836 另接赠送路径。</td></tr>
+<tr><td>model/subscription.go:1094,1139,1162</td><td>AdminInvalidateUserSubscription / AdminDeleteUserSubscription 在同事务作废或 Delete 前冲销。</td></tr>
+<tr><td>controller/subscription_payment_epay.go:17,63,79–96</td><td>SubscriptionEpayPayRequest 加可选 coupon_id，official-payment 块分流传参；非官方显式拒绝。</td></tr>
+<tr><td>controller/subscription_payment_official.go:23–45,61–83</td><td>requestSubscriptionOfficialPayment 在官方分支计算应付，同步订单、网关 intent、响应 amount。:74 错误直接过期需区分不确定结果。</td></tr>
+<tr><td>model/apiduo_subscription_order.go:60–76</td><td>自有 InsertWithPlanSnapshot 当前自行开事务且只锁计划 id。扩展同事务入口，重读计划校验价格后原价快照与预占一起提交。</td></tr>
+<tr><td>model/subscription_payment_official.go:16,37</td><td>CompleteOfficialSubscriptionOrder 对 pending 比 paidMoney 与 order.Money（均 Round(2)），保留现有比较。</td></tr>
+<tr><td>model/apiduo_coding_plan.go:37,142,227,385</td><td>不改 CodingPlanCNYCharge。GetActiveCodingUserSubscriptions 当前用 DB，领取需在 tx 内按相同顺序加锁复查。</td></tr>
+<tr><td>model/apiduo_coding_plan_admission.go:1135</td><td>settled_quota 结算写入，异步修正与退款见 model/apiduo_coding_plan_task_usage.go:101,141。按订阅及时间窗聚合。</td></tr>
+<tr><td>model/apiduo_coding_plan_reset.go:21</td><td>GrantCodingPlanResets 是次数路径，P0 不调用，也不改 end_time / next_reset_time。</td></tr>
+<tr><td>controller/apiduo_coding_plan.go:316,1204</td><td>参照 IsPaymentComplianceConfirmed()，开启与运行时均复核。</td></tr>
+<tr><td>前端 · features/apiduo-coding-plan/</td><td>lib/surface.ts:52–54，landing/coding-plan-landing.tsx:509，console/coding-plan-console.tsx:73,359，console/coding-plan-purchase-dialog.tsx:74，lib/console-tab.ts:27，lib/currency.ts:205。复用 CopyButton / ConfirmDialog。</td></tr>
+<tr><td>系统设置</td><td>features/system-settings/site/section-registry.tsx:151 → coding-plan-settings-section.tsx:21 转导出 → apiduo-coding-plan/admin/coding-plan-settings-section.tsx:220。</td></tr></table>
+<p class="warn">合并面估算 · P0 约 3 个上游文件，券期再加 2 个，合计约 10–14 处小改动。上游变更须放 APIDUO:* 标记块内。现有 coding-plan、official-payment 等块优先复用；支付尾部、硬删、请求结构和官方下单文件等位置缺少覆盖，需先获准扩展或补成对标记。不能把尾钩子提前到快照块。</p></section>
+<section id="s5"><em>06　/　OPTIONS</em><h2>coding_plan_setting.invite_referral</h2>
+<p>单个 JSON 对象，表中 SKU 名代指实际 plan_id。金额单位分，比例单位 bp。启用需 coding_plan_display_currency = CNY 且 rate=1，实际配置键 coding_plan_setting.display_currency。支付合规未确认拒绝启用。</p>
+<table><tr><th>字段</th><th>默认值与约束</th></tr>
+<tr><td>enabled / shadow / reward_release_enabled</td><td>false / true / false，影子仅记 pending，影子记录不补发</td></tr>
+<tr><td>reward_asset</td><td>coding_quota 或 coupon，单选，切换不重算旧行</td></tr>
+<tr><td>rate_bp_by_plan / cap_fen_per_order</td><td>Starter 1000 (¥59 → ¥5.90)，Pro 1000 (¥160 → ¥16)，Max 500 (¥500 → ¥25)，Team 200 (¥1000 → ¥20)。单边 3000，Max / Team 另限 2500 / 2000</td></tr>
+<tr><td>coupon_face_fen_by_plan / eligible_plan_ids</td><td>Starter 300、Pro 800，适用 [Pro]。Max / Team 预留 800 暂关。两模式 Lite ¥9.9 不参与，Ultra ¥2000 关闭</td></tr>
+<tr><td>hold_days / activation_window_days</td><td>14 / 7，同一起点</td></tr>
+<tr><td>credit_valid_days / coupon_valid_days</td><td>180 / 75</td></tr>
+<tr><td>max_invites_per_inviter_30d / cap_fen_per_inviter_30d</td><td>5 / 15000，双边合计，先触及者生效</td></tr>
+<tr><td>inviter_30d_max_coupons / inviter_30d_max_face_fen</td><td>3 / 2400，超帽仅邀请人 void，reason=month_cap，被邀请人照发</td></tr>
+<tr><td>monthly_budget_bp</td><td>1000，当月外部订阅实收 10%，额度金计提、券按发券面值</td></tr>
+<tr><td>daily_global_cap_fen / daily_global_face_cap_fen</td><td>额度金 100000 / 券 80000。触线停新增，历史权益照常履约</td></tr>
+<tr><td>providers / allow_inviter_ids</td><td>["alipay","wxpay"] / []，灰度填邀请人 ID</td></tr>
+<tr><td>surface_coding / surface_full</td><td>true / false</td></tr></table>
+<p>保存校验正值、合法 plan_id、白名单、比例与硬帽。按实付精确分计算，额度金按 ¥1 = 500,000 quota 经受检转换入账，异常阻断并审计。原价必须高于券额。</p></section>
+<section id="s6"><em>07　/　ISOLATION</em><h2>同一买家只认一种归因</h2>
+<div class="grid"><article><b>aff · 注册</b><p>4 位码可枚举，不复用，不写 users.aff_code / aff_quota / inviter_id / quota。上线核对 QuotaForInviter 与 QuotaForInvitee 为 0。</p></article>
+<article><b>Partner · ref</b><p>独立码表与现金账本，Partner 优先。绑定和首购均检查 hasPartnerAttribution，P0 预留返回 false，接入后共享买家锁。</p></article>
+<article><b>CDK · redemption</b><p>provider=redemption 占槽零奖励，不能取得邀请人资格。复购券绑定受益人，不转赠、提现、换余额或叠加其他优惠。</p></article></div></section>
+<section id="s7"><em>08　/　ADVERSARIAL REVIEW</em><h2>失败边界与上线验收</h2>
+<p>以下为待实现的验收条件。SQLite、MySQL、PostgreSQL 各跑并发与回滚，空库及升级库各迁移两次。</p>
+<table><tr><th>风险</th><th>机制 / 落点</th><th>验收断言</th></tr>
+<tr><td>并发争绑</td><td>bind 买家锁 + 唯一键</td><td>两码争抢仅一成，另一 409</td></tr>
+<tr><td>绑定撞首购</td><td>bind / complete 同锁</td><td>先成交拒绑，先绑定只记首笔</td></tr>
+<tr><td>回调重放</td><td>订单状态 + grant 三列唯一</td><td>通知和查单重复三次仍仅两行</td></tr>
+<tr><td>互邀死锁</td><td>支付只锁邀请人 codes</td><td>并发交叉支付不锁对方 users</td></tr>
+<tr><td>余额洗新客</td><td>balance / admin / CDK 占位</td><td>先余额 Lite 再现金 Pro 零奖励</td></tr>
+<tr><td>异步退款</td><td>D14 复查净消耗</td><td>D6 调用后全退不激活</td></tr>
+<tr><td>领取双击</td><td>claim 行锁 + 状态条件</td><td>并入一次，增加额等于净奖励</td></tr>
+<tr><td>限购 1</td><td>仅增加 amount_total</td><td>同档在期拒购，到期可用券；订阅条数不因奖励增加</td></tr>
+<tr><td>reset 边界</td><td>不改两个时间字段</td><td>临界前后无额外整月，无新增重置</td></tr>
+<tr><td>一券多单</td><td>下单锁券 + available CAS</td><td>并发仅一单预占，另一单拒绝</td></tr>
+<tr><td>旧单仍可付</td><td>过期钩子先查关单</td><td>超时未知不释放，确认关闭仅释放一次</td></tr>
+<tr><td>硬删及退款</td><td>删除前冲销并保留资格</td><td>重复撤销只一负行，赠送硬删不能再绑定</td></tr>
+<tr><td>内部改额</td><td>管理审计 + 逐单日对账</td><td>篡改面值时原价减面值与实收不符告警，额度增量不符告警</td></tr>
+<tr><td>跨体系双奖</td><td>Partner 优先 + asset 单选</td><td>同 buyer 带 ref 与 invite 仅一个归因</td></tr>
+<tr><td>跨邀请人突破预算</td><td>发放事务建议串行锁专用 options 预算行后复算</td><td>两个邀请人抢最后额度不超日月帽</td></tr>
+<tr><td>自邀与聚类</td><td>bind 拒自邀，审核按设备或支付聚类</td><td>同簇达到 3 人挂起复核</td></tr>
+<tr><td>越权用券</td><td>quote 与下单重验本人及官方渠道</td><td>他人券、余额和特价 SKU 均拒绝，不静默原价扣款</td></tr></table>
+</section>
+<section id="s8"><em>09　/　ROLLOUT</em><h2>先验证增量，再扩大范围</h2>
+<div class="flow"><span>默认关</span>→<span>白名单</span>→<span>影子 2 周</span>→<span>5%</span>→<span>20%</span>→<span>复盘</span></div>
+<div class="grid"><article><b>P0 · 7–10 人日</b><p>额度金，独立门面。先核合规与币种，再验归因、激活、领取、冲销和三库一致性。</p></article>
+<article><b>第二活动 · 券版</b><p>含归因层独立估算 9–13 人日，不与 P0 直接相加。验收报价、预占、核销与释放。</p></article>
+<article><b>P1 → P2</b><p>P1 阶梯、复购回馈、主站 surface。P2 成团与 Partner 现金分销。</p></article></div>
+<p>按每 100 名合格用户对照 60 天增量贡献毛利。连续两批不为正或预算触线暂停新奖励，保留老权益；异常时单停发放并对账。</p><a href="#s0">↑ 返回总览</a></section></main>
+<script>
+function asset(i){
+ document.querySelectorAll('button').forEach((b,j)=>b.classList.toggle('on',i===j))
+ document.getElementById('example').textContent=i?'Pro 首购双方各 ¥8 券 → 原价 Pro 复购 ¥160 − ¥8 = ¥152':'Pro ¥160 × 10% → 双方各 ¥16 额度金 · 不改变应付'
+}
+</script></body></html>

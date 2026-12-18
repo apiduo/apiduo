@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Token Plan · 邀请有礼</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 83% 0,#211b48,transparent 650px),#070911;color:#eef1ff;font:15px/1.7 system-ui,"PingFang SC",sans-serif;min-height:100vh}
+header,main,footer{max-width:1220px;margin:auto;padding:22px 28px}
+header,.row,nav,.flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #272b40}
+strong{font-size:20px}strong:before{content:"◈";color:#70ead9;margin-right:9px}
+small,p,footer,label{color:#acb3d0}code,em{color:#7ee7ff;font:14px/1.7 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+em{color:#b9a3ff;letter-spacing:2px}h1,h2,h3,p{margin:8px 0 16px}h1{font-size:clamp(32px,5vw,62px);line-height:1.19;letter-spacing:-.04em}
+b{color:#77efda}button,a,select,input{font:inherit;color:inherit;background:#15192c;border:1px solid #303650;border-radius:10px;padding:8px 14px;text-decoration:none;max-width:100%}
+button,a,select{cursor:pointer}button:hover,a:hover,.on{border-color:#9782ff;background:#302956;color:white}
+.primary{background:#7454ec;color:white;border-color:#9977ff;font-weight:600}
+input{accent-color:#977aff}input[type=number]{width:90px}
+section,article,dialog,.panel{background:#101425;border:1px solid #292f48;border-radius:18px;padding:22px;margin:14px 0;min-width:0;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:14px}
+.grid article{margin:0}.hero{position:relative;isolation:isolate;overflow:hidden;padding:44px 32px;background:linear-gradient(110deg,#12162c,#191635)}
+.hero:after{content:"";position:absolute;width:410px;height:220px;right:3%;top:9%;border:2px solid #74deff;border-radius:50%;transform:rotate(-26deg);box-shadow:0 0 28px #5fdfff,inset 0 0 40px #7255ff,0 0 0 18px #896aff55,0 0 0 40px #896aff30,0 0 0 68px #896aff18;z-index:-1}
+.flow{flex-wrap:nowrap;overflow:auto;padding:10px 0;color:#797fa5}.flow>*{white-space:nowrap;flex:1;text-align:center}
+.flow span{padding:10px;background:#1a2036;border-radius:9px;color:#c8d1f5}
+hr{border:0;border-top:1px solid #2c3149;margin:20px 0}
+.line{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #282e45;flex-wrap:wrap}
+dialog{margin:auto;width:min(490px,94vw);color:inherit}dialog::backdrop{background:#040511cb;backdrop-filter:blur(6px)}
+.warn{color:#ffb580}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:12px;border-bottom:1px solid #30344b;vertical-align:top}th{color:#8ee6ff}td:first-child{color:#c6baff}
+@media(max-width:800px){header,main,footer{padding:14px}section,article,.hero{padding:16px}.hero:after{opacity:.23}button,a,select{padding:7px 10px}td,th{padding:7px;font-size:13px}nav{gap:6px}.flow>*{flex:none}}
+</style></head><body>
+<header><strong>Token Plan　/　邀请有礼</strong><small>●　演示数据，非真实环境</small><div id="mode"></div></header>
+<main><nav id="nav"></nav><div id="flow" class="flow"></div>
+<div id="view"></div><small id="src"></small></main>
+<dialog id="modal"></dialog>
+<footer>本地交互样机　·　各屏可独立体验，历史奖励按原活动保留。刷新恢复初始数据。</footer>
+<script>
+const $=id=>document.getElementById(id)
+const pages=['落地页','登录确认','概览','购买','管理','状态总览']
+const steps=['点击','确认','首购','7 天激活','14 天冻结','到账','领取 / 用券','过期 / 作废 / 冲销']
+const plans=[['Lite',9.9,20,0,0],['Starter',59,220,10,3],['Pro',160,400,10,8],['Max',500,2000,5,0],['Team',1000,5000,2,0],['Ultra',2000,15000,0,0]]
+let page=0,step=0,coupon=false,touch=true,bound=false,scene=0,pay=0,use=false,used=false,claimed=false,held=false,sku=2,owner=0,invite='NOVA7K29',notice=''
+let enabled=true,shadow=false,channels=[true,true],allowIds='108,206'
+const btn=(t,action,c='')=>`<button class="${c}" onclick="${action}">${t}</button>`
+const group=(items,index,fn)=>items.map((t,i)=>btn(t,fn+'('+i+')',i===index?'on':'')).join(' ')
+function mode(i){coupon=!!i;use=false;render()}
+function go(i){if(i===3&&page!==1&&page!==0)sku=2;page=i;step=[0,1,5,2,4,step][i];notice='';render();scrollTo(0,0)}
+function show(i){page=5;step=i;render()}
+function popup(content){$('modal').innerHTML=content;if(!$('modal').open)$('modal').showModal()}
+function render(){
+ $('modal').close()
+ $('mode').innerHTML=group(['额度金','复购券'],+coupon,'mode')
+ $('nav').innerHTML=group(pages,page,'go')
+ $('flow').innerHTML=group(steps,step,'show')
+ $('flow').children[step].scrollIntoView({block:'nearest',inline:'center'})
+ $('src').textContent='接入位置　'+['/ · landing/coding-plan-landing.tsx','/ → /console · coding-plan-console.tsx','/console · console/coding-plan-console.tsx · overview','/console · console/coding-plan-purchase-dialog.tsx','/system-settings/site/coding-plan · admin/coding-plan-settings-section.tsx','lib/surface.ts · full 门面 /coding-plan → /coding-plan/console'][page]
+ $('view').innerHTML=[landing,confirmView,overview,purchase,admin,timeline][page]()
+ if(page===1)binding()
+ if(page===3)checkout()
+}
+function reward(i){
+ const p=plans[i],v=coupon?p[4]:Math.min(p[1]*p[3]/100,[0,30,30,25,20,0][i])
+ return v?'双方各得 ¥'+Number(v.toFixed(2))+(coupon?' 复购券':' 额度金'):'暂不参与'
+}
+function landing(){return `
+<div class="line"><code>APIDUO　/　CODING PLAN</code>${btn(touch?'预览无邀约':'模拟受邀访问','touch=!touch;render()')}</div>
+${touch?`<section class="line"><b>✦　林** 邀你加入 · Pro 首购达标后${reward(2)}</b>${btn('登录确认 →','sku=2;go(1)','primary')}</section>`:''}
+<section class="hero"><em>01　/　DEVELOPER ACCESS</em>
+<h1>一个密钥，<br><b>接入你的编程工具。</b></h1>
+<p>在 Codex 与 Claude Code 之间切换，共用一份订阅额度。</p>
+${btn('输入邀请码','manual()')}　<small>可跳过，直接选购</small></section>
+<h2>选择月度套餐</h2><div class="grid">${plans.map(([name,price,total],i)=>`
+<article class="${i===2?'on':''}"><em>${name} ${i===1?'· 首月特价':i===2?'· 推荐':''}</em>
+<h2>¥${price} <small>/ 月</small></h2>月额度 ¥${total}
+<p>${touch?reward(i):'按月订阅，独立额度'}</p>${btn('选购 '+name,'selectPlan('+i+')',i===2?'primary':'')}</article>`).join('')}</div>`}
+function selectPlan(i){sku=i;go(touch&&!bound?1:3)}
+function manual(){popup(`<h2>输入邀请码</h2><input id="code" maxlength="8" placeholder="NOVA7K29"><p id="err">示例 NOVA7K29 · 首次访问保留 30 天</p>${btn('跳过购买','go(3)')} ${btn('验证并登录','verify()','primary')}`)}
+function verify(){if($('code').value.trim().toUpperCase()!==invite){$('err').textContent='邀请码无效或已停用';return}touch=true;go(1)}
+function confirmView(){return '<section><h2>已登录 · 确认邀请关系</h2>'+btn('查看邀请','binding()')+' '+btn('继续选购','go(3)')+'</section>'}
+function binding(){popup(`<em>INVITATION　/　${invite}</em><h2>接受林** 的邀请？</h2>
+<p>主站老账号也能参加，前提是从未有过成功的 Coding 订单或订阅。确认后不可改绑。</p>
+<aside class="panel"><b>${plans[sku][0]} 首购 · ${reward(sku)}</b><br>仅官方支付宝、微信实付。付款后 7 天内净消耗大于零，付款满 14 天审核通过后${coupon?'自动发券，75 天内可抵原价 Pro':'可领，180 天内有效'}。</aside>
+<select onchange="$('error').textContent=this.value" aria-label="模拟绑定结果"><option value="">正常确认</option><option>409 · 已绑定他人，不可改绑</option><option>老客已有订阅记录，不合格</option><option>邀请码已过期或停用</option></select>
+<p id="error" class="warn"></p>${btn('跳过，继续购买','owner=bound?1:2;go(3)')} ${btn(bound?'已绑定 · 继续':'确认绑定','bindInvite()','primary')}`)}
+function bindInvite(){if($('error').textContent)return;bound=true;owner=1;go(3)}
+function scenario(i){scene=i;render()}
+function overview(){
+ const empty=scene===1
+ return `<div class="line"><code>概览　 /　令牌　　接入指南　　套餐</code><div>${group(['正常','空态','未开通','影子期','无生效订阅'],scene,'scenario')}</div></div>
+ <section><em>OVERVIEW　/　REFERRAL</em><h2>邀请有礼</h2>
+ ${scene===2||scene===3?'<p>'+(scene===2?'暂未开通。邀请人需有官方外部实付历史。':'影子期 · 仅模拟计提，不开放分享和发放。')+'</p>':`
+ <div class="line"><div><strong>CYAN8P42</strong>　${btn('复制码','copyText(0)')}<p><code>tokenplan.apiduo.cn/?invite=CYAN8P42</code> ${btn('复制链接','copyText(1)')}</p><b id="copied"></b></div>
+ <div style="background:repeating-conic-gradient(#28304b 0 25%,#bcc5df 0 50%) 0/18px 18px;padding:25px 5px"><code style="background:#080c16">二维码占位</code></div></div>
+ <div class="line">${['已确认','已购待激活','审核 / 冻结','已到账','累计所得面值'].map((x,i)=>`<div><small>${x}</small><h2>${empty?'0':[12,1,1,3,'¥29.90'][i]}</h2></div>`).join('')}</div>
+ ${empty?'<p>还没有邀请记录。复制上方链接，邀请第一位好友。</p>':`
+ <h3>奖励明细　<small>含历史活动</small></h3>
+ ${scene===4?'<p>暂无生效订阅 · 额度金可挂起 180 天，下次购买自动并入。</p>':''}
+ ${[['程** · Pro','额度金 ¥16',claimed?'applied · 已并入 +¥16':held?'vested · 挂起，180 天内购入自动并入':'vested · 可领取',claimed||held?'':btn('领取','claim()','primary')],
+ ['周** · Pro','复购券 ¥8',used?'applied · 已核销':'available · 剩余 68 天',used?'':btn('去抵扣','coupon=true;sku=2;pay=0;use=true;go(3)')],
+ ['江** · Starter','额度金 ¥5.90','pending · 冻结剩 6 天'],['唐** · Starter','额度金 ¥5.90','applied · 已并入'],['赵** · Starter','复购券 ¥3','expired · 已过期'],['张** · Pro','额度金 ¥16','void · 首单作废'],['陈** · Pro','复购券 −¥8','clawed · 已冲销']].map(r=>`<div class="line"><span>${r[0]}</span><b>${r[1]}</b><code>${r[2]}</code>${r[3]||''}</div>`).join('')}`}`}</section>`
+}
+async function copyText(i){
+ const t=i?'https://tokenplan.apiduo.cn/?invite=CYAN8P42':'CYAN8P42'
+ try{await navigator.clipboard.writeText(t);$('copied').textContent='已复制'}catch{prompt('请手动复制',t)}
+}
+function claim(){if(scene===4)held=true;else{claimed=true;step=6}render()}
+function purchase(){return '<section><h2>套餐结算</h2><p>'+notice+'</p>'+btn('打开结算','checkout()')+' '+btn('选择 Pro','sku=2;checkout()')+' '+btn('返回概览','go(2)')+'</section>'}
+function changePay(i){pay=i;if(i===2)use=false;checkout()}
+function attribution(i){owner=i;checkout()}
+function switchPayAsset(i){coupon=!!i;use=false;render()}
+function checkout(){
+ const valid=coupon&&sku===2&&pay!==2&&!used
+ popup(`<div class="line"><em>CHECKOUT</em><div>${group(['额度金','复购券'],+coupon,'switchPayAsset')}</div></div>
+ <h2>${plans[sku][0]}　¥${plans[sku][1]} / 月</h2>
+ ${group(['未锁定','已绑定','未绑定'],owner,'attribution')}
+ <p>${['邀请关系待确认，支付后无法补绑。','已绑定林**，不可改绑。','无邀请关系，按公开价购买。'][owner]}</p>
+ ${group(['支付宝','微信','余额'],pay,'changePay')}
+ <section>${!coupon?'邀请奖励为 Coding 额度金，现金支付成功后 14 天到账；余额/兑换码支付不参与。须已绑定且首购达标，7 天内有净消耗。':pay===2?'余额支付不可用券，也不产生邀请奖励。':valid?`<label><input type="checkbox" ${use?'checked':''} onchange="use=this.checked;checkout()"> 使用 ¥8 复购券</label><p>仅抵原价 Pro · 每单一张 · 不与其他优惠叠加</p>`:used?'复购券已核销':'仅原价 Pro 可用券'}</section>
+ <h2>${valid&&use?'券后':''}实付 <b>¥${plans[sku][1]-(valid&&use?8:0)}</b></h2>
+ ${btn('取消',"$('modal').close()")} ${btn('模拟支付成功','complete('+!!(valid&&use)+')','primary')}`)
+}
+function complete(discount){
+ if(discount)used=true
+ if(held){claimed=true;held=false;notice='挂起额度金已自动并入 ¥16。'}else notice=''
+ notice+='支付成功 · '+plans[sku][0]+' 实付 ¥'+(plans[sku][1]-(discount?8:0))+(discount?' · 券已核销':'')
+ step=discount?6:2;use=false;render();$('modal').close()
+}
+const config=[[180,14,7,5,150,10,1000],[75,14,7,3,24,10,800]]
+function admin(){
+ return `<p>系统设置　/　扩展　/　Token Plan 邀请返利</p>
+<section><div class="line"><h2>活动规则</h2><div>${group(['额度金','复购券'],+coupon,'mode')}</div></div>
+<label><input id="enable" type="checkbox" ${enabled?'checked':''}> 启用 enabled</label>　
+<label><input id="shadow" type="checkbox" ${shadow?'checked':''}> 影子账 shadow（只记账）</label>
+<div class="grid"><article><h3>单边奖励 · ${coupon?'元':'实付比例 %'}</h3>
+${plans.map((p,i)=>`<div class="line">${p[0]} ¥${p[1]} ${p[3+Number(coupon)]?'<input aria-label="'+p[0]+'" class="sku" type="number" min="1" max="'+(coupon?8:100)+'" data-i="'+i+'" value="'+p[3+Number(coupon)]+'">':i===0?'不参与':'关闭'}</div>`).join('')}
+<p>${coupon?'仅原价 Pro · 单边最多 ¥8':'单边最多 ¥30 · Max ¥25 / Team ¥20'}</p></article>
+<article>${['有效期（天）','冻结（天）','激活窗口（天）',coupon?'30 天张数':'30 天有效邀请数',coupon?'30 天单边面值 ¥':'30 天双边面值 ¥','月预算 / 外部实收 %','全站日帽 ¥'].map((t,i)=>`<label class="line">${t}<input class="rule" type="number" min="1" value="${config[+coupon][i]}"></label>`).join('')}</article></div>
+<p>渠道白名单　<label><input class="channel" type="checkbox" ${channels[0]?"checked":""}>支付宝</label> <label><input class="channel" type="checkbox" ${channels[1]?"checked":""}>微信</label></p>
+<label>灰度邀请人 ID　<input id="ids" value="${allowIds}"></label>
+<hr><div class="row"><select id="currency" aria-label="环境"><option>CNY · rate 1</option><option>USD · rate 1</option><option>CNY · rate 7</option></select>
+<label><input id="compliance" type="checkbox" checked> 已确认支付合规</label>${btn('保存规则','save()','primary')}</div><p class="warn" id="result" role="status"></p></section>
+<section><div class="line"><h3>风控与对账</h3><a download="invite.csv" href="data:text/csv;charset=utf-8,%EF%BB%BF绑定,首购,奖励,告警%0A108,TP812,pending,同设备3人%0A206,TP806,clawed,冲销">导出 CSV ↓</a></div>
+<table><tr><th>绑定</th><th>首购</th><th>奖励状态</th><th>复核</th></tr><tr><td>108</td><td>TP812</td><td>pending</td><td class="warn">同设备 3 人聚类</td></tr><tr><td>206</td><td>TP806</td><td>clawed</td><td>退款冲销 −¥8</td></tr></table></section>`
+}
+function save(){
+ const out=$('result'),on=$('enable').checked
+ if(on&&($('currency').selectedIndex||!$('compliance').checked)){out.textContent='无法启用 · 展示币种必须为 CNY 且 rate=1，并完成支付合规确认。';return}
+ if(!document.querySelector('.channel:checked')||[...document.querySelectorAll('input[type=number]')].some(x=>!x.value||!x.checkValidity())){out.textContent='请检查金额、天数和支付渠道';return}
+ if(!/^(?:[1-9][0-9]*(?:,[1-9][0-9]*)*)?$/.test($('ids').value)){out.textContent='邀请人 ID 请用英文逗号分隔';return}
+ allowIds=$('ids').value
+ channels=[...document.querySelectorAll('.channel')].map(x=>x.checked)
+ enabled=on;shadow=$('shadow').checked
+ document.querySelectorAll('.sku').forEach(x=>plans[x.dataset.i][3+Number(coupon)]=+x.value)
+ config[+coupon]=[...document.querySelectorAll('.rule')].map(x=>+x.value)
+ out.textContent='已模拟保存 · '+(!enabled?'关闭':shadow?'影子期，不发放':'正式发放')+' · 各屏场景独立，时间与历史样例固定'
+}
+function timeline(){
+ return `<section class="hero"><em>EVENT　0${step+1} / 08</em><h1>${steps[step]}</h1>
+ <p>${['首次有效触达保留 30 天，登录前不绑定。','用户主动确认，关系不可修改。','首笔成功订单永久占位。余额、赠送、兑换码零奖励。','首购订阅的 7 天净消耗必须大于零。','自付款起算，包含激活窗口。退款立即作废。',coupon?'自动发券，75 天内有效。':'可领额度金，无订阅挂起 180 天。',coupon?'官方支付原价 Pro，¥160 − ¥8 = ¥152。':'只增加当前订阅额度，不延长有效期。','未用过期或作废，已使用则记负行抵后续奖励。'][step]}</p>
+ ${btn('查看对应屏幕 →','go('+[0,1,3,2,4,2,coupon?3:2,4][step]+')','primary')} ${btn(step===7?'回到起点':'下一步','show('+(step+1)%8+')')}</section>`
+}
+render()
+</script></body></html>
