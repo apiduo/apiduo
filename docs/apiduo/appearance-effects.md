@@ -109,9 +109,11 @@ DOM，布局为参考 tokenhublink.cn 的居中单栏 + 深空藏蓝/青绿玻�
 - 域名 Slogan 胶囊「一个 API，就是 AAPI · aapi.cn」（key `One API, that's AAPI`，
   `aapi.cn` 外链 https://aapi.cn）收记忆；
 - 背景是不占高度的聚合网络：7 供应商胶囊 → 中心轨道 hub → 文本（GPT-5.2 / Claude /
-  Gemini / DeepSeek）、图片（GPT Image / Seedream / FLUX / Midjourney）、视频
-  （Sora 2 / Veo 3 / Seedance / Kling）三组共 12 个模型胶囊，7 入 + 12 出虚线 +
-  沿路径运动的数据包光点（出站落点与 CSS 几何常量对应）。
+  Gemini / DeepSeek）、图片（GPT Image / Gemini Banana / Seedream / FLUX / Midjourney）、
+  视频（Sora 2 / Veo 3 / Seedance / Kling）三组共 13 个模型胶囊，7 入 + 13 出虚线 +
+  沿路径运动的数据包光点。每个供应商胶囊的圆形徽标与模型胶囊都带品牌 Mono 图标
+  （`features/apiduo-login/brand-icons.ts`，来源 `@lobehub/icons`）；聚合网络几何按
+  DOM 实测（舞台像素坐标系，viewBox = 实际尺寸），连线起点/终点精确对齐各胶囊矩形。
 - 动态层（2026-12-18 05:2x 参照 tokenhublink.cn/home 补齐）：weave 光纤束（26 条
   渐变贝塞尔曲线 + 7 条流光）、底部能力滚动带 `.al-ticker`（两份列表无缝循环，
   含 `POST /v1/chat/completions` / `POST /v1/images/generations` / `200 OK · SSE` /
@@ -121,6 +123,13 @@ DOM，布局为参考 tokenhublink.cn 的居中单栏 + 深空藏蓝/青绿玻�
   复核定稿：聚光中心 accent 8%，宽度 > 单份列表时按可视宽度补足循环份数，≤560px 高隐藏
   聚合网络两侧，焦点环用 `--al-ink` 内缩，暂停按钮可见文字与可访问名称一致。详见
   `docs/apiduo/login-page-codex-review-fixes-2026-12-18.md`。
+- 聚合网络「流转」特效（2026-12-18 13:4x）：7 供应商 + 13 模型胶囊错峰上下浮动
+  （`al-chip-wave`）、模型胶囊表面 5% 模态色窄光带扫过（`al-chip-sheen`）、光点触达
+  胶囊瞬间外圈亮起涟漪（`al-chip-hit`，周期/相位 `--al-dur`/`--al-delay` 与 SMIL
+  `animateMotion` 同源，出发/抵达边界即峰值）、每条连线头部 + 拖尾双光点、hub 新增
+  旋转扫掠弧（`.al-hub__sweep`）、分组徽章呼吸（`al-badge-glow`）。缩放/浮动下几何
+  量测改用 `offsetTop` 取布局中心；reduced-motion 下全部停用。详见
+  `docs/apiduo/login-page-flow-effects-2026-12-18.md`。
 - 全模板对比度（2026-12-18 06:0x 13 套 × 明暗 26 组巡检）：`--al-ink3` 直接取
   `--ap-dim`（原 `color-mix(in oklab, dim 80%, transparent)` 只有 0.8 alpha，浅色模板
   次级文字跌到 3.4~4.0）；`--al-link = color-mix(in srgb, accent 50%, ink)` 作链接、

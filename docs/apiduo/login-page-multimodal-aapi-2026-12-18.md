@@ -1,6 +1,6 @@
 # 登录页：文本 / 图片 / 视频三模态聚合网络 + 新 Slogan「万模归一，API 直达」/「一个 API，就是 AAPI」（2026-12-18）
 
-在 tokenhublink 风格登录页基础上做一轮品牌与内容升级：右侧模型列从单一 5 个文本模型扩展为文本 / 图片 / 视频三模态分组（共 12 个），出站连线按模态分色并对齐胶囊几何；主 Slogan 改为「万模归一，API 直达」，新增域名 Slogan 胶囊「一个 API，就是 AAPI · aapi.cn」。
+在 tokenhublink 风格登录页基础上做一轮品牌与内容升级：右侧模型列从单一 5 个文本模型扩展为文本 / 图片 / 视频三模态分组（共 13 个，图片组含 Gemini Banana），出站连线按模态分色并对齐胶囊几何；主 Slogan 改为「万模归一，API 直达」，新增域名 Slogan 胶囊「一个 API，就是 AAPI · aapi.cn」。
 
 ## 一、Slogan 体系
 
@@ -25,7 +25,7 @@
 | 分组 | 模态色令牌 | classic 色值 | 模型 |
 |---|---|---|---|
 | 文本 `.al-modality--text` | `--al-accent` | `#2dd4bf` | GPT-5.2 / Claude / Gemini / DeepSeek |
-| 图片 `.al-modality--image` | `--al-accent-2` | `#a78bfa` | GPT Image / Seedream / FLUX / Midjourney |
+| 图片 `.al-modality--image` | `--al-accent-2` | `#a78bfa` | GPT Image / Gemini Banana / Seedream / FLUX / Midjourney |
 | 视频 `.al-modality--video` | `--al-accent-3` | `#38bdf8` | Sora 2 / Veo 3 / Seedance / Kling |
 
 - SVG 出站连线由 5 条扩为 12 条（入站仍 7 条，共 19 条路径 + 19 个 `animateMotion` 数据包），每条 `<g>` 带 `al-route--in|text|image|video`，`--al-route` 决定虚线、数据包填充与外发光颜色。
@@ -64,3 +64,11 @@
 - 其余 10 套模板未逐套截图（均走同一 `--al-accent-2/3` 映射）。
 - `aapi.cn` 仅作为外链展示，未改动站点名称 / logo / 域名配置。
 - ≤460px 真实窄屏与 `prefers-reduced-motion` 未实际切换验证。
+
+## 后续（2026-12-18 13:2x，品牌图标 + Gemini Banana + 量测几何）
+
+- 供应商胶囊把首字母圆徽（OP/AN/GE…）替换为品牌标：OpenAI / Anthropic / Gemini / DeepSeek / Qwen / Grok / Mistral，统一用 `@lobehub/icons` 的 Mono 变体（继承 `--al-link` 的 `currentColor`，13 套模板下自动跟随）。
+- 模型胶囊在脉冲圆点后加 11px 品牌标：GPT-5.2/ GPT Image → OpenAI；Claude → Claude；Gemini → Gemini；DeepSeek → DeepSeek；Gemini Banana → NanoBanana；Seedream / Seedance → Jimeng；FLUX → Flux；Midjourney → Midjourney；Sora 2 → Sora；Veo 3 → Google；Kling → Kling。品牌标颜色 `color-mix(in srgb, var(--al-tone) 55%, var(--al-ink))`。
+- 图片组增至 5 个（新增 **Gemini Banana**），三组 4/5/4 共 13 个模型；聚合网络连线 7 入 + 13 出 = 20 条。
+- 几何不再写死 1440×900 设计稿常量：`index.tsx` 在 `useEffect` 里量测 `.al-flow__stage` 与每个供应商/模型胶囊的矩形，按舞台像素坐标生成 viewBox（= 实际尺寸）与路径，监听 `resize` + `ResizeObserver` 重算；各视口下入站起点在供应商胶囊右缘外 12px、出站终点在模型胶囊左缘外 10px、y 为胶囊垂直中心（实测各视口误差 ≤ 0.5px）。
+- 报告 `docs/apiduo/login-page-brand-icons-2026-12-18.md`，截图 `docs/apiduo/visual-login-brand-icons-2026-12-18/`。

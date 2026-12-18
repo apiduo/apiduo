@@ -1,3 +1,4 @@
+import type { IconType } from '@lobehub/icons/es/types'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -37,19 +38,25 @@ import { UserAuthForm } from '@/features/auth/sign-in/components/user-auth-form'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
+import { BRAND_MARKS } from './brand-icons'
 import { APIDUO_LOGIN_SLOGAN, resolveLoginSlogan } from './slogan'
 
 import './skins.css'
 
 /** 官网一致的三方列表，纯展示，不参与任何登录逻辑。 */
-const MODEL_NAMES = [
-  'OpenAI',
-  'Anthropic',
-  'Gemini',
-  'DeepSeek',
-  'Qwen',
-  'Grok',
-  'Mistral',
+interface BrandEntry {
+  name: string
+  Icon: IconType
+}
+
+const PROVIDERS: readonly BrandEntry[] = [
+  { name: 'OpenAI', Icon: BRAND_MARKS.openai },
+  { name: 'Anthropic', Icon: BRAND_MARKS.anthropic },
+  { name: 'Gemini', Icon: BRAND_MARKS.gemini },
+  { name: 'DeepSeek', Icon: BRAND_MARKS.deepseek },
+  { name: 'Qwen', Icon: BRAND_MARKS.qwen },
+  { name: 'Grok', Icon: BRAND_MARKS.grok },
+  { name: 'Mistral', Icon: BRAND_MARKS.mistral },
 ]
 
 type ModalityKey = 'text' | 'image' | 'video'
@@ -58,75 +65,149 @@ interface ModalityGroup {
   key: ModalityKey
   labelKey: 'Text' | 'Image' | 'Video'
   code: string
-  models: string[]
+  models: readonly BrandEntry[]
 }
 
-/** 右侧模型列：文本 / 图片 / 视频三模态各 4 个代表模型，纯展示。 */
+/** 右侧模型列：文本 4 / 图片 5 / 视频 4 个代表模型，纯展示，各带出品方品牌标。 */
 const MODALITY_GROUPS: readonly ModalityGroup[] = [
   {
     key: 'text',
     labelKey: 'Text',
     code: 'TXT',
-    models: ['GPT-5.2', 'Claude', 'Gemini', 'DeepSeek'],
+    models: [
+      { name: 'GPT-5.2', Icon: BRAND_MARKS.openai },
+      { name: 'Claude', Icon: BRAND_MARKS.claude },
+      { name: 'Gemini', Icon: BRAND_MARKS.gemini },
+      { name: 'DeepSeek', Icon: BRAND_MARKS.deepseek },
+    ],
   },
   {
     key: 'image',
     labelKey: 'Image',
     code: 'IMG',
-    models: ['GPT Image', 'Seedream', 'FLUX', 'Midjourney'],
+    models: [
+      { name: 'GPT Image', Icon: BRAND_MARKS.openai },
+      { name: 'Gemini Banana', Icon: BRAND_MARKS.nanoBanana },
+      { name: 'Seedream', Icon: BRAND_MARKS.jimeng },
+      { name: 'FLUX', Icon: BRAND_MARKS.flux },
+      { name: 'Midjourney', Icon: BRAND_MARKS.midjourney },
+    ],
   },
   {
     key: 'video',
     labelKey: 'Video',
     code: 'VID',
-    models: ['Sora 2', 'Veo 3', 'Seedance', 'Kling'],
+    models: [
+      { name: 'Sora 2', Icon: BRAND_MARKS.sora },
+      { name: 'Veo 3', Icon: BRAND_MARKS.google },
+      { name: 'Seedance', Icon: BRAND_MARKS.jimeng },
+      { name: 'Kling', Icon: BRAND_MARKS.kling },
+    ],
   },
 ]
 
 /**
- * 出站落点按右侧列几何计算（CSS：每组 = 18 标题 + 6 间距 + 4×24.5 胶囊 + 3×6 间隙
- * = 140 高，组距 16，胶囊中心距 30.5）。viewBox 中心 450 对应布局垂直中心；
- * 调整 skins.css 的 .al-modality / .al-models 尺寸时同步这里。
+ * 聚合网络几何在浏览器里按实际布局量测（舞台像素坐标），不再依赖写死的
+ * 1440×900 设计稿常量：不同视口比例下 viewBox 曾按 slice 缩放而胶囊按 CSS
+ * 像素排布，导致连线落点与胶囊错位；量测后每条连线精确起于供应商胶囊右缘、
+ * 止于对应模型胶囊左缘，组内模型数变化（4 / 5 / 4）也自动跟随。
  */
-const FLOW_CENTER_Y = 450
-const MODALITY_STRIDE = 156
-const CHIP_STRIDE = 30.5
-const CHIP_OFFSET = -34
+interface FlowPoint {
+  x: number
+  y: number
+}
+
+interface FlowGeometry {
+  w: number
+  h: number
+  hub: FlowPoint
+  /** 与 PROVIDERS 一一对应：起点在供应商胶囊右缘外 12px。 */
+  inbound: FlowPoint[]
+  /** 与 DOM 顺序一致（文本 / 图片 / 视频三组依次展开）：终点在模型胶囊左缘外 10px。 */
+  outbound: FlowPoint[]
+}
+
+interface FlowRoute {
+  key: string
+  tone: 'in' | ModalityKey
+  d: string
+  dur: number
+  begin: number
+}
 
 /**
- * 背景聚合网络连线（viewBox 1440×900，中心 720,450）。
- * 左侧 7 条入站曲线对准供应商胶囊列，右侧 12 条出站曲线按文本 / 图片 / 视频
- * 三组对准模型胶囊列；每条路径同时驱动一个沿路径运动的数据包光点。
+ * 数据包节奏：同一组 (dur, begin) 同时喂给连线上的 SMIL 光点与胶囊的 CSS 高亮。
+ * CSS animation-delay 取同一个负 begin 时，动画周期边界与 animateMotion 的
+ * 「进度归零」时刻重合 —— 入站即光点从供应商出发、出站即光点抵达模型胶囊，
+ * 胶囊外圈在同一瞬间亮起涟漪。改节奏只改这两个函数。
  */
-const INBOUND_ROUTES = MODEL_NAMES.map((name, index) => {
-  const y = FLOW_CENTER_Y + (index - 3) * 36
-  return {
-    key: `in-${name}`,
-    tone: 'in' as const,
-    d: `M 190 ${y} C 400 ${y} 500 450 720 450`,
-    dur: `${4.6 + index * 0.32}s`,
-    begin: `${-index * 0.62}s`,
-  }
-})
+function inboundTiming(index: number) {
+  return { dur: 4.6 + index * 0.32, begin: -index * 0.62 }
+}
 
-const OUTBOUND_ROUTES = MODALITY_GROUPS.flatMap((group, groupIndex) =>
-  group.models.map((name, index) => {
-    const y =
-      FLOW_CENTER_Y +
-      (groupIndex - 1) * MODALITY_STRIDE +
-      CHIP_OFFSET +
-      index * CHIP_STRIDE
+function outboundTiming(groupIndex: number, index: number) {
+  return {
+    dur: 4.2 + groupIndex * 0.42 + index * 0.18,
+    begin: -0.3 - (groupIndex * 0.7 + index * 0.34),
+  }
+}
+
+/** 拖尾光点落后头部的时间（秒）：光点沿路径匀速，固定时差即固定间距。 */
+const PACKET_TRAIL_LAG = 0.17
+
+/** 把节奏写进胶囊的 CSS 变量，供 ::after 涟漪动画使用。 */
+function timingVars(timing: { dur: number; begin: number }) {
+  return {
+    '--al-dur': `${timing.dur}s`,
+    '--al-delay': `${timing.begin}s`,
+  }
+}
+
+/**
+ * 左侧 7 条入站曲线对准供应商胶囊列，右侧 13 条出站曲线按文本 / 图片 / 视频
+ * 三组对准模型胶囊列；每条路径驱动头部 + 拖尾两个沿路径运动的数据包光点。
+ */
+function buildFlowRoutes(flow: FlowGeometry): FlowRoute[] {
+  const { hub } = flow
+  const inbound: FlowRoute[] = flow.inbound.map((point, index) => {
+    const reach = (hub.x - point.x) * 0.4
+    const { dur, begin } = inboundTiming(index)
     return {
-      key: `out-${group.key}-${name}`,
-      tone: group.key,
-      d: `M 720 450 C 940 450 1040 ${y} 1250 ${y}`,
-      dur: `${4.2 + groupIndex * 0.42 + index * 0.18}s`,
-      begin: `${-0.3 - (groupIndex * 0.7 + index * 0.34)}s`,
+      key: `in-${PROVIDERS[index]?.name ?? index}`,
+      tone: 'in',
+      d:
+        `M ${point.x} ${point.y} ` +
+        `C ${Math.round(point.x + reach)} ${point.y} ` +
+        `${Math.round(hub.x - reach)} ${hub.y} ${hub.x} ${hub.y}`,
+      dur,
+      begin,
     }
   })
-)
 
-const FLOW_ROUTES = [...INBOUND_ROUTES, ...OUTBOUND_ROUTES]
+  const outbound: FlowRoute[] = []
+  let slot = 0
+  MODALITY_GROUPS.forEach((group, groupIndex) => {
+    group.models.forEach((model, index) => {
+      const point = flow.outbound[slot]
+      slot += 1
+      if (!point) return
+      const span = point.x - hub.x
+      const { dur, begin } = outboundTiming(groupIndex, index)
+      outbound.push({
+        key: `out-${group.key}-${model.name}`,
+        tone: group.key,
+        d:
+          `M ${hub.x} ${hub.y} ` +
+          `C ${Math.round(hub.x + span * 0.42)} ${hub.y} ` +
+          `${Math.round(point.x - span * 0.4)} ${point.y} ${point.x} ${point.y}`,
+        dur,
+        begin,
+      })
+    })
+  })
+
+  return [...inbound, ...outbound]
+}
 
 /**
  * 背景「光纤束」：26 条贝塞尔曲线从左下扫向右上，参照 tokenhublink.cn 首页
@@ -241,7 +322,9 @@ function documentationHref(value: unknown): string | undefined {
  *
  * 居中单栏 + 深空藏蓝/青绿玻璃卡片（参考 tokenhublink.cn 登录页）；背景层是
  * 不占布局高度的聚合网络：7 个供应商胶囊 → 中心轨道 hub → 文本 / 图片 /
- * 视频三模态共 12 个模型胶囊，带虚线流动与沿路径运动的数据包光点。
+ * 视频三模态共 13 个模型胶囊（含 Gemini Banana），带品牌图标、虚线流动与
+ * 沿路径运动的带头尾数据包光点；胶囊随波浮动、光点抵达时外圈亮起涟漪、
+ * 表面有流光扫过，hub 有旋转扫掠弧。
  * 动态层参照 tokenhublink.cn 首页补齐：weave 光纤束（26 条渐变贝塞尔 + 流光）、
  * 底部能力滚动带（暂停/继续按钮、悬停暂停、宽屏自动补足循环份数；reduced-motion
  * 下停播并改为可手动横向滚动）、卡片指针聚光与网络指针视差。
@@ -273,6 +356,10 @@ export function ApiduoSignIn() {
   const rootRef = useRef<HTMLDivElement>(null)
   const beltRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const providersRef = useRef<HTMLDivElement>(null)
+  const modelsRef = useRef<HTMLDivElement>(null)
+  const [flow, setFlow] = useState<FlowGeometry | null>(null)
 
   useEffect(() => {
     if (
@@ -309,6 +396,75 @@ export function ApiduoSignIn() {
     observer.observe(track)
     return () => observer.disconnect()
   }, [tickerCopies])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    const providers = providersRef.current
+    const models = modelsRef.current
+    if (!stage || !providers || !models) return
+    const measure = () => {
+      const box = stage.getBoundingClientRect()
+      const providerBox = providers.getBoundingClientRect()
+      const modelsBox = models.getBoundingClientRect()
+      // ≤1180px 时两侧列隐藏（display:none），等恢复显示后 ResizeObserver 会再触发。
+      if (box.width < 2 || providerBox.width === 0 || modelsBox.width === 0) {
+        return
+      }
+      // 胶囊有上下浮动的 CSS 动画，getBoundingClientRect 带 transform；y 用
+      // offsetTop（相对定位祖先 = 两侧列容器）取布局中心，x 不受影响直接用 rect。
+      const providerTop = providerBox.top
+      const modelTop = modelsBox.top
+      const inbound = [...providers.children].map((child) => {
+        const el = child as HTMLElement
+        const rect = el.getBoundingClientRect()
+        return {
+          x: Math.round(rect.right - box.left + 12),
+          y: Math.round(
+            providerTop + el.offsetTop + el.offsetHeight / 2 - box.top
+          ),
+        }
+      })
+      const outbound = [
+        ...models.querySelectorAll<HTMLElement>('.al-modality__chips > span'),
+      ].map((chip) => {
+        const rect = chip.getBoundingClientRect()
+        return {
+          x: Math.round(rect.left - box.left - 10),
+          y: Math.round(
+            modelTop + chip.offsetTop + chip.offsetHeight / 2 - box.top
+          ),
+        }
+      })
+      if (inbound.length !== PROVIDERS.length || outbound.length === 0) return
+      const next: FlowGeometry = {
+        w: Math.round(box.width),
+        h: Math.round(box.height),
+        hub: {
+          x: Math.round(box.width / 2),
+          y: Math.round(box.height / 2),
+        },
+        inbound,
+        outbound,
+      }
+      setFlow((current) =>
+        JSON.stringify(current) === JSON.stringify(next) ? current : next
+      )
+    }
+    measure()
+    // 视口尺寸变化：窗口 resize 立即重测，ResizeObserver 兜住字体加载 / 文本缩放引起的列宽变化。
+    window.addEventListener('resize', measure)
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(stage)
+    observer.observe(providers)
+    observer.observe(models)
+    return () => {
+      window.removeEventListener('resize', measure)
+      observer.disconnect()
+    }
+  }, [])
 
   // 指针视差（聚合网络轻微平移）与卡片聚光的坐标都写进 CSS 变量，由 CSS 决定
   // 是否消费（触屏下不生效）。reduced-motion 下直接跳过，避免无意义的 DOM 读写；
@@ -397,7 +553,7 @@ export function ApiduoSignIn() {
       </div>
 
       <div className='al-flow' aria-hidden='true'>
-        <div className='al-flow__stage'>
+        <div ref={stageRef} className='al-flow__stage'>
           <svg
             className='al-flow__weave'
             viewBox='0 0 1050 580'
@@ -440,21 +596,31 @@ export function ApiduoSignIn() {
             ))}
           </svg>
 
-          <div className='al-flow__providers'>
-            {MODEL_NAMES.map((name, index) => (
-              <span
-                className='al-provider'
-                key={name}
-                style={{ '--al-i': index } as CSSProperties}
-              >
-                <i>{name.slice(0, 2).toUpperCase()}</i>
-                <b>{name}</b>
-                <em />
-              </span>
-            ))}
+          <div ref={providersRef} className='al-flow__providers'>
+            {PROVIDERS.map((provider, index) => {
+              const BrandIcon = provider.Icon
+              return (
+                <span
+                  className='al-provider'
+                  key={provider.name}
+                  style={
+                    {
+                      '--al-i': index,
+                      ...timingVars(inboundTiming(index)),
+                    } as CSSProperties
+                  }
+                >
+                  <i aria-hidden='true'>
+                    <BrandIcon size={12} />
+                  </i>
+                  <b>{provider.name}</b>
+                  <em />
+                </span>
+              )
+            })}
           </div>
 
-          <div className='al-models'>
+          <div ref={modelsRef} className='al-models'>
             {MODALITY_GROUPS.map((group, groupIndex) => (
               <div
                 className={`al-modality al-modality--${group.key}`}
@@ -470,18 +636,23 @@ export function ApiduoSignIn() {
                   <span className='al-modality__code'>{group.code}</span>
                 </div>
                 <div className='al-modality__chips'>
-                  {group.models.map((name, index) => (
-                    <span
-                      key={name}
-                      style={
-                        {
-                          '--al-i': groupIndex * 4 + index,
-                        } as CSSProperties
-                      }
-                    >
-                      {name}
-                    </span>
-                  ))}
+                  {group.models.map((model, index) => {
+                    const BrandIcon = model.Icon
+                    return (
+                      <span
+                        key={model.name}
+                        style={
+                          {
+                            '--al-i': groupIndex * 5 + index,
+                            ...timingVars(outboundTiming(groupIndex, index)),
+                          } as CSSProperties
+                        }
+                      >
+                        <BrandIcon size={11} />
+                        {model.name}
+                      </span>
+                    )
+                  })}
                 </div>
               </div>
             ))}
@@ -490,27 +661,41 @@ export function ApiduoSignIn() {
           <div className='al-hub'>
             <span className='al-hub__ring' />
             <span className='al-hub__ring al-hub__ring--inner' />
+            <span className='al-hub__sweep' />
           </div>
 
-          <svg
-            className='al-flow__map'
-            viewBox='0 0 1440 900'
-            preserveAspectRatio='xMidYMid slice'
-          >
-            {FLOW_ROUTES.map((route) => (
-              <g key={route.key} className={`al-route al-route--${route.tone}`}>
-                <path d={route.d} />
-                <circle r='2.4'>
-                  <animateMotion
-                    dur={route.dur}
-                    begin={route.begin}
-                    repeatCount='indefinite'
-                    path={route.d}
-                  />
-                </circle>
-              </g>
-            ))}
-          </svg>
+          {flow && (
+            <svg
+              className='al-flow__map'
+              viewBox={`0 0 ${flow.w} ${flow.h}`}
+              fill='none'
+            >
+              {buildFlowRoutes(flow).map((route) => (
+                <g
+                  key={route.key}
+                  className={`al-route al-route--${route.tone}`}
+                >
+                  <path d={route.d} />
+                  <circle className='al-packet' r='2.4'>
+                    <animateMotion
+                      dur={`${route.dur}s`}
+                      begin={`${route.begin}s`}
+                      repeatCount='indefinite'
+                      path={route.d}
+                    />
+                  </circle>
+                  <circle className='al-packet al-packet--trail' r='1.4'>
+                    <animateMotion
+                      dur={`${route.dur}s`}
+                      begin={`${route.begin + PACKET_TRAIL_LAG}s`}
+                      repeatCount='indefinite'
+                      path={route.d}
+                    />
+                  </circle>
+                </g>
+              ))}
+            </svg>
+          )}
         </div>
       </div>
 

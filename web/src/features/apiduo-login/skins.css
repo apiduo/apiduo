@@ -30,6 +30,8 @@ For commercial licensing, please contact support@quantumnous.com
  *    浅色与深色色板。
  * 4. 动态层参照 tokenhublink.cn 首页：weave 光纤束 + 流光、底部能力滚动带
  *    （悬停暂停 / 暂停按钮 / reduced-motion 停用）、卡片指针聚光、网络指针视差。
+ * 5. 聚合网络「流转」：带头尾的数据包光点（SMIL）、供应商与模型胶囊错峰浮动 +
+ *    流光扫过 + 光点触达时的外圈涟漪（CSS 动画，与光点同周期同相位）、hub 扫掠弧。
  * ───────────────────────────────────────────────────────────────────────── */
 
 .apiduo-login {
@@ -211,7 +213,7 @@ For commercial licensing, please contact support@quantumnous.com
   animation-delay: -2s;
 }
 
-/* ── 背景聚合网络：7 供应商 → 中心 hub → 文本 / 图片 / 视频 12 模型（不占布局高度） ── */
+/* ── 背景聚合网络：7 供应商 → 中心 hub → 文本 4 / 图片 5 / 视频 4 模型（不占布局高度） ── */
 
 .al-flow {
   position: fixed;
@@ -292,6 +294,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .al-provider {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -307,10 +310,13 @@ For commercial licensing, please contact support@quantumnous.com
   color: var(--al-ink2);
   white-space: nowrap;
   opacity: 0.86;
+  /* 上下浮动随 --al-i 错峰，形成沿列流动的波；动画只动 transform，文字对比度不变。 */
+  animation: al-chip-wave 6.4s ease-in-out infinite;
+  animation-delay: calc(var(--al-i, 0) * -0.46s);
 }
 
-/* 三种模态分组：标题（图标 + 名称 + 代码）+ 4 个模型胶囊。
- * 尺寸与 index.tsx 的出站连线落点常量一一对应：组高 140 / 组距 16 / 胶囊距 30.5。 */
+/* 三种模态分组：标题（图标 + 名称 + 代码）+ 模型胶囊（文本 4 / 图片 5 / 视频 4）。
+ * 连线落点由 index.tsx 量测每个胶囊的实际矩形后计算，这里改尺寸/间距无需同步常量。 */
 .al-modality {
   --al-tone: var(--al-accent);
   display: flex;
@@ -354,6 +360,15 @@ For commercial licensing, please contact support@quantumnous.com
   background: color-mix(in srgb, var(--al-tone) 16%, transparent);
   color: color-mix(in srgb, var(--al-tone) 55%, var(--al-ink));
   box-shadow: 0 0 12px -4px color-mix(in srgb, var(--al-tone) 70%, transparent);
+  animation: al-badge-glow 5.2s ease-in-out infinite;
+}
+
+.al-modality--image .al-modality__badge {
+  animation-delay: -1.7s;
+}
+
+.al-modality--video .al-modality__badge {
+  animation-delay: -3.4s;
 }
 
 .al-modality__badge svg {
@@ -386,6 +401,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .al-modality__chips > span {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -398,6 +414,16 @@ For commercial licensing, please contact support@quantumnous.com
     var(--al-tone) 6%,
     color-mix(in srgb, var(--al-surface) 72%, transparent)
   );
+  /* 流光扫过：一条 5% 模态色的窄光带自右向左划过。5% 是算过的上限 ——
+   * 再高 terminal 浅色等模板的文字对比度会逼近/跌破 4.5:1（5% 最差 4.60:1）。 */
+  background-image: linear-gradient(
+    105deg,
+    transparent 36%,
+    color-mix(in srgb, var(--al-tone) 5%, transparent) 50%,
+    transparent 64%
+  );
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   font-size: 11px;
@@ -407,6 +433,10 @@ For commercial licensing, please contact support@quantumnous.com
    * 半透明胶囊底上只有 3.7~4.4，低于 AA；模态色仍由圆点、描边与底色承载。 */
   color: color-mix(in srgb, var(--al-tone) 10%, var(--al-ink2));
   white-space: nowrap;
+  animation:
+    al-chip-wave 6.8s ease-in-out infinite,
+    al-chip-sheen 7.6s ease-in-out infinite;
+  animation-delay: calc(var(--al-i, 0) * -0.45s), calc(var(--al-i, 0) * -0.57s);
 }
 
 .al-provider i {
@@ -418,17 +448,28 @@ For commercial licensing, please contact support@quantumnous.com
   background: color-mix(in srgb, var(--al-accent) 16%, var(--al-field));
   /* 与卡片链接同源的 --al-link：45% 混色在 brutal 浅色（黄底）上只有 3.24:1。 */
   color: var(--al-link);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 8px;
   font-style: normal;
-  font-weight: 700;
-  letter-spacing: 0.02em;
   animation: al-link 5.6s ease-in-out infinite;
   animation-delay: calc(var(--al-i, 0) * -0.8s);
 }
 
+.al-provider i svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
 .al-provider b {
   font-weight: 500;
+}
+
+/* 模型胶囊的出品方品牌标：用模态色与主文字色的混合色，13 套模板上都清晰可辨，
+ * 又不抢胶囊文字（文字对比度由 host 文字色保证，图标是装饰性标记）。 */
+.al-modality__chips > span > svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: color-mix(in srgb, var(--al-tone) 55%, var(--al-ink));
 }
 
 .al-provider em,
@@ -450,6 +491,24 @@ For commercial licensing, please contact support@quantumnous.com
 
 .al-modality__chips > span::before {
   animation-delay: calc(var(--al-i, 0) * -0.42s);
+}
+
+/* 光点抵达（模型）/ 出发（供应商）涟漪：周期与相位取 --al-dur / --al-delay，
+ * 与连线上的 animateMotion 同源 —— 动画周期边界即光点触达胶囊的瞬间。 */
+.al-provider::after,
+.al-modality__chips > span::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1px solid
+    color-mix(in srgb, var(--al-tone, var(--al-accent)) 64%, transparent);
+  box-shadow: 0 0 16px -2px
+    color-mix(in srgb, var(--al-tone, var(--al-accent)) 52%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: al-chip-hit var(--al-dur, 5s) linear infinite;
+  animation-delay: var(--al-delay, 0s);
 }
 
 .al-flow__map {
@@ -497,6 +556,12 @@ For commercial licensing, please contact support@quantumnous.com
   );
   stroke-width: 5;
   paint-order: stroke;
+}
+
+/* 拖尾光点：比头部小一号、淡一些，与头部固定时差同路而行，像彗尾。 */
+.al-flow__map circle.al-packet--trail {
+  stroke-width: 3;
+  opacity: 0.55;
 }
 
 .al-hub {
@@ -547,6 +612,32 @@ For commercial licensing, please contact support@quantumnous.com
   );
   filter: blur(26px);
   animation: al-breathe 6s ease-in-out infinite;
+}
+
+/* hub 外圈扫掠弧：conic 渐变只露最外 1.5px 环带，像雷达光束在环上旋转。 */
+.al-hub__sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0 72%,
+    color-mix(in srgb, var(--al-accent) 24%, transparent) 86%,
+    color-mix(in srgb, var(--al-accent) 68%, transparent) 96%,
+    transparent 100%
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1px)
+  );
+  animation: al-orbit 7s linear infinite;
 }
 
 /* ── 底部能力滚动带（参考 tokenhublink.cn 首页的 ticker + 暂停按钮） ───────── */
@@ -1331,6 +1422,55 @@ a.al-aapi__domain:hover {
   }
 }
 
+/* 胶囊浮动 / 流光 / 涟漪 —— 配合 index.tsx 的 --al-i（错峰）与
+ * --al-dur / --al-delay（与数据包同节奏）。 */
+@keyframes al-chip-wave {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0);
+  }
+}
+
+@keyframes al-chip-sheen {
+  0%,
+  52% {
+    background-position: -140% 0;
+  }
+  100% {
+    background-position: 240% 0;
+  }
+}
+
+@keyframes al-chip-hit {
+  0% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  28% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes al-badge-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 12px -4px
+      color-mix(in srgb, var(--al-tone) 70%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 18px -2px
+      color-mix(in srgb, var(--al-tone) 85%, transparent);
+  }
+}
+
 @keyframes al-fiber-flow {
   to {
     stroke-dashoffset: -100;
@@ -1527,6 +1667,9 @@ a.al-aapi__domain:hover {
 
   .al-flow__map circle,
   .al-flow__weave .al-fiber--flow,
+  .al-provider::after,
+  .al-modality__chips > span::after,
+  .al-hub__sweep,
   .al-ticker__toggle,
   .al-card__glow {
     display: none;
