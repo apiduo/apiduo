@@ -70,7 +70,8 @@ For commercial licensing, please contact support@quantumnous.com
     rgba(78, 211, 251, 0.12) 55%,
     rgba(71, 226, 124, 0.1)
   );
-  --cs-glow-violet: 0 0 0 1px rgba(124, 92, 255, 0.35),
+  --cs-glow-violet:
+    0 0 0 1px rgba(124, 92, 255, 0.35),
     0 12px 34px -10px rgba(124, 92, 255, 0.75);
   --cs-mono:
     'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
@@ -91,8 +92,16 @@ For commercial licensing, please contact support@quantumnous.com
   position: relative;
   isolation: isolate;
   background:
-    radial-gradient(1200px 600px at 12% -10%, rgba(124, 92, 255, 0.16), transparent 60%),
-    radial-gradient(900px 520px at 95% 0%, rgba(78, 211, 251, 0.12), transparent 60%),
+    radial-gradient(
+      1200px 600px at 12% -10%,
+      rgba(124, 92, 255, 0.16),
+      transparent 60%
+    ),
+    radial-gradient(
+      900px 520px at 95% 0%,
+      rgba(78, 211, 251, 0.12),
+      transparent 60%
+    ),
     #05060d;
 }
 
@@ -159,7 +168,11 @@ For commercial licensing, please contact support@quantumnous.com
     linear-gradient(rgba(124, 92, 255, 0.055) 1px, transparent 1px),
     linear-gradient(90deg, rgba(124, 92, 255, 0.055) 1px, transparent 1px);
   background-size: 54px 54px;
-  mask-image: radial-gradient(ellipse 85% 62% at 50% 0%, #000 25%, transparent 78%);
+  mask-image: radial-gradient(
+    ellipse 85% 62% at 50% 0%,
+    #000 25%,
+    transparent 78%
+  );
   -webkit-mask-image: radial-gradient(
     ellipse 85% 62% at 50% 0%,
     #000 25%,
@@ -542,7 +555,12 @@ For commercial licensing, please contact support@quantumnous.com
 /* 标题与主按钮位于 SectionPageLayout 头部（在 .cs-surface 作用域之外），
    必须自带渐变字面量，不能依赖作用域内的 --cs-grad，否则文字透明不可见。 */
 .cs-title {
-  background-image: linear-gradient(100deg, #7c5cff 0%, #4ed3fb 58%, #47e27c 100%);
+  background-image: linear-gradient(
+    100deg,
+    #7c5cff 0%,
+    #4ed3fb 58%,
+    #47e27c 100%
+  );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -785,7 +803,11 @@ main:has(.cs-console-root) > div:first-child {
   width: 320px;
   height: 320px;
   border-radius: 9999px;
-  background: radial-gradient(circle, rgba(124, 92, 255, 0.35), transparent 65%);
+  background: radial-gradient(
+    circle,
+    rgba(124, 92, 255, 0.35),
+    transparent 65%
+  );
   pointer-events: none;
 }
 
@@ -1058,6 +1080,23 @@ main:has(.cs-console-root) > div:first-child {
   font-variant-numeric: tabular-nums;
 }
 
+/* 无短窗口限制的档位（短窗口额度与长窗口额度相等）：不显示进度条，只展示结论。 */
+.cs-metric-unlimited {
+  display: flex;
+  min-height: 27px;
+  align-items: center;
+  color: #f4f5ff;
+  font-family: var(--cs-mono);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.cs-metric--unlimited .cs-metric-foot {
+  margin-top: auto;
+}
+
 .cs-reset {
   display: flex;
   flex-wrap: wrap;
@@ -1286,6 +1325,28 @@ main:has(.cs-console-root) > div:first-child {
 .cs-plan-price span {
   color: var(--muted-foreground);
   font-size: 12px;
+}
+
+/* 套餐卡的额度倍率徽章与折扣徽章：数值由月额度/月费派生（lib/value.ts）。 */
+.cs-plan-mult {
+  flex-shrink: 0;
+  border-color: rgba(255, 179, 71, 0.45);
+  background: rgba(255, 179, 71, 0.14);
+  color: #ffd99a;
+  font-family: var(--cs-mono);
+}
+
+.cs-plan-save {
+  margin-left: auto;
+  align-self: center;
+  padding: 2px 8px;
+  border: 1px solid rgba(71, 226, 124, 0.35);
+  border-radius: 9999px;
+  background: rgba(71, 226, 124, 0.12);
+  color: #8df3b0;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .cs-plan-rows {
@@ -2477,6 +2538,14 @@ main:has(.cs-console-root) > div:first-child {
   color: var(--foreground);
 }
 
+.cs-plain .cs-metric-unlimited {
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
 /* 重置条 */
 .cs-plain .cs-reset {
   border-radius: var(--radius);
@@ -2574,6 +2643,19 @@ main:has(.cs-console-root) > div:first-child {
   font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.cs-plain .cs-plan-mult {
+  border-color: color-mix(in oklch, var(--primary) 45%, transparent);
+  background: color-mix(in oklch, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-family: inherit;
+}
+
+.cs-plain .cs-plan-save {
+  border-color: var(--border);
+  background: var(--muted);
+  color: var(--foreground);
 }
 
 .cs-plain .cs-plan-rows {
@@ -2695,7 +2777,6 @@ main:has(.cs-console-root) > div:first-child {
   background: var(--background);
   color: var(--foreground);
 }
-
 
 /* 窄屏兜底分栏条：只给联合门面（apiduo 侧边栏 <768px 收成抽屉但页面仍可快捷切栏）；
    独立门面已有霓虹左侧导航（<1024px 由顶栏菜单呼出抽屉），页面内不再重复分栏。 */

@@ -897,6 +897,16 @@
     "{{hours}}h": "{{hours}} h",
     "{{minutes}}m": "{{minutes}} min",
     "Upgrade to {{title}}": "Passer à {{title}}",
-    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Le nouvel abonnement prend effet immédiatement. Votre abonnement actuel {{current}} reste actif jusqu'au {{date}} ; chacun conserve son propre quota."
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Le nouvel abonnement prend effet immédiatement. Votre abonnement actuel {{current}} reste actif jusqu'au {{date}} ; chacun conserve son propre quota.",
+    "No 5-hour limit": "Aucune limite de 5 heures",
+    "Limited by the long window and monthly quotas only": "Limité uniquement par le quota de la fenêtre longue et le quota mensuel",
+    "Set the short window quota equal to the long window quota to remove the short window limit.": "Définissez le quota de la fenêtre courte égal à celui de la fenêtre longue pour supprimer la limite de la fenêtre courte.",
+    "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.": "Les requêtes sont converties en quota aux prix publics, pas par appel. Le quota mensuel et les fenêtres glissantes indiquées sur chaque forfait s’appliquent ensemble : les requêtes s’arrêtent une fois épuisées et ne retombent jamais sur le portefeuille.",
+    "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.": "La consommation est comptée en quota aux prix publics, pas par nombre de requêtes. Chaque forfait combine un plafond mensuel et des fenêtres glissantes ; chaque carte liste ses limites exactes.",
+    "No separate short window limit": "Aucune limite distincte pour la fenêtre courte",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configurez les forfaits d'abonnement comme Coding Plans : liste blanche de protocoles, liste blanche de modèles, fenêtres de quota courte et longue, emplacements de concurrence, limite de requêtes par minute et limite de jetons. L'enregistrement n'affecte que les nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat.",
+    "Best value": "Meilleur rapport qualité-prix",
+    "Quota value": "Valeur du quota",
+    "Save {{percent}}%": "Économisez {{percent}}%"
   }
 }

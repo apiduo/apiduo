@@ -163,6 +163,8 @@ function formatAmount(
 export type CodingPlanMoney = {
   /** true 表示独立页面配置了覆盖币种；false 时沿用站点全局币种格式。 */
   overridden: boolean
+  /** 站点每 1 USD 对应的 raw quota（与 formatQuota 同一口径，供额度倍率派生使用）。 */
+  quotaPerUnit: number
   formatPrice: (amountUSD: number | null | undefined) => string
   formatQuota: (quota: number | null | undefined) => string
 }
@@ -179,17 +181,19 @@ export function resolveCodingPlanMoney(
 ): CodingPlanMoney {
   const normalized = normalizeCodingPlanCurrencySetting(setting)
   const spec = resolveDisplaySpec(normalized, currency)
+  const perUnit = resolveQuotaPerUnit(currency)
   if (!spec) {
     return {
       overridden: false,
+      quotaPerUnit: perUnit,
       formatPrice: (amountUSD) =>
         amountUSD == null ? '-' : formatPlanPrice(amountUSD),
       formatQuota: (quota) => (quota == null ? '-' : formatQuota(quota)),
     }
   }
-  const perUnit = resolveQuotaPerUnit(currency)
   return {
     overridden: true,
+    quotaPerUnit: perUnit,
     formatPrice: (amountUSD) =>
       amountUSD == null ? '-' : formatAmount(amountUSD, spec, 2, 2),
     formatQuota: (quota) =>

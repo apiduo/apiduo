@@ -460,18 +460,63 @@
   box-shadow: 0 20px 70px -28px rgba(124, 92, 255, 0.55);
 }
 
-.cpl-plan-tag {
+/* 最超值档位（额度倍率最高、折扣最大）：旋转流光描边 + 暖色辉光，和「最受欢迎」冷色角标区分。 */
+@property --cpl-best-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.cpl-plan--best {
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, rgba(18, 22, 42, 0.97), rgba(10, 12, 24, 0.96))
+      padding-box,
+    conic-gradient(
+        from var(--cpl-best-angle, 0deg),
+        #ffd36e,
+        #ff9f45 25%,
+        #ff5c9a 50%,
+        #7c5cff 75%,
+        #ffd36e
+      )
+      border-box;
+  box-shadow:
+    0 24px 90px -30px rgba(255, 179, 71, 0.55),
+    0 0 0 1px rgba(255, 211, 110, 0.16);
+  animation: cpl-best-spin 7s linear infinite;
+}
+
+@keyframes cpl-best-spin {
+  to {
+    --cpl-best-angle: 360deg;
+  }
+}
+
+.cpl-plan-tags {
   position: absolute;
   top: -12px;
   left: 50%;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.cpl-plan-tag {
   padding: 0.28em 0.9em;
   border-radius: 999px;
   background: var(--cpl-grad);
   color: #06070d;
   font-size: 0.72rem;
   font-weight: 700;
-  transform: translateX(-50%);
   white-space: nowrap;
+}
+
+.cpl-plan-tag--best {
+  background: linear-gradient(100deg, #ffd36e, #ff9f45 70%, #ff7a59);
+  box-shadow: 0 6px 22px -8px rgba(255, 159, 69, 0.8);
 }
 
 .cpl-plan-inner {
@@ -480,6 +525,99 @@
   gap: 12px;
   width: 100%;
   padding: 26px 22px 22px;
+}
+
+/* 额度价值面板：倍率、折扣徽章与折扣进度条；数字全部来自套餐配置。 */
+.cpl-value {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px 12px;
+  border: 1px solid rgba(124, 92, 255, 0.28);
+  border-radius: 12px;
+  background: linear-gradient(
+    135deg,
+    rgba(124, 92, 255, 0.14),
+    rgba(78, 211, 251, 0.08) 60%,
+    rgba(71, 226, 124, 0.08)
+  );
+}
+
+.cpl-plan--best .cpl-value {
+  border-color: rgba(255, 179, 71, 0.45);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 179, 71, 0.18),
+    rgba(255, 92, 154, 0.12) 55%,
+    rgba(124, 92, 255, 0.14)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.cpl-value-top {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.cpl-value-mult {
+  background: var(--cpl-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-family: var(--cpl-mono);
+  font-size: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.cpl-plan--best .cpl-value-mult {
+  background: linear-gradient(100deg, #ffd36e, #ff9f45 60%, #ff7a59);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.cpl-value-label {
+  color: var(--cpl-ink-dim);
+  font-size: 0.76rem;
+}
+
+.cpl-value-save {
+  margin-left: auto;
+  padding: 0.16em 0.62em;
+  border: 1px solid rgba(71, 226, 124, 0.4);
+  border-radius: 999px;
+  background: rgba(71, 226, 124, 0.14);
+  color: #8ff0ad;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cpl-plan--best .cpl-value-save {
+  border-color: rgba(255, 211, 110, 0.5);
+  background: rgba(255, 179, 71, 0.18);
+  color: #ffd99a;
+}
+
+.cpl-value-bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cpl-value-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--cpl-grad);
+}
+
+.cpl-plan--best .cpl-value-bar > span {
+  background: linear-gradient(90deg, #ffd36e, #ff9f45 55%, #ff5c9a);
+  box-shadow: 0 0 12px rgba(255, 159, 69, 0.7);
 }
 
 .cpl-plan-name {
@@ -839,7 +977,8 @@
 @media (prefers-reduced-motion: reduce) {
   .cpl-aurora::before,
   .cpl-aurora::after,
-  .cpl-cursor {
+  .cpl-cursor,
+  .cpl-plan--best {
     animation: none;
   }
 }

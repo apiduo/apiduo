@@ -21,6 +21,8 @@ import type { TFunction } from 'i18next'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatTimestampToDate } from '@/lib/format'
 
+import { DEFAULT_SHORT_WINDOW_SECONDS } from './draft'
+
 /** 计划价格按系统计费货币格式展示（金额以 USD 存储，不随配额展示切到 token）。 */
 export function formatPlanPrice(amount: number): string {
   return formatBillingCurrencyFromUSD(amount, {
@@ -54,6 +56,28 @@ export function formatCodingPlanDuration(
     hour: t('hours'),
   }
   return `${value} ${unitLabels[unit] || unit}`
+}
+
+// 仅在能确认两窗额度为同一正整数时省略短窗数值，异常快照保留原展示。
+export function formatCodingShortWindowExemption(
+  snapshot: {
+    coding_window_5h_quota: number
+    coding_window_week_quota: number
+    coding_window_short_seconds: number
+  },
+  t: TFunction
+): string | null {
+  const quota = snapshot.coding_window_5h_quota
+  if (
+    !Number.isSafeInteger(quota) ||
+    quota <= 0 ||
+    quota !== snapshot.coding_window_week_quota
+  ) {
+    return null
+  }
+  return snapshot.coding_window_short_seconds === DEFAULT_SHORT_WINDOW_SECONDS
+    ? t('No 5-hour limit')
+    : t('No separate short window limit')
 }
 
 /** 滚动窗口时长展示（如 5 hours / 7 days / 90 minutes / 45 seconds）。 */

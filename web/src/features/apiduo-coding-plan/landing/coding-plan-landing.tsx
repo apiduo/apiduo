@@ -40,6 +40,7 @@ import { useCodingPlanDisplayName } from '../lib/display-name'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
+  formatCodingShortWindowExemption,
 } from '../lib/format'
 import {
   PLAN_MODEL_PREVIEW_LIMIT,
@@ -51,21 +52,26 @@ import {
   useCodingPublicOrigin,
   useCodingSurface,
 } from '../lib/surface'
+import {
+  formatCodingPlanMultiplier,
+  pickBestValuePlanId,
+  resolveCodingPlanValue,
+} from '../lib/value'
 import type { CodingPlanLandingPlan } from '../types'
 
 import './coding-plan-landing.css'
 
 const TOOLS = [
-  { name: 'Claude Code', color: '#d97757' },
-  { name: 'Codex CLI', color: '#10a37f' },
-  { name: 'Cursor', color: '#9aa0c3' },
-  { name: 'Cline', color: '#4ed3fb' },
-  { name: 'Roo Code', color: '#7c5cff' },
-  { name: 'Trae', color: '#00b4d8' },
-  { name: 'CodeBuddy', color: '#f5a623' },
-  { name: 'Qoder', color: '#47e27c' },
-  { name: 'Windsurf', color: '#4a9eff' },
-  { name: 'OpenCode', color: '#ff5c8a' },
+  { name: 'Claude Code' },
+  { name: 'Codex CLI' },
+  { name: 'Cursor' },
+  { name: 'Cline' },
+  { name: 'Roo Code' },
+  { name: 'Trae' },
+  { name: 'CodeBuddy' },
+  { name: 'Qoder' },
+  { name: 'Windsurf' },
+  { name: 'OpenCode' },
 ]
 
 function LandingNav(props: { consolePath: string; authenticated: boolean }) {
@@ -81,7 +87,7 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
             {logo ? <img src={logo} alt='' /> : 'a·'}
           </span>
           <span>{systemName}</span>
-          <span className='cpl-grad-text'>{displayName}</span>
+          <span>{displayName}</span>
         </a>
         <div className='cpl-nav-links'>
           <a href='#models'>{t('Models')}</a>
@@ -113,13 +119,17 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
 function PlanCard(props: {
   plan: CodingPlanLandingPlan
   featured: boolean
+  best: boolean
   ctaHref: string
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
-  const { plan, featured } = props
+  const { plan, featured, best } = props
   const shortWindowSeconds = plan.coding_window_short_seconds
   const longWindowSeconds = plan.coding_window_long_seconds
+  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
+  const value = resolveCodingPlanValue(plan, money.quotaPerUnit)
+  const showValue = value !== null && value.multiplier >= 1
   const models = planDisplayModels(plan)
   const [modelsExpanded, setModelsExpanded] = useState(false)
   const visibleModels = modelsExpanded
@@ -128,9 +138,20 @@ function PlanCard(props: {
   const hiddenModelCount = models.length - visibleModels.length
 
   return (
-    <div className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}`}>
-      {featured ? (
-        <div className='cpl-plan-tag'>{t('Most popular')}</div>
+    <div
+      className={`cpl-plan${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}`}
+    >
+      {featured || best ? (
+        <div className='cpl-plan-tags'>
+          {featured ? (
+            <div className='cpl-plan-tag'>{t('Most popular')}</div>
+          ) : null}
+          {best ? (
+            <div className='cpl-plan-tag cpl-plan-tag--best'>
+              {t('Best value')}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       <div className='cpl-plan-inner'>
         <div className='cpl-plan-name'>{plan.title}</div>
@@ -148,6 +169,26 @@ function PlanCard(props: {
         <div className='cpl-price-note'>
           {t('One-time purchase, no auto-renewal')}
         </div>
+        {showValue && value ? (
+          <div className='cpl-value' role='group' aria-label={t('Quota value')}>
+            <div className='cpl-value-top'>
+              <span className='cpl-value-mult'>
+                ×{formatCodingPlanMultiplier(value.multiplier)}
+              </span>
+              <span className='cpl-value-label'>{t('Quota value')}</span>
+              {value.savingsPercent > 0 ? (
+                <span className='cpl-value-save'>
+                  {t('Save {{percent}}%', { percent: value.savingsPercent })}
+                </span>
+              ) : null}
+            </div>
+            {value.savingsPercent > 0 ? (
+              <div className='cpl-value-bar' aria-hidden='true'>
+                <span style={{ width: `${value.savingsPercent}%` }} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <ul className='cpl-feats'>
           <li>
             <Check aria-hidden='true' />
@@ -158,11 +199,15 @@ function PlanCard(props: {
           </li>
           <li>
             <Check aria-hidden='true' />
-            <span>
-              {t('Short window quota')} (
-              {formatCodingWindowDuration(shortWindowSeconds, t)}):{' '}
-              <b>{money.formatQuota(plan.coding_window_5h_quota)}</b>
-            </span>
+            {shortWindowExemption === null ? (
+              <span>
+                {t('Short window quota')} (
+                {formatCodingWindowDuration(shortWindowSeconds, t)}):{' '}
+                <b>{money.formatQuota(plan.coding_window_5h_quota)}</b>
+              </span>
+            ) : (
+              <span>{shortWindowExemption}</span>
+            )}
           </li>
           <li>
             <Check aria-hidden='true' />
@@ -258,7 +303,7 @@ function LandingBrand(props: { displayName: string }) {
   const { systemName } = useSystemConfig()
   return (
     <>
-      {systemName} <span className='cpl-grad-text'>{props.displayName}</span>
+      {systemName} <span>{props.displayName}</span>
     </>
   )
 }
@@ -268,6 +313,7 @@ export function CodingPlanLanding() {
   const surface = useCodingSurface()
   const fallbackDisplayName = useCodingPlanDisplayName()
   const publicOrigin = useCodingPublicOrigin()
+  const money = useCodingPlanMoney()
   const user = useAuthStore((state) => state.auth.user)
   const catalogQuery = useQuery({
     queryKey: CODING_PLAN_LANDING_QUERY_KEY,
@@ -281,6 +327,7 @@ export function CodingPlanLanding() {
     ? consolePath
     : `/sign-in?redirect=${encodeURIComponent(consolePath)}`
   const featuredIndex = plans.length > 1 ? 1 : -1
+  const bestValueId = pickBestValuePlanId(plans, money.quotaPerUnit)
   const modelWall = [
     ...new Set(plans.flatMap((plan) => planDisplayModels(plan))),
   ]
@@ -311,6 +358,7 @@ export function CodingPlanLanding() {
             key={plan.id}
             plan={plan}
             featured={index === featuredIndex}
+            best={plan.id === bestValueId}
             ctaHref={ctaHref}
           />
         ))}
@@ -327,19 +375,16 @@ export function CodingPlanLanding() {
 
   return (
     <div className='cpl-root'>
-      <div className='cpl-aurora' aria-hidden='true' />
-      <div className='cpl-grid' aria-hidden='true' />
       <LandingNav consolePath={consolePath} authenticated={Boolean(user)} />
       <main className='cpl-main'>
         <section className='cpl-hero'>
           <div className='cpl-chip'>
-            <span className='cpl-chip-dot' />
             {t(
               'Claude Code · Codex CLI · Cursor · Dedicated sk-coding- tokens'
             )}
           </div>
           <h1>
-            <span className='cpl-grad-text'>{t('One Key')}</span>
+            <span>{t('One Key')}</span>
             <br />
             {t('for every coding model in your subscription')}
           </h1>
@@ -359,9 +404,9 @@ export function CodingPlanLanding() {
 
           <div className='cpl-term' aria-label={t('Client setup example')}>
             <div className='cpl-term-bar'>
-              <i style={{ background: '#ff5f57' }} />
-              <i style={{ background: '#febc2e' }} />
-              <i style={{ background: '#28c840' }} />
+              <i />
+              <i />
+              <i />
               <span className='cpl-term-label'>claude code</span>
             </div>
             <div className='cpl-term-body'>
@@ -378,7 +423,7 @@ export function CodingPlanLanding() {
               </div>
               <div>
                 <span className='cpl-term-g'>✓</span> {t('Connected')} ·
-                claude-sonnet-4-5 <span className='cpl-cursor' />
+                claude-sonnet-4-5
               </div>
             </div>
           </div>
@@ -391,10 +436,7 @@ export function CodingPlanLanding() {
           <div className='cpl-tools-row'>
             {TOOLS.map((tool) => (
               <span key={tool.name} className='cpl-tool'>
-                <span
-                  className='cpl-tool-dot'
-                  style={{ background: tool.color }}
-                />
+                <span className='cpl-tool-dot' />
                 {tool.name}
               </span>
             ))}
@@ -406,7 +448,7 @@ export function CodingPlanLanding() {
           <h2>{t('Simple, transparent plans')}</h2>
           <p className='cpl-sec-sub'>
             {t(
-              'Requests are metered into quota at public list prices, not per call. Monthly quota, short rolling window and long window apply together: requests stop when exhausted and never fall back to your wallet.'
+              'Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.'
             )}
           </p>
           {pricingContent}
@@ -564,7 +606,7 @@ export function CodingPlanLanding() {
             <summary>{t('How does quota work?')}</summary>
             <div className='cpl-faq-body'>
               {t(
-                'Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with two rolling windows; every plan card lists its exact limits.'
+                'Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.'
               )}
             </div>
           </details>

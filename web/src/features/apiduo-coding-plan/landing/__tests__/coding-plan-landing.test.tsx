@@ -102,6 +102,48 @@ afterEach(() => {
 })
 
 describe('CodingPlanLanding', () => {
+  it('shows the derived quota value multiplier and tags the best-value tier', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            id: 1,
+            title: 'Lite',
+            price_amount: 9.9,
+            total_amount: 10000000,
+          }),
+          makePlan({
+            id: 2,
+            title: 'Team',
+            price_amount: 1000,
+            total_amount: 2500000000,
+          }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('×2.0')).toBeInTheDocument()
+    expect(screen.getByText('×5.0')).toBeInTheDocument()
+    expect(screen.getByText('Save 51%')).toBeInTheDocument()
+    expect(screen.getByText('Save 80%')).toBeInTheDocument()
+    expect(screen.getByText('Best value')).toBeInTheDocument()
+  })
+
+  it('skips the quota value panel when a plan has no real discount', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({ id: 1, title: 'Lite', price_amount: 5, total_amount: 5 }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('Lite')).toBeInTheDocument()
+    expect(screen.queryByText(/^Save /)).not.toBeInTheDocument()
+    expect(screen.queryByText('Best value')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^×/)).not.toBeInTheDocument()
+  })
+
   it('renders anonymous public plans with pricing, limits and CTA', async () => {
     renderLanding(
       makePayload({
@@ -226,5 +268,60 @@ describe('CodingPlanLanding', () => {
     renderLanding(makePayload({ plans: [makePlan({ coding_rpm_limit: 0 })] }))
     expect(await screen.findByText('Pro')).toBeInTheDocument()
     expect(screen.queryByText(/^Requests per minute/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [10, 45],
+    [0, 0],
+    [46, 45],
+    [45, 0],
+    [Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1],
+  ])('keeps the short quota visible for %s / %s', async (short, long) => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            coding_window_5h_quota: short,
+            coding_window_week_quota: long,
+          }),
+        ],
+      })
+    )
+    expect(await screen.findByText(/^Short window quota/)).toBeInTheDocument()
+    expect(screen.queryByText('No 5-hour limit')).not.toBeInTheDocument()
+  })
+
+  it('does not label custom windows as five hours', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            coding_window_short_seconds: 3600,
+            coding_window_5h_quota: 45,
+            coding_window_week_quota: 45,
+          }),
+        ],
+      })
+    )
+    expect(
+      await screen.findByText('No separate short window limit')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('No 5-hour limit')).not.toBeInTheDocument()
+  })
+
+  it('shows no 5-hour limit when the short window covers the long window', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            coding_window_5h_quota: 45,
+            coding_window_week_quota: 45,
+          }),
+        ],
+      })
+    )
+    expect(await screen.findByText('No 5-hour limit')).toBeInTheDocument()
+    expect(screen.queryByText(/^Short window quota/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Long window quota/)).toBeInTheDocument()
   })
 })

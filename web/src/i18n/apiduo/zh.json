@@ -950,6 +950,16 @@
     "{{hours}}h": "{{hours}} 小时",
     "{{minutes}}m": "{{minutes}} 分钟",
     "Upgrade to {{title}}": "升级到 {{title}}",
-    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新订阅立即生效。当前的 {{current}} 订阅保留至 {{date}} 到期，两份订阅额度各自独立。"
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新订阅立即生效。当前的 {{current}} 订阅保留至 {{date}} 到期，两份订阅额度各自独立。",
+    "No 5-hour limit": "无 5 小时限制",
+    "Limited by the long window and monthly quotas only": "仅受长窗口额度与月额度限制",
+    "Set the short window quota equal to the long window quota to remove the short window limit.": "短窗口额度设为与长窗口额度相等即取消短窗口限制。",
+    "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.": "请求按公开标价折算为等值 quota，不按次数计费。月额度与各套餐列出的滚动窗口同时生效：用尽即停，绝不回退扣钱包。",
+    "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.": "按公开标价折算 quota 计量，不按请求次数。每个套餐包含月上限与滚动窗口，具体限额在套餐卡中逐项列出。",
+    "No separate short window limit": "无单独的短窗口限制",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "把订阅计划配置为 Coding Plan：协议白名单、模型白名单、短窗口与长窗口额度、并发槽位、每分钟请求上限与令牌上限。保存只影响之后的新购买；已购订阅保留购买时的快照。",
+    "Best value": "最超值",
+    "Quota value": "额度价值",
+    "Save {{percent}}%": "省 {{percent}}%"
   }
 }

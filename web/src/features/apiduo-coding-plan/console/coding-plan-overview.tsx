@@ -43,7 +43,11 @@ import { formatTimestampToDate } from '@/lib/format'
 
 import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanMoney } from '../lib/currency'
-import { formatCodingWindowDuration, formatShortDuration } from '../lib/format'
+import {
+  formatCodingWindowDuration,
+  formatShortDuration,
+  formatCodingShortWindowExemption,
+} from '../lib/format'
 import { planDisplayModels } from '../lib/models'
 import type { CodingPlanCurrentSubscription } from '../types'
 import { CodingPlanTagList } from './coding-plan-tags'
@@ -396,6 +400,7 @@ function SubscriptionOverview(props: {
     current.coding_window_long_seconds,
     t
   )
+  const shortWindowExemption = formatCodingShortWindowExemption(current, t)
   const endDate = formatTimestampToDate(current.end_time).slice(0, 10)
 
   return (
@@ -424,29 +429,49 @@ function SubscriptionOverview(props: {
             </span>
           }
         />
-        <QuotaCard
-          testId={`quota-short-${current.user_subscription_id}`}
-          tone='cyan'
-          icon={Timer}
-          label={t('Short window quota')}
-          detail={shortWindow}
-          used={current.window_5h_used}
-          total={current.coding_window_5h_quota}
-          footLeft={
-            <RollingWindowNote
-              used={current.window_5h_used}
-              releaseAt={current.window_5h_release_at}
-              resetAt={current.window_5h_reset_at}
-              now={now}
-              t={t}
-            />
-          }
-          footRight={
-            <span>
-              {t('Rolling window · last {{window}}', { window: shortWindow })}
-            </span>
-          }
-        />
+        {shortWindowExemption === null ? (
+          <QuotaCard
+            testId={`quota-short-${current.user_subscription_id}`}
+            tone='cyan'
+            icon={Timer}
+            label={t('Short window quota')}
+            detail={shortWindow}
+            used={current.window_5h_used}
+            total={current.coding_window_5h_quota}
+            footLeft={
+              <RollingWindowNote
+                used={current.window_5h_used}
+                releaseAt={current.window_5h_release_at}
+                resetAt={current.window_5h_reset_at}
+                now={now}
+                t={t}
+              />
+            }
+            footRight={
+              <span>
+                {t('Rolling window · last {{window}}', { window: shortWindow })}
+              </span>
+            }
+          />
+        ) : (
+          <div
+            data-testid={`quota-short-${current.user_subscription_id}`}
+            className='cs-metric cs-metric--cyan cs-metric--unlimited'
+          >
+            <div className='cs-metric-head'>
+              <span className='cs-metric-icon'>
+                <Timer className='size-4' aria-hidden />
+              </span>
+              <span className='cs-metric-label'>{t('Short window quota')}</span>
+            </div>
+            <div className='cs-metric-unlimited'>{shortWindowExemption}</div>
+            <div className='cs-metric-foot'>
+              <span>
+                {t('Limited by the long window and monthly quotas only')}
+              </span>
+            </div>
+          </div>
+        )}
         <QuotaCard
           testId={`quota-long-${current.user_subscription_id}`}
           tone='emerald'

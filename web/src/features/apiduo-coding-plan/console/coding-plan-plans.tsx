@@ -24,12 +24,17 @@ import { useCodingPlanMoney } from '../lib/currency'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
+  formatCodingShortWindowExemption,
 } from '../lib/format'
 import { planDisplayModels } from '../lib/models'
 import {
   resolveCodingPlanPurchaseContext,
   type CodingPlanRelation,
 } from '../lib/plan-relation'
+import {
+  formatCodingPlanMultiplier,
+  resolveCodingPlanValue,
+} from '../lib/value'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanPublicView,
@@ -65,16 +70,24 @@ function CodingPlanCard(props: {
     plan.coding_window_long_seconds,
     t
   )
+  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
+  const value = resolveCodingPlanValue(plan, money.quotaPerUnit)
+  const showValue = value !== null && value.multiplier >= 1
 
   const rows: { label: string; value: string }[] = [
     {
       label: t('Monthly quota'),
       value: money.formatQuota(plan.total_amount),
     },
-    {
-      label: `${t('Short window quota')} (${shortWindow})`,
-      value: money.formatQuota(plan.coding_window_5h_quota),
-    },
+    shortWindowExemption === null
+      ? {
+          label: `${t('Short window quota')} (${shortWindow})`,
+          value: money.formatQuota(plan.coding_window_5h_quota),
+        }
+      : {
+          label: t('Short window quota'),
+          value: shortWindowExemption,
+        },
     {
       label: `${t('Long window quota')} (${longWindow})`,
       value: money.formatQuota(plan.coding_window_week_quota),
@@ -106,6 +119,11 @@ function CodingPlanCard(props: {
         <div>
           <div className='cs-plan-head'>
             <div className='cs-plan-name'>{plan.title}</div>
+            {showValue && value ? (
+              <span className='cs-pill cs-plan-mult' title={t('Quota value')}>
+                ×{formatCodingPlanMultiplier(value.multiplier)}
+              </span>
+            ) : null}
             {isCurrent ? (
               <span className='cs-pill cs-pill--live cs-plan-badge'>
                 <span className='cs-pill-dot' aria-hidden />
@@ -119,6 +137,11 @@ function CodingPlanCard(props: {
           <div className='cs-plan-price'>
             <strong>{money.formatPrice(plan.price_amount)}</strong>
             <span>/ {formatCodingPlanDuration(plan, t)}</span>
+            {showValue && value && value.savingsPercent > 0 ? (
+              <span className='cs-plan-save'>
+                {t('Save {{percent}}%', { percent: value.savingsPercent })}
+              </span>
+            ) : null}
           </div>
         </div>
 

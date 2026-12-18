@@ -890,6 +890,16 @@
     "{{hours}}h": "{{hours}}h",
     "{{minutes}}m": "{{minutes}}m",
     "Upgrade to {{title}}": "Upgrade to {{title}}",
-    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota."
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.",
+    "No 5-hour limit": "No 5-hour limit",
+    "Limited by the long window and monthly quotas only": "Limited by the long window and monthly quotas only",
+    "Set the short window quota equal to the long window quota to remove the short window limit.": "Set the short window quota equal to the long window quota to remove the short window limit.",
+    "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.": "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.",
+    "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.": "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.",
+    "No separate short window limit": "No separate short window limit",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.",
+    "Best value": "Best value",
+    "Quota value": "Quota value",
+    "Save {{percent}}%": "Save {{percent}}%"
   }
 }

@@ -943,4 +943,83 @@ describe('CodingPlanConsole', () => {
       await screen.findByText(/New subscription starts immediately/)
     ).toHaveTextContent(/Lite/)
   })
+
+  it('shows no 5-hour limit for tiers whose short window covers the long window', async () => {
+    const user = userEvent.setup()
+    const maxPlan = {
+      ...makeCatalog().plans[0],
+      id: 8,
+      title: 'Max',
+      subtitle: 'For teams',
+      total_amount: 450000000,
+      coding_window_5h_quota: 450000000,
+      coding_window_week_quota: 450000000,
+    }
+    const current: CodingPlanCurrentSubscription = {
+      user_subscription_id: 12,
+      plan_id: maxPlan.id,
+      plan_title: 'Max',
+      status: 'active',
+      amount_total: maxPlan.total_amount,
+      amount_used: 1000,
+      start_time: 1700000000,
+      end_time: 1702592000,
+      coding_protocols: maxPlan.coding_protocols,
+      coding_model_prefixes: maxPlan.coding_model_prefixes,
+      coding_window_5h_quota: maxPlan.coding_window_5h_quota,
+      coding_window_week_quota: maxPlan.coding_window_week_quota,
+      coding_window_short_seconds: maxPlan.coding_window_short_seconds,
+      coding_window_long_seconds: maxPlan.coding_window_long_seconds,
+      coding_concurrency_limit: maxPlan.coding_concurrency_limit,
+      coding_token_limit: maxPlan.coding_token_limit,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 0,
+      window_week_used: 1000,
+      concurrency_active: 0,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(makeCatalog({ plans: [maxPlan] }), {
+      enabled: true,
+      display_name: 'Token Plan',
+      current,
+      subscriptions: [current],
+    })
+
+    // 概览：短窗口卡只给结论，不显示剩余/已用进度。
+    const shortCard = await screen.findByTestId('quota-short-12')
+    expect(shortCard).toHaveTextContent('No 5-hour limit')
+    expect(shortCard).toHaveTextContent(
+      'Limited by the long window and monthly quotas only'
+    )
+    expect(shortCard).not.toHaveTextContent('Remaining')
+
+    // 套餐卡：短窗口行显示「无 5 小时限制」而不是额度数字。
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+    expect(
+      (await screen.findAllByText('No 5-hour limit')).length
+    ).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText(/^Short window quota \(/)).not.toBeInTheDocument()
+  })
+
+  it('shows the derived quota multiplier and savings badge on plan cards', async () => {
+    const user = userEvent.setup()
+    const team = {
+      ...makeCatalog().plans[0],
+      id: 9,
+      title: 'TeamPlus',
+      price_amount: 1000,
+      total_amount: 2500000000,
+    }
+    renderConsole(makeCatalog({ plans: [team] }))
+
+    await screen.findByText('No active Token Plan subscription')
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+    expect(await screen.findByText('×5.0')).toBeInTheDocument()
+    expect(screen.getByText('Save 80%')).toBeInTheDocument()
+  })
 })

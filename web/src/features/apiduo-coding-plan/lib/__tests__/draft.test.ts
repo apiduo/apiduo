@@ -92,6 +92,16 @@ describe('coding plan draft helpers', () => {
     expect(serializeDraft(edited)).toBe(serializeDraft(base))
   })
 
+  it('preserves equal positive window quotas on save', () => {
+    const draft = draftFromPlan(plan())
+    draft.window5hQuota = draft.windowWeekQuota
+    expect(validateCodingPlanDraft(draft)).toEqual([])
+    const payload = buildUpdatePayload(draft)
+    expect(payload.coding_window_5h_quota).toBe(
+      payload.coding_window_week_quota
+    )
+  })
+
   it('builds a normalized update payload', () => {
     const draft = {
       ...draftFromPlan(plan()),

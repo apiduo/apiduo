@@ -735,7 +735,7 @@ export function CodingPlanSettingsSection() {
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <p className='text-muted-foreground max-w-prose text-sm'>
             {t(
-              'Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, 5h and weekly quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
+              'Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.'
             )}
           </p>
           <Button
@@ -1222,6 +1222,11 @@ export function CodingPlanSettingsSection() {
                   onChange={(value) => patchDraft({ windowWeekQuota: value })}
                 />
               </div>
+              <p className='text-muted-foreground -mt-2 text-xs'>
+                {t(
+                  'Set the short window quota equal to the long window quota to remove the short window limit.'
+                )}
+              </p>
 
               <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
                 <NumberField

@@ -900,6 +900,16 @@
     "{{hours}}h": "{{hours}} 時間",
     "{{minutes}}m": "{{minutes}} 分",
     "Upgrade to {{title}}": "{{title}} にアップグレード",
-    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新しいサブスクリプションはすぐに有効になります。現在の {{current}} サブスクリプションは {{date}} まで有効で、それぞれ独立したクォータを持ちます。"
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新しいサブスクリプションはすぐに有効になります。現在の {{current}} サブスクリプションは {{date}} まで有効で、それぞれ独立したクォータを持ちます。",
+    "No 5-hour limit": "5 時間制限なし",
+    "Limited by the long window and monthly quotas only": "長ウィンドウのクォータと月間クォータのみ適用",
+    "Set the short window quota equal to the long window quota to remove the short window limit.": "短ウィンドウのクォータを長ウィンドウのクォータと同じ値にすると、短ウィンドウの制限を解除できます。",
+    "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.": "リクエストは呼び出し回数ではなく公開価格に基づくクォータとして計量されます。月間クォータと各プランに記載のローリングウィンドウが同時に適用され、使い切ると停止し、ウォレットへフォールバックしません。",
+    "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.": "使用量はリクエスト回数ではなく公開価格に基づくクォータで計量されます。各プランは月間上限とローリングウィンドウを持ち、正確な上限はプランカードに記載されています。",
+    "No separate short window limit": "短期ウィンドウの個別制限なし",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "サブスクリプション プランを Coding Plan として設定します：プロトコル許可リスト、モデル許可リスト、短期および長期のクォータウィンドウ、同時実行スロット、1 分あたりのリクエスト上限、トークン上限。保存は今後の購入のみに反映され、既存のサブスクリプションは購入時のスナップショットを保持します。",
+    "Best value": "最もお得",
+    "Quota value": "クォータ価値",
+    "Save {{percent}}%": "{{percent}}% お得"
   }
 }

@@ -898,6 +898,16 @@
     "{{hours}}h": "{{hours}} giờ",
     "{{minutes}}m": "{{minutes}} phút",
     "Upgrade to {{title}}": "Nâng cấp lên {{title}}",
-    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Gói đăng ký mới có hiệu lực ngay. Gói {{current}} hiện tại vẫn hoạt động đến hết {{date}}; mỗi gói giữ hạn mức riêng."
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Gói đăng ký mới có hiệu lực ngay. Gói {{current}} hiện tại vẫn hoạt động đến hết {{date}}; mỗi gói giữ hạn mức riêng.",
+    "No 5-hour limit": "Không giới hạn 5 giờ",
+    "Limited by the long window and monthly quotas only": "Chỉ giới hạn bởi hạn mức cửa sổ dài và hạn mức tháng",
+    "Set the short window quota equal to the long window quota to remove the short window limit.": "Đặt hạn mức cửa sổ ngắn bằng hạn mức cửa sổ dài để bỏ giới hạn cửa sổ ngắn.",
+    "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.": "Yêu cầu được quy đổi thành hạn mức theo giá công bố, không tính theo số lần gọi. Hạn mức tháng và các cửa sổ cuộn ghi trên từng gói áp dụng đồng thời: khi hết sẽ dừng và không bao giờ trừ vào ví.",
+    "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.": "Mức dùng được tính bằng hạn mức theo giá công bố, không theo số yêu cầu. Mỗi gói kết hợp hạn mức tháng và các cửa sổ cuộn; thẻ gói liệt kê giới hạn cụ thể.",
+    "No separate short window limit": "Không có giới hạn riêng cho cửa sổ ngắn",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Cấu hình gói đăng ký thành Coding Plan: danh sách giao thức, danh sách mô hình, hạn mức cửa sổ ngắn và dài, khe đồng thời, giới hạn yêu cầu mỗi phút và giới hạn mã thông báo. Lưu chỉ ảnh hưởng đến lượt mua mới; các gói đăng ký hiện có giữ nguyên ảnh chụp tại thời điểm mua.",
+    "Best value": "Đáng giá nhất",
+    "Quota value": "Giá trị hạn mức",
+    "Save {{percent}}%": "Tiết kiệm {{percent}}%"
   }
 }

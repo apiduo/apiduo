@@ -898,6 +898,16 @@
     "{{hours}}h": "{{hours}} ч",
     "{{minutes}}m": "{{minutes}} мин",
     "Upgrade to {{title}}": "Перейти на {{title}}",
-    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Новая подписка начнёт действовать сразу. Ваша текущая подписка {{current}} остаётся активной до {{date}}; у каждой свой лимит."
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Новая подписка начнёт действовать сразу. Ваша текущая подписка {{current}} остаётся активной до {{date}}; у каждой свой лимит.",
+    "No 5-hour limit": "Без лимита на 5 часов",
+    "Limited by the long window and monthly quotas only": "Ограничено только квотой длинного окна и месячной квотой",
+    "Set the short window quota equal to the long window quota to remove the short window limit.": "Установите квоту короткого окна равной квоте длинного окна, чтобы убрать ограничение короткого окна.",
+    "Requests are metered into quota at public list prices, not per call. Monthly quota and the rolling windows listed on each plan apply together: requests stop when exhausted and never fall back to your wallet.": "Запросы учитываются в квоте по публичным ценам, а не по числу вызовов. Месячная квота и скользящие окна, указанные в тарифе, действуют одновременно: при исчерпании запросы останавливаются и никогда не списываются с кошелька.",
+    "Usage is metered as quota at public list prices, not by request count. Each plan combines a monthly cap with rolling windows; every plan card lists its exact limits.": "Использование считается в квоте по публичным ценам, а не по числу запросов. Каждый тариф сочетает месячный лимит и скользящие окна; точные лимиты указаны в карточке тарифа.",
+    "No separate short window limit": "Нет отдельного лимита для короткого окна",
+    "Configure subscription plans as Coding Plans: protocol allowlist, model allowlist, short and long quota windows, concurrency slots, request rate limit and token limit. Saving only affects new purchases; existing subscriptions keep the snapshot taken at purchase time.": "Настройте планы подписки как Coding Plan: белый список протоколов, белый список моделей, квоты короткого и длинного окон, слоты параллелизма, лимит запросов в минуту и лимит токенов. Сохранение влияет только на новые покупки; существующие подписки сохраняют снимок на момент покупки.",
+    "Best value": "Лучшая выгода",
+    "Quota value": "Ценность квоты",
+    "Save {{percent}}%": "Выгода {{percent}}%"
   }
 }

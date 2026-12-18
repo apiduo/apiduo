@@ -48,6 +48,7 @@ import { useCodingPlanDisplayName } from '../lib/display-name'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
+  formatCodingShortWindowExemption,
 } from '../lib/format'
 import type { CodingPlanRelation } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
@@ -269,12 +270,15 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     plan.coding_window_long_seconds,
     t
   )
+  const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
   const facts: { label: string; value: string }[] = [
     { label: t('Monthly quota'), value: money.formatQuota(plan.total_amount) },
-    {
-      label: `${t('Short window quota')} (${shortWindow})`,
-      value: money.formatQuota(plan.coding_window_5h_quota),
-    },
+    shortWindowExemption === null
+      ? {
+          label: `${t('Short window quota')} (${shortWindow})`,
+          value: money.formatQuota(plan.coding_window_5h_quota),
+        }
+      : { label: t('Short window quota'), value: shortWindowExemption },
     {
       label: `${t('Long window quota')} (${longWindow})`,
       value: money.formatQuota(plan.coding_window_week_quota),

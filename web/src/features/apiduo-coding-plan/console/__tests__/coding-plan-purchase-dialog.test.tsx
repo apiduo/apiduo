@@ -402,4 +402,20 @@ describe('CodingPlanPurchaseDialog', () => {
     expect(screen.getByText('Token limit')).toBeInTheDocument()
     expect(screen.getByText('8')).toBeInTheDocument()
   })
+
+  it('shows no 5-hour limit when the plan has no short window cap', async () => {
+    vi.mocked(getSelf).mockResolvedValue({
+      success: true,
+      data: { quota: 60000000 },
+    })
+    renderDialog(
+      makePlan({
+        coding_window_5h_quota: 45,
+        coding_window_week_quota: 45,
+      })
+    )
+
+    expect(await screen.findByText('No 5-hour limit')).toBeInTheDocument()
+    expect(screen.queryByText(/^Short window quota \(/)).not.toBeInTheDocument()
+  })
 })

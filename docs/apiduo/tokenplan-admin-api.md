@@ -7,15 +7,15 @@
 
 ## 接口清单
 
-| 方法 | 路径 | PAT scope | 用途 |
-| --- | --- | --- | --- |
-| GET | `/plans` | `billing:read` | 获取计划、全局开关、模型与协议选项 |
-| POST | `/plans` | `billing:write` | 创建未上架的草稿，至少传 title |
-| PUT | `/plans/:id` | `billing:write` | 部分更新计划，返回保存后的管理视图 |
-| DELETE | `/plans/:id` | `billing:write` | 删除无引用的计划，返回 id |
-| PUT | `/settings` | `billing:write` | 修改全局开关、展示名称、币种或品牌 |
-| POST | `/subscriptions/:id/resets` | `billing:write` | 给订阅增加重置次数，传正整数 count |
-| GET | `/readiness` | `billing:read` | 查询开售条件，未确认合规时也可读 |
+| 方法   | 路径                        | PAT scope       | 用途                               |
+| ------ | --------------------------- | --------------- | ---------------------------------- |
+| GET    | `/plans`                    | `billing:read`  | 获取计划、全局开关、模型与协议选项 |
+| POST   | `/plans`                    | `billing:write` | 创建未上架的草稿，至少传 title     |
+| PUT    | `/plans/:id`                | `billing:write` | 部分更新计划，返回保存后的管理视图 |
+| DELETE | `/plans/:id`                | `billing:write` | 删除无引用的计划，返回 id          |
+| PUT    | `/settings`                 | `billing:write` | 修改全局开关、展示名称、币种或品牌 |
+| POST   | `/subscriptions/:id/resets` | `billing:write` | 给订阅增加重置次数，传正整数 count |
+| GET    | `/readiness`                | `billing:read`  | 查询开售条件，未确认合规时也可读   |
 
 计划路径的 id 是计划 ID。追加重置次数使用用户订阅 ID，超时后先核实结果再重试。
 列表包含普通订阅计划，操作前核对 id、title 和 coding_enabled。
@@ -43,17 +43,24 @@ JSON null 等同省略。显式 0、false、空数组均参与校验。
 - Epay 下单直接将 price_amount 的数值作为支付金额（元），不再乘展示汇率。修改展示币种或汇率不会改变实收金额。
 - Stripe、Creem、Waffo 依赖各自的产品号。修改本地价格不会自动同步上游价格，运营需同步维护。
 
-
 以下三个字段均使用 raw quota，不能直接填美元金额。
 
-| 字段 | 含义 |
-| --- | --- |
-| `total_amount` | 计划总额度 |
-| `coding_window_5h_quota` | 短窗口额度 |
+| 字段                       | 含义       |
+| -------------------------- | ---------- |
+| `total_amount`             | 计划总额度 |
+| `coding_window_5h_quota`   | 短窗口额度 |
 | `coding_window_week_quota` | 长窗口额度 |
 
 站点 QuotaPerUnit=500000 时，500000 quota = 1 USD，10 USD 对应 5000000 quota。
 窗口时长使用 coding_window_short_seconds 和 coding_window_long_seconds，单位为秒。
+
+### 取消独立的短窗口额度限制
+
+任意套餐都可将 `coding_window_5h_quota` 和 `coding_window_week_quota` 设为同一正整数，例如都填 `5000000`。不能填 0。短窗口时长仍须小于长窗口时长。要恢复独立限制，将短窗口额度调低至长窗口额度以下。
+
+短窗口内的用量已计入长窗口，因此等额时短窗口不会额外拦截请求。后端仍统计并先检查短窗口，两窗同时超额时可能返回短窗口错误。长窗口、套餐总额度、并发和 RPM 等限制仍生效。
+
+公开套餐页、控制台套餐列表和购买弹窗按套餐配置展示，订阅概览按订阅快照展示。等额时，默认 5 小时窗口显示「无 5 小时限制」，自定义时长显示「无单独的短窗口限制」。修改套餐不会追溯更新已有订阅快照。
 
 ## 删除限制
 
@@ -76,14 +83,14 @@ JSON null 等同省略。显式 0、false、空数组均参与校验。
 `data.checks` 返回四个布尔值和两个计数。失败项按下表顺序进入 `data.issues`。
 仅当 `issues=[]` 时 `ready=true`。请求成功与开售就绪分别判断。
 
-| checks 字段 | 失败 code | 判定条件 |
-| --- | --- | --- |
-| payment_compliance_confirmed | payment_compliance_unconfirmed | 未确认当前支付条款 |
-| coding_plan_enabled | coding_plan_disabled | 全局开关关闭 |
-| redis_ready | redis_disabled | Redis 未启用或客户端为空 |
-| group_ratio_coding | group_ratio_missing | GroupRatio 缺少 coding |
-| on_sale_plans | no_on_sale_plans | enabled 和 coding_enabled 同为 true 的计划数为零 |
-| coding_channels | no_coding_channels | 启用且含 coding 分组的渠道数为零 |
+| checks 字段                  | 失败 code                      | 判定条件                                         |
+| ---------------------------- | ------------------------------ | ------------------------------------------------ |
+| payment_compliance_confirmed | payment_compliance_unconfirmed | 未确认当前支付条款                               |
+| coding_plan_enabled          | coding_plan_disabled           | 全局开关关闭                                     |
+| redis_ready                  | redis_disabled                 | Redis 未启用或客户端为空                         |
+| group_ratio_coding           | group_ratio_missing            | GroupRatio 缺少 coding                           |
+| on_sale_plans                | no_on_sale_plans               | enabled 和 coding_enabled 同为 true 的计划数为零 |
+| coding_channels              | no_coding_channels             | 启用且含 coding 分组的渠道数为零                 |
 
 `default,coding` 计入，`coding2` 不计入。每个渠道最多计一次。分组项不去除空格，`default, coding` 不计入。
 自检只检查配置，不会探测 Redis 连通性、上游模型响应或支付通道。
