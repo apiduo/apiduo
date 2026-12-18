@@ -575,7 +575,14 @@ deleted	5500
 #   其余（pkg/apiduo/codingplan、model/apiduo_coding_plan*.go、controller/apiduo_coding*.go、
 #   web/src/features/apiduo-coding-plan/**、web/src/i18n/apiduo/*.json）均为自有文件，不计。
 #   实测合计：346 / 1240 / 17294 / 5500。
-files	346
-blocks	1240
-added	17294
-deleted	5500
+
+# 2026-12-18：官方支付一期/二期（支付宝/微信直连钱包与订阅）与性能优化二批/三批
+#   （JSON 路由字段单遍解析、billing_retention 分批、quota 通知门控、pricing/usage-logs/query-client
+#   前端热路径）全部落盘后统一对账；并发会话各写一次的中间数值互相覆盖，以本次
+#   `go run ./tools/markercheck -cost` 实测为准。上游挂接点仅限路由/回调/支付设置/请求解析
+#   的不可替代边界；新增自有文件（official payment、json_request_fields、各测试）不进合并面。
+#   实测合计：355 / 1261 / 17553 / 5537。
+files	355
+blocks	1261
+added	17553
+deleted	5537

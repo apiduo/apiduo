@@ -40,7 +40,6 @@
 1	web/src/components/layout/components/app-header.tsx
 15	web/src/components/layout/components/chat-presets-item.tsx
 9	web/src/components/layout/components/nav-group.tsx
-1	web/src/components/layout/components/public-header.tsx
 13	web/src/components/layout/components/top-nav.tsx
 3	web/src/components/layout/config/system-settings.config.ts
 26	web/src/components/notification-popover.tsx
