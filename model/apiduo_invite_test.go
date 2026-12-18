@@ -38,6 +38,7 @@ func setupInvite(t *testing.T, dialect, asset string) inviteFixture {
 	cfg.Enabled, cfg.Shadow, cfg.RewardAsset = true, false, asset
 	if asset == InviteCoupon {
 		cfg.CouponEligiblePlanIds = []int{7}
+		cfg.Providers = []string{PaymentProviderAlipay, PaymentProviderWechatPay}
 	}
 	_, err = SetInviteReferralConfig(cfg)
 	require.NoError(t, err)
@@ -100,9 +101,12 @@ func TestInviteConfig(t *testing.T) {
 	_, err = SetInviteReferralConfig(c)
 	require.ErrorContains(t, err, "compliance")
 	operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+	c.Providers = []string{"stripe"}
+	_, err = SetInviteReferralConfig(c)
+	require.ErrorContains(t, err, "Only Alipay, WeChat Pay and Epay")
 	c.Providers = []string{"epay"}
 	_, err = SetInviteReferralConfig(c)
-	require.Error(t, err)
+	require.NoError(t, err)
 	c.Providers = []string{"wxpay"}
 	c.RewardAsset = InviteCoupon
 	_, err = SetInviteReferralConfig(c)
@@ -112,6 +116,10 @@ func TestInviteConfig(t *testing.T) {
 	require.NoError(t, err)
 	c.Enabled = true
 	c.CouponEligiblePlanIds = []int{7}
+	c.Providers = []string{"alipay", "epay"}
+	_, err = SetInviteReferralConfig(c)
+	require.ErrorContains(t, err, "Coupons can only be earned with Alipay or WeChat Pay")
+	c.Providers = []string{"wxpay"}
 	for _, face := range []int64{0, 16000, 16001} {
 		c.CouponFaceFenByPlan["7"] = face
 		_, err = SetInviteReferralConfig(c)
@@ -190,7 +198,7 @@ func TestInviteQuotaSKUAndClaims(t *testing.T) {
 		}
 		require.Empty(t, invitePay(t, id, f.plan, name+"repeat"))
 	}
-	for _, source := range []string{"balance", "admin", "epay", "disabled"} {
+	for _, source := range []string{"balance", "admin", "disabled"} {
 		id := f.bind(t, source)
 		switch source {
 		case "balance":
@@ -198,11 +206,6 @@ func TestInviteQuotaSKUAndClaims(t *testing.T) {
 		case "admin":
 			_, err := AdminBindSubscription(id, 7, "")
 			require.NoError(t, err)
-		case "epay":
-			order := snapshotTestOrder("epay-paid", id, f.plan)
-			order.PaymentProvider = PaymentProviderEpay
-			require.NoError(t, order.InsertWithPlanSnapshot(f.plan))
-			require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "", PaymentProviderEpay, ""))
 		case "disabled":
 			_, err := SetInviteReferralConfig(DefaultInviteReferralConfig())
 			require.NoError(t, err)
@@ -220,6 +223,89 @@ func TestInviteQuotaSKUAndClaims(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, invitePay(t, id, f.plan, source+"later"))
 	}
+}
+
+func TestInviteEpayRewards(t *testing.T) {
+	f := setupInvite(t, "sqlite", InviteQuota)
+	assert.Contains(t, DefaultInviteReferralConfig().Providers, PaymentProviderEpay)
+	buyer := f.bind(t, "epaybuyer")
+	order := snapshotTestOrder("epay-first", buyer, f.plan)
+	order.PaymentProvider, order.PaymentMethod = PaymentProviderEpay, "alipay"
+	require.NoError(t, order.InsertWithPlanSnapshot(f.plan))
+	for range 2 {
+		require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "", PaymentProviderEpay, "alipay"))
+	}
+	var rows []ApiduoInviteReward
+	require.NoError(t, DB.Where("source_order_id = ? AND kind = ?", order.Id, "grant").Order("id").Find(&rows).Error)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "inviter", rows[0].Party)
+	assert.Equal(t, f.inviter, rows[0].BeneficiaryUserId)
+	assert.Equal(t, "invitee", rows[1].Party)
+	assert.Equal(t, buyer, rows[1].BeneficiaryUserId)
+	for _, r := range rows {
+		assert.EqualValues(t, 1600, r.FaceFen)
+		assert.EqualValues(t, 1600*inviteQuotaPerFen, r.Quota)
+		assert.Equal(t, "pending", r.Status)
+		assert.EqualValues(t, 16000, r.PaidFen)
+	}
+	var claim ApiduoInvitePurchaseClaim
+	require.NoError(t, DB.First(&claim, buyer).Error)
+	assert.Equal(t, "external", claim.Source)
+	assert.Equal(t, PaymentProviderEpay, claim.Provider)
+}
+
+func TestInviteEpayQualificationAndProviderGate(t *testing.T) {
+	f := setupInvite(t, "sqlite", InviteQuota)
+	inviter := createCodingPlanMatrixUser(t, "EpayInviter", 0)
+	history := snapshotTestOrder("epay-history", inviter.Id, f.plan)
+	history.PaymentProvider, history.PaymentMethod = PaymentProviderEpay, "wxpay"
+	history.Status, history.Money, history.CompleteTime = common.TopUpStatusSuccess, 160, common.GetTimestamp()
+	require.NoError(t, history.InsertWithPlanSnapshot(f.plan))
+	code, err := ensureInviteCodeForUser(inviter.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "E***r", InviteCandidate(code, f.cfg))
+	require.NoError(t, DB.Model(&SubscriptionOrder{}).Where("id = ?", history.Id).Update("payment_method", PaymentMethodBalance).Error)
+	assert.Empty(t, InviteCandidate(code, f.cfg))
+	require.NoError(t, DB.Model(&SubscriptionOrder{}).Where("id = ?", history.Id).Updates(map[string]any{"payment_method": "wxpay", "payment_provider": "epay"}).Error)
+	assert.Equal(t, "E***r", InviteCandidate(code, f.cfg))
+
+	cfg := f.cfg
+	cfg.Providers = []string{PaymentProviderAlipay}
+	_, err = SetInviteReferralConfig(cfg)
+	require.NoError(t, err)
+	buyer := f.bind(t, "epayoff")
+	order := snapshotTestOrder("epay-off", buyer, f.plan)
+	order.PaymentProvider, order.PaymentMethod = PaymentProviderEpay, "alipay"
+	require.NoError(t, order.InsertWithPlanSnapshot(f.plan))
+	require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "", PaymentProviderEpay, "alipay"))
+	var claim ApiduoInvitePurchaseClaim
+	require.NoError(t, DB.First(&claim, buyer).Error)
+	assert.Equal(t, "external", claim.Source)
+	var count int64
+	require.NoError(t, DB.Model(&ApiduoInviteReward{}).Where("source_order_id = ?", order.Id).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestInviteMonthlyBudgetCountsEpayRevenue(t *testing.T) {
+	f := setupInvite(t, "sqlite", InviteQuota)
+	now := common.GetTimestamp()
+	require.NoError(t, DB.Model(&SubscriptionOrder{}).Where("user_id = ?", f.inviter).Update("status", common.TopUpStatusExpired).Error)
+	cfg := f.cfg
+	cfg.MonthlyBudgetBP = 1000
+	allowed, err := inviteBudgetAllowsTx(DB, cfg, now, 1)
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: f.inviter, PlanId: 7, TradeNo: "epay-pending", PaymentProvider: PaymentProviderEpay, PaymentMethod: "alipay", Money: 1000, Status: common.TopUpStatusPending, CreateTime: now}).Error)
+	allowed, err = inviteBudgetAllowsTx(DB, cfg, now, 1)
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: f.inviter, PlanId: 7, TradeNo: "epay-revenue", PaymentProvider: PaymentProviderEpay, PaymentMethod: "alipay", Money: 10, Status: common.TopUpStatusSuccess, CreateTime: now, CompleteTime: now}).Error)
+	allowed, err = inviteBudgetAllowsTx(DB, cfg, now, 100)
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	allowed, err = inviteBudgetAllowsTx(DB, cfg, now, 101)
+	require.NoError(t, err)
+	assert.False(t, allowed)
 }
 
 func TestInviteCapsAndEligibility(t *testing.T) {

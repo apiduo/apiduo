@@ -122,10 +122,22 @@ func DefaultInviteReferralConfig() InviteReferralConfig {
 		CouponEligiblePlanIds: []int{}, CapFenPerOrder: 3000, HoldDays: 14, ActivationWindowDays: 7,
 		CouponValidDays: 75, CreditValidDays: 180, Inviter30dMaxGrants: 5, Inviter30dMaxFaceFen: 15000,
 		DailyGlobalFaceCapFen: 100000, MonthlyBudgetBP: 1000,
-		Providers: []string{PaymentProviderAlipay, PaymentProviderWechatPay}, AllowInviterIds: []int{},
+		Providers: []string{PaymentProviderAlipay, PaymentProviderWechatPay, PaymentProviderEpay}, AllowInviterIds: []int{},
 	}
 }
 
+// inviteRewardProvider：可计入邀请归因与奖励的支付渠道。易支付（epay）在生产是主要的
+// 人民币收款渠道，订单 PaymentProvider 记作 epay；其成功支付同样发奖，也用于判定邀请人资格。
+func inviteRewardProvider(provider string) bool {
+	return provider == PaymentProviderAlipay || provider == PaymentProviderWechatPay || provider == PaymentProviderEpay
+}
+
+func inviteRewardProviders() []string {
+	return []string{PaymentProviderAlipay, PaymentProviderWechatPay, PaymentProviderEpay}
+}
+
+// officialInviteProvider：仅官方直连渠道。复购券的下单与核销只存在于官方支付控制器，
+// 易支付订单不能使用或核销复购券，因此券相关判定仍只认这两个渠道。
 func officialInviteProvider(provider string) bool {
 	return provider == PaymentProviderAlipay || provider == PaymentProviderWechatPay
 }
@@ -152,9 +164,12 @@ func normalizeInviteReferralConfigTx(tx *gorm.DB, c InviteReferralConfig) (Invit
 		return c, errors.New("At least one payment provider is required")
 	}
 	for _, p := range c.Providers {
-		if !officialInviteProvider(p) {
-			return c, errors.New("Only Alipay and WeChat Pay are supported")
+		if !inviteRewardProvider(p) {
+			return c, errors.New("Only Alipay, WeChat Pay and Epay are supported")
 		}
+	}
+	if c.RewardAsset == InviteCoupon && slices.Contains(c.Providers, PaymentProviderEpay) {
+		return c, errors.New("Coupons can only be earned with Alipay or WeChat Pay")
 	}
 	for _, ids := range [][]int{c.AllowInviterIds, c.CouponEligiblePlanIds} {
 		for _, id := range ids {
@@ -329,7 +344,7 @@ func inviterQualified(tx *gorm.DB, userId int, c InviteReferralConfig) (bool, er
 	}
 	var order SubscriptionOrder
 	err := tx.Select("id").Where("user_id = ? AND status = ? AND payment_provider IN ? AND payment_method <> ? AND money > 0",
-		userId, common.TopUpStatusSuccess, []string{PaymentProviderAlipay, PaymentProviderWechatPay}, PaymentMethodBalance).
+		userId, common.TopUpStatusSuccess, inviteRewardProviders(), PaymentMethodBalance).
 		Limit(1).Find(&order).Error
 	return order.Id > 0, err
 }

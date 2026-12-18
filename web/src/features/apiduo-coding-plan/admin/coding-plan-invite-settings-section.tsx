@@ -207,7 +207,10 @@ function InviteSettingsForm(props: {
   const [manualId, setManualId] = useState('')
   const [addedPlans, setAddedPlans] = useState<number[]>([])
   const config = draft ?? props.settings
-  const providers = config.providers ?? ['alipay', 'wxpay']
+  const isCoupon = config.reward_asset === 'coupon'
+  const providers = (config.providers ?? ['alipay', 'wxpay', 'epay']).filter(
+    (value) => !isCoupon || value !== 'epay'
+  )
   const eligible = config.coupon_eligible_plan_ids ?? []
   const allowList = ids ?? (config.allow_inviter_ids ?? []).join(', ')
   const entries = allowList.trim()
@@ -300,13 +303,18 @@ function InviteSettingsForm(props: {
             <NativeSelect
               id='invite-asset'
               value={config.reward_asset}
-              onChange={(event) =>
+              onChange={(event) => {
+                const reward_asset =
+                  event.target.value === 'coupon' ? 'coupon' : 'coding_quota'
                 setDraft({
                   ...config,
-                  reward_asset:
-                    event.target.value === 'coupon' ? 'coupon' : 'coding_quota',
+                  reward_asset,
+                  providers:
+                    reward_asset === 'coupon'
+                      ? providers.filter((value) => value !== 'epay')
+                      : providers,
                 })
-              }
+              }}
             >
               <NativeSelectOption value='coding_quota'>
                 {labels.asset.coding_quota}
@@ -436,11 +444,13 @@ function InviteSettingsForm(props: {
             [
               ['alipay', t('Alipay payments')],
               ['wxpay', t('WeChat Pay payments')],
+              ['epay', t('Epay payments')],
             ] as const
           ).map(([provider, label]) => (
             <Label key={provider}>
               <Checkbox
                 checked={providers.includes(provider)}
+                disabled={provider === 'epay' && isCoupon}
                 onCheckedChange={(checked) =>
                   setDraft({
                     ...config,
@@ -454,6 +464,13 @@ function InviteSettingsForm(props: {
             </Label>
           ))}
         </div>
+        {isCoupon && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Coupons can only be earned with Alipay or WeChat Pay payments.'
+            )}
+          </p>
+        )}
         <div className='space-y-1.5'>
           <Label htmlFor='invite-allow-list'>
             {t('Allowed referrer IDs (comma-separated)')}

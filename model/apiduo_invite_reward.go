@@ -75,7 +75,7 @@ func inviteOnOrderSuccessTx(tx *gorm.DB, order *SubscriptionOrder, plan *Subscri
 		source = "external"
 	}
 	first, err := claimInvitePurchaseTx(tx, order, sub.Id, source)
-	if err != nil || !first || source != "external" || !officialInviteProvider(order.PaymentProvider) {
+	if err != nil || !first || source != "external" || !inviteRewardProvider(order.PaymentProvider) {
 		return err
 	}
 	var b ApiduoInviteBinding
@@ -209,7 +209,7 @@ func inviteBudgetAllowsTx(tx *gorm.DB, c InviteReferralConfig, now, cost int64) 
 	if err := tx.Model(&SubscriptionOrder{}).
 		Select("COALESCE(SUM(ROUND(money * 100)),0)").
 		Where("status = ? AND payment_provider IN ? AND complete_time >= ?",
-			common.TopUpStatusSuccess, []string{PaymentProviderAlipay, PaymentProviderWechatPay}, month).Row().
+			common.TopUpStatusSuccess, inviteRewardProviders(), month).Row().
 		Scan(&revenue); err != nil {
 		return false, err
 	}

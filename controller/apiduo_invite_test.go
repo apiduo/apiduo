@@ -187,6 +187,11 @@ func TestInviteCouponOfficialAlipayAPI(t *testing.T) {
 	a := setupInviteAPI(t)
 	cfg := model.DefaultInviteReferralConfig()
 	cfg.Enabled, cfg.Shadow, cfg.RewardAsset, cfg.CouponEligiblePlanIds = true, false, model.InviteCoupon, []int{7}
+	cfg.Providers = []string{model.PaymentProviderAlipay, model.PaymentProviderWechatPay}
+	bad := cfg
+	bad.Providers = []string{model.PaymentProviderAlipay, model.PaymentProviderEpay}
+	resp, _ := a.request(t, "PUT", "/settings", bad)
+	assert.Equal(t, "Coupons can only be earned with Alipay or WeChat Pay", resp["message"])
 	a.success(t, "PUT", "/settings", cfg)
 	a.id = 2
 	r := model.ApiduoInviteReward{SourceOrderId: 1, Party: "invitee", BeneficiaryUserId: 2, Kind: "grant", Asset: "coupon", Status: "available", FaceFen: 800, EligiblePlanIds: "[7]", ExpiresAt: common.GetTimestamp() + 3600}
@@ -196,7 +201,7 @@ func TestInviteCouponOfficialAlipayAPI(t *testing.T) {
 	body := gin.H{"coupon_id": r.Id, "plan_id": 7, "payment_method": "epay"}
 	quote := a.success(t, "POST", "/quote", body)
 	assert.EqualValues(t, 15200, quote["payable_fen"])
-	resp, _ := a.request(t, "POST", "/pay", body)
+	resp, _ = a.request(t, "POST", "/pay", body)
 	assert.Equal(t, "Coupon is only supported for Alipay or WeChat Pay", resp["message"])
 	payment := operation_setting.GetPaymentSetting()
 	old, methods := *payment, operation_setting.PayMethods

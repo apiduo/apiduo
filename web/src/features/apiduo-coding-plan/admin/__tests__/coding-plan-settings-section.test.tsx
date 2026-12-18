@@ -1376,7 +1376,16 @@ describe('Token Plan invite settings', () => {
       screen.getByRole('switch', { name: 'Enable invite rewards' })
     )
     expect(screen.getByText(/Set the display currency to CNY/)).toBeVisible()
+    const epay = screen.getByRole('checkbox', { name: 'Epay payments' })
+    expect(epay).toBeChecked()
     await user.selectOptions(screen.getByLabelText('Reward type'), 'coupon')
+    expect(epay).not.toBeChecked()
+    expect(epay).toHaveAttribute('data-disabled')
+    expect(
+      screen.getByText(
+        'Coupons can only be earned with Alipay or WeChat Pay payments.'
+      )
+    ).toBeVisible()
     await user.type(screen.getByLabelText('Plan cap (fen) #1'), '600')
     await user.click(
       screen.getByRole('checkbox', { name: 'WeChat Pay payments' })

@@ -16,7 +16,7 @@ export const inviteConfig: CodingPlanInviteConfig = {
   coupon_eligible_plan_ids: [1],
   inviter_30d_max_grants: 3,
   inviter_30d_max_face_fen: 2400,
-  providers: ['alipay', 'wxpay'],
+  providers: ['alipay', 'wxpay', 'epay'],
 }
 
 export const inviteSelf: CodingPlanInviteSelf = {
