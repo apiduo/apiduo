@@ -79,6 +79,10 @@ export interface PlanPayload {
 export interface SubscriptionPayRequest {
   plan_id: number
   payment_method?: string
+  // APIDUO:balance-price-snapshot:BEGIN
+  /** 用户确认时的价格快照；管理员在弹窗打开期间调价时后端拒绝扣款并要求重新确认。 */
+  expected_price?: number
+  // APIDUO:balance-price-snapshot:END
 }
 
 export interface SubscriptionPayResponse {

@@ -415,6 +415,10 @@ func migrateDB() error {
 		// APIDUO:coding-plan:BEGIN
 		&CodingPlanToken{},
 		&CodingPlanReservation{},
+		&ApiduoInviteCode{},
+		&ApiduoInviteBinding{},
+		&ApiduoInvitePurchaseClaim{},
+		&ApiduoInviteReward{},
 		// APIDUO:coding-plan:END
 	)
 	if err != nil {

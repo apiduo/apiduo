@@ -220,7 +220,9 @@ func ParseAlipayNotification(ctx context.Context, params url.Values) (*OfficialP
 	// Public-key mode only. The SDK would otherwise treat a non-empty
 	// alipay_cert_sn as a certificate-mode request and download that
 	// attacker-chosen certificate, so reject the field outright.
-	if strings.TrimSpace(params.Get("alipay_cert_sn")) != "" {
+	// 必须按原值判断：TrimSpace 为空白的值（"   "）仍会被 SDK 当成证书序列号并触发
+	// 证书下载（其按原串查缓存、未命中即持锁下载），匿名请求可借此阻塞验签。
+	if _, present := params["alipay_cert_sn"]; present {
 		return nil, errors.New("alipay notification carries alipay_cert_sn; certificate mode is not enabled")
 	}
 	client, err := getAlipayOfficialClient()

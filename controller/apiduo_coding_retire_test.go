@@ -33,6 +33,10 @@ func setupSubscriptionRetireAPIWithDialect(t *testing.T, kind, dsn string) *gin.
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.SubscriptionOrder{},
+		&model.ApiduoInviteCode{},
+		&model.ApiduoInviteBinding{},
+		&model.ApiduoInvitePurchaseClaim{},
+		&model.ApiduoInviteReward{},
 		&model.SubscriptionPreConsumeRecord{},
 		&model.TopUp{},
 		&model.Option{},
@@ -375,9 +379,9 @@ func TestAdminUpdateCodingPlanRetirePatches(t *testing.T) {
 
 	t.Run("disable restores allow wallet overflow", func(t *testing.T) {
 		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, map[string]any{
-			"title":        "Pro",
-			"price_amount": 99,
-			"total_amount": 120,
+			"title":          "Pro",
+			"price_amount":   99,
+			"total_amount":   120,
 			"coding_enabled": false,
 			// coding_enabled=false：关闭态不校验编码字段
 		}))
@@ -459,7 +463,8 @@ func TestAdminUpdateSubscriptionPlanStatusValidatesCodingConfigBeforeEnabling(t 
 	engine := setupSubscriptionRetireAPI(t)
 
 	incomplete := retiredTestPlan(map[string]any{"coding_enabled": true, "enabled": false})
-	// 清掉配置：只有 CodingEnabled 标志位，没有协议/前缀/窗口/并发。
+	// 清掉配置：只有 CodingEnabled 标志位，没有前缀/窗口/并发。
+	// 协议白名单已由网关路径决定（2026-12-18），校验固定要求模型前缀等配置。
 	incomplete.CodingProtocols = ""
 	incomplete.CodingModelPrefixes = ""
 	incomplete.CodingWindow5hQuota = 0
@@ -472,7 +477,7 @@ func TestAdminUpdateSubscriptionPlanStatusValidatesCodingConfigBeforeEnabling(t 
 	path := "/subscription/admin/plans/" + codingPlanID(incomplete.Id)
 	envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPatch, path, map[string]any{"enabled": true}))
 	assert.False(t, envelope.Success)
-	assert.Contains(t, envelope.Message, "at least one coding protocol is required")
+	assert.Contains(t, envelope.Message, "at least one model prefix is required")
 
 	// 停用不受校验限制，仍然允许。
 	envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPatch, path, map[string]any{"enabled": false}))

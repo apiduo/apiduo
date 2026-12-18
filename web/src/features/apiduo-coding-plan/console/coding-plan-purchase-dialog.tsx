@@ -16,15 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import {
   getSubscriptionPayOrderStatus,
   paySubscriptionBalance,
@@ -43,6 +45,11 @@ import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
+import {
+  getInviteCoupons,
+  paySubscriptionEpayWithCoupon,
+  quoteInviteCoupon,
+} from '../api'
 import { useCodingPlanMoney } from '../lib/currency'
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import {
@@ -50,6 +57,16 @@ import {
   formatCodingWindowDuration,
   formatCodingShortWindowExemption,
 } from '../lib/format'
+import {
+  CODING_PLAN_INVITE_COUPONS_QUERY_KEY,
+  CODING_PLAN_INVITE_QUOTE_QUERY_KEY,
+  invalidateCodingPlanReaderQueries,
+} from '../lib/invalidate-readers'
+import {
+  formatInviteFen,
+  inviteQueryOptions,
+  useInviteSelf,
+} from '../lib/invite'
 import type { CodingPlanRelation } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
 import type { CodingPlanPublicView } from '../types'
@@ -65,6 +82,10 @@ interface CodingPlanPurchaseDialogProps {
   onPurchased?: () => void | Promise<void>
 }
 
+function supportsInviteCoupon(method: string) {
+  return method === 'alipay' || method === 'wxpay'
+}
+
 /**
  * Coding Plan 购买弹层：余额支付与已启用的在线支付渠道（Epay / Stripe / Creem / Waffo Pancake）。
  *
@@ -73,6 +94,7 @@ interface CodingPlanPurchaseDialogProps {
  */
 export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const displayName = useCodingPlanDisplayName()
   const neon = useCodingSurface() === 'coding'
   const money = useCodingPlanMoney()
@@ -83,6 +105,67 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   const paying = payingMethod !== null
 
   const plan = props.plan
+  const planId = plan?.id ?? null
+  const invite = useInviteSelf(props.open)
+  // 已发放的券不随活动资产模式切换作废：只要本人名下有可用券就查询，具体适用套餐由后端按券快照过滤。
+  const hasAvailableCoupons = !!invite?.rewards?.some(
+    (reward) =>
+      reward.asset === 'coupon' &&
+      reward.kind === 'grant' &&
+      reward.status === 'available'
+  )
+  const couponEligible = !!(
+    props.open &&
+    plan &&
+    invite &&
+    (invite.asset === 'coupon' || hasAvailableCoupons)
+  )
+  const couponQuery = useQuery({
+    ...inviteQueryOptions,
+    queryKey: [...CODING_PLAN_INVITE_COUPONS_QUERY_KEY, planId],
+    queryFn: () => getInviteCoupons(planId ?? undefined),
+    enabled: couponEligible,
+  })
+  const coupons =
+    couponEligible && couponQuery.isSuccess
+      ? (couponQuery.data.coupons ?? [])
+      : []
+  // 用户主动取消或报价失败后，本次结算不再自动选券。
+  const [couponChoice, setCouponChoice] = useState<
+    number | null | 'auto' | 'failed'
+  >('auto')
+  const selectedCouponId =
+    couponChoice === 'auto'
+      ? (coupons.reduce(
+          (best, item) => (item.face_fen > best.face_fen ? item : best),
+          coupons[0]
+        )?.id ?? null)
+      : (coupons.find((item) => item.id === couponChoice)?.id ?? null)
+  const quote = useQuery({
+    ...inviteQueryOptions,
+    queryKey: [...CODING_PLAN_INVITE_QUOTE_QUERY_KEY, planId, selectedCouponId],
+    queryFn:
+      planId !== null && selectedCouponId !== null
+        ? () =>
+            quoteInviteCoupon({ plan_id: planId, coupon_id: selectedCouponId })
+        : skipToken,
+    enabled: couponEligible && selectedCouponId !== null,
+  })
+  useEffect(() => {
+    if (selectedCouponId !== null && quote.isError) setCouponChoice('failed')
+  }, [selectedCouponId, quote.isError])
+  // 弹窗保持挂载、只切换 plan：请求在途时关闭/改选其它套餐后，迟到的响应不能写进新套餐的
+  // 弹窗（此前会显示 A 套餐的二维码/跳转到 A 的支付页）。
+  const requestSeqRef = useRef(0)
+  useEffect(() => {
+    requestSeqRef.current += 1
+    setPayingMethod(null)
+    setQrPayment(null)
+    setCouponChoice('auto')
+    return () => {
+      requestSeqRef.current += 1
+    }
+  }, [props.open, planId])
   const selfQuery = useQuery({
     queryKey: ['coding-plan-purchase-self'],
     queryFn: getSelf,
@@ -97,7 +180,13 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     () =>
       (topupInfo?.pay_methods ?? []).filter(
         (method) =>
-          !!method?.type && method.type !== 'stripe' && method.type !== 'creem'
+          !!method?.type &&
+          method.type !== 'stripe' &&
+          method.type !== 'creem' &&
+          // Waffo / Waffo Pancake 有各自独立的按钮与下单接口（后端会把 waffo_pancake
+          // 追加进 pay_methods）；留在 Epay 列表会重复展示且误走 Epay 下单接口。
+          method.type !== 'waffo_pancake' &&
+          method.type !== 'waffo'
       ),
     [topupInfo?.pay_methods]
   )
@@ -126,13 +215,18 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     plan.purchased_count >= plan.max_purchase_per_user
 
   const handlePayBalance = async () => {
+    const token = ++requestSeqRef.current
     if (!allowBalancePay) {
       toast.error(t('This plan does not allow balance redemption'))
       return
     }
     setPayingMethod('balance')
     try {
-      const res = await paySubscriptionBalance({ plan_id: plan.id })
+      const res = await paySubscriptionBalance({
+        plan_id: plan.id,
+        expected_price: plan.price_amount,
+      })
+      if (token !== requestSeqRef.current) return
       if (res.success) {
         toast.success(t('Subscription purchased successfully'))
         await props.onPurchased?.()
@@ -141,16 +235,20 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         handleServerError(res, t('Payment request failed'))
       }
     } catch (error) {
-      handleServerError(error, t('Payment request failed'))
+      if (token === requestSeqRef.current) {
+        handleServerError(error, t('Payment request failed'))
+      }
     } finally {
-      setPayingMethod(null)
+      if (token === requestSeqRef.current) setPayingMethod(null)
     }
   }
 
   const handlePayStripe = async () => {
+    const token = ++requestSeqRef.current
     setPayingMethod('stripe')
     try {
       const res = await paySubscriptionStripe({ plan_id: plan.id })
+      if (token !== requestSeqRef.current) return
       if (res.message === 'success' && res.data?.pay_link) {
         window.open(res.data.pay_link, '_blank')
         toast.success(t('Payment page opened'))
@@ -159,16 +257,20 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         handleServerError(res, t('Payment request failed'))
       }
     } catch (error) {
-      handleServerError(error, t('Payment request failed'))
+      if (token === requestSeqRef.current) {
+        handleServerError(error, t('Payment request failed'))
+      }
     } finally {
-      setPayingMethod(null)
+      if (token === requestSeqRef.current) setPayingMethod(null)
     }
   }
 
   const handlePayCreem = async () => {
+    const token = ++requestSeqRef.current
     setPayingMethod('creem')
     try {
       const res = await paySubscriptionCreem({ plan_id: plan.id })
+      if (token !== requestSeqRef.current) return
       if (res.message === 'success' && res.data?.checkout_url) {
         window.open(res.data.checkout_url, '_blank')
         toast.success(t('Payment page opened'))
@@ -177,16 +279,20 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         handleServerError(res, t('Payment request failed'))
       }
     } catch (error) {
-      handleServerError(error, t('Payment request failed'))
+      if (token === requestSeqRef.current) {
+        handleServerError(error, t('Payment request failed'))
+      }
     } finally {
-      setPayingMethod(null)
+      if (token === requestSeqRef.current) setPayingMethod(null)
     }
   }
 
   const handlePayWaffoPancake = async () => {
+    const token = ++requestSeqRef.current
     setPayingMethod('waffo_pancake')
     try {
       const res = await paySubscriptionWaffoPancake({ plan_id: plan.id })
+      if (token !== requestSeqRef.current) return
       if (res.message === 'success' && res.data?.checkout_url) {
         toast.success(t('Redirecting to payment page...'))
         window.location.href = res.data.checkout_url
@@ -194,24 +300,35 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         handleServerError(res, t('Payment request failed'))
       }
     } catch (error) {
-      handleServerError(error, t('Payment request failed'))
+      if (token === requestSeqRef.current) {
+        handleServerError(error, t('Payment request failed'))
+      }
     } finally {
-      setPayingMethod(null)
+      if (token === requestSeqRef.current) setPayingMethod(null)
     }
   }
 
   const handlePayEpay = async (paymentMethod: string) => {
+    const token = ++requestSeqRef.current
     if (!paymentMethod) {
       toast.error(t('Please select a payment method'))
       return
     }
     setPayingMethod(`epay:${paymentMethod}`)
     try {
-      const res = await paySubscriptionEpay({
-        plan_id: plan.id,
-        payment_method: paymentMethod,
-      })
+      const request = { plan_id: plan.id, payment_method: paymentMethod }
+      const res =
+        selectedCouponId !== null && supportsInviteCoupon(paymentMethod)
+          ? await paySubscriptionEpayWithCoupon({
+              ...request,
+              coupon_id: selectedCouponId,
+            })
+          : await paySubscriptionEpay(request)
+      if (token !== requestSeqRef.current) return
       const official = parseOfficialPaymentData(res.data)
+      if (res.message === 'success' && (official || res.url)) {
+        invalidateCodingPlanReaderQueries(queryClient)
+      }
       if (res.message === 'success' && official) {
         if (official.pay_type === 'qr' && official.qr_code) {
           let paymentName = paymentMethod
@@ -256,9 +373,11 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         handleServerError(res, t('Payment request failed'))
       }
     } catch (error) {
-      handleServerError(error, t('Payment request failed'))
+      if (token === requestSeqRef.current) {
+        handleServerError(error, t('Payment request failed'))
+      }
     } finally {
-      setPayingMethod(null)
+      if (token === requestSeqRef.current) setPayingMethod(null)
     }
   }
 
@@ -399,6 +518,62 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           </div>
         )}
 
+        {coupons.length > 0 && (
+          <div className='space-y-2 rounded-lg border p-3 text-sm'>
+            <p className='font-medium'>{t('Use a repeat purchase coupon')}</p>
+            {coupons.map((coupon) => (
+              <Label
+                key={coupon.id}
+                className='flex flex-wrap items-center gap-2 py-1'
+              >
+                <Checkbox
+                  checked={coupon.id === selectedCouponId}
+                  disabled={paying}
+                  onCheckedChange={(checked) =>
+                    setCouponChoice(checked ? coupon.id : null)
+                  }
+                />
+                <span className='tabular-nums'>
+                  {formatInviteFen(-coupon.face_fen)}
+                </span>
+                {coupon.expires_at > 0 && (
+                  <span className='text-muted-foreground text-xs'>
+                    {t('Expires on {{date}}', {
+                      date: formatTimestampToDate(coupon.expires_at),
+                    })}
+                  </span>
+                )}
+              </Label>
+            ))}
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'One coupon per order with Alipay or WeChat Pay only. Balance payments use the full price.'
+              )}
+            </p>
+            {couponChoice === 'failed' && (
+              <p role='status' className='text-destructive text-xs'>
+                {t('The coupon could not be applied. The full price is shown.')}
+              </p>
+            )}
+            {selectedCouponId !== null && quote.isPending && (
+              <p role='status' className='text-muted-foreground text-xs'>
+                {t('Checking the coupon discount…')}
+              </p>
+            )}
+            {selectedCouponId !== null && quote.isSuccess && (
+              <p
+                role='status'
+                className='text-primary flex flex-wrap items-baseline justify-between gap-2 border-t pt-2 font-medium'
+              >
+                {t('Total after coupon')}
+                <strong className='text-lg tabular-nums'>
+                  {formatInviteFen(quote.data.payable_fen)}
+                </strong>
+              </p>
+            )}
+          </div>
+        )}
+
         {hasAnyPayment && (
           <div className='space-y-2'>
             <p className='text-muted-foreground text-xs'>
@@ -413,7 +588,13 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
                     className='min-w-0 justify-start gap-2'
                     aria-label={method.name || method.type}
                     onClick={() => void handlePayEpay(method.type)}
-                    disabled={paying || limitReached}
+                    disabled={
+                      paying ||
+                      limitReached ||
+                      (supportsInviteCoupon(method.type) &&
+                        selectedCouponId !== null &&
+                        !quote.isSuccess)
+                    }
                   >
                     {payingMethod === `epay:${method.type}` ? (
                       <Loader2
@@ -483,6 +664,23 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
               )}
             </div>
           </div>
+        )}
+        {invite?.enabled &&
+          invite.asset === 'coding_quota' &&
+          invite.config && (
+            <Alert>
+              <AlertDescription>
+                {t(
+                  'Invite credits arrive {{days}} days after a qualifying payment. Balance payments and redemption codes do not qualify.',
+                  { days: invite.config.hold_days }
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
+        {invite?.linked && invite.inviter && (
+          <p className='text-muted-foreground text-xs'>
+            {t('Referred by {{name}}', { name: invite.inviter.name })}
+          </p>
         )}
       </div>
 

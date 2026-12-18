@@ -111,3 +111,41 @@ func ValidateEpaySignOption(key, value string) error {
 	}
 	return nil
 }
+
+/* APIDUO:epay-sign-merged:BEGIN */
+// ValidateEpaySignOptionSet 校验一批易支付签名设置的「合并后」状态（批量保存用）。
+//
+// 逐键校验看不到同一批里其它键的新值：一次提交「两个密钥 + 切到 RSA」时，
+// 单键校验按内存里尚未更新的旧密钥会误判缺失。这里以 merged（旧值叠加本批新值）
+// 判断最终状态：RSA 生效时两个密钥都必须可解析；MD5 生效时只校验本批新填的非空密钥。
+func ValidateEpaySignOptionSet(merged map[string]string, updates map[string]string) error {
+	signType := merged[EpaySignTypeOptionKey]
+	if signType != EpaySignTypeMD5 && signType != EpaySignTypeRSA {
+		if _, ok := updates[EpaySignTypeOptionKey]; ok {
+			return common.NewMessage("Epay signature type must be MD5 or RSA")
+		}
+		signType = EpaySignTypeMD5
+	}
+	if signType == EpaySignTypeRSA {
+		if _, err := epay.ParseRSAPrivateKey(merged[EpayMerchantPrivateKeyOptionKey]); err != nil {
+			return common.NewMessage("The Epay merchant private key is missing or invalid")
+		}
+		if _, err := epay.ParseRSAPublicKey(merged[EpayPlatformPublicKeyOptionKey]); err != nil {
+			return common.NewMessage("The Epay platform public key is missing or invalid")
+		}
+		return nil
+	}
+	if value := strings.TrimSpace(updates[EpayMerchantPrivateKeyOptionKey]); value != "" {
+		if _, err := epay.ParseRSAPrivateKey(value); err != nil {
+			return common.NewMessage("The Epay merchant private key is missing or invalid")
+		}
+	}
+	if value := strings.TrimSpace(updates[EpayPlatformPublicKeyOptionKey]); value != "" {
+		if _, err := epay.ParseRSAPublicKey(value); err != nil {
+			return common.NewMessage("The Epay platform public key is missing or invalid")
+		}
+	}
+	return nil
+}
+
+/* APIDUO:epay-sign-merged:END */

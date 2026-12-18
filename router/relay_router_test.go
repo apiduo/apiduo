@@ -156,6 +156,13 @@ func setupRelayRouterTestDB(t *testing.T) {
 	originalMainDatabaseType := common.MainDatabaseType()
 	originalLogDatabaseType := common.LogDatabaseType()
 	originalSQLDSN, hadSQLDSN := os.LookupEnv("SQL_DSN")
+	/* APIDUO:relay-test-db-restore:BEGIN */
+	// 退出时恢复全局 DB 引用：此前 cleanup 只 Close 连接但不还原 model.DB/LOG_DB，
+	// 其后不需要 DB 的路由测试（sk-analytics 等）注册路由时碰到已关闭的全局连接会
+	// 在驱动层 panic，导致整包测试因顺序而失败（单独跑则通过）。
+	previousModelDB := model.DB
+	previousLogDB := model.LOG_DB
+	/* APIDUO:relay-test-db-restore:END */
 
 	common.IsMasterNode = false
 	common.RedisEnabled = false
@@ -170,6 +177,10 @@ func setupRelayRouterTestDB(t *testing.T) {
 		if sqlDB, err := model.DB.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
+		/* APIDUO:relay-test-db-restore:BEGIN */
+		model.DB = previousModelDB
+		model.LOG_DB = previousLogDB
+		/* APIDUO:relay-test-db-restore:END */
 		common.IsMasterNode = originalIsMasterNode
 		common.RedisEnabled = originalRedisEnabled
 		common.SQLitePath = originalSQLitePath

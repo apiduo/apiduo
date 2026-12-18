@@ -354,3 +354,157 @@ export type CodingPlanReadiness = {
     coding_channels: number
   }
 }
+
+export type CodingPlanInviteAsset = 'coding_quota' | 'coupon'
+
+export type CodingPlanInviteRewardStatus =
+  | 'pending'
+  | 'vested'
+  | 'available'
+  | 'reserved'
+  | 'applied'
+  | 'void'
+  | 'expired'
+
+export type CodingPlanInviteReward = {
+  id: number
+  asset: CodingPlanInviteAsset
+  party: 'inviter' | 'invitee'
+  kind: 'grant' | 'clawback'
+  status: CodingPlanInviteRewardStatus
+  face_fen: number
+  quota: number
+  expires_at: number
+  created_at: number
+  applied_at: number
+  reason: string
+  plan_id: number
+  invitee_name?: string
+}
+
+export type CodingPlanInviteConfig = {
+  hold_days: number
+  activation_window_days: number
+  coupon_valid_days: number
+  credit_valid_days: number
+  cap_fen_per_order: number
+  rate_bp_by_plan: Record<string, number>
+  cap_fen_by_plan: Record<string, number>
+  coupon_face_fen_by_plan: Record<string, number>
+  coupon_eligible_plan_ids: number[]
+  inviter_30d_max_grants: number
+  inviter_30d_max_face_fen: number
+  providers: string[]
+}
+
+export type CodingPlanInviteCandidate = {
+  code: string
+  inviter_name: string
+  asset: CodingPlanInviteAsset
+  expires_at: number
+}
+
+export type CodingPlanInviteSelf = {
+  enabled: boolean
+  shadow: boolean
+  asset: CodingPlanInviteAsset
+  code: string
+  linked: boolean
+  inviter: { name: string; bound_at: number } | null
+  candidate: CodingPlanInviteCandidate | null
+  eligible_to_invite: boolean
+  eligible_to_be_invited: boolean
+  ineligible_reason: string
+  stats: {
+    confirmed: number
+    pending: number
+    available: number
+    applied: number
+  }
+  rewards: CodingPlanInviteReward[]
+  config: CodingPlanInviteConfig
+}
+
+export type CodingPlanInviteTouch = {
+  valid: boolean
+  inviter_name?: string
+  asset?: CodingPlanInviteAsset
+}
+
+export type CodingPlanInviteBinding = { linked: true; inviter_name: string }
+
+export type CodingPlanInviteClaim = {
+  applied_count: number
+  applied_quota: number
+  applied_face_fen: number
+}
+
+export type CodingPlanInviteCoupon = {
+  id: number
+  face_fen: number
+  expires_at: number
+  eligible_plan_ids: number[]
+}
+
+export type CodingPlanInviteCoupons = {
+  asset: CodingPlanInviteAsset
+  coupons: CodingPlanInviteCoupon[]
+}
+
+export type CodingPlanInviteQuoteRequest = {
+  plan_id: number
+  coupon_id?: number
+}
+
+export type CodingPlanInviteQuote = {
+  list_fen: number
+  discount_fen: number
+  payable_fen: number
+  coupon_id?: number
+}
+
+export type CodingPlanCouponPaymentRequest = {
+  plan_id: number
+  payment_method: string
+  coupon_id: number
+}
+
+export type CodingPlanCouponPaymentResponse = {
+  success?: boolean
+  message?: string
+  data?: unknown
+  url?: string
+}
+
+export type CodingPlanInviteAdminSettings = CodingPlanInviteConfig & {
+  enabled: boolean
+  shadow: boolean
+  reward_asset: CodingPlanInviteAsset
+  daily_global_face_cap_fen: number
+  monthly_budget_bp: number
+  allow_inviter_ids: number[]
+}
+
+export type CodingPlanInviteAdminReward = Omit<
+  CodingPlanInviteReward,
+  'invitee_name'
+> & {
+  inviter_user_id: number
+  invitee_user_id: number
+  beneficiary_user_id: number
+  source_order_id: number
+  source_trade_no: string
+}
+
+export type CodingPlanInviteRewardFilters = {
+  page: number
+  page_size: number
+  status?: CodingPlanInviteRewardStatus | ''
+  kind?: CodingPlanInviteReward['kind'] | ''
+  asset?: CodingPlanInviteAsset | ''
+}
+
+export type CodingPlanInviteAdminRewards = {
+  items: CodingPlanInviteAdminReward[]
+  total: number
+}

@@ -17,11 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 import { normalizeCodingPlanCurrencySetting } from './lib/currency'
 import type {
   CodingPlanAdminPayload,
+  CodingPlanInviteSelf,
+  CodingPlanInviteTouch,
+  CodingPlanInviteBinding,
+  CodingPlanInviteClaim,
+  CodingPlanInviteCoupons,
+  CodingPlanInviteQuoteRequest,
+  CodingPlanInviteQuote,
+  CodingPlanCouponPaymentRequest,
+  CodingPlanCouponPaymentResponse,
+  CodingPlanInviteAdminSettings,
+  CodingPlanInviteAdminRewards,
+  CodingPlanInviteRewardFilters,
   CodingPlanReadiness,
   CodingPlanCatalogPayload,
   CodingPlanCreatePayload,
@@ -292,4 +307,124 @@ export async function getCodingPlanReadiness(): Promise<CodingPlanReadiness> {
     '/api/apiduo/admin/coding/readiness'
   )
   return requireServerSuccess(res.data).data as CodingPlanReadiness
+}
+
+const invitePath = '/api/apiduo/coding-plan/invite'
+const inviteAdminPath = '/api/apiduo/admin/coding/invite'
+
+function inviteData<T>(response: ApiResponse<T>): T {
+  if (!response?.success || response.data == null) {
+    throw createServerError(response)
+  }
+  return response.data
+}
+
+export async function touchInvite(
+  code: string
+): Promise<CodingPlanInviteTouch> {
+  const res = await api.post<ApiResponse<CodingPlanInviteTouch>>(
+    `${invitePath}/touch`,
+    { code },
+    { skipAuthRefresh: true, skipErrorHandler: true, timeout: 8000 }
+  )
+  return inviteData(res.data)
+}
+
+export async function getInviteSelf(): Promise<CodingPlanInviteSelf> {
+  const res = await api.get<ApiResponse<CodingPlanInviteSelf>>(
+    `${invitePath}/self`,
+    { disableDuplicate: true }
+  )
+  const data = inviteData(res.data)
+  return { ...data, rewards: data.rewards ?? [] }
+}
+
+export async function bindInvite(
+  code: string
+): Promise<CodingPlanInviteBinding> {
+  const res = await api.post<ApiResponse<CodingPlanInviteBinding>>(
+    `${invitePath}/bind`,
+    { code }
+  )
+  return inviteData(res.data)
+}
+
+export async function claimInviteQuota(): Promise<CodingPlanInviteClaim> {
+  const res = await api.post<ApiResponse<CodingPlanInviteClaim>>(
+    `${invitePath}/claim`,
+    {}
+  )
+  return inviteData(res.data)
+}
+
+export async function getInviteCoupons(
+  planId?: number
+): Promise<CodingPlanInviteCoupons> {
+  const res = await api.get<ApiResponse<CodingPlanInviteCoupons>>(
+    `${invitePath}/coupons`,
+    {
+      params: { plan_id: planId },
+      disableDuplicate: true,
+    }
+  )
+  return inviteData(res.data)
+}
+
+export async function quoteInviteCoupon(
+  data: CodingPlanInviteQuoteRequest
+): Promise<CodingPlanInviteQuote> {
+  const res = await api.post<ApiResponse<CodingPlanInviteQuote>>(
+    `${invitePath}/quote`,
+    data,
+    { timeout: 8000 }
+  )
+  return inviteData(res.data)
+}
+
+export async function paySubscriptionEpayWithCoupon(
+  data: CodingPlanCouponPaymentRequest
+): Promise<CodingPlanCouponPaymentResponse> {
+  const res = await api.post<CodingPlanCouponPaymentResponse>(
+    '/api/subscription/epay/pay',
+    data
+  )
+  return {
+    ...res.data,
+    url: res.data.url || (res as unknown as { url?: string }).url,
+  }
+}
+
+export async function getInviteAdminSettings(): Promise<CodingPlanInviteAdminSettings> {
+  const res = await api.get<ApiResponse<CodingPlanInviteAdminSettings>>(
+    `${inviteAdminPath}/settings`,
+    { disableDuplicate: true }
+  )
+  return inviteData(res.data)
+}
+
+export async function updateInviteAdminSettings(
+  data: CodingPlanInviteAdminSettings
+): Promise<CodingPlanInviteAdminSettings> {
+  const res = await api.put<ApiResponse<CodingPlanInviteAdminSettings>>(
+    `${inviteAdminPath}/settings`,
+    data
+  )
+  return inviteData(res.data)
+}
+
+export async function getInviteAdminRewards(
+  params: CodingPlanInviteRewardFilters
+): Promise<CodingPlanInviteAdminRewards> {
+  const res = await api.get<ApiResponse<CodingPlanInviteAdminRewards>>(
+    `${inviteAdminPath}/rewards`,
+    { params, disableDuplicate: true }
+  )
+  return inviteData(res.data)
+}
+
+export async function voidInviteReward(id: number): Promise<{ id: number }> {
+  const res = await api.post<ApiResponse<{ id: number }>>(
+    `${inviteAdminPath}/rewards/${id}/void`
+  )
+  return inviteData(res.data)
 }

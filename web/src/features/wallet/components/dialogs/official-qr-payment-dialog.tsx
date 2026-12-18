@@ -26,10 +26,15 @@ export function OfficialQrPaymentDialog(props: OfficialQrPaymentDialogProps) {
   const [state, setState] = useState<PaymentState>('pending')
   const paidNotifiedRef = useRef(false)
   const onPaidRef = useRef(props.onPaid)
+  const tRef = useRef(t)
 
   useEffect(() => {
     onPaidRef.current = props.onPaid
   }, [props.onPaid])
+
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
 
   useEffect(() => {
     const current = props.payment
@@ -39,6 +44,7 @@ export function OfficialQrPaymentDialog(props: OfficialQrPaymentDialogProps) {
     const tradeNo = current.tradeNo
     const queryStatus = props.queryStatus ?? getPayOrderStatus
     let cancelled = false
+    let timer: number | undefined
     paidNotifiedRef.current = false
     queueMicrotask(() => {
       if (!cancelled) {
@@ -46,44 +52,61 @@ export function OfficialQrPaymentDialog(props: OfficialQrPaymentDialogProps) {
       }
     })
 
-    const poll = async () => {
+    // 返回 true 表示还要继续轮询。终态（success/expired/failed）一律返回 false：
+    // 之前固定 setInterval 在进入终态后仍每 3 秒查一次，弹窗开着就一直打接口，
+    // 且语言切换会因为 effect 依赖 t 重置 paidNotifiedRef 重复弹成功提示。
+    // 下一次调度放在本次请求结束后（串行），慢响应时不会叠请求。
+    const poll = async (): Promise<boolean> => {
       try {
         const response = await queryStatus(tradeNo)
         if (cancelled || !response?.success || !response.data) {
-          return
+          return true
         }
         const status = response.data.status
         if (status === 'success') {
           setState('success')
           if (!paidNotifiedRef.current) {
             paidNotifiedRef.current = true
-            toast.success(t('Payment successful'))
+            toast.success(tRef.current('Payment successful'))
             onPaidRef.current()
           }
-          return
+          return false
         }
         if (status === 'expired') {
           setState('expired')
-          return
+          return false
         }
         if (status === 'failed') {
           setState('failed')
+          return false
         }
+        return true
       } catch {
         // Transient polling errors are ignored; the next tick retries.
+        return true
       }
     }
 
-    void poll()
-    const timer = window.setInterval(() => {
-      void poll()
-    }, 3000)
+    const schedule = () => {
+      if (cancelled) return
+      timer = window.setTimeout(() => {
+        if (cancelled) return
+        void poll().then((keepGoing) => {
+          if (!cancelled && keepGoing) schedule()
+        })
+      }, 3000)
+    }
+    void poll().then((keepGoing) => {
+      if (!cancelled && keepGoing) schedule()
+    })
 
     return () => {
       cancelled = true
-      window.clearInterval(timer)
+      if (timer !== undefined) {
+        window.clearTimeout(timer)
+      }
     }
-  }, [props.payment, props.queryStatus, t])
+  }, [props.payment, props.queryStatus])
 
   if (!props.payment) {
     return null

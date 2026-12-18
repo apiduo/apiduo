@@ -688,35 +688,16 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if req.Enabled != nil {
-		if err := model.SetCodingPlanEnabled(*req.Enabled); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	if req.DisplayName != nil {
-		if err := model.SetCodingPlanDisplayName(*req.DisplayName); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	if req.SiteBranding != nil {
-		if _, err := model.SetCodingPlanSiteBranding(*req.SiteBranding); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	if req.DisplayCurrency != nil {
-		if _, err := model.SetCodingPlanCurrencySetting(*req.DisplayCurrency); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	if req.CommonModelPrefixes != nil {
-		if _, err := model.SetCodingPlanCommonModelPrefixes(*req.CommonModelPrefixes); err != nil {
-			common.ApiError(c, err)
-			return
-		}
+	// 全部字段先校验后在同一事务写入：任何一项非法都不落库，不留下半套设置。
+	if err := model.ApplyCodingPlanSettings(model.CodingPlanSettingsUpdate{
+		Enabled:             req.Enabled,
+		DisplayName:         req.DisplayName,
+		DisplayCurrency:     req.DisplayCurrency,
+		SiteBranding:        req.SiteBranding,
+		CommonModelPrefixes: req.CommonModelPrefixes,
+	}); err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	common.ApiSuccess(c, gin.H{
 		"enabled":               model.IsCodingPlanEnabled(),
@@ -860,6 +841,12 @@ func AdminUpdateCodingPlan(c *gin.Context) {
 	var req updateCodingPlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	// 乐观锁版本必须随每次保存提交：省略 / null 不能变成无条件覆盖，
+	// 否则两个管理员并发编辑（或旧页面保存）会静默覆盖对方的价格/上架状态。
+	if req.CodingVersion == nil {
+		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Coding Plan was modified by another request. Reload and review before saving."), gin.H{"code": "coding_plan_version_conflict"})
 		return
 	}
 
@@ -1173,29 +1160,14 @@ func AdminDeleteCodingPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid ID")
 		return
 	}
-	var plan model.SubscriptionPlan
-	referenced := errors.New("plan referenced")
-	err = model.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&plan, id).Error; err != nil {
-			return err
-		}
-		// 将引用检查放进 DELETE，避免先计数再删除的时间窗口。
-		subs := tx.Model(&model.UserSubscription{}).Select("1").Where("plan_id = ?", id)
-		orders := tx.Model(&model.SubscriptionOrder{}).Select("1").Where("plan_id = ?", id)
-		result := tx.Where("NOT EXISTS (?) AND NOT EXISTS (?)", subs, orders).Delete(&plan)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return referenced
-		}
-		return nil
-	})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	// 删除与下单共用计划行锁（model.DeleteSubscriptionPlanIfUnreferenced）：
+	// 删除先行则下单失败；下单先行则引用检查能看到订单并拒绝删除，避免在途订单失去计划。
+	plan, err := model.DeleteSubscriptionPlanIfUnreferenced(id)
+	if errors.Is(err, model.ErrSubscriptionPlanNotFound) {
 		common.ApiErrorT(c, "Subscription plan not found")
 		return
 	}
-	if errors.Is(err, referenced) {
+	if errors.Is(err, model.ErrSubscriptionPlanReferenced) {
 		common.ApiErrorT(c, "Subscription plan has subscriptions or orders and cannot be deleted")
 		return
 	}

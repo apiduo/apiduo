@@ -144,6 +144,16 @@ func taskIsSubscription(task *model.Task) bool {
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
 	if taskIsSubscription(task) {
+		/* APIDUO:coding-plan-task-settlement:BEGIN */
+		// Coding 订阅：差额同时调整月额度（允许欠账）、窗口占用与 reservation.settled_quota。
+		requestId := ""
+		if task.PrivateData.Execution != nil {
+			requestId = task.PrivateData.Execution.RequestID
+		}
+		if handled, err := model.AdjustCodingPlanTaskSettlement(task.PrivateData.SubscriptionId, requestId, int64(delta)); handled {
+			return err
+		}
+		/* APIDUO:coding-plan-task-settlement:END */
 		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
 	if delta > 0 {
@@ -404,6 +414,10 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	}
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
+	/* APIDUO:coding-plan-task-settlement:BEGIN */
+	// 结算差额日志不是一次新请求：看板按请求数统计时要排除这类行（见 GetCodingPlanUsage）。
+	other.SetPublic("task_billing_adjustment", true)
+	/* APIDUO:coding-plan-task-settlement:END */
 	other.SetPublic("pre_consumed_quota", preConsumedQuota)
 	other.SetPublic("actual_quota", actualQuota)
 	for _, clamp := range clamps {

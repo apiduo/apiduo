@@ -50,14 +50,18 @@ import {
   type CodingPlanTab,
 } from '../lib/console-tab'
 import { useCodingPlanDisplayName } from '../lib/display-name'
+import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
+import { useInviteCapture } from '../lib/invite-capture'
 import { resolveCodingPlanPurchaseContext } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanPublicView,
 } from '../types'
+
 import '../standalone/coding-surface.css'
 import { CodingPlanIntegrationCard } from './coding-plan-integration-guide'
+import { CodingPlanInviteCard } from './coding-plan-invite-card'
 import {
   CodingPlanEmptyState,
   CodingPlanOverview,
@@ -99,6 +103,7 @@ function CodingPlanPayNotice(props: { status: string; displayName: string }) {
 }
 
 export function CodingPlanConsole() {
+  const { capturing } = useInviteCapture()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   // 视觉按门面分流：coding 门面用独立霓虹皮肤（.cs-surface），
@@ -140,12 +145,7 @@ export function CodingPlanConsole() {
     // 立即刷新一次并在 1.5s / 4s 各补刷一次，避免停在旧的状态查询结果上。
     setCodingPlanTab('overview')
     const refresh = () => {
-      void queryClient.invalidateQueries({
-        queryKey: CODING_PLAN_STATUS_QUERY_KEY,
-      })
-      void queryClient.invalidateQueries({
-        queryKey: CODING_PLAN_CATALOG_QUERY_KEY,
-      })
+      invalidateCodingPlanReaderQueries(queryClient)
     }
     refresh()
     const timers = [1500, 4000].map((delay) =>
@@ -163,12 +163,8 @@ export function CodingPlanConsole() {
   }
 
   const refreshAfterPurchase = () => {
-    void queryClient.invalidateQueries({
-      queryKey: CODING_PLAN_STATUS_QUERY_KEY,
-    })
-    void queryClient.invalidateQueries({
-      queryKey: CODING_PLAN_CATALOG_QUERY_KEY,
-    })
+    // 余额购买成功后余额（purchase-self）与用量/令牌也可能变化，统一失效全部读者查询。
+    invalidateCodingPlanReaderQueries(queryClient)
   }
 
   const resetMutation = useMutation({
@@ -306,6 +302,8 @@ export function CodingPlanConsole() {
         )}
 
         {tabBody}
+        {/* 等 touch 写入候选 Cookie 后再挂载邀请卡，不延迟套餐或购买入口。 */}
+        {tab === 'overview' && !capturing && <CodingPlanInviteCard />}
       </>
     )
   }
@@ -314,11 +312,7 @@ export function CodingPlanConsole() {
     <>
       <SectionPageLayout>
         <SectionPageLayout.Title>
-          {neon ? (
-            <span className='cs-title'>{displayName}</span>
-          ) : (
-            displayName
-          )}
+          {neon ? <span className='cs-title'>{displayName}</span> : displayName}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           {current && enabled && plans.length > 0 && tab !== 'plans' ? (
@@ -335,10 +329,7 @@ export function CodingPlanConsole() {
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <div
-            className={cn(
-              'cs-console-root',
-              neon ? 'cs-surface' : 'cs-plain'
-            )}
+            className={cn('cs-console-root', neon ? 'cs-surface' : 'cs-plain')}
           >
             <div ref={contentRef} className='cs-page'>
               {/* 窄屏兜底：桌面端分栏标签在顶部栏（AppHeader / 独立门面顶栏）里。 */}

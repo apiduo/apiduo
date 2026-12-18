@@ -13,4 +13,13 @@ func init() {
 	accessTokenRouteRules["POST /api/announcements"] = accessTokenScopeRule("announcement:write")
 	accessTokenRouteRules["PATCH /api/announcements/:id"] = accessTokenScopeRule("announcement:write")
 	accessTokenRouteRules["DELETE /api/announcements/:id"] = accessTokenScopeRule("announcement:write")
+	// 2026-12-18 公告拆分后的读者接口：RSS 与 TV 大屏匿名可读、feed 与归档登录可读、
+	// 旧公告读取/导入是 RootAuth 运营动作。前四条不带资源 scope（普通读者的 PAT
+	// 也可能读取），后两条沿用 announcement 资源，与上面的管理接口一致。
+	accessTokenRouteRules["GET /api/announcements/rss"] = accessTokenAnyRule
+	accessTokenRouteRules["GET /api/display/announcements"] = accessTokenAnyRule
+	accessTokenRouteRules["GET /api/announcements/feed"] = accessTokenAnyRule
+	accessTokenRouteRules["GET /api/announcements/archive"] = accessTokenAnyRule
+	accessTokenRouteRules["GET /api/announcements/legacy-notice"] = accessTokenScopeRule("announcement:read")
+	accessTokenRouteRules["POST /api/announcements/import-notice"] = accessTokenScopeRule("announcement:write")
 }

@@ -321,17 +321,20 @@ func RechargeOfficial(tradeNo string, expectedProvider string, actualPaymentMeth
 }
 
 // ListPendingOfficialTopUps returns pending top-up orders paid through the
-// official Alipay / WeChat Pay gateways, oldest first, for reconciliation.
-func ListPendingOfficialTopUps(limit int) ([]*TopUp, error) {
+// official Alipay / WeChat Pay gateways, in id order, for reconciliation.
+// afterID（可选）只返回 id 更大的行，供对账游标轮转：否则最早的 20 笔长期
+// 未支付订单会永久占满每轮候选，后面的漏回调订单永远轮不到（饥饿）。
+func ListPendingOfficialTopUps(limit int, afterID ...int) ([]*TopUp, error) {
 	if limit <= 0 {
 		limit = 20
 	}
+	query := DB.Where("status = ? AND payment_provider IN ?", common.TopUpStatusPending,
+		[]string{PaymentProviderAlipay, PaymentProviderWechatPay})
+	if len(afterID) > 0 && afterID[0] > 0 {
+		query = query.Where("id > ?", afterID[0])
+	}
 	var topUps []*TopUp
-	err := DB.Where("status = ? AND payment_provider IN ?", common.TopUpStatusPending,
-		[]string{PaymentProviderAlipay, PaymentProviderWechatPay}).
-		Order("create_time ASC").
-		Limit(limit).
-		Find(&topUps).Error
+	err := query.Order("id ASC").Limit(limit).Find(&topUps).Error
 	if err != nil {
 		return nil, err
 	}

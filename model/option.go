@@ -240,6 +240,14 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	/* APIDUO:option-batch-epay-merged:BEGIN */
+	return validateOptionValueWith(key, value, true)
+}
+
+// validateOptionValueWith 与 validateOptionValue 相同，但 checkEpaySign=false 时跳过易支付签名键的
+// 逐键校验（批量写入已对合并后的最终状态做过一次校验）。
+func validateOptionValueWith(key string, value string, checkEpaySign bool) error {
+	/* APIDUO:option-batch-epay-merged:END */
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
@@ -259,9 +267,13 @@ func validateOptionValue(key string, value string) error {
 		return err
 	}
 	// APIDUO:option-validate:END
-	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
-		return err
+	/* APIDUO:option-batch-epay-merged:BEGIN */
+	if checkEpaySign {
+		if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
+			return err
+		}
 	}
+	/* APIDUO:option-batch-epay-merged:END */
 	if key == "EmailProvider" || key == "ResendApiKey" || key == "ResendFrom" {
 		if key == "EmailProvider" && value != "smtp" && value != "resend" {
 			return common.NewMessage("Email sending method must be SMTP or Resend")
@@ -346,11 +358,46 @@ func UpdateOptionsBulk(values map[string]string) error {
 			return err
 		}
 	}
-	for key, value := range values {
-		if err := validateOptionValue(key, value); err != nil {
+	/* APIDUO:option-batch-epay-merged:BEGIN */
+	// 易支付签名设置可能在同一批里同时改密钥与签名方式：逐键校验读不到本批其它键的新值，
+	// 这里先按合并后的最终状态校验一次，本批包含签名键时下面的逐键循环跳过它们的单键校验。
+	hasEpaySignKeys := false
+	for _, key := range []string{
+		operation_setting.EpaySignTypeOptionKey,
+		operation_setting.EpayMerchantPrivateKeyOptionKey,
+		operation_setting.EpayPlatformPublicKeyOptionKey,
+	} {
+		if _, ok := values[key]; ok {
+			hasEpaySignKeys = true
+			break
+		}
+	}
+	if hasEpaySignKeys {
+		merged := map[string]string{}
+		common.OptionMapRWMutex.RLock()
+		for _, key := range []string{
+			operation_setting.EpaySignTypeOptionKey,
+			operation_setting.EpayMerchantPrivateKeyOptionKey,
+			operation_setting.EpayPlatformPublicKeyOptionKey,
+		} {
+			merged[key] = common.OptionMap[key]
+		}
+		common.OptionMapRWMutex.RUnlock()
+		for key, value := range values {
+			if _, ok := merged[key]; ok {
+				merged[key] = value
+			}
+		}
+		if err := operation_setting.ValidateEpaySignOptionSet(merged, values); err != nil {
 			return err
 		}
 	}
+	for key, value := range values {
+		if err := validateOptionValueWith(key, value, !hasEpaySignKeys); err != nil {
+			return err
+		}
+	}
+	/* APIDUO:option-batch-epay-merged:END */
 	var policySnapshot *RequestPolicySnapshot
 	for key := range values {
 		if IsRequestPolicyOption(key) {

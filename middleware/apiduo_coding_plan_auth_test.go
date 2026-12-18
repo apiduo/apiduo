@@ -111,11 +111,12 @@ func codingPlanAuthEngine() *gin.Engine {
 	engine.Use(TokenAuth())
 	handler := func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"user_id":     c.GetInt("id"),
-			"token_id":    c.GetInt("token_id"),
-			"token_name":  c.GetString("token_name"),
-			"using_group": common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
-			"token_group": common.GetContextKeyString(c, constant.ContextKeyTokenGroup),
+			"user_id":              c.GetInt("id"),
+			"token_id":             c.GetInt("token_id"),
+			"coding_plan_token_id": c.GetInt(model.CodingPlanTokenContextKey),
+			"token_name":           c.GetString("token_name"),
+			"using_group":          common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
+			"token_group":          common.GetContextKeyString(c, constant.ContextKeyTokenGroup),
 		})
 	}
 	engine.POST("/v1/messages", handler)
@@ -173,7 +174,9 @@ func TestCodingPlanTokenAuthAcceptsValidToken(t *testing.T) {
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
 		assert.EqualValues(t, fixture.user.Id, body["user_id"])
-		assert.EqualValues(t, fixture.token.Id, body["token_id"])
+		// 通用 token_id 不携带 Coding 令牌 id：两张表同号会串扣普通令牌、串读日志。
+		assert.EqualValues(t, 0, body["token_id"])
+		assert.EqualValues(t, fixture.token.Id, body["coding_plan_token_id"])
 		assert.Equal(t, "Laptop", body["token_name"])
 		assert.Equal(t, "coding", body["using_group"])
 		assert.Equal(t, "coding", body["token_group"])

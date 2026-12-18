@@ -24,6 +24,16 @@ var (
 	officialPaymentReconcileRunning atomic.Bool
 )
 
+// 对账游标：每轮从上一轮最后一个 id 之后取批，到尾部绕回。
+// 固定按 create_time 取最老 20 条的旧实现里，长期未支付的订单（例如支付宝 WAP
+// 链接没打开、查单永远返回 TRADE_NOT_EXIST）不会改变状态，会永久占满候选集，
+// 后面真正漏回调的订单永远轮不到自动补单。
+var officialReconcileCursors = struct {
+	sync.Mutex
+	topUpID        int
+	subscriptionID int
+}{}
+
 // StartOfficialPaymentReconcileTask periodically queries the official Alipay /
 // WeChat Pay gateways for pending orders so a missed callback still settles and
 // a gateway-closed order is expired.
@@ -53,14 +63,34 @@ func ReconcileOfficialTopUps(ctx context.Context) {
 
 	reconcilePendingOfficialTopUps(ctx)
 	reconcilePendingOfficialSubscriptionOrders(ctx)
+	ReconcileInviteCouponReservations(ctx)
 }
 
 func reconcilePendingOfficialTopUps(ctx context.Context) {
-	topUps, err := model.ListPendingOfficialTopUps(officialPaymentReconcileBatchSize)
+	officialReconcileCursors.Lock()
+	cursor := officialReconcileCursors.topUpID
+	officialReconcileCursors.Unlock()
+	topUps, err := model.ListPendingOfficialTopUps(officialPaymentReconcileBatchSize, cursor)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("official payment reconcile failed to list pending orders: %v", err))
 		return
 	}
+	if len(topUps) == 0 && cursor > 0 {
+		// 已扫到尾部：下一轮从头开始。
+		cursor = 0
+		topUps, err = model.ListPendingOfficialTopUps(officialPaymentReconcileBatchSize)
+		if err != nil {
+			logger.LogWarn(ctx, common.LogText("official payment reconcile failed to list pending orders: %v", err))
+			return
+		}
+	}
+	nextCursor := 0
+	if len(topUps) > 0 {
+		nextCursor = topUps[len(topUps)-1].Id
+	}
+	officialReconcileCursors.Lock()
+	officialReconcileCursors.topUpID = nextCursor
+	officialReconcileCursors.Unlock()
 	now := time.Now()
 	for _, topUp := range topUps {
 		if now.Sub(time.Unix(topUp.CreateTime, 0)) < officialPaymentMinPendingAge {
@@ -73,11 +103,29 @@ func reconcilePendingOfficialTopUps(ctx context.Context) {
 }
 
 func reconcilePendingOfficialSubscriptionOrders(ctx context.Context) {
-	orders, err := model.ListPendingOfficialSubscriptionOrders(officialPaymentReconcileBatchSize)
+	officialReconcileCursors.Lock()
+	cursor := officialReconcileCursors.subscriptionID
+	officialReconcileCursors.Unlock()
+	orders, err := model.ListPendingOfficialSubscriptionOrders(officialPaymentReconcileBatchSize, cursor)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("official payment reconcile failed to list pending subscription orders: %v", err))
 		return
 	}
+	if len(orders) == 0 && cursor > 0 {
+		cursor = 0
+		orders, err = model.ListPendingOfficialSubscriptionOrders(officialPaymentReconcileBatchSize)
+		if err != nil {
+			logger.LogWarn(ctx, common.LogText("official payment reconcile failed to list pending subscription orders: %v", err))
+			return
+		}
+	}
+	nextCursor := 0
+	if len(orders) > 0 {
+		nextCursor = orders[len(orders)-1].Id
+	}
+	officialReconcileCursors.Lock()
+	officialReconcileCursors.subscriptionID = nextCursor
+	officialReconcileCursors.Unlock()
 	now := time.Now()
 	for _, order := range orders {
 		if now.Sub(time.Unix(order.CreateTime, 0)) < officialPaymentMinPendingAge {

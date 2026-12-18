@@ -782,6 +782,9 @@ func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) er
 /* APIDUO:task-lifecycle:BEGIN */
 func (t *Task) RefundFunding(ctx context.Context) error {
 	var walletCredit int
+	/* APIDUO:coding-plan-task-refund:BEGIN */
+	var codingRefund codingPlanTaskRefund
+	/* APIDUO:coding-plan-task-refund:END */
 	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
 		if task.PrivateData.FundingRefunded {
 			return nil
@@ -798,6 +801,12 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 			if err := tx.Model(&sub).Select("amount_used", "updated_at").Updates(&sub).Error; err != nil {
 				return err
 			}
+			/* APIDUO:coding-plan-task-refund:BEGIN */
+			// Coding 订阅的失败退款同步 reservation 的 settled_quota，窗口占用在事务提交后释放。
+			if err := captureCodingPlanTaskRefund(tx, task, &sub, &codingRefund); err != nil {
+				return err
+			}
+			/* APIDUO:coding-plan-task-refund:END */
 		} else {
 			if err := common.ValidateWalletQuota(task.Quota); err != nil {
 				return err
@@ -816,6 +825,9 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 		return nil
 	})
 	if err == nil {
+		/* APIDUO:coding-plan-task-refund:BEGIN */
+		releaseCodingPlanTaskRefundWindows(&codingRefund)
+		/* APIDUO:coding-plan-task-refund:END */
 		syncCreditUserQuotaCache(t.UserId, walletCredit, "task refund")
 	}
 	return err

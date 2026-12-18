@@ -9,6 +9,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 // Coding Plan 总开关在 options 表里的键。
@@ -97,15 +100,19 @@ func NormalizeCodingPlanCurrencySetting(in CodingPlanCurrencySetting) (CodingPla
 
 // GetCodingPlanCurrencySetting 读取独立页面展示币种；未配置或脏数据回落跟随站点。
 func GetCodingPlanCurrencySetting() CodingPlanCurrencySetting {
-	if DB == nil {
+	return getCodingPlanCurrencySettingTx(DB)
+}
+
+func getCodingPlanCurrencySettingTx(tx *gorm.DB) CodingPlanCurrencySetting {
+	if tx == nil {
 		return DefaultCodingPlanCurrencySetting()
 	}
-	value, found, err := GetOptionRaw(CodingPlanCurrencyOptionKey)
+	value, found, err := getOptionRawTx(tx, CodingPlanCurrencyOptionKey)
 	if err != nil || !found || strings.TrimSpace(value) == "" {
 		return DefaultCodingPlanCurrencySetting()
 	}
 	var parsed CodingPlanCurrencySetting
-	if err := json.Unmarshal([]byte(value), &parsed); err != nil {
+	if err := common.Unmarshal([]byte(value), &parsed); err != nil {
 		return DefaultCodingPlanCurrencySetting()
 	}
 	normalized, err := NormalizeCodingPlanCurrencySetting(parsed)
@@ -129,6 +136,49 @@ func SetCodingPlanCurrencySetting(setting CodingPlanCurrencySetting) (CodingPlan
 		return CodingPlanCurrencySetting{}, err
 	}
 	return normalized, nil
+}
+
+// CodingPlanCNYCharge 返回以人民币结算的支付渠道（官方支付宝/微信直连、易支付）对套餐应收的人民币金额。
+//
+// 套餐价（price_amount）以 USD 记账，页面按 Coding Plan 展示币种渲染：CNY 模式下看到的
+// 是 ¥(price_amount × 展示汇率)，rate 为 0 表示沿用站点 USD 汇率；其它展示币种（USD、
+// CUSTOM，或 inherit 解析为非 CNY）下页面报价不是人民币，人民币渠道再按 price_amount
+// 直接当人民币收款会与页面报价不一致，这里直接拒绝。
+func CodingPlanCNYCharge(plan *SubscriptionPlan) (decimal.Decimal, error) {
+	return codingPlanCNYChargeTx(DB, plan)
+}
+
+func codingPlanCNYChargeTx(tx *gorm.DB, plan *SubscriptionPlan) (decimal.Decimal, error) {
+	if plan == nil {
+		return decimal.Zero, common.NewMessage("Subscription plan not found")
+	}
+	rate, ok := codingPlanCNYSettlementRate(getCodingPlanCurrencySettingTx(tx))
+	if !ok {
+		return decimal.Zero, common.NewMessage("CNY payment channels require the Coding Plan display currency to be CNY. Update the display currency in the Coding Plan settings and try again.")
+	}
+	return decimal.NewFromFloat(plan.PriceAmount).Mul(rate).Round(2), nil
+}
+
+func codingPlanCNYSettlementRate(setting CodingPlanCurrencySetting) (decimal.Decimal, bool) {
+	var rate float64
+	switch setting.Mode {
+	case CodingPlanCurrencyCNY:
+		rate = setting.Rate
+		if rate <= 0 {
+			rate = operation_setting.USDExchangeRate
+		}
+	case CodingPlanCurrencyInherit:
+		if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeCNY {
+			return decimal.Zero, false
+		}
+		rate = operation_setting.USDExchangeRate
+	default:
+		return decimal.Zero, false
+	}
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || rate > CodingPlanCurrencyMaxRate {
+		return decimal.Zero, false
+	}
+	return decimal.NewFromFloat(rate), true
 }
 
 // 专用令牌状态。
@@ -191,11 +241,15 @@ type CodingPlanReservation struct {
 
 // IsCodingPlanEnabled 读取全局开关；从未写入过按关闭处理（关闭态与改造前等价）。
 func IsCodingPlanEnabled() bool {
+	return isCodingPlanEnabledTx(DB)
+}
+
+func isCodingPlanEnabledTx(tx *gorm.DB) bool {
 	// 单元测试或极早期调用可能尚未初始化数据库：回落关闭，不 panic。
-	if DB == nil {
+	if tx == nil {
 		return false
 	}
-	value, found, err := GetOptionRaw(CodingPlanSwitchOptionKey)
+	value, found, err := getOptionRawTx(tx, CodingPlanSwitchOptionKey)
 	if err != nil || !found {
 		return false
 	}
@@ -224,14 +278,23 @@ func GetCodingPlanDisplayName() string {
 	return name
 }
 
-// SetCodingPlanDisplayName 写入对外显示名（1..40 个字符，去首尾空白）。
-func SetCodingPlanDisplayName(name string) error {
+// NormalizeCodingPlanDisplayName 校验并规范化对外显示名（1..40 个字符，去首尾空白）。
+func NormalizeCodingPlanDisplayName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return errors.New("Display name cannot be empty")
+		return "", errors.New("Display name cannot be empty")
 	}
 	if len([]rune(name)) > CodingPlanDisplayNameMaxLength {
-		return errors.New("Display name must be 40 characters or fewer")
+		return "", errors.New("Display name must be 40 characters or fewer")
+	}
+	return name, nil
+}
+
+// SetCodingPlanDisplayName 写入对外显示名（1..40 个字符，去首尾空白）。
+func SetCodingPlanDisplayName(name string) error {
+	name, err := NormalizeCodingPlanDisplayName(name)
+	if err != nil {
+		return err
 	}
 	return SetOptionRaw(CodingPlanDisplayNameOptionKey, name)
 }
@@ -280,13 +343,17 @@ func (s *UserSubscription) CodingResetRemaining() int {
 // 管理端保存校验与购买入口防脏数据共用这一份口径（底层仍是 codingplan.Validate）。
 // 协议由网关路径决定，校验固定使用网关协议全集，不再读套餐上历史遗留的协议列。
 func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
+	return validateCodingPlanConfigTx(DB, plan)
+}
+
+func validateCodingPlanConfigTx(tx *gorm.DB, plan *SubscriptionPlan) error {
 	if plan == nil {
 		return errors.New("Coding Plan is not on sale right now.")
 	}
 	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
 		Enabled:            plan.CodingEnabled,
 		Protocols:          codingplan.AllProtocols,
-		ModelPrefixes:      EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes)),
+		ModelPrefixes:      MergeCodingModelPrefixes(getCodingPlanCommonModelPrefixesTx(tx), DecodeCodingStringList(plan.CodingModelPrefixes)),
 		Window5hQuota:      plan.CodingWindow5hQuota,
 		WindowWeekQuota:    plan.CodingWindowWeekQuota,
 		WindowShortSeconds: plan.CodingWindowShortSeconds,
@@ -566,10 +633,14 @@ func NormalizeCodingPlanCommonModelPrefixes(values []string) ([]string, error) {
 
 // GetCodingPlanCommonModelPrefixes 读取通用模型前缀；未配置或脏数据回落空列表。
 func GetCodingPlanCommonModelPrefixes() []string {
-	if DB == nil {
+	return getCodingPlanCommonModelPrefixesTx(DB)
+}
+
+func getCodingPlanCommonModelPrefixesTx(tx *gorm.DB) []string {
+	if tx == nil {
 		return []string{}
 	}
-	value, found, err := GetOptionRaw(CodingPlanCommonModelPrefixesOptionKey)
+	value, found, err := getOptionRawTx(tx, CodingPlanCommonModelPrefixesOptionKey)
 	if err != nil || !found || strings.TrimSpace(value) == "" {
 		return []string{}
 	}

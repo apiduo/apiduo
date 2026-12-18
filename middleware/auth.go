@@ -795,16 +795,29 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 
 	userCache.WriteContext(c)
 	c.Set("id", token.UserId)
-	c.Set("token_id", token.Id)
+	/* APIDUO:coding-plan-auth-scope:BEGIN */
+	// Coding Plan 令牌与普通 API 令牌是两张表（coding_plan_tokens / tokens），
+	// 主键同从 1 开始。把 coding 令牌 id 写进通用 token_id 会让同号普通令牌被
+	// 串扣额度（TryReserve/DecreaseTokenQuota）、日志写入同号 token_id（/api/log/token
+	// 按 token_id 查全表无 user 过滤 → 跨用户读日志）。通用链路看到 token_id=0
+	// 按「无普通令牌」处理；coding 令牌自身 id 只走 CodingPlanTokenContextKey。
+	c.Set("token_id", 0)
 	c.Set("token_name", token.Name)
 	c.Set("token_unlimited_quota", true)
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, "coding")
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, "coding")
 	c.Set(model.CodingPlanTokenContextKey, token.Id)
 	c.Set(model.CodingPlanSubscriptionContextKey, subscription)
-	if err := model.CodingPlanTokenLastUsed(token.Id, common.GetTimestamp()); err != nil {
-		common.SysLog(common.LogText("Coding Plan token %d last-used update failed: %s", token.Id, err.Error()))
+	// last_used_at 按 60 秒节流，但节流条件必须先在本进程内用 SELECT 已返回的
+	// token.LastUsedAt 判断：无脑发 UPDATE 会让每条请求都多一次数据库往返（即使
+	// 0 行命中）。与 SQL 的条件一致：last_used_at <= now-60 或时钟回拨 > now+60。
+	lastUsedNow := common.GetTimestamp()
+	if token.LastUsedAt <= lastUsedNow-60 || token.LastUsedAt > lastUsedNow+60 {
+		if err := model.CodingPlanTokenLastUsed(token.Id, lastUsedNow); err != nil {
+			common.SysLog(common.LogText("Coding Plan token %d last-used update failed: %s", token.Id, err.Error()))
+		}
 	}
+	/* APIDUO:coding-plan-auth-scope:END */
 	c.Next()
 }
 

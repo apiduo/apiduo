@@ -37,6 +37,10 @@ func setupCodingPurchaseAPIWithDialect(t *testing.T, kind, dsn string) *gin.Engi
 		&model.Option{},
 		&model.User{},
 		&model.CodingPlanToken{},
+		&model.ApiduoInviteCode{},
+		&model.ApiduoInviteBinding{},
+		&model.ApiduoInvitePurchaseClaim{},
+		&model.ApiduoInviteReward{},
 	))
 
 	paymentSetting := operation_setting.GetPaymentSetting()

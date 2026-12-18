@@ -32,20 +32,20 @@ func wechatNotificationMatchesMerchant(notification *service.OfficialPaymentNoti
 func WechatPayNotify(c *gin.Context) {
 	ctx := c.Request.Context()
 	if !isWechatOfficialTopUpEnabled() {
-		logger.LogWarn(ctx, common.LogText("WeChat Pay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("WeChat Pay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeWechatNotifyFailure(c, http.StatusServiceUnavailable, "wechat pay is not configured")
 		return
 	}
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		logger.LogError(ctx, common.LogText("WeChat Pay webhook failed to read request body path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+		logger.LogError(ctx, common.LogText("WeChat Pay webhook failed to read request body path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), err.Error()))
 		writeWechatNotifyFailure(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	notification, err := service.ParseWechatNotification(ctx, body, c.Request.Header)
 	if err != nil {
-		logger.LogWarn(ctx, common.LogText("WeChat Pay webhook signature verification failed path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+		logger.LogWarn(ctx, common.LogText("WeChat Pay webhook signature verification failed path=%q client_ip=%s error_type=%T", c.Request.URL.Path, c.ClientIP(), err))
 		writeWechatNotifyFailure(c, http.StatusUnauthorized, "signature verification failed")
 		return
 	}

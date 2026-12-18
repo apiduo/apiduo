@@ -206,6 +206,25 @@ func zeroCodingPlanUsageSeries(startDay int64, days int) []CodingPlanUsageDay {
 	return series
 }
 
+// 异步任务终态差额/退款日志（RecalculateTaskQuota 写入的补差行）带
+// other.task_billing_adjustment 标记。它们不是一次新的调用请求：
+//   - 请求次数只统计原始消费行（Consume 类型且不带标记）；
+//   - 已消耗额度按消费行减退款行（type=LogTypeRefund）计算净额，
+//     失败任务全额退款后净消费为 0，正/负差额也并入原请求；
+//   - 最近调用同样只列原始消费行，避免补差行被当成新请求。
+const (
+	codingPlanUsageAdjustmentPattern = `%"task_billing_adjustment":true%`
+)
+
+var (
+	codingPlanUsageRequestsExpr = fmt.Sprintf(
+		"SUM(CASE WHEN type = %d AND COALESCE(other, '') NOT LIKE '%s' THEN 1 ELSE 0 END)",
+		LogTypeConsume, codingPlanUsageAdjustmentPattern)
+	codingPlanUsageConsumedExpr = fmt.Sprintf(
+		"COALESCE(SUM(CASE WHEN type = %d THEN quota ELSE -quota END), 0)",
+		LogTypeConsume)
+)
+
 func queryCodingPlanUsageRows(ctx context.Context, userID int, startTime, endTime, offsetSeconds int64) ([]codingPlanUsageAggRow, []codingPlanUsageAggRow, []codingPlanUsageRecentRow, error) {
 	if LOG_DB == nil {
 		return nil, nil, nil, fmt.Errorf("log database is not initialized")
@@ -217,13 +236,13 @@ func queryCodingPlanUsageRows(ctx context.Context, userID int, startTime, endTim
 	dayExpr := fmt.Sprintf("FLOOR((created_at + ?) / %d) as day_index", secondsPerDay)
 	base := func() *gorm.DB {
 		return LOG_DB.WithContext(ctx).Table(logQueryTable()).
-			Where("user_id = ? AND type = ? AND "+logGroupCol+" = ? AND created_at >= ? AND created_at < ?",
-				userID, LogTypeConsume, CodingPlanLogGroup, startTime, endTime)
+			Where("user_id = ? AND type IN ? AND "+logGroupCol+" = ? AND created_at >= ? AND created_at < ?",
+				userID, []int{LogTypeConsume, LogTypeRefund}, CodingPlanLogGroup, startTime, endTime)
 	}
 
 	var dayRows []codingPlanUsageAggRow
 	dayQuery := base().
-		Select(dayExpr+", count(*) as requests, COALESCE(sum(prompt_tokens), 0) as prompt_tokens, COALESCE(sum(completion_tokens), 0) as completion_tokens, COALESCE(sum(quota), 0) as consumed", offsetSeconds).
+		Select(dayExpr+", "+codingPlanUsageRequestsExpr+" as requests, COALESCE(sum(prompt_tokens), 0) as prompt_tokens, COALESCE(sum(completion_tokens), 0) as completion_tokens, "+codingPlanUsageConsumedExpr+" as consumed", offsetSeconds).
 		Group("day_index").
 		Order("day_index")
 	if err := dayQuery.Scan(&dayRows).Error; err != nil {
@@ -232,7 +251,7 @@ func queryCodingPlanUsageRows(ctx context.Context, userID int, startTime, endTim
 
 	var modelRows []codingPlanUsageAggRow
 	modelQuery := base().
-		Select("model_name as model, count(*) as requests, COALESCE(sum(prompt_tokens), 0) as prompt_tokens, COALESCE(sum(completion_tokens), 0) as completion_tokens, COALESCE(sum(quota), 0) as consumed").
+		Select("model_name as model, " + codingPlanUsageRequestsExpr + " as requests, COALESCE(sum(prompt_tokens), 0) as prompt_tokens, COALESCE(sum(completion_tokens), 0) as completion_tokens, " + codingPlanUsageConsumedExpr + " as consumed").
 		Group("model_name").
 		Order("consumed desc, requests desc").
 		Limit(codingPlanUsageModelLimit)
@@ -242,6 +261,7 @@ func queryCodingPlanUsageRows(ctx context.Context, userID int, startTime, endTim
 
 	var recentRows []codingPlanUsageRecentRow
 	recentQuery := base().
+		Where("type = ? AND COALESCE(other, '') NOT LIKE ?", LogTypeConsume, codingPlanUsageAdjustmentPattern).
 		Select("created_at, model_name, token_name, COALESCE(prompt_tokens, 0) as prompt_tokens, COALESCE(completion_tokens, 0) as completion_tokens, COALESCE(quota, 0) as quota, COALESCE(use_time_ms, 0) as use_time_ms, COALESCE(use_time, 0) as use_time").
 		Order("created_at desc, id desc").
 		Limit(codingPlanUsageRecentLimit)
@@ -256,21 +276,23 @@ func queryCodingPlanUsageRows(ctx context.Context, userID int, startTime, endTim
 func queryCodingPlanUsageRowsClickHouse(ctx context.Context, userID int, startTime, endTime, offsetSeconds int64) ([]codingPlanUsageAggRow, []codingPlanUsageAggRow, []codingPlanUsageRecentRow, error) {
 	conn := LOG_DB.WithContext(ctx)
 	table := logQueryTable()
-	where := "WHERE user_id = ? AND type = ? AND " + logGroupCol + " = ? AND created_at >= ? AND created_at < ?"
-	filterArgs := []any{userID, LogTypeConsume, CodingPlanLogGroup, startTime, endTime}
+	where := "WHERE user_id = ? AND type IN (?, ?) AND " + logGroupCol + " = ? AND created_at >= ? AND created_at < ?"
+	filterArgs := []any{userID, LogTypeConsume, LogTypeRefund, CodingPlanLogGroup, startTime, endTime}
+	requestsExpr := fmt.Sprintf("countIf(type = %d AND NOT like(other, '%s'))", LogTypeConsume, codingPlanUsageAdjustmentPattern)
+	consumedExpr := fmt.Sprintf("sumIf(quota, type = %d) - sumIf(quota, type = %d)", LogTypeConsume, LogTypeRefund)
 
 	var dayRows []codingPlanUsageAggRow
 	daySQL := fmt.Sprintf(`
 		SELECT intDiv(created_at + ?, %d) AS day_index,
-		       count(*) AS requests,
+		       %s AS requests,
 		       sum(prompt_tokens) AS prompt_tokens,
 		       sum(completion_tokens) AS completion_tokens,
-		       sum(quota) AS consumed
+		       %s AS consumed
 		FROM %s
 		%s
 		GROUP BY day_index
 		ORDER BY day_index
-	`, secondsPerDay, table, where)
+	`, secondsPerDay, requestsExpr, consumedExpr, table, where)
 	if err := conn.Raw(daySQL, append([]any{offsetSeconds}, filterArgs...)...).Scan(&dayRows).Error; err != nil {
 		return nil, nil, nil, err
 	}
@@ -278,16 +300,16 @@ func queryCodingPlanUsageRowsClickHouse(ctx context.Context, userID int, startTi
 	var modelRows []codingPlanUsageAggRow
 	modelSQL := fmt.Sprintf(`
 		SELECT model_name AS model,
-		       count(*) AS requests,
+		       %s AS requests,
 		       sum(prompt_tokens) AS prompt_tokens,
 		       sum(completion_tokens) AS completion_tokens,
-		       sum(quota) AS consumed
+		       %s AS consumed
 		FROM %s
 		%s
 		GROUP BY model_name
 		ORDER BY consumed DESC, requests DESC
 		LIMIT %d
-	`, table, where, codingPlanUsageModelLimit)
+	`, requestsExpr, consumedExpr, table, where, codingPlanUsageModelLimit)
 	if err := conn.Raw(modelSQL, filterArgs...).Scan(&modelRows).Error; err != nil {
 		return nil, nil, nil, err
 	}
@@ -297,10 +319,10 @@ func queryCodingPlanUsageRowsClickHouse(ctx context.Context, userID int, startTi
 		SELECT created_at, model_name, token_name,
 		       prompt_tokens, completion_tokens, quota, use_time_ms, use_time
 		FROM %s
-		%s
+		%s AND type = %d AND NOT like(other, '%s')
 		ORDER BY created_at DESC, request_id DESC
 		LIMIT %d
-	`, table, where, codingPlanUsageRecentLimit)
+	`, table, where, LogTypeConsume, codingPlanUsageAdjustmentPattern, codingPlanUsageRecentLimit)
 	if err := conn.Raw(recentSQL, filterArgs...).Scan(&recentRows).Error; err != nil {
 		return nil, nil, nil, err
 	}

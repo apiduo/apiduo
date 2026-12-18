@@ -497,7 +497,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if _, isCodingToken := c.Get(model.CodingPlanTokenContextKey); isCodingToken {
 			if sf, ok := session.funding.(*SubscriptionFunding); ok {
 				sf.coding = true
-				sf.tokenId = relayInfo.TokenId
+				// 通用 token_id 对 Coding 令牌固定为 0（两张表的 id 会撞号），
+				// reservation 记录归属用自己的 CodingPlanTokenContextKey。
+				sf.tokenId = c.GetInt(model.CodingPlanTokenContextKey)
 				if raw, ok := c.Get(model.CodingPlanSubscriptionContextKey); ok {
 					if sub, ok := raw.(*model.UserSubscription); ok && sub != nil {
 						sf.boundSubscriptionId = sub.Id

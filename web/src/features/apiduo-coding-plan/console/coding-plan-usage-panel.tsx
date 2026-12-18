@@ -424,6 +424,8 @@ export function CodingPlanUsagePanel(props: {
     queryKey: [...CODING_PLAN_USAGE_QUERY_KEY, days, tzOffsetMinutes],
     queryFn: () => getCodingPlanUsage(days, tzOffsetMinutes),
     placeholderData: (previous) => previous,
+    // 面板自带内联失败态与重试，接口 500 不应跳到全局错误页。
+    meta: { errorPage: false, errorToast: false },
   })
   const data = usageQuery.data
 

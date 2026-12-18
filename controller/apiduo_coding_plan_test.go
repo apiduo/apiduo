@@ -86,6 +86,46 @@ func asTestUser(handler gin.HandlerFunc) gin.HandlerFunc {
 }
 
 func codingPlanRequest(engine *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+	return codingPlanRequestRaw(engine, method, path, codingPlanBodyWithCurrentVersion(method, path, body))
+}
+
+// 管理端配置页每次保存都会带上读取时的 coding_version；调用管理端更新接口的测试请求
+// 默认补上当前计划版本，只有专门验证「缺失/陈旧版本」的用例直接调用 codingPlanRequestRaw。
+func codingPlanBodyWithCurrentVersion(method, path string, body any) any {
+	if method != http.MethodPut || !strings.HasPrefix(path, "/plans/") {
+		return body
+	}
+	var fields map[string]any
+	switch typed := body.(type) {
+	case map[string]any:
+		fields = typed
+	case gin.H:
+		fields = map[string]any(typed)
+	default:
+		return body
+	}
+	if _, explicit := fields["coding_version"]; explicit {
+		return body
+	}
+	idText, _, _ := strings.Cut(strings.TrimPrefix(path, "/plans/"), "/")
+	id, err := strconv.Atoi(idText)
+	if err != nil || id <= 0 || model.DB == nil {
+		return body
+	}
+	var plan model.SubscriptionPlan
+	version := ""
+	if err := model.DB.Select("coding_version").Where("id = ?", id).First(&plan).Error; err == nil {
+		version = plan.CodingVersion
+	}
+	copied := make(map[string]any, len(fields)+1)
+	for key, value := range fields {
+		copied[key] = value
+	}
+	copied["coding_version"] = version
+	return copied
+}
+
+func codingPlanRequestRaw(engine *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
 	var reader *bytes.Reader
 	if body == nil {
 		reader = bytes.NewReader(nil)
@@ -1796,9 +1836,10 @@ func TestAdminUpdateCodingPlanVersion(t *testing.T) {
 				{"title": "Omitted"},
 				{"title": "Null", "coding_version": nil},
 			} {
-				envelope = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, path, body))
-				require.True(t, envelope.Success, envelope.Message)
-				assert.Equal(t, body["title"], reloadCodingPlan(t, plan.Id).Title)
+				envelope = decodeCodingPlanEnvelope(t, codingPlanRequestRaw(engine, http.MethodPut, path, body))
+				assert.False(t, envelope.Success, "缺少版本号的保存必须拒绝")
+				assert.Equal(t, "coding_plan_version_conflict", envelope.Code)
+				assert.Equal(t, current, reloadCodingPlan(t, plan.Id), "省略或 null 版本号不得写回")
 			}
 		})
 	}

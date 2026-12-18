@@ -34,6 +34,8 @@ export const apiduoAppearanceQueryOptions = {
   queryFn: getApiduoAppearance,
   staleTime: 5 * 60 * 1000,
   retry: 1,
+  // 外观接口是辅助数据（失败回落 classic），不应把 500 升级成全局错误页把登录页/控制台整页拦住。
+  meta: { errorPage: false, errorToast: false },
 }
 
 /**

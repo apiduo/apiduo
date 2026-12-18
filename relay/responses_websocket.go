@@ -1065,6 +1065,13 @@ func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPI
 // pinned to a channel: the check is stricter there on purpose, because a
 // persistent connection keeps serving the model after the pin was resolved.
 func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPIError {
+	// APIDUO:coding-plan-ws-model-gate:BEGIN
+	// Coding 令牌不设置 TokenModelLimitEnabled，必须单独过订阅快照的模型白名单，
+	// 否则 WebSocket 连接可请求 coding 组内未购买的模型。
+	if apiErr := middleware.CodingPlanModelAccessError(c, modelName); apiErr != nil {
+		return apiErr
+	}
+	// APIDUO:coding-plan-ws-model-gate:END
 	if !common.GetContextKeyBool(c, appconstant.ContextKeyTokenModelLimitEnabled) {
 		return nil
 	}

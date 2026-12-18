@@ -8,6 +8,7 @@ set -uo pipefail
 APP=apiduo-cn
 MYSQL=apiduo-cn-mysql
 CH=apiduo-cn-clickhouse
+REDIS=apiduo-cn-redis
 PORT=39047
 BACKUP_ROOT=/www/backup/apiduo-cn
 SPOOL_DIR=/www/data/apiduo-cn/data/log_spool/apiduo-cn
@@ -89,7 +90,7 @@ PY
 fi
 
 echo "== 1. 容器 =="
-for c in $APP $MYSQL $CH; do
+for c in $APP $MYSQL $CH $REDIS; do
     st="$(docker inspect -f '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null)"
     [ -z "$st" ] && { bad "$c 不存在"; continue; }
     case "$st" in
@@ -196,7 +197,9 @@ for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log
     seen = True
     with handle:
         for line in handle:
-            m = re.search(r'\[(\d+/\w+/\d+:\d+:\d+:\d+) \+0800\] "POST (/v1/\S*)"', line)
+            # nginx 请求行是 `"POST /v1/chat/completions HTTP/1.1"`：路径后面还有
+            # HTTP 版本，正则原本要求路径后紧跟双引号导致所有真实转发行都匹配不上。
+            m = re.search(r'\[(\d+/\w+/\d+:\d+:\d+:\d+) \+0800\] "POST (/v1/\S*)(?:\?\S*)? HTTP/[\d.]+"', line)
             if not m or m.group(2).startswith("/v1/models"):
                 continue
             try:
@@ -229,8 +232,11 @@ else
                     pass "近 1 小时 0 条日志（低峰：无计费 /v1 转发、spool 无积压）"
                 fi
                 ;;
+            missing)
+                note "近 1 小时 0 条日志（spool 无积压，但未找到/无法读取 nginx 访问日志，无法核对是否有转发）"
+                ;;
             *)
-                pass "近 1 小时 0 条日志（低峰：spool 无积压，未找到 nginx 访问日志可核对）"
+                note "近 1 小时 0 条日志（spool 无积压，nginx 日志核对结果: ${relay_info}）"
                 ;;
         esac
     fi
@@ -342,7 +348,17 @@ else
     bad "MEMORY_CACHE_ENABLED=${mc:-未设置} —— 会退到每请求查库的另一套选路"
 fi
 
-# 9.7 追溯窗口由日志 TTL 决定。只记 7 天等于「一周前的盗刷查不到」。
+# 9.7 应用必须真正接入 Redis：部署脚本只验证 Redis 容器 PONG，应用 env 漏配
+#     REDIS_CONN_STRING 时会正常关闭 Redis（/api/status 仍然 success），直到
+#     Coding Plan 闸门请求才 503 coding_gate_unavailable。
+redis_conn="$(printf '%s\n' "$envs" | sed -n 's/^REDIS_CONN_STRING=//p' | head -1)"
+if [ -n "$redis_conn" ]; then
+    pass "应用已注入 REDIS_CONN_STRING"
+else
+    bad "应用未注入 REDIS_CONN_STRING —— Redis 缓存/限流/Coding Plan 闸门会静默失效或 fail closed"
+fi
+
+# 9.8 追溯窗口由日志 TTL 决定。只记 7 天等于「一周前的盗刷查不到」。
 #     system.tables 没有 ttl 列，TTL 只出现在 engine_full 里。
 ttl="$(docker exec "$CH" clickhouse-client --password="$chp" -q \
     "SELECT engine_full FROM system.tables WHERE database='apiduo_cn_logs' AND name='logs'" 2>/dev/null \

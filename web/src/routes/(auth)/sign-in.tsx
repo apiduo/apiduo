@@ -11,9 +11,20 @@ import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
 import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
+/* APIDUO:login-skin:BEGIN */
+// 路由默认解析器会先对每个 search 值做 JSON.parse：`?redirect=null` 到手是 null、
+// `?redirect=123` 是数字，裸 z.string() 会让 validateSearch 抛错并把整页打进错误边界。
+// 与广场筛选同一容错口径：标量还原为文本，对象/数组回落 undefined（随后走默认落点）。
+const redirectParam = z
+  .union([z.string(), z.number(), z.boolean()])
+  .nullish()
+  .transform((value) => (value == null ? undefined : String(value)))
+  .catch(undefined)
+
 const searchSchema = z.object({
-  redirect: z.string().optional(),
+  redirect: redirectParam,
 })
+/* APIDUO:login-skin:END */
 
 export const Route = createFileRoute('/(auth)/sign-in')({
   // APIDUO:login-skin:BEGIN

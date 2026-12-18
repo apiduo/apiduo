@@ -556,7 +556,9 @@ func plazaSceneConditionMatches(condition console_setting.PlazaSceneCondition, m
 		if mi.ReleaseDate == "" {
 			return false
 		}
-		released, err := time.Parse("2006-01-02", mi.ReleaseDate)
+		// 发布日期是「日期」不是 UTC 时刻：按本地时区取零点，否则东八区 00:00–08:00 期间
+		// 当天发布的模型会落到未来（age < 0）而被判定为「不是最近发布」。
+		released, err := time.ParseInLocation("2006-01-02", mi.ReleaseDate, time.Local)
 		if err != nil {
 			return false
 		}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
@@ -18,6 +17,9 @@ import (
 type SubscriptionEpayPayRequest struct {
 	PlanId        int    `json:"plan_id"`
 	PaymentMethod string `json:"payment_method"`
+	/* APIDUO:coding-plan-invite-coupon:BEGIN */
+	CouponId *int `json:"coupon_id"`
+	/* APIDUO:coding-plan-invite-coupon:END */
 }
 
 func SubscriptionRequestEpay(c *gin.Context) {
@@ -30,6 +32,14 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+
+	/* APIDUO:coding-plan-invite-coupon:BEGIN */
+	provider := officialProviderForPaymentMethod(req.PaymentMethod)
+	if req.CouponId != nil && provider == "" {
+		common.ApiErrorT(c, "Coupon is only supported for Alipay or WeChat Pay")
+		return
+	}
+	/* APIDUO:coding-plan-invite-coupon:END */
 
 	plan, err := model.GetSubscriptionPlanById(req.PlanId)
 	if err != nil {
@@ -59,6 +69,18 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorT(c, "Plan amount is too low")
 		return
 	}
+	/* APIDUO:cny-plan-charge:BEGIN */
+	// 易支付/官方直连都按人民币结算：金额必须等于页面展示的人民币报价（展示币种非 CNY 时拒绝）。
+	planCharge, chargeErr := model.CodingPlanCNYCharge(plan)
+	if chargeErr != nil {
+		common.ApiError(c, chargeErr)
+		return
+	}
+	if planCharge.InexactFloat64() < 0.01 {
+		common.ApiErrorT(c, "Plan amount is too low")
+		return
+	}
+	/* APIDUO:cny-plan-charge:END */
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		common.ApiErrorT(c, "Payment method does not exist")
 		return
@@ -66,10 +88,24 @@ func SubscriptionRequestEpay(c *gin.Context) {
 
 	userId := c.GetInt("id")
 	/* APIDUO:official-payment:BEGIN */
-	if provider := officialProviderForPaymentMethod(req.PaymentMethod); provider != "" {
-		requestSubscriptionOfficialPayment(c, userId, plan, req.PaymentMethod, provider)
+	/* APIDUO:coding-plan-invite-coupon:BEGIN */
+	if provider != "" {
+		// 官方支付必须在创建订单前做限购检查：回调创建订阅时才检查会变成「收款后无法激活」。
+		if plan.MaxPurchasePerUser > 0 {
+			count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
+			if err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			if count >= int64(plan.MaxPurchasePerUser) {
+				common.ApiErrorT(c, "Purchase limit for this plan has been reached")
+				return
+			}
+		}
+		requestSubscriptionOfficialPayment(c, userId, plan, req.PaymentMethod, provider, req.CouponId)
 		return
 	}
+	/* APIDUO:coding-plan-invite-coupon:END */
 	/* APIDUO:official-payment:END */
 	if plan.MaxPurchasePerUser > 0 {
 		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
@@ -116,19 +152,28 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		CreateTime:      time.Now().Unix(),
 		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
+	/* APIDUO:cny-plan-charge:BEGIN */
+	// 实收与订单金额都用页面展示的人民币报价（展示币种非 CNY 已在前面拒绝）。
+	order.Money = planCharge.InexactFloat64()
+	epayAmount := planCharge.StringFixed(2)
+	/* APIDUO:cny-plan-charge:END */
+	/* APIDUO:plan-snapshot:BEGIN */
+	if err := order.InsertWithPlanSnapshot(plan); err != nil {
 		common.ApiErrorT(c, "Failed to create order")
 		return
 	}
+	/* APIDUO:plan-snapshot:END */
+	/* APIDUO:cny-plan-charge:BEGIN */
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
-		Money:          strconv.FormatFloat(plan.PriceAmount, 'f', 2, 64),
+		Money:          epayAmount,
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
 	})
+	/* APIDUO:cny-plan-charge:END */
 	if err != nil {
 		_ = model.ExpireSubscriptionOrder(tradeNo, model.PaymentProviderEpay)
 		common.ApiErrorT(c, "Failed to start payment")

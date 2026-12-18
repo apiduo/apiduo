@@ -110,10 +110,12 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		CreateTime:      time.Now().Unix(),
 		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
+	/* APIDUO:plan-snapshot:BEGIN */
+	if err := order.InsertWithPlanSnapshot(plan); err != nil {
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
 	}
+	/* APIDUO:plan-snapshot:END */
 
 	// Reuse Creem checkout generator by building a lightweight product reference.
 	currency := "USD"

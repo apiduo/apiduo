@@ -646,9 +646,13 @@ func ListDueFollowUps(now int64, limit int) ([]GrowthTouch, error) {
 
 // GetOptionRaw 读取一个配置项，未设置时返回 found=false。
 func GetOptionRaw(key string) (value string, found bool, err error) {
+	return getOptionRawTx(DB, key)
+}
+
+func getOptionRawTx(tx *gorm.DB, key string) (value string, found bool, err error) {
 	var row Option
 	// key 是 SQL 保留字，各方言的引用方式不同，必须走 commonKeyCol
-	err = DB.Where(commonKeyCol+" = ?", key).First(&row).Error
+	err = tx.Where(commonKeyCol+" = ?", key).First(&row).Error
 	if err == gorm.ErrRecordNotFound {
 		return "", false, nil
 	}

@@ -64,30 +64,30 @@ func writeAlipayNotifyBody(c *gin.Context, body string) {
 func AlipayNotify(c *gin.Context) {
 	ctx := c.Request.Context()
 	if !isAlipayOfficialTopUpEnabled() {
-		logger.LogWarn(ctx, common.LogText("Alipay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("Alipay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 
 	values := alipayCallbackValues(c)
 	if len(values) == 0 {
-		logger.LogWarn(ctx, common.LogText("Alipay webhook params are empty path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("Alipay webhook params are empty path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	notification, err := service.ParseAlipayNotification(ctx, values)
 	if err != nil {
-		logger.LogWarn(ctx, common.LogText("Alipay webhook signature verification failed path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+		logger.LogWarn(ctx, common.LogText("Alipay webhook signature verification failed path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), err.Error()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	if !alipayNotificationMatchesAppId(notification) {
-		logger.LogWarn(ctx, common.LogText("Alipay webhook app_id mismatch path=%q client_ip=%s app_id=%q", c.Request.RequestURI, c.ClientIP(), notification.AppId))
+		logger.LogWarn(ctx, common.LogText("Alipay webhook app_id mismatch path=%q client_ip=%s app_id=%q", c.Request.URL.Path, c.ClientIP(), notification.AppId))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	if notification.OutTradeNo == "" {
-		logger.LogWarn(ctx, common.LogText("Alipay webhook missing out_trade_no path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("Alipay webhook missing out_trade_no path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}

@@ -269,6 +269,16 @@ func validateCreditedQuota(quota decimal.Decimal) (int, error) {
 }
 
 func validateTopUpQuota(amount int64) (int, error) {
+	/* APIDUO:topup-token-unit:BEGIN */
+	// TOKENS 展示模式下 amount 是 token 数，而落库的 TopUp.Amount 是整数单位，
+	// 非整倍金额会被 IntPart 截断（付 1.5 单位的钱只到账 1 单位额度）；直接拒绝。
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
+		if dQuotaPerUnit.LessThanOrEqual(decimal.Zero) || !decimal.NewFromInt(amount).Mod(dQuotaPerUnit).IsZero() {
+			return 0, common.NewMessage("Invalid top-up amount")
+		}
+	}
+	/* APIDUO:topup-token-unit:END */
 	quota, err := getTopUpQuota(amount)
 	if err == nil && quota > 0 {
 		return quota, nil

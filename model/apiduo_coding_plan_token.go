@@ -231,7 +231,9 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 	var updated *CodingPlanToken
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var token CodingPlanToken
-		if err := tx.Where("id = ? AND user_id = ?", tokenId, userId).First(&token).Error; err != nil {
+		// 行锁读取：与吊销（RevokeCodingPlanToken）串行，否则并发「恢复(active)」补丁会在
+		// 吊销提交之后把 status 写回 active，已泄漏的密钥复活。
+		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", tokenId, userId).First(&token).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrCodingPlanTokenNotFound
 			}
@@ -276,8 +278,16 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 		}
 		changes["version"] = gorm.Expr("version + 1")
 		changes["updated_at"] = now
-		if err := tx.Model(&CodingPlanToken{}).Where("id = ?", token.Id).Updates(changes).Error; err != nil {
-			return err
+		// 条件更新兜底：即使行锁在不支持 FOR UPDATE 的库上退化为无锁读，也不能把
+		// 已吊销的行改回其它状态。
+		result := tx.Model(&CodingPlanToken{}).
+			Where("id = ? AND status <> ?", token.Id, CodingPlanTokenStatusRevoked).
+			Updates(changes)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errors.New("Coding Plan token has been revoked")
 		}
 		var reloaded CodingPlanToken
 		if err := tx.First(&reloaded, token.Id).Error; err != nil {
@@ -302,7 +312,8 @@ func RevokeCodingPlanToken(userId int, tokenId int) (*CodingPlanToken, error) {
 	var updated *CodingPlanToken
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var token CodingPlanToken
-		if err := tx.Where("id = ? AND user_id = ?", tokenId, userId).First(&token).Error; err != nil {
+		// 与 UpdateCodingPlanToken 使用同一把行锁，避免吊销与并发 PATCH 交错。
+		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", tokenId, userId).First(&token).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrCodingPlanTokenNotFound
 			}

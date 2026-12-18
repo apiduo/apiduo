@@ -393,6 +393,12 @@ func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
+	/* APIDUO:coding-plan-token-id-space:BEGIN */
+	// Coding 令牌沿用通用 token_id=0，不触碰普通令牌表。
+	if tokenId <= 0 {
+		return nil
+	}
+	/* APIDUO:coding-plan-token-id-space:END */
 	if common.RedisEnabled {
 		gopool.Go(func() {
 			// 守卫式增量：哈希不存在时跳过，由下次读取从数据库水合，
@@ -424,6 +430,12 @@ func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
+	/* APIDUO:coding-plan-token-id-space:BEGIN */
+	// Coding 令牌沿用通用 token_id=0，不触碰普通令牌表。
+	if id <= 0 {
+		return nil
+	}
+	/* APIDUO:coding-plan-token-id-space:END */
 	if common.RedisEnabled {
 		gopool.Go(func() {
 			if _, err := cacheApplyTokenQuotaDelta(id, key, int64(-quota)); err != nil {

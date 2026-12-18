@@ -73,12 +73,14 @@ import {
   type CodingPlanDraft,
 } from '../lib/draft'
 import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
+import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
 import { mergeModelPrefixes, resolveModelScope } from '../lib/model-scope'
 import type {
   CodingPlanAdminPayload,
   CodingPlanSiteBranding,
   CodingPlanView,
 } from '../types'
+import { CodingPlanInviteSettingsSection } from './coding-plan-invite-settings-section'
 import { ModelScopeEditor } from './model-scope-editor'
 
 /** Stable empty list so memo dependencies do not change on every render. */
@@ -302,6 +304,7 @@ export function CodingPlanSettingsSection() {
         queryKey: CODING_PLAN_READINESS_QUERY_KEY,
       })
       toast.success(t('Coding Plan settings saved'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error, submitted) => {
       if (
@@ -346,6 +349,7 @@ export function CodingPlanSettingsSection() {
         queryKey: CODING_PLAN_READINESS_QUERY_KEY,
       })
       toast.success(t('Coding Plan deleted'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to delete plan')),
   })
@@ -576,6 +580,7 @@ export function CodingPlanSettingsSection() {
         queryKey: CODING_PLAN_READINESS_QUERY_KEY,
       })
       toast.success(t('Coding Plan switch updated'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
@@ -600,6 +605,7 @@ export function CodingPlanSettingsSection() {
       })
       setDisplayNameDraft(null)
       toast.success(t('Display name saved'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) =>
       handleServerError(error, t('Failed to save display name')),
@@ -629,6 +635,7 @@ export function CodingPlanSettingsSection() {
       setCommonText(null)
       setCommonModelSearch('')
       toast.success(t('Common models saved'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
@@ -648,6 +655,7 @@ export function CodingPlanSettingsSection() {
       })
       setCurrencyDraft(null)
       toast.success(t('Display currency saved'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
@@ -666,6 +674,7 @@ export function CodingPlanSettingsSection() {
       })
       setBrandingDraft(null)
       toast.success(t('Branding saved'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
@@ -688,6 +697,7 @@ export function CodingPlanSettingsSection() {
         queryKey: CODING_PLAN_READINESS_QUERY_KEY,
       })
       toast.success(t('Coding Plan draft created'))
+      invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to create plan')),
   })
@@ -1742,6 +1752,11 @@ export function CodingPlanSettingsSection() {
           ) : null}
         </div>
       )}
+
+      <CodingPlanInviteSettingsSection
+        plans={plans}
+        displayCurrency={savedCurrency}
+      />
 
       <Dialog
         open={createOpen}

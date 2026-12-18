@@ -592,3 +592,72 @@ files	355
 blocks	1263
 added	17564
 deleted	5537
+
+# 2026-12-18 晚：Codex 复核今日改动后的高危修复（回归修复随本次一并落盘）。
+#   - middleware/auth.go：Coding 令牌通用 token_id 置 0（两张令牌表 ID 会撞号，串扣同号
+#     普通令牌、/api/log/token 跨用户读日志），原「last-used 节流判断前移」合并进同一
+#     APIDUO:coding-plan-auth-scope 块；
+#   - model/token.go：Increase/DecreaseTokenQuota 对 id<=0 直接返回（不触碰普通令牌表）；
+#   - model/subscription.go：普通计费的存在性/预扣/钱包回退三处排除 coding_enabled 订阅
+#     （否则普通 API Key 可绕过窗口/并发/RPM 直接扣 Coding 月额度）；
+#   - relay/responses_websocket.go：新增 1 个上游文件（+1 块/+7 行），Responses WebSocket
+#     每次 response.create 走完 TokenAuth 但不经过 Distributor，补 Coding 模型白名单门禁；
+#   - pkg/jsplugin/routing.go：保留命名空间补 /announcements、/billing、/coding-plan；
+#   - middleware/access_token_routes.go：官方支付回调声明为 session 规则、coding-plans/public
+#     声明 any、Coding 令牌管理改 api_key scope（同块内改行 + gofmt 对齐）。
+#   - 测试与辅助修复（controller/apiduo_coding_retire_test.go 期望文案、router/access_token
+#     scope 豁免、apiduo_announcement_routes.go 新增读者路由规则、pkg/jsplugin 命名空间）
+#     落自有文件或在既有 APIDUO 块内。
+#   实测合计：356 / 1268 / 17583 / 5540。
+files	356
+blocks	1268
+added	17583
+deleted	5540
+
+# 2026-12-18 晚（二）：Codex 复核第二轮修复。
+#   - controller/subscription.go + model/subscription.go：余额购买价格快照校验（APIDUO:balance-price-snapshot）；
+#     model/subscription.go 另有 3 处普通订阅判定排除 coding_enabled（APIDUO:coding-plan-subscription-scope）；
+#   - controller/subscription_payment_epay.go：官方支付分支前补限购检查（既有 official-payment 块内）；
+#   - controller/topup_alipay.go / topup_wechat.go / subscription_payment_official.go：回调日志脱敏（同块内）；
+#   - router/relay_router_test.go：修复测试结束后未还原全局 model.DB（新增 1 个上游测试文件，+1 块/+8 行），
+#     否则整包测试因顺序在 sk-analytics 路由测试 panic（单独跑能过）；
+#   - 其余（middleware/auth.go gate 门禁、model/token.go 零号保护、pkg/jsplugin 保留命名空间、
+#     relay/responses_websocket.go、middleware/access_token_routes.go 等）均在上一段基础上补齐，
+#     未新增文件级挂接点；controller/topup.go 增 TOKENS 整倍校验块（APIDUO:topup-token-unit）。
+#     补标记后实测合计：357 / 1276 / 17657 / 5541。
+files	357
+blocks	1276
+added	17657
+deleted	5541
+
+# 2026-12-18 晚（三）：Codex 复核「待拍板」五项按最稳妥方案落地。
+#   - 官方/人民币渠道金额：subscription_payment_epay.go 新增 cny-plan-charge 块（展示币种校验与金额）；
+#     官方直连金额计算在 controller/subscription_payment_official.go（自有文件）；
+#     subscription.go 旧计划编辑/上下架刷新 coding_version（coding-plan-version-bump 块）、
+#     余额购买事务内锁计划行并写订单权益快照（order-plan-snapshot 块）；
+#   - model/option.go 批量保存易支付签名改为按合并态校验（option-batch-epay-merged 块，单键校验拆出
+#     带参内部版本）；setting/operation_setting/payment_setting.go 新增 ValidateEpaySignOptionSet
+#     （epay-sign-merged 块，+1 个上游文件）；controller/apiduo_option_batch.go 补官方支付密钥格式校验；
+#   - model/task.go RefundFunding 接入 Coding 任务失败退款窗口/reservation 同步（coding-plan-task-refund 块）；
+#     service/task_billing.go 结算差额改按 Coding 订阅调整月额/窗口/reservation 并标记补差日志
+#     （coding-plan-task-settlement 块）；
+#   - 前端：payment-settings-section.tsx 改整表单批量原子保存、epay-sign-settings.test.tsx 期望批量请求
+#     （均沿用 official-payment 标记块）；footer.tsx 自定义 HTML 经 DOMPurify 净化（footer-html-sanitize 块）；
+#     sign-in.tsx redirect 参数容错（login-skin 块内）；其余模型/测试/文案落自有文件。
+#   实测合计：358 / 1308 / 17893 / 5574。
+files	358
+blocks	1308
+added	17893
+deleted	5574
+
+# 2026-12-19 Token Plan 邀请返利后端 P0。
+#   - model/subscription.go 在新建订阅、支付完成/过期、余额购买、管理员赠送/作废/删除
+#     七个事务点接入首购占位、额度金并入和冲销，MySQL 成交使用读已提交来串行核算预算。
+#   - controller/subscription_payment_epay.go 三处接入 coupon_id、非官方拒绝与官方透传。
+#   - model/main.go、model/task_cas_test.go、middleware/access_token_routes.go 复用现有
+#     coding-plan 块登记四表、测试建表清理和十条权限规则。奖励和券状态机均在自有文件。
+#   实测合计：358 / 1318 / 17963 / 5576。
+files	358
+blocks	1318
+added	17963
+deleted	5576

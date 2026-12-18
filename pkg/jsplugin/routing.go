@@ -508,6 +508,13 @@ var reservedRouteNamespaces = []string{
 	"/usage-logs",
 	"/users",
 	"/wallet",
+	// APIDUO:console-pages-20261218:BEGIN
+	// 2026-12-18 新增的三个控制台页面（公告、账单、Coding Plan 独立门面）。
+	// 缺了这三条，插件路由就能占住同名路径，把整页刷新或直接访问接走。
+	"/announcements",
+	"/billing",
+	"/coding-plan",
+	// APIDUO:console-pages-20261218:END
 }
 
 func (g *RoutingGeneration) Get(key string) (*LoadedPlugin, bool) {

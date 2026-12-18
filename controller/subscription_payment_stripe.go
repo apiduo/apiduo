@@ -117,10 +117,12 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		CreateTime:      time.Now().Unix(),
 		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
+	/* APIDUO:plan-snapshot:BEGIN */
+	if err := order.InsertWithPlanSnapshot(plan); err != nil {
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
 	}
+	/* APIDUO:plan-snapshot:END */
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",

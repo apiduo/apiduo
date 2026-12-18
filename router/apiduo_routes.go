@@ -269,6 +269,7 @@ func registerApiduoModelCatalog(g *gin.RouterGroup) {
 func registerApiduoCodingPlan(g *gin.RouterGroup) {
 	// 匿名落地页看价接口：不挂 UserAuth，不登记 PAT scope；沿用全局限流 + 禁缓存。
 	g.GET("/apiduo/coding-plans/public", middleware.DisableCache(), controller.UserListPublicCodingPlans)
+	g.POST("/apiduo/coding-plan/invite/touch", middleware.DisableCache(), middleware.CriticalRateLimit(), controller.UserInviteTouch)
 
 	// 用户侧：登录后可读在售档位与自己生效中的订阅快照，并管理专用令牌（sk-coding-*）。
 	userRoute := g.Group("/apiduo")
@@ -277,6 +278,11 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		userRoute.GET("/coding-plans", controller.UserListCodingPlans)
 		userRoute.GET("/coding-plan", controller.UserGetCodingPlanStatus)
 		userRoute.GET("/coding-plan/usage", controller.UserGetCodingPlanUsage)
+		userRoute.GET("/coding-plan/invite/self", controller.UserInviteSelf)
+		userRoute.POST("/coding-plan/invite/bind", middleware.CriticalRateLimit(), controller.UserInviteBind)
+		userRoute.POST("/coding-plan/invite/claim", controller.UserInviteClaim)
+		userRoute.GET("/coding-plan/invite/coupons", controller.UserInviteCoupons)
+		userRoute.POST("/coding-plan/invite/quote", controller.UserInviteQuote)
 		userRoute.GET("/coding-plan/tokens", controller.UserListCodingPlanTokens)
 		userRoute.POST("/coding-plan/tokens", middleware.CriticalRateLimit(), controller.UserCreateCodingPlanToken)
 		userRoute.PATCH("/coding-plan/tokens/:id", controller.UserUpdateCodingPlanToken)
@@ -288,6 +294,10 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 	group.Use(middleware.DisableCache(), middleware.AdminAuth())
 	{
 		group.GET("/readiness", controller.AdminGetCodingPlanReadiness)
+		group.GET("/invite/settings", controller.AdminGetInviteSettings)
+		group.PUT("/invite/settings", controller.AdminUpdateInviteSettings)
+		group.GET("/invite/rewards", controller.AdminListInviteRewards)
+		group.POST("/invite/rewards/:id/void", controller.AdminVoidInviteReward)
 		group.DELETE("/plans/:id", controller.AdminDeleteCodingPlan)
 		group.GET("/plans", controller.AdminListCodingPlans)
 		group.POST("/plans", controller.AdminCreateCodingPlan)

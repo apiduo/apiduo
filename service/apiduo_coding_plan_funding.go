@@ -98,7 +98,9 @@ func (s *SubscriptionFunding) settleCodingPlanAdmission(delta int64) error {
 		monthlyDelta = max(s.preConsumed+delta, 0)
 	}
 	if monthlyDelta != 0 {
-		if err := model.PostConsumeUserSubscriptionDelta(s.subscriptionId, monthlyDelta); err != nil {
+		// 结算差额允许超过月额度上限（欠账），否则 reservation 已置 settled 后这笔
+		// 真实用量会被月上限拒绝而永久少扣。
+		if err := model.AdjustCodingPlanMonthlyUsed(s.subscriptionId, monthlyDelta); err != nil {
 			return err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -76,6 +77,15 @@ func UpdateOptionsBatch(c *gin.Context) {
 	for _, key := range keys {
 		values[key] = common.Interface2String(request.Options[key])
 	}
+	/* APIDUO:official-payment:BEGIN */
+	// 官方支付密钥与单键接口同样在写库前校验格式（私钥/公钥/APIv3 密钥），批量保存不允许绕过。
+	for _, key := range keys {
+		if err := service.ValidateOfficialPaymentOption(key, values[key]); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	/* APIDUO:official-payment:END */
 	// 跨键校验要看合并后的视图（例如「启用存储」是否真有目标），
 	// 逐键校验看不到同一批里另一个键的新值。
 	if err := model.ValidateApiduoOptionSet(values); err != nil {

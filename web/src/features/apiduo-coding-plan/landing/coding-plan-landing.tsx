@@ -74,6 +74,7 @@ import {
   formatCodingWindowDuration,
   formatCodingShortWindowExemption,
 } from '../lib/format'
+import { useInviteCapture } from '../lib/invite-capture'
 import {
   MODEL_CATEGORY_ORDER,
   MODEL_SHOWCASE_PREVIEW_LIMIT,
@@ -956,6 +957,7 @@ function planComparisonProps(
 }
 
 export function CodingPlanLanding() {
+  const { candidate } = useInviteCapture()
   const { t } = useTranslation()
   const surface = useCodingSurface()
   const fallbackDisplayName = useCodingPlanDisplayName()
@@ -1112,6 +1114,30 @@ export function CodingPlanLanding() {
               ))}
             </div>
           ) : null}
+          {candidate?.valid && (
+            <div
+              role='status'
+              className='relative mx-auto mb-5 flex w-fit max-w-full items-center gap-2 rounded-xl border border-cyan-300/25 bg-slate-950/85 px-4 py-2.5 text-left text-sm text-cyan-100'
+            >
+              <Sparkles className='size-4 shrink-0' aria-hidden />
+              <span className='wrap-anywhere'>
+                {candidate.inviter_name && (
+                  <strong>
+                    {t('{{name}} invited you.', {
+                      name: candidate.inviter_name,
+                    })}{' '}
+                  </strong>
+                )}
+                {candidate.asset === 'coupon'
+                  ? t(
+                      'You both get a repeat purchase coupon after your first qualifying purchase.'
+                    )
+                  : t(
+                      'You both get quota credits after your first qualifying purchase.'
+                    )}
+              </span>
+            </div>
+          )}
           <div className='cpl-chip'>
             <Sparkles size={13} aria-hidden='true' />
             {t(
@@ -1200,7 +1226,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec' id='pricing'>
-          <SecLabel icon={CreditCard}>Pricing</SecLabel>
+          <SecLabel icon={CreditCard}>{t('Pricing')}</SecLabel>
           <h2>{t('Simple, transparent plans')}</h2>
           <p className='cpl-sec-sub'>
             {t(
@@ -1215,7 +1241,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec' id='models'>
-          <SecLabel icon={Boxes}>Models</SecLabel>
+          <SecLabel icon={Boxes}>{t('Models')}</SecLabel>
           <h2>
             {t('Buy {{name}} and enjoy mainstream and multimodal models', {
               name: displayName,
@@ -1235,7 +1261,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec'>
-          <SecLabel icon={ShieldCheck}>Why it works</SecLabel>
+          <SecLabel icon={ShieldCheck}>{t('Why it works')}</SecLabel>
           <h2>{t('Built for predictable coding usage')}</h2>
           <div className='cpl-cards'>
             <div
@@ -1298,7 +1324,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-sec' id='quick-start'>
-          <SecLabel icon={Rocket}>Quick Start</SecLabel>
+          <SecLabel icon={Rocket}>{t('Quick Start')}</SecLabel>
           <h2>{t('Finish your first call in three minutes')}</h2>
           <p className='cpl-sec-sub'>
             {t('Tighten the path from payment to first successful request.')}
@@ -1376,7 +1402,7 @@ export function CodingPlanLanding() {
         </section>
 
         <section className='cpl-faq' id='faq'>
-          <SecLabel icon={MessageCircleQuestion}>FAQ</SecLabel>
+          <SecLabel icon={MessageCircleQuestion}>{t('FAQ')}</SecLabel>
           <h2>{t('Frequently asked questions')}</h2>
           <details open>
             <summary>

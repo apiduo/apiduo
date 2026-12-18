@@ -26,7 +26,7 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
-import { getCodingPlanLandingCatalog } from '../../api'
+import { getCodingPlanLandingCatalog, touchInvite } from '../../api'
 import type {
   CodingPlanLandingPayload,
   CodingPlanLandingPlan,
@@ -38,6 +38,7 @@ vi.mock('../../api', async (importOriginal) => {
   return {
     ...actual,
     getCodingPlanLandingCatalog: vi.fn(),
+    touchInvite: vi.fn(),
   }
 })
 
@@ -93,6 +94,8 @@ function renderLanding(payload: CodingPlanLandingPayload = makePayload()) {
 }
 
 afterEach(() => {
+  window.history.replaceState({}, '', '/')
+  vi.mocked(touchInvite).mockReset()
   useSystemConfigStore.getState().setConfig({
     surface: 'full',
     codingPublicOrigin: '',
@@ -102,6 +105,36 @@ afterEach(() => {
 })
 
 describe('CodingPlanLanding', () => {
+  it('captures a normalized code once and keeps unrelated attribution and the fragment', async () => {
+    window.history.replaceState(
+      { key: 'landing' },
+      '',
+      '/?invite=%20abc123%20&aff=other#pricing'
+    )
+    vi.mocked(touchInvite).mockResolvedValue({
+      valid: true,
+      inviter_name: 'Lin**',
+      asset: 'coupon',
+    })
+    renderLanding()
+    expect(await screen.findByText('Lin** invited you.')).toBeVisible()
+    expect(
+      screen.getByText(/You both get a repeat purchase coupon/)
+    ).toBeVisible()
+    expect(touchInvite).toHaveBeenCalledExactlyOnceWith('ABC123')
+    expect(location.search + location.hash).toBe('?aff=other#pricing')
+    expect(history.state).toEqual({ key: 'landing' })
+  })
+
+  it('removes a failed invite without changing the purchase entry', async () => {
+    window.history.replaceState({}, '', '/coding-plan?invite=bad')
+    vi.mocked(touchInvite).mockRejectedValue(new Error('offline'))
+    renderLanding()
+    expect(await screen.findByText('For daily coding')).toBeVisible()
+    expect(location.search).toBe('')
+    expect(screen.queryByText(/You both get/)).not.toBeInTheDocument()
+  })
+
   it('merges a first-month promo SKU into its base plan card', async () => {
     const shared = {
       total_amount: 110000000,

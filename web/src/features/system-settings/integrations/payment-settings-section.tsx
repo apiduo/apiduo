@@ -49,7 +49,9 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+/* APIDUO:official-payment:BEGIN */
+import { useUpdateOptionsBatch } from '../hooks/use-update-options-batch'
+/* APIDUO:official-payment:END */
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
 import { AmountOptionsVisualEditor } from './amount-options-visual-editor'
@@ -231,7 +233,9 @@ export function PaymentSettingsSection({
 }: PaymentSettingsSectionProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const updateOption = useUpdateOption()
+  /* APIDUO:official-payment:BEGIN */
+  const updateOptions = useUpdateOptionsBatch()
+  /* APIDUO:official-payment:END */
   const initialFormValues = React.useMemo<PaymentFormValues>(
     () => ({
       ...defaultValues,
@@ -857,9 +861,18 @@ export function PaymentSettingsSection({
       return
     }
 
-    for (const update of updates) {
-      await updateOption.mutateAsync(update)
+    /* APIDUO:official-payment:BEGIN */
+    // 整张表单一次批量保存：服务端先校验全部键（含官方支付密钥格式与易支付签名合并态），
+    // 再在一个事务内原子写入。逐键保存时后面某个密钥校验失败会留下前面已生效的新字段，
+    // 形成新旧混用的凭据。
+    if (updates.length > 0) {
+      const options: Record<string, string | number | boolean> = {}
+      for (const update of updates) {
+        options[update.key] = update.value
+      }
+      await updateOptions.mutateAsync({ options })
     }
+    /* APIDUO:official-payment:END */
 
     if (!hasWaffoPancakeChanges) {
       return
@@ -1019,7 +1032,9 @@ export function PaymentSettingsSection({
         >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending || isSubmitting}
+            /* APIDUO:official-payment:BEGIN */
+            isSaving={updateOptions.isPending || isSubmitting}
+            /* APIDUO:official-payment:END */
             saveLabel='Save all settings'
           />
           <Tabs defaultValue='general' className='min-w-0'>

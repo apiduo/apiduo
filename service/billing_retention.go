@@ -137,7 +137,10 @@ func billingRetentionCutoff(now time.Time, months int) string {
 		months = 1
 	}
 	local := now.In(time.FixedZone("CST", billingZoneOffset))
-	return local.AddDate(0, -(months - 1), 0).Format("2006-01")
+	// 先归一到当月 1 日再减月份：直接 AddDate 会把 3 月 31 日减 1 个月归一成
+	// 3 月 3 日（2 月没有 31 日），cutoff 变成当月，提前删掉本该保留的 2 月账单。
+	monthStart := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, local.Location())
+	return monthStart.AddDate(0, -(months - 1), 0).Format("2006-01")
 }
 
 // ErrBillingIssueDisabled 表示当前节点不负责出账。

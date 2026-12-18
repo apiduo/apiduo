@@ -82,6 +82,17 @@ func codingPlanWindowLongQuotaKey(subscriptionId int) string {
 	return fmt.Sprintf("coding:v1:window:long:quota:%d", subscriptionId)
 }
 
+// 每个窗口的已用额度计数器（active 成员额度之和）。窗口准入/看板原本每请求遍历
+// 窗口内全部活跃成员逐个 HGET（持续 60 RPM 时 7 天可达 60 万成员，单条 Lua 阻塞
+// 整个 Redis），改为计数器 + 增量清理过期成员后每次 O(过期成员数)≈O(1)。
+func codingPlanWindowShortUsedKey(subscriptionId int) string {
+	return fmt.Sprintf("coding:v1:window:short:used:%d", subscriptionId)
+}
+
+func codingPlanWindowLongUsedKey(subscriptionId int) string {
+	return fmt.Sprintf("coding:v1:window:long:used:%d", subscriptionId)
+}
+
 func codingPlanConcurrencyKey(subscriptionId int) string {
 	return fmt.Sprintf("concurrency:v1:subscription:%d", subscriptionId)
 }
@@ -137,39 +148,70 @@ local amount = tonumber(ARGV[2])
 if amount == nil or amount <= 0 then
   return 'INVALID_AMOUNT'
 end
--- 刷新 2 倍窗口的 TTL，也为重复请求命中的旧键补齐 TTL。
-local ttlShort = tonumber(ARGV[3]) * 2
-local ttlLong = tonumber(ARGV[4]) * 2
+local shortWindowMs = tonumber(ARGV[3])
+local longWindowMs = tonumber(ARGV[4])
+local ttlShort = shortWindowMs * 2
+local ttlLong = longWindowMs * 2
+local pruneBatch = tonumber(ARGV[7]) or 500
 local function refreshWindowTTL()
   redis.call('PEXPIRE', KEYS[1], ttlShort)
   redis.call('PEXPIRE', KEYS[2], ttlShort)
   redis.call('PEXPIRE', KEYS[3], ttlLong)
   redis.call('PEXPIRE', KEYS[4], ttlLong)
+  redis.call('PEXPIRE', KEYS[5], ttlShort)
+  redis.call('PEXPIRE', KEYS[6], ttlLong)
 end
 if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then
   refreshWindowTTL()
   return 'DUPLICATE_REQUEST'
 end
 
-local pruneBatch = tonumber(ARGV[7]) or 500
+-- used 计数器的不变量：used == hash 中全部成员（含已过期但尚未清理的残留）额度之和。
+-- 计数器缺失（升级后的旧数据被清理后首次访问）时按 hash 重建一次。
+local function loadUsed(hashKey, usedKey)
+  local raw = redis.call('GET', usedKey)
+  if raw then
+    return tonumber(raw)
+  end
+  local all = redis.call('HGETALL', hashKey)
+  local total = 0
+  for i = 1, #all, 2 do
+    local value = tonumber(all[i + 1])
+    if value and value > 0 then
+      total = total + value
+    end
+  end
+  redis.call('SET', usedKey, total)
+  return total
+end
 
-local function prune(zsetKey, hashKey, windowMs)
-  local cutoff = now - tonumber(windowMs)
-  -- 单次脚本最多清理 pruneBatch 个过期成员，避免高流量订阅的长尾过期成员阻塞 Redis。
+-- 清理本窗口已滚出的成员（单次最多 pruneBatch 个，剩余留给后续请求；未清完时计数偏大
+-- 是保守方向），并从计数器扣减。每个成员只会在过期时被处理一次，摊销 O(1)。
+local function pruneAndSubtract(zsetKey, hashKey, usedKey, windowMs, used)
+  local cutoff = now - windowMs
   local expired = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff, 'LIMIT', 0, pruneBatch)
   for _, member in ipairs(expired) do
+    local value = tonumber(redis.call('HGET', hashKey, member))
+    if value and value > 0 then
+      used = used - value
+    end
     redis.call('ZREM', zsetKey, member)
     redis.call('HDEL', hashKey, member)
   end
+  if used < 0 then
+    used = 0
+  end
+  redis.call('SET', usedKey, used)
+  return used
 end
 
--- 已用额度只统计窗口内（score 为开始时间，score > now - windowMs）的活跃成员，
--- 不依赖过期成员是否已被分批清理，HASH 里尚未来得及清理的残留值不会计入额度。
-local function sumActive(zsetKey, hashKey, windowMs)
-  local cutoff = now - tonumber(windowMs)
-  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf')
+-- 本次清理限额之外仍有未清完的过期成员时，它们在 used 里（不变量 kept），
+-- 但限额判断只看活跃部分：减去这些残留（通常为空，空查询 O(log N)）。
+local function expiredResidue(zsetKey, hashKey, windowMs)
+  local cutoff = now - windowMs
+  local rest = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff)
   local total = 0
-  for _, member in ipairs(members) do
+  for _, member in ipairs(rest) do
     local value = tonumber(redis.call('HGET', hashKey, member))
     if value and value > 0 then
       total = total + value
@@ -177,16 +219,14 @@ local function sumActive(zsetKey, hashKey, windowMs)
   end
   return total
 end
-
-prune(KEYS[1], KEYS[2], ARGV[3])
-prune(KEYS[3], KEYS[4], ARGV[4])
-
-local used5h = sumActive(KEYS[1], KEYS[2], ARGV[3])
-local usedWeek = sumActive(KEYS[3], KEYS[4], ARGV[4])
-if used5h + amount > tonumber(ARGV[5]) then
+local usedShort = pruneAndSubtract(KEYS[1], KEYS[2], KEYS[5], shortWindowMs, loadUsed(KEYS[2], KEYS[5]))
+local usedLong = pruneAndSubtract(KEYS[3], KEYS[4], KEYS[6], longWindowMs, loadUsed(KEYS[4], KEYS[6]))
+local activeShort = usedShort - expiredResidue(KEYS[1], KEYS[2], shortWindowMs)
+local activeLong = usedLong - expiredResidue(KEYS[3], KEYS[4], longWindowMs)
+if activeShort + amount > tonumber(ARGV[5]) then
   return 'WINDOW_5H_EXCEEDED'
 end
-if usedWeek + amount > tonumber(ARGV[6]) then
+if activeLong + amount > tonumber(ARGV[6]) then
   return 'WINDOW_WEEK_EXCEEDED'
 end
 
@@ -194,40 +234,213 @@ redis.call('ZADD', KEYS[1], now, ARGV[1])
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
 redis.call('ZADD', KEYS[3], now, ARGV[1])
 redis.call('HSET', KEYS[4], ARGV[1], ARGV[2])
+redis.call('SET', KEYS[5], usedShort + amount)
+redis.call('SET', KEYS[6], usedLong + amount)
 refreshWindowTTL()
 return 'OK'
 `
 
 // codingPlanAdjustWindowsScript 按结算差额调整两个窗口里该请求的占用。
 //
-// 结算只修正原 reservation 的用量，不改变归窗（设计稿 §8.19）；成员已过期被清理时返回 MISSING。
-// 预扣占用降到 0 及以下时把成员从两个窗口移除，释放窗口额度。
+// 结算只修正原 reservation 的用量，不改变归窗（设计稿 §8.19）。
+// 两个窗口独立判断成员是否仍存在：短窗比长窗短，长请求执行期间它的短窗成员
+// 可能已被滚出（或被 reset 清掉），但长窗成员仍在；此前只在短窗 hash 存在时
+// 才调整并把两个窗口写成同一个值，会让有效的长窗永久停留在预扣值直到滚出，
+// 且会无视两窗口先前的差异。现在各窗口按各自的当前值加减差额。
+// 预扣占用降到 0 及以下时把成员从对应窗口移除，释放窗口额度。
+// 两个窗口都不存在（MISSING）时返回 'MISSING'。
 // KEYS 布局同预留脚本，ARGV[1]=requestId, ARGV[2]=delta, 其余参数保留未用。
 const codingPlanAdjustWindowsScript = `
-local current = redis.call('HGET', KEYS[2], ARGV[1])
-if not current then
+local delta = tonumber(ARGV[2])
+if delta == 0 then
+  return 'OK'
+end
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local shortWindowMs = tonumber(ARGV[3])
+local longWindowMs = tonumber(ARGV[4])
+local function loadUsed(hashKey, usedKey)
+  local raw = redis.call('GET', usedKey)
+  if raw then
+    return tonumber(raw)
+  end
+  local all = redis.call('HGETALL', hashKey)
+  local total = 0
+  for i = 1, #all, 2 do
+    local value = tonumber(all[i + 1])
+    if value and value > 0 then
+      total = total + value
+    end
+  end
+  redis.call('SET', usedKey, total)
+  return total
+end
+-- 按窗口独立调整：已滚出的成员先从计数与集合移除且本次差额不作用于该窗口，
+-- 仍活跃的成员按各自当前值加减（短窗与长窗可能因清零/过期而不同步）。
+local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
+  local score = redis.call('ZSCORE', zsetKey, ARGV[1])
+  local current = redis.call('HGET', hashKey, ARGV[1])
+  if not score or not current then
+    return false
+  end
+  local used = loadUsed(hashKey, usedKey)
+  local currentN = tonumber(current) or 0
+  if tonumber(score) <= now - windowMs then
+    used = used - currentN
+    if used < 0 then used = 0 end
+    redis.call('SET', usedKey, used)
+    redis.call('ZREM', zsetKey, ARGV[1])
+    redis.call('HDEL', hashKey, ARGV[1])
+    return false
+  end
+  local nextAmount = currentN + delta
+  if nextAmount <= 0 then
+    used = used - currentN
+    if used < 0 then used = 0 end
+    redis.call('ZREM', zsetKey, ARGV[1])
+    redis.call('HDEL', hashKey, ARGV[1])
+  else
+    used = used + (nextAmount - currentN)
+    redis.call('HSET', hashKey, ARGV[1], string.format('%d', nextAmount))
+  end
+  redis.call('SET', usedKey, used)
+  return true
+end
+local touchedShort = adjustWindow(KEYS[1], KEYS[2], KEYS[5], shortWindowMs)
+local touchedLong = adjustWindow(KEYS[3], KEYS[4], KEYS[6], longWindowMs)
+if not touchedShort and not touchedLong then
   return 'MISSING'
 end
-local nextAmount = tonumber(current) + tonumber(ARGV[2])
-if nextAmount <= 0 then
-  redis.call('ZREM', KEYS[1], ARGV[1])
-  redis.call('HDEL', KEYS[2], ARGV[1])
-  redis.call('ZREM', KEYS[3], ARGV[1])
-  redis.call('HDEL', KEYS[4], ARGV[1])
-else
-  local value = string.format('%d', nextAmount)
-  redis.call('HSET', KEYS[2], ARGV[1], value)
-  redis.call('HSET', KEYS[4], ARGV[1], value)
+return 'OK'
+`
+
+// codingPlanAdjustWindowsCheckedScript 用于正差额补扣（Reserve / ReserveBeforeSubmit）：
+// 与 codingPlanAdjustWindowsScript 同样只调整两个窗口里仍存在的成员，但先把每个窗口
+// 的活跃总额与限额比较，超限时不写任何状态。此前补扣直接加差额、不检查窗口上限，
+// 图片数量变化或换贵渠道触发补扣后可以超过 5h/周窗口继续提交。
+//
+// KEYS: short zset, short hash, long zset, long hash
+// ARGV: requestId, delta, shortWindowMs, longWindowMs, limitShort, limitLong
+// 返回: OK / MISSING / WINDOW_5H_EXCEEDED / WINDOW_WEEK_EXCEEDED / INVALID_DELTA
+const codingPlanAdjustWindowsCheckedScript = `
+local delta = tonumber(ARGV[2])
+if delta == nil or delta <= 0 then
+  return 'INVALID_DELTA'
+end
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local shortWindowMs = tonumber(ARGV[3])
+local longWindowMs = tonumber(ARGV[4])
+local limitShort = tonumber(ARGV[5])
+local limitLong = tonumber(ARGV[6])
+local pruneBatch = 500
+local function loadUsed(hashKey, usedKey)
+  local raw = redis.call('GET', usedKey)
+  if raw then
+    return tonumber(raw)
+  end
+  local all = redis.call('HGETALL', hashKey)
+  local total = 0
+  for i = 1, #all, 2 do
+    local value = tonumber(all[i + 1])
+    if value and value > 0 then
+      total = total + value
+    end
+  end
+  redis.call('SET', usedKey, total)
+  return total
+end
+local function pruneAndSubtract(zsetKey, hashKey, usedKey, windowMs, used)
+  local cutoff = now - windowMs
+  local expired = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff, 'LIMIT', 0, pruneBatch)
+  for _, member in ipairs(expired) do
+    local value = tonumber(redis.call('HGET', hashKey, member))
+    if value and value > 0 then
+      used = used - value
+    end
+    redis.call('ZREM', zsetKey, member)
+    redis.call('HDEL', hashKey, member)
+  end
+  if used < 0 then
+    used = 0
+  end
+  redis.call('SET', usedKey, used)
+  return used
+end
+local shortScore = redis.call('ZSCORE', KEYS[1], ARGV[1])
+local longScore = redis.call('ZSCORE', KEYS[3], ARGV[1])
+local shortCurrent = redis.call('HGET', KEYS[2], ARGV[1])
+local longCurrent = redis.call('HGET', KEYS[4], ARGV[1])
+local shortActive = shortScore and shortCurrent and tonumber(shortScore) > now - shortWindowMs
+local longActive = longScore and longCurrent and tonumber(longScore) > now - longWindowMs
+if not shortActive and not longActive then
+  return 'MISSING'
+end
+local function expiredResidue(zsetKey, hashKey, windowMs)
+  local cutoff = now - windowMs
+  local rest = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff)
+  local total = 0
+  for _, member in ipairs(rest) do
+    local value = tonumber(redis.call('HGET', hashKey, member))
+    if value and value > 0 then
+      total = total + value
+    end
+  end
+  return total
+end
+local usedShort = pruneAndSubtract(KEYS[1], KEYS[2], KEYS[5], shortWindowMs, loadUsed(KEYS[2], KEYS[5]))
+local usedLong = pruneAndSubtract(KEYS[3], KEYS[4], KEYS[6], longWindowMs, loadUsed(KEYS[4], KEYS[6]))
+local activeShort = usedShort - expiredResidue(KEYS[1], KEYS[2], shortWindowMs)
+local activeLong = usedLong - expiredResidue(KEYS[3], KEYS[4], longWindowMs)
+if shortActive and limitShort > 0 and activeShort + delta > limitShort then
+  return 'WINDOW_5H_EXCEEDED'
+end
+if longActive and limitLong > 0 and activeLong + delta > limitLong then
+  return 'WINDOW_WEEK_EXCEEDED'
+end
+if shortActive then
+  redis.call('HSET', KEYS[2], ARGV[1], string.format('%d', (tonumber(shortCurrent) or 0) + delta))
+  redis.call('SET', KEYS[5], usedShort + delta)
+end
+if longActive then
+  redis.call('HSET', KEYS[4], ARGV[1], string.format('%d', (tonumber(longCurrent) or 0) + delta))
+  redis.call('SET', KEYS[6], usedLong + delta)
 end
 return 'OK'
 `
 
 // codingPlanReleaseWindowsScript 释放该请求在两个窗口里的全部占用（退款路径）。
 const codingPlanReleaseWindowsScript = `
-redis.call('ZREM', KEYS[1], ARGV[1])
-redis.call('HDEL', KEYS[2], ARGV[1])
-redis.call('ZREM', KEYS[3], ARGV[1])
-redis.call('HDEL', KEYS[4], ARGV[1])
+local function loadUsed(hashKey, usedKey)
+  local raw = redis.call('GET', usedKey)
+  if raw then
+    return tonumber(raw)
+  end
+  local all = redis.call('HGETALL', hashKey)
+  local total = 0
+  for i = 1, #all, 2 do
+    local value = tonumber(all[i + 1])
+    if value and value > 0 then
+      total = total + value
+    end
+  end
+  redis.call('SET', usedKey, total)
+  return total
+end
+local function release(zsetKey, hashKey, usedKey)
+  local current = redis.call('HGET', hashKey, ARGV[1])
+  if current then
+    local used = loadUsed(hashKey, usedKey) - (tonumber(current) or 0)
+    if used < 0 then
+      used = 0
+    end
+    redis.call('SET', usedKey, used)
+  end
+  redis.call('ZREM', zsetKey, ARGV[1])
+  redis.call('HDEL', hashKey, ARGV[1])
+end
+release(KEYS[1], KEYS[2], KEYS[5])
+release(KEYS[3], KEYS[4], KEYS[6])
 return 'OK'
 `
 
@@ -296,30 +509,56 @@ local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 -- 窗口 ZSET 的 score 是请求开始时间，活跃区间为 score > now - windowMs；
 -- 并发 ZSET 的 score 是租约到期时间，活跃区间为 score > now。
 -- 时间戳为整数毫秒：score > cutoff 等价于 score >= cutoff + 1，兼容不支持 '(' 排他的实现。
--- 返回 已用额度、最早/最晚一笔活跃用量的 score（无活跃占用时后两者为 0），
--- 供调用方换算「何时开始释放 / 何时完全清空」。
-local function sumActive(zsetKey, quotaKey, cutoff)
-  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf', 'WITHSCORES')
-  local total = 0
-  local earliest = 0
-  local latest = 0
-  for i = 1, #members, 2 do
-    local value = tonumber(redis.call('HGET', quotaKey, members[i]))
-    local score = tonumber(members[i + 1])
-    if value and value > 0 then
-      total = total + value
-      if score then
-        if earliest == 0 or score < earliest then earliest = score end
-        if score > latest then latest = score end
+-- 已用额度优先读 used 计数器再减去尚未清理的过期成员；earliest/latest 用两条 LIMIT 1
+-- 的范围查询，整体 O(过期残留数) 而不是遍历窗口内全部活跃成员。只读，不修改 Redis。
+local function activeSum(zsetKey, hashKey, usedKey, cutoff)
+  local raw = redis.call('GET', usedKey)
+  if raw then
+    local total = tonumber(raw) or 0
+    local expired = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff)
+    for _, member in ipairs(expired) do
+      local value = tonumber(redis.call('HGET', hashKey, member))
+      if value and value > 0 then
+        total = total - value
       end
     end
+    if total < 0 then
+      total = 0
+    end
+    return total
   end
-  return total, earliest, latest
+  -- 旧数据/无计数器：退回遍历活跃成员（与旧实现一致）
+  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf')
+  local total = 0
+  for _, member in ipairs(members) do
+    local value = tonumber(redis.call('HGET', hashKey, member))
+    if value and value > 0 then
+      total = total + value
+    end
+  end
+  return total
 end
-local active = redis.call('ZRANGEBYSCORE', KEYS[5], now + 1, '+inf')
-local rpmActive = redis.call('ZRANGEBYSCORE', KEYS[6], now - 60000 + 1, '+inf')
-local shortUsed, shortEarliest, shortLatest = sumActive(KEYS[1], KEYS[2], now - tonumber(ARGV[1]))
-local longUsed, longEarliest, longLatest = sumActive(KEYS[3], KEYS[4], now - tonumber(ARGV[2]))
+local function activeBounds(zsetKey, cutoff)
+  local earliest = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf', 'WITHSCORES', 'LIMIT', 0, 1)
+  local latest = redis.call('ZREVRANGEBYSCORE', zsetKey, '+inf', cutoff + 1, 'WITHSCORES', 'LIMIT', 0, 1)
+  local earliestScore = 0
+  local latestScore = 0
+  if earliest and #earliest >= 2 then
+    earliestScore = tonumber(earliest[2])
+  end
+  if latest and #latest >= 2 then
+    latestScore = tonumber(latest[2])
+  end
+  return earliestScore, latestScore
+end
+local shortCutoff = now - tonumber(ARGV[1])
+local longCutoff = now - tonumber(ARGV[2])
+local shortUsed = activeSum(KEYS[1], KEYS[2], KEYS[5], shortCutoff)
+local longUsed = activeSum(KEYS[3], KEYS[4], KEYS[6], longCutoff)
+local shortEarliest, shortLatest = activeBounds(KEYS[1], shortCutoff)
+local longEarliest, longLatest = activeBounds(KEYS[3], longCutoff)
+local active = redis.call('ZRANGEBYSCORE', KEYS[7], now + 1, '+inf')
+local rpmActive = redis.call('ZRANGEBYSCORE', KEYS[8], now - 60000 + 1, '+inf')
 return {
   shortUsed,
   longUsed,
@@ -352,7 +591,7 @@ func GetCodingPlanGateUsage(subscriptionId int, shortWindowSeconds int64, longWi
 		return CodingPlanGateUsage{}, err
 	}
 	shortSeconds, longSeconds := EffectiveCodingWindowSeconds(shortWindowSeconds, longWindowSeconds)
-	keys := append(codingPlanWindowKeys(subscriptionId), codingPlanConcurrencyKey(subscriptionId), codingPlanRPMKey(subscriptionId))
+	keys := append(codingPlanWindowAllKeys(subscriptionId), codingPlanConcurrencyKey(subscriptionId), codingPlanRPMKey(subscriptionId))
 	result, err := common.RDB.Eval(context.Background(), codingPlanGateUsageScript, keys, shortSeconds*1000, longSeconds*1000).Result()
 	if err != nil {
 		return CodingPlanGateUsage{}, err
@@ -389,6 +628,7 @@ func codingPlanGateRedisReady() error {
 	return nil
 }
 
+// codingPlanWindowKeys 返回两个窗口共 4 个基础键（保持历史顺序，测试按索引断言 TTL）。
 func codingPlanWindowKeys(subscriptionId int) []string {
 	return []string{
 		codingPlanWindowShortZSetKey(subscriptionId),
@@ -396,6 +636,14 @@ func codingPlanWindowKeys(subscriptionId int) []string {
 		codingPlanWindowLongZSetKey(subscriptionId),
 		codingPlanWindowLongQuotaKey(subscriptionId),
 	}
+}
+
+// codingPlanWindowAllKeys 是 4 个基础键再加两个 used 计数器（KEYS[5]=short used, KEYS[6]=long used）。
+func codingPlanWindowAllKeys(subscriptionId int) []string {
+	return append(codingPlanWindowKeys(subscriptionId),
+		codingPlanWindowShortUsedKey(subscriptionId),
+		codingPlanWindowLongUsedKey(subscriptionId),
+	)
 }
 
 func acquireCodingPlanConcurrency(subscriptionId int, requestId string, limit int) error {
@@ -517,7 +765,7 @@ func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64
 	shortSeconds, longSeconds := EffectiveCodingWindowSeconds(shortWindowSeconds, longWindowSeconds)
 	out, err := common.RDB.Eval(context.Background(),
 		codingPlanReserveWindowsScript,
-		codingPlanWindowKeys(subscriptionId),
+		codingPlanWindowAllKeys(subscriptionId),
 		requestId, amount, shortSeconds*1000, longSeconds*1000, limitShort, limitLong, codingPlanWindowPruneBatchLimit,
 	).Result()
 	if err != nil {
@@ -545,20 +793,41 @@ func releaseCodingPlanWindows(subscriptionId int, requestId string) error {
 	}
 	return common.RDB.Eval(context.Background(),
 		codingPlanReleaseWindowsScript,
-		codingPlanWindowKeys(subscriptionId),
+		codingPlanWindowAllKeys(subscriptionId),
 		requestId,
 	).Err()
 }
 
-func adjustCodingPlanWindows(subscriptionId int, requestId string, delta int64) error {
+func adjustCodingPlanWindows(subscriptionId int, requestId string, delta, shortWindowMs, longWindowMs int64) error {
 	if !common.RedisEnabled || common.RDB == nil || delta == 0 {
 		return nil
 	}
 	return common.RDB.Eval(context.Background(),
 		codingPlanAdjustWindowsScript,
-		codingPlanWindowKeys(subscriptionId),
-		requestId, delta,
+		codingPlanWindowAllKeys(subscriptionId),
+		requestId, delta, shortWindowMs, longWindowMs,
 	).Err()
+}
+
+func adjustCodingPlanWindowsChecked(subscriptionId int, requestId string, delta int64, shortWindowMs, longWindowMs, limitShort, limitLong int64) error {
+	out, err := common.RDB.Eval(context.Background(),
+		codingPlanAdjustWindowsCheckedScript,
+		codingPlanWindowAllKeys(subscriptionId),
+		requestId, delta, shortWindowMs, longWindowMs, limitShort, limitLong,
+	).Result()
+	if err != nil {
+		return err
+	}
+	switch result, _ := out.(string); result {
+	case "OK", "MISSING":
+		return nil
+	case "WINDOW_5H_EXCEEDED":
+		return newCodingPlanGateError(codingplan.Code5hWindowExhausted, "Coding Plan 5h window quota exhausted")
+	case "WINDOW_WEEK_EXCEEDED":
+		return newCodingPlanGateError(codingplan.CodeWeekWindowExhausted, "Coding Plan weekly window quota exhausted")
+	default:
+		return errors.New("unexpected Coding Plan window adjust response")
+	}
 }
 
 // clearCodingPlanWindows 清空一个订阅两个窗口的全部占用（窗口重置/活动赠送路径）。
@@ -569,7 +838,7 @@ func clearCodingPlanWindows(subscriptionId int) error {
 	if !common.RedisEnabled || common.RDB == nil {
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
-	if err := common.RDB.Del(context.Background(), codingPlanWindowKeys(subscriptionId)...).Err(); err != nil {
+	if err := common.RDB.Del(context.Background(), codingPlanWindowAllKeys(subscriptionId)...).Err(); err != nil {
 		common.SysLog(common.LogText("Coding Plan window clear failed for subscription %d: %s", subscriptionId, err.Error()))
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
@@ -835,6 +1104,7 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 		return nil
 	}
 	var subscriptionId int
+	var shortSeconds, longSeconds int64
 	adjustWindow := false
 	refundedBeforeSettle := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -849,6 +1119,11 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 		refundedBeforeSettle = reservation.Status == CodingReservationStatusRefunded
 		if reservation.Status != CodingReservationStatusReserved {
 			return nil
+		}
+		// 窗口计数器的过期清理需要窗口时长（秒）。
+		var sub UserSubscription
+		if err := tx.Where("id = ?", reservation.UserSubscriptionId).First(&sub).Error; err == nil {
+			shortSeconds, longSeconds = sub.CodingWindowSeconds()
 		}
 		settledQuota := reservation.ReservedQuota + delta
 		if settledQuota < 0 {
@@ -869,8 +1144,9 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 	if err != nil {
 		return err
 	}
+	shortSeconds, longSeconds = EffectiveCodingWindowSeconds(shortSeconds, longSeconds)
 	if subscriptionId > 0 && adjustWindow {
-		if err := adjustCodingPlanWindows(subscriptionId, requestId, delta); err != nil {
+		if err := adjustCodingPlanWindows(subscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000); err != nil {
 			// 窗口调整失败只记日志：数据库已结算，不能让结算接口返回失败触发重复退款路径。
 			common.SysLog(common.LogText("Coding Plan window settle adjust failed for request %s: %s", requestId, err.Error()))
 		}
@@ -897,8 +1173,18 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 	}
 	var prev CodingPlanReservation
 	var newReserved, new5h, newWeek int64
+	var prevRecordId int
+	var prevRecordPreConsumed, nextRecordPreConsumed int64
+	recordUpdated := false
+	var shortSeconds, longSeconds, limitShort, limitLong int64
 	updated := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		// 锁顺序与退款路径一致（先预扣记录后 reservation），避免与并发退款互锁。
+		var record SubscriptionPreConsumeRecord
+		recErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error
+		if recErr != nil && !errors.Is(recErr, gorm.ErrRecordNotFound) {
+			return recErr
+		}
 		var reservation CodingPlanReservation
 		if err := lockForUpdate(tx).Where("request_id = ?", requestId).First(&reservation).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -910,6 +1196,14 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 			return nil
 		}
 		prev = reservation
+		var sub UserSubscription
+		if err := tx.Where("id = ?", reservation.UserSubscriptionId).First(&sub).Error; err != nil {
+			return err
+		}
+		shortSeconds, longSeconds = sub.CodingWindowSeconds()
+		if delta > 0 {
+			limitShort, limitLong = sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota
+		}
 		newReserved = max(reservation.ReservedQuota+delta, 0)
 		new5h = max(reservation.Window5hReserved+delta, 0)
 		newWeek = max(reservation.WindowWeekReserved+delta, 0)
@@ -923,14 +1217,34 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 			}).Error; err != nil {
 			return err
 		}
+		if recErr == nil {
+			// 预扣记录同步到补扣后的完整预留：孤儿回收（SweepStaleCodingPlanReservations）
+			// 按 record.PreConsumed 回冲月额度，只改 reservation 会让崩溃后少退补扣的部分。
+			prevRecordId = record.Id
+			prevRecordPreConsumed = record.PreConsumed
+			nextRecordPreConsumed = max(record.PreConsumed+delta, 0)
+			if err := tx.Model(&SubscriptionPreConsumeRecord{}).
+				Where("id = ?", record.Id).
+				Update("pre_consumed", nextRecordPreConsumed).Error; err != nil {
+				return err
+			}
+			recordUpdated = true
+		}
 		updated = true
 		return nil
 	})
 	if err != nil || !updated {
 		return err
 	}
-	if err := adjustCodingPlanWindows(prev.UserSubscriptionId, requestId, delta); err != nil {
-		// Redis 窗口调整失败：按原值条件回滚数据库 reservation，保持 DB 与窗口一致后交给调用方处理。
+	var adjustErr error
+	if delta > 0 {
+		// 正差额（补扣）先检查两窗上限，超限返回对应的 429 语义错误。
+		adjustErr = adjustCodingPlanWindowsChecked(prev.UserSubscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000, limitShort, limitLong)
+	} else {
+		adjustErr = adjustCodingPlanWindows(prev.UserSubscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000)
+	}
+	if adjustErr != nil {
+		// Redis 窗口调整失败/超限：按原值条件回滚数据库 reservation 与预扣记录，交给调用方处理。
 		rollbackErr := DB.Model(&CodingPlanReservation{}).
 			Where("id = ? AND status = ? AND reserved_quota = ? AND window5h_reserved = ? AND window_week_reserved = ?",
 				prev.Id, CodingReservationStatusReserved, newReserved, new5h, newWeek).
@@ -943,10 +1257,41 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 		if rollbackErr != nil {
 			common.SysLog(common.LogText("Coding Plan window adjust rollback failed for request %s: %s", requestId, rollbackErr.Error()))
 		}
-		common.SysLog(common.LogText("Coding Plan window adjust failed for request %s: %s", requestId, err.Error()))
+		if recordUpdated {
+			if recRollbackErr := DB.Model(&SubscriptionPreConsumeRecord{}).
+				Where("id = ? AND pre_consumed = ?", prevRecordId, nextRecordPreConsumed).
+				Update("pre_consumed", prevRecordPreConsumed).Error; recRollbackErr != nil {
+				common.SysLog(common.LogText("Coding Plan pre-consume record adjust rollback failed for request %s: %s", requestId, recRollbackErr.Error()))
+			}
+		}
+		var gateErr *CodingPlanGateError
+		if errors.As(adjustErr, &gateErr) {
+			return gateErr
+		}
+		common.SysLog(common.LogText("Coding Plan window adjust failed for request %s: %s", requestId, adjustErr.Error()))
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
 	return nil
+}
+
+// AdjustCodingPlanMonthlyUsed 记入 Coding 结算的实际用量差额（含孤儿退款补偿）。
+//
+// 与普通订阅的中间补扣不同，结算差额是把估算修正为真实用量，允许把 amount_used 记到
+// amount_total 之上（欠账）：若差额被月额度上限拒绝，reservation 已在同一结算路径里置
+// settled，回收任务也不会再处理，这笔真实消耗就被永久丢弃；下一笔请求的预扣会因
+// 剩余额度不足被拒，欠账不会继续放大。
+func AdjustCodingPlanMonthlyUsed(subscriptionId int, delta int64) error {
+	if subscriptionId <= 0 || delta == 0 {
+		return nil
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var sub UserSubscription
+		if err := lockForUpdate(tx).Where("id = ?", subscriptionId).First(&sub).Error; err != nil {
+			return err
+		}
+		newUsed := max(sub.AmountUsed+delta, 0)
+		return tx.Model(&UserSubscription{}).Where("id = ?", subscriptionId).Update("amount_used", newUsed).Error
+	})
 }
 
 // RefundCodingPlanSubscription 退还一次 Coding 预扣：月额度回冲 + 幂等记录置 refunded +

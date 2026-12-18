@@ -23,6 +23,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   CODING_PLAN_ADMIN_QUERY_KEY,
+  getInviteAdminSettings,
+  getInviteAdminRewards,
+  updateInviteAdminSettings,
+  voidInviteReward,
   createCodingPlanDraft,
   deleteCodingPlan,
   getCodingPlanAdminConfig,
@@ -30,7 +34,12 @@ import {
   updateCodingPlanAdmin,
   updateCodingPlanSettings,
 } from '../../api'
-import type { CodingPlanAdminPayload, CodingPlanView } from '../../types'
+import { inviteConfig, inviteReward } from '../../lib/__tests__/invite-fixtures'
+import type {
+  CodingPlanAdminPayload,
+  CodingPlanView,
+  CodingPlanInviteAdminSettings,
+} from '../../types'
 import { CodingPlanSettingsSection } from '../coding-plan-settings-section'
 
 vi.mock('../../api', async (importOriginal) => {
@@ -40,6 +49,10 @@ vi.mock('../../api', async (importOriginal) => {
     createCodingPlanDraft: vi.fn(),
     deleteCodingPlan: vi.fn(),
     getCodingPlanAdminConfig: vi.fn(),
+    getInviteAdminSettings: vi.fn(),
+    getInviteAdminRewards: vi.fn(),
+    updateInviteAdminSettings: vi.fn(),
+    voidInviteReward: vi.fn(),
     getCodingPlanReadiness: vi.fn(),
     updateCodingPlanAdmin: vi.fn(),
     updateCodingPlanSettings: vi.fn(),
@@ -109,6 +122,14 @@ function renderSection(payload: CodingPlanAdminPayload = makePayload()) {
 }
 
 beforeEach(() => {
+  vi.mocked(getInviteAdminSettings)
+    .mockReset()
+    .mockRejectedValue(new Error('unavailable'))
+  vi.mocked(getInviteAdminRewards)
+    .mockReset()
+    .mockResolvedValue({ items: [], total: 0 })
+  vi.mocked(updateInviteAdminSettings).mockReset()
+  vi.mocked(voidInviteReward).mockReset()
   vi.mocked(getCodingPlanReadiness)
     .mockReset()
     .mockResolvedValue({
@@ -1324,3 +1345,118 @@ it.each(['', '0'])(
     expect(unit).not.toHaveAttribute('aria-describedby')
   }
 )
+
+describe('Token Plan invite settings', () => {
+  const settings: CodingPlanInviteAdminSettings = {
+    ...inviteConfig,
+    enabled: false,
+    shadow: true,
+    reward_asset: 'coding_quota',
+    daily_global_face_cap_fen: 80000,
+    monthly_budget_bp: 1000,
+    allow_inviter_ids: [],
+  }
+  it('validates referrer IDs and submits all options including edited plan rules', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getInviteAdminSettings).mockResolvedValue(settings)
+    vi.mocked(updateInviteAdminSettings).mockImplementation(
+      async (config) => config
+    )
+    renderSection()
+    const ids = await screen.findByLabelText(
+      'Allowed referrer IDs (comma-separated)'
+    )
+    const save = screen.getByRole('button', { name: 'Save invite settings' })
+    await user.type(ids, '1,0')
+    expect(ids).toHaveAttribute('aria-invalid', 'true')
+    expect(save).toBeDisabled()
+    await user.clear(ids)
+    await user.type(ids, '108, 206')
+    await user.click(
+      screen.getByRole('switch', { name: 'Enable invite rewards' })
+    )
+    expect(screen.getByText(/Set the display currency to CNY/)).toBeVisible()
+    await user.selectOptions(screen.getByLabelText('Reward type'), 'coupon')
+    await user.type(screen.getByLabelText('Plan cap (fen) #1'), '600')
+    await user.click(
+      screen.getByRole('checkbox', { name: 'WeChat Pay payments' })
+    )
+    await user.click(save)
+    await waitFor(() =>
+      expect(updateInviteAdminSettings).toHaveBeenCalledWith({
+        ...settings,
+        enabled: true,
+        reward_asset: 'coupon',
+        cap_fen_by_plan: { 1: 600 },
+        providers: ['alipay'],
+        allow_inviter_ids: [108, 206],
+      })
+    )
+  })
+
+  it('lets an admin add the first plan ID and keeps the edit visible after rejection', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getInviteAdminSettings).mockResolvedValue({
+      ...settings,
+      enabled: true,
+    })
+    vi.mocked(updateInviteAdminSettings).mockRejectedValue(
+      new Error('Only root users can change invite settings')
+    )
+    renderSection(
+      makePayload({ plans: [], display_currency: { mode: 'CNY', rate: 1 } })
+    )
+    await user.type(await screen.findByLabelText('Token Plan ID'), '7')
+    await user.click(screen.getByRole('button', { name: 'Add plan ID' }))
+    const value = screen.getByLabelText('Coupon value (fen) #7')
+    await user.type(value, '300')
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Accepts coupons #7' })
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Save invite settings' })
+    )
+    expect(
+      await screen.findByText('Only root users can change invite settings')
+    ).toBeVisible()
+    expect(value).toHaveValue(300)
+    expect(updateInviteAdminSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coupon_face_fen_by_plan: { 1: 800, 7: 300 },
+        coupon_eligible_plan_ids: [1, 7],
+      })
+    )
+  })
+
+  it('only offers voiding for unused grants and refreshes the ledger on confirmation', async () => {
+    const user = userEvent.setup()
+    const reward = {
+      ...inviteReward,
+      inviter_user_id: 108,
+      invitee_user_id: 206,
+      beneficiary_user_id: 108,
+      source_order_id: 1,
+      source_trade_no: 'TEST',
+    }
+    vi.mocked(getInviteAdminRewards).mockResolvedValueOnce({
+      items: [
+        reward,
+        { ...reward, id: 2, status: 'applied' },
+        { ...reward, id: 3, kind: 'clawback', face_fen: -800 },
+      ],
+      total: 3,
+    })
+    vi.mocked(voidInviteReward).mockResolvedValue({ id: 1 })
+    renderSection()
+    await user.click(await screen.findByRole('button', { name: 'Void reward' }))
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Void reward #1?',
+    })
+    expect(voidInviteReward).not.toHaveBeenCalled()
+    await user.click(
+      within(confirm).getByRole('button', { name: 'Void reward' })
+    )
+    expect(voidInviteReward).toHaveBeenCalledWith(1)
+    expect(await screen.findByText('No invite rewards yet.')).toBeVisible()
+  })
+})

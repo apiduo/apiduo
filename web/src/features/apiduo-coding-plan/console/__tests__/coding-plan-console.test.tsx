@@ -25,12 +25,17 @@ import { formatQuota } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
+  bindInvite,
+  claimInviteQuota,
+  getInviteSelf,
+  touchInvite,
   getCodingPlanCatalog,
   getCodingPlanStatus,
   getCodingPlanTokens,
   getCodingPlanUsage,
   resetCodingPlanSubscription,
 } from '../../api'
+import { inviteSelf, inviteReward } from '../../lib/__tests__/invite-fixtures'
 import type {
   CodingPlanCatalogPayload,
   CodingPlanCurrentSubscription,
@@ -45,6 +50,10 @@ vi.mock('../../api', async (importOriginal) => {
   return {
     ...actual,
     getCodingPlanCatalog: vi.fn(),
+    getInviteSelf: vi.fn(),
+    touchInvite: vi.fn(),
+    bindInvite: vi.fn(),
+    claimInviteQuota: vi.fn(),
     getCodingPlanStatus: vi.fn(),
     getCodingPlanTokens: vi.fn(),
     getCodingPlanUsage: vi.fn(),
@@ -202,6 +211,12 @@ function renderConsole(
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/')
+  vi.mocked(getInviteSelf)
+    .mockReset()
+    .mockResolvedValue({ ...inviteSelf, enabled: false })
+  vi.mocked(touchInvite).mockReset()
+  vi.mocked(bindInvite).mockReset()
+  vi.mocked(claimInviteQuota).mockReset()
   vi.mocked(getCodingPlanCatalog).mockReset()
   vi.mocked(getCodingPlanStatus).mockReset()
   vi.mocked(getCodingPlanTokens).mockReset()
@@ -210,6 +225,142 @@ beforeEach(() => {
 })
 
 describe('CodingPlanConsole', () => {
+  it('waits for touch before offering a permanent binding without holding up checkout', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState({}, '', '/console?invite=friend')
+    let completeTouch!: () => void
+    vi.mocked(touchInvite).mockReturnValue(
+      new Promise((resolve) => {
+        completeTouch = () => resolve({ valid: true })
+      })
+    )
+    const candidate = {
+      code: 'FRIEND',
+      inviter_name: 'Sam**',
+      asset: inviteSelf.asset,
+      expires_at: 2000000000,
+    }
+    vi.mocked(getInviteSelf)
+      .mockResolvedValueOnce({ ...inviteSelf, candidate })
+      .mockResolvedValue({
+        ...inviteSelf,
+        linked: true,
+        inviter: { name: 'Sam**', bound_at: 1700000000 },
+      })
+    vi.mocked(bindInvite).mockResolvedValue({
+      linked: true,
+      inviter_name: 'Sam**',
+    })
+    renderConsole()
+    expect(
+      await screen.findByRole('button', { name: 'Subscribe Now' })
+    ).toBeEnabled()
+    expect(getInviteSelf).not.toHaveBeenCalled()
+    expect(touchInvite).toHaveBeenCalledWith('FRIEND')
+    expect(location.search).toBe('')
+    completeTouch()
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Accept the invitation from Sam**?',
+    })
+    expect(dialog).toHaveTextContent('You cannot change your inviter later.')
+    expect(bindInvite).not.toHaveBeenCalled()
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm invitation' })
+    )
+    expect(bindInvite).toHaveBeenCalledWith('FRIEND')
+    expect(await screen.findByText('Referred by Sam**')).toBeVisible()
+  })
+
+  it('keeps skipped invitations available for manual review across overview visits', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getInviteSelf).mockResolvedValue({
+      ...inviteSelf,
+      eligible_to_invite: false,
+      candidate: {
+        code: 'SKIPME',
+        inviter_name: 'Mia**',
+        asset: 'coupon',
+        expires_at: 2000000000,
+      },
+    })
+    try {
+      renderConsole()
+      await user.click(
+        await screen.findByRole('button', { name: 'Skip for now' })
+      )
+      await user.click(
+        screen.getByRole('button', { name: 'Integration guide' })
+      )
+      expect(screen.queryByText('Invite & earn')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Plan overview' }))
+      const review = await screen.findByRole('button', {
+        name: 'Review invitation',
+      })
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Copy invite link' })
+      ).toBeDisabled()
+      await user.click(review)
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent('Mia**')
+      expect(bindInvite).not.toHaveBeenCalled()
+    } finally {
+      sessionStorage.clear()
+    }
+  })
+
+  it('only claims unexpired grants and refreshes both the ledger and subscription', async () => {
+    vi.mocked(getInviteSelf)
+      .mockResolvedValueOnce({
+        ...inviteSelf,
+        rewards: [
+          inviteReward,
+          { ...inviteReward, id: 2, asset: 'coupon', status: 'available' },
+          {
+            ...inviteReward,
+            id: 3,
+            kind: 'clawback',
+            face_fen: -800,
+            reason: 'refund',
+          },
+          { ...inviteReward, id: 4, expires_at: 1 },
+        ],
+      })
+      .mockResolvedValue({
+        ...inviteSelf,
+        rewards: [{ ...inviteReward, status: 'applied' }],
+      })
+    vi.mocked(claimInviteQuota).mockResolvedValue({
+      applied_count: 1,
+      applied_quota: 4000000,
+      applied_face_fen: 800,
+    })
+    renderConsole()
+    expect(await screen.findByText('-¥8.00')).toBeVisible()
+    expect(screen.getByText('refund')).toBeVisible()
+    expect(
+      screen.getByText(`${window.location.origin}/coding-plan?invite=TOKEN123`)
+    ).toBeVisible()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Claim credits' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Claim credits' })
+      ).not.toBeInTheDocument()
+    )
+    expect(claimInviteQuota).toHaveBeenCalledTimes(1)
+    expect(getCodingPlanStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the plan shelf usable after a failed invite lookup', async () => {
+    vi.mocked(getInviteSelf).mockRejectedValue(new Error('unavailable'))
+    renderConsole()
+    expect(
+      await screen.findByRole('button', { name: 'Subscribe Now' })
+    ).toBeEnabled()
+    expect(screen.queryByText('Invite & earn')).not.toBeInTheDocument()
+  })
+
   it('shows plans on sale with an enabled checkout button when no subscription is active', async () => {
     renderConsole()
 

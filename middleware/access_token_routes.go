@@ -296,13 +296,16 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// 用户侧读接口与 /api/subscription/plans、/api/subscription/self 同属订阅域，
 	// 沿用 wallet:read；配置页读写的是订阅计划上的 Coding 字段与全局开关，
 	// 与订阅计划管理同域，复用 billing 资源 scope。
-	"GET /api/apiduo/coding-plans":                           accessTokenScopeRule("wallet:read"),
-	"GET /api/apiduo/coding-plan":                            accessTokenScopeRule("wallet:read"),
-	"GET /api/apiduo/coding-plan/usage":                      accessTokenScopeRule("wallet:read"),
-	"GET /api/apiduo/coding-plan/tokens":                     accessTokenScopeRule("wallet:read"),
-	"POST /api/apiduo/coding-plan/tokens":                    accessTokenScopeRule("wallet:write"),
-	"PATCH /api/apiduo/coding-plan/tokens/:id":               accessTokenScopeRule("wallet:write"),
-	"POST /api/apiduo/coding-plan/tokens/:id/revoke":         accessTokenScopeRule("wallet:write"),
+	"GET /api/apiduo/coding-plans/public": accessTokenAnyRule,
+	"GET /api/apiduo/coding-plans":        accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan":         accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan/usage":   accessTokenScopeRule("wallet:read"),
+	// 令牌管理属于 API Key 凭证域而不是钱包域：只持 wallet:write 的 PAT 只能充值买套餐，
+	// 不该能派生（并读到明文）长期 sk-coding-* 调用凭证；与 /api/token/* 的 api_key 规则对齐。
+	"GET /api/apiduo/coding-plan/tokens":                     accessTokenScopeRule("api_key:read"),
+	"POST /api/apiduo/coding-plan/tokens":                    accessTokenScopeRule("api_key:write"),
+	"PATCH /api/apiduo/coding-plan/tokens/:id":               accessTokenScopeRule("api_key:write"),
+	"POST /api/apiduo/coding-plan/tokens/:id/revoke":         accessTokenScopeRule("api_key:write"),
 	"POST /api/apiduo/coding-plan/subscriptions/:id/reset":   accessTokenScopeRule("wallet:write"),
 	"GET /api/apiduo/admin/coding/readiness":                 accessTokenScopeRule("billing:read"),
 	"DELETE /api/apiduo/admin/coding/plans/:id":              accessTokenScopeRule("billing:write"),
@@ -311,6 +314,16 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/apiduo/admin/coding/plans/:id":                 accessTokenScopeRule("billing:write"),
 	"PUT /api/apiduo/admin/coding/settings":                  accessTokenScopeRule("billing:write"),
 	"POST /api/apiduo/admin/coding/subscriptions/:id/resets": accessTokenScopeRule("billing:write"),
+	"POST /api/apiduo/coding-plan/invite/touch":              accessTokenAnyRule,
+	"GET /api/apiduo/coding-plan/invite/self":                accessTokenScopeRule("wallet:read"),
+	"POST /api/apiduo/coding-plan/invite/bind":               accessTokenSessionRule,
+	"POST /api/apiduo/coding-plan/invite/claim":              accessTokenSessionRule,
+	"GET /api/apiduo/coding-plan/invite/coupons":             accessTokenScopeRule("wallet:read"),
+	"POST /api/apiduo/coding-plan/invite/quote":              accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/admin/coding/invite/settings":           accessTokenScopeRule("billing:read"),
+	"PUT /api/apiduo/admin/coding/invite/settings":           accessTokenScopeRule("billing:write"),
+	"GET /api/apiduo/admin/coding/invite/rewards":            accessTokenScopeRule("billing:read"),
+	"POST /api/apiduo/admin/coding/invite/rewards/:id/void":  accessTokenScopeRule("billing:write"),
 	// APIDUO:coding-plan:END
 
 	// router/api-router.go: /api/group, /api/prefill_group
@@ -426,6 +439,18 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// APIDUO:official-payment:BEGIN
 	"GET /api/user/pay/order/:trade_no":         accessTokenScopeRule("wallet:read"),
 	"GET /api/subscription/pay/order/:trade_no": accessTokenScopeRule("wallet:read"),
+	// 官方支付回调与浏览器回跳是匿名入口（网关回调、页面跳转），不接受 PAT；
+	// 声明为 session 规则后携带 PAT 的调用一律 403，不进入结算逻辑。
+	"GET /api/user/alipay/notify":          accessTokenSessionRule,
+	"POST /api/user/alipay/notify":         accessTokenSessionRule,
+	"GET /api/user/alipay/return":          accessTokenSessionRule,
+	"POST /api/user/alipay/return":         accessTokenSessionRule,
+	"POST /api/user/wechat/notify":         accessTokenSessionRule,
+	"GET /api/subscription/alipay/notify":  accessTokenSessionRule,
+	"POST /api/subscription/alipay/notify": accessTokenSessionRule,
+	"GET /api/subscription/alipay/return":  accessTokenSessionRule,
+	"POST /api/subscription/alipay/return": accessTokenSessionRule,
+	"POST /api/subscription/wechat/notify": accessTokenSessionRule,
 	// APIDUO:official-payment:END
 }
 

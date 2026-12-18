@@ -24,6 +24,10 @@ type BillingPreferenceRequest struct {
 
 type SubscriptionBalancePayRequest struct {
 	PlanId int `json:"plan_id"`
+	/* APIDUO:balance-price-snapshot:BEGIN */
+	// ExpectedPrice 是用户确认支付时的价格快照；省略时为旧客户端行为（不做价格校验）。
+	ExpectedPrice *float64 `json:"expected_price"`
+	/* APIDUO:balance-price-snapshot:END */
 }
 
 // ---- User APIs ----
@@ -118,10 +122,18 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 		return
 	}
 
-	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId); err != nil {
+	/* APIDUO:balance-price-snapshot:BEGIN */
+	var err error
+	if req.ExpectedPrice != nil {
+		err = model.PurchaseSubscriptionWithBalanceChecked(userId, req.PlanId, *req.ExpectedPrice)
+	} else {
+		err = model.PurchaseSubscriptionWithBalance(userId, req.PlanId)
+	}
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	/* APIDUO:balance-price-snapshot:END */
 	common.ApiSuccess(c, nil)
 }
 
@@ -363,6 +375,11 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"quota_reset_custom_seconds": req.Plan.QuotaResetCustomSeconds,
 			"updated_at":                 common.GetTimestamp(),
 		}
+		/* APIDUO:coding-plan-version-bump:BEGIN */
+		// 旧接口不校验版本但必须刷新版本戳：否则新配置页拿着旧版本保存时不会冲突，
+		// 旧接口的整单写入与配置页的部分更新可互相静默覆盖。
+		updateMap["coding_version"] = newCodingPlanVersion()
+		/* APIDUO:coding-plan-version-bump:END */
 		if req.Plan.AllowBalancePay != nil {
 			updateMap["allow_balance_pay"] = *req.Plan.AllowBalancePay
 		}
@@ -415,10 +432,16 @@ func AdminUpdateSubscriptionPlanStatus(c *gin.Context) {
 		}
 	}
 	/* APIDUO:coding-plan-retire:END */
-	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Update("enabled", *req.Enabled).Error; err != nil {
+	/* APIDUO:coding-plan-version-bump:BEGIN */
+	// 上下架同样刷新版本戳，使配置页的旧版本保存触发冲突重载。
+	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Updates(map[string]any{
+		"enabled":        *req.Enabled,
+		"coding_version": newCodingPlanVersion(),
+	}).Error; err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	/* APIDUO:coding-plan-version-bump:END */
 	model.InvalidateSubscriptionPlanCache(id)
 	common.ApiSuccess(c, nil)
 }

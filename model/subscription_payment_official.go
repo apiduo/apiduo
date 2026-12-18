@@ -45,17 +45,19 @@ func CompleteOfficialSubscriptionOrder(tradeNo string, providerPayload string, e
 }
 
 // ListPendingOfficialSubscriptionOrders returns pending subscription orders
-// paid through the official gateways, oldest first, for reconciliation.
-func ListPendingOfficialSubscriptionOrders(limit int) ([]*SubscriptionOrder, error) {
+// paid through the official gateways, in id order, for reconciliation.
+// afterID（可选）只返回 id 更大的行，供对账游标轮转避免队头饥饿。
+func ListPendingOfficialSubscriptionOrders(limit int, afterID ...int) ([]*SubscriptionOrder, error) {
 	if limit <= 0 {
 		limit = 20
 	}
+	query := DB.Where("status = ? AND payment_provider IN ?", common.TopUpStatusPending,
+		[]string{PaymentProviderAlipay, PaymentProviderWechatPay})
+	if len(afterID) > 0 && afterID[0] > 0 {
+		query = query.Where("id > ?", afterID[0])
+	}
 	var orders []*SubscriptionOrder
-	err := DB.Where("status = ? AND payment_provider IN ?", common.TopUpStatusPending,
-		[]string{PaymentProviderAlipay, PaymentProviderWechatPay}).
-		Order("create_time ASC").
-		Limit(limit).
-		Find(&orders).Error
+	err := query.Order("id ASC").Limit(limit).Find(&orders).Error
 	if err != nil {
 		return nil, err
 	}

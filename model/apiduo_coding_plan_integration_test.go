@@ -31,7 +31,8 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	var driver gorm.Dialector
 	switch dialect {
 	case "sqlite":
-		driver = sqlite.Open(filepath.Join(t.TempDir(), "coding-plan-it.db"))
+		// 与 common/database.go 的默认 DSN 同步，读后写的并发事务在 BEGIN 时排队。
+		driver = sqlite.Open(filepath.Join(t.TempDir(), "coding-plan-it.db") + "?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_txlock=immediate")
 	case "mysql":
 		dsn := strings.TrimSpace(os.Getenv("TEST_MYSQL_DSN"))
 		if dsn == "" {
@@ -62,6 +63,10 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
 			&CodingPlanReservation{},
+			&ApiduoInviteCode{},
+			&ApiduoInviteBinding{},
+			&ApiduoInvitePurchaseClaim{},
+			&ApiduoInviteReward{},
 			&SubscriptionPreConsumeRecord{},
 			&SubscriptionOrder{},
 			&UserSubscription{},
@@ -99,6 +104,10 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&SubscriptionPreConsumeRecord{},
 		&CodingPlanToken{},
 		&CodingPlanReservation{},
+		&ApiduoInviteCode{},
+		&ApiduoInviteBinding{},
+		&ApiduoInvitePurchaseClaim{},
+		&ApiduoInviteReward{},
 	))
 }
 
@@ -429,12 +438,13 @@ func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 20, reservation.Window5hReserved)
 			assert.EqualValues(t, 20, reservation.WindowWeekReserved)
 
-			// 退款 req-2：月额度回冲记录上的 10，窗口与并发全部释放，重复退款幂等。
+			// 退款 req-2：补扣同步放大了预扣记录（10 → 20），月额度回冲完整预留 20
+			// （生产路径里补扣同时已把月额度 +10，净额回到只扣实际用量）；窗口与并发全部释放，重复退款幂等。
 			require.NoError(t, RefundCodingPlanSubscription("matrix-req-2"))
 			require.NoError(t, RefundCodingPlanSubscription("matrix-req-2"))
 			reloaded = UserSubscription{}
 			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
-			assert.EqualValues(t, 25, reloaded.AmountUsed)
+			assert.EqualValues(t, 15, reloaded.AmountUsed)
 			assertCodingPlanGateUsage(t, fx.sub.Id, 25, 25, 0)
 			reservation = CodingPlanReservation{}
 			require.NoError(t, db.Where("request_id = ?", "matrix-req-2").First(&reservation).Error)
@@ -446,7 +456,7 @@ func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 20, replay.PreConsumed)
 			reloaded = UserSubscription{}
 			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
-			assert.EqualValues(t, 25, reloaded.AmountUsed)
+			assert.EqualValues(t, 15, reloaded.AmountUsed)
 
 			// 跨用户重放同一 requestId：拒绝且不改变任何额度。
 			foreign := admissionRequest(fx.sub, "matrix-req-1", 20)
@@ -577,7 +587,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
 				&SubscriptionPreConsumeRecord{}, &CodingPlanToken{}, &CodingPlanReservation{},
-				&FileObject{},
+				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
 				assert.True(t, db.Migrator().HasTable(model), "迁移后缺少表 %T", model)
 			}

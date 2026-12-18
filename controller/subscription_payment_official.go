@@ -20,8 +20,12 @@ import (
 // requestSubscriptionOfficialPayment creates a subscription order for an
 // official Alipay / WeChat Pay payment and returns the QR code or redirect URL
 // the client must use. Mirrors requestOfficialPayment for wallet top-ups.
-func requestSubscriptionOfficialPayment(c *gin.Context, userId int, plan *model.SubscriptionPlan, paymentMethod string, provider string) {
-	money := decimal.NewFromFloat(plan.PriceAmount).Round(2)
+func requestSubscriptionOfficialPayment(c *gin.Context, userId int, plan *model.SubscriptionPlan, paymentMethod string, provider string, couponId *int) {
+	money, err := model.CodingPlanCNYCharge(plan)
+	if err != nil {
+		paymentError(c, err)
+		return
+	}
 	if money.LessThan(decimal.NewFromFloat(0.01)) {
 		paymentError(c, common.NewMessage("Plan amount is too low"))
 		return
@@ -38,7 +42,16 @@ func requestSubscriptionOfficialPayment(c *gin.Context, userId int, plan *model.
 		CreateTime:      time.Now().Unix(),
 		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
+	if couponId != nil {
+		money, err = model.InsertOfficialSubscriptionOrderWithCoupon(order, plan, userId, *couponId, money.Shift(2).IntPart())
+		if err == model.ErrInviteCouponPlan || err == model.ErrInviteCouponUnavailable {
+			common.ApiError(c, err)
+			return
+		}
+	} else {
+		err = order.InsertWithPlanSnapshot(plan)
+	}
+	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Official subscription payment failed to create order user_id=%d trade_no=%s provider=%s error=%q", userId, tradeNo, provider, err.Error()))
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
@@ -50,7 +63,6 @@ func requestSubscriptionOfficialPayment(c *gin.Context, userId int, plan *model.
 	returnURL := subscriptionReturnPathForPlan(c, plan, "success")
 
 	var intent *service.OfficialPaymentIntent
-	var err error
 	switch provider {
 	case model.PaymentProviderAlipay:
 		notifyURL := paymentCallbackBaseForRequest(c) + "/api/subscription/alipay/notify"
@@ -124,29 +136,29 @@ func notificationMethod(provider string) string {
 func SubscriptionAlipayNotify(c *gin.Context) {
 	ctx := c.Request.Context()
 	if !isAlipayOfficialTopUpEnabled() {
-		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	values := alipayCallbackValues(c)
 	if len(values) == 0 {
-		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook params are empty path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook params are empty path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	notification, err := service.ParseAlipayNotification(ctx, values)
 	if err != nil {
-		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook signature verification failed path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook signature verification failed path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), err.Error()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	if !alipayNotificationMatchesAppId(notification) {
-		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook app_id mismatch path=%q client_ip=%s app_id=%q", c.Request.RequestURI, c.ClientIP(), notification.AppId))
+		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook app_id mismatch path=%q client_ip=%s app_id=%q", c.Request.URL.Path, c.ClientIP(), notification.AppId))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
 	if notification.OutTradeNo == "" {
-		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook missing out_trade_no path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("Alipay subscription webhook missing out_trade_no path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeAlipayNotifyBody(c, "fail")
 		return
 	}
@@ -211,19 +223,19 @@ func SubscriptionAlipayReturn(c *gin.Context) {
 func SubscriptionWechatNotify(c *gin.Context) {
 	ctx := c.Request.Context()
 	if !isWechatOfficialTopUpEnabled() {
-		logger.LogWarn(ctx, common.LogText("WeChat Pay subscription webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		logger.LogWarn(ctx, common.LogText("WeChat Pay subscription webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		writeWechatNotifyFailure(c, http.StatusServiceUnavailable, "wechat pay is not configured")
 		return
 	}
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		logger.LogError(ctx, common.LogText("WeChat Pay subscription webhook failed to read request body path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+		logger.LogError(ctx, common.LogText("WeChat Pay subscription webhook failed to read request body path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), err.Error()))
 		writeWechatNotifyFailure(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	notification, err := service.ParseWechatNotification(ctx, body, c.Request.Header)
 	if err != nil {
-		logger.LogWarn(ctx, common.LogText("WeChat Pay subscription webhook signature verification failed path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+		logger.LogWarn(ctx, common.LogText("WeChat Pay subscription webhook signature verification failed path=%q client_ip=%s error_type=%T", c.Request.URL.Path, c.ClientIP(), err))
 		writeWechatNotifyFailure(c, http.StatusUnauthorized, "signature verification failed")
 		return
 	}

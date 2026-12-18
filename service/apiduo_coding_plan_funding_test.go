@@ -91,6 +91,9 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 	common.RDB = redisClient
 
 	t.Cleanup(func() {
+		// 这些用例的 RelayInfo 都不带普通令牌 id（token_id=0）：Coding 令牌的通用
+		// token_id 恒为 0，Increase/DecreaseTokenQuota 对 id<=0 直接返回，不会经
+		// gopool 异步读 common.RDB，因此换回全局前无需等待异步任务。
 		if useRealRedis {
 			_ = redisClient.FlushDB(context.Background()).Err()
 		}

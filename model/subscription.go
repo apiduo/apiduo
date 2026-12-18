@@ -260,6 +260,11 @@ type SubscriptionOrder struct {
 	CompleteTime    int64  `json:"complete_time"`
 
 	ProviderPayload string `json:"provider_payload" gorm:"type:text"`
+
+	/* APIDUO:order-plan-snapshot:BEGIN */
+	// PlanSnapshot 是下单时冻结的权益快照（SubscriptionPlan JSON）。回调按快照交付，计划后续修改或删除不影响在途订单。
+	PlanSnapshot string `json:"plan_snapshot,omitempty" gorm:"type:text"`
+	/* APIDUO:order-plan-snapshot:END */
 }
 
 func (o *SubscriptionOrder) Insert() error {
@@ -653,6 +658,11 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if err := tx.Create(sub).Error; err != nil {
 		return nil, err
 	}
+	/* APIDUO:coding-plan-invite:BEGIN */
+	if _, err := inviteApplyHeldQuotaCreditsTx(tx, userId, sub); err != nil {
+		return nil, err
+	}
+	/* APIDUO:coding-plan-invite:END */
 	return sub, nil
 }
 
@@ -692,13 +702,16 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if order.Status != common.TopUpStatusPending {
 			return ErrSubscriptionOrderStatusInvalid
 		}
-		plan, err := GetSubscriptionPlanById(order.PlanId)
+		/* APIDUO:order-plan-snapshot:BEGIN */
+		// 交付依据是下单时冻结的权益快照；历史订单没有快照时回退读取当前计划。
+		plan, err := orderCompletionPlan(&order)
 		if err != nil {
 			return err
 		}
 		if !plan.Enabled {
 			// still allow completion for already purchased orders
 		}
+		/* APIDUO:order-plan-snapshot:END */
 		// 锁定用户行：并发完成同一用户的不同订单（包括多实例部署下）时，
 		// 使 CreateUserSubscriptionFromPlanTx 的 MaxPurchasePerUser 检查按用户串行。
 		var userRow User
@@ -726,12 +739,17 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if err := tx.Save(&order).Error; err != nil {
 			return err
 		}
+		/* APIDUO:coding-plan-invite:BEGIN */
+		if err := inviteOnOrderSuccessTx(tx, &order, plan, subscription); err != nil {
+			return err
+		}
 		logUserId = order.UserId
 		logPlanTitle = plan.Title
 		logMoney = order.Money
 		logPaymentMethod = order.PaymentMethod
 		return nil
-	})
+	}, inviteOrderTxOptions())
+	/* APIDUO:coding-plan-invite:END */
 	if err != nil {
 		return err
 	}
@@ -805,7 +823,12 @@ func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) err
 		}
 		order.Status = common.TopUpStatusExpired
 		order.CompleteTime = common.GetTimestamp()
-		return tx.Save(&order).Error
+		/* APIDUO:coding-plan-invite:BEGIN */
+		if err := tx.Save(&order).Error; err != nil {
+			return err
+		}
+		return inviteReleaseCouponForOrderTx(tx, &order)
+		/* APIDUO:coding-plan-invite:END */
 	})
 }
 
@@ -828,6 +851,9 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (*common.M
 		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, "admin")
 		if err == nil {
 			groupChanged = subscription.PrevUserGroup != ""
+			/* APIDUO:coding-plan-invite:BEGIN */
+			err = inviteOnAdminSubscriptionTx(tx, userId, subscription)
+			/* APIDUO:coding-plan-invite:END */
 		}
 		return err
 	})
@@ -856,6 +882,19 @@ func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
 
 // PurchaseSubscriptionWithBalance creates a subscription by deducting the user's wallet quota.
 func PurchaseSubscriptionWithBalance(userId int, planId int) error {
+	/* APIDUO:balance-price-snapshot:BEGIN */
+	return purchaseSubscriptionWithBalance(userId, planId, nil)
+}
+
+// PurchaseSubscriptionWithBalanceChecked 在余额购买前校验用户确认时的价格快照。
+// 管理员在购买弹窗打开期间调整套餐价格后，旧弹窗的确认不能按新价直接扣款，
+// 必须报错让用户看到最新价格后重新确认。
+func PurchaseSubscriptionWithBalanceChecked(userId int, planId int, expectedPrice float64) error {
+	return purchaseSubscriptionWithBalance(userId, planId, &expectedPrice)
+}
+
+func purchaseSubscriptionWithBalance(userId int, planId int, expectedPrice *float64) error {
+	/* APIDUO:balance-price-snapshot:END */
 	if userId <= 0 || planId <= 0 {
 		return errors.New("invalid userId or planId")
 	}
@@ -871,16 +910,29 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	var chargedQuota int
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		plan, err := getSubscriptionPlanByIdTx(tx, planId)
-		if err != nil {
+		/* APIDUO:order-plan-snapshot:BEGIN */
+		// 余额购买在事务内对计划行加锁读取：与删除计划串行，也不使用可能陈旧的计划缓存。
+		var planRow SubscriptionPlan
+		if err := lockForUpdate(tx).Where("id = ?", planId).First(&planRow).Error; err != nil {
 			return err
 		}
+		planRow.NormalizeDefaults()
+		plan := &planRow
+		/* APIDUO:order-plan-snapshot:END */
 		if !plan.Enabled {
 			return common.NewMessage("Subscription plan is not enabled")
 		}
 		if plan.PriceAmount < 0 {
 			return common.NewMessage("Price cannot be negative")
 		}
+		/* APIDUO:balance-price-snapshot:BEGIN */
+		if expectedPrice != nil {
+			delta := decimal.NewFromFloat(*expectedPrice).Sub(decimal.NewFromFloat(plan.PriceAmount)).Abs()
+			if delta.GreaterThan(decimal.NewFromFloat(0.000001)) {
+				return common.NewMessage("Subscription plan price has changed. Please review the latest price and try again.")
+			}
+		}
+		/* APIDUO:balance-price-snapshot:END */
 		/* APIDUO:coding-plan-retire:BEGIN */
 		// 普通订阅退场：余额购买只接受 Coding 计划，且 Coding 计划不允许 0 元购。
 		if !plan.CodingEnabled {
@@ -935,9 +987,17 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 			CompleteTime:    now,
 			ProviderPayload: fmt.Sprintf("charged_quota=%d", requiredQuota),
 		}
+		/* APIDUO:order-plan-snapshot:BEGIN */
+		order.PlanSnapshot = EncodeSubscriptionPlanSnapshot(plan)
+		/* APIDUO:order-plan-snapshot:END */
 		if err := tx.Create(order).Error; err != nil {
 			return err
 		}
+		/* APIDUO:coding-plan-invite:BEGIN */
+		if err := inviteOnBalanceOrderTx(tx, order, plan, subscription); err != nil {
+			return err
+		}
+		/* APIDUO:coding-plan-invite:END */
 
 		logPlanTitle = plan.Title
 		logMoney = plan.PriceAmount
@@ -992,7 +1052,11 @@ func HasActiveUserSubscription(userId int) (bool, error) {
 	now := common.GetTimestamp()
 	var count int64
 	if err := DB.Model(&UserSubscription{}).
-		Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+		/* APIDUO:coding-plan-subscription-scope:BEGIN */
+		// Coding Plan 订阅只能由绑定它的 Coding 令牌经 PreConsumeCodingPlanSubscription 扣费。
+		// 普通计费路径如果把它算作活跃订阅，会绕过 5h/周窗口、并发租约与 RPM 闸门直接扣月额度。
+		Where("user_id = ? AND status = ? AND end_time > ? AND coding_enabled = ?", userId, "active", now, false).
+		/* APIDUO:coding-plan-subscription-scope:END */
 		Count(&count).Error; err != nil {
 		return false, err
 	}
@@ -1009,8 +1073,11 @@ func UserActiveSubscriptionsAllowWalletOverflow(userId int) (bool, error) {
 	now := common.GetTimestamp()
 	var strictCount int64
 	if err := DB.Model(&UserSubscription{}).
-		Where("user_id = ? AND status = ? AND end_time > ? AND allow_wallet_overflow = ?",
-			userId, "active", now, false).
+		/* APIDUO:coding-plan-subscription-scope:BEGIN */
+		// 只统计普通订阅的 allow_wallet_overflow：Coding 订阅的快照由 Coding 闸门独立判定。
+		Where("user_id = ? AND status = ? AND end_time > ? AND allow_wallet_overflow = ? AND coding_enabled = ?",
+			userId, "active", now, false, false).
+		/* APIDUO:coding-plan-subscription-scope:END */
 		Count(&strictCount).Error; err != nil {
 		return false, err
 	}
@@ -1069,6 +1136,11 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (*common.Message, e
 		}).Error; err != nil {
 			return err
 		}
+		/* APIDUO:coding-plan-invite:BEGIN */
+		if err := inviteOnSubscriptionCancelledTx(tx, &sub); err != nil {
+			return err
+		}
+		/* APIDUO:coding-plan-invite:END */
 		target, err := downgradeUserGroupForSubscriptionTx(tx, &sub, now)
 		if err != nil {
 			return err
@@ -1118,6 +1190,11 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (*common.Message, error
 		if err := tx.Where("id = ?", userSubscriptionId).Delete(&UserSubscription{}).Error; err != nil {
 			return err
 		}
+		/* APIDUO:coding-plan-invite:BEGIN */
+		if err := inviteOnSubscriptionCancelledTx(tx, &sub); err != nil {
+			return err
+		}
+		/* APIDUO:coding-plan-invite:END */
 		return nil
 	})
 	if err != nil {
@@ -1456,7 +1533,10 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 
 		var subs []UserSubscription
 		if err := lockForUpdate(tx).
-			Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+			/* APIDUO:coding-plan-subscription-scope:BEGIN */
+			// 普通订阅预扣只能落到非 Coding 订阅；Coding 令牌有自己的绑定订阅预扣入口。
+			Where("user_id = ? AND status = ? AND end_time > ? AND coding_enabled = ?", userId, "active", now, false).
+			/* APIDUO:coding-plan-subscription-scope:END */
 			Order("end_time asc, id asc").
 			Find(&subs).Error; err != nil {
 			return errors.New("no active subscription")

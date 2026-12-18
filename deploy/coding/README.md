@@ -43,9 +43,16 @@ docker compose ps                                  # 等待 healthy
 
 把 `a-standalone/nginx/coding.example.com.conf` 放到 nginx 配置目录，替换域名、证书与日志路径，`nginx -t && nginx -s reload`。
 
+> **首次部署先在未初始化前限制访问**：`/setup` 在空库时对所有人开放（`/api/setup` 匿名可创建 root）。
+> 上完 nginx 后任何人都可能在管理员之前访问 `/setup` 接管站点。请先完成下一步创建 root，
+> 再开放公网入口；或在创建 root 前让 nginx 只允许管理员 IP（`allow <管理IP>; deny all;`）
+> /仅走 SSH 隧道，确认 `/api/setup` 返回 `status=true` 后再放开。
+
 ### 3. 首启与配置
 
 1. 浏览器访问 `https://coding.example.com/setup` 创建 root（`SESSION_COOKIE_SECURE=true` 必须走 https）。
+   如果此时站点还不能公开，先临时用 SSH 隧道访问本机 `127.0.0.1:3000`（容器只绑回环），
+   或按上面的 nginx 白名单只放管理员 IP；创建完成后立刻再验证 `/api/setup` 的 `status` 为 `true`。
 2. 登录后直链 `https://coding.example.com/system-settings/site/coding-plan`：
    - 打开「启用 Coding Plan」总开关；
    - 配置显示名（Token Plan / Coding Plan / Agent Plan 任意）、独立页面显示币种（跟随站点 / USD / CNY / 自定义）、独立门面品牌（站点名称 + Logo URL，仅 coding 门面生效）；
