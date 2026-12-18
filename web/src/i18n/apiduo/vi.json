@@ -996,6 +996,13 @@
     "Compare plans": "So sánh gói",
     "At least one common model is required while a plan has no extra models": "Cần giữ ít nhất một mô hình chung khi có gói chưa cấu hình mô hình bổ sung",
     "Common and extra model prefixes cannot exceed 200 in total": "Tổng tiền tố mô hình chung và bổ sung không được vượt quá 200",
-    "Cannot add: the model name contains separators or ends with *": "Không thể thêm: tên mô hình chứa dấu phân cách hoặc kết thúc bằng *"
+    "Cannot add: the model name contains separators or ends with *": "Không thể thêm: tên mô hình chứa dấu phân cách hoặc kết thúc bằng *",
+    "Subscription {{index}}": "Gói đăng ký {{index}}",
+    "Subscription #{{id}}": "Gói đăng ký #{{id}}",
+    "Bind each token to one subscription; usage counts only against that subscription.": "Mỗi token gắn với một gói đăng ký; mức sử dụng chỉ được tính cho gói được gắn.",
+    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Danh sách trắng theo đường dẫn ở tầng gateway, không phải bộ lọc mô hình: token chỉ gọi được các giao thức được chọn ở đây. Thay đổi chỉ áp dụng cho lượt mua mới; gói đăng ký hiện có giữ nguyên ảnh chụp lúc mua. Phạm vi mô hình do danh sách trắng mô hình bên dưới kiểm soát.",
+    "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
+    "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
+    "OpenAI-compatible tools (Chat Completions)": "Công cụ tương thích OpenAI (Chat Completions)"
   }
 }

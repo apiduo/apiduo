@@ -988,6 +988,13 @@
     "Compare plans": "Compare plans",
     "At least one common model is required while a plan has no extra models": "At least one common model is required while a plan has no extra models",
     "Common and extra model prefixes cannot exceed 200 in total": "Common and extra model prefixes cannot exceed 200 in total",
-    "Cannot add: the model name contains separators or ends with *": "Cannot add: the model name contains separators or ends with *"
+    "Cannot add: the model name contains separators or ends with *": "Cannot add: the model name contains separators or ends with *",
+    "Subscription {{index}}": "Subscription {{index}}",
+    "Subscription #{{id}}": "Subscription #{{id}}",
+    "Bind each token to one subscription; usage counts only against that subscription.": "Bind each token to one subscription; usage counts only against that subscription.",
+    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.",
+    "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
+    "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI-compatible tools (Chat Completions)"
   }
 }

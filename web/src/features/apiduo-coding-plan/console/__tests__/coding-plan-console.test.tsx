@@ -356,6 +356,12 @@ describe('CodingPlanConsole', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Pro')).toBeInTheDocument()
     expect(screen.getByText('Active')).toBeInTheDocument()
+    // 单份订阅保持原样：不套区分分组，也不显示序号胶囊；但仍标明订阅编号以便与令牌绑定对应。
+    expect(screen.getByTestId('subscription-9')).not.toHaveClass(
+      'cs-sub--grouped'
+    )
+    expect(screen.queryByText('Subscription 1')).not.toBeInTheDocument()
+    expect(screen.getByText('Subscription #9')).toBeInTheDocument()
     expect(screen.getByTestId('quota-short-9')).toHaveTextContent(
       formatQuota(500000)
     )
@@ -521,6 +527,25 @@ describe('CodingPlanConsole', () => {
     expect(await screen.findByText('Max')).toBeInTheDocument()
     expect(screen.getByText('Pro Monthly')).toBeInTheDocument()
     expect(screen.getByText('Active subscriptions (2)')).toBeInTheDocument()
+    expect(screen.getByTestId('subscription-9')).toHaveClass('cs-sub--grouped')
+    expect(screen.getByTestId('subscription-12')).toHaveClass('cs-sub--grouped')
+    expect(screen.getByText('Subscription 1')).toBeInTheDocument()
+    expect(screen.getByText('Subscription 2')).toBeInTheDocument()
+    expect(screen.getByText('Subscription #9')).toBeInTheDocument()
+    expect(screen.getByText('Subscription #12')).toBeInTheDocument()
+    expect(
+      screen
+        .getByTestId('subscription-9')
+        .style.getPropertyValue('--cs-sub-accent')
+    ).toBe('#0a84ff')
+    expect(
+      screen
+        .getByTestId('subscription-12')
+        .style.getPropertyValue('--cs-sub-accent')
+    ).toBe('#bf5af2')
+    expect(
+      screen.getByText(/Bind each token to one subscription/)
+    ).toBeInTheDocument()
     expect(screen.getByTestId('quota-short-9')).toHaveTextContent(
       formatQuota(500000)
     )

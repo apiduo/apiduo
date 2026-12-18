@@ -1367,6 +1367,11 @@ export function CodingPlanSettingsSection() {
 
               <div className='space-y-2'>
                 <Label>{t('Protocol allowlist')}</Label>
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.'
+                  )}
+                </p>
                 <div className='flex flex-wrap gap-4'>
                   {protocolOptions.map((protocol) => {
                     const checked = draft.protocols.includes(protocol)
@@ -1391,6 +1396,21 @@ export function CodingPlanSettingsSection() {
                           }}
                         />
                         <span className='font-mono text-xs'>{protocol}</span>
+                        {protocol === '/v1/messages' ? (
+                          <span className='text-muted-foreground text-xs'>
+                            {t('Claude Code (Anthropic Messages)')}
+                          </span>
+                        ) : null}
+                        {protocol === '/v1/responses' ? (
+                          <span className='text-muted-foreground text-xs'>
+                            {t('Codex CLI (OpenAI Responses)')}
+                          </span>
+                        ) : null}
+                        {protocol === '/v1/chat/completions' ? (
+                          <span className='text-muted-foreground text-xs'>
+                            {t('OpenAI-compatible tools (Chat Completions)')}
+                          </span>
+                        ) : null}
                       </label>
                     )
                   })}

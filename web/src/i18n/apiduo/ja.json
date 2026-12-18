@@ -998,6 +998,13 @@
     "Compare plans": "プラン比較",
     "At least one common model is required while a plan has no extra models": "追加モデルが未設定のプランがある場合、共通モデルを少なくとも 1 つ残してください",
     "Common and extra model prefixes cannot exceed 200 in total": "共通モデルと追加モデルの接頭辞は合計 200 件を超えられません",
-    "Cannot add: the model name contains separators or ends with *": "追加できません：モデル名に区切り文字が含まれるか * で終わっています"
+    "Cannot add: the model name contains separators or ends with *": "追加できません：モデル名に区切り文字が含まれるか * で終わっています",
+    "Subscription {{index}}": "サブスクリプション {{index}}",
+    "Subscription #{{id}}": "サブスクリプション #{{id}}",
+    "Bind each token to one subscription; usage counts only against that subscription.": "各トークンは 1 つのサブスクリプションに紐付けられ、使用量は紐付いたサブスクリプションにのみ計上されます。",
+    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "ゲートウェイがパスで許可するプロトコルのホワイトリストであり、モデルの絞り込みではありません。トークンはここで選択したプロトコルのみ呼び出せます。変更は新規購入のみに適用され、既存のサブスクリプションは購入時のスナップショットを保持します。モデルの範囲は下のモデルホワイトリストで制御します。",
+    "Claude Code (Anthropic Messages)": "Claude Code（Anthropic Messages）",
+    "Codex CLI (OpenAI Responses)": "Codex CLI（OpenAI Responses）",
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI 互換ツール（Chat Completions）"
   }
 }

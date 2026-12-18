@@ -1053,6 +1053,13 @@
     "Compare plans": "方案對比",
     "At least one common model is required while a plan has no extra models": "有方案未設定額外模型時，通用模型至少保留一個",
     "Common and extra model prefixes cannot exceed 200 in total": "通用模型與額外模型前綴合計不能超過 200 條",
-    "Cannot add: the model name contains separators or ends with *": "無法新增：模型名稱包含分隔符或以 * 結尾"
+    "Cannot add: the model name contains separators or ends with *": "無法新增：模型名稱包含分隔符或以 * 結尾",
+    "Subscription {{index}}": "訂閱 {{index}}",
+    "Subscription #{{id}}": "訂閱 #{{id}}",
+    "Bind each token to one subscription; usage counts only against that subscription.": "每張權杖綁定其中一份訂閱，用量只計入所綁定的訂閱。",
+    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "閘道層依請求路徑准入的白名單，不是模型篩選：權杖只能呼叫這裡勾選的協議路徑。修改只影響之後的購買，已購訂閱保留購買時的快照；模型範圍由下方模型白名單控制。",
+    "Claude Code (Anthropic Messages)": "Claude Code（Anthropic Messages）",
+    "Codex CLI (OpenAI Responses)": "Codex CLI（OpenAI Responses）",
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI 相容工具（Chat Completions）"
   }
 }

@@ -995,6 +995,13 @@
     "Compare plans": "Comparer les forfaits",
     "At least one common model is required while a plan has no extra models": "Au moins un modèle commun est requis lorsqu’un forfait n’a pas de modèles supplémentaires",
     "Common and extra model prefixes cannot exceed 200 in total": "Les préfixes de modèles communs et supplémentaires ne peuvent pas dépasser 200 au total",
-    "Cannot add: the model name contains separators or ends with *": "Impossible d’ajouter : le nom du modèle contient des séparateurs ou se termine par *"
+    "Cannot add: the model name contains separators or ends with *": "Impossible d’ajouter : le nom du modèle contient des séparateurs ou se termine par *",
+    "Subscription {{index}}": "Abonnement {{index}}",
+    "Subscription #{{id}}": "Abonnement #{{id}}",
+    "Bind each token to one subscription; usage counts only against that subscription.": "Chaque jeton est lié à un seul abonnement et son utilisation n'est comptée que sur cet abonnement.",
+    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Liste blanche de chemins appliquée par la passerelle, pas un filtre de modèles : un jeton ne peut appeler que les protocoles cochés ici. Les modifications ne s'appliquent qu'aux nouveaux achats ; les abonnements existants conservent l'instantané pris lors de l'achat. L'accès aux modèles est contrôlé par la liste blanche de modèles ci-dessous.",
+    "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
+    "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
+    "OpenAI-compatible tools (Chat Completions)": "Outils compatibles OpenAI (Chat Completions)"
   }
 }

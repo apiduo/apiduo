@@ -996,6 +996,13 @@
     "Compare plans": "Сравнить тарифы",
     "At least one common model is required while a plan has no extra models": "Нужна хотя бы одна общая модель, если у тарифа нет дополнительных моделей",
     "Common and extra model prefixes cannot exceed 200 in total": "Общие и дополнительные префиксы моделей не могут превышать 200 в сумме",
-    "Cannot add: the model name contains separators or ends with *": "Невозможно добавить: имя модели содержит разделители или заканчивается на *"
+    "Cannot add: the model name contains separators or ends with *": "Невозможно добавить: имя модели содержит разделители или заканчивается на *",
+    "Subscription {{index}}": "Подписка {{index}}",
+    "Subscription #{{id}}": "Подписка #{{id}}",
+    "Bind each token to one subscription; usage counts only against that subscription.": "Каждый токен привязывается к одной подписке, и его использование учитывается только в этой подписке.",
+    "Gateway path allowlist, not a model filter: a token can only call the protocols checked here. Changes apply to new purchases only; existing subscriptions keep their purchase-time snapshot. Model access is controlled by the model allowlist below.": "Белый список путей на уровне шлюза, а не фильтр моделей: токен может вызывать только отмеченные здесь протоколы. Изменения применяются только к новым покупкам; существующие подписки сохраняют снимок на момент покупки. Доступ к моделям настраивается в белом списке моделей ниже.",
+    "Claude Code (Anthropic Messages)": "Claude Code (Anthropic Messages)",
+    "Codex CLI (OpenAI Responses)": "Codex CLI (OpenAI Responses)",
+    "OpenAI-compatible tools (Chat Completions)": "OpenAI-совместимые инструменты (Chat Completions)"
   }
 }

@@ -35,7 +35,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -61,6 +61,16 @@ function percentOf(used: number, total: number): number {
 function fillClass(percent: number): string {
   return percent >= 90 ? 'cs-bar-fill is-danger' : 'cs-bar-fill'
 }
+
+/** 多份生效订阅的区分色：Apple 深色系统色，只做识别标记，不承载业务语义。 */
+const SUBSCRIPTION_ACCENTS = [
+  '#0a84ff',
+  '#bf5af2',
+  '#ff9f0a',
+  '#30d158',
+  '#64d2ff',
+  '#ff375f',
+] as const
 
 /**
  * 每 30 秒推进一次的「当前时间」（秒），驱动滚动窗口倒计时与剩余天数。
@@ -321,6 +331,8 @@ function SubscriptionHero(props: {
   current: CodingPlanCurrentSubscription
   displayName: string
   now: number
+  ordinal: number
+  total: number
 }) {
   const { t } = useTranslation()
   const { current, now } = props
@@ -336,6 +348,11 @@ function SubscriptionHero(props: {
       <div className='cs-hero-in'>
         <div className='cs-hero-row'>
           <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
+            {props.total > 1 ? (
+              <span className='cs-sub-order'>
+                {t('Subscription {{index}}', { index: props.ordinal })}
+              </span>
+            ) : null}
             <h3 className='cs-hero-title'>
               {current.plan_title || props.displayName}
             </h3>
@@ -346,8 +363,16 @@ function SubscriptionHero(props: {
           </div>
           <span className='cs-hero-meta'>
             <CalendarClock className='size-3.5' aria-hidden />
-            {t('Valid')}: {formatTimestampToDate(current.start_time)} ~{' '}
-            {formatTimestampToDate(current.end_time)}
+            <span>
+              {t('Subscription #{{id}}', {
+                id: current.user_subscription_id,
+              })}
+            </span>
+            <span aria-hidden='true'>·</span>
+            <span>
+              {t('Valid')}: {formatTimestampToDate(current.start_time)} ~{' '}
+              {formatTimestampToDate(current.end_time)}
+            </span>
           </span>
         </div>
         <div className='cs-hero-bottom'>
@@ -380,8 +405,9 @@ function SubscriptionOverview(props: {
   current: CodingPlanCurrentSubscription
   displayName: string
   now: number
+  index: number
+  total: number
   onReset: () => void
-  afterStrips?: ReactNode
 }) {
   const { t } = useTranslation()
   const { current, displayName, now } = props
@@ -395,10 +421,25 @@ function SubscriptionOverview(props: {
   )
   const shortWindowExemption = formatCodingShortWindowExemption(current, t)
   const endDate = formatTimestampToDate(current.end_time).slice(0, 10)
+  const grouped = props.total > 1
+  const accentStyle = {
+    '--cs-sub-accent':
+      SUBSCRIPTION_ACCENTS[props.index % SUBSCRIPTION_ACCENTS.length],
+  } as CSSProperties
 
   return (
-    <section className='flex flex-col gap-3'>
-      <SubscriptionHero current={current} displayName={displayName} now={now} />
+    <section
+      className={`cs-sub flex min-w-0 flex-col gap-3${grouped ? ' cs-sub--grouped' : ''}`}
+      style={accentStyle}
+      data-testid={`subscription-${current.user_subscription_id}`}
+    >
+      <SubscriptionHero
+        current={current}
+        displayName={displayName}
+        now={now}
+        ordinal={props.index + 1}
+        total={props.total}
+      />
 
       <div className='cs-metrics'>
         <QuotaCard
@@ -499,8 +540,6 @@ function SubscriptionOverview(props: {
         <ResetStrip current={current} onReset={props.onReset} />
       ) : null}
 
-      {props.afterStrips}
-
       <div className='cs-tags-panel'>
         <div className='cs-plan-section'>
           <div className='cs-tags-label'>{t('Models')}</div>
@@ -521,18 +560,21 @@ export function CodingPlanOverview(props: {
   const { t } = useTranslation()
   const now = useNowSec()
   if (props.subscriptions.length === 0) return null
-  const lastIndex = props.subscriptions.length - 1
+  const total = props.subscriptions.length
 
   return (
     <div className='flex flex-col gap-5'>
-      {props.subscriptions.length > 1 ? (
+      {total > 1 ? (
         <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
           <h3 className='text-sm font-semibold'>
-            {t('Active subscriptions')} ({props.subscriptions.length})
+            {t('Active subscriptions')} ({total})
           </h3>
           <p className='text-muted-foreground text-xs'>
             {t(
               'Each subscription has its own quotas, windows and concurrency.'
+            )}{' '}
+            {t(
+              'Bind each token to one subscription; usage counts only against that subscription.'
             )}
           </p>
         </div>
@@ -543,14 +585,13 @@ export function CodingPlanOverview(props: {
           current={subscription}
           displayName={props.displayName}
           now={now}
+          index={index}
+          total={total}
           onReset={() => props.onReset(subscription)}
-          afterStrips={
-            index === lastIndex ? (
-              <CodingPlanUsagePanel onOpenTab={props.onOpenTab} />
-            ) : null
-          }
         />
       ))}
+      {/* 用量分析是账号级汇总，放在所有订阅分组之后，避免看起来只属于最后一份订阅。 */}
+      <CodingPlanUsagePanel onOpenTab={props.onOpenTab} />
     </div>
   )
 }
