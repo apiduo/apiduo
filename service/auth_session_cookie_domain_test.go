@@ -20,12 +20,25 @@ func cookieContext() (*gin.Context, *httptest.ResponseRecorder) {
 	return c, recorder
 }
 
-func cookiesByName(recorder *httptest.ResponseRecorder) map[string]*http.Cookie {
-	result := make(map[string]*http.Cookie)
+// sharedCookie returns the Set-Cookie carrying the shared Domain attribute.
+func sharedCookie(recorder *httptest.ResponseRecorder, name string) *http.Cookie {
 	for _, cookie := range recorder.Result().Cookies() {
-		result[cookie.Name] = cookie
+		if cookie.Name == name && cookie.Domain != "" {
+			return cookie
+		}
 	}
-	return result
+	return nil
+}
+
+// legacyHostOnlyClear returns the expired host-only Set-Cookie (no Domain)
+// emitted alongside the shared cookie so pre-migration copies get removed.
+func legacyHostOnlyClear(recorder *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, cookie := range recorder.Result().Cookies() {
+		if cookie.Name == name && cookie.Domain == "" && cookie.Value == "" && cookie.MaxAge == -1 {
+			return cookie
+		}
+	}
+	return nil
 }
 
 func TestSessionCookiesCarrySharedDomain(t *testing.T) {
@@ -39,32 +52,45 @@ func TestSessionCookiesCarrySharedDomain(t *testing.T) {
 	c, recorder := cookieContext()
 	WriteRefreshCookie(c, "sid.refresh-secret")
 	// The session lookup against an uninitialised DB simply keeps the default TTL.
-	cookies := cookiesByName(recorder)
 	for _, name := range []string{RefreshCookieName, SessionHintCookieName} {
-		cookie := cookies[name]
+		cookie := sharedCookie(recorder, name)
 		require.NotNil(t, cookie, name)
 		assert.Equal(t, "example.com", cookie.Domain)
 		assert.True(t, cookie.Secure)
 		assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
 		assert.Greater(t, cookie.MaxAge, 0)
+		// Existing host-only cookies would otherwise shadow the shared one (sent first).
+		legacy := legacyHostOnlyClear(recorder, name)
+		require.NotNil(t, legacy, "legacy host-only clear "+name)
+		assert.Equal(t, cookie.Path, legacy.Path)
+		assert.Equal(t, cookie.HttpOnly, legacy.HttpOnly)
+		assert.True(t, legacy.Secure)
+		assert.Equal(t, http.SameSiteStrictMode, legacy.SameSite)
 	}
-	assert.Equal(t, "/api/user/auth", cookies[RefreshCookieName].Path)
-	assert.True(t, cookies[RefreshCookieName].HttpOnly)
-	assert.Equal(t, "/", cookies[SessionHintCookieName].Path)
-	assert.False(t, cookies[SessionHintCookieName].HttpOnly)
+	refresh := sharedCookie(recorder, RefreshCookieName)
+	assert.Equal(t, "/api/user/auth", refresh.Path)
+	assert.True(t, refresh.HttpOnly)
+	hint := sharedCookie(recorder, SessionHintCookieName)
+	assert.Equal(t, "/", hint.Path)
+	assert.False(t, hint.HttpOnly)
+	assert.Len(t, recorder.Result().Cookies(), 4)
 
 	clearCtx, clearRecorder := cookieContext()
 	ClearRefreshCookie(clearCtx)
-	cleared := cookiesByName(clearRecorder)
 	for _, name := range []string{RefreshCookieName, SessionHintCookieName} {
-		cookie := cleared[name]
+		cookie := sharedCookie(clearRecorder, name)
 		require.NotNil(t, cookie, name)
 		assert.Equal(t, "example.com", cookie.Domain)
 		assert.Equal(t, "", cookie.Value)
 		assert.Equal(t, -1, cookie.MaxAge)
 		assert.True(t, cookie.Secure)
 		assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+		legacy := legacyHostOnlyClear(clearRecorder, name)
+		require.NotNil(t, legacy, "legacy host-only clear "+name)
+		assert.Equal(t, cookie.Path, legacy.Path)
+		assert.Equal(t, cookie.HttpOnly, legacy.HttpOnly)
 	}
+	assert.Len(t, clearRecorder.Result().Cookies(), 4)
 }
 
 func TestSessionCookiesStayHostOnlyWithoutSharedDomain(t *testing.T) {
@@ -77,11 +103,19 @@ func TestSessionCookiesStayHostOnlyWithoutSharedDomain(t *testing.T) {
 
 	c, recorder := cookieContext()
 	WriteRefreshCookie(c, "sid.refresh-secret")
-	cookies := cookiesByName(recorder)
+	cookies := recorder.Result().Cookies()
+	require.Len(t, cookies, 2, "no legacy clear cookies when shared domain is off")
 	for _, name := range []string{RefreshCookieName, SessionHintCookieName} {
-		cookie := cookies[name]
-		require.NotNil(t, cookie, name)
-		assert.Empty(t, cookie.Domain)
-		assert.Empty(t, cookie.Secure)
+		found := false
+		for _, cookie := range cookies {
+			if cookie.Name != name {
+				continue
+			}
+			found = true
+			assert.Empty(t, cookie.Domain)
+			assert.False(t, cookie.Secure)
+			assert.Greater(t, cookie.MaxAge, 0, "host-only mode never emits the expired clear copy")
+		}
+		assert.True(t, found, name)
 	}
 }

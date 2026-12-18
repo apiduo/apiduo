@@ -344,6 +344,9 @@ func WriteRefreshCookie(c *gin.Context, rawToken string) {
 		/* APIDUO:coding-domain:END */
 	})
 	writeSessionHintCookie(c, maxAge, expiresAt)
+	/* APIDUO:coding-domain:BEGIN */
+	clearLegacyHostOnlySessionCookies(c)
+	/* APIDUO:coding-domain:END */
 }
 
 func ClearRefreshCookie(c *gin.Context) {
@@ -361,7 +364,38 @@ func ClearRefreshCookie(c *gin.Context) {
 		/* APIDUO:coding-domain:END */
 	})
 	clearSessionHintCookie(c)
+	/* APIDUO:coding-domain:BEGIN */
+	clearLegacyHostOnlySessionCookies(c)
+	/* APIDUO:coding-domain:END */
 }
+
+/* APIDUO:coding-domain:BEGIN */
+// clearLegacyHostOnlySessionCookies 清除从 host-only 迁移到共享 Domain 前遗留的
+// host-only 同名 Cookie 副本。Cookie 身份由 name+domain+path 决定，共享 Domain
+// 生效后两者会并存，而浏览器把更早创建的 host-only 副本排在前面发送；服务端只读
+// 第一个 new_api_refresh，旧 token 会被反复重放并触发会话复用检测。写入/清理共享
+// Cookie 时顺带发一条不带 Domain 的过期指令（只命中 host-only 副本），一次刷新即收敛。
+func clearLegacyHostOnlySessionCookies(c *gin.Context) {
+	if common.SessionCookieDomain == "" {
+		return
+	}
+	for _, legacy := range []*http.Cookie{
+		{Name: RefreshCookieName, Path: "/api/user/auth", HttpOnly: true},
+		{Name: SessionHintCookieName, Path: "/", HttpOnly: false},
+	} {
+		http.SetCookie(c.Writer, &http.Cookie{
+			Name:     legacy.Name,
+			Value:    "",
+			Path:     legacy.Path,
+			MaxAge:   -1,
+			Expires:  time.Unix(1, 0),
+			HttpOnly: legacy.HttpOnly,
+			Secure:   common.SessionCookieSecure,
+			SameSite: http.SameSiteStrictMode,
+		})
+	}
+}
+/* APIDUO:coding-domain:END */
 
 // writeSessionHintCookie mirrors the Refresh Cookie's lifetime with a
 // script-readable marker. The Refresh Cookie itself is HttpOnly and scoped to
