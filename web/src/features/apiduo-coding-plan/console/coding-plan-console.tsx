@@ -50,6 +50,7 @@ import {
   type CodingPlanTab,
 } from '../lib/console-tab'
 import { useCodingPlanDisplayName } from '../lib/display-name'
+import { resolveCodingPlanPurchaseContext } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
 import type {
   CodingPlanCurrentSubscription,
@@ -134,25 +135,25 @@ export function CodingPlanConsole() {
       '',
       `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
     )
-    if (status === 'success') {
-      // 在线支付的回调可能晚于浏览器回跳，先刷新一次，再补一次延迟刷新。
+    if (status !== 'success') return undefined
+    // 支付成功回跳：直接切到概览展示新订阅；渠道回调可能晚于浏览器回跳，
+    // 立即刷新一次并在 1.5s / 4s 各补刷一次，避免停在旧的状态查询结果上。
+    setCodingPlanTab('overview')
+    const refresh = () => {
       void queryClient.invalidateQueries({
         queryKey: CODING_PLAN_STATUS_QUERY_KEY,
       })
       void queryClient.invalidateQueries({
         queryKey: CODING_PLAN_CATALOG_QUERY_KEY,
       })
-      const timer = window.setTimeout(() => {
-        void queryClient.invalidateQueries({
-          queryKey: CODING_PLAN_STATUS_QUERY_KEY,
-        })
-        void queryClient.invalidateQueries({
-          queryKey: CODING_PLAN_CATALOG_QUERY_KEY,
-        })
-      }, 3000)
-      return () => window.clearTimeout(timer)
     }
-    return undefined
+    refresh()
+    const timers = [1500, 4000].map((delay) =>
+      window.setTimeout(refresh, delay)
+    )
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer))
+    }
   }, [queryClient])
 
   const selectTab = (next: CodingPlanTab) => {
@@ -203,6 +204,10 @@ export function CodingPlanConsole() {
   const subscriptions =
     statusQuery.data?.subscriptions ?? (current ? [current] : [])
   const plans = catalogQuery.data?.plans ?? []
+  // 购买弹层按「当前生效订阅 × 在售目录」判定续费 / 升级 / 降级，用于明示两条订阅并存。
+  const purchaseContext = purchasePlan
+    ? resolveCodingPlanPurchaseContext(purchasePlan, plans, subscriptions)
+    : null
 
   const retry = () => {
     void catalogQuery.refetch()
@@ -248,6 +253,7 @@ export function CodingPlanConsole() {
         <CodingPlanPlansSection
           displayName={displayName}
           plans={plans}
+          subscriptions={subscriptions}
           onPurchase={setPurchasePlan}
         />
       )
@@ -268,6 +274,7 @@ export function CodingPlanConsole() {
             <CodingPlanPlansSection
               displayName={displayName}
               plans={plans}
+              subscriptions={subscriptions}
               onPurchase={setPurchasePlan}
             />
           ) : null}
@@ -369,6 +376,9 @@ export function CodingPlanConsole() {
           if (!open) setPurchasePlan(null)
         }}
         plan={purchasePlan}
+        relation={purchaseContext?.relation}
+        currentPlanTitle={purchaseContext?.currentPlanTitle}
+        currentEndTime={purchaseContext?.currentEndTime}
         onPurchased={refreshAfterPurchase}
       />
       {resetTarget && (

@@ -950,6 +950,8 @@
     "{{days}}d": "{{days}} 天",
     "{{hours}}h {{minutes}}m": "{{hours}} 小時 {{minutes}} 分",
     "{{hours}}h": "{{hours}} 小時",
-    "{{minutes}}m": "{{minutes}} 分鐘"
+    "{{minutes}}m": "{{minutes}} 分鐘",
+    "Upgrade to {{title}}": "升級到 {{title}}",
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新訂閱立即生效。目前的 {{current}} 訂閱保留至 {{date}} 到期，兩份訂閱額度各自獨立。"
   }
 }

@@ -33,6 +33,7 @@ import {
 } from '../../api'
 import type {
   CodingPlanCatalogPayload,
+  CodingPlanCurrentSubscription,
   CodingPlanStatusPayload,
   CodingPlanUsagePayload,
 } from '../../types'
@@ -290,9 +291,9 @@ describe('CodingPlanConsole', () => {
           'Payment completed. Your Token Plan subscription will appear here shortly.'
         )
       ).toBeInTheDocument()
-      // 初始 tab 来自 URL（?tab=plans），清理 pay 后保留。
+      // 支付成功回跳自动切到概览展示新订阅：清理 pay 并去掉 tab 参数。
       expect(screen.getByText('For full-time coding')).toBeInTheDocument()
-      expect(window.location.search).toBe('?tab=plans')
+      expect(window.location.search).toBe('')
     } finally {
       window.history.replaceState({}, '', '/')
     }
@@ -857,5 +858,89 @@ describe('CodingPlanConsole', () => {
       await screen.findByText('Token Plan integration guide')
     ).toBeInTheDocument()
     expect(window.location.search).toBe('?tab=guide')
+  })
+
+  it('marks the current plan and labels higher tiers as upgrades on the plans tab', async () => {
+    const user = userEvent.setup()
+    const lite = {
+      ...makeCatalog().plans[0],
+      id: 4,
+      title: 'Lite',
+      price_amount: 39,
+    }
+    const pro = {
+      ...makeCatalog().plans[0],
+      id: 7,
+      title: 'Pro',
+      subtitle: 'Max tier',
+      price_amount: 312,
+      sort_order: 10,
+    }
+    const current: CodingPlanCurrentSubscription = {
+      user_subscription_id: 9,
+      plan_id: lite.id,
+      plan_title: 'Lite',
+      status: 'active',
+      amount_total: lite.total_amount,
+      amount_used: 0,
+      start_time: 1700000000,
+      end_time: 1702592000,
+      coding_protocols: lite.coding_protocols,
+      coding_model_prefixes: lite.coding_model_prefixes,
+      coding_window_5h_quota: lite.coding_window_5h_quota,
+      coding_window_week_quota: lite.coding_window_week_quota,
+      coding_window_short_seconds: lite.coding_window_short_seconds,
+      coding_window_long_seconds: lite.coding_window_long_seconds,
+      coding_concurrency_limit: lite.coding_concurrency_limit,
+      coding_token_limit: lite.coding_token_limit,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 0,
+      window_week_used: 0,
+      concurrency_active: 0,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(
+      makeCatalog({ plans: [lite, pro] }),
+      {
+        enabled: true,
+        display_name: 'Token Plan',
+        current,
+        subscriptions: [current],
+      },
+      {
+        ...EMPTY_USAGE,
+        summary: {
+          requests: 1,
+          prompt_tokens: 1,
+          completion_tokens: 1,
+          consumed: 1,
+        },
+      }
+    )
+
+    await screen.findByText('Lite')
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+
+    // 当前档位：当前套餐徽标 + 续费按钮；更高档位：升级文案。
+    expect(await screen.findByText('Current plan')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Renew' })).toBeInTheDocument()
+    const upgradeButton = screen.getByRole('button', {
+      name: 'Upgrade to Pro',
+    })
+    expect(upgradeButton).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Subscribe Now' })
+    ).not.toBeInTheDocument()
+
+    // 点升级弹出购买弹层，明示两条订阅并存、旧订阅保留至到期。
+    await user.click(upgradeButton)
+    expect(
+      await screen.findByText(/New subscription starts immediately/)
+    ).toHaveTextContent(/Lite/)
   })
 })

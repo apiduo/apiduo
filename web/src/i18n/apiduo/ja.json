@@ -895,6 +895,8 @@
     "{{days}}d": "{{days}} 日",
     "{{hours}}h {{minutes}}m": "{{hours}} 時間 {{minutes}} 分",
     "{{hours}}h": "{{hours}} 時間",
-    "{{minutes}}m": "{{minutes}} 分"
+    "{{minutes}}m": "{{minutes}} 分",
+    "Upgrade to {{title}}": "{{title}} にアップグレード",
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新しいサブスクリプションはすぐに有効になります。現在の {{current}} サブスクリプションは {{date}} まで有効で、それぞれ独立したクォータを持ちます。"
   }
 }

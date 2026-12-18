@@ -892,6 +892,8 @@
     "{{days}}d": "{{days}} j",
     "{{hours}}h {{minutes}}m": "{{hours}} h {{minutes}} min",
     "{{hours}}h": "{{hours}} h",
-    "{{minutes}}m": "{{minutes}} min"
+    "{{minutes}}m": "{{minutes}} min",
+    "Upgrade to {{title}}": "Passer à {{title}}",
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Le nouvel abonnement prend effet immédiatement. Votre abonnement actuel {{current}} reste actif jusqu'au {{date}} ; chacun conserve son propre quota."
   }
 }

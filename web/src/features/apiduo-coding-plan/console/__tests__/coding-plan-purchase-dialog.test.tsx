@@ -22,13 +22,16 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  getSubscriptionPayOrderStatus,
   paySubscriptionBalance,
+  paySubscriptionEpay,
   paySubscriptionStripe,
 } from '@/features/subscriptions/api'
 import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
 import type { TopupInfo } from '@/features/wallet/types'
 import { getSelf } from '@/lib/api'
 
+import type { CodingPlanRelation } from '../../lib/plan-relation'
 import type { CodingPlanPublicView } from '../../types'
 import { CodingPlanPurchaseDialog } from '../coding-plan-purchase-dialog'
 
@@ -44,6 +47,7 @@ vi.mock('@/features/subscriptions/api', () => ({
   paySubscriptionCreem: vi.fn(),
   paySubscriptionWaffoPancake: vi.fn(),
   paySubscriptionEpay: vi.fn(),
+  getSubscriptionPayOrderStatus: vi.fn(),
 }))
 
 function makePlan(
@@ -97,6 +101,9 @@ function makeTopupInfo(): TopupInfo {
 function renderDialog(
   plan: CodingPlanPublicView,
   props: {
+    relation?: CodingPlanRelation
+    currentPlanTitle?: string
+    currentEndTime?: number
     onPurchased?: () => void | Promise<void>
     onOpenChange?: (open: boolean) => void
   } = {}
@@ -111,6 +118,9 @@ function renderDialog(
         open
         onOpenChange={onOpenChange}
         plan={plan}
+        relation={props.relation}
+        currentPlanTitle={props.currentPlanTitle}
+        currentEndTime={props.currentEndTime}
         onPurchased={props.onPurchased}
       />
     </QueryClientProvider>
@@ -128,6 +138,8 @@ beforeEach(() => {
   vi.mocked(getSelf).mockReset()
   vi.mocked(paySubscriptionBalance).mockReset()
   vi.mocked(paySubscriptionStripe).mockReset()
+  vi.mocked(paySubscriptionEpay).mockReset()
+  vi.mocked(getSubscriptionPayOrderStatus).mockReset()
 })
 
 describe('CodingPlanPurchaseDialog', () => {
@@ -213,6 +225,142 @@ describe('CodingPlanPurchaseDialog', () => {
       screen.getByRole('button', { name: 'Pay with Balance' })
     ).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Stripe' })).toBeDisabled()
+  })
+
+  it('opens the QR dialog when the official Alipay gateway answers with qr_code', async () => {
+    vi.mocked(getSelf).mockResolvedValue({
+      success: true,
+      data: { quota: 60000000 },
+    })
+    vi.mocked(useTopupInfo).mockReturnValue({
+      topupInfo: {
+        ...makeTopupInfo(),
+        enable_online_topup: true,
+        enable_alipay_topup: true,
+        pay_methods: [{ name: '支付宝', type: 'alipay' }],
+      },
+      presetAmounts: [],
+      loading: false,
+      refetch: vi.fn(),
+    })
+    vi.mocked(paySubscriptionEpay).mockResolvedValue({
+      success: true,
+      message: 'success',
+      url: undefined,
+      data: {
+        pay_type: 'qr',
+        provider: 'alipay',
+        trade_no: 'SUBQR1',
+        amount: '99.00',
+        qr_code: 'https://qr.alipay.com/bax00000000000000000000000',
+      },
+    })
+    vi.mocked(getSubscriptionPayOrderStatus).mockResolvedValue({
+      success: true,
+      data: { trade_no: 'SUBQR1', status: 'pending' },
+    })
+    const user = userEvent.setup()
+    renderDialog(makePlan({ supports_stripe: false, allow_balance_pay: false }))
+
+    // 支付方式直接是按钮：点击「支付宝」即下单（不再经过下拉选择 + Pay 两步）。
+    const alipayButton = await screen.findByRole('button', { name: '支付宝' })
+    await user.click(alipayButton)
+
+    await waitFor(() =>
+      expect(paySubscriptionEpay).toHaveBeenCalledWith({
+        plan_id: 1,
+        payment_method: 'alipay',
+      })
+    )
+    expect(await screen.findByText('Scan to Pay')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(getSubscriptionPayOrderStatus).toHaveBeenCalledWith('SUBQR1')
+    )
+  })
+
+  it('starts an epay payment directly from the clicked method button', async () => {
+    vi.mocked(getSelf).mockResolvedValue({
+      success: true,
+      data: { quota: 60000000 },
+    })
+    vi.mocked(useTopupInfo).mockReturnValue({
+      topupInfo: {
+        ...makeTopupInfo(),
+        enable_online_topup: true,
+        pay_methods: [
+          { name: '支付宝', type: 'alipay' },
+          { name: '微信支付', type: 'wxpay' },
+        ],
+      },
+      presetAmounts: [],
+      loading: false,
+      refetch: vi.fn(),
+    })
+    vi.mocked(paySubscriptionEpay).mockResolvedValue({
+      success: true,
+      message: 'success',
+      url: 'https://pay.example.com/submit',
+    })
+    // jsdom 不实现表单提交导航：拦截 submit 以便断言。
+    const submitSpy = vi
+      .spyOn(HTMLFormElement.prototype, 'submit')
+      .mockImplementation(() => undefined)
+    try {
+      const user = userEvent.setup()
+      renderDialog(
+        makePlan({ supports_stripe: false, allow_balance_pay: false })
+      )
+
+      const wxpay = await screen.findByRole('button', { name: '微信支付' })
+      await user.click(wxpay)
+
+      await waitFor(() =>
+        expect(paySubscriptionEpay).toHaveBeenCalledWith({
+          plan_id: 1,
+          payment_method: 'wxpay',
+        })
+      )
+      expect(
+        screen.queryByRole('button', { name: 'Pay' })
+      ).not.toBeInTheDocument()
+      await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1))
+    } finally {
+      submitSpy.mockRestore()
+    }
+  })
+
+  it('explains that the current subscription stays active when upgrading', async () => {
+    vi.mocked(getSelf).mockResolvedValue({
+      success: true,
+      data: { quota: 0 },
+    })
+    renderDialog(makePlan(), {
+      relation: 'upgrade',
+      currentPlanTitle: 'Lite',
+      currentEndTime: 1702592000,
+    })
+
+    expect(
+      await screen.findByText(/New subscription starts immediately/)
+    ).toHaveTextContent(/Lite/)
+    expect(
+      screen.getByText(/New subscription starts immediately/)
+    ).toHaveTextContent(/2023-12-15/)
+  })
+
+  it('does not show the carry-over notice for a first purchase', async () => {
+    vi.mocked(getSelf).mockResolvedValue({
+      success: true,
+      data: { quota: 0 },
+    })
+    renderDialog(makePlan(), { relation: 'new' })
+
+    expect(
+      await screen.findByRole('button', { name: 'Pay with Balance' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/New subscription starts immediately/)
+    ).not.toBeInTheDocument()
   })
 
   it('hides providers that the plan does not support', async () => {

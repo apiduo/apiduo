@@ -893,6 +893,8 @@
     "{{days}}d": "{{days}} ngày",
     "{{hours}}h {{minutes}}m": "{{hours}} giờ {{minutes}} phút",
     "{{hours}}h": "{{hours}} giờ",
-    "{{minutes}}m": "{{minutes}} phút"
+    "{{minutes}}m": "{{minutes}} phút",
+    "Upgrade to {{title}}": "Nâng cấp lên {{title}}",
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Gói đăng ký mới có hiệu lực ngay. Gói {{current}} hiện tại vẫn hoạt động đến hết {{date}}; mỗi gói giữ hạn mức riêng."
   }
 }

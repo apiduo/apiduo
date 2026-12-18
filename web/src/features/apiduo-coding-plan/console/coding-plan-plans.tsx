@@ -25,20 +25,37 @@ import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
 } from '../lib/format'
-import type { CodingPlanPublicView } from '../types'
+import {
+  resolveCodingPlanPurchaseContext,
+  type CodingPlanRelation,
+} from '../lib/plan-relation'
+import type {
+  CodingPlanCurrentSubscription,
+  CodingPlanPublicView,
+} from '../types'
 import { CodingPlanTagList } from './coding-plan-tags'
 
 function CodingPlanCard(props: {
   plan: CodingPlanPublicView
   featured: boolean
+  relation: CodingPlanRelation
   onPurchase: () => void
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
-  const { plan, featured } = props
+  const { plan, featured, relation } = props
   const limitReached =
     plan.max_purchase_per_user > 0 &&
     plan.purchased_count >= plan.max_purchase_per_user
+  const isCurrent = relation === 'renew'
+  let ctaLabel = t('Subscribe Now')
+  if (limitReached) {
+    ctaLabel = t('Purchase limit reached')
+  } else if (isCurrent) {
+    ctaLabel = t('Renew')
+  } else if (relation === 'upgrade') {
+    ctaLabel = t('Upgrade to {{title}}', { title: plan.title })
+  }
   const shortWindow = formatCodingWindowDuration(
     plan.coding_window_short_seconds,
     t
@@ -81,10 +98,20 @@ function CodingPlanCard(props: {
   }
 
   return (
-    <div className={`cs-plan${featured ? ' cs-plan--hot' : ''}`}>
+    <div
+      className={`cs-plan${featured ? ' cs-plan--hot' : ''}${isCurrent ? ' cs-plan--current' : ''}`}
+    >
       <div className='cs-plan-body'>
         <div>
-          <div className='cs-plan-name'>{plan.title}</div>
+          <div className='cs-plan-head'>
+            <div className='cs-plan-name'>{plan.title}</div>
+            {isCurrent ? (
+              <span className='cs-pill cs-pill--live cs-plan-badge'>
+                <span className='cs-pill-dot' aria-hidden />
+                {t('Current plan')}
+              </span>
+            ) : null}
+          </div>
           {plan.subtitle ? (
             <div className='cs-plan-sub'>{plan.subtitle}</div>
           ) : null}
@@ -119,7 +146,7 @@ function CodingPlanCard(props: {
             disabled={limitReached}
             onClick={props.onPurchase}
           >
-            {limitReached ? t('Purchase limit reached') : t('Subscribe Now')}
+            {ctaLabel}
           </Button>
           {limitReached && (
             <p className='text-muted-foreground mt-1.5 text-center text-[11px]'>
@@ -134,8 +161,10 @@ function CodingPlanCard(props: {
 
 export function CodingPlanPlansGrid(props: {
   plans: CodingPlanPublicView[]
+  subscriptions?: CodingPlanCurrentSubscription[]
   onPurchase: (plan: CodingPlanPublicView) => void
 }) {
+  const subscriptions = props.subscriptions ?? []
   const featuredId = props.plans.length > 1 ? props.plans[1]?.id : null
   return (
     <div className='cs-plan-grid'>
@@ -144,6 +173,10 @@ export function CodingPlanPlansGrid(props: {
           key={plan.id}
           plan={plan}
           featured={plan.id === featuredId}
+          relation={
+            resolveCodingPlanPurchaseContext(plan, props.plans, subscriptions)
+              .relation
+          }
           onPurchase={() => props.onPurchase(plan)}
         />
       ))}
@@ -155,6 +188,7 @@ export function CodingPlanPlansGrid(props: {
 export function CodingPlanPlansSection(props: {
   displayName: string
   plans: CodingPlanPublicView[]
+  subscriptions?: CodingPlanCurrentSubscription[]
   onPurchase: (plan: CodingPlanPublicView) => void
 }) {
   const { t } = useTranslation()
@@ -177,6 +211,7 @@ export function CodingPlanPlansSection(props: {
       ) : (
         <CodingPlanPlansGrid
           plans={props.plans}
+          subscriptions={props.subscriptions}
           onPurchase={props.onPurchase}
         />
       )}

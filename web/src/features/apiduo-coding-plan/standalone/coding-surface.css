@@ -1639,6 +1639,33 @@ main:has(.cs-console-root) > div:first-child {
   /* keep tailwind animation utilities untouched */
 }
 
+/* ─────────────────── 套餐卡片：当前套餐徽标与升续文案（方案 A 并存） ─────────────────── */
+
+.cs-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cs-plan-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 10.5px;
+}
+
+.cs-plan--current {
+  border-color: rgba(71, 226, 124, 0.4);
+  box-shadow:
+    0 0 0 1px rgba(71, 226, 124, 0.18),
+    0 26px 60px -34px rgba(71, 226, 124, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.cs-plan--current:hover {
+  border-color: rgba(71, 226, 124, 0.65);
+}
+
 /* ═══════════════════════════════════════════════════════════════════════
    看板优化：套餐状态条剩余天数、滚动窗口倒计时、用量分析面板、空态预览。
    ═══════════════════════════════════════════════════════════════════════ */
@@ -2889,4 +2916,19 @@ main:has(.cs-console-root) > div:first-child {
 .cs-plain .cs-feature-desc,
 .cs-plain .cs-step-desc {
   color: var(--muted-foreground);
+}
+
+/* 套餐卡片：当前套餐徽标与升续状态（跟随站点主题） */
+.cs-plain .cs-plan-badge {
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.cs-plain .cs-plan--current {
+  border-color: color-mix(in oklch, var(--success) 50%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--success) 22%, transparent);
+}
+
+.cs-plain .cs-plan--current:hover {
+  border-color: color-mix(in oklch, var(--success) 65%, transparent);
 }

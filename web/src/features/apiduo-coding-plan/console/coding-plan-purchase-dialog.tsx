@@ -17,33 +17,39 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { CalendarClock, Package } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Combobox } from '@/components/ui/combobox'
-import { Separator } from '@/components/ui/separator'
 import {
+  getSubscriptionPayOrderStatus,
   paySubscriptionBalance,
   paySubscriptionCreem,
   paySubscriptionEpay,
   paySubscriptionStripe,
   paySubscriptionWaffoPancake,
 } from '@/features/subscriptions/api'
+import { OfficialQrPaymentDialog } from '@/features/wallet/components/dialogs/official-qr-payment-dialog'
 import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
-import type { PaymentMethod } from '@/features/wallet/types'
+import { getPaymentIcon, parseOfficialPaymentData } from '@/features/wallet/lib'
+import type { OfficialQrPayment, PaymentMethod } from '@/features/wallet/types'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
 import { useCodingPlanMoney } from '../lib/currency'
 import { useCodingPlanDisplayName } from '../lib/display-name'
-import { formatCodingPlanDuration } from '../lib/format'
+import {
+  formatCodingPlanDuration,
+  formatCodingWindowDuration,
+} from '../lib/format'
+import type { CodingPlanRelation } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
 import type { CodingPlanPublicView } from '../types'
 
@@ -51,12 +57,17 @@ interface CodingPlanPurchaseDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   plan: CodingPlanPublicView | null
+  /** 与当前生效订阅的关系；upgrade / renew / downgrade 时明示「新订阅立即生效、旧订阅保留至到期」。 */
+  relation?: CodingPlanRelation
+  currentPlanTitle?: string
+  currentEndTime?: number
   onPurchased?: () => void | Promise<void>
 }
 
 /**
  * Coding Plan 购买弹层：余额支付与已启用的在线支付渠道（Epay / Stripe / Creem / Waffo Pancake）。
  *
+ * 支付方式直接以按钮平铺，点击即发起对应渠道的支付请求（不再有「下拉选择 + Pay」两步）。
  * 只展示后端声明的可用支付方式（计划支持且网关已配置），实际校验仍以后端为准。
  */
 export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
@@ -66,8 +77,9 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   const money = useCodingPlanMoney()
   const { currency } = useSystemConfig()
   const { topupInfo } = useTopupInfo()
-  const [paying, setPaying] = useState(false)
-  const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
+  const [payingMethod, setPayingMethod] = useState<string | null>(null)
+  const [qrPayment, setQrPayment] = useState<OfficialQrPayment | null>(null)
+  const paying = payingMethod !== null
 
   const plan = props.plan
   const selfQuery = useQuery({
@@ -88,17 +100,6 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
       ),
     [topupInfo?.pay_methods]
   )
-
-  const open = props.open
-  useEffect(() => {
-    if (!open) {
-      setSelectedEpayMethod('')
-      return
-    }
-    if (epayMethods.length > 0) {
-      setSelectedEpayMethod((current) => current || epayMethods[0].type)
-    }
-  }, [open, epayMethods])
 
   if (!plan) return null
 
@@ -123,16 +124,12 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     plan.max_purchase_per_user > 0 &&
     plan.purchased_count >= plan.max_purchase_per_user
 
-  const isSafari =
-    typeof navigator !== 'undefined' &&
-    /^((?!chrome|android).)*safari/i.test(navigator.userAgent)
-
   const handlePayBalance = async () => {
     if (!allowBalancePay) {
       toast.error(t('This plan does not allow balance redemption'))
       return
     }
-    setPaying(true)
+    setPayingMethod('balance')
     try {
       const res = await paySubscriptionBalance({ plan_id: plan.id })
       if (res.success) {
@@ -145,12 +142,12 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
     } finally {
-      setPaying(false)
+      setPayingMethod(null)
     }
   }
 
   const handlePayStripe = async () => {
-    setPaying(true)
+    setPayingMethod('stripe')
     try {
       const res = await paySubscriptionStripe({ plan_id: plan.id })
       if (res.message === 'success' && res.data?.pay_link) {
@@ -163,12 +160,12 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
     } finally {
-      setPaying(false)
+      setPayingMethod(null)
     }
   }
 
   const handlePayCreem = async () => {
-    setPaying(true)
+    setPayingMethod('creem')
     try {
       const res = await paySubscriptionCreem({ plan_id: plan.id })
       if (res.message === 'success' && res.data?.checkout_url) {
@@ -181,12 +178,12 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
     } finally {
-      setPaying(false)
+      setPayingMethod(null)
     }
   }
 
   const handlePayWaffoPancake = async () => {
-    setPaying(true)
+    setPayingMethod('waffo_pancake')
     try {
       const res = await paySubscriptionWaffoPancake({ plan_id: plan.id })
       if (res.message === 'success' && res.data?.checkout_url) {
@@ -198,28 +195,51 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
     } finally {
-      setPaying(false)
+      setPayingMethod(null)
     }
   }
 
-  const handlePayEpay = async () => {
-    if (!selectedEpayMethod) {
+  const handlePayEpay = async (paymentMethod: string) => {
+    if (!paymentMethod) {
       toast.error(t('Please select a payment method'))
       return
     }
-    setPaying(true)
+    setPayingMethod(`epay:${paymentMethod}`)
     try {
       const res = await paySubscriptionEpay({
         plan_id: plan.id,
-        payment_method: selectedEpayMethod,
+        payment_method: paymentMethod,
       })
+      const official = parseOfficialPaymentData(res.data)
+      if (res.message === 'success' && official) {
+        if (official.pay_type === 'qr' && official.qr_code) {
+          let paymentName = paymentMethod
+          if (paymentMethod === 'alipay') {
+            paymentName = 'Alipay'
+          } else if (paymentMethod === 'wxpay') {
+            paymentName = 'WeChat Pay'
+          }
+          setQrPayment({
+            tradeNo: official.trade_no,
+            provider: official.provider,
+            amount: official.amount,
+            qrCode: official.qr_code,
+            paymentName,
+          })
+          return
+        }
+        if (official.pay_type === 'redirect' && official.pay_url) {
+          toast.success(t('Redirecting to payment page...'))
+          // 同标签跳转：支付完成回跳到本页并自动刷新订阅（新标签回跳会让原页无感知）。
+          window.location.href = official.pay_url
+          return
+        }
+      }
       if (res.message === 'success' && res.url) {
+        // 同标签 POST 表单跳转到收银台：支付完成回跳到控制台，由 ?pay=success 接管刷新。
         const form = document.createElement('form')
         form.action = res.url
         form.method = 'POST'
-        if (!isSafari) {
-          form.target = '_blank'
-        }
         Object.entries(res.data || {}).forEach(([key, value]) => {
           const input = document.createElement('input')
           input.type = 'hidden'
@@ -231,16 +251,54 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         form.submit()
         document.body.removeChild(form)
         toast.success(t('Payment initiated'))
-        props.onOpenChange(false)
       } else {
         handleServerError(res, t('Payment request failed'))
       }
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
     } finally {
-      setPaying(false)
+      setPayingMethod(null)
     }
   }
+
+  const shortWindow = formatCodingWindowDuration(
+    plan.coding_window_short_seconds,
+    t
+  )
+  const longWindow = formatCodingWindowDuration(
+    plan.coding_window_long_seconds,
+    t
+  )
+  const facts: { label: string; value: string }[] = [
+    { label: t('Monthly quota'), value: money.formatQuota(plan.total_amount) },
+    {
+      label: `${t('Short window quota')} (${shortWindow})`,
+      value: money.formatQuota(plan.coding_window_5h_quota),
+    },
+    {
+      label: `${t('Long window quota')} (${longWindow})`,
+      value: money.formatQuota(plan.coding_window_week_quota),
+    },
+    {
+      label: t('Concurrency limit'),
+      value: String(plan.coding_concurrency_limit),
+    },
+    { label: t('Token limit'), value: String(plan.coding_token_limit) },
+  ]
+  if (plan.coding_rpm_limit > 0) {
+    facts.push({
+      label: t('Requests per minute'),
+      value: String(plan.coding_rpm_limit),
+    })
+  }
+  const showCarryNotice =
+    props.relation !== undefined &&
+    props.relation !== 'new' &&
+    !!props.currentPlanTitle &&
+    (props.currentEndTime ?? 0) > 0
+  const currentEndDate = showCarryNotice
+    ? formatTimestampToDate(props.currentEndTime ?? 0).slice(0, 10)
+    : ''
 
   return (
     <Dialog
@@ -255,62 +313,51 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
       contentHeight='auto'
       bodyClassName='space-y-4'
     >
-      <div className='space-y-4'>
-        <div className='bg-muted/50 space-y-2.5 rounded-lg border p-3 sm:p-4'>
-          <div className='flex justify-between gap-3'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Plan Name')}
-            </span>
-            <span className='max-w-[200px] truncate text-sm font-medium'>
-              {plan.title}
-            </span>
-          </div>
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Monthly quota')}
-            </span>
-            <span className='flex items-center gap-1 text-sm'>
-              <Package className='h-3.5 w-3.5' />
-              {money.formatQuota(plan.total_amount)}
-            </span>
-          </div>
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Validity Period')}
-            </span>
-            <span className='flex items-center gap-1 text-sm'>
-              <CalendarClock className='h-3.5 w-3.5' />
-              {formatCodingPlanDuration(plan, t)}
-            </span>
-          </div>
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Concurrency limit')}
-            </span>
-            <span className='text-sm'>{plan.coding_concurrency_limit}</span>
-          </div>
-          {plan.coding_rpm_limit > 0 ? (
-            <div className='flex items-center justify-between'>
-              <span className='text-muted-foreground text-sm'>
-                {t('Requests per minute')}
-              </span>
-              <span className='text-sm'>{plan.coding_rpm_limit}</span>
+      <div className='space-y-3'>
+        <div className='bg-muted/50 space-y-3 rounded-lg border p-3 sm:p-4'>
+          <div className='flex items-start justify-between gap-3'>
+            <div className='min-w-0'>
+              <div className='truncate text-base font-semibold'>
+                {plan.title}
+              </div>
+              {plan.subtitle ? (
+                <div className='text-muted-foreground mt-0.5 text-xs'>
+                  {plan.subtitle}
+                </div>
+              ) : null}
             </div>
-          ) : null}
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Token limit')}
-            </span>
-            <span className='text-sm'>{plan.coding_token_limit}</span>
+            <div className='shrink-0 text-right'>
+              <div className='text-primary text-2xl leading-none font-bold'>
+                {money.formatPrice(plan.price_amount)}
+              </div>
+              <div className='text-muted-foreground mt-1 text-xs'>
+                / {formatCodingPlanDuration(plan, t)}
+              </div>
+            </div>
           </div>
-          <Separator />
-          <div className='flex items-center justify-between'>
-            <span className='text-sm font-medium'>{t('Amount Due')}</span>
-            <span className='text-primary text-lg font-bold'>
-              {money.formatPrice(plan.price_amount)}
-            </span>
-          </div>
+          <dl className='grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs'>
+            {facts.map((fact) => (
+              <div
+                key={fact.label}
+                className='flex items-baseline justify-between gap-2'
+              >
+                <dt className='text-muted-foreground truncate'>{fact.label}</dt>
+                <dd className='font-medium whitespace-nowrap'>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
+
+        {showCarryNotice ? (
+          <Alert>
+            <AlertDescription>
+              {t(
+                'New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.',
+                { current: props.currentPlanTitle, date: currentEndDate }
+              )}
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
         {limitReached && (
           <Alert variant='destructive'>
@@ -341,73 +388,112 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
               onClick={handlePayBalance}
               disabled={paying || limitReached || insufficientBalance}
             >
+              {payingMethod === 'balance' ? (
+                <Loader2 className='h-4 w-4 animate-spin' aria-hidden />
+              ) : null}
               {t('Pay with Balance')}
             </Button>
           </div>
         )}
 
         {hasAnyPayment && (
-          <div className='space-y-3'>
+          <div className='space-y-2'>
             <p className='text-muted-foreground text-xs'>
               {t('Select payment method')}
             </p>
-            {(hasStripe || hasCreem || hasWaffoPancake) && (
-              <div className='grid grid-cols-2 gap-2 sm:flex'>
-                {hasStripe && (
+            <div className='grid grid-cols-2 gap-2'>
+              {hasEpay &&
+                epayMethods.map((method) => (
                   <Button
+                    key={method.type}
                     variant='outline'
-                    className='flex-1'
-                    onClick={handlePayStripe}
+                    className='min-w-0 justify-start gap-2'
+                    aria-label={method.name || method.type}
+                    onClick={() => void handlePayEpay(method.type)}
                     disabled={paying || limitReached}
                   >
-                    Stripe
+                    {payingMethod === `epay:${method.type}` ? (
+                      <Loader2
+                        className='h-4 w-4 shrink-0 animate-spin'
+                        aria-hidden
+                      />
+                    ) : (
+                      getPaymentIcon(
+                        method.type,
+                        'h-4 w-4 shrink-0',
+                        method.icon,
+                        method.name
+                      )
+                    )}
+                    <span className='truncate'>
+                      {method.name || method.type}
+                    </span>
                   </Button>
-                )}
-                {hasCreem && (
-                  <Button
-                    variant='outline'
-                    className='flex-1'
-                    onClick={handlePayCreem}
-                    disabled={paying || limitReached}
-                  >
-                    Creem
-                  </Button>
-                )}
-                {hasWaffoPancake && (
-                  <Button
-                    variant='outline'
-                    className='flex-1'
-                    onClick={handlePayWaffoPancake}
-                    disabled={paying || limitReached}
-                  >
-                    Waffo Pancake
-                  </Button>
-                )}
-              </div>
-            )}
-            {hasEpay && (
-              <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
-                <Combobox
-                  options={epayMethods.map((m) => ({
-                    value: m.type,
-                    label: m.name || m.type,
-                  }))}
-                  value={selectedEpayMethod}
-                  onValueChange={(v) => v !== null && setSelectedEpayMethod(v)}
-                  disabled={limitReached}
-                  className='flex-1'
-                />
+                ))}
+              {hasStripe && (
                 <Button
-                  onClick={handlePayEpay}
-                  disabled={paying || !selectedEpayMethod || limitReached}
+                  variant='outline'
+                  className='min-w-0 justify-start gap-2'
+                  onClick={handlePayStripe}
+                  disabled={paying || limitReached}
                 >
-                  {t('Pay')}
+                  {payingMethod === 'stripe' ? (
+                    <Loader2
+                      className='h-4 w-4 shrink-0 animate-spin'
+                      aria-hidden
+                    />
+                  ) : null}
+                  <span className='truncate'>Stripe</span>
                 </Button>
-              </div>
-            )}
+              )}
+              {hasCreem && (
+                <Button
+                  variant='outline'
+                  className='min-w-0 justify-start gap-2'
+                  onClick={handlePayCreem}
+                  disabled={paying || limitReached}
+                >
+                  {payingMethod === 'creem' ? (
+                    <Loader2
+                      className='h-4 w-4 shrink-0 animate-spin'
+                      aria-hidden
+                    />
+                  ) : null}
+                  <span className='truncate'>Creem</span>
+                </Button>
+              )}
+              {hasWaffoPancake && (
+                <Button
+                  variant='outline'
+                  className='min-w-0 justify-start gap-2'
+                  onClick={handlePayWaffoPancake}
+                  disabled={paying || limitReached}
+                >
+                  {payingMethod === 'waffo_pancake' ? (
+                    <Loader2
+                      className='h-4 w-4 shrink-0 animate-spin'
+                      aria-hidden
+                    />
+                  ) : null}
+                  <span className='truncate'>Waffo Pancake</span>
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </div>
+
+      <OfficialQrPaymentDialog
+        payment={qrPayment}
+        queryStatus={getSubscriptionPayOrderStatus}
+        onClose={() => {
+          setQrPayment(null)
+          props.onOpenChange(false)
+        }}
+        onPaid={() => {
+          void props.onPurchased?.()
+        }}
+      />
     </Dialog>
   )
 }

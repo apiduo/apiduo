@@ -945,6 +945,8 @@
     "{{days}}d": "{{days}} 天",
     "{{hours}}h {{minutes}}m": "{{hours}} 小时 {{minutes}} 分",
     "{{hours}}h": "{{hours}} 小时",
-    "{{minutes}}m": "{{minutes}} 分钟"
+    "{{minutes}}m": "{{minutes}} 分钟",
+    "Upgrade to {{title}}": "升级到 {{title}}",
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "新订阅立即生效。当前的 {{current}} 订阅保留至 {{date}} 到期，两份订阅额度各自独立。"
   }
 }

@@ -893,6 +893,8 @@
     "{{days}}d": "{{days}} д",
     "{{hours}}h {{minutes}}m": "{{hours}} ч {{minutes}} мин",
     "{{hours}}h": "{{hours}} ч",
-    "{{minutes}}m": "{{minutes}} мин"
+    "{{minutes}}m": "{{minutes}} мин",
+    "Upgrade to {{title}}": "Перейти на {{title}}",
+    "New subscription starts immediately. Your current {{current}} subscription stays active until {{date}}; both keep their own quota.": "Новая подписка начнёт действовать сразу. Ваша текущая подписка {{current}} остаётся активной до {{date}}; у каждой свой лимит."
   }
 }
