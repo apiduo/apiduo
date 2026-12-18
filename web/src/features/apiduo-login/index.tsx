@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
 import {
+  useEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -242,7 +243,8 @@ function documentationHref(value: unknown): string | undefined {
  * 不占布局高度的聚合网络：7 个供应商胶囊 → 中心轨道 hub → 文本 / 图片 /
  * 视频三模态共 12 个模型胶囊，带虚线流动与沿路径运动的数据包光点。
  * 动态层参照 tokenhublink.cn 首页补齐：weave 光纤束（26 条渐变贝塞尔 + 流光）、
- * 底部能力滚动带（暂停/继续按钮、悬停暂停）、卡片指针聚光与网络指针视差。
+ * 底部能力滚动带（暂停/继续按钮、悬停暂停、宽屏自动补足循环份数；reduced-motion
+ * 下停播并改为可手动横向滚动）、卡片指针聚光与网络指针视差。
  * 主 Slogan「万模归一，API 直达」收认知，副行域名 Slogan「一个 API，就是
  * AAPI」+ aapi.cn 收记忆。三段文案都可在「界面模板」里按站点改写（留空用
  * 内置多语言默认值），还可按访问域名配覆盖规则（精确主机或 *.通配），由
@@ -264,19 +266,60 @@ export function ApiduoSignIn() {
   // already on the way for the site template.
   const { data: appearanceData } = useQuery(apiduoAppearanceQueryOptions)
   const [tickerPaused, setTickerPaused] = useState(false)
+  // 每半（primary / clone）重复几份列表：窄屏 1 份，宽屏按滚动带可视宽度补足，
+  // 保证单半宽度 ≥ 可视宽度，translateX(-50%) 才能无缝循环。
+  const [tickerCopies, setTickerCopies] = useState(1)
+  const [reducedMotion, setReducedMotion] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const beltRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setReducedMotion(query.matches)
+    sync()
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    const belt = beltRef.current
+    const track = trackRef.current
+    if (!belt || !track) return
+    const measure = () => {
+      const list = track.querySelector('ul')
+      if (!list) return
+      const beltWidth = belt.clientWidth
+      // ul 的 padding-left 与条目 gap 相等，因此 ul 宽度 / 份数 正好是单份宽度。
+      const singleWidth = list.getBoundingClientRect().width / tickerCopies
+      if (beltWidth === 0 || singleWidth <= 0) return
+      const needed = Math.max(1, Math.ceil(beltWidth / singleWidth))
+      setTickerCopies((current) => (current === needed ? current : needed))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(belt)
+    observer.observe(track)
+    return () => observer.disconnect()
+  }, [tickerCopies])
 
   // 指针视差（聚合网络轻微平移）与卡片聚光的坐标都写进 CSS 变量，由 CSS 决定
-  // 是否消费（reduced-motion / 触屏下不生效）。这里不用 rAF 节流：每次 pointermove
+  // 是否消费（触屏下不生效）。reduced-motion 下直接跳过，避免无意义的 DOM 读写；
+  // 聚光只在指针位于卡片内时更新坐标。这里不用 rAF 节流：每次 pointermove
   // 只写 4 个变量，直接写反而在后台/隐藏标签页里也能同步生效。
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'touch') return
+    if (event.pointerType === 'touch' || reducedMotion) return
     const root = rootRef.current
     if (!root) return
     const rect = root.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
-    const card = root.querySelector<HTMLElement>('.al-card')
-    const box = card?.getBoundingClientRect()
     root.style.setProperty(
       '--al-px',
       ((event.clientX - rect.left) / rect.width - 0.5).toFixed(3)
@@ -285,7 +328,17 @@ export function ApiduoSignIn() {
       '--al-py',
       ((event.clientY - rect.top) / rect.height - 0.5).toFixed(3)
     )
-    if (!card || !box) return
+    const card = root.querySelector<HTMLElement>('.al-card')
+    if (!card) return
+    const box = card.getBoundingClientRect()
+    if (
+      event.clientX < box.left ||
+      event.clientX > box.right ||
+      event.clientY < box.top ||
+      event.clientY > box.bottom
+    ) {
+      return
+    }
     card.style.setProperty(
       '--al-mx',
       `${Math.round(event.clientX - box.left)}px`
@@ -462,29 +515,43 @@ export function ApiduoSignIn() {
       </div>
 
       <div className='al-ticker'>
-        <div className='al-ticker__belt' aria-hidden='true'>
-          <div className='al-ticker__track'>
+        <div
+          ref={beltRef}
+          className='al-ticker__belt'
+          tabIndex={reducedMotion ? 0 : undefined}
+        >
+          <div
+            ref={trackRef}
+            className='al-ticker__track'
+            style={{ animationDuration: `${48 * tickerCopies}s` }}
+          >
             {TICKER_LOOPS.map((loop) => (
-              <ul key={loop}>
-                {TICKER_ITEMS.map((item) => (
-                  <li
-                    key={item.id}
-                    data-kind={item.kind}
-                    data-tone={item.kind === 'cap' ? item.tone : undefined}
-                  >
-                    {item.kind === 'cap' ? (
-                      <>
-                        <i />
-                        <span>{t(item.textKey)}</span>
-                      </>
-                    ) : (
-                      <>
-                        {item.kind === 'live' && <i />}
-                        <code>{item.text}</code>
-                      </>
-                    )}
-                  </li>
-                ))}
+              <ul
+                key={loop}
+                data-loop={loop}
+                aria-hidden={loop === 'clone' ? true : undefined}
+              >
+                {Array.from({ length: tickerCopies }, (_, copyIndex) =>
+                  TICKER_ITEMS.map((item) => (
+                    <li
+                      key={`${copyIndex}-${item.id}`}
+                      data-kind={item.kind}
+                      data-tone={item.kind === 'cap' ? item.tone : undefined}
+                    >
+                      {item.kind === 'cap' ? (
+                        <>
+                          <i />
+                          <span>{t(item.textKey)}</span>
+                        </>
+                      ) : (
+                        <>
+                          {item.kind === 'live' && <i />}
+                          <code>{item.text}</code>
+                        </>
+                      )}
+                    </li>
+                  ))
+                )}
               </ul>
             ))}
           </div>
@@ -492,10 +559,6 @@ export function ApiduoSignIn() {
         <button
           type='button'
           className='al-ticker__toggle'
-          aria-pressed={tickerPaused}
-          aria-label={
-            tickerPaused ? t('Resume scrolling') : t('Pause scrolling')
-          }
           onClick={() => setTickerPaused((paused) => !paused)}
         >
           {tickerPaused ? (
@@ -507,7 +570,9 @@ export function ApiduoSignIn() {
               <path d='M8 5v14M16 5v14' />
             </svg>
           )}
-          <span>{tickerPaused ? t('Continue') : t('Pause')}</span>
+          <span>
+            {tickerPaused ? t('Resume scrolling') : t('Pause scrolling')}
+          </span>
         </button>
       </div>
 

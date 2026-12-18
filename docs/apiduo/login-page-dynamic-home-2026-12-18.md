@@ -82,3 +82,7 @@
 - `prefers-reduced-motion: reduce` 与 `prefers-contrast: more` 由 CSS 声明保证，未在浏览器中切换系统偏好实测（暂停按钮/流光/聚光/跑马灯/视差均有显式规则）。
 - 仅在 classic 暗色、classic 移动端、glass 浅色下截图；其余 11 套模板走同一 `--al-*` 映射未逐套截图。
 - 参考站卡片 3D 倾斜未移植到登录卡片（原因见 §二.3）；如需倾斜可后续在 `prefers-reduced-motion: no-preference` 且非输入聚焦时再加。
+
+## 后续修正（2026-12-18，Codex 复核后）
+
+上文记录的实现已按独立复核调整：暂停按钮移除 `aria-pressed`/`aria-label`，可见文字改用「暂停滚动 / 继续滚动」（≤500px 改 sr-only 保留可访问名称）；卡片聚光中心 20% → 8%（保 AA）；滚动带按可视宽度动态重复份数（≥1920 补 2 份）；reduced-motion 停播后保留一份可横向滚动列表；≤560px 高隐藏聚合网络两侧；焦点环改 `--al-ink` 并内缩。详见 `docs/apiduo/login-page-codex-review-fixes-2026-12-18.md`。

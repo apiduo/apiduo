@@ -117,7 +117,10 @@ DOM，布局为参考 tokenhublink.cn 的居中单栏 + 深空藏蓝/青绿玻�
   含 `POST /v1/chat/completions` / `POST /v1/images/generations` / `200 OK · SSE` /
   `CH·01 CH·02 CH·03` 遥测与 12 个能力词；悬停暂停、右下暂停/继续按钮、移动端只留
   图标）、卡片指针聚光 `.al-card__glow`、聚合网络指针视差（`--al-px/--al-py`）。
-  全部在 `prefers-reduced-motion: reduce` 下停用。
+  全部在 `prefers-reduced-motion: reduce` 下停用（滚动带停播但保留一份可手动滚动列表）。
+  复核定稿：聚光中心 accent 8%，宽度 > 单份列表时按可视宽度补足循环份数，≤560px 高隐藏
+  聚合网络两侧，焦点环用 `--al-ink` 内缩，暂停按钮可见文字与可访问名称一致。详见
+  `docs/apiduo/login-page-codex-review-fixes-2026-12-18.md`。
 - 全模板对比度（2026-12-18 06:0x 13 套 × 明暗 26 组巡检）：`--al-ink3` 直接取
   `--ap-dim`（原 `color-mix(in oklab, dim 80%, transparent)` 只有 0.8 alpha，浅色模板
   次级文字跌到 3.4~4.0）；`--al-link = color-mix(in srgb, accent 50%, ink)` 作链接、
