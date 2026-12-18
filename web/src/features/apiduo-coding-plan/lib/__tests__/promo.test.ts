@@ -78,7 +78,9 @@ describe('groupCodingPlanOffers', () => {
     const groups = groupCodingPlanOffers([lite, base, promo, pro])
     expect(groups.map((group) => group.base.id)).toEqual([4, 1, 7])
     expect(groups[1].promo?.id).toBe(2)
+    expect(groups[1].promoPlan?.id).toBe(2)
     expect(groups[0].promo).toBeUndefined()
+    expect(groups[0].promoPlan).toBeUndefined()
     expect(groups[2].promo).toBeUndefined()
   })
 
@@ -109,6 +111,8 @@ describe('groupCodingPlanOffers', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0].base.id).toBe(1)
     expect(groups[0].promo).toBeUndefined()
+    // 但仍记录促销 SKU 身份，用于识别「当前订阅买的是首月特价」。
+    expect(groups[0].promoPlan?.id).toBe(2)
   })
 
   it('keeps an orphan promo SKU as its own card', () => {

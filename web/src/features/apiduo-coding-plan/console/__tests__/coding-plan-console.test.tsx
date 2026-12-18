@@ -34,6 +34,7 @@ import {
 import type {
   CodingPlanCatalogPayload,
   CodingPlanCurrentSubscription,
+  CodingPlanPublicView,
   CodingPlanStatusPayload,
   CodingPlanUsagePayload,
 } from '../../types'
@@ -1046,6 +1047,84 @@ describe('CodingPlanConsole', () => {
       0
     )
     expect(screen.getAllByText('$59').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('marks the merged tier as the current plan when the active subscription is its promo SKU', async () => {
+    const user = userEvent.setup()
+    const shared = {
+      ...makeCatalog().plans[0],
+      total_amount: 110000000,
+      coding_window_5h_quota: 11000000,
+      coding_window_week_quota: 110000000,
+      coding_reset_limit: 1,
+    }
+    const base: CodingPlanPublicView = {
+      ...shared,
+      id: 10,
+      title: 'Standard 10x',
+      subtitle: '效率升级',
+      price_amount: 100,
+      sort_order: 30,
+    }
+    // 首月特价已购满：卡上回到原价，但当前订阅仍是这档的首月特价 SKU。
+    const promo: CodingPlanPublicView = {
+      ...shared,
+      id: 11,
+      title: 'Standard 10x 首月特价',
+      subtitle: '新客专享 · 首月 ¥59 享 ¥220 额度',
+      price_amount: 59,
+      sort_order: 25,
+      max_purchase_per_user: 1,
+      purchased_count: 1,
+    }
+    const current: CodingPlanCurrentSubscription = {
+      user_subscription_id: 14,
+      plan_id: promo.id,
+      plan_title: promo.title,
+      status: 'active',
+      amount_total: promo.total_amount,
+      amount_used: 0,
+      start_time: 1700000000,
+      end_time: 1702592000,
+      coding_protocols: promo.coding_protocols,
+      coding_model_prefixes: promo.coding_model_prefixes,
+      coding_window_5h_quota: promo.coding_window_5h_quota,
+      coding_window_week_quota: promo.coding_window_week_quota,
+      coding_window_short_seconds: promo.coding_window_short_seconds,
+      coding_window_long_seconds: promo.coding_window_long_seconds,
+      coding_concurrency_limit: promo.coding_concurrency_limit,
+      coding_token_limit: promo.coding_token_limit,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 0,
+      window_week_used: 0,
+      concurrency_active: 0,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(
+      makeCatalog({ plans: [base, promo] }),
+      {
+        enabled: true,
+        display_name: 'Token Plan',
+        current,
+        subscriptions: [current],
+      },
+      EMPTY_USAGE
+    )
+
+    await screen.findByText('Standard 10x 首月特价')
+    await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
+
+    expect(await screen.findByText('Current plan')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Renew' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Upgrade to Standard 10x' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('$100')).toBeInTheDocument()
   })
 
   it('shows the derived quota multiplier and savings badge on plan cards', async () => {

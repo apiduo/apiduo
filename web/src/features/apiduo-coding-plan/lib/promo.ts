@@ -49,8 +49,10 @@ type PlanOfferShape = {
 
 export type CodingPlanOfferGroup<T> = {
   base: T
-  /** 合并到该档位展示的首月特价 SKU（购买时用它下单）。 */
+  /** 合并到该档位展示的首月特价 SKU（购买时用它下单）；限购用尽后为 undefined。 */
   promo?: T
+  /** 匹配到的首月特价 SKU，不论是否还能购买：用于识别「当前订阅买的是这档的首月特价」。 */
+  promoPlan?: T
 }
 
 /** 从促销标题还原基础档标题；不是促销标题返回 null。 */
@@ -87,6 +89,7 @@ export function groupCodingPlanOffers<T extends PlanOfferShape>(
   plans: readonly T[]
 ): CodingPlanOfferGroup<T>[] {
   const promoForBase = new Map<number, T>()
+  const promoPlanForBase = new Map<number, T>()
   const hiddenPromoIds = new Set<number>()
   for (const base of plans) {
     if (promoBaseTitle(base.title) !== null) continue
@@ -98,10 +101,15 @@ export function groupCodingPlanOffers<T extends PlanOfferShape>(
     )
     if (!promo) continue
     hiddenPromoIds.add(promo.id)
+    promoPlanForBase.set(base.id, promo)
     // 促销已购满（限购用尽）时不再挂到卡上，但也不把它当独立档位再展示一次。
     if (isPurchasable(promo)) promoForBase.set(base.id, promo)
   }
   return plans
     .filter((plan) => !hiddenPromoIds.has(plan.id))
-    .map((base) => ({ base, promo: promoForBase.get(base.id) }))
+    .map((base) => ({
+      base,
+      promo: promoForBase.get(base.id),
+      promoPlan: promoPlanForBase.get(base.id),
+    }))
 }

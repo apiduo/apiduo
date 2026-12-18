@@ -200,22 +200,34 @@ export function CodingPlanPlansGrid(props: {
   const featuredId = offerGroups.length > 1 ? offerGroups[1]?.base.id : null
   return (
     <div className='cs-plan-grid'>
-      {offerGroups.map((group) => (
-        <CodingPlanCard
-          key={group.base.id}
-          plan={group.base}
-          promo={group.promo}
-          featured={group.base.id === featuredId}
-          relation={
-            resolveCodingPlanPurchaseContext(
-              group.base,
-              props.plans,
-              subscriptions
-            ).relation
-          }
-          onPurchase={() => props.onPurchase(group.promo ?? group.base)}
-        />
-      ))}
+      {offerGroups.map((group) => {
+        // 当前订阅买的是这一档（含合并进来的首月特价 SKU）时，卡片标记「当前套餐」并按续费处理；
+        // 否则首月特价订阅会把基础档误判成 upgrade（100 > 59），且整页找不到当前套餐标记。
+        const holdsTier = subscriptions.some(
+          (subscription) =>
+            subscription.plan_id === group.base.id ||
+            (group.promoPlan !== undefined &&
+              subscription.plan_id === group.promoPlan.id)
+        )
+        return (
+          <CodingPlanCard
+            key={group.base.id}
+            plan={group.base}
+            promo={group.promo}
+            featured={group.base.id === featuredId}
+            relation={
+              holdsTier
+                ? 'renew'
+                : resolveCodingPlanPurchaseContext(
+                    group.base,
+                    props.plans,
+                    subscriptions
+                  ).relation
+            }
+            onPurchase={() => props.onPurchase(group.promo ?? group.base)}
+          />
+        )
+      })}
     </div>
   )
 }
