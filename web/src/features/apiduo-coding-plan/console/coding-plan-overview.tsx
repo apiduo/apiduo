@@ -16,26 +16,37 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import dayjs from 'dayjs'
+import type { TFunction } from 'i18next'
 import {
   Activity,
+  ArrowRight,
   CalendarClock,
   CalendarDays,
   CalendarRange,
+  ChartColumn,
+  Gauge,
+  KeyRound,
   Layers,
   RotateCcw,
+  Sparkles,
+  Terminal,
   Timer,
   Zap,
   type LucideIcon,
 } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { formatTimestampToDate } from '@/lib/format'
 
+import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanMoney } from '../lib/currency'
-import { formatCodingWindowDuration } from '../lib/format'
+import { formatCodingWindowDuration, formatShortDuration } from '../lib/format'
 import type { CodingPlanCurrentSubscription } from '../types'
 import { CodingPlanTagList } from './coding-plan-tags'
+import { CodingPlanUsagePanel } from './coding-plan-usage-panel'
 
 function percentOf(used: number, total: number): number {
   if (total <= 0) return used > 0 ? 100 : 0
@@ -47,6 +58,26 @@ function fillClass(percent: number): string {
   return percent >= 90 ? 'cs-bar-fill is-danger' : 'cs-bar-fill'
 }
 
+/**
+ * 每 30 秒推进一次的「当前时间」（秒），驱动滚动窗口倒计时与剩余天数。
+ * 只在有订阅时挂载，避免空态页空跑定时器。
+ */
+function useNowSec(intervalMs = 30_000): number {
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000))
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => setNow(Math.floor(Date.now() / 1000)),
+      intervalMs
+    )
+    return () => window.clearInterval(timer)
+  }, [intervalMs])
+  return now
+}
+
+function formatClock(timestamp: number): string {
+  return dayjs(timestamp * 1000).format('HH:mm')
+}
+
 function QuotaCard(props: {
   testId: string
   tone: 'violet' | 'cyan' | 'emerald' | 'amber'
@@ -55,7 +86,8 @@ function QuotaCard(props: {
   detail?: string
   used: number
   total: number
-  footnote: string
+  footLeft?: ReactNode
+  footRight?: ReactNode
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
@@ -80,7 +112,13 @@ function QuotaCard(props: {
       </div>
 
       <div className='cs-metric-value'>
-        <strong>{money.formatQuota(props.used)}</strong>
+        <strong>{money.formatQuota(remaining)}</strong>
+        <span>{t('Remaining')}</span>
+      </div>
+
+      <div className='cs-metric-used'>
+        <span>{t('Used')}</span>
+        <b>{money.formatQuota(props.used)}</b>
         <span>/ {money.formatQuota(props.total)}</span>
       </div>
 
@@ -95,13 +133,51 @@ function QuotaCard(props: {
       </div>
 
       <div className='cs-metric-foot'>
-        <span>
-          {t('Remaining')}: <b>{money.formatQuota(remaining)}</b>
-        </span>
-        <span>{props.footnote}</span>
+        {props.footLeft ?? <span />}
+        {props.footRight ?? null}
       </div>
     </div>
   )
+}
+
+/** 滚动窗口的释放倒计时：最早一笔用量滚出窗口后额度开始恢复。 */
+function RollingWindowNote(props: {
+  used: number
+  releaseAt?: number
+  resetAt?: number
+  now: number
+  t: TFunction
+}): ReactNode {
+  const { used, releaseAt, resetAt, now, t } = props
+  if (used <= 0) {
+    return <span>{t('No rolling usage yet')}</span>
+  }
+  if (!releaseAt || releaseAt <= 0) return <span />
+  if (releaseAt > now) {
+    return (
+      <span
+        title={
+          resetAt && resetAt > 0
+            ? t('Fully clears in {{time}}', {
+                time: formatShortDuration(resetAt - now, t),
+              })
+            : undefined
+        }
+      >
+        {t('Starts recovering in {{time}}', {
+          time: formatShortDuration(releaseAt - now, t),
+        })}
+      </span>
+    )
+  }
+  if (resetAt && resetAt > now) {
+    return (
+      <span title={`${formatClock(releaseAt)} ~ ${formatClock(resetAt)}`}>
+        {t('Recovering now')}
+      </span>
+    )
+  }
+  return <span />
 }
 
 function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
@@ -127,6 +203,7 @@ function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
 
       <div className='cs-metric-value'>
         <strong>{`${active} / ${limit}`}</strong>
+        <span>{t('In-flight requests')}</span>
       </div>
 
       {showSlots ? (
@@ -157,7 +234,6 @@ function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
         <span>
           {t('Token limit')}: <b>{current.coding_token_limit}</b>
         </span>
-        <span>{t('In-flight requests')}</span>
       </div>
     </div>
   )
@@ -206,13 +282,17 @@ function ResetStrip(props: {
 function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
   const { t } = useTranslation()
   const { current } = props
+  const percent = percentOf(current.rpm_used, current.coding_rpm_limit)
   return (
-    <div className='cs-reset'>
-      <div className='flex min-w-0 items-center gap-3'>
+    <div
+      className='cs-reset cs-rpm'
+      data-testid={`quota-rpm-${current.user_subscription_id}`}
+    >
+      <div className='flex min-w-0 flex-1 items-center gap-3'>
         <span className='cs-reset-icon'>
           <Zap className='size-4' aria-hidden />
         </span>
-        <div className='min-w-0'>
+        <div className='min-w-0 flex-1'>
           <div className='cs-reset-title'>
             {t('Requests per minute')}
             <b>
@@ -226,6 +306,74 @@ function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
           </div>
         </div>
       </div>
+      <div
+        className='cs-bar cs-rpm-bar'
+        role='progressbar'
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+      >
+        <div className={fillClass(percent)} style={{ width: `${percent}%` }} />
+      </div>
+    </div>
+  )
+}
+
+function SubscriptionHero(props: {
+  current: CodingPlanCurrentSubscription
+  displayName: string
+  now: number
+}) {
+  const { t } = useTranslation()
+  const { current, now } = props
+  const total = Math.max(current.end_time - current.start_time, 0)
+  const elapsed = Math.min(Math.max(now - current.start_time, 0), total)
+  const remaining = Math.max(current.end_time - now, 0)
+  const daysLeft = Math.ceil(remaining / 86400)
+  const timePercent = total > 0 ? Math.round((elapsed / total) * 100) : 100
+  const endDate = formatTimestampToDate(current.end_time).slice(0, 10)
+
+  return (
+    <div className='cs-hero'>
+      <div className='cs-hero-in'>
+        <div className='cs-hero-row'>
+          <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
+            <h3 className='cs-hero-title'>
+              {current.plan_title || props.displayName}
+            </h3>
+            <span className='cs-pill cs-pill--live'>
+              <span className='cs-pill-dot' aria-hidden />
+              {t('Active')}
+            </span>
+          </div>
+          <span className='cs-hero-meta'>
+            <CalendarClock className='size-3.5' aria-hidden />
+            {t('Valid')}: {formatTimestampToDate(current.start_time)} ~{' '}
+            {formatTimestampToDate(current.end_time)}
+          </span>
+        </div>
+        <div className='cs-hero-bottom'>
+          <p className='cs-hero-note'>
+            {t(
+              'Limits below were captured when the subscription was purchased.'
+            )}
+          </p>
+          <div className='cs-hero-remain'>
+            <span className='cs-hero-remain-days'>
+              {t('{{count}} days left', { count: daysLeft })}
+            </span>
+            <span className='cs-hero-remain-track' aria-hidden>
+              <span
+                className='cs-hero-remain-fill'
+                style={{ width: `${Math.min(100, Math.max(0, timePercent))}%` }}
+              />
+            </span>
+            <span className='cs-hero-remain-date'>
+              {t('Valid until {{date}}', { date: endDate })}
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -233,10 +381,12 @@ function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
 function SubscriptionOverview(props: {
   current: CodingPlanCurrentSubscription
   displayName: string
+  now: number
   onReset: () => void
+  afterStrips?: ReactNode
 }) {
   const { t } = useTranslation()
-  const { current, displayName } = props
+  const { current, displayName, now } = props
   const shortWindow = formatCodingWindowDuration(
     current.coding_window_short_seconds,
     t
@@ -249,31 +399,7 @@ function SubscriptionOverview(props: {
 
   return (
     <section className='flex flex-col gap-3'>
-      <div className='cs-hero'>
-        <div className='cs-hero-in'>
-          <div className='cs-hero-row'>
-            <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
-              <h3 className='cs-hero-title'>
-                {current.plan_title || displayName}
-              </h3>
-              <span className='cs-pill cs-pill--live'>
-                <span className='cs-pill-dot' aria-hidden />
-                {t('Active')}
-              </span>
-            </div>
-            <span className='cs-hero-meta'>
-              <CalendarClock className='size-3.5' aria-hidden />
-              {t('Valid')}: {formatTimestampToDate(current.start_time)} ~{' '}
-              {formatTimestampToDate(current.end_time)}
-            </span>
-          </div>
-          <p className='cs-hero-note'>
-            {t(
-              'Limits below were captured when the subscription was purchased.'
-            )}
-          </p>
-        </div>
-      </div>
+      <SubscriptionHero current={current} displayName={displayName} now={now} />
 
       <div className='cs-metrics'>
         <QuotaCard
@@ -283,7 +409,19 @@ function SubscriptionOverview(props: {
           label={t('Monthly quota')}
           used={current.amount_used}
           total={current.amount_total}
-          footnote={`${t('Valid')} ${endDate}`}
+          footLeft={<span>{t('Valid until {{date}}', { date: endDate })}</span>}
+          footRight={
+            <span>
+              <b>
+                {t('{{count}} days left', {
+                  count: Math.max(
+                    0,
+                    Math.ceil((current.end_time - now) / 86400)
+                  ),
+                })}
+              </b>
+            </span>
+          }
         />
         <QuotaCard
           testId={`quota-short-${current.user_subscription_id}`}
@@ -293,9 +431,20 @@ function SubscriptionOverview(props: {
           detail={shortWindow}
           used={current.window_5h_used}
           total={current.coding_window_5h_quota}
-          footnote={t('Rolling window · last {{window}}', {
-            window: shortWindow,
-          })}
+          footLeft={
+            <RollingWindowNote
+              used={current.window_5h_used}
+              releaseAt={current.window_5h_release_at}
+              resetAt={current.window_5h_reset_at}
+              now={now}
+              t={t}
+            />
+          }
+          footRight={
+            <span>
+              {t('Rolling window · last {{window}}', { window: shortWindow })}
+            </span>
+          }
         />
         <QuotaCard
           testId={`quota-long-${current.user_subscription_id}`}
@@ -305,9 +454,20 @@ function SubscriptionOverview(props: {
           detail={longWindow}
           used={current.window_week_used}
           total={current.coding_window_week_quota}
-          footnote={t('Rolling window · last {{window}}', {
-            window: longWindow,
-          })}
+          footLeft={
+            <RollingWindowNote
+              used={current.window_week_used}
+              releaseAt={current.window_week_release_at}
+              resetAt={current.window_week_reset_at}
+              now={now}
+              t={t}
+            />
+          }
+          footRight={
+            <span>
+              {t('Rolling window · last {{window}}', { window: longWindow })}
+            </span>
+          }
         />
         <ConcurrencyCard current={current} />
       </div>
@@ -319,6 +479,8 @@ function SubscriptionOverview(props: {
       {current.reset_total > 0 ? (
         <ResetStrip current={current} onReset={props.onReset} />
       ) : null}
+
+      {props.afterStrips}
 
       <div className='cs-tags-panel'>
         <div className='cs-plan-section'>
@@ -334,14 +496,17 @@ function SubscriptionOverview(props: {
   )
 }
 
-/** 概览：每份生效订阅一张套餐状态条 + 四张额度卡 + 重置条 + 权益标签。 */
+/** 概览：每份生效订阅一张套餐状态条 + 四张额度卡 + 重置条 + 用量看板 + 权益标签。 */
 export function CodingPlanOverview(props: {
   displayName: string
   subscriptions: CodingPlanCurrentSubscription[]
   onReset: (subscription: CodingPlanCurrentSubscription) => void
+  onOpenTab?: (tab: CodingPlanTab) => void
 }) {
   const { t } = useTranslation()
+  const now = useNowSec()
   if (props.subscriptions.length === 0) return null
+  const lastIndex = props.subscriptions.length - 1
 
   return (
     <div className='flex flex-col gap-5'>
@@ -357,23 +522,29 @@ export function CodingPlanOverview(props: {
           </p>
         </div>
       ) : null}
-      {props.subscriptions.map((subscription) => (
+      {props.subscriptions.map((subscription, index) => (
         <SubscriptionOverview
           key={subscription.user_subscription_id}
           current={subscription}
           displayName={props.displayName}
+          now={now}
           onReset={() => props.onReset(subscription)}
+          afterStrips={
+            index === lastIndex ? (
+              <CodingPlanUsagePanel onOpenTab={props.onOpenTab} />
+            ) : null
+          }
         />
       ))}
     </div>
   )
 }
 
-/** 未订阅时的空态卡（下方由控制台接套餐列表）。 */
+/** 未订阅时的空态卡（下方由控制台接套餐列表或功能预览）。 */
 export function CodingPlanEmptyState(props: { displayName: string }) {
   const { t } = useTranslation()
   return (
-    <div className='cs-empty'>
+    <div className='cs-empty cs-empty--hero'>
       <span className='cs-empty-icon'>
         <Layers className='size-5' aria-hidden />
       </span>
@@ -388,6 +559,140 @@ export function CodingPlanEmptyState(props: { displayName: string }) {
           { name: props.displayName }
         )}
       </p>
+    </div>
+  )
+}
+
+/**
+ * 空态 / 未开售时的产品预览：能力亮点 + 三步上手。
+ * 订阅后概览页会被真实额度卡与用量看板替代，这里只在没有生效订阅时出现。
+ */
+export function CodingPlanShowcase(props: {
+  displayName: string
+  onOpenTab?: (tab: CodingPlanTab) => void
+}) {
+  const { t } = useTranslation()
+  const features: { icon: LucideIcon; title: string; desc: string }[] = [
+    {
+      icon: Timer,
+      title: t('Rolling quota windows'),
+      desc: t(
+        'Short and long windows cap bursts while keeping long sessions moving.'
+      ),
+    },
+    {
+      icon: Gauge,
+      title: t('Concurrency & rate limits'),
+      desc: t(
+        'Live concurrency slots and per-minute request limits are shown in real time.'
+      ),
+    },
+    {
+      icon: KeyRound,
+      title: t('Dedicated tokens'),
+      desc: t(
+        'Issue sk-coding- tokens scoped to your subscription and revoke them at any time.'
+      ),
+    },
+    {
+      icon: ChartColumn,
+      title: t('Usage insights'),
+      desc: t(
+        'Daily trend, model breakdown and recent requests keep consumption visible.'
+      ),
+    },
+  ]
+  const steps: { title: string; desc: string }[] = [
+    {
+      title: t('Pick a plan'),
+      desc: t(
+        'Subscribe in Plans & renewal — limits are captured at purchase.'
+      ),
+    },
+    {
+      title: t('Create token'),
+      desc: t('Issue a dedicated sk-coding- token bound to your subscription.'),
+    },
+    {
+      title: t('Connect your client'),
+      desc: t(
+        'Point Claude Code, Codex CLI or any compatible tool at the Base URL.'
+      ),
+    },
+  ]
+
+  return (
+    <div className='cs-showcase'>
+      <section className='cs-panel'>
+        <div className='cs-panel-head'>
+          <div className='space-y-1'>
+            <div className='cs-panel-title'>
+              <span className='cs-panel-title-icon'>
+                <Sparkles className='size-4' aria-hidden />
+              </span>
+              {t('Included with {{name}}', { name: props.displayName })}
+            </div>
+          </div>
+        </div>
+        <div className='cs-panel-body'>
+          <div className='cs-feature-grid'>
+            {features.map((feature) => {
+              const Icon = feature.icon
+              return (
+                <div key={feature.title} className='cs-feature'>
+                  <span className='cs-feature-icon'>
+                    <Icon className='size-4' aria-hidden />
+                  </span>
+                  <div className='min-w-0'>
+                    <div className='cs-feature-title'>{feature.title}</div>
+                    <p className='cs-feature-desc'>{feature.desc}</p>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className='cs-panel'>
+        <div className='cs-panel-head'>
+          <div className='space-y-1'>
+            <div className='cs-panel-title'>
+              <span className='cs-panel-title-icon'>
+                <Terminal className='size-4' aria-hidden />
+              </span>
+              {t('How it works')}
+            </div>
+          </div>
+          {props.onOpenTab ? (
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              className='cs-btn-ghost'
+              onClick={() => props.onOpenTab?.('guide')}
+            >
+              {t('View integration guide')}
+              <ArrowRight className='size-3.5' aria-hidden />
+            </Button>
+          ) : null}
+        </div>
+        <div className='cs-panel-body'>
+          <ol className='cs-steps'>
+            {steps.map((step, index) => (
+              <li key={step.title} className='cs-step'>
+                <span className='cs-step-index' aria-hidden>
+                  {index + 1}
+                </span>
+                <div className='min-w-0'>
+                  <div className='cs-step-title'>{step.title}</div>
+                  <p className='cs-step-desc'>{step.desc}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
     </div>
   )
 }

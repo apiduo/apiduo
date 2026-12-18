@@ -298,6 +298,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// 与订阅计划管理同域，复用 billing 资源 scope。
 	"GET /api/apiduo/coding-plans":                           accessTokenScopeRule("wallet:read"),
 	"GET /api/apiduo/coding-plan":                            accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan/usage":                      accessTokenScopeRule("wallet:read"),
 	"GET /api/apiduo/coding-plan/tokens":                     accessTokenScopeRule("wallet:read"),
 	"POST /api/apiduo/coding-plan/tokens":                    accessTokenScopeRule("wallet:write"),
 	"PATCH /api/apiduo/coding-plan/tokens/:id":               accessTokenScopeRule("wallet:write"),

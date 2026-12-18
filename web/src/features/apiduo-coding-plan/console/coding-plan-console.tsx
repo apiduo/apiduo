@@ -60,6 +60,7 @@ import { CodingPlanIntegrationCard } from './coding-plan-integration-guide'
 import {
   CodingPlanEmptyState,
   CodingPlanOverview,
+  CodingPlanShowcase,
 } from './coding-plan-overview'
 import { CodingPlanPlansSection } from './coding-plan-plans'
 import { CodingPlanPurchaseDialog } from './coding-plan-purchase-dialog'
@@ -219,7 +220,8 @@ export function CodingPlanConsole() {
           <Skeleton className='h-[136px] rounded-2xl' />
           <Skeleton className='h-[136px] rounded-2xl' />
         </div>
-        <Skeleton className='h-40 w-full rounded-2xl' />
+        <Skeleton className='h-12 w-full rounded-2xl' />
+        <Skeleton className='h-[320px] w-full rounded-2xl' />
       </div>
     )
   } else if (failed) {
@@ -255,6 +257,7 @@ export function CodingPlanConsole() {
           displayName={displayName}
           subscriptions={subscriptions}
           onReset={setResetTarget}
+          onOpenTab={selectTab}
         />
       )
     } else {
@@ -268,6 +271,7 @@ export function CodingPlanConsole() {
               onPurchase={setPurchasePlan}
             />
           ) : null}
+          <CodingPlanShowcase displayName={displayName} onOpenTab={selectTab} />
         </>
       )
     }

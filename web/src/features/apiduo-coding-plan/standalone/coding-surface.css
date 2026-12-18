@@ -1639,6 +1639,575 @@ main:has(.cs-console-root) > div:first-child {
   /* keep tailwind animation utilities untouched */
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   看板优化：套餐状态条剩余天数、滚动窗口倒计时、用量分析面板、空态预览。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.cs-hero-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+}
+
+.cs-hero-remain {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-family: var(--cs-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-hero-remain-days {
+  color: #cfd4ff;
+  font-weight: 600;
+}
+
+.cs-hero-remain-track {
+  display: inline-block;
+  width: 92px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.cs-hero-remain-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7c5cff, #4ed3fb);
+}
+
+/* 额度卡：剩余额度为主数字，已用 / 总额作为次级行 */
+.cs-metric-value strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-metric-used {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-family: var(--cs-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-metric-used b {
+  color: #e4e7ff;
+  font-weight: 500;
+}
+
+.cs-rpm {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.cs-rpm-bar {
+  height: 4px;
+}
+
+/* 用量分析面板 */
+.cs-usage-head {
+  align-items: center;
+}
+
+.cs-range-switch {
+  display: inline-flex;
+  gap: 2px;
+  border-radius: 9999px;
+  border: 1px solid rgba(140, 148, 255, 0.18);
+  background: rgba(255, 255, 255, 0.035);
+  padding: 3px;
+}
+
+.cs-range-btn {
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  padding: 4px 11px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.cs-range-btn:hover {
+  color: #e6e9ff;
+}
+
+.cs-range-btn.is-active {
+  background: linear-gradient(
+    100deg,
+    rgba(124, 92, 255, 0.9),
+    rgba(78, 211, 251, 0.75)
+  );
+  color: #fff;
+  box-shadow: 0 8px 20px -10px rgba(124, 92, 255, 0.9);
+}
+
+.cs-usage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cs-usage-stats {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.cs-usage-stat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  border-radius: 14px;
+  border: 1px solid rgba(140, 148, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 12px 14px;
+}
+
+.cs-usage-stat-icon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(124, 92, 255, 0.16);
+  color: #c3b7ff;
+  box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.28);
+}
+
+.cs-usage-stat-label {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.cs-usage-stat-value {
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+  color: #f4f5ff;
+  font-family: var(--cs-mono);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-usage-stat-sub {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.cs-usage-trend {
+  border-radius: 14px;
+  border: 1px solid rgba(140, 148, 255, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+  padding: 14px 14px 8px;
+}
+
+.cs-usage-trend-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cs-usage-card-title {
+  color: #dfe3ff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.cs-metric-switch {
+  display: inline-flex;
+  gap: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.045);
+  padding: 2px;
+}
+
+.cs-metric-chip {
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  padding: 4px 10px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cs-metric-chip:hover {
+  color: #e6e9ff;
+}
+
+.cs-metric-chip.is-active {
+  background: rgba(124, 92, 255, 0.24);
+  color: #e3deff;
+  box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.42);
+}
+
+.cs-chart {
+  width: 100%;
+}
+
+.cs-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cs-chart-grid {
+  stroke: rgba(140, 148, 255, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.cs-chart-axis {
+  fill: var(--muted-foreground);
+  font-family: var(--cs-mono);
+  font-size: 9.5px;
+}
+
+.cs-chart-bar {
+  opacity: 0.92;
+  transition: opacity 0.15s ease;
+}
+
+.cs-chart-col:hover .cs-chart-bar {
+  opacity: 1;
+  filter: brightness(1.2);
+}
+
+.cs-chart-bar--requests {
+  fill: #7c5cff;
+}
+
+.cs-chart-bar--tokens {
+  fill: #4ed3fb;
+}
+
+.cs-chart-bar--consumed {
+  fill: #47e27c;
+}
+
+.cs-usage-grid {
+  display: grid;
+  gap: 14px;
+}
+
+@media (min-width: 1024px) {
+  .cs-usage-grid {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr);
+  }
+}
+
+.cs-usage-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(140, 148, 255, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+  padding: 14px;
+}
+
+.cs-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cs-model-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cs-model-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.cs-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e4e7ff;
+  font-family: var(--cs-mono);
+  font-size: 12px;
+}
+
+.cs-model-meta {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-family: var(--cs-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-model-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cs-model-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7c5cff, #4ed3fb);
+  box-shadow: 0 0 10px rgba(124, 92, 255, 0.55);
+}
+
+.cs-model-sub {
+  color: var(--muted-foreground);
+  font-family: var(--cs-mono);
+  font-size: 10.5px;
+}
+
+.cs-usage-table {
+  border-radius: 10px;
+}
+
+.cs-usage-table th {
+  padding: 7px 8px;
+}
+
+.cs-usage-table td {
+  padding: 8px;
+  font-family: var(--cs-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.cs-usage-model {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cs-usage-model-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e4e7ff;
+}
+
+.cs-usage-token {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+
+.cs-usage-tok {
+  color: #cfd4ff;
+}
+
+.cs-usage-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px 18px;
+  border-radius: 14px;
+  border: 1px dashed rgba(140, 148, 255, 0.24);
+  padding: 26px 18px;
+}
+
+.cs-usage-empty-icon {
+  display: inline-flex;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: rgba(124, 92, 255, 0.14);
+  color: #b9a9ff;
+  box-shadow: 0 0 28px -6px rgba(124, 92, 255, 0.6);
+}
+
+.cs-usage-empty-copy {
+  min-width: 0;
+}
+
+.cs-usage-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cs-usage-empty-desc {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+
+.cs-usage-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cs-usage-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 92, 122, 0.35);
+  background: rgba(255, 92, 122, 0.1);
+  padding: 12px 14px;
+  color: #ffb3c4;
+  font-size: 12.5px;
+}
+
+/* 空态 / 未开售态的产品预览 */
+.cs-empty--hero {
+  background:
+    radial-gradient(
+      120% 120% at 50% 0%,
+      rgba(124, 92, 255, 0.18),
+      transparent 55%
+    ),
+    linear-gradient(180deg, rgba(18, 21, 42, 0.7), rgba(8, 10, 22, 0.7));
+}
+
+.cs-showcase {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cs-feature-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.cs-feature {
+  display: flex;
+  gap: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(140, 148, 255, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+  padding: 14px;
+}
+
+.cs-feature-icon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(124, 92, 255, 0.16);
+  color: #c3b7ff;
+  box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.28);
+}
+
+.cs-feature-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cs-feature-desc {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.cs-steps {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 768px) {
+  .cs-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.cs-step {
+  display: flex;
+  gap: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(140, 148, 255, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+  padding: 14px;
+}
+
+.cs-step-index {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #7c5cff, #4ed3fb);
+  color: #fff;
+  font-family: var(--cs-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cs-step-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cs-step-desc {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-chart-bar,
+  .cs-model-fill,
+  .cs-range-btn {
+    transition: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cs-orb,
   .cs-live-dot,
@@ -2115,4 +2684,209 @@ main:has(.cs-console-root) > div:first-child {
   .cs-plain .cs-fallback-tabs {
     display: none;
   }
+}
+
+/* 看板优化新增：状态条剩余天数、额度卡次级行、用量分析面板、空态预览 */
+.cs-plain .cs-hero-bottom {
+  align-items: center;
+}
+
+.cs-plain .cs-hero-remain {
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.cs-plain .cs-hero-remain-days {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-hero-remain-track {
+  background: var(--muted);
+}
+
+.cs-plain .cs-hero-remain-fill {
+  background: var(--primary);
+}
+
+.cs-plain .cs-metric-used {
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.cs-plain .cs-metric-used b {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-range-switch {
+  border-color: var(--border);
+  background: var(--muted);
+}
+
+.cs-plain .cs-range-btn {
+  color: color-mix(in oklch, var(--foreground) 60%, transparent);
+}
+
+.cs-plain .cs-range-btn:hover {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-range-btn.is-active {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.dark .cs-plain .cs-range-btn.is-active {
+  background: color-mix(in oklch, var(--input) 30%, transparent);
+  box-shadow: none;
+}
+
+.cs-plain .cs-usage-stat,
+.cs-plain .cs-usage-trend,
+.cs-plain .cs-usage-card,
+.cs-plain .cs-feature,
+.cs-plain .cs-step {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.cs-plain .cs-usage-trend,
+.cs-plain .cs-usage-card {
+  background: color-mix(in oklch, var(--muted) 35%, var(--card));
+}
+
+.cs-plain .cs-usage-stat-icon,
+.cs-plain .cs-feature-icon {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  box-shadow: none;
+}
+
+.cs-plain .cs-usage-stat-value {
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.cs-plain .cs-usage-stat-sub {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.cs-plain .cs-usage-card-title {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-metric-switch {
+  background: var(--muted);
+}
+
+.cs-plain .cs-metric-chip {
+  color: color-mix(in oklch, var(--foreground) 60%, transparent);
+}
+
+.cs-plain .cs-metric-chip:hover {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-metric-chip.is-active {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.dark .cs-plain .cs-metric-chip.is-active {
+  background: color-mix(in oklch, var(--input) 30%, transparent);
+  box-shadow: none;
+}
+
+.cs-plain .cs-chart-grid {
+  stroke: var(--border);
+}
+
+.cs-plain .cs-chart-axis {
+  fill: var(--muted-foreground);
+  font-family: inherit;
+}
+
+.cs-plain .cs-chart-bar--requests {
+  fill: var(--primary);
+}
+
+.cs-plain .cs-chart-bar--tokens {
+  fill: var(--info, var(--primary));
+}
+
+.cs-plain .cs-chart-bar--consumed {
+  fill: var(--success, var(--primary));
+}
+
+.cs-plain .cs-model-name,
+.cs-plain .cs-model-meta,
+.cs-plain .cs-model-sub {
+  font-family: inherit;
+}
+
+.cs-plain .cs-model-name,
+.cs-plain .cs-usage-model-name {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-model-meta,
+.cs-plain .cs-model-sub,
+.cs-plain .cs-usage-token {
+  color: var(--muted-foreground);
+}
+
+.cs-plain .cs-model-track {
+  background: var(--muted);
+}
+
+.cs-plain .cs-model-fill {
+  background: var(--primary);
+  box-shadow: none;
+}
+
+.cs-plain .cs-usage-table td {
+  font-family: inherit;
+}
+
+.cs-plain .cs-usage-tok {
+  color: var(--foreground);
+}
+
+.cs-plain .cs-usage-empty {
+  border: 1px dashed var(--border);
+  background: var(--card);
+}
+
+.cs-plain .cs-usage-empty-icon {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  box-shadow: none;
+}
+
+.cs-plain .cs-usage-error {
+  border-color: color-mix(in oklch, var(--destructive) 40%, transparent);
+  background: color-mix(in oklch, var(--destructive) 8%, var(--background));
+  color: var(--destructive);
+}
+
+.cs-plain .cs-empty--hero {
+  background: var(--card);
+}
+
+.cs-plain .cs-step-index {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-family: inherit;
+}
+
+.cs-plain .cs-feature-desc,
+.cs-plain .cs-step-desc {
+  color: var(--muted-foreground);
 }

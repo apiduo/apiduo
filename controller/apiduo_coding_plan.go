@@ -248,6 +248,12 @@ type CodingPlanCurrentView struct {
 	// 窗口已用字段沿用历史命名：window_5h_used = 短窗已用，window_week_used = 长窗已用。
 	Window5hUsed   int64 `json:"window_5h_used"`
 	WindowWeekUsed int64 `json:"window_week_used"`
+	// 滚动窗口释放/清空时间（秒级时间戳；无活跃占用或 Redis 不可用时为 0）：
+	// release_at = 最早一笔用量滚出窗口（已用开始下降），reset_at = 当前占用全部滚出（已用归零）。
+	Window5hReleaseAt   int64 `json:"window_5h_release_at"`
+	Window5hResetAt     int64 `json:"window_5h_reset_at"`
+	WindowWeekReleaseAt int64 `json:"window_week_release_at"`
+	WindowWeekResetAt   int64 `json:"window_week_reset_at"`
 	// 实际生效的窗口时长（秒）。
 	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds"`
 	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds"`
@@ -357,6 +363,10 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription) CodingPlanCurrentVi
 		CodingVersion:            sub.CodingVersion,
 		Window5hUsed:             usage.Window5hUsed,
 		WindowWeekUsed:           usage.WindowWeekUsed,
+		Window5hReleaseAt:        usage.ShortWindowReleaseAt,
+		Window5hResetAt:          usage.ShortWindowResetAt,
+		WindowWeekReleaseAt:      usage.LongWindowReleaseAt,
+		WindowWeekResetAt:        usage.LongWindowResetAt,
 		ConcurrencyActive:        usage.ConcurrencyActive,
 		RPMUsed:                  usage.RPMUsed,
 		ResetTotal:               sub.CodingResetTotal,

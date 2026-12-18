@@ -536,6 +536,12 @@ func TestGetCodingPlanGateUsageReportsLiveWindowsAndConcurrency(t *testing.T) {
 	assert.EqualValues(t, 30, usage.Window5hUsed)
 	assert.EqualValues(t, 30, usage.WindowWeekUsed)
 	assert.Equal(t, 2, usage.ConcurrencyActive)
+	// 两笔预扣都基于当前时间：最早释放与完全清空都应落在「现在 + 窗口时长」附近。
+	nowSec := time.Now().Unix()
+	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowShortSeconds), usage.ShortWindowReleaseAt, 10)
+	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowShortSeconds), usage.ShortWindowResetAt, 10)
+	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowLongSeconds), usage.LongWindowReleaseAt, 10)
+	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowLongSeconds), usage.LongWindowResetAt, 10)
 
 	// 结算缩量并释放租约：req-usage-a 由 20 调成 5。
 	require.NoError(t, SettleCodingPlanReservation("req-usage-a", -15))
@@ -552,6 +558,19 @@ func TestGetCodingPlanGateUsageReportsLiveWindowsAndConcurrency(t *testing.T) {
 	assert.EqualValues(t, 5, usage.Window5hUsed)
 	assert.EqualValues(t, 5, usage.WindowWeekUsed)
 	assert.Equal(t, 0, usage.ConcurrencyActive)
+	assert.Greater(t, usage.ShortWindowReleaseAt, int64(0), "仍有活跃用量时应给出释放时间")
+	assert.Greater(t, usage.LongWindowResetAt, int64(0))
+
+	// 全部退款后窗口无活跃占用：释放/清空时间归零。
+	require.NoError(t, RefundCodingPlanSubscription("req-usage-a"))
+	usage, err = GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, usage.Window5hUsed)
+	assert.EqualValues(t, 0, usage.WindowWeekUsed)
+	assert.EqualValues(t, 0, usage.ShortWindowReleaseAt)
+	assert.EqualValues(t, 0, usage.ShortWindowResetAt)
+	assert.EqualValues(t, 0, usage.LongWindowReleaseAt)
+	assert.EqualValues(t, 0, usage.LongWindowResetAt)
 }
 
 func TestGetCodingPlanGateUsageIgnoresExpiredMembersAndLeases(t *testing.T) {

@@ -276,6 +276,7 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 	{
 		userRoute.GET("/coding-plans", controller.UserListCodingPlans)
 		userRoute.GET("/coding-plan", controller.UserGetCodingPlanStatus)
+		userRoute.GET("/coding-plan/usage", controller.UserGetCodingPlanUsage)
 		userRoute.GET("/coding-plan/tokens", controller.UserListCodingPlanTokens)
 		userRoute.POST("/coding-plan/tokens", middleware.CriticalRateLimit(), controller.UserCreateCodingPlanToken)
 		userRoute.PATCH("/coding-plan/tokens/:id", controller.UserUpdateCodingPlanToken)

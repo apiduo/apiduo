@@ -34,6 +34,7 @@ import type {
   CodingPlanTokenCreatePayload,
   CodingPlanTokenListPayload,
   CodingPlanTokenUpdatePayload,
+  CodingPlanUsagePayload,
   CodingPlanSiteBranding,
   CodingPlanUpdatePayload,
   CodingPlanView,
@@ -59,6 +60,7 @@ type ApiResponse<T> = {
 export const CODING_PLAN_ADMIN_QUERY_KEY = ['coding-plan-admin-config']
 export const CODING_PLAN_CATALOG_QUERY_KEY = ['coding-plan-catalog']
 export const CODING_PLAN_STATUS_QUERY_KEY = ['coding-plan-status']
+export const CODING_PLAN_USAGE_QUERY_KEY = ['coding-plan-usage']
 export const CODING_PLAN_TOKENS_QUERY_KEY = ['coding-plan-tokens']
 export const CODING_PLAN_LANDING_QUERY_KEY = ['coding-plan-landing-catalog']
 
@@ -167,6 +169,40 @@ export async function getCodingPlanStatus(): Promise<CodingPlanStatusPayload> {
     display_name: data?.display_name ?? 'Token Plan',
     current,
     subscriptions: data?.subscriptions ?? (current ? [current] : []),
+  }
+}
+
+/**
+ * 读取当前用户最近 days 天的 Token Plan 用量统计（每日趋势 / 模型分布 / 最近调用）。
+ * tzOffsetMinutes 为调用方时区偏移（东为正，北京 480），让后端按用户本地日期切日。
+ */
+export async function getCodingPlanUsage(
+  days: number,
+  tzOffsetMinutes: number
+): Promise<CodingPlanUsagePayload> {
+  const query = new URLSearchParams({
+    days: String(days),
+    tz_offset_minutes: String(tzOffsetMinutes),
+  })
+  const res = await api.get<ApiResponse<CodingPlanUsagePayload>>(
+    `/api/apiduo/coding-plan/usage?${query.toString()}`
+  )
+  const data = requireServerSuccess(res.data).data
+  const summary = data?.summary
+  return {
+    days: data?.days ?? days,
+    tz_offset_minutes: data?.tz_offset_minutes ?? tzOffsetMinutes,
+    start_time: data?.start_time ?? 0,
+    end_time: data?.end_time ?? 0,
+    summary: {
+      requests: summary?.requests ?? 0,
+      prompt_tokens: summary?.prompt_tokens ?? 0,
+      completion_tokens: summary?.completion_tokens ?? 0,
+      consumed: summary?.consumed ?? 0,
+    },
+    series: data?.series ?? [],
+    models: data?.models ?? [],
+    recent: data?.recent ?? [],
   }
 }
 

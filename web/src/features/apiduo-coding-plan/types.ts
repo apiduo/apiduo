@@ -175,6 +175,11 @@ export type CodingPlanCurrentSubscription = {
   coding_version: string
   window_5h_used: number
   window_week_used: number
+  /** 滚动窗口释放/清空时间（秒级时间戳，0 = 无活跃占用或用量数据降级）。 */
+  window_5h_release_at?: number
+  window_5h_reset_at?: number
+  window_week_release_at?: number
+  window_week_reset_at?: number
   concurrency_active: number
   rpm_used: number
   reset_total: number
@@ -264,4 +269,45 @@ export type CodingPlanLandingPayload = {
   enabled: boolean
   display_name: string
   plans: CodingPlanLandingPlan[]
+}
+
+/** 用量统计（套餐概览看板）：请求数、输入/输出 token 与折算额度消耗的合计。 */
+export type CodingPlanUsageSummary = {
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  consumed: number
+}
+
+/** 趋势图上的一天（无调用的日期由后端补零）。 */
+export type CodingPlanUsageDay = CodingPlanUsageSummary & {
+  date: string
+}
+
+/** 按模型聚合的用量。 */
+export type CodingPlanUsageModel = CodingPlanUsageSummary & {
+  model: string
+}
+
+/** 最近一条调用记录。 */
+export type CodingPlanUsageRecent = {
+  created_at: number
+  model: string
+  token_name: string
+  prompt_tokens: number
+  completion_tokens: number
+  consumed: number
+  use_time_ms: number
+}
+
+/** GET /api/apiduo/coding-plan/usage 的返回体（后端 model.CodingPlanUsage）。 */
+export type CodingPlanUsagePayload = {
+  days: number
+  tz_offset_minutes: number
+  start_time: number
+  end_time: number
+  summary: CodingPlanUsageSummary
+  series: CodingPlanUsageDay[]
+  models: CodingPlanUsageModel[]
+  recent: CodingPlanUsageRecent[]
 }

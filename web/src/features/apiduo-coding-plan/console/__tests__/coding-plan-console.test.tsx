@@ -28,11 +28,13 @@ import {
   getCodingPlanCatalog,
   getCodingPlanStatus,
   getCodingPlanTokens,
+  getCodingPlanUsage,
   resetCodingPlanSubscription,
 } from '../../api'
 import type {
   CodingPlanCatalogPayload,
   CodingPlanStatusPayload,
+  CodingPlanUsagePayload,
 } from '../../types'
 import { CodingPlanConsole } from '../coding-plan-console'
 
@@ -43,6 +45,7 @@ vi.mock('../../api', async (importOriginal) => {
     getCodingPlanCatalog: vi.fn(),
     getCodingPlanStatus: vi.fn(),
     getCodingPlanTokens: vi.fn(),
+    getCodingPlanUsage: vi.fn(),
     resetCodingPlanSubscription: vi.fn(),
   }
 })
@@ -109,13 +112,82 @@ const EMPTY_STATUS: CodingPlanStatusPayload = {
   current: null,
 }
 
+const EMPTY_USAGE: CodingPlanUsagePayload = {
+  days: 7,
+  tz_offset_minutes: 480,
+  start_time: 0,
+  end_time: 0,
+  summary: { requests: 0, prompt_tokens: 0, completion_tokens: 0, consumed: 0 },
+  series: [],
+  models: [],
+  recent: [],
+}
+
+const SAMPLE_USAGE: CodingPlanUsagePayload = {
+  days: 7,
+  tz_offset_minutes: 480,
+  start_time: 0,
+  end_time: 0,
+  summary: {
+    requests: 42,
+    prompt_tokens: 120000,
+    completion_tokens: 30000,
+    consumed: 15000,
+  },
+  series: [
+    {
+      date: '2026-12-15',
+      requests: 12,
+      prompt_tokens: 40000,
+      completion_tokens: 10000,
+      consumed: 5000,
+    },
+    {
+      date: '2026-12-16',
+      requests: 30,
+      prompt_tokens: 80000,
+      completion_tokens: 20000,
+      consumed: 10000,
+    },
+  ],
+  models: [
+    {
+      model: 'claude-sonnet-4-5',
+      requests: 30,
+      prompt_tokens: 90000,
+      completion_tokens: 20000,
+      consumed: 10000,
+    },
+    {
+      model: 'gpt-5.4',
+      requests: 12,
+      prompt_tokens: 30000,
+      completion_tokens: 10000,
+      consumed: 5000,
+    },
+  ],
+  recent: [
+    {
+      created_at: 1766000000,
+      model: 'claude-sonnet-4-5',
+      token_name: 'dev-token',
+      prompt_tokens: 2000,
+      completion_tokens: 500,
+      consumed: 800,
+      use_time_ms: 1400,
+    },
+  ],
+}
+
 function renderConsole(
   catalog: CodingPlanCatalogPayload = makeCatalog(),
-  status: CodingPlanStatusPayload = EMPTY_STATUS
+  status: CodingPlanStatusPayload = EMPTY_STATUS,
+  usage: CodingPlanUsagePayload = EMPTY_USAGE
 ) {
   vi.mocked(getCodingPlanCatalog).mockResolvedValue(catalog)
   vi.mocked(getCodingPlanStatus).mockResolvedValue(status)
   vi.mocked(getCodingPlanTokens).mockResolvedValue([])
+  vi.mocked(getCodingPlanUsage).mockResolvedValue(usage)
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -131,6 +203,7 @@ beforeEach(() => {
   vi.mocked(getCodingPlanCatalog).mockReset()
   vi.mocked(getCodingPlanStatus).mockReset()
   vi.mocked(getCodingPlanTokens).mockReset()
+  vi.mocked(getCodingPlanUsage).mockReset()
   vi.mocked(resetCodingPlanSubscription).mockReset()
 })
 
@@ -600,5 +673,189 @@ describe('CodingPlanConsole', () => {
     await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
     const label = await screen.findByText('Requests per minute')
     expect(label.parentElement).toHaveTextContent('60')
+  })
+
+  it('leads each quota card with the remaining amount and shows window recovery countdown', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const current = {
+      user_subscription_id: 9,
+      plan_id: 1,
+      plan_title: 'Pro',
+      status: 'active',
+      amount_total: 120,
+      amount_used: 30,
+      start_time: nowSec - 86400,
+      end_time: nowSec + 10 * 86400,
+      coding_protocols: ['/v1/messages'],
+      coding_model_prefixes: ['claude-sonnet-*'],
+      coding_window_5h_quota: 6000000,
+      coding_window_week_quota: 22500000,
+      coding_window_short_seconds: 18000,
+      coding_window_long_seconds: 604800,
+      coding_concurrency_limit: 4,
+      coding_token_limit: 4,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 500000,
+      window_week_used: 1000000,
+      window_5h_release_at: nowSec + 3600 * 2,
+      window_5h_reset_at: nowSec + 3600 * 4,
+      window_week_release_at: nowSec + 86400 * 3,
+      window_week_reset_at: nowSec + 86400 * 5,
+      concurrency_active: 1,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(makeCatalog(), {
+      enabled: true,
+      display_name: 'Token Plan',
+      current,
+      subscriptions: [current],
+    })
+
+    expect(await screen.findByText('Pro')).toBeInTheDocument()
+    expect(screen.getByTestId('quota-monthly-9')).toHaveTextContent(/Remaining/)
+    // 剩余额度（120-30）作为主数字展示，已用仍可见。
+    expect(screen.getByTestId('quota-monthly-9')).toHaveTextContent(
+      formatQuota(90)
+    )
+    expect(screen.getByTestId('quota-monthly-9')).toHaveTextContent(
+      formatQuota(30)
+    )
+    expect(screen.getByTestId('quota-monthly-9')).toHaveTextContent(
+      '10 days left'
+    )
+    expect(screen.getByTestId('quota-short-9')).toHaveTextContent(
+      'Starts recovering in 2h'
+    )
+    expect(screen.getByTestId('quota-long-9')).toHaveTextContent(
+      'Starts recovering in 3d'
+    )
+  })
+
+  it('renders the usage insights panel with summary, models and recent requests', async () => {
+    const user = userEvent.setup()
+    const current = {
+      user_subscription_id: 9,
+      plan_id: 1,
+      plan_title: 'Pro',
+      status: 'active',
+      amount_total: 120,
+      amount_used: 30,
+      start_time: 1700000000,
+      end_time: 1702592000,
+      coding_protocols: ['/v1/messages'],
+      coding_model_prefixes: ['claude-sonnet-*'],
+      coding_window_5h_quota: 6000000,
+      coding_window_week_quota: 22500000,
+      coding_window_short_seconds: 18000,
+      coding_window_long_seconds: 604800,
+      coding_concurrency_limit: 4,
+      coding_token_limit: 4,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 0,
+      window_week_used: 0,
+      concurrency_active: 0,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(
+      makeCatalog(),
+      {
+        enabled: true,
+        display_name: 'Token Plan',
+        current,
+        subscriptions: [current],
+      },
+      SAMPLE_USAGE
+    )
+
+    const panel = await screen.findByTestId('coding-plan-usage')
+    expect(await screen.findByText('Usage insights')).toBeInTheDocument()
+    expect(panel).toHaveTextContent('claude-sonnet-4-5')
+    expect(panel).toHaveTextContent('gpt-5.4')
+    expect(panel).toHaveTextContent('dev-token')
+    expect(panel).toHaveTextContent('42')
+    expect(panel).toHaveTextContent(/1\.4 s/)
+    expect(screen.getByText('Recent requests')).toBeInTheDocument()
+    expect(screen.getByText('Daily trend')).toBeInTheDocument()
+    expect(
+      screen.getByRole('img', { name: 'Daily usage chart' })
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Tokens' }))
+    expect(panel.querySelector('.cs-chart-bar--tokens')).not.toBeNull()
+  })
+
+  it('keeps the quota cards visible when the usage request fails and retries inline', async () => {
+    const user = userEvent.setup()
+    const current = {
+      user_subscription_id: 9,
+      plan_id: 1,
+      plan_title: 'Pro',
+      status: 'active',
+      amount_total: 120,
+      amount_used: 30,
+      start_time: 1700000000,
+      end_time: 1702592000,
+      coding_protocols: ['/v1/messages'],
+      coding_model_prefixes: ['claude-sonnet-*'],
+      coding_window_5h_quota: 6000000,
+      coding_window_week_quota: 22500000,
+      coding_window_short_seconds: 18000,
+      coding_window_long_seconds: 604800,
+      coding_concurrency_limit: 4,
+      coding_token_limit: 4,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 0,
+      window_week_used: 0,
+      concurrency_active: 0,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    vi.mocked(getCodingPlanUsage).mockRejectedValueOnce(new Error('boom'))
+    renderConsole(makeCatalog(), {
+      enabled: true,
+      display_name: 'Token Plan',
+      current,
+      subscriptions: [current],
+    })
+
+    expect(await screen.findByText('Unable to load usage')).toBeInTheDocument()
+    // 额度卡与状态条不受用量面板失败影响。
+    expect(screen.getByTestId('quota-monthly-9')).toBeInTheDocument()
+
+    vi.mocked(getCodingPlanUsage).mockResolvedValue(SAMPLE_USAGE)
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Daily trend')).toBeInTheDocument()
+  })
+
+  it('shows the product showcase and opens the guide from the overview empty state', async () => {
+    const user = userEvent.setup()
+    renderConsole()
+    expect(
+      await screen.findByText('No active Token Plan subscription')
+    ).toBeInTheDocument()
+    expect(screen.getByText('How it works')).toBeInTheDocument()
+    expect(screen.getByText('Rolling quota windows')).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: 'View integration guide' })
+    )
+    expect(
+      await screen.findByText('Token Plan integration guide')
+    ).toBeInTheDocument()
+    expect(window.location.search).toBe('?tab=guide')
   })
 })

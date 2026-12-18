@@ -62,6 +62,7 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 		c.Set("id", userId)
 		UserGetCodingPlanStatus(c)
 	})
+	engine.GET("/coding-plan/usage", asTestUser(UserGetCodingPlanUsage))
 	engine.GET("/coding-plan/tokens", asTestUser(UserListCodingPlanTokens))
 	engine.POST("/coding-plan/tokens", asTestUser(UserCreateCodingPlanToken))
 	engine.PATCH("/coding-plan/tokens/:id", asTestUser(UserUpdateCodingPlanToken))
@@ -1101,6 +1102,11 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 		assert.EqualValues(t, 400000, current.WindowWeekUsed, "只计周窗口内活跃成员")
 		assert.Equal(t, 1, current.ConcurrencyActive, "过期并发租约不计入")
 		assert.EqualValues(t, 30, current.AmountUsed)
+		nowSec := nowMs / 1000
+		assert.InDelta(t, nowSec+18000, current.Window5hReleaseAt, 10, "短窗释放时间 = 最早活跃用量开始时间 + 5h")
+		assert.InDelta(t, nowSec+18000, current.Window5hResetAt, 10)
+		assert.InDelta(t, nowSec+604800, current.WindowWeekReleaseAt, 10, "长窗释放时间 = 最早活跃用量开始时间 + 7d")
+		assert.InDelta(t, nowSec+604800, current.WindowWeekResetAt, 10)
 	})
 
 	t.Run("degrades to zero when Redis is unavailable", func(t *testing.T) {
@@ -1112,6 +1118,10 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 		assert.EqualValues(t, 0, current.Window5hUsed)
 		assert.EqualValues(t, 0, current.WindowWeekUsed)
 		assert.Equal(t, 0, current.ConcurrencyActive)
+		assert.Zero(t, current.Window5hReleaseAt)
+		assert.Zero(t, current.Window5hResetAt)
+		assert.Zero(t, current.WindowWeekReleaseAt)
+		assert.Zero(t, current.WindowWeekResetAt)
 		assert.EqualValues(t, 30, current.AmountUsed, "Redis 故障不影响快照字段")
 	})
 }

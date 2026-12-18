@@ -281,6 +281,13 @@ type CodingPlanGateUsage struct {
 	WindowWeekUsed    int64
 	ConcurrencyActive int
 	RPMUsed           int
+	// 滚动窗口的释放/清空时间（秒级 Unix 时间戳，无活跃占用时为 0）：
+	// ReleaseAt = 最早一笔活跃用量滚出窗口（已用开始下降、额度开始恢复）；
+	// ResetAt   = 当前全部活跃用量滚出窗口（已用归零）。
+	ShortWindowReleaseAt int64
+	ShortWindowResetAt   int64
+	LongWindowReleaseAt  int64
+	LongWindowResetAt    int64
 }
 
 const codingPlanGateUsageScript = `
@@ -289,24 +296,50 @@ local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 -- 窗口 ZSET 的 score 是请求开始时间，活跃区间为 score > now - windowMs；
 -- 并发 ZSET 的 score 是租约到期时间，活跃区间为 score > now。
 -- 时间戳为整数毫秒：score > cutoff 等价于 score >= cutoff + 1，兼容不支持 '(' 排他的实现。
+-- 返回 已用额度、最早/最晚一笔活跃用量的 score（无活跃占用时后两者为 0），
+-- 供调用方换算「何时开始释放 / 何时完全清空」。
 local function sumActive(zsetKey, quotaKey, cutoff)
-  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf')
+  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf', 'WITHSCORES')
   local total = 0
-  for _, member in ipairs(members) do
-    local value = tonumber(redis.call('HGET', quotaKey, member))
-    if value and value > 0 then total = total + value end
+  local earliest = 0
+  local latest = 0
+  for i = 1, #members, 2 do
+    local value = tonumber(redis.call('HGET', quotaKey, members[i]))
+    local score = tonumber(members[i + 1])
+    if value and value > 0 then
+      total = total + value
+      if score then
+        if earliest == 0 or score < earliest then earliest = score end
+        if score > latest then latest = score end
+      end
+    end
   end
-  return total
+  return total, earliest, latest
 end
 local active = redis.call('ZRANGEBYSCORE', KEYS[5], now + 1, '+inf')
 local rpmActive = redis.call('ZRANGEBYSCORE', KEYS[6], now - 60000 + 1, '+inf')
+local shortUsed, shortEarliest, shortLatest = sumActive(KEYS[1], KEYS[2], now - tonumber(ARGV[1]))
+local longUsed, longEarliest, longLatest = sumActive(KEYS[3], KEYS[4], now - tonumber(ARGV[2]))
 return {
-  sumActive(KEYS[1], KEYS[2], now - tonumber(ARGV[1])),
-  sumActive(KEYS[3], KEYS[4], now - tonumber(ARGV[2])),
+  shortUsed,
+  longUsed,
   #active,
   #rpmActive,
+  shortEarliest,
+  shortLatest,
+  longEarliest,
+  longLatest,
 }
 `
+
+// codingPlanWindowDeadlineAt 把窗口成员的 score（请求开始毫秒）换算成过期后的秒级时间戳。
+// 成员在 score + windowMs 及之后不再计入窗口，这里向上取整到秒。
+func codingPlanWindowDeadlineAt(scoreMs int64, windowMs int64) int64 {
+	if scoreMs <= 0 {
+		return 0
+	}
+	return (scoreMs + windowMs + 999) / 1000
+}
 
 // GetCodingPlanGateUsage reads live gate usage without pruning or modifying Redis.
 //
@@ -325,25 +358,26 @@ func GetCodingPlanGateUsage(subscriptionId int, shortWindowSeconds int64, longWi
 		return CodingPlanGateUsage{}, err
 	}
 	values, ok := result.([]any)
-	if !ok || len(values) != 4 {
+	if !ok || len(values) != 8 {
 		return CodingPlanGateUsage{}, errors.New("invalid Coding Plan gate usage response")
 	}
-	usage := CodingPlanGateUsage{}
+	var nums [8]int64
 	for i, value := range values {
 		n, ok := value.(int64)
 		if !ok {
 			return CodingPlanGateUsage{}, errors.New("invalid Coding Plan gate usage value")
 		}
-		switch i {
-		case 0:
-			usage.Window5hUsed = n
-		case 1:
-			usage.WindowWeekUsed = n
-		case 2:
-			usage.ConcurrencyActive = int(n)
-		case 3:
-			usage.RPMUsed = int(n)
-		}
+		nums[i] = n
+	}
+	usage := CodingPlanGateUsage{
+		Window5hUsed:         nums[0],
+		WindowWeekUsed:       nums[1],
+		ConcurrencyActive:    int(nums[2]),
+		RPMUsed:              int(nums[3]),
+		ShortWindowReleaseAt: codingPlanWindowDeadlineAt(nums[4], shortSeconds*1000),
+		ShortWindowResetAt:   codingPlanWindowDeadlineAt(nums[5], shortSeconds*1000),
+		LongWindowReleaseAt:  codingPlanWindowDeadlineAt(nums[6], longSeconds*1000),
+		LongWindowResetAt:    codingPlanWindowDeadlineAt(nums[7], longSeconds*1000),
 	}
 	return usage, nil
 }
