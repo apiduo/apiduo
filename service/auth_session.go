@@ -395,6 +395,27 @@ func clearLegacyHostOnlySessionCookies(c *gin.Context) {
 		})
 	}
 }
+
+// ReissueSessionHintCookieIfMissing 在请求带着 Refresh Cookie 却缺少可读提示 Cookie 时补写提示。
+//
+// 提示 Cookie 只是前端判断「有没有会话值得回源 refresh」的廉价信号。若浏览器只保留
+// HttpOnly 的 Refresh Cookie（脚本可读 Cookie 被清理或拒绝），缺提示会让前端把仍然
+// 有效的会话当成已登出，直接跳登录页。`/api/status` 每次开页都会带着 Refresh Cookie
+// 到达服务端，这里按请求实际情况把提示补齐，前端随即可读。
+func ReissueSessionHintCookieIfMissing(c *gin.Context) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	if refresh, err := c.Request.Cookie(RefreshCookieName); err != nil || strings.TrimSpace(refresh.Value) == "" {
+		return
+	}
+	if hint, err := c.Request.Cookie(SessionHintCookieName); err == nil && hint.Value == SessionHintCookieValue {
+		return
+	}
+	writeSessionHintCookie(c, max(int(LoginSessionTTL/time.Second), 1), time.Now().Add(LoginSessionTTL))
+	common.SysLog(common.LogText("session hint cookie reissued for a request that carried the refresh cookie"))
+}
+
 /* APIDUO:coding-domain:END */
 
 // writeSessionHintCookie mirrors the Refresh Cookie's lifetime with a

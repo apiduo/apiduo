@@ -119,3 +119,36 @@ func TestSessionCookiesStayHostOnlyWithoutSharedDomain(t *testing.T) {
 		assert.True(t, found, name)
 	}
 }
+
+func TestReissueSessionHintCookieOnlyWhenRefreshCarriesNoHint(t *testing.T) {
+	previousDomain, previousSecure := common.SessionCookieDomain, common.SessionCookieSecure
+	common.SessionCookieDomain = "example.com"
+	common.SessionCookieSecure = true
+	t.Cleanup(func() {
+		common.SessionCookieDomain, common.SessionCookieSecure = previousDomain, previousSecure
+	})
+
+	c, recorder := cookieContext()
+	c.Request.AddCookie(&http.Cookie{Name: RefreshCookieName, Value: "sid.refresh-secret"})
+	ReissueSessionHintCookieIfMissing(c)
+	hint := sharedCookie(recorder, SessionHintCookieName)
+	require.NotNil(t, hint)
+	assert.Equal(t, SessionHintCookieValue, hint.Value)
+	assert.Equal(t, "/", hint.Path)
+	assert.False(t, hint.HttpOnly)
+	assert.True(t, hint.Secure)
+	assert.Equal(t, http.SameSiteStrictMode, hint.SameSite)
+	assert.Greater(t, hint.MaxAge, 0)
+	assert.Nil(t, sharedCookie(recorder, RefreshCookieName), "must not touch the refresh cookie")
+	assert.Len(t, recorder.Result().Cookies(), 1)
+
+	withHint, hintRecorder := cookieContext()
+	withHint.Request.AddCookie(&http.Cookie{Name: RefreshCookieName, Value: "sid.refresh-secret"})
+	withHint.Request.AddCookie(&http.Cookie{Name: SessionHintCookieName, Value: SessionHintCookieValue})
+	ReissueSessionHintCookieIfMissing(withHint)
+	assert.Empty(t, hintRecorder.Result().Cookies())
+
+	anonymous, anonymousRecorder := cookieContext()
+	ReissueSessionHintCookieIfMissing(anonymous)
+	assert.Empty(t, anonymousRecorder.Result().Cookies())
+}

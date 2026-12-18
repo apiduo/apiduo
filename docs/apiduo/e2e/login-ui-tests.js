@@ -378,8 +378,8 @@ const skins = ['aurora', 'light', 'terminal', 'editorial', 'cyber', 'warm']
         r.req.url.includes('/api/user/auth/refresh')
       ).length
       check(
-        '匿名开页不发起 refresh（不消耗限流额度）',
-        anonRefresh === 0,
+        '匿名登录页回源一次 refresh 探测（401 预期，走独立 RefreshRateLimit 额度）',
+        anonRefresh === 1,
         anonRefresh + ' 次'
       )
       check('站点名已切到 Apiduo', s.brand.trim() === 'Apiduo', s.brand.trim() || '(空)')
