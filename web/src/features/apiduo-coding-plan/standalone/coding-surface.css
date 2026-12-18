@@ -1301,6 +1301,10 @@ main:has(.cs-console-root) > div:first-child {
   letter-spacing: -0.01em;
 }
 
+.cs-team-head .cs-plan-save {
+  margin-left: 0;
+}
+
 .cs-team-sub {
   color: var(--muted-foreground);
   font-size: 12px;
