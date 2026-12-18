@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Extra models (this plan only)": "额外模型（仅本套餐）",
+    "Common models apply to every plan. Pick extra models below to add them to this plan.": "通用模型对所有套餐生效；在下方选择要为本套餐额外添加的模型。",
+    "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "本套餐可用 {{total}} 个模型（通用 {{common}} · 额外 {{extra}}）",
+    "Included in every plan: {{count}} models": "所有套餐默认包含 {{count}} 个模型",
+    "Included via common models": "通用模型自动包含",
+    "Advanced: edit prefixes": "高级：编辑前缀",
+    "Search common models": "搜索通用模型",
+    "Search extra models": "搜索额外模型",
+    "No models match your search.": "没有匹配搜索的模型。",
+    "Common model list": "通用模型列表",
+    "Extra model list": "额外模型列表",
+    "Remove model {{name}}": "移除模型 {{name}}",
     "Output area limit (pixels)": "输出面积上限（总像素）",
     "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "长边上限会等比缩放宽高；若仍超过可选的面积上限，会在基座生成前拒绝。超分沿用基座实际图片比例，不裁剪、不拉伸。",
     "Found a legacy system notice": "发现 1 条旧「系统公告」",
@@ -1033,6 +1045,9 @@
     "Do quota windows reset on a fixed schedule?": "额度窗口是固定周期重置的吗？",
     "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "月额度是整段订阅期的总额度上限。短窗口与长窗口都是滚动窗口而非固定周期：较早的用量随时间滑出后额度自动释放；控制台会显示每个窗口何时开始恢复。",
     "Model cards": "模型卡片",
-    "Compare plans": "套餐对比"
+    "Compare plans": "套餐对比",
+    "At least one common model is required while a plan has no extra models": "有套餐未配置额外模型时，通用模型至少保留一个",
+    "Common and extra model prefixes cannot exceed 200 in total": "通用模型与额外模型前缀合计不能超过 200 条",
+    "Cannot add: the model name contains separators or ends with *": "无法添加：模型名包含分隔符或以 * 结尾"
   }
 }

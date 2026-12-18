@@ -246,7 +246,7 @@ export function buildUpdatePayload(
  */
 export function validateCodingPlanDraft(
   draft: CodingPlanDraft,
-  options?: { hasCommonModels?: boolean }
+  options?: { hasCommonModels?: boolean; commonPrefixes?: string[] }
 ): string[] {
   const errors: string[] = []
   if (!draft.title.trim()) {
@@ -340,6 +340,12 @@ export function validateCodingPlanDraft(
   }
   if (prefixes.length > MAX_MODEL_PREFIXES) {
     errors.push('At most 200 model prefixes are allowed')
+  }
+  const mergedPrefixes = parseModelPrefixes(
+    [...(options?.commonPrefixes ?? []), ...prefixes].join('\n')
+  )
+  if (mergedPrefixes.length > MAX_MODEL_PREFIXES) {
+    errors.push('Common and extra model prefixes cannot exceed 200 in total')
   }
   if (prefixes.includes('*')) {
     errors.push('Model prefix "*" would allow every model')

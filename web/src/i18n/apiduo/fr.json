@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Extra models (this plan only)": "Modèles supplémentaires (ce forfait uniquement)",
+    "Common models apply to every plan. Pick extra models below to add them to this plan.": "Les modèles communs s’appliquent à tous les forfaits. Sélectionnez ci-dessous les modèles à ajouter à ce forfait.",
+    "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "Ce forfait inclut {{total}} modèles (communs {{common}}, supplémentaires {{extra}})",
+    "Included in every plan: {{count}} models": "Inclus dans tous les forfaits : {{count}} modèles",
+    "Included via common models": "Inclus via les modèles communs",
+    "Advanced: edit prefixes": "Avancé : modifier les préfixes",
+    "Search common models": "Rechercher des modèles communs",
+    "Search extra models": "Rechercher des modèles supplémentaires",
+    "No models match your search.": "Aucun modèle ne correspond à votre recherche.",
+    "Common model list": "Liste des modèles communs",
+    "Extra model list": "Liste des modèles supplémentaires",
+    "Remove model {{name}}": "Retirer le modèle {{name}}",
     "Output area limit (pixels)": "Surface maximale de sortie (pixels)",
     "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "La limite du côté long réduit proportionnellement les deux dimensions. Les demandes dépassant encore la limite de surface facultative sont rejetées avant la génération de base. L’agrandissement conserve les proportions de l’image de base, sans recadrage ni étirement.",
     "Loading…": "Loading…",
@@ -980,6 +992,9 @@
     "Do quota windows reset on a fixed schedule?": "Les fenêtres de quota se réinitialisent-elles à date fixe ?",
     "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "Le quota mensuel est le plafond de la période d'abonnement. Les fenêtres courte et longue sont glissantes, pas des blocs fixes : la capacité est libérée à mesure que les anciennes consommations sortent ; la console indique quand chaque fenêtre commence à se rétablir.",
     "Model cards": "Fiches modèles",
-    "Compare plans": "Comparer les forfaits"
+    "Compare plans": "Comparer les forfaits",
+    "At least one common model is required while a plan has no extra models": "Au moins un modèle commun est requis lorsqu’un forfait n’a pas de modèles supplémentaires",
+    "Common and extra model prefixes cannot exceed 200 in total": "Les préfixes de modèles communs et supplémentaires ne peuvent pas dépasser 200 au total",
+    "Cannot add: the model name contains separators or ends with *": "Impossible d’ajouter : le nom du modèle contient des séparateurs ou se termine par *"
   }
 }

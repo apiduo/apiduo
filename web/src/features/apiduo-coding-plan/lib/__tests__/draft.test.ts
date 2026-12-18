@@ -209,6 +209,24 @@ describe('coding plan draft helpers', () => {
     expect(validateCodingPlanDraft(disabled)).toEqual([])
   })
 
+  it('rejects a draft whose common plus extra prefixes exceed the limit', () => {
+    const base = draftFromPlan(plan())
+    const common = Array.from({ length: 200 }, (_, i) => `m${i}`)
+    expect(
+      validateCodingPlanDraft(
+        { ...base, prefixesText: 'extra-model' },
+        { hasCommonModels: true, commonPrefixes: common }
+      )
+    ).toContain('Common and extra model prefixes cannot exceed 200 in total')
+    // 与通用模型重复的前缀不重复计数。
+    expect(
+      validateCodingPlanDraft(
+        { ...base, prefixesText: 'm1' },
+        { hasCommonModels: true, commonPrefixes: common }
+      )
+    ).toEqual([])
+  })
+
   it('rejects a sale-enabled draft without coding config', () => {
     const draft = {
       ...draftFromPlan(plan()),

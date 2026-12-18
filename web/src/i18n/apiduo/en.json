@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Extra models (this plan only)": "Extra models (this plan only)",
+    "Common models apply to every plan. Pick extra models below to add them to this plan.": "Common models apply to every plan. Pick extra models below to add them to this plan.",
+    "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "This plan includes {{total}} models (common {{common}}, extra {{extra}})",
+    "Included in every plan: {{count}} models": "Included in every plan: {{count}} models",
+    "Included via common models": "Included via common models",
+    "Advanced: edit prefixes": "Advanced: edit prefixes",
+    "Search common models": "Search common models",
+    "Search extra models": "Search extra models",
+    "No models match your search.": "No models match your search.",
+    "Common model list": "Common model list",
+    "Extra model list": "Extra model list",
+    "Remove model {{name}}": "Remove model {{name}}",
     "Output area limit (pixels)": "Output area limit (pixels)",
     "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.",
     "Found a legacy system notice": "Found a legacy system notice",
@@ -973,6 +985,9 @@
     "Do quota windows reset on a fixed schedule?": "Do quota windows reset on a fixed schedule?",
     "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.",
     "Model cards": "Model cards",
-    "Compare plans": "Compare plans"
+    "Compare plans": "Compare plans",
+    "At least one common model is required while a plan has no extra models": "At least one common model is required while a plan has no extra models",
+    "Common and extra model prefixes cannot exceed 200 in total": "Common and extra model prefixes cannot exceed 200 in total",
+    "Cannot add: the model name contains separators or ends with *": "Cannot add: the model name contains separators or ends with *"
   }
 }

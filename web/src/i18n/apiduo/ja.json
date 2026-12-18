@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Extra models (this plan only)": "追加モデル（このプランのみ）",
+    "Common models apply to every plan. Pick extra models below to add them to this plan.": "共通モデルはすべてのプランに適用されます。下でこのプランだけに追加するモデルを選んでください。",
+    "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "このプランで利用可能 {{total}} モデル（共通 {{common}}・追加 {{extra}}）",
+    "Included in every plan: {{count}} models": "すべてのプランに {{count}} モデルが含まれます",
+    "Included via common models": "共通モデルに含まれます",
+    "Advanced: edit prefixes": "詳細設定：接頭辞を編集",
+    "Search common models": "共通モデルを検索",
+    "Search extra models": "追加モデルを検索",
+    "No models match your search.": "検索に一致するモデルがありません。",
+    "Common model list": "共通モデル一覧",
+    "Extra model list": "追加モデル一覧",
+    "Remove model {{name}}": "モデル {{name}} を削除",
     "Output area limit (pixels)": "出力面積の上限（総画素数）",
     "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "長辺の上限に合わせて縦横を等比縮小します。任意の面積上限をなお超えるリクエストは、ベース画像の生成前に拒否されます。アップスケールは実際のベース画像の縦横比を維持し、切り抜きや引き伸ばしは行いません。",
     "Loading…": "Loading…",
@@ -983,6 +995,9 @@
     "Do quota windows reset on a fixed schedule?": "クォータウィンドウは決まった周期でリセットされますか？",
     "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "月間クォータはサブスクリプション期間全体の上限です。短期・長期ウィンドウは固定の区切りではなくローリング方式で、古い使用量が時間とともに外れて容量が解放されます。コンソールでは各ウィンドウが回復を始める時期を確認できます。",
     "Model cards": "モデルカード",
-    "Compare plans": "プラン比較"
+    "Compare plans": "プラン比較",
+    "At least one common model is required while a plan has no extra models": "追加モデルが未設定のプランがある場合、共通モデルを少なくとも 1 つ残してください",
+    "Common and extra model prefixes cannot exceed 200 in total": "共通モデルと追加モデルの接頭辞は合計 200 件を超えられません",
+    "Cannot add: the model name contains separators or ends with *": "追加できません：モデル名に区切り文字が含まれるか * で終わっています"
   }
 }

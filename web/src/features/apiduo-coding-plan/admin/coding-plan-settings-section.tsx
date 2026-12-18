@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, Plus, RotateCcw, Save, X } from 'lucide-react'
+import { Plus, RotateCcw, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,8 +31,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, parseQuotaFromDollars } from '@/lib/format'
@@ -75,18 +73,17 @@ import {
   type CodingPlanDraft,
 } from '../lib/draft'
 import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
+import { mergeModelPrefixes, resolveModelScope } from '../lib/model-scope'
 import type {
   CodingPlanAdminPayload,
   CodingPlanSiteBranding,
   CodingPlanView,
 } from '../types'
+import { ModelScopeEditor } from './model-scope-editor'
 
 /** Stable empty list so memo dependencies do not change on every render. */
 const NO_PLANS: CodingPlanView[] = []
 const NO_MODEL_OPTIONS: string[] = []
-
-/** 单次最多渲染的可选模型数：目录很大时避免一次铺满 DOM，仍可通过搜索缩小范围。 */
-const MAX_VISIBLE_MODEL_OPTIONS = 60
 
 /** 展示币种提交体：只带当前模式有效的字段，便于脏检查与后端规范化对齐。 */
 function currencyPayload(
@@ -189,7 +186,7 @@ type PlanDraftEntry = {
 export function CodingPlanSettingsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { copyToClipboard } = useCopyToClipboard()
+
   const { currency: siteCurrency } = useSystemConfig()
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
@@ -337,10 +334,35 @@ export function CodingPlanSettingsSection() {
     )
   ) {
     commonError = t('Model prefix must be 128 characters or fewer')
+  } else {
+    // 保存通用模型会影响每个 Coding 套餐的生效白名单：空列表会把「只靠通用模型」
+    // 的套餐变成 0 条前缀，合并后超过上限也会让套餐保存/购买校验失败。
+    for (const plan of plans) {
+      if (!plan.coding_enabled) continue
+      const mergedCount = mergeModelPrefixes(
+        commonPrefixes,
+        parseModelPrefixes((plan.coding_model_prefixes ?? []).join('\n'))
+      ).length
+      if (mergedCount === 0) {
+        commonError = t(
+          'At least one common model is required while a plan has no extra models'
+        )
+        break
+      }
+      if (mergedCount > MAX_MODEL_PREFIXES) {
+        commonError = t(
+          'Common and extra model prefixes cannot exceed 200 in total'
+        )
+        break
+      }
+    }
   }
   const hasCommonModels = savedCommonPrefixes.length > 0
   const errors = draft
-    ? validateCodingPlanDraft(draft, { hasCommonModels })
+    ? validateCodingPlanDraft(draft, {
+        hasCommonModels,
+        commonPrefixes: savedCommonPrefixes,
+      })
     : []
   const blocked = errors.length > 0
 
@@ -359,33 +381,20 @@ export function CodingPlanSettingsSection() {
   const activePrefixes = draft ? parseModelPrefixes(draft.prefixesText) : []
   // 本套餐实际生效的白名单 = 通用模型 ∪ 本套餐额外前缀；额外前缀仍存在
   // coding_model_prefixes 列里（购买时与通用模型合并后快照进订阅）。
-  const effectivePrefixes = [
-    ...new Set([...savedCommonPrefixes, ...activePrefixes]),
-  ]
-  const matchedModels = modelOptions.filter((name) =>
-    modelCoveredByPrefixes(effectivePrefixes, name)
+  const effectivePrefixes = mergeModelPrefixes(
+    savedCommonPrefixes,
+    activePrefixes
   )
-  const commonMatchedModels = modelOptions.filter((name) =>
-    modelCoveredByPrefixes(savedCommonPrefixes, name)
+  const { matched: matchedModels } = resolveModelScope(
+    modelOptions,
+    effectivePrefixes
   )
-  const normalizedCommonModelSearch = commonModelSearch.trim().toLowerCase()
-  const addableCommonModels = modelOptions
-    .filter((name) => !modelCoveredByPrefixes(commonPrefixes, name))
-    .filter(
-      (name) =>
-        !normalizedCommonModelSearch ||
-        name.toLowerCase().includes(normalizedCommonModelSearch)
-    )
-    .slice(0, MAX_VISIBLE_MODEL_OPTIONS)
-  const normalizedModelSearch = modelSearch.trim().toLowerCase()
-  const addableModels = modelOptions
-    .filter((name) => !modelCoveredByPrefixes(effectivePrefixes, name))
-    .filter(
-      (name) =>
-        !normalizedModelSearch ||
-        name.toLowerCase().includes(normalizedModelSearch)
-    )
-    .slice(0, MAX_VISIBLE_MODEL_OPTIONS)
+  const { matched: commonMatchedModels } = resolveModelScope(
+    modelOptions,
+    commonPrefixes
+  )
+  const savedCommonCount = resolveModelScope(modelOptions, savedCommonPrefixes)
+    .matched.length
 
   const savedDisplayName = data?.display_name ?? 'Token Plan'
   const displayNameValue = displayNameDraft ?? savedDisplayName
@@ -630,21 +639,6 @@ export function CodingPlanSettingsSection() {
     })
   }
 
-  const addModelPrefix = (prefix: string) => {
-    if (!draft) return
-    const next = parseModelPrefixes(`${draft.prefixesText}\n${prefix}`)
-    patchDraft({ prefixesText: next.join('\n') })
-  }
-
-  const removeModelPrefix = (prefix: string) => {
-    if (!draft) return
-    patchDraft({
-      prefixesText: parseModelPrefixes(draft.prefixesText)
-        .filter((item) => item !== prefix)
-        .join('\n'),
-    })
-  }
-
   const handleSave = () => {
     if (!entry || !dirty || blocked || stale || saveMutation.isPending) return
     const { baseline, value } = entry
@@ -812,128 +806,26 @@ export function CodingPlanSettingsSection() {
               )}
             </p>
           </div>
-          {commonPrefixes.length > 0 ? (
-            <div className='flex flex-wrap gap-1.5'>
-              {commonPrefixes.map((prefix) => (
-                <span
-                  key={prefix}
-                  className='bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs'
-                >
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    title={t('Click to copy')}
-                    aria-label={t('Copy {{name}}', { name: prefix })}
-                    onClick={() => copyToClipboard(prefix)}
-                    className='h-auto min-w-0 p-0 font-mono text-xs hover:underline'
-                  >
-                    <span className='truncate'>{prefix}</span>
-                  </Button>
-                  <button
-                    type='button'
-                    aria-label={t('Remove {{name}}', { name: prefix })}
-                    className='text-muted-foreground hover:text-foreground shrink-0'
-                    onClick={() =>
-                      setCommonText(
-                        commonPrefixes
-                          .filter((item) => item !== prefix)
-                          .join('\n')
-                      )
-                    }
-                  >
-                    <X className='size-3' />
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : null}
-          <Textarea
-            id='coding-plan-common-prefixes'
-            rows={3}
-            spellCheck={false}
-            className='font-mono text-xs'
-            value={commonValue}
-            onChange={(event) => setCommonText(event.target.value)}
+          <ModelScopeEditor
+            catalog={modelOptions}
+            prefixesText={commonValue}
+            onPrefixesChange={setCommonText}
+            search={commonModelSearch}
+            onSearchChange={setCommonModelSearch}
+            searchLabel={t('Search common models')}
+            gridLabel={t('Common model list')}
+            prefixFieldLabel={t('Common models')}
+            idPrefix='coding-plan-common'
+            error={commonError}
+            addAriaLabel={(name) =>
+              t('Add {{name}} to common models', { name })
+            }
+            clearSearchOnAdd
+            matched={commonMatchedModels}
+            summary={t('Included in every plan: {{count}} models', {
+              count: commonMatchedModels.length,
+            })}
           />
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.',
-              {
-                count: MAX_MODEL_PREFIXES,
-                length: MAX_MODEL_PREFIX_LENGTH,
-              }
-            )}
-          </p>
-          {commonError ? (
-            <p className='text-destructive text-xs'>{commonError}</p>
-          ) : null}
-          {modelOptions.length > 0 ? (
-            <div className='space-y-2 rounded-lg border p-3'>
-              <div className='space-y-0.5'>
-                <Label
-                  htmlFor='coding-plan-common-model-search'
-                  className='text-sm'
-                >
-                  {t('Add common models')}
-                </Label>
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    'Search the site model catalog to add exact model names to the common allowlist.'
-                  )}
-                </p>
-              </div>
-              <Input
-                id='coding-plan-common-model-search'
-                type='search'
-                placeholder={t('Search models')}
-                value={commonModelSearch}
-                onChange={(event) => setCommonModelSearch(event.target.value)}
-              />
-              {normalizedCommonModelSearch ? (
-                <div className='flex max-h-32 flex-wrap gap-1.5 overflow-y-auto'>
-                  {addableCommonModels.length > 0 ? (
-                    addableCommonModels.map((name) => (
-                      <Button
-                        key={name}
-                        type='button'
-                        variant='outline'
-                        size='sm'
-                        aria-label={t('Add {{name}} to common models', {
-                          name,
-                        })}
-                        className='h-auto px-2 py-0.5 font-mono text-xs'
-                        onClick={() => {
-                          setCommonText([...commonPrefixes, name].join('\n'))
-                          setCommonModelSearch('')
-                        }}
-                      >
-                        <span className='truncate'>{name}</span>
-                      </Button>
-                    ))
-                  ) : (
-                    <span className='text-muted-foreground text-xs'>
-                      {t('No models left to add.')}
-                    </span>
-                  )}
-                </div>
-              ) : null}
-              {commonMatchedModels.length > 0 ? (
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <span className='text-muted-foreground w-full text-xs'>
-                    {t('Common models')} ({commonMatchedModels.length})
-                  </span>
-                  {commonMatchedModels.map((name) => (
-                    <span
-                      key={name}
-                      className='bg-primary/10 text-primary rounded-md px-2 py-0.5 font-mono text-xs'
-                    >
-                      {name}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
           <Button
             type='button'
             size='sm'
@@ -1506,189 +1398,35 @@ export function CodingPlanSettingsSection() {
               </div>
 
               <div className='space-y-2'>
-                <Label htmlFor='coding-plan-prefixes'>
-                  {t('Model prefix allowlist')}
-                </Label>
-                <p className='text-muted-foreground text-xs'>
+                <Label>{t('Extra models (this plan only)')}</Label>
+                <p className='text-muted-foreground text-sm'>
                   {t(
-                    'Common models apply to every plan. Add extra prefixes here to extend this plan.'
+                    'Common models apply to every plan. Pick extra models below to add them to this plan.'
                   )}
                 </p>
-                <div className='flex flex-wrap gap-2'>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    disabled={!matchedModels.length}
-                    onClick={() => copyToClipboard(matchedModels.join('\n'))}
-                  >
-                    {t('Copy all models')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    disabled={!activePrefixes.length}
-                    onClick={() => copyToClipboard(activePrefixes.join('\n'))}
-                  >
-                    {t('Copy all prefixes')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    className='text-destructive'
-                    size='sm'
-                    disabled={!activePrefixes.length}
-                    onClick={() => patchDraft({ prefixesText: '' })}
-                  >
-                    {t('Clear all prefixes')}
-                  </Button>
-                </div>
-                {activePrefixes.length > 0 ? (
-                  <div className='flex flex-wrap gap-1.5'>
-                    {activePrefixes.map((prefix) => (
-                      <span
-                        key={prefix}
-                        className='bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs'
-                      >
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          title={t('Click to copy')}
-                          aria-label={t('Copy {{name}}', { name: prefix })}
-                          onClick={() => copyToClipboard(prefix)}
-                          className='h-auto min-w-0 p-0 font-mono text-xs hover:underline'
-                        >
-                          <span className='truncate'>{prefix}</span>
-                        </Button>
-                        <button
-                          type='button'
-                          aria-label={t('Remove {{name}}', { name: prefix })}
-                          className='text-muted-foreground hover:text-foreground shrink-0'
-                          onClick={() => removeModelPrefix(prefix)}
-                        >
-                          <X className='size-3' />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                <Textarea
-                  id='coding-plan-prefixes'
-                  rows={7}
-                  spellCheck={false}
-                  className='font-mono text-xs'
-                  value={draft.prefixesText}
-                  onChange={(event) =>
-                    patchDraft({ prefixesText: event.target.value })
+                <ModelScopeEditor
+                  catalog={modelOptions}
+                  inheritedPrefixes={savedCommonPrefixes}
+                  prefixesText={draft.prefixesText}
+                  onPrefixesChange={(next) =>
+                    patchDraft({ prefixesText: next })
                   }
-                />
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    'One prefix per line. A trailing * means prefix match; without * the name must match exactly. Matching is case-insensitive. Up to {{count}} entries, {{length}} characters each.',
+                  search={modelSearch}
+                  onSearchChange={setModelSearch}
+                  searchLabel={t('Search extra models')}
+                  gridLabel={t('Extra model list')}
+                  prefixFieldLabel={t('Model prefix allowlist')}
+                  idPrefix='coding-plan'
+                  matched={matchedModels}
+                  summary={t(
+                    'This plan includes {{total}} models (common {{common}}, extra {{extra}})',
                     {
-                      count: MAX_MODEL_PREFIXES,
-                      length: MAX_MODEL_PREFIX_LENGTH,
+                      total: matchedModels.length,
+                      common: savedCommonCount,
+                      extra: matchedModels.length - savedCommonCount,
                     }
                   )}
-                </p>
-                {modelOptions.length > 0 ? (
-                  <div className='space-y-2 rounded-lg border p-3'>
-                    <div className='space-y-0.5'>
-                      <Label className='text-sm'>
-                        {t('Models included in this plan')} (
-                        {matchedModels.length})
-                      </Label>
-                      <p className='text-muted-foreground text-xs'>
-                        {t(
-                          'Matched from the site model catalog. Requests can only use models that match this allowlist.'
-                        )}
-                      </p>
-                    </div>
-                    {matchedModels.length > 0 ? (
-                      <div className='flex flex-wrap gap-1.5'>
-                        {matchedModels.map((name) => (
-                          <Button
-                            key={name}
-                            type='button'
-                            variant='ghost'
-                            title={t('Click to copy')}
-                            aria-label={t('Copy {{name}}', { name })}
-                            onClick={() => copyToClipboard(name)}
-                            className={cn(
-                              'h-auto max-w-full rounded-md px-2 py-0.5 font-mono text-xs',
-                              modelCoveredByPrefixes(savedCommonPrefixes, name)
-                                ? 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                : 'bg-primary/10 text-primary hover:bg-primary/20'
-                            )}
-                          >
-                            <span className='truncate'>{name}</span>
-                          </Button>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className='text-muted-foreground text-xs'>
-                        {t('No catalog model matches the current allowlist.')}
-                      </p>
-                    )}
-                  </div>
-                ) : null}
-                {modelOptions.length > 0 ? (
-                  <div className='space-y-2 rounded-lg border p-3'>
-                    <div className='space-y-0.5'>
-                      <Label
-                        htmlFor='coding-plan-model-search'
-                        className='text-sm'
-                      >
-                        {t('Available models')}
-                      </Label>
-                      <p className='text-muted-foreground text-xs'>
-                        {t(
-                          'Pick from the site model catalog to add exact model names to the allowlist.'
-                        )}
-                      </p>
-                    </div>
-                    <Input
-                      id='coding-plan-model-search'
-                      type='search'
-                      placeholder={t('Search models')}
-                      value={modelSearch}
-                      onChange={(event) => setModelSearch(event.target.value)}
-                    />
-                    <div className='flex max-h-40 flex-wrap gap-1.5 overflow-y-auto'>
-                      {addableModels.map((name) => (
-                        <span
-                          key={name}
-                          className='bg-background inline-flex max-w-full rounded-md border'
-                        >
-                          <Button
-                            variant='ghost'
-                            type='button'
-                            className='h-auto min-w-0 px-2 py-0.5 font-mono text-xs'
-                            onClick={() => addModelPrefix(name)}
-                          >
-                            <span className='truncate'>{name}</span>
-                          </Button>
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            title={t('Click to copy')}
-                            aria-label={t('Copy {{name}}', { name })}
-                            onClick={() => copyToClipboard(name)}
-                            className='size-6 shrink-0'
-                          >
-                            <Copy className='size-3' />
-                          </Button>
-                        </span>
-                      ))}
-                      {addableModels.length === 0 ? (
-                        <span className='text-muted-foreground text-xs'>
-                          {t('No models left to add.')}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
+                />
               </div>
 
               <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>

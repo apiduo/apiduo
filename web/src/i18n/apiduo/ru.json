@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Extra models (this plan only)": "Дополнительные модели (только этот тариф)",
+    "Common models apply to every plan. Pick extra models below to add them to this plan.": "Общие модели действуют для всех тарифов. Выберите ниже модели, которые нужно добавить только для этого тарифа.",
+    "This plan includes {{total}} models (common {{common}}, extra {{extra}})": "Тариф включает {{total}} моделей (общих {{common}}, дополнительных {{extra}})",
+    "Included in every plan: {{count}} models": "Входит во все тарифы: {{count}} моделей",
+    "Included via common models": "Входит через общие модели",
+    "Advanced: edit prefixes": "Дополнительно: изменить префиксы",
+    "Search common models": "Поиск общих моделей",
+    "Search extra models": "Поиск дополнительных моделей",
+    "No models match your search.": "Нет моделей, соответствующих поиску.",
+    "Common model list": "Список общих моделей",
+    "Extra model list": "Список дополнительных моделей",
+    "Remove model {{name}}": "Удалить модель {{name}}",
     "Output area limit (pixels)": "Предел площади результата (пиксели)",
     "The long-edge cap scales both sides proportionally. Requests still above the optional area limit are rejected before base generation. Upscaling follows the actual base image ratio; it does not crop or stretch.": "Ограничение длинной стороны пропорционально уменьшает обе стороны. Запросы, всё ещё превышающие необязательный предел площади, отклоняются до базовой генерации. Увеличение сохраняет пропорции фактического базового изображения без обрезки и растяжения.",
     "Loading…": "Loading…",
@@ -981,6 +993,9 @@
     "Do quota windows reset on a fixed schedule?": "Окна квоты сбрасываются по фиксированному расписанию?",
     "The monthly quota is the cap for the subscription period. Short and long windows are rolling, not fixed buckets: capacity is released as older usage ages out; the console shows when each window starts recovering.": "Месячная квота — это лимит на весь период подписки. Короткое и длинное окна скользящие, а не фиксированные: ёмкость освобождается по мере выпадения старых запросов; консоль показывает, когда каждое окно начинает восстанавливаться.",
     "Model cards": "Карточки моделей",
-    "Compare plans": "Сравнить тарифы"
+    "Compare plans": "Сравнить тарифы",
+    "At least one common model is required while a plan has no extra models": "Нужна хотя бы одна общая модель, если у тарифа нет дополнительных моделей",
+    "Common and extra model prefixes cannot exceed 200 in total": "Общие и дополнительные префиксы моделей не могут превышать 200 в сумме",
+    "Cannot add: the model name contains separators or ends with *": "Невозможно добавить: имя модели содержит разделители или заканчивается на *"
   }
 }

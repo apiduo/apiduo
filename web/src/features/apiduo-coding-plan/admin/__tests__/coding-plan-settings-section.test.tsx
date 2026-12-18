@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -649,6 +649,36 @@ describe('CodingPlanSettingsSection', () => {
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 
+  it('locks common models and expands a wildcard on removal', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({
+        common_model_prefixes: ['shared'],
+        model_options: [
+          'shared',
+          'claude-sonnet-4-5',
+          'claude-sonnet-4-6',
+          'other',
+        ],
+        plans: [makePlan({ coding_model_prefixes: ['claude-sonnet-*'] })],
+      })
+    )
+    const field = await screen.findByLabelText('Model prefix allowlist')
+    const grid = extraGrid()
+    expect(grid.getByRole('button', { name: 'Copy shared' })).toHaveAttribute(
+      'title',
+      'Included via common models'
+    )
+    expect(
+      grid.queryByRole('button', { name: 'Remove model shared' })
+    ).toBeNull()
+    await user.click(
+      grid.getByRole('button', { name: 'Remove model claude-sonnet-4-5' })
+    )
+    expect(field).toHaveValue('claude-sonnet-4-6')
+    await user.click(grid.getByRole('button', { name: 'other' }))
+    expect(field).toHaveValue('claude-sonnet-4-6\nother')
+  })
   it('adds and removes model allowlist entries from the site catalog', async () => {
     const user = userEvent.setup()
     renderSection(
@@ -672,21 +702,26 @@ describe('CodingPlanSettingsSection', () => {
       screen.queryByRole('button', { name: 'deepseek-v3' })
     ).not.toBeInTheDocument()
 
+    await user.click(screen.getAllByText('Advanced: edit prefixes')[1])
     await user.click(screen.getByRole('button', { name: 'Remove codex*' }))
     expect(prefixes).toHaveValue('claude-sonnet-*\ndeepseek-v3')
 
-    const search = screen.getByLabelText('Available models')
+    const search = screen.getByRole('searchbox', {
+      name: 'Search extra models',
+    })
     await user.type(search, 'gpt')
     expect(
       screen.getByRole('button', { name: 'gpt-5-codex' })
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'deepseek-v3' })
+      extraGrid().queryByRole('button', { name: 'Copy deepseek-v3' })
     ).not.toBeInTheDocument()
 
     await user.clear(search)
-    await user.type(search, 'claude-sonnet')
-    expect(screen.getByText('No models left to add.')).toBeInTheDocument()
+    await user.type(search, 'missing')
+    expect(
+      extraGrid().getByText('No models match your search.')
+    ).toBeInTheDocument()
   })
 
   it('keeps copying independent from adding, removing and clearing prefixes', async () => {
@@ -698,12 +733,24 @@ describe('CodingPlanSettingsSection', () => {
       makePayload({ model_options: ['claude-sonnet-4-5', 'gpt-5-codex'] })
     )
     const field = await screen.findByLabelText('Model prefix allowlist')
-    const button = (name: string) => screen.getByRole('button', { name })
-    await user.click(screen.getByText('claude-sonnet-4-5'))
-    await user.click(button('Copy gpt-5-codex'))
-    await user.click(screen.getByText('claude-sonnet-*'))
+    const advanced = screen.getAllByText('Advanced: edit prefixes')[1]
+    expect(advanced.closest('details')).not.toHaveAttribute('open')
+    await user.click(advanced)
+    const editor = advanced.parentElement?.parentElement
+    if (!editor) throw new Error('Missing extra model editor')
+    const button = (name: string) =>
+      within(editor).getByRole('button', {
+        name,
+      })
+    await user.click(
+      extraGrid().getByRole('button', { name: 'Copy claude-sonnet-4-5' })
+    )
+    await user.click(button('Copy claude-sonnet-*'))
     expect(field).toHaveValue('claude-sonnet-*\ncodex*')
     await user.click(button('gpt-5-codex'))
+    await user.click(
+      extraGrid().getByRole('button', { name: 'Copy gpt-5-codex' })
+    )
     expect(field).toHaveValue('claude-sonnet-*\ncodex*\ngpt-5-codex')
     await user.click(button('Copy all models'))
     await user.click(button('Copy all prefixes'))
@@ -716,8 +763,8 @@ describe('CodingPlanSettingsSection', () => {
     expect(button('Clear all prefixes')).toBeDisabled()
     expect(write.mock.calls).toEqual([
       ['claude-sonnet-4-5'],
-      ['gpt-5-codex'],
       ['claude-sonnet-*'],
+      ['gpt-5-codex'],
       ['claude-sonnet-4-5\ngpt-5-codex'],
       ['claude-sonnet-*\ncodex*\ngpt-5-codex'],
     ])
@@ -733,23 +780,25 @@ describe('CodingPlanSettingsSection', () => {
     )
 
     expect(
-      await screen.findByText('Models included in this plan (1)')
+      await screen.findByText('This plan includes 1 models (common 0, extra 1)')
     ).toBeInTheDocument()
-    expect(screen.getByText('claude-sonnet-4-5')).toBeInTheDocument()
-
-    expect(screen.getAllByText('gpt-5-codex')).toHaveLength(1)
-    await user.click(screen.getByRole('button', { name: 'gpt-5-codex' }))
+    expect(extraGrid().getByText('claude-sonnet-4-5')).toBeInTheDocument()
+    expect(
+      extraGrid().getByRole('button', { name: 'gpt-5-codex' })
+    ).toBeInTheDocument()
+    await user.click(extraGrid().getByRole('button', { name: 'gpt-5-codex' }))
     expect(
       screen.queryByRole('button', { name: 'gpt-5-codex' })
     ).not.toBeInTheDocument()
-    // 添加后：白名单芯片 + 「本套餐包含的模型」预览各一处。
-    expect(screen.getAllByText('gpt-5-codex')).toHaveLength(2)
     expect(
-      screen.getByText('Models included in this plan (2)')
+      extraGrid().getByRole('button', { name: 'Remove model gpt-5-codex' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('This plan includes 2 models (common 0, extra 2)')
     ).toBeInTheDocument()
   })
 
-  it('shows an empty hint when no catalog model matches the allowlist', async () => {
+  it('shows zero matches when no catalog model matches the allowlist', async () => {
     renderSection(
       makePayload({
         plans: [makePlan({ coding_model_prefixes: ['nothing-*'] })],
@@ -758,7 +807,7 @@ describe('CodingPlanSettingsSection', () => {
     )
 
     expect(
-      await screen.findByText('No catalog model matches the current allowlist.')
+      await screen.findByText('This plan includes 0 models (common 0, extra 0)')
     ).toBeInTheDocument()
   })
 
@@ -778,14 +827,23 @@ describe('CodingPlanSettingsSection', () => {
 
     const common = await screen.findByLabelText('Common models')
     expect(
-      screen.getByText('Models included in this plan (1)')
+      screen.getByText('This plan includes 1 models (common 0, extra 1)')
     ).toBeInTheDocument()
 
+    await user.click(screen.getAllByText('Advanced: edit prefixes')[0])
     await user.type(common, 'glm-5*')
+    expect(
+      screen.getByText('Included in every plan: 1 models')
+    ).toBeInTheDocument()
 
-    await user.type(screen.getByLabelText('Add common models'), 'gpt')
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search common models' }),
+      'gpt'
+    )
     await user.click(
-      screen.getByRole('button', { name: 'Add gpt-5-codex to common models' })
+      within(
+        screen.getByRole('group', { name: 'Common model list' })
+      ).getByRole('button', { name: 'Add gpt-5-codex to common models' })
     )
     expect(common).toHaveValue('glm-5*\ngpt-5-codex')
     await user.click(screen.getByRole('button', { name: 'Save common models' }))
@@ -807,7 +865,7 @@ describe('CodingPlanSettingsSection', () => {
 
     const prefixes = await screen.findByLabelText('Model prefix allowlist')
     expect(
-      screen.getByText('Models included in this plan (2)')
+      screen.getByText('This plan includes 2 models (common 1, extra 1)')
     ).toBeInTheDocument()
     // 已被通用模型覆盖的模型不再出现在「可添加」列表，但仍有额外模型可加。
     expect(
@@ -820,16 +878,42 @@ describe('CodingPlanSettingsSection', () => {
     await user.clear(prefixes)
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
     expect(
-      screen.getByText('Models included in this plan (1)')
+      screen.getByText('This plan includes 1 models (common 1, extra 0)')
     ).toBeInTheDocument()
   })
 
-  it('hides the model picker when the catalog is empty', async () => {
+  it('blocks clearing common models when a plan relies on them', async () => {
+    const user = userEvent.setup()
+    renderSection(
+      makePayload({
+        common_model_prefixes: ['claude-sonnet-*'],
+        plans: [makePlan({ coding_model_prefixes: [] })],
+      })
+    )
+    const common = await screen.findByLabelText('Common models')
+    await user.click(screen.getAllByText('Advanced: edit prefixes')[0])
+    await user.clear(common)
+    expect(
+      screen.getByText(
+        'At least one common model is required while a plan has no extra models'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Save common models' })
+    ).toBeDisabled()
+  })
+
+  it('hides the model grid when the catalog is empty', async () => {
     renderSection()
     expect(
       await screen.findByLabelText('Model prefix allowlist')
     ).toBeInTheDocument()
-    expect(screen.queryByText('Available models')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('group', { name: 'Extra model list' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('searchbox', { name: 'Search extra models' })
+    ).not.toBeInTheDocument()
   })
 })
 
@@ -1065,3 +1149,7 @@ it('keeps a reverted title when a refetch sees the pending save first', async ()
     )
   )
 })
+
+function extraGrid() {
+  return within(screen.getByRole('group', { name: 'Extra model list' }))
+}
