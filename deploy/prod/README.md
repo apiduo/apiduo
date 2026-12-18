@@ -102,6 +102,11 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh --proxy-peer'
 
 改 `.env` 后必须 `up -d --force-recreate`，`docker restart` 不重读 `env_file`。
 
+> 现网（2026-12-18 14:11 实测）：`--proxy-peer` 采到的对端是 `172.30.12.1`（docker-proxy
+> 网桥网关，不是回环），`/www/data/apiduo-cn/.env` 已写 `TRUSTED_PROXIES=172.30.12.1/32`；
+> 钉后 nginx 转发仍记真实客户端 IP，容器内 healthcheck 直连 127.0.0.1 不受影响。
+> 换宿主 / 换网络后要重新采样。
+
 判据、五类错误取值、前置代理（CDN/七层反代）场景与验证三连，统一见
 **`docs/apiduo/proxy-trust.md`**。
 

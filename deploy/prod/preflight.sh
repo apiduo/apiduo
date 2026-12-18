@@ -10,6 +10,7 @@ MYSQL=apiduo-cn-mysql
 CH=apiduo-cn-clickhouse
 PORT=39047
 BACKUP_ROOT=/www/backup/apiduo-cn
+SPOOL_DIR=/www/data/apiduo-cn/data/log_spool/apiduo-cn
 ok=0; warn=0; fail=0
 pass() { printf '  \033[32mOK\033[0m   %s\n' "$*"; ok=$((ok+1)); }
 note() { printf '  \033[33mWARN\033[0m %s\n' "$*"; warn=$((warn+1)); }
@@ -42,6 +43,8 @@ def decode(value):
     else:
         words = (raw[i : i + 8] for i in range(0, 32, 8))
         ip = ipaddress.IPv6Address(b"".join(bytes.fromhex(w)[::-1] for w in words))
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
     shown = f"[{ip}]:{port}" if ip.version == 6 else f"{ip}:{port}"
     return shown, ip.is_loopback
 
@@ -77,9 +80,10 @@ if loopback:
     print("对端是回环：可以钉 TRUSTED_PROXIES=127.0.0.1/32，比默认更窄且不影响 ClientIP。")
     print("写进 /www/data/apiduo-cn/.env 后需要 --force-recreate 才生效。")
 else:
-    print("对端不是回环，是上面那个网关地址。此时钉 127.0.0.1/32 会让 ClientIP")
-    print("恒定成网关，日志与 allow_ips 一起失效。保持未设置即可 ——")
-    print("真正挡住 X-Forwarded-For 伪造的是端口只绑回环（第 9 节会查）。")
+    print("对端不是回环，是上面那个网关地址。不要写 127.0.0.1/32 —— 那会让 ClientIP")
+    print("恒定成网关，日志与 allow_ips 一起失效。正确值就是上面那个网关地址的 /32")
+    print("（TRUSTED_PROXIES=<网关>/32），比默认信任整个私网更窄且不影响 ClientIP；")
+    print("写进 /www/data/apiduo-cn/.env 后需要 --force-recreate 才生效。")
 PY
     exit 0
 fi
@@ -108,7 +112,10 @@ echo "       容器镜像: $(docker inspect -f '{{.Config.Image}}' $APP 2>/dev/n
 echo "       容器启动: $(docker inspect -f '{{.State.StartedAt}}' $APP 2>/dev/null)"
 
 echo "== 3. 备份新鲜度（每日 04:20）=="
-latest="$(ls -d "$BACKUP_ROOT"/*/ 2>/dev/null | sort | tail -1)"
+# 只认 backup-cn.sh 的时间戳目录（YYYYMMDD-HHMMSS）。手工建的 pre-* 备份目录
+# 没有 mysql.sql.gz，若混进 sort，字符串序会排在时间戳目录之后，被当成「最新
+# 备份」而误报 mysql.sql.gz 缺失（2026-12-18 连续两次）。
+latest="$(ls -d "$BACKUP_ROOT"/*/ 2>/dev/null | grep -E '/[0-9]{8}-[0-9]{6}/$' | sort | tail -1)"
 if [ -z "$latest" ]; then
     bad "从未备份过"
 else
@@ -144,9 +151,90 @@ echo "== 7. 点击日志链路 =="
 chp="$(docker exec $CH printenv CLICKHOUSE_PASSWORD 2>/dev/null)"
 recent="$(docker exec -e P="$chp" $CH clickhouse-client --password="$chp" -q \
     "SELECT count() FROM apiduo_cn_logs.logs WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
-if [ -n "$recent" ] && [ "$recent" -gt 0 ]; then pass "近 1 小时写入 ${recent} 条日志"
-elif [ -n "$recent" ]; then note "近 1 小时 0 条日志（低峰正常，但先确认 spool 无积压）"
-else bad "无法查询 apiduo_cn_logs.logs"; fi
+# 近 1 小时 0 行不一定是故障：低峰没转发时本来就 0 行。区分「真低峰」与「链路断」
+# 要看两件事 —— spool 是否有积压（writer 写不进去会落盘）、nginx 是否有计费 /v1
+# 转发（有转发却没落库才说明日志链路坏了）。
+spool_info="$(python3 - "$SPOOL_DIR" <<'PY' 2>/dev/null
+import glob, json, os, sys
+
+directory = sys.argv[1]
+marker = {}
+try:
+    with open(os.path.join(directory, "logspool.offset")) as handle:
+        marker = json.load(handle)
+except Exception:
+    marker = {}
+rows = 0
+size = 0
+for path in sorted(glob.glob(os.path.join(directory, "logspool-*.jsonl"))):
+    name = os.path.basename(path)
+    if marker.get("file") and name < marker["file"]:
+        continue
+    start = int(marker.get("offset") or 0) if name == marker.get("file") else 0
+    file_size = os.path.getsize(path)
+    if file_size <= start:
+        continue
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        data = handle.read()
+    rows += data.count(b"\n")
+    size += len(data)
+print(f"{rows}:{size}")
+PY
+)"
+relay_info="$(python3 - <<'PY' 2>/dev/null
+import datetime, re
+
+now = datetime.datetime.now()
+total = 0
+seen = False
+for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log"):
+    try:
+        handle = open(path, errors="ignore")
+    except OSError:
+        continue
+    seen = True
+    with handle:
+        for line in handle:
+            m = re.search(r'\[(\d+/\w+/\d+:\d+:\d+:\d+) \+0800\] "POST (/v1/\S*)"', line)
+            if not m or m.group(2).startswith("/v1/models"):
+                continue
+            try:
+                ts = datetime.datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S")
+            except ValueError:
+                continue
+            if (now - ts).total_seconds() <= 3600:
+                total += 1
+print(f"found:{total}" if seen else "missing")
+PY
+)"
+if [ -z "$recent" ]; then
+    bad "无法查询 apiduo_cn_logs.logs"
+elif [ "$recent" -gt 0 ]; then
+    pass "近 1 小时写入 ${recent} 条日志"
+else
+    spool_rows="${spool_info%%:*}"
+    spool_bytes="${spool_info##*:}"
+    spool_rows="${spool_rows:-0}"
+    spool_bytes="${spool_bytes:-0}"
+    if [ "$spool_rows" -gt 0 ]; then
+        note "近 1 小时 0 条日志，spool 积压 ${spool_rows} 行（$((spool_bytes / 1024)) KB）—— 写入可能卡住"
+    else
+        case "$relay_info" in
+            found:*)
+                relay="${relay_info#found:}"
+                if [ "$relay" -gt 0 ]; then
+                    note "近 1 小时 0 条日志，但 nginx 有 ${relay} 条计费 /v1 转发 —— 日志写入链路可能断了"
+                else
+                    pass "近 1 小时 0 条日志（低峰：无计费 /v1 转发、spool 无积压）"
+                fi
+                ;;
+            *)
+                pass "近 1 小时 0 条日志（低峰：spool 无积压，未找到 nginx 访问日志可核对）"
+                ;;
+        esac
+    fi
+fi
 
 echo "== 8. 配置漂移提醒 =="
 if docker ps --format '{{.Names}}' | grep -qx "${APP}-mock"; then
@@ -154,7 +242,7 @@ if docker ps --format '{{.Names}}' | grep -qx "${APP}-mock"; then
     echo "       ⚠️ compose down 时会报 network has active endpoints，先 stop 它"
 fi
 extra="$(docker ps --filter "label=com.docker.compose.project=apiduo-cn" --format '{{.Names}}' | wc -l)"
-echo "       compose 项目内容器数: $extra（期望 3）"
+echo "       compose 项目内容器数: $extra（期望 4：app / mysql / redis / clickhouse）"
 
 echo "== 9. 安全基线（IP 追溯链路）=="
 
@@ -198,7 +286,30 @@ elif [ -z "$tp" ]; then
         pass "TRUSTED_PROXIES 未设置（默认只信回环 + 私网，配合 9.1 已足够）"
     fi
 else
-    note "TRUSTED_PROXIES=$tp —— 只认 --proxy-peer 采到的对端，别照抄"
+    # 显式钉死时必须是可解析且足够窄的地址（单个 /32，或 ≥/24 的 IPv4 网段；
+    # 这是 --proxy-peer 采到的 nginx 入口网关，比默认信任整个私网更窄）。
+    tp_narrow="$(printf '%s' "$tp" | python3 -c '
+import ipaddress, sys
+
+raw = sys.stdin.read().strip()
+items = [part.strip() for part in raw.split(",") if part.strip()]
+ok = bool(items)
+for item in items:
+    try:
+        net = ipaddress.ip_network(item, strict=False)
+    except ValueError:
+        ok = False
+        break
+    if (net.version == 4 and net.prefixlen < 24) or (net.version == 6 and net.prefixlen < 64):
+        ok = False
+        break
+print("ok" if ok else "wide")
+' 2>/dev/null)"
+    if [ "$tp_narrow" = "ok" ]; then
+        pass "TRUSTED_PROXIES=$tp 已显式钉死（只信任该入口地址，其余私网不再默认可信）"
+    else
+        note "TRUSTED_PROXIES=$tp 过宽或无法解析 —— 只认 --proxy-peer 采到的单个对端 /32（或 ≥/24 网段）"
+    fi
 fi
 
 # 9.4 会话密钥必须固定。为空时每次启动随机生成：重启掉所有会话，

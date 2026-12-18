@@ -41,11 +41,10 @@ fi
 
 docker pull "$IMAGE"
 cd "$DIR"
-# --no-deps：本机的 apiduo-cn-clickhouse 是早年 `docker run` 起的独立容器，
-# 没有 compose 的 project label，compose 认为它不存在、要按 container_name
-# 新建，于是每次 up 都撞 "name already in use" 并整单失败（2026-12-12 实测）。
-# mysql 有 label、CH 没有，所以不能只靠 compose 的依赖收敛；起应用即可，
-# 依赖是否就绪由下面的 /api/status 断言兜底（DB 连不上 success 不会为 true）。
+# --no-deps：起应用即可，不联动重建数据库。apiduo-cn-clickhouse 自 2026-12-18
+# 起已归 compose 管理（带 healthcheck），mysql 也一直有 label；但这里仍不带依赖
+# 一起 up —— 应用依赖是否就绪由下面的 Redis 轮询与 /api/status 断言兜底
+# （DB 连不上 success 不会为 true），避免发版误动有状态容器。
 # Redis 先起并等它就绪：--no-deps 不会自动拉起依赖，而应用启动时 Redis ping
 # 失败会直接 FatalLog 退出。已在运行时此步是 no-op，不会重启 Redis。
 APIDUO_IMAGE_TAG="$VERSION" docker compose -f "$COMPOSE_FILE" up -d --no-deps apiduo-cn-redis

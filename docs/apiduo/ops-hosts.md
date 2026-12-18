@@ -124,6 +124,24 @@
   `https://tokenplan.apiduo.cn/v1`（当前 Token Plan 未开售，页面显示「暂停销售」）；
   主站登录后访问 tokenplan Host `/console` 免登录进入独立门面控制台；未知 Host 仍回落 full。
   截图 `docs/apiduo/e2e-coding-surface-screens/tokenplan-domain/`（3 张，未跟踪）。
+- **`TRUSTED_PROXIES=172.30.12.1/32`**（2026-12-18 14:11 钉死）：`--proxy-peer` 实测容器视角到
+  3000 的对端是 `docker-proxy` 网桥网关 `172.30.12.1`（`[::ffff:ac1e:c01]`），不是回环；不钉时
+  默认信任整个私网，同网络的 obs/langfuse 容器可绕过 nginx 伪造 XFF。写进
+  `/www/data/apiduo-cn/.env` 后 `--force-recreate` 生效；钉后 nginx 转发仍记真实客户端 IP
+  （GIN 日志 = nginx access log 的客户端地址），容器内 healthcheck 直连 127.0.0.1 不受影响。
+  备份 `.env.bak-trusted-proxies-20261218-1412`。
+- **ClickHouse 已归 compose 管理**（2026-12-18 14:13）：此前是 2026-12-11 `docker run` 起的无
+  label 容器（无 healthcheck、无 mem_limit）。停旧容器后 `docker compose -f
+  docker-compose.apiduo-cn.yml up -d --no-deps apiduo-cn-clickhouse` 重建：带 `healthcheck`
+  （`clickhouse-client --password … -q 'SELECT 1'` 10s/5s/12）、`mem_limit 6g`（与
+  `max_server_memory_usage=5G` 匹配）、`restart: unless-stopped`、`json-file 100m×3`；
+  数据目录/配置挂载不变，logs 表 68 行完整。`docker compose up` 不再撞 `name already in use`。
+- **preflight.sh**（`/opt/apiduo-cn/preflight.sh`，备份 `.bak-20261218-1405`、`.bak-20261218-1413`）：
+  §3 最新备份只认 `YYYYMMDD-HHMMSS` 目录（手工 `pre-*` 目录不再顶掉）；§7 在「近 1 小时 0 条日志」
+  时区分真低峰（spool 无积压且 nginx 无计费 `/v1` 转发 → OK）与链路断（spool 积压或有转发无日志 →
+  WARN）；§9.3 对显式钉死的窄地址（单 /32 或 ≥/24）报 OK，过宽才 WARN；`--proxy-peer` 输出把
+  v4-mapped IPv6 归一成 IPv4，并改掉与 README 矛盾的「保持未设置即可」提示；§8 期望容器数 3→4。
+  2026-12-18 14:14 重跑：`OK=17 WARN=0 FAIL=0`。
 - 说明：`MEMORY_CACHE_ENABLED=true` 在 compose `environment` 与 `.env` 里都写了（有 Redis 时代码也会强制开）。
 - `backup-cn.sh` 只备份 MySQL、/data 与 CH 表结构，不备份 Redis：Redis 里是限流、用户/会话缓存、
   Coding 窗口计数，丢了可从库重建（代价是当次窗口计数归零）。
@@ -133,6 +151,9 @@
 - 配置在宿主机挂载目录 `/www/data/apiduo-cn/clickhouse-config/config.d/zz-apiduo-cn.xml`。
 - 改 `max_server_memory_usage` 用 `SYSTEM RELOAD CONFIG` 热生效，**不要重启容器**；改前 `cp -a` 备份。
 - 现为 5G（容器 6G）。原理与判据见 `MEMORY.md` 第十六节。
+- 容器 `apiduo-cn-clickhouse` 自 2026-12-18 14:13 起由 compose 管理（此前是手工 `docker run`，
+  无 healthcheck）。单独重建：`cd /opt/apiduo-cn && docker compose -f docker-compose.apiduo-cn.yml
+  up -d --no-deps apiduo-cn-clickhouse`；数据在 `/www/data/apiduo-cn/clickhouse`，重建不动数据。
 
 ## apiduo.cn 的常驻渠道：zenmux gemini 图片
 
