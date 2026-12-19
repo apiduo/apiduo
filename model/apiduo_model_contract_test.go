@@ -160,6 +160,21 @@ func TestModelContractAliasAndEndpoints(t *testing.T) {
 	assert.Empty(t, v.TemplateID)
 }
 
+func TestAttachModelContractsBeforeTableExists(t *testing.T) {
+	db := modelContractDB(t)
+	require.NoError(t, db.Migrator().DropTable(&ModelContract{}))
+	m := Model{ModelName: "pre-migrate", Status: 1, Endpoints: `{"image-generation":"/v1/images/generations"}`}
+	require.NoError(t, m.Insert())
+	entries := []Pricing{{ModelName: m.ModelName}}
+	meta := map[string]*Model{m.ModelName: &m}
+	AttachModelContracts(entries, meta)
+	assert.Nil(t, entries[0].OperationContracts)
+	require.NoError(t, EnsureModelContractSchema())
+	AttachModelContracts(entries, meta)
+	require.Len(t, entries[0].OperationContracts, 1)
+	assert.Equal(t, "images.generate@1", entries[0].OperationContracts[0].TemplateID)
+}
+
 func TestModelContractConcurrentSave(t *testing.T) {
 	modelContractDB(t)
 	m := Model{ModelName: "concurrent"}

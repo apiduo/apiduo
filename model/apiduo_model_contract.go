@@ -312,14 +312,15 @@ func attachModelContracts(entries []Pricing, metaMap map[string]*Model) {
 	if len(entries) == 0 || len(metaMap) == 0 {
 		return
 	}
+	// The pricing warm-up in main runs before routes are registered, so on a
+	// first boot the table does not exist yet. Check before querying: letting
+	// the query fail logs an expected driver error. Route registration
+	// migrates and refreshes right after.
+	if !DB.Migrator().HasTable(&ModelContract{}) {
+		return
+	}
 	rows, err := ListModelContracts()
 	if err != nil {
-		// The pricing warm-up in main runs before routes are registered, so on
-		// a first boot the table does not exist yet. That is expected; the
-		// route registration migrates and refreshes right after.
-		if !DB.Migrator().HasTable(&ModelContract{}) {
-			return
-		}
 		common.SysError(common.LogText("load model contracts for pricing: %v", err))
 		return
 	}
