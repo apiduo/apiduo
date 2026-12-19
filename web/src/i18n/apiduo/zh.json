@@ -1421,6 +1421,9 @@
     "Usage is {{points}} percentage points behind schedule": "消耗慢于周期进度 {{points}} 个百分点",
     "Usage is on pace": "消耗与周期进度一致",
     "View plans & renewal": "查看套餐与续费",
-    "View usage": "查看用量"
+    "View usage": "查看用量",
+    "Adjusted": "已调整",
+    "Gross quota charged · {{quota}}": "原始提交额度（含补扣）· {{quota}}",
+    "Some usage from before attribution is enabled is not included in this view": "部分用量无法归属到具体订阅，未计入本页统计。"
   }
 }

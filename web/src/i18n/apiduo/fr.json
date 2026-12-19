@@ -1369,6 +1369,9 @@
     "Usage is {{points}} percentage points behind schedule": "Consommation en retard de {{points}} points sur le cycle",
     "Usage is on pace": "Consommation au rythme prévu",
     "View plans & renewal": "Voir les offres et renouveler",
-    "View usage": "Voir l’utilisation"
+    "View usage": "Voir l’utilisation",
+    "Adjusted": "Ajusté",
+    "Gross quota charged · {{quota}}": "Quota brut facturé · {{quota}}",
+    "Some usage from before attribution is enabled is not included in this view": "Une partie de l’utilisation antérieure à l’activation de l’attribution est exclue de cette vue."
   }
 }

@@ -80,6 +80,15 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	}
 	for _, path := range []string{"/seats", "/usage", "/usage/logs", "/usage/export"} {
 		for _, uid := range []int{0, 41} {
+			if path == "/usage/export" && uid == 0 {
+				resp := codingPlanUserRequest(engine, "GET", base+path, uid, nil)
+				require.Equal(t, http.StatusForbidden, resp.Code)
+				env := decodeCodingPlanEnvelope(t, resp)
+				assert.False(t, env.Success)
+				assert.Empty(t, env.Data)
+				assert.Equal(t, "AUTH_SESSION_REQUIRED", env.Code)
+				continue
+			}
 			env := request("GET", base+path, uid, nil)
 			assert.False(t, env.Success)
 			assert.Empty(t, env.Data)
@@ -122,7 +131,7 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	assert.Contains(t, string(env.Data), `"seat_name":"A,组"`)
 	assert.NotContains(t, string(env.Data), "plaintext")
 	now := time.Now().Add(-time.Second)
-	row := model.Log{UserId: 42, Type: model.LogTypeConsume, Group: model.CodingPlanLogGroup, CreatedAt: now.Unix(), CodingSubscriptionId: sub.Id, CodingSeatId: seat.Id, CodingTokenId: token.Id, ModelName: "m", TokenName: "a\"b\nc", Quota: 123, UseTimeMs: 201}
+	row := model.Log{RequestId: "first", UserId: 42, Type: model.LogTypeConsume, Group: model.CodingPlanLogGroup, CreatedAt: now.Unix(), CodingSubscriptionId: sub.Id, CodingSeatId: seat.Id, CodingTokenId: token.Id, ModelName: "m", TokenName: "a\"b\nc", Quota: 123, UseTimeMs: 201}
 	require.NoError(t, model.LOG_DB.Create(&row).Error)
 	env = request("GET", base+"/usage?range=bad&tz_offset_minutes=-1000&seat_id=-2&token_id=bad", 42, nil)
 	require.True(t, env.Success, env.Message)
@@ -139,15 +148,16 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	var export struct{ Filename, Content string }
 	require.NoError(t, common.Unmarshal(env.Data, &export))
 	assert.Regexp(t, "^tokenplan-usage-"+strconv.Itoa(sub.Id)+"-7d-[0-9]{8}\\.csv$", export.Filename)
-	assert.True(t, strings.HasPrefix(export.Content, "\ufeff时间,席位,令牌,模型,输入Token,输出Token,净消耗额度,耗时ms\n"))
+	assert.True(t, strings.HasPrefix(export.Content, "\ufeff时间,席位,令牌,模型,输入Token,输出Token,原始提交额度,净消耗额度,耗时ms\n"))
 	data, err := csv.NewReader(strings.NewReader(export.Content)).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, data, 2)
-	assert.Equal(t, []string{now.In(time.FixedZone("", 28800)).Format(time.DateTime), seat.Name, row.TokenName, "m", "0", "0", "123", "201"}, data[1])
+	assert.Equal(t, []string{now.In(time.FixedZone("", 28800)).Format(time.DateTime), seat.Name, row.TokenName, "m", "0", "0", "123", "123", "201"}, data[1])
 	rows := make([]model.Log, 4999)
 	row.Id = 0
 	for i := range rows {
 		rows[i] = row
+		rows[i].RequestId = "export-" + strconv.Itoa(i)
 	}
 	require.NoError(t, model.LOG_DB.CreateInBatches(&rows, 100).Error)
 	env = request("GET", base+"/usage/export", 42, nil)
@@ -156,6 +166,7 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	data, err = csv.NewReader(strings.NewReader(export.Content)).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, data, 5001)
+	row.RequestId = "over-limit"
 	require.NoError(t, model.LOG_DB.Create(&row).Error)
 	env = request("GET", base+"/usage/export", 42, nil)
 	assert.False(t, env.Success)
@@ -178,4 +189,120 @@ func TestCodingPlanScopedUsageRequiresAuth(t *testing.T) {
 	engine.GET("/api/apiduo/coding-plan/subscriptions/:id/usage", middleware.UserAuth(), UserGetCodingPlanSubscriptionUsage)
 	resp := accessTokenRequest(engine, http.MethodGet, "/api/apiduo/coding-plan/subscriptions/1/usage", "", "", "")
 	assert.Equal(t, http.StatusUnauthorized, resp.Code)
+}
+
+func TestCodingPlanScopedUsagePermissions(t *testing.T) {
+	user, legacy := setupAccessTokenAudit(t)
+	// 初始化日志方言和保留字列名，独立运行时也能查询分组和截点。
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}))
+	sub := createCodingTestSubscription(t, user.Id, 5)
+	key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "unused", 0, nil)
+	require.NoError(t, err)
+	_, browser := createAccessTokenTestSession(t, user.Id, "usage-test")
+	wallet, _ := createScopedAccessToken(t, user.Id, 0, "wallet:read")
+	usage, _ := createScopedAccessToken(t, user.Id, 0, "usage:read")
+	keys, _ := createScopedAccessToken(t, user.Id, 0, "api_key:read")
+	both, _ := createScopedAccessToken(t, user.Id, 0, "usage:read", "api_key:read")
+	engine := gin.New()
+	const base = "/api/apiduo/coding-plan/subscriptions/"
+	group := engine.Group(base+":id/usage", middleware.UserAuth())
+	group.GET("", UserGetCodingPlanSubscriptionUsage)
+	group.GET("/logs", UserGetCodingPlanSubscriptionUsageLogs)
+	group.GET("/export", UserGetCodingPlanSubscriptionUsageExport)
+	const denied = "ACCESS_TOKEN_SCOPE_DENIED"
+	const session = "AUTH_SESSION_REQUIRED"
+	for _, tc := range []struct {
+		name, credential string
+		codes            [3]string
+	}{
+		{"session", browser, [3]string{}},
+		{"wallet", wallet, [3]string{denied, denied, session}},
+		{"keys", keys, [3]string{denied, denied, session}},
+		{"usage", usage, [3]string{denied, "", session}},
+		{"combined", both, [3]string{"", "", session}},
+		{"legacy", legacy, [3]string{denied, "", session}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i, suffix := range []string{"", "/logs", "/export"} {
+				resp := accessTokenRequest(engine, http.MethodGet, base+strconv.Itoa(sub.Id)+"/usage"+suffix, tc.credential, "", "")
+				env := decodeCodingPlanEnvelope(t, resp)
+				if code := tc.codes[i]; code != "" {
+					require.Equal(t, http.StatusForbidden, resp.Code, suffix)
+					assert.Equal(t, code, env.Code)
+					assert.False(t, env.Success)
+					assert.Empty(t, env.Data)
+					if i == 0 && tc.name == "usage" {
+						assert.Contains(t, resp.Body.String(), "api_key:read")
+					}
+					continue
+				}
+				require.Equal(t, http.StatusOK, resp.Code, suffix)
+				require.True(t, env.Success, env.Message)
+				if i == 0 {
+					assert.Contains(t, string(env.Data), key.TokenPrefix)
+				}
+			}
+		})
+	}
+}
+
+func TestCodingPlanUsageCSVNetByOrigin(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
+	sub := createCodingTestSubscription(t, 42, 5)
+	base := "/coding-plan/subscriptions/" + strconv.Itoa(sub.Id) + "/usage"
+	start := time.Now().UTC().Truncate(24*time.Hour).Unix() - 86400
+	var rows []model.Log
+	for i, name := range []string{"extra", "partial", "full", "next-day"} {
+		row := model.Log{UserId: 42, Group: model.CodingPlanLogGroup, CodingSubscriptionId: sub.Id, RequestId: name, CodingOriginRequestId: name,
+			Type: model.LogTypeConsume, CreatedAt: start, ModelName: name, Quota: 100}
+		rows = append(rows, row)
+		row.RequestId += "-adjust"
+		row.CreatedAt += 60
+		row.Quota = []int{20, 80, 100, 40}[i]
+		if i == 0 {
+			row.Other = `{"task_billing_adjustment":true}`
+		} else {
+			row.Type = model.LogTypeRefund
+		}
+		if i == 3 {
+			row.CreatedAt = start + 86400
+		}
+		rows = append(rows, row)
+	}
+	require.NoError(t, model.LOG_DB.Create(&rows).Error)
+	get := func(suffix string, dest any) {
+		t.Helper()
+		resp := codingPlanUserRequest(engine, "GET", base+suffix+"?tz_offset_minutes=0", 42, nil)
+		require.Equal(t, http.StatusOK, resp.Code)
+		env := decodeCodingPlanEnvelope(t, resp)
+		require.True(t, env.Success, env.Message)
+		require.NoError(t, common.Unmarshal(env.Data, dest))
+	}
+	var usage model.CodingPlanScopedUsage
+	var logs model.CodingPlanUsageLogs
+	var export struct{ Content string }
+	get("", &usage)
+	get("/logs", &logs)
+	get("/export", &export)
+	require.Len(t, logs.Rows, 4)
+	assert.Equal(t, usage.Recent, logs.Rows)
+	assert.EqualValues(t, 4, usage.Summary.Requests)
+	assert.EqualValues(t, 200, usage.Summary.Consumed)
+	csvRows, err := csv.NewReader(strings.NewReader(export.Content)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, csvRows, 5)
+	want := map[string][2]int64{"extra": {120, 120}, "partial": {100, 20}, "full": {100, 0}, "next-day": {100, 60}}
+	var net int64
+	for i, row := range logs.Rows {
+		require.Contains(t, want, row.Model)
+		assert.True(t, row.HasAdjustment)
+		assert.Equal(t, want[row.Model], [2]int64{row.GrossConsumed, row.Consumed})
+		assert.Equal(t, row.Model, csvRows[i+1][3])
+		assert.Equal(t, []string{strconv.FormatInt(row.GrossConsumed, 10), strconv.FormatInt(row.Consumed, 10)}, csvRows[i+1][6:8])
+		net += row.Consumed
+	}
+	assert.Equal(t, usage.Summary.Consumed, net)
 }

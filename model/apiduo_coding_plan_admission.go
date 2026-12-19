@@ -882,13 +882,7 @@ func PreConsumeCodingPlanSubscription(req CodingPlanAdmissionRequest) (*Subscrip
 		return nil, query.Error
 	}
 	if query.RowsAffected > 0 {
-		if err := checkCodingPreConsumeReplay(DB, &existing, req); err != nil {
-			return nil, err
-		}
-		if existing.Status == "refunded" {
-			return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "subscription pre-consume already refunded")
-		}
-		return codingPlanExistingPreConsumeResult(&existing)
+		return codingPlanExistingPreConsumeResult(DB, &existing, req)
 	}
 
 	var sub UserSubscription
@@ -945,13 +939,29 @@ func (s *UserSubscription) ID() int {
 	return s.Id
 }
 
-func codingPlanExistingPreConsumeResult(record *SubscriptionPreConsumeRecord) (*SubscriptionPreConsumeResult, error) {
+// 重放只核对原请求归属，复用预扣时的席位快照。旧记录缺少 reservation 时席位为 0。
+func codingPlanExistingPreConsumeResult(db *gorm.DB, record *SubscriptionPreConsumeRecord, req CodingPlanAdmissionRequest) (*SubscriptionPreConsumeResult, error) {
+	if record.UserId != req.UserId || record.UserSubscriptionId != req.SubscriptionId {
+		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "request id is already bound to another Coding Plan subscription")
+	}
+	var reservation CodingPlanReservation
+	query := db.Where("request_id = ?", req.RequestId).Limit(1).Find(&reservation)
+	if query.Error != nil {
+		return nil, query.Error
+	}
+	if query.RowsAffected > 0 && (reservation.UserId != req.UserId || reservation.UserSubscriptionId != req.SubscriptionId || reservation.TokenId != req.TokenId) {
+		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "request id is already bound to another Coding Plan token")
+	}
+	if record.Status == "refunded" {
+		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "subscription pre-consume already refunded")
+	}
 	var sub UserSubscription
-	if err := DB.Where("id = ?", record.UserSubscriptionId).First(&sub).Error; err != nil {
+	if err := db.Where("id = ?", record.UserSubscriptionId).First(&sub).Error; err != nil {
 		return nil, err
 	}
 	return &SubscriptionPreConsumeResult{
 		UserSubscriptionId: sub.Id,
+		CodingSeatId:       reservation.SeatId,
 		PreConsumed:        record.PreConsumed,
 		AmountTotal:        sub.AmountTotal,
 		AmountUsedBefore:   sub.AmountUsed,
@@ -959,26 +969,37 @@ func codingPlanExistingPreConsumeResult(record *SubscriptionPreConsumeRecord) (*
 	}, nil
 }
 
-// checkCodingPreConsumeReplay 校验同 requestId 的幂等重放是否来自原请求的同一用户、订阅与令牌。
-//
-// requestId 由服务端生成，正常不会跨请求复用；命中已有记录时必须验证归属，
-// 防止记录被跨用户/跨订阅/跨令牌复用时直接返回原请求的预扣结果。
-func checkCodingPreConsumeReplay(db *gorm.DB, record *SubscriptionPreConsumeRecord, req CodingPlanAdmissionRequest) error {
-	if record.UserId != req.UserId || record.UserSubscriptionId != req.SubscriptionId {
-		return newCodingPlanGateError(codingplan.CodeInvalidQuota, "request id is already bound to another Coding Plan subscription")
+// 预扣事务提交即授权截点。订阅锁与停用/归档串行化，令牌和席位均用当前读，避免沿用旧快照。
+func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now int64) (int, error) {
+	if req.TokenId <= 0 {
+		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
-	var reservation CodingPlanReservation
-	err := db.Where("request_id = ?", req.RequestId).First(&reservation).Error
+	var token CodingPlanToken
+	err := lockForUpdate(tx).Select("seat_id", "status", "expires_at").
+		Where("id = ? AND user_id = ? AND user_subscription_id = ?", req.TokenId, req.UserId, req.SubscriptionId).First(&token).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
+		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if reservation.UserId != req.UserId || reservation.UserSubscriptionId != req.SubscriptionId || reservation.TokenId != req.TokenId {
-		return newCodingPlanGateError(codingplan.CodeInvalidQuota, "request id is already bound to another Coding Plan token")
+	switch EffectiveCodingPlanTokenStatus(&token, max(now, common.GetTimestamp())) {
+	case CodingPlanTokenStatusRevoked, CodingPlanTokenStatusSuspended:
+		return 0, newCodingPlanGateError(codingplan.CodeTokenRevoked, "Coding Plan token has been revoked")
+	case CodingPlanTokenStatusExpired:
+		return 0, newCodingPlanGateError(codingplan.CodeTokenExpired, "Coding Plan token has expired")
+	case CodingPlanTokenStatusActive:
+	default:
+		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
-	return nil
+	if token.SeatId <= 0 {
+		return 0, newCodingPlanGateError(codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
+	}
+	seat, err := lockCodingSeat(tx, req.SubscriptionId, token.SeatId)
+	if errors.Is(err, errInvalidCodingSeat) || (err == nil && seat.Status != CodingSeatActive) {
+		return 0, newCodingPlanGateError(codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
+	}
+	return token.SeatId, err
 }
 
 // preConsumeCodingPlanSubscriptionTx 在数据库事务内完成月额度预扣并写入 reservation 记录。
@@ -992,23 +1013,10 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 			return query.Error
 		}
 		if query.RowsAffected > 0 {
-			if err := checkCodingPreConsumeReplay(tx, &existing, req); err != nil {
-				return err
-			}
-			if existing.Status == "refunded" {
-				return newCodingPlanGateError(codingplan.CodeInvalidQuota, "subscription pre-consume already refunded")
-			}
-			var sub UserSubscription
-			if err := tx.Where("id = ?", existing.UserSubscriptionId).First(&sub).Error; err != nil {
-				return err
-			}
-			result.UserSubscriptionId = sub.Id
-			result.PreConsumed = existing.PreConsumed
-			result.AmountTotal = sub.AmountTotal
-			result.AmountUsedBefore = sub.AmountUsed
-			result.AmountUsedAfter = sub.AmountUsed
+			var err error
+			result, err = codingPlanExistingPreConsumeResult(tx, &existing, req)
 			duplicate = true
-			return nil
+			return err
 		}
 
 		var sub UserSubscription
@@ -1023,6 +1031,14 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		}
 		if sub.Status != "active" || sub.EndTime <= now {
 			return newCodingPlanGateError(codingplan.CodeSubscriptionExpired, "Coding Plan subscription has expired")
+		}
+		var seatID int
+		if sub.CodingTeamSeats > 0 {
+			var err error
+			seatID, err = codingPlanAdmissionSeat(tx, req, now)
+			if err != nil {
+				return err
+			}
 		}
 		plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
 		if err != nil {
@@ -1053,19 +1069,13 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 			UserId:             req.UserId,
 			UserSubscriptionId: sub.Id,
 			TokenId:            req.TokenId,
+			SeatId:             seatID,
 			Window5hReserved:   req.Amount,
 			WindowWeekReserved: req.Amount,
 			ReservedQuota:      req.Amount,
 			Status:             CodingReservationStatusReserved,
 			ReservedAt:         now,
 			UpdatedAt:          now,
-		}
-		if req.TokenId > 0 && sub.CodingTeamSeats > 0 {
-			var token CodingPlanToken
-			if err := tx.Select("seat_id").Where("id = ? AND user_id = ? AND user_subscription_id = ?", req.TokenId, req.UserId, sub.Id).First(&token).Error; err != nil {
-				return err
-			}
-			reservation.SeatId = token.SeatId
 		}
 		if err := tx.Create(reservation).Error; err != nil {
 			return err
@@ -1076,6 +1086,7 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		}
 
 		result.UserSubscriptionId = sub.Id
+		result.CodingSeatId = reservation.SeatId
 		result.PreConsumed = req.Amount
 		result.AmountTotal = sub.AmountTotal
 		result.AmountUsedBefore = usedBefore

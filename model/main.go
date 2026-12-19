@@ -265,6 +265,11 @@ func InitLogDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
+			// APIDUO:ch-log-columns:BEGIN
+			if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+				return verifyClickHouseLogColumns()
+			}
+			// APIDUO:ch-log-columns:END
 			return nil
 		}
 		common.SysLog(common.LogText("database migration started"))
@@ -459,6 +464,9 @@ func migrateDB() error {
 	if err := EnsureCodingPlanSchema(); err != nil {
 		return fmt.Errorf("migrate coding plan schema: %w", err)
 	}
+	if err := EnsureCodingPlanLogAttributionEpoch(); err != nil {
+		return fmt.Errorf("initialize coding plan log attribution epoch: %w", err)
+	}
 	/* APIDUO:coding-plan:END */
 	/* APIDUO:growth:BEGIN */
 	// 增长运营只落两类表：每用户一行的聚合/分层结论，以及触达与批次两张业务表。
@@ -505,7 +513,9 @@ func migrateClickHouseLogDB() error {
 		return err
 	}
 	// APIDUO:ch-log-columns:BEGIN
-	ensureClickHouseLogColumns()
+	if err := ensureClickHouseLogColumns(); err != nil {
+		return fmt.Errorf("clickhouse log column migration failed: %w", err)
+	}
 	// APIDUO:ch-log-columns:END
 	// APIDUO:log-final:BEGIN
 	// A failed upgrade must not stop the gateway: the existing table still
@@ -943,30 +953,3 @@ func PingDB() error {
 	common.SysLog(common.LogText("Database pinged successfully"))
 	return nil
 }
-
-// APIDUO:ch-log-columns:BEGIN
-// ensureClickHouseLogColumns 给已存在的日志表补上后加的列。
-//
-// CREATE TABLE IF NOT EXISTS 不会修改已有表结构，所以新增列必须显式 ALTER。
-// 不加这一步的后果不是报错，而是静默丢数据：写入器用了固定列清单，
-// 列缺失时整条插入失败，而失败只体现在「日志不再增长」上。
-//
-// 用 IF NOT EXISTS 保证可重复执行；失败的场景只有权限不足或表不存在，
-// 这时打印一条错误但不阻断启动——网关本身还能工作。
-func ensureClickHouseLogColumns() {
-	alters := []string{
-		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS use_time_ms Int32 DEFAULT 0",
-		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_subscription_id Int64 DEFAULT 0",
-		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_seat_id Int64 DEFAULT 0",
-		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_token_id Int64 DEFAULT 0",
-		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_origin_request_id String DEFAULT ''",
-		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_event_kind Int32 DEFAULT 0",
-	}
-	for _, stmt := range alters {
-		if err := LOG_DB.Exec(stmt).Error; err != nil {
-			common.SysError(common.LogText("clickhouse log column migration failed: %s", err.Error()))
-		}
-	}
-}
-
-// APIDUO:ch-log-columns:END

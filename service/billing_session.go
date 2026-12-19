@@ -263,7 +263,8 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 				types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog(), quotaTopUp(userQuota))
 		}
 		/* APIDUO:coding-plan-admission:BEGIN */
-		// Coding Plan 准入闸门的业务错误：按稳定错误码与语义表返回 403/429/503，不落成 500。
+
+		// 准入拒绝沿用闸门的错误码和 HTTP 状态，包括 Team 令牌无效时的 401。
 		var codingGateErr *model.CodingPlanGateError
 		if errors.As(err, &codingGateErr) {
 			return codingPlanGateAPIError(codingGateErr)
@@ -276,6 +277,12 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
 
+	/* APIDUO:coding-plan-seat-context:BEGIN */
+	// 鉴权后可能启用 Team，消费日志统一使用预扣提交的席位。
+	if sf, ok := s.funding.(*SubscriptionFunding); ok && sf.coding {
+		c.Set(model.CodingPlanSeatContextKey, sf.codingSeatId)
+	}
+	/* APIDUO:coding-plan-seat-context:END */
 	s.preConsumedQuota = effectiveQuota
 
 	// ---- 同步 RelayInfo 兼容字段 ----

@@ -1362,6 +1362,9 @@
     "Usage is {{points}} percentage points behind schedule": "Usage is {{points}} percentage points behind schedule",
     "Usage is on pace": "Usage is on pace",
     "View plans & renewal": "View plans & renewal",
-    "View usage": "View usage"
+    "View usage": "View usage",
+    "Adjusted": "Adjusted",
+    "Gross quota charged · {{quota}}": "Gross quota charged · {{quota}}",
+    "Some usage from before attribution is enabled is not included in this view": "Some usage from before attribution is enabled is not included in this view"
   }
 }

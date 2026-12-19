@@ -1370,6 +1370,9 @@
     "Usage is {{points}} percentage points behind schedule": "Mức dùng chậm hơn tiến độ {{points}} điểm phần trăm",
     "Usage is on pace": "Mức dùng đúng tiến độ",
     "View plans & renewal": "Xem gói và gia hạn",
-    "View usage": "Xem mức sử dụng"
+    "View usage": "Xem mức sử dụng",
+    "Adjusted": "Đã điều chỉnh",
+    "Gross quota charged · {{quota}}": "Tổng hạn mức đã trừ · {{quota}}",
+    "Some usage from before attribution is enabled is not included in this view": "Một phần mức sử dụng trước khi bật tính năng ghi nhận theo gói đăng ký không được tính trong chế độ xem này."
   }
 }

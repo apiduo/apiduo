@@ -1372,6 +1372,9 @@
     "Usage is {{points}} percentage points behind schedule": "消費の進捗が期間の経過を {{points}} ポイント下回っています",
     "Usage is on pace": "消費は予定どおりです",
     "View plans & renewal": "プランと更新を確認",
-    "View usage": "使用量を表示"
+    "View usage": "使用量を表示",
+    "Adjusted": "調整済み",
+    "Gross quota charged · {{quota}}": "返金前の消費枠 · {{quota}}",
+    "Some usage from before attribution is enabled is not included in this view": "サブスクリプションへの紐付けを有効にする前の使用量は、一部がこの画面の集計に含まれていません。"
   }
 }

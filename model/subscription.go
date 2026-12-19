@@ -1335,6 +1335,9 @@ func AdminResetPlanSubscriptions(planId int, advanceResetTime bool) (*Subscripti
 }
 
 type SubscriptionPreConsumeResult struct {
+	// APIDUO:coding-plan-admission:BEGIN
+	CodingSeatId int
+	// APIDUO:coding-plan-admission:END
 	UserSubscriptionId int
 	PreConsumed        int64
 	AmountTotal        int64

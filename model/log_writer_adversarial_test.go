@@ -242,8 +242,20 @@ func TestAdversarial_DDLAndNativeInsertColumnOrderAgree(t *testing.T) {
 	ddlCols := adversarialDDLColumns(clickHouseLogCreateTableSQL(0))
 	insertCols := adversarialInsertColumns(clickHouseLogInsertStatement)
 	require.Len(t, ddlCols, 26)
+	assert.Equal(t, insertCols, requiredClickHouseLogColumns())
 	t.Logf("DDL 列(%d): %v", len(ddlCols), ddlCols)
 	assert.Equal(t, ddlCols, insertCols, "两处硬编码列顺序必须逐字一致，否则 native batch 会整体错位")
+}
+
+func TestClickHouseLogColumnsFailClosed(t *testing.T) {
+	previous := LOG_DB
+	t.Cleanup(func() { LOG_DB = previous })
+	LOG_DB = nil
+	require.ErrorContains(t, ensureClickHouseLogColumns(), "not initialized")
+	columns := adversarialDDLColumns(clickHouseLogCreateTableSQL(0))
+	require.NoError(t, checkClickHouseLogColumns(columns))
+	err := checkClickHouseLogColumns(columns[1 : len(columns)-1])
+	require.ErrorContains(t, err, "id, coding_event_kind")
 }
 
 // The GORM synchronous path derives columns from the Log struct field order.

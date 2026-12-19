@@ -342,3 +342,57 @@ it('exports the filtered range with the server filename and releases the URL', a
   expect(revoke).toHaveBeenCalledWith('blob:download')
   expect(within(document.body).queryByRole('link')).toBeNull()
 })
+
+it('shows net quota and the gross charge for adjusted requests', async () => {
+  vi.mocked(getCodingPlanSubscriptionUsageLogs).mockResolvedValue({
+    rows: [
+      {
+        ...row,
+        has_adjustment: true,
+        gross_consumed: 1500000,
+        consumed: -1000000,
+      },
+      { ...row, model: 'Older response' },
+    ],
+    next_cursor: '',
+  })
+  renderUsage()
+  const adjusted = await screen.findByRole('row', {
+    name: /Test model.*Adjusted/,
+  })
+  expect(
+    within(adjusted).getByRole('cell', { name: /-.*2.*Adjusted/ })
+  ).toBeVisible()
+  expect(within(adjusted).getByText('Adjusted')).toHaveAttribute(
+    'title',
+    expect.stringMatching(/Gross quota charged.*3/)
+  )
+  const older = screen.getByRole('row', { name: /Older response/ })
+  expect(within(older).queryByText('Adjusted')).toBeNull()
+})
+
+it.each([
+  [1, 0],
+  [0, -100],
+])(
+  'explains excluded usage for %i requests and %i quota',
+  async (requests, consumed) => {
+    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
+      ...usage,
+      coverage: {
+        legacy_fallback: false,
+        attribution_epoch: 1700000000,
+        unattributed_requests: requests,
+        unattributed_consumed: consumed,
+      },
+    })
+    renderUsage()
+    const message =
+      'Some usage from before attribution is enabled is not included in this view'
+    expect(await screen.findByText(message)).toBeVisible()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull())
+  }
+)

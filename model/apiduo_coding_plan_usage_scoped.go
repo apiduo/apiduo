@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm/clause"
 )
 
 type CodingPlanUsageFilters struct {
@@ -76,9 +78,11 @@ type CodingPlanUsageToken struct {
 
 type CodingPlanScopedRecent struct {
 	CodingPlanUsageRecent
-	TokenId  int    `json:"token_id"`
-	SeatId   int    `json:"seat_id"`
-	SeatName string `json:"seat_name"`
+	GrossConsumed int64  `json:"gross_consumed"`
+	HasAdjustment bool   `json:"has_adjustment"`
+	TokenId       int    `json:"token_id"`
+	SeatId        int    `json:"seat_id"`
+	SeatName      string `json:"seat_name"`
 }
 
 type CodingPlanUsageLogs struct {
@@ -86,10 +90,18 @@ type CodingPlanUsageLogs struct {
 	NextCursor string                   `json:"next_cursor"`
 }
 
+type CodingPlanUsageCoverage struct {
+	LegacyFallback       bool  `json:"legacy_fallback"`
+	AttributionEpoch     int64 `json:"attribution_epoch"`
+	UnattributedRequests int64 `json:"unattributed_requests"`
+	UnattributedConsumed int64 `json:"unattributed_consumed"`
+}
+
 type CodingPlanScopedUsage struct {
-	SubscriptionId int    `json:"subscription_id"`
-	PlanTitle      string `json:"plan_title"`
-	IsTeam         bool   `json:"is_team"`
+	Coverage       CodingPlanUsageCoverage `json:"coverage"`
+	SubscriptionId int                     `json:"subscription_id"`
+	PlanTitle      string                  `json:"plan_title"`
+	IsTeam         bool                    `json:"is_team"`
 	CodingPlanUsageParams
 	Days int `json:"days"`
 	CodingPlanUsageCycle
@@ -155,12 +167,43 @@ func (p *CodingPlanUsageParams) interval(sub *UserSubscription, now time.Time) C
 	return CodingPlanUsageCycle{end - days*secondsPerDay, end}
 }
 
+const codingPlanLogAttributionEpochKey = "coding_plan_setting.log_attribution_epoch"
+
+func EnsureCodingPlanLogAttributionEpoch() error {
+	return DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&Option{
+		Key: codingPlanLogAttributionEpochKey, Value: strconv.FormatInt(common.GetTimestamp(), 10),
+	}).Error
+}
+
+func CodingPlanLogAttributionEpoch() int64 {
+	value, found, err := GetOptionRaw(codingPlanLogAttributionEpochKey)
+	if err != nil || !found {
+		return 0
+	}
+	epoch, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || epoch <= 0 {
+		return 0
+	}
+	return epoch
+}
+
+// 统计截点前的全部订阅，过期或取消不能让另一份订阅接管旧用量。
+func codingPlanLegacyFallbackEligible(sub *UserSubscription, epoch int64) (bool, error) {
+	var ids []int
+	err := DB.Model(&UserSubscription{}).Where("user_id = ? AND coding_enabled = ? AND start_time > 0 AND start_time < ?", sub.UserId, true, epoch).
+		Limit(2).Pluck("id", &ids).Error
+	return len(ids) == 1 && ids[0] == sub.Id, err
+}
+
 type codingUsageQuery struct {
-	where      logWhere
-	aggregates string
-	consumed   string
-	dayExpr    string
-	cursorID   string
+	unattributed   *logWhere
+	epoch          int64
+	legacyFallback bool
+	requests       string
+	where          logWhere
+	aggregates     string
+	consumed       string
+	dayExpr        string
 }
 
 func newCodingUsageQuery(sub *UserSubscription, interval CodingPlanUsageCycle, f CodingPlanUsageFilters) (codingUsageQuery, error) {
@@ -168,18 +211,9 @@ func newCodingUsageQuery(sub *UserSubscription, interval CodingPlanUsageCycle, f
 	if LOG_DB == nil {
 		return q, errors.New("log database is not initialized")
 	}
-	active, err := GetActiveCodingUserSubscriptions(sub.UserId)
-	if err != nil {
-		return q, err
-	}
 	q.where.eq("user_id", sub.UserId)
 	q.where.eq(logGroupCol, CodingPlanLogGroup)
 	q.where.raw("type IN (?, ?) AND created_at >= ? AND created_at < ?", LogTypeConsume, LogTypeRefund, interval.StartTime, interval.EndTime)
-	if len(active) == 1 && active[0].Id == sub.Id {
-		q.where.raw("coding_subscription_id IN (0, ?)", sub.Id)
-	} else {
-		q.where.eq("coding_subscription_id", sub.Id)
-	}
 	if f.SeatId > 0 {
 		q.where.eq("coding_seat_id", f.SeatId)
 	}
@@ -190,17 +224,34 @@ func newCodingUsageQuery(sub *UserSubscription, interval CodingPlanUsageCycle, f
 		q.where.eq("model_name", f.Model)
 	}
 	q.dayExpr = "FLOOR((created_at + ?) / 86400)"
-	q.cursorID = "id"
+	q.epoch = CodingPlanLogAttributionEpoch()
+	if sub.StartTime > 0 && sub.StartTime < q.epoch {
+		eligible, err := codingPlanLegacyFallbackEligible(sub, q.epoch)
+		if err != nil {
+			return q, err
+		}
+		q.legacyFallback = eligible
+	}
+	q.unattributed = q.where.with("coding_subscription_id = 0")
+	if q.legacyFallback {
+		end := q.epoch
+		if sub.EndTime > 0 {
+			end = min(end, sub.EndTime)
+		}
+		q.where.raw("(coding_subscription_id = ? OR (coding_subscription_id = 0 AND created_at >= ? AND created_at < ?))", sub.Id, sub.StartTime, end)
+		q.unattributed.raw("(created_at < ? OR created_at >= ?)", sub.StartTime, end)
+	} else {
+		q.where.eq("coding_subscription_id", sub.Id)
+	}
 	requests, consumed := codingPlanUsageRequestsExpr, codingPlanUsageConsumedExpr
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		q.dayExpr = "intDiv(created_at + ?, 86400)"
 		requests = fmt.Sprintf("countIf(type = %d AND NOT like(other, '%s'))", LogTypeConsume, codingPlanUsageAdjustmentPattern)
 		consumed = fmt.Sprintf("sumIf(quota, type = %d) - sumIf(quota, type = %d)", LogTypeConsume, LogTypeRefund)
-		// 原生批写的 id 默认为 0，同秒多条按去重键生成稳定的数值游标。
-		q.cursorID = "if(id = 0, toInt64(cityHash64(request_id) % 9223372036854775807) + 1, id)"
 	}
+	q.requests = requests + " AS requests"
 	q.consumed = consumed + " AS consumed"
-	q.aggregates = requests + " AS requests, COALESCE(sum(prompt_tokens),0) AS prompt_tokens, " +
+	q.aggregates = q.requests + ", COALESCE(sum(prompt_tokens),0) AS prompt_tokens, " +
 		"COALESCE(sum(completion_tokens),0) AS completion_tokens, " + q.consumed
 	return q, nil
 }
@@ -258,43 +309,56 @@ func codingUsageSeats(ctx context.Context, sub *UserSubscription) (map[int]Codin
 
 func (q *codingUsageQuery) details(ctx context.Context, seats map[int]CodingPlanSeat, limit int, cursor string) (CodingPlanUsageLogs, error) {
 	page := CodingPlanUsageLogs{Rows: make([]CodingPlanScopedRecent, 0)}
-	where := q.where.with("type = ? AND COALESCE(other, '') NOT LIKE ?", LogTypeConsume, codingPlanUsageAdjustmentPattern)
+	// 先按筛选范围聚合，再对整组翻页。跨期退款单独成组，净额可为负。
+	sql := `SELECT * FROM (
+		SELECT CASE WHEN coding_origin_request_id <> '' THEN coding_origin_request_id ELSE request_id END AS origin_key,
+			MIN(created_at) AS first_at, MAX(created_at) AS last_at,
+			MAX(model_name) AS model, MAX(token_name) AS key_name,
+			MAX(coding_seat_id) AS seat_id, MAX(coding_token_id) AS token_id,
+			SUM(CASE WHEN type = 2 THEN COALESCE(prompt_tokens, 0) ELSE 0 END) AS input_tokens,
+			SUM(CASE WHEN type = 2 THEN COALESCE(completion_tokens, 0) ELSE 0 END) AS output_tokens,
+			SUM(CASE WHEN type = 2 THEN quota ELSE 0 END) AS gross_consumed,
+			` + q.consumed + `,
+			MAX(CASE WHEN type = 2 THEN COALESCE(use_time_ms, 0) ELSE 0 END) AS elapsed_ms,
+			MAX(CASE WHEN type = 2 THEN COALESCE(use_time, 0) ELSE 0 END) AS elapsed_seconds,
+			MAX(CASE WHEN type = 6 OR (type = 2 AND COALESCE(other, '') LIKE ?) THEN 1 ELSE 0 END) AS adjusted
+		FROM ` + logQueryTable() + q.where.clause() + " GROUP BY origin_key) AS origins"
+	args := append([]any{codingPlanUsageAdjustmentPattern}, q.where.args...)
 	if stamp, key, ok := strings.Cut(cursor, ":"); ok {
-		ts, e1 := strconv.ParseInt(stamp, 10, 64)
-		id, e2 := strconv.ParseInt(key, 10, 64)
-		if e1 == nil && e2 == nil && ts > 0 && id > 0 && stamp[0] != '+' && key[0] != '+' {
-			where.raw("(created_at < ? OR (created_at = ? AND "+q.cursorID+" < ?))", ts, ts, id)
+		ts, err := strconv.ParseInt(stamp, 10, 64)
+		if err == nil && ts > 0 && !strings.HasPrefix(stamp, "+") && key != "" &&
+			!strings.HasPrefix(key, "+") && !strings.Contains(key, ":") && utf8.ValidString(key) && utf8.RuneCountInString(key) <= 128 {
+			sql += " WHERE last_at < ? OR (last_at = ? AND origin_key < ?)"
+			args = append(args, ts, ts, key)
 		}
 	}
-	sql := "SELECT " + q.cursorID + " AS cursor_id, created_at, model_name, token_name, coding_token_id, coding_seat_id, " +
-		"prompt_tokens, completion_tokens, quota, use_time_ms, use_time FROM " + logQueryTable() + where.clause() +
-		" ORDER BY created_at DESC, cursor_id DESC LIMIT ?"
+	sql += " ORDER BY last_at DESC, origin_key DESC LIMIT ?"
 	var rows []struct {
-		CursorId                                                  int64
-		CreatedAt                                                 int64
-		ModelName, TokenName                                      string
-		CodingTokenId, CodingSeatId                               int
-		PromptTokens, CompletionTokens, Quota, UseTimeMs, UseTime int64
+		OriginKey, Model, KeyName                                                     string
+		FirstAt, LastAt                                                               int64
+		TokenId, SeatId, Adjusted                                                     int
+		InputTokens, OutputTokens, Consumed, GrossConsumed, ElapsedMs, ElapsedSeconds int64
 	}
-	if err := LOG_DB.WithContext(ctx).Raw(sql, append(where.args, limit+1)...).Scan(&rows).Error; err != nil {
+	if err := LOG_DB.WithContext(ctx).Raw(sql, append(args, limit+1)...).Scan(&rows).Error; err != nil {
 		return page, err
 	}
 	if len(rows) > limit {
 		rows = rows[:limit]
 		last := rows[limit-1]
-		page.NextCursor = fmt.Sprintf("%d:%d", last.CreatedAt, last.CursorId)
+		page.NextCursor = fmt.Sprintf("%d:%s", last.LastAt, last.OriginKey)
 	}
 	for _, r := range rows {
-		if r.UseTimeMs <= 0 && r.UseTime > 0 {
-			r.UseTimeMs = r.UseTime * 1000
+		if r.ElapsedMs <= 0 && r.ElapsedSeconds > 0 {
+			r.ElapsedMs = r.ElapsedSeconds * 1000
 		}
 		page.Rows = append(page.Rows, CodingPlanScopedRecent{
 			CodingPlanUsageRecent: CodingPlanUsageRecent{
-				CreatedAt: r.CreatedAt, Model: r.ModelName, TokenName: r.TokenName,
-				PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens,
-				Consumed: r.Quota, UseTimeMs: r.UseTimeMs,
+				CreatedAt: r.FirstAt, Model: r.Model, TokenName: r.KeyName,
+				PromptTokens: r.InputTokens, CompletionTokens: r.OutputTokens,
+				Consumed: r.Consumed, UseTimeMs: r.ElapsedMs,
 			},
-			TokenId: r.CodingTokenId, SeatId: r.CodingSeatId, SeatName: seats[r.CodingSeatId].Name,
+			GrossConsumed: r.GrossConsumed, HasAdjustment: r.Adjusted != 0,
+			TokenId: r.TokenId, SeatId: r.SeatId, SeatName: seats[r.SeatId].Name,
 		})
 	}
 	return page, nil
@@ -332,6 +396,15 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 	q, err := newCodingUsageQuery(sub, period, params.Filters)
 	if err != nil {
 		return usage, err
+	}
+	var missing CodingPlanUsageSummary
+	sql := "SELECT " + q.requests + ", " + q.consumed + " FROM " + logQueryTable() + q.unattributed.clause()
+	if err := LOG_DB.WithContext(ctx).Raw(sql, q.unattributed.args...).Scan(&missing).Error; err != nil {
+		return usage, err
+	}
+	usage.Coverage = CodingPlanUsageCoverage{
+		LegacyFallback: q.legacyFallback, AttributionEpoch: q.epoch,
+		UnattributedRequests: missing.Requests, UnattributedConsumed: missing.Consumed,
 	}
 	offset := int64(params.TzOffsetMinutes) * 60
 	endDay := (period.EndTime - 1 + offset) / secondsPerDay

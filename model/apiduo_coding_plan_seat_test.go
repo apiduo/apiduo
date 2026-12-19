@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"math"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestCodingPlanTeamValidation(t *testing.T) {
@@ -216,8 +218,19 @@ func TestCodingPlanSeatLogAttribution(t *testing.T) {
 	require.NoError(t, err)
 	req := admissionRequest(sub, "seat-orig", 20)
 	req.TokenId = token.Id
-	_, err = PreConsumeCodingPlanSubscription(req)
+	result, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
+	assert.Equal(t, seat.Id, result.CodingSeatId)
+	_, err = ArchiveCodingPlanSeat(sub.UserId, sub.Id, seat.Id)
+	require.NoError(t, err)
+	replay, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	assert.Equal(t, seat.Id, replay.CodingSeatId)
+	duplicate, ok, err := preConsumeCodingPlanSubscriptionTx(req, GetDBTimestamp())
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, seat.Id, duplicate.CodingSeatId)
+	require.NoError(t, SettleCodingPlanReservation(req.RequestId, 0))
 	var r CodingPlanReservation
 	require.NoError(t, DB.Where("request_id = ?", req.RequestId).First(&r).Error)
 	assert.Equal(t, seat.Id, r.SeatId)
@@ -242,5 +255,280 @@ func TestCodingPlanSeatLogAttribution(t *testing.T) {
 		assert.Equal(t, token.Id, row.CodingTokenId)
 		assert.Zero(t, row.TokenId)
 		assert.Equal(t, req.RequestId, row.CodingOriginRequestId)
+	}
+}
+
+func TestCodingPlanPersonalAdmissionSnapshot(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, 0, "personal", 0, nil)
+	require.NoError(t, err)
+	req := admissionRequest(sub, "personal", 10)
+	req.TokenId = token.Id
+	first, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	assert.Zero(t, first.CodingSeatId)
+	change, err := EnableCodingPlanTeamTx(sub.Id, 2, 2, 0)
+	require.NoError(t, err)
+	require.Positive(t, change.LegacySeatId)
+	replay, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	assert.Zero(t, replay.CodingSeatId)
+	req.RequestId = "legacy"
+	legacy, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	assert.Equal(t, change.LegacySeatId, legacy.CodingSeatId)
+}
+
+func TestCodingPlanTeamAdmissionRevocation(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		status     int
+	}{
+		{"suspend-seat", codingplan.CodeSeatDisabled, 403},
+		{"archive-seat", codingplan.CodeTokenRevoked, 403},
+		{"suspend-token", codingplan.CodeTokenRevoked, 403},
+		{"revoke-token", codingplan.CodeTokenRevoked, 403},
+		{"expire-token", codingplan.CodeTokenExpired, 403},
+		{"zero-token", codingplan.CodeTokenInvalid, 401},
+		{"missing-token", codingplan.CodeTokenInvalid, 401},
+		{"wrong-user", codingplan.CodeTokenInvalid, 401},
+		{"wrong-subscription", codingplan.CodeTokenInvalid, 401},
+		{"zero-seat", codingplan.CodeSeatDisabled, 403},
+		{"missing-seat", codingplan.CodeSeatDisabled, 403},
+		{"foreign-seat", codingplan.CodeSeatDisabled, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+				s.CodingTeamSeats, s.CodingRPMLimit, s.AmountUsed = 2, 5, 7
+			}).sub
+			seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "desk", Kind: "project"})
+			require.NoError(t, err)
+			token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "task", 0, nil)
+			require.NoError(t, err)
+			_, err = GetCodingPlanSubscriptionForToken(token, GetDBTimestamp())
+			require.NoError(t, err)
+			require.Equal(t, CodingPlanTokenStatusActive, EffectiveCodingPlanTokenStatus(token, GetDBTimestamp()))
+			require.Equal(t, CodingSeatActive, seat.Status)
+			req := admissionRequest(sub, tc.name, 10)
+			req.TokenId = token.Id
+			switch tc.name {
+			case "suspend-seat":
+				_, err = SuspendCodingPlanSeat(sub.UserId, sub.Id, seat.Id)
+			case "archive-seat":
+				_, err = ArchiveCodingPlanSeat(sub.UserId, sub.Id, seat.Id)
+			case "suspend-token":
+				_, err = UpdateCodingPlanToken(sub.UserId, token.Id, CodingPlanTokenPatch{Status: common.GetPointer(CodingPlanTokenStatusSuspended)})
+			case "revoke-token":
+				_, err = RevokeCodingPlanToken(sub.UserId, token.Id)
+			case "expire-token":
+				err = DB.Model(token).Update("expires_at", GetDBTimestamp()-1).Error
+			case "zero-token":
+				req.TokenId = 0
+			case "missing-token":
+				req.TokenId++
+			case "wrong-user":
+				err = DB.Model(token).Update("user_id", sub.UserId+1).Error
+			case "wrong-subscription":
+				err = DB.Model(token).Update("user_subscription_id", sub.Id+1).Error
+			case "zero-seat":
+				err = DB.Model(token).Update("seat_id", 0).Error
+			case "missing-seat":
+				err = DB.Model(token).Update("seat_id", seat.Id+100).Error
+			case "foreign-seat":
+				err = DB.Model(&CodingPlanSeat{}).Where("id = ?", seat.Id).Update("user_subscription_id", sub.Id+1).Error
+			}
+			require.NoError(t, err)
+			result, err := PreConsumeCodingPlanSubscription(req)
+			assertCodingGateError(t, err, tc.code, tc.status)
+			assert.Nil(t, result)
+			assertCodingAdmissionRejected(t, sub)
+		})
+	}
+}
+
+func assertCodingAdmissionRejected(t *testing.T, sub UserSubscription) {
+	t.Helper()
+	var current UserSubscription
+	require.NoError(t, DB.First(&current, sub.Id).Error)
+	assert.Equal(t, sub.AmountUsed, current.AmountUsed)
+	for _, table := range []any{&SubscriptionPreConsumeRecord{}, &CodingPlanReservation{}} {
+		var count int64
+		require.NoError(t, DB.Model(table).Where("user_subscription_id = ?", sub.Id).Count(&count).Error)
+		assert.Zero(t, count)
+	}
+	gate, err := GetCodingPlanGateUsage(sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Zero(t, gate)
+}
+
+func TestCodingPlanSeatAdmissionRace(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			for _, tc := range []struct {
+				name, code string
+				disable    func(int, int, int) (*CodingPlanSeatView, error)
+			}{
+				{"suspend", codingplan.CodeSeatDisabled, SuspendCodingPlanSeat},
+				{"archive", codingplan.CodeTokenRevoked, ArchiveCodingPlanSeat},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					sub := seedCodingPlanMatrixAdmission(t, db).sub
+					require.NoError(t, db.Model(&sub).Updates(map[string]any{"coding_team_seats": 2, "coding_rpm_limit": 5}).Error)
+					seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "desk", Kind: "project"})
+					require.NoError(t, err)
+					token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "task", 0, nil)
+					require.NoError(t, err)
+					req := admissionRequest(sub, tc.name, 8)
+					req.TokenId = token.Id
+					// MySQL 在事务内首次快照读后让停用先提交；SQLite 在 BEGIN IMMEDIATE 前让出写锁。
+					pauseAt := 2
+					if dialect == "sqlite" {
+						pauseAt = 1
+					}
+					paused, resume := make(chan struct{}), make(chan struct{})
+					reads := 0
+					const hook = "coding_admission_interleave"
+					require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+						if _, ok := tx.Statement.Dest.(*SubscriptionPreConsumeRecord); !ok {
+							return
+						}
+						reads++
+						if reads == pauseAt {
+							close(paused)
+							<-resume
+						}
+					}))
+					defer func() { assert.NoError(t, db.Callback().Query().Remove(hook)) }()
+					done := make(chan error, 1)
+					go func() {
+						_, err := PreConsumeCodingPlanSubscription(req)
+						done <- err
+					}()
+					select {
+					case err := <-done:
+						t.Fatalf("admission ended before seat change: %v", err)
+					case <-paused:
+					}
+					_, disableErr := tc.disable(sub.UserId, sub.Id, seat.Id)
+					close(resume)
+					err = <-done
+					require.NoError(t, disableErr)
+					assertCodingGateError(t, err, tc.code, 403)
+					assertCodingAdmissionRejected(t, sub)
+				})
+			}
+			t.Run("admission-before-archive", func(t *testing.T) {
+				sub := seedCodingPlanMatrixAdmission(t, db).sub
+				require.NoError(t, db.Model(&sub).Update("coding_team_seats", 2).Error)
+				seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "first", Kind: "project"})
+				require.NoError(t, err)
+				token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "task", 0, nil)
+				require.NoError(t, err)
+				req := admissionRequest(sub, "admit-first", 8)
+				req.TokenId = token.Id
+				// 预扣已持有订阅和席位锁。归档事务读到的月用量必须包含这次预扣。
+				locked, resume := make(chan struct{}), make(chan struct{})
+				var observed int64
+				const hook = "coding_archive_interleave"
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+					select {
+					case <-locked:
+						if current, ok := tx.Statement.Dest.(*UserSubscription); ok {
+							observed = current.AmountUsed
+						}
+					default:
+						if _, ok := tx.Statement.Dest.(*CodingPlanSeat); ok {
+							close(locked)
+							<-resume
+						}
+					}
+				}))
+				defer func() { assert.NoError(t, db.Callback().Query().Remove(hook)) }()
+				done := make(chan error, 1)
+				go func() {
+					_, err := PreConsumeCodingPlanSubscription(req)
+					done <- err
+				}()
+				select {
+				case err := <-done:
+					t.Fatalf("admission ended before taking seat lock: %v", err)
+				case <-locked:
+				}
+				close(resume)
+				_, err = ArchiveCodingPlanSeat(sub.UserId, sub.Id, seat.Id)
+				require.NoError(t, <-done)
+				require.NoError(t, err)
+				assert.Equal(t, req.Amount, observed)
+				var r CodingPlanReservation
+				require.NoError(t, db.Where("request_id = ?", req.RequestId).First(&r).Error)
+				assert.Equal(t, seat.Id, r.SeatId)
+				require.NoError(t, RefundCodingPlanSubscription(req.RequestId))
+				require.NoError(t, db.First(&sub, sub.Id).Error)
+				assert.Zero(t, sub.AmountUsed)
+			})
+		})
+	}
+}
+
+func TestCodingPlanTaskAttributionFallback(t *testing.T) {
+	truncateTables(t)
+	sub := newCodingPlanTestSubscription(t, 702, nil)
+	other := newCodingPlanTestSubscription(t, 702, nil)
+	require.NoError(t, DB.Create(&User{Id: sub.UserId, Username: "task-fallback", AffCode: "taskattr", Status: common.UserStatusEnabled}).Error)
+	require.NoError(t, SetOptionRaw(codingPlanLogAttributionEpochKey, "1"))
+	require.NoError(t, DB.Create(&CodingPlanReservation{RequestId: "mismatch", UserId: sub.UserId, UserSubscriptionId: other.Id, SeatId: 88, TokenId: 99}).Error)
+	const failLookup = "coding_task_attribution_error"
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(failLookup, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*CodingPlanReservation); ok {
+			tx.AddError(errors.New("reservation lookup failed"))
+		}
+	}))
+	failed := RecordTaskBillingLogParams{}.WithCodingPlanTask(&Task{
+		UserId: sub.UserId, Group: CodingPlanLogGroup, TaskID: "failed-read",
+		PrivateData: TaskPrivateData{SubscriptionId: other.Id, Execution: &TaskExecutionSnapshot{RequestID: "mismatch"}},
+	})
+	require.NoError(t, DB.Callback().Query().Remove(failLookup))
+	assert.Equal(t, other.Id, failed.CodingSubscriptionId)
+	assert.Zero(t, failed.CodingTokenId)
+	assert.Zero(t, failed.CodingSeatId)
+	assert.Equal(t, "mismatch", failed.CodingOriginRequestId)
+	assert.Equal(t, 2, failed.CodingEventKind)
+	for _, tc := range []struct {
+		origin    string
+		id, quota int
+	}{
+		{"missing", sub.Id, 8}, {"mismatch", sub.Id, 3}, {"", sub.Id, 2}, {"unknown", 0, 5},
+	} {
+		task := &Task{TaskID: "task-" + tc.origin, UserId: sub.UserId, Group: CodingPlanLogGroup, PrivateData: TaskPrivateData{SubscriptionId: tc.id}}
+		if tc.origin != "" {
+			task.PrivateData.Execution = &TaskExecutionSnapshot{RequestID: tc.origin}
+		}
+		p := RecordTaskBillingLogParams{UserId: sub.UserId, Group: task.Group, LogType: LogTypeRefund, Quota: tc.quota}.WithCodingPlanTask(task)
+		assert.Equal(t, 2, p.CodingEventKind)
+		assert.Equal(t, tc.origin, p.CodingOriginRequestId)
+		assert.Equal(t, tc.id, p.CodingSubscriptionId)
+		assert.Zero(t, p.CodingSeatId)
+		assert.Zero(t, p.CodingTokenId)
+		RecordTaskBillingLog(p)
+	}
+	var logs []Log
+	require.NoError(t, DB.Where("user_id = ?", sub.UserId).Order("id").Find(&logs).Error)
+	require.Len(t, logs, 4)
+	assert.Equal(t, "unknown", logs[3].CodingOriginRequestId)
+	assert.Equal(t, 2, logs[3].CodingEventKind)
+	assert.Zero(t, logs[3].CodingSubscriptionId)
+	for _, s := range []*UserSubscription{&sub, &other} {
+		usage, err := GetCodingPlanScopedUsage(t.Context(), s, CodingPlanUsageParams{Range: "7d"})
+		require.NoError(t, err)
+		assert.Equal(t, CodingPlanUsageCoverage{AttributionEpoch: 1, UnattributedConsumed: -5}, usage.Coverage)
+		if s == &sub {
+			assert.EqualValues(t, -13, usage.Summary.Consumed)
+			assert.Len(t, usage.Recent, 3)
+		} else {
+			assert.Zero(t, usage.Summary)
+			assert.Empty(t, usage.Recent)
+		}
 	}
 }

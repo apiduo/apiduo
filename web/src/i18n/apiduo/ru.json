@@ -1370,6 +1370,9 @@
     "Usage is {{points}} percentage points behind schedule": "Расход отстаёт от графика на {{points}} п. п.",
     "Usage is on pace": "Расход соответствует графику",
     "View plans & renewal": "Тарифы и продление",
-    "View usage": "Посмотреть расход"
+    "View usage": "Посмотреть расход",
+    "Adjusted": "Скорректировано",
+    "Gross quota charged · {{quota}}": "Списано до возвратов · {{quota}}",
+    "Some usage from before attribution is enabled is not included in this view": "Часть расхода до включения привязки к подписке не учтена в этом отчёте."
   }
 }

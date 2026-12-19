@@ -327,10 +327,11 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 
 	"PATCH /api/apiduo/admin/coding/subscriptions/:id/concurrency": accessTokenScopeRule("billing:write"),
 
-	"GET /api/apiduo/coding-plan/subscriptions/:id/usage":                  accessTokenScopeRule("wallet:read"),
-	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/logs":             accessTokenScopeRule("wallet:read"),
-	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/export":           accessTokenScopeRule("wallet:read"),
-	"GET /api/apiduo/coding-plan/subscriptions/:id/seats":                  accessTokenScopeRule("api_key:read"),
+	"GET /api/apiduo/coding-plan/subscriptions/:id/usage":        accessTokenScopeRule("usage:read"),
+	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/logs":   accessTokenScopeRule("usage:read"),
+	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/export": accessTokenSessionRule,
+	"GET /api/apiduo/coding-plan/subscriptions/:id/seats":        accessTokenScopeRule("api_key:read"),
+	// Key 分组管理（含预算目标、暂停/归档并批量吊销 Key）归入 api_key:write。
 	"POST /api/apiduo/coding-plan/subscriptions/:id/seats":                 accessTokenScopeRule("api_key:write"),
 	"PATCH /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId":        accessTokenScopeRule("api_key:write"),
 	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/suspend": accessTokenScopeRule("api_key:write"),

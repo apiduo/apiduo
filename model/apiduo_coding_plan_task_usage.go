@@ -164,18 +164,27 @@ func (p RecordTaskBillingLogParams) WithCodingPlanTask(task *Task) RecordTaskBil
 		return p
 	}
 	origin := taskCodingPlanRequestID(task)
-	if origin == "" {
-		return p
-	}
-	p.CodingOriginRequestId = origin
 	p.CodingEventKind = 2
+	p.CodingOriginRequestId = origin
+	// 缺少 reservation 时只信任任务订阅快照。截点后零订阅的调整不参与历史兜底。
+	p.CodingSubscriptionId = max(task.PrivateData.SubscriptionId, 0)
+	p.CodingSeatId, p.CodingTokenId = 0, 0
 	var r CodingPlanReservation
-	query := DB.Where("request_id = ? AND user_id = ?", origin, task.UserId)
-	if task.PrivateData.SubscriptionId > 0 {
-		query = query.Where("user_subscription_id = ?", task.PrivateData.SubscriptionId)
+	var err error
+	switch {
+	case origin == "":
+		err = errors.New("missing execution request ID")
+	case DB == nil:
+		err = errors.New("database is not initialized")
+	default:
+		query := DB.Where("request_id = ? AND user_id = ?", origin, task.UserId)
+		if p.CodingSubscriptionId > 0 {
+			query = query.Where("user_subscription_id = ?", p.CodingSubscriptionId)
+		}
+		err = query.First(&r).Error
 	}
-	if err := query.First(&r).Error; err != nil {
-		common.SysLog(common.LogText("Coding Plan task attribution unavailable for request %s: %s", origin, err.Error()))
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan task attribution unavailable for task %q, request %q: %s", task.TaskID, origin, err.Error()))
 		return p
 	}
 	p.CodingSubscriptionId = r.UserSubscriptionId

@@ -592,6 +592,8 @@ export type CodingPlanTeamEnableResult = {
 }
 
 export type CodingPlanScopedUsageRow = CodingPlanUsageRecent & {
+  gross_consumed?: number
+  has_adjustment?: boolean
   token_id: number
   seat_id: number
   seat_name: string
@@ -611,6 +613,12 @@ export type CodingPlanScopedUsagePayload = Omit<
   is_team: boolean
   range: 'cycle' | '7d' | '14d' | '30d'
   cycle: { start_time: number; end_time: number }
+  coverage?: {
+    legacy_fallback: boolean
+    attribution_epoch: number
+    unattributed_requests: number
+    unattributed_consumed: number
+  }
   filters: { seat_id: number; token_id: number; model: string }
   budget: {
     amount_total: number

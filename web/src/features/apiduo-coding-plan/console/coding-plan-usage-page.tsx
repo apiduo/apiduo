@@ -14,6 +14,7 @@ import {
 } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -256,6 +257,15 @@ function SubscriptionUsage(props: {
         {data && (
           <>
             <UsageBudget data={data} />
+            {data.coverage &&
+              (data.coverage.unattributed_requests > 0 ||
+                data.coverage.unattributed_consumed !== 0) && (
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Some usage from before attribution is enabled is not included in this view'
+                  )}
+                </p>
+              )}
             {empty ? (
               <EmptyState
                 className='min-h-0'
@@ -404,7 +414,22 @@ function RequestTable(props: {
     {
       id: 'consumed',
       header: t('Net quota consumed'),
-      cell: (row) => formatQuota(row.consumed),
+      cell: (row) => (
+        <>
+          {formatQuota(row.consumed)}
+          {row.has_adjustment && (
+            <Badge
+              variant='outline'
+              className='ms-1'
+              title={t('Gross quota charged · {{quota}}', {
+                quota: formatQuota(row.gross_consumed ?? row.consumed),
+              })}
+            >
+              {t('Adjusted')}
+            </Badge>
+          )}
+        </>
+      ),
     },
     {
       id: 'latency',

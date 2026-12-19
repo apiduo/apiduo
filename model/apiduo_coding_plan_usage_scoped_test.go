@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,9 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 			fixCodingPlanUsageNow(t, now)
 			const uid = 657
 			sub := newCodingPlanTestSubscription(t, uid, map[string]any{"coding_team_seats": 2, "amount_used": 51, "start_time": now.Add(-49 * time.Hour).Unix(), "end_time": now.Add(7 * 24 * time.Hour).Unix()})
-			other := newCodingPlanTestSubscription(t, uid, nil)
+			other := newCodingPlanTestSubscription(t, uid, map[string]any{"start_time": sub.StartTime, "end_time": sub.EndTime})
+			epoch := now.Unix()
+			require.NoError(t, SetOptionRaw(codingPlanLogAttributionEpochKey, strconv.FormatInt(epoch, 10)))
 			a, err := CreateCodingPlanSeat(uid, sub.Id, CodingPlanSeatCreate{Name: "Desk", Kind: "project", BudgetMode: "soft", BudgetQuota: 111})
 			require.NoError(t, err)
 			b, err := CreateCodingPlanSeat(uid, sub.Id, CodingPlanSeatCreate{Name: "Other", Kind: "service"})
@@ -46,6 +49,8 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 			rows[0].PromptTokens, rows[0].CompletionTokens = 12, 5
 			rows[1].Quota, rows[1].Type, rows[1].CodingEventKind = 8, LogTypeRefund, 2
 			rows[2].Quota, rows[2].Other, rows[2].CodingEventKind = 2, `{"task_billing_adjustment":true}`, 2
+			rows[1].CodingOriginRequestId, rows[2].CodingOriginRequestId = rows[0].RequestId, rows[0].RequestId
+			rows[1].TokenName, rows[2].TokenName = "", ""
 			rows[3].CreatedAt, rows[3].CodingTokenId, rows[3].TokenName, rows[3].UseTime = midnight, deleted, "gone", 2
 			rows[4].CreatedAt, rows[4].CodingTokenId, rows[4].CodingSeatId, rows[4].ModelName = midnight, revoked.Id, b.Id, "other"
 			rows[5].CodingSubscriptionId, rows[5].CodingSeatId, rows[5].CodingTokenId = other.Id, 0, 0
@@ -84,6 +89,14 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = sqlDB.Close() })
+				// 普通视图可读但不可补列，必须同时报告 ALTER 失败和实际缺列。
+				require.NoError(t, db.Exec("CREATE VIEW logs AS SELECT 1 AS id").Error)
+				err = migrateClickHouseLogDB()
+				require.ErrorContains(t, err, "clickhouse log column migration failed")
+				assert.ErrorContains(t, err, "ADD COLUMN IF NOT EXISTS use_time_ms")
+				assert.ErrorContains(t, err, "ADD COLUMN IF NOT EXISTS coding_event_kind")
+				assert.ErrorContains(t, err, "missing required columns: user_id")
+				require.NoError(t, db.Exec("RENAME TABLE logs TO unmigratable_logs").Error)
 				// 模拟 use_time_ms 在末尾补列的历史 MergeTree，验证升级不会按位置错写。
 				var oldDDL strings.Builder
 				for line := range strings.SplitSeq(clickHouseLogCreateTableSQL(0), "\n") {
@@ -95,6 +108,15 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Exec(oldDDL.String()).Error)
 				require.NoError(t, db.Exec("ALTER TABLE logs ADD COLUMN use_time_ms Int32 DEFAULT 0").Error)
 				require.NoError(t, db.Exec("INSERT INTO logs (request_id, created_at, use_time_ms, other) VALUES ('old', ?, 222, 'previous')", midnight).Error)
+				t.Run("non-master-before-upgrade", func(t *testing.T) {
+					previousMaster := common.IsMasterNode
+					common.IsMasterNode = false
+					t.Cleanup(func() { common.IsMasterNode, LOG_DB = previousMaster, db })
+					require.ErrorContains(t, InitLogDB(), "coding_subscription_id")
+					conn, err := LOG_DB.DB()
+					require.NoError(t, err)
+					require.NoError(t, conn.Close())
+				})
 				require.NoError(t, migrateClickHouseLogDB())
 				require.NoError(t, migrateClickHouseLogDB())
 				var kept int64
@@ -153,7 +175,13 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "new name", usage.Tokens[2].TokenName)
 			assert.Equal(t, token.TokenPrefix, usage.Tokens[2].TokenPrefix)
 			assert.Equal(t, "active", usage.Tokens[2].Status)
-			assert.Len(t, usage.Recent, 3)
+			require.Len(t, usage.Recent, 3)
+			assert.EqualValues(t, 22, usage.Recent[2].GrossConsumed)
+			assert.EqualValues(t, 14, usage.Recent[2].Consumed)
+			assert.Equal(t, "before", usage.Recent[2].TokenName)
+			assert.True(t, usage.Recent[2].HasAdjustment)
+			assert.False(t, usage.Recent[0].HasAdjustment)
+			assert.Equal(t, CodingPlanUsageCoverage{AttributionEpoch: epoch, UnattributedRequests: 1, UnattributedConsumed: 20}, usage.Coverage)
 			assert.EqualValues(t, 51, usage.Budget.CycleConsumed)
 			assert.EqualValues(t, 10, usage.Budget.DaysTotal)
 			assert.EqualValues(t, 3, usage.Budget.DaysElapsed)
@@ -174,10 +202,19 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				if page.Rows[0].TokenId == deleted {
 					assert.EqualValues(t, 2000, page.Rows[0].UseTimeMs)
 				}
+				assert.Equal(t, usage.Recent[i], page.Rows[0])
+				if i < 2 {
+					assert.Equal(t, fmt.Sprintf("%d:%s", midnight, rows[4-i].RequestId), page.NextCursor)
+				}
 				cursor = page.NextCursor
 				assert.Equal(t, i == 2, cursor == "")
 			}
-			assert.ElementsMatch(t, []int{deleted, revoked.Id, token.Id}, got)
+			assert.Equal(t, []int{revoked.Id, deleted, token.Id}, got)
+			for _, bad := range []string{"1:", "+1:a", "1:+a", "1:a:b", "0:a", "1:" + strings.Repeat("x", 129)} {
+				page, err := ListCodingPlanScopedUsageLogs(ctx, &sub, p, 1, bad)
+				require.NoError(t, err)
+				assert.Equal(t, usage.Recent[:1], page.Rows, bad)
+			}
 			for _, tc := range []struct {
 				filter   CodingPlanUsageFilters
 				consumed int64
@@ -203,10 +240,144 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 			require.NoError(t, DB.Model(&sub).Update("status", "expired").Error)
 			personal, err = GetCodingPlanScopedUsage(ctx, &other, p)
 			require.NoError(t, err)
-			assert.EqualValues(t, 40, personal.Summary.Consumed)
+			assert.EqualValues(t, 20, personal.Summary.Consumed)
+			assert.Equal(t, usage.Coverage, personal.Coverage)
+			newCodingPlanTestSubscription(t, uid, map[string]any{"start_time": epoch})
+			after, err := GetCodingPlanScopedUsage(ctx, &other, p)
+			require.NoError(t, err)
+			assert.Equal(t, personal.Summary, after.Summary)
+			assert.Equal(t, personal.Coverage, after.Coverage)
 			expired, err := GetCodingPlanScopedUsage(ctx, &sub, p)
 			require.NoError(t, err)
 			assert.EqualValues(t, 74, expired.Summary.Consumed)
 		})
+	}
+}
+
+func TestCodingPlanScopedUsageAttributionEpoch(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			truncateTables(t)
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			const uid = 689
+			now := time.Date(2030, 3, 1, 9, 0, 0, 0, time.UTC)
+			fixCodingPlanUsageNow(t, now)
+			epoch := now.Unix() - 100
+			start := epoch - 100
+			sub := newCodingPlanTestSubscription(t, uid, map[string]any{"start_time": start, "end_time": epoch + 100})
+			other := newCodingPlanTestSubscription(t, uid, map[string]any{"start_time": epoch})
+			var rows []Log
+			for i, at := range []int64{start - 1, start, epoch - 1, epoch, epoch + 1, epoch + 2} {
+				rows = append(rows, Log{UserId: uid, Group: CodingPlanLogGroup, Type: LogTypeConsume, CreatedAt: at,
+					ModelName: "m", Quota: 10, RequestId: fmt.Sprintf("legacy-%d", i)})
+			}
+			rows[3].ModelName = "other"
+			rows[4].Other, rows[4].Quota = `{"task_billing_adjustment":true}`, 3
+			rows[5].Type, rows[5].Quota = LogTypeRefund, 8
+			require.NoError(t, LOG_DB.Create(&rows).Error)
+			p := CodingPlanUsageParams{Range: "7d"}
+			usage, err := GetCodingPlanScopedUsage(t.Context(), &sub, p)
+			require.NoError(t, err)
+			assert.Zero(t, usage.Summary)
+			assert.Equal(t, CodingPlanUsageCoverage{UnattributedRequests: 4, UnattributedConsumed: 35}, usage.Coverage)
+
+			require.NoError(t, EnsureCodingPlanLogAttributionEpoch())
+			assert.Positive(t, CodingPlanLogAttributionEpoch())
+			require.NoError(t, SetOptionRaw(codingPlanLogAttributionEpochKey, strconv.FormatInt(epoch, 10)))
+			require.NoError(t, EnsureCodingPlanLogAttributionEpoch())
+			require.Equal(t, epoch, CodingPlanLogAttributionEpoch())
+			usage, err = GetCodingPlanScopedUsage(t.Context(), &sub, p)
+			require.NoError(t, err)
+			assert.EqualValues(t, 20, usage.Summary.Consumed)
+			require.Len(t, usage.Recent, 2)
+			assert.Equal(t, CodingPlanUsageCoverage{LegacyFallback: true, AttributionEpoch: epoch, UnattributedRequests: 2, UnattributedConsumed: 15}, usage.Coverage)
+			assert.Equal(t, epoch-1, usage.Recent[0].CreatedAt)
+			assert.Equal(t, start, usage.Recent[1].CreatedAt)
+			late, err := GetCodingPlanScopedUsage(t.Context(), &other, p)
+			require.NoError(t, err)
+			assert.Zero(t, late.Summary)
+			assert.False(t, late.Coverage.LegacyFallback)
+			assert.EqualValues(t, 35, late.Coverage.UnattributedConsumed)
+
+			p.Filters.Model = "m"
+			sub.EndTime = epoch - 1
+			require.NoError(t, DB.Model(&sub).Update("end_time", sub.EndTime).Error)
+			usage, err = GetCodingPlanScopedUsage(t.Context(), &sub, p)
+			require.NoError(t, err)
+			assert.EqualValues(t, 10, usage.Summary.Consumed)
+			assert.Equal(t, CodingPlanUsageCoverage{LegacyFallback: true, AttributionEpoch: epoch, UnattributedRequests: 2, UnattributedConsumed: 15}, usage.Coverage)
+			p.Filters.SeatId, p.Filters.TokenId = 1, 2
+			empty, err := GetCodingPlanScopedUsage(t.Context(), &sub, p)
+			require.NoError(t, err)
+			assert.Zero(t, empty.Summary)
+			assert.Equal(t, CodingPlanUsageCoverage{LegacyFallback: true, AttributionEpoch: epoch}, empty.Coverage)
+			for _, value := range []string{"0", "-1", "not-a-time", "99999999999999999999999"} {
+				require.NoError(t, SetOptionRaw(codingPlanLogAttributionEpochKey, value))
+				assert.Zero(t, CodingPlanLogAttributionEpoch())
+			}
+		})
+	}
+}
+
+func TestCodingPlanScopedUsageNetByOrigin(t *testing.T) {
+	truncateTables(t)
+	now := time.Date(2030, 3, 1, 9, 0, 0, 0, time.UTC)
+	fixCodingPlanUsageNow(t, now)
+	midnight := now.Truncate(24 * time.Hour).Unix()
+	sub := newCodingPlanTestSubscription(t, 690, map[string]any{"start_time": midnight, "end_time": midnight + 86400})
+	var rows []Log
+	for i, origin := range []string{"extra", "partial", "full", "yesterday"} {
+		original := Log{UserId: sub.UserId, CodingSubscriptionId: sub.Id, Group: CodingPlanLogGroup, Type: LogTypeConsume,
+			CreatedAt: midnight + 1, Quota: 100, RequestId: origin, CodingOriginRequestId: origin, PromptTokens: 4, CompletionTokens: 2, UseTimeMs: 230}
+		if i == 3 {
+			original.CreatedAt = midnight - 1
+		}
+		change := original
+		change.CreatedAt = midnight + int64(i) + 2
+		change.RequestId += "-adjust"
+		change.Quota = []int{20, 80, 100, 50}[i]
+		if i == 0 {
+			change.Other = `{"task_billing_adjustment":true}`
+			change.PromptTokens, change.CompletionTokens = 1, 1
+		} else {
+			change.Type = LogTypeRefund
+			change.UseTimeMs = 999
+		}
+		rows = append(rows, original, change)
+	}
+	require.NoError(t, DB.Create(&rows).Error)
+	for _, tc := range []struct {
+		period            string
+		first, gross, net int64
+	}{
+		{"7d", midnight - 1, 100, 50}, {"cycle", midnight + 5, 0, -50},
+	} {
+		p := CodingPlanUsageParams{Range: tc.period}
+		usage, err := GetCodingPlanScopedUsage(t.Context(), &sub, p)
+		require.NoError(t, err)
+		require.Len(t, usage.Recent, 4)
+		assert.Equal(t, tc.first, usage.Recent[0].CreatedAt)
+		assert.EqualValues(t, 5, usage.Recent[3].PromptTokens)
+		assert.EqualValues(t, 3, usage.Recent[3].CompletionTokens)
+		assert.EqualValues(t, 230, usage.Recent[2].UseTimeMs)
+		var sum int64
+		cursor := ""
+		for i, row := range usage.Recent {
+			page, err := ListCodingPlanScopedUsageLogs(t.Context(), &sub, p, 1, cursor)
+			require.NoError(t, err)
+			require.Len(t, page.Rows, 1)
+			assert.Equal(t, row, page.Rows[0])
+			assert.True(t, row.HasAdjustment)
+			assert.Equal(t, []int64{tc.gross, 100, 100, 120}[i], row.GrossConsumed)
+			assert.Equal(t, []int64{tc.net, 0, 20, 120}[i], row.Consumed)
+			sum += row.Consumed
+			cursor = page.NextCursor
+			if i == 0 {
+				assert.Equal(t, fmt.Sprintf("%d:yesterday", midnight+5), cursor)
+			}
+		}
+		assert.Empty(t, cursor)
+		assert.Equal(t, usage.Summary.Consumed, sum)
 	}
 }

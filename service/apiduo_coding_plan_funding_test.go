@@ -729,3 +729,90 @@ func TestNewBillingSessionCodingPlanConcurrencyFailureReturnsRetryAfter(t *testi
 	require.NoError(t, json.Unmarshal(apiErr.Metadata, &metadata))
 	assert.Equal(t, "5", metadata["retry_after"])
 }
+
+func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
+	for _, when := range []string{"before-admission", "after-admission"} {
+		t.Run(when, func(t *testing.T) {
+			user, sub := setupCodingPlanFundingTest(t)
+			oldLog, enabled := model.LOG_DB, common.LogConsumeEnabled
+			model.LOG_DB, common.LogConsumeEnabled = model.DB, true
+			t.Cleanup(func() { model.LOG_DB, common.LogConsumeEnabled = oldLog, enabled })
+			require.NoError(t, model.DB.AutoMigrate(&model.Log{}, &model.Channel{}, &model.Task{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}))
+			seedChannel(t, 1)
+			key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "personal", 0, nil)
+			require.NoError(t, err)
+			require.Zero(t, key.SeatId)
+			ctx := codingPlanFundingContext()
+			ctx.Set(common.RequestIdKey, when)
+			ctx.Set(model.CodingPlanTokenContextKey, key.Id)
+			ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
+			ctx.Set(model.CodingPlanSeatContextKey, 0)
+			info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: when, TokenUnlimited: true, OriginModelName: "test-model", ForcePreConsume: true}
+			wantSeat := 0
+			if when == "before-admission" {
+				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0)
+				require.NoError(t, err)
+				require.Positive(t, change.LegacySeatId)
+				wantSeat = change.LegacySeatId
+			}
+			require.Nil(t, PreConsumeBilling(ctx, 10, info))
+			require.NotNil(t, info.Billing)
+			require.NoError(t, info.Billing.Settle(10))
+			if when == "after-admission" {
+				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0)
+				require.NoError(t, err)
+				require.Positive(t, change.LegacySeatId)
+			}
+			assert.Equal(t, wantSeat, ctx.GetInt(model.CodingPlanSeatContextKey))
+			assert.Same(t, sub, ctx.MustGet(model.CodingPlanSubscriptionContextKey))
+			assert.Equal(t, key.Id, ctx.GetInt(model.CodingPlanTokenContextKey))
+			req := model.CodingPlanAdmissionRequest{RequestId: when, UserId: user.Id, SubscriptionId: sub.Id, TokenId: key.Id, Amount: 10}
+			replay, err := model.PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			assert.Equal(t, wantSeat, replay.CodingSeatId)
+			model.RecordConsumeLog(ctx, user.Id, model.RecordConsumeLogParams{Group: model.CodingPlanLogGroup, ModelName: "test-model", Quota: 10})
+			seedChargedAccounting(t, user.Id, 1, 0, 10, 1)
+			task := makeTask(user.Id, 1, 10, 0, BillingSourceSubscription, sub.Id)
+			task.Group = model.CodingPlanLogGroup
+			task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: when}
+			require.NoError(t, model.DB.Create(task).Error)
+			RecalculateTaskQuota(t.Context(), task, 12, common.NewMessage("adjustment"))
+			require.Equal(t, 12, task.Quota)
+			require.True(t, RefundTaskQuota(t.Context(), task, "failed"))
+			var r model.CodingPlanReservation
+			require.NoError(t, model.DB.Where("request_id = ?", when).First(&r).Error)
+			assert.Equal(t, wantSeat, r.SeatId)
+			assert.Equal(t, key.Id, r.TokenId)
+			assert.Equal(t, sub.Id, r.UserSubscriptionId)
+			assert.Zero(t, r.SettledQuota)
+			var logs []model.Log
+			require.NoError(t, model.LOG_DB.Order("id").Find(&logs).Error)
+			require.Len(t, logs, 3)
+			for i, row := range logs {
+				assert.Equal(t, []int{10, 2, 12}[i], row.Quota)
+				assert.Equal(t, []int{model.LogTypeConsume, model.LogTypeConsume, model.LogTypeRefund}[i], row.Type)
+				assert.Equal(t, []int{1, 2, 2}[i], row.CodingEventKind)
+				assert.Equal(t, r.RequestId, row.CodingOriginRequestId)
+				assert.Equal(t, r.UserSubscriptionId, row.CodingSubscriptionId)
+				assert.Equal(t, r.SeatId, row.CodingSeatId)
+				assert.Equal(t, r.TokenId, row.CodingTokenId)
+			}
+
+			// 旧任务没有 reservation，退款日志仍须保留提交时订阅。
+			old := makeTask(user.Id, 1, 5, 0, BillingSourceSubscription, sub.Id)
+			old.Group = model.CodingPlanLogGroup
+			old.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: "missing"}
+			require.NoError(t, model.DB.Model(sub).Update("amount_used", 5).Error)
+			seedChargedAccounting(t, user.Id, 1, 0, 5, 1)
+			require.NoError(t, model.DB.Create(old).Error)
+			require.True(t, RefundTaskQuota(t.Context(), old, "old task"))
+			var refund model.Log
+			require.NoError(t, model.LOG_DB.Where("coding_origin_request_id = ?", "missing").First(&refund).Error)
+			assert.Equal(t, model.LogTypeRefund, refund.Type)
+			assert.Equal(t, sub.Id, refund.CodingSubscriptionId)
+			assert.Equal(t, 2, refund.CodingEventKind)
+			assert.Zero(t, refund.CodingSeatId)
+			assert.Zero(t, refund.CodingTokenId)
+		})
+	}
+}

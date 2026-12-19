@@ -735,7 +735,12 @@ deleted	6717
 #     middleware/access_token_routes.go（Team 启用 PAT scope）。
 #   - 前端新增 6 个组件/工具文件 + 7 语言 overlay 各 +74 键，上游只改既有块。
 #   - 实测合计：377 / 1452 / 19013 / 6719（较上版 blocks +5、added +67、deleted +3）。
+
+# 2026-12-20：P0-A / P0-B 评审修复，补齐预扣席位快照、PAT 权限和日志启动校验。
+#   - 预扣结果与计费会话各新增 1 个标记块，回写实际席位。非主节点新增只读列校验，
+#     原 ClickHouse 补列块迁到 model/apiduo_clickhouse_log_columns.go，主节点保留调用。
+#   - 截点初始化、资金来源与路由权限沿用已有块。合计 377 / 1454 / 19010 / 6720。
 files	377
-blocks	1452
-added	19014
+blocks	1454
+added	19010
 deleted	6720

@@ -75,7 +75,12 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 	engine.POST("/coding-plan/subscriptions/:id/reset", asTestUser(UserResetCodingPlanSubscription))
 	engine.GET("/coding-plan/subscriptions/:id/usage", asTestUser(UserGetCodingPlanSubscriptionUsage))
 	engine.GET("/coding-plan/subscriptions/:id/usage/logs", asTestUser(UserGetCodingPlanSubscriptionUsageLogs))
-	engine.GET("/coding-plan/subscriptions/:id/usage/export", asTestUser(UserGetCodingPlanSubscriptionUsageExport))
+	engine.GET("/coding-plan/subscriptions/:id/usage/export", asTestUser(func(c *gin.Context) {
+		c.Set("session_id", "coding-usage-test")
+		c.Set("auth_version", int64(1))
+		c.Set("session_version", int64(1))
+		UserGetCodingPlanSubscriptionUsageExport(c)
+	}))
 	engine.GET("/coding-plan/subscriptions/:id/seats", asTestUser(UserListCodingPlanSeats))
 	engine.POST("/coding-plan/subscriptions/:id/seats", asTestUser(UserCreateCodingPlanSeat))
 	engine.PATCH("/coding-plan/subscriptions/:id/seats/:seatId", asTestUser(UserUpdateCodingPlanSeat))

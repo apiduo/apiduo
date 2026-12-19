@@ -3,12 +3,14 @@ package controller
 import (
 	"encoding/csv"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -45,7 +47,19 @@ func scopedUsageRequest(c *gin.Context) (*model.UserSubscription, model.CodingPl
 	return sub, p
 }
 
+// 汇总包含未使用 Key 的名称、前缀和状态，需同时有 Key 读取权限。
+func authorizeCodingUsageKeys(c *gin.Context) bool {
+	if !c.GetBool("use_access_token") || service.AccessTokenScopeGranted(c.GetStringSlice("access_token_scopes"), "api_key:read") {
+		return true
+	}
+	common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("The access token lacks the required permission: {{scope}}", map[string]any{"scope": "api_key:read"}), gin.H{"code": "ACCESS_TOKEN_SCOPE_DENIED"})
+	return false
+}
+
 func UserGetCodingPlanSubscriptionUsage(c *gin.Context) {
+	if !authorizeCodingUsageKeys(c) {
+		return
+	}
 	sub, params := scopedUsageRequest(c)
 	if sub == nil {
 		return
@@ -76,6 +90,9 @@ func UserGetCodingPlanSubscriptionUsageLogs(c *gin.Context) {
 }
 
 func UserGetCodingPlanSubscriptionUsageExport(c *gin.Context) {
+	if _, ok := requireBrowserSession(c); !ok {
+		return
+	}
 	sub, params := scopedUsageRequest(c)
 	if sub == nil {
 		return
@@ -95,12 +112,13 @@ func UserGetCodingPlanSubscriptionUsageExport(c *gin.Context) {
 	}
 	zone := time.FixedZone("", params.TzOffsetMinutes*60)
 	var content strings.Builder
-	content.WriteString("\ufeff时间,席位,令牌,模型,输入Token,输出Token,净消耗额度,耗时ms\n")
+	content.WriteString("\ufeff时间,席位,令牌,模型,输入Token,输出Token,原始提交额度,净消耗额度,耗时ms\n")
 	writer := csv.NewWriter(&content)
 	for _, r := range page.Rows {
 		if err := writer.Write([]string{
 			time.Unix(r.CreatedAt, 0).In(zone).Format(time.DateTime), r.SeatName, r.TokenName, r.Model,
-			strconv.FormatInt(r.PromptTokens, 10), strconv.FormatInt(r.CompletionTokens, 10), strconv.FormatInt(r.Consumed, 10), strconv.FormatInt(r.UseTimeMs, 10),
+			strconv.FormatInt(r.PromptTokens, 10), strconv.FormatInt(r.CompletionTokens, 10),
+			strconv.FormatInt(r.GrossConsumed, 10), strconv.FormatInt(r.Consumed, 10), strconv.FormatInt(r.UseTimeMs, 10),
 		}); err != nil {
 			common.ApiError(c, err)
 			return
