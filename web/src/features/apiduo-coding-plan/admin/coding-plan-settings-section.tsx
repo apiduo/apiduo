@@ -1687,6 +1687,47 @@ export function CodingPlanSettingsSection() {
                 )}
               </p>
 
+              <div className='space-y-4 rounded-lg border p-3'>
+                <div className='space-y-0.5'>
+                  <Label className='text-sm'>{t('Team')}</Label>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.'
+                    )}
+                  </p>
+                </div>
+                <div className='grid gap-4 sm:grid-cols-3'>
+                  <NumberField
+                    id='coding-plan-team-seats'
+                    label={t('Team group count')}
+                    value={draft.teamSeats}
+                    errors={fieldErrors('teamSeats')}
+                    onChange={(value) => patchDraft({ teamSeats: value })}
+                  />
+                  <NumberField
+                    id='coding-plan-seat-token-limit'
+                    label={t('Per-group key limit')}
+                    value={draft.seatTokenLimit}
+                    errors={fieldErrors('seatTokenLimit')}
+                    onChange={(value) => patchDraft({ seatTokenLimit: value })}
+                  />
+                  <NumberField
+                    id='coding-plan-seat-concurrency-limit'
+                    label={t('Default per-group concurrency limit')}
+                    value={draft.seatConcurrencyLimit}
+                    errors={fieldErrors('seatConcurrencyLimit')}
+                    onChange={(value) =>
+                      patchDraft({ seatConcurrencyLimit: value })
+                    }
+                  />
+                </div>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.'
+                  )}
+                </p>
+              </div>
+
               <div className='flex flex-wrap items-center gap-2 border-t pt-4'>
                 <Button
                   type='button'

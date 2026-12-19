@@ -64,6 +64,7 @@ function plan(overrides: Partial<CodingPlanView> = {}): CodingPlanView {
     coding_token_limit: 4,
     coding_team_seats: 0,
     coding_seat_token_limit: 0,
+    coding_seat_concurrency_limit: 0,
     coding_rpm_limit: 0,
     coding_version: 'v1',
     allow_balance_pay: true,
@@ -134,6 +135,9 @@ describe('coding plan draft helpers', () => {
       coding_reset_limit: 0,
       coding_concurrency_limit: 4,
       coding_token_limit: 4,
+      coding_team_seats: 0,
+      coding_seat_token_limit: 0,
+      coding_seat_concurrency_limit: 0,
       coding_rpm_limit: 0,
       allow_balance_pay: true,
       stripe_price_id: '',
@@ -648,7 +652,7 @@ it('ignores cleared custom seconds when switching back to a monthly plan', () =>
   )
 })
 
-it('clears team settings only while Coding is disabled, including a toggle back before save', () => {
+it('keeps team settings in the payload while Coding stays enabled, including a toggle back before save', () => {
   const base = draftFromPlan(
     plan({
       coding_team_seats: 4,
@@ -668,8 +672,128 @@ it('clears team settings only while Coding is disabled, including a toggle back 
     { ...disabled, codingEnabled: true },
   ]) {
     const payload = buildUpdatePayload(draft)
-    expect(payload).not.toHaveProperty('coding_team_seats')
-    expect(payload).not.toHaveProperty('coding_seat_token_limit')
-    expect(payload).not.toHaveProperty('coding_seat_concurrency_limit')
+    expect(payload).toMatchObject({
+      coding_team_seats: 4,
+      coding_seat_token_limit: 3,
+      coding_seat_concurrency_limit: 2,
+    })
   }
+})
+
+it('reads team fields and emits them in the update payload', () => {
+  const draft = draftFromPlan(
+    plan({
+      coding_team_seats: 10,
+      coding_seat_token_limit: 3,
+      coding_seat_concurrency_limit: 2,
+      coding_concurrency_limit: 4,
+      coding_token_limit: 30,
+    })
+  )
+  expect(draft.teamSeats).toBe('10')
+  expect(draft.seatTokenLimit).toBe('3')
+  expect(draft.seatConcurrencyLimit).toBe('2')
+  expect(validateCodingPlanDraft(draft)).toEqual([])
+  expect(buildUpdatePayload(draft)).toMatchObject({
+    coding_team_seats: 10,
+    coding_seat_token_limit: 3,
+    coding_seat_concurrency_limit: 2,
+    coding_token_limit: 30,
+  })
+  // Team 值从有到无：清成 0 仍会随 payload 提交（后端据此把套餐改回个人版）。
+  expect(
+    buildUpdatePayload({ ...draft, teamSeats: '0', seatConcurrencyLimit: '0' })
+  ).toMatchObject({
+    coding_team_seats: 0,
+    coding_seat_concurrency_limit: 0,
+  })
+})
+
+it('treats whitespace and leading zeros in team fields as not dirty', () => {
+  const base = draftFromPlan(
+    plan({ coding_team_seats: 10, coding_seat_token_limit: 3 })
+  )
+  const edited = {
+    ...base,
+    teamSeats: ' 010 ',
+    seatTokenLimit: '3 ',
+    seatConcurrencyLimit: ' 0 ',
+  }
+  expect(serializeDraft(edited)).toBe(serializeDraft(base))
+})
+
+it('validates team and per-group limits like the backend', () => {
+  const base = draftFromPlan(
+    plan({
+      coding_team_seats: 10,
+      coding_seat_token_limit: 3,
+      coding_token_limit: 30,
+    })
+  )
+  expect(validateCodingPlanDraft({ ...base, teamSeats: '1' })).toContain(
+    'Coding Plan team seats must be 0 or between 2 and 100'
+  )
+  expect(validateCodingPlanDraft({ ...base, teamSeats: '101' })).toContain(
+    'Coding Plan team seats must be 0 or between 2 and 100'
+  )
+  expect(validateCodingPlanDraft({ ...base, teamSeats: '2' })).toEqual([])
+  expect(
+    validateCodingPlanDraft({ ...base, teamSeats: '100', tokenLimit: '100' })
+  ).toEqual([])
+  expect(validateCodingPlanDraft({ ...base, teamSeats: '2.5' })).toContain(
+    'Enter a whole number'
+  )
+  expect(
+    validateCodingPlanDraft({ ...base, seatTokenLimit: '1001' })
+  ).toContain('Coding Plan seat token limit must be between 0 and 1000')
+  expect(validateCodingPlanDraft({ ...base, seatTokenLimit: '-1' })).toContain(
+    'Coding Plan seat token limit must be between 0 and 1000'
+  )
+  expect(
+    validateCodingPlanDraft({ ...base, seatConcurrencyLimit: '1001' })
+  ).toContain('Coding Plan seat concurrency limit must be between 0 and 1000')
+  // 席位并发上限需要团队分组，且不能超过订阅并发上限。
+  expect(
+    validateCodingPlanDraft({
+      ...base,
+      teamSeats: '0',
+      seatConcurrencyLimit: '2',
+    })
+  ).toContain('Coding Plan seat concurrency limit requires team seats')
+  expect(
+    validateCodingPlanDraft({ ...base, seatConcurrencyLimit: '5' })
+  ).toContain(
+    'Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit'
+  )
+  expect(
+    validateCodingPlanDraft({ ...base, seatConcurrencyLimit: '4' })
+  ).toEqual([])
+  // Key 总数上限不能低于团队分组数或每组 Key 上限。
+  expect(validateCodingPlanDraft({ ...base, tokenLimit: '4' })).toContain(
+    'Coding Plan token limit cannot be lower than team seats or the seat token limit'
+  )
+  expect(
+    validateCodingPlanDraft({
+      ...base,
+      teamSeats: '0',
+      seatTokenLimit: '5',
+      tokenLimit: '4',
+    })
+  ).toContain(
+    'Coding Plan token limit cannot be lower than team seats or the seat token limit'
+  )
+  // 关闭 Coding 时清零三项（既有行为）且不再校验 Team 字段。
+  const disabled = {
+    ...base,
+    enabled: false,
+    codingEnabled: false,
+    teamSeats: '1',
+    seatTokenLimit: '9',
+  }
+  expect(validateCodingPlanDraft(disabled)).toEqual([])
+  expect(buildUpdatePayload(disabled)).toMatchObject({
+    coding_team_seats: 0,
+    coding_seat_token_limit: 0,
+    coding_seat_concurrency_limit: 0,
+  })
 })

@@ -83,6 +83,9 @@ export type CodingPlanDraft = {
   resetLimit: string
   concurrencyLimit: string
   tokenLimit: string
+  teamSeats: string
+  seatTokenLimit: string
+  seatConcurrencyLimit: string
   rpmLimit: string
   allowBalancePay: boolean
   stripePriceId: string
@@ -120,6 +123,9 @@ export function draftFromPlan(plan: CodingPlanView): CodingPlanDraft {
     resetLimit: String(plan.coding_reset_limit ?? 0),
     concurrencyLimit: String(plan.coding_concurrency_limit),
     tokenLimit: String(plan.coding_token_limit),
+    teamSeats: String(plan.coding_team_seats ?? 0),
+    seatTokenLimit: String(plan.coding_seat_token_limit ?? 0),
+    seatConcurrencyLimit: String(plan.coding_seat_concurrency_limit ?? 0),
     rpmLimit: String(plan.coding_rpm_limit ?? 0),
     allowBalancePay: plan.allow_balance_pay ?? true,
     stripePriceId: plan.stripe_price_id ?? '',
@@ -230,6 +236,9 @@ export function serializeDraft(draft: CodingPlanDraft): string {
     resetLimit: numberSignature(draft.resetLimit),
     concurrencyLimit: numberSignature(draft.concurrencyLimit),
     tokenLimit: numberSignature(draft.tokenLimit),
+    teamSeats: numberSignature(draft.teamSeats),
+    seatTokenLimit: numberSignature(draft.seatTokenLimit),
+    seatConcurrencyLimit: numberSignature(draft.seatConcurrencyLimit),
     rpmLimit: numberSignature(draft.rpmLimit),
     maxPurchasePerUser: numberSignature(draft.maxPurchasePerUser),
     durationValue: numberSignature(
@@ -263,11 +272,19 @@ export function buildUpdatePayload(
     enabled: draft.enabled,
     sort_order: draftNumber(draft.sortOrder),
     coding_enabled: draft.codingEnabled,
-    ...(draft.codingEnabled === false && {
-      coding_team_seats: 0,
-      coding_seat_token_limit: 0,
-      coding_seat_concurrency_limit: 0,
-    }),
+    ...(draft.codingEnabled === false
+      ? {
+          coding_team_seats: 0,
+          coding_seat_token_limit: 0,
+          coding_seat_concurrency_limit: 0,
+        }
+      : {
+          coding_team_seats: draftNumber(draft.teamSeats),
+          coding_seat_token_limit: draftNumber(draft.seatTokenLimit),
+          coding_seat_concurrency_limit: draftNumber(
+            draft.seatConcurrencyLimit
+          ),
+        }),
     coding_model_prefixes: parseModelPrefixes(draft.prefixesText),
     coding_window_5h_quota: parseQuotaFromDollars(
       draftNumber(draft.window5hQuota)
@@ -312,6 +329,9 @@ export type CodingPlanDraftField =
   | 'prefixes'
   | 'concurrencyLimit'
   | 'tokenLimit'
+  | 'teamSeats'
+  | 'seatTokenLimit'
+  | 'seatConcurrencyLimit'
   | 'rpmLimit'
   | 'sortOrder'
 
@@ -506,6 +526,70 @@ export function validateCodingPlanDraftFields(
     if (tokens <= 0) add('tokenLimit', 'Token limit must be at least 1')
     else if (!Number.isInteger(tokens)) {
       add('tokenLimit', 'Enter a whole number')
+    }
+  }
+  const teamSeats = readNumber('teamSeats', draft.teamSeats)
+  if (teamSeats !== null) {
+    if (!Number.isInteger(teamSeats)) {
+      add('teamSeats', 'Enter a whole number')
+    } else if (teamSeats !== 0 && (teamSeats < 2 || teamSeats > 100)) {
+      add('teamSeats', 'Coding Plan team seats must be 0 or between 2 and 100')
+    }
+  }
+  const seatTokens = readNumber('seatTokenLimit', draft.seatTokenLimit)
+  if (seatTokens !== null) {
+    if (!Number.isInteger(seatTokens)) {
+      add('seatTokenLimit', 'Enter a whole number')
+    } else if (seatTokens < 0 || seatTokens > 1000) {
+      add(
+        'seatTokenLimit',
+        'Coding Plan seat token limit must be between 0 and 1000'
+      )
+    }
+  }
+  const seatConcurrency = readNumber(
+    'seatConcurrencyLimit',
+    draft.seatConcurrencyLimit
+  )
+  if (seatConcurrency !== null) {
+    if (!Number.isInteger(seatConcurrency)) {
+      add('seatConcurrencyLimit', 'Enter a whole number')
+    } else if (seatConcurrency < 0 || seatConcurrency > 1000) {
+      add(
+        'seatConcurrencyLimit',
+        'Coding Plan seat concurrency limit must be between 0 and 1000'
+      )
+    } else if (seatConcurrency > 0 && teamSeats === 0) {
+      add(
+        'seatConcurrencyLimit',
+        'Coding Plan seat concurrency limit requires team seats'
+      )
+    } else if (
+      seatConcurrency > 0 &&
+      concurrency !== null &&
+      concurrency > 0 &&
+      seatConcurrency > concurrency
+    ) {
+      add(
+        'seatConcurrencyLimit',
+        'Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit'
+      )
+    }
+  }
+  if (
+    tokens !== null &&
+    Number.isInteger(tokens) &&
+    tokens > 0 &&
+    teamSeats !== null &&
+    Number.isInteger(teamSeats) &&
+    seatTokens !== null &&
+    Number.isInteger(seatTokens)
+  ) {
+    if (tokens < Math.max(teamSeats, seatTokens)) {
+      add(
+        'tokenLimit',
+        'Coding Plan token limit cannot be lower than team seats or the seat token limit'
+      )
     }
   }
   const rpm = readNumber('rpmLimit', draft.rpmLimit)

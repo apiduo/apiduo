@@ -1459,6 +1459,11 @@
     "Could not load model prices.": "Impossible de charger les tarifs des modèles.",
     "Effective multiplier": "Multiplicateur appliqué",
     "Lowest available price per model": "Meilleur tarif disponible par modèle",
-    "Refresh failed. Showing saved prices.": "Échec de l’actualisation. Les derniers tarifs connus sont affichés."
+    "Refresh failed. Showing saved prices.": "Échec de l’actualisation. Les derniers tarifs connus sont affichés.",
+    "Team group count": "Nombre de groupes d'équipe",
+    "Per-group key limit": "Limite de clés par groupe",
+    "Default per-group concurrency limit": "Limite de concurrence par groupe par défaut",
+    "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Définissez le nombre de groupes d'équipe sur 0 pour une offre individuelle ou de 2 à 100 pour une offre d'équipe. Les modifications ne s'appliquent qu'aux nouveaux achats.",
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "La limite de clés par groupe et la limite de concurrence par groupe par défaut s'appliquent à chaque groupe ; 0 signifie aucune limite distincte. La limite de concurrence par groupe par défaut nécessite des groupes d'équipe et ne peut pas dépasser la limite de concurrence de l'abonnement."
   }
 }

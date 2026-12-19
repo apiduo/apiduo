@@ -1511,6 +1511,11 @@
     "Could not load model prices.": "无法加载模型价格。",
     "Effective multiplier": "有效倍率",
     "Lowest available price per model": "各模型按可用分组最低价展示",
-    "Refresh failed. Showing saved prices.": "刷新失败，当前显示上次加载的价格。"
+    "Refresh failed. Showing saved prices.": "刷新失败，当前显示上次加载的价格。",
+    "Team group count": "团队分组数",
+    "Per-group key limit": "每组 Key 上限",
+    "Default per-group concurrency limit": "每组默认并发上限",
+    "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "个人套餐请将团队分组数设为 0，Team 套餐为 2 到 100。修改仅对新购买生效。",
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每组 Key 上限与每组默认并发上限作用于每个分组，0 表示不单独限制。每组默认并发上限需启用团队分组，且不能超过订阅并发上限。"
   }
 }

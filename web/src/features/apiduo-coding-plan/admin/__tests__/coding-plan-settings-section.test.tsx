@@ -309,6 +309,9 @@ describe('CodingPlanSettingsSection', () => {
         coding_reset_limit: 0,
         coding_concurrency_limit: 4,
         coding_token_limit: 4,
+        coding_team_seats: 0,
+        coding_seat_token_limit: 0,
+        coding_seat_concurrency_limit: 0,
         coding_rpm_limit: 0,
         allow_balance_pay: true,
         stripe_price_id: '',
@@ -1510,4 +1513,169 @@ describe('Token Plan invite settings', () => {
     expect(voidInviteReward).toHaveBeenCalledWith(1)
     expect(await screen.findByText('No invite rewards yet.')).toBeVisible()
   })
+})
+
+it('shows and saves team group and per-group limits', async () => {
+  const user = userEvent.setup()
+  const plan = makePlan({
+    coding_team_seats: 10,
+    coding_seat_token_limit: 3,
+    coding_seat_concurrency_limit: 2,
+    coding_concurrency_limit: 4,
+    coding_token_limit: 30,
+  })
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+    makePlan({
+      coding_team_seats: 20,
+      coding_seat_token_limit: 4,
+      coding_seat_concurrency_limit: 3,
+      coding_concurrency_limit: 4,
+      coding_token_limit: 30,
+    })
+  )
+  renderSection(makePayload({ plans: [plan] }))
+
+  const teamSeats = await screen.findByLabelText('Team group count')
+  const seatTokens = screen.getByLabelText('Per-group key limit')
+  const seatConcurrency = screen.getByLabelText(
+    'Default per-group concurrency limit'
+  )
+  expect(teamSeats).toHaveValue('10')
+  expect(seatTokens).toHaveValue('3')
+  expect(seatConcurrency).toHaveValue('2')
+  expect(
+    screen.getByText(
+      'Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.'
+    )
+  ).toBeInTheDocument()
+
+  await user.clear(teamSeats)
+  await user.type(teamSeats, '20')
+  await user.clear(seatTokens)
+  await user.type(seatTokens, '4')
+  await user.clear(seatConcurrency)
+  await user.type(seatConcurrency, '3')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+  await waitFor(() =>
+    expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        coding_team_seats: 20,
+        coding_seat_token_limit: 4,
+        coding_seat_concurrency_limit: 3,
+        coding_token_limit: 30,
+      })
+    )
+  )
+})
+
+it('blocks invalid team group count and per-group limits inline', async () => {
+  const user = userEvent.setup()
+  renderSection(
+    makePayload({
+      plans: [
+        makePlan({
+          coding_team_seats: 10,
+          coding_seat_token_limit: 3,
+          coding_seat_concurrency_limit: 2,
+          coding_concurrency_limit: 4,
+          coding_token_limit: 30,
+        }),
+      ],
+    })
+  )
+
+  const teamSeats = await screen.findByLabelText('Team group count')
+  const seatTokens = screen.getByLabelText('Per-group key limit')
+  const seatConcurrency = screen.getByLabelText(
+    'Default per-group concurrency limit'
+  )
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+
+  await user.clear(teamSeats)
+  await user.type(teamSeats, '1')
+  expect(teamSeats).toHaveAttribute('aria-invalid', 'true')
+  expect(
+    screen.getByText('Coding Plan team seats must be 0 or between 2 and 100')
+  ).toHaveAttribute('role', 'alert')
+  expect(save).toBeDisabled()
+  await user.clear(teamSeats)
+  await user.type(teamSeats, '10')
+  expect(teamSeats).toHaveAttribute('aria-invalid', 'false')
+
+  await user.clear(seatTokens)
+  await user.type(seatTokens, '1001')
+  expect(seatTokens).toHaveAttribute('aria-invalid', 'true')
+  expect(
+    screen.getByText('Coding Plan seat token limit must be between 0 and 1000')
+  ).toHaveAttribute('role', 'alert')
+  await user.clear(seatTokens)
+  await user.type(seatTokens, '3')
+
+  // 超过订阅并发上限（4）与未启用团队分组两种拒绝。
+  await user.clear(seatConcurrency)
+  await user.type(seatConcurrency, '5')
+  expect(seatConcurrency).toHaveAttribute('aria-invalid', 'true')
+  expect(
+    screen.getByText(
+      'Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit'
+    )
+  ).toHaveAttribute('role', 'alert')
+  expect(save).toBeDisabled()
+
+  await user.clear(teamSeats)
+  await user.type(teamSeats, '0')
+  await user.clear(seatConcurrency)
+  await user.type(seatConcurrency, '2')
+  expect(seatConcurrency).toHaveAttribute('aria-invalid', 'true')
+  expect(
+    screen.getByText('Coding Plan seat concurrency limit requires team seats')
+  ).toHaveAttribute('role', 'alert')
+  expect(save).toBeDisabled()
+  expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
+})
+
+it('can turn a team plan back into an individual plan', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
+    makePlan({
+      coding_team_seats: 0,
+      coding_seat_token_limit: 0,
+      coding_seat_concurrency_limit: 0,
+    })
+  )
+  renderSection(
+    makePayload({
+      plans: [
+        makePlan({
+          coding_team_seats: 10,
+          coding_seat_token_limit: 3,
+          coding_seat_concurrency_limit: 2,
+          coding_token_limit: 30,
+        }),
+      ],
+    })
+  )
+
+  const teamSeats = await screen.findByLabelText('Team group count')
+  const seatConcurrency = screen.getByLabelText(
+    'Default per-group concurrency limit'
+  )
+  await user.clear(teamSeats)
+  await user.type(teamSeats, '0')
+  await user.clear(seatConcurrency)
+  await user.type(seatConcurrency, '0')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+  await waitFor(() =>
+    expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        coding_team_seats: 0,
+        coding_seat_concurrency_limit: 0,
+        coding_seat_token_limit: 3,
+      })
+    )
+  )
 })

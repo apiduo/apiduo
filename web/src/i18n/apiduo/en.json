@@ -1452,6 +1452,11 @@
     "Could not load model prices.": "Could not load model prices.",
     "Effective multiplier": "Effective multiplier",
     "Lowest available price per model": "Lowest available price per model",
-    "Refresh failed. Showing saved prices.": "Refresh failed. Showing saved prices."
+    "Refresh failed. Showing saved prices.": "Refresh failed. Showing saved prices.",
+    "Team group count": "Team group count",
+    "Per-group key limit": "Per-group key limit",
+    "Default per-group concurrency limit": "Default per-group concurrency limit",
+    "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.",
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit."
   }
 }

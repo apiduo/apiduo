@@ -1460,6 +1460,11 @@
     "Could not load model prices.": "Не удалось загрузить цены моделей.",
     "Effective multiplier": "Итоговый множитель",
     "Lowest available price per model": "Минимальная доступная цена для каждой модели",
-    "Refresh failed. Showing saved prices.": "Не удалось обновить цены. Показаны предыдущие значения."
+    "Refresh failed. Showing saved prices.": "Не удалось обновить цены. Показаны предыдущие значения.",
+    "Team group count": "Количество групп команды",
+    "Per-group key limit": "Лимит ключей на группу",
+    "Default per-group concurrency limit": "Лимит параллельных запросов на группу по умолчанию",
+    "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Укажите 0 для индивидуального тарифа или от 2 до 100 для командного тарифа. Изменения применяются только к новым покупкам.",
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Лимит ключей на группу и лимит параллельных запросов на группу по умолчанию действуют для каждой группы; 0 означает отсутствие отдельного ограничения. Лимит параллельных запросов на группу по умолчанию требует наличия групп команды и не может превышать лимит параллельных запросов подписки."
   }
 }
