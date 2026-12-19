@@ -48,6 +48,24 @@ describe('model contract API', () => {
     expect(await saveModelContract(7, update)).toEqual(view)
     expect(put).toHaveBeenCalledWith(`${base}/7`, update)
   })
+  it('requests a selected operation while preserving a different saved override and diagnostics', async () => {
+    const selected = {
+      ...view,
+      selected_operation: 'audio.speech',
+      override_operation: 'images.generate',
+      can_save_independently: false,
+      diagnostics: [
+        { code: 'LIMIT', severity: 'warn', message: 'Check the limit.' },
+      ],
+    }
+    const get = vi
+      .spyOn(api, 'get')
+      .mockResolvedValueOnce({ data: { success: true, data: selected } })
+    expect(await getModelContract(7, 'audio.speech')).toEqual(selected)
+    expect(get).toHaveBeenCalledWith(base, {
+      params: { model_id: 7, operation: 'audio.speech' },
+    })
+  })
   it('preserves a successful preview response with validation issues', async () => {
     const result = {
       valid: false,

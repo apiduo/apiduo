@@ -1,0 +1,89 @@
+{
+  "id": "chat.completions@1",
+  "operation": "chat.completions",
+  "version": 1,
+  "title": "Chat completions",
+  "description": "Generate a response from an ordered conversation.",
+  "endpoint_types": ["openai"],
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "execution": "sync",
+  "model_selector": "body",
+  "response_kind": "chat",
+  "required": ["model", "messages"],
+  "params": {
+    "model": {
+      "type": "string",
+      "note": "Model name from the catalog."
+    },
+    "messages": {
+      "type": "array",
+      "item_type": "object",
+      "min_items": 1,
+      "note": "Ordered chat messages with role and content.",
+      "example": [
+        {
+          "role": "user",
+          "content": "Say hello."
+        }
+      ]
+    },
+    "max_tokens": {
+      "type": "integer",
+      "min": 1,
+      "max": 1073741823,
+      "note": "Output token limit for the legacy chat shape."
+    },
+    "max_completion_tokens": {
+      "type": "integer",
+      "min": 1,
+      "max": 1073741823,
+      "note": "Completion token limit including reasoning tokens."
+    },
+    "temperature": {
+      "type": "number",
+      "note": "Sampling temperature when supported."
+    },
+    "top_p": {
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "note": "Nucleus sampling probability when supported."
+    },
+    "stream": {
+      "type": "boolean",
+      "note": "Request a streaming response."
+    },
+    "tools": {
+      "type": "array",
+      "item_type": "object",
+      "min_items": 1,
+      "note": "Function tools available to the model."
+    },
+    "reasoning_effort": {
+      "type": "string",
+      "enum": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "note": "Reasoning effort level supported by this model."
+    },
+    "response_format": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "required": true,
+          "enum": ["json_object"],
+          "note": "Request JSON object output."
+        }
+      },
+      "note": "JSON object mode when supported."
+    }
+  }
+}

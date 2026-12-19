@@ -24,20 +24,21 @@ type AsyncOperation struct {
 }
 
 type Template struct {
-	ID             string               `json:"id"`
-	Operation      string               `json:"operation"`
-	Version        int                  `json:"version"`
-	Title          string               `json:"title"`
-	Description    string               `json:"description"`
-	EndpointTypes  []string             `json:"endpoint_types"`
-	Method         string               `json:"method"`
-	Path           string               `json:"path"`
-	Execution      string               `json:"execution"`
-	AsyncOperation *AsyncOperation      `json:"async_operation,omitempty"`
-	ModelSelector  string               `json:"model_selector"`
-	ResponseKind   string               `json:"response_kind"`
-	Required       []string             `json:"required"`
-	Params         map[string]ParamSpec `json:"params"`
+	ID              string               `json:"id"`
+	Operation       string               `json:"operation"`
+	Version         int                  `json:"version"`
+	Title           string               `json:"title"`
+	Description     string               `json:"description"`
+	EndpointTypes   []string             `json:"endpoint_types"`
+	Method          string               `json:"method"`
+	Path            string               `json:"path"`
+	Execution       string               `json:"execution"`
+	AsyncOperation  *AsyncOperation      `json:"async_operation,omitempty"`
+	StreamOperation *Route               `json:"stream_operation,omitempty"`
+	ModelSelector   string               `json:"model_selector"`
+	ResponseKind    string               `json:"response_kind"`
+	Required        []string             `json:"required"`
+	Params          map[string]ParamSpec `json:"params"`
 }
 
 //go:embed templates/*.json
@@ -53,7 +54,58 @@ func SplitTemplateID(id string) (string, int, bool) {
 	return op, n, true
 }
 
-// Registration order also determines precedence when more than one endpoint matches.
+var operationOrder = []string{
+	"images.generate", "video.ark.create", "audio.speech", "tools.search", "tools.fetch",
+	"embeddings.create", "rerank", "messages.create", "gemini.generate", "responses.create", "chat.completions",
+}
+
+func CompareOperations(a, b string) int {
+	return slices.Index(operationOrder, a) - slices.Index(operationOrder, b)
+}
+
+func compareTemplates(a, b Template) int {
+	if rank := CompareOperations(a.Operation, b.Operation); rank != 0 {
+		return rank
+	}
+	return a.Version - b.Version
+}
+
+func (tpl Template) validSelector() bool {
+	model, present := tpl.Params["model"]
+	required := slices.Contains(tpl.Required, "model")
+	switch tpl.ModelSelector {
+	case "body":
+		return model.Type == "string" && required && !strings.ContainsAny(tpl.Path, "{}") && tpl.StreamOperation == nil
+	case "none":
+		return !present && !required && !strings.ContainsAny(tpl.Path, "{}") && tpl.StreamOperation == nil
+	case "path":
+		if tpl.Operation != "gemini.generate" || present || required || tpl.Execution != "sync" || !validModelPath(tpl.Path) {
+			return false
+		}
+		route := tpl.StreamOperation
+		return route == nil || route.Method != "" && validModelPath(route.Path)
+	}
+	return false
+}
+
+func validModelPath(path string) bool {
+	before, after, ok := strings.Cut(path, "{model}")
+	return ok && strings.HasSuffix(before, "/") && !strings.ContainsAny(before+after, "{}") &&
+		(after == "" || strings.ContainsAny(after[:1], ":/?"))
+}
+
+func validateRegistration(tpl Template) {
+	if !slices.Contains(operationOrder, tpl.Operation) {
+		panic("unregistered operation: " + tpl.Operation)
+	}
+	if tpl.Path == "" || tpl.Method == "" || tpl.EndpointTypes == nil || tpl.Title == "" || tpl.ResponseKind == "" || !tpl.validSelector() {
+		panic("invalid template: " + tpl.ID)
+	}
+	if _, issues := Resolve(tpl, Delta{}); len(issues) > 0 {
+		panic(fmt.Sprintf("%s: %v", tpl.ID, issues))
+	}
+}
+
 func loadTemplates() []Template {
 	names, err := files.ReadDir("templates")
 	if err != nil {
@@ -73,19 +125,10 @@ func loadTemplates() []Template {
 		if !ok || op != tpl.Operation || version != tpl.Version || tpl.ID+".json" != f.Name() {
 			panic("invalid template ID: " + f.Name())
 		}
-		if tpl.Path == "" || tpl.Method == "" || tpl.EndpointTypes == nil || tpl.Title == "" || tpl.ResponseKind == "" ||
-			(tpl.ModelSelector != "body" && tpl.ModelSelector != "none") || (tpl.ModelSelector == "body") != slices.Contains(tpl.Required, "model") {
-			panic("invalid template: " + f.Name())
-		}
-		if _, issues := Resolve(tpl, Delta{}); len(issues) > 0 {
-			panic(fmt.Sprintf("%s: %v", tpl.ID, issues))
-		}
+		validateRegistration(tpl)
 		templates = append(templates, tpl)
 	}
-	order := []string{"images.generate", "video.ark.create", "audio.speech", "tools.search"}
-	slices.SortStableFunc(templates, func(a, b Template) int {
-		return slices.Index(order, a.Operation) - slices.Index(order, b.Operation)
-	})
+	slices.SortStableFunc(templates, compareTemplates)
 	return templates
 }
 
@@ -102,6 +145,9 @@ var (
 // this package (for example an images.generate@2 upgrade). The returned function
 // restores the previous set. Production code never calls it.
 func WithExtraTemplatesForTest(templates ...Template) func() {
+	for _, tpl := range templates {
+		validateRegistration(tpl)
+	}
 	extraTemplatesMu.Lock()
 	prev := extraTemplates
 	extraTemplates = append(slices.Clone(prev), templates...)
@@ -121,14 +167,8 @@ func allTemplates() []Template {
 	if len(extra) == 0 {
 		return base
 	}
-	order := []string{"images.generate", "video.ark.create", "audio.speech", "tools.search"}
 	out := append(slices.Clone(base), extra...)
-	slices.SortStableFunc(out, func(a, b Template) int {
-		if rank := slices.Index(order, a.Operation) - slices.Index(order, b.Operation); rank != 0 {
-			return rank
-		}
-		return a.Version - b.Version
-	})
+	slices.SortStableFunc(out, compareTemplates)
 	return out
 }
 
@@ -165,14 +205,23 @@ func (tpl Template) MatchingEndpoint(types []string) string {
 	return ""
 }
 
-func DeriveTemplate(endpointTypes []string) (Template, bool) {
-	for _, tpl := range allTemplates() {
-		if tpl.MatchingEndpoint(endpointTypes) == "" {
+func DeriveTemplates(endpointTypes []string) []Template {
+	var out []Template
+	templates := allTemplates()
+	for i, tpl := range templates {
+		if i+1 < len(templates) && templates[i+1].Operation == tpl.Operation {
 			continue
 		}
-		if latest, _ := LatestForOperation(tpl.Operation); latest.ID == tpl.ID {
-			return tpl, true
+		if tpl.MatchingEndpoint(endpointTypes) != "" {
+			out = append(out, tpl)
 		}
+	}
+	return out
+}
+
+func DeriveTemplate(endpointTypes []string) (Template, bool) {
+	if templates := DeriveTemplates(endpointTypes); len(templates) > 0 {
+		return templates[0], true
 	}
 	return Template{}, false
 }

@@ -19,17 +19,20 @@ type Issue struct {
 func (i Issue) Error() string { return i.Field + ": " + i.Message }
 
 type ParamSpec struct {
-	Type        string   `json:"type,omitempty"`
-	ItemType    string   `json:"item_type,omitempty"`
-	Enum        []any    `json:"enum,omitempty"`
-	Min         *float64 `json:"min,omitempty"`
-	Max         *float64 `json:"max,omitempty"`
-	MaxChars    *int     `json:"max_chars,omitempty"`
-	MaxItems    *int     `json:"max_items,omitempty"`
-	Default     any      `json:"default,omitempty"`
-	Required    bool     `json:"required,omitempty"`
-	Note        string   `json:"note,omitempty"`
-	Example     any      `json:"example,omitempty"`
+	Type        string               `json:"type,omitempty"`
+	ItemType    string               `json:"item_type,omitempty"`
+	Enum        []any                `json:"enum,omitempty"`
+	Min         *float64             `json:"min,omitempty"`
+	Max         *float64             `json:"max,omitempty"`
+	MinChars    *int                 `json:"min_chars,omitempty"`
+	MinItems    *int                 `json:"min_items,omitempty"`
+	Properties  map[string]ParamSpec `json:"properties,omitempty"`
+	MaxChars    *int                 `json:"max_chars,omitempty"`
+	MaxItems    *int                 `json:"max_items,omitempty"`
+	Default     any                  `json:"default,omitempty"`
+	Required    bool                 `json:"required,omitempty"`
+	Note        string               `json:"note,omitempty"`
+	Example     any                  `json:"example,omitempty"`
 	requiredSet bool
 	noteSet     bool
 }

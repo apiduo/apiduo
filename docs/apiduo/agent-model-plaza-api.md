@@ -128,9 +128,13 @@ curl -fsS -H "Authorization: Bearer $APIDUO_PAT" "$APIDUO_BASE/api/models/scenes
 
 先看 `GET /api/apiduo/model-authoring/guide` 的 `workflow`、`endpoints` 和示例。管理接口都需要管理员身份。PAT 访问 GET 和 **POST preview** 用 `model:read`，保存或删除契约、批量补丁（包括 `dry_run`）和 upsert 用 `model:write`。
 
-每个具体模型（`name_rule=0`）可保存一个带版本号的模板 ID 和差异 `delta`。读取按本模型、别名指向的主模型、端点推导的顺序选择。`data.contract` 只代表本模型的记录，继承时为 `null`，此时看 `template_source` 和 `inherited_from`。端点无匹配时也可显式选模板。只在需要固定模板或收紧参数时保存。`missing` 本身不影响调用。
+先查 `GET /api/apiduo/model-authoring/gaps?view=operations`，按操作看 `state`、`evidence` 和 `needs_delta`。`derived` 且 `needs_delta=false` 时无需写入空差异。先补齐已确认的端点、能力和输出上限，确有参数收紧需求再预览和保存。该视图保留已有契约的主模型，未分类时返回 `operations:[]` 和确认入口的提示。可用 `template` 按操作名或完整 ID 筛选，分页规则同旧接口。
 
-GET 和 preview 按 `model_name` 查找时会去掉首尾空白。仅当模型自己的 `endpoints` 为 `openai-video` 声明了含 `/contents/generations/tasks` 的路径（字符串或对象的 `path`）时，才会自动推导 `video.ark.create@1`。仅渠道支持、旧类型数组或 Sora 的 `/v1/videos` 均不足以推导。已核实支持方舟协议的具体模型仍可显式保存该模板。
+每个具体模型（`name_rule=0`）可保存一个带版本号的模板 ID 和差异 `delta`。读取按本模型、别名指向的主模型、端点推导的顺序选择。`data.contract` 只代表本模型的记录，继承时为 `null`，此时看 `template_source` 和 `inherited_from`。端点无匹配时也可显式选模板。`missing` 本身不影响调用。
+
+`GET /api/apiduo/model-contracts?model_id=42&operation=chat.completions` 的 `operations[]` 与定价摘要一致，`candidates[]` 包含未发布的候选。`selected_operation` 只切换当前读取项。`override_operation` 是已保存的本地操作，`can_save_independently=false` 时不得把它的差异套到另一个操作。单行覆盖会被替换，先确认意图。明确声明多个入口且包含已保存操作时，其余明确声明的操作继续推导。
+
+GET 和 preview 按 `model_name` 查找时会去掉首尾空白。仅当模型自己的 `endpoints` 为 `openai-video` 声明了 `/v1/contents/generations/tasks` 或 `/api/v3/contents/generations/tasks` 路径（字符串或对象的 `path`）时，才会自动推导 `video.ark.create@1`。仅渠道支持、旧类型数组或 Sora 的 `/v1/videos` 均不足以推导。已核实支持方舟协议的具体模型仍可显式保存该模板。
 
 ```bash
 auth=(-H "Authorization: Bearer $APIDUO_PAT" -H 'Content-Type: application/json')
@@ -138,18 +142,18 @@ contracts="$APIDUO_BASE/api/apiduo/model-contracts"
 authoring="$APIDUO_BASE/api/apiduo/model-authoring"
 curl -fsS "${auth[@]}" "$authoring/guide" | jq .data
 curl -fsS "${auth[@]}" "$contracts/templates" | jq '.data.templates[] | {id,required,params}'
-curl -fsS "${auth[@]}" "$authoring/gaps?limit=20&offset=0&template=images.generate" | jq .data
+curl -fsS "${auth[@]}" "$authoring/gaps?view=operations&limit=20&offset=0&template=images.generate" | jq .data
 
 # 选择一条已核实支持图片生成的模型，示例 ID 为 42
 id=42
-current=$(curl -fsS "${auth[@]}" "$contracts?model_id=$id") || exit 1
-echo "$current" | jq '.data | {template_source,inherited_from,contract,effective}'
+current=$(curl -fsS "${auth[@]}" "$contracts?model_id=$id&operation=images.generate") || exit 1
+echo "$current" | jq '.data | {operations,selected_operation,override_operation,can_save_independently,diagnostics,contract,effective}'
 # 名称含 / 时也可以用查询参数
 curl -fsS "${auth[@]}" -G "$contracts" --data-urlencode 'model_name=demo/a' | jq .data
 
 # PUT 整体替换 delta。基于当前图片契约构造草稿，保留其他已经保存的覆盖项
 draft=$(jq -ce --argjson id "$id" '
-  .data | select(.model_id == $id and .template_id == "images.generate@1" and .template_source != "alias")
+  .data | select(.model_id == $id and .template_id == "images.generate@1" and .template_source != "alias" and .can_save_independently)
   | {model_id,template:.template_id,delta:(.contract.delta // {})}
   | .delta.params.n.max = 4' <<<"$current") || exit 1
 preview=$(curl -fsS "${auth[@]}" "$contracts/preview" -d "$draft") || exit 1
@@ -157,7 +161,7 @@ echo "$preview" | jq '.data | {valid,errors,effective,projections}'
 jq -e '.data.valid == true' <<<"$preview" >/dev/null || exit 1
 ```
 
-核实预览与模型实际能力一致后再保存。预览请求只接受 `model_id`、`model_name`、`template`、`delta`。PUT 只接受 `expected_revision`、`template`、`delta`，模型 ID 放在路径中。`params` 必须放在 `delta` 内。未知顶层字段、尾随 JSON 和解码错误均返回 HTTP 400，预览用 `DELTA_INVALID_JSON`，PUT 用 `INVALID_REQUEST`。
+核实 `projections.request_example` 的非流式 `method/path/body` 和 `effective` 后再保存。上限冲突时预览 `valid=false`，PUT 返回 400 `MODEL_CONTRACT_INVALID`。存量冲突可从 `diagnostics` 和 `gaps?view=operations` 的 `conflict` 找到，保留原始差异供修正，定价摘要跳过该操作。预览请求只接受 `model_id`、`model_name`、`template`、`delta`。PUT 只接受 `expected_revision`、`template`、`delta`，模型 ID 放在路径中。`params` 必须放在 `delta` 内。未知顶层字段、尾随 JSON 和解码错误均返回 HTTP 400，预览用 `DELTA_INVALID_JSON`，PUT 用 `INVALID_REQUEST`。
 
 首次新建和删除后重建都传 `expected_revision:0`，已有生效契约时传刚读到的版本。同一 `model_id` 的 `revision` 从 1 开始，更新或重建时在上次保存的版本上加一，不会因删除而回退。
 
@@ -176,7 +180,7 @@ rev=$(curl -fsS "${auth[@]}" "$contracts?model_id=$id" | jq -er '.data.contract.
 curl -sS "${auth[@]}" -X DELETE "$contracts/$id?expected_revision=$rev" | jq .
 ```
 
-- `gaps` 只检查契约，目录元数据缺项要另查 `GET /api/models/`。对已启用、未删除的具体主模型，按 ID 升序返回可推导但未保存的 `missing` 或已有新版的 `outdated`。`endpoint_types` 保留完整的端点列表。`outdated` 条目的 `template_id` 与 `suggested_request.template` 指向该操作的最新版本，`suggested_request.delta` 是已保存差异，预览确认后带当前 `expected_revision` 覆盖保存即可升级。`template` 接受操作名或完整 ID（两者都按建议的目标模板匹配）。默认每页 50，范围 1–200。按 `total` 继续翻页。
+- 不带 `view` 的 `gaps` 只检查契约，目录元数据缺项要另查 `GET /api/models/`。对已启用、未删除的具体主模型，按 ID 升序返回可推导但未保存的 `missing` 或已有新版的 `outdated`。`endpoint_types` 保留完整的端点列表。`outdated` 条目的 `template_id` 与 `suggested_request.template` 指向该操作的最新版本，`suggested_request.delta` 是已保存差异，预览确认后带当前 `expected_revision` 覆盖保存即可升级。`template` 接受操作名或完整 ID（两者都按建议的目标模板匹配）。默认每页 50，范围 1–200。按 `total` 继续翻页。
 - PUT 整体替换差异，省略 `delta`、传 `null` 或 `{}` 都会清空覆盖项。枚举取非空子集，范围只能缩小，允许新增必填、默认值和备注。扩展参数须带 `type`。所有模板都保留只读参数名 `model`，包括没有模型选择器的 `tools.search@1`，不能新增或覆盖。价格和额度不进契约。[设计与逐项错误码](model-contracts.md)列出完整规则。
 - `preview` 成功时 `data.projections` 包含 `json_schema`、`example` 和 `mcp_parameters`。有效性以 `data.valid` 为准。预览和读取都不提交上游请求。
 - 规范化后的 `delta` JSON 最多 32 KiB（32768 字节，`DELTA_TOO_LARGE`）。模板和扩展参数合并去重后最多 64 个（`PARAM_LIMIT_EXCEEDED`），每个参数最多 256 个枚举值（`ENUM_TOO_LARGE`）。超限时查看预览的 `data.errors[]`，PUT 会返回 HTTP 400 和 `MODEL_CONTRACT_INVALID`，原契约保持不变。

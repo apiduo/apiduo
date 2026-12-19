@@ -1,17 +1,20 @@
 import { api } from '@/lib/api'
+import type {
+  ContractCandidateView,
+  Diagnostic,
+  OperationContractSummary,
+  OperationParam,
+  OperationRequestExample,
+  OperationRoute,
+} from '@/lib/operation-contracts'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-export interface ContractParamSpec {
-  type: 'string' | 'integer' | 'number' | 'boolean' | 'array'
-  item_type?: 'string' | 'integer' | 'number' | 'boolean' | 'object'
-  enum?: unknown[]
-  min?: number
-  max?: number
-  max_chars?: number
-  max_items?: number
-  default?: unknown
+export interface ContractParamSpec extends Omit<
+  OperationParam,
+  'required' | 'source' | 'properties'
+> {
   required?: boolean
-  note?: string
+  properties?: Record<string, ContractParamSpec>
   example?: unknown
 }
 
@@ -25,12 +28,9 @@ export interface ContractTemplate {
   method: string
   path: string
   execution: 'sync' | 'async' | 'sync_or_async'
-  async_operation?: {
-    method: string
-    path: string
-    poll: { method: string; path: string }
-  }
-  model_selector: 'body' | 'none'
+  async_operation?: OperationContractSummary['async_operation']
+  stream_operation?: OperationRoute
+  model_selector: NonNullable<OperationContractSummary['model_selector']>
   response_kind: string
   required: string[]
   params: Record<string, ContractParamSpec>
@@ -39,7 +39,12 @@ export interface ContractTemplate {
 export interface ContractDelta {
   params?: Record<
     string,
-    Partial<Omit<ContractParamSpec, 'example' | 'item_type'>>
+    Partial<
+      Omit<
+        ContractParamSpec,
+        'example' | 'item_type' | 'properties' | 'min_items' | 'min_chars'
+      >
+    >
   >
   limits?: { max_prompt_chars?: number }
   async?: boolean
@@ -66,16 +71,13 @@ type EffectiveContract = Omit<
 > & {
   template_id: string
   async: boolean
-  params: Record<
-    string,
-    Omit<ContractParamSpec, 'example'> & {
-      required: boolean
-      source: 'override' | 'template'
-    }
-  >
+  model_selector?: OperationContractSummary['model_selector']
+  conditional?: string[]
+  params: Record<string, OperationParam>
 }
 
 interface ContractProjections {
+  request_example?: OperationRequestExample
   json_schema: Record<string, unknown>
   example: Record<string, unknown>
   mcp_parameters: Record<
@@ -105,6 +107,13 @@ interface ContractViewData<Delta> extends Partial<ContractProjections> {
     created_at: number
     updated_at: number
   } | null
+  operations?: OperationContractSummary[]
+  candidates?: ContractCandidateView[]
+  diagnostics?: Diagnostic[]
+  selected_operation?: string
+  override_operation?: string
+  can_save_independently: boolean
+  projections?: Partial<ContractProjections>
   effective?: EffectiveContract
 }
 
@@ -143,11 +152,14 @@ export async function listContractTemplates(): Promise<ContractTemplate[]> {
   return requireServerSuccess(res.data).data.templates ?? []
 }
 
-export async function getModelContract(modelId: number): Promise<ContractView> {
+export async function getModelContract(
+  modelId: number,
+  operation?: string
+): Promise<ContractView> {
   const res = await api.get<
     ResponseBody<ContractViewData<ContractDelta | string>>
   >(base, {
-    params: { model_id: modelId },
+    params: { model_id: modelId, ...(operation && { operation }) },
   })
   return contractView(res.data)
 }

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +11,13 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/modelregistry"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,11 +143,11 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			id := strconv.Itoa(rows[0].Id)
 			path := contractURL + "/" + id
 			templates := contractRequest(t, r, "GET", contractURL+"/templates", "", 200, "")
-			assert.Len(t, templates.Get("templates").Array(), 4)
+			assert.Len(t, templates.Get("templates").Array(), 11)
 			assert.NotEmpty(t, templates.Get("templates.0.params.prompt.example").String())
 			guide := contractRequest(t, r, "GET", authoringURL+"/guide", "", 200, "")
 			assert.Len(t, guide.Get("workflow").Array(), 7)
-			assert.Equal(t, "Find missing or outdated contracts", guide.Get("workflow.2.action").String())
+			assert.Equal(t, "Inspect operations and needs_delta before editing", guide.Get("workflow.2.action").String())
 			assert.Contains(t, guide.Get("rules").Raw, "checks only for missing or outdated contracts")
 			assert.Contains(t, guide.Get("rules").Raw, "Contract endpoints use HTTP 400")
 			assert.Contains(t, guide.Get("rules").Raw, "404 for unknown models or templates")
@@ -568,4 +573,213 @@ func TestModelContractOutdatedTemplate(t *testing.T) {
 	done := contractRequest(t, r, "GET", authoringURL+"/gaps", "", 200, "")
 	assert.EqualValues(t, 0, done.Get("total").Int())
 	assert.Equal(t, "[]", done.Get("items").Raw)
+}
+
+func TestModelContractOperations(t *testing.T) {
+	for _, dialect := range contractTestDatabases {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env)
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			model.InvalidatePricingCache()
+			t.Cleanup(model.InvalidatePricingCache)
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+			require.NoError(t, model.EnsureModelContractSchema())
+			r := contractTestRoutes()
+			m := model.Model{ModelName: "multi", Status: 1, Endpoints: `{"openai":"/v1/chat/completions","image-generation":"/v1/images/generations"}`}
+			require.NoError(t, m.Insert())
+			for _, row := range []model.Model{
+				{ModelName: "no-evidence", Status: 1},
+				{ModelName: "alias", AliasOf: "multi", Status: 1},
+				{ModelName: "rule", NameRule: model.NameRulePrefix, Status: 1},
+				{ModelName: "hidden", Status: 0},
+			} {
+				require.NoError(t, row.Insert())
+			}
+			channel := model.Channel{Name: "contracts", Type: constant.ChannelTypeOpenAI, Models: m.ModelName, Group: "all", Status: common.ChannelStatusEnabled}
+			require.NoError(t, db.Create(&channel).Error)
+			require.NoError(t, channel.UpdateAbilities(db))
+			model.RefreshPricing()
+			id := strconv.Itoa(m.Id)
+			path := contractURL + "/" + id
+			read := contractURL + "?model_id=" + id
+			gaps := authoringURL + "/gaps?view=operations"
+			page := contractRequest(t, r, "GET", gaps+"&limit=1", "", 200, "")
+			assert.EqualValues(t, 2, page.Get("total").Int())
+			require.Len(t, page.Get("items").Array(), 1)
+			item := page.Get("items.0")
+			assert.Equal(t, "multi", item.Get("model_name").String())
+			require.Len(t, item.Get("operations").Array(), 2)
+			assert.Equal(t, "chat.completions", item.Get("operations.1.operation").String())
+			assert.Equal(t, "derived", item.Get("operations.1.state").String())
+			assert.Equal(t, "false", item.Get("operations.1.needs_delta").Raw)
+			assert.Equal(t, "info", item.Get(`gaps.#(field=="capabilities").severity`).String())
+			assert.Equal(t, "info", item.Get(`gaps.#(field=="max_output_tokens").severity`).String())
+			unknown := contractRequest(t, r, "GET", gaps+"&offset=1", "", 200, "")
+			assert.Equal(t, "no-evidence", unknown.Get("items.0.model_name").String())
+			assert.Equal(t, "[]", unknown.Get("items.0.operations").Raw)
+			assert.Contains(t, unknown.Get("items.0.gaps.0.hint").String(), "OPERATION_UNCONFIRMED")
+			for _, filter := range []string{"chat.completions", "chat.completions@1"} {
+				filtered := contractRequest(t, r, "GET", gaps+"&template="+filter, "", 200, "")
+				assert.EqualValues(t, 1, filtered.Get("total").Int())
+				assert.Equal(t, "chat.completions", filtered.Get("items.0.operations.0.operation").String())
+			}
+			saved := contractRequest(t, r, "PUT", path, `{"expected_revision":0,"template":"images.generate@1","delta":{"params":{"n":{"max":4}}}}`, 200, "")
+			assert.Equal(t, "images.generate", saved.Get("selected_operation").String())
+			require.Len(t, saved.Get("operations").Array(), 2)
+			assert.Equal(t, "4", saved.Get("operations.0.params.n.max").Raw)
+			assert.Equal(t, "explicit", saved.Get("operations.0.evidence").String())
+			assert.Equal(t, "declared", saved.Get("operations.1.evidence").String())
+			assert.Equal(t, "chat.completions", saved.Get("operations.1.operation").String())
+			prices := contractRequest(t, r, "GET", "/api/pricing", "", 200, "")
+			assert.JSONEq(t, saved.Get("operations").Raw, prices.Get("0.operation_contracts").Raw)
+			chat := contractRequest(t, r, "GET", read+"&operation=chat.completions", "", 200, "")
+			assert.Equal(t, "images.generate", chat.Get("override_operation").String())
+			assert.Equal(t, "false", chat.Get("can_save_independently").Raw)
+			assert.Equal(t, "chat.completions", chat.Get("selected_operation").String())
+			assert.Equal(t, "template", chat.Get("template_source").String())
+			assert.JSONEq(t, saved.Get("contract").Raw, chat.Get("contract").Raw)
+			assert.False(t, chat.Get("effective.params.n").Exists())
+			assert.False(t, chat.Get("effective.params.stream").Exists())
+			assert.Equal(t, "CAPABILITY_UNKNOWN", chat.Get("diagnostics.0.code").String())
+			const draft = `"template":"chat.completions@1","delta":{"params":{"max_tokens":{"default":4096,"max":8192}}}}`
+			preview := `{"model_name":"multi",` + draft
+			valid := contractRequest(t, r, "POST", contractURL+"/preview", preview, 200, "")
+			require.True(t, valid.Get("valid").Bool())
+			assert.Equal(t, "POST", valid.Get("projections.request_example.method").String())
+			assert.Equal(t, "/v1/chat/completions", valid.Get("projections.request_example.path").String())
+			assert.JSONEq(t, valid.Get("projections.example").Raw, valid.Get("projections.request_example.body").Raw)
+			patch := "/api/models/" + id
+			contractRequest(t, r, "PATCH", patch, `{"max_output_tokens":2048,"capabilities":["streaming","function_calling","reasoning"]}`, 200, "")
+			put := `{"expected_revision":1,` + draft
+			rejected := contractRequest(t, r, "PUT", path, put, 400, "MODEL_CONTRACT_INVALID")
+			assert.Equal(t, "MODEL_LIMIT_CONFLICT", rejected.Get("errors.0.code").String())
+			invalid := contractRequest(t, r, "POST", contractURL+"/preview", preview, 200, "")
+			assert.Equal(t, "false", invalid.Get("valid").Raw)
+			assert.JSONEq(t, rejected.Get("errors").Raw, invalid.Get("errors").Raw)
+			contractRequest(t, r, "PATCH", patch, `{"max_output_tokens":4096}`, 200, "")
+			stored := contractRequest(t, r, "PUT", path, put, 200, "")
+			assert.Equal(t, "chat.completions", stored.Get("selected_operation").String())
+			assert.Equal(t, "true", stored.Get("can_save_independently").Raw)
+			assert.Equal(t, "4096", stored.Get("effective.params.max_tokens.max").Raw)
+			for _, name := range []string{"tools", "stream", "reasoning_effort"} {
+				assert.True(t, stored.Get("effective.params."+name).Exists())
+			}
+			contractRequest(t, r, "PATCH", patch, `{"max_output_tokens":512}`, 200, "")
+			conflict := contractRequest(t, r, "GET", contractURL+"?model_name=multi&operation=chat.completions", "", 200, "")
+			assert.JSONEq(t, stored.Get("contract").Raw, conflict.Get("contract").Raw)
+			assert.Equal(t, "blocker", conflict.Get(`diagnostics.#(code=="MODEL_LIMIT_CONFLICT").severity`).String())
+			assert.False(t, conflict.Get("example").Exists())
+			require.Len(t, conflict.Get("operations").Array(), 1)
+			assert.Equal(t, "images.generate", conflict.Get("operations.0.operation").String())
+			prices = contractRequest(t, r, "GET", "/api/pricing", "", 200, "")
+			assert.JSONEq(t, conflict.Get("operations").Raw, prices.Get("0.operation_contracts").Raw)
+			page = contractRequest(t, r, "GET", gaps+"&template=chat.completions", "", 200, "")
+			assert.Equal(t, "conflict", page.Get("items.0.operations.0.state").String())
+			assert.Equal(t, "blocker", page.Get("items.0.gaps.0.severity").String())
+			assert.Equal(t, "true", page.Get("items.0.operations.0.needs_delta").Raw)
+		})
+	}
+}
+
+func TestModelContractRelayExamples(t *testing.T) {
+	for _, tc := range []struct {
+		id     string
+		format types.RelayFormat
+		want   dto.Request
+	}{
+		{"chat.completions", types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{}},
+		{"messages.create", types.RelayFormatClaude, &dto.ClaudeRequest{}},
+		{"responses.create", types.RelayFormatOpenAIResponses, &dto.OpenAIResponsesRequest{}},
+		{"gemini.generate", types.RelayFormatGemini, &dto.GeminiChatRequest{}},
+		{"embeddings.create", types.RelayFormatEmbedding, &dto.EmbeddingRequest{}},
+		{"rerank", types.RelayFormatRerank, &dto.RerankRequest{}},
+		{"tools.fetch", types.RelayFormatDeepSeekTools, &dto.DeepSeekToolsRequest{}},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			tpl, ok := modelregistry.GetTemplate(tc.id + "@1")
+			require.True(t, ok)
+			eff, issues, _ := modelregistry.ResolveForModel(tpl, modelregistry.Delta{}, modelregistry.ModelFacts{Capabilities: []string{"streaming"}})
+			require.Empty(t, issues)
+			for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens", "generationConfig"} {
+				p, ok := tpl.Params[key]
+				if !ok {
+					continue
+				}
+				if key == "generationConfig" {
+					p = p.Properties["maxOutputTokens"]
+				}
+				require.NotNil(t, p.Max)
+				n := uint(*p.Max)
+				assert.False(t, helper.ExceedsMaxTokensLimit(&n))
+				assert.True(t, helper.ExceedsMaxTokensLimit(new(n+1)))
+			}
+			for _, stream := range []bool{false, true} {
+				if stream && !modelregistry.IsConversation(tc.id) {
+					continue
+				}
+				example, issues := modelregistry.RequestExampleFor(*eff, "demo", stream)
+				require.Empty(t, issues)
+				raw, err := common.Marshal(example.Body)
+				require.NoError(t, err)
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(example.Method, example.Path, bytes.NewReader(raw))
+				c.Request.Header.Set("Content-Type", "application/json")
+				parsed, err := helper.GetAndValidateRequest(c, tc.format)
+				require.NoError(t, err)
+				require.IsType(t, tc.want, parsed)
+				assert.Equal(t, stream, parsed.IsStream(c.Request))
+				switch req := parsed.(type) {
+				case *dto.GeneralOpenAIRequest:
+					assert.Equal(t, "demo", req.Model)
+					assert.Len(t, req.Messages, 1)
+				case *dto.ClaudeRequest:
+					assert.Equal(t, "demo", req.Model)
+					assert.Len(t, req.Messages, 1)
+					require.NotNil(t, req.MaxTokens)
+					assert.EqualValues(t, 1024, *req.MaxTokens)
+				case *dto.OpenAIResponsesRequest:
+					assert.Equal(t, "demo", req.Model)
+					assert.JSONEq(t, `"Say hello."`, string(req.Input))
+				case *dto.GeminiChatRequest:
+					assert.Len(t, req.Contents, 1)
+				case *dto.EmbeddingRequest:
+					assert.Equal(t, "demo", req.Model)
+					assert.Equal(t, "A small koi pond.", req.Input)
+				case *dto.RerankRequest:
+					assert.Equal(t, "demo", req.Model)
+					assert.Len(t, req.Documents, 1)
+				case *dto.DeepSeekToolsRequest:
+					assert.JSONEq(t, `{"url":"https://example.com/"}`, string(req.RawBody))
+				}
+			}
+		})
+	}
+}
+
+func TestModelContractGeminiDistribution(t *testing.T) {
+	db := modelManagementDB(t, "sqlite", "")
+	t.Cleanup(model.InvalidatePricingCache)
+	require.NoError(t, model.EnsureModelContractSchema())
+	const name = "demo 字%2F"
+	m := model.Model{ModelName: name, Status: 1, Capabilities: "streaming", Endpoints: `["gemini"]`}
+	require.NoError(t, m.Insert())
+	channel := model.Channel{Name: "gemini", Type: constant.ChannelTypeGemini, Models: name, Group: "default", Status: common.ChannelStatusEnabled, Key: "sk-change-me"}
+	require.NoError(t, db.Create(&channel).Error)
+	require.NoError(t, channel.UpdateAbilities(db))
+	model.RefreshPricing()
+	preview := contractRequest(t, contractTestRoutes(), "POST", contractURL+"/preview", fmt.Sprintf(`{"model_id":%d,"template":"gemini.generate@1"}`, m.Id), 200, "")
+	require.True(t, preview.Get("valid").Bool())
+	example := preview.Get("projections.request_example")
+	assert.Equal(t, "/v1beta/models/demo%20%E5%AD%97%252F:generateContent", example.Get("path").String())
+	assert.False(t, example.Get("body.model").Exists())
+	r := gin.New()
+	r.POST("/v1beta/models/*action", func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	}, middleware.Distribute(), func(c *gin.Context) { c.String(http.StatusOK, c.GetString("original_model")) })
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", example.Get("path").String(), strings.NewReader(example.Get("body").Raw)))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, name, w.Body.String())
 }

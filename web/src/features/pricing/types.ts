@@ -42,6 +42,7 @@ export type PricingModel = {
   // Requests outside the plugin variants still pay the model-level price.
   ordinary_pricing?: boolean
   // APIDUO:plaza:BEGIN
+  operation_contracts?: import('@/lib/operation-contracts').OperationContractSummary[]
   price_missing?: boolean
   owner_by?: string
   id?: number

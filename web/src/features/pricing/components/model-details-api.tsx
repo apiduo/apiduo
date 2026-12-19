@@ -23,14 +23,16 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
 
 // APIDUO:plaza-api:BEGIN
-import { buildSample, type SampleLanguage as Lang } from '../lib/api-samples'
+import type { SampleLanguage as Lang } from '../lib/api-samples'
 // APIDUO:plaza-api:END
 import {
   buildSupportedParameters,
   type SupportedParameter,
 } from '../lib/mock-stats'
 // APIDUO:plaza-api:BEGIN
+import { operationSample } from '../lib/operation-docs'
 import type { EndpointMap, PricingModel } from '../types'
+import { OperationApi } from './operation-api'
 // APIDUO:plaza-api:END
 
 // ---------------------------------------------------------------------------
@@ -63,7 +65,7 @@ const LANG_HIGHLIGHT: Record<Lang, BundledLanguage> = {
 function CodeSamplesSection(props: {
   model: PricingModel
   // APIDUO:plaza-api:BEGIN
-  endpointMap: EndpointMap
+  endpointMap: Record<string, { path?: string; method?: string }>
   // APIDUO:plaza-api:END
 }) {
   const { t } = useTranslation()
@@ -109,10 +111,12 @@ function CodeSamplesSection(props: {
   }
 
   // APIDUO:plaza-api:BEGIN
-  const code = buildSample(lang, {
+  const contract = props.model.operation_contracts?.find(
+    (op) => op.endpoint_type === activeEndpoint.type
+  )
+  const code = operationSample(lang, {
     baseUrl,
-    modelName: props.model.model_name,
-    ...activeEndpoint,
+    view: contract,
   })
   if (!code) return null
   // APIDUO:plaza-api:END
@@ -131,7 +135,7 @@ function CodeSamplesSection(props: {
       <div className='flex flex-wrap items-center gap-2'>
         {/* APIDUO:plaza-api:BEGIN */}
         {endpoints.length > 1 && (
-          <Tabs value={activeEndpoint.type} onValueChange={setEndpointType}>
+          <Tabs value={endpointType} onValueChange={setEndpointType}>
             <TabsList className='bg-muted/40 h-8 p-0.5'>
               {endpoints.map((ep) => (
                 <TabsTrigger
@@ -367,6 +371,14 @@ function AuthSection() {
 export function ModelDetailsApi(props: {
   model: PricingModel
   // APIDUO:plaza-api:BEGIN
+  endpointMap: EndpointMap
+}): ReturnType<typeof UpstreamModelDetailsApi> {
+  return <OperationApi model={props.model} />
+}
+
+// Preserve the upstream return type without rendering its static parameter table.
+function UpstreamModelDetailsApi(props: {
+  model: PricingModel
   endpointMap: EndpointMap
   // APIDUO:plaza-api:END
 }) {

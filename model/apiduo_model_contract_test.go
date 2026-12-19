@@ -166,7 +166,7 @@ func TestModelContractTombstone(t *testing.T) {
 
 func TestModelContractAliasAndEndpoints(t *testing.T) {
 	db := modelContractDB(t)
-	main := Model{ModelName: "main", Status: 1, Endpoints: `{"image-generation":"/custom"}`}
+	main := Model{ModelName: "main", Status: 1, Endpoints: `{"image-generation":"/v1/images/generations"}`}
 	alias := Model{ModelName: "secondary", AliasOf: "main", Status: 1}
 	require.NoError(t, main.Insert())
 	require.NoError(t, alias.Insert())
@@ -313,4 +313,175 @@ func TestModelContractConcurrentSave(t *testing.T) {
 		require.ErrorAs(t, results[1], &conflict)
 		assert.Equal(t, expected+1, conflict.CurrentRevision)
 	}
+}
+
+func TestModelContractLegacyOpenAIChatInferred(t *testing.T) {
+	for _, tc := range []struct {
+		m     Model
+		extra string
+		want  bool
+	}{
+		{Model{ModelName: "demo"}, "", true},
+		{Model{ModelName: "vision", Kind: "model", Capabilities: "vision,reasoning", OutputModalities: "image, text"}, "anthropic", true},
+		{Model{Kind: "file"}, "", false}, {Model{Kind: "tool"}, "", false}, {Model{NameRule: NameRulePrefix}, "", false},
+		{Model{Capabilities: "vision, embeddings"}, "", false}, {Model{OutputModalities: "video,image"}, "", false},
+		{Model{ModelName: "text-Embedding-3"}, "", false}, {Model{ModelName: "RERANK-v2"}, "", false},
+		{Model{ModelName: "gpt-image-1"}, "", false}, {Model{ModelName: "@deepseek-fetch"}, "", false},
+	} {
+		assert.Equal(t, tc.want, legacyOpenAIChatInferred(&tc.m, []string{"openai", tc.extra}), tc)
+	}
+	m := &Model{ModelName: "demo"}
+	assert.False(t, legacyOpenAIChatInferred(m, []string{"anthropic"}))
+	for _, typ := range []string{"image-generation", "embeddings", "jina-rerank", "openai-video", "audio", "deepseek-tools-fetch", "deepseek-tools-search", "file-upload"} {
+		assert.False(t, legacyOpenAIChatInferred(m, []string{"openai", typ}), typ)
+	}
+}
+
+func TestModelContractCandidates(t *testing.T) {
+	modelContractDB(t)
+	for _, tc := range []struct {
+		name, endpoints string
+		tags            []constant.EndpointType
+		want            []string
+	}{
+		{"demo", "", []constant.EndpointType{"openai"}, []string{"chat.completions:inferred"}},
+		{"picture", "", []constant.EndpointType{"openai", "image-generation"}, []string{"images.generate:configured"}},
+		{"custom", `{"openai":"/custom/chat"}`, []constant.EndpointType{"openai"}, nil},
+		{"dual", `{"openai":{"path":"/v1/chat/completions","method":"post"},"anthropic":"/v1/messages"}`, nil, []string{"messages.create:declared", "chat.completions:declared"}},
+		{"legacy", `["openai","gemini","openai-response"]`, nil, []string{"gemini.generate:declared", "responses.create:declared", "chat.completions:declared"}},
+		{"responses", "", []constant.EndpointType{"openai-response", "openai-response-compact"}, []string{"responses.create:configured"}},
+		{"compact", "", []constant.EndpointType{"openai-response-compact"}, nil},
+		{"emb", `{"embeddings":"/v1/embeddings"}`, []constant.EndpointType{"openai"}, []string{"embeddings.create:declared"}},
+		{"rank", `{"jina-rerank":"/v1/rerank"}`, []constant.EndpointType{"openai"}, []string{"rerank:declared"}},
+		{"old-rank", `{"jina-rerank":"/rerank"}`, nil, nil},
+		{"jina-embedding", "", []constant.EndpointType{"jina-rerank", "embeddings"}, nil},
+		{"gemini-embedding-demo", "", []constant.EndpointType{"gemini", "openai"}, nil},
+		{"custom-image", `{"image-generation":"/custom/images"}`, []constant.EndpointType{"image-generation"}, nil},
+		{"deepseek-search", "", nil, []string{"tools.search:configured"}},
+		{"deepseek-fetch", "", nil, []string{"tools.fetch:configured"}},
+		{"@deepseek-fetch", "", nil, []string{"tools.fetch:configured"}},
+		{"unknown", "", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Model{ModelName: tc.name, Endpoints: tc.endpoints}
+			entries := []Pricing{{ModelName: tc.name, SupportedEndpointTypes: tc.tags}}
+			AttachModelContracts(entries, map[string]*Model{tc.name: m})
+			var got []string
+			for _, summary := range entries[0].OperationContracts {
+				got = append(got, summary.Operation+":"+summary.Evidence)
+				assert.Equal(t, "native", summary.ProtocolMode)
+				if summary.ModelSelector == "none" {
+					assert.NotContains(t, summary.Example, "model")
+				}
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestModelContractGenericGatewayUnconfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		channelType int
+	}{
+		{constant.ChannelTypeNewAPI},
+		{constant.ChannelTypeSub2API},
+	} {
+		m := Model{ModelName: "gateway-chat", NameRule: NameRuleExact}
+		ability := AbilityWithChannel{Ability: Ability{Model: m.ModelName}, ChannelType: tc.channelType}
+		index := buildContractEvidence([]AbilityWithChannel{ability}, nil)
+		v := m.contractView(index[m.ModelName], nil, "")
+		require.Len(t, v.Operations, 1, "channel %d", tc.channelType)
+		assert.Equal(t, "chat.completions", v.Operations[0].Operation)
+		assert.Equal(t, "inferred", v.Operations[0].Evidence)
+		for _, candidate := range v.Candidates {
+			if candidate.Operation == "chat.completions" {
+				continue
+			}
+			assert.False(t, candidate.Publishable, "channel %d %s", tc.channelType, candidate.Operation)
+			assert.Equal(t, "unknown", candidate.Evidence, "channel %d %s", tc.channelType, candidate.Operation)
+		}
+		// An explicit declaration still confirms the route on a generic gateway.
+		m.Endpoints = `{"openai-response":"/v1/responses"}`
+		v = m.contractView(index[m.ModelName], nil, "")
+		var found bool
+		for _, summary := range v.Operations {
+			if summary.Operation == "responses.create" {
+				found = true
+				assert.Equal(t, "declared", summary.Evidence)
+			}
+		}
+		assert.True(t, found, "channel %d", tc.channelType)
+	}
+}
+
+func TestModelContractRouteEvidence(t *testing.T) {
+	cfg := &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{
+		{Models: []string{"chat"}, IncomingPath: "/v1/chat/completions", UpstreamPath: "/v1/embeddings"},
+		{Models: []string{"embedding"}, IncomingPath: "/v1/embeddings", UpstreamPath: "/v1/chat/completions"},
+		{Models: []string{"ranking"}, IncomingPath: "/v1/rerank"},
+		{Models: []string{"converted"}, IncomingPath: "/v1/messages", Converter: "claude_to_openai_chat_completions"},
+		{Models: []string{"generate"}, IncomingPath: "/v1beta/models/{model}:generateContent"},
+		{Models: []string{"stream-only"}, IncomingPath: "/v1beta/models/{model}:streamGenerateContent"},
+	}}
+	for _, tc := range []struct{ name, want string }{
+		{"chat", "chat.completions"}, {"embedding", "embeddings.create"}, {"ranking", "rerank"}, {"converted", ""}, {"generate", "gemini.generate"}, {"stream-only", ""}, {"other", ""},
+	} {
+		m := Model{ModelName: tc.name}
+		ability := AbilityWithChannel{Ability: Ability{Model: m.ModelName, ChannelId: 1}, ChannelType: constant.ChannelTypeAdvancedCustom}
+		index := buildContractEvidence([]AbilityWithChannel{ability, ability}, map[int]*dto.AdvancedCustomConfig{1: cfg})
+		v := m.contractView(index[tc.name], nil, "")
+		if tc.want == "" {
+			assert.Empty(t, v.Operations, tc.name)
+			continue
+		}
+		require.Len(t, v.Operations, 1)
+		assert.Equal(t, tc.want, v.Operations[0].Operation)
+		assert.Equal(t, "configured", v.Operations[0].Evidence)
+	}
+	m := Model{ModelName: "codex"}
+	ability := AbilityWithChannel{Ability: Ability{Model: m.ModelName}, ChannelType: constant.ChannelTypeCodex}
+	index := buildContractEvidence([]AbilityWithChannel{ability}, nil)
+	v := m.contractView(index[m.ModelName], nil, "")
+	require.NotNil(t, v.Effective)
+	assert.NotContains(t, v.Effective.Params, "temperature")
+	assert.NotContains(t, v.Effective.Params, "max_output_tokens")
+	other := ability
+	other.ChannelType = constant.ChannelTypeXai
+	index = buildContractEvidence([]AbilityWithChannel{ability, other}, nil)
+	v = m.contractView(index[m.ModelName], nil, "")
+	require.NotNil(t, v.Effective)
+	assert.Contains(t, v.Effective.Conditional, "temperature")
+	assert.Contains(t, v.Effective.Conditional, "max_output_tokens")
+}
+
+func TestModelContractMultiOperationAlias(t *testing.T) {
+	modelContractDB(t)
+	main := Model{ModelName: "primary", Status: 1, Endpoints: `["gemini","openai"]`, Capabilities: "streaming"}
+	alias := Model{ModelName: "alias %2F", Status: 1, AliasOf: main.ModelName, Capabilities: "streaming"}
+	require.NoError(t, main.Insert())
+	require.NoError(t, alias.Insert())
+	_, err := SaveModelContract(main.Id, 0, "gemini.generate@1", "{}")
+	require.NoError(t, err)
+	entries := []Pricing{{ModelName: main.ModelName, SupportedEndpointTypes: []constant.EndpointType{"anthropic"}}, {ModelName: alias.ModelName, SupportedEndpointTypes: []constant.EndpointType{"openai"}}}
+	meta := map[string]*Model{main.ModelName: &main, alias.ModelName: &alias}
+	AttachModelContracts(entries, meta)
+	require.Len(t, entries[0].OperationContracts, 2)
+	assert.Equal(t, "chat.completions", entries[0].OperationContracts[1].Operation)
+	require.Len(t, entries[1].OperationContracts, 1)
+	summary := entries[1].OperationContracts[0]
+	assert.Equal(t, "alias", summary.Source)
+	assert.Equal(t, "explicit", summary.Evidence)
+	assert.Equal(t, "/v1beta/models/alias%20%252F:generateContent", summary.Path)
+	require.NotNil(t, summary.StreamOperation)
+	assert.Equal(t, "/v1beta/models/alias%20%252F:streamGenerateContent?alt=sse", summary.StreamOperation.Path)
+	alias.Endpoints = `["gemini","anthropic"]`
+	AttachModelContracts(entries, meta)
+	require.Len(t, entries[1].OperationContracts, 2)
+	assert.Equal(t, "messages.create", entries[1].OperationContracts[0].Operation)
+	assert.Equal(t, alias.ModelName, entries[1].OperationContracts[0].Example["model"])
+	_, err = SaveModelContract(alias.Id, 0, "images.generate@1", "{}")
+	require.NoError(t, err)
+	AttachModelContracts(entries, meta)
+	require.Len(t, entries[1].OperationContracts, 1)
+	assert.Equal(t, "images.generate", entries[1].OperationContracts[0].Operation)
 }

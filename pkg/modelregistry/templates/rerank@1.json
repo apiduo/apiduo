@@ -1,0 +1,21 @@
+{
+  "id": "rerank@1",
+  "operation": "rerank",
+  "version": 1,
+  "title": "Rerank documents",
+  "description": "Rank documents by relevance to a query.",
+  "endpoint_types": ["jina-rerank"],
+  "method": "POST",
+  "path": "/v1/rerank",
+  "execution": "sync",
+  "model_selector": "body",
+  "response_kind": "rerank",
+  "required": ["model", "query", "documents"],
+  "params": {
+    "model": {"type":"string","note":"Model name from the catalog."},
+    "query": {"type":"string","min_chars":1,"note":"Query used to rank documents.","example":"What is the capital of France?"},
+    "documents": {"type":"array","item_type":"string","min_items":1,"note":"Documents to rank.","example":["Paris is the capital of France."]},
+    "top_n": {"type":"integer","min":1,"note":"Maximum number of ranked documents to return."},
+    "return_documents": {"type":"boolean","note":"Include the original documents in the results."}
+  }
+}

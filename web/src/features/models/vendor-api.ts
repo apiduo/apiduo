@@ -79,8 +79,8 @@ export function vendorErrorMessage(error: unknown): string {
 // APIDUO:plaza-catalog:BEGIN
 export async function invalidateVendorData(client: QueryClient) {
   await Promise.all(
-    ['vendors', 'models', 'pricing', 'model-catalog'].map((key) =>
-      client.invalidateQueries({ queryKey: [key] })
+    ['vendors', 'models', 'pricing', 'model-catalog', 'model-contract'].map(
+      (key) => client.invalidateQueries({ queryKey: [key] })
     )
   )
 }

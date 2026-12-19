@@ -69,11 +69,11 @@ func GetModelContract(c *gin.Context) {
 	if id == 0 {
 		return
 	}
-	respondModelContract(c, id)
+	respondModelContract(c, id, strings.TrimSpace(c.Query("operation")))
 }
 
-func respondModelContract(c *gin.Context, id int) {
-	v, err := model.ResolveModelContract(id)
+func respondModelContract(c *gin.Context, id int, operation string) {
+	v, err := model.ResolveModelContractOperation(id, operation)
 	if err != nil {
 		contractError(c, err)
 		return
@@ -113,8 +113,12 @@ func PreviewModelContract(c *gin.Context) {
 		contractError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"valid": true, "errors": []modelregistry.Issue{}, "template_id": v.TemplateID, "effective": v.Effective,
-		"projections": gin.H{"json_schema": v.JSONSchema, "example": v.Example, "mcp_parameters": v.MCPParameters}})
+	common.ApiSuccess(c, struct {
+		*model.ContractView
+		Valid       bool                  `json:"valid"`
+		Errors      []modelregistry.Issue `json:"errors"`
+		Projections gin.H                 `json:"projections"`
+	}{v, true, []modelregistry.Issue{}, gin.H{"json_schema": v.JSONSchema, "example": v.Example, "mcp_parameters": v.MCPParameters, "request_example": v.RequestExample}})
 }
 
 func PutModelContract(c *gin.Context) {
@@ -132,7 +136,7 @@ func PutModelContract(c *gin.Context) {
 		contractError(c, err)
 		return
 	}
-	respondModelContract(c, id)
+	respondModelContract(c, id, "")
 }
 
 func DeleteModelContract(c *gin.Context) {
@@ -157,8 +161,10 @@ func GetModelAuthoringGaps(c *gin.Context) {
 		return
 	}
 	filter := c.Query("template")
+	operations := c.Query("view") == "operations"
 	var models []model.Model
-	if err := model.DB.Select("id", "model_name", "endpoints").Where("status = ? AND name_rule = ? AND (alias_of = ? OR alias_of IS NULL)", 1, model.NameRuleExact, "").Order("id").Find(&models).Error; err != nil {
+	query := model.DB.Select("id", "model_name", "endpoints", "kind", "capabilities", "input_modalities", "output_modalities", "context_length", "max_output_tokens")
+	if err := query.Where("status = ? AND name_rule = ? AND (alias_of = ? OR alias_of IS NULL)", 1, model.NameRuleExact, "").Order("id").Find(&models).Error; err != nil {
 		contractError(c, err)
 		return
 	}
@@ -176,10 +182,25 @@ func GetModelAuthoringGaps(c *gin.Context) {
 	for i := range models {
 		m := &models[i]
 		row, found := contracts[m.Id]
+		if operations {
+			var saved *model.ModelContract
+			if found {
+				saved = &row
+			}
+			item := operationGaps(m, saved, filter)
+			if item != nil {
+				total++
+				if total > offset && len(items) < limit {
+					items = append(items, item)
+				}
+			}
+			continue
+		}
 		if found && !row.Outdated() {
 			continue
 		}
-		endpoints := m.ContractEndpointTypes(model.GetModelSupportEndpointTypes(m.ModelName))
+		evidence := model.ContractEvidenceFor(m.ModelName)
+		endpoints := m.ContractEndpointTypes(evidence.SupportedTypes)
 		// An outdated contract suggests the latest version of the operation it
 		// pins, so the agent keeps the stored delta and only bumps the template.
 		var tpl modelregistry.Template
@@ -194,9 +215,14 @@ func GetModelAuthoringGaps(c *gin.Context) {
 			}
 		}
 		if tpl.ID == "" {
-			var ok bool
-			tpl, ok = modelregistry.DeriveTemplate(m.ContractDerivationTypes(endpoints))
-			if !ok {
+			// Keep the single missing/outdated suggestion, but never suggest an unconfirmed route.
+			for _, candidate := range m.ContractCandidates(evidence) {
+				if candidate.Publishable {
+					tpl, _ = modelregistry.GetTemplate(candidate.TemplateID)
+					break
+				}
+			}
+			if tpl.ID == "" {
 				continue
 			}
 		}
@@ -220,14 +246,65 @@ func GetModelAuthoringGaps(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"total": total, "limit": limit, "offset": offset, "items": items})
 }
 
+func operationGaps(m *model.Model, row *model.ModelContract, filter string) gin.H {
+	v := m.ContractOperations(row)
+	operations := []gin.H{}
+	gaps := []gin.H{}
+	conversation := false
+	for _, c := range v.Candidates {
+		if filter != "" && filter != c.Operation && filter != c.TemplateID {
+			continue
+		}
+		pinned := row != nil && row.Template == c.TemplateID
+		if !c.Publishable && c.Evidence != "conflict" {
+			if c.Reason != "OVERRIDE_EXCLUSIVE" {
+				gaps = append(gaps, gin.H{"field": "endpoints", "severity": "warn", "hint": c.Reason + " - confirm the endpoint for " + c.Operation + "."})
+			}
+			continue
+		}
+		state, proof := "derived", c.Evidence
+		if pinned {
+			state, proof = "explicit", "explicit"
+			if row.Outdated() {
+				state = "outdated"
+			}
+		}
+		if c.Evidence == "conflict" {
+			state = "conflict"
+			field, hint := "endpoints", "Check the declared method and path for "+c.Operation+"."
+			if pinned {
+				field, hint = "contract", "Review the saved delta against current model limits."
+			}
+			gaps = append(gaps, gin.H{"field": field, "severity": "blocker", "hint": c.Reason + " - " + hint})
+		}
+		conversation = conversation || modelregistry.IsConversation(c.Operation)
+		operations = append(operations, gin.H{"operation": c.Operation, "template_id": c.TemplateID, "state": state, "evidence": proof, "protocol_mode": c.ProtocolMode, "needs_delta": pinned && state == "conflict"})
+	}
+	if len(operations) == 0 {
+		if filter != "" {
+			return nil
+		}
+		if len(gaps) == 0 {
+			gaps = append(gaps, gin.H{"field": "endpoints", "severity": "unknown", "hint": "OPERATION_UNCONFIRMED - declare a supported endpoint."})
+		}
+	}
+	if conversation && m.MaxOutputTokens <= 0 {
+		gaps = append(gaps, gin.H{"field": "max_output_tokens", "severity": "info", "hint": "Confirm the maximum output token count."})
+	}
+	if conversation && strings.TrimSpace(m.Capabilities) == "" {
+		gaps = append(gaps, gin.H{"field": "capabilities", "severity": "info", "hint": "Confirm model capabilities such as streaming or function calling."})
+	}
+	return gin.H{"model_id": m.Id, "model_name": m.ModelName, "endpoint_types": v.EndpointTypes, "operations": operations, "gaps": gaps}
+}
+
 func modelAuthoringWorkflow() []gin.H {
 	return []gin.H{
 		{"step": 1, "action": "Read the field schema and enums", "request": `GET /api/models/schema`},
 		{"step": 2, "action": "List templates", "request": `GET /api/apiduo/model-contracts/templates`},
-		{"step": 3, "action": "Find missing or outdated contracts", "request": `GET /api/apiduo/model-authoring/gaps?limit=20`},
-		{"step": 4, "action": "Read the current contract", "request": `GET /api/apiduo/model-contracts?model_id=<id>`},
+		{"step": 3, "action": "Inspect operations and needs_delta before editing", "request": `GET /api/apiduo/model-authoring/gaps?view=operations&limit=20`},
+		{"step": 4, "action": "Read the operation and check override_operation", "request": `GET /api/apiduo/model-contracts?model_id=<id>&operation=<operation>`},
 		{"step": 5, "action": "Dry-run the delta", "request": `POST /api/apiduo/model-contracts/preview`},
-		{"step": 6, "action": "Save with the revision you read", "request": `PUT /api/apiduo/model-contracts/<id> {"expected_revision":N,"template":"images.generate@1","delta":{...}}`},
+		{"step": 6, "action": "Save only a real narrowing with the revision you read", "request": `PUT /api/apiduo/model-contracts/<id> {"expected_revision":N,"template":"images.generate@1","delta":{...}}`},
 		{"step": 7, "action": "Fill catalog metadata in bulk", "request": `POST /api/models/batch {"model_names":["..."],"patch":{...},"dry_run":true}`},
 	}
 }
@@ -243,6 +320,7 @@ func GetModelAuthoringGuide(c *gin.Context) {
 			"save_contract":    "PUT /api/apiduo/model-contracts/<id>",
 			"delete_contract":  "DELETE /api/apiduo/model-contracts/<id>?expected_revision=<rev>",
 			"gaps":             "GET /api/apiduo/model-authoring/gaps",
+			"operation_gaps":   "GET /api/apiduo/model-authoring/gaps?view=operations",
 			"batch_metadata":   "POST /api/models/batch",
 			"upsert_metadata":  "POST /api/models/upsert",
 			"guide":            "GET /api/apiduo/model-authoring/guide",
@@ -252,7 +330,7 @@ func GetModelAuthoringGuide(c *gin.Context) {
 			"Include type for every extension parameter. The name model is reserved and read-only on every template, including templates without a model selector.",
 			"Contracts bind concrete models (name_rule=0); aliases inherit the primary model's contract unless they store their own.",
 			"Never put pricing into a contract; pricing stays in the existing model pricing endpoints.",
-			"The gaps endpoint checks only for missing or outdated contracts. Read catalog metadata separately.",
+			"Without view=operations, gaps checks only for missing or outdated contracts. With view=operations, inspect needs_delta first. Never save an empty delta to clear a gap.",
 			"Contract endpoints use HTTP 400 for invalid requests, 404 for unknown models or templates and 409 for MODEL_CONTRACT_CONFLICT with current_revision. Check data.valid on HTTP 200 previews.",
 			"Metadata PATCH, batch and upsert return HTTP 200 with success:false for business errors. Check data.failed for individual batch failures.",
 			"PAT scopes: model:read for reads and preview; model:write for saving or deleting contracts, batch metadata and upsert.",

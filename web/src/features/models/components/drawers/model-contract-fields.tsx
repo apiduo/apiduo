@@ -7,6 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { translateServerText } from '@/lib/server-error-message'
 
 import type { ContractParamSpec, ContractTemplate } from '../../api-contracts'
 import {
@@ -28,6 +29,7 @@ function ParameterRow(props: {
   const id = useId()
   const { name, spec, value } = props
   const inherited = paramDraft(spec)
+  if (spec.note) inherited.note = translateServerText(t, spec.note)
   const fields: (keyof Omit<ParamDraft, 'required'>)[] = []
   if (spec.enum || value.enum !== undefined) fields.push('enum')
   if (spec.type === 'integer' || spec.type === 'number') {
@@ -35,7 +37,8 @@ function ParameterRow(props: {
   }
   if (spec.type === 'string') fields.push('max_chars')
   if (spec.type === 'array') fields.push('max_items')
-  fields.push('default', 'note')
+  if (spec.type !== 'object') fields.push('default')
+  fields.push('note')
   const labels = {
     enum: t('Enum'),
     min: t('Minimum'),
@@ -50,7 +53,13 @@ function ParameterRow(props: {
     <div className='flex flex-col gap-1.5 py-2' role='group' aria-label={name}>
       <div className='flex flex-wrap items-center gap-2 text-xs'>
         <code className='font-semibold'>{name}</code>
-        <span className='text-muted-foreground'>{spec.type}</span>
+        <span className='text-muted-foreground'>
+          {spec.type === 'array' && spec.item_type
+            ? `${spec.item_type}[]`
+            : spec.type}
+        </span>
+        {spec.min_chars != null && <code>min_chars={spec.min_chars}</code>}
+        {spec.min_items != null && <code>min_items={spec.min_items}</code>}
         {(props.required || value.required) && (
           <Badge variant='secondary'>{t('Required')}</Badge>
         )}
@@ -84,6 +93,16 @@ function ParameterRow(props: {
           </div>
         )}
       </div>
+      {Object.entries(spec.properties ?? {}).map(([key, child]) => (
+        <div key={key} className='text-muted-foreground ps-3 text-xs'>
+          <code>
+            {name}.{key}
+          </code>{' '}
+          · {child.type}
+          {child.min != null && ` · min=${child.min}`}
+          {child.max != null && ` · max=${child.max}`}
+        </div>
+      ))}
       {name !== 'model' && (
         <div className='flex flex-wrap items-center gap-2'>
           {fields.map((key) => {
@@ -170,7 +189,7 @@ export function ModelContractFields(props: {
             key={name}
             name={name}
             spec={spec}
-            required={template.required.includes(name)}
+            required={template.required?.includes(name) ?? false}
             value={draft.params[name] ?? {}}
             disabled={props.disabled}
             invalidField={props.invalidField}
@@ -195,19 +214,21 @@ export function ModelContractFields(props: {
         />
       </div>
       <div className='flex flex-wrap items-center gap-4'>
-        <Label>
-          {t('Max prompt characters')}
-          <Input
-            form=''
-            className='w-28'
-            inputMode='numeric'
-            aria-invalid={props.invalidField === 'limits.max_prompt_chars'}
-            value={draft.promptLimit}
-            onChange={(event) =>
-              onChange({ ...draft, promptLimit: event.target.value })
-            }
-          />
-        </Label>
+        {template.params.prompt?.type === 'string' && (
+          <Label>
+            {t('Max prompt characters')}
+            <Input
+              form=''
+              className='w-28'
+              inputMode='numeric'
+              aria-invalid={props.invalidField === 'limits.max_prompt_chars'}
+              value={draft.promptLimit}
+              onChange={(event) =>
+                onChange({ ...draft, promptLimit: event.target.value })
+              }
+            />
+          </Label>
+        )}
         {template.execution === 'sync_or_async' && (
           <div className='flex items-center gap-2'>
             <Checkbox

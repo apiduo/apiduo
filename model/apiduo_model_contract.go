@@ -123,20 +123,35 @@ func contractModel(db *gorm.DB, id int) (*Model, error) {
 	return &m, nil
 }
 
-func (row ModelContract) resolve() (*modelregistry.Effective, modelregistry.Delta, error) {
+type resolvedContract struct {
+	effective   *modelregistry.Effective
+	summary     modelregistry.ContractSummary
+	delta       modelregistry.Delta
+	issues      []modelregistry.Issue
+	diagnostics []modelregistry.Diagnostic
+}
+
+func (row ModelContract) resolveForModel(m *Model, evidence ContractEndpointEvidence) resolvedContract {
+	var r resolvedContract
 	tpl, found := modelregistry.GetTemplate(row.Template)
 	if !found {
-		return nil, modelregistry.Delta{}, &ModelContractInvalidError{[]modelregistry.Issue{{Code: "TEMPLATE_NOT_FOUND", Field: "template", Message: "Template not found.", Hint: "Choose an ID from the template list."}}}
+		r.issues = []modelregistry.Issue{{Code: "TEMPLATE_NOT_FOUND", Field: "template", Message: "Template not found.", Hint: "Choose an ID from the template list."}}
+		return r
 	}
-	delta, issues := modelregistry.DecodeDelta([]byte(row.Delta))
-	if len(issues) > 0 {
-		return nil, delta, &ModelContractInvalidError{issues}
+	r.delta, r.issues = modelregistry.DecodeDelta([]byte(row.Delta))
+	if len(r.issues) > 0 {
+		return r
 	}
-	eff, issues := modelregistry.Resolve(tpl, delta)
-	if len(issues) > 0 {
-		return nil, delta, &ModelContractInvalidError{issues}
+	if modelregistry.IsConversation(tpl.Operation) && slices.ContainsFunc(evidence.converted, func(typ constant.EndpointType) bool { return slices.Contains(tpl.EndpointTypes, string(typ)) }) {
+		r.issues = []modelregistry.Issue{{Code: "PROTOCOL_CONVERSION_LOSS", Field: "endpoints", Message: "This route requires protocol conversion.", Hint: "Confirm a native route before publishing this operation."}}
+		return r
 	}
-	return eff, delta, nil
+	facts := contractModelFacts(m, tpl.Operation, evidence)
+	r.effective, r.issues, r.diagnostics = modelregistry.ResolveForModel(tpl, r.delta, facts)
+	if len(r.issues) == 0 {
+		r.summary, r.issues = modelregistry.BuildSummary(*r.effective, m.ModelName)
+	}
+	return r
 }
 
 func (row ModelContract) Outdated() bool {
@@ -182,11 +197,11 @@ func SaveModelContract(modelId int, expectedRevision int64, templateID, deltaJSO
 			return errors.New("model contract revision exhausted")
 		}
 		saved = ModelContract{ModelId: modelId, ModelName: m.ModelName, Template: templateID, Delta: deltaJSON}
-		_, delta, err := saved.resolve()
-		if err != nil {
-			return err
+		resolved := saved.resolveForModel(m, ContractEvidenceFor(m.ModelName))
+		if len(resolved.issues) > 0 {
+			return &ModelContractInvalidError{resolved.issues}
 		}
-		raw, err := delta.CanonicalJSON()
+		raw, err := resolved.delta.CanonicalJSON()
 		if err != nil {
 			return err
 		}
@@ -244,19 +259,26 @@ func DeleteModelContract(modelId int, expectedRevision int64) error {
 }
 
 type ContractView struct {
-	ModelId        int                      `json:"model_id"`
-	ModelName      string                   `json:"model_name"`
-	AliasOf        string                   `json:"alias_of,omitempty"`
-	EndpointTypes  []string                 `json:"endpoint_types"`
-	TemplateID     string                   `json:"template_id,omitempty"`
-	TemplateSource string                   `json:"template_source,omitempty"`
-	InheritedFrom  string                   `json:"inherited_from,omitempty"`
-	Outdated       bool                     `json:"outdated"`
-	Contract       *ModelContract           `json:"contract"`
-	Effective      *modelregistry.Effective `json:"effective,omitempty"`
-	JSONSchema     map[string]any           `json:"json_schema,omitempty"`
-	Example        map[string]any           `json:"example,omitempty"`
-	MCPParameters  map[string]any           `json:"mcp_parameters,omitempty"`
+	Operations           []modelregistry.ContractSummary `json:"operations,omitempty"`
+	Candidates           []ContractCandidate             `json:"candidates,omitempty"`
+	Diagnostics          []modelregistry.Diagnostic      `json:"diagnostics,omitempty"`
+	SelectedOperation    string                          `json:"selected_operation,omitempty"`
+	OverrideOperation    string                          `json:"override_operation,omitempty"`
+	CanSaveIndependently bool                            `json:"can_save_independently"`
+	RequestExample       *modelregistry.RequestExample   `json:"-"`
+	ModelId              int                             `json:"model_id"`
+	ModelName            string                          `json:"model_name"`
+	AliasOf              string                          `json:"alias_of,omitempty"`
+	EndpointTypes        []string                        `json:"endpoint_types"`
+	TemplateID           string                          `json:"template_id,omitempty"`
+	TemplateSource       string                          `json:"template_source,omitempty"`
+	InheritedFrom        string                          `json:"inherited_from,omitempty"`
+	Outdated             bool                            `json:"outdated"`
+	Contract             *ModelContract                  `json:"contract"`
+	Effective            *modelregistry.Effective        `json:"effective,omitempty"`
+	JSONSchema           map[string]any                  `json:"json_schema,omitempty"`
+	Example              map[string]any                  `json:"example,omitempty"`
+	MCPParameters        map[string]any                  `json:"mcp_parameters,omitempty"`
 }
 
 func (m *Model) ContractEndpointTypes(supported []constant.EndpointType) []string {
@@ -290,18 +312,13 @@ func (m *Model) ContractDerivationTypes(types []string) []string {
 	return slices.Delete(slices.Clone(types), i, i+1)
 }
 
-func (v *ContractView) project(row ModelContract) error {
-	eff, _, err := row.resolve()
-	if err != nil {
-		return err
+func (v *ContractView) project() {
+	if v.Effective == nil {
+		return
 	}
-	v.TemplateID = row.Template
-	v.Outdated = row.Outdated()
-	v.Effective = eff
-	v.JSONSchema = modelregistry.JSONSchema(*eff)
-	v.Example = modelregistry.Example(*eff, v.ModelName)
-	v.MCPParameters = modelregistry.MCPParameters(*eff)
-	return nil
+	v.JSONSchema = modelregistry.JSONSchema(*v.Effective)
+	v.Example = modelregistry.Example(*v.Effective, v.ModelName)
+	v.MCPParameters = modelregistry.MCPParameters(*v.Effective)
 }
 
 func PreviewModelContract(modelId int, templateID, deltaJSON string) (*ContractView, error) {
@@ -309,57 +326,155 @@ func PreviewModelContract(modelId int, templateID, deltaJSON string) (*ContractV
 	if err != nil {
 		return nil, err
 	}
-	v := &ContractView{ModelId: m.Id, ModelName: m.ModelName}
-	if err := v.project(ModelContract{Template: templateID, Delta: deltaJSON}); err != nil {
+	draft := ModelContract{ModelId: modelId, Template: templateID, Delta: deltaJSON}
+	evidence := ContractEvidenceFor(m.ModelName)
+	r := draft.resolveForModel(m, evidence)
+	if len(r.issues) > 0 {
+		return nil, &ModelContractInvalidError{r.issues}
+	}
+	v, err := m.readContractView(r.effective.Operation, evidence)
+	if err != nil {
 		return nil, err
 	}
+	v.TemplateID, v.Effective = templateID, r.effective
+	v.Diagnostics = r.diagnostics
+	req, issues := modelregistry.RequestExampleFor(*v.Effective, m.ModelName, false)
+	if len(issues) > 0 {
+		return nil, &ModelContractInvalidError{issues}
+	}
+	v.RequestExample = &req
+	v.project()
 	return v, nil
 }
 
 func ResolveModelContract(modelId int) (*ContractView, error) {
+	return ResolveModelContractOperation(modelId, "")
+}
+
+func ResolveModelContractOperation(modelId int, operation string) (*ContractView, error) {
 	m, err := contractModel(DB, modelId)
 	if err != nil {
 		return nil, err
 	}
-	v := &ContractView{
-		ModelId: m.Id, ModelName: m.ModelName, AliasOf: m.AliasOf,
-		EndpointTypes: m.ContractEndpointTypes(GetModelSupportEndpointTypes(m.ModelName)),
+	v, err := m.readContractView(operation, ContractEvidenceFor(m.ModelName))
+	if err != nil {
+		return nil, err
 	}
+	v.project()
+	return v, nil
+}
+
+func (m *Model) readContractView(operation string, evidence ContractEndpointEvidence) (*ContractView, error) {
+	var row *ModelContract
 	if m.NameRule == NameRuleExact {
-		v.Contract, err = GetModelContract(modelId)
+		var err error
+		row, err = GetModelContract(m.Id)
 		if err != nil {
 			return nil, err
 		}
-		if v.Contract != nil {
-			v.TemplateSource = "contract"
-			return v, v.project(*v.Contract)
-		}
-		if m.AliasOf != "" {
-			row, err := findModelContract(liveContracts().Where("models.model_name = ?", m.AliasOf))
+		if row == nil && m.AliasOf != "" {
+			row, err = findModelContract(liveContracts().Where("models.model_name = ?", m.AliasOf))
 			if err != nil {
 				return nil, err
 			}
-			if row != nil && row.ModelName == m.AliasOf {
-				v.TemplateSource = "alias"
-				v.InheritedFrom = row.ModelName
-				return v, v.project(*row)
+			if row != nil && row.ModelName != m.AliasOf {
+				row = nil
 			}
 		}
 	}
-	tpl, ok := modelregistry.DeriveTemplate(m.ContractDerivationTypes(v.EndpointTypes))
-	if !ok {
-		return v, nil
+	return m.contractView(evidence, row, operation), nil
+}
+
+// ContractOperations uses a preloaded row so authoring scans need no per-model queries.
+func (m *Model) ContractOperations(row *ModelContract) *ContractView {
+	return m.contractView(ContractEvidenceFor(m.ModelName), row, "")
+}
+
+func (m *Model) contractView(evidence ContractEndpointEvidence, row *ModelContract, selected string) *ContractView {
+	v := &ContractView{ModelId: m.Id, ModelName: m.ModelName, AliasOf: m.AliasOf,
+		EndpointTypes:     m.contractEndpoints(evidence),
+		SelectedOperation: selected}
+	v.Candidates = m.contractCandidates(v.EndpointTypes, evidence)
+	pinned, source := "", "contract"
+	multi := false
+	if row != nil {
+		pinned, _, _ = modelregistry.SplitTemplateID(row.Template)
+		if row.ModelId == m.Id {
+			v.Contract = row
+			v.OverrideOperation = pinned
+		} else {
+			source = "alias"
+		}
+		if selected == "" {
+			v.SelectedOperation = pinned
+		}
+		multi = slices.ContainsFunc(v.Candidates, func(c ContractCandidate) bool {
+			return c.Operation == pinned && c.Evidence == "declared" && c.Publishable
+		})
+		if !slices.ContainsFunc(v.Candidates, func(c ContractCandidate) bool { return c.Operation == pinned }) {
+			tpl, _ := modelregistry.GetTemplate(row.Template)
+			v.Candidates = append(v.Candidates, ContractCandidate{Operation: pinned, TemplateID: row.Template, EndpointType: tpl.MatchingEndpoint(v.EndpointTypes), Evidence: "unknown", ProtocolMode: "native"})
+			slices.SortStableFunc(v.Candidates, func(a, b ContractCandidate) int { return modelregistry.CompareOperations(a.Operation, b.Operation) })
+		}
 	}
-	v.TemplateSource = "template"
-	return v, v.project(ModelContract{Template: tpl.ID})
+	for i := range v.Candidates {
+		c := &v.Candidates[i]
+		current := ModelContract{Template: c.TemplateID}
+		origin, proof := "template", c.Evidence
+		if row != nil && pinned == c.Operation {
+			current, origin, proof = *row, source, "explicit"
+			if c.Evidence == "conflict" {
+				c.Evidence = "unknown"
+			}
+			c.TemplateID, c.Publishable, c.Reason, c.ProtocolMode = row.Template, true, "", "native"
+		} else if !c.Publishable {
+			v.Diagnostics = append(v.Diagnostics, modelregistry.Diagnostic{Code: c.Reason, Severity: "warn", Field: "endpoints", Operation: c.Operation, Message: "The endpoint does not confirm a native operation.", Hint: "Check this model's declared method and path."})
+			continue
+		} else if row != nil && (!multi || c.Evidence != "declared") {
+			c.Publishable, c.Reason = false, "OVERRIDE_EXCLUSIVE"
+			if selected != c.Operation {
+				continue
+			}
+		}
+		if v.SelectedOperation == "" {
+			v.SelectedOperation = c.Operation
+		}
+		chosen := v.SelectedOperation == c.Operation
+		if chosen {
+			v.TemplateID, v.TemplateSource, v.Outdated = current.Template, origin, current.Outdated()
+			if origin == "alias" {
+				v.InheritedFrom = current.ModelName
+			}
+		}
+		r := current.resolveForModel(m, evidence)
+		v.Diagnostics = append(v.Diagnostics, r.diagnostics...)
+		if len(r.issues) > 0 {
+			for _, problem := range r.issues {
+				v.Diagnostics = append(v.Diagnostics, problem.Diagnostic(c.Operation))
+			}
+			if r.issues[0].Code != "MODEL_PATH_INVALID" || origin != "template" {
+				c.Publishable, c.Evidence, c.Reason = false, "conflict", r.issues[0].Code
+				continue
+			}
+		}
+		if chosen {
+			v.Effective = r.effective
+		}
+		if c.Publishable {
+			r.summary.Source, r.summary.Evidence, r.summary.EndpointType, r.summary.ProtocolMode = origin, proof, c.EndpointType, "native"
+			v.Operations = append(v.Operations, r.summary)
+		}
+	}
+	v.CanSaveIndependently = m.NameRule == NameRuleExact && (v.OverrideOperation == "" || v.OverrideOperation == v.SelectedOperation)
+	return v
 }
 
 // RefreshPricing already holds modelSupportEndpointsLock. Use only the supplied snapshot.
-func attachModelContracts(entries []Pricing, metaMap map[string]*Model) {
+func attachModelContracts(entries []Pricing, metaMap map[string]*Model, evidence map[string]ContractEndpointEvidence) {
 	for i := range entries {
 		entries[i].OperationContracts = nil
 	}
-	if len(entries) == 0 || len(metaMap) == 0 {
+	if len(entries) == 0 {
 		return
 	}
 	// Pricing warms up before route registration migrates new and pre-tombstone databases.
@@ -377,54 +492,34 @@ func attachModelContracts(entries []Pricing, metaMap map[string]*Model) {
 		byID[rows[i].ModelId] = &rows[i]
 		byName[rows[i].ModelName] = &rows[i]
 	}
-	templates := modelregistry.ListTemplates()
 	for i := range entries {
 		entry := &entries[i]
-		meta := metaMap[entry.ModelName]
-		if meta == nil {
-			continue
-		}
-		types := meta.ContractEndpointTypes(entry.SupportedEndpointTypes)
+		m := Model{ModelName: entry.ModelName}
 		var row *ModelContract
-		source := "contract"
-		if meta.NameRule == NameRuleExact {
-			row = byID[meta.Id]
-			if row == nil && meta.AliasOf != "" {
-				row = byName[meta.AliasOf]
-				source = "alias"
+		if meta := metaMap[entry.ModelName]; meta != nil {
+			m = *meta
+			m.ModelName = entry.ModelName
+			if m.NameRule == NameRuleExact {
+				row = byID[m.Id]
+				if row == nil && m.AliasOf != "" {
+					row = byName[m.AliasOf]
+				}
 			}
 		}
-		if row != nil {
-			eff, _, err := row.resolve()
-			if err != nil {
-				common.SysError(common.LogText("invalid model contract for model %d", row.ModelId))
-				continue
-			}
-			summary := modelregistry.SummaryFor(*eff, entry.ModelName)
-			summary.Source = source
-			tpl, _ := modelregistry.GetTemplate(row.Template)
-			summary.EndpointType = tpl.MatchingEndpoint(types)
-			entry.OperationContracts = []modelregistry.ContractSummary{summary}
-			continue
+		facts, found := evidence[m.ModelName]
+		if !found {
+			facts.SupportedTypes = entry.SupportedEndpointTypes
 		}
-		types = meta.ContractDerivationTypes(types)
-		for _, tpl := range templates {
-			endpoint := tpl.MatchingEndpoint(types)
-			if endpoint == "" {
-				continue
+		view := m.contractView(facts, row, "")
+		for _, d := range view.Diagnostics {
+			if d.Severity == "blocker" {
+				common.SysError(common.LogText("invalid model contract for model %d: %s %s", m.Id, d.Operation, d.Code))
 			}
-			latest, _ := modelregistry.LatestForOperation(tpl.Operation)
-			if latest.ID != tpl.ID {
-				continue
-			}
-			eff, _ := modelregistry.Resolve(tpl, modelregistry.Delta{})
-			summary := modelregistry.SummaryFor(*eff, entry.ModelName)
-			summary.EndpointType = endpoint
-			entry.OperationContracts = append(entry.OperationContracts, summary)
 		}
+		entry.OperationContracts = view.Operations
 	}
 }
 
 func AttachModelContracts(entries []Pricing, metaMap map[string]*Model) {
-	attachModelContracts(entries, metaMap)
+	attachModelContracts(entries, metaMap, nil)
 }

@@ -2,11 +2,13 @@ package modelregistry
 
 import (
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,8 +29,8 @@ import (
 // The 4000-character image cap, positive duration, required voice and speech speed range are catalog policy.
 func TestContractTemplates(t *testing.T) {
 	templates := ListTemplates()
-	require.Len(t, templates, 4)
-	for i, id := range []string{"images.generate@1", "video.ark.create@1", "audio.speech@1", "tools.search@1"} {
+	require.Len(t, templates, 11)
+	for i, id := range []string{"images.generate@1", "video.ark.create@1", "audio.speech@1", "tools.search@1", "tools.fetch@1", "embeddings.create@1", "rerank@1", "messages.create@1", "gemini.generate@1", "responses.create@1", "chat.completions@1"} {
 		tpl, ok := GetTemplate(id)
 		require.True(t, ok)
 		assert.Equal(t, tpl, templates[i])
@@ -58,7 +60,10 @@ func TestContractTemplates(t *testing.T) {
 	require.NotNil(t, tpl.AsyncOperation)
 	assert.Equal(t, "/async/v1/images/generations/{id}", tpl.AsyncOperation.Poll.Path)
 	assert.Equal(t, []any{"url", "b64_json"}, tpl.Params["response_format"].Enum)
-	_, ok = DeriveTemplate([]string{"audio", "openai"})
+	chat, ok := DeriveTemplate([]string{"audio", "openai"})
+	require.True(t, ok)
+	assert.Equal(t, "chat.completions@1", chat.ID)
+	_, ok = DeriveTemplate([]string{"audio"})
 	assert.False(t, ok)
 	video, ok := DeriveTemplate([]string{"openai-video"})
 	require.True(t, ok)
@@ -407,5 +412,257 @@ func TestContractNumericLimits(t *testing.T) {
 			assert.Equal(t, "DEFAULT_INVALID", issues[2].Code)
 			assert.Equal(t, "ENUM_INVALID", issues[3].Code)
 		}
+	}
+}
+
+func TestContractNewRoutes(t *testing.T) {
+	endpoints := []string{"openai", "anthropic", "openai-response", "gemini", "embeddings", "jina-rerank", "deepseek-tools-fetch"}
+	templates := DeriveTemplates(endpoints)
+	require.Len(t, templates, len(endpoints))
+	for i, tpl := range templates {
+		ep := tpl.MatchingEndpoint(endpoints)
+		assert.Equal(t, []string{"deepseek-tools-fetch", "embeddings", "jina-rerank", "anthropic", "gemini", "openai-response", "openai"}[i], ep)
+		info, ok := common.GetDefaultEndpointInfo(constant.EndpointType(ep))
+		require.True(t, ok)
+		assert.Equal(t, info.Method, tpl.Method)
+		assert.Equal(t, info.Path, tpl.Path)
+		eff, issues := Resolve(tpl, Delta{})
+		require.Empty(t, issues)
+		summary, issues := BuildSummary(*eff, "demo")
+		require.Empty(t, issues)
+		assert.Equal(t, tpl.ModelSelector, summary.ModelSelector)
+		assert.Equal(t, tpl.ResponseKind, summary.ResponseKind)
+		assert.Equal(t, ep, summary.EndpointType)
+		assert.False(t, summary.Async)
+		assert.Nil(t, summary.AsyncOperation)
+		assert.Equal(t, checkContractExample(t, eff), summary.Example)
+		_, hasModel := summary.Example["model"]
+		assert.Equal(t, tpl.ModelSelector == "body", hasModel)
+		if tpl.ModelSelector == "body" && IsConversation(tpl.Operation) {
+			req, problems := RequestExampleFor(*eff, "demo", true)
+			require.Empty(t, problems)
+			assert.Equal(t, true, req.Body["stream"])
+			assert.NotContains(t, summary.Example, "stream")
+		}
+	}
+	tpl := templates[0]
+	_, issues := RequestExampleFor(Effective{Operation: tpl.Operation}, "demo", true)
+	require.NotEmpty(t, issues)
+	assert.Equal(t, "STREAM_NOT_SUPPORTED", issues[0].Code)
+	tpl.Operation = "not.registered"
+	assert.Panics(t, func() { WithExtraTemplatesForTest(tpl) })
+}
+
+func TestContractGeminiPath(t *testing.T) {
+	tpl, _ := GetTemplate("gemini.generate@1")
+	eff, issues := Resolve(tpl, Delta{})
+	require.Empty(t, issues)
+	for _, name := range []string{"gemini-demo", "A 字?#%2F", "x+%=y"} {
+		s, issues := BuildSummary(*eff, name)
+		require.Empty(t, issues)
+		require.NotNil(t, s.StreamOperation)
+		assert.Equal(t, "/v1beta/models/"+url.PathEscape(name)+":generateContent", s.Path)
+		req, issues := RequestExampleFor(*eff, name, true)
+		require.Empty(t, issues)
+		assert.Equal(t, "POST", req.Method)
+		assert.Equal(t, s.StreamOperation.Path, req.Path)
+		assert.Equal(t, "/v1beta/models/"+url.PathEscape(name)+":streamGenerateContent?alt=sse", req.Path)
+		u, err := url.Parse(req.Path)
+		require.NoError(t, err)
+		assert.Equal(t, "/v1beta/models/"+name+":streamGenerateContent", u.Path)
+		assert.Equal(t, "sse", u.Query().Get("alt"))
+		assert.Equal(t, s.Example, req.Body)
+		assert.NotContains(t, req.Body, "model")
+		assert.NotContains(t, req.Body, "stream")
+		assert.Contains(t, eff.StreamOperation.Path, "{model}")
+	}
+	for _, name := range []string{"", ".", "..", "a..b", "a:b", "a/b", `a\b`, "x\n", "x\u0085"} {
+		s, issues := BuildSummary(*eff, name)
+		require.Len(t, issues, 1, name)
+		assert.Equal(t, "MODEL_PATH_INVALID", issues[0].Code)
+		assert.Equal(t, tpl.Path, s.Path)
+		assert.Equal(t, tpl.StreamOperation.Path, s.StreamOperation.Path)
+		req, issues := RequestExampleFor(*eff, name, false)
+		assert.NotEmpty(t, issues)
+		assert.Empty(t, req.Path)
+	}
+	for _, path := range []string{"/missing", "/{model}/{model}", "/{other}/{model}", "/prefix{model}"} {
+		bad := tpl
+		bad.Path = path
+		assert.Equal(t, "MODEL_SELECTOR_INVALID", ValidateDelta(bad, Delta{})[0].Code)
+	}
+	bad := tpl
+	bad.Params = map[string]ParamSpec{"model": {Type: "string"}}
+	assert.Equal(t, "MODEL_SELECTOR_INVALID", ValidateDelta(bad, Delta{})[0].Code)
+	for _, id := range []string{"chat.completions@1", "tools.fetch@1", "gemini.generate@1"} {
+		tpl, _ := GetTemplate(id)
+		assert.Equal(t, "PARAM_READONLY", ValidateDelta(tpl, Delta{Params: map[string]ParamSpec{"model": {Type: "string"}}})[0].Code)
+	}
+}
+
+func TestContractObjectAndLengths(t *testing.T) {
+	tpl, _ := GetTemplate("chat.completions@1")
+	eff, issues := Resolve(tpl, Delta{Params: map[string]ParamSpec{"response_format": {Required: true}, "tools": {Required: true}}})
+	require.Empty(t, issues)
+	example := checkContractExample(t, eff)
+	assert.Equal(t, map[string]any{"type": "json_object"}, example["response_format"])
+	assert.Equal(t, []any{map[string]any{}}, example["tools"])
+	props := JSONSchema(*eff)["properties"].(map[string]any)
+	assert.Equal(t, 1, props["messages"].(map[string]any)["minItems"])
+	obj := props["response_format"].(map[string]any)
+	assert.Equal(t, []string{"type"}, obj["required"])
+	assert.Equal(t, []any{"json_object"}, obj["properties"].(map[string]any)["type"].(map[string]any)["enum"])
+	mcp := MCPParameters(*eff)
+	assert.Equal(t, 1, mcp["messages"].(map[string]any)["min_items"])
+	assert.Contains(t, mcp["response_format"].(map[string]any)["properties"], "type")
+	gemini, _ := GetTemplate("gemini.generate@1")
+	d := Delta{Params: map[string]ParamSpec{"generationConfig": {Required: true}}}
+	eff, issues = Resolve(gemini, d)
+	require.Empty(t, issues)
+	assert.Equal(t, "template", eff.Params["generationConfig"].Properties["topP"].Source)
+	assert.Equal(t, map[string]any{}, checkContractExample(t, eff)["generationConfig"])
+	for _, key := range []string{"min_chars", "min_items", "properties", "omit"} {
+		_, issues := DecodeDelta([]byte(`{"params":{"generationConfig":{"` + key + `":1}}}`))
+		require.NotEmpty(t, issues)
+		assert.Equal(t, "DELTA_UNKNOWN_FIELD", issues[0].Code)
+	}
+	for _, tc := range []struct {
+		id, key string
+		spec    ParamSpec
+		code    string
+	}{
+		{"chat.completions", "messages", ParamSpec{Default: []any{}}, "DEFAULT_INVALID"},
+		{"chat.completions", "messages", ParamSpec{Enum: []any{[]any{"a"}}}, "ENUM_INVALID"},
+		{"chat.completions", "response_format", ParamSpec{Default: map[string]any{}}, "DEFAULT_INVALID"},
+		{"gemini.generate", "generationConfig.topP", ParamSpec{Type: "number"}, "PARAM_NAME_INVALID"},
+		{"gemini.generate", "newObject", ParamSpec{Type: "string"}, "PARAM_NAME_INVALID"},
+		{"gemini.generate", "other", ParamSpec{Type: "object"}, "PARAM_TYPE_INVALID"},
+		{"rerank", "documents", ParamSpec{Enum: []any{[]any{}}}, "ENUM_INVALID"},
+		{"rerank", "query", ParamSpec{Default: ""}, "DEFAULT_INVALID"},
+	} {
+		tpl, _ := GetTemplate(tc.id + "@1")
+		issues := ValidateDelta(tpl, Delta{Params: map[string]ParamSpec{tc.key: tc.spec}})
+		require.NotEmpty(t, issues, tc.key)
+		assert.Equal(t, tc.code, issues[0].Code)
+	}
+	for _, spec := range []ParamSpec{
+		{Type: "number", MinChars: new(1)}, {Type: "string", MinChars: new(0)}, {Type: "string", MinChars: new(3), MaxChars: new(2)},
+		{Type: "string", MinItems: new(1)}, {Type: "array", MinItems: new(0)}, {Type: "array", MinItems: new(3), MaxItems: new(2)},
+		{Type: "string", Properties: map[string]ParamSpec{}},
+		{Type: "object", Properties: map[string]ParamSpec{"x": {Type: "object"}}},
+		{Type: "object", Properties: map[string]ParamSpec{"x": {Type: "array"}}},
+		{Type: "object", Properties: map[string]ParamSpec{"x": {Type: "string", Default: "a"}}},
+	} {
+		bad := Template{ID: "test@1", Execution: "sync", ModelSelector: "none", Params: map[string]ParamSpec{"value": spec}}
+		assert.NotEmpty(t, ValidateDelta(bad, Delta{}), spec)
+	}
+	fetch, _ := GetTemplate("tools.fetch@1")
+	eff, issues = Resolve(fetch, Delta{})
+	require.Empty(t, issues)
+	assert.Equal(t, 1, JSONSchema(*eff)["properties"].(map[string]any)["url"].(map[string]any)["minLength"])
+	assert.Equal(t, 1, MCPParameters(*eff)["url"].(map[string]any)["min_chars"])
+}
+
+func TestContractNarrowHiddenOverride(t *testing.T) {
+	chat, _ := GetTemplate("chat.completions@1")
+	d, issues := DecodeDelta([]byte(`{"params":{"tools":{"max_items":2}}}`))
+	require.Empty(t, issues)
+	_, issues, _ = ResolveForModel(chat, d, ModelFacts{})
+	require.NotEmpty(t, issues)
+	assert.Equal(t, "PARAM_UNAVAILABLE", issues[0].Code)
+	eff, issues, _ := ResolveForModel(chat, d, ModelFacts{Capabilities: []string{"function_calling"}})
+	require.Empty(t, issues)
+	assert.Equal(t, 2, *eff.Params["tools"].MaxItems)
+}
+
+func TestContractNarrowFacts(t *testing.T) {
+	chat, _ := GetTemplate("chat.completions@1")
+	eff, issues, diagnostics := ResolveForModel(chat, Delta{}, ModelFacts{ContextLength: 4096})
+	require.Empty(t, issues)
+	require.NotEmpty(t, diagnostics)
+	assert.Equal(t, "CAPABILITY_UNKNOWN", diagnostics[0].Code)
+	assert.Equal(t, []string{"max_tokens", "temperature", "top_p"}, eff.Conditional)
+	assert.Nil(t, eff.Params["messages"].MaxItems)
+	for _, name := range []string{"tools", "tool_choice", "parallel_tool_calls", "response_format", "reasoning_effort", "max_completion_tokens", "stream"} {
+		assert.NotContains(t, eff.Params, name)
+	}
+	_, issues = RequestExampleFor(*eff, "demo", true)
+	assert.NotEmpty(t, issues)
+	streaming, issues, _ := ResolveForModel(chat, Delta{Params: map[string]ParamSpec{"stream": {Default: true}}}, ModelFacts{Capabilities: []string{"streaming"}})
+	require.Empty(t, issues)
+	normal, issues := RequestExampleFor(*streaming, "demo", false)
+	require.Empty(t, issues)
+	assert.Equal(t, false, normal.Body["stream"])
+	facts := ModelFacts{Capabilities: []string{"function_calling", "reasoning", "streaming", "structured_output"}, MaxOutputTokens: 512,
+		ParameterSupport: map[string]Availability{"top_p": AvailabilityUnsupported},
+		AllowedEnums:     map[string][]any{"reasoning_effort": {"low", "medium"}}}
+	delta := Delta{Params: map[string]ParamSpec{"reasoning_effort": {Enum: []any{"medium", "high"}}}}
+	eff, issues, _ = ResolveForModel(chat, delta, facts)
+	require.Empty(t, issues)
+	for _, name := range []string{"tools", "tool_choice", "parallel_tool_calls", "response_format", "reasoning_effort", "stream"} {
+		assert.Contains(t, eff.Params, name)
+	}
+	assert.Equal(t, []any{"medium"}, eff.Params["reasoning_effort"].Enum)
+	assert.NotContains(t, eff.Params, "top_p")
+	assert.NotContains(t, eff.Params, "max_completion_tokens")
+	assert.Equal(t, 512.0, *eff.Params["max_tokens"].Max)
+	assert.NotContains(t, checkContractExample(t, eff), "max_tokens")
+	req, issues := RequestExampleFor(*eff, "demo", true)
+	require.Empty(t, issues)
+	assert.Equal(t, true, req.Body["stream"])
+	for _, tc := range []struct{ raw, code string }{
+		{`{"max_tokens":{"default":1024}}`, "MODEL_LIMIT_CONFLICT"},
+		{`{"max_completion_tokens":{"min":513}}`, "MODEL_LIMIT_CONFLICT"},
+		{`{"max_tokens":{"required":true},"max_completion_tokens":{"required":true}}`, "PARAM_CONFLICT"},
+		{`{"max_tokens":{"default":1},"max_completion_tokens":{"default":1}}`, "PARAM_CONFLICT"},
+		{`{"max_tokens":{"default":1},"max_completion_tokens":{"required":true}}`, "PARAM_CONFLICT"},
+		{`{"reasoning_effort":{"enum":["high"]}}`, "MODEL_LIMIT_CONFLICT"},
+		{`{"top_p":{"default":0.4}}`, "PARAM_UNAVAILABLE"},
+	} {
+		d, issues := DecodeDelta([]byte(`{"params":` + tc.raw + `}`))
+		require.Empty(t, issues)
+		_, issues, _ = ResolveForModel(chat, d, facts)
+		require.NotEmpty(t, issues, tc.raw)
+		assert.Equal(t, tc.code, issues[0].Code)
+	}
+	for _, tc := range []struct {
+		shape string
+		max   float64
+		want  float64
+	}{
+		{"", 1024, 512}, {"completion", 256, 256},
+	} {
+		facts.TokenShape = tc.shape
+		eff, issues, _ = ResolveForModel(chat, Delta{Params: map[string]ParamSpec{"max_completion_tokens": {Max: &tc.max}}}, facts)
+		require.Empty(t, issues)
+		assert.Equal(t, tc.want, *eff.Params["max_completion_tokens"].Max)
+		assert.NotContains(t, eff.Params, "max_tokens")
+	}
+	messages, _ := GetTemplate("messages.create@1")
+	eff, issues, _ = ResolveForModel(messages, Delta{}, facts)
+	require.Empty(t, issues)
+	assert.EqualValues(t, 512, checkContractExample(t, eff)["max_tokens"])
+	responses, _ := GetTemplate("responses.create@1")
+	eff, issues, _ = ResolveForModel(responses, Delta{}, facts)
+	require.Empty(t, issues)
+	assert.Equal(t, 512.0, *eff.Params["max_output_tokens"].Max)
+	gemini, _ := GetTemplate("gemini.generate@1")
+	eff, issues, _ = ResolveForModel(gemini, Delta{}, ModelFacts{})
+	require.Empty(t, issues)
+	assert.Nil(t, eff.StreamOperation)
+	for _, maxTokens := range []int{256, 8192} {
+		t.Run(strconv.Itoa(maxTokens), func(t *testing.T) {
+			t.Parallel()
+			eff, issues, _ := ResolveForModel(gemini, Delta{}, ModelFacts{MaxOutputTokens: maxTokens, Capabilities: []string{"streaming"}})
+			require.Empty(t, issues)
+			require.NotNil(t, eff.StreamOperation)
+			p := eff.Params["generationConfig"].Properties["maxOutputTokens"]
+			assert.EqualValues(t, maxTokens, *p.Max)
+			*p.Max = 1
+			assert.EqualValues(t, 1073741823, *gemini.Params["generationConfig"].Properties["maxOutputTokens"].Max)
+			req := Example(*eff, "demo")
+			req["contents"].([]any)[0].(map[string]any)["role"] = "mutated"
+			assert.Equal(t, "user", gemini.Params["contents"].Example.([]any)[0].(map[string]any)["role"])
+		})
 	}
 }

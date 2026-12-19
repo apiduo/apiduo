@@ -1623,15 +1623,14 @@ const TAB_META: Record<
 // APIDUO:plaza:BEGIN
 /** 详情页的可分享地址：模型名编码成单段，筛选条件原样带上。 */
 function useModelShareUrl(modelName: string): string {
-  return useMemo(() => {
-    if (typeof window === 'undefined') return ''
-    const url = new URL(
-      `/pricing/${encodeURIComponent(modelName)}`,
-      window.location.origin
-    )
-    url.search = window.location.search
-    return url.toString()
-  }, [modelName])
+  // API 页切换操作只改查询串（replace）；不缓存结果，避免分享到旧 operation。
+  if (typeof window === 'undefined') return ''
+  const url = new URL(
+    `/pricing/${encodeURIComponent(modelName)}`,
+    window.location.origin
+  )
+  url.search = window.location.search
+  return url.toString()
 }
 // APIDUO:plaza:END
 

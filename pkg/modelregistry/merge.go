@@ -6,40 +6,73 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
 type EffectiveParam struct {
-	Type     string   `json:"type"`
-	ItemType string   `json:"item_type,omitempty"`
-	Enum     []any    `json:"enum,omitempty"`
-	Min      *float64 `json:"min,omitempty"`
-	Max      *float64 `json:"max,omitempty"`
-	MaxChars *int     `json:"max_chars,omitempty"`
-	MaxItems *int     `json:"max_items,omitempty"`
-	Default  any      `json:"default,omitempty"`
-	Required bool     `json:"required"`
-	Note     string   `json:"note,omitempty"`
-	Source   string   `json:"source"`
-	example  any
+	Type       string                    `json:"type"`
+	ItemType   string                    `json:"item_type,omitempty"`
+	Enum       []any                     `json:"enum,omitempty"`
+	Min        *float64                  `json:"min,omitempty"`
+	Max        *float64                  `json:"max,omitempty"`
+	MinChars   *int                      `json:"min_chars,omitempty"`
+	MinItems   *int                      `json:"min_items,omitempty"`
+	Properties map[string]EffectiveParam `json:"properties,omitempty"`
+	MaxChars   *int                      `json:"max_chars,omitempty"`
+	MaxItems   *int                      `json:"max_items,omitempty"`
+	Default    any                       `json:"default,omitempty"`
+	Required   bool                      `json:"required"`
+	Note       string                    `json:"note,omitempty"`
+	Source     string                    `json:"source"`
+	example    any
 }
 
 type Effective struct {
-	TemplateID     string                    `json:"template_id"`
-	Operation      string                    `json:"operation"`
-	Title          string                    `json:"title"`
-	EndpointTypes  []string                  `json:"endpoint_types"`
-	Method         string                    `json:"method"`
-	Path           string                    `json:"path"`
-	Execution      string                    `json:"execution"`
-	Async          bool                      `json:"async"`
-	AsyncOperation *AsyncOperation           `json:"async_operation,omitempty"`
-	ResponseKind   string                    `json:"response_kind"`
-	Required       []string                  `json:"required"`
-	Params         map[string]EffectiveParam `json:"params"`
+	TemplateID      string                    `json:"template_id"`
+	Operation       string                    `json:"operation"`
+	Title           string                    `json:"title"`
+	EndpointTypes   []string                  `json:"endpoint_types"`
+	Method          string                    `json:"method"`
+	Path            string                    `json:"path"`
+	Execution       string                    `json:"execution"`
+	Async           bool                      `json:"async"`
+	AsyncOperation  *AsyncOperation           `json:"async_operation,omitempty"`
+	ModelSelector   string                    `json:"model_selector"`
+	StreamOperation *Route                    `json:"stream_operation,omitempty"`
+	Conditional     []string                  `json:"conditional,omitempty"`
+	ResponseKind    string                    `json:"response_kind"`
+	Required        []string                  `json:"required"`
+	Params          map[string]EffectiveParam `json:"params"`
 }
 
+var templateParamName = regexp.MustCompile(`^[a-z][A-Za-z0-9_]{0,63}$`)
 var paramName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
+}
+
+func cloneValue(v any) any {
+	switch val := v.(type) {
+	case []any:
+		items := slices.Clone(val)
+		for i, item := range items {
+			items[i] = cloneValue(item)
+		}
+		return items
+	case map[string]any:
+		obj := maps.Clone(val)
+		for key, item := range obj {
+			obj[key] = cloneValue(item)
+		}
+		return obj
+	}
+	return v
+}
 
 func ValidateDelta(tpl Template, d Delta) []Issue {
 	_, issues := Resolve(tpl, d)
@@ -50,14 +83,17 @@ func Resolve(tpl Template, d Delta) (*Effective, []Issue) {
 	if tpl.ID == "" {
 		return nil, []Issue{{"TEMPLATE_NOT_FOUND", "template", "Template not found.", "Choose an ID from the template list."}}
 	}
+	if tpl.ModelSelector != "" && !tpl.validSelector() {
+		return nil, []Issue{{"MODEL_SELECTOR_INVALID", "model_selector", "Model selector does not match the template.", "Check the model field and path placeholders."}}
+	}
 	raw, encodeErr := d.CanonicalJSON()
 	if len(raw) > 32*1024 {
 		return nil, []Issue{{"DELTA_TOO_LARGE", "delta", "Canonical delta JSON exceeds 32 KiB.", "Reduce the encoded delta to at most 32768 bytes."}}
 	}
 	eff := &Effective{
 		TemplateID: tpl.ID, Operation: tpl.Operation, Title: tpl.Title,
-		EndpointTypes: tpl.EndpointTypes, Method: tpl.Method, Path: tpl.Path,
-		Execution: tpl.Execution, Async: tpl.Execution == "async", AsyncOperation: tpl.AsyncOperation, ResponseKind: tpl.ResponseKind,
+		EndpointTypes: slices.Clone(tpl.EndpointTypes), ModelSelector: tpl.ModelSelector, StreamOperation: clonePtr(tpl.StreamOperation), Method: tpl.Method, Path: tpl.Path,
+		Execution: tpl.Execution, Async: tpl.Execution == "async", AsyncOperation: clonePtr(tpl.AsyncOperation), ResponseKind: tpl.ResponseKind,
 		Required: []string{}, Params: make(map[string]EffectiveParam, len(tpl.Params)+len(d.Params)),
 	}
 	var issues []Issue
@@ -111,7 +147,7 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 	base, exists := tpl.Params[name]
 	patch, override := d.Params[name]
 	field := "params." + name
-	if !paramName.MatchString(name) {
+	if exists && !templateParamName.MatchString(name) || !exists && !paramName.MatchString(name) {
 		issues = append(issues, Issue{"PARAM_NAME_INVALID", field, "Invalid parameter name.", "Use a lowercase letter followed by up to 31 lowercase letters, digits or underscores."})
 		return EffectiveParam{}, issues
 	}
@@ -119,11 +155,14 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		issues = append(issues, Issue{"PARAM_READONLY", field, "The model selector is read-only.", "Remove model from params."})
 		return EffectiveParam{}, issues
 	}
+	if patch.MinChars != nil || patch.MinItems != nil || patch.Properties != nil || patch.ItemType != "" || patch.Example != nil {
+		return EffectiveParam{}, []Issue{{"DELTA_UNKNOWN_FIELD", field, "Template-only parameter field.", "Use only parameter overrides."}}
+	}
 	if len(patch.Enum) > 256 || patch.Enum == nil && len(base.Enum) > 256 {
 		return EffectiveParam{}, []Issue{{"ENUM_TOO_LARGE", field + ".enum", "Enum exceeds 256 values.", "Keep at most 256 values for this parameter."}}
 	}
 	p := EffectiveParam{
-		Type: base.Type, ItemType: base.ItemType, Enum: base.Enum, Min: base.Min, Max: base.Max, MaxChars: base.MaxChars, MaxItems: base.MaxItems,
+		Type: base.Type, ItemType: base.ItemType, MinChars: clonePtr(base.MinChars), MinItems: clonePtr(base.MinItems), Enum: base.Enum, Min: base.Min, Max: base.Max, MaxChars: base.MaxChars, MaxItems: base.MaxItems,
 		Default: base.Default, Required: slices.Contains(tpl.Required, name), Note: base.Note, Source: "template", example: base.Example,
 	}
 	if !exists {
@@ -133,9 +172,36 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		issues = append(issues, Issue{"PARAM_TYPE_REQUIRED", field + ".type", "Parameter type is required.", "Declare the type of this parameter."})
 		return EffectiveParam{}, issues
 	}
-	if !validType(p.Type) || patch.Type != "" && !validType(patch.Type) {
+	if !validType(p.Type) && !(exists && p.Type == "object") || patch.Type != "" && !validType(patch.Type) && patch.Type != "object" {
 		issues = append(issues, Issue{"PARAM_TYPE_INVALID", field + ".type", "Invalid parameter type.", "Use string, integer, number, boolean or array."})
 		return EffectiveParam{}, issues
+	}
+	if base.Properties != nil && p.Type != "object" {
+		return EffectiveParam{}, []Issue{{"PARAM_TYPE_INVALID", field + ".properties", "Only objects have properties.", "Remove properties."}}
+	}
+	if p.Type == "object" {
+		if base.Default != nil || patch.Default != nil {
+			return EffectiveParam{}, []Issue{{"DEFAULT_INVALID", field + ".default", "Object defaults are not supported.", "Omit the default."}}
+		}
+		if base.Enum != nil || patch.Enum != nil {
+			return EffectiveParam{}, []Issue{{"ENUM_INVALID", field + ".enum", "Object enums are not supported.", "Use template properties."}}
+		}
+		p.Properties = make(map[string]EffectiveParam, len(base.Properties))
+		for _, key := range slices.Sorted(maps.Keys(base.Properties)) {
+			child := base.Properties[key]
+			if !validType(child.Type) || child.Type == "array" || child.Properties != nil || child.Default != nil {
+				return EffectiveParam{}, []Issue{{"PARAM_TYPE_INVALID", field + ".properties." + key, "Invalid object property.", "Use a scalar without a default."}}
+			}
+			sub, problems := resolveParam(Template{Params: base.Properties}, Delta{}, key, nil)
+			for i := range problems {
+				problems[i].Field = field + ".properties." + strings.TrimPrefix(problems[i].Field, "params.")
+			}
+			if len(problems) > 0 {
+				return EffectiveParam{}, problems
+			}
+			sub.Required = child.Required
+			p.Properties[key] = sub
+		}
 	}
 	if p.Type == "array" {
 		p.ItemType = p.arrayItemType()
@@ -206,6 +272,13 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		issues = append(issues, Issue{"DEFAULT_INVALID", field + ".default", "Default does not match the effective constraints.", "Set a valid default within the narrowed range or enum."})
 	}
 
+	if len(issues) == 0 {
+		p.Min, p.Max = clonePtr(p.Min), clonePtr(p.Max)
+		p.MaxItems, p.MaxChars = clonePtr(p.MaxItems), clonePtr(p.MaxChars)
+		p.Enum = cloneValue(p.Enum).([]any)
+		p.Default = cloneValue(p.Default)
+		p.example = cloneValue(p.example)
+	}
 	return p, issues
 }
 
@@ -217,6 +290,10 @@ func (p EffectiveParam) invalidRange() string {
 		return "max"
 	case p.Min != nil && p.Max != nil && (*p.Min > *p.Max || p.Type == "integer" && math.Ceil(*p.Min) > math.Floor(*p.Max)):
 		return "max"
+	case p.MinItems != nil && (p.Type != "array" || *p.MinItems < 1 || p.MaxItems != nil && *p.MinItems > *p.MaxItems):
+		return "min_items"
+	case p.MinChars != nil && (p.Type != "string" || *p.MinChars < 1 || p.MaxChars != nil && *p.MinChars > *p.MaxChars):
+		return "min_chars"
 	case p.MaxItems != nil && (p.Type != "array" || *p.MaxItems < 1):
 		return "max_items"
 	case p.MaxChars != nil && (p.Type != "string" || *p.MaxChars < 1):
@@ -275,7 +352,7 @@ func (p EffectiveParam) accepts(v any) bool {
 	switch p.Type {
 	case "string":
 		s, ok := v.(string)
-		return ok && (p.MaxChars == nil || utf8.RuneCountInString(s) <= *p.MaxChars)
+		return ok && (p.MinChars == nil || utf8.RuneCountInString(s) >= *p.MinChars) && (p.MaxChars == nil || utf8.RuneCountInString(s) <= *p.MaxChars)
 	case "number", "integer":
 		n, ok := numeric(v)
 		return ok && p.validNumber(n) && (p.Min == nil || n >= *p.Min) && (p.Max == nil || n <= *p.Max)
@@ -283,6 +360,19 @@ func (p EffectiveParam) accepts(v any) bool {
 		_, ok := v.(bool)
 		return ok
 	case "object":
+		if p.Properties != nil {
+			obj, ok := v.(map[string]any)
+			if !ok || obj == nil {
+				return false
+			}
+			for name, child := range p.Properties {
+				value, present := obj[name]
+				if !present && child.Required || present && (!child.accepts(value) || child.Enum != nil && !inEnum(child.Enum, value)) {
+					return false
+				}
+			}
+			return true
+		}
 		obj := reflect.ValueOf(v)
 		return obj.Kind() == reflect.Map && obj.Type().Key().Kind() == reflect.String && !obj.IsNil()
 	case "array":
@@ -290,7 +380,7 @@ func (p EffectiveParam) accepts(v any) bool {
 		if a.Kind() != reflect.Array && (a.Kind() != reflect.Slice || a.IsNil()) {
 			return false
 		}
-		if p.MaxItems != nil && a.Len() > *p.MaxItems {
+		if p.MinItems != nil && a.Len() < *p.MinItems || p.MaxItems != nil && a.Len() > *p.MaxItems {
 			return false
 		}
 		item := EffectiveParam{Type: p.arrayItemType()}

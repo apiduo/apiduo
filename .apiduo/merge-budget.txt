@@ -704,3 +704,18 @@ files	377
 blocks	1440
 added	18922
 deleted	6718
+
+# 2026-12-19 下午：模型调用契约第一迭代（7 新模板 + 证据/能力三态 + 广场 API tab + 抽屉调用方式）。
+#   - 后端新增代码全部在自有文件（pkg/modelregistry/**、model/apiduo_contract_*.go、
+#     controller/apiduo_model_contract*.go、docs/apiduo/*.md）；model/pricing.go 仅在既有
+#     APIDUO:plaza-pricing-snapshot / plaza-pricing-publish 块内调整（构建证据 + 存快照）。
+#   - 前端新增/改写的消费逻辑在自有文件（lib/operation-contract*.ts、pricing/lib/operation-docs.ts、
+#     pricing/components/operation-*、models/api-contracts.ts、model-catalog-fields.tsx 等）；
+#     上游文件只动既有标记块：pricing/types.ts（+1 类型字段）、model-details-api.tsx（块内委托
+#     OperationApi，旧上游函数留作未引用）、model-details.tsx（块内分享链接不缓存查询串）、
+#     vendor-api.ts（块内多失效 model-contract 键）。
+#   - 实测合计：377 / 1440 / 18919 / 6717（较上版 added -3、deleted -1）。
+files	377
+blocks	1440
+added	18919
+deleted	6717

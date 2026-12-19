@@ -76,6 +76,7 @@ type PricingVendor struct {
 // Published slices and maps are shared read-only, including their nested values.
 type pricingSnapshot struct {
 	entries   []Pricing
+	contracts map[string]ContractEndpointEvidence
 	vendors   []PricingVendor
 	endpoints map[string]common.EndpointInfo
 	builtAt   time.Time
@@ -351,23 +352,9 @@ func updatePricing() {
 			}
 			continue
 		}
-		var custom map[string]any
-		if err := common.UnmarshalJsonStr(raw, &custom); err != nil {
-			continue
-		}
+		custom := customEndpointRoutes(raw)
 		for _, key := range slices.Sorted(maps.Keys(custom)) {
-			ep := common.EndpointInfo{Method: "POST"}
-			switch val := custom[key].(type) {
-			case string:
-				ep.Path = val
-			case map[string]any:
-				ep.Path, _ = val["path"].(string)
-				if method, ok := val["method"].(string); ok {
-					ep.Method = strings.ToUpper(method)
-				}
-			default:
-				continue
-			}
+			ep := custom[key]
 			modelSupportEndpointsStr[modelName] = appendPricingEndpoint(modelSupportEndpointsStr[modelName], key)
 			if first, exists := supportedEndpointMap[key]; exists && first != ep {
 				common.SysLog(common.LogText("ignoring conflicting endpoint %q for model %q: keeping %s %q, rejected %s %q",
@@ -563,10 +550,9 @@ func updatePricing() {
 	modelEnableGroupsLock.Unlock()
 
 	// APIDUO:plaza-pricing-publish:BEGIN
-	attachModelContracts(pricingMap, metaMap)
-	pricingCache.Store(&pricingSnapshot{
-		entries: pricingMap, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now(),
-	})
+	contracts := buildContractEvidence(enableAbilities, advancedCustomConfigs)
+	attachModelContracts(pricingMap, metaMap, contracts)
+	pricingCache.Store(&pricingSnapshot{entries: pricingMap, contracts: contracts, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now()})
 }
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射

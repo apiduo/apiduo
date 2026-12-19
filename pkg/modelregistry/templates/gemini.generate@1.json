@@ -1,0 +1,64 @@
+{
+  "id": "gemini.generate@1",
+  "operation": "gemini.generate",
+  "version": 1,
+  "title": "Generate content",
+  "description": "Generate content using the Gemini native request format.",
+  "endpoint_types": ["gemini"],
+  "method": "POST",
+  "path": "/v1beta/models/{model}:generateContent",
+  "execution": "sync",
+  "stream_operation": {
+    "method": "POST",
+    "path": "/v1beta/models/{model}:streamGenerateContent?alt=sse"
+  },
+  "model_selector": "path",
+  "response_kind": "gemini_content",
+  "required": ["contents"],
+  "params": {
+    "contents": {
+      "type": "array",
+      "item_type": "object",
+      "min_items": 1,
+      "note": "Conversation contents with role and parts.",
+      "example": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "Say hello."
+            }
+          ]
+        }
+      ]
+    },
+    "generationConfig": {
+      "type": "object",
+      "note": "Generation settings supported by this model.",
+      "properties": {
+        "temperature": {
+          "type": "number",
+          "note": "Sampling temperature when supported."
+        },
+        "topP": {
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "note": "Nucleus sampling probability when supported."
+        },
+        "maxOutputTokens": {
+          "type": "integer",
+          "min": 1,
+          "max": 1073741823,
+          "note": "Maximum number of output tokens."
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "item_type": "object",
+      "min_items": 1,
+      "note": "Tools in Gemini format, including functionDeclarations."
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "tools.fetch@1",
+  "operation": "tools.fetch",
+  "version": 1,
+  "title": "Fetch a web page",
+  "description": "Fetch a public web page without a model in the request body.",
+  "endpoint_types": ["deepseek-tools-fetch"],
+  "method": "POST",
+  "path": "/v1/tools/fetch",
+  "execution": "sync",
+  "model_selector": "none",
+  "response_kind": "fetch",
+  "required": ["url"],
+  "params": {
+    "url": {
+      "type": "string",
+      "min_chars": 1,
+      "note": "Absolute HTTP or HTTPS URL of a public web page.",
+      "example": "https://example.com/"
+    }
+  }
+}

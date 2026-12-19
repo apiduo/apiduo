@@ -4,12 +4,16 @@ import { StaticDataTable } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { OperationParameters } from '@/features/pricing/components/operation-parameters'
+import {
+  parameterRows,
+  requestExample,
+  operationNotices,
+} from '@/features/pricing/lib/operation-docs'
+import { toIntlLocale } from '@/i18n/languages'
+import type { OperationContractSummary } from '@/lib/operation-contracts'
 
-import type {
-  ContractIssue,
-  ContractParamSpec,
-  ContractPreviewResult,
-} from '../../api-contracts'
+import type { ContractIssue, ContractPreviewResult } from '../../api-contracts'
 
 export function ContractIssues(props: { issues: ContractIssue[] }) {
   return (
@@ -31,15 +35,6 @@ export function ContractIssues(props: { issues: ContractIssue[] }) {
   )
 }
 
-function constraints(param: ContractParamSpec): string {
-  const parts: string[] = []
-  if (param.enum) parts.push(param.enum.join(', '))
-  for (const key of ['min', 'max', 'max_chars', 'max_items'] as const) {
-    if (param[key] != null) parts.push(`${key}=${param[key]}`)
-  }
-  return parts.join(' · ') || '—'
-}
-
 function Projection(props: { value: Record<string, unknown> }) {
   return (
     <pre className='bg-muted max-h-60 overflow-auto rounded-md p-3 text-xs'>
@@ -48,11 +43,38 @@ function Projection(props: { value: Record<string, unknown> }) {
   )
 }
 
-export function ModelContractPreview(props: { result: ContractPreviewResult }) {
+export function PublishedOperation({
+  operation,
+}: {
+  operation: OperationContractSummary
+}) {
   const { t } = useTranslation()
+  const example = requestExample(operation, false)
+  return (
+    <details className='min-w-0 text-sm'>
+      <summary className='cursor-pointer font-medium'>
+        {operation.method} {operation.path}
+      </summary>
+      <div className='mt-3 grid min-w-0 gap-3'>
+        <OperationParameters view={operation} />
+        {operationNotices(operation, t).map((notice) => (
+          <p key={notice}>{notice}</p>
+        ))}
+        {example && <Projection value={example.body} />}
+      </div>
+    </details>
+  )
+}
+
+export function ModelContractPreview(props: { result: ContractPreviewResult }) {
+  const { t, i18n } = useTranslation()
   const { result } = props
   if (!result.valid) return <ContractIssues issues={result.errors} />
   const { effective, projections } = result
+  const request = projections.request_example
+  const body = request?.body ?? projections.example
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const notices = operationNotices({ ...effective, example: body }, t)
   return (
     <div className='grid min-w-0 grid-cols-1 gap-2'>
       <StatusBadge
@@ -61,25 +83,30 @@ export function ModelContractPreview(props: { result: ContractPreviewResult }) {
         label={t('Valid contract')}
       />
       <StaticDataTable
-        data={Object.entries(effective.params)}
-        getRowKey={([name]) => name}
+        data={parameterRows(effective, t, locale)}
+        getRowKey={(row) => row.name}
         columns={[
-          { id: 'name', header: t('Parameter'), cell: ([name]) => name },
-          { id: 'type', header: t('Type'), cell: ([, param]) => param.type },
+          { id: 'name', header: t('Parameter'), cell: (row) => row.name },
+          { id: 'type', header: t('Type'), cell: (row) => row.type },
           {
             id: 'constraints',
             header: t('Parameter constraints'),
-            cell: ([, param]) => constraints(param),
+            cell: (row) => row.constraints.join(' · ') || '—',
           },
           {
             id: 'required',
             header: t('Required'),
-            cell: ([, param]) => (param.required ? t('Yes') : t('No')),
+            cell: (row) => {
+              if (row.group === 'conditional') {
+                return t('Conditionally supported')
+              }
+              return row.group === 'required' ? t('Yes') : t('No')
+            },
           },
           {
             id: 'source',
             header: t('Source'),
-            cell: ([, param]) => (
+            cell: (param) => (
               <Badge
                 variant={param.source === 'override' ? 'secondary' : 'outline'}
               >
@@ -88,21 +115,30 @@ export function ModelContractPreview(props: { result: ContractPreviewResult }) {
             ),
           },
           {
-            id: 'default',
-            header: t('Default'),
-            cell: ([, param]) => JSON.stringify(param.default) ?? '—',
-          },
-          {
             id: 'note',
             header: t('Note'),
-            cell: ([, param]) => param.note || '—',
+            cell: (param) => param.note || '—',
           },
         ]}
       />
       <h4 className='text-sm font-medium'>{t('Example')}</h4>
-      <Projection value={projections.example} />
-      <h4 className='text-sm font-medium'>{t('MCP parameters')}</h4>
-      <Projection value={projections.mcp_parameters} />
+      {request && (
+        <code className='break-all'>
+          {request.method} {request.path}
+        </code>
+      )}
+      {notices.map((notice) => (
+        <p key={notice} className='text-muted-foreground text-xs'>
+          {notice}
+        </p>
+      ))}
+      <Projection value={body} />
+      <details className='min-w-0'>
+        <summary className='cursor-pointer text-sm font-medium'>
+          {t('MCP parameters')}
+        </summary>
+        <Projection value={projections.mcp_parameters} />
+      </details>
       <details className='min-w-0'>
         <summary className='cursor-pointer text-sm font-medium'>
           {t('JSON schema')}

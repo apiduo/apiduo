@@ -49,7 +49,8 @@ export const pricingSearchSchema = z.object({
   rechargePrice: z.boolean().optional().catch(undefined),
 })
 
-/** 详情页在列表筛选之外多一个 tab：分享「这个模型的 API 文档」要落得准。 */
+/** 详情页在列表筛选之外多出 tab 和 operation：分享「这个模型的 API 文档」要落得准。 */
 export const modelDetailsSearchSchema = pricingSearchSchema.extend({
+  operation: textParam,
   tab: z.enum(['overview', 'performance', 'api']).optional().catch(undefined),
 })

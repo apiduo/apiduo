@@ -43,9 +43,10 @@ export function paramDraft(param: ParamDelta): ParamDraft {
   if (param.required != null) row.required = param.required
   if (param.note != null) row.note = param.note
   if (param.default != null) {
-    row.default = Array.isArray(param.default)
-      ? JSON.stringify(param.default)
-      : String(param.default)
+    row.default =
+      typeof param.default === 'object'
+        ? JSON.stringify(param.default)
+        : String(param.default)
   }
   return row
 }
@@ -174,7 +175,7 @@ export function contractDelta(
     const result = paramDelta(name, spec, draft.params[name], original)
     if ('error' in result) return result
     const { patch } = result
-    if (template.required.includes(name) && original?.required === undefined) {
+    if (template.required?.includes(name) && original?.required === undefined) {
       delete patch.required
     }
     if (

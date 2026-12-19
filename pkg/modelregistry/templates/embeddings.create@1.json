@@ -1,0 +1,19 @@
+{
+  "id": "embeddings.create@1",
+  "operation": "embeddings.create",
+  "version": 1,
+  "title": "Create embeddings",
+  "description": "Create an embedding vector from text input.",
+  "endpoint_types": ["embeddings"],
+  "method": "POST",
+  "path": "/v1/embeddings",
+  "execution": "sync",
+  "model_selector": "body",
+  "response_kind": "embeddings",
+  "required": ["model", "input"],
+  "params": {
+    "model": {"type":"string","note":"Model name from the catalog."},
+    "input": {"type":"string","min_chars":1,"note":"Text to embed. The protocol also accepts an array of texts.","example":"A small koi pond."},
+    "dimensions": {"type":"integer","min":1,"note":"Output vector dimensions when supported."}
+  }
+}

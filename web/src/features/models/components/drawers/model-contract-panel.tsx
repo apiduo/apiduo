@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AxiosError } from 'axios'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -15,8 +15,21 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { getServerErrorMessage } from '@/lib/server-error-message'
+import {
+  NativeSelect,
+  NativeSelectOption,
+  NativeSelectOptGroup,
+} from '@/components/ui/native-select'
+import {
+  evidenceLabel,
+  operationTitle,
+  protocolLabel,
+  sourceLabel,
+} from '@/lib/operation-contract-labels'
+import {
+  getServerErrorMessage,
+  translateServerText,
+} from '@/lib/server-error-message'
 
 import {
   deleteModelContract,
@@ -32,38 +45,38 @@ import {
 import type { Model } from '../../types'
 import { contractDelta, contractDraft } from './model-contract-delta'
 import { ModelContractFields } from './model-contract-fields'
-import { ContractIssues, ModelContractPreview } from './model-contract-preview'
+import {
+  ContractIssues,
+  ModelContractPreview,
+  PublishedOperation,
+} from './model-contract-preview'
 
 function ContractSummary({ detail }: { detail: ContractView }) {
   const { t } = useTranslation()
-  const { contract, inherited_from, template_id } = detail
+  const { contract, template_id } = detail
+  const inherited =
+    detail.inherited_from ||
+    (detail.operations?.some((op) => op.source === 'alias') && detail.alias_of)
   let summary
   if (contract) {
     summary = t('Saved · revision {{revision}} · {{template}}', {
       revision: contract.revision,
       template: contract.template,
     })
-  } else if (!inherited_from) {
-    summary = template_id
-      ? t(
-          "Using template {{template_id}} from this model's endpoints; no per-model overrides saved.",
-          { template_id }
-        )
-      : t(
-          "No template matches this model's endpoints. Pick a template to declare parameters."
-        )
+  } else if (template_id && !inherited) {
+    summary = t('Automatically matched')
   }
   return (
     <div className='text-muted-foreground grid gap-1 text-xs break-words'>
       {summary && <p>{summary}</p>}
-      {inherited_from && (
+      {inherited && (
         <p>
           {t('Inherited from the primary model {{name}}.', {
-            name: inherited_from,
+            name: inherited,
           })}
         </p>
       )}
-      {inherited_from && !contract && (
+      {inherited && !contract && (
         <p>
           {t(
             'Saving creates a local override for this alias and replaces the inherited contract.'
@@ -77,29 +90,125 @@ function ContractSummary({ detail }: { detail: ContractView }) {
   )
 }
 
+type SelectionProps = {
+  detail: ContractView
+  templates: ContractTemplate[]
+  readOnly: boolean
+  onSelect: (template: ContractTemplate) => void
+}
+
+function OperationSelector(
+  props: SelectionProps & { current?: ContractTemplate; blocked: boolean }
+) {
+  const { t } = useTranslation()
+  const id = useId()
+  const groups = new Map<string, ContractTemplate[]>()
+  for (const template of props.templates) {
+    const versions = groups.get(template.operation) ?? []
+    versions.push(template)
+    groups.set(template.operation, versions)
+  }
+  const select = (value: string) => {
+    const next = props.templates.find((item) => item.id === value)
+    if (next && next.id !== props.current?.id) props.onSelect(next)
+  }
+  return (
+    <div className='grid min-w-0 gap-2'>
+      {props.detail.operations?.map((op) => (
+        <Button
+          key={op.operation}
+          type='button'
+          className='h-auto flex-wrap justify-start whitespace-normal'
+          variant={
+            op.operation === props.current?.operation ? 'secondary' : 'outline'
+          }
+          aria-pressed={op.operation === props.current?.operation}
+          disabled={props.blocked || !groups.has(op.operation)}
+          onClick={() => select(op.template_id)}
+        >
+          {operationTitle(op.operation, t)}
+          <Badge variant='outline'>{sourceLabel(op.source, t)}</Badge>
+          {op.evidence && (
+            <Badge variant='outline'>{evidenceLabel(op.evidence, t)}</Badge>
+          )}
+          {op.protocol_mode && (
+            <span className='text-xs'>
+              {protocolLabel(op.protocol_mode, t)}
+            </span>
+          )}
+        </Button>
+      ))}
+      <Label htmlFor={id}>{t('Standard request format')}</Label>
+      <NativeSelect
+        id={id}
+        form=''
+        className='w-full'
+        value={props.current?.id ?? ''}
+        disabled={props.readOnly || props.blocked}
+        onChange={(event) => select(event.target.value)}
+      >
+        {!props.current && (
+          <NativeSelectOption value='' disabled>
+            {t('Select an operation')}
+          </NativeSelectOption>
+        )}
+        {Array.from(groups, ([operation, versions]) => (
+          <NativeSelectOptGroup
+            key={operation}
+            label={operationTitle(operation, t)}
+          >
+            {versions
+              .sort((a, b) => b.version - a.version)
+              .map((item) => (
+                <NativeSelectOption key={item.id} value={item.id}>
+                  {item.id} — {translateServerText(t, item.title)}
+                </NativeSelectOption>
+              ))}
+          </NativeSelectOptGroup>
+        ))}
+      </NativeSelect>
+    </div>
+  )
+}
+
 type ContractAction =
   | { action: 'preview' | 'save'; delta: ContractDelta }
   | { action: 'reset' }
 
-function ContractEditor(props: {
-  modelId: number
-  readOnly: boolean
-  detail: ContractView
-  templates: ContractTemplate[]
-  initial: ContractTemplate
-  fetching: boolean
-  reload: () => void
-}) {
+function ContractEditor(
+  props: SelectionProps & {
+    modelId: number
+    initial: ContractTemplate
+    fetching: boolean
+    reload: () => Promise<boolean>
+    onEdit: () => void
+    onSaved: () => void
+  }
+) {
   const { t } = useTranslation()
-  const id = useId()
   const queryClient = useQueryClient()
-  const { modelId, detail, templates } = props
+  const { modelId, detail, initial: template } = props
   const { contract } = detail
-  const [template, setTemplate] = useState(props.initial)
-  const [draft, setDraft] = useState(() =>
-    contractDraft(props.initial, contract?.delta)
+  const published = detail.operations?.find(
+    (op) => op.template_id === template.id
   )
-  const [confirm, setConfirm] = useState(false)
+  const saved = contract?.template === template.id ? contract.delta : undefined
+  const [draft, setDraft] = useState(() => contractDraft(template, saved))
+  const [confirm, setConfirm] = useState<
+    'reset' | 'replace' | ContractTemplate
+  >()
+  const override = detail.override_operation || contract?.template.split('@')[0]
+  const replacing =
+    override &&
+    (override !== template.operation || detail.can_save_independently === false)
+  const warning = replacing
+    ? t(
+        'Only one override can be stored. Saving will replace the settings for {{operation}}.',
+        {
+          operation: operationTitle(override, t),
+        }
+      )
+    : ''
   const result = contractDelta(template, draft)
   const revision = contract?.revision ?? 0
   const mutation = useMutation({
@@ -128,11 +237,14 @@ function ContractEditor(props: {
         }),
         queryClient.invalidateQueries({ queryKey: ['pricing'] }),
       ])
+      props.onSaved()
     },
   })
   const error = mutation.error as AxiosError<ContractError> | null
   const failure = error?.response?.data
-  const conflict = failure?.code === 'MODEL_CONTRACT_CONFLICT'
+  const conflict =
+    failure?.code === 'MODEL_CONTRACT_CONFLICT' ||
+    error?.response?.status === 409
   const issues =
     failure?.code === 'MODEL_CONTRACT_INVALID' ? failure.errors : undefined
   const busy = props.fetching || mutation.isPending
@@ -159,50 +271,42 @@ function ContractEditor(props: {
 
   return (
     <>
+      <OperationSelector
+        {...props}
+        current={template}
+        blocked={busy}
+        onSelect={(next) => {
+          if (
+            JSON.stringify(draft) !==
+            JSON.stringify(contractDraft(template, saved))
+          ) {
+            setConfirm(next)
+          } else props.onSelect(next)
+        }}
+      />
       <ContractSummary detail={detail} />
+      {published && <PublishedOperation operation={published} />}
+      {warning && (
+        <Alert className='border-warning'>
+          <AlertDescription>{warning}</AlertDescription>
+        </Alert>
+      )}
       {/* form="" on the controls isolates Enter and native validation from the metadata form. */}
       <fieldset
         className='grid min-w-0 grid-cols-1 gap-3'
         disabled={disabled}
         aria-busy={busy}
       >
-        <div className='grid gap-2'>
-          <Label htmlFor={id}>{t('Template')}</Label>
-          <NativeSelect
-            id={id}
-            form=''
-            className='w-full'
-            value={template.id}
-            onChange={(event) => {
-              const next = templates.find(
-                (item) => item.id === event.target.value
-              )
-              if (!next) return
-              mutation.reset()
-              setTemplate(next)
-              setDraft(contractDraft(next))
-            }}
-          >
-            {templates.map((item) => (
-              <NativeSelectOption key={item.id} value={item.id}>
-                {item.id} — {item.title}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
         <ModelContractFields
           template={template}
           draft={draft}
-          savedAsync={
-            template.id === contract?.template
-              ? contract.delta?.async
-              : undefined
-          }
+          savedAsync={saved?.async}
           disabled={disabled}
           invalidField={result.error ? result.field : undefined}
           invalidExtra={result.error === 'extra' || result.error === 'model'}
           onChange={(value) => {
             mutation.reset()
+            props.onEdit()
             setDraft(value)
           }}
         />
@@ -222,26 +326,27 @@ function ContractEditor(props: {
             mutation.mutate({ action: 'preview', delta: result.delta })
           }
         >
-          {t('Preview')}
+          {t('Preview customer documentation')}
         </Button>
         {!props.readOnly && (
           <Button
             type='button'
             disabled={blocked || !result.delta}
-            onClick={() =>
-              result.delta &&
-              mutation.mutate({ action: 'save', delta: result.delta })
-            }
+            onClick={() => {
+              if (!result.delta) return
+              if (warning) setConfirm('replace')
+              else mutation.mutate({ action: 'save', delta: result.delta })
+            }}
           >
-            {t('Save contract')}
+            {t('Save special limits')}
           </Button>
         )}
-        {!props.readOnly && contract && (
+        {!props.readOnly && contract && override === template.operation && (
           <Button
             type='button'
             variant='outline'
             disabled={blocked}
-            onClick={() => setConfirm(true)}
+            onClick={() => setConfirm('reset')}
           >
             {t('Reset overrides')}
           </Button>
@@ -253,14 +358,16 @@ function ContractEditor(props: {
           <AlertDescription className='flex flex-wrap items-center gap-2'>
             {t(
               'The contract changed meanwhile (revision {{current_revision}}). Reload before saving.',
-              { current_revision: failure.current_revision }
+              { current_revision: failure?.current_revision }
             )}
             <Button
               type='button'
               variant='outline'
               size='sm'
               disabled={busy}
-              onClick={props.reload}
+              onClick={async () => {
+                if (await props.reload()) mutation.reset()
+              }}
             >
               {t('Reload')}
             </Button>
@@ -275,8 +382,8 @@ function ContractEditor(props: {
       )}
       {mutation.data && <ModelContractPreview result={mutation.data} />}
       <ConfirmDialog
-        open={confirm && !props.readOnly}
-        onOpenChange={setConfirm}
+        open={confirm === 'reset' && !props.readOnly}
+        onOpenChange={() => setConfirm(undefined)}
         title={t('Reset overrides?')}
         desc={t(
           'This removes the saved contract for {{name}} and discards unsaved contract changes.',
@@ -286,24 +393,74 @@ function ContractEditor(props: {
         destructive
         disabled={disabled}
         handleConfirm={() => {
-          setConfirm(false)
+          setConfirm(undefined)
           mutation.mutate({ action: 'reset' })
+        }}
+      />
+      <ConfirmDialog
+        open={confirm === 'replace' && !props.readOnly}
+        onOpenChange={() => setConfirm(undefined)}
+        title={t('Replace saved settings?')}
+        desc={warning}
+        confirmText={t('Replace')}
+        destructive
+        disabled={disabled}
+        handleConfirm={() => {
+          setConfirm(undefined)
+          if (result.delta && warning) {
+            mutation.mutate({ action: 'save', delta: result.delta })
+          }
+        }}
+      />
+      <ConfirmDialog
+        open={typeof confirm === 'object'}
+        onOpenChange={() => setConfirm(undefined)}
+        title={t('Discard unsaved changes?')}
+        desc={t(
+          'Switching operations will discard your unsaved parameter changes.'
+        )}
+        confirmText={t('Discard changes')}
+        destructive
+        disabled={busy}
+        handleConfirm={() => {
+          setConfirm(undefined)
+          if (typeof confirm === 'object') props.onSelect(confirm)
         }}
       />
     </>
   )
 }
 
-export function ModelContractPanel({ model }: { model: Model }) {
-  const { t } = useTranslation()
-  const readOnly = (model.name_rule ?? 0) !== 0
-  const detail = useQuery({
-    queryKey: ['model-contract', model.id],
-    queryFn: () => getModelContract(model.id),
+function useModelContract(modelId: number, operation?: string) {
+  return useQuery({
+    queryKey: operation
+      ? ['model-contract', modelId, operation]
+      : ['model-contract', modelId],
+    queryFn: () => getModelContract(modelId, operation),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     meta: { errorToast: false, errorPage: false },
   })
+}
+
+type PanelProps = {
+  model: Model
+  renderOperations?: (detail?: ContractView) => ReactNode
+}
+
+export function ModelContractPanel(props: PanelProps) {
+  return <ModelOperations key={props.model.id} {...props} />
+}
+
+function ModelOperations({ model, renderOperations }: PanelProps) {
+  const { t } = useTranslation()
+  const readOnly = (model.name_rule ?? 0) !== 0
+  const [selection, setSelection] = useState<{
+    id: string
+    operation?: string
+  }>()
+  const [editing, setEditing] = useState<ContractView>()
+  const detail = useModelContract(model.id, selection?.operation)
   const templates = useQuery({
     queryKey: ['model-contract-templates'],
     queryFn: listContractTemplates,
@@ -312,14 +469,12 @@ export function ModelContractPanel({ model }: { model: Model }) {
     meta: { errorToast: false, errorPage: false },
   })
   const error = detail.error ?? templates.error
-  const selected = detail.data?.contract?.template || detail.data?.template_id
-  const initial = selected
-    ? templates.data?.find((item) => item.id === selected)
-    : templates.data?.[0]
+  // Keep the revision that the draft was based on, even after a metadata refresh.
+  const view = editing ?? detail.data
   let content
   if (detail.isPending || templates.isPending) {
     content = <LoadingState inline size='sm' message={t('Loading...')} />
-  } else if (error || !initial || !detail.data || !templates.data) {
+  } else if (!view || !templates.data?.length) {
     content = (
       <ErrorState
         className='min-h-0 p-2'
@@ -336,30 +491,90 @@ export function ModelContractPanel({ model }: { model: Model }) {
       />
     )
   } else {
+    const matched = view.operations?.find(
+      (op) => op.operation === view.selected_operation
+    )
+    const selected =
+      selection?.id ||
+      matched?.template_id ||
+      view.template_id ||
+      view.contract?.template ||
+      view.operations?.[0]?.template_id
+    const initial = templates.data.find((item) => item.id === selected)
+    const select = (template: ContractTemplate) => {
+      setEditing(undefined)
+      const known =
+        view.operations?.some((op) => op.operation === template.operation) ||
+        view.candidates?.some(
+          (candidate) => candidate.operation === template.operation
+        )
+      setSelection({
+        id: template.id,
+        operation: known ? template.operation : undefined,
+      })
+    }
+    const shared = {
+      detail: view,
+      templates: templates.data,
+      readOnly,
+      onSelect: select,
+    }
     content = (
-      <ContractEditor
-        key={`${model.id}-${detail.dataUpdatedAt}`}
-        modelId={model.id}
-        readOnly={readOnly}
-        detail={detail.data}
-        templates={templates.data}
-        initial={initial}
-        fetching={detail.isFetching}
-        reload={() => void detail.refetch()}
-      />
+      <>
+        {view.diagnostics?.map((item) => (
+          <Alert
+            key={`${item.operation}/${item.field}/${item.code}`}
+            variant={item.severity === 'blocker' ? 'destructive' : 'default'}
+          >
+            <AlertDescription>
+              {item.operation && (
+                <strong>{operationTitle(item.operation, t)} · </strong>
+              )}
+              {item.field} {translateServerText(t, item.message)}{' '}
+              {item.hint && translateServerText(t, item.hint)}
+            </AlertDescription>
+          </Alert>
+        ))}
+        {initial ? (
+          <ContractEditor
+            {...shared}
+            key={`${initial.id}/${view.contract?.revision ?? 0}`}
+            modelId={model.id}
+            initial={initial}
+            fetching={detail.isFetching}
+            onEdit={() => setEditing(view)}
+            onSaved={() => {
+              setEditing(undefined)
+              setSelection(undefined)
+            }}
+            reload={async () => {
+              const fresh = await detail.refetch()
+              if (fresh.isSuccess) setEditing(undefined)
+              return fresh.isSuccess
+            }}
+          />
+        ) : (
+          <OperationSelector {...shared} blocked={detail.isFetching} />
+        )}
+      </>
     )
   }
   return (
-    <SideDrawerSection className='min-w-0 gap-3'>
-      <SideDrawerSectionHeader
-        title={t('Operation contract')}
-        description={
-          readOnly
-            ? t('Contracts are read-only for model matching rules.')
-            : t('Save contract changes separately from model metadata.')
-        }
-      />
-      {content}
-    </SideDrawerSection>
+    <>
+      {renderOperations?.(detail.data)}
+      <SideDrawerSection className='min-w-0 gap-3'>
+        <SideDrawerSectionHeader
+          title={t('Operation parameters')}
+          description={
+            readOnly
+              ? t('Contracts are read-only for model matching rules.')
+              : t(
+                  'Save special limits only when the standard format needs to change.'
+                )
+          }
+        />
+        {content}
+      </SideDrawerSection>
+    </>
   )
 }
