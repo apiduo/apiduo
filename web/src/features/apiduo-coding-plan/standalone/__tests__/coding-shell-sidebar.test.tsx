@@ -49,8 +49,16 @@ beforeEach(() => {
 })
 
 describe('coding standalone shell sidebar', () => {
-  it('lists the four Token Plan sections and the account link', () => {
+  it('lists the six Token Plan sections and the account link', () => {
     renderSidebar('/console')
+    expect(screen.getByRole('link', { name: 'Usage' })).toHaveAttribute(
+      'href',
+      '/console?tab=usage'
+    )
+    expect(screen.getByRole('link', { name: 'Team' })).toHaveAttribute(
+      'href',
+      '/console?tab=team'
+    )
     expect(screen.getByRole('link', { name: 'Plan overview' })).toHaveAttribute(
       'href',
       '/console'

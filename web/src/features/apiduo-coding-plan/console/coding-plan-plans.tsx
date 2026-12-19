@@ -28,12 +28,9 @@ import {
   Lock,
   Network,
   RefreshCw,
-  Rocket,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
   Timer,
-  Users,
   Wallet,
   Zap,
   type LucideIcon,
@@ -54,7 +51,7 @@ import {
   type CodingPlanRelation,
 } from '../lib/plan-relation'
 import { groupCodingPlanOffers, promoBaseTitle } from '../lib/promo'
-import { isTeamPackPlan } from '../lib/team-pack'
+import { isTeamPackPlan, teamPackFeatures } from '../lib/team-pack'
 import {
   planTier,
   TIER_VISUALS,
@@ -314,32 +311,7 @@ function TeamPackCard(props: {
   const rows = planQuotaRows(plan, money, t)
   const TierIcon = TIER_VISUALS.team.icon
   const CtaIcon = planCtaIcon(relation, limitReached)
-  const features = [
-    {
-      icon: Users,
-      title: t('Shared by the team'),
-      desc: t('Team members share one quota pool and draw from it as needed.'),
-    },
-    {
-      icon: Gauge,
-      title: t('Flexible usage'),
-      desc: t('No fixed seats to assign, so quota is never left idle.'),
-    },
-    {
-      icon: SlidersHorizontal,
-      title: t('Centralized management'),
-      desc: t(
-        'One owner buys once and manages quota, tokens and usage in one place.'
-      ),
-    },
-    {
-      icon: Rocket,
-      title: t('Quick onboarding'),
-      desc: t(
-        'Create team tokens right after purchase and connect your tools.'
-      ),
-    },
-  ]
+  const features = teamPackFeatures(plan.coding_seat_token_limit, t)
 
   return (
     <div
@@ -360,6 +332,11 @@ function TeamPackCard(props: {
             <h3 className='cs-team-name'>
               {plan.title} {t('Shared Pack')}
             </h3>
+            {(plan.coding_team_seats ?? 0) > 0 && (
+              <span className='cs-pill'>
+                {t('{{count}} groups', { count: plan.coding_team_seats })}
+              </span>
+            )}
             {promo ? (
               <span className='cs-pill cs-plan-promo'>
                 <Flame size={11} aria-hidden='true' />

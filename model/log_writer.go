@@ -43,10 +43,13 @@ const (
 	// synchronous insert path.
 	logWriterDefaultEnqueueWait = 1000 // milliseconds
 
-	clickHouseLogInsertStatement = "INSERT INTO logs (" +
-		"id, user_id, created_at, type, content, username, token_name, model_name, " +
+	// APIDUO:coding-log-attribution:BEGIN
+	clickHouseLogInsertStatement = "INSERT INTO logs (" + clickHouseLogColumnList + ")"
+	clickHouseLogColumnList      = "id, user_id, created_at, type, content, username, token_name, model_name, " +
 		"quota, prompt_tokens, completion_tokens, use_time, use_time_ms, is_stream, channel_id, token_id, " +
-		"`group`, ip, request_id, upstream_request_id, other)"
+		"`group`, ip, request_id, upstream_request_id, other, " +
+		"coding_subscription_id, coding_seat_id, coding_token_id, coding_origin_request_id, coding_event_kind"
+	// APIDUO:coding-log-attribution:END
 )
 
 // These are variables rather than constants so the stall and heartbeat paths can
@@ -655,6 +658,13 @@ func (i *clickHouseLogInserter) Insert(ctx context.Context, rows []*Log) error {
 			row.RequestId,
 			row.UpstreamRequestId,
 			row.Other,
+			// APIDUO:coding-log-attribution:BEGIN
+			int64(row.CodingSubscriptionId),
+			int64(row.CodingSeatId),
+			int64(row.CodingTokenId),
+			row.CodingOriginRequestId,
+			int32(row.CodingEventKind),
+			// APIDUO:coding-log-attribution:END
 		); err != nil {
 			_ = batch.Abort()
 			return err

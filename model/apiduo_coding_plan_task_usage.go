@@ -157,3 +157,29 @@ func releaseCodingPlanTaskRefundWindows(state *codingPlanTaskRefund) {
 	}
 	adjustCodingPlanTaskWindowsWithRetry(state.subscriptionId, state.requestId, -state.quota)
 }
+
+// 异步终态没有请求上下文，按提交时的 reservation 归因，令牌之后可能已被吊销。
+func (p RecordTaskBillingLogParams) WithCodingPlanTask(task *Task) RecordTaskBillingLogParams {
+	if task == nil || task.Group != CodingPlanLogGroup {
+		return p
+	}
+	origin := taskCodingPlanRequestID(task)
+	if origin == "" {
+		return p
+	}
+	p.CodingOriginRequestId = origin
+	p.CodingEventKind = 2
+	var r CodingPlanReservation
+	query := DB.Where("request_id = ? AND user_id = ?", origin, task.UserId)
+	if task.PrivateData.SubscriptionId > 0 {
+		query = query.Where("user_subscription_id = ?", task.PrivateData.SubscriptionId)
+	}
+	if err := query.First(&r).Error; err != nil {
+		common.SysLog(common.LogText("Coding Plan task attribution unavailable for request %s: %s", origin, err.Error()))
+		return p
+	}
+	p.CodingSubscriptionId = r.UserSubscriptionId
+	p.CodingSeatId = r.SeatId
+	p.CodingTokenId = r.TokenId
+	return p
+}

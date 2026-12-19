@@ -24,6 +24,13 @@ import {
 
 import { normalizeCodingPlanCurrencySetting } from './lib/currency'
 import type {
+  CodingPlanSeat,
+  CodingPlanSeatListPayload,
+  CodingPlanSeatCreatePayload,
+  CodingPlanSeatUpdatePayload,
+  CodingPlanScopedUsageQuery,
+  CodingPlanScopedUsagePayload,
+  CodingPlanScopedUsageLogsPayload,
   CodingPlanAdminPayload,
   CodingPlanInviteSelf,
   CodingPlanInviteTouch,
@@ -78,6 +85,11 @@ type ApiResponse<T> = {
 export const CODING_PLAN_ADMIN_QUERY_KEY = ['coding-plan-admin-config']
 export const CODING_PLAN_CATALOG_QUERY_KEY = ['coding-plan-catalog']
 export const CODING_PLAN_STATUS_QUERY_KEY = ['coding-plan-status']
+export const CODING_PLAN_SEATS_QUERY_KEY = ['coding-plan-seats']
+export const CODING_PLAN_SCOPED_USAGE_QUERY_KEY = ['coding-plan-scoped-usage']
+export const CODING_PLAN_SCOPED_LOGS_QUERY_KEY = [
+  'coding-plan-scoped-usage-logs',
+]
 export const CODING_PLAN_USAGE_QUERY_KEY = ['coding-plan-usage']
 export const CODING_PLAN_TOKENS_QUERY_KEY = ['coding-plan-tokens']
 export const CODING_PLAN_LANDING_QUERY_KEY = ['coding-plan-landing-catalog']
@@ -442,4 +454,109 @@ export async function voidInviteReward(id: number): Promise<{ id: number }> {
     `${inviteAdminPath}/rewards/${id}/void`
   )
   return inviteData(res.data)
+}
+
+const subscriptionsPath = '/api/apiduo/coding-plan/subscriptions'
+
+function subscriptionData<T>(response: ApiResponse<T>): T {
+  const { data } = requireServerSuccess(response)
+  if (data == null) throw createServerError(response)
+  return data
+}
+
+export async function getCodingPlanSeats(subscriptionId: number) {
+  const res = await api.get<ApiResponse<CodingPlanSeatListPayload>>(
+    `${subscriptionsPath}/${subscriptionId}/seats`
+  )
+  return subscriptionData(res.data)
+}
+
+export async function createCodingPlanSeat(
+  subscriptionId: number,
+  payload: CodingPlanSeatCreatePayload
+) {
+  const res = await api.post<ApiResponse<CodingPlanSeat>>(
+    `${subscriptionsPath}/${subscriptionId}/seats`,
+    payload
+  )
+  return subscriptionData(res.data)
+}
+
+export async function updateCodingPlanSeat(
+  subscriptionId: number,
+  seatId: number,
+  payload: CodingPlanSeatUpdatePayload
+) {
+  const res = await api.patch<ApiResponse<CodingPlanSeat>>(
+    `${subscriptionsPath}/${subscriptionId}/seats/${seatId}`,
+    payload
+  )
+  return subscriptionData(res.data)
+}
+
+async function changeSeatStatus(
+  subscriptionId: number,
+  seatId: number,
+  action: 'suspend' | 'resume' | 'archive'
+) {
+  const res = await api.post<ApiResponse<CodingPlanSeat>>(
+    `${subscriptionsPath}/${subscriptionId}/seats/${seatId}/${action}`
+  )
+  return subscriptionData(res.data)
+}
+
+export function suspendCodingPlanSeat(subscriptionId: number, seatId: number) {
+  return changeSeatStatus(subscriptionId, seatId, 'suspend')
+}
+
+export function resumeCodingPlanSeat(subscriptionId: number, seatId: number) {
+  return changeSeatStatus(subscriptionId, seatId, 'resume')
+}
+
+export function archiveCodingPlanSeat(subscriptionId: number, seatId: number) {
+  return changeSeatStatus(subscriptionId, seatId, 'archive')
+}
+
+function usageParams(
+  query: CodingPlanScopedUsageQuery & {
+    limit?: number
+    cursor?: string
+    kind?: 'details'
+  }
+) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value) params.set(key, String(value))
+  }
+  return params.size ? `?${params.toString()}` : ''
+}
+
+export async function getCodingPlanSubscriptionUsage(
+  subscriptionId: number,
+  query: CodingPlanScopedUsageQuery
+) {
+  const res = await api.get<ApiResponse<CodingPlanScopedUsagePayload>>(
+    `${subscriptionsPath}/${subscriptionId}/usage${usageParams(query)}`
+  )
+  return subscriptionData(res.data)
+}
+
+export async function getCodingPlanSubscriptionUsageLogs(
+  subscriptionId: number,
+  query: CodingPlanScopedUsageQuery & { limit?: number; cursor?: string }
+) {
+  const res = await api.get<ApiResponse<CodingPlanScopedUsageLogsPayload>>(
+    `${subscriptionsPath}/${subscriptionId}/usage/logs${usageParams(query)}`
+  )
+  return subscriptionData(res.data)
+}
+
+export async function exportCodingPlanSubscriptionUsage(
+  subscriptionId: number,
+  query: CodingPlanScopedUsageQuery & { kind: 'details' }
+) {
+  const res = await api.get<ApiResponse<{ filename: string; content: string }>>(
+    `${subscriptionsPath}/${subscriptionId}/usage/export${usageParams(query)}`
+  )
+  return subscriptionData(res.data)
 }

@@ -724,3 +724,18 @@ deleted	6717
 # 管理入口复用用户订阅弹窗，导入、挂载、行展示、菜单和弹窗共 +5 块 / +18 行。
 # PAT 路由表和订阅 schema 在已有块内 +2 / +1 行，两端审计摘要模板 +2 块 / +7 行。
 # 共 +7 块 / +28 行，未新增上游文件或删除上游行。事务、表单和交互逻辑均放在自有文件。
+
+# 2026-12-19 晚：Coding Plan Key 分组（席位桶）+ 日志 5 列归因 + 订阅级用量看板（P0-A / P0-B 第一批）。
+#   - 后端逻辑在自有文件（model/apiduo_coding_plan_seat*.go、apiduo_coding_plan_usage_scoped*.go、
+#     controller/apiduo_coding_plan_team.go、controller/apiduo_coding_plan_usage_scoped.go）；
+#     上游文件仅在既有标记块内加字段/路由/鉴权分支：model/log.go（Log 5 列、RecordConsumeLog、
+#     RecordTaskBillingLog）、model/log_writer.go / log_final.go（ClickHouse 列与旧表升级）、
+#     model/main.go（ch-log-columns 补 5 条 ALTER）、middleware/auth.go（分组校验走自有 gate 文件、
+#     只留一行 context 写入）、router/apiduo_routes.go（用户侧分组/用量路由）、
+#     middleware/access_token_routes.go（Team 启用 PAT scope）。
+#   - 前端新增 6 个组件/工具文件 + 7 语言 overlay 各 +74 键，上游只改既有块。
+#   - 实测合计：377 / 1452 / 19013 / 6719（较上版 blocks +5、added +67、deleted +3）。
+files	377
+blocks	1452
+added	19014
+deleted	6720

@@ -746,20 +746,9 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 		return
 	}
 
-	status := model.EffectiveCodingPlanTokenStatus(token, common.GetTimestamp())
-	switch status {
-	case model.CodingPlanTokenStatusRevoked, model.CodingPlanTokenStatusSuspended:
-		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeTokenRevoked, "Coding Plan token has been revoked")
-		return
-	case model.CodingPlanTokenStatusExpired:
-		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeTokenExpired, "Coding Plan token has expired")
-		return
-	case model.CodingPlanTokenStatusActive:
-	default:
-		abortCodingPlanAuth(c, http.StatusUnauthorized, codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
+	if token.SeatId == 0 && !acceptCodingPlanTokenStatus(c, token) {
 		return
 	}
-
 	subscription, err := model.GetCodingPlanSubscriptionForToken(token, common.GetTimestamp())
 	if errors.Is(err, model.ErrCodingPlanSubscriptionMissing) {
 		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
@@ -775,6 +764,17 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 		return
 	}
 
+	// 归档会同时吊销令牌，优先返回分组不可用，避免掩盖归档原因。
+	if token.SeatId != 0 {
+		var seat model.CodingPlanSeat
+		if err := model.DB.First(&seat, token.SeatId).Error; err != nil || seat.UserSubscriptionId != subscription.Id || seat.Status != model.CodingSeatActive {
+			abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
+			return
+		}
+		if !acceptCodingPlanTokenStatus(c, token) {
+			return
+		}
+	}
 	// 协议跟着模型走：网关支持什么端点就放行什么端点（文本、生图、embedding…），
 	// 由模型白名单（enforceCodingPlanModelGate）与渠道能力决定可用范围，与 new-api 一致。
 
@@ -807,6 +807,7 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, "coding")
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, "coding")
 	c.Set(model.CodingPlanTokenContextKey, token.Id)
+	c.Set(model.CodingPlanSeatContextKey, token.SeatId)
 	c.Set(model.CodingPlanSubscriptionContextKey, subscription)
 	// last_used_at 按 60 秒节流，但节流条件必须先在本进程内用 SELECT 已返回的
 	// token.LastUsedAt 判断：无脑发 UPDATE 会让每条请求都多一次数据库往返（即使

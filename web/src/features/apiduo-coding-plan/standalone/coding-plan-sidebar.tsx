@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  ChartColumn,
   CreditCard,
   KeyRound,
   LayoutDashboard,
   Terminal,
+  Users,
   type LucideIcon,
 } from 'lucide-react'
 import type { MouseEvent } from 'react'
@@ -46,6 +48,8 @@ import { CODING_PLAN_CONSOLE_PATH } from '../lib/sidebar-view'
 
 const TAB_ICONS: Record<CodingPlanTab, LucideIcon> = {
   overview: LayoutDashboard,
+  usage: ChartColumn,
+  team: Users,
   tokens: KeyRound,
   guide: Terminal,
   plans: CreditCard,
@@ -57,7 +61,7 @@ function tabHref(tab: CodingPlanTab): string {
     : `${CODING_PLAN_CONSOLE_PATH}?tab=${tab}`
 }
 
-/** 侧边栏里的 Token Plan 四个分栏（`?tab=` 与移动端兜底条 / 控制台共用同一状态）。 */
+/** 侧边栏里的 Token Plan 分栏（`?tab=` 与移动端兜底条 / 控制台共用同一状态）。 */
 export function CodingPlanSidebarNav() {
   const { t } = useTranslation()
   const { setOpenMobile } = useSidebar()

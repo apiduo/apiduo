@@ -200,6 +200,8 @@ const (
 //
 // 令牌明文只在创建成功时返回一次，库里只存哈希与掩码前缀。
 type CodingPlanToken struct {
+	SeatId             int    `json:"seat_id" gorm:"column:seat_id;index;default:0"`
+	SeatName           string `json:"seat_name" gorm:"-"`
 	Id                 int    `json:"id" gorm:"primaryKey"`
 	UserId             int    `json:"user_id" gorm:"index;index:idx_cpt_sub_status,priority:1"`
 	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpt_sub_status,priority:2"`
@@ -222,6 +224,7 @@ type CodingPlanToken struct {
 // 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
 // 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
 type CodingPlanReservation struct {
+	SeatId             int    `json:"seat_id" gorm:"column:seat_id;default:0"`
 	Id                 int    `json:"id" gorm:"primaryKey"`
 	RequestId          string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
 	UserId             int    `json:"user_id" gorm:"index"`
@@ -360,6 +363,8 @@ func validateCodingPlanConfigTx(tx *gorm.DB, plan *SubscriptionPlan) error {
 		WindowLongSeconds:  plan.CodingWindowLongSeconds,
 		Concurrency:        plan.CodingConcurrencyLimit,
 		TokenLimit:         plan.CodingTokenLimit,
+		TeamSeats:          plan.CodingTeamSeats,
+		SeatTokenLimit:     plan.CodingSeatTokenLimit,
 		RPMLimit:           plan.CodingRPMLimit,
 		ResetLimit:         plan.CodingResetLimit,
 	}))
@@ -443,6 +448,8 @@ func CodingConfigFromPlan(plan *SubscriptionPlan) codingplan.Config {
 		WindowLongSeconds:  plan.CodingWindowLongSeconds,
 		Concurrency:        plan.CodingConcurrencyLimit,
 		TokenLimit:         plan.CodingTokenLimit,
+		TeamSeats:          plan.CodingTeamSeats,
+		SeatTokenLimit:     plan.CodingSeatTokenLimit,
 		RPMLimit:           plan.CodingRPMLimit,
 		ResetLimit:         plan.CodingResetLimit,
 	}
@@ -470,6 +477,8 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_reset_limit", "`coding_reset_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_team_seats", "`coding_team_seats` integer NOT NULL DEFAULT 0"},
+			{"coding_seat_token_limit", "`coding_seat_token_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_rpm_limit", "`coding_rpm_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
@@ -491,6 +500,8 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_last_reset_at", "`coding_last_reset_at` bigint NOT NULL DEFAULT 0"},
 			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_team_seats", "`coding_team_seats` integer NOT NULL DEFAULT 0"},
+			{"coding_seat_token_limit", "`coding_seat_token_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_rpm_limit", "`coding_rpm_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},

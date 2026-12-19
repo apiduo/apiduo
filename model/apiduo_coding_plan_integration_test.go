@@ -71,6 +71,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 			&SubscriptionOrder{},
 			&UserSubscription{},
 			&SubscriptionPlan{},
+			&CodingPlanSeat{},
 			&CodingPlanToken{},
 			&TopUp{},
 			&User{},
@@ -102,6 +103,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&UserSubscription{},
 		&SubscriptionOrder{},
 		&SubscriptionPreConsumeRecord{},
+		&CodingPlanSeat{},
 		&CodingPlanToken{},
 		&CodingPlanReservation{},
 		&ApiduoInviteCode{},
@@ -586,7 +588,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &CodingPlanToken{}, &CodingPlanReservation{},
+				&SubscriptionPreConsumeRecord{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
 				assert.True(t, db.Migrator().HasTable(model), "迁移后缺少表 %T", model)
@@ -594,7 +596,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			codingColumns := []string{
 				"coding_enabled", "coding_protocols", "coding_model_prefixes",
 				"coding_window_5h_quota", "coding_window_week_quota", "coding_concurrency_limit",
-				"coding_token_limit", "coding_allow_closing_buffer", "coding_closing_buffer_quota", "coding_version",
+				"coding_token_limit", "coding_team_seats", "coding_seat_token_limit", "coding_allow_closing_buffer", "coding_closing_buffer_quota", "coding_version",
 				"coding_window_short_seconds", "coding_window_long_seconds",
 			}
 			for _, column := range codingColumns {

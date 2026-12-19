@@ -1060,6 +1060,13 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 			ReservedAt:         now,
 			UpdatedAt:          now,
 		}
+		if req.TokenId > 0 && sub.CodingTeamSeats > 0 {
+			var token CodingPlanToken
+			if err := tx.Select("seat_id").Where("id = ? AND user_id = ? AND user_subscription_id = ?", req.TokenId, req.UserId, sub.Id).First(&token).Error; err != nil {
+				return err
+			}
+			reservation.SeatId = token.SeatId
+		}
 		if err := tx.Create(reservation).Error; err != nil {
 			return err
 		}

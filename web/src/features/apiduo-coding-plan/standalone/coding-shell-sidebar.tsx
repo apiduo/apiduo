@@ -17,11 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  ChartColumn,
   CreditCard,
   KeyRound,
   LayoutDashboard,
   ShieldCheck,
   Terminal,
+  Users,
   type LucideIcon,
 } from 'lucide-react'
 import type { MouseEvent } from 'react'
@@ -39,6 +41,8 @@ import { useCodingPlanDisplayName } from '../lib/display-name'
 
 const TAB_ICONS: Record<CodingPlanTab, LucideIcon> = {
   overview: LayoutDashboard,
+  usage: ChartColumn,
+  team: Users,
   tokens: KeyRound,
   guide: Terminal,
   plans: CreditCard,
@@ -51,7 +55,7 @@ function codingPlanTabHref(tab: CodingPlanTab): string {
 /**
  * 独立门面（surface=coding）霓虹壳的左侧导航：
  * - 品牌区（点击回落地页 `/`）
- * - 订阅套餐四个分栏（与 `?tab=` 共用 `lib/console-tab.ts` 状态，点击就地切换）
+ * - 订阅套餐分栏（与 `?tab=` 共用 `lib/console-tab.ts` 状态，点击就地切换）
  * - 个人分组：安全与访问
  *
  * 移动端（<1024px）由顶栏菜单按钮呼出为抽屉，`onNavigate` 在点击后关闭抽屉。

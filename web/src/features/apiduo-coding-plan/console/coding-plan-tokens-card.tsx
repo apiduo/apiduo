@@ -71,19 +71,25 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import {
+  CODING_PLAN_SEATS_QUERY_KEY,
+  getCodingPlanSeats,
   CODING_PLAN_TOKENS_QUERY_KEY,
   createCodingPlanToken,
   getCodingPlanTokens,
   revokeCodingPlanToken,
   updateCodingPlanToken,
 } from '../api'
+import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanDisplayName } from '../lib/display-name'
+import { tokenStatusLabelKey, groupName } from '../lib/groups'
+import { invalidateCodingPlanGroupQueries } from '../lib/invalidate-readers'
 import { useCodingSurface } from '../lib/surface'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanToken,
   CodingPlanTokenCreatePayload,
 } from '../types'
+import { PlanStatusBadge } from './coding-plan-groups'
 
 const TOKEN_STATUS_FILTERS = [
   'active',
@@ -96,35 +102,6 @@ const NO_TOKENS: CodingPlanToken[] = []
 
 function isTerminalToken(status: string): boolean {
   return status === 'revoked' || status === 'expired'
-}
-
-function tokenStatusClass(status: string): string {
-  switch (status) {
-    case 'active':
-      return 'cs-status cs-status--active'
-    case 'suspended':
-      return 'cs-status cs-status--suspended'
-    case 'revoked':
-    case 'expired':
-      return 'cs-status cs-status--revoked'
-    default:
-      return 'cs-status'
-  }
-}
-
-function tokenStatusLabelKey(status: string): string {
-  switch (status) {
-    case 'active':
-      return 'Active'
-    case 'suspended':
-      return 'Suspended'
-    case 'revoked':
-      return 'Revoked'
-    case 'expired':
-      return 'Expired'
-    default:
-      return status
-  }
 }
 
 function formatShortDate(timestamp: number): string {
@@ -145,7 +122,7 @@ function TokenPrefixCell(props: {
           render={
             <button
               type='button'
-              className='cs-token-prefix max-w-full cursor-pointer truncate transition-colors hover:bg-secondary'
+              className='cs-token-prefix hover:bg-secondary max-w-full cursor-pointer truncate transition-colors'
               aria-label={`${t('Token prefix')}: ${token.token_prefix}`}
             />
           }
@@ -157,9 +134,7 @@ function TokenPrefixCell(props: {
           className='w-auto max-w-[min(90vw,24rem)]'
         >
           <div className='space-y-2'>
-            <p className='text-muted-foreground text-xs'>
-              {t('Token prefix')}
-            </p>
+            <p className='text-muted-foreground text-xs'>{t('Token prefix')}</p>
             <code className='bg-muted/50 block rounded-md border px-3 py-2 font-mono text-xs break-all'>
               {token.token_prefix}
             </code>
@@ -318,6 +293,7 @@ function TokenActions(props: {
 }
 
 export function CodingPlanTokensCard(props: {
+  onOpenTab?: (tab: CodingPlanTab) => void
   subscriptions: CodingPlanCurrentSubscription[]
 }) {
   const { t } = useTranslation()
@@ -356,12 +332,31 @@ export function CodingPlanTokensCard(props: {
   }, [])
 
   const [createOpen, setCreateOpen] = useState(false)
+  const [seatFilter, setSeatFilter] = useState('all')
+  const [seatId, setSeatId] = useState(0)
+  const subscriptionId = subscription?.user_subscription_id ?? 0
+  const team = (subscription?.coding_team_seats ?? 0) > 0
+  const seatsQuery = useQuery({
+    queryKey: [...CODING_PLAN_SEATS_QUERY_KEY, subscriptionId],
+    queryFn: () => getCodingPlanSeats(subscriptionId),
+    enabled: createOpen && team,
+    staleTime: 0,
+    meta: { errorToast: false, errorPage: false },
+  })
+  const availableSeats =
+    seatsQuery.data?.seats.filter(
+      (seat) =>
+        seat.user_subscription_id === subscriptionId &&
+        seat.status === 'active' &&
+        seat.kind !== 'legacy'
+    ) ?? []
+  const seatsBlocked =
+    team &&
+    (seatsQuery.isError || seatsQuery.isFetching || !availableSeats.length)
   const [name, setName] = useState('')
   const [createExpiry, setCreateExpiry] = useState<Date | undefined>(undefined)
   const [revealed, setRevealed] = useState<CodingPlanToken | null>(null)
-  const [revokeTarget, setRevokeTarget] = useState<CodingPlanToken | null>(
-    null
-  )
+  const [revokeTarget, setRevokeTarget] = useState<CodingPlanToken | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
   const [editTarget, setEditTarget] = useState<CodingPlanToken | null>(null)
@@ -369,17 +364,18 @@ export function CodingPlanTokensCard(props: {
   const [editExpiry, setEditExpiry] = useState<Date | undefined>(undefined)
   const [editError, setEditError] = useState<string | null>(null)
 
-  const refreshTokens = () =>
-    queryClient.invalidateQueries({ queryKey: CODING_PLAN_TOKENS_QUERY_KEY })
+  const refreshTokens = () => invalidateCodingPlanGroupQueries(queryClient)
 
   const createMutation = useMutation({
     // 协议不再让用户选：留空由服务端按订阅快照授予全部支持协议，创建更简单。
     mutationFn: (input: {
       name: string
+      seatId?: number
       subscriptionId?: number
       expiresAt?: number
     }) => {
       const payload: CodingPlanTokenCreatePayload = { name: input.name }
+      if (input.seatId) payload.seat_id = input.seatId
       if (input.subscriptionId) payload.subscription_id = input.subscriptionId
       if (input.expiresAt) payload.expires_at = input.expiresAt
       return createCodingPlanToken(payload)
@@ -436,14 +432,22 @@ export function CodingPlanTokensCard(props: {
 
   const tokens = tokensQuery.data ?? NO_TOKENS
 
+  const groups = new Map<number, string>()
+  for (const token of tokens) {
+    if (token.seat_id && token.seat_id > 0) {
+      groups.set(token.seat_id, groupName(token, t))
+    }
+  }
+  const showGroups =
+    groups.size > 0 ||
+    subscriptions.some((sub) => (sub.coding_team_seats ?? 0) > 0)
+
   const findSubscription = (id: number) =>
     subscriptions.find((item) => item.user_subscription_id === id)
 
   const subscriptionText = (id: number) => {
     const sub = findSubscription(id)
-    return sub
-      ? `${sub.plan_title || displayName} · #${id}`
-      : `#${id}`
+    return sub ? `${sub.plan_title || displayName} · #${id}` : `#${id}`
   }
 
   const subscriptionOptions = useMemo(() => {
@@ -454,9 +458,7 @@ export function CodingPlanTokensCard(props: {
       }
     }
     return ids.map((id) => {
-      const sub = subscriptions.find(
-        (item) => item.user_subscription_id === id
-      )
+      const sub = subscriptions.find((item) => item.user_subscription_id === id)
       return {
         value: String(id),
         label: sub ? `${sub.plan_title || displayName} · #${id}` : `#${id}`,
@@ -467,6 +469,9 @@ export function CodingPlanTokensCard(props: {
   const filteredTokens = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     return tokens.filter((token) => {
+      if (seatFilter !== 'all' && token.seat_id !== Number(seatFilter)) {
+        return false
+      }
       if (statusFilter !== 'all' && token.status !== statusFilter) return false
       if (
         subscriptionFilter !== 'all' &&
@@ -480,20 +485,23 @@ export function CodingPlanTokensCard(props: {
         token.token_prefix.toLowerCase().includes(keyword)
       )
     })
-  }, [tokens, search, statusFilter, subscriptionFilter])
+  }, [tokens, search, statusFilter, subscriptionFilter, seatFilter])
 
   const filtersActive =
+    seatFilter !== 'all' ||
     search.trim() !== '' ||
     statusFilter !== 'all' ||
     subscriptionFilter !== 'all'
 
   const resetFilters = () => {
+    setSeatFilter('all')
     setSearch('')
     setStatusFilter('all')
     setSubscriptionFilter('all')
   }
 
   const openCreateDialog = () => {
+    setSeatId(0)
     setName('')
     setCreateExpiry(undefined)
     setFormError(null)
@@ -501,6 +509,11 @@ export function CodingPlanTokensCard(props: {
   }
 
   const handleCreate = () => {
+    if (!subscription || seatsBlocked) return
+    if (team && !availableSeats.some((seat) => seat.id === seatId)) {
+      setFormError('Please select a key group')
+      return
+    }
     const trimmed = name.trim()
     if (!trimmed) {
       setFormError('Coding Plan token name cannot be empty')
@@ -521,7 +534,8 @@ export function CodingPlanTokensCard(props: {
     setFormError(null)
     createMutation.mutate({
       name: trimmed,
-      subscriptionId: subscription?.user_subscription_id,
+      subscriptionId,
+      seatId: team ? seatId : undefined,
       expiresAt,
     })
   }
@@ -546,9 +560,7 @@ export function CodingPlanTokensCard(props: {
       setEditError('Coding Plan token name must be 64 characters or fewer')
       return
     }
-    const expiresAt = editExpiry
-      ? Math.floor(editExpiry.getTime() / 1000)
-      : 0
+    const expiresAt = editExpiry ? Math.floor(editExpiry.getTime() / 1000) : 0
     if (expiresAt > 0 && expiresAt <= Math.floor(Date.now() / 1000)) {
       setEditError('Coding Plan token expiration must be in the future')
       return
@@ -702,9 +714,7 @@ export function CodingPlanTokensCard(props: {
                       {t('Created')}: {formatShortDate(token.created_at)}
                     </div>
                   </div>
-                  <span className={tokenStatusClass(token.status)}>
-                    {t(tokenStatusLabelKey(token.status))}
-                  </span>
+                  <PlanStatusBadge status={token.status} />
                 </div>
                 <div className='mt-2 flex min-w-0 items-center'>
                   <TokenPrefixCell
@@ -714,6 +724,14 @@ export function CodingPlanTokensCard(props: {
                   />
                 </div>
                 <dl className='mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]'>
+                  {showGroups && (
+                    <div className='min-w-0'>
+                      <dt className='text-muted-foreground'>
+                        {t('Key group')}
+                      </dt>
+                      <dd className='truncate'>{groupName(token, t)}</dd>
+                    </div>
+                  )}
                   <div className='min-w-0'>
                     <dt className='text-muted-foreground'>
                       {t('Subscription')}
@@ -725,9 +743,7 @@ export function CodingPlanTokensCard(props: {
                     </dd>
                   </div>
                   <div className='min-w-0'>
-                    <dt className='text-muted-foreground'>
-                      {t('Last used')}
-                    </dt>
+                    <dt className='text-muted-foreground'>{t('Last used')}</dt>
                     <dd className='font-mono'>
                       {token.last_used_at
                         ? formatShortDate(token.last_used_at)
@@ -739,10 +755,10 @@ export function CodingPlanTokensCard(props: {
                     <dd>{renderExpiry(token)}</dd>
                   </div>
                   <div className='min-w-0'>
-                    <dt className='text-muted-foreground'>
-                      {t('Protocols')}
-                    </dt>
-                    <dd><TokenProtocolsCell protocols={token.protocols} /></dd>
+                    <dt className='text-muted-foreground'>{t('Protocols')}</dt>
+                    <dd>
+                      <TokenProtocolsCell protocols={token.protocols} />
+                    </dd>
                   </div>
                 </dl>
                 {!isTerminalToken(token.status) && (
@@ -765,6 +781,7 @@ export function CodingPlanTokensCard(props: {
                 <TableHead>{t('Status')}</TableHead>
                 <TableHead>{t('Token')}</TableHead>
                 <TableHead>{t('Subscription')}</TableHead>
+                {showGroups && <TableHead>{t('Key group')}</TableHead>}
                 <TableHead>{t('Protocols')}</TableHead>
                 <TableHead>{t('Last used')}</TableHead>
                 <TableHead>{t('Expires')}</TableHead>
@@ -792,9 +809,7 @@ export function CodingPlanTokensCard(props: {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <span className={tokenStatusClass(token.status)}>
-                        {t(tokenStatusLabelKey(token.status))}
-                      </span>
+                      <PlanStatusBadge status={token.status} />
                     </TableCell>
                     <TableCell>
                       <TokenPrefixCell
@@ -819,6 +834,11 @@ export function CodingPlanTokensCard(props: {
                         </span>
                       )}
                     </TableCell>
+                    {showGroups && (
+                      <TableCell className='max-w-44 truncate'>
+                        {groupName(token, t)}
+                      </TableCell>
+                    )}
                     <TableCell className='whitespace-normal'>
                       <TokenProtocolsCell protocols={token.protocols} />
                     </TableCell>
@@ -890,6 +910,23 @@ export function CodingPlanTokensCard(props: {
               ))}
             </NativeSelect>
           ) : null}
+          {showGroups && (
+            <NativeSelect
+              aria-label={t('Key group')}
+              className='w-full sm:w-48'
+              value={seatFilter}
+              onChange={(e) => setSeatFilter(e.target.value)}
+            >
+              <NativeSelectOption value='all'>
+                {t('All groups')}
+              </NativeSelectOption>
+              {Array.from(groups, ([id, label]) => (
+                <NativeSelectOption key={id} value={id}>
+                  {label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
           {filtersActive ? (
             <Button
               type='button'
@@ -980,7 +1017,9 @@ export function CodingPlanTokensCard(props: {
               type='button'
               className={neon ? 'cs-btn-glow' : undefined}
               onClick={handleCreate}
-              disabled={createMutation.isPending}
+              disabled={
+                createMutation.isPending || !subscription || seatsBlocked
+              }
             >
               {createMutation.isPending ? t('Creating...') : t('Confirm')}
             </Button>
@@ -996,11 +1035,14 @@ export function CodingPlanTokensCard(props: {
                 </Label>
                 <NativeSelect
                   id='coding-plan-token-subscription'
+                  disabled={createMutation.isPending}
                   className='w-full'
                   value={String(subscription.user_subscription_id)}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setSelectedSubscriptionId(Number(event.target.value))
-                  }
+                    setSeatId(0)
+                    setFormError(null)
+                  }}
                 >
                   {subscriptions.map((item) => (
                     <NativeSelectOption
@@ -1013,10 +1055,69 @@ export function CodingPlanTokensCard(props: {
                 </NativeSelect>
               </div>
             )}
+            {team && (
+              <div className='space-y-1.5'>
+                <Label htmlFor='coding-plan-token-group'>
+                  {t('Key group')}
+                </Label>
+                <NativeSelect
+                  required
+                  id='coding-plan-token-group'
+                  className='w-full'
+                  value={seatId}
+                  disabled={seatsBlocked || createMutation.isPending}
+                  onChange={(e) => {
+                    setSeatId(Number(e.target.value))
+                    setFormError(null)
+                  }}
+                >
+                  <NativeSelectOption value={0}>
+                    {t('Select a group')}
+                  </NativeSelectOption>
+                  {availableSeats.map((seat) => (
+                    <NativeSelectOption key={seat.id} value={seat.id}>
+                      {seat.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+                {seatsQuery.isLoading && (
+                  <p className='text-muted-foreground text-xs'>
+                    {t('Loading...')}
+                  </p>
+                )}
+                {seatsQuery.isError && (
+                  <p role='alert' className='text-destructive text-xs'>
+                    {t('Failed to load key groups')}{' '}
+                    <Button
+                      size='sm'
+                      variant='ghost'
+                      onClick={() => void seatsQuery.refetch()}
+                    >
+                      {t('Retry')}
+                    </Button>
+                  </p>
+                )}
+                {seatsQuery.isSuccess &&
+                  !seatsQuery.isFetching &&
+                  !availableSeats.length && (
+                    <div className='flex flex-wrap items-center gap-2 text-xs'>
+                      {t('Create a group on the Key groups page first.')}
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        onClick={() => {
+                          setCreateOpen(false)
+                          props.onOpenTab?.('team')
+                        }}
+                      >
+                        {t('Go to key groups')}
+                      </Button>
+                    </div>
+                  )}
+              </div>
+            )}
             <div className='space-y-1.5'>
-              <Label htmlFor='coding-plan-token-name'>
-                {t('Token name')}
-              </Label>
+              <Label htmlFor='coding-plan-token-name'>{t('Token name')}</Label>
               <Input
                 id='coding-plan-token-name'
                 maxLength={64}
@@ -1054,7 +1155,9 @@ export function CodingPlanTokensCard(props: {
         }}
         title={t('Edit token')}
         description={
-          editTarget ? `${t('Token prefix')}: ${editTarget.token_prefix}…` : undefined
+          editTarget
+            ? `${t('Token prefix')}: ${editTarget.token_prefix}…`
+            : undefined
         }
         contentClassName={
           neon ? 'cs-surface cs-dialog sm:max-w-md' : 'sm:max-w-md'

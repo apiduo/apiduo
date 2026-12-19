@@ -160,9 +160,9 @@ func TestCodingPlanModelListFollowsBoundSubscription(t *testing.T) {
 	proSub := newSubscription(1, "claude-sonnet-*", "gpt-4o-mini")
 	require.NoError(t, db.Create(lightSub).Error)
 	require.NoError(t, db.Create(proSub).Error)
-	_, lightKey, err := model.CreateCodingPlanToken(user.Id, lightSub.Id, "light", 0, nil)
+	_, lightKey, err := model.CreateCodingPlanToken(user.Id, lightSub.Id, 0, "light", 0, nil)
 	require.NoError(t, err)
-	_, proKey, err := model.CreateCodingPlanToken(user.Id, proSub.Id, "pro", 0, nil)
+	_, proKey, err := model.CreateCodingPlanToken(user.Id, proSub.Id, 0, "pro", 0, nil)
 	require.NoError(t, err)
 
 	engine := gin.New()

@@ -227,6 +227,12 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 	}
 	/* APIDUO:coding-plan-retire:BEGIN */
 	// 普通订阅退场：启用态或 Coding 计划必须通过与启用/购买共用的在售校验；非 Coding 只允许存为停用草稿。
+	if !req.Plan.CodingEnabled {
+		if err := validateCodingPlanConfig(&req.Plan); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	if req.Plan.CodingEnabled || req.Plan.Enabled {
 		if err := validateCodingPlanForSale(&req.Plan); err != nil {
 			common.ApiError(c, err)

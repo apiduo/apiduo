@@ -316,6 +316,17 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		userRoute.PATCH("/coding-plan/tokens/:id", controller.UserUpdateCodingPlanToken)
 		userRoute.POST("/coding-plan/tokens/:id/revoke", controller.UserRevokeCodingPlanToken)
 		userRoute.POST("/coding-plan/subscriptions/:id/reset", controller.UserResetCodingPlanSubscription)
+		// APIDUO:coding-team:BEGIN
+		userRoute.GET("/coding-plan/subscriptions/:id/usage", controller.UserGetCodingPlanSubscriptionUsage)
+		userRoute.GET("/coding-plan/subscriptions/:id/usage/logs", controller.UserGetCodingPlanSubscriptionUsageLogs)
+		userRoute.GET("/coding-plan/subscriptions/:id/usage/export", controller.UserGetCodingPlanSubscriptionUsageExport)
+		userRoute.GET("/coding-plan/subscriptions/:id/seats", controller.UserListCodingPlanSeats)
+		userRoute.POST("/coding-plan/subscriptions/:id/seats", controller.UserCreateCodingPlanSeat)
+		userRoute.PATCH("/coding-plan/subscriptions/:id/seats/:seatId", controller.UserUpdateCodingPlanSeat)
+		userRoute.POST("/coding-plan/subscriptions/:id/seats/:seatId/suspend", controller.UserSuspendCodingPlanSeat)
+		userRoute.POST("/coding-plan/subscriptions/:id/seats/:seatId/resume", controller.UserResumeCodingPlanSeat)
+		userRoute.POST("/coding-plan/subscriptions/:id/seats/:seatId/archive", controller.UserArchiveCodingPlanSeat)
+		// APIDUO:coding-team:END
 	}
 
 	group := g.Group("/apiduo/admin/coding")
@@ -333,5 +344,8 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		group.PUT("/settings", controller.AdminUpdateCodingPlanSettings)
 		group.POST("/subscriptions/:id/resets", controller.AdminGrantCodingPlanResets)
 		group.PATCH("/subscriptions/:id/concurrency", controller.AdminUpdateCodingPlanConcurrency)
+		// APIDUO:coding-team:BEGIN
+		group.POST("/subscriptions/:id/team/enable", controller.AdminEnableCodingPlanTeam)
+		// APIDUO:coding-team:END
 	}
 }

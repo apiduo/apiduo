@@ -350,7 +350,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		TokenId:   task.PrivateData.TokenId,
 		Group:     task.Group,
 		Other:     other,
-	})
+	}.WithCodingPlanTask(task))
 
 	return true
 }
@@ -434,7 +434,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		Group:     task.Group,
 		Other:     other,
 		NodeName:  task.PrivateData.NodeName,
-	})
+	}.WithCodingPlanTask(task))
 }
 
 /* APIDUO:task-refund:END */

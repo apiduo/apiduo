@@ -326,6 +326,17 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/apiduo/admin/coding/invite/rewards/:id/void":  accessTokenScopeRule("billing:write"),
 
 	"PATCH /api/apiduo/admin/coding/subscriptions/:id/concurrency": accessTokenScopeRule("billing:write"),
+
+	"GET /api/apiduo/coding-plan/subscriptions/:id/usage":                  accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/logs":             accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/export":           accessTokenScopeRule("wallet:read"),
+	"GET /api/apiduo/coding-plan/subscriptions/:id/seats":                  accessTokenScopeRule("api_key:read"),
+	"POST /api/apiduo/coding-plan/subscriptions/:id/seats":                 accessTokenScopeRule("api_key:write"),
+	"PATCH /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId":        accessTokenScopeRule("api_key:write"),
+	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/suspend": accessTokenScopeRule("api_key:write"),
+	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/resume":  accessTokenScopeRule("api_key:write"),
+	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/archive": accessTokenScopeRule("api_key:write"),
+	"POST /api/apiduo/admin/coding/subscriptions/:id/team/enable":          accessTokenScopeRule("billing:write"),
 	// APIDUO:coding-plan:END
 
 	// router/api-router.go: /api/group, /api/prefill_group

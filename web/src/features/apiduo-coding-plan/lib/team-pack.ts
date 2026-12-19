@@ -17,15 +17,49 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-/**
- * 团队共享包套餐识别约定。
- *
- * 运营约定：面向团队共享额度池的套餐标题以 `Team` 开头（如 `Team`、`TeamPlus`），
- * 或标题里带「共享包」字样。落地页把这类套餐渲染为横跨整行的共享包横幅，
- * 排在所有个人档卡片之后；标题改动后自动跟随，不需要额外的后端字段。
- */
-export function isTeamPackPlan(plan: { title: string }): boolean {
+import type { TFunction } from 'i18next'
+import { Users, KeyRound, ChartColumn, Archive } from 'lucide-react'
+
+/** 旧目录未返回分组数时才按标题识别共享包。 */
+export function isTeamPackPlan(plan: {
+  title: string
+  coding_team_seats?: number
+}): boolean {
+  if (typeof plan.coding_team_seats === 'number') {
+    return plan.coding_team_seats > 0
+  }
   const title = plan.title.trim()
   if (!title) return false
   return /^team/i.test(title) || title.includes('共享包')
+}
+
+export function teamPackFeatures(limit: number | undefined, t: TFunction) {
+  let description = t(
+    'Group keys by member, project or service—three keys per group.'
+  )
+  if (limit === 0) description = t('Group keys by member, project or service.')
+  else if (limit && limit !== 3) {
+    description = t(
+      'Group keys by member, project or service. Keys per group: {{limit}}.',
+      { limit }
+    )
+  }
+  return [
+    {
+      icon: Users,
+      title: t('Shared quota pool'),
+      desc: t('All group keys draw from one team quota pool.'),
+    },
+    { icon: KeyRound, title: t('Key groups'), desc: description },
+    {
+      icon: ChartColumn,
+      title: t('Usage by group'),
+      desc: t('Track requests, tokens and quota by group, key and model.'),
+    },
+    {
+      icon: Archive,
+      title: t('One-click revoke'),
+      desc: t('Archive a group to revoke all of its keys at once.'),
+    },
+  ]
 }

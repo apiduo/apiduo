@@ -39,6 +39,20 @@ var knownProtocols = map[string]struct{}{
 // 稳定业务错误码（设计稿 §8.21）。客户端按错误码判断「不要重试」还是「退避重试」，
 // 不依赖人读文案；预扣闸门与接口响应共用同一份常量，避免两处各写字符串。
 const (
+	CodeTeamNotEnabled            = "coding_team_not_enabled"
+	CodeTeamSeatRequired          = "coding_team_seat_required"
+	CodeTeamSeatInvalid           = "coding_team_seat_invalid"
+	CodeTeamSeatNotActive         = "coding_team_seat_not_active"
+	CodeTeamSeatLimitReached      = "coding_team_seat_limit_reached"
+	CodeTeamSeatTokenLimitReached = "coding_team_seat_token_limit_reached"
+	CodeTeamSeatNameTaken         = "coding_team_seat_name_taken"
+	CodeTeamSeatBudgetInvalid     = "coding_team_seat_budget_invalid"
+	CodeTeamSeatKindInvalid       = "coding_team_seat_kind_invalid"
+	CodeTeamVersionConflict       = "coding_team_version_conflict"
+	CodeTeamSeatArchived          = "coding_team_seat_archived"
+	CodeTeamSeatInvalidRequest    = "coding_team_seat_invalid_request"
+	CodeSeatDisabled              = "coding_seat_disabled"
+
 	CodeTokenInvalid          = "coding_token_invalid"
 	CodeTokenRequired         = "coding_token_required"
 	CodeTokenRevoked          = "coding_token_revoked"
@@ -71,6 +85,20 @@ type ErrorSemantics struct {
 // 零额度、白名单和订阅过期不能落到 5xx：SDK 对 5xx 会自动重试，把「没额度」
 // 变成重试风暴。只有闸门自身不可用（Redis 故障）才是 503，且不能被伪装成 429。
 var errorSemantics = map[string]ErrorSemantics{
+	CodeTeamNotEnabled:            {Status: 403},
+	CodeTeamSeatRequired:          {Status: 400},
+	CodeTeamSeatInvalid:           {Status: 403},
+	CodeTeamSeatNotActive:         {Status: 403},
+	CodeTeamSeatLimitReached:      {Status: 409},
+	CodeTeamSeatTokenLimitReached: {Status: 409},
+	CodeTeamSeatNameTaken:         {Status: 409},
+	CodeTeamSeatBudgetInvalid:     {Status: 400},
+	CodeTeamSeatKindInvalid:       {Status: 400},
+	CodeTeamVersionConflict:       {Status: 409},
+	CodeTeamSeatArchived:          {Status: 403},
+	CodeTeamSeatInvalidRequest:    {Status: 400},
+	CodeSeatDisabled:              {Status: 403},
+
 	CodeTokenInvalid:          {Status: 401, Retryable: false},
 	CodeTokenRequired:         {Status: 401, Retryable: false},
 	CodeTokenRevoked:          {Status: 403, Retryable: false},
@@ -123,6 +151,8 @@ type Config struct {
 	WindowLongSeconds  int64
 	Concurrency        int
 	TokenLimit         int
+	TeamSeats          int
+	SeatTokenLimit     int
 	// RPMLimit 是订阅级每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
 	RPMLimit int
 	// ResetLimit 是每次购买随订阅附带的窗口用量重置次数（0 表示不带）。
@@ -237,12 +267,29 @@ func ValidateModelPrefixes(prefixes []string) error {
 	return nil
 }
 
+func ValidateTeamLimits(enabled bool, seats, seatLimit, tokenLimit int) error {
+	switch {
+	case !enabled && (seats != 0 || seatLimit != 0):
+		return errors.New("Team limits require a Coding Plan")
+	case seats != 0 && (seats < 2 || seats > 100):
+		return errors.New("Coding Plan team seats must be 0 or between 2 and 100")
+	case seatLimit < 0 || seatLimit > 1000:
+		return errors.New("Coding Plan seat token limit must be between 0 and 1000")
+	case tokenLimit > 0 && tokenLimit < max(seats, seatLimit):
+		return errors.New("Coding Plan token limit cannot be lower than team seats or the seat token limit")
+	}
+	return nil
+}
+
 // Validate 校验一份配置（内部先规范化，调用方不必先调 Normalize）。
-// 关闭态不做业务校验：未启用的计划允许保持空值。
+// 关闭态仅校验 Team 字段必须清零。
 //
 // 窗口与并发约束来自设计稿 §5.2 / §5.3：5h 窗口是短时闸门，周窗口是持续闸门，
 // 两者都必须为正且 5h 不超过周窗口，否则「短窗比长窗还宽」会让周窗口形同虚设。
 func Validate(cfg Config) error {
+	if err := ValidateTeamLimits(cfg.Enabled, cfg.TeamSeats, cfg.SeatTokenLimit, cfg.TokenLimit); err != nil {
+		return err
+	}
 	if !cfg.Enabled {
 		return nil
 	}

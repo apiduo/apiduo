@@ -45,12 +45,10 @@ import {
   Rocket,
   RotateCcw,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   Table2,
   Terminal,
   Timer,
-  Users,
   Wallet,
   Zap,
   type LucideIcon,
@@ -97,7 +95,7 @@ import {
   useCodingPublicOrigin,
   useCodingSurface,
 } from '../lib/surface'
-import { isTeamPackPlan } from '../lib/team-pack'
+import { isTeamPackPlan, teamPackFeatures } from '../lib/team-pack'
 import {
   planTier,
   TIER_VISUALS,
@@ -730,32 +728,7 @@ function TeamPackCard(props: {
   const subtitle = promo?.subtitle || plan.subtitle
   const models = planDisplayModels(plan)
   const TierIcon = TIER_VISUALS.team.icon
-  const features = [
-    {
-      icon: Users,
-      title: t('Shared by the team'),
-      desc: t('Team members share one quota pool and draw from it as needed.'),
-    },
-    {
-      icon: Gauge,
-      title: t('Flexible usage'),
-      desc: t('No fixed seats to assign, so quota is never left idle.'),
-    },
-    {
-      icon: SlidersHorizontal,
-      title: t('Centralized management'),
-      desc: t(
-        'One owner buys once and manages quota, tokens and usage in one place.'
-      ),
-    },
-    {
-      icon: Rocket,
-      title: t('Quick onboarding'),
-      desc: t(
-        'Create team tokens right after purchase and connect your tools.'
-      ),
-    },
-  ]
+  const features = teamPackFeatures(plan.coding_seat_token_limit, t)
 
   return (
     <div
@@ -779,6 +752,11 @@ function TeamPackCard(props: {
             <h3 className='cpl-team-name'>
               {plan.title} {t('Shared Pack')}
             </h3>
+            {(plan.coding_team_seats ?? 0) > 0 && (
+              <span className='cpl-plan-tag'>
+                {t('{{count}} groups', { count: plan.coding_team_seats })}
+              </span>
+            )}
             {promo ? (
               <span className='cpl-plan-tag cpl-plan-tag--promo'>
                 <Flame size={12} aria-hidden='true' />

@@ -29,8 +29,9 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 		CodingWindowWeekQuota:  45,
 		CodingConcurrencyLimit: 4,
 		CodingTokenLimit:       4,
-		CodingRPMLimit:         60,
-		CodingVersion:          "v1700000000",
+		CodingTeamSeats:        3, CodingSeatTokenLimit: 2,
+		CodingRPMLimit: 60,
+		CodingVersion:  "v1700000000",
 	}
 	require.NoError(t, DB.Create(plan).Error)
 
@@ -46,6 +47,8 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 	assert.EqualValues(t, 45, sub.CodingWindowWeekQuota)
 	assert.EqualValues(t, 4, sub.CodingConcurrencyLimit)
 	assert.EqualValues(t, 4, sub.CodingTokenLimit)
+	assert.Equal(t, 3, sub.CodingTeamSeats)
+	assert.Equal(t, 2, sub.CodingSeatTokenLimit)
 	assert.EqualValues(t, 60, sub.CodingRPMLimit)
 	assert.Equal(t, "v1700000000", sub.CodingVersion)
 
@@ -56,7 +59,8 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 		"coding_window_week_quota": 199,
 		"coding_concurrency_limit": 8,
 		"coding_rpm_limit":         120,
-		"coding_version":           "v1700000100",
+		"coding_team_seats":        0, "coding_seat_token_limit": 0,
+		"coding_version": "v1700000100",
 	}).Error)
 
 	var reloaded UserSubscription
@@ -66,6 +70,8 @@ func TestCodingPlanSnapshotIsCopiedAndFrozenOnPurchase(t *testing.T) {
 	assert.EqualValues(t, 45, reloaded.CodingWindowWeekQuota)
 	assert.EqualValues(t, 4, reloaded.CodingConcurrencyLimit)
 	assert.EqualValues(t, 60, reloaded.CodingRPMLimit)
+	assert.Equal(t, 3, reloaded.CodingTeamSeats)
+	assert.Equal(t, 2, reloaded.CodingSeatTokenLimit)
 	assert.Equal(t, "v1700000000", reloaded.CodingVersion)
 }
 
@@ -182,7 +188,7 @@ func TestEnsureCodingPlanSchemaAddsMissingColumnsOnSQLite(t *testing.T) {
 	columns := []string{
 		"coding_enabled", "coding_protocols", "coding_model_prefixes",
 		"coding_window_5h_quota", "coding_window_week_quota",
-		"coding_concurrency_limit", "coding_token_limit",
+		"coding_concurrency_limit", "coding_token_limit", "coding_team_seats", "coding_seat_token_limit",
 		"coding_allow_closing_buffer", "coding_closing_buffer_quota", "coding_version",
 	}
 	for _, table := range []string{"subscription_plans", "user_subscriptions"} {

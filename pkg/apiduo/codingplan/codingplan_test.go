@@ -179,6 +179,22 @@ func TestValidateConfig(t *testing.T) {
 	})
 }
 
+func TestCodingTeamErrorSemantics(t *testing.T) {
+	for code, status := range map[string]int{
+		"coding_team_not_enabled": 403, "coding_team_seat_required": 400,
+		"coding_team_seat_invalid": 403, "coding_team_seat_not_active": 403,
+		"coding_team_seat_limit_reached": 409, "coding_team_seat_token_limit_reached": 409,
+		"coding_team_seat_name_taken": 409, "coding_team_seat_budget_invalid": 400,
+		"coding_team_seat_kind_invalid": 400, "coding_team_version_conflict": 409,
+		"coding_team_seat_archived": 403, "coding_team_seat_invalid_request": 400,
+		"coding_seat_disabled": 403,
+	} {
+		got, ok := ErrorSemanticsOf(code)
+		require.True(t, ok, code)
+		assert.Equal(t, ErrorSemantics{Status: status}, got, code)
+	}
+}
+
 func TestErrorSemantics(t *testing.T) {
 	notRetryable := []string{
 		CodeTokenInvalid,

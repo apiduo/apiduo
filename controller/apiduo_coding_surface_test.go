@@ -45,6 +45,8 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 		CodingWindowLongSeconds:  86400,
 		CodingConcurrencyLimit:   4,
 		CodingTokenLimit:         4,
+		CodingTeamSeats:          3,
+		CodingSeatTokenLimit:     2,
 		CodingResetLimit:         2,
 		DurationUnit:             model.SubscriptionDurationMonth,
 		DurationValue:            1,
@@ -96,6 +98,8 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 	assert.EqualValues(t, 86400, plan["coding_window_long_seconds"])
 	assert.EqualValues(t, 4, plan["coding_concurrency_limit"])
 	assert.EqualValues(t, 4, plan["coding_token_limit"])
+	assert.EqualValues(t, 3, plan["coding_team_seats"])
+	assert.EqualValues(t, 2, plan["coding_seat_token_limit"])
 	assert.EqualValues(t, 2, plan["coding_reset_limit"])
 	assert.Equal(t, []any{"/v1/messages", "/v1/responses"}, plan["coding_protocols"])
 	assert.Equal(t, []any{"claude-sonnet-*"}, plan["coding_model_prefixes"])

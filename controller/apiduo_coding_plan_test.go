@@ -39,6 +39,7 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.CodingPlanToken{},
+		&model.CodingPlanSeat{},
 		&model.Option{},
 		&model.SystemTask{},
 		&model.SystemTaskLock{},
@@ -72,6 +73,16 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 	engine.PATCH("/coding-plan/tokens/:id", asTestUser(UserUpdateCodingPlanToken))
 	engine.POST("/coding-plan/tokens/:id/revoke", asTestUser(UserRevokeCodingPlanToken))
 	engine.POST("/coding-plan/subscriptions/:id/reset", asTestUser(UserResetCodingPlanSubscription))
+	engine.GET("/coding-plan/subscriptions/:id/usage", asTestUser(UserGetCodingPlanSubscriptionUsage))
+	engine.GET("/coding-plan/subscriptions/:id/usage/logs", asTestUser(UserGetCodingPlanSubscriptionUsageLogs))
+	engine.GET("/coding-plan/subscriptions/:id/usage/export", asTestUser(UserGetCodingPlanSubscriptionUsageExport))
+	engine.GET("/coding-plan/subscriptions/:id/seats", asTestUser(UserListCodingPlanSeats))
+	engine.POST("/coding-plan/subscriptions/:id/seats", asTestUser(UserCreateCodingPlanSeat))
+	engine.PATCH("/coding-plan/subscriptions/:id/seats/:seatId", asTestUser(UserUpdateCodingPlanSeat))
+	engine.POST("/coding-plan/subscriptions/:id/seats/:seatId/suspend", asTestUser(UserSuspendCodingPlanSeat))
+	engine.POST("/coding-plan/subscriptions/:id/seats/:seatId/resume", asTestUser(UserResumeCodingPlanSeat))
+	engine.POST("/coding-plan/subscriptions/:id/seats/:seatId/archive", asTestUser(UserArchiveCodingPlanSeat))
+
 	engine.POST("/subscriptions/:id/resets", AdminGrantCodingPlanResets)
 	engine.PATCH("/subscriptions/:id/concurrency", AdminUpdateCodingPlanConcurrency)
 	return engine
@@ -735,6 +746,8 @@ func TestUserListCodingPlansFiltersAndRespectsSwitch(t *testing.T) {
 		CodingWindowWeekQuota:  45,
 		CodingConcurrencyLimit: 4,
 		CodingTokenLimit:       4,
+		CodingTeamSeats:        3,
+		CodingSeatTokenLimit:   2,
 		CodingVersion:          "v-internal",
 	}
 	require.NoError(t, model.DB.Create(visible).Error)
@@ -786,6 +799,8 @@ func TestUserListCodingPlansFiltersAndRespectsSwitch(t *testing.T) {
 		assert.EqualValues(t, 45, view.CodingWindowWeekQuota)
 		assert.Equal(t, 4, view.CodingConcurrencyLimit)
 		assert.Equal(t, 4, view.CodingTokenLimit)
+		assert.Equal(t, 3, view.CodingTeamSeats)
+		assert.Equal(t, 2, view.CodingSeatTokenLimit)
 		assert.NotContains(t, string(envelope.Data), "coding_version", "用户侧不暴露运营内部字段")
 	})
 
@@ -837,6 +852,8 @@ func TestUserGetCodingPlanStatusReturnsActiveSnapshot(t *testing.T) {
 		CodingWindowWeekQuota:  45,
 		CodingConcurrencyLimit: 4,
 		CodingTokenLimit:       4,
+		CodingTeamSeats:        3,
+		CodingSeatTokenLimit:   2,
 		CodingVersion:          "v-snapshot",
 	}
 	require.NoError(t, model.DB.Create(active).Error)
@@ -882,6 +899,8 @@ func TestUserGetCodingPlanStatusReturnsActiveSnapshot(t *testing.T) {
 		assert.EqualValues(t, 45, payload.Current.CodingWindowWeekQuota)
 		assert.Equal(t, 4, payload.Current.CodingConcurrencyLimit)
 		assert.Equal(t, 4, payload.Current.CodingTokenLimit)
+		assert.Equal(t, 3, payload.Current.CodingTeamSeats)
+		assert.Equal(t, 2, payload.Current.CodingSeatTokenLimit)
 		assert.Equal(t, "v-snapshot", payload.Current.CodingVersion)
 	})
 
@@ -2046,4 +2065,37 @@ func TestCodingPlanCommonModelsDeriveSharedWhenUnconfigured(t *testing.T) {
 	assert.Equal(t, []string{}, landing.Plans[0].CodingExtraModels)
 	assert.Equal(t, "Pro", landing.Plans[1].Title)
 	assert.Equal(t, []string{"gpt-5-codex"}, landing.Plans[1].CodingExtraModels)
+}
+
+func TestCodingPlanTeamFieldsPartialUpdate(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	env := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "POST", "/plans", gin.H{"title": "draft", "coding_team_seats": 2}))
+	require.False(t, env.Success, "非 Coding 草稿不得写入 Team 字段")
+	body := validCodingPlanBody()
+	body["coding_team_seats"] = 3
+	body["coding_seat_token_limit"] = 2
+	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "POST", "/plans", body))
+	require.True(t, env.Success, env.Message)
+	var plan CodingPlanAdminView
+	require.NoError(t, common.Unmarshal(env.Data, &plan))
+	assert.False(t, plan.Enabled)
+	assert.True(t, plan.CodingEnabled)
+	assert.Equal(t, 3, plan.CodingTeamSeats)
+	assert.Equal(t, 2, plan.CodingSeatTokenLimit)
+	path := "/plans/" + strconv.Itoa(plan.Id)
+	for _, req := range []map[string]any{body, {"coding_team_seats": nil}, {"coding_seat_token_limit": nil}, {"title": "renamed"}} {
+		env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, req))
+		require.True(t, env.Success, env.Message)
+		var view CodingPlanAdminView
+		require.NoError(t, common.Unmarshal(env.Data, &view))
+		assert.Equal(t, 3, view.CodingTeamSeats)
+		assert.Equal(t, 2, view.CodingSeatTokenLimit)
+	}
+	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, map[string]any{"coding_enabled": false}))
+	require.False(t, env.Success)
+	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, map[string]any{"coding_team_seats": 0, "coding_seat_token_limit": 0}))
+	require.True(t, env.Success, env.Message)
+	stored := reloadCodingPlan(t, plan.Id)
+	assert.Zero(t, stored.CodingTeamSeats)
+	assert.Zero(t, stored.CodingSeatTokenLimit)
 }

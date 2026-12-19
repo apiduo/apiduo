@@ -26,15 +26,20 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   createCodingPlanToken,
+  getCodingPlanSeats,
   getCodingPlanTokens,
   revokeCodingPlanToken,
   updateCodingPlanToken,
 } from '../../api'
-import type {
-  CodingPlanCurrentSubscription,
-  CodingPlanToken,
-} from '../../types'
+import type { CodingPlanCurrentSubscription } from '../../types'
 import { CodingPlanTokensCard } from '../coding-plan-tokens-card'
+import {
+  makeToken,
+  makeSubscription,
+  makeSeat,
+  seatList,
+  teamSubscription,
+} from './group-fixtures'
 
 vi.mock('@/lib/copy-to-clipboard', () => ({
   copyToClipboard: vi.fn(),
@@ -44,6 +49,7 @@ vi.mock('../../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api')>()
   return {
     ...actual,
+    getCodingPlanSeats: vi.fn(),
     getCodingPlanTokens: vi.fn(),
     createCodingPlanToken: vi.fn(),
     updateCodingPlanToken: vi.fn(),
@@ -51,75 +57,29 @@ vi.mock('../../api', async (importOriginal) => {
   }
 })
 
-function makeSubscription(
-  overrides: Partial<CodingPlanCurrentSubscription> = {}
-): CodingPlanCurrentSubscription {
-  return {
-    user_subscription_id: 9,
-    plan_id: 1,
-    plan_title: 'Pro',
-    status: 'active',
-    amount_total: 120,
-    amount_used: 0,
-    start_time: 1700000000,
-    end_time: 1702592000,
-    coding_protocols: ['/v1/messages', '/v1/responses'],
-    coding_model_prefixes: ['claude-sonnet-*'],
-    coding_window_5h_quota: 12,
-    coding_window_week_quota: 45,
-    coding_window_short_seconds: 18000,
-    coding_window_long_seconds: 604800,
-    coding_concurrency_limit: 4,
-    coding_token_limit: 4,
-    coding_rpm_limit: 0,
-    coding_version: 'v1',
-    window_5h_used: 0,
-    window_week_used: 0,
-    concurrency_active: 0,
-    rpm_used: 0,
-    reset_total: 0,
-    reset_used: 0,
-    reset_remaining: 0,
-    last_reset_at: 0,
-    ...overrides,
-  }
-}
-
-function makeToken(overrides: Partial<CodingPlanToken> = {}): CodingPlanToken {
-  return {
-    id: 7,
-    user_subscription_id: 9,
-    name: 'Laptop',
-    token_prefix: 'sk-coding-abcdef',
-    protocols: ['/v1/messages'],
-    status: 'active',
-    expires_at: 0,
-    revoked_at: 0,
-    last_used_at: 0,
-    created_at: 1700000000,
-    updated_at: 1700000000,
-    ...overrides,
-  }
-}
-
 function renderCard(subscription: CodingPlanCurrentSubscription | null) {
   return renderCardWithSubscriptions(subscription ? [subscription] : [])
 }
 
 function renderCardWithSubscriptions(
-  subscriptions: CodingPlanCurrentSubscription[]
+  subscriptions: CodingPlanCurrentSubscription[],
+  onOpenTab = vi.fn()
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={client}>
-      <CodingPlanTokensCard subscriptions={subscriptions} />
+      <CodingPlanTokensCard
+        subscriptions={subscriptions}
+        onOpenTab={onOpenTab}
+      />
     </QueryClientProvider>
   )
 }
 
 beforeEach(() => {
+  vi.mocked(getCodingPlanSeats).mockReset()
   vi.mocked(getCodingPlanTokens).mockReset()
   vi.mocked(createCodingPlanToken).mockReset()
   vi.mocked(updateCodingPlanToken).mockReset()
@@ -176,9 +136,7 @@ describe('CodingPlanTokensCard', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Create token' })
     )
-    expect(
-      screen.queryByRole('checkbox')
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(screen.queryByText('Allowed protocols')).not.toBeInTheDocument()
 
     await user.type(screen.getByLabelText('Token name'), 'CI')
@@ -292,9 +250,7 @@ describe('CodingPlanTokensCard', () => {
     vi.mocked(getCodingPlanTokens).mockResolvedValue([makeToken()])
     renderCard(makeSubscription())
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Copy prefix' })
-    )
+    await user.click(await screen.findByRole('button', { name: 'Copy prefix' }))
     await waitFor(() =>
       expect(copyToClipboard).toHaveBeenCalledWith('sk-coding-abcdef')
     )
@@ -385,13 +341,102 @@ describe('CodingPlanTokensCard', () => {
       await user.click(
         await screen.findByRole('button', { name: 'Create token' })
       )
-      const neonDialog = document.querySelector(
-        '[data-slot="dialog-content"]'
-      )
+      const neonDialog = document.querySelector('[data-slot="dialog-content"]')
       expect(neonDialog?.className).toContain('cs-surface')
     } finally {
       useSystemConfigStore.getState().setConfig({ surface: 'full' })
     }
   })
+})
 
+describe('Team tokens', () => {
+  beforeEach(() => {
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([])
+    vi.mocked(createCodingPlanToken).mockResolvedValue(makeToken())
+  })
+  it('only accepts a selected active, non-legacy group in the target subscription', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanSeats).mockResolvedValue(
+      seatList([
+        makeSeat(),
+        makeSeat({ id: 5, kind: 'legacy', name: 'Legacy shared keys' }),
+        makeSeat({ id: 4, status: 'suspended', name: 'Paused' }),
+        makeSeat({ id: 8, user_subscription_id: 8, name: 'Other' }),
+      ])
+    )
+    renderCard(teamSubscription)
+    expect(getCodingPlanSeats).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    await screen.findByRole('option', { name: 'Frontend' })
+    expect(getCodingPlanSeats).toHaveBeenCalledWith(9)
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+    await user.type(screen.getByLabelText('Token name'), 'CI')
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    expect(screen.getByText('Please select a key group')).toBeInTheDocument()
+    expect(createCodingPlanToken).not.toHaveBeenCalled()
+    await user.selectOptions(screen.getByLabelText('Key group'), '11')
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(createCodingPlanToken).toHaveBeenCalledWith({
+        name: 'CI',
+        subscription_id: 9,
+        seat_id: 11,
+      })
+    )
+  })
+  it('closes creation and opens Team when no groups are available', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanSeats).mockResolvedValue(seatList([]))
+    const onOpenTab = vi.fn()
+    renderCardWithSubscriptions([teamSubscription], onOpenTab)
+    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    expect(
+      await screen.findByText('Create a group on the Key groups page first.')
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Go to key groups' }))
+    expect(onOpenTab).toHaveBeenCalledWith('team')
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+  })
+  it('blocks failed group loading and omits group binding after switching to personal', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanSeats).mockRejectedValue(new Error('offline'))
+    renderCardWithSubscriptions([
+      teamSubscription,
+      makeSubscription({ user_subscription_id: 12 }),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    await screen.findByText('Failed to load key groups')
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Subscription'), '12')
+    expect(screen.queryByLabelText('Key group')).toBeNull()
+    await user.type(screen.getByLabelText('Token name'), 'CI')
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(createCodingPlanToken).toHaveBeenCalledWith({
+        name: 'CI',
+        subscription_id: 12,
+      })
+    )
+  })
+  it('shows a group column and filters historical tokens by group ID', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([
+      makeToken({ seat_id: 11, seat_name: 'Frontend' }),
+      makeToken({ id: 8, name: 'Desk', seat_id: 12 }),
+      makeToken({ id: 9, name: 'Personal' }),
+    ])
+    renderCard(makeSubscription())
+    expect(
+      await screen.findByRole('columnheader', { name: 'Key group' })
+    ).toBeVisible()
+    expect(screen.getByRole('cell', { name: '#12' })).toBeVisible()
+    await user.selectOptions(screen.getByLabelText('Key group'), '11')
+    expect(screen.queryByText('Desk')).toBeNull()
+    expect(screen.getByText('Laptop')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByText('Desk')).toBeVisible()
+  })
 })

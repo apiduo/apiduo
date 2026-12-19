@@ -62,7 +62,7 @@ func TestCreateCodingPlanTokenLifecycle(t *testing.T) {
 	truncateTables(t)
 	sub := newCodingPlanTestSubscription(t, 601, nil)
 
-	first, plaintext, err := CreateCodingPlanToken(601, 0, "  Laptop  ", 0, nil)
+	first, plaintext, err := CreateCodingPlanToken(601, 0, 0, "  Laptop  ", 0, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "Laptop", first.Name)
 	assert.Equal(t, sub.Id, first.UserSubscriptionId)
@@ -84,11 +84,11 @@ func TestCreateCodingPlanTokenLifecycle(t *testing.T) {
 	_, err = GetCodingPlanTokenByHash("not-a-real-hash")
 	assert.ErrorIs(t, err, ErrCodingPlanTokenNotFound)
 
-	narrowed, _, err := CreateCodingPlanToken(601, sub.Id, "CI", 0, []string{"/v1/messages", " /v1/messages "})
+	narrowed, _, err := CreateCodingPlanToken(601, sub.Id, 0, "CI", 0, []string{"/v1/messages", " /v1/messages "})
 	require.NoError(t, err)
 	assert.Equal(t, EncodeCodingStringList([]string{"/v1/messages"}), narrowed.Protocols, "协议列表规范化并去重")
 
-	_, _, err = CreateCodingPlanToken(601, sub.Id, "Third", 0, nil)
+	_, _, err = CreateCodingPlanToken(601, sub.Id, 0, "Third", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "token limit reached")
 
@@ -99,7 +99,7 @@ func TestCreateCodingPlanTokenLifecycle(t *testing.T) {
 	assert.Greater(t, revoked.RevokedAt, int64(0))
 	assert.Equal(t, 2, revoked.Version)
 
-	again, _, err := CreateCodingPlanToken(601, sub.Id, "Third", 0, nil)
+	again, _, err := CreateCodingPlanToken(601, sub.Id, 0, "Third", 0, nil)
 	require.NoError(t, err)
 	assert.Equal(t, CodingPlanTokenStatusActive, again.Status)
 
@@ -118,46 +118,46 @@ func TestCreateCodingPlanTokenRejectsInvalidRequests(t *testing.T) {
 	sub := newCodingPlanTestSubscription(t, 611, nil)
 	now := common.GetTimestamp()
 
-	_, _, err := CreateCodingPlanToken(611, sub.Id, "   ", 0, nil)
+	_, _, err := CreateCodingPlanToken(611, sub.Id, 0, "   ", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "name cannot be empty")
 
-	_, _, err = CreateCodingPlanToken(611, sub.Id, strings.Repeat("长", 65), 0, nil)
+	_, _, err = CreateCodingPlanToken(611, sub.Id, 0, strings.Repeat("长", 65), 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "64 characters")
 
-	_, _, err = CreateCodingPlanToken(611, sub.Id, "Past", now-10, nil)
+	_, _, err = CreateCodingPlanToken(611, sub.Id, 0, "Past", now-10, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must be in the future")
 
-	_, _, err = CreateCodingPlanToken(611, sub.Id, "Negative", -1, nil)
+	_, _, err = CreateCodingPlanToken(611, sub.Id, 0, "Negative", -1, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be negative")
 
-	_, _, err = CreateCodingPlanToken(611, sub.Id, "Unknown", 0, []string{"/v1/embeddings"})
+	_, _, err = CreateCodingPlanToken(611, sub.Id, 0, "Unknown", 0, []string{"/v1/embeddings"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported coding protocol")
 
 	// 协议由网关决定：订阅快照里历史遗留的协议列不再限制令牌，三条网关编码协议都可用。
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).
 		Update("coding_protocols", EncodeCodingStringList([]string{"/v1/messages"})).Error)
-	gatewayWide, _, err := CreateCodingPlanToken(611, sub.Id, "Gateway", 0, []string{"/v1/responses"})
+	gatewayWide, _, err := CreateCodingPlanToken(611, sub.Id, 0, "Gateway", 0, []string{"/v1/responses"})
 	require.NoError(t, err)
 	assert.Equal(t, EncodeCodingStringList([]string{"/v1/responses"}), gatewayWide.Protocols)
 
-	_, _, err = CreateCodingPlanToken(612, 0, "NoSub", 0, nil)
+	_, _, err = CreateCodingPlanToken(612, 0, 0, "NoSub", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "subscription not found")
 
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).
 		Updates(map[string]any{"end_time": now - 1}).Error)
-	_, _, err = CreateCodingPlanToken(611, sub.Id, "Expired", 0, nil)
+	_, _, err = CreateCodingPlanToken(611, sub.Id, 0, "Expired", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not active")
 
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).
 		Updates(map[string]any{"end_time": now + 3600, "coding_enabled": false}).Error)
-	_, _, err = CreateCodingPlanToken(611, sub.Id, "Ordinary", 0, nil)
+	_, _, err = CreateCodingPlanToken(611, sub.Id, 0, "Ordinary", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "subscription not found")
 }
@@ -168,7 +168,7 @@ func TestUpdateAndRevokeCodingPlanToken(t *testing.T) {
 		"coding_protocols": EncodeCodingStringList([]string{"/v1/messages", "/v1/responses"}),
 	})
 
-	token, _, err := CreateCodingPlanToken(621, sub.Id, "Laptop", 0, []string{"/v1/messages"})
+	token, _, err := CreateCodingPlanToken(621, sub.Id, 0, "Laptop", 0, []string{"/v1/messages"})
 	require.NoError(t, err)
 
 	name := "  Workstation  "

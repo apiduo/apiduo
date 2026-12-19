@@ -596,6 +596,17 @@ export function CodingPlanOverview(props: {
         />
       ))}
       {/* 用量分析是账号级汇总，放在所有订阅分组之后，避免看起来只属于最后一份订阅。 */}
+      {props.onOpenTab && (
+        <Button
+          variant='outline'
+          size='sm'
+          className='cs-btn-ghost self-end'
+          onClick={() => props.onOpenTab?.('usage')}
+        >
+          <ChartColumn aria-hidden />
+          {t('View usage')}
+        </Button>
+      )}
       <CodingPlanUsagePanel onOpenTab={props.onOpenTab} />
     </div>
   )

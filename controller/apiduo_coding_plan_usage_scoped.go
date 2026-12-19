@@ -1,0 +1,116 @@
+package controller
+
+import (
+	"encoding/csv"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+)
+
+func scopedUsageRequest(c *gin.Context) (*model.UserSubscription, model.CodingPlanUsageParams) {
+	var p model.CodingPlanUsageParams
+	id := codingPlanSubscriptionID(c)
+	if id == 0 {
+		return nil, p
+	}
+	sub, err := model.GetOwnedCodingPlanSubscription(model.DB.WithContext(c.Request.Context()), c.GetInt("id"), id)
+	if err != nil {
+		common.ApiError(c, err)
+		return nil, p
+	}
+	p.Range = c.Query("range")
+	switch p.Range {
+	case "cycle", "7d", "14d", "30d":
+	default:
+		p.Range = "7d"
+	}
+	tz, err := strconv.Atoi(c.Query("tz_offset_minutes"))
+	if err != nil || tz < -720 || tz > 840 {
+		_, offset := time.Now().Zone()
+		tz = offset / 60
+	}
+	p.TzOffsetMinutes = tz
+	if seat, err := strconv.Atoi(c.Query("seat_id")); err == nil && seat > 0 {
+		p.Filters.SeatId = seat
+	}
+	if token, err := strconv.Atoi(c.Query("token_id")); err == nil && token > 0 {
+		p.Filters.TokenId = token
+	}
+	p.Filters.Model = strings.TrimSpace(c.Query("model"))
+	return sub, p
+}
+
+func UserGetCodingPlanSubscriptionUsage(c *gin.Context) {
+	sub, params := scopedUsageRequest(c)
+	if sub == nil {
+		return
+	}
+	usage, err := model.GetCodingPlanScopedUsage(c.Request.Context(), sub, params)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, usage)
+}
+
+func UserGetCodingPlanSubscriptionUsageLogs(c *gin.Context) {
+	sub, params := scopedUsageRequest(c)
+	if sub == nil {
+		return
+	}
+	limit, err := strconv.Atoi(c.Query("limit"))
+	if err != nil || limit <= 0 {
+		limit = 20
+	}
+	page, err := model.ListCodingPlanScopedUsageLogs(c.Request.Context(), sub, params, min(limit, 100), c.Query("cursor"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, page)
+}
+
+func UserGetCodingPlanSubscriptionUsageExport(c *gin.Context) {
+	sub, params := scopedUsageRequest(c)
+	if sub == nil {
+		return
+	}
+	if kind := c.Query("kind"); kind != "" && kind != "details" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	page, err := model.ListCodingPlanScopedUsageLogs(c.Request.Context(), sub, params, 5000, "")
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if page.NextCursor != "" {
+		common.ApiErrorT(c, "Export exceeds 5000 rows, narrow the range")
+		return
+	}
+	zone := time.FixedZone("", params.TzOffsetMinutes*60)
+	var content strings.Builder
+	content.WriteString("\ufeff时间,席位,令牌,模型,输入Token,输出Token,净消耗额度,耗时ms\n")
+	writer := csv.NewWriter(&content)
+	for _, r := range page.Rows {
+		if err := writer.Write([]string{
+			time.Unix(r.CreatedAt, 0).In(zone).Format(time.DateTime), r.SeatName, r.TokenName, r.Model,
+			strconv.FormatInt(r.PromptTokens, 10), strconv.FormatInt(r.CompletionTokens, 10), strconv.FormatInt(r.Consumed, 10), strconv.FormatInt(r.UseTimeMs, 10),
+		}); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	filename := fmt.Sprintf("tokenplan-usage-%d-%s-%s.csv", sub.Id, params.Range, time.Now().In(zone).Format("20060102"))
+	common.ApiSuccess(c, gin.H{"filename": filename, "content": content.String()})
+}

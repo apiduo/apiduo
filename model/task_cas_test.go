@@ -66,6 +66,7 @@ func TestMain(m *testing.M) {
 		// APIDUO:coding-plan:BEGIN
 		&Option{},
 		&CodingPlanToken{},
+		&CodingPlanSeat{},
 		&CodingPlanReservation{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
@@ -111,6 +112,7 @@ func truncateTables(t *testing.T) {
 		// APIDUO:coding-plan:BEGIN
 		DB.Exec("DELETE FROM options")
 		DB.Exec("DELETE FROM coding_plan_tokens")
+		DB.Exec("DELETE FROM coding_plan_seats")
 		DB.Exec("DELETE FROM coding_plan_reservations")
 		DB.Exec("DELETE FROM apiduo_invite_codes")
 		DB.Exec("DELETE FROM apiduo_invite_bindings")

@@ -130,3 +130,52 @@ func TestAdminCodingPlanConcurrencyPermissionsAndAudit(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"coding_concurrency_limit":{"before":6,"after":6}}`, string(noChange))
 }
+
+func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
+	admin, _ := setupAccessTokenAudit(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanSeat{}, &model.CodingPlanToken{}))
+	sub := createCodingTestSubscription(t, 42, 2)
+	token, _, err := model.CreateCodingPlanToken(42, sub.Id, 0, "legacy", 0, nil)
+	require.NoError(t, err)
+	read, _ := createScopedAccessToken(t, admin.Id, 0, "billing:read")
+	write, _ := createScopedAccessToken(t, admin.Id, 0, "billing:write")
+	engine := gin.New()
+	const base = "/api/apiduo/admin/coding/subscriptions/"
+	engine.POST(base+":id/team/enable", middleware.DisableCache(), middleware.AdminAuth(), AdminEnableCodingPlanTeam)
+	path := base + strconv.Itoa(sub.Id) + "/team/enable"
+	const body = `{"coding_team_seats":3,"coding_seat_token_limit":2,"coding_token_limit":6,"reason":"  capacity  "}`
+	resp := accessTokenRequest(engine, http.MethodPost, path, read, "", body)
+	require.Equal(t, http.StatusForbidden, resp.Code)
+	assert.Equal(t, "ACCESS_TOKEN_SCOPE_DENIED", decodeCodingPlanEnvelope(t, resp).Code)
+	for _, invalid := range []string{
+		strings.Replace(body, "capacity", "   ", 1), strings.Replace(body, "capacity", strings.Repeat("字", 201), 1),
+		strings.Replace(body, ":3", ":1", 1), strings.Replace(body, ":3", ":101", 1), strings.Replace(body, ":6", ":0", 1), strings.Replace(body, ":6", ":1", 1), strings.Replace(body, ":2", ":7", 1),
+	} {
+		env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", invalid))
+		require.False(t, env.Success, invalid)
+		assert.Empty(t, env.Data)
+	}
+	env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", body))
+	require.True(t, env.Success, env.Message)
+	var legacy model.CodingPlanSeat
+	require.NoError(t, model.DB.Where("user_subscription_id = ?", sub.Id).First(&legacy).Error)
+	assert.Equal(t, model.LegacyCodingSeatName, legacy.Name)
+	assert.JSONEq(t, fmt.Sprintf(`{"user_subscription_id":%d,"coding_team_seats":3,"coding_seat_token_limit":2,"coding_token_limit":6,"legacy_seat_id":%d,"bound_tokens":1}`, sub.Id, legacy.Id), string(env.Data))
+	require.NoError(t, model.DB.First(token, token.Id).Error)
+	assert.Equal(t, legacy.Id, token.SeatId)
+	env = decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", body))
+	require.False(t, env.Success)
+	assert.Contains(t, env.Message, "already enabled")
+	var entries []model.AuditLog
+	require.NoError(t, model.DB.Where("action = ?", "coding_plan.team_enable").Find(&entries).Error)
+	require.Len(t, entries, 1)
+	assert.Equal(t, admin.Id, entries[0].UserId)
+	require.NotNil(t, entries[0].Other.Op)
+	params := entries[0].Other.Op.Params
+	reason, err := common.Marshal(params["reason"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `"capacity"`, string(reason))
+	data, err := common.Marshal(params["changed"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"coding_team_seats":{"before":0,"after":3},"coding_seat_token_limit":{"before":0,"after":2},"coding_token_limit":{"before":2,"after":6}}`, string(data))
+}

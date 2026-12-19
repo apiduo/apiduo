@@ -56,6 +56,14 @@ describe('coding plan sidebar view', () => {
   it('highlights the active tab and switches sections via ?tab=', async () => {
     const user = userEvent.setup()
     renderNav()
+    expect(screen.getByRole('link', { name: 'Usage' })).toHaveAttribute(
+      'href',
+      '/coding-plan/console?tab=usage'
+    )
+    expect(screen.getByRole('link', { name: 'Team' })).toHaveAttribute(
+      'href',
+      '/coding-plan/console?tab=team'
+    )
 
     const overview = screen.getByRole('link', { name: 'Plan overview' })
     const tokens = screen.getByRole('link', { name: 'API tokens' })
@@ -63,10 +71,7 @@ describe('coding plan sidebar view', () => {
     const plans = screen.getByRole('link', { name: 'Plans & renewal' })
 
     expect(overview).toHaveAttribute('href', '/coding-plan/console')
-    expect(tokens).toHaveAttribute(
-      'href',
-      '/coding-plan/console?tab=tokens'
-    )
+    expect(tokens).toHaveAttribute('href', '/coding-plan/console?tab=tokens')
     expect(overview).toHaveAttribute('aria-current', 'page')
     expect(tokens).not.toHaveAttribute('aria-current')
 

@@ -4,11 +4,13 @@ import (
 	"errors"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 // CodingPlanTokenContextKey marks a request authenticated by a Coding Plan token.
 const CodingPlanTokenContextKey = "coding_plan_token_id"
+const CodingPlanSeatContextKey = "coding_plan_seat_id"
 
 // CodingPlanSubscriptionContextKey stores the subscription snapshot bound to the
 // authenticated Coding Plan token for the distribution gate.
@@ -56,4 +58,20 @@ func CodingPlanTokenLastUsed(tokenID int, now int64) error {
 			"last_used_at": now,
 			"updated_at":   common.GetTimestamp(),
 		}).Error
+}
+
+// 保留独立的 Coding 标识，避免把两张令牌表中同号的 Key 归到一起。
+func (log *Log) attributeCodingPlanRequest(c *gin.Context) {
+	if _, ok := c.Get(CodingPlanTokenContextKey); !ok {
+		return
+	}
+	ensureLogRequestId(log)
+	log.CodingOriginRequestId = log.RequestId
+	log.CodingEventKind = 1
+	log.CodingTokenId = c.GetInt(CodingPlanTokenContextKey)
+	log.CodingSeatId = c.GetInt(CodingPlanSeatContextKey)
+	raw, _ := c.Get(CodingPlanSubscriptionContextKey)
+	if sub, ok := raw.(*UserSubscription); ok && sub != nil {
+		log.CodingSubscriptionId = sub.Id
+	}
 }

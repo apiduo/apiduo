@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -55,4 +56,21 @@ func CodingPlanModelAccessError(c *gin.Context, modelName string) *types.NewAPIE
 		http.StatusForbidden,
 		types.ErrOptionWithSkipRetry(),
 	)
+}
+
+func acceptCodingPlanTokenStatus(c *gin.Context, token *model.CodingPlanToken) bool {
+	status := model.EffectiveCodingPlanTokenStatus(token, common.GetTimestamp())
+	switch status {
+	case model.CodingPlanTokenStatusRevoked, model.CodingPlanTokenStatusSuspended:
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeTokenRevoked, "Coding Plan token has been revoked")
+		return false
+	case model.CodingPlanTokenStatusExpired:
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeTokenExpired, "Coding Plan token has expired")
+		return false
+	case model.CodingPlanTokenStatusActive:
+	default:
+		abortCodingPlanAuth(c, http.StatusUnauthorized, codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
+		return false
+	}
+	return true
 }

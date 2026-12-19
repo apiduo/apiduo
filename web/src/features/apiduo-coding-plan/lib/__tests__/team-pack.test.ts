@@ -21,6 +21,11 @@ import { describe, expect, it } from 'vitest'
 import { isTeamPackPlan } from '../team-pack'
 
 describe('isTeamPackPlan', () => {
+  it('uses explicit group counts even when the title suggests otherwise', () => {
+    expect(isTeamPackPlan({ title: 'Pro', coding_team_seats: 5 })).toBe(true)
+    expect(isTeamPackPlan({ title: 'Team', coding_team_seats: 0 })).toBe(false)
+  })
+
   it('matches titles that start with Team', () => {
     expect(isTeamPackPlan({ title: 'Team' })).toBe(true)
     expect(isTeamPackPlan({ title: 'TeamPlus' })).toBe(true)

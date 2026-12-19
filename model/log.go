@@ -80,6 +80,13 @@ type Log struct {
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
+	// APIDUO:coding-log-attribution:BEGIN
+	CodingSubscriptionId  int    `json:"coding_subscription_id" gorm:"type:bigint;default:0"`
+	CodingSeatId          int    `json:"coding_seat_id" gorm:"type:bigint;default:0"`
+	CodingTokenId         int    `json:"coding_token_id" gorm:"type:bigint;default:0"`
+	CodingOriginRequestId string `json:"coding_origin_request_id" gorm:"type:varchar(128);default:''"`
+	CodingEventKind       int    `json:"coding_event_kind" gorm:"type:int;default:0"`
+	// APIDUO:coding-log-attribution:END
 }
 
 // don't use iota, avoid change log type value
@@ -415,6 +422,9 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
+	// APIDUO:coding-log-attribution:BEGIN
+	log.attributeCodingPlanRequest(c)
+	// APIDUO:coding-log-attribution:END
 	err := createLog(log)
 	if err != nil {
 		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
@@ -445,6 +455,13 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 }
 
 type RecordTaskBillingLogParams struct {
+	// APIDUO:coding-log-attribution:BEGIN
+	CodingSubscriptionId  int
+	CodingSeatId          int
+	CodingTokenId         int
+	CodingOriginRequestId string
+	CodingEventKind       int
+	// APIDUO:coding-log-attribution:END
 	UserId    int
 	LogType   int
 	Content   []*common.Message
@@ -484,6 +501,13 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		Group:     params.Group,
 		Other:     other.JSONString(),
 	}
+	// APIDUO:coding-log-attribution:BEGIN
+	log.CodingSubscriptionId = params.CodingSubscriptionId
+	log.CodingSeatId = params.CodingSeatId
+	log.CodingTokenId = params.CodingTokenId
+	log.CodingOriginRequestId = params.CodingOriginRequestId
+	log.CodingEventKind = params.CodingEventKind
+	// APIDUO:coding-log-attribution:END
 	err := createLog(log)
 	if err != nil {
 		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))

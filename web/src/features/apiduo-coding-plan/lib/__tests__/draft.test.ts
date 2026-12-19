@@ -62,6 +62,8 @@ function plan(overrides: Partial<CodingPlanView> = {}): CodingPlanView {
     coding_reset_limit: 0,
     coding_concurrency_limit: 4,
     coding_token_limit: 4,
+    coding_team_seats: 0,
+    coding_seat_token_limit: 0,
     coding_rpm_limit: 0,
     coding_version: 'v1',
     allow_balance_pay: true,

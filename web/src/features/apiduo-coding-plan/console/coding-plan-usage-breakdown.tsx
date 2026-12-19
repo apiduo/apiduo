@@ -1,0 +1,290 @@
+import { Activity, ChartColumn, Coins, CalendarDays } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
+import { formatNumber, formatPercent } from '@/lib/format'
+
+import { useCodingPlanMoney } from '../lib/currency'
+import {
+  formatCodingShortWindowExemption,
+  formatCodingWindowDuration,
+  formatCompactCount,
+} from '../lib/format'
+import { groupName } from '../lib/groups'
+import type {
+  CodingPlanScopedUsagePayload,
+  CodingPlanUsageSummary,
+} from '../types'
+import { BudgetProgress, PlanStatusBadge } from './coding-plan-groups'
+
+type Usage = CodingPlanScopedUsagePayload
+
+export function UsageBudget({ data }: { data: Usage }) {
+  const { t } = useTranslation()
+  const { formatQuota } = useCodingPlanMoney()
+  const { budget, summary } = data
+  const exemption = formatCodingShortWindowExemption(budget, t)
+  const stats = [
+    {
+      label: t('Requests'),
+      value: formatNumber(summary.requests),
+      icon: Activity,
+    },
+    {
+      label: t('Tokens'),
+      value: formatCompactCount(
+        summary.prompt_tokens + summary.completion_tokens
+      ),
+      icon: ChartColumn,
+      detail: (
+        <div className='flex flex-wrap gap-x-3'>
+          <span>
+            {t('Input')} {formatCompactCount(summary.prompt_tokens)}
+          </span>
+          <span>
+            {t('Output')} {formatCompactCount(summary.completion_tokens)}
+          </span>
+        </div>
+      ),
+    },
+    {
+      label: t('Net quota consumed'),
+      value: formatQuota(summary.consumed),
+      icon: Coins,
+    },
+    {
+      label: t('Daily average'),
+      value: formatQuota(budget.daily_avg),
+      icon: CalendarDays,
+      detail: t('Net usage over {{days}} elapsed cycle days', {
+        days: budget.days_elapsed,
+      }),
+    },
+  ]
+  return (
+    <>
+      <section className='cs-usage-card wrap-anywhere'>
+        <div className='flex flex-wrap items-baseline justify-between gap-2'>
+          <h3 className='cs-usage-card-title'>
+            {t('Cycle budget')} ·{' '}
+            {t('{{days}} days left in cycle', { days: budget.days_remaining })}
+          </h3>
+          <span className='cs-panel-desc'>
+            {t('Remaining')} · {formatQuota(budget.remaining)}
+          </span>
+        </div>
+        <div className='flex flex-wrap items-baseline justify-between gap-2'>
+          <span>
+            <strong className='cs-usage-stat-value'>
+              {formatQuota(budget.amount_used)}
+            </strong>{' '}
+            / {formatQuota(budget.amount_total)}
+          </span>
+          <span className='text-sm font-semibold'>
+            {formatPercent(budget.percent_used)}
+          </span>
+        </div>
+        <BudgetProgress percent={budget.percent_used} />
+        <div className='cs-panel-desc flex flex-wrap gap-x-4 gap-y-1'>
+          <span>
+            {t('Daily average')} · {formatQuota(budget.daily_avg)}
+          </span>
+          {budget.estimated_days_left > 0 && (
+            <span>
+              {t('About {{days}} days left at this pace', {
+                days: budget.estimated_days_left,
+              })}
+            </span>
+          )}
+          {budget.pace_diff > 0 && (
+            <span className='text-destructive'>
+              {t('Usage is {{points}} percentage points ahead of schedule', {
+                points: budget.pace_diff,
+              })}
+            </span>
+          )}
+          {budget.pace_diff < 0 && (
+            <span>
+              {t('Usage is {{points}} percentage points behind schedule', {
+                points: -budget.pace_diff,
+              })}
+            </span>
+          )}
+          {budget.pace_diff === 0 && <span>{t('Usage is on pace')}</span>}
+        </div>
+        <div className='flex flex-wrap gap-2 text-xs tabular-nums'>
+          <span className='rounded-xl border px-3 py-1'>
+            {exemption ?? (
+              <>
+                {formatCodingWindowDuration(
+                  budget.coding_window_short_seconds,
+                  t
+                )}{' '}
+                · {formatQuota(budget.window_5h_used)} /{' '}
+                {formatQuota(budget.coding_window_5h_quota)}
+              </>
+            )}
+          </span>
+          <span className='rounded-xl border px-3 py-1'>
+            {formatCodingWindowDuration(budget.coding_window_long_seconds, t)} ·{' '}
+            {formatQuota(budget.window_week_used)} /{' '}
+            {formatQuota(budget.coding_window_week_quota)}
+          </span>
+          <span className='rounded-xl border px-3 py-1'>
+            {t('Concurrency limit')} · {formatNumber(budget.concurrency_active)}{' '}
+            / {formatNumber(budget.coding_concurrency_limit)}
+          </span>
+        </div>
+      </section>
+      <dl className='cs-usage-stats'>
+        {stats.map(({ label, value, detail, icon: Icon }) => (
+          <div key={label} className='cs-usage-stat'>
+            <div className='min-w-0 grow'>
+              <dt className='cs-usage-stat-label flex items-center gap-2'>
+                <Icon className='size-4' aria-hidden />
+                {label}
+              </dt>
+              <dd className='cs-usage-stat-value'>{value}</dd>
+              {detail && <dd className='cs-usage-stat-sub'>{detail}</dd>}
+            </div>
+          </div>
+        ))}
+      </dl>
+    </>
+  )
+}
+
+export function UsageBreakdown(props: {
+  data: Usage
+  filters: Usage['filters']
+  onFilter: (next: Partial<Usage['filters']>) => void
+}) {
+  const { t } = useTranslation()
+  const { formatQuota } = useCodingPlanMoney()
+  const { models, seats, tokens, is_team } = props.data
+  const maxQuota = Math.max(0, ...models.map((row) => row.consumed))
+  const maxRequests = models.every((row) => row.consumed === 0)
+    ? Math.max(0, ...models.map((row) => row.requests))
+    : 0
+  const totals = (row: CodingPlanUsageSummary) => (
+    <span className='shrink-0 text-right text-xs tabular-nums'>
+      <span className='block font-medium'>{formatQuota(row.consumed)}</span>
+      <span className='text-muted-foreground'>
+        {t('{{count}} requests', { count: row.requests })}
+      </span>
+    </span>
+  )
+  return (
+    <>
+      <div
+        className={is_team ? 'grid min-w-0 gap-3 lg:grid-cols-2' : 'min-w-0'}
+      >
+        <section className='cs-usage-card'>
+          <h3 className='cs-usage-card-title'>{t('Models')}</h3>
+          {!models.length && (
+            <p className='cs-panel-desc'>{t('No model data')}</p>
+          )}
+          {models.map((row) => {
+            const max = maxQuota || maxRequests
+            const value = maxQuota ? row.consumed : row.requests
+            return (
+              <div key={row.model} className='space-y-1.5 py-1'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <div className='min-w-0 text-xs'>
+                    <code className='wrap-anywhere'>{row.model}</code>
+                    <div className='text-muted-foreground'>
+                      {formatCompactCount(
+                        row.prompt_tokens + row.completion_tokens
+                      )}{' '}
+                      {t('Tokens')}
+                    </div>
+                  </div>
+                  {totals(row)}
+                </div>
+                {max > 0 && (
+                  <Progress
+                    aria-label={row.model}
+                    value={Math.max(0, (100 * value) / max)}
+                  />
+                )}
+              </div>
+            )
+          })}
+        </section>
+        {is_team && (
+          <section className='cs-usage-card'>
+            <h3 className='cs-usage-card-title'>{t('Usage by group')}</h3>
+            {!seats.length && (
+              <p className='cs-panel-desc'>{t('No group data')}</p>
+            )}
+            {seats.map((row) => {
+              const selected = props.filters.seat_id === row.seat_id
+              const soft = row.budget_mode === 'soft' && row.budget_quota > 0
+              return (
+                <div key={row.seat_id} className='space-y-1'>
+                  <Button
+                    variant='ghost'
+                    className='cs-breakdown-row'
+                    aria-pressed={selected}
+                    onClick={() =>
+                      props.onFilter({ seat_id: selected ? 0 : row.seat_id })
+                    }
+                  >
+                    <span className='min-w-0 wrap-anywhere'>
+                      {groupName(row, t)}
+                      <span className='text-muted-foreground block text-xs'>
+                        {soft
+                          ? `${t('Reminder target')} · ${formatQuota(row.budget_quota)}`
+                          : t('Shared quota')}
+                      </span>
+                    </span>
+                    {totals(row)}
+                  </Button>
+                  {soft && (
+                    <BudgetProgress
+                      group
+                      percent={(100 * row.consumed) / row.budget_quota}
+                    />
+                  )}
+                </div>
+              )
+            })}
+          </section>
+        )}
+      </div>
+      <section className='cs-usage-card'>
+        <h3 className='cs-usage-card-title'>{t('Usage by key')}</h3>
+        {!tokens.length && <p className='cs-panel-desc'>{t('No key data')}</p>}
+        {tokens.map((row) => {
+          const selected = props.filters.token_id === row.token_id
+          return (
+            <Button
+              key={row.token_id}
+              variant='ghost'
+              className='cs-breakdown-row'
+              aria-pressed={selected}
+              onClick={() =>
+                props.onFilter({ token_id: selected ? 0 : row.token_id })
+              }
+            >
+              <span className='flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere'>
+                {row.token_name || `#${row.token_id}`}
+                <code className='text-muted-foreground text-xs'>
+                  {row.token_prefix}
+                </code>
+                {is_team && (
+                  <span className='text-muted-foreground text-xs'>
+                    {groupName(row, t)}
+                  </span>
+                )}
+                <PlanStatusBadge status={row.status} />
+              </span>
+              {totals(row)}
+            </Button>
+          )
+        })}
+      </section>
+    </>
+  )
+}

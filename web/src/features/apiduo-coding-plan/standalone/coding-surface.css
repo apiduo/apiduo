@@ -524,7 +524,7 @@ main:has(.cs-console-root) > div:first-child {
   }
 }
 
-/* 顶部标签栏：Token Plan 控制台四个分栏（替代页面中部的左侧菜单轨）。 */
+/* 顶部标签栏：Token Plan 控制台分栏（替代页面中部的左侧菜单轨）。 */
 .cs-tabsbar {
   display: flex;
   width: fit-content;
@@ -4709,4 +4709,25 @@ main:has(.cs-console-root.cs-surface) .cs-btn-glow::after {
     -webkit-text-fill-color: CanvasText;
     filter: none;
   }
+}
+
+.cs-scoped-chart text {
+  fill: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-usage-card .cs-breakdown-row {
+  width: 100%;
+  height: auto;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: start;
+  padding: 8px;
+}
+
+.cs-breakdown-row[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  border-color: var(--primary);
 }

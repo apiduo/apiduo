@@ -414,6 +414,7 @@ func migrateDB() error {
 		// APIDUO:billing-statement:END
 		// APIDUO:coding-plan:BEGIN
 		&CodingPlanToken{},
+		&CodingPlanSeat{},
 		&CodingPlanReservation{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
@@ -503,6 +504,9 @@ func migrateClickHouseLogDB() error {
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}
+	// APIDUO:ch-log-columns:BEGIN
+	ensureClickHouseLogColumns()
+	// APIDUO:ch-log-columns:END
 	// APIDUO:log-final:BEGIN
 	// A failed upgrade must not stop the gateway: the existing table still
 	// works, it just keeps duplicate replays until the next start retries.
@@ -510,9 +514,6 @@ func migrateClickHouseLogDB() error {
 		common.SysError(common.LogText("log table engine upgrade failed: %s", err.Error()))
 	}
 	// APIDUO:log-final:END
-	// APIDUO:ch-log-columns:BEGIN
-	ensureClickHouseLogColumns()
-	// APIDUO:ch-log-columns:END
 	return syncClickHouseLogTTL(ttlDays)
 }
 
@@ -562,7 +563,14 @@ CREATE TABLE IF NOT EXISTS logs (
 	ip String DEFAULT '',
 	request_id String DEFAULT '',
 	upstream_request_id String DEFAULT '',
-	other String DEFAULT ''
+	-- APIDUO:ch-log-columns:BEGIN
+	other String DEFAULT '',
+	coding_subscription_id Int64 DEFAULT 0,
+	coding_seat_id Int64 DEFAULT 0,
+	coding_token_id Int64 DEFAULT 0,
+	coding_origin_request_id String DEFAULT '',
+	coding_event_kind Int32 DEFAULT 0
+	-- APIDUO:ch-log-columns:END
 )
 ENGINE = MergeTree()
 PARTITION BY toYYYYMM(toDateTime(created_at))
@@ -948,6 +956,11 @@ func PingDB() error {
 func ensureClickHouseLogColumns() {
 	alters := []string{
 		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS use_time_ms Int32 DEFAULT 0",
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_subscription_id Int64 DEFAULT 0",
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_seat_id Int64 DEFAULT 0",
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_token_id Int64 DEFAULT 0",
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_origin_request_id String DEFAULT ''",
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_event_kind Int32 DEFAULT 0",
 	}
 	for _, stmt := range alters {
 		if err := LOG_DB.Exec(stmt).Error; err != nil {

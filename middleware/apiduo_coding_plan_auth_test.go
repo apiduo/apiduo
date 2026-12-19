@@ -43,7 +43,7 @@ func setupCodingPlanAuthTest(t *testing.T) {
 		&model.Option{},
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
-		&model.CodingPlanToken{},
+		&model.CodingPlanToken{}, &model.CodingPlanSeat{},
 		&model.Token{},
 		&model.Log{},
 	))
@@ -101,7 +101,7 @@ func seedCodingPlanAuthFixture(t *testing.T, protocols []string) codingPlanAuthF
 	}
 	require.NoError(t, model.DB.Create(sub).Error)
 
-	token, key, err := model.CreateCodingPlanToken(user.Id, sub.Id, "Laptop", 0, nil)
+	token, key, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "Laptop", 0, nil)
 	require.NoError(t, err)
 	return codingPlanAuthFixture{user: user, sub: sub, token: token, key: key}
 }
@@ -114,6 +114,7 @@ func codingPlanAuthEngine() *gin.Engine {
 			"user_id":              c.GetInt("id"),
 			"token_id":             c.GetInt("token_id"),
 			"coding_plan_token_id": c.GetInt(model.CodingPlanTokenContextKey),
+			"coding_plan_seat_id":  c.GetInt(model.CodingPlanSeatContextKey),
 			"token_name":           c.GetString("token_name"),
 			"using_group":          common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
 			"token_group":          common.GetContextKeyString(c, constant.ContextKeyTokenGroup),
@@ -381,4 +382,53 @@ func TestEnforceCodingPlanModelGate(t *testing.T) {
 		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
 		assert.Equal(t, codingplan.CodeModelNotAllowed, body.Error.Code)
 	})
+}
+
+func TestCodingPlanTokenAuthSeatState(t *testing.T) {
+	setupCodingPlanAuthTest(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	f := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+	uid, id := f.user.Id, f.sub.Id
+	change, err := model.EnableCodingPlanTeamTx(id, 2, 2, 0)
+	require.NoError(t, err)
+	engine := codingPlanAuthEngine()
+	legacy := postCodingPlanAuth(engine, "/v1/messages", f.key)
+	require.Equal(t, http.StatusOK, legacy.Code)
+	var body map[string]any
+	require.NoError(t, common.Unmarshal(legacy.Body.Bytes(), &body))
+	assert.EqualValues(t, change.LegacySeatId, body["coding_plan_seat_id"])
+	seat, err := model.CreateCodingPlanSeat(uid, id, model.CodingPlanSeatCreate{Name: "Team", Kind: "personal"})
+	require.NoError(t, err)
+	token, key, err := model.CreateCodingPlanToken(uid, id, seat.Id, "IDE", 0, nil)
+	require.NoError(t, err)
+	check := func(available bool) {
+		t.Helper()
+		resp := postCodingPlanAuth(engine, "/v1/messages", key)
+		if !available {
+			require.Equal(t, http.StatusForbidden, resp.Code)
+			assert.Equal(t, codingplan.CodeSeatDisabled, codingPlanAuthErrorCode(t, resp))
+			return
+		}
+		require.Equal(t, http.StatusOK, resp.Code)
+		var result map[string]any
+		require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &result))
+		assert.EqualValues(t, seat.Id, result["coding_plan_seat_id"])
+		assert.EqualValues(t, token.Id, result["coding_plan_token_id"])
+		assert.EqualValues(t, 0, result["token_id"])
+	}
+	check(true)
+	_, err = model.SuspendCodingPlanSeat(uid, id, seat.Id)
+	require.NoError(t, err)
+	check(false)
+	_, err = model.ResumeCodingPlanSeat(uid, id, seat.Id)
+	require.NoError(t, err)
+	check(true)
+	require.NoError(t, model.DB.Model(&model.CodingPlanSeat{}).Where("id = ?", seat.Id).Update("user_subscription_id", id+1).Error)
+	check(false)
+	require.NoError(t, model.DB.Model(&model.CodingPlanSeat{}).Where("id = ?", seat.Id).Update("user_subscription_id", id).Error)
+	_, err = model.ArchiveCodingPlanSeat(uid, id, seat.Id)
+	require.NoError(t, err)
+	check(false)
+	require.NoError(t, model.DB.Delete(&model.CodingPlanSeat{}, seat.Id).Error)
+	check(false)
 }

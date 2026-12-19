@@ -74,7 +74,47 @@ func ListCodingPlanTokensByUser(userId int) ([]CodingPlanToken, error) {
 	if err := DB.Where("user_id = ?", userId).Order("id desc").Find(&tokens).Error; err != nil {
 		return nil, err
 	}
+	if err := loadCodingPlanTokenSeatNames(tokens); err != nil {
+		return nil, err
+	}
 	return tokens, nil
+}
+
+func loadCodingPlanTokenSeatNames(tokens []CodingPlanToken) error {
+	ids := make([]int, 0)
+	for i := range tokens {
+		if tokens[i].SeatId > 0 {
+			ids = append(ids, tokens[i].SeatId)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var seats []CodingPlanSeat
+	if err := DB.Select("id", "user_subscription_id", "name").Where("id IN ?", ids).Find(&seats).Error; err != nil {
+		return err
+	}
+	byID := make(map[int]CodingPlanSeat, len(seats))
+	for _, seat := range seats {
+		byID[seat.Id] = seat
+	}
+	for i := range tokens {
+		if seat, ok := byID[tokens[i].SeatId]; ok && seat.UserSubscriptionId == tokens[i].UserSubscriptionId {
+			tokens[i].SeatName = seat.Name
+		}
+	}
+	return nil
+}
+
+func codingPlanTokenWithSeat(token *CodingPlanToken) (*CodingPlanToken, error) {
+	if token.SeatId == 0 {
+		return token, nil
+	}
+	tokens := []CodingPlanToken{*token}
+	if err := loadCodingPlanTokenSeatNames(tokens); err != nil {
+		return nil, err
+	}
+	return &tokens[0], nil
 }
 
 // GetCodingPlanTokenByHash 按摘要查令牌（请求鉴权入口用；撤销/过期判定在调用方）。
@@ -132,7 +172,7 @@ func validateCodingPlanTokenExpiry(expiresAt int64, now int64) error {
 //
 // subscriptionId 为 0 时绑定最早到期的生效 Coding 订阅（与预扣顺序一致）。
 // 返回的记录不含明文；明文只通过第二个返回值交付一次。
-func CreateCodingPlanToken(userId int, subscriptionId int, name string, expiresAt int64, protocols []string) (*CodingPlanToken, string, error) {
+func CreateCodingPlanToken(userId int, subscriptionId int, seatId int, name string, expiresAt int64, protocols []string) (*CodingPlanToken, string, error) {
 	if userId <= 0 {
 		return nil, "", errors.New("invalid userId")
 	}
@@ -169,6 +209,39 @@ func CreateCodingPlanToken(userId int, subscriptionId int, name string, expiresA
 			return errors.New("Coding Plan subscription is not active")
 		}
 
+		seatName := ""
+		if sub.CodingTeamSeats == 0 {
+			seatId = 0
+		} else {
+			if seatId <= 0 {
+				return newCodingPlanGateError(codingplan.CodeTeamSeatRequired, "Coding Plan seat is required")
+			}
+			if _, err := EnsureLegacyCodingSeatTx(tx, sub); err != nil {
+				return err
+			}
+			seat, err := lockCodingSeat(tx, sub.Id, seatId)
+			if err != nil {
+				return err
+			}
+			switch {
+			case seat.Kind == CodingSeatKindLegacy:
+				return errInvalidCodingSeat
+			case seat.Status == CodingSeatArchived:
+				return errSeatArchived
+			case seat.Status != CodingSeatActive:
+				return newCodingPlanGateError(codingplan.CodeTeamSeatNotActive, "Coding Plan seat is not active")
+			}
+			seatName = seat.Name
+			if sub.CodingSeatTokenLimit > 0 {
+				var count int64
+				if err := tx.Model(&CodingPlanToken{}).Where("user_subscription_id = ? AND seat_id = ? AND status IN ?", sub.Id, seatId, []string{CodingPlanTokenStatusActive, CodingPlanTokenStatusSuspended}).Count(&count).Error; err != nil {
+					return err
+				}
+				if count >= int64(sub.CodingSeatTokenLimit) {
+					return newCodingPlanGateError(codingplan.CodeTeamSeatTokenLimitReached, "Coding Plan seat token limit reached")
+				}
+			}
+		}
 		if sub.CodingTokenLimit > 0 {
 			var count int64
 			if err := tx.Model(&CodingPlanToken{}).
@@ -187,6 +260,8 @@ func CreateCodingPlanToken(userId int, subscriptionId int, name string, expiresA
 		}
 
 		token := &CodingPlanToken{
+			SeatId:             seatId,
+			SeatName:           seatName,
 			UserId:             userId,
 			UserSubscriptionId: sub.Id,
 			Name:               name,
@@ -299,7 +374,7 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 	if err != nil {
 		return nil, err
 	}
-	return updated, nil
+	return codingPlanTokenWithSeat(updated)
 }
 
 // RevokeCodingPlanToken 吊销令牌。重复吊销幂等（保留首次吊销时间）。
@@ -341,5 +416,5 @@ func RevokeCodingPlanToken(userId int, tokenId int) (*CodingPlanToken, error) {
 	if err != nil {
 		return nil, err
 	}
-	return updated, nil
+	return codingPlanTokenWithSeat(updated)
 }

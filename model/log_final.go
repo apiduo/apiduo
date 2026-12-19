@@ -208,7 +208,10 @@ func upgradeClickHouseLogEngine(ttlDays int) error {
 	for _, statement := range []string{
 		"DROP TABLE IF EXISTS " + staging,
 		stagingDDL,
-		"INSERT INTO " + staging + " SELECT * FROM logs",
+		// APIDUO:coding-log-attribution:BEGIN
+		// 旧表补列的物理顺序可能不同，按写入器列名复制。
+		"INSERT INTO " + staging + " (" + clickHouseLogColumnList + ") SELECT " + clickHouseLogColumnList + " FROM logs",
+		// APIDUO:coding-log-attribution:END
 		"DROP TABLE IF EXISTS " + legacy,
 		"RENAME TABLE logs TO " + legacy + ", " + staging + " TO logs",
 	} {

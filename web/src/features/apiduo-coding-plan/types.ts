@@ -35,6 +35,9 @@ export type CodingPlanView = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  /** 兼容尚未返回分组配置的旧管理端视图。 */
+  coding_team_seats?: number
+  coding_seat_token_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -103,6 +106,8 @@ export type CodingPlanUpdatePayload = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_team_seats?: number
+  coding_seat_token_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -119,6 +124,8 @@ export type CodingPlanUpdatePayload = {
 
 /** POST /api/apiduo/admin/coding/plans 的请求体：新建草稿默认按月，可同时指定时长。 */
 export type CodingPlanCreatePayload = {
+  coding_team_seats?: number
+  coding_seat_token_limit?: number
   title: string
   duration_unit?: string
   duration_value?: number
@@ -140,6 +147,8 @@ export type CodingPlanPublicView = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_team_seats?: number
+  coding_seat_token_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -180,6 +189,8 @@ export type CodingPlanCurrentSubscription = {
   coding_window_week_quota: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_team_seats?: number
+  coding_seat_token_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -233,6 +244,8 @@ export type CodingPlanGrantResetResult = {
 
 /** 与 controller.CodingPlanTokenView 一一对应；plaintext 只在创建成功时出现一次。 */
 export type CodingPlanToken = {
+  seat_id?: number
+  seat_name?: string
   id: number
   user_subscription_id: number
   name: string
@@ -253,6 +266,7 @@ export type CodingPlanTokenListPayload = {
 
 /** POST /api/apiduo/coding-plan/tokens 的请求体。 */
 export type CodingPlanTokenCreatePayload = {
+  seat_id?: number
   name: string
   subscription_id?: number
   expires_at?: number
@@ -284,6 +298,8 @@ export type CodingPlanLandingPlan = {
   coding_window_long_seconds: number
   coding_concurrency_limit: number
   coding_token_limit: number
+  coding_team_seats?: number
+  coding_seat_token_limit?: number
   coding_rpm_limit: number
   coding_reset_limit: number
   coding_models?: string[]
@@ -523,3 +539,121 @@ export type CodingPlanInviteAdminRewards = {
   items: CodingPlanInviteAdminReward[]
   total: number
 }
+
+export type CodingPlanSeat = {
+  id: number
+  user_subscription_id: number
+  name: string
+  kind: 'personal' | 'project' | 'service' | 'legacy'
+  status: 'active' | 'suspended' | 'archived'
+  budget_mode: 'shared' | 'soft'
+  budget_quota: number
+  note: string
+  version: number
+  created_at: number
+  updated_at: number
+  archived_at: number
+  token_count: number
+  active_token_count: number
+  used_quota: number
+  reserved_quota: number
+  last_used_at: number
+}
+
+export type CodingPlanSeatListPayload = {
+  subscription_id: number
+  plan_title: string
+  team_enabled: boolean
+  coding_team_seats: number
+  coding_seat_token_limit: number
+  coding_token_limit: number
+  used_seat_slots: number
+  legacy_seat_id: number
+  seats: CodingPlanSeat[]
+}
+
+export type CodingPlanSeatCreatePayload = Pick<
+  CodingPlanSeat,
+  'name' | 'note' | 'budget_mode' | 'budget_quota'
+> & {
+  kind: Exclude<CodingPlanSeat['kind'], 'legacy'>
+}
+export type CodingPlanSeatUpdatePayload = Partial<
+  Omit<CodingPlanSeatCreatePayload, 'kind'>
+> & { expected_version?: number }
+
+export type CodingPlanTeamEnableResult = {
+  user_subscription_id: number
+  coding_team_seats: number
+  coding_seat_token_limit: number
+  coding_token_limit: number
+  legacy_seat_id: number
+  bound_tokens: number
+}
+
+export type CodingPlanScopedUsageRow = CodingPlanUsageRecent & {
+  token_id: number
+  seat_id: number
+  seat_name: string
+}
+
+export type CodingPlanScopedUsageLogsPayload = {
+  rows: CodingPlanScopedUsageRow[]
+  next_cursor: string
+}
+
+export type CodingPlanScopedUsagePayload = Omit<
+  CodingPlanUsagePayload,
+  'recent'
+> & {
+  subscription_id: number
+  plan_title: string
+  is_team: boolean
+  range: 'cycle' | '7d' | '14d' | '30d'
+  cycle: { start_time: number; end_time: number }
+  filters: { seat_id: number; token_id: number; model: string }
+  budget: {
+    amount_total: number
+    amount_used: number
+    remaining: number
+    percent_used: number
+    window_5h_used: number
+    window_week_used: number
+    coding_window_5h_quota: number
+    coding_window_week_quota: number
+    coding_window_short_seconds: number
+    coding_window_long_seconds: number
+    concurrency_active: number
+    coding_concurrency_limit: number
+    days_total: number
+    days_elapsed: number
+    days_remaining: number
+    period_elapsed_percent: number
+    cycle_consumed: number
+    daily_avg: number
+    estimated_days_left: number
+    pace_diff: number
+  }
+  seats: (CodingPlanUsageSummary & {
+    seat_id: number
+    seat_name: string
+    seat_kind: CodingPlanSeat['kind']
+    budget_mode: CodingPlanSeat['budget_mode']
+    budget_quota: number
+  })[]
+  tokens: (CodingPlanUsageSummary & {
+    token_id: number
+    token_name: string
+    token_prefix: string
+    seat_id: number
+    seat_name: string
+    status: string
+    last_used_at: number
+  })[]
+  recent: CodingPlanScopedUsageRow[]
+}
+
+export type CodingPlanScopedUsageQuery = Partial<
+  CodingPlanScopedUsagePayload['filters'] &
+    Pick<CodingPlanScopedUsagePayload, 'range' | 'tz_offset_minutes'>
+>

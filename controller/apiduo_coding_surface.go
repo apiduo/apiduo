@@ -32,6 +32,8 @@ type CodingPlanLandingView struct {
 	CodingWindowLongSeconds  int64    `json:"coding_window_long_seconds"`
 	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
 	CodingTokenLimit         int      `json:"coding_token_limit"`
+	CodingTeamSeats          int      `json:"coding_team_seats"`
+	CodingSeatTokenLimit     int      `json:"coding_seat_token_limit"`
 	CodingRPMLimit           int      `json:"coding_rpm_limit"`
 	CodingResetLimit         int      `json:"coding_reset_limit"`
 	DurationUnit             string   `json:"duration_unit"`
@@ -87,6 +89,8 @@ func UserListPublicCodingPlans(c *gin.Context) {
 				CodingWindowLongSeconds:  longSeconds,
 				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
 				CodingTokenLimit:         plan.CodingTokenLimit,
+				CodingTeamSeats:          plan.CodingTeamSeats,
+				CodingSeatTokenLimit:     plan.CodingSeatTokenLimit,
 				CodingRPMLimit:           plan.CodingRPMLimit,
 				CodingResetLimit:         plan.CodingResetLimit,
 				DurationUnit:             plan.DurationUnit,

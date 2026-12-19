@@ -212,7 +212,8 @@ func adversarialDDLColumns(ddl string) []string {
 	var cols []string
 	for _, line := range strings.Split(ddl, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || line == ")" || strings.HasPrefix(line, "CREATE") ||
+		if line == "" || line == ")" || strings.HasPrefix(line, "--") ||
+			strings.HasPrefix(line, "CREATE") ||
 			strings.HasPrefix(line, "ENGINE") || strings.HasPrefix(line, "PARTITION") ||
 			strings.HasPrefix(line, "ORDER BY") || strings.HasPrefix(line, "TTL") ||
 			strings.HasPrefix(line, "SETTINGS") {
@@ -240,7 +241,7 @@ func adversarialInsertColumns(stmt string) []string {
 func TestAdversarial_DDLAndNativeInsertColumnOrderAgree(t *testing.T) {
 	ddlCols := adversarialDDLColumns(clickHouseLogCreateTableSQL(0))
 	insertCols := adversarialInsertColumns(clickHouseLogInsertStatement)
-	require.Len(t, ddlCols, 21)
+	require.Len(t, ddlCols, 26)
 	t.Logf("DDL 列(%d): %v", len(ddlCols), ddlCols)
 	assert.Equal(t, ddlCols, insertCols, "两处硬编码列顺序必须逐字一致，否则 native batch 会整体错位")
 }
@@ -255,6 +256,8 @@ func TestAdversarial_LogStructFieldOrderMatchesDDLColumns(t *testing.T) {
 		"model_name", "quota", "prompt_tokens", "completion_tokens", "use_time",
 		"use_time_ms", "is_stream", "channel_id", "token_id", "group", "ip", "request_id",
 		"upstream_request_id", "other",
+		"coding_subscription_id", "coding_seat_id", "coding_token_id",
+		"coding_origin_request_id", "coding_event_kind",
 	}
 	assert.Equal(t, ddlCols, structCols, "Log 结构体字段顺序 = GORM 同步插入的列顺序 = DDL 列顺序")
 }

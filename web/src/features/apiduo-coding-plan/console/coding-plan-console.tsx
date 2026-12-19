@@ -19,10 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpRight,
+  ChartColumn,
   CreditCard,
   KeyRound,
   LayoutDashboard,
   Terminal,
+  Users,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -37,6 +39,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import {
+  CODING_PLAN_SCOPED_USAGE_QUERY_KEY,
   CODING_PLAN_CATALOG_QUERY_KEY,
   CODING_PLAN_STATUS_QUERY_KEY,
   getCodingPlanCatalog,
@@ -69,10 +72,14 @@ import {
 } from './coding-plan-overview'
 import { CodingPlanPlansSection } from './coding-plan-plans'
 import { CodingPlanPurchaseDialog } from './coding-plan-purchase-dialog'
+import { CodingPlanTeamPage } from './coding-plan-team-page'
 import { CodingPlanTokensCard } from './coding-plan-tokens-card'
+import { CodingPlanUsagePage } from './coding-plan-usage-page'
 
 const TAB_ICONS: Record<CodingPlanTab, LucideIcon> = {
   overview: LayoutDashboard,
+  usage: ChartColumn,
+  team: Users,
   tokens: KeyRound,
   guide: Terminal,
   plans: CreditCard,
@@ -177,6 +184,9 @@ export function CodingPlanConsole() {
       void queryClient.invalidateQueries({
         queryKey: CODING_PLAN_CATALOG_QUERY_KEY,
       })
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_SCOPED_USAGE_QUERY_KEY,
+      })
       setResetTarget(null)
       toast.success(t('Window usage reset'))
     },
@@ -240,8 +250,26 @@ export function CodingPlanConsole() {
     )
   } else {
     let tabBody: ReactNode
-    if (tab === 'tokens') {
-      tabBody = <CodingPlanTokensCard subscriptions={subscriptions} />
+    if (tab === 'usage') {
+      tabBody = subscriptions.length ? (
+        <CodingPlanUsagePage subscriptions={subscriptions} />
+      ) : (
+        <CodingPlanEmptyState displayName={displayName} />
+      )
+    } else if (tab === 'team') {
+      tabBody = (
+        <CodingPlanTeamPage
+          subscriptions={subscriptions}
+          onOpenTab={selectTab}
+        />
+      )
+    } else if (tab === 'tokens') {
+      tabBody = (
+        <CodingPlanTokensCard
+          subscriptions={subscriptions}
+          onOpenTab={selectTab}
+        />
+      )
     } else if (tab === 'guide') {
       tabBody = <CodingPlanIntegrationCard displayName={displayName} />
     } else if (tab === 'plans') {

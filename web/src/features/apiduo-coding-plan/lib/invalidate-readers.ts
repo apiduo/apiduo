@@ -3,6 +3,9 @@ import type { QueryClient } from '@tanstack/react-query'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import {
+  CODING_PLAN_SEATS_QUERY_KEY,
+  CODING_PLAN_SCOPED_USAGE_QUERY_KEY,
+  CODING_PLAN_SCOPED_LOGS_QUERY_KEY,
   CODING_PLAN_CATALOG_QUERY_KEY,
   CODING_PLAN_LANDING_QUERY_KEY,
   CODING_PLAN_STATUS_QUERY_KEY,
@@ -18,6 +21,18 @@ export const CODING_PLAN_INVITE_QUOTE_QUERY_KEY = ['coding-plan-invite-quote']
 
 export const CODING_PLAN_PURCHASE_SELF_QUERY_KEY = ['coding-plan-purchase-self']
 
+export function invalidateCodingPlanGroupQueries(queryClient: QueryClient) {
+  for (const queryKey of [
+    CODING_PLAN_SEATS_QUERY_KEY,
+    CODING_PLAN_SCOPED_USAGE_QUERY_KEY,
+    CODING_PLAN_SCOPED_LOGS_QUERY_KEY,
+    CODING_PLAN_STATUS_QUERY_KEY,
+    CODING_PLAN_TOKENS_QUERY_KEY,
+  ]) {
+    void queryClient.invalidateQueries({ queryKey })
+  }
+}
+
 /**
  * 管理端保存配置/套餐后需要一起失效的读者查询。
  *
@@ -29,12 +44,11 @@ export function invalidateCodingPlanReaderQueries(
   queryClient: QueryClient,
   options?: { includeStatus?: boolean }
 ) {
+  invalidateCodingPlanGroupQueries(queryClient)
   const keys = [
     CODING_PLAN_CATALOG_QUERY_KEY,
     CODING_PLAN_LANDING_QUERY_KEY,
-    CODING_PLAN_STATUS_QUERY_KEY,
     CODING_PLAN_USAGE_QUERY_KEY,
-    CODING_PLAN_TOKENS_QUERY_KEY,
     CODING_PLAN_PURCHASE_SELF_QUERY_KEY,
     CODING_PLAN_INVITE_QUERY_KEY,
     CODING_PLAN_INVITE_COUPONS_QUERY_KEY,

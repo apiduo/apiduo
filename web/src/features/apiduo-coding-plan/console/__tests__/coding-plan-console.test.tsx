@@ -395,6 +395,30 @@ describe('CodingPlanConsole', () => {
       await screen.findByText('No active Token Plan subscription')
     ).toBeInTheDocument()
 
+    const nav = screen.getByRole('navigation', { name: 'Console' })
+    expect(
+      within(nav)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual([
+      'Plan overview',
+      'Usage',
+      'Team',
+      'API tokens',
+      'Integration guide',
+      'Plans & renewal',
+    ])
+    await user.click(within(nav).getByRole('button', { name: 'Usage' }))
+    expect(window.location.search).toBe('?tab=usage')
+    expect(
+      screen.getByText('No active Token Plan subscription')
+    ).toBeInTheDocument()
+    await user.click(within(nav).getByRole('button', { name: 'Team' }))
+    expect(window.location.search).toBe('?tab=team')
+    expect(
+      screen.getByRole('button', { name: 'View plans & renewal' })
+    ).toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: 'API tokens' }))
     expect(await screen.findByText('Dedicated tokens')).toBeInTheDocument()
     expect(window.location.search).toBe('?tab=tokens')
@@ -1436,10 +1460,12 @@ describe('CodingPlanConsole', () => {
       within(banner).getByRole('heading', { name: 'Team Shared Pack' })
     ).toBeInTheDocument()
     for (const feature of [
-      'Shared by the team',
-      'Flexible usage',
-      'Centralized management',
-      'Quick onboarding',
+      'Shared quota pool',
+      'Key groups',
+      'Usage by group',
+      'One-click revoke',
+      'Group keys by member, project or service—three keys per group.',
+      'Archive a group to revoke all of its keys at once.',
     ]) {
       expect(within(banner).getByText(feature)).toBeInTheDocument()
     }

@@ -219,7 +219,9 @@ describe('CodingPlanLanding', () => {
           }),
           makePlan({
             id: 3,
-            title: 'Team',
+            title: 'Studio',
+            coding_team_seats: 10,
+            coding_seat_token_limit: 3,
             subtitle: '共享额度池 · 多成员并行',
             price_amount: 1000,
             total_amount: 2500000000,
@@ -229,16 +231,19 @@ describe('CodingPlanLanding', () => {
     )
 
     const heading = await screen.findByRole('heading', {
-      name: 'Team Shared Pack',
+      name: 'Studio Shared Pack',
     })
     const banner = heading.closest('.cpl-team') as HTMLElement | null
     expect(banner).not.toBeNull()
+    expect(banner).toHaveTextContent('10 groups')
     expect(banner).toHaveTextContent('共享额度池 · 多成员并行')
     for (const feature of [
-      'Shared by the team',
-      'Flexible usage',
-      'Centralized management',
-      'Quick onboarding',
+      'Shared quota pool',
+      'Key groups',
+      'Usage by group',
+      'One-click revoke',
+      'Group keys by member, project or service—three keys per group.',
+      'Archive a group to revoke all of its keys at once.',
     ]) {
       expect(
         within(banner as HTMLElement).getByText(feature)

@@ -19,15 +19,23 @@ For commercial licensing, please contact support@quantumnous.com
 import { useSyncExternalStore } from 'react'
 
 /**
- * Token Plan 控制台的四个分栏。状态来源是地址栏 `?tab=`，供两处导航共用：
+ * Token Plan 控制台的分栏。状态来源是地址栏 `?tab=`，供两处导航共用：
  * - 联合门面：apiduo 侧边栏的钻取视图（`coding-plan-sidebar.tsx`）；
  * - 独立门面：霓虹壳左侧导航（`coding-shell-sidebar.tsx`，<1024px 为抽屉）。
  * 联合门面窄屏另有页面内兜底标签条。
  */
-export type CodingPlanTab = 'overview' | 'tokens' | 'guide' | 'plans'
+export type CodingPlanTab =
+  | 'overview'
+  | 'usage'
+  | 'team'
+  | 'tokens'
+  | 'guide'
+  | 'plans'
 
 export const CODING_PLAN_TABS: { id: CodingPlanTab; labelKey: string }[] = [
   { id: 'overview', labelKey: 'Plan overview' },
+  { id: 'usage', labelKey: 'Usage' },
+  { id: 'team', labelKey: 'Team' },
   { id: 'tokens', labelKey: 'API tokens' },
   { id: 'guide', labelKey: 'Integration guide' },
   { id: 'plans', labelKey: 'Plans & renewal' },
@@ -36,14 +44,17 @@ export const CODING_PLAN_TABS: { id: CodingPlanTab; labelKey: string }[] = [
 const TAB_PARAM = 'tab'
 const TAB_CHANGE_EVENT = 'apiduo:coding-plan-tab-change'
 
-export function parseCodingPlanTab(raw: string | null | undefined): CodingPlanTab {
-  if (raw === 'tokens' || raw === 'guide' || raw === 'plans') return raw
-  return 'overview'
+export function parseCodingPlanTab(
+  raw: string | null | undefined
+): CodingPlanTab {
+  return CODING_PLAN_TABS.find((item) => item.id === raw)?.id ?? 'overview'
 }
 
 function readTabFromLocation(): CodingPlanTab {
   if (typeof window === 'undefined') return 'overview'
-  return parseCodingPlanTab(new URLSearchParams(window.location.search).get(TAB_PARAM))
+  return parseCodingPlanTab(
+    new URLSearchParams(window.location.search).get(TAB_PARAM)
+  )
 }
 
 function subscribe(onStoreChange: () => void): () => void {

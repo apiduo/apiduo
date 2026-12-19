@@ -207,6 +207,8 @@ type SubscriptionPlan struct {
 	CodingWindowWeekQuota  int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
 	CodingConcurrencyLimit int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
 	CodingTokenLimit       int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
+	CodingTeamSeats        int    `json:"coding_team_seats" gorm:"type:int;not null;default:0"`
+	CodingSeatTokenLimit   int    `json:"coding_seat_token_limit" gorm:"type:int;not null;default:0"`
 	// 每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
 	CodingRPMLimit int `json:"coding_rpm_limit" gorm:"column:coding_rpm_limit;type:int;not null;default:0"`
 	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
@@ -325,6 +327,8 @@ type UserSubscription struct {
 	CodingWindowWeekQuota  int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
 	CodingConcurrencyLimit int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
 	CodingTokenLimit       int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
+	CodingTeamSeats        int    `json:"coding_team_seats" gorm:"type:int;not null;default:0"`
+	CodingSeatTokenLimit   int    `json:"coding_seat_token_limit" gorm:"type:int;not null;default:0"`
 	// 每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
 	CodingRPMLimit int `json:"coding_rpm_limit" gorm:"column:coding_rpm_limit;type:int;not null;default:0"`
 	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
@@ -646,6 +650,8 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
 		CodingTokenLimit:         plan.CodingTokenLimit,
+		CodingTeamSeats:          plan.CodingTeamSeats,
+		CodingSeatTokenLimit:     plan.CodingSeatTokenLimit,
 		CodingRPMLimit:           plan.CodingRPMLimit,
 		CodingWindowShortSeconds: plan.CodingWindowShortSeconds,
 		CodingWindowLongSeconds:  plan.CodingWindowLongSeconds,

@@ -1,0 +1,221 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId } from 'react'
+import { useForm } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Textarea } from '@/components/ui/textarea'
+import { getCurrencyLabel } from '@/lib/currency'
+import { quotaUnitsToDollars, parseQuotaFromDollars } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
+
+import { createCodingPlanSeat, updateCodingPlanSeat } from '../api'
+import { useCodingPlanMoney } from '../lib/currency'
+import { invalidateCodingPlanGroupQueries } from '../lib/invalidate-readers'
+import { seatFormSchema, type SeatFormValues } from '../lib/seat-form'
+import type { CodingPlanSeat, CodingPlanSeatCreatePayload } from '../types'
+
+export function CodingPlanSeatDialog(props: {
+  subscriptionId: number
+  seat?: CodingPlanSeat
+  dialogClass?: string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const formId = useId()
+  const { seat, subscriptionId } = props
+  const { displaySpec, quotaPerUnit } = useCodingPlanMoney()
+  const currency =
+    displaySpec?.kind === 'custom'
+      ? displaySpec.symbol
+      : (displaySpec?.currencyCode ?? getCurrencyLabel())
+  const quota = seat?.budget_quota ?? 0
+  const initialAmount = displaySpec
+    ? (quota / quotaPerUnit) * displaySpec.rate
+    : quotaUnitsToDollars(quota)
+  const form = useForm<SeatFormValues>({
+    resolver: zodResolver(seatFormSchema),
+    defaultValues: {
+      name: seat?.name ?? '',
+      note: seat?.note ?? '',
+      kind: 'personal',
+      budget_mode: seat?.budget_mode ?? 'shared',
+      amount: quota ? String(initialAmount) : '',
+    },
+  })
+  const { errors } = form.formState
+  const save = useMutation({
+    mutationFn: ({ kind, ...payload }: CodingPlanSeatCreatePayload) =>
+      seat
+        ? updateCodingPlanSeat(subscriptionId, seat.id, {
+            ...payload,
+            expected_version: seat.version,
+          })
+        : createCodingPlanSeat(subscriptionId, { ...payload, kind }),
+    onSuccess: () => {
+      invalidateCodingPlanGroupQueries(client)
+      toast.success(seat ? t('Group updated') : t('Group created'))
+      props.onClose()
+    },
+    onError: (error) => {
+      handleServerError(
+        error,
+        seat ? t('Failed to update group') : t('Failed to create group')
+      )
+      if (seat) invalidateCodingPlanGroupQueries(client)
+    },
+  })
+  const onSubmit = form.handleSubmit(({ amount, ...values }) => {
+    if (save.isPending) return
+    let budget_quota = 0
+    if (values.budget_mode === 'soft') {
+      budget_quota = displaySpec
+        ? Math.round((Number(amount) / displaySpec.rate) * quotaPerUnit)
+        : parseQuotaFromDollars(Number(amount))
+      if (!(budget_quota > 0) || !Number.isSafeInteger(budget_quota)) {
+        form.setError(
+          'amount',
+          {
+            message:
+              budget_quota > 0
+                ? t('Budget target is too large')
+                : t('Budget target must be greater than 0'),
+          },
+          { shouldFocus: true }
+        )
+        return
+      }
+    }
+    save.mutate({ ...values, budget_quota })
+  })
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !save.isPending) props.onClose()
+      }}
+      title={seat ? t('Edit group') : t('Create group')}
+      contentClassName={cn('sm:max-w-md', props.dialogClass)}
+      footer={
+        <>
+          <Button
+            variant='outline'
+            disabled={save.isPending}
+            onClick={props.onClose}
+          >
+            {t('Cancel')}
+          </Button>
+          <Button type='submit' form={formId} disabled={save.isPending}>
+            {save.isPending ? t('Saving...') : t('Save')}
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} onSubmit={onSubmit} noValidate>
+        <FieldGroup className='gap-4'>
+          <Field data-invalid={!!errors.name}>
+            <FieldLabel htmlFor={`${formId}-name`}>
+              {t('Group name')}
+            </FieldLabel>
+            <Input
+              id={`${formId}-name`}
+              required
+              aria-invalid={!!errors.name}
+              {...form.register('name')}
+            />
+            {errors.name && (
+              <FieldError>
+                {t('Enter a group name of 1 to 64 characters.')}
+              </FieldError>
+            )}
+          </Field>
+          {!seat && (
+            <Field>
+              <FieldLabel htmlFor={`${formId}-kind`}>{t('Purpose')}</FieldLabel>
+              <NativeSelect id={`${formId}-kind`} {...form.register('kind')}>
+                <NativeSelectOption value='personal'>
+                  {t('Personal')}
+                </NativeSelectOption>
+                <NativeSelectOption value='project'>
+                  {t('Project')}
+                </NativeSelectOption>
+                <NativeSelectOption value='service'>
+                  {t('Service')}
+                </NativeSelectOption>
+              </NativeSelect>
+            </Field>
+          )}
+          <Field>
+            <FieldLabel htmlFor={`${formId}-note`}>{t('Note')}</FieldLabel>
+            <Textarea
+              id={`${formId}-note`}
+              rows={2}
+              maxLength={255}
+              {...form.register('note')}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={`${formId}-mode`}>
+              {t('Budget mode')}
+            </FieldLabel>
+            <NativeSelect
+              id={`${formId}-mode`}
+              {...form.register('budget_mode')}
+            >
+              <NativeSelectOption value='shared'>
+                {t('Shared quota')}
+              </NativeSelectOption>
+              <NativeSelectOption value='soft'>
+                {t('Set a reminder target')}
+              </NativeSelectOption>
+            </NativeSelect>
+          </Field>
+          {form.watch('budget_mode') === 'soft' && (
+            <Field data-invalid={!!errors.amount}>
+              <FieldLabel htmlFor={`${formId}-amount`}>
+                {t('Cycle budget target')} ({currency})
+              </FieldLabel>
+              <Input
+                type='number'
+                step='any'
+                inputMode='decimal'
+                id={`${formId}-amount`}
+                required
+                aria-invalid={!!errors.amount}
+                {...form.register('amount')}
+              />
+              {errors.amount && (
+                <FieldError>{errors.amount.message}</FieldError>
+              )}
+            </Field>
+          )}
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Targets are reminders only. All groups share one quota pool and calls are never blocked by a target.'
+            )}
+          </p>
+          {save.isError && seat && (
+            <FieldError>
+              {t(
+                'If the group changed, close and reopen the editor to refresh.'
+              )}
+            </FieldError>
+          )}
+        </FieldGroup>
+      </form>
+    </Dialog>
+  )
+}
