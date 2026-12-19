@@ -1,7 +1,9 @@
 {
   "translation": {
     "Contract overrides reset": "Personnalisations du contrat réinitialisées",
+    "Contracts are read-only for model matching rules.": "Les contrats des règles de correspondance de modèles sont en lecture seule.",
     "Could not load the operation contract.": "Impossible de charger le contrat d’appel.",
+    "Enter a JSON array for {{field}}.": "Saisissez un tableau JSON pour {{field}}.",
     "Enter a JSON object with one object per extra parameter.": "Saisissez un objet JSON contenant un objet par paramètre supplémentaire.",
     "Enter a number for {{field}}.": "Saisissez un nombre pour {{field}}.",
     "Enter true or false for {{field}}.": "Saisissez true ou false pour {{field}}.",
@@ -22,6 +24,8 @@
     "Save contract": "Enregistrer le contrat",
     "Save contract changes separately from model metadata.": "Enregistrez les modifications du contrat séparément des métadonnées du modèle.",
     "Saved · revision {{revision}} · {{template}}": "Enregistré · révision {{revision}} · {{template}}",
+    "Saving creates a local override for this alias and replaces the inherited contract.": "L’enregistrement crée un contrat propre à cet alias qui remplace intégralement le contrat hérité.",
+    "Set empty": "Valeur vide",
     "Template has a newer version": "Nouvelle version du modèle de contrat disponible",
     "The contract changed meanwhile (revision {{current_revision}}). Reload before saving.": "Le contrat a changé entre-temps (révision {{current_revision}}). Rechargez-le avant de l’enregistrer.",
     "The model parameter is read-only.": "Le paramètre model est en lecture seule.",

@@ -25,12 +25,16 @@ func modelPatchError(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return gorm.ErrRecordNotFound
 	}
+	if errors.Is(err, model.ErrModelNameChanged) {
+		return model.ErrModelNameChanged
+	}
 	for _, prefix := range []string{
 		"field \"", "patch is empty", "invalid endpoints:", "endpoint ", "endpoints must ",
 		"invalid endpoint ", "invalid metadata matching rule", "invalid catalog visibility", "sync_official must ",
 		"context_length and ", "input_modalities contains ", "output_modalities contains ", "capabilities contains ",
 		"license contains ", "kind contains ", "release_date must ", "alias_of ", "model \"",
 		"select a saved vendor", "vendor does not exist", "Model name already exists",
+		"Model name cannot be empty", "Model name must not exceed ",
 	} {
 		if strings.HasPrefix(err.Error(), prefix) {
 			return err
@@ -77,10 +81,24 @@ func PatchModelMeta(c *gin.Context) {
 
 const modelBatchPatchLimit = 200
 
+type strictBool bool
+
+func (b *strictBool) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case "true":
+		*b = true
+	case "false":
+		*b = false
+	default:
+		return errors.New("expected a JSON boolean")
+	}
+	return nil
+}
+
 type modelBatchPatchRequest struct {
 	IDs        []int          `json:"ids"`
 	ModelNames []string       `json:"model_names"`
-	DryRun     bool           `json:"dry_run"`
+	DryRun     strictBool     `json:"dry_run"`
 	Patch      map[string]any `json:"patch"`
 }
 
@@ -92,7 +110,7 @@ type modelBatchPatchRequest struct {
 // other 39 updates, and the caller can retry just the failures.
 func BatchPatchModelMeta(c *gin.Context) {
 	var req modelBatchPatchRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := common.DecodeJsonStrict(c.Request.Body, &req); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -106,17 +124,21 @@ func BatchPatchModelMeta(c *gin.Context) {
 	}
 
 	type failure struct {
-		ID        int    `json:"id,omitempty"`
-		ModelName string `json:"model_name,omitempty"`
+		ID        int    `json:"id"`
+		ModelName string `json:"model_name"`
 		Error     string `json:"error"`
 	}
+	type target struct {
+		id   int
+		name string
+	}
 	failed := make([]failure, 0)
-	ids := make([]int, 0)
-	seen := make(map[int]bool)
+	var targets []target
+	index := make(map[int]int)
 	for _, id := range req.IDs {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
+		if _, seen := index[id]; !seen {
+			index[id] = len(targets)
+			targets = append(targets, target{id: id})
 		}
 	}
 	names := make([]string, 0)
@@ -128,7 +150,7 @@ func BatchPatchModelMeta(c *gin.Context) {
 		}
 	}
 	tooMany := "ids and model_names must contain at most " + strconv.Itoa(modelBatchPatchLimit) + " distinct entries"
-	if len(ids) > modelBatchPatchLimit || len(names) > modelBatchPatchLimit {
+	if len(targets) > modelBatchPatchLimit || len(names) > modelBatchPatchLimit {
 		common.ApiErrorMsg(c, tooMany)
 		return
 	}
@@ -144,44 +166,55 @@ func BatchPatchModelMeta(c *gin.Context) {
 		}
 		for _, name := range names {
 			id, ok := byName[name]
-			if !ok {
+			if !ok || name == "" {
 				failed = append(failed, failure{ModelName: name, Error: "model not found"})
 				continue
 			}
-			if !seen[id] {
-				seen[id] = true
-				ids = append(ids, id)
+			if i, seen := index[id]; seen {
+				targets[i].name = name
+				continue
 			}
+			index[id] = len(targets)
+			targets = append(targets, target{id: id, name: name})
 		}
 	}
-	if len(ids)+len(failed) > modelBatchPatchLimit {
+	if len(targets)+len(failed) > modelBatchPatchLimit {
 		common.ApiErrorMsg(c, tooMany)
 		return
 	}
-	updated := make([]int, 0, len(ids))
-	for _, id := range ids {
+	dryRun := bool(req.DryRun)
+	updated := make([]int, 0, len(targets))
+	for _, item := range targets {
+		id := item.id
 		if id <= 0 {
 			failed = append(failed, failure{ID: id, Error: "invalid model id"})
 			continue
 		}
-		mi := model.Model{Id: id}
-		apply := mi.Patch
-		if req.DryRun {
-			apply = mi.ValidatePatch
+		mi := model.Model{Id: id, ModelName: item.name}
+		var err error
+		switch {
+		case item.name != "" && dryRun:
+			err = mi.ValidatePatchNamed(item.name, req.Patch)
+		case item.name != "":
+			err = mi.PatchNamed(item.name, req.Patch)
+		case dryRun:
+			err = mi.ValidatePatch(req.Patch)
+		default:
+			err = mi.Patch(req.Patch)
 		}
-		if err := apply(req.Patch); err != nil {
+		if err != nil {
 			failed = append(failed, failure{ID: id, ModelName: mi.ModelName, Error: modelPatchError(err).Error()})
 			continue
 		}
 		updated = append(updated, id)
 	}
-	if !req.DryRun && len(updated) > 0 {
+	if !dryRun && len(updated) > 0 {
 		model.RefreshPricing()
 	}
 	common.ApiSuccess(c, gin.H{
 		"updated": updated,
 		"failed":  failed,
-		"dry_run": req.DryRun,
+		"dry_run": dryRun,
 	})
 }
 

@@ -1,7 +1,9 @@
 {
   "translation": {
     "Contract overrides reset": "契約の上書き設定をリセットしました",
+    "Contracts are read-only for model matching rules.": "モデルのマッチングルールでは契約は読み取り専用です。",
     "Could not load the operation contract.": "呼び出し契約を読み込めませんでした。",
+    "Enter a JSON array for {{field}}.": "{{field}} に JSON 配列を入力してください。",
     "Enter a JSON object with one object per extra parameter.": "追加パラメーターごとにオブジェクトを指定した JSON オブジェクトを入力してください。",
     "Enter a number for {{field}}.": "{{field}} に数値を入力してください。",
     "Enter true or false for {{field}}.": "{{field}} に true または false を入力してください。",
@@ -22,6 +24,8 @@
     "Save contract": "契約を保存",
     "Save contract changes separately from model metadata.": "契約の変更はモデルのメタデータとは別に保存してください。",
     "Saved · revision {{revision}} · {{template}}": "保存済み · リビジョン {{revision}} · {{template}}",
+    "Saving creates a local override for this alias and replaces the inherited contract.": "保存すると、このエイリアス専用の上書き設定が作成され、継承した契約全体が置き換わります。",
+    "Set empty": "空にする",
     "Template has a newer version": "テンプレートに新しいバージョンがあります",
     "The contract changed meanwhile (revision {{current_revision}}). Reload before saving.": "契約が変更されました（リビジョン {{current_revision}}）。再読み込みしてから保存してください。",
     "The model parameter is read-only.": "model パラメーターは読み取り専用です。",

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"math"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -63,6 +64,9 @@ func TestModelContractRevision(t *testing.T) {
 	prices := pricingByModel(GetPricing())
 	require.Len(t, prices["image"].OperationContracts, 1)
 	assert.True(t, prices["image"].OperationContracts[0].Async)
+	assert.Equal(t, "/async/v1/images/generations", prices["image"].OperationContracts[0].Path)
+	require.NotNil(t, prices["image"].OperationContracts[0].AsyncOperation)
+	assert.Equal(t, "/async/v1/images/generations/{id}", prices["image"].OperationContracts[0].AsyncOperation.Poll.Path)
 	require.NoError(t, EnsureModelContractSchema())
 	row, err := GetModelContract(m.Id)
 	require.NoError(t, err)
@@ -108,6 +112,58 @@ func TestModelContractRevision(t *testing.T) {
 	assert.ErrorIs(t, DeleteModelContract(m.Id, 0), ErrModelContractModelNotFound)
 }
 
+func TestModelContractTombstone(t *testing.T) {
+	db := modelContractDB(t)
+	m := Model{ModelName: "revive", Status: 1, Endpoints: `{"image-generation":"/v1/images/generations"}`}
+	require.NoError(t, m.Insert())
+	require.NoError(t, DeleteModelContract(m.Id, 1))
+	first := ModelContract{ModelId: m.Id, ModelName: m.ModelName, Template: "images.generate@1", Delta: `{"async":true}`, Revision: 1, CreatedAt: 123, UpdatedAt: 123}
+	require.NoError(t, db.Create(&first).Error)
+	require.NoError(t, DeleteModelContract(m.Id, first.Revision))
+	var deleted ModelContract
+	require.NoError(t, db.First(&deleted, first.Id).Error)
+	assert.Equal(t, first.CreatedAt, deleted.CreatedAt)
+	assert.Equal(t, first.Revision, deleted.Revision)
+	assert.Positive(t, deleted.DeletedAt)
+	assert.Equal(t, deleted.DeletedAt, deleted.UpdatedAt)
+	rows, err := ListModelContracts()
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	view, err := ResolveModelContract(m.Id)
+	require.NoError(t, err)
+	assert.Nil(t, view.Contract)
+	assert.Equal(t, "template", view.TemplateSource)
+
+	var conflict *ModelContractConflictError
+	_, err = SaveModelContract(m.Id, 1, first.Template, "{}")
+	require.ErrorAs(t, err, &conflict)
+	assert.Zero(t, conflict.CurrentRevision)
+	require.NoError(t, DeleteModelContract(m.Id, 0))
+	var unchanged ModelContract
+	require.NoError(t, db.First(&unchanged, first.Id).Error)
+	assert.Equal(t, deleted, unchanged)
+
+	second, err := SaveModelContract(m.Id, 0, "audio.speech@1", `{"params":{"voice":{"enum":["nova"]}}}`)
+	require.NoError(t, err)
+	assert.Equal(t, first.Id, second.Id)
+	assert.EqualValues(t, 2, second.Revision)
+	assert.Zero(t, second.DeletedAt)
+	assert.Greater(t, second.CreatedAt, first.CreatedAt)
+	assert.Equal(t, second.CreatedAt, second.UpdatedAt)
+	stored, err := GetModelContract(m.Id)
+	require.NoError(t, err)
+	assert.Equal(t, second, stored)
+
+	require.NoError(t, db.Model(second).UpdateColumn("revision", int64(math.MaxInt64)).Error)
+	require.NoError(t, DeleteModelContract(m.Id, math.MaxInt64))
+	_, err = SaveModelContract(m.Id, 0, first.Template, "{}")
+	require.Error(t, err)
+	var exhausted ModelContract
+	require.NoError(t, db.First(&exhausted, first.Id).Error)
+	assert.Positive(t, exhausted.DeletedAt)
+	assert.Equal(t, int64(math.MaxInt64), exhausted.Revision)
+}
+
 func TestModelContractAliasAndEndpoints(t *testing.T) {
 	db := modelContractDB(t)
 	main := Model{ModelName: "main", Status: 1, Endpoints: `{"image-generation":"/custom"}`}
@@ -117,9 +173,8 @@ func TestModelContractAliasAndEndpoints(t *testing.T) {
 	entries := []Pricing{{ModelName: "main", SupportedEndpointTypes: []constant.EndpointType{constant.EndpointTypeOpenAIVideo, constant.EndpointTypeImageGeneration}}, {ModelName: "secondary"}, {ModelName: "unmapped"}}
 	meta := map[string]*Model{"main": &main, "secondary": &alias}
 	AttachModelContracts(entries, meta)
-	require.Len(t, entries[0].OperationContracts, 2)
+	require.Len(t, entries[0].OperationContracts, 1)
 	assert.Equal(t, "images.generate", entries[0].OperationContracts[0].Operation)
-	assert.Equal(t, "openai-video", entries[0].OperationContracts[1].EndpointType)
 	assert.Nil(t, entries[1].OperationContracts)
 	assert.Nil(t, entries[2].OperationContracts)
 	_, err := SaveModelContract(main.Id, 0, "images.generate@1", `{"params":{"n":{"max":4}}}`)
@@ -158,6 +213,65 @@ func TestModelContractAliasAndEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, v.Effective)
 	assert.Empty(t, v.TemplateID)
+}
+
+func TestModelContractVideoDerivation(t *testing.T) {
+	db := modelContractDB(t)
+	for _, tc := range []struct {
+		name, endpoints string
+		ark             bool
+	}{
+		{"ark", `{"openai-video":"/v1/contents/generations/tasks"}`, true},
+		{"ark-object", `{"openai-video":{"path":"/api/v3/contents/generations/tasks","method":"POST"}}`, true},
+		{"sora", `{"openai-video":"/v1/videos"}`, false},
+		{"legacy", `["openai-video"]`, false},
+		{"channel-only", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := Model{ModelName: tc.name, Endpoints: tc.endpoints, Status: 1}
+			// Legacy arrays can exist even when the endpoint has no default path for new writes.
+			require.NoError(t, db.Create(&m).Error)
+			entries := []Pricing{{ModelName: m.ModelName, SupportedEndpointTypes: []constant.EndpointType{constant.EndpointTypeOpenAIVideo}}}
+			meta := map[string]*Model{m.ModelName: &m}
+			AttachModelContracts(entries, meta)
+			v, err := ResolveModelContract(m.Id)
+			require.NoError(t, err)
+			if tc.endpoints != "" {
+				assert.Equal(t, []string{"openai-video"}, v.EndpointTypes)
+			}
+			if tc.ark {
+				assert.Equal(t, "video.ark.create@1", v.TemplateID)
+				require.Len(t, entries[0].OperationContracts, 1)
+				assert.Equal(t, "video.ark.create@1", entries[0].OperationContracts[0].TemplateID)
+				return
+			}
+			assert.Empty(t, v.TemplateID)
+			assert.Empty(t, entries[0].OperationContracts)
+			if tc.name == "sora" {
+				_, err = SaveModelContract(m.Id, 0, "video.ark.create@1", "{}")
+				require.NoError(t, err)
+				AttachModelContracts(entries, meta)
+				require.Len(t, entries[0].OperationContracts, 1)
+				assert.Equal(t, "contract", entries[0].OperationContracts[0].Source)
+				assert.Equal(t, "openai-video", entries[0].OperationContracts[0].EndpointType)
+			}
+		})
+	}
+}
+
+func TestModelContractEmptyStoredDelta(t *testing.T) {
+	db := modelContractDB(t)
+	m := Model{ModelName: "empty-delta"}
+	require.NoError(t, m.Insert())
+	require.NoError(t, db.Create(&ModelContract{ModelId: m.Id, Template: "images.generate@1"}).Error)
+	view, err := ResolveModelContract(m.Id)
+	require.NoError(t, err)
+	require.NotNil(t, view.Contract)
+	assert.Equal(t, "{}", view.Contract.Delta)
+	rows, err := ListModelContracts()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "{}", rows[0].Delta)
 }
 
 func TestAttachModelContractsBeforeTableExists(t *testing.T) {

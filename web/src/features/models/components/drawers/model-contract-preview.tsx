@@ -49,17 +49,16 @@ function Projection(props: { value: Record<string, unknown> }) {
 }
 
 export function ModelContractPreview(props: { result: ContractPreviewResult }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { result } = props
   if (!result.valid) return <ContractIssues issues={result.errors} />
   const { effective, projections } = result
   return (
     <div className='grid min-w-0 grid-cols-1 gap-2'>
-      {/* The existing translation of "Valid" describes a subscription period. */}
       <StatusBadge
         variant='success'
         copyable={false}
-        label={i18n.language === 'en' ? t('Valid') : t('Valid contract')}
+        label={t('Valid contract')}
       />
       <StaticDataTable
         data={Object.entries(effective.params)}

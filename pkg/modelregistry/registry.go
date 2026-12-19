@@ -1,6 +1,7 @@
 package modelregistry
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"regexp"
@@ -8,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 type Route struct {
@@ -63,7 +66,7 @@ func loadTemplates() []Template {
 			panic(err)
 		}
 		var tpl Template
-		if err := strictJSON(raw, &tpl); err != nil {
+		if err := common.DecodeJsonStrict(bytes.NewReader(raw), &tpl); err != nil {
 			panic(fmt.Errorf("%s: %w", f.Name(), err))
 		}
 		op, version, ok := SplitTemplateID(tpl.ID)

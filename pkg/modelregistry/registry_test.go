@@ -1,10 +1,12 @@
 package modelregistry
 
 import (
-	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +34,7 @@ func TestContractTemplates(t *testing.T) {
 		assert.Equal(t, tpl, templates[i])
 		raw, err := files.ReadFile("templates/" + id + ".json")
 		require.NoError(t, err)
-		encoded, err := json.Marshal(tpl)
+		encoded, err := common.Marshal(tpl)
 		require.NoError(t, err)
 		assert.JSONEq(t, string(raw), string(encoded))
 		op, v, ok := SplitTemplateID(id)
@@ -80,6 +82,7 @@ func TestContractDeltaIssues(t *testing.T) {
 		{"missing", `{}`, "TEMPLATE_NOT_FOUND"},
 		{"images.generate", `{"params":{"a-B":{"type":"number"}}}`, "PARAM_NAME_INVALID"},
 		{"images.generate", `{"params":{"model":{}}}`, "PARAM_READONLY"},
+		{"tools.search", `{"params":{"model":{"type":"integer","required":true}}}`, "PARAM_READONLY"},
 		{"images.generate", `{"params":{"seed":{}}}`, "PARAM_TYPE_REQUIRED"},
 		{"images.generate", `{"params":{"seed":{"type":"int"}}}`, "PARAM_TYPE_INVALID"},
 		{"images.generate", `{"params":{"n":{"type":"number"}}}`, "PARAM_TYPE_MISMATCH"},
@@ -99,6 +102,10 @@ func TestContractDeltaIssues(t *testing.T) {
 		{"images.generate", `{"params":{"size":{"enum":["a"],"default":"b"}}}`, "DEFAULT_INVALID"},
 		{"images.generate", `{"params":{"size":{"max_chars":1,"default":"你好"}}}`, "DEFAULT_INVALID"},
 		{"images.generate", `{"params":{"image":{"max_items":1,"default":["1","2"]}}}`, "DEFAULT_INVALID"},
+		{"images.generate", `{"params":{"image":{"default":[1,false]}}}`, "DEFAULT_INVALID"},
+		{"images.generate", `{"params":{"image":{"enum":[["ok"],["ok",false]]}}}`, "ENUM_INVALID"},
+		{"images.generate", `{"params":{"tags":{"type":"array","default":[1]}}}`, "DEFAULT_INVALID"},
+		{"video.ark.create", `{"params":{"content":{"default":["plain text"]}}}`, "DEFAULT_INVALID"},
 		{"images.generate", `{"params":{"image":{"note":"` + strings.Repeat("字", 281) + `"}}}`, "NOTE_TOO_LONG"},
 		{"tools.search", `{"async":true}`, "ASYNC_NOT_OVERRIDABLE"},
 		{"video.ark.create", `{"async":false}`, "ASYNC_NOT_OVERRIDABLE"},
@@ -113,16 +120,28 @@ func TestContractDeltaIssues(t *testing.T) {
 			require.NotEmpty(t, issues)
 			assert.Equal(t, tc.code, issues[0].Code)
 			assert.NotEmpty(t, issues[0].Field)
+			if tc.code == "PARAM_READONLY" {
+				assert.Equal(t, "params.model", issues[0].Field)
+			}
 			assert.NotEmpty(t, issues[0].Hint)
 		})
 	}
 }
 
 func TestContractStrictDecode(t *testing.T) {
-	for _, raw := range []string{`{"price":2}`, `{"Async":false}`, `{"limits":{"extra":1}}`, `{"params":{"n":{"example":4}}}`, `{"params":{"n":{"typo":4}}}`} {
-		_, issues := DecodeDelta([]byte(raw))
+	for _, tc := range []struct{ raw, field string }{
+		{`{"price":2}`, "price"},
+		{`{"Async":false}`, "Async"},
+		{`{"limits":{"extra":1}}`, "limits.extra"},
+		{`{"params":{"n":{"example":4}}}`, "params.n.example"},
+		{`{"params":{"n":{"typo":4}}}`, "params.n.typo"},
+		{`{"params":{"image":{"item_type":"number"}}}`, "params.image.item_type"},
+		{`{"params":{"tags":{"type":"array","item_type":null}}}`, "params.tags.item_type"},
+	} {
+		_, issues := DecodeDelta([]byte(tc.raw))
 		require.Len(t, issues, 1)
 		assert.Equal(t, "DELTA_UNKNOWN_FIELD", issues[0].Code)
+		assert.Equal(t, tc.field, issues[0].Field)
 	}
 	for _, raw := range []string{`[]`, `{}{}`, `{"async":"true"}`, `{"params":{"x":null}}`} {
 		_, issues := DecodeDelta([]byte(raw))
@@ -148,6 +167,82 @@ func TestContractStrictDecode(t *testing.T) {
 	assert.Empty(t, eff.Params["n"].Note)
 }
 
+func TestContractDeltaLimits(t *testing.T) {
+	tpl, ok := GetTemplate("tools.search@1")
+	require.True(t, ok)
+	const empty = `{"params":{"query":{"default":""}}}`
+	value := strings.Repeat("x", 32768-len(empty))
+	d := Delta{Params: map[string]ParamSpec{"query": {Default: value}}}
+	raw, err := d.CanonicalJSON()
+	require.NoError(t, err)
+	require.Len(t, raw, 32768)
+	assert.Empty(t, ValidateDelta(tpl, d))
+	d.Params["query"] = ParamSpec{Default: value + "x"}
+	issues := ValidateDelta(tpl, d)
+	require.Len(t, issues, 1)
+	assert.Equal(t, "DELTA_TOO_LARGE", issues[0].Code)
+	assert.Equal(t, "delta", issues[0].Field)
+
+	d.Params["query"] = ParamSpec{Required: true}
+	for i := range 64 - len(tpl.Params) {
+		d.Params["extra"+strconv.Itoa(i)] = ParamSpec{Type: "string"}
+	}
+	eff, issues := Resolve(tpl, d)
+	require.Empty(t, issues)
+	assert.Len(t, eff.Params, 64)
+	d.Params["overflow"] = ParamSpec{Type: "string"}
+	issues = ValidateDelta(tpl, d)
+	require.Len(t, issues, 1)
+	assert.Equal(t, "PARAM_LIMIT_EXCEEDED", issues[0].Code)
+	assert.Equal(t, "params", issues[0].Field)
+
+	values := make([]any, 257)
+	for i := range values {
+		values[i] = i + 1
+	}
+	d = Delta{Params: map[string]ParamSpec{"count": {Enum: values[:256]}}}
+	assert.Empty(t, ValidateDelta(tpl, d))
+	d.Params["count"] = ParamSpec{Enum: values}
+	issues = ValidateDelta(tpl, d)
+	require.Len(t, issues, 1)
+	assert.Equal(t, "ENUM_TOO_LARGE", issues[0].Code)
+	assert.Equal(t, "params.count.enum", issues[0].Field)
+}
+
+func TestContractSummaryRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		template   string
+		delta      Delta
+		path, poll string
+	}{
+		{"images.generate@1", Delta{Async: new(true)}, "/async/v1/images/generations", "/async/v1/images/generations/{id}"},
+		{"images.generate@1", Delta{Async: new(false)}, "/v1/images/generations", "/async/v1/images/generations/{id}"},
+		{"video.ark.create@1", Delta{}, "/v1/contents/generations/tasks", "/v1/contents/generations/tasks/{id}"},
+		{"tools.search@1", Delta{}, "/v1/tools/search", ""},
+		{"audio.speech@1", Delta{}, "/v1/audio/speech", ""},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			tpl, ok := GetTemplate(tc.template)
+			require.True(t, ok)
+			eff, issues := Resolve(tpl, tc.delta)
+			require.Empty(t, issues)
+			summary := SummaryFor(*eff, "demo")
+			assert.Equal(t, "POST", summary.Method)
+			assert.Equal(t, tc.path, summary.Path)
+			if tc.poll == "" {
+				raw, err := common.Marshal(summary)
+				require.NoError(t, err)
+				assert.NotContains(t, string(raw), `"async_operation"`)
+				return
+			}
+			require.NotNil(t, summary.AsyncOperation)
+			assert.Equal(t, "POST", summary.AsyncOperation.Method)
+			assert.Equal(t, strings.TrimSuffix(tc.poll, "/{id}"), summary.AsyncOperation.Path)
+			assert.Equal(t, Route{Method: "GET", Path: tc.poll}, summary.AsyncOperation.Poll)
+		})
+	}
+}
+
 func TestContractProjections(t *testing.T) {
 	tpl, _ := GetTemplate("images.generate@1")
 	d, issues := DecodeDelta([]byte(`{"params":{"n":{"min":2,"max":4,"default":3,"note":"Count"},"prompt":{"note":"Describe it"},"image":{"max_items":2},"response_format":{"enum":["url"],"required":true},"seed":{"type":"integer","required":true},"flag":{"type":"boolean","default":false},"label":{"type":"string","required":true},"toggle":{"type":"boolean","required":true}},"limits":{"max_prompt_chars":2000},"async":true}`))
@@ -161,7 +256,7 @@ func TestContractProjections(t *testing.T) {
 	assert.True(t, eff.Params["prompt"].Required)
 	assert.Equal(t, []any{"url"}, eff.Params["response_format"].Enum)
 	assert.Equal(t, 1.0, *tpl.Params["n"].Min)
-	encoded, err := json.Marshal(eff)
+	encoded, err := common.Marshal(eff)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"required":false`)
 	assert.NotContains(t, string(encoded), `"example"`)
@@ -179,4 +274,138 @@ func TestContractProjections(t *testing.T) {
 	tpl.Params = map[string]ParamSpec{"model": tpl.Params["model"], "prompt": tpl.Params["prompt"], "a": {Type: "integer", Enum: []any{1, 2}}, "b": {Type: "array", MaxItems: new(2)}}
 	assert.Empty(t, ValidateDelta(tpl, Delta{Params: map[string]ParamSpec{"a": {Enum: []any{1.0}}}}))
 	assert.Equal(t, "RANGE_LOOSENS", ValidateDelta(tpl, Delta{Params: map[string]ParamSpec{"b": {MaxItems: new(3)}}})[0].Code)
+}
+
+func checkContractExample(t *testing.T, eff *Effective) map[string]any {
+	t.Helper()
+	example := Example(*eff, "demo")
+	for name, value := range example {
+		p, ok := eff.Params[name]
+		require.True(t, ok, name)
+		assert.True(t, p.accepts(value), "%s = %v", name, value)
+		if p.Enum != nil {
+			assert.True(t, inEnum(p.Enum, value), name)
+		}
+	}
+	for name, p := range eff.Params {
+		_, present := example[name]
+		assert.Equal(t, p.Required || p.Default != nil, present, name)
+	}
+	return example
+}
+
+func TestContractExampleConstraints(t *testing.T) {
+	for _, tc := range []struct {
+		template, name, spec string
+		want                 any
+	}{
+		{"images.generate", "prompt", `{"max_chars":5}`, "..."},
+		{"audio.speech", "voice", `{"enum":["nova"]}`, "nova"},
+		{"audio.speech", "voice", `{"enum":["nova","alloy"]}`, "alloy"},
+		{"tools.search", "count", `{"required":true}`, int64(1)},
+		{"tools.search", "seed", `{"type":"integer","required":true,"min":1}`, int64(1)},
+		{"tools.search", "seed", `{"type":"integer","required":true,"max":-1}`, int64(-1)},
+		{"tools.search", "weight", `{"type":"number","required":true,"min":0.5,"max":0.9}`, 0.5},
+		{"tools.search", "weight", `{"type":"number","required":true,"max":-0.5}`, -0.5},
+		{"tools.search", "label", `{"type":"string","required":true,"max_chars":1}`, "."},
+		{"tools.search", "toggle", `{"type":"boolean","required":true}`, false},
+		{"video.ark.create", "content", `{}`, []any{}},
+		{"video.ark.create", "content", `{"default":[{"type":"text","text":"demo"}]}`, []any{map[string]any{"type": "text", "text": "demo"}}},
+	} {
+		t.Run(tc.template+"/"+tc.name, func(t *testing.T) {
+			tpl, ok := GetTemplate(tc.template + "@1")
+			require.True(t, ok)
+			d, issues := DecodeDelta([]byte(`{"params":{"` + tc.name + `":` + tc.spec + `}}`))
+			require.Empty(t, issues)
+			eff, issues := Resolve(tpl, d)
+			require.Empty(t, issues)
+			example := checkContractExample(t, eff)
+			assert.Equal(t, tc.want, example[tc.name])
+			if tpl.ModelSelector == "none" {
+				assert.NotContains(t, example, "model")
+			} else {
+				assert.Equal(t, "demo", example["model"])
+			}
+		})
+	}
+}
+
+func TestContractArrayItems(t *testing.T) {
+	tpl := Template{ID: "test@1", Execution: "sync"}
+	for _, tc := range []struct {
+		itemType       string
+		valid, invalid any
+	}{
+		{"string", "ok", true},
+		{"boolean", false, "false"},
+		{"integer", 2.0, 2.5},
+		{"number", 2.5, nil},
+		{"object", map[string]any{"key": true}, "text"},
+	} {
+		t.Run(tc.itemType, func(t *testing.T) {
+			tpl.Params = map[string]ParamSpec{"items": {Type: "array", ItemType: tc.itemType}}
+			d := Delta{Params: map[string]ParamSpec{
+				"items": {Default: []any{tc.valid}},
+				"extra": {Type: "array", Default: []any{"ok"}},
+			}}
+			eff, issues := Resolve(tpl, d)
+			require.Empty(t, issues)
+			checkContractExample(t, eff)
+			props := JSONSchema(*eff)["properties"].(map[string]any)
+			for name, want := range map[string]string{"items": tc.itemType, "extra": "string"} {
+				assert.Equal(t, want, eff.Params[name].ItemType)
+				assert.Equal(t, map[string]any{"type": want}, props[name].(map[string]any)["items"])
+			}
+			d.Params["items"] = ParamSpec{Default: []any{tc.valid, tc.invalid}}
+			issues = ValidateDelta(tpl, d)
+			require.Len(t, issues, 1)
+			assert.Equal(t, "DEFAULT_INVALID", issues[0].Code)
+		})
+	}
+	for _, spec := range []ParamSpec{{Type: "array", ItemType: "array"}, {Type: "array", ItemType: "unknown"}, {Type: "string", ItemType: "object"}} {
+		tpl.Params = map[string]ParamSpec{"items": spec}
+		issues := ValidateDelta(tpl, Delta{})
+		require.Len(t, issues, 1)
+		assert.Equal(t, "PARAM_TYPE_INVALID", issues[0].Code)
+		assert.Equal(t, "params.items.item_type", issues[0].Field)
+	}
+}
+
+func TestContractNumericLimits(t *testing.T) {
+	tpl, ok := GetTemplate("video.ark.create@1")
+	require.True(t, ok)
+	for _, tc := range []struct{ raw, code, field string }{
+		{`{"duration":{"required":true,"min":1.1,"max":1.9}}`, "RANGE_INVALID", "duration.min"},
+		{`{"seed":{"type":"integer","min":1.5}}`, "RANGE_INVALID", "seed.min"},
+		{`{"seed":{"type":"integer","max":9007199254740992}}`, "RANGE_INVALID", "seed.max"},
+		{`{"seed":{"type":"integer","min":-9007199254740992}}`, "RANGE_INVALID", "seed.min"},
+		{`{"seed":{"type":"integer","default":9007199254740993}}`, "DEFAULT_INVALID", "seed.default"},
+		{`{"seed":{"type":"integer","enum":[9007199254740993]}}`, "ENUM_INVALID", "seed.enum"},
+	} {
+		d, issues := DecodeDelta([]byte(`{"params":` + tc.raw + `}`))
+		require.Empty(t, issues)
+		issues = ValidateDelta(tpl, d)
+		require.NotEmpty(t, issues, tc.raw)
+		assert.Equal(t, tc.code, issues[0].Code)
+		assert.Equal(t, "params."+tc.field, issues[0].Field)
+	}
+	d, issues := DecodeDelta([]byte(`{"params":{"seed":{"type":"integer","min":-9007199254740991,"max":9007199254740991,"enum":[-9007199254740991,9007199254740991],"default":9007199254740991}}}`))
+	require.Empty(t, issues)
+	eff, issues := Resolve(tpl, d)
+	require.Empty(t, issues)
+	assert.Equal(t, 9007199254740991.0, checkContractExample(t, eff)["seed"])
+	for _, typ := range []string{"number", "integer"} {
+		for _, n := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+			d := Delta{Params: map[string]ParamSpec{
+				"a": {Type: typ, Min: &n}, "b": {Type: typ, Max: &n},
+				"c": {Type: typ, Default: n}, "d": {Type: typ, Enum: []any{n}},
+			}}
+			issues := ValidateDelta(tpl, d)
+			require.Len(t, issues, 4)
+			assert.Equal(t, "RANGE_INVALID", issues[0].Code)
+			assert.Equal(t, "RANGE_INVALID", issues[1].Code)
+			assert.Equal(t, "DEFAULT_INVALID", issues[2].Code)
+			assert.Equal(t, "ENUM_INVALID", issues[3].Code)
+		}
+	}
 }

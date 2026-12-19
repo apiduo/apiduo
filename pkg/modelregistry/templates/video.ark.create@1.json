@@ -18,7 +18,7 @@
   "required": ["model", "content"],
   "params": {
     "model": {"type": "string", "note": "Model name from the catalog."},
-    "content": {"type": "array", "note": "Use [{\"type\":\"text\",\"text\":\"...\"}] and optional image_url parts with image_url.url and role."},
+    "content": {"type": "array", "item_type": "object", "note": "Use [{\"type\":\"text\",\"text\":\"...\"}] and optional image_url parts with image_url.url and role."},
     "ratio": {"type": "string", "note": "Video aspect ratio supported by this model."},
     "resolution": {"type": "string", "note": "Output resolution supported by this model."},
     "duration": {"type": "integer", "min": 1, "note": "Requested video length in whole seconds."},

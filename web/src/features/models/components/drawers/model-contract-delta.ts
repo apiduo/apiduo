@@ -1,19 +1,53 @@
-import type { ContractDelta, ContractTemplate } from '../../api-contracts'
+import type {
+  ContractDelta,
+  ContractParamSpec,
+  ContractTemplate,
+} from '../../api-contracts'
 
 const bounds = ['min', 'max', 'max_chars', 'max_items'] as const
+type ParamDelta = NonNullable<ContractDelta['params']>[string]
 
 export type ParamDraft = Partial<
-  Record<(typeof bounds)[number] | 'enum' | 'note', string>
-> & {
-  default?: string | unknown[]
-  required?: boolean
-}
+  Record<(typeof bounds)[number] | 'enum' | 'note' | 'default', string>
+> & { required?: boolean }
 
 export interface ContractDraft {
+  saved: ContractDelta
+  savedExtra: { text: string; params: Record<string, ParamDelta> }
   params: Record<string, ParamDraft>
   extra: string
   promptLimit: string
   async?: boolean
+}
+
+export function paramDraft(param: ParamDelta): ParamDraft {
+  const row: ParamDraft = {}
+  for (const key of bounds) {
+    if (param[key] != null) row[key] = String(param[key])
+  }
+  if (param.enum) {
+    const simple = param.enum.every(
+      (item) =>
+        typeof item === 'string' &&
+        item !== '' &&
+        item === item.trim() &&
+        !item.includes(',') &&
+        !item.startsWith('[') &&
+        !/[\r\n]/.test(item)
+    )
+    row.enum =
+      simple && param.enum.length
+        ? param.enum.join(', ')
+        : JSON.stringify(param.enum)
+  }
+  if (param.required != null) row.required = param.required
+  if (param.note != null) row.note = param.note
+  if (param.default != null) {
+    row.default = Array.isArray(param.default)
+      ? JSON.stringify(param.default)
+      : String(param.default)
+  }
+  return row
 }
 
 export function contractDraft(
@@ -21,93 +55,140 @@ export function contractDraft(
   delta?: ContractDelta | null
 ): ContractDraft {
   const params: ContractDraft['params'] = {}
-  const extra: ContractDelta['params'] = {}
+  const extra: Record<string, ParamDelta> = Object.create(null)
   for (const [name, saved] of Object.entries(delta?.params ?? {})) {
     if (name === 'model') continue
-    if (!Object.hasOwn(template.params, name)) {
-      extra[name] = saved
-      continue
-    }
-    const param: ParamDraft = {}
-    for (const key of bounds) {
-      if (saved[key] != null) param[key] = String(saved[key])
-    }
-    if (saved.enum) param.enum = saved.enum.join(', ')
-    if (saved.required) param.required = true
-    if (saved.note) param.note = saved.note
-    if (saved.default != null) {
-      param.default = Array.isArray(saved.default)
-        ? saved.default
-        : String(saved.default)
-    }
-    params[name] = param
+    if (Object.hasOwn(template.params, name)) params[name] = paramDraft(saved)
+    else extra[name] = saved
   }
+  const text = Object.keys(extra).length ? JSON.stringify(extra, null, 2) : ''
   return {
+    saved: delta ?? {},
+    savedExtra: { text, params: extra },
     params,
-    extra: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : '',
+    extra: text,
     promptLimit: String(delta?.limits?.max_prompt_chars ?? ''),
     async: delta?.async,
   }
 }
 
-type DraftResult =
-  | { delta: ContractDelta; error?: never }
-  | {
-      error: 'extra' | 'model' | 'boolean' | 'number'
-      field: string
-      delta?: never
+type DraftError = {
+  error: 'extra' | 'model' | 'boolean' | 'number' | 'array'
+  field: string
+  delta?: never
+}
+
+type DraftResult = { delta: ContractDelta; error?: never } | DraftError
+
+function parseArray(text: string): unknown[] | undefined {
+  try {
+    const values: unknown = JSON.parse(text)
+    return Array.isArray(values) ? values : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function paramDelta(
+  name: string,
+  spec: ContractParamSpec,
+  row: ParamDraft,
+  saved: ParamDelta = {}
+): { patch: ParamDelta } | DraftError {
+  // Compare each input with its original display text before parsing any edits.
+  const initial = paramDraft(saved)
+  const patch = { ...saved }
+  for (const key of bounds) {
+    if (row[key] === initial[key]) continue
+    const text = row[key]?.trim()
+    if (!text) {
+      delete patch[key]
+      continue
     }
+    const value = Number(text)
+    if (!Number.isFinite(value)) {
+      return { error: 'number', field: `${name}.${key}` }
+    }
+    patch[key] = value
+  }
+
+  if (row.enum !== initial.enum) {
+    const text = row.enum?.trim() ?? ''
+    const isJson = text.startsWith('[')
+    const values = isJson
+      ? parseArray(text)
+      : text
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+    if (!values) return { error: 'array', field: `${name}.enum` }
+    if (!isJson && !values.length) delete patch.enum
+    else {
+      patch.enum = values.map((value) => {
+        if (typeof value !== 'string') return value
+        return spec.enum?.find((item) => String(item) === value) ?? value
+      })
+    }
+  }
+
+  if (row.required === undefined) delete patch.required
+  else patch.required = row.required
+  if (row.note === undefined) delete patch.note
+  else patch.note = row.note
+
+  const value = row.default
+  if (value === initial.default) return { patch }
+  const field = `${name}.default`
+  if (value === undefined) {
+    delete patch.default
+  } else if (spec.type === 'array') {
+    const items = parseArray(value)
+    if (!items) return { error: 'array', field }
+    patch.default = items
+  } else if (spec.type === 'integer' || spec.type === 'number') {
+    const text = value.trim()
+    if (!text || !Number.isFinite(Number(text))) {
+      return { error: 'number', field }
+    }
+    patch.default = Number(text)
+  } else if (spec.type === 'boolean') {
+    if (value !== 'true' && value !== 'false') {
+      return { error: 'boolean', field }
+    }
+    patch.default = value === 'true'
+  } else {
+    patch.default = value
+  }
+  return { patch }
+}
 
 export function contractDelta(
   template: ContractTemplate,
   draft: ContractDraft
 ): DraftResult {
-  const params: NonNullable<ContractDelta['params']> = {}
+  const params: Record<string, ParamDelta> = {}
+  const { saved } = draft
   for (const [name, spec] of Object.entries(template.params)) {
     if (name === 'model' || !Object.hasOwn(draft.params, name)) continue
-    const row = draft.params[name]
-    const patch: Partial<typeof spec> = {}
-    for (const key of bounds) {
-      if (!row[key]) continue
-      const value = Number(row[key])
-      if (!Number.isFinite(value)) {
-        return { error: 'number', field: `${name}.${key}` }
-      }
-      patch[key] = value
+    const original = saved.params?.[name]
+    const result = paramDelta(name, spec, draft.params[name], original)
+    if ('error' in result) return result
+    const { patch } = result
+    if (template.required.includes(name) && original?.required === undefined) {
+      delete patch.required
     }
-    const values = row.enum
-      ?.split(',')
-      .map((value) => value.trim())
-      .filter(Boolean)
-    if (values?.length) {
-      patch.enum = values.map(
-        (value) => spec.enum?.find((item) => String(item) === value) ?? value
-      )
+    if (
+      Object.keys(patch).length ||
+      (original && !Object.keys(original).length)
+    ) {
+      params[name] = patch
     }
-    if (row.required && !template.required.includes(name)) patch.required = true
-    if (row.note) patch.note = row.note
-    const value = row.default
-    if (value != null && value !== '') {
-      const field = `${name}.default`
-      if (spec.type === 'integer' || spec.type === 'number') {
-        if (!String(value).trim() || !Number.isFinite(Number(value))) {
-          return { error: 'number', field }
-        }
-        patch.default = Number(value)
-      } else if (spec.type === 'boolean') {
-        if (value !== 'true' && value !== 'false') {
-          return { error: 'boolean', field }
-        }
-        patch.default = value === 'true'
-      } else {
-        patch.default = value
-      }
-    }
-    if (Object.keys(patch).length) params[name] = patch
   }
 
   let extra: unknown = {}
-  if (draft.extra.trim()) {
+  if (draft.extra === draft.savedExtra.text) {
+    extra = draft.savedExtra.params
+  } else if (draft.extra.trim()) {
     try {
       extra = JSON.parse(draft.extra)
     } catch {
@@ -127,9 +208,20 @@ export function contractDelta(
   }
   const delta: ContractDelta = {}
   const merged = { ...params, ...(extra as ContractDelta['params']) }
-  if (Object.keys(merged).length) delta.params = merged
-  if (draft.promptLimit) {
-    const limit = Number(draft.promptLimit)
+  if (
+    Object.keys(merged).length ||
+    (saved.params && !Object.keys(saved.params).length)
+  ) {
+    delta.params = merged
+  }
+  const promptLimit = draft.promptLimit.trim()
+  if (
+    saved.limits &&
+    promptLimit === String(saved.limits.max_prompt_chars ?? '')
+  ) {
+    delta.limits = saved.limits
+  } else if (promptLimit) {
+    const limit = Number(promptLimit)
     if (!Number.isFinite(limit)) {
       return { error: 'number', field: 'limits.max_prompt_chars' }
     }

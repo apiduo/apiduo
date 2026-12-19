@@ -5,11 +5,7 @@ func JSONSchema(eff Effective) map[string]any {
 	for name, p := range eff.Params {
 		prop := map[string]any{"type": p.Type}
 		if p.Type == "array" {
-			itemType := "string"
-			if eff.Operation == "video.ark.create" && name == "content" {
-				itemType = "object"
-			}
-			prop["items"] = map[string]any{"type": itemType}
+			prop["items"] = map[string]any{"type": p.arrayItemType()}
 		}
 		if p.Min != nil {
 			prop["minimum"] = *p.Min

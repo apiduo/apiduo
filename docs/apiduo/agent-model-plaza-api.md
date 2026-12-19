@@ -46,7 +46,7 @@ curl -s -X POST "$APIDUO_BASE/api/models/batch" \
   -d '{"ids":[7,8,9],"patch":{"kind":"tool"}}'
 ```
 
-返回的 `data` 包含 `updated`、`failed`、`dry_run`。**失败不清空其他行**，按 failed 重试即可。
+批量请求成功时，`data` 包含 `updated`、`failed`、`dry_run`。**逐项检查 `failed`**，根据错误重新查名或修正输入后再重试，已成功的行不受影响。
 
 `PUT /api/models/` 用于整体更新，没传的字段会被写成空值。PATCH 的 `tags` 接受逗号串或字符串数组，`endpoints` 接受 JSON 对象（例如 `{"openai":"/v1/chat/completions"}`）或其 JSON 字符串，不能传数组。
 
@@ -130,6 +130,8 @@ curl -fsS -H "Authorization: Bearer $APIDUO_PAT" "$APIDUO_BASE/api/models/scenes
 
 每个具体模型（`name_rule=0`）可保存一个带版本号的模板 ID 和差异 `delta`。读取按本模型、别名指向的主模型、端点推导的顺序选择。`data.contract` 只代表本模型的记录，继承时为 `null`，此时看 `template_source` 和 `inherited_from`。端点无匹配时也可显式选模板。只在需要固定模板或收紧参数时保存。`missing` 本身不影响调用。
 
+GET 和 preview 按 `model_name` 查找时会去掉首尾空白。仅当模型自己的 `endpoints` 为 `openai-video` 声明了含 `/contents/generations/tasks` 的路径（字符串或对象的 `path`）时，才会自动推导 `video.ark.create@1`。仅渠道支持、旧类型数组或 Sora 的 `/v1/videos` 均不足以推导。已核实支持方舟协议的具体模型仍可显式保存该模板。
+
 ```bash
 auth=(-H "Authorization: Bearer $APIDUO_PAT" -H 'Content-Type: application/json')
 contracts="$APIDUO_BASE/api/apiduo/model-contracts"
@@ -155,7 +157,9 @@ echo "$preview" | jq '.data | {valid,errors,effective,projections}'
 jq -e '.data.valid == true' <<<"$preview" >/dev/null || exit 1
 ```
 
-核实预览与模型实际能力一致后再保存。新建用版本 0，更新用刚才读取的版本。409 时重新读取，合并变更后再次预览。
+核实预览与模型实际能力一致后再保存。预览请求只接受 `model_id`、`model_name`、`template`、`delta`。PUT 只接受 `expected_revision`、`template`、`delta`，模型 ID 放在路径中。`params` 必须放在 `delta` 内。未知顶层字段、尾随 JSON 和解码错误均返回 HTTP 400，预览用 `DELTA_INVALID_JSON`，PUT 用 `INVALID_REQUEST`。
+
+首次新建和删除后重建都传 `expected_revision:0`，已有生效契约时传刚读到的版本。同一 `model_id` 的 `revision` 从 1 开始，更新或重建时在上次保存的版本上加一，不会因删除而回退。
 
 ```bash
 rev=$(jq -er '.data.contract.revision // 0' <<<"$current") || exit 1
@@ -163,16 +167,20 @@ payload=$(jq -c --argjson rev "$rev" 'del(.model_id) | .expected_revision = $rev
 curl -sS "${auth[@]}" -X PUT "$contracts/$id" -d "$payload" | jq .
 ```
 
-只有想撤销整条覆盖时才执行以下删除。重读并确认版本，删除后恢复继承或端点推导。省略 `expected_revision` 或传 0 会跳过版本校验。
+只有想撤销整条覆盖时才执行以下删除。重读并确认版本。DELETE 保留版本记录，删除后 `contract:null`，恢复继承或端点推导。模型存在但没有生效契约时重复删除仍成功。省略 `expected_revision` 或传 0 会跳过删除版本校验。
+
+PUT 或 DELETE 版本冲突时返回 HTTP 409 和 `MODEL_CONTRACT_CONFLICT`，不会改动已存契约。`current_revision` 是生效版本，无生效契约时为 0。例如版本 1 删除后重建为版本 2，继续用版本 1 更新或删除都会收到 `current_revision:2`。先重读、合并变更并再次预览。
 
 ```bash
 rev=$(curl -fsS "${auth[@]}" "$contracts?model_id=$id" | jq -er '.data.contract.revision | select(. > 0)') || exit 1
 curl -sS "${auth[@]}" -X DELETE "$contracts/$id?expected_revision=$rev" | jq .
 ```
 
-- `gaps` 只检查已启用、未删除的具体主模型，按 ID 升序返回 `missing` 或 `outdated`。`outdated` 条目的 `template_id` 与 `suggested_request.template` 指向该操作的最新版本，`suggested_request.delta` 是已保存差异，预览确认后带当前 `expected_revision` 覆盖保存即可升级。`template` 接受操作名或完整 ID（两者都按建议的目标模板匹配）。默认每页 50，范围 1–200。按 `total` 继续翻页。
-- `delta` 可省略或传 `null`、`{}`。枚举取非空子集，范围只能缩小，允许新增必填、默认值和备注。`model` 只读，扩展参数须带 `type`。价格和额度不进契约。[设计与逐项错误码](model-contracts.md)列出完整规则。
+- `gaps` 只检查契约，目录元数据缺项要另查 `GET /api/models/`。对已启用、未删除的具体主模型，按 ID 升序返回可推导但未保存的 `missing` 或已有新版的 `outdated`。`endpoint_types` 保留完整的端点列表。`outdated` 条目的 `template_id` 与 `suggested_request.template` 指向该操作的最新版本，`suggested_request.delta` 是已保存差异，预览确认后带当前 `expected_revision` 覆盖保存即可升级。`template` 接受操作名或完整 ID（两者都按建议的目标模板匹配）。默认每页 50，范围 1–200。按 `total` 继续翻页。
+- PUT 整体替换差异，省略 `delta`、传 `null` 或 `{}` 都会清空覆盖项。枚举取非空子集，范围只能缩小，允许新增必填、默认值和备注。扩展参数须带 `type`。所有模板都保留只读参数名 `model`，包括没有模型选择器的 `tools.search@1`，不能新增或覆盖。价格和额度不进契约。[设计与逐项错误码](model-contracts.md)列出完整规则。
 - `preview` 成功时 `data.projections` 包含 `json_schema`、`example` 和 `mcp_parameters`。有效性以 `data.valid` 为准。预览和读取都不提交上游请求。
+- 规范化后的 `delta` JSON 最多 32 KiB（32768 字节，`DELTA_TOO_LARGE`）。模板和扩展参数合并去重后最多 64 个（`PARAM_LIMIT_EXCEEDED`），每个参数最多 256 个枚举值（`ENUM_TOO_LARGE`）。超限时查看预览的 `data.errors[]`，PUT 会返回 HTTP 400 和 `MODEL_CONTRACT_INVALID`，原契约保持不变。
+- `GET /api/pricing` 的 `data[].operation_contracts[]` 用 `method` 和 `path` 给出当前模式的提交入口。图片同步用 `/v1/images/generations`，异步用 `/async/v1/images/generations`。支持异步的模板在两种模式下都会给出 `async_operation` 的提交路由和 `async_operation.poll` 的轮询路由。搜索和语音省略该字段。
 
 ### 按名称批量预演与创建
 
@@ -183,7 +191,23 @@ curl -sS "${auth[@]}" "$APIDUO_BASE/api/models/upsert" \
   -d '{"model_name":"demo-a","create_if_missing":true,"patch":{"status":1,"kind":"model","license":"closed"}}' | jq .
 ```
 
-批量可混传 `ids`、`model_names`，合并去重后最多 200 项。`dry_run:true` 的 `updated` 是通过校验的 ID，逐条验证后回滚，`failed` 保留错误和可用的 ID、名称。确认后将 `dry_run` 改为 `false` 再提交。upsert 按精确名称匹配，只有 `create_if_missing:true` 才会新建。新建沿用目录创建接口，想启用请显式传 `status:1`。检查 `data.action`（`created` 或 `updated`）和 `data.model`。
+批量和 upsert 都拒绝未知顶层字段和尾随 JSON。`dry_run` 只用于批量，`create_if_missing` 只用于 upsert。两者省略时默认为 `false`，传入时只接受 JSON 布尔值。`dryRun`、`null` 和字符串 `"true"` 等错误会返回 HTTP 200、`success:false`，不写入数据。upsert 的解码错误码为 `MODEL_UPSERT_INVALID`。
+
+批量可混传 `ids`、`model_names`，合并去重后最多 200 项，未匹配的名称也计入上限。ID 和名称指向同一行时保留名称校验。按名预演和写入都会在锁行后精确复核名称，已改名的行会跳过并报告原 ID 和请求名称。`dry_run:true` 的 `updated` 是通过校验的 ID，逐条验证后回滚。确认后将 `dry_run` 改为 `false` 再提交。
+
+`data.failed[]` 始终有 `id`、`model_name` 和 `error` 三个字段。查不到名称对应的 ID 时用 0，未知名称用空字符串。以下示例包含三种失败项。
+
+```json
+[
+  {"id":0,"model_name":"gone","error":"model not found"},
+  {"id":0,"model_name":"","error":"invalid model id"},
+  {"id":42,"model_name":"demo-a","error":"model name changed; look up the model again"}
+]
+```
+
+upsert 去掉 `model_name` 首尾空白后要求 1–128 个 Unicode 字符，超长返回 HTTP 200、`success:false` 和 `MODEL_UPSERT_INVALID`，不写库。查名和写入在同一事务中完成，名称区分大小写。只有 `create_if_missing:true` 才会新建，并发创建同名模型时后续请求更新已建行。新建时想启用请显式传 `status:1`。检查 `data.action`（`created` 或 `updated`）和 `data.model`。
+
+契约接口按 HTTP 400、404、409 区分请求错误、资源缺失和版本冲突。元数据 PATCH、batch、upsert 的请求级业务错误返回 HTTP 200 和 `success:false`。批量请求即使 `success:true` 也可能有单项失败。
 
 | HTTP | 机器码或字段 | 处理 |
 |---|---|---|

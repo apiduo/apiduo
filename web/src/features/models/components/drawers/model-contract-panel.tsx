@@ -63,6 +63,13 @@ function ContractSummary({ detail }: { detail: ContractView }) {
           })}
         </p>
       )}
+      {inherited_from && !contract && (
+        <p>
+          {t(
+            'Saving creates a local override for this alias and replaces the inherited contract.'
+          )}
+        </p>
+      )}
       {detail.outdated && (
         <Badge variant='warning'>{t('Template has a newer version')}</Badge>
       )}
@@ -76,6 +83,7 @@ type ContractAction =
 
 function ContractEditor(props: {
   modelId: number
+  readOnly: boolean
   detail: ContractView
   templates: ContractTemplate[]
   initial: ContractTemplate
@@ -114,9 +122,12 @@ function ContractEditor(props: {
           ? t('Operation contract saved')
           : t('Contract overrides reset')
       )
-      await queryClient.invalidateQueries({
-        queryKey: ['model-contract', modelId],
-      })
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ['model-contract', modelId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['pricing'] }),
+      ])
     },
   })
   const error = mutation.error as AxiosError<ContractError> | null
@@ -126,6 +137,7 @@ function ContractEditor(props: {
     failure?.code === 'MODEL_CONTRACT_INVALID' ? failure.errors : undefined
   const busy = props.fetching || mutation.isPending
   const blocked = busy || conflict
+  const disabled = blocked || props.readOnly
   let validation
   if (result.error === 'extra') {
     validation = t('Enter a JSON object with one object per extra parameter.')
@@ -141,6 +153,9 @@ function ContractEditor(props: {
   if (result.error === 'number') {
     validation = t('Enter a number for {{field}}.', { field: result.field })
   }
+  if (result.error === 'array') {
+    validation = t('Enter a JSON array for {{field}}.', { field: result.field })
+  }
 
   return (
     <>
@@ -148,7 +163,7 @@ function ContractEditor(props: {
       {/* form="" on the controls isolates Enter and native validation from the metadata form. */}
       <fieldset
         className='grid min-w-0 grid-cols-1 gap-3'
-        disabled={blocked}
+        disabled={disabled}
         aria-busy={busy}
       >
         <div className='grid gap-2'>
@@ -183,7 +198,8 @@ function ContractEditor(props: {
               ? contract.delta?.async
               : undefined
           }
-          disabled={blocked}
+          disabled={disabled}
+          invalidField={result.error ? result.field : undefined}
           invalidExtra={result.error === 'extra' || result.error === 'model'}
           onChange={(value) => {
             mutation.reset()
@@ -195,18 +211,20 @@ function ContractEditor(props: {
             {validation}
           </p>
         )}
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            type='button'
-            variant='secondary'
-            disabled={blocked || !result.delta}
-            onClick={() =>
-              result.delta &&
-              mutation.mutate({ action: 'preview', delta: result.delta })
-            }
-          >
-            {t('Preview')}
-          </Button>
+      </fieldset>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Button
+          type='button'
+          variant='secondary'
+          disabled={blocked || !result.delta}
+          onClick={() =>
+            result.delta &&
+            mutation.mutate({ action: 'preview', delta: result.delta })
+          }
+        >
+          {t('Preview')}
+        </Button>
+        {!props.readOnly && (
           <Button
             type='button'
             disabled={blocked || !result.delta}
@@ -217,19 +235,19 @@ function ContractEditor(props: {
           >
             {t('Save contract')}
           </Button>
-          {contract && (
-            <Button
-              type='button'
-              variant='outline'
-              disabled={blocked}
-              onClick={() => setConfirm(true)}
-            >
-              {t('Reset overrides')}
-            </Button>
-          )}
-          {busy && <LoadingState inline size='sm' />}
-        </div>
-      </fieldset>
+        )}
+        {!props.readOnly && contract && (
+          <Button
+            type='button'
+            variant='outline'
+            disabled={blocked}
+            onClick={() => setConfirm(true)}
+          >
+            {t('Reset overrides')}
+          </Button>
+        )}
+        {busy && <LoadingState inline size='sm' />}
+      </div>
       {conflict && (
         <Alert className='border-warning'>
           <AlertDescription className='flex flex-wrap items-center gap-2'>
@@ -257,7 +275,7 @@ function ContractEditor(props: {
       )}
       {mutation.data && <ModelContractPreview result={mutation.data} />}
       <ConfirmDialog
-        open={confirm}
+        open={confirm && !props.readOnly}
         onOpenChange={setConfirm}
         title={t('Reset overrides?')}
         desc={t(
@@ -266,7 +284,7 @@ function ContractEditor(props: {
         )}
         confirmText={t('Reset overrides')}
         destructive
-        disabled={blocked}
+        disabled={disabled}
         handleConfirm={() => {
           setConfirm(false)
           mutation.mutate({ action: 'reset' })
@@ -278,6 +296,7 @@ function ContractEditor(props: {
 
 export function ModelContractPanel({ model }: { model: Model }) {
   const { t } = useTranslation()
+  const readOnly = (model.name_rule ?? 0) !== 0
   const detail = useQuery({
     queryKey: ['model-contract', model.id],
     queryFn: () => getModelContract(model.id),
@@ -321,6 +340,7 @@ export function ModelContractPanel({ model }: { model: Model }) {
       <ContractEditor
         key={`${model.id}-${detail.dataUpdatedAt}`}
         modelId={model.id}
+        readOnly={readOnly}
         detail={detail.data}
         templates={templates.data}
         initial={initial}
@@ -333,7 +353,11 @@ export function ModelContractPanel({ model }: { model: Model }) {
     <SideDrawerSection className='min-w-0 gap-3'>
       <SideDrawerSectionHeader
         title={t('Operation contract')}
-        description={t('Save contract changes separately from model metadata.')}
+        description={
+          readOnly
+            ? t('Contracts are read-only for model matching rules.')
+            : t('Save contract changes separately from model metadata.')
+        }
       />
       {content}
     </SideDrawerSection>

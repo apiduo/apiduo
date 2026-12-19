@@ -1,7 +1,9 @@
 {
   "translation": {
     "Contract overrides reset": "Contract overrides reset",
+    "Contracts are read-only for model matching rules.": "Contracts are read-only for model matching rules.",
     "Could not load the operation contract.": "Could not load the operation contract.",
+    "Enter a JSON array for {{field}}.": "Enter a JSON array for {{field}}.",
     "Enter a JSON object with one object per extra parameter.": "Enter a JSON object with one object per extra parameter.",
     "Enter a number for {{field}}.": "Enter a number for {{field}}.",
     "Enter true or false for {{field}}.": "Enter true or false for {{field}}.",
@@ -22,6 +24,8 @@
     "Save contract": "Save contract",
     "Save contract changes separately from model metadata.": "Save contract changes separately from model metadata.",
     "Saved · revision {{revision}} · {{template}}": "Saved · revision {{revision}} · {{template}}",
+    "Saving creates a local override for this alias and replaces the inherited contract.": "Saving creates a local override for this alias and replaces the inherited contract.",
+    "Set empty": "Set empty",
     "Template has a newer version": "Template has a newer version",
     "The contract changed meanwhile (revision {{current_revision}}). Reload before saving.": "The contract changed meanwhile (revision {{current_revision}}). Reload before saving.",
     "The model parameter is read-only.": "The model parameter is read-only.",

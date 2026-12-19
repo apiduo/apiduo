@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
 )
 
 const contractURL = "/api/apiduo/model-contracts"
@@ -59,8 +60,56 @@ func contractRequest(t *testing.T, r http.Handler, method, path, body string, st
 	return result.Get("data")
 }
 
+var contractTestDatabases = []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}}
+
+// The 0.0.354 table predates deleted_at.
+type modelContractV354 struct {
+	Id        int    `gorm:"primaryKey"`
+	ModelId   int    `gorm:"not null;uniqueIndex:uk_apiduo_model_contract_model"`
+	ModelName string `gorm:"size:191;not null;default:''"`
+	Template  string `gorm:"size:64;not null;default:''"`
+	Delta     string `gorm:"type:text"`
+	Revision  int64  `gorm:"not null;default:1"`
+	CreatedAt int64  `gorm:"bigint"`
+	UpdatedAt int64  `gorm:"bigint"`
+}
+
+func (modelContractV354) TableName() string { return "apiduo_model_contracts" }
+
+func TestModelContractSchemaUpgrade(t *testing.T) {
+	for _, dialect := range contractTestDatabases {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env)
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			t.Cleanup(model.InvalidatePricingCache)
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &modelContractV354{}))
+			require.False(t, db.Migrator().HasColumn(&model.ModelContract{}, "deleted_at"))
+			m := model.Model{ModelName: "legacy", Status: 1}
+			require.NoError(t, m.Insert())
+			old := modelContractV354{ModelId: m.Id, ModelName: m.ModelName, Template: "images.generate@1", Delta: `{"params":{"n":{"max":4}}}`, Revision: 7, CreatedAt: 123, UpdatedAt: 456}
+			require.NoError(t, db.Create(&old).Error)
+			for range 2 {
+				require.NoError(t, model.EnsureModelContractSchema())
+				require.True(t, db.Migrator().HasIndex(&model.ModelContract{}, "uk_apiduo_model_contract_model"))
+				row, err := model.GetModelContract(m.Id)
+				require.NoError(t, err)
+				require.Equal(t, &model.ModelContract{Id: old.Id, ModelId: m.Id, ModelName: m.ModelName, Template: old.Template, Delta: old.Delta, Revision: 7, CreatedAt: 123, UpdatedAt: 456}, row)
+			}
+			require.Error(t, db.Create(&model.ModelContract{ModelId: m.Id}).Error)
+			require.NoError(t, model.DeleteModelContract(m.Id, 7))
+			require.NoError(t, model.EnsureModelContractSchema())
+			revived, err := model.SaveModelContract(m.Id, 0, old.Template, "{}")
+			require.NoError(t, err)
+			assert.Equal(t, old.Id, revived.Id)
+			assert.EqualValues(t, 8, revived.Revision)
+		})
+	}
+}
+
 func TestModelContractAuthoringAPI(t *testing.T) {
-	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+	for _, dialect := range contractTestDatabases {
 		t.Run(dialect.kind, func(t *testing.T) {
 			if dialect.env != "" && os.Getenv(dialect.env) == "" {
 				t.Skip("set " + dialect.env)
@@ -79,6 +128,8 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 				{ModelName: "hidden", Status: 0, Endpoints: ep},
 				{ModelName: "other", Status: 1},
 				{ModelName: "gone", Status: 1, Endpoints: ep},
+				{ModelName: "sora", Status: 1, Endpoints: `{"openai-video":"/v1/videos"}`},
+				{ModelName: "mixed", Status: 1, Endpoints: `{"openai-video":"/v1/videos","deepseek-tools-search":"/v1/tools/search"}`},
 			}
 			for i := range rows {
 				require.NoError(t, rows[i].Insert())
@@ -91,6 +142,13 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			assert.NotEmpty(t, templates.Get("templates.0.params.prompt.example").String())
 			guide := contractRequest(t, r, "GET", authoringURL+"/guide", "", 200, "")
 			assert.Len(t, guide.Get("workflow").Array(), 7)
+			assert.Equal(t, "Find missing or outdated contracts", guide.Get("workflow.2.action").String())
+			assert.Contains(t, guide.Get("rules").Raw, "checks only for missing or outdated contracts")
+			assert.Contains(t, guide.Get("rules").Raw, "Contract endpoints use HTTP 400")
+			assert.Contains(t, guide.Get("rules").Raw, "404 for unknown models or templates")
+			assert.Contains(t, guide.Get("rules").Raw, "409 for MODEL_CONTRACT_CONFLICT")
+			assert.Contains(t, guide.Get("rules").Raw, "Metadata PATCH, batch and upsert return HTTP 200 with success:false")
+			assert.Contains(t, guide.Get("rules").Raw, "model is reserved and read-only on every template")
 			assert.Equal(t, "POST /api/models/upsert", guide.Get("endpoints.upsert_metadata").String())
 			assert.Equal(t, "docs/apiduo/model-contracts.md", guide.Get("docs").String())
 			schema := contractRequest(t, r, "GET", "/api/models/schema", "", 200, "")
@@ -100,7 +158,7 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			assert.Contains(t, schema.Get("endpoints.batch").String(), "dry_run")
 			assert.Contains(t, schema.Get("endpoints.upsert").String(), "create_if_missing")
 			assert.Equal(t, "same as PATCH /api/models/:id", schema.Get("limits.upsert_patch").String())
-			v := contractRequest(t, r, "GET", contractURL+"?model_name=demo%2Fa", "", 200, "")
+			v := contractRequest(t, r, "GET", contractURL+"?model_name=%20demo%2Fa%20", "", 200, "")
 			assert.Equal(t, "null", v.Get("contract").Raw)
 			assert.Equal(t, "template", v.Get("template_source").String())
 			assert.Equal(t, "images.generate@1", v.Get("template_id").String())
@@ -115,9 +173,15 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 
 			gaps := authoringURL + "/gaps"
 			missing := contractRequest(t, r, "GET", gaps+"?limit=1&offset=1", "", 200, "")
-			assert.EqualValues(t, 2, missing.Get("total").Int())
+			assert.EqualValues(t, 3, missing.Get("total").Int())
 			assert.EqualValues(t, 1, missing.Get("offset").Int())
 			assert.Equal(t, "demo-b", missing.Get("items.0.model_name").String())
+			video := contractRequest(t, r, "GET", gaps+"?template=video.ark.create", "", 200, "")
+			assert.EqualValues(t, 1, video.Get("total").Int())
+			assert.Equal(t, "demo-b", video.Get("items.0.model_name").String())
+			search := contractRequest(t, r, "GET", gaps+"?template=tools.search", "", 200, "")
+			assert.Equal(t, "mixed", search.Get("items.0.model_name").String())
+			assert.JSONEq(t, `["deepseek-tools-search","openai-video"]`, search.Get("items.0.endpoint_types").Raw)
 			for _, filter := range []string{"images.generate", "images.generate@1"} {
 				data := contractRequest(t, r, "GET", gaps+"?template="+filter, "", 200, "")
 				assert.EqualValues(t, 1, data.Get("total").Int())
@@ -130,7 +194,7 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			const invalid = `{"params":{"prompt":{"required":false}}}`
 			const delta = `{"params":{"n":{"max":4}},"async":false}`
 			preview := contractURL + "/preview"
-			const body = `{"model_name":"demo/a","template":"images.generate@1","delta":`
+			const body = `{"model_name":" demo/a ","template":"images.generate@1","delta":`
 			bad := contractRequest(t, r, "POST", preview, body+invalid+"}", 200, "")
 			assert.Equal(t, "false", bad.Get("valid").Raw)
 			assert.Equal(t, "REQUIRED_NOT_LOOSENABLE", bad.Get("errors.0.code").String())
@@ -159,6 +223,8 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 				{"GET", contractURL, "", 400, "MODEL_ID_REQUIRED"},
 				{"GET", contractURL + "?model_name=gone", "", 404, "MODEL_NOT_FOUND"},
 				{"POST", preview, "{", 400, "DELTA_INVALID_JSON"},
+				{"POST", preview, `{"model_name":"demo/a","template":"images.generate@1","params":{"n":{"max":4}}}`, 400, "DELTA_INVALID_JSON"},
+				{"POST", preview, body + delta + "}{}", 400, "DELTA_INVALID_JSON"},
 				{"POST", preview, body + `{"params":1}}`, 400, "DELTA_INVALID_JSON"},
 				{"POST", preview, `{"model_id":` + id + `,"template":"x"}`, 404, "TEMPLATE_NOT_FOUND"},
 				{"POST", preview, `{"model_id":9999,"template":"images.generate@1"}`, 404, "MODEL_NOT_FOUND"},
@@ -182,8 +248,12 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			require.NoError(t, channel.UpdateAbilities(db))
 			created := contractRequest(t, r, "PUT", path, put+delta+"}", 200, "")
 			assert.EqualValues(t, 1, created.Get("contract.revision").Int())
+			assert.False(t, created.Get("contract.deleted_at").Exists())
 			assert.JSONEq(t, delta, created.Get("contract.delta").Raw)
 			assert.JSONEq(t, valid.Get("effective").Raw, created.Get("effective").Raw)
+			for _, suffix := range []string{`,"params":{"n":{"max":2}}}`, `,"model_id":` + id + `}`, `,"model_name":"demo/a"}`, `}{}`} {
+				contractRequest(t, r, "PUT", path, `{"expected_revision":1,"template":"images.generate@1"`+suffix, 400, "INVALID_REQUEST")
+			}
 			prices := contractRequest(t, r, "GET", "/api/pricing", "", 200, "")
 			require.Len(t, prices.Array(), 2)
 			for _, entry := range prices.Array() {
@@ -192,6 +262,8 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 				assert.Equal(t, map[string]string{"demo/a": "contract", "alias": "alias"}[name], projected.Get("source").String())
 				assert.Equal(t, name, projected.Get("example.model").String())
 				assert.Equal(t, "4", projected.Get("params.n.max").Raw)
+				assert.Equal(t, "/v1/images/generations", projected.Get("path").String())
+				assert.Equal(t, "/async/v1/images/generations/{id}", projected.Get("async_operation.poll.path").String())
 				assert.False(t, projected.Get("delta").Exists())
 			}
 			require.NoError(t, model.EnsureModelContractSchema())
@@ -204,26 +276,119 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			assert.Equal(t, "alias", alias.Get("example.model").String())
 			current := contractRequest(t, r, "GET", gaps+"?template=images.generate", "", 200, "")
 			assert.Equal(t, "[]", current.Get("items").Raw)
-			updated := contractRequest(t, r, "PUT", path, `{"expected_revision":1,"template":"images.generate@1","delta":null}`, 200, "")
-			assert.Equal(t, "2", updated.Get("contract.revision").Raw)
-			assert.Equal(t, "{}", updated.Get("contract.delta").Raw)
-			for _, method := range []string{"PUT", "DELETE"} {
-				conflict := contractRequest(t, r, method, path+"?expected_revision=1", put+"{}}", 409, "MODEL_CONTRACT_CONFLICT")
-				assert.Equal(t, "2", conflict.Get("current_revision").Raw)
-			}
-			deleted := contractRequest(t, r, "DELETE", path+"?expected_revision=2", "", 200, "")
-			assert.JSONEq(t, `{"deleted":true}`, deleted.Raw)
-			contractRequest(t, r, "DELETE", path, "", 200, "")
+			t.Run("Recreate", func(t *testing.T) { testModelContractRecreate(t, r, id) })
+			t.Run("Limits", func(t *testing.T) { testModelContractLimits(t, r, rows[5].Id) })
 			t.Run("UpsertBatch", func(t *testing.T) { testModelUpsertBatch(t, r, rows[0].Id) })
 		})
 	}
+}
+
+func testModelContractRecreate(t *testing.T, r *gin.Engine, id string) {
+	t.Helper()
+	path := contractURL + "/" + id
+	read := contractURL + "?model_id=" + id
+	first := contractRequest(t, r, "GET", read, "", 200, "")
+	require.Equal(t, "1", first.Get("contract.revision").Raw)
+	deleted := contractRequest(t, r, "DELETE", path+"?expected_revision=1", "", 200, "")
+	assert.JSONEq(t, `{"deleted":true}`, deleted.Raw)
+	empty := contractRequest(t, r, "GET", read, "", 200, "")
+	assert.Equal(t, "null", empty.Get("contract").Raw)
+	assert.Equal(t, "template", empty.Get("template_source").String())
+	const stale = `{"expected_revision":1,"template":"images.generate@1","delta":{}}`
+	conflict := contractRequest(t, r, "PUT", path, stale, 409, "MODEL_CONTRACT_CONFLICT")
+	assert.Equal(t, "0", conflict.Get("current_revision").Raw)
+	const delta = `{"params":{"voice":{"enum":["nova"]}}}`
+	second := contractRequest(t, r, "PUT", path, `{"expected_revision":0,"template":"audio.speech@1","delta":`+delta+`}`, 200, "")
+	require.Equal(t, "2", second.Get("contract.revision").Raw)
+	assert.Equal(t, "audio.speech@1", second.Get("contract.template").String())
+	assert.JSONEq(t, delta, second.Get("contract.delta").Raw)
+	for _, tc := range []struct{ method, url, body string }{
+		{"PUT", path, stale},
+		{"DELETE", path + "?expected_revision=1", ""},
+		{"PUT", path, `{"expected_revision":0,"template":"images.generate@1"}`},
+	} {
+		conflict := contractRequest(t, r, tc.method, tc.url, tc.body, 409, "MODEL_CONTRACT_CONFLICT")
+		assert.Equal(t, "2", conflict.Get("current_revision").Raw)
+		unchanged := contractRequest(t, r, "GET", read, "", 200, "")
+		assert.JSONEq(t, second.Get("contract").Raw, unchanged.Get("contract").Raw)
+	}
+	for _, suffix := range []string{"?expected_revision=2", "?expected_revision=2", ""} {
+		contractRequest(t, r, "DELETE", path+suffix, "", 200, "")
+	}
+	third := contractRequest(t, r, "PUT", path, `{"expected_revision":0,"template":"images.generate@1"}`, 200, "")
+	assert.Equal(t, "3", third.Get("contract.revision").Raw)
+	assert.Equal(t, "{}", third.Get("contract.delta").Raw)
+	for i, emptyDelta := range []string{"null", "{}"} {
+		body := fmt.Sprintf(`{"expected_revision":%d,"template":"images.generate@1","delta":%s}`, 3+i, emptyDelta)
+		updated := contractRequest(t, r, "PUT", path, body, 200, "")
+		assert.EqualValues(t, 4+i, updated.Get("contract.revision").Int())
+		assert.Equal(t, "{}", updated.Get("contract.delta").Raw)
+	}
+	contractRequest(t, r, "DELETE", path, "", 200, "")
+}
+
+func testModelContractLimits(t *testing.T, r *gin.Engine, id int) {
+	t.Helper()
+	path := contractURL + "/" + strconv.Itoa(id)
+	const put = `{"expected_revision":1,"template":"images.generate@1","delta":`
+	preview := fmt.Sprintf(`{"model_id":%d,"template":"images.generate@1","delta":`, id)
+	large := strings.Repeat("a", 31*1024)
+	created := contractRequest(t, r, "PUT", path, `{"expected_revision":0,"template":"images.generate@1","delta":{`+
+		strings.Repeat(" ", 2048)+`"params":{"size":{"default":"`+large+`"}}}}`, 200, "")
+	require.Equal(t, large, created.Get("contract.delta.params.size.default").String())
+	params := make(map[string]modelregistry.ParamSpec)
+	for i := range 65 {
+		params["extra"+strconv.Itoa(i)] = modelregistry.ParamSpec{Type: "string"}
+	}
+	values := make([]any, 257)
+	for i := range values {
+		values[i] = strconv.Itoa(i)
+	}
+	for _, tc := range []struct {
+		code   string
+		params map[string]modelregistry.ParamSpec
+	}{
+		{"DELTA_TOO_LARGE", map[string]modelregistry.ParamSpec{"size": {Default: strings.Repeat("x", 40*1024)}}},
+		{"PARAM_LIMIT_EXCEEDED", params},
+		{"ENUM_TOO_LARGE", map[string]modelregistry.ParamSpec{"size": {Enum: values}}},
+	} {
+		raw, err := common.Marshal(modelregistry.Delta{Params: tc.params})
+		require.NoError(t, err)
+		bad := contractRequest(t, r, "POST", contractURL+"/preview", preview+string(raw)+"}", 200, "")
+		assert.Equal(t, "false", bad.Get("valid").Raw)
+		assert.Equal(t, tc.code, bad.Get("errors.0.code").String())
+		assert.NotEmpty(t, bad.Get("errors.0.hint").String())
+		rejected := contractRequest(t, r, "PUT", path, put+string(raw)+"}", 400, "MODEL_CONTRACT_INVALID")
+		assert.JSONEq(t, bad.Get("errors").Raw, rejected.Get("errors").Raw)
+	}
+	stored := contractRequest(t, r, "GET", contractURL+"?model_id="+strconv.Itoa(id), "", 200, "")
+	assert.JSONEq(t, created.Get("contract").Raw, stored.Get("contract").Raw)
 }
 
 func testModelUpsertBatch(t *testing.T, r *gin.Engine, id int) {
 	t.Helper()
 	const upsert = "/api/models/upsert"
 	const batch = "/api/models/batch"
+	for _, body := range []string{
+		`{"model_name":"x","patch":{"kind":"tool"},"dry_run":true}`,
+		`{"model_name":"x","patch":{"kind":"tool"},"create_if_missing":true,"dry_run":true}`,
+		`{"model_name":"x","patch":{"kind":"tool"},"create_if_missing":null}`,
+		`{"model_name":"x","patch":{"kind":"tool"},"create_if_missing":"true"}`,
+		`{"model_name":"x","patch":{"kind":"tool"},"create_if_missing":true}{}`,
+	} {
+		contractRequest(t, r, "POST", upsert, body, 200, "MODEL_UPSERT_INVALID")
+		_, err := model.GetModelByName("x")
+		require.ErrorIs(t, err, model.ErrModelContractModelNotFound)
+	}
 	contractRequest(t, r, "POST", upsert, `{"model_name":"missing","patch":{"kind":"tool"}}`, 200, "MODEL_NOT_FOUND")
+	maxName := strings.Repeat("字", 128)
+	tooLong := contractRequest(t, r, "POST", upsert, `{"model_name":" `+maxName+`字 ","create_if_missing":true,"patch":{"kind":"tool"}}`, 200, "MODEL_UPSERT_INVALID")
+	assert.Contains(t, tooLong.Get("message").String(), "128")
+	_, err := model.GetModelByName(maxName + "字")
+	require.ErrorIs(t, err, model.ErrModelContractModelNotFound)
+	boundary := contractRequest(t, r, "POST", upsert, `{"model_name":" `+maxName+` ","create_if_missing":true,"patch":{"kind":"tool"}}`, 200, "")
+	assert.Equal(t, "created", boundary.Get("action").String())
+	assert.Equal(t, maxName, boundary.Get("model.model_name").String())
 	for _, body := range []string{`{}`, `{"model_name":"x","create_if_missing":true,"patch":{"id":1}}`, `{"model_name":"x","create_if_missing":true,"patch":{"vendor_id":999}}`, `{"model_name":"demo/a","patch":{"license":"bad"}}`} {
 		contractRequest(t, r, "POST", upsert, body, 200, "MODEL_UPSERT_INVALID")
 	}
@@ -232,17 +397,36 @@ func testModelUpsertBatch(t *testing.T, r *gin.Engine, id int) {
 	assert.Equal(t, "created", created.Get("action").String())
 	assert.Equal(t, "a,b", created.Get("model.tags").String())
 	assert.True(t, created.Get("model.has_metadata").Bool())
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		contractRequest(t, r, "POST", upsert, `{"model_name":"NEW","patch":{"description":"changed"}}`, 200, "MODEL_NOT_FOUND")
+		duplicate := contractRequest(t, r, "POST", upsert, `{"model_name":"NEW","create_if_missing":true,"patch":{"description":"changed"}}`, 200, "MODEL_UPSERT_INVALID")
+		assert.Equal(t, "Model name already exists", duplicate.Get("message").String())
+	}
 	updated := contractRequest(t, r, "POST", upsert, `{"model_name":"new","patch":{"kind":"tool"}}`, 200, "")
 	assert.Equal(t, "updated", updated.Get("action").String())
 	assert.Equal(t, "keep", updated.Get("model.description").String())
 	assert.Equal(t, "tool", updated.Get("model.kind").String())
 	var tasksBefore, tasksAfter int64
 	require.NoError(t, model.DB.Model(&model.SystemTask{}).Count(&tasksBefore).Error)
+	for _, control := range []string{`"dryRun":true}`, `"dry_run":null}`, `"dry_run":"true"}`, `"dry_run":1}`, `"dry_run":false}{}`} {
+		body := `{"model_names":["new"],"patch":{"license":"open"},` + control
+		req := httptest.NewRequest("POST", batch, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, "false", gjson.Get(w.Body.String(), "success").Raw, body)
+		row, err := model.GetModelByName("new")
+		require.NoError(t, err)
+		require.Empty(t, row.License)
+	}
 	raw := fmt.Sprintf(`{"ids":[%d,%d],"model_names":["new","demo/a","new","gone"],"patch":{"license":"open"},"dry_run":true}`, id, id)
 	dry := contractRequest(t, r, "POST", batch, raw, 200, "")
 	assert.True(t, dry.Get("dry_run").Bool())
 	assert.JSONEq(t, fmt.Sprintf("[%d,%d]", id, created.Get("model.id").Int()), dry.Get("updated").Raw)
-	assert.JSONEq(t, `[{"model_name":"gone","error":"model not found"}]`, dry.Get("failed").Raw)
+	assert.JSONEq(t, `[{"id":0,"model_name":"gone","error":"model not found"}]`, dry.Get("failed").Raw)
+	invalidIDs := contractRequest(t, r, "POST", batch, `{"ids":[0,-3],"model_names":[""],"patch":{"kind":"tool"}}`, 200, "")
+	assert.JSONEq(t, `[{"id":0,"model_name":"","error":"model not found"},{"id":0,"model_name":"","error":"invalid model id"},{"id":-3,"model_name":"","error":"invalid model id"}]`, invalidIDs.Get("failed").Raw)
 	invalid := contractRequest(t, r, "POST", batch, `{"model_names":["new"],"patch":{"alias_of":"new"},"dry_run":true}`, 200, "")
 	assert.Equal(t, "new", invalid.Get("failed.0.model_name").String())
 	assert.NotEmpty(t, invalid.Get("failed.0.error").String())
@@ -275,6 +459,32 @@ func testModelUpsertBatch(t *testing.T, r *gin.Engine, id int) {
 	row, err = model.GetModelByName("demo/a")
 	require.NoError(t, err)
 	assert.Equal(t, "open", row.License)
+
+	for _, dryRun := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rename_dry_run_%t", dryRun), func(t *testing.T) {
+			name := fmt.Sprintf("before-%t", dryRun)
+			m := model.Model{ModelName: name, Description: "keep"}
+			require.NoError(t, m.Insert())
+			// Rename after the batch lookup has materialized its results, before the per-ID lock.
+			const callback = "test:rename_batch_target"
+			queries := model.DB.Callback().Query()
+			require.NoError(t, queries.After("gorm:query").Register(callback, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Dest.(*[]model.Model); !ok || m.ModelName != name {
+					return
+				}
+				m.ModelName = name + "-renamed"
+				require.NoError(t, m.Update())
+			}))
+			t.Cleanup(func() { require.NoError(t, queries.Remove(callback)) })
+			body := fmt.Sprintf(`{"ids":[%d],"model_names":[%q],"dry_run":%t,"patch":{"description":"changed"}}`, m.Id, name, dryRun)
+			response := contractRequest(t, r, "POST", batch, body, 200, "")
+			assert.JSONEq(t, "[]", response.Get("updated").Raw)
+			assert.JSONEq(t, fmt.Sprintf(`[{"id":%d,"model_name":%q,"error":"model name changed; look up the model again"}]`, m.Id, name), response.Get("failed").Raw)
+			saved, err := model.GetModelByName(name + "-renamed")
+			require.NoError(t, err)
+			assert.Equal(t, "keep", saved.Description)
+		})
+	}
 }
 
 func TestModelContractAccessToken(t *testing.T) {
@@ -290,7 +500,6 @@ func TestModelContractAccessToken(t *testing.T) {
 	m := model.Model{ModelName: "probe"}
 	require.NoError(t, m.Insert())
 	path := contractURL + "/" + strconv.Itoa(m.Id)
-	body := `{"model_name":"probe","template":"images.generate@1","expected_revision":0}`
 	for _, tc := range []struct {
 		token, method, path string
 		status              int
@@ -301,6 +510,10 @@ func TestModelContractAccessToken(t *testing.T) {
 		{read, "POST", "/api/models/upsert", 403},
 		{write, "PUT", path, 200},
 	} {
+		body := `{"template":"images.generate@1","expected_revision":0}`
+		if tc.path == contractURL+"/preview" {
+			body = `{"model_name":"probe","template":"images.generate@1"}`
+		}
 		resp := accessTokenRequest(r, tc.method, tc.path, tc.token, "", body)
 		assert.Equal(t, tc.status, resp.Code, resp.Body.String())
 		if tc.status == 403 {

@@ -268,12 +268,13 @@ func registerApiduoModelCatalog(g *gin.RouterGroup) {
 }
 
 func registerApiduoModelContract(g *gin.RouterGroup) {
-	if err := model.EnsureModelContractSchema(); err != nil {
-		common.SysError(common.LogText("model contract migration failed: %v", err))
-	} else {
-		// main warms pricing before routes are registered, so the first
-		// snapshot cannot see contracts yet; republish once after migrating.
-		model.RefreshPricing()
+	if common.IsMasterNode {
+		if err := model.EnsureModelContractSchema(); err != nil {
+			common.SysError(common.LogText("model contract migration failed: %v", err))
+		} else {
+			// Pricing warms up before route registration, so republish after migration.
+			model.RefreshPricing()
+		}
 	}
 	group := g.Group("/apiduo/model-contracts", middleware.DisableCache(), middleware.AdminAuth())
 	group.GET("/templates", controller.GetModelContractTemplates)

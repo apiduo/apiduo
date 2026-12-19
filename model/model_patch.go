@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -49,24 +50,34 @@ func PatchFieldNames() []string {
 
 // Patch merges against the locked row, even when the caller holds an old snapshot.
 func (mi *Model) Patch(patch map[string]any) error {
-	return mi.patch(patch, false)
+	return mi.patch(nil, patch, false)
 }
 
-var ErrPatchDryRun = errors.New("patch dry run")
+func (mi *Model) PatchNamed(expectedName string, patch map[string]any) error {
+	return mi.patch(&expectedName, patch, false)
+}
+
+var (
+	ErrPatchDryRun      = errors.New("patch dry run")
+	ErrModelNameChanged = errors.New("model name changed; look up the model again")
+)
 
 func (mi *Model) ValidatePatch(patch map[string]any) error {
-	err := mi.patch(patch, true)
-	if errors.Is(err, ErrPatchDryRun) {
-		return nil
-	}
-	return err
+	return mi.patch(nil, patch, true)
 }
 
-func (mi *Model) patch(patch map[string]any, dryRun bool) error {
-	return metadataTransaction(func(tx *gorm.DB) error {
+func (mi *Model) ValidatePatchNamed(expectedName string, patch map[string]any) error {
+	return mi.patch(&expectedName, patch, true)
+}
+
+func (mi *Model) patch(expectedName *string, patch map[string]any, dryRun bool) error {
+	err := metadataTransaction(func(tx *gorm.DB) error {
 		var current Model
 		if err := lockForUpdate(tx).Where("id = ?", mi.Id).First(&current).Error; err != nil {
 			return err
+		}
+		if expectedName != nil && current.ModelName != *expectedName {
+			return ErrModelNameChanged
 		}
 		*mi = current
 		if err := mi.ApplyPatch(patch); err != nil {
@@ -80,6 +91,73 @@ func (mi *Model) patch(patch map[string]any, dryRun bool) error {
 		}
 		return nil
 	})
+	if dryRun && errors.Is(err, ErrPatchDryRun) {
+		return nil
+	}
+	return err
+}
+
+func UpsertModelMetaByName(name string, patch map[string]any, createIfMissing bool) (*Model, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, "", errors.New("Model name cannot be empty")
+	}
+	if utf8.RuneCountInString(name) > 128 {
+		return nil, "", errors.New("Model name must not exceed 128 characters")
+	}
+
+	var m *Model
+	var action string
+	err := metadataTransaction(func(tx *gorm.DB) error {
+		current, err := getModelByName(lockForUpdate(tx), name)
+		switch {
+		case err == nil:
+			m, action = current, "updated"
+		case createIfMissing && errors.Is(err, ErrModelContractModelNotFound):
+			m, action = &Model{ModelName: name}, "created"
+		default:
+			return err
+		}
+		if err := m.ApplyPatch(patch); err != nil {
+			return err
+		}
+		if current != nil {
+			return updateModelTx(tx, m, name)
+		}
+		return insertModelMetaTx(tx, m)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return m, action, nil
+}
+
+// Match Model.Insert without re-entering metadataTransaction while holding its lock.
+func insertModelMetaTx(tx *gorm.DB, m *Model) error {
+	m.AliasOf = strings.TrimSpace(m.AliasOf)
+	if err := validateCatalogFields(m); err != nil {
+		return err
+	}
+	if err := ValidateMetadataValues(MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule, SyncOfficial: m.SyncOfficial}); err != nil {
+		return err
+	}
+	if err := m.validateUniqueName(tx); err != nil {
+		return err
+	}
+	if err := validateModelVendor(tx, m.VendorID); err != nil {
+		return err
+	}
+	if err := validateModelAlias(tx, m); err != nil {
+		return err
+	}
+	now := common.GetTimestamp()
+	m.CreatedTime, m.UpdatedTime = now, now
+	status, syncOfficial := m.Status, m.SyncOfficial
+	if err := tx.Create(m).Error; err != nil {
+		return err
+	}
+	m.Status, m.SyncOfficial = status, syncOfficial
+	return tx.Model(&Model{}).Where("id = ?", m.Id).Updates(map[string]any{"status": status, "sync_official": syncOfficial}).Error
 }
 
 // ApplyPatch merges a partial update into the row in memory.

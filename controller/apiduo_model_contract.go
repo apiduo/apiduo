@@ -46,6 +46,7 @@ func contractModelID(c *gin.Context, id int, name string) int {
 	if id > 0 {
 		return id
 	}
+	name = strings.TrimSpace(name)
 	if name == "" || id < 0 {
 		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Provide model_id or model_name"), gin.H{"code": "MODEL_ID_REQUIRED"})
 		return 0
@@ -80,17 +81,14 @@ func respondModelContract(c *gin.Context, id int) {
 	common.ApiSuccess(c, v)
 }
 
-type modelContractRequest struct {
-	ModelID          int               `json:"model_id"`
-	ModelName        string            `json:"model_name"`
-	Template         string            `json:"template"`
-	Delta            common.RawMessage `json:"delta"`
-	ExpectedRevision *int64            `json:"expected_revision"`
-}
-
 func PreviewModelContract(c *gin.Context) {
-	var req modelContractRequest
-	if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil {
+	var req struct {
+		ModelID   int               `json:"model_id"`
+		ModelName string            `json:"model_name"`
+		Template  string            `json:"template"`
+		Delta     common.RawMessage `json:"delta"`
+	}
+	if err := common.DecodeJsonStrict(c.Request.Body, &req); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Invalid JSON request"), gin.H{"code": "DELTA_INVALID_JSON"})
 		return
 	}
@@ -121,8 +119,12 @@ func PreviewModelContract(c *gin.Context) {
 
 func PutModelContract(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("modelId"))
-	var req modelContractRequest
-	if err != nil || id <= 0 || common.DecodeJsonBody(c.Request.Body, &req) != nil || req.ExpectedRevision == nil || *req.ExpectedRevision < 0 {
+	var req struct {
+		ExpectedRevision *int64            `json:"expected_revision"`
+		Template         string            `json:"template"`
+		Delta            common.RawMessage `json:"delta"`
+	}
+	if err != nil || id <= 0 || common.DecodeJsonStrict(c.Request.Body, &req) != nil || req.ExpectedRevision == nil || *req.ExpectedRevision < 0 {
 		contractBadRequest(c)
 		return
 	}
@@ -173,11 +175,11 @@ func GetModelAuthoringGaps(c *gin.Context) {
 	items := make([]gin.H, 0, limit)
 	for i := range models {
 		m := &models[i]
-		endpoints := m.ContractEndpointTypes(model.GetModelSupportEndpointTypes(m.ModelName))
 		row, found := contracts[m.Id]
 		if found && !row.Outdated() {
 			continue
 		}
+		endpoints := m.ContractEndpointTypes(model.GetModelSupportEndpointTypes(m.ModelName))
 		// An outdated contract suggests the latest version of the operation it
 		// pins, so the agent keeps the stored delta and only bumps the template.
 		var tpl modelregistry.Template
@@ -193,7 +195,7 @@ func GetModelAuthoringGaps(c *gin.Context) {
 		}
 		if tpl.ID == "" {
 			var ok bool
-			tpl, ok = modelregistry.DeriveTemplate(endpoints)
+			tpl, ok = modelregistry.DeriveTemplate(m.ContractDerivationTypes(endpoints))
 			if !ok {
 				continue
 			}
@@ -222,7 +224,7 @@ func modelAuthoringWorkflow() []gin.H {
 	return []gin.H{
 		{"step": 1, "action": "Read the field schema and enums", "request": `GET /api/models/schema`},
 		{"step": 2, "action": "List templates", "request": `GET /api/apiduo/model-contracts/templates`},
-		{"step": 3, "action": "Find models missing a contract or metadata", "request": `GET /api/apiduo/model-authoring/gaps?limit=20`},
+		{"step": 3, "action": "Find missing or outdated contracts", "request": `GET /api/apiduo/model-authoring/gaps?limit=20`},
 		{"step": 4, "action": "Read the current contract", "request": `GET /api/apiduo/model-contracts?model_id=<id>`},
 		{"step": 5, "action": "Dry-run the delta", "request": `POST /api/apiduo/model-contracts/preview`},
 		{"step": 6, "action": "Save with the revision you read", "request": `PUT /api/apiduo/model-contracts/<id> {"expected_revision":N,"template":"images.generate@1","delta":{...}}`},
@@ -247,10 +249,12 @@ func GetModelAuthoringGuide(c *gin.Context) {
 		},
 		"rules": []string{
 			"A delta only narrows the template: enum subset, tighter min/max/max_items/max_chars, optional to required, default and note.",
-			"To add a model-specific parameter that the template does not declare, include its type on the param.",
+			"Include type for every extension parameter. The name model is reserved and read-only on every template, including templates without a model selector.",
 			"Contracts bind concrete models (name_rule=0); aliases inherit the primary model's contract unless they store their own.",
 			"Never put pricing into a contract; pricing stays in the existing model pricing endpoints.",
-			"New endpoints answer with real HTTP status codes: 400 invalid, 404 unknown model or template, 409 MODEL_CONTRACT_CONFLICT with current_revision.",
+			"The gaps endpoint checks only for missing or outdated contracts. Read catalog metadata separately.",
+			"Contract endpoints use HTTP 400 for invalid requests, 404 for unknown models or templates and 409 for MODEL_CONTRACT_CONFLICT with current_revision. Check data.valid on HTTP 200 previews.",
+			"Metadata PATCH, batch and upsert return HTTP 200 with success:false for business errors. Check data.failed for individual batch failures.",
 			"PAT scopes: model:read for reads and preview; model:write for saving or deleting contracts, batch metadata and upsert.",
 		},
 		"docs": "docs/apiduo/model-contracts.md",
@@ -265,33 +269,17 @@ func UpsertModelMeta(c *gin.Context) {
 	var req struct {
 		ModelName       string         `json:"model_name"`
 		Patch           map[string]any `json:"patch"`
-		CreateIfMissing bool           `json:"create_if_missing"`
+		CreateIfMissing strictBool     `json:"create_if_missing"`
 	}
 	invalid := gin.H{"code": "MODEL_UPSERT_INVALID"}
-	if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil {
+	if err := common.DecodeJsonStrict(c.Request.Body, &req); err != nil {
 		common.ApiErrorStatus(c, http.StatusOK, errors.New("Invalid request"), invalid)
 		return
 	}
-	req.ModelName = strings.TrimSpace(req.ModelName)
-	if req.ModelName == "" {
-		common.ApiErrorStatus(c, http.StatusOK, errors.New("Model name cannot be empty"), invalid)
+	m, action, err := model.UpsertModelMetaByName(req.ModelName, req.Patch, bool(req.CreateIfMissing))
+	if errors.Is(err, model.ErrModelContractModelNotFound) {
+		common.ApiErrorStatus(c, http.StatusOK, err, gin.H{"code": "MODEL_NOT_FOUND"})
 		return
-	}
-	m, err := model.GetModelByName(req.ModelName)
-	action := "updated"
-	switch {
-	case errors.Is(err, model.ErrModelContractModelNotFound):
-		if !req.CreateIfMissing {
-			common.ApiErrorStatus(c, http.StatusOK, err, gin.H{"code": "MODEL_NOT_FOUND"})
-			return
-		}
-		m = &model.Model{ModelName: req.ModelName}
-		action = "created"
-		if err = m.ApplyPatch(req.Patch); err == nil {
-			err = m.Insert()
-		}
-	case err == nil:
-		err = m.Patch(req.Patch)
 	}
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusOK, modelPatchError(err), invalid)

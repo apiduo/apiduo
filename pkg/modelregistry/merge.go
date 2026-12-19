@@ -11,6 +11,7 @@ import (
 
 type EffectiveParam struct {
 	Type     string   `json:"type"`
+	ItemType string   `json:"item_type,omitempty"`
 	Enum     []any    `json:"enum,omitempty"`
 	Min      *float64 `json:"min,omitempty"`
 	Max      *float64 `json:"max,omitempty"`
@@ -49,6 +50,10 @@ func Resolve(tpl Template, d Delta) (*Effective, []Issue) {
 	if tpl.ID == "" {
 		return nil, []Issue{{"TEMPLATE_NOT_FOUND", "template", "Template not found.", "Choose an ID from the template list."}}
 	}
+	raw, encodeErr := d.CanonicalJSON()
+	if len(raw) > 32*1024 {
+		return nil, []Issue{{"DELTA_TOO_LARGE", "delta", "Canonical delta JSON exceeds 32 KiB.", "Reduce the encoded delta to at most 32768 bytes."}}
+	}
 	eff := &Effective{
 		TemplateID: tpl.ID, Operation: tpl.Operation, Title: tpl.Title,
 		EndpointTypes: tpl.EndpointTypes, Method: tpl.Method, Path: tpl.Path,
@@ -77,7 +82,11 @@ func Resolve(tpl Template, d Delta) (*Effective, []Issue) {
 	names := slices.AppendSeq(slices.Clone(tpl.Required), maps.Keys(tpl.Params))
 	names = slices.AppendSeq(names, maps.Keys(d.Params))
 	slices.Sort(names)
-	for _, name := range slices.Compact(names) {
+	names = slices.Compact(names)
+	if len(names) > 64 {
+		return nil, []Issue{{"PARAM_LIMIT_EXCEEDED", "params", "The effective contract exceeds 64 parameters.", "Remove extension parameters until the template and extensions total at most 64."}}
+	}
+	for _, name := range names {
 		p, problems := resolveParam(tpl, d, name, limit)
 		if len(problems) > 0 {
 			issues = append(issues, problems...)
@@ -91,6 +100,9 @@ func Resolve(tpl Template, d Delta) (*Effective, []Issue) {
 	if len(issues) > 0 {
 		return nil, issues
 	}
+	if encodeErr != nil {
+		return nil, []Issue{invalidDelta("delta", "Use JSON-encodable parameter values.")}
+	}
 	return eff, nil
 }
 
@@ -103,12 +115,15 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		issues = append(issues, Issue{"PARAM_NAME_INVALID", field, "Invalid parameter name.", "Use a lowercase letter followed by up to 31 lowercase letters, digits or underscores."})
 		return EffectiveParam{}, issues
 	}
-	if exists && override && name == "model" {
+	if override && name == "model" {
 		issues = append(issues, Issue{"PARAM_READONLY", field, "The model selector is read-only.", "Remove model from params."})
 		return EffectiveParam{}, issues
 	}
+	if len(patch.Enum) > 256 || patch.Enum == nil && len(base.Enum) > 256 {
+		return EffectiveParam{}, []Issue{{"ENUM_TOO_LARGE", field + ".enum", "Enum exceeds 256 values.", "Keep at most 256 values for this parameter."}}
+	}
 	p := EffectiveParam{
-		Type: base.Type, Enum: base.Enum, Min: base.Min, Max: base.Max, MaxChars: base.MaxChars, MaxItems: base.MaxItems,
+		Type: base.Type, ItemType: base.ItemType, Enum: base.Enum, Min: base.Min, Max: base.Max, MaxChars: base.MaxChars, MaxItems: base.MaxItems,
 		Default: base.Default, Required: slices.Contains(tpl.Required, name), Note: base.Note, Source: "template", example: base.Example,
 	}
 	if !exists {
@@ -121,6 +136,12 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 	if !validType(p.Type) || patch.Type != "" && !validType(patch.Type) {
 		issues = append(issues, Issue{"PARAM_TYPE_INVALID", field + ".type", "Invalid parameter type.", "Use string, integer, number, boolean or array."})
 		return EffectiveParam{}, issues
+	}
+	if p.Type == "array" {
+		p.ItemType = p.arrayItemType()
+	}
+	if p.ItemType != "" && (p.Type != "array" || !slices.Contains([]string{"string", "integer", "number", "boolean", "object"}, p.ItemType)) {
+		return EffectiveParam{}, []Issue{{"PARAM_TYPE_INVALID", field + ".item_type", "Invalid array item type.", "Use string, integer, number, boolean or object on an array."}}
 	}
 	if override {
 		p.Source = "override"
@@ -138,10 +159,10 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 			}
 			p.Enum = patch.Enum
 		}
-		if patch.Min != nil && base.Min != nil && *patch.Min < *base.Min {
+		if patch.Min != nil && base.Min != nil && p.validNumber(*patch.Min) && *patch.Min < *base.Min {
 			issues = append(issues, looserRange(field+".min"))
 		}
-		if patch.Max != nil && base.Max != nil && *patch.Max > *base.Max {
+		if patch.Max != nil && base.Max != nil && p.validNumber(*patch.Max) && *patch.Max > *base.Max {
 			issues = append(issues, looserRange(field+".max"))
 		}
 		if patch.MaxChars != nil && base.MaxChars != nil && *patch.MaxChars > *base.MaxChars {
@@ -189,11 +210,12 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 }
 
 func (p EffectiveParam) invalidRange() string {
-	numeric := p.Type == "integer" || p.Type == "number"
 	switch {
-	case p.Min != nil && !numeric:
+	case p.Min != nil && !p.validNumber(*p.Min):
 		return "min"
-	case p.Max != nil && (!numeric || p.Min != nil && *p.Min > *p.Max):
+	case p.Max != nil && !p.validNumber(*p.Max):
+		return "max"
+	case p.Min != nil && p.Max != nil && (*p.Min > *p.Max || p.Type == "integer" && math.Ceil(*p.Min) > math.Floor(*p.Max)):
 		return "max"
 	case p.MaxItems != nil && (p.Type != "array" || *p.MaxItems < 1):
 		return "max_items"
@@ -201,6 +223,21 @@ func (p EffectiveParam) invalidRange() string {
 		return "max_chars"
 	}
 	return ""
+}
+
+func (p EffectiveParam) validNumber(n float64) bool {
+	const maxSafeInteger = 1<<53 - 1
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return false
+	}
+	return p.Type == "number" || p.Type == "integer" && math.Trunc(n) == n && math.Abs(n) <= maxSafeInteger
+}
+
+func (p EffectiveParam) arrayItemType() string {
+	if p.ItemType == "" {
+		return "string"
+	}
+	return p.ItemType
 }
 
 func looserRange(field string) Issue {
@@ -241,13 +278,28 @@ func (p EffectiveParam) accepts(v any) bool {
 		return ok && (p.MaxChars == nil || utf8.RuneCountInString(s) <= *p.MaxChars)
 	case "number", "integer":
 		n, ok := numeric(v)
-		return ok && (p.Type != "integer" || math.Trunc(n) == n) && (p.Min == nil || n >= *p.Min) && (p.Max == nil || n <= *p.Max)
+		return ok && p.validNumber(n) && (p.Min == nil || n >= *p.Min) && (p.Max == nil || n <= *p.Max)
 	case "boolean":
 		_, ok := v.(bool)
 		return ok
+	case "object":
+		obj := reflect.ValueOf(v)
+		return obj.Kind() == reflect.Map && obj.Type().Key().Kind() == reflect.String && !obj.IsNil()
 	case "array":
 		a := reflect.ValueOf(v)
-		return (a.Kind() == reflect.Slice || a.Kind() == reflect.Array) && (p.MaxItems == nil || a.Len() <= *p.MaxItems)
+		if a.Kind() != reflect.Array && (a.Kind() != reflect.Slice || a.IsNil()) {
+			return false
+		}
+		if p.MaxItems != nil && a.Len() > *p.MaxItems {
+			return false
+		}
+		item := EffectiveParam{Type: p.arrayItemType()}
+		for i := range a.Len() {
+			if !item.accepts(a.Index(i).Interface()) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

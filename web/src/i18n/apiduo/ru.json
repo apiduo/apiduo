@@ -1,7 +1,9 @@
 {
   "translation": {
     "Contract overrides reset": "Переопределения контракта сброшены",
+    "Contracts are read-only for model matching rules.": "Контракты для правил сопоставления моделей доступны только для чтения.",
     "Could not load the operation contract.": "Не удалось загрузить контракт вызова.",
+    "Enter a JSON array for {{field}}.": "Введите массив JSON в поле {{field}}.",
     "Enter a JSON object with one object per extra parameter.": "Введите объект JSON, в котором каждому дополнительному параметру соответствует объект.",
     "Enter a number for {{field}}.": "Введите число в поле {{field}}.",
     "Enter true or false for {{field}}.": "Введите true или false в поле {{field}}.",
@@ -22,6 +24,8 @@
     "Save contract": "Сохранить контракт",
     "Save contract changes separately from model metadata.": "Сохраняйте изменения контракта отдельно от метаданных модели.",
     "Saved · revision {{revision}} · {{template}}": "Сохранено · редакция {{revision}} · {{template}}",
+    "Saving creates a local override for this alias and replaces the inherited contract.": "При сохранении для этого псевдонима будет создан локальный контракт, который полностью заменит унаследованный.",
+    "Set empty": "Задать пустую строку",
     "Template has a newer version": "Доступна новая версия шаблона",
     "The contract changed meanwhile (revision {{current_revision}}). Reload before saving.": "Контракт изменился (редакция {{current_revision}}). Загрузите его заново перед сохранением.",
     "The model parameter is read-only.": "Параметр model доступен только для чтения.",

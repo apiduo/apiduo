@@ -1,7 +1,9 @@
 {
   "translation": {
     "Contract overrides reset": "Đã đặt lại thiết lập ghi đè của hợp đồng",
+    "Contracts are read-only for model matching rules.": "Bạn chỉ có thể xem hợp đồng của các quy tắc khớp tên mô hình.",
     "Could not load the operation contract.": "Không thể tải hợp đồng gọi mô hình.",
+    "Enter a JSON array for {{field}}.": "Nhập một mảng JSON cho {{field}}.",
     "Enter a JSON object with one object per extra parameter.": "Nhập một đối tượng JSON, trong đó mỗi tham số bổ sung có giá trị là một đối tượng.",
     "Enter a number for {{field}}.": "Nhập một số cho {{field}}.",
     "Enter true or false for {{field}}.": "Nhập true hoặc false cho {{field}}.",
@@ -22,6 +24,8 @@
     "Save contract": "Lưu hợp đồng",
     "Save contract changes separately from model metadata.": "Lưu thay đổi của hợp đồng riêng với siêu dữ liệu mô hình.",
     "Saved · revision {{revision}} · {{template}}": "Đã lưu · bản sửa đổi {{revision}} · {{template}}",
+    "Saving creates a local override for this alias and replaces the inherited contract.": "Khi lưu, hệ thống sẽ tạo thiết lập ghi đè riêng cho bí danh này và thay thế toàn bộ hợp đồng được kế thừa.",
+    "Set empty": "Đặt rỗng",
     "Template has a newer version": "Đã có phiên bản mẫu mới",
     "The contract changed meanwhile (revision {{current_revision}}). Reload before saving.": "Hợp đồng đã thay đổi (bản sửa đổi {{current_revision}}). Hãy tải lại trước khi lưu.",
     "The model parameter is read-only.": "Tham số model chỉ cho phép đọc.",

@@ -2,7 +2,9 @@ package model
 
 import (
 	"errors"
+	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,6 +22,7 @@ type ModelContract struct {
 	Revision  int64  `json:"revision" gorm:"not null;default:1"`
 	CreatedAt int64  `json:"created_at" gorm:"bigint"`
 	UpdatedAt int64  `json:"updated_at" gorm:"bigint"`
+	DeletedAt int64  `json:"-" gorm:"not null;default:0"`
 }
 
 func (ModelContract) TableName() string { return "apiduo_model_contracts" }
@@ -58,7 +61,7 @@ func (*ModelContractConflictError) Error() string {
 // A join resolves renames and excludes soft-deleted models and metadata rules.
 func liveContracts() *gorm.DB {
 	return DB.Model(&Model{}).
-		Joins("JOIN apiduo_model_contracts c ON c.model_id = models.id").
+		Joins("JOIN apiduo_model_contracts c ON c.model_id = models.id AND c.deleted_at = 0").
 		Where("models.name_rule = ?", NameRuleExact).
 		Select("c.id, c.model_id, models.model_name, c.template, c.delta, c.revision, c.created_at, c.updated_at")
 }
@@ -69,7 +72,14 @@ func findModelContract(q *gorm.DB) (*ModelContract, error) {
 	if res.Error != nil || res.RowsAffected == 0 {
 		return nil, res.Error
 	}
+	row.normalizeDelta()
 	return &row, nil
+}
+
+func (row *ModelContract) normalizeDelta() {
+	if strings.TrimSpace(row.Delta) == "" {
+		row.Delta = "{}"
+	}
 }
 
 func GetModelContract(modelId int) (*ModelContract, error) {
@@ -79,12 +89,19 @@ func GetModelContract(modelId int) (*ModelContract, error) {
 func ListModelContracts() ([]ModelContract, error) {
 	var rows []ModelContract
 	err := liveContracts().Order("models.id").Find(&rows).Error
+	for i := range rows {
+		rows[i].normalizeDelta()
+	}
 	return rows, err
 }
 
 func GetModelByName(name string) (*Model, error) {
+	return getModelByName(DB, name)
+}
+
+func getModelByName(db *gorm.DB, name string) (*Model, error) {
 	var m Model
-	err := DB.Where("model_name = ?", name).First(&m).Error
+	err := db.Where("model_name = ?", name).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && m.ModelName != name {
 		return nil, ErrModelContractModelNotFound
 	}
@@ -137,6 +154,13 @@ func lockedContract(tx *gorm.DB, id int) (ModelContract, error) {
 	return row, err
 }
 
+func (row ModelContract) activeRevision() int64 {
+	if row.DeletedAt != 0 {
+		return 0
+	}
+	return row.Revision
+}
+
 func SaveModelContract(modelId int, expectedRevision int64, templateID, deltaJSON string) (*ModelContract, error) {
 	var saved ModelContract
 	err := metadataTransaction(func(tx *gorm.DB) error {
@@ -146,6 +170,16 @@ func SaveModelContract(modelId int, expectedRevision int64, templateID, deltaJSO
 		}
 		if m.NameRule != NameRuleExact {
 			return ErrModelContractModelNotConcrete
+		}
+		current, err := lockedContract(tx, modelId)
+		if err != nil {
+			return err
+		}
+		if revision := current.activeRevision(); expectedRevision != revision {
+			return &ModelContractConflictError{revision}
+		}
+		if current.Revision == math.MaxInt64 {
+			return errors.New("model contract revision exhausted")
 		}
 		saved = ModelContract{ModelId: modelId, ModelName: m.ModelName, Template: templateID, Delta: deltaJSON}
 		_, delta, err := saved.resolve()
@@ -157,22 +191,17 @@ func SaveModelContract(modelId int, expectedRevision int64, templateID, deltaJSO
 			return err
 		}
 		saved.Delta = string(raw)
-		current, err := lockedContract(tx, modelId)
-		if err != nil {
-			return err
-		}
-		if expectedRevision != current.Revision {
-			return &ModelContractConflictError{current.Revision}
-		}
 		saved.UpdatedAt = time.Now().Unix()
 		saved.Revision = current.Revision + 1
-		if current.Id == 0 {
+		saved.Id, saved.CreatedAt = current.Id, current.CreatedAt
+		if expectedRevision == 0 {
 			saved.CreatedAt = saved.UpdatedAt
+		}
+		if current.Id == 0 {
 			return tx.Create(&saved).Error
 		}
-		saved.Id, saved.CreatedAt = current.Id, current.CreatedAt
-		res := tx.Model(&ModelContract{}).Where("id = ? AND revision = ?", current.Id, current.Revision).
-			Select("model_name", "template", "delta", "revision", "updated_at").Updates(&saved)
+		res := tx.Model(&ModelContract{}).Where("id = ? AND revision = ? AND deleted_at = ?", current.Id, current.Revision, current.DeletedAt).
+			Select("model_name", "template", "delta", "revision", "created_at", "updated_at", "deleted_at").Updates(&saved)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -181,7 +210,7 @@ func SaveModelContract(modelId int, expectedRevision int64, templateID, deltaJSO
 			if err != nil {
 				return err
 			}
-			return &ModelContractConflictError{latest.Revision}
+			return &ModelContractConflictError{latest.activeRevision()}
 		}
 		return nil
 	})
@@ -198,13 +227,14 @@ func DeleteModelContract(modelId int, expectedRevision int64) error {
 			return err
 		}
 		row, err := lockedContract(tx, modelId)
-		if err != nil || row.Id == 0 {
+		if err != nil || row.Id == 0 || row.DeletedAt != 0 {
 			return err
 		}
 		if expectedRevision != 0 && expectedRevision != row.Revision {
 			return &ModelContractConflictError{row.Revision}
 		}
-		return tx.Delete(&row).Error
+		now := time.Now().Unix()
+		return tx.Model(&row).Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
 	})
 	if err != nil {
 		return err
@@ -238,6 +268,26 @@ func (m *Model) ContractEndpointTypes(supported []constant.EndpointType) []strin
 	}
 	slices.Sort(types)
 	return slices.Compact(types)
+}
+
+// Sora and Ark share openai-video. Only a declared Ark path justifies implicit selection.
+func (m *Model) ContractDerivationTypes(types []string) []string {
+	const video = string(constant.EndpointTypeOpenAIVideo)
+	i := slices.Index(types, video)
+	if i < 0 {
+		return types
+	}
+	var endpoints map[string]any
+	if common.UnmarshalJsonStr(m.Endpoints, &endpoints) == nil {
+		path, _ := endpoints[video].(string)
+		if details, ok := endpoints[video].(map[string]any); ok {
+			path, _ = details["path"].(string)
+		}
+		if strings.Contains(path, "/contents/generations/tasks") {
+			return types
+		}
+	}
+	return slices.Delete(slices.Clone(types), i, i+1)
 }
 
 func (v *ContractView) project(row ModelContract) error {
@@ -296,7 +346,7 @@ func ResolveModelContract(modelId int) (*ContractView, error) {
 			}
 		}
 	}
-	tpl, ok := modelregistry.DeriveTemplate(v.EndpointTypes)
+	tpl, ok := modelregistry.DeriveTemplate(m.ContractDerivationTypes(v.EndpointTypes))
 	if !ok {
 		return v, nil
 	}
@@ -312,11 +362,8 @@ func attachModelContracts(entries []Pricing, metaMap map[string]*Model) {
 	if len(entries) == 0 || len(metaMap) == 0 {
 		return
 	}
-	// The pricing warm-up in main runs before routes are registered, so on a
-	// first boot the table does not exist yet. Check before querying: letting
-	// the query fail logs an expected driver error. Route registration
-	// migrates and refreshes right after.
-	if !DB.Migrator().HasTable(&ModelContract{}) {
+	// Pricing warms up before route registration migrates new and pre-tombstone databases.
+	if !DB.Migrator().HasColumn(&ModelContract{}, "deleted_at") {
 		return
 	}
 	rows, err := ListModelContracts()
@@ -360,6 +407,7 @@ func attachModelContracts(entries []Pricing, metaMap map[string]*Model) {
 			entry.OperationContracts = []modelregistry.ContractSummary{summary}
 			continue
 		}
+		types = meta.ContractDerivationTypes(types)
 		for _, tpl := range templates {
 			endpoint := tpl.MatchingEndpoint(types)
 			if endpoint == "" {

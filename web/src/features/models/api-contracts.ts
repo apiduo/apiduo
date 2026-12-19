@@ -3,6 +3,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 export interface ContractParamSpec {
   type: 'string' | 'integer' | 'number' | 'boolean' | 'array'
+  item_type?: 'string' | 'integer' | 'number' | 'boolean' | 'object'
   enum?: unknown[]
   min?: number
   max?: number
@@ -36,7 +37,10 @@ export interface ContractTemplate {
 }
 
 export interface ContractDelta {
-  params?: Record<string, Partial<Omit<ContractParamSpec, 'example'>>>
+  params?: Record<
+    string,
+    Partial<Omit<ContractParamSpec, 'example' | 'item_type'>>
+  >
   limits?: { max_prompt_chars?: number }
   async?: boolean
 }

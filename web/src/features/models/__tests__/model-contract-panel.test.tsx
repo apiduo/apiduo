@@ -19,6 +19,7 @@ import {
   listContractTemplates,
   previewModelContract,
   saveModelContract,
+  type ContractDelta,
   type ContractTemplate,
   type ContractView,
 } from '../api-contracts'
@@ -64,7 +65,7 @@ const image: ContractTemplate = {
   params: {
     model: { type: 'string' },
     prompt: { type: 'string', max_chars: 4000 },
-    n: { type: 'integer', min: 1 },
+    n: { type: 'integer', min: 1, note: 'Image count' },
     image: { type: 'array' },
     response_format: { type: 'string', enum: ['url', 'b64_json'] },
   },
@@ -95,7 +96,7 @@ const detail: ContractView = {
   template_id: image.id,
   template_source: 'template',
 }
-function saved(revision: number, max: number): ContractView {
+function saved(revision: number, delta: ContractDelta): ContractView {
   return {
     ...detail,
     template_source: 'contract',
@@ -107,7 +108,7 @@ function saved(revision: number, max: number): ContractView {
       created_at: 1,
       updated_at: 1,
       revision,
-      delta: { params: { n: { max } }, async: true },
+      delta,
     },
   }
 }
@@ -123,7 +124,7 @@ beforeEach(() => {
   vi.mocked(getModelContract).mockResolvedValue(detail)
 })
 
-function renderPanel() {
+function renderPanel(row = model) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: Infinity },
@@ -139,7 +140,7 @@ function renderPanel() {
           submit()
         }}
       >
-        <ModelContractPanel model={model} />
+        <ModelContractPanel model={row} />
         <button type='submit'>Save metadata</button>
       </form>
     </QueryClientProvider>
@@ -172,7 +173,7 @@ describe('ModelContractPanel', () => {
     const max = await screen.findByLabelText('n.max')
     const metadata = result.current.getValues()
     fireEvent.change(max, { target: { value: '3' } })
-    expect(max).toHaveValue(3)
+    expect(max).toHaveValue('3')
     expect(result.current.getValues()).toEqual(metadata)
     expect(result.current.formState.isDirty).toBe(false)
   })
@@ -204,7 +205,7 @@ describe('ModelContractPanel', () => {
       'url, b64_json'
     )
     expect(screen.queryByLabelText('prompt.enum')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('image.max_items')).toHaveValue(null)
+    expect(screen.getByLabelText('image.max_items')).toHaveValue('')
     expect(screen.getByLabelText('n.min')).toHaveAttribute('placeholder', '1')
   })
 
@@ -228,7 +229,7 @@ describe('ModelContractPanel', () => {
     await user.type(screen.getByLabelText('Max prompt characters'), '123')
     await user.selectOptions(select, speech.id)
     expect(screen.getByLabelText('speed.default')).toHaveValue('')
-    expect(screen.getByLabelText('Max prompt characters')).toHaveValue(null)
+    expect(screen.getByLabelText('Max prompt characters')).toHaveValue('')
     expect(screen.queryByLabelText('n.max')).not.toBeInTheDocument()
     await user.selectOptions(select, image.id)
     expect(screen.getByRole('checkbox', { name: 'Async' })).not.toBeChecked()
@@ -266,7 +267,7 @@ describe('ModelContractPanel', () => {
     const max = await screen.findByLabelText('n.max')
     await user.type(max, '4{Enter}')
     await user.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(await screen.findByText('Valid')).toBeVisible()
+    expect(await screen.findByText('Valid contract')).toBeVisible()
     const delta = { params: { n: { max: 4 } } }
     expect(previewModelContract).toHaveBeenCalledWith({
       model_id: 7,
@@ -284,8 +285,8 @@ describe('ModelContractPanel', () => {
     expect(schema).not.toBeVisible()
     await user.click(screen.getByText('JSON schema'))
     expect(schema).toBeVisible()
-    vi.mocked(saveModelContract).mockResolvedValueOnce(saved(1, 4))
-    vi.mocked(getModelContract).mockResolvedValueOnce(saved(1, 4))
+    vi.mocked(saveModelContract).mockResolvedValueOnce(saved(1, delta))
+    vi.mocked(getModelContract).mockResolvedValueOnce(saved(1, delta))
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Save contract' }))
     expect(await screen.findByText(/Saved · revision 1/)).toBeVisible()
@@ -296,8 +297,164 @@ describe('ModelContractPanel', () => {
     })
     expect(toast.success).toHaveBeenCalledWith('Operation contract saved')
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-contract', 7] })
-    expect(screen.queryByText('Valid')).not.toBeInTheDocument()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['pricing'] })
+    expect(screen.queryByText('Valid contract')).not.toBeInTheDocument()
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('submits an untouched saved contract with empty strings, a typed enum and async unchanged', async () => {
+    const delta = {
+      async: true,
+      params: {
+        n: { note: '', enum: [1, 2], required: false },
+        prompt: { default: '' },
+      },
+    }
+    vi.mocked(getModelContract).mockResolvedValueOnce(saved(2, delta))
+    vi.mocked(saveModelContract).mockResolvedValueOnce(saved(3, delta))
+    const { user } = renderPanel()
+    expect(await screen.findByLabelText('n.enum')).toHaveValue('[1,2]')
+    expect(screen.getByLabelText('n.note')).toHaveAttribute('placeholder', '""')
+    expect(screen.getByLabelText('prompt.default')).toHaveAttribute(
+      'placeholder',
+      '""'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save contract' }))
+    expect(saveModelContract).toHaveBeenCalledWith(7, {
+      expected_revision: 2,
+      template: image.id,
+      delta,
+    })
+  })
+
+  it('can set empty overrides and restore inheritance without discarding sibling edits', async () => {
+    vi.mocked(getModelContract).mockResolvedValueOnce(
+      saved(1, {
+        params: {
+          n: {
+            max: 4,
+            note: 'Limit',
+            default: 2,
+            enum: [1, 2],
+            required: false,
+          },
+        },
+      })
+    )
+    const { user, submit } = renderPanel()
+    await user.clear(await screen.findByLabelText('n.note'))
+    await user.clear(screen.getByLabelText('n.max'))
+    await user.clear(screen.getByLabelText('n.enum'))
+    await user.click(screen.getByRole('button', { name: 'Inherit n.required' }))
+    await user.click(screen.getByRole('button', { name: 'Inherit n.default' }))
+    screen.getByRole('button', { name: 'Set empty prompt.default' }).focus()
+    await user.keyboard('{Enter}')
+    await user.click(
+      screen.getByRole('button', { name: 'Set empty prompt.note' })
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Inherit prompt.note' })
+    )
+    expect(screen.getByLabelText('n.enum')).toHaveValue('')
+    expect(screen.getByLabelText('prompt.default')).toHaveAttribute(
+      'placeholder',
+      '""'
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(previewModelContract).toHaveBeenCalledWith({
+      model_id: 7,
+      template: image.id,
+      delta: { params: { n: { note: '' }, prompt: { default: '' } } },
+    })
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('blocks invalid array and number edits and previews the corrected array as JSON', async () => {
+    const { user } = renderPanel()
+    const array = await screen.findByLabelText('image.default')
+    fireEvent.change(array, { target: { value: '{}' } })
+    expect(array).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Enter a JSON array for image.default.'
+    )
+    expect(screen.getByRole('button', { name: 'Save contract' })).toBeDisabled()
+    fireEvent.change(array, { target: { value: '["url"]' } })
+    expect(array).toHaveAttribute('aria-invalid', 'false')
+    const max = screen.getByLabelText('n.max')
+    fireEvent.change(max, { target: { value: '1e' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Enter a number for n.max.'
+    )
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+    await user.clear(max)
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(previewModelContract).toHaveBeenCalledWith({
+      model_id: 7,
+      template: image.id,
+      delta: { params: { image: { default: ['url'] } } },
+    })
+  })
+
+  it('keeps rule rows read-only while allowing preview of the loaded contract', async () => {
+    const delta = { async: true, params: { n: { max: 4 } } }
+    vi.mocked(getModelContract).mockResolvedValueOnce(saved(1, delta))
+    vi.mocked(previewModelContract).mockResolvedValueOnce({
+      valid: false,
+      errors: [issue],
+    })
+    const { user, client } = renderPanel({ ...model, name_rule: 1 })
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    expect(await screen.findByLabelText('n.max')).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Set empty n.note' })
+    ).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Template' })).toBeDisabled()
+    expect(screen.getByLabelText('Extra parameters (JSON)')).toBeDisabled()
+    expect(screen.getByLabelText('Max prompt characters')).toBeDisabled()
+    for (const checkbox of screen.getAllByRole('checkbox')) {
+      expect(checkbox).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(
+      screen.queryByRole('button', { name: 'Save contract' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Reset overrides' })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(issue.message)
+    expect(previewModelContract).toHaveBeenCalledWith({
+      model_id: 7,
+      template: image.id,
+      delta,
+    })
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(saveModelContract).not.toHaveBeenCalled()
+    expect(deleteModelContract).not.toHaveBeenCalled()
+  })
+
+  it('warns before replacing an inherited contract and creates the first alias override at revision zero', async () => {
+    const delta = { params: { n: { max: 3 } } }
+    vi.mocked(getModelContract)
+      .mockResolvedValueOnce({
+        ...detail,
+        template_source: 'alias',
+        inherited_from: 'demo-primary',
+      })
+      .mockResolvedValueOnce(saved(1, delta))
+    vi.mocked(saveModelContract).mockResolvedValueOnce(saved(1, delta))
+    const { user } = renderPanel()
+    const hint =
+      'Saving creates a local override for this alias and replaces the inherited contract.'
+    expect(await screen.findByText(hint)).toBeVisible()
+    await user.type(screen.getByLabelText('n.max'), '3')
+    await user.click(screen.getByRole('button', { name: 'Save contract' }))
+    expect(await screen.findByText(/Saved · revision 1/)).toBeVisible()
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+    expect(saveModelContract).toHaveBeenCalledWith(7, {
+      expected_revision: 0,
+      template: image.id,
+      delta,
+    })
   })
 
   it.each(['Preview', 'Save contract'])(
@@ -352,8 +509,12 @@ describe('ModelContractPanel', () => {
 
   it('sends the read revision and explicit async false, then reloads the conflicting revision into the draft', async () => {
     vi.mocked(getModelContract)
-      .mockResolvedValueOnce(saved(2, 4))
-      .mockResolvedValueOnce(saved(3, 6))
+      .mockResolvedValueOnce(
+        saved(2, { params: { n: { max: 4 } }, async: true })
+      )
+      .mockResolvedValueOnce(
+        saved(3, { params: { n: { max: 6 } }, async: true })
+      )
     vi.mocked(saveModelContract).mockRejectedValueOnce({
       response: {
         status: 409,
@@ -361,7 +522,7 @@ describe('ModelContractPanel', () => {
       },
     })
     const { user } = renderPanel()
-    expect(await screen.findByLabelText('n.max')).toHaveValue(4)
+    expect(await screen.findByLabelText('n.max')).toHaveValue('4')
     await user.click(screen.getByRole('checkbox', { name: 'Async' }))
     await user.click(screen.getByRole('button', { name: 'Save contract' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('revision 3')
@@ -373,14 +534,16 @@ describe('ModelContractPanel', () => {
     expect(screen.getByRole('button', { name: 'Save contract' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Reload' }))
     expect(await screen.findByText(/Saved · revision 3/)).toBeVisible()
-    expect(screen.getByLabelText('n.max')).toHaveValue(6)
+    expect(screen.getByLabelText('n.max')).toHaveValue('6')
     expect(screen.getByRole('checkbox', { name: 'Async' })).toBeChecked()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('confirms deletion with the saved revision and refreshes inherited state', async () => {
     vi.mocked(getModelContract)
-      .mockResolvedValueOnce(saved(4, 2))
+      .mockResolvedValueOnce(
+        saved(4, { params: { n: { max: 2 } }, async: true })
+      )
       .mockResolvedValueOnce({
         ...detail,
         template_source: 'alias',
@@ -388,7 +551,8 @@ describe('ModelContractPanel', () => {
         outdated: true,
       })
     vi.mocked(deleteModelContract).mockResolvedValueOnce({ deleted: true })
-    const { user, submit } = renderPanel()
+    const { user, submit, client } = renderPanel()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
     await user.click(
       await screen.findByRole('button', { name: 'Reset overrides' })
     )
@@ -399,8 +563,11 @@ describe('ModelContractPanel', () => {
       await screen.findByText(/Inherited from the primary model demo-primary/)
     ).toBeVisible()
     expect(deleteModelContract).toHaveBeenCalledWith(7, 4)
+    expect(toast.success).toHaveBeenCalledWith('Contract overrides reset')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-contract', 7] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['pricing'] })
     expect(screen.getByText('Template has a newer version')).toBeVisible()
-    expect(screen.getByLabelText('n.max')).toHaveValue(null)
+    expect(screen.getByLabelText('n.max')).toHaveValue('')
     expect(
       screen.queryByRole('button', { name: 'Reset overrides' })
     ).not.toBeInTheDocument()

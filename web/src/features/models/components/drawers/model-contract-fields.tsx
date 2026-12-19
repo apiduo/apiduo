@@ -2,13 +2,18 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
 import type { ContractParamSpec, ContractTemplate } from '../../api-contracts'
-import type { ContractDraft, ParamDraft } from './model-contract-delta'
+import {
+  paramDraft,
+  type ContractDraft,
+  type ParamDraft,
+} from './model-contract-delta'
 
 function ParameterRow(props: {
   name: string
@@ -16,13 +21,15 @@ function ParameterRow(props: {
   required: boolean
   value: ParamDraft
   disabled: boolean
+  invalidField?: string
   onChange: (value: ParamDraft) => void
 }) {
   const { t } = useTranslation()
   const id = useId()
   const { name, spec, value } = props
+  const inherited = paramDraft(spec)
   const fields: (keyof Omit<ParamDraft, 'required'>)[] = []
-  if (spec.enum?.length) fields.push('enum')
+  if (spec.enum || value.enum !== undefined) fields.push('enum')
   if (spec.type === 'integer' || spec.type === 'number') {
     fields.push('min', 'max')
   }
@@ -60,6 +67,20 @@ function ParameterRow(props: {
             <Label htmlFor={id} className='text-xs'>
               {t('Required')}
             </Label>
+            {value.required !== undefined && (
+              <Button
+                type='button'
+                variant='ghost'
+                size='xs'
+                aria-label={`${t('Inherit')} ${name}.required`}
+                disabled={props.disabled}
+                onClick={() =>
+                  props.onChange({ ...value, required: undefined })
+                }
+              >
+                {t('Inherit')}
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -68,38 +89,59 @@ function ParameterRow(props: {
           {fields.map((key) => {
             const numeric =
               key !== 'enum' && key !== 'note' && key !== 'default'
-            const placeholder =
-              key === 'enum' ? spec.enum?.join(', ') : String(spec[key] ?? '')
             const current = value[key]
+            const field = `${name}.${key}`
+            // Clearing a note or string default sets "". Only Inherit removes it.
+            const allowsEmpty =
+              key === 'note' || (key === 'default' && spec.type === 'string')
+            const toggle = current === undefined ? t('Set empty') : t('Inherit')
             return (
-              <Label
+              <div
                 key={key}
                 className={
                   numeric
-                    ? 'min-w-32 flex-1 text-xs'
-                    : 'min-w-40 flex-[2] text-xs'
+                    ? 'flex min-w-32 flex-1 items-center gap-1'
+                    : 'flex min-w-48 flex-[2] flex-wrap items-center gap-1'
                 }
               >
-                <span className='text-muted-foreground shrink-0'>
-                  {labels[key]}
-                </span>
-                <Input
-                  form=''
-                  aria-label={`${name}.${key}`}
-                  className='h-7 px-2 md:text-xs'
-                  type={numeric ? 'number' : 'text'}
-                  step={numeric ? 'any' : undefined}
-                  placeholder={placeholder}
-                  value={
-                    Array.isArray(current)
-                      ? JSON.stringify(current)
-                      : (current ?? '')
-                  }
-                  onChange={(event) =>
-                    props.onChange({ ...value, [key]: event.target.value })
-                  }
-                />
-              </Label>
+                <Label className='min-w-32 flex-1 text-xs'>
+                  <span className='text-muted-foreground shrink-0'>
+                    {labels[key]}
+                  </span>
+                  <Input
+                    form=''
+                    aria-label={field}
+                    aria-invalid={props.invalidField === field}
+                    className='h-7 px-2 md:text-xs'
+                    inputMode={numeric ? 'decimal' : undefined}
+                    placeholder={
+                      allowsEmpty && current === '' ? '""' : inherited[key]
+                    }
+                    value={current ?? ''}
+                    onChange={(event) =>
+                      props.onChange({ ...value, [key]: event.target.value })
+                    }
+                  />
+                </Label>
+                {(allowsEmpty ||
+                  (key === 'default' && current !== undefined)) && (
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='xs'
+                    aria-label={`${toggle} ${field}`}
+                    disabled={props.disabled}
+                    onClick={() =>
+                      props.onChange({
+                        ...value,
+                        [key]: current === undefined ? '' : undefined,
+                      })
+                    }
+                  >
+                    {toggle}
+                  </Button>
+                )}
+              </div>
             )
           })}
         </div>
@@ -114,6 +156,7 @@ export function ModelContractFields(props: {
   savedAsync?: boolean
   disabled: boolean
   invalidExtra: boolean
+  invalidField?: string
   onChange: (draft: ContractDraft) => void
 }) {
   const { t } = useTranslation()
@@ -130,6 +173,7 @@ export function ModelContractFields(props: {
             required={template.required.includes(name)}
             value={draft.params[name] ?? {}}
             disabled={props.disabled}
+            invalidField={props.invalidField}
             onChange={(value) =>
               onChange({ ...draft, params: { ...draft.params, [name]: value } })
             }
@@ -156,7 +200,8 @@ export function ModelContractFields(props: {
           <Input
             form=''
             className='w-28'
-            type='number'
+            inputMode='numeric'
+            aria-invalid={props.invalidField === 'limits.max_prompt_chars'}
             value={draft.promptLimit}
             onChange={(event) =>
               onChange({ ...draft, promptLimit: event.target.value })
