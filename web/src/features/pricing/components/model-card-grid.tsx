@@ -108,7 +108,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   // Cap the minimum track width at the container width for narrow phones.
   return (
     <div className='flex flex-col gap-4 sm:gap-5'>
-      <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 sm:gap-4'>
+      <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 min-[1700px]:gap-5! sm:gap-4'>
         {pagedModels.map((model) => (
           <ModelCard
             key={model.id ?? model.model_name}

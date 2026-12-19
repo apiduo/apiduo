@@ -1,0 +1,29 @@
+/*
+ * 模型广场大屏适配（1700 / 2200 / 2560 三档）。
+ *
+ * 1. 广场页容器（index.tsx 的 layoutClassName）在 1700 / 2200 / 2560 放宽到
+ *    1800 / 2120 / 2480，卡片网格用 auto-fill 自动从 3 列涨到 4 / 5 / 6 列；
+ *    1450 以下完全保持原样。
+ * 2. 公共顶栏未滚动时是上游写死的 max-w-7xl（1280），不一起放宽就会比首屏
+ *    hero 窄出一大截，所以只在广场页（main[data-plaza-root]）把它对齐到同一
+ *    宽度；滚动后的 52rem 胶囊（max-w-[52rem]）不匹配 .max-w-7xl，保持上游样式。
+ * 3. Tailwind 会把 min-[1700px]: 这类任意媒体级排在 sm:/lg:/xl:/2xl: 之前，
+ *    所以 1700 档覆盖同名属性时带 `!`（见 plaza-hero.tsx 等文件的工具类）。
+ */
+@media (min-width: 1700px) {
+  body:has([data-plaza-root]) header.fixed > div.max-w-7xl {
+    max-width: 1800px;
+  }
+}
+
+@media (min-width: 2200px) {
+  body:has([data-plaza-root]) header.fixed > div.max-w-7xl {
+    max-width: 2120px;
+  }
+}
+
+@media (min-width: 2560px) {
+  body:has([data-plaza-root]) header.fixed > div.max-w-7xl {
+    max-width: 2480px;
+  }
+}

@@ -135,8 +135,8 @@ export function PlazaHero(props: PlazaHeroProps) {
         <span className='plaza-hero-glint plaza-hero-glint--d' />
       </div>
 
-      <div className='relative px-4 pt-4 pb-4 sm:px-6 sm:pt-5 sm:pb-5 lg:px-8 lg:pt-6 lg:pb-6'>
-        <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,30rem)] lg:items-center lg:gap-10'>
+      <div className='relative px-4 pt-4 pb-4 min-[1700px]:px-10! min-[1700px]:pt-7! min-[1700px]:pb-7! sm:px-6 sm:pt-5 sm:pb-5 lg:px-8 lg:pt-6 lg:pb-6'>
+        <div className='grid gap-4 min-[1700px]:grid-cols-[minmax(0,1fr)_minmax(24rem,36rem)]! min-[1700px]:gap-14! lg:grid-cols-[minmax(0,1fr)_minmax(20rem,30rem)] lg:items-center lg:gap-10'>
           <div className='min-w-0'>
             <p className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tracking-[0.12em] uppercase'>
               <span
@@ -145,24 +145,24 @@ export function PlazaHero(props: PlazaHeroProps) {
               />
               {t('Model catalog · pricing · contracts')}
             </p>
-            <h1 className='mt-1.5 text-[1.75rem] leading-[1.1] font-semibold tracking-tight text-balance sm:text-4xl'>
+            <h1 className='mt-1.5 text-[1.75rem] leading-[1.1] font-semibold tracking-tight text-balance min-[1700px]:text-[2.75rem]! sm:text-4xl'>
               {t('Model Square')}
             </h1>
-            <p className='text-muted-foreground mt-1.5 max-w-xl text-sm leading-relaxed sm:text-[15px]'>
+            <p className='text-muted-foreground mt-1.5 max-w-xl text-sm leading-relaxed min-[1700px]:max-w-2xl min-[1700px]:text-base! sm:text-[15px]'>
               {t(
                 'One place to see what a model can do, what it costs, and which endpoint carries it.'
               )}
             </p>
-            <dl className='mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5'>
+            <dl className='mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 min-[1700px]:mt-4 min-[1700px]:gap-x-7'>
               {stats.map((stat) => (
                 <div
                   key={stat.label}
                   className='flex min-w-0 items-baseline gap-1.5'
                 >
-                  <dd className='text-foreground text-base leading-none font-semibold tracking-tight tabular-nums sm:text-lg'>
+                  <dd className='text-foreground text-base leading-none font-semibold tracking-tight tabular-nums min-[1700px]:text-xl! sm:text-lg'>
                     {formatNumber(stat.value, locale)}
                   </dd>
-                  <dt className='text-muted-foreground text-xs leading-none [overflow-wrap:anywhere]'>
+                  <dt className='text-muted-foreground text-xs leading-none [overflow-wrap:anywhere] min-[1700px]:text-[13px]'>
                     {stat.label}
                   </dt>
                 </div>
@@ -179,7 +179,7 @@ export function PlazaHero(props: PlazaHeroProps) {
                 ? t('{{count}} models', { count: props.resultCount })
                 : undefined
             }
-            className='w-full max-w-2xl'
+            className='w-full max-w-2xl min-[1700px]:max-w-none'
           />
         </div>
       </div>
@@ -187,7 +187,7 @@ export function PlazaHero(props: PlazaHeroProps) {
       {showScenes && (
         <div className='border-border/70 bg-muted/40 relative border-t'>
           <div
-            className='hover-scrollbar flex items-center gap-1 overflow-x-auto overscroll-x-contain px-2.5 py-2 sm:px-4 lg:flex-wrap'
+            className='hover-scrollbar flex items-center gap-1 overflow-x-auto overscroll-x-contain px-2.5 py-2 min-[1700px]:gap-1.5! min-[1700px]:px-6! min-[1700px]:py-2.5! sm:px-4 lg:flex-wrap'
             role='group'
             aria-label={t('Scenes')}
           >
@@ -206,7 +206,7 @@ export function PlazaHero(props: PlazaHeroProps) {
                   disabled={scene.id !== 'all' && scene.count === 0 && !active}
                   onClick={() => props.onSceneChange(scene.id)}
                   className={cn(
-                    'h-8 max-w-[90%] justify-start gap-1.5 rounded-lg px-2.5 text-[13px]',
+                    'h-8 max-w-[90%] justify-start gap-1.5 rounded-lg px-2.5 text-[13px] min-[1700px]:h-9 min-[1700px]:px-3 min-[1700px]:text-sm',
                     active
                       ? 'bg-foreground text-background hover:bg-foreground hover:text-background shadow-xs'
                       : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'

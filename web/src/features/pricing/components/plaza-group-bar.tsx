@@ -33,8 +33,8 @@ export function PlazaGroupBar(props: PlazaGroupBarProps) {
       : (props.groupRatios?.[props.activeGroup] ?? 1)
 
   return (
-    <div className='bg-card grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-xl border px-3 py-2 sm:flex sm:gap-3'>
-      <div className='flex shrink-0 items-center gap-1.5 text-xs font-medium'>
+    <div className='bg-card grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-xl border px-3 py-2 min-[1700px]:px-4 min-[1700px]:py-2.5 sm:flex sm:gap-3'>
+      <div className='flex shrink-0 items-center gap-1.5 text-xs font-medium min-[1700px]:text-[13px]'>
         <Layers3
           aria-hidden='true'
           className='size-3.5 text-indigo-600 dark:text-indigo-300'
@@ -57,14 +57,14 @@ export function PlazaGroupBar(props: PlazaGroupBarProps) {
               variant='ghost'
               size='sm'
               title={label}
-              className='text-muted-foreground h-7 max-w-[90%] px-2 text-xs aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200'
+              className='text-muted-foreground h-7 max-w-[90%] px-2 text-xs aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 min-[1700px]:h-8 min-[1700px]:px-2.5 min-[1700px]:text-[13px] dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200'
             >
               <span className='truncate'>{label}</span>
             </Button>
           )
         })}
       </div>
-      <span className='text-muted-foreground shrink-0 text-xs'>
+      <span className='text-muted-foreground shrink-0 text-xs min-[1700px]:text-[13px]'>
         {t('Group multiplier')}{' '}
         <span className='text-foreground font-mono font-medium tabular-nums'>
           {formatMultiplier(activeRatio)}

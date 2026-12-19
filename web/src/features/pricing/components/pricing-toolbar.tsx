@@ -99,7 +99,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
   const sortLabels = getSortLabels(t)
 
   return (
-    <div className='bg-card rounded-xl border px-3 py-2.5 shadow-xs'>
+    <div className='bg-card rounded-xl border px-3 py-2.5 shadow-xs min-[1700px]:px-4 min-[1700px]:py-3'>
       <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
         <Button
           type='button'
@@ -119,7 +119,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
 
         <p
           role='status'
-          className='text-foreground text-sm font-semibold tabular-nums'
+          className='text-foreground text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'
         >
           {t('Found {{count}} models', {
             count: props.filteredCount,

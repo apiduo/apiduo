@@ -57,7 +57,7 @@ export function SearchBar(props: SearchBarProps) {
   return (
     <InputGroup
       className={cn(
-        'border-border bg-background text-foreground hover:border-foreground/20 h-11 rounded-xl shadow-xs transition-colors dark:border-input dark:bg-background dark:hover:border-foreground/25',
+        'border-border bg-background text-foreground hover:border-foreground/20 h-11 rounded-xl shadow-xs transition-colors dark:border-input dark:bg-background dark:hover:border-foreground/25 min-[1700px]:h-12',
         props.className
       )}
     >
@@ -74,7 +74,7 @@ export function SearchBar(props: SearchBarProps) {
         onChange={(e) => props.onChange(e.target.value)}
         aria-label={t('Search models')}
         aria-keyshortcuts='/ Control+k Meta+k'
-        className='placeholder:text-muted-foreground h-full text-sm sm:text-[15px] [&::-webkit-search-cancel-button]:hidden'
+        className='placeholder:text-muted-foreground h-full text-sm min-[1700px]:text-base! sm:text-[15px] [&::-webkit-search-cancel-button]:hidden'
       />
       <InputGroupAddon align='inline-end' className='pr-3'>
         {props.value ? (

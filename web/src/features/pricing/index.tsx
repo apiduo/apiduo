@@ -24,6 +24,8 @@ import {
   PricingToolbar,
 } from './components'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
+
+import './components/plaza-wide.css'
 import { readPricingFilterQuery, useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 import {
@@ -269,8 +271,11 @@ export function Pricing() {
     )
   }
 
+  // Wide screens get a wider container: 1440 up to 1699, then 1800 / 2120 /
+  // 2480, so the card grid (auto-fill) grows from 3 to 4 / 5 / 6 columns
+  // instead of leaving half of a 2560px display empty.
   const layoutClassName =
-    'mx-auto w-full max-w-[1440px] px-3 pt-[4.5rem] pb-10 sm:px-6 sm:pt-20 xl:px-8'
+    'mx-auto w-full max-w-[1440px] px-3 pt-[4.5rem] pb-10 sm:px-6 sm:pt-20 xl:px-8 min-[1700px]:max-w-[1800px] min-[2200px]:max-w-[2120px] min-[2560px]:max-w-[2480px]'
 
   if (isLoading) {
     return (
@@ -285,6 +290,7 @@ export function Pricing() {
   return (
     <PublicLayout showMainContainer={false}>
       <main
+        data-plaza-root=''
         className={cn(layoutClassName, compareSelected.length > 0 && 'pb-28')}
       >
         <PageTransition>
@@ -302,7 +308,7 @@ export function Pricing() {
 
           <PlazaTicker items={tickerItems} className='mt-3' />
 
-          <div className='mt-4 grid gap-4 xl:grid-cols-[216px_minmax(0,1fr)] xl:gap-5'>
+          <div className='mt-4 grid gap-4 min-[2200px]:grid-cols-[240px_minmax(0,1fr)]! min-[2200px]:gap-6! xl:grid-cols-[216px_minmax(0,1fr)] xl:gap-5'>
             <PricingSidebar
               quotaTypeFilter={quotaTypeFilter}
               endpointTypeFilter={endpointTypeFilter}

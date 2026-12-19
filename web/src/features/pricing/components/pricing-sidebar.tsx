@@ -151,7 +151,7 @@ function FilterChip(props: {
       onClick={props.onClick}
       aria-pressed={props.active}
       className={cn(
-        'h-7 max-w-full justify-start gap-1.5 rounded-md px-2 text-[12.5px] font-normal aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200',
+        'h-7 max-w-full justify-start gap-1.5 rounded-md px-2 text-[12.5px] font-normal aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200 min-[1700px]:h-8 min-[1700px]:text-[13.5px]',
         props.active ? 'text-foreground' : 'text-muted-foreground'
       )}
       title={props.option.label}
@@ -163,7 +163,7 @@ function FilterChip(props: {
       {(props.option.suffix || props.option.count != null) && (
         <span
           className={cn(
-            'ml-auto rounded px-1 text-[11px] tabular-nums',
+            'ml-auto rounded px-1 text-[11px] tabular-nums min-[1700px]:text-xs',
             props.active
               ? 'bg-foreground/10 text-foreground'
               : 'text-muted-foreground/60'
@@ -233,7 +233,7 @@ function FilterSection(props: FilterSectionProps) {
     >
       <div className='flex items-center justify-between gap-2'>
         <CollapsibleTrigger className='group hover:bg-muted/40 -mx-1.5 flex flex-1 items-center justify-between rounded-lg px-1.5 py-2 text-left transition-colors'>
-          <span className='text-foreground text-[12.5px] font-semibold'>
+          <span className='text-foreground text-[12.5px] font-semibold min-[1700px]:text-[13.5px]'>
             {props.title}
           </span>
           <ChevronDown className='text-muted-foreground/60 size-3.5 transition-transform group-data-[panel-open]:rotate-180' />
@@ -245,7 +245,7 @@ function FilterSection(props: FilterSectionProps) {
             size='sm'
             onClick={props.onReset}
             disabled={props.resetDisabled}
-            className='text-muted-foreground/70 h-6 px-1 text-[11px]'
+            className='text-muted-foreground/70 h-6 px-1 text-[11px] min-[1700px]:text-xs'
           >
             {t('Reset')}
           </Button>
@@ -596,7 +596,7 @@ export const PricingSidebar = memo(function PricingSidebar(
   return (
     <aside className={cn('flex flex-col', props.className)}>
       <div className='mb-1 flex items-center justify-between gap-2'>
-        <h2 className='text-foreground flex items-center gap-1.5 text-sm font-semibold'>
+        <h2 className='text-foreground flex items-center gap-1.5 text-sm font-semibold min-[1700px]:text-[15px]'>
           <SlidersHorizontal
             aria-hidden='true'
             className='size-3.5 text-indigo-600 dark:text-indigo-300'
@@ -609,7 +609,7 @@ export const PricingSidebar = memo(function PricingSidebar(
           size='sm'
           onClick={props.onClearFilters}
           disabled={!props.hasActiveFilters}
-          className='text-muted-foreground/70 h-6 gap-1 px-1 text-[11px]'
+          className='text-muted-foreground/70 h-6 gap-1 px-1 text-[11px] min-[1700px]:text-xs'
         >
           <RotateCcw className='size-3' />
           {t('Reset')}

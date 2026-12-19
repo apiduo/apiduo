@@ -183,7 +183,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums'>
+                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'>
                     <span>{entry.formattedRange ?? entry.formatted}</span>
                     <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
                       {' '}
@@ -259,7 +259,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     priceSummary = prices.map((price) => (
       <div key={price.type} className='flex min-w-0 flex-col gap-1'>
         <span className='text-muted-foreground text-xs'>{price.label}</span>
-        <span className='font-mono text-sm font-semibold tabular-nums'>
+        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'>
           {formatPrice(
             model,
             price.type,
@@ -290,7 +290,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else {
     priceSummary = (
       <div className='col-span-full flex min-w-0 flex-col gap-1'>
-        <span className='font-mono text-sm font-semibold tabular-nums'>
+        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'>
           {formatRequestPrice(
             model,
             showRechargePrice,
@@ -323,11 +323,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
   return (
     <Card className='h-full min-w-0 gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'>
-      <div className='flex flex-1 flex-col gap-2.5 p-4 pb-3'>
-        <div className='flex items-start gap-2.5'>
+      <div className='flex flex-1 flex-col gap-2.5 p-4 pb-3 min-[1700px]:gap-3 min-[1700px]:p-5 min-[1700px]:pb-4'>
+        <div className='flex items-start gap-2.5 min-[1700px]:gap-3'>
           <div
             aria-hidden
-            className='bg-muted/50 flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border'
+            className='bg-muted/50 flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border min-[1700px]:size-11'
           >
             {modelIcon || (
               <span className='text-muted-foreground text-xs font-bold'>
@@ -337,7 +337,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
           <div className='min-w-0 flex-1'>
             <h3
-              className='flex flex-wrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight'
+              className='flex flex-wrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight min-[1700px]:text-[17px]'
               title={props.model.model_name}
             >
               <span className='line-clamp-2 [overflow-wrap:anywhere]'>
@@ -438,7 +438,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
         {/* 一句「暂无描述」乘以 71 张卡片只是噪音；留白交给下面的价格区。 */}
         {props.model.description && (
-          <p className='text-muted-foreground line-clamp-2 text-sm leading-relaxed [overflow-wrap:anywhere]'>
+          <p className='text-muted-foreground line-clamp-2 text-sm leading-relaxed [overflow-wrap:anywhere] min-[1700px]:text-[15px]'>
             {props.model.description}
           </p>
         )}
@@ -467,7 +467,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div
         role='group'
         aria-label={t('Pricing')}
-        className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5'
+        className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 min-[1700px]:mx-4 min-[1700px]:px-4 min-[1700px]:py-3'
       >
         <ModelBillingModeBadge model={props.model} appearance='caption' />
         {dynamicSummary?.providerCount && (
@@ -487,7 +487,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       {(groups.length > 0 || endpoints.length > 0) && (
         <dl
           className={cn(
-            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs',
+            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[13px]',
             (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
           )}
         >
@@ -532,7 +532,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </dl>
       )}
 
-      <div className='mt-3 border-t px-3 py-2.5'>
+      <div className='mt-3 border-t px-3 py-2.5 min-[1700px]:px-4 min-[1700px]:py-3'>
         <ModelPerfBadge
           perf={props.perf}
           className='flex-wrap gap-2 [&>dl]:flex-wrap [&>dl]:gap-x-3 [&>dl]:gap-y-1.5'
@@ -541,7 +541,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             <Button
               variant='ghost'
               size='sm'
-              className='h-8 px-1.5 text-xs'
+              className='h-8 px-1.5 text-xs min-[1700px]:h-9 min-[1700px]:px-2 min-[1700px]:text-[13px]'
               onClick={() => props.onClick(props.model.model_name || '')}
             >
               {t('Details')}
@@ -551,7 +551,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <Button
                 variant='secondary'
                 size='sm'
-                className='h-8 gap-1.5 rounded-lg bg-indigo-50 px-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25'
+                className='h-8 gap-1.5 rounded-lg bg-indigo-50 px-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 min-[1700px]:h-9 min-[1700px]:px-2.5 min-[1700px]:text-[13px] dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25'
                 onClick={() => props.onOpenApi?.(props.model.model_name || '')}
               >
                 <Code2 aria-hidden className='size-3.5' />

@@ -22,11 +22,11 @@ export function PlazaTicker(props: PlazaTickerProps) {
   return (
     <div
       className={cn(
-        'bg-card flex min-w-0 items-center gap-3 rounded-xl border px-3 sm:gap-4 sm:px-4',
+        'bg-card flex min-w-0 items-center gap-3 rounded-xl border px-3 sm:gap-4 sm:px-4 min-[1700px]:px-5!',
         props.className
       )}
     >
-      <span className='text-foreground flex shrink-0 items-center gap-1.5 text-xs font-medium'>
+      <span className='text-foreground flex shrink-0 items-center gap-1.5 text-xs font-medium min-[1700px]:text-[13px]'>
         <History
           className='size-4 text-indigo-600 dark:text-indigo-300'
           aria-hidden='true'
@@ -43,7 +43,7 @@ export function PlazaTicker(props: PlazaTickerProps) {
           {props.items.map((item) => (
             <li
               key={item.key}
-              className='flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap'
+              className='flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap min-[1700px]:text-[13px]'
             >
               <span className='rounded-md bg-indigo-500/10 px-1.5 py-0.5 font-medium text-indigo-700 dark:text-indigo-300'>
                 {t('New')}
