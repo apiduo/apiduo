@@ -107,10 +107,13 @@ import type {
   TokenUnit,
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
+import { ModelDetailsPerformance } from './lazy-details'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 // APIDUO:plaza:END
 import { ModelDetailsApi } from './model-details-api'
-import { ModelDetailsPerformance } from './model-details-performance'
+// APIDUO:plaza:BEGIN
+import { PricingError } from './pricing-error'
+// APIDUO:plaza:END
 import { SimilarModelsSection } from './similar-models'
 
 // ----------------------------------------------------------------------------
@@ -279,7 +282,18 @@ function OverviewSummaryGrid(props: { model: PricingModel }) {
     queryFn: async () =>
       requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
     staleTime: 60 * 1000,
+    // APIDUO:plaza:BEGIN
+    meta: { errorPage: false, errorToast: false },
   })
+
+  if (metricsQuery.isError) {
+    return (
+      <p className='text-muted-foreground text-sm'>
+        {t('No performance data available')}
+      </p>
+    )
+  }
+  // APIDUO:plaza:END
 
   const summary = metricsQuery.data?.data.summary
   const successRate = summary?.success_rate ?? Number.NaN
@@ -1829,7 +1843,16 @@ export function ModelDetails() {
     isLoading,
     priceRate,
     usdExchangeRate,
-  } = usePricingData()
+    // APIDUO:plaza:BEGIN
+    error,
+    refetch,
+    hasPricingData,
+    catalogSettled,
+  } = usePricingData(true, { includeUsage: false })
+  const pricingError = error && (
+    <PricingError cached={hasPricingData} onRetry={refetch} />
+  )
+  // APIDUO:plaza:END
 
   const tokenUnit: TokenUnit =
     search.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
@@ -1837,15 +1860,18 @@ export function ModelDetails() {
   // 地址栏里的名字不一定是主模型名：上游别名（mj-v7）会被折叠隐藏，
   // 大小写（HappyHorse）也不一致。解析出来之后统一重写到主模型名，
   // 这样复制出去的链接永远是规范地址，不会出现两个页面卖同一个模型。
+  // APIDUO:plaza:BEGIN
+  const catalog = catalogSettled ? models : undefined
   const routeMatch = useMemo(
-    () => resolveModelRoute(models, modelId),
-    [models, modelId]
+    () => resolveModelRoute(catalog, modelId),
+    [catalog, modelId]
   )
   const model = routeMatch?.model ?? null
   const suggestions = useMemo(
-    () => (model ? [] : suggestModels(models, modelId)),
-    [model, models, modelId]
+    () => (model ? [] : suggestModels(catalog, modelId)),
+    [model, catalog, modelId]
   )
+  // APIDUO:plaza:END
 
   useEffect(() => {
     if (!routeMatch || routeMatch.kind === 'exact') return
@@ -1871,9 +1897,13 @@ export function ModelDetails() {
       replace: true,
     })
   }
-  // APIDUO:plaza:END
 
-  if (isLoading) {
+  if (error && !hasPricingData) {
+    return <PublicLayout>{pricingError}</PublicLayout>
+  }
+
+  if (isLoading || !catalogSettled) {
+    // APIDUO:plaza:END
     return (
       <PublicLayout>
         <div className='mx-auto max-w-5xl px-4 sm:px-6'>
@@ -1902,6 +1932,9 @@ export function ModelDetails() {
     return (
       <PublicLayout>
         <div className='mx-auto max-w-2xl px-4 sm:px-6'>
+          {/* APIDUO:plaza:BEGIN */}
+          {pricingError}
+          {/* APIDUO:plaza:END */}
           <div className='text-center'>
             <h2 className='mb-1 text-base font-semibold'>
               {t('Model not found')}
@@ -1964,6 +1997,7 @@ export function ModelDetails() {
         </Button>
 
         {/* APIDUO:plaza:BEGIN */}
+        {pricingError}
         <ModelDetailsContent
           standalone
           tab={search.tab}

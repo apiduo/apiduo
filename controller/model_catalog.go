@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -28,6 +29,8 @@ func GetModelCatalog(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    catalog,
+		// Keep release_days aligned with the server calendar even for cached catalogs.
+		"today": time.Now().Format(time.DateOnly),
 		// scene_order 是显式的展示顺序（含内置场景）；没配过就是空，前端用默认次序。
 		"scenes":       scenes,
 		"scene_order":  sceneOrder,

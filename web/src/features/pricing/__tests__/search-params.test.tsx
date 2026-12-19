@@ -32,9 +32,13 @@ describe('pricing search params', () => {
   })
 
   it('drops values it cannot interpret instead of failing the route', () => {
-    expect(pricingSearchSchema.parse({ search: { a: 1 } }).search).toBeUndefined()
+    expect(
+      pricingSearchSchema.parse({ search: { a: 1 } }).search
+    ).toBeUndefined()
     expect(pricingSearchSchema.parse({ search: ['a'] }).search).toBeUndefined()
-    expect(pricingSearchSchema.parse({ tokenUnit: 1 }).tokenUnit).toBeUndefined()
+    expect(
+      pricingSearchSchema.parse({ tokenUnit: 1 }).tokenUnit
+    ).toBeUndefined()
     expect(
       pricingSearchSchema.parse({ rechargePrice: 'yes' }).rechargePrice
     ).toBeUndefined()
@@ -79,3 +83,23 @@ describe('pricing route with a numeric search', () => {
     }
   })
 })
+
+it.each([
+  ['10', 10],
+  ['20', 20],
+  ['50', 50],
+  ['100', 100],
+  ['30', 20],
+  ['40', 20],
+  ['1.5', 20],
+  ['bad', 20],
+  ['', 20],
+] as const)(
+  'restores pageSize=%s in shared list and detail links',
+  (raw, expected) => {
+    const query = defaultParseSearch(`?view=table&page=3&pageSize=${raw}`)
+    for (const schema of [pricingSearchSchema, modelDetailsSearchSchema]) {
+      expect(schema.parse(query).pageSize ?? 20).toBe(expected)
+    }
+  }
+)

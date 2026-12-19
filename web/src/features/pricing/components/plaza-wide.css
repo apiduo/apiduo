@@ -27,3 +27,10 @@
     max-width: 2480px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  body:has([data-plaza-root]) header.fixed > div,
+  body:has([data-plaza-root]) header.fixed > div > nav {
+    transition: none !important;
+  }
+}

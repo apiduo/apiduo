@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -190,6 +190,8 @@ describe('plaza browsing layout', () => {
 
     const groups = screen.getByRole('group', { name: 'Billing group' })
     expect(groups).toHaveClass('overflow-x-auto')
+    expect(screen.queryByText('×1.00')).not.toBeInTheDocument()
+    expect(screen.getByText('Lowest available price per model')).toBeVisible()
     await user.click(within(groups).getByRole('button', { name: 'vip' }))
     expect(onChange).toHaveBeenCalledWith('vip')
 
@@ -228,11 +230,103 @@ it('resets a controlled table to page one and changes its row count when selecti
   const user = userEvent.setup()
   render(<Table />)
   expect(screen.getByText('model-20')).toBeVisible()
-  await user.click(screen.getByRole('combobox'))
-  await user.click(await screen.findByRole('option', { name: '10' }))
+  expect(
+    screen.getAllByRole('option').map((option) => option.textContent)
+  ).toEqual(['10', '20', '50', '100'])
+  await user.selectOptions(screen.getByRole('combobox'), '10')
   expect(onPageChange).toHaveBeenCalledWith(1)
   expect(screen.getByText('model-0')).toBeVisible()
   expect(screen.getByText('model-9')).toBeVisible()
   expect(screen.queryByText('model-10')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Go to page 3/ })).toBeVisible()
+})
+
+const model = {
+  model_name: 'token-model',
+  enable_groups: ['vip'],
+  group_ratio: { vip: 2 },
+  quota_type: 0,
+  model_ratio: 1,
+  completion_ratio: 3,
+  cache_ratio: 0.5,
+}
+
+it('shows the base and effective group multipliers including model-specific overrides', () => {
+  const props = {
+    groups: ['vip'],
+    activeGroup: 'vip',
+    groupRatios: model.group_ratio,
+    onChange: vi.fn(),
+  }
+  const discounted = {
+    ...model,
+    user_discount_ratios: { vip: { '*': 0.5, 'token-model': 0.4 } },
+  }
+  const { rerender } = render(
+    <PlazaGroupBar {...props} models={[discounted]} />
+  )
+  expect(screen.getByText('×2.00')).toBeVisible()
+  expect(screen.getByText('×0.40')).toBeVisible()
+  rerender(
+    <PlazaGroupBar
+      {...props}
+      models={[discounted, { ...discounted, model_name: 'second' }]}
+    />
+  )
+  expect(screen.getByText('×0.40–×0.50')).toBeVisible()
+})
+
+it('updates both price columns on unit and recharge changes with stable data', () => {
+  const props = { models: [model], priceRate: 3, usdExchangeRate: 6 }
+  const { rerender, container } = render(
+    <PricingTable {...props} tokenUnit='M' />
+  )
+  const prices = () => container.querySelector('td[data-column-id="price"]')
+  const cached = () =>
+    container.querySelector('td[data-column-id="cached_price"]')
+  expect(prices()).toHaveTextContent(/Input\s*4.*Output\s*12.*1M/)
+  expect(cached()).toHaveTextContent(/\$2\s*\/\s*1M/)
+  rerender(<PricingTable {...props} tokenUnit='K' />)
+  expect(prices()).toHaveTextContent(/Input\s*0\.004.*Output\s*0\.012.*1K/)
+  expect(cached()).toHaveTextContent(/\$0\.002\s*\/\s*1K/)
+  rerender(<PricingTable {...props} tokenUnit='K' showRechargePrice />)
+  expect(prices()).toHaveTextContent(/Input\s*0\.002.*Output\s*0\.006.*1K/)
+  expect(cached()).toHaveTextContent(/\$0\.001\s*\/\s*1K/)
+})
+
+it('opens details once per keyboard activation or row click', async () => {
+  const user = userEvent.setup()
+  const onModelClick = vi.fn()
+  render(<PricingTable models={[model]} onModelClick={onModelClick} />)
+  const button = screen.getByRole('button', { name: model.model_name })
+  button.focus()
+  await user.keyboard('{Enter} ')
+  expect(onModelClick.mock.calls).toEqual([
+    [model.model_name],
+    [model.model_name],
+  ])
+  await user.click(screen.getByText('Input'))
+  expect(onModelClick).toHaveBeenCalledTimes(3)
+})
+
+it('retains the controlled page when metadata replaces the model rows', async () => {
+  const models = Array.from({ length: 21 }, (_, id) => ({
+    ...model,
+    model_name: `model-${id}`,
+  }))
+  const onPageChange = vi.fn()
+  const props = { page: 3, pageSize: 10, onPageChange }
+  const { rerender } = render(<PricingTable models={models} {...props} />)
+  await screen.findByText('model-20')
+  await act(async () =>
+    rerender(
+      <PricingTable
+        models={models.map((row) => ({ ...row, vendor_name: 'Late vendor' }))}
+        {...props}
+      />
+    )
+  )
+  expect(await screen.findByText('Late vendor')).toBeVisible()
+  expect(screen.getByText('model-20')).toBeVisible()
+  expect(onPageChange).not.toHaveBeenCalled()
 })

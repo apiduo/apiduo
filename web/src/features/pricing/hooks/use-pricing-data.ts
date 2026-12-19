@@ -25,12 +25,13 @@ export function pricingQueryOptions(sid?: string) {
   return queryOptions({
     queryKey: pricingQueryKey(sid),
     queryFn: async () => requireServerSuccess(await getPricing()),
+    meta: { errorPage: false },
     staleTime: 5 * 60 * 1000,
   })
 }
 
-// APIDUO:plaza:END
-export function usePricingData(enabled = true) {
+export function usePricingData(enabled = true, { includeUsage = true } = {}) {
+  // APIDUO:plaza:END
   const { status } = useStatus()
   // APIDUO:plaza:BEGIN
   const sid = useAuthStore((state) => state.auth.session?.sid ?? 'anonymous')
@@ -49,7 +50,7 @@ export function usePricingData(enabled = true) {
   // The catalog is an enhancement, not a dependency: a disabled square or a
   // failing metadata table must not blank the pricing page. Failures fall back
   // to the fields pricing already carries.
-  const { data: catalog } = useQuery({
+  const { data: catalog, isPending: catalogPending } = useQuery({
     queryKey: ['model-catalog', sid],
     queryFn: async () => requireServerSuccess(await getModelCatalog()),
     staleTime: 5 * 60 * 1000,
@@ -59,14 +60,15 @@ export function usePricingData(enabled = true) {
     meta: { errorToast: false, errorPage: false },
   })
   // 热度是可选的：日志库为空或聚合失败时，页面照常按默认排序，只是没有「按热度」。
-  const { data: usage } = useQuery({
+  const { data: usageData } = useQuery({
     queryKey: ['model-usage', sid],
     queryFn: async () => requireServerSuccess(await getModelUsage()).data,
     staleTime: 10 * 60 * 1000,
-    enabled,
+    enabled: enabled && includeUsage,
     retry: false,
     meta: { errorToast: false, errorPage: false },
   })
+  const usage = includeUsage ? usageData : undefined
   // APIDUO:plaza:END
 
   // Ensure rates never reach zero to prevent division errors
@@ -172,6 +174,7 @@ export function usePricingData(enabled = true) {
             output_modalities:
               meta?.output_modalities ?? model.output_modalities,
             capabilities: meta?.capabilities ?? model.capabilities,
+            catalogToday: catalog?.today,
             release_date: meta?.release_date ?? model.release_date,
             supported_endpoint_types: meta?.supported_endpoint_types?.length
               ? meta.supported_endpoint_types
@@ -193,6 +196,8 @@ export function usePricingData(enabled = true) {
   return {
     models,
     // APIDUO:plaza:BEGIN
+    hasPricingData: data !== undefined,
+    catalogSettled: !catalogPending,
     /** 运营自定义的场景片；没配置时是空数组，前端只用内置场景。 */
     catalogScenes: catalog?.scenes ?? [],
     /** 显式展示顺序（含内置场景）；没配过就是空数组。 */

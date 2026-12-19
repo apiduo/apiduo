@@ -1,5 +1,9 @@
 import z from 'zod'
 
+import { DEFAULT_PRICING_PAGE_SIZE } from '../constants'
+
+export const PRICING_PAGE_SIZES = [10, 20, 50, 100] as const
+
 /**
  * 地址栏里的每个值都是文本，但路由的默认解析器会先 JSON.parse 一次：
  * `?search=1` 到手是数字 1，`?search=null` 是 null，`?sort=true` 是布尔。
@@ -45,6 +49,11 @@ export const pricingSearchSchema = z.object({
   in: textParam,
   caps: textParam,
   page: z.coerce.number().int().min(1).optional().catch(undefined),
+  pageSize: textParam.transform((value) =>
+    PRICING_PAGE_SIZES.find(
+      (size) => String(size) === value && size !== DEFAULT_PRICING_PAGE_SIZE
+    )
+  ),
   // APIDUO:plaza:END
   rechargePrice: z.boolean().optional().catch(undefined),
 })

@@ -67,11 +67,16 @@ export const isModelKind = (model: PricingModel) =>
 /** A release counts as new for 45 days; long enough to survive a monthly visit. */
 export const NEW_RELEASE_DAYS = 45
 
-function releasedWithinDays(model: PricingModel, days: number): boolean {
+export function releasedWithinDays(
+  model: PricingModel,
+  days = NEW_RELEASE_DAYS
+): boolean {
   if (!model.release_date) return false
   const released = Date.parse(model.release_date)
   if (Number.isNaN(released)) return false
-  const age = Date.now() - released
+  // ISO dates parse at UTC midnight, so DST and the browser timezone cannot shift the day.
+  const today = Date.parse(model.catalogToday ?? '')
+  const age = (Number.isFinite(today) ? today : Date.now()) - released
   return age >= 0 && age <= days * 24 * 60 * 60 * 1000
 }
 

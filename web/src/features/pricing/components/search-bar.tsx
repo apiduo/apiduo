@@ -74,7 +74,7 @@ export function SearchBar(props: SearchBarProps) {
         onChange={(e) => props.onChange(e.target.value)}
         aria-label={t('Search models')}
         aria-keyshortcuts='/ Control+k Meta+k'
-        className='placeholder:text-muted-foreground h-full text-sm min-[1700px]:text-base! sm:text-[15px] [&::-webkit-search-cancel-button]:hidden'
+        className='placeholder:text-muted-foreground h-full text-sm min-[1700px]:text-[max(var(--text-base),1rem)]! sm:text-[15px] [&::-webkit-search-cancel-button]:hidden'
       />
       <InputGroupAddon align='inline-end' className='pr-3'>
         {props.value ? (

@@ -13,6 +13,9 @@ import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
 import type { ModelPerfBadgeData } from './model-perf-badge'
+// APIDUO:plaza:BEGIN
+import { cardGrid } from './plaza-layout'
+// APIDUO:plaza:END
 
 export interface ModelCardGridProps {
   models: PricingModel[]
@@ -74,6 +77,9 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     enabled: requestedModels.length > 0,
     staleTime: 60 * 1000,
     retry: false,
+    // APIDUO:plaza:BEGIN
+    meta: { errorPage: false, errorToast: false },
+    // APIDUO:plaza:END
   })
 
   const perfMap = useMemo(() => {
@@ -108,7 +114,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   // Cap the minimum track width at the container width for narrow phones.
   return (
     <div className='flex flex-col gap-4 sm:gap-5'>
-      <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 min-[1700px]:gap-5! sm:gap-4'>
+      <div className={cardGrid}>
         {pagedModels.map((model) => (
           <ModelCard
             key={model.id ?? model.model_name}
@@ -118,7 +124,11 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             usdExchangeRate={props.usdExchangeRate}
             showRechargePrice={props.showRechargePrice}
             selectedGroup={props.selectedGroup}
-            perf={perfMap.get(model.model_name || '')}
+            perf={
+              perfQuery.isError
+                ? undefined
+                : perfMap.get(model.model_name || '')
+            }
             onClick={props.onModelClick}
             onOpenApi={props.onOpenApi}
             compareSelected={compareSelected.has(model.model_name || '')}

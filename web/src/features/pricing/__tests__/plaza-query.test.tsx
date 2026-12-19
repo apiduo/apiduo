@@ -13,6 +13,7 @@ import {
   waitFor,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
 
@@ -228,7 +229,7 @@ it('refetches personal pricing when the session is restored after anonymous pref
 
 it('warns on a fifth comparison without discarding an existing selection', async () => {
   function Controls() {
-    const filters = useFilters([])
+    const filters = useFilters(['a', 'b', 'c', 'd', 'e'].map(row))
     return (
       <button type='button' onClick={() => filters.toggleCompare('e')}>
         {filters.compareSelected.join(',')}
@@ -264,4 +265,91 @@ it('ignores structured search input and fractional pages', () => {
   )
   expect(state.search).toBeUndefined()
   expect(state.page).toBeUndefined()
+})
+
+function row(model_name: string) {
+  return {
+    model_name,
+    quota_type: 0,
+    model_ratio: 1,
+    completion_ratio: 2,
+    enable_groups: ['vip'],
+  }
+}
+
+it('normalizes compare after catalog settlement and preserves page, hash and page size across view changes', async () => {
+  const rows = ['B', 'A', 'C', 'D', 'E'].map(row)
+  function Controls() {
+    const [ready, setReady] = useState(false)
+    const filters = useFilters(ready ? rows : [], undefined, undefined, ready)
+    return (
+      <>
+        <button type='button' onClick={() => setReady(true)}>
+          Resolve catalog
+        </button>
+        <button type='button' onClick={() => filters.toggleCompare('C')}>
+          Toggle C
+        </button>
+        <button type='button' onClick={filters.clearFilters}>
+          Reset filters
+        </button>
+        <button type='button' onClick={filters.clearCompare}>
+          Reset comparison
+        </button>
+        <button type='button' onClick={() => filters.setViewMode('card')}>
+          Cards
+        </button>
+        <button type='button' onClick={() => filters.setPageSize(20)}>
+          Default size
+        </button>
+        <span data-testid='selection'>{filters.compareSelected.join(',')}</span>
+        <span data-testid='size'>{filters.pageSize}</span>
+      </>
+    )
+  }
+  const original = window.location.href
+  const user = userEvent.setup()
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
+  const compare = 'A,A,不存在,B,folded'
+  window.history.replaceState(
+    null,
+    '',
+    `/pricing/?view=table&page=3&group=vip&pageSize=10&compare=${encodeURIComponent(
+      compare
+    )}#anchor`
+  )
+  const root = createRootRoute()
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: '/pricing/',
+    component: Controls,
+  })
+  const router = createRouter({ routeTree: root.addChildren([route]) })
+  const view = render(<RouterProvider router={router} />)
+  const query = () => new URLSearchParams(window.location.search)
+  try {
+    const resolve = await screen.findByText('Resolve catalog')
+    expect(query().get('compare')).toBe(compare)
+    await user.click(resolve)
+    expect(screen.getByTestId('selection')).toHaveTextContent(/^A,B$/)
+    expect(query().get('compare')).toBe('A,B')
+    await user.click(screen.getByText('Toggle C'))
+    expect(query().get('page')).toBe('3')
+    expect(query().get('compare')).toBe('A,B,C')
+    expect(screen.getByTestId('size')).toHaveTextContent('10')
+    await user.click(screen.getByText('Reset filters'))
+    expect(query().has('page')).toBe(false)
+    expect(query().get('compare')).toBe('A,B,C')
+    await user.click(screen.getByText('Cards'))
+    expect(query().get('pageSize')).toBe('10')
+    await user.click(screen.getByText('Default size'))
+    expect(query().has('pageSize')).toBe(false)
+    await user.click(screen.getByText('Reset comparison'))
+    expect(query().has('compare')).toBe(false)
+    expect(window.location.hash).toBe('#anchor')
+  } finally {
+    view.unmount()
+    router.history.destroy()
+    window.history.replaceState(null, '', original)
+  }
 })

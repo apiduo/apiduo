@@ -329,6 +329,10 @@ export function PublicHeader(props: PublicHeaderProps) {
                 className='size-9'
                 onClick={() => setMobileOpen((v) => !v)}
                 aria-label={t('Toggle navigation menu')}
+                /* APIDUO:plaza-header:BEGIN */
+                aria-expanded={mobileOpen}
+                aria-controls='public-mobile-menu'
+                /* APIDUO:plaza-header:END */
               >
                 <div className='relative size-4'>
                   <span
@@ -358,6 +362,10 @@ export function PublicHeader(props: PublicHeaderProps) {
 
       {/* Mobile full-screen overlay */}
       <div
+        /* APIDUO:plaza-header:BEGIN */
+        id='public-mobile-menu'
+        inert={!mobileOpen}
+        /* APIDUO:plaza-header:END */
         className={cn(
           'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] lg:pointer-events-none lg:hidden',
           mobileOpen

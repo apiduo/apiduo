@@ -52,6 +52,8 @@ curl -s -X POST "$APIDUO_BASE/api/models/batch" \
 
 ## 3b. 场景片（chips）
 
+公开接口 `GET /api/models` 的顶层字段 `today` 是响应时服务器本地日期（`YYYY-MM-DD`，生产环境为 Asia/Shanghai）。广场用它与 `release_date` 计算日历日差。当天为 0，未来日期不匹配，内置上新场景、NEW 徽章和上新条均包含第 45 天。旧服务未返回该字段时，前端仍按客户端当前时间计算。
+
 价格表上方那排快捷筛选就是场景片。它和模型目录不是同一份数据：存的是
 `console_setting.plaza_scenes`（JSON），控制台、`/api/models` 和下面这组接口读同一个值。
 

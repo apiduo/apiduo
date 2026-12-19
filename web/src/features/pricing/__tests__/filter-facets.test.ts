@@ -211,4 +211,6 @@ test('indexes original capability names, endpoint labels and paths, prioritizing
     expect(search(q)).toEqual(['gpt'])
   }
   expect(search('GPT')).toEqual(['gpt', 'a-gpt'])
+  expect(search('  GPT  ')).toEqual(['gpt', 'a-gpt'])
+  expect(search('   ')).toEqual(['a-gpt', 'gpt'])
 })

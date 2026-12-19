@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { PLAZA_SCENES, buildPlazaScenes, sceneCount } from '../lib/plaza'
 import type { PlazaSceneConfig, PricingModel } from '../types'
@@ -216,4 +216,37 @@ test('keeps built-in source labels translatable and ignores historical condition
   expect(all.label).toBe(builtIn.label)
   expect(all.translated).toBeFalsy()
   expect(sceneCount(models, all)).toBe(models.length)
+})
+
+test('uses the server calendar for day zero and the inclusive 45-day boundary', () => {
+  const now = vi
+    .spyOn(Date, 'now')
+    .mockReturnValue(Date.parse('2026-03-10T16:30:00Z'))
+  try {
+    const scenes = buildPlazaScenes([
+      {
+        id: 'same-day',
+        label: 'Today',
+        conditions: [{ field: 'release_days', op: 'lte', value: 0 }],
+      },
+    ])
+    const row = (release_date: string) =>
+      pricingModel('demo', { catalogToday: '2026-03-11', release_date })
+    expect(requireScene(scenes, 'same-day').matches(row('2026-03-11'))).toBe(
+      true
+    )
+    expect(requireScene(scenes, 'same-day').matches(row('2026-03-10'))).toBe(
+      false
+    )
+    now.mockReturnValue(Date.parse('2026-03-11T15:59:00Z'))
+    const recent = requireScene(scenes, 'new')
+    expect(recent.matches(row('2026-01-25'))).toBe(true)
+    expect(recent.matches(row('2026-01-24'))).toBe(false)
+    expect(recent.matches(row('2026-03-12'))).toBe(false)
+    expect(
+      recent.matches(pricingModel('legacy', { release_date: '2026-01-25' }))
+    ).toBe(false)
+  } finally {
+    now.mockRestore()
+  }
 })

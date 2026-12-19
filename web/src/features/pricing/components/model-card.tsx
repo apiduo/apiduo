@@ -26,7 +26,7 @@ import {
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
-import { NEW_RELEASE_DAYS } from '../lib/plaza'
+import { releasedWithinDays } from '../lib/plaza'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
@@ -38,15 +38,6 @@ import {
   ModelModalityFlow,
 } from './model-catalog-meta'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
-
-/** A release is flagged NEW for the same window the plaza uses. */
-function isRecentRelease(releaseDate: string | undefined): boolean {
-  if (!releaseDate) return false
-  const released = Date.parse(releaseDate)
-  if (Number.isNaN(released)) return false
-  const age = Date.now() - released
-  return age >= 0 && age <= NEW_RELEASE_DAYS * 24 * 60 * 60 * 1000
-}
 
 export interface ModelCardProps {
   model: PricingModel
@@ -183,7 +174,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'>
+                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
                     <span>{entry.formattedRange ?? entry.formatted}</span>
                     <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
                       {' '}
@@ -259,7 +250,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     priceSummary = prices.map((price) => (
       <div key={price.type} className='flex min-w-0 flex-col gap-1'>
         <span className='text-muted-foreground text-xs'>{price.label}</span>
-        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'>
+        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
           {formatPrice(
             model,
             price.type,
@@ -290,7 +281,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else {
     priceSummary = (
       <div className='col-span-full flex min-w-0 flex-col gap-1'>
-        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'>
+        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
           {formatRequestPrice(
             model,
             showRechargePrice,
@@ -319,7 +310,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   const kind = props.model.kind ?? 'model'
-  const isNew = isRecentRelease(props.model.release_date)
+  const isNew = releasedWithinDays(props.model)
 
   return (
     <Card className='h-full min-w-0 gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'>
@@ -337,7 +328,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
           <div className='min-w-0 flex-1'>
             <h3
-              className='flex flex-wrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight min-[1700px]:text-[17px]'
+              className='flex flex-wrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight min-[1700px]:text-[max(var(--text-base),1.0625rem)]'
               title={props.model.model_name}
             >
               <span className='line-clamp-2 [overflow-wrap:anywhere]'>
@@ -438,7 +429,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
         {/* 一句「暂无描述」乘以 71 张卡片只是噪音；留白交给下面的价格区。 */}
         {props.model.description && (
-          <p className='text-muted-foreground line-clamp-2 text-sm leading-relaxed [overflow-wrap:anywhere] min-[1700px]:text-[15px]'>
+          <p className='text-muted-foreground line-clamp-2 text-sm leading-relaxed [overflow-wrap:anywhere] min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
             {props.model.description}
           </p>
         )}
@@ -467,7 +458,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div
         role='group'
         aria-label={t('Pricing')}
-        className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 min-[1700px]:mx-4 min-[1700px]:px-4 min-[1700px]:py-3'
+        className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 min-[1700px]:py-3'
       >
         <ModelBillingModeBadge model={props.model} appearance='caption' />
         {dynamicSummary?.providerCount && (
@@ -479,7 +470,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               ` · ${t('Not configured for some providers')}`}
           </span>
         )}
-        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-x-3 gap-y-2 [overflow-wrap:anywhere]'>
+        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-x-3 gap-y-2 [overflow-wrap:anywhere] min-[1700px]:grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))] min-[1700px]:gap-x-2'>
           {priceSummary}
         </div>
       </div>
@@ -487,7 +478,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       {(groups.length > 0 || endpoints.length > 0) && (
         <dl
           className={cn(
-            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[13px]',
+            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[max(var(--text-xs),0.8125rem)]',
             (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
           )}
         >
@@ -541,7 +532,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             <Button
               variant='ghost'
               size='sm'
-              className='h-8 px-1.5 text-xs min-[1700px]:h-9 min-[1700px]:px-2 min-[1700px]:text-[13px]'
+              className='h-8 px-1.5 text-xs min-[1700px]:h-9 min-[1700px]:px-2 min-[1700px]:text-[max(var(--text-xs),0.8125rem)]'
               onClick={() => props.onClick(props.model.model_name || '')}
             >
               {t('Details')}
@@ -551,7 +542,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <Button
                 variant='secondary'
                 size='sm'
-                className='h-8 gap-1.5 rounded-lg bg-indigo-50 px-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 min-[1700px]:h-9 min-[1700px]:px-2.5 min-[1700px]:text-[13px] dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25'
+                className='h-8 gap-1.5 rounded-lg bg-indigo-50 px-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 min-[1700px]:h-9 min-[1700px]:px-2.5 min-[1700px]:text-[max(var(--text-xs),0.8125rem)] dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25'
                 onClick={() => props.onOpenApi?.(props.model.model_name || '')}
               >
                 <Code2 aria-hidden className='size-3.5' />

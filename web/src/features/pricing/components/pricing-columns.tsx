@@ -13,6 +13,7 @@ import {
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { formatContext } from '../lib/catalog'
@@ -27,7 +28,9 @@ import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 // Pricing Table Columns
 // ----------------------------------------------------------------------------
 
-export type PricingColumnsOptions = ModelPriceCellOptions
+export type PricingColumnsOptions = ModelPriceCellOptions & {
+  onModelClick?: (modelName: string) => void
+}
 
 type PricingColumnsTranslator = ReturnType<typeof useTranslation>['t']
 
@@ -51,6 +54,8 @@ function buildPricingColumns(
     // Model column
     {
       accessorKey: 'model_name',
+      enableSorting: false,
+      enableHiding: false,
       meta: { label: t('Model') },
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Model')} />
@@ -63,9 +68,17 @@ function buildPricingColumns(
         return (
           <div className='flex max-w-full min-w-0 items-center gap-2'>
             {modelIcon}
-            <span className='truncate font-mono text-sm font-medium'>
-              {model.model_name}
-            </span>
+            <Button
+              variant='link'
+              className='text-foreground h-auto min-w-0 shrink px-0 font-mono focus-visible:ring-2'
+              disabled={!options.onModelClick}
+              onClick={(event) => {
+                event.stopPropagation()
+                options.onModelClick?.(model.model_name)
+              }}
+            >
+              <span className='truncate'>{model.model_name}</span>
+            </Button>
           </div>
         )
       },

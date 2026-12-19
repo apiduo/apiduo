@@ -119,7 +119,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
 
         <p
           role='status'
-          className='text-foreground text-sm font-semibold tabular-nums min-[1700px]:text-[15px]'
+          className='text-foreground text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'
         >
           {t('Found {{count}} models', {
             count: props.filteredCount,

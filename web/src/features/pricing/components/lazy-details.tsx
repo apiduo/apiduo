@@ -1,0 +1,62 @@
+import { lazy, Suspense, type ComponentProps } from 'react'
+
+import { Skeleton } from '@/components/ui/skeleton'
+
+const Drawer = lazy(() =>
+  import('./model-details').then((module) => ({
+    default: module.ModelDetailsDrawer,
+  }))
+)
+const Performance = lazy(() =>
+  import('./model-details-performance').then((module) => ({
+    default: module.ModelDetailsPerformance,
+  }))
+)
+const LatencyChart = lazy(() =>
+  import('./model-details-charts').then((module) => ({
+    default: module.LatencyTrendChart,
+  }))
+)
+const UptimeChart = lazy(() =>
+  import('./model-details-charts').then((module) => ({
+    default: module.UptimeTrendChart,
+  }))
+)
+
+export function ModelDetailsDrawer(props: ComponentProps<typeof Drawer>) {
+  return (
+    <Suspense
+      fallback={
+        <Skeleton className='fixed inset-y-0 right-0 z-50 w-full max-w-5xl' />
+      }
+    >
+      <Drawer {...props} />
+    </Suspense>
+  )
+}
+
+export function ModelDetailsPerformance(
+  props: ComponentProps<typeof Performance>
+) {
+  return (
+    <Suspense fallback={<Skeleton className='h-64 w-full' />}>
+      <Performance {...props} />
+    </Suspense>
+  )
+}
+
+export function LatencyTrendChart(props: ComponentProps<typeof LatencyChart>) {
+  return (
+    <Suspense fallback={<Skeleton className='h-64 w-full sm:h-72' />}>
+      <LatencyChart {...props} />
+    </Suspense>
+  )
+}
+
+export function UptimeTrendChart(props: ComponentProps<typeof UptimeChart>) {
+  return (
+    <Suspense fallback={<Skeleton className='h-56 w-full sm:h-64' />}>
+      <UptimeChart {...props} />
+    </Suspense>
+  )
+}

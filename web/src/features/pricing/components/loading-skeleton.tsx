@@ -3,6 +3,7 @@ import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { VIEW_MODES, type ViewMode } from '../constants'
+import { cardGrid, heroGrid, heroPadding, plazaGrid } from './plaza-layout'
 
 export interface LoadingSkeletonProps {
   viewMode?: ViewMode
@@ -12,28 +13,33 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
   return (
     <div aria-busy='true'>
       <div className='bg-card mb-4 overflow-hidden rounded-2xl border'>
-        <div className='grid gap-4 px-4 pt-4 pb-4 sm:px-6 sm:pt-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,30rem)] lg:items-center lg:gap-10 lg:px-8 lg:pt-6 lg:pb-6'>
-          <div className='min-w-0'>
-            <Skeleton className='h-3 w-40' />
-            <Skeleton className='mt-2.5 h-9 w-56 max-w-full sm:h-10' />
-            <Skeleton className='mt-2.5 h-4 w-full max-w-md' />
-            <div className='mt-3 flex flex-wrap gap-x-5 gap-y-1.5'>
-              {Array.from({ length: 4 }, (_, index) => (
-                <Skeleton key={index} className='h-4 w-16' />
-              ))}
+        <div className={heroPadding}>
+          <div className={heroGrid}>
+            <div className='min-w-0'>
+              <Skeleton className='h-3 w-40' />
+              <Skeleton className='mt-2.5 h-9 w-56 max-w-full sm:h-10' />
+              <Skeleton className='mt-2.5 h-4 w-full max-w-md' />
+              <div className='mt-3 flex flex-wrap gap-x-5 gap-y-1.5'>
+                {Array.from({ length: 4 }, (_, index) => (
+                  <Skeleton key={index} className='h-4 w-16' />
+                ))}
+              </div>
             </div>
+            <Skeleton className='h-11 w-full rounded-xl min-[1700px]:h-12' />
           </div>
-          <Skeleton className='h-11 w-full rounded-xl' />
         </div>
-        <div className='bg-muted/40 border-t px-2.5 py-2 sm:px-4'>
-          <div className='flex gap-1 overflow-hidden'>
+        <div className='bg-muted/40 border-t px-2.5 py-2 min-[1700px]:px-6! min-[1700px]:py-2.5! sm:px-4'>
+          <div className='flex gap-1 overflow-hidden min-[1700px]:gap-1.5'>
             {Array.from({ length: 6 }, (_, index) => (
-              <Skeleton key={index} className='h-8 w-20 shrink-0 rounded-lg' />
+              <Skeleton
+                key={index}
+                className='h-8 w-20 shrink-0 rounded-lg min-[1700px]:h-9'
+              />
             ))}
           </div>
         </div>
       </div>
-      <div className='grid gap-4 xl:grid-cols-[216px_minmax(0,1fr)] xl:gap-5'>
+      <div className={plazaGrid}>
         <div className='hidden self-start rounded-xl border p-3 xl:block'>
           <Skeleton className='mb-4 h-5 w-24' />
           {Array.from({ length: 5 }, (_, index) => (
@@ -73,7 +79,7 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
               ))}
             </div>
           ) : (
-            <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 sm:gap-4'>
+            <div className={cardGrid}>
               {Array.from({ length: 6 }, (_, index) => (
                 <Card key={index} className='gap-3'>
                   <CardHeader className='flex flex-row gap-3'>

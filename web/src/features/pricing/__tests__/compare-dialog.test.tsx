@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import '@/i18n/config'
@@ -53,7 +54,10 @@ describe('compare dialog export', () => {
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Copy table' }))
+    const copy = screen.getByRole('button', { name: 'Copy table' })
+    expect(copy).toHaveAttribute('aria-label', 'Copy table')
+    expect(copy).toHaveAttribute('title', 'Copy table')
+    await user.click(copy)
 
     const copied = writeText.mock.calls[0]?.[0] ?? ''
     // 表头 + 分隔行 + 至少 8 行属性
@@ -81,7 +85,9 @@ describe('compare dialog export', () => {
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Copy link' }))
+    const copy = screen.getByRole('button', { name: 'Copy link' })
+    expect(copy).toHaveAttribute('aria-label', 'Copy link')
+    await user.click(copy)
     expect(writeText).toHaveBeenCalledWith(window.location.href)
   })
 })
@@ -122,4 +128,71 @@ it('keeps prices with different personal discounts or provider prices in differe
     view(model('b', { user_discount_ratios: { default: { unrelated: 0.4 } } }))
   )
   expect(screen.queryByText('Price')).not.toBeInTheDocument()
+})
+
+it('ignores set ordering in differences only without changing display order', async () => {
+  const user = userEvent.setup()
+  const a = model('a', {
+    input_modalities: ['text', 'image'],
+    output_modalities: ['audio', 'text'],
+    supported_endpoint_types: ['z', 'a'],
+    enable_groups: ['vip', 'default'],
+  })
+  const b = model('b', {
+    input_modalities: ['image', 'text'],
+    output_modalities: ['text', 'audio'],
+    supported_endpoint_types: ['a', 'z'],
+    enable_groups: ['default', 'vip'],
+  })
+  render(
+    <CompareDialog
+      open
+      onOpenChange={vi.fn()}
+      models={[a, b]}
+      tokenUnit='M'
+      priceOptions={PRICE_OPTIONS}
+    />
+  )
+  expect(screen.getByText('z, a')).toBeVisible()
+  await user.click(screen.getByRole('switch'))
+  for (const label of ['Endpoints', 'Groups', 'Input → Output']) {
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
+  }
+  await user.click(screen.getByRole('switch'))
+  expect(screen.getByText('vip, default')).toBeVisible()
+})
+
+it('falls back to a document copy and reports success when clipboard is unavailable', async () => {
+  const user = userEvent.setup()
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+  const copy = vi.fn(() => true)
+  const success = vi.spyOn(toast, 'success')
+  try {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    })
+    Object.defineProperty(document, 'execCommand', {
+      value: copy,
+      configurable: true,
+    })
+    render(
+      <CompareDialog
+        open
+        onOpenChange={vi.fn()}
+        models={[model('a'), model('b')]}
+        tokenUnit='M'
+        priceOptions={PRICE_OPTIONS}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Copy table' }))
+    expect(copy).toHaveBeenCalledWith('copy')
+    expect(success).toHaveBeenCalledWith('Copied to clipboard')
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+    if (execCommand) Object.defineProperty(document, 'execCommand', execCommand)
+    else Reflect.deleteProperty(document, 'execCommand')
+  }
 })

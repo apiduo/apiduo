@@ -9,27 +9,27 @@ import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 import { cn } from '@/lib/utils'
 
-import {
-  CompareDialog,
-  CompareTray,
-  EmptyState,
-  LoadingSkeleton,
-  ModelCardGrid,
-  ModelDetailsDrawer,
-  PlazaGroupBar,
-  PlazaHero,
-  PlazaTicker,
-  PricingSidebar,
-  PricingTable,
-  PricingToolbar,
-} from './components'
+import { CompareDialog } from './components/compare-dialog'
+import { CompareTray } from './components/compare-tray'
+import { EmptyState } from './components/empty-state'
+import { ModelDetailsDrawer } from './components/lazy-details'
+import { LoadingSkeleton } from './components/loading-skeleton'
+import { ModelCardGrid } from './components/model-card-grid'
+import { PlazaGroupBar } from './components/plaza-group-bar'
+import { PlazaHero } from './components/plaza-hero'
+import { plazaGrid } from './components/plaza-layout'
+import { PlazaTicker } from './components/plaza-ticker'
+import { PricingError } from './components/pricing-error'
+import { PricingSidebar } from './components/pricing-sidebar'
+import { PricingTable } from './components/pricing-table'
+import { PricingToolbar } from './components/pricing-toolbar'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 
 import './components/plaza-wide.css'
 import { readPricingFilterQuery, useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 import {
-  NEW_RELEASE_DAYS,
+  releasedWithinDays,
   buildPlazaScenes,
   countFacet,
   isModelKind,
@@ -56,6 +56,10 @@ export function Pricing() {
     endpointMap,
     autoGroups,
     isLoading,
+    hasPricingData,
+    catalogSettled,
+    error,
+    refetch,
     priceRate,
     usdExchangeRate,
     catalogScenes,
@@ -73,6 +77,7 @@ export function Pricing() {
   const {
     searchInput,
     compareSelected,
+    comparedModels,
     toggleCompare,
     clearCompare,
     modalitySelection,
@@ -94,6 +99,8 @@ export function Pricing() {
     viewMode,
     page,
     setPage,
+    pageSize,
+    setPageSize,
     showRechargePrice,
     setSearchInput,
     setSortBy,
@@ -115,7 +122,12 @@ export function Pricing() {
     availableTags,
     clearFilters,
     clearSearch,
-  } = useFilters(models || [], plazaScenes, endpointMap)
+  } = useFilters(
+    models,
+    plazaScenes,
+    endpointMap,
+    hasPricingData && catalogSettled
+  )
 
   const allModels = models ?? NO_MODELS
   const [compareOpen, setCompareOpen] = useState(false)
@@ -138,11 +150,6 @@ export function Pricing() {
     },
     [navigate]
   )
-
-  const comparedModels = useMemo(() => {
-    const wanted = new Set(compareSelected)
-    return allModels.filter((model) => wanted.has(model.model_name))
-  }, [allModels, compareSelected])
 
   const selectedModel = useMemo(
     () =>
@@ -196,17 +203,8 @@ export function Pricing() {
 
   // 近期上新：与卡片的 NEW 同口径（未来日期不算），没有数据就整条不显示。
   const tickerItems = useMemo(() => {
-    const cutoff = Date.now() - NEW_RELEASE_DAYS * 24 * 60 * 60 * 1000
     return allModels
-      .filter((model) => {
-        if (!model.release_date) return false
-        const released = Date.parse(model.release_date)
-        return (
-          !Number.isNaN(released) &&
-          released >= cutoff &&
-          released <= Date.now()
-        )
-      })
+      .filter((model) => releasedWithinDays(model))
       .map((model) => ({
         key: model.model_name,
         date: model.release_date ?? '',
@@ -249,6 +247,8 @@ export function Pricing() {
           onModelClick={handleModelClick}
           page={page}
           onPageChange={setPage}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
         />
       )
     }
@@ -277,11 +277,20 @@ export function Pricing() {
   const layoutClassName =
     'mx-auto w-full max-w-[1440px] px-3 pt-[4.5rem] pb-10 sm:px-6 sm:pt-20 xl:px-8 min-[1700px]:max-w-[1800px] min-[2200px]:max-w-[2120px] min-[2560px]:max-w-[2480px]'
 
-  if (isLoading) {
+  const mainProps = {
+    'data-plaza-root': '',
+    className: cn(layoutClassName, compareSelected.length > 0 && 'pb-28'),
+  }
+
+  if (isLoading || (error && !hasPricingData)) {
     return (
       <PublicLayout showMainContainer={false}>
-        <main className={layoutClassName}>
-          <LoadingSkeleton viewMode={viewMode} />
+        <main {...mainProps}>
+          {isLoading ? (
+            <LoadingSkeleton viewMode={viewMode} />
+          ) : (
+            <PricingError onRetry={refetch} />
+          )}
         </main>
       </PublicLayout>
     )
@@ -289,11 +298,9 @@ export function Pricing() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <main
-        data-plaza-root=''
-        className={cn(layoutClassName, compareSelected.length > 0 && 'pb-28')}
-      >
+      <main {...mainProps}>
         <PageTransition>
+          {error && <PricingError cached onRetry={refetch} />}
           <PlazaHero
             stats={stats}
             resultCount={filteredModels.length}
@@ -308,7 +315,7 @@ export function Pricing() {
 
           <PlazaTicker items={tickerItems} className='mt-3' />
 
-          <div className='mt-4 grid gap-4 min-[2200px]:grid-cols-[240px_minmax(0,1fr)]! min-[2200px]:gap-6! xl:grid-cols-[216px_minmax(0,1fr)] xl:gap-5'>
+          <div className={cn('mt-4', plazaGrid)}>
             <PricingSidebar
               quotaTypeFilter={quotaTypeFilter}
               endpointTypeFilter={endpointTypeFilter}
@@ -397,6 +404,7 @@ export function Pricing() {
                 <PlazaGroupBar
                   groups={availableGroups}
                   activeGroup={groupFilter}
+                  models={allModels}
                   groupRatios={groupRatio}
                   onChange={setGroupFilter}
                 />

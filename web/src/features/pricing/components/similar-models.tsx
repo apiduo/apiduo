@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { readPricingFilterQuery } from '../hooks/use-filters'
 import { CAPABILITY_LABEL, formatContext } from '../lib/catalog'
 import type { PricingModel } from '../types'
 
@@ -69,6 +70,11 @@ export function SimilarModelsSection(props: {
 
   if (similar.length === 0) return null
 
+  const search =
+    typeof window === 'undefined'
+      ? {}
+      : readPricingFilterQuery(new URLSearchParams(window.location.search))
+
   return (
     <section className='bg-card/60 space-y-3 rounded-xl border p-4 shadow-sm'>
       <h3 className='text-sm font-semibold'>{t('Similar models')}</h3>
@@ -78,6 +84,7 @@ export function SimilarModelsSection(props: {
             key={model.model_name}
             to='/pricing/$modelId'
             params={{ modelId: model.model_name }}
+            search={search}
             className='hover:border-primary/40 hover:bg-muted/40 group flex items-center gap-3 rounded-lg border p-2.5 transition-colors'
           >
             <div className='min-w-0 flex-1'>

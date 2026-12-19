@@ -8,6 +8,9 @@ import {
   staticDataTableClassNames as tableStyles,
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
+// APIDUO:plaza:BEGIN
+import { Skeleton } from '@/components/ui/skeleton'
+// APIDUO:plaza:END
 import { getPerfMetrics } from '@/features/performance-metrics/api'
 import {
   formatLatency,
@@ -25,7 +28,9 @@ import { cn } from '@/lib/utils'
 import { toUptimeSeries, type UptimePoint } from '../lib/uptime'
 // APIDUO:plaza-uptime:END
 import type { PricingModel } from '../types'
-import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
+// APIDUO:plaza:BEGIN
+import { LatencyTrendChart, UptimeTrendChart } from './lazy-details'
+// APIDUO:plaza:END
 import { UptimeSparkline } from './model-details-uptime-sparkline'
 
 function StatCard(props: {
@@ -84,6 +89,9 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
     queryFn: async () =>
       requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
     staleTime: 60 * 1000,
+    // APIDUO:plaza:BEGIN
+    meta: { errorPage: false, errorToast: false },
+    // APIDUO:plaza:END
   })
   const groups = useMemo(
     () => metricsQuery.data?.data.groups ?? [],
@@ -117,7 +125,10 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   }, [groups])
   // APIDUO:plaza-uptime:END
 
-  if (metricsQuery.isLoading || performances.length === 0) {
+  // APIDUO:plaza:BEGIN
+  if (metricsQuery.isLoading) return <Skeleton className='h-64 w-full' />
+  if (metricsQuery.isError || performances.length === 0) {
+    // APIDUO:plaza:END
     return (
       <div className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
         {t('Performance data is not yet available for this model.')}

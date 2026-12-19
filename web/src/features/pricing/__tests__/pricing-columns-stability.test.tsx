@@ -29,6 +29,19 @@ function priceColumnCell(options: ModelPriceCellOptions) {
 }
 
 describe('usePricingColumns memoization', () => {
+  it('keeps model identity visible and leaves sorting to the toolbar', () => {
+    const { result } = renderHook(() => usePricingColumns(baseOptions))
+    expect(
+      result.current.find(
+        (column) =>
+          'accessorKey' in column && column.accessorKey === 'model_name'
+      )
+    ).toMatchObject({ enableSorting: false, enableHiding: false })
+    expect(
+      result.current.every((column) => column.enableSorting === false)
+    ).toBe(true)
+  })
+
   it('returns the same column array while translator and options are unchanged', () => {
     const { result, rerender } = renderHook(
       ({ options }: { options: ModelPriceCellOptions }) =>

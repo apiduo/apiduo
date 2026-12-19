@@ -4,9 +4,15 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 
 import { FILTER_ALL } from '../constants'
+import {
+  getConfiguredGroupRatio,
+  getDisplayGroupRatio,
+} from '../lib/model-helpers'
+import type { PricingModel } from '../types'
 
 export interface PlazaGroupBarProps {
   groups: string[]
+  models?: PricingModel[]
   activeGroup: string
   groupRatios?: Record<string, number>
   onChange: (group: string) => void
@@ -17,24 +23,40 @@ function formatMultiplier(ratio: number | undefined): string {
   return `×${ratio.toFixed(2)}`
 }
 
-/**
- * Billing group switch.
- *
- * A group is a price multiplier, not a filter: switching it re-prices every
- * card in place, so it sits above the list rather than inside the filter rail.
- * The hint on the right states the multiplier, because "default" alone does not
- * tell a caller whether they are looking at list price.
- */
 export function PlazaGroupBar(props: PlazaGroupBarProps) {
   const { t } = useTranslation()
-  const activeRatio =
-    props.activeGroup === FILTER_ALL
-      ? 1
-      : (props.groupRatios?.[props.activeGroup] ?? 1)
+  const group = props.activeGroup
+  let hint: React.ReactNode = t('Lowest available price per model')
+  if (group !== FILTER_ALL) {
+    const base = getConfiguredGroupRatio(props.groupRatios ?? {}, group)
+    let low = Infinity
+    let high = -Infinity
+    for (const model of props.models ?? []) {
+      if (!model.enable_groups?.includes(group)) continue
+      const ratio = getDisplayGroupRatio(model, group)
+      low = Math.min(low, ratio)
+      high = Math.max(high, ratio)
+    }
+    hint = (
+      <>
+        {t('Base multiplier')} <strong>{formatMultiplier(base)}</strong>
+        {low <= high && (low !== base || high !== base) && (
+          <>
+            {' · '}
+            {t('Effective multiplier')}{' '}
+            <strong>
+              {formatMultiplier(low)}
+              {high !== low && `–${formatMultiplier(high)}`}
+            </strong>
+          </>
+        )}
+      </>
+    )
+  }
 
   return (
     <div className='bg-card grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-xl border px-3 py-2 min-[1700px]:px-4 min-[1700px]:py-2.5 sm:flex sm:gap-3'>
-      <div className='flex shrink-0 items-center gap-1.5 text-xs font-medium min-[1700px]:text-[13px]'>
+      <div className='flex shrink-0 items-center gap-1.5 text-xs font-medium min-[1700px]:text-[max(var(--text-xs),0.8125rem)]'>
         <Layers3
           aria-hidden='true'
           className='size-3.5 text-indigo-600 dark:text-indigo-300'
@@ -57,18 +79,15 @@ export function PlazaGroupBar(props: PlazaGroupBarProps) {
               variant='ghost'
               size='sm'
               title={label}
-              className='text-muted-foreground h-7 max-w-[90%] px-2 text-xs aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 min-[1700px]:h-8 min-[1700px]:px-2.5 min-[1700px]:text-[13px] dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200'
+              className='text-muted-foreground h-7 max-w-[90%] px-2 text-xs aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 min-[1700px]:h-8 min-[1700px]:px-2.5 min-[1700px]:text-[max(var(--text-xs),0.8125rem)] dark:aria-pressed:bg-indigo-400/15 dark:aria-pressed:text-indigo-200'
             >
               <span className='truncate'>{label}</span>
             </Button>
           )
         })}
       </div>
-      <span className='text-muted-foreground shrink-0 text-xs min-[1700px]:text-[13px]'>
-        {t('Group multiplier')}{' '}
-        <span className='text-foreground font-mono font-medium tabular-nums'>
-          {formatMultiplier(activeRatio)}
-        </span>
+      <span className='text-muted-foreground [&_strong]:text-foreground max-w-[55vw] min-w-0 text-right text-xs [overflow-wrap:anywhere] tabular-nums min-[1700px]:text-[max(var(--text-xs),0.8125rem)] sm:max-w-[45%] [&_strong]:font-mono [&_strong]:font-medium'>
+        {hint}
       </span>
     </div>
   )

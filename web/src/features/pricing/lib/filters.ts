@@ -37,9 +37,9 @@ export function filterBySearch(
   query: string,
   extraText?: (model: PricingModel) => string
 ): PricingModel[] {
-  if (!query) return models
+  const lowerQuery = query.trim().toLowerCase()
+  if (!lowerQuery) return models
 
-  const lowerQuery = query.toLowerCase()
   return models.filter((m) => {
     if (
       m.model_name?.toLowerCase().includes(lowerQuery) ||
@@ -491,8 +491,8 @@ export function filterAndSortModels(
     result = result.filter(filters.scene)
   }
   result = sortModels(result, filters.sortBy, filters.group, filters.now)
-  if (filters.search && filters.sortBy === SORT_OPTIONS.NAME) {
-    const exact = filters.search.toLowerCase()
+  const exact = filters.search.trim().toLowerCase()
+  if (exact && filters.sortBy === SORT_OPTIONS.NAME) {
     const index = result.findIndex(
       (model) => model.model_name.toLowerCase() === exact
     )

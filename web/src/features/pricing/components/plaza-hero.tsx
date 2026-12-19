@@ -15,6 +15,7 @@ import {
 import { resolveSceneIcon } from '../lib/scene-icons'
 
 import './plaza-hero.css'
+import { heroGrid, heroPadding } from './plaza-layout'
 import { SearchBar } from './search-bar'
 
 export type PlazaSceneItem = {
@@ -135,8 +136,8 @@ export function PlazaHero(props: PlazaHeroProps) {
         <span className='plaza-hero-glint plaza-hero-glint--d' />
       </div>
 
-      <div className='relative px-4 pt-4 pb-4 min-[1700px]:px-10! min-[1700px]:pt-7! min-[1700px]:pb-7! sm:px-6 sm:pt-5 sm:pb-5 lg:px-8 lg:pt-6 lg:pb-6'>
-        <div className='grid gap-4 min-[1700px]:grid-cols-[minmax(0,1fr)_minmax(24rem,36rem)]! min-[1700px]:gap-14! lg:grid-cols-[minmax(0,1fr)_minmax(20rem,30rem)] lg:items-center lg:gap-10'>
+      <div className={heroPadding}>
+        <div className={heroGrid}>
           <div className='min-w-0'>
             <p className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tracking-[0.12em] uppercase'>
               <span
@@ -145,10 +146,10 @@ export function PlazaHero(props: PlazaHeroProps) {
               />
               {t('Model catalog · pricing · contracts')}
             </p>
-            <h1 className='mt-1.5 text-[1.75rem] leading-[1.1] font-semibold tracking-tight text-balance min-[1700px]:text-[2.75rem]! sm:text-4xl'>
+            <h1 className='mt-1.5 text-[1.75rem] leading-[1.1] font-semibold tracking-tight text-balance min-[1700px]:text-[max(var(--text-4xl),2.75rem)]! sm:text-4xl'>
               {t('Model Square')}
             </h1>
-            <p className='text-muted-foreground mt-1.5 max-w-xl text-sm leading-relaxed min-[1700px]:max-w-2xl min-[1700px]:text-base! sm:text-[15px]'>
+            <p className='text-muted-foreground mt-1.5 max-w-xl text-sm leading-relaxed min-[1700px]:max-w-2xl min-[1700px]:text-[max(var(--text-base),1rem)]! sm:text-[15px]'>
               {t(
                 'One place to see what a model can do, what it costs, and which endpoint carries it.'
               )}
@@ -159,10 +160,10 @@ export function PlazaHero(props: PlazaHeroProps) {
                   key={stat.label}
                   className='flex min-w-0 items-baseline gap-1.5'
                 >
-                  <dd className='text-foreground text-base leading-none font-semibold tracking-tight tabular-nums min-[1700px]:text-xl! sm:text-lg'>
+                  <dd className='text-foreground text-base leading-none font-semibold tracking-tight tabular-nums min-[1700px]:text-[max(var(--text-xl),1.25rem)]! sm:text-lg'>
                     {formatNumber(stat.value, locale)}
                   </dd>
-                  <dt className='text-muted-foreground text-xs leading-none [overflow-wrap:anywhere] min-[1700px]:text-[13px]'>
+                  <dt className='text-muted-foreground text-xs leading-none [overflow-wrap:anywhere] min-[1700px]:text-[max(var(--text-xs),0.8125rem)]'>
                     {stat.label}
                   </dt>
                 </div>
@@ -206,7 +207,7 @@ export function PlazaHero(props: PlazaHeroProps) {
                   disabled={scene.id !== 'all' && scene.count === 0 && !active}
                   onClick={() => props.onSceneChange(scene.id)}
                   className={cn(
-                    'h-8 max-w-[90%] justify-start gap-1.5 rounded-lg px-2.5 text-[13px] min-[1700px]:h-9 min-[1700px]:px-3 min-[1700px]:text-sm',
+                    'h-8 max-w-[90%] justify-start gap-1.5 rounded-lg px-2.5 text-[13px] min-[1700px]:h-9 min-[1700px]:px-3 min-[1700px]:text-[max(var(--text-sm),0.875rem)]',
                     active
                       ? 'bg-foreground text-background hover:bg-foreground hover:text-background shadow-xs'
                       : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'

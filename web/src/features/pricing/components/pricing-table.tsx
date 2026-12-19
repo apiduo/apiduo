@@ -2,16 +2,20 @@ import type { Row, PaginationState, Updater } from '@tanstack/react-table'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+// APIDUO:plaza-pagination:BEGIN
 import {
-  DataTablePagination,
   DataTableRow,
   DataTableView,
   useDataTable,
 } from '@/components/data-table'
+// APIDUO:plaza-pagination:END
 
 import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
 import type { PricingModel, TokenUnit } from '../types'
 import { usePricingColumns } from './pricing-columns'
+// APIDUO:plaza-pagination:BEGIN
+import { PricingPagination } from './pricing-pagination'
+// APIDUO:plaza-pagination:END
 
 export interface PricingTableProps {
   models: PricingModel[]
@@ -27,6 +31,10 @@ export interface PricingTableProps {
    * in the URL like the card view; omit both and the table pages itself.
    */
   page?: number
+  // APIDUO:plaza-pagination:BEGIN
+  pageSize?: number
+  onPageSizeChange?: (size: number) => void
+  // APIDUO:plaza-pagination:END
   onPageChange?: (page: number) => void
 }
 
@@ -46,7 +54,9 @@ export function PricingTable(props: PricingTableProps) {
   // APIDUO:plaza-pagination:BEGIN
   const { page: controlledPage, onPageChange } = props
   const [innerPage, setInnerPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PRICING_PAGE_SIZE)
+  const [innerSize, setInnerSize] = useState(DEFAULT_PRICING_PAGE_SIZE)
+  const pageSize = props.pageSize ?? innerSize
+  const setPageSize = props.onPageSizeChange ?? setInnerSize
   const pageCount = Math.ceil(models.length / pageSize)
   const page = Math.min(controlledPage ?? innerPage, Math.max(pageCount, 1))
   const pagination = useMemo<PaginationState>(
@@ -65,7 +75,7 @@ export function PricingTable(props: PricingTableProps) {
       if (onPageChange) onPageChange(nextPage)
       else setInnerPage(nextPage)
     },
-    [pagination, onPageChange]
+    [pagination, onPageChange, setPageSize]
   )
   // APIDUO:plaza-pagination:END
 
@@ -79,8 +89,16 @@ export function PricingTable(props: PricingTableProps) {
       usdExchangeRate,
       showRechargePrice,
       selectedGroup,
+      onModelClick,
     }),
-    [tokenUnit, priceRate, usdExchangeRate, showRechargePrice, selectedGroup]
+    [
+      tokenUnit,
+      priceRate,
+      usdExchangeRate,
+      showRechargePrice,
+      selectedGroup,
+      onModelClick,
+    ]
   )
   const columns = usePricingColumns(columnsOptions)
   /* APIDUO:pricing-columns-memo:END */
@@ -90,6 +108,7 @@ export function PricingTable(props: PricingTableProps) {
     columns,
     // APIDUO:plaza-pagination:BEGIN
     pageCount,
+    autoResetPageIndex: false,
     // APIDUO:plaza-pagination:END
     pagination,
     onPaginationChange: setPagination,
@@ -129,13 +148,22 @@ export function PricingTable(props: PricingTableProps) {
           <DataTableRow
             key={row.id}
             row={row}
+            cellRenderColumns={table.options.columns}
             className='hover:bg-muted/30 cursor-pointer transition-colors'
             onClick={() => handleRowClick(row.original)}
           />
         )}
       />
 
-      {!isLoading && models.length > 0 && <DataTablePagination table={table} />}
+      {!isLoading && models.length > 0 && (
+        <PricingPagination
+          page={page}
+          pageSize={pageSize}
+          total={models.length}
+          onPageChange={(next) => table.setPageIndex(next - 1)}
+          onPageSizeChange={(size) => table.setPageSize(size)}
+        />
+      )}
     </div>
   )
   // APIDUO:plaza:END

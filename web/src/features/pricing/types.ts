@@ -95,6 +95,7 @@ export type PricingModel = {
   output_modalities?: Modality[]
   capabilities?: ModelCapability[]
   // APIDUO:plaza:BEGIN
+  catalogToday?: string
   /** Models that fold into this one; filled by the client, not the API. */
   aliases?: string[]
   /** "model" (default) | "tool" | "file"; the catalog row decides. */
@@ -212,6 +213,7 @@ export type PlazaSceneConfig = {
 }
 
 export type ModelCatalogResponse = {
+  today?: string
   success: boolean
   message?: string
   data: ModelCatalogEntry[]

@@ -16,6 +16,7 @@ import {
   QUOTA_TYPES,
   ENDPOINT_TYPES,
   DEFAULT_TOKEN_UNIT,
+  DEFAULT_PRICING_PAGE_SIZE,
   VIEW_MODES,
   type ViewMode,
 } from '../constants'
@@ -62,6 +63,7 @@ type FilterState = {
   caps?: string
   /** 列表页码。进 URL 才能分享「第 2 页」；改筛选时自动回到第 1 页。 */
   page?: number
+  pageSize?: number
 }
 
 function normalizeViewMode(value: unknown): ViewMode {
@@ -108,6 +110,7 @@ type PlazaSearch = {
   in?: string
   caps?: string
   page?: number
+  pageSize?: number
 }
 
 /** 与路由默认 parseSearch 相同的前缀判据：这些值会被 JSON.parse。 */
@@ -159,6 +162,7 @@ export function readPricingFilterQuery(params: URLSearchParams): FilterState {
     in: text('in'),
     caps: text('caps'),
     page,
+    pageSize: pricingSearchSchema.shape.pageSize.parse(text('pageSize')),
   }
 }
 
@@ -185,6 +189,7 @@ function readFilterState(search: PlazaSearch): FilterState {
     in: search.in,
     caps: search.caps,
     page: search.page,
+    pageSize: search.pageSize,
   }
 }
 
@@ -193,7 +198,8 @@ export function useFilters(
   // 内置 + 运营自定义（见 buildPlazaScenes）。传进来而不是直接读常量，
   // 否则 ?scene=<自定义 id> 会被当成未知值退回「全部」。
   scenes: PlazaScene[] = PLAZA_SCENES,
-  endpointMap?: EndpointMap
+  endpointMap?: EndpointMap,
+  catalogReady = true
 ) {
   const { t } = useTranslation()
   const search = useSearch({ from: '/pricing/' })
@@ -287,16 +293,25 @@ export function useFilters(
     const candidate = scenes.find((scene) => scene.id === filterState.scene)
     return candidate ? candidate.id : 'all'
   }, [scenes, filterState.scene])
+  const comparedModels = useMemo(() => {
+    const selected = new Set(splitList(filterState.compare))
+    if (!selected.size) return []
+    const byName = new Map(models.map((model) => [model.model_name, model]))
+    const rows: PricingModel[] = []
+    for (const name of selected) {
+      const model = byName.get(name)
+      if (model) rows.push(model)
+      if (rows.length === COMPARE_LIMIT) break
+    }
+    return rows
+  }, [filterState.compare, models])
   const compareSelected = useMemo(
-    () =>
-      (filterState.compare ?? '')
-        .split(',')
-        .map((name) => name.trim())
-        .filter(Boolean)
-        // 上限也在这里收口：从地址栏直接塞 5 个时，浮条和弹窗都只能显示 4 列。
-        .slice(0, COMPARE_LIMIT),
-    [filterState.compare]
+    () => comparedModels.map((model) => model.model_name),
+    [comparedModels]
   )
+  const compare = catalogReady
+    ? compareSelected.join(',') || undefined
+    : filterState.compare
   const sceneMatch = useMemo(() => {
     const scene = scenes.find((candidate) => candidate.id === activeScene)
     return scene && scene.id !== 'all' ? scene.matches : undefined
@@ -309,7 +324,7 @@ export function useFilters(
     // any other page-level param this hook does not own must survive a filter
     // change. Keys this hook owns are deleted when they become empty.
     const params = new URLSearchParams(window.location.search)
-    for (const [key, value] of Object.entries(filterState)) {
+    for (const [key, value] of Object.entries({ ...filterState, compare })) {
       if (value === undefined || value === null || value === '') {
         params.delete(key)
         continue
@@ -319,10 +334,14 @@ export function useFilters(
     const query = params.toString()
     const next = `${window.location.pathname}${query ? `?${query}` : ''}`
     if (next !== `${window.location.pathname}${window.location.search}`) {
-      window.history.replaceState(window.history.state, '', next)
+      window.history.replaceState(
+        window.history.state,
+        '',
+        next + window.location.hash
+      )
       appliedQuery.current = window.location.search
     }
-  }, [filterState])
+  }, [filterState, compare])
 
   const searchInput = filterState.search || ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
@@ -541,14 +560,17 @@ export function useFilters(
       const next = selected
         ? compareSelected.filter((name) => name !== modelName)
         : [...compareSelected, modelName]
-      updateFilters({ compare: next.join(',') || undefined })
+      setFilterState((prev) => ({
+        ...prev,
+        compare: next.join(',') || undefined,
+      }))
     },
-    [compareSelected, updateFilters, t]
+    [compareSelected, t]
   )
 
   const clearCompare = useCallback(
-    () => updateFilters({ compare: undefined }),
-    [updateFilters]
+    () => setFilterState((prev) => ({ ...prev, compare: undefined })),
+    []
   )
 
   const toggleModality = useCallback(
@@ -589,7 +611,6 @@ export function useFilters(
       kind: undefined,
       price: undefined,
       ctx: undefined,
-      compare: undefined,
       scene: undefined,
       out: undefined,
       in: undefined,
@@ -609,6 +630,7 @@ export function useFilters(
   return {
     searchInput,
     compareSelected,
+    comparedModels,
     toggleCompare,
     clearCompare,
     modalitySelection,
@@ -630,6 +652,11 @@ export function useFilters(
     viewMode,
     page: filterState.page ?? 1,
     setPage,
+    pageSize: filterState.pageSize ?? DEFAULT_PRICING_PAGE_SIZE,
+    setPageSize: (value: number) =>
+      updateFilters({
+        pageSize: pricingSearchSchema.shape.pageSize.parse(value),
+      }),
     showRechargePrice,
     setSearchInput,
     setSortBy,

@@ -1,7 +1,6 @@
 import { Copy, Table2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -12,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
 
 import { CAPABILITY_LABEL, MODALITY_LABEL, formatContext } from '../lib/catalog'
@@ -56,6 +56,7 @@ type Row = {
  */
 export function CompareDialog(props: CompareDialogProps) {
   const { t } = useTranslation()
+  const { copyToClipboard } = useCopyToClipboard()
   const tableRef = useRef<HTMLTableElement>(null)
   const [differencesOnly, setDifferencesOnly] = useState(false)
 
@@ -79,17 +80,7 @@ export function CompareDialog(props: CompareDialogProps) {
         lines.push(`| ${cells.map(() => '---').join(' | ')} |`)
       }
     }
-    void navigator.clipboard
-      ?.writeText(lines.join('\n'))
-      .then(() => toast.success(t('Copied!')))
-      .catch(() => toast.error(t('Copy failed')))
-  }
-
-  const copyLink = () => {
-    void navigator.clipboard
-      ?.writeText(window.location.href)
-      .then(() => toast.success(t('Copied!')))
-      .catch(() => toast.error(t('Copy failed')))
+    void copyToClipboard(lines.join('\n'))
   }
 
   const rows: Row[] = [
@@ -156,7 +147,7 @@ export function CompareDialog(props: CompareDialogProps) {
       key: 'modality',
       label: `${t('Input')} → ${t('Output')}`,
       compare: (model) =>
-        `${(model.input_modalities ?? []).join(',')}|${(model.output_modalities ?? []).join(',')}`,
+        `${[...(model.input_modalities ?? [])].sort().join(',')}|${[...(model.output_modalities ?? [])].sort().join(',')}`,
       render: (model) => (
         <div className='flex flex-col gap-1'>
           <ModelModalityFlow model={model} />
@@ -197,13 +188,14 @@ export function CompareDialog(props: CompareDialogProps) {
       label: t('Endpoints'),
       render: (model) =>
         (model.supported_endpoint_types ?? []).join(', ') || '—',
-      compare: (model) => (model.supported_endpoint_types ?? []).join(','),
+      compare: (model) =>
+        [...(model.supported_endpoint_types ?? [])].sort().join(','),
     },
     {
       key: 'groups',
       label: t('Groups'),
       render: (model) => (model.enable_groups ?? []).join(', ') || '—',
-      compare: (model) => (model.enable_groups ?? []).join(','),
+      compare: (model) => [...(model.enable_groups ?? [])].sort().join(','),
     },
     {
       key: 'release',
@@ -263,7 +255,8 @@ export function CompareDialog(props: CompareDialogProps) {
                 variant='ghost'
                 size='sm'
                 className='h-7 gap-1 px-2 text-xs'
-                onClick={copyLink}
+                onClick={() => void copyToClipboard(window.location.href)}
+                aria-label={t('Copy link')}
                 title={t('Copy link to this view')}
               >
                 <Copy aria-hidden className='size-3.5' />
@@ -275,6 +268,8 @@ export function CompareDialog(props: CompareDialogProps) {
                 size='sm'
                 className='h-7 gap-1 px-2 text-xs'
                 onClick={copyTable}
+                aria-label={t('Copy table')}
+                title={t('Copy table')}
               >
                 <Table2 aria-hidden className='size-3.5' />
                 <span className='hidden sm:inline'>{t('Copy table')}</span>
