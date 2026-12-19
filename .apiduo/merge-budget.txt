@@ -774,3 +774,16 @@ files	382
 blocks	1508
 added	19449
 deleted	6821
+
+# 2026-12-20 Coding Plan 第 1 批加固（Redis 重建盲区 / Team 硬删与清零拦截 / 账本对账 API 与告警 / 席位预算提醒）：
+#   上游只留不可替代挂接点（+4 files、+6 blocks、+34 added、deleted 不变）：
+#   model/subscription.go 删除与重置前两处 Team 守卫（+2 blocks）；
+#   router/apiduo_routes.go 对账查询路由（既有块 +1 行）；middleware/access_token_routes.go PAT billing:read；
+#   model/main.go AutoMigrate 新增 coding_plan_seat_budget_alerts；i18n/i18n_test.go 声明 4 个通知键（+1 block）；
+#   i18n/locales/{en,zh-CN,zh-TW}.yaml 各新增 APIDUO:coding-plan-notify 块（4 键，+3 files/+3 blocks）。
+#   其余逻辑放自有文件：model/apiduo_coding_plan_{ledger_report,budget_alerts}.go、
+#   service/apiduo_coding_plan_{ledger_alert,budget_alerts}.go、i18n/apiduo_coding_plan_alerts.go。
+files	387
+blocks	1514
+added	19522
+deleted	6887

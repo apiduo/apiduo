@@ -244,3 +244,52 @@ func TestCodingPlanAuditOutboxRecovery(t *testing.T) {
 	assert.NotContains(t, string(raw), key)
 	assert.NotContains(t, string(raw), tok.TokenHash)
 }
+
+func TestAdminCodingPlanLedgerReconcile(t *testing.T) {
+	admin, _ := setupAccessTokenAudit(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanReservation{}, &model.CodingPlanSeat{}))
+	user := model.User{Username: "reader", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "reader"}
+	require.NoError(t, db.Create(&user).Error)
+	sub := createCodingTestSubscription(t, user.Id, 2)
+	_, ordinary := createAccessTokenTestSession(t, user.Id, "reader")
+	read, _ := createScopedAccessToken(t, admin.Id, 0, "billing:read")
+	other, _ := createScopedAccessToken(t, admin.Id, 0, "wallet:read")
+	engine := gin.New()
+	const base = "/api/apiduo/admin/coding/subscriptions/"
+	engine.GET(base+":id/ledger/reconcile", middleware.AdminAuth(), AdminGetCodingPlanLedgerReconcile)
+	path := base + strconv.Itoa(sub.Id) + "/ledger/reconcile"
+	for _, tc := range []struct {
+		token  string
+		status int
+	}{{"", 401}, {ordinary, 403}, {other, 403}} {
+		resp := accessTokenRequest(engine, http.MethodGet, path, tc.token, "", "")
+		assert.Equal(t, tc.status, resp.Code)
+	}
+	for _, used := range []int{0, 13} {
+		require.NoError(t, db.Model(&sub).Update("amount_used", used).Error)
+		env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodGet, path, read, "", ""))
+		require.True(t, env.Success, env.Message)
+		var data map[string]any
+		require.NoError(t, common.Unmarshal(env.Data, &data))
+		assert.Equal(t, float64(sub.Id), data["subscription_id"])
+		assert.Equal(t, used == 0, data["ok"])
+		assert.Equal(t, []any{}, data["seats"])
+		if used == 0 {
+			assert.Equal(t, []any{}, data["issues"])
+		} else {
+			assert.Contains(t, string(env.Data), "13")
+			assert.NotEmpty(t, data["issues"])
+		}
+	}
+	env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodGet, base+"bad/ledger/reconcile", read, "", ""))
+	assert.False(t, env.Success)
+	assert.Equal(t, "Invalid subscription ID", env.Message)
+	require.NoError(t, db.Model(&sub).Update("coding_team_seats", 2).Error)
+	engine.DELETE("/subscriptions/:id", AdminDeleteUserSubscription)
+	resp := accessTokenRequest(engine, http.MethodDelete, "/subscriptions/"+strconv.Itoa(sub.Id), "", "", "")
+	var body map[string]any
+	require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &body))
+	assert.Equal(t, false, body["success"])
+	assert.Equal(t, "Team subscriptions cannot be deleted; cancel the subscription instead", body["message_key"])
+}

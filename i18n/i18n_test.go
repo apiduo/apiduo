@@ -132,6 +132,9 @@ func TestLocalesRenderEveryKey(t *testing.T) {
 		}
 		return true
 	})
+	// APIDUO:coding-plan-notify:BEGIN
+	declared = append(declared, MsgCodingSeatBudgetSubject, MsgCodingSeatBudgetContent, MsgCodingLedgerMismatchSubject, MsgCodingLedgerMismatchContent)
+	// APIDUO:coding-plan-notify:END
 	slices.Sort(declared)
 
 	keysByLang := make(map[string][]string)

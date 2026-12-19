@@ -1188,6 +1188,11 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (*common.Message, error
 			Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
 			return err
 		}
+		// APIDUO:coding-plan-team-guard:BEGIN
+		if err := guardCodingTeamSubscription(tx, &sub, codingTeamDeleteBlocked); err != nil {
+			return err
+		}
+		// APIDUO:coding-plan-team-guard:END
 		userId = sub.UserId
 		target, err := downgradeUserGroupForSubscriptionTx(tx, &sub, now)
 		if err != nil {
@@ -1223,6 +1228,11 @@ func resetUserSubscriptionTx(tx *gorm.DB, sub *UserSubscription, plan *Subscript
 	if tx == nil || sub == nil || plan == nil {
 		return errors.New("invalid reset args")
 	}
+	// APIDUO:coding-plan-team-guard:BEGIN
+	if err := guardCodingTeamSubscription(tx, sub, codingTeamResetBlocked); err != nil {
+		return err
+	}
+	// APIDUO:coding-plan-team-guard:END
 	// APIDUO:coding-plan-ledger:BEGIN
 	if err := correctCodingUsage(tx, sub, -sub.AmountUsed); err != nil {
 		return err

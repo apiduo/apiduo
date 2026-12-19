@@ -1521,6 +1521,8 @@
     "Per-group key limit": "每組 Key 上限",
     "Default per-group concurrency limit": "每組預設並行上限",
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "個人方案請將團隊分組數設為 0，Team 方案為 2 到 100。修改僅對新購買生效。",
-    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每組 Key 上限與每組預設並行上限作用於每個分組，0 表示不另行限制。每組預設並行上限需啟用團隊分組，且不能超過訂閱並行上限。"
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每組 Key 上限與每組預設並行上限作用於每個分組，0 表示不另行限制。每組預設並行上限需啟用團隊分組，且不能超過訂閱並行上限。",
+    "Team subscriptions cannot be deleted; cancel the subscription instead": "團隊訂閱不能直接刪除，請改為取消訂閱",
+    "Team subscription usage cannot be reset": "團隊訂閱的用量不能重設"
   }
 }

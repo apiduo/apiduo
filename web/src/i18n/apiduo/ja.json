@@ -1467,6 +1467,8 @@
     "Per-group key limit": "グループあたりのキー上限",
     "Default per-group concurrency limit": "グループごとのデフォルト同時実行上限",
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "個人プランはチームグループ数を 0、チームプランは 2〜100 に設定します。変更は新規購入にのみ適用されます。",
-    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "グループあたりのキー上限とグループごとのデフォルト同時実行上限は各グループに適用され、0 は個別制限なしを意味します。デフォルト同時実行上限にはチームグループが必要で、サブスクリプションの同時実行上限を超えることはできません。"
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "グループあたりのキー上限とグループごとのデフォルト同時実行上限は各グループに適用され、0 は個別制限なしを意味します。デフォルト同時実行上限にはチームグループが必要で、サブスクリプションの同時実行上限を超えることはできません。",
+    "Team subscriptions cannot be deleted; cancel the subscription instead": "チームサブスクリプションは削除できません。代わりにキャンセルしてください",
+    "Team subscription usage cannot be reset": "チームサブスクリプションの使用量はリセットできません"
   }
 }

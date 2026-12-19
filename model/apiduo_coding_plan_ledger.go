@@ -131,11 +131,16 @@ func postCodingUsage(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent)
 	if err := appendCodingEvent(tx, e); err != nil {
 		return err
 	}
-	if next == sub.AmountUsed {
-		return nil
+	if next != sub.AmountUsed {
+		sub.AmountUsed = next
+		if err := tx.Model(sub).Update("amount_used", next).Error; err != nil {
+			return err
+		}
 	}
-	sub.AmountUsed = next
-	return tx.Model(sub).Update("amount_used", next).Error
+	if tx != nil && e.SeatId > 0 {
+		return enqueueCodingSeatBudgetAlerts(tx, sub, e.SeatId)
+	}
+	return nil
 }
 
 func correctCodingUsage(tx *gorm.DB, sub *UserSubscription, delta int64) error {
@@ -192,38 +197,12 @@ func EnsureCodingPlanLedgerBackfill() error {
 }
 
 func ReconcileCodingPlanLedger(subID int) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).First(&sub, subID).Error; err != nil {
-			return err
-		}
-		var sums []CodingPlanUsageEvent
-		if err := tx.Model(&CodingPlanUsageEvent{}).Select("seat_id, SUM(reserved_delta) AS reserved_delta, SUM(settled_delta) AS settled_delta, SUM(total_delta) AS total_delta").Where("user_subscription_id = ?", subID).Group("seat_id").Scan(&sums).Error; err != nil {
-			return err
-		}
-		var rows []CodingPlanSeatUsage
-		if err := tx.Where("user_subscription_id = ?", subID).Find(&rows).Error; err != nil {
-			return err
-		}
-		seats := make(map[int]CodingPlanSeatUsage)
-		for _, u := range rows {
-			seats[u.SeatId] = u
-		}
-		var total int64
-		for _, sum := range sums {
-			total += sum.ReservedDelta + sum.SettledDelta + sum.TotalDelta
-			if sum.SeatId == 0 {
-				continue
-			}
-			u, ok := seats[sum.SeatId]
-			if !ok || sum.ReservedDelta != u.ReservedQuota || sum.SettledDelta != u.SettledQuota {
-				return fmt.Errorf("Coding Plan seat %d balance mismatch", sum.SeatId)
-			}
-			delete(seats, sum.SeatId)
-		}
-		if total != sub.AmountUsed || len(seats) != 0 {
-			return fmt.Errorf("Coding Plan subscription %d balance mismatch: events %d used %d unmatched seats %d", subID, total, sub.AmountUsed, len(seats))
-		}
-		return nil
-	})
+	report, err := BuildCodingPlanLedgerReport(subID)
+	if err != nil {
+		return err
+	}
+	if !report.Ok {
+		return fmt.Errorf("Coding Plan subscription %d balance mismatch: %s", subID, strings.Join(report.Issues, "; "))
+	}
+	return nil
 }

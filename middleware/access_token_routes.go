@@ -325,7 +325,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/apiduo/admin/coding/invite/rewards":            accessTokenScopeRule("billing:read"),
 	"POST /api/apiduo/admin/coding/invite/rewards/:id/void":  accessTokenScopeRule("billing:write"),
 
-	"PATCH /api/apiduo/admin/coding/subscriptions/:id/concurrency": accessTokenScopeRule("billing:write"),
+	"PATCH /api/apiduo/admin/coding/subscriptions/:id/concurrency":    accessTokenScopeRule("billing:write"),
+	"GET /api/apiduo/admin/coding/subscriptions/:id/ledger/reconcile": accessTokenScopeRule("billing:read"),
 
 	"GET /api/apiduo/coding-plan/subscriptions/:id/usage":        accessTokenScopeRule("usage:read"),
 	"GET /api/apiduo/coding-plan/subscriptions/:id/usage/logs":   accessTokenScopeRule("usage:read"),

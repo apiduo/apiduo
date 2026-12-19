@@ -1516,6 +1516,8 @@
     "Per-group key limit": "每组 Key 上限",
     "Default per-group concurrency limit": "每组默认并发上限",
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "个人套餐请将团队分组数设为 0，Team 套餐为 2 到 100。修改仅对新购买生效。",
-    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每组 Key 上限与每组默认并发上限作用于每个分组，0 表示不单独限制。每组默认并发上限需启用团队分组，且不能超过订阅并发上限。"
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每组 Key 上限与每组默认并发上限作用于每个分组，0 表示不单独限制。每组默认并发上限需启用团队分组，且不能超过订阅并发上限。",
+    "Team subscriptions cannot be deleted; cancel the subscription instead": "团队订阅不能直接删除，请改为取消订阅",
+    "Team subscription usage cannot be reset": "团队订阅的用量不能重置"
   }
 }

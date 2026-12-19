@@ -1465,6 +1465,8 @@
     "Per-group key limit": "Giới hạn key mỗi nhóm",
     "Default per-group concurrency limit": "Giới hạn đồng thời mặc định mỗi nhóm",
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Đặt số nhóm Team là 0 cho gói cá nhân hoặc từ 2 đến 100 cho gói Team. Thay đổi chỉ áp dụng cho lượt mua mới.",
-    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Giới hạn key mỗi nhóm và giới hạn đồng thời mặc định mỗi nhóm áp dụng cho từng nhóm; 0 nghĩa là không giới hạn riêng. Giới hạn đồng thời mặc định mỗi nhóm cần có nhóm Team và không được vượt quá giới hạn đồng thời của gói đăng ký."
+    "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Giới hạn key mỗi nhóm và giới hạn đồng thời mặc định mỗi nhóm áp dụng cho từng nhóm; 0 nghĩa là không giới hạn riêng. Giới hạn đồng thời mặc định mỗi nhóm cần có nhóm Team và không được vượt quá giới hạn đồng thời của gói đăng ký.",
+    "Team subscriptions cannot be deleted; cancel the subscription instead": "Không thể xóa gói đăng ký Team; hãy hủy gói đăng ký thay thế",
+    "Team subscription usage cannot be reset": "Không thể đặt lại mức sử dụng của gói đăng ký Team"
   }
 }

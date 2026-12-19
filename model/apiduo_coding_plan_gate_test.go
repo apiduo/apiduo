@@ -395,6 +395,13 @@ func TestCodingPlanGateRebuildWindowsAndUncappedSeats(t *testing.T) {
 	require.NoError(t, client.FlushDB(ctx).Err())
 	n, err = ReconcileCodingPlanGateState(50)
 	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "5", client.HGet(ctx, codingPlanWindowLongQuotaKey(sub.Id), "uncapped").Val())
+	assert.Zero(t, client.Exists(ctx, codingPlanWindowShortQuotaKey(sub.Id)).Val())
+	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("user_subscription_id = ?", sub.Id).Update("reserved_at", 1).Error)
+	require.NoError(t, client.FlushDB(ctx).Err())
+	n, err = ReconcileCodingPlanGateState(50)
+	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Zero(t, client.Exists(ctx, codingPlanWindowLongQuotaKey(sub.Id)).Val())
 }
@@ -563,4 +570,115 @@ func TestCodingPlanSeatLeaseFlag(t *testing.T) {
 	held, err = RenewCodingPlanConcurrencyLease(sub.Id, cappedRes.CodingSeatId, capped.RequestId)
 	require.NoError(t, err)
 	assert.True(t, held)
+}
+
+func TestCodingPlanGateSettledRecoveryMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "paid", 10))
+			require.NoError(t, err)
+			require.NoError(t, SettleCodingPlanReservation("paid", -1))
+			client, ctx := common.RDB, t.Context()
+			keys := codingPlanWindowAllKeys(sub.Id)
+			for _, damage := range []func() error{
+				func() error { return client.FlushDB(ctx).Err() },
+				func() error { return client.Del(ctx, keys[4]).Err() },
+				func() error { return client.Set(ctx, keys[5], "90", 0).Err() },
+				func() error { return client.HDel(ctx, keys[3], "paid").Err() },
+				func() error { return client.HSet(ctx, keys[1], "paid", "8").Err() },
+				func() error { return client.HSet(ctx, keys[3], "paid", "bad").Err() },
+				func() error { return client.ZRem(ctx, keys[0], "paid").Err() },
+			} {
+				require.NoError(t, damage())
+				n, err := ReconcileCodingPlanGateState(50)
+				require.NoError(t, err)
+				require.Equal(t, 1, n)
+				assertCodingGateWindows(t, sub.Id, map[string]string{"paid": "9"})
+				n, err = ReconcileCodingPlanGateState(50)
+				require.NoError(t, err)
+				assert.Zero(t, n)
+			}
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "over", sub.CodingWindow5hQuota-8))
+			assertCodingGateError(t, err, codingplan.Code5hWindowExhausted, 429)
+		})
+	}
+}
+
+func TestCodingPlanGateFullScanAndRotation(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	first := sub.Id
+	old := codingGateCursor.Swap(int64(first))
+	t.Cleanup(func() { codingGateCursor.Store(old) })
+	for i := range 3 {
+		if i > 0 {
+			sub.Id = 0
+			require.NoError(t, DB.Create(&sub).Error)
+		}
+		id := strconv.Itoa(sub.Id)
+		_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, id, 4))
+		require.NoError(t, err)
+		if i != 1 {
+			require.NoError(t, SettleCodingPlanReservation(id, 0))
+		}
+	}
+	ctx := t.Context()
+	require.NoError(t, common.RDB.FlushDB(ctx).Err())
+	n, err := ReconcileAllCodingPlanGateStates(1)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	assert.EqualValues(t, first, codingGateCursor.Load())
+	for sid := first; sid <= sub.Id; sid++ {
+		assertCodingGateWindows(t, sid, map[string]string{strconv.Itoa(sid): "4"})
+	}
+	require.NoError(t, common.RDB.FlushDB(ctx).Err())
+	n, err = ReconcileCodingPlanGateState(1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.EqualValues(t, first+1, codingGateCursor.Load())
+	assertCodingGateWindows(t, first+1, map[string]string{strconv.Itoa(first + 1): "4"})
+}
+
+func TestCodingPlanGateExcludedHistory(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	now := common.GetTimestamp()
+	rows := []CodingPlanReservation{
+		{UserSubscriptionId: sub.Id, RequestId: "old", Status: "settled", SettledQuota: 2, ReservedAt: now - codingplan.DefaultWindowLongSeconds - 1},
+		{UserSubscriptionId: sub.Id, RequestId: "reset", Status: "settled", SettledQuota: 3, ReservedAt: now, WindowGeneration: 1},
+		{UserSubscriptionId: sub.Id, RequestId: "refunded", Status: "refunded", SettledQuota: 4, ReservedAt: now},
+	}
+	require.NoError(t, DB.Create(&rows).Error)
+	n, err := ReconcileAllCodingPlanGateStates(1)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	assert.Zero(t, common.RDB.Exists(t.Context(), codingPlanWindowAllKeys(sub.Id)...).Val())
+}
+
+func TestCodingPlanGateEffectiveLongWindow(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	// A valid short custom window excludes this charge, invalid pairs fall back to 5h/7d.
+	paid := CodingPlanReservation{UserSubscriptionId: sub.Id, RequestId: "paid", Status: "settled", SettledQuota: 7, ReservedAt: common.GetTimestamp() - 7200}
+	require.NoError(t, DB.Create(&paid).Error)
+	for _, tc := range []struct {
+		short, long int64
+		rebuilt     int
+	}{
+		{60, 600, 0}, {0, 600, 1}, {30, 600, 1}, {60, -1, 1}, {600, 600, 1}, {60, 0, 1},
+	} {
+		require.NoError(t, DB.Model(&sub).Updates(map[string]any{"coding_window_short_seconds": tc.short, "coding_window_long_seconds": tc.long}).Error)
+		require.NoError(t, common.RDB.FlushDB(t.Context()).Err())
+		n, err := ReconcileCodingPlanGateState(0)
+		require.NoError(t, err)
+		assert.Equal(t, tc.rebuilt, n, tc)
+	}
+	require.NoError(t, DB.Model(&paid).Update("reserved_at", common.GetTimestamp()-8*86400).Error)
+	require.NoError(t, DB.Model(&sub).Update("coding_window_long_seconds", 10*86400).Error)
+	require.NoError(t, common.RDB.FlushDB(t.Context()).Err())
+	n, err := ReconcileAllCodingPlanGateStates(0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "7", common.RDB.Get(t.Context(), codingPlanWindowLongUsedKey(sub.Id)).Val())
+	assert.Equal(t, "0", common.RDB.Get(t.Context(), codingPlanWindowShortUsedKey(sub.Id)).Val())
 }

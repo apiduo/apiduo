@@ -159,3 +159,17 @@ func finishCodingPlanAudit(c *gin.Context) {
 		model.TriggerAuditDelivery(id)
 	}
 }
+
+func AdminGetCodingPlanLedgerReconcile(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid subscription ID")
+		return
+	}
+	report, err := model.BuildCodingPlanLedgerReport(id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, report)
+}

@@ -551,3 +551,22 @@ func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tok
 	})
 	return result, err
 }
+
+const (
+	codingTeamDeleteBlocked = "Team subscriptions cannot be deleted; cancel the subscription instead"
+	codingTeamResetBlocked  = "Team subscription usage cannot be reset"
+)
+
+func guardCodingTeamSubscription(tx *gorm.DB, sub *UserSubscription, message string) error {
+	if sub.CodingTeamSeats > 0 {
+		return common.NewMessage(message)
+	}
+	var seat CodingPlanSeat
+	if err := lockForUpdate(tx).Select("id").Where("user_subscription_id = ?", sub.Id).Limit(1).Find(&seat).Error; err != nil {
+		return err
+	}
+	if seat.Id != 0 {
+		return common.NewMessage(message)
+	}
+	return nil
+}
