@@ -1422,6 +1422,8 @@ describe('CodingPlanConsole', () => {
     const team = make({
       id: 9,
       title: 'Team',
+      coding_team_seats: 4,
+      coding_seat_token_limit: 3,
       subtitle: '团队旗舰 · 超大共享额度池与多成员并行开发',
       price_amount: 1000,
       total_amount: 2500000000,
@@ -1490,5 +1492,7 @@ describe('CodingPlanConsole', () => {
     await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
     expect(await screen.findByText('×500')).toBeInTheDocument()
     expect(screen.getByText('Save 80%')).toBeInTheDocument()
+    expect(screen.getByText('Shared by the team')).toBeVisible()
+    expect(screen.queryByText('One-click revoke')).toBeNull()
   })
 })

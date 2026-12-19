@@ -410,15 +410,18 @@ func TestSettleCodingPlanReservationReportsRefundedBeforeSettle(t *testing.T) {
 	_, err = SweepStaleCodingPlanReservations(0, 0)
 	require.NoError(t, err)
 	err = SettleCodingPlanReservation("req-refunded-settle", 0)
-	require.ErrorIs(t, err, ErrCodingPlanReservationRefunded)
+	require.NoError(t, err)
 	var reservation CodingPlanReservation
 	require.NoError(t, DB.Where("request_id = ?", "req-refunded-settle").First(&reservation).Error)
 	assert.Equal(t, CodingReservationStatusRefunded, reservation.Status)
 	count, err := common.RDB.ZCard(common.RDB.Context(), codingPlanConcurrencyKey(fx.sub.Id)).Result()
 	require.NoError(t, err)
 	assert.Zero(t, count)
-	// 每次调用都返回 sentinel：调用方补偿入账前不能把记录当作已结算。
-	require.ErrorIs(t, SettleCodingPlanReservation("req-refunded-settle", 0), ErrCodingPlanReservationRefunded)
+	require.Positive(t, reservation.SettledAt)
+	require.NoError(t, SettleCodingPlanReservation("req-refunded-settle", 0))
+	require.NoError(t, DB.First(&fx.sub, fx.sub.Id).Error)
+	assert.EqualValues(t, 20, fx.sub.AmountUsed)
+	require.NoError(t, ReconcileCodingPlanLedger(fx.sub.Id))
 }
 
 func TestPreConsumeCodingPlanDuplicateRequestRestoresWindowTTL(t *testing.T) {

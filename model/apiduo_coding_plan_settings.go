@@ -31,14 +31,14 @@ func ApplyCodingPlanSettings(update CodingPlanSettingsUpdate) error {
 	if update.DisplayName != nil {
 		name, err := NormalizeCodingPlanDisplayName(*update.DisplayName)
 		if err != nil {
-			return err
+			return common.NewMessage(err.Error())
 		}
 		values[CodingPlanDisplayNameOptionKey] = name
 	}
 	if update.DisplayCurrency != nil {
 		normalized, err := NormalizeCodingPlanCurrencySetting(*update.DisplayCurrency)
 		if err != nil {
-			return err
+			return common.NewMessage(err.Error())
 		}
 		encoded, err := common.Marshal(normalized)
 		if err != nil {
@@ -49,7 +49,7 @@ func ApplyCodingPlanSettings(update CodingPlanSettingsUpdate) error {
 	if update.SiteBranding != nil {
 		normalized, err := NormalizeCodingPlanSiteBranding(*update.SiteBranding)
 		if err != nil {
-			return err
+			return common.NewMessage(err.Error())
 		}
 		encoded, err := common.Marshal(normalized)
 		if err != nil {
@@ -60,7 +60,7 @@ func ApplyCodingPlanSettings(update CodingPlanSettingsUpdate) error {
 	if update.CommonModelPrefixes != nil {
 		normalized, err := NormalizeCodingPlanCommonModelPrefixes(*update.CommonModelPrefixes)
 		if err != nil {
-			return err
+			return common.NewMessage(err.Error())
 		}
 		encoded, err := common.Marshal(normalized)
 		if err != nil {

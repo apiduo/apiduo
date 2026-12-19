@@ -37,7 +37,9 @@ var (
 )
 
 func GetTask(c *gin.Context) {
-	task, exists, err := model.GetByTaskId(c.GetInt("id"), c.Param("key"))
+	// APIDUO:coding-plan-scope:BEGIN
+	task, exists, err := model.GetScopedTask(c, c.GetInt("id"), c.Param("key"))
+	// APIDUO:coding-plan-scope:END
 	if err != nil {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to query task")
 		return
@@ -66,7 +68,9 @@ func GetTask(c *gin.Context) {
 }
 
 func GetTaskArtifacts(c *gin.Context) {
-	task, exists, err := model.GetByTaskId(c.GetInt("id"), c.Param("key"))
+	// APIDUO:coding-plan-scope:BEGIN
+	task, exists, err := model.GetScopedTask(c, c.GetInt("id"), c.Param("key"))
+	// APIDUO:coding-plan-scope:END
 	if err != nil {
 		writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_internal_error", "Failed to query task")
 		return
@@ -287,6 +291,11 @@ func legacyVideoAvailable(task *model.Task) bool {
 }
 
 func getTaskForArtifactRequest(c *gin.Context, taskID string) (*model.Task, bool, error) {
+	// APIDUO:coding-plan-scope:BEGIN
+	if c.GetBool(model.CodingPlanDelegatedKeyContextKey) {
+		return model.GetScopedTask(c, c.GetInt("id"), taskID)
+	}
+	// APIDUO:coding-plan-scope:END
 	if middleware.IsTaskArtifactAccess(c) {
 		task, exists, err := model.GetUniqueByOnlyTaskId(taskID)
 		if err != nil || !exists || task == nil {

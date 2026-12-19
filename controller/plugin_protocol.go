@@ -959,6 +959,9 @@ func retrieveTaskPluginResponse(c *gin.Context, deps pluginProtocolBridgeDeps) {
 	logger.LogDebug(c, "task_plugin subsystem=protocol event=retrieve_start response_id=%q public_task_id=%q", responseID, taskID)
 
 	task, exists, err := deps.getByTaskId(userID, taskID)
+	// APIDUO:coding-plan-scope:BEGIN
+	exists = exists && model.CodingPlanDelegatedTaskAccessAllowed(c, task)
+	// APIDUO:coding-plan-scope:END
 	if err != nil {
 		logger.LogError(c, common.LogText("task protocol retrieve lookup failed"))
 		logger.LogDebug(c, "task_plugin subsystem=protocol event=retrieve_failed reason=lookup_error public_task_id=%q", taskID)

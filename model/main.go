@@ -421,6 +421,7 @@ func migrateDB() error {
 		&CodingPlanToken{},
 		&CodingPlanSeat{},
 		&CodingPlanReservation{},
+		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{}, &AuditOutbox{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
 		&ApiduoInvitePurchaseClaim{},
@@ -463,6 +464,9 @@ func migrateDB() error {
 	// SQLite 上计划表不走 AutoMigrate，Coding Plan 新列在这里按列差集幂等补齐。
 	if err := EnsureCodingPlanSchema(); err != nil {
 		return fmt.Errorf("migrate coding plan schema: %w", err)
+	}
+	if err := EnsureCodingPlanLedgerBackfill(); err != nil {
+		return fmt.Errorf("backfill coding plan ledger: %w", err)
 	}
 	if err := EnsureCodingPlanLogAttributionEpoch(); err != nil {
 		return fmt.Errorf("initialize coding plan log attribution epoch: %w", err)

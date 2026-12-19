@@ -133,7 +133,9 @@ func ApiduoArkAliasDispatcher(engine *gin.Engine, next gin.HandlerFunc) gin.Hand
 			apiduoArkReenter(engine, c, apiduoArkRelaySubmitPath)
 		case http.MethodGet:
 			taskID, ok := apiduoArkAliasTaskID(c.Request.URL.Path)
-			if !ok || !apiduoArkTaskUsesRelay(taskID) {
+			// APIDUO:coding-plan-scope:BEGIN
+			if !ok || (!middleware.CodingPlanTaskRouteVisible(c, taskID) || !apiduoArkTaskUsesRelay(taskID)) {
+				// APIDUO:coding-plan-scope:END
 				next(c)
 				return
 			}

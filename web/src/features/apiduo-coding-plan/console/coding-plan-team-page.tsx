@@ -24,6 +24,7 @@ import {
 import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanMoney } from '../lib/currency'
 import { formatUsageTime } from '../lib/format'
+import { codingPlanErrorDescription, groupBudgetLabel } from '../lib/groups'
 import { invalidateCodingPlanGroupQueries } from '../lib/invalidate-readers'
 import { useCodingSurface } from '../lib/surface'
 import type {
@@ -133,9 +134,9 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
       action: keyof typeof statusActions
       id: number
     }) => statusActions[action](subscriptionId, id),
-    onSuccess: (_, { action }) => {
+    onSuccess: (saved, { action }) => {
       setArchive(null)
-      invalidateCodingPlanGroupQueries(client)
+      invalidateCodingPlanGroupQueries(client, saved)
       toast.success(
         {
           archive: t('Group archived'),
@@ -148,14 +149,15 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
   })
   const data = groups.data
   if (!data && groups.isPending) return <Skeleton className='h-48 rounded-xl' />
-  if (!data) {
-    return (
-      <ErrorState
-        title={t('Failed to load key groups')}
-        onRetry={() => void groups.refetch()}
-      />
-    )
-  }
+  const groupError = groups.isError && (
+    <ErrorState
+      className='min-h-0'
+      title={t('Failed to load key groups')}
+      description={codingPlanErrorDescription(groups.error, t)}
+      onRetry={() => void groups.refetch()}
+    />
+  )
+  if (!data) return groupError
   const full = data.used_seat_slots >= data.coding_team_seats
   const bySeat = new Map<number, CodingPlanToken[]>()
   for (const token of tokens.data ?? []) {
@@ -209,22 +211,17 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
         </dl>
         <p className='cs-panel-desc'>
           {t(
-            'All groups share the monthly quota, both rolling windows and concurrency. Group budget targets are reminders only and never block calls.'
+            'All groups share the monthly quota, both rolling windows and concurrency. Reminder targets never block requests. Enforced budgets reject new requests that would exceed the budget. Requests in progress are billed at actual usage.'
           )}
         </p>
       </div>
-      {groups.isError && (
-        <ErrorState
-          className='min-h-0'
-          title={t('Failed to load key groups')}
-          onRetry={() => void groups.refetch()}
-        />
-      )}
+      {groupError}
       {tokens.isPending && <Skeleton className='h-8' />}
       {tokens.isError && (
         <ErrorState
           className='min-h-0'
           title={t('Failed to load tokens')}
+          description={codingPlanErrorDescription(tokens.error, t)}
           onRetry={() => void tokens.refetch()}
         />
       )}
@@ -288,7 +285,15 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
                 </div>
               )}
             </div>
-            <SeatUsage seat={seat} tokens={bySeat.get(seat.id) ?? []} />
+            <SeatUsage
+              seat={seat}
+              usageAvailable={
+                !groups.isError &&
+                data.usage_available !== false &&
+                seat.usage_available !== false
+              }
+              tokens={bySeat.get(seat.id) ?? []}
+            />
           </article>
         )
       })}
@@ -325,26 +330,33 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
 
 function SeatUsage({
   seat,
+  usageAvailable,
   tokens,
 }: {
+  usageAvailable: boolean
   seat: CodingPlanSeat
   tokens: CodingPlanToken[]
 }) {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
-  const soft = seat.budget_mode === 'soft' && seat.budget_quota > 0
+  const target = groupBudgetLabel(seat, t)
   return (
     <>
       <div className='flex flex-wrap items-center justify-between gap-3 text-xs'>
         <div className='min-w-0 grow space-y-1.5 sm:max-w-md'>
           <span className='text-muted-foreground'>
-            {soft ? t('Reminder target') : t('Shared quota')} ·{' '}
+            {target ?? t('Shared quota')} ·{' '}
           </span>
-          {money.formatQuota(seat.used_quota)}
-          {soft && ` / ${money.formatQuota(seat.budget_quota)}`}
-          {soft && (
+          {usageAvailable ? (
+            money.formatQuota(seat.used_quota)
+          ) : (
+            <span>{t('Usage data is temporarily unavailable')}</span>
+          )}
+          {target && ` / ${money.formatQuota(seat.budget_quota)}`}
+          {target && usageAvailable && (
             <BudgetProgress
               group
+              label={target}
               percent={(100 * seat.used_quota) / seat.budget_quota}
             />
           )}

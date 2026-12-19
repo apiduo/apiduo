@@ -1,7 +1,17 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  StaticDataTable,
+  type StaticDataTableColumn,
+} from '@/components/data-table'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '@/components/ui/collapsible'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { useCodingPlanMoney } from '../lib/currency'
@@ -31,8 +41,40 @@ export function CodingPlanUsageChart({
       : day[metric]
   )
   const formatValue = metric === 'consumed' ? formatQuota : formatCompactCount
-  let sum = 0
+  const baseline = data.series_baseline_consumed ?? 0
+  // 后端按固定时区切日，end_time 为所选范围的开区间终点。
+  const offset = data.tz_offset_minutes * 60
+  const elapsedDays =
+    Math.ceil((data.end_time + offset) / 86400) -
+    Math.floor((data.start_time + offset) / 86400)
+  const clipped = cycle && (baseline !== 0 || data.days < elapsedDays)
+  let sum = baseline
   const totals = cycle ? data.series.map((day) => (sum += day.consumed)) : []
+  const columns: StaticDataTableColumn<(typeof data.series)[number]>[] = [
+    { id: 'date', header: t('Date'), cell: (day) => day.date },
+    {
+      id: 'requests',
+      header: labels.requests,
+      cell: (day) => formatNumber(day.requests),
+    },
+    {
+      id: 'tokens',
+      header: labels.tokens,
+      cell: (day) => formatNumber(day.prompt_tokens + day.completion_tokens),
+    },
+    {
+      id: 'consumed',
+      header: t('Net quota consumed'),
+      cell: (day) => formatQuota(day.consumed),
+    },
+  ]
+  if (cycle) {
+    columns.push({
+      id: 'cumulative',
+      header: t('Cumulative quota'),
+      cell: (_, index) => formatQuota(totals[index]),
+    })
+  }
   // 非额度指标使用左轴，右轴仍以额度显示累计值和预算。
   const maxQuota = Math.max(1, budget, ...totals)
   const scale =
@@ -79,6 +121,18 @@ export function CodingPlanUsageChart({
       </div>
       {cycle && (
         <div className='text-muted-foreground flex flex-wrap gap-x-5 gap-y-1 text-xs'>
+          {clipped && data.series.length > 0 && (
+            <span className='w-full'>
+              {t(
+                '{{start}} – {{end}} · Cumulative quota includes earlier net usage of {{quota}}.',
+                {
+                  start: data.series[0].date,
+                  end: data.series.at(-1)?.date,
+                  quota: formatQuota(baseline),
+                }
+              )}
+            </span>
+          )}
           <span>
             <span className='bg-primary mr-1 inline-block size-2.5 rounded-xs' />
             {labels[metric]}
@@ -183,6 +237,23 @@ export function CodingPlanUsageChart({
           )}
         </svg>
       </div>
+      <Collapsible>
+        <CollapsibleTrigger render={<Button variant='outline' size='sm' />}>
+          {t('View data table')}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <StaticDataTable
+            className='cs-table-wrap cs-usage-table mt-2 overflow-x-auto'
+            tableProps={{
+              withContainer: false,
+              'aria-label': t('Daily trend'),
+            }}
+            columns={columns}
+            data={data.series}
+            getRowKey={(day) => day.date}
+          />
+        </CollapsibleContent>
+      </Collapsible>
     </section>
   )
 }

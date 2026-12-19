@@ -34,6 +34,7 @@ type CodingPlanUsageCycle struct {
 }
 
 type CodingPlanUsageBudget struct {
+	GateAvailable            bool    `json:"gate_available"`
 	AmountTotal              int64   `json:"amount_total"`
 	AmountUsed               int64   `json:"amount_used"`
 	Remaining                int64   `json:"remaining"`
@@ -57,11 +58,12 @@ type CodingPlanUsageBudget struct {
 }
 
 type CodingPlanUsageSeat struct {
-	SeatId      int    `json:"seat_id"`
-	SeatName    string `json:"seat_name"`
-	SeatKind    string `json:"seat_kind"`
-	BudgetMode  string `json:"budget_mode"`
-	BudgetQuota int64  `json:"budget_quota"`
+	CycleConsumed int64  `json:"cycle_consumed"`
+	SeatId        int    `json:"seat_id"`
+	SeatName      string `json:"seat_name"`
+	SeatKind      string `json:"seat_kind"`
+	BudgetMode    string `json:"budget_mode"`
+	BudgetQuota   int64  `json:"budget_quota"`
 	CodingPlanUsageSummary
 }
 
@@ -97,11 +99,31 @@ type CodingPlanUsageCoverage struct {
 	UnattributedConsumed int64 `json:"unattributed_consumed"`
 }
 
+type CodingPlanUsageOptions struct {
+	Models []string                     `json:"models"`
+	Seats  []CodingPlanUsageSeatOption  `json:"seats"`
+	Tokens []CodingPlanUsageTokenOption `json:"tokens"`
+}
+type CodingPlanUsageSeatOption struct {
+	SeatId   int    `json:"seat_id"`
+	SeatName string `json:"seat_name"`
+	Status   string `json:"status"`
+	Kind     string `json:"kind"`
+}
+type CodingPlanUsageTokenOption struct {
+	TokenId   int    `json:"token_id"`
+	TokenName string `json:"token_name"`
+	SeatId    int    `json:"seat_id"`
+	SeatName  string `json:"seat_name"`
+	Status    string `json:"status"`
+}
 type CodingPlanScopedUsage struct {
-	Coverage       CodingPlanUsageCoverage `json:"coverage"`
-	SubscriptionId int                     `json:"subscription_id"`
-	PlanTitle      string                  `json:"plan_title"`
-	IsTeam         bool                    `json:"is_team"`
+	SeriesBaselineConsumed int64                   `json:"series_baseline_consumed"`
+	Options                CodingPlanUsageOptions  `json:"options"`
+	Coverage               CodingPlanUsageCoverage `json:"coverage"`
+	SubscriptionId         int                     `json:"subscription_id"`
+	PlanTitle              string                  `json:"plan_title"`
+	IsTeam                 bool                    `json:"is_team"`
 	CodingPlanUsageParams
 	Days int `json:"days"`
 	CodingPlanUsageCycle
@@ -117,9 +139,13 @@ type CodingPlanScopedUsage struct {
 
 func codingUsageBudget(sub *UserSubscription, now int64) CodingPlanUsageBudget {
 	short, long := sub.CodingWindowSeconds()
-	gate, _ := GetCodingPlanGateUsage(sub.Id, short, long)
+	gate, gateErr := GetCodingPlanGateUsage(sub.Id, short, long)
+	if gateErr != nil {
+		gate = CodingPlanGateUsage{}
+	}
 	b := CodingPlanUsageBudget{
-		AmountTotal: sub.AmountTotal, AmountUsed: sub.AmountUsed, Remaining: max(sub.AmountTotal-sub.AmountUsed, 0),
+		GateAvailable: gateErr == nil,
+		AmountTotal:   sub.AmountTotal, AmountUsed: sub.AmountUsed, Remaining: max(sub.AmountTotal-sub.AmountUsed, 0),
 		Window5hUsed: gate.Window5hUsed, WindowWeekUsed: gate.WindowWeekUsed,
 		CodingWindow5hQuota: sub.CodingWindow5hQuota, CodingWindowWeekQuota: sub.CodingWindowWeekQuota,
 		CodingWindowShortSeconds: short, CodingWindowLongSeconds: long,
@@ -423,6 +449,9 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 		usage.Summary.PromptTokens += row.PromptTokens
 		usage.Summary.CompletionTokens += row.CompletionTokens
 		usage.Summary.Consumed += row.Consumed
+		if row.DayIndex < startDay {
+			usage.SeriesBaselineConsumed += row.Consumed
+		}
 		if i := row.DayIndex - startDay; i >= 0 && i < int64(len(usage.Series)) {
 			usage.Series[i] = CodingPlanUsageDay{Date: dayIndexToDate(row.DayIndex), Requests: row.Requests, PromptTokens: row.PromptTokens, CompletionTokens: row.CompletionTokens, Consumed: row.Consumed}
 		}
@@ -436,6 +465,10 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 		return usage, err
 	}
 	if usage.IsTeam {
+		cycleUsage, err := ListCodingPlanSeatCycleUsage(ctx, sub)
+		if err != nil {
+			return usage, err
+		}
 		var rows []codingUsageGroup
 		if err := q.grouped(ctx, "coding_seat_id AS seat_id", "coding_seat_id", &rows); err != nil {
 			return usage, err
@@ -450,7 +483,7 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 				continue
 			}
 			usage.Seats = append(usage.Seats, CodingPlanUsageSeat{
-				SeatId: id, SeatName: seat.Name, SeatKind: seat.Kind,
+				SeatId: id, SeatName: seat.Name, SeatKind: seat.Kind, CycleConsumed: cycleUsage[id],
 				BudgetMode: seat.BudgetMode, BudgetQuota: seat.BudgetQuota, CodingPlanUsageSummary: total,
 			})
 		}
@@ -462,6 +495,32 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 	if err != nil {
 		return usage, err
 	}
+	unfiltered := q
+	allTokens := usage.Tokens
+	if params.Filters != (CodingPlanUsageFilters{}) {
+		unfiltered, err = newCodingUsageQuery(sub, period, CodingPlanUsageFilters{})
+		if err != nil {
+			return usage, err
+		}
+		allTokens, err = unfiltered.tokens(ctx, sub, seats, 0, now.Unix())
+		if err != nil {
+			return usage, err
+		}
+	}
+	opts := CodingPlanUsageOptions{Models: []string{}, Seats: make([]CodingPlanUsageSeatOption, 0, len(seats)), Tokens: make([]CodingPlanUsageTokenOption, 0, len(allTokens))}
+	sql = "SELECT DISTINCT model_name FROM " + logQueryTable() + unfiltered.where.clause() + " AND model_name <> '' ORDER BY model_name LIMIT 200"
+	if err := LOG_DB.WithContext(ctx).Raw(sql, unfiltered.where.args...).Scan(&opts.Models).Error; err != nil {
+		return usage, err
+	}
+	for _, s := range seats {
+		opts.Seats = append(opts.Seats, CodingPlanUsageSeatOption{s.Id, s.Name, s.Status, s.Kind})
+	}
+	for _, token := range allTokens {
+		opts.Tokens = append(opts.Tokens, CodingPlanUsageTokenOption{token.TokenId, token.TokenName, token.SeatId, token.SeatName, token.Status})
+	}
+	slices.SortFunc(opts.Seats, func(a, b CodingPlanUsageSeatOption) int { return cmp.Compare(a.SeatId, b.SeatId) })
+	slices.SortFunc(opts.Tokens, func(a, b CodingPlanUsageTokenOption) int { return cmp.Compare(a.TokenId, b.TokenId) })
+	usage.Options = opts
 	recent, err := q.details(ctx, seats, codingPlanUsageRecentLimit, "")
 	usage.Recent = recent.Rows
 	return usage, err
@@ -489,7 +548,10 @@ func (q *codingUsageQuery) tokens(ctx context.Context, sub *UserSubscription, se
 	}
 	for _, t := range tokens {
 		item := byID[t.Id]
-		item.TokenId, item.TokenName, item.TokenPrefix = t.Id, t.Name, t.TokenPrefix
+		item.TokenId, item.TokenPrefix = t.Id, t.TokenPrefix
+		if t.Name != "" {
+			item.TokenName = t.Name
+		}
 		item.SeatId, item.SeatName = t.SeatId, seats[t.SeatId].Name
 		item.Status, item.LastUsedAt = EffectiveCodingPlanTokenStatus(&t, now), t.LastUsedAt
 		byID[t.Id] = item

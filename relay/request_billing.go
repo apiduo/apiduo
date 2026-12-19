@@ -47,6 +47,11 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		return types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
 	}
 	if priceData.FreeModel {
+		// APIDUO:coding-plan-free:BEGIN
+		if service.IsCodingPlanRequest(c) {
+			return service.PreConsumeBilling(c, 0, info)
+		}
+		// APIDUO:coding-plan-free:END
 		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
 		return nil
 	}
@@ -57,6 +62,13 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 // eligible attempts have ended. A settled BillingSession never refunds again.
 func RefundFailedRequestBilling(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) *types.NewAPIError {
 	if apiErr == nil {
+		// APIDUO:coding-plan-free:BEGIN
+		if info != nil && info.Billing != nil && info.PriceData.FreeModel && service.IsCodingPlanRequest(c) {
+			if err := info.Billing.Settle(0); err != nil {
+				common.SysError(common.LogText("Free Coding Plan settlement failed: %s", err.Error()))
+			}
+		}
+		// APIDUO:coding-plan-free:END
 		return nil
 	}
 	apiErr = service.NormalizeViolationFeeError(apiErr)

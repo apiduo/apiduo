@@ -32,7 +32,9 @@ func ApiduoArkTaskFetch(c *gin.Context) {
 	if taskID == "" {
 		taskID = c.GetString("task_id")
 	}
-	task, exist, err := model.GetByTaskId(c.GetInt("id"), taskID)
+	// APIDUO:coding-plan-scope:BEGIN
+	task, exist, err := model.GetScopedTask(c, c.GetInt("id"), taskID)
+	// APIDUO:coding-plan-scope:END
 	if err != nil {
 		apiduoArkTaskError(c, http.StatusInternalServerError, err.Error())
 		return

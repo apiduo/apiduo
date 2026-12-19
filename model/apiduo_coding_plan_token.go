@@ -25,8 +25,8 @@ const (
 
 // 令牌相关业务错误。控制器按这些错误给用户稳定的英文源串消息。
 var (
-	ErrCodingPlanTokenNotFound       = errors.New("Coding Plan token not found")
-	ErrCodingPlanTokenInvalidRequest = errors.New("Invalid coding plan token request")
+	ErrCodingPlanTokenNotFound       = common.NewMessage("Coding Plan token not found")
+	ErrCodingPlanTokenInvalidRequest = common.NewMessage("Invalid coding plan token request")
 )
 
 // HashCodingPlanToken 计算令牌摘要。库里只存该摘要，不存明文。
@@ -142,7 +142,7 @@ func normalizeCodingPlanTokenProtocols(protocols []string) ([]string, error) {
 	}
 	normalized := codingplan.NormalizeProtocols(protocols)
 	if err := codingplan.ValidateProtocols(normalized); err != nil {
-		return nil, err
+		return nil, common.NewMessage("unsupported coding protocol")
 	}
 	return normalized, nil
 }
@@ -150,20 +150,20 @@ func normalizeCodingPlanTokenProtocols(protocols []string) ([]string, error) {
 func validateCodingPlanTokenName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("Coding Plan token name cannot be empty")
+		return "", common.NewMessage("Coding Plan token name cannot be empty")
 	}
 	if len([]rune(name)) > CodingPlanTokenNameMaxLength {
-		return "", errors.New("Coding Plan token name must be 64 characters or fewer")
+		return "", common.NewMessage("Coding Plan token name must be 64 characters or fewer")
 	}
 	return name, nil
 }
 
 func validateCodingPlanTokenExpiry(expiresAt int64, now int64) error {
 	if expiresAt < 0 {
-		return errors.New("Coding Plan token expiration cannot be negative")
+		return common.NewMessage("Coding Plan token expiration cannot be negative")
 	}
 	if expiresAt > 0 && expiresAt <= now {
-		return errors.New("Coding Plan token expiration must be in the future")
+		return common.NewMessage("Coding Plan token expiration must be in the future")
 	}
 	return nil
 }
@@ -202,11 +202,11 @@ func CreateCodingPlanToken(userId int, subscriptionId int, seatId int, name stri
 			return err
 		}
 		if len(subs) == 0 {
-			return errors.New("Coding Plan subscription not found")
+			return common.NewMessage("Coding Plan subscription not found")
 		}
 		sub := &subs[0]
 		if sub.Status != "active" || sub.EndTime <= now {
-			return errors.New("Coding Plan subscription is not active")
+			return common.NewMessage("Coding Plan subscription is not active")
 		}
 
 		seatName := ""
@@ -250,7 +250,7 @@ func CreateCodingPlanToken(userId int, subscriptionId int, seatId int, name stri
 				return err
 			}
 			if count >= int64(sub.CodingTokenLimit) {
-				return errors.New("Coding Plan token limit reached")
+				return common.NewMessage("Coding Plan token limit reached")
 			}
 		}
 
@@ -315,7 +315,7 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 			return err
 		}
 		if token.Status == CodingPlanTokenStatusRevoked {
-			return errors.New("Coding Plan token has been revoked")
+			return common.NewMessage("Coding Plan token has been revoked")
 		}
 
 		changes := map[string]any{}
@@ -344,7 +344,7 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 			case CodingPlanTokenStatusActive, CodingPlanTokenStatusSuspended:
 				changes["status"] = *patch.Status
 			default:
-				return errors.New("Unsupported Coding Plan token status")
+				return common.NewMessage("Unsupported Coding Plan token status")
 			}
 		}
 		if len(changes) == 0 {
@@ -362,7 +362,7 @@ func UpdateCodingPlanToken(userId int, tokenId int, patch CodingPlanTokenPatch) 
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return errors.New("Coding Plan token has been revoked")
+			return common.NewMessage("Coding Plan token has been revoked")
 		}
 		var reloaded CodingPlanToken
 		if err := tx.First(&reloaded, token.Id).Error; err != nil {

@@ -257,15 +257,20 @@ func RecordLoginLog(userId, actorRole int, username string, content string, ip s
 // adminInfo 存放操作者身份（写入 Other.admin_info，普通用户查询时剥离）；
 // auditInfo 存放路由/方法/结果等中间件兜底信息（写入 Other.audit_info，普通用户查询时剥离）。
 func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string, action string, params map[string]any, adminInfo *AuditAdminInfo, auditInfo *AuditRequestInfo, request ...*gin.Context) {
-	username, _ := GetUsernameById(logUserId, false)
+	// APIDUO:coding-plan-audit:BEGIN
+	var c *gin.Context
+	if len(request) > 0 {
+		c = request[0]
+	}
+	entry := BuildOperationAuditLog(logUserId, actorRole, content, ip, action, params, adminInfo, auditInfo)
+	RecordAuditLog(c, entry)
+}
+
+func BuildOperationAuditLog(logUserId, actorRole int, content string, ip string, action string, params map[string]any, adminInfo *AuditAdminInfo, auditInfo *AuditRequestInfo) AuditLog {
 	other := AuditOther{
 		Op:        &AuditOperation{Action: action, Params: params},
 		AdminInfo: adminInfo,
 		AuditInfo: auditInfo,
-	}
-	var c *gin.Context
-	if len(request) > 0 {
-		c = request[0]
 	}
 	category := AuditCategoryOperation
 	if adminInfo == nil {
@@ -276,7 +281,8 @@ func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string
 		status = auditInfo.Status
 		success = auditInfo.Success
 	}
-	RecordAuditLog(c, AuditLog{UserId: logUserId, Username: username, ActorRole: actorRole, Category: category, Action: action, Content: content, Ip: ip, Status: status, Success: success, Other: other})
+	return AuditLog{UserId: logUserId, ActorRole: actorRole, Category: category, Action: action, Content: content, Ip: ip, Status: status, Success: success, Other: other}
+	// APIDUO:coding-plan-audit:END
 }
 
 func RecordTopupLog(userId int, content *common.Message, callerIp string, paymentMethod string, callbackPaymentMethod string) {

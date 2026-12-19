@@ -13,16 +13,17 @@ import (
 )
 
 const (
-	CodingSeatKindLegacy   = "legacy"
-	CodingSeatKindPersonal = "personal"
-	CodingSeatKindProject  = "project"
-	CodingSeatKindService  = "service"
-	CodingSeatActive       = "active"
-	CodingSeatSuspended    = "suspended"
-	CodingSeatArchived     = "archived"
-	CodingSeatBudgetShared = "shared"
-	CodingSeatBudgetSoft   = "soft"
-	LegacyCodingSeatName   = "Legacy shared keys"
+	CodingSeatKindLegacy     = "legacy"
+	CodingSeatKindPersonal   = "personal"
+	CodingSeatKindProject    = "project"
+	CodingSeatKindService    = "service"
+	CodingSeatActive         = "active"
+	CodingSeatSuspended      = "suspended"
+	CodingSeatArchived       = "archived"
+	CodingSeatBudgetShared   = "shared"
+	CodingSeatBudgetSoft     = "soft"
+	CodingSeatBudgetEnforced = "enforced"
+	LegacyCodingSeatName     = "Legacy shared keys"
 )
 
 type CodingPlanSeat struct {
@@ -42,6 +43,7 @@ type CodingPlanSeat struct {
 }
 
 type CodingPlanSeatView struct {
+	UsageAvailable bool `json:"usage_available"`
 	CodingPlanSeat
 	TokenCount       int64 `json:"token_count"`
 	ActiveTokenCount int64 `json:"active_token_count"`
@@ -51,6 +53,7 @@ type CodingPlanSeatView struct {
 }
 
 type CodingPlanSeatList struct {
+	UsageAvailable       bool                 `json:"usage_available"`
 	SubscriptionId       int                  `json:"subscription_id"`
 	PlanTitle            string               `json:"plan_title"`
 	TeamEnabled          bool                 `json:"team_enabled"`
@@ -151,7 +154,7 @@ func (seat *CodingPlanSeat) normalize(tx *gorm.DB, checkName bool) error {
 	switch seat.BudgetMode {
 	case CodingSeatBudgetShared:
 		seat.BudgetQuota = 0
-	case CodingSeatBudgetSoft:
+	case CodingSeatBudgetSoft, CodingSeatBudgetEnforced:
 		if seat.BudgetQuota <= 0 || seat.BudgetQuota > math.MaxInt64/4 {
 			return newCodingPlanGateError(codingplan.CodeTeamSeatBudgetInvalid, "Invalid Coding Plan seat budget")
 		}
@@ -208,8 +211,10 @@ func ListCodingPlanSeats(userID, subID int) (CodingPlanSeatList, error) {
 			list.UsedSeatSlots++
 		}
 	}
+	list.UsageAvailable = true
 	if len(seats) > 0 {
 		err = populateCodingSeatUsage(sub, list.Seats)
+		list.UsageAvailable = list.Seats[0].UsageAvailable
 	}
 	return list, err
 }
@@ -235,9 +240,8 @@ func populateCodingSeatUsage(sub *UserSubscription, views []CodingPlanSeatView) 
 	for i := range views {
 		v := &views[i]
 		byID[v.Id] = v
-		if v.Kind != CodingSeatKindLegacy {
-			v.UsedQuota = used[v.Id]
-		}
+		v.UsageAvailable = err == nil
+		v.UsedQuota = used[v.Id]
 	}
 	for _, c := range counts {
 		if v := byID[c.SeatId]; v != nil {
@@ -248,6 +252,11 @@ func populateCodingSeatUsage(sub *UserSubscription, views []CodingPlanSeatView) 
 }
 
 func CreateCodingPlanSeat(userID, subID int, req CodingPlanSeatCreate) (*CodingPlanSeatView, error) {
+	return CodingPlanAudit(nil).CreateSeat(userID, subID, req)
+}
+
+func (audit CodingPlanAudit) CreateSeat(userID, subID int, req CodingPlanSeatCreate) (*CodingPlanSeatView, error) {
+	var sub *UserSubscription
 	seat := CodingPlanSeat{
 		UserSubscriptionId: subID, Name: req.Name, Kind: req.Kind, Note: req.Note,
 		BudgetMode: req.BudgetMode, BudgetQuota: req.BudgetQuota,
@@ -257,7 +266,8 @@ func CreateCodingPlanSeat(userID, subID int, req CodingPlanSeatCreate) (*CodingP
 		seat.BudgetMode = CodingSeatBudgetShared
 	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		sub, err := GetOwnedCodingPlanSubscription(lockForUpdate(tx), userID, subID)
+		var err error
+		sub, err = GetOwnedCodingPlanSubscription(lockForUpdate(tx), userID, subID)
 		if err != nil {
 			return err
 		}
@@ -279,33 +289,53 @@ func CreateCodingPlanSeat(userID, subID int, req CodingPlanSeatCreate) (*CodingP
 		if count >= int64(sub.CodingTeamSeats) {
 			return newCodingPlanGateError(codingplan.CodeTeamSeatLimitReached, "Coding Plan seat limit reached")
 		}
-		return tx.Create(&seat).Error
+		if err := tx.Create(&seat).Error; err != nil {
+			return err
+		}
+		return audit.enqueue(tx, userID, "coding_plan.seat_create", map[string]any{"user_subscription_id": subID, "seat_id": seat.Id, "after": seat})
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &CodingPlanSeatView{CodingPlanSeat: seat}, nil
+	views := []CodingPlanSeatView{{CodingPlanSeat: seat}}
+	if err := populateCodingSeatUsage(sub, views); err != nil {
+		common.SysLog(common.LogText("failed to read Coding Plan seat counts for subscription %d: %s", subID, err.Error()))
+	}
+	return &views[0], nil
 }
 
 func UpdateCodingPlanSeat(userID, subID, seatID int, patch CodingPlanSeatPatch) (*CodingPlanSeatView, error) {
-	return changeCodingSeat(userID, subID, seatID, "", &patch)
+	return CodingPlanAudit(nil).ChangeSeat(userID, subID, seatID, "", &patch)
 }
 
 func SuspendCodingPlanSeat(userID, subID, seatID int) (*CodingPlanSeatView, error) {
-	return changeCodingSeat(userID, subID, seatID, CodingSeatSuspended, nil)
+	return CodingPlanAudit(nil).ChangeSeat(userID, subID, seatID, CodingSeatSuspended, nil)
 }
 
 func ResumeCodingPlanSeat(userID, subID, seatID int) (*CodingPlanSeatView, error) {
-	return changeCodingSeat(userID, subID, seatID, CodingSeatActive, nil)
+	return CodingPlanAudit(nil).ChangeSeat(userID, subID, seatID, CodingSeatActive, nil)
 }
 
 func ArchiveCodingPlanSeat(userID, subID, seatID int) (*CodingPlanSeatView, error) {
-	return changeCodingSeat(userID, subID, seatID, CodingSeatArchived, nil)
+	return CodingPlanAudit(nil).ChangeSeat(userID, subID, seatID, CodingSeatArchived, nil)
 }
 
-func changeCodingSeat(userID, subID, seatID int, status string, patch *CodingPlanSeatPatch) (*CodingPlanSeatView, error) {
+func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string, patch *CodingPlanSeatPatch) (*CodingPlanSeatView, error) {
 	var sub *UserSubscription
 	var seat *CodingPlanSeat
+	action := "coding_plan.seat_update"
+	if patch == nil {
+		switch status {
+		case CodingSeatSuspended:
+			action = "coding_plan.seat_suspend"
+		case CodingSeatActive:
+			action = "coding_plan.seat_resume"
+		case CodingSeatArchived:
+			action = "coding_plan.seat_archive"
+		default:
+			return nil, errInvalidSeatRequest
+		}
+	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var err error
 		sub, err = GetOwnedCodingPlanSubscription(lockForUpdate(tx), userID, subID)
@@ -328,6 +358,8 @@ func changeCodingSeat(userID, subID, seatID int, status string, patch *CodingPla
 		if seat.Status == CodingSeatArchived {
 			return errSeatArchived
 		}
+		before := *seat
+		var revoked int64
 		now := common.GetTimestamp()
 		if patch != nil {
 			if patch.Name == nil && patch.Note == nil && patch.BudgetMode == nil && patch.BudgetQuota == nil {
@@ -355,19 +387,24 @@ func changeCodingSeat(userID, subID, seatID int, status string, patch *CodingPla
 			seat.Status = status
 			if status == CodingSeatArchived {
 				seat.ArchivedAt = now
-				if err := tx.Model(&CodingPlanToken{}).
+				result := tx.Model(&CodingPlanToken{}).
 					Where("user_subscription_id = ? AND seat_id = ? AND status IN ?", subID, seatID, []string{CodingPlanTokenStatusActive, CodingPlanTokenStatusSuspended}).
 					Updates(map[string]any{
 						"status": CodingPlanTokenStatusRevoked, "revoked_at": now,
 						"updated_at": now, "version": gorm.Expr("version + 1"),
-					}).Error; err != nil {
-					return err
+					})
+				if result.Error != nil {
+					return result.Error
 				}
+				revoked = result.RowsAffected
 			}
 		}
 		seat.Version++
 		seat.UpdatedAt = now
-		return tx.Save(seat).Error
+		if err := tx.Save(seat).Error; err != nil {
+			return err
+		}
+		return audit.enqueue(tx, userID, action, map[string]any{"user_subscription_id": subID, "seat_id": seatID, "before": before, "after": *seat, "revoked_tokens": revoked})
 	})
 	if err != nil {
 		return nil, err
@@ -390,6 +427,10 @@ type CodingPlanTeamChange struct {
 }
 
 func EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit int) (CodingPlanTeamChange, error) {
+	return CodingPlanAudit(nil).EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit)
+}
+
+func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit int) (CodingPlanTeamChange, error) {
 	var result CodingPlanTeamChange
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		sub := &result.Before
@@ -430,7 +471,18 @@ func EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit int) (CodingPlan
 		}
 		result.UserSubscriptionId, result.CodingTeamSeats, result.CodingSeatTokenLimit, result.CodingTokenLimit = subID, seats, seatLimit, tokenLimit
 		result.LegacySeatId, result.BoundTokens = legacy.Id, bound.RowsAffected
-		return nil
+		return audit.enqueue(tx, 0, "coding_plan.team_enable", map[string]any{
+			"target_user_id":       sub.UserId,
+			"user_subscription_id": subID,
+			"plan_id":              sub.PlanId,
+			"legacy_seat_id":       result.LegacySeatId,
+			"bound_tokens":         result.BoundTokens,
+			"changed": map[string]any{
+				"coding_team_seats":       map[string]any{"before": sub.CodingTeamSeats, "after": result.CodingTeamSeats},
+				"coding_seat_token_limit": map[string]any{"before": sub.CodingSeatTokenLimit, "after": result.CodingSeatTokenLimit},
+				"coding_token_limit":      map[string]any{"before": sub.CodingTokenLimit, "after": result.CodingTokenLimit},
+			},
+		})
 	})
 	return result, err
 }

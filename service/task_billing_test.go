@@ -1198,6 +1198,9 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 
+	// APIDUO:task-settle:BEGIN
+	require.NoError(t, model.DB.Create(task).Error)
+	// APIDUO:task-settle:END
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
 
 	// User quota should decrease by the delta (1000 additional charge)
@@ -1346,6 +1349,9 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subID)
 
+	// APIDUO:task-settle:BEGIN
+	require.NoError(t, model.DB.Create(task).Error)
+	// APIDUO:task-settle:END
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription over-charge"))
 
 	// Subscription used should decrease by delta (refund 3000)
@@ -1660,6 +1666,9 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	adaptor := &mockAdaptor{adjustReturn: adaptorQuota}
 	taskResult := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess}
 
+	// APIDUO:task-settle:BEGIN
+	require.NoError(t, model.DB.Create(task).Error)
+	// APIDUO:task-settle:END
 	settled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
 
 	// Non-per-call: adaptor adjustment applies (refund 2000)
@@ -1758,6 +1767,9 @@ func TestSettle_TieredSuccessStillRecomputes(t *testing.T) {
 		EstimatedTier:    "base",
 	}
 
+	// APIDUO:task-settle:BEGIN
+	require.NoError(t, model.DB.Create(task).Error)
+	// APIDUO:task-settle:END
 	settled := settleTaskBillingOnComplete(
 		ctx,
 		&mockAdaptor{adjustReturn: 1},
@@ -1831,6 +1843,9 @@ func TestSettle_TieredUsageFactsMergeCompletionOverSubmission(t *testing.T) {
 				EstimatedTier:    "base",
 			}
 
+			// APIDUO:task-settle:BEGIN
+			require.NoError(t, model.DB.Create(task).Error)
+			// APIDUO:task-settle:END
 			settled := settleTaskBillingOnComplete(
 				context.Background(),
 				&mockAdaptor{},
@@ -1880,6 +1895,9 @@ func TestSettle_TieredSnapshotWriteBackUsesSettledFactsAndMatchedTier(t *testing
 		EstimatedTier:    "720P",
 	}
 
+	// APIDUO:task-settle:BEGIN
+	require.NoError(t, model.DB.Create(task).Error)
+	// APIDUO:task-settle:END
 	settled := settleTaskBillingOnComplete(
 		context.Background(),
 		&mockAdaptor{},
@@ -1956,6 +1974,9 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 			seedChannel(t, channelID)
 
 			task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+			// APIDUO:task-settle:BEGIN
+			require.NoError(t, model.DB.Create(task).Error)
+			// APIDUO:task-settle:END
 			settled := settleTaskBillingOnComplete(
 				context.Background(),
 				&mockAdaptor{},
@@ -2041,3 +2062,50 @@ func TestTokenRecalculationUsesSubmittedRatios(t *testing.T) {
 }
 
 /* APIDUO:task-refund:END */
+
+// APIDUO:task-settle:BEGIN
+func TestTaskSettlementRollbackAndReplay(t *testing.T) {
+	for _, source := range []string{BillingSourceWallet, BillingSourceSubscription} {
+		t.Run(source, func(t *testing.T) {
+			truncate(t)
+			seedUser(t, 21, 500)
+			seedToken(t, 21, 21, "sk-change-me", 200)
+			seedChannel(t, 21)
+			seedSubscription(t, 21, 21, 1000, 100)
+			task := makeTask(21, 21, 100, 21, source, 21)
+			require.NoError(t, model.DB.Create(task).Error)
+			retry := *task
+			require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_quota BEFORE UPDATE OF quota ON tasks BEGIN SELECT RAISE(ABORT,'fail'); END").Error)
+			RecalculateTaskQuota(t.Context(), task, 130, common.NewMessage("adjust"))
+			require.NoError(t, model.DB.Exec("DROP TRIGGER fail_quota").Error)
+			assert.Equal(t, 500, getUserQuota(t, 21))
+			assert.EqualValues(t, 100, getSubscriptionUsed(t, 21))
+			assert.Equal(t, 200, getTokenRemainQuota(t, 21))
+			RecalculateTaskQuota(t.Context(), &retry, 130, common.NewMessage("adjust"))
+			RecalculateTaskQuota(t.Context(), task, 130, common.NewMessage("adjust"))
+			assert.Equal(t, 130, getTaskQuota(t, task.ID))
+			assert.Equal(t, 170, getTokenRemainQuota(t, 21))
+			if source == BillingSourceWallet {
+				assert.Equal(t, 470, getUserQuota(t, 21))
+			} else {
+				assert.EqualValues(t, 130, getSubscriptionUsed(t, 21))
+			}
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, 30, log.Quota)
+			assert.Contains(t, log.Other, "task_billing_adjustment")
+		})
+	}
+}
+func TestTaskRefundOverrun(t *testing.T) {
+	truncate(t)
+	seedSubscription(t, 22, 22, 100, 200)
+	task := makeTask(22, 22, 20, 0, BillingSourceSubscription, 22)
+	require.NoError(t, model.DB.Create(task).Error)
+	require.NoError(t, task.RefundFunding(t.Context()))
+	assert.EqualValues(t, 180, getSubscriptionUsed(t, 22))
+	require.NoError(t, model.PostConsumeUserSubscriptionDelta(22, -10))
+	assert.EqualValues(t, 170, getSubscriptionUsed(t, 22))
+}
+
+// APIDUO:task-settle:END

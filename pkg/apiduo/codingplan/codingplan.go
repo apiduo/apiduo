@@ -51,6 +51,8 @@ const (
 	CodeTeamVersionConflict       = "coding_team_version_conflict"
 	CodeTeamSeatArchived          = "coding_team_seat_archived"
 	CodeTeamSeatInvalidRequest    = "coding_team_seat_invalid_request"
+	CodeScopeNotAllowed           = "coding_scope_not_allowed"
+	CodeSeatBudgetExhausted       = "coding_seat_budget_exhausted"
 	CodeSeatDisabled              = "coding_seat_disabled"
 
 	CodeTokenInvalid          = "coding_token_invalid"
@@ -97,6 +99,8 @@ var errorSemantics = map[string]ErrorSemantics{
 	CodeTeamVersionConflict:       {Status: 409},
 	CodeTeamSeatArchived:          {Status: 403},
 	CodeTeamSeatInvalidRequest:    {Status: 400},
+	CodeScopeNotAllowed:           {Status: 403},
+	CodeSeatBudgetExhausted:       {Status: 403},
 	CodeSeatDisabled:              {Status: 403},
 
 	CodeTokenInvalid:          {Status: 401, Retryable: false},

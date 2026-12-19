@@ -165,7 +165,9 @@ func ApiduoAsyncIncomingDispatcher(engine *gin.Engine, next gin.HandlerFunc) gin
 			}
 			// 任务号必须属于高级异步渠道：别的平台的同号任务不能借这条自定义
 			// 路径被读到。images 由自己的查询控制器校验归属，先放行。
-			if protocol != constant.ApiduoAsyncProtocolImages && !apiduoArkTaskUsesRelay(taskID) {
+			// APIDUO:coding-plan-scope:BEGIN
+			if protocol != constant.ApiduoAsyncProtocolImages && (!middleware.CodingPlanTaskRouteVisible(c, taskID) || !apiduoArkTaskUsesRelay(taskID)) {
+				// APIDUO:coding-plan-scope:END
 				next(c)
 				return
 			}

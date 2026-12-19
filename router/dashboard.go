@@ -13,7 +13,9 @@ func SetDashboardRouter(router *gin.Engine) {
 	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression))
 	apiRouter.Use(middleware.GlobalAPIRateLimit())
 	apiRouter.Use(middleware.CORS())
-	apiRouter.Use(middleware.TokenAuth())
+	// APIDUO:coding-plan-scope:BEGIN
+	apiRouter.Use(middleware.TokenAuth(), middleware.RejectCodingPlanDelegatedScope())
+	// APIDUO:coding-plan-scope:END
 	{
 		apiRouter.GET("/dashboard/billing/subscription", controller.GetSubscription)
 		apiRouter.GET("/v1/dashboard/billing/subscription", controller.GetSubscription)

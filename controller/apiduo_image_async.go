@@ -35,7 +35,9 @@ func ApiduoImageAsyncTaskFetch(c *gin.Context) {
 		return
 	}
 	userID := c.GetInt("id")
-	task, exists, err := model.GetByTaskId(userID, taskID)
+	// APIDUO:coding-plan-scope:BEGIN
+	task, exists, err := model.GetScopedTask(c, userID, taskID)
+	// APIDUO:coding-plan-scope:END
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, apiduoImageAsyncErrorView("get_task_failed", err.Error()))
 		return

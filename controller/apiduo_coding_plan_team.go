@@ -48,11 +48,12 @@ func UserCreateCodingPlanSeat(c *gin.Context) {
 		codingTeamInvalid(c, "Invalid Coding Plan seat request")
 		return
 	}
-	seat, err := model.CreateCodingPlanSeat(c.GetInt("id"), id, req)
+	seat, err := codingPlanAudit(c, "").CreateSeat(c.GetInt("id"), id, req)
 	if err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
+	finishCodingPlanAudit(c)
 	common.ApiSuccess(c, seat)
 }
 
@@ -79,30 +80,32 @@ func UserUpdateCodingPlanSeat(c *gin.Context) {
 		codingTeamInvalid(c, "Invalid Coding Plan seat request")
 		return
 	}
-	seat, err := model.UpdateCodingPlanSeat(c.GetInt("id"), id, seatID, req)
+	seat, err := codingPlanAudit(c, "").ChangeSeat(c.GetInt("id"), id, seatID, "", &req)
 	if err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
+	finishCodingPlanAudit(c)
 	common.ApiSuccess(c, seat)
 }
 
-func codingPlanSeatAction(c *gin.Context, action func(int, int, int) (*model.CodingPlanSeatView, error)) {
+func codingPlanSeatAction(c *gin.Context, status string) {
 	id, seatID := codingPlanSeatIDs(c)
 	if id == 0 {
 		return
 	}
-	seat, err := action(c.GetInt("id"), id, seatID)
+	seat, err := codingPlanAudit(c, "").ChangeSeat(c.GetInt("id"), id, seatID, status, nil)
 	if err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
+	finishCodingPlanAudit(c)
 	common.ApiSuccess(c, seat)
 }
 
-func UserSuspendCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.SuspendCodingPlanSeat) }
-func UserResumeCodingPlanSeat(c *gin.Context)  { codingPlanSeatAction(c, model.ResumeCodingPlanSeat) }
-func UserArchiveCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.ArchiveCodingPlanSeat) }
+func UserSuspendCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.CodingSeatSuspended) }
+func UserResumeCodingPlanSeat(c *gin.Context)  { codingPlanSeatAction(c, model.CodingSeatActive) }
+func UserArchiveCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.CodingSeatArchived) }
 
 func AdminEnableCodingPlanTeam(c *gin.Context) {
 	id := codingPlanSubscriptionID(c)
@@ -124,24 +127,34 @@ func AdminEnableCodingPlanTeam(c *gin.Context) {
 		codingTeamInvalid(c, "Enter a reason between 1 and 200 characters.")
 		return
 	}
-	change, err := model.EnableCodingPlanTeamTx(id, req.TeamSeats, req.SeatTokenLimit, req.TokenLimit)
+	change, err := codingPlanAudit(c, reason).EnableCodingPlanTeamTx(id, req.TeamSeats, req.SeatTokenLimit, req.TokenLimit)
 	if err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
-	before := change.Before
-	recordManageAudit(c, "coding_plan.team_enable", map[string]any{
-		"target_user_id":       before.UserId,
-		"user_subscription_id": id,
-		"plan_id":              before.PlanId,
-		"reason":               reason,
-		"legacy_seat_id":       change.LegacySeatId,
-		"bound_tokens":         change.BoundTokens,
-		"changed": gin.H{
-			"coding_team_seats":       gin.H{"before": before.CodingTeamSeats, "after": change.CodingTeamSeats},
-			"coding_seat_token_limit": gin.H{"before": before.CodingSeatTokenLimit, "after": change.CodingSeatTokenLimit},
-			"coding_token_limit":      gin.H{"before": before.CodingTokenLimit, "after": change.CodingTokenLimit},
-		},
-	})
+	finishCodingPlanAudit(c)
 	common.ApiSuccess(c, change)
+}
+
+const codingAuditEventKey = "coding_plan_audit_event"
+
+func codingPlanAudit(c *gin.Context, reason string) model.CodingPlanAudit {
+	actor := auditOperatorInfo(c)
+	return func(action string, params map[string]any) model.AuditLog {
+		if reason != "" {
+			params["reason"] = reason
+		}
+		entry := model.BuildOperationAuditLog(actor.AdminID, actor.AdminRole, auditContentEN(action, params), c.ClientIP(), action, params, actor, nil)
+		entry.Username = actor.AdminUsername
+		entry = model.PrepareAuditLog(c, entry)
+		c.Set(codingAuditEventKey, entry.EventId)
+		return entry
+	}
+}
+
+func finishCodingPlanAudit(c *gin.Context) {
+	if id := c.GetString(codingAuditEventKey); id != "" {
+		markAuditLogged(c)
+		model.TriggerAuditDelivery(id)
+	}
 }

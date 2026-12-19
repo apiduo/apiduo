@@ -133,7 +133,7 @@ func TestAdminCodingPlanConcurrencyPermissionsAndAudit(t *testing.T) {
 
 func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
 	admin, _ := setupAccessTokenAudit(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanSeat{}, &model.CodingPlanToken{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSubscription{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}, &model.CodingPlanToken{}))
 	sub := createCodingTestSubscription(t, 42, 2)
 	token, _, err := model.CreateCodingPlanToken(42, sub.Id, 0, "legacy", 0, nil)
 	require.NoError(t, err)
@@ -178,4 +178,69 @@ func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
 	data, err := common.Marshal(params["changed"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"coding_team_seats":{"before":0,"after":3},"coding_seat_token_limit":{"before":0,"after":2},"coding_token_limit":{"before":2,"after":6}}`, string(data))
+}
+
+func TestCodingPlanAuditOutboxRecovery(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	db := model.DB
+	logDB := model.LOG_DB
+	require.NoError(t, logDB.AutoMigrate(&model.AuditLog{}))
+	sub := createCodingTestSubscription(t, 42, 4)
+	model.LOG_DB = nil
+	defer func() { model.LOG_DB = logDB }()
+	engine.POST("/coding-plan/subscriptions/:id/team/enable", func(c *gin.Context) {
+		c.Set("id", 7)
+		c.Set("role", common.RoleAdminUser)
+		AdminEnableCodingPlanTeam(c)
+	})
+	route := "/coding-plan/subscriptions/" + strconv.Itoa(sub.Id) + "/team/enable"
+	body := map[string]any{"coding_team_seats": 2, "coding_seat_token_limit": 2, "reason": "capacity"}
+	enable := func() codingPlanEnvelope {
+		return decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "POST", route, body))
+	}
+	require.NoError(t, db.Exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_outbox BEGIN SELECT RAISE(ABORT,'private SQL text'); END").Error)
+	env := enable()
+	require.False(t, env.Success)
+	assert.NotContains(t, env.Message, "private SQL")
+	require.NoError(t, db.Exec("DROP TRIGGER fail_audit").Error)
+	require.NoError(t, db.First(&sub, sub.Id).Error)
+	assert.Zero(t, sub.CodingTeamSeats)
+	env = enable()
+	require.True(t, env.Success, env.Message)
+	assert.False(t, enable().Success)
+	var pending []model.AuditOutbox
+	require.NoError(t, db.Find(&pending).Error)
+	require.Len(t, pending, 1)
+	assert.Zero(t, pending[0].DeliveredAt)
+	seat, err := model.CreateCodingPlanSeat(42, sub.Id, model.CodingPlanSeatCreate{Name: "ops", Kind: "project"})
+	require.NoError(t, err)
+	assert.False(t, seat.UsageAvailable)
+	tok, key, err := model.CreateCodingPlanToken(42, sub.Id, seat.Id, "editor", 0, nil)
+	require.NoError(t, err)
+	_, err = model.ArchiveCodingPlanSeat(42, sub.Id, seat.Id)
+	require.NoError(t, err)
+	list, err := model.ListCodingPlanSeats(42, sub.Id)
+	require.NoError(t, err)
+	assert.False(t, list.UsageAvailable)
+	for _, v := range list.Seats {
+		assert.False(t, v.UsageAvailable)
+	}
+	model.LOG_DB = logDB
+	require.NoError(t, model.FlushAuditOutbox())
+	require.NoError(t, db.Model(&model.AuditOutbox{}).Where("id = ?", pending[0].Id).Update("delivered_at", 0).Error)
+	require.NoError(t, model.FlushAuditOutbox())
+	var audits []model.AuditLog
+	require.NoError(t, logDB.Where("action LIKE ?", "coding_plan.%").Order("id").Find(&audits).Error)
+	require.Len(t, audits, 3)
+	byAction := map[string]model.AuditLog{}
+	for _, entry := range audits {
+		byAction[entry.Action] = entry
+	}
+	assert.Equal(t, pending[0].EventId, byAction["coding_plan.team_enable"].EventId)
+	require.Contains(t, byAction, "coding_plan.seat_archive")
+	raw, err := common.Marshal(byAction["coding_plan.seat_archive"].Other.Op)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"revoked_tokens":1`)
+	assert.NotContains(t, string(raw), key)
+	assert.NotContains(t, string(raw), tok.TokenHash)
 }

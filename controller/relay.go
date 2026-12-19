@@ -883,6 +883,12 @@ func executeTaskSubmissionWith(
 
 	stage = "insert"
 	task := model.InitTask(result.Platform, relayInfo)
+	// APIDUO:coding-plan-scope:BEGIN
+	if tokenID := c.GetInt(model.CodingPlanTokenContextKey); tokenID > 0 {
+		task.PrivateData.CodingSeatId = c.GetInt(model.CodingPlanSeatContextKey)
+		task.PrivateData.CodingTokenId = tokenID
+	}
+	// APIDUO:coding-plan-scope:END
 	task.PrivateData.Execution = service.TaskExecutionSnapshotFromContext(c)
 	/* APIDUO:async:BEGIN */
 	// APIDUO:local-image-async:BEGIN

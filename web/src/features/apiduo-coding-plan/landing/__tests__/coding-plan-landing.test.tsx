@@ -196,6 +196,8 @@ describe('CodingPlanLanding', () => {
 
     expect(await screen.findByText('×2.0')).toBeInTheDocument()
     expect(screen.getByText('×500')).toBeInTheDocument()
+    expect(screen.getByText('Shared by the team')).toBeVisible()
+    expect(screen.queryByText('Usage by group')).toBeNull()
     expect(screen.getByText('Save 51%')).toBeInTheDocument()
     expect(screen.getByText('Save 80%')).toBeInTheDocument()
     expect(screen.getByText('Best value')).toBeInTheDocument()

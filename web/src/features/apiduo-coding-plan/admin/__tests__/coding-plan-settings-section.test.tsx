@@ -1123,10 +1123,19 @@ it('previews the submitted quota and shows the equal-window rule', async () => {
 
 it('takes the draft off sale when Coding is disabled and saves only after confirmation', async () => {
   const user = userEvent.setup()
-  vi.mocked(updateCodingPlanAdmin).mockResolvedValue(
-    makePlan({ enabled: false, coding_enabled: false })
+  const saved = makePlan({
+    enabled: false,
+    coding_enabled: false,
+    coding_team_seats: 0,
+    coding_seat_token_limit: 0,
+    coding_version: 'v2',
+  })
+  vi.mocked(updateCodingPlanAdmin).mockResolvedValue(saved)
+  const client = renderSection(
+    makePayload({
+      plans: [makePlan({ coding_team_seats: 4, coding_seat_token_limit: 3 })],
+    })
   )
-  renderSection()
   await user.click(
     await screen.findByRole('switch', {
       name: 'Enable Coding Plan for this plan',
@@ -1137,7 +1146,15 @@ it('takes the draft off sale when Coding is disabled and saves only after confir
   expect(
     await screen.findByRole('alertdialog', { name: '#1 Pro' })
   ).toBeInTheDocument()
+  expect(
+    screen.getByText(
+      'Saving will clear the team group count and per-group key limit.'
+    )
+  ).toBeVisible()
   expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
+  vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
+    makePayload({ plans: [saved] })
+  )
   await user.click(screen.getByRole('button', { name: 'Continue' }))
   await waitFor(() =>
     expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
@@ -1146,9 +1163,21 @@ it('takes the draft off sale when Coding is disabled and saves only after confir
         coding_version: 'v1',
         enabled: false,
         coding_enabled: false,
+        coding_team_seats: 0,
+        coding_seat_token_limit: 0,
       })
     )
   )
+  await waitFor(() =>
+    expect(
+      client.getQueryData<CodingPlanAdminPayload>(CODING_PLAN_ADMIN_QUERY_KEY)
+        ?.plans
+    ).toEqual([saved])
+  )
+  expect(
+    screen.getByRole('switch', { name: 'Enable Coding Plan for this plan' })
+  ).not.toBeChecked()
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
 })
 
 it('requires confirmation before disabling Coding Plan globally', async () => {

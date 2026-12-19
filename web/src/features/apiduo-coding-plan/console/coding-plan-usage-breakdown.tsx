@@ -11,7 +11,7 @@ import {
   formatCodingWindowDuration,
   formatCompactCount,
 } from '../lib/format'
-import { groupName } from '../lib/groups'
+import { groupBudgetLabel, groupName } from '../lib/groups'
 import type {
   CodingPlanScopedUsagePayload,
   CodingPlanUsageSummary,
@@ -25,6 +25,8 @@ export function UsageBudget({ data }: { data: Usage }) {
   const { formatQuota } = useCodingPlanMoney()
   const { budget, summary } = data
   const exemption = formatCodingShortWindowExemption(budget, t)
+  const gateUnavailable = budget.gate_available === false
+  const unavailable = t('Temporarily unavailable')
   const stats = [
     {
       label: t('Requests'),
@@ -121,19 +123,24 @@ export function UsageBudget({ data }: { data: Usage }) {
                   budget.coding_window_short_seconds,
                   t
                 )}{' '}
-                · {formatQuota(budget.window_5h_used)} /{' '}
-                {formatQuota(budget.coding_window_5h_quota)}
+                ·{' '}
+                {gateUnavailable
+                  ? unavailable
+                  : `${formatQuota(budget.window_5h_used)} / ${formatQuota(budget.coding_window_5h_quota)}`}
               </>
             )}
           </span>
           <span className='rounded-xl border px-3 py-1'>
             {formatCodingWindowDuration(budget.coding_window_long_seconds, t)} ·{' '}
-            {formatQuota(budget.window_week_used)} /{' '}
-            {formatQuota(budget.coding_window_week_quota)}
+            {gateUnavailable
+              ? unavailable
+              : `${formatQuota(budget.window_week_used)} / ${formatQuota(budget.coding_window_week_quota)}`}
           </span>
           <span className='rounded-xl border px-3 py-1'>
-            {t('Concurrency limit')} · {formatNumber(budget.concurrency_active)}{' '}
-            / {formatNumber(budget.coding_concurrency_limit)}
+            {t('Concurrency limit')} ·{' '}
+            {gateUnavailable
+              ? unavailable
+              : `${formatNumber(budget.concurrency_active)} / ${formatNumber(budget.coding_concurrency_limit)}`}
           </span>
         </div>
       </section>
@@ -162,7 +169,10 @@ export function UsageBreakdown(props: {
 }) {
   const { t } = useTranslation()
   const { formatQuota } = useCodingPlanMoney()
-  const { models, seats, tokens, is_team } = props.data
+  const { models, seats, is_team } = props.data
+  const tokens = props.filters.seat_id
+    ? props.data.tokens.filter((row) => row.seat_id === props.filters.seat_id)
+    : props.data.tokens
   const maxQuota = Math.max(0, ...models.map((row) => row.consumed))
   const maxRequests = models.every((row) => row.consumed === 0)
     ? Math.max(0, ...models.map((row) => row.requests))
@@ -220,7 +230,7 @@ export function UsageBreakdown(props: {
             )}
             {seats.map((row) => {
               const selected = props.filters.seat_id === row.seat_id
-              const soft = row.budget_mode === 'soft' && row.budget_quota > 0
+              const target = groupBudgetLabel(row, t)
               return (
                 <div key={row.seat_id} className='space-y-1'>
                   <Button
@@ -234,19 +244,25 @@ export function UsageBreakdown(props: {
                     <span className='min-w-0 wrap-anywhere'>
                       {groupName(row, t)}
                       <span className='text-muted-foreground block text-xs'>
-                        {soft
-                          ? `${t('Reminder target')} · ${formatQuota(row.budget_quota)}`
+                        {target
+                          ? `${target} · ${formatQuota(row.budget_quota)}`
                           : t('Shared quota')}
                       </span>
                     </span>
                     {totals(row)}
                   </Button>
-                  {soft && (
-                    <BudgetProgress
-                      group
-                      percent={(100 * row.consumed) / row.budget_quota}
-                    />
-                  )}
+                  {target &&
+                    (Number.isFinite(row.cycle_consumed) ? (
+                      <BudgetProgress
+                        group
+                        label={target}
+                        percent={(100 * row.cycle_consumed) / row.budget_quota}
+                      />
+                    ) : (
+                      <span className='text-muted-foreground text-xs'>
+                        {t('Usage data is temporarily unavailable')}
+                      </span>
+                    ))}
                 </div>
               )
             })}

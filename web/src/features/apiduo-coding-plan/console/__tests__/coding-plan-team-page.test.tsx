@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -212,4 +218,167 @@ it('refreshes after suspend and resume, then requires confirmation before archiv
   expect(archiveCodingPlanSeat).not.toHaveBeenCalled()
   await user.click(within(dialog).getByRole('button', { name: 'Archive' }))
   await waitFor(() => expect(archiveCodingPlanSeat).toHaveBeenCalledWith(9, 11))
+})
+
+it.each([
+  [0, 'On track'],
+  [79, 'On track'],
+  [80, 'Approaching target'],
+  [95, 'Near target'],
+  [100, 'Target reached'],
+  [105, 'Over target'],
+] as const)(
+  'shows the correct cycle status at %i percent and excludes shared groups',
+  async (percent, status) => {
+    vi.mocked(getCodingPlanSeats).mockResolvedValue(
+      seatList([
+        makeSeat({ budget_quota: 100, used_quota: percent }),
+        makeSeat({
+          id: 12,
+          budget_mode: 'shared',
+          budget_quota: 0,
+          name: 'Other',
+        }),
+      ])
+    )
+    renderTeam()
+    const bar = await screen.findByRole('progressbar')
+    expect(bar).toHaveAccessibleName('Reminder target')
+    expect(bar).toHaveAttribute(
+      'aria-valuetext',
+      expect.stringContaining(`${percent}% · ${status}`)
+    )
+    expect(screen.getByText(new RegExp(status))).toBeVisible()
+    expect(
+      screen.queryByText('Usage data is temporarily unavailable')
+    ).toBeNull()
+  }
+)
+
+it.each([
+  [false, true],
+  [true, false],
+])(
+  'keeps management available without false usage for list=%s and seat=%s',
+  async (list, seat) => {
+    vi.mocked(getCodingPlanSeats).mockResolvedValue({
+      ...seatList([makeSeat({ usage_available: seat, used_quota: 0 })]),
+      usage_available: list,
+    })
+    renderTeam()
+    await screen.findByText('Frontend')
+    expect(
+      screen.getByText('Usage data is temporarily unavailable')
+    ).toBeVisible()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled()
+  }
+)
+
+it('retries a failed group query without displaying an empty group list', async () => {
+  vi.mocked(getCodingPlanSeats).mockRejectedValueOnce({
+    response: { status: 403, data: { code: 'coding_seat_budget_exhausted' } },
+  })
+  renderTeam()
+  expect(await screen.findByText('Failed to load key groups')).toBeVisible()
+  expect(screen.queryByText('Groups used')).toBeNull()
+  expect(screen.getByText('Coding Plan seat budget exhausted')).toBeVisible()
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('Frontend')).toBeVisible()
+})
+
+it('honors unavailable usage returned by a write until fresh group data arrives', async () => {
+  const user = userEvent.setup()
+  let finish!: (list: ReturnType<typeof seatList>) => void
+  vi.mocked(getCodingPlanSeats)
+    .mockResolvedValueOnce(seatList())
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+  vi.mocked(suspendCodingPlanSeat).mockResolvedValue(
+    makeSeat({ status: 'suspended', usage_available: false, used_quota: 0 })
+  )
+  renderTeam()
+  await user.click(await screen.findByRole('button', { name: 'Suspend' }))
+  expect(
+    await screen.findByText('Usage data is temporarily unavailable')
+  ).toBeVisible()
+  expect(screen.queryByRole('progressbar')).toBeNull()
+  finish(seatList([makeSeat({ status: 'suspended', used_quota: 0 })]))
+  expect(await screen.findByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '0'
+  )
+})
+
+it('loads and validates an enforced budget before saving the group version and quota', async () => {
+  const user = userEvent.setup()
+  const seat = makeSeat({ budget_mode: 'enforced' })
+  vi.mocked(getCodingPlanSeats).mockResolvedValue(seatList([seat]))
+  vi.mocked(updateCodingPlanSeat).mockResolvedValue(seat)
+  renderTeam()
+  expect(
+    await screen.findByRole('progressbar', { name: 'Enforced budget' })
+  ).toHaveAttribute('aria-valuenow', '90')
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  expect(screen.getByLabelText('Budget mode')).toHaveValue('enforced')
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    /New requests.*rejected.*in progress/i
+  )
+  const amount = screen.getByLabelText(/Enforced budget \(/)
+  expect(amount).toHaveValue(10)
+  await user.clear(amount)
+  await user.type(amount, '0')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(
+    await screen.findByText('Budget target must be greater than 0')
+  ).toBeVisible()
+  expect(updateCodingPlanSeat).not.toHaveBeenCalled()
+  await user.type(amount, '2')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(updateCodingPlanSeat).toHaveBeenCalledWith(
+      9,
+      11,
+      expect.objectContaining({
+        expected_version: 3,
+        budget_mode: 'enforced',
+        budget_quota: 1000000,
+      })
+    )
+  )
+})
+
+it('validates group names and notes by Unicode code point before creating an enforced group', async () => {
+  const user = userEvent.setup()
+  renderTeam()
+  await user.click(await screen.findByRole('button', { name: 'Create group' }))
+  const name = screen.getByLabelText('Group name')
+  const note = screen.getByLabelText('Note')
+  expect(note).not.toHaveAttribute('maxlength')
+  await user.selectOptions(screen.getByLabelText('Budget mode'), 'enforced')
+  await user.type(screen.getByLabelText(/Enforced budget \(/), '1')
+  fireEvent.change(name, { target: { value: '😀'.repeat(65) } })
+  fireEvent.change(note, { target: { value: '😀'.repeat(256) } })
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(
+    await screen.findByText('Enter a group name of 1 to 64 characters.')
+  ).toBeVisible()
+  expect(note).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByText('Note must be 255 characters or fewer')).toBeVisible()
+  expect(createCodingPlanSeat).not.toHaveBeenCalled()
+  fireEvent.change(name, { target: { value: '😀'.repeat(64) } })
+  fireEvent.change(note, { target: { value: '😀'.repeat(255) } })
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(createCodingPlanSeat).toHaveBeenCalledWith(9, {
+      name: '😀'.repeat(64),
+      note: '😀'.repeat(255),
+      kind: 'personal',
+      budget_mode: 'enforced',
+      budget_quota: 500000,
+    })
+  )
 })

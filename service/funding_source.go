@@ -89,6 +89,7 @@ type SubscriptionFunding struct {
 	// Coding Plan 令牌：预扣只作用于 boundSubscriptionId 指定的订阅，
 	// 参与订阅级并发 + 5h/周窗口闸门（见 model.PreConsumeCodingPlanSubscription）。
 	coding              bool
+	free                bool
 	boundSubscriptionId int
 	tokenId             int
 	codingSeatId        int
@@ -106,7 +107,12 @@ func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription
 func (s *SubscriptionFunding) PreConsume(_ int) error {
 	/* APIDUO:coding-plan-admission:BEGIN */
 	if s.coding {
-		res, err := model.PreConsumeCodingPlanSubscription(model.CodingPlanAdmissionRequest{
+		admit := model.PreConsumeCodingPlanSubscription
+		if s.free {
+			admit = model.AdmitFreeCodingPlanRequest
+		}
+		res, err := admit(model.CodingPlanAdmissionRequest{
+			ModelName:      s.modelName,
 			RequestId:      s.requestId,
 			UserId:         s.userId,
 			SubscriptionId: s.boundSubscriptionId,
@@ -119,9 +125,7 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 		s.subscriptionId = res.UserSubscriptionId
 		s.codingSeatId = res.CodingSeatId
 		s.preConsumed = res.PreConsumed
-		if s.preConsumed > 0 {
-			s.startCodingPlanReservationHeartbeat()
-		}
+		s.startCodingPlanReservationHeartbeat()
 		s.AmountTotal = res.AmountTotal
 		s.AmountUsedAfter = res.AmountUsedAfter
 		if planInfo, err := model.GetSubscriptionPlanInfoByUserSubscriptionId(res.UserSubscriptionId); err == nil && planInfo != nil {
@@ -161,9 +165,11 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 }
 
 func (s *SubscriptionFunding) Refund() error {
-	if s.preConsumed <= 0 {
+	// APIDUO:coding-plan-admission:BEGIN
+	if !s.coding && s.preConsumed <= 0 {
 		return nil
 	}
+	// APIDUO:coding-plan-admission:END
 	/* APIDUO:coding-plan-admission:BEGIN */
 	if s.coding {
 		s.stopCodingPlanReservationHeartbeat()

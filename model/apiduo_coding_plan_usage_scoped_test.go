@@ -168,6 +168,11 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "Desk", usage.Seats[0].SeatName)
 			assert.EqualValues(t, 34, usage.Seats[0].Consumed)
 			assert.EqualValues(t, 111, usage.Seats[0].BudgetQuota)
+			assert.EqualValues(t, 34, usage.Seats[0].CycleConsumed)
+			require.Len(t, usage.Options.Seats, 3)
+			assert.Equal(t, CodingSeatKindLegacy, usage.Options.Seats[2].Kind)
+			assert.Equal(t, "archived", usage.Options.Seats[1].Status)
+			require.Len(t, usage.Options.Tokens, 3)
 			require.Len(t, usage.Tokens, 3)
 			assert.Equal(t, "revoked", usage.Tokens[0].Status)
 			assert.Equal(t, "gone", usage.Tokens[1].TokenName)
@@ -379,5 +384,81 @@ func TestCodingPlanScopedUsageNetByOrigin(t *testing.T) {
 		}
 		assert.Empty(t, cursor)
 		assert.Equal(t, usage.Summary.Consumed, sum)
+	}
+}
+
+func TestCodingPlanLongCycleAndOptions(t *testing.T) {
+	for _, days := range []int{32, 90} {
+		t.Run(strconv.Itoa(days), func(t *testing.T) {
+			truncateTables(t)
+			now := time.Date(2030, 3, 1, 11, 45, 0, 0, time.UTC)
+			fixCodingPlanUsageNow(t, now)
+			sub := newCodingPlanTestSubscription(t, 658, map[string]any{"coding_team_seats": 2, "start_time": now.AddDate(0, 0, -days).Unix(), "end_time": now.AddDate(0, 0, 5).Unix()})
+			seat, err := CreateCodingPlanSeat(658, sub.Id, CodingPlanSeatCreate{Name: "a", Kind: "project"})
+			require.NoError(t, err)
+			second, err := CreateCodingPlanSeat(658, sub.Id, CodingPlanSeatCreate{Name: "b", Kind: "service"})
+			require.NoError(t, err)
+			token, _, err := CreateCodingPlanToken(658, sub.Id, seat.Id, "a", 0, nil)
+			require.NoError(t, err)
+			other, _, err := CreateCodingPlanToken(658, sub.Id, second.Id, "b", 0, nil)
+			require.NoError(t, err)
+			_, err = ArchiveCodingPlanSeat(658, sub.Id, second.Id)
+			require.NoError(t, err)
+			base := Log{UserId: 658, Group: CodingPlanLogGroup, CodingSubscriptionId: sub.Id, CodingSeatId: seat.Id, CodingTokenId: token.Id, Type: LogTypeConsume, CreatedAt: now.Unix() - 5, ModelName: "m", Quota: 1}
+			for i := range 12 {
+				r := base
+				r.ModelName = fmt.Sprintf("z%02d", i)
+				r.CodingTokenId = other.Id
+				r.CodingSeatId = second.Id
+				r.RequestId = r.ModelName
+				require.NoError(t, DB.Create(&r).Error)
+			}
+			r := base
+			r.CreatedAt = sub.StartTime + 5
+			r.Type = LogTypeRefund
+			r.Quota = 3
+			r.RequestId = "early"
+			require.NoError(t, DB.Create(&r).Error)
+			var prev int64 = -3
+			for _, total := range []int64{79, 80, 95, 100, 105, 70} {
+				r := base
+				r.RequestId = strconv.FormatInt(total, 10)
+				r.Quota = int(total - prev)
+				if r.Quota < 0 {
+					r.Type = LogTypeRefund
+					r.Quota = -r.Quota
+				}
+				prev = total
+				require.NoError(t, DB.Create(&r).Error)
+				for _, period := range []string{"cycle", "7d", "14d", "30d"} {
+					p := CodingPlanUsageParams{Range: period, TzOffsetMinutes: 480, Filters: CodingPlanUsageFilters{SeatId: seat.Id, TokenId: token.Id, Model: "m"}}
+					usage, err := GetCodingPlanScopedUsage(t.Context(), &sub, p)
+					require.NoError(t, err)
+					require.Len(t, usage.Seats, 1)
+					assert.Equal(t, total, usage.Seats[0].CycleConsumed)
+					if period == "cycle" {
+						assert.EqualValues(t, -3, usage.SeriesBaselineConsumed)
+						assert.Equal(t, total, usage.Seats[0].Consumed)
+					} else {
+						assert.Zero(t, usage.SeriesBaselineConsumed)
+						assert.Equal(t, total+3, usage.Seats[0].Consumed)
+					}
+					sum := usage.SeriesBaselineConsumed
+					for _, d := range usage.Series {
+						sum += d.Consumed
+					}
+					assert.Equal(t, usage.Summary.Consumed, sum)
+					assert.False(t, usage.Budget.GateAvailable)
+					require.Len(t, usage.Options.Models, 13)
+					assert.Equal(t, "z11", usage.Options.Models[12])
+					require.Len(t, usage.Options.Tokens, 2)
+					assert.Equal(t, other.Id, usage.Options.Tokens[1].TokenId)
+					assert.Equal(t, "revoked", usage.Options.Tokens[1].Status)
+					require.Len(t, usage.Options.Seats, 3)
+					assert.Equal(t, CodingSeatKindLegacy, usage.Options.Seats[2].Kind)
+					assert.Equal(t, "archived", usage.Options.Seats[1].Status)
+				}
+			}
+		})
 	}
 }

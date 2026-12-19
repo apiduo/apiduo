@@ -43,7 +43,7 @@ func setupCodingPlanAuthTest(t *testing.T) {
 		&model.Option{},
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
-		&model.CodingPlanToken{}, &model.CodingPlanSeat{},
+		&model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{},
 		&model.Token{},
 		&model.Log{},
 	))

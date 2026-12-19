@@ -47,7 +47,7 @@ func AdminUpdateCodingPlanConcurrency(c *gin.Context) {
 	if err != nil {
 		var gateErr *model.CodingPlanGateError
 		if !errors.As(err, &gateErr) {
-			common.ApiError(c, err)
+			codingPlanTokenError(c, err)
 			return
 		}
 		fields := gin.H{"code": gateErr.Code}

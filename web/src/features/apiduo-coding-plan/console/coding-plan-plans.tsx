@@ -311,7 +311,7 @@ function TeamPackCard(props: {
   const rows = planQuotaRows(plan, money, t)
   const TierIcon = TIER_VISUALS.team.icon
   const CtaIcon = planCtaIcon(relation, limitReached)
-  const features = teamPackFeatures(plan.coding_seat_token_limit, t)
+  const features = teamPackFeatures(plan, t)
 
   return (
     <div

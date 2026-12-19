@@ -382,23 +382,36 @@ func TestCodingPlanSeatAdmissionRace(t *testing.T) {
 					require.NoError(t, err)
 					req := admissionRequest(sub, tc.name, 8)
 					req.TokenId = token.Id
-					// MySQL 在事务内首次快照读后让停用先提交；SQLite 在 BEGIN IMMEDIATE 前让出写锁。
-					pauseAt := 2
-					if dialect == "sqlite" {
-						pauseAt = 1
-					}
+					// 幂等复查已移到订阅锁后。非 SQLite 在加锁前主动建立事务快照，复现旧读竞态。
 					paused, resume := make(chan struct{}), make(chan struct{})
-					reads := 0
 					const hook = "coding_admission_interleave"
-					require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
-						if _, ok := tx.Statement.Dest.(*SubscriptionPreConsumeRecord); !ok {
-							return
+					reads := 0
+					require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+						if dialect == "sqlite" {
+							if _, ok := tx.Statement.Dest.(*SubscriptionPreConsumeRecord); !ok {
+								return
+							}
+						} else {
+							if _, ok := tx.Statement.Dest.(*UserSubscription); !ok {
+								return
+							}
+							if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+								return
+							}
 						}
 						reads++
-						if reads == pauseAt {
-							close(paused)
-							<-resume
+						if reads != 1 {
+							return
 						}
+						if dialect != "sqlite" {
+							var version int
+							if err := tx.Session(&gorm.Session{NewDB: true}).Model(&CodingPlanSeat{}).Select("version").Where("id = ?", seat.Id).Row().Scan(&version); err != nil {
+								tx.AddError(err)
+								return
+							}
+						}
+						close(paused)
+						<-resume
 					}))
 					defer func() { assert.NoError(t, db.Callback().Query().Remove(hook)) }()
 					done := make(chan error, 1)

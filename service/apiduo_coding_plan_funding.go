@@ -2,11 +2,11 @@ package service
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 )
 
 // Coding Plan 预扣后的执行期心跳与已退款结算补偿。
@@ -80,32 +80,12 @@ func (s *SubscriptionFunding) finalizeCodingPlanAdmission() error {
 	return s.settleCodingPlanAdmission(0)
 }
 
-// settleCodingPlanAdmission 结算 Coding Plan 的 reservation 并同步月额度差额。
-//
-// 正常路径（reservation 仍 reserved）：结算 reservation 后把差额 delta 记到月额度。
-// 已被退款路径（reservation refunded）：回收任务已回冲预扣额 preConsumed，本次只补记最终用量
-// actualQuota = preConsumed + delta，合并成一次入账，避免负差额被余额下限吞掉。
 func (s *SubscriptionFunding) settleCodingPlanAdmission(delta int64) error {
-	// 先停心跳再进入结算：结算会释放并发租约，心跳不该再继续刷 updated_at / 续租。
 	s.stopCodingPlanReservationHeartbeat()
-	err := model.SettleCodingPlanReservation(s.requestId, delta)
-	refunded := errors.Is(err, model.ErrCodingPlanReservationRefunded)
-	if err != nil && !refunded {
-		return err
-	}
-	monthlyDelta := delta
-	if refunded {
-		monthlyDelta = max(s.preConsumed+delta, 0)
-	}
-	if monthlyDelta != 0 {
-		// 结算差额允许超过月额度上限（欠账），否则 reservation 已置 settled 后这笔
-		// 真实用量会被月上限拒绝而永久少扣。
-		if err := model.AdjustCodingPlanMonthlyUsed(s.subscriptionId, monthlyDelta); err != nil {
-			return err
-		}
-	}
-	if refunded {
-		common.SysLog(common.LogText("Coding Plan reservation was refunded before settle for request %s; monthly quota compensated, window occupancy was released and is not restored", s.requestId))
-	}
-	return nil
+	return model.SettleCodingPlanReservation(s.requestId, delta)
+}
+
+func IsCodingPlanRequest(c *gin.Context) bool {
+	_, ok := c.Get(model.CodingPlanTokenContextKey)
+	return ok
 }

@@ -12,6 +12,7 @@ import {
   CODING_PLAN_TOKENS_QUERY_KEY,
   CODING_PLAN_USAGE_QUERY_KEY,
 } from '../api'
+import type { CodingPlanSeat, CodingPlanSeatListPayload } from '../types'
 
 export const CODING_PLAN_INVITE_QUERY_KEY = ['coding-plan-invite-self']
 export const CODING_PLAN_INVITE_COUPONS_QUERY_KEY = [
@@ -21,7 +22,26 @@ export const CODING_PLAN_INVITE_QUOTE_QUERY_KEY = ['coding-plan-invite-quote']
 
 export const CODING_PLAN_PURCHASE_SELF_QUERY_KEY = ['coding-plan-purchase-self']
 
-export function invalidateCodingPlanGroupQueries(queryClient: QueryClient) {
+export function invalidateCodingPlanGroupQueries(
+  queryClient: QueryClient,
+  saved?: CodingPlanSeat
+) {
+  if (saved) {
+    queryClient.setQueryData<CodingPlanSeatListPayload>(
+      [...CODING_PLAN_SEATS_QUERY_KEY, saved.user_subscription_id],
+      (current) => {
+        if (!current) return current
+        const seats = [...current.seats]
+        const index = seats.findIndex((seat) => seat.id === saved.id)
+        if (index === -1) seats.push(saved)
+        else if (seats[index].version <= saved.version) seats[index] = saved
+        const used_seat_slots = seats.filter(
+          (seat) => seat.kind !== 'legacy' && seat.status !== 'archived'
+        ).length
+        return { ...current, seats, used_seat_slots }
+      }
+    )
+  }
   for (const queryKey of [
     CODING_PLAN_SEATS_QUERY_KEY,
     CODING_PLAN_SCOPED_USAGE_QUERY_KEY,

@@ -75,6 +75,11 @@ var auditContentTemplates = map[string]string{
 	/* APIDUO:coding-plan-concurrency:BEGIN */
 	"coding_plan.subscription_concurrency_update": "Set the concurrency limit for Coding Plan subscription ${user_subscription_id} of user ${target_user_id}",
 	"coding_plan.team_enable":                     "Enabled Team for Coding Plan subscription ${user_subscription_id} of user ${target_user_id}",
+	"coding_plan.seat_create":                     "Created Coding Plan seat ${seat_id} for subscription ${user_subscription_id}",
+	"coding_plan.seat_update":                     "Updated Coding Plan seat ${seat_id} for subscription ${user_subscription_id}",
+	"coding_plan.seat_suspend":                    "Suspended Coding Plan seat ${seat_id} for subscription ${user_subscription_id}",
+	"coding_plan.seat_resume":                     "Resumed Coding Plan seat ${seat_id} for subscription ${user_subscription_id}",
+	"coding_plan.seat_archive":                    "Archived Coding Plan seat ${seat_id} for subscription ${user_subscription_id}",
 	/* APIDUO:coding-plan-concurrency:END */
 	"subscription.plan_reset":       "Reset active subscriptions for plan ${plan_id}",
 	"subscription.user_plan_reset":  "Reset active plan ${plan_id} subscriptions for user ${target_user_id}",

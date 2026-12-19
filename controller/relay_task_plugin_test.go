@@ -231,6 +231,10 @@ func TestExecuteTaskSubmissionPersistsPinnedPluginProvenance(t *testing.T) {
 
 	c := taskSubmissionTestContext()
 	c.Set(common.RequestIdKey, "request-public")
+	// APIDUO:coding-plan-scope:BEGIN
+	c.Set(model.CodingPlanSeatContextKey, 12)
+	c.Set(model.CodingPlanTokenContextKey, 34)
+	// APIDUO:coding-plan-scope:END
 	c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{
 		Generation: &pluginruntime.RoutingGeneration{Number: 42},
 		Plugin: &pluginruntime.LoadedPlugin{Meta: pluginruntime.Meta{
@@ -271,6 +275,10 @@ func TestExecuteTaskSubmissionPersistsPinnedPluginProvenance(t *testing.T) {
 	require.NotNil(t, stored.PrivateData.Execution)
 	require.NotNil(t, stored.PrivateData.Execution.TaskPlugin)
 	assert.Equal(t, "document-parser", stored.PrivateData.Execution.TaskPlugin.Key)
+	// APIDUO:coding-plan-scope:BEGIN
+	assert.Equal(t, 12, stored.PrivateData.CodingSeatId)
+	assert.Equal(t, 34, stored.PrivateData.CodingTokenId)
+	// APIDUO:coding-plan-scope:END
 	require.NotNil(t, stored.PrivateData.Execution.TaskPlugin.Author)
 	assert.Equal(t, "Community Author", stored.PrivateData.Execution.TaskPlugin.Author.Name)
 	assert.Equal(t, "upstream-private", stored.PrivateData.UpstreamTaskID)

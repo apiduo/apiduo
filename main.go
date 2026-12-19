@@ -188,6 +188,7 @@ func main() {
 	/* APIDUO:coding-plan-reaper:BEGIN */
 	// 回收进程崩溃/重启遗留的 reserved Coding Plan reservation，走退款路径冲回月额度并释放窗口/并发。
 	service.StartCodingPlanReservationReaperTask()
+	model.StartAuditOutbox()
 	/* APIDUO:coding-plan-reaper:END */
 
 	/* APIDUO:growth:BEGIN */

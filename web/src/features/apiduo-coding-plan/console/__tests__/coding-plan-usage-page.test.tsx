@@ -3,6 +3,8 @@ import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { formatQuota } from '@/lib/format'
+
 import {
   exportCodingPlanSubscriptionUsage,
   getCodingPlanSubscriptionUsage,
@@ -48,6 +50,7 @@ const usage: CodingPlanScopedUsagePayload = {
   plan_title: 'Studio',
   range: 'cycle',
   days: 2,
+  series_baseline_consumed: 0,
   is_team: true,
   start_time: 1700000000,
   end_time: 1700172800,
@@ -56,6 +59,7 @@ const usage: CodingPlanScopedUsagePayload = {
   filters: { seat_id: 0, token_id: 0, model: '' },
   summary,
   budget: {
+    gate_available: true,
     amount_used: 45000000,
     amount_total: 50000000,
     remaining: 5000000,
@@ -90,6 +94,7 @@ const usage: CodingPlanScopedUsagePayload = {
       seat_kind: 'project',
       budget_quota: 6000000,
       budget_mode: 'soft',
+      cycle_consumed: 5700000,
     },
   ],
   tokens: [
@@ -396,3 +401,285 @@ it.each([
     await waitFor(() => expect(screen.queryByText(message)).toBeNull())
   }
 )
+
+it.each([
+  [40000000, 46000000, 45000000],
+  [0, 6000000, 5000000],
+  [-7000000, -1000000, -2000000],
+])(
+  'includes the clipped cycle baseline %i in the line and keyboard-accessible totals',
+  async (baseline, first, end) => {
+    const user = userEvent.setup()
+    const start =
+      Date.parse(
+        baseline === 0 ? '2026-11-30T15:59:00Z' : '2026-10-03T00:00:00Z'
+      ) / 1000
+    const data = {
+      ...usage,
+      start_time: start,
+      end_time: Date.parse('2026-12-31T16:00:00Z') / 1000,
+      cycle: {
+        start_time: start,
+        end_time: Date.parse('2027-02-01T00:00:00Z') / 1000,
+      },
+      days: 31,
+      series: [
+        usage.series[0],
+        ...Array.from({ length: 29 }, (_, index) => ({
+          ...zero,
+          date: `2026-12-${String(index + 2).padStart(2, '0')}`,
+        })),
+        { ...usage.series[1], date: '2026-12-31' },
+      ],
+      series_baseline_consumed: baseline,
+      summary: { ...summary, consumed: end },
+    }
+    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce(data)
+    renderUsage()
+    const chart = await screen.findByRole('img')
+    const titles = chart.querySelectorAll('title')
+    expect(titles[0]).toHaveTextContent(
+      `Cumulative quota ${formatQuota(first)}`
+    )
+    expect(titles).toHaveLength(31)
+    expect(titles[30]).toHaveTextContent(
+      `Cumulative quota ${formatQuota(data.summary.consumed)}`
+    )
+    expect(
+      screen.getByText(/2026-12-01.*2026-12-31.*earlier/)
+    ).toHaveTextContent(formatQuota(baseline))
+    const toggle = screen.getByRole('button', { name: 'View data table' })
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const table = within(
+      await screen.findByRole('table', { name: 'Daily trend' })
+    )
+    expect(table.getByRole('row', { name: /2026-12-01/ })).toHaveTextContent(
+      /42.*1,400/
+    )
+    const refund = within(
+      table.getByRole('row', { name: /2026-12-31/ })
+    ).getAllByRole('cell')
+    expect(refund[3]).toHaveTextContent(formatQuota(-1000000))
+    expect(refund[4]).toHaveTextContent(formatQuota(end))
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  }
+)
+
+it('does not count future cycle days or the exclusive local midnight as a clipped day', async () => {
+  const start = Date.parse('2026-11-30T16:00:00Z') / 1000
+  vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
+    ...usage,
+    start_time: start,
+    end_time: Date.parse('2026-12-02T16:00:00Z') / 1000,
+    cycle: {
+      start_time: start,
+      end_time: Date.parse('2027-02-01T00:00:00Z') / 1000,
+    },
+  })
+  renderUsage()
+  expect(await screen.findByRole('img')).toHaveTextContent('Cumulative quota')
+  expect(screen.queryByText(/includes earlier/)).toBeNull()
+})
+
+it('keeps the full model and key lists and drops a conflicting key when switching groups', async () => {
+  const user = userEvent.setup()
+  const options = {
+    models: Array.from({ length: 12 }, (_, i) => `Model ${i + 1}`),
+    seats: [
+      { seat_id: 11, seat_name: 'Frontend', kind: 'project', status: 'active' },
+      {
+        seat_id: 12,
+        seat_name: 'Backend',
+        kind: 'project',
+        status: 'archived',
+      },
+    ],
+    tokens: [
+      {
+        token_id: 21,
+        token_name: 'Build',
+        seat_id: 11,
+        seat_name: 'Frontend',
+        status: 'active',
+      },
+      {
+        token_id: 22,
+        token_name: 'Build',
+        seat_id: 12,
+        seat_name: 'Backend',
+        status: 'revoked',
+      },
+    ],
+  } as const
+  vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValue({
+    ...usage,
+    options: {
+      models: options.models,
+      seats: [...options.seats],
+      tokens: [...options.tokens],
+    },
+  })
+  renderUsage()
+  const model = await screen.findByLabelText('Model')
+  const group = screen.getByLabelText('Key group')
+  const token = screen.getByLabelText('Token')
+  await user.selectOptions(model, 'Model 12')
+  await user.selectOptions(token, '21')
+  expect(
+    within(token).getByRole('option', { name: /Build.*Backend.*Revoked/ })
+  ).toBeVisible()
+  await user.selectOptions(token, '22')
+  expect(getCodingPlanSubscriptionUsage).toHaveBeenLastCalledWith(
+    9,
+    expect.objectContaining({ model: 'Model 12', token_id: 22 })
+  )
+  await user.selectOptions(group, '11')
+  expect(token).toHaveValue('0')
+  expect(within(token).getAllByRole('option')).toHaveLength(2)
+  expect(getCodingPlanSubscriptionUsageLogs).toHaveBeenLastCalledWith(
+    9,
+    expect.objectContaining({ seat_id: 11, token_id: 0, model: 'Model 12' })
+  )
+  await user.selectOptions(token, '21')
+  await user.selectOptions(model, 'Model 9')
+  expect(token).toHaveValue('21')
+  await user.selectOptions(
+    group,
+    within(group).getByRole('option', { name: /Backend.*Archived/ })
+  )
+  expect(token).toHaveValue('0')
+  expect(within(token).getByRole('option', { name: /Revoked/ })).toHaveValue(
+    '22'
+  )
+  expect(within(model).getAllByRole('option')).toHaveLength(13)
+  expect(screen.queryByRole('button', { name: /Build.*masked/ })).toBeNull()
+})
+
+it.each([
+  ['soft', 'Reminder target'],
+  ['enforced', 'Enforced budget'],
+] as const)(
+  'keeps %s progress at 95% while showing only the filtered 5% in the ranking',
+  async (mode, name) => {
+    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValue({
+      ...usage,
+      range: '7d',
+      seats: [{ ...usage.seats[0], budget_mode: mode, consumed: 300000 }],
+    })
+    renderUsage()
+    const bar = await screen.findByRole('progressbar', { name })
+    expect(bar).toHaveAttribute('aria-valuenow', '95')
+    expect(bar).toHaveAttribute(
+      'aria-valuetext',
+      expect.stringMatching(/95%.*Near target/)
+    )
+    expect(screen.getByRole('button', { name: /^Frontend/ })).toHaveTextContent(
+      formatQuota(300000)
+    )
+    expect(screen.queryByText(/includes earlier/)).toBeNull()
+  }
+)
+
+it('hides stale zero data on failed usage and log refreshes and allows independent retries', async () => {
+  const user = userEvent.setup()
+  vi.mocked(getCodingPlanSubscriptionUsageLogs).mockResolvedValueOnce({
+    rows: [],
+    next_cursor: '',
+  })
+  renderUsage()
+  await screen.findByText('No requests match the current filters')
+  vi.mocked(getCodingPlanSubscriptionUsageLogs).mockRejectedValueOnce(
+    new Error('offline')
+  )
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(
+    await screen.findByText('Failed to load recent requests')
+  ).toBeVisible()
+  expect(screen.queryByText('No requests match the current filters')).toBeNull()
+  expect(screen.getByRole('img')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByRole('cell', { name: '250 ms' })).toBeVisible()
+  vi.mocked(getCodingPlanSubscriptionUsage).mockRejectedValueOnce(
+    new Error('offline')
+  )
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText('Unable to load usage')).toBeVisible()
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(screen.queryByText('42')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByRole('img')).toBeVisible()
+})
+
+it('distinguishes unavailable gate readings from actual zeroes without hiding subscription quota', async () => {
+  const user = userEvent.setup()
+  const budget = { ...usage.budget, window_week_used: 0, concurrency_active: 0 }
+  vi.mocked(getCodingPlanSubscriptionUsage)
+    .mockResolvedValueOnce({
+      ...usage,
+      budget: { ...budget, gate_available: false },
+    })
+    .mockResolvedValueOnce({ ...usage, budget })
+  renderUsage()
+  expect(await screen.findAllByText(/Temporarily unavailable/)).toHaveLength(3)
+  expect(screen.getByText(/Remaining/)).toHaveTextContent(
+    formatQuota(budget.remaining)
+  )
+  expect(screen.queryByText(/Concurrency limit.*0.*4/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText(/Concurrency limit.*0.*4/)).toBeVisible()
+  expect(screen.queryByText(/Temporarily unavailable/)).toBeNull()
+})
+
+it('retains whole-cycle warnings for an empty selection and updates them after a refund', async () => {
+  const user = userEvent.setup()
+  const seat = { ...usage.seats[0], ...zero }
+  const empty = { ...usage, summary: zero, series: [], models: [], tokens: [] }
+  vi.mocked(getCodingPlanSubscriptionUsage)
+    .mockResolvedValueOnce({ ...empty, seats: [seat] })
+    .mockResolvedValueOnce({
+      ...empty,
+      seats: [{ ...seat, cycle_consumed: 4200000 }],
+    })
+  renderUsage()
+  expect(
+    await screen.findByText('No metered usage in this range')
+  ).toBeVisible()
+  expect(screen.getByText(/95% · Near target/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText(/70% · On track/)).toBeVisible()
+  expect(screen.queryByText(/Near target/)).toBeNull()
+})
+
+it('keeps loaded requests and retries the failed cursor when the next page is denied', async () => {
+  const user = userEvent.setup()
+  vi.mocked(getCodingPlanSubscriptionUsageLogs)
+    .mockResolvedValueOnce({ rows: [row], next_cursor: '100:abc' })
+    .mockRejectedValueOnce({
+      response: {
+        status: 403,
+        data: {
+          error: { code: 'coding_scope_not_allowed', message: 'raw detail' },
+        },
+      },
+    })
+    .mockResolvedValueOnce({
+      rows: [{ ...row, model: 'Older' }],
+      next_cursor: '',
+    })
+  renderUsage()
+  await user.click(await screen.findByRole('button', { name: 'Load more' }))
+  await screen.findByText('Failed to load recent requests')
+  expect(
+    screen.getByText('Coding Plan key is not allowed to access this resource')
+  ).toBeVisible()
+  expect(screen.getByRole('cell', { name: row.model })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByRole('cell', { name: 'Older' })).toBeVisible()
+  expect(getCodingPlanSubscriptionUsageLogs).toHaveBeenLastCalledWith(
+    9,
+    expect.objectContaining({ cursor: '100:abc' })
+  )
+})

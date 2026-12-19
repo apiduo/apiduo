@@ -100,6 +100,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		if dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
 				&model.CodingPlanReservation{},
+				&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 				&model.SubscriptionPreConsumeRecord{},
 				&model.UserSubscription{},
 				&model.SubscriptionPlan{},
@@ -124,6 +125,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.UserSubscription{},
 		&model.SubscriptionPreConsumeRecord{},
 		&model.CodingPlanReservation{},
+		&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 	))
 
 	var version string
@@ -737,7 +739,7 @@ func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
 			oldLog, enabled := model.LOG_DB, common.LogConsumeEnabled
 			model.LOG_DB, common.LogConsumeEnabled = model.DB, true
 			t.Cleanup(func() { model.LOG_DB, common.LogConsumeEnabled = oldLog, enabled })
-			require.NoError(t, model.DB.AutoMigrate(&model.Log{}, &model.Channel{}, &model.Task{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}))
+			require.NoError(t, model.DB.AutoMigrate(&model.Log{}, &model.Channel{}, &model.Task{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}))
 			seedChannel(t, 1)
 			key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "personal", 0, nil)
 			require.NoError(t, err)
@@ -815,4 +817,117 @@ func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
 			assert.Zero(t, refund.CodingTokenId)
 		})
 	}
+}
+
+func TestCodingPlanExtraRefundOnce(t *testing.T) {
+	u, sub := setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.Model(sub).Update("amount_used", 70).Error)
+	c := codingFundingMatrixContext(sub)
+	info := &relaycommon.RelayInfo{UserId: u.Id, RequestId: "extra", TokenUnlimited: true}
+	session, apiErr := NewBillingSession(c, info, 10)
+	require.Nil(t, apiErr)
+	require.NoError(t, session.Reserve(30))
+	session.Refund(c)
+	session.Refund(c)
+	require.Eventually(t, func() bool {
+		usage, err := model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+		return err == nil && usage.ConcurrencyActive == 0 && usage.Window5hUsed == 0 && usage.WindowWeekUsed == 0
+	}, time.Second, 10*time.Millisecond)
+	require.NoError(t, model.DB.First(sub, sub.Id).Error)
+	assert.EqualValues(t, 70, sub.AmountUsed)
+	var r model.CodingPlanReservation
+	var rec model.SubscriptionPreConsumeRecord
+	require.NoError(t, model.DB.First(&r).Error)
+	require.NoError(t, model.DB.First(&rec).Error)
+	assert.Equal(t, "refunded", r.Status)
+	assert.Equal(t, "refunded", rec.Status)
+	assert.EqualValues(t, 30, rec.PreConsumed)
+}
+
+func TestCodingPlanAtomicSettlement(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(strconv.FormatBool(late), func(t *testing.T) {
+			u, sub := setupCodingPlanFundingTest(t)
+			s, apiErr := NewBillingSession(codingFundingMatrixContext(sub), &relaycommon.RelayInfo{UserId: u.Id, RequestId: "atomic", TokenUnlimited: true}, 20)
+			require.Nil(t, apiErr)
+			f := s.funding.(*SubscriptionFunding)
+			if late {
+				require.NoError(t, model.RefundCodingPlanSubscription("atomic"))
+			} else {
+				require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_settle BEFORE UPDATE OF amount_used ON user_subscriptions BEGIN SELECT RAISE(ABORT,'fail'); END").Error)
+				require.Error(t, s.Settle(15))
+				var r model.CodingPlanReservation
+				require.NoError(t, model.DB.First(&r).Error)
+				assert.Equal(t, "reserved", r.Status)
+				require.NoError(t, model.DB.Exec("DROP TRIGGER fail_settle").Error)
+			}
+			require.NoError(t, common.RDB.Close())
+			require.NoError(t, s.Settle(15))
+			require.NoError(t, f.settleCodingPlanAdmission(-5))
+			require.NoError(t, model.DB.First(sub, sub.Id).Error)
+			assert.EqualValues(t, 15, sub.AmountUsed)
+		})
+	}
+}
+func TestCodingPlanFreeAdmission(t *testing.T) {
+	u, sub := setupCodingPlanFundingTest(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}, &model.Log{}))
+	require.NoError(t, db.Model(sub).Updates(map[string]any{"coding_team_seats": 2, "coding_concurrency_limit": 1, "coding_rpm_limit": 2}).Error)
+	seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Kind: "service", Status: "active", Name: "service"}
+	require.NoError(t, db.Create(&seat).Error)
+	token := model.CodingPlanToken{Id: 7, UserId: u.Id, UserSubscriptionId: sub.Id, Status: "active", SeatId: seat.Id}
+	require.NoError(t, db.Create(&token).Error)
+	c := codingFundingMatrixContext(sub)
+	admit := func(id string) *types.NewAPIError {
+		info := &relaycommon.RelayInfo{UserId: u.Id, RequestId: id, TokenUnlimited: true, OriginModelName: "free"}
+		info.PriceData.FreeModel = true
+		return PreConsumeBilling(c, 0, info)
+	}
+	require.NoError(t, db.Model(&seat).Update("status", "suspended").Error)
+	require.Equal(t, types.ErrorCode(codingplan.CodeSeatDisabled), admit("suspended").GetErrorCode())
+	require.NoError(t, db.Model(&seat).Update("status", "active").Error)
+	require.NoError(t, db.Model(&token).Update("status", "revoked").Error)
+	require.Equal(t, types.ErrorCode(codingplan.CodeTokenRevoked), admit("revoked").GetErrorCode())
+	require.NoError(t, db.Model(&token).Update("status", "active").Error)
+	info := &relaycommon.RelayInfo{UserId: u.Id, RequestId: "free", TokenUnlimited: true, OriginModelName: "free"}
+	info.PriceData.FreeModel = true
+	require.Nil(t, PreConsumeBilling(c, 0, info))
+	assert.Equal(t, 0, info.Billing.GetPreConsumedQuota())
+	assert.Equal(t, seat.Id, c.GetInt(model.CodingPlanSeatContextKey))
+	assert.Equal(t, sub.Id, info.SubscriptionId)
+	require.Equal(t, types.ErrorCode("coding_concurrency_exhausted"), admit("busy").GetErrorCode())
+	replay, err := model.AdmitFreeCodingPlanRequest(model.CodingPlanAdmissionRequest{UserId: u.Id, TokenId: token.Id, SubscriptionId: sub.Id, RequestId: "free"})
+	require.NoError(t, err)
+	assert.Zero(t, replay.PreConsumed)
+	usage, err := model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, usage.ConcurrencyActive)
+	assert.Zero(t, usage.Window5hUsed)
+	require.NoError(t, info.Billing.Settle(0))
+	oldLog, enabled := model.LOG_DB, common.LogConsumeEnabled
+	model.LOG_DB, common.LogConsumeEnabled = db, true
+	t.Cleanup(func() { model.LOG_DB, common.LogConsumeEnabled = oldLog, enabled })
+	c.Set(common.RequestIdKey, info.RequestId)
+	model.RecordConsumeLog(c, u.Id, model.RecordConsumeLogParams{Group: model.CodingPlanLogGroup, ModelName: "free"})
+	var row model.Log
+	require.NoError(t, db.First(&row).Error)
+	assert.Zero(t, row.Quota)
+	assert.Equal(t, sub.Id, row.CodingSubscriptionId)
+	assert.Equal(t, seat.Id, row.CodingSeatId)
+	assert.Equal(t, token.Id, row.CodingTokenId)
+	assert.Equal(t, "free", row.CodingOriginRequestId)
+	assert.Equal(t, 1, row.CodingEventKind)
+	info.Billing = nil
+	info.RequestId = "free2"
+	require.Nil(t, PreConsumeBilling(c, 0, info))
+	assert.True(t, info.Billing.NeedsRefund())
+	require.NoError(t, info.Billing.(*BillingSession).funding.Refund())
+	require.Equal(t, types.ErrorCode(codingplan.CodeRateLimited), admit("rpm").GetErrorCode())
+	require.NoError(t, db.First(sub, sub.Id).Error)
+	assert.Zero(t, sub.AmountUsed)
+	usage, err = model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Zero(t, usage.ConcurrencyActive)
+	assert.Zero(t, usage.Window5hUsed)
 }

@@ -62,6 +62,7 @@ export function makeSeat(
   overrides: Partial<CodingPlanSeat> = {}
 ): CodingPlanSeat {
   return {
+    usage_available: true,
     id: 11,
     user_subscription_id: 9,
     name: 'Frontend',
@@ -88,6 +89,7 @@ export function seatList(
   return {
     subscription_id: 9,
     plan_title: 'Studio',
+    usage_available: true,
     team_enabled: true,
     coding_team_seats: 4,
     coding_seat_token_limit: 3,

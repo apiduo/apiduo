@@ -647,3 +647,23 @@ it('ignores cleared custom seconds when switching back to a monthly plan', () =>
     serializeDraft(base)
   )
 })
+
+it('clears team settings only while Coding is disabled, including a toggle back before save', () => {
+  const base = draftFromPlan(
+    plan({ coding_team_seats: 4, coding_seat_token_limit: 3 })
+  )
+  const disabled = { ...base, codingEnabled: false, enabled: false }
+  expect(buildUpdatePayload(disabled)).toMatchObject({
+    coding_team_seats: 0,
+    coding_seat_token_limit: 0,
+  })
+  for (const draft of [
+    { ...base, title: 'New title' },
+    { ...base, enabled: false },
+    { ...disabled, codingEnabled: true },
+  ]) {
+    const payload = buildUpdatePayload(draft)
+    expect(payload).not.toHaveProperty('coding_team_seats')
+    expect(payload).not.toHaveProperty('coding_seat_token_limit')
+  }
+})

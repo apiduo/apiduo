@@ -326,7 +326,7 @@ func UserListCodingPlans(c *gin.Context) {
 		if err := model.DB.Where("enabled = ? AND coding_enabled = ?", true, true).
 			Order("sort_order desc, id desc").
 			Find(&rows).Error; err != nil {
-			common.ApiError(c, err)
+			codingPlanTokenError(c, err)
 			return
 		}
 		userId := c.GetInt("id")
@@ -450,7 +450,7 @@ func UserGetCodingPlanStatus(c *gin.Context) {
 	userId := c.GetInt("id")
 	subs, err := model.GetActiveCodingUserSubscriptions(userId)
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	catalog := codingPlanModelOptions()
@@ -516,11 +516,17 @@ func codingPlanTokenError(c *gin.Context, err error) {
 		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage(gate.Message), gin.H{"code": gate.Code})
 		return
 	}
-	if errors.Is(err, model.ErrCodingPlanTokenNotFound) {
-		common.ApiErrorT(c, "Coding Plan token not found")
+	if errors.Is(err, model.ErrCodingPlanSubscriptionMissing) {
+		common.ApiErrorT(c, "Coding Plan subscription not found")
 		return
 	}
-	common.ApiError(c, err)
+	var message *common.Message
+	if errors.As(err, &message) {
+		common.ApiError(c, message)
+		return
+	}
+	common.SysLog(common.LogText("Coding Plan operation failed: %s", err.Error()))
+	common.ApiErrorT(c, "Coding Plan operation failed")
 }
 
 // UserListCodingPlanTokens 列出当前用户名下的全部 Coding Plan 专用令牌（只给掩码前缀）。
@@ -627,10 +633,10 @@ func UserResetCodingPlanSubscription(c *gin.Context) {
 	if err != nil {
 		var gateErr *model.CodingPlanGateError
 		if errors.As(err, &gateErr) {
-			common.ApiErrorStatus(c, http.StatusOK, errors.New(gateErr.Message), gin.H{"code": gateErr.Code})
+			common.ApiErrorStatus(c, http.StatusOK, common.NewMessage(gateErr.Message), gin.H{"code": gateErr.Code})
 			return
 		}
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, buildCodingPlanCurrentView(updated, codingPlanModelOptions()))
@@ -643,7 +649,7 @@ func UserResetCodingPlanSubscription(c *gin.Context) {
 func AdminListCodingPlans(c *gin.Context) {
 	var plans []model.SubscriptionPlan
 	if err := model.DB.Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	catalog := codingPlanModelOptions()
@@ -719,7 +725,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		SiteBranding:        req.SiteBranding,
 		CommonModelPrefixes: req.CommonModelPrefixes,
 	}); err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{
@@ -973,7 +979,7 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 		ResetLimit:         resetLimit,
 	})
 	if err := codingplan.Validate(cfg); err != nil {
-		common.ApiError(c, err)
+		common.ApiErrorT(c, err.Error())
 		return
 	}
 	if cfg.Enabled && merged.PriceAmount <= 0 {
@@ -1027,7 +1033,7 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 		var err error
 		durationUnit, durationValue, customSeconds, err = normalizeCodingPlanDuration(durationUnit, durationValue, customSeconds)
 		if err != nil {
-			common.ApiError(c, err)
+			codingPlanTokenError(c, err)
 			return
 		}
 	}
@@ -1085,14 +1091,14 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 			return tx.Model(&model.SubscriptionPlan{}).Where("id = ?", plan.Id).Updates(updateMap).Error
 		})
 		if err != nil {
-			common.ApiError(c, err)
+			codingPlanTokenError(c, err)
 			return
 		}
 		id = plan.Id
 	} else {
 		result := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ? AND coding_version = ?", id, strings.TrimSpace(*req.CodingVersion)).Updates(updateMap)
 		if result.Error != nil {
-			common.ApiError(c, result.Error)
+			codingPlanTokenError(c, result.Error)
 			return
 		}
 		if result.RowsAffected == 0 {
@@ -1103,7 +1109,7 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 				return
 			}
 			if err != nil {
-				common.ApiError(c, err)
+				codingPlanTokenError(c, err)
 				return
 			}
 			common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Coding Plan was modified by another request. Reload and review before saving."), gin.H{"code": "coding_plan_version_conflict"})
@@ -1113,7 +1119,7 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 	model.InvalidateSubscriptionPlanCache(id)
 
 	if err := model.DB.Where("id = ?", id).First(&plan).Error; err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, codingPlanAdminViewWithModels(plan, codingPlanModelOptions()))
@@ -1139,10 +1145,10 @@ func AdminGrantCodingPlanResets(c *gin.Context) {
 	if err != nil {
 		var gateErr *model.CodingPlanGateError
 		if errors.As(err, &gateErr) {
-			common.ApiErrorStatus(c, http.StatusOK, errors.New(gateErr.Message), gin.H{"code": gateErr.Code})
+			common.ApiErrorStatus(c, http.StatusOK, common.NewMessage(gateErr.Message), gin.H{"code": gateErr.Code})
 			return
 		}
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	recordManageAudit(c, "coding_plan.reset_grant", map[string]any{
@@ -1182,7 +1188,7 @@ func AdminDeleteCodingPlan(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	model.InvalidateSubscriptionPlanCache(id)
@@ -1194,12 +1200,12 @@ func AdminDeleteCodingPlan(c *gin.Context) {
 func AdminGetCodingPlanReadiness(c *gin.Context) {
 	var plans int64
 	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("enabled = ? AND coding_enabled = ?", true, true).Count(&plans).Error; err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	var groups []model.Channel
 	if err := model.DB.Model(&model.Channel{}).Where("status = ?", common.ChannelStatusEnabled).Select("Group").Find(&groups).Error; err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	channels := 0

@@ -1219,6 +1219,11 @@ func resetUserSubscriptionTx(tx *gorm.DB, sub *UserSubscription, plan *Subscript
 	if tx == nil || sub == nil || plan == nil {
 		return errors.New("invalid reset args")
 	}
+	// APIDUO:coding-plan-ledger:BEGIN
+	if err := correctCodingUsage(tx, sub, -sub.AmountUsed); err != nil {
+		return err
+	}
+	// APIDUO:coding-plan-ledger:END
 	sub.AmountUsed = 0
 	if advanceResetTime {
 		nextReset := calcNextResetTime(time.Unix(now, 0), plan, sub.EndTime)
@@ -1497,6 +1502,11 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		}
 		return nil
 	}
+	// APIDUO:coding-plan-ledger:BEGIN
+	if err := correctCodingUsage(tx, sub, -sub.AmountUsed); err != nil {
+		return err
+	}
+	// APIDUO:coding-plan-ledger:END
 	sub.AmountUsed = 0
 	sub.LastResetTime = base.Unix()
 	sub.NextResetTime = next
@@ -1734,9 +1744,16 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 			return err
 		}
 		newUsed := max(sub.AmountUsed+delta, 0)
-		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+		// APIDUO:coding-plan-ledger:BEGIN
+		if delta > 0 && sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+			// APIDUO:coding-plan-ledger:END
 			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
 		}
+		// APIDUO:coding-plan-ledger:BEGIN
+		if sub.CodingEnabled {
+			return correctCodingUsage(tx, &sub, delta)
+		}
+		// APIDUO:coding-plan-ledger:END
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error
 	})

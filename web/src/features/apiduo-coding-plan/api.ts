@@ -526,7 +526,19 @@ function usageParams(
 ) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
-    if (value) params.set(key, String(value))
+    if (key === 'tz_offset_minutes') {
+      if (Number.isFinite(value)) params.set(key, String(value))
+    } else if (key === 'seat_id' || key === 'token_id' || key === 'limit') {
+      if (
+        typeof value === 'number' &&
+        Number.isSafeInteger(value) &&
+        value > 0
+      ) {
+        params.set(key, String(value))
+      }
+    } else if (typeof value === 'string' && value !== '') {
+      params.set(key, value)
+    }
   }
   return params.size ? `?${params.toString()}` : ''
 }

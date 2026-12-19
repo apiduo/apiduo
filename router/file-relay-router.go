@@ -21,11 +21,11 @@ func registerFileRelayRoutes(router *gin.Engine) {
 	fileRouter.Use(middleware.RouteTag("relay"))
 	fileRouter.Use(middleware.SystemPerformanceCheck())
 	{
-		fileRouter.GET("/:id", defaultPluginDispatcher.handOffFileRetrieve, middleware.TokenAuth(), controller.FileRetrieve)
-		fileRouter.DELETE("/:id", middleware.TokenAuth(), controller.FileDelete)
-		fileRouter.GET("/:id/content", middleware.TokenAuth(), controller.FileContent)
-		fileRouter.POST("", middleware.TokenAuth(), middleware.ModelRequestRateLimit(), controller.FileCreate)
-		fileRouter.GET("", middleware.TokenAuth(), middleware.ModelRequestRateLimit(), controller.FileList)
+		fileRouter.GET("/:id", defaultPluginDispatcher.handOffFileRetrieve, middleware.TokenAuth(), middleware.RejectCodingPlanDelegatedScope(), controller.FileRetrieve)
+		fileRouter.DELETE("/:id", middleware.TokenAuth(), middleware.RejectCodingPlanDelegatedScope(), controller.FileDelete)
+		fileRouter.GET("/:id/content", middleware.TokenAuth(), middleware.RejectCodingPlanDelegatedScope(), controller.FileContent)
+		fileRouter.POST("", middleware.TokenAuth(), middleware.RejectCodingPlanDelegatedScope(), middleware.ModelRequestRateLimit(), controller.FileCreate)
+		fileRouter.GET("", middleware.TokenAuth(), middleware.RejectCodingPlanDelegatedScope(), middleware.ModelRequestRateLimit(), controller.FileList)
 	}
 }
 

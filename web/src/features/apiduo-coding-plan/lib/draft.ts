@@ -263,6 +263,10 @@ export function buildUpdatePayload(
     enabled: draft.enabled,
     sort_order: draftNumber(draft.sortOrder),
     coding_enabled: draft.codingEnabled,
+    ...(draft.codingEnabled === false && {
+      coding_team_seats: 0,
+      coding_seat_token_limit: 0,
+    }),
     coding_model_prefixes: parseModelPrefixes(draft.prefixesText),
     coding_window_5h_quota: parseQuotaFromDollars(
       draftNumber(draft.window5hQuota)

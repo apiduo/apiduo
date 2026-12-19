@@ -771,6 +771,7 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 			abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
 			return
 		}
+		c.Set(model.CodingPlanDelegatedKeyContextKey, seat.Kind != model.CodingSeatKindLegacy)
 		if !acceptCodingPlanTokenStatus(c, token) {
 			return
 		}
@@ -817,6 +818,10 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 		if err := model.CodingPlanTokenLastUsed(token.Id, lastUsedNow); err != nil {
 			common.SysLog(common.LogText("Coding Plan token %d last-used update failed: %s", token.Id, err.Error()))
 		}
+	}
+	if c.GetBool(model.CodingPlanDelegatedKeyContextKey) && !codingPlanDelegatedRouteAllowed(c) {
+		RejectCodingPlanDelegatedScope()(c)
+		return
 	}
 	/* APIDUO:coding-plan-auth-scope:END */
 	c.Next()

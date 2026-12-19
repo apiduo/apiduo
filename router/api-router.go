@@ -355,7 +355,9 @@ func SetApiRouter(router *gin.Engine) {
 		usageRoute.Use(middleware.CORS(), middleware.CriticalRateLimit())
 		{
 			tokenUsageRoute := usageRoute.Group("/token")
-			tokenUsageRoute.Use(middleware.TokenAuthReadOnly())
+			// APIDUO:coding-plan-scope:BEGIN
+			tokenUsageRoute.Use(middleware.TokenAuthReadOnly(), middleware.RejectCodingPlanDelegatedScope())
+			// APIDUO:coding-plan-scope:END
 			{
 				tokenUsageRoute.GET("/", controller.GetTokenUsage)
 			}
@@ -419,7 +421,9 @@ func SetApiRouter(router *gin.Engine) {
 
 		logRoute.Use(middleware.CORS(), middleware.CriticalRateLimit())
 		{
-			logRoute.GET("/token", middleware.TokenAuthReadOnly(), controller.GetLogByKey)
+			// APIDUO:coding-plan-scope:BEGIN
+			logRoute.GET("/token", middleware.TokenAuthReadOnly(), middleware.RejectCodingPlanDelegatedScope(), controller.GetLogByKey)
+			// APIDUO:coding-plan-scope:END
 		}
 		groupRoute := apiRouter.Group("/group")
 		groupRoute.Use(middleware.AdminAuth())

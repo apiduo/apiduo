@@ -63,6 +63,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
 			&CodingPlanReservation{},
+			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
 			&ApiduoInvitePurchaseClaim{},
@@ -71,7 +72,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 			&SubscriptionOrder{},
 			&UserSubscription{},
 			&SubscriptionPlan{},
-			&CodingPlanSeat{},
+			&AuditOutbox{}, &CodingPlanSeat{},
 			&CodingPlanToken{},
 			&TopUp{},
 			&User{},
@@ -103,9 +104,10 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&UserSubscription{},
 		&SubscriptionOrder{},
 		&SubscriptionPreConsumeRecord{},
-		&CodingPlanSeat{},
+		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
 		&CodingPlanReservation{},
+		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
 		&ApiduoInvitePurchaseClaim{},
@@ -420,7 +422,7 @@ func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 30, reloaded.AmountUsed)
 
 			// 结算 req-1：月额度差额 +5，reservation 置 settled，窗口放大，并发释放一个。
-			require.NoError(t, PostConsumeUserSubscriptionDelta(fx.sub.Id, 5))
+
 			require.NoError(t, SettleCodingPlanReservation("matrix-req-1", 5))
 			assertCodingPlanGateUsage(t, fx.sub.Id, 35, 35, 1)
 			reloaded = UserSubscription{}
@@ -431,7 +433,7 @@ func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, CodingReservationStatusSettled, reservation.Status)
 			assert.EqualValues(t, 25, reservation.SettledQuota)
 
-			// 中途补扣 req-2 +10：reservation 的预留值与窗口同步放大，月额度不变。
+			// 中途补扣 req-2 +10：reservation 的预留值与窗口同步放大，月额度同步增加。
 			require.NoError(t, AdjustCodingPlanWindowUsage("matrix-req-2", 10))
 			assertCodingPlanGateUsage(t, fx.sub.Id, 45, 45, 1)
 			reservation = CodingPlanReservation{}
@@ -446,7 +448,8 @@ func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
 			require.NoError(t, RefundCodingPlanSubscription("matrix-req-2"))
 			reloaded = UserSubscription{}
 			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
-			assert.EqualValues(t, 15, reloaded.AmountUsed)
+			assert.EqualValues(t, 25, reloaded.AmountUsed)
+			require.NoError(t, ReconcileCodingPlanLedger(fx.sub.Id))
 			assertCodingPlanGateUsage(t, fx.sub.Id, 25, 25, 0)
 			reservation = CodingPlanReservation{}
 			require.NoError(t, db.Where("request_id = ?", "matrix-req-2").First(&reservation).Error)
@@ -458,7 +461,8 @@ func TestCodingPlanAdmissionDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 20, replay.PreConsumed)
 			reloaded = UserSubscription{}
 			require.NoError(t, db.First(&reloaded, fx.sub.Id).Error)
-			assert.EqualValues(t, 15, reloaded.AmountUsed)
+			assert.EqualValues(t, 25, reloaded.AmountUsed)
+			require.NoError(t, ReconcileCodingPlanLedger(fx.sub.Id))
 
 			// 跨用户重放同一 requestId：拒绝且不改变任何额度。
 			foreign := admissionRequest(fx.sub, "matrix-req-1", 20)
@@ -588,7 +592,8 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{},
+				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{},
+				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
 				assert.True(t, db.Migrator().HasTable(model), "迁移后缺少表 %T", model)
@@ -691,6 +696,21 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			var loaded CodingPlanReservation
 			require.NoError(t, db.Where("request_id = ?", "migration-reservation-request").First(&loaded).Error)
 			assert.EqualValues(t, 10, loaded.ReservedQuota)
+			require.NoError(t, db.Model(sub).Update("amount_used", 10).Error)
+			for range 2 {
+				require.NoError(t, migrateDB())
+			}
+			var opening []CodingPlanUsageEvent
+			require.NoError(t, db.Where("user_subscription_id = ?", sub.Id).Find(&opening).Error)
+			require.Len(t, opening, 1)
+			assert.Equal(t, "opening_balance", opening[0].EventType)
+			assert.EqualValues(t, 10, opening[0].TotalDelta)
+			require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+			for _, index := range []string{"idx_cpue_sub_time", "idx_cpue_seat_time", "idx_cpue_req_rev"} {
+				assert.True(t, db.Migrator().HasIndex(&CodingPlanUsageEvent{}, index))
+			}
+			opening[0].Id = 0
+			require.Error(t, db.Create(&opening[0]).Error)
 		})
 	}
 }

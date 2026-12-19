@@ -728,7 +728,7 @@ function TeamPackCard(props: {
   const subtitle = promo?.subtitle || plan.subtitle
   const models = planDisplayModels(plan)
   const TierIcon = TIER_VISUALS.team.icon
-  const features = teamPackFeatures(plan.coding_seat_token_limit, t)
+  const features = teamPackFeatures(plan, t)
 
   return (
     <div

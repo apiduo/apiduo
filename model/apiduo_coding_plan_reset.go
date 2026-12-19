@@ -23,7 +23,7 @@ func GrantCodingPlanResets(subscriptionId int, count int) (*UserSubscription, er
 		return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 	}
 	if count <= 0 || count > codingPlanMaxResetGrant {
-		return nil, errors.New("Reset count must be between 1 and 100")
+		return nil, common.NewMessage("Reset count must be between 1 and 100")
 	}
 	now := GetDBTimestamp()
 	var updated UserSubscription

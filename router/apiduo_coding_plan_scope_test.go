@@ -1,0 +1,85 @@
+package router
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCodingPlanDelegatedScope(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.UserSubscription{}, &model.Task{}, &model.Log{}))
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	u := model.User{Username: "scope", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	require.NoError(t, db.Create(&u).Error)
+	sub := model.UserSubscription{UserId: u.Id, CodingEnabled: true, Status: "active", EndTime: common.GetTimestamp() + 3600, CodingTokenLimit: 5, CodingTeamSeats: 2, CodingSeatTokenLimit: 2}
+	require.NoError(t, db.Create(&sub).Error)
+	keys := map[string]string{}
+	for i, kind := range []string{"project", "service", "legacy", "personal"} {
+		id := 0
+		if i != 3 {
+			s := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Name: kind, Kind: kind, Status: "active"}
+			require.NoError(t, db.Create(&s).Error)
+			id = s.Id
+		}
+		key, hash, _, err := model.GenerateCodingPlanTokenKey()
+		require.NoError(t, err)
+		keys[kind] = key
+		require.NoError(t, db.Create(&model.CodingPlanToken{UserId: u.Id, UserSubscriptionId: sub.Id, SeatId: id, TokenHash: hash, Status: "active", Name: kind}).Error)
+	}
+	require.NoError(t, db.Create(&model.Token{Key: "ordinary", UserId: u.Id, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
+	keys["ordinary"] = "sk-ordinary"
+	e := gin.New()
+	SetApiRouter(e)
+	SetDashboardRouter(e)
+	SetRelayRouter(e)
+	SetTaskRouter(e)
+	SetApiduoArkTaskAliasRoutes(e)
+	SetTaskPluginProtocolRouter(e)
+	e.NoRoute(ApiduoArkAliasDispatcher(e, func(c *gin.Context) { c.JSON(404, gin.H{"code": "plugin_missing"}) }))
+	call := func(kind, path string) *httptest.ResponseRecorder {
+		method, url, _ := strings.Cut(path, " ")
+		r := httptest.NewRequest(method, url, nil)
+		r.Header.Set("Authorization", "Bearer "+keys[kind])
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, r)
+		return w
+	}
+	for _, path := range []string{"GET /v1/files", "POST /v1/files", "GET /v1/files/x", "DELETE /v1/files/x", "GET /v1/files/x/content", "GET /v1/dashboard/billing/subscription", "GET /dashboard/billing/usage", "GET /api/usage/token/", "GET /api/log/token", "GET /mj/task/x/fetch", "POST /mj/task/list-by-condition", "GET /v1/fine-tunes"} {
+		w := call("project", path)
+		assert.Equal(t, 403, w.Code, path)
+		assert.Contains(t, w.Body.String(), "coding_scope_not_allowed", path)
+	}
+	for kind := range keys {
+		assert.Equal(t, 200, call(kind, "GET /v1/models").Code, kind)
+	}
+	project, err := model.GetCodingPlanTokenByHash(model.HashCodingPlanToken(keys["project"]))
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.Task{TaskID: "old", Platform: "8001", UserId: u.Id, PrivateData: model.TaskPrivateData{CodingSeatId: project.SeatId, CodingTokenId: project.Id}}).Error)
+	for _, path := range []string{"GET /v1/tasks/", "GET /v1/contents/generations/tasks/", "GET /api/v3/contents/generations/tasks/"} {
+		w := call("project", path+"old")
+		assert.Equal(t, 200, w.Code, w.Body.String())
+		other, missing := call("service", path+"old"), call("service", path+"missing")
+		assert.Equal(t, 404, other.Code)
+		assert.JSONEq(t, missing.Body.String(), other.Body.String())
+	}
+	for _, path := range []string{"GET /v1/tasks/ID/artifacts", "GET /v1/tasks/ID/artifacts/x/content", "GET /v1/videos/ID/content", "GET /v1/videos/ID"} {
+		denied, missing := call("service", strings.Replace(path, "ID", "old", 1)), call("service", strings.Replace(path, "ID", "missing", 1))
+		assert.Equal(t, missing.Code, denied.Code, path)
+		assert.GreaterOrEqual(t, denied.Code, 400, path)
+		assert.JSONEq(t, missing.Body.String(), denied.Body.String(), path)
+	}
+	require.NoError(t, db.Create(&model.Task{TaskID: "history", UserId: u.Id}).Error)
+	assert.Equal(t, 404, call("project", "GET /v1/tasks/history").Code)
+	for _, kind := range []string{"legacy", "ordinary", "personal"} {
+		assert.Equal(t, 200, call(kind, "GET /v1/tasks/history").Code)
+		assert.NotContains(t, call(kind, "GET /api/usage/token/").Body.String(), "coding_scope_not_allowed")
+	}
+}

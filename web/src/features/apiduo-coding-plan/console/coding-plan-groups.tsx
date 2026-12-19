@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Progress } from '@/components/ui/progress'
+import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { tokenStatusLabelKey } from '../lib/groups'
@@ -33,22 +34,48 @@ export function SubscriptionPicker(props: {
   )
 }
 
-export function BudgetProgress(props: { percent: number; group?: boolean }) {
+export function BudgetProgress(props: {
+  percent: number
+  group?: boolean
+  label?: string
+}) {
   const { t } = useTranslation()
-  const danger = props.percent >= (props.group ? 100 : 90)
+  const { percent, group } = props
+  let status = t('On track')
+  let color = ''
+  if (percent >= (group ? 100 : 90)) {
+    color = '[&_[data-slot=progress-indicator]]:bg-destructive'
+    status = percent > 100 ? t('Over target') : t('Target reached')
+  } else if (group && percent >= 95) {
+    color = '[&_[data-slot=progress-indicator]]:bg-orange-600'
+    status = t('Near target')
+  } else if (group && percent >= 80) {
+    color = '[&_[data-slot=progress-indicator]]:bg-amber-500'
+    status = t('Approaching target')
+  }
+  const valueText = `${t('This cycle')} · ${formatPercent(percent)} · ${status}`
   return (
-    <Progress
-      aria-label={props.group ? t('Reminder target') : t('Cycle budget')}
-      value={Math.min(100, Math.max(0, props.percent))}
-      className={cn(
-        '[&_[data-slot=progress-track]]:h-1.5',
-        danger && '[&_[data-slot=progress-indicator]]:bg-destructive',
-        props.group &&
-          !danger &&
-          props.percent >= 80 &&
-          '[&_[data-slot=progress-indicator]]:bg-amber-500'
+    <>
+      <Progress
+        aria-label={
+          props.label ?? (group ? t('Reminder target') : t('Cycle budget'))
+        }
+        aria-valuetext={group ? valueText : formatPercent(percent)}
+        value={Math.min(100, Math.max(0, percent))}
+        className={cn('[&_[data-slot=progress-track]]:h-1.5', color)}
+      />
+      {group && (
+        <span
+          className={cn(
+            'block text-xs tabular-nums',
+            percent >= 95 && 'font-semibold',
+            percent >= 100 && 'text-destructive'
+          )}
+        >
+          {valueText}
+        </span>
       )}
-    />
+    </>
   )
 }
 

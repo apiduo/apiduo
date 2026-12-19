@@ -741,6 +741,14 @@ export function CodingPlanSettingsSection() {
           'Disabling Coding takes this plan off sale and restores wallet fallback.'
         )
       )
+      if (
+        (baseline.coding_team_seats ?? 0) > 0 ||
+        (baseline.coding_seat_token_limit ?? 0) > 0
+      ) {
+        impacts.push(
+          t('Saving will clear the team group count and per-group key limit.')
+        )
+      }
     }
     if (impacts.length === 0) {
       saveMutation.mutate(entry)

@@ -1,6 +1,8 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import i18next from 'i18next'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import {
   getCodingPlanSeats,
@@ -20,6 +22,40 @@ vi.mock('@/lib/api', () => ({
 const path = '/api/apiduo/coding-plan/subscriptions/301'
 
 beforeEach(() => vi.resetAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+it('preserves UTC for summary, paginated logs and export while skipping invalid filters', async () => {
+  vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(0)
+  const get = vi
+    .mocked(api.get)
+    .mockResolvedValue({ data: { success: true, data: {} } })
+  const query = {
+    tz_offset_minutes: -new Date().getTimezoneOffset(),
+    seat_id: -2,
+    token_id: 0,
+    model: '',
+  }
+  await getCodingPlanSubscriptionUsage(301, query)
+  await getCodingPlanSubscriptionUsageLogs(301, {
+    ...query,
+    limit: 20,
+    cursor: '2:1',
+  })
+  await exportCodingPlanSubscriptionUsage(301, { ...query, kind: 'details' })
+  await getCodingPlanSubscriptionUsage(301, {
+    tz_offset_minutes: Number.NaN,
+    seat_id: 1.5,
+    token_id: Number.POSITIVE_INFINITY,
+  })
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    `${path}/usage?tz_offset_minutes=0`,
+    `${path}/usage/logs?tz_offset_minutes=0&limit=20&cursor=2%3A1`,
+    `${path}/usage/export?tz_offset_minutes=0&kind=details`,
+    `${path}/usage`,
+  ])
+})
 
 it('sends subscription-scoped filters and encodes a model and cursor once', async () => {
   const get = vi.mocked(api.get)
@@ -95,5 +131,43 @@ it('posts group creation and lifecycle changes to the selected subscription', as
   await archiveCodingPlanSeat(301, 7)
   for (const action of ['suspend', 'resume', 'archive']) {
     expect(api.post).toHaveBeenCalledWith(`${path}/seats/7/${action}`)
+  }
+})
+
+it('translates the scope and budget errors and seat conflicts through the active message_key', async () => {
+  const { resources } = await import('@/i18n/config')
+  const previous = i18next.language
+  try {
+    for (const [language, resource] of Object.entries(resources)) {
+      await i18next.changeLanguage(language)
+      const dictionary: Record<string, string> = resource.translation
+      for (const [code, message_key] of [
+        [
+          'coding_scope_not_allowed',
+          'Coding Plan key is not allowed to access this resource',
+        ],
+        ['coding_seat_budget_exhausted', 'Coding Plan seat budget exhausted'],
+        ['coding_team_version_conflict', 'Coding Plan seat version conflict'],
+        [
+          'coding_team_seat_name_taken',
+          'Coding Plan seat name is already taken',
+        ],
+        [
+          'coding_team_seat_token_limit_reached',
+          'Coding Plan seat token limit reached',
+        ],
+        ['coding_team_seat_not_active', 'Coding Plan seat is not active'],
+      ]) {
+        const message = getServerErrorMessage({
+          response: {
+            data: { code, message_key, message: 'fallback' },
+          },
+        })
+        expect(message).toBe(dictionary[message_key])
+        if (language !== 'en') expect(message).not.toBe(message_key)
+      }
+    }
+  } finally {
+    await i18next.changeLanguage(previous)
   }
 })

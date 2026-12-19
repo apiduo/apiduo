@@ -224,6 +224,8 @@ type CodingPlanToken struct {
 // 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
 // 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
 type CodingPlanReservation struct {
+	Revision           int    `json:"revision" gorm:"not null;default:0"`
+	ModelName          string `json:"model_name" gorm:"type:varchar(128);default:''"`
 	SeatId             int    `json:"seat_id" gorm:"column:seat_id;default:0"`
 	Id                 int    `json:"id" gorm:"primaryKey"`
 	RequestId          string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
@@ -464,6 +466,13 @@ var codingPlanSQLiteTableColumns = []struct {
 	table   string
 	columns []codingPlanSQLiteColumn
 }{
+	{
+		table: "coding_plan_reservations",
+		columns: []codingPlanSQLiteColumn{
+			{"revision", "`revision` integer NOT NULL DEFAULT 0"},
+			{"model_name", "`model_name` varchar(128) DEFAULT ''"},
+		},
+	},
 	{
 		table: "subscription_plans",
 		columns: []codingPlanSQLiteColumn{

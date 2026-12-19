@@ -115,8 +115,10 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	assert.NotContains(t, string(env.Data), "created_by")
 	assert.Contains(t, string(env.Data), `"reserved_quota":0`)
 	seatPath := base + "/seats/" + strconv.Itoa(seat.Id)
-	env = request("PATCH", seatPath, 42, gin.H{"note": "versioned", "expected_version": 1})
+	env = request("PATCH", seatPath, 42, gin.H{"note": "versioned", "expected_version": 1, "budget_mode": "enforced", "budget_quota": 90})
 	require.True(t, env.Success, env.Message)
+	assert.Contains(t, string(env.Data), `"budget_mode":"enforced"`)
+	assert.Contains(t, string(env.Data), `"usage_available":true`)
 	env = request("PATCH", seatPath, 42, gin.H{"note": "stale", "expected_version": 1})
 	assert.Equal(t, "coding_team_version_conflict", env.Code)
 	env = request("POST", "/coding-plan/tokens", 42, gin.H{"name": "A", "seat_id": seat.Id, "subscription_id": sub.Id})
@@ -196,7 +198,7 @@ func TestCodingPlanScopedUsagePermissions(t *testing.T) {
 	// 初始化日志方言和保留字列名，独立运行时也能查询分组和截点。
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
-	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}))
 	sub := createCodingTestSubscription(t, user.Id, 5)
 	key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "unused", 0, nil)
 	require.NoError(t, err)
@@ -305,4 +307,42 @@ func TestCodingPlanUsageCSVNetByOrigin(t *testing.T) {
 		net += row.Consumed
 	}
 	assert.Equal(t, usage.Summary.Consumed, net)
+}
+
+func TestCodingPlanSafeCSV(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
+	sub := createCodingTestSubscription(t, 42, 2)
+	require.NoError(t, model.DB.Model(&sub).Update("coding_team_seats", 2).Error)
+	seat, err := model.CreateCodingPlanSeat(42, sub.Id, model.CodingPlanSeatCreate{Name: "=1", Kind: "personal"})
+	require.NoError(t, err)
+	values := []string{"=1", " +x", "　-2", "@f", "\ttext", "\rtext", "\ntext", "＝1", "＋2", "－3", "＠a", "中文", "a,\"\nb", ""}
+	for i, name := range values {
+		id := "formula" + strconv.Itoa(i)
+		r := model.Log{UserId: 42, Type: model.LogTypeConsume, Group: "coding", CodingSubscriptionId: sub.Id, CodingSeatId: seat.Id, RequestId: id, CodingOriginRequestId: id, CreatedAt: common.GetTimestamp() - 60, TokenName: " +x", ModelName: name, Quota: 1}
+		require.NoError(t, model.LOG_DB.Create(&r).Error)
+		r.Id = 0
+		r.RequestId += "r"
+		r.Type = model.LogTypeRefund
+		r.Quota = 2
+		require.NoError(t, model.LOG_DB.Create(&r).Error)
+	}
+	resp := codingPlanUserRequest(engine, "GET", "/coding-plan/subscriptions/"+strconv.Itoa(sub.Id)+"/usage/export", 42, nil)
+	var data struct{ Content string }
+	require.NoError(t, common.Unmarshal(decodeCodingPlanEnvelope(t, resp).Data, &data))
+	require.True(t, strings.HasPrefix(data.Content, "\ufeff"))
+	rows, err := csv.NewReader(strings.NewReader(data.Content)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, len(values)+1)
+	var got []string
+	for _, row := range rows[1:] {
+		assert.Equal(t, "'=1", row[1])
+		assert.Equal(t, "' +x", row[2])
+		assert.Equal(t, "-1", row[7])
+		got = append(got, row[3])
+	}
+	for i := range 11 {
+		values[i] = "'" + values[i]
+	}
+	assert.ElementsMatch(t, values, got)
 }

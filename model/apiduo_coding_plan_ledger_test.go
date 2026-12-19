@@ -1,0 +1,222 @@
+package model
+
+import (
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func TestCodingPlanLedgerLifecycle(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingTeamSeats = 2
+		s.AmountUsed = 7
+	})
+	sub := fx.sub
+	require.NoError(t, EnsureCodingPlanLedgerBackfill())
+	require.NoError(t, EnsureCodingPlanLedgerBackfill())
+	seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "seat", Kind: "project"})
+	require.NoError(t, err)
+	token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "key", 0, nil)
+	require.NoError(t, err)
+	req := admissionRequest(sub, "ledger", 10)
+	req.TokenId = token.Id
+	req.ModelName = "demo"
+	check := func(r, s int64) {
+		t.Helper()
+		require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+		var usage CodingPlanSeatUsage
+		require.NoError(t, DB.Where("seat_id = ?", seat.Id).First(&usage).Error)
+		assert.Equal(t, r, usage.ReservedQuota)
+		assert.Equal(t, s, usage.SettledQuota)
+		require.NoError(t, DB.First(&sub, sub.Id).Error)
+		assert.Equal(t, 7+r+s, sub.AmountUsed)
+	}
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	check(10, 0)
+	require.NoError(t, AdjustCodingPlanWindowUsage(req.RequestId, 5))
+	check(15, 0)
+	require.NoError(t, AdjustCodingPlanWindowUsage(req.RequestId, -2))
+	check(13, 0)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { assert.NoError(t, SettleCodingPlanReservation(req.RequestId, 3)) })
+	}
+	wg.Wait()
+	check(0, 16)
+	task := &Task{TaskID: "test-task", UserId: sub.UserId, Quota: 16, Group: "coding", PrivateData: TaskPrivateData{SubscriptionId: sub.Id, BillingSource: "subscription", Execution: &TaskExecutionSnapshot{RequestID: req.RequestId}}}
+	insertTask(t, task)
+	delta, err := task.SettleQuota(t.Context(), 18)
+	require.NoError(t, err)
+	assert.Equal(t, 2, delta)
+	check(0, 18)
+	require.NoError(t, task.RefundFunding(t.Context()))
+	check(0, 0)
+	req.RequestId = "orphan"
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", req.RequestId).Update("updated_at", GetDBTimestamp()-10000).Error)
+	n, err := SweepStaleCodingPlanReservations(0, 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	check(0, 0)
+	for range 2 {
+		require.NoError(t, SettleCodingPlanReservation(req.RequestId, -2))
+	}
+	check(0, 8)
+	var events []CodingPlanUsageEvent
+	require.NoError(t, DB.Order("id").Find(&events).Error)
+	var kinds []string
+	for _, e := range events {
+		kinds = append(kinds, e.EventType)
+		if e.SeatId > 0 {
+			assert.Equal(t, "demo", e.ModelName)
+			assert.Equal(t, token.Id, e.CodingTokenId)
+		}
+	}
+	assert.Equal(t, []string{"opening_balance", "reserve", "reserve_adjust", "reserve_adjust", "settle", "task_adjust", "task_refund", "reserve", "refund", "late_settle"}, kinds)
+}
+
+func TestCodingPlanEnforcedBudgetMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			require.NoError(t, db.Model(&sub).Updates(map[string]any{"coding_team_seats": 3, "coding_rpm_limit": 10}).Error)
+			seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "limited", Kind: "project", BudgetMode: "enforced", BudgetQuota: 10})
+			require.NoError(t, err)
+			token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "tool", 0, nil)
+			require.NoError(t, err)
+			req := admissionRequest(sub, "over", 11)
+			req.TokenId = token.Id
+			_, err = PreConsumeCodingPlanSubscription(req)
+			assertCodingGateError(t, err, "coding_seat_budget_exhausted", 403)
+			assertCodingAdmissionRejected(t, sub)
+			var count int64
+			require.NoError(t, db.Model(&CodingPlanUsageEvent{}).Count(&count).Error)
+			assert.Zero(t, count)
+			req.Amount = 10
+			var wg sync.WaitGroup
+			results := make(chan string, 2)
+			for _, id := range []string{"one", "two"} {
+				wg.Go(func() {
+					r := req
+					r.RequestId = id
+					_, err := PreConsumeCodingPlanSubscription(r)
+					if err == nil {
+						results <- id
+						return
+					}
+					var g *CodingPlanGateError
+					if assert.ErrorAs(t, err, &g) {
+						assert.Equal(t, "coding_seat_budget_exhausted", g.Code)
+					}
+				})
+			}
+			wg.Wait()
+			close(results)
+			require.Len(t, results, 1)
+			require.NoError(t, RefundCodingPlanSubscription(<-results))
+			req.RequestId = "exact"
+			_, err = PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			require.NoError(t, SettleCodingPlanReservation(req.RequestId, 3))
+			req.RequestId = "next"
+			req.Amount = 1
+			_, err = PreConsumeCodingPlanSubscription(req)
+			assertCodingGateError(t, err, "coding_seat_budget_exhausted", 403)
+			for _, mode := range []string{"soft", "shared"} {
+				s, err := UpdateCodingPlanSeat(sub.UserId, sub.Id, seat.Id, CodingPlanSeatPatch{BudgetMode: &mode})
+				require.NoError(t, err)
+				assert.Equal(t, mode, s.BudgetMode)
+				req.RequestId = mode
+				_, err = PreConsumeCodingPlanSubscription(req)
+				require.NoError(t, err)
+			}
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			assert.EqualValues(t, 15, sub.AmountUsed)
+			require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+		})
+	}
+}
+
+func TestCodingPlanLedgerOpeningSeatsAndCorrections(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.AmountUsed = 55 })
+	sub := fx.sub
+	old := []CodingPlanReservation{
+		{UserId: sub.UserId, UserSubscriptionId: sub.Id, RequestId: "before", SeatId: 7, ReservedQuota: 10, Status: "reserved"},
+		{UserId: sub.UserId, UserSubscriptionId: sub.Id, RequestId: "charged", SeatId: 7, SettledQuota: 15, Status: "settled"},
+	}
+	require.NoError(t, DB.Create(&old).Error)
+	for range 2 {
+		require.NoError(t, EnsureCodingPlanLedgerBackfill())
+	}
+	var rows []CodingPlanUsageEvent
+	require.NoError(t, DB.Order("id").Find(&rows).Error)
+	require.Len(t, rows, 2)
+	assert.EqualValues(t, 55, rows[0].TotalDelta)
+	require.NoError(t, SettleCodingPlanReservation("before", 3))
+	require.NoError(t, PostConsumeUserSubscriptionDelta(sub.Id, -4))
+	require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+	var usage CodingPlanSeatUsage
+	require.NoError(t, DB.First(&usage).Error)
+	assert.Zero(t, usage.ReservedQuota)
+	assert.EqualValues(t, 28, usage.SettledQuota)
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 54, sub.AmountUsed)
+	require.NoError(t, DB.Model(&usage).Update("settled_quota", 27).Error)
+	require.ErrorContains(t, ReconcileCodingPlanLedger(sub.Id), "balance mismatch")
+}
+
+func TestCodingPlanLedgerFailureRollsBack(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.CodingTeamSeats = 2; s.CodingRPMLimit = 5 })
+	sub := fx.sub
+	seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "project", Kind: "project", BudgetMode: "enforced", BudgetQuota: 20})
+	require.NoError(t, err)
+	token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "test", 0, nil)
+	require.NoError(t, err)
+	req := admissionRequest(sub, "atomic-event", 10)
+	req.TokenId = token.Id
+	require.NoError(t, DB.Exec("CREATE TRIGGER fail_usage BEFORE INSERT ON coding_plan_seat_usage BEGIN SELECT RAISE(ABORT,'usage unavailable'); END").Error)
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, DB.Exec("DROP TRIGGER fail_usage").Error)
+	require.ErrorContains(t, err, "usage unavailable")
+	assertCodingAdmissionRejected(t, sub)
+	var n int64
+	require.NoError(t, DB.Model(&CodingPlanUsageEvent{}).Count(&n).Error)
+	assert.Zero(t, n)
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	for range 2 {
+		require.NoError(t, SettleCodingPlanReservation(req.RequestId, 2))
+	}
+	require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 12, sub.AmountUsed)
+}
+
+func TestCodingPlanUsageEventReplay(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	r := CodingPlanReservation{RequestId: "replay", Revision: 1, SeatId: 7}
+	post := func(amount int64) error {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var locked UserSubscription
+			if err := lockForUpdate(tx).First(&locked, sub.Id).Error; err != nil {
+				return err
+			}
+			e := codingEvent(&locked, &r, "reserve", "")
+			e.ReservedDelta = amount
+			return postCodingUsage(tx, &locked, e)
+		})
+	}
+	require.NoError(t, post(9))
+	require.NoError(t, post(9))
+	require.Error(t, post(11))
+	require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 9, sub.AmountUsed)
+}

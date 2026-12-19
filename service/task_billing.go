@@ -136,53 +136,6 @@ func resolveTokenKey(ctx context.Context, tokenId int, taskID string) string {
 	return token.Key
 }
 
-// taskIsSubscription 判断任务是否通过订阅计费。
-func taskIsSubscription(task *model.Task) bool {
-	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
-}
-
-// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
-	if taskIsSubscription(task) {
-		/* APIDUO:coding-plan-task-settlement:BEGIN */
-		// Coding 订阅：差额同时调整月额度（允许欠账）、窗口占用与 reservation.settled_quota。
-		requestId := ""
-		if task.PrivateData.Execution != nil {
-			requestId = task.PrivateData.Execution.RequestID
-		}
-		if handled, err := model.AdjustCodingPlanTaskSettlement(task.PrivateData.SubscriptionId, requestId, int64(delta)); handled {
-			return err
-		}
-		/* APIDUO:coding-plan-task-settlement:END */
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
-	}
-	if delta > 0 {
-		return model.DecreaseUserQuota(task.UserId, delta, false)
-	}
-	return model.IncreaseUserQuota(task.UserId, -delta, false)
-}
-
-/* APIDUO:task-refund:BEGIN */
-// taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustTokenQuota(task *model.Task, delta int) error {
-	if task.PrivateData.TokenId <= 0 || delta == 0 {
-		return nil
-	}
-	token, err := model.GetTokenById(task.PrivateData.TokenId)
-	if err != nil {
-		return err
-	}
-	if token.Key == "" {
-		return fmt.Errorf("missing key for token %d", token.Id)
-	}
-	if delta > 0 {
-		return model.DecreaseTokenQuota(token.Id, token.Key, delta)
-	}
-	return model.IncreaseTokenQuota(token.Id, token.Key, -delta)
-}
-
-/* APIDUO:task-refund:END */
-
 /* APIDUO:task-refund:BEGIN */
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
 func taskBillingOther(task *model.Task) *model.LogOther {
@@ -366,9 +319,12 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	if actualQuota < 0 {
 		return
 	}
-	preConsumedQuota := task.Quota
-	quotaDelta := actualQuota - preConsumedQuota
-
+	quotaDelta, err := task.SettleQuota(ctx, actualQuota)
+	if err != nil {
+		logger.LogError(ctx, common.LogText("failed to settle task %s: %s", task.TaskID, err.Error()))
+		return
+	}
+	preConsumedQuota := actualQuota - quotaDelta
 	if quotaDelta == 0 {
 		logger.LogInfo(ctx, common.LogText("task %s pre-consumed quota matches the actual quota (%s, %s)",
 			task.TaskID, logger.LogQuota(actualQuota), reason.Error()))
@@ -382,26 +338,6 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		logger.LogQuota(preConsumedQuota),
 		reason.Error(),
 	))
-
-	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
-		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
-		return
-	}
-
-	// 调整令牌额度
-	if err := taskAdjustTokenQuota(task, quotaDelta); err != nil {
-		logger.LogWarn(ctx, common.LogText("failed to adjust token quota (delta=%d, task=%s): %s", quotaDelta, task.TaskID, err.Error()))
-	}
-
-	task.Quota = actualQuota
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, common.LogText("failed to write back the settled task quota, task %s: %s", task.TaskID, err.Error()))
-	}
-
-	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
-	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
-	model.UpdateChannelUsedQuota(task.GetBillingChannelId(), quotaDelta)
 
 	var logType int
 	var logQuota int

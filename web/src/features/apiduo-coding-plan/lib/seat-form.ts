@@ -5,9 +5,12 @@ export const seatFormSchema = z.object({
     .string()
     .trim()
     .refine((value) => !!value && [...value].length <= 64),
-  note: z.string().trim().max(255),
+  note: z
+    .string()
+    .trim()
+    .refine((value) => [...value].length <= 255),
   kind: z.enum(['personal', 'project', 'service']),
-  budget_mode: z.enum(['shared', 'soft']),
+  budget_mode: z.enum(['shared', 'soft', 'enforced']),
   amount: z.string(),
 })
 

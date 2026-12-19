@@ -16,9 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import i18next from 'i18next'
 import { describe, expect, it } from 'vitest'
 
-import { isTeamPackPlan } from '../team-pack'
+import { isTeamPackPlan, teamPackFeatures } from '../team-pack'
 
 describe('isTeamPackPlan', () => {
   it('uses explicit group counts even when the title suggests otherwise', () => {
@@ -44,3 +45,38 @@ describe('isTeamPackPlan', () => {
     expect(isTeamPackPlan({ title: '   ' })).toBe(false)
   })
 })
+
+it('keeps legacy packs free of unconfirmed group benefits even with a token limit', () => {
+  const plan = { title: 'Team', coding_seat_token_limit: 3 }
+  expect(isTeamPackPlan(plan)).toBe(true)
+  expect(teamPackFeatures(plan, i18next.t).map((item) => item.title)).toEqual([
+    'Shared by the team',
+    'Flexible usage',
+    'Centralized management',
+    'Quick onboarding',
+  ])
+  expect(teamPackFeatures({ coding_team_seats: 0 }, i18next.t)).toEqual([])
+})
+
+it.each([
+  [undefined, 'Group keys by member, project or service.'],
+  [0, 'Group keys by member, project or service.'],
+  [1, 'Group keys by member, project or service. Keys per group: 1.'],
+  [3, 'Group keys by member, project or service—three keys per group.'],
+  [5, 'Group keys by member, project or service. Keys per group: 5.'],
+] as const)(
+  'advertises only confirmed benefits for a per-group limit of %s',
+  (limit, expected) => {
+    const features = teamPackFeatures(
+      { coding_team_seats: 4, coding_seat_token_limit: limit },
+      i18next.t
+    )
+    expect(features.map((item) => item.title)).toEqual([
+      'Shared quota pool',
+      'Key groups',
+      'Usage by group',
+      'One-click revoke',
+    ])
+    expect(features[1].desc).toBe(expected)
+  }
+)

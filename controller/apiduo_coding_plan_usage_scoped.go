@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -22,7 +23,7 @@ func scopedUsageRequest(c *gin.Context) (*model.UserSubscription, model.CodingPl
 	}
 	sub, err := model.GetOwnedCodingPlanSubscription(model.DB.WithContext(c.Request.Context()), c.GetInt("id"), id)
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return nil, p
 	}
 	p.Range = c.Query("range")
@@ -66,7 +67,7 @@ func UserGetCodingPlanSubscriptionUsage(c *gin.Context) {
 	}
 	usage, err := model.GetCodingPlanScopedUsage(c.Request.Context(), sub, params)
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, usage)
@@ -83,7 +84,7 @@ func UserGetCodingPlanSubscriptionUsageLogs(c *gin.Context) {
 	}
 	page, err := model.ListCodingPlanScopedUsageLogs(c.Request.Context(), sub, params, min(limit, 100), c.Query("cursor"))
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, page)
@@ -103,7 +104,7 @@ func UserGetCodingPlanSubscriptionUsageExport(c *gin.Context) {
 	}
 	page, err := model.ListCodingPlanScopedUsageLogs(c.Request.Context(), sub, params, 5000, "")
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	if page.NextCursor != "" {
@@ -116,19 +117,31 @@ func UserGetCodingPlanSubscriptionUsageExport(c *gin.Context) {
 	writer := csv.NewWriter(&content)
 	for _, r := range page.Rows {
 		if err := writer.Write([]string{
-			time.Unix(r.CreatedAt, 0).In(zone).Format(time.DateTime), r.SeatName, r.TokenName, r.Model,
+			codingCSVText(time.Unix(r.CreatedAt, 0).In(zone).Format(time.DateTime)), codingCSVText(r.SeatName), codingCSVText(r.TokenName), codingCSVText(r.Model),
 			strconv.FormatInt(r.PromptTokens, 10), strconv.FormatInt(r.CompletionTokens, 10),
 			strconv.FormatInt(r.GrossConsumed, 10), strconv.FormatInt(r.Consumed, 10), strconv.FormatInt(r.UseTimeMs, 10),
 		}); err != nil {
-			common.ApiError(c, err)
+			codingPlanTokenError(c, err)
 			return
 		}
 	}
 	writer.Flush()
 	if err := writer.Error(); err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	filename := fmt.Sprintf("tokenplan-usage-%d-%s-%s.csv", sub.Id, params.Range, time.Now().In(zone).Format("20060102"))
 	common.ApiSuccess(c, gin.H{"filename": filename, "content": content.String()})
+}
+
+func codingCSVText(value string) string {
+	for _, r := range value {
+		if strings.ContainsRune("=+-@＝＋－＠\t\r\n", r) {
+			return "'" + value
+		}
+		if !unicode.IsSpace(r) {
+			break
+		}
+	}
+	return value
 }

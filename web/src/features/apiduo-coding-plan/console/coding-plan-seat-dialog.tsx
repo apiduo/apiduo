@@ -57,6 +57,7 @@ export function CodingPlanSeatDialog(props: {
     },
   })
   const { errors } = form.formState
+  const mode = form.watch('budget_mode')
   const save = useMutation({
     mutationFn: ({ kind, ...payload }: CodingPlanSeatCreatePayload) =>
       seat
@@ -65,8 +66,8 @@ export function CodingPlanSeatDialog(props: {
             expected_version: seat.version,
           })
         : createCodingPlanSeat(subscriptionId, { ...payload, kind }),
-    onSuccess: () => {
-      invalidateCodingPlanGroupQueries(client)
+    onSuccess: (saved) => {
+      invalidateCodingPlanGroupQueries(client, saved)
       toast.success(seat ? t('Group updated') : t('Group created'))
       props.onClose()
     },
@@ -81,7 +82,7 @@ export function CodingPlanSeatDialog(props: {
   const onSubmit = form.handleSubmit(({ amount, ...values }) => {
     if (save.isPending) return
     let budget_quota = 0
-    if (values.budget_mode === 'soft') {
+    if (values.budget_mode !== 'shared') {
       budget_quota = displaySpec
         ? Math.round((Number(amount) / displaySpec.rate) * quotaPerUnit)
         : parseQuotaFromDollars(Number(amount))
@@ -158,14 +159,22 @@ export function CodingPlanSeatDialog(props: {
               </NativeSelect>
             </Field>
           )}
-          <Field>
+          <Field data-invalid={!!errors.note}>
             <FieldLabel htmlFor={`${formId}-note`}>{t('Note')}</FieldLabel>
             <Textarea
               id={`${formId}-note`}
               rows={2}
-              maxLength={255}
+              aria-invalid={!!errors.note}
+              aria-describedby={
+                errors.note ? `${formId}-note-error` : undefined
+              }
               {...form.register('note')}
             />
+            {errors.note && (
+              <FieldError id={`${formId}-note-error`}>
+                {t('Note must be 255 characters or fewer')}
+              </FieldError>
+            )}
           </Field>
           <Field>
             <FieldLabel htmlFor={`${formId}-mode`}>
@@ -181,12 +190,18 @@ export function CodingPlanSeatDialog(props: {
               <NativeSelectOption value='soft'>
                 {t('Set a reminder target')}
               </NativeSelectOption>
+              <NativeSelectOption value='enforced'>
+                {t('Enforced budget')}
+              </NativeSelectOption>
             </NativeSelect>
           </Field>
-          {form.watch('budget_mode') === 'soft' && (
+          {mode !== 'shared' && (
             <Field data-invalid={!!errors.amount}>
               <FieldLabel htmlFor={`${formId}-amount`}>
-                {t('Cycle budget target')} ({currency})
+                {mode === 'enforced'
+                  ? t('Enforced budget')
+                  : t('Cycle budget target')}{' '}
+                ({currency})
               </FieldLabel>
               <Input
                 type='number'
@@ -203,9 +218,13 @@ export function CodingPlanSeatDialog(props: {
             </Field>
           )}
           <p className='text-muted-foreground text-xs'>
-            {t(
-              'Targets are reminders only. All groups share one quota pool and calls are never blocked by a target.'
-            )}
+            {mode === 'enforced'
+              ? t(
+                  'New requests that would exceed the budget are rejected. Requests in progress are billed at actual usage and may temporarily exceed the budget.'
+                )
+              : t(
+                  'Targets are reminders only. All groups share one quota pool and calls are never blocked by a target.'
+                )}
           </p>
           {save.isError && seat && (
             <FieldError>

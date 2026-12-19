@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -57,6 +58,7 @@ func newCodingPlanGateError(code string, message string) *CodingPlanGateError {
 
 // CodingPlanAdmissionRequest 是一次 Coding 预扣准入的输入。
 type CodingPlanAdmissionRequest struct {
+	ModelName      string
 	RequestId      string
 	UserId         int
 	SubscriptionId int
@@ -862,13 +864,21 @@ func releaseCodingPlanGateState(subscriptionId int, requestId string) {
 //   - 订阅由调用方指定（令牌绑定），不再按 end_time asc 选用户任意活跃订阅；
 //   - 额度不足时返回稳定错误码 coding_monthly_quota_exhausted，而不是笼统的 insufficient。
 func PreConsumeCodingPlanSubscription(req CodingPlanAdmissionRequest) (*SubscriptionPreConsumeResult, error) {
+	return admitCodingPlan(req, false)
+}
+
+func AdmitFreeCodingPlanRequest(req CodingPlanAdmissionRequest) (*SubscriptionPreConsumeResult, error) {
+	return admitCodingPlan(req, true)
+}
+
+func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPreConsumeResult, error) {
 	if req.UserId <= 0 || req.SubscriptionId <= 0 {
 		return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 	}
 	if strings.TrimSpace(req.RequestId) == "" {
 		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "request id is empty")
 	}
-	if req.Amount <= 0 {
+	if (free && req.Amount != 0) || (!free && req.Amount <= 0) {
 		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "Coding Plan quota amount must be greater than 0")
 	}
 	if err := codingPlanGateRedisReady(); err != nil {
@@ -914,9 +924,11 @@ func PreConsumeCodingPlanSubscription(req CodingPlanAdmissionRequest) (*Subscrip
 	}
 	// 3) 短窗 / 长窗滚动窗口预留（时长取订阅快照，零值/脏值回落默认 5h / 7d）
 	shortSeconds, longSeconds := sub.CodingWindowSeconds()
-	if err := reserveCodingPlanWindows(sub.ID(), req.RequestId, req.Amount, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, shortSeconds, longSeconds); err != nil {
-		releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
-		return nil, err
+	if req.Amount > 0 {
+		if err := reserveCodingPlanWindows(sub.ID(), req.RequestId, req.Amount, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, shortSeconds, longSeconds); err != nil {
+			releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
+			return nil, err
+		}
 	}
 	// 4) 数据库月额度预扣 + reservation 记录
 	result, duplicate, err := preConsumeCodingPlanSubscriptionTx(req, now)
@@ -952,6 +964,9 @@ func codingPlanExistingPreConsumeResult(db *gorm.DB, record *SubscriptionPreCons
 	if query.RowsAffected > 0 && (reservation.UserId != req.UserId || reservation.UserSubscriptionId != req.SubscriptionId || reservation.TokenId != req.TokenId) {
 		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "request id is already bound to another Coding Plan token")
 	}
+	if (req.Amount == 0) != (record.PreConsumed == 0) {
+		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "Coding Plan request quota does not match the original admission")
+	}
 	if record.Status == "refunded" {
 		return nil, newCodingPlanGateError(codingplan.CodeInvalidQuota, "subscription pre-consume already refunded")
 	}
@@ -970,7 +985,7 @@ func codingPlanExistingPreConsumeResult(db *gorm.DB, record *SubscriptionPreCons
 }
 
 // 预扣事务提交即授权截点。订阅锁与停用/归档串行化，令牌和席位均用当前读，避免沿用旧快照。
-func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now int64) (int, error) {
+func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now int64, team bool) (int, error) {
 	if req.TokenId <= 0 {
 		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
@@ -992,6 +1007,9 @@ func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now in
 	default:
 		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
+	if !team && token.SeatId == 0 {
+		return 0, nil
+	}
 	if token.SeatId <= 0 {
 		return 0, newCodingPlanGateError(codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
 	}
@@ -999,7 +1017,19 @@ func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now in
 	if errors.Is(err, errInvalidCodingSeat) || (err == nil && seat.Status != CodingSeatActive) {
 		return 0, newCodingPlanGateError(codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
 	}
-	return token.SeatId, err
+	if err != nil {
+		return 0, err
+	}
+	if seat.BudgetMode == CodingSeatBudgetEnforced {
+		usage, err := lockCodingSeatUsage(tx, req.SubscriptionId, seat.Id)
+		if err != nil {
+			return 0, err
+		}
+		if req.Amount > seat.BudgetQuota-usage.SettledQuota-usage.ReservedQuota {
+			return 0, newCodingPlanGateError(codingplan.CodeSeatBudgetExhausted, "Coding Plan seat budget exhausted")
+		}
+	}
+	return token.SeatId, nil
 }
 
 // preConsumeCodingPlanSubscriptionTx 在数据库事务内完成月额度预扣并写入 reservation 记录。
@@ -1007,8 +1037,15 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 	result := &SubscriptionPreConsumeResult{}
 	duplicate := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		var sub UserSubscription
+		if err := lockForUpdate(tx).Where("id = ?", req.SubscriptionId).First(&sub).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
+			}
+			return err
+		}
 		var existing SubscriptionPreConsumeRecord
-		query := tx.Where("request_id = ?", req.RequestId).Limit(1).Find(&existing)
+		query := lockForUpdate(tx).Where("request_id = ?", req.RequestId).Limit(1).Find(&existing)
 		if query.Error != nil {
 			return query.Error
 		}
@@ -1019,23 +1056,16 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 			return err
 		}
 
-		var sub UserSubscription
-		if err := lockForUpdate(tx).Where("id = ?", req.SubscriptionId).First(&sub).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
-			}
-			return err
-		}
 		if sub.UserId != req.UserId || !sub.CodingEnabled {
 			return newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 		}
-		if sub.Status != "active" || sub.EndTime <= now {
+		if sub.Status != "active" || sub.EndTime <= max(now, common.GetTimestamp()) {
 			return newCodingPlanGateError(codingplan.CodeSubscriptionExpired, "Coding Plan subscription has expired")
 		}
 		var seatID int
-		if sub.CodingTeamSeats > 0 {
+		if sub.CodingTeamSeats > 0 || req.Amount == 0 {
 			var err error
-			seatID, err = codingPlanAdmissionSeat(tx, req, now)
+			seatID, err = codingPlanAdmissionSeat(tx, req, now, sub.CodingTeamSeats > 0)
 			if err != nil {
 				return err
 			}
@@ -1048,7 +1078,7 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 			return err
 		}
 		usedBefore := sub.AmountUsed
-		if sub.AmountTotal > 0 {
+		if req.Amount > 0 && sub.AmountTotal > 0 {
 			if sub.AmountTotal-usedBefore < req.Amount {
 				return newCodingPlanGateError(codingplan.CodeMonthlyQuotaExhausted, "Coding Plan monthly quota exhausted")
 			}
@@ -1064,7 +1094,9 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		if err := tx.Create(record).Error; err != nil {
 			return err
 		}
+		modelName := []rune(req.ModelName)
 		reservation := &CodingPlanReservation{
+			Revision: 1, ModelName: string(modelName[:min(128, len(modelName))]),
 			RequestId:          req.RequestId,
 			UserId:             req.UserId,
 			UserSubscriptionId: sub.Id,
@@ -1080,8 +1112,9 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		if err := tx.Create(reservation).Error; err != nil {
 			return err
 		}
-		newUsed := usedBefore + req.Amount
-		if err := tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).Update("amount_used", newUsed).Error; err != nil {
+		event := codingEvent(&sub, reservation, "reserve", "")
+		event.ReservedDelta = req.Amount
+		if err := postCodingUsage(tx, &sub, event); err != nil {
 			return err
 		}
 
@@ -1090,7 +1123,7 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		result.PreConsumed = req.Amount
 		result.AmountTotal = sub.AmountTotal
 		result.AmountUsedBefore = usedBefore
-		result.AmountUsedAfter = newUsed
+		result.AmountUsedAfter = sub.AmountUsed
 		return nil
 	})
 	if err != nil {
@@ -1109,187 +1142,139 @@ func TouchCodingPlanReservation(requestId string) error {
 		Update("updated_at", GetDBTimestamp()).Error
 }
 
-// ErrCodingPlanReservationRefunded indicates the pre-consumed quota was already returned.
-var ErrCodingPlanReservationRefunded = errors.New("Coding Plan reservation was refunded before settle")
-
-// SettleCodingPlanReservation 结算一次 Coding 预扣：把窗口占用调整到最终用量、更新 reservation 状态并释放并发租约。
-//
-// 本函数只处理 reservation 与 Redis 状态。已 settled 时只释放租约；
-// 已 refunded 时释放租约并返回 ErrCodingPlanReservationRefunded（每次调用都返回，由调用方按预扣额补偿月额度，
-// 补偿入账为幂等单次操作，依赖调用方结算成功标记，不在这里预先置 SettledAt）。
+// SettleCodingPlanReservation commits the net charge once. A late settlement keeps the refund history.
 func SettleCodingPlanReservation(requestId string, delta int64) error {
-	if strings.TrimSpace(requestId) == "" || DB == nil {
-		return nil
-	}
-	var subscriptionId int
-	var shortSeconds, longSeconds int64
-	adjustWindow := false
-	refundedBeforeSettle := false
+	var sub UserSubscription
+	var windowDelta int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		var reservation CodingPlanReservation
-		if err := lockForUpdate(tx).Where("request_id = ?", requestId).First(&reservation).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
+		var ref CodingPlanReservation
+		if err := tx.Select("user_subscription_id").Where("request_id = ?", requestId).First(&ref).Error; err != nil {
 			return err
 		}
-		subscriptionId = reservation.UserSubscriptionId
-		refundedBeforeSettle = reservation.Status == CodingReservationStatusRefunded
-		if reservation.Status != CodingReservationStatusReserved {
+		if err := lockForUpdate(tx).First(&sub, ref.UserSubscriptionId).Error; err != nil {
+			return err
+		}
+		var r CodingPlanReservation
+		if err := lockForUpdate(tx).Where("request_id = ? AND user_subscription_id = ?", requestId, sub.Id).First(&r).Error; err != nil {
+			return err
+		}
+		if r.Status == CodingReservationStatusSettled || r.SettledAt > 0 {
 			return nil
 		}
-		// 窗口计数器的过期清理需要窗口时长（秒）。
-		var sub UserSubscription
-		if err := tx.Where("id = ?", reservation.UserSubscriptionId).First(&sub).Error; err == nil {
-			shortSeconds, longSeconds = sub.CodingWindowSeconds()
+		if delta > 0 && r.ReservedQuota > math.MaxInt64-delta {
+			return errors.New("Coding Plan quota overflow")
 		}
-		settledQuota := reservation.ReservedQuota + delta
-		if settledQuota < 0 {
-			settledQuota = 0
+		r.SettledQuota = max(r.ReservedQuota+delta, 0)
+		r.SettledAt = common.GetTimestamp()
+		r.Revision++
+		kind := "settle"
+		switch r.Status {
+		case CodingReservationStatusRefunded:
+			kind = "late_settle"
+		case CodingReservationStatusReserved:
+			r.Status = CodingReservationStatusSettled
+			windowDelta = r.SettledQuota - r.ReservedQuota
+		default:
+			return errors.New("invalid Coding Plan reservation status")
 		}
-		now := common.GetTimestamp()
-		if err := tx.Model(&CodingPlanReservation{}).Where("id = ?", reservation.Id).Updates(map[string]any{
-			"status":        CodingReservationStatusSettled,
-			"settled_quota": settledQuota,
-			"settled_at":    now,
-			"updated_at":    now,
-		}).Error; err != nil {
+		if err := tx.Save(&r).Error; err != nil {
 			return err
 		}
-		adjustWindow = delta != 0
-		return nil
+		e := codingEvent(&sub, &r, kind, "")
+		if kind == "settle" {
+			e.ReservedDelta = -r.ReservedQuota
+		}
+		e.SettledDelta = r.SettledQuota
+		return postCodingUsage(tx, &sub, e)
 	})
 	if err != nil {
 		return err
 	}
-	shortSeconds, longSeconds = EffectiveCodingWindowSeconds(shortSeconds, longSeconds)
-	if subscriptionId > 0 && adjustWindow {
-		if err := adjustCodingPlanWindows(subscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000); err != nil {
-			// 窗口调整失败只记日志：数据库已结算，不能让结算接口返回失败触发重复退款路径。
-			common.SysLog(common.LogText("Coding Plan window settle adjust failed for request %s: %s", requestId, err.Error()))
-		}
+	short, long := EffectiveCodingWindowSeconds(sub.CodingWindowSeconds())
+	if err := adjustCodingPlanWindows(sub.Id, requestId, windowDelta, short*1000, long*1000); err != nil {
+		common.SysLog(common.LogText("Coding Plan window settle adjust failed for request %s: %s", requestId, err.Error()))
 	}
-	if subscriptionId > 0 {
-		if err := releaseCodingPlanConcurrency(subscriptionId, requestId); err != nil {
-			common.SysLog(common.LogText("Coding Plan concurrency release failed for request %s: %s", requestId, err.Error()))
-		}
-	}
-	if refundedBeforeSettle {
-		return ErrCodingPlanReservationRefunded
+	if err := releaseCodingPlanConcurrency(sub.Id, requestId); err != nil {
+		common.SysLog(common.LogText("Coding Plan concurrency release failed for request %s: %s", requestId, err.Error()))
 	}
 	return nil
 }
 
-// AdjustCodingPlanWindowUsage 在请求中途补扣（Reserve / ReserveBeforeSubmit）时同步放大 reservation 与窗口占用。
-//
-// 补扣成功时 delta 为正；回滚时 delta 为负。只调整仍处于 reserved 状态的记录。
-// 数据库行锁 + 条件更新防并发丢失更新；Redis 窗口调整失败时回滚数据库中的 reservation 并返回
-// coding_gate_unavailable，避免数据库与窗口占用分叉。
+// Positive adjustments reserve the Redis windows first. Negative adjustments release only after commit.
 func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
-	if strings.TrimSpace(requestId) == "" || delta == 0 || DB == nil {
+	if delta == 0 {
 		return nil
 	}
 	var prev CodingPlanReservation
-	var newReserved, new5h, newWeek int64
-	var prevRecordId int
-	var prevRecordPreConsumed, nextRecordPreConsumed int64
-	recordUpdated := false
-	var shortSeconds, longSeconds, limitShort, limitLong int64
-	updated := false
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		// 锁顺序与退款路径一致（先预扣记录后 reservation），避免与并发退款互锁。
-		var record SubscriptionPreConsumeRecord
-		recErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error
-		if recErr != nil && !errors.Is(recErr, gorm.ErrRecordNotFound) {
-			return recErr
-		}
-		var reservation CodingPlanReservation
-		if err := lockForUpdate(tx).Where("request_id = ?", requestId).First(&reservation).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			return err
-		}
-		if reservation.Status != CodingReservationStatusReserved {
-			return nil
-		}
-		prev = reservation
-		var sub UserSubscription
-		if err := tx.Where("id = ?", reservation.UserSubscriptionId).First(&sub).Error; err != nil {
-			return err
-		}
-		shortSeconds, longSeconds = sub.CodingWindowSeconds()
-		if delta > 0 {
-			limitShort, limitLong = sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota
-		}
-		newReserved = max(reservation.ReservedQuota+delta, 0)
-		new5h = max(reservation.Window5hReserved+delta, 0)
-		newWeek = max(reservation.WindowWeekReserved+delta, 0)
-		if err := tx.Model(&CodingPlanReservation{}).
-			Where("id = ? AND status = ?", reservation.Id, CodingReservationStatusReserved).
-			Updates(map[string]any{
-				"reserved_quota":       newReserved,
-				"window5h_reserved":    new5h,
-				"window_week_reserved": newWeek,
-				"updated_at":           common.GetTimestamp(),
-			}).Error; err != nil {
-			return err
-		}
-		if recErr == nil {
-			// 预扣记录同步到补扣后的完整预留：孤儿回收（SweepStaleCodingPlanReservations）
-			// 按 record.PreConsumed 回冲月额度，只改 reservation 会让崩溃后少退补扣的部分。
-			prevRecordId = record.Id
-			prevRecordPreConsumed = record.PreConsumed
-			nextRecordPreConsumed = max(record.PreConsumed+delta, 0)
-			if err := tx.Model(&SubscriptionPreConsumeRecord{}).
-				Where("id = ?", record.Id).
-				Update("pre_consumed", nextRecordPreConsumed).Error; err != nil {
-				return err
-			}
-			recordUpdated = true
-		}
-		updated = true
-		return nil
-	})
-	if err != nil || !updated {
+	if err := DB.Where("request_id = ?", requestId).First(&prev).Error; err != nil {
 		return err
 	}
-	var adjustErr error
+	if prev.Status != CodingReservationStatusReserved {
+		return errors.New("Coding Plan reservation is closed")
+	}
+	var sub UserSubscription
+	if err := DB.First(&sub, prev.UserSubscriptionId).Error; err != nil {
+		return err
+	}
+	short, long := EffectiveCodingWindowSeconds(sub.CodingWindowSeconds())
 	if delta > 0 {
-		// 正差额（补扣）先检查两窗上限，超限返回对应的 429 语义错误。
-		adjustErr = adjustCodingPlanWindowsChecked(prev.UserSubscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000, limitShort, limitLong)
-	} else {
-		adjustErr = adjustCodingPlanWindows(prev.UserSubscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000)
-	}
-	if adjustErr != nil {
-		// Redis 窗口调整失败/超限：按原值条件回滚数据库 reservation 与预扣记录，交给调用方处理。
-		rollbackErr := DB.Model(&CodingPlanReservation{}).
-			Where("id = ? AND status = ? AND reserved_quota = ? AND window5h_reserved = ? AND window_week_reserved = ?",
-				prev.Id, CodingReservationStatusReserved, newReserved, new5h, newWeek).
-			Updates(map[string]any{
-				"reserved_quota":       prev.ReservedQuota,
-				"window5h_reserved":    prev.Window5hReserved,
-				"window_week_reserved": prev.WindowWeekReserved,
-				"updated_at":           common.GetTimestamp(),
-			}).Error
-		if rollbackErr != nil {
-			common.SysLog(common.LogText("Coding Plan window adjust rollback failed for request %s: %s", requestId, rollbackErr.Error()))
+		if err := codingPlanGateRedisReady(); err != nil {
+			return err
 		}
-		if recordUpdated {
-			if recRollbackErr := DB.Model(&SubscriptionPreConsumeRecord{}).
-				Where("id = ? AND pre_consumed = ?", prevRecordId, nextRecordPreConsumed).
-				Update("pre_consumed", prevRecordPreConsumed).Error; recRollbackErr != nil {
-				common.SysLog(common.LogText("Coding Plan pre-consume record adjust rollback failed for request %s: %s", requestId, recRollbackErr.Error()))
+		var err error
+		if prev.ReservedQuota == 0 {
+			err = reserveCodingPlanWindows(sub.Id, requestId, delta, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, short, long)
+		} else {
+			err = adjustCodingPlanWindowsChecked(sub.Id, requestId, delta, short*1000, long*1000, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota)
+		}
+		if err != nil {
+			var gate *CodingPlanGateError
+			if errors.As(err, &gate) {
+				return gate
 			}
+			return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 		}
-		var gateErr *CodingPlanGateError
-		if errors.As(adjustErr, &gateErr) {
-			return gateErr
-		}
-		common.SysLog(common.LogText("Coding Plan window adjust failed for request %s: %s", requestId, adjustErr.Error()))
-		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
-	return nil
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var locked UserSubscription
+		if err := lockForUpdate(tx).First(&locked, sub.Id).Error; err != nil {
+			return err
+		}
+		var record SubscriptionPreConsumeRecord
+		if err := lockForUpdate(tx).Where("request_id = ? AND user_subscription_id = ?", requestId, sub.Id).First(&record).Error; err != nil {
+			return err
+		}
+		var r CodingPlanReservation
+		if err := lockForUpdate(tx).First(&r, prev.Id).Error; err != nil {
+			return err
+		}
+		if r.Status != CodingReservationStatusReserved || r.Revision != prev.Revision || record.Status == "refunded" || delta < -r.ReservedQuota {
+			return errors.New("Coding Plan reservation changed")
+		}
+		if delta > 0 && ((locked.AmountTotal > 0 && delta > locked.AmountTotal-locked.AmountUsed) || delta > math.MaxInt64-r.ReservedQuota) {
+			return newCodingPlanGateError(codingplan.CodeMonthlyQuotaExhausted, "Coding Plan monthly quota exhausted")
+		}
+		r.ReservedQuota += delta
+		r.Window5hReserved = r.ReservedQuota
+		r.WindowWeekReserved = r.ReservedQuota
+		r.Revision++
+		if err := tx.Save(&r).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&record).Update("pre_consumed", r.ReservedQuota).Error; err != nil {
+			return err
+		}
+		e := codingEvent(&locked, &r, "reserve_adjust", "")
+		e.ReservedDelta = delta
+		return postCodingUsage(tx, &locked, e)
+	})
+	if err != nil && delta > 0 {
+		adjustCodingPlanTaskWindowsWithRetry(sub.Id, requestId, -delta)
+	}
+	if err == nil && delta < 0 {
+		adjustCodingPlanTaskWindowsWithRetry(sub.Id, requestId, delta)
+	}
+	return err
 }
 
 // AdjustCodingPlanMonthlyUsed 记入 Coding 结算的实际用量差额（含孤儿退款补偿）。
@@ -1307,8 +1292,7 @@ func AdjustCodingPlanMonthlyUsed(subscriptionId int, delta int64) error {
 		if err := lockForUpdate(tx).Where("id = ?", subscriptionId).First(&sub).Error; err != nil {
 			return err
 		}
-		newUsed := max(sub.AmountUsed+delta, 0)
-		return tx.Model(&UserSubscription{}).Where("id = ?", subscriptionId).Update("amount_used", newUsed).Error
+		return correctCodingUsage(tx, &sub, delta)
 	})
 }
 
@@ -1328,77 +1312,75 @@ func refundCodingPlanSubscription(requestId string, eligible func(*CodingPlanRes
 	if strings.TrimSpace(requestId) == "" || DB == nil {
 		return false, nil
 	}
-	var subscriptionId int
-	hasReservation := false
+	var ref CodingPlanReservation
+	q := DB.Where("request_id = ?", requestId).Limit(1).Find(&ref)
+	if q.Error != nil {
+		return false, q.Error
+	}
+	if q.RowsAffected == 0 {
+		var rec SubscriptionPreConsumeRecord
+		q = DB.Where("request_id = ?", requestId).Limit(1).Find(&rec)
+		if q.Error != nil || q.RowsAffected == 0 || eligible != nil {
+			return false, q.Error
+		}
+		ref.UserSubscriptionId = rec.UserSubscriptionId
+	}
 	changed := false
-	skipped := false
+	release := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		var sub UserSubscription
+		if err := lockForUpdate(tx).First(&sub, ref.UserSubscriptionId).Error; err != nil {
+			return err
+		}
 		var record SubscriptionPreConsumeRecord
-		recErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error
-		if recErr != nil && !errors.Is(recErr, gorm.ErrRecordNotFound) {
-			return recErr
+		q := lockForUpdate(tx).Where("request_id = ? AND user_subscription_id = ?", requestId, sub.Id).Limit(1).Find(&record)
+		if q.Error != nil {
+			return q.Error
 		}
-		var reservation CodingPlanReservation
-		resErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&reservation).Error
-		if resErr != nil && !errors.Is(resErr, gorm.ErrRecordNotFound) {
-			return resErr
-		}
-		reservationFound := resErr == nil
-		if eligible != nil {
-			if !reservationFound || !eligible(&reservation) {
-				skipped = true
+		r := CodingPlanReservation{UserSubscriptionId: sub.Id, RequestId: requestId}
+		if ref.Id != 0 {
+			if err := lockForUpdate(tx).First(&r, ref.Id).Error; err != nil {
+				return err
+			}
+			if eligible != nil && !eligible(&r) {
 				return nil
 			}
-		}
-		if recErr == nil && record.Status != "refunded" {
-			if record.PreConsumed > 0 {
-				var sub UserSubscription
-				if err := lockForUpdate(tx).Where("id = ?", record.UserSubscriptionId).First(&sub).Error; err != nil {
-					return err
-				}
-				newUsed := sub.AmountUsed - record.PreConsumed
-				if newUsed < 0 {
-					newUsed = 0
-				}
-				if err := tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).Update("amount_used", newUsed).Error; err != nil {
-					return err
-				}
+			if r.Status == CodingReservationStatusRefunded {
+				release = true
+				return nil
 			}
-			record.Status = "refunded"
-			if err := tx.Save(&record).Error; err != nil {
-				return err
-			}
-			changed = true
-		}
-		if !reservationFound {
+		} else if record.Status == "refunded" {
 			return nil
 		}
-		hasReservation = true
-		subscriptionId = reservation.UserSubscriptionId
-		if reservation.Status != CodingReservationStatusRefunded {
-			if err := tx.Model(&CodingPlanReservation{}).Where("id = ?", reservation.Id).Updates(map[string]any{
-				"status":     CodingReservationStatusRefunded,
-				"updated_at": common.GetTimestamp(),
-			}).Error; err != nil {
+		r.Revision++
+		e := codingEvent(&sub, &r, "refund", "")
+		if r.Status == CodingReservationStatusSettled {
+			e.SettledDelta = -r.SettledQuota
+			r.SettledQuota = 0
+		} else if record.Id != 0 && record.Status != "refunded" {
+			e.ReservedDelta = -record.PreConsumed
+		} else {
+			e.ReservedDelta = -r.ReservedQuota
+		}
+		if record.Id != 0 {
+			if err := tx.Model(&record).Update("status", "refunded").Error; err != nil {
 				return err
 			}
-			changed = true
 		}
-		return nil
+		if r.Id != 0 {
+			r.Status = CodingReservationStatusRefunded
+			if err := tx.Save(&r).Error; err != nil {
+				return err
+			}
+		}
+		changed, release = true, true
+		return postCodingUsage(tx, &sub, e)
 	})
 	if err != nil {
 		return false, err
 	}
-	if skipped {
-		return false, nil
-	}
-	if hasReservation && subscriptionId > 0 {
-		if err := releaseCodingPlanWindows(subscriptionId, requestId); err != nil {
-			common.SysLog(common.LogText("Coding Plan window refund release failed for request %s: %s", requestId, err.Error()))
-		}
-		if err := releaseCodingPlanConcurrency(subscriptionId, requestId); err != nil {
-			common.SysLog(common.LogText("Coding Plan concurrency refund release failed for request %s: %s", requestId, err.Error()))
-		}
+	if release {
+		releaseCodingPlanGateState(ref.UserSubscriptionId, requestId)
 	}
 	return changed, nil
 }

@@ -540,13 +540,18 @@ export type CodingPlanInviteAdminRewards = {
   total: number
 }
 
+export type CodingPlanForbiddenCode =
+  | 'coding_scope_not_allowed'
+  | 'coding_seat_budget_exhausted'
+
 export type CodingPlanSeat = {
+  usage_available: boolean
   id: number
   user_subscription_id: number
   name: string
   kind: 'personal' | 'project' | 'service' | 'legacy'
   status: 'active' | 'suspended' | 'archived'
-  budget_mode: 'shared' | 'soft'
+  budget_mode: 'shared' | 'soft' | 'enforced'
   budget_quota: number
   note: string
   version: number
@@ -561,6 +566,7 @@ export type CodingPlanSeat = {
 }
 
 export type CodingPlanSeatListPayload = {
+  usage_available: boolean
   subscription_id: number
   plan_title: string
   team_enabled: boolean
@@ -611,6 +617,23 @@ export type CodingPlanScopedUsagePayload = Omit<
   subscription_id: number
   plan_title: string
   is_team: boolean
+  series_baseline_consumed: number
+  options?: {
+    models: string[]
+    seats: {
+      seat_id: number
+      seat_name: string
+      status: CodingPlanSeat['status']
+      kind: CodingPlanSeat['kind']
+    }[]
+    tokens: {
+      token_id: number
+      token_name: string
+      seat_id: number
+      seat_name: string
+      status: string
+    }[]
+  }
   range: 'cycle' | '7d' | '14d' | '30d'
   cycle: { start_time: number; end_time: number }
   coverage?: {
@@ -621,6 +644,7 @@ export type CodingPlanScopedUsagePayload = Omit<
   }
   filters: { seat_id: number; token_id: number; model: string }
   budget: {
+    gate_available: boolean
     amount_total: number
     amount_used: number
     remaining: number
@@ -643,6 +667,7 @@ export type CodingPlanScopedUsagePayload = Omit<
     pace_diff: number
   }
   seats: (CodingPlanUsageSummary & {
+    cycle_consumed: number
     seat_id: number
     seat_name: string
     seat_kind: CodingPlanSeat['kind']

@@ -34,7 +34,12 @@ import {
   formatLatency,
   formatUsageTime,
 } from '../lib/format'
-import { groupName } from '../lib/groups'
+import {
+  codingPlanErrorDescription,
+  groupBudgetLabel,
+  groupName,
+  tokenStatusLabelKey,
+} from '../lib/groups'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanScopedUsagePayload,
@@ -158,13 +163,26 @@ function SubscriptionUsage(props: {
     },
     onError: (error) => handleServerError(error, t('Failed to export usage')),
   })
-  const updateFilters = (next: Partial<Filters>) =>
-    setFilters((prev) => ({ ...prev, ...next }))
+  const data = usage.isError ? undefined : usage.data
+  const seats = data?.options?.seats ?? data?.seats ?? []
+  const tokens = data?.options?.tokens ?? data?.tokens ?? []
+  const models =
+    data?.options?.models ?? data?.models.map((row) => row.model) ?? []
+  const visibleTokens = seat_id
+    ? tokens.filter((row) => row.seat_id === seat_id)
+    : tokens
+  const updateFilters = (next: Partial<Filters>) => {
+    const updated = { ...filters, ...next }
+    if (updated.seat_id && updated.token_id) {
+      const match = tokens.find((row) => row.token_id === updated.token_id)
+      if (match?.seat_id !== updated.seat_id) updated.token_id = 0
+    }
+    setFilters(updated)
+  }
   const refresh = () => {
     void client.invalidateQueries({ queryKey: usageKey })
     void client.invalidateQueries({ queryKey: logsKey })
   }
-  const data = usage.data
   const empty = data && !hasUsage(data.summary) && !data.series.some(hasUsage)
   const filtered = !!(seat_id || token_id || model)
   const busy = usage.isFetching || logs.isFetching
@@ -251,6 +269,7 @@ function SubscriptionUsage(props: {
           <ErrorState
             className='min-h-0'
             title={t('Unable to load usage')}
+            description={codingPlanErrorDescription(usage.error, t)}
             onRetry={() => void usage.refetch()}
           />
         )}
@@ -272,14 +291,16 @@ function SubscriptionUsage(props: {
                 title={t('No metered usage in this range')}
               />
             ) : (
-              <>
-                <CodingPlanUsageChart data={data} />
-                <UsageBreakdown
-                  data={data}
-                  filters={filters}
-                  onFilter={updateFilters}
-                />
-              </>
+              <CodingPlanUsageChart data={data} />
+            )}
+            {(!empty ||
+              (data.is_team &&
+                data.seats.some((seat) => groupBudgetLabel(seat, t)))) && (
+              <UsageBreakdown
+                data={data}
+                filters={filters}
+                onFilter={updateFilters}
+              />
             )}
             <section className='cs-usage-card'>
               <div className='flex flex-wrap items-center gap-2'>
@@ -299,14 +320,16 @@ function SubscriptionUsage(props: {
                       {t('All groups')}
                     </NativeSelectOption>
                     {seat_id > 0 &&
-                      !data.seats.some((row) => row.seat_id === seat_id) && (
+                      !seats.some((row) => row.seat_id === seat_id) && (
                         <NativeSelectOption value={seat_id}>
                           #{seat_id}
                         </NativeSelectOption>
                       )}
-                    {data.seats.map((row) => (
+                    {seats.map((row) => (
                       <NativeSelectOption key={row.seat_id} value={row.seat_id}>
                         {groupName(row, t)}
+                        {'status' in row &&
+                          ` · ${t(tokenStatusLabelKey(row.status))}`}
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>
@@ -323,14 +346,18 @@ function SubscriptionUsage(props: {
                     {t('All keys')}
                   </NativeSelectOption>
                   {token_id > 0 &&
-                    !data.tokens.some((row) => row.token_id === token_id) && (
+                    !visibleTokens.some((row) => row.token_id === token_id) && (
                       <NativeSelectOption value={token_id}>
                         #{token_id}
                       </NativeSelectOption>
                     )}
-                  {data.tokens.map((row) => (
+                  {visibleTokens.map((row) => (
                     <NativeSelectOption key={row.token_id} value={row.token_id}>
-                      {row.token_name || `#${row.token_id}`}
+                      {row.token_name
+                        ? `${row.token_name} · #${row.token_id}`
+                        : `#${row.token_id}`}
+                      {row.seat_id > 0 && ` · ${groupName(row, t)}`}
+                      {row.status && ` · ${t(tokenStatusLabelKey(row.status))}`}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
@@ -343,20 +370,20 @@ function SubscriptionUsage(props: {
                   <NativeSelectOption value=''>
                     {t('All models')}
                   </NativeSelectOption>
-                  {model && !data.models.some((row) => row.model === model) && (
+                  {model && !models.includes(model) && (
                     <NativeSelectOption value={model}>
                       {model}
                     </NativeSelectOption>
                   )}
-                  {data.models.map((row) => (
-                    <NativeSelectOption key={row.model} value={row.model}>
-                      {row.model}
+                  {models.map((name) => (
+                    <NativeSelectOption key={name} value={name}>
+                      {name}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
               </div>
               {logs.isPending && <Skeleton className='h-40' />}
-              {logs.data && (
+              {logs.data && (!logs.isError || logs.isFetchNextPageError) && (
                 <RequestTable
                   team={data.is_team}
                   rows={logs.data.pages.flatMap((page) => page.rows)}
@@ -366,6 +393,7 @@ function SubscriptionUsage(props: {
                 <ErrorState
                   className='min-h-0'
                   title={t('Failed to load recent requests')}
+                  description={codingPlanErrorDescription(logs.error, t)}
                   onRetry={() =>
                     logs.isFetchNextPageError
                       ? void logs.fetchNextPage()
@@ -373,7 +401,7 @@ function SubscriptionUsage(props: {
                   }
                 />
               )}
-              {logs.hasNextPage && !logs.isFetchNextPageError && (
+              {logs.hasNextPage && !logs.isError && (
                 <Button
                   variant='outline'
                   className='cs-btn-ghost self-center'

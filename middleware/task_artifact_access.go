@@ -212,6 +212,12 @@ func TokenOrTaskArtifactAccessAuth(taskParam, artifactParam string) gin.HandlerF
 		}
 		defer release()
 
+		// APIDUO:coding-plan-scope:BEGIN
+		if !CodingPlanTaskRouteVisible(c, taskID) {
+			writeTaskArtifactAccessNotFound(c)
+			return
+		}
+		// APIDUO:coding-plan-scope:END
 		c.Set(TaskArtifactAccessContextKey, true)
 		c.Next()
 	}

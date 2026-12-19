@@ -10,6 +10,7 @@ import (
 
 // CodingPlanTokenContextKey marks a request authenticated by a Coding Plan token.
 const CodingPlanTokenContextKey = "coding_plan_token_id"
+const CodingPlanDelegatedKeyContextKey = "coding_plan_delegated_key"
 const CodingPlanSeatContextKey = "coding_plan_seat_id"
 
 // CodingPlanSubscriptionContextKey stores the subscription snapshot bound to the
@@ -74,4 +75,16 @@ func (log *Log) attributeCodingPlanRequest(c *gin.Context) {
 	if sub, ok := raw.(*UserSubscription); ok && sub != nil {
 		log.CodingSubscriptionId = sub.Id
 	}
+}
+
+func CodingPlanDelegatedTaskAccessAllowed(c *gin.Context, t *Task) bool {
+	return !c.GetBool(CodingPlanDelegatedKeyContextKey) || (t != nil && t.UserId == c.GetInt("id") && t.PrivateData.CodingSeatId > 0 && t.PrivateData.CodingSeatId == c.GetInt(CodingPlanSeatContextKey))
+}
+
+func GetScopedTask(c *gin.Context, userID int, taskID string) (*Task, bool, error) {
+	t, found, err := GetByTaskId(userID, taskID)
+	if found && !CodingPlanDelegatedTaskAccessAllowed(c, t) {
+		return nil, false, nil
+	}
+	return t, found, err
 }

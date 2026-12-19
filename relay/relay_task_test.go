@@ -24,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -1007,3 +1008,32 @@ export function extractUsage() { return {seconds:2}; }
 		})
 	}
 }
+
+// APIDUO:coding-plan-free:BEGIN
+func TestFreeModelCodingAdmission(t *testing.T) {
+	saved := ratio_setting.ModelPrice2JSONString()
+	prev := operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
+	previousRedis := common.RedisEnabled
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(saved))
+		operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = prev
+		common.RedisEnabled = previousRedis
+	})
+	common.RedisEnabled = false
+	operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"free-check":0}`))
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	info := &relaycommon.RelayInfo{UserId: 9, RequestId: "free-model", OriginModelName: "free-check", UsingGroup: "default"}
+	require.Nil(t, PrepareRequestBilling(c, info))
+	assert.True(t, info.PriceData.FreeModel)
+	assert.Nil(t, info.Billing)
+	c.Set(model.CodingPlanTokenContextKey, 8)
+	c.Set(model.CodingPlanSubscriptionContextKey, &model.UserSubscription{Id: 11})
+	err := PrepareRequestBilling(c, info)
+	require.NotNil(t, err)
+	assert.Equal(t, 503, err.StatusCode)
+	assert.Equal(t, kittypes.ErrorCode("coding_gate_unavailable"), err.GetErrorCode())
+}
+
+// APIDUO:coding-plan-free:END

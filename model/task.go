@@ -130,6 +130,10 @@ func (m Properties) Value() (driver.Value, error) {
 
 /* APIDUO:task-lifecycle:BEGIN */
 type TaskPrivateData struct {
+	// APIDUO:coding-plan-scope:BEGIN
+	CodingSeatId  int `json:"coding_seat_id,omitempty"`
+	CodingTokenId int `json:"coding_token_id,omitempty"`
+	// APIDUO:coding-plan-scope:END
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
@@ -351,7 +355,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.BillingChannelId == 0 && !p.RefundPending && !p.FundingRefunded && !p.TokenRefunded &&
 		p.MultiKeyFingerprint == "" && p.UpstreamKey == "" && p.CredentialAccount == "" &&
-		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
+		p.CodingSeatId == 0 && p.CodingTokenId == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
 		!p.ResultDiscarded && p.RequestPlugins == nil {
 		return nil, nil
@@ -756,7 +760,7 @@ func (t *Task) UpdateQuota() error {
 func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
 	var stored Task
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "user_id", "channel_id", "quota", "private_data").First(&stored, t.ID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
 		if stored.Quota == 0 {
@@ -794,12 +798,14 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 			if err := lockForUpdate(tx).First(&sub, task.PrivateData.SubscriptionId).Error; err != nil {
 				return err
 			}
-			sub.AmountUsed = max(0, sub.AmountUsed-int64(task.Quota))
-			if sub.AmountTotal > 0 && sub.AmountUsed > sub.AmountTotal {
-				return errors.New("subscription used exceeds total")
+			if sub.UserId != task.UserId {
+				return errors.New("task subscription owner mismatch")
 			}
-			if err := tx.Model(&sub).Select("amount_used", "updated_at").Updates(&sub).Error; err != nil {
-				return err
+			if !sub.CodingEnabled {
+				sub.AmountUsed = max(0, sub.AmountUsed-int64(task.Quota))
+				if err := tx.Model(&sub).Select("amount_used", "updated_at").Updates(&sub).Error; err != nil {
+					return err
+				}
 			}
 			/* APIDUO:coding-plan-task-refund:BEGIN */
 			// Coding 订阅的失败退款同步 reservation 的 settled_quota，窗口占用在事务提交后释放。

@@ -18,7 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import type { TFunction } from 'i18next'
-import { Users, KeyRound, ChartColumn, Archive } from 'lucide-react'
+import {
+  Users,
+  KeyRound,
+  ChartColumn,
+  Archive,
+  Gauge,
+  SlidersHorizontal,
+  Rocket,
+} from 'lucide-react'
 
 /** 旧目录未返回分组数时才按标题识别共享包。 */
 export function isTeamPackPlan(plan: {
@@ -33,12 +41,48 @@ export function isTeamPackPlan(plan: {
   return /^team/i.test(title) || title.includes('共享包')
 }
 
-export function teamPackFeatures(limit: number | undefined, t: TFunction) {
-  let description = t(
-    'Group keys by member, project or service—three keys per group.'
-  )
-  if (limit === 0) description = t('Group keys by member, project or service.')
-  else if (limit && limit !== 3) {
+export function teamPackFeatures(
+  plan: { coding_team_seats?: number; coding_seat_token_limit?: number },
+  t: TFunction
+) {
+  if (typeof plan.coding_team_seats !== 'number') {
+    return [
+      {
+        icon: Users,
+        title: t('Shared by the team'),
+        desc: t(
+          'Team members share one quota pool and draw from it as needed.'
+        ),
+      },
+      {
+        icon: Gauge,
+        title: t('Flexible usage'),
+        desc: t('No fixed seats to assign, so quota is never left idle.'),
+      },
+      {
+        icon: SlidersHorizontal,
+        title: t('Centralized management'),
+        desc: t(
+          'One owner buys once and manages quota, tokens and usage in one place.'
+        ),
+      },
+      {
+        icon: Rocket,
+        title: t('Quick onboarding'),
+        desc: t(
+          'Create team tokens right after purchase and connect your tools.'
+        ),
+      },
+    ]
+  }
+  if (!(plan.coding_team_seats > 0)) return []
+  const limit = plan.coding_seat_token_limit
+  let description = t('Group keys by member, project or service.')
+  if (limit === 3) {
+    description = t(
+      'Group keys by member, project or service—three keys per group.'
+    )
+  } else if (typeof limit === 'number' && limit > 0) {
     description = t(
       'Group keys by member, project or service. Keys per group: {{limit}}.',
       { limit }

@@ -44,7 +44,7 @@ func UserGetCodingPlanUsage(c *gin.Context) {
 
 	usage, err := model.GetCodingPlanUsage(c.Request.Context(), c.GetInt("id"), days, tzOffsetMinutes)
 	if err != nil {
-		common.ApiError(c, err)
+		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, usage)
