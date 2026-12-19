@@ -1128,12 +1128,19 @@ it('takes the draft off sale when Coding is disabled and saves only after confir
     coding_enabled: false,
     coding_team_seats: 0,
     coding_seat_token_limit: 0,
+    coding_seat_concurrency_limit: 0,
     coding_version: 'v2',
   })
   vi.mocked(updateCodingPlanAdmin).mockResolvedValue(saved)
   const client = renderSection(
     makePayload({
-      plans: [makePlan({ coding_team_seats: 4, coding_seat_token_limit: 3 })],
+      plans: [
+        makePlan({
+          coding_team_seats: 4,
+          coding_seat_token_limit: 3,
+          coding_seat_concurrency_limit: 2,
+        }),
+      ],
     })
   )
   await user.click(
@@ -1151,6 +1158,11 @@ it('takes the draft off sale when Coding is disabled and saves only after confir
       'Saving will clear the team group count and per-group key limit.'
     )
   ).toBeVisible()
+  expect(
+    screen.getByText(
+      'Saving will clear the default per-group concurrency limit.'
+    )
+  ).toBeVisible()
   expect(updateCodingPlanAdmin).not.toHaveBeenCalled()
   vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(
     makePayload({ plans: [saved] })
@@ -1165,6 +1177,7 @@ it('takes the draft off sale when Coding is disabled and saves only after confir
         coding_enabled: false,
         coding_team_seats: 0,
         coding_seat_token_limit: 0,
+        coding_seat_concurrency_limit: 0,
       })
     )
   )

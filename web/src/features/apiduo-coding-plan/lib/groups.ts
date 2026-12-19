@@ -8,22 +8,28 @@ import {
 
 import type { CodingPlanForbiddenCode, CodingPlanSeat } from '../types'
 
-const forbiddenMessages: Record<CodingPlanForbiddenCode, string> = {
+type GroupErrorCode =
+  | CodingPlanForbiddenCode
+  | 'coding_seat_concurrency_exhausted'
+
+const groupErrorMessages: Record<GroupErrorCode, string> = {
   coding_scope_not_allowed:
     'Coding Plan key is not allowed to access this resource',
   coding_seat_budget_exhausted: 'Coding Plan seat budget exhausted',
+  coding_seat_concurrency_exhausted:
+    'Coding Plan seat concurrency limit reached',
 }
 
 export function codingPlanErrorDescription(error: unknown, t: TFunction) {
   for (const source of getServerErrorSources(error)) {
     if (source[safeServerErrorMessage]) break
     if (source.message_key) return getServerMessage(source)
-    // 中继的 403 只有 error.code，message 可能附带请求 ID。
+    // 中继的 403/429 可能只有 error.code，message 可能附带请求 ID。
     if (
       typeof source.code === 'string' &&
-      Object.hasOwn(forbiddenMessages, source.code)
+      Object.hasOwn(groupErrorMessages, source.code)
     ) {
-      return t(forbiddenMessages[source.code as CodingPlanForbiddenCode])
+      return t(groupErrorMessages[source.code as GroupErrorCode])
     }
   }
   return undefined

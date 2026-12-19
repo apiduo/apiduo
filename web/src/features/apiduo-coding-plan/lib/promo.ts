@@ -43,6 +43,7 @@ type PlanOfferShape = {
   coding_token_limit: number
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_reset_limit: number
   coding_rpm_limit?: number
   coding_protocols: string[]
@@ -95,6 +96,8 @@ function sameBenefits<T extends PlanOfferShape>(a: T, b: T): boolean {
     a.coding_token_limit === b.coding_token_limit &&
     (a.coding_team_seats ?? 0) === (b.coding_team_seats ?? 0) &&
     (a.coding_seat_token_limit ?? 0) === (b.coding_seat_token_limit ?? 0) &&
+    (a.coding_seat_concurrency_limit ?? 0) ===
+      (b.coding_seat_concurrency_limit ?? 0) &&
     a.coding_reset_limit === b.coding_reset_limit &&
     (a.coding_rpm_limit ?? 0) === (b.coding_rpm_limit ?? 0) &&
     (a.duration_unit || 'month') === (b.duration_unit || 'month') &&

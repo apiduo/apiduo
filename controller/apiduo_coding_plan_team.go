@@ -113,10 +113,11 @@ func AdminEnableCodingPlanTeam(c *gin.Context) {
 		return
 	}
 	var req struct {
-		TeamSeats      int    `json:"coding_team_seats"`
-		SeatTokenLimit int    `json:"coding_seat_token_limit"`
-		TokenLimit     int    `json:"coding_token_limit"`
-		Reason         string `json:"reason"`
+		TeamSeats            int    `json:"coding_team_seats"`
+		SeatTokenLimit       int    `json:"coding_seat_token_limit"`
+		SeatConcurrencyLimit int    `json:"coding_seat_concurrency_limit"`
+		TokenLimit           int    `json:"coding_token_limit"`
+		Reason               string `json:"reason"`
 	}
 	if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil {
 		codingTeamInvalid(c, "Invalid parameters")
@@ -127,7 +128,7 @@ func AdminEnableCodingPlanTeam(c *gin.Context) {
 		codingTeamInvalid(c, "Enter a reason between 1 and 200 characters.")
 		return
 	}
-	change, err := codingPlanAudit(c, reason).EnableCodingPlanTeamTx(id, req.TeamSeats, req.SeatTokenLimit, req.TokenLimit)
+	change, err := codingPlanAudit(c, reason).EnableCodingPlanTeamTx(id, req.TeamSeats, req.SeatTokenLimit, req.TokenLimit, req.SeatConcurrencyLimit)
 	if err != nil {
 		codingPlanTokenError(c, err)
 		return

@@ -165,7 +165,7 @@ func TestCodingPlanSeatConcurrentLimits(t *testing.T) {
 			personal := newCodingPlanTestSubscription(t, 609, nil)
 			old, _, err := CreateCodingPlanToken(609, personal.Id, 0, "existing", 0, nil)
 			require.NoError(t, err)
-			change, err := EnableCodingPlanTeamTx(personal.Id, 3, 2, 5)
+			change, err := EnableCodingPlanTeamTx(personal.Id, 3, 2, 5, 0)
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, change.BoundTokens)
 			require.NoError(t, db.First(&personal, personal.Id).Error)
@@ -226,7 +226,7 @@ func TestCodingPlanSeatLogAttribution(t *testing.T) {
 	replay, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
 	assert.Equal(t, seat.Id, replay.CodingSeatId)
-	duplicate, ok, err := preConsumeCodingPlanSubscriptionTx(req, GetDBTimestamp())
+	duplicate, ok, err := preConsumeCodingPlanSubscriptionTx(req, GetDBTimestamp(), sub.codingPlanAdmissionLease(req))
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, seat.Id, duplicate.CodingSeatId)
@@ -267,7 +267,7 @@ func TestCodingPlanPersonalAdmissionSnapshot(t *testing.T) {
 	first, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
 	assert.Zero(t, first.CodingSeatId)
-	change, err := EnableCodingPlanTeamTx(sub.Id, 2, 2, 0)
+	change, err := EnableCodingPlanTeamTx(sub.Id, 2, 2, 0, 0)
 	require.NoError(t, err)
 	require.Positive(t, change.LegacySeatId)
 	replay, err := PreConsumeCodingPlanSubscription(req)
@@ -452,6 +452,9 @@ func TestCodingPlanSeatAdmissionRace(t *testing.T) {
 							observed = current.AmountUsed
 						}
 					default:
+						if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+							return
+						}
 						if _, ok := tx.Statement.Dest.(*CodingPlanSeat); ok {
 							close(locked)
 							<-resume

@@ -93,6 +93,7 @@ type SubscriptionFunding struct {
 	boundSubscriptionId int
 	tokenId             int
 	codingSeatId        int
+	codingSeatLease     bool
 	heartbeatStop       func()
 	/* APIDUO:coding-plan-admission:END */
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
@@ -124,6 +125,7 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 		}
 		s.subscriptionId = res.UserSubscriptionId
 		s.codingSeatId = res.CodingSeatId
+		s.codingSeatLease = res.CodingSeatConcurrencyLease
 		s.preConsumed = res.PreConsumed
 		s.startCodingPlanReservationHeartbeat()
 		s.AmountTotal = res.AmountTotal

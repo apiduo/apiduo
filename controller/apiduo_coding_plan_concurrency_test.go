@@ -143,13 +143,13 @@ func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
 	const base = "/api/apiduo/admin/coding/subscriptions/"
 	engine.POST(base+":id/team/enable", middleware.DisableCache(), middleware.AdminAuth(), AdminEnableCodingPlanTeam)
 	path := base + strconv.Itoa(sub.Id) + "/team/enable"
-	const body = `{"coding_team_seats":3,"coding_seat_token_limit":2,"coding_token_limit":6,"reason":"  capacity  "}`
+	const body = `{"coding_team_seats":3,"coding_seat_token_limit":2,"coding_seat_concurrency_limit":1,"coding_token_limit":6,"reason":"  capacity  "}`
 	resp := accessTokenRequest(engine, http.MethodPost, path, read, "", body)
 	require.Equal(t, http.StatusForbidden, resp.Code)
 	assert.Equal(t, "ACCESS_TOKEN_SCOPE_DENIED", decodeCodingPlanEnvelope(t, resp).Code)
 	for _, invalid := range []string{
 		strings.Replace(body, "capacity", "   ", 1), strings.Replace(body, "capacity", strings.Repeat("字", 201), 1),
-		strings.Replace(body, ":3", ":1", 1), strings.Replace(body, ":3", ":101", 1), strings.Replace(body, ":6", ":0", 1), strings.Replace(body, ":6", ":1", 1), strings.Replace(body, ":2", ":7", 1),
+		strings.Replace(body, ":3", ":1", 1), strings.Replace(body, ":3", ":101", 1), strings.Replace(body, ":6", ":0", 1), strings.Replace(body, ":6", ":1", 1), strings.Replace(body, ":2", ":7", 1), strings.Replace(body, ":1,", ":5,", 1),
 	} {
 		env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", invalid))
 		require.False(t, env.Success, invalid)
@@ -160,7 +160,7 @@ func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
 	var legacy model.CodingPlanSeat
 	require.NoError(t, model.DB.Where("user_subscription_id = ?", sub.Id).First(&legacy).Error)
 	assert.Equal(t, model.LegacyCodingSeatName, legacy.Name)
-	assert.JSONEq(t, fmt.Sprintf(`{"user_subscription_id":%d,"coding_team_seats":3,"coding_seat_token_limit":2,"coding_token_limit":6,"legacy_seat_id":%d,"bound_tokens":1}`, sub.Id, legacy.Id), string(env.Data))
+	assert.JSONEq(t, fmt.Sprintf(`{"user_subscription_id":%d,"coding_team_seats":3,"coding_seat_token_limit":2,"coding_seat_concurrency_limit":1,"coding_token_limit":6,"legacy_seat_id":%d,"bound_tokens":1}`, sub.Id, legacy.Id), string(env.Data))
 	require.NoError(t, model.DB.First(token, token.Id).Error)
 	assert.Equal(t, legacy.Id, token.SeatId)
 	env = decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", body))
@@ -177,7 +177,7 @@ func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
 	assert.JSONEq(t, `"capacity"`, string(reason))
 	data, err := common.Marshal(params["changed"])
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"coding_team_seats":{"before":0,"after":3},"coding_seat_token_limit":{"before":0,"after":2},"coding_token_limit":{"before":2,"after":6}}`, string(data))
+	assert.JSONEq(t, `{"coding_team_seats":{"before":0,"after":3},"coding_seat_token_limit":{"before":0,"after":2},"coding_seat_concurrency_limit":{"before":0,"after":1},"coding_token_limit":{"before":2,"after":6}}`, string(data))
 }
 
 func TestCodingPlanAuditOutboxRecovery(t *testing.T) {

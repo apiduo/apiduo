@@ -101,6 +101,7 @@ it('shows subscription totals, masked keys and read-only legacy and archived gro
   expect(screen.getByText('4 / 4')).toBeVisible()
   expect(screen.getByText('3')).toBeVisible()
   expect(screen.getByText('12')).toBeVisible()
+  expect(screen.queryByText(/Per-group concurrency limit/)).toBeNull()
   expect(screen.getByText('Legacy shared keys')).toBeVisible()
   expect(screen.getByText('Archived')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Create group' })).toBeDisabled()
@@ -137,6 +138,7 @@ it('rejects zero and submits a positive soft target as integer quota', async () 
       kind: 'service',
       budget_mode: 'soft',
       budget_quota: 1250000,
+      concurrency_limit: 0,
     })
   )
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -160,7 +162,71 @@ it('defaults to personal and sends zero quota for shared mode', async () => {
       kind: 'personal',
       budget_mode: 'shared',
       budget_quota: 0,
+      concurrency_limit: 0,
     })
+  )
+})
+
+it('shows the inherited limit and submits a valid numeric override only after correction', async () => {
+  const user = userEvent.setup()
+  vi.mocked(getCodingPlanSeats).mockResolvedValue({
+    ...seatList([makeSeat({ effective_concurrency_limit: 3 })]),
+    coding_seat_concurrency_limit: 3,
+  })
+  renderTeam([{ ...teamSubscription, coding_concurrency_limit: 1000 }])
+  expect(
+    await screen.findByText('Per-group concurrency limit: 3')
+  ).toBeVisible()
+  expect(screen.getByText('Concurrency 0 / 3')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Create group' }))
+  await user.type(screen.getByLabelText('Group name'), 'Build')
+  const limit = screen.getByRole('textbox', { name: 'Concurrency limit' })
+  expect(limit).toHaveValue('0')
+  expect(limit).toHaveAccessibleDescription(
+    /0 = inherit the subscription limit.*Inherited limit: 3/
+  )
+  const save = screen.getByRole('button', { name: 'Save' })
+  for (const value of ['-1', '1.5', '1001', '1e2', 'abc']) {
+    fireEvent.change(limit, { target: { value } })
+    await user.click(save)
+    await waitFor(() => expect(limit).toHaveFocus())
+    expect(limit).toHaveAttribute('aria-invalid', 'true')
+    expect(limit).toHaveAccessibleDescription(
+      /Concurrency limit must be an integer between 0 and 1000/
+    )
+    expect(createCodingPlanSeat).not.toHaveBeenCalled()
+  }
+  fireEvent.change(limit, { target: { value: ' 1000 ' } })
+  await user.click(save)
+  await waitFor(() =>
+    expect(createCodingPlanSeat).toHaveBeenCalledWith(
+      9,
+      expect.objectContaining({ concurrency_limit: 1000 })
+    )
+  )
+})
+
+it('restores inheritance by explicitly patching a cleared group limit to zero', async () => {
+  const user = userEvent.setup()
+  vi.mocked(getCodingPlanSeats).mockResolvedValue(
+    seatList([
+      makeSeat({ concurrency_limit: 2, effective_concurrency_limit: 2 }),
+    ])
+  )
+  vi.mocked(updateCodingPlanSeat).mockResolvedValue(makeSeat())
+  renderTeam()
+  await user.click(await screen.findByRole('button', { name: 'Edit' }))
+  const limit = screen.getByRole('textbox', { name: 'Concurrency limit' })
+  expect(limit).toHaveValue('2')
+  expect(limit).toHaveAccessibleDescription('0 = no separate limit')
+  await user.clear(limit)
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(updateCodingPlanSeat).toHaveBeenCalledWith(
+      9,
+      11,
+      expect.objectContaining({ concurrency_limit: 0, expected_version: 3 })
+    )
   )
 })
 
@@ -181,6 +247,9 @@ it('edits in the configured currency below usage, preserves version and reports 
   expect(input).toHaveValue(70)
   await user.clear(input)
   await user.type(input, '7')
+  const limit = screen.getByLabelText('Concurrency limit')
+  await user.clear(limit)
+  await user.type(limit, '3')
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText(/close and reopen/)
   expect(updateCodingPlanSeat).toHaveBeenCalledWith(9, 11, {
@@ -188,6 +257,7 @@ it('edits in the configured currency below usage, preserves version and reports 
     note: '',
     budget_mode: 'soft',
     budget_quota: 500000,
+    concurrency_limit: 3,
     expected_version: 3,
   })
 })
@@ -274,6 +344,58 @@ it.each([
     expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled()
   }
 )
+
+it('distinguishes an effective group limit from no separate limit', async () => {
+  vi.mocked(getCodingPlanSeats).mockResolvedValue(
+    seatList([
+      makeSeat({
+        concurrency_limit: 5,
+        effective_concurrency_limit: 5,
+        active_concurrency: 2,
+      }),
+      makeSeat({ id: 12, name: 'Backend' }),
+    ])
+  )
+  renderTeam([{ ...teamSubscription, coding_concurrency_limit: 8 }])
+  expect(await screen.findByText('Concurrency 2 / 5')).toBeVisible()
+  expect(screen.getByText('Concurrency · No separate limit')).toBeVisible()
+})
+
+it.each([
+  [false, true],
+  [true, false],
+])(
+  'hides unavailable concurrency without hiding budget usage for list=%s and seat=%s',
+  async (list, seat) => {
+    vi.mocked(getCodingPlanSeats).mockResolvedValue({
+      ...seatList([
+        makeSeat({
+          effective_concurrency_limit: 3,
+          concurrency_available: seat,
+        }),
+      ]),
+      coding_seat_concurrency_limit: 3,
+      concurrency_available: list,
+    })
+    renderTeam()
+    expect(await screen.findByText('Concurrency · Unavailable')).toBeVisible()
+    expect(screen.queryByText('Concurrency 0 / 3')).toBeNull()
+    expect(screen.getByRole('progressbar')).toBeVisible()
+  }
+)
+
+it('translates a 429 relay error that only provides a group concurrency code', async () => {
+  vi.mocked(getCodingPlanSeats).mockRejectedValueOnce({
+    response: {
+      status: 429,
+      data: { error: { code: 'coding_seat_concurrency_exhausted' } },
+    },
+  })
+  renderTeam()
+  expect(
+    await screen.findByText('Coding Plan seat concurrency limit reached')
+  ).toBeVisible()
+})
 
 it('retries a failed group query without displaying an empty group list', async () => {
   vi.mocked(getCodingPlanSeats).mockRejectedValueOnce({
@@ -379,6 +501,7 @@ it('validates group names and notes by Unicode code point before creating an enf
       kind: 'personal',
       budget_mode: 'enforced',
       budget_quota: 500000,
+      concurrency_limit: 0,
     })
   )
 })

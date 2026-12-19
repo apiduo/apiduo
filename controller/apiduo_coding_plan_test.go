@@ -752,8 +752,8 @@ func TestUserListCodingPlansFiltersAndRespectsSwitch(t *testing.T) {
 		CodingConcurrencyLimit: 4,
 		CodingTokenLimit:       4,
 		CodingTeamSeats:        3,
-		CodingSeatTokenLimit:   2,
-		CodingVersion:          "v-internal",
+		CodingSeatTokenLimit:   2, CodingSeatConcurrencyLimit: 1,
+		CodingVersion: "v-internal",
 	}
 	require.NoError(t, model.DB.Create(visible).Error)
 	disabled := &model.SubscriptionPlan{
@@ -806,6 +806,7 @@ func TestUserListCodingPlansFiltersAndRespectsSwitch(t *testing.T) {
 		assert.Equal(t, 4, view.CodingTokenLimit)
 		assert.Equal(t, 3, view.CodingTeamSeats)
 		assert.Equal(t, 2, view.CodingSeatTokenLimit)
+		assert.Equal(t, 1, view.CodingSeatConcurrencyLimit)
 		assert.NotContains(t, string(envelope.Data), "coding_version", "用户侧不暴露运营内部字段")
 	})
 
@@ -858,8 +859,8 @@ func TestUserGetCodingPlanStatusReturnsActiveSnapshot(t *testing.T) {
 		CodingConcurrencyLimit: 4,
 		CodingTokenLimit:       4,
 		CodingTeamSeats:        3,
-		CodingSeatTokenLimit:   2,
-		CodingVersion:          "v-snapshot",
+		CodingSeatTokenLimit:   2, CodingSeatConcurrencyLimit: 1,
+		CodingVersion: "v-snapshot",
 	}
 	require.NoError(t, model.DB.Create(active).Error)
 	// 更晚到期的生效订阅：状态接口应展示先被扣减的那条（最早到期）。
@@ -906,6 +907,7 @@ func TestUserGetCodingPlanStatusReturnsActiveSnapshot(t *testing.T) {
 		assert.Equal(t, 4, payload.Current.CodingTokenLimit)
 		assert.Equal(t, 3, payload.Current.CodingTeamSeats)
 		assert.Equal(t, 2, payload.Current.CodingSeatTokenLimit)
+		assert.Equal(t, 1, payload.Current.CodingSeatConcurrencyLimit)
 		assert.Equal(t, "v-snapshot", payload.Current.CodingVersion)
 	})
 
@@ -2079,6 +2081,7 @@ func TestCodingPlanTeamFieldsPartialUpdate(t *testing.T) {
 	body := validCodingPlanBody()
 	body["coding_team_seats"] = 3
 	body["coding_seat_token_limit"] = 2
+	body["coding_seat_concurrency_limit"] = 1
 	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "POST", "/plans", body))
 	require.True(t, env.Success, env.Message)
 	var plan CodingPlanAdminView
@@ -2087,20 +2090,23 @@ func TestCodingPlanTeamFieldsPartialUpdate(t *testing.T) {
 	assert.True(t, plan.CodingEnabled)
 	assert.Equal(t, 3, plan.CodingTeamSeats)
 	assert.Equal(t, 2, plan.CodingSeatTokenLimit)
+	assert.Equal(t, 1, plan.CodingSeatConcurrencyLimit)
 	path := "/plans/" + strconv.Itoa(plan.Id)
-	for _, req := range []map[string]any{body, {"coding_team_seats": nil}, {"coding_seat_token_limit": nil}, {"title": "renamed"}} {
+	for _, req := range []map[string]any{body, {"coding_team_seats": nil}, {"coding_seat_token_limit": nil}, {"coding_seat_concurrency_limit": nil}, {"title": "renamed"}} {
 		env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, req))
 		require.True(t, env.Success, env.Message)
 		var view CodingPlanAdminView
 		require.NoError(t, common.Unmarshal(env.Data, &view))
 		assert.Equal(t, 3, view.CodingTeamSeats)
 		assert.Equal(t, 2, view.CodingSeatTokenLimit)
+		assert.Equal(t, 1, view.CodingSeatConcurrencyLimit)
 	}
 	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, map[string]any{"coding_enabled": false}))
 	require.False(t, env.Success)
-	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, map[string]any{"coding_team_seats": 0, "coding_seat_token_limit": 0}))
+	env = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", path, map[string]any{"coding_team_seats": 0, "coding_seat_token_limit": 0, "coding_seat_concurrency_limit": 0}))
 	require.True(t, env.Success, env.Message)
 	stored := reloadCodingPlan(t, plan.Id)
 	assert.Zero(t, stored.CodingTeamSeats)
 	assert.Zero(t, stored.CodingSeatTokenLimit)
+	assert.Zero(t, stored.CodingSeatConcurrencyLimit)
 }

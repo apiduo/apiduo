@@ -1439,6 +1439,27 @@
     "Unsupported Coding Plan token status": "Неподдерживаемый статус токена Coding Plan",
     "unsupported coding protocol": "Неподдерживаемый протокол программирования",
     "Usage data is temporarily unavailable": "Данные об использовании временно недоступны",
-    "View data table": "Показать таблицу данных"
+    "View data table": "Показать таблицу данных",
+    "0 = inherit the subscription limit": "0 = использовать лимит группы из подписки",
+    "0 = no separate limit": "0 = без отдельного лимита",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "Лимит параллельных запросов на группу в Coding Plan не может превышать лимит подписки",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "Лимит параллельных запросов на группу в Coding Plan должен быть от 0 до 1000",
+    "Coding Plan seat concurrency limit reached": "Достигнут лимит параллельных запросов для этой группы Coding Plan",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "Для настройки лимита параллельных запросов на группу нужен тариф Coding Plan",
+    "Coding Plan seat concurrency limit requires team seats": "Чтобы задать лимит параллельных запросов на группу в Coding Plan, включите группы команды",
+    "Concurrency · No separate limit": "Параллельные запросы · Без отдельного лимита",
+    "Concurrency · Unavailable": "Параллельные запросы · Данные недоступны",
+    "Concurrency {{active}} / {{limit}}": "Параллельные запросы {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "Лимит параллельных запросов должен быть целым числом от 0 до 1000",
+    "Gate status unavailable": "Статус контроля лимитов недоступен",
+    "Inherited limit: {{limit}}": "Унаследованный лимит: {{limit}}",
+    "Last successful reading {{time}}": "Последнее успешное считывание: {{time}}",
+    "Per-group concurrency limit: {{limit}}": "Лимит параллельных запросов на группу по умолчанию: {{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "При сохранении будет сброшен лимит параллельных запросов на группу по умолчанию.",
+    "Base multiplier": "Базовый множитель",
+    "Could not load model prices.": "Не удалось загрузить цены моделей.",
+    "Effective multiplier": "Итоговый множитель",
+    "Lowest available price per model": "Минимальная доступная цена для каждой модели",
+    "Refresh failed. Showing saved prices.": "Не удалось обновить цены. Показаны предыдущие значения."
   }
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
@@ -97,6 +98,22 @@ func codingPlanWindowLongUsedKey(subscriptionId int) string {
 
 func codingPlanConcurrencyKey(subscriptionId int) string {
 	return fmt.Sprintf("concurrency:v1:subscription:%d", subscriptionId)
+}
+
+func codingPlanSeatConcurrencyKey(subscriptionId, seatID int) string {
+	return fmt.Sprintf("concurrency:v1:subscription:%d:seat:%d", subscriptionId, seatID)
+}
+
+func codingPlanGateHoldKey(subscriptionId int) string {
+	return fmt.Sprintf("coding:v1:gate:hold:%d", subscriptionId)
+}
+
+func codingPlanConcurrencyKeys(subscriptionId, seatID int) []string {
+	keys := []string{codingPlanConcurrencyKey(subscriptionId)}
+	if seatID > 0 {
+		keys = append(keys, codingPlanSeatConcurrencyKey(subscriptionId, seatID))
+	}
+	return keys
 }
 
 // 订阅级每分钟请求频控（滑动 60 秒窗口）。成员为 requestId，score 为到达时间（毫秒）。
@@ -242,19 +259,13 @@ refreshWindowTTL()
 return 'OK'
 `
 
-// codingPlanAdjustWindowsScript 按结算差额调整两个窗口里该请求的占用。
-//
-// 结算只修正原 reservation 的用量，不改变归窗（设计稿 §8.19）。
-// 两个窗口独立判断成员是否仍存在：短窗比长窗短，长请求执行期间它的短窗成员
-// 可能已被滚出（或被 reset 清掉），但长窗成员仍在；此前只在短窗 hash 存在时
-// 才调整并把两个窗口写成同一个值，会让有效的长窗永久停留在预扣值直到滚出，
-// 且会无视两窗口先前的差异。现在各窗口按各自的当前值加减差额。
-// 预扣占用降到 0 及以下时把成员从对应窗口移除，释放窗口额度。
-// 两个窗口都不存在（MISSING）时返回 'MISSING'。
-// KEYS 布局同预留脚本，ARGV[1]=requestId, ARGV[2]=delta, 其余参数保留未用。
+// ARGV[5]=absolute 时按绝对目标调整两窗，缺失或已滚出的成员不会复活。
+// 保留历史 AdjustCodingPlanTaskWindows 的差额模式。
 const codingPlanAdjustWindowsScript = `
 local delta = tonumber(ARGV[2])
-if delta == 0 then
+local absolute = ARGV[5] == 'absolute'
+if absolute and redis.call('EXISTS', KEYS[7]) == 1 then return redis.error_reply('REBUILDING') end
+if not absolute and delta == 0 then
   return 'OK'
 end
 local time = redis.call('TIME')
@@ -286,16 +297,18 @@ local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
     return false
   end
   local used = loadUsed(hashKey, usedKey)
+  redis.call('PEXPIRE', zsetKey, windowMs * 2)
+  redis.call('PEXPIRE', hashKey, windowMs * 2)
   local currentN = tonumber(current) or 0
   if tonumber(score) <= now - windowMs then
     used = used - currentN
     if used < 0 then used = 0 end
-    redis.call('SET', usedKey, used)
+    redis.call('SET', usedKey, used, 'PX', windowMs * 2)
     redis.call('ZREM', zsetKey, ARGV[1])
     redis.call('HDEL', hashKey, ARGV[1])
     return false
   end
-  local nextAmount = currentN + delta
+  local nextAmount = absolute and delta or (currentN + delta)
   if nextAmount <= 0 then
     used = used - currentN
     if used < 0 then used = 0 end
@@ -305,7 +318,7 @@ local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
     used = used + (nextAmount - currentN)
     redis.call('HSET', hashKey, ARGV[1], string.format('%d', nextAmount))
   end
-  redis.call('SET', usedKey, used)
+  redis.call('SET', usedKey, math.max(0, used), 'PX', windowMs * 2)
   return true
 end
 local touchedShort = adjustWindow(KEYS[1], KEYS[2], KEYS[5], shortWindowMs)
@@ -436,7 +449,9 @@ local function release(zsetKey, hashKey, usedKey)
     if used < 0 then
       used = 0
     end
+    local ttl = redis.call('PTTL', hashKey)
     redis.call('SET', usedKey, used)
+    if ttl >= 0 then redis.call('PEXPIRE', usedKey, math.max(1, ttl)) end
   end
   redis.call('ZREM', zsetKey, ARGV[1])
   redis.call('HDEL', hashKey, ARGV[1])
@@ -446,47 +461,47 @@ release(KEYS[3], KEYS[4], KEYS[6])
 return 'OK'
 `
 
-// codingPlanAcquireConcurrencyScript 申请订阅级并发租约。
-//
-// KEYS: 订阅并发 zset；ARGV: requestId, limit, leaseMs。时间取 Redis TIME。
-// 同一个 requestId 重复申请视为幂等成功（续租）。
-// 返回: OK / CONCURRENCY_EXCEEDED
+// 已准入的请求可以在降限后续租，缺失的席位成员仅在有空位时补入。
 const codingPlanAcquireConcurrencyScript = `
+if redis.call('EXISTS', KEYS[3]) == 1 then return 'REBUILDING' end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local id, lease, seatLimit = ARGV[1], tonumber(ARGV[3]), tonumber(ARGV[4])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-local leaseTtl = tonumber(ARGV[3]) * 4
-if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
-  redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[1])
-  redis.call('PEXPIRE', KEYS[1], leaseTtl)
-  return 'OK'
-end
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+if seatLimit > 0 then redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now) end
+local held = redis.call('ZSCORE', KEYS[1], id)
+if not held and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
   return 'CONCURRENCY_EXCEEDED'
 end
-redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[1])
-redis.call('PEXPIRE', KEYS[1], leaseTtl)
+local addSeat = seatLimit > 0 and (redis.call('ZCARD', KEYS[2]) < seatLimit or
+  (held and redis.call('ZSCORE', KEYS[2], id)))
+if not held and seatLimit > 0 and not addSeat then return 'SEAT_CONCURRENCY_EXCEEDED' end
+redis.call('ZADD', KEYS[1], now + lease, id)
+redis.call('PEXPIRE', KEYS[1], lease * 4)
+if addSeat then
+  redis.call('ZADD', KEYS[2], now + lease, id)
+  redis.call('PEXPIRE', KEYS[2], lease * 4)
+end
 return 'OK'
 `
 
 const codingPlanReleaseConcurrencyScript = `
-redis.call('ZREM', KEYS[1], ARGV[1])
+for _, key in ipairs(KEYS) do redis.call('ZREM', key, ARGV[1]) end
 return 'OK'
 `
 
-// codingPlanRenewConcurrencyScript 续租已持有的并发租约：成员不存在时不复活（返回 MISSING），
-// 避免与结算/退款并发时把刚释放的槽位又占回去。
-//
-// KEYS: 订阅并发 zset；ARGV: requestId, leaseMs。时间取 Redis TIME。
 const codingPlanRenewConcurrencyScript = `
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
-  return 'MISSING'
+local lease = tonumber(ARGV[2])
+for i, key in ipairs(KEYS) do
+  if not redis.call('ZSCORE', key, ARGV[1]) then
+    if i == 1 then return 'MISSING' end
+    return 'PARTIAL'
+  end
+  redis.call('ZADD', key, now + lease, ARGV[1])
+  redis.call('PEXPIRE', key, lease * 4)
 end
-local leaseMs = tonumber(ARGV[2])
-redis.call('ZADD', KEYS[1], now + leaseMs, ARGV[1])
-redis.call('PEXPIRE', KEYS[1], leaseMs * 4)
 return 'OK'
 `
 
@@ -582,6 +597,14 @@ func codingPlanWindowDeadlineAt(scoreMs int64, windowMs int64) int64 {
 	return (scoreMs + windowMs + 999) / 1000
 }
 
+var codingPlanGateSamples sync.Map
+
+func CodingPlanGateLastSampledAt(subscriptionId int) int64 {
+	value, _ := codingPlanGateSamples.Load(subscriptionId)
+	ts, _ := value.(int64)
+	return ts
+}
+
 // GetCodingPlanGateUsage reads live gate usage without pruning or modifying Redis.
 //
 // shortWindowSeconds/longWindowSeconds 传订阅快照的窗口时长；0 或非法组合回落默认 5h/7d。
@@ -620,6 +643,7 @@ func GetCodingPlanGateUsage(subscriptionId int, shortWindowSeconds int64, longWi
 		LongWindowReleaseAt:  codingPlanWindowDeadlineAt(nums[6], longSeconds*1000),
 		LongWindowResetAt:    codingPlanWindowDeadlineAt(nums[7], longSeconds*1000),
 	}
+	codingPlanGateSamples.Store(subscriptionId, common.GetTimestamp())
 	return usage, nil
 }
 
@@ -648,11 +672,20 @@ func codingPlanWindowAllKeys(subscriptionId int) []string {
 	)
 }
 
-func acquireCodingPlanConcurrency(subscriptionId int, requestId string, limit int) error {
+func acquireCodingPlanConcurrency(subscriptionId, seatID int, requestId string, limit, seatLimit int) error {
+	if err := codingPlanGateRedisReady(); err != nil {
+		return err
+	}
+	var seatKey string
+	if seatID > 0 && seatLimit > 0 {
+		seatKey = codingPlanSeatConcurrencyKey(subscriptionId, seatID)
+	} else {
+		seatLimit = 0
+	}
 	out, err := common.RDB.Eval(context.Background(),
 		codingPlanAcquireConcurrencyScript,
-		[]string{codingPlanConcurrencyKey(subscriptionId)},
-		requestId, limit, codingPlanConcurrencyLeaseMillis,
+		[]string{codingPlanConcurrencyKey(subscriptionId), seatKey, codingPlanGateHoldKey(subscriptionId)},
+		requestId, limit, codingPlanConcurrencyLeaseMillis, seatLimit,
 	).Result()
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan concurrency gate failed for subscription %d: %s", subscriptionId, err.Error()))
@@ -662,6 +695,8 @@ func acquireCodingPlanConcurrency(subscriptionId int, requestId string, limit in
 	switch result {
 	case "OK":
 		return nil
+	case "SEAT_CONCURRENCY_EXCEEDED":
+		return newCodingPlanGateError(codingplan.CodeSeatConcurrencyExhausted, "Coding Plan seat concurrency limit reached")
 	case "CONCURRENCY_EXCEEDED":
 		return newCodingPlanGateError(codingplan.CodeConcurrencyExhausted, "Coding Plan concurrency limit reached")
 	default:
@@ -669,11 +704,11 @@ func acquireCodingPlanConcurrency(subscriptionId int, requestId string, limit in
 	}
 }
 
-// RenewCodingPlanConcurrencyLease 为执行中的长请求续租订阅级并发租约。
+// RenewCodingPlanConcurrencyLease 为执行中的长请求续租订阅和席位并发租约。
 //
 // 并发租约默认 15 分钟，执行期心跳按租约的 1/3 间隔续租；仅当成员仍存在时才续，
-// 已释放/已过期返回 false（不会重新占槽）。Redis 不可用时返回错误。
-func RenewCodingPlanConcurrencyLease(subscriptionId int, requestId string) (bool, error) {
+// 已释放或席位租约缺失时返回 false（不会重新占槽）。Redis 不可用时返回错误。
+func RenewCodingPlanConcurrencyLease(subscriptionId, seatID int, requestId string) (bool, error) {
 	if subscriptionId <= 0 || strings.TrimSpace(requestId) == "" {
 		return false, nil
 	}
@@ -682,7 +717,7 @@ func RenewCodingPlanConcurrencyLease(subscriptionId int, requestId string) (bool
 	}
 	out, err := common.RDB.Eval(context.Background(),
 		codingPlanRenewConcurrencyScript,
-		[]string{codingPlanConcurrencyKey(subscriptionId)},
+		codingPlanConcurrencyKeys(subscriptionId, seatID),
 		requestId, codingPlanConcurrencyLeaseMillis,
 	).Result()
 	if err != nil {
@@ -691,20 +726,20 @@ func RenewCodingPlanConcurrencyLease(subscriptionId int, requestId string) (bool
 	switch result, _ := out.(string); result {
 	case "OK":
 		return true, nil
-	case "MISSING":
+	case "MISSING", "PARTIAL":
 		return false, nil
 	default:
 		return false, errors.New("unexpected Coding Plan concurrency renew response")
 	}
 }
 
-func releaseCodingPlanConcurrency(subscriptionId int, requestId string) error {
-	if !common.RedisEnabled || common.RDB == nil {
-		return nil
+func releaseCodingPlanConcurrency(subscriptionId, seatID int, requestId string) error {
+	if err := codingPlanGateRedisReady(); err != nil {
+		return err
 	}
 	return common.RDB.Eval(context.Background(),
 		codingPlanReleaseConcurrencyScript,
-		[]string{codingPlanConcurrencyKey(subscriptionId)},
+		codingPlanConcurrencyKeys(subscriptionId, seatID),
 		requestId,
 	).Err()
 }
@@ -744,8 +779,8 @@ func acquireCodingPlanRPM(subscriptionId int, requestId string, limit int) error
 }
 
 func releaseCodingPlanRPM(subscriptionId int, requestId string) error {
-	if !common.RedisEnabled || common.RDB == nil {
-		return nil
+	if err := codingPlanGateRedisReady(); err != nil {
+		return err
 	}
 	return common.RDB.Eval(context.Background(),
 		codingPlanReleaseRPMScript,
@@ -754,13 +789,16 @@ func releaseCodingPlanRPM(subscriptionId int, requestId string) error {
 	).Err()
 }
 
-// releaseCodingPlanFailedAdmission 回滚一次未能完成预扣的准入占用：频控计数、滚动窗口与并发租约。
-// 三者都用 ZREM/HDEL 对不存在成员做幂等清理，因此可以统一调用，不必区分失败发生在哪一步。
-func releaseCodingPlanFailedAdmission(subscriptionId int, requestId string) {
-	if err := releaseCodingPlanRPM(subscriptionId, requestId); err != nil {
-		common.SysLog(common.LogText("Coding Plan rate limit release failed for request %s: %s", requestId, err.Error()))
+func releaseCodingPlanFailedAdmission(subscriptionId, seatID int, requestId string) {
+	err := errors.Join(releaseCodingPlanRPM(subscriptionId, requestId), releaseCodingPlanGateState(subscriptionId, seatID, requestId))
+	if err == nil {
+		return
 	}
-	releaseCodingPlanGateState(subscriptionId, requestId)
+	common.SysLog(common.LogText("Coding Plan admission cleanup pending for request %s: %s", requestId, err.Error()))
+	event := CodingPlanGateCompensation{EventKey: "release:" + requestId, UserSubscriptionId: subscriptionId, SeatId: seatID, RequestId: requestId, Kind: gateReleaseAll}
+	if err := EnqueueCodingPlanGateCompensation(DB, &event); err != nil {
+		common.SysLog(common.LogText("Coding Plan admission cleanup enqueue failed for request %s: %s", requestId, err.Error()))
+	}
 }
 
 func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64, limitShort int64, limitLong int64, shortWindowSeconds int64, longWindowSeconds int64) error {
@@ -790,8 +828,8 @@ func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64
 }
 
 func releaseCodingPlanWindows(subscriptionId int, requestId string) error {
-	if !common.RedisEnabled || common.RDB == nil {
-		return nil
+	if err := codingPlanGateRedisReady(); err != nil {
+		return err
 	}
 	return common.RDB.Eval(context.Background(),
 		codingPlanReleaseWindowsScript,
@@ -847,14 +885,8 @@ func clearCodingPlanWindows(subscriptionId int) error {
 	return nil
 }
 
-// releaseCodingPlanGateState 释放一次预扣已占用的并发与窗口状态（best-effort）。
-func releaseCodingPlanGateState(subscriptionId int, requestId string) {
-	if err := releaseCodingPlanWindows(subscriptionId, requestId); err != nil {
-		common.SysLog(common.LogText("Coding Plan window release failed for request %s: %s", requestId, err.Error()))
-	}
-	if err := releaseCodingPlanConcurrency(subscriptionId, requestId); err != nil {
-		common.SysLog(common.LogText("Coding Plan concurrency release failed for request %s: %s", requestId, err.Error()))
-	}
+func releaseCodingPlanGateState(subscriptionId, seatID int, requestId string) error {
+	return errors.Join(releaseCodingPlanWindows(subscriptionId, requestId), releaseCodingPlanConcurrency(subscriptionId, seatID, requestId))
 }
 
 // PreConsumeCodingPlanSubscription 是 Coding 令牌请求的唯一预扣入口：
@@ -892,7 +924,16 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 		return nil, query.Error
 	}
 	if query.RowsAffected > 0 {
-		return codingPlanExistingPreConsumeResult(DB, &existing, req)
+		result, err := codingPlanExistingPreConsumeResult(DB, &existing, req)
+		if err != nil {
+			return nil, err
+		}
+		var replaySub UserSubscription
+		if err := DB.First(&replaySub, result.UserSubscriptionId).Error; err == nil {
+			replayLease := replaySub.codingPlanAdmissionLease(req)
+			result.CodingSeatConcurrencyLease = replayLease.seatID > 0 && replayLease.seatLimit > 0
+		}
+		return result, nil
 	}
 
 	var sub UserSubscription
@@ -917,23 +958,23 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 	if err := acquireCodingPlanRPM(sub.ID(), req.RequestId, sub.CodingRPMLimit); err != nil {
 		return nil, err
 	}
-	// 2) 订阅级并发租约
-	if err := acquireCodingPlanConcurrency(sub.ID(), req.RequestId, sub.CodingConcurrencyLimit); err != nil {
-		releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
+	lease := sub.codingPlanAdmissionLease(req)
+	if err := acquireCodingPlanConcurrency(sub.ID(), lease.seatID, req.RequestId, sub.CodingConcurrencyLimit, lease.seatLimit); err != nil {
+		releaseCodingPlanFailedAdmission(sub.ID(), lease.seatID, req.RequestId)
 		return nil, err
 	}
 	// 3) 短窗 / 长窗滚动窗口预留（时长取订阅快照，零值/脏值回落默认 5h / 7d）
 	shortSeconds, longSeconds := sub.CodingWindowSeconds()
 	if req.Amount > 0 {
 		if err := reserveCodingPlanWindows(sub.ID(), req.RequestId, req.Amount, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, shortSeconds, longSeconds); err != nil {
-			releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
+			releaseCodingPlanFailedAdmission(sub.ID(), lease.seatID, req.RequestId)
 			return nil, err
 		}
 	}
 	// 4) 数据库月额度预扣 + reservation 记录
-	result, duplicate, err := preConsumeCodingPlanSubscriptionTx(req, now)
+	result, duplicate, err := preConsumeCodingPlanSubscriptionTx(req, now, lease)
 	if err != nil {
-		releaseCodingPlanFailedAdmission(sub.ID(), req.RequestId)
+		releaseCodingPlanFailedAdmission(sub.ID(), lease.seatID, req.RequestId)
 		return nil, err
 	}
 	if duplicate {
@@ -941,6 +982,28 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 		return result, nil
 	}
 	return result, nil
+}
+
+type codingPlanAdmissionLease struct {
+	seatID, seatLimit       int
+	concurrency, generation int
+}
+
+// 预读不加锁，真正准入时在订阅、席位锁内核对实际使用的并发限制。
+func (sub *UserSubscription) codingPlanAdmissionLease(req CodingPlanAdmissionRequest) codingPlanAdmissionLease {
+	lease := codingPlanAdmissionLease{concurrency: sub.CodingConcurrencyLimit, generation: sub.CodingWindowGeneration}
+	if sub.CodingTeamSeats <= 0 {
+		return lease
+	}
+	var token CodingPlanToken
+	if err := DB.Select("seat_id").Where("id = ? AND user_id = ? AND user_subscription_id = ?", req.TokenId, req.UserId, sub.Id).First(&token).Error; err != nil || token.SeatId <= 0 {
+		return lease
+	}
+	var seat CodingPlanSeat
+	if err := DB.Select("id", "kind", "concurrency_limit").Where("id = ? AND user_subscription_id = ?", token.SeatId, sub.Id).First(&seat).Error; err == nil {
+		lease.seatID, lease.seatLimit = seat.Id, seat.effectiveConcurrencyLimit(sub)
+	}
+	return lease
 }
 
 // ID 为 UserSubscription 当前 Id 的访问器（gorm 模型字段名为 Id）。
@@ -985,7 +1048,7 @@ func codingPlanExistingPreConsumeResult(db *gorm.DB, record *SubscriptionPreCons
 }
 
 // 预扣事务提交即授权截点。订阅锁与停用/归档串行化，令牌和席位均用当前读，避免沿用旧快照。
-func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now int64, team bool) (int, error) {
+func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now int64, sub *UserSubscription, lease codingPlanAdmissionLease) (int, error) {
 	if req.TokenId <= 0 {
 		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
@@ -1007,7 +1070,7 @@ func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now in
 	default:
 		return 0, newCodingPlanGateError(codingplan.CodeTokenInvalid, "Invalid Coding Plan token")
 	}
-	if !team && token.SeatId == 0 {
+	if sub.CodingTeamSeats == 0 && token.SeatId == 0 {
 		return 0, nil
 	}
 	if token.SeatId <= 0 {
@@ -1019,6 +1082,9 @@ func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now in
 	}
 	if err != nil {
 		return 0, err
+	}
+	if limit := seat.effectiveConcurrencyLimit(sub); limit > 0 && (lease.seatID != seat.Id || lease.seatLimit == 0 || lease.seatLimit > limit) {
+		return 0, newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
 	if seat.BudgetMode == CodingSeatBudgetEnforced {
 		usage, err := lockCodingSeatUsage(tx, req.SubscriptionId, seat.Id)
@@ -1033,7 +1099,7 @@ func codingPlanAdmissionSeat(tx *gorm.DB, req CodingPlanAdmissionRequest, now in
 }
 
 // preConsumeCodingPlanSubscriptionTx 在数据库事务内完成月额度预扣并写入 reservation 记录。
-func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int64) (*SubscriptionPreConsumeResult, bool, error) {
+func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int64, lease codingPlanAdmissionLease) (*SubscriptionPreConsumeResult, bool, error) {
 	result := &SubscriptionPreConsumeResult{}
 	duplicate := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -1052,6 +1118,9 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		if query.RowsAffected > 0 {
 			var err error
 			result, err = codingPlanExistingPreConsumeResult(tx, &existing, req)
+			if err == nil {
+				result.CodingSeatConcurrencyLease = lease.seatID > 0 && lease.seatLimit > 0
+			}
 			duplicate = true
 			return err
 		}
@@ -1062,10 +1131,13 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		if sub.Status != "active" || sub.EndTime <= max(now, common.GetTimestamp()) {
 			return newCodingPlanGateError(codingplan.CodeSubscriptionExpired, "Coding Plan subscription has expired")
 		}
+		if sub.CodingWindowGeneration != lease.generation || sub.CodingConcurrencyLimit < lease.concurrency {
+			return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+		}
 		var seatID int
 		if sub.CodingTeamSeats > 0 || req.Amount == 0 {
 			var err error
-			seatID, err = codingPlanAdmissionSeat(tx, req, now, sub.CodingTeamSeats > 0)
+			seatID, err = codingPlanAdmissionSeat(tx, req, now, &sub, lease)
 			if err != nil {
 				return err
 			}
@@ -1096,7 +1168,8 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 		}
 		modelName := []rune(req.ModelName)
 		reservation := &CodingPlanReservation{
-			Revision: 1, ModelName: string(modelName[:min(128, len(modelName))]),
+			WindowGeneration: sub.CodingWindowGeneration,
+			Revision:         1, ModelName: string(modelName[:min(128, len(modelName))]),
 			RequestId:          req.RequestId,
 			UserId:             req.UserId,
 			UserSubscriptionId: sub.Id,
@@ -1120,6 +1193,7 @@ func preConsumeCodingPlanSubscriptionTx(req CodingPlanAdmissionRequest, now int6
 
 		result.UserSubscriptionId = sub.Id
 		result.CodingSeatId = reservation.SeatId
+		result.CodingSeatConcurrencyLease = lease.seatID > 0 && lease.seatLimit > 0
 		result.PreConsumed = req.Amount
 		result.AmountTotal = sub.AmountTotal
 		result.AmountUsedBefore = usedBefore
@@ -1145,7 +1219,7 @@ func TouchCodingPlanReservation(requestId string) error {
 // SettleCodingPlanReservation commits the net charge once. A late settlement keeps the refund history.
 func SettleCodingPlanReservation(requestId string, delta int64) error {
 	var sub UserSubscription
-	var windowDelta int64
+	var events codingGateEvents
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var ref CodingPlanReservation
 		if err := tx.Select("user_subscription_id").Where("request_id = ?", requestId).First(&ref).Error; err != nil {
@@ -1173,7 +1247,14 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 			kind = "late_settle"
 		case CodingReservationStatusReserved:
 			r.Status = CodingReservationStatusSettled
-			windowDelta = r.SettledQuota - r.ReservedQuota
+			if delta != 0 {
+				if err := events.enqueue(tx, &r, gateSetWindow, "settle:"+requestId, r.SettledQuota); err != nil {
+					return err
+				}
+			}
+			if err := events.enqueue(tx, &r, gateReleaseConcurrency, "settle_release:"+requestId, 0); err != nil {
+				return err
+			}
 		default:
 			return errors.New("invalid Coding Plan reservation status")
 		}
@@ -1190,13 +1271,7 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 	if err != nil {
 		return err
 	}
-	short, long := EffectiveCodingWindowSeconds(sub.CodingWindowSeconds())
-	if err := adjustCodingPlanWindows(sub.Id, requestId, windowDelta, short*1000, long*1000); err != nil {
-		common.SysLog(common.LogText("Coding Plan window settle adjust failed for request %s: %s", requestId, err.Error()))
-	}
-	if err := releaseCodingPlanConcurrency(sub.Id, requestId); err != nil {
-		common.SysLog(common.LogText("Coding Plan concurrency release failed for request %s: %s", requestId, err.Error()))
-	}
+	events.apply()
 	return nil
 }
 
@@ -1222,7 +1297,7 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 			return err
 		}
 		var err error
-		if prev.ReservedQuota == 0 {
+		if prev.ReservedQuota == 0 && prev.WindowGeneration == sub.CodingWindowGeneration {
 			err = reserveCodingPlanWindows(sub.Id, requestId, delta, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, short, long)
 		} else {
 			err = adjustCodingPlanWindowsChecked(sub.Id, requestId, delta, short*1000, long*1000, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota)
@@ -1235,6 +1310,7 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 			return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 		}
 	}
+	var events codingGateEvents
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var locked UserSubscription
 		if err := lockForUpdate(tx).First(&locked, sub.Id).Error; err != nil {
@@ -1266,13 +1342,28 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 		}
 		e := codingEvent(&locked, &r, "reserve_adjust", "")
 		e.ReservedDelta = delta
-		return postCodingUsage(tx, &locked, e)
+		if err := postCodingUsage(tx, &locked, e); err != nil {
+			return err
+		}
+		return events.enqueue(tx, &r, gateSetWindow, fmt.Sprintf("reserve_adjust:%s:%d", requestId, r.Revision), r.ReservedQuota)
 	})
-	if err != nil && delta > 0 {
-		adjustCodingPlanTaskWindowsWithRetry(sub.Id, requestId, -delta)
-	}
-	if err == nil && delta < 0 {
-		adjustCodingPlanTaskWindowsWithRetry(sub.Id, requestId, delta)
+	if err == nil {
+		events.apply()
+	} else if delta > 0 {
+		var rollback codingGateEvents
+		key := fmt.Sprintf("reserve_adjust_rollback:%s:%d", requestId, prev.Revision)
+		// 同一 revision 可能多次通过 Redis 预调但在月额度校验失败。
+		enqueueErr := DB.Transaction(func(tx *gorm.DB) error {
+			if err := rollback.enqueue(tx, &prev, gateSetWindow, key, prev.ReservedQuota); err != nil {
+				return err
+			}
+			return tx.Model(&CodingPlanGateCompensation{}).Where("event_key = ? AND resolved_at > 0", rollback[0]).Update("resolved_at", 0).Error
+		})
+		if enqueueErr != nil {
+			common.SysLog(common.LogText("Coding Plan window rollback enqueue failed for request %s: %s", requestId, enqueueErr.Error()))
+		} else {
+			rollback.apply()
+		}
 	}
 	return err
 }
@@ -1297,7 +1388,7 @@ func AdjustCodingPlanMonthlyUsed(subscriptionId int, delta int64) error {
 }
 
 // RefundCodingPlanSubscription 退还一次 Coding 预扣：月额度回冲 + 幂等记录置 refunded +
-// reservation 置 refunded + 释放窗口与并发（全部在一个数据库事务内完成，Redis 释放为提交后 best-effort）。
+// reservation 置 refunded + 释放窗口与并发（全部在一个数据库事务内完成，提交后应用 Redis 补偿）。
 //
 // 不直接复用上游 RefundSubscriptionPreConsume：它在一个事务里再调用会另开事务的
 // PostConsumeUserSubscriptionDelta，单连接 SQLite 下会自锁，且锁序不一致。
@@ -1326,7 +1417,7 @@ func refundCodingPlanSubscription(requestId string, eligible func(*CodingPlanRes
 		ref.UserSubscriptionId = rec.UserSubscriptionId
 	}
 	changed := false
-	release := false
+	var events codingGateEvents
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := lockForUpdate(tx).First(&sub, ref.UserSubscriptionId).Error; err != nil {
@@ -1346,7 +1437,7 @@ func refundCodingPlanSubscription(requestId string, eligible func(*CodingPlanRes
 				return nil
 			}
 			if r.Status == CodingReservationStatusRefunded {
-				release = true
+				events = append(events, "release:"+requestId)
 				return nil
 			}
 		} else if record.Status == "refunded" {
@@ -1373,15 +1464,16 @@ func refundCodingPlanSubscription(requestId string, eligible func(*CodingPlanRes
 				return err
 			}
 		}
-		changed, release = true, true
-		return postCodingUsage(tx, &sub, e)
+		changed = true
+		if err := postCodingUsage(tx, &sub, e); err != nil {
+			return err
+		}
+		return events.enqueue(tx, &r, gateReleaseAll, "release:"+requestId, 0)
 	})
 	if err != nil {
 		return false, err
 	}
-	if release {
-		releaseCodingPlanGateState(ref.UserSubscriptionId, requestId)
-	}
+	events.apply()
 	return changed, nil
 }
 

@@ -34,6 +34,7 @@ type CodingPlanUsageCycle struct {
 }
 
 type CodingPlanUsageBudget struct {
+	GateSampledAt            int64   `json:"gate_sampled_at"`
 	GateAvailable            bool    `json:"gate_available"`
 	AmountTotal              int64   `json:"amount_total"`
 	AmountUsed               int64   `json:"amount_used"`
@@ -144,8 +145,8 @@ func codingUsageBudget(sub *UserSubscription, now int64) CodingPlanUsageBudget {
 		gate = CodingPlanGateUsage{}
 	}
 	b := CodingPlanUsageBudget{
-		GateAvailable: gateErr == nil,
-		AmountTotal:   sub.AmountTotal, AmountUsed: sub.AmountUsed, Remaining: max(sub.AmountTotal-sub.AmountUsed, 0),
+		GateAvailable: gateErr == nil, GateSampledAt: CodingPlanGateLastSampledAt(sub.Id),
+		AmountTotal: sub.AmountTotal, AmountUsed: sub.AmountUsed, Remaining: max(sub.AmountTotal-sub.AmountUsed, 0),
 		Window5hUsed: gate.Window5hUsed, WindowWeekUsed: gate.WindowWeekUsed,
 		CodingWindow5hQuota: sub.CodingWindow5hQuota, CodingWindowWeekQuota: sub.CodingWindowWeekQuota,
 		CodingWindowShortSeconds: short, CodingWindowLongSeconds: long,

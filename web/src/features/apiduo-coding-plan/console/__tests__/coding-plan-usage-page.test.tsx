@@ -10,6 +10,7 @@ import {
   getCodingPlanSubscriptionUsage,
   getCodingPlanSubscriptionUsageLogs,
 } from '../../api'
+import { formatUsageTime } from '../../lib/format'
 import type { CodingPlanScopedUsagePayload } from '../../types'
 import { CodingPlanUsagePage } from '../coding-plan-usage-page'
 import { makeSubscription, teamSubscription } from './group-fixtures'
@@ -615,7 +616,12 @@ it('hides stale zero data on failed usage and log refreshes and allows independe
 
 it('distinguishes unavailable gate readings from actual zeroes without hiding subscription quota', async () => {
   const user = userEvent.setup()
-  const budget = { ...usage.budget, window_week_used: 0, concurrency_active: 0 }
+  const budget = {
+    ...usage.budget,
+    window_week_used: 0,
+    concurrency_active: 0,
+    gate_sampled_at: 1700003600,
+  }
   vi.mocked(getCodingPlanSubscriptionUsage)
     .mockResolvedValueOnce({
       ...usage,
@@ -624,6 +630,11 @@ it('distinguishes unavailable gate readings from actual zeroes without hiding su
     .mockResolvedValueOnce({ ...usage, budget })
   renderUsage()
   expect(await screen.findAllByText(/Temporarily unavailable/)).toHaveLength(3)
+  expect(
+    screen.getByText(
+      `Gate status unavailable · Last successful reading ${formatUsageTime(budget.gate_sampled_at)}`
+    )
+  ).toBeVisible()
   expect(screen.getByText(/Remaining/)).toHaveTextContent(
     formatQuota(budget.remaining)
   )
@@ -631,7 +642,24 @@ it('distinguishes unavailable gate readings from actual zeroes without hiding su
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(/Concurrency limit.*0.*4/)).toBeVisible()
   expect(screen.queryByText(/Temporarily unavailable/)).toBeNull()
+  expect(
+    screen.queryByText(/Gate status unavailable|Last successful reading/)
+  ).toBeNull()
 })
+
+it.each([0, undefined])(
+  'shows only the gate warning without a successful sample (%s)',
+  async (gate_sampled_at) => {
+    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
+      ...usage,
+      budget: { ...usage.budget, gate_available: false, gate_sampled_at },
+    })
+    renderUsage()
+    expect(await screen.findByText('Gate status unavailable')).toBeVisible()
+    expect(screen.queryByText(/Last successful reading/)).toBeNull()
+    expect(screen.queryByText(/Concurrency limit.*2.*4/)).toBeNull()
+  }
+)
 
 it('retains whole-cycle warnings for an empty selection and updates them after a refund', async () => {
   const user = userEvent.setup()

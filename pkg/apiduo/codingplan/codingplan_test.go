@@ -84,6 +84,24 @@ func validConfig() Config {
 	}
 }
 
+func TestCodingPlanSeatConcurrencyConfig(t *testing.T) {
+	cfg := validConfig()
+	cfg.SeatConcurrencyLimit = 1
+	assert.EqualError(t, Validate(cfg), "Coding Plan seat concurrency limit requires team seats")
+	cfg.Enabled = false
+	assert.EqualError(t, Validate(cfg), "Team limits require a Coding Plan")
+	cfg.Enabled = true
+	cfg.TeamSeats = 2
+	for _, limit := range []int{-1, 1001} {
+		cfg.SeatConcurrencyLimit = limit
+		assert.EqualError(t, Validate(cfg), "Coding Plan seat concurrency limit must be between 0 and 1000")
+	}
+	cfg.SeatConcurrencyLimit = 5
+	assert.EqualError(t, Validate(cfg), "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit")
+	cfg.SeatConcurrencyLimit = 4
+	require.NoError(t, Validate(cfg))
+}
+
 func TestValidateConfig(t *testing.T) {
 	require.NoError(t, Validate(validConfig()))
 
@@ -219,8 +237,8 @@ func TestErrorSemantics(t *testing.T) {
 	for code, wantRetryAfter := range map[string]int{
 		Code5hWindowExhausted:    60,
 		CodeWeekWindowExhausted:  300,
-		CodeConcurrencyExhausted: 5,
-		CodeRateLimited:          10,
+		CodeConcurrencyExhausted: 5, CodeSeatConcurrencyExhausted: 5,
+		CodeRateLimited: 10,
 	} {
 		semantics, ok := ErrorSemanticsOf(code)
 		require.True(t, ok, code)

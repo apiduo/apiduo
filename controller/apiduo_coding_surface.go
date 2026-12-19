@@ -15,30 +15,31 @@ import (
 // 不含购买计数、支付产品号、可用支付方式等运营/用户态信息；开关关闭或支付合规未确认时
 // 列表为空，落地页据此显示不可售空态。
 type CodingPlanLandingView struct {
-	Id                       int      `json:"id"`
-	Title                    string   `json:"title"`
-	Subtitle                 string   `json:"subtitle"`
-	PriceAmount              float64  `json:"price_amount"`
-	Currency                 string   `json:"currency"`
-	TotalAmount              int64    `json:"total_amount"`
-	SortOrder                int      `json:"sort_order"`
-	CodingProtocols          []string `json:"coding_protocols"`
-	CodingModelPrefixes      []string `json:"coding_model_prefixes"`
-	CodingModels             []string `json:"coding_models"`
-	CodingExtraModels        []string `json:"coding_extra_models"`
-	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
-	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
-	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
-	CodingWindowLongSeconds  int64    `json:"coding_window_long_seconds"`
-	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
-	CodingTokenLimit         int      `json:"coding_token_limit"`
-	CodingTeamSeats          int      `json:"coding_team_seats"`
-	CodingSeatTokenLimit     int      `json:"coding_seat_token_limit"`
-	CodingRPMLimit           int      `json:"coding_rpm_limit"`
-	CodingResetLimit         int      `json:"coding_reset_limit"`
-	DurationUnit             string   `json:"duration_unit"`
-	DurationValue            int      `json:"duration_value"`
-	CustomSeconds            int64    `json:"custom_seconds"`
+	Id                         int      `json:"id"`
+	Title                      string   `json:"title"`
+	Subtitle                   string   `json:"subtitle"`
+	PriceAmount                float64  `json:"price_amount"`
+	Currency                   string   `json:"currency"`
+	TotalAmount                int64    `json:"total_amount"`
+	SortOrder                  int      `json:"sort_order"`
+	CodingProtocols            []string `json:"coding_protocols"`
+	CodingModelPrefixes        []string `json:"coding_model_prefixes"`
+	CodingModels               []string `json:"coding_models"`
+	CodingExtraModels          []string `json:"coding_extra_models"`
+	CodingWindow5hQuota        int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota      int64    `json:"coding_window_week_quota"`
+	CodingWindowShortSeconds   int64    `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds    int64    `json:"coding_window_long_seconds"`
+	CodingConcurrencyLimit     int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit           int      `json:"coding_token_limit"`
+	CodingTeamSeats            int      `json:"coding_team_seats"`
+	CodingSeatTokenLimit       int      `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit int      `json:"coding_seat_concurrency_limit"`
+	CodingRPMLimit             int      `json:"coding_rpm_limit"`
+	CodingResetLimit           int      `json:"coding_reset_limit"`
+	DurationUnit               string   `json:"duration_unit"`
+	DurationValue              int      `json:"duration_value"`
+	CustomSeconds              int64    `json:"custom_seconds"`
 }
 
 // UserListPublicCodingPlans 返回落地页公开计划列表（匿名只读）。
@@ -72,30 +73,31 @@ func UserListPublicCodingPlans(c *gin.Context) {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			plans = append(plans, CodingPlanLandingView{
-				Id:                       plan.Id,
-				Title:                    plan.Title,
-				Subtitle:                 plan.Subtitle,
-				PriceAmount:              plan.PriceAmount,
-				Currency:                 plan.Currency,
-				TotalAmount:              plan.TotalAmount,
-				SortOrder:                plan.SortOrder,
-				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
-				CodingModelPrefixes:      prefixes,
-				CodingModels:             planModels[i],
-				CodingExtraModels:        codingPlanExtraModels(planModels[i], commonModels),
-				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
-				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
-				CodingWindowShortSeconds: shortSeconds,
-				CodingWindowLongSeconds:  longSeconds,
-				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
-				CodingTokenLimit:         plan.CodingTokenLimit,
-				CodingTeamSeats:          plan.CodingTeamSeats,
-				CodingSeatTokenLimit:     plan.CodingSeatTokenLimit,
-				CodingRPMLimit:           plan.CodingRPMLimit,
-				CodingResetLimit:         plan.CodingResetLimit,
-				DurationUnit:             plan.DurationUnit,
-				DurationValue:            plan.DurationValue,
-				CustomSeconds:            plan.CustomSeconds,
+				Id:                         plan.Id,
+				Title:                      plan.Title,
+				Subtitle:                   plan.Subtitle,
+				PriceAmount:                plan.PriceAmount,
+				Currency:                   plan.Currency,
+				TotalAmount:                plan.TotalAmount,
+				SortOrder:                  plan.SortOrder,
+				CodingProtocols:            model.DecodeCodingStringList(plan.CodingProtocols),
+				CodingModelPrefixes:        prefixes,
+				CodingModels:               planModels[i],
+				CodingExtraModels:          codingPlanExtraModels(planModels[i], commonModels),
+				CodingWindow5hQuota:        plan.CodingWindow5hQuota,
+				CodingWindowWeekQuota:      plan.CodingWindowWeekQuota,
+				CodingWindowShortSeconds:   shortSeconds,
+				CodingWindowLongSeconds:    longSeconds,
+				CodingConcurrencyLimit:     plan.CodingConcurrencyLimit,
+				CodingTokenLimit:           plan.CodingTokenLimit,
+				CodingTeamSeats:            plan.CodingTeamSeats,
+				CodingSeatTokenLimit:       plan.CodingSeatTokenLimit,
+				CodingSeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
+				CodingRPMLimit:             plan.CodingRPMLimit,
+				CodingResetLimit:           plan.CodingResetLimit,
+				DurationUnit:               plan.DurationUnit,
+				DurationValue:              plan.DurationValue,
+				CustomSeconds:              plan.CustomSeconds,
 			})
 		}
 	}

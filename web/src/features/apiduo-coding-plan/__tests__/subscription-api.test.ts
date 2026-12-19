@@ -134,7 +134,7 @@ it('posts group creation and lifecycle changes to the selected subscription', as
   }
 })
 
-it('translates the scope and budget errors and seat conflicts through the active message_key', async () => {
+it('translates scope, budget, concurrency and seat errors through the active message_key', async () => {
   const { resources } = await import('@/i18n/config')
   const previous = i18next.language
   try {
@@ -147,6 +147,10 @@ it('translates the scope and budget errors and seat conflicts through the active
           'Coding Plan key is not allowed to access this resource',
         ],
         ['coding_seat_budget_exhausted', 'Coding Plan seat budget exhausted'],
+        [
+          'coding_seat_concurrency_exhausted',
+          'Coding Plan seat concurrency limit reached',
+        ],
         ['coding_team_version_conflict', 'Coding Plan seat version conflict'],
         [
           'coding_team_seat_name_taken',
@@ -163,6 +167,16 @@ it('translates the scope and budget errors and seat conflicts through the active
             data: { code, message_key, message: 'fallback' },
           },
         })
+        expect(message).toBe(dictionary[message_key])
+        if (language !== 'en') expect(message).not.toBe(message_key)
+      }
+      for (const message_key of [
+        'Coding Plan seat concurrency limit requires team seats',
+        'Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit',
+        'Coding Plan seat concurrency limit must be between 0 and 1000',
+        'Coding Plan seat concurrency limit requires a Coding Plan',
+      ]) {
+        const message = getServerErrorMessage({ message_key })
         expect(message).toBe(dictionary[message_key])
         if (language !== 'en') expect(message).not.toBe(message_key)
       }

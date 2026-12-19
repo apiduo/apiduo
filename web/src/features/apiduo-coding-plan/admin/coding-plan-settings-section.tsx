@@ -749,6 +749,11 @@ export function CodingPlanSettingsSection() {
           t('Saving will clear the team group count and per-group key limit.')
         )
       }
+      if ((baseline.coding_seat_concurrency_limit ?? 0) > 0) {
+        impacts.push(
+          t('Saving will clear the default per-group concurrency limit.')
+        )
+      }
     }
     if (impacts.length === 0) {
       saveMutation.mutate(entry)

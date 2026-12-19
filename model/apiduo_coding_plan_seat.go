@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	"github.com/go-redis/redis/v8"
 	"gorm.io/gorm"
 )
 
@@ -33,6 +36,7 @@ type CodingPlanSeat struct {
 	Kind               string `json:"kind" gorm:"type:varchar(16);not null"`
 	Status             string `json:"status" gorm:"type:varchar(16);not null"`
 	BudgetMode         string `json:"budget_mode" gorm:"type:varchar(16);not null"`
+	ConcurrencyLimit   int    `json:"concurrency_limit" gorm:"type:int;not null;default:0"`
 	BudgetQuota        int64  `json:"budget_quota" gorm:"type:bigint;not null;default:0"`
 	Note               string `json:"note" gorm:"type:varchar(255);not null;default:''"`
 	Version            int    `json:"version" gorm:"type:int;not null;default:1"`
@@ -43,7 +47,10 @@ type CodingPlanSeat struct {
 }
 
 type CodingPlanSeatView struct {
-	UsageAvailable bool `json:"usage_available"`
+	EffectiveConcurrencyLimit int  `json:"effective_concurrency_limit"`
+	ActiveConcurrency         int  `json:"active_concurrency"`
+	ConcurrencyAvailable      bool `json:"concurrency_available"`
+	UsageAvailable            bool `json:"usage_available"`
 	CodingPlanSeat
 	TokenCount       int64 `json:"token_count"`
 	ActiveTokenCount int64 `json:"active_token_count"`
@@ -53,32 +60,36 @@ type CodingPlanSeatView struct {
 }
 
 type CodingPlanSeatList struct {
-	UsageAvailable       bool                 `json:"usage_available"`
-	SubscriptionId       int                  `json:"subscription_id"`
-	PlanTitle            string               `json:"plan_title"`
-	TeamEnabled          bool                 `json:"team_enabled"`
-	CodingTeamSeats      int                  `json:"coding_team_seats"`
-	CodingSeatTokenLimit int                  `json:"coding_seat_token_limit"`
-	CodingTokenLimit     int                  `json:"coding_token_limit"`
-	UsedSeatSlots        int                  `json:"used_seat_slots"`
-	LegacySeatId         int                  `json:"legacy_seat_id"`
-	Seats                []CodingPlanSeatView `json:"seats"`
+	ConcurrencyAvailable       bool                 `json:"concurrency_available"`
+	UsageAvailable             bool                 `json:"usage_available"`
+	SubscriptionId             int                  `json:"subscription_id"`
+	PlanTitle                  string               `json:"plan_title"`
+	TeamEnabled                bool                 `json:"team_enabled"`
+	CodingTeamSeats            int                  `json:"coding_team_seats"`
+	CodingSeatTokenLimit       int                  `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit int                  `json:"coding_seat_concurrency_limit"`
+	CodingTokenLimit           int                  `json:"coding_token_limit"`
+	UsedSeatSlots              int                  `json:"used_seat_slots"`
+	LegacySeatId               int                  `json:"legacy_seat_id"`
+	Seats                      []CodingPlanSeatView `json:"seats"`
 }
 
 type CodingPlanSeatCreate struct {
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	Note        string `json:"note"`
-	BudgetMode  string `json:"budget_mode"`
-	BudgetQuota int64  `json:"budget_quota"`
+	ConcurrencyLimit int    `json:"concurrency_limit"`
+	Name             string `json:"name"`
+	Kind             string `json:"kind"`
+	Note             string `json:"note"`
+	BudgetMode       string `json:"budget_mode"`
+	BudgetQuota      int64  `json:"budget_quota"`
 }
 
 type CodingPlanSeatPatch struct {
-	Name            *string `json:"name"`
-	Note            *string `json:"note"`
-	BudgetMode      *string `json:"budget_mode"`
-	BudgetQuota     *int64  `json:"budget_quota"`
-	ExpectedVersion int     `json:"expected_version"`
+	ConcurrencyLimit *int    `json:"concurrency_limit"`
+	Name             *string `json:"name"`
+	Note             *string `json:"note"`
+	BudgetMode       *string `json:"budget_mode"`
+	BudgetQuota      *int64  `json:"budget_quota"`
+	ExpectedVersion  int     `json:"expected_version"`
 }
 
 var (
@@ -145,7 +156,20 @@ func lockCodingSeat(tx *gorm.DB, subID, seatID int) (*CodingPlanSeat, error) {
 	return &seat, nil
 }
 
-func (seat *CodingPlanSeat) normalize(tx *gorm.DB, checkName bool) error {
+func (seat *CodingPlanSeat) effectiveConcurrencyLimit(sub *UserSubscription) int {
+	if seat.Kind == CodingSeatKindLegacy {
+		return 0
+	}
+	if seat.ConcurrencyLimit > 0 {
+		return seat.ConcurrencyLimit
+	}
+	return max(0, sub.CodingSeatConcurrencyLimit)
+}
+
+func (seat *CodingPlanSeat) normalize(tx *gorm.DB, checkName bool, concurrency int) error {
+	if err := codingplan.ValidateSeatConcurrencyLimit(seat.ConcurrencyLimit, concurrency); err != nil {
+		return newCodingPlanGateError(codingplan.CodeTeamSeatInvalidRequest, err.Error())
+	}
 	seat.Name = strings.TrimSpace(seat.Name)
 	seat.Note = strings.TrimSpace(seat.Note)
 	if seat.Name == "" || utf8.RuneCountInString(seat.Name) > 64 || utf8.RuneCountInString(seat.Note) > 255 || strings.ContainsRune(seat.Name+seat.Note, 0) {
@@ -203,6 +227,7 @@ func ListCodingPlanSeats(userID, subID int) (CodingPlanSeatList, error) {
 	list.TeamEnabled = sub.CodingTeamSeats > 0
 	list.CodingTeamSeats = sub.CodingTeamSeats
 	list.CodingSeatTokenLimit = sub.CodingSeatTokenLimit
+	list.CodingSeatConcurrencyLimit = sub.CodingSeatConcurrencyLimit
 	list.CodingTokenLimit = sub.CodingTokenLimit
 	list.Seats = make([]CodingPlanSeatView, len(seats))
 	for i, seat := range seats {
@@ -215,11 +240,44 @@ func ListCodingPlanSeats(userID, subID int) (CodingPlanSeatList, error) {
 	if len(seats) > 0 {
 		err = populateCodingSeatUsage(sub, list.Seats)
 		list.UsageAvailable = list.Seats[0].UsageAvailable
+		list.ConcurrencyAvailable = list.Seats[0].ConcurrencyAvailable
 	}
 	return list, err
 }
 
+func populateCodingSeatConcurrency(sub *UserSubscription, views []CodingPlanSeatView) {
+	for i := range views {
+		views[i].EffectiveConcurrencyLimit = views[i].effectiveConcurrencyLimit(sub)
+	}
+	if codingPlanGateRedisReady() != nil {
+		return
+	}
+	ctx := context.Background()
+	pipe := common.RDB.Pipeline()
+	defer pipe.Close()
+	counts := make([]*redis.IntCmd, len(views))
+	minScore := strconv.FormatInt(time.Now().UnixMilli()+1, 10)
+	for i := range views {
+		if views[i].Kind != CodingSeatKindLegacy {
+			counts[i] = pipe.ZCount(ctx, codingPlanSeatConcurrencyKey(sub.Id, views[i].Id), minScore, "+inf")
+		}
+	}
+	if pipe.Len() == 0 {
+		pipe.Ping(ctx)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return
+	}
+	for i, count := range counts {
+		views[i].ConcurrencyAvailable = true
+		if count != nil {
+			views[i].ActiveConcurrency = int(count.Val())
+		}
+	}
+}
+
 func populateCodingSeatUsage(sub *UserSubscription, views []CodingPlanSeatView) error {
+	populateCodingSeatConcurrency(sub, views)
 	var counts []struct {
 		SeatId                                   int
 		TokenCount, ActiveTokenCount, LastUsedAt int64
@@ -259,7 +317,7 @@ func (audit CodingPlanAudit) CreateSeat(userID, subID int, req CodingPlanSeatCre
 	var sub *UserSubscription
 	seat := CodingPlanSeat{
 		UserSubscriptionId: subID, Name: req.Name, Kind: req.Kind, Note: req.Note,
-		BudgetMode: req.BudgetMode, BudgetQuota: req.BudgetQuota,
+		ConcurrencyLimit: req.ConcurrencyLimit, BudgetMode: req.BudgetMode, BudgetQuota: req.BudgetQuota,
 		Status: CodingSeatActive, Version: 1, CreatedBy: userID,
 	}
 	if seat.BudgetMode == "" {
@@ -279,7 +337,7 @@ func (audit CodingPlanAudit) CreateSeat(userID, subID int, req CodingPlanSeatCre
 		default:
 			return newCodingPlanGateError(codingplan.CodeTeamSeatKindInvalid, "Invalid Coding Plan seat kind")
 		}
-		if err := seat.normalize(tx, true); err != nil {
+		if err := seat.normalize(tx, true, sub.CodingConcurrencyLimit); err != nil {
 			return err
 		}
 		var count int64
@@ -349,7 +407,7 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 		if err != nil {
 			return err
 		}
-		if seat.Kind == CodingSeatKindLegacy && (patch == nil || patch.Name != nil || patch.BudgetMode != nil || patch.BudgetQuota != nil) {
+		if seat.Kind == CodingSeatKindLegacy && (patch == nil || patch.Name != nil || patch.BudgetMode != nil || patch.BudgetQuota != nil || patch.ConcurrencyLimit != nil) {
 			return errInvalidCodingSeat
 		}
 		if patch == nil && seat.Status == status {
@@ -362,7 +420,7 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 		var revoked int64
 		now := common.GetTimestamp()
 		if patch != nil {
-			if patch.Name == nil && patch.Note == nil && patch.BudgetMode == nil && patch.BudgetQuota == nil {
+			if patch.Name == nil && patch.Note == nil && patch.BudgetMode == nil && patch.BudgetQuota == nil && patch.ConcurrencyLimit == nil {
 				return errInvalidSeatRequest
 			}
 			if patch.ExpectedVersion > 0 && patch.ExpectedVersion != seat.Version {
@@ -377,10 +435,13 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 			if patch.BudgetMode != nil {
 				seat.BudgetMode = *patch.BudgetMode
 			}
+			if patch.ConcurrencyLimit != nil {
+				seat.ConcurrencyLimit = *patch.ConcurrencyLimit
+			}
 			if patch.BudgetQuota != nil {
 				seat.BudgetQuota = *patch.BudgetQuota
 			}
-			if err := seat.normalize(tx, patch.Name != nil); err != nil {
+			if err := seat.normalize(tx, patch.Name != nil, sub.CodingConcurrencyLimit); err != nil {
 				return err
 			}
 		} else {
@@ -417,20 +478,21 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 }
 
 type CodingPlanTeamChange struct {
-	UserSubscriptionId   int              `json:"user_subscription_id"`
-	CodingTeamSeats      int              `json:"coding_team_seats"`
-	CodingSeatTokenLimit int              `json:"coding_seat_token_limit"`
-	CodingTokenLimit     int              `json:"coding_token_limit"`
-	LegacySeatId         int              `json:"legacy_seat_id"`
-	BoundTokens          int64            `json:"bound_tokens"`
-	Before               UserSubscription `json:"-"`
+	UserSubscriptionId         int              `json:"user_subscription_id"`
+	CodingTeamSeats            int              `json:"coding_team_seats"`
+	CodingSeatTokenLimit       int              `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit int              `json:"coding_seat_concurrency_limit"`
+	CodingTokenLimit           int              `json:"coding_token_limit"`
+	LegacySeatId               int              `json:"legacy_seat_id"`
+	BoundTokens                int64            `json:"bound_tokens"`
+	Before                     UserSubscription `json:"-"`
 }
 
-func EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit int) (CodingPlanTeamChange, error) {
-	return CodingPlanAudit(nil).EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit)
+func EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit, seatConcurrencyLimit int) (CodingPlanTeamChange, error) {
+	return CodingPlanAudit(nil).EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit, seatConcurrencyLimit)
 }
 
-func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit int) (CodingPlanTeamChange, error) {
+func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tokenLimit, seatConcurrencyLimit int) (CodingPlanTeamChange, error) {
 	var result CodingPlanTeamChange
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		sub := &result.Before
@@ -453,12 +515,13 @@ func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tok
 		if tokenLimit == 0 {
 			tokenLimit = sub.CodingTokenLimit
 		}
-		if err := codingplan.ValidateTeamLimits(true, seats, seatLimit, tokenLimit); err != nil {
+		if err := codingplan.ValidateTeamLimits(true, seats, seatLimit, tokenLimit, seatConcurrencyLimit, sub.CodingConcurrencyLimit); err != nil {
 			return newCodingPlanGateError(codingplan.CodeTeamSeatInvalidRequest, err.Error())
 		}
 		next := *sub
 		next.CodingTeamSeats, next.CodingSeatTokenLimit, next.CodingTokenLimit = seats, seatLimit, tokenLimit
-		if err := tx.Model(&next).Select("coding_team_seats", "coding_seat_token_limit", "coding_token_limit", "updated_at").Updates(&next).Error; err != nil {
+		next.CodingSeatConcurrencyLimit = seatConcurrencyLimit
+		if err := tx.Model(&next).Select("coding_team_seats", "coding_seat_token_limit", "coding_seat_concurrency_limit", "coding_token_limit", "updated_at").Updates(&next).Error; err != nil {
 			return err
 		}
 		legacy, err := EnsureLegacyCodingSeatTx(tx, &next)
@@ -470,6 +533,7 @@ func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tok
 			return bound.Error
 		}
 		result.UserSubscriptionId, result.CodingTeamSeats, result.CodingSeatTokenLimit, result.CodingTokenLimit = subID, seats, seatLimit, tokenLimit
+		result.CodingSeatConcurrencyLimit = seatConcurrencyLimit
 		result.LegacySeatId, result.BoundTokens = legacy.Id, bound.RowsAffected
 		return audit.enqueue(tx, 0, "coding_plan.team_enable", map[string]any{
 			"target_user_id":       sub.UserId,
@@ -478,9 +542,10 @@ func (audit CodingPlanAudit) EnableCodingPlanTeamTx(subID, seats, seatLimit, tok
 			"legacy_seat_id":       result.LegacySeatId,
 			"bound_tokens":         result.BoundTokens,
 			"changed": map[string]any{
-				"coding_team_seats":       map[string]any{"before": sub.CodingTeamSeats, "after": result.CodingTeamSeats},
-				"coding_seat_token_limit": map[string]any{"before": sub.CodingSeatTokenLimit, "after": result.CodingSeatTokenLimit},
-				"coding_token_limit":      map[string]any{"before": sub.CodingTokenLimit, "after": result.CodingTokenLimit},
+				"coding_team_seats":             map[string]any{"before": sub.CodingTeamSeats, "after": result.CodingTeamSeats},
+				"coding_seat_token_limit":       map[string]any{"before": sub.CodingSeatTokenLimit, "after": result.CodingSeatTokenLimit},
+				"coding_seat_concurrency_limit": map[string]any{"before": sub.CodingSeatConcurrencyLimit, "after": result.CodingSeatConcurrencyLimit},
+				"coding_token_limit":            map[string]any{"before": sub.CodingTokenLimit, "after": result.CodingTokenLimit},
 			},
 		})
 	})

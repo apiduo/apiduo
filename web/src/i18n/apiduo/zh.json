@@ -1490,6 +1490,27 @@
     "Unsupported Coding Plan token status": "不支持该 Coding Plan 令牌状态",
     "unsupported coding protocol": "不支持该编程协议",
     "Usage data is temporarily unavailable": "用量数据暂不可用",
-    "View data table": "查看数据表"
+    "View data table": "查看数据表",
+    "0 = inherit the subscription limit": "0 = 继承订阅的每组默认上限",
+    "0 = no separate limit": "0 = 不单独限制",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "Coding Plan 分组并发上限不能超过订阅并发上限",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "Coding Plan 分组并发上限须在 0 到 1000 之间",
+    "Coding Plan seat concurrency limit reached": "已达到 Coding Plan 该分组的并发上限",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "启用 Coding Plan 后才能设置分组并发上限",
+    "Coding Plan seat concurrency limit requires team seats": "启用团队分组后才能设置 Coding Plan 分组并发上限",
+    "Concurrency · No separate limit": "并发 · 不单独限制",
+    "Concurrency · Unavailable": "并发 · 暂不可用",
+    "Concurrency {{active}} / {{limit}}": "并发 {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "并发上限必须是 0 到 1000 之间的整数",
+    "Gate status unavailable": "闸门状态暂不可用",
+    "Inherited limit: {{limit}}": "继承的上限：{{limit}}",
+    "Last successful reading {{time}}": "上次成功读取时间 {{time}}",
+    "Per-group concurrency limit: {{limit}}": "每组默认并发上限：{{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "保存后将清除每组默认并发上限。",
+    "Base multiplier": "基础倍率",
+    "Could not load model prices.": "无法加载模型价格。",
+    "Effective multiplier": "有效倍率",
+    "Lowest available price per model": "各模型按可用分组最低价展示",
+    "Refresh failed. Showing saved prices.": "刷新失败，当前显示上次加载的价格。"
   }
 }

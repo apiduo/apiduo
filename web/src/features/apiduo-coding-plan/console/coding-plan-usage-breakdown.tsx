@@ -10,6 +10,7 @@ import {
   formatCodingShortWindowExemption,
   formatCodingWindowDuration,
   formatCompactCount,
+  formatUsageTime,
 } from '../lib/format'
 import { groupBudgetLabel, groupName } from '../lib/groups'
 import type {
@@ -26,6 +27,7 @@ export function UsageBudget({ data }: { data: Usage }) {
   const { budget, summary } = data
   const exemption = formatCodingShortWindowExemption(budget, t)
   const gateUnavailable = budget.gate_available === false
+  const sampledAt = budget.gate_sampled_at ?? 0
   const unavailable = t('Temporarily unavailable')
   const stats = [
     {
@@ -143,6 +145,19 @@ export function UsageBudget({ data }: { data: Usage }) {
               : `${formatNumber(budget.concurrency_active)} / ${formatNumber(budget.coding_concurrency_limit)}`}
           </span>
         </div>
+        {gateUnavailable && (
+          <p className='cs-panel-desc'>
+            {t('Gate status unavailable')}
+            {sampledAt > 0 && (
+              <>
+                {' · '}
+                {t('Last successful reading {{time}}', {
+                  time: formatUsageTime(sampledAt),
+                })}
+              </>
+            )}
+          </p>
+        )}
       </section>
       <dl className='cs-usage-stats'>
         {stats.map(({ label, value, detail, icon: Icon }) => (

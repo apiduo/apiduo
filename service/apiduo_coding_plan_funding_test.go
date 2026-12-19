@@ -99,7 +99,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		}
 		if dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
-				&model.CodingPlanReservation{},
+				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 				&model.SubscriptionPreConsumeRecord{},
 				&model.UserSubscription{},
@@ -124,7 +124,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.SubscriptionPreConsumeRecord{},
-		&model.CodingPlanReservation{},
+		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{},
 		&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 	))
 
@@ -682,6 +682,12 @@ func TestCodingPlanReservationHeartbeatRenewsConcurrencyLease(t *testing.T) {
 	defer func() { codingPlanReservationHeartbeatInterval = oldInterval }()
 
 	user, sub := setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.CodingPlanSeat{}, &model.CodingPlanToken{}))
+	require.NoError(t, model.DB.Model(sub).Updates(map[string]any{"coding_team_seats": 2, "coding_seat_concurrency_limit": 1}).Error)
+	seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Kind: "project", Status: "active", Name: "api", BudgetMode: "shared"}
+	require.NoError(t, model.DB.Create(&seat).Error)
+	token := model.CodingPlanToken{Id: 7, UserId: user.Id, UserSubscriptionId: sub.Id, SeatId: seat.Id, Status: "active"}
+	require.NoError(t, model.DB.Create(&token).Error)
 	ctx := codingPlanFundingContext()
 	ctx.Set(model.CodingPlanTokenContextKey, 7)
 	ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
@@ -690,18 +696,36 @@ func TestCodingPlanReservationHeartbeatRenewsConcurrencyLease(t *testing.T) {
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
 
+	blocked := codingPlanFundingContext()
+	blocked.Set(model.CodingPlanTokenContextKey, token.Id)
+	blocked.Set(model.CodingPlanSubscriptionContextKey, sub)
+	_, denied := NewBillingSession(blocked, &relaycommon.RelayInfo{UserId: user.Id, RequestId: "seat-blocked", TokenUnlimited: true, OriginModelName: relayInfo.OriginModelName}, 10)
+	require.NotNil(t, denied)
+	assert.Equal(t, http.StatusTooManyRequests, denied.StatusCode)
+	assert.Equal(t, types.ErrorCode(codingplan.CodeSeatConcurrencyExhausted), denied.GetErrorCode())
+	var metadata map[string]string
+	require.NoError(t, common.Unmarshal(denied.Metadata, &metadata))
+	assert.Equal(t, "5", metadata["retry_after"])
+
 	// 并发租约短于长请求的执行时间：把租约改到过去，心跳必须把它续到未来。
 	leaseKey := "concurrency:v1:subscription:" + strconv.Itoa(sub.Id)
+	seatKey := leaseKey + ":seat:" + strconv.Itoa(seat.Id)
 	redisCtx := context.Background()
 	stale := time.Now().Add(-time.Minute).UnixMilli()
 	require.NoError(t, common.RDB.ZAdd(redisCtx, leaseKey, &redis.Z{Score: float64(stale), Member: relayInfo.RequestId}).Err())
+	require.NoError(t, common.RDB.ZAddXX(redisCtx, seatKey, &redis.Z{Score: float64(stale), Member: relayInfo.RequestId}).Err())
 	require.Eventually(t, func() bool {
+		seatScore, seatErr := common.RDB.ZScore(redisCtx, seatKey, relayInfo.RequestId).Result()
+		if seatErr != nil || seatScore <= float64(time.Now().UnixMilli()) {
+			return false
+		}
 		score, err := common.RDB.ZScore(redisCtx, leaseKey, relayInfo.RequestId).Result()
 		return err == nil && score > float64(time.Now().UnixMilli())
 	}, time.Second, 10*time.Millisecond, "心跳应把临近过期的并发租约续到未来")
 
 	require.NoError(t, session.Settle(10))
 	time.Sleep(70 * time.Millisecond)
+	assert.ErrorIs(t, common.RDB.ZScore(redisCtx, seatKey, relayInfo.RequestId).Err(), redis.Nil)
 	_, err := common.RDB.ZScore(redisCtx, leaseKey, relayInfo.RequestId).Result()
 	assert.ErrorIs(t, err, redis.Nil, "结算释放租约后心跳不得复活")
 }
@@ -752,7 +776,7 @@ func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
 			info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: when, TokenUnlimited: true, OriginModelName: "test-model", ForcePreConsume: true}
 			wantSeat := 0
 			if when == "before-admission" {
-				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0)
+				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0, 0)
 				require.NoError(t, err)
 				require.Positive(t, change.LegacySeatId)
 				wantSeat = change.LegacySeatId
@@ -761,7 +785,7 @@ func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
 			require.NotNil(t, info.Billing)
 			require.NoError(t, info.Billing.Settle(10))
 			if when == "after-admission" {
-				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0)
+				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0, 0)
 				require.NoError(t, err)
 				require.Positive(t, change.LegacySeatId)
 			}

@@ -38,6 +38,7 @@ export type CodingPlanView = {
   /** 兼容尚未返回分组配置的旧管理端视图。 */
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -108,6 +109,7 @@ export type CodingPlanUpdatePayload = {
   coding_token_limit: number
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -126,6 +128,7 @@ export type CodingPlanUpdatePayload = {
 export type CodingPlanCreatePayload = {
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   title: string
   duration_unit?: string
   duration_value?: number
@@ -149,6 +152,7 @@ export type CodingPlanPublicView = {
   coding_token_limit: number
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -191,6 +195,7 @@ export type CodingPlanCurrentSubscription = {
   coding_token_limit: number
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_rpm_limit: number
   coding_window_short_seconds: number
   coding_window_long_seconds: number
@@ -300,6 +305,7 @@ export type CodingPlanLandingPlan = {
   coding_token_limit: number
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_rpm_limit: number
   coding_reset_limit: number
   coding_models?: string[]
@@ -553,6 +559,10 @@ export type CodingPlanSeat = {
   status: 'active' | 'suspended' | 'archived'
   budget_mode: 'shared' | 'soft' | 'enforced'
   budget_quota: number
+  concurrency_limit: number
+  effective_concurrency_limit: number
+  active_concurrency: number
+  concurrency_available: boolean
   note: string
   version: number
   created_at: number
@@ -572,6 +582,8 @@ export type CodingPlanSeatListPayload = {
   team_enabled: boolean
   coding_team_seats: number
   coding_seat_token_limit: number
+  coding_seat_concurrency_limit: number
+  concurrency_available: boolean
   coding_token_limit: number
   used_seat_slots: number
   legacy_seat_id: number
@@ -583,6 +595,7 @@ export type CodingPlanSeatCreatePayload = Pick<
   'name' | 'note' | 'budget_mode' | 'budget_quota'
 > & {
   kind: Exclude<CodingPlanSeat['kind'], 'legacy'>
+  concurrency_limit?: number
 }
 export type CodingPlanSeatUpdatePayload = Partial<
   Omit<CodingPlanSeatCreatePayload, 'kind'>
@@ -592,6 +605,7 @@ export type CodingPlanTeamEnableResult = {
   user_subscription_id: number
   coding_team_seats: number
   coding_seat_token_limit: number
+  coding_seat_concurrency_limit?: number
   coding_token_limit: number
   legacy_seat_id: number
   bound_tokens: number
@@ -645,6 +659,7 @@ export type CodingPlanScopedUsagePayload = Omit<
   filters: { seat_id: number; token_id: number; model: string }
   budget: {
     gate_available: boolean
+    gate_sampled_at?: number
     amount_total: number
     amount_used: number
     remaining: number

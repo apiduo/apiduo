@@ -63,11 +63,22 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 	if subscriptionId <= 0 {
 		return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 	}
-	if err := codingPlanGateRedisReady(); err != nil {
+	// 外部请求先核对归属，避免非订阅所有者短暂阻断准入。事务内仍用当前读复核。
+	if userId > 0 {
+		if _, err := GetOwnedCodingPlanSubscription(DB, userId, subscriptionId); err != nil {
+			if errors.Is(err, ErrCodingPlanSubscriptionMissing) {
+				return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
+			}
+			return nil, err
+		}
+	}
+	owner, err := holdCodingPlanGate(subscriptionId)
+	if err != nil {
 		return nil, err
 	}
+	defer unholdCodingPlanGate(subscriptionId, owner)
 	now := GetDBTimestamp()
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := lockForUpdate(tx).Where("id = ?", subscriptionId).First(&sub).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -85,8 +96,9 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 			return newCodingPlanGateError(codingplan.CodeResetUnavailable, "No Coding Plan reset credits available")
 		}
 		return tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{
-			"coding_reset_used": gorm.Expr("coding_reset_used + 1"),
-			"updated_at":        now,
+			"coding_window_generation": gorm.Expr("coding_window_generation + 1"),
+			"coding_reset_used":        gorm.Expr("coding_reset_used + 1"),
+			"updated_at":               now,
 		}).Error
 	})
 	if err != nil {
@@ -97,8 +109,9 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		if rollbackErr := DB.Model(&UserSubscription{}).
 			Where("id = ? AND coding_reset_used > 0", subscriptionId).
 			Updates(map[string]any{
-				"coding_reset_used": gorm.Expr("coding_reset_used - 1"),
-				"updated_at":        GetDBTimestamp(),
+				"coding_window_generation": gorm.Expr("coding_window_generation - 1"),
+				"coding_reset_used":        gorm.Expr("coding_reset_used - 1"),
+				"updated_at":               GetDBTimestamp(),
 			}).Error; rollbackErr != nil {
 			common.SysLog(common.LogText("Coding Plan reset credit rollback failed for subscription %d: %s", subscriptionId, rollbackErr.Error()))
 		} else {

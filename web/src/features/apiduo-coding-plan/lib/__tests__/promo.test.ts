@@ -13,6 +13,7 @@ type Offer = {
   coding_token_limit: number
   coding_team_seats?: number
   coding_seat_token_limit?: number
+  coding_seat_concurrency_limit?: number
   coding_reset_limit: number
   coding_protocols: string[]
   coding_model_prefixes: string[]
@@ -138,6 +139,7 @@ describe('groupCodingPlanOffers', () => {
       { coding_rpm_limit: 60 },
       { coding_team_seats: 2 },
       { coding_seat_token_limit: 3 },
+      { coding_seat_concurrency_limit: 2 },
     ]) {
       const groups = groupCodingPlanOffers([makeOffer(), makePromo(override)])
       expect(groups).toHaveLength(2)

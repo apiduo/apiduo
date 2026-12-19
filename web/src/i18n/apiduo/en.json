@@ -1431,6 +1431,27 @@
     "Unsupported Coding Plan token status": "Unsupported Coding Plan token status",
     "unsupported coding protocol": "unsupported coding protocol",
     "Usage data is temporarily unavailable": "Usage data is temporarily unavailable",
-    "View data table": "View data table"
+    "View data table": "View data table",
+    "0 = inherit the subscription limit": "0 = inherit the subscription limit",
+    "0 = no separate limit": "0 = no separate limit",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "Coding Plan seat concurrency limit must be between 0 and 1000",
+    "Coding Plan seat concurrency limit reached": "Coding Plan seat concurrency limit reached",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "Coding Plan seat concurrency limit requires a Coding Plan",
+    "Coding Plan seat concurrency limit requires team seats": "Coding Plan seat concurrency limit requires team seats",
+    "Concurrency · No separate limit": "Concurrency · No separate limit",
+    "Concurrency · Unavailable": "Concurrency · Unavailable",
+    "Concurrency {{active}} / {{limit}}": "Concurrency {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "Concurrency limit must be an integer between 0 and 1000",
+    "Gate status unavailable": "Gate status unavailable",
+    "Inherited limit: {{limit}}": "Inherited limit: {{limit}}",
+    "Last successful reading {{time}}": "Last successful reading {{time}}",
+    "Per-group concurrency limit: {{limit}}": "Per-group concurrency limit: {{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "Saving will clear the default per-group concurrency limit.",
+    "Base multiplier": "Base multiplier",
+    "Could not load model prices.": "Could not load model prices.",
+    "Effective multiplier": "Effective multiplier",
+    "Lowest available price per model": "Lowest available price per model",
+    "Refresh failed. Showing saved prices.": "Refresh failed. Showing saved prices."
   }
 }

@@ -37,13 +37,14 @@ type CodingPlanAdminView struct {
 	// 白名单命中站点在售模型后的具体模型名（只读展示，准入仍按前缀白名单）。
 	CodingModels []string `json:"coding_models"`
 	// 超出通用模型的额外模型名（高阶套餐额外包含）。
-	CodingExtraModels      []string `json:"coding_extra_models"`
-	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
-	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
-	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
-	CodingTokenLimit       int      `json:"coding_token_limit"`
-	CodingTeamSeats        int      `json:"coding_team_seats"`
-	CodingSeatTokenLimit   int      `json:"coding_seat_token_limit"`
+	CodingExtraModels          []string `json:"coding_extra_models"`
+	CodingWindow5hQuota        int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota      int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit     int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit           int      `json:"coding_token_limit"`
+	CodingTeamSeats            int      `json:"coding_team_seats"`
+	CodingSeatTokenLimit       int      `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit int      `json:"coding_seat_concurrency_limit"`
 	// 每分钟请求上限（0 表示不限制）。
 	CodingRPMLimit int `json:"coding_rpm_limit"`
 	// 两个滚动窗口的时长（秒）；0 值在视图里按默认 5h / 7d 展示。
@@ -68,39 +69,40 @@ type CodingPlanAdminView struct {
 func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 	shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 	return CodingPlanAdminView{
-		Id:                       plan.Id,
-		Title:                    plan.Title,
-		Subtitle:                 plan.Subtitle,
-		PriceAmount:              plan.PriceAmount,
-		Currency:                 plan.Currency,
-		TotalAmount:              plan.TotalAmount,
-		Enabled:                  plan.Enabled,
-		SortOrder:                plan.SortOrder,
-		CodingEnabled:            plan.CodingEnabled,
-		CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
-		CodingModelPrefixes:      model.DecodeCodingStringList(plan.CodingModelPrefixes),
-		CodingModels:             []string{},
-		CodingExtraModels:        []string{},
-		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
-		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
-		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
-		CodingTokenLimit:         plan.CodingTokenLimit,
-		CodingTeamSeats:          plan.CodingTeamSeats,
-		CodingSeatTokenLimit:     plan.CodingSeatTokenLimit,
-		CodingRPMLimit:           plan.CodingRPMLimit,
-		CodingWindowShortSeconds: shortSeconds,
-		CodingWindowLongSeconds:  longSeconds,
-		CodingResetLimit:         plan.CodingResetLimit,
-		CodingVersion:            plan.CodingVersion,
-		AllowBalancePay:          plan.AllowBalancePay == nil || *plan.AllowBalancePay,
-		StripePriceId:            plan.StripePriceId,
-		CreemProductId:           plan.CreemProductId,
-		WaffoPancakeProductId:    plan.WaffoPancakeProductId,
-		MaxPurchasePerUser:       plan.MaxPurchasePerUser,
-		DurationUnit:             plan.DurationUnit,
-		DurationValue:            plan.DurationValue,
-		CustomSeconds:            plan.CustomSeconds,
-		UpdatedAt:                plan.UpdatedAt,
+		Id:                         plan.Id,
+		Title:                      plan.Title,
+		Subtitle:                   plan.Subtitle,
+		PriceAmount:                plan.PriceAmount,
+		Currency:                   plan.Currency,
+		TotalAmount:                plan.TotalAmount,
+		Enabled:                    plan.Enabled,
+		SortOrder:                  plan.SortOrder,
+		CodingEnabled:              plan.CodingEnabled,
+		CodingProtocols:            model.DecodeCodingStringList(plan.CodingProtocols),
+		CodingModelPrefixes:        model.DecodeCodingStringList(plan.CodingModelPrefixes),
+		CodingModels:               []string{},
+		CodingExtraModels:          []string{},
+		CodingWindow5hQuota:        plan.CodingWindow5hQuota,
+		CodingWindowWeekQuota:      plan.CodingWindowWeekQuota,
+		CodingConcurrencyLimit:     plan.CodingConcurrencyLimit,
+		CodingTokenLimit:           plan.CodingTokenLimit,
+		CodingTeamSeats:            plan.CodingTeamSeats,
+		CodingSeatTokenLimit:       plan.CodingSeatTokenLimit,
+		CodingSeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
+		CodingRPMLimit:             plan.CodingRPMLimit,
+		CodingWindowShortSeconds:   shortSeconds,
+		CodingWindowLongSeconds:    longSeconds,
+		CodingResetLimit:           plan.CodingResetLimit,
+		CodingVersion:              plan.CodingVersion,
+		AllowBalancePay:            plan.AllowBalancePay == nil || *plan.AllowBalancePay,
+		StripePriceId:              plan.StripePriceId,
+		CreemProductId:             plan.CreemProductId,
+		WaffoPancakeProductId:      plan.WaffoPancakeProductId,
+		MaxPurchasePerUser:         plan.MaxPurchasePerUser,
+		DurationUnit:               plan.DurationUnit,
+		DurationValue:              plan.DurationValue,
+		CustomSeconds:              plan.CustomSeconds,
+		UpdatedAt:                  plan.UpdatedAt,
 	}
 }
 
@@ -243,17 +245,18 @@ type CodingPlanPublicView struct {
 	CodingModelPrefixes []string `json:"coding_model_prefixes"`
 	CodingModels        []string `json:"coding_models"`
 	// 超出通用模型的额外模型（高阶套餐配置的额外前缀解析结果）。
-	CodingExtraModels        []string `json:"coding_extra_models"`
-	CodingWindow5hQuota      int64    `json:"coding_window_5h_quota"`
-	CodingWindowWeekQuota    int64    `json:"coding_window_week_quota"`
-	CodingConcurrencyLimit   int      `json:"coding_concurrency_limit"`
-	CodingTokenLimit         int      `json:"coding_token_limit"`
-	CodingTeamSeats          int      `json:"coding_team_seats"`
-	CodingSeatTokenLimit     int      `json:"coding_seat_token_limit"`
-	CodingRPMLimit           int      `json:"coding_rpm_limit"`
-	CodingWindowShortSeconds int64    `json:"coding_window_short_seconds"`
-	CodingWindowLongSeconds  int64    `json:"coding_window_long_seconds"`
-	CodingResetLimit         int      `json:"coding_reset_limit"`
+	CodingExtraModels          []string `json:"coding_extra_models"`
+	CodingWindow5hQuota        int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota      int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit     int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit           int      `json:"coding_token_limit"`
+	CodingTeamSeats            int      `json:"coding_team_seats"`
+	CodingSeatTokenLimit       int      `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit int      `json:"coding_seat_concurrency_limit"`
+	CodingRPMLimit             int      `json:"coding_rpm_limit"`
+	CodingWindowShortSeconds   int64    `json:"coding_window_short_seconds"`
+	CodingWindowLongSeconds    int64    `json:"coding_window_long_seconds"`
+	CodingResetLimit           int      `json:"coding_reset_limit"`
 	// 购买接线：只暴露「能不能用某种方式付」的布尔值与限购计数，
 	// 不暴露 provider 产品号、分组等内部字段。
 	AllowBalancePay      bool `json:"allow_balance_pay"`
@@ -273,25 +276,26 @@ type CodingPlanPublicView struct {
 // 数据来自 UserSubscription（购买时快照），不是计划行的实时值：运营改计划
 // 不会改变已购用户的窗口与白名单，控制台展示也必须读快照。
 type CodingPlanCurrentView struct {
-	UserSubscriptionId     int      `json:"user_subscription_id"`
-	PlanId                 int      `json:"plan_id"`
-	PlanTitle              string   `json:"plan_title"`
-	Status                 string   `json:"status"`
-	AmountTotal            int64    `json:"amount_total"`
-	AmountUsed             int64    `json:"amount_used"`
-	StartTime              int64    `json:"start_time"`
-	EndTime                int64    `json:"end_time"`
-	CodingProtocols        []string `json:"coding_protocols"`
-	CodingModelPrefixes    []string `json:"coding_model_prefixes"`
-	CodingModels           []string `json:"coding_models"`
-	CodingWindow5hQuota    int64    `json:"coding_window_5h_quota"`
-	CodingWindowWeekQuota  int64    `json:"coding_window_week_quota"`
-	CodingConcurrencyLimit int      `json:"coding_concurrency_limit"`
-	CodingTokenLimit       int      `json:"coding_token_limit"`
-	CodingTeamSeats        int      `json:"coding_team_seats"`
-	CodingSeatTokenLimit   int      `json:"coding_seat_token_limit"`
-	CodingRPMLimit         int      `json:"coding_rpm_limit"`
-	CodingVersion          string   `json:"coding_version"`
+	UserSubscriptionId         int      `json:"user_subscription_id"`
+	PlanId                     int      `json:"plan_id"`
+	PlanTitle                  string   `json:"plan_title"`
+	Status                     string   `json:"status"`
+	AmountTotal                int64    `json:"amount_total"`
+	AmountUsed                 int64    `json:"amount_used"`
+	StartTime                  int64    `json:"start_time"`
+	EndTime                    int64    `json:"end_time"`
+	CodingProtocols            []string `json:"coding_protocols"`
+	CodingModelPrefixes        []string `json:"coding_model_prefixes"`
+	CodingModels               []string `json:"coding_models"`
+	CodingWindow5hQuota        int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota      int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit     int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit           int      `json:"coding_token_limit"`
+	CodingTeamSeats            int      `json:"coding_team_seats"`
+	CodingSeatTokenLimit       int      `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit int      `json:"coding_seat_concurrency_limit"`
+	CodingRPMLimit             int      `json:"coding_rpm_limit"`
+	CodingVersion              string   `json:"coding_version"`
 	// 窗口已用字段沿用历史命名：window_5h_used = 短窗已用，window_week_used = 长窗已用。
 	Window5hUsed   int64 `json:"window_5h_used"`
 	WindowWeekUsed int64 `json:"window_week_used"`
@@ -349,36 +353,37 @@ func UserListCodingPlans(c *gin.Context) {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			plans = append(plans, CodingPlanPublicView{
-				Id:                       plan.Id,
-				Title:                    plan.Title,
-				Subtitle:                 plan.Subtitle,
-				PriceAmount:              plan.PriceAmount,
-				Currency:                 plan.Currency,
-				TotalAmount:              plan.TotalAmount,
-				SortOrder:                plan.SortOrder,
-				CodingProtocols:          model.DecodeCodingStringList(plan.CodingProtocols),
-				CodingModelPrefixes:      prefixes,
-				CodingModels:             planModels[i],
-				CodingExtraModels:        codingPlanExtraModels(planModels[i], commonModels),
-				CodingWindow5hQuota:      plan.CodingWindow5hQuota,
-				CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
-				CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
-				CodingTokenLimit:         plan.CodingTokenLimit,
-				CodingTeamSeats:          plan.CodingTeamSeats,
-				CodingSeatTokenLimit:     plan.CodingSeatTokenLimit,
-				CodingRPMLimit:           plan.CodingRPMLimit,
-				CodingWindowShortSeconds: shortSeconds,
-				CodingWindowLongSeconds:  longSeconds,
-				CodingResetLimit:         plan.CodingResetLimit,
-				AllowBalancePay:          plan.AllowBalancePay == nil || *plan.AllowBalancePay,
-				SupportsStripe:           strings.TrimSpace(plan.StripePriceId) != "",
-				SupportsCreem:            strings.TrimSpace(plan.CreemProductId) != "",
-				SupportsWaffoPancake:     strings.TrimSpace(plan.WaffoPancakeProductId) != "",
-				MaxPurchasePerUser:       plan.MaxPurchasePerUser,
-				PurchasedCount:           purchased,
-				DurationUnit:             plan.DurationUnit,
-				DurationValue:            plan.DurationValue,
-				CustomSeconds:            plan.CustomSeconds,
+				Id:                         plan.Id,
+				Title:                      plan.Title,
+				Subtitle:                   plan.Subtitle,
+				PriceAmount:                plan.PriceAmount,
+				Currency:                   plan.Currency,
+				TotalAmount:                plan.TotalAmount,
+				SortOrder:                  plan.SortOrder,
+				CodingProtocols:            model.DecodeCodingStringList(plan.CodingProtocols),
+				CodingModelPrefixes:        prefixes,
+				CodingModels:               planModels[i],
+				CodingExtraModels:          codingPlanExtraModels(planModels[i], commonModels),
+				CodingWindow5hQuota:        plan.CodingWindow5hQuota,
+				CodingWindowWeekQuota:      plan.CodingWindowWeekQuota,
+				CodingConcurrencyLimit:     plan.CodingConcurrencyLimit,
+				CodingTokenLimit:           plan.CodingTokenLimit,
+				CodingTeamSeats:            plan.CodingTeamSeats,
+				CodingSeatTokenLimit:       plan.CodingSeatTokenLimit,
+				CodingSeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
+				CodingRPMLimit:             plan.CodingRPMLimit,
+				CodingWindowShortSeconds:   shortSeconds,
+				CodingWindowLongSeconds:    longSeconds,
+				CodingResetLimit:           plan.CodingResetLimit,
+				AllowBalancePay:            plan.AllowBalancePay == nil || *plan.AllowBalancePay,
+				SupportsStripe:             strings.TrimSpace(plan.StripePriceId) != "",
+				SupportsCreem:              strings.TrimSpace(plan.CreemProductId) != "",
+				SupportsWaffoPancake:       strings.TrimSpace(plan.WaffoPancakeProductId) != "",
+				MaxPurchasePerUser:         plan.MaxPurchasePerUser,
+				PurchasedCount:             purchased,
+				DurationUnit:               plan.DurationUnit,
+				DurationValue:              plan.DurationValue,
+				CustomSeconds:              plan.CustomSeconds,
 			})
 		}
 	}
@@ -405,39 +410,40 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string) C
 	}
 	prefixes := model.DecodeCodingStringList(sub.CodingModelPrefixes)
 	return CodingPlanCurrentView{
-		UserSubscriptionId:       sub.Id,
-		PlanId:                   sub.PlanId,
-		PlanTitle:                title,
-		Status:                   sub.Status,
-		AmountTotal:              sub.AmountTotal,
-		AmountUsed:               sub.AmountUsed,
-		StartTime:                sub.StartTime,
-		EndTime:                  sub.EndTime,
-		CodingProtocols:          model.DecodeCodingStringList(sub.CodingProtocols),
-		CodingModelPrefixes:      prefixes,
-		CodingModels:             codingPlanModelsForPrefixes(prefixes, catalog),
-		CodingWindow5hQuota:      sub.CodingWindow5hQuota,
-		CodingWindowWeekQuota:    sub.CodingWindowWeekQuota,
-		CodingConcurrencyLimit:   sub.CodingConcurrencyLimit,
-		CodingTokenLimit:         sub.CodingTokenLimit,
-		CodingTeamSeats:          sub.CodingTeamSeats,
-		CodingSeatTokenLimit:     sub.CodingSeatTokenLimit,
-		CodingRPMLimit:           sub.CodingRPMLimit,
-		CodingWindowShortSeconds: shortSeconds,
-		CodingWindowLongSeconds:  longSeconds,
-		CodingVersion:            sub.CodingVersion,
-		Window5hUsed:             usage.Window5hUsed,
-		WindowWeekUsed:           usage.WindowWeekUsed,
-		Window5hReleaseAt:        usage.ShortWindowReleaseAt,
-		Window5hResetAt:          usage.ShortWindowResetAt,
-		WindowWeekReleaseAt:      usage.LongWindowReleaseAt,
-		WindowWeekResetAt:        usage.LongWindowResetAt,
-		ConcurrencyActive:        usage.ConcurrencyActive,
-		RPMUsed:                  usage.RPMUsed,
-		ResetTotal:               sub.CodingResetTotal,
-		ResetUsed:                sub.CodingResetUsed,
-		ResetRemaining:           sub.CodingResetRemaining(),
-		LastResetAt:              sub.CodingLastResetAt,
+		UserSubscriptionId:         sub.Id,
+		PlanId:                     sub.PlanId,
+		PlanTitle:                  title,
+		Status:                     sub.Status,
+		AmountTotal:                sub.AmountTotal,
+		AmountUsed:                 sub.AmountUsed,
+		StartTime:                  sub.StartTime,
+		EndTime:                    sub.EndTime,
+		CodingProtocols:            model.DecodeCodingStringList(sub.CodingProtocols),
+		CodingModelPrefixes:        prefixes,
+		CodingModels:               codingPlanModelsForPrefixes(prefixes, catalog),
+		CodingWindow5hQuota:        sub.CodingWindow5hQuota,
+		CodingWindowWeekQuota:      sub.CodingWindowWeekQuota,
+		CodingConcurrencyLimit:     sub.CodingConcurrencyLimit,
+		CodingTokenLimit:           sub.CodingTokenLimit,
+		CodingTeamSeats:            sub.CodingTeamSeats,
+		CodingSeatTokenLimit:       sub.CodingSeatTokenLimit,
+		CodingSeatConcurrencyLimit: sub.CodingSeatConcurrencyLimit,
+		CodingRPMLimit:             sub.CodingRPMLimit,
+		CodingWindowShortSeconds:   shortSeconds,
+		CodingWindowLongSeconds:    longSeconds,
+		CodingVersion:              sub.CodingVersion,
+		Window5hUsed:               usage.Window5hUsed,
+		WindowWeekUsed:             usage.WindowWeekUsed,
+		Window5hReleaseAt:          usage.ShortWindowReleaseAt,
+		Window5hResetAt:            usage.ShortWindowResetAt,
+		WindowWeekReleaseAt:        usage.LongWindowReleaseAt,
+		WindowWeekResetAt:          usage.LongWindowResetAt,
+		ConcurrencyActive:          usage.ConcurrencyActive,
+		RPMUsed:                    usage.RPMUsed,
+		ResetTotal:                 sub.CodingResetTotal,
+		ResetUsed:                  sub.CodingResetUsed,
+		ResetRemaining:             sub.CodingResetRemaining(),
+		LastResetAt:                sub.CodingLastResetAt,
 	}
 }
 
@@ -738,20 +744,21 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 }
 
 type updateCodingPlanRequest struct {
-	CodingVersion          *string   `json:"coding_version"`
-	Title                  *string   `json:"title"`
-	Subtitle               *string   `json:"subtitle"`
-	PriceAmount            *float64  `json:"price_amount"`
-	TotalAmount            *int64    `json:"total_amount"`
-	CodingEnabled          *bool     `json:"coding_enabled"`
-	CodingModelPrefixes    *[]string `json:"coding_model_prefixes"`
-	CodingWindow5hQuota    *int64    `json:"coding_window_5h_quota"`
-	CodingWindowWeekQuota  *int64    `json:"coding_window_week_quota"`
-	CodingConcurrencyLimit *int      `json:"coding_concurrency_limit"`
-	CodingTokenLimit       *int      `json:"coding_token_limit"`
-	CodingTeamSeats        *int      `json:"coding_team_seats"`
-	CodingSeatTokenLimit   *int      `json:"coding_seat_token_limit"`
-	CodingRPMLimit         *int      `json:"coding_rpm_limit"`
+	CodingVersion              *string   `json:"coding_version"`
+	Title                      *string   `json:"title"`
+	Subtitle                   *string   `json:"subtitle"`
+	PriceAmount                *float64  `json:"price_amount"`
+	TotalAmount                *int64    `json:"total_amount"`
+	CodingEnabled              *bool     `json:"coding_enabled"`
+	CodingModelPrefixes        *[]string `json:"coding_model_prefixes"`
+	CodingWindow5hQuota        *int64    `json:"coding_window_5h_quota"`
+	CodingWindowWeekQuota      *int64    `json:"coding_window_week_quota"`
+	CodingConcurrencyLimit     *int      `json:"coding_concurrency_limit"`
+	CodingTokenLimit           *int      `json:"coding_token_limit"`
+	CodingTeamSeats            *int      `json:"coding_team_seats"`
+	CodingSeatTokenLimit       *int      `json:"coding_seat_token_limit"`
+	CodingSeatConcurrencyLimit *int      `json:"coding_seat_concurrency_limit"`
+	CodingRPMLimit             *int      `json:"coding_rpm_limit"`
 	// 以下为销售配置；Enabled 省略时保持库中当前上架状态。
 	Enabled               *bool   `json:"enabled"`
 	SortOrder             *int    `json:"sort_order"`
@@ -790,7 +797,7 @@ func AdminCreateCodingPlan(c *gin.Context) {
 	if req.CodingEnabled == nil || !*req.CodingEnabled {
 		req = updateCodingPlanRequest{
 			Title: req.Title, DurationUnit: req.DurationUnit, DurationValue: req.DurationValue, CustomSeconds: req.CustomSeconds,
-			CodingTeamSeats: req.CodingTeamSeats, CodingSeatTokenLimit: req.CodingSeatTokenLimit,
+			CodingTeamSeats: req.CodingTeamSeats, CodingSeatTokenLimit: req.CodingSeatTokenLimit, CodingSeatConcurrencyLimit: req.CodingSeatConcurrencyLimit,
 		}
 	}
 	if req.DurationUnit == nil || strings.TrimSpace(*req.DurationUnit) == "" {
@@ -881,6 +888,9 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 	if req.CodingTeamSeats != nil {
 		merged.CodingTeamSeats = *req.CodingTeamSeats
 	}
+	if req.CodingSeatConcurrencyLimit != nil {
+		merged.CodingSeatConcurrencyLimit = *req.CodingSeatConcurrencyLimit
+	}
 	if req.CodingSeatTokenLimit != nil {
 		merged.CodingSeatTokenLimit = *req.CodingSeatTokenLimit
 	}
@@ -964,19 +974,20 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 	}
 
 	cfg := codingplan.Normalize(codingplan.Config{
-		Enabled:            merged.CodingEnabled,
-		Protocols:          protocols,
-		ModelPrefixes:      effectivePrefixes,
-		Window5hQuota:      merged.CodingWindow5hQuota,
-		WindowWeekQuota:    merged.CodingWindowWeekQuota,
-		WindowShortSeconds: shortSeconds,
-		WindowLongSeconds:  longSeconds,
-		Concurrency:        merged.CodingConcurrencyLimit,
-		TokenLimit:         merged.CodingTokenLimit,
-		TeamSeats:          merged.CodingTeamSeats,
-		SeatTokenLimit:     merged.CodingSeatTokenLimit,
-		RPMLimit:           merged.CodingRPMLimit,
-		ResetLimit:         resetLimit,
+		Enabled:              merged.CodingEnabled,
+		Protocols:            protocols,
+		ModelPrefixes:        effectivePrefixes,
+		Window5hQuota:        merged.CodingWindow5hQuota,
+		WindowWeekQuota:      merged.CodingWindowWeekQuota,
+		WindowShortSeconds:   shortSeconds,
+		WindowLongSeconds:    longSeconds,
+		Concurrency:          merged.CodingConcurrencyLimit,
+		TokenLimit:           merged.CodingTokenLimit,
+		TeamSeats:            merged.CodingTeamSeats,
+		SeatTokenLimit:       merged.CodingSeatTokenLimit,
+		SeatConcurrencyLimit: merged.CodingSeatConcurrencyLimit,
+		RPMLimit:             merged.CodingRPMLimit,
+		ResetLimit:           resetLimit,
 	})
 	if err := codingplan.Validate(cfg); err != nil {
 		common.ApiErrorT(c, err.Error())
@@ -1040,34 +1051,35 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 
 	now := common.GetTimestamp()
 	updateMap := map[string]any{
-		"title":                       title,
-		"duration_unit":               durationUnit,
-		"duration_value":              durationValue,
-		"custom_seconds":              customSeconds,
-		"subtitle":                    subtitle,
-		"price_amount":                merged.PriceAmount,
-		"total_amount":                merged.TotalAmount,
-		"enabled":                     enabled,
-		"sort_order":                  merged.SortOrder,
-		"max_purchase_per_user":       merged.MaxPurchasePerUser,
-		"stripe_price_id":             stripePriceId,
-		"creem_product_id":            creemProductId,
-		"waffo_pancake_product_id":    waffoPancakeProductId,
-		"coding_enabled":              cfg.Enabled,
-		"coding_protocols":            model.EncodeCodingStringList(cfg.Protocols),
-		"coding_model_prefixes":       model.EncodeCodingStringList(planPrefixes),
-		"coding_window_5h_quota":      cfg.Window5hQuota,
-		"coding_window_week_quota":    cfg.WindowWeekQuota,
-		"coding_window_short_seconds": cfg.WindowShortSeconds,
-		"coding_window_long_seconds":  cfg.WindowLongSeconds,
-		"coding_reset_limit":          cfg.ResetLimit,
-		"coding_concurrency_limit":    cfg.Concurrency,
-		"coding_token_limit":          cfg.TokenLimit,
-		"coding_team_seats":           cfg.TeamSeats,
-		"coding_seat_token_limit":     cfg.SeatTokenLimit,
-		"coding_rpm_limit":            cfg.RPMLimit,
-		"coding_version":              newCodingPlanVersion(),
-		"updated_at":                  now,
+		"title":                         title,
+		"duration_unit":                 durationUnit,
+		"duration_value":                durationValue,
+		"custom_seconds":                customSeconds,
+		"subtitle":                      subtitle,
+		"price_amount":                  merged.PriceAmount,
+		"total_amount":                  merged.TotalAmount,
+		"enabled":                       enabled,
+		"sort_order":                    merged.SortOrder,
+		"max_purchase_per_user":         merged.MaxPurchasePerUser,
+		"stripe_price_id":               stripePriceId,
+		"creem_product_id":              creemProductId,
+		"waffo_pancake_product_id":      waffoPancakeProductId,
+		"coding_enabled":                cfg.Enabled,
+		"coding_protocols":              model.EncodeCodingStringList(cfg.Protocols),
+		"coding_model_prefixes":         model.EncodeCodingStringList(planPrefixes),
+		"coding_window_5h_quota":        cfg.Window5hQuota,
+		"coding_window_week_quota":      cfg.WindowWeekQuota,
+		"coding_window_short_seconds":   cfg.WindowShortSeconds,
+		"coding_window_long_seconds":    cfg.WindowLongSeconds,
+		"coding_reset_limit":            cfg.ResetLimit,
+		"coding_concurrency_limit":      cfg.Concurrency,
+		"coding_token_limit":            cfg.TokenLimit,
+		"coding_team_seats":             cfg.TeamSeats,
+		"coding_seat_token_limit":       cfg.SeatTokenLimit,
+		"coding_seat_concurrency_limit": cfg.SeatConcurrencyLimit,
+		"coding_rpm_limit":              cfg.RPMLimit,
+		"coding_version":                newCodingPlanVersion(),
+		"updated_at":                    now,
 	}
 	if req.AllowBalancePay != nil {
 		updateMap["allow_balance_pay"] = *req.AllowBalancePay

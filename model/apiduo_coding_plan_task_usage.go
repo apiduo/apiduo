@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 
@@ -15,8 +16,6 @@ import (
 // amount_used，5h/周窗口占用与 reservation.settled_quota 停留在提交时的值：
 // 失败任务持续占窗、补扣任务少占窗。下面的函数在终态把月额度、窗口与 reservation
 // 一起调整到最终净额（允许越过窗口/月额度上限记账 —— 实际消耗已经发生）。
-
-const codingPlanTaskWindowAdjustAttempts = 3
 
 // taskCodingPlanRequestID 返回任务提交时对应的 Coding reservation 请求 id（来自请求执行快照）。
 func taskCodingPlanRequestID(task *Task) string {
@@ -44,23 +43,12 @@ func AdjustCodingPlanTaskWindows(subscriptionId int, requestId string, delta int
 	return adjustCodingPlanWindows(subscriptionId, requestId, delta, shortSeconds*1000, longSeconds*1000)
 }
 
-func adjustCodingPlanTaskWindowsWithRetry(subscriptionId int, requestId string, delta int64) {
-	for attempt := range codingPlanTaskWindowAdjustAttempts {
-		err := AdjustCodingPlanTaskWindows(subscriptionId, requestId, delta)
-		if err == nil {
-			return
-		}
-		if attempt == codingPlanTaskWindowAdjustAttempts-1 {
-			common.SysLog(common.LogText("Coding Plan task window adjust failed for request %s: %s", requestId, err.Error()))
-		}
-	}
-}
-
 // AdjustCodingPlanTaskSettlement is retained for callers without a task snapshot.
 func AdjustCodingPlanTaskSettlement(subscriptionId int, requestId string, delta int64) (bool, error) {
 	if subscriptionId <= 0 || DB == nil {
 		return false, nil
 	}
+	var events codingGateEvents
 	handled := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
@@ -75,15 +63,15 @@ func AdjustCodingPlanTaskSettlement(subscriptionId int, requestId string, delta 
 			return nil
 		}
 		task := &Task{UserId: sub.UserId, PrivateData: TaskPrivateData{Execution: &TaskExecutionSnapshot{RequestID: requestId}}}
-		return postCodingTaskUsage(tx, task, &sub, "task_adjust", delta)
+		return postCodingTaskUsage(tx, task, &sub, "task_adjust", delta, &events)
 	})
 	if handled && err == nil {
-		adjustCodingPlanTaskWindowsWithRetry(subscriptionId, requestId, delta)
+		events.apply()
 	}
 	return handled, err
 }
 
-func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind string, delta int64) error {
+func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind string, delta int64, events *codingGateEvents) error {
 	requestID := taskCodingPlanRequestID(task)
 	var r CodingPlanReservation
 	if requestID != "" {
@@ -120,7 +108,13 @@ func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind st
 	}
 	e := codingEvent(sub, &r, kind, task.TaskID)
 	e.SettledDelta = delta
-	return postCodingUsage(tx, sub, e)
+	if err := postCodingUsage(tx, sub, e); err != nil {
+		return err
+	}
+	if r.Id == 0 || delta == 0 {
+		return nil
+	}
+	return events.enqueue(tx, &r, gateSetWindow, fmt.Sprintf("task_window:%s:%d", requestID, r.Revision), r.SettledQuota)
 }
 
 // SettleQuota uses the durable task row as the idempotency boundary, also against a concurrent refund.
@@ -131,7 +125,8 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 	var stored Task
 	var token Token
 	var delta int
-	wallet, coding := false, false
+	wallet := false
+	var events codingGateEvents
 	err := DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data").First(&stored, t.ID).Error; err != nil {
 			return err
@@ -150,8 +145,7 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 				return err
 			}
 			if sub.CodingEnabled {
-				coding = true
-				if err := postCodingTaskUsage(tx, &stored, &sub, "task_adjust", int64(delta)); err != nil {
+				if err := postCodingTaskUsage(tx, &stored, &sub, "task_adjust", int64(delta), &events); err != nil {
 					return err
 				}
 			} else {
@@ -217,8 +211,8 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		if err := cacheDecrUserQuota(stored.UserId, int64(delta)); err != nil {
 			common.SysError(common.LogText("Task wallet cache adjustment failed: %s", err.Error()))
 		}
-	} else if coding {
-		adjustCodingPlanTaskWindowsWithRetry(stored.PrivateData.SubscriptionId, taskCodingPlanRequestID(&stored), int64(delta))
+	} else {
+		events.apply()
 	}
 	if token.Id > 0 && common.RedisEnabled {
 		if _, err := cacheApplyTokenQuotaDelta(token.Id, token.Key, -int64(delta)); err != nil {
@@ -230,35 +224,20 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 
 // codingPlanTaskRefund 记录失败退款需要同步释放的窗口占用（在 Task.RefundFunding 事务内填充）。
 type codingPlanTaskRefund struct {
-	subscriptionId int
-	requestId      string
-	quota          int64
+	events codingGateEvents
 }
 
-// captureCodingPlanTaskRefund 在任务退款事务里同步 Coding reservation 的 settled_quota；
-// 窗口占用（Redis）不能在数据库事务里改，记录到 state 由事务提交后释放。
 func captureCodingPlanTaskRefund(tx *gorm.DB, task *Task, sub *UserSubscription, state *codingPlanTaskRefund) error {
 	if task == nil || sub == nil || state == nil || !sub.CodingEnabled {
 		return nil
 	}
-	quota := int64(task.Quota)
-	requestId := taskCodingPlanRequestID(task)
-	if err := postCodingTaskUsage(tx, task, sub, "task_refund", -quota); err != nil {
-		return err
-	}
-	state.subscriptionId = sub.Id
-	state.requestId = requestId
-	state.quota = quota
-	return nil
+	return postCodingTaskUsage(tx, task, sub, "task_refund", -int64(task.Quota), &state.events)
 }
 
-// releaseCodingPlanTaskRefundWindows 在退款事务提交后释放窗口占用；Redis 失败只记日志，
-// 月额度与 reservation 已经按退款记账，窗口残留会在窗口滚动时自然消失。
 func releaseCodingPlanTaskRefundWindows(state *codingPlanTaskRefund) {
-	if state == nil || state.subscriptionId <= 0 || state.requestId == "" || state.quota <= 0 {
-		return
+	if state != nil {
+		state.events.apply()
 	}
-	adjustCodingPlanTaskWindowsWithRetry(state.subscriptionId, state.requestId, -state.quota)
 }
 
 // 异步终态没有请求上下文，按提交时的 reservation 归因，令牌之后可能已被吊销。

@@ -1441,6 +1441,27 @@
     "Unsupported Coding Plan token status": "この Coding Plan トークンのステータスには対応していません",
     "unsupported coding protocol": "このコーディングプロトコルには対応していません",
     "Usage data is temporarily unavailable": "使用量データを一時的に取得できません",
-    "View data table": "データ表を表示"
+    "View data table": "データ表を表示",
+    "0 = inherit the subscription limit": "0 = サブスクリプションのグループ別上限を継承",
+    "0 = no separate limit": "0 = 個別の上限なし",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "Coding Plan のグループごとの同時実行数の上限は、サブスクリプションの上限を超えられません",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "Coding Plan のグループごとの同時実行数の上限は 0～1000 にしてください",
+    "Coding Plan seat concurrency limit reached": "この Coding Plan グループの同時実行数が上限に達しました",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "グループごとの同時実行数の上限を設定するには Coding Plan が必要です",
+    "Coding Plan seat concurrency limit requires team seats": "Coding Plan でグループごとの同時実行数の上限を設定するには、チームのキーグループを有効にしてください",
+    "Concurrency · No separate limit": "同時実行数 · 個別の上限なし",
+    "Concurrency · Unavailable": "同時実行数 · 取得できません",
+    "Concurrency {{active}} / {{limit}}": "同時実行数 {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "同時実行数の上限には 0～1000 の整数を入力してください",
+    "Gate status unavailable": "利用制限の状態を取得できません",
+    "Inherited limit: {{limit}}": "継承する上限：{{limit}}",
+    "Last successful reading {{time}}": "最終取得成功日時 {{time}}",
+    "Per-group concurrency limit: {{limit}}": "グループごとの同時実行数の既定の上限：{{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "保存すると、グループごとの同時実行数の既定の上限が解除されます。",
+    "Base multiplier": "基本倍率",
+    "Could not load model prices.": "モデルの価格を読み込めませんでした。",
+    "Effective multiplier": "適用倍率",
+    "Lowest available price per model": "モデルごとに利用可能なグループの最安値を表示",
+    "Refresh failed. Showing saved prices.": "更新できなかったため、前回の価格を表示しています。"
   }
 }

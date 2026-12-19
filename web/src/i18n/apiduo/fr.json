@@ -1438,6 +1438,27 @@
     "Unsupported Coding Plan token status": "État du jeton Coding Plan non pris en charge",
     "unsupported coding protocol": "Protocole de programmation non pris en charge",
     "Usage data is temporarily unavailable": "Données d’utilisation temporairement indisponibles",
-    "View data table": "Voir le tableau de données"
+    "View data table": "Voir le tableau de données",
+    "0 = inherit the subscription limit": "0 = utiliser la limite par groupe de l’abonnement",
+    "0 = no separate limit": "0 = aucune limite distincte",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "La limite de requêtes simultanées par groupe du Coding Plan ne peut pas dépasser celle de l’abonnement",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "La limite de requêtes simultanées par groupe du Coding Plan doit être comprise entre 0 et 1000",
+    "Coding Plan seat concurrency limit reached": "La limite de requêtes simultanées de ce groupe du Coding Plan est atteinte",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "Un forfait Coding Plan est nécessaire pour limiter les requêtes simultanées par groupe",
+    "Coding Plan seat concurrency limit requires team seats": "Activez les groupes d’équipe pour limiter les requêtes simultanées par groupe dans le Coding Plan",
+    "Concurrency · No separate limit": "Requêtes simultanées · Aucune limite distincte",
+    "Concurrency · Unavailable": "Requêtes simultanées · Données indisponibles",
+    "Concurrency {{active}} / {{limit}}": "Requêtes simultanées {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "La limite de requêtes simultanées doit être un entier compris entre 0 et 1000",
+    "Gate status unavailable": "État du contrôle des limites indisponible",
+    "Inherited limit: {{limit}}": "Limite héritée : {{limit}}",
+    "Last successful reading {{time}}": "Dernière lecture réussie le {{time}}",
+    "Per-group concurrency limit: {{limit}}": "Limite par défaut de requêtes simultanées par groupe : {{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "L’enregistrement supprimera la limite par défaut de requêtes simultanées par groupe.",
+    "Base multiplier": "Multiplicateur de base",
+    "Could not load model prices.": "Impossible de charger les tarifs des modèles.",
+    "Effective multiplier": "Multiplicateur appliqué",
+    "Lowest available price per model": "Meilleur tarif disponible par modèle",
+    "Refresh failed. Showing saved prices.": "Échec de l’actualisation. Les derniers tarifs connus sont affichés."
   }
 }

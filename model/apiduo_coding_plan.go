@@ -224,6 +224,7 @@ type CodingPlanToken struct {
 // 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
 // 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
 type CodingPlanReservation struct {
+	WindowGeneration   int    `json:"window_generation" gorm:"type:int;not null;default:0"`
 	Revision           int    `json:"revision" gorm:"not null;default:0"`
 	ModelName          string `json:"model_name" gorm:"type:varchar(128);default:''"`
 	SeatId             int    `json:"seat_id" gorm:"column:seat_id;default:0"`
@@ -356,19 +357,20 @@ func validateCodingPlanConfigTx(tx *gorm.DB, plan *SubscriptionPlan) error {
 		return errors.New("Coding Plan is not on sale right now.")
 	}
 	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
-		Enabled:            plan.CodingEnabled,
-		Protocols:          codingplan.AllProtocols,
-		ModelPrefixes:      MergeCodingModelPrefixes(getCodingPlanCommonModelPrefixesTx(tx), DecodeCodingStringList(plan.CodingModelPrefixes)),
-		Window5hQuota:      plan.CodingWindow5hQuota,
-		WindowWeekQuota:    plan.CodingWindowWeekQuota,
-		WindowShortSeconds: plan.CodingWindowShortSeconds,
-		WindowLongSeconds:  plan.CodingWindowLongSeconds,
-		Concurrency:        plan.CodingConcurrencyLimit,
-		TokenLimit:         plan.CodingTokenLimit,
-		TeamSeats:          plan.CodingTeamSeats,
-		SeatTokenLimit:     plan.CodingSeatTokenLimit,
-		RPMLimit:           plan.CodingRPMLimit,
-		ResetLimit:         plan.CodingResetLimit,
+		Enabled:              plan.CodingEnabled,
+		Protocols:            codingplan.AllProtocols,
+		ModelPrefixes:        MergeCodingModelPrefixes(getCodingPlanCommonModelPrefixesTx(tx), DecodeCodingStringList(plan.CodingModelPrefixes)),
+		Window5hQuota:        plan.CodingWindow5hQuota,
+		WindowWeekQuota:      plan.CodingWindowWeekQuota,
+		WindowShortSeconds:   plan.CodingWindowShortSeconds,
+		WindowLongSeconds:    plan.CodingWindowLongSeconds,
+		Concurrency:          plan.CodingConcurrencyLimit,
+		TokenLimit:           plan.CodingTokenLimit,
+		TeamSeats:            plan.CodingTeamSeats,
+		SeatTokenLimit:       plan.CodingSeatTokenLimit,
+		SeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
+		RPMLimit:             plan.CodingRPMLimit,
+		ResetLimit:           plan.CodingResetLimit,
 	}))
 }
 
@@ -441,19 +443,20 @@ func CodingConfigFromPlan(plan *SubscriptionPlan) codingplan.Config {
 		return codingplan.Config{}
 	}
 	return codingplan.Config{
-		Enabled:            plan.CodingEnabled,
-		Protocols:          DecodeCodingStringList(plan.CodingProtocols),
-		ModelPrefixes:      EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes)),
-		Window5hQuota:      plan.CodingWindow5hQuota,
-		WindowWeekQuota:    plan.CodingWindowWeekQuota,
-		WindowShortSeconds: plan.CodingWindowShortSeconds,
-		WindowLongSeconds:  plan.CodingWindowLongSeconds,
-		Concurrency:        plan.CodingConcurrencyLimit,
-		TokenLimit:         plan.CodingTokenLimit,
-		TeamSeats:          plan.CodingTeamSeats,
-		SeatTokenLimit:     plan.CodingSeatTokenLimit,
-		RPMLimit:           plan.CodingRPMLimit,
-		ResetLimit:         plan.CodingResetLimit,
+		Enabled:              plan.CodingEnabled,
+		Protocols:            DecodeCodingStringList(plan.CodingProtocols),
+		ModelPrefixes:        EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes)),
+		Window5hQuota:        plan.CodingWindow5hQuota,
+		WindowWeekQuota:      plan.CodingWindowWeekQuota,
+		WindowShortSeconds:   plan.CodingWindowShortSeconds,
+		WindowLongSeconds:    plan.CodingWindowLongSeconds,
+		Concurrency:          plan.CodingConcurrencyLimit,
+		TokenLimit:           plan.CodingTokenLimit,
+		TeamSeats:            plan.CodingTeamSeats,
+		SeatTokenLimit:       plan.CodingSeatTokenLimit,
+		SeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
+		RPMLimit:             plan.CodingRPMLimit,
+		ResetLimit:           plan.CodingResetLimit,
 	}
 }
 
@@ -469,6 +472,7 @@ var codingPlanSQLiteTableColumns = []struct {
 	{
 		table: "coding_plan_reservations",
 		columns: []codingPlanSQLiteColumn{
+			{"window_generation", "`window_generation` integer NOT NULL DEFAULT 0"},
 			{"revision", "`revision` integer NOT NULL DEFAULT 0"},
 			{"model_name", "`model_name` varchar(128) DEFAULT ''"},
 		},
@@ -488,6 +492,7 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_team_seats", "`coding_team_seats` integer NOT NULL DEFAULT 0"},
 			{"coding_seat_token_limit", "`coding_seat_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_seat_concurrency_limit", "`coding_seat_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_rpm_limit", "`coding_rpm_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
@@ -505,12 +510,14 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_window_short_seconds", "`coding_window_short_seconds` bigint NOT NULL DEFAULT 0"},
 			{"coding_window_long_seconds", "`coding_window_long_seconds` bigint NOT NULL DEFAULT 0"},
 			{"coding_reset_total", "`coding_reset_total` integer NOT NULL DEFAULT 0"},
+			{"coding_window_generation", "`coding_window_generation` integer NOT NULL DEFAULT 0"},
 			{"coding_reset_used", "`coding_reset_used` integer NOT NULL DEFAULT 0"},
 			{"coding_last_reset_at", "`coding_last_reset_at` bigint NOT NULL DEFAULT 0"},
 			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_team_seats", "`coding_team_seats` integer NOT NULL DEFAULT 0"},
 			{"coding_seat_token_limit", "`coding_seat_token_limit` integer NOT NULL DEFAULT 0"},
+			{"coding_seat_concurrency_limit", "`coding_seat_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_rpm_limit", "`coding_rpm_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},

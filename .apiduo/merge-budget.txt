@@ -749,3 +749,28 @@ files	382
 blocks	1492
 added	19272
 deleted	6799
+
+# 2026-12-20 Coding Plan P1-B 后端。既有标记块内增加订阅席位并发快照和窗口代际，
+# 注册闸门补偿表、测试建表清理与主节点维护任务。双层租约、补偿和重建逻辑放在自有文件。
+# 以下为 markercheck 工作区实测总量，包含并行变更，后端本批未增加上游文件或标记块。
+
+# 2026-12-20：模型广场复核 A01–A08、B01–B22。以下增量相对 87496c47a，顺序为 files/blocks/added/deleted。
+#   - 公共顶栏移动菜单关联及 inert +0/+2/+8/+0。
+#   - 共享骨架布局、卡片及网格、价格档计数 +0/+2/+9/+1（各自净增 6、-9、11、1 行，日期判断复用 plaza.ts）。
+#   - 列表入口加载与错误态、对比、分页和按需加载 +0/+0/+15/+7。
+#   - 详情页与性能面板的查询降级、深链和懒加载 +0/+9/+50/+5。
+#   - 表格受控分页、刷新和键盘操作（pricing-table、pricing-columns）+0/+3/+47/+6。
+#   - 筛选与数据 hooks、搜索匹配和目录类型 +0/+0/+37/+3。
+#   - 广场合计 +0/+16/+166/+22。并行 Coding Plan +0/+0/+11/+0（main.go、model/main.go、
+#     model/subscription.go、model/task_cas_test.go、service/funding_source.go 各增 1、1、6、1、2 行）。
+#   - 工作区合计 +0/+16/+177/+22。
+files	382
+blocks	1508
+added	19449
+deleted	6821
+
+# 2026-12-20 Coding Plan 心跳席位租约标记：subscription.go 与 funding_source.go 各 +2 行（+4 added）。
+files	382
+blocks	1508
+added	19449
+deleted	6821

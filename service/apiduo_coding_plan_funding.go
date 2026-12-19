@@ -35,6 +35,10 @@ func (s *SubscriptionFunding) startCodingPlanReservationHeartbeat() {
 	}
 	requestId := s.requestId
 	subscriptionId := s.subscriptionId
+	seatID := 0
+	if s.codingSeatLease {
+		seatID = s.codingSeatId
+	}
 	ticker := time.NewTicker(interval)
 	go func() {
 		defer close(done)
@@ -53,7 +57,7 @@ func (s *SubscriptionFunding) startCodingPlanReservationHeartbeat() {
 				if err := model.TouchCodingPlanReservation(requestId); err != nil {
 					common.SysLog(common.LogText("Coding Plan reservation heartbeat failed for request %s: %s", requestId, err.Error()))
 				}
-				held, err := model.RenewCodingPlanConcurrencyLease(subscriptionId, requestId)
+				held, err := model.RenewCodingPlanConcurrencyLease(subscriptionId, seatID, requestId)
 				if err != nil {
 					common.SysLog(common.LogText("Coding Plan concurrency lease heartbeat failed for request %s: %s", requestId, err.Error()))
 				} else if !held && !leaseMissingLogged {

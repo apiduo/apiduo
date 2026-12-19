@@ -830,7 +830,7 @@ func TestRenewCodingPlanConcurrencyLeaseExtendsExistingMemberOnly(t *testing.T) 
 	// 把租约到期时间改到过去模拟临近过期：续租必须把 score 推回 now+lease 并刷新 TTL。
 	require.NoError(t, common.RDB.ZAdd(ctx, key, &redis.Z{Score: 1, Member: "req-renew"}).Err())
 
-	held, err := RenewCodingPlanConcurrencyLease(fx.sub.Id, "req-renew")
+	held, err := RenewCodingPlanConcurrencyLease(fx.sub.Id, 0, "req-renew")
 	require.NoError(t, err)
 	assert.True(t, held)
 
@@ -843,7 +843,7 @@ func TestRenewCodingPlanConcurrencyLeaseExtendsExistingMemberOnly(t *testing.T) 
 	assert.LessOrEqual(t, ttl, time.Duration(codingPlanConcurrencyLeaseMillis*4)*time.Millisecond)
 
 	// 不存在的成员只返回 false，不新增槽位。
-	held, err = RenewCodingPlanConcurrencyLease(fx.sub.Id, "req-missing")
+	held, err = RenewCodingPlanConcurrencyLease(fx.sub.Id, 0, "req-missing")
 	require.NoError(t, err)
 	assert.False(t, held)
 	leaseCount, err := common.RDB.ZCard(ctx, key).Result()
@@ -852,7 +852,7 @@ func TestRenewCodingPlanConcurrencyLeaseExtendsExistingMemberOnly(t *testing.T) 
 
 	// 结算释放后不再复活。
 	require.NoError(t, SettleCodingPlanReservation("req-renew", 0))
-	held, err = RenewCodingPlanConcurrencyLease(fx.sub.Id, "req-renew")
+	held, err = RenewCodingPlanConcurrencyLease(fx.sub.Id, 0, "req-renew")
 	require.NoError(t, err)
 	assert.False(t, held)
 	leaseCount, err = common.RDB.ZCard(ctx, key).Result()

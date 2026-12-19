@@ -62,7 +62,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	t.Cleanup(func() {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
-			&CodingPlanReservation{},
+			&CodingPlanReservation{}, &CodingPlanGateCompensation{},
 			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
@@ -106,7 +106,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&SubscriptionPreConsumeRecord{},
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
-		&CodingPlanReservation{},
+		&CodingPlanReservation{}, &CodingPlanGateCompensation{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
@@ -592,7 +592,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{},
+				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{},
 				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
@@ -601,7 +601,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			codingColumns := []string{
 				"coding_enabled", "coding_protocols", "coding_model_prefixes",
 				"coding_window_5h_quota", "coding_window_week_quota", "coding_concurrency_limit",
-				"coding_token_limit", "coding_team_seats", "coding_seat_token_limit", "coding_allow_closing_buffer", "coding_closing_buffer_quota", "coding_version",
+				"coding_token_limit", "coding_team_seats", "coding_seat_token_limit", "coding_seat_concurrency_limit", "coding_allow_closing_buffer", "coding_closing_buffer_quota", "coding_version",
 				"coding_window_short_seconds", "coding_window_long_seconds",
 			}
 			for _, column := range codingColumns {
@@ -609,6 +609,9 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 				assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, column), "user_subscriptions 缺列 %s", column)
 			}
 			assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, "coding_reset_limit"))
+			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "window_generation"))
+			assert.True(t, db.Migrator().HasColumn(&CodingPlanSeat{}, "concurrency_limit"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_window_generation"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_total"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_used"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_last_reset_at"))

@@ -46,11 +46,11 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 		CodingConcurrencyLimit:   4,
 		CodingTokenLimit:         4,
 		CodingTeamSeats:          3,
-		CodingSeatTokenLimit:     2,
-		CodingResetLimit:         2,
-		DurationUnit:             model.SubscriptionDurationMonth,
-		DurationValue:            1,
-		CodingVersion:            "v1",
+		CodingSeatTokenLimit:     2, CodingSeatConcurrencyLimit: 1,
+		CodingResetLimit: 2,
+		DurationUnit:     model.SubscriptionDurationMonth,
+		DurationValue:    1,
+		CodingVersion:    "v1",
 	}
 	require.NoError(t, model.DB.Create(visible).Error)
 
@@ -100,6 +100,7 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 	assert.EqualValues(t, 4, plan["coding_token_limit"])
 	assert.EqualValues(t, 3, plan["coding_team_seats"])
 	assert.EqualValues(t, 2, plan["coding_seat_token_limit"])
+	assert.EqualValues(t, 1, plan["coding_seat_concurrency_limit"])
 	assert.EqualValues(t, 2, plan["coding_reset_limit"])
 	assert.Equal(t, []any{"/v1/messages", "/v1/responses"}, plan["coding_protocols"])
 	assert.Equal(t, []any{"claude-sonnet-*"}, plan["coding_model_prefixes"])

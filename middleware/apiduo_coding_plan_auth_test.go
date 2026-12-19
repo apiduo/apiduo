@@ -389,7 +389,7 @@ func TestCodingPlanTokenAuthSeatState(t *testing.T) {
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 	f := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
 	uid, id := f.user.Id, f.sub.Id
-	change, err := model.EnableCodingPlanTeamTx(id, 2, 2, 0)
+	change, err := model.EnableCodingPlanTeamTx(id, 2, 2, 0, 0)
 	require.NoError(t, err)
 	engine := codingPlanAuthEngine()
 	legacy := postCodingPlanAuth(engine, "/v1/messages", f.key)

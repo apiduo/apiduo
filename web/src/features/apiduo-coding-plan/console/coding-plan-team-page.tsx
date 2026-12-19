@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -107,7 +108,8 @@ const statusActions = {
 }
 
 function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const client = useQueryClient()
   const dialogClass =
     useCodingSurface() === 'coding' ? 'cs-surface cs-dialog' : undefined
@@ -209,6 +211,13 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
             </div>
           ))}
         </dl>
+        {data.coding_seat_concurrency_limit > 0 && (
+          <p className='cs-panel-desc'>
+            {t('Per-group concurrency limit: {{limit}}', {
+              limit: formatNumber(data.coding_seat_concurrency_limit, locale),
+            })}
+          </p>
+        )}
         <p className='cs-panel-desc'>
           {t(
             'All groups share the monthly quota, both rolling windows and concurrency. Reminder targets never block requests. Enforced budgets reject new requests that would exceed the budget. Requests in progress are billed at actual usage.'
@@ -287,6 +296,11 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
             </div>
             <SeatUsage
               seat={seat}
+              concurrencyAvailable={
+                !groups.isError &&
+                data.concurrency_available !== false &&
+                seat.concurrency_available !== false
+              }
               usageAvailable={
                 !groups.isError &&
                 data.usage_available !== false &&
@@ -300,6 +314,7 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
       {editor && (
         <CodingPlanSeatDialog
           subscriptionId={subscriptionId}
+          inheritedConcurrencyLimit={data.coding_seat_concurrency_limit}
           dialogClass={dialogClass}
           seat={editor === 'new' ? undefined : editor}
           onClose={() => setEditor(null)}
@@ -330,16 +345,28 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
 
 function SeatUsage({
   seat,
+  concurrencyAvailable,
   usageAvailable,
   tokens,
 }: {
+  concurrencyAvailable: boolean
   usageAvailable: boolean
   seat: CodingPlanSeat
   tokens: CodingPlanToken[]
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const money = useCodingPlanMoney()
   const target = groupBudgetLabel(seat, t)
+  let concurrency = t('Concurrency · No separate limit')
+  if (seat.effective_concurrency_limit > 0) {
+    const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    concurrency = concurrencyAvailable
+      ? t('Concurrency {{active}} / {{limit}}', {
+          active: formatNumber(seat.active_concurrency, locale),
+          limit: formatNumber(seat.effective_concurrency_limit, locale),
+        })
+      : t('Concurrency · Unavailable')
+  }
   return (
     <>
       <div className='flex flex-wrap items-center justify-between gap-3 text-xs'>
@@ -361,6 +388,7 @@ function SeatUsage({
             />
           )}
         </div>
+        <span className='tabular-nums'>{concurrency}</span>
         <span>
           {t('API tokens')} · {formatNumber(seat.token_count)} ({t('Active')}{' '}
           {formatNumber(seat.active_token_count)})

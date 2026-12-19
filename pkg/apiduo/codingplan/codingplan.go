@@ -55,23 +55,24 @@ const (
 	CodeSeatBudgetExhausted       = "coding_seat_budget_exhausted"
 	CodeSeatDisabled              = "coding_seat_disabled"
 
-	CodeTokenInvalid          = "coding_token_invalid"
-	CodeTokenRequired         = "coding_token_required"
-	CodeTokenRevoked          = "coding_token_revoked"
-	CodeTokenExpired          = "coding_token_expired"
-	CodePlanDisabled          = "coding_plan_disabled"
-	CodeSubscriptionMissing   = "coding_subscription_missing"
-	CodeSubscriptionExpired   = "coding_subscription_expired"
-	CodeProtocolNotAllowed    = "coding_protocol_not_allowed"
-	CodeModelNotAllowed       = "coding_model_not_allowed"
-	CodeMonthlyQuotaExhausted = "coding_monthly_quota_exhausted"
-	Code5hWindowExhausted     = "coding_5h_window_exhausted"
-	CodeWeekWindowExhausted   = "coding_week_window_exhausted"
-	CodeConcurrencyExhausted  = "coding_concurrency_exhausted"
-	CodeRateLimited           = "coding_rate_limited"
-	CodeInvalidQuota          = "coding_invalid_quota"
-	CodeGateUnavailable       = "coding_gate_unavailable"
-	CodeResetUnavailable      = "coding_reset_unavailable"
+	CodeTokenInvalid             = "coding_token_invalid"
+	CodeTokenRequired            = "coding_token_required"
+	CodeTokenRevoked             = "coding_token_revoked"
+	CodeTokenExpired             = "coding_token_expired"
+	CodePlanDisabled             = "coding_plan_disabled"
+	CodeSubscriptionMissing      = "coding_subscription_missing"
+	CodeSubscriptionExpired      = "coding_subscription_expired"
+	CodeProtocolNotAllowed       = "coding_protocol_not_allowed"
+	CodeModelNotAllowed          = "coding_model_not_allowed"
+	CodeMonthlyQuotaExhausted    = "coding_monthly_quota_exhausted"
+	Code5hWindowExhausted        = "coding_5h_window_exhausted"
+	CodeWeekWindowExhausted      = "coding_week_window_exhausted"
+	CodeSeatConcurrencyExhausted = "coding_seat_concurrency_exhausted"
+	CodeConcurrencyExhausted     = "coding_concurrency_exhausted"
+	CodeRateLimited              = "coding_rate_limited"
+	CodeInvalidQuota             = "coding_invalid_quota"
+	CodeGateUnavailable          = "coding_gate_unavailable"
+	CodeResetUnavailable         = "coding_reset_unavailable"
 )
 
 // ErrorSemantics 是一个错误码对应的 HTTP 状态与重试语义。
@@ -103,19 +104,20 @@ var errorSemantics = map[string]ErrorSemantics{
 	CodeSeatBudgetExhausted:       {Status: 403},
 	CodeSeatDisabled:              {Status: 403},
 
-	CodeTokenInvalid:          {Status: 401, Retryable: false},
-	CodeTokenRequired:         {Status: 401, Retryable: false},
-	CodeTokenRevoked:          {Status: 403, Retryable: false},
-	CodeTokenExpired:          {Status: 403, Retryable: false},
-	CodePlanDisabled:          {Status: 403, Retryable: false},
-	CodeSubscriptionMissing:   {Status: 403, Retryable: false},
-	CodeSubscriptionExpired:   {Status: 403, Retryable: false},
-	CodeProtocolNotAllowed:    {Status: 403, Retryable: false},
-	CodeModelNotAllowed:       {Status: 403, Retryable: false},
-	CodeMonthlyQuotaExhausted: {Status: 403, Retryable: false},
-	Code5hWindowExhausted:     {Status: 429, Retryable: true, RetryAfterSeconds: 60},
-	CodeWeekWindowExhausted:   {Status: 429, Retryable: true, RetryAfterSeconds: 300},
-	CodeConcurrencyExhausted:  {Status: 429, Retryable: true, RetryAfterSeconds: 5},
+	CodeTokenInvalid:             {Status: 401, Retryable: false},
+	CodeTokenRequired:            {Status: 401, Retryable: false},
+	CodeTokenRevoked:             {Status: 403, Retryable: false},
+	CodeTokenExpired:             {Status: 403, Retryable: false},
+	CodePlanDisabled:             {Status: 403, Retryable: false},
+	CodeSubscriptionMissing:      {Status: 403, Retryable: false},
+	CodeSubscriptionExpired:      {Status: 403, Retryable: false},
+	CodeProtocolNotAllowed:       {Status: 403, Retryable: false},
+	CodeModelNotAllowed:          {Status: 403, Retryable: false},
+	CodeMonthlyQuotaExhausted:    {Status: 403, Retryable: false},
+	Code5hWindowExhausted:        {Status: 429, Retryable: true, RetryAfterSeconds: 60},
+	CodeWeekWindowExhausted:      {Status: 429, Retryable: true, RetryAfterSeconds: 300},
+	CodeSeatConcurrencyExhausted: {Status: 429, Retryable: true, RetryAfterSeconds: 5},
+	CodeConcurrencyExhausted:     {Status: 429, Retryable: true, RetryAfterSeconds: 5},
 	// 频控按 60 秒滑动窗口计数，实际 Retry-After 由准入闸门按最早成员到期时间覆盖。
 	CodeRateLimited:      {Status: 429, Retryable: true, RetryAfterSeconds: 10},
 	CodeInvalidQuota:     {Status: 400, Retryable: false},
@@ -151,12 +153,13 @@ type Config struct {
 	Window5hQuota   int64
 	WindowWeekQuota int64
 	// 窗口时长（秒）。0 表示使用默认 5h / 7d；非零必须在合法边界内且短窗口严格短于长窗口。
-	WindowShortSeconds int64
-	WindowLongSeconds  int64
-	Concurrency        int
-	TokenLimit         int
-	TeamSeats          int
-	SeatTokenLimit     int
+	WindowShortSeconds   int64
+	WindowLongSeconds    int64
+	Concurrency          int
+	TokenLimit           int
+	TeamSeats            int
+	SeatTokenLimit       int
+	SeatConcurrencyLimit int
 	// RPMLimit 是订阅级每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
 	RPMLimit int
 	// ResetLimit 是每次购买随订阅附带的窗口用量重置次数（0 表示不带）。
@@ -271,10 +274,22 @@ func ValidateModelPrefixes(prefixes []string) error {
 	return nil
 }
 
-func ValidateTeamLimits(enabled bool, seats, seatLimit, tokenLimit int) error {
+func ValidateSeatConcurrencyLimit(limit, concurrency int) error {
 	switch {
-	case !enabled && (seats != 0 || seatLimit != 0):
+	case limit < 0 || limit > 1000:
+		return errors.New("Coding Plan seat concurrency limit must be between 0 and 1000")
+	case concurrency > 0 && limit > concurrency:
+		return errors.New("Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit")
+	}
+	return nil
+}
+
+func ValidateTeamLimits(enabled bool, seats, seatLimit, tokenLimit, seatConcurrencyLimit, concurrency int) error {
+	switch {
+	case !enabled && (seats != 0 || seatLimit != 0 || seatConcurrencyLimit != 0):
 		return errors.New("Team limits require a Coding Plan")
+	case seats == 0 && seatConcurrencyLimit > 0 && seatConcurrencyLimit <= 1000:
+		return errors.New("Coding Plan seat concurrency limit requires team seats")
 	case seats != 0 && (seats < 2 || seats > 100):
 		return errors.New("Coding Plan team seats must be 0 or between 2 and 100")
 	case seatLimit < 0 || seatLimit > 1000:
@@ -282,7 +297,7 @@ func ValidateTeamLimits(enabled bool, seats, seatLimit, tokenLimit int) error {
 	case tokenLimit > 0 && tokenLimit < max(seats, seatLimit):
 		return errors.New("Coding Plan token limit cannot be lower than team seats or the seat token limit")
 	}
-	return nil
+	return ValidateSeatConcurrencyLimit(seatConcurrencyLimit, concurrency)
 }
 
 // Validate 校验一份配置（内部先规范化，调用方不必先调 Normalize）。
@@ -291,7 +306,7 @@ func ValidateTeamLimits(enabled bool, seats, seatLimit, tokenLimit int) error {
 // 窗口与并发约束来自设计稿 §5.2 / §5.3：5h 窗口是短时闸门，周窗口是持续闸门，
 // 两者都必须为正且 5h 不超过周窗口，否则「短窗比长窗还宽」会让周窗口形同虚设。
 func Validate(cfg Config) error {
-	if err := ValidateTeamLimits(cfg.Enabled, cfg.TeamSeats, cfg.SeatTokenLimit, cfg.TokenLimit); err != nil {
+	if err := ValidateTeamLimits(cfg.Enabled, cfg.TeamSeats, cfg.SeatTokenLimit, cfg.TokenLimit, cfg.SeatConcurrencyLimit, cfg.Concurrency); err != nil {
 		return err
 	}
 	if !cfg.Enabled {

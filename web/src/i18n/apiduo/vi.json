@@ -1439,6 +1439,27 @@
     "Unsupported Coding Plan token status": "Trạng thái token Coding Plan không được hỗ trợ",
     "unsupported coding protocol": "Giao thức lập trình không được hỗ trợ",
     "Usage data is temporarily unavailable": "Tạm thời không có dữ liệu sử dụng",
-    "View data table": "Xem bảng dữ liệu"
+    "View data table": "Xem bảng dữ liệu",
+    "0 = inherit the subscription limit": "0 = dùng giới hạn mặc định cho mỗi nhóm của gói đăng ký",
+    "0 = no separate limit": "0 = không giới hạn riêng",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "Giới hạn yêu cầu đồng thời mỗi nhóm của Coding Plan không được vượt quá giới hạn của gói đăng ký",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "Giới hạn yêu cầu đồng thời mỗi nhóm của Coding Plan phải từ 0 đến 1000",
+    "Coding Plan seat concurrency limit reached": "Đã đạt giới hạn yêu cầu đồng thời của nhóm này trong Coding Plan",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "Cần có Coding Plan để đặt giới hạn yêu cầu đồng thời cho mỗi nhóm",
+    "Coding Plan seat concurrency limit requires team seats": "Cần bật nhóm khóa của đội để đặt giới hạn yêu cầu đồng thời cho mỗi nhóm trong Coding Plan",
+    "Concurrency · No separate limit": "Yêu cầu đồng thời · Không giới hạn riêng",
+    "Concurrency · Unavailable": "Yêu cầu đồng thời · Không có dữ liệu",
+    "Concurrency {{active}} / {{limit}}": "Yêu cầu đồng thời {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "Giới hạn yêu cầu đồng thời phải là số nguyên từ 0 đến 1000",
+    "Gate status unavailable": "Không thể lấy trạng thái kiểm soát giới hạn",
+    "Inherited limit: {{limit}}": "Giới hạn kế thừa: {{limit}}",
+    "Last successful reading {{time}}": "Lần đọc thành công gần nhất lúc {{time}}",
+    "Per-group concurrency limit: {{limit}}": "Giới hạn yêu cầu đồng thời mặc định mỗi nhóm: {{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "Khi lưu, giới hạn yêu cầu đồng thời mặc định cho mỗi nhóm sẽ bị xóa.",
+    "Base multiplier": "Hệ số cơ bản",
+    "Could not load model prices.": "Không tải được giá mô hình.",
+    "Effective multiplier": "Hệ số áp dụng",
+    "Lowest available price per model": "Giá thấp nhất hiện có cho từng mô hình",
+    "Refresh failed. Showing saved prices.": "Không thể làm mới. Đang hiển thị giá đã lưu."
   }
 }

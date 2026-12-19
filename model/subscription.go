@@ -200,15 +200,16 @@ type SubscriptionPlan struct {
 	// APIDUO:coding-plan:BEGIN
 	// Coding Plan 配置。CodingEnabled=false 时以下字段全部保持零值，
 	// 预扣与展示与普通订阅完全一致（关闭态兼容）。列表列存 JSON 文本。
-	CodingEnabled          bool   `json:"coding_enabled" gorm:"default:false"`
-	CodingProtocols        string `json:"coding_protocols" gorm:"type:text"`
-	CodingModelPrefixes    string `json:"coding_model_prefixes" gorm:"type:text"`
-	CodingWindow5hQuota    int64  `json:"coding_window_5h_quota" gorm:"column:coding_window_5h_quota;type:bigint;not null;default:0"`
-	CodingWindowWeekQuota  int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
-	CodingConcurrencyLimit int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
-	CodingTokenLimit       int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
-	CodingTeamSeats        int    `json:"coding_team_seats" gorm:"type:int;not null;default:0"`
-	CodingSeatTokenLimit   int    `json:"coding_seat_token_limit" gorm:"type:int;not null;default:0"`
+	CodingEnabled              bool   `json:"coding_enabled" gorm:"default:false"`
+	CodingProtocols            string `json:"coding_protocols" gorm:"type:text"`
+	CodingModelPrefixes        string `json:"coding_model_prefixes" gorm:"type:text"`
+	CodingWindow5hQuota        int64  `json:"coding_window_5h_quota" gorm:"column:coding_window_5h_quota;type:bigint;not null;default:0"`
+	CodingWindowWeekQuota      int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
+	CodingConcurrencyLimit     int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
+	CodingTokenLimit           int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
+	CodingTeamSeats            int    `json:"coding_team_seats" gorm:"type:int;not null;default:0"`
+	CodingSeatTokenLimit       int    `json:"coding_seat_token_limit" gorm:"type:int;not null;default:0"`
+	CodingSeatConcurrencyLimit int    `json:"coding_seat_concurrency_limit" gorm:"type:int;not null;default:0"`
 	// 每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
 	CodingRPMLimit int `json:"coding_rpm_limit" gorm:"column:coding_rpm_limit;type:int;not null;default:0"`
 	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
@@ -320,24 +321,26 @@ type UserSubscription struct {
 
 	// APIDUO:coding-plan:BEGIN
 	// Coding Plan 购买时快照：计划之后再改也不影响已购订阅。
-	CodingEnabled          bool   `json:"coding_enabled" gorm:"default:false"`
-	CodingProtocols        string `json:"coding_protocols" gorm:"type:text"`
-	CodingModelPrefixes    string `json:"coding_model_prefixes" gorm:"type:text"`
-	CodingWindow5hQuota    int64  `json:"coding_window_5h_quota" gorm:"column:coding_window_5h_quota;type:bigint;not null;default:0"`
-	CodingWindowWeekQuota  int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
-	CodingConcurrencyLimit int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
-	CodingTokenLimit       int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
-	CodingTeamSeats        int    `json:"coding_team_seats" gorm:"type:int;not null;default:0"`
-	CodingSeatTokenLimit   int    `json:"coding_seat_token_limit" gorm:"type:int;not null;default:0"`
+	CodingEnabled              bool   `json:"coding_enabled" gorm:"default:false"`
+	CodingProtocols            string `json:"coding_protocols" gorm:"type:text"`
+	CodingModelPrefixes        string `json:"coding_model_prefixes" gorm:"type:text"`
+	CodingWindow5hQuota        int64  `json:"coding_window_5h_quota" gorm:"column:coding_window_5h_quota;type:bigint;not null;default:0"`
+	CodingWindowWeekQuota      int64  `json:"coding_window_week_quota" gorm:"type:bigint;not null;default:0"`
+	CodingConcurrencyLimit     int    `json:"coding_concurrency_limit" gorm:"type:int;not null;default:0"`
+	CodingTokenLimit           int    `json:"coding_token_limit" gorm:"type:int;not null;default:0"`
+	CodingTeamSeats            int    `json:"coding_team_seats" gorm:"type:int;not null;default:0"`
+	CodingSeatTokenLimit       int    `json:"coding_seat_token_limit" gorm:"type:int;not null;default:0"`
+	CodingSeatConcurrencyLimit int    `json:"coding_seat_concurrency_limit" gorm:"type:int;not null;default:0"`
 	// 每分钟请求上限（滑动 60 秒窗口），0 表示不限制。
 	CodingRPMLimit int `json:"coding_rpm_limit" gorm:"column:coding_rpm_limit;type:int;not null;default:0"`
 	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
 	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds" gorm:"type:bigint;not null;default:0"`
 	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds" gorm:"type:bigint;not null;default:0"`
 	// 窗口用量重置次数：total 为已授予（含购买附带与活动赠送），used 为已使用次数。
-	CodingResetTotal  int   `json:"coding_reset_total" gorm:"type:int;not null;default:0"`
-	CodingResetUsed   int   `json:"coding_reset_used" gorm:"type:int;not null;default:0"`
-	CodingLastResetAt int64 `json:"coding_last_reset_at" gorm:"type:bigint;not null;default:0"`
+	CodingResetTotal       int   `json:"coding_reset_total" gorm:"type:int;not null;default:0"`
+	CodingWindowGeneration int   `json:"coding_window_generation" gorm:"type:int;not null;default:0"`
+	CodingResetUsed        int   `json:"coding_reset_used" gorm:"type:int;not null;default:0"`
+	CodingLastResetAt      int64 `json:"coding_last_reset_at" gorm:"type:bigint;not null;default:0"`
 	// P2 收尾余量预留：P0 不参与任何准入判断。
 	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
 	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`
@@ -643,22 +646,23 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		UpdatedAt:           common.GetTimestamp(),
 		// APIDUO:coding-plan:BEGIN
 		// Coding Plan 购买时快照：与计划行解耦，之后改计划不影响已购订阅。
-		CodingEnabled:            plan.CodingEnabled,
-		CodingProtocols:          plan.CodingProtocols,
-		CodingModelPrefixes:      EncodeCodingStringList(EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes))),
-		CodingWindow5hQuota:      plan.CodingWindow5hQuota,
-		CodingWindowWeekQuota:    plan.CodingWindowWeekQuota,
-		CodingConcurrencyLimit:   plan.CodingConcurrencyLimit,
-		CodingTokenLimit:         plan.CodingTokenLimit,
-		CodingTeamSeats:          plan.CodingTeamSeats,
-		CodingSeatTokenLimit:     plan.CodingSeatTokenLimit,
-		CodingRPMLimit:           plan.CodingRPMLimit,
-		CodingWindowShortSeconds: plan.CodingWindowShortSeconds,
-		CodingWindowLongSeconds:  plan.CodingWindowLongSeconds,
-		CodingResetTotal:         plan.CodingResetLimit,
-		CodingAllowClosingBuffer: plan.CodingAllowClosingBuffer,
-		CodingClosingBufferQuota: plan.CodingClosingBufferQuota,
-		CodingVersion:            plan.CodingVersion,
+		CodingEnabled:              plan.CodingEnabled,
+		CodingProtocols:            plan.CodingProtocols,
+		CodingModelPrefixes:        EncodeCodingStringList(EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes))),
+		CodingWindow5hQuota:        plan.CodingWindow5hQuota,
+		CodingWindowWeekQuota:      plan.CodingWindowWeekQuota,
+		CodingConcurrencyLimit:     plan.CodingConcurrencyLimit,
+		CodingTokenLimit:           plan.CodingTokenLimit,
+		CodingTeamSeats:            plan.CodingTeamSeats,
+		CodingSeatTokenLimit:       plan.CodingSeatTokenLimit,
+		CodingSeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
+		CodingRPMLimit:             plan.CodingRPMLimit,
+		CodingWindowShortSeconds:   plan.CodingWindowShortSeconds,
+		CodingWindowLongSeconds:    plan.CodingWindowLongSeconds,
+		CodingResetTotal:           plan.CodingResetLimit,
+		CodingAllowClosingBuffer:   plan.CodingAllowClosingBuffer,
+		CodingClosingBufferQuota:   plan.CodingClosingBufferQuota,
+		CodingVersion:              plan.CodingVersion,
 		// APIDUO:coding-plan:END
 	}
 	if err := tx.Create(sub).Error; err != nil {
@@ -1342,6 +1346,8 @@ func AdminResetPlanSubscriptions(planId int, advanceResetTime bool) (*Subscripti
 type SubscriptionPreConsumeResult struct {
 	// APIDUO:coding-plan-admission:BEGIN
 	CodingSeatId int
+	// CodingSeatConcurrencyLease reports whether the reservation holds a seat concurrency lease.
+	CodingSeatConcurrencyLease bool `json:"-"`
 	// APIDUO:coding-plan-admission:END
 	UserSubscriptionId int
 	PreConsumed        int64

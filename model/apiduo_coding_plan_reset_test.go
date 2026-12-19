@@ -98,6 +98,7 @@ func TestApplyCodingPlanResetClearsWindowsAndConsumesOneCredit(t *testing.T) {
 	updated, err := ApplyCodingPlanReset(fx.sub.UserId, fx.sub.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 1, updated.CodingResetUsed)
+	assert.Equal(t, 1, updated.CodingWindowGeneration)
 	assert.Zero(t, updated.CodingResetRemaining())
 	assert.Positive(t, updated.CodingLastResetAt)
 
@@ -175,6 +176,7 @@ func TestApplyCodingPlanResetRollsBackCreditWhenRedisClearFails(t *testing.T) {
 	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
 	assert.Equal(t, 1, reloaded.CodingResetTotal)
 	assert.Zero(t, reloaded.CodingResetUsed)
+	assert.Zero(t, reloaded.CodingWindowGeneration)
 	assert.Zero(t, reloaded.CodingLastResetAt)
 	ctx := common.RDB.Context()
 	shortCount, err := common.RDB.ZCard(ctx, codingPlanWindowShortZSetKey(fx.sub.Id)).Result()
@@ -189,10 +191,12 @@ func TestApplyCodingPlanResetRollsBackCreditWhenRedisClearFails(t *testing.T) {
 	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
 	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
 	assert.Zero(t, reloaded.CodingResetUsed)
+	assert.Zero(t, reloaded.CodingWindowGeneration)
 
 	// 恢复后仍可成功重置，证明失败回滚未破坏后续使用。
 	time.Sleep(1 * time.Millisecond)
 	updated, err := ApplyCodingPlanReset(fx.sub.UserId, fx.sub.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 1, updated.CodingResetUsed)
+	assert.Equal(t, 1, updated.CodingWindowGeneration)
 }

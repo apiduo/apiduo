@@ -1495,6 +1495,27 @@
     "Unsupported Coding Plan token status": "不支援此 Coding Plan 權杖狀態",
     "unsupported coding protocol": "不支援此程式設計協定",
     "Usage data is temporarily unavailable": "用量資料暫時無法使用",
-    "View data table": "檢視資料表"
+    "View data table": "檢視資料表",
+    "0 = inherit the subscription limit": "0 = 沿用訂閱的每組預設上限",
+    "0 = no separate limit": "0 = 不另設限制",
+    "Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit": "Coding Plan 群組併發上限不得超過訂閱併發上限",
+    "Coding Plan seat concurrency limit must be between 0 and 1000": "Coding Plan 群組併發上限須介於 0 到 1000 之間",
+    "Coding Plan seat concurrency limit reached": "已達 Coding Plan 此群組的併發上限",
+    "Coding Plan seat concurrency limit requires a Coding Plan": "須啟用 Coding Plan 才能設定群組併發上限",
+    "Coding Plan seat concurrency limit requires team seats": "須啟用團隊群組才能設定 Coding Plan 群組併發上限",
+    "Concurrency · No separate limit": "併發 · 不另設限制",
+    "Concurrency · Unavailable": "併發 · 暫時無法取得",
+    "Concurrency {{active}} / {{limit}}": "併發 {{active}} / {{limit}}",
+    "Concurrency limit must be an integer between 0 and 1000": "併發上限必須是 0 到 1000 之間的整數",
+    "Gate status unavailable": "暫時無法取得閘門狀態",
+    "Inherited limit: {{limit}}": "繼承的上限：{{limit}}",
+    "Last successful reading {{time}}": "上次成功讀取時間 {{time}}",
+    "Per-group concurrency limit: {{limit}}": "每組預設併發上限：{{limit}}",
+    "Saving will clear the default per-group concurrency limit.": "儲存後將清除每組預設併發上限。",
+    "Base multiplier": "基礎倍率",
+    "Could not load model prices.": "無法載入模型價格。",
+    "Effective multiplier": "實際倍率",
+    "Lowest available price per model": "各模型顯示可用群組中的最低價",
+    "Refresh failed. Showing saved prices.": "重新整理失敗，目前顯示上次載入的價格。"
   }
 }

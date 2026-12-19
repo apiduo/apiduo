@@ -9,6 +9,7 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import {
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -16,8 +17,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
+import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyLabel } from '@/lib/currency'
-import { quotaUnitsToDollars, parseQuotaFromDollars } from '@/lib/format'
+import {
+  formatNumber,
+  quotaUnitsToDollars,
+  parseQuotaFromDollars,
+} from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -30,13 +36,15 @@ import type { CodingPlanSeat, CodingPlanSeatCreatePayload } from '../types'
 export function CodingPlanSeatDialog(props: {
   subscriptionId: number
   seat?: CodingPlanSeat
+  inheritedConcurrencyLimit?: number
   dialogClass?: string
   onClose: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const client = useQueryClient()
   const formId = useId()
   const { seat, subscriptionId } = props
+  const inheritedLimit = props.inheritedConcurrencyLimit ?? 0
   const { displaySpec, quotaPerUnit } = useCodingPlanMoney()
   const currency =
     displaySpec?.kind === 'custom'
@@ -54,6 +62,7 @@ export function CodingPlanSeatDialog(props: {
       kind: 'personal',
       budget_mode: seat?.budget_mode ?? 'shared',
       amount: quota ? String(initialAmount) : '',
+      concurrency_limit: String(seat?.concurrency_limit ?? 0),
     },
   })
   const { errors } = form.formState
@@ -100,7 +109,11 @@ export function CodingPlanSeatDialog(props: {
         return
       }
     }
-    save.mutate({ ...values, budget_quota })
+    save.mutate({
+      ...values,
+      budget_quota,
+      concurrency_limit: Number(values.concurrency_limit || 0),
+    })
   })
   return (
     <Dialog
@@ -226,6 +239,45 @@ export function CodingPlanSeatDialog(props: {
                   'Targets are reminders only. All groups share one quota pool and calls are never blocked by a target.'
                 )}
           </p>
+          <Field data-invalid={!!errors.concurrency_limit}>
+            <FieldLabel htmlFor={`${formId}-concurrency`}>
+              {t('Concurrency limit')}
+            </FieldLabel>
+            <Input
+              id={`${formId}-concurrency`}
+              inputMode='numeric'
+              aria-invalid={!!errors.concurrency_limit}
+              aria-describedby={
+                errors.concurrency_limit
+                  ? `${formId}-concurrency-error`
+                  : `${formId}-concurrency-hint`
+              }
+              {...form.register('concurrency_limit')}
+            />
+            <FieldDescription
+              id={`${formId}-concurrency-hint`}
+              className='text-xs'
+            >
+              {inheritedLimit > 0 ? (
+                <>
+                  {t('0 = inherit the subscription limit')} ·{' '}
+                  {t('Inherited limit: {{limit}}', {
+                    limit: formatNumber(
+                      inheritedLimit,
+                      toIntlLocale(i18n.resolvedLanguage || i18n.language)
+                    ),
+                  })}
+                </>
+              ) : (
+                t('0 = no separate limit')
+              )}
+            </FieldDescription>
+            {errors.concurrency_limit?.message && (
+              <FieldError id={`${formId}-concurrency-error`}>
+                {t(errors.concurrency_limit.message)}
+              </FieldError>
+            )}
+          </Field>
           {save.isError && seat && (
             <FieldError>
               {t(
