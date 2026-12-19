@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -35,6 +36,17 @@ func TestModelPlazaDatabaseMatrix(t *testing.T) {
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
 			require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
 			t.Cleanup(model.InvalidatePricingCache)
+
+			t.Run("catalog_local_date", func(t *testing.T) {
+				var response struct {
+					Success bool
+					Today   string
+				}
+				before := time.Now().Format(time.DateOnly)
+				modelManagementRequest(t, GetModelCatalog, http.MethodGet, "/api/models", nil, &response)
+				require.True(t, response.Success)
+				assert.Contains(t, []string{before, time.Now().Format(time.DateOnly)}, response.Today)
+			})
 
 			t.Run("unique_model_name", func(t *testing.T) {
 				start := make(chan struct{})
