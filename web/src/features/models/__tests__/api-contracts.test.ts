@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+
+import {
+  deleteModelContract,
+  getModelContract,
+  listContractTemplates,
+  previewModelContract,
+  saveModelContract,
+} from '../api-contracts'
+
+const base = '/api/apiduo/model-contracts'
+const template = 'images.generate@1'
+const delta = { params: { n: { max: 4 } } }
+const row = { model_id: 7, template, revision: 2 }
+const view = { model_id: 7, contract: { ...row, delta } }
+
+describe('model contract API', () => {
+  it('unwraps the template list and decodes a serialized row delta without changing object deltas on save', async () => {
+    const get = vi
+      .spyOn(api, 'get')
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          message: '',
+          data: { templates: [{ id: template }] },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          message: '',
+          data: {
+            model_id: 7,
+            contract: { ...row, delta: JSON.stringify(delta) },
+          },
+        },
+      })
+    const put = vi.spyOn(api, 'put').mockResolvedValueOnce({
+      data: { success: true, message: '', data: view },
+    })
+    expect(await listContractTemplates()).toEqual([{ id: template }])
+    expect(get).toHaveBeenCalledWith(`${base}/templates`)
+    expect(await getModelContract(7)).toEqual(view)
+    expect(get).toHaveBeenCalledWith(base, { params: { model_id: 7 } })
+    const update = { expected_revision: 1, template, delta }
+    expect(await saveModelContract(7, update)).toEqual(view)
+    expect(put).toHaveBeenCalledWith(`${base}/7`, update)
+  })
+  it('preserves a successful preview response with validation issues', async () => {
+    const result = {
+      valid: false,
+      errors: [
+        {
+          code: 'RANGE_LOOSENS',
+          field: 'params.n.max',
+          message: 'Too high',
+          hint: 'Decrease max.',
+        },
+      ],
+    }
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({
+      data: { success: true, message: '', data: result },
+    })
+    const body = { model_id: 7, template, delta }
+    expect(await previewModelContract(body)).toEqual(result)
+    expect(post).toHaveBeenCalledWith(`${base}/preview`, body)
+  })
+  it('sends the revision on delete and propagates HTTP errors unchanged', async () => {
+    const conflict = {
+      response: {
+        status: 409,
+        data: {
+          success: false,
+          code: 'MODEL_CONTRACT_CONFLICT',
+          current_revision: 3,
+          message: 'Conflict',
+        },
+      },
+    }
+    const remove = vi.spyOn(api, 'delete').mockRejectedValueOnce(conflict)
+    await expect(deleteModelContract(7, 2)).rejects.toBe(conflict)
+    expect(remove).toHaveBeenCalledWith(`${base}/7`, {
+      params: { expected_revision: 2 },
+    })
+  })
+})

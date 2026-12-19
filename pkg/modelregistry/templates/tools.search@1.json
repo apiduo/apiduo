@@ -1,0 +1,18 @@
+{
+  "id": "tools.search@1",
+  "operation": "tools.search",
+  "version": 1,
+  "title": "Web search",
+  "description": "Search the web without a model in the request body.",
+  "endpoint_types": ["deepseek-tools-search"],
+  "method": "POST",
+  "path": "/v1/tools/search",
+  "execution": "sync",
+  "model_selector": "none",
+  "response_kind": "search",
+  "required": ["query"],
+  "params": {
+    "query": {"type": "string", "note": "Search terms to look up.", "example": "koi pond care"},
+    "count": {"type": "integer", "min": 1, "note": "Requested number of results. Omit to use the upstream default."}
+  }
+}

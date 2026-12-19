@@ -1,0 +1,27 @@
+{
+  "id": "video.ark.create@1",
+  "operation": "video.ark.create",
+  "version": 1,
+  "title": "Ark video generation",
+  "description": "Submit an Ark video task and poll its task ID.",
+  "endpoint_types": ["openai-video"],
+  "method": "POST",
+  "path": "/v1/contents/generations/tasks",
+  "execution": "async",
+  "async_operation": {
+    "method": "POST",
+    "path": "/v1/contents/generations/tasks",
+    "poll": {"method": "GET", "path": "/v1/contents/generations/tasks/{id}"}
+  },
+  "model_selector": "body",
+  "response_kind": "task",
+  "required": ["model", "content"],
+  "params": {
+    "model": {"type": "string", "note": "Model name from the catalog."},
+    "content": {"type": "array", "note": "Use [{\"type\":\"text\",\"text\":\"...\"}] and optional image_url parts with image_url.url and role."},
+    "ratio": {"type": "string", "note": "Video aspect ratio supported by this model."},
+    "resolution": {"type": "string", "note": "Output resolution supported by this model."},
+    "duration": {"type": "integer", "min": 1, "note": "Requested video length in whole seconds."},
+    "watermark": {"type": "boolean", "note": "Request a watermark when supported by the model."}
+  }
+}

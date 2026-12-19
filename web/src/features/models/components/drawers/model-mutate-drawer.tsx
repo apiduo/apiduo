@@ -415,7 +415,7 @@ export function ModelMutateDrawer(props: {
                       />
                     </SideDrawerSection>
                     {/* APIDUO:catalog-fields:BEGIN */}
-                    <ModelCatalogFields form={form} />
+                    <ModelCatalogFields form={form} model={currentRow} />
                     {/* APIDUO:catalog-fields:END */}
 
                     {/* Matching Configuration */}

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -48,6 +49,20 @@ func PatchFieldNames() []string {
 
 // Patch merges against the locked row, even when the caller holds an old snapshot.
 func (mi *Model) Patch(patch map[string]any) error {
+	return mi.patch(patch, false)
+}
+
+var ErrPatchDryRun = errors.New("patch dry run")
+
+func (mi *Model) ValidatePatch(patch map[string]any) error {
+	err := mi.patch(patch, true)
+	if errors.Is(err, ErrPatchDryRun) {
+		return nil
+	}
+	return err
+}
+
+func (mi *Model) patch(patch map[string]any, dryRun bool) error {
 	return metadataTransaction(func(tx *gorm.DB) error {
 		var current Model
 		if err := lockForUpdate(tx).Where("id = ?", mi.Id).First(&current).Error; err != nil {
@@ -57,7 +72,13 @@ func (mi *Model) Patch(patch map[string]any) error {
 		if err := mi.ApplyPatch(patch); err != nil {
 			return err
 		}
-		return updateModelTx(tx, mi, current.ModelName)
+		if err := updateModelTx(tx, mi, current.ModelName); err != nil {
+			return err
+		}
+		if dryRun {
+			return ErrPatchDryRun
+		}
+		return nil
 	})
 }
 

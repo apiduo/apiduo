@@ -46,7 +46,7 @@ curl -s -X POST "$APIDUO_BASE/api/models/batch" \
   -d '{"ids":[7,8,9],"patch":{"kind":"tool"}}'
 ```
 
-返回 `{updated:[...], failed:[{id, model_name, error}]}`。**失败不清空其他行**，按 failed 重试即可。
+返回的 `data` 包含 `updated`、`failed`、`dry_run`。**失败不清空其他行**，按 failed 重试即可。
 
 `PUT /api/models/` 用于整体更新，没传的字段会被写成空值。PATCH 的 `tags` 接受逗号串或字符串数组，`endpoints` 接受 JSON 对象（例如 `{"openai":"/v1/chat/completions"}`）或其 JSON 字符串，不能传数组。
 
@@ -123,6 +123,77 @@ curl -fsS -H "Authorization: Bearer $APIDUO_PAT" "$APIDUO_BASE/api/models/scenes
 `scenes` 必填，最多 12 条存储记录。`[]` 清空覆盖和自定义场景，11 个内置定义仍在。`order` 可省略或传空数组，表示恢复默认顺序。`order` 里的未知 id 会被拒绝，未列出的 id 自动补在后面。响应含生效的 `data.scenes`、`data.order` 和存储视图 `data.raw`。
 
 整份替换会覆盖提交前其他人保存的内容。要保留的条件必须随草稿一起提交。只改个别字段或把部分场景移到前面时，优先用 PATCH 或 `PUT /api/models/scenes/order`。
+
+## 3c. 调用契约与补全工作流
+
+先看 `GET /api/apiduo/model-authoring/guide` 的 `workflow`、`endpoints` 和示例。管理接口都需要管理员身份。PAT 访问 GET 和 **POST preview** 用 `model:read`，保存或删除契约、批量补丁（包括 `dry_run`）和 upsert 用 `model:write`。
+
+每个具体模型（`name_rule=0`）可保存一个带版本号的模板 ID 和差异 `delta`。读取按本模型、别名指向的主模型、端点推导的顺序选择。`data.contract` 只代表本模型的记录，继承时为 `null`，此时看 `template_source` 和 `inherited_from`。端点无匹配时也可显式选模板。只在需要固定模板或收紧参数时保存。`missing` 本身不影响调用。
+
+```bash
+auth=(-H "Authorization: Bearer $APIDUO_PAT" -H 'Content-Type: application/json')
+contracts="$APIDUO_BASE/api/apiduo/model-contracts"
+authoring="$APIDUO_BASE/api/apiduo/model-authoring"
+curl -fsS "${auth[@]}" "$authoring/guide" | jq .data
+curl -fsS "${auth[@]}" "$contracts/templates" | jq '.data.templates[] | {id,required,params}'
+curl -fsS "${auth[@]}" "$authoring/gaps?limit=20&offset=0&template=images.generate" | jq .data
+
+# 选择一条已核实支持图片生成的模型，示例 ID 为 42
+id=42
+current=$(curl -fsS "${auth[@]}" "$contracts?model_id=$id") || exit 1
+echo "$current" | jq '.data | {template_source,inherited_from,contract,effective}'
+# 名称含 / 时也可以用查询参数
+curl -fsS "${auth[@]}" -G "$contracts" --data-urlencode 'model_name=demo/a' | jq .data
+
+# PUT 整体替换 delta。基于当前图片契约构造草稿，保留其他已经保存的覆盖项
+draft=$(jq -ce --argjson id "$id" '
+  .data | select(.model_id == $id and .template_id == "images.generate@1" and .template_source != "alias")
+  | {model_id,template:.template_id,delta:(.contract.delta // {})}
+  | .delta.params.n.max = 4' <<<"$current") || exit 1
+preview=$(curl -fsS "${auth[@]}" "$contracts/preview" -d "$draft") || exit 1
+echo "$preview" | jq '.data | {valid,errors,effective,projections}'
+jq -e '.data.valid == true' <<<"$preview" >/dev/null || exit 1
+```
+
+核实预览与模型实际能力一致后再保存。新建用版本 0，更新用刚才读取的版本。409 时重新读取，合并变更后再次预览。
+
+```bash
+rev=$(jq -er '.data.contract.revision // 0' <<<"$current") || exit 1
+payload=$(jq -c --argjson rev "$rev" 'del(.model_id) | .expected_revision = $rev' <<<"$draft")
+curl -sS "${auth[@]}" -X PUT "$contracts/$id" -d "$payload" | jq .
+```
+
+只有想撤销整条覆盖时才执行以下删除。重读并确认版本，删除后恢复继承或端点推导。省略 `expected_revision` 或传 0 会跳过版本校验。
+
+```bash
+rev=$(curl -fsS "${auth[@]}" "$contracts?model_id=$id" | jq -er '.data.contract.revision | select(. > 0)') || exit 1
+curl -sS "${auth[@]}" -X DELETE "$contracts/$id?expected_revision=$rev" | jq .
+```
+
+- `gaps` 只检查已启用、未删除的具体主模型，按 ID 升序返回 `missing` 或 `outdated`。`outdated` 条目的 `template_id` 与 `suggested_request.template` 指向该操作的最新版本，`suggested_request.delta` 是已保存差异，预览确认后带当前 `expected_revision` 覆盖保存即可升级。`template` 接受操作名或完整 ID（两者都按建议的目标模板匹配）。默认每页 50，范围 1–200。按 `total` 继续翻页。
+- `delta` 可省略或传 `null`、`{}`。枚举取非空子集，范围只能缩小，允许新增必填、默认值和备注。`model` 只读，扩展参数须带 `type`。价格和额度不进契约。[设计与逐项错误码](model-contracts.md)列出完整规则。
+- `preview` 成功时 `data.projections` 包含 `json_schema`、`example` 和 `mcp_parameters`。有效性以 `data.valid` 为准。预览和读取都不提交上游请求。
+
+### 按名称批量预演与创建
+
+```bash
+curl -sS "${auth[@]}" "$APIDUO_BASE/api/models/batch" \
+  -d '{"model_names":["demo-a","demo-b"],"patch":{"kind":"model","license":"closed"},"dry_run":true}' | jq .
+curl -sS "${auth[@]}" "$APIDUO_BASE/api/models/upsert" \
+  -d '{"model_name":"demo-a","create_if_missing":true,"patch":{"status":1,"kind":"model","license":"closed"}}' | jq .
+```
+
+批量可混传 `ids`、`model_names`，合并去重后最多 200 项。`dry_run:true` 的 `updated` 是通过校验的 ID，逐条验证后回滚，`failed` 保留错误和可用的 ID、名称。确认后将 `dry_run` 改为 `false` 再提交。upsert 按精确名称匹配，只有 `create_if_missing:true` 才会新建。新建沿用目录创建接口，想启用请显式传 `status:1`。检查 `data.action`（`created` 或 `updated`）和 `data.model`。
+
+| HTTP | 机器码或字段 | 处理 |
+|---|---|---|
+| 200 | `data.valid=false` | 预览校验失败，按 `data.errors[]` 的 `field`、`code`、`message`、`hint` 修改 |
+| 200 | `MODEL_PATCH_INVALID`、`MODEL_UPSERT_INVALID`、`MODEL_NOT_FOUND` | 元数据接口沿用 `success:false`，检查补丁或创建选项 |
+| 400 | `MODEL_ID_REQUIRED`、`INVALID_REQUEST`、`DELTA_INVALID_JSON` | 补模型标识，检查参数、版本和 JSON 类型 |
+| 400 | `MODEL_CONTRACT_INVALID`、`MODEL_NOT_CONCRETE` | 查看顶层 `errors[]` 或选择具体模型 |
+| 404 | `MODEL_NOT_FOUND`、`TEMPLATE_NOT_FOUND` | 重新查询模型或模板 |
+| 409 | `MODEL_CONTRACT_CONFLICT` | 读 `current_revision` 并重新合并 |
+| 500 | `INTERNAL_ERROR` | 保存现场，联系管理员查服务日志 |
 
 ## 4. 给 Codex 的一段话（可直接粘）
 

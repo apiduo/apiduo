@@ -15,6 +15,8 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 
 import type { ModelFormInput, ModelFormValues } from '../../lib/model-form'
+import type { Model } from '../../types'
+import { ModelContractPanel } from './model-contract-panel'
 
 /**
  * Selection fields the public catalog exposes.
@@ -25,11 +27,12 @@ import type { ModelFormInput, ModelFormValues } from '../../lib/model-form'
  */
 export function ModelCatalogFields(props: {
   form: UseFormReturn<ModelFormInput, unknown, ModelFormValues>
+  model?: Model | null
 }) {
-  const { form } = props
+  const { form, model } = props
   const { t } = useTranslation()
 
-  return (
+  const fields = (
     <SideDrawerSection>
       <h3 className='text-sm font-semibold'>{t('Selection fields')}</h3>
       <p className='text-muted-foreground text-xs'>
@@ -222,5 +225,12 @@ export function ModelCatalogFields(props: {
         )}
       />
     </SideDrawerSection>
+  )
+
+  return (
+    <>
+      {fields}
+      {model?.id ? <ModelContractPanel model={model} /> : null}
+    </>
   )
 }

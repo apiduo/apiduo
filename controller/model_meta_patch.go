@@ -1,13 +1,16 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // The admin API used to offer only a full-object PUT: a caller had to GET the
@@ -16,35 +19,57 @@ import (
 // description, and it is how capabilities get wiped by accident. These handlers
 // exist so the common case — "set these fields on that row" — is one request.
 
+// Only validation errors can be included in per-item failures. Driver errors
+// may expose table names, SQL and connection details.
+func modelPatchError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return gorm.ErrRecordNotFound
+	}
+	for _, prefix := range []string{
+		"field \"", "patch is empty", "invalid endpoints:", "endpoint ", "endpoints must ",
+		"invalid endpoint ", "invalid metadata matching rule", "invalid catalog visibility", "sync_official must ",
+		"context_length and ", "input_modalities contains ", "output_modalities contains ", "capabilities contains ",
+		"license contains ", "kind contains ", "release_date must ", "alias_of ", "model \"",
+		"select a saved vendor", "vendor does not exist", "Model name already exists",
+	} {
+		if strings.HasPrefix(err.Error(), prefix) {
+			return err
+		}
+	}
+	common.SysError(common.LogText("model metadata update failed: %v", err))
+	return errors.New("Model metadata update failed")
+}
+
 // PatchModelMeta updates only the fields present in the body.
 //
 // Validation runs on the merged row in the write transaction, so a patch that would
 // break an enum, the alias graph, or the vendor reference fails exactly where
 // the console save would.
 func PatchModelMeta(c *gin.Context) {
+	invalid := gin.H{"code": "MODEL_PATCH_INVALID"}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		common.ApiErrorMsg(c, "invalid model id")
+		common.ApiErrorStatus(c, http.StatusOK, errors.New("invalid model id"), invalid)
 		return
 	}
 	var patch map[string]any
 	if err := c.ShouldBindJSON(&patch); err != nil {
-		common.ApiError(c, err)
+		common.ApiErrorStatus(c, http.StatusOK, err, invalid)
 		return
 	}
 	if len(patch) == 0 {
-		common.ApiErrorMsg(c, "request body must contain at least one field")
+		common.ApiErrorStatus(c, http.StatusOK, errors.New("request body must contain at least one field"), invalid)
 		return
 	}
 
 	mi := model.Model{Id: id}
 	if err := mi.Patch(patch); err != nil {
-		common.ApiError(c, err)
+		common.ApiErrorStatus(c, http.StatusOK, modelPatchError(err), invalid)
 		return
 	}
 	model.RefreshPricing()
 	if err := enrichModels([]*model.Model{&mi}); err != nil {
-		common.ApiError(c, err)
+		common.ApiErrorStatus(c, http.StatusOK, modelPatchError(err), invalid)
 		return
 	}
 	common.ApiSuccess(c, &mi)
@@ -53,8 +78,10 @@ func PatchModelMeta(c *gin.Context) {
 const modelBatchPatchLimit = 200
 
 type modelBatchPatchRequest struct {
-	IDs   []int          `json:"ids"`
-	Patch map[string]any `json:"patch"`
+	IDs        []int          `json:"ids"`
+	ModelNames []string       `json:"model_names"`
+	DryRun     bool           `json:"dry_run"`
+	Patch      map[string]any `json:"patch"`
 }
 
 // BatchPatchModelMeta applies one patch to many rows.
@@ -69,12 +96,8 @@ func BatchPatchModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if len(req.IDs) == 0 {
-		common.ApiErrorMsg(c, "ids must not be empty")
-		return
-	}
-	if len(req.IDs) > modelBatchPatchLimit {
-		common.ApiErrorMsg(c, "ids must contain at most "+strconv.Itoa(modelBatchPatchLimit)+" entries")
+	if len(req.IDs) == 0 && len(req.ModelNames) == 0 {
+		common.ApiErrorMsg(c, "ids or model_names must not be empty")
 		return
 	}
 	if len(req.Patch) == 0 {
@@ -83,30 +106,82 @@ func BatchPatchModelMeta(c *gin.Context) {
 	}
 
 	type failure struct {
-		ID        int    `json:"id"`
+		ID        int    `json:"id,omitempty"`
 		ModelName string `json:"model_name,omitempty"`
 		Error     string `json:"error"`
 	}
-	updated := make([]int, 0, len(req.IDs))
 	failed := make([]failure, 0)
+	ids := make([]int, 0)
+	seen := make(map[int]bool)
 	for _, id := range req.IDs {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	names := make([]string, 0)
+	seenNames := make(map[string]bool)
+	for _, name := range req.ModelNames {
+		if !seenNames[name] {
+			seenNames[name] = true
+			names = append(names, name)
+		}
+	}
+	tooMany := "ids and model_names must contain at most " + strconv.Itoa(modelBatchPatchLimit) + " distinct entries"
+	if len(ids) > modelBatchPatchLimit || len(names) > modelBatchPatchLimit {
+		common.ApiErrorMsg(c, tooMany)
+		return
+	}
+	if len(names) > 0 {
+		var matches []model.Model
+		if err := model.DB.Select("id", "model_name").Where("model_name IN ?", names).Find(&matches).Error; err != nil {
+			common.ApiErrorMsg(c, "Failed to look up models")
+			return
+		}
+		byName := make(map[string]int, len(matches))
+		for _, m := range matches {
+			byName[m.ModelName] = m.Id
+		}
+		for _, name := range names {
+			id, ok := byName[name]
+			if !ok {
+				failed = append(failed, failure{ModelName: name, Error: "model not found"})
+				continue
+			}
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids)+len(failed) > modelBatchPatchLimit {
+		common.ApiErrorMsg(c, tooMany)
+		return
+	}
+	updated := make([]int, 0, len(ids))
+	for _, id := range ids {
 		if id <= 0 {
 			failed = append(failed, failure{ID: id, Error: "invalid model id"})
 			continue
 		}
 		mi := model.Model{Id: id}
-		if err := mi.Patch(req.Patch); err != nil {
-			failed = append(failed, failure{ID: id, ModelName: mi.ModelName, Error: err.Error()})
+		apply := mi.Patch
+		if req.DryRun {
+			apply = mi.ValidatePatch
+		}
+		if err := apply(req.Patch); err != nil {
+			failed = append(failed, failure{ID: id, ModelName: mi.ModelName, Error: modelPatchError(err).Error()})
 			continue
 		}
 		updated = append(updated, id)
 	}
-	if len(updated) > 0 {
+	if !req.DryRun && len(updated) > 0 {
 		model.RefreshPricing()
 	}
 	common.ApiSuccess(c, gin.H{
 		"updated": updated,
 		"failed":  failed,
+		"dry_run": req.DryRun,
 	})
 }
 
@@ -142,14 +217,25 @@ func GetModelPatchSchema(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
-		"fields": fields,
-		"limits": gin.H{"batch": modelBatchPatchLimit},
+		"fields":   fields,
+		"limits":   gin.H{"batch": modelBatchPatchLimit, "upsert_patch": "same as PATCH /api/models/:id"},
+		"workflow": modelAuthoringWorkflow(),
+		"contract": gin.H{
+			"templates": "GET /api/apiduo/model-contracts/templates",
+			"read":      "GET /api/apiduo/model-contracts?model_id=<id>",
+			"preview":   "POST /api/apiduo/model-contracts/preview",
+			"save":      "PUT /api/apiduo/model-contracts/:modelId",
+			"delete":    "DELETE /api/apiduo/model-contracts/:modelId",
+			"gaps":      "GET /api/apiduo/model-authoring/gaps",
+			"guide":     "GET /api/apiduo/model-authoring/guide",
+		},
 		"endpoints": gin.H{
 			"list":   "GET /api/models/?p=1&page_size=100",
 			"search": "GET /api/models/search?keyword=<name>",
 			"read":   "GET /api/models/:id",
 			"patch":  "PATCH /api/models/:id {\"field\": value, ...}",
-			"batch":  "POST /api/models/batch {\"ids\": [1,2], \"patch\": {\"license\": \"open\"}}",
+			"batch":  `POST /api/models/batch {"ids": [1,2], "model_names": ["..."], "patch": {"license": "open"}, "dry_run": true} (ids or model_names or both, dry_run optional)`,
+			"upsert": `POST /api/models/upsert {"model_name": "...", "patch": {...}, "create_if_missing": true}`,
 		},
 		"examples": []gin.H{
 			{

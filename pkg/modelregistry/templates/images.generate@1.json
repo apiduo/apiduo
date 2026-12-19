@@ -1,0 +1,28 @@
+{
+  "id": "images.generate@1",
+  "operation": "images.generate",
+  "version": 1,
+  "title": "Image generation",
+  "description": "Generate images from a prompt and optional reference images.",
+  "endpoint_types": ["image-generation"],
+  "method": "POST",
+  "path": "/v1/images/generations",
+  "execution": "sync_or_async",
+  "async_operation": {
+    "method": "POST",
+    "path": "/async/v1/images/generations",
+    "poll": {"method": "GET", "path": "/async/v1/images/generations/{id}"}
+  },
+  "model_selector": "body",
+  "response_kind": "images",
+  "required": ["model", "prompt"],
+  "params": {
+    "model": {"type": "string", "note": "Model name from the catalog."},
+    "prompt": {"type": "string", "max_chars": 4000, "note": "Describe the image to generate.", "example": "A serene koi pond at sunset."},
+    "n": {"type": "integer", "min": 1, "max": 128, "default": 1, "note": "Number of images to generate."},
+    "size": {"type": "string", "note": "Image dimensions or a size preset supported by this model."},
+    "quality": {"type": "string", "note": "Quality preset supported by this model."},
+    "image": {"type": "array", "note": "Reference images as strings. A single string is also accepted."},
+    "response_format": {"type": "string", "enum": ["url", "b64_json"], "note": "Return image URLs or base64 data."}
+  }
+}

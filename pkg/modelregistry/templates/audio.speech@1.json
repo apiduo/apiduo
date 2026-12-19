@@ -1,0 +1,21 @@
+{
+  "id": "audio.speech@1",
+  "operation": "audio.speech",
+  "version": 1,
+  "title": "Speech synthesis",
+  "description": "Convert input text to an audio stream.",
+  "endpoint_types": [],
+  "method": "POST",
+  "path": "/v1/audio/speech",
+  "execution": "sync",
+  "model_selector": "body",
+  "response_kind": "audio",
+  "required": ["model", "input", "voice"],
+  "params": {
+    "model": {"type": "string", "note": "Model name from the catalog."},
+    "input": {"type": "string", "note": "Text to read aloud.", "example": "Welcome to the garden."},
+    "voice": {"type": "string", "note": "Voice identifier supported by this model.", "example": "alloy"},
+    "response_format": {"type": "string", "enum": ["mp3", "opus", "aac", "flac", "wav", "pcm", "ogg"], "note": "Audio format. Available encodings depend on the model."},
+    "speed": {"type": "number", "min": 0.25, "max": 4, "note": "Playback speed multiplier."}
+  }
+}

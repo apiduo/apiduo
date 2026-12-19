@@ -2,6 +2,7 @@ package model
 
 import (
 	// APIDUO:plaza-snapshot-imports:BEGIN
+	"github.com/QuantumNous/new-api/pkg/modelregistry"
 	"maps"
 	"sync/atomic"
 	// APIDUO:plaza-snapshot-imports:END
@@ -59,7 +60,8 @@ type Pricing struct {
 	// or requests to ordinary channels.
 	OrdinaryPricing bool `json:"ordinary_pricing,omitempty"`
 	// APIDUO:plaza-price-missing-field:BEGIN
-	PriceMissing bool `json:"price_missing,omitempty"`
+	PriceMissing       bool                            `json:"price_missing,omitempty"`
+	OperationContracts []modelregistry.ContractSummary `json:"operation_contracts,omitempty"`
 	// APIDUO:plaza-price-missing-field:END
 }
 
@@ -561,6 +563,7 @@ func updatePricing() {
 	modelEnableGroupsLock.Unlock()
 
 	// APIDUO:plaza-pricing-publish:BEGIN
+	attachModelContracts(pricingMap, metaMap)
 	pricingCache.Store(&pricingSnapshot{
 		entries: pricingMap, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now(),
 	})

@@ -691,3 +691,16 @@ files	377
 blocks	1440
 added	18919
 deleted	6718
+
+# 2026-12-19 上午：模型调用契约（模板继承）+ Agent 管理 API。
+#   - 全部新增代码都在自有文件：pkg/modelregistry/**（模板与合并/校验/投影）、model/apiduo_model_contract*.go、
+#     controller/apiduo_model_contract*.go、middleware/apiduo_model_contract_routes*.go、router/apiduo_routes.go
+#     （新增 model-contract / model-authoring 两模块与 /api/models/upsert）、web/src/features/models/**、
+#     docs/apiduo/{model-contracts,agent-model-plaza-api}.md —— 不计合并面。
+#   - 唯一的上游文件变更 model/pricing.go 只在三个既有标记块内加 4 行（import、OperationContracts 字段、
+#     attachModelContracts 调用），未新增标记块：added +3（blocks / deleted 不变）。
+#   - 实测合计：377 / 1440 / 18922 / 6718。
+files	377
+blocks	1440
+added	18922
+deleted	6718

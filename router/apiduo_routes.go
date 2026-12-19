@@ -13,8 +13,10 @@ package router
 // 新功能一律往 `apiduoModules` 里加，不要在 `api-router.go` 里新开块。
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
 )
@@ -44,6 +46,8 @@ var apiduoModules = []apiduoModule{
 	// 账单：这个文件本身是 apiduo 自有文件，不需要额外的合并标记。
 	{"billing-statement", registerApiduoBillingStatement},
 	{"model-catalog", registerApiduoModelCatalog},
+	{"model-contract", registerApiduoModelContract},
+	{"model-authoring", registerApiduoModelAuthoring},
 	{"coding-plan", registerApiduoCodingPlan},
 }
 
@@ -259,7 +263,30 @@ func registerApiduoModelCatalog(g *gin.RouterGroup) {
 	group.Use(middleware.AdminAuth())
 	{
 		group.POST("/backfill", controller.BackfillModelMeta)
+		group.POST("/upsert", controller.UpsertModelMeta)
 	}
+}
+
+func registerApiduoModelContract(g *gin.RouterGroup) {
+	if err := model.EnsureModelContractSchema(); err != nil {
+		common.SysError(common.LogText("model contract migration failed: %v", err))
+	} else {
+		// main warms pricing before routes are registered, so the first
+		// snapshot cannot see contracts yet; republish once after migrating.
+		model.RefreshPricing()
+	}
+	group := g.Group("/apiduo/model-contracts", middleware.DisableCache(), middleware.AdminAuth())
+	group.GET("/templates", controller.GetModelContractTemplates)
+	group.GET("", controller.GetModelContract)
+	group.POST("/preview", controller.PreviewModelContract)
+	group.PUT("/:modelId", controller.PutModelContract)
+	group.DELETE("/:modelId", controller.DeleteModelContract)
+}
+
+func registerApiduoModelAuthoring(g *gin.RouterGroup) {
+	group := g.Group("/apiduo/model-authoring", middleware.DisableCache(), middleware.AdminAuth())
+	group.GET("/gaps", controller.GetModelAuthoringGaps)
+	group.GET("/guide", controller.GetModelAuthoringGuide)
 }
 
 // Coding Plan 订阅套餐：用户侧读接口在 /api/apiduo/coding-plans 与
