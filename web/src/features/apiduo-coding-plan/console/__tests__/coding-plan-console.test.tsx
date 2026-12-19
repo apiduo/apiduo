@@ -624,6 +624,53 @@ describe('CodingPlanConsole', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
+  it('explains slot release only while active requests exceed the limit', async () => {
+    const current: CodingPlanCurrentSubscription = {
+      user_subscription_id: 9,
+      plan_id: 1,
+      plan_title: 'Pro',
+      status: 'active',
+      amount_total: 120,
+      amount_used: 0,
+      start_time: 1700000000,
+      end_time: 4102444800,
+      coding_protocols: ['/v1/messages'],
+      coding_model_prefixes: ['claude-sonnet-*'],
+      coding_window_5h_quota: 12,
+      coding_window_week_quota: 45,
+      coding_window_short_seconds: 18000,
+      coding_window_long_seconds: 604800,
+      coding_concurrency_limit: 1,
+      coding_token_limit: 4,
+      coding_rpm_limit: 0,
+      coding_version: 'v1',
+      window_5h_used: 0,
+      window_week_used: 0,
+      concurrency_active: 2,
+      rpm_used: 0,
+      reset_total: 0,
+      reset_used: 0,
+      reset_remaining: 0,
+      last_reset_at: 0,
+    }
+    renderConsole(makeCatalog(), {
+      enabled: true,
+      display_name: 'Token Plan',
+      current,
+      subscriptions: [
+        current,
+        { ...current, user_subscription_id: 12, concurrency_active: 1 },
+      ],
+    })
+    const note = 'In-flight requests release their slots as they finish.'
+    const card = await screen.findByTestId('quota-concurrency-9')
+    expect(card).toHaveTextContent('2 / 1')
+    expect(card).toHaveTextContent(note)
+    expect(screen.getByTestId('quota-concurrency-12')).not.toHaveTextContent(
+      note
+    )
+  })
+
   it('renders every active subscription with its own usage and limits', async () => {
     const first = {
       user_subscription_id: 9,

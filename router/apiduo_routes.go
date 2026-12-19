@@ -332,5 +332,6 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		group.PUT("/plans/:id", controller.AdminUpdateCodingPlan)
 		group.PUT("/settings", controller.AdminUpdateCodingPlanSettings)
 		group.POST("/subscriptions/:id/resets", controller.AdminGrantCodingPlanResets)
+		group.PATCH("/subscriptions/:id/concurrency", controller.AdminUpdateCodingPlanConcurrency)
 	}
 }

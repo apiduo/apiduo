@@ -324,6 +324,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/apiduo/admin/coding/invite/settings":           accessTokenScopeRule("billing:write"),
 	"GET /api/apiduo/admin/coding/invite/rewards":            accessTokenScopeRule("billing:read"),
 	"POST /api/apiduo/admin/coding/invite/rewards/:id/void":  accessTokenScopeRule("billing:write"),
+
+	"PATCH /api/apiduo/admin/coding/subscriptions/:id/concurrency": accessTokenScopeRule("billing:write"),
 	// APIDUO:coding-plan:END
 
 	// router/api-router.go: /api/group, /api/prefill_group

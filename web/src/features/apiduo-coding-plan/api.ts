@@ -42,6 +42,8 @@ import type {
   CodingPlanCreatePayload,
   CodingPlanLandingPayload,
   CodingPlanCurrentSubscription,
+  CodingPlanConcurrencyResult,
+  CodingPlanConcurrencyUpdate,
   CodingPlanGrantResetResult,
   CodingPlanSettingsPayload,
   CodingPlanSettingsUpdatePayload,
@@ -298,6 +300,19 @@ export async function grantCodingPlanResets(
     { count }
   )
   return requireServerSuccess(res.data).data as CodingPlanGrantResetResult
+}
+
+export async function updateCodingPlanConcurrency(
+  subscriptionId: number,
+  payload: CodingPlanConcurrencyUpdate
+): Promise<CodingPlanConcurrencyResult> {
+  const res = await api.patch<ApiResponse<CodingPlanConcurrencyResult>>(
+    `/api/apiduo/admin/coding/subscriptions/${subscriptionId}/concurrency`,
+    payload
+  )
+  const result = requireServerSuccess(res.data)
+  if (!result.data) throw createServerError(result)
+  return result.data
 }
 
 export const CODING_PLAN_READINESS_QUERY_KEY = ['coding-plan-readiness']

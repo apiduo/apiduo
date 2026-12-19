@@ -1292,6 +1292,18 @@
     "Speech synthesis": "Tổng hợp giọng nói",
     "The endpoint does not confirm a native operation.": "Điểm cuối này chưa xác nhận khả năng gọi theo giao thức gốc.",
     "The saved override currently excludes this operation.": "Cấu hình ghi đè đã lưu hiện loại trừ thao tác này.",
-    "Use a safe model alias.": "Dùng bí danh mô hình an toàn cho đường dẫn."
+    "Use a safe model alias.": "Dùng bí danh mô hình an toàn cho đường dẫn.",
+    "Adjust concurrency limit": "Điều chỉnh giới hạn đồng thời",
+    "Coding Plan subscription is unavailable": "Gói đăng ký Coding Plan không khả dụng",
+    "Confirm current limit ({{limit}})": "Xác nhận giới hạn hiện tại ({{limit}})",
+    "Enter a reason between 1 and 200 characters.": "Nhập lý do từ 1 đến 200 ký tự.",
+    "Enter an integer from 1 to 1000.": "Nhập số nguyên từ 1 đến 1000.",
+    "In-flight requests release their slots as they finish.": "Mỗi yêu cầu đang chạy sẽ giải phóng một lượt đồng thời khi hoàn tất.",
+    "Lowering the limit lets running requests finish. New requests can start once the active count falls below the limit.": "Giảm giới hạn không làm gián đoạn các yêu cầu đang chạy. Yêu cầu mới được chấp nhận khi số yêu cầu đang chạy giảm xuống dưới giới hạn.",
+    "New concurrency limit": "Giới hạn đồng thời mới",
+    "Provide the previous concurrency limit as a non-negative integer.": "Cung cấp giới hạn đồng thời trước đó dưới dạng số nguyên không âm.",
+    "Set the concurrency limit for Coding Plan subscription {{user_subscription_id}} of user {{target_user_id}}": "Đã đặt giới hạn đồng thời cho gói đăng ký Coding Plan #{{user_subscription_id}} của người dùng {{target_user_id}}",
+    "The concurrency limit has changed.": "Giới hạn đồng thời đã thay đổi.",
+    "This limit applies only to this subscription and all its Coding tokens. The plan template and future purchases stay unchanged.": "Giới hạn này chỉ áp dụng cho gói đăng ký này và tất cả token Coding liên kết. Mẫu gói và các lần mua sau không bị ảnh hưởng."
   }
 }

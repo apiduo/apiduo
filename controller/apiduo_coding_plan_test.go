@@ -73,6 +73,7 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 	engine.POST("/coding-plan/tokens/:id/revoke", asTestUser(UserRevokeCodingPlanToken))
 	engine.POST("/coding-plan/subscriptions/:id/reset", asTestUser(UserResetCodingPlanSubscription))
 	engine.POST("/subscriptions/:id/resets", AdminGrantCodingPlanResets)
+	engine.PATCH("/subscriptions/:id/concurrency", AdminUpdateCodingPlanConcurrency)
 	return engine
 }
 

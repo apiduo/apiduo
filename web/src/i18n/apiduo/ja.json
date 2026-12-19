@@ -1294,6 +1294,18 @@
     "Speech synthesis": "音声合成",
     "The endpoint does not confirm a native operation.": "このエンドポイントではネイティブ呼び出しへの対応を確認できません。",
     "The saved override currently excludes this operation.": "保存済みの個別設定ではこの操作が除外されています。",
-    "Use a safe model alias.": "パスに使える安全なモデルの別名を指定してください。"
+    "Use a safe model alias.": "パスに使える安全なモデルの別名を指定してください。",
+    "Adjust concurrency limit": "同時実行上限を変更",
+    "Coding Plan subscription is unavailable": "Coding Plan サブスクリプションを利用できません",
+    "Confirm current limit ({{limit}})": "現在の上限（{{limit}}）を確認",
+    "Enter a reason between 1 and 200 characters.": "変更理由を 1～200 文字で入力してください。",
+    "Enter an integer from 1 to 1000.": "1～1000 の整数を入力してください。",
+    "In-flight requests release their slots as they finish.": "実行中のリクエストが完了するたびに同時実行枠が空きます。",
+    "Lowering the limit lets running requests finish. New requests can start once the active count falls below the limit.": "上限を下げても実行中のリクエストは中断されません。実行中の件数が上限を下回ると、新しいリクエストを受け付けます。",
+    "New concurrency limit": "新しい同時実行上限",
+    "Provide the previous concurrency limit as a non-negative integer.": "変更前の同時実行上限を 0 以上の整数で指定してください。",
+    "Set the concurrency limit for Coding Plan subscription {{user_subscription_id}} of user {{target_user_id}}": "ユーザー {{target_user_id}} の Coding Plan サブスクリプション #{{user_subscription_id}} に同時実行上限を設定しました",
+    "The concurrency limit has changed.": "同時実行上限が変更されました。",
+    "This limit applies only to this subscription and all its Coding tokens. The plan template and future purchases stay unchanged.": "この上限は、このサブスクリプションに紐づくすべての Coding トークンで共有されます。プランのテンプレートや今後の購入には影響しません。"
   }
 }

@@ -74,6 +74,9 @@ const PROFILE_FIELD_LABELS: Record<string, string> = {
   exists: 'Exists',
   expected_version: 'Expected version',
   current_version: 'Current version',
+  /* APIDUO:coding-plan-concurrency:BEGIN */
+  coding_concurrency_limit: 'Concurrency limit',
+  /* APIDUO:coding-plan-concurrency:END */
 }
 
 function fieldLabel(key: string, t: TFunction): string {

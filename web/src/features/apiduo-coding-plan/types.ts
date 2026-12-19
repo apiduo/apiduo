@@ -208,6 +208,21 @@ export type CodingPlanStatusPayload = {
   subscriptions?: CodingPlanCurrentSubscription[]
 }
 
+export type CodingPlanConcurrencyUpdate = {
+  coding_concurrency_limit: number
+  expected_concurrency_limit: number
+  reason: string
+}
+
+export type CodingPlanConcurrencyResult = {
+  user_subscription_id: number
+  user_id: number
+  plan_id: number
+  previous_concurrency_limit: number
+  coding_concurrency_limit: number
+  changed: boolean
+}
+
 /** POST /api/apiduo/admin/coding/subscriptions/:id/resets 的返回体。 */
 export type CodingPlanGrantResetResult = {
   user_subscription_id: number

@@ -51,6 +51,7 @@ export const userSubscriptionSchema = z.object({
   next_reset_time: z.number().optional(),
   /* APIDUO:coding-plan-reset-fields:BEGIN */
   coding_enabled: z.boolean().optional(),
+  coding_concurrency_limit: z.number().optional(),
   coding_reset_total: z.number().optional(),
   coding_reset_used: z.number().optional(),
   /* APIDUO:coding-plan-reset-fields:END */

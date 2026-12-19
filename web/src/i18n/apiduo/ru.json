@@ -1292,6 +1292,18 @@
     "Speech synthesis": "Синтез речи",
     "The endpoint does not confirm a native operation.": "Конечная точка не подтверждает поддержку исходного протокола.",
     "The saved override currently excludes this operation.": "Сохранённые настройки сейчас исключают эту операцию.",
-    "Use a safe model alias.": "Используйте безопасный для пути псевдоним модели."
+    "Use a safe model alias.": "Используйте безопасный для пути псевдоним модели.",
+    "Adjust concurrency limit": "Изменить лимит одновременных запросов",
+    "Coding Plan subscription is unavailable": "Подписка Coding Plan недоступна",
+    "Confirm current limit ({{limit}})": "Подтвердить текущий лимит ({{limit}})",
+    "Enter a reason between 1 and 200 characters.": "Укажите причину длиной от 1 до 200 символов.",
+    "Enter an integer from 1 to 1000.": "Введите целое число от 1 до 1000.",
+    "In-flight requests release their slots as they finish.": "Текущие запросы освободят слоты по мере завершения.",
+    "Lowering the limit lets running requests finish. New requests can start once the active count falls below the limit.": "При снижении лимита текущие запросы завершатся без прерывания. Новые запросы будут приниматься, когда число активных запросов станет меньше лимита.",
+    "New concurrency limit": "Новый лимит одновременных запросов",
+    "Provide the previous concurrency limit as a non-negative integer.": "Укажите предыдущий лимит в виде целого неотрицательного числа.",
+    "Set the concurrency limit for Coding Plan subscription {{user_subscription_id}} of user {{target_user_id}}": "Установлен лимит одновременных запросов для подписки Coding Plan № {{user_subscription_id}} пользователя {{target_user_id}}",
+    "The concurrency limit has changed.": "Лимит одновременных запросов изменился.",
+    "This limit applies only to this subscription and all its Coding tokens. The plan template and future purchases stay unchanged.": "Лимит действует только для этой подписки и всех её токенов Coding. Шаблон тарифа и будущие покупки не изменятся."
   }
 }

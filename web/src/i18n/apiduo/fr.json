@@ -1291,6 +1291,18 @@
     "Speech synthesis": "Synthèse vocale",
     "The endpoint does not confirm a native operation.": "Ce point de terminaison ne confirme pas la prise en charge native.",
     "The saved override currently excludes this operation.": "La personnalisation enregistrée exclut actuellement cette opération.",
-    "Use a safe model alias.": "Utilisez un alias de modèle adapté au chemin."
+    "Use a safe model alias.": "Utilisez un alias de modèle adapté au chemin.",
+    "Adjust concurrency limit": "Modifier la limite de requêtes simultanées",
+    "Coding Plan subscription is unavailable": "Abonnement Coding Plan indisponible",
+    "Confirm current limit ({{limit}})": "Confirmer la limite actuelle ({{limit}})",
+    "Enter a reason between 1 and 200 characters.": "Indiquez un motif de 1 à 200 caractères.",
+    "Enter an integer from 1 to 1000.": "Saisissez un entier de 1 à 1000.",
+    "In-flight requests release their slots as they finish.": "Chaque requête en cours libère une place en se terminant.",
+    "Lowering the limit lets running requests finish. New requests can start once the active count falls below the limit.": "Si vous réduisez la limite, les requêtes en cours se terminent normalement. Les nouvelles requêtes sont acceptées dès que le nombre de requêtes actives passe sous la limite.",
+    "New concurrency limit": "Nouvelle limite de requêtes simultanées",
+    "Provide the previous concurrency limit as a non-negative integer.": "Indiquez la limite précédente sous forme d’entier positif ou nul.",
+    "Set the concurrency limit for Coding Plan subscription {{user_subscription_id}} of user {{target_user_id}}": "Limite de requêtes simultanées définie pour l’abonnement Coding Plan n° {{user_subscription_id}} de l’utilisateur {{target_user_id}}",
+    "The concurrency limit has changed.": "La limite de requêtes simultanées a changé.",
+    "This limit applies only to this subscription and all its Coding tokens. The plan template and future purchases stay unchanged.": "Cette limite est partagée par tous les jetons Coding de cet abonnement uniquement. Le modèle du forfait et les futurs achats restent inchangés."
   }
 }

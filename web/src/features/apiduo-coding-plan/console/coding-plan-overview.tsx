@@ -243,6 +243,11 @@ function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
           />
         </div>
       )}
+      {active > limit && (
+        <p className='text-muted-foreground mt-2 text-xs' role='status'>
+          {t('In-flight requests release their slots as they finish.')}
+        </p>
+      )}
     </div>
   )
 }

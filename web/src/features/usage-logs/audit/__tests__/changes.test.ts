@@ -36,6 +36,32 @@ function entryWith(params: Record<string, unknown>): AuditLog {
 }
 
 describe('buildAuditChanges', () => {
+  it('shows the subscription concurrency action and the previous and new limits', () => {
+    const action = 'coding_plan.subscription_concurrency_update'
+    const params = {
+      target_user_id: 7,
+      user_subscription_id: 51,
+      plan_id: 3,
+      reason: 'Capacity',
+      changed: { coding_concurrency_limit: { before: 4, after: 1 } },
+    }
+    const entry = {
+      ...entryWith(params),
+      action,
+      other: { op: { action, params } },
+    }
+    expect(buildAuditDetails(entry, t).summary).toBe(
+      'Set the concurrency limit for Coding Plan subscription {{user_subscription_id}} of user {{target_user_id}}'
+    )
+    expect(buildAuditChanges(entry, t)).toMatchObject([
+      {
+        label: 'Concurrency limit',
+        before: { kind: 'number', text: '4' },
+        after: { kind: 'number', text: '1' },
+      },
+    ])
+  })
+
   it('把 {before, after} 摊成一行一个字段', () => {
     const changes = buildAuditChanges(
       entryWith({

@@ -35,6 +35,9 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+/* APIDUO:coding-plan-concurrency:BEGIN */
+import { useCodingPlanConcurrency } from '@/features/apiduo-coding-plan/admin/use-coding-plan-concurrency'
+/* APIDUO:coding-plan-concurrency:END */
 /* APIDUO:coding-plan-reset-grant:BEGIN */
 import { grantCodingPlanResets } from '@/features/apiduo-coding-plan/api'
 /* APIDUO:coding-plan-reset-grant:END */
@@ -182,6 +185,9 @@ export function UserSubscriptionsDialog(props: Props) {
     }
   }, [props.open, props.user?.id, loadData])
 
+  /* APIDUO:coding-plan-concurrency:BEGIN */
+  const concurrency = useCodingPlanConcurrency(props, planTitleMap, loadData)
+  /* APIDUO:coding-plan-concurrency:END */
   const handleCreate = async () => {
     if (!props.user?.id || !selectedPlanId) {
       toast.error(t('Please select a subscription plan'))
@@ -330,6 +336,9 @@ export function UserSubscriptionsDialog(props: Props) {
                           </div>
                         ) : null}
                         {/* APIDUO:coding-plan-reset-grant:END */}
+                        {/* APIDUO:coding-plan-concurrency:BEGIN */}
+                        {concurrency.renderLimit(sub)}
+                        {/* APIDUO:coding-plan-concurrency:END */}
                       </div>
                     )
                   },
@@ -406,6 +415,12 @@ export function UserSubscriptionsDialog(props: Props) {
                           </DropdownMenuItem>
                         ) : null}
                         {/* APIDUO:coding-plan-reset-grant:END */}
+                        {/* APIDUO:coding-plan-concurrency:BEGIN */}
+                        {concurrency.renderAction(
+                          sub,
+                          isActive && sub.end_time > now
+                        )}
+                        {/* APIDUO:coding-plan-concurrency:END */}
                         <DropdownMenuItem
                           disabled={!isActive}
                           onClick={() => {
@@ -462,6 +477,9 @@ export function UserSubscriptionsDialog(props: Props) {
         </SheetContent>
       </Sheet>
 
+      {/* APIDUO:coding-plan-concurrency:BEGIN */}
+      {concurrency.dialog}
+      {/* APIDUO:coding-plan-concurrency:END */}
       {confirmAction && (
         <ConfirmDialog
           open

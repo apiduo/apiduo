@@ -1,0 +1,132 @@
+package controller
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAdminCodingPlanConcurrencyErrors(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	sub := createCodingTestSubscription(t, 42, 2)
+	id := strconv.Itoa(sub.Id)
+	expired := createCodingTestSubscription(t, 42, 2)
+	require.NoError(t, model.DB.Model(&expired).Update("status", "cancelled").Error)
+	const invalid = "coding_concurrency_limit_invalid"
+	const expected = "coding_concurrency_expected_required"
+	const valid = `{"coding_concurrency_limit":7,"expected_concurrency_limit":4,"reason":"capacity"}`
+	for _, tc := range []struct {
+		id, body, code string
+	}{
+		{"abc", valid, "invalid_subscription_id"},
+		{"0", valid, "invalid_subscription_id"},
+		{"99999", valid, "coding_subscription_missing"},
+		{strconv.Itoa(expired.Id), valid, "coding_subscription_expired"},
+		{id, valid + "{}", invalid},
+		{id, `{"expected_concurrency_limit":4,"reason":"x"}`, invalid},
+		{id, `{"coding_concurrency_limit":7,"reason":"x"}`, expected},
+		{id, `{"coding_concurrency_limit":7,"expected_concurrency_limit":4}`, invalid},
+		{id, strings.Replace(valid, "capacity", "   ", 1), invalid},
+		{id, strings.Replace(valid, "capacity", strings.Repeat("界", 201), 1), invalid},
+		{id, strings.Replace(valid, "7", "0", 1), invalid},
+		{id, strings.Replace(valid, "7", "-1", 1), invalid},
+		{id, strings.Replace(valid, "7", "1001", 1), invalid},
+		{id, strings.Replace(valid, "7", "7.0", 1), invalid},
+		{id, strings.Replace(valid, "7", "1.5", 1), invalid},
+		{id, strings.Replace(valid, "7", `"7"`, 1), invalid},
+		{id, strings.Replace(valid, "7", "null", 1), invalid},
+		{id, strings.Replace(valid, "4", "null", 1), expected},
+		{id, strings.Replace(valid, "4", "-1", 1), expected},
+		{id, strings.Replace(valid, "4", "4.5", 1), expected},
+		{id, strings.Replace(valid, "4", `"4"`, 1), expected},
+		{id, strings.Replace(valid, "4", "0", 1), "coding_concurrency_conflict"},
+	} {
+		resp := accessTokenRequest(engine, http.MethodPatch, "/subscriptions/"+tc.id+"/concurrency", "", "", tc.body)
+		require.Equal(t, http.StatusOK, resp.Code)
+		env := decodeCodingPlanEnvelope(t, resp)
+		assert.False(t, env.Success, tc.body)
+		assert.Equal(t, tc.code, env.Code, tc.body)
+		assert.NotEmpty(t, env.Message)
+		if tc.code == "coding_concurrency_conflict" {
+			var fields struct {
+				Current int `json:"current_concurrency_limit"`
+			}
+			require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &fields))
+			assert.Equal(t, 4, fields.Current)
+		}
+	}
+	var stored model.UserSubscription
+	require.NoError(t, model.DB.First(&stored, sub.Id).Error)
+	assert.Equal(t, sub, stored)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.AuditLog{}).Where("action = ?", "coding_plan.subscription_concurrency_update").Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestAdminCodingPlanConcurrencyPermissionsAndAudit(t *testing.T) {
+	admin, _ := setupAccessTokenAudit(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSubscription{}))
+	user := model.User{Username: "subscriber", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "sub"}
+	require.NoError(t, model.DB.Create(&user).Error)
+	sub := createCodingTestSubscription(t, user.Id, 2)
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", sub.Id).UpdateColumn("coding_concurrency_limit", 9).Error)
+	_, ordinary := createAccessTokenTestSession(t, user.Id, "ordinary-browser")
+	_, browser := createAccessTokenTestSession(t, admin.Id, "admin-browser")
+	read, _ := createScopedAccessToken(t, admin.Id, 0, "billing:read")
+	write, _ := createScopedAccessToken(t, admin.Id, 0, "billing:write")
+	engine := gin.New()
+	const base = "/api/apiduo/admin/coding/subscriptions/"
+	engine.PATCH(base+":id/concurrency", middleware.DisableCache(), middleware.AdminAuth(), AdminUpdateCodingPlanConcurrency)
+	path := base + strconv.Itoa(sub.Id) + "/concurrency"
+	reason := strings.Repeat("界", 200)
+	body := `{"coding_concurrency_limit":6,"expected_concurrency_limit":9,"reason":"  ` + reason + `  ","user_id":999,"previous_concurrency_limit":77}`
+	for _, tc := range []struct{ credential, code string }{
+		{ordinary, "AUTH_INSUFFICIENT_PRIVILEGE"},
+		{read, "ACCESS_TOKEN_SCOPE_DENIED"},
+	} {
+		resp := accessTokenRequest(engine, http.MethodPatch, path, tc.credential, "", body)
+		require.Equal(t, http.StatusForbidden, resp.Code)
+		assert.Equal(t, tc.code, decodeCodingPlanEnvelope(t, resp).Code)
+	}
+	resp := accessTokenRequest(engine, http.MethodPatch, path, write, "", body)
+	require.Equal(t, http.StatusOK, resp.Code)
+	env := decodeCodingPlanEnvelope(t, resp)
+	require.True(t, env.Success, env.Message)
+	const response = `{
+ "user_subscription_id":%d, "user_id":%d, "plan_id":1,
+ "previous_concurrency_limit":%d, "coding_concurrency_limit":6, "changed":%t
+ }`
+	assert.JSONEq(t, fmt.Sprintf(response, sub.Id, user.Id, 9, true), string(env.Data))
+	var entry model.AuditLog
+	require.NoError(t, model.DB.Where("action = ?", "coding_plan.subscription_concurrency_update").First(&entry).Error)
+	assert.Equal(t, admin.Id, entry.UserId)
+	assert.Contains(t, entry.Content, "Coding Plan subscription "+strconv.Itoa(sub.Id))
+	require.NotNil(t, entry.Other.Op)
+	params, err := common.Marshal(entry.Other.Op.Params)
+	require.NoError(t, err)
+	assert.JSONEq(t, fmt.Sprintf(`{
+ "target_user_id":%d, "user_subscription_id":%d, "plan_id":1, "reason":%q,
+ "changed":{"coding_concurrency_limit":{"before":9,"after":6}}
+ }`, user.Id, sub.Id, reason), string(params))
+
+	resp = accessTokenRequest(engine, http.MethodPatch, path, browser, "", strings.Replace(body, ":9,", ":6,", 1))
+	env = decodeCodingPlanEnvelope(t, resp)
+	require.True(t, env.Success, env.Message)
+	assert.JSONEq(t, fmt.Sprintf(response, sub.Id, user.Id, 6, false), string(env.Data))
+	var events []model.AuditLog
+	require.NoError(t, model.DB.Where("action = ?", entry.Action).Order("id").Find(&events).Error)
+	require.Len(t, events, 2)
+	require.NotNil(t, events[1].Other.Op)
+	noChange, err := common.Marshal(events[1].Other.Op.Params["changed"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"coding_concurrency_limit":{"before":6,"after":6}}`, string(noChange))
+}
