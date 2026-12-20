@@ -341,10 +341,14 @@ func TestCodingPlanSeatAdmissionRace(t *testing.T) {
 			migrateCodingPlanMatrixTables(t, db)
 			for _, tc := range []struct {
 				name, code string
+				status     int
 				disable    func(int, int, int) (*CodingPlanSeatView, error)
 			}{
-				{"suspend", codingplan.CodeSeatDisabled, SuspendCodingPlanSeat},
-				{"archive", codingplan.CodeTokenRevoked, ArchiveCodingPlanSeat},
+				{"suspend", codingplan.CodeSeatDisabled, 403, SuspendCodingPlanSeat},
+				{"archive", codingplan.CodeTokenRevoked, 403, ArchiveCodingPlanSeat},
+				{"enable-cap", codingplan.CodeGateUnavailable, 503, func(user, sid, seat int) (*CodingPlanSeatView, error) {
+					return UpdateCodingPlanSeat(user, sid, seat, CodingPlanSeatPatch{ConcurrencyLimit: common.GetPointer(1)})
+				}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					sub := seedCodingPlanMatrixAdmission(t, db).sub
@@ -404,7 +408,12 @@ func TestCodingPlanSeatAdmissionRace(t *testing.T) {
 					close(resume)
 					err = <-done
 					require.NoError(t, disableErr)
-					assertCodingGateError(t, err, tc.code, 403)
+					assertCodingGateError(t, err, tc.code, tc.status)
+					if tc.status == 503 {
+						n, err := RecoverCodingPlanGateSubscriptions(1)
+						require.NoError(t, err)
+						require.Equal(t, 1, n)
+					}
 					assertCodingAdmissionRejected(t, sub)
 				})
 			}

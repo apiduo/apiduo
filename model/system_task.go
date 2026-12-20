@@ -519,6 +519,12 @@ func ExpireStaleSystemTaskLocks(now int64) error {
 		return err
 	}
 	for _, lock := range locks {
+		// APIDUO:coding-plan-maintenance:BEGIN
+		// The maintenance singleton uses database time and replaces its expired row by CAS.
+		if lock.Type == CodingPlanMaintenanceType {
+			continue
+		}
+		// APIDUO:coding-plan-maintenance:END
 		if err := MarkSystemTaskLeaseExpired(lock.TaskID); err != nil {
 			return err
 		}

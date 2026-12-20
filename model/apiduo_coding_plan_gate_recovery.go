@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -130,11 +131,15 @@ func renewCodingGateBootstrap(ctx context.Context, client *redis.Client, owner s
 }
 
 // EnsureCodingPlanGateRecoveryState 先持久化受影响的订阅，再开放无状态订阅。
-func EnsureCodingPlanGateRecoveryState() (count int, result error) {
+func EnsureCodingPlanGateRecoveryState() (int, error) {
+	return EnsureCodingPlanGateRecoveryStateContext(context.Background())
+}
+
+func EnsureCodingPlanGateRecoveryStateContext(parent context.Context) (count int, result error) {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	client, ttl := common.RDB, codingGateBootstrapTTL
 	ready := codingPlanGateReadyKey()
@@ -282,7 +287,7 @@ func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, e
 	var resolved int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		sub := tx.Model(&UserSubscription{}).Where("id = ? AND coding_gate_recovery = ?", sid, true)
-		if g.legacyThrough > 0 {
+		if g.rebuiltTotals != nil {
 			sub = sub.Where("coding_window_generation = ? AND coding_window_rev = ?", g.sub.CodingWindowGeneration, g.sub.CodingWindowRev)
 		}
 		newer := legacyCodingGateEvents(tx).Where("user_subscription_id = ? AND id > ?", sid, g.legacyThrough).Select("1")
@@ -319,8 +324,39 @@ func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, e
 		if current[0] != owner || current[1] != epoch {
 			return errors.New("Coding Plan gate hold expired")
 		}
-		if g.legacyThrough > 0 && (current[2] != strconv.Itoa(g.sub.CodingWindowGeneration) || current[3] != g.rebuiltApplied || current[4] != strconv.FormatInt(g.sub.CodingWindowRev, 10)) {
+		if g.rebuiltTotals != nil && (current[2] != strconv.Itoa(g.sub.CodingWindowGeneration) || current[3] != g.rebuiltApplied || current[4] != strconv.FormatInt(g.sub.CodingWindowRev, 10)) {
 			return errCodingGateRebuilding
+		}
+		if g.sub.CodingEnabled || g.legacyThrough > 0 {
+			if g.rebuiltTotals == nil {
+				return errCodingGateRebuilding
+			}
+			// 上面的条件更新已锁住订阅。重建期间可能又有席位从无帽改为有帽。
+			var latest UserSubscription
+			if err := tx.Select("id", "coding_team_seats", "coding_concurrency_limit", "coding_seat_concurrency_limit").First(&latest, sid).Error; err != nil {
+				return err
+			}
+			seats, err := latest.codingSeatLimits(tx)
+			if err != nil {
+				return err
+			}
+			if !maps.Equal(seats, g.seats) {
+				return errCodingGateRebuilding
+			}
+			ctx := context.Background()
+			now, err := common.RDB.Time(ctx).Result()
+			if err != nil {
+				return err
+			}
+			g.now = now.UnixMilli()
+			v := codingGateVerifier{CodingPlanGateReconcileStats: &CodingPlanGateReconcileStats{}}
+			match, err := v.checkGateTotals(ctx, g, owner, g.rebuiltTotals)
+			if err != nil {
+				return err
+			}
+			if !match {
+				return errCodingGateRebuilding
+			}
 		}
 		cleared = true
 		return nil
@@ -333,10 +369,14 @@ func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, e
 
 // RecoverCodingPlanGateSubscriptions 按订阅轮转，失败项保留标记，下一圈再试。
 func RecoverCodingPlanGateSubscriptions(limit int) (int, error) {
+	return RecoverCodingPlanGateSubscriptionsContext(context.Background(), limit)
+}
+
+func RecoverCodingPlanGateSubscriptionsContext(ctx context.Context, limit int) (int, error) {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return 0, err
 	}
-	if ok, err := common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Result(); err != nil || ok == 0 {
+	if ok, err := common.RDB.Exists(ctx, codingPlanGateReadyKey()).Result(); err != nil || ok == 0 {
 		return 0, err
 	}
 	if limit <= 0 {
@@ -345,7 +385,7 @@ func RecoverCodingPlanGateSubscriptions(limit int) (int, error) {
 	start := codingGateRecoveryCursor.Load()
 	var ids []int
 	for {
-		err := DB.Model(&UserSubscription{}).Where("coding_gate_recovery = ? AND id > ?", true, start).
+		err := DB.WithContext(ctx).Model(&UserSubscription{}).Where("coding_gate_recovery = ? AND id > ?", true, start).
 			Order("id").Limit(limit).Pluck("id", &ids).Error
 		if err != nil {
 			return 0, err
@@ -358,7 +398,10 @@ func RecoverCodingPlanGateSubscriptions(limit int) (int, error) {
 	var first error
 	recovered := 0
 	for _, sid := range ids {
-		done, err := rebuildCodingPlanGateState(sid, true)
+		if ctx.Err() != nil {
+			return recovered, ctx.Err()
+		}
+		done, err := rebuildCodingPlanGateState(ctx, sid, true)
 		if err != nil && first == nil {
 			first = fmt.Errorf("subscription %d: %w", sid, err)
 		}
@@ -371,4 +414,54 @@ func RecoverCodingPlanGateSubscriptions(limit int) (int, error) {
 		codingGateRecoveryCursor.Store(0)
 	}
 	return recovered, first
+}
+
+// 恢复标记没有入队时间。只记录本任期连续观测到的首页订阅。
+type CodingPlanQueueMonitor struct {
+	recoveringSince map[int]int64
+}
+
+type CodingPlanQueueWatermarks struct {
+	OldestRecoveryObserved                  int64
+	Pending, Recovering                     int
+	PendingLimited, RecoveryLimited         bool
+	OldestPendingAge, OldestSubscriptionAge int64
+}
+
+func (m *CodingPlanQueueMonitor) Read(ctx context.Context) (CodingPlanQueueWatermarks, error) {
+	const sample = 200
+	var stats CodingPlanQueueWatermarks
+	now := common.GetTimestamp()
+	var pending []int64
+	var recovering []struct {
+		ID        int
+		UpdatedAt int64
+	}
+	if err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0").Limit(sample+1).Pluck("created_at", &pending).Error; err != nil {
+		return stats, err
+	}
+	stats.Pending, stats.PendingLimited = len(pending), len(pending) > sample
+	for _, at := range pending {
+		if at > 0 {
+			stats.OldestPendingAge = max(stats.OldestPendingAge, now-at)
+		}
+	}
+	if err := DB.WithContext(ctx).Model(&UserSubscription{}).Select("id", "updated_at").Where("coding_gate_recovery = ?", true).Order("id").Limit(sample + 1).Find(&recovering).Error; err != nil {
+		return stats, err
+	}
+	stats.Recovering, stats.RecoveryLimited = len(recovering), len(recovering) > sample
+	current := make(map[int]int64, len(recovering))
+	for _, sub := range recovering {
+		since := m.recoveringSince[sub.ID]
+		if since == 0 {
+			since = now
+		}
+		current[sub.ID] = since
+		stats.OldestRecoveryObserved = max(stats.OldestRecoveryObserved, now-since)
+		if sub.UpdatedAt > 0 {
+			stats.OldestSubscriptionAge = max(stats.OldestSubscriptionAge, now-sub.UpdatedAt)
+		}
+	}
+	m.recoveringSince = current
+	return stats, nil
 }

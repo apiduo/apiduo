@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,10 @@ var (
 )
 
 func ReconcileCodingPlanLedgerBatch(limit int) (checked int, mismatched int, err error) {
+	return reconcileCodingPlanLedgerBatch(context.Background(), limit)
+}
+
+func reconcileCodingPlanLedgerBatch(ctx context.Context, limit int) (checked int, mismatched int, err error) {
 	if limit <= 0 {
 		limit = codingPlanLedgerReconcileBatch
 	}
@@ -40,6 +45,9 @@ func ReconcileCodingPlanLedgerBatch(limit int) (checked int, mismatched int, err
 		codingPlanLedgerCursor.Store(0)
 	}
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return checked, mismatched, ctx.Err()
+		}
 		report, err := model.BuildCodingPlanLedgerReport(id)
 		if err != nil {
 			common.SysLog(common.LogText("Coding Plan ledger check failed for subscription %d: %s", id, err.Error()))

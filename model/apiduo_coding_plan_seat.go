@@ -133,15 +133,21 @@ func lockCodingSeat(tx *gorm.DB, subID, seatID int) (*CodingPlanSeat, error) {
 }
 
 func (seat *CodingPlanSeat) effectiveConcurrencyLimit(sub *UserSubscription) int {
-	if seat.ConcurrencyLimit > 0 {
-		return seat.ConcurrencyLimit
+	limit := seat.ConcurrencyLimit
+	if limit <= 0 {
+		limit = max(0, sub.CodingSeatConcurrencyLimit)
 	}
-	return max(0, sub.CodingSeatConcurrencyLimit)
+	if sub.CodingConcurrencyLimit > 0 {
+		return min(limit, sub.CodingConcurrencyLimit)
+	}
+	return limit
 }
 
-func (seat *CodingPlanSeat) normalize(tx *gorm.DB, checkName bool, concurrency int) error {
-	if err := codingplan.ValidateSeatConcurrencyLimit(seat.ConcurrencyLimit, concurrency); err != nil {
-		return newCodingPlanGateError(codingplan.CodeTeamSeatInvalidRequest, err.Error())
+func (seat *CodingPlanSeat) normalize(tx *gorm.DB, checkName, checkConcurrency bool, concurrency int) error {
+	if checkConcurrency {
+		if err := codingplan.ValidateSeatConcurrencyLimit(seat.ConcurrencyLimit, concurrency); err != nil {
+			return newCodingPlanGateError(codingplan.CodeTeamSeatInvalidRequest, err.Error())
+		}
 	}
 	seat.Name = strings.TrimSpace(seat.Name)
 	seat.Note = strings.TrimSpace(seat.Note)
@@ -314,7 +320,7 @@ func (audit CodingPlanAudit) CreateSeat(userID, subID int, req CodingPlanSeatCre
 		default:
 			return newCodingPlanGateError(codingplan.CodeTeamSeatKindInvalid, "Invalid Coding Plan seat kind")
 		}
-		if err := seat.normalize(tx, true, sub.CodingConcurrencyLimit); err != nil {
+		if err := seat.normalize(tx, true, true, sub.CodingConcurrencyLimit); err != nil {
 			return err
 		}
 		var count int64
@@ -415,7 +421,7 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 			if patch.BudgetQuota != nil {
 				seat.BudgetQuota = *patch.BudgetQuota
 			}
-			if err := seat.normalize(tx, patch.Name != nil, sub.CodingConcurrencyLimit); err != nil {
+			if err := seat.normalize(tx, patch.Name != nil, patch.ConcurrencyLimit != nil, sub.CodingConcurrencyLimit); err != nil {
 				return err
 			}
 		} else {
@@ -433,6 +439,13 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 				}
 				revoked = result.RowsAffected
 			}
+		}
+		// 旧请求只有订阅租约。与准入共用订阅锁，清标只能由重建完成。
+		if before.effectiveConcurrencyLimit(sub) == 0 && seat.effectiveConcurrencyLimit(sub) > 0 {
+			if err := tx.Model(sub).UpdateColumn("coding_gate_recovery", true).Error; err != nil {
+				return err
+			}
+			sub.CodingGateRecovery = true
 		}
 		seat.Version++
 		seat.UpdatedAt = now

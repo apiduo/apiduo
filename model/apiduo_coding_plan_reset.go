@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -180,13 +181,17 @@ func FinishPendingCodingPlanReset(subscriptionId int) (bool, error) {
 var codingPendingResetCursor atomic.Int64
 
 func CompletePendingCodingPlanResets(limit int) (int, error) {
+	return CompletePendingCodingPlanResetsContext(context.Background(), limit)
+}
+
+func CompletePendingCodingPlanResetsContext(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	var ids []int
 	start := codingPendingResetCursor.Load()
 	for {
-		err := DB.Model(&UserSubscription{}).Where("coding_reset_pending = ? AND id > ?", true, start).
+		err := DB.WithContext(ctx).Model(&UserSubscription{}).Where("coding_reset_pending = ? AND id > ?", true, start).
 			Order("id").Limit(limit).Pluck("id", &ids).Error
 		if err != nil {
 			return 0, err
@@ -204,6 +209,9 @@ func CompletePendingCodingPlanResets(limit int) (int, error) {
 	var first error
 	completed := 0
 	for _, sid := range ids {
+		if ctx.Err() != nil {
+			return completed, ctx.Err()
+		}
 		ok, err := FinishPendingCodingPlanReset(sid)
 		if err == errCodingGateRebuilding {
 			continue

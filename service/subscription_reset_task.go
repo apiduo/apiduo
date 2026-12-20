@@ -13,17 +13,18 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 )
 
+// APIDUO:coding-plan-maintenance:BEGIN
 const (
 	subscriptionResetTickInterval = 1 * time.Minute
 	subscriptionResetBatchSize    = 300
-	subscriptionCleanupInterval   = 30 * time.Minute
 )
 
 var (
 	subscriptionResetOnce    sync.Once
 	subscriptionResetRunning atomic.Bool
-	subscriptionCleanupLast  atomic.Int64
 )
+
+// APIDUO:coding-plan-maintenance:END
 
 func StartSubscriptionQuotaResetTask() {
 	subscriptionResetOnce.Do(func() {
@@ -80,12 +81,9 @@ func runSubscriptionQuotaResetOnce() {
 			break
 		}
 	}
-	lastCleanup := time.Unix(subscriptionCleanupLast.Load(), 0)
-	if time.Since(lastCleanup) >= subscriptionCleanupInterval {
-		if _, err := model.CleanupSubscriptionPreConsumeRecords(7 * 24 * 3600); err == nil {
-			subscriptionCleanupLast.Store(time.Now().Unix())
-		}
-	}
+	// APIDUO:coding-plan-maintenance:BEGIN
+	// Pre-consume cleanup runs under the shared maintenance lease.
+	// APIDUO:coding-plan-maintenance:END
 	if common.DebugEnabled && (totalReset > 0 || totalExpired > 0) {
 		logger.LogDebug(ctx, "subscription maintenance: reset_count=%d, expired_count=%d", totalReset, totalExpired)
 	}

@@ -65,6 +65,7 @@ type codingGateSnapshot struct {
 	recoveryEpoch  string
 	legacyThrough  int64
 	rebuiltApplied string
+	rebuiltTotals  *codingGateTotals
 }
 
 func readCodingGateSnapshot(ctx context.Context, sid int) (codingGateSnapshot, error) {
@@ -74,19 +75,29 @@ func readCodingGateSnapshot(ctx context.Context, sid int) (codingGateSnapshot, e
 	}
 	short, long := g.sub.CodingWindowSeconds()
 	g.durations = [2]int64{short * 1000, long * 1000}
-	if g.sub.CodingTeamSeats > 0 {
-		var seats []CodingPlanSeat
-		if err := DB.WithContext(ctx).Select("id", "concurrency_limit").Where("user_subscription_id = ?", sid).Find(&seats).Error; err != nil {
-			return g, err
-		}
-		g.seats = make(map[int]int, len(seats))
-		for _, seat := range seats {
-			g.seats[seat.Id] = seat.effectiveConcurrencyLimit(&g.sub)
-		}
+	var err error
+	g.seats, err = g.sub.codingSeatLimits(DB.WithContext(ctx))
+	if err != nil {
+		return g, err
 	}
 	now, err := common.RDB.Time(ctx).Result()
 	g.now = now.UnixMilli()
 	return g, err
+}
+
+func (sub *UserSubscription) codingSeatLimits(db *gorm.DB) (map[int]int, error) {
+	if sub.CodingTeamSeats <= 0 {
+		return nil, nil
+	}
+	var seats []CodingPlanSeat
+	if err := db.Select("id", "concurrency_limit").Where("user_subscription_id = ?", sub.Id).Find(&seats).Error; err != nil {
+		return nil, err
+	}
+	limits := make(map[int]int, len(seats))
+	for _, seat := range seats {
+		limits[seat.Id] = seat.effectiveConcurrencyLimit(sub)
+	}
+	return limits, nil
 }
 
 type codingWindowTotal struct {
@@ -170,17 +181,17 @@ func (audit CodingPlanAudit) RebuildCodingPlanGate(subID int) error {
 }
 
 func RebuildCodingPlanGateState(sid int) error {
-	_, err := rebuildCodingPlanGateState(sid, false)
+	_, err := rebuildCodingPlanGateState(context.Background(), sid, false)
 	return err
 }
 
-func rebuildCodingPlanGateState(sid int, recoveryOnly bool) (bool, error) {
-	owner, err := holdCodingPlanGate(sid)
+func rebuildCodingPlanGateState(ctx context.Context, sid int, recoveryOnly bool) (bool, error) {
+	owner, err := holdCodingPlanGateContext(ctx, sid)
 	if err != nil {
 		return false, err
 	}
 	defer unholdCodingPlanGate(sid, owner)
-	g, err := readCodingGateSnapshot(context.Background(), sid)
+	g, err := readCodingGateSnapshot(ctx, sid)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, ErrCodingPlanSubscriptionMissing
 	}
@@ -219,7 +230,7 @@ func rebuildCodingPlanGateState(sid int, recoveryOnly bool) (bool, error) {
 		}
 		return false, ErrCodingPlanSubscriptionMissing
 	}
-	err = g.rebuildLocked(owner)
+	err = g.rebuildLocked(ctx, owner)
 	if err == nil {
 		if !g.sub.CodingGateRecovery {
 			return true, nil
@@ -239,12 +250,12 @@ func rebuildCodingPlanGateState(sid int, recoveryOnly bool) (bool, error) {
 	return false, err
 }
 
-func (g *codingGateSnapshot) rebuildLocked(owner string) error {
+func (g *codingGateSnapshot) rebuildLocked(ctx context.Context, owner string) error {
 	sid := g.sub.Id
 	keys := codingPlanWindowAllKeys(sid)
 	// 等待持有订阅锁且刚通过准入的事务，不在分页扫描期间持有数据库锁。
 	var snapshot UserSubscription
-	if err := DB.Transaction(func(tx *gorm.DB) error {
+	if err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return lockForUpdate(tx).Select("id", "coding_window_rev", "coding_window_generation").First(&snapshot, sid).Error
 	}); err != nil {
 		return err
@@ -253,7 +264,6 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		return errCodingGateRebuilding
 	}
 	hold := codingPlanGateHoldKey(sid)
-	ctx := context.Background()
 	const pageSize = 500
 	const shadowTTL = time.Hour
 	lastRenew := time.Now()
@@ -283,12 +293,15 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		}
 		stale := append([]string{}, windowShadow...)
 		stale = append(stale, leaseShadow...)
-		if err := common.RDB.Unlink(ctx, stale...).Err(); err != nil {
+		if err := common.RDB.Unlink(context.Background(), stale...).Err(); err != nil {
 			common.SysLog(common.LogText("Coding Plan gate rebuild shadow cleanup failed for subscription %d: %s", sid, err.Error()))
 		}
 	}()
 
 	renew := func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if time.Since(lastRenew) < 2*time.Second {
 			return nil
 		}
@@ -325,7 +338,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 	expiry := g.now + codingPlanConcurrencyLeaseMillis
 	for {
 		var rows []CodingPlanReservation
-		if err := g.reservations().Where("id > ?", maxID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
+		if err := g.reservations().WithContext(ctx).Where("id > ?", maxID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {
@@ -365,7 +378,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 	// 按版本追平比仅按新增 id 更强，扫描期间的修改、归零和新增都用已提交的桶快照覆盖。
 	// hold 阻止事件被消费清理。交换时连同空桶的版本下界一起发布。
 	var latest UserSubscription
-	if err := DB.Select("coding_window_rev", "coding_window_generation").First(&latest, sid).Error; err != nil {
+	if err := DB.WithContext(ctx).Select("coding_window_rev", "coding_window_generation").First(&latest, sid).Error; err != nil {
 		return err
 	}
 	if latest.CodingWindowGeneration != snapshot.CodingWindowGeneration || g.legacyThrough > 0 && (latest.CodingWindowRev != snapshot.CodingWindowRev || latest.CodingWindowRev != g.sub.CodingWindowRev) {
@@ -373,7 +386,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 	}
 	for cursor := snapshot.CodingWindowRev; cursor < latest.CodingWindowRev; {
 		var events []CodingPlanGateCompensation
-		if err := DB.Select("window_bucket", "window_rev", "window_sum").
+		if err := DB.WithContext(ctx).Select("window_bucket", "window_rev", "window_sum").
 			Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ? AND "+codingGateKindColumn()+" IN ?", sid, cursor, latest.CodingWindowRev, []string{gateSyncWindow, gateReleaseAll}).
 			Order("window_rev").Limit(pageSize).Find(&events).Error; err != nil {
 			return err
@@ -525,11 +538,15 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		return err
 	}
 	swapped = true
-	if g.legacyThrough > 0 {
+	codingGateRebuilt.Add(1)
+	if g.sub.CodingGateRecovery {
 		totals := &codingGateTotals{codingGateFinal: codingGateFinal{Count: windowCounts, Used: used}, leases: leaseCounts[0], seats: make(map[int]int64)}
 		for id := range g.seats {
 			totals.seats[id] = leaseCounts[leaseIndex[codingPlanSeatConcurrencyKey(sid, id)]]
 		}
+		g.rebuiltTotals = totals
+	}
+	if g.legacyThrough > 0 {
 		v := codingGateVerifier{CodingPlanGateReconcileStats: &CodingPlanGateReconcileStats{}}
 		rows := make([]codingWindowTotal, 0, pageSize)
 		remaining := len(amounts)
@@ -548,13 +565,6 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 				return err
 			}
 			rows = rows[:0]
-		}
-		match, err := v.checkGateTotals(ctx, g, owner, totals)
-		if err != nil {
-			return err
-		}
-		if !match {
-			return errors.New("Coding Plan legacy gate rebuild verification failed")
 		}
 	}
 	purgeCodingGateRedisFragmentation(released, legacyCleanup)

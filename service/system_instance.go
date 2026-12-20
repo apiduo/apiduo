@@ -128,6 +128,9 @@ func ReportCurrentSystemInstance() error {
 			},
 		},
 		Sync: NodeSyncStates(),
+		// APIDUO:coding-plan-maintenance:BEGIN
+		Extra: codingLeader.instanceExtra(),
+		// APIDUO:coding-plan-maintenance:END
 	}
 	return model.UpsertSystemInstance(identity.Name, info, common.StartTime, common.GetTimestamp())
 }

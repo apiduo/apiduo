@@ -156,10 +156,38 @@ func ApplyCodingPlanGateCompensations(eventKeys []string) error {
 }
 
 func FlushCodingPlanGateCompensations(limit int) error {
+	_, err := FlushCodingPlanGateCompensationsWithStats(context.Background(), limit)
+	return err
+}
+
+type CodingGateFlushStats struct {
+	Due, FailedRetry, Flushed, Resolved, Failed int
+	DueLimited                                  bool
+}
+
+func FlushCodingPlanGateCompensationsWithStats(ctx context.Context, limit int) (CodingGateFlushStats, error) {
+	var stats CodingGateFlushStats
 	if limit <= 0 {
 		limit = 200
 	}
-	return flushCodingGateEvents(DB.Where("next_retry_at <= ?", common.GetTimestamp()).Order("attempts").Limit(limit))
+	now := common.GetTimestamp()
+	due := DB.WithContext(ctx).Where("resolved_at = 0 AND next_retry_at <= ? AND claim_until <= ? AND "+codingGateKindColumn()+" IN ?", now, now, codingGateSupportedKinds).
+		Order("next_retry_at, id").Limit(limit + 1).Session(&gorm.Session{})
+	// attempts 只增不减，先查重试再查新事件，两个结果不会包含同一事件。
+	var retry, fresh []CodingPlanGateCompensation
+	if err := due.Where("attempts > 0").Find(&retry).Error; err != nil {
+		return stats, err
+	}
+	if err := due.Where("attempts = 0").Find(&fresh).Error; err != nil {
+		return stats, err
+	}
+	stats.Due = len(retry) + len(fresh)
+	stats.DueLimited = len(retry) > limit || len(fresh) > limit
+	// 重试保底四分之一，任一队列空出的名额给另一队列。
+	n := min(len(retry), max((limit+3)/4, limit-len(fresh)))
+	events := append(retry[:n], fresh[:min(len(fresh), limit-n)]...)
+	err := stats.flush(ctx, events)
+	return stats, err
 }
 
 func flushCodingGateEvents(query *gorm.DB) error {
@@ -167,16 +195,32 @@ func flushCodingGateEvents(query *gorm.DB) error {
 	if err := query.Where("resolved_at = 0 AND claim_until <= ? AND "+codingGateKindColumn()+" IN ?", common.GetTimestamp(), codingGateSupportedKinds).Order("id").Find(&events).Error; err != nil {
 		return err
 	}
+	var stats CodingGateFlushStats
+	return stats.flush(context.Background(), events)
+}
+
+func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPlanGateCompensation) error {
 	var first error
 	for _, event := range events {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(first, err)
+		}
 		now := common.GetTimestamp()
-		claim := DB.Model(&CodingPlanGateCompensation{}).Where("id = ? AND resolved_at = 0 AND attempts = ? AND claim_until <= ?", event.Id, event.Attempts, now).
+		claim := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Where("id = ? AND resolved_at = 0 AND attempts = ? AND claim_until <= ?", event.Id, event.Attempts, now).
 			Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "claim_until": now + 60})
 		if claim.Error != nil {
-			return claim.Error
+			if first == nil {
+				first = claim.Error
+			}
+			stats.Failed++
+			continue
 		}
 		if claim.RowsAffected == 0 {
 			continue
+		}
+		stats.Flushed++
+		if event.Attempts > 0 {
+			stats.FailedRetry++
 		}
 		err := event.apply()
 		now = common.GetTimestamp()
@@ -191,8 +235,14 @@ func flushCodingGateEvents(query *gorm.DB) error {
 			updates["last_error"] = string(message[:min(len(message), 255)])
 			updates["next_retry_at"] = now + backoff[min(event.Attempts, len(backoff)-1)]
 		}
-		if err := DB.Model(&CodingPlanGateCompensation{}).Where("id = ? AND attempts = ? AND resolved_at = 0", event.Id, event.Attempts+1).Updates(updates).Error; err != nil {
-			return err
+		ack := DB.Model(&CodingPlanGateCompensation{}).Where("id = ? AND attempts = ? AND resolved_at = 0", event.Id, event.Attempts+1).Updates(updates)
+		if ack.Error != nil && first == nil {
+			first = ack.Error
+		}
+		if err != nil || ack.Error != nil {
+			stats.Failed++
+		} else if ack.RowsAffected == 1 {
+			stats.Resolved++
 		}
 	}
 	return first

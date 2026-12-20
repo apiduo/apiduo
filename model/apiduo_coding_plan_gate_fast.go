@@ -24,8 +24,12 @@ type CodingPlanGateFastStats struct {
 
 // 快检不推进深查进度。只有确认损坏后的整订阅重建才重置进度。
 func ReconcileCodingPlanGateFastState(limit int) (stats CodingPlanGateFastStats, first error) {
+	return ReconcileCodingPlanGateFastStateContext(context.Background(), limit)
+}
+
+func ReconcileCodingPlanGateFastStateContext(parent context.Context, limit int) (stats CodingPlanGateFastStats, first error) {
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	defer func() {
 		stats.ReservedRows = stats.RowsChecked
@@ -52,7 +56,7 @@ func ReconcileCodingPlanGateFastState(limit int) (stats CodingPlanGateFastStats,
 		stats.Failures++
 		return stats, err
 	}
-	v := codingGateVerifier{CodingPlanGateReconcileStats: &stats.CodingPlanGateReconcileStats}
+	v := codingGateVerifier{CodingPlanGateReconcileStats: &stats.CodingPlanGateReconcileStats, maintenance: parent}
 	if err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Select("COALESCE(MAX(id), 0)").Scan(&v.compensationCursor).Error; err != nil {
 		return stats, err
 	}

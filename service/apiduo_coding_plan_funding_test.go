@@ -682,13 +682,21 @@ func TestCodingPlanFundingDatabaseMatrix(t *testing.T) {
 }
 
 func TestCodingPlanReservationHeartbeatRenewsConcurrencyLease(t *testing.T) {
+	for _, initial := range []int{1, 0} {
+		t.Run(strconv.Itoa(initial), func(t *testing.T) {
+			testCodingPlanHeartbeatLease(t, initial)
+		})
+	}
+}
+
+func testCodingPlanHeartbeatLease(t *testing.T, initial int) {
 	oldInterval := codingPlanReservationHeartbeatInterval
 	codingPlanReservationHeartbeatInterval = 20 * time.Millisecond
 	defer func() { codingPlanReservationHeartbeatInterval = oldInterval }()
 
 	user, sub := setupCodingPlanFundingTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.CodingPlanSeat{}, &model.CodingPlanToken{}))
-	require.NoError(t, model.DB.Model(sub).Updates(map[string]any{"coding_team_seats": 2, "coding_seat_concurrency_limit": 1}).Error)
+	require.NoError(t, model.DB.AutoMigrate(&model.CodingPlanSeat{}, &model.CodingPlanToken{}, &model.AuditOutbox{}))
+	require.NoError(t, model.DB.Model(sub).Updates(map[string]any{"coding_team_seats": 2, "coding_seat_concurrency_limit": initial}).Error)
 	seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Kind: "project", Status: "active", Name: "api", BudgetMode: "shared"}
 	require.NoError(t, model.DB.Create(&seat).Error)
 	token := model.CodingPlanToken{Id: 7, UserId: user.Id, UserSubscriptionId: sub.Id, SeatId: seat.Id, Status: "active"}
@@ -700,6 +708,13 @@ func TestCodingPlanReservationHeartbeatRenewsConcurrencyLease(t *testing.T) {
 	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
+	if initial == 0 {
+		_, err := model.UpdateCodingPlanSeat(user.Id, sub.Id, seat.Id, model.CodingPlanSeatPatch{ConcurrencyLimit: common.GetPointer(1)})
+		require.NoError(t, err)
+		n, err := model.RecoverCodingPlanGateSubscriptions(1)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	}
 
 	blocked := codingPlanFundingContext()
 	blocked.Set(model.CodingPlanTokenContextKey, token.Id)
@@ -2028,4 +2043,138 @@ func TestCodingPlanGateMaintenanceAfterRedisLoss(t *testing.T) {
 	assert.EqualValues(t, 18, usage.Window5hUsed)
 	assert.EqualValues(t, 18, usage.WindowWeekUsed)
 	assert.Equal(t, 1, usage.ConcurrencyActive)
+}
+
+func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("missing test DSN")
+			}
+			_, sub := setupCodingPlanFundingTestBackend(t, dialect, dsn)
+			db, ctx := model.DB, t.Context()
+			require.NoError(t, db.AutoMigrate(&model.SystemTaskLock{}, &model.Task{}))
+			t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&model.SystemTaskLock{}, &model.Task{})) })
+			_, err := model.PreConsumeCodingPlanSubscription(model.CodingPlanAdmissionRequest{UserId: sub.UserId, SubscriptionId: sub.Id, RequestId: "orphan", Amount: 5})
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&model.CodingPlanReservation{}).Where("request_id = ?", "orphan").UpdateColumn("updated_at", common.GetTimestamp()-10000).Error)
+			require.NoError(t, common.RDB.FlushDB(ctx).Err())
+
+			type counts struct{ bootstrap, reaper, maintenance atomic.Int32 }
+			var calls [2]counts
+			var nodes [2]*codingMaintenanceCoordinator
+			var wg sync.WaitGroup
+			for i := range nodes {
+				nodes[i] = &codingMaintenanceCoordinator{owner: "node-" + strconv.Itoa(i), run: func(term context.Context, started func()) {
+					calls[i].bootstrap.Add(1)
+					_, err := model.EnsureCodingPlanGateRecoveryStateContext(term)
+					assert.NoError(t, err)
+					var cursor model.CodingPlanSweepCursor
+					runCodingPlanReservationReaperOnce(term, &cursor)
+					calls[i].reaper.Add(1)
+					runCodingPlanMaintenanceContext(term, 1, &model.CodingPlanQueueMonitor{})
+					calls[i].maintenance.Add(1)
+					started()
+					<-term.Done()
+				}}
+				defer nodes[i].stop()
+				wg.Go(func() {
+					ready := make(chan struct{})
+					nodes[i].poll(ctx, sync.OnceFunc(func() { close(ready) }))
+					<-ready
+				})
+			}
+			wg.Wait()
+			winner := 0
+			if nodes[0].term == nil {
+				winner = 1
+			}
+			first, second := nodes[winner], nodes[1-winner]
+			require.NotNil(t, first.term)
+			require.Nil(t, second.term)
+			assert.Equal(t, first.owner, second.status.Load().holder)
+			assertCalls := func(i int, n int32) {
+				assert.Equal(t, n, calls[i].bootstrap.Load())
+				assert.Equal(t, n, calls[i].reaper.Load())
+				assert.Equal(t, n, calls[i].maintenance.Load())
+			}
+			assertCalls(winner, 1)
+			assertCalls(1-winner, 0)
+			var row model.CodingPlanReservation
+			require.NoError(t, db.Where("request_id = ?", "orphan").First(&row).Error)
+			assert.Equal(t, model.CodingReservationStatusRefunded, row.Status)
+			require.NoError(t, db.First(sub, sub.Id).Error)
+			assert.False(t, sub.CodingGateRecovery)
+			first.poll(ctx, func() {})
+			assertCalls(winner, 1)
+			require.NoError(t, db.Model(&model.SystemTaskLock{}).Where("type = ?", model.CodingPlanMaintenanceType).UpdateColumn("locked_until", common.GetTimestamp()-1).Error)
+			ready := make(chan struct{})
+			second.poll(ctx, sync.OnceFunc(func() { close(ready) }))
+			<-ready
+			require.NotNil(t, second.term)
+			first.poll(ctx, func() {})
+			require.ErrorIs(t, first.term.Err(), context.Canceled)
+			first.poll(ctx, func() {})
+			assertCalls(winner, 1)
+			assertCalls(1-winner, 1)
+			require.NoError(t, second.term.Err())
+			assert.Equal(t, second.owner, first.status.Load().holder)
+			second.stop()
+			ready = make(chan struct{})
+			first.poll(ctx, sync.OnceFunc(func() { close(ready) }))
+			<-ready
+			assertCalls(winner, 2)
+			assertCalls(1-winner, 1)
+		})
+	}
+}
+
+func TestCodingPlanMaintenanceNoLeaderWarning(t *testing.T) {
+	var c codingMaintenanceCoordinator
+	start := time.Now()
+	assert.False(t, c.noLeaderWarning(start))
+	assert.False(t, c.noLeaderWarning(start.Add(model.CodingPlanMaintenanceTTL-time.Second)))
+	end := start.Add(model.CodingPlanMaintenanceTTL)
+	assert.True(t, c.noLeaderWarning(end))
+	assert.False(t, c.noLeaderWarning(end.Add(time.Second)))
+	assert.True(t, c.noLeaderWarning(end.Add(time.Minute)))
+}
+
+func TestCodingPlanMaintenanceConcurrentStart(t *testing.T) {
+	setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTaskLock{}))
+	require.NoError(t, common.RDB.FlushDB(t.Context()).Err())
+	master := common.IsMasterNode
+	common.IsMasterNode = false
+	t.Cleanup(func() { common.IsMasterNode = master })
+	var c codingMaintenanceCoordinator
+	var starts atomic.Int32
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			c.start("standby", func(ctx context.Context, started func()) {
+				starts.Add(1)
+				runCodingPlanWorkers(ctx, started)
+			})
+		})
+	}
+	wg.Wait()
+	t.Cleanup(func() { c.shutdown(); <-c.stopped })
+	require.EqualValues(t, 1, starts.Load())
+	lease, err := model.GetCodingPlanMaintenanceLease(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, c.owner, lease.LockedBy)
+	assert.Equal(t, map[string]any{"leader": c.owner, "locked_until": lease.LockedUntil, "is_leader": true}, c.instanceExtra()["coding_plan_maintenance"])
+	var epoch model.CodingPlanGateEpoch
+	require.NoError(t, model.DB.First(&epoch, 1).Error)
+	require.NotEmpty(t, epoch.Epoch)
+	assert.Equal(t, epoch.Epoch, common.RDB.Get(t.Context(), "coding:v4:gate:ready").Val())
+	assert.False(t, common.IsMasterNode)
+	c.shutdown()
+	<-c.stopped
+	lease, err = model.GetCodingPlanMaintenanceLease(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, lease)
+	assert.Equal(t, map[string]any{"leader": "", "locked_until": int64(0), "is_leader": false}, c.instanceExtra()["coding_plan_maintenance"])
 }

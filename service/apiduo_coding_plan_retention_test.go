@@ -192,7 +192,7 @@ func TestCodingPlanRetentionTickMatrix(t *testing.T) {
 				run   func()
 			}{
 				{"gate", &model.CodingPlanGateCompensation{}, 2000, pruneCodingPlanGateCompensations},
-				{"pre", &model.SubscriptionPreConsumeRecord{}, 1000, pruneSubscriptionPreConsumeRecords},
+				{"pre", &model.SubscriptionPreConsumeRecord{}, 1000, func() { pruneSubscriptionPreConsumeRecords(t.Context()) }},
 			} {
 				var left int64
 				start := time.Now()

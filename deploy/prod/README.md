@@ -110,6 +110,27 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh --proxy-peer'
 判据、五类错误取值、前置代理（CDN/七层反代）场景与验证三连，统一见
 **`docs/apiduo/proxy-trust.md`**。
 
+## 二·六、Coding Plan 维护任务主拓扑与接管
+
+单实例自行持租。多副本共用同一主库和 Redis，设置可区分的 `NODE_NAME`，保持时钟同步。所有新版实例（含 `NODE_TYPE=slave`）均可竞选，其他主节点任务仍遵守原角色配置。首次部署先由 master 完成迁移。切版时排空旧版进程，旧版不会检查此租约。
+
+主库 `system_task_locks` 中只有一个维护任期。持有者每 20 秒续租，TTL 为 90 秒，候选每 5 秒检查，临近到期按剩余秒数缩短等待。正常退出先停止 worker 再释放，通常 5 秒内接管。崩溃后从最后一次续租算约 90 秒，保守按 95 秒加数据库响应时间排障。接管后立即检查 Gate 引导状态并启动回收，恢复及补偿每 30 秒处理一次。首次引导未发布 ready 或 epoch 不符时准入返回 503。
+
+```sql
+SELECT locked_by, task_id, updated_at, locked_until,
+       locked_until - UNIX_TIMESTAMP() AS remaining_seconds
+FROM system_task_locks WHERE type = 'coding_plan_maintenance';
+```
+
+在生产 MySQL 查看上面的租约，在各副本检查进程及日志。
+
+```bash
+docker ps --filter name=apiduo-cn
+docker logs --since 10m apiduo-cn 2>&1 | grep -E 'Coding Plan (maintenance|reaper|gate (initialization|recovered|recovery))'
+```
+
+连续 90 秒未观察到有效持有者会记录 `WARN Coding Plan maintenance has no leader`，之后每分钟至多一次。核对主库连通性、写权限、Redis 和旧持有者存活状态。需要手动接管时，确认另一副本健康，经审批排空并正常停止旧持有者。旧节点失联时等待到期，禁止手改锁行或并发拉起独立维护进程。复查新 `task_id`、`locked_until` 持续推进、`lease acquired` 日志和积压变化。实例报告的 `extra.coding_plan_maintenance` 为最近一次观测。
+
 ## 三、发版（push main 自动发版）
 
 ```bash

@@ -56,6 +56,7 @@ type codingGateVerifier struct {
 	*CodingPlanGateReconcileStats
 	through            int
 	compensationCursor int64
+	maintenance        context.Context
 }
 
 func (g *codingGateSnapshot) newGateCheck() CodingPlanGateCheck {
@@ -94,8 +95,12 @@ func ReconcileCodingPlanGateState(limit int) (int, error) {
 }
 
 func ReconcileCodingPlanGateStateWithStats(limit int) (stats CodingPlanGateReconcileStats, first error) {
+	return ReconcileCodingPlanGateStateWithStatsContext(context.Background(), limit)
+}
+
+func ReconcileCodingPlanGateStateWithStatsContext(parent context.Context, limit int) (stats CodingPlanGateReconcileStats, first error) {
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), codingGateVerifyTickDuration)
+	ctx, cancel := context.WithTimeout(parent, codingGateVerifyTickDuration)
 	defer cancel()
 	defer func() {
 		stats.Duration = time.Since(started)
@@ -124,7 +129,7 @@ func ReconcileCodingPlanGateStateWithStats(limit int) (stats CodingPlanGateRecon
 		return stats, err
 	}
 	// 给新一轮固定上界，持续写入的订阅也能进入 final。新记录仍计入当轮汇总。
-	verifier := codingGateVerifier{CodingPlanGateReconcileStats: &stats}
+	verifier := codingGateVerifier{CodingPlanGateReconcileStats: &stats, maintenance: parent}
 	db := DB.WithContext(ctx)
 	if err := db.Model(&CodingPlanReservation{}).Select("COALESCE(MAX(id), 0)").Scan(&verifier.through).Error; err != nil {
 		return stats, err
@@ -501,7 +506,12 @@ func (v *codingGateVerifier) rebuild(ctx context.Context, g *codingGateSnapshot,
 		}
 	}
 	v.RebuildReasons[reason]++
-	if err := g.rebuildLocked(owner); err != nil {
+	// 允许已确认的重建超过单次快检/深查预算，但不能超过当前维护任期。
+	term := v.maintenance
+	if term == nil {
+		term = context.Background()
+	}
+	if err := g.rebuildLocked(term, owner); err != nil {
 		return fmt.Errorf("%s: %w", reason, err)
 	}
 	v.Rebuilds++

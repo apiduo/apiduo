@@ -665,11 +665,18 @@ func TestCodingPlanSeatLeaseFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, res.CodingSeatId)
 	assert.False(t, res.CodingSeatConcurrencyLease)
-	// Heartbeat passes seatID=0 when no seat lease was taken; it must renew cleanly.
+	// Subscription-only callers and optional seat heartbeats both renew without creating a seat member.
 	held, err := RenewCodingPlanConcurrencyLease(sub.Id, 0, plain.RequestId)
 	require.NoError(t, err)
 	assert.True(t, held)
+	held, err = RenewCodingPlanExecutionLease(sub.Id, res.CodingSeatId, plain.RequestId, false)
+	require.NoError(t, err)
+	assert.True(t, held)
+	assert.Zero(t, common.RDB.ZCard(t.Context(), codingPlanSeatConcurrencyKey(sub.Id, res.CodingSeatId)).Val())
 	require.NoError(t, RefundCodingPlanSubscription(plain.RequestId))
+	held, err = RenewCodingPlanExecutionLease(sub.Id, res.CodingSeatId, plain.RequestId, false)
+	require.NoError(t, err)
+	assert.False(t, held)
 
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).Update("coding_seat_concurrency_limit", 1).Error)
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
@@ -3301,4 +3308,112 @@ func TestCodingPlanGateEpochOverlap(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	assertCodingPlanGateUsage(t, sub.Id, 12, 12, 1)
+}
+
+func TestCodingPlanSeatEnableCapRecoveryMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			require.NoError(t, db.Model(&sub).Updates(map[string]any{"coding_team_seats": 3, "coding_concurrency_limit": 8}).Error)
+			seat, req := codingGateSeat(t, sub, "api", 0)
+			ctx, client := t.Context(), common.RDB
+			key := codingPlanSeatConcurrencyKey(sub.Id, seat.Id)
+			var members []string
+			for _, id := range []string{"old1", "old2", "old3"} {
+				req.RequestId = id
+				res, err := PreConsumeCodingPlanSubscription(req)
+				require.NoError(t, err)
+				require.False(t, res.CodingSeatConcurrencyLease)
+				members = append(members, codingGateMember(id))
+			}
+			require.Zero(t, client.Exists(ctx, key).Val())
+			setCap := func(n int) *CodingPlanSeatView {
+				view, err := UpdateCodingPlanSeat(sub.UserId, sub.Id, seat.Id, CodingPlanSeatPatch{ConcurrencyLimit: &n})
+				require.NoError(t, err)
+				return view
+			}
+			req.RequestId = "new"
+			blocked := func() {
+				require.NoError(t, db.First(&sub, sub.Id).Error)
+				require.True(t, sub.CodingGateRecovery)
+				_, err := PreConsumeCodingPlanSubscription(req)
+				assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+			}
+			assert.False(t, setCap(1).ConcurrencyAvailable)
+			blocked()
+			require.NoError(t, client.Set(ctx, codingPlanGateReadyKey(), "wrong", 0).Err())
+			_, err := RecoverCodingPlanGateSubscriptions(1)
+			require.Error(t, err)
+			require.NoError(t, client.Set(ctx, codingPlanGateReadyKey(), "1", 0).Err())
+			blocked()
+			// Publish an old snapshot, then change the cap, lose the seat key or lose Redis before clearing SQL.
+			for _, fault := range []string{"edit", "seat", "redis"} {
+				owner, err := holdCodingPlanGate(sub.Id)
+				require.NoError(t, err)
+				g, err := readCodingGateSnapshot(ctx, sub.Id)
+				require.NoError(t, err)
+				g.recoveryEpoch = "1"
+				require.NoError(t, g.rebuildLocked(ctx, owner))
+				switch fault {
+				case "edit":
+					setCap(2)
+				case "seat":
+					require.NoError(t, client.Del(ctx, key).Err())
+				case "redis":
+					require.NoError(t, client.FlushDB(ctx).Err())
+				}
+				done, err := g.finishCodingPlanGateRecovery(owner)
+				require.Error(t, err)
+				require.False(t, done)
+				unholdCodingPlanGate(sub.Id, owner)
+				blocked()
+			}
+			_, err = EnsureCodingPlanGateRecoveryState()
+			require.NoError(t, err)
+			n, err := RecoverCodingPlanGateSubscriptions(1)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			assertCodingPlanGateUsage(t, sub.Id, 15, 15, 3)
+			for _, k := range []string{codingPlanConcurrencyKey(sub.Id), key} {
+				assert.ElementsMatch(t, members, client.ZRange(ctx, k, 0, -1).Val())
+			}
+			for _, id := range []string{"old1", "old2"} {
+				_, err = PreConsumeCodingPlanSubscription(req)
+				assertCodingGateError(t, err, codingplan.CodeSeatConcurrencyExhausted, 429)
+				require.NoError(t, RefundCodingPlanSubscription(id))
+			}
+			_, err = PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, client.ZCard(ctx, key).Val())
+			for _, limit := range []int{1, 2, 0} {
+				assert.True(t, setCap(limit).ConcurrencyAvailable)
+			}
+			setCap(1)
+			setCap(0)
+			blocked()
+			n, err = RecoverCodingPlanGateSubscriptions(1)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			assert.Zero(t, client.ZCard(ctx, key).Val())
+			assertCodingPlanGateUsage(t, sub.Id, 10, 10, 2)
+			other, _ := codingGateSeat(t, sub, "other", 6)
+			_, err = UpdateCodingPlanConcurrency(sub.Id, 8, 3)
+			require.NoError(t, err)
+			view, err := UpdateCodingPlanSeat(sub.UserId, sub.Id, other.Id, CodingPlanSeatPatch{Name: common.GetPointer("renamed"), Note: common.GetPointer("note")})
+			require.NoError(t, err)
+			assert.Equal(t, 6, view.ConcurrencyLimit)
+			assert.Equal(t, 3, view.EffectiveConcurrencyLimit)
+			list, err := ListCodingPlanSeats(sub.UserId, sub.Id)
+			require.NoError(t, err)
+			require.Len(t, list.Seats, 2)
+			assert.Equal(t, 3, list.Seats[1].EffectiveConcurrencyLimit)
+			assert.True(t, list.ConcurrencyAvailable)
+			_, err = UpdateCodingPlanSeat(sub.UserId, sub.Id, other.Id, CodingPlanSeatPatch{ConcurrencyLimit: common.GetPointer(6)})
+			require.ErrorContains(t, err, "cannot exceed")
+			_, err = CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "bad", Kind: "project", ConcurrencyLimit: 4})
+			require.ErrorContains(t, err, "cannot exceed")
+		})
+	}
 }

@@ -957,3 +957,14 @@ files	401
 blocks	1574
 added	20143
 deleted	7315
+
+# 2026-12-20 Coding Plan SHOULD 第一批（S3 席位并发帽 0→正、S4 公平性与水位、S5 维护 leader 租约）：
+# - main.go 既有 APIDUO:coding-plan-reaper 块内增加退出释放维护租约（+1）；
+# - model/system_task.go 通用过期任务锁清理跳过维护单例租约（新块 +1，+6）；
+# - service/system_instance.go 已有 Extra 字段内报告维护 leader（新块 +1，+3）；
+# - service/subscription_reset_task.go 移除重复的预扣清理入口与定时状态，统一交给持租 worker（+2 块，+6/-8）。
+# 相对上一条 +3 files / +4 blocks / +16 added / +8 deleted；其余实现均在自有 apiduo_* 文件。
+files	404
+blocks	1578
+added	20159
+deleted	7323

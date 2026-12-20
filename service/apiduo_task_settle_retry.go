@@ -88,6 +88,10 @@ var lastPendingSettlementID atomic.Int64
 
 // 复用差额结算的日志路径，成功重放也要写入原请求的净消耗明细。
 func RetryPendingTaskSettlements(limit int) error {
+	return retryPendingTaskSettlements(context.Background(), limit)
+}
+
+func retryPendingTaskSettlements(ctx context.Context, limit int) error {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -101,8 +105,11 @@ func RetryPendingTaskSettlements(limit int) error {
 	}
 	var first error
 	for i := range tasks {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		task := &tasks[i]
-		if err := RecalculateTaskQuota(context.Background(), task, task.BillingPendingTarget, common.NewMessage("Task billing")); err != nil && first == nil {
+		if err := RecalculateTaskQuota(ctx, task, task.BillingPendingTarget, common.NewMessage("Task billing")); err != nil && first == nil {
 			first = err
 		}
 		lastPendingSettlementID.Store(task.ID)

@@ -955,6 +955,11 @@ func codingConcurrencyResult(result string) error {
 // 并发租约默认 15 分钟，执行期心跳按租约的 1/3 间隔续租；仅当成员仍存在时才续，
 // 已释放或席位租约缺失时返回 false（不会重新占槽）。Redis 不可用时返回错误。
 func RenewCodingPlanConcurrencyLease(subscriptionId, seatID int, requestId string) (bool, error) {
+	return RenewCodingPlanExecutionLease(subscriptionId, seatID, requestId, true)
+}
+
+// 首次准入未占席位时，PARTIAL 表示仅续订阅成功。重建补上的成员会随下一次心跳一起续期。
+func RenewCodingPlanExecutionLease(subscriptionId, seatID int, requestId string, seatRequired bool) (bool, error) {
 	if subscriptionId <= 0 || strings.TrimSpace(requestId) == "" {
 		return false, nil
 	}
@@ -971,7 +976,9 @@ func RenewCodingPlanConcurrencyLease(subscriptionId, seatID int, requestId strin
 	switch result, _ := out.(string); result {
 	case "OK":
 		return true, nil
-	case "MISSING", "PARTIAL":
+	case "PARTIAL":
+		return !seatRequired, nil
+	case "MISSING":
 		return false, nil
 	default:
 		return false, errors.New("unexpected Coding Plan concurrency renew response")
@@ -1298,7 +1305,18 @@ func AdmitFreeCodingPlanRequest(req CodingPlanAdmissionRequest) (*SubscriptionPr
 	return admitCodingPlan(req, true)
 }
 
-func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPreConsumeResult, error) {
+var codingGateUnavailable, codingGateRebuilt atomic.Uint64
+
+func TakeCodingPlanGateCounters() (unavailable, rebuilt uint64) {
+	return codingGateUnavailable.Swap(0), codingGateRebuilt.Swap(0)
+}
+
+func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *SubscriptionPreConsumeResult, admissionErr error) {
+	defer func() {
+		if e, ok := admissionErr.(*CodingPlanGateError); ok && e.Code == codingplan.CodeGateUnavailable {
+			codingGateUnavailable.Add(1)
+		}
+	}()
 	if req.UserId <= 0 || req.SubscriptionId <= 0 {
 		return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 	}
@@ -1831,13 +1849,17 @@ var lastCodingSettlementID atomic.Int64
 
 // RetryPendingCodingPlanSettlements rotates past failures even when timestamps tie.
 func RetryPendingCodingPlanSettlements(limit int) error {
+	return RetryPendingCodingPlanSettlementsContext(context.Background(), limit)
+}
+
+func RetryPendingCodingPlanSettlementsContext(ctx context.Context, limit int) error {
 	if limit <= 0 {
 		limit = 50
 	}
 	after := lastCodingSettlementID.Load()
 	var rows []CodingPlanReservation
 	for {
-		err := DB.Select("id", "request_id", "settlement_delta").
+		err := DB.WithContext(ctx).Select("id", "request_id", "settlement_delta").
 			Where("settlement_pending = ? AND id > ?", true, after).Order("id").Limit(limit).Find(&rows).Error
 		if err != nil {
 			return err
@@ -1849,6 +1871,9 @@ func RetryPendingCodingPlanSettlements(limit int) error {
 	}
 	var first error
 	for _, r := range rows {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err := SettleCodingPlanReservation(r.RequestId, r.SettlementDelta); err != nil {
 			if first == nil {
 				first = fmt.Errorf("request %s: %w", r.RequestId, err)
@@ -2091,10 +2116,28 @@ const (
 	codingPlanReservationSweepLimit         = 200
 )
 
-// SweepStaleCodingPlanReservations refunds only abandoned admissions. Unknown outcomes retain their full reservation.
+// SweepStaleCodingPlanReservations 保留从队首扫描、只返回成功退款数的单批接口。
 func SweepStaleCodingPlanReservations(olderThanSeconds int64, limit int) (int, error) {
+	var cursor CodingPlanSweepCursor
+	stats, err := cursor.Sweep(context.Background(), olderThanSeconds, limit, 1)
+	return stats.Refunded, err
+}
+
+// 每个维护任期独占游标。冻结本圈截止时间，持续新增的陈旧行不会无限推迟回绕。
+type CodingPlanSweepCursor struct {
+	Cutoff, UpdatedAt int64
+	ID                int
+}
+
+type CodingPlanSweepStats struct {
+	Scanned, Refunded, Uncertain, Failed, Skipped int
+	OldestAge                                     int64
+}
+
+func (cursor *CodingPlanSweepCursor) Sweep(ctx context.Context, olderThanSeconds int64, limit, batches int) (CodingPlanSweepStats, error) {
+	var stats CodingPlanSweepStats
 	if DB == nil {
-		return 0, nil
+		return stats, nil
 	}
 	if olderThanSeconds <= 0 {
 		olderThanSeconds = codingPlanReservationStaleSeconds
@@ -2102,37 +2145,61 @@ func SweepStaleCodingPlanReservations(olderThanSeconds int64, limit int) (int, e
 	if limit <= 0 {
 		limit = codingPlanReservationSweepLimit
 	}
-	cutoff := GetDBTimestamp() - olderThanSeconds
-	var reservations []CodingPlanReservation
-	stale := DB.Model(&CodingPlanReservation{}).
-		Where("status = ? AND settlement_pending = ? AND updated_at > 0 AND updated_at <= ?", CodingReservationStatusReserved, false, cutoff).
+	now := GetDBTimestamp()
+	if cursor.Cutoff == 0 {
+		cursor.Cutoff = now - olderThanSeconds
+	}
+	stale := DB.WithContext(ctx).Model(&CodingPlanReservation{}).
+		Where("status = ? AND settlement_pending = ? AND updated_at > 0 AND updated_at <= ?", CodingReservationStatusReserved, false, cursor.Cutoff).
 		Where("execution_state <> ?", codingExecutionUncertain).Session(&gorm.Session{})
-	if err := stale.Order("updated_at asc, id asc").
-		Limit(limit).
-		Find(&reservations).Error; err != nil {
-		return 0, err
-	}
-	swept := 0
-	for i := range reservations {
-		requestId := reservations[i].RequestId
-		if reservations[i].ExecutionState != codingExecutionAdmitted {
-			result := stale.Where("id = ? AND execution_state = ?", reservations[i].Id, reservations[i].ExecutionState).
-				Update("execution_state", codingExecutionUncertain)
-			if result.Error != nil {
-				common.SysError(common.LogText("CRITICAL Coding Plan uncertain settlement marker failed request=%q: %s", requestId, result.Error.Error()))
-			} else if result.RowsAffected > 0 {
-				common.SysError(common.LogText("CRITICAL Coding Plan settlement uncertain request=%q subscription=%d reserved=%d; verify actual charge before settlement", requestId, reservations[i].UserSubscriptionId, reservations[i].ReservedQuota))
+	for range batches {
+		var rows []CodingPlanReservation
+		page := stale.Where("updated_at > ? OR (updated_at = ? AND id > ?)", cursor.UpdatedAt, cursor.UpdatedAt, cursor.ID)
+		if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+			// SQLite 无统计信息时会选 settlement_pending=false，遍历几乎所有历史记录。
+			page = page.Table(DB.NamingStrategy.TableName("CodingPlanReservation") + " INDEXED BY idx_cpr_status_sub")
+		}
+		if err := page.Select("id", "updated_at", "request_id", "execution_state", "user_subscription_id", "reserved_quota").
+			Order("updated_at, id").Limit(limit + 1).Find(&rows).Error; err != nil {
+			return stats, err
+		}
+		for _, r := range rows[:min(limit, len(rows))] {
+			if err := ctx.Err(); err != nil {
+				return stats, err
 			}
-			continue
+			stats.Scanned++
+			stats.OldestAge = max(stats.OldestAge, now-r.UpdatedAt)
+			cursor.UpdatedAt, cursor.ID = r.UpdatedAt, r.Id
+			if r.ExecutionState != codingExecutionAdmitted {
+				result := stale.Where("id = ? AND execution_state = ?", r.Id, r.ExecutionState).Update("execution_state", codingExecutionUncertain)
+				if result.Error != nil {
+					stats.Failed++
+					common.SysError(common.LogText("CRITICAL Coding Plan uncertain settlement marker failed request=%q: %s", r.RequestId, result.Error.Error()))
+				} else if result.RowsAffected > 0 {
+					stats.Uncertain++
+					common.SysError(common.LogText("CRITICAL Coding Plan settlement uncertain request=%q subscription=%d reserved=%d; verify actual charge before settlement", r.RequestId, r.UserSubscriptionId, r.ReservedQuota))
+				} else {
+					stats.Skipped++
+				}
+				continue
+			}
+			changed, err := refundCodingPlanSubscription(r.RequestId, cursor.Cutoff)
+			switch {
+			case err != nil:
+				stats.Failed++
+				if stats.Failed <= 3 {
+					common.SysLog(common.LogText("Coding Plan stale reservation sweep failed for request %s: %s", r.RequestId, err.Error()))
+				}
+			case changed:
+				stats.Refunded++
+			default:
+				stats.Skipped++
+			}
 		}
-		changed, err := refundCodingPlanSubscription(requestId, cutoff)
-		if err != nil {
-			common.SysLog(common.LogText("Coding Plan stale reservation sweep failed for request %s: %s", requestId, err.Error()))
-			continue
-		}
-		if changed {
-			swept++
+		if len(rows) <= limit {
+			*cursor = CodingPlanSweepCursor{}
+			break
 		}
 	}
-	return swept, nil
+	return stats, nil
 }

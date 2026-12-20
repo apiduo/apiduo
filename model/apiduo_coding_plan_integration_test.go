@@ -62,6 +62,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	t.Cleanup(func() {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
+			&SystemTaskLock{}, &SystemTask{},
 			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 			&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
@@ -106,6 +107,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&SubscriptionPreConsumeRecord{},
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
+		&SystemTaskLock{}, &SystemTask{},
 		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
@@ -810,6 +812,230 @@ func TestCodingPlanRetentionDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Model(tc.table).Order("id").Pluck("id", &ids).Error)
 				assert.Equal(t, tc.want, ids)
 			}
+		})
+	}
+}
+
+func TestCodingPlanMaintenanceFairnessMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			ctx := t.Context()
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			var monitor CodingPlanQueueMonitor
+			w, err := monitor.Read(ctx)
+			require.NoError(t, err)
+			require.Zero(t, w)
+			empty, err := FlushCodingPlanGateCompensationsWithStats(ctx, 20)
+			require.NoError(t, err)
+			require.Zero(t, empty)
+			var history []CodingPlanReservation
+			var resolved []CodingPlanGateCompensation
+			now := GetDBTimestamp()
+			for i := range 2000 {
+				id := fmt.Sprintf("history-%d", i)
+				history = append(history, CodingPlanReservation{RequestId: id, Status: CodingReservationStatusSettled, UpdatedAt: now - 10000})
+				resolved = append(resolved, CodingPlanGateCompensation{EventKey: id, Kind: gateReleaseConcurrency, ResolvedAt: now})
+			}
+			require.NoError(t, db.CreateInBatches(history, 200).Error)
+			require.NoError(t, db.CreateInBatches(resolved, 200).Error)
+			// The oldest row references a missing subscription and always fails the locked refund.
+			bad := CodingPlanReservation{RequestId: "bad", UserSubscriptionId: 999999, ExecutionState: codingExecutionAdmitted, UpdatedAt: now - 10000}
+			require.NoError(t, db.Create(&bad).Error)
+			for _, id := range []string{"live", "orphan"} {
+				_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, id, 5))
+				require.NoError(t, err)
+			}
+			require.NoError(t, BeginCodingPlanExecution("live"))
+			require.NoError(t, db.Model(&CodingPlanReservation{}).Where("status = ?", CodingReservationStatusReserved).UpdateColumn("updated_at", bad.UpdatedAt).Error)
+			probe := &gateSQLProbe{Interface: db.Logger}
+			db.Logger = probe
+			defer func() { db.Logger = probe.Interface }()
+			var cursor CodingPlanSweepCursor
+			page, err := cursor.Sweep(ctx, 0, 1, 1)
+			require.NoError(t, err)
+			assert.Equal(t, 1, page.Scanned)
+			assert.Equal(t, 1, page.Failed)
+			assert.Zero(t, page.Refunded)
+			assert.GreaterOrEqual(t, page.OldestAge, int64(10000))
+			require.Equal(t, bad.Id, cursor.ID)
+			page, err = cursor.Sweep(ctx, 0, 1, 20)
+			require.NoError(t, err)
+			assert.Equal(t, 2, page.Scanned)
+			assert.Equal(t, 1, page.Uncertain)
+			assert.Equal(t, 1, page.Refunded)
+			require.Zero(t, cursor)
+			var live CodingPlanReservation
+			require.NoError(t, db.Where("request_id = ?", "live").First(&live).Error)
+			assert.Equal(t, codingExecutionUncertain, live.ExecutionState)
+			assert.Equal(t, CodingReservationStatusReserved, live.Status)
+			assertCodingPlanGateUsage(t, sub.Id, 5, 5, 1)
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "another", 5))
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&CodingPlanReservation{}).Where("request_id = ?", "another").UpdateColumn("updated_at", bad.UpdatedAt+1).Error)
+			page, err = cursor.Sweep(ctx, 0, 1, 20)
+			require.NoError(t, err)
+			assert.Equal(t, 2, page.Scanned)
+			assert.Equal(t, 1, page.Failed)
+			assert.Equal(t, 1, page.Refunded)
+			assert.Zero(t, cursor)
+
+			now = common.GetTimestamp()
+			failed := CodingPlanGateCompensation{EventKey: "retry", Kind: gateReleaseConcurrency, Attempts: 2, NextRetryAt: now - 5, CreatedAt: now - 600, UserSubscriptionId: sub.Id}
+			require.NoError(t, db.Create(&failed).Error)
+			owner, err := holdCodingPlanGate(sub.Id)
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&sub).UpdateColumns(map[string]any{"coding_gate_recovery": true, "updated_at": now - 123}).Error)
+			w, err = monitor.Read(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 1, w.Pending)
+			assert.Equal(t, 1, w.Recovering)
+			assert.Zero(t, w.OldestRecoveryObserved)
+			monitor.recoveringSince[sub.Id] = now - 90
+			w, err = monitor.Read(ctx)
+			require.NoError(t, err)
+			assert.GreaterOrEqual(t, w.OldestRecoveryObserved, int64(90))
+			assert.GreaterOrEqual(t, w.OldestPendingAge, int64(600))
+			assert.GreaterOrEqual(t, w.OldestSubscriptionAge, int64(123))
+			require.NoError(t, db.Create(&[]CodingPlanGateCompensation{
+				{EventKey: "claimed", Kind: gateReleaseConcurrency, Attempts: 3, ClaimUntil: now + 600},
+				{EventKey: "unsupported", Kind: "set_window", Attempts: 4},
+			}).Error)
+			for round := range 2 {
+				fresh := make([]CodingPlanGateCompensation, 200)
+				for i := range fresh {
+					fresh[i] = CodingPlanGateCompensation{EventKey: fmt.Sprintf("fresh-%d-%d", round, i), Kind: gateReleaseConcurrency, UserSubscriptionId: sub.Id + 1}
+				}
+				require.NoError(t, db.Create(&fresh).Error)
+				w, err = monitor.Read(ctx)
+				require.NoError(t, err)
+				assert.True(t, w.PendingLimited)
+				assert.Equal(t, 201, w.Pending)
+				start := common.GetTimestamp()
+				stats, flushErr := FlushCodingPlanGateCompensationsWithStats(ctx, 20)
+				assert.Equal(t, 20, stats.Flushed)
+				assert.Equal(t, 1, stats.FailedRetry)
+				assert.True(t, stats.DueLimited)
+				assert.Equal(t, 22, stats.Due)
+				require.NoError(t, db.First(&failed, failed.Id).Error)
+				assert.Zero(t, failed.ClaimUntil)
+				if round == 0 {
+					require.Error(t, flushErr)
+					assert.Equal(t, 19, stats.Resolved)
+					assert.Equal(t, 1, stats.Failed)
+					assert.Equal(t, 3, failed.Attempts)
+					assert.Zero(t, failed.ResolvedAt)
+					assert.NotEmpty(t, failed.LastError)
+					assert.GreaterOrEqual(t, failed.NextRetryAt, start+60)
+					unholdCodingPlanGate(sub.Id, owner)
+					require.NoError(t, db.Model(&failed).UpdateColumn("next_retry_at", now-1).Error)
+				} else {
+					require.NoError(t, flushErr)
+					assert.Equal(t, 20, stats.Resolved)
+					assert.Zero(t, stats.Failed)
+					assert.Equal(t, 4, failed.Attempts)
+					assert.Positive(t, failed.ResolvedAt)
+					assert.Empty(t, failed.LastError)
+					assert.Zero(t, failed.NextRetryAt)
+				}
+			}
+			var untouched []int
+			require.NoError(t, db.Model(&CodingPlanGateCompensation{}).Where("event_key IN ? AND resolved_at = 0", []string{"claimed", "unsupported"}).Order("id").Pluck("attempts", &untouched).Error)
+			assert.Equal(t, []int{3, 4}, untouched)
+			db.Logger = probe.Interface
+			if dialect == "postgres" {
+				table := db.NamingStrategy.TableName("UserSubscription")
+				require.NoError(t, db.Exec("INSERT INTO "+table+" (coding_enabled) VALUES "+strings.Repeat("(false),", 1999)+"(false)").Error)
+				require.NoError(t, db.Exec("ANALYZE "+table).Error)
+			}
+			explainCodingMaintenance(t, db, probe.queries)
+		})
+	}
+}
+
+func explainCodingMaintenance(t *testing.T, db *gorm.DB, queries []string) {
+	t.Helper()
+	prefix := "EXPLAIN "
+	if db.Dialector.Name() == "sqlite" {
+		prefix = "EXPLAIN QUERY PLAN "
+	}
+	for _, match := range []string{"ORDER BY updated_at, id", "attempts > 0 ORDER BY next_retry_at", "attempts = 0 ORDER BY next_retry_at", "resolved_at = 0 LIMIT 201", "coding_gate_recovery = true ORDER BY id LIMIT 201"} {
+		for _, query := range queries {
+			if !strings.HasPrefix(query, "SELECT") || !strings.Contains(query, match) {
+				continue
+			}
+			var plan []map[string]any
+			require.NoError(t, db.Raw(prefix+query).Scan(&plan).Error)
+			t.Logf("plan %s %v", match, plan)
+			break
+		}
+	}
+}
+
+func TestCodingPlanMaintenanceLeaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			ctx := t.Context()
+			var old CodingPlanMaintenanceLease
+			for _, stage := range []string{"empty", "takeover"} {
+				type result struct {
+					lock     CodingPlanMaintenanceLease
+					ok       bool
+					previous string
+					err      error
+				}
+				start, results := make(chan struct{}), make(chan result, 2)
+				for _, owner := range []string{stage + "-a", stage + "-b"} {
+					go func() {
+						<-start
+						l, ok, prev, err := AcquireCodingPlanMaintenanceLease(ctx, owner)
+						results <- result{l, ok, prev, err}
+					}()
+				}
+				close(start)
+				a, b := <-results, <-results
+				require.NoError(t, a.err)
+				require.NoError(t, b.err)
+				require.NotEqual(t, a.ok, b.ok)
+				if !a.ok {
+					a, b = b, a
+				}
+				assert.Equal(t, old.LockedBy, a.previous)
+				assert.Equal(t, a.lock.TaskID, b.lock.TaskID)
+				assert.Equal(t, a.lock.LockedBy, b.lock.LockedBy)
+				require.Positive(t, a.lock.ExpiresIn)
+				if stage == "takeover" {
+					require.ErrorIs(t, old.Renew(ctx), ErrSystemTaskLockLost)
+					require.ErrorIs(t, old.Release(ctx), ErrSystemTaskLockLost)
+				}
+				old = a.lock
+				require.NoError(t, db.Model(&old.SystemTaskLock).UpdateColumn("locked_until", common.GetTimestamp()+10).Error)
+				require.NoError(t, old.Renew(ctx))
+				require.NoError(t, ExpireStaleSystemTaskLocks(common.GetTimestamp()+600))
+				held, ok, _, err := AcquireCodingPlanMaintenanceLease(ctx, "follower")
+				require.NoError(t, err)
+				assert.False(t, ok)
+				assert.Equal(t, old.TaskID, held.TaskID)
+				assert.Greater(t, held.ExpiresIn, int64(10))
+				if stage == "empty" {
+					require.NoError(t, db.Model(&old.SystemTaskLock).UpdateColumn("locked_until", common.GetTimestamp()-1).Error)
+					require.ErrorIs(t, old.Renew(ctx), ErrSystemTaskLockLost)
+				}
+			}
+			require.NoError(t, old.Release(ctx))
+			next, ok, _, err := AcquireCodingPlanMaintenanceLease(ctx, old.LockedBy)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.NotEqual(t, old.TaskID, next.TaskID)
+			assert.ErrorIs(t, old.Release(ctx), ErrSystemTaskLockLost)
+			assert.ErrorIs(t, old.Renew(ctx), ErrSystemTaskLockLost)
+			require.NoError(t, next.Release(ctx))
+			got, err := GetCodingPlanMaintenanceLease(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, got)
 		})
 	}
 }
