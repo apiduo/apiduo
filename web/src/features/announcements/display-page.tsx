@@ -71,6 +71,9 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
         query.state.status === 'error' ? RETRY_MS : POLL_MS,
       refetchIntervalInBackground: true,
       retry: false,
+      // 失败状态全部由本页呈现：不要让全局 toast 在大屏上弹英文错误，
+      // 也不要把整页翻成错误页。
+      meta: { errorToast: false, errorPage: false },
       queryFn: async ({ signal }) => {
         // 手动组合超时与 Query 的取消信号：老款 TV 浏览器没有
         // AbortSignal.timeout / AbortSignal.any。

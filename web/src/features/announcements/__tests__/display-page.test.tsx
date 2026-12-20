@@ -94,13 +94,18 @@ test('a rejected screen key shows unavailable rather than claiming all displays 
   expect(fetch.mock.calls[0][0]).toBe('/api/display/announcements?k=bad-key')
 })
 
-test('a server error on first load shows the retrying state', async () => {
+test('a server error on first load shows the retrying state without global toasts', async () => {
   const fetch = vi.fn().mockResolvedValue(jsonResponse({}, 502))
   vi.stubGlobal('fetch', fetch)
-  renderDisplay('sk-change-me')
+  const client = new QueryClient()
+  renderDisplay('sk-change-me', client)
   expect(
     await screen.findByText('Display failed to load. Retrying automatically.')
   ).toBeVisible()
+  const query = client
+    .getQueryCache()
+    .find({ queryKey: ['screen-announcements', 'sk-change-me'] })
+  expect(query?.meta).toEqual({ errorToast: false, errorPage: false })
 })
 
 test('a failed poll keeps the last successful announcements on screen', async () => {
