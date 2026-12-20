@@ -521,6 +521,21 @@ func TestCodingPlanTaskAttributionFallback(t *testing.T) {
 	}
 }
 
+func codingBudgetRequest(t *testing.T, mode string) (UserSubscription, *CodingPlanSeatView, CodingPlanAdmissionRequest) {
+	t.Helper()
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingTeamSeats = 2
+		s.AmountTotal, s.CodingWindow5hQuota, s.CodingWindowWeekQuota = 5000, 5000, 5000
+	}).sub
+	seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "dev", Kind: "project", BudgetMode: mode, BudgetQuota: 1000})
+	require.NoError(t, err)
+	token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "dev", 0, nil)
+	require.NoError(t, err)
+	req := admissionRequest(sub, "dev", 799)
+	req.TokenId = token.Id
+	return sub, seat, req
+}
+
 func TestCodingPlanSeatProjectionFailure(t *testing.T) {
 	sub, _, req := codingBudgetRequest(t, "soft")
 	_, err := PreConsumeCodingPlanSubscription(req)

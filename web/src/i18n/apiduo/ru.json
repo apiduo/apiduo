@@ -1499,8 +1499,6 @@
     "In flight {{quota}}": "В обработке {{quota}}",
     "Periodic ledger reconciliation": "Периодическая сверка реестра",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Регулярно проверять согласованность записей реестра и уведомлять суперадминистраторов о расхождениях. По умолчанию отключено.",
-    "Seat budget alerts": "Уведомления о бюджете группы",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Уведомлять владельцев подписок о достижении порогов бюджета группы. По умолчанию отключено. Предупреждения на странице по-прежнему отображаются.",
     "Team plans cannot use automatic quota reset": "В командных тарифах нельзя использовать автоматический сброс квоты",
     "View all announcements": "Все объявления"
   }

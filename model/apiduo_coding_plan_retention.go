@@ -1,13 +1,28 @@
 package model
 
-import "github.com/QuantumNous/new-api/common"
+import (
+	"database/sql"
+
+	"github.com/QuantumNous/new-api/common"
+)
 
 func PruneCodingPlanGateCompensations(olderThanSeconds int64, limit int) (int64, error) {
 	return pruneCompletedRows(&CodingPlanGateCompensation{}, "resolved_at > 0 AND resolved_at < ?", olderThanSeconds, limit)
 }
 
-func PruneCodingPlanSeatBudgetAlerts(olderThanSeconds int64, limit int) (int64, error) {
-	return pruneCompletedRows(&CodingPlanSeatBudgetAlert{}, "status IN ('sent','skipped','failed') AND updated_at < ?", olderThanSeconds, limit)
+// CodingPlanGateCompensationCleanupWatermark 返回最早一条可清理补偿的 resolved_at；
+// 没有可清理记录时返回 0。只查索引上的 MIN，不统计行数，积压很大时也不会扫全表。
+func CodingPlanGateCompensationCleanupWatermark(olderThanSeconds int64) (int64, error) {
+	if olderThanSeconds <= 0 {
+		olderThanSeconds = 7 * 24 * 3600
+	}
+	cutoff := common.GetTimestamp() - olderThanSeconds
+	var oldest sql.NullInt64
+	err := DB.Model(&CodingPlanGateCompensation{}).
+		Where("resolved_at > 0 AND resolved_at < ?", cutoff).
+		Select("MIN(resolved_at)").
+		Row().Scan(&oldest)
+	return oldest.Int64, err
 }
 
 func PruneAuditOutbox(olderThanSeconds int64, limit int) (int64, error) {

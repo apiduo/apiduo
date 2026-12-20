@@ -63,7 +63,6 @@ export type CodingPlanSiteBranding = { site_name: string; logo: string }
 
 export type CodingPlanAdminPayload = {
   enabled: boolean
-  seat_budget_alerts_enabled?: boolean
   ledger_audit_enabled?: boolean
   display_name: string
   display_currency: CodingPlanCurrencySetting
@@ -80,7 +79,6 @@ export type CodingPlanAdminPayload = {
 /** PUT /api/apiduo/admin/coding/settings 的请求体（各字段都可单独提交）。 */
 export type CodingPlanSettingsUpdatePayload = {
   enabled?: boolean
-  seat_budget_alerts_enabled?: boolean
   ledger_audit_enabled?: boolean
   display_name?: string
   display_currency?: CodingPlanCurrencySetting
@@ -90,7 +88,6 @@ export type CodingPlanSettingsUpdatePayload = {
 
 export type CodingPlanSettingsPayload = {
   enabled: boolean
-  seat_budget_alerts_enabled?: boolean
   ledger_audit_enabled?: boolean
   display_name: string
   display_currency?: CodingPlanCurrencySetting

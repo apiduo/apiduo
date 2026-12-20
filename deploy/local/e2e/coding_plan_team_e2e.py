@@ -151,7 +151,7 @@ except Exception as exc:  # noqa: BLE001
 # ------------------------------------------------------------------ 0. 夹具
 print("-- 0. 准备夹具：root 登录、建 Team 计划、建用户、绑定订阅")
 root = login(ROOT_USER, ROOT_PASSWORD)
-call("PUT", "/api/apiduo/admin/coding/settings", {"seat_budget_alerts_enabled": False, "ledger_audit_enabled": False}, root)
+call("PUT", "/api/apiduo/admin/coding/settings", {"ledger_audit_enabled": False}, root)
 
 plan_body = {
     "title": f"E2E Team Plan {RUN}",
@@ -451,28 +451,12 @@ check("席位投影与事件一致：alice 15000 / ci-bot 5000 / project-x 5000"
       (seat_reports.get(s_alice_id) or {}).get("ok") and (seat_reports.get(s_alice_id) or {}).get("projection_settled") == 15000
       and (seat_reports.get(s_ci_id) or {}).get("projection_settled") == 5000 and (seat_reports.get(s_proj_id) or {}).get("projection_settled") == 5000, str(seat_reports))
 
-# ------------------------------------------------------------------ 4. 预算提醒
-print("-- 4. 席位预算提醒（默认关闭 → 服务端开关开启 → 扫描入队 → 后台投递）")
+# ------------------------------------------------------------------ 4. 后台任务开关
+print("-- 4. 周期账本对账开关（默认关闭；主动预算提醒链已删除）")
 code, body = call("GET", "/api/apiduo/admin/coding/plans", None, root)
 setting_payload = (body.get("data") or {})
-check("管理端配置回显两个后台任务开关且默认关闭", body.get("success") is True and setting_payload.get("seat_budget_alerts_enabled") is False and setting_payload.get("ledger_audit_enabled") is False, str(setting_payload)[:200] + str(body.get("message")))
-check("默认关闭时预算提醒表为空（资金事务不写提醒）", len(mysql(f"SELECT id FROM coding_plan_seat_budget_alerts WHERE user_subscription_id = {sub_id}")) == 0)
-
-code, body = call("PUT", "/api/apiduo/admin/coding/settings", {"seat_budget_alerts_enabled": True}, root)
-check("开启 seat_budget_alerts_enabled 开关", body.get("success") is True and (body.get("data") or {}).get("seat_budget_alerts_enabled") is True, str(body)[:300])
-
-def alert_rows():
-    rows = mysql(f"SELECT seat_id, threshold, percent, status FROM coding_plan_seat_budget_alerts WHERE user_subscription_id = {sub_id} ORDER BY seat_id, threshold")
-    return rows
-
-expected = {(str(s_alice_id), "80"), (str(s_alice_id), "95"), (str(s_alice_id), "100"), (str(s_ci_id), "80")}
-rows = wait_until(lambda: alert_rows() if {(r[0], r[1]) for r in alert_rows()} == expected else None, timeout=70, interval=2) or alert_rows()
-check("后台扫描按投影入队阈值行：alice 80/95/100 + ci-bot 80（共 4 行）", {(r[0], r[1]) for r in rows} == expected, str(rows))
-done = wait_until(lambda: rows if all(r[3] in ("sent", "skipped") for r in mysql(f"SELECT seat_id, threshold, percent, status FROM coding_plan_seat_budget_alerts WHERE user_subscription_id = {sub_id}")) else None, timeout=70, interval=2)
-rows_final = alert_rows()
-check("后台维护任务把 4 行提醒全部投递完成（状态 sent）", done is not None and all(r[3] == "sent" for r in rows_final), str(rows_final))
-check("alice 100% 档百分比=100、ci-bot 80% 档百分比=83", any(r[0] == str(s_alice_id) and r[1] == "100" and r[2] == "100" for r in rows_final)
-      and any(r[0] == str(s_ci_id) and r[1] == "80" and r[2] == "83" for r in rows_final), str(rows_final))
+check("管理端配置回显 ledger_audit_enabled 且默认关闭", body.get("success") is True and setting_payload.get("ledger_audit_enabled") is False, str(setting_payload)[:200] + str(body.get("message")))
+check("已删除的 seat_budget_alerts_enabled 开关不再出现在配置响应", "seat_budget_alerts_enabled" not in setting_payload, str(setting_payload)[:200])
 
 # ------------------------------------------------------------------ 5. 暂停/恢复/归档
 print("-- 5. 分组暂停 / 恢复 / 归档与并发上限")

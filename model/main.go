@@ -420,7 +420,6 @@ func migrateDB() error {
 		// APIDUO:coding-plan:BEGIN
 		&CodingPlanToken{},
 		&CodingPlanSeat{},
-		&CodingPlanSeatBudgetAlert{},
 		&CodingPlanReservation{},
 		&CodingPlanGateCompensation{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{}, &AuditOutbox{},

@@ -140,3 +140,82 @@ func TestCodingPlanTeamResetPurchase(t *testing.T) {
 	assert.Equal(t, p.Id, subs[0].PlanId)
 	assert.Equal(t, 2, subs[0].CodingTeamSeats)
 }
+
+func TestResetDueSubscriptionsExcludesTeamSubscriptions(t *testing.T) {
+	truncateTables(t)
+
+	now := GetDBTimestamp()
+	plan := &SubscriptionPlan{
+		Id:               9701,
+		Title:            "Team",
+		PriceAmount:      20,
+		DurationUnit:     SubscriptionDurationMonth,
+		DurationValue:    1,
+		TotalAmount:      2000,
+		CodingEnabled:    true,
+		CodingTeamSeats:  2,
+		QuotaResetPeriod: SubscriptionResetDaily,
+	}
+	personalPlan := &SubscriptionPlan{
+		Id:               9704,
+		Title:            "Personal",
+		PriceAmount:      10,
+		DurationUnit:     SubscriptionDurationMonth,
+		DurationValue:    1,
+		TotalAmount:      2000,
+		CodingEnabled:    true,
+		QuotaResetPeriod: SubscriptionResetDaily,
+	}
+	seedSubscriptionResetPlan(t, plan)
+	seedSubscriptionResetPlan(t, personalPlan)
+	// Team 订阅的 next_reset_time 更早：若候选查询未排除 Team，limit=1 会永远只拿到这一条。
+	seedSubscriptionResetSub(t, &UserSubscription{Id: 9702, UserId: 501, PlanId: plan.Id, AmountTotal: 2000, AmountUsed: 900, StartTime: now - 2*86400, EndTime: now + 30*24*3600, Status: "active", CodingEnabled: true, CodingTeamSeats: 2, LastResetTime: now - 2*86400, NextResetTime: now - 100})
+	seedSubscriptionResetSub(t, &UserSubscription{Id: 9703, UserId: 501, PlanId: personalPlan.Id, AmountTotal: 2000, AmountUsed: 700, StartTime: now - 2*86400, EndTime: now + 30*24*3600, Status: "active", CodingEnabled: true, CodingTeamSeats: 0, LastResetTime: now - 2*86400, NextResetTime: now - 10})
+
+	reset, err := ResetDueSubscriptions(1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, reset)
+
+	team := getSubscriptionResetSub(t, 9702)
+	assert.EqualValues(t, 900, team.AmountUsed)
+	assert.Equal(t, now-100, team.NextResetTime)
+
+	personal := getSubscriptionResetSub(t, 9703)
+	assert.Zero(t, personal.AmountUsed)
+	assert.Greater(t, personal.NextResetTime, now)
+
+	// 下一批没有任何可执行的到期记录：Team 记录不再占用批次。
+	reset, err = ResetDueSubscriptions(1)
+	require.NoError(t, err)
+	assert.Zero(t, reset)
+	assert.EqualValues(t, 900, getSubscriptionResetSub(t, 9702).AmountUsed)
+	assert.Equal(t, now-100, getSubscriptionResetSub(t, 9702).NextResetTime)
+}
+
+func TestCreateUserSubscriptionFromPlanRejectsTeamAutoReset(t *testing.T) {
+	truncateTables(t)
+
+	plan := &SubscriptionPlan{
+		Title:            "Team",
+		PriceAmount:      20,
+		DurationUnit:     SubscriptionDurationMonth,
+		DurationValue:    1,
+		TotalAmount:      2000,
+		CodingEnabled:    true,
+		CodingTeamSeats:  2,
+		QuotaResetPeriod: SubscriptionResetDaily,
+	}
+	seedSubscriptionResetPlan(t, plan)
+
+	_, err := CreateUserSubscriptionFromPlanTx(DB, 601, plan, "order")
+	require.EqualError(t, err, "Team plans cannot use automatic quota reset")
+	var count int64
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 601).Count(&count).Error)
+	assert.Zero(t, count)
+
+	plan.QuotaResetPeriod = SubscriptionResetNever
+	sub, err := CreateUserSubscriptionFromPlanTx(DB, 601, plan, "order")
+	require.NoError(t, err)
+	assert.Zero(t, sub.NextResetTime)
+	assert.Zero(t, sub.LastResetTime)
+}

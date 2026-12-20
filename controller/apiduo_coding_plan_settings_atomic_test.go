@@ -40,11 +40,9 @@ func TestAdminUpdateCodingPlanSettingsIsAtomic(t *testing.T) {
 		},
 	}
 	for _, body := range cases {
-		body["seat_budget_alerts_enabled"] = true
 		body["ledger_audit_enabled"] = true
 		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", body))
 		assert.False(t, envelope.Success, "混合非法字段的设置保存必须整体拒绝")
-		assert.False(t, model.CodingPlanSeatBudgetAlertsEnabled())
 		assert.False(t, model.CodingPlanLedgerAuditEnabled())
 		assert.False(t, model.IsCodingPlanEnabled(), "拒绝的保存不得把开关置为开启")
 		assert.Equal(t, model.DefaultCodingPlanDisplayName, model.GetCodingPlanDisplayName())
@@ -52,17 +50,16 @@ func TestAdminUpdateCodingPlanSettingsIsAtomic(t *testing.T) {
 		assert.Empty(t, model.GetCodingPlanCommonModelPrefixes())
 	}
 
-	for _, key := range []string{"seat_budget_alerts_enabled", "ledger_audit_enabled"} {
-		for _, enabled := range []bool{true, false} {
-			update := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{key: enabled}))
-			list := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
-			for _, env := range []codingPlanEnvelope{update, list} {
-				require.True(t, env.Success, env.Message)
-				var settings map[string]any
-				require.NoError(t, common.Unmarshal(env.Data, &settings))
-				assert.Equal(t, key == "seat_budget_alerts_enabled" && enabled, settings["seat_budget_alerts_enabled"])
-				assert.Equal(t, key == "ledger_audit_enabled" && enabled, settings["ledger_audit_enabled"])
-			}
+	for _, enabled := range []bool{true, false} {
+		update := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{"ledger_audit_enabled": enabled}))
+		list := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+		for _, env := range []codingPlanEnvelope{update, list} {
+			require.True(t, env.Success, env.Message)
+			var settings map[string]any
+			require.NoError(t, common.Unmarshal(env.Data, &settings))
+			assert.Equal(t, enabled, settings["ledger_audit_enabled"])
+			_, exists := settings["seat_budget_alerts_enabled"]
+			assert.False(t, exists, "已删除的预算提醒开关不应再出现在配置响应里")
 		}
 	}
 

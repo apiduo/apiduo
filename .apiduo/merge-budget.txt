@@ -825,3 +825,13 @@ files	387
 blocks	1520
 added	19593
 deleted	6892
+
+# 2026-12-20 Team 重置候选过滤与创建入口断言：model/subscription.go 新增两处
+# APIDUO:coding-plan-team-guard 块（ResetDueSubscriptions 候选查询排除 Team、
+# CreateUserSubscriptionFromPlanTx 拒绝 Team 自动周期重置），相对上一条
+# +0 files / +2 blocks / +2 added / +1 deleted。其余改动均在自有文件、已有标记块
+# 或上游文件零新增行内（同时删除主动预算提醒投递链、补偿清理改为自适应批量）。
+files	387
+blocks	1522
+added	19595
+deleted	6893

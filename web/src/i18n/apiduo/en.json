@@ -1491,8 +1491,6 @@
     "In flight {{quota}}": "In flight {{quota}}",
     "Periodic ledger reconciliation": "Periodic ledger reconciliation",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.",
-    "Seat budget alerts": "Seat budget alerts",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.",
     "Team plans cannot use automatic quota reset": "Team plans cannot use automatic quota reset",
     "View all announcements": "View all announcements"
   }

@@ -102,7 +102,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 			_ = db.Migrator().DropTable(
 				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
-				&model.CodingPlanSeat{}, &model.CodingPlanSeatBudgetAlert{},
+				&model.CodingPlanSeat{},
 				&model.SubscriptionPreConsumeRecord{},
 				&model.UserSubscription{},
 				&model.SubscriptionPlan{},
@@ -128,7 +128,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.SubscriptionPreConsumeRecord{},
 		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{},
 		&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
-		&model.CodingPlanSeat{}, &model.CodingPlanSeatBudgetAlert{},
+		&model.CodingPlanSeat{},
 	))
 
 	var version string

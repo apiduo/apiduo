@@ -566,6 +566,12 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if userId <= 0 {
 		return nil, errors.New("invalid user id")
 	}
+	// APIDUO:coding-plan-team-guard:BEGIN
+	// Team 订阅禁止自动周期重置：订单回调、余额购买与管理员绑定都从这里创建订阅。
+	if err := ValidateCodingPlanReset(plan); err != nil {
+		return nil, err
+	}
+	// APIDUO:coding-plan-team-guard:END
 	if plan.MaxPurchasePerUser > 0 {
 		var count int64
 		/* APIDUO:coding-plan-purchase:BEGIN */
@@ -1674,12 +1680,15 @@ func ResetDueSubscriptions(limit int) (int, error) {
 	}
 	now := GetDBTimestamp()
 	var subs []UserSubscription
-	if err := DB.Where("next_reset_time > 0 AND next_reset_time <= ? AND status = ?", now, "active").
+	// APIDUO:coding-plan-team-guard:BEGIN
+	// Team 订阅禁止原地自动周期清零：候选查询直接排除，避免异常记录反复占据重置批次。
+	if err := DB.Where("next_reset_time > 0 AND next_reset_time <= ? AND status = ? AND coding_team_seats = ?", now, "active", 0).
 		Order("next_reset_time asc").
 		Limit(limit).
 		Find(&subs).Error; err != nil {
 		return 0, err
 	}
+	// APIDUO:coding-plan-team-guard:END
 	if len(subs) == 0 {
 		return 0, nil
 	}

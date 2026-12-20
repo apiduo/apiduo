@@ -28,11 +28,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('reads both job switches and sends only the requested settings change', async () => {
-  const jobs = { seat_budget_alerts_enabled: true, ledger_audit_enabled: true }
+it('reads the ledger audit switch and sends only the requested settings change', async () => {
+  const jobs = { ledger_audit_enabled: true }
   vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: jobs } })
   await expect(getCodingPlanAdminConfig()).resolves.toMatchObject(jobs)
-  const saved = { ...jobs, ledger_audit_enabled: false }
+  const saved = { ledger_audit_enabled: false }
   vi.mocked(api.put).mockResolvedValue({ data: { success: true, data: saved } })
   await expect(
     updateCodingPlanSettings({ ledger_audit_enabled: false })

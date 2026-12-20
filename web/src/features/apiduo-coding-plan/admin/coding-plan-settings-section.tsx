@@ -603,9 +603,6 @@ export function CodingPlanSettingsSection() {
           current
             ? {
                 ...current,
-                seat_budget_alerts_enabled:
-                  result.seat_budget_alerts_enabled ??
-                  current.seat_budget_alerts_enabled,
                 ledger_audit_enabled:
                   result.ledger_audit_enabled ?? current.ledger_audit_enabled,
               }
@@ -829,13 +826,6 @@ export function CodingPlanSettingsSection() {
   }
 
   const jobs = [
-    {
-      field: 'seat_budget_alerts_enabled',
-      label: t('Seat budget alerts'),
-      description: t(
-        'Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.'
-      ),
-    },
     {
       field: 'ledger_audit_enabled',
       label: t('Periodic ledger reconciliation'),

@@ -17,8 +17,14 @@ var (
 	codingPlanLedgerReconcileTicks    = 20
 	codingPlanLedgerReconcileBatch    = 50
 	codingPlanTaskSettlementBatch     = 50
-	codingPlanSeatBudgetCursor        int
 	codingPlanRetentionTicks          = 120
+
+	codingPlanGateCompensationRetentionSeconds = int64(7 * 24 * 3600)
+	codingPlanGateCompensationPruneBatch       = 500
+	codingPlanGateCompensationPruneMaxBatch    = 4000
+	codingPlanGateCompensationPruneBatches     = 8
+	codingPlanGateCompensationPruneBudget      = 2 * time.Second
+	codingPlanGateCompensationPruneLagSeconds  = int64(24 * 3600)
 )
 
 func StartCodingPlanGateMaintenanceTask() {
@@ -48,31 +54,42 @@ func runCodingPlanMaintenance(ticks int) {
 	if err := RetryPendingTaskSettlements(codingPlanTaskSettlementBatch); err != nil {
 		common.SysLog(common.LogText("Task settlement retry failed: %s", err.Error()))
 	}
-	if model.CodingPlanSeatBudgetAlertsEnabled() {
-		last, err := model.ScanCodingPlanSeatBudgetAlerts(codingPlanSeatBudgetCursor, 200)
-		if err != nil {
-			common.SysLog(common.LogText("Coding Plan seat budget scan failed: %s", err.Error()))
-		} else {
-			codingPlanSeatBudgetCursor = last
-		}
-		if err := FlushCodingPlanSeatBudgetAlerts(codingPlanSeatBudgetAlertBatch); err != nil {
-			common.SysLog(common.LogText("Coding Plan seat budget delivery failed: %s", common.MaskSensitiveInfo(err.Error())))
-		}
-	}
+	pruneCodingPlanGateCompensations()
 	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {
 		if _, _, err := ReconcileCodingPlanLedgerBatch(codingPlanLedgerReconcileBatch); err != nil {
 			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
 		}
 	}
 	if ticks%codingPlanRetentionTicks == 0 {
-		if _, err := model.PruneCodingPlanGateCompensations(7*24*3600, 500); err != nil {
-			common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
-		}
-		if _, err := model.PruneCodingPlanSeatBudgetAlerts(7*24*3600, 500); err != nil {
-			common.SysLog(common.LogText("Coding Plan seat budget cleanup failed: %s", err.Error()))
-		}
 		if _, err := model.PruneAuditOutbox(30*24*3600, 500); err != nil {
 			common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
 		}
+	}
+}
+
+// pruneCodingPlanGateCompensations 每轮维护清理已完成补偿，吞吐随写入量与积压自动调节：
+// 起始批量 500，前一批取满说明还有积压就翻倍（上限 4000）；最旧可清理记录滞留超过保留期
+// 1 天时首轮直接按上限追赶。每轮最多 8 批且总耗时不超过 2 秒，避免拖住后续维护任务。
+func pruneCodingPlanGateCompensations() {
+	deadline := time.Now().Add(codingPlanGateCompensationPruneBudget)
+	batch := codingPlanGateCompensationPruneBatch
+	oldest, err := model.CodingPlanGateCompensationCleanupWatermark(codingPlanGateCompensationRetentionSeconds)
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
+		return
+	}
+	if oldest > 0 && common.GetTimestamp()-oldest > codingPlanGateCompensationRetentionSeconds+codingPlanGateCompensationPruneLagSeconds {
+		batch = codingPlanGateCompensationPruneMaxBatch
+	}
+	for range codingPlanGateCompensationPruneBatches {
+		deleted, err := model.PruneCodingPlanGateCompensations(codingPlanGateCompensationRetentionSeconds, batch)
+		if err != nil {
+			common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
+			return
+		}
+		if deleted < int64(batch) || !time.Now().Before(deadline) {
+			return
+		}
+		batch = min(batch*2, codingPlanGateCompensationPruneMaxBatch)
 	}
 }

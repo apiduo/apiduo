@@ -1499,8 +1499,6 @@
     "In flight {{quota}}": "Đang xử lý {{quota}}",
     "Periodic ledger reconciliation": "Đối soát sổ cái định kỳ",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Kiểm tra định kỳ tính nhất quán của sổ cái và thông báo cho quản trị viên cấp cao nhất khi có sai lệch. Mặc định tắt.",
-    "Seat budget alerts": "Cảnh báo ngân sách nhóm",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Thông báo cho chủ sở hữu gói đăng ký khi mức sử dụng ngân sách nhóm đạt ngưỡng. Mặc định tắt. Cảnh báo trên trang vẫn hiển thị.",
     "Team plans cannot use automatic quota reset": "Gói Team không hỗ trợ tự động đặt lại hạn mức",
     "View all announcements": "Xem tất cả thông báo"
   }

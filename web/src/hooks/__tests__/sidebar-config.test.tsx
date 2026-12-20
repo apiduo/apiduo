@@ -327,15 +327,13 @@ describe('coding plan admin entry', () => {
 
 /* APIDUO:announcement-entry:BEGIN */
 describe('announcements archive entry', () => {
-  it('does not occupy a primary sidebar slot; the archive stays reachable from the bell and dashboard panel', () => {
+  it('keeps the archive in the general group of the primary sidebar', () => {
     const { result } = sidebarFor()
-    const urls = result.current.flatMap((group) =>
-      group.items.flatMap((item) => [
-        item.url,
-        ...(item.items ?? []).map((child) => child.url),
-      ])
-    )
-    expect(urls).not.toContain('/announcements')
+    const generalItems =
+      result.current.find((group) => group.id === 'general')?.items ?? []
+    expect(
+      generalItems.find((item) => item.url === '/announcements')
+    ).toMatchObject({ title: 'Announcements' })
   })
 })
 /* APIDUO:announcement-entry:END */

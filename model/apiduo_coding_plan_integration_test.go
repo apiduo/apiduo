@@ -63,7 +63,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
 			&CodingPlanReservation{}, &CodingPlanGateCompensation{},
-			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{}, &CodingPlanSeatBudgetAlert{},
+			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
 			&ApiduoInvitePurchaseClaim{},
@@ -107,7 +107,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
 		&CodingPlanReservation{}, &CodingPlanGateCompensation{},
-		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{}, &CodingPlanSeatBudgetAlert{},
+		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
 		&ApiduoInvitePurchaseClaim{},
@@ -593,7 +593,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
 				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{},
-				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{}, &CodingPlanSeatBudgetAlert{},
+				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
 				assert.True(t, db.Migrator().HasTable(model), "迁移后缺少表 %T", model)
@@ -667,8 +667,6 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			require.NotNil(t, active)
 			assert.Equal(t, sub.Id, active.Id)
 
-			alert := CodingPlanSeatBudgetAlert{UserSubscriptionId: sub.Id, SeatId: 1, CycleStart: sub.StartTime, Threshold: 80, Status: "sent"}
-			require.NoError(t, db.Create(&alert).Error)
 			task := Task{TaskID: "migration-billing", UserId: user.Id, Quota: 21}
 			require.NoError(t, db.Create(&task).Error)
 			assert.Zero(t, task.BillingPendingTarget)
@@ -723,12 +721,6 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "opening_balance", opening[0].EventType)
 			assert.EqualValues(t, 10, opening[0].TotalDelta)
 			require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
-			require.True(t, db.Migrator().HasIndex(&CodingPlanSeatBudgetAlert{}, "idx_cpsba_cycle"))
-			var stored CodingPlanSeatBudgetAlert
-			require.NoError(t, db.First(&stored, alert.Id).Error)
-			assert.Equal(t, "sent", stored.Status)
-			alert.Id = 0
-			require.Error(t, db.Create(&alert).Error)
 			for _, index := range []string{"idx_cpue_sub_time", "idx_cpue_seat_time", "idx_cpue_req_rev"} {
 				assert.True(t, db.Migrator().HasIndex(&CodingPlanUsageEvent{}, index))
 			}
@@ -750,13 +742,6 @@ func TestCodingPlanRetentionDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Create(&CodingPlanGateCompensation{EventKey: key, ResolvedAt: stamp}).Error)
 				require.NoError(t, db.Create(&AuditOutbox{EventId: key, Payload: "{}", DeliveredAt: stamp}).Error)
 			}
-			for i, status := range []string{"sent", "skipped", "failed", "pending", "sent"} {
-				stamp := old
-				if i == 4 {
-					stamp = now
-				}
-				require.NoError(t, db.Create(&CodingPlanSeatBudgetAlert{SeatId: i + 1, Status: status, UpdatedAt: stamp}).Error)
-			}
 			for _, tc := range []struct {
 				table any
 				prune func(int64, int) (int64, error)
@@ -765,7 +750,6 @@ func TestCodingPlanRetentionDatabaseMatrix(t *testing.T) {
 			}{
 				{&CodingPlanGateCompensation{}, PruneCodingPlanGateCompensations, 1, []int{3, 4}},
 				{&AuditOutbox{}, PruneAuditOutbox, 1, []int{3, 4}},
-				{&CodingPlanSeatBudgetAlert{}, PruneCodingPlanSeatBudgetAlerts, 2, []int{4, 5}},
 			} {
 				n, err := tc.prune(30*86400, 1)
 				require.NoError(t, err)

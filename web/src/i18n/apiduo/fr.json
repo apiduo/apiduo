@@ -1498,8 +1498,6 @@
     "In flight {{quota}}": "En cours : {{quota}}",
     "Periodic ledger reconciliation": "Rapprochement périodique du grand livre",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Vérifier régulièrement la cohérence du grand livre et prévenir les superadministrateurs en cas d’écart. Désactivé par défaut.",
-    "Seat budget alerts": "Alertes de budget par groupe",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Prévenir les titulaires d’abonnement lorsqu’un seuil budgétaire est atteint pour un groupe. Désactivé par défaut. Les avertissements restent visibles sur la page.",
     "Team plans cannot use automatic quota reset": "Les forfaits d’équipe ne permettent pas la réinitialisation automatique du quota",
     "View all announcements": "Voir toutes les annonces"
   }

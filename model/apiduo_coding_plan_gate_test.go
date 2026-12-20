@@ -591,6 +591,52 @@ func TestCodingPlanGateSettledRecoveryMatrix(t *testing.T) {
 	}
 }
 
+func TestCodingPlanGateSingleSeatLeaseLossRecovery(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingTeamSeats, s.CodingSeatTokenLimit, s.CodingSeatConcurrencyLimit = 2, 2, 2
+	}).sub
+	seatA, reqA := codingGateSeat(t, sub, "seat-a", 0)
+	seatB, reqB := codingGateSeat(t, sub, "seat-b", 0)
+	reqA.RequestId, reqB.RequestId = "a-live", "b-live"
+	_, err := PreConsumeCodingPlanSubscription(reqA)
+	require.NoError(t, err)
+	_, err = PreConsumeCodingPlanSubscription(reqB)
+	require.NoError(t, err)
+
+	ctx := t.Context()
+	client := common.RDB
+	seatKeyA, seatKeyB := codingPlanSeatConcurrencyKey(sub.Id, seatA.Id), codingPlanSeatConcurrencyKey(sub.Id, seatB.Id)
+	subKey := codingPlanConcurrencyKey(sub.Id)
+	require.Equal(t, []string{"a-live"}, client.ZRange(ctx, seatKeyA, 0, -1).Val())
+	require.Equal(t, []string{"b-live"}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
+	require.Equal(t, []string{"a-live", "b-live"}, client.ZRange(ctx, subKey, 0, -1).Val())
+
+	// 只破坏分组 A 的并发集合：订阅并发、分组 B 与两个滚动窗口都保持完好。
+	require.NoError(t, client.Del(ctx, seatKeyA).Err())
+	assert.Equal(t, []string{"b-live"}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
+	assert.Equal(t, []string{"a-live", "b-live"}, client.ZRange(ctx, subKey, 0, -1).Val())
+	assertCodingGateWindows(t, sub.Id, map[string]string{"a-live": "5", "b-live": "5"})
+
+	needed, err := codingPlanGateNeedsRebuild(sub.Id)
+	require.NoError(t, err)
+	assert.True(t, needed, "分组租约缺失必须被检测到")
+
+	rebuilt, err := ReconcileCodingPlanGateState(50)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rebuilt)
+	assert.Equal(t, []string{"a-live"}, client.ZRange(ctx, seatKeyA, 0, -1).Val())
+	assert.Equal(t, []string{"b-live"}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
+	assert.Equal(t, []string{"a-live", "b-live"}, client.ZRange(ctx, subKey, 0, -1).Val())
+	assertCodingGateWindows(t, sub.Id, map[string]string{"a-live": "5", "b-live": "5"})
+
+	needed, err = codingPlanGateNeedsRebuild(sub.Id)
+	require.NoError(t, err)
+	assert.False(t, needed)
+	rebuilt, err = ReconcileCodingPlanGateState(50)
+	require.NoError(t, err)
+	assert.Zero(t, rebuilt, "恢复后再次检查不重复重建")
+}
+
 func TestCodingPlanGateRotation(t *testing.T) {
 	sub := seedCodingAdmissionFixture(t, nil).sub
 	first := sub.Id

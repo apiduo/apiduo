@@ -102,7 +102,6 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
   const data = requireServerSuccess(res.data).data
   return {
     enabled: data?.enabled ?? false,
-    seat_budget_alerts_enabled: data?.seat_budget_alerts_enabled ?? false,
     ledger_audit_enabled: data?.ledger_audit_enabled ?? false,
     display_name: data?.display_name ?? 'Token Plan',
     display_currency: normalizeCodingPlanCurrencySetting(
@@ -127,7 +126,6 @@ export async function updateCodingPlanSettings(
   const data = requireServerSuccess(res.data).data
   return {
     enabled: data?.enabled ?? false,
-    seat_budget_alerts_enabled: data?.seat_budget_alerts_enabled,
     ledger_audit_enabled: data?.ledger_audit_enabled,
     display_name: data?.display_name ?? 'Token Plan',
     ...(data?.site_branding !== undefined

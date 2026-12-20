@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	codingSeatAlertsOption  = "coding_plan_setting.seat_budget_alerts_enabled"
 	codingLedgerAuditOption = "coding_plan_setting.ledger_audit_enabled"
 )
 
@@ -19,18 +18,16 @@ func codingPlanOptionEnabled(key string) bool {
 	return err == nil && found && (value == "true" || value == "1")
 }
 
-func CodingPlanSeatBudgetAlertsEnabled() bool { return codingPlanOptionEnabled(codingSeatAlertsOption) }
-func CodingPlanLedgerAuditEnabled() bool      { return codingPlanOptionEnabled(codingLedgerAuditOption) }
+func CodingPlanLedgerAuditEnabled() bool { return codingPlanOptionEnabled(codingLedgerAuditOption) }
 
 // CodingPlanSettingsUpdate 是一次设置保存里要提交的字段；nil 表示该字段未提交。
 type CodingPlanSettingsUpdate struct {
-	SeatBudgetAlertsEnabled *bool
-	LedgerAuditEnabled      *bool
-	Enabled                 *bool
-	DisplayName             *string
-	DisplayCurrency         *CodingPlanCurrencySetting
-	SiteBranding            *CodingPlanSiteBranding
-	CommonModelPrefixes     *[]string
+	LedgerAuditEnabled  *bool
+	Enabled             *bool
+	DisplayName         *string
+	DisplayCurrency     *CodingPlanCurrencySetting
+	SiteBranding        *CodingPlanSiteBranding
+	CommonModelPrefixes *[]string
 }
 
 // ApplyCodingPlanSettings 先校验并规范化全部提交字段，再在一个数据库事务内原子写入。
@@ -40,9 +37,6 @@ type CodingPlanSettingsUpdate struct {
 // 写入失败整体回滚，读侧不会看到部分生效的设置。
 func ApplyCodingPlanSettings(update CodingPlanSettingsUpdate) error {
 	values := map[string]string{}
-	if update.SeatBudgetAlertsEnabled != nil {
-		values[codingSeatAlertsOption] = strconv.FormatBool(*update.SeatBudgetAlertsEnabled)
-	}
 	if update.LedgerAuditEnabled != nil {
 		values[codingLedgerAuditOption] = strconv.FormatBool(*update.LedgerAuditEnabled)
 	}

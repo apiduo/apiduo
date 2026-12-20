@@ -1550,8 +1550,6 @@
     "In flight {{quota}}": "在途预扣 {{quota}}",
     "Periodic ledger reconciliation": "定期对账",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "定期检查账本一致性，发现差异时通知超级管理员。默认关闭。",
-    "Seat budget alerts": "分组预算提醒",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "分组预算占用达到阈值时通知订阅所有者。默认关闭，页面仍会显示预警。",
     "Team plans cannot use automatic quota reset": "团队套餐不能使用自动额度重置",
     "View all announcements": "查看全部公告"
   }

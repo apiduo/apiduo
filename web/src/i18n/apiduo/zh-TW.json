@@ -1555,8 +1555,6 @@
     "In flight {{quota}}": "處理中的預扣額度 {{quota}}",
     "Periodic ledger reconciliation": "定期對帳",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "定期檢查帳本是否一致，發現差異時通知超級管理員。預設關閉。",
-    "Seat budget alerts": "群組預算提醒",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "群組預算使用量達到門檻時通知訂閱擁有者。預設關閉，頁面仍會顯示警示。",
     "Team plans cannot use automatic quota reset": "團隊方案無法使用自動重設額度功能",
     "View all announcements": "查看全部公告"
   }

@@ -13,6 +13,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func initCodingPlanMaintenanceTestDB(t *testing.T) {
+	t.Helper()
+	t.Setenv("LOG_SQL_DSN", "")
+	prevMaster, prevLog, prevType := common.IsMasterNode, model.LOG_DB, common.LogDatabaseType()
+	common.IsMasterNode = false
+	t.Cleanup(func() {
+		common.IsMasterNode, model.LOG_DB = prevMaster, prevLog
+		common.SetLogDatabaseType(prevType)
+	})
+	require.NoError(t, model.InitLogDB())
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Task{}))
+}
+
 func TestCodingPlanLedgerAlert(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	_, sub := setupCodingPlanFundingTest(t)

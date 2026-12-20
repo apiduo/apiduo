@@ -1501,8 +1501,6 @@
     "In flight {{quota}}": "処理中の仮押さえ分 {{quota}}",
     "Periodic ledger reconciliation": "定期的な台帳照合",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "台帳の整合性を定期的に確認し、不一致があればルート管理者に通知します。デフォルトはオフです。",
-    "Seat budget alerts": "グループ予算のアラート",
-    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "グループの予算使用量がしきい値に達したときにサブスクリプションの所有者に通知します。デフォルトはオフですが、ページ上の警告は引き続き表示されます。",
     "Team plans cannot use automatic quota reset": "チームプランではクォータの自動リセットを利用できません",
     "View all announcements": "すべてのお知らせを見る"
   }

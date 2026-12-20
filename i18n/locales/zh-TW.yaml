@@ -99,8 +99,6 @@ channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
 
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"
 # APIDUO:coding-plan-notify:BEGIN
-notify.coding_seat_budget_subject: 'Coding Plan 分組「{{.Seat}}」已用預算達到 {{.Threshold}}%'
-notify.coding_seat_budget_content: 'Coding Plan 訂閱 #{{.SubscriptionId}} 的分組「{{.Seat}}」已使用預算的 {{.Percent}}%（提醒閾值 {{.Threshold}}%）。'
 notify.coding_ledger_mismatch_subject: 'Coding Plan 訂閱 #{{.SubscriptionId}} 帳本對帳不一致'
 notify.coding_ledger_mismatch_content: 'Coding Plan 訂閱 #{{.SubscriptionId}} 帳本對帳失敗：{{.Issues}}'
 # APIDUO:coding-plan-notify:END
