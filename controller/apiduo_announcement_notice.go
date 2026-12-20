@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 // legacyNoticeSource 标在由旧「系统公告」导入的公告上。
@@ -54,42 +55,51 @@ func ImportLegacyNotice(c *gin.Context) {
 		return
 	}
 
-	announcementsWriteMu.Lock()
-	defer announcementsWriteMu.Unlock()
-
-	list, err := readAnnouncements()
-	if err != nil {
-		common.ApiErrorMsg(c, "Stored announcements are not valid JSON")
-		return
-	}
-	// 幂等：重复提交不该生成第二条
-	for _, item := range list {
-		if source, _ := item["source"].(string); source == legacyNoticeSource {
-			common.ApiSuccess(c, item)
-			return
+	var created map[string]any
+	_, err := model.MutateOption(announcementsOptionKey, func(current string) (string, error) {
+		created = nil
+		list, baseline, err := prepareAnnouncementsForWrite(current)
+		if err != nil {
+			return "", err
 		}
-	}
+		// 幂等：重复提交不该生成第二条
+		for _, item := range list {
+			if source, _ := item["source"].(string); source == legacyNoticeSource {
+				created = item
+				if baseline != current {
+					return encodeAnnouncementsUnchecked(list)
+				}
+				return current, nil
+			}
+		}
 
-	title, body := splitLegacyNotice(notice)
-	now := time.Now().Format(time.RFC3339Nano)
-	payload := map[string]any{
-		"id":          nextAnnouncementID(list),
-		"title":       title,
-		"content":     body,
-		"category":    "announcement",
-		"type":        "default",
-		"publishDate": now,
-		"updatedAt":   now,
-		"placements":  []string{"dashboard"},
-		"source":      legacyNoticeSource,
-	}
+		title, body := splitLegacyNotice(notice)
+		now := time.Now().Format(time.RFC3339Nano)
+		payload := map[string]any{
+			"id":          nextAnnouncementID(list),
+			"title":       title,
+			"content":     body,
+			"category":    "announcement",
+			"type":        "default",
+			"publishDate": now,
+			"updatedAt":   now,
+			"placements":  []string{"dashboard"},
+			"source":      legacyNoticeSource,
+		}
 
-	dropEmptyOptionalFields(payload)
-	if err := persistAnnouncements(append(list, payload)); err != nil {
-		common.ApiError(c, err)
+		dropEmptyOptionalFields(payload)
+		value, err := encodeAnnouncements(append(list, payload), baseline)
+		if err != nil {
+			return "", err
+		}
+		created = payload
+		return value, nil
+	})
+	if err != nil {
+		writeAnnouncementMutationError(c, err)
 		return
 	}
-	common.ApiSuccess(c, payload)
+	common.ApiSuccess(c, created)
 }
 
 func hasLegacyNoticeAnnouncement(list []map[string]any) bool {

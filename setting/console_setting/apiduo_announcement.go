@@ -14,6 +14,12 @@ func ValidateLegacyAnnouncements(announcementsStr string) error {
 	return validateAnnouncementsWithStored(announcementsStr, announcementsStr)
 }
 
+// ValidateAnnouncementsAgainstStored 用指定的存量值作为旧坏字段的豁免基线。
+// 行锁事务内的写入必须传入刚从数据库读到的当前值，而不是本机可能落后的内存副本。
+func ValidateAnnouncementsAgainstStored(announcementsStr, storedStr string) error {
+	return validateAnnouncementsWithStored(announcementsStr, storedStr)
+}
+
 // 整包保存会重新校验所有行。旧版允许空白正文和非字符串可选字段，
 // 只豁免已存公告中同一条目未改过的坏值，避免一条旧数据阻断其余公告的发布。
 // 单条 API 另在解码时检查所有显式传入的字段。

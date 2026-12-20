@@ -5,12 +5,59 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { expect, test, vi } from 'vitest'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 
 import { NotificationPopover } from '../notification-popover'
 
-async function mount(onOpenChange = vi.fn(), onRetry?: () => void) {
+// jsdom lacks the Web Animations API the announcement list's scroll area waits on.
+const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'getAnimations'
+)
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+})
+
+afterAll(() => {
+  if (getAnimationsDescriptor) {
+    Object.defineProperty(
+      HTMLElement.prototype,
+      'getAnimations',
+      getAnimationsDescriptor
+    )
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+  }
+})
+
+interface PopoverAnnouncement {
+  id?: number | string
+  title?: string
+  content?: string
+  type?: string
+  publishDate?: string | Date
+  phases?: { at: string; title: string; desc?: string }[]
+}
+
+async function mount(
+  onOpenChange = vi.fn(),
+  onRetry?: () => void,
+  props: {
+    announcements?: PopoverAnnouncement[]
+    onMarkAnnouncementRead?: (item: PopoverAnnouncement) => void
+  } = {}
+) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const rootRoute = createRootRoute({
     component: () => (
@@ -21,9 +68,10 @@ async function mount(onOpenChange = vi.fn(), onRetry?: () => void) {
         activeTab='announcements'
         onTabChange={() => {}}
         notice=''
-        announcements={[]}
+        announcements={props.announcements ?? []}
         loading={false}
         onRetry={onRetry}
+        onMarkAnnouncementRead={props.onMarkAnnouncementRead}
         onMarkAllRead={() => {}}
       />
     ),
@@ -65,5 +113,31 @@ test('a failed tab offers retry without claiming the list is empty or hiding the
   expect(screen.queryByText('No system announcements')).toBeNull()
   expect(
     screen.getByRole('button', { name: /View all announcements/ })
+  ).toBeVisible()
+})
+
+test('clicking a bell announcement marks it read, closes the bell and opens full details', async () => {
+  const onOpenChange = vi.fn()
+  const onRead = vi.fn()
+  const item: PopoverAnnouncement = {
+    id: 3,
+    title: 'Maintenance',
+    content:
+      'Full maintenance body that is far longer than the two-line bell preview.',
+    type: 'warning',
+    publishDate: '2026-12-20T10:00:00Z',
+  }
+  await mount(onOpenChange, undefined, {
+    announcements: [item],
+    onMarkAnnouncementRead: onRead,
+  })
+  const row = await screen.findByRole('button', { name: /Maintenance/ })
+  fireEvent.click(row)
+  expect(onRead).toHaveBeenCalledWith(item)
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('Maintenance')).toBeVisible()
+  expect(
+    within(dialog).getByText(/Full maintenance body that is far longer/)
   ).toBeVisible()
 })

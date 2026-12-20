@@ -93,14 +93,26 @@ async function request(
 async function ok(method, path, body, auth, headers) {
   const { status, payload } = await request(method, path, body, auth, headers)
   if (status !== 200 || !payload.success) {
-    throw new Error(`${method} ${path.split('?')[0]} HTTP ${status} rejected`)
+    const detail = [payload.code, payload.message].filter(Boolean).join(' ')
+    throw new Error(
+      `${method} ${path.split('?')[0]} HTTP ${status} rejected${detail ? `: ${detail}` : ''}`
+    )
   }
   return payload.data
 }
 
 const get = (path) => ok('GET', path)
-const put = (key, value) => ok('PUT', '/api/option/', { key, value })
-const seed = (rows) => put(listKey, JSON.stringify(rows))
+const put = (key, value, expected) =>
+  ok('PUT', '/api/option/', {
+    key,
+    value,
+    ...(expected !== undefined && { expected_value: expected }),
+  })
+const optionValue = async (key) =>
+  (await get('/api/option/')).find((item) => item.key === key)?.value
+// 公告 option 的整包写必须带当前基线（expected_value），服务端锁内比对后才覆盖。
+const seed = async (rows) =>
+  put(listKey, JSON.stringify(rows), await optionValue(listKey))
 const options = async () =>
   new Map((await get('/api/option/')).map(({ key, value }) => [key, value]))
 const ids = (rows) => rows.map((item) => item.id)
@@ -193,14 +205,73 @@ async function contracts(page) {
     placements: ['bad'],
     publishDate: 'bad',
   })) {
-    await test(`option rejects ${field}`, () =>
+    await test(`option rejects ${field}`, async () =>
       expectRejected('PUT', '/api/option/', {
         key: listKey,
+        expected_value: await optionValue(listKey),
         value: JSON.stringify([{ ...row, [field]: value }]),
       }))
   }
-  await test('option rejects malformed array', () =>
-    expectRejected('PUT', '/api/option/', { key: listKey, value: '[' }))
+  await test('option rejects malformed array', async () =>
+    expectRejected('PUT', '/api/option/', {
+      key: listKey,
+      expected_value: await optionValue(listKey),
+      value: '[',
+    }))
+  await test('option write requires the current baseline', async () => {
+    const current = await optionValue(listKey)
+    const next = JSON.stringify([post(90, 'Baseline protected')])
+    const missing = await request('PUT', '/api/option/', {
+      key: listKey,
+      value: next,
+    })
+    assert.equal(missing.status, 409)
+    assert.equal(missing.payload.success, false)
+    assert.equal(missing.payload.code, 'ANNOUNCEMENT_BASELINE_REQUIRED')
+    const stale = await request('PUT', '/api/option/', {
+      key: listKey,
+      expected_value: `${current}stale`,
+      value: next,
+    })
+    assert.equal(stale.status, 409)
+    assert.equal(stale.payload.code, 'ANNOUNCEMENT_CONFLICT')
+    assert.equal(await optionValue(listKey), current)
+  })
+  await test('stale baseline cannot overwrite a concurrent single write', async () => {
+    const baseline = await optionValue(listKey)
+    await seed([])
+    const afterSeed = await optionValue(listKey)
+    const created = await ok('POST', api, {
+      content: 'Concurrent',
+      publishDate: stamp(0),
+    })
+    const stale = await request('PUT', '/api/option/', {
+      key: listKey,
+      expected_value: afterSeed,
+      value: baseline,
+    })
+    assert.equal(stale.status, 409)
+    assert.equal(stale.payload.code, 'ANNOUNCEMENT_CONFLICT')
+    assert.deepEqual(ids(await get(api)), [created.id])
+    await seed([])
+  })
+  await test('legacy rows without unique ids get stable ids on read', async () => {
+    await seed([
+      { content: 'No id', publishDate: stamp(30) },
+      { id: 5, content: 'Dup A', publishDate: stamp(31) },
+      { id: 5, content: 'Dup B', publishDate: stamp(32) },
+    ])
+    const normalized = await get(api)
+    assert.deepEqual(ids(normalized), [6, 5, 7])
+    const stored = await optionValue(listKey)
+    assert(stored.includes('"id":6') && stored.includes('"id":7'))
+    const patched = await ok('PATCH', `${api}/7`, { title: 'Renamed' })
+    assert.equal(patched.content, 'Dup B')
+    assert.equal((await get(api))[1].content, 'Dup A')
+    await ok('DELETE', `${api}/6`)
+    assert.deepEqual(ids(await get(api)), [5, 7])
+    await seed([])
+  })
   await test('legacy omitted, empty and retired placements survive round trip', async () => {
     const old = [
       post(1, 'Default'),
@@ -322,6 +393,32 @@ async function contracts(page) {
       'fix',
       `announcement-7-${revised.updatedAt}`,
     ])
+  })
+  await test('single writes drop fields that do not belong to a changelog', async () => {
+    const created = await ok('POST', api, {
+      ...post(60, 'Normalized changelog', {
+        category: 'changelog',
+        kind: 'improvement',
+      }),
+      type: 'warning',
+      placements: ['screen'],
+      phases: [],
+      expiresAt: stamp(-20),
+    })
+    for (const field of ['type', 'placements', 'phases', 'expiresAt']) {
+      assert(!(field in created), `${field} leaked into ${JSON.stringify(created)}`)
+    }
+    assert.equal(created.kind, 'improvement')
+    const converted = await ok('PATCH', `${api}/1`, {
+      category: 'changelog',
+      kind: 'fix',
+      type: 'error',
+      placements: ['banner'],
+    })
+    for (const field of ['type', 'placements', 'phases', 'expiresAt']) {
+      assert(!(field in converted), `${field} leaked into ${JSON.stringify(converted)}`)
+    }
+    assert.equal(converted.kind, 'fix')
   })
 }
 
@@ -557,6 +654,35 @@ async function navigation() {
     )
     assert(keys.includes(`id:12:${row.updatedAt}`) && !keys.includes('id:12'))
   })
+  await test('clicking a bell row marks it read and opens full details', async () => {
+    const body = `Full announcement body ${'detail '.repeat(20)}`.trim()
+    const detailed = post(70, 'Bell detail', {
+      content: body,
+      placements: ['popover'],
+      updatedAt: stamp(70),
+    })
+    const other = post(71, 'Bell stay', {
+      placements: ['popover'],
+      updatedAt: stamp(71),
+    })
+    await seed([detailed, other])
+    await visit(overview)
+    await badge('2')
+    await openBell()
+    await find('Bell detail', popover, false)
+    await page.click(`${popover} button[aria-label="Bell detail"]`)
+    await find('Full announcement body', dialog, false)
+    await page.waitForSelector(popover, { hidden: true })
+    await badge('1')
+    const keys = await page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem('notification-storage')).state
+          .readAnnouncementKeys
+    )
+    assert(keys.includes(`id:70:${detailed.updatedAt}`))
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(dialog, { hidden: true })
+  })
 }
 
 async function alerts() {
@@ -748,11 +874,27 @@ async function editor() {
         (el) => el.innerText === 'Save Settings' && !el.disabled
       )
     )
-    const response = page.waitForResponse(
-      (r) => r.request().method() === 'PUT' && r.url().includes('/api/option')
-    )
+    const response = page.waitForResponse((r) => {
+      const request = r.request()
+      const path = new URL(r.url()).pathname
+      if (request.method() === 'PUT' && path.startsWith('/api/option')) {
+        return true
+      }
+      return (
+        ['POST', 'PATCH', 'DELETE'].includes(request.method()) &&
+        path.startsWith('/api/announcements')
+      )
+    })
+    const synced = page.waitForResponse((r) => {
+      const request = r.request()
+      return (
+        request.method() === 'GET' &&
+        new URL(r.url()).pathname === '/api/announcements'
+      )
+    })
     await click('Save Settings')
     assert((await (await response).json()).success)
+    await synced
     await page.waitForFunction(() =>
       [...document.querySelectorAll('button')].some(
         (el) => el.innerText === 'Save Settings' && el.disabled
@@ -950,7 +1092,7 @@ try {
       await test(`restore ${key}`, async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            await put(key, before.get(key))
+            await put(key, before.get(key), await optionValue(key))
             break
           } catch (error) {
             if (attempt >= 20) throw error

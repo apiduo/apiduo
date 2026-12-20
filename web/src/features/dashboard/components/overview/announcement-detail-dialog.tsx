@@ -18,7 +18,7 @@ interface AnnouncementDetailModalProps {
     title?: string
     content?: string
     tag?: string
-    publishDate?: string
+    publishDate?: string | Date
     extra?: string
     type?: string
     phases?: AnnouncementPhase[]

@@ -138,6 +138,10 @@ func GetOptions(c *gin.Context) {
 type OptionUpdateRequest struct {
 	Key   string `json:"key"`
 	Value any    `json:"value"`
+	/* APIDUO:announcement:BEGIN */
+	// 公告 option 的整包写必须带读取时的基线值，锁内比对不一致返回 409。
+	ExpectedValue *string `json:"expected_value,omitempty"`
+	/* APIDUO:announcement:END */
 }
 
 func UpdatePasskeyDomains(c *gin.Context) {
@@ -400,11 +404,12 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	case "console_setting.announcements":
-		err = console_setting.ValidateConsoleSettings(option.Value.(string), "Announcements")
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
+		/* APIDUO:announcement:BEGIN */
+		// 公告是单行 JSON 文档：整包写必须带读取时的基线（expected_value），
+		// 在行锁事务内比对后才覆盖；否则并发保存会静默盖掉另一边的改动。
+		updateAnnouncementsOption(c, option.Value.(string), option.ExpectedValue)
+		return
+		/* APIDUO:announcement:END */
 	case "console_setting.faq":
 		err = console_setting.ValidateConsoleSettings(option.Value.(string), "FAQ")
 		if err != nil {

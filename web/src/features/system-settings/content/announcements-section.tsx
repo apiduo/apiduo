@@ -71,6 +71,18 @@ import {
   announcementRevised,
   DEFAULT_PLACEMENTS,
 } from './announcement-revision'
+import {
+  normalizeStoredAnnouncements,
+  parseStoredAnnouncements,
+  planAnnouncementSave,
+  toAnnouncementRow,
+} from './announcement-save'
+import {
+  createAdminAnnouncement,
+  deleteAdminAnnouncement,
+  listAdminAnnouncements,
+  patchAdminAnnouncement,
+} from './announcements-admin-api'
 
 type AnnouncementsSectionProps = {
   enabled: boolean
@@ -231,6 +243,17 @@ export function AnnouncementsSection({
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [isEnabled, setIsEnabled] = useState(enabled)
   const [hasChanges, setHasChanges] = useState(false)
+  const [saving, setSaving] = useState(false)
+  /* APIDUO:announcement:BEGIN */
+  // 已保存基线 + 临时补 id 的旧行集合：保存时据此算出最小单条写操作。
+  const [checkpoint] = useState(() => ({
+    original: [] as Announcement[],
+    synthesized: new Set<number>(),
+    dirty: false,
+    // 读取时的服务端原始串：整包回退写 /api/option 时作为 expected_value 基线。
+    raw: '',
+  }))
+  /* APIDUO:announcement:END */
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -243,6 +266,10 @@ export function AnnouncementsSection({
 
   /* APIDUO:announcement:BEGIN */
   const queryClient = useQueryClient()
+  const markDirty = (value: boolean) => {
+    checkpoint.dirty = value
+    setHasChanges(value)
+  }
   /* APIDUO:announcement:END */
   const form = useForm<AnnouncementFormValues>({
     /* APIDUO:announcement:BEGIN */
@@ -287,21 +314,17 @@ export function AnnouncementsSection({
 
   /* APIDUO:announcement:END */
   useEffect(() => {
-    try {
-      const parsed = JSON.parse(data || '[]')
-      if (Array.isArray(parsed)) {
-        /* APIDUO:announcement:BEGIN */
-        // 旧记录可能缺少 id，按行号补齐会让一次编辑或删除同时命中两条。
-        let nextId = Math.max(0, ...parsed.map((item) => Number(item.id) || 0))
-        setAnnouncements(
-          parsed.map((item) => (item.id ? item : { ...item, id: ++nextId }))
-        )
-        /* APIDUO:announcement:END */
-      }
-    } catch {
-      setAnnouncements([])
-    }
-  }, [data])
+    /* APIDUO:announcement:BEGIN */
+    // 有未保存草稿时不让外部刷新覆盖：否则其它配置保存或后台重新拉取
+    // 都会把正在编辑的内容换回服务器旧值。
+    if (checkpoint.dirty) return
+    const next = parseStoredAnnouncements(data)
+    checkpoint.original = next.announcements
+    checkpoint.synthesized = new Set(next.synthesizedIds)
+    checkpoint.raw = data
+    setAnnouncements(next.announcements)
+    /* APIDUO:announcement:END */
+  }, [data, checkpoint])
 
   useEffect(() => {
     setIsEnabled(enabled)
@@ -419,14 +442,14 @@ export function AnnouncementsSection({
       setSelectedIds((prev) =>
         prev.filter((id) => id !== editingAnnouncement.id)
       )
-      setHasChanges(true)
+      markDirty(true)
       toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
       setAnnouncements((prev) =>
         prev.filter((item) => !selectedIds.includes(item.id))
       )
       setSelectedIds([])
-      setHasChanges(true)
+      markDirty(true)
       toast.success(
         t('{{count}} announcements deleted. Click "Save Settings" to apply.', {
           count: selectedIds.length,
@@ -484,27 +507,92 @@ export function AnnouncementsSection({
       setAnnouncements((prev) => [...prev, { id: newId, ...stored }])
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
-    setHasChanges(true)
+    markDirty(true)
     setShowDialog(false)
   }
 
   const handleSaveAll = async () => {
+    if (saving || updateOption.isPending) return
+    setSaving(true)
     try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.announcements',
-        value: JSON.stringify(announcements),
-      })
-      setHasChanges(false)
-      for (const key of [
-        'console-announcements',
-        'announcement-archive',
-        'legacy-notice',
-      ]) {
-        void queryClient.invalidateQueries({ queryKey: [key] })
+      const refreshReaders = () => {
+        for (const key of [
+          'console-announcements',
+          'announcement-archive',
+          'legacy-notice',
+        ]) {
+          void queryClient.invalidateQueries({ queryKey: [key] })
+        }
+        void queryClient.invalidateQueries({ queryKey: ['system-options'] })
       }
+      const syncFromServer = async () => {
+        try {
+          const next = normalizeStoredAnnouncements(
+            await listAdminAnnouncements()
+          )
+          checkpoint.original = next.announcements
+          checkpoint.synthesized = new Set(next.synthesizedIds)
+          setAnnouncements(next.announcements)
+        } catch {
+          // 已经保存成功；父级 system-options 刷新会带回最新值。
+        }
+      }
+      const plan = planAnnouncementSave(
+        checkpoint.original,
+        announcements,
+        checkpoint.synthesized
+      )
+      if (plan.kind === 'replace-all') {
+        // 旧记录没有 id，单条接口无从定位；整包写回是唯一兼容路径。
+        // 必须带读取时的原始值：服务端锁内比对不一致返回 409，避免覆盖并发改动。
+        await updateOption.mutateAsync({
+          key: 'console_setting.announcements',
+          value: JSON.stringify(announcements),
+          expected_value: checkpoint.raw,
+        })
+        markDirty(false)
+        refreshReaders()
+        await syncFromServer()
+        toast.success(t('Announcements saved successfully'))
+        return
+      }
+      let nextOriginal = [...checkpoint.original]
+      const nextSynthesized = new Set(checkpoint.synthesized)
+      const commitOriginal = () => {
+        checkpoint.original = nextOriginal
+        checkpoint.synthesized = nextSynthesized
+      }
+      for (const id of plan.deletes) {
+        await deleteAdminAnnouncement(id)
+        nextOriginal = nextOriginal.filter((item) => item.id !== id)
+        nextSynthesized.delete(id)
+        commitOriginal()
+      }
+      for (const patch of plan.patches) {
+        const saved = await patchAdminAnnouncement(patch.id, patch.payload)
+        const row = toAnnouncementRow(saved, patch.id)
+        nextOriginal = nextOriginal.map((item) =>
+          item.id === patch.id ? row : item
+        )
+        commitOriginal()
+      }
+      for (const create of plan.creates) {
+        const saved = await createAdminAnnouncement(create.payload)
+        const row = toAnnouncementRow(saved, create.localId)
+        nextOriginal = [...nextOriginal, row]
+        commitOriginal()
+        setAnnouncements((prev) =>
+          prev.map((item) => (item.id === create.localId ? row : item))
+        )
+      }
+      markDirty(false)
+      refreshReaders()
+      await syncFromServer()
       toast.success(t('Announcements saved successfully'))
     } catch (error) {
       handleServerError(error, t('Failed to save announcements'))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -597,10 +685,12 @@ export function AnnouncementsSection({
               onClick={handleSaveAll}
               size='sm'
               variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
+              disabled={!hasChanges || saving || updateOption.isPending}
             >
               <Save className='mr-2 h-4 w-4' />
-              {updateOption.isPending ? t('Saving...') : t('Save Settings')}
+              {saving || updateOption.isPending
+                ? t('Saving...')
+                : t('Save Settings')}
             </Button>
           </div>
           <SettingsSwitchField

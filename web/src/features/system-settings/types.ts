@@ -18,6 +18,10 @@ export type SystemOptionsResponse = {
 export type UpdateOptionRequest = {
   key: string
   value: string | boolean | number
+  /* APIDUO:announcement:BEGIN */
+  // 公告 option 的整包写必须带读取时的原始值作为并发基线；其它 key 忽略该字段。
+  expected_value?: string
+  /* APIDUO:announcement:END */
 }
 
 export type UpdateOptionResponse = {

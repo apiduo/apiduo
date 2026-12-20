@@ -23,6 +23,9 @@ import type { TFunction } from 'i18next'
 /* APIDUO:announcement:BEGIN */
 import { ArrowRight, Bell, Megaphone } from 'lucide-react'
 /* APIDUO:announcement:END */
+/* APIDUO:announcement:BEGIN */
+import { useState } from 'react'
+/* APIDUO:announcement:END */
 import { useTranslation } from 'react-i18next'
 
 /* APIDUO:announcement:BEGIN */
@@ -49,18 +52,25 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 /* APIDUO:announcement:BEGIN */
+import { AnnouncementDetailModal } from '@/features/dashboard/components/overview/announcement-detail-dialog'
+/* APIDUO:announcement:END */
+/* APIDUO:announcement:BEGIN */
 import { ANNOUNCEMENT_DOT_COLORS, type AnnouncementType } from '@/lib/colors'
 /* APIDUO:announcement:END */
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
+/* APIDUO:announcement:BEGIN */
 interface AnnouncementItem {
   id?: number | string
+  title?: string
   type?: string
   content?: string
   extra?: string
   publishDate?: string | Date
+  phases?: { at: string; title: string; desc?: string }[]
 }
+/* APIDUO:announcement:END */
 
 interface NotificationPopoverProps {
   open: boolean
@@ -75,6 +85,7 @@ interface NotificationPopoverProps {
   // 打开 popover 不再自动置读，这里是唯一的显式清角标入口
   onMarkAllRead: () => void
   onRetry?: () => void
+  onMarkAnnouncementRead?: (item: AnnouncementItem) => void
   /* APIDUO:announcement:END */
   className?: string
 }
@@ -227,6 +238,7 @@ function NoticeContent({
   )
 }
 
+/* APIDUO:announcement:BEGIN */
 /**
  * Announcements tab content
  */
@@ -234,10 +246,12 @@ function AnnouncementsContent({
   announcements,
   loading,
   t,
+  onSelect,
 }: {
   announcements: AnnouncementItem[]
   loading: boolean
   t: TFunction
+  onSelect: (item: AnnouncementItem) => void
 }) {
   if (loading) {
     return (
@@ -270,19 +284,32 @@ function AnnouncementsContent({
             ? formatDateTimeObject(publishDate)
             : ''
 
+          const title = item.title?.trim() || ''
+          const label =
+            title ||
+            (item.content || '').replaceAll(/\s+/g, ' ').trim().slice(0, 120) ||
+            t('Announcement Details')
+
           return (
             <div key={announcementKey}>
-              <div className='py-3'>
-                <div className='flex items-start gap-3'>
+              <div className='group hover:bg-muted/40 relative rounded-md py-3 transition-colors'>
+                {/* 整行可点：铃铛里只放摘要，点开用详情弹窗读全文，并与面板
+                    点击一样把当前版本标为已读。用覆盖按钮而不是把正文包进
+                    <button>：正文是 Markdown，可能渲染链接，嵌套交互元素不合法。 */}
+                <button
+                  type='button'
+                  onClick={() => onSelect(item)}
+                  aria-label={label}
+                  className='focus-visible:ring-ring absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:outline-none'
+                />
+                <div className='pointer-events-none relative flex items-start gap-3'>
                   <AnnouncementDot type={item.type} />
                   <div className='flex min-w-0 flex-1 flex-col gap-2'>
                     {/* 有标题就用标题当主行：铃铛里塞整段正文，读者扫不出
                         哪条是哪条。正文退成两行摘要，完整内容去详情看。 */}
-                    {(item as { title?: string }).title?.trim() ? (
+                    {title ? (
                       <div className='flex min-w-0 flex-col gap-1'>
-                        <div className='text-sm font-medium'>
-                          {(item as { title?: string }).title}
-                        </div>
+                        <div className='text-sm font-medium'>{title}</div>
                         <div className='text-muted-foreground line-clamp-2 text-xs'>
                           {item.content || ''}
                         </div>
@@ -316,6 +343,7 @@ function AnnouncementsContent({
     </ScrollArea>
   )
 }
+/* APIDUO:announcement:END */
 
 /**
  * Notification popover with Notice and Announcements tabs
@@ -332,10 +360,22 @@ export function NotificationPopover({
   onMarkAllRead,
   /* APIDUO:announcement:BEGIN */
   onRetry,
+  onMarkAnnouncementRead,
   /* APIDUO:announcement:END */
   className,
 }: NotificationPopoverProps) {
   const { t } = useTranslation()
+  /* APIDUO:announcement:BEGIN */
+  const [selectedAnnouncement, setSelectedAnnouncement] =
+    useState<AnnouncementItem | null>(null)
+  const [detailOpen, setDetailOpen] = useState(false)
+  const handleSelectAnnouncement = (item: AnnouncementItem) => {
+    onMarkAnnouncementRead?.(item)
+    setSelectedAnnouncement(item)
+    setDetailOpen(true)
+    onOpenChange(false)
+  }
+  /* APIDUO:announcement:END */
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
@@ -397,6 +437,7 @@ export function NotificationPopover({
                 announcements={announcements}
                 loading={loading}
                 t={t}
+                onSelect={handleSelectAnnouncement}
               />
             )}
           </TabsContent>
@@ -428,6 +469,13 @@ export function NotificationPopover({
         </div>
         {/* APIDUO:announcement:END */}
       </PopoverContent>
+      {/* APIDUO:announcement:BEGIN */}
+      <AnnouncementDetailModal
+        open={detailOpen}
+        onOpenChange={setDetailOpen}
+        announcement={selectedAnnouncement}
+      />
+      {/* APIDUO:announcement:END */}
     </Popover>
   )
 }

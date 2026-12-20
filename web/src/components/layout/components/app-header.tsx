@@ -144,6 +144,7 @@ export function AppHeader({
               loading={notifications.loading}
               /* APIDUO:announcement:BEGIN */
               onRetry={notifications.retry}
+              onMarkAnnouncementRead={notifications.markAnnouncementAsRead}
               /* APIDUO:announcement:END */
               onMarkAllRead={notifications.markAllAsRead}
             />

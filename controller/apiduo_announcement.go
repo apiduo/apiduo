@@ -1,13 +1,13 @@
 package controller
 
 import (
+	"errors"
 	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,40 +20,109 @@ import (
 // 公告的管理视角 CRUD（APIDUO:announcement）。
 //
 // 管理员看到全部条目，读者 feed 按 [publishDate, expiresAt) 过滤。
-//
-// 为什么开新接口而不让 agent 直接 PUT /api/option：
-// option 接口是整包覆盖，调用方必须先读全量、改数组、再写回，两个并发请求
-// 会互相覆盖。这里按 id 单条写，天然没有这个问题。
 const announcementsOptionKey = "console_setting.announcements"
 
-// 公告是单个 JSON 数组，读改写必须串行。进程内互斥只覆盖单实例；
-// 多实例部署下仍有窗口，但公告是低频人工操作，不值得为它引入分布式锁。
-var announcementsWriteMu sync.Mutex
+// 公告在 options 表里是单个 JSON 数组，任何写入都是一次读-改-写。
+// 所有写入都经 model.MutateOption 在行锁事务内完成，并以数据库当前值为基线，
+// 不读本机 console_setting 缓存 —— 缓存要等同步任务/周期重载才追上其它节点。
+var errStoredAnnouncementsInvalid = errors.New("Stored announcements are not valid JSON")
 
-func readAnnouncements() ([]map[string]any, error) {
-	raw := console_setting.GetConsoleSetting().Announcements
+func parseAnnouncements(raw string) ([]map[string]any, error) {
 	if strings.TrimSpace(raw) == "" {
 		return []map[string]any{}, nil
 	}
 	var list []map[string]any
 	if err := common.UnmarshalJsonStr(raw, &list); err != nil {
-		return nil, err
+		return nil, errStoredAnnouncementsInvalid
+	}
+	if list == nil {
+		return []map[string]any{}, nil
 	}
 	return list, nil
 }
 
-// persistAnnouncements 走与 /api/option 完全相同的校验与落库路径，
-// 因此这轮为 phases / expiresAt / title 加的规则在这里自动生效。
-func persistAnnouncements(list []map[string]any) error {
+// readAnnouncements 读本机缓存，只用于不写入的展示判断（旧 Notice 是否已导入）。
+func readAnnouncements() ([]map[string]any, error) {
+	return parseAnnouncements(console_setting.GetConsoleSetting().Announcements)
+}
+
+// normalizeAnnouncementIDs 给缺 id、非正整数 id 或重复 id 的旧记录分配新 id。
+//
+// 单条接口按 id 定位：两条记录共用一个 id 时，改一条会同时改两条，删一条会
+// 同时删两条。所以每个写路径都在行锁内先做这次规范化，并随本次写入一起落库。
+func normalizeAnnouncementIDs(list []map[string]any) ([]map[string]any, bool) {
+	maxID := 0
+	for _, item := range list {
+		if id := announcementID(item); id > maxID {
+			maxID = id
+		}
+	}
+	kept := make(map[int]bool, len(list))
+	changed := false
+	for i, item := range list {
+		id := announcementID(item)
+		if id > 0 && !kept[id] {
+			kept[id] = true
+			continue
+		}
+		maxID++
+		updated := maps.Clone(item)
+		updated["id"] = maxID
+		list[i] = updated
+		kept[maxID] = true
+		changed = true
+	}
+	return list, changed
+}
+
+// prepareAnnouncementsForWrite 解析数据库当前值并规范化 id，返回可编辑的列表与
+// 校验旧坏字段时的基线（规范化后的当前数据，保证 id 对齐）。
+func prepareAnnouncementsForWrite(current string) ([]map[string]any, string, error) {
+	list, err := parseAnnouncements(current)
+	if err != nil {
+		return nil, "", err
+	}
+	normalized, changed := normalizeAnnouncementIDs(list)
+	if !changed {
+		return normalized, current, nil
+	}
+	encoded, err := common.Marshal(normalized)
+	if err != nil {
+		return nil, "", err
+	}
+	return normalized, string(encoded), nil
+}
+
+// encodeAnnouncements 序列化并走与 /api/option 相同的校验，旧坏字段以 baseline
+// 为豁免基线（baseline 来自同一次行锁读到的数据库值）。
+func encodeAnnouncements(list []map[string]any, baseline string) (string, error) {
 	encoded, err := common.Marshal(list)
 	if err != nil {
-		return err
+		return "", err
 	}
 	value := string(encoded)
-	if err := console_setting.ValidateConsoleSettings(value, "Announcements"); err != nil {
-		return err
+	if err := console_setting.ValidateAnnouncementsAgainstStored(value, baseline); err != nil {
+		return "", err
 	}
-	return model.UpdateOption(announcementsOptionKey, value)
+	return value, nil
+}
+
+// encodeAnnouncementsUnchecked 只序列化不重新校验：用于补 id 这类内部修复，
+// 原数据已通过启动迁移的旧值校验，不该被新写入规则挡住。
+func encodeAnnouncementsUnchecked(list []map[string]any) (string, error) {
+	encoded, err := common.Marshal(list)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func writeAnnouncementMutationError(c *gin.Context, err error) {
+	if errors.Is(err, errStoredAnnouncementsInvalid) {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	common.ApiError(c, err)
 }
 
 // announcementID 读整数 id。JSON 解出来的数字是 float64，
@@ -131,6 +200,17 @@ func dropEmptyOptionalFields(item map[string]any) {
 	}
 }
 
+// 功能更新没有级别、时效窗口与展示位，与编辑器提交的口径一致：
+// 单条写入时把 changelog 上不该存在的字段剥掉，避免公告转更新后残留旧值。
+func dropChangelogOnlyFields(item map[string]any) {
+	if category, _ := item["category"].(string); category != "changelog" {
+		return
+	}
+	for _, key := range []string{"type", "placements", "phases", "expiresAt"} {
+		delete(item, key)
+	}
+}
+
 func announcementText(item map[string]any, key string) string {
 	value, _ := item[key].(string)
 	return strings.TrimSpace(value)
@@ -146,6 +226,11 @@ func announcementRevision(item map[string]any) map[string]any {
 	dropEmptyOptionalFields(revision)
 	if revision["category"] == "announcement" {
 		delete(revision, "category")
+	}
+	if revision["category"] == "changelog" {
+		for _, key := range []string{"type", "placements", "phases", "expiresAt"} {
+			delete(revision, key)
+		}
 	}
 	if revision["type"] == "default" {
 		delete(revision, "type")
@@ -191,10 +276,25 @@ func announcementRevision(item map[string]any) map[string]any {
 }
 
 // ListAnnouncements 返回全部公告，含未到发布时间与已过期的。
+//
+// 读取在行锁事务里进行，顺带把存量旧记录缺 id / 重复 id 补齐并落库，
+// 之后单条写接口按 id 定位才有唯一目标。
 func ListAnnouncements(c *gin.Context) {
-	list, err := readAnnouncements()
+	var list []map[string]any
+	_, err := model.MutateOption(announcementsOptionKey, func(current string) (string, error) {
+		parsed, err := parseAnnouncements(current)
+		if err != nil {
+			return "", err
+		}
+		normalized, changed := normalizeAnnouncementIDs(parsed)
+		list = normalized
+		if !changed {
+			return current, nil
+		}
+		return encodeAnnouncementsUnchecked(normalized)
+	})
 	if err != nil {
-		common.ApiErrorMsg(c, "Stored announcements are not valid JSON")
+		writeAnnouncementMutationError(c, err)
 		return
 	}
 	common.ApiSuccess(c, list)
@@ -208,26 +308,31 @@ func CreateAnnouncement(c *gin.Context) {
 		return
 	}
 	dropEmptyOptionalFields(payload)
+	dropChangelogOnlyFields(payload)
 
-	announcementsWriteMu.Lock()
-	defer announcementsWriteMu.Unlock()
-
-	list, err := readAnnouncements()
+	var created map[string]any
+	_, err := model.MutateOption(announcementsOptionKey, func(current string) (string, error) {
+		list, baseline, err := prepareAnnouncementsForWrite(current)
+		if err != nil {
+			return "", err
+		}
+		// 服务端分配 id：让调用方决定 id 会撞车，也没法保证单调
+		payload["id"] = nextAnnouncementID(list)
+		// 创建即「首次发布」，updatedAt 与 publishDate 不一定相同（可以定时发布），
+		// 但它是已读状态的版本键，必须存在
+		payload["updatedAt"] = time.Now().Format(time.RFC3339Nano)
+		value, err := encodeAnnouncements(append(list, payload), baseline)
+		if err != nil {
+			return "", err
+		}
+		created = payload
+		return value, nil
+	})
 	if err != nil {
-		common.ApiErrorMsg(c, "Stored announcements are not valid JSON")
+		writeAnnouncementMutationError(c, err)
 		return
 	}
-	// 服务端分配 id：让调用方决定 id 会撞车，也没法保证单调
-	payload["id"] = nextAnnouncementID(list)
-	// 创建即「首次发布」，updatedAt 与 publishDate 不一定相同（可以定时发布），
-	// 但它是已读状态的版本键，必须存在
-	payload["updatedAt"] = time.Now().Format(time.RFC3339Nano)
-
-	if err := persistAnnouncements(append(list, payload)); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	common.ApiSuccess(c, payload)
+	common.ApiSuccess(c, created)
 }
 
 // UpdateAnnouncement 按 id 局部更新：只覆盖请求体里出现的字段。
@@ -243,44 +348,60 @@ func UpdateAnnouncement(c *gin.Context) {
 		return
 	}
 
-	announcementsWriteMu.Lock()
-	defer announcementsWriteMu.Unlock()
-
-	list, err := readAnnouncements()
+	var result map[string]any
+	var notFound bool
+	_, err = model.MutateOption(announcementsOptionKey, func(current string) (string, error) {
+		notFound = false
+		list, baseline, err := prepareAnnouncementsForWrite(current)
+		if err != nil {
+			return "", err
+		}
+		index := -1
+		for i, item := range list {
+			if announcementID(item) == id {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			notFound = true
+			if baseline != current {
+				return encodeAnnouncementsUnchecked(list)
+			}
+			return current, nil
+		}
+		previous := list[index]
+		updated := maps.Clone(previous)
+		maps.Copy(updated, patch)
+		dropEmptyOptionalFields(updated)
+		dropChangelogOnlyFields(updated)
+		if reflect.DeepEqual(previous, updated) {
+			result = previous
+			if baseline != current {
+				return encodeAnnouncementsUnchecked(list)
+			}
+			return current, nil
+		}
+		if !reflect.DeepEqual(announcementRevision(previous), announcementRevision(updated)) {
+			updated["updatedAt"] = time.Now().Format(time.RFC3339Nano)
+		}
+		list[index] = updated
+		value, err := encodeAnnouncements(list, baseline)
+		if err != nil {
+			return "", err
+		}
+		result = updated
+		return value, nil
+	})
 	if err != nil {
-		common.ApiErrorMsg(c, "Stored announcements are not valid JSON")
+		writeAnnouncementMutationError(c, err)
 		return
 	}
-	index := -1
-	for i, item := range list {
-		if announcementID(item) == id {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
+	if notFound {
 		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Announcement not found"))
 		return
 	}
-
-	previous := list[index]
-	updated := maps.Clone(previous)
-	maps.Copy(updated, patch)
-	dropEmptyOptionalFields(updated)
-	if reflect.DeepEqual(previous, updated) {
-		common.ApiSuccess(c, previous)
-		return
-	}
-	if !reflect.DeepEqual(announcementRevision(previous), announcementRevision(updated)) {
-		updated["updatedAt"] = time.Now().Format(time.RFC3339Nano)
-	}
-	list[index] = updated
-
-	if err := persistAnnouncements(list); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	common.ApiSuccess(c, list[index])
+	common.ApiSuccess(c, result)
 }
 
 func DeleteAnnouncement(c *gin.Context) {
@@ -290,27 +411,70 @@ func DeleteAnnouncement(c *gin.Context) {
 		return
 	}
 
-	announcementsWriteMu.Lock()
-	defer announcementsWriteMu.Unlock()
-
-	list, err := readAnnouncements()
+	var deleted bool
+	_, err = model.MutateOption(announcementsOptionKey, func(current string) (string, error) {
+		deleted = false
+		list, baseline, err := prepareAnnouncementsForWrite(current)
+		if err != nil {
+			return "", err
+		}
+		remaining := slices.DeleteFunc(list, func(item map[string]any) bool {
+			return announcementID(item) == id
+		})
+		if len(remaining) == len(list) {
+			if baseline != current {
+				return encodeAnnouncementsUnchecked(list)
+			}
+			return current, nil
+		}
+		deleted = true
+		return encodeAnnouncements(remaining, baseline)
+	})
 	if err != nil {
-		common.ApiErrorMsg(c, "Stored announcements are not valid JSON")
+		writeAnnouncementMutationError(c, err)
 		return
 	}
-	remaining := slices.DeleteFunc(list, func(item map[string]any) bool {
-		return announcementID(item) == id
-	})
-	if len(remaining) == len(list) {
+	if !deleted {
 		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Announcement not found"))
 		return
 	}
+	common.ApiSuccess(c, gin.H{"id": id})
+}
 
-	if err := persistAnnouncements(remaining); err != nil {
+// updateAnnouncementsOption 处理 /api/option 对公告 option 的整包写入。
+//
+// 公告是单个 JSON 文档：整包 PUT 是盲写，调用方手里是读取时的快照。所以
+// 必须携带 expected_value（读取时服务端返回的原始串），在行锁事务内与数据库
+// 当前值比对：一致才校验并写入；缺失基线或基线不一致返回 409，由客户端重新
+// 读取后再来。管理端编辑器平时走单条 /api/announcements 接口，不依赖整包写。
+func updateAnnouncementsOption(c *gin.Context, value string, expected *string) {
+	if expected == nil {
+		common.ApiErrorStatus(c, http.StatusConflict,
+			errors.New("Announcements are written through /api/announcements; PUT /api/option requires expected_value"),
+			gin.H{"code": "ANNOUNCEMENT_BASELINE_REQUIRED"})
+		return
+	}
+	_, err := model.MutateOption(announcementsOptionKey, func(current string) (string, error) {
+		if current != *expected {
+			return "", model.ErrOptionWriteConflict
+		}
+		if err := console_setting.ValidateAnnouncementsAgainstStored(value, current); err != nil {
+			return "", err
+		}
+		return value, nil
+	})
+	if errors.Is(err, model.ErrOptionWriteConflict) {
+		common.ApiErrorStatus(c, http.StatusConflict,
+			errors.New("Announcements were changed by another save; reload and try again"),
+			gin.H{"code": "ANNOUNCEMENT_CONFLICT"})
+		return
+	}
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"id": id})
+	recordManageAudit(c, "option.update", map[string]any{"key": announcementsOptionKey})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 }
 
 // ListConsoleAnnouncements 是控制台公告的唯一数据源，需要登录。

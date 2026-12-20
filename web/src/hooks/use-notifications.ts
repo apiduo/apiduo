@@ -6,6 +6,7 @@ import { useConsoleAnnouncements } from '@/hooks/use-console-announcements'
 import { getAnnouncementKey } from '@/lib/announcement-key'
 import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 import { useNotificationStore } from '@/stores/notification-store'
 
 export { getAnnouncementKey }
@@ -21,6 +22,10 @@ export function useNotifications() {
     'notice'
   )
 
+  /* APIDUO:announcement:BEGIN */
+  // 铃铛只对登录用户展示，匿名访问公开页时不再白跑一次 /api/notice。
+  const authenticated = useAuthStore((state) => Boolean(state.auth.user))
+  /* APIDUO:announcement:END */
   // Fetch Notice from API
   const {
     data: noticeResponse,
@@ -32,6 +37,7 @@ export function useNotifications() {
   } = useQuery({
     queryKey: ['notice'],
     /* APIDUO:announcement:BEGIN */
+    enabled: authenticated,
     meta: { errorPage: false, errorToast: false },
     /* APIDUO:announcement:END */
     queryFn: async () => requireServerSuccess(await getNotice()),
@@ -137,8 +143,10 @@ export function useNotifications() {
     }
   }
 
-  // 单条已读：横幅的「我已阅读」走这里
-  const markAnnouncementAsRead = (item: Record<string, unknown>) => {
+  // 单条已读：横幅的「我已阅读」、面板与铃铛点击都走这里
+  const markAnnouncementAsRead = (
+    item: Parameters<typeof getAnnouncementKey>[0]
+  ) => {
     if (item) markAnnouncementsRead([getAnnouncementKey(item)])
   }
 

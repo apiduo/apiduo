@@ -314,6 +314,19 @@ func validateOptionValueWith(key string, value string, checkEpaySign bool) error
 }
 
 func UpdateOption(key string, value string) error {
+	/* APIDUO:announcement:BEGIN */
+	// 公告是单行 JSON 文档：统一转入 MutateOption 的行锁读-改-写，
+	// 任何内部调用方直接 UpdateOption 公告键也不会绕过串行链。
+	if key == "console_setting.announcements" {
+		if err := validateOptionValue(key, value); err != nil {
+			return err
+		}
+		_, err := MutateOption(key, func(string) (string, error) {
+			return value, nil
+		})
+		return err
+	}
+	/* APIDUO:announcement:END */
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
 	}

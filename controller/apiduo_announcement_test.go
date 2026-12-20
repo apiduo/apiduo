@@ -4,7 +4,9 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -30,6 +32,10 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	// :memory: SQLite 的连接各自是一个库，并发测试必须共用同一条连接。
+	sqlDB.SetMaxOpenConns(1)
 	model.DB = db
 
 	previousValue := console_setting.GetConsoleSetting().Announcements
@@ -37,7 +43,11 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 	// UpdateOption 会写 common.OptionMap，测试环境里它是 nil
 	previousOptionMap := common.OptionMap
 	common.OptionMap = map[string]string{}
+	// 审计日志会查用户缓存；没有 Redis 的单测里关掉，避免 nil 客户端解引用。
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
 	t.Cleanup(func() {
+		common.RedisEnabled = previousRedis
 		sqlDB, err := db.DB()
 		if assert.NoError(t, err) {
 			assert.NoError(t, sqlDB.Close())
@@ -57,6 +67,16 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 	engine.PATCH("/api/announcements/:id", UpdateAnnouncement)
 	engine.DELETE("/api/announcements/:id", DeleteAnnouncement)
 	return engine
+}
+
+// seedAnnouncementOption 把存量公告写进 options 表与内存，模拟旧版或其它节点
+// 留下的数据。写路径只认数据库当前值，测试不能只改内存里的 consoleSetting。
+func seedAnnouncementOption(t *testing.T, raw string) {
+	t.Helper()
+	_, err := model.MutateOption(announcementsOptionKey, func(string) (string, error) {
+		return raw, nil
+	})
+	require.NoError(t, err)
 }
 
 func announcementRequest(engine *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
@@ -124,6 +144,39 @@ func TestUpdateAnnouncementDropsEmptyOptionalFields(t *testing.T) {
 	require.Len(t, list, 1)
 	assert.NotContains(t, list[0], "title", "空标题必须被删掉，否则列表的回落逻辑失效")
 	assert.NotContains(t, list[0], "expiresAt", "空失效时间必须被删掉")
+}
+
+func TestAnnouncementChangelogDropsHiddenFields(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+
+	created := announcementResult(t, announcementRequest(engine, http.MethodPost, "/api/announcements", `{
+		"content":"Release","publishDate":"2026-12-20T10:00:00+08:00","type":"warning",
+		"placements":["dashboard"],"phases":[{"at":"2026-12-20T09:00:00+08:00","title":"Prep"}],
+		"expiresAt":"2026-12-30T10:00:00+08:00","category":"announcement"
+	}`), true)
+	converted := announcementResult(t, announcementRequest(engine, http.MethodPatch, "/api/announcements/1",
+		`{"category":"changelog","kind":"fix"}`), true)
+	for _, field := range []string{"type", "placements", "phases", "expiresAt"} {
+		assert.NotContains(t, converted, field, "changelog must not keep %s", field)
+	}
+	assert.Equal(t, "fix", converted["kind"])
+	version := converted["updatedAt"]
+	require.IsType(t, "", version)
+
+	same := announcementResult(t, announcementRequest(engine, http.MethodPatch, "/api/announcements/1",
+		`{"type":"error","placements":["banner"]}`), true)
+	assert.Equal(t, version, same["updatedAt"], "hidden fields cannot revise a changelog")
+	assert.NotContains(t, same, "type")
+	assert.NotContains(t, same, "placements")
+
+	direct := announcementResult(t, announcementRequest(engine, http.MethodPost, "/api/announcements", `{
+		"content":"Direct","publishDate":"2026-12-20T11:00:00+08:00","category":"changelog",
+		"placements":["screen"],"type":"warning","phases":[]
+	}`), true)
+	for _, field := range []string{"type", "placements", "phases"} {
+		assert.NotContains(t, direct, field, "created changelog must drop %s", field)
+	}
+	assert.NotEqual(t, announcementID(created), announcementID(direct))
 }
 
 func TestDeleteAnnouncement(t *testing.T) {
@@ -265,7 +318,7 @@ func announcementResult(t *testing.T, response *httptest.ResponseRecorder, wantS
 func TestAnnouncementVersionTracksEffectiveChanges(t *testing.T) {
 	engine := setupAnnouncementAPI(t)
 	const path = "/api/announcements/1"
-	console_setting.GetConsoleSetting().Announcements = `[{"id":1,"content":"body","publishDate":"2020-01-01T00:00:00Z","updatedAt":"2021-01-01T00:00:00Z","title":" ","phases":[{"at":"2020-01-01T01:00:00Z","title":"a"},{"at":"2020-01-01T02:00:00Z","title":"b"}]}]`
+	seedAnnouncementOption(t, `[{"id":1,"content":"body","publishDate":"2020-01-01T00:00:00Z","updatedAt":"2021-01-01T00:00:00Z","title":" ","phases":[{"at":"2020-01-01T01:00:00Z","title":"a"},{"at":"2020-01-01T02:00:00Z","title":"b"}]}]`)
 	for _, patch := range []string{
 		`{}`,
 		`{"id":999,"updatedAt":"2030-01-01T00:00:00Z"}`,
@@ -304,7 +357,7 @@ func TestAnnouncementLegacyWithoutVersionAndInvalidWrites(t *testing.T) {
 	engine := setupAnnouncementAPI(t)
 	const base = "/api/announcements"
 	const old = `[{"id":1,"content":"body","publishDate":"2020-01-01T00:00:00Z"}]`
-	console_setting.GetConsoleSetting().Announcements = old
+	seedAnnouncementOption(t, old)
 	same := announcementResult(t, announcementRequest(engine, http.MethodPatch, base+"/1", `{"id":1}`), true)
 	assert.NotContains(t, same, "updatedAt")
 	for _, field := range []string{
@@ -382,5 +435,159 @@ func TestAnnouncementNonPositiveIDCannotModifyIdlessRecords(t *testing.T) {
 	for _, method := range []string{http.MethodDelete, http.MethodPatch} {
 		announcementResult(t, announcementRequest(engine, method, "/api/announcements/0", `{"title":"x"}`), false)
 	}
+	assert.Equal(t, original, console_setting.GetConsoleSetting().Announcements)
+}
+
+func TestAnnouncementsWriteUsesLockedDatabaseValue(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	seedAnnouncementOption(t, `[{"id":1,"content":"stored","publishDate":"2020-01-01T00:00:00Z"}]`)
+	// 本机缓存落后（其它实例刚写完，尚未同步到本进程）：写路径应以数据库当前值为准。
+	console_setting.GetConsoleSetting().Announcements = `[]`
+
+	announcementResult(t, announcementRequest(engine, http.MethodPost, "/api/announcements",
+		`{"content":"fresh","publishDate":"2020-01-02T00:00:00Z"}`), true)
+
+	list := decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, "/api/announcements", ""))
+	require.Len(t, list, 2)
+	assert.Equal(t, "stored", list[0]["content"])
+	assert.Equal(t, "fresh", list[1]["content"])
+	assert.Equal(t, 2, announcementID(list[1]))
+}
+
+func TestAnnouncementsConcurrentWritesDoNotLoseUpdates(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	seedAnnouncementOption(t, `[{"id":1,"content":"base","publishDate":"2020-01-01T00:00:00Z"}]`)
+
+	const writers = 8
+	var wg sync.WaitGroup
+	errs := make(chan string, writers)
+	for i := range writers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := `{"content":"concurrent ` + strconv.Itoa(i) + `","publishDate":"2020-01-02T00:00:00Z"}`
+			response := announcementRequest(engine, http.MethodPost, "/api/announcements", body)
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"success":true`) {
+				errs <- response.Body.String()
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for body := range errs {
+		t.Fatalf("concurrent create failed: %s", body)
+	}
+
+	list := decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, "/api/announcements", ""))
+	require.Len(t, list, writers+1)
+	seen := map[int]bool{}
+	for _, item := range list {
+		id := announcementID(item)
+		require.Positive(t, id)
+		assert.False(t, seen[id], "duplicate id %d", id)
+		seen[id] = true
+	}
+	assert.Equal(t, "base", list[0]["content"])
+}
+
+func TestAnnouncementOptionPutRequiresMatchingBaseline(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	engine.PUT("/api/option/", UpdateOption)
+	const original = `[{"id":1,"content":"stored","publishDate":"2020-01-01T00:00:00Z"}]`
+	seedAnnouncementOption(t, original)
+
+	put := func(body string) (*httptest.ResponseRecorder, map[string]any) {
+		response := announcementRequest(engine, http.MethodPut, "/api/option/", body)
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+		return response, payload
+	}
+
+	// 缺基线：拒绝，不能盲写。
+	response, payload := put(`{"key":"console_setting.announcements","value":"[{\"content\":\"blind\",\"publishDate\":\"2020-01-02T00:00:00Z\"}]"}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, false, payload["success"])
+	assert.Equal(t, "ANNOUNCEMENT_BASELINE_REQUIRED", payload["code"])
+	assert.Equal(t, original, console_setting.GetConsoleSetting().Announcements)
+
+	// 基线不一致：409，不覆盖。
+	response, payload = put(`{"key":"console_setting.announcements","expected_value":"[]","value":"[{\"content\":\"stale\",\"publishDate\":\"2020-01-02T00:00:00Z\"}]"}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "ANNOUNCEMENT_CONFLICT", payload["code"])
+	assert.Equal(t, original, console_setting.GetConsoleSetting().Announcements)
+
+	// 基线一致但值非法：走原有校验错误（200 success:false），不落库。
+	response, payload = put(`{"key":"console_setting.announcements","expected_value":` + mustJSONString(t, original) + `,"value":"[{\"content\":\"  \",\"publishDate\":\"2020-01-02T00:00:00Z\"}]"}`)
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Equal(t, false, payload["success"])
+	assert.Equal(t, original, console_setting.GetConsoleSetting().Announcements)
+
+	// 基线一致且合法：写入成功。
+	const updated = `[{"id":1,"content":"updated","publishDate":"2020-01-01T00:00:00Z"}]`
+	response, payload = put(`{"key":"console_setting.announcements","expected_value":` + mustJSONString(t, original) + `,"value":` + mustJSONString(t, updated) + `}`)
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Equal(t, true, payload["success"])
+	assert.Equal(t, updated, console_setting.GetConsoleSetting().Announcements)
+
+	// 同一份旧基线不能二次使用：期间值已被别处改过。
+	response, payload = put(`{"key":"console_setting.announcements","expected_value":` + mustJSONString(t, original) + `,"value":` + mustJSONString(t, original) + `}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, updated, console_setting.GetConsoleSetting().Announcements)
+
+	// 单条写与整包写共享同一条串行链：基线读取后被单条 POST 改动，旧基线失效。
+	list := decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, "/api/announcements", ""))
+	require.Len(t, list, 1)
+	announcementResult(t, announcementRequest(engine, http.MethodPost, "/api/announcements",
+		`{"content":"created meanwhile","publishDate":"2020-01-03T00:00:00Z"}`), true)
+	response, payload = put(`{"key":"console_setting.announcements","expected_value":` + mustJSONString(t, updated) + `,"value":` + mustJSONString(t, updated) + `}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "ANNOUNCEMENT_CONFLICT", payload["code"])
+	assert.Contains(t, console_setting.GetConsoleSetting().Announcements, "created meanwhile")
+}
+
+func TestListAnnouncementsNormalizesLegacyIDs(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	seedAnnouncementOption(t, `[{"content":"no id","publishDate":"2020-01-01T00:00:00Z"},`+
+		`{"id":5,"content":"dup a","publishDate":"2020-01-02T00:00:00Z"},`+
+		`{"id":5,"content":"dup b","publishDate":"2020-01-03T00:00:00Z"}]`)
+
+	list := decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, "/api/announcements", ""))
+	require.Len(t, list, 3)
+	ids := []int{announcementID(list[0]), announcementID(list[1]), announcementID(list[2])}
+	assert.Equal(t, []int{6, 5, 7}, ids)
+	// 规范化结果已落库，后续按新 id 定位不会误伤另一条。
+	assert.Contains(t, console_setting.GetConsoleSetting().Announcements, `"id":6`)
+	assert.Contains(t, console_setting.GetConsoleSetting().Announcements, `"id":7`)
+
+	updated := announcementResult(t, announcementRequest(engine, http.MethodPatch, "/api/announcements/7",
+		`{"title":"renamed"}`), true)
+	assert.Equal(t, "renamed", updated["title"])
+	assert.Equal(t, "dup b", updated["content"])
+
+	deleted := announcementResult(t, announcementRequest(engine, http.MethodDelete, "/api/announcements/6", ""), true)
+	assert.Equal(t, float64(6), deleted["id"])
+	list = decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, "/api/announcements", ""))
+	require.Len(t, list, 2)
+	assert.Equal(t, []int{5, 7}, []int{announcementID(list[0]), announcementID(list[1])})
+}
+
+func mustJSONString(t *testing.T, value string) string {
+	t.Helper()
+	encoded, err := common.Marshal(value)
+	require.NoError(t, err)
+	return string(encoded)
+}
+
+func TestAnnouncementOptionBatchIsRejected(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	engine.PUT("/api/option/batch", UpdateOptionsBatch)
+	const original = `[{"id":1,"content":"stored","publishDate":"2020-01-01T00:00:00Z"}]`
+	seedAnnouncementOption(t, original)
+
+	response := announcementRequest(engine, http.MethodPut, "/api/option/batch",
+		`{"options":{"console_setting.announcements":"[]"}}`)
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), `"success":false`)
+	assert.Contains(t, response.Body.String(), "/api/announcements")
 	assert.Equal(t, original, console_setting.GetConsoleSetting().Announcements)
 }

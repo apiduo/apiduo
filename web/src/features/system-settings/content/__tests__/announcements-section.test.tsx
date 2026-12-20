@@ -10,10 +10,33 @@ import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
 import { updateSystemOption } from '../../api'
+import {
+  createAdminAnnouncement,
+  deleteAdminAnnouncement,
+  listAdminAnnouncements,
+  patchAdminAnnouncement,
+} from '../announcements-admin-api'
 import { AnnouncementsSection } from '../announcements-section'
 
 vi.mock('../../api', () => ({
   updateSystemOption: vi.fn(async () => ({ success: true })),
+}))
+
+vi.mock('../announcements-admin-api', () => ({
+  listAdminAnnouncements: vi.fn(async () => []),
+  createAdminAnnouncement: vi.fn(async (payload: Record<string, unknown>) => ({
+    ...payload,
+    id: 99,
+    updatedAt: '2026-12-20T00:00:00Z',
+  })),
+  patchAdminAnnouncement: vi.fn(
+    async (id: number, payload: Record<string, unknown>) => ({
+      ...payload,
+      id,
+      updatedAt: '2026-12-20T00:00:00Z',
+    })
+  ),
+  deleteAdminAnnouncement: vi.fn(async () => undefined),
 }))
 
 const post = {
@@ -25,15 +48,19 @@ const post = {
 const change = { ...post, category: 'changelog', kind: 'fix' }
 
 function editor(items: object[], client = new QueryClient()) {
-  render(
+  const view = (data: object[]) => (
     <QueryClientProvider client={client}>
-      <AnnouncementsSection enabled data={JSON.stringify(items)} />
+      <AnnouncementsSection enabled data={JSON.stringify(data)} />
     </QueryClientProvider>
   )
-  return userEvent.setup()
+  const result = render(view(items))
+  return {
+    user: userEvent.setup(),
+    rerender: (next: object[]) => result.rerender(view(next)),
+  }
 }
 
-test('publishing invalidates feed, archive and import state only after saving', async () => {
+test('publishing writes one announcement through the single-item API and invalidates readers only after saving', async () => {
   const client = new QueryClient()
   const keys = [
     'console-announcements',
@@ -54,10 +81,29 @@ test('publishing invalidates feed, archive and import state only after saving', 
     expect(client.getQueryState([key])?.isInvalidated).toBe(false)
   }
   fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(patchAdminAnnouncement).toHaveBeenCalledOnce())
   await waitFor(() => expect(button('Save Settings')).toBeDisabled())
+  expect(vi.mocked(patchAdminAnnouncement).mock.calls[0][0]).toBe(1)
+  expect(updateSystemOption).not.toHaveBeenCalled()
   for (const key of keys) {
     expect(client.getQueryState([key])?.isInvalidated).toBe(true)
   }
+})
+
+test('deleting only issues a delete for the removed row and leaves other rows untouched', async () => {
+  editor([post, { ...post, id: 2, content: 'Second' }])
+  const second = screen.getByRole('row', { name: /Second/ })
+  fireEvent.click(within(second).getByRole('button', { name: 'Open menu' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+  const confirm = await screen.findByRole('alertdialog')
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(button('Save Settings')).toBeEnabled())
+  fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(deleteAdminAnnouncement).toHaveBeenCalledWith(2))
+  await waitFor(() => expect(button('Save Settings')).toBeDisabled())
+  expect(patchAdminAnnouncement).not.toHaveBeenCalled()
+  expect(createAdminAnnouncement).not.toHaveBeenCalled()
+  expect(updateSystemOption).not.toHaveBeenCalled()
 })
 
 test('editing an idless legacy row cannot overwrite another row with the same positional id', async () => {
@@ -72,11 +118,15 @@ test('editing an idless legacy row cannot overwrite another row with the same po
   expect(screen.getByText('First')).toBeVisible()
   fireEvent.click(button('Save Settings'))
   await waitFor(() => expect(updateSystemOption).toHaveBeenCalledOnce())
-  const rows = JSON.parse(
-    String(vi.mocked(updateSystemOption).mock.calls[0][0].value)
-  )
+  const payload = vi.mocked(updateSystemOption).mock.calls[0][0]
+  const rows = JSON.parse(String(payload.value))
   expect(rows[1]).toEqual(post)
   expect(rows[0].id).not.toBe(post.id)
+  // 整包回退必须带读取时的原始值作为并发基线，服务端锁内比对后才覆盖。
+  expect(payload.expected_value).toBe(
+    JSON.stringify([{ content: 'Legacy', publishDate: post.publishDate }, post])
+  )
+  expect(patchAdminAnnouncement).not.toHaveBeenCalled()
 })
 
 function button(name: string) {
@@ -87,18 +137,35 @@ async function submit(name = 'Update') {
   fireEvent.click(button(name))
   await waitFor(() => expect(button('Save Settings')).toBeEnabled())
   fireEvent.click(button('Save Settings'))
-  await waitFor(() => expect(updateSystemOption).toHaveBeenCalledOnce())
-  const request = vi.mocked(updateSystemOption).mock.calls[0][0]
-  expect(request.key).toBe('console_setting.announcements')
-  return JSON.parse(String(request.value))[0]
+  const action =
+    name === 'Add' ? createAdminAnnouncement : patchAdminAnnouncement
+  await waitFor(() => expect(action).toHaveBeenCalledOnce())
+  await waitFor(() => expect(listAdminAnnouncements).toHaveBeenCalledOnce())
+  await waitFor(() => expect(button('Save Settings')).toBeDisabled())
+  if (name === 'Add') {
+    return vi.mocked(createAdminAnnouncement).mock.calls[0][0] as Record<
+      string,
+      unknown
+    >
+  }
+  return vi.mocked(patchAdminAnnouncement).mock.calls[0][1] as Record<
+    string,
+    unknown
+  >
 }
 
-test('editing a changelog without type retains kind and version after switching categories twice', async () => {
+test('editing a changelog without visible changes sends no mutation and retains its label', async () => {
   editor([change])
   fireEvent.click(button('Edit'))
   fireEvent.click(button('Announcement'))
   fireEvent.click(button('Feature update'))
-  expect(await submit()).toEqual(change)
+  fireEvent.click(button('Update'))
+  await waitFor(() => expect(button('Save Settings')).toBeEnabled())
+  fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(listAdminAnnouncements).toHaveBeenCalledOnce())
+  expect(patchAdminAnnouncement).not.toHaveBeenCalled()
+  expect(createAdminAnnouncement).not.toHaveBeenCalled()
+  expect(updateSystemOption).not.toHaveBeenCalled()
 })
 
 test('type badges show the kind or a feature update fallback for an untagged changelog', () => {
@@ -108,13 +175,13 @@ test('type badges show the kind or a feature update fallback for an untagged cha
 })
 
 test('an editor can remove a changelog label and publish a new version', async () => {
-  const user = editor([change])
+  const { user } = editor([change])
   fireEvent.click(button('Edit'))
   await user.click(screen.getByRole('combobox'))
   await user.click(await screen.findByRole('option', { name: 'No label' }))
   const item = await submit()
-  expect(item).not.toHaveProperty('kind')
-  expect(item.updatedAt).not.toBe(post.updatedAt)
+  expect(item.kind).toBe('')
+  expect(item).not.toHaveProperty('updatedAt')
 })
 
 test('converting a changelog to an announcement supplies default type and clears kind', async () => {
@@ -127,8 +194,18 @@ test('converting a changelog to an announcement supplies default type and clears
     category: 'announcement',
     placements: ['dashboard', 'popover'],
   })
-  expect(item).not.toHaveProperty('kind')
-  expect(item.updatedAt).not.toBe(post.updatedAt)
+  expect(item.kind).toBe('')
+})
+
+test('converting an announcement to a changelog omits hidden fields', async () => {
+  editor([{ ...post, type: 'warning', placements: ['dashboard'] }])
+  fireEvent.click(button('Edit'))
+  fireEvent.click(button('Feature update'))
+  const item = await submit()
+  expect(item).toMatchObject({ category: 'changelog', kind: '' })
+  for (const key of ['type', 'placements', 'phases', 'expiresAt']) {
+    expect(item).not.toHaveProperty(key)
+  }
 })
 
 test('a hidden incomplete phase and empty placements cannot block creating a changelog', async () => {
@@ -175,11 +252,11 @@ test('editing only extra notes revises a default announcement', async () => {
   })
   const item = await submit()
   expect(item.extra).toBe('More')
-  expect(item.updatedAt).not.toBe(post.updatedAt)
+  expect(item).not.toHaveProperty('updatedAt')
 })
 
 test('single deletion removes selected id and partial selection can be toggled all and none', async () => {
-  const user = editor([post, { ...post, id: 2, content: 'Second' }])
+  const { user } = editor([post, { ...post, id: 2, content: 'Second' }])
   const [all, first] = screen.getAllByRole('checkbox')
   await user.click(first)
   expect(all).toBePartiallyChecked()
@@ -208,8 +285,8 @@ test('a legacy non-string optional field cannot crash the list or prevent correc
     content: 'First',
     type: 'default',
     extra: 'Repaired',
+    title: '',
   })
-  expect(item).not.toHaveProperty('title')
 })
 
 test('the labelled announcement switch refreshes status and preserves an unsaved edit', async () => {
@@ -230,8 +307,22 @@ test('the labelled announcement switch refreshes status and preserves an unsaved
   expect(button('Save Settings')).toBeEnabled()
 })
 
-test('failed publication preserves the draft and permits retry', async () => {
-  vi.mocked(updateSystemOption).mockRejectedValueOnce(new Error('offline'))
+test('an external refresh cannot overwrite an unsaved draft', async () => {
+  const { rerender } = editor([post])
+  fireEvent.click(button('Edit'))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Content' }), {
+    target: { value: 'Pending draft' },
+  })
+  fireEvent.click(button('Update'))
+  await screen.findByText('Pending draft')
+  rerender([{ ...post, content: 'Changed elsewhere' }])
+  expect(screen.getByText('Pending draft')).toBeVisible()
+  expect(screen.queryByText('Changed elsewhere')).toBeNull()
+  expect(button('Save Settings')).toBeEnabled()
+})
+
+test('failed publication preserves the draft and retries only the unfinished write', async () => {
+  vi.mocked(patchAdminAnnouncement).mockRejectedValueOnce(new Error('offline'))
   editor([post])
   fireEvent.click(button('Edit'))
   fireEvent.change(screen.getByRole('textbox', { name: 'Content' }), {
@@ -240,10 +331,10 @@ test('failed publication preserves the draft and permits retry', async () => {
   fireEvent.click(button('Update'))
   await screen.findByText('Unsaved')
   fireEvent.click(button('Save Settings'))
-  await waitFor(() => expect(updateSystemOption).toHaveBeenCalledOnce())
+  await waitFor(() => expect(patchAdminAnnouncement).toHaveBeenCalledOnce())
   await waitFor(() => expect(button('Save Settings')).toBeEnabled())
   expect(screen.getByText('Unsaved')).toBeVisible()
   fireEvent.click(button('Save Settings'))
-  await waitFor(() => expect(updateSystemOption).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(patchAdminAnnouncement).toHaveBeenCalledTimes(2))
   await waitFor(() => expect(button('Save Settings')).toBeDisabled())
 })

@@ -27,7 +27,7 @@
 ### 已读与确认
 
 - 打开铃铛或切换标签页不置读。「全部标为已读」只清除铃铛列表中的公告和旧 Notice。
-- 点击面板条目或「我已阅读」会确认该版本。多个出口共用已读状态，已读后仍可在面板和铃铛列表查阅。
+- 点击铃铛或面板条目会打开详情弹窗并确认该版本；「我已阅读」同理。多个出口共用已读状态，已读后仍可在面板和铃铛列表查阅。
 - 弹窗的关闭按钮、Esc 和「查看详情」只跳过当前版本，不确认。每个标签页用 `sessionStorage`
   记录本次已弹过的版本，下一条未确认的紧急公告仍会弹出。
 - 已读状态保存在浏览器 `localStorage`，没有服务端确认表，也没有 `require_ack` 字段。
@@ -126,8 +126,14 @@ POST 创建、PATCH 实质变更时由服务端打戳，时间可包含小数秒
 这个 key 变了，读者会重新看到它一次。没有这个字段的存量公告按 `id` 记，
 所以升级当天不会出现「所有公告集体重新变未读」。
 
-控制台编辑器在保存时自己打戳（它走 `/api/option` 全量覆盖，不经过 PATCH），
-规则是**内容真的变了才换版本** —— 打开看一眼再点保存不会打扰任何人。
+控制台编辑器按差异调用单条接口（新增 POST、修改 PATCH、删除 DELETE），
+版本同样由服务端按上述规则打戳；只有涉及缺少 id 的旧记录被修改或删除时才回退
+`/api/option` 整包保存（带读取时的原始值作为 `expected_value` 基线）。打开看一眼
+再点保存不会打扰任何人，未保存的草稿也不会被外部刷新覆盖。
+
+存量旧记录可能缺少 id 或重复使用同一个 id。管理列表读取与每一次写入都会在行锁内
+把缺 id / 非正整数 / 重复的条目分配为 `max(id)+1` 并随数据落库，单条接口按 id 定位
+时不会出现「改一条同时改两条」。
 
 RSS 的 `guid` 也使用版本键，缺少版本时回落到发布时间，详见读者接口。
 
@@ -266,8 +272,9 @@ curl -X POST https://your-host/api/announcements \
 `kind` 三种取值：`feature`（新增）、`improvement`（优化）、`fix`（修复）。
 可省略，省略后横幅里不显示类型标签 —— 不会默认成「新增」。
 
-编辑器保存功能更新时会去掉 `type`、`expiresAt`、`phases` 和 `placements`。
-单条 API 不会自动去掉这些已知字段，建议省略。若提供 `expiresAt`，控制台仍按有效期过滤。
+`category=changelog` 的条目没有级别、时效窗口、阶段与展示位：编辑器和单条 API
+（POST/PATCH）都会剥掉 `type`、`expiresAt`、`phases`、`placements`，这些字段不参与
+版本比较。整包保存的旧数据如果残留这些字段，读者接口仍按原有规则忽略。
 发布 7 天内的更新在横幅里带 `NEW` 标记。
 
 ### 改一条（只传要改的）
@@ -319,5 +326,33 @@ curl -X DELETE https://your-host/api/announcements/6 \
 管理后台「系统设置 → 内容 → 公告」读写的是同一个 `console_setting.announcements`
 JSON 数组。agent 建的公告在后台可以直接编辑，反之亦然。
 
-后台保存走 `/api/option` 整包覆盖。单条管理接口和导入操作共用进程内互斥锁，
-不能防止来自其他实例或后台整包保存的覆盖。避免同时编辑，保存后重新读取管理列表核对。
+后台编辑器正常保存走单条接口（按 id 写），与 agent 使用同一套校验与版本规则，
+并把未保存草稿与外部刷新隔离开；只有修改或删除缺少 id 的旧记录时才回退
+`/api/option` 整包覆盖。
+
+### 并发写入
+
+公告在 `options` 表里是单个 JSON 文档，所有写入都是读-改-写，因此统一由
+`model.MutateOption` 在**一个事务**里串行：
+
+1. 事务内用 `SELECT ... FOR UPDATE` 锁住 `console_setting.announcements` 这一行；
+   其它实例的写者在这里排队（SQLite 没有 `FOR UPDATE`，由进程内互斥兜底）。
+2. 锁内读取数据库当前原始值作为基线；不使用本机 `OptionMap`/`console_setting`
+   缓存拼装新值 —— 该缓存要等同步任务或周期重载才追上其它节点。
+3. 校验、`UPDATE` 与 `options` 同步任务同事务提交；提交成功后才刷新本机缓存。
+
+单条 `POST`/`PATCH`/`DELETE`、旧 Notice 导入与编辑器整包回退都走这同一条串行链。
+
+`PUT /api/option/` 对 `console_setting.announcements` 额外要求请求带
+`expected_value`（读取时服务端返回的原始串，按字符串精确比较）：
+
+```json
+{"key": "console_setting.announcements", "expected_value": "[...]", "value": "[...]"}
+```
+
+- 缺少 `expected_value`：HTTP 409，`code=ANNOUNCEMENT_BASELINE_REQUIRED`，不写入。
+- 锁内比对与数据库当前值不一致（期间被单条接口或另一实例改过）：HTTP 409，
+  `code=ANNOUNCEMENT_CONFLICT`，不覆盖，由客户端重新读取后再试。
+- 一致才校验并覆盖；校验失败仍是业务错误（HTTP 200 + `success:false`）。
+
+非公告 option 不受该字段影响。

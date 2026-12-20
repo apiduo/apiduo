@@ -19,29 +19,41 @@ export function editableAnnouncement(item: Announcement): Announcement {
     extra: typeof item.extra === 'string' ? item.extra : undefined,
     expiresAt: typeof item.expiresAt === 'string' ? item.expiresAt : undefined,
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
-    phases: item.phases?.map((phase) => ({
-      ...phase,
-      desc: typeof phase.desc === 'string' ? phase.desc : undefined,
-    })),
+    phases: Array.isArray(item.phases)
+      ? item.phases
+          .filter((phase) => phase && typeof phase === 'object')
+          .map((phase) => ({
+            ...phase,
+            desc: typeof phase.desc === 'string' ? phase.desc : undefined,
+          }))
+      : undefined,
   }
 }
 
 function normalized(item: AnnouncementItem) {
+  const placements = Array.isArray(item.placements)
+    ? item.placements
+    : DEFAULT_PLACEMENTS
+  const phases = Array.isArray(item.phases) ? item.phases : []
   return {
-    title: item.title?.trim() || '',
-    content: item.content,
-    publishDate: item.publishDate,
-    expiresAt: item.expiresAt || '',
-    extra: item.extra?.trim() || '',
-    category: item.category || 'announcement',
-    type: item.type ?? 'default',
-    kind: item.kind || '',
-    placements: [...new Set(item.placements ?? DEFAULT_PLACEMENTS)].sort(),
-    phases: (item.phases ?? [])
+    title: typeof item.title === 'string' ? item.title.trim() : '',
+    content: typeof item.content === 'string' ? item.content : '',
+    publishDate: typeof item.publishDate === 'string' ? item.publishDate : '',
+    expiresAt: typeof item.expiresAt === 'string' ? item.expiresAt : '',
+    extra: typeof item.extra === 'string' ? item.extra.trim() : '',
+    category:
+      typeof item.category === 'string' && item.category
+        ? item.category
+        : 'announcement',
+    type: typeof item.type === 'string' ? item.type : 'default',
+    kind: typeof item.kind === 'string' ? item.kind : '',
+    placements: [...new Set(placements)].sort(),
+    phases: phases
+      .filter((phase) => phase && typeof phase === 'object')
       .map((phase) => ({
-        at: phase.at,
-        title: phase.title.trim(),
-        desc: phase.desc?.trim() || '',
+        at: typeof phase.at === 'string' ? phase.at : '',
+        title: typeof phase.title === 'string' ? phase.title.trim() : '',
+        desc: typeof phase.desc === 'string' ? phase.desc.trim() : '',
       }))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
   }

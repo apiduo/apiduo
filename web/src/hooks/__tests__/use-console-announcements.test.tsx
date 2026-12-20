@@ -19,13 +19,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { AnnouncementsPanel } from '@/features/dashboard/components/overview/announcements-panel'
 import { useConsoleAnnouncements } from '@/hooks/use-console-announcements'
 import { useNotifications, getAnnouncementKey } from '@/hooks/use-notifications'
-import { getConsoleAnnouncements } from '@/lib/api'
+import { getConsoleAnnouncements, getNotice } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import { useNotificationStore } from '@/stores/notification-store'
 
 vi.mock('@/lib/api', () => ({
   getConsoleAnnouncements: vi.fn(),
-  getNotice: async () => ({ success: true, data: ' Legacy ' }),
+  getNotice: vi.fn(async () => ({ success: true, data: ' Legacy ' })),
 }))
 
 const site = vi.hoisted(() => ({
@@ -37,6 +37,7 @@ const site = vi.hoisted(() => ({
 vi.mock('@/hooks/use-status', () => ({ useStatus: () => site }))
 
 const mockGetConsoleAnnouncements = vi.mocked(getConsoleAnnouncements)
+const mockGetNotice = vi.mocked(getNotice)
 
 function Output() {
   const { announcements, changelogs, loading } = useConsoleAnnouncements()
@@ -301,4 +302,30 @@ test('panel keeps its archive action while loading, after failure and on empty r
     'href',
     '/announcements'
   )
+})
+
+test('anonymous visitors do not request the login-only notice payload', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  renderReactHook(useNotifications, { wrapper })
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(mockGetNotice).not.toHaveBeenCalled()
+})
+
+test('signed-in readers still request the legacy notice payload', async () => {
+  signIn()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  renderReactHook(useNotifications, { wrapper })
+  await waitFor(() => expect(mockGetNotice).toHaveBeenCalledTimes(1))
 })

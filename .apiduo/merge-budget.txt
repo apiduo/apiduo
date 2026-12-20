@@ -907,23 +907,26 @@ blocks	1557
 added	19902
 deleted	7285
 
-# 2026-12-20 公告编辑器单条保存 + 公告写入多实例串行化（相对上一条包含两块未提交改动）：
+# 2026-12-20 公告编辑器单条保存 + 公告写入多实例串行化：
 # 1) 编辑器按差异调用单条 API（POST/PATCH/DELETE，缺 id 旧记录回退整包并携带基线），
 #    后端 changelog 剥离隐藏字段，铃铛条目点击确认并开详情，匿名公开页不请求 Notice；
 # 2) 所有公告写入改走 model.MutateOption 事务 + SELECT FOR UPDATE 行锁，锁内读数据库
 #    当前值再校验/写入；/api/option 公告键强制 expected_value 基线（缺失/不一致 409），
 #    批量 option 接口拒绝公告键，model.UpdateOption 公告键转入 MutateOption；管理列表与
 #    写路径为缺 id / 重复 id 旧记录分配新 id 并落库。
-# 相对上一条 +0 files / +12 blocks / +200 added / +28 deleted（其中 2 added 为并行 coding-plan
-# 未提交改动：model/main.go、model/task_cas_test.go；公告自身为 +198 added）。
+# 相对上一条 +0 files / +12 blocks / +198 added / +28 deleted（仅公告自身实测，
+# 并行 coding-plan 的合并面见下方独立条目）。
 files	401
 blocks	1569
-added	20102
+added	20100
 deleted	7313
 
-# 2026-12-20 Coding Plan B2-2/B2-3：在 model/subscription.go 的 APIDUO:coding-plan 标记块
-# 新增 coding_reset_pending 与 coding_gate_recovery 两列；相对上一条 +0 files / +0 blocks /
-# +2 added / +0 deleted（当前实测合计含上方公告并行条目）。
+# 2026-12-20 Coding Plan B2-1/B2-2/B2-3 合并面上游文件部分：
+# - B2-1 Gate 校验表：model/main.go 登记 CodingPlanGateCheck（+1），model/task_cas_test.go
+#   迁移清单补该模型并在 truncateTables 清理 coding_plan_gate_checks（+1）；
+# - B2-2/B2-3 订阅列：model/subscription.go 的 APIDUO:coding-plan 标记块新增
+#   coding_reset_pending 与 coding_gate_recovery 两列（+2）。
+# 相对上一条 +0 files / +0 blocks / +4 added / +0 deleted（其余改动在自有新文件，不计入上游合并面）。
 files	401
 blocks	1569
 added	20104

@@ -304,6 +304,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                   announcements={notifications.announcements}
                   loading={notifications.loading}
                   onRetry={notifications.retry}
+                  onMarkAnnouncementRead={notifications.markAnnouncementAsRead}
                   onMarkAllRead={notifications.markAllAsRead}
                 />
               )}

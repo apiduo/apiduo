@@ -64,6 +64,12 @@ func UpdateOptionsBatch(c *gin.Context) {
 			common.ApiErrorMsg(c, "Compliance confirmation fields cannot be changed through this API")
 			return
 		}
+		// 公告是单行 JSON 文档：批量写没有 expected_value 基线与行锁，
+		// 会绕过单条接口的串行链，必须拒绝并指向 /api/announcements。
+		if key == announcementsOptionKey {
+			common.ApiErrorMsg(c, "Announcements are written through /api/announcements")
+			return
+		}
 		// 不认识就拒。此前这里对任何键名都回 200 并落库 ——
 		// 改代码时手滑拼错一个键名，界面和接口都显示「保存成功、已生效」，
 		// 实际什么都没发生，而垃圾键会一直留在 options 表里。
