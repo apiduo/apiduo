@@ -127,6 +127,22 @@ func assertCodingGateError(t *testing.T, err error, wantCode string, wantStatus 
 	assert.Equal(t, semantics.RetryAfterSeconds, gateErr.RetryAfter, "Retry-After 秒数必须与错误语义表一致")
 }
 
+func TestPreConsumeCodingPlanPersonalReset(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, plan *SubscriptionPlan) {
+		plan.QuotaResetPeriod = SubscriptionResetDaily
+		s.StartTime -= 2 * 86400
+		s.NextResetTime = s.StartTime + 86400
+		s.AmountUsed = s.AmountTotal
+	})
+	result, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "personal-reset", 10))
+	require.NoError(t, err)
+	assert.Zero(t, result.AmountUsedBefore)
+	assert.EqualValues(t, 10, result.AmountUsedAfter)
+	var sub UserSubscription
+	require.NoError(t, DB.First(&sub, fx.sub.Id).Error)
+	assert.Greater(t, sub.NextResetTime, GetDBTimestamp())
+}
+
 func TestPreConsumeCodingPlanReservesConcurrencyWindowsAndMonthlyQuota(t *testing.T) {
 	fx := seedCodingAdmissionFixture(t, nil)
 
@@ -431,23 +447,98 @@ func TestPreConsumeCodingPlanDuplicateRequestRestoresWindowTTL(t *testing.T) {
 	})
 	require.NoError(t, reserveCodingPlanWindows(fx.sub.Id, "req-dup-ttl", 10, 100, 300, 0, 0))
 	ctx := common.RDB.Context()
-	for _, key := range codingPlanWindowKeys(fx.sub.Id) {
+	for _, key := range codingPlanWindowAllKeys(fx.sub.Id) {
 		require.NoError(t, common.RDB.Persist(ctx, key).Err())
 		ttl, err := common.RDB.TTL(ctx, key).Result()
 		require.NoError(t, err)
 		assert.Equal(t, time.Duration(-1), ttl)
 	}
 	require.NoError(t, reserveCodingPlanWindows(fx.sub.Id, "req-dup-ttl", 10, 100, 300, 0, 0))
-	for i, key := range codingPlanWindowKeys(fx.sub.Id) {
+	for i, key := range codingPlanWindowAllKeys(fx.sub.Id) {
 		ttl, err := common.RDB.TTL(ctx, key).Result()
 		require.NoError(t, err)
 		require.Greater(t, ttl, time.Duration(0))
-		if i < 2 {
+		if i < 2 || i == 4 {
 			assert.InDelta(t, (10 * time.Hour).Seconds(), ttl.Seconds(), 30)
 		} else {
 			assert.InDelta(t, (14 * 24 * time.Hour).Seconds(), ttl.Seconds(), 30)
 		}
 	}
+}
+
+func TestCodingPlanGateWindowCounterLifetime(t *testing.T) {
+	server := useCodingAdmissionMiniRedis(t)
+	ctx, client := t.Context(), common.RDB
+	const sid = 71
+	keys := codingPlanWindowAllKeys(sid)
+	check := func(want int64, maxTTL time.Duration) {
+		t.Helper()
+		for i := range 2 {
+			got, err := client.Get(ctx, keys[4+i]).Int64()
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			ttl, err := client.PTTL(ctx, keys[4+i]).Result()
+			require.NoError(t, err)
+			assert.Positive(t, ttl)
+			assert.LessOrEqual(t, ttl, maxTTL)
+			if want > 0 {
+				for _, key := range keys[i*2 : i*2+2] {
+					bodyTTL, err := client.PTTL(ctx, key).Result()
+					require.NoError(t, err)
+					assert.Positive(t, bodyTTL)
+					assert.InDelta(t, bodyTTL.Milliseconds(), ttl.Milliseconds(), 100)
+				}
+			}
+		}
+	}
+	require.NoError(t, reserveCodingPlanWindows(sid, "live", 9, 10, 20, 60, 600))
+	check(9, 20*time.Minute)
+	if server != nil {
+		// SCRIPT FLUSH affects every logical DB, so only flush the private test server.
+		require.NoError(t, client.ScriptFlush(ctx).Err())
+	}
+	for _, key := range keys {
+		require.NoError(t, client.PExpire(ctx, key, 30*time.Second).Err())
+	}
+	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
+	assertCodingGateError(t, reserveCodingPlanWindows(sid, "short", 2, 10, 20, 60, 600), codingplan.Code5hWindowExhausted, 429)
+	check(9, 30*time.Second)
+	assertCodingGateError(t, reserveCodingPlanWindows(sid, "long", 2, 20, 10, 60, 600), codingplan.CodeWeekWindowExhausted, 429)
+	check(9, 30*time.Second)
+	require.NoError(t, client.Persist(ctx, keys[4]).Err())
+	require.NoError(t, client.Del(ctx, keys[5]).Err())
+	assertCodingGateError(t, adjustCodingPlanWindowsChecked(sid, "live", 2, 60000, 600000, 10, 20), codingplan.Code5hWindowExhausted, 429)
+	check(9, 30*time.Second)
+	assertCodingGateError(t, adjustCodingPlanWindowsChecked(sid, "live", 2, 60000, 600000, 20, 10), codingplan.CodeWeekWindowExhausted, 429)
+	check(9, 30*time.Second)
+	require.NoError(t, adjustCodingPlanWindowsChecked(sid, "live", 1, 60000, 600000, 10, 20))
+	check(10, 30*time.Second)
+	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
+	require.NoError(t, codingPlanAdjustWindowsScript.Run(ctx, client, append(keys, codingPlanGateHoldKey(sid)), "live", 8, 60000, 600000).Err())
+	check(8, 30*time.Second)
+	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
+	require.NoError(t, releaseCodingPlanGateState(sid, 0, "live"))
+	check(0, time.Minute)
+	require.NoError(t, reserveCodingPlanWindows(sid, "expiring", 9, 10, 20, 60, 600))
+	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
+	require.NoError(t, reserveCodingPlanWindows(sid, "expiring", 9, 10, 20, 60, 600))
+	check(9, 20*time.Minute)
+	if server != nil {
+		server.FastForward(21 * time.Minute)
+	} else {
+		for _, key := range keys[:4] {
+			require.NoError(t, client.PExpire(ctx, key, 250*time.Millisecond).Err())
+		}
+		assertCodingGateError(t, reserveCodingPlanWindows(sid, "rejected", 2, 10, 20, 60, 600), codingplan.Code5hWindowExhausted, 429)
+		check(9, 250*time.Millisecond)
+	}
+	require.Eventually(t, func() bool {
+		count, err := client.Exists(ctx, keys...).Result()
+		return err == nil && count == 0
+	}, time.Second, 10*time.Millisecond)
+	usage, err := GetCodingPlanGateUsage(sid, 60, 600)
+	require.NoError(t, err)
+	assert.Zero(t, usage)
 }
 
 func TestAdjustCodingPlanWindowUsageExtendsReservationAndWindows(t *testing.T) {

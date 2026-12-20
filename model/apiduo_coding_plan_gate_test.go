@@ -155,6 +155,44 @@ func assertCodingGateWindows(t *testing.T, sid int, want map[string]string) {
 	}
 }
 
+func TestCodingPlanGateHoldDefersReleases(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingTeamSeats, s.CodingSeatConcurrencyLimit = 2, 2
+	}).sub
+	seat, req := codingGateSeat(t, sub, "settling", 2)
+	_, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	req.RequestId = "refunding"
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	owner, err := holdCodingPlanGate(sub.Id)
+	require.NoError(t, err)
+	require.NoError(t, SettleCodingPlanReservation("settling", 0))
+	require.NoError(t, RefundCodingPlanSubscription("refunding"))
+	keys := []string{"settle_release:settling", "release:refunding"}
+	require.ErrorContains(t, ApplyCodingPlanGateCompensations(keys), "REBUILDING")
+	var pending []CodingPlanGateCompensation
+	require.NoError(t, DB.Where("resolved_at = 0").Find(&pending).Error)
+	require.Len(t, pending, 2)
+	for _, event := range pending {
+		assert.Contains(t, event.LastError, "REBUILDING")
+		assert.Equal(t, 2, event.Attempts)
+	}
+	for _, key := range codingPlanConcurrencyKeys(sub.Id, seat.Id) {
+		assert.ElementsMatch(t, []string{"settling", "refunding"}, common.RDB.ZRange(t.Context(), key, 0, -1).Val())
+	}
+	assertCodingGateWindows(t, sub.Id, map[string]string{"settling": "5", "refunding": "5"})
+	unholdCodingPlanGate(sub.Id, owner)
+	require.NoError(t, ApplyCodingPlanGateCompensations(keys))
+	for _, key := range codingPlanConcurrencyKeys(sub.Id, seat.Id) {
+		assert.Zero(t, common.RDB.ZCard(t.Context(), key).Val())
+	}
+	assertCodingGateWindows(t, sub.Id, map[string]string{"settling": "5"})
+	var resolved int64
+	require.NoError(t, DB.Model(&CodingPlanGateCompensation{}).Where("resolved_at > 0 AND event_key IN ?", keys).Count(&resolved).Error)
+	assert.EqualValues(t, 2, resolved)
+}
+
 func TestCodingPlanGateRecoveryMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -731,14 +769,20 @@ func TestCodingPlanGateEnsureCommittedMembers(t *testing.T) {
 	require.NoError(t, client.Del(ctx, keys...).Err())
 	owner, err := holdCodingPlanGate(sub.Id)
 	require.NoError(t, err)
-	reply, err := client.Eval(ctx, codingGateEnsureMemberScript, append(keys, codingPlanGateHoldKey(sub.Id))).Text()
+	reply, err := codingGateEnsureMemberScript.Run(ctx, client, append(keys, codingPlanGateHoldKey(sub.Id))).Text()
 	require.NoError(t, err)
 	assert.Equal(t, "RETRY", reply)
 	assert.Zero(t, client.Exists(ctx, keys...).Val())
 	unholdCodingPlanGate(sub.Id, owner)
-	for range 2 {
+	for attempt := range 3 {
+		if attempt == 2 {
+			require.NoError(t, client.Del(ctx, keys[4:6]...).Err())
+		}
 		ensureCodingPlanAdmissionMembers(&sub, r.ReservedAt, req, lease)
 		assertCodingGateWindows(t, sub.Id, map[string]string{req.RequestId: "5"})
+		for _, key := range keys[:6] {
+			assert.Positive(t, client.PTTL(ctx, key).Val())
+		}
 		for _, key := range leases {
 			assert.Equal(t, []string{req.RequestId}, client.ZRange(ctx, key, 0, -1).Val())
 			assert.Positive(t, client.PTTL(ctx, key).Val())

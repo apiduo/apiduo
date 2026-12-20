@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -296,6 +297,7 @@ type CodingPlanCurrentView struct {
 	CodingSeatConcurrencyLimit int      `json:"coding_seat_concurrency_limit"`
 	CodingRPMLimit             int      `json:"coding_rpm_limit"`
 	CodingVersion              string   `json:"coding_version"`
+	GateAvailable              bool     `json:"gate_available"`
 	// 窗口已用字段沿用历史命名：window_5h_used = 短窗已用，window_week_used = 长窗已用。
 	Window5hUsed   int64 `json:"window_5h_used"`
 	WindowWeekUsed int64 `json:"window_week_used"`
@@ -325,15 +327,24 @@ type CodingPlanCurrentView struct {
 func UserListCodingPlans(c *gin.Context) {
 	enabled := model.IsCodingPlanEnabled()
 	plans := make([]CodingPlanPublicView, 0)
+	var rows []model.SubscriptionPlan
 	if enabled && operation_setting.IsPaymentComplianceConfirmed() {
-		var rows []model.SubscriptionPlan
 		if err := model.DB.Where("enabled = ? AND coding_enabled = ?", true, true).
 			Order("sort_order desc, id desc").
 			Find(&rows).Error; err != nil {
 			codingPlanTokenError(c, err)
 			return
 		}
-		userId := c.GetInt("id")
+	}
+	if len(rows) > 0 {
+		planIDs := make([]int, len(rows))
+		for i := range rows {
+			planIDs[i] = rows[i].Id
+		}
+		purchases, err := model.CountCodingPlanPurchases(c.GetInt("id"), planIDs)
+		if err != nil {
+			common.SysLog(common.LogText("Failed to count Coding Plan purchases: %s", err.Error()))
+		}
 		catalog := codingPlanModelOptions()
 		commonPrefixes := model.GetCodingPlanCommonModelPrefixes()
 		effectivePrefixes := make([][]string, len(rows))
@@ -344,12 +355,6 @@ func UserListCodingPlans(c *gin.Context) {
 		}
 		commonModels := codingPlanCommonModelList(commonPrefixes, effectivePrefixes, catalog)
 		for i, plan := range rows {
-			purchased := 0
-			if userId > 0 {
-				if count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id); err == nil {
-					purchased = int(count)
-				}
-			}
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			plans = append(plans, CodingPlanPublicView{
@@ -380,7 +385,7 @@ func UserListCodingPlans(c *gin.Context) {
 				SupportsCreem:              strings.TrimSpace(plan.CreemProductId) != "",
 				SupportsWaffoPancake:       strings.TrimSpace(plan.WaffoPancakeProductId) != "",
 				MaxPurchasePerUser:         plan.MaxPurchasePerUser,
-				PurchasedCount:             purchased,
+				PurchasedCount:             purchases[plan.Id],
 				DurationUnit:               plan.DurationUnit,
 				DurationValue:              plan.DurationValue,
 				CustomSeconds:              plan.CustomSeconds,
@@ -394,19 +399,36 @@ func UserListCodingPlans(c *gin.Context) {
 	})
 }
 
-// buildCodingPlanCurrentView 把一条生效中的 Coding Plan 订阅快照转换为用户侧状态视图。
-//
-// 实时窗口/并发占用读取失败时降级为 0 并记日志，不影响其余快照字段返回。
-func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string) CodingPlanCurrentView {
-	var plan model.SubscriptionPlan
-	title := ""
-	if err := model.DB.Select("title").Where("id = ?", sub.PlanId).First(&plan).Error; err == nil {
-		title = plan.Title
+func buildCodingPlanCurrentViews(ctx context.Context, subs []model.UserSubscription) []CodingPlanCurrentView {
+	views := make([]CodingPlanCurrentView, len(subs))
+	if len(subs) == 0 {
+		return views
 	}
+	ids := make([]int, len(subs))
+	for i := range subs {
+		ids[i] = subs[i].PlanId
+	}
+	var plans []model.SubscriptionPlan
+	if err := model.DB.WithContext(ctx).Select("id", "title").Where("id IN ?", ids).Find(&plans).Error; err != nil {
+		common.SysLog(common.LogText("Failed to read Coding Plan titles: %s", err.Error()))
+	}
+	titles := make(map[int]string, len(plans))
+	for _, plan := range plans {
+		titles[plan.Id] = plan.Title
+	}
+	catalog := codingPlanModelOptions()
+	gates := model.GetCodingPlanGateUsages(ctx, subs)
+	for i := range subs {
+		views[i] = buildCodingPlanCurrentView(&subs[i], catalog, titles[subs[i].PlanId], gates[i])
+	}
+	return views
+}
+
+func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string, title string, gate model.CodingPlanGateResult) CodingPlanCurrentView {
 	shortSeconds, longSeconds := sub.CodingWindowSeconds()
-	usage, usageErr := model.GetCodingPlanGateUsage(sub.Id, shortSeconds, longSeconds)
-	if usageErr != nil {
-		common.SysLog(common.LogText("failed to read Coding Plan gate usage for subscription %d: %s", sub.Id, usageErr.Error()))
+	usage := gate.Usage
+	if gate.Err != nil {
+		common.SysLog(common.LogText("failed to read Coding Plan gate usage for subscription %d: %s", sub.Id, gate.Err.Error()))
 	}
 	prefixes := model.DecodeCodingStringList(sub.CodingModelPrefixes)
 	return CodingPlanCurrentView{
@@ -432,6 +454,7 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string) C
 		CodingWindowShortSeconds:   shortSeconds,
 		CodingWindowLongSeconds:    longSeconds,
 		CodingVersion:              sub.CodingVersion,
+		GateAvailable:              gate.Err == nil,
 		Window5hUsed:               usage.Window5hUsed,
 		WindowWeekUsed:             usage.WindowWeekUsed,
 		Window5hReleaseAt:          usage.ShortWindowReleaseAt,
@@ -459,11 +482,7 @@ func UserGetCodingPlanStatus(c *gin.Context) {
 		codingPlanTokenError(c, err)
 		return
 	}
-	catalog := codingPlanModelOptions()
-	views := make([]CodingPlanCurrentView, 0, len(subs))
-	for i := range subs {
-		views = append(views, buildCodingPlanCurrentView(&subs[i], catalog))
-	}
+	views := buildCodingPlanCurrentViews(c.Request.Context(), subs)
 	var current any
 	if len(views) > 0 {
 		current = views[0]
@@ -645,7 +664,7 @@ func UserResetCodingPlanSubscription(c *gin.Context) {
 		codingPlanTokenError(c, err)
 		return
 	}
-	common.ApiSuccess(c, buildCodingPlanCurrentView(updated, codingPlanModelOptions()))
+	common.ApiSuccess(c, buildCodingPlanCurrentViews(c.Request.Context(), []model.UserSubscription{*updated})[0])
 }
 
 // AdminListCodingPlans 返回全部订阅计划及其 Coding Plan 配置与全局开关。

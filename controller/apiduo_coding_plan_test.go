@@ -20,6 +20,7 @@ import (
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func setupCodingPlanAdminAPI(t *testing.T) *gin.Engine {
@@ -61,7 +62,7 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 	engine.POST("/plans", AdminCreateCodingPlan)
 	engine.PUT("/plans/:id", AdminUpdateCodingPlan)
 	engine.PUT("/settings", AdminUpdateCodingPlanSettings)
-	engine.GET("/coding-plans", UserListCodingPlans)
+	engine.GET("/coding-plans", asTestUser(UserListCodingPlans))
 	engine.GET("/coding-plan", func(c *gin.Context) {
 		userId, _ := strconv.Atoi(c.GetHeader("X-Test-User-Id"))
 		c.Set("id", userId)
@@ -828,6 +829,42 @@ func TestUserListCodingPlansFiltersAndRespectsSwitch(t *testing.T) {
 	})
 }
 
+func TestUserListCodingPlansBatchesPurchases(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	plans := []model.SubscriptionPlan{{Title: "A", Enabled: true, CodingEnabled: true, MaxPurchasePerUser: 2}, {Title: "B", Enabled: true, CodingEnabled: true}}
+	require.NoError(t, model.DB.Create(&plans).Error)
+	now := model.GetDBTimestamp()
+	for _, row := range []struct {
+		user, plan int
+		status     string
+		end        int64
+	}{
+		{42, 0, "active", now + 3600}, {42, 0, "active", now + 7200}, {42, 1, "active", now + 3600},
+		{42, 1, "active", now}, {42, 1, "cancelled", now + 3600}, {43, 1, "active", now + 3600},
+	} {
+		require.NoError(t, model.DB.Create(&model.UserSubscription{UserId: row.user, PlanId: plans[row.plan].Id, Status: row.status, EndTime: row.end}).Error)
+	}
+	const hook = "count_purchases"
+	reads := 0
+	require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_subscriptions" {
+			reads++
+		}
+	}))
+	envelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plans", 42, nil))
+	require.NoError(t, model.DB.Callback().Query().Remove(hook))
+	assert.Equal(t, 1, reads)
+	require.True(t, envelope.Success)
+	var data struct{ Plans []CodingPlanPublicView }
+	require.NoError(t, common.Unmarshal(envelope.Data, &data))
+	require.Len(t, data.Plans, 2)
+	assert.Equal(t, plans[1].Id, data.Plans[0].Id)
+	assert.Equal(t, 1, data.Plans[0].PurchasedCount)
+	assert.Equal(t, 2, data.Plans[1].PurchasedCount)
+	assert.Equal(t, 2, data.Plans[1].MaxPurchasePerUser)
+}
+
 func TestUserGetCodingPlanStatusReturnsActiveSnapshot(t *testing.T) {
 	engine := setupCodingPlanAdminAPI(t)
 	plan := &model.SubscriptionPlan{
@@ -1170,6 +1207,7 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 
 	t.Run("returns live window and concurrency usage", func(t *testing.T) {
 		current := queryCurrent(t)
+		assert.True(t, current.GateAvailable)
 		assert.EqualValues(t, 300000, current.Window5hUsed, "只计 5h 窗口内活跃成员")
 		assert.EqualValues(t, 400000, current.WindowWeekUsed, "只计周窗口内活跃成员")
 		assert.Equal(t, 1, current.ConcurrencyActive, "过期并发租约不计入")
@@ -1187,6 +1225,8 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 		t.Cleanup(func() { common.RedisEnabled = previous })
 
 		current := queryCurrent(t)
+		assert.False(t, current.GateAvailable)
+		assert.Zero(t, current.RPMUsed)
 		assert.EqualValues(t, 0, current.Window5hUsed)
 		assert.EqualValues(t, 0, current.WindowWeekUsed)
 		assert.Equal(t, 0, current.ConcurrencyActive)
@@ -1217,6 +1257,9 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 	}
 	earliest := buildSub(now + 3600)
 	later := buildSub(now + 7200)
+	other := model.SubscriptionPlan{Title: "Other", Enabled: true, CodingEnabled: true}
+	require.NoError(t, model.DB.Create(&other).Error)
+	later.PlanId = other.Id
 	expired := buildSub(now - 10)
 	expired.Status = "active" // end_time 已过：即使 status 尚未被后台任务改掉也不算生效
 	for _, sub := range []*model.UserSubscription{later, earliest, expired} {
@@ -1241,10 +1284,19 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 		require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v1:subscription:"+id, &redis.Z{Score: float64(nowMs + 60000), Member: item.member}).Err())
 	}
 
+	const hook = "count_plan_titles"
+	reads := 0
+	require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "subscription_plans" {
+			reads++
+		}
+	}))
 	request := httptest.NewRequest(http.MethodGet, "/coding-plan", nil)
 	request.Header.Set("X-Test-User-Id", "43")
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, request)
+	require.NoError(t, model.DB.Callback().Query().Remove(hook))
+	assert.Equal(t, 1, reads)
 	envelope := decodeCodingPlanEnvelope(t, recorder)
 	require.True(t, envelope.Success, envelope.Message)
 	var payload struct {
@@ -1264,6 +1316,20 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 	assert.EqualValues(t, 222, payload.Subscriptions[1].WindowWeekUsed)
 	assert.Equal(t, 1, payload.Subscriptions[0].ConcurrencyActive)
 	assert.Equal(t, 1, payload.Subscriptions[1].ConcurrencyActive)
+
+	assert.True(t, payload.Subscriptions[0].GateAvailable)
+	assert.True(t, payload.Subscriptions[1].GateAvailable)
+	assert.Equal(t, "Pro", payload.Subscriptions[0].PlanTitle)
+	assert.Equal(t, "Other", payload.Subscriptions[1].PlanTitle)
+	require.NoError(t, common.RDB.Set(ctx, "concurrency:v1:subscription:"+strconv.Itoa(earliest.Id), "wrong-type", time.Minute).Err())
+	envelope = decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plan", 43, nil))
+	require.True(t, envelope.Success)
+	require.NoError(t, common.Unmarshal(envelope.Data, &payload))
+	require.Len(t, payload.Subscriptions, 2)
+	assert.False(t, payload.Current.GateAvailable)
+	assert.Zero(t, payload.Subscriptions[0].Window5hUsed)
+	assert.True(t, payload.Subscriptions[1].GateAvailable)
+	assert.EqualValues(t, 222, payload.Subscriptions[1].Window5hUsed)
 
 	// 无订阅用户：subscriptions 必须是空数组 []，current 为 null。
 	request = httptest.NewRequest(http.MethodGet, "/coding-plan", nil)

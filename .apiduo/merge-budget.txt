@@ -870,3 +870,21 @@ files	387
 blocks	1536
 added	19684
 deleted	6910
+
+# 2026-12-20 公告第三轮优化：编辑器改走单条 CRUD（PATCH/POST/DELETE，缺 id 旧记录回退整包），
+# 后端 changelog 剥离隐藏字段；铃铛条目点击打开详情并确认已读；匿名公开页不再请求 Notice；
+# 增 announcement-save.ts / announcements-admin-api.ts；相对上一条 +0 files / +8 blocks / +166 added / +23 deleted。
+files	387
+blocks	1544
+added	19850
+deleted	6933
+
+# 2026-12-20 Coding Plan 架构与性能优化批次 A：任务重试陈旧目标/公平轮转与新索引、
+# Team 准入跳过计划缓存与投影复用、Redis 窗口 TTL/原子释放/脚本缓存、控制台 N+1 与
+# gate_available、usage Key 元数据拆分、E2E 真实并发键。仅 model/task.go 已有
+# APIDUO:task-settle-retry 标记块内新增 billing_settle_revision 一列；
+# 相对上一条 +0 files / +0 blocks / +1 added / +0 deleted。
+files	387
+blocks	1536
+added	19685
+deleted	6910

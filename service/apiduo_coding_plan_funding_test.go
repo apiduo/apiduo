@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1021,16 +1022,18 @@ func TestCodingPlanTaskSettlementRetryMatrix(t *testing.T) {
 			require.NoError(t, db.First(&stored, task.ID).Error)
 			assert.Equal(t, 17, stored.Quota)
 			assert.Zero(t, stored.BillingPendingTarget)
-			require.NoError(t, model.MarkTaskPendingSettlement(task.ID, 17))
+			// 迁移前可能存在已达目标但尚未清除的 pending。
+			require.NoError(t, db.Model(task).Updates(map[string]any{"billing_settle_pending": true, "billing_pending_target": 17}).Error)
 			stale, err := model.ListPendingTaskSettlements(1)
 			require.NoError(t, err)
 			require.Len(t, stale, 1)
-			require.NoError(t, model.MarkTaskPendingSettlement(task.ID, 18))
+			require.NoError(t, model.MarkTaskPendingSettlement(&stale[0], 18))
 			_, err = stale[0].SettleQuota(t.Context(), 17)
 			require.Error(t, err)
 			require.NoError(t, db.First(&stored, task.ID).Error)
 			assert.Equal(t, 18, stored.BillingPendingTarget)
-			require.NoError(t, model.MarkTaskPendingSettlement(task.ID, 17))
+			require.ErrorContains(t, model.MarkTaskPendingSettlement(&stale[0], 19), "target changed")
+			require.NoError(t, model.MarkTaskPendingSettlement(&stored, 17))
 			for range 2 {
 				require.NoError(t, RetryPendingTaskSettlements(50))
 			}
@@ -1099,6 +1102,97 @@ func TestCodingPlanTaskSettlementRetryMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, report.Ok, report.Issues)
 			assert.EqualValues(t, 14, report.AmountUsed)
+
+			before := zeroStored
+			for range 2 {
+				require.NoError(t, model.MarkTaskPendingSettlement(&before, 14))
+			}
+			workers, err := model.ListPendingTaskSettlements(50)
+			require.NoError(t, err)
+			require.Len(t, workers, 1)
+			var wg sync.WaitGroup
+			var deltas [2]int
+			for i := range deltas {
+				wg.Go(func() {
+					worker := workers[0]
+					delta, err := worker.SettleQuota(t.Context(), 14)
+					assert.NoError(t, err)
+					deltas[i] = delta
+				})
+			}
+			wg.Wait()
+			assert.ElementsMatch(t, []int{0, 14}, deltas[:])
+			_, err = zeroPending.SettleQuota(t.Context(), 0)
+			require.ErrorContains(t, err, "target changed")
+			require.ErrorContains(t, model.MarkTaskPendingSettlement(&before, 21), "target changed")
+			require.NoError(t, db.First(&zeroStored, zeroTask.ID).Error)
+			assert.Equal(t, 14, zeroStored.Quota)
+			assert.False(t, zeroStored.BillingSettlePending)
+			beforeCycle := zeroStored
+			for _, target := range []int{14, 8, 14, 14} {
+				_, err = zeroStored.SettleQuota(t.Context(), target)
+				require.NoError(t, err)
+			}
+			require.ErrorContains(t, model.MarkTaskPendingSettlement(&beforeCycle, 8), "target changed")
+			require.ErrorContains(t, model.MarkTaskPendingSettlement(&workers[0], 8), "target changed")
+			delta, err := workers[0].SettleQuota(t.Context(), 14)
+			require.NoError(t, err)
+			assert.Zero(t, delta)
+			report, err = model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			require.True(t, report.Ok, report.Issues)
+			assert.EqualValues(t, 28, report.AmountUsed)
+			require.NoError(t, model.MarkTaskPendingSettlement(&zeroStored, 0))
+			pending, err = model.ListPendingTaskSettlements(50)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.NoError(t, zeroStored.RefundFunding(t.Context()))
+			_, err = pending[0].SettleQuota(t.Context(), 0)
+			require.ErrorContains(t, err, "invalid task settlement state")
+			require.ErrorContains(t, model.MarkTaskPendingSettlement(&pending[0], 9), "invalid task settlement state")
+			pending, err = model.ListPendingTaskSettlements(50)
+			require.NoError(t, err)
+			assert.Empty(t, pending)
+			report, err = model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			require.True(t, report.Ok, report.Issues)
+			assert.EqualValues(t, 14, report.AmountUsed)
 		})
 	}
+}
+
+func TestCodingPlanTaskSettlementRotation(t *testing.T) {
+	user, _ := setupCodingPlanFundingTest(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.Channel{}, &model.Log{}))
+	oldLog, oldCursor := model.LOG_DB, lastPendingSettlementID.Swap(0)
+	model.LOG_DB = db
+	t.Cleanup(func() { model.LOG_DB = oldLog; lastPendingSettlementID.Store(oldCursor) })
+	seedChannel(t, 1)
+	tasks := make([]model.Task, 51)
+	for i := range tasks {
+		task := makeTask(user.Id, 1, 10, 0, BillingSourceWallet, 0)
+		task.TaskID = "rotate-" + strconv.Itoa(i)
+		task.BillingSettlePending, task.BillingPendingTarget = true, 11
+		if i < 50 {
+			task.UserId = user.Id + 1
+		}
+		tasks[i] = *task
+	}
+	require.NoError(t, db.Create(&tasks).Error)
+	require.ErrorContains(t, RetryPendingTaskSettlements(50), "wallet missing")
+	require.NoError(t, RetryPendingTaskSettlements(50))
+	rows, err := model.ListPendingTaskSettlements(100)
+	require.NoError(t, err)
+	require.Len(t, rows, 50)
+	require.NoError(t, db.Model(&tasks[0]).Update("user_id", user.Id).Error)
+	require.ErrorContains(t, RetryPendingTaskSettlements(50), "wallet missing")
+	require.ErrorContains(t, RetryPendingTaskSettlements(50), "wallet missing")
+	rows, err = model.ListPendingTaskSettlements(100)
+	require.NoError(t, err)
+	require.Len(t, rows, 49)
+	assert.Equal(t, tasks[1].ID, rows[0].ID)
+	var updated model.User
+	require.NoError(t, db.First(&updated, user.Id).Error)
+	assert.Equal(t, user.Quota-2, updated.Quota)
 }

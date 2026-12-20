@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Coding Plan 总开关在 options 表里的键。
@@ -413,6 +414,27 @@ func DecodeCodingStringList(raw string) []string {
 	return values
 }
 
+func CountCodingPlanPurchases(userId int, planIDs []int) (map[int]int, error) {
+	if userId <= 0 || len(planIDs) == 0 {
+		return nil, nil
+	}
+	var rows []struct {
+		PlanId    int
+		Purchased int
+	}
+	err := DB.Model(&UserSubscription{}).Select("plan_id, COUNT(*) AS purchased").
+		Where("user_id = ? AND status = ? AND end_time > ? AND plan_id IN ?", userId, "active", GetDBTimestamp(), planIDs).
+		Group("plan_id").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[int]int, len(rows))
+	for _, row := range rows {
+		counts[row.PlanId] = row.Purchased
+	}
+	return counts, nil
+}
+
 // GetActiveCodingUserSubscriptions 返回用户全部生效中的 Coding Plan 订阅（没有则返回空切片）。
 //
 // 只认 status=active 且未到期的订阅，按 end_time asc, id asc 排序：多条同时生效时
@@ -540,8 +562,16 @@ var codingPlanSQLiteTableColumns = []struct {
 //
 // SQLite 上 subscription_plans 走 ensureSubscriptionPlanTableSQLite 手工 DDL，
 // 不经过 GORM AutoMigrate，新列只能在这里按 PRAGMA table_info 的差集补齐。
-// MySQL / PostgreSQL 由前面的 AutoMigrate 处理，这里直接返回。
+// 三库都在 Task 自动迁移后补齐重试扫描索引。
 func EnsureCodingPlanSchema() error {
+	const index = "idx_tasks_pending_id"
+	m := DB.Migrator()
+	if m.HasTable(&Task{}) && !m.HasIndex(&Task{}, index) {
+		table := clause.Table{Name: DB.NamingStrategy.TableName("Task")}
+		if err := DB.Exec("CREATE INDEX "+index+" ON ? (billing_settle_pending, id)", table).Error; err != nil && !m.HasIndex(&Task{}, index) {
+			return err
+		}
+	}
 	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		return nil
 	}

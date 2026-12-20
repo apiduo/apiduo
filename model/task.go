@@ -73,8 +73,9 @@ type Task struct {
 	Properties Properties            `json:"properties" gorm:"type:json"`
 	Username   string                `json:"username,omitempty" gorm:"-"`
 	// APIDUO:task-settle-retry:BEGIN
-	BillingPendingTarget int  `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
-	BillingSettlePending bool `json:"-" gorm:"column:billing_settle_pending;not null;default:false"`
+	BillingPendingTarget  int   `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
+	BillingSettlePending  bool  `json:"-" gorm:"column:billing_settle_pending;not null;default:false"`
+	BillingSettleRevision int64 `json:"-" gorm:"column:billing_settle_revision;not null;default:0"`
 	// APIDUO:task-settle-retry:END
 	// APIDUO:local-image-async:BEGIN
 	// ExecutionMode separates the two ways a task reaches a terminal state:

@@ -27,9 +27,10 @@ func holdCodingPlanGate(sid int) (string, error) {
 	return owner, nil
 }
 
+var codingGateUnholdScript = redis.NewScript(`if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`)
+
 func unholdCodingPlanGate(sid int, owner string) {
-	const release = `if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`
-	if err := common.RDB.Eval(context.Background(), release, []string{codingPlanGateHoldKey(sid)}, owner).Err(); err != nil {
+	if err := codingGateUnholdScript.Run(context.Background(), common.RDB, []string{codingPlanGateHoldKey(sid)}, owner).Err(); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate unlock failed for subscription %d: %s", sid, err.Error()))
 	}
 }
@@ -74,20 +75,13 @@ func (g *codingGateSnapshot) windowAmount(r *CodingPlanReservation, window int) 
 }
 
 // 补齐扫描期间提交的预扣。并发不重做准入，窗口只为首次写入的成员累加额度。
-const codingGateCatchUpScript = `
+var codingGateCatchUpScript = redis.NewScript(codingWindowEnsure + `
 if redis.call('GET',KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate hold expired') end
 for i=1,2 do
   local amount = tonumber(ARGV[3+i])
   if amount > 0 then
     local z, h, used = KEYS[2*i], KEYS[2*i+1], KEYS[5+i]
-    if redis.call('HSETNX',h,ARGV[2],ARGV[3+i]) == 1 then
-      redis.call('INCRBY',used,ARGV[3+i])
-    end
-    redis.call('ZADD',z,'NX',ARGV[3],ARGV[2])
-    local ttl = tonumber(ARGV[5+i])*2
-    redis.call('PEXPIRE',z,ttl)
-    redis.call('PEXPIRE',h,ttl)
-    redis.call('PEXPIRE',used,ttl)
+    ensureWindow(z, h, used, ARGV[2], ARGV[3], ARGV[3+i], tonumber(ARGV[5+i])*2)
   end
 end
 for i=8,#KEYS do
@@ -95,7 +89,7 @@ for i=8,#KEYS do
   redis.call('PEXPIRE',KEYS[i],tonumber(ARGV[9])*4)
 end
 return 'OK'
-`
+`)
 
 func (g *codingGateSnapshot) reservations() *gorm.DB {
 	return DB.Select("id", "request_id", "seat_id", "status", "window_generation", "reserved_at", "reserved_quota", "settled_quota").
@@ -226,7 +220,7 @@ func RebuildCodingPlanGateState(subscriptionId int) error {
 			}
 			addKeys = append(addKeys, codingPlanConcurrencyKeys(sid, seatID)...)
 		}
-		if err := common.RDB.Eval(ctx, codingGateCatchUpScript, addKeys, owner, r.RequestId, r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
+		if err := codingGateCatchUpScript.Run(ctx, common.RDB, addKeys, owner, r.RequestId, r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
 			return err
 		}
 	}

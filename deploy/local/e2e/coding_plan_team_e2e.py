@@ -533,17 +533,46 @@ check("补偿表无 pending 残留", comp and int(comp[0][0]) == 0, str(comp))
 
 # ------------------------------------------------------------------ 9. Redis 重建盲区（真实清 key）
 print("-- 9. Redis 状态损坏后的周期重建（settled-only 订阅，无在途请求）")
-keys = redis_cli("KEYS", f"coding:v1:window:*:{sub_id}").splitlines()
-keys = [k for k in keys if k.strip()]
-redis_cli("DEL", *keys)
-redis_cli("DEL", f"coding:v1:concurrency:subscription:{sub_id}")
+# DOCUMENT: mock chat 没有阻塞开关。在途原请求恢复由 TestCodingPlanGateSingleSeatLeaseLossRecovery
+# 和 TestCodingPlanGateRecoveryMatrix 验证。这里用短租约探针确认两个真实键都能被 API 读到。
+lease = f"concurrency:v1:subscription:{sub_id}"
+seat_lease = f"{lease}:seat:{s_alice_id}"
+probe = f"e2e-probe-{RUN}"
+seeded = redis_cli("EVAL", """
+if redis.call('EXISTS', KEYS[1], KEYS[2]) ~= 0 then return 0 end
+local expiry = tonumber(redis.call('TIME')[1]) * 1000 + 60000
+for _, key in ipairs(KEYS) do
+  redis.call('ZADD', key, expiry, ARGV[1])
+  redis.call('PEXPIRE', key, 60000)
+end
+return 2
+""", "2", lease, seat_lease, probe)
+if seeded != "2":
+    raise RuntimeError("settled-only 夹具仍有并发成员，停止清键")
+probe_usage = usage_with("range=cycle&tz_offset_minutes=480").get("budget") or {}
+probe_seats = data_of(call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/seats", None, user)) or {}
+check("订阅和 alice 分组均读到唯一的测试租约",
+      probe_usage.get("gate_available") is True and probe_usage.get("concurrency_active") == 1
+      and any(s["id"] == s_alice_id and s.get("active_concurrency") == 1 for s in probe_seats.get("seats") or []))
+keys = [f"coding:v1:window:{window}:{kind}:{sub_id}"
+        for window in ("short", "long") for kind in ("subscription", "quota", "used")]
+removed = redis_cli("EVAL", """
+for i = 1, 2 do
+  if redis.call('ZCARD', KEYS[i]) ~= 1 or not redis.call('ZSCORE', KEYS[i], ARGV[1]) then return 0 end
+end
+if redis.call('EXISTS', unpack(KEYS)) ~= #KEYS then return 0 end
+return redis.call('DEL', unpack(KEYS))
+""", "8", lease, seat_lease, *keys, probe)
+if removed != "8":
+    raise RuntimeError(f"真实租约探针或六个窗口键缺失，未完成故障注入: {removed}")
+check("精确删除两级租约与六个窗口键", redis_cli("EXISTS", lease, seat_lease, *keys) == "0")
 code, body = call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/usage?range=cycle&tz_offset_minutes=480", None, user)
 corrupted = body.get("data") or {}
-check("删除 Redis 窗口键后读数归零（确认损坏生效）", ((corrupted.get("budget") or {}).get("window_5h_used") == 0 and (corrupted.get("budget") or {}).get("window_week_used") == 0), str(corrupted.get("budget")))
+check("删除 Redis 窗口键后读数归零（确认损坏生效）", ((corrupted.get("budget") or {}).get("gate_available") is True and (corrupted.get("budget") or {}).get("concurrency_active") == 0 and (corrupted.get("budget") or {}).get("window_5h_used") == 0 and (corrupted.get("budget") or {}).get("window_week_used") == 0), str(corrupted.get("budget")))
 def window_restored():
     code, body = call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/usage?range=cycle&tz_offset_minutes=480", None, user)
     b = (body.get("data") or {}).get("budget") or {}
-    return b if b.get("window_5h_used") == 30000 and b.get("window_week_used") == 30000 else None
+    return b if b.get("gate_available") is True and b.get("concurrency_active") == 0 and b.get("window_5h_used") == 30000 and b.get("window_week_used") == 30000 else None
 restored = wait_until(window_restored, timeout=70, interval=2)
 check("周期 Reconcile 自动重建窗口（window_5h_used=window_week_used=30000）", restored is not None, "timeout waiting periodic reconcile")
 code, body = call("GET", f"/api/apiduo/admin/coding/subscriptions/{sub_id}/ledger/reconcile", None, root)

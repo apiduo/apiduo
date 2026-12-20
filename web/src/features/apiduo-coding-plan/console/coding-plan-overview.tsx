@@ -92,7 +92,32 @@ function formatClock(timestamp: number): string {
   return dayjs(timestamp * 1000).format('HH:mm')
 }
 
+function UnavailableGateMetric(props: {
+  testId: string
+  tone: string
+  label: string
+  icon: LucideIcon
+}) {
+  const { t } = useTranslation()
+  const Icon = props.icon
+  return (
+    <div
+      data-testid={props.testId}
+      className={`cs-metric cs-metric--${props.tone}`}
+    >
+      <div className='cs-metric-head'>
+        <span className='cs-metric-icon'>
+          <Icon className='size-4' aria-hidden />
+        </span>
+        <span className='cs-metric-label'>{props.label}</span>
+      </div>
+      <p className='cs-panel-desc'>{t('Temporarily unavailable')}</p>
+    </div>
+  )
+}
+
 function QuotaCard(props: {
+  available?: boolean
   testId: string
   tone: 'violet' | 'cyan' | 'emerald' | 'amber'
   icon: LucideIcon
@@ -106,6 +131,7 @@ function QuotaCard(props: {
   const { t } = useTranslation()
   const money = useCodingPlanMoney()
   const Icon = props.icon
+  if (props.available === false) return <UnavailableGateMetric {...props} />
   const percent = percentOf(props.used, props.total)
   const remaining = Math.max(props.total - props.used, 0)
 
@@ -197,6 +223,16 @@ function RollingWindowNote(props: {
 function ConcurrencyCard(props: { current: CodingPlanCurrentSubscription }) {
   const { t } = useTranslation()
   const { current } = props
+  if (current.gate_available === false) {
+    return (
+      <UnavailableGateMetric
+        testId={`quota-concurrency-${current.user_subscription_id}`}
+        tone='amber'
+        label={t('Concurrency limit')}
+        icon={Activity}
+      />
+    )
+  }
   const limit = Math.max(current.coding_concurrency_limit, 0)
   const active = Math.max(current.concurrency_active, 0)
   const percent = percentOf(active, limit)
@@ -295,6 +331,7 @@ function ResetStrip(props: {
 function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
   const { t } = useTranslation()
   const { current } = props
+  const available = current.gate_available !== false
   const percent = percentOf(current.rpm_used, current.coding_rpm_limit)
   return (
     <div
@@ -309,7 +346,9 @@ function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
           <div className='cs-reset-title'>
             {t('Requests per minute')}
             <b>
-              {current.rpm_used} / {current.coding_rpm_limit}
+              {available
+                ? `${current.rpm_used} / ${current.coding_rpm_limit}`
+                : t('Temporarily unavailable')}
             </b>
           </div>
           <div className='cs-reset-note'>
@@ -319,15 +358,20 @@ function RateLimitStrip(props: { current: CodingPlanCurrentSubscription }) {
           </div>
         </div>
       </div>
-      <div
-        className='cs-bar cs-rpm-bar'
-        role='progressbar'
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-      >
-        <div className={fillClass(percent)} style={{ width: `${percent}%` }} />
-      </div>
+      {available && (
+        <div
+          className='cs-bar cs-rpm-bar'
+          role='progressbar'
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <div
+            className={fillClass(percent)}
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -446,6 +490,11 @@ function SubscriptionOverview(props: {
         total={props.total}
       />
 
+      {current.gate_available === false && (
+        <p className='cs-panel-desc' role='status'>
+          {t('Gate status unavailable')}
+        </p>
+      )}
       <div className='cs-metrics'>
         <QuotaCard
           testId={`quota-monthly-${current.user_subscription_id}`}
@@ -468,12 +517,13 @@ function SubscriptionOverview(props: {
             </span>
           }
         />
-        {shortWindowExemption === null ? (
+        {shortWindowExemption === null || current.gate_available === false ? (
           <QuotaCard
             testId={`quota-short-${current.user_subscription_id}`}
             tone='cyan'
             icon={Timer}
             label={t('Short window quota')}
+            available={current.gate_available}
             detail={shortWindow}
             used={current.window_5h_used}
             total={current.coding_window_5h_quota}
@@ -516,6 +566,7 @@ function SubscriptionOverview(props: {
           tone='emerald'
           icon={CalendarDays}
           label={t('Long window quota')}
+          available={current.gate_available}
           detail={longWindow}
           used={current.window_week_used}
           total={current.coding_window_week_quota}

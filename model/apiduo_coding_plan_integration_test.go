@@ -609,6 +609,8 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 				assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, column), "user_subscriptions 缺列 %s", column)
 			}
 			assert.True(t, db.Migrator().HasColumn(&Task{}, "billing_pending_target"))
+			assert.True(t, db.Migrator().HasColumn(&Task{}, "billing_settle_revision"))
+			assert.True(t, db.Migrator().HasIndex(&Task{}, "idx_tasks_pending_id"))
 			assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, "coding_reset_limit"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "window_generation"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanSeat{}, "concurrency_limit"))
@@ -670,7 +672,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			task := Task{TaskID: "migration-billing", UserId: user.Id, Quota: 21}
 			require.NoError(t, db.Create(&task).Error)
 			assert.Zero(t, task.BillingPendingTarget)
-			require.NoError(t, MarkTaskPendingSettlement(task.ID, 35))
+			require.NoError(t, MarkTaskPendingSettlement(&task, 35))
 
 			record := &SubscriptionPreConsumeRecord{
 				RequestId:          "migration-dup-request",

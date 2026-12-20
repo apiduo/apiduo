@@ -188,8 +188,23 @@ func TestCodingPlanLedgerFailureRollsBack(t *testing.T) {
 	var n int64
 	require.NoError(t, DB.Model(&CodingPlanUsageEvent{}).Count(&n).Error)
 	assert.Zero(t, n)
+	require.NoError(t, DB.Model(&CodingPlanSeatUsage{}).Count(&n).Error)
+	assert.Zero(t, n)
+	require.NoError(t, DB.Delete(&fx.plan).Error)
+	InvalidateSubscriptionPlanCache(fx.plan.Id)
+	const hook = "count_team_admission"
+	reads := map[string]int{}
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		reads[tx.Statement.Table]++
+	}))
 	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, DB.Callback().Query().Remove(hook))
 	require.NoError(t, err)
+	assert.Equal(t, 0, reads["subscription_plans"])
+	assert.Equal(t, 1, reads["coding_plan_seat_usage"])
+	assert.Equal(t, 1, reads["t"])
+	assert.Equal(t, 1, reads["coding_plan_tokens"])
+	assert.Equal(t, 1, reads["coding_plan_seats"])
 	for range 2 {
 		require.NoError(t, SettleCodingPlanReservation(req.RequestId, 2))
 	}

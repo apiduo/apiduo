@@ -213,6 +213,32 @@ describe('CodingPlanTokensCard', () => {
     await waitFor(() => expect(revokeCodingPlanToken).toHaveBeenCalledWith(7))
   })
 
+  it('keeps unique subscription options in key order including historical subscriptions', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([
+      makeToken({
+        id: 8,
+        name: 'Historical',
+        user_subscription_id: 23,
+        status: 'revoked',
+      }),
+      makeToken(),
+      makeToken({ id: 10, name: 'Another' }),
+    ])
+    renderCard(makeSubscription())
+    const select = await screen.findByLabelText('Subscription')
+    expect(
+      Array.from(
+        select.querySelectorAll('option'),
+        (option) => option.textContent
+      )
+    ).toEqual(['All subscriptions', '#23', 'Pro · #9'])
+    await user.selectOptions(select, '23')
+    expect(screen.getByText('Historical')).toBeVisible()
+    expect(screen.queryByText('Laptop')).toBeNull()
+    expect(screen.queryByText('Another')).toBeNull()
+  })
+
   it('filters tokens by keyword and status, then clears filters', async () => {
     const user = userEvent.setup()
     vi.mocked(getCodingPlanTokens).mockResolvedValue([

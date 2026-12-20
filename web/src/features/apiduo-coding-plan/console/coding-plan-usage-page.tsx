@@ -181,7 +181,7 @@ function SubscriptionUsage(props: {
   }
   const refresh = () => {
     void client.invalidateQueries({ queryKey: usageKey })
-    void client.invalidateQueries({ queryKey: logsKey })
+    void client.resetQueries({ queryKey: logsKey, exact: true })
   }
   const empty = data && !hasUsage(data.summary) && !data.series.some(hasUsage)
   const filtered = !!(seat_id || token_id || model)
@@ -236,7 +236,9 @@ function SubscriptionUsage(props: {
             size='sm'
             className='cs-btn-ghost'
             onClick={() => download.mutate()}
-            disabled={download.isPending || !data}
+            disabled={
+              download.isPending || !data || usage.isPlaceholderData || busy
+            }
           >
             <Download aria-hidden />
             {t('Export CSV')}

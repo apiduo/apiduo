@@ -398,21 +398,36 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 			return cmp.Or(cmp.Compare(b.Consumed, a.Consumed), cmp.Compare(a.SeatId, b.SeatId))
 		})
 	}
-	usage.Tokens, err = q.tokens(ctx, sub, seats, params.Filters.TokenId, now.Unix())
-	if err != nil {
+	var tokens []CodingPlanToken
+	if err := DB.WithContext(ctx).Where("user_subscription_id = ? AND user_id = ?", sub.Id, sub.UserId).
+		Select("id", "name", "token_prefix", "status", "expires_at", "last_used_at", "seat_id").Find(&tokens).Error; err != nil {
 		return usage, err
 	}
+	const tokenColumns = "coding_token_id AS token_id, MAX(coding_seat_id) AS seat_id, MAX(token_name) AS token_name"
+	var rows []codingUsageGroup
+	if err := q.grouped(ctx, tokenColumns, "coding_token_id", &rows); err != nil {
+		return usage, err
+	}
+	byID := codingUsageTokens(rows, tokens, seats, params.Filters.TokenId, now.Unix())
+	usage.Tokens = make([]CodingPlanUsageToken, 0, len(byID))
+	for _, token := range byID {
+		usage.Tokens = append(usage.Tokens, token)
+	}
+	slices.SortFunc(usage.Tokens, compareCodingUsageTokens)
 	unfiltered := q
-	allTokens := usage.Tokens
+	allTokens := byID
 	if params.Filters != (CodingPlanUsageFilters{}) {
 		unfiltered, err = newCodingUsageQuery(sub, period, CodingPlanUsageFilters{})
 		if err != nil {
 			return usage, err
 		}
-		allTokens, err = unfiltered.tokens(ctx, sub, seats, 0, now.Unix())
-		if err != nil {
+		// Historical keys may only exist in the log database. Options need attribution, not totals.
+		var history []codingUsageGroup
+		sql := "SELECT " + tokenColumns + " FROM " + logQueryTable() + unfiltered.where.clause() + " AND coding_token_id > 0 GROUP BY coding_token_id"
+		if err := LOG_DB.WithContext(ctx).Raw(sql, unfiltered.where.args...).Scan(&history).Error; err != nil {
 			return usage, err
 		}
+		allTokens = codingUsageTokens(history, tokens, seats, 0, now.Unix())
 	}
 	opts := CodingPlanUsageOptions{Models: []string{}, Seats: make([]CodingPlanUsageSeatOption, 0, len(seats)), Tokens: make([]CodingPlanUsageTokenOption, 0, len(allTokens))}
 	sql := "SELECT DISTINCT model_name FROM " + logQueryTable() + unfiltered.where.clause() + " AND model_name <> '' ORDER BY model_name LIMIT 200"
@@ -431,19 +446,7 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 	return usage, nil
 }
 
-func (q *codingUsageQuery) tokens(ctx context.Context, sub *UserSubscription, seats map[int]CodingPlanSeat, tokenID int, now int64) ([]CodingPlanUsageToken, error) {
-	var rows []codingUsageGroup
-	if err := q.grouped(ctx, "coding_token_id AS token_id, MAX(coding_seat_id) AS seat_id, MAX(token_name) AS token_name", "coding_token_id", &rows); err != nil {
-		return nil, err
-	}
-	var tokens []CodingPlanToken
-	query := DB.WithContext(ctx).Where("user_subscription_id = ? AND user_id = ?", sub.Id, sub.UserId)
-	if tokenID > 0 {
-		query = query.Where("id = ?", tokenID)
-	}
-	if err := query.Select("id", "name", "token_prefix", "status", "expires_at", "last_used_at", "seat_id").Find(&tokens).Error; err != nil {
-		return nil, err
-	}
+func codingUsageTokens(rows []codingUsageGroup, tokens []CodingPlanToken, seats map[int]CodingPlanSeat, tokenID int, now int64) map[int]CodingPlanUsageToken {
 	byID := make(map[int]CodingPlanUsageToken, len(rows))
 	for _, r := range rows {
 		if r.TokenId <= 0 {
@@ -452,6 +455,9 @@ func (q *codingUsageQuery) tokens(ctx context.Context, sub *UserSubscription, se
 		byID[r.TokenId] = CodingPlanUsageToken{TokenId: r.TokenId, TokenName: r.TokenName, SeatId: r.SeatId, SeatName: seats[r.SeatId].Name, Status: CodingPlanTokenStatusRevoked, CodingPlanUsageSummary: r.CodingPlanUsageSummary}
 	}
 	for _, t := range tokens {
+		if tokenID > 0 && t.Id != tokenID {
+			continue
+		}
 		item := byID[t.Id]
 		item.TokenId, item.TokenPrefix = t.Id, t.TokenPrefix
 		if t.Name != "" {
@@ -461,23 +467,20 @@ func (q *codingUsageQuery) tokens(ctx context.Context, sub *UserSubscription, se
 		item.Status, item.LastUsedAt = EffectiveCodingPlanTokenStatus(&t, now), t.LastUsedAt
 		byID[t.Id] = item
 	}
-	out := make([]CodingPlanUsageToken, 0, len(byID))
-	for _, t := range byID {
-		out = append(out, t)
+	return byID
+}
+
+func compareCodingUsageTokens(a, b CodingPlanUsageToken) int {
+	if a.Consumed != b.Consumed {
+		return cmp.Compare(b.Consumed, a.Consumed)
 	}
-	slices.SortFunc(out, func(a, b CodingPlanUsageToken) int {
-		if a.Consumed != b.Consumed {
-			return cmp.Compare(b.Consumed, a.Consumed)
+	if a.Status != b.Status {
+		if a.Status == CodingPlanTokenStatusActive {
+			return -1
 		}
-		if a.Status != b.Status {
-			if a.Status == CodingPlanTokenStatusActive {
-				return -1
-			}
-			if b.Status == CodingPlanTokenStatusActive {
-				return 1
-			}
+		if b.Status == CodingPlanTokenStatusActive {
+			return 1
 		}
-		return cmp.Compare(a.TokenId, b.TokenId)
-	})
-	return out, nil
+	}
+	return cmp.Compare(a.TokenId, b.TokenId)
 }

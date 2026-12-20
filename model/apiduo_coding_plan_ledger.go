@@ -53,7 +53,7 @@ func lockCodingSeatUsage(tx *gorm.DB, subID, seatID int) (CodingPlanSeatUsage, e
 }
 
 // All writers serialize on the subscription. The locked state/revision handles replay before INSERT.
-func appendCodingEvent(tx *gorm.DB, e CodingPlanUsageEvent) error {
+func appendCodingEvent(tx *gorm.DB, e CodingPlanUsageEvent, usage *CodingPlanSeatUsage) error {
 	e.PostedAt = common.GetTimestamp()
 	e.OccurredAt = e.PostedAt
 	if err := tx.Create(&e).Error; err != nil {
@@ -62,9 +62,14 @@ func appendCodingEvent(tx *gorm.DB, e CodingPlanUsageEvent) error {
 	if e.SeatId <= 0 {
 		return nil
 	}
-	usage, err := lockCodingSeatUsage(tx, e.UserSubscriptionId, e.SeatId)
-	if err != nil {
-		return err
+	if usage == nil {
+		locked, err := lockCodingSeatUsage(tx, e.UserSubscriptionId, e.SeatId)
+		if err != nil {
+			return err
+		}
+		usage = &locked
+	} else if usage.UserSubscriptionId != e.UserSubscriptionId || usage.SeatId != e.SeatId {
+		return errors.New("Coding Plan seat projection mismatch")
 	}
 	usage.ReservedQuota += e.ReservedDelta
 	usage.SettledQuota += e.SettledDelta
@@ -72,7 +77,7 @@ func appendCodingEvent(tx *gorm.DB, e CodingPlanUsageEvent) error {
 		return errors.New("invalid Coding Plan seat balance")
 	}
 	usage.Version++
-	return tx.Save(&usage).Error
+	return tx.Save(usage).Error
 }
 
 func codingEvent(sub *UserSubscription, r *CodingPlanReservation, kind, taskID string) CodingPlanUsageEvent {
@@ -102,6 +107,11 @@ func codingEvent(sub *UserSubscription, r *CodingPlanReservation, kind, taskID s
 
 // Post the actual movement, including a floor correction when a prior subscription reset absorbed a debit.
 func postCodingUsage(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent) error {
+	return postCodingUsageWithProjection(tx, sub, e, nil)
+}
+
+// Enforced admission passes the projection locked for its budget check in this transaction.
+func postCodingUsageWithProjection(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent, usage *CodingPlanSeatUsage) error {
 	delta := e.ReservedDelta + e.SettledDelta + e.TotalDelta
 	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
 		return errors.New("Coding Plan quota overflow")
@@ -128,7 +138,7 @@ func postCodingUsage(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent)
 		}
 		return nil
 	}
-	if err := appendCodingEvent(tx, e); err != nil {
+	if err := appendCodingEvent(tx, e, usage); err != nil {
 		return err
 	}
 	if next != sub.AmountUsed {

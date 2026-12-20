@@ -182,6 +182,7 @@ export type CodingPlanCatalogPayload = {
 
 /** 与 controller.CodingPlanCurrentView 一一对应：购买时快照。 */
 export type CodingPlanCurrentSubscription = {
+  gate_available?: boolean
   user_subscription_id: number
   plan_id: number
   plan_title: string

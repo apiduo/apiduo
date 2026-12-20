@@ -109,6 +109,19 @@ it('shows subscription totals, masked keys and read-only archived groups', async
   expect(open).toHaveBeenCalledWith('tokens')
 })
 
+it('shares account keys when switching subscriptions and only shows the selected group keys', async () => {
+  const user = userEvent.setup()
+  renderTeam([
+    teamSubscription,
+    { ...teamSubscription, user_subscription_id: 15 },
+  ])
+  expect(await screen.findByText('Laptop')).toBeVisible()
+  await user.selectOptions(screen.getByLabelText('Subscription'), '15')
+  expect(await screen.findByText('Wrong subscription')).toBeVisible()
+  expect(screen.queryByText('Laptop')).toBeNull()
+  expect(getCodingPlanTokens).toHaveBeenCalledTimes(1)
+})
+
 it('rejects zero and submits a positive soft target as integer quota', async () => {
   const user = userEvent.setup()
   renderTeam()

@@ -44,6 +44,7 @@ import type {
   CodingPlanUsagePayload,
 } from '../../types'
 import { CodingPlanConsole } from '../coding-plan-console'
+import { makeSubscription } from './group-fixtures'
 
 vi.mock('../../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api')>()
@@ -646,6 +647,39 @@ describe('CodingPlanConsole', () => {
       await screen.findByText('Failed to load coding plan')
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('keeps monthly usage visible while gate metrics and release estimates are unavailable', async () => {
+    const current = makeSubscription({
+      gate_available: false,
+      end_time: 4102444800,
+      amount_total: 5000000,
+      amount_used: 1000000,
+      coding_rpm_limit: 60,
+      window_5h_release_at: 4102444700,
+      window_week_reset_at: 4102444800,
+    })
+    renderConsole(makeCatalog(), {
+      enabled: true,
+      display_name: 'Token Plan',
+      current,
+    })
+    const monthly = await screen.findByTestId('quota-monthly-9')
+    expect(monthly).toHaveTextContent(formatQuota(1000000))
+    expect(monthly).toHaveTextContent(formatQuota(5000000))
+    expect(within(monthly).getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '20'
+    )
+    expect(screen.getByText('Gate status unavailable')).toBeVisible()
+    for (const metric of ['short', 'long', 'concurrency', 'rpm']) {
+      const card = screen.getByTestId(`quota-${metric}-9`)
+      expect(card).toHaveTextContent('Temporarily unavailable')
+      expect(card).not.toHaveTextContent(
+        /0%|0 \/|Remaining|Rolling window|Releases/
+      )
+      expect(within(card).queryByRole('progressbar')).toBeNull()
+    }
   })
 
   it('explains slot release only while active requests exceed the limit', async () => {

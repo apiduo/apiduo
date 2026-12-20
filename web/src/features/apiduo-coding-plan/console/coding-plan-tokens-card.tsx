@@ -312,15 +312,14 @@ export function CodingPlanTokensCard(props: {
   const [selectedSubscriptionId, setSelectedSubscriptionId] = useState<
     number | null
   >(null)
-  const subscription = useMemo(
-    () =>
-      subscriptions.find(
-        (item) => item.user_subscription_id === selectedSubscriptionId
-      ) ??
-      subscriptions[0] ??
-      null,
-    [subscriptions, selectedSubscriptionId]
+  const subscriptionsById = useMemo(
+    () => new Map(subscriptions.map((sub) => [sub.user_subscription_id, sub])),
+    [subscriptions]
   )
+  const subscription =
+    subscriptionsById.get(selectedSubscriptionId ?? 0) ??
+    subscriptions[0] ??
+    null
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -440,29 +439,21 @@ export function CodingPlanTokensCard(props: {
     groups.size > 0 ||
     subscriptions.some((sub) => (sub.coding_team_seats ?? 0) > 0)
 
-  const findSubscription = (id: number) =>
-    subscriptions.find((item) => item.user_subscription_id === id)
-
   const subscriptionText = (id: number) => {
-    const sub = findSubscription(id)
+    const sub = subscriptionsById.get(id)
     return sub ? `${sub.plan_title || displayName} · #${id}` : `#${id}`
   }
 
   const subscriptionOptions = useMemo(() => {
-    const ids: number[] = []
-    for (const token of tokens) {
-      if (!ids.includes(token.user_subscription_id)) {
-        ids.push(token.user_subscription_id)
-      }
-    }
-    return ids.map((id) => {
-      const sub = subscriptions.find((item) => item.user_subscription_id === id)
+    const ids = new Set(tokens.map((token) => token.user_subscription_id))
+    return Array.from(ids, (id) => {
+      const sub = subscriptionsById.get(id)
       return {
         value: String(id),
         label: sub ? `${sub.plan_title || displayName} · #${id}` : `#${id}`,
       }
     })
-  }, [tokens, subscriptions, displayName])
+  }, [tokens, subscriptionsById, displayName])
 
   const filteredTokens = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -694,7 +685,7 @@ export function CodingPlanTokensCard(props: {
       listBody = (
         <div className='flex flex-col gap-3'>
           {filteredTokens.map((token) => {
-            const sub = findSubscription(token.user_subscription_id)
+            const sub = subscriptionsById.get(token.user_subscription_id)
             return (
               <div
                 key={token.id}
@@ -790,7 +781,7 @@ export function CodingPlanTokensCard(props: {
             </TableHeader>
             <TableBody>
               {filteredTokens.map((token) => {
-                const sub = findSubscription(token.user_subscription_id)
+                const sub = subscriptionsById.get(token.user_subscription_id)
                 return (
                   <TableRow
                     key={token.id}

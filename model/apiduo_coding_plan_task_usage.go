@@ -25,20 +25,43 @@ func taskCodingPlanRequestID(task *Task) string {
 	return strings.TrimSpace(task.PrivateData.Execution.RequestID)
 }
 
-func MarkTaskPendingSettlement(taskID int64, target int) error {
-	if taskID <= 0 || target < 0 || target > math.MaxInt32 {
+// A delayed failure may only replace the state it observed, even if the quota has since cycled back.
+func MarkTaskPendingSettlement(task *Task, target int) error {
+	if task == nil || task.ID <= 0 || target < 0 || target > math.MaxInt32 {
 		return errors.New("invalid task settlement")
 	}
-	return DB.Model(&Task{}).Where("id = ?", taskID).Updates(map[string]any{"billing_pending_target": target, "billing_settle_pending": true}).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var stored Task
+		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "private_data", "quota", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, task.ID).Error; err != nil {
+			return err
+		}
+		if stored.UserId != task.UserId || stored.TaskID != task.TaskID || stored.PrivateData.FundingRefunded || stored.PrivateData.RefundPending {
+			return errors.New("invalid task settlement state")
+		}
+		if stored.BillingSettlePending && stored.BillingPendingTarget == target || !stored.BillingSettlePending && stored.Quota == target {
+			return nil
+		}
+		if stored.BillingSettleRevision != task.BillingSettleRevision || stored.Quota != task.Quota ||
+			stored.BillingSettlePending != task.BillingSettlePending || stored.BillingPendingTarget != task.BillingPendingTarget {
+			return errors.New("task settlement target changed")
+		}
+		return tx.Model(&stored).Updates(map[string]any{
+			"billing_pending_target": target, "billing_settle_pending": true, "billing_settle_revision": stored.BillingSettleRevision + 1,
+		}).Error
+	})
 }
 
 func ListPendingTaskSettlements(limit int) ([]Task, error) {
+	return ListPendingTaskSettlementsAfter(0, limit)
+}
+
+func ListPendingTaskSettlementsAfter(afterID int64, limit int) ([]Task, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	var tasks []Task
-	err := DB.Select("id", "user_id", "task_id", "quota", "private_data", "properties", "billing_pending_target", "billing_settle_pending").
-		Where("billing_settle_pending = ?", true).Order("id").Limit(limit).Find(&tasks).Error
+	err := DB.Select("id", "user_id", "task_id", "quota", "private_data", "properties", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").
+		Where("billing_settle_pending = ? AND id > ?", true, afterID).Order("id").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
 
@@ -99,22 +122,27 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 	wallet := false
 	var events codingGateEvents
 	err := DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending").First(&stored, t.ID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
 		if stored.UserId != t.UserId || stored.TaskID != t.TaskID || stored.Quota < 0 || stored.PrivateData.FundingRefunded || stored.PrivateData.RefundPending {
 			return errors.New("invalid task settlement state")
 		}
-		// 扫描后目标可能被新结算替换，旧重试不能覆盖它或清除新标记。
-		if t.BillingSettlePending && stored.BillingPendingTarget != target && (stored.BillingSettlePending || stored.Quota != target) {
-			return errors.New("task settlement target changed")
+		if t.BillingSettlePending {
+			if stored.BillingSettlePending {
+				if stored.BillingPendingTarget != target {
+					return errors.New("task settlement target changed")
+				}
+			} else if stored.Quota == target {
+				return nil
+			} else {
+				return errors.New("task settlement target changed")
+			}
 		}
 		delta = target - stored.Quota
+		stored.BillingSettleRevision++
 		if delta == 0 {
-			if stored.BillingSettlePending || stored.BillingPendingTarget != 0 {
-				return tx.Model(&stored).Updates(map[string]any{"billing_pending_target": 0, "billing_settle_pending": false}).Error
-			}
-			return nil
+			return tx.Model(&stored).Updates(map[string]any{"billing_pending_target": 0, "billing_settle_pending": false, "billing_settle_revision": stored.BillingSettleRevision}).Error
 		}
 		data := stored.PrivateData
 		if data.BillingSource == "subscription" && data.SubscriptionId > 0 {
@@ -161,7 +189,7 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		if err := tx.Model(&Channel{}).Where("id = ?", stored.GetBillingChannelId()).Update("used_quota", gorm.Expr("used_quota + ?", delta)).Error; err != nil {
 			return err
 		}
-		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "billing_pending_target": 0, "billing_settle_pending": false})
+		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "billing_settle_revision": stored.BillingSettleRevision, "billing_pending_target": 0, "billing_settle_pending": false})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -174,6 +202,7 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		return 0, err
 	}
 	t.Quota, t.BillingPendingTarget, t.BillingSettlePending = target, 0, false
+	t.BillingSettleRevision = stored.BillingSettleRevision
 	if delta == 0 {
 		return 0, nil
 	}

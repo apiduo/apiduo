@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
@@ -232,8 +233,31 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				{CodingPlanUsageFilters{TokenId: deleted, SeatId: a.Id, Model: "m"}, 20}, {CodingPlanUsageFilters{SeatId: b.Id, Model: "m"}, 0},
 			} {
 				p.Filters = tc.filter
+				const hook = "count_usage_token_queries"
+				var metadata, aggregates, options int
+				require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+					if tx.Statement.Table == DB.NamingStrategy.TableName("CodingPlanToken") {
+						metadata++
+					}
+				}))
+				require.NoError(t, LOG_DB.Callback().Row().Before("gorm:row").Register(hook, func(tx *gorm.DB) {
+					sql := strings.ToLower(tx.Statement.SQL.String())
+					if strings.Contains(sql, "group by coding_token_id") {
+						if strings.Contains(sql, " as consumed") {
+							aggregates++
+						} else {
+							options++
+						}
+					}
+				}))
 				filtered, err := GetCodingPlanScopedUsage(ctx, &sub, p)
+				require.NoError(t, DB.Callback().Query().Remove(hook))
+				require.NoError(t, LOG_DB.Callback().Row().Remove(hook))
 				require.NoError(t, err)
+				assert.Equal(t, 1, metadata)
+				assert.Equal(t, 1, aggregates)
+				assert.Equal(t, 1, options)
+				assert.Equal(t, usage.Options.Tokens, filtered.Options.Tokens)
 				assert.Equal(t, tc.consumed, filtered.Summary.Consumed)
 				assert.Equal(t, usage.Budget, filtered.Budget)
 				for _, seat := range filtered.Seats {

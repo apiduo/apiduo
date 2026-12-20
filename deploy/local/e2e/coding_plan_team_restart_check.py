@@ -75,12 +75,21 @@ def window():
 before = window()
 total = before.get("amount_used", 0)
 check(f"前置：订阅 {SUB} 窗口占用=amount_used={total}", total > 0 and before.get("window_5h_used") == total and before.get("window_week_used") == total, before)
-for k in rc("KEYS", f"coding:v1:window:*:{SUB}").splitlines():
-    if k.strip():
-        rc("DEL", k.strip())
-rc("DEL", f"coding:v1:concurrency:subscription:{SUB}")
+# settled-only 夹具不应有在途租约，拒绝破坏仍在消费的订阅。
+lease = f"concurrency:v1:subscription:{SUB}"
+windows = [f"coding:v1:window:{window}:{kind}:{SUB}"
+           for window in ("short", "long") for kind in ("subscription", "quota", "used")]
+if not ok or before.get("gate_available") is not True or rc("KEYS", f"{lease}:seat:*"):
+    sys.exit("窗口前置校验失败或仍有席位租约，停止清键")
+removed = rc("EVAL", """
+if redis.call('EXISTS', KEYS[1]) ~= 0 then return 0 end
+if redis.call('EXISTS', unpack(KEYS, 2)) ~= 6 then return 0 end
+return redis.call('DEL', unpack(KEYS, 2))
+""", "7", lease, *windows)
+if removed != "6":
+    sys.exit(f"订阅仍有租约或窗口不完整，停止重启: {removed}")
 after_del = window()
-check("清掉窗口键后读数归零（模拟 Redis 丢数据）", after_del.get("window_5h_used") == 0 and after_del.get("window_week_used") == 0, after_del)
+check("清掉窗口键后读数归零（模拟 Redis 丢数据）", after_del.get("gate_available") is True and after_del.get("window_5h_used") == 0 and after_del.get("window_week_used") == 0, after_del)
 
 t0 = time.time()
 r = subprocess.run(["docker", "restart", "apiduo-local-app"], capture_output=True, text=True, timeout=60)
@@ -98,7 +107,7 @@ for _ in range(60):
 check("应用重启后健康（/api/status success=true）", healthy_at is not None, "timeout")
 time.sleep(2)
 w = window()
-check("重启后不自动重建（启动全量重建已移除，窗口保持 0）", w.get("window_5h_used") == 0 and w.get("window_week_used") == 0, w)
+check("重启后不自动重建（启动全量重建已移除，窗口保持 0）", w.get("gate_available") is True and w.get("window_5h_used") == 0 and w.get("window_week_used") == 0, w)
 
 code, body = call("POST", f"/api/apiduo/admin/coding/subscriptions/{SUB}/gate/rebuild", {"reason": "e2e controlled rebuild"}, root)
 d = body.get("data") or {}

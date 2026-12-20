@@ -120,16 +120,6 @@ func (event *CodingPlanGateCompensation) apply() error {
 		return err
 	}
 	sid, id := event.UserSubscriptionId, event.RequestId
-	// 重建可能已读到旧状态，待原子替换结束后再释放，防止旧快照复活已退款请求。
-	if event.Kind == gateReleaseAll || event.Kind == gateReleaseConcurrency {
-		held, err := common.RDB.Exists(context.Background(), codingPlanGateHoldKey(sid)).Result()
-		if err != nil {
-			return err
-		}
-		if held > 0 {
-			return errors.New("Coding Plan gate is rebuilding")
-		}
-	}
 	switch event.Kind {
 	case gateReleaseAll:
 		// 失败准入重试可能已成功，不能用旧的清理任务释放有效租约。
@@ -178,7 +168,7 @@ func (event *CodingPlanGateCompensation) apply() error {
 		default:
 			return nil
 		}
-		return common.RDB.Eval(context.Background(), codingPlanAdjustWindowsScript, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000).Err()
+		return codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000).Err()
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}

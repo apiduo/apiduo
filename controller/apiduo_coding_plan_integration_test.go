@@ -314,7 +314,16 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 				return payload.Current
 			}
 
+			require.NoError(t, model.SetCodingPlanEnabled(true))
+			catalog := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plans", sub.UserId, nil))
+			require.True(t, catalog.Success, catalog.Message)
+			var plans struct{ Plans []CodingPlanPublicView }
+			require.NoError(t, common.Unmarshal(catalog.Data, &plans))
+			require.Len(t, plans.Plans, 1)
+			assert.Equal(t, 1, plans.Plans[0].PurchasedCount)
 			current := queryCurrent(t)
+			assert.True(t, current.GateAvailable)
+			assert.Equal(t, plan.Title, current.PlanTitle)
 			assert.EqualValues(t, 300000, current.Window5hUsed)
 			assert.EqualValues(t, 400000, current.WindowWeekUsed)
 			assert.Equal(t, 1, current.ConcurrencyActive)
@@ -323,6 +332,7 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 			// Redis 不可用时降级为 0，快照字段仍正常返回。
 			common.RedisEnabled = false
 			current = queryCurrent(t)
+			assert.False(t, current.GateAvailable)
 			assert.EqualValues(t, 0, current.Window5hUsed)
 			assert.EqualValues(t, 0, current.WindowWeekUsed)
 			assert.Equal(t, 0, current.ConcurrencyActive)
@@ -341,6 +351,7 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 			require.True(t, resetEnvelope.Success, resetEnvelope.Message)
 			var afterReset CodingPlanCurrentView
 			require.NoError(t, json.Unmarshal(resetEnvelope.Data, &afterReset))
+			assert.True(t, afterReset.GateAvailable)
 			assert.Zero(t, afterReset.Window5hUsed)
 			assert.Zero(t, afterReset.WindowWeekUsed)
 			assert.EqualValues(t, 30, afterReset.AmountUsed)

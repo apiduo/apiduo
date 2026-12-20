@@ -103,7 +103,7 @@ func TestRefundFundingReleasesCodingPlanTaskWindow(t *testing.T) {
 	task.PrivateData.SubscriptionId = fx.sub.Id
 	task.PrivateData.Execution = &TaskExecutionSnapshot{RequestID: "task-refund-1"}
 	insertTask(t, task)
-	require.NoError(t, MarkTaskPendingSettlement(task.ID, 25))
+	require.NoError(t, MarkTaskPendingSettlement(task, 25))
 	require.NoError(t, task.RefundFunding(context.Background()))
 	pending, err := ListPendingTaskSettlements(50)
 	require.NoError(t, err)

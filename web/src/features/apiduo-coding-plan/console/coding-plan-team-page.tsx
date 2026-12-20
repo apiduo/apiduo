@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 import { Users, KeyRound, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -51,6 +56,12 @@ export function CodingPlanTeamPage(props: {
   )
   const subscription =
     teams.find((sub) => sub.user_subscription_id === selected) ?? teams[0]
+  const tokens = useQuery({
+    queryKey: CODING_PLAN_TOKENS_QUERY_KEY,
+    queryFn: getCodingPlanTokens,
+    enabled: !!subscription,
+    meta: { errorPage: false, errorToast: false },
+  })
   if (!subscription) {
     return (
       <section className='cs-panel'>
@@ -95,7 +106,7 @@ export function CodingPlanTeamPage(props: {
         </Button>
       </div>
       <div className='cs-panel-body flex flex-col gap-4'>
-        <TeamGroups key={id} subscriptionId={id} />
+        <TeamGroups key={id} subscriptionId={id} tokens={tokens} />
       </div>
     </section>
   )
@@ -107,7 +118,13 @@ const statusActions = {
   resume: resumeCodingPlanSeat,
 }
 
-function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
+function TeamGroups({
+  subscriptionId,
+  tokens,
+}: {
+  subscriptionId: number
+  tokens: UseQueryResult<CodingPlanToken[]>
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const client = useQueryClient()
@@ -118,14 +135,6 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
   const groups = useQuery({
     queryKey: [...CODING_PLAN_SEATS_QUERY_KEY, subscriptionId],
     queryFn: () => getCodingPlanSeats(subscriptionId),
-    meta: { errorPage: false, errorToast: false },
-  })
-  const tokens = useQuery({
-    queryKey: [...CODING_PLAN_TOKENS_QUERY_KEY, subscriptionId],
-    queryFn: async () =>
-      (await getCodingPlanTokens()).filter(
-        (item) => item.user_subscription_id === subscriptionId
-      ),
     meta: { errorPage: false, errorToast: false },
   })
   const change = useMutation({
@@ -163,7 +172,9 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
   const full = data.used_seat_slots >= data.coding_team_seats
   const bySeat = new Map<number, CodingPlanToken[]>()
   for (const token of tokens.data ?? []) {
-    if (!token.seat_id) continue
+    if (token.user_subscription_id !== subscriptionId || !token.seat_id) {
+      continue
+    }
     const list = bySeat.get(token.seat_id) ?? []
     list.push(token)
     bySeat.set(token.seat_id, list)

@@ -307,6 +307,48 @@ it('keeps refund-only usage and offsetting nonzero days visible until every day 
   expect(screen.queryByRole('img')).toBeNull()
 })
 
+it('refreshes only the first log page after loading more', async () => {
+  const user = userEvent.setup()
+  const logs = vi.mocked(getCodingPlanSubscriptionUsageLogs)
+  logs.mockImplementation(async (_, query) =>
+    query.cursor
+      ? { rows: [{ ...row, model: 'Older' }], next_cursor: '' }
+      : { rows: [row], next_cursor: '1700000000:2' }
+  )
+  renderUsage()
+  await user.click(await screen.findByRole('button', { name: 'Load more' }))
+  expect(await screen.findByRole('cell', { name: 'Older' })).toBeVisible()
+  logs.mockClear()
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByRole('button', { name: 'Load more' })).toBeEnabled()
+  expect(screen.queryByRole('cell', { name: 'Older' })).toBeNull()
+  expect(logs).toHaveBeenCalledTimes(1)
+  expect(logs).toHaveBeenCalledWith(9, expect.objectContaining({ cursor: '' }))
+})
+
+it('blocks CSV export until the newly selected range and filters have loaded', async () => {
+  const user = userEvent.setup()
+  renderUsage()
+  const button = screen.getByRole('button', { name: 'Export CSV' })
+  await waitFor(() => expect(button).toBeEnabled())
+  for (const kind of ['range', 'group']) {
+    let resolve!: (data: CodingPlanScopedUsagePayload) => void
+    const next = new Promise<CodingPlanScopedUsagePayload>((done) => {
+      resolve = done
+    })
+    vi.mocked(getCodingPlanSubscriptionUsage).mockReturnValueOnce(next)
+    if (kind === 'range') {
+      await user.click(screen.getByRole('button', { name: 'Last 7 days' }))
+    } else {
+      await user.selectOptions(screen.getByLabelText('Key group'), '11')
+    }
+    expect(button).toBeDisabled()
+    expect(exportCodingPlanSubscriptionUsage).not.toHaveBeenCalled()
+    resolve({ ...usage, range: '7d' })
+    await waitFor(() => expect(button).toBeEnabled())
+  }
+})
+
 it('exports the filtered range with the server filename and releases the URL', async () => {
   const user = userEvent.setup()
   const create = vi.fn(() => 'blob:download')
