@@ -1171,18 +1171,18 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 	nowMs := time.Now().UnixMilli()
 	id := strconv.Itoa(sub.Id)
 	ctx := common.RDB.Context()
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id,
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v4:window:short:subscription:"+id,
 		&redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000},
 		&redis.Z{Score: float64((nowMs/60000-301)*60000 + 30000), Member: nowMs/60000 - 301},
 	).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id,
-		nowMs/60000, 300000, nowMs/60000-301, 900000).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id,
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v4:window:short:quota:"+id,
+		nowMs/60000, "300000:0", nowMs/60000-301, "900000:0").Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v4:window:long:subscription:"+id,
 		&redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000},
 		&redis.Z{Score: float64((nowMs/60000-10081)*60000 + 30000), Member: nowMs/60000 - 10081},
 	).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id,
-		nowMs/60000, 400000, nowMs/60000-10081, 900000).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v4:window:long:quota:"+id,
+		nowMs/60000, "400000:0", nowMs/60000-10081, "900000:0").Err())
 	require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id,
 		&redis.Z{Score: float64(nowMs + 60000), Member: "req-live"},
 		&redis.Z{Score: float64(nowMs - 60000), Member: "req-expired"},
@@ -1277,10 +1277,10 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 		{sub: later, quota: 222, member: "req-late"},
 	} {
 		id := strconv.Itoa(item.sub.Id)
-		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
-		require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id, nowMs/60000, item.quota).Err())
-		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
-		require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id, nowMs/60000, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v4:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v4:window:short:quota:"+id, nowMs/60000, strconv.FormatInt(item.quota, 10)+":0").Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v4:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v4:window:long:quota:"+id, nowMs/60000, strconv.FormatInt(item.quota, 10)+":0").Err())
 		require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id, &redis.Z{Score: float64(nowMs + 60000), Member: item.member}).Err())
 	}
 
@@ -1549,10 +1549,10 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	ctx := context.Background()
 	id := strconv.Itoa(sub.Id)
 	nowMs := time.Now().UnixMilli()
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id, nowMs/60000, 300).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id, nowMs/60000, 300).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v4:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v4:window:short:quota:"+id, nowMs/60000, "300:0").Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v4:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v4:window:long:quota:"+id, nowMs/60000, "300:0").Err())
 
 	// 订单状态接口看到重置次数与自定义/默认窗口时长。
 	statusEnvelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plan", sub.UserId, nil))
@@ -1580,7 +1580,7 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	assert.Positive(t, view.LastResetAt)
 	assert.Zero(t, view.Window5hUsed)
 	assert.Zero(t, view.WindowWeekUsed)
-	shortCount, err := common.RDB.ZCard(ctx, "coding:v3:window:short:subscription:"+id).Result()
+	shortCount, err := common.RDB.ZCard(ctx, "coding:v4:window:short:subscription:"+id).Result()
 	require.NoError(t, err)
 	assert.Zero(t, shortCount)
 

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +14,7 @@ import (
 )
 
 const codingGatePipelineLimit = 3000
+const codingGateLargeBucketPage = 1250
 
 var (
 	codingGateVerifyBatchRows    = 500
@@ -187,6 +188,7 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 			return err
 		}
 	}
+	sparse := false
 	for budget > 0 && ctx.Err() == nil {
 		size := min(max(1, codingGateVerifyBatchRows), codingGatePipelineLimit/6, budget)
 		var ids []int
@@ -206,8 +208,11 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 		} else {
 			// buckets 阶段的 cursor/through/recheck 均为分钟编号。范围分页限制每次 SQL 的桶数。
 			first := max(int64(check.CursorId+1), codingWindowFirstSecond(g.now-g.durations[1])/60)
-			last := min(int64(check.ThroughId), first+int64(size)-1)
-			rows, queryErr := g.buckets(ctx, first*60, (last+1)*60)
+			if int64(check.ThroughId)-first > codingPlanWindowCounterLimit {
+				size = min(budget, codingGateLargeBucketPage, codingGatePipelineLimit/2)
+			}
+			rows, last, queryErr := g.bucketPage(ctx, first, int64(check.ThroughId), size, sparse)
+			sparse = len(rows) < size/8
 			if queryErr != nil {
 				return queryErr
 			}
@@ -312,49 +317,76 @@ func (v *codingGateVerifier) checkMembers(ctx context.Context, g *codingGateSnap
 }
 
 func (v *codingGateVerifier) checkBuckets(ctx context.Context, g *codingGateSnapshot, rows []codingWindowTotal) ([]int, string, error) {
-	type bucket struct {
-		score      *redis.FloatCmd
-		quota, rev *redis.StringCmd
-	}
+	keys := codingPlanWindowAllKeys(g.sub.Id)
 	pipe := common.RDB.Pipeline()
 	defer pipe.Close()
-	keys := codingPlanWindowAllKeys(g.sub.Id)
-	results := make([][2]bucket, len(rows))
-	for i, r := range rows {
-		b := codingWindowBucket(r.Start)
-		id := strconv.FormatInt(b, 10)
+	var fields [2][]string
+	var scores [2]*redis.FloatSliceCmd
+	var values [2]*redis.SliceCmd
+	for w, ms := range g.durations {
+		for _, row := range rows {
+			b := codingWindowBucket(row.Start)
+			if codingWindowCenter(b) > g.now-ms {
+				fields[w] = append(fields[w], strconv.FormatInt(b, 10))
+			}
+		}
+		if len(fields[w]) > 0 {
+			scores[w] = pipe.ZMScore(ctx, keys[2*w], fields[w]...)
+			values[w] = pipe.HMGet(ctx, keys[2*w+1], fields[w]...)
+		}
+	}
+	var legacy [2][]*redis.FloatCmd
+	if err := v.execCheck(ctx, pipe); err != nil {
+		if !strings.Contains(strings.ToLower(err.Error()), "unknown command") {
+			return nil, "", err
+		}
+		// Redis 6.2 之前没有 ZMSCORE。
+		for w, list := range fields {
+			for _, id := range list {
+				legacy[w] = append(legacy[w], pipe.ZScore(ctx, keys[2*w], id))
+			}
+		}
+		if err := v.execCheck(ctx, pipe); err != nil {
+			return nil, "", err
+		}
+	}
+	var ids []int
+	var reason string
+	var pos [2]int
+	for _, row := range rows {
+		b := codingWindowBucket(row.Start)
+		bad := ""
 		for w, ms := range g.durations {
 			if codingWindowCenter(b) <= g.now-ms {
 				continue
 			}
-			results[i][w] = bucket{pipe.ZScore(ctx, keys[2*w], id), pipe.HGet(ctx, keys[2*w+1], id), pipe.HGet(ctx, keys[6+w], id)}
-		}
-	}
-	if err := v.execCheck(ctx, pipe); err != nil {
-		return nil, "", err
-	}
-	var ids []int
-	var reason string
-	for i, pair := range results {
-		b := codingWindowBucket(rows[i].Start)
-		for _, item := range pair {
-			if item.score == nil {
-				continue
+			i := pos[w]
+			pos[w]++
+			if err := values[w].Err(); err != nil {
+				return nil, "", err
 			}
-			amount, err := item.quota.Int64()
-			rev, revErr := item.rev.Int64()
+			var score float64
+			if legacy[w] != nil {
+				score = legacy[w][i].Val()
+			} else {
+				score = scores[w].Val()[i]
+			}
+			raw, _ := values[w].Val()[i].(string)
+			quota, version, _ := strings.Cut(raw, ":")
+			amount, err := strconv.ParseInt(quota, 10, 64)
+			rev, revErr := strconv.ParseInt(version, 10, 64)
 			switch {
-			case item.score.Val() != float64(codingWindowCenter(b)) || err != nil:
-				reason = "window_member"
-			case amount != rows[i].Amount:
-				reason = "window_value"
-			case revErr != nil || rev < 0 || rev > g.sub.CodingWindowRev:
-				reason = "window_rev"
-			default:
-				continue
+			case score != float64(codingWindowCenter(b)) || err != nil:
+				bad = "window_member"
+			case amount != row.Amount:
+				bad = "window_value"
+			case revErr != nil || rev < 0 || rev > g.sub.CodingWindowRev || version != strconv.FormatInt(rev, 10):
+				bad = "window_rev"
 			}
+		}
+		if bad != "" {
 			ids = append(ids, int(b))
-			break
+			reason = bad
 		}
 	}
 	return ids, reason, nil
@@ -421,6 +453,25 @@ func (v *codingGateVerifier) rebuild(ctx context.Context, g *codingGateSnapshot,
 	}
 	if ctx.Err() != nil {
 		return nil
+	}
+	// 大窗整订阅重建可能超过校验预算，持久标记后由下一轮恢复队列独占处理。
+	if g.durations[1] > codingPlanWindowCounterLimit*60000 {
+		count, err := common.RDB.ZCard(ctx, codingPlanWindowLongZSetKey(sid)).Result()
+		v.Commands++
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			first, last, err := g.bucketRange(ctx)
+			if err != nil {
+				return err
+			}
+			count = last - first
+		}
+		if count > codingPlanWindowCounterLimit {
+			v.RebuildReasons["queued_"+reason]++
+			return DB.WithContext(ctx).Model(&UserSubscription{}).Where("id = ? AND coding_window_generation = ?", sid, g.sub.CodingWindowGeneration).UpdateColumn("coding_gate_recovery", true).Error
+		}
 	}
 	v.RebuildReasons[reason]++
 	if err := g.rebuildLocked(owner); err != nil {
@@ -547,11 +598,10 @@ func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateS
 	pipe := common.RDB.Pipeline()
 	defer pipe.Close()
 	keys := codingPlanWindowAllKeys(sid)
-	var cards, lens, revs [2]*redis.IntCmd
+	var cards, lens [2]*redis.IntCmd
 	var counters [2]*redis.StringCmd
 	ttls := make([]*redis.DurationCmd, len(keys))
 	for w := range 2 {
-		revs[w] = pipe.HLen(ctx, keys[6+w])
 		cards[w] = pipe.ZCard(ctx, keys[2*w])
 		lens[w] = pipe.HLen(ctx, keys[2*w+1])
 		counters[w] = pipe.Get(ctx, keys[4+w])
@@ -590,7 +640,7 @@ func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateS
 		if err != nil && !(errors.Is(err, redis.Nil) && counts[w] == 0) {
 			return false, nil
 		}
-		if value != used[w] || cards[w].Val() != counts[w] || lens[w].Val() != counts[w] || revs[w].Val() != counts[w] {
+		if value != used[w] || cards[w].Val() != counts[w] || lens[w].Val() != counts[w] {
 			return false, nil
 		}
 	}

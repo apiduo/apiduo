@@ -132,7 +132,7 @@ func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind st
 	}
 	e := codingEvent(sub, &r, kind, task.TaskID)
 	e.SettledDelta = delta
-	if err := postCodingUsage(tx, sub, e); err != nil {
+	if err := postCodingUsageWithProjection(tx, sub, e, nil, r.Id != 0 && delta != 0); err != nil {
 		return err
 	}
 	if r.Id == 0 || delta == 0 {

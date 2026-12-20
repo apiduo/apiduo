@@ -107,11 +107,11 @@ func codingEvent(sub *UserSubscription, r *CodingPlanReservation, kind, taskID s
 
 // Post the actual movement, including a floor correction when a prior subscription reset absorbed a debit.
 func postCodingUsage(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent) error {
-	return postCodingUsageWithProjection(tx, sub, e, nil)
+	return postCodingUsageWithProjection(tx, sub, e, nil, false)
 }
 
 // Enforced admission passes the projection locked for its budget check in this transaction.
-func postCodingUsageWithProjection(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent, usage *CodingPlanSeatUsage) error {
+func postCodingUsageWithProjection(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent, usage *CodingPlanSeatUsage, advanceWindow bool) error {
 	delta := e.ReservedDelta + e.SettledDelta + e.TotalDelta
 	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
 		return errors.New("Coding Plan quota overflow")
@@ -125,27 +125,40 @@ func postCodingUsageWithProjection(tx *gorm.DB, sub *UserSubscription, e CodingP
 		name := []rune(e.ModelName)
 		e.ModelName = string(name[:min(128, len(name))])
 	}
-	// The subscription lock serializes same-owner posts. Treat only identical payloads as replay.
-	var prior CodingPlanUsageEvent
-	q := tx.Where("event_key = ?", e.EventKey).Limit(1).Find(&prior)
-	if q.Error != nil {
-		return q.Error
+	if advanceWindow && sub.CodingWindowRev == math.MaxInt64 {
+		return errors.New("Coding Plan window revision overflow")
 	}
-	if q.RowsAffected != 0 {
-		prior.Id, prior.OccurredAt, prior.PostedAt = 0, 0, 0
-		if prior != e {
-			return errors.New("conflicting Coding Plan usage event")
+	// 新准入在同事务内刚插入唯一的预扣和 reservation。此时同名账本只能是孤立记录，必须由唯一约束拒绝整笔写入。
+	if !advanceWindow || e.EventType != "reserve" {
+		var prior CodingPlanUsageEvent
+		q := tx.Where("event_key = ?", e.EventKey).Limit(1).Find(&prior)
+		if q.Error != nil {
+			return q.Error
 		}
-		return nil
+		if q.RowsAffected != 0 {
+			prior.Id, prior.OccurredAt, prior.PostedAt = 0, 0, 0
+			if prior != e {
+				return errors.New("conflicting Coding Plan usage event")
+			}
+			if advanceWindow {
+				return tx.Model(sub).UpdateColumn("coding_window_rev", sub.CodingWindowRev+1).Error
+			}
+			return nil
+		}
 	}
 	if err := appendCodingEvent(tx, e, usage); err != nil {
 		return err
 	}
+	updates := map[string]any{}
+	if advanceWindow {
+		updates["coding_window_rev"] = sub.CodingWindowRev + 1
+	}
 	if next != sub.AmountUsed {
-		sub.AmountUsed = next
-		if err := tx.Model(sub).Update("amount_used", next).Error; err != nil {
-			return err
-		}
+		updates["amount_used"] = next
+		return tx.Model(sub).Updates(updates).Error
+	}
+	if advanceWindow {
+		return tx.Model(sub).UpdateColumns(updates).Error
 	}
 	return nil
 }

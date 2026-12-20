@@ -188,7 +188,7 @@ func (v *codingGateVerifier) checkFastWindows(ctx context.Context, g *codingGate
 	keys := codingPlanWindowAllKeys(sid)
 	pipe := common.RDB.Pipeline()
 	defer pipe.Close()
-	var ttls [2][4]*redis.DurationCmd
+	var ttls [2][3]*redis.DurationCmd
 	for w, duration := range g.durations {
 		cutoff := codingWindowFirstSecond(g.now-duration) - 1
 		if latest <= cutoff {
@@ -204,19 +204,20 @@ func (v *codingGateVerifier) checkFastWindows(ctx context.Context, g *codingGate
 			}
 			latest = settled.ReservedAt
 		}
-		ttls[w] = [4]*redis.DurationCmd{pipe.PTTL(ctx, keys[2*w]), pipe.PTTL(ctx, keys[2*w+1]), pipe.PTTL(ctx, keys[4+w]), pipe.PTTL(ctx, keys[6+w])}
+		ttls[w] = [3]*redis.DurationCmd{pipe.PTTL(ctx, keys[2*w]), pipe.PTTL(ctx, keys[2*w+1]), pipe.PTTL(ctx, keys[4+w])}
 	}
-	if pipe.Len() == 0 {
-		return "", nil
-	}
+	tombTTL := pipe.PTTL(ctx, codingPlanWindowZeroKey(sid))
 	if err := v.execCheck(ctx, pipe); err != nil {
 		return "", err
+	}
+	if tombTTL.Val() == -1 {
+		return "tomb_ttl", nil
 	}
 	for _, ttl := range ttls {
 		if ttl[0] == nil {
 			continue
 		}
-		if ttl[0].Val() <= 0 || ttl[1].Val() <= 0 || ttl[3].Val() <= 0 {
+		if ttl[0].Val() <= 0 || ttl[1].Val() <= 0 {
 			return "window_missing", nil
 		}
 		// -2 表示缺失，交给深查有界修复；-1 表示永久键。

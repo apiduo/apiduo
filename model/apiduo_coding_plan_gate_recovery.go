@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -13,15 +14,27 @@ import (
 	"gorm.io/gorm"
 )
 
-const codingGateBootstrapKey = "coding:v3:gate:bootstrap"
+const codingGateBootstrapKey = "coding:v4:gate:bootstrap"
 
-// v3 切换不可直接回滚。永久占住 v1/v2 引导锁并撤销旧版准入。
+func codingLegacyWindowKeys(sid int) []string {
+	var legacy []string
+	for i, key := range codingPlanWindowAllKeys(sid) {
+		if i < 6 {
+			legacy = append(legacy, strings.Replace(key, ":v4:", ":v1:", 1), strings.Replace(key, ":v4:", ":v2:", 1))
+		}
+		legacy = append(legacy, strings.Replace(key, ":v4:", ":v3:", 1))
+	}
+	return append(legacy, fmt.Sprintf("coding:v3:window:short:rev:%d", sid), fmt.Sprintf("coding:v3:window:long:rev:%d", sid))
+}
+
+// v4 切换不可直接回滚。永久占住 v1/v2/v3 引导锁并撤销旧版准入。
 // 切版前需排空旧进程，两个版本不能同时消费同一主库的补偿和恢复队列。
 var codingGateFenceLegacyScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
-redis.call('SET', KEYS[2], 'v3')
-redis.call('SET', KEYS[4], 'v3')
-return redis.call('DEL', KEYS[3], KEYS[5])
+redis.call('SET', KEYS[2], 'v4')
+redis.call('SET', KEYS[4], 'v4')
+redis.call('SET', KEYS[6], 'v4')
+return redis.call('DEL', KEYS[3], KEYS[5], KEYS[7])
 `)
 
 var (
@@ -72,7 +85,7 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 	if n, err := common.RDB.Exists(ctx, ready).Result(); err != nil || n != 0 {
 		return 0, err
 	}
-	if err := codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready", "coding:v2:gate:bootstrap", "coding:v2:gate:ready"}, owner).Err(); err != nil {
+	if err := codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready", "coding:v2:gate:bootstrap", "coding:v2:gate:ready", "coding:v3:gate:bootstrap", "coding:v3:gate:ready"}, owner).Err(); err != nil {
 		return 0, err
 	}
 	now, err := common.RDB.Time(ctx).Result()
@@ -106,12 +119,19 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 		if len(idle) == 0 {
 			break
 		}
+		pipe := common.RDB.Pipeline()
 		keys, args := []string{codingGateBootstrapKey}, []any{owner}
 		for _, sub := range idle {
 			_, long := sub.CodingWindowSeconds()
 			keys = append(keys, codingPlanGateHoldKey(sub.Id)+":generation", codingPlanWindowFloorKey(sub.Id))
-			args = append(args, sub.CodingWindowGeneration, sub.CodingWindowRev, long*2000)
+			args = append(args, sub.CodingWindowGeneration, sub.CodingWindowRev, codingWindowTTL(long*1000).Milliseconds())
+			pipe.Unlink(ctx, codingLegacyWindowKeys(sub.Id)...)
 			after = sub.Id
+		}
+		_, err := pipe.Exec(ctx)
+		_ = pipe.Close()
+		if err != nil {
+			return 0, err
 		}
 		if err := codingGateRestoreFenceScript.Run(ctx, common.RDB, keys, args...).Err(); err != nil {
 			return 0, err

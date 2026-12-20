@@ -554,20 +554,20 @@ probe_seats = data_of(call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_i
 check("订阅和 alice 分组均读到唯一的测试租约",
       probe_usage.get("gate_available") is True and probe_usage.get("concurrency_active") == 1
       and any(s["id"] == s_alice_id and s.get("active_concurrency") == 1 for s in probe_seats.get("seats") or []))
-keys = [f"coding:v3:window:{window}:{kind}:{sub_id}"
-        for window in ("short", "long") for kind in ("subscription", "quota", "used", "rev")]
-keys += [f"coding:v3:window:{kind}:{sub_id}" for kind in ("inflight:quota", "inflight:expire", "zero")]
+keys = [f"coding:v4:window:{window}:{kind}:{sub_id}"
+        for window in ("short", "long") for kind in ("subscription", "quota", "used")]
+keys += [f"coding:v4:window:{kind}:{sub_id}" for kind in ("inflight:quota", "inflight:expire", "zero")]
 removed = redis_cli("EVAL", """
 for i = 1, 2 do
   if redis.call('ZCARD', KEYS[i]) ~= 1 or not redis.call('ZSCORE', KEYS[i], ARGV[1]) then return 0 end
 end
-if redis.call('EXISTS', unpack(KEYS, 1, 10)) ~= 10 then return 0 end
-if redis.call('EXISTS', KEYS[11], KEYS[12]) ~= 0 then return 0 end
+if redis.call('EXISTS', unpack(KEYS, 1, 8)) ~= 8 then return 0 end
+if redis.call('EXISTS', KEYS[9], KEYS[10]) ~= 0 then return 0 end
 return redis.call('DEL', unpack(KEYS))
 """, str(len(keys) + 2), lease, seat_lease, *keys, probe)
-if removed not in ("10", "11"):
-    raise RuntimeError(f"真实租约探针或全部 v3 窗口键缺失，未完成故障注入: {removed}")
-check("精确删除两级租约与全部 v3 窗口键", redis_cli("EXISTS", lease, seat_lease, *keys) == "0")
+if removed not in ("8", "9"):
+    raise RuntimeError(f"真实租约探针或全部 v4 窗口键缺失，未完成故障注入: {removed}")
+check("精确删除两级租约与全部 v4 窗口键", redis_cli("EXISTS", lease, seat_lease, *keys) == "0")
 code, body = call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/usage?range=cycle&tz_offset_minutes=480", None, user)
 corrupted = body.get("data") or {}
 check("删除 Redis 窗口键后读数归零（确认损坏生效）", ((corrupted.get("budget") or {}).get("gate_available") is True and (corrupted.get("budget") or {}).get("concurrency_active") == 0 and (corrupted.get("budget") or {}).get("window_5h_used") == 0 and (corrupted.get("budget") or {}).get("window_week_used") == 0), str(corrupted.get("budget")))

@@ -50,19 +50,15 @@ func EnqueueCodingPlanGateCompensation(tx *gorm.DB, event *CodingPlanGateCompens
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(event).Error
 }
 
-type codingGateEvents []string
+type codingGateEvents []CodingPlanGateCompensation
 
 func (keys *codingGateEvents) enqueue(tx *gorm.DB, event CodingPlanGateCompensation) error {
-	if err := EnqueueCodingPlanGateCompensation(tx, &event); err != nil {
+	// 新状态迁移必须写入自己的意图，唯一键冲突不能确认另一条事件。
+	if err := tx.Create(&event).Error; err != nil {
 		return err
 	}
-	*keys = append(*keys, event.EventKey)
+	*keys = append(*keys, event)
 	return nil
-}
-
-func (sub *UserSubscription) bumpWindowRev(tx *gorm.DB) error {
-	sub.CodingWindowRev++
-	return tx.Model(sub).UpdateColumn("coding_window_rev", sub.CodingWindowRev).Error
 }
 
 func (sub *UserSubscription) windowRows(db *gorm.DB) *gorm.DB {
@@ -71,9 +67,6 @@ func (sub *UserSubscription) windowRows(db *gorm.DB) *gorm.DB {
 
 // 订阅锁内、写入 reservation 后取本分钟最新快照。事件自带时长，重放不读取当前账本。
 func (keys *codingGateEvents) syncWindow(tx *gorm.DB, sub *UserSubscription, r *CodingPlanReservation, kind, credit string) error {
-	if err := sub.bumpWindowRev(tx); err != nil {
-		return err
-	}
 	bucket := codingWindowBucket(r.ReservedAt)
 	short, long := sub.CodingWindowSeconds()
 	event := CodingPlanGateCompensation{
@@ -87,10 +80,34 @@ func (keys *codingGateEvents) syncWindow(tx *gorm.DB, sub *UserSubscription, r *
 	return keys.enqueue(tx, event)
 }
 
-func (keys codingGateEvents) apply() {
-	if err := ApplyCodingPlanGateCompensations(keys); err != nil {
-		common.SysLog(common.LogText("Coding Plan gate compensation pending: %s", err.Error()))
+func (events codingGateEvents) apply() {
+	events.applyCommitted(nil)
+}
+
+// 仅处理本事务新建的意图。维护可能已抢先认领，不能覆盖其尝试次数、租期或退避。
+func (events codingGateEvents) applyCommitted(leases []string) bool {
+	held := false
+	for i := range events {
+		e := &events[i]
+		var err error
+		if len(leases) > 0 {
+			held, err = e.syncRedis(leases)
+		} else {
+			err = e.apply()
+		}
+		now := common.GetTimestamp()
+		updates := map[string]any{"resolved_at": now}
+		if err != nil {
+			message := []rune(err.Error())
+			updates = map[string]any{"attempts": 1, "next_retry_at": now + 5, "last_error": string(message[:min(len(message), 255)])}
+		}
+		ack := DB.Session(&gorm.Session{SkipDefaultTransaction: true}).Model(&CodingPlanGateCompensation{}).
+			Where("id = ? AND event_key = ? AND resolved_at = 0 AND attempts = 0 AND claim_until = 0", e.Id, e.EventKey).Updates(updates)
+		if pending := errors.Join(err, ack.Error); pending != nil {
+			common.SysLog(common.LogText("Coding Plan gate compensation pending: %s", pending.Error()))
+		}
 	}
+	return held
 }
 
 func ApplyCodingPlanGateCompensations(eventKeys []string) error {
@@ -150,14 +167,8 @@ func (event *CodingPlanGateCompensation) apply() error {
 	sid, id := event.UserSubscriptionId, event.RequestId
 	switch event.Kind {
 	case gateSyncWindow, gateReleaseAll:
-		hold := codingPlanGateHoldKey(sid)
-		keys := append(codingPlanWindowAllKeys(sid), hold, codingPlanGateReadyKey(), hold+":generation", codingPlanWindowFloorKey(sid))
-		if event.Kind == gateReleaseAll {
-			keys = append(keys, codingPlanConcurrencyKeys(sid, event.SeatId)...)
-		}
-		return codingGateCompensationResult(codingPlanSyncWindowScript.Run(context.Background(), common.RDB, keys,
-			event.WindowBucket, codingWindowCenter(event.WindowBucket), event.WindowRev, event.WindowSum, event.WindowGeneration,
-			event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(id)).Text())
+		_, err := event.syncRedis(nil)
+		return err
 	case gateReleaseCredit:
 		keys := append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid))
 		return codingGateCompensationResult(codingPlanReleaseInflightScript.Run(context.Background(), common.RDB, keys, event.CreditMember, "").Text())
@@ -184,4 +195,25 @@ func (event *CodingPlanGateCompensation) apply() error {
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}
+}
+
+func (event *CodingPlanGateCompensation) syncRedis(verify []string) (bool, error) {
+	if err := codingPlanGateRedisReady(); err != nil {
+		return false, err
+	}
+	sid := event.UserSubscriptionId
+	hold := codingPlanGateHoldKey(sid)
+	keys := append(codingPlanWindowAllKeys(sid), hold, codingPlanGateReadyKey(), hold+":generation", codingPlanWindowFloorKey(sid))
+	if event.Kind == gateReleaseAll {
+		keys = append(keys, codingPlanConcurrencyKeys(sid, event.SeatId)...)
+	} else {
+		keys = append(keys, verify...)
+	}
+	result, err := codingPlanSyncWindowScript.Run(context.Background(), common.RDB, keys,
+		event.WindowBucket, codingWindowCenter(event.WindowBucket), event.WindowRev, event.WindowSum, event.WindowGeneration,
+		event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(event.RequestId), len(verify)).Text()
+	if err == nil && result == "LEASE_MISSING" {
+		return false, nil
+	}
+	return err == nil && result == "OK", codingGateCompensationResult(result, err)
 }

@@ -20,7 +20,7 @@ func TestCodingPlanTaskSettlementUpdatesWindowMonthlyAndReservation(t *testing.T
 
 	ctx := common.RDB.Context()
 	windowValue := func(key string) int64 {
-		value, err := common.RDB.HGet(ctx, key, bucketForRequest(t, "task-req-1")).Int64()
+		value, err := codingBucketAmount(t, key, bucketForRequest(t, "task-req-1"))
 		if err == redis.Nil {
 			return 0
 		}

@@ -58,7 +58,7 @@ func TestAdjustCodingPlanWindowUsageAdjustsLongWindowAfterShortExpired(t *testin
 	require.NoError(t, AdjustCodingPlanWindowUsage("req-cross", 5))
 	assert.Equal(t, check.UpdatedAt, gateCheckProgress(t, fx.sub.Id).UpdatedAt)
 	assertCodingPlanGateUsage(t, fx.sub.Id, 0, 25, 1)
-	longUsed, err := common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), bucketForRequest(t, "req-cross")).Int64()
+	longUsed, err := codingBucketAmount(t, codingPlanWindowLongQuotaKey(fx.sub.Id), bucketForRequest(t, "req-cross"))
 	require.NoError(t, err)
 	assert.EqualValues(t, 25, longUsed)
 	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-cross")).Result()

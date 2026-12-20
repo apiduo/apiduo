@@ -445,7 +445,7 @@ func TestCodingPlanFundingRefundReleasesGateState(t *testing.T) {
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-refund-1").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusRefunded, reservation.Status)
 
-	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v3:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
+	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v4:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, window)
 	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
@@ -1286,8 +1286,8 @@ func failCodingSettlementOnce(t *testing.T, stage string) error {
 	fired := false
 	if stage == "lost commit" {
 		require.NoError(t, db.Callback().Create().After("gorm:create").Register(hook, func(tx *gorm.DB) {
-			// The final lease release follows the durable bucket snapshot in the same transaction.
-			if event, ok := tx.Statement.Dest.(*model.CodingPlanGateCompensation); ok && event.Kind == "release_concurrency" && !fired {
+			// The final event now carries both the bucket snapshot and lease release.
+			if event, ok := tx.Statement.Dest.(*model.CodingPlanGateCompensation); ok && event.Kind == "release_all" && !fired {
 				fired = true
 				require.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit())
 				tx.AddError(failure)
