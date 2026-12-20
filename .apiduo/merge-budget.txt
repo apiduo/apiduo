@@ -818,3 +818,10 @@ files	387
 blocks	1520
 added	19591
 deleted	6892
+
+# 2026-12-20 任务结算重试补零目标标记：Task 增加 billing_settle_pending 列（model/task.go APIDUO 块内 +1 行），
+# updateRefund 的 Select 增列（+0 净行但整行改写计 added +1）；相对上一条 +0 files / +0 blocks / +2 added / +0 deleted。
+files	387
+blocks	1520
+added	19593
+deleted	6892

@@ -322,7 +322,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	quotaDelta, err := task.SettleQuota(ctx, actualQuota)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to settle task %s: %s", task.TaskID, err.Error()))
-		if task.BillingPendingTarget != actualQuota {
+		if !task.BillingSettlePending || task.BillingPendingTarget != actualQuota {
 			if markErr := model.MarkTaskPendingSettlement(task.ID, actualQuota); markErr != nil {
 				logger.LogError(ctx, common.LogText("failed to record pending settlement for task %s: %s", task.TaskID, markErr.Error()))
 			}

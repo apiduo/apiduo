@@ -73,7 +73,8 @@ type Task struct {
 	Properties Properties            `json:"properties" gorm:"type:json"`
 	Username   string                `json:"username,omitempty" gorm:"-"`
 	// APIDUO:task-settle-retry:BEGIN
-	BillingPendingTarget int `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
+	BillingPendingTarget int  `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
+	BillingSettlePending bool `json:"-" gorm:"column:billing_settle_pending;not null;default:false"`
 	// APIDUO:task-settle-retry:END
 	// APIDUO:local-image-async:BEGIN
 	// ExecutionMode separates the two ways a task reaches a terminal state:
@@ -763,7 +764,7 @@ func (t *Task) UpdateQuota() error {
 func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
 	var stored Task
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data").First(&stored, t.ID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data", "billing_pending_target", "billing_settle_pending").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
 		if stored.Quota == 0 {
@@ -775,12 +776,13 @@ func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) er
 		if err := adjust(tx, &stored); err != nil {
 			return err
 		}
-		// 资金退款后不再重试原目标。
-		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_target").Updates(&stored).Error
+		// 资金退款后不再重试原目标（含零目标）。
+		stored.BillingPendingTarget, stored.BillingSettlePending = 0, false
+		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_target", "billing_settle_pending").Updates(&stored).Error
 	})
 	if err == nil {
 		t.UserId, t.ChannelId = stored.UserId, stored.ChannelId
-		t.Quota, t.PrivateData, t.BillingPendingTarget = stored.Quota, stored.PrivateData, 0
+		t.Quota, t.PrivateData, t.BillingPendingTarget, t.BillingSettlePending = stored.Quota, stored.PrivateData, 0, false
 	}
 	return err
 }

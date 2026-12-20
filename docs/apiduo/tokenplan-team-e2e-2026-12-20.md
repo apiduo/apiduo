@@ -71,3 +71,11 @@
 
 - Team 六个提交在真实 MySQL 8.2 + ClickHouse + Redis 形态下端到端可用：建分组/发 Key/调用/归因/用量/导出/提醒/强制预算/暂停/归档/隔离/守卫/账本对账/Redis 重建 89 项全过，重启恢复通过。
 - 端到端复现并坐实了 Codex 审计中的高风险升级问题 §5.4（旧重置复活），存量数据实测已发生（订阅 1 长窗 15000 vs 应为 10000）。其余高风险项（§5.2 软提醒入队与资金事务耦合、§5.3 预算进度读日志而非投影、§5.5/§5.6 恢复期准入缺口、§5.7 任务差额外层重放、§5.8 通用自动重置与 Team 冲突）为代码级确认，建议按审计方案 M 收敛后再开放 Team。
+
+## 6. 方案 M 收敛后复验（2026-12-20 11:52–11:57）
+
+被测版本：`0291dd36f`（方案 M 收敛提交；本地真实基座 MySQL 8.2 + ClickHouse 25.8 + Redis 7.4.12 + mock 上游，新二进制 `planm-12201152` 重启升级）。脚本已同步新契约。
+
+- `coding_plan_team_e2e.py`：**93 项断言全过 / 0 失败**。覆盖新站无 legacy 分组与 team/enable 入口、分组名额/版本/并发上限、Key 强制归属有效分组、真实调用与归因、用量看板改用 `occupied_quota`（投影口径，不受 range/filter 影响）、移除 coverage/recent/gate_sampled_at、CSV 12 列新表头（分组ID/KeyID/累计正向扣费/净消耗/原始请求ID）、预算提醒默认关闭 → 管理端开关开启 → 后台扫描入队（80/95/100%）→ 投递 sent、暂停/恢复/归档、委派隔离、Team 硬删/清零 message_key、账本对账 `check_scope=ledger_and_projection`、补偿表无 pending、删除 Redis 窗口后周期轮转恢复 30000。
+- `coding_plan_team_restart_check.py`：**11 项全过**。清窗 + `docker restart` 后窗口保持 0（启动全扫已移除）；管理员 `POST /api/apiduo/admin/coding/subscriptions/:id/gate/rebuild` 返回 `rebuilt=true` 后窗口恢复 30000、账本 ok、审计 outbox 写入 `coding_plan.gate_rebuild`、并发占用 0。
+- 复验中发现并修复：空分组订阅的 `concurrency_available` 在无席位时错误返回 false（现已按 Redis 就绪返回 true，并补 `TestCodingPlanSeatListEmptyConcurrencyAvailable`）。

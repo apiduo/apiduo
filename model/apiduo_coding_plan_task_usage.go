@@ -29,7 +29,7 @@ func MarkTaskPendingSettlement(taskID int64, target int) error {
 	if taskID <= 0 || target < 0 || target > math.MaxInt32 {
 		return errors.New("invalid task settlement")
 	}
-	return DB.Model(&Task{}).Where("id = ?", taskID).UpdateColumn("billing_pending_target", target).Error
+	return DB.Model(&Task{}).Where("id = ?", taskID).Updates(map[string]any{"billing_pending_target": target, "billing_settle_pending": true}).Error
 }
 
 func ListPendingTaskSettlements(limit int) ([]Task, error) {
@@ -37,8 +37,8 @@ func ListPendingTaskSettlements(limit int) ([]Task, error) {
 		limit = 50
 	}
 	var tasks []Task
-	err := DB.Select("id", "user_id", "task_id", "quota", "private_data", "properties", "billing_pending_target").
-		Where("billing_pending_target > 0").Order("id").Limit(limit).Find(&tasks).Error
+	err := DB.Select("id", "user_id", "task_id", "quota", "private_data", "properties", "billing_pending_target", "billing_settle_pending").
+		Where("billing_settle_pending = ?", true).Order("id").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
 
@@ -99,20 +99,20 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 	wallet := false
 	var events codingGateEvents
 	err := DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target").First(&stored, t.ID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
 		if stored.UserId != t.UserId || stored.TaskID != t.TaskID || stored.Quota < 0 || stored.PrivateData.FundingRefunded || stored.PrivateData.RefundPending {
 			return errors.New("invalid task settlement state")
 		}
 		// 扫描后目标可能被新结算替换，旧重试不能覆盖它或清除新标记。
-		if t.BillingPendingTarget > 0 && stored.BillingPendingTarget != target && (stored.BillingPendingTarget != 0 || stored.Quota != target) {
+		if t.BillingSettlePending && stored.BillingPendingTarget != target && (stored.BillingSettlePending || stored.Quota != target) {
 			return errors.New("task settlement target changed")
 		}
 		delta = target - stored.Quota
 		if delta == 0 {
-			if stored.BillingPendingTarget != 0 {
-				return tx.Model(&stored).UpdateColumn("billing_pending_target", 0).Error
+			if stored.BillingSettlePending || stored.BillingPendingTarget != 0 {
+				return tx.Model(&stored).Updates(map[string]any{"billing_pending_target": 0, "billing_settle_pending": false}).Error
 			}
 			return nil
 		}
@@ -161,7 +161,7 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		if err := tx.Model(&Channel{}).Where("id = ?", stored.GetBillingChannelId()).Update("used_quota", gorm.Expr("used_quota + ?", delta)).Error; err != nil {
 			return err
 		}
-		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "billing_pending_target": 0})
+		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "billing_pending_target": 0, "billing_settle_pending": false})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -173,7 +173,7 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	t.Quota, t.BillingPendingTarget = target, 0
+	t.Quota, t.BillingPendingTarget, t.BillingSettlePending = target, 0, false
 	if delta == 0 {
 		return 0, nil
 	}

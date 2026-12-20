@@ -1055,6 +1055,50 @@ func TestCodingPlanTaskSettlementRetryMatrix(t *testing.T) {
 			require.NoError(t, db.First(&stored, task.ID).Error)
 			assert.Equal(t, 14, stored.Quota)
 			assert.Zero(t, stored.BillingPendingTarget)
+			assert.False(t, stored.BillingSettlePending)
+
+			// 实际应扣为 0：目标值与列默认值相同，必须靠独立的 pending 标记仍可重试。
+			zeroReq := req
+			zeroReq.RequestId, zeroReq.Amount = "settle-retry-zero", 8
+			_, err = model.PreConsumeCodingPlanSubscription(zeroReq)
+			require.NoError(t, err)
+			require.NoError(t, model.SettleCodingPlanReservation(zeroReq.RequestId, 0))
+			zeroTask := makeTask(user.Id, 1, 8, 0, BillingSourceSubscription, sub.Id)
+			zeroTask.Group = model.CodingPlanLogGroup
+			zeroTask.Status = model.TaskStatusSuccess
+			zeroTask.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: zeroReq.RequestId}
+			require.NoError(t, db.Create(zeroTask).Error)
+			fail = true
+			require.NoError(t, db.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Model.(*model.Task); ok && fail {
+					fail = false
+					tx.AddError(failure)
+				}
+			}))
+			err = RecalculateTaskQuota(t.Context(), zeroTask, 0, common.NewMessage("zero actual"))
+			require.NoError(t, db.Callback().Update().Remove(hook))
+			require.ErrorIs(t, err, failure)
+			pending, err = model.ListPendingTaskSettlements(10)
+			require.NoError(t, err)
+			var zeroPending *model.Task
+			for i := range pending {
+				if pending[i].ID == zeroTask.ID {
+					zeroPending = &pending[i]
+				}
+			}
+			require.NotNil(t, zeroPending)
+			assert.Zero(t, zeroPending.BillingPendingTarget)
+			assert.True(t, zeroPending.BillingSettlePending)
+			require.NoError(t, RetryPendingTaskSettlements(50))
+			var zeroStored model.Task
+			require.NoError(t, db.First(&zeroStored, zeroTask.ID).Error)
+			assert.Zero(t, zeroStored.Quota)
+			assert.Zero(t, zeroStored.BillingPendingTarget)
+			assert.False(t, zeroStored.BillingSettlePending)
+			report, err = model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			require.True(t, report.Ok, report.Issues)
+			assert.EqualValues(t, 14, report.AmountUsed)
 		})
 	}
 }
