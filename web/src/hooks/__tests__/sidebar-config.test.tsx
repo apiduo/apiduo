@@ -327,6 +327,15 @@ describe('coding plan admin entry', () => {
 
 /* APIDUO:announcement-entry:BEGIN */
 describe('announcements archive entry', () => {
+  it('keeps the unmapped archive when console modules are hidden', () => {
+    const hidden = { console: { enabled: false } }
+    const { result } = sidebarFor(hidden, hidden)
+    const urls = result.current
+      .find((group) => group.id === 'general')
+      ?.items.map((item) => item.url)
+    expect(urls).not.toContain('/dashboard/overview')
+    expect(urls).toContain('/announcements')
+  })
   it('keeps the archive in the general group of the primary sidebar', () => {
     const { result } = sidebarFor()
     const generalItems =

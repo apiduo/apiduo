@@ -25,9 +25,15 @@ export function useNotifications() {
   const {
     data: noticeResponse,
     isLoading: noticeLoading,
+    /* APIDUO:announcement:BEGIN */
+    isLoadingError: noticeFailed,
+    /* APIDUO:announcement:END */
     refetch: refetchNotice,
   } = useQuery({
     queryKey: ['notice'],
+    /* APIDUO:announcement:BEGIN */
+    meta: { errorPage: false, errorToast: false },
+    /* APIDUO:announcement:END */
     queryFn: async () => requireServerSuccess(await getNotice()),
     staleTime: 1000 * 60 * 5, // 5 minutes
   })
@@ -42,6 +48,7 @@ export function useNotifications() {
     critical,
     changelogs,
     loading: announcementsLoading,
+    retry: retryAnnouncements,
   } = useConsoleAnnouncements()
 
   // Notification store
@@ -164,11 +171,13 @@ export function useNotifications() {
   const handleTabChange = (tab: 'notice' | 'announcements') => {
     setActiveTab(tab)
   }
+  const retryNotice = noticeFailed ? () => void refetchNotice() : undefined
   return {
     // Data
     notice: noticeContent,
     announcements,
-    loading: noticeLoading || announcementsLoading,
+    loading: activeTab === 'notice' ? noticeLoading : announcementsLoading,
+    retry: activeTab === 'notice' ? retryNotice : retryAnnouncements,
     /* APIDUO:announcement:END */
 
     // Unread counts

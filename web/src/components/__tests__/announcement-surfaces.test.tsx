@@ -96,6 +96,29 @@ test('a critical placed on both banner and dashboard yields to the featured card
   expect(screen.queryByRole('button', { name: 'View details' })).toBeNull()
 })
 
+test.each([
+  ['/dashboard/overview', true],
+  ['/dashboard/models', false],
+])(
+  'a critical stays visible when its own card is absent on %s',
+  async (path, newer) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await mount(
+      [
+        ...(newer ? [{ id: 2, type: 'ongoing', title: 'Newer' }] : []),
+        {
+          id: 1,
+          type: 'error',
+          title: 'Urgent',
+          placements: ['dashboard', 'banner'],
+        },
+      ],
+      path
+    )
+    expect(screen.getByText('Urgent')).toBeVisible()
+  }
+)
+
 test('a skipped critical never blocks later confirmations, even outside banner and bell placements', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   sessionStorage.setItem('announcement-modal-shown:id:1', '1')

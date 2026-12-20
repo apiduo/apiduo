@@ -34,10 +34,11 @@ export function useAnnouncements() {
   // 不走 /api/status：那个接口匿名可读，公告已经摘到需要登录的
   // /api/announcements/feed。过滤 changelog 也移进了共享 hook，
   // 这里拿到什么就是公告面板要显示的东西。
-  const { announcements, loading } = useConsoleAnnouncements()
+  const { announcements, loading, retry } = useConsoleAnnouncements()
   return {
     items: announcements as unknown as AnnouncementItem[],
     loading,
+    retry,
   }
   /* APIDUO:announcement:END */
 }

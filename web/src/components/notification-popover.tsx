@@ -25,6 +25,9 @@ import { ArrowRight, Bell, Megaphone } from 'lucide-react'
 /* APIDUO:announcement:END */
 import { useTranslation } from 'react-i18next'
 
+/* APIDUO:announcement:BEGIN */
+import { ErrorState } from '@/components/error-state'
+/* APIDUO:announcement:END */
 import { RichContent } from '@/components/rich-content'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -71,6 +74,7 @@ interface NotificationPopoverProps {
   /* APIDUO:announcement:BEGIN */
   // 打开 popover 不再自动置读，这里是唯一的显式清角标入口
   onMarkAllRead: () => void
+  onRetry?: () => void
   /* APIDUO:announcement:END */
   className?: string
 }
@@ -326,6 +330,9 @@ export function NotificationPopover({
   announcements,
   loading,
   onMarkAllRead,
+  /* APIDUO:announcement:BEGIN */
+  onRetry,
+  /* APIDUO:announcement:END */
   className,
 }: NotificationPopoverProps) {
   const { t } = useTranslation()
@@ -379,28 +386,31 @@ export function NotificationPopover({
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value='notice' className='mt-2'>
-            <NoticeContent notice={notice} loading={loading} t={t} />
+          {/* APIDUO:announcement:BEGIN */}
+          <TabsContent value={activeTab} className='mt-2'>
+            {onRetry && <ErrorState onRetry={onRetry} className='min-h-48' />}
+            {!onRetry && activeTab === 'notice' && (
+              <NoticeContent notice={notice} loading={loading} t={t} />
+            )}
+            {!onRetry && activeTab === 'announcements' && (
+              <AnnouncementsContent
+                announcements={announcements}
+                loading={loading}
+                t={t}
+              />
+            )}
           </TabsContent>
-
-          <TabsContent value='announcements' className='mt-2'>
-            <AnnouncementsContent
-              announcements={announcements}
-              loading={loading}
-              t={t}
-            />
-          </TabsContent>
+          {/* APIDUO:announcement:END */}
         </Tabs>
 
         {/* APIDUO:announcement:BEGIN */}
-        <div className='flex items-center justify-between gap-2'>
-          <div className='flex min-w-0 items-center gap-1'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <div className='flex min-w-0 flex-wrap items-center gap-1'>
             {unreadCount > 0 ? (
               <Button size='sm' variant='ghost' onClick={onMarkAllRead}>
                 {t('Mark all as read')}
               </Button>
             ) : null}
-            {/* 公告归档的上下文入口：侧栏不挂常驻项，用户想起公告时在铃铛底部直达。 */}
             <Button
               size='sm'
               variant='ghost'

@@ -10,7 +10,7 @@ import {
   isFreshUpdate,
   type ChangelogKind,
 } from '@/features/dashboard/lib/announcement-category'
-import { useNotifications } from '@/hooks/use-notifications'
+import { getAnnouncementKey, useNotifications } from '@/hooks/use-notifications'
 import { CHANGELOG_KIND_COLORS } from '@/lib/colors'
 import { formatShortDateTime } from '@/lib/time'
 
@@ -43,26 +43,29 @@ export function AnnouncementBanner() {
     unreadChangelogs,
     markChangelogsAsRead,
     criticalAnnouncement,
+    featuredAnnouncement,
     markAnnouncementAsRead,
   } = useNotifications()
   const [expanded, setExpanded] = useState(false)
   // 首页有自己的大屏卡，同一条公告不该在一屏里出现两次。
   // 判断放在组件内而不是让 layout 传参：横幅挂在两处（控制台/公开页），
   // 让两个调用点各自记住这条规则迟早会漏一个。
-  const onDashboard = useRouterState({
-    select: (state) => state.location.pathname.startsWith('/dashboard'),
+  const onOverview = useRouterState({
+    select: (state) =>
+      /^\/dashboard(?:\/overview)?\/?$/.test(state.location.pathname),
   })
 
-  // 首页重点公告只展示 dashboard 展示位的公告；只投 banner 的紧急公告在
-  // 首页没有卡片可让位，横幅照常显示，否则它在首页会只剩一次弹窗。
-  const criticalOnDashboard =
+  // 较新的 ongoing 或面板的 20 条上限都可能让紧急公告没有对应卡片。
+  const shownInCard =
+    onOverview &&
     !!criticalAnnouncement &&
-    Array.isArray(criticalAnnouncement.placements) &&
-    criticalAnnouncement.placements.includes('dashboard')
+    !!featuredAnnouncement &&
+    getAnnouncementKey(criticalAnnouncement) ===
+      getAnnouncementKey(featuredAnnouncement)
 
   // critical 公告优先占用这一条：它描述的是会改变账单或条款的事，
   // 功能更新晚一天看不会死。两者不在同一屏并行 —— 两条横幅等于没有横幅。
-  if (criticalAnnouncement && (!onDashboard || !criticalOnDashboard)) {
+  if (criticalAnnouncement && !shownInCard) {
     const rawTitle =
       typeof criticalAnnouncement.title === 'string'
         ? criticalAnnouncement.title.trim()

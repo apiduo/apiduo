@@ -4,6 +4,7 @@ import { ArrowRight, Megaphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -25,7 +26,7 @@ import { AnnouncementDetailModal } from './announcement-detail-dialog'
 
 export function AnnouncementsPanel() {
   const { t } = useTranslation()
-  const { items: list, loading } = useAnnouncements()
+  const { items: list, loading, retry } = useAnnouncements()
   const { markAnnouncementsRead } = useNotificationStore()
   const [selectedAnnouncement, setSelectedAnnouncement] =
     useState<AnnouncementItem | null>(null)
@@ -84,86 +85,90 @@ export function AnnouncementsPanel() {
             <Megaphone />
           </IconBadge>
           {t('Announcements')}
+          {/* APIDUO:announcement:BEGIN */}
+          {/* PanelWrapper 加载和空态不渲染 headerActions，归档入口始终跟随标题。 */}
+          <Button
+            size='sm'
+            variant='ghost'
+            className='ml-auto h-7 shrink-0 px-2 text-xs'
+            render={<Link to='/announcements' />}
+          >
+            {t('All')}
+            <ArrowRight data-icon='inline-end' />
+          </Button>
+          {/* APIDUO:announcement:END */}
         </span>
       }
       description={t('Latest platform updates and notices')}
       loading={loading}
-      empty={!list.length}
+      /* APIDUO:announcement:BEGIN */
+      empty={!list.length && !retry}
+      /* APIDUO:announcement:END */
       emptyMessage={t('No announcements at this time')}
       height='h-72'
       contentClassName='p-0'
-      /* APIDUO:announcement:BEGIN */
-      headerActions={
-        // 面板只显示当前有效公告，过期即丢；归档页是唯一能回看历史的地方。
-        <Button
-          size='sm'
-          variant='ghost'
-          className='h-7 shrink-0 px-2 text-xs'
-          render={<Link to='/announcements' />}
-        >
-          {t('All')}
-          <ArrowRight data-icon='inline-end' />
-        </Button>
-      }
-      /* APIDUO:announcement:END */
     >
       {/* APIDUO:announcement:BEGIN */}
-      <div ref={scrollHostRef} className='relative'>
-        <ScrollArea className='h-72'>
-          <div>
-            {list.map((item: AnnouncementItem, idx: number) => {
-              const key = item.id ?? `announcement-${idx}`
-              const type = (item.type || 'default') as AnnouncementType
-              // 普通公告不打标签：给「没有级别」也贴一个标签，只是多一行噪音
-              const showLevel = type !== 'default'
-              return (
-                <button
-                  key={key}
-                  type='button'
-                  onClick={() => handleAnnouncementClick(item)}
-                  className={cn(
-                    'hover:bg-muted/40 focus-visible:ring-ring w-full px-3 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none sm:px-5 sm:py-3.5',
-                    idx < list.length - 1 && 'border-border/60 border-b'
-                  )}
-                >
-                  <p className='line-clamp-1 text-sm font-medium'>
-                    {item.title?.trim() || getPreviewText(item.content)}
-                  </p>
-                  {(item.publishDate || showLevel) && (
-                    <div className='mt-0.5 flex items-center gap-1.5'>
-                      {item.publishDate && (
-                        <time className='text-muted-foreground font-mono text-xs tabular-nums'>
-                          {formatShortDateTime(new Date(item.publishDate))}
-                        </time>
-                      )}
-                      {item.publishDate && showLevel && (
-                        <span aria-hidden className='text-[10px] opacity-40'>
-                          ·
-                        </span>
-                      )}
-                      {showLevel && (
-                        <span
-                          className='text-[11.5px] font-semibold'
-                          style={{ color: ANNOUNCEMENT_TEXT_COLORS[type] }}
-                        >
-                          {t(ANNOUNCEMENT_LEVEL_BADGES[type].label)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        </ScrollArea>
-        {hiddenCount > 0 && (
-          <div className='from-card via-card/85 pointer-events-none absolute inset-x-0 bottom-0 flex h-14 items-end justify-center bg-gradient-to-t to-transparent pb-1.5'>
-            <span className='bg-card text-muted-foreground rounded-full px-2 py-0.5 text-[11px] tabular-nums'>
-              {t('{{count}} more', { count: hiddenCount })}
-            </span>
-          </div>
-        )}
-      </div>
+      {retry ? (
+        <ErrorState className='min-h-72' onRetry={retry} />
+      ) : (
+        <div ref={scrollHostRef} className='relative'>
+          <ScrollArea className='h-72'>
+            <div>
+              {list.map((item: AnnouncementItem, idx: number) => {
+                const key = item.id ?? `announcement-${idx}`
+                const type = (item.type || 'default') as AnnouncementType
+                // 普通公告不打标签：给「没有级别」也贴一个标签，只是多一行噪音
+                const showLevel = type !== 'default'
+                return (
+                  <button
+                    key={key}
+                    type='button'
+                    onClick={() => handleAnnouncementClick(item)}
+                    className={cn(
+                      'hover:bg-muted/40 focus-visible:ring-ring w-full px-3 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none sm:px-5 sm:py-3.5',
+                      idx < list.length - 1 && 'border-border/60 border-b'
+                    )}
+                  >
+                    <p className='line-clamp-1 text-sm font-medium'>
+                      {item.title?.trim() || getPreviewText(item.content)}
+                    </p>
+                    {(item.publishDate || showLevel) && (
+                      <div className='mt-0.5 flex items-center gap-1.5'>
+                        {item.publishDate && (
+                          <time className='text-muted-foreground font-mono text-xs tabular-nums'>
+                            {formatShortDateTime(new Date(item.publishDate))}
+                          </time>
+                        )}
+                        {item.publishDate && showLevel && (
+                          <span aria-hidden className='text-[10px] opacity-40'>
+                            ·
+                          </span>
+                        )}
+                        {showLevel && (
+                          <span
+                            className='text-[11.5px] font-semibold'
+                            style={{ color: ANNOUNCEMENT_TEXT_COLORS[type] }}
+                          >
+                            {t(ANNOUNCEMENT_LEVEL_BADGES[type].label)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </ScrollArea>
+          {hiddenCount > 0 && (
+            <div className='from-card via-card/85 pointer-events-none absolute inset-x-0 bottom-0 flex h-14 items-end justify-center bg-gradient-to-t to-transparent pb-1.5'>
+              <span className='bg-card text-muted-foreground rounded-full px-2 py-0.5 text-[11px] tabular-nums'>
+                {t('{{count}} more', { count: hiddenCount })}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       {/* APIDUO:announcement:END */}
 
       <AnnouncementDetailModal

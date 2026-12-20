@@ -10,7 +10,7 @@ import { expect, test, vi } from 'vitest'
 
 import { NotificationPopover } from '../notification-popover'
 
-async function mount(onOpenChange = vi.fn()) {
+async function mount(onOpenChange = vi.fn(), onRetry?: () => void) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const rootRoute = createRootRoute({
     component: () => (
@@ -23,6 +23,7 @@ async function mount(onOpenChange = vi.fn()) {
         notice=''
         announcements={[]}
         loading={false}
+        onRetry={onRetry}
         onMarkAllRead={() => {}}
       />
     ),
@@ -54,4 +55,15 @@ test('the bell exposes the announcement archive even when the list is empty', as
     expect(router.state.location.pathname).toBe('/announcements')
   )
   expect(onOpenChange).toHaveBeenCalledWith(false)
+})
+
+test('a failed tab offers retry without claiming the list is empty or hiding the archive', async () => {
+  const retry = vi.fn()
+  await mount(vi.fn(), retry)
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(retry).toHaveBeenCalledOnce()
+  expect(screen.queryByText('No system announcements')).toBeNull()
+  expect(
+    screen.getByRole('button', { name: /View all announcements/ })
+  ).toBeVisible()
 })

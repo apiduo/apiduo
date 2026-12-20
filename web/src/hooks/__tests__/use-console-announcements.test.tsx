@@ -266,3 +266,39 @@ test('successful load reconciles reads for the full feed before per-surface limi
     'id:72:current',
   ])
 })
+
+test('panel keeps its archive action while loading, after failure and on empty retry', async () => {
+  signIn()
+  let rejectFeed!: (error: Error) => void
+  mockGetConsoleAnnouncements
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectFeed = reject
+      })
+    )
+    .mockResolvedValueOnce({ success: true, data: [] })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ['/dashboard/overview'] }),
+    routeTree: createRootRoute({ component: AnnouncementsPanel }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+    'href',
+    '/announcements'
+  )
+  rejectFeed(new Error('feed unavailable'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('No announcements at this time')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+    'href',
+    '/announcements'
+  )
+})

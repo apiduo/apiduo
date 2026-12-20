@@ -142,6 +142,9 @@ export function AppHeader({
               notice={notifications.notice}
               announcements={notifications.announcements}
               loading={notifications.loading}
+              /* APIDUO:announcement:BEGIN */
+              onRetry={notifications.retry}
+              /* APIDUO:announcement:END */
               onMarkAllRead={notifications.markAllAsRead}
             />
           )}

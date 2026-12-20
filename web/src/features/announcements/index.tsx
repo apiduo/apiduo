@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import {
@@ -142,8 +143,9 @@ export function AnnouncementsPage() {
   }
   /* APIDUO:notice-merge:END */
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['announcement-archive'],
+    meta: { errorPage: false, errorToast: false },
     queryFn: async () =>
       requireServerSuccess(await getAnnouncementArchive({ limit: 200 })),
     staleTime: 1000 * 60,
@@ -173,10 +175,12 @@ export function AnnouncementsPage() {
   }, [data, filter])
 
   return (
-    <SectionPageLayout>
+    <SectionPageLayout stackActionsOnMobile>
       <SectionPageLayout.Title>{t('Announcements')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         <ToggleGroup
+          aria-label={t('Type')}
+          className='max-w-full flex-wrap'
           value={[filter]}
           onValueChange={(values) => {
             const next = values.find((value) => value !== filter)
@@ -234,8 +238,7 @@ export function AnnouncementsPage() {
           </div>
         )}
         {/* APIDUO:notice-merge:END */}
-        {/* 三个条件互斥，用 && 而不是嵌套三元：一屏里只有一个分支成立，
-            写成 ?: 嵌套后很难看出到底有几层 */}
+        {isLoadingError && <ErrorState onRetry={() => void refetch()} />}
         {isLoading && (
           <div className='space-y-3'>
             {SKELETON_KEYS.map((key) => (
@@ -243,7 +246,7 @@ export function AnnouncementsPage() {
             ))}
           </div>
         )}
-        {!isLoading && groups.length === 0 && (
+        {!isLoading && !isLoadingError && groups.length === 0 && (
           <Empty className='min-h-64'>
             <EmptyHeader>
               <EmptyMedia variant='icon'>
@@ -278,7 +281,7 @@ export function AnnouncementsPage() {
                     return (
                       <article
                         key={item.id ?? `${month}-${index}`}
-                        className='flex gap-5 px-5 py-5'
+                        className='flex gap-5 px-5 py-5 wrap-anywhere'
                         // 左侧色条是扫视用的，级别文字仍在 —— 色觉障碍下靠字
                         style={{
                           boxShadow: `inset 3px 0 0 0 ${TYPE_TONE[type]}`,
@@ -327,7 +330,7 @@ export function AnnouncementsPage() {
                               )}
                           </div>
                           {item.title?.trim() && (
-                            <p className='text-muted-foreground mt-1.5 line-clamp-3 text-[13.5px] leading-relaxed whitespace-pre-line'>
+                            <p className='text-muted-foreground mt-1.5 text-[13.5px] leading-relaxed whitespace-pre-line'>
                               {item.content}
                             </p>
                           )}

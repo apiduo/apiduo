@@ -33,10 +33,11 @@ export function useConsoleAnnouncements() {
   const enabled =
     authenticated && (status ? status.announcements_enabled !== false : false)
 
-  const { data, isLoading, isSuccess } = useQuery({
+  const { data, isLoading, isSuccess, isLoadingError, refetch } = useQuery({
     queryKey: ['console-announcements'],
     queryFn: async () => requireServerSuccess(await getConsoleAnnouncements()),
     enabled,
+    meta: { errorPage: false, errorToast: false },
     staleTime: 1000 * 60,
   })
 
@@ -66,6 +67,7 @@ export function useConsoleAnnouncements() {
   }, [items])
   return {
     ...outlets,
+    retry: enabled && isLoadingError ? () => void refetch() : undefined,
     loading: authenticated && (statusLoading || (enabled && isLoading)),
   }
 }

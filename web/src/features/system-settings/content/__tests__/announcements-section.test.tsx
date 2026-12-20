@@ -24,14 +24,60 @@ const post = {
 }
 const change = { ...post, category: 'changelog', kind: 'fix' }
 
-function editor(items: object[]) {
+function editor(items: object[], client = new QueryClient()) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <AnnouncementsSection enabled data={JSON.stringify(items)} />
     </QueryClientProvider>
   )
   return userEvent.setup()
 }
+
+test('publishing invalidates feed, archive and import state only after saving', async () => {
+  const client = new QueryClient()
+  const keys = [
+    'console-announcements',
+    'announcement-archive',
+    'legacy-notice',
+  ]
+  for (const key of keys) {
+    client.setQueryData([key], { success: true, data: [] })
+  }
+  editor([post], client)
+  fireEvent.click(button('Edit'))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Content' }), {
+    target: { value: 'Revised' },
+  })
+  fireEvent.click(button('Update'))
+  await waitFor(() => expect(button('Save Settings')).toBeEnabled())
+  for (const key of keys) {
+    expect(client.getQueryState([key])?.isInvalidated).toBe(false)
+  }
+  fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(button('Save Settings')).toBeDisabled())
+  for (const key of keys) {
+    expect(client.getQueryState([key])?.isInvalidated).toBe(true)
+  }
+})
+
+test('editing an idless legacy row cannot overwrite another row with the same positional id', async () => {
+  editor([{ content: 'Legacy', publishDate: post.publishDate }, post])
+  const legacy = screen.getByRole('row', { name: /Legacy/ })
+  fireEvent.click(within(legacy).getByRole('button', { name: 'Edit' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Content' }), {
+    target: { value: 'Corrected' },
+  })
+  fireEvent.click(button('Update'))
+  await screen.findByText('Corrected')
+  expect(screen.getByText('First')).toBeVisible()
+  fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(updateSystemOption).toHaveBeenCalledOnce())
+  const rows = JSON.parse(
+    String(vi.mocked(updateSystemOption).mock.calls[0][0].value)
+  )
+  expect(rows[1]).toEqual(post)
+  expect(rows[0].id).not.toBe(post.id)
+})
 
 function button(name: string) {
   return screen.getByRole('button', { name })
@@ -164,4 +210,40 @@ test('a legacy non-string optional field cannot crash the list or prevent correc
     extra: 'Repaired',
   })
   expect(item).not.toHaveProperty('title')
+})
+
+test('the labelled announcement switch refreshes status and preserves an unsaved edit', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['status'], { announcements_enabled: true })
+  editor([post], client)
+  fireEvent.click(button('Edit'))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Content' }), {
+    target: { value: 'Pending' },
+  })
+  fireEvent.click(button('Update'))
+  await waitFor(() => expect(button('Save Settings')).toBeEnabled())
+  const toggle = screen.getByRole('switch', { name: 'Enabled' })
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).not.toBeChecked())
+  expect(client.getQueryState(['status'])?.isInvalidated).toBe(true)
+  expect(screen.getByText('Pending')).toBeVisible()
+  expect(button('Save Settings')).toBeEnabled()
+})
+
+test('failed publication preserves the draft and permits retry', async () => {
+  vi.mocked(updateSystemOption).mockRejectedValueOnce(new Error('offline'))
+  editor([post])
+  fireEvent.click(button('Edit'))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Content' }), {
+    target: { value: 'Unsaved' },
+  })
+  fireEvent.click(button('Update'))
+  await screen.findByText('Unsaved')
+  fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(updateSystemOption).toHaveBeenCalledOnce())
+  await waitFor(() => expect(button('Save Settings')).toBeEnabled())
+  expect(screen.getByText('Unsaved')).toBeVisible()
+  fireEvent.click(button('Save Settings'))
+  await waitFor(() => expect(updateSystemOption).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(button('Save Settings')).toBeDisabled())
 })

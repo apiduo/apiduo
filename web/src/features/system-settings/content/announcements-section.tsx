@@ -1,4 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+/* APIDUO:announcement:BEGIN */
+import { useQueryClient } from '@tanstack/react-query'
+/* APIDUO:announcement:END */
 import { Plus, Trash2, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 /* APIDUO:announcement:BEGIN */
@@ -55,6 +58,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
 import { formatTimestampRelative } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { toLocalRFC3339 } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -237,6 +241,9 @@ export function AnnouncementsSection({
   const [screenKey, setScreenKey] = useState(initialScreenKey ?? '')
   /* APIDUO:screen-display:END */
 
+  /* APIDUO:announcement:BEGIN */
+  const queryClient = useQueryClient()
+  /* APIDUO:announcement:END */
   const form = useForm<AnnouncementFormValues>({
     /* APIDUO:announcement:BEGIN */
     // 校验时忽略隐藏的公告草稿，切回公告时仍保留用户输入。
@@ -283,12 +290,13 @@ export function AnnouncementsSection({
     try {
       const parsed = JSON.parse(data || '[]')
       if (Array.isArray(parsed)) {
+        /* APIDUO:announcement:BEGIN */
+        // 旧记录可能缺少 id，按行号补齐会让一次编辑或删除同时命中两条。
+        let nextId = Math.max(0, ...parsed.map((item) => Number(item.id) || 0))
         setAnnouncements(
-          parsed.map((item, idx) => ({
-            ...item,
-            id: item.id || idx + 1,
-          }))
+          parsed.map((item) => (item.id ? item : { ...item, id: ++nextId }))
         )
+        /* APIDUO:announcement:END */
       }
     } catch {
       setAnnouncements([])
@@ -306,6 +314,9 @@ export function AnnouncementsSection({
         value: checked,
       })
       setIsEnabled(checked)
+      /* APIDUO:announcement:BEGIN */
+      void queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
+      /* APIDUO:announcement:END */
       toast.success(t('Setting saved'))
     } catch (error) {
       handleServerError(error, t('Failed to update setting'))
@@ -484,6 +495,13 @@ export function AnnouncementsSection({
         value: JSON.stringify(announcements),
       })
       setHasChanges(false)
+      for (const key of [
+        'console-announcements',
+        'announcement-archive',
+        'legacy-notice',
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] })
+      }
       toast.success(t('Announcements saved successfully'))
     } catch (error) {
       handleServerError(error, t('Failed to save announcements'))
@@ -586,6 +604,9 @@ export function AnnouncementsSection({
             </Button>
           </div>
           <SettingsSwitchField
+            /* APIDUO:announcement:BEGIN */
+            controlId='announcements-enabled'
+            /* APIDUO:announcement:END */
             checked={isEnabled}
             onCheckedChange={handleToggleEnabled}
             label={t('Enabled')}
