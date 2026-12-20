@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
@@ -95,7 +96,10 @@ func TestApplyCodingPlanResetClearsWindowsAndConsumesOneCredit(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, windowCount)
 
+	require.NoError(t, reserveCodingPlanWindows(fx.sub.Id, "orphan", 5, 100, 300, 0, 0))
 	updated, err := ApplyCodingPlanReset(fx.sub.UserId, fx.sub.Id)
+	assert.Zero(t, common.RDB.Exists(t.Context(), codingPlanWindowAllKeys(fx.sub.Id)...).Val())
+	assert.Equal(t, time.Duration(-1), common.RDB.PTTL(t.Context(), codingPlanGateHoldKey(fx.sub.Id)+":generation").Val())
 	require.NoError(t, err)
 	assert.Equal(t, 1, updated.CodingResetUsed)
 	assert.Equal(t, 1, updated.CodingWindowGeneration)
@@ -248,7 +252,7 @@ func TestApplyCodingPlanResetUnknownResult(t *testing.T) {
 			assert.Positive(t, sub.CodingLastResetAt)
 			generationKey := codingPlanGateHoldKey(sub.Id) + ":generation"
 			assert.Equal(t, "1", common.RDB.Get(t.Context(), generationKey).Val())
-			assert.Positive(t, common.RDB.PTTL(t.Context(), generationKey).Val())
+			assert.Equal(t, time.Duration(-1), common.RDB.PTTL(t.Context(), generationKey).Val())
 			assert.Zero(t, common.RDB.Exists(t.Context(), codingPlanWindowAllKeys(sub.Id)...).Val())
 			codingPlanClearWindowsApply = apply
 			updated, err := ApplyCodingPlanReset(sub.UserId, sub.Id)
@@ -319,12 +323,10 @@ func TestPreConsumeCodingPlanFinishesInterruptedReset(t *testing.T) {
 	ok, err := FinishPendingCodingPlanReset(sub.Id)
 	require.NoError(t, err)
 	assert.False(t, ok)
-	// 旧代残留仍有活跃 score 时，预调不能加钱，绝对目标补偿应将其移除。
-	require.NoError(t, reserveCodingPlanWindows(sub.Id, "old", 5, 30, 100, 0, 0))
-	var old CodingPlanReservation
-	require.NoError(t, DB.Where("request_id = ?", "old").First(&old).Error)
-	require.NoError(t, adjustCodingPlanWindowsChecked(&sub, &old, 2))
-	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10", "old": "5"})
+	var old CodingPlanGateCompensation
+	require.NoError(t, DB.Where("request_id = ? AND kind = ?", "old", gateSyncWindow).First(&old).Error)
+	require.NoError(t, old.apply())
+	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
 	require.NoError(t, AdjustCodingPlanWindowUsage("old", 2))
 	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
 	require.NoError(t, SettleCodingPlanReservation("old", -3))

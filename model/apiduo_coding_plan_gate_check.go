@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+
 	"strconv"
 	"time"
 
@@ -165,7 +165,7 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 	if err != nil {
 		return err
 	}
-	if g.sub.CodingGateRecovery {
+	if g.sub.CodingGateRecovery || g.sub.CodingResetPending {
 		return nil
 	}
 	if check.RoundStartedAt == 0 || !check.matches(&g) {
@@ -176,56 +176,76 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 		check = next
 	}
 	if check.RecheckId > 0 {
-		proceed, err := v.confirmGateDamage(ctx, &g, []int{check.RecheckId})
+		proceed, err := v.confirmGateDamage(ctx, &g, []int{check.RecheckId}, check.Phase)
 		if err != nil || !proceed {
 			return err
 		}
 		check.CursorId, check.RecheckId = check.RecheckId, 0
 		check.RowsChecked++
 		budget--
-		if saved, err := check.checkpoint("scan"); err != nil || !saved {
+		if saved, err := check.checkpoint(check.Phase); err != nil || !saved {
 			return err
 		}
 	}
 	for budget > 0 && ctx.Err() == nil {
-		// 两层租约 + 两窗各两条命令。即使调大批量也不能突破硬上限。
 		size := min(max(1, codingGateVerifyBatchRows), codingGatePipelineLimit/6, budget)
-		var rows []CodingPlanReservation
-		if err := g.reservations().WithContext(ctx).Where("id > ? AND id <= ?", check.CursorId, check.ThroughId).Order("id").Limit(size).Find(&rows).Error; err != nil {
-			return err
+		var ids []int
+		var count, next int
+		var done bool
+		if check.Phase == "scan" {
+			var rows []CodingPlanReservation
+			if err := g.reservations().WithContext(ctx).Where("id > ? AND id <= ?", check.CursorId, check.ThroughId).Order("id").Limit(size).Find(&rows).Error; err != nil {
+				return err
+			}
+			count = len(rows)
+			if count > 0 {
+				next = rows[count-1].Id
+			}
+			done = count < size
+			ids, _, err = v.checkMembers(ctx, &g, rows)
+		} else {
+			// buckets 阶段的 cursor/through/recheck 均为分钟编号。范围分页限制每次 SQL 的桶数。
+			first := max(int64(check.CursorId+1), codingWindowFirstSecond(g.now-g.durations[1])/60)
+			last := min(int64(check.ThroughId), first+int64(size)-1)
+			rows, queryErr := g.buckets(ctx, first*60, (last+1)*60)
+			if queryErr != nil {
+				return queryErr
+			}
+			count, next, done = len(rows), int(last), int(last) >= check.ThroughId
+			ids, _, err = v.checkBuckets(ctx, &g, rows)
 		}
-		budget -= len(rows)
-		v.RowsChecked += len(rows)
-		v.Batches++
-		ids, _, err := v.checkMembers(ctx, &g, rows)
 		if err != nil {
 			return err
 		}
+		budget -= count
+		v.RowsChecked += count
+		v.Batches++
 		if len(ids) > 0 {
-			if len(ids) > codingGateVerifyTickRows-v.RowsChecked-v.RecheckedRows || ctx.Err() != nil {
-				// 只推进到首个疑点之前。即使每轮只容一行，下一轮也能直接复核。
+			if len(ids) > budget || ctx.Err() != nil {
 				check.RecheckId = ids[0]
-				for _, r := range rows {
-					if r.Id == check.RecheckId {
-						break
-					}
-					check.CursorId = r.Id
-					check.RowsChecked++
-				}
 				_, err = check.checkpoint("recheck_pending")
 				return err
 			}
-			proceed, err := v.confirmGateDamage(ctx, &g, ids)
+			proceed, err := v.confirmGateDamage(ctx, &g, ids, check.Phase)
 			if err != nil || !proceed {
 				return err
 			}
 			budget -= len(ids)
 		}
-		if len(rows) > 0 {
-			check.CursorId = rows[len(rows)-1].Id
-		}
-		check.RowsChecked += int64(len(rows))
-		if len(rows) < size {
+		check.CursorId = next
+		check.RowsChecked += int64(count)
+		if done && check.Phase == "scan" {
+			first, last, err := g.bucketRange(ctx)
+			if err != nil {
+				return err
+			}
+			check.Phase = "buckets"
+			check.CursorId = int(first) - 1
+			check.ThroughId = int(last)
+			if last == 0 {
+				check.Phase = "final"
+			}
+		} else if done {
 			check.Phase = "final"
 		}
 		saved, err := check.checkpoint(check.Phase)
@@ -263,30 +283,51 @@ func (v *codingGateVerifier) execCheck(ctx context.Context, pipe redis.Pipeliner
 }
 
 func (v *codingGateVerifier) checkMembers(ctx context.Context, g *codingGateSnapshot, rows []CodingPlanReservation) ([]int, string, error) {
-	type member struct {
-		leases [2]*redis.FloatCmd
-		scores [2]*redis.FloatCmd
-		quotas [2]*redis.StringCmd
+	pipe := common.RDB.Pipeline()
+	defer pipe.Close()
+	leases := make([][2]*redis.FloatCmd, len(rows))
+	for i, r := range rows {
+		id := codingGateMember(r.RequestId)
+		leases[i][0] = pipe.ZScore(ctx, codingPlanConcurrencyKey(g.sub.Id), id)
+		if g.seats[r.SeatId] > 0 {
+			leases[i][1] = pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(g.sub.Id, r.SeatId), id)
+		}
+	}
+	if err := v.execCheck(ctx, pipe); err != nil {
+		return nil, "", err
+	}
+	var ids []int
+	for i, pair := range leases {
+		for _, lease := range pair {
+			if lease != nil && lease.Val() <= float64(g.now) {
+				ids = append(ids, rows[i].Id)
+				break
+			}
+		}
+	}
+	if len(ids) > 0 {
+		return ids, "lease_missing", nil
+	}
+	return nil, "", nil
+}
+
+func (v *codingGateVerifier) checkBuckets(ctx context.Context, g *codingGateSnapshot, rows []codingWindowTotal) ([]int, string, error) {
+	type bucket struct {
+		score      *redis.FloatCmd
+		quota, rev *redis.StringCmd
 	}
 	pipe := common.RDB.Pipeline()
 	defer pipe.Close()
-	sid := g.sub.Id
-	keys := codingPlanWindowAllKeys(sid)
-	members := make([]member, len(rows))
-	for i := range rows {
-		r, m := &rows[i], &members[i]
-		id := codingGateMember(r.RequestId)
-		if r.Status == CodingReservationStatusReserved {
-			m.leases[0] = pipe.ZScore(ctx, codingPlanConcurrencyKey(sid), id)
-			if g.seats[r.SeatId] > 0 {
-				m.leases[1] = pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(sid, r.SeatId), id)
+	keys := codingPlanWindowAllKeys(g.sub.Id)
+	results := make([][2]bucket, len(rows))
+	for i, r := range rows {
+		b := codingWindowBucket(r.Start)
+		id := strconv.FormatInt(b, 10)
+		for w, ms := range g.durations {
+			if codingWindowCenter(b) <= g.now-ms {
+				continue
 			}
-		}
-		for w := range 2 {
-			if g.windowAmount(r, w) > 0 {
-				m.quotas[w] = pipe.HGet(ctx, keys[w*2+1], id)
-				m.scores[w] = pipe.ZScore(ctx, keys[w*2], id)
-			}
+			results[i][w] = bucket{pipe.ZScore(ctx, keys[2*w], id), pipe.HGet(ctx, keys[2*w+1], id), pipe.HGet(ctx, keys[6+w], id)}
 		}
 	}
 	if err := v.execCheck(ctx, pipe); err != nil {
@@ -294,39 +335,33 @@ func (v *codingGateVerifier) checkMembers(ctx context.Context, g *codingGateSnap
 	}
 	var ids []int
 	var reason string
-	for i, m := range members {
-		r := &rows[i]
-		issue := ""
-		for _, lease := range m.leases {
-			if lease != nil && lease.Val() <= float64(g.now) {
-				issue = "lease_missing"
-				break
-			}
-		}
-		for w, quota := range m.quotas {
-			if quota == nil || issue != "" {
+	for i, pair := range results {
+		b := codingWindowBucket(rows[i].Start)
+		for _, item := range pair {
+			if item.score == nil {
 				continue
 			}
-			if quota.Err() != nil || m.scores[w].Err() != nil {
-				issue = "window_member"
-				break
+			amount, err := item.quota.Int64()
+			rev, revErr := item.rev.Int64()
+			switch {
+			case item.score.Val() != float64(codingWindowCenter(b)) || err != nil:
+				reason = "window_member"
+			case amount != rows[i].Amount:
+				reason = "window_value"
+			case revErr != nil || rev < 0 || rev > g.sub.CodingWindowRev:
+				reason = "window_rev"
+			default:
+				continue
 			}
-			if value, err := quota.Int64(); err != nil || value != g.windowAmount(r, w) {
-				issue = "window_value"
-			}
-		}
-		if issue != "" {
-			if reason == "" {
-				reason = issue
-			}
-			ids = append(ids, r.Id)
+			ids = append(ids, int(b))
+			break
 		}
 	}
 	return ids, reason, nil
 }
 
 // 只复查异常行。锁内重新读取配置及有效行，避免将已提交的退款、调整或结算当成损坏。
-func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codingGateSnapshot, ids []int) (bool, error) {
+func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codingGateSnapshot, ids []int, phase string) (bool, error) {
 	sid := before.sub.Id
 	owner, err := holdCodingPlanGate(sid)
 	if err == errCodingGateRebuilding {
@@ -344,12 +379,26 @@ func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codi
 	if g.sub.CodingGateRecovery || before.sub.CodingWindowGeneration != g.sub.CodingWindowGeneration || before.durations != g.durations {
 		return false, nil
 	}
-	var rows []CodingPlanReservation
-	if err := g.reservations().WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return false, err
+	var reason string
+	v.RecheckedRows += len(ids)
+	if phase == "scan" {
+		var rows []CodingPlanReservation
+		if err := g.reservations().WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+			return false, err
+		}
+		_, reason, err = v.checkMembers(ctx, &g, rows)
+	} else {
+		starts := make([]int64, len(ids))
+		for i, b := range ids {
+			starts[i] = int64(b) * 60
+		}
+		var rows []codingWindowTotal
+		if err := g.sub.windowRows(DB.WithContext(ctx)).Where("reserved_at >= ? AND reserved_at < ? AND ("+codingBucketStartSQL+") IN ?", starts[0], starts[len(starts)-1]+60, starts).
+			Select(codingBucketStartSQL + " AS start, " + codingBucketSum + " AS amount").Group(codingBucketStartSQL).Having(codingBucketSum + " > 0").Scan(&rows).Error; err != nil {
+			return false, err
+		}
+		_, reason, err = v.checkBuckets(ctx, &g, rows)
 	}
-	v.RecheckedRows += len(rows)
-	_, reason, err := v.checkMembers(ctx, &g, rows)
 	if err != nil || reason == "" {
 		return err == nil, err
 	}
@@ -399,7 +448,7 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 	if err != nil {
 		return err
 	}
-	if g.sub.CodingGateRecovery {
+	if g.sub.CodingGateRecovery || g.sub.CodingResetPending {
 		return nil
 	}
 	if !c.matches(&g) {
@@ -411,6 +460,17 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 	keys := append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid))
 	cmd := codingPlanPruneWindowsScript.Run(ctx, common.RDB, keys, g.durations[0], g.durations[1], codingGatePruneBatch, owner)
 	v.Commands++
+	if cmd.Val() == "CREDIT_EXPIRED" {
+		pending, queryErr := pendingCodingWindowCredit(DB.WithContext(ctx), sid)
+		if queryErr != nil {
+			return queryErr
+		}
+		if pending {
+			return v.rebuild(ctx, &g, owner, "credit_expired")
+		}
+		cmd = codingPlanPruneWindowsScript.Run(ctx, common.RDB, keys, g.durations[0], g.durations[1], codingGatePruneBatch, owner, 1)
+		v.Commands++
+	}
 	if cmd.Err() != nil {
 		return cmd.Err()
 	}
@@ -427,6 +487,21 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 		_, err = c.checkpoint("residue_pending")
 		return err
 	}
+	// 活跃信用可能已在 DB 入账但尚未同步，待其清除后再核对。孤儿信用到期由上一段剪枝。
+	v.Commands += 2
+	inflight, err := common.RDB.HLen(ctx, codingPlanInflightQuotaKey(sid)).Result()
+	if err != nil {
+		return err
+	}
+	if n, err := common.RDB.ZCard(ctx, codingPlanInflightExpireKey(sid)).Result(); err != nil {
+		return err
+	} else if n != inflight {
+		return v.rebuild(ctx, &g, owner, "inflight_mismatch")
+	} else if n > 0 {
+		v.Busy++
+		_, err = c.checkpoint("inflight_pending")
+		return err
+	}
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -440,49 +515,43 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 	return g.completeGateCheck("clean")
 }
 
-// 以清理脚本的 Redis TIME 为准，一条 SQL 同时计算两窗及各席位租约，不跨批累加金额。
+// 以清理脚本的 TIME 为准重新汇总，避免跨轮累加已改变的金额。
 func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateSnapshot, owner string) (bool, error) {
 	sid := g.sub.Id
-	short, long := (g.now-g.durations[0])/1000, (g.now-g.durations[1])/1000
-	active := g.reservations().Model(&CodingPlanReservation{}).Select(`seat_id, status, reserved_at,
- CASE WHEN window_generation = ? THEN
- CASE WHEN status = ? THEN reserved_quota ELSE settled_quota END ELSE 0 END AS amount`,
-		g.sub.CodingWindowGeneration, CodingReservationStatusReserved)
-	var totals []struct {
-		SeatId                                             int
-		Leases, ShortCount, LongCount, ShortUsed, LongUsed int64
-	}
-	err := DB.WithContext(ctx).Table("(?) AS active", active).Select(`seat_id,
- COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),0) AS leases,
- COALESCE(SUM(CASE WHEN reserved_at > ? AND amount > 0 THEN 1 ELSE 0 END),0) AS short_count,
- COALESCE(SUM(CASE WHEN reserved_at > ? AND amount > 0 THEN 1 ELSE 0 END),0) AS long_count,
- COALESCE(SUM(CASE WHEN reserved_at > ? AND amount > 0 THEN amount ELSE 0 END),0) AS short_used,
- COALESCE(SUM(CASE WHEN reserved_at > ? AND amount > 0 THEN amount ELSE 0 END),0) AS long_used`,
-		CodingReservationStatusReserved, short, long, short, long).Group("seat_id").Scan(&totals).Error
+	short, long := codingWindowFirstSecond(g.now-g.durations[0]), codingWindowFirstSecond(g.now-g.durations[1])
+	var totals struct{ ShortCount, LongCount, ShortUsed, LongUsed int64 }
+	active := g.sub.windowRows(DB.WithContext(ctx)).Where("reserved_at >= ?", long).
+		Select(codingBucketStartSQL + " AS bucket_start, " + codingBucketSum + " AS amount").Group(codingBucketStartSQL)
+	err := DB.WithContext(ctx).Table("(?) AS active", active).Where("amount > 0").Select(`
+        COUNT(CASE WHEN bucket_start >= ? THEN 1 END) AS short_count, COUNT(*) AS long_count,
+        COALESCE(SUM(CASE WHEN bucket_start >= ? THEN amount ELSE 0 END),0) AS short_used,
+        COALESCE(SUM(amount),0) AS long_used`, short, short).Scan(&totals).Error
 	if err != nil {
 		return false, err
 	}
-	var counts, used [2]int64
+	counts := [2]int64{totals.ShortCount, totals.LongCount}
+	used := [2]int64{totals.ShortUsed, totals.LongUsed}
+	var groups []struct {
+		SeatId int
+		Leases int64
+	}
+	if err := g.reservations().WithContext(ctx).Model(&CodingPlanReservation{}).Select("seat_id,COUNT(*) AS leases").Group("seat_id").Scan(&groups).Error; err != nil {
+		return false, err
+	}
+	seats := make(map[int]int64, len(groups))
 	var leases int64
-	seats := make(map[int]int64, len(totals))
-	for _, row := range totals {
-		counts[0] += row.ShortCount
-		counts[1] += row.LongCount
-		if row.ShortUsed > math.MaxInt64-used[0] || row.LongUsed > math.MaxInt64-used[1] {
-			return false, errors.New("Coding Plan window quota overflow")
-		}
-		used[0] += row.ShortUsed
-		used[1] += row.LongUsed
+	for _, row := range groups {
 		leases += row.Leases
 		seats[row.SeatId] = row.Leases
 	}
 	pipe := common.RDB.Pipeline()
 	defer pipe.Close()
 	keys := codingPlanWindowAllKeys(sid)
-	var cards, lens [2]*redis.IntCmd
+	var cards, lens, revs [2]*redis.IntCmd
 	var counters [2]*redis.StringCmd
-	var ttls [6]*redis.DurationCmd
+	ttls := make([]*redis.DurationCmd, len(keys))
 	for w := range 2 {
+		revs[w] = pipe.HLen(ctx, keys[6+w])
 		cards[w] = pipe.ZCard(ctx, keys[2*w])
 		lens[w] = pipe.HLen(ctx, keys[2*w+1])
 		counters[w] = pipe.Get(ctx, keys[4+w])
@@ -521,7 +590,7 @@ func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateS
 		if err != nil && !(errors.Is(err, redis.Nil) && counts[w] == 0) {
 			return false, nil
 		}
-		if value != used[w] || cards[w].Val() != counts[w] || lens[w].Val() != counts[w] {
+		if value != used[w] || cards[w].Val() != counts[w] || lens[w].Val() != counts[w] || revs[w].Val() != counts[w] {
 			return false, nil
 		}
 	}

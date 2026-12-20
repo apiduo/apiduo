@@ -619,6 +619,11 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			assert.True(t, db.Migrator().HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_gen_status_reserved"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanSeat{}, "concurrency_limit"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_window_generation"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_window_rev"))
+			for _, column := range []string{"window_bucket", "window_rev", "window_generation", "window_sum", "credit_member", "short_millis", "long_millis"} {
+				assert.True(t, db.Migrator().HasColumn(&CodingPlanGateCompensation{}, column), column)
+			}
+			assert.True(t, db.Migrator().HasIndex(&CodingPlanGateCompensation{}, "idx_cpgc_sub_rev"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_total"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_used"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_pending"))

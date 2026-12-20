@@ -14,8 +14,7 @@ import (
 // Coding Plan 窗口用量重置（活动赠送次数）。
 //
 // 语义：每次重置消耗 1 次已授予次数，清空该订阅短窗与长窗的滚动占用（不碰月额度、
-// 不碰并发租约、不回退已结算账单）。执行中请求随后结算/退款时窗口调整对缺失成员返回
-// MISSING，不会报错；它们的月额度仍按正常预扣/结算记账。
+// 不碰并发租约、不回退已结算账单）。旧代请求随后结算和退款仍记月额度，桶汇总只取当前代际。
 const codingPlanMaxResetGrant = 100
 
 // GrantCodingPlanResets 给一个生效中的 Coding 订阅追加重置次数（购买附带之外的活动赠送）。
@@ -118,7 +117,8 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		}
 		generation = sub.CodingWindowGeneration + 1
 		return tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{
-			"coding_window_generation": gorm.Expr("coding_window_generation + 1"),
+			"coding_window_generation": generation,
+			"coding_window_rev":        sub.CodingWindowRev + 1,
 			"coding_reset_used":        gorm.Expr("coding_reset_used + 1"),
 			"coding_reset_pending":     true,
 			"coding_last_reset_at":     now,

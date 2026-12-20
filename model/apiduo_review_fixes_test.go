@@ -25,9 +25,7 @@ func TestAdjustCodingPlanWindowUsageRejectsWindowOverflow(t *testing.T) {
 	err = AdjustCodingPlanWindowUsage("req-limit", 10)
 	assertCodingGateError(t, err, codingplan.Code5hWindowExhausted, 429)
 
-	window, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-limit")).Int64()
-	require.NoError(t, err)
-	assert.EqualValues(t, 20, window, "超限时 Redis 窗口不得被修改")
+	assertCodingGateWindows(t, fx.sub.Id, map[string]string{"req-limit": "20", "req-other": "5"})
 	var reservation CodingPlanReservation
 	require.NoError(t, DB.Where("request_id = ?", "req-limit").First(&reservation).Error)
 	assert.EqualValues(t, 20, reservation.ReservedQuota)
@@ -60,10 +58,10 @@ func TestAdjustCodingPlanWindowUsageAdjustsLongWindowAfterShortExpired(t *testin
 	require.NoError(t, AdjustCodingPlanWindowUsage("req-cross", 5))
 	assert.Equal(t, check.UpdatedAt, gateCheckProgress(t, fx.sub.Id).UpdatedAt)
 	assertCodingPlanGateUsage(t, fx.sub.Id, 0, 25, 1)
-	longUsed, err := common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), codingGateMember("req-cross")).Int64()
+	longUsed, err := common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), bucketForRequest(t, "req-cross")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 25, longUsed)
-	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-cross")).Result()
+	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-cross")).Result()
 	assert.Error(t, err, "已过期的短窗成员不应被重建")
 }
 

@@ -77,16 +77,18 @@ total = before.get("amount_used", 0)
 check(f"前置：订阅 {SUB} 窗口占用=amount_used={total}", total > 0 and before.get("window_5h_used") == total and before.get("window_week_used") == total, before)
 # settled-only 夹具不应有在途租约，拒绝破坏仍在消费的订阅。
 lease = f"concurrency:v2:subscription:{SUB}"
-windows = [f"coding:v2:window:{window}:{kind}:{SUB}"
-           for window in ("short", "long") for kind in ("subscription", "quota", "used")]
+windows = [f"coding:v3:window:{window}:{kind}:{SUB}"
+           for window in ("short", "long") for kind in ("subscription", "quota", "used", "rev")]
 if not ok or before.get("gate_available") is not True or rc("KEYS", f"{lease}:seat:*"):
     sys.exit("窗口前置校验失败或仍有席位租约，停止清键")
+windows += [f"coding:v3:window:{kind}:{SUB}" for kind in ("inflight:quota", "inflight:expire", "zero")]
 removed = rc("EVAL", """
 if redis.call('EXISTS', KEYS[1]) ~= 0 then return 0 end
-if redis.call('EXISTS', unpack(KEYS, 2)) ~= 6 then return 0 end
+if redis.call('EXISTS', unpack(KEYS, 2, 9)) ~= 8 then return 0 end
+if redis.call('EXISTS', KEYS[10], KEYS[11]) ~= 0 then return 0 end
 return redis.call('DEL', unpack(KEYS, 2))
-""", "7", lease, *windows)
-if removed != "6":
+""", str(len(windows) + 1), lease, *windows)
+if removed not in ("8", "9"):
     sys.exit(f"订阅仍有租约或窗口不完整，停止重启: {removed}")
 after_del = window()
 check("清掉窗口键后读数归零（模拟 Redis 丢数据）", after_del.get("gate_available") is True and after_del.get("window_5h_used") == 0 and after_del.get("window_week_used") == 0, after_del)

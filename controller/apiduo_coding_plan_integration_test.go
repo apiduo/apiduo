@@ -45,7 +45,7 @@ func useCodingPlanIntegrationRedis(t *testing.T) {
 		common.RedisEnabled, common.RDB = previousEnabled, previousRDB
 		_ = client.Close()
 	})
-	require.NoError(t, client.Set(t.Context(), "coding:v2:gate:ready", "1", 0).Err())
+	require.NoError(t, client.Set(t.Context(), "coding:v3:gate:ready", "1", 0).Err())
 }
 
 // 普通订阅退场 + Coding 购买 + 管理端校验在三种数据库上的 HTTP 层端到端验证；
@@ -276,23 +276,23 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 			}
 			require.NoError(t, model.DB.Create(sub).Error)
 
-			// 窗口 ZSET score = 请求开始时间（活跃区间 score > now - window）；
+			// 窗口 ZSET score = 分钟桶中心时间（活跃区间 score > now - window）；
 			// 并发 ZSET score = 租约到期时间（活跃区间 score > now）。
 			nowMs := time.Now().UnixMilli()
 			id := strconv.Itoa(sub.Id)
 			ctx := context.Background()
-			require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id,
-				&redis.Z{Score: float64(nowMs), Member: "req-live"},
-				&redis.Z{Score: float64(nowMs - 5*60*60*1000 - 60000), Member: "req-expired"},
+			require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id,
+				&redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000},
+				&redis.Z{Score: float64((nowMs/60000-301)*60000 + 30000), Member: nowMs/60000 - 301},
 			).Err())
-			require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id,
-				"req-live", 300000, "req-expired", 900000).Err())
-			require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id,
-				&redis.Z{Score: float64(nowMs), Member: "req-live"},
-				&redis.Z{Score: float64(nowMs - 7*24*60*60*1000 - 60000), Member: "req-expired"},
+			require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id,
+				nowMs/60000, 300000, nowMs/60000-301, 900000).Err())
+			require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id,
+				&redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000},
+				&redis.Z{Score: float64((nowMs/60000-10081)*60000 + 30000), Member: nowMs/60000 - 10081},
 			).Err())
-			require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id,
-				"req-live", 400000, "req-expired", 900000).Err())
+			require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id,
+				nowMs/60000, 400000, nowMs/60000-10081, 900000).Err())
 			require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id,
 				&redis.Z{Score: float64(nowMs + 60000), Member: "req-live"},
 				&redis.Z{Score: float64(nowMs - 60000), Member: "req-expired"},
@@ -330,12 +330,12 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 1, current.ConcurrencyActive)
 			assert.EqualValues(t, 30, current.AmountUsed)
 
-			require.NoError(t, common.RDB.Del(ctx, "coding:v2:gate:ready").Err())
+			require.NoError(t, common.RDB.Del(ctx, "coding:v3:gate:ready").Err())
 			current = queryCurrent(t)
 			assert.False(t, current.GateAvailable)
 			assert.EqualValues(t, 30, current.AmountUsed)
 			require.NoError(t, model.DB.Model(sub).UpdateColumn("coding_gate_recovery", true).Error)
-			require.NoError(t, common.RDB.Set(ctx, "coding:v2:gate:ready", "1", 0).Err())
+			require.NoError(t, common.RDB.Set(ctx, "coding:v3:gate:ready", "1", 0).Err())
 			assert.False(t, queryCurrent(t).GateAvailable)
 			require.NoError(t, model.DB.Model(sub).UpdateColumn("coding_gate_recovery", false).Error)
 
@@ -368,7 +368,7 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 1, afterReset.ResetUsed)
 			assert.Zero(t, afterReset.ResetRemaining)
 			assert.Positive(t, afterReset.LastResetAt)
-			shortCount, err := common.RDB.ZCard(ctx, "coding:v2:window:short:subscription:"+id).Result()
+			shortCount, err := common.RDB.ZCard(ctx, "coding:v3:window:short:subscription:"+id).Result()
 			require.NoError(t, err)
 			assert.Zero(t, shortCount)
 		})

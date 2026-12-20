@@ -545,6 +545,7 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_window_short_seconds", "`coding_window_short_seconds` bigint NOT NULL DEFAULT 0"},
 			{"coding_window_long_seconds", "`coding_window_long_seconds` bigint NOT NULL DEFAULT 0"},
 			{"coding_reset_total", "`coding_reset_total` integer NOT NULL DEFAULT 0"},
+			{"coding_window_rev", "`coding_window_rev` integer NOT NULL DEFAULT 0"},
 			{"coding_window_generation", "`coding_window_generation` integer NOT NULL DEFAULT 0"},
 			{"coding_reset_used", "`coding_reset_used` integer NOT NULL DEFAULT 0"},
 			{"coding_reset_pending", "`coding_reset_pending` numeric NOT NULL DEFAULT 0"},

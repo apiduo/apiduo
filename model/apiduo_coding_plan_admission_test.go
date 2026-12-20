@@ -172,10 +172,10 @@ func TestPreConsumeCodingPlanReservesConcurrencyWindowsAndMonthlyQuota(t *testin
 	assert.Equal(t, 77, reservation.TokenId)
 
 	// Redis：两个窗口各占 20，并发租约占 1 个槽位。
-	fiveHour, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-basic")).Int64()
+	fiveHour, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-basic")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 20, fiveHour)
-	week, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowLongQuotaKey(fx.sub.Id), codingGateMember("req-basic")).Int64()
+	week, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowLongQuotaKey(fx.sub.Id), bucketForRequest(t, "req-basic")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 20, week)
 	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), codingPlanConcurrencyKey(fx.sub.Id)).Result()
@@ -353,7 +353,7 @@ func TestSettleCodingPlanReservationAdjustsWindowsAndIsIdempotent(t *testing.T) 
 	require.NoError(t, err)
 
 	require.NoError(t, SettleCodingPlanReservation("req-settle", -5))
-	window, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-settle")).Int64()
+	window, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-settle")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 15, window)
 
@@ -364,7 +364,7 @@ func TestSettleCodingPlanReservationAdjustsWindowsAndIsIdempotent(t *testing.T) 
 
 	// 重复结算幂等：不得再次叠加差额。
 	require.NoError(t, SettleCodingPlanReservation("req-settle", -5))
-	window, err = common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-settle")).Int64()
+	window, err = common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-settle")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 15, window)
 	var retry CodingPlanReservation
@@ -379,7 +379,7 @@ func TestSettleCodingPlanReservationToZeroReleasesWindowMember(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, SettleCodingPlanReservation("req-zero", -20))
 
-	exists, err := common.RDB.HExists(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-zero")).Result()
+	exists, err := common.RDB.HExists(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-zero")).Result()
 	require.NoError(t, err)
 	assert.False(t, exists)
 	members, err := common.RDB.ZCard(common.RDB.Context(), codingPlanWindowLongZSetKey(fx.sub.Id)).Result()
@@ -407,7 +407,7 @@ func TestRefundCodingPlanSubscriptionReleasesEverything(t *testing.T) {
 	require.NoError(t, DB.Where("request_id = ?", "req-refund").First(&reservation).Error)
 	assert.Equal(t, CodingReservationStatusRefunded, reservation.Status)
 
-	exists, err := common.RDB.HExists(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-refund")).Result()
+	exists, err := common.RDB.HExists(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-refund")).Result()
 	require.NoError(t, err)
 	assert.False(t, exists)
 	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), codingPlanConcurrencyKey(fx.sub.Id)).Result()
@@ -445,109 +445,99 @@ func TestSettleCodingPlanReservationReportsRefundedBeforeSettle(t *testing.T) {
 	require.NoError(t, ReconcileCodingPlanLedger(fx.sub.Id))
 }
 
-func TestPreConsumeCodingPlanDuplicateRequestRestoresWindowTTL(t *testing.T) {
-	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
-		sub.CodingWindow5hQuota = 100
-		sub.CodingWindowWeekQuota = 300
-	})
-	require.NoError(t, reserveCodingPlanWindows(fx.sub.Id, "req-dup-ttl", 10, 100, 300, 0, 0))
-	ctx := common.RDB.Context()
-	for _, key := range codingPlanWindowAllKeys(fx.sub.Id) {
-		require.NoError(t, common.RDB.Persist(ctx, key).Err())
-		ttl, err := common.RDB.TTL(ctx, key).Result()
-		require.NoError(t, err)
-		assert.Equal(t, time.Duration(-1), ttl)
-	}
-	require.NoError(t, reserveCodingPlanWindows(fx.sub.Id, "req-dup-ttl", 10, 100, 300, 0, 0))
-	for i, key := range codingPlanWindowAllKeys(fx.sub.Id) {
-		ttl, err := common.RDB.TTL(ctx, key).Result()
-		require.NoError(t, err)
-		require.Greater(t, ttl, time.Duration(0))
-		if i < 2 || i == 4 {
-			assert.InDelta(t, (10 * time.Hour).Seconds(), ttl.Seconds(), 30)
-		} else {
-			assert.InDelta(t, (14 * 24 * time.Hour).Seconds(), ttl.Seconds(), 30)
-		}
-	}
+func bucketForRequest(t *testing.T, id string) string {
+	t.Helper()
+	var r CodingPlanReservation
+	require.NoError(t, DB.Select("reserved_at").Where("request_id = ?", id).First(&r).Error)
+	return strconv.FormatInt(codingWindowBucket(r.ReservedAt), 10)
 }
 
-func TestCodingPlanGateWindowCounterLifetime(t *testing.T) {
-	server := useCodingAdmissionMiniRedis(t)
+func reserveCodingPlanWindows(sid int, id string, amount, shortLimit, longLimit, short, long int64) error {
+	sub := UserSubscription{Id: sid, CodingWindowShortSeconds: short, CodingWindowLongSeconds: long, CodingWindow5hQuota: shortLimit, CodingWindowWeekQuota: longLimit}
+	_, err := reserveCodingWindowCredit(DB, &sub, codingGateMember(id), amount, common.GetTimestamp(), false)
+	return err
+}
+
+func adjustCodingPlanWindowsChecked(sub *UserSubscription, r *CodingPlanReservation, amount int64) error {
+	_, err := reserveCodingWindowCredit(DB, sub, codingGateMember("adjust-"+r.RequestId), amount, r.ReservedAt, true)
+	return err
+}
+
+func TestPreConsumeCodingPlanDuplicateRequestRestoresWindowTTL(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
 	ctx, client := t.Context(), common.RDB
-	const sid = 71
-	keys := codingPlanWindowAllKeys(sid)
-	check := func(want int64, maxTTL time.Duration) {
-		t.Helper()
-		for i := range 2 {
-			got, err := client.Get(ctx, keys[4+i]).Int64()
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
-			ttl, err := client.PTTL(ctx, keys[4+i]).Result()
-			require.NoError(t, err)
-			assert.Positive(t, ttl)
-			assert.LessOrEqual(t, ttl, maxTTL)
-			if want > 0 {
-				for _, key := range keys[i*2 : i*2+2] {
-					bodyTTL, err := client.PTTL(ctx, key).Result()
-					require.NoError(t, err)
-					assert.Positive(t, bodyTTL)
-					assert.InDelta(t, bodyTTL.Milliseconds(), ttl.Milliseconds(), 100)
-				}
+	keys := codingPlanWindowAllKeys(sub.Id)
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "live", 5))
+	require.NoError(t, err)
+	for i := range 2 {
+		added, err := reserveCodingWindowCredit(DB, &sub, codingGateMember("dup"), 10, GetDBTimestamp(), false)
+		require.NoError(t, err)
+		assert.Equal(t, i == 0, added)
+		for _, key := range keys[:10] {
+			assert.Positive(t, client.PTTL(ctx, key).Val())
+			if i == 0 {
+				require.True(t, client.Persist(ctx, key).Val())
 			}
 		}
 	}
-	require.NoError(t, reserveCodingPlanWindows(sid, "live", 9, 10, 20, 60, 600))
-	check(9, 20*time.Minute)
-	if server != nil {
-		// SCRIPT FLUSH affects every logical DB, so only flush the private test server.
+	assertCodingPlanGateUsage(t, sub.Id, 15, 15, 1)
+	require.NoError(t, releaseCodingPlanGateState(sub.Id, 0, "dup"))
+	assertCodingPlanGateUsage(t, sub.Id, 5, 5, 1)
+}
+
+func TestCodingPlanGateWindowCounterLifetime(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
+		sub.CodingWindowShortSeconds, sub.CodingWindowLongSeconds = 60, 600
+		sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = 10, 20
+	})
+	sub := fx.sub
+	sid, ctx, client := sub.Id, t.Context(), common.RDB
+	keys := codingPlanWindowAllKeys(sid)
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "live", 9))
+	require.NoError(t, err)
+	if fx.retriever != nil {
 		require.NoError(t, client.ScriptFlush(ctx).Err())
 	}
-	for _, key := range keys {
+	for _, key := range keys[:8] {
 		require.NoError(t, client.PExpire(ctx, key, 30*time.Second).Err())
 	}
-	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
-	assertCodingGateError(t, reserveCodingPlanWindows(sid, "short", 2, 10, 20, 60, 600), codingplan.Code5hWindowExhausted, 429)
-	check(9, 30*time.Second)
-	assertCodingGateError(t, reserveCodingPlanWindows(sid, "long", 2, 20, 10, 60, 600), codingplan.CodeWeekWindowExhausted, 429)
-	check(9, 30*time.Second)
-	require.NoError(t, client.Persist(ctx, keys[4]).Err())
-	require.NoError(t, client.Del(ctx, keys[5]).Err())
-	sub := UserSubscription{Id: sid, CodingWindowShortSeconds: 60, CodingWindowLongSeconds: 600, CodingWindow5hQuota: 10, CodingWindowWeekQuota: 20}
-	r := CodingPlanReservation{RequestId: "live", ReservedAt: codingAdmissionRedisNowMs(t) / 1000, ReservedQuota: 9}
-	assertCodingGateError(t, adjustCodingPlanWindowsChecked(&sub, &r, 2), codingplan.Code5hWindowExhausted, 429)
-	check(9, 30*time.Second)
-	sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = 20, 10
-	assertCodingGateError(t, adjustCodingPlanWindowsChecked(&sub, &r, 2), codingplan.CodeWeekWindowExhausted, 429)
-	check(9, 30*time.Second)
-	sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = 10, 20
-	require.NoError(t, adjustCodingPlanWindowsChecked(&sub, &r, 1))
-	check(10, 30*time.Second)
-	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
-	require.NoError(t, codingPlanAdjustWindowsScript.Run(ctx, client, append(keys, codingPlanGateHoldKey(sid)), codingGateMember("live"), 8, 60000, 600000, r.ReservedAt*1000, 1, 1).Err())
-	check(8, 30*time.Second)
-	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
-	require.NoError(t, releaseCodingPlanGateState(sid, 0, "live"))
-	check(0, time.Minute)
+	require.NoError(t, client.Del(ctx, keys[4:6]...).Err())
+	for _, adjust := range []bool{false, true} {
+		for i, limits := range [][2]int64{{10, 20}, {20, 10}} {
+			sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = limits[0], limits[1]
+			_, err := reserveCodingWindowCredit(DB, &sub, codingGateMember("rejected"), 2, GetDBTimestamp(), adjust)
+			assertCodingGateError(t, err, []string{codingplan.Code5hWindowExhausted, codingplan.CodeWeekWindowExhausted}[i], 429)
+			for w := range 2 {
+				assert.Equal(t, "9", client.Get(ctx, keys[4+w]).Val())
+				ttl := client.PTTL(ctx, keys[4+w]).Val()
+				assert.Positive(t, ttl)
+				assert.LessOrEqual(t, ttl, 30*time.Second)
+				assert.InDelta(t, ttl.Milliseconds(), client.PTTL(ctx, keys[w*2]).Val().Milliseconds(), 100)
+			}
+			require.True(t, client.Persist(ctx, keys[4]).Val())
+			require.NoError(t, client.Del(ctx, keys[5]).Err())
+		}
+	}
+	require.NoError(t, AdjustCodingPlanWindowUsage("live", 1))
+	assertCodingGateWindows(t, sid, map[string]string{"live": "10"})
+	require.NoError(t, client.Del(ctx, keys[4:6]...).Err())
+	require.NoError(t, AdjustCodingPlanWindowUsage("live", -2))
+	assertCodingGateWindows(t, sid, map[string]string{"live": "8"})
+	require.NoError(t, RefundCodingPlanSubscription("live"))
+	assertCodingGateWindows(t, sid, map[string]string{})
 	require.NoError(t, reserveCodingPlanWindows(sid, "expiring", 9, 10, 20, 60, 600))
-	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
+	require.NoError(t, client.Del(ctx, keys[4:6]...).Err())
 	require.NoError(t, reserveCodingPlanWindows(sid, "expiring", 9, 10, 20, 60, 600))
-	check(9, 20*time.Minute)
-	if server != nil {
-		server.FastForward(21 * time.Minute)
+	assertCodingPlanGateUsage(t, sid, 9, 9, 0)
+	if fx.retriever != nil {
+		fx.retriever.FastForward(31 * time.Minute)
 	} else {
-		for _, key := range keys[:4] {
+		for _, key := range keys {
 			require.NoError(t, client.PExpire(ctx, key, 250*time.Millisecond).Err())
 		}
 		assertCodingGateError(t, reserveCodingPlanWindows(sid, "rejected", 2, 10, 20, 60, 600), codingplan.Code5hWindowExhausted, 429)
-		check(9, 250*time.Millisecond)
 	}
-	require.Eventually(t, func() bool {
-		count, err := client.Exists(ctx, keys...).Result()
-		return err == nil && count == 0
-	}, time.Second, 10*time.Millisecond)
-	usage, err := GetCodingPlanGateUsage(sid, 60, 600)
-	require.NoError(t, err)
-	assert.Zero(t, usage)
+	require.Eventually(t, func() bool { return client.Exists(ctx, keys...).Val() == 0 }, time.Second, 10*time.Millisecond)
 }
 
 func TestAdjustCodingPlanWindowUsageExtendsReservationAndWindows(t *testing.T) {
@@ -557,7 +547,7 @@ func TestAdjustCodingPlanWindowUsageExtendsReservationAndWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, AdjustCodingPlanWindowUsage("req-extra", 10))
 
-	window, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-extra")).Int64()
+	window, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-extra")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 30, window)
 
@@ -566,7 +556,7 @@ func TestAdjustCodingPlanWindowUsageExtendsReservationAndWindows(t *testing.T) {
 	assert.EqualValues(t, 30, reservation.ReservedQuota)
 
 	require.NoError(t, SettleCodingPlanReservation("req-extra", -25))
-	window, err = common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-extra")).Int64()
+	window, err = common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-extra")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 5, window)
 	require.NoError(t, DB.Where("request_id = ?", "req-extra").First(&reservation).Error)
@@ -582,29 +572,18 @@ func TestPreConsumeCodingPlanPrunesExpiredWindowMembers(t *testing.T) {
 	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-old", 25))
 	require.NoError(t, err)
 
-	// 把第一条记录在 5h 窗口的预占时间拨回到 5 小时前：下一次预扣的窗口清理应把它清掉，
-	// 周窗口里的占用保持不动。不依赖 miniredis 的时钟推进（其 Lua TIME 不随 FastForward 变化）。
-	nowMsOut, err := common.RDB.Eval(common.RDB.Context(),
-		"local t = redis.call('TIME'); return string.format('%d', tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000))", nil).Result()
-	require.NoError(t, err)
-	nowMs, err := strconv.ParseInt(nowMsOut.(string), 10, 64)
-	require.NoError(t, err)
-	oldScore := nowMs - (5*60+1)*60*1000
-	require.NoError(t, common.RDB.ZAdd(common.RDB.Context(), codingPlanWindowShortZSetKey(fx.sub.Id),
-		&redis.Z{Score: float64(oldScore), Member: codingGateMember("req-old")}).Err())
-	// 同步把周窗口里这条记录也拨回（仍然在 7 天窗口内）。
-	require.NoError(t, common.RDB.ZAdd(common.RDB.Context(), codingPlanWindowLongZSetKey(fx.sub.Id),
-		&redis.Z{Score: float64(nowMs - 6*24*60*60*1000), Member: codingGateMember("req-old")}).Err())
-
+	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", "req-old").Update("reserved_at", GetDBTimestamp()-6*86400).Error)
+	require.NoError(t, RebuildCodingPlanGateState(fx.sub.Id))
+	seedGateResidue(t, fx.sub.Id, 1)
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-new", 25))
 	require.NoError(t, err, "5h 窗口过期后旧占用不应再阻止新请求")
 
 	fiveHourKeys, err := common.RDB.HKeys(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id)).Result()
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{codingGateMember("req-new")}, fiveHourKeys)
+	assert.ElementsMatch(t, []string{bucketForRequest(t, "req-new")}, fiveHourKeys)
 	weekKeys, err := common.RDB.HKeys(common.RDB.Context(), codingPlanWindowLongQuotaKey(fx.sub.Id)).Result()
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{codingGateMember("req-old"), codingGateMember("req-new")}, weekKeys)
+	assert.ElementsMatch(t, []string{bucketForRequest(t, "req-old"), bucketForRequest(t, "req-new")}, weekKeys)
 }
 
 // codingAdmissionRedisNowMs 与闸门脚本同源，取 Redis TIME 毫秒。
@@ -640,12 +619,12 @@ func TestGetCodingPlanGateUsageReportsLiveWindowsAndConcurrency(t *testing.T) {
 	assert.EqualValues(t, 30, usage.WindowWeekUsed)
 	assert.Equal(t, 2, usage.ConcurrencyActive)
 	// 两笔预扣都基于当前时间：最早释放与完全清空都应落在「现在 + 窗口时长」附近。
-	nowSec := time.Now().Unix()
-	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowShortSeconds), usage.ShortWindowReleaseAt, 10)
-	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowShortSeconds), usage.ShortWindowResetAt, 10)
-	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowLongSeconds), usage.LongWindowReleaseAt, 10)
-	assert.InDelta(t, nowSec+int64(codingplan.DefaultWindowLongSeconds), usage.LongWindowResetAt, 10)
-
+	for i, id := range []string{"req-usage-a", "req-usage-b"} {
+		b, err := strconv.ParseInt(bucketForRequest(t, id), 10, 64)
+		require.NoError(t, err)
+		assert.Equal(t, b*60+30+codingplan.DefaultWindowShortSeconds, []int64{usage.ShortWindowReleaseAt, usage.ShortWindowResetAt}[i])
+		assert.Equal(t, b*60+30+codingplan.DefaultWindowLongSeconds, []int64{usage.LongWindowReleaseAt, usage.LongWindowResetAt}[i])
+	}
 	// 结算缩量并释放租约：req-usage-a 由 20 调成 5。
 	require.NoError(t, SettleCodingPlanReservation("req-usage-a", -15))
 	usage, err = GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
@@ -688,19 +667,19 @@ func TestGetCodingPlanGateUsageIgnoresExpiredMembersAndLeases(t *testing.T) {
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-usage-old", 15))
 	require.NoError(t, err)
 
-	// 将旧记录在 5h、周窗口（score 为开始时间）与并发租约（score 为到期时间）都拨到过期，
-	// 但保留 quota HASH 中的残留值。
-	nowMs := codingAdmissionRedisNowMs(t)
-	expiredScores := map[string]float64{
-		codingPlanWindowShortZSetKey(fx.sub.Id): float64(nowMs - codingplan.DefaultWindowShortSeconds*1000 - 1000),
-		codingPlanWindowLongZSetKey(fx.sub.Id):  float64(nowMs - codingplan.DefaultWindowLongSeconds*1000 - 1000),
-		codingPlanConcurrencyKey(fx.sub.Id):     float64(nowMs - 1000),
+	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", "req-usage-old").Update("reserved_at", GetDBTimestamp()-8*86400).Error)
+	require.NoError(t, RebuildCodingPlanGateState(fx.sub.Id))
+	keys := codingPlanWindowAllKeys(fx.sub.Id)
+	id := bucketForRequest(t, "req-usage-old")
+	b, err := strconv.ParseInt(id, 10, 64)
+	require.NoError(t, err)
+	for w := range 2 {
+		require.NoError(t, common.RDB.ZAdd(t.Context(), keys[2*w], &redis.Z{Score: float64(codingWindowCenter(b)), Member: id}).Err())
+		require.NoError(t, common.RDB.HSet(t.Context(), keys[2*w+1], id, 15).Err())
+		require.NoError(t, common.RDB.HSet(t.Context(), keys[6+w], id, 1).Err())
+		require.NoError(t, common.RDB.IncrBy(t.Context(), keys[4+w], 15).Err())
 	}
-	for key, score := range expiredScores {
-		require.NoError(t, common.RDB.ZAdd(common.RDB.Context(), key,
-			&redis.Z{Score: score, Member: codingGateMember("req-usage-old")}).Err())
-	}
-
+	require.NoError(t, common.RDB.ZAdd(t.Context(), codingPlanConcurrencyKey(fx.sub.Id), &redis.Z{Score: 1, Member: codingGateMember("req-usage-old")}).Err())
 	usage, err := GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
 	require.NoError(t, err)
 	assert.EqualValues(t, 10, usage.Window5hUsed, "过期 5h 成员不应计入已用")
@@ -708,7 +687,7 @@ func TestGetCodingPlanGateUsageIgnoresExpiredMembersAndLeases(t *testing.T) {
 	assert.Equal(t, 1, usage.ConcurrencyActive, "过期并发租约不应计入占用")
 
 	// 只读查询不得修改 Redis：残留 HASH 成员仍在。
-	residual, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("req-usage-old")).Int64()
+	residual, err := common.RDB.HGet(common.RDB.Context(), codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "req-usage-old")).Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 15, residual)
 
@@ -801,16 +780,19 @@ func TestPreConsumeCodingPlanPruneIsBoundedAndIgnoresStaleWindowHash(t *testing.
 	})
 
 	nowMs := codingAdmissionRedisNowMs(t)
-	oldScore := float64(nowMs - 8*24*60*60*1000)
 	ctx := context.Background()
 	const staleCount = 505
 	pipe := common.RDB.Pipeline()
 	for i := range staleCount {
-		member := codingGateMember("req-stale-" + strconv.Itoa(i))
+		bucket := nowMs/60000 - 8*1440 - int64(i)
+		member := strconv.FormatInt(bucket, 10)
+		oldScore := float64(codingWindowCenter(bucket))
 		pipe.ZAdd(ctx, codingPlanWindowShortZSetKey(fx.sub.Id), &redis.Z{Score: oldScore, Member: member})
 		pipe.HSet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), member, 1000)
 		pipe.ZAdd(ctx, codingPlanWindowLongZSetKey(fx.sub.Id), &redis.Z{Score: oldScore, Member: member})
 		pipe.HSet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), member, 1000)
+		pipe.HSet(ctx, codingPlanWindowLongRevKey(fx.sub.Id), member, 0)
+		pipe.HSet(ctx, codingPlanWindowShortRevKey(fx.sub.Id), member, 0)
 	}
 	_, err := pipe.Exec(ctx)
 	require.NoError(t, err)
@@ -852,6 +834,8 @@ func TestPreConsumeCodingPlanSetsRedisKeyTTL(t *testing.T) {
 	assertTTL(codingPlanWindowShortQuotaKey(fx.sub.Id), 2*5*time.Hour)
 	assertTTL(codingPlanWindowLongZSetKey(fx.sub.Id), 2*7*24*time.Hour)
 	assertTTL(codingPlanWindowLongQuotaKey(fx.sub.Id), 2*7*24*time.Hour)
+	assertTTL(codingPlanWindowLongRevKey(fx.sub.Id), 2*7*24*time.Hour)
+	assertTTL(codingPlanWindowShortRevKey(fx.sub.Id), 2*5*time.Hour)
 	assertTTL(codingPlanConcurrencyKey(fx.sub.Id), 4*15*time.Minute)
 }
 
@@ -992,12 +976,8 @@ func TestPreConsumeCodingPlanUsesCustomWindowDurations(t *testing.T) {
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-custom-short", 85))
 	assertCodingGateError(t, err, codingplan.Code5hWindowExhausted, 429)
 
-	// 把 short 窗口成员拨到 61 秒前：短窗释放，长窗仍占用。
-	nowMs := codingAdmissionRedisNowMs(t)
-	require.NoError(t, common.RDB.ZAdd(ctx, codingPlanWindowShortZSetKey(fx.sub.Id), &redis.Z{
-		Score:  float64(nowMs - 61*1000),
-		Member: codingGateMember("req-custom-a"),
-	}).Err())
+	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", "req-custom-a").Update("reserved_at", GetDBTimestamp()-120).Error)
+	require.NoError(t, RebuildCodingPlanGateState(fx.sub.Id))
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-custom-b", 15))
 	require.NoError(t, err, "短窗口过期后应释放对应额度")
 

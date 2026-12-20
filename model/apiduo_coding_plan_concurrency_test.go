@@ -126,6 +126,7 @@ func TestCodingPlanConcurrencyDatabaseMatrix(t *testing.T) {
 			var stored UserSubscription
 			require.NoError(t, db.First(&stored, sub.Id).Error)
 			sub.AmountUsed = 10
+			sub.CodingWindowRev = 1
 			sub.CodingConcurrencyLimit = 3 + winner
 			sub.UpdatedAt = stored.UpdatedAt
 			assert.Equal(t, sub, stored)

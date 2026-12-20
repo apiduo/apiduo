@@ -1166,23 +1166,23 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 	require.NoError(t, model.DB.Create(sub).Error)
 
 	// 按闸门真实语义写入占用：
-	// 窗口 ZSET score = 请求开始时间（活跃区间 score > now - window）；
+	// 窗口 ZSET score = 分钟桶中心时间（活跃区间 score > now - window）；
 	// 并发 ZSET score = 租约到期时间（活跃区间 score > now）。
 	nowMs := time.Now().UnixMilli()
 	id := strconv.Itoa(sub.Id)
 	ctx := common.RDB.Context()
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id,
-		&redis.Z{Score: float64(nowMs), Member: "req-live"},
-		&redis.Z{Score: float64(nowMs - 5*60*60*1000 - 60000), Member: "req-expired"},
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id,
+		&redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000},
+		&redis.Z{Score: float64((nowMs/60000-301)*60000 + 30000), Member: nowMs/60000 - 301},
 	).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id,
-		"req-live", 300000, "req-expired", 900000).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id,
-		&redis.Z{Score: float64(nowMs), Member: "req-live"},
-		&redis.Z{Score: float64(nowMs - 7*24*60*60*1000 - 60000), Member: "req-expired"},
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id,
+		nowMs/60000, 300000, nowMs/60000-301, 900000).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id,
+		&redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000},
+		&redis.Z{Score: float64((nowMs/60000-10081)*60000 + 30000), Member: nowMs/60000 - 10081},
 	).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id,
-		"req-live", 400000, "req-expired", 900000).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id,
+		nowMs/60000, 400000, nowMs/60000-10081, 900000).Err())
 	require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id,
 		&redis.Z{Score: float64(nowMs + 60000), Member: "req-live"},
 		&redis.Z{Score: float64(nowMs - 60000), Member: "req-expired"},
@@ -1212,11 +1212,11 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 		assert.EqualValues(t, 400000, current.WindowWeekUsed, "只计周窗口内活跃成员")
 		assert.Equal(t, 1, current.ConcurrencyActive, "过期并发租约不计入")
 		assert.EqualValues(t, 30, current.AmountUsed)
-		nowSec := nowMs / 1000
-		assert.InDelta(t, nowSec+18000, current.Window5hReleaseAt, 10, "短窗释放时间 = 最早活跃用量开始时间 + 5h")
-		assert.InDelta(t, nowSec+18000, current.Window5hResetAt, 10)
-		assert.InDelta(t, nowSec+604800, current.WindowWeekReleaseAt, 10, "长窗释放时间 = 最早活跃用量开始时间 + 7d")
-		assert.InDelta(t, nowSec+604800, current.WindowWeekResetAt, 10)
+		nowSec := nowMs/60000*60 + 30
+		assert.Equal(t, nowSec+18000, current.Window5hReleaseAt)
+		assert.Equal(t, nowSec+18000, current.Window5hResetAt)
+		assert.Equal(t, nowSec+604800, current.WindowWeekReleaseAt)
+		assert.Equal(t, nowSec+604800, current.WindowWeekResetAt)
 	})
 
 	t.Run("degrades to zero when Redis is unavailable", func(t *testing.T) {
@@ -1277,10 +1277,10 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 		{sub: later, quota: 222, member: "req-late"},
 	} {
 		id := strconv.Itoa(item.sub.Id)
-		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
-		require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id, item.member, item.quota).Err())
-		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
-		require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id, item.member, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id, nowMs/60000, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id, nowMs/60000, item.quota).Err())
 		require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id, &redis.Z{Score: float64(nowMs + 60000), Member: item.member}).Err())
 	}
 
@@ -1549,10 +1549,10 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	ctx := context.Background()
 	id := strconv.Itoa(sub.Id)
 	nowMs := time.Now().UnixMilli()
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id, "req-seed", 300).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id, "req-seed", 300).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:short:quota:"+id, nowMs/60000, 300).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v3:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs/60000*60000 + 30000), Member: nowMs / 60000}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v3:window:long:quota:"+id, nowMs/60000, 300).Err())
 
 	// 订单状态接口看到重置次数与自定义/默认窗口时长。
 	statusEnvelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plan", sub.UserId, nil))
@@ -1580,7 +1580,7 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	assert.Positive(t, view.LastResetAt)
 	assert.Zero(t, view.Window5hUsed)
 	assert.Zero(t, view.WindowWeekUsed)
-	shortCount, err := common.RDB.ZCard(ctx, "coding:v2:window:short:subscription:"+id).Result()
+	shortCount, err := common.RDB.ZCard(ctx, "coding:v3:window:short:subscription:"+id).Result()
 	require.NoError(t, err)
 	assert.Zero(t, shortCount)
 

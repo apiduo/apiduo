@@ -82,37 +82,44 @@ func readCodingGateSnapshot(ctx context.Context, sid int) (codingGateSnapshot, e
 	return g, err
 }
 
-func (g *codingGateSnapshot) windowAmount(r *CodingPlanReservation, window int) int64 {
-	if r.WindowGeneration != g.sub.CodingWindowGeneration || r.ReservedAt*1000 <= g.now-g.durations[window] {
-		return 0
-	}
-	if r.Status == CodingReservationStatusReserved {
-		return max(0, r.ReservedQuota)
-	}
-	return max(0, r.SettledQuota)
+type codingWindowTotal struct {
+	Start  int64
+	Amount int64
 }
 
-// 补齐扫描期间提交的预扣。并发不重做准入，窗口只为首次写入的成员累加额度。
-var codingGateCatchUpScript = redis.NewScript(codingWindowEnsure + `
-if redis.call('GET',KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate hold expired') end
-for i=1,2 do
-  local amount = tonumber(ARGV[3+i])
-  if amount > 0 then
-    local z, h, used = KEYS[2*i], KEYS[2*i+1], KEYS[5+i]
-    ensureWindow(z, h, used, ARGV[2], ARGV[3], ARGV[3+i], tonumber(ARGV[5+i])*2)
-  end
-end
-for i=8,#KEYS do
-  redis.call('ZADD',KEYS[i],'NX',ARGV[8],ARGV[2])
-  redis.call('PEXPIRE',KEYS[i],tonumber(ARGV[9])*4)
-end
-return 'OK'
-`)
+// 用分钟起始秒分组，避免各方言整数除法和舍入的差异。范围条件仍走 reserved_at 索引。
+const codingBucketStartSQL = "reserved_at - (reserved_at % 60)"
+
+func (g *codingGateSnapshot) buckets(ctx context.Context, from, to int64) ([]codingWindowTotal, error) {
+	var rows []codingWindowTotal
+	err := g.sub.windowRows(DB.WithContext(ctx)).Where("reserved_at >= ? AND reserved_at < ?", from, to).
+		Select(codingBucketStartSQL + " AS start, " + codingBucketSum + " AS amount").
+		Group(codingBucketStartSQL).Having(codingBucketSum + " > 0").Order("start").Scan(&rows).Error
+	return rows, err
+}
+
+// 分状态探测复合索引的首尾，避免 MIN/MAX 跨状态遍历历史记录。
+func (g *codingGateSnapshot) bucketRange(ctx context.Context) (int64, int64, error) {
+	var first, last int64
+	for _, status := range []string{CodingReservationStatusReserved, CodingReservationStatusSettled} {
+		query := DB.WithContext(ctx).Model(&CodingPlanReservation{}).Select("reserved_at").
+			Where("user_subscription_id = ? AND window_generation = ? AND status = ? AND reserved_at >= ?", g.sub.Id, g.sub.CodingWindowGeneration, status, codingWindowFirstSecond(g.now-g.durations[1]))
+		var bounds [2]int64
+		for i, order := range []string{"reserved_at ASC", "reserved_at DESC"} {
+			if err := query.Session(&gorm.Session{}).Order(order).Limit(1).Scan(&bounds[i]).Error; err != nil {
+				return 0, 0, err
+			}
+		}
+		if first == 0 || bounds[0] > 0 && bounds[0] < first {
+			first = bounds[0]
+		}
+		last = max(last, bounds[1])
+	}
+	return codingWindowBucket(first), codingWindowBucket(last), nil
+}
 
 func (g *codingGateSnapshot) reservations() *gorm.DB {
-	return DB.Select("id", "request_id", "seat_id", "status", "window_generation", "reserved_at", "reserved_quota", "settled_quota").
-		Where("user_subscription_id = ?", g.sub.Id).
-		Where("status = ? OR (status = ? AND reserved_at > ? AND window_generation = ?)", CodingReservationStatusReserved, CodingReservationStatusSettled, (g.now-g.durations[1])/1000, g.sub.CodingWindowGeneration)
+	return DB.Select("id", "request_id", "seat_id").Where("user_subscription_id = ? AND status = ?", g.sub.Id, CodingReservationStatusReserved)
 }
 
 func RebuildCodingPlanGate(subID int) error {
@@ -170,9 +177,19 @@ func rebuildCodingPlanGateState(sid int, recoveryOnly bool) (bool, error) {
 func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 	sid := g.sub.Id
 	keys := codingPlanWindowAllKeys(sid)
+	// 等待持有订阅锁且刚通过准入的事务，不在分页扫描期间持有数据库锁。
+	var snapshot UserSubscription
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		return lockForUpdate(tx).Select("id", "coding_window_rev", "coding_window_generation").First(&snapshot, sid).Error
+	}); err != nil {
+		return err
+	}
+	if snapshot.CodingWindowGeneration != g.sub.CodingWindowGeneration {
+		return errCodingGateRebuilding
+	}
 	hold := codingPlanGateHoldKey(sid)
 	ctx := context.Background()
-	const pageSize = 1000
+	const pageSize = 500
 	const shadowTTL = time.Hour
 	lastRenew := time.Now()
 	shadow := func(key string) string { return key + ":rebuild:" + owner }
@@ -205,63 +222,56 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		}
 	}()
 
+	renew := func() error {
+		if time.Since(lastRenew) < 5*time.Second {
+			return nil
+		}
+		lastRenew = time.Now()
+		return renewCodingPlanGateHold(sid, owner)
+	}
+	amounts := make(map[int64]int64)
+	from := codingWindowFirstSecond(g.now - g.durations[1])
+	first, last, err := g.bucketRange(ctx)
+	if err != nil {
+		return err
+	}
+	for start := first * 60; start <= last*60 && last > 0; start += pageSize * 60 {
+		rows, err := g.buckets(ctx, start, start+pageSize*60)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			amounts[codingWindowBucket(row.Start)] = row.Amount
+		}
+		if err := renew(); err != nil {
+			return err
+		}
+	}
+
 	var maxID int
-	var used [2]int64
 	expiry := g.now + codingPlanConcurrencyLeaseMillis
-	var rows []CodingPlanReservation
 	for {
+		var rows []CodingPlanReservation
 		if err := g.reservations().Where("id > ?", maxID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {
 			break
 		}
-		// 逐页写入影子键：每次 pipeline 只带一页，避免把 60 万成员一次性塞进 Go 堆与单个 EXEC。
-		var scores [2][]*redis.Z
-		var quotas [2][]any
 		leaseMembers := make([][]*redis.Z, len(leaseKeys))
-		for i := range rows {
-			r := &rows[i]
+		for _, r := range rows {
 			maxID = r.Id
-			member := codingGateMember(r.RequestId)
-			if r.Status == CodingReservationStatusReserved {
-				seatID := 0
-				if g.seats[r.SeatId] > 0 {
-					seatID = r.SeatId
-				}
-				for _, key := range codingPlanConcurrencyKeys(sid, seatID) {
-					idx := leaseIndex[key]
-					leaseMembers[idx] = append(leaseMembers[idx], &redis.Z{Member: member, Score: float64(expiry)})
-				}
+			seat := 0
+			if g.seats[r.SeatId] > 0 {
+				seat = r.SeatId
 			}
-			for w := range 2 {
-				amount := g.windowAmount(r, w)
-				if amount == 0 {
-					continue
-				}
-				if amount > math.MaxInt64-used[w] {
-					return errors.New("Coding Plan window quota overflow")
-				}
-				if scores[w] == nil {
-					scores[w] = make([]*redis.Z, 0, len(rows))
-					quotas[w] = make([]any, 0, 2*len(rows))
-				}
-				used[w] += amount
-				scores[w] = append(scores[w], &redis.Z{Member: member, Score: float64(r.ReservedAt * 1000)})
-				quotas[w] = append(quotas[w], member, amount)
+			member := &redis.Z{Member: codingGateMember(r.RequestId), Score: float64(expiry)}
+			for _, key := range codingPlanConcurrencyKeys(sid, seat) {
+				idx := leaseIndex[key]
+				leaseMembers[idx] = append(leaseMembers[idx], member)
 			}
 		}
 		pipe := common.RDB.Pipeline()
-		for w := range 2 {
-			if len(scores[w]) == 0 {
-				continue
-			}
-			pipe.ZAdd(ctx, windowShadow[2*w], scores[w]...)
-			pipe.HSet(ctx, windowShadow[2*w+1], quotas[w]...)
-			pipe.PExpire(ctx, windowShadow[2*w], shadowTTL)
-			pipe.PExpire(ctx, windowShadow[2*w+1], shadowTTL)
-			windowCounts[w] += int64(len(scores[w]))
-		}
 		for idx, members := range leaseMembers {
 			if len(members) == 0 {
 				continue
@@ -275,17 +285,87 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		if err != nil {
 			return err
 		}
-		if time.Since(lastRenew) > 5*time.Second {
-			if err := renewCodingPlanGateHold(sid, owner); err != nil {
-				return err
-			}
-			lastRenew = time.Now()
-		}
-		if len(rows) < pageSize {
-			break
+		if err := renew(); err != nil {
+			return err
 		}
 	}
-	err := common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+	// 按版本追平比仅按新增 id 更强，扫描期间的修改、归零和新增都用已提交的桶快照覆盖。
+	// hold 阻止事件被消费清理。交换时连同空桶的版本下界一起发布。
+	var latest UserSubscription
+	if err := DB.Select("coding_window_rev", "coding_window_generation").First(&latest, sid).Error; err != nil {
+		return err
+	}
+	if latest.CodingWindowGeneration != snapshot.CodingWindowGeneration {
+		return errCodingGateRebuilding
+	}
+	for cursor := snapshot.CodingWindowRev; cursor < latest.CodingWindowRev; {
+		var events []CodingPlanGateCompensation
+		if err := DB.Select("window_bucket", "window_rev", "window_sum").
+			Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ?", sid, cursor, latest.CodingWindowRev).
+			Order("window_rev").Limit(pageSize).Find(&events).Error; err != nil {
+			return err
+		}
+		for _, e := range events {
+			cursor = e.WindowRev
+			if e.WindowSum > 0 && e.WindowBucket >= from/60 {
+				amounts[e.WindowBucket] = e.WindowSum
+			} else {
+				delete(amounts, e.WindowBucket)
+			}
+		}
+		if len(events) < pageSize {
+			break
+		}
+		if err := renew(); err != nil {
+			return err
+		}
+	}
+	var used [2]int64
+	for w, ms := range g.durations {
+		scores := make([]*redis.Z, 0, pageSize)
+		quotas, revs := make([]any, 0, 2*pageSize), make([]any, 0, 2*pageSize)
+		flush := func() error {
+			if len(scores) == 0 {
+				return nil
+			}
+			pipe := common.RDB.Pipeline()
+			defer pipe.Close()
+			pipe.ZAdd(ctx, windowShadow[2*w], scores...)
+			pipe.HSet(ctx, windowShadow[2*w+1], quotas...)
+			pipe.HSet(ctx, windowShadow[6+w], revs...)
+			for _, idx := range []int{2 * w, 2*w + 1, 6 + w} {
+				pipe.PExpire(ctx, windowShadow[idx], shadowTTL)
+			}
+			if _, err := pipe.Exec(ctx); err != nil {
+				return err
+			}
+			windowCounts[w] += int64(len(scores))
+			scores, quotas, revs = scores[:0], quotas[:0], revs[:0]
+			return renew()
+		}
+		for bucket, amount := range amounts {
+			center := codingWindowCenter(bucket)
+			if center <= g.now-ms {
+				continue
+			}
+			if amount > math.MaxInt64-used[w] {
+				return errors.New("Coding Plan window quota overflow")
+			}
+			used[w] += amount
+			scores = append(scores, &redis.Z{Member: bucket, Score: float64(center)})
+			quotas = append(quotas, bucket, amount)
+			revs = append(revs, bucket, latest.CodingWindowRev)
+			if len(scores) == pageSize {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+	}
+	err = common.RDB.Watch(ctx, func(tx *redis.Tx) error {
 		if current, err := tx.Get(ctx, hold).Result(); err != nil || current != owner {
 			return errors.New("Coding Plan gate hold expired")
 		}
@@ -302,7 +382,11 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 			if err != nil {
 				return err
 			}
-			if card != count || fields != count {
+			versions, err := tx.HLen(ctx, windowShadow[6+w]).Result()
+			if err != nil {
+				return err
+			}
+			if card != count || fields != count || versions != count {
 				return errors.New("Coding Plan window shadow count mismatch")
 			}
 		}
@@ -323,8 +407,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		// 指针交换（RENAME）替代原子重建大键：阻塞只来自释放旧值，不再与成员总数成正比。
 		for w, ms := range g.durations {
 			ttl := time.Duration(2*ms) * time.Millisecond
-			for slot := range 2 {
-				idx := 2*w + slot
+			for _, idx := range []int{2 * w, 2*w + 1, 6 + w} {
 				// UNLINK 让旧值异步释放，交换本身不再随旧成员数阻塞。
 				pipe.Unlink(ctx, keys[idx])
 				if windowCounts[w] > 0 {
@@ -341,55 +424,25 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 				pipe.PExpire(ctx, key, time.Duration(codingPlanConcurrencyLeaseMillis*4)*time.Millisecond)
 			}
 		}
-		if g.sub.CodingGateRecovery {
-			// 仅交换成功时回收旧布局。RPM 独立迁移，不能随窗口一起丢弃。
-			legacy := make([]string, 0, len(keys)+len(leaseKeys))
-			for _, key := range slices.Concat(keys, leaseKeys) {
-				if old := strings.Replace(key, ":v2:", ":v1:", 1); old != key {
-					legacy = append(legacy, old)
-				}
-			}
-			if len(legacy) > 0 {
-				legacyCleanup = true
-				pipe.Unlink(ctx, legacy...)
-			}
+		pipe.Unlink(ctx, keys[8:]...)
+		pipe.Set(ctx, hold+":generation", snapshot.CodingWindowGeneration, 0)
+		pipe.Set(ctx, codingPlanWindowFloorKey(sid), latest.CodingWindowRev, time.Duration(g.durations[1]*2)*time.Millisecond)
+		var legacy []string
+		for _, key := range keys[:6] {
+			legacy = append(legacy, strings.Replace(key, ":v3:", ":v2:", 1), strings.Replace(key, ":v3:", ":v1:", 1))
 		}
+		for _, key := range leaseKeys {
+			legacy = append(legacy, strings.Replace(key, ":v2:", ":v1:", 1))
+		}
+		released := pipe.Unlink(ctx, legacy...)
 		_, err := pipe.Exec(ctx)
+		legacyCleanup = released.Val() > 0
 		return err
-	}, slices.Concat([]string{hold}, windowShadow[:4], leaseShadow)...)
+	}, slices.Concat([]string{hold}, windowShadow[:8], leaseShadow)...)
 	if err != nil {
 		return err
 	}
 	swapped = true
-	for {
-		if err := g.reservations().Where("id > ?", maxID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
-			return err
-		}
-		for i := range rows {
-			r := &rows[i]
-			maxID = r.Id
-			addKeys := append([]string{hold}, keys...)
-			if r.Status == CodingReservationStatusReserved {
-				seatID := 0
-				if g.seats[r.SeatId] > 0 {
-					seatID = r.SeatId
-				}
-				addKeys = append(addKeys, codingPlanConcurrencyKeys(sid, seatID)...)
-			}
-			if err := codingGateCatchUpScript.Run(ctx, common.RDB, addKeys, owner, codingGateMember(r.RequestId), r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
-				return err
-			}
-		}
-		if time.Since(lastRenew) > 5*time.Second {
-			if err := renewCodingPlanGateHold(sid, owner); err != nil {
-				return err
-			}
-			lastRenew = time.Now()
-		}
-		if len(rows) < pageSize {
-			break
-		}
-	}
 	released := max(windowCounts[0], windowCounts[1])
 	for _, count := range leaseCounts {
 		released = max(released, count)
@@ -455,7 +508,7 @@ var codingGateCursor atomic.Int64
 // 与 EffectiveCodingWindowSeconds 一致，只有周期校验粗筛额外放宽一小时。
 func codingGateActiveSubscriptions(db *gorm.DB, now int64) *gorm.DB {
 	const active = `r.status = ? OR (r.status = ? AND r.window_generation = s.coding_window_generation
-		AND r.reserved_at > ? - CASE
+		AND (r.reserved_at - (r.reserved_at % 60) + 30) > ? - CASE
 			WHEN COALESCE(NULLIF(s.coding_window_short_seconds, 0), ?) >= ?
 			 AND COALESCE(NULLIF(s.coding_window_short_seconds, 0), ?) < s.coding_window_long_seconds
 			 AND s.coding_window_long_seconds <= ? THEN s.coding_window_long_seconds

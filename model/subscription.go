@@ -336,13 +336,13 @@ type UserSubscription struct {
 	// 两个滚动窗口的时长（秒）；0 表示默认 5h / 7d。配额列名沿用历史 5h/week，指短窗与长窗两个槽位。
 	CodingWindowShortSeconds int64 `json:"coding_window_short_seconds" gorm:"type:bigint;not null;default:0"`
 	CodingWindowLongSeconds  int64 `json:"coding_window_long_seconds" gorm:"type:bigint;not null;default:0"`
-	// 窗口用量重置次数：total 为已授予（含购买附带与活动赠送），used 为已使用次数。
-	CodingResetTotal       int   `json:"coding_reset_total" gorm:"type:int;not null;default:0"`
-	CodingWindowGeneration int   `json:"coding_window_generation" gorm:"type:int;not null;default:0"`
-	CodingResetUsed        int   `json:"coding_reset_used" gorm:"type:int;not null;default:0"`
-	CodingResetPending     bool  `json:"coding_reset_pending" gorm:"column:coding_reset_pending;not null;default:false"`
-	CodingGateRecovery     bool  `json:"coding_gate_recovery" gorm:"column:coding_gate_recovery;not null;default:false"`
-	CodingLastResetAt      int64 `json:"coding_last_reset_at" gorm:"type:bigint;not null;default:0"`
+	CodingResetTotal         int   `json:"coding_reset_total" gorm:"type:int;not null;default:0"` // 已授予的清窗次数，含购买附带与活动赠送
+	CodingWindowRev          int64 `json:"-" gorm:"column:coding_window_rev;type:bigint;not null;default:0"`
+	CodingWindowGeneration   int   `json:"coding_window_generation" gorm:"type:int;not null;default:0"`
+	CodingResetUsed          int   `json:"coding_reset_used" gorm:"type:int;not null;default:0"`
+	CodingResetPending       bool  `json:"coding_reset_pending" gorm:"column:coding_reset_pending;not null;default:false"`
+	CodingGateRecovery       bool  `json:"coding_gate_recovery" gorm:"column:coding_gate_recovery;not null;default:false"`
+	CodingLastResetAt        int64 `json:"coding_last_reset_at" gorm:"type:bigint;not null;default:0"`
 	// P2 收尾余量预留：P0 不参与任何准入判断。
 	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
 	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`

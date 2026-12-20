@@ -20,7 +20,7 @@ func TestCodingPlanTaskSettlementUpdatesWindowMonthlyAndReservation(t *testing.T
 
 	ctx := common.RDB.Context()
 	windowValue := func(key string) int64 {
-		value, err := common.RDB.HGet(ctx, key, codingGateMember("task-req-1")).Int64()
+		value, err := common.RDB.HGet(ctx, key, bucketForRequest(t, "task-req-1")).Int64()
 		if err == redis.Nil {
 			return 0
 		}
@@ -66,9 +66,9 @@ func TestCodingPlanTaskSettlementUpdatesWindowMonthlyAndReservation(t *testing.T
 	assert.EqualValues(t, 0, sub.AmountUsed)
 	require.NoError(t, DB.Where("request_id = ?", "task-req-1").First(&reservation).Error)
 	assert.EqualValues(t, 0, reservation.SettledQuota)
-	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("task-req-1")).Result()
+	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "task-req-1")).Result()
 	assert.Error(t, err, "窗口占用归零后成员必须移除")
-	_, err = common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), codingGateMember("task-req-1")).Result()
+	_, err = common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), bucketForRequest(t, "task-req-1")).Result()
 	assert.Error(t, err)
 
 	// 普通订阅走任务差额路径，不写 Coding 事件。
@@ -116,9 +116,9 @@ func TestRefundFundingReleasesCodingPlanTaskWindow(t *testing.T) {
 	require.NoError(t, DB.Where("request_id = ?", "task-refund-1").First(&reservation).Error)
 	assert.EqualValues(t, 0, reservation.SettledQuota, "reservation.settled_quota 同步归零")
 	ctx := common.RDB.Context()
-	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), codingGateMember("task-refund-1")).Result()
+	_, err = common.RDB.HGet(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), bucketForRequest(t, "task-refund-1")).Result()
 	assert.Error(t, err, "失败退款必须释放短窗占用")
-	_, err = common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), codingGateMember("task-refund-1")).Result()
+	_, err = common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), bucketForRequest(t, "task-refund-1")).Result()
 	assert.Error(t, err, "失败退款必须释放长窗占用")
 	usage, err := GetCodingPlanGateUsage(fx.sub.Id, 18000, 604800)
 	require.NoError(t, err)

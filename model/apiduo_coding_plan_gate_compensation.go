@@ -13,18 +13,28 @@ import (
 const (
 	gateReleaseAll         = "release_all"
 	gateReleaseConcurrency = "release_concurrency"
-	gateSetWindow          = "set_window"
+	gateSyncWindow         = "sync_window"
+	gateReleaseCredit      = "release_inflight"
+	gateFailedAdmission    = "failed_admission"
+
+	codingBucketSum = "COALESCE(SUM(CASE WHEN status='reserved' AND reserved_quota>0 THEN reserved_quota WHEN status='settled' AND settled_quota>0 THEN settled_quota ELSE 0 END),0)"
 )
 
 type CodingPlanGateCompensation struct {
 	Id                 int64  `gorm:"primaryKey"`
 	EventKey           string `gorm:"type:varchar(160);not null;uniqueIndex"`
-	UserSubscriptionId int    `gorm:"index"`
+	UserSubscriptionId int    `gorm:"index;index:idx_cpgc_sub_rev,priority:1"`
 	SeatId             int
 	RequestId          string `gorm:"type:varchar(128);index"`
 	Kind               string `gorm:"type:varchar(32)"`
-	TargetQuota        int64
-	ResolvedAt         int64 `gorm:"index"`
+	WindowBucket       int64
+	WindowRev          int64 `gorm:"index:idx_cpgc_sub_rev,priority:2"`
+	WindowSum          int64
+	WindowGeneration   int
+	ShortMillis        int64
+	LongMillis         int64
+	CreditMember       string `gorm:"type:varchar(12)"`
+	ResolvedAt         int64  `gorm:"index"`
 	Attempts           int
 	NextRetryAt        int64 `gorm:"index"`
 	ClaimUntil         int64
@@ -34,29 +44,47 @@ type CodingPlanGateCompensation struct {
 }
 
 func EnqueueCodingPlanGateCompensation(tx *gorm.DB, event *CodingPlanGateCompensation) error {
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(event).Error; err != nil {
-		return err
+	if len(event.EventKey) > 160 {
+		event.EventKey = fmt.Sprintf("gate:%x", common.Sha256Raw([]byte(event.EventKey)))
 	}
-	// 同一 requestId 准入失败后可再次成功，退款仍要执行本次释放。
-	if event.Kind == gateReleaseAll {
-		return tx.Model(&CodingPlanGateCompensation{}).Where("event_key = ? AND resolved_at > 0", event.EventKey).Updates(map[string]any{"resolved_at": 0, "seat_id": event.SeatId, "user_subscription_id": event.UserSubscriptionId}).Error
-	}
-	return nil
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(event).Error
 }
 
-// 只在业务事务提交成功后使用这些键，避免持有订阅行锁等待 Redis。
 type codingGateEvents []string
 
-func (keys *codingGateEvents) enqueue(tx *gorm.DB, r *CodingPlanReservation, kind, key string, target int64) error {
-	if len(key) > 160 {
-		key = fmt.Sprintf("gate:%x", common.Sha256Raw([]byte(key)))
-	}
-	event := CodingPlanGateCompensation{EventKey: key, UserSubscriptionId: r.UserSubscriptionId, SeatId: r.SeatId, RequestId: r.RequestId, Kind: kind, TargetQuota: target}
+func (keys *codingGateEvents) enqueue(tx *gorm.DB, event CodingPlanGateCompensation) error {
 	if err := EnqueueCodingPlanGateCompensation(tx, &event); err != nil {
 		return err
 	}
-	*keys = append(*keys, key)
+	*keys = append(*keys, event.EventKey)
 	return nil
+}
+
+func (sub *UserSubscription) bumpWindowRev(tx *gorm.DB) error {
+	sub.CodingWindowRev++
+	return tx.Model(sub).UpdateColumn("coding_window_rev", sub.CodingWindowRev).Error
+}
+
+func (sub *UserSubscription) windowRows(db *gorm.DB) *gorm.DB {
+	return db.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND window_generation = ? AND status IN ?", sub.Id, sub.CodingWindowGeneration, []string{CodingReservationStatusReserved, CodingReservationStatusSettled})
+}
+
+// 订阅锁内、写入 reservation 后取本分钟最新快照。事件自带时长，重放不读取当前账本。
+func (keys *codingGateEvents) syncWindow(tx *gorm.DB, sub *UserSubscription, r *CodingPlanReservation, kind, credit string) error {
+	if err := sub.bumpWindowRev(tx); err != nil {
+		return err
+	}
+	bucket := codingWindowBucket(r.ReservedAt)
+	short, long := sub.CodingWindowSeconds()
+	event := CodingPlanGateCompensation{
+		EventKey: fmt.Sprintf("sync:%s:%d", r.RequestId, sub.CodingWindowRev), Kind: kind, RequestId: r.RequestId, UserSubscriptionId: sub.Id, SeatId: r.SeatId,
+		WindowBucket: bucket, WindowGeneration: sub.CodingWindowGeneration, WindowRev: sub.CodingWindowRev,
+		ShortMillis: short * 1000, LongMillis: long * 1000, CreditMember: credit,
+	}
+	if err := sub.windowRows(tx).Where("reserved_at >= ? AND reserved_at < ?", bucket*60, (bucket+1)*60).Select(codingBucketSum).Scan(&event.WindowSum).Error; err != nil {
+		return err
+	}
+	return keys.enqueue(tx, event)
 }
 
 func (keys codingGateEvents) apply() {
@@ -121,59 +149,38 @@ func (event *CodingPlanGateCompensation) apply() error {
 	}
 	sid, id := event.UserSubscriptionId, event.RequestId
 	switch event.Kind {
-	case gateReleaseAll:
-		// 失败准入重试可能已成功，不能用旧的清理任务释放有效租约。
-		var r CodingPlanReservation
-		if err := DB.Select("id", "status", "seat_id").Where("user_subscription_id = ? AND request_id = ?", sid, id).Limit(1).Find(&r).Error; err != nil {
-			return err
+	case gateSyncWindow, gateReleaseAll:
+		hold := codingPlanGateHoldKey(sid)
+		keys := append(codingPlanWindowAllKeys(sid), hold, codingPlanGateReadyKey(), hold+":generation", codingPlanWindowFloorKey(sid))
+		if event.Kind == gateReleaseAll {
+			keys = append(keys, codingPlanConcurrencyKeys(sid, event.SeatId)...)
 		}
-		if r.Id != 0 && r.Status != CodingReservationStatusRefunded {
-			return nil
-		}
-		if r.Id != 0 {
-			event.SeatId = r.SeatId
-		}
-		return releaseCodingPlanGateState(sid, event.SeatId, id)
+		return codingGateCompensationResult(codingPlanSyncWindowScript.Run(context.Background(), common.RDB, keys,
+			event.WindowBucket, codingWindowCenter(event.WindowBucket), event.WindowRev, event.WindowSum, event.WindowGeneration,
+			event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(id)).Text())
+	case gateReleaseCredit:
+		keys := append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid))
+		return codingGateCompensationResult(codingPlanReleaseInflightScript.Run(context.Background(), common.RDB, keys, event.CreditMember, "").Text())
+	case gateFailedAdmission:
+		// 失败准入可复用请求号，清理与下一次准入也按订阅锁串行。
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var sub UserSubscription
+			if err := lockForUpdate(tx).Select("id").First(&sub, sid).Error; err != nil {
+				return err
+			}
+			var r CodingPlanReservation
+			q := tx.Select("id").Where("user_subscription_id = ? AND request_id = ?", sid, id).Limit(1).Find(&r)
+			if q.Error != nil || q.RowsAffected > 0 {
+				return q.Error
+			}
+			err := releaseCodingPlanGateState(sid, event.SeatId, id)
+			if codingPlanWindowRecoveryRequired(err) {
+				err = errors.Join(err, releaseCodingPlanConcurrency(sid, event.SeatId, id))
+			}
+			return errors.Join(releaseCodingPlanRPM(sid, id), err)
+		})
 	case gateReleaseConcurrency:
 		return releaseCodingPlanConcurrency(sid, event.SeatId, id)
-	case gateSetWindow:
-		var sub UserSubscription
-		if err := DB.Select("id", "coding_window_short_seconds", "coding_window_long_seconds", "coding_window_generation").First(&sub, sid).Error; err != nil {
-			return err
-		}
-		short, long := sub.CodingWindowSeconds()
-		// 旧事件可能在新一轮任务补差之后才重试。只写最新目标，回滚以当前账本为准。
-		var latest CodingPlanGateCompensation
-		if err := DB.Select("id").Where("request_id = ? AND kind = ?", id, gateSetWindow).
-			Where("id > ? OR (id < ? AND claim_until > ?)", event.Id, event.Id, common.GetTimestamp()).
-			Order("id DESC").Limit(1).Find(&latest).Error; err != nil {
-			return err
-		}
-		if latest.Id > event.Id {
-			return nil
-		}
-		if latest.Id != 0 {
-			return errors.New("earlier Coding Plan window adjustment is in progress")
-		}
-		// 较新的已解决补偿可能已清理，重放目标以当前 reservation 为准。
-		var current CodingPlanReservation
-		if err := DB.Select("status", "reserved_quota", "settled_quota", "reserved_at", "window_generation").Where("request_id = ? AND user_subscription_id = ?", id, sid).First(&current).Error; err != nil {
-			return err
-		}
-		switch current.Status {
-		case CodingReservationStatusReserved:
-			event.TargetQuota = current.ReservedQuota
-		case CodingReservationStatusSettled:
-			event.TargetQuota = current.SettledQuota
-		case CodingReservationStatusRefunded:
-			event.TargetQuota = 0
-		default:
-			return nil
-		}
-		return codingGateCompensationResult(codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB,
-			append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), codingGateMember(id), event.TargetQuota, short*1000, long*1000,
-			current.ReservedAt*1000, current.WindowGeneration == sub.CodingWindowGeneration, event.TargetQuota > 0,
-		).Text())
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}

@@ -13,14 +13,15 @@ import (
 	"gorm.io/gorm"
 )
 
-const codingGateBootstrapKey = "coding:v2:gate:bootstrap"
+const codingGateBootstrapKey = "coding:v3:gate:bootstrap"
 
-// v2 就绪键与数据键一同换代。撤销 v1 准入并占住旧引导锁，防止旧节点重新发布 v1 ready。
+// v3 切换不可直接回滚。永久占住 v1/v2 引导锁并撤销旧版准入。
 // 切版前需排空旧进程，两个版本不能同时消费同一主库的补偿和恢复队列。
 var codingGateFenceLegacyScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
-redis.call('SET', KEYS[2], 'v2')
-return redis.call('DEL', KEYS[3])
+redis.call('SET', KEYS[2], 'v3')
+redis.call('SET', KEYS[4], 'v3')
+return redis.call('DEL', KEYS[3], KEYS[5])
 `)
 
 var (
@@ -32,6 +33,20 @@ var (
 var codingGatePublishReadyScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
 return redis.call('SET', KEYS[2], '1')
+`)
+
+// 全库丢失时，已退款或已重置至空的订阅没有活跃行，仍需挡住迟到的旧快照。
+var codingGateRestoreFenceScript = redis.NewScript(`
+if redis.call('GET',KEYS[1])~=ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
+for i=2,#KEYS,2 do
+  local j=(i-2)/2*3+2
+  local current=tonumber(redis.call('GET',KEYS[i]) or '0')
+  if current<=tonumber(ARGV[j]) then
+    redis.call('SET',KEYS[i],ARGV[j])
+    redis.call('SET',KEYS[i+1],ARGV[j+1],'PX',ARGV[j+2])
+  end
+end
+return 'OK'
 `)
 
 // EnsureCodingPlanGateRecoveryState 先持久化受影响的订阅，再开放无状态订阅。
@@ -57,7 +72,7 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 	if n, err := common.RDB.Exists(ctx, ready).Result(); err != nil || n != 0 {
 		return 0, err
 	}
-	if err := codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready"}, owner).Err(); err != nil {
+	if err := codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready", "coding:v2:gate:bootstrap", "coding:v2:gate:ready"}, owner).Err(); err != nil {
 		return 0, err
 	}
 	now, err := common.RDB.Time(ctx).Result()
@@ -80,6 +95,27 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 	})
 	if err != nil {
 		return 0, err
+	}
+	for after := 0; ; {
+		var idle []UserSubscription
+		if err := DB.Select("id", "coding_window_generation", "coding_window_rev", "coding_window_short_seconds", "coding_window_long_seconds").
+			Where("id > ? AND coding_enabled = ? AND coding_gate_recovery = ? AND (coding_window_generation > 0 OR coding_window_rev > 0)", after, true, false).
+			Order("id").Limit(500).Find(&idle).Error; err != nil {
+			return 0, err
+		}
+		if len(idle) == 0 {
+			break
+		}
+		keys, args := []string{codingGateBootstrapKey}, []any{owner}
+		for _, sub := range idle {
+			_, long := sub.CodingWindowSeconds()
+			keys = append(keys, codingPlanGateHoldKey(sub.Id)+":generation", codingPlanWindowFloorKey(sub.Id))
+			args = append(args, sub.CodingWindowGeneration, sub.CodingWindowRev, long*2000)
+			after = sub.Id
+		}
+		if err := codingGateRestoreFenceScript.Run(ctx, common.RDB, keys, args...).Err(); err != nil {
+			return 0, err
+		}
 	}
 	common.SysLog(common.LogText("Coding Plan gate recovery marked %d subscriptions", len(ids)))
 	err = codingGatePublishReadyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, ready}, owner).Err()

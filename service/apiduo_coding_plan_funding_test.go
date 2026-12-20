@@ -445,7 +445,7 @@ func TestCodingPlanFundingRefundReleasesGateState(t *testing.T) {
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-refund-1").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusRefunded, reservation.Status)
 
-	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v2:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
+	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v3:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, window)
 	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
@@ -1284,7 +1284,17 @@ func failCodingSettlementOnce(t *testing.T, stage string) error {
 	failure := errors.New("injected " + stage)
 	const hook = "fail_coding_settlement_once"
 	fired := false
-	if stage == "event" || stage == "enqueue" {
+	if stage == "lost commit" {
+		require.NoError(t, db.Callback().Create().After("gorm:create").Register(hook, func(tx *gorm.DB) {
+			// The final lease release follows the durable bucket snapshot in the same transaction.
+			if event, ok := tx.Statement.Dest.(*model.CodingPlanGateCompensation); ok && event.Kind == "release_concurrency" && !fired {
+				fired = true
+				require.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit())
+				tx.AddError(failure)
+			}
+		}))
+		t.Cleanup(func() { assert.NoError(t, db.Callback().Create().Remove(hook)) })
+	} else if stage == "event" || stage == "enqueue" {
 		require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
 			_, event := tx.Statement.Dest.(*model.CodingPlanUsageEvent)
 			_, enqueue := tx.Statement.Dest.(*model.CodingPlanGateCompensation)
@@ -1300,15 +1310,11 @@ func failCodingSettlementOnce(t *testing.T, stage string) error {
 			_, projection := tx.Statement.Model.(*model.CodingPlanSeatUsage)
 			_, intent := tx.Statement.Model.(*model.CodingPlanReservation)
 			match := stage == "projection" && projection || stage == "intent" && intent ||
-				(stage == "balance" || stage == "lost commit") && balance
+				stage == "balance" && balance
 			if fired || !match {
 				return
 			}
 			fired = true
-			if stage == "lost commit" {
-				// The last statement is durable, but the caller sees a transport failure.
-				require.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit())
-			}
 			tx.AddError(failure)
 		}))
 		t.Cleanup(func() { assert.NoError(t, db.Callback().Update().Remove(hook)) })

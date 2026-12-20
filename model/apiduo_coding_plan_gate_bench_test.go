@@ -5,6 +5,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"runtime"
@@ -35,17 +36,17 @@ func benchEnvInt(key string, fallback int) int {
 	return fallback
 }
 
-func benchDurationStats(samples []time.Duration) (p50, p95, max time.Duration) {
+func benchDurationStats(samples []time.Duration) (p50, p95, p99 time.Duration) {
 	if len(samples) == 0 {
 		return 0, 0, 0
 	}
 	sorted := append([]time.Duration(nil), samples...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	pick := func(p float64) time.Duration {
-		idx := int(float64(len(sorted)-1) * p)
+		idx := int(math.Ceil(float64(len(sorted))*p)) - 1
 		return sorted[idx]
 	}
-	return pick(0.5), pick(0.95), sorted[len(sorted)-1]
+	return pick(0.5), pick(0.95), pick(0.99)
 }
 
 func benchHeapPeak(interval time.Duration) func() (peakAlloc, peakSys uint64) {
@@ -232,7 +233,7 @@ func benchGateRebuild(t *testing.T, sid int, phase string) benchRedisMemory {
 	require.NoError(t, err)
 	require.NoError(t, sampleErr)
 	require.Equal(t, time.Duration(-2), client.PTTL(ctx, codingPlanGateHoldKey(sid)).Val())
-	t.Logf("BENCH M2 phase=%s duration=%s peak_used=%d peak_rss=%d server_used_memory_peak=%d heap_before=%d peak_heapalloc=%d heap_sys_peak=%d heap_after=%d total_alloc_delta=%d ping_max=%s ping_n=%d", phase, duration, max(peak.used, after.used), max(peak.rss, after.rss), after.highWater, msBefore.HeapAlloc, alloc, sys, msAfter.HeapAlloc, msAfter.TotalAlloc-msBefore.TotalAlloc, pingMax, pings)
+	t.Logf("BENCH M2 phase=%s duration=%s peak_used=%d peak_rss=%d server_used_memory_peak=%d heap_before=%d peak_heapalloc=%d heap_sys_peak=%d heap_after=%d total_alloc_delta=%d ping_max=%s ping_n=%d", phase, duration, max(peak.used, after.used), max(peak.rss, after.rss), after.highWater, msBefore.HeapAlloc, max(alloc, msBefore.HeapAlloc, msAfter.HeapAlloc), max(sys, msBefore.HeapSys, msAfter.HeapSys), msAfter.HeapAlloc, msAfter.TotalAlloc-msBefore.TotalAlloc, pingMax, pings)
 	return benchMemorySnapshot(t, phase+"_300ms")
 }
 
@@ -252,7 +253,7 @@ func benchResetGateScenario(t *testing.T, db *gorm.DB, sid int) {
 		Updates(map[string]any{"amount_used": 0, "amount_total": int64(1) << 45}).Error)
 }
 
-// seedBenchReservations 按 60 RPM 的规模铺满两窗，边界预留 120 秒，避免造数和测量耗时改变有效行数。
+// seedBenchReservations 按 60 RPM 的规模铺满两窗，全量时每秒一行，其他规模保留两分钟的测量余量。
 func seedBenchReservations(t *testing.T, sub UserSubscription, n int) time.Duration {
 	t.Helper()
 	now := common.GetTimestamp()
@@ -266,6 +267,9 @@ func seedBenchReservations(t *testing.T, sub UserSubscription, n int) time.Durat
 		reservedAt := now - long + 120 + int64(i)*(long-short-120)/longOnly
 		if int64(i) >= longOnly {
 			reservedAt = now - short + 120 + (int64(i)-longOnly)*(short-120)/shortN
+		}
+		if n == 604800 {
+			reservedAt = (now+30)/60*60 - long + int64(i)
 		}
 		rows = append(rows, CodingPlanReservation{
 			RequestId:          fmt.Sprintf("bench-%016d-%016d", sub.Id, i),
@@ -287,6 +291,20 @@ func seedBenchReservations(t *testing.T, sub UserSubscription, n int) time.Durat
 	if len(rows) > 0 {
 		require.NoError(t, DB.CreateInBatches(rows, len(rows)).Error)
 	}
+	if n == 604800 {
+		// 将造数期间已滚出的整分钟移到末尾，保留每分钟恰好 60 条。跨界前留出测量时间。
+		clock, err := common.RDB.Time(t.Context()).Result()
+		require.NoError(t, err)
+		if remain := 60 - (clock.Unix()+30)%60; remain < 20 {
+			time.Sleep(time.Duration(remain+1) * time.Second)
+			clock, err = common.RDB.Time(t.Context()).Result()
+			require.NoError(t, err)
+		}
+		from := codingWindowFirstSecond(clock.UnixMilli() - long*1000)
+		require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND reserved_at < ?", sub.Id, from).
+			Updates(map[string]any{"reserved_at": gorm.Expr("reserved_at + ?", long), "settled_at": gorm.Expr("settled_at + ?", long)}).Error)
+	}
+	require.NoError(t, DB.Model(&sub).UpdateColumn("coding_window_rev", int64(n)*2).Error)
 	return time.Since(start)
 }
 
@@ -368,17 +386,24 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 		t.Logf("BENCH M1 key=%s bytes=%d encoding=%s ttl=%s", key, usage, encoding, ttl)
 	}
 	short, long := sub.CodingWindowSeconds()
+	var bucketCount [2]int64
 	for w, count := range []int64{int64(n) * short / long, int64(n)} {
-		require.Equal(t, count, client.ZCard(ctx, keys[2*w]).Val())
-		require.Equal(t, count, client.HLen(ctx, keys[2*w+1]).Val())
+		duration := []int64{short, long}[w]
+		require.NoError(t, sub.windowRows(DB).Where("reserved_at >= ?", codingWindowFirstSecond(codingAdmissionRedisNowMs(t)-duration*1000)).Select("COUNT(DISTINCT ("+codingBucketStartSQL+"))").Scan(&bucketCount[w]).Error)
+		if n == 604800 {
+			require.Equal(t, []int64{300, 10080}[w], bucketCount[w])
+		}
+		require.Equal(t, bucketCount[w], client.HLen(ctx, keys[6+w]).Val())
+		require.Equal(t, bucketCount[w], client.ZCard(ctx, keys[2*w]).Val())
+		require.Equal(t, bucketCount[w], client.HLen(ctx, keys[2*w+1]).Val())
 		require.Equal(t, strconv.FormatInt(count*5, 10), client.Get(ctx, keys[4+w]).Val())
 	}
 	t.Logf("BENCH M1 rows=%d first_delta=%d overwrite_delta=%d window_bytes=%d short_card=%d long_card=%d short_used=%s long_used=%s", n, first.used-before.used, after.used-before.used, windowMem, client.ZCard(ctx, keys[0]).Val(), client.ZCard(ctx, keys[2]).Val(), client.Get(ctx, keys[4]).Val(), client.Get(ctx, keys[5]).Val())
 
 	if n == 604800 {
-		// Redis 7 默认分配器下，39 字符成员的六键基线为 149 MB。
-		require.Less(t, windowMem, int64(120_000_000))
-		require.Less(t, after.used-before.used, int64(120_000_000))
+		// Redis 7 默认分配器下，v2 短成员基线增量为 109.32 MB。
+		require.Less(t, windowMem, int64(10_000_000))
+		require.Less(t, after.used-before.used, int64(10_000_000))
 	}
 	// ---------- 快检耗时 ----------
 	fastStart := time.Now()
@@ -417,14 +442,15 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 		}
 	}
 	deepWall := time.Since(deepStart)
-	p50, p95, pmax := benchDurationStats(tickDurations)
-	t.Logf("BENCH M4 deep rows=%d ticks=%d wall=%s tick_p50=%s tick_p95=%s tick_max=%s total_rows=%d total_commands=%d peak_pipeline=%d max_batches_per_tick=%d timed_out=%d result=%s rows_checked=%d",
-		n, completedTicks, deepWall, p50, p95, pmax, totalRows, totalCommands, maxPipeline, maxBatches, timedOut, check.LastResult, check.RowsChecked)
+	p50, p95, p99 := benchDurationStats(tickDurations)
+	t.Logf("BENCH M4 deep rows=%d ticks=%d wall=%s tick_p50=%s tick_p95=%s tick_p99=%s tick_times=%v total_rows=%d total_commands=%d peak_pipeline=%d max_batches_per_tick=%d timed_out=%d result=%s rows_checked=%d",
+		n, completedTicks, deepWall, p50, p95, p99, tickDurations, totalRows, totalCommands, maxPipeline, maxBatches, timedOut, check.LastResult, check.RowsChecked)
 
 	require.Equal(t, "clean", check.LastResult)
-	require.Equal(t, n, totalRows)
+	require.EqualValues(t, bucketCount[1], totalRows)
+	require.LessOrEqual(t, maxPipeline, codingGatePipelineLimit)
 
-	// ---------- M3 准入热路径（60万成员之上） ----------
+	// ---------- M3 准入热路径（60万行之上） ----------
 	preLatencies, settleLatencies := make([]time.Duration, 0, 50), make([]time.Duration, 0, 50)
 	callsBefore := benchRedisCommandCalls(ctx, client)
 	for i := range cap(preLatencies) {
@@ -438,14 +464,14 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 		settleLatencies = append(settleLatencies, time.Since(reqDone))
 	}
 	callsAfter := benchRedisCommandCalls(ctx, client)
-	preP50, preP95, preMax := benchDurationStats(preLatencies)
-	setP50, setP95, setMax := benchDurationStats(settleLatencies)
-	t.Logf("BENCH M3 hot rows=%d samples=%d pre_p50=%s pre_p95=%s pre_max=%s settle_p50=%s settle_p95=%s settle_max=%s redis_calls_per_request=%.1f",
-		n, len(preLatencies), preP50, preP95, preMax, setP50, setP95, setMax, float64(callsAfter-callsBefore)/float64(len(preLatencies)*2))
+	preP50, preP95, preP99 := benchDurationStats(preLatencies)
+	setP50, setP95, setP99 := benchDurationStats(settleLatencies)
+	t.Logf("BENCH M3 hot rows=%d samples=%d pre_p50=%s pre_p95=%s pre_p99=%s settle_p50=%s settle_p95=%s settle_p99=%s redis_calls_per_phase=%.1f redis_calls_per_request=%.1f",
+		n, len(preLatencies), preP50, preP95, preP99, setP50, setP95, setP99, float64(callsAfter-callsBefore)/float64(len(preLatencies)*2), float64(callsAfter-callsBefore)/float64(len(preLatencies)))
 
 	// ---------- 过期残留场景（仅在最大规模下执行） ----------
 	if n >= 100000 {
-		runCodingGateResidueScenario(t, sub, n)
+		runCodingGateResidueScenario(t, sub, 10080)
 	}
 }
 
@@ -453,18 +479,19 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 // 主库已没有当前有效的窗口成员。
 func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 	ctx, client := context.Background(), common.RDB
-	require.NoError(t, DB.Exec("DELETE FROM coding_it_coding_plan_reservations").Error)
+	require.NoError(t, DB.Model(&sub).UpdateColumn("coding_window_generation", sub.CodingWindowGeneration+1).Error)
 	require.NoError(t, DB.Exec("DELETE FROM coding_it_coding_plan_gate_checks").Error)
 	require.NoError(t, DB.Exec("DELETE FROM coding_it_coding_plan_gate_compensations").Error)
 	require.NoError(t, DB.Exec("DELETE FROM coding_it_subscription_pre_consume_records").Error)
 	require.NoError(t, client.FlushDB(ctx).Err())
 	require.NoError(t, client.Set(ctx, codingPlanGateReadyKey(), "1", 0).Err())
+	require.NoError(t, client.Set(ctx, codingPlanGateHoldKey(sub.Id)+":generation", sub.CodingWindowGeneration, 0).Err())
 	codingGateCursor.Store(0)
 	codingGateFastCursor.Store(0)
 
 	nowMs, err := client.Time(ctx).Result()
 	require.NoError(t, err)
-	expiredScore := float64(nowMs.UnixMilli() - (codingplanLongWindowForBench+3600)*1000)
+	expiredBucket := codingWindowBucket(nowMs.Unix() - codingplanLongWindowForBench - 3600)
 	longZ, longH, longUsed := codingPlanWindowLongZSetKey(sub.Id), codingPlanWindowLongQuotaKey(sub.Id), codingPlanWindowLongUsedKey(sub.Id)
 	seedStart := time.Now()
 	const chunk = 500
@@ -474,12 +501,14 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 		zs := make([]*redis.Z, 0, end-start)
 		fields := make([]any, 0, (end-start)*2)
 		for i := start; i < end; i++ {
-			member := codingGateMember(fmt.Sprintf("residue-%014d-%016d", sub.Id, i))
-			zs = append(zs, &redis.Z{Score: expiredScore, Member: member})
+			bucket := expiredBucket - int64(i)
+			member := strconv.FormatInt(bucket, 10)
+			zs = append(zs, &redis.Z{Score: float64(codingWindowCenter(bucket)), Member: member})
 			fields = append(fields, member, "5")
 		}
 		pipe.ZAdd(ctx, longZ, zs...)
 		pipe.HSet(ctx, longH, fields...)
+		pipe.HSet(ctx, codingPlanWindowLongRevKey(sub.Id), fields...)
 		if _, err := pipe.Exec(ctx); err != nil {
 			require.NoError(t, err)
 		}
@@ -487,9 +516,15 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 	require.NoError(t, client.Set(ctx, longUsed, int64(n)*5, 0).Err())
 	require.NoError(t, client.PExpire(ctx, longZ, 24*time.Hour).Err())
 	require.NoError(t, client.PExpire(ctx, longH, 24*time.Hour).Err())
+	require.NoError(t, client.PExpire(ctx, codingPlanWindowLongRevKey(sub.Id), 24*time.Hour).Err())
 	require.NoError(t, client.PExpire(ctx, longUsed, 24*time.Hour).Err())
 	t.Logf("BENCH residue seed rows=%d duration=%s long_card=%d long_hlen=%d", n, time.Since(seedStart), client.ZCard(ctx, longZ).Val(), client.HLen(ctx, longH).Val())
 
+	idle := time.Now()
+	usage, err := GetCodingPlanGateUsage(sub.Id, 0, 0)
+	require.NoError(t, err)
+	require.Zero(t, usage.WindowWeekUsed)
+	t.Logf("BENCH residue idle_read=%s used=%d", time.Since(idle), usage.WindowWeekUsed)
 	// 维护 prune 单次脚本耗时（当前 maintenanceLimit = codingGatePruneBatch）。
 	owner, err := holdCodingPlanGate(sub.Id)
 	require.NoError(t, err)
@@ -514,6 +549,7 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 	require.EqualValues(t, 1, client.ZCard(ctx, longZ).Val())
 	require.EqualValues(t, 1, client.HLen(ctx, longH).Val())
 	require.Equal(t, "5", client.Get(ctx, longUsed).Val())
+	require.EqualValues(t, 1, client.HLen(ctx, codingPlanWindowLongRevKey(sub.Id)).Val())
 	require.NoError(t, SettleCodingPlanReservation(req.RequestId, 0))
 }
 
@@ -532,8 +568,6 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 	benchResetGateScenario(t, db, sub.Id)
 	_ = seedBenchReservations(t, sub, n)
 	require.NoError(t, RebuildCodingPlanGateState(sub.Id))
-	client := common.RDB
-
 	var indexes []map[string]any
 	require.NoError(t, DB.Raw("SHOW INDEX FROM coding_it_coding_plan_reservations").Scan(&indexes).Error)
 	idxSummary := map[string][]string{}
@@ -560,14 +594,9 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 	fwReason, err := (&codingGateVerifier{CodingPlanGateReconcileStats: &CodingPlanGateReconcileStats{}}).checkFastWindows(ctx, &g, 0)
 	t.Logf("BENCH explain checkFastWindows reason=%q err=%v duration=%s", fwReason, err, time.Since(start))
 
-	for _, cursor := range []int{0, n / 2, n - 600} {
-		start = time.Now()
-		var rows []CodingPlanReservation
-		require.NoError(t, g.reservations().Where("id > ? AND id <= ?", cursor, n+10).Order("id").Limit(500).Find(&rows).Error)
-		t.Logf("BENCH explain deep_batch cursor=%d rows=%d duration=%s", cursor, len(rows), time.Since(start))
-	}
-
-	cutoff := common.GetTimestamp() - 18000
+	first, last, err := g.bucketRange(ctx)
+	require.NoError(t, err)
+	cutoff := codingWindowFirstSecond(g.now-g.durations[0]) - 1
 	plan := func(label, sql string, args ...any) {
 		var out []map[string]any
 		require.NoError(t, DB.Raw("EXPLAIN "+sql, args...).Scan(&out).Error)
@@ -575,8 +604,8 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 		t.Logf("BENCH explain plan %s: %s", label, string(b))
 	}
 	plan("deep_batch",
-		"SELECT id, request_id, seat_id, status, window_generation, reserved_at, reserved_quota, settled_quota FROM coding_it_coding_plan_reservations WHERE user_subscription_id = ? AND (status = 'reserved' OR (status = 'settled' AND reserved_at > ? AND window_generation = 0)) AND id > ? AND id <= ? ORDER BY id LIMIT 500",
-		sub.Id, cutoff, n/2, n+10)
+		"SELECT "+codingBucketStartSQL+" AS start, "+codingBucketSum+" AS amount FROM coding_it_coding_plan_reservations WHERE user_subscription_id = ? AND window_generation = 0 AND status IN ('reserved','settled') AND reserved_at >= ? AND reserved_at < ? GROUP BY "+codingBucketStartSQL+" HAVING "+codingBucketSum+" > 0 ORDER BY start",
+		sub.Id, first*60, (first+500)*60)
 	plan("fast_window_settled",
 		"SELECT reserved_at FROM coding_it_coding_plan_reservations WHERE user_subscription_id = ? AND status = 'settled' AND window_generation = 0 AND reserved_at > ? AND settled_quota > 0 LIMIT 1",
 		sub.Id, cutoff)
@@ -587,17 +616,11 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 
 	// 重建时间构成：仅 DB 分页读取（无 Redis 写入）与完整重建对比
 	start = time.Now()
-	var maxID int
 	var total int
-	for {
-		var rows []CodingPlanReservation
-		require.NoError(t, g.reservations().Where("id > ?", maxID).Order("id").Limit(500).Find(&rows).Error)
-		if len(rows) == 0 {
-			break
-		}
-		maxID = rows[len(rows)-1].Id
+	for cursor := first; cursor <= last; cursor += 500 {
+		rows, err := g.buckets(ctx, cursor*60, (cursor+500)*60)
+		require.NoError(t, err)
 		total += len(rows)
 	}
-	t.Logf("BENCH explain rebuild_db_scan rows=%d duration=%s", total, time.Since(start))
-	_ = client
+	t.Logf("BENCH explain rebuild_db_scan buckets=%d duration=%s", total, time.Since(start))
 }

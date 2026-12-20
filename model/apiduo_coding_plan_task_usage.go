@@ -3,7 +3,7 @@ package model
 import (
 	"context"
 	"errors"
-	"fmt"
+
 	"math"
 	"strings"
 
@@ -138,7 +138,7 @@ func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind st
 	if r.Id == 0 || delta == 0 {
 		return nil
 	}
-	return events.enqueue(tx, &r, gateSetWindow, fmt.Sprintf("task_window:%s:%d", requestID, r.Revision), r.SettledQuota)
+	return events.syncWindow(tx, sub, &r, gateSyncWindow, "")
 }
 
 // SettleQuota uses the durable task row as the idempotency boundary, also against a concurrent refund.
