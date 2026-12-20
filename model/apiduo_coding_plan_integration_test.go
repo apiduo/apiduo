@@ -62,7 +62,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	t.Cleanup(func() {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
-			&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
+			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
 			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
@@ -106,13 +106,14 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&SubscriptionPreConsumeRecord{},
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
-		&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
+		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
 		&ApiduoInvitePurchaseClaim{},
 		&ApiduoInviteReward{},
 	))
+	require.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "execution_state"))
 }
 
 func codingPlanMatrixPlan(title string, maxPurchase int) *SubscriptionPlan {
@@ -613,6 +614,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			assert.True(t, db.Migrator().HasIndex(&Task{}, "idx_tasks_pending_id"))
 			assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, "coding_reset_limit"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "window_generation"))
+			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "execution_state"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "settlement_pending"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "settlement_delta"))
 			assert.True(t, db.Migrator().HasIndex(&CodingPlanReservation{}, "idx_cpr_pending_id"))
@@ -718,6 +720,14 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			var loaded CodingPlanReservation
 			require.NoError(t, db.Where("request_id = ?", "migration-reservation-request").First(&loaded).Error)
 			assert.EqualValues(t, 10, loaded.ReservedQuota)
+			assert.Empty(t, loaded.ExecutionState)
+			require.NoError(t, db.Model(&loaded).Update("updated_at", 1).Error)
+			n, err := SweepStaleCodingPlanReservations(0, 1)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			require.NoError(t, db.First(&loaded, loaded.Id).Error)
+			assert.Equal(t, codingExecutionUncertain, loaded.ExecutionState)
+			assert.Equal(t, CodingReservationStatusReserved, loaded.Status)
 			// 有余额却没有事件时迁移不再代写 opening_balance：差异必须对账可见。
 			require.NoError(t, db.Model(sub).Update("amount_used", 10).Error)
 			for range 2 {

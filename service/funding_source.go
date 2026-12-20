@@ -4,6 +4,9 @@ import (
 	"errors"
 	"time"
 
+	// APIDUO:coding-plan-admission:BEGIN
+	"github.com/QuantumNous/new-api/common"
+	// APIDUO:coding-plan-admission:END
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -95,6 +98,8 @@ type SubscriptionFunding struct {
 	codingSeatId        int
 	codingSeatLease     bool
 	heartbeatStop       func()
+	settlementStarted   bool
+	stopSettlementRetry func()
 	/* APIDUO:coding-plan-admission:END */
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
 	AmountTotal     int64
@@ -127,6 +132,13 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 		s.codingSeatId = res.CodingSeatId
 		s.codingSeatLease = res.CodingSeatConcurrencyLease
 		s.preConsumed = res.PreConsumed
+		if err := model.BeginCodingPlanExecution(s.requestId); err != nil {
+			// 尚未发送上游，立即回退本次准入，避免预扣与信用占用到孤儿回收。
+			if refundErr := model.RefundCodingPlanSubscription(s.requestId); refundErr != nil {
+				common.SysLog(common.LogText("Coding Plan execution marker rollback failed for request %s: %s", s.requestId, refundErr.Error()))
+			}
+			return err
+		}
 		s.startCodingPlanReservationHeartbeat()
 		s.AmountTotal = res.AmountTotal
 		s.AmountUsedAfter = res.AmountUsedAfter

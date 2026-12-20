@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -206,9 +208,7 @@ func TestCodingPlanFundingCompensatesReservationRefundedBeforeSettle(t *testing.
 	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
-	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
-	_, err := model.SweepStaleCodingPlanReservations(0, 0)
-	require.NoError(t, err)
+	require.NoError(t, session.funding.Refund())
 	require.NoError(t, session.Settle(15))
 	var reloaded model.UserSubscription
 	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
@@ -229,9 +229,7 @@ func TestCodingPlanFundingCompensatesRefundedReservationOnZeroDelta(t *testing.T
 	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
-	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
-	_, err := model.SweepStaleCodingPlanReservations(0, 0)
-	require.NoError(t, err)
+	require.NoError(t, session.funding.Refund())
 	require.NoError(t, session.Settle(10))
 	var reloaded model.UserSubscription
 	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
@@ -295,11 +293,9 @@ func TestCodingPlanFundingCompensatesRefundedReservationWithNegativeDelta(t *tes
 	session, apiErr := NewBillingSession(ctx, relayInfo, 10)
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
-	require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", relayInfo.RequestId).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
-	_, err := model.SweepStaleCodingPlanReservations(0, 0)
-	require.NoError(t, err)
+	require.NoError(t, session.funding.Refund())
 
-	// 预扣 10，实际用量 5：delta = -5；reaper 已回冲 10。
+	// 预扣 10，实际用量 5：delta = -5；失败清理已回冲 10。
 	require.NoError(t, session.Settle(5))
 	var reloaded model.UserSubscription
 	require.NoError(t, model.DB.First(&reloaded, sub.Id).Error)
@@ -510,6 +506,7 @@ func TestCodingPlanFundingSettleWithoutDeltaRetriesAfterFinalizeFailure(t *testi
 	originalDB := model.DB
 	model.DB = badDB
 	err = session.Settle(10)
+	session.funding.(*SubscriptionFunding).stopSettlementRetry()
 	model.DB = originalDB
 	require.Error(t, err, "结算清理失败必须返回错误")
 	assert.False(t, session.settled)
@@ -850,6 +847,130 @@ func TestCodingPlanFundingTeamAttribution(t *testing.T) {
 			assert.Zero(t, refund.CodingTokenId)
 		})
 	}
+}
+
+func TestCodingPlanSeatBudgetReserve(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.CodingPlanToken{}))
+	require.NoError(t, db.Model(sub).Update("coding_team_seats", 2).Error)
+	seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Kind: "project", Status: model.CodingSeatActive, BudgetMode: model.CodingSeatBudgetEnforced, BudgetQuota: 30}
+	require.NoError(t, db.Create(&seat).Error)
+	require.NoError(t, db.Create(&model.CodingPlanToken{Id: 7, UserId: user.Id, UserSubscriptionId: sub.Id, SeatId: seat.Id, Status: "active"}).Error)
+	c := codingFundingMatrixContext(sub)
+	info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "budget", TokenUnlimited: true, ForcePreConsume: true}
+	info.PriceData.FreeModel = true
+	require.Nil(t, PreConsumeBilling(c, 0, info))
+	info.PriceData.FreeModel = false
+	require.Nil(t, PreConsumeBilling(c, 10, info))
+	var apiErr *types.NewAPIError
+	require.ErrorAs(t, info.Billing.Reserve(40), &apiErr)
+	assert.Equal(t, 403, apiErr.StatusCode)
+	assert.Equal(t, types.ErrorCode(codingplan.CodeSeatBudgetExhausted), apiErr.GetErrorCode())
+	info.PriceData.UsePrice = true
+	info.PriceData.ModelPrice = 20 / common.QuotaPerUnit
+	info.PriceData.GroupRatioInfo.GroupRatio = 1
+	imageErr := PrepareImageBillingForRequest(c, info, 2)
+	require.NotNil(t, imageErr)
+	assert.Equal(t, http.StatusForbidden, imageErr.StatusCode)
+	assert.Equal(t, types.ErrorCode(codingplan.CodeSeatBudgetExhausted), imageErr.GetErrorCode())
+	taskErr := TaskErrorFromAPIError(PreConsumeBilling(c, 40, info))
+	require.NotNil(t, taskErr)
+	assert.Equal(t, 403, taskErr.StatusCode)
+	assert.Equal(t, codingplan.CodeSeatBudgetExhausted, taskErr.Code)
+	assert.Equal(t, 10, info.Billing.GetPreConsumedQuota())
+	require.NoError(t, info.Billing.Reserve(20))
+	require.NoError(t, info.Billing.Settle(45))
+	require.NoError(t, db.First(sub, sub.Id).Error)
+	assert.EqualValues(t, 45, sub.AmountUsed)
+	require.NoError(t, model.ReconcileCodingPlanLedger(sub.Id))
+}
+
+func TestCodingPlanViolationFeeExemption(t *testing.T) {
+	settings := model_setting.GetGrokSettings()
+	old := *settings
+	t.Cleanup(func() { *settings = old })
+	settings.ViolationDeductionEnabled = true
+	settings.ViolationDeductionAmount = 10 / common.QuotaPerUnit
+	apiErr := NormalizeViolationFeeError(types.NewErrorWithStatusCode(errors.New(CSAMViolationMarker), types.ErrorCodeDoRequestFailed, 400))
+	require.Equal(t, types.ErrorCodeViolationFeeGrokCSAM, apiErr.GetErrorCode())
+	require.True(t, types.IsSkipRetryError(apiErr))
+	for _, scope := range []string{"personal", "team"} {
+		t.Run(scope, func(t *testing.T) {
+			user, sub := setupCodingPlanFundingTest(t)
+			db := model.DB
+			oldLog, enabled := model.LOG_DB, common.LogConsumeEnabled
+			model.LOG_DB, common.LogConsumeEnabled = db, true
+			t.Cleanup(func() { model.LOG_DB, common.LogConsumeEnabled = oldLog, enabled })
+			require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Log{}, &model.CodingPlanToken{}))
+			seedChannel(t, 1)
+			c := codingFundingMatrixContext(sub)
+			if scope == "team" {
+				require.NoError(t, db.Model(sub).Update("coding_team_seats", 2).Error)
+				seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Kind: "project", Status: model.CodingSeatActive, BudgetMode: model.CodingSeatBudgetEnforced, BudgetQuota: 50}
+				require.NoError(t, db.Create(&seat).Error)
+				require.NoError(t, db.Create(&model.CodingPlanToken{Id: 7, UserId: user.Id, UserSubscriptionId: sub.Id, SeatId: seat.Id, Status: "active"}).Error)
+				c.Set(model.CodingPlanDelegatedKeyContextKey, true)
+			}
+			info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: scope, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 1}, TokenUnlimited: true, StartTime: time.Now()}
+			info.PriceData.GroupRatioInfo.GroupRatio = 1
+			require.Nil(t, PreConsumeBilling(c, 20, info))
+			before, err := model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			assert.False(t, ChargeViolationFeeIfNeeded(c, info, apiErr))
+			after, err := model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			require.NoError(t, info.Billing.(*BillingSession).funding.Refund())
+			assert.False(t, ChargeViolationFeeIfNeeded(c, info, apiErr))
+			after, err = model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			assert.True(t, after.Ok)
+			assert.Zero(t, after.AmountUsed)
+			assert.EqualValues(t, 2, after.EventCount)
+			require.Len(t, after.Seats, 1)
+			assert.Zero(t, after.Seats[0].ProjectionReserved)
+			assert.Zero(t, after.Seats[0].ProjectionSettled)
+			var events []string
+			require.NoError(t, db.Model(&model.CodingPlanUsageEvent{}).Order("id").Pluck("event_type", &events).Error)
+			assert.Equal(t, []string{"reserve", "refund"}, events)
+			assert.Zero(t, countLogs(t))
+			var stored model.User
+			require.NoError(t, db.First(&stored, user.Id).Error)
+			assert.Equal(t, user.Quota, stored.Quota)
+			assert.Zero(t, stored.UsedQuota)
+		})
+	}
+}
+
+func TestViolationFeeWalletAndDisabled(t *testing.T) {
+	truncate(t)
+	seedUser(t, 1, 1000000)
+	seedChannel(t, 1)
+	seedToken(t, 1, 1, "sk-change-me", 1000000)
+	settings := model_setting.GetGrokSettings()
+	old := *settings
+	t.Cleanup(func() { *settings = old })
+	settings.ViolationDeductionAmount = 10 / common.QuotaPerUnit
+	c := codingPlanFundingContext()
+	info := &relaycommon.RelayInfo{UserId: 1, UserQuota: 1000000, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 1}, TokenId: 1, TokenKey: "sk-change-me", BillingSource: BillingSourceWallet, StartTime: time.Now()}
+	info.PriceData.GroupRatioInfo.GroupRatio = 1
+	apiErr := NormalizeViolationFeeError(types.NewErrorWithStatusCode(errors.New(CSAMViolationMarker), types.ErrorCodeDoRequestFailed, 400))
+	settings.ViolationDeductionEnabled = false
+	assert.False(t, ChargeViolationFeeIfNeeded(c, info, apiErr))
+	assert.Zero(t, countLogs(t))
+	settings.ViolationDeductionEnabled = true
+	require.True(t, ChargeViolationFeeIfNeeded(c, info, apiErr))
+	var user model.User
+	require.NoError(t, model.DB.First(&user, 1).Error)
+	assert.Equal(t, 999990, user.Quota)
+	assert.EqualValues(t, 10, user.UsedQuota)
+	require.EqualValues(t, 1, countLogs(t))
+	var log model.Log
+	require.NoError(t, model.LOG_DB.First(&log).Error)
+	assert.Equal(t, model.LogTypeConsume, log.Type)
+	assert.Equal(t, 10, log.Quota)
+	assert.Contains(t, log.Other, "violation_fee")
 }
 
 func TestCodingPlanExtraRefundOnce(t *testing.T) {
@@ -1364,6 +1485,113 @@ func TestCodingPlanSettlementRecovery(t *testing.T) {
 	}
 }
 
+func TestCodingPlanExecutionMarkerFailurePreventsDispatch(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	db := model.DB
+	require.NoError(t, db.Exec("CREATE TRIGGER fail_execution BEFORE UPDATE OF execution_state ON coding_plan_reservations WHEN NEW.execution_state = 'executing' BEGIN SELECT RAISE(ABORT,'execution unavailable'); END").Error)
+	info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "not-sent", TokenUnlimited: true}
+	apiErr := PreConsumeBilling(codingFundingMatrixContext(sub), 10, info)
+	require.NotNil(t, apiErr)
+	assert.Nil(t, info.Billing)
+	// 执行标记失败时请求未发送，准入已提交但必须立即回退，不能等孤儿回收。
+	var r model.CodingPlanReservation
+	require.NoError(t, db.First(&r).Error)
+	assert.Equal(t, model.CodingReservationStatusRefunded, r.Status)
+	assert.Empty(t, r.ExecutionState)
+	assert.False(t, r.SettlementPending)
+	var rec model.SubscriptionPreConsumeRecord
+	require.NoError(t, db.Where("request_id = ?", "not-sent").First(&rec).Error)
+	assert.Equal(t, "refunded", rec.Status)
+	n, err := model.SweepStaleCodingPlanReservations(0, 1)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	require.NoError(t, db.Exec("DROP TRIGGER fail_execution").Error)
+	require.Error(t, model.BeginCodingPlanExecution(r.RequestId))
+	require.NoError(t, db.First(sub, sub.Id).Error)
+	assert.Zero(t, sub.AmountUsed)
+	usage, err := model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.Zero(t, usage)
+	require.NoError(t, model.ReconcileCodingPlanLedger(sub.Id))
+}
+
+func TestSettleCodingPlanReservationIntentFailureMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, mode := range []string{"exit", "live"} {
+			t.Run(dialect+"/"+mode, func(t *testing.T) {
+				session, task := codingSettlementFixture(t, dialect)
+				funding := session.funding.(*SubscriptionFunding)
+				db := model.DB
+				var attempts atomic.Int32
+				const hook = "fail_coding_intents"
+				require.NoError(t, db.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+					values, ok := tx.Statement.Dest.(map[string]any)
+					if ok && values["settlement_pending"] == true && attempts.Add(1) <= 2 {
+						tx.AddError(errors.New("intent unavailable"))
+					}
+				}))
+				t.Cleanup(func() { assert.NoError(t, db.Callback().Update().Remove(hook)) })
+				sid := task.PrivateData.SubscriptionId
+				if mode == "exit" {
+					funding.stopCodingPlanReservationHeartbeat()
+					require.ErrorIs(t, model.SettleCodingPlanReservation("recover", 30), model.ErrCodingPlanSettlementIntent)
+					require.EqualValues(t, 2, attempts.Load())
+					var r model.CodingPlanReservation
+					require.NoError(t, db.First(&r).Error)
+					require.Equal(t, "executing", r.ExecutionState)
+					require.False(t, r.SettlementPending)
+					require.NoError(t, db.Model(&r).Update("updated_at", model.GetDBTimestamp()-3*3600).Error)
+					for range 2 {
+						n, err := model.SweepStaleCodingPlanReservations(0, 1)
+						require.NoError(t, err)
+						require.Zero(t, n)
+					}
+					require.NoError(t, model.RefundCodingPlanSubscription("recover"))
+					require.NoError(t, db.First(&r).Error)
+					assert.Equal(t, "uncertain", r.ExecutionState)
+					assert.Equal(t, model.CodingReservationStatusReserved, r.Status)
+					assert.EqualValues(t, 100, r.ReservedQuota)
+					assert.Zero(t, r.SettledAt)
+					var rec model.SubscriptionPreConsumeRecord
+					require.NoError(t, db.First(&rec).Error)
+					assert.Equal(t, "consumed", rec.Status)
+					report, err := model.BuildCodingPlanLedgerReport(sid)
+					require.NoError(t, err)
+					require.True(t, report.Ok)
+					assert.EqualValues(t, 100, report.AmountUsed)
+					assert.EqualValues(t, 1, report.EventCount)
+					require.Len(t, report.Seats, 1)
+					assert.EqualValues(t, 100, report.Seats[0].ProjectionReserved)
+					assert.Zero(t, report.Seats[0].ProjectionSettled)
+					usage, err := model.GetCodingPlanGateUsage(sid, 0, 0)
+					require.NoError(t, err)
+					assert.EqualValues(t, 100, usage.Window5hUsed)
+					assert.EqualValues(t, 100, usage.WindowWeekUsed)
+					assert.Equal(t, 1, usage.ConcurrencyActive)
+					// Operator supplies the verified delta after restart.
+					require.NoError(t, model.SettleCodingPlanReservation("recover", 30))
+				} else {
+					require.ErrorIs(t, session.Settle(130), model.ErrCodingPlanSettlementIntent)
+					require.NotNil(t, funding.stopSettlementRetry)
+					t.Cleanup(funding.stopSettlementRetry)
+					assert.False(t, session.NeedsRefund())
+					session.Refund(codingPlanFundingContext())
+					require.Eventually(t, func() bool {
+						var r model.CodingPlanReservation
+						return db.First(&r).Error == nil && r.Status == model.CodingReservationStatusSettled
+					}, 5*time.Second, 10*time.Millisecond)
+					funding.stopSettlementRetry()
+					assert.EqualValues(t, 3, attempts.Load())
+				}
+				checkCodingSettlement(t, task, 130, 2)
+				require.NoError(t, model.SettleCodingPlanReservation("recover", 30))
+				require.NoError(t, model.RetryPendingCodingPlanSettlements(10))
+				checkCodingSettlement(t, task, 130, 2)
+			})
+		}
+	}
+}
+
 func TestCodingPlanSettlementLostCommitAndLateReplay(t *testing.T) {
 	for _, stage := range []string{"lost commit", "late"} {
 		t.Run(stage, func(t *testing.T) {
@@ -1680,16 +1908,85 @@ func TestCodingPlanTaskSettlementRefundFencesStaleCAS(t *testing.T) {
 }
 
 func TestCodingPlanTaskSettlementInsertRollback(t *testing.T) {
-	_, task := codingSettlementFixture(t, "sqlite")
-	require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_insert BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'insert failed'); END").Error)
-	require.ErrorContains(t, task.Insert(), "insert failed")
-	var r model.CodingPlanReservation
-	require.NoError(t, model.DB.First(&r).Error)
-	assert.False(t, r.SettlementPending)
-	require.NoError(t, model.DB.Model(&r).Update("updated_at", 1).Error)
-	n, err := model.SweepStaleCodingPlanReservations(0, 1)
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			session, task := codingSettlementFixture(t, dialect)
+			if dialect == "sqlite" {
+				require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_insert BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'insert failed'); END").Error)
+				require.ErrorContains(t, task.Insert(), "insert failed")
+			} else {
+				other := &model.Task{TaskID: "unrelated"}
+				require.NoError(t, model.DB.Create(other).Error)
+				task.ID = other.ID
+				require.Error(t, task.Insert())
+			}
+			var r model.CodingPlanReservation
+			require.NoError(t, model.DB.First(&r).Error)
+			assert.False(t, r.SettlementPending)
+			assert.Equal(t, model.CodingReservationStatusReserved, r.Status)
+			session.Refund(codingPlanFundingContext())
+			require.Eventually(t, func() bool {
+				usage, err := model.GetCodingPlanGateUsage(r.UserSubscriptionId, 0, 0)
+				return err == nil && usage.ConcurrencyActive == 0 && usage.Window5hUsed == 0
+			}, 3*time.Second, 10*time.Millisecond)
+			require.NoError(t, model.DB.First(&r).Error)
+			assert.Equal(t, model.CodingReservationStatusRefunded, r.Status)
+			var count int64
+			require.NoError(t, model.DB.Model(&model.Task{}).Where("task_id = ?", task.TaskID).Count(&count).Error)
+			assert.Zero(t, count)
+			report, err := model.BuildCodingPlanLedgerReport(r.UserSubscriptionId)
+			require.NoError(t, err)
+			require.True(t, report.Ok)
+			assert.Zero(t, report.AmountUsed)
+			assert.EqualValues(t, 2, report.EventCount)
+			require.Len(t, report.Seats, 1)
+			assert.Zero(t, report.Seats[0].ProjectionReserved)
+			assert.Zero(t, report.Seats[0].ProjectionSettled)
+			usage, err := model.GetCodingPlanGateUsage(r.UserSubscriptionId, 0, 0)
+			require.NoError(t, err)
+			assert.Zero(t, usage)
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementLostInsertCommitMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, order := range []string{"cleanup-first", "settle-first"} {
+			t.Run(dialect+"/"+order, func(t *testing.T) {
+				session, task := codingSettlementFixture(t, dialect)
+				task.Quota = 60
+				db := model.DB
+				lost := errors.New("task commit acknowledgement lost")
+				const hook = "lose_task_commit_ack"
+				require.NoError(t, db.Callback().Create().After("gorm:create").Register(hook, func(tx *gorm.DB) {
+					if tx.Statement.Dest == task && tx.Error == nil {
+						require.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit())
+						tx.AddError(lost)
+					}
+				}))
+				t.Cleanup(func() { assert.NoError(t, db.Callback().Create().Remove(hook)) })
+				require.ErrorIs(t, task.InsertWithContext(t.Context()), lost)
+				require.Positive(t, task.ID)
+				if order == "cleanup-first" {
+					require.NoError(t, session.funding.Refund())
+					var r model.CodingPlanReservation
+					require.NoError(t, db.First(&r).Error)
+					assert.True(t, r.SettlementPending)
+					assert.EqualValues(t, -40, r.SettlementDelta)
+					assert.Equal(t, model.CodingReservationStatusReserved, r.Status)
+				}
+				require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
+				checkCodingSettlement(t, task, 60, 2)
+				var before, after []model.CodingPlanGateCompensation
+				require.NoError(t, db.Order("id").Find(&before).Error)
+				require.NoError(t, session.funding.Refund())
+				require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
+				require.NoError(t, db.Order("id").Find(&after).Error)
+				assert.Equal(t, before, after)
+				checkCodingSettlement(t, task, 60, 2)
+			})
+		}
+	}
 }
 
 func TestCodingPlanSettlementRetryRotation(t *testing.T) {

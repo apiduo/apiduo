@@ -157,20 +157,24 @@ func TestCodingPlanTeamResetEndpoints(t *testing.T) {
 	require.True(t, created.Success, created.Message)
 	require.NoError(t, common.Unmarshal(created.Data, &plan))
 	require.Positive(t, plan.Id)
-	for _, period := range []string{"daily", "weekly", "custom"} {
-		plan.QuotaResetPeriod = period
-		for _, route := range []struct{ method, path string }{{"POST", "/general"}, {"PUT", "/general/" + codingPlanID(plan.Id)}} {
-			env := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, route.method, route.path, gin.H{"plan": plan}))
-			require.False(t, env.Success)
-			assert.Contains(t, env.Message, "Team plans cannot use automatic quota reset")
+	for _, seats := range []int{2, 0} {
+		plan.CodingTeamSeats = seats
+		require.NoError(t, model.DB.Model(&plan).Update("coding_team_seats", seats).Error)
+		for _, period := range []string{"daily", "weekly", "custom"} {
+			plan.QuotaResetPeriod = period
+			for _, route := range []struct{ method, path string }{{"POST", "/general"}, {"PUT", "/general/" + codingPlanID(plan.Id)}} {
+				env := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, route.method, route.path, gin.H{"plan": plan}))
+				require.False(t, env.Success)
+				assert.Contains(t, env.Message, "Coding Plan plans cannot use automatic quota reset")
+			}
 		}
+		assert.Equal(t, model.SubscriptionResetNever, reloadCodingPlan(t, plan.Id).QuotaResetPeriod)
 	}
-	assert.Equal(t, model.SubscriptionResetNever, reloadCodingPlan(t, plan.Id).QuotaResetPeriod)
 	require.NoError(t, model.DB.Model(&plan).Updates(map[string]any{"coding_team_seats": 0, "quota_reset_period": "daily"}).Error)
 	body := validCodingPlanBody()
 	body["coding_team_seats"] = 2
 	env := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", "/plans/"+codingPlanID(plan.Id), body))
 	require.False(t, env.Success)
-	assert.Contains(t, env.Message, "Team plans cannot use automatic quota reset")
+	assert.Contains(t, env.Message, "Coding Plan plans cannot use automatic quota reset")
 	assert.Zero(t, reloadCodingPlan(t, plan.Id).CodingTeamSeats)
 }

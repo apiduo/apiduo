@@ -220,6 +220,8 @@ func TestInviteQuotaSKUAndClaims(t *testing.T) {
 			assert.Equal(t, source, claim.Source)
 		}
 		_, err := AdminDeleteUserSubscription(claim.FirstSubscriptionId)
+		require.ErrorContains(t, err, "cannot be deleted")
+		_, err = AdminInvalidateUserSubscription(claim.FirstSubscriptionId)
 		require.NoError(t, err)
 		require.Empty(t, invitePay(t, id, f.plan, source+"later"))
 	}
@@ -419,6 +421,8 @@ func TestInviteClaimAndClawback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "void", inviteGrant(t, held.Id).Status)
 	_, err = AdminDeleteUserSubscription(sub.Id)
+	require.ErrorContains(t, err, "cannot be deleted")
+	_, err = AdminInvalidateUserSubscription(sub.Id)
 	require.NoError(t, err)
 	var debts []ApiduoInviteReward
 	require.NoError(t, DB.Where("kind = ?", "clawback").Find(&debts).Error)
@@ -554,6 +558,9 @@ func TestInviteCouponDatabaseMatrix(t *testing.T) {
 			assert.Empty(t, applied.ReservedOrderId)
 			require.Error(t, VoidInviteReward(r.Id))
 			_, err = AdminDeleteUserSubscription(r.SourceSubscriptionId)
+			require.ErrorContains(t, err, "cannot be deleted")
+			assert.Equal(t, "applied", inviteGrant(t, r.Id).Status)
+			_, err = AdminInvalidateUserSubscription(r.SourceSubscriptionId)
 			require.NoError(t, err)
 			assert.Equal(t, "void", inviteGrant(t, rows[0].Id).Status)
 			var debt ApiduoInviteReward

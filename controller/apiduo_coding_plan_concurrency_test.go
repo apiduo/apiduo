@@ -292,5 +292,5 @@ func TestAdminCodingPlanLedgerReconcile(t *testing.T) {
 	var body map[string]any
 	require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &body))
 	assert.Equal(t, false, body["success"])
-	assert.Equal(t, "Team subscriptions cannot be deleted; cancel the subscription instead", body["message_key"])
+	assert.Equal(t, "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead", body["message_key"])
 }

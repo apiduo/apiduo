@@ -385,6 +385,27 @@ func TestEnforceCodingPlanModelGate(t *testing.T) {
 	})
 }
 
+func TestCodingPlanTokenAuthMidjourneyPathSegments(t *testing.T) {
+	for _, path := range []string{"/mj/submit/imagine", "/fast/mj/image/x", "/slow/mj/task/x/fetch"} {
+		assert.True(t, isMidjourneyPath(path), path)
+	}
+	for _, path := range []string{"/mj2/submit", "/fast/mjson", "/v1/models/mj", "/v1/tasks/mj/image"} {
+		assert.False(t, isMidjourneyPath(path), path)
+	}
+	engine := gin.New()
+	for _, prefix := range []string{"/mj", "/:mode/mj"} {
+		engine.POST(prefix+"/submit/imagine", func(c *gin.Context) {
+			assert.False(t, codingPlanDelegatedRouteAllowed(c))
+			c.Status(http.StatusNoContent)
+		})
+	}
+	for _, path := range []string{"/mj/submit/imagine", "/fast/mj/submit/imagine"} {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+		assert.Equal(t, http.StatusNoContent, w.Code)
+	}
+}
+
 func TestCodingPlanTokenAuthRejectsRealtime(t *testing.T) {
 	setupCodingPlanAuthTest(t)
 	require.NoError(t, model.SetCodingPlanEnabled(true))

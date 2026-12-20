@@ -225,6 +225,8 @@ type CodingPlanToken struct {
 // 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
 // 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
 type CodingPlanReservation struct {
+	// Empty on legacy rows: only an explicit admission without execution is safe to reap.
+	ExecutionState    string `json:"-" gorm:"type:varchar(16);not null;default:''"`
 	SettlementPending bool   `json:"-" gorm:"column:settlement_pending;not null;default:false;index:idx_cpr_pending_id,priority:1"`
 	SettlementDelta   int64  `json:"-" gorm:"column:settlement_delta;type:bigint;not null;default:0"`
 	WindowGeneration  int    `json:"window_generation" gorm:"type:int;not null;default:0;index:idx_cpr_sub_gen_status_reserved,priority:2"`
@@ -357,8 +359,8 @@ func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
 }
 
 func ValidateCodingPlanReset(plan *SubscriptionPlan) error {
-	if plan.CodingEnabled && plan.CodingTeamSeats > 0 && NormalizeResetPeriod(plan.QuotaResetPeriod) != SubscriptionResetNever {
-		return errors.New("Team plans cannot use automatic quota reset")
+	if plan.CodingEnabled && NormalizeResetPeriod(plan.QuotaResetPeriod) != SubscriptionResetNever {
+		return errors.New("Coding Plan plans cannot use automatic quota reset")
 	}
 	return nil
 }

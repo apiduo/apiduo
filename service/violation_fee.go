@@ -104,6 +104,11 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	if ctx == nil || relayInfo == nil || apiErr == nil {
 		return false
 	}
+	// APIDUO:coding-plan-admission:BEGIN
+	if IsCodingPlanRequest(ctx) {
+		return false
+	}
+	// APIDUO:coding-plan-admission:END
 	//if relayInfo.IsPlayground {
 	//	return false
 	//}

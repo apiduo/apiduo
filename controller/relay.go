@@ -879,6 +879,13 @@ func executeTaskSubmissionWith(
 			common.SysError(common.LogText("reserve adjusted task billing error: %s", reserveErr.Error()))
 			if !c.Writer.Written() {
 				taskErr = service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
+				// APIDUO:coding-plan-admission:BEGIN
+				var apiErr *types.NewAPIError
+				if service.IsCodingPlanRequest(c) && errors.As(reserveErr, &apiErr) {
+					taskErr = service.TaskErrorFromAPIError(apiErr)
+					taskErr.LocalError = true
+				}
+				// APIDUO:coding-plan-admission:END
 				diagnostics.failed("reserve", "insufficient_quota", taskErr, false)
 				return nil, taskErr
 			}

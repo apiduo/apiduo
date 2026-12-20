@@ -243,7 +243,9 @@ func SetRelayRouter(router *gin.Engine) {
 }
 
 func registerMjRouterGroup(relayMjRouter *gin.RouterGroup) {
-	relayMjRouter.GET("/image/:id", relay.RelayMidjourneyImage)
+	// APIDUO:coding-plan-scope:BEGIN
+	relayMjRouter.GET("/image/:id", middleware.RejectCodingPlanMidjourneyImage, relay.RelayMidjourneyImage)
+	// APIDUO:coding-plan-scope:END
 	relayMjRouter.Use(middleware.TokenAuth(), middleware.Distribute())
 	{
 		relayMjRouter.POST("/submit/action", controller.RelayMidjourney)

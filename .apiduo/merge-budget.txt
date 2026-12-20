@@ -931,3 +931,18 @@ files	401
 blocks	1569
 added	20104
 deleted	7313
+
+# 2026-12-20 Coding Plan 必须项第一批（资金退款安全 + 预算与计费边界）：
+# - controller/relay.go 提交前追加失败保留 Coding 业务错误码（新 APIDUO:coding-plan-admission 块 +1）；
+# - model/subscription.go 重置/删除守卫收口（删 2 个 coding-plan-ledger 块，改 1 个
+#   coding-plan-team-guard 块并新增 1 个；+11/-16 行）；
+# - router/relay-router.go 公共 MJ 图片路由挂 Coding 拒绝中间件（新 APIDUO:coding-plan-scope 块 +1）；
+# - service/violation_fee.go Coding 请求豁免违规费（新 APIDUO:coding-plan-admission 块 +1）；
+# - middleware/auth.go 拒绝 Coding 令牌访问 MJ 路径（+4 行，已有块内）；
+# - service/billing_session.go 结算开始后禁止失败清理退款/追加预留（+8 行，已有块内）；
+# - service/funding_source.go 执行标记与回退（已有块内，导入 common 增 1 个成对标记块）。
+# 相对上一条 +0 files / +4 blocks / +34 added / +1 deleted（其余在自有文件或新行内）。
+files	401
+blocks	1573
+added	20138
+deleted	7314

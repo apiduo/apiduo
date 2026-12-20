@@ -510,10 +510,10 @@ check("委派 Key 访问 /v1/models 仍 200（模型调用面放行）", code ==
 print("-- 7. Team 订阅硬删 / 清零拦截")
 code, body = call("DELETE", f"/api/subscription/admin/user_subscriptions/{sub_id}", None, root)
 check("管理端硬删 Team 订阅被拒（message_key 稳定）",
-      body.get("success") is False and body.get("message_key") == "Team subscriptions cannot be deleted; cancel the subscription instead", str(body)[:300])
+      body.get("success") is False and body.get("message_key") == "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead", str(body)[:300])
 code, body = call("POST", f"/api/subscription/admin/users/{user_id}/subscriptions/reset", {"plan_id": plan_id}, root)
 check("管理端清零 Team 订阅用量被拒（message_key 稳定）",
-      body.get("success") is False and body.get("message_key") == "Team subscription usage cannot be reset", str(body)[:300])
+      body.get("success") is False and body.get("message_key") == "Coding Plan subscription usage cannot be reset", str(body)[:300])
 code, body = call("GET", f"/api/subscription/admin/users/{user_id}/subscriptions", None, root)
 still = [s["subscription"] for s in (body.get("data") or []) if (s.get("subscription") or {}).get("id") == sub_id]
 check("被拒后订阅仍在、状态 active、amount_used 仍为 30000", len(still) == 1 and still[0]["status"] == "active" and still[0]["amount_used"] == 30000, str(still)[:300])

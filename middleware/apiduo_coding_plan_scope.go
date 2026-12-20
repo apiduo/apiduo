@@ -42,7 +42,7 @@ func codingPlanDelegatedRouteAllowed(c *gin.Context) bool {
 	case http.MethodHead:
 		return path == "/v1/videos/:task_id/content" || path == "/v1/tasks/:key/artifacts/:artifact_key/content"
 	case http.MethodPost:
-		switch strings.TrimPrefix(path, "/:mode") {
+		switch path {
 		case "/v1/messages", "/v1/completions", "/v1/chat/completions", "/v1/responses", "/v1/responses/compact",
 			"/v1/edits", "/v1/embeddings", "/v1/engines/:model/embeddings",
 			"/v1/audio/transcriptions", "/v1/audio/translations", "/v1/audio/speech", "/v1/rerank",
@@ -50,9 +50,7 @@ func codingPlanDelegatedRouteAllowed(c *gin.Context) bool {
 			"/v1/images/generations", "/v1/images/edits", "/v1/images/variations", "/v1/images/generations/async",
 			"/v1/alpha/search", "/v1/tools/search", "/v1/tools/fetch",
 			"/v1/tasks/:key", "/v1/videos", "/v1/videos/:video_id/remix", "/v1/video/generations",
-			"/contents/generations/tasks", "/v1/contents/generations/tasks",
-			"/mj/submit/imagine", "/mj/submit/describe", "/mj/submit/edits",
-			"/mj/submit/shorten", "/mj/submit/blend", "/mj/submit/upload-discord-images", "/mj/insight-face/swap":
+			"/contents/generations/tasks", "/v1/contents/generations/tasks":
 			return true
 		}
 	}
@@ -66,12 +64,36 @@ func filterCodingPlanTasks(c *gin.Context, tasks []*model.Task) []*model.Task {
 	return slices.DeleteFunc(tasks, func(t *model.Task) bool { return !model.CodingPlanDelegatedTaskAccessAllowed(c, t) })
 }
 
-// Alias routing runs before TokenAuth. An invisible task must reach the same fallback as an unknown ID.
-func CodingPlanTaskRouteVisible(c *gin.Context, taskID string) bool {
+func codingPlanRequestKey(c *gin.Context) string {
 	key, _ := authorizationToken(c.GetHeader("Authorization"))
 	if key == "" || key == "midjourney-proxy" {
 		key, _ = authorizationToken(c.GetHeader("mj-api-secret"))
 	}
+	return key
+}
+
+func isMidjourneyPath(path string) bool {
+	first, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	second, _, _ := strings.Cut(rest, "/")
+	return first == "mj" || first != "" && second == "mj"
+}
+
+// Public MJ images bypass TokenAuth. Preserve anonymous access without accepting Coding credentials.
+func RejectCodingPlanMidjourneyImage(c *gin.Context) {
+	if model.IsCodingPlanTokenKey(codingPlanRequestKey(c)) {
+		abortCodingPlanMidjourney(c)
+		return
+	}
+	c.Next()
+}
+
+func abortCodingPlanMidjourney(c *gin.Context) {
+	abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeScopeNotAllowed, "Coding Plan key is not allowed to access the Midjourney API")
+}
+
+// Alias routing runs before TokenAuth. An invisible task must reach the same fallback as an unknown ID.
+func CodingPlanTaskRouteVisible(c *gin.Context, taskID string) bool {
+	key := codingPlanRequestKey(c)
 	if !model.IsCodingPlanTokenKey(key) {
 		return true
 	}

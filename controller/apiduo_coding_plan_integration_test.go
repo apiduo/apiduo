@@ -12,8 +12,13 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -460,6 +465,67 @@ func TestCodingPlanAdminLifecycleDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 3600, catalog.Plans[0].CodingWindowShortSeconds)
 			assert.EqualValues(t, 86400, catalog.Plans[0].CodingWindowLongSeconds)
 			assert.Equal(t, 2, catalog.Plans[0].CodingResetLimit)
+		})
+	}
+}
+
+func TestExecuteTaskSubmissionCodingPlanSeatBudget(t *testing.T) {
+	for _, delivered := range []bool{false, true} {
+		t.Run("delivered="+strconv.FormatBool(delivered), func(t *testing.T) {
+			db := setupTaskBillingDatabase(t)
+			useCodingPlanIntegrationRedis(t)
+			require.NoError(t, db.Create(&model.User{Id: 1, Username: "task-budget", Quota: 1000, Status: common.UserStatusEnabled}).Error)
+			require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "test-provider"}).Error)
+			tables := []any{&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanReservation{}, &model.SubscriptionPreConsumeRecord{}, &model.CodingPlanGateCompensation{}}
+			require.NoError(t, db.AutoMigrate(tables...))
+			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(tables...)) })
+			sub := model.UserSubscription{UserId: 1, AmountTotal: 100, Status: "active", EndTime: common.GetTimestamp() + 3600, CodingEnabled: true, CodingTeamSeats: 1, CodingWindow5hQuota: 100, CodingWindowWeekQuota: 100, CodingConcurrencyLimit: 2}
+			require.NoError(t, db.Create(&sub).Error)
+			seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Kind: "project", Status: model.CodingSeatActive, BudgetMode: model.CodingSeatBudgetEnforced, BudgetQuota: 30}
+			require.NoError(t, db.Create(&seat).Error)
+			token := model.CodingPlanToken{UserId: 1, UserSubscriptionId: sub.Id, SeatId: seat.Id, Status: "active"}
+			require.NoError(t, db.Create(&token).Error)
+			c := taskSubmissionTestContext()
+			c.Set(model.CodingPlanSubscriptionContextKey, &sub)
+			c.Set(model.CodingPlanTokenContextKey, token.Id)
+			info := taskSubmissionRelayInfo(nil)
+			info.RequestId, info.TokenUnlimited, info.ForcePreConsume = "task-budget", true, true
+			info.UsingGroup = model.CodingPlanLogGroup
+			require.Nil(t, service.PreConsumeBilling(c, 10, info))
+			outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+				if delivered {
+					c.Writer.WriteHeaderNow()
+				}
+				return &relay.TaskSubmitResult{Platform: "plugin", UpstreamTaskID: "vendor", Quota: 40}, nil
+			})
+			if delivered {
+				require.Nil(t, taskErr)
+				require.NotNil(t, outcome)
+				var task model.Task
+				require.NoError(t, db.First(&task).Error)
+				assert.Equal(t, 40, task.Quota)
+				require.NoError(t, db.First(&sub, sub.Id).Error)
+				assert.EqualValues(t, 40, sub.AmountUsed)
+			} else {
+				require.Nil(t, outcome)
+				require.NotNil(t, taskErr)
+				assert.Equal(t, http.StatusForbidden, taskErr.StatusCode)
+				assert.Equal(t, "coding_seat_budget_exhausted", taskErr.Code)
+				assert.True(t, taskErr.LocalError)
+				var count int64
+				require.NoError(t, db.Model(&model.Task{}).Count(&count).Error)
+				assert.Zero(t, count)
+				require.Eventually(t, func() bool {
+					usage, err := model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+					return err == nil && usage.ConcurrencyActive == 0 && usage.Window5hUsed == 0
+				}, 3*time.Second, 10*time.Millisecond)
+				require.NoError(t, db.First(&sub, sub.Id).Error)
+				assert.Zero(t, sub.AmountUsed)
+			}
+			require.NoError(t, model.ReconcileCodingPlanLedger(sub.Id))
+			var user model.User
+			require.NoError(t, db.First(&user, 1).Error)
+			assert.Equal(t, 1000, user.Quota)
 		})
 	}
 }

@@ -569,7 +569,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, errors.New("invalid user id")
 	}
 	// APIDUO:coding-plan-team-guard:BEGIN
-	// Team 订阅禁止自动周期重置：订单回调、余额购买与管理员绑定都从这里创建订阅。
+	// Coding 订阅禁止自动周期重置：订单回调、余额购买与管理员绑定都从这里创建订阅。
 	if err := ValidateCodingPlanReset(plan); err != nil {
 		return nil, err
 	}
@@ -1197,7 +1197,7 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (*common.Message, error
 			return err
 		}
 		// APIDUO:coding-plan-team-guard:BEGIN
-		if err := guardCodingTeamSubscription(tx, &sub, codingTeamDeleteBlocked); err != nil {
+		if err := guardCodingSubscription(tx, &sub, codingDeleteBlocked); err != nil {
 			return err
 		}
 		// APIDUO:coding-plan-team-guard:END
@@ -1237,15 +1237,10 @@ func resetUserSubscriptionTx(tx *gorm.DB, sub *UserSubscription, plan *Subscript
 		return errors.New("invalid reset args")
 	}
 	// APIDUO:coding-plan-team-guard:BEGIN
-	if err := guardCodingTeamSubscription(tx, sub, codingTeamResetBlocked); err != nil {
+	if err := guardCodingSubscription(tx, sub, codingResetBlocked); err != nil {
 		return err
 	}
 	// APIDUO:coding-plan-team-guard:END
-	// APIDUO:coding-plan-ledger:BEGIN
-	if err := correctCodingUsage(tx, sub, -sub.AmountUsed); err != nil {
-		return err
-	}
-	// APIDUO:coding-plan-ledger:END
 	sub.AmountUsed = 0
 	if advanceResetTime {
 		nextReset := calcNextResetTime(time.Unix(now, 0), plan, sub.EndTime)
@@ -1501,7 +1496,7 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		return errors.New("invalid reset args")
 	}
 	// APIDUO:coding-team:BEGIN
-	if sub.CodingTeamSeats > 0 {
+	if sub.CodingEnabled || sub.CodingTeamSeats > 0 {
 		return nil
 	}
 	// APIDUO:coding-team:END
@@ -1531,11 +1526,6 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		}
 		return nil
 	}
-	// APIDUO:coding-plan-ledger:BEGIN
-	if err := correctCodingUsage(tx, sub, -sub.AmountUsed); err != nil {
-		return err
-	}
-	// APIDUO:coding-plan-ledger:END
 	sub.AmountUsed = 0
 	sub.LastResetTime = base.Unix()
 	sub.NextResetTime = next
@@ -1683,8 +1673,8 @@ func ResetDueSubscriptions(limit int) (int, error) {
 	now := GetDBTimestamp()
 	var subs []UserSubscription
 	// APIDUO:coding-plan-team-guard:BEGIN
-	// Team 订阅禁止原地自动周期清零：候选查询直接排除，避免异常记录反复占据重置批次。
-	if err := DB.Where("next_reset_time > 0 AND next_reset_time <= ? AND status = ? AND coding_team_seats = ?", now, "active", 0).
+	// Coding 订阅禁止原地自动周期清零：候选查询直接排除，避免异常记录反复占据重置批次。
+	if err := DB.Where("next_reset_time > 0 AND next_reset_time <= ? AND status = ? AND coding_enabled = ? AND coding_team_seats = ?", now, "active", false, 0).
 		Order("next_reset_time asc").
 		Limit(limit).
 		Find(&subs).Error; err != nil {
@@ -1708,6 +1698,11 @@ func ResetDueSubscriptions(limit int) (int, error) {
 				First(&locked).Error; err != nil {
 				return nil
 			}
+			// APIDUO:coding-plan-team-guard:BEGIN
+			if locked.CodingEnabled || locked.CodingTeamSeats > 0 {
+				return nil
+			}
+			// APIDUO:coding-plan-team-guard:END
 			if err := maybeResetUserSubscriptionWithPlanTx(tx, &locked, plan, now); err != nil {
 				return err
 			}

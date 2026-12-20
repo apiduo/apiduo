@@ -452,12 +452,12 @@ func (audit CodingPlanAudit) ChangeSeat(userID, subID, seatID int, status string
 }
 
 const (
-	codingTeamDeleteBlocked = "Team subscriptions cannot be deleted; cancel the subscription instead"
-	codingTeamResetBlocked  = "Team subscription usage cannot be reset"
+	codingDeleteBlocked = "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead"
+	codingResetBlocked  = "Coding Plan subscription usage cannot be reset"
 )
 
-func guardCodingTeamSubscription(tx *gorm.DB, sub *UserSubscription, message string) error {
-	if sub.CodingTeamSeats > 0 {
+func guardCodingSubscription(tx *gorm.DB, sub *UserSubscription, message string) error {
+	if sub.CodingEnabled || sub.CodingTeamSeats > 0 {
 		return common.NewMessage(message)
 	}
 	var seat CodingPlanSeat

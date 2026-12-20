@@ -15,7 +15,7 @@ import (
 func TestCodingPlanDelegatedScope(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.AuditOutbox{}, &model.CodingPlanSeatUsage{}, &model.UserSubscription{}, &model.Task{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.AuditOutbox{}, &model.CodingPlanSeatUsage{}, &model.UserSubscription{}, &model.Task{}, &model.Midjourney{}, &model.Log{}, &model.CodingPlanUsageEvent{}))
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 	u := model.User{Username: "scope", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
 	require.NoError(t, db.Create(&u).Error)
@@ -56,6 +56,40 @@ func TestCodingPlanDelegatedScope(t *testing.T) {
 		e.ServeHTTP(w, r)
 		return w
 	}
+	for _, kind := range []string{"personal", "project", "service"} {
+		for _, path := range []string{"POST /mj/submit/imagine", "POST /fast/mj/submit/imagine", "GET /mj/task/x/fetch", "GET /relax/mj/task/x/image-seed", "POST /mj/insight-face/swap", "GET /mj/image/x", "GET /fast/mj/image/x"} {
+			w := call(kind, path)
+			require.Equal(t, 403, w.Code, path)
+			assert.Contains(t, w.Body.String(), "coding_scope_not_allowed", path)
+			assert.Contains(t, w.Body.String(), "Midjourney", path)
+			method, url, _ := strings.Cut(path, " ")
+			r := httptest.NewRequest(method, url, nil)
+			r.Header.Set("Authorization", "Bearer midjourney-proxy")
+			r.Header.Set("mj-api-secret", "Bearer "+keys[kind])
+			w = httptest.NewRecorder()
+			e.ServeHTTP(w, r)
+			require.Equal(t, 403, w.Code, path)
+			assert.Contains(t, w.Body.String(), "coding_scope_not_allowed", path)
+		}
+	}
+	for _, table := range []any{&model.Task{}, &model.Midjourney{}, &model.Log{}, &model.CodingPlanUsageEvent{}} {
+		var count int64
+		require.NoError(t, db.Model(table).Count(&count).Error)
+		assert.Zero(t, count)
+	}
+	var stored model.User
+	require.NoError(t, db.First(&stored, u.Id).Error)
+	assert.Equal(t, u.Quota, stored.Quota)
+	assert.Zero(t, stored.UsedQuota)
+	for _, id := range []int{sub.Id, personal.Id} {
+		var current model.UserSubscription
+		require.NoError(t, db.First(&current, id).Error)
+		assert.Zero(t, current.AmountUsed)
+	}
+	assert.Contains(t, call("ordinary", "GET /mj/image/x").Body.String(), "midjourney_task_not_found")
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest("GET", "/fast/mj/image/x", nil))
+	assert.Contains(t, w.Body.String(), "midjourney_task_not_found")
 	for _, path := range []string{"GET /v1/files", "POST /v1/files", "GET /v1/files/x", "DELETE /v1/files/x", "GET /v1/files/x/content", "GET /v1/dashboard/billing/subscription", "GET /dashboard/billing/usage", "GET /api/usage/token/", "GET /api/log/token", "GET /mj/task/x/fetch", "POST /mj/task/list-by-condition", "GET /v1/fine-tunes", "GET /v1/realtime"} {
 		w := call("project", path)
 		assert.Equal(t, 403, w.Code, path)

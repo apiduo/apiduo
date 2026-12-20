@@ -332,6 +332,8 @@ func TestPreConsumeCodingPlanFinishesInterruptedReset(t *testing.T) {
 	require.NoError(t, SettleCodingPlanReservation("old", -3))
 	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
 	require.NoError(t, RefundCodingPlanSubscription("old"))
+	assert.EqualValues(t, 34, getSubscriptionResetSub(t, sub.Id).AmountUsed)
+	require.NoError(t, seedCodingPlanRefundTask(t, sub, "old", 24).RefundFunding(t.Context()))
 	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
 	assert.EqualValues(t, 10, sub.AmountUsed)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,7 +12,7 @@ import (
 
 // Coding Plan 预扣后的执行期心跳与已退款结算补偿。
 //
-// 孤儿 reservation 回收任务（service/apiduo_coding_plan_reaper.go）按 updated_at 超过 2 小时判定孤儿；
+// 孤儿 reservation 回收任务（service/apiduo_coding_plan_reaper.go）只回收超过 2 小时仍未开始执行的预扣；
 // 仍在执行的长请求靠这里的 5 分钟心跳刷新 updated_at，不会被提前退款。同一个心跳同时续租订阅级
 // 并发租约（默认 15 分钟），避免长请求跑到一半槽位过期、并发上限被后续请求突破。
 // 若 reservation 已被退款才进入结算（例如心跳未覆盖的极端情况），按「退款 + 结算补偿」补回本次
@@ -85,8 +86,45 @@ func (s *SubscriptionFunding) finalizeCodingPlanAdmission() error {
 }
 
 func (s *SubscriptionFunding) settleCodingPlanAdmission(delta int64) error {
-	s.stopCodingPlanReservationHeartbeat()
-	return model.SettleCodingPlanReservation(s.requestId, delta)
+	s.settlementStarted = true
+	err := model.SettleCodingPlanReservation(s.requestId, delta)
+	if !errors.Is(err, model.ErrCodingPlanSettlementIntent) {
+		if s.stopSettlementRetry != nil {
+			s.stopSettlementRetry()
+		}
+		s.stopCodingPlanReservationHeartbeat()
+		return err
+	}
+	if s.stopSettlementRetry != nil {
+		return err
+	}
+
+	// Keep the heartbeat until the intent is durable. A caller retry joins the same worker.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.stopSettlementRetry = func() {
+		cancel()
+		<-done
+	}
+	go func() {
+		defer close(done)
+		defer s.stopCodingPlanReservationHeartbeat()
+		defer cancel()
+		delay := 250 * time.Millisecond
+		for range 15 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			if retryErr := model.SettleCodingPlanReservation(s.requestId, delta); retryErr == nil {
+				return
+			}
+			delay = min(2*delay, 30*time.Second)
+		}
+		common.SysError(common.LogText("CRITICAL Coding Plan settlement retries exhausted request=%q delta=%d", s.requestId, delta))
+	}()
+	return err
 }
 
 func IsCodingPlanRequest(c *gin.Context) bool {

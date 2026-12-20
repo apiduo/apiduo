@@ -1648,6 +1648,15 @@ func TestAdjustCodingPlanWindowUsageMissingActive(t *testing.T) {
 	}
 }
 
+func seedCodingPlanRefundTask(t *testing.T, sub UserSubscription, requestID string, quota int) *Task {
+	t.Helper()
+	task := &Task{TaskID: requestID, UserId: sub.UserId, Quota: quota, PrivateData: TaskPrivateData{
+		BillingSource: "subscription", SubscriptionId: sub.Id, Execution: &TaskExecutionSnapshot{RequestID: requestID},
+	}}
+	insertTask(t, task)
+	return task
+}
+
 func TestSettleCodingPlanReservationMissingActive(t *testing.T) {
 	for _, tc := range []string{"settle", "task", "task from zero"} {
 		t.Run(tc, func(t *testing.T) {
@@ -1669,14 +1678,16 @@ func TestSettleCodingPlanReservationMissingActive(t *testing.T) {
 				require.NoError(t, client.ZAdd(ctx, keys[2], &redis.Z{Member: bucketForRequest(t, "pending"), Score: 1}).Err())
 			}
 			require.NoError(t, client.Del(ctx, keys[4]).Err())
+			var task *Task
 			if tc == "settle" {
 				require.NoError(t, SettleCodingPlanReservation("pending", -3))
+				task = seedCodingPlanRefundTask(t, sub, "pending", 7)
 			} else {
-				task := &Task{TaskID: "pending", UserId: sub.UserId, Quota: 10, PrivateData: TaskPrivateData{BillingSource: "subscription", SubscriptionId: sub.Id, Execution: &TaskExecutionSnapshot{RequestID: "pending"}}}
+				quota := 10
 				if tc == "task from zero" {
-					task.Quota = 0
+					quota = 0
 				}
-				insertTask(t, task)
+				task = seedCodingPlanRefundTask(t, sub, "pending", quota)
 				_, err = task.SettleQuota(ctx, 7)
 				require.NoError(t, err)
 			}
@@ -1698,8 +1709,10 @@ func TestSettleCodingPlanReservationMissingActive(t *testing.T) {
 			require.NoError(t, err)
 			assert.Zero(t, stats.Rebuilds)
 			assertCodingGateWindows(t, sub.Id, map[string]string{"pending": "7"})
+			require.NoError(t, RefundCodingPlanSubscription("pending"))
+			assertCodingGateWindows(t, sub.Id, map[string]string{"pending": "7"})
 			for range 2 {
-				require.NoError(t, RefundCodingPlanSubscription("pending"))
+				require.NoError(t, task.RefundFunding(ctx))
 			}
 			assertCodingGateWindows(t, sub.Id, map[string]string{})
 			require.NoError(t, DB.First(&sub, sub.Id).Error)
@@ -1892,6 +1905,8 @@ func TestCodingPlanGateLayoutUpgradeMatrix(t *testing.T) {
 				assert.Equal(t, live, row.CodingOriginRequestId)
 			}
 			require.NoError(t, RefundCodingPlanSubscription(live))
+			assertCodingPlanGateUsage(t, sub.Id, 7, 7, 0)
+			require.NoError(t, seedCodingPlanRefundTask(t, sub, live, 7).RefundFunding(ctx))
 			assertCodingPlanGateUsage(t, sub.Id, 0, 0, 0)
 
 			// 最早的 RPM 滚出后，新请求可准入；迟到的迁移批次不能复活旧位置。
@@ -2045,7 +2060,7 @@ func TestCodingPlanGatePersistentRecoveryMatrix(t *testing.T) {
 			assert.Equal(t, "final", gateCheckProgress(t, second.Id).Phase)
 
 			require.NoError(t, SettleCodingPlanReservation("finish", 5))
-			require.NoError(t, RefundCodingPlanSubscription("cancel"))
+			require.NoError(t, seedCodingPlanRefundTask(t, second, "cancel", 15).RefundFunding(ctx))
 			n, err = RecoverCodingPlanGateSubscriptions(1)
 			require.NoError(t, err)
 			require.Equal(t, 1, n)
@@ -2587,6 +2602,8 @@ func TestCodingPlanGateBucketLifecycle(t *testing.T) {
 	require.NoError(t, SettleCodingPlanReservation(second, 1))
 	check(7, 16, 0)
 	require.NoError(t, RefundCodingPlanSubscription(first))
+	check(7, 16, 0)
+	require.NoError(t, seedCodingPlanRefundTask(t, sub, first, 16).RefundFunding(t.Context()))
 	check(8, 0, 0)
 	assert.EqualValues(t, 6, sub.AmountUsed)
 	require.NoError(t, ReconcileCodingPlanLedger(sub.Id))

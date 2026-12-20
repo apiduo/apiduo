@@ -141,10 +141,82 @@ func TestCodingPlanEnforcedBudgetMatrix(t *testing.T) {
 				req.RequestId = mode
 				_, err = PreConsumeCodingPlanSubscription(req)
 				require.NoError(t, err)
+				require.NoError(t, AdjustCodingPlanWindowUsage(req.RequestId, 10))
+				require.NoError(t, AdjustCodingPlanWindowUsage(req.RequestId, -10))
 			}
 			require.NoError(t, db.First(&sub, sub.Id).Error)
 			assert.EqualValues(t, 15, sub.AmountUsed)
 			require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+		})
+	}
+}
+
+func TestAdjustCodingPlanWindowUsageSeatBudgetMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			require.NoError(t, db.Model(&sub).Update("coding_team_seats", 2).Error)
+			seat, req := codingGateSeat(t, sub, "prior", 2)
+			require.NoError(t, db.Model(&CodingPlanSeat{}).Where("id = ?", seat.Id).Updates(map[string]any{"budget_mode": CodingSeatBudgetEnforced, "budget_quota": 40}).Error)
+			req.Amount = 10
+			_, err := PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			require.NoError(t, SettleCodingPlanReservation("prior", 0))
+			req.RequestId = "current"
+			_, err = PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			var before CodingPlanSeatUsage
+			require.NoError(t, db.First(&before).Error)
+			require.EqualValues(t, 10, before.ReservedQuota)
+			require.EqualValues(t, 10, before.SettledQuota)
+			err = AdjustCodingPlanWindowUsage("current", 30)
+			assertCodingGateError(t, err, "coding_seat_budget_exhausted", 403)
+			var after CodingPlanSeatUsage
+			require.NoError(t, db.First(&after).Error)
+			assert.Equal(t, before, after)
+			var reservation CodingPlanReservation
+			require.NoError(t, db.Where("request_id = ?", "current").First(&reservation).Error)
+			assert.EqualValues(t, 10, reservation.ReservedQuota)
+			assert.Equal(t, 1, reservation.Revision)
+			var record SubscriptionPreConsumeRecord
+			require.NoError(t, db.Where("request_id = ?", "current").First(&record).Error)
+			assert.EqualValues(t, 10, record.PreConsumed)
+			report, err := BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			require.True(t, report.Ok)
+			assert.EqualValues(t, 20, report.AmountUsed)
+			assert.EqualValues(t, 3, report.EventCount)
+			assertCodingGateWindows(t, sub.Id, map[string]string{"prior": "10", "current": "10"})
+			assertCodingPlanGateUsage(t, sub.Id, 20, 20, 1)
+			require.NoError(t, AdjustCodingPlanWindowUsage("current", 10))
+			assertCodingPlanGateUsage(t, sub.Id, 30, 30, 1)
+
+			req.RequestId = "competitor"
+			var reserveErr, admitErr error
+			var wg sync.WaitGroup
+			wg.Go(func() { reserveErr = AdjustCodingPlanWindowUsage("current", 10) })
+			wg.Go(func() { _, admitErr = PreConsumeCodingPlanSubscription(req) })
+			wg.Wait()
+			if admitErr == nil {
+				assertCodingGateError(t, reserveErr, "coding_seat_budget_exhausted", 403)
+				require.NoError(t, SettleCodingPlanReservation("competitor", 0))
+			} else {
+				require.NoError(t, reserveErr)
+				assertCodingGateError(t, admitErr, "coding_seat_budget_exhausted", 403)
+			}
+			assertCodingPlanGateUsage(t, sub.Id, 40, 40, 1)
+			require.NoError(t, db.Model(&CodingPlanSeat{}).Where("id = ?", seat.Id).Update("status", CodingSeatArchived).Error)
+			assertCodingGateError(t, AdjustCodingPlanWindowUsage("current", 1), "coding_seat_budget_exhausted", 403)
+			require.NoError(t, db.Delete(&CodingPlanSeat{}, seat.Id).Error)
+			assertCodingGateError(t, AdjustCodingPlanWindowUsage("current", 1), "coding_seat_disabled", 403)
+			require.NoError(t, SettleCodingPlanReservation("current", 15))
+			assertCodingPlanGateUsage(t, sub.Id, 55, 55, 0)
+			require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+			require.NoError(t, db.First(&after).Error)
+			assert.EqualValues(t, 55, after.SettledQuota)
+			assert.Zero(t, after.ReservedQuota)
 		})
 	}
 }

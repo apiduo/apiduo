@@ -154,6 +154,11 @@ func (s *BillingSession) needsRefundLocked() bool {
 		// fundingSettled 时资金来源已提交结算，不能再退预扣费
 		return false
 	}
+	// APIDUO:coding-plan-admission:BEGIN
+	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.settlementStarted {
+		return false
+	}
+	// APIDUO:coding-plan-admission:END
 	if s.tokenConsumed > 0 {
 		return true
 	}
@@ -318,6 +323,9 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 	case *SubscriptionFunding:
 		// APIDUO:coding-plan-admission:BEGIN
 		if funding.coding {
+			if funding.settlementStarted {
+				return errors.New("Coding Plan settlement already started")
+			}
 			if err := model.AdjustCodingPlanWindowUsage(funding.requestId, int64(delta)); err != nil {
 				var codingGateErr *model.CodingPlanGateError
 				if errors.As(err, &codingGateErr) {

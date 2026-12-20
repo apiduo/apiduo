@@ -136,13 +136,11 @@ func TestPreConsumeCodingPlanPersonalReset(t *testing.T) {
 		s.NextResetTime = s.StartTime + 86400
 		s.AmountUsed = s.AmountTotal
 	})
-	result, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "personal-reset", 10))
-	require.NoError(t, err)
-	assert.Zero(t, result.AmountUsedBefore)
-	assert.EqualValues(t, 10, result.AmountUsedAfter)
-	var sub UserSubscription
-	require.NoError(t, DB.First(&sub, fx.sub.Id).Error)
-	assert.Greater(t, sub.NextResetTime, GetDBTimestamp())
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "personal-reset", 10))
+	assertCodingGateError(t, err, codingplan.CodeMonthlyQuotaExhausted, 403)
+	assertCodingAdmissionRejected(t, fx.sub)
+	sub := getSubscriptionResetSub(t, fx.sub.Id)
+	assert.Equal(t, fx.sub.NextResetTime, sub.NextResetTime)
 }
 
 func TestPreConsumeCodingPlanReservesConcurrencyWindowsAndMonthlyQuota(t *testing.T) {
@@ -645,6 +643,8 @@ func TestGetCodingPlanGateUsageReportsLiveWindowsAndConcurrency(t *testing.T) {
 
 	// 全部退款后窗口无活跃占用：释放/清空时间归零。
 	require.NoError(t, RefundCodingPlanSubscription("req-usage-a"))
+	assertCodingPlanGateUsage(t, fx.sub.Id, 5, 5, 0)
+	require.NoError(t, seedCodingPlanRefundTask(t, fx.sub, "req-usage-a", 5).RefundFunding(t.Context()))
 	usage, err = GetCodingPlanGateUsage(fx.sub.Id, 0, 0)
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, usage.Window5hUsed)
