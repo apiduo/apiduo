@@ -151,6 +151,7 @@ except Exception as exc:  # noqa: BLE001
 # ------------------------------------------------------------------ 0. 夹具
 print("-- 0. 准备夹具：root 登录、建 Team 计划、建用户、绑定订阅")
 root = login(ROOT_USER, ROOT_PASSWORD)
+call("PUT", "/api/apiduo/admin/coding/settings", {"seat_budget_alerts_enabled": False, "ledger_audit_enabled": False}, root)
 
 plan_body = {
     "title": f"E2E Team Plan {RUN}",
@@ -202,9 +203,8 @@ sub_id = mine[0]["id"]
 print("-- 1. Key 分组（席位）与管理端计划字段")
 code, body = call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/seats", None, user)
 lst = body.get("data") or {}
-legacy_id = lst.get("legacy_seat_id")
-check("Team 订阅自动带 legacy 分组且不占名额", lst.get("team_enabled") is True and legacy_id and lst.get("used_seat_slots") == 0
-      and len(lst.get("seats") or []) == 1 and lst["seats"][0]["kind"] == "legacy", str(lst)[:300])
+check("新 Team 订阅无历史分组（新站无 legacy 兼容层）", lst.get("team_enabled") is True and lst.get("used_seat_slots") == 0
+      and len(lst.get("seats") or []) == 0 and "legacy_seat_id" not in lst, str(lst)[:300])
 check("订阅级默认并发上限与闸门可用性回显", lst.get("coding_seat_concurrency_limit") == 2 and lst.get("concurrency_available") is True, str(lst)[:200])
 
 code, body = call("POST", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/seats",
@@ -251,7 +251,10 @@ check("陈旧版本更新被拒", body.get("success") is False and body.get("cod
 
 code, body = call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/seats", None, user)
 lst = body.get("data") or {}
-check("席位名额计数：已用 5 / 名额 5", lst.get("used_seat_slots") == 5 and len(lst.get("seats") or []) == 6, f"used={lst.get('used_seat_slots')} len={len(lst.get('seats') or [])}")
+check("分组名额计数：已用 5 / 名额 5，无 legacy 分组", lst.get("used_seat_slots") == 5 and len(lst.get("seats") or []) == 5
+      and all(s["kind"] in ("personal", "project", "service") for s in lst.get("seats") or []), f"used={lst.get('used_seat_slots')} len={len(lst.get('seats') or [])}")
+check("席位视图带投影字段 occupied_quota / reserved_quota / used_quota（新建分组均为 0，usage_available=true）",
+      all(s.get("occupied_quota") == 0 and s.get("reserved_quota") == 0 and s.get("used_quota") == 0 and s.get("usage_available") is True for s in lst.get("seats") or []), str(lst.get("seats"))[:300])
 
 # 管理端表单字段 round-trip
 code, body = call("PUT", f"/api/apiduo/admin/coding/plans/{plan_id}", {"coding_version": plan_version, "coding_team_seats": 4}, root)
@@ -264,12 +267,12 @@ if body.get("success"):
     plan_version = body["data"]["coding_version"]
 
 # ------------------------------------------------------------------ 2. Key
-print("-- 2. 按分组建 Key（含上限 / legacy 拒绝）")
+print("-- 2. 按分组建 Key（含上限 / 无效分组拒绝）")
 code, body = call("POST", "/api/apiduo/coding-plan/tokens", {"subscription_id": sub_id, "name": "missing-seat"}, user)
 check("Team 订阅建 Key 不选分组被拒", body.get("success") is False and body.get("code") == "coding_team_seat_required", str(body)[:300])
 
-code, body = call("POST", "/api/apiduo/coding-plan/tokens", {"subscription_id": sub_id, "seat_id": legacy_id, "name": "legacy-key"}, user)
-check("legacy 分组不可新建 Key", body.get("success") is False, str(body)[:300])
+code, body = call("POST", "/api/apiduo/coding-plan/tokens", {"subscription_id": sub_id, "seat_id": 999999, "name": "ghost-key"}, user)
+check("不存在的分组不可新建 Key", body.get("success") is False and body.get("code") == "coding_team_seat_invalid", str(body)[:300])
 
 def new_token(seat_id, name):
     code, body = call("POST", "/api/apiduo/coding-plan/tokens", {"subscription_id": sub_id, "seat_id": seat_id, "name": name}, user)
@@ -347,21 +350,21 @@ check("summary: requests=5 consumed=25000 tokens=10/30",
 check("budget: amount_used=25000 cycle_consumed=25000 窗口占用=25000 percent_used 正确",
       budget.get("amount_used") == 25000 and budget.get("cycle_consumed") == 25000 and budget.get("window_5h_used") == 25000
       and budget.get("window_week_used") == 25000 and budget.get("percent_used") == 0 and budget.get("remaining") == 10000000 - 25000, str(budget)[:400])
-check("budget: gate_available=true 且 gate_sampled_at>0（实时闸门读数）", budget.get("gate_available") is True and (budget.get("gate_sampled_at") or 0) > 0, str(budget)[:300])
-check("按分组聚合：alice=15000 / ci-bot=5000 / project-x=5000（cycle_consumed 一致）",
-      (seats.get(s_alice_id) or {}).get("consumed") == 15000 and (seats.get(s_alice_id) or {}).get("cycle_consumed") == 15000
-      and (seats.get(s_ci_id) or {}).get("consumed") == 5000 and (seats.get(s_ci_id) or {}).get("cycle_consumed") == 5000
-      and (seats.get(s_proj_id) or {}).get("consumed") == 5000 and (seats.get(s_proj_id) or {}).get("cycle_consumed") == 5000, str(list(seats.values())))
+check("budget: gate_available=true 且无 gate_sampled_at（进程内采样已移除）", budget.get("gate_available") is True and "gate_sampled_at" not in budget, str(budget)[:300])
+check("按分组聚合：alice=15000 / ci-bot=5000 / project-x=5000，occupied_quota 来自投影且与净消耗一致",
+      (seats.get(s_alice_id) or {}).get("consumed") == 15000 and (seats.get(s_alice_id) or {}).get("occupied_quota") == 15000
+      and (seats.get(s_ci_id) or {}).get("consumed") == 5000 and (seats.get(s_ci_id) or {}).get("occupied_quota") == 5000
+      and (seats.get(s_proj_id) or {}).get("consumed") == 5000 and (seats.get(s_proj_id) or {}).get("occupied_quota") == 5000
+      and all("cycle_consumed" not in s for s in seats.values()), str(list(seats.values()))[:400])
 check("按 Key 聚合：alice-mac=15000 / alice-ci=0 / ci-main=5000 / proj-key=5000（同组多 Key 各自独立归属）",
       (toks.get(tok_alice_mac_id) or {}).get("consumed") == 15000 and (toks.get(tok_alice_ci_id) or {}).get("consumed") == 0
       and (toks.get(tok_ci_id) or {}).get("consumed") == 5000 and (toks.get(tok_proj_id) or {}).get("consumed") == 5000 and len(toks) == 4, str(list(toks.values())))
 check("按模型聚合：mock-gpt 5 次 25000", (models.get("mock-gpt") or {}).get("requests") == 5 and (models.get("mock-gpt") or {}).get("consumed") == 25000, str(models))
-cov = usage.get("coverage") or {}
-check("coverage: 无未归属、attribution_epoch>0、非 legacy fallback",
-      cov.get("unattributed_requests") == 0 and cov.get("unattributed_consumed") == 0 and (cov.get("attribution_epoch") or 0) > 0 and cov.get("legacy_fallback") is False, str(cov))
+check("用量响应已移除 coverage 与 recent（归因兜底与重复明细查询下线）", "coverage" not in usage and "recent" not in usage, str(list(usage.keys()))[:300])
 opts = usage.get("options") or {}
-check("options 列出全部分组（6）/Key（4）/模型（1）",
-      len(opts.get("seats") or []) == 6 and len(opts.get("tokens") or []) == 4 and "mock-gpt" in (opts.get("models") or []), str(opts)[:300])
+check("options 列出全部分组（5）/Key（4）/模型（1），分组 kind 无 legacy",
+      len(opts.get("seats") or []) == 5 and len(opts.get("tokens") or []) == 4 and "mock-gpt" in (opts.get("models") or [])
+      and all(s["kind"] in ("personal", "project", "service") for s in opts.get("seats") or []), str(opts)[:300])
 
 # 筛选
 def usage_with(query):
@@ -375,10 +378,10 @@ check("筛选按分组 alice：汇总 15000/3 请求；options 不随筛选收�
       and any(t["token_id"] == tok_ci_id for t in (u1.get("options") or {}).get("tokens") or []), str(u1.get("summary")) + str(u1.get("options"))[:200])
 u2 = usage_with(f"range=cycle&tz_offset_minutes=480&token_id={tok_ci_id}")
 u2_seats = {s["seat_id"]: s for s in u2.get("seats") or []}
-check("筛选按 Key ci-main：汇总 5000/1 请求；筛选后组排行 ci-bot=5000、alice=0 但其 cycle_consumed 仍为 15000",
+check("筛选按 Key ci-main：汇总 5000/1 请求；筛选后组排行 ci-bot=5000、alice=0 但其 occupied_quota（投影）仍为 15000",
       (u2.get("summary") or {}).get("consumed") == 5000 and (u2.get("summary") or {}).get("requests") == 1
       and (u2_seats.get(s_ci_id) or {}).get("consumed") == 5000 and (u2_seats.get(s_alice_id) or {}).get("consumed") == 0
-      and (u2_seats.get(s_alice_id) or {}).get("cycle_consumed") == 15000, str(u2.get("summary")) + str(list(u2_seats.values()))[:300])
+      and (u2_seats.get(s_alice_id) or {}).get("occupied_quota") == 15000, str(u2.get("summary")) + str(list(u2_seats.values()))[:300])
 u3 = usage_with("range=cycle&tz_offset_minutes=480&model=nonexistent-model")
 check("筛选不存在的模型：0 请求 0 额度，options.models 仍是全量 [mock-gpt]",
       (u3.get("summary") or {}).get("requests") == 0 and (u3.get("summary") or {}).get("consumed") == 0 and (u3.get("options") or {}).get("models") == ["mock-gpt"], str(u3.get("options")))
@@ -416,10 +419,11 @@ ex = body.get("data") or {}
 content = ex.get("content") or ""
 lines = content.splitlines()
 parsed_rows = list(csv.reader(io.StringIO(content.lstrip("\ufeff"))))
-check("导出 CSV：BOM + 新表头（含原始提交额度/净消耗额度）+ 5 行明细",
+check("导出 CSV：BOM + 12 列新表头（含分组/Key ID、累计正向扣费、净消耗额度、原始请求ID）+ 5 行明细",
       content.startswith("\ufeff") and len(parsed_rows) == 6
-      and parsed_rows[0] == ["时间", "席位", "令牌", "模型", "输入Token", "输出Token", "原始提交额度", "净消耗额度", "耗时ms"]
-      and all(r[6] == "5000" and r[7] == "5000" for r in parsed_rows[1:]), str(parsed_rows[:2])[:300])
+      and parsed_rows[0] == ["时间", "分组ID", "分组", "KeyID", "Key", "模型", "输入Token", "输出Token", "累计正向扣费", "净消耗额度", "耗时ms", "原始请求ID"]
+      and all(r[8] == "5000" and r[9] == "5000" and r[11] != "" for r in parsed_rows[1:])
+      and all(r[1].isdigit() and r[3].isdigit() and r[5] == "mock-gpt" for r in parsed_rows[1:]), str(parsed_rows[:2])[:300])
 check("导出文件名规范", (ex.get("filename") or "").startswith(f"tokenplan-usage-{sub_id}-cycle-"), str(ex.get("filename")))
 
 # ClickHouse 日志归因（真实日志库）
@@ -448,14 +452,22 @@ check("席位投影与事件一致：alice 15000 / ci-bot 5000 / project-x 5000"
       and (seat_reports.get(s_ci_id) or {}).get("projection_settled") == 5000 and (seat_reports.get(s_proj_id) or {}).get("projection_settled") == 5000, str(seat_reports))
 
 # ------------------------------------------------------------------ 4. 预算提醒
-print("-- 4. 席位预算提醒（80/95/100% 入队 → 后台投递）")
+print("-- 4. 席位预算提醒（默认关闭 → 服务端开关开启 → 扫描入队 → 后台投递）")
+code, body = call("GET", "/api/apiduo/admin/coding/plans", None, root)
+setting_payload = (body.get("data") or {})
+check("管理端配置回显两个后台任务开关且默认关闭", body.get("success") is True and setting_payload.get("seat_budget_alerts_enabled") is False and setting_payload.get("ledger_audit_enabled") is False, str(setting_payload)[:200] + str(body.get("message")))
+check("默认关闭时预算提醒表为空（资金事务不写提醒）", len(mysql(f"SELECT id FROM coding_plan_seat_budget_alerts WHERE user_subscription_id = {sub_id}")) == 0)
+
+code, body = call("PUT", "/api/apiduo/admin/coding/settings", {"seat_budget_alerts_enabled": True}, root)
+check("开启 seat_budget_alerts_enabled 开关", body.get("success") is True and (body.get("data") or {}).get("seat_budget_alerts_enabled") is True, str(body)[:300])
+
 def alert_rows():
     rows = mysql(f"SELECT seat_id, threshold, percent, status FROM coding_plan_seat_budget_alerts WHERE user_subscription_id = {sub_id} ORDER BY seat_id, threshold")
     return rows
 
-rows = alert_rows()
 expected = {(str(s_alice_id), "80"), (str(s_alice_id), "95"), (str(s_alice_id), "100"), (str(s_ci_id), "80")}
-check("入队阈值行：alice 80/95/100 + ci-bot 80（共 4 行）", {(r[0], r[1]) for r in rows} == expected, str(rows))
+rows = wait_until(lambda: alert_rows() if {(r[0], r[1]) for r in alert_rows()} == expected else None, timeout=70, interval=2) or alert_rows()
+check("后台扫描按投影入队阈值行：alice 80/95/100 + ci-bot 80（共 4 行）", {(r[0], r[1]) for r in rows} == expected, str(rows))
 done = wait_until(lambda: rows if all(r[3] in ("sent", "skipped") for r in mysql(f"SELECT seat_id, threshold, percent, status FROM coding_plan_seat_budget_alerts WHERE user_subscription_id = {sub_id}")) else None, timeout=70, interval=2)
 rows_final = alert_rows()
 check("后台维护任务把 4 行提醒全部投递完成（状态 sent）", done is not None and all(r[3] == "sent" for r in rows_final), str(rows_final))
@@ -497,8 +509,8 @@ check("归档分组的用量历史仍可筛选查看（5000 / 1 请求）；opti
 u_after = wait_until(lambda: (lambda d: d if d and d.get("summary", {}).get("requests") == 6 else None)(((call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_id}/usage?range=cycle&tz_offset_minutes=480", None, user)[1]).get("data"))), timeout=15) or {}
 check("恢复后总消耗 30000 / 6 请求（alice 20000, ci-bot 5000, project-x 5000）",
       (u_after.get("summary") or {}).get("consumed") == 30000 and (u_after.get("summary") or {}).get("requests") == 6, str(u_after.get("summary")))
-seat_cycle = {s["seat_id"]: s["cycle_consumed"] for s in u_after.get("seats") or []}
-check("cycle_consumed 不受筛选影响（alice 20000 / ci-bot 5000）", seat_cycle.get(s_alice_id) == 20000 and seat_cycle.get(s_ci_id) == 5000, str(seat_cycle))
+seat_occupied = {s["seat_id"]: s.get("occupied_quota") for s in u_after.get("seats") or []}
+check("投影 occupied_quota 与全周期净消耗一致（alice 20000 / ci-bot 5000）", seat_occupied.get(s_alice_id) == 20000 and seat_occupied.get(s_ci_id) == 5000, str(seat_occupied))
 
 # ------------------------------------------------------------------ 6. 委派 Key 资源隔离
 print("-- 6. 委派 Key 资源隔离（非模型端点 403 coding_scope_not_allowed）")
@@ -557,5 +569,5 @@ check("重建后账本仍 ok 且 amount_used 不变", (body.get("data") or {}).g
 print(f"\n== 汇总：PASS={PASS} FAIL={FAIL}")
 for name, detail in FAILURES:
     print(f"  FAILED: {name} :: {detail}")
-print(f"FIXTURE plan_id={plan_id} user_id={user_id} subscription_id={sub_id} seats=alice:{s_alice_id},ci-bot:{s_ci_id},project-x:{s_proj_id},replacement:{s_repl_id} legacy:{legacy_id} tokens=alice-mac:{tok_alice_mac_id},alice-ci:{tok_alice_ci_id},ci-main:{tok_ci_id},proj-key:{tok_proj_id}")
+print(f"FIXTURE plan_id={plan_id} user_id={user_id} subscription_id={sub_id} seats=alice:{s_alice_id},ci-bot:{s_ci_id},project-x:{s_proj_id},replacement:{s_repl_id} tokens=alice-mac:{tok_alice_mac_id},alice-ci:{tok_alice_ci_id},ci-main:{tok_ci_id},proj-key:{tok_proj_id}")
 sys.exit(0 if FAIL == 0 else 1)

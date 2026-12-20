@@ -1492,6 +1492,11 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	if tx == nil || sub == nil || plan == nil {
 		return errors.New("invalid reset args")
 	}
+	// APIDUO:coding-team:BEGIN
+	if sub.CodingTeamSeats > 0 {
+		return nil
+	}
+	// APIDUO:coding-team:END
 	if sub.NextResetTime > 0 && sub.NextResetTime > now {
 		return nil
 	}

@@ -15,24 +15,28 @@ import (
 func TestCodingPlanDelegatedScope(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.UserSubscription{}, &model.Task{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.AuditOutbox{}, &model.CodingPlanSeatUsage{}, &model.UserSubscription{}, &model.Task{}, &model.Log{}))
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 	u := model.User{Username: "scope", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
 	require.NoError(t, db.Create(&u).Error)
 	sub := model.UserSubscription{UserId: u.Id, CodingEnabled: true, Status: "active", EndTime: common.GetTimestamp() + 3600, CodingTokenLimit: 5, CodingTeamSeats: 2, CodingSeatTokenLimit: 2}
 	require.NoError(t, db.Create(&sub).Error)
 	keys := map[string]string{}
-	for i, kind := range []string{"project", "service", "legacy", "personal"} {
-		id := 0
-		if i != 3 {
-			s := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Name: kind, Kind: kind, Status: "active"}
-			require.NoError(t, db.Create(&s).Error)
-			id = s.Id
+	personal := sub
+	personal.Id, personal.CodingTeamSeats, personal.CodingSeatTokenLimit = 0, 0, 0
+	require.NoError(t, db.Create(&personal).Error)
+	for _, kind := range []string{"project", "service", "personal"} {
+		sid, id := sub.Id, 0
+		if kind == "personal" {
+			sid = personal.Id
+		} else {
+			seat, err := model.CreateCodingPlanSeat(u.Id, sid, model.CodingPlanSeatCreate{Name: kind, Kind: kind})
+			require.NoError(t, err)
+			id = seat.Id
 		}
-		key, hash, _, err := model.GenerateCodingPlanTokenKey()
+		_, key, err := model.CreateCodingPlanToken(u.Id, sid, id, kind, 0, nil)
 		require.NoError(t, err)
 		keys[kind] = key
-		require.NoError(t, db.Create(&model.CodingPlanToken{UserId: u.Id, UserSubscriptionId: sub.Id, SeatId: id, TokenHash: hash, Status: "active", Name: kind}).Error)
 	}
 	require.NoError(t, db.Create(&model.Token{Key: "ordinary", UserId: u.Id, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
 	keys["ordinary"] = "sk-ordinary"
@@ -78,7 +82,7 @@ func TestCodingPlanDelegatedScope(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&model.Task{TaskID: "history", UserId: u.Id}).Error)
 	assert.Equal(t, 404, call("project", "GET /v1/tasks/history").Code)
-	for _, kind := range []string{"legacy", "ordinary", "personal"} {
+	for _, kind := range []string{"ordinary", "personal"} {
 		assert.Equal(t, 200, call(kind, "GET /v1/tasks/history").Code)
 		assert.NotContains(t, call(kind, "GET /api/usage/token/").Body.String(), "coding_scope_not_allowed")
 	}

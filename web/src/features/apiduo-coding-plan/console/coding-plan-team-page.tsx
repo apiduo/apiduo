@@ -241,18 +241,13 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
             <div className='flex flex-wrap items-start justify-between gap-2'>
               <div className='min-w-0'>
                 <div className='flex flex-wrap items-center gap-2'>
-                  <h3 className='text-sm font-semibold'>
-                    {seat.kind === 'legacy'
-                      ? t('Legacy shared keys')
-                      : seat.name}
-                  </h3>
+                  <h3 className='text-sm font-semibold'>{seat.name}</h3>
                   <span className='cs-tag'>
                     {
                       {
                         personal: t('Personal'),
                         project: t('Project'),
                         service: t('Service'),
-                        legacy: t('Legacy'),
                       }[seat.kind]
                     }
                   </span>
@@ -260,7 +255,7 @@ function TeamGroups({ subscriptionId }: { subscriptionId: number }) {
                 </div>
                 {seat.note && <p className='cs-panel-desc mt-1'>{seat.note}</p>}
               </div>
-              {seat.kind !== 'legacy' && seat.status !== 'archived' && (
+              {seat.status !== 'archived' && (
                 <div className='flex flex-wrap gap-1'>
                   <Button
                     variant='ghost'
@@ -375,16 +370,24 @@ function SeatUsage({
             {target ?? t('Shared quota')} ·{' '}
           </span>
           {usageAvailable ? (
-            money.formatQuota(seat.used_quota)
+            money.formatQuota(seat.occupied_quota)
           ) : (
             <span>{t('Usage data is temporarily unavailable')}</span>
           )}
           {target && ` / ${money.formatQuota(seat.budget_quota)}`}
+          {usageAvailable && seat.reserved_quota > 0 && (
+            <span className='text-muted-foreground'>
+              {' · '}
+              {t('In flight {{quota}}', {
+                quota: money.formatQuota(seat.reserved_quota),
+              })}
+            </span>
+          )}
           {target && usageAvailable && (
             <BudgetProgress
               group
               label={target}
-              percent={(100 * seat.used_quota) / seat.budget_quota}
+              percent={(100 * seat.occupied_quota) / seat.budget_quota}
             />
           )}
         </div>

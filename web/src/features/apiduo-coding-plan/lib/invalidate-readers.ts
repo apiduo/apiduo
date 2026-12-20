@@ -36,7 +36,7 @@ export function invalidateCodingPlanGroupQueries(
         if (index === -1) seats.push(saved)
         else if (seats[index].version <= saved.version) seats[index] = saved
         const used_seat_slots = seats.filter(
-          (seat) => seat.kind !== 'legacy' && seat.status !== 'archived'
+          (seat) => seat.status !== 'archived'
         ).length
         return { ...current, seats, used_seat_slots }
       }

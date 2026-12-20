@@ -36,11 +36,9 @@ func seedCodingBudgetDelivery(t *testing.T, dialect string, used int64) (*model.
 	seat := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Name: "dev", Kind: "project", Status: "active", BudgetMode: "soft", BudgetQuota: 1000}
 	require.NoError(t, db.Create(&seat).Error)
 	require.NoError(t, db.Create(&model.CodingPlanSeatUsage{UserSubscriptionId: sub.Id, SeatId: seat.Id, SettledQuota: used}).Error)
-	for _, threshold := range []int{80, 95, 100} {
-		if used >= int64(10*threshold) {
-			require.NoError(t, db.Create(&model.CodingPlanSeatBudgetAlert{UserSubscriptionId: sub.Id, SeatId: seat.Id, CycleStart: sub.StartTime, Threshold: threshold}).Error)
-		}
-	}
+	last, err := model.ScanCodingPlanSeatBudgetAlerts(0, 200)
+	require.NoError(t, err)
+	assert.Equal(t, seat.Id, last)
 	return owner, sub, seat
 }
 
@@ -66,7 +64,8 @@ func TestCodingPlanBudgetDelivery(t *testing.T) {
 		assert.Zero(t, row.ClaimUntil)
 	}
 	require.NoError(t, model.DB.Model(&model.CodingPlanSeatUsage{}).Where("seat_id = ?", seat.Id).Update("reserved_quota", 40).Error)
-	require.NoError(t, model.DB.Create(&model.CodingPlanSeatBudgetAlert{UserSubscriptionId: sub.Id, SeatId: seat.Id, CycleStart: sub.StartTime, Threshold: 100}).Error)
+	_, err := model.ScanCodingPlanSeatBudgetAlerts(0, 200)
+	require.NoError(t, err)
 	for range 2 {
 		require.NoError(t, FlushCodingPlanSeatBudgetAlerts(50))
 	}
@@ -75,7 +74,7 @@ func TestCodingPlanBudgetDelivery(t *testing.T) {
 }
 
 func TestCodingPlanBudgetRevalidation(t *testing.T) {
-	for _, tc := range []string{"site", "user", "disabled", "missing_owner", "retracted", "archived", "shared", "legacy", "deleted", "next_cycle", "missing_sub"} {
+	for _, tc := range []string{"site", "user", "disabled", "missing_owner", "retracted", "archived", "shared", "deleted", "next_cycle", "missing_sub"} {
 		t.Run(tc, func(t *testing.T) {
 			owner, sub, seat := seedCodingBudgetDelivery(t, "sqlite", 950)
 			db := model.DB
@@ -99,8 +98,6 @@ func TestCodingPlanBudgetRevalidation(t *testing.T) {
 					require.NoError(t, db.Model(&seat).Update("status", tc).Error)
 				case "shared":
 					require.NoError(t, db.Model(&seat).Update("budget_mode", tc).Error)
-				case "legacy":
-					require.NoError(t, db.Model(&seat).Update("kind", tc).Error)
 				case "deleted":
 					require.NoError(t, db.Delete(&seat).Error)
 				case "next_cycle":
@@ -207,7 +204,9 @@ func TestCodingPlanBudgetPartialRetractionAndIndependentRetries(t *testing.T) {
 	other := model.CodingPlanSeat{UserSubscriptionId: sub.Id, Name: "ops", Kind: "service", Status: "active", BudgetMode: "enforced", BudgetQuota: 100}
 	require.NoError(t, db.Create(&other).Error)
 	require.NoError(t, db.Create(&model.CodingPlanSeatUsage{UserSubscriptionId: sub.Id, SeatId: other.Id, ReservedQuota: 81}).Error)
-	require.NoError(t, db.Create(&model.CodingPlanSeatBudgetAlert{UserSubscriptionId: sub.Id, SeatId: other.Id, CycleStart: sub.StartTime, Threshold: 80, ClaimUntil: common.GetTimestamp() - 1}).Error)
+	_, err := model.ScanCodingPlanSeatBudgetAlerts(seat.Id, 200)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.CodingPlanSeatBudgetAlert{}).Where("seat_id = ?", other.Id).Update("claim_until", common.GetTimestamp()-1).Error)
 	limited := errors.New("notification limit exceeded")
 	var notices []string
 	codingPlanSeatBudgetNotifyFn = func(_ int, _ string, _ dto.UserSetting, n dto.Notify) error {
@@ -225,4 +224,49 @@ func TestCodingPlanBudgetPartialRetractionAndIndependentRetries(t *testing.T) {
 	require.Len(t, rows, 2)
 	assert.Equal(t, "pending", rows[0].Status)
 	assert.Equal(t, "sent", rows[1].Status)
+}
+
+func initCodingPlanMaintenanceTestDB(t *testing.T) {
+	t.Helper()
+	t.Setenv("LOG_SQL_DSN", "")
+	prevMaster, prevLog, prevType := common.IsMasterNode, model.LOG_DB, common.LogDatabaseType()
+	common.IsMasterNode = false
+	t.Cleanup(func() {
+		common.IsMasterNode, model.LOG_DB = prevMaster, prevLog
+		common.SetLogDatabaseType(prevType)
+	})
+	require.NoError(t, model.InitLogDB())
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Task{}))
+}
+
+func TestCodingPlanMaintenanceBudgetSwitch(t *testing.T) {
+	_, _, seat := seedCodingBudgetDelivery(t, "sqlite", 800)
+	db := model.DB
+	initCodingPlanMaintenanceTestDB(t)
+	before := codingPlanSeatBudgetCursor
+	codingPlanSeatBudgetCursor = 0
+	t.Cleanup(func() { codingPlanSeatBudgetCursor = before })
+	calls := 0
+	codingPlanSeatBudgetNotifyFn = func(_ int, _ string, _ dto.UserSetting, n dto.Notify) error {
+		calls++
+		assert.Contains(t, n.Title, "100%")
+		return nil
+	}
+	require.NoError(t, db.Model(&model.CodingPlanSeatUsage{}).Where("seat_id = ?", seat.Id).Update("reserved_quota", 200).Error)
+	assert.False(t, model.CodingPlanSeatBudgetAlertsEnabled())
+	runCodingPlanMaintenance(1)
+	var pending []model.CodingPlanSeatBudgetAlert
+	require.NoError(t, db.Find(&pending).Error)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "pending", pending[0].Status)
+	assert.Zero(t, calls)
+	require.NoError(t, model.SetOptionRaw("coding_plan_setting.seat_budget_alerts_enabled", "1"))
+	runCodingPlanMaintenance(2)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, seat.Id, codingPlanSeatBudgetCursor)
+	runCodingPlanMaintenance(3)
+	assert.Zero(t, codingPlanSeatBudgetCursor)
+	var count int64
+	require.NoError(t, db.Model(&model.CodingPlanSeatBudgetAlert{}).Where("status = ?", "sent").Count(&count).Error)
+	assert.EqualValues(t, 3, count)
 }

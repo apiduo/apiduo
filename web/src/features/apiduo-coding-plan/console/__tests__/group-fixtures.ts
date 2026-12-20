@@ -61,6 +61,7 @@ export function makeToken(
 export function makeSeat(
   overrides: Partial<CodingPlanSeat> = {}
 ): CodingPlanSeat {
+  const { used_quota = 4500000, reserved_quota = 0 } = overrides
   return {
     usage_available: true,
     id: 11,
@@ -81,8 +82,9 @@ export function makeSeat(
     archived_at: 0,
     token_count: 1,
     active_token_count: 1,
-    used_quota: 4500000,
-    reserved_quota: 0,
+    used_quota,
+    reserved_quota,
+    occupied_quota: used_quota + reserved_quota,
     last_used_at: 1700000010,
     ...overrides,
   }
@@ -100,8 +102,7 @@ export function seatList(
     coding_seat_concurrency_limit: 0,
     concurrency_available: true,
     coding_token_limit: 12,
-    used_seat_slots: 1,
-    legacy_seat_id: 5,
+    used_seat_slots: seats.filter((seat) => seat.status !== 'archived').length,
     seats,
   }
 }

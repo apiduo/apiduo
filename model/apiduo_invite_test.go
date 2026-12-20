@@ -361,9 +361,14 @@ func TestInviteFreezeAndRefund(t *testing.T) {
 		switch mode {
 		case "refund":
 			inviteActivate(t, r)
-			handled, err := AdjustCodingPlanTaskSettlement(r.SourceSubscriptionId, r.SourceTradeNo, -50)
+			require.NoError(t, DB.AutoMigrate(&Task{}, &Channel{}))
+			var sub UserSubscription
+			require.NoError(t, DB.First(&sub, r.SourceSubscriptionId).Error)
+			task := &Task{TaskID: r.SourceTradeNo, UserId: sub.UserId, Quota: 50, PrivateData: TaskPrivateData{BillingSource: "subscription", SubscriptionId: sub.Id, Execution: &TaskExecutionSnapshot{RequestID: r.SourceTradeNo}}}
+			insertTask(t, task)
+			delta, err := task.SettleQuota(t.Context(), 0)
 			require.NoError(t, err)
-			require.True(t, handled)
+			assert.Equal(t, -50, delta)
 		case "cancel":
 			_, err := AdminInvalidateUserSubscription(r.SourceSubscriptionId)
 			require.NoError(t, err)

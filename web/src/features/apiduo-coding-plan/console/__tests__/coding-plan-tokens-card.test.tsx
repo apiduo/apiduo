@@ -354,12 +354,12 @@ describe('Team tokens', () => {
     vi.mocked(getCodingPlanTokens).mockResolvedValue([])
     vi.mocked(createCodingPlanToken).mockResolvedValue(makeToken())
   })
-  it('only accepts a selected active, non-legacy group in the target subscription', async () => {
+  it('only accepts a selected active group in the target subscription', async () => {
     const user = userEvent.setup()
     vi.mocked(getCodingPlanSeats).mockResolvedValue(
       seatList([
         makeSeat(),
-        makeSeat({ id: 5, kind: 'legacy', name: 'Legacy shared keys' }),
+        makeSeat({ id: 5, status: 'archived', name: 'Closed' }),
         makeSeat({ id: 4, status: 'suspended', name: 'Paused' }),
         makeSeat({ id: 8, user_subscription_id: 8, name: 'Other' }),
       ])

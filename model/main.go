@@ -470,9 +470,6 @@ func migrateDB() error {
 	if err := EnsureCodingPlanLedgerBackfill(); err != nil {
 		return fmt.Errorf("backfill coding plan ledger: %w", err)
 	}
-	if err := EnsureCodingPlanLogAttributionEpoch(); err != nil {
-		return fmt.Errorf("initialize coding plan log attribution epoch: %w", err)
-	}
 	/* APIDUO:coding-plan:END */
 	/* APIDUO:growth:BEGIN */
 	// 增长运营只落两类表：每用户一行的聚合/分层结论，以及触达与批次两张业务表。

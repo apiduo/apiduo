@@ -31,6 +31,14 @@ func TestCodingPlanLedgerLifecycle(t *testing.T) {
 		require.NoError(t, DB.Where("seat_id = ?", seat.Id).First(&usage).Error)
 		assert.Equal(t, r, usage.ReservedQuota)
 		assert.Equal(t, s, usage.SettledQuota)
+		list, err := ListCodingPlanSeats(sub.UserId, sub.Id)
+		require.NoError(t, err)
+		require.Len(t, list.Seats, 1)
+		view := list.Seats[0]
+		assert.True(t, view.UsageAvailable)
+		assert.Equal(t, s, view.UsedQuota)
+		assert.Equal(t, r, view.ReservedQuota)
+		assert.Equal(t, r+s, view.OccupiedQuota)
 		require.NoError(t, DB.First(&sub, sub.Id).Error)
 		assert.Equal(t, 7+r+s, sub.AmountUsed)
 	}
@@ -144,31 +152,32 @@ func TestCodingPlanEnforcedBudgetMatrix(t *testing.T) {
 	}
 }
 
-func TestCodingPlanLedgerOpeningSeatsAndCorrections(t *testing.T) {
+func TestCodingPlanLedgerOpeningBalanceAndCorrections(t *testing.T) {
 	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.AmountUsed = 55 })
 	sub := fx.sub
-	old := []CodingPlanReservation{
-		{UserId: sub.UserId, UserSubscriptionId: sub.Id, RequestId: "before", SeatId: 7, ReservedQuota: 10, Status: "reserved"},
-		{UserId: sub.UserId, UserSubscriptionId: sub.Id, RequestId: "charged", SeatId: 7, SettledQuota: 15, Status: "settled"},
-	}
-	require.NoError(t, DB.Create(&old).Error)
+	require.NoError(t, DB.Model(&sub).Update("coding_team_seats", 2).Error)
 	for range 2 {
 		require.NoError(t, EnsureCodingPlanLedgerBackfill())
 	}
 	var rows []CodingPlanUsageEvent
 	require.NoError(t, DB.Order("id").Find(&rows).Error)
-	require.Len(t, rows, 2)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "opening_balance", rows[0].EventType)
 	assert.EqualValues(t, 55, rows[0].TotalDelta)
+	_, req := codingGateSeat(t, sub, "before", 0)
+	req.Amount = 10
+	_, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
 	require.NoError(t, SettleCodingPlanReservation("before", 3))
 	require.NoError(t, PostConsumeUserSubscriptionDelta(sub.Id, -4))
 	require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
 	var usage CodingPlanSeatUsage
 	require.NoError(t, DB.First(&usage).Error)
 	assert.Zero(t, usage.ReservedQuota)
-	assert.EqualValues(t, 28, usage.SettledQuota)
+	assert.EqualValues(t, 13, usage.SettledQuota)
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
-	assert.EqualValues(t, 54, sub.AmountUsed)
-	require.NoError(t, DB.Model(&usage).Update("settled_quota", 27).Error)
+	assert.EqualValues(t, 64, sub.AmountUsed)
+	require.NoError(t, DB.Model(&usage).Update("settled_quota", 12).Error)
 	require.ErrorContains(t, ReconcileCodingPlanLedger(sub.Id), "balance mismatch")
 }
 

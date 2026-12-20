@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -758,43 +759,38 @@ func TestNewBillingSessionCodingPlanConcurrencyFailureReturnsRetryAfter(t *testi
 	assert.Equal(t, "5", metadata["retry_after"])
 }
 
-func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
-	for _, when := range []string{"before-admission", "after-admission"} {
-		t.Run(when, func(t *testing.T) {
+func TestCodingPlanFundingTeamAttribution(t *testing.T) {
+	for _, scope := range []string{"personal", "team"} {
+		t.Run(scope, func(t *testing.T) {
 			user, sub := setupCodingPlanFundingTest(t)
 			oldLog, enabled := model.LOG_DB, common.LogConsumeEnabled
 			model.LOG_DB, common.LogConsumeEnabled = model.DB, true
 			t.Cleanup(func() { model.LOG_DB, common.LogConsumeEnabled = oldLog, enabled })
 			require.NoError(t, model.DB.AutoMigrate(&model.Log{}, &model.Channel{}, &model.Task{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}))
 			seedChannel(t, 1)
-			key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "personal", 0, nil)
+			wantSeat := 0
+			if scope == "team" {
+				require.NoError(t, model.DB.Model(sub).Update("coding_team_seats", 2).Error)
+				seat, err := model.CreateCodingPlanSeat(user.Id, sub.Id, model.CodingPlanSeatCreate{Name: "team", Kind: "project"})
+				require.NoError(t, err)
+				wantSeat = seat.Id
+			}
+			key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, wantSeat, scope, 0, nil)
 			require.NoError(t, err)
-			require.Zero(t, key.SeatId)
+			assert.Equal(t, wantSeat, key.SeatId)
 			ctx := codingPlanFundingContext()
-			ctx.Set(common.RequestIdKey, when)
+			ctx.Set(common.RequestIdKey, scope)
 			ctx.Set(model.CodingPlanTokenContextKey, key.Id)
 			ctx.Set(model.CodingPlanSubscriptionContextKey, sub)
 			ctx.Set(model.CodingPlanSeatContextKey, 0)
-			info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: when, TokenUnlimited: true, OriginModelName: "test-model", ForcePreConsume: true}
-			wantSeat := 0
-			if when == "before-admission" {
-				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0, 0)
-				require.NoError(t, err)
-				require.Positive(t, change.LegacySeatId)
-				wantSeat = change.LegacySeatId
-			}
+			info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: scope, TokenUnlimited: true, OriginModelName: "test-model", ForcePreConsume: true}
 			require.Nil(t, PreConsumeBilling(ctx, 10, info))
 			require.NotNil(t, info.Billing)
 			require.NoError(t, info.Billing.Settle(10))
-			if when == "after-admission" {
-				change, err := model.EnableCodingPlanTeamTx(sub.Id, 2, 2, 0, 0)
-				require.NoError(t, err)
-				require.Positive(t, change.LegacySeatId)
-			}
 			assert.Equal(t, wantSeat, ctx.GetInt(model.CodingPlanSeatContextKey))
 			assert.Same(t, sub, ctx.MustGet(model.CodingPlanSubscriptionContextKey))
 			assert.Equal(t, key.Id, ctx.GetInt(model.CodingPlanTokenContextKey))
-			req := model.CodingPlanAdmissionRequest{RequestId: when, UserId: user.Id, SubscriptionId: sub.Id, TokenId: key.Id, Amount: 10}
+			req := model.CodingPlanAdmissionRequest{RequestId: scope, UserId: user.Id, SubscriptionId: sub.Id, TokenId: key.Id, Amount: 10}
 			replay, err := model.PreConsumeCodingPlanSubscription(req)
 			require.NoError(t, err)
 			assert.Equal(t, wantSeat, replay.CodingSeatId)
@@ -802,13 +798,13 @@ func TestCodingPlanFundingTeamUpgradeAttribution(t *testing.T) {
 			seedChargedAccounting(t, user.Id, 1, 0, 10, 1)
 			task := makeTask(user.Id, 1, 10, 0, BillingSourceSubscription, sub.Id)
 			task.Group = model.CodingPlanLogGroup
-			task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: when}
+			task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: scope}
 			require.NoError(t, model.DB.Create(task).Error)
 			RecalculateTaskQuota(t.Context(), task, 12, common.NewMessage("adjustment"))
 			require.Equal(t, 12, task.Quota)
 			require.True(t, RefundTaskQuota(t.Context(), task, "failed"))
 			var r model.CodingPlanReservation
-			require.NoError(t, model.DB.Where("request_id = ?", when).First(&r).Error)
+			require.NoError(t, model.DB.Where("request_id = ?", scope).First(&r).Error)
 			assert.Equal(t, wantSeat, r.SeatId)
 			assert.Equal(t, key.Id, r.TokenId)
 			assert.Equal(t, sub.Id, r.UserSubscriptionId)
@@ -956,4 +952,109 @@ func TestCodingPlanFreeAdmission(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, usage.ConcurrencyActive)
 	assert.Zero(t, usage.Window5hUsed)
+}
+
+func TestCodingPlanTaskSettlementRetryMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("missing test DSN")
+			}
+			user, sub := setupCodingPlanFundingTestBackend(t, dialect, dsn)
+			db := model.DB
+			oldLog, enabled := model.LOG_DB, common.LogConsumeEnabled
+			model.LOG_DB, common.LogConsumeEnabled = db, true
+			tables := []any{&model.Task{}, &model.Channel{}, &model.Log{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.Option{}}
+			t.Cleanup(func() {
+				model.LOG_DB, common.LogConsumeEnabled = oldLog, enabled
+				if dialect != "sqlite" {
+					assert.NoError(t, db.Migrator().DropTable(tables...))
+				}
+			})
+			require.NoError(t, db.AutoMigrate(tables...))
+			seedChannel(t, 1)
+			require.NoError(t, db.Model(sub).Update("coding_team_seats", 2).Error)
+			seat, err := model.CreateCodingPlanSeat(user.Id, sub.Id, model.CodingPlanSeatCreate{Name: "ops", Kind: "service"})
+			require.NoError(t, err)
+			token, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, seat.Id, "ops", 0, nil)
+			require.NoError(t, err)
+			req := model.CodingPlanAdmissionRequest{UserId: user.Id, SubscriptionId: sub.Id, TokenId: token.Id, RequestId: "settle-retry", Amount: 10}
+			_, err = model.PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			require.NoError(t, model.SettleCodingPlanReservation(req.RequestId, 0))
+			task := makeTask(user.Id, 1, 10, 0, BillingSourceSubscription, sub.Id)
+			task.Group = model.CodingPlanLogGroup
+			task.Status = model.TaskStatusSuccess
+			task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: req.RequestId}
+			require.NoError(t, db.Create(task).Error)
+			failure := errors.New("task quota write failed")
+			const hook = "fail_task_settlement"
+			fail := true
+			require.NoError(t, db.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Model.(*model.Task); ok && fail {
+					fail = false
+					tx.AddError(failure)
+				}
+			}))
+			err = RecalculateTaskQuota(t.Context(), task, 17, common.NewMessage("adjust"))
+			require.NoError(t, db.Callback().Update().Remove(hook))
+			require.ErrorIs(t, err, failure)
+			pending, err := model.ListPendingTaskSettlements(1)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			assert.Equal(t, task.ID, pending[0].ID)
+			assert.Equal(t, 10, pending[0].Quota)
+			assert.Equal(t, 17, pending[0].BillingPendingTarget)
+			report, err := model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			assert.True(t, report.Ok)
+			assert.EqualValues(t, 10, report.AmountUsed)
+			assert.EqualValues(t, 2, report.EventCount)
+			if dialect == "sqlite" {
+				initCodingPlanMaintenanceTestDB(t)
+				runCodingPlanMaintenance(1)
+			} else {
+				require.NoError(t, RetryPendingTaskSettlements(50))
+			}
+			var stored model.Task
+			require.NoError(t, db.First(&stored, task.ID).Error)
+			assert.Equal(t, 17, stored.Quota)
+			assert.Zero(t, stored.BillingPendingTarget)
+			require.NoError(t, model.MarkTaskPendingSettlement(task.ID, 17))
+			stale, err := model.ListPendingTaskSettlements(1)
+			require.NoError(t, err)
+			require.Len(t, stale, 1)
+			require.NoError(t, model.MarkTaskPendingSettlement(task.ID, 18))
+			_, err = stale[0].SettleQuota(t.Context(), 17)
+			require.Error(t, err)
+			require.NoError(t, db.First(&stored, task.ID).Error)
+			assert.Equal(t, 18, stored.BillingPendingTarget)
+			require.NoError(t, model.MarkTaskPendingSettlement(task.ID, 17))
+			for range 2 {
+				require.NoError(t, RetryPendingTaskSettlements(50))
+			}
+			require.NoError(t, db.First(&stored, task.ID).Error)
+			assert.Zero(t, stored.BillingPendingTarget)
+			assert.Equal(t, 17, stored.Quota)
+			report, err = model.BuildCodingPlanLedgerReport(sub.Id)
+			require.NoError(t, err)
+			require.True(t, report.Ok, report.Issues)
+			assert.EqualValues(t, 17, report.AmountUsed)
+			assert.EqualValues(t, 3, report.EventCount)
+			require.Len(t, report.Seats, 1)
+			assert.EqualValues(t, 17, report.Seats[0].ProjectionSettled)
+			var logs []model.Log
+			require.NoError(t, db.Find(&logs).Error)
+			require.Len(t, logs, 1)
+			assert.Equal(t, 7, logs[0].Quota)
+			assert.Equal(t, 2, logs[0].CodingEventKind)
+			assert.Equal(t, seat.Id, logs[0].CodingSeatId)
+			assert.Equal(t, req.RequestId, logs[0].CodingOriginRequestId)
+			require.NoError(t, RecalculateTaskQuota(t.Context(), &stored, 14, common.NewMessage("adjust")))
+			require.NoError(t, db.First(&stored, task.ID).Error)
+			assert.Equal(t, 14, stored.Quota)
+			assert.Zero(t, stored.BillingPendingTarget)
+		})
+	}
 }

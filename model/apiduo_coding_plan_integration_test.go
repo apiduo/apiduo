@@ -608,6 +608,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 				assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, column), "subscription_plans 缺列 %s", column)
 				assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, column), "user_subscriptions 缺列 %s", column)
 			}
+			assert.True(t, db.Migrator().HasColumn(&Task{}, "billing_pending_target"))
 			assert.True(t, db.Migrator().HasColumn(&SubscriptionPlan{}, "coding_reset_limit"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "window_generation"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanSeat{}, "concurrency_limit"))
@@ -668,6 +669,10 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			alert := CodingPlanSeatBudgetAlert{UserSubscriptionId: sub.Id, SeatId: 1, CycleStart: sub.StartTime, Threshold: 80, Status: "sent"}
 			require.NoError(t, db.Create(&alert).Error)
+			task := Task{TaskID: "migration-billing", UserId: user.Id, Quota: 21}
+			require.NoError(t, db.Create(&task).Error)
+			assert.Zero(t, task.BillingPendingTarget)
+			require.NoError(t, MarkTaskPendingSettlement(task.ID, 35))
 
 			record := &SubscriptionPreConsumeRecord{
 				RequestId:          "migration-dup-request",
@@ -706,6 +711,12 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			for range 2 {
 				require.NoError(t, migrateDB())
 			}
+			pending, err := ListPendingTaskSettlements(1)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			assert.Equal(t, task.ID, pending[0].ID)
+			assert.Equal(t, 35, pending[0].BillingPendingTarget)
+			assert.Equal(t, 21, pending[0].Quota)
 			var opening []CodingPlanUsageEvent
 			require.NoError(t, db.Where("user_subscription_id = ?", sub.Id).Find(&opening).Error)
 			require.Len(t, opening, 1)
@@ -723,6 +734,49 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			}
 			opening[0].Id = 0
 			require.Error(t, db.Create(&opening[0]).Error)
+		})
+	}
+}
+
+func TestCodingPlanRetentionDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			now := common.GetTimestamp()
+			old := now - 31*86400
+			for i, stamp := range []int64{old, old, now, 0} {
+				key := fmt.Sprint(i)
+				require.NoError(t, db.Create(&CodingPlanGateCompensation{EventKey: key, ResolvedAt: stamp}).Error)
+				require.NoError(t, db.Create(&AuditOutbox{EventId: key, Payload: "{}", DeliveredAt: stamp}).Error)
+			}
+			for i, status := range []string{"sent", "skipped", "failed", "pending", "sent"} {
+				stamp := old
+				if i == 4 {
+					stamp = now
+				}
+				require.NoError(t, db.Create(&CodingPlanSeatBudgetAlert{SeatId: i + 1, Status: status, UpdatedAt: stamp}).Error)
+			}
+			for _, tc := range []struct {
+				table any
+				prune func(int64, int) (int64, error)
+				left  int64
+				want  []int
+			}{
+				{&CodingPlanGateCompensation{}, PruneCodingPlanGateCompensations, 1, []int{3, 4}},
+				{&AuditOutbox{}, PruneAuditOutbox, 1, []int{3, 4}},
+				{&CodingPlanSeatBudgetAlert{}, PruneCodingPlanSeatBudgetAlerts, 2, []int{4, 5}},
+			} {
+				n, err := tc.prune(30*86400, 1)
+				require.NoError(t, err)
+				assert.EqualValues(t, 1, n)
+				n, err = tc.prune(0, 0)
+				require.NoError(t, err)
+				assert.Equal(t, tc.left, n)
+				var ids []int
+				require.NoError(t, db.Model(tc.table).Order("id").Pluck("id", &ids).Error)
+				assert.Equal(t, tc.want, ids)
+			}
 		})
 	}
 }

@@ -278,7 +278,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	}
 
 	/* APIDUO:coding-plan-seat-context:BEGIN */
-	// 鉴权后可能启用 Team，消费日志统一使用预扣提交的席位。
+	// 消费日志使用预扣提交的席位快照。
 	if sf, ok := s.funding.(*SubscriptionFunding); ok && sf.coding {
 		c.Set(model.CodingPlanSeatContextKey, sf.codingSeatId)
 		effectiveQuota = int(sf.preConsumed)

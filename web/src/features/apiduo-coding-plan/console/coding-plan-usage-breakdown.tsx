@@ -10,7 +10,6 @@ import {
   formatCodingShortWindowExemption,
   formatCodingWindowDuration,
   formatCompactCount,
-  formatUsageTime,
 } from '../lib/format'
 import { groupBudgetLabel, groupName } from '../lib/groups'
 import type {
@@ -27,7 +26,6 @@ export function UsageBudget({ data }: { data: Usage }) {
   const { budget, summary } = data
   const exemption = formatCodingShortWindowExemption(budget, t)
   const gateUnavailable = budget.gate_available === false
-  const sampledAt = budget.gate_sampled_at ?? 0
   const unavailable = t('Temporarily unavailable')
   const stats = [
     {
@@ -146,17 +144,7 @@ export function UsageBudget({ data }: { data: Usage }) {
           </span>
         </div>
         {gateUnavailable && (
-          <p className='cs-panel-desc'>
-            {t('Gate status unavailable')}
-            {sampledAt > 0 && (
-              <>
-                {' · '}
-                {t('Last successful reading {{time}}', {
-                  time: formatUsageTime(sampledAt),
-                })}
-              </>
-            )}
-          </p>
+          <p className='cs-panel-desc'>{t('Gate status unavailable')}</p>
         )}
       </section>
       <dl className='cs-usage-stats'>
@@ -257,7 +245,7 @@ export function UsageBreakdown(props: {
                     }
                   >
                     <span className='min-w-0 wrap-anywhere'>
-                      {groupName(row, t)}
+                      {groupName(row)}
                       <span className='text-muted-foreground block text-xs'>
                         {target
                           ? `${target} · ${formatQuota(row.budget_quota)}`
@@ -267,11 +255,11 @@ export function UsageBreakdown(props: {
                     {totals(row)}
                   </Button>
                   {target &&
-                    (Number.isFinite(row.cycle_consumed) ? (
+                    (Number.isFinite(row.occupied_quota) ? (
                       <BudgetProgress
                         group
                         label={target}
-                        percent={(100 * row.cycle_consumed) / row.budget_quota}
+                        percent={(100 * row.occupied_quota) / row.budget_quota}
                       />
                     ) : (
                       <span className='text-muted-foreground text-xs'>
@@ -306,7 +294,7 @@ export function UsageBreakdown(props: {
                 </code>
                 {is_team && (
                   <span className='text-muted-foreground text-xs'>
-                    {groupName(row, t)}
+                    {groupName(row)}
                   </span>
                 )}
                 <PlanStatusBadge status={row.status} />

@@ -5,6 +5,8 @@ import { api } from '@/lib/api'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import {
+  getCodingPlanAdminConfig,
+  updateCodingPlanSettings,
   getCodingPlanSeats,
   createCodingPlanSeat,
   updateCodingPlanSeat,
@@ -17,13 +19,27 @@ import {
 } from '../api'
 
 vi.mock('@/lib/api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() },
 }))
 const path = '/api/apiduo/coding-plan/subscriptions/301'
 
 beforeEach(() => vi.resetAllMocks())
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+it('reads both job switches and sends only the requested settings change', async () => {
+  const jobs = { seat_budget_alerts_enabled: true, ledger_audit_enabled: true }
+  vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: jobs } })
+  await expect(getCodingPlanAdminConfig()).resolves.toMatchObject(jobs)
+  const saved = { ...jobs, ledger_audit_enabled: false }
+  vi.mocked(api.put).mockResolvedValue({ data: { success: true, data: saved } })
+  await expect(
+    updateCodingPlanSettings({ ledger_audit_enabled: false })
+  ).resolves.toMatchObject(saved)
+  expect(api.put).toHaveBeenCalledWith('/api/apiduo/admin/coding/settings', {
+    ledger_audit_enabled: false,
+  })
 })
 
 it('preserves UTC for summary, paginated logs and export while skipping invalid filters', async () => {
@@ -171,6 +187,7 @@ it('translates scope, budget, concurrency and seat errors through the active mes
         if (language !== 'en') expect(message).not.toBe(message_key)
       }
       for (const message_key of [
+        'Team plans cannot use automatic quota reset',
         'Coding Plan seat concurrency limit requires team seats',
         'Coding Plan seat concurrency limit cannot exceed the subscription concurrency limit',
         'Coding Plan seat concurrency limit must be between 0 and 1000',

@@ -345,7 +345,7 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		group.POST("/subscriptions/:id/resets", controller.AdminGrantCodingPlanResets)
 		group.PATCH("/subscriptions/:id/concurrency", controller.AdminUpdateCodingPlanConcurrency)
 		// APIDUO:coding-team:BEGIN
-		group.POST("/subscriptions/:id/team/enable", controller.AdminEnableCodingPlanTeam)
+		group.POST("/subscriptions/:id/gate/rebuild", controller.AdminRebuildCodingPlanGate)
 		group.GET("/subscriptions/:id/ledger/reconcile", controller.AdminGetCodingPlanLedgerReconcile)
 		// APIDUO:coding-team:END
 	}

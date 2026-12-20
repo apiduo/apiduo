@@ -26,6 +26,13 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
@@ -77,6 +84,7 @@ import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
 import { mergeModelPrefixes, resolveModelScope } from '../lib/model-scope'
 import type {
   CodingPlanAdminPayload,
+  CodingPlanSettingsUpdatePayload,
   CodingPlanSiteBranding,
   CodingPlanView,
 } from '../types'
@@ -585,6 +593,33 @@ export function CodingPlanSettingsSection() {
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
 
+  const jobMutation = useMutation({
+    mutationFn: (changes: CodingPlanSettingsUpdatePayload) =>
+      updateCodingPlanSettings(changes),
+    onSuccess: (result) => {
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                seat_budget_alerts_enabled:
+                  result.seat_budget_alerts_enabled ??
+                  current.seat_budget_alerts_enabled,
+                ledger_audit_enabled:
+                  result.ledger_audit_enabled ?? current.ledger_audit_enabled,
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      toast.success(t('Setting saved'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+  const pendingJobs = jobMutation.isPending ? jobMutation.variables : undefined
+
   const displayNameMutation = useMutation({
     mutationFn: (name: string) =>
       updateCodingPlanSettings({ display_name: name }),
@@ -793,6 +828,23 @@ export function CodingPlanSettingsSection() {
     )
   }
 
+  const jobs = [
+    {
+      field: 'seat_budget_alerts_enabled',
+      label: t('Seat budget alerts'),
+      description: t(
+        'Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.'
+      ),
+    },
+    {
+      field: 'ledger_audit_enabled',
+      label: t('Periodic ledger reconciliation'),
+      description: t(
+        'Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.'
+      ),
+    },
+  ] as const
+
   return (
     <div className='flex flex-col gap-6'>
       <CodingPlanReadinessCard />
@@ -855,6 +907,37 @@ export function CodingPlanSettingsSection() {
             disabled={switchMutation.isPending}
           />
         </div>
+        <FieldGroup
+          role='group'
+          aria-labelledby='coding-plan-jobs'
+          className='gap-3 rounded-xl border p-4'
+        >
+          <h3 id='coding-plan-jobs' className='text-sm font-semibold'>
+            {t('Background jobs')}
+          </h3>
+          {jobs.map(({ field, label, description }) => (
+            <Field key={field} orientation='horizontal' className='gap-4'>
+              <FieldContent>
+                <FieldLabel htmlFor={field}>{label}</FieldLabel>
+                <FieldDescription
+                  id={`${field}-description`}
+                  className='text-xs'
+                >
+                  {description}
+                </FieldDescription>
+              </FieldContent>
+              <Switch
+                id={field}
+                aria-describedby={`${field}-description`}
+                checked={pendingJobs?.[field] ?? data?.[field] ?? false}
+                disabled={jobMutation.isPending}
+                onCheckedChange={(value) =>
+                  jobMutation.mutate({ [field]: value })
+                }
+              />
+            </Field>
+          ))}
+        </FieldGroup>
         <div className='flex flex-col gap-3 rounded-xl border p-4'>
           <div className='space-y-1'>
             <Label

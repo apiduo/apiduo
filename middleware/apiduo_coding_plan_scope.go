@@ -81,13 +81,6 @@ func CodingPlanTaskRouteVisible(c *gin.Context, taskID string) bool {
 	if token.SeatId == 0 {
 		return true
 	}
-	var seat model.CodingPlanSeat
-	if err := model.DB.Where("user_subscription_id = ?", token.UserSubscriptionId).First(&seat, token.SeatId).Error; err != nil {
-		return false
-	}
-	if seat.Kind == model.CodingSeatKindLegacy {
-		return true
-	}
 	task, ok, err := model.GetByTaskId(token.UserId, taskID)
 	return err == nil && ok && task.PrivateData.CodingSeatId == token.SeatId
 }

@@ -77,6 +77,7 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		return nil, err
 	}
 	defer unholdCodingPlanGate(subscriptionId, owner)
+	var generation int
 	now := GetDBTimestamp()
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
@@ -95,6 +96,7 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		if sub.CodingResetUsed >= sub.CodingResetTotal {
 			return newCodingPlanGateError(codingplan.CodeResetUnavailable, "No Coding Plan reset credits available")
 		}
+		generation = sub.CodingWindowGeneration + 1
 		return tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{
 			"coding_window_generation": gorm.Expr("coding_window_generation + 1"),
 			"coding_reset_used":        gorm.Expr("coding_reset_used + 1"),
@@ -104,7 +106,7 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 	if err != nil {
 		return nil, err
 	}
-	if err := clearCodingPlanWindows(subscriptionId); err != nil {
+	if err := clearCodingPlanWindows(subscriptionId, generation); err != nil {
 		// Redis 清空失败：回退刚消耗的次数，避免白扣。
 		if rollbackErr := DB.Model(&UserSubscription{}).
 			Where("id = ? AND coding_reset_used > 0", subscriptionId).

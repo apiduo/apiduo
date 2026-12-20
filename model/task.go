@@ -72,6 +72,9 @@ type Task struct {
 	Progress   string                `json:"progress" gorm:"type:varchar(20);index"`
 	Properties Properties            `json:"properties" gorm:"type:json"`
 	Username   string                `json:"username,omitempty" gorm:"-"`
+	// APIDUO:task-settle-retry:BEGIN
+	BillingPendingTarget int `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
+	// APIDUO:task-settle-retry:END
 	// APIDUO:local-image-async:BEGIN
 	// ExecutionMode separates the two ways a task reaches a terminal state:
 	//
@@ -772,11 +775,12 @@ func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) er
 		if err := adjust(tx, &stored); err != nil {
 			return err
 		}
-		return tx.Model(&stored).Select("quota", "private_data").Updates(&stored).Error
+		// 资金退款后不再重试原目标。
+		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_target").Updates(&stored).Error
 	})
 	if err == nil {
 		t.UserId, t.ChannelId = stored.UserId, stored.ChannelId
-		t.Quota, t.PrivateData = stored.Quota, stored.PrivateData
+		t.Quota, t.PrivateData, t.BillingPendingTarget = stored.Quota, stored.PrivateData, 0
 	}
 	return err
 }

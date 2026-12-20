@@ -113,13 +113,13 @@ func UserGetCodingPlanSubscriptionUsageExport(c *gin.Context) {
 	}
 	zone := time.FixedZone("", params.TzOffsetMinutes*60)
 	var content strings.Builder
-	content.WriteString("\ufeff时间,席位,令牌,模型,输入Token,输出Token,原始提交额度,净消耗额度,耗时ms\n")
+	content.WriteString("\ufeff时间,分组ID,分组,KeyID,Key,模型,输入Token,输出Token,累计正向扣费,净消耗额度,耗时ms,原始请求ID\n")
 	writer := csv.NewWriter(&content)
 	for _, r := range page.Rows {
 		if err := writer.Write([]string{
-			codingCSVText(time.Unix(r.CreatedAt, 0).In(zone).Format(time.DateTime)), codingCSVText(r.SeatName), codingCSVText(r.TokenName), codingCSVText(r.Model),
+			codingCSVText(time.Unix(r.CreatedAt, 0).In(zone).Format(time.DateTime)), strconv.Itoa(r.SeatId), codingCSVText(r.SeatName), strconv.Itoa(r.TokenId), codingCSVText(r.TokenName), codingCSVText(r.Model),
 			strconv.FormatInt(r.PromptTokens, 10), strconv.FormatInt(r.CompletionTokens, 10),
-			strconv.FormatInt(r.GrossConsumed, 10), strconv.FormatInt(r.Consumed, 10), strconv.FormatInt(r.UseTimeMs, 10),
+			strconv.FormatInt(r.GrossConsumed, 10), strconv.FormatInt(r.Consumed, 10), strconv.FormatInt(r.UseTimeMs, 10), codingCSVText(r.RequestId),
 		}); err != nil {
 			codingPlanTokenError(c, err)
 			return

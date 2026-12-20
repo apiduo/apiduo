@@ -38,6 +38,12 @@ func TestCodingPlanBudgetThresholds(t *testing.T) {
 				if tc.delta > 0 {
 					require.NoError(t, AdjustCodingPlanWindowUsage(req.RequestId, tc.delta))
 				}
+				last, err := ScanCodingPlanSeatBudgetAlerts(0, 1)
+				require.NoError(t, err)
+				assert.Equal(t, seat.Id, last)
+				next, err := ScanCodingPlanSeatBudgetAlerts(last, 1)
+				require.NoError(t, err)
+				assert.Zero(t, next)
 				var got []int
 				require.NoError(t, DB.Model(&CodingPlanSeatBudgetAlert{}).Order("threshold").Pluck("threshold", &got).Error)
 				assert.Equal(t, tc.thresholds, got)
@@ -71,6 +77,8 @@ func TestCodingPlanBudgetRetraction(t *testing.T) {
 		}
 		_, err = PreConsumeCodingPlanSubscription(req)
 		require.NoError(t, err)
+		_, err = ScanCodingPlanSeatBudgetAlerts(0, 200)
+		require.NoError(t, err)
 		var rows []CodingPlanSeatBudgetAlert
 		require.NoError(t, DB.Order("id").Find(&rows).Error)
 		if i == 3 {
@@ -88,6 +96,8 @@ func TestCodingPlanBudgetRetraction(t *testing.T) {
 			assert.Equal(t, "sent", rows[0].Status)
 		}
 		require.NoError(t, RefundCodingPlanSubscription(req.RequestId))
+		_, err = ScanCodingPlanSeatBudgetAlerts(0, 200)
+		require.NoError(t, err)
 		var n int64
 		require.NoError(t, DB.Model(&CodingPlanSeatBudgetAlert{}).Where("status = ?", "pending").Count(&n).Error)
 		assert.Zero(t, n)
@@ -97,13 +107,14 @@ func TestCodingPlanBudgetRetraction(t *testing.T) {
 func TestCodingPlanBudgetIneligibleAndLargeAmounts(t *testing.T) {
 	sub := seedCodingAdmissionFixture(t, nil).sub
 	for i, s := range []CodingPlanSeat{
-		{Kind: "legacy", BudgetMode: "soft", BudgetQuota: 10},
+		{Status: "archived", BudgetMode: "enforced", BudgetQuota: 10},
 		{Status: "archived", BudgetMode: "soft", BudgetQuota: 10},
 		{BudgetMode: "shared", BudgetQuota: 10},
 		{BudgetMode: "enforced"},
 		{BudgetMode: "soft", BudgetQuota: math.MaxInt64 / 5},
 	} {
 		s.UserSubscriptionId = sub.Id
+		s.Kind = CodingSeatKindProject
 		require.NoError(t, DB.Create(&s).Error)
 		e := codingEvent(&sub, &CodingPlanReservation{SeatId: s.Id}, "correction", "")
 		e.SettledDelta = 20
@@ -113,6 +124,8 @@ func TestCodingPlanBudgetIneligibleAndLargeAmounts(t *testing.T) {
 		require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return postCodingUsage(tx, &sub, e) }))
 	}
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return correctCodingUsage(tx, &sub, 1) }))
+	_, err := ScanCodingPlanSeatBudgetAlerts(0, 200)
+	require.NoError(t, err)
 	var rows []CodingPlanSeatBudgetAlert
 	require.NoError(t, DB.Order("threshold").Find(&rows).Error)
 	require.Len(t, rows, 2)
@@ -132,11 +145,63 @@ func TestCodingPlanBudgetAlertWriteFailure(t *testing.T) {
 	}))
 	defer func() { assert.NoError(t, DB.Callback().Create().Remove(hook)) }()
 	_, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	require.NoError(t, SettleCodingPlanReservation(req.RequestId, 5))
+	_, err = ScanCodingPlanSeatBudgetAlerts(0, 200)
 	require.ErrorContains(t, err, "alert failure")
-	for _, table := range []any{&CodingPlanSeatBudgetAlert{}, &CodingPlanUsageEvent{}, &CodingPlanReservation{}, &CodingPlanSeatUsage{}} {
-		var n int64
-		require.NoError(t, DB.Model(table).Count(&n).Error)
-		assert.Zero(t, n)
+	report, err := BuildCodingPlanLedgerReport(sub.Id)
+	require.NoError(t, err)
+	require.True(t, report.Ok, report.Issues)
+	assert.EqualValues(t, 1205, report.AmountUsed)
+	assert.EqualValues(t, 2, report.EventCount)
+	require.Len(t, report.Seats, 1)
+	assert.EqualValues(t, 1205, report.Seats[0].ProjectionSettled)
+	assert.Zero(t, report.Seats[0].ProjectionReserved)
+}
+
+func TestCodingPlanBudgetScanCleansPending(t *testing.T) {
+	for _, state := range []string{"archived", "shared", "expired", "cancelled", "disabled", "missing", "new cycle"} {
+		t.Run(state, func(t *testing.T) {
+			sub, seat, req := codingBudgetRequest(t, "soft")
+			req.Amount = 970
+			_, err := PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			var n int64
+			require.NoError(t, DB.Model(&CodingPlanSeatBudgetAlert{}).Count(&n).Error)
+			assert.Zero(t, n)
+			_, err = ScanCodingPlanSeatBudgetAlerts(0, 200)
+			require.NoError(t, err)
+			require.NoError(t, DB.Model(&CodingPlanSeatBudgetAlert{}).Count(&n).Error)
+			assert.EqualValues(t, 2, n)
+			switch state {
+			case "archived":
+				_, err = ArchiveCodingPlanSeat(sub.UserId, sub.Id, seat.Id)
+			case "shared":
+				err = DB.Model(&seat.CodingPlanSeat).Update("budget_mode", "shared").Error
+			case "expired":
+				err = DB.Model(&sub).Update("end_time", 1).Error
+			case "cancelled":
+				err = DB.Model(&sub).Update("status", "cancelled").Error
+			case "disabled":
+				err = DB.Model(&sub).Update("coding_enabled", false).Error
+			case "missing":
+				err = DB.Delete(&sub).Error
+			case "new cycle":
+				err = DB.Model(&sub).Update("start_time", sub.StartTime-1).Error
+			}
+			require.NoError(t, err)
+			_, err = ScanCodingPlanSeatBudgetAlerts(0, 200)
+			require.NoError(t, err)
+			var rows []CodingPlanSeatBudgetAlert
+			require.NoError(t, DB.Find(&rows).Error)
+			if state == "new cycle" {
+				require.Len(t, rows, 2)
+				for _, row := range rows {
+					assert.Equal(t, sub.StartTime, row.CycleStart)
+				}
+			} else {
+				assert.Empty(t, rows)
+			}
+		})
 	}
-	assert.Zero(t, getSubscriptionResetSub(t, sub.Id).AmountUsed)
 }

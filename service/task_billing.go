@@ -315,20 +315,25 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 // actualQuota 是任务完成后的实际应扣额度，与预扣额度 (task.Quota) 做差额结算。
 // reason 写入日志内容（例如按 token 重算或 adaptor 调整）。
 // clamps 可选：若计算 actualQuota 时发生额度饱和，将其记入日志 admin_info（仅管理员可见）。
-func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason *common.Message, clamps ...*common.QuotaClamp) {
+func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason *common.Message, clamps ...*common.QuotaClamp) error {
 	if actualQuota < 0 {
-		return
+		return nil
 	}
 	quotaDelta, err := task.SettleQuota(ctx, actualQuota)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to settle task %s: %s", task.TaskID, err.Error()))
-		return
+		if task.BillingPendingTarget != actualQuota {
+			if markErr := model.MarkTaskPendingSettlement(task.ID, actualQuota); markErr != nil {
+				logger.LogError(ctx, common.LogText("failed to record pending settlement for task %s: %s", task.TaskID, markErr.Error()))
+			}
+		}
+		return err
 	}
 	preConsumedQuota := actualQuota - quotaDelta
 	if quotaDelta == 0 {
 		logger.LogInfo(ctx, common.LogText("task %s pre-consumed quota matches the actual quota (%s, %s)",
 			task.TaskID, logger.LogQuota(actualQuota), reason.Error()))
-		return
+		return nil
 	}
 
 	logger.LogInfo(ctx, common.LogText("task %s settles the difference: delta=%s (actual %s, pre-consumed %s, %s)",
@@ -371,6 +376,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		Other:     other,
 		NodeName:  task.PrivateData.NodeName,
 	}.WithCodingPlanTask(task))
+	return nil
 }
 
 /* APIDUO:task-refund:END */

@@ -62,16 +62,20 @@ func TestAdjustCodingPlanWindowUsageAdjustsLongWindowAfterShortExpired(t *testin
 
 // 结算差额允许越过月额度上限记账（欠账）：否则 reservation 已置 settled 后这笔真实用量
 // 会被月上限拒绝并永久少扣。
-func TestAdjustCodingPlanMonthlyUsedAllowsOverrun(t *testing.T) {
+func TestCodingPlanSettlementAllowsMonthlyOverrun(t *testing.T) {
 	fx := seedCodingAdmissionFixture(t, nil)
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", fx.sub.Id).Update("amount_total", 10).Error)
 
-	require.NoError(t, AdjustCodingPlanMonthlyUsed(fx.sub.Id, 25))
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "overrun", 10))
+	require.NoError(t, err)
+	require.NoError(t, SettleCodingPlanReservation("overrun", 15))
 	var reloaded UserSubscription
 	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
 	assert.EqualValues(t, 25, reloaded.AmountUsed)
 
-	require.NoError(t, AdjustCodingPlanMonthlyUsed(fx.sub.Id, -100))
+	task := &Task{TaskID: "overrun", UserId: fx.sub.UserId, Quota: 25, PrivateData: TaskPrivateData{BillingSource: "subscription", SubscriptionId: fx.sub.Id, Execution: &TaskExecutionSnapshot{RequestID: "overrun"}}}
+	insertTask(t, task)
+	require.NoError(t, task.RefundFunding(t.Context()))
 	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
 	assert.EqualValues(t, 0, reloaded.AmountUsed)
 }

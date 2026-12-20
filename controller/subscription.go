@@ -352,6 +352,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 	candidatePlan.PriceAmount = req.Plan.PriceAmount
 	candidatePlan.TotalAmount = req.Plan.TotalAmount
 	candidatePlan.Enabled = req.Plan.Enabled
+	candidatePlan.QuotaResetPeriod = req.Plan.QuotaResetPeriod
 	if err := validateCodingPlanForSale(&candidatePlan); err != nil {
 		common.ApiError(c, err)
 		return
@@ -395,6 +396,16 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		if err := tx.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Updates(updateMap).Error; err != nil {
 			return err
 		}
+		// APIDUO:coding-team:BEGIN
+		if req.Plan.QuotaResetPeriod != model.SubscriptionResetNever {
+			// 持有写锁后复核，避免与配置页并发启用 Team 时写入自动重置。
+			var saved model.SubscriptionPlan
+			if err := tx.Select("coding_enabled", "coding_team_seats", "quota_reset_period").First(&saved, id).Error; err != nil {
+				return err
+			}
+			return model.ValidateCodingPlanReset(&saved)
+		}
+		// APIDUO:coding-team:END
 		return nil
 	})
 	if err != nil {

@@ -131,53 +131,54 @@ func TestAdminCodingPlanConcurrencyPermissionsAndAudit(t *testing.T) {
 	assert.JSONEq(t, `{"coding_concurrency_limit":{"before":6,"after":6}}`, string(noChange))
 }
 
-func TestAdminCodingPlanTeamEnableScopeAndAudit(t *testing.T) {
+func TestAdminCodingPlanGateRebuild(t *testing.T) {
 	admin, _ := setupAccessTokenAudit(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserSubscription{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}, &model.CodingPlanToken{}))
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanReservation{}, &model.AuditOutbox{}))
 	sub := createCodingTestSubscription(t, 42, 2)
-	token, _, err := model.CreateCodingPlanToken(42, sub.Id, 0, "legacy", 0, nil)
-	require.NoError(t, err)
+	user := model.User{Username: "reader", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "reader"}
+	require.NoError(t, db.Create(&user).Error)
+	_, ordinary := createAccessTokenTestSession(t, user.Id, "reader")
 	read, _ := createScopedAccessToken(t, admin.Id, 0, "billing:read")
 	write, _ := createScopedAccessToken(t, admin.Id, 0, "billing:write")
 	engine := gin.New()
 	const base = "/api/apiduo/admin/coding/subscriptions/"
-	engine.POST(base+":id/team/enable", middleware.DisableCache(), middleware.AdminAuth(), AdminEnableCodingPlanTeam)
-	path := base + strconv.Itoa(sub.Id) + "/team/enable"
-	const body = `{"coding_team_seats":3,"coding_seat_token_limit":2,"coding_seat_concurrency_limit":1,"coding_token_limit":6,"reason":"  capacity  "}`
-	resp := accessTokenRequest(engine, http.MethodPost, path, read, "", body)
-	require.Equal(t, http.StatusForbidden, resp.Code)
-	assert.Equal(t, "ACCESS_TOKEN_SCOPE_DENIED", decodeCodingPlanEnvelope(t, resp).Code)
-	for _, invalid := range []string{
-		strings.Replace(body, "capacity", "   ", 1), strings.Replace(body, "capacity", strings.Repeat("字", 201), 1),
-		strings.Replace(body, ":3", ":1", 1), strings.Replace(body, ":3", ":101", 1), strings.Replace(body, ":6", ":0", 1), strings.Replace(body, ":6", ":1", 1), strings.Replace(body, ":2", ":7", 1), strings.Replace(body, ":1,", ":5,", 1),
-	} {
-		env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", invalid))
-		require.False(t, env.Success, invalid)
-		assert.Empty(t, env.Data)
+	engine.POST(base+":id/gate/rebuild", middleware.DisableCache(), middleware.AdminAuth(), AdminRebuildCodingPlanGate)
+	path := base + strconv.Itoa(sub.Id) + "/gate/rebuild"
+	for _, tc := range []struct {
+		token  string
+		status int
+	}{{"", 401}, {ordinary, 403}, {read, 403}} {
+		resp := accessTokenRequest(engine, http.MethodPost, path, tc.token, "", "")
+		assert.Equal(t, tc.status, resp.Code)
+		if tc.token == read {
+			assert.Equal(t, "ACCESS_TOKEN_SCOPE_DENIED", decodeCodingPlanEnvelope(t, resp).Code)
+		}
 	}
-	env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", body))
-	require.True(t, env.Success, env.Message)
-	var legacy model.CodingPlanSeat
-	require.NoError(t, model.DB.Where("user_subscription_id = ?", sub.Id).First(&legacy).Error)
-	assert.Equal(t, model.LegacyCodingSeatName, legacy.Name)
-	assert.JSONEq(t, fmt.Sprintf(`{"user_subscription_id":%d,"coding_team_seats":3,"coding_seat_token_limit":2,"coding_seat_concurrency_limit":1,"coding_token_limit":6,"legacy_seat_id":%d,"bound_tokens":1}`, sub.Id, legacy.Id), string(env.Data))
-	require.NoError(t, model.DB.First(token, token.Id).Error)
-	assert.Equal(t, legacy.Id, token.SeatId)
-	env = decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", body))
-	require.False(t, env.Success)
-	assert.Contains(t, env.Message, "already enabled")
+	useCodingPlanIntegrationRedis(t)
+	post := func(path, body string) codingPlanEnvelope {
+		return decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodPost, path, write, "", body))
+	}
+	assert.Equal(t, "Invalid subscription ID", post(base+"bad/gate/rebuild", "").Message)
+	assert.False(t, post(base+"999999/gate/rebuild", "").Success)
+	assert.False(t, post(path, "{").Success)
+	assert.False(t, post(path, fmt.Sprintf(`{"reason":"%s"}`, strings.Repeat("字", 201))).Success)
+	common.RedisEnabled = false
+	assert.False(t, post(path, "").Success)
+	common.RedisEnabled = true
+	for _, body := range []string{`{"reason":"  capacity  "}`, ""} {
+		env := post(path, body)
+		require.True(t, env.Success, env.Message)
+		assert.JSONEq(t, fmt.Sprintf(`{"subscription_id":%d,"rebuilt":true}`, sub.Id), string(env.Data))
+	}
 	var entries []model.AuditLog
-	require.NoError(t, model.DB.Where("action = ?", "coding_plan.team_enable").Find(&entries).Error)
-	require.Len(t, entries, 1)
+	require.NoError(t, db.Where("action = ?", "coding_plan.gate_rebuild").Order("id").Find(&entries).Error)
+	require.Len(t, entries, 2)
 	assert.Equal(t, admin.Id, entries[0].UserId)
 	require.NotNil(t, entries[0].Other.Op)
-	params := entries[0].Other.Op.Params
-	reason, err := common.Marshal(params["reason"])
+	reason, err := common.Marshal(entries[0].Other.Op.Params["reason"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `"capacity"`, string(reason))
-	data, err := common.Marshal(params["changed"])
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"coding_team_seats":{"before":0,"after":3},"coding_seat_token_limit":{"before":0,"after":2},"coding_seat_concurrency_limit":{"before":0,"after":1},"coding_token_limit":{"before":2,"after":6}}`, string(data))
 }
 
 func TestCodingPlanAuditOutboxRecovery(t *testing.T) {
@@ -188,42 +189,38 @@ func TestCodingPlanAuditOutboxRecovery(t *testing.T) {
 	sub := createCodingTestSubscription(t, 42, 4)
 	model.LOG_DB = nil
 	defer func() { model.LOG_DB = logDB }()
-	engine.POST("/coding-plan/subscriptions/:id/team/enable", func(c *gin.Context) {
-		c.Set("id", 7)
-		c.Set("role", common.RoleAdminUser)
-		AdminEnableCodingPlanTeam(c)
-	})
-	route := "/coding-plan/subscriptions/" + strconv.Itoa(sub.Id) + "/team/enable"
-	body := map[string]any{"coding_team_seats": 2, "coding_seat_token_limit": 2, "reason": "capacity"}
-	enable := func() codingPlanEnvelope {
-		return decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "POST", route, body))
+	require.NoError(t, db.Model(&sub).Update("coding_team_seats", 2).Error)
+	create := func() codingPlanEnvelope {
+		return decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, "POST", "/coding-plan/subscriptions/"+strconv.Itoa(sub.Id)+"/seats", 42, gin.H{"name": "dev", "kind": "personal"}))
 	}
 	require.NoError(t, db.Exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_outbox BEGIN SELECT RAISE(ABORT,'private SQL text'); END").Error)
-	env := enable()
+	env := create()
 	require.False(t, env.Success)
 	assert.NotContains(t, env.Message, "private SQL")
 	require.NoError(t, db.Exec("DROP TRIGGER fail_audit").Error)
 	require.NoError(t, db.First(&sub, sub.Id).Error)
-	assert.Zero(t, sub.CodingTeamSeats)
-	env = enable()
+	var count int64
+	require.NoError(t, db.Model(&model.CodingPlanSeat{}).Count(&count).Error)
+	assert.Zero(t, count)
+	env = create()
 	require.True(t, env.Success, env.Message)
-	assert.False(t, enable().Success)
+	assert.False(t, create().Success)
 	var pending []model.AuditOutbox
 	require.NoError(t, db.Find(&pending).Error)
 	require.Len(t, pending, 1)
 	assert.Zero(t, pending[0].DeliveredAt)
 	seat, err := model.CreateCodingPlanSeat(42, sub.Id, model.CodingPlanSeatCreate{Name: "ops", Kind: "project"})
 	require.NoError(t, err)
-	assert.False(t, seat.UsageAvailable)
+	assert.True(t, seat.UsageAvailable)
 	tok, key, err := model.CreateCodingPlanToken(42, sub.Id, seat.Id, "editor", 0, nil)
 	require.NoError(t, err)
 	_, err = model.ArchiveCodingPlanSeat(42, sub.Id, seat.Id)
 	require.NoError(t, err)
 	list, err := model.ListCodingPlanSeats(42, sub.Id)
 	require.NoError(t, err)
-	assert.False(t, list.UsageAvailable)
+	assert.True(t, list.UsageAvailable)
 	for _, v := range list.Seats {
-		assert.False(t, v.UsageAvailable)
+		assert.True(t, v.UsageAvailable)
 	}
 	model.LOG_DB = logDB
 	require.NoError(t, model.FlushAuditOutbox())
@@ -236,7 +233,10 @@ func TestCodingPlanAuditOutboxRecovery(t *testing.T) {
 	for _, entry := range audits {
 		byAction[entry.Action] = entry
 	}
-	assert.Equal(t, pending[0].EventId, byAction["coding_plan.team_enable"].EventId)
+	var recovered []model.AuditLog
+	require.NoError(t, logDB.Where("event_id = ?", pending[0].EventId).Find(&recovered).Error)
+	require.Len(t, recovered, 1)
+	assert.Equal(t, "coding_plan.seat_create", recovered[0].Action)
 	require.Contains(t, byAction, "coding_plan.seat_archive")
 	raw, err := common.Marshal(byAction["coding_plan.seat_archive"].Other.Op)
 	require.NoError(t, err)
@@ -274,6 +274,7 @@ func TestAdminCodingPlanLedgerReconcile(t *testing.T) {
 		require.NoError(t, common.Unmarshal(env.Data, &data))
 		assert.Equal(t, float64(sub.Id), data["subscription_id"])
 		assert.Equal(t, used == 0, data["ok"])
+		assert.Equal(t, "ledger_and_projection", data["check_scope"])
 		assert.Equal(t, []any{}, data["seats"])
 		if used == 0 {
 			assert.Equal(t, []any{}, data["issues"])

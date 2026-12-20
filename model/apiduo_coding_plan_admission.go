@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
@@ -259,15 +259,10 @@ refreshWindowTTL()
 return 'OK'
 `
 
-// ARGV[5]=absolute 时按绝对目标调整两窗，缺失或已滚出的成员不会复活。
-// 保留历史 AdjustCodingPlanTaskWindows 的差额模式。
+// 按绝对目标调整两窗，缺失或已滚出的成员不会复活。
 const codingPlanAdjustWindowsScript = `
-local delta = tonumber(ARGV[2])
-local absolute = ARGV[5] == 'absolute'
-if absolute and redis.call('EXISTS', KEYS[7]) == 1 then return redis.error_reply('REBUILDING') end
-if not absolute and delta == 0 then
-  return 'OK'
-end
+local nextAmount = tonumber(ARGV[2])
+if redis.call('EXISTS', KEYS[7]) == 1 then return redis.error_reply('REBUILDING') end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 local shortWindowMs = tonumber(ARGV[3])
@@ -288,8 +283,6 @@ local function loadUsed(hashKey, usedKey)
   redis.call('SET', usedKey, total)
   return total
 end
--- 按窗口独立调整：已滚出的成员先从计数与集合移除且本次差额不作用于该窗口，
--- 仍活跃的成员按各自当前值加减（短窗与长窗可能因清零/过期而不同步）。
 local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
   local score = redis.call('ZSCORE', zsetKey, ARGV[1])
   local current = redis.call('HGET', hashKey, ARGV[1])
@@ -308,7 +301,6 @@ local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
     redis.call('HDEL', hashKey, ARGV[1])
     return false
   end
-  local nextAmount = absolute and delta or (currentN + delta)
   if nextAmount <= 0 then
     used = used - currentN
     if used < 0 then used = 0 end
@@ -597,14 +589,6 @@ func codingPlanWindowDeadlineAt(scoreMs int64, windowMs int64) int64 {
 	return (scoreMs + windowMs + 999) / 1000
 }
 
-var codingPlanGateSamples sync.Map
-
-func CodingPlanGateLastSampledAt(subscriptionId int) int64 {
-	value, _ := codingPlanGateSamples.Load(subscriptionId)
-	ts, _ := value.(int64)
-	return ts
-}
-
 // GetCodingPlanGateUsage reads live gate usage without pruning or modifying Redis.
 //
 // shortWindowSeconds/longWindowSeconds 传订阅快照的窗口时长；0 或非法组合回落默认 5h/7d。
@@ -643,7 +627,6 @@ func GetCodingPlanGateUsage(subscriptionId int, shortWindowSeconds int64, longWi
 		LongWindowReleaseAt:  codingPlanWindowDeadlineAt(nums[6], longSeconds*1000),
 		LongWindowResetAt:    codingPlanWindowDeadlineAt(nums[7], longSeconds*1000),
 	}
-	codingPlanGateSamples.Store(subscriptionId, common.GetTimestamp())
 	return usage, nil
 }
 
@@ -838,17 +821,6 @@ func releaseCodingPlanWindows(subscriptionId int, requestId string) error {
 	).Err()
 }
 
-func adjustCodingPlanWindows(subscriptionId int, requestId string, delta, shortWindowMs, longWindowMs int64) error {
-	if !common.RedisEnabled || common.RDB == nil || delta == 0 {
-		return nil
-	}
-	return common.RDB.Eval(context.Background(),
-		codingPlanAdjustWindowsScript,
-		codingPlanWindowAllKeys(subscriptionId),
-		requestId, delta, shortWindowMs, longWindowMs,
-	).Err()
-}
-
 func adjustCodingPlanWindowsChecked(subscriptionId int, requestId string, delta int64, shortWindowMs, longWindowMs, limitShort, limitLong int64) error {
 	out, err := common.RDB.Eval(context.Background(),
 		codingPlanAdjustWindowsCheckedScript,
@@ -874,11 +846,14 @@ func adjustCodingPlanWindowsChecked(subscriptionId int, requestId string, delta 
 //
 // 只删窗口键，不碰并发租约与月额度；执行中的请求随后结算/退款时调整脚本对缺失成员返回 MISSING，
 // 不会报错。
-func clearCodingPlanWindows(subscriptionId int) error {
+func clearCodingPlanWindows(subscriptionId, generation int) error {
 	if !common.RedisEnabled || common.RDB == nil {
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
-	if err := common.RDB.Del(context.Background(), codingPlanWindowAllKeys(subscriptionId)...).Err(); err != nil {
+	// 清窗和发布代际必须原子完成，防止旧请求提交后的补写跨过重置边界。
+	const clear = `redis.call('SET',KEYS[7],ARGV[1],'PX',ARGV[2]); return redis.call('DEL',unpack(KEYS,1,6))`
+	keys := append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId)+":generation")
+	if err := common.RDB.Eval(context.Background(), clear, keys, generation, codingPlanConcurrencyLeaseMillis*4).Err(); err != nil {
 		common.SysLog(common.LogText("Coding Plan window clear failed for subscription %d: %s", subscriptionId, err.Error()))
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
@@ -977,11 +952,73 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 		releaseCodingPlanFailedAdmission(sub.ID(), lease.seatID, req.RequestId)
 		return nil, err
 	}
-	if duplicate {
-		// 并发重放同一 requestId：数据库已存在记录，Redis 成员是同一个 requestId，未重复占用。
-		return result, nil
+	if !duplicate {
+		ensureCodingPlanAdmissionMembers(&sub, now, req, lease)
 	}
 	return result, nil
+}
+
+// 重建的末次扫描可能早于预扣提交。只补缺失的成员，已有金额和窗口起点均不覆盖。
+const codingGateEnsureMemberScript = `
+if redis.call('EXISTS', KEYS[9]) == 1 then return 'RETRY' end
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local generation = tonumber(redis.call('GET',KEYS[10]) or '0')
+if tonumber(ARGV[3]) > 0 and generation <= tonumber(ARGV[7]) then
+  for i = 0,1 do
+    local z,h,used = KEYS[1+3*i],KEYS[2+3*i],KEYS[3+3*i]
+    local ttl = tonumber(ARGV[4+i])*2
+    if redis.call('HSETNX',h,ARGV[1],ARGV[3]) == 1 then
+      redis.call('INCRBY',used,ARGV[3])
+    end
+    redis.call('ZADD',z,'NX',ARGV[2],ARGV[1])
+    redis.call('PEXPIRE',z,ttl)
+    redis.call('PEXPIRE',h,ttl)
+    redis.call('PEXPIRE',used,ttl)
+  end
+end
+local lease = tonumber(ARGV[6])
+for i = 7,8 do
+  if KEYS[i] ~= '' then
+    redis.call('ZADD',KEYS[i],now+lease,ARGV[1])
+    redis.call('PEXPIRE',KEYS[i],lease*4)
+  end
+end
+return 'OK'
+`
+
+func ensureCodingPlanAdmissionMembers(sub *UserSubscription, reservedAt int64, req CodingPlanAdmissionRequest, lease codingPlanAdmissionLease) {
+	sid := sub.Id
+	if err := codingPlanGateRedisReady(); err != nil {
+		common.SysLog(common.LogText("Coding Plan gate repair failed for subscription %d: %s", sid, err.Error()))
+		return
+	}
+	seatKey := ""
+	if lease.seatID > 0 && lease.seatLimit > 0 {
+		seatKey = codingPlanSeatConcurrencyKey(sid, lease.seatID)
+	}
+	keys := []string{
+		codingPlanWindowShortZSetKey(sid), codingPlanWindowShortQuotaKey(sid), codingPlanWindowShortUsedKey(sid),
+		codingPlanWindowLongZSetKey(sid), codingPlanWindowLongQuotaKey(sid), codingPlanWindowLongUsedKey(sid),
+		codingPlanConcurrencyKey(sid), seatKey, codingPlanGateHoldKey(sid), codingPlanGateHoldKey(sid) + ":generation",
+	}
+	short, long := sub.CodingWindowSeconds()
+	for attempt := range 20 {
+		if attempt > 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+		result, err := common.RDB.Eval(context.Background(), codingGateEnsureMemberScript, keys,
+			req.RequestId, reservedAt*1000, req.Amount, short*1000, long*1000,
+			codingPlanConcurrencyLeaseMillis, lease.generation).Text()
+		if err != nil {
+			common.SysLog(common.LogText("Coding Plan gate repair failed for subscription %d: %s", sid, err.Error()))
+			return
+		}
+		if result == "OK" {
+			return
+		}
+	}
+	common.SysLog(common.LogText("Coding Plan gate repair timed out for subscription %d", sid))
 }
 
 type codingPlanAdmissionLease struct {
@@ -1000,7 +1037,7 @@ func (sub *UserSubscription) codingPlanAdmissionLease(req CodingPlanAdmissionReq
 		return lease
 	}
 	var seat CodingPlanSeat
-	if err := DB.Select("id", "kind", "concurrency_limit").Where("id = ? AND user_subscription_id = ?", token.SeatId, sub.Id).First(&seat).Error; err == nil {
+	if err := DB.Select("id", "concurrency_limit").Where("id = ? AND user_subscription_id = ?", token.SeatId, sub.Id).First(&seat).Error; err == nil {
 		lease.seatID, lease.seatLimit = seat.Id, seat.effectiveConcurrencyLimit(sub)
 	}
 	return lease
@@ -1366,25 +1403,6 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 		}
 	}
 	return err
-}
-
-// AdjustCodingPlanMonthlyUsed 记入 Coding 结算的实际用量差额（含孤儿退款补偿）。
-//
-// 与普通订阅的中间补扣不同，结算差额是把估算修正为真实用量，允许把 amount_used 记到
-// amount_total 之上（欠账）：若差额被月额度上限拒绝，reservation 已在同一结算路径里置
-// settled，回收任务也不会再处理，这笔真实消耗就被永久丢弃；下一笔请求的预扣会因
-// 剩余额度不足被拒，欠账不会继续放大。
-func AdjustCodingPlanMonthlyUsed(subscriptionId int, delta int64) error {
-	if subscriptionId <= 0 || delta == 0 {
-		return nil
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).Where("id = ?", subscriptionId).First(&sub).Error; err != nil {
-			return err
-		}
-		return correctCodingUsage(tx, &sub, delta)
-	})
 }
 
 // RefundCodingPlanSubscription 退还一次 Coding 预扣：月额度回冲 + 幂等记录置 refunded +

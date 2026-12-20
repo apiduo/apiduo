@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -39,12 +40,30 @@ func TestAdminUpdateCodingPlanSettingsIsAtomic(t *testing.T) {
 		},
 	}
 	for _, body := range cases {
+		body["seat_budget_alerts_enabled"] = true
+		body["ledger_audit_enabled"] = true
 		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", body))
 		assert.False(t, envelope.Success, "混合非法字段的设置保存必须整体拒绝")
+		assert.False(t, model.CodingPlanSeatBudgetAlertsEnabled())
+		assert.False(t, model.CodingPlanLedgerAuditEnabled())
 		assert.False(t, model.IsCodingPlanEnabled(), "拒绝的保存不得把开关置为开启")
 		assert.Equal(t, model.DefaultCodingPlanDisplayName, model.GetCodingPlanDisplayName())
 		assert.Equal(t, model.CodingPlanCurrencyInherit, model.GetCodingPlanCurrencySetting().Mode)
 		assert.Empty(t, model.GetCodingPlanCommonModelPrefixes())
+	}
+
+	for _, key := range []string{"seat_budget_alerts_enabled", "ledger_audit_enabled"} {
+		for _, enabled := range []bool{true, false} {
+			update := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{key: enabled}))
+			list := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))
+			for _, env := range []codingPlanEnvelope{update, list} {
+				require.True(t, env.Success, env.Message)
+				var settings map[string]any
+				require.NoError(t, common.Unmarshal(env.Data, &settings))
+				assert.Equal(t, key == "seat_budget_alerts_enabled" && enabled, settings["seat_budget_alerts_enabled"])
+				assert.Equal(t, key == "ledger_audit_enabled" && enabled, settings["ledger_audit_enabled"])
+			}
+		}
 	}
 
 	// 全部合法时一次性生效。
@@ -125,4 +144,36 @@ func TestLegacyPlanEndpointsBumpCodingVersion(t *testing.T) {
 	afterEdit := reloadCodingPlan(t, plan.Id)
 	assert.Equal(t, "Versioned Edited", afterEdit.Title)
 	assert.NotEqual(t, afterStatus.CodingVersion, afterEdit.CodingVersion, "旧编辑接口必须刷新版本戳")
+}
+
+func TestCodingPlanTeamResetEndpoints(t *testing.T) {
+	engine := setupCodingPlanAdminAPI(t)
+	engine.POST("/general", AdminCreateSubscriptionPlan)
+	engine.PUT("/general/:id", AdminUpdateSubscriptionPlan)
+	plan := model.SubscriptionPlan{
+		Title: "Team", PriceAmount: 99, TotalAmount: 120, CodingEnabled: true, CodingTeamSeats: 2,
+		CodingModelPrefixes: model.EncodeCodingStringList([]string{"claude-*"}),
+		CodingWindow5hQuota: 12, CodingWindowWeekQuota: 45, CodingConcurrencyLimit: 4, CodingTokenLimit: 4,
+		QuotaResetPeriod: model.SubscriptionResetNever, QuotaResetCustomSeconds: 3600,
+	}
+	created := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "POST", "/general", gin.H{"plan": plan}))
+	require.True(t, created.Success, created.Message)
+	require.NoError(t, common.Unmarshal(created.Data, &plan))
+	require.Positive(t, plan.Id)
+	for _, period := range []string{"daily", "weekly", "custom"} {
+		plan.QuotaResetPeriod = period
+		for _, route := range []struct{ method, path string }{{"POST", "/general"}, {"PUT", "/general/" + codingPlanID(plan.Id)}} {
+			env := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, route.method, route.path, gin.H{"plan": plan}))
+			require.False(t, env.Success)
+			assert.Contains(t, env.Message, "Team plans cannot use automatic quota reset")
+		}
+	}
+	assert.Equal(t, model.SubscriptionResetNever, reloadCodingPlan(t, plan.Id).QuotaResetPeriod)
+	require.NoError(t, model.DB.Model(&plan).Updates(map[string]any{"coding_team_seats": 0, "quota_reset_period": "daily"}).Error)
+	body := validCodingPlanBody()
+	body["coding_team_seats"] = 2
+	env := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, "PUT", "/plans/"+codingPlanID(plan.Id), body))
+	require.False(t, env.Success)
+	assert.Contains(t, env.Message, "Team plans cannot use automatic quota reset")
+	assert.Zero(t, reloadCodingPlan(t, plan.Id).CodingTeamSeats)
 }

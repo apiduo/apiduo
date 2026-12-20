@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -107,34 +109,31 @@ func UserSuspendCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.C
 func UserResumeCodingPlanSeat(c *gin.Context)  { codingPlanSeatAction(c, model.CodingSeatActive) }
 func UserArchiveCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.CodingSeatArchived) }
 
-func AdminEnableCodingPlanTeam(c *gin.Context) {
-	id := codingPlanSubscriptionID(c)
-	if id == 0 {
+func AdminRebuildCodingPlanGate(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid subscription ID")
 		return
 	}
 	var req struct {
-		TeamSeats            int    `json:"coding_team_seats"`
-		SeatTokenLimit       int    `json:"coding_seat_token_limit"`
-		SeatConcurrencyLimit int    `json:"coding_seat_concurrency_limit"`
-		TokenLimit           int    `json:"coding_token_limit"`
-		Reason               string `json:"reason"`
+		Reason string `json:"reason"`
 	}
-	if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil {
-		codingTeamInvalid(c, "Invalid parameters")
-		return
+	if c.Request.Body != nil {
+		if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil && !errors.Is(err, io.EOF) {
+			codingTeamInvalid(c, "Invalid parameters")
+			return
+		}
 	}
-	reason := strings.TrimSpace(req.Reason)
-	if reason == "" || utf8.RuneCountInString(reason) > 200 {
+	if utf8.RuneCountInString(req.Reason) > 200 {
 		codingTeamInvalid(c, "Enter a reason between 1 and 200 characters.")
 		return
 	}
-	change, err := codingPlanAudit(c, reason).EnableCodingPlanTeamTx(id, req.TeamSeats, req.SeatTokenLimit, req.TokenLimit, req.SeatConcurrencyLimit)
-	if err != nil {
+	if err := codingPlanAudit(c, strings.TrimSpace(req.Reason)).RebuildCodingPlanGate(id); err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
 	finishCodingPlanAudit(c)
-	common.ApiSuccess(c, change)
+	common.ApiSuccess(c, gin.H{"subscription_id": id, "rebuilt": true})
 }
 
 const codingAuditEventKey = "coding_plan_audit_event"

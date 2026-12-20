@@ -665,14 +665,16 @@ func AdminListCodingPlans(c *gin.Context) {
 		views = append(views, codingPlanAdminViewWithModels(plan, catalog))
 	}
 	common.ApiSuccess(c, gin.H{
-		"enabled":               model.IsCodingPlanEnabled(),
-		"display_name":          model.GetCodingPlanDisplayName(),
-		"display_currency":      model.GetCodingPlanCurrencySetting(),
-		"site_branding":         model.GetCodingPlanSiteBranding(),
-		"model_options":         catalog,
-		"common_model_prefixes": commonPrefixes,
-		"common_models":         codingPlanModelsForPrefixes(commonPrefixes, catalog),
-		"plans":                 views,
+		"enabled":                    model.IsCodingPlanEnabled(),
+		"seat_budget_alerts_enabled": model.CodingPlanSeatBudgetAlertsEnabled(),
+		"ledger_audit_enabled":       model.CodingPlanLedgerAuditEnabled(),
+		"display_name":               model.GetCodingPlanDisplayName(),
+		"display_currency":           model.GetCodingPlanCurrencySetting(),
+		"site_branding":              model.GetCodingPlanSiteBranding(),
+		"model_options":              catalog,
+		"common_model_prefixes":      commonPrefixes,
+		"common_models":              codingPlanModelsForPrefixes(commonPrefixes, catalog),
+		"plans":                      views,
 	})
 }
 
@@ -704,11 +706,13 @@ func codingPlanModelOptions() []string {
 }
 
 type updateCodingPlanSettingsRequest struct {
-	Enabled             *bool                            `json:"enabled"`
-	DisplayName         *string                          `json:"display_name"`
-	DisplayCurrency     *model.CodingPlanCurrencySetting `json:"display_currency"`
-	SiteBranding        *model.CodingPlanSiteBranding    `json:"site_branding"`
-	CommonModelPrefixes *[]string                        `json:"common_model_prefixes"`
+	SeatBudgetAlertsEnabled *bool                            `json:"seat_budget_alerts_enabled"`
+	LedgerAuditEnabled      *bool                            `json:"ledger_audit_enabled"`
+	Enabled                 *bool                            `json:"enabled"`
+	DisplayName             *string                          `json:"display_name"`
+	DisplayCurrency         *model.CodingPlanCurrencySetting `json:"display_currency"`
+	SiteBranding            *model.CodingPlanSiteBranding    `json:"site_branding"`
+	CommonModelPrefixes     *[]string                        `json:"common_model_prefixes"`
 }
 
 // AdminUpdateCodingPlanSettings 开关 Coding Plan、设置对外显示名与独立页面展示币种。
@@ -719,27 +723,31 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		return
 	}
 	var req updateCodingPlanSettingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.DisplayName == nil && req.DisplayCurrency == nil && req.SiteBranding == nil && req.CommonModelPrefixes == nil) {
+	if err := c.ShouldBindJSON(&req); err != nil || req == (updateCodingPlanSettingsRequest{}) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
 	// 全部字段先校验后在同一事务写入：任何一项非法都不落库，不留下半套设置。
 	if err := model.ApplyCodingPlanSettings(model.CodingPlanSettingsUpdate{
-		Enabled:             req.Enabled,
-		DisplayName:         req.DisplayName,
-		DisplayCurrency:     req.DisplayCurrency,
-		SiteBranding:        req.SiteBranding,
-		CommonModelPrefixes: req.CommonModelPrefixes,
+		Enabled:                 req.Enabled,
+		DisplayName:             req.DisplayName,
+		DisplayCurrency:         req.DisplayCurrency,
+		SiteBranding:            req.SiteBranding,
+		CommonModelPrefixes:     req.CommonModelPrefixes,
+		SeatBudgetAlertsEnabled: req.SeatBudgetAlertsEnabled,
+		LedgerAuditEnabled:      req.LedgerAuditEnabled,
 	}); err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{
-		"enabled":               model.IsCodingPlanEnabled(),
-		"display_name":          model.GetCodingPlanDisplayName(),
-		"display_currency":      model.GetCodingPlanCurrencySetting(),
-		"site_branding":         model.GetCodingPlanSiteBranding(),
-		"common_model_prefixes": model.GetCodingPlanCommonModelPrefixes(),
+		"enabled":                    model.IsCodingPlanEnabled(),
+		"seat_budget_alerts_enabled": model.CodingPlanSeatBudgetAlertsEnabled(),
+		"ledger_audit_enabled":       model.CodingPlanLedgerAuditEnabled(),
+		"display_name":               model.GetCodingPlanDisplayName(),
+		"display_currency":           model.GetCodingPlanCurrencySetting(),
+		"site_branding":              model.GetCodingPlanSiteBranding(),
+		"common_model_prefixes":      model.GetCodingPlanCommonModelPrefixes(),
 	})
 }
 
@@ -990,6 +998,10 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 		ResetLimit:           resetLimit,
 	})
 	if err := codingplan.Validate(cfg); err != nil {
+		common.ApiErrorT(c, err.Error())
+		return
+	}
+	if err := model.ValidateCodingPlanReset(&merged); err != nil {
 		common.ApiErrorT(c, err.Error())
 		return
 	}

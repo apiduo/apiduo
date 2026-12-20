@@ -41,6 +41,16 @@ func TestCodingPlanLedgerAlert(t *testing.T) {
 		assert.Contains(t, n.Content, "12")
 		return errors.New("offline")
 	}
+	initCodingPlanMaintenanceTestDB(t)
+	require.NoError(t, model.DB.Model(sub).Update("amount_used", 17).Error)
+	runCodingPlanMaintenance(20)
+	assert.Zero(t, calls)
+	require.NoError(t, model.ApplyCodingPlanSettings(model.CodingPlanSettingsUpdate{LedgerAuditEnabled: common.GetPointer(true)}))
+	runCodingPlanMaintenance(21)
+	assert.Zero(t, calls)
+	runCodingPlanMaintenance(40)
+	assert.Equal(t, 1, calls)
+	calls = 0
 	for _, tc := range []struct{ used, mismatch, notices int }{{12, 0, 0}, {17, 1, 1}, {17, 1, 1}, {12, 0, 1}, {17, 1, 2}, {17, 1, 3}} {
 		if tc.notices == 3 {
 			codingPlanLedgerAlertInterval = 0

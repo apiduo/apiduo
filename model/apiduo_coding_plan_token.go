@@ -216,16 +216,11 @@ func CreateCodingPlanToken(userId int, subscriptionId int, seatId int, name stri
 			if seatId <= 0 {
 				return newCodingPlanGateError(codingplan.CodeTeamSeatRequired, "Coding Plan seat is required")
 			}
-			if _, err := EnsureLegacyCodingSeatTx(tx, sub); err != nil {
-				return err
-			}
 			seat, err := lockCodingSeat(tx, sub.Id, seatId)
 			if err != nil {
 				return err
 			}
 			switch {
-			case seat.Kind == CodingSeatKindLegacy:
-				return errInvalidCodingSeat
 			case seat.Status == CodingSeatArchived:
 				return errSeatArchived
 			case seat.Status != CodingSeatActive:

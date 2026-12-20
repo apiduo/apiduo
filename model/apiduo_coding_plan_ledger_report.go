@@ -22,6 +22,7 @@ type CodingPlanLedgerSeatReport struct {
 }
 
 type CodingPlanLedgerReport struct {
+	CheckScope               string                       `json:"check_scope"`
 	SubscriptionId           int                          `json:"subscription_id"`
 	CodingEnabled            bool                         `json:"coding_enabled"`
 	AmountTotal              int64                        `json:"amount_total"`
@@ -51,7 +52,7 @@ func ListCodingPlanLedgerAuditIDs(afterID, limit int) ([]int, error) {
 }
 
 func BuildCodingPlanLedgerReport(subscriptionId int) (CodingPlanLedgerReport, error) {
-	report := CodingPlanLedgerReport{SubscriptionId: subscriptionId, Seats: []CodingPlanLedgerSeatReport{}, Issues: []string{}}
+	report := CodingPlanLedgerReport{CheckScope: "ledger_and_projection", SubscriptionId: subscriptionId, Seats: []CodingPlanLedgerSeatReport{}, Issues: []string{}}
 	// A single snapshot keeps concurrent settlements from producing false mismatches.
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription

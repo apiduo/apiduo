@@ -389,14 +389,11 @@ func TestCodingPlanTokenAuthSeatState(t *testing.T) {
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 	f := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
 	uid, id := f.user.Id, f.sub.Id
-	change, err := model.EnableCodingPlanTeamTx(id, 2, 2, 0, 0)
-	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", id).Update("coding_team_seats", 2).Error)
 	engine := codingPlanAuthEngine()
-	legacy := postCodingPlanAuth(engine, "/v1/messages", f.key)
-	require.Equal(t, http.StatusOK, legacy.Code)
-	var body map[string]any
-	require.NoError(t, common.Unmarshal(legacy.Body.Bytes(), &body))
-	assert.EqualValues(t, change.LegacySeatId, body["coding_plan_seat_id"])
+	missing := postCodingPlanAuth(engine, "/v1/messages", f.key)
+	require.Equal(t, http.StatusForbidden, missing.Code)
+	assert.Equal(t, codingplan.CodeSeatDisabled, codingPlanAuthErrorCode(t, missing))
 	seat, err := model.CreateCodingPlanSeat(uid, id, model.CodingPlanSeatCreate{Name: "Team", Kind: "personal"})
 	require.NoError(t, err)
 	token, key, err := model.CreateCodingPlanToken(uid, id, seat.Id, "IDE", 0, nil)

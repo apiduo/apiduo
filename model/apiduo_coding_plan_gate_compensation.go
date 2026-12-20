@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -166,21 +165,20 @@ func (event *CodingPlanGateCompensation) apply() error {
 		if latest.Id != 0 {
 			return errors.New("earlier Coding Plan window adjustment is in progress")
 		}
-		if strings.HasPrefix(event.EventKey, "reserve_adjust_rollback:") {
-			var current CodingPlanReservation
-			if err := DB.Where("request_id = ?", id).First(&current).Error; err != nil {
-				return err
-			}
-			switch current.Status {
-			case CodingReservationStatusReserved:
-				event.TargetQuota = current.ReservedQuota
-			case CodingReservationStatusSettled:
-				event.TargetQuota = current.SettledQuota
-			default:
-				return nil
-			}
+		// 较新的已解决补偿可能已清理，重放目标以当前 reservation 为准。
+		var current CodingPlanReservation
+		if err := DB.Select("status", "reserved_quota", "settled_quota").Where("request_id = ? AND user_subscription_id = ?", id, sid).First(&current).Error; err != nil {
+			return err
 		}
-		return common.RDB.Eval(context.Background(), codingPlanAdjustWindowsScript, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000, "absolute").Err()
+		switch current.Status {
+		case CodingReservationStatusReserved:
+			event.TargetQuota = current.ReservedQuota
+		case CodingReservationStatusSettled:
+			event.TargetQuota = current.SettledQuota
+		default:
+			return nil
+		}
+		return common.RDB.Eval(context.Background(), codingPlanAdjustWindowsScript, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000).Err()
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}

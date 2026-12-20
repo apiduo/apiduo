@@ -17,11 +17,10 @@ func TestCodingPlanTeamGuardsMatrix(t *testing.T) {
 			team := personal
 			team.Id = 0
 			team.CodingWindowGeneration = 3
+			team.CodingTeamSeats, team.CodingSeatTokenLimit, team.CodingSeatConcurrencyLimit = 2, 2, 1
 			require.NoError(t, db.Create(&team).Error)
-			_, err := EnableCodingPlanTeamTx(team.Id, 2, 2, 0, 1)
-			require.NoError(t, err)
 			seat, req := codingGateSeat(t, team, "team", 0)
-			_, err = PreConsumeCodingPlanSubscription(req)
+			_, err := PreConsumeCodingPlanSubscription(req)
 			require.NoError(t, err)
 			require.NoError(t, SettleCodingPlanReservation(req.RequestId, 1))
 			_, err = PreConsumeCodingPlanSubscription(admissionRequest(personal, "personal", 7))
@@ -42,7 +41,7 @@ func TestCodingPlanTeamGuardsMatrix(t *testing.T) {
 				table any
 				count int64
 			}{
-				{&CodingPlanSeat{}, 2}, {&CodingPlanToken{}, 1}, {&CodingPlanReservation{}, 1}, {&CodingPlanUsageEvent{}, 2}, {&CodingPlanSeatUsage{}, 1},
+				{&CodingPlanSeat{}, 1}, {&CodingPlanToken{}, 1}, {&CodingPlanReservation{}, 1}, {&CodingPlanUsageEvent{}, 2}, {&CodingPlanSeatUsage{}, 1},
 			} {
 				var count int64
 				require.NoError(t, db.Model(tc.table).Where("user_subscription_id = ?", team.Id).Count(&count).Error)
@@ -75,4 +74,69 @@ func TestCodingPlanTeamGuardsMatrix(t *testing.T) {
 			assert.ErrorIs(t, db.First(&UserSubscription{}, personal.Id).Error, gorm.ErrRecordNotFound)
 		})
 	}
+}
+
+func TestCodingPlanTeamAutomaticReset(t *testing.T) {
+	for _, team := range []bool{false, true} {
+		fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, p *SubscriptionPlan) {
+			if team {
+				s.CodingTeamSeats, p.CodingTeamSeats = 2, 2
+			}
+		})
+		sub := fx.sub
+		req := admissionRequest(sub, "cycle", 5)
+		if team {
+			_, req = codingGateSeat(t, sub, "team-reset", 0)
+		}
+		_, err := PreConsumeCodingPlanSubscription(req)
+		require.NoError(t, err)
+		require.NoError(t, SettleCodingPlanReservation(req.RequestId, 0))
+		require.NoError(t, DB.First(&sub, sub.Id).Error)
+		now := GetDBTimestamp()
+		sub.StartTime = now - 7200
+		sub.NextResetTime = now - 3600
+		require.NoError(t, DB.Save(&sub).Error)
+		fx.plan.QuotaResetPeriod, fx.plan.QuotaResetCustomSeconds = SubscriptionResetCustom, 3600
+		require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return maybeResetUserSubscriptionWithPlanTx(tx, &sub, &fx.plan, now) }))
+		report, err := BuildCodingPlanLedgerReport(sub.Id)
+		require.NoError(t, err)
+		require.True(t, report.Ok, report.Issues)
+		if team {
+			assert.EqualValues(t, 5, report.AmountUsed)
+			assert.EqualValues(t, 2, report.EventCount)
+			require.Len(t, report.Seats, 1)
+			assert.EqualValues(t, 5, report.Seats[0].ProjectionSettled)
+			assert.Equal(t, now-3600, getSubscriptionResetSub(t, sub.Id).NextResetTime)
+		} else {
+			assert.Zero(t, report.AmountUsed)
+			assert.EqualValues(t, 3, report.EventCount)
+			assert.Equal(t, now+3600, getSubscriptionResetSub(t, sub.Id).NextResetTime)
+		}
+	}
+}
+
+func TestCodingPlanTeamResetPurchase(t *testing.T) {
+	db := openCodingPlanMatrixDB(t, "sqlite")
+	migrateCodingPlanMatrixTables(t, db)
+	require.NoError(t, SetCodingPlanEnabled(true))
+	p := codingPlanMatrixPlan("Team", 0)
+	p.CodingTeamSeats, p.QuotaResetCustomSeconds = 2, 3600
+	cost, err := calcSubscriptionBalanceQuota(p.PriceAmount)
+	require.NoError(t, err)
+	user := createCodingPlanMatrixUser(t, "auto-reset", cost)
+	for _, period := range []string{SubscriptionResetDaily, SubscriptionResetWeekly, SubscriptionResetCustom, SubscriptionResetNever} {
+		p.Id, p.QuotaResetPeriod = 0, period
+		require.NoError(t, db.Create(p).Error)
+		err := PurchaseSubscriptionWithBalance(user.Id, p.Id)
+		if period == SubscriptionResetNever {
+			require.NoError(t, err)
+		} else {
+			require.EqualError(t, err, "Team plans cannot use automatic quota reset")
+		}
+	}
+	var subs []UserSubscription
+	require.NoError(t, db.Find(&subs).Error)
+	require.Len(t, subs, 1)
+	assert.Equal(t, p.Id, subs[0].PlanId)
+	assert.Equal(t, 2, subs[0].CodingTeamSeats)
 }

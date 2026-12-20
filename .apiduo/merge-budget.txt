@@ -803,10 +803,18 @@ blocks	1514
 added	19522
 deleted	6887
 
-# 2026-12-20 公告归档撤出一级侧栏（use-sidebar-data.ts 删除公告条目及其图标导入），改为上下文入口：
-# 铃铛弹层底部「View all announcements」（notification-popover.tsx）与仪表盘公告面板标题「All」
-# （announcements-panel.tsx）。相对上一条为 +0 files / +3 blocks / +39 added / +2 deleted。
+# 2026-12-20 Token Plan Team 方案 M：任务差额重试与退款、Team 重置校验及鉴权守卫，移除归因截点。
+# Go 挂接点相对上一条为 +0 files / +3 blocks / +30 added / +3 deleted。
+# markercheck 按整个工作区计数，同时含并行公告入口变更（+0 / +1 / +25 / +2）。
 files	387
-blocks	1517
-added	19561
-deleted	6889
+blocks	1518
+added	19577
+deleted	6892
+
+# 2026-12-20 公告归档撤出一级侧栏（use-sidebar-data.ts 删除公告项与其导入，-2 blocks/-13 added），
+# 改为上下文入口：铃铛弹层底部「View all announcements」（notification-popover.tsx）与仪表盘
+# 公告面板标题「All」（announcements-panel.tsx）。相对上一条净 +0 files / +2 blocks / +14 added / +0 deleted。
+files	387
+blocks	1520
+added	19591
+deleted	6892

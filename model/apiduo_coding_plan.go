@@ -352,9 +352,19 @@ func ValidateCodingPlanConfig(plan *SubscriptionPlan) error {
 	return validateCodingPlanConfigTx(DB, plan)
 }
 
+func ValidateCodingPlanReset(plan *SubscriptionPlan) error {
+	if plan.CodingEnabled && plan.CodingTeamSeats > 0 && NormalizeResetPeriod(plan.QuotaResetPeriod) != SubscriptionResetNever {
+		return errors.New("Team plans cannot use automatic quota reset")
+	}
+	return nil
+}
+
 func validateCodingPlanConfigTx(tx *gorm.DB, plan *SubscriptionPlan) error {
 	if plan == nil {
 		return errors.New("Coding Plan is not on sale right now.")
+	}
+	if err := ValidateCodingPlanReset(plan); err != nil {
+		return err
 	}
 	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
 		Enabled:              plan.CodingEnabled,

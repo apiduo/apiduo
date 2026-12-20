@@ -50,7 +50,7 @@ func readCodingGateSnapshot(sid int) (codingGateSnapshot, error) {
 	g.durations = [2]int64{short * 1000, long * 1000}
 	if g.sub.CodingTeamSeats > 0 {
 		var seats []CodingPlanSeat
-		if err := DB.Select("id", "kind", "concurrency_limit").Where("user_subscription_id = ? AND kind <> ?", sid, CodingSeatKindLegacy).Find(&seats).Error; err != nil {
+		if err := DB.Select("id", "concurrency_limit").Where("user_subscription_id = ?", sid).Find(&seats).Error; err != nil {
 			return g, err
 		}
 		g.seats = make(map[int]int, len(seats))
@@ -101,6 +101,27 @@ func (g *codingGateSnapshot) reservations() *gorm.DB {
 	return DB.Select("id", "request_id", "seat_id", "status", "window_generation", "reserved_at", "reserved_quota", "settled_quota").
 		Where("user_subscription_id = ?", g.sub.Id).
 		Where("status = ? OR (status = ? AND reserved_at > ? AND window_generation = ?)", CodingReservationStatusReserved, CodingReservationStatusSettled, (g.now-g.durations[1])/1000, g.sub.CodingWindowGeneration)
+}
+
+func RebuildCodingPlanGate(subID int) error {
+	return CodingPlanAudit(nil).RebuildCodingPlanGate(subID)
+}
+
+func (audit CodingPlanAudit) RebuildCodingPlanGate(subID int) error {
+	var sub UserSubscription
+	err := DB.Select("id").Where("id = ? AND coding_enabled = ?", subID, true).First(&sub).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrCodingPlanSubscriptionMissing
+	}
+	if err != nil {
+		return err
+	}
+	if err := RebuildCodingPlanGateState(subID); err != nil {
+		return err
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		return audit.enqueue(tx, 0, "coding_plan.gate_rebuild", map[string]any{"user_subscription_id": subID})
+	})
 }
 
 func RebuildCodingPlanGateState(subscriptionId int) error {
@@ -300,33 +321,6 @@ func codingGateCandidates(afterID int64, limit int) ([]int, error) {
 			codingplan.MaxWindowSeconds, codingplan.DefaultWindowLongSeconds).
 		Distinct("r.user_subscription_id").Order("r.user_subscription_id").Limit(limit).Pluck("r.user_subscription_id", &ids).Error
 	return ids, err
-}
-
-func ReconcileAllCodingPlanGateStates(batchSize int) (int, error) {
-	if batchSize <= 0 {
-		batchSize = 200
-	}
-	var lastID int64
-	var count int
-	var first error
-	for {
-		ids, err := codingGateCandidates(lastID, batchSize)
-		if err != nil || len(ids) == 0 {
-			return count, errors.Join(first, err)
-		}
-		if err := codingPlanGateRedisReady(); err != nil {
-			return count, errors.Join(first, err)
-		}
-		n, err := reconcileCodingGateIDs(ids)
-		count += n
-		if first == nil {
-			first = err
-		}
-		if len(ids) < batchSize {
-			return count, first
-		}
-		lastID = int64(ids[len(ids)-1])
-	}
 }
 
 func ReconcileCodingPlanGateState(limit int) (int, error) {

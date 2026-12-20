@@ -79,7 +79,7 @@ func deliverCodingSeatBudgetAlerts(rows []model.CodingPlanSeatBudgetAlert) error
 
 	group := claimed[0]
 	var sub model.UserSubscription
-	if err := model.DB.Select("id", "user_id", "start_time").Where("id = ?", group.UserSubscriptionId).Limit(1).Find(&sub).Error; err != nil {
+	if err := model.DB.Select("id", "user_id", "start_time").Where("id = ? AND coding_enabled = ? AND status = ? AND end_time > ?", group.UserSubscriptionId, true, "active", now).Limit(1).Find(&sub).Error; err != nil {
 		return err
 	}
 	var budget model.CodingPlanSeatBudget

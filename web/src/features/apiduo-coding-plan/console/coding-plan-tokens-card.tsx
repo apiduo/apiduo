@@ -346,9 +346,7 @@ export function CodingPlanTokensCard(props: {
   const availableSeats =
     seatsQuery.data?.seats.filter(
       (seat) =>
-        seat.user_subscription_id === subscriptionId &&
-        seat.status === 'active' &&
-        seat.kind !== 'legacy'
+        seat.user_subscription_id === subscriptionId && seat.status === 'active'
     ) ?? []
   const seatsBlocked =
     team &&
@@ -435,7 +433,7 @@ export function CodingPlanTokensCard(props: {
   const groups = new Map<number, string>()
   for (const token of tokens) {
     if (token.seat_id && token.seat_id > 0) {
-      groups.set(token.seat_id, groupName(token, t))
+      groups.set(token.seat_id, groupName(token))
     }
   }
   const showGroups =
@@ -729,7 +727,7 @@ export function CodingPlanTokensCard(props: {
                       <dt className='text-muted-foreground'>
                         {t('Key group')}
                       </dt>
-                      <dd className='truncate'>{groupName(token, t)}</dd>
+                      <dd className='truncate'>{groupName(token)}</dd>
                     </div>
                   )}
                   <div className='min-w-0'>
@@ -836,7 +834,7 @@ export function CodingPlanTokensCard(props: {
                     </TableCell>
                     {showGroups && (
                       <TableCell className='max-w-44 truncate'>
-                        {groupName(token, t)}
+                        {groupName(token)}
                       </TableCell>
                     )}
                     <TableCell className='whitespace-normal'>

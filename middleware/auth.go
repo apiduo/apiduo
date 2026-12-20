@@ -765,13 +765,17 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 	}
 
 	// 归档会同时吊销令牌，优先返回分组不可用，避免掩盖归档原因。
+	if subscription.CodingTeamSeats > 0 && token.SeatId <= 0 {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
+		return
+	}
 	if token.SeatId != 0 {
 		var seat model.CodingPlanSeat
 		if err := model.DB.First(&seat, token.SeatId).Error; err != nil || seat.UserSubscriptionId != subscription.Id || seat.Status != model.CodingSeatActive {
 			abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeSeatDisabled, "Coding Plan seat is unavailable")
 			return
 		}
-		c.Set(model.CodingPlanDelegatedKeyContextKey, seat.Kind != model.CodingSeatKindLegacy)
+		c.Set(model.CodingPlanDelegatedKeyContextKey, true)
 		if !acceptCodingPlanTokenStatus(c, token) {
 			return
 		}

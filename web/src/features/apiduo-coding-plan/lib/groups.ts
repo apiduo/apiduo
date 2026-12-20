@@ -45,22 +45,7 @@ export function groupBudgetLabel(
   return null
 }
 
-export function groupName(
-  group: {
-    seat_id?: number
-    seat_name?: string
-    seat_kind?: string
-    kind?: string
-  },
-  t: TFunction
-) {
-  if (
-    group.seat_kind === 'legacy' ||
-    group.kind === 'legacy' ||
-    group.seat_name === 'Legacy shared keys'
-  ) {
-    return t('Legacy shared keys')
-  }
+export function groupName(group: { seat_id?: number; seat_name?: string }) {
   if (!group.seat_id) return '—'
   return group.seat_name || `#${group.seat_id}`
 }

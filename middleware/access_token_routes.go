@@ -338,7 +338,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/suspend": accessTokenScopeRule("api_key:write"),
 	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/resume":  accessTokenScopeRule("api_key:write"),
 	"POST /api/apiduo/coding-plan/subscriptions/:id/seats/:seatId/archive": accessTokenScopeRule("api_key:write"),
-	"POST /api/apiduo/admin/coding/subscriptions/:id/team/enable":          accessTokenScopeRule("billing:write"),
+	"POST /api/apiduo/admin/coding/subscriptions/:id/gate/rebuild":         accessTokenScopeRule("billing:write"),
 	// APIDUO:coding-plan:END
 
 	// router/api-router.go: /api/group, /api/prefill_group

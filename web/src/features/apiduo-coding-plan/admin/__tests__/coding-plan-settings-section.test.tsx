@@ -99,6 +99,8 @@ function makePayload(
 ): CodingPlanAdminPayload {
   return {
     enabled: false,
+    seat_budget_alerts_enabled: false,
+    ledger_audit_enabled: false,
     display_name: 'Token Plan',
     display_currency: { mode: 'inherit' },
     site_branding: { site_name: '', logo: '' },
@@ -269,6 +271,91 @@ describe('CodingPlanSettingsSection', () => {
       expect(updateCodingPlanSettings).toHaveBeenCalledWith({ enabled: true })
     )
     await waitFor(() => expect(getCodingPlanReadiness).toHaveBeenCalledTimes(2))
+  })
+
+  it('saves each background job separately while keeping the other settings intact', async () => {
+    const user = userEvent.setup()
+    const client = renderSection()
+    const jobs = within(
+      await screen.findByRole('group', { name: 'Background jobs' })
+    )
+    const alerts = jobs.getByRole('switch', { name: 'Seat budget alerts' })
+    const audit = jobs.getByRole('switch', {
+      name: 'Periodic ledger reconciliation',
+    })
+    expect(alerts).not.toBeChecked()
+    expect(audit).not.toBeChecked()
+    expect(alerts).toHaveAccessibleDescription(
+      /subscription owners.*page warnings still work/
+    )
+    expect(audit).toHaveAccessibleDescription(
+      /root administrators.*Off by default/
+    )
+    const displayName = screen.getByLabelText('Display name')
+    await user.type(displayName, ' Plus')
+
+    const alertsSaved = makePayload({ seat_budget_alerts_enabled: true })
+    const bothSaved = { ...alertsSaved, ledger_audit_enabled: true }
+    vi.mocked(updateCodingPlanSettings)
+      .mockResolvedValueOnce(alertsSaved)
+      .mockResolvedValueOnce(bothSaved)
+    let finishRefresh!: (data: CodingPlanAdminPayload) => void
+    vi.mocked(getCodingPlanAdminConfig)
+      .mockResolvedValueOnce(alertsSaved)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRefresh = resolve
+        })
+      )
+
+    await user.click(alerts)
+    await waitFor(() => expect(audit).not.toHaveAttribute('data-disabled'))
+    expect(alerts).toBeChecked()
+    expect(updateCodingPlanSettings).toHaveBeenLastCalledWith({
+      seat_budget_alerts_enabled: true,
+    })
+    expect(audit).not.toBeChecked()
+    audit.focus()
+    await user.keyboard(' ')
+    await waitFor(() =>
+      expect(getCodingPlanAdminConfig).toHaveBeenCalledTimes(3)
+    )
+    expect(audit).toBeChecked()
+    expect(updateCodingPlanSettings).toHaveBeenLastCalledWith({
+      ledger_audit_enabled: true,
+    })
+    expect(alerts).toBeChecked()
+    expect(client.getQueryData(CODING_PLAN_ADMIN_QUERY_KEY)).toEqual(bothSaved)
+    finishRefresh(bothSaved)
+    expect(displayName).toHaveValue('Token Plan Plus')
+  })
+
+  it('rolls back a pending background job switch when saving fails', async () => {
+    const user = userEvent.setup()
+    let rejectSave!: (error: Error) => void
+    vi.mocked(updateCodingPlanSettings).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectSave = reject
+      })
+    )
+    renderSection(makePayload({ ledger_audit_enabled: true }))
+    const audit = await screen.findByRole('switch', {
+      name: 'Periodic ledger reconciliation',
+    })
+    const alerts = screen.getByRole('switch', { name: 'Seat budget alerts' })
+    expect(audit).toBeChecked()
+    await user.click(audit)
+    await waitFor(() => expect(audit).not.toBeChecked())
+    expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+      ledger_audit_enabled: false,
+    })
+    expect(alerts).toHaveAttribute('data-disabled')
+    expect(audit).toHaveAttribute('data-disabled')
+    rejectSave(new Error('offline'))
+    await waitFor(() => expect(audit).toBeChecked())
+    expect(alerts).not.toBeChecked()
+    expect(alerts).not.toHaveAttribute('data-disabled')
+    expect(audit).not.toHaveAttribute('data-disabled')
   })
 
   it('saves normalized fields of the edited plan', async () => {

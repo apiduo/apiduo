@@ -137,9 +137,6 @@ func postCodingUsage(tx *gorm.DB, sub *UserSubscription, e CodingPlanUsageEvent)
 			return err
 		}
 	}
-	if tx != nil && e.SeatId > 0 {
-		return enqueueCodingSeatBudgetAlerts(tx, sub, e.SeatId)
-	}
 	return nil
 }
 
@@ -155,7 +152,7 @@ func correctCodingUsage(tx *gorm.DB, sub *UserSubscription, delta int64) error {
 func EnsureCodingPlanLedgerBackfill() error {
 	var ids []int
 	posted := DB.Model(&CodingPlanUsageEvent{}).Select("user_subscription_id")
-	if err := DB.Model(&UserSubscription{}).Where("coding_enabled = ? AND id NOT IN (?)", true, posted).Pluck("id", &ids).Error; err != nil {
+	if err := DB.Model(&UserSubscription{}).Where("coding_enabled = ? AND amount_used <> 0 AND id NOT IN (?)", true, posted).Pluck("id", &ids).Error; err != nil {
 		return err
 	}
 	for _, id := range ids {
@@ -169,25 +166,10 @@ func EnsureCodingPlanLedgerBackfill() error {
 				return err
 			}
 			e := CodingPlanUsageEvent{UserSubscriptionId: id, OwnerUserId: sub.UserId, EventType: "opening_balance", EventKey: fmt.Sprintf("opening_balance:%d", id), TotalDelta: sub.AmountUsed}
-			if err := appendCodingEvent(tx, e); err != nil {
-				return err
+			if !sub.CodingEnabled || sub.AmountUsed == 0 {
+				return nil
 			}
-			// Attribute known historical balances without charging the opening balance twice.
-			var rows []CodingPlanSeatUsage
-			if err := tx.Model(&CodingPlanReservation{}).Select("seat_id, SUM(CASE WHEN status = 'reserved' THEN reserved_quota ELSE 0 END) AS reserved_quota, SUM(CASE WHEN status = 'settled' THEN settled_quota ELSE 0 END) AS settled_quota").Where("user_subscription_id = ? AND seat_id > 0", id).Group("seat_id").Scan(&rows).Error; err != nil {
-				return err
-			}
-			for _, row := range rows {
-				e.EventType = "correction"
-				e.EventKey = fmt.Sprintf("opening_seat:%d:%d", id, row.SeatId)
-				e.SeatId = row.SeatId
-				e.ReservedDelta, e.SettledDelta = row.ReservedQuota, row.SettledQuota
-				e.TotalDelta = -row.ReservedQuota - row.SettledQuota
-				if err := appendCodingEvent(tx, e); err != nil {
-					return err
-				}
-			}
-			return nil
+			return appendCodingEvent(tx, e)
 		})
 		if err != nil {
 			return err

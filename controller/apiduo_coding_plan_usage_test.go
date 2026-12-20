@@ -99,12 +99,11 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	require.True(t, env.Success, env.Message)
 	var list model.CodingPlanSeatList
 	require.NoError(t, common.Unmarshal(env.Data, &list))
-	require.Len(t, list.Seats, 1)
+	require.Empty(t, list.Seats)
 	assert.True(t, list.TeamEnabled)
 	assert.Equal(t, 3, list.CodingTeamSeats)
 	assert.Equal(t, 2, list.CodingSeatTokenLimit)
 	assert.Equal(t, 5, list.CodingTokenLimit)
-	assert.Equal(t, list.LegacySeatId, list.Seats[0].Id)
 	assert.Zero(t, list.UsedSeatSlots)
 	env = request("POST", "/coding-plan/tokens", 42, gin.H{"subscription_id": sub.Id, "name": "A"})
 	assert.Equal(t, "coding_team_seat_required", env.Code)
@@ -126,7 +125,7 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	var token CodingPlanTokenView
 	require.NoError(t, common.Unmarshal(env.Data, &token))
 	assert.Equal(t, seat.Name, token.SeatName)
-	env = request("PATCH", "/coding-plan/tokens/"+strconv.Itoa(token.Id), 42, gin.H{"seat_id": list.LegacySeatId})
+	env = request("PATCH", "/coding-plan/tokens/"+strconv.Itoa(token.Id), 42, gin.H{"seat_id": seat.Id + 1})
 	assert.False(t, env.Success)
 	env = request("GET", "/coding-plan/tokens", 42, nil)
 	require.True(t, env.Success)
@@ -150,11 +149,11 @@ func TestCodingPlanSubscriptionUsageAndSeats(t *testing.T) {
 	var export struct{ Filename, Content string }
 	require.NoError(t, common.Unmarshal(env.Data, &export))
 	assert.Regexp(t, "^tokenplan-usage-"+strconv.Itoa(sub.Id)+"-7d-[0-9]{8}\\.csv$", export.Filename)
-	assert.True(t, strings.HasPrefix(export.Content, "\ufeff时间,席位,令牌,模型,输入Token,输出Token,原始提交额度,净消耗额度,耗时ms\n"))
+	assert.True(t, strings.HasPrefix(export.Content, "\ufeff时间,分组ID,分组,KeyID,Key,模型,输入Token,输出Token,累计正向扣费,净消耗额度,耗时ms,原始请求ID\n"))
 	data, err := csv.NewReader(strings.NewReader(export.Content)).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, data, 2)
-	assert.Equal(t, []string{now.In(time.FixedZone("", 28800)).Format(time.DateTime), seat.Name, row.TokenName, "m", "0", "0", "123", "123", "201"}, data[1])
+	assert.Equal(t, []string{now.In(time.FixedZone("", 28800)).Format(time.DateTime), strconv.Itoa(seat.Id), seat.Name, strconv.Itoa(token.Id), row.TokenName, "m", "0", "0", "123", "123", "201", row.RequestId}, data[1])
 	rows := make([]model.Log, 4999)
 	row.Id = 0
 	for i := range rows {
@@ -198,7 +197,7 @@ func TestCodingPlanScopedUsagePermissions(t *testing.T) {
 	// 初始化日志方言和保留字列名，独立运行时也能查询分组和截点。
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
-	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{}))
 	sub := createCodingTestSubscription(t, user.Id, 5)
 	key, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, 0, "unused", 0, nil)
 	require.NoError(t, err)
@@ -262,6 +261,7 @@ func TestCodingPlanUsageCSVNetByOrigin(t *testing.T) {
 			Type: model.LogTypeConsume, CreatedAt: start, ModelName: name, Quota: 100}
 		rows = append(rows, row)
 		row.RequestId += "-adjust"
+		row.CodingEventKind = 2
 		row.CreatedAt += 60
 		row.Quota = []int{20, 80, 100, 40}[i]
 		if i == 0 {
@@ -290,7 +290,6 @@ func TestCodingPlanUsageCSVNetByOrigin(t *testing.T) {
 	get("/logs", &logs)
 	get("/export", &export)
 	require.Len(t, logs.Rows, 4)
-	assert.Equal(t, usage.Recent, logs.Rows)
 	assert.EqualValues(t, 4, usage.Summary.Requests)
 	assert.EqualValues(t, 200, usage.Summary.Consumed)
 	csvRows, err := csv.NewReader(strings.NewReader(export.Content)).ReadAll()
@@ -302,8 +301,10 @@ func TestCodingPlanUsageCSVNetByOrigin(t *testing.T) {
 		require.Contains(t, want, row.Model)
 		assert.True(t, row.HasAdjustment)
 		assert.Equal(t, want[row.Model], [2]int64{row.GrossConsumed, row.Consumed})
-		assert.Equal(t, row.Model, csvRows[i+1][3])
-		assert.Equal(t, []string{strconv.FormatInt(row.GrossConsumed, 10), strconv.FormatInt(row.Consumed, 10)}, csvRows[i+1][6:8])
+		assert.Equal(t, row.Model, csvRows[i+1][5])
+		assert.Equal(t, row.Model, row.RequestId)
+		assert.Equal(t, row.RequestId, csvRows[i+1][11])
+		assert.Equal(t, []string{strconv.FormatInt(row.GrossConsumed, 10), strconv.FormatInt(row.Consumed, 10)}, csvRows[i+1][8:10])
 		net += row.Consumed
 	}
 	assert.Equal(t, usage.Summary.Consumed, net)
@@ -318,7 +319,7 @@ func TestCodingPlanSafeCSV(t *testing.T) {
 	require.NoError(t, err)
 	values := []string{"=1", " +x", "　-2", "@f", "\ttext", "\rtext", "\ntext", "＝1", "＋2", "－3", "＠a", "中文", "a,\"\nb", ""}
 	for i, name := range values {
-		id := "formula" + strconv.Itoa(i)
+		id := "=formula" + strconv.Itoa(i)
 		r := model.Log{UserId: 42, Type: model.LogTypeConsume, Group: "coding", CodingSubscriptionId: sub.Id, CodingSeatId: seat.Id, RequestId: id, CodingOriginRequestId: id, CreatedAt: common.GetTimestamp() - 60, TokenName: " +x", ModelName: name, Quota: 1}
 		require.NoError(t, model.LOG_DB.Create(&r).Error)
 		r.Id = 0
@@ -336,10 +337,11 @@ func TestCodingPlanSafeCSV(t *testing.T) {
 	require.Len(t, rows, len(values)+1)
 	var got []string
 	for _, row := range rows[1:] {
-		assert.Equal(t, "'=1", row[1])
-		assert.Equal(t, "' +x", row[2])
-		assert.Equal(t, "-1", row[7])
-		got = append(got, row[3])
+		assert.Equal(t, "'=1", row[2])
+		assert.Equal(t, "' +x", row[4])
+		assert.Equal(t, "-1", row[9])
+		assert.True(t, strings.HasPrefix(row[11], "'=formula"))
+		got = append(got, row[5])
 	}
 	for i := range 11 {
 		values[i] = "'" + values[i]

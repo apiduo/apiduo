@@ -102,6 +102,8 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
   const data = requireServerSuccess(res.data).data
   return {
     enabled: data?.enabled ?? false,
+    seat_budget_alerts_enabled: data?.seat_budget_alerts_enabled ?? false,
+    ledger_audit_enabled: data?.ledger_audit_enabled ?? false,
     display_name: data?.display_name ?? 'Token Plan',
     display_currency: normalizeCodingPlanCurrencySetting(
       data?.display_currency
@@ -114,7 +116,7 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
   }
 }
 
-/** 读写全局开关、对外显示名与独立页面展示币种：关闭态与改造前的普通订阅行为等价。 */
+/** 仅提交本次变更的设置。 */
 export async function updateCodingPlanSettings(
   payload: CodingPlanSettingsUpdatePayload
 ): Promise<CodingPlanSettingsPayload> {
@@ -125,6 +127,8 @@ export async function updateCodingPlanSettings(
   const data = requireServerSuccess(res.data).data
   return {
     enabled: data?.enabled ?? false,
+    seat_budget_alerts_enabled: data?.seat_budget_alerts_enabled,
+    ledger_audit_enabled: data?.ledger_audit_enabled,
     display_name: data?.display_name ?? 'Token Plan',
     ...(data?.site_branding !== undefined
       ? { site_branding: normalizeBranding(data.site_branding) }

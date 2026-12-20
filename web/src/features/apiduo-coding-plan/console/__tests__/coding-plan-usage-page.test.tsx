@@ -10,7 +10,6 @@ import {
   getCodingPlanSubscriptionUsage,
   getCodingPlanSubscriptionUsageLogs,
 } from '../../api'
-import { formatUsageTime } from '../../lib/format'
 import type { CodingPlanScopedUsagePayload } from '../../types'
 import { CodingPlanUsagePage } from '../coding-plan-usage-page'
 import { makeSubscription, teamSubscription } from './group-fixtures'
@@ -95,7 +94,7 @@ const usage: CodingPlanScopedUsagePayload = {
       seat_kind: 'project',
       budget_quota: 6000000,
       budget_mode: 'soft',
-      cycle_consumed: 5700000,
+      occupied_quota: 5700000,
     },
   ],
   tokens: [
@@ -110,7 +109,6 @@ const usage: CodingPlanScopedUsagePayload = {
       last_used_at: 1700000000,
     },
   ],
-  recent: [],
 }
 
 function renderUsage() {
@@ -378,32 +376,6 @@ it('shows net quota and the gross charge for adjusted requests', async () => {
 })
 
 it.each([
-  [1, 0],
-  [0, -100],
-])(
-  'explains excluded usage for %i requests and %i quota',
-  async (requests, consumed) => {
-    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
-      ...usage,
-      coverage: {
-        legacy_fallback: false,
-        attribution_epoch: 1700000000,
-        unattributed_requests: requests,
-        unattributed_consumed: consumed,
-      },
-    })
-    renderUsage()
-    const message =
-      'Some usage from before attribution is enabled is not included in this view'
-    expect(await screen.findByText(message)).toBeVisible()
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(screen.queryByText(message)).toBeNull())
-  }
-)
-
-it.each([
   [40000000, 46000000, 45000000],
   [0, 6000000, 5000000],
   [-7000000, -1000000, -2000000],
@@ -563,22 +535,40 @@ it.each([
   ['soft', 'Reminder target'],
   ['enforced', 'Enforced budget'],
 ] as const)(
-  'keeps %s progress at 95% while showing only the filtered 5% in the ranking',
+  'keeps %s progress at 95% when filtering the ranking down to 5%',
   async (mode, name) => {
-    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValue({
-      ...usage,
-      range: '7d',
-      seats: [{ ...usage.seats[0], budget_mode: mode, consumed: 300000 }],
-    })
+    const user = userEvent.setup()
+    const seat = { ...usage.seats[0], budget_mode: mode }
+    vi.mocked(getCodingPlanSubscriptionUsage)
+      .mockResolvedValueOnce({ ...usage, seats: [seat] })
+      .mockResolvedValueOnce({
+        ...usage,
+        range: '7d',
+        seats: [{ ...seat, consumed: 300000 }],
+      })
     renderUsage()
-    const bar = await screen.findByRole('progressbar', { name })
+    expect(await screen.findByRole('progressbar', { name })).toHaveAttribute(
+      'aria-valuenow',
+      '95'
+    )
+    expect(screen.getByRole('button', { name: /^Frontend/ })).toHaveTextContent(
+      formatQuota(summary.consumed)
+    )
+    await user.click(screen.getByRole('button', { name: 'Last 7 days' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Frontend/ })
+      ).toHaveTextContent(formatQuota(300000))
+    )
+    expect(getCodingPlanSubscriptionUsage).toHaveBeenLastCalledWith(
+      9,
+      expect.objectContaining({ range: '7d' })
+    )
+    const bar = screen.getByRole('progressbar', { name })
     expect(bar).toHaveAttribute('aria-valuenow', '95')
     expect(bar).toHaveAttribute(
       'aria-valuetext',
       expect.stringMatching(/95%.*Near target/)
-    )
-    expect(screen.getByRole('button', { name: /^Frontend/ })).toHaveTextContent(
-      formatQuota(300000)
     )
     expect(screen.queryByText(/includes earlier/)).toBeNull()
   }
@@ -620,7 +610,6 @@ it('distinguishes unavailable gate readings from actual zeroes without hiding su
     ...usage.budget,
     window_week_used: 0,
     concurrency_active: 0,
-    gate_sampled_at: 1700003600,
   }
   vi.mocked(getCodingPlanSubscriptionUsage)
     .mockResolvedValueOnce({
@@ -630,11 +619,7 @@ it('distinguishes unavailable gate readings from actual zeroes without hiding su
     .mockResolvedValueOnce({ ...usage, budget })
   renderUsage()
   expect(await screen.findAllByText(/Temporarily unavailable/)).toHaveLength(3)
-  expect(
-    screen.getByText(
-      `Gate status unavailable · Last successful reading ${formatUsageTime(budget.gate_sampled_at)}`
-    )
-  ).toBeVisible()
+  expect(screen.getByText('Gate status unavailable')).toBeVisible()
   expect(screen.getByText(/Remaining/)).toHaveTextContent(
     formatQuota(budget.remaining)
   )
@@ -642,24 +627,35 @@ it('distinguishes unavailable gate readings from actual zeroes without hiding su
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(/Concurrency limit.*0.*4/)).toBeVisible()
   expect(screen.queryByText(/Temporarily unavailable/)).toBeNull()
-  expect(
-    screen.queryByText(/Gate status unavailable|Last successful reading/)
-  ).toBeNull()
+  expect(screen.queryByText('Gate status unavailable')).toBeNull()
 })
 
-it.each([0, undefined])(
-  'shows only the gate warning without a successful sample (%s)',
-  async (gate_sampled_at) => {
-    vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
-      ...usage,
-      budget: { ...usage.budget, gate_available: false, gate_sampled_at },
-    })
-    renderUsage()
-    expect(await screen.findByText('Gate status unavailable')).toBeVisible()
-    expect(screen.queryByText(/Last successful reading/)).toBeNull()
-    expect(screen.queryByText(/Concurrency limit.*2.*4/)).toBeNull()
-  }
-)
+it('hides stale nonzero readings when the gate is unavailable', async () => {
+  vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
+    ...usage,
+    budget: { ...usage.budget, gate_available: false },
+  })
+  renderUsage()
+  expect(await screen.findByText('Gate status unavailable')).toBeVisible()
+  expect(screen.queryByText(/Concurrency limit.*2.*4/)).toBeNull()
+})
+
+it('shows unavailable group progress for a non-finite projection', async () => {
+  vi.mocked(getCodingPlanSubscriptionUsage).mockResolvedValueOnce({
+    ...usage,
+    seats: [{ ...usage.seats[0], occupied_quota: Number.NaN }],
+  })
+  renderUsage()
+  expect(
+    await screen.findByText('Usage data is temporarily unavailable')
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('progressbar', { name: 'Reminder target' })
+  ).toBeNull()
+  expect(screen.getByRole('button', { name: /^Frontend/ })).toHaveTextContent(
+    formatQuota(summary.consumed)
+  )
+})
 
 it('retains whole-cycle warnings for an empty selection and updates them after a refund', async () => {
   const user = userEvent.setup()
@@ -669,7 +665,7 @@ it('retains whole-cycle warnings for an empty selection and updates them after a
     .mockResolvedValueOnce({ ...empty, seats: [seat] })
     .mockResolvedValueOnce({
       ...empty,
-      seats: [{ ...seat, cycle_consumed: 4200000 }],
+      seats: [{ ...seat, occupied_quota: 4200000 }],
     })
   renderUsage()
   expect(

@@ -54,8 +54,8 @@ func TestCodingPlanSeatLifecycle(t *testing.T) {
 	_, err = ListCodingPlanSeats(uid+1, id)
 	require.ErrorIs(t, err, ErrCodingPlanSubscriptionMissing)
 	for _, req := range []CodingPlanSeatCreate{
-		{Name: "X", Kind: "legacy"}, {Name: "X", Kind: "fake"}, {Name: " ", Kind: "project"}, {Name: strings.Repeat("字", 65), Kind: "project"}, {Name: "X", Kind: "project", Note: strings.Repeat("字", 256)},
-		{Name: "X", Kind: "service", BudgetMode: "soft"}, {Name: "X", Kind: "service", BudgetMode: "soft", BudgetQuota: math.MaxInt64/4 + 1}, {Name: "X", Kind: "project", BudgetMode: "enforced"}, {Name: " LEGACY SHARED KEYS ", Kind: "project"},
+		{Name: "X", Kind: "fake"}, {Name: " ", Kind: "project"}, {Name: strings.Repeat("字", 65), Kind: "project"}, {Name: "X", Kind: "project", Note: strings.Repeat("字", 256)},
+		{Name: "X", Kind: "service", BudgetMode: "soft"}, {Name: "X", Kind: "service", BudgetMode: "soft", BudgetQuota: math.MaxInt64/4 + 1}, {Name: "X", Kind: "project", BudgetMode: "enforced"},
 	} {
 		_, err = CreateCodingPlanSeat(uid, id, req)
 		require.Error(t, err, "%+v", req)
@@ -71,18 +71,9 @@ func TestCodingPlanSeatLifecycle(t *testing.T) {
 	assertCodingGateError(t, err, codingplan.CodeTeamSeatNameTaken, 409)
 	list, err = ListCodingPlanSeats(uid, id)
 	require.NoError(t, err)
-	require.Len(t, list.Seats, 2)
+	require.Len(t, list.Seats, 1)
+	assert.Equal(t, a.Id, list.Seats[0].Id)
 	assert.Equal(t, 1, list.UsedSeatSlots)
-	legacy := list.LegacySeatId
-	assert.Equal(t, LegacyCodingSeatName, list.Seats[1].Name)
-	_, err = ArchiveCodingPlanSeat(uid, id, legacy)
-	assertCodingGateError(t, err, codingplan.CodeTeamSeatInvalid, 403)
-	_, err = SuspendCodingPlanSeat(uid, id, legacy)
-	require.Error(t, err)
-	_, err = UpdateCodingPlanSeat(uid, id, legacy, CodingPlanSeatPatch{Name: common.GetPointer("x")})
-	require.Error(t, err)
-	_, err = UpdateCodingPlanSeat(uid, id, legacy, CodingPlanSeatPatch{Note: common.GetPointer("ok")})
-	require.NoError(t, err)
 	_, err = UpdateCodingPlanSeat(uid, id, a.Id, CodingPlanSeatPatch{BudgetMode: common.GetPointer("soft")})
 	assertCodingGateError(t, err, codingplan.CodeTeamSeatBudgetInvalid, 400)
 	patched, err := UpdateCodingPlanSeat(uid, id, a.Id, CodingPlanSeatPatch{BudgetMode: common.GetPointer("soft"), BudgetQuota: common.GetPointer(int64(22)), ExpectedVersion: 1})
@@ -102,7 +93,7 @@ func TestCodingPlanSeatLifecycle(t *testing.T) {
 		sub, seat int
 		code      string
 		status    int
-	}{{id, 0, codingplan.CodeTeamSeatRequired, 400}, {id, legacy, codingplan.CodeTeamSeatInvalid, 403}, {id, 99999, codingplan.CodeTeamSeatInvalid, 403}, {other.Id, a.Id, codingplan.CodeTeamSeatInvalid, 403}} {
+	}{{id, 0, codingplan.CodeTeamSeatRequired, 400}, {id, 99999, codingplan.CodeTeamSeatInvalid, 403}, {other.Id, a.Id, codingplan.CodeTeamSeatInvalid, 403}} {
 		_, _, err = CreateCodingPlanToken(uid, tc.sub, tc.seat, "test", 0, nil)
 		assertCodingGateError(t, err, tc.code, tc.status)
 	}
@@ -162,18 +153,6 @@ func TestCodingPlanSeatConcurrentLimits(t *testing.T) {
 			db := openCodingPlanMatrixDB(t, dialect)
 			migrateCodingPlanMatrixTables(t, db)
 			sub := newCodingPlanTestSubscription(t, 608, map[string]any{"coding_team_seats": 2, "coding_seat_token_limit": 1})
-			personal := newCodingPlanTestSubscription(t, 609, nil)
-			old, _, err := CreateCodingPlanToken(609, personal.Id, 0, "existing", 0, nil)
-			require.NoError(t, err)
-			change, err := EnableCodingPlanTeamTx(personal.Id, 3, 2, 5, 0)
-			require.NoError(t, err)
-			assert.EqualValues(t, 1, change.BoundTokens)
-			require.NoError(t, db.First(&personal, personal.Id).Error)
-			assert.Equal(t, 3, personal.CodingTeamSeats)
-			assert.Equal(t, 2, personal.CodingSeatTokenLimit)
-			assert.Equal(t, 5, personal.CodingTokenLimit)
-			require.NoError(t, db.First(old, old.Id).Error)
-			assert.Equal(t, change.LegacySeatId, old.SeatId)
 			var wg sync.WaitGroup
 			var errs [2]error
 			for i := range errs {
@@ -267,16 +246,9 @@ func TestCodingPlanPersonalAdmissionSnapshot(t *testing.T) {
 	first, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
 	assert.Zero(t, first.CodingSeatId)
-	change, err := EnableCodingPlanTeamTx(sub.Id, 2, 2, 0, 0)
-	require.NoError(t, err)
-	require.Positive(t, change.LegacySeatId)
 	replay, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
 	assert.Zero(t, replay.CodingSeatId)
-	req.RequestId = "legacy"
-	legacy, err := PreConsumeCodingPlanSubscription(req)
-	require.NoError(t, err)
-	assert.Equal(t, change.LegacySeatId, legacy.CodingSeatId)
 }
 
 func TestCodingPlanTeamAdmissionRevocation(t *testing.T) {
@@ -493,7 +465,6 @@ func TestCodingPlanTaskAttributionFallback(t *testing.T) {
 	sub := newCodingPlanTestSubscription(t, 702, nil)
 	other := newCodingPlanTestSubscription(t, 702, nil)
 	require.NoError(t, DB.Create(&User{Id: sub.UserId, Username: "task-fallback", AffCode: "taskattr", Status: common.UserStatusEnabled}).Error)
-	require.NoError(t, SetOptionRaw(codingPlanLogAttributionEpochKey, "1"))
 	require.NoError(t, DB.Create(&CodingPlanReservation{RequestId: "mismatch", UserId: sub.UserId, UserSubscriptionId: other.Id, SeatId: 88, TokenId: 99}).Error)
 	const failLookup = "coding_task_attribution_error"
 	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(failLookup, func(tx *gorm.DB) {
@@ -538,13 +509,53 @@ func TestCodingPlanTaskAttributionFallback(t *testing.T) {
 	for _, s := range []*UserSubscription{&sub, &other} {
 		usage, err := GetCodingPlanScopedUsage(t.Context(), s, CodingPlanUsageParams{Range: "7d"})
 		require.NoError(t, err)
-		assert.Equal(t, CodingPlanUsageCoverage{AttributionEpoch: 1, UnattributedConsumed: -5}, usage.Coverage)
+		details, err := ListCodingPlanScopedUsageLogs(t.Context(), s, CodingPlanUsageParams{Range: "7d"}, 20, "")
+		require.NoError(t, err)
 		if s == &sub {
 			assert.EqualValues(t, -13, usage.Summary.Consumed)
-			assert.Len(t, usage.Recent, 3)
+			assert.Len(t, details.Rows, 3)
 		} else {
 			assert.Zero(t, usage.Summary)
-			assert.Empty(t, usage.Recent)
+			assert.Empty(t, details.Rows)
 		}
 	}
+}
+
+func TestCodingPlanSeatProjectionFailure(t *testing.T) {
+	sub, _, req := codingBudgetRequest(t, "soft")
+	_, err := PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	const hook = "unavailable_projection"
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "coding_plan_seat_usage" {
+			tx.AddError(errors.New("projection unavailable"))
+		}
+	}))
+	t.Cleanup(func() { assert.NoError(t, DB.Callback().Query().Remove(hook)) })
+	list, err := ListCodingPlanSeats(sub.UserId, sub.Id)
+	require.NoError(t, err)
+	assert.False(t, list.UsageAvailable)
+	require.Len(t, list.Seats, 1)
+	assert.False(t, list.Seats[0].UsageAvailable)
+	assert.Zero(t, list.Seats[0].OccupiedQuota)
+	assert.Zero(t, list.Seats[0].UsedQuota)
+	assert.Zero(t, list.Seats[0].ReservedQuota)
+}
+
+func TestCodingPlanSeatListEmptyConcurrencyAvailable(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingTeamSeats, s.CodingSeatTokenLimit, s.CodingSeatConcurrencyLimit = 2, 2, 2
+	}).sub
+	list, err := ListCodingPlanSeats(sub.UserId, sub.Id)
+	require.NoError(t, err)
+	assert.Empty(t, list.Seats)
+	assert.Zero(t, list.UsedSeatSlots)
+	assert.True(t, list.ConcurrencyAvailable)
+	assert.True(t, list.UsageAvailable)
+
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = true })
+	list, err = ListCodingPlanSeats(sub.UserId, sub.Id)
+	require.NoError(t, err)
+	assert.False(t, list.ConcurrencyAvailable)
 }

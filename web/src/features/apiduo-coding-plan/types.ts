@@ -63,6 +63,8 @@ export type CodingPlanSiteBranding = { site_name: string; logo: string }
 
 export type CodingPlanAdminPayload = {
   enabled: boolean
+  seat_budget_alerts_enabled?: boolean
+  ledger_audit_enabled?: boolean
   display_name: string
   display_currency: CodingPlanCurrencySetting
   site_branding: CodingPlanSiteBranding
@@ -78,6 +80,8 @@ export type CodingPlanAdminPayload = {
 /** PUT /api/apiduo/admin/coding/settings 的请求体（各字段都可单独提交）。 */
 export type CodingPlanSettingsUpdatePayload = {
   enabled?: boolean
+  seat_budget_alerts_enabled?: boolean
+  ledger_audit_enabled?: boolean
   display_name?: string
   display_currency?: CodingPlanCurrencySetting
   site_branding?: CodingPlanSiteBranding
@@ -86,6 +90,8 @@ export type CodingPlanSettingsUpdatePayload = {
 
 export type CodingPlanSettingsPayload = {
   enabled: boolean
+  seat_budget_alerts_enabled?: boolean
+  ledger_audit_enabled?: boolean
   display_name: string
   display_currency?: CodingPlanCurrencySetting
   site_branding?: CodingPlanSiteBranding
@@ -555,7 +561,7 @@ export type CodingPlanSeat = {
   id: number
   user_subscription_id: number
   name: string
-  kind: 'personal' | 'project' | 'service' | 'legacy'
+  kind: 'personal' | 'project' | 'service'
   status: 'active' | 'suspended' | 'archived'
   budget_mode: 'shared' | 'soft' | 'enforced'
   budget_quota: number
@@ -572,6 +578,7 @@ export type CodingPlanSeat = {
   active_token_count: number
   used_quota: number
   reserved_quota: number
+  occupied_quota: number
   last_used_at: number
 }
 
@@ -586,7 +593,6 @@ export type CodingPlanSeatListPayload = {
   concurrency_available: boolean
   coding_token_limit: number
   used_seat_slots: number
-  legacy_seat_id: number
   seats: CodingPlanSeat[]
 }
 
@@ -594,24 +600,15 @@ export type CodingPlanSeatCreatePayload = Pick<
   CodingPlanSeat,
   'name' | 'note' | 'budget_mode' | 'budget_quota'
 > & {
-  kind: Exclude<CodingPlanSeat['kind'], 'legacy'>
+  kind: CodingPlanSeat['kind']
   concurrency_limit?: number
 }
 export type CodingPlanSeatUpdatePayload = Partial<
   Omit<CodingPlanSeatCreatePayload, 'kind'>
 > & { expected_version?: number }
 
-export type CodingPlanTeamEnableResult = {
-  user_subscription_id: number
-  coding_team_seats: number
-  coding_seat_token_limit: number
-  coding_seat_concurrency_limit?: number
-  coding_token_limit: number
-  legacy_seat_id: number
-  bound_tokens: number
-}
-
 export type CodingPlanScopedUsageRow = CodingPlanUsageRecent & {
+  request_id?: string
   gross_consumed?: number
   has_adjustment?: boolean
   token_id: number
@@ -650,16 +647,9 @@ export type CodingPlanScopedUsagePayload = Omit<
   }
   range: 'cycle' | '7d' | '14d' | '30d'
   cycle: { start_time: number; end_time: number }
-  coverage?: {
-    legacy_fallback: boolean
-    attribution_epoch: number
-    unattributed_requests: number
-    unattributed_consumed: number
-  }
   filters: { seat_id: number; token_id: number; model: string }
   budget: {
     gate_available: boolean
-    gate_sampled_at?: number
     amount_total: number
     amount_used: number
     remaining: number
@@ -682,7 +672,7 @@ export type CodingPlanScopedUsagePayload = Omit<
     pace_diff: number
   }
   seats: (CodingPlanUsageSummary & {
-    cycle_consumed: number
+    occupied_quota: number
     seat_id: number
     seat_name: string
     seat_kind: CodingPlanSeat['kind']
@@ -698,7 +688,6 @@ export type CodingPlanScopedUsagePayload = Omit<
     status: string
     last_used_at: number
   })[]
-  recent: CodingPlanScopedUsageRow[]
 }
 
 export type CodingPlanScopedUsageQuery = Partial<

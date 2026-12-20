@@ -276,15 +276,6 @@ function SubscriptionUsage(props: {
         {data && (
           <>
             <UsageBudget data={data} />
-            {data.coverage &&
-              (data.coverage.unattributed_requests > 0 ||
-                data.coverage.unattributed_consumed !== 0) && (
-                <p className='text-muted-foreground text-sm'>
-                  {t(
-                    'Some usage from before attribution is enabled is not included in this view'
-                  )}
-                </p>
-              )}
             {empty ? (
               <EmptyState
                 className='min-h-0'
@@ -327,7 +318,7 @@ function SubscriptionUsage(props: {
                       )}
                     {seats.map((row) => (
                       <NativeSelectOption key={row.seat_id} value={row.seat_id}>
-                        {groupName(row, t)}
+                        {groupName(row)}
                         {'status' in row &&
                           ` · ${t(tokenStatusLabelKey(row.status))}`}
                       </NativeSelectOption>
@@ -356,7 +347,7 @@ function SubscriptionUsage(props: {
                       {row.token_name
                         ? `${row.token_name} · #${row.token_id}`
                         : `#${row.token_id}`}
-                      {row.seat_id > 0 && ` · ${groupName(row, t)}`}
+                      {row.seat_id > 0 && ` · ${groupName(row)}`}
                       {row.status && ` · ${t(tokenStatusLabelKey(row.status))}`}
                     </NativeSelectOption>
                   ))}
@@ -469,7 +460,7 @@ function RequestTable(props: {
     columns.splice(1, 0, {
       id: 'seat',
       header: t('Key group'),
-      cell: (row) => groupName(row, t),
+      cell: (row) => groupName(row),
     })
   }
   return (

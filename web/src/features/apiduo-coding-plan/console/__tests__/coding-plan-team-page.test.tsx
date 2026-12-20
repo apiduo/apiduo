@@ -9,6 +9,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { formatQuota } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
@@ -54,12 +55,7 @@ function renderTeam(subscriptions = [teamSubscription]) {
 }
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(getCodingPlanSeats).mockResolvedValue(
-    seatList([
-      makeSeat(),
-      makeSeat({ id: 5, kind: 'legacy', name: 'Original' }),
-    ])
-  )
+  vi.mocked(getCodingPlanSeats).mockResolvedValue(seatList())
   vi.mocked(getCodingPlanTokens).mockResolvedValue([
     makeToken({ seat_id: 11 }),
     makeToken({
@@ -86,12 +82,11 @@ it('offers plans without requesting group data for individual subscriptions', as
   expect(getCodingPlanTokens).not.toHaveBeenCalled()
 })
 
-it('shows subscription totals, masked keys and read-only legacy and archived groups', async () => {
+it('shows subscription totals, masked keys and read-only archived groups', async () => {
   const user = userEvent.setup()
   vi.mocked(getCodingPlanSeats).mockResolvedValue({
     ...seatList([
       makeSeat(),
-      makeSeat({ id: 5, kind: 'legacy', name: 'Original' }),
       makeSeat({ id: 7, status: 'archived', name: 'Closed' }),
     ]),
     used_seat_slots: 4,
@@ -102,7 +97,7 @@ it('shows subscription totals, masked keys and read-only legacy and archived gro
   expect(screen.getByText('3')).toBeVisible()
   expect(screen.getByText('12')).toBeVisible()
   expect(screen.queryByText(/Per-group concurrency limit/)).toBeNull()
-  expect(screen.getByText('Legacy shared keys')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Closed' })).toBeVisible()
   expect(screen.getByText('Archived')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Create group' })).toBeDisabled()
   expect(screen.getByText('Group limit reached')).toBeVisible()
@@ -290,6 +285,32 @@ it('refreshes after suspend and resume, then requires confirmation before archiv
   await waitFor(() => expect(archiveCodingPlanSeat).toHaveBeenCalledWith(9, 11))
 })
 
+it('includes in-flight quota in the amount and progress of an enforced budget', async () => {
+  vi.mocked(getCodingPlanSeats).mockResolvedValue(
+    seatList([
+      makeSeat({
+        budget_mode: 'enforced',
+        budget_quota: 5000000,
+        used_quota: 3000000,
+        reserved_quota: 2000000,
+        occupied_quota: 5000000,
+      }),
+    ])
+  )
+  renderTeam()
+  const bar = await screen.findByRole('progressbar', {
+    name: 'Enforced budget',
+  })
+  expect(bar).toHaveAttribute('aria-valuenow', '100')
+  expect(bar).toHaveAttribute(
+    'aria-valuetext',
+    'This cycle · 100% · Target reached'
+  )
+  expect(screen.getByRole('article')).toHaveTextContent(
+    `${formatQuota(5000000)} / ${formatQuota(5000000)} · In flight ${formatQuota(2000000)}`
+  )
+})
+
 it.each([
   [0, 'On track'],
   [79, 'On track'],
@@ -319,6 +340,7 @@ it.each([
       expect.stringContaining(`${percent}% · ${status}`)
     )
     expect(screen.getByText(new RegExp(status))).toBeVisible()
+    expect(screen.queryByText(/In flight/)).toBeNull()
     expect(
       screen.queryByText('Usage data is temporarily unavailable')
     ).toBeNull()
@@ -341,6 +363,8 @@ it.each([
       screen.getByText('Usage data is temporarily unavailable')
     ).toBeVisible()
     expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByRole('article')).not.toHaveTextContent(formatQuota(0))
+    expect(screen.queryByText(/In flight/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled()
   }
 )
