@@ -24,7 +24,7 @@ const (
 type CodingPlanGateCompensation struct {
 	Id                 int64  `gorm:"primaryKey"`
 	EventKey           string `gorm:"type:varchar(160);not null;uniqueIndex"`
-	UserSubscriptionId int    `gorm:"index;index:idx_cpgc_sub_rev,priority:1;index:idx_cpgc_sub_pending,priority:1"`
+	UserSubscriptionId int    `gorm:"index;index:idx_cpgc_sub_rev,priority:1;index:idx_cpgc_sub_pending,priority:1;index:idx_cpgc_pending_sub,priority:2"`
 	SeatId             int
 	RequestId          string `gorm:"type:varchar(128);index"`
 	Kind               string `gorm:"type:varchar(32)"`
@@ -35,7 +35,7 @@ type CodingPlanGateCompensation struct {
 	ShortMillis        int64
 	LongMillis         int64
 	CreditMember       string `gorm:"type:varchar(12)"`
-	ResolvedAt         int64  `gorm:"index;index:idx_cpgc_sub_pending,priority:2"`
+	ResolvedAt         int64  `gorm:"index;index:idx_cpgc_sub_pending,priority:2;index:idx_cpgc_pending_sub,priority:1"`
 	Attempts           int
 	NextRetryAt        int64 `gorm:"index"`
 	ClaimUntil         int64
@@ -85,8 +85,27 @@ func (keys *codingGateEvents) advance(tx *gorm.DB, sub *UserSubscription, r *Cod
 	return keys.enqueue(tx, CodingPlanGateCompensation{EventKey: fmt.Sprintf("advance:%s:%d", r.RequestId, sub.CodingWindowRev), UserSubscriptionId: sub.Id, RequestId: r.RequestId, Kind: gateAdvanceRevision, WindowRev: sub.CodingWindowRev})
 }
 
+// set_window 和其它未知类型只允许由权威重建结清。MySQL 默认排序规则会忽略大小写及尾空格。
+var codingGateNonWindowKinds = []string{gateReleaseConcurrency, gateAdvanceRevision, gateReleaseCredit, gateFailedAdmission}
+var codingGateSupportedKinds = append([]string{gateSyncWindow, gateReleaseAll}, codingGateNonWindowKinds...)
+
+func codingGateKindColumn() string {
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		return "CAST(kind AS BINARY)"
+	}
+	return "kind"
+}
+
+func codingGateBlockingKind() string {
+	return "kind IS NULL OR " + codingGateKindColumn() + " NOT IN ?"
+}
+
+func legacyCodingGateEvents(db *gorm.DB) *gorm.DB {
+	return db.Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0 AND ("+codingGateBlockingKind()+")", codingGateSupportedKinds)
+}
+
 func pendingCodingWindowEvents(db *gorm.DB, sid int) *gorm.DB {
-	return db.Model(&CodingPlanGateCompensation{}).Where("user_subscription_id = ? AND resolved_at = 0 AND kind IN ?", sid, []string{gateSyncWindow, gateReleaseAll})
+	return db.Model(&CodingPlanGateCompensation{}).Where("user_subscription_id = ? AND resolved_at = 0 AND ("+codingGateBlockingKind()+")", sid, codingGateNonWindowKinds)
 }
 
 func syncPendingCodingWindows(sid int) error {
@@ -145,7 +164,7 @@ func FlushCodingPlanGateCompensations(limit int) error {
 
 func flushCodingGateEvents(query *gorm.DB) error {
 	var events []CodingPlanGateCompensation
-	if err := query.Where("resolved_at = 0 AND claim_until <= ?", common.GetTimestamp()).Order("id").Find(&events).Error; err != nil {
+	if err := query.Where("resolved_at = 0 AND claim_until <= ? AND "+codingGateKindColumn()+" IN ?", common.GetTimestamp(), codingGateSupportedKinds).Order("id").Find(&events).Error; err != nil {
 		return err
 	}
 	var first error

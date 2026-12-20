@@ -113,6 +113,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&ApiduoInvitePurchaseClaim{},
 		&ApiduoInviteReward{},
 	))
+	require.NoError(t, EnsureCodingPlanSchema())
 	require.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "execution_state"))
 }
 
@@ -544,41 +545,58 @@ func createCodingMigrationDSN(t *testing.T, dialect string) (string, string) {
 	}
 }
 
+func openCodingMigrationDB(t *testing.T, dialect string) {
+	t.Helper()
+	dsn, sqlitePath := createCodingMigrationDSN(t, dialect)
+	previousDB, previousLogDB := DB, LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousMaster, previousSQLitePath := common.IsMasterNode, common.SQLitePath
+	t.Setenv("SQL_DSN", dsn)
+	t.Setenv("LOG_SQL_DSN", "")
+	common.IsMasterNode = true
+	if dialect == "sqlite" {
+		common.SQLitePath = sqlitePath
+	}
+	t.Cleanup(func() {
+		if sqlDB, dbErr := DB.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		DB, LOG_DB = previousDB, previousLogDB
+		common.SetMainDatabaseType(previousMain)
+		common.SetLogDatabaseType(previousLog)
+		common.IsMasterNode, common.SQLitePath = previousMaster, previousSQLitePath
+		initCol()
+	})
+
+	db, dbType, err := chooseDB("SQL_DSN", false)
+	require.NoError(t, err)
+	common.SetMainDatabaseType(dbType)
+	common.SetLogDatabaseType(dbType)
+	initCol()
+	DB, LOG_DB = db, db
+	if dbType == common.DatabaseTypeMySQL {
+		require.NoError(t, checkMySQLChineseSupport(DB))
+	}
+}
+
+func assertGateMigration(t *testing.T) {
+	t.Helper()
+	m := DB.Migrator()
+	require.True(t, m.HasColumn(&CodingPlanGateCheck{}, "final_state"))
+	require.True(t, m.HasIndex(&UserSubscription{}, "idx_sub_coding_enabled_id"))
+	require.True(t, m.HasIndex(&UserSubscription{}, "idx_sub_coding_gate_recovery_id"))
+	require.True(t, m.HasIndex(&CodingPlanReservation{}, "idx_cpr_status_sub"))
+	require.True(t, m.HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_gen_status_reserved"))
+	require.True(t, m.HasIndex(&CodingPlanGateCompensation{}, "idx_cpgc_pending_sub"))
+}
+
 // 真实迁移路径（migrateDB）在空库上建表建列且可重复执行，Coding 相关模型与 FileObject 宽文本列在迁移后的库上可读写。
 func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
-			dsn, sqlitePath := createCodingMigrationDSN(t, dialect)
-			previousDB, previousLogDB := DB, LOG_DB
-			previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
-			previousMaster, previousSQLitePath := common.IsMasterNode, common.SQLitePath
-			t.Setenv("SQL_DSN", dsn)
-			t.Setenv("LOG_SQL_DSN", "")
-			common.IsMasterNode = true
-			if dialect == "sqlite" {
-				common.SQLitePath = sqlitePath
-			}
-			t.Cleanup(func() {
-				if sqlDB, dbErr := DB.DB(); dbErr == nil {
-					_ = sqlDB.Close()
-				}
-				DB, LOG_DB = previousDB, previousLogDB
-				common.SetMainDatabaseType(previousMain)
-				common.SetLogDatabaseType(previousLog)
-				common.IsMasterNode, common.SQLitePath = previousMaster, previousSQLitePath
-				initCol()
-			})
-
-			db, dbType, err := chooseDB("SQL_DSN", false)
-			require.NoError(t, err)
-			common.SetMainDatabaseType(dbType)
-			common.SetLogDatabaseType(dbType)
-			initCol()
-			DB, LOG_DB = db, db
-			if dbType == common.DatabaseTypeMySQL {
-				require.NoError(t, checkMySQLChineseSupport(DB))
-			}
-			require.NoError(t, ensureUserQuotaColumns(DB, dbType))
+			openCodingMigrationDB(t, dialect)
+			db := DB
+			require.NoError(t, ensureUserQuotaColumns(DB, common.MainDatabaseType()))
 			require.NoError(t, migrateDB())
 			// 迁移必须可重复执行。
 			require.NoError(t, migrateDB())
@@ -590,6 +608,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("migrated %s: %s", dialect, version)
+			assertGateMigration(t)
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type CodingPlanGateCheck struct {
 	CursorId           int
 	ThroughId          int
 	RecheckId          int
+	FinalState         string `gorm:"type:text"`
 	Phase              string `gorm:"size:16"`
 	Generation         int
 	ShortSeconds       int64
@@ -46,6 +48,8 @@ type CodingPlanGateReconcileStats struct {
 	RebuildReasons                                                  map[string]int
 	Duration                                                        time.Duration
 	TimedOut                                                        bool
+	FinalPages                                                      int
+	MaxHold                                                         time.Duration
 }
 
 type codingGateVerifier struct {
@@ -107,11 +111,12 @@ func ReconcileCodingPlanGateStateWithStats(limit int) (stats CodingPlanGateRecon
 	if limit <= 0 {
 		limit = 50
 	}
-	start := codingGateCursor.Load()
-	ids, err := codingGateCandidates(ctx, start, limit)
-	if err == nil && len(ids) == 0 && start != 0 {
-		ids, err = codingGateCandidates(ctx, 0, limit)
+	if !codingGateCursor.mu.TryLock() {
+		stats.Busy++
+		return stats, nil
 	}
+	defer codingGateCursor.mu.Unlock()
+	ids, err := codingGateCursor.candidates(ctx, limit)
 	if err != nil || len(ids) == 0 {
 		return stats, err
 	}
@@ -145,11 +150,7 @@ func ReconcileCodingPlanGateStateWithStats(limit int) (stats CodingPlanGateRecon
 				first = fmt.Errorf("subscription %d: %w", sid, err)
 			}
 		}
-		if i == len(ids)-1 && len(ids) < limit {
-			codingGateCursor.Store(0)
-		} else {
-			codingGateCursor.Store(int64(sid))
-		}
+		codingGateCursor.advance(sid)
 	}
 	return stats, first
 }
@@ -159,15 +160,15 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 	if err := DB.WithContext(ctx).Where("user_subscription_id = ?", sid).Limit(1).Find(&check).Error; err != nil {
 		return err
 	}
-	if check.Phase == "final" {
-		return v.finishGateCheck(ctx, &check)
-	}
 	g, err := readCodingGateSnapshot(ctx, sid)
 	if err != nil {
 		return err
 	}
 	if g.sub.CodingGateRecovery || g.sub.CodingResetPending {
 		return nil
+	}
+	if check.Phase == "final" && check.matches(&g) {
+		return v.finishGateCheck(ctx, &check, &g)
 	}
 	if check.RoundStartedAt == 0 || !check.matches(&g) {
 		next := g.newGateCheck()
@@ -231,8 +232,14 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 				_, err = check.checkpoint("recheck_pending")
 				return err
 			}
+			busy := v.Busy
 			proceed, err := v.confirmGateDamage(ctx, &g, ids, check.Phase)
 			if err != nil || !proceed {
+				if ctx.Err() != nil || err != nil || v.Busy != busy {
+					check.RecheckId = ids[0]
+					_, saveErr := check.checkpoint("recheck_pending")
+					return errors.Join(err, saveErr)
+				}
 				return err
 			}
 			budget -= len(ids)
@@ -258,7 +265,15 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 			return err
 		}
 		if check.Phase == "final" {
-			return v.finishGateCheck(ctx, &check)
+			current, err := readCodingGateSnapshot(ctx, sid)
+			if err != nil {
+				return err
+			}
+			if current.sub.CodingGateRecovery || current.sub.CodingResetPending || !check.matches(&current) {
+				v.Busy++
+				return nil
+			}
+			return v.finishGateCheck(ctx, &check, &current)
 		}
 	}
 	return nil
@@ -392,10 +407,34 @@ func (v *codingGateVerifier) checkBuckets(ctx context.Context, g *codingGateSnap
 	return ids, reason, nil
 }
 
-// 只复查异常行。锁内重新读取配置及有效行，避免将已提交的退款、调整或结算当成损坏。
+// 疑似异常的行或桶先在锁外重读。版本没有变化时才在短 hold 内复核 Redis。
 func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codingGateSnapshot, ids []int, phase string) (bool, error) {
 	sid := before.sub.Id
-	owner, err := holdCodingPlanGate(sid)
+	g, err := readCodingGateSnapshot(ctx, sid)
+	if err != nil {
+		return false, err
+	}
+	if g.sub.CodingGateRecovery || g.sub.CodingResetPending || before.sub.CodingWindowGeneration != g.sub.CodingWindowGeneration || before.durations != g.durations {
+		return false, nil
+	}
+	var members []CodingPlanReservation
+	var buckets []codingWindowTotal
+	if phase == "scan" {
+		err = g.reservations().WithContext(ctx).Where("id IN ?", ids).Find(&members).Error
+	} else {
+		starts := make([]int64, len(ids))
+		for i, b := range ids {
+			starts[i] = int64(b) * 60
+		}
+		err = g.sub.windowRows(DB.WithContext(ctx)).Where("reserved_at >= ? AND reserved_at < ? AND ("+codingBucketStartSQL+") IN ?", starts[0], starts[len(starts)-1]+60, starts).
+			Select(codingBucketStartSQL + " AS start, " + codingBucketSum + " AS amount").Group(codingBucketStartSQL).Having(codingBucketSum + " > 0").Scan(&buckets).Error
+	}
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, codingGateCompareBudget)
+	defer cancel()
+	owner, err := holdCodingPlanGateContext(ctx, sid)
 	if err == errCodingGateRebuilding {
 		v.Busy++
 		return false, nil
@@ -403,38 +442,26 @@ func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codi
 	if err != nil {
 		return false, err
 	}
-	defer unholdCodingPlanGate(sid, owner)
-	g, err := readCodingGateSnapshot(ctx, sid)
+	defer v.releaseCheckHold(sid, owner, time.Now())
+	current, err := readCodingGateSnapshot(ctx, sid)
 	if err != nil {
 		return false, err
 	}
-	if g.sub.CodingGateRecovery || before.sub.CodingWindowGeneration != g.sub.CodingWindowGeneration || before.durations != g.durations {
+	if current.sub.CodingGateRecovery || current.sub.CodingResetPending || current.sub.CodingWindowGeneration != g.sub.CodingWindowGeneration || current.sub.CodingWindowRev != g.sub.CodingWindowRev || current.durations != g.durations {
+		v.Busy++
 		return false, nil
 	}
 	var reason string
 	v.RecheckedRows += len(ids)
 	if phase == "scan" {
-		var rows []CodingPlanReservation
-		if err := g.reservations().WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
-			return false, err
-		}
-		_, reason, err = v.checkMembers(ctx, &g, rows)
+		_, reason, err = v.checkMembers(ctx, &current, members)
 	} else {
-		starts := make([]int64, len(ids))
-		for i, b := range ids {
-			starts[i] = int64(b) * 60
-		}
-		var rows []codingWindowTotal
-		if err := g.sub.windowRows(DB.WithContext(ctx)).Where("reserved_at >= ? AND reserved_at < ? AND ("+codingBucketStartSQL+") IN ?", starts[0], starts[len(starts)-1]+60, starts).
-			Select(codingBucketStartSQL + " AS start, " + codingBucketSum + " AS amount").Group(codingBucketStartSQL).Having(codingBucketSum + " > 0").Scan(&rows).Error; err != nil {
-			return false, err
-		}
-		_, reason, err = v.checkBuckets(ctx, &g, rows)
+		_, reason, err = v.checkBuckets(ctx, &current, buckets)
 	}
 	if err != nil || reason == "" {
 		return err == nil, err
 	}
-	return false, v.rebuild(ctx, &g, owner, reason)
+	return false, v.rebuild(ctx, &current, owner, reason)
 }
 
 func (v *codingGateVerifier) rebuild(ctx context.Context, g *codingGateSnapshot, owner, reason string) error {
@@ -481,32 +508,50 @@ func (v *codingGateVerifier) rebuild(ctx context.Context, g *codingGateSnapshot,
 	return nil
 }
 
-func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanGateCheck) error {
+func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanGateCheck, before *codingGateSnapshot) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	sid := c.UserSubscriptionId
-	owner, err := holdCodingPlanGate(sid)
+	totals, err := v.aggregateGate(ctx, c, before)
+	if err != nil || totals == nil || ctx.Err() != nil {
+		return err
+	}
+	result, err := v.compareGate(ctx, before, totals)
+	if err != nil || result == "" {
+		return err
+	}
+	if result == "clean" {
+		next := before.newGateCheck()
+		next.UpdatedAt = c.UpdatedAt
+		next.LastCompletedAt = common.GetTimestamp()
+		c = &next
+	}
+	_, err = c.checkpoint(result)
+	return err
+}
+
+// 不在 hold 内等待检查点写入。释放后以原 updated_at 做 CAS，重建若抢先完成，旧结果自动作废。
+func (v *codingGateVerifier) compareGate(ctx context.Context, before *codingGateSnapshot, totals *codingGateTotals) (string, error) {
+	sid := before.sub.Id
+	ctx, cancel := context.WithTimeout(ctx, codingGateCompareBudget)
+	defer cancel()
+	owner, err := holdCodingPlanGateContext(ctx, sid)
 	if err == errCodingGateRebuilding {
 		v.Busy++
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer unholdCodingPlanGate(sid, owner)
+	started := time.Now()
+	defer v.releaseCheckHold(sid, owner, started)
 	g, err := readCodingGateSnapshot(ctx, sid)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if g.sub.CodingGateRecovery || g.sub.CodingResetPending {
-		return nil
-	}
-	if !c.matches(&g) {
-		next := g.newGateCheck()
-		next.UpdatedAt, next.LastCompletedAt = c.UpdatedAt, c.LastCompletedAt
-		_, err := next.checkpoint("snapshot_changed")
-		return err
+	if g.sub.CodingGateRecovery || g.sub.CodingResetPending || g.sub.CodingWindowGeneration != before.sub.CodingWindowGeneration || before.durations != g.durations || totals.Rev != g.sub.CodingWindowRev || !maps.Equal(before.seats, g.seats) {
+		v.Busy++
+		return "", nil
 	}
 	keys := append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid))
 	cmd := codingPlanPruneWindowsScript.Run(ctx, common.RDB, keys, g.durations[0], g.durations[1], codingGatePruneBatch, owner)
@@ -514,87 +559,77 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 	if cmd.Val() == "CREDIT_EXPIRED" {
 		pending, queryErr := pendingCodingWindowCredit(DB.WithContext(ctx), sid)
 		if queryErr != nil {
-			return queryErr
+			return "", queryErr
 		}
 		if pending {
-			return v.rebuild(ctx, &g, owner, "credit_expired")
+			return "", v.rebuild(ctx, &g, owner, "credit_expired")
 		}
 		cmd = codingPlanPruneWindowsScript.Run(ctx, common.RDB, keys, g.durations[0], g.durations[1], codingGatePruneBatch, owner, 1)
 		v.Commands++
 	}
 	if cmd.Err() != nil {
-		return cmd.Err()
+		return "", cmd.Err()
 	}
 	if cmd.Val() == "COUNTER_MISSING" {
-		return v.rebuild(ctx, &g, owner, "counter_missing")
+		return "", v.rebuild(ctx, &g, owner, "counter_missing")
 	}
 	result, err := cmd.Int64Slice()
 	if err != nil || len(result) != 6 {
-		return errors.New("invalid Coding Plan gate prune response")
+		return "", errors.New("invalid Coding Plan gate prune response")
 	}
 	g.now = result[0]
 	v.Pruned += int(result[1])
 	if result[4] > 0 || result[5] > 0 {
-		_, err = c.checkpoint("residue_pending")
-		return err
+		return "residue_pending", nil
 	}
 	// 活跃信用可能已在 DB 入账但尚未同步，待其清除后再核对。孤儿信用到期由上一段剪枝。
 	v.Commands += 2
 	inflight, err := common.RDB.HLen(ctx, codingPlanInflightQuotaKey(sid)).Result()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if n, err := common.RDB.ZCard(ctx, codingPlanInflightExpireKey(sid)).Result(); err != nil {
-		return err
+		return "", err
 	} else if n != inflight {
-		return v.rebuild(ctx, &g, owner, "inflight_mismatch")
+		return "", v.rebuild(ctx, &g, owner, "inflight_mismatch")
 	} else if n > 0 {
 		v.Busy++
-		_, err = c.checkpoint("inflight_pending")
-		return err
+		return "inflight_pending", nil
 	}
 	if ctx.Err() != nil {
-		return nil
+		return "", nil
 	}
-	matches, err := v.checkGateTotals(ctx, &g, owner)
+	if g.windowStarts() != totals.Start {
+		v.Busy++
+		return "", nil
+	}
+	matches, err := v.checkGateTotals(ctx, &g, owner, totals)
 	if err != nil {
-		return err
+		return "", err
+	}
+	// hold 不阻止退款和结算提交，核对之后还要复核一次版本，不能把并发变化判成损坏。
+	var latest UserSubscription
+	if err := DB.WithContext(ctx).Select("id", "coding_gate_recovery", "coding_reset_pending", "coding_window_rev", "coding_window_generation").First(&latest, sid).Error; err != nil {
+		return "", err
+	}
+	if latest.CodingWindowRev != totals.Rev || latest.CodingWindowGeneration != before.sub.CodingWindowGeneration || latest.CodingGateRecovery || latest.CodingResetPending {
+		v.Busy++
+		return "", nil
 	}
 	if !matches {
-		return v.rebuild(ctx, &g, owner, "aggregate_mismatch")
+		return "", v.rebuild(ctx, &g, owner, "aggregate_mismatch")
 	}
-	return g.completeGateCheck("clean")
+	return "clean", nil
 }
 
-// 以清理脚本的 TIME 为准重新汇总，避免跨轮累加已改变的金额。
-func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateSnapshot, owner string) (bool, error) {
+func (v *codingGateVerifier) releaseCheckHold(sid int, owner string, started time.Time) {
+	unholdCodingPlanGate(sid, owner)
+	v.MaxHold = max(v.MaxHold, time.Since(started))
+}
+
+func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateSnapshot, owner string, totals *codingGateTotals) (bool, error) {
 	sid := g.sub.Id
-	short, long := codingWindowFirstSecond(g.now-g.durations[0]), codingWindowFirstSecond(g.now-g.durations[1])
-	var totals struct{ ShortCount, LongCount, ShortUsed, LongUsed int64 }
-	active := g.sub.windowRows(DB.WithContext(ctx)).Where("reserved_at >= ?", long).
-		Select(codingBucketStartSQL + " AS bucket_start, " + codingBucketSum + " AS amount").Group(codingBucketStartSQL)
-	err := DB.WithContext(ctx).Table("(?) AS active", active).Where("amount > 0").Select(`
-        COUNT(CASE WHEN bucket_start >= ? THEN 1 END) AS short_count, COUNT(*) AS long_count,
-        COALESCE(SUM(CASE WHEN bucket_start >= ? THEN amount ELSE 0 END),0) AS short_used,
-        COALESCE(SUM(amount),0) AS long_used`, short, short).Scan(&totals).Error
-	if err != nil {
-		return false, err
-	}
-	counts := [2]int64{totals.ShortCount, totals.LongCount}
-	used := [2]int64{totals.ShortUsed, totals.LongUsed}
-	var groups []struct {
-		SeatId int
-		Leases int64
-	}
-	if err := g.reservations().WithContext(ctx).Model(&CodingPlanReservation{}).Select("seat_id,COUNT(*) AS leases").Group("seat_id").Scan(&groups).Error; err != nil {
-		return false, err
-	}
-	seats := make(map[int]int64, len(groups))
-	var leases int64
-	for _, row := range groups {
-		leases += row.Leases
-		seats[row.SeatId] = row.Leases
-	}
+	counts, used, seats, leases := totals.Count, totals.Used, totals.seats, totals.leases
 	pipe := common.RDB.Pipeline()
 	defer pipe.Close()
 	keys := codingPlanWindowAllKeys(sid)
@@ -623,12 +658,23 @@ func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateS
 		}
 		seatCounts[id] = pipe.ZCount(ctx, codingPlanSeatConcurrencyKey(sid, id), minScore, "+inf")
 	}
+	generation := pipe.Get(ctx, codingPlanGateHoldKey(sid)+":generation")
+	applied := pipe.Get(ctx, codingGateAppliedKey(sid))
 	hold := pipe.Get(ctx, codingPlanGateHoldKey(sid))
 	if err := v.execCheck(ctx, pipe); err != nil {
 		return false, err
 	}
 	if hold.Val() != owner {
 		return false, errors.New("Coding Plan gate hold expired")
+	}
+	if generation.Val() != strconv.Itoa(g.sub.CodingWindowGeneration) && !(generation.Err() == redis.Nil && g.sub.CodingWindowGeneration == 0) {
+		return false, nil
+	}
+	if applied.Err() != redis.Nil || g.sub.CodingWindowRev != 0 {
+		rev, center, ok := strings.Cut(applied.Val(), ":")
+		if _, err := strconv.ParseUint(center, 10, 64); !ok || err != nil || rev != strconv.FormatInt(g.sub.CodingWindowRev, 10) {
+			return false, nil
+		}
 	}
 	for _, ttl := range ttls {
 		if ttl.Val() == -1 {

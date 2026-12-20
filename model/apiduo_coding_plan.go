@@ -237,7 +237,7 @@ type CodingPlanReservation struct {
 	RequestId         string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
 	UserId            int    `json:"user_id" gorm:"index"`
 	// idx_cpr_sub_gen_status_reserved 支撑 Gate 候选探测、快检窗口成员查找与深查/重建按代际定位有效行。
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_sub_status,priority:1;index:idx_cpr_sub_gen_status_reserved,priority:1"`
+	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_status_sub,priority:2;index:idx_cpr_sub_status,priority:1;index:idx_cpr_sub_gen_status_reserved,priority:1"`
 	TokenId            int    `json:"token_id" gorm:"default:0"`
 	Window5hReserved   int64  `json:"window_5h_reserved" gorm:"type:bigint;default:0"`
 	WindowWeekReserved int64  `json:"window_week_reserved" gorm:"type:bigint;default:0"`
@@ -245,7 +245,7 @@ type CodingPlanReservation struct {
 	WindowWeekBucket   string `json:"window_week_bucket" gorm:"type:varchar(32);default:''"`
 	ReservedQuota      int64  `json:"reserved_quota" gorm:"type:bigint;default:0"`
 	SettledQuota       int64  `json:"settled_quota" gorm:"type:bigint;default:0"`
-	Status             string `json:"status" gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_sub_status,priority:2;index:idx_cpr_sub_gen_status_reserved,priority:3"`
+	Status             string `json:"status" gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_status_sub,priority:1;index:idx_cpr_sub_status,priority:2;index:idx_cpr_sub_gen_status_reserved,priority:3"`
 	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4"`
 	SettledAt          int64  `json:"settled_at" gorm:"type:bigint;default:0"`
 	UpdatedAt          int64  `json:"updated_at" gorm:"type:bigint;default:0"`
@@ -507,6 +507,12 @@ var codingPlanSQLiteTableColumns = []struct {
 	columns []codingPlanSQLiteColumn
 }{
 	{
+		table: "coding_plan_gate_checks",
+		columns: []codingPlanSQLiteColumn{
+			{"final_state", "`final_state` text"},
+		},
+	},
+	{
 		table: "coding_plan_reservations",
 		columns: []codingPlanSQLiteColumn{
 			{"window_generation", "`window_generation` integer NOT NULL DEFAULT 0"},
@@ -580,9 +586,27 @@ func EnsureCodingPlanSchema() error {
 			return err
 		}
 	}
-	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		if err := ensureCodingPlanSQLiteColumns(); err != nil {
+			return err
+		}
+	}
+	if !m.HasTable(&UserSubscription{}) {
 		return nil
 	}
+	table := clause.Table{Name: DB.NamingStrategy.TableName("UserSubscription")}
+	for _, column := range []string{"coding_enabled", "coding_gate_recovery"} {
+		name := "idx_sub_" + column + "_id"
+		if !m.HasIndex(&UserSubscription{}, name) {
+			if err := DB.Exec("CREATE INDEX "+name+" ON ? ("+column+", id)", table).Error; err != nil && !m.HasIndex(&UserSubscription{}, name) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func ensureCodingPlanSQLiteColumns() error {
 	for _, table := range codingPlanSQLiteTableColumns {
 		var cols []struct {
 			Name string `gorm:"column:name"`

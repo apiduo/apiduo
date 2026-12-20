@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,7 +14,7 @@ import (
 var (
 	codingGateFastBatch      = 200
 	codingGateFastLeaseLimit = 1000
-	codingGateFastCursor     atomic.Int64
+	codingGateFastCursor     codingGateScan
 )
 
 type CodingPlanGateFastStats struct {
@@ -40,12 +39,12 @@ func ReconcileCodingPlanGateFastState(limit int) (stats CodingPlanGateFastStats,
 	if limit <= 0 {
 		limit = codingGateFastBatch
 	}
-	start := codingGateFastCursor.Load()
-	ids, err := codingGateCandidates(ctx, start, limit)
-	if err == nil && len(ids) == 0 && start != 0 {
-		codingGateFastCursor.Store(0)
-		ids, err = codingGateCandidates(ctx, 0, limit)
+	if !codingGateFastCursor.mu.TryLock() {
+		stats.Busy++
+		return stats, nil
 	}
+	defer codingGateFastCursor.mu.Unlock()
+	ids, err := codingGateFastCursor.candidates(ctx, limit)
 	if err != nil || len(ids) == 0 {
 		return stats, err
 	}
@@ -57,7 +56,7 @@ func ReconcileCodingPlanGateFastState(limit int) (stats CodingPlanGateFastStats,
 	if err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Select("COALESCE(MAX(id), 0)").Scan(&v.compensationCursor).Error; err != nil {
 		return stats, err
 	}
-	for i, sid := range ids {
+	for _, sid := range ids {
 		if ctx.Err() != nil {
 			break
 		}
@@ -69,11 +68,7 @@ func ReconcileCodingPlanGateFastState(limit int) (stats CodingPlanGateFastStats,
 				first = fmt.Errorf("subscription %d: %w", sid, err)
 			}
 		}
-		if i == len(ids)-1 && len(ids) < limit {
-			codingGateFastCursor.Store(0)
-		} else {
-			codingGateFastCursor.Store(int64(sid))
-		}
+		codingGateFastCursor.advance(sid)
 	}
 	return stats, first
 }

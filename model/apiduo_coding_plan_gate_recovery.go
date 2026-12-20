@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,8 @@ return redis.call('DEL', KEYS[3], KEYS[5], KEYS[7], KEYS[8])
 `)
 
 var (
+	codingGateBootstrapTTL   = 30 * time.Second
+	codingGateBootstrapPage  = 500
 	codingGateRecoveryBatch  = 20
 	codingGateRecoveryCursor atomic.Int64
 )
@@ -76,28 +79,101 @@ func codingGateEpochMatchesTx(tx *gorm.DB) (bool, error) {
 	return epoch.Epoch != "" && epoch.Epoch == ready, err
 }
 
+// 正常维护复用 epoch 读取。只有存在未标记的旧事件时才写订阅，重建交给轮转队列。
+func codingGateMaintenanceReady(ctx context.Context) (bool, error) {
+	ready, err := common.RDB.Get(ctx, codingPlanGateReadyKey()).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	db := DB.WithContext(ctx)
+	unmarked := legacyCodingGateEvents(db).Select("user_subscription_id").
+		Joins("JOIN "+db.NamingStrategy.TableName("UserSubscription")+" AS s ON s.id = user_subscription_id").
+		Where("s.coding_gate_recovery = ?", false)
+	var state struct {
+		Epoch  string
+		Legacy bool
+	}
+	err = db.Model(&CodingPlanGateEpoch{}).Select("epoch, EXISTS (?) AS legacy", unmarked.Session(&gorm.Session{})).Where("id = ?", 1).Find(&state).Error
+	if err != nil || state.Epoch == "" || state.Epoch != ready {
+		return false, err
+	}
+	if state.Legacy {
+		var ids []int
+		if err := unmarked.Limit(200).Pluck("user_subscription_id", &ids).Error; err != nil {
+			return false, err
+		}
+		q := db.Model(&UserSubscription{}).Where("id IN ? AND coding_gate_recovery = ?", ids, false).
+			Where("id IN (?)", legacyCodingGateEvents(db).Select("user_subscription_id").Where("user_subscription_id IN ?", ids)).
+			UpdateColumn("coding_gate_recovery", true)
+		if q.Error != nil {
+			return false, q.Error
+		}
+		common.SysLog(common.LogText("Coding Plan gate queued %d subscriptions with unsupported compensation", q.RowsAffected))
+	}
+	return true, nil
+}
+
+var errCodingBootstrapLost = errors.New("gate bootstrap lock lost")
+
+func renewCodingGateBootstrap(ctx context.Context, client *redis.Client, owner string, ttl time.Duration) error {
+	ok, err := codingGateHoldRenewScript.Run(ctx, client, []string{codingGateBootstrapKey}, owner, ttl.Milliseconds()).Int()
+	if err != nil {
+		return err
+	}
+	if ok != 1 {
+		return errCodingBootstrapLost
+	}
+	return nil
+}
+
 // EnsureCodingPlanGateRecoveryState 先持久化受影响的订阅，再开放无状态订阅。
-func EnsureCodingPlanGateRecoveryState() (int, error) {
+func EnsureCodingPlanGateRecoveryState() (count int, result error) {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	client, ttl := common.RDB, codingGateBootstrapTTL
 	ready := codingPlanGateReadyKey()
-	if matched, err := codingGateEpochMatchesTx(DB.WithContext(ctx)); err != nil || matched {
+	if matched, err := codingGateMaintenanceReady(ctx); err != nil || matched {
 		return 0, err
 	}
 	owner := common.GetUUID()
-	ok, err := common.RDB.SetNX(ctx, codingGateBootstrapKey, owner, 30*time.Second).Result()
+	ok, err := client.SetNX(ctx, codingGateBootstrapKey, owner, ttl).Result()
 	if err != nil || !ok {
 		return 0, err
 	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(ttl / 3)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := renewCodingGateBootstrap(ctx, client, owner, ttl); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		}
+	}()
 	defer func() {
-		if err := codingGateUnholdScript.Run(context.Background(), common.RDB, []string{codingGateBootstrapKey}, owner).Err(); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			result = cause
+		}
+		cancel(nil)
+		<-stopped
+		if err := codingGateUnholdScript.Run(context.Background(), client, []string{codingGateBootstrapKey}, owner).Err(); err != nil {
 			common.SysLog(common.LogText("Coding Plan gate bootstrap unlock failed: %s", err.Error()))
 		}
 	}()
-	if matched, err := codingGateEpochMatchesTx(DB.WithContext(ctx)); err != nil || matched {
+	if matched, err := codingGateMaintenanceReady(ctx); err != nil || matched {
 		return 0, err
 	}
 	// 先持有 epoch 行再核对 Redis owner。失锁的旧节点不得覆盖后继者的 epoch。
@@ -116,31 +192,27 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 	}
 
 	// ready 已撤销。每页的首次读锁住所有启用订阅（含 rev=0），等待已通过 Lua 的事务提交。
-	const pageSize = 500
+	pageSize := codingGateBootstrapPage
+	started := time.Now()
 	marked, after := 0, 0
-	for {
+	for pageNo := 1; ; pageNo++ {
 		var page []UserSubscription
 		var ids []int
 		err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var epoch CodingPlanGateEpoch
+			if err := lockForUpdate(tx).First(&epoch, 1).Error; err != nil {
+				return err
+			}
+			if epoch.Epoch != owner {
+				return errCodingBootstrapLost
+			}
 			if err := lockForUpdate(tx).Select("id", "coding_window_generation", "coding_window_rev", "coding_window_short_seconds", "coding_window_long_seconds", "coding_gate_recovery").
 				Where("id > ? AND coding_enabled = ?", after, true).Order("id").Limit(pageSize).Find(&page).Error; err != nil || len(page) == 0 {
 				return err
 			}
-			batch := make([]int, len(page))
-			for i, sub := range page {
-				batch[i] = sub.Id
-			}
-			var active, pending []int
-			if err := codingGateActiveSubscriptions(tx, now.Unix()).Where("s.id IN ?", batch).Pluck("r.user_subscription_id", &active).Error; err != nil {
+			busy, err := codingGateActiveSubscriptions(tx, page, now.UnixMilli(), false)
+			if err != nil {
 				return err
-			}
-			if err := tx.Model(&CodingPlanGateCompensation{}).Where("user_subscription_id IN ? AND resolved_at = 0 AND kind IN ?", batch, []string{gateSyncWindow, gateReleaseAll}).
-				Distinct("user_subscription_id").Pluck("user_subscription_id", &pending).Error; err != nil {
-				return err
-			}
-			busy := make(map[int]bool, len(active)+len(pending))
-			for _, sid := range append(active, pending...) {
-				busy[sid] = true
 			}
 			pipe := common.RDB.Pipeline()
 			defer pipe.Close()
@@ -165,33 +237,72 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 					return err
 				}
 			}
-			if len(ids) == 0 {
-				return nil
+			if len(ids) > 0 {
+				if err := renewCodingGateBootstrap(ctx, client, owner, ttl); err != nil {
+					return err
+				}
+				if err := tx.Model(&UserSubscription{}).Where("id IN ?", ids).UpdateColumn("coding_gate_recovery", true).Error; err != nil {
+					return err
+				}
 			}
-			return tx.Model(&UserSubscription{}).Where("id IN ?", ids).UpdateColumn("coding_gate_recovery", true).Error
+			return renewCodingGateBootstrap(ctx, client, owner, ttl)
 		})
 		if err != nil {
 			return marked, err
 		}
 		marked += len(ids)
+		if len(page) > 0 {
+			after = page[len(page)-1].Id
+		}
+		if pageNo == 1 || pageNo%10 == 0 || len(page) < pageSize {
+			common.SysLog(common.LogText("Coding Plan gate bootstrap page=%d through=%d marked=%d elapsed=%s", pageNo, after, marked, time.Since(started)))
+		}
 		if len(page) < pageSize {
 			break
 		}
-		after = page[len(page)-1].Id
+	}
+	var current CodingPlanGateEpoch
+	if err := DB.WithContext(ctx).First(&current, 1).Error; err != nil {
+		return marked, err
+	}
+	if current.Epoch != owner {
+		return marked, errCodingBootstrapLost
 	}
 	common.SysLog(common.LogText("Coding Plan gate recovery marked %d subscriptions", marked))
 	err = codingGatePublishReadyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, ready}, owner).Err()
 	return marked, err
 }
 
+const legacyRebuildRetry = "Coding Plan legacy rebuild pending"
+
 // 持有行锁时复核 hold 和重建开始时的 epoch，旧快照即使还带着同一把锁也不能清掉新标记。
-func finishCodingPlanGateRecovery(sid int, owner, epoch string) (bool, error) {
+func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, error) {
+	sid, epoch := g.sub.Id, g.recoveryEpoch
 	var cleared bool
+	var resolved int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		q := tx.Model(&UserSubscription{}).Where("id = ? AND coding_gate_recovery = ?", sid, true).
-			UpdateColumn("coding_gate_recovery", false)
-		if q.Error != nil || q.RowsAffected == 0 {
+		sub := tx.Model(&UserSubscription{}).Where("id = ? AND coding_gate_recovery = ?", sid, true)
+		if g.legacyThrough > 0 {
+			sub = sub.Where("coding_window_generation = ? AND coding_window_rev = ?", g.sub.CodingWindowGeneration, g.sub.CodingWindowRev)
+		}
+		newer := legacyCodingGateEvents(tx).Where("user_subscription_id = ? AND id > ?", sid, g.legacyThrough).Select("1")
+		q := sub.Where("NOT EXISTS (?)", newer).UpdateColumn("coding_gate_recovery", false)
+		if q.Error != nil {
 			return q.Error
+		}
+		if q.RowsAffected == 0 {
+			return errCodingGateRebuilding
+		}
+		if g.legacyThrough > 0 {
+			q = legacyCodingGateEvents(tx).Where("user_subscription_id = ? AND id <= ?", sid, g.legacyThrough).
+				Updates(map[string]any{"resolved_at": common.GetTimestamp(), "claim_until": 0, "next_retry_at": 0, "last_error": "Rebuilt from SQL, epoch " + epoch + ", applied " + g.rebuiltApplied})
+			if q.Error != nil {
+				return q.Error
+			}
+			resolved = q.RowsAffected
+			if resolved == 0 {
+				return errCodingGateRebuilding
+			}
 		}
 		var published CodingPlanGateEpoch
 		if err := tx.First(&published, 1).Error; err != nil {
@@ -200,22 +311,32 @@ func finishCodingPlanGateRecovery(sid int, owner, epoch string) (bool, error) {
 		if published.Epoch != epoch {
 			return errCodingGateRebuilding
 		}
-		current, err := common.RDB.MGet(context.Background(), codingPlanGateHoldKey(sid), codingPlanGateReadyKey()).Result()
+		hold := codingPlanGateHoldKey(sid)
+		current, err := common.RDB.MGet(context.Background(), hold, codingPlanGateReadyKey(), hold+":generation", codingGateAppliedKey(sid), codingPlanWindowFloorKey(sid)).Result()
 		if err != nil {
 			return err
 		}
 		if current[0] != owner || current[1] != epoch {
 			return errors.New("Coding Plan gate hold expired")
 		}
+		if g.legacyThrough > 0 && (current[2] != strconv.Itoa(g.sub.CodingWindowGeneration) || current[3] != g.rebuiltApplied || current[4] != strconv.FormatInt(g.sub.CodingWindowRev, 10)) {
+			return errCodingGateRebuilding
+		}
 		cleared = true
 		return nil
 	})
+	if err == nil && resolved > 0 {
+		common.SysLog(common.LogText("Coding Plan gate recovered subscription %d epoch=%s applied=%s resolved=%d through=%d", sid, epoch, g.rebuiltApplied, resolved, g.legacyThrough))
+	}
 	return cleared && err == nil, err
 }
 
 // RecoverCodingPlanGateSubscriptions 按订阅轮转，失败项保留标记，下一圈再试。
 func RecoverCodingPlanGateSubscriptions(limit int) (int, error) {
 	if err := codingPlanGateRedisReady(); err != nil {
+		return 0, err
+	}
+	if ok, err := common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Result(); err != nil || ok == 0 {
 		return 0, err
 	}
 	if limit <= 0 {
@@ -238,10 +359,6 @@ func RecoverCodingPlanGateSubscriptions(limit int) (int, error) {
 	recovered := 0
 	for _, sid := range ids {
 		done, err := rebuildCodingPlanGateState(sid, true)
-		if errors.Is(err, ErrCodingPlanSubscriptionMissing) {
-			err = DB.Model(&UserSubscription{}).Where("id = ? AND coding_enabled = ? AND coding_gate_recovery = ?", sid, false, true).
-				UpdateColumn("coding_gate_recovery", false).Error
-		}
 		if err != nil && first == nil {
 			first = fmt.Errorf("subscription %d: %w", sid, err)
 		}

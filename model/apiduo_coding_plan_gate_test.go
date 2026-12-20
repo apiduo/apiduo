@@ -2142,12 +2142,27 @@ func TestCodingPlanGateBootstrapRetry(t *testing.T) {
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "blocked", 1))
 	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
 
-	// DB 已经提交，发布 ready 时失去锁。旧节点既不能放行，也不能删除新锁。
+	// 页事务提交前就失锁，必须回滚标记。
 	require.NoError(t, DB.Callback().Update().After("gorm:update").Register(hook, func(tx *gorm.DB) {
 		assert.NoError(t, client.Set(ctx, codingGateBootstrapKey, "successor", time.Minute).Err())
 	}))
 	n, err = EnsureCodingPlanGateRecoveryState()
 	require.NoError(t, DB.Callback().Update().Remove(hook))
+	require.ErrorContains(t, err, "bootstrap lock lost")
+	assert.Zero(t, n)
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.False(t, sub.CodingGateRecovery)
+	assert.Equal(t, "successor", client.Get(ctx, codingGateBootstrapKey).Val())
+	require.NoError(t, client.FlushDB(ctx).Err())
+
+	// DB 已经提交，发布 ready 时失去锁。旧节点既不能放行，也不能删除新锁。
+	var stolen atomic.Bool
+	client.AddHook(gateCommandHook(func(cmd redis.Cmder) {
+		if cmd.Name() == "evalsha" && cmd.Args()[1] == codingGatePublishReadyScript.Hash() && stolen.CompareAndSwap(false, true) {
+			assert.NoError(t, client.Set(ctx, codingGateBootstrapKey, "successor", time.Minute).Err())
+		}
+	}))
+	n, err = EnsureCodingPlanGateRecoveryState()
 	require.ErrorContains(t, err, "bootstrap lock lost")
 	assert.Equal(t, 1, n)
 	assert.Equal(t, "successor", client.Get(ctx, codingGateBootstrapKey).Val())
@@ -2344,14 +2359,18 @@ func TestCodingPlanGateCandidatesDiscovery(t *testing.T) {
 	fallback := create(func(s *UserSubscription) { s.CodingWindowShortSeconds, s.CodingWindowLongSeconds = 600, 600 })
 	row(fallback, "cand-fallback", CodingReservationStatusSettled, 0, now-3600, 5)
 
-	ids, err := codingGateCandidates(ctx, 0, 200)
+	ids, _, err := codingGateCandidates(ctx, 0, codingGateCandidatePage)
 	require.NoError(t, err)
 	assert.Equal(t, []int{active.Id, reserved.Id, fallback.Id}, ids)
 
-	first, err := codingGateCandidates(ctx, 0, 2)
+	scan := codingGateScan{}
+	first, err := scan.candidates(ctx, 2)
 	require.NoError(t, err)
 	assert.Equal(t, []int{active.Id, reserved.Id}, first)
-	next, err := codingGateCandidates(ctx, int64(first[len(first)-1]), 2)
+	for _, sid := range first {
+		scan.advance(sid)
+	}
+	next, err := scan.candidates(ctx, 2)
 	require.NoError(t, err)
 	assert.Equal(t, []int{fallback.Id}, next)
 }

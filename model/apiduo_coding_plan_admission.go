@@ -1080,7 +1080,8 @@ var (
 type codingGateAdmissionState struct {
 	Epoch                  string
 	Now                    int64
-	Pending, Legacy        bool
+	Pending                int
+	Legacy                 bool
 	Reserved, SeatReserved int64
 }
 
@@ -1094,9 +1095,9 @@ func (sub *UserSubscription) admissionState(tx *gorm.DB, lease codingPlanAdmissi
 	case common.UsingMainDatabase(common.DatabaseTypeSQLite):
 		clock = "CAST(strftime('%s','now') AS INTEGER)"
 	}
-	pending := pendingCodingWindowEvents(tx, sub.Id).Select("1")
+	pending := pendingCodingWindowEvents(tx, sub.Id).Select("CASE WHEN "+codingGateKindColumn()+" IN ? THEN 1 ELSE 2 END", []string{gateSyncWindow, gateReleaseAll}).Limit(1)
 	reserved := tx.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND status = ?", sub.Id, CodingReservationStatusReserved)
-	fields := "epoch, " + clock + " AS now, EXISTS (?) AS pending, (?) AS reserved"
+	fields := "epoch, " + clock + " AS now, COALESCE((?),0) AS pending, (?) AS reserved"
 	args := []any{pending, reserved.Session(&gorm.Session{}).Select("COUNT(*)")}
 	if lease.seatLimit > 0 {
 		fields += ", (?) AS seat_reserved"
@@ -1115,7 +1116,10 @@ func (sub *UserSubscription) admissionState(tx *gorm.DB, lease codingPlanAdmissi
 	if sub.CodingWindowRev == 0 && state.Reserved > 0 {
 		state.Legacy = true
 	}
-	if state.Pending {
+	if state.Pending == 2 {
+		return state, errCodingGateRebuilding
+	}
+	if state.Pending == 1 {
 		return state, errCodingGateSyncPending
 	}
 	return state, nil

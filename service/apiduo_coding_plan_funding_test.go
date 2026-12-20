@@ -1694,6 +1694,10 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 				require.NoError(t, db.Create(&compensation).Error)
 				var stages []string
 				require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+					// 候选 UNION 的子查询构造也会触发 GORM 回调，只记录实际执行的维护阶段。
+					if tx.DryRun {
+						return
+					}
 					switch tx.Statement.Dest.(type) {
 					case *[]int:
 						if _, ok := tx.Statement.Model.(*model.UserSubscription); !ok {

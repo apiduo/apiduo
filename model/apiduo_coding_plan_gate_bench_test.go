@@ -533,7 +533,7 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 		}
 		check = CodingPlanGateCheck{}
 		require.NoError(t, DB.Where("user_subscription_id = ?", sub.Id).Limit(1).Find(&check).Error)
-		t.Logf("BENCH tick=%d duration=%s rows=%d commands=%d max_pipe=%d sql=%d timeout=%v cursor=%d result=%s", i+1, stats.Duration, stats.RowsChecked, stats.Commands, stats.MaxPipelineCommands, probe.sql.Load()-perTick-1, stats.TimedOut, check.CursorId, check.LastResult)
+		t.Logf("BENCH tick=%d duration=%s rows=%d commands=%d max_pipe=%d sql=%d timeout=%v final_pages=%d max_hold=%s cursor=%d result=%s", i+1, stats.Duration, stats.RowsChecked, stats.Commands, stats.MaxPipelineCommands, probe.sql.Load()-perTick-1, stats.TimedOut, stats.FinalPages, stats.MaxHold, check.CursorId, check.LastResult)
 		completedTicks = i + 1
 		if check.LastResult == "clean" && check.RoundStartedAt == 0 && check.LastCompletedAt > 0 {
 			break
@@ -776,7 +776,10 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 	require.NoError(t, err)
 
 	start := time.Now()
-	candidates, err := codingGateCandidates(ctx, 0, 200)
+	probe := &gateSQLProbe{Interface: db.Logger}
+	db.Logger = probe
+	candidates, _, err := codingGateCandidates(ctx, 0, codingGateCandidatePage)
+	db.Logger = probe.Interface
 	t.Logf("BENCH explain candidates n=%d err=%v duration=%s", len(candidates), err, time.Since(start))
 	require.NoError(t, err)
 
@@ -797,6 +800,9 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 		require.NoError(t, DB.Raw("EXPLAIN "+sql, args...).Scan(&out).Error)
 		b, _ := common.Marshal(out)
 		t.Logf("BENCH explain plan %s: %s", label, string(b))
+	}
+	for i, sql := range probe.queries {
+		plan(fmt.Sprintf("discovery_%d", i), sql)
 	}
 	plan("deep_batch",
 		"SELECT "+codingBucketStartSQL+" AS start, "+codingBucketSum+" AS amount FROM coding_it_coding_plan_reservations WHERE user_subscription_id = ? AND window_generation = 0 AND status IN ('reserved','settled') AND reserved_at >= ? AND reserved_at < ? GROUP BY "+codingBucketStartSQL+" HAVING "+codingBucketSum+" > 0 ORDER BY start",
