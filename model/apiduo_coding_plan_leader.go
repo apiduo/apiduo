@@ -123,3 +123,21 @@ func (lease CodingPlanMaintenanceLease) Release(ctx context.Context) error {
 	}
 	return nil
 }
+
+// An empty epoch advertises Redis on cold start but never authorizes admission.
+// The bootstrap owner alone replaces it with a usable epoch.
+func RegisterCodingPlanRedis(ctx context.Context) error {
+	return DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&CodingPlanGateEpoch{Id: 1}).Error
+}
+
+func CodingPlanRedisRegistered(ctx context.Context) (bool, error) {
+	q := DB.WithContext(ctx).Where("id = ?", 1).Limit(1).Find(&CodingPlanGateEpoch{})
+	return q.RowsAffected > 0, q.Error
+}
+
+func CodingPlanGateReady(ctx context.Context) (bool, error) {
+	if err := codingPlanGateRedisReady(); err != nil {
+		return false, err
+	}
+	return codingGateEpochMatchesTx(DB.WithContext(ctx))
+}

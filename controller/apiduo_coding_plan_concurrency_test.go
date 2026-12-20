@@ -3,13 +3,16 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,4 +296,86 @@ func TestAdminCodingPlanLedgerReconcile(t *testing.T) {
 	require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &body))
 	assert.Equal(t, false, body["success"])
 	assert.Equal(t, "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead", body["message_key"])
+}
+
+func TestAdminCodingPlanUncertain(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("missing test DSN")
+			}
+			db := modelManagementDB(t, dialect, dsn)
+			common.SetLogDatabaseType(common.MainDatabaseType())
+			require.NoError(t, db.AutoMigrate(&model.UserSession{}, &model.UserAccessToken{}, &model.CasbinRule{}, &model.AuthzRole{}))
+			require.NoError(t, authz.Init(db))
+			admin := model.User{Username: "operator", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "operator"}
+			require.NoError(t, db.Create(&admin).Error)
+			require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanReservation{}, &model.Task{}, &model.SubscriptionPreConsumeRecord{}, &model.CodingPlanUsageEvent{}, &model.AuditOutbox{}, &model.CodingPlanGateCompensation{}))
+			sub := createCodingTestSubscription(t, 42, 2)
+			user := model.User{Username: "ordinary", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "reader"}
+			require.NoError(t, db.Create(&user).Error)
+			_, ordinary := createAccessTokenTestSession(t, user.Id, "ordinary")
+			_, browser := createAccessTokenTestSession(t, admin.Id, "browser")
+			read, _ := createScopedAccessToken(t, admin.Id, 0, "billing:read")
+			write, _ := createScopedAccessToken(t, admin.Id, 0, "billing:write")
+			engine := gin.New()
+			const base = "/api/apiduo/admin/coding/subscriptions/"
+			const endpoint = "/uncertain-reservations"
+			group := engine.Group(base, middleware.DisableCache(), middleware.AdminAuth())
+			group.GET(":id"+endpoint, AdminListCodingPlanUncertain)
+			group.POST(":id"+endpoint+"/:requestId/resolve", AdminResolveCodingPlanUncertain)
+			path := base + strconv.Itoa(sub.Id) + endpoint
+			resolve := path + "/receipt/resolve"
+			body := "{\"actual_quota\":0,\"expected_revision\":1,\"reason\":\"verified\",\"evidence\":\"private receipt\"}"
+			for _, tc := range []struct {
+				token  string
+				status int
+			}{{"", 401}, {ordinary, 403}, {read, 403}} {
+				assert.Equal(t, tc.status, accessTokenRequest(engine, http.MethodPost, resolve, tc.token, "", body).Code)
+				if tc.token != read {
+					assert.Equal(t, tc.status, accessTokenRequest(engine, http.MethodGet, path, tc.token, "", "").Code)
+				}
+			}
+			require.NoError(t, db.Create(&model.SubscriptionPreConsumeRecord{RequestId: "receipt", UserSubscriptionId: sub.Id, UserId: 42, PreConsumed: 5, Status: "consumed"}).Error)
+			require.NoError(t, db.Create(&model.CodingPlanReservation{RequestId: "receipt", UserSubscriptionId: sub.Id, UserId: 42, ReservedQuota: 5, Revision: 1, ExecutionState: "uncertain", ReservedAt: common.GetTimestamp()}).Error)
+			require.NoError(t, db.Model(&sub).Update("amount_used", 5).Error)
+			for _, query := range []string{"?limit=101", "?cursor=-1", "?limit=bad", "?limit=0"} {
+				assert.False(t, decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodGet, path+query, read, "", "")).Success)
+			}
+			for _, token := range []string{read, browser} {
+				env := decodeCodingPlanEnvelope(t, accessTokenRequest(engine, http.MethodGet, path, token, "", ""))
+				require.True(t, env.Success, env.Message)
+				assert.Contains(t, string(env.Data), "\"request_id\":\"receipt\"")
+				assert.NotContains(t, string(env.Data), "private_data")
+			}
+			for _, bad := range []string{"{}", body + "{}", strings.Replace(body, ":0", ":-1", 1), strings.Replace(body, ":0", ":2147483648", 1), strings.Replace(body, ":0", ":0.5", 1), strings.Replace(body, ":0", ":\"0\"", 1), strings.Replace(body, ":1", ":null", 1), strings.Replace(body, "verified", "  ", 1), strings.Replace(body, "verified", strings.Repeat("界", 201), 1), strings.Replace(body, "private receipt", "", 1), strings.Replace(body, "private receipt", strings.Repeat("界", 501), 1)} {
+				res := accessTokenRequest(engine, http.MethodPost, resolve, write, "", bad)
+				require.Equal(t, 200, res.Code)
+				assert.False(t, decodeCodingPlanEnvelope(t, res).Success)
+			}
+			useCodingPlanIntegrationRedis(t)
+			res := accessTokenRequest(engine, http.MethodPost, resolve, write, "", body)
+			env := decodeCodingPlanEnvelope(t, res)
+			require.True(t, env.Success, env.Message)
+			assert.JSONEq(t, fmt.Sprintf(`{"request_id":"receipt","subscription_id":%d,"reserved_quota":5,"settled_quota":0,"delta":-5,"revision":2}`, sub.Id), string(env.Data))
+			res = accessTokenRequest(engine, http.MethodPost, resolve, browser, "", body)
+			assert.Equal(t, 409, res.Code)
+			assert.Equal(t, "coding_uncertain_conflict", decodeCodingPlanEnvelope(t, res).Code)
+			var logs []model.AuditLog
+			require.NoError(t, db.Where("action = ?", "coding_plan.uncertain_settle").Find(&logs).Error)
+			require.Len(t, logs, 1)
+			assert.Equal(t, admin.Id, logs[0].UserId)
+			assert.Contains(t, logs[0].Content, "Settled uncertain request receipt")
+			require.NotNil(t, logs[0].Other.Op)
+			params, err := common.Marshal(logs[0].Other.Op.Params)
+			require.NoError(t, err)
+			assert.Contains(t, string(params), "\"delta\":-5")
+			assert.Contains(t, string(params), "\"evidence_length\":15")
+			assert.Contains(t, string(params), "\"reason_length\":8")
+			assert.NotContains(t, string(params), "private receipt")
+			assert.NotContains(t, string(params), write)
+		})
+	}
 }

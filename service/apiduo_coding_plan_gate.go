@@ -28,11 +28,7 @@ var (
 	codingPlanGateCompensationPruneLagSeconds  = int64(60)
 )
 
-func runCodingPlanWorkers(ctx context.Context, started func()) {
-	if _, err := model.EnsureCodingPlanGateRecoveryStateContext(ctx); err != nil {
-		common.SysError(common.LogText("Coding Plan gate initialization failed: %s", err.Error()))
-	}
-	started()
+func runCodingPlanWorkers(ctx context.Context, progress *codingMaintenanceProgress) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -48,9 +44,15 @@ func runCodingPlanWorkers(ctx context.Context, started func()) {
 		immediate bool
 		run       func()
 	}{
-		{codingPlanGateMaintenanceInterval, false, func() {
+		{codingPlanGateMaintenanceInterval, true, func() {
 			ticks++
-			runCodingPlanMaintenanceContext(ctx, ticks, &queues)
+			if ticks == 1 {
+				if common.RedisEnabled {
+					progress.ensureGate(ctx)
+				}
+				return
+			}
+			progress.maintain(ctx, ticks-1, &queues)
 		}},
 		{codingPlanGateMaintenanceInterval, true, func() { monitor.inspect(ctx) }},
 		// A slow log database must not delay gate recovery or reservation reaping.
@@ -99,76 +101,119 @@ func runCodingPlanMaintenance(ticks int) {
 }
 
 func runCodingPlanMaintenanceContext(ctx context.Context, ticks int, queues *model.CodingPlanQueueMonitor) {
+	new(codingMaintenanceProgress).maintain(ctx, ticks, queues)
+}
+
+func (p *codingMaintenanceProgress) maintain(ctx context.Context, ticks int, queues *model.CodingPlanQueueMonitor) {
+	ok := true
 	start := time.Now()
 	if ctx.Err() != nil {
 		return
 	}
 	if err := model.RetryPendingCodingPlanSettlementsContext(ctx, codingPlanReservationRetryBatch); err != nil {
+		ok = false
 		common.SysError(common.LogText("Coding Plan settlement retry failed: %s", err.Error()))
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	w, err := queues.Read(ctx)
-	if err != nil {
-		common.SysLog(common.LogText("Coding Plan queue watermarks failed: %s", err.Error()))
-	}
-	f, err := model.FlushCodingPlanGateCompensationsWithStats(ctx, codingPlanGateCompensationBatch)
-	if err != nil {
-		common.SysLog(common.LogText("Coding Plan gate compensation failed: %s", err.Error()))
-	}
-	if ticks%20 == 0 || err != nil || f.FailedRetry > 0 || w.Pending > 0 || w.Recovering > 0 {
-		defer func() {
-			common.SysLog(common.LogText("Coding Plan maintenance pending=%d pending_limited=%t oldest_pending_age=%ds due=%d due_limited=%t failed_retry=%d flushed=%d resolved=%d failed=%d recovering=%d recovery_limited=%t oldest_recovery_observed=%ds oldest_subscription_age=%ds duration=%s", w.Pending, w.PendingLimited, w.OldestPendingAge, f.Due, f.DueLimited, f.FailedRetry, f.Flushed, f.Resolved, f.Failed, w.Recovering, w.RecoveryLimited, w.OldestRecoveryObserved, w.OldestSubscriptionAge, time.Since(start)))
-		}()
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	if _, err := model.CompletePendingCodingPlanResetsContext(ctx, codingPlanPendingResetBatch); err != nil {
-		common.SysLog(common.LogText("Coding Plan pending reset retry failed: %s", err.Error()))
-	}
-	if ctx.Err() != nil {
-		return
+	if common.RedisEnabled {
+		w, err := queues.Read(ctx)
+		if err != nil {
+			ok = false
+			common.SysLog(common.LogText("Coding Plan queue watermarks failed: %s", err.Error()))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		f, err := model.FlushCodingPlanGateCompensationsWithStats(ctx, codingPlanGateCompensationBatch)
+		if err != nil {
+			ok = false
+			common.SysLog(common.LogText("Coding Plan gate compensation failed: %s", err.Error()))
+		}
+		if f.Failed > 0 {
+			ok = false
+		}
+		if ticks%20 == 0 || err != nil || f.FailedRetry > 0 || w.Pending > 0 || w.Recovering > 0 {
+			defer func() {
+				common.SysLog(common.LogText("Coding Plan maintenance pending=%d pending_limited=%t oldest_pending_age=%ds due=%d due_limited=%t failed_retry=%d flushed=%d resolved=%d failed=%d recovering=%d recovery_limited=%t oldest_recovery_observed=%ds oldest_subscription_age=%ds duration=%s", w.Pending, w.PendingLimited, w.OldestPendingAge, f.Due, f.DueLimited, f.FailedRetry, f.Flushed, f.Resolved, f.Failed, w.Recovering, w.RecoveryLimited, w.OldestRecoveryObserved, w.OldestSubscriptionAge, time.Since(start)))
+			}()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := model.CompletePendingCodingPlanResetsContext(ctx, codingPlanPendingResetBatch); err != nil {
+			ok = false
+			common.SysLog(common.LogText("Coding Plan pending reset retry failed: %s", err.Error()))
+		}
+		if ctx.Err() != nil {
+			return
+		}
 	}
 	if err := retryPendingTaskSettlements(ctx, codingPlanTaskSettlementBatch); err != nil {
+		ok = false
 		common.SysLog(common.LogText("Task settlement retry failed: %s", err.Error()))
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	maintainCodingPlanGateState(ctx, ticks)
+	if common.RedisEnabled && !p.maintainGate(ctx, ticks) {
+		ok = false
+	}
 	if ctx.Err() != nil {
 		return
 	}
 	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {
 		if _, _, err := reconcileCodingPlanLedgerBatch(ctx, codingPlanLedgerReconcileBatch); err != nil {
+			ok = false
 			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
 		}
 	}
 	if ctx.Err() == nil {
 		if _, err := model.PruneTaskBillingLogOutbox(30*24*3600, 500); err != nil {
+			ok = false
 			common.SysLog(common.LogText("Task billing log cleanup failed: %s", err.Error()))
 		}
 	}
 	if ctx.Err() == nil && ticks%codingPlanRetentionTicks == 0 {
 		if _, err := model.PruneAuditOutbox(30*24*3600, 500); err != nil {
+			ok = false
 			common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
 		}
 	}
+	if ok && ctx.Err() == nil {
+		p.maintenance.Store(common.GetTimestamp())
+	}
 }
 
-func maintainCodingPlanGateState(ctx context.Context, ticks int) {
-	if _, err := model.EnsureCodingPlanGateRecoveryStateContext(ctx); err != nil {
-		if common.RedisEnabled || ticks%20 == 0 {
-			common.SysLog(common.LogText("Coding Plan gate initialization failed: %s", err.Error()))
-		}
-		return
-	}
+func (p *codingMaintenanceProgress) ensureGate(ctx context.Context) bool {
+	_, err := model.EnsureCodingPlanGateRecoveryStateContext(ctx)
 	if ctx.Err() != nil {
-		return
+		return false
+	}
+	var ready bool
+	if err == nil {
+		ready, err = model.CodingPlanGateReady(ctx)
+	}
+	if !ready || err != nil {
+		p.initFailures.Add(1)
+		common.SysLog(common.LogText("Coding Plan gate initialization incomplete ready=%t error=%v", ready, err))
+		return false
+	}
+	p.initFailures.Store(0)
+	p.ready.Store(common.GetTimestamp())
+	return true
+}
+
+func (p *codingMaintenanceProgress) maintainGate(ctx context.Context, ticks int) bool {
+	if !p.ensureGate(ctx) || ctx.Err() != nil {
+		return false
 	}
 	recovered, err := model.RecoverCodingPlanGateSubscriptionsContext(ctx, 0)
+	ok := err == nil
+	if ok && ctx.Err() == nil {
+		p.recovery.Store(common.GetTimestamp())
+	}
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan gate recovery failed: %s", err.Error()))
 	}
@@ -176,7 +221,7 @@ func maintainCodingPlanGateState(ctx context.Context, ticks int) {
 		common.SysLog(common.LogText("Coding Plan gate recovered %d subscriptions", recovered))
 	}
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	fast, err := model.ReconcileCodingPlanGateFastStateContext(ctx, 0)
 	if err != nil {
@@ -186,8 +231,9 @@ func maintainCodingPlanGateState(ctx context.Context, ticks int) {
 		common.SysLog(common.LogText("Coding Plan gate fast check: candidates=%d reserved=%d rechecked=%d commands=%d peak_pipeline=%d busy=%d failures=%d rebuilt=%d reasons=%v timed_out=%t duration=%s", fast.CheckedCandidates, fast.ReservedRows, fast.RecheckedRows, fast.Commands, fast.MaxPipelineCommands, fast.Busy, fast.Failures, fast.Rebuilds, fast.RebuildReasons, fast.TimedOut, fast.Duration))
 	}
 	if ctx.Err() != nil {
-		return
+		return false
 	}
+	ok = ok && err == nil && fast.Failures == 0 && !fast.TimedOut
 	stats, err := model.ReconcileCodingPlanGateStateWithStatsContext(ctx, codingPlanGateReconcileBatch)
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan gate reconciliation failed: %s", err.Error()))
@@ -195,6 +241,7 @@ func maintainCodingPlanGateState(ctx context.Context, ticks int) {
 	if stats.Rebuilds > 0 || err != nil || (ticks%20 == 0 && (stats.CheckedCandidates > 0 || stats.TimedOut)) {
 		common.SysLog(common.LogText("Coding Plan gate reconciliation: candidates=%d rows=%d rechecked=%d batches=%d final_pages=%d max_hold=%s commands=%d peak_pipeline=%d pruned=%d busy=%d failures=%d rebuilt=%d reasons=%v timed_out=%t duration=%s", stats.CheckedCandidates, stats.RowsChecked, stats.RecheckedRows, stats.Batches, stats.FinalPages, stats.MaxHold, stats.Commands, stats.MaxPipelineCommands, stats.Pruned, stats.Busy, stats.Failures, stats.Rebuilds, stats.RebuildReasons, stats.TimedOut, stats.Duration))
 	}
+	return ok && err == nil && stats.Failures == 0 && !stats.TimedOut
 }
 
 func pruneSubscriptionPreConsumeRecords(ctx context.Context) {

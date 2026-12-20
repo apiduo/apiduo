@@ -73,10 +73,11 @@ type Task struct {
 	Properties Properties            `json:"properties" gorm:"type:json"`
 	Username   string                `json:"username,omitempty" gorm:"-"`
 	// APIDUO:task-settle-retry:BEGIN
-	CodingRequestId       *string `json:"-" gorm:"type:varchar(128);index;<-:create"`
-	BillingPendingTarget  int     `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
-	BillingSettlePending  bool    `json:"-" gorm:"column:billing_settle_pending;not null;default:false"`
-	BillingSettleRevision int64   `json:"-" gorm:"column:billing_settle_revision;not null;default:0"`
+	BillingPendingSubscriptionId int     `json:"-" gorm:"not null;default:0;index:idx_task_pending_sub"`
+	CodingRequestId              *string `json:"-" gorm:"type:varchar(128);index;<-:create"`
+	BillingPendingTarget         int     `json:"-" gorm:"column:billing_pending_target;type:int;not null;default:0"`
+	BillingSettlePending         bool    `json:"-" gorm:"column:billing_settle_pending;not null;default:false"`
+	BillingSettleRevision        int64   `json:"-" gorm:"column:billing_settle_revision;not null;default:0"`
 	// APIDUO:task-settle-retry:END
 	// APIDUO:local-image-async:BEGIN
 	// ExecutionMode separates the two ways a task reaches a terminal state:
@@ -769,42 +770,6 @@ func (t *Task) UpdateQuota() error {
 }
 
 /* APIDUO:task-lifecycle:BEGIN */
-// Each credit and its checkpoint commit together under the task row lock.
-func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
-	var stored Task
-	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
-			return err
-		}
-		if stored.Quota == 0 && !stored.BillingSettlePending {
-			return nil
-		}
-		if stored.Quota < 0 {
-			return errors.New("task refund quota cannot be negative")
-		}
-		if stored.Quota == 0 {
-			// A pending increase from zero must not survive an explicit refund.
-			stored.PrivateData.FundingRefunded = true
-			stored.PrivateData.RefundPending = false
-		} else if err := adjust(tx, &stored); err != nil {
-			return err
-		}
-		// 资金退款后不再重试原目标（含零目标）。
-		stored.BillingPendingTarget, stored.BillingSettlePending = 0, false
-		stored.BillingSettleRevision++
-		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").Updates(&stored).Error
-	})
-	if err == nil {
-		t.UserId, t.ChannelId = stored.UserId, stored.ChannelId
-		t.Quota, t.PrivateData, t.BillingPendingTarget, t.BillingSettlePending = stored.Quota, stored.PrivateData, 0, false
-		t.BillingSettleRevision = stored.BillingSettleRevision
-	}
-	return err
-}
-
-/* APIDUO:task-lifecycle:END */
-
-/* APIDUO:task-lifecycle:BEGIN */
 func (t *Task) RefundFunding(ctx context.Context) error {
 	var walletCredit int
 	/* APIDUO:coding-plan-task-refund:BEGIN */
@@ -923,15 +888,32 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 	revision := t.BillingSettleRevision
 	// Same-status polls also rewrite private_data, including the billing snapshot.
 	t.BillingSettleRevision++
-	// A concurrent poll can fill submit_time without changing status. Its date governs refunds.
-	result := DB.Model(t).Where("status = ? AND billing_settle_revision = ?", fromStatus, revision).
-		Where("COALESCE(submit_time, 0) IN (0, ?)", t.SubmitTime).
-		Select("*").Updates(t)
-	if result.Error != nil || result.RowsAffected == 0 {
-		t.BillingSettleRevision = revision
-		return false, result.Error
+	previous := t.BillingPendingSubscriptionId
+	t.BillingPendingSubscriptionId = t.pendingSubscription(t.BillingPendingTarget)
+	var result *gorm.DB
+	update := func(tx *gorm.DB) error {
+		// A concurrent poll can fill submit_time without changing status. Its date governs refunds.
+		result = tx.Model(t).Where("status = ? AND billing_settle_revision = ?", fromStatus, revision).
+			Where("COALESCE(submit_time, 0) IN (0, ?)", t.SubmitTime).
+			Select("*").Updates(t)
+		if result.Error != nil || result.RowsAffected == 0 || t.BillingPendingSubscriptionId == 0 {
+			return result.Error
+		}
+		return lockPendingSubscription(tx, t.BillingPendingSubscriptionId)
 	}
-	return true, nil
+	var err error
+	if t.BillingPendingSubscriptionId > 0 {
+		err = DB.Transaction(update)
+	} else {
+		err = update(DB)
+	}
+	if err != nil || result.RowsAffected == 0 {
+		t.BillingSettleRevision, t.BillingPendingSubscriptionId = revision, previous
+	}
+	if err != nil {
+		return false, err
+	}
+	return result.RowsAffected > 0, nil
 }
 
 /* APIDUO:task-lifecycle:END */

@@ -980,3 +980,11 @@ files	404
 blocks	1583
 added	20122
 deleted	7426
+
+# 2026-12-21 复核后续第一批（正差额意图保护、日志投递解耦、leader 能力、uncertain 核销）：
+# 为控制合并面，将任务退款事务实现从 model/task.go 标记块迁入自有 apiduo_coding_plan_task_usage.go，
+# 原接口保留；实际成本相对上一条 -1 块 / -13 新增行，按规则收紧预算为实测值。
+files	404
+blocks	1582
+added	20109
+deleted	7426

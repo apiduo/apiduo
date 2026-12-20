@@ -593,11 +593,14 @@ func seedReleasedGate(t *testing.T) {
 		UpdatedAt          int64  `gorm:"type:bigint;default:0"`
 	}
 	type Task struct {
-		ID          int64           `gorm:"primaryKey"`
-		PrivateData TaskPrivateData `gorm:"type:json"`
+		BillingPendingTarget int  `gorm:"type:int;not null;default:0"`
+		BillingSettlePending bool `gorm:"not null;default:false"`
+		Quota                int
+		ID                   int64           `gorm:"primaryKey"`
+		PrivateData          TaskPrivateData `gorm:"type:json"`
 	}
 	require.NoError(t, DB.AutoMigrate(&CodingPlanGateCheck{}, &CodingPlanGateCompensation{}, &CodingPlanReservation{}, &Task{}))
-	require.NoError(t, DB.Create(&Task{PrivateData: TaskPrivateData{SubscriptionId: 1, Execution: &TaskExecutionSnapshot{RequestID: "v2-live"}}}).Error)
+	require.NoError(t, DB.Create(&Task{BillingSettlePending: true, BillingPendingTarget: 35, Quota: 29, PrivateData: TaskPrivateData{BillingSource: "subscription", SubscriptionId: 1, Execution: &TaskExecutionSnapshot{RequestID: "v2-live"}}}).Error)
 	require.NoError(t, DB.Create(&CodingPlanGateCheck{UserSubscriptionId: 1, RoundStartedAt: 100, Phase: "final", RowsChecked: 15, LastCompletedAt: 80}).Error)
 	require.NoError(t, DB.Create(&CodingPlanGateCompensation{UserSubscriptionId: 1, EventKey: "v2", Kind: "set_window", TargetQuota: 29}).Error)
 	require.NoError(t, DB.Create(&CodingPlanReservation{UserSubscriptionId: 1, RequestId: "v2-live", ReservedAt: common.GetTimestamp(), ReservedQuota: 29}).Error)
@@ -628,6 +631,8 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 				var task Task
 				require.NoError(t, DB.Where("coding_request_id = ?", "v2-live").First(&task).Error)
 				require.Equal(t, "v2-live", taskCodingPlanRequestID(&task))
+				require.Equal(t, 1, task.BillingPendingSubscriptionId)
+				require.True(t, task.BillingSettlePending)
 				baseline := CodingPlanLedgerBaseline{UserSubscriptionId: 99, SeatId: 0, EventCount: 2, EventSettled: 29}
 				if pass == 0 {
 					require.NoError(t, DB.Create(&baseline).Error)
@@ -658,6 +663,8 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, n)
 			assertCodingPlanGateUsage(t, 1, 29, 29, 1)
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "post-upgrade", 1))
+			assertCodingGateError(t, err, "coding_gate_unavailable", 503)
 		})
 	}
 }

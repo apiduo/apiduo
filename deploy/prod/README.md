@@ -112,9 +112,15 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh --proxy-peer'
 
 ## 二·六、Coding Plan 维护任务主拓扑与接管
 
-单实例自行持租。多副本共用同一主库和 Redis，设置可区分的 `NODE_NAME`，保持时钟同步。所有新版实例（含 `NODE_TYPE=slave`）均可竞选，其他主节点任务仍遵守原角色配置。首次部署先由 master 完成迁移。切版时排空旧版进程，旧版不会检查此租约。
+多副本共用同一主库和 Redis，设置可区分的 `NODE_NAME`，保持时钟同步。新版实例（含 `NODE_TYPE=slave`）通过能力检查后可竞选，其他主节点任务仍遵守原角色配置。切版时先排空全部旧进程，再由 master 完成迁移及历史正补差回填，最后启动其余副本。旧写入者无法同步发布 `tasks.billing_pending_subscription_id`，禁止混跑。该列有单列索引 `idx_task_pending_sub`，大任务表应预留建索引时间和磁盘空间。
+
+Redis 部署建议所有副本统一设置 `CODING_PLAN_REQUIRE_REDIS=true`，包括首次启动。启用 Redis 的节点会在主库登记 Gate epoch 行，初始空值不开放准入。未配置 Redis 的节点默认按该行是否存在判断部署模式，已有登记就不参与竞选。显式配置能覆盖空库首次登记前的时间差。纯 SQL 部署保留一位维护主节点，继续执行回收、归档、留存、资金重试和日志投递，跳过 Gate 恢复，Coding 准入关闭。曾启用 Redis 的集群整体转为纯 SQL 时，需在全部节点停用 Redis 后统一设置 `CODING_PLAN_REQUIRE_REDIS=false`。
 
 主库 `system_task_locks` 中只有一个维护任期。持有者每 20 秒续租，TTL 为 90 秒，候选每 5 秒检查，临近到期按剩余秒数缩短等待。正常退出先停止 worker 再释放，通常 5 秒内接管。崩溃后从最后一次续租算约 90 秒，保守按 95 秒加数据库响应时间排障。接管后立即检查 Gate 引导状态并启动回收，恢复及补偿每 30 秒处理一次。首次引导未发布 ready 或 epoch 不符时准入返回 503。
+
+协调器启动最多等待 1 秒，HTTP 不等引导完成。启用 Redis 时竞选及续租前用 750 毫秒超时执行 PING，缺少 ready 不影响竞选。探测失败时不抢租、不续租，5 秒后复查。连续两次探测失败或连续两轮初始化未能确认 ready 与 epoch 一致，会记录 `Coding Plan Redis capability lost`，取消任期、等待当前资金事务等收尾、释放租约并冷却 60 秒。单节点失联或全局 Redis 中断时，这组维护任务会暂停，未结意图及 outbox 保留，恢复后重新竞选。能力告警与无主告警分别按每分钟至多一次限频。
+
+实例报告 `extra.coding_plan_maintenance` 中的 `last_redis_probe_at`、`last_gate_ready_at`、`last_gate_recovery_at`、`last_maintenance_at` 分别是本进程最近通过探测、确认引导就绪、成功执行恢复批次、维护轮次无错误完成的 Unix 秒，0 表示尚未成功。换主后结合当前持有者、恢复积压和这些时间的推进排查。正差额从意图提交到窗口同步期间会阻止该订阅新增准入和正向追加。持续 503 时检查预留和任务的 pending、Gate 补偿与恢复队列，禁止手动清标。
 
 ```sql
 SELECT locked_by, task_id, updated_at, locked_until,
@@ -164,13 +170,25 @@ docker logs --since 30m apiduo-cn 2>&1 | grep -E 'Coding Plan gate (unsupported 
 
 主节点接管后及每 10 分钟汇总存量，清零后不再打印该告警。复跑 SQL 确认清零并验证准入。若持续不降，核对订阅是否仍存在、主节点租约、Redis 容量及重建错误。没有对应订阅的孤立记录需人工核账。
 
-异步任务差额日志在主库 `task_billing_log_outbox` 留存。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照日志库 `logs.request_id`。重试由维护主节点自动执行，已投递行保留 30 天。未投递行不能清理。
+异步任务差额日志在主库 `task_billing_log_outbox` 留存。请求或轮询路径即时投递总预算 1 秒，后台重算只提交资金与 outbox，维护主节点的独立 worker 每 5 秒补投。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照日志库 `logs.request_id`。已投递行保留 30 天。未投递行不能清理。
 
 ```sql
 SELECT event_key, created_at, attempts, next_retry_at, claim_until, last_error
 FROM task_billing_log_outbox WHERE delivered_at = 0
 ORDER BY next_retry_at, id LIMIT 20;
 ```
+
+### 处理失联执行的预扣
+
+执行失联超过两小时后，回收器将其标为 `uncertain`，保留预扣和并发槽。由管理员通过管理会话或管理员 PAT 处理。先以 `billing:read` 查询 `GET /api/apiduo/admin/coding/subscriptions/:id/uncertain-reservations?cursor=0&limit=50`。按 `next_cursor` 翻页，0 表示结束，每页最多 100 条。待结算项应优先恢复原结算。
+
+确认上游已停止执行，按请求号、订阅和席位核对上游账单，保留原始凭证。使用 `billing:write` 调用 `POST /api/apiduo/admin/coding/subscriptions/:id/uncertain-reservations/:requestId/resolve`，提交 JSON 四个必填字段。请勿填写密钥、令牌或上游报文。
+
+- `actual_quota` 是核实后的整数总用量，范围 0 至 2147483647。0 表示全额释放，可以据实补扣至超出席位预算。
+- `expected_revision` 取列表中本次看到的 `revision`。
+- `reason` 填处置理由（1 至 200 字），`evidence` 填消费或未消费的凭证说明（1 至 500 字）。审计事件 `coding_plan.uncertain_settle` 保存金额、版本、操作者及两段文本的长度与 SHA-256 摘要，原始证据应另行保管。
+
+成功后预留转为 settled，按实际额计入有效窗口，Gate 同步后释放并发槽。Redis 暂不可用时由补偿队列重试。检查响应的 `success`、账本和窗口。重复、版本变化、执行恢复、关联任务或该用户仍有旧任务索引未回填等冲突返回 HTTP 409，重新查询并核对证据，禁止盲重试。返回超时先查列表和审计，迟到的同步结算不会覆盖已核销金额。
 
 ## 二·八、Coding Plan Redis 容量预算与验收
 

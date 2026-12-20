@@ -33,6 +33,7 @@ const codingArchivePage = 500
 func (t *Task) BeforeCreate(_ *gorm.DB) error {
 	id := t.codingRequestID()
 	t.CodingRequestId = &id
+	t.BillingPendingSubscriptionId = t.pendingSubscription(t.BillingPendingTarget)
 	return nil
 }
 

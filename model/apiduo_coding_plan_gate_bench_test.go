@@ -811,6 +811,8 @@ func TestCodingPlanGateBenchExplain(t *testing.T) {
 		"SELECT reserved_at FROM coding_it_coding_plan_reservations WHERE user_subscription_id = ? AND status = 'settled' AND window_generation = 0 AND reserved_at > ? AND settled_quota > 0 LIMIT 1",
 		sub.Id, cutoff)
 	// 快检在最新活跃成员存在时不会重新查 settled 的场景
+	plan("reservation_increase", "SELECT 1 FROM coding_it_coding_plan_reservations WHERE settlement_pending = ? AND user_subscription_id = ? AND settled_at = 0 AND ((status = 'reserved' AND settlement_delta > 0) OR (status = 'refunded' AND settlement_delta > -reserved_quota)) LIMIT 1", true, sub.Id)
+	plan("task_increase", "SELECT 1 FROM coding_it_tasks WHERE billing_pending_subscription_id = ? AND billing_settle_pending = ? AND billing_pending_target > quota LIMIT 1", sub.Id, true)
 	plan("fast_reserved",
 		"SELECT id, request_id, seat_id, window_generation, reserved_at, reserved_quota FROM coding_it_coding_plan_reservations WHERE user_subscription_id = ? AND status = 'reserved' LIMIT 1001",
 		sub.Id)

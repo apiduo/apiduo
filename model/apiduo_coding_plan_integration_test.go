@@ -591,6 +591,8 @@ func assertGateMigration(t *testing.T) {
 	require.True(t, m.HasTable(&CodingPlanLedgerBaseline{}))
 	require.True(t, m.HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_time"))
 	require.True(t, m.HasIndex(&Task{}, "CodingRequestId"))
+	require.True(t, m.HasColumn(&Task{}, "billing_pending_subscription_id"))
+	require.True(t, m.HasIndex(&Task{}, "idx_task_pending_sub"))
 	require.True(t, m.HasColumn(&CodingPlanGateCheck{}, "final_state"))
 	require.True(t, m.HasIndex(&UserSubscription{}, "idx_sub_coding_enabled_id"))
 	require.True(t, m.HasIndex(&UserSubscription{}, "idx_sub_coding_gate_recovery_id"))

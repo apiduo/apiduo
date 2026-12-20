@@ -584,10 +584,11 @@ func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 
 /* APIDUO:task-lifecycle:BEGIN */
 func TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement(t *testing.T) {
-	db, _ := openTaskDialectDatabase(t, &model.Task{}, &model.CodingPlanReservation{})
+	db, _ := openTaskDialectDatabase(t, &model.Task{}, &model.CodingPlanReservation{}, &model.UserSubscription{})
 	previous := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = previous })
+	require.NoError(t, db.Create(&model.UserSubscription{Id: 2, UserId: 1, CodingEnabled: true}).Error)
 	r := &model.CodingPlanReservation{RequestId: "billing-request", UserId: 1, UserSubscriptionId: 2, TokenId: 3, ReservedQuota: 100}
 	require.NoError(t, db.Create(r).Error)
 	c, _ := newPluginProtocolTestContext(false, false)

@@ -104,7 +104,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		}
 		if dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
-				&model.TaskBillingLogOutbox{},
+				&model.Task{}, &model.TaskBillingLogOutbox{},
 				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanSeatUsage{},
 				&model.CodingPlanSeat{},
@@ -126,7 +126,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 	})
 
 	require.NoError(t, db.AutoMigrate(
-		&model.TaskBillingLogOutbox{},
+		&model.Task{}, &model.TaskBillingLogOutbox{},
 		&model.User{},
 		&model.Token{},
 		&model.SubscriptionPlan{},
@@ -1168,6 +1168,7 @@ func TestCodingPlanTaskSettlementRetryMatrix(t *testing.T) {
 			}
 			var stored model.Task
 			require.NoError(t, db.First(&stored, task.ID).Error)
+			require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 			assert.Equal(t, 17, stored.Quota)
 			assert.Zero(t, stored.BillingPendingTarget)
 			// 迁移前可能存在已达目标但尚未清除的 pending。
@@ -1241,6 +1242,7 @@ func TestCodingPlanTaskSettlementRetryMatrix(t *testing.T) {
 			assert.Zero(t, zeroPending.BillingPendingTarget)
 			assert.True(t, zeroPending.BillingSettlePending)
 			require.NoError(t, RetryPendingTaskSettlements(50))
+			require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 			var zeroStored model.Task
 			require.NoError(t, db.First(&zeroStored, zeroTask.ID).Error)
 			assert.Zero(t, zeroStored.Quota)
@@ -1776,6 +1778,7 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 			if tc.submission != tc.final {
 				events++
 			}
+			require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 			checkCodingSettlement(t, task, tc.final, events)
 			assert.EqualValues(t, events-2, countLogs(t))
 			if tc.mode == "poll" {
@@ -1825,6 +1828,7 @@ func TestCodingPlanTaskSettlementTerminalCrash(t *testing.T) {
 					wg.Go(func() { assert.NoError(t, RetryPendingTaskSettlements(50)) })
 				}
 				wg.Wait()
+				require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 				checkCodingSettlement(t, task, target, 3)
 				var final model.Task
 				require.NoError(t, model.DB.First(&final, task.ID).Error)
@@ -1882,6 +1886,7 @@ func TestCodingPlanTaskSettlementAuditReplay(t *testing.T) {
 			for range 2 {
 				require.NoError(t, RetryPendingTaskSettlements(50))
 			}
+			require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 			var logs []model.Log
 			require.NoError(t, model.LOG_DB.Order("id").Find(&logs).Error)
 			require.Len(t, logs, tc.rows)
@@ -2013,9 +2018,13 @@ func TestCodingPlanTaskSettlementLostInsertCommitMatrix(t *testing.T) {
 func TestCodingPlanSettlementRetryRotation(t *testing.T) {
 	user, sub := setupCodingPlanFundingTest(t)
 	require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_post BEFORE INSERT ON coding_plan_usage_events WHEN NEW.event_type = 'settle' BEGIN SELECT RAISE(ABORT,'event unavailable'); END").Error)
+	var sessions []*BillingSession
 	for _, id := range []string{"blocked", "ready"} {
 		session, apiErr := NewBillingSession(codingFundingMatrixContext(sub), &relaycommon.RelayInfo{UserId: user.Id, RequestId: id, TokenUnlimited: true}, 10)
 		require.Nil(t, apiErr)
+		sessions = append(sessions, session)
+	}
+	for _, session := range sessions {
 		require.ErrorContains(t, session.Settle(13), "event unavailable")
 	}
 	require.ErrorContains(t, model.RetryPendingCodingPlanSettlements(1), "blocked")
@@ -2068,7 +2077,7 @@ func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
 			var nodes [2]*codingMaintenanceCoordinator
 			var wg sync.WaitGroup
 			for i := range nodes {
-				nodes[i] = &codingMaintenanceCoordinator{owner: "node-" + strconv.Itoa(i), run: func(term context.Context, started func()) {
+				nodes[i] = &codingMaintenanceCoordinator{owner: "node-" + strconv.Itoa(i), run: func(term context.Context, _ *codingMaintenanceProgress) {
 					calls[i].bootstrap.Add(1)
 					_, err := model.EnsureCodingPlanGateRecoveryStateContext(term)
 					assert.NoError(t, err)
@@ -2077,7 +2086,6 @@ func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
 					calls[i].reaper.Add(1)
 					runCodingPlanMaintenanceContext(term, 1, &model.CodingPlanQueueMonitor{})
 					calls[i].maintenance.Add(1)
-					started()
 					<-term.Done()
 				}}
 				defer nodes[i].stop()
@@ -2097,6 +2105,7 @@ func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
 			require.Nil(t, second.term)
 			assert.Equal(t, first.owner, second.status.Load().holder)
 			assertCalls := func(i int, n int32) {
+				require.Eventually(t, func() bool { return calls[i].maintenance.Load() == n }, 5*time.Second, time.Millisecond)
 				assert.Equal(t, n, calls[i].bootstrap.Load())
 				assert.Equal(t, n, calls[i].reaper.Load())
 				assert.Equal(t, n, calls[i].maintenance.Load())
@@ -2155,19 +2164,20 @@ func TestCodingPlanMaintenanceConcurrentStart(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
-			c.start("standby", func(ctx context.Context, started func()) {
+			c.start("standby", func(ctx context.Context, progress *codingMaintenanceProgress) {
 				starts.Add(1)
-				runCodingPlanWorkers(ctx, started)
+				runCodingPlanWorkers(ctx, progress)
 			})
 		})
 	}
 	wg.Wait()
 	t.Cleanup(func() { c.shutdown(); <-c.stopped })
+	require.Eventually(t, func() bool { return c.progress.ready.Load() > 0 }, 5*time.Second, time.Millisecond)
 	require.EqualValues(t, 1, starts.Load())
 	lease, err := model.GetCodingPlanMaintenanceLease(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, c.owner, lease.LockedBy)
-	assert.Equal(t, map[string]any{"leader": c.owner, "locked_until": lease.LockedUntil, "is_leader": true}, c.instanceExtra()["coding_plan_maintenance"])
+	assert.Equal(t, map[string]any{"last_redis_probe_at": c.progress.probe.Load(), "last_gate_ready_at": c.progress.ready.Load(), "last_gate_recovery_at": int64(0), "last_maintenance_at": int64(0), "leader": c.owner, "locked_until": lease.LockedUntil, "is_leader": true}, c.instanceExtra()["coding_plan_maintenance"])
 	var epoch model.CodingPlanGateEpoch
 	require.NoError(t, model.DB.First(&epoch, 1).Error)
 	require.NotEmpty(t, epoch.Epoch)
@@ -2178,7 +2188,7 @@ func TestCodingPlanMaintenanceConcurrentStart(t *testing.T) {
 	lease, err = model.GetCodingPlanMaintenanceLease(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, lease)
-	assert.Equal(t, map[string]any{"leader": "", "locked_until": int64(0), "is_leader": false}, c.instanceExtra()["coding_plan_maintenance"])
+	assert.Equal(t, map[string]any{"last_redis_probe_at": c.progress.probe.Load(), "last_gate_ready_at": c.progress.ready.Load(), "last_gate_recovery_at": int64(0), "last_maintenance_at": int64(0), "leader": "", "locked_until": int64(0), "is_leader": false}, c.instanceExtra()["coding_plan_maintenance"])
 }
 
 func TestCodingPlanMaintenanceInspections(t *testing.T) {
@@ -2240,6 +2250,14 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			require.NoError(t, db.Find(&rows).Error)
 			require.Empty(t, rows)
 
+			sid := task.PrivateData.SubscriptionId
+			require.NoError(t, db.Model(&model.UserSubscription{}).Where("id = ?", sid).UpdateColumn("coding_window_5h_quota", 130).Error)
+			next := model.CodingPlanAdmissionRequest{RequestId: "after-rollback", UserId: task.UserId, SubscriptionId: sid, TokenId: task.PrivateData.CodingTokenId, Amount: 1}
+			_, err = model.PreConsumeCodingPlanSubscription(next)
+			var gate *model.CodingPlanGateError
+			require.ErrorAs(t, err, &gate)
+			require.Equal(t, codingplan.CodeGateUnavailable, gate.Code)
+
 			// Simulate exit after commit, before the service can contact the log database.
 			stale := pending[0]
 			stale.PrivateData.NodeName = "wrong"
@@ -2250,6 +2268,9 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 30, delta)
 			checkCodingSettlement(t, task, 130, 3)
+			_, err = model.PreConsumeCodingPlanSubscription(next)
+			require.ErrorAs(t, err, &gate)
+			require.Equal(t, codingplan.Code5hWindowExhausted, gate.Code)
 			require.Zero(t, countLogs(t))
 			require.NoError(t, db.Find(&rows).Error)
 			require.Len(t, rows, 1)
@@ -2418,4 +2439,235 @@ func TestCodingPlanTaskSettlementFundingOutboxMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCodingPlanTaskSettlementSlowLogMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			session, task := codingSettlementFixture(t, dialect)
+			require.NoError(t, session.Settle(100))
+			ctx, db := t.Context(), model.DB
+			batch := make([]model.Task, 50)
+			for i := range batch {
+				row := makeTask(task.UserId, 1, 10, 0, BillingSourceWallet, 0)
+				row.TaskID = "slow-log-" + strconv.Itoa(i)
+				row.Status, row.BillingSettlePending, row.BillingPendingTarget = model.TaskStatusSuccess, true, 12
+				batch[i] = *row
+			}
+			require.NoError(t, db.Create(&batch).Error)
+			const hook = "slow_task_logs"
+			var calls atomic.Int32
+			entered, release := make(chan struct{}), make(chan struct{})
+			require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Model.(*model.Log); !ok {
+					return
+				}
+				if calls.Add(1) == 1 {
+					close(entered)
+				}
+				select {
+				case <-release:
+				case <-tx.Statement.Context.Done():
+					tx.AddError(tx.Statement.Context.Err())
+				}
+			}))
+			require.NoError(t, common.RDB.FlushDB(ctx).Err())
+			var progress codingMaintenanceProgress
+			var queues model.CodingPlanQueueMonitor
+			start := time.Now()
+			progress.maintain(ctx, 1, &queues)
+			elapsed := time.Since(start)
+			require.Less(t, elapsed, 10*time.Second)
+			require.Zero(t, calls.Load())
+			require.Positive(t, progress.ready.Load())
+			require.Positive(t, progress.recovery.Load())
+			require.Positive(t, progress.maintenance.Load())
+			checkCodingSettlement(t, task, 100, 2)
+			pending, _, err := model.TaskBillingLogBacklog(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, 50, pending)
+			done := make(chan error, 1)
+			go func() { done <- model.FlushTaskBillingLogs(ctx, 100) }()
+			select {
+			case <-entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("log worker failed to claim")
+			}
+			require.NoError(t, common.RDB.FlushDB(ctx).Err())
+			progress.maintain(ctx, 2, &queues)
+			ready, err := model.CodingPlanGateReady(ctx)
+			require.NoError(t, err)
+			require.True(t, ready)
+			checkCodingSettlement(t, task, 100, 2)
+			close(release)
+			require.NoError(t, <-done)
+			require.NoError(t, db.Callback().Query().Remove(hook))
+			require.NoError(t, model.FlushTaskBillingLogs(ctx, 100))
+			assert.EqualValues(t, 50, countLogs(t))
+			var unique int64
+			require.NoError(t, db.Model(&model.Log{}).Distinct("request_id").Count(&unique).Error)
+			assert.EqualValues(t, 50, unique)
+			require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Model.(*model.Log); ok {
+					<-tx.Statement.Context.Done()
+					tx.AddError(tx.Statement.Context.Err())
+				}
+			}))
+			client, disconnect := context.WithCancel(ctx)
+			disconnect()
+			var current model.Task
+			require.NoError(t, db.First(&current, batch[0].ID).Error)
+			require.False(t, current.BillingSettlePending)
+			require.Equal(t, 12, current.Quota)
+			start = time.Now()
+			err = RecalculateTaskQuota(client, &current, 13, common.NewMessage("polling"))
+			immediate := time.Since(start)
+			require.NoError(t, db.Callback().Query().Remove(hook))
+			require.NoError(t, err)
+			require.Less(t, immediate, 1500*time.Millisecond)
+			var retry model.TaskBillingLogOutbox
+			require.NoError(t, db.Where("delivered_at = 0").First(&retry).Error)
+			assert.Equal(t, 1, retry.Attempts)
+			assert.Zero(t, retry.ClaimUntil)
+			assert.NotEmpty(t, retry.LastError)
+			require.NoError(t, db.Model(&retry).UpdateColumn("next_retry_at", 0).Error)
+			for range 2 {
+				require.NoError(t, model.FlushTaskBillingLogs(ctx, 100))
+			}
+			assert.EqualValues(t, 51, countLogs(t))
+			t.Logf("50 settlements + gate recovery=%v inline writes=0 unique=%d disconnected poll=%v delivered=51", elapsed, unique, immediate)
+		})
+	}
+}
+
+func TestCodingPlanMaintenanceCapabilityMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("missing test DSN")
+			}
+			_, sub := setupCodingPlanFundingTestBackend(t, dialect, dsn)
+			db, ctx := model.DB, t.Context()
+			require.NoError(t, db.AutoMigrate(&model.SystemTaskLock{}))
+			t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&model.SystemTaskLock{})) })
+			idle := func() {}
+			run := func(ctx context.Context, p *codingMaintenanceProgress) {
+				p.ensureGate(ctx)
+				<-ctx.Done()
+			}
+			offline := func(context.Context) error { return errors.New("Redis offline") }
+			a := &codingMaintenanceCoordinator{owner: "a", run: run, probe: offline}
+			b := &codingMaintenanceCoordinator{owner: "b", run: run}
+			defer a.stop()
+			defer b.stop()
+			common.RedisEnabled = false
+			a.poll(ctx, idle)
+			assert.Nil(t, a.cancel)
+			common.RedisEnabled = true
+			a.poll(ctx, idle)
+			require.True(t, a.cooldown.After(time.Now()))
+			b.poll(ctx, idle)
+			require.Eventually(t, func() bool { return b.progress.ready.Load() > 0 }, 3*time.Second, time.Millisecond)
+			require.NotNil(t, b.cancel)
+			b.probe = offline
+			b.poll(ctx, idle)
+			require.NotNil(t, b.cancel)
+			b.poll(ctx, idle)
+			require.Nil(t, b.cancel)
+			assert.False(t, b.lastProbeWarn.IsZero())
+			lease, err := model.GetCodingPlanMaintenanceLease(ctx)
+			require.NoError(t, err)
+			require.Zero(t, lease)
+			b.lastSeen = time.Now().Add(-model.CodingPlanMaintenanceTTL)
+			b.poll(ctx, idle)
+			warn := b.lastWarn
+			assert.False(t, warn.IsZero())
+			b.poll(ctx, idle)
+			assert.Equal(t, warn, b.lastWarn)
+			require.NoError(t, common.RDB.FlushDB(ctx).Err())
+			a.probe, b.probe = nil, nil
+			b.poll(ctx, idle)
+			assert.Nil(t, b.cancel)
+			a.cooldown = time.Time{}
+			a.poll(ctx, idle)
+			require.Eventually(t, func() bool { return a.progress.ready.Load() > 0 }, 3*time.Second, time.Millisecond)
+			b.poll(ctx, idle)
+			require.Equal(t, a.owner, b.status.Load().holder)
+			assert.Nil(t, b.cancel)
+			require.NoError(t, common.RDB.FlushDB(ctx).Err())
+			require.NoError(t, common.RDB.Set(ctx, "coding:v4:gate:bootstrap", "unavailable", time.Minute).Err())
+			for range codingFailureLimit {
+				require.False(t, a.progress.ensureGate(ctx))
+			}
+			a.poll(ctx, idle)
+			require.NoError(t, common.RDB.FlushDB(ctx).Err())
+			require.Nil(t, a.cancel)
+			b.cooldown = time.Time{}
+			b.progress.ready.Store(0)
+			b.poll(ctx, idle)
+			require.NotNil(t, b.cancel)
+			require.Eventually(t, func() bool { return b.progress.ready.Load() > 0 }, 3*time.Second, time.Millisecond)
+			a.poll(ctx, idle)
+			require.Equal(t, b.owner, a.status.Load().holder)
+			b.stop()
+
+			_, err = model.PreConsumeCodingPlanSubscription(model.CodingPlanAdmissionRequest{UserId: sub.UserId, SubscriptionId: sub.Id, RequestId: "sql-reap", Amount: 1})
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&model.CodingPlanReservation{}).Where("request_id = ?", "sql-reap").UpdateColumn("updated_at", 1).Error)
+			require.NoError(t, db.Delete(&model.CodingPlanGateEpoch{}, 1).Error)
+			common.RedisEnabled = false
+			sqlOnly := &codingMaintenanceCoordinator{owner: "sql", run: runCodingPlanWorkers}
+			defer sqlOnly.stop()
+			sqlOnly.poll(ctx, idle)
+			require.NotNil(t, sqlOnly.cancel)
+			require.Eventually(t, func() bool {
+				var r model.CodingPlanReservation
+				return db.Where("request_id = ?", "sql-reap").First(&r).Error == nil && r.Status == model.CodingReservationStatusRefunded
+			}, 3*time.Second, 10*time.Millisecond)
+			sqlOnly.stop()
+			assert.Zero(t, sqlOnly.progress.probe.Load())
+			assert.Zero(t, sqlOnly.progress.ready.Load())
+		})
+	}
+}
+
+func TestCodingPlanMaintenanceSlowBootstrap(t *testing.T) {
+	setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTaskLock{}))
+	require.NoError(t, common.RDB.FlushDB(t.Context()).Err())
+	var c codingMaintenanceCoordinator
+	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		c.start("slow", func(ctx context.Context, p *codingMaintenanceProgress) {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return
+			}
+			p.ensureGate(ctx)
+			<-ctx.Done()
+		})
+		close(returned)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(4 * time.Second):
+		t.Fatal("bootstrap not started")
+	}
+	defer func() { c.shutdown(); <-c.stopped }()
+	select {
+	case <-returned:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("startup waited for bootstrap")
+	}
+	ready, err := model.CodingPlanGateReady(t.Context())
+	require.NoError(t, err)
+	assert.False(t, ready)
+	close(release)
+	require.Eventually(t, func() bool { return c.progress.ready.Load() > 0 }, 3*time.Second, time.Millisecond)
+	ready, err = model.CodingPlanGateReady(t.Context())
+	require.NoError(t, err)
+	assert.True(t, ready)
 }

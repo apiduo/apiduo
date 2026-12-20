@@ -86,7 +86,7 @@ func updatePolledTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 
 var lastPendingSettlementID atomic.Int64
 
-// 复用差额结算的日志路径，成功重放也要写入原请求的净消耗明细。
+// 维护只提交资金和差额日志 outbox，独立 worker 负责投递。
 func RetryPendingTaskSettlements(limit int) error {
 	return retryPendingTaskSettlements(context.Background(), limit)
 }
@@ -96,9 +96,9 @@ func retryPendingTaskSettlements(ctx context.Context, limit int) error {
 		limit = 50
 	}
 	afterID := lastPendingSettlementID.Load()
-	tasks, err := model.ListPendingTaskSettlementsAfter(afterID, limit)
+	tasks, err := model.ListPendingTaskSettlementsContext(ctx, afterID, limit)
 	if err == nil && len(tasks) == 0 && afterID != 0 {
-		tasks, err = model.ListPendingTaskSettlements(limit)
+		tasks, err = model.ListPendingTaskSettlementsContext(ctx, 0, limit)
 	}
 	if err != nil {
 		return err
@@ -109,8 +109,8 @@ func retryPendingTaskSettlements(ctx context.Context, limit int) error {
 			return ctx.Err()
 		}
 		task := &tasks[i]
-		if err := RecalculateTaskQuota(ctx, task, task.BillingPendingTarget, common.NewMessage("Task billing")); err != nil && first == nil {
-			first = err
+		if _, err := task.SettleQuotaWithLog(ctx, task.BillingPendingTarget, common.NewMessage("Task billing")); err != nil && first == nil {
+			first = fmt.Errorf("task %s: %w", task.TaskID, err)
 		}
 		lastPendingSettlementID.Store(task.ID)
 	}

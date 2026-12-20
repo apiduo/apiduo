@@ -3417,3 +3417,285 @@ func TestCodingPlanSeatEnableCapRecoveryMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestCodingPlanGateIntentMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			require.NoError(t, db.AutoMigrate(&Channel{}))
+			t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&Channel{})) })
+			for _, mode := range []string{"sync", "submit", "cas", "mark"} {
+				t.Run(mode, func(t *testing.T) {
+					sub := seedCodingPlanMatrixAdmission(t, db).sub
+					sub.CodingConcurrencyLimit, sub.CodingWindow5hQuota, sub.CodingTeamSeats = 4, 30, 1
+					require.NoError(t, db.Save(&sub).Error)
+					seat, a := codingGateSeat(t, sub, mode, 4)
+					require.NoError(t, db.Model(&CodingPlanSeat{}).Where("id = ?", seat.Id).Updates(map[string]any{"budget_mode": CodingSeatBudgetEnforced, "budget_quota": 30}).Error)
+					_, err := PreConsumeCodingPlanSubscription(a)
+					require.NoError(t, err)
+					b := a
+					b.RequestId, b.Amount = mode+"-free", 0
+					_, err = AdmitFreeCodingPlanRequest(b)
+					require.NoError(t, err)
+					next := a
+					next.RequestId, next.Amount = mode+"-next", 20
+					task := Task{TaskID: mode, UserId: sub.UserId, Quota: 30, Status: TaskStatusInProgress, PrivateData: TaskPrivateData{
+						BillingSource: "subscription", SubscriptionId: sub.Id, CodingTokenId: a.TokenId, CodingSeatId: seat.Id, Execution: &TaskExecutionSnapshot{RequestID: a.RequestId},
+					}}
+					if mode == "cas" || mode == "mark" {
+						task.Quota = 5
+						require.NoError(t, task.Insert())
+						require.NoError(t, SettleCodingPlanReservation(mode, 0))
+					}
+					const hook = "intent_publication"
+					locked, release, reader := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+					var armed atomic.Bool
+					armed.Store(true)
+					require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+						if _, ok := tx.Statement.Dest.(*UserSubscription); ok && !tx.DryRun && !armed.Load() {
+							select {
+							case reader <- struct{}{}:
+							default:
+							}
+						}
+					}))
+					require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook+"_locked", func(tx *gorm.DB) {
+						if _, ok := tx.Statement.Dest.(*UserSubscription); ok && !tx.DryRun && armed.CompareAndSwap(true, false) {
+							close(locked)
+							<-release
+						}
+					}))
+					failure := errors.New("funds rollback")
+					if mode == "sync" {
+						require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+							if e, ok := tx.Statement.Dest.(*CodingPlanUsageEvent); ok && e.EventType == "settle" {
+								tx.AddError(failure)
+							}
+						}))
+					}
+					writer := make(chan error, 1)
+					go func() {
+						switch mode {
+						case "sync":
+							_, err := publishCodingSettlementIntent(mode, 25)
+							writer <- err
+						case "submit":
+							writer <- task.Insert()
+						case "mark":
+							writer <- MarkTaskPendingSettlement(&task, 30)
+						case "cas":
+							task.Status, task.BillingSettlePending, task.BillingPendingTarget = TaskStatusSuccess, true, 30
+							won, err := task.UpdateWithStatus(TaskStatusInProgress)
+							assert.True(t, won)
+							writer <- err
+						}
+					}()
+					select {
+					case <-locked:
+					case err := <-writer:
+						t.Fatalf("writer finished without locking subscription: %v", err)
+					case <-time.After(5 * time.Second):
+						t.Fatal("writer did not acquire lock")
+					}
+					admission := make(chan error, 1)
+					go func() { _, err := PreConsumeCodingPlanSubscription(next); admission <- err }()
+					if dialect != "sqlite" {
+						select {
+						case <-reader:
+						case <-time.After(5 * time.Second):
+							t.Error("reader never attempted subscription lock")
+						}
+					}
+					close(release)
+					err = <-writer
+					admitErr := <-admission
+					require.NoError(t, db.Callback().Query().Remove(hook))
+					require.NoError(t, db.Callback().Query().Remove(hook+"_locked"))
+					require.NoError(t, err)
+					assertCodingGateError(t, admitErr, codingplan.CodeGateUnavailable, 503)
+					assertCodingGateError(t, AdjustCodingPlanWindowUsage(b.RequestId, 20), codingplan.CodeGateUnavailable, 503)
+					if mode == "sync" {
+						err = SettleCodingPlanReservation(mode, 25)
+						require.NoError(t, db.Callback().Create().Remove(hook))
+						require.ErrorIs(t, err, failure)
+						_, err = PreConsumeCodingPlanSubscription(next)
+						assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+					}
+					active := 2
+					if mode == "cas" || mode == "mark" {
+						active = 1
+					}
+					assertCodingPlanGateUsage(t, sub.Id, 5, 5, active)
+					if mode == "sync" || mode == "submit" {
+						require.NoError(t, RetryPendingCodingPlanSettlements(50))
+						require.NoError(t, SettleCodingPlanReservation(mode, 25))
+					} else {
+						delta, err := task.SettleQuota(t.Context(), 30)
+						require.NoError(t, err)
+						assert.Equal(t, 25, delta)
+						delta, err = task.SettleQuota(t.Context(), 30)
+						require.NoError(t, err)
+						assert.Zero(t, delta)
+					}
+					_, err = PreConsumeCodingPlanSubscription(next)
+					assertCodingGateError(t, err, codingplan.Code5hWindowExhausted, 429)
+					assertCodingPlanGateUsage(t, sub.Id, 30, 30, 1)
+					report, err := BuildCodingPlanLedgerReport(sub.Id)
+					require.NoError(t, err)
+					require.True(t, report.Ok, report.Issues)
+					assert.EqualValues(t, 30, report.AmountUsed)
+					assert.EqualValues(t, 30, report.Seats[0].ProjectionSettled)
+				})
+			}
+			t.Run("decreases", func(t *testing.T) {
+				sub := seedCodingPlanMatrixAdmission(t, db).sub
+				a := admissionRequest(sub, "decrease", 5)
+				_, err := PreConsumeCodingPlanSubscription(a)
+				require.NoError(t, err)
+				task := Task{TaskID: "decrease", UserId: sub.UserId, Quota: 4, PrivateData: TaskPrivateData{BillingSource: "subscription", SubscriptionId: sub.Id, CodingTokenId: a.TokenId, Execution: &TaskExecutionSnapshot{RequestID: a.RequestId}}}
+				require.NoError(t, task.Insert())
+				_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "second", 1))
+				require.NoError(t, err)
+				require.NoError(t, SettleCodingPlanReservation(a.RequestId, -1))
+				require.NoError(t, MarkTaskPendingSettlement(&task, 2))
+				require.NoError(t, AdjustCodingPlanWindowUsage("second", 2))
+				require.NoError(t, task.RefundFunding(t.Context()))
+				assertCodingPlanGateUsage(t, sub.Id, 3, 3, 1)
+				require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+			})
+		})
+	}
+}
+
+func TestCodingPlanGateUncertainMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			sub.CodingTeamSeats, sub.CodingConcurrencyLimit = 1, 1
+			require.NoError(t, db.Save(&sub).Error)
+			seat, req := codingGateSeat(t, sub, "uncertain", 1)
+			require.NoError(t, db.Model(&CodingPlanSeat{}).Where("id = ?", seat.Id).Updates(map[string]any{"budget_mode": CodingSeatBudgetEnforced, "budget_quota": 12}).Error)
+			other := sub
+			other.Id = 0
+			require.NoError(t, db.Create(&other).Error)
+			var total int64
+			for _, actual := range []int64{0, 2, 5, 9} {
+				req.RequestId = "manual-" + strconv.FormatInt(actual, 10)
+				_, err := PreConsumeCodingPlanSubscription(req)
+				require.NoError(t, err)
+				page, err := ListCodingPlanUncertainReservations(sub.Id, 0, 1)
+				require.NoError(t, err)
+				require.Empty(t, page.Items)
+				require.NoError(t, BeginCodingPlanExecution(req.RequestId))
+				require.NoError(t, db.Model(&CodingPlanReservation{}).Where("request_id = ?", req.RequestId).UpdateColumn("updated_at", common.GetTimestamp()-10000).Error)
+				n, err := SweepStaleCodingPlanReservations(0, 10)
+				require.NoError(t, err)
+				require.Zero(t, n)
+				page, err = ListCodingPlanUncertainReservations(sub.Id, 0, 1)
+				require.NoError(t, err)
+				require.Len(t, page.Items, 1)
+				row := page.Items[0]
+				assert.Equal(t, req.RequestId, row.RequestId)
+				assert.Equal(t, req.TokenId, row.TokenId)
+				assert.Equal(t, codingExecutionUncertain, row.ExecutionState)
+				assert.Equal(t, seat.Id, row.SeatId)
+				for _, arg := range [][2]int{{sub.Id, row.Id}, {other.Id, 0}} {
+					page, err = ListCodingPlanUncertainReservations(arg[0], arg[1], 1)
+					require.NoError(t, err)
+					assert.Empty(t, page.Items)
+				}
+				resolve := func(sid, revision int) (CodingUncertainSettlement, error) {
+					return CodingPlanAudit(nil).ResolveUncertainCodingPlanReservation(sid, req.RequestId, actual, revision, "verified", "provider receipt")
+				}
+				_, err = resolve(other.Id, row.Revision)
+				require.ErrorIs(t, err, ErrCodingUncertainConflict)
+				_, err = resolve(sub.Id, row.Revision-1)
+				require.ErrorIs(t, err, ErrCodingUncertainConflict)
+				if actual == 0 {
+					for _, flag := range []bool{true, false} {
+						require.NoError(t, db.Model(&CodingPlanReservation{}).Where("id = ?", row.Id).UpdateColumn("settlement_pending", flag).Error)
+						if flag {
+							_, err = resolve(sub.Id, row.Revision)
+							require.ErrorIs(t, err, ErrCodingUncertainConflict)
+						}
+					}
+					const hook = "fail_manual_audit"
+					require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+						if _, ok := tx.Statement.Dest.(*AuditOutbox); ok {
+							tx.AddError(errors.New("audit unavailable"))
+						}
+					}))
+					_, err = resolve(sub.Id, row.Revision)
+					require.NoError(t, db.Callback().Create().Remove(hook))
+					require.ErrorContains(t, err, "audit unavailable")
+					assertCodingPlanGateUsage(t, sub.Id, 5, 5, 1)
+					require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
+				}
+				res, err := resolve(sub.Id, row.Revision)
+				require.NoError(t, err)
+				assert.Equal(t, row.Revision+1, res.Revision)
+				assert.Equal(t, actual-5, res.Delta)
+				_, err = resolve(sub.Id, row.Revision)
+				require.ErrorIs(t, err, ErrCodingUncertainConflict)
+				require.NoError(t, SettleCodingPlanReservation(req.RequestId, 55))
+				var final CodingPlanReservation
+				require.NoError(t, db.First(&final, row.Id).Error)
+				assert.Equal(t, actual, final.SettledQuota)
+				assert.Equal(t, CodingReservationStatusSettled, final.Status)
+				assert.Empty(t, final.ExecutionState)
+				assert.Positive(t, final.SettledAt)
+				total += actual
+				report, err := BuildCodingPlanLedgerReport(sub.Id)
+				require.NoError(t, err)
+				require.True(t, report.Ok, report.Issues)
+				assert.Equal(t, total, report.AmountUsed)
+				assert.Equal(t, total, report.Seats[0].ProjectionSettled)
+				assert.Zero(t, report.Seats[0].ProjectionReserved)
+				assertCodingPlanGateUsage(t, sub.Id, total, total, 0)
+			}
+
+			other.CodingTeamSeats, other.CodingConcurrencyLimit = 0, 4
+			require.NoError(t, db.Save(&other).Error)
+			for _, id := range []string{"race", "linked", "heartbeat"} {
+				_, err := PreConsumeCodingPlanSubscription(admissionRequest(other, id, 5))
+				require.NoError(t, err)
+				require.NoError(t, db.Model(&CodingPlanReservation{}).Where("request_id = ?", id).UpdateColumn("execution_state", codingExecutionUncertain).Error)
+			}
+			page, err := ListCodingPlanUncertainReservations(other.Id, 0, 2)
+			require.NoError(t, err)
+			require.Len(t, page.Items, 2)
+			assert.Equal(t, page.Items[1].Id, page.NextCursor)
+			seedCodingPlanRefundTask(t, other, "linked", 5)
+			require.NoError(t, TouchCodingPlanReservation("heartbeat"))
+			for _, id := range []string{"linked", "heartbeat"} {
+				_, err := CodingPlanAudit(nil).ResolveUncertainCodingPlanReservation(other.Id, id, 0, 1, "verified", "receipt")
+				assert.ErrorIs(t, err, ErrCodingUncertainConflict)
+			}
+			manual, late := make(chan error, 1), make(chan error, 1)
+			start := make(chan struct{})
+			go func() {
+				<-start
+				_, err := CodingPlanAudit(nil).ResolveUncertainCodingPlanReservation(other.Id, "race", 2, 1, "verified", "receipt")
+				manual <- err
+			}()
+			go func() { <-start; late <- SettleCodingPlanReservation("race", 3) }()
+			close(start)
+			err = <-manual
+			require.NoError(t, <-late)
+			want := int64(2)
+			if err != nil {
+				require.ErrorIs(t, err, ErrCodingUncertainConflict)
+				want = 8
+			}
+			report, err := BuildCodingPlanLedgerReport(other.Id)
+			require.NoError(t, err)
+			require.True(t, report.Ok, report.Issues)
+			assert.Equal(t, want+10, report.AmountUsed)
+			assert.EqualValues(t, 4, report.EventCount)
+			assertCodingPlanGateUsage(t, other.Id, want+10, want+10, 2)
+		})
+	}
+}

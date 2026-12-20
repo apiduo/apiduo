@@ -209,7 +209,11 @@ func flushTaskBillingLogs(ctx context.Context, query *gorm.DB, limit int) error 
 			continue
 		}
 		var payload taskBillingPayload
-		delivery, cancel := context.WithDeadline(ctx, start.Add(5*time.Second))
+		deadline := start.Add(5 * time.Second)
+		if end, ok := ctx.Deadline(); ok && end.Before(deadline.Add(200*time.Millisecond)) {
+			deadline = end.Add(-200 * time.Millisecond) // Leave time to relinquish the claim on timeout.
+		}
+		delivery, cancel := context.WithDeadline(ctx, deadline)
 		err := payload.deliver(delivery, &row)
 		cancel()
 		updates := map[string]any{"claim_until": 0, "last_error": "", "next_retry_at": 0}
@@ -243,7 +247,7 @@ func (task *Task) DeliverBillingLogs(delta int) {
 	if task.ID <= 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	query := DB.Where("task_id = ?", task.ID)
 	if delta != 0 {

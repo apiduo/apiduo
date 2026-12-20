@@ -172,3 +172,56 @@ func AdminGetCodingPlanLedgerReconcile(c *gin.Context) {
 	}
 	common.ApiSuccess(c, report)
 }
+
+func AdminListCodingPlanUncertain(c *gin.Context) {
+	id := codingPlanSubscriptionID(c)
+	if id == 0 {
+		return
+	}
+	cursor, err := strconv.Atoi(c.DefaultQuery("cursor", "0"))
+	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil || limitErr != nil || cursor < 0 || limit < 1 || limit > 100 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	page, err := model.ListCodingPlanUncertainReservations(id, cursor, limit)
+	if err != nil {
+		codingPlanTokenError(c, err)
+		return
+	}
+	common.ApiSuccess(c, page)
+}
+
+func AdminResolveCodingPlanUncertain(c *gin.Context) {
+	id := codingPlanSubscriptionID(c)
+	if id == 0 {
+		return
+	}
+	var req struct {
+		Actual   common.RawMessage `json:"actual_quota"`
+		Expected common.RawMessage `json:"expected_revision"`
+		Reason   string            `json:"reason"`
+		Evidence string            `json:"evidence"`
+	}
+	if err := common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 16384), &req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	actual, err := strconv.ParseInt(string(req.Actual), 10, 64)
+	expected, revisionErr := strconv.Atoi(string(req.Expected))
+	if err != nil || revisionErr != nil || actual < 0 || actual > common.MaxQuota || expected < 0 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	result, err := codingPlanAudit(c, "").ResolveUncertainCodingPlanReservation(id, c.Param("requestId"), actual, expected, req.Reason, req.Evidence)
+	if errors.Is(err, model.ErrCodingUncertainConflict) {
+		common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage(model.ErrCodingUncertainConflict.Error()), gin.H{"code": "coding_uncertain_conflict"})
+		return
+	}
+	if err != nil {
+		codingPlanTokenError(c, err)
+		return
+	}
+	finishCodingPlanAudit(c)
+	common.ApiSuccess(c, result)
+}

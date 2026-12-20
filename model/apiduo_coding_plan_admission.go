@@ -1080,6 +1080,7 @@ func pendingCodingWindowCredit(db *gorm.DB, sid int) (bool, error) {
 }
 
 var (
+	errCodingIntentPending   = errors.New("Coding Plan positive settlement pending")
 	errCodingGateSyncPending = errors.New("Coding Plan window sync pending")
 	errCodingGateLostWindow  = errors.New("Coding Plan window lost")
 )
@@ -1087,6 +1088,7 @@ var (
 type codingGateAdmissionState struct {
 	Epoch                  string
 	Now                    int64
+	Increasing             bool
 	Pending                int
 	Legacy                 bool
 	Reserved, SeatReserved int64
@@ -1104,8 +1106,16 @@ func (sub *UserSubscription) admissionState(tx *gorm.DB, lease codingPlanAdmissi
 	}
 	pending := pendingCodingWindowEvents(tx, sub.Id).Select("CASE WHEN "+codingGateKindColumn()+" IN ? THEN 1 ELSE 2 END", []string{gateSyncWindow, gateReleaseAll}).Limit(1)
 	reserved := tx.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND status = ?", sub.Id, CodingReservationStatusReserved)
-	fields := "epoch, " + clock + " AS now, COALESCE((?),0) AS pending, (?) AS reserved"
-	args := []any{pending, reserved.Session(&gorm.Session{}).Select("COUNT(*)")}
+	// A consistent read after the subscription lock sees either the intent or its committed window event.
+	increases := tx.Model(&CodingPlanReservation{}).Select("1")
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		increases = increases.Table(tx.NamingStrategy.TableName("CodingPlanReservation") + " INDEXED BY idx_cpr_pending_id")
+	}
+	increases = increases.Where("settlement_pending = ? AND user_subscription_id = ? AND settled_at = 0", true, sub.Id).
+		Where("(status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota)", CodingReservationStatusReserved, CodingReservationStatusRefunded)
+	tasks := tx.Model(&Task{}).Select("1").Where("billing_pending_subscription_id = ? AND billing_settle_pending = ? AND billing_pending_target > quota", sub.Id, true)
+	fields := "epoch, " + clock + " AS now, COALESCE((?),0) AS pending, (?) AS reserved, (EXISTS (?) OR EXISTS (?)) AS increasing"
+	args := []any{pending, reserved.Session(&gorm.Session{}).Select("COUNT(*)"), increases, tasks}
 	if lease.seatLimit > 0 {
 		fields += ", (?) AS seat_reserved"
 		args = append(args, reserved.Where("seat_id = ?", lease.seatID).Select("COUNT(*)"))
@@ -1122,6 +1132,9 @@ func (sub *UserSubscription) admissionState(tx *gorm.DB, lease codingPlanAdmissi
 	}
 	if sub.CodingWindowRev == 0 && state.Reserved > 0 {
 		state.Legacy = true
+	}
+	if state.Increasing {
+		return state, errCodingIntentPending
 	}
 	if state.Pending == 2 {
 		return state, errCodingGateRebuilding
@@ -1336,8 +1349,11 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 
 	// 补偿认领和重建都在事务外进行，重试必须重新获取行锁并复核所有条件。
 	var reset, rebuild bool
-	for attempt := 0; attempt < 8; attempt++ {
+	for attempt := 0; ; attempt++ {
 		result, _, err := preConsumeCodingPlanSubscriptionTx(req)
+		if attempt >= 10 && (errors.Is(err, errCodingIntentPending) || errors.Is(err, errCodingGateSyncPending)) {
+			return nil, errCodingGateRebuilding
+		}
 		switch {
 		case errors.Is(err, errCodingResetPending):
 			if reset || common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() != 1 {
@@ -1347,6 +1363,8 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 				return nil, errCodingGateRebuilding
 			}
 			reset = true
+		case errors.Is(err, errCodingIntentPending):
+			time.Sleep(time.Millisecond << min(attempt, 4))
 		case errors.Is(err, errCodingGateSyncPending):
 			if attempt > 0 {
 				time.Sleep(time.Millisecond << min(attempt-1, 4))
@@ -1363,7 +1381,6 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 			return result, err
 		}
 	}
-	return nil, errCodingGateRebuilding
 }
 
 var errCodingResetPending = errors.New("Coding Plan reset pending")
@@ -1754,7 +1771,11 @@ func TouchCodingPlanReservation(requestId string) error {
 	}
 	return DB.Model(&CodingPlanReservation{}).
 		Where("request_id = ? AND status = ?", requestId, CodingReservationStatusReserved).
-		Update("updated_at", GetDBTimestamp()).Error
+		Updates(map[string]any{
+			"updated_at": GetDBTimestamp(),
+			// A resumed heartbeat invalidates a previously observed manual settlement.
+			"execution_state": gorm.Expr("CASE WHEN execution_state = ? THEN ? ELSE execution_state END", codingExecutionUncertain, codingExecutionStarted),
+		}).Error
 }
 
 // The first durable intent freezes the reservation amount until settlement commits.
@@ -1766,26 +1787,39 @@ func codingReservationAwaitingIntent(tx *gorm.DB, requestID string) *gorm.DB {
 
 var ErrCodingPlanSettlementIntent = errors.New("Coding Plan settlement intent was not confirmed")
 
+// The first transaction must survive a crash before posting the charge.
+func publishCodingSettlementIntent(requestId string, delta int64) (int, error) {
+	var sid int
+	publish := func(tx *gorm.DB) error {
+		var locked UserSubscription
+		ref := tx.Model(&CodingPlanReservation{}).Select("user_subscription_id").Where("request_id = ?", requestId)
+		if err := lockForUpdate(tx).Select("id").Where("id = (?)", ref).Take(&locked).Error; err != nil {
+			return err
+		}
+		sid = locked.Id
+		return codingReservationAwaitingIntent(tx, requestId).Where("user_subscription_id = ?", sid).
+			Updates(map[string]any{"settlement_pending": true, "settlement_delta": delta}).Error
+	}
+	if err := DB.Transaction(publish); err != nil {
+		if markErr := DB.Transaction(publish); markErr != nil {
+			common.SysError(common.LogText("CRITICAL Coding Plan settlement intent unconfirmed request=%q delta=%d: %s", requestId, delta, markErr.Error()))
+			return 0, errors.Join(ErrCodingPlanSettlementIntent, err, markErr)
+		}
+		return 0, err
+	}
+	return sid, nil
+}
+
 // SettleCodingPlanReservation commits the net charge once. A late settlement keeps the refund history.
 func SettleCodingPlanReservation(requestId string, delta int64) error {
-	// Commit the intent first so a process exit during the funds transaction is recoverable.
-	intent := map[string]any{"settlement_pending": true, "settlement_delta": delta}
-	if err := codingReservationAwaitingIntent(DB, requestId).Updates(intent).Error; err != nil {
-		if markErr := codingReservationAwaitingIntent(DB, requestId).Updates(intent).Error; markErr != nil {
-			common.SysError(common.LogText("CRITICAL Coding Plan settlement intent unconfirmed request=%q delta=%d: %s", requestId, delta, markErr.Error()))
-			return errors.Join(ErrCodingPlanSettlementIntent, err, markErr)
-		}
+	sid, err := publishCodingSettlementIntent(requestId, delta)
+	if err != nil {
 		return err
 	}
 	var sub UserSubscription
 	var events codingGateEvents
-	// MySQL REPEATABLE READ 的首个快照读必须在订阅行锁之后。
-	var ref CodingPlanReservation
-	if err := DB.Select("user_subscription_id").Where("request_id = ?", requestId).First(&ref).Error; err != nil {
-		return err
-	}
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).First(&sub, ref.UserSubscriptionId).Error; err != nil {
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).First(&sub, sid).Error; err != nil {
 			return err
 		}
 		var r CodingPlanReservation
@@ -1801,48 +1835,53 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 		if !r.SettlementPending || r.SettlementDelta != delta {
 			return errors.New("Coding Plan settlement intent changed")
 		}
-		r.SettlementPending, r.SettlementDelta = false, 0
-		r.ExecutionState = ""
-		if delta > 0 && r.ReservedQuota > math.MaxInt64-delta {
-			return errors.New("Coding Plan quota overflow")
-		}
-		r.SettledQuota = max(r.ReservedQuota+delta, 0)
-		r.SettledAt = common.GetTimestamp()
-		r.Revision++
-		kind := "settle"
-		switch r.Status {
-		case CodingReservationStatusRefunded:
-			// 迟到结算只补月额度与账本，保持 refunded，不重新入窗。
-			kind = "late_settle"
-		case CodingReservationStatusReserved:
-			r.Status = CodingReservationStatusSettled
-		default:
-			return errors.New("invalid Coding Plan reservation status")
-		}
-		if err := tx.Save(&r).Error; err != nil {
-			return err
-		}
-		e := codingEvent(&sub, &r, kind, "")
-		if kind == "settle" {
-			e.ReservedDelta = -r.ReservedQuota
-		}
-		e.SettledDelta = r.SettledQuota
-		if err := postCodingUsageWithProjection(tx, &sub, e, nil, true); err != nil {
-			return err
-		}
-		if kind == "late_settle" {
-			return events.advance(tx, &sub, &r)
-		}
-		if delta != 0 {
-			return events.syncWindow(tx, &sub, &r, gateReleaseAll, "")
-		}
-		return events.enqueue(tx, CodingPlanGateCompensation{EventKey: "settle_release:" + requestId, UserSubscriptionId: sub.Id, RequestId: requestId, SeatId: r.SeatId, Kind: gateReleaseConcurrency, WindowRev: sub.CodingWindowRev})
+		return settleLockedCodingReservation(tx, &sub, &r, delta, &events)
 	})
 	if err != nil {
 		return err
 	}
 	events.apply()
 	return nil
+}
+
+func settleLockedCodingReservation(tx *gorm.DB, sub *UserSubscription, r *CodingPlanReservation, delta int64, events *codingGateEvents) error {
+	requestId := r.RequestId
+	r.SettlementPending, r.SettlementDelta = false, 0
+	r.ExecutionState = ""
+	if delta > 0 && r.ReservedQuota > math.MaxInt64-delta {
+		return errors.New("Coding Plan quota overflow")
+	}
+	r.SettledQuota = max(r.ReservedQuota+delta, 0)
+	r.SettledAt = common.GetTimestamp()
+	r.Revision++
+	kind := "settle"
+	switch r.Status {
+	case CodingReservationStatusRefunded:
+		// 迟到结算只补月额度与账本，保持 refunded，不重新入窗。
+		kind = "late_settle"
+	case CodingReservationStatusReserved:
+		r.Status = CodingReservationStatusSettled
+	default:
+		return errors.New("invalid Coding Plan reservation status")
+	}
+	if err := tx.Save(r).Error; err != nil {
+		return err
+	}
+	e := codingEvent(sub, r, kind, "")
+	if kind == "settle" {
+		e.ReservedDelta = -r.ReservedQuota
+	}
+	e.SettledDelta = r.SettledQuota
+	if err := postCodingUsageWithProjection(tx, sub, e, nil, true); err != nil {
+		return err
+	}
+	if kind == "late_settle" {
+		return events.advance(tx, sub, r)
+	}
+	if delta != 0 {
+		return events.syncWindow(tx, sub, r, gateReleaseAll, "")
+	}
+	return events.enqueue(tx, CodingPlanGateCompensation{EventKey: "settle_release:" + requestId, UserSubscriptionId: sub.Id, RequestId: requestId, SeatId: r.SeatId, Kind: gateReleaseConcurrency, WindowRev: sub.CodingWindowRev})
 }
 
 var lastCodingSettlementID atomic.Int64
@@ -1906,23 +1945,27 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 	if delta > 0 && (codingPlanGateRedisReady() != nil || common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() != 1) {
 		return errCodingGateRebuilding
 	}
-	err := adjustCodingPlanReservation(&prev, delta)
-	if errors.Is(err, errCodingGateSyncPending) {
-		if syncPendingCodingWindows(prev.UserSubscriptionId) != nil {
-			return errCodingGateRebuilding
+	rebuild := false
+	for attempt := 0; ; attempt++ {
+		err := adjustCodingPlanReservation(&prev, delta)
+		switch {
+		case errors.Is(err, errCodingIntentPending), errors.Is(err, errCodingGateSyncPending):
+			if attempt >= 10 {
+				return errCodingGateRebuilding
+			}
+			time.Sleep(time.Millisecond << min(attempt, 4))
+			if errors.Is(err, errCodingGateSyncPending) && syncPendingCodingWindows(prev.UserSubscriptionId) != nil {
+				return errCodingGateRebuilding
+			}
+		case codingPlanWindowRecoveryRequired(err):
+			if rebuild || RebuildCodingPlanGateState(prev.UserSubscriptionId) != nil {
+				return errCodingGateRebuilding
+			}
+			rebuild = true
+		default:
+			return err
 		}
-		err = adjustCodingPlanReservation(&prev, delta)
 	}
-	if codingPlanWindowRecoveryRequired(err) {
-		if rebuildErr := RebuildCodingPlanGateState(prev.UserSubscriptionId); rebuildErr != nil {
-			return errCodingGateRebuilding
-		}
-		err = adjustCodingPlanReservation(&prev, delta)
-	}
-	if codingPlanWindowRecoveryRequired(err) || errors.Is(err, errCodingGateSyncPending) {
-		return errCodingGateRebuilding
-	}
-	return err
 }
 
 func adjustCodingPlanReservation(prev *CodingPlanReservation, delta int64) error {
@@ -1953,6 +1996,14 @@ func adjustCodingPlanReservation(prev *CodingPlanReservation, delta int64) error
 		if delta > 0 && (locked.CodingGateRecovery || locked.CodingResetPending) {
 			return errCodingGateRebuilding
 		}
+		var state codingGateAdmissionState
+		if delta > 0 {
+			var err error
+			state, err = locked.admissionState(tx, codingPlanAdmissionLease{})
+			if err != nil {
+				return err
+			}
+		}
 		var usage *CodingPlanSeatUsage
 		if delta > 0 && r.SeatId > 0 {
 			seat, err := lockCodingSeat(tx, locked.Id, r.SeatId)
@@ -1974,7 +2025,7 @@ func adjustCodingPlanReservation(prev *CodingPlanReservation, delta int64) error
 			}
 			// 同一请求可多次补差，每次使用不同信用，防止迟到的释放吞掉下一次预占。
 			member := codingGateMember(common.GetUUID())
-			added, err := reserveCodingWindowCredit(tx, &locked, member, delta, r.ReservedAt, r.ReservedQuota > 0)
+			added, err := state.reserveCredit(tx, &locked, member, delta, r.ReservedAt, r.ReservedQuota > 0, "")
 			if errors.Is(err, errCodingGateLostWindow) {
 				queued = true
 				return tx.Model(&locked).UpdateColumn("coding_gate_recovery", true).Error
@@ -2171,7 +2222,7 @@ func (cursor *CodingPlanSweepCursor) Sweep(ctx context.Context, olderThanSeconds
 			stats.OldestAge = max(stats.OldestAge, now-r.UpdatedAt)
 			cursor.UpdatedAt, cursor.ID = r.UpdatedAt, r.Id
 			if r.ExecutionState != codingExecutionAdmitted {
-				result := stale.Where("id = ? AND execution_state = ?", r.Id, r.ExecutionState).Update("execution_state", codingExecutionUncertain)
+				result := stale.Where("id = ? AND execution_state = ?", r.Id, r.ExecutionState).Updates(map[string]any{"execution_state": codingExecutionUncertain, "revision": gorm.Expr("revision + 1")})
 				if result.Error != nil {
 					stats.Failed++
 					common.SysError(common.LogText("CRITICAL Coding Plan uncertain settlement marker failed request=%q: %s", r.RequestId, result.Error.Error()))

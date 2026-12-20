@@ -510,6 +510,7 @@ var codingPlanSQLiteTableColumns = []struct {
 	{
 		table: "tasks",
 		columns: []codingPlanSQLiteColumn{
+			{"billing_pending_subscription_id", "`billing_pending_subscription_id` integer NOT NULL DEFAULT 0"},
 			{"coding_request_id", "`coding_request_id` varchar(128)"},
 		},
 	},
@@ -596,6 +597,31 @@ func EnsureCodingPlanSchema() error {
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		if err := ensureCodingPlanSQLiteColumns(); err != nil {
 			return err
+		}
+	}
+	if m.HasTable(&Task{}) {
+		// Drain old writers before upgrading. Read only the pending queue, including legacy NULL coding_request_id.
+		var after int64
+		for {
+			var rows []Task
+			if err := DB.Select("id", "quota", "billing_settle_pending", "billing_pending_target", "private_data", "billing_settle_revision").
+				Where("billing_settle_pending = ? AND id > ? AND billing_pending_target > quota AND billing_pending_subscription_id = 0", true, after).
+				Order("id").Limit(200).Find(&rows).Error; err != nil {
+				return err
+			}
+			for i := range rows {
+				task := &rows[i]
+				after = task.ID
+				if sid := task.pendingSubscription(task.BillingPendingTarget); sid > 0 {
+					if err := DB.Model(task).Where("billing_settle_pending = ? AND billing_settle_revision = ?", true, task.BillingSettleRevision).
+						UpdateColumn("billing_pending_subscription_id", sid).Error; err != nil {
+						return err
+					}
+				}
+			}
+			if len(rows) < 200 {
+				break
+			}
 		}
 	}
 	if !m.HasTable(&UserSubscription{}) {
