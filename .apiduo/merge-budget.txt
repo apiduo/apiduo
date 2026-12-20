@@ -844,3 +844,12 @@ files	387
 blocks	1522
 added	19592
 deleted	6893
+
+# 2026-12-20 补记 1cc6b6e9d 漏计的合并面：model/subscription.go 两处
+# APIDUO:coding-plan-team-guard 块与 web/src/hooks/use-sidebar-data.ts 恢复的
+# APIDUO:announcement-entry 块（已抵扣同期移除的文案/回填/测试行），相对上一条
+# +0 files / +2 blocks / +10 added / +0 deleted；实测合计 387/1524/19602/6893。
+files	387
+blocks	1524
+added	19602
+deleted	6893
