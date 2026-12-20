@@ -52,11 +52,15 @@ func runCodingPlanMaintenance(ticks int) {
 	if err := model.FlushCodingPlanGateCompensations(codingPlanGateCompensationBatch); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate compensation failed: %s", err.Error()))
 	}
-	if _, err := model.ReconcileCodingPlanGateState(codingPlanGateReconcileBatch); err != nil {
-		common.SysLog(common.LogText("Coding Plan gate reconciliation failed: %s", err.Error()))
-	}
 	if err := RetryPendingTaskSettlements(codingPlanTaskSettlementBatch); err != nil {
 		common.SysLog(common.LogText("Task settlement retry failed: %s", err.Error()))
+	}
+	stats, err := model.ReconcileCodingPlanGateStateWithStats(codingPlanGateReconcileBatch)
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan gate reconciliation failed: %s", err.Error()))
+	}
+	if stats.Rebuilds > 0 || err != nil || (ticks%20 == 0 && (stats.CheckedCandidates > 0 || stats.TimedOut)) {
+		common.SysLog(common.LogText("Coding Plan gate reconciliation: candidates=%d rows=%d rechecked=%d batches=%d commands=%d peak_pipeline=%d pruned=%d busy=%d failures=%d rebuilt=%d reasons=%v timed_out=%t duration=%s", stats.CheckedCandidates, stats.RowsChecked, stats.RecheckedRows, stats.Batches, stats.Commands, stats.MaxPipelineCommands, stats.Pruned, stats.Busy, stats.Failures, stats.Rebuilds, stats.RebuildReasons, stats.TimedOut, stats.Duration))
 	}
 	pruneCodingPlanGateCompensations()
 	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {

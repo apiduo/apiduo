@@ -102,7 +102,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		}
 		if dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
-				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{},
+				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateCheck{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 				&model.CodingPlanSeat{},
 				&model.SubscriptionPreConsumeRecord{},
@@ -128,7 +128,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.SubscriptionPreConsumeRecord{},
-		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{},
+		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateCheck{},
 		&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 		&model.CodingPlanSeat{},
 	))
@@ -1444,7 +1444,25 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 				assert.EqualValues(t, model.TaskStatusSuccess, stored.Status)
 			}
 			if tc.mode == "poll" {
+				const hook = "coding_gate_check_after_settlement"
+				checked := false
+				require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+					if _, ok := tx.Statement.Dest.(*model.CodingPlanGateCheck); !ok || checked {
+						return
+					}
+					checked = true
+					var recovered model.CodingPlanReservation
+					require.NoError(t, db.First(&recovered, r.Id).Error)
+					assert.False(t, recovered.SettlementPending)
+					assert.EqualValues(t, tc.final, recovered.SettledQuota)
+					var completed model.Task
+					require.NoError(t, db.First(&completed, task.ID).Error)
+					assert.False(t, completed.BillingSettlePending)
+					assert.Equal(t, tc.final, completed.Quota)
+				}))
 				runCodingPlanMaintenance(1)
+				require.NoError(t, db.Callback().Query().Remove(hook))
+				require.True(t, checked)
 				checkCodingSettlement(t, task, tc.final, 3)
 				var submission model.CodingPlanUsageEvent
 				require.NoError(t, db.Where("event_type = ?", "settle").First(&submission).Error)

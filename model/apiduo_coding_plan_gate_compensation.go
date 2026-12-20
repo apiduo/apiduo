@@ -168,7 +168,7 @@ func (event *CodingPlanGateCompensation) apply() error {
 		default:
 			return nil
 		}
-		return codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000).Err()
+		return codingGateCompensationResult(codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000).Text())
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}

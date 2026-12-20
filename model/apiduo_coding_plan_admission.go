@@ -28,6 +28,9 @@ import (
 const (
 	codingPlanConcurrencyLeaseMillis int64 = 15 * 60 * 1000
 	codingPlanWindowPruneBatchLimit        = 500
+	codingPlanWindowResidueScanLimit       = 500
+	codingPlanWindowCounterLimit           = 2000
+	codingGatePruneBatch                   = 1000
 )
 
 // CodingPlanGateError 是准入闸门的业务错误：Code 取 pkg/apiduo/codingplan 的稳定错误码，
@@ -159,7 +162,11 @@ return 'OK'
 
 // used includes unpruned members. Only successful reservations extend the window lifetime.
 // Legacy hashes without expiry get a short-lived counter that can be reconstructed.
-const codingWindowCounters = `
+var codingWindowLimits = fmt.Sprintf(`
+local counterLimit, residueLimit, pruneLimit, maintenanceLimit = %d, %d, %d, %d
+`, codingPlanWindowCounterLimit, codingPlanWindowResidueScanLimit, codingPlanWindowPruneBatchLimit, codingGatePruneBatch)
+
+var codingWindowCounters = codingWindowLimits + `
 local function windowTTL(zsetKey, hashKey)
   local ttl = redis.call('PTTL', hashKey)
   if ttl < 0 then
@@ -174,28 +181,41 @@ local function storeUsed(zsetKey, hashKey, usedKey, value)
   if ttl < 0 then ttl = 60000 end
   redis.call('SET', usedKey, math.max(0, value), 'PX', math.max(1, ttl))
 end
-local function loadUsed(zsetKey, hashKey, usedKey)
-  local ttl = windowTTL(zsetKey, hashKey)
+local function loadUsed(hashKey, usedKey)
   local raw = redis.call('GET', usedKey)
-  if ttl == -2 then
-    if raw then redis.call('DEL', usedKey) end
-    return 0
-  end
-  if raw then
-    local remaining = redis.call('PTTL', usedKey)
-    if ttl < 0 and remaining < 0 then ttl = 60000 end
-    if ttl >= 0 and remaining ~= ttl then
-      redis.call('PEXPIRE', usedKey, math.max(1, ttl))
-    end
-    return tonumber(raw)
-  end
+  if raw then return tonumber(raw), true end
+  if redis.call('HLEN', hashKey) > counterLimit then return nil end
   local all = redis.call('HGETALL', hashKey)
   local total = 0
   for i = 2, #all, 2 do
     total = total + math.max(0, tonumber(all[i]) or 0)
   end
-  storeUsed(zsetKey, hashKey, usedKey, total)
-  return total
+  return total, false
+end
+local function syncUsed(zsetKey, hashKey, usedKey, value, exists)
+  local ttl = windowTTL(zsetKey, hashKey)
+  if ttl == -2 then
+    if exists then redis.call('DEL', usedKey) end
+    return 0
+  end
+  if not exists then
+    storeUsed(zsetKey, hashKey, usedKey, value)
+  else
+    local remaining = redis.call('PTTL', usedKey)
+    if ttl < 0 and remaining < 0 then ttl = 60000 end
+    if ttl >= 0 and remaining ~= ttl then
+      redis.call('PEXPIRE', usedKey, math.max(1, ttl))
+    end
+  end
+  return value
+end
+local function loadCounters(backlog)
+  local short, hasShort = loadUsed(KEYS[2], KEYS[5])
+  local long, hasLong = loadUsed(KEYS[4], KEYS[6])
+  if not short or not long then return nil, nil, 'COUNTER_MISSING' end
+  if backlog then return nil, nil, 'RESIDUE_BACKLOG' end
+  return syncUsed(KEYS[1], KEYS[2], KEYS[5], short, hasShort),
+         syncUsed(KEYS[3], KEYS[4], KEYS[6], long, hasLong)
 end
 `
 
@@ -216,11 +236,14 @@ local function pruneAndSubtract(zsetKey, hashKey, usedKey, windowMs, used, now, 
     used = 0
   end
   if #expired > 0 then storeUsed(zsetKey, hashKey, usedKey, used) end
-  return used
+  return used, #expired
 end
-local function expiredResidue(zsetKey, hashKey, windowMs, now)
-  local cutoff = now - windowMs
-  local rest = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff)
+`
+
+const codingWindowResidue = `
+local function expiredResidue(zsetKey, hashKey, cutoff, offset)
+  local rest = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff, 'LIMIT', offset, residueLimit + 1)
+  if #rest > residueLimit then return -1 end
   local total = 0
   for _, member in ipairs(rest) do
     local value = tonumber(redis.call('HGET', hashKey, member))
@@ -232,25 +255,46 @@ local function expiredResidue(zsetKey, hashKey, windowMs, now)
 end
 `
 
-// codingPlanReserveWindowsScript 原子检查并预占短窗 / 长窗两个滚动窗口。
-//
-// KEYS: short zset, short hash(requestId→quota), long zset, long hash
-// ARGV: requestId, amount, shortWindowMs, longWindowMs, limitShort, limitLong, pruneBatch
-// 返回: OK / DUPLICATE_REQUEST / WINDOW_5H_EXCEEDED / WINDOW_WEEK_EXCEEDED / INVALID_AMOUNT
-var codingPlanReserveWindowsScript = redis.NewScript(codingWindowCounters + codingWindowPrune + `
+// 写入前先检查双窗，积压或缺计数器分别返回 RESIDUE_BACKLOG / COUNTER_MISSING。
+var codingWindowAdmission = codingWindowCounters + codingWindowPrune + codingWindowResidue + `
+if KEYS[7] and redis.call('EXISTS', KEYS[7]) == 1 then return 'REBUILDING' end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local shortUsed = loadUsed(KEYS[1], KEYS[2], KEYS[5])
-local longUsed = loadUsed(KEYS[3], KEYS[4], KEYS[6])
+local shortWindowMs, longWindowMs = tonumber(ARGV[3]), tonumber(ARGV[4])
+local pruneBatch = math.max(1, math.min(pruneLimit, tonumber(ARGV[7]) or pruneLimit))
+local shortResidue = expiredResidue(KEYS[1], KEYS[2], now - shortWindowMs, pruneBatch)
+local longResidue = expiredResidue(KEYS[3], KEYS[4], now - longWindowMs, pruneBatch)
+local shortUsed, longUsed, problem = loadCounters(shortResidue < 0 or longResidue < 0)
+if problem then return problem end
+`
+
+var codingPlanPruneWindowsScript = redis.NewScript(codingWindowCounters + codingWindowPrune + `
+if KEYS[7] and redis.call('GET', KEYS[7]) ~= ARGV[4] then return redis.error_reply('gate hold expired') end
+local short, long, problem = loadCounters()
+if problem then return problem end
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local a, b = tonumber(ARGV[1]), tonumber(ARGV[2])
+local batch = math.max(1, math.min(maintenanceLimit, tonumber(ARGV[3])))
+local usedA, removedA = pruneAndSubtract(KEYS[1], KEYS[2], KEYS[5], a, short, now, batch)
+local usedB, removedB = pruneAndSubtract(KEYS[3], KEYS[4], KEYS[6], b, long, now, batch)
+return {now, removedA + removedB, usedA, usedB,
+  redis.call('ZCOUNT', KEYS[1], '-inf', now - a),
+  redis.call('ZCOUNT', KEYS[3], '-inf', now - b)}
+`)
+
+// codingPlanReserveWindowsScript 原子检查并预占短窗 / 长窗两个滚动窗口。
+//
+// KEYS: short zset, short hash, long zset, long hash, short used, long used, hold
+// ARGV: requestId, amount, shortWindowMs, longWindowMs, limitShort, limitLong, pruneBatch
+// 返回: OK / DUPLICATE_REQUEST / WINDOW_5H_EXCEEDED / WINDOW_WEEK_EXCEEDED / INVALID_AMOUNT
+var codingPlanReserveWindowsScript = redis.NewScript(codingWindowAdmission + `
 local amount = tonumber(ARGV[2])
 if amount == nil or amount <= 0 then
   return 'INVALID_AMOUNT'
 end
-local shortWindowMs = tonumber(ARGV[3])
-local longWindowMs = tonumber(ARGV[4])
 local ttlShort = shortWindowMs * 2
 local ttlLong = longWindowMs * 2
-local pruneBatch = tonumber(ARGV[7]) or 500
 local function refreshWindowTTL()
   redis.call('PEXPIRE', KEYS[1], ttlShort)
   redis.call('PEXPIRE', KEYS[2], ttlShort)
@@ -266,8 +310,8 @@ end
 
 local usedShort = pruneAndSubtract(KEYS[1], KEYS[2], KEYS[5], shortWindowMs, shortUsed, now, pruneBatch)
 local usedLong = pruneAndSubtract(KEYS[3], KEYS[4], KEYS[6], longWindowMs, longUsed, now, pruneBatch)
-local activeShort = usedShort - expiredResidue(KEYS[1], KEYS[2], shortWindowMs, now)
-local activeLong = usedLong - expiredResidue(KEYS[3], KEYS[4], longWindowMs, now)
+local activeShort = usedShort - shortResidue
+local activeLong = usedLong - longResidue
 if activeShort + amount > tonumber(ARGV[5]) then
   return 'WINDOW_5H_EXCEEDED'
 end
@@ -289,12 +333,13 @@ return 'OK'
 var codingPlanAdjustWindowsScript = redis.NewScript(codingWindowCounters + `
 local nextAmount = tonumber(ARGV[2])
 if redis.call('EXISTS', KEYS[7]) == 1 then return redis.error_reply('REBUILDING') end
+local shortUsed, longUsed, problem = loadCounters()
+if problem then return problem end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 local shortWindowMs = tonumber(ARGV[3])
 local longWindowMs = tonumber(ARGV[4])
-local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
-  local used = loadUsed(zsetKey, hashKey, usedKey)
+local function adjustWindow(zsetKey, hashKey, usedKey, windowMs, used)
   local score = redis.call('ZSCORE', zsetKey, ARGV[1])
   local current = redis.call('HGET', hashKey, ARGV[1])
   if not score or not current then
@@ -314,8 +359,8 @@ local function adjustWindow(zsetKey, hashKey, usedKey, windowMs)
   storeUsed(zsetKey, hashKey, usedKey, used)
   return not expired
 end
-local touchedShort = adjustWindow(KEYS[1], KEYS[2], KEYS[5], shortWindowMs)
-local touchedLong = adjustWindow(KEYS[3], KEYS[4], KEYS[6], longWindowMs)
+local touchedShort = adjustWindow(KEYS[1], KEYS[2], KEYS[5], shortWindowMs, shortUsed)
+local touchedLong = adjustWindow(KEYS[3], KEYS[4], KEYS[6], longWindowMs, longUsed)
 if not touchedShort and not touchedLong then
   return 'MISSING'
 end
@@ -330,20 +375,13 @@ return 'OK'
 // KEYS: short zset, short hash, long zset, long hash
 // ARGV: requestId, delta, shortWindowMs, longWindowMs, limitShort, limitLong
 // 返回: OK / MISSING / WINDOW_5H_EXCEEDED / WINDOW_WEEK_EXCEEDED / INVALID_DELTA
-var codingPlanAdjustWindowsCheckedScript = redis.NewScript(codingWindowCounters + codingWindowPrune + `
-local shortUsed = loadUsed(KEYS[1], KEYS[2], KEYS[5])
-local longUsed = loadUsed(KEYS[3], KEYS[4], KEYS[6])
+var codingPlanAdjustWindowsCheckedScript = redis.NewScript(codingWindowAdmission + `
 local delta = tonumber(ARGV[2])
 if delta == nil or delta <= 0 then
   return 'INVALID_DELTA'
 end
-local time = redis.call('TIME')
-local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local shortWindowMs = tonumber(ARGV[3])
-local longWindowMs = tonumber(ARGV[4])
 local limitShort = tonumber(ARGV[5])
 local limitLong = tonumber(ARGV[6])
-local pruneBatch = 500
 local shortScore = redis.call('ZSCORE', KEYS[1], ARGV[1])
 local longScore = redis.call('ZSCORE', KEYS[3], ARGV[1])
 local shortCurrent = redis.call('HGET', KEYS[2], ARGV[1])
@@ -355,8 +393,8 @@ if not shortActive and not longActive then
 end
 local usedShort = pruneAndSubtract(KEYS[1], KEYS[2], KEYS[5], shortWindowMs, shortUsed, now, pruneBatch)
 local usedLong = pruneAndSubtract(KEYS[3], KEYS[4], KEYS[6], longWindowMs, longUsed, now, pruneBatch)
-local activeShort = usedShort - expiredResidue(KEYS[1], KEYS[2], shortWindowMs, now)
-local activeLong = usedLong - expiredResidue(KEYS[3], KEYS[4], longWindowMs, now)
+local activeShort = usedShort - shortResidue
+local activeLong = usedLong - longResidue
 if shortActive and limitShort > 0 and activeShort + delta > limitShort then
   return 'WINDOW_5H_EXCEEDED'
 end
@@ -377,17 +415,18 @@ return 'OK'
 // codingPlanReleaseWindowsScript 释放该请求在两个窗口里的全部占用（退款路径）。
 var codingPlanReleaseWindowsScript = redis.NewScript(codingWindowCounters + `
 if redis.call('EXISTS', KEYS[7]) == 1 then return redis.error_reply('REBUILDING') end
-local function release(zsetKey, hashKey, usedKey)
+local shortUsed, longUsed, problem = loadCounters()
+if problem then return problem end
+local function release(zsetKey, hashKey, usedKey, used)
   local current = redis.call('HGET', hashKey, ARGV[1])
-  local used = loadUsed(zsetKey, hashKey, usedKey)
   redis.call('ZREM', zsetKey, ARGV[1])
   if current then
     redis.call('HDEL', hashKey, ARGV[1])
     storeUsed(zsetKey, hashKey, usedKey, used - (tonumber(current) or 0))
   end
 end
-release(KEYS[1], KEYS[2], KEYS[5])
-release(KEYS[3], KEYS[4], KEYS[6])
+release(KEYS[1], KEYS[2], KEYS[5], shortUsed)
+release(KEYS[3], KEYS[4], KEYS[6], longUsed)
 for i = 8, #KEYS do redis.call('ZREM', KEYS[i], ARGV[1]) end
 return 'OK'
 `)
@@ -452,7 +491,7 @@ type CodingPlanGateUsage struct {
 	LongWindowResetAt    int64
 }
 
-var codingPlanGateUsageScript = redis.NewScript(`
+var codingPlanGateUsageScript = redis.NewScript(codingWindowLimits + codingWindowResidue + `
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 -- 窗口 ZSET 的 score 是请求开始时间，活跃区间为 score > now - windowMs；
@@ -463,21 +502,16 @@ local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 local function activeSum(zsetKey, hashKey, usedKey, cutoff)
   local raw = redis.call('GET', usedKey)
   if raw then
-    local total = tonumber(raw) or 0
-    local expired = redis.call('ZRANGEBYSCORE', zsetKey, '-inf', cutoff)
-    for _, member in ipairs(expired) do
-      local value = tonumber(redis.call('HGET', hashKey, member))
-      if value and value > 0 then
-        total = total - value
-      end
-    end
-    if total < 0 then
-      total = 0
-    end
-    return total
+    local total = tonumber(raw)
+    if not total then return nil, 'COUNTER_MISSING' end
+    local residue = expiredResidue(zsetKey, hashKey, cutoff, 0)
+    if residue < 0 then return nil, 'RESIDUE_BACKLOG' end
+    return math.max(0, total - residue)
   end
-  -- 旧数据/无计数器：退回遍历活跃成员（与旧实现一致）
-  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf')
+  if redis.call('HLEN', hashKey) > counterLimit or redis.call('ZCARD', zsetKey) > counterLimit then
+    return nil, 'COUNTER_MISSING'
+  end
+  local members = redis.call('ZRANGEBYSCORE', zsetKey, cutoff + 1, '+inf', 'LIMIT', 0, counterLimit)
   local total = 0
   for _, member in ipairs(members) do
     local value = tonumber(redis.call('HGET', hashKey, member))
@@ -502,8 +536,10 @@ local function activeBounds(zsetKey, cutoff)
 end
 local shortCutoff = now - tonumber(ARGV[1])
 local longCutoff = now - tonumber(ARGV[2])
-local shortUsed = activeSum(KEYS[1], KEYS[2], KEYS[5], shortCutoff)
-local longUsed = activeSum(KEYS[3], KEYS[4], KEYS[6], longCutoff)
+local shortUsed, shortError = activeSum(KEYS[1], KEYS[2], KEYS[5], shortCutoff)
+if shortError then return redis.error_reply(shortError) end
+local longUsed, longError = activeSum(KEYS[3], KEYS[4], KEYS[6], longCutoff)
+if longError then return redis.error_reply(longError) end
 local shortEarliest, shortLatest = activeBounds(KEYS[1], shortCutoff)
 local longEarliest, longLatest = activeBounds(KEYS[3], longCutoff)
 local active = redis.call('ZCOUNT', KEYS[7], now + 1, '+inf')
@@ -650,7 +686,31 @@ func codingPlanWindowAllKeys(subscriptionId int) []string {
 	)
 }
 
-var errCodingGateRebuilding = newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+var (
+	errCodingGateRebuilding           = newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+	errCodingPlanWindowCounterMissing = errors.New("COUNTER_MISSING")
+	errCodingPlanWindowResidueBacklog = errors.New("RESIDUE_BACKLOG")
+)
+
+func codingPlanWindowRecoveryRequired(err error) bool {
+	return errors.Is(err, errCodingPlanWindowCounterMissing) || errors.Is(err, errCodingPlanWindowResidueBacklog)
+}
+
+func codingGateCompensationResult(result string, err error) error {
+	if err != nil {
+		return err
+	}
+	switch result {
+	case "OK", "MISSING":
+		return nil
+	case "COUNTER_MISSING":
+		return errCodingPlanWindowCounterMissing
+	case "RESIDUE_BACKLOG":
+		return errCodingPlanWindowResidueBacklog
+	default:
+		return errors.New("unexpected Coding Plan gate compensation response")
+	}
+}
 
 func acquireCodingPlanConcurrency(subscriptionId, seatID int, requestId string, limit, seatLimit int) error {
 	if err := codingPlanGateRedisReady(); err != nil {
@@ -717,10 +777,10 @@ func releaseCodingPlanConcurrency(subscriptionId, seatID int, requestId string) 
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
-	return codingPlanReleaseConcurrencyScript.Run(context.Background(), common.RDB,
+	return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(context.Background(), common.RDB,
 		append([]string{codingPlanGateHoldKey(subscriptionId)}, codingPlanConcurrencyKeys(subscriptionId, seatID)...),
 		requestId,
-	).Err()
+	).Text())
 }
 
 // acquireCodingPlanRPM 申请一次每分钟请求频控额度；limit<=0 时不限制（不占 Redis）。
@@ -767,7 +827,13 @@ func releaseCodingPlanRPM(subscriptionId int, requestId string) error {
 }
 
 func releaseCodingPlanFailedAdmission(subscriptionId, seatID int, requestId string) {
-	err := errors.Join(releaseCodingPlanRPM(subscriptionId, requestId), releaseCodingPlanGateState(subscriptionId, seatID, requestId))
+	rpmErr := releaseCodingPlanRPM(subscriptionId, requestId)
+	releaseErr := releaseCodingPlanGateState(subscriptionId, seatID, requestId)
+	// 准入未提交，窗口清理留待补偿时也要归还本次租约。
+	if codingPlanWindowRecoveryRequired(releaseErr) {
+		releaseErr = errors.Join(releaseErr, releaseCodingPlanConcurrency(subscriptionId, seatID, requestId))
+	}
+	err := errors.Join(rpmErr, releaseErr)
 	if err == nil {
 		return
 	}
@@ -781,7 +847,7 @@ func releaseCodingPlanFailedAdmission(subscriptionId, seatID int, requestId stri
 func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64, limitShort int64, limitLong int64, shortWindowSeconds int64, longWindowSeconds int64) error {
 	shortSeconds, longSeconds := EffectiveCodingWindowSeconds(shortWindowSeconds, longWindowSeconds)
 	out, err := codingPlanReserveWindowsScript.Run(context.Background(), common.RDB,
-		codingPlanWindowAllKeys(subscriptionId),
+		append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId)),
 		requestId, amount, shortSeconds*1000, longSeconds*1000, limitShort, limitLong, codingPlanWindowPruneBatchLimit,
 	).Result()
 	if err != nil {
@@ -792,6 +858,12 @@ func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64
 	switch result {
 	case "OK", "DUPLICATE_REQUEST":
 		return nil
+	case "COUNTER_MISSING":
+		return errCodingPlanWindowCounterMissing
+	case "RESIDUE_BACKLOG":
+		return errCodingPlanWindowResidueBacklog
+	case "REBUILDING":
+		return errCodingGateRebuilding
 	case "WINDOW_5H_EXCEEDED":
 		return newCodingPlanGateError(codingplan.Code5hWindowExhausted, "Coding Plan 5h window quota exhausted")
 	case "WINDOW_WEEK_EXCEEDED":
@@ -805,7 +877,7 @@ func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64
 
 func adjustCodingPlanWindowsChecked(subscriptionId int, requestId string, delta int64, shortWindowMs, longWindowMs, limitShort, limitLong int64) error {
 	out, err := codingPlanAdjustWindowsCheckedScript.Run(context.Background(), common.RDB,
-		codingPlanWindowAllKeys(subscriptionId),
+		append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId)),
 		requestId, delta, shortWindowMs, longWindowMs, limitShort, limitLong,
 	).Result()
 	if err != nil {
@@ -814,6 +886,12 @@ func adjustCodingPlanWindowsChecked(subscriptionId int, requestId string, delta 
 	switch result, _ := out.(string); result {
 	case "OK", "MISSING":
 		return nil
+	case "COUNTER_MISSING":
+		return errCodingPlanWindowCounterMissing
+	case "RESIDUE_BACKLOG":
+		return errCodingPlanWindowResidueBacklog
+	case "REBUILDING":
+		return errCodingGateRebuilding
 	case "WINDOW_5H_EXCEEDED":
 		return newCodingPlanGateError(codingplan.Code5hWindowExhausted, "Coding Plan 5h window quota exhausted")
 	case "WINDOW_WEEK_EXCEEDED":
@@ -848,7 +926,7 @@ func releaseCodingPlanGateState(subscriptionId, seatID int, requestId string) er
 	}
 	keys := append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId))
 	keys = append(keys, codingPlanConcurrencyKeys(subscriptionId, seatID)...)
-	return codingPlanReleaseWindowsScript.Run(context.Background(), common.RDB, keys, requestId).Err()
+	return codingGateCompensationResult(codingPlanReleaseWindowsScript.Run(context.Background(), common.RDB, keys, requestId).Text())
 }
 
 // PreConsumeCodingPlanSubscription 是 Coding 令牌请求的唯一预扣入口：
@@ -937,7 +1015,22 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 	// 3) 短窗 / 长窗滚动窗口预留（时长取订阅快照，零值/脏值回落默认 5h / 7d）
 	shortSeconds, longSeconds := sub.CodingWindowSeconds()
 	if req.Amount > 0 {
-		if err := reserveCodingPlanWindows(sub.ID(), req.RequestId, req.Amount, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, shortSeconds, longSeconds); err != nil {
+		reserve := func() error {
+			return reserveCodingPlanWindows(sub.Id, req.RequestId, req.Amount, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, shortSeconds, longSeconds)
+		}
+		err := reserve()
+		if codingPlanWindowRecoveryRequired(err) {
+			// 重建只恢复已提交的请求，本次尚未入库，必须重新竞争两层租约。
+			if rebuildErr := RebuildCodingPlanGateState(sub.Id); rebuildErr != nil {
+				common.SysLog(common.LogText("Coding Plan admission recovery failed for subscription %d (%s): %s", sub.Id, err.Error(), rebuildErr.Error()))
+				err = newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+			} else if err = acquireCodingPlanConcurrency(sub.Id, lease.seatID, req.RequestId, sub.CodingConcurrencyLimit, lease.seatLimit); err == nil {
+				if err = reserve(); codingPlanWindowRecoveryRequired(err) {
+					err = newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+				}
+			}
+		}
+		if err != nil {
 			releaseCodingPlanFailedAdmission(sub.ID(), lease.seatID, req.RequestId)
 			return nil, err
 		}
@@ -954,14 +1047,15 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 	return result, nil
 }
 
-const codingWindowEnsure = codingWindowCounters + `
+var codingWindowEnsure = codingWindowCounters + `
 local function ensureWindow(z, h, used, id, score, amount, ttl)
   local inserted = redis.call('HSETNX', h, id, amount)
   redis.call('ZADD', z, 'NX', score, id)
   redis.call('PEXPIRE', z, ttl)
   redis.call('PEXPIRE', h, ttl)
   if redis.call('PEXPIRE', used, ttl) == 0 then
-    loadUsed(z, h, used)
+    local value = loadUsed(h, used)
+    if value then storeUsed(z, h, used, value) end
   elseif inserted == 1 then
     redis.call('INCRBY', used, amount)
   end
@@ -1403,11 +1497,21 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 		if err := codingPlanGateRedisReady(); err != nil {
 			return err
 		}
-		var err error
-		if prev.ReservedQuota == 0 && prev.WindowGeneration == sub.CodingWindowGeneration {
-			err = reserveCodingPlanWindows(sub.Id, requestId, delta, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, short, long)
-		} else {
-			err = adjustCodingPlanWindowsChecked(sub.Id, requestId, delta, short*1000, long*1000, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota)
+		adjust := func() error {
+			if prev.ReservedQuota == 0 && prev.WindowGeneration == sub.CodingWindowGeneration {
+				return reserveCodingPlanWindows(sub.Id, requestId, delta, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, short, long)
+			}
+			return adjustCodingPlanWindowsChecked(sub.Id, requestId, delta, short*1000, long*1000, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota)
+		}
+		err := adjust()
+		if codingPlanWindowRecoveryRequired(err) {
+			if rebuildErr := RebuildCodingPlanGateState(sub.Id); rebuildErr != nil {
+				common.SysLog(common.LogText("Coding Plan adjustment recovery failed for subscription %d (%s): %s", sub.Id, err.Error(), rebuildErr.Error()))
+				return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+			}
+			if err = adjust(); codingPlanWindowRecoveryRequired(err) {
+				return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
+			}
 		}
 		if err != nil {
 			var gate *CodingPlanGateError

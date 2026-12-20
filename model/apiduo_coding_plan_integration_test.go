@@ -62,7 +62,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	t.Cleanup(func() {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
-			&CodingPlanReservation{}, &CodingPlanGateCompensation{},
+			&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
 			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
@@ -106,7 +106,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&SubscriptionPreConsumeRecord{},
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
-		&CodingPlanReservation{}, &CodingPlanGateCompensation{},
+		&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
@@ -592,7 +592,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{},
+				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
 				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {

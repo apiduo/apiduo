@@ -21,7 +21,10 @@ func holdCodingPlanGate(sid int) (string, error) {
 	}
 	owner := common.GetUUID()
 	ok, err := common.RDB.SetNX(context.Background(), codingPlanGateHoldKey(sid), owner, time.Minute).Result()
-	if err != nil || !ok {
+	if err == nil && !ok {
+		return "", errCodingGateRebuilding
+	}
+	if err != nil {
 		return "", newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
 	return owner, nil
@@ -42,16 +45,16 @@ type codingGateSnapshot struct {
 	durations [2]int64
 }
 
-func readCodingGateSnapshot(sid int) (codingGateSnapshot, error) {
+func readCodingGateSnapshot(ctx context.Context, sid int) (codingGateSnapshot, error) {
 	var g codingGateSnapshot
-	if err := DB.First(&g.sub, sid).Error; err != nil {
+	if err := DB.WithContext(ctx).First(&g.sub, sid).Error; err != nil {
 		return g, err
 	}
 	short, long := g.sub.CodingWindowSeconds()
 	g.durations = [2]int64{short * 1000, long * 1000}
 	if g.sub.CodingTeamSeats > 0 {
 		var seats []CodingPlanSeat
-		if err := DB.Select("id", "concurrency_limit").Where("user_subscription_id = ?", sid).Find(&seats).Error; err != nil {
+		if err := DB.WithContext(ctx).Select("id", "concurrency_limit").Where("user_subscription_id = ?", sid).Find(&seats).Error; err != nil {
 			return g, err
 		}
 		g.seats = make(map[int]int, len(seats))
@@ -59,7 +62,7 @@ func readCodingGateSnapshot(sid int) (codingGateSnapshot, error) {
 			g.seats[seat.Id] = seat.effectiveConcurrencyLimit(&g.sub)
 		}
 	}
-	now, err := common.RDB.Time(context.Background()).Result()
+	now, err := common.RDB.Time(ctx).Result()
 	g.now = now.UnixMilli()
 	return g, err
 }
@@ -125,13 +128,12 @@ func RebuildCodingPlanGateState(subscriptionId int) error {
 		return err
 	}
 	defer unholdCodingPlanGate(sid, owner)
-	g, err := readCodingGateSnapshot(sid)
+	return rebuildCodingPlanGateStateLocked(sid, owner)
+}
+
+func rebuildCodingPlanGateStateLocked(sid int, owner string) error {
+	g, err := readCodingGateSnapshot(context.Background(), sid)
 	if err != nil {
-		return err
-	}
-	var rows []CodingPlanReservation
-	query := g.reservations()
-	if err := query.Find(&rows).Error; err != nil {
 		return err
 	}
 	keys := codingPlanWindowAllKeys(sid)
@@ -146,29 +148,40 @@ func RebuildCodingPlanGateState(subscriptionId int) error {
 		leases[codingPlanSeatConcurrencyKey(sid, id)] = nil
 	}
 	expiry := g.now + codingPlanConcurrencyLeaseMillis
-	for i := range rows {
-		r := &rows[i]
-		maxID = max(maxID, r.Id)
-		if r.Status == CodingReservationStatusReserved {
-			seatID := 0
-			if g.seats[r.SeatId] > 0 {
-				seatID = r.SeatId
+	// 分页丢弃 DB 行，Redis 的原子替换仍只做一次 EXEC。
+	const pageSize = 500
+	var rows []CodingPlanReservation
+	for {
+		if err := g.reservations().Where("id > ?", maxID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			maxID = r.Id
+			if r.Status == CodingReservationStatusReserved {
+				seatID := 0
+				if g.seats[r.SeatId] > 0 {
+					seatID = r.SeatId
+				}
+				for _, key := range codingPlanConcurrencyKeys(sid, seatID) {
+					leases[key] = append(leases[key], &redis.Z{Member: r.RequestId, Score: float64(expiry)})
+				}
 			}
-			for _, key := range codingPlanConcurrencyKeys(sid, seatID) {
-				leases[key] = append(leases[key], &redis.Z{Member: r.RequestId, Score: float64(expiry)})
+			for w := range 2 {
+				amount := g.windowAmount(r, w)
+				if amount == 0 {
+					continue
+				}
+				if amount > math.MaxInt64-used[w] {
+					return errors.New("Coding Plan window quota overflow")
+				}
+				used[w] += amount
+				scores[w] = append(scores[w], &redis.Z{Member: r.RequestId, Score: float64(r.ReservedAt * 1000)})
+				quotas[w] = append(quotas[w], r.RequestId, amount)
 			}
 		}
-		for w := range 2 {
-			amount := g.windowAmount(r, w)
-			if amount == 0 {
-				continue
-			}
-			if amount > math.MaxInt64-used[w] {
-				return errors.New("Coding Plan window quota overflow")
-			}
-			used[w] += amount
-			scores[w] = append(scores[w], &redis.Z{Member: r.RequestId, Score: float64(r.ReservedAt * 1000)})
-			quotas[w] = append(quotas[w], r.RequestId, amount)
+		if len(rows) < pageSize {
+			break
 		}
 	}
 	err = common.RDB.Watch(ctx, func(tx *redis.Tx) error {
@@ -206,99 +219,40 @@ func RebuildCodingPlanGateState(subscriptionId int) error {
 	if err != nil {
 		return err
 	}
-	var late []CodingPlanReservation
-	if err := query.Where("id > ?", maxID).Find(&late).Error; err != nil {
-		return err
-	}
-	for i := range late {
-		r := &late[i]
-		addKeys := append([]string{hold}, keys...)
-		if r.Status == CodingReservationStatusReserved {
-			seatID := 0
-			if g.seats[r.SeatId] > 0 {
-				seatID = r.SeatId
-			}
-			addKeys = append(addKeys, codingPlanConcurrencyKeys(sid, seatID)...)
-		}
-		if err := codingGateCatchUpScript.Run(ctx, common.RDB, addKeys, owner, r.RequestId, r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
+	for {
+		if err := g.reservations().Where("id > ?", maxID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
 			return err
 		}
+		for i := range rows {
+			r := &rows[i]
+			maxID = r.Id
+			addKeys := append([]string{hold}, keys...)
+			if r.Status == CodingReservationStatusReserved {
+				seatID := 0
+				if g.seats[r.SeatId] > 0 {
+					seatID = r.SeatId
+				}
+				addKeys = append(addKeys, codingPlanConcurrencyKeys(sid, seatID)...)
+			}
+			if err := codingGateCatchUpScript.Run(ctx, common.RDB, addKeys, owner, r.RequestId, r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
+				return err
+			}
+		}
+		if len(rows) < pageSize {
+			break
+		}
+	}
+	// Redis 已完成替换和补写，进度写入失败不能让管理端漏记成功重建的审计。
+	if err := g.completeGateCheck("rebuilt"); err != nil {
+		common.SysLog(common.LogText("Coding Plan gate rebuild checkpoint failed for subscription %d: %s", sid, err.Error()))
 	}
 	return nil
-}
-
-func codingPlanGateNeedsRebuild(sid int) (bool, error) {
-	g, err := readCodingGateSnapshot(sid)
-	if err != nil {
-		return false, err
-	}
-	var rows []CodingPlanReservation
-	if err := g.reservations().Find(&rows).Error; err != nil {
-		return false, err
-	}
-	ctx := context.Background()
-	pipe := common.RDB.Pipeline()
-	defer pipe.Close()
-	keys := codingPlanWindowAllKeys(sid)
-	var leases []*redis.FloatCmd
-	type windowMember struct {
-		amount int64
-		value  *redis.StringCmd
-		score  *redis.FloatCmd
-	}
-	var windows []windowMember
-	var used [2]int64
-	var counters [2]*redis.StringCmd
-	for i := range rows {
-		r := &rows[i]
-		if r.Status == CodingReservationStatusReserved {
-			leases = append(leases, pipe.ZScore(ctx, codingPlanConcurrencyKey(sid), r.RequestId))
-			if g.seats[r.SeatId] > 0 {
-				leases = append(leases, pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(sid, r.SeatId), r.RequestId))
-			}
-		}
-		for w := range 2 {
-			amount := g.windowAmount(r, w)
-			if amount == 0 {
-				continue
-			}
-			if amount > math.MaxInt64-used[w] {
-				return false, errors.New("Coding Plan window quota overflow")
-			}
-			used[w] += amount
-			windows = append(windows, windowMember{amount, pipe.HGet(ctx, keys[w*2+1], r.RequestId), pipe.ZScore(ctx, keys[w*2], r.RequestId)})
-		}
-	}
-	for w := range counters {
-		counters[w] = pipe.Get(ctx, keys[4+w])
-	}
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return false, err
-	}
-	for _, lease := range leases {
-		if lease.Val() <= float64(g.now) {
-			return true, nil
-		}
-	}
-	for _, window := range windows {
-		value, err := window.value.Int64()
-		if err != nil || value != window.amount || window.score.Err() != nil {
-			return true, nil
-		}
-	}
-	for w, counter := range counters {
-		value, err := counter.Int64()
-		if (err != nil && !errors.Is(err, redis.Nil)) || value != used[w] {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // 轮转扫描起点，避免前一批长请求长期占据全部名额。
 var codingGateCursor atomic.Int64
 
-func codingGateCandidates(afterID int64, limit int) ([]int, error) {
+func codingGateCandidates(ctx context.Context, afterID int64, limit int) ([]int, error) {
 	// Match EffectiveCodingWindowSeconds, allowing an extra hour only for the coarse DB scan.
 	const active = `r.status = ? OR (r.status = ? AND r.window_generation = s.coding_window_generation
 		AND r.reserved_at > ? - CASE
@@ -307,53 +261,25 @@ func codingGateCandidates(afterID int64, limit int) ([]int, error) {
 			 AND s.coding_window_long_seconds <= ? THEN s.coding_window_long_seconds
 			ELSE ? END)`
 	var ids []int
-	err := DB.Table(DB.NamingStrategy.TableName("CodingPlanReservation")+" AS r").
+	err := DB.WithContext(ctx).Table(DB.NamingStrategy.TableName("CodingPlanReservation")+" AS r").
 		Joins("JOIN "+DB.NamingStrategy.TableName("UserSubscription")+" AS s ON s.id = r.user_subscription_id").
 		Where("r.user_subscription_id > ?", afterID).
 		Where(active, CodingReservationStatusReserved, CodingReservationStatusSettled, common.GetTimestamp()-3600,
 			codingplan.DefaultWindowShortSeconds, codingplan.MinWindowSeconds, codingplan.DefaultWindowShortSeconds,
 			codingplan.MaxWindowSeconds, codingplan.DefaultWindowLongSeconds).
 		Distinct("r.user_subscription_id").Order("r.user_subscription_id").Limit(limit).Pluck("r.user_subscription_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	// 即使最后一笔在两轮之间退款或过期，仍要完成已经开始的校验。
+	var pending []int
+	err = DB.WithContext(ctx).Model(&CodingPlanGateCheck{}).Where("user_subscription_id > ? AND round_started_at > 0", afterID).
+		Order("user_subscription_id").Limit(limit).Pluck("user_subscription_id", &pending).Error
+	if len(pending) > 0 {
+		ids = append(ids, pending...)
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+		ids = ids[:min(len(ids), limit)]
+	}
 	return ids, err
-}
-
-func ReconcileCodingPlanGateState(limit int) (int, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	start := codingGateCursor.Load()
-	ids, err := codingGateCandidates(start, limit)
-	if err == nil && len(ids) == 0 && start != 0 {
-		ids, err = codingGateCandidates(0, limit)
-	}
-	if err != nil || len(ids) == 0 {
-		return 0, err
-	}
-	if err := codingPlanGateRedisReady(); err != nil {
-		return 0, err
-	}
-	if len(ids) == limit {
-		codingGateCursor.Store(int64(ids[len(ids)-1]))
-	} else {
-		codingGateCursor.Store(0)
-	}
-	return reconcileCodingGateIDs(ids)
-}
-
-func reconcileCodingGateIDs(ids []int) (int, error) {
-	var count int
-	var first error
-	for _, sid := range ids {
-		needed, err := codingPlanGateNeedsRebuild(sid)
-		if err == nil && needed {
-			err = RebuildCodingPlanGateState(sid)
-			if err == nil {
-				count++
-			}
-		}
-		if err != nil && first == nil {
-			first = err
-		}
-	}
-	return count, first
 }
