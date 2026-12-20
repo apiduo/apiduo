@@ -80,8 +80,13 @@
     "There is no legacy notice to import": "没有可导入的旧系统公告",
     "Title must be less than 60 characters": "标题不能超过 60 个字符",
     "Loading…": "正在加载…",
-    "Display not enabled": "大屏未启用",
-    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "请在「系统设置 → 内容 → 公告」生成大屏密钥，再用带密钥的链接打开本页。",
+    "Missing screen key": "链接缺少大屏密钥",
+    "Open this page with the complete display link generated under Settings → Content → Announcements.": "请使用「系统设置 → 内容 → 公告」生成的完整大屏链接打开本页。",
+    "Display unavailable": "大屏不可用",
+    "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.": "链接里的大屏密钥无效，或大屏已停用。请在「系统设置 → 内容 → 公告」重新生成大屏链接。",
+    "Display failed to load. Retrying automatically.": "大屏数据加载失败，正在自动重试。",
+    "Check the network connection on the display device.": "请检查大屏设备的网络连接。",
+    "Reconnecting…": "连接中断，重试中…",
     "No announcements": "暂无公告",
     "TV display": "大屏",
     "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "挂在墙上的全屏页面。只有勾选「大屏」的公告会出现在那里。",
@@ -1540,6 +1545,14 @@
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "个人套餐请将团队分组数设为 0，Team 套餐为 2 到 100。修改仅对新购买生效。",
     "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每组 Key 上限与每组默认并发上限作用于每个分组，0 表示不单独限制。每组默认并发上限需启用团队分组，且不能超过订阅并发上限。",
     "Team subscriptions cannot be deleted; cancel the subscription instead": "团队订阅不能直接删除，请改为取消订阅",
-    "Team subscription usage cannot be reset": "团队订阅的用量不能重置"
+    "Team subscription usage cannot be reset": "团队订阅的用量不能重置",
+    "Background jobs": "后台任务",
+    "In flight {{quota}}": "在途预扣 {{quota}}",
+    "Periodic ledger reconciliation": "定期对账",
+    "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "定期检查账本一致性，发现差异时通知超级管理员。默认关闭。",
+    "Seat budget alerts": "分组预算提醒",
+    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "分组预算占用达到阈值时通知订阅所有者。默认关闭，页面仍会显示预警。",
+    "Team plans cannot use automatic quota reset": "团队套餐不能使用自动额度重置",
+    "View all announcements": "查看全部公告"
   }
 }

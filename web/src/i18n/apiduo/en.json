@@ -80,8 +80,13 @@
     "There is no legacy notice to import": "There is no legacy notice to import",
     "Title must be less than 60 characters": "Title must be less than 60 characters",
     "Loading…": "Loading…",
-    "Display not enabled": "Display not enabled",
-    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "Generate a screen key under Settings → Content → Announcements, then open this page with that key.",
+    "Missing screen key": "Missing screen key",
+    "Open this page with the complete display link generated under Settings → Content → Announcements.": "Open this page with the complete display link generated under Settings → Content → Announcements.",
+    "Display unavailable": "Display unavailable",
+    "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.": "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.",
+    "Display failed to load. Retrying automatically.": "Display failed to load. Retrying automatically.",
+    "Check the network connection on the display device.": "Check the network connection on the display device.",
+    "Reconnecting…": "Reconnecting…",
     "No announcements": "No announcements",
     "TV display": "TV display",
     "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.",
@@ -1481,6 +1486,14 @@
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.",
     "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.",
     "Team subscriptions cannot be deleted; cancel the subscription instead": "Team subscriptions cannot be deleted; cancel the subscription instead",
-    "Team subscription usage cannot be reset": "Team subscription usage cannot be reset"
+    "Team subscription usage cannot be reset": "Team subscription usage cannot be reset",
+    "Background jobs": "Background jobs",
+    "In flight {{quota}}": "In flight {{quota}}",
+    "Periodic ledger reconciliation": "Periodic ledger reconciliation",
+    "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.",
+    "Seat budget alerts": "Seat budget alerts",
+    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.",
+    "Team plans cannot use automatic quota reset": "Team plans cannot use automatic quota reset",
+    "View all announcements": "View all announcements"
   }
 }

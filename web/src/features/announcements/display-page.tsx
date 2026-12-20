@@ -27,6 +27,9 @@ interface ScreenPayload {
 }
 
 const ROTATE_MS = 10_000
+const POLL_MS = 60_000
+const RETRY_MS = 10_000
+const REQUEST_TIMEOUT_MS = 15_000
 
 const LEVEL_STYLE: Record<
   string,
@@ -46,29 +49,59 @@ const LEVEL_STYLE: Record<
  * 都由这个场景推导出来 —— 字号用 vw 跟着屏走（不看像素密度）、
  * 每 10 秒自动轮播（没人会点下一页）、深色底（长时间亮屏不刺眼）。
  *
- * 免登录，靠 URL 里的 screen_key 授权；key 不对时后端回 404，
- * 这里显示「未启用」，不区分「没配」和「配错了」。
+ * 免登录，靠 URL 里的 screen_key 授权。四种状态分开呈现：
+ * 链接缺 key（本地判定，不发请求）、key 无效或大屏停用（后端统一 404）、
+ * 首次加载失败（自动重试）、正常展示（轮询失败保留上次内容并提示重连）。
  */
 export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [now, setNow] = useState(() => new Date())
   const [index, setIndex] = useState(0)
+  const key = screenKey.trim()
+  const hasKey = key.length > 0
 
-  const { data, dataUpdatedAt, isLoading, isError } =
+  const { data, dataUpdatedAt, isPending, isError } =
     useQuery<ScreenPayload | null>({
-      queryKey: ['screen-announcements', screenKey],
-      enabled: Boolean(screenKey),
-      refetchInterval: 60_000,
+      queryKey: ['screen-announcements', key],
+      enabled: hasKey,
+      // 失败时 10 秒后自动重试，正常时 60 秒轮询；大屏挂在墙上，
+      // 后台标签 / 非聚焦窗口也要继续拉取。
+      refetchInterval: (query) =>
+        query.state.status === 'error' ? RETRY_MS : POLL_MS,
+      refetchIntervalInBackground: true,
       retry: false,
-      queryFn: async () => {
-        const response = await fetch(
-          `/api/display/announcements?k=${encodeURIComponent(screenKey)}`,
-          { headers: { Accept: 'application/json' } }
-        )
-        if (!response.ok) return null
-        const body = await response.json()
-        return (body?.data as ScreenPayload) ?? null
+      queryFn: async ({ signal }) => {
+        // 手动组合超时与 Query 的取消信号：老款 TV 浏览器没有
+        // AbortSignal.timeout / AbortSignal.any。
+        const controller = new AbortController()
+        const abort = () => controller.abort()
+        const timer = setTimeout(abort, REQUEST_TIMEOUT_MS)
+        if (signal.aborted) controller.abort()
+        else signal.addEventListener('abort', abort)
+        try {
+          const response = await fetch(
+            `/api/display/announcements?k=${encodeURIComponent(key)}`,
+            {
+              headers: { Accept: 'application/json' },
+              signal: controller.signal,
+            }
+          )
+          // 后端对「未配置 / 缺失 / 错误 key」统一回 404：key 失效或
+          // 停用是权威结论，返回 null 切到「不可用」；其它失败抛错，
+          // 让 React Query 保留上一次成功的数据。
+          if (response.status === 404) return null
+          if (!response.ok) {
+            throw new Error(`Display request failed (${response.status})`)
+          }
+          const body = await response.json()
+          const payload = body?.data as ScreenPayload | undefined
+          if (!payload) throw new Error('Display payload missing')
+          return payload
+        } finally {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', abort)
+        }
       },
     })
 
@@ -92,7 +125,18 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
   // 反而让人以为这里做了优化。
   const active = items[index % Math.max(total, 1)]
 
-  if (isLoading) {
+  if (!hasKey) {
+    return (
+      <ScreenMessage
+        title={t('Missing screen key')}
+        description={t(
+          'Open this page with the complete display link generated under Settings → Content → Announcements.'
+        )}
+      />
+    )
+  }
+
+  if (isPending) {
     return (
       <ScreenShell>
         <p className='text-muted text-lg'>{t('Loading…')}</p>
@@ -100,17 +144,30 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
     )
   }
 
-  if (isError || !data) {
+  if (isError && data === undefined) {
+    return (
+      <ScreenMessage
+        title={t('Display failed to load. Retrying automatically.')}
+        description={t('Check the network connection on the display device.')}
+      />
+    )
+  }
+
+  if (data === null) {
+    return (
+      <ScreenMessage
+        title={t('Display unavailable')}
+        description={t(
+          'The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.'
+        )}
+      />
+    )
+  }
+
+  if (!data) {
     return (
       <ScreenShell>
-        <div className='flex flex-col items-center gap-3 text-center'>
-          <p className='text-2xl font-medium'>{t('Display not enabled')}</p>
-          <p className='text-muted text-base'>
-            {t(
-              'Generate a screen key under Settings → Content → Announcements, then open this page with that key.'
-            )}
-          </p>
-        </div>
+        <p className='text-muted text-lg'>{t('Loading…')}</p>
       </ScreenShell>
     )
   }
@@ -129,6 +186,20 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
   const LevelIcon = level.icon
   const title =
     active.title?.trim() || active.content?.slice(0, 40) || t('Announcement')
+  let statusText: string
+  if (isError) {
+    statusText = t('Reconnecting…')
+  } else if (total === 1) {
+    statusText = t('1 announcement')
+  } else {
+    statusText = t(
+      '{{total}} announcements · Rotates every {{seconds}} seconds',
+      {
+        total: formatNumber(total, locale),
+        seconds: formatNumber(ROTATE_MS / 1000, locale),
+      }
+    )
+  }
 
   return (
     <ScreenShell siteName={data.site_name} now={now}>
@@ -229,13 +300,13 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
 
       <footer className='mt-[2vw] flex items-center justify-between border-t border-[#242b34] pt-[1vw] text-[0.95vw] text-[#5c6672]'>
         <span className='flex items-center gap-[0.5vw]'>
-          <span className='size-[0.5vw] rounded-full bg-[#35c46a]' />
-          {total === 1
-            ? t('1 announcement')
-            : t('{{total}} announcements · Rotates every {{seconds}} seconds', {
-                total: formatNumber(total, locale),
-                seconds: formatNumber(ROTATE_MS / 1000, locale),
-              })}
+          <span
+            className={cn(
+              'size-[0.5vw] rounded-full',
+              isError ? 'bg-[#f5a524]' : 'bg-[#35c46a]'
+            )}
+          />
+          {statusText}
         </span>
         <span className='tabular-nums'>
           {t('Last synced at {{time}}', {
@@ -245,6 +316,23 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
           })}
         </span>
       </footer>
+    </ScreenShell>
+  )
+}
+
+function ScreenMessage({
+  title,
+  description,
+}: {
+  title: string
+  description: string
+}) {
+  return (
+    <ScreenShell>
+      <div className='flex flex-1 flex-col items-center justify-center gap-3 text-center'>
+        <p className='text-2xl font-medium'>{title}</p>
+        <p className='text-muted max-w-[60vw] text-base'>{description}</p>
+      </div>
     </ScreenShell>
   )
 }

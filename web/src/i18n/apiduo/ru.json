@@ -75,8 +75,13 @@
     "There is no legacy notice to import": "Нет старого уведомления для импорта",
     "Title must be less than 60 characters": "Заголовок не должен превышать 60 символов",
     "Loading…": "Loading…",
-    "Display not enabled": "Display not enabled",
-    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "Generate a screen key under Settings → Content → Announcements, then open this page with that key.",
+    "Missing screen key": "Отсутствует ключ экрана",
+    "Open this page with the complete display link generated under Settings → Content → Announcements.": "Откройте эту страницу по полной ссылке, созданной в разделе «Настройки → Контент → Объявления».",
+    "Display unavailable": "Экран недоступен",
+    "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.": "Ключ экрана недействителен или показ экрана отключён. Создайте новую ссылку в разделе «Настройки → Контент → Объявления».",
+    "Display failed to load. Retrying automatically.": "Не удалось загрузить экран. Повторная попытка выполняется автоматически.",
+    "Check the network connection on the display device.": "Проверьте сетевое подключение устройства отображения.",
+    "Reconnecting…": "Переподключение…",
     "No announcements": "No announcements",
     "TV display": "TV display",
     "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.",
@@ -1489,6 +1494,14 @@
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Укажите 0 для индивидуального тарифа или от 2 до 100 для командного тарифа. Изменения применяются только к новым покупкам.",
     "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Лимит ключей на группу и лимит параллельных запросов на группу по умолчанию действуют для каждой группы; 0 означает отсутствие отдельного ограничения. Лимит параллельных запросов на группу по умолчанию требует наличия групп команды и не может превышать лимит параллельных запросов подписки.",
     "Team subscriptions cannot be deleted; cancel the subscription instead": "Командные подписки нельзя удалить; вместо этого отмените подписку",
-    "Team subscription usage cannot be reset": "Использование командной подписки нельзя сбросить"
+    "Team subscription usage cannot be reset": "Использование командной подписки нельзя сбросить",
+    "Background jobs": "Фоновые задачи",
+    "In flight {{quota}}": "В обработке {{quota}}",
+    "Periodic ledger reconciliation": "Периодическая сверка реестра",
+    "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Регулярно проверять согласованность записей реестра и уведомлять суперадминистраторов о расхождениях. По умолчанию отключено.",
+    "Seat budget alerts": "Уведомления о бюджете группы",
+    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Уведомлять владельцев подписок о достижении порогов бюджета группы. По умолчанию отключено. Предупреждения на странице по-прежнему отображаются.",
+    "Team plans cannot use automatic quota reset": "В командных тарифах нельзя использовать автоматический сброс квоты",
+    "View all announcements": "Все объявления"
   }
 }

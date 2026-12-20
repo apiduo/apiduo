@@ -80,8 +80,13 @@
     "There is no legacy notice to import": "沒有可匯入的舊系統公告",
     "Title must be less than 60 characters": "標題不得超過 60 個字元",
     "Loading…": "正在載入…",
-    "Display not enabled": "大屏未啟用",
-    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "請在「系統設定 → 內容 → 公告」產生大屏密鑰，再用帶密鑰的連結開啟本頁。",
+    "Missing screen key": "連結缺少大屏密鑰",
+    "Open this page with the complete display link generated under Settings → Content → Announcements.": "請使用「系統設定 → 內容 → 公告」產生的完整大屏連結開啟本頁。",
+    "Display unavailable": "大屏不可用",
+    "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.": "連結裡的大屏密鑰無效，或大屏已停用。請在「系統設定 → 內容 → 公告」重新產生大屏連結。",
+    "Display failed to load. Retrying automatically.": "大屏資料載入失敗，正在自動重試。",
+    "Check the network connection on the display device.": "請檢查大屏裝置的網路連線。",
+    "Reconnecting…": "連線中斷，重試中…",
     "No announcements": "暫無公告",
     "TV display": "大屏",
     "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "掛在牆上的全屏頁面。只有勾選「大屏」的公告會出現在那裡。",
@@ -1545,6 +1550,14 @@
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "個人方案請將團隊分組數設為 0，Team 方案為 2 到 100。修改僅對新購買生效。",
     "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "每組 Key 上限與每組預設並行上限作用於每個分組，0 表示不另行限制。每組預設並行上限需啟用團隊分組，且不能超過訂閱並行上限。",
     "Team subscriptions cannot be deleted; cancel the subscription instead": "團隊訂閱不能直接刪除，請改為取消訂閱",
-    "Team subscription usage cannot be reset": "團隊訂閱的用量不能重設"
+    "Team subscription usage cannot be reset": "團隊訂閱的用量不能重設",
+    "Background jobs": "背景工作",
+    "In flight {{quota}}": "處理中的預扣額度 {{quota}}",
+    "Periodic ledger reconciliation": "定期對帳",
+    "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "定期檢查帳本是否一致，發現差異時通知超級管理員。預設關閉。",
+    "Seat budget alerts": "群組預算提醒",
+    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "群組預算使用量達到門檻時通知訂閱擁有者。預設關閉，頁面仍會顯示警示。",
+    "Team plans cannot use automatic quota reset": "團隊方案無法使用自動重設額度功能",
+    "View all announcements": "查看全部公告"
   }
 }

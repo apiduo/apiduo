@@ -75,8 +75,13 @@
     "There is no legacy notice to import": "Aucune ancienne annonce à importer",
     "Title must be less than 60 characters": "Le titre est limité à 60 caractères",
     "Loading…": "Loading…",
-    "Display not enabled": "Display not enabled",
-    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "Generate a screen key under Settings → Content → Announcements, then open this page with that key.",
+    "Missing screen key": "Clé d’écran manquante",
+    "Open this page with the complete display link generated under Settings → Content → Announcements.": "Ouvrez cette page avec le lien complet généré dans Paramètres → Contenu → Annonces.",
+    "Display unavailable": "Écran indisponible",
+    "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.": "La clé d’écran est invalide ou l’affichage a été désactivé. Générez un nouveau lien dans Paramètres → Contenu → Annonces.",
+    "Display failed to load. Retrying automatically.": "Impossible de charger l’écran. Nouvelle tentative automatique.",
+    "Check the network connection on the display device.": "Vérifiez la connexion réseau de l’appareil d’affichage.",
+    "Reconnecting…": "Reconnexion…",
     "No announcements": "No announcements",
     "TV display": "TV display",
     "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.",
@@ -1488,6 +1493,14 @@
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Définissez le nombre de groupes d'équipe sur 0 pour une offre individuelle ou de 2 à 100 pour une offre d'équipe. Les modifications ne s'appliquent qu'aux nouveaux achats.",
     "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "La limite de clés par groupe et la limite de concurrence par groupe par défaut s'appliquent à chaque groupe ; 0 signifie aucune limite distincte. La limite de concurrence par groupe par défaut nécessite des groupes d'équipe et ne peut pas dépasser la limite de concurrence de l'abonnement.",
     "Team subscriptions cannot be deleted; cancel the subscription instead": "Les abonnements d'équipe ne peuvent pas être supprimés ; annulez plutôt l'abonnement",
-    "Team subscription usage cannot be reset": "L'utilisation d'un abonnement d'équipe ne peut pas être réinitialisée"
+    "Team subscription usage cannot be reset": "L'utilisation d'un abonnement d'équipe ne peut pas être réinitialisée",
+    "Background jobs": "Tâches en arrière-plan",
+    "In flight {{quota}}": "En cours : {{quota}}",
+    "Periodic ledger reconciliation": "Rapprochement périodique du grand livre",
+    "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Vérifier régulièrement la cohérence du grand livre et prévenir les superadministrateurs en cas d’écart. Désactivé par défaut.",
+    "Seat budget alerts": "Alertes de budget par groupe",
+    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Prévenir les titulaires d’abonnement lorsqu’un seuil budgétaire est atteint pour un groupe. Désactivé par défaut. Les avertissements restent visibles sur la page.",
+    "Team plans cannot use automatic quota reset": "Les forfaits d’équipe ne permettent pas la réinitialisation automatique du quota",
+    "View all announcements": "Voir toutes les annonces"
   }
 }

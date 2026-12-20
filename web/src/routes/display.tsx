@@ -4,8 +4,19 @@ import { z } from 'zod'
 
 import { AnnouncementDisplayPage } from '@/features/announcements/display-page'
 
+/**
+ * 路由默认解析器会先对查询值 JSON.parse 一次：`?k=123` 到手是数字，
+ * `?k=null` 是 null。裸 z.string() 校验失败会把整页打进错误边界
+ * （显示「刷新重试」而不是密钥提示），这里统一还原成文本。
+ */
+const screenKeyParam = z
+  .union([z.string(), z.number(), z.boolean()])
+  .nullish()
+  .transform((value) => (value == null ? undefined : String(value)))
+  .catch(undefined)
+
 const searchSchema = z.object({
-  k: z.string().optional(),
+  k: screenKeyParam,
 })
 
 /**

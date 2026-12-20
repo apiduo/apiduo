@@ -3,7 +3,25 @@ import { act, render, screen } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { Route as DisplayRoute } from '@/routes/display'
+
 import { AnnouncementDisplayPage } from '../display-page'
+
+function renderDisplay(screenKey: string, client = new QueryClient()) {
+  return render(
+    <QueryClientProvider client={client}>
+      <AnnouncementDisplayPage screenKey={screenKey} />
+    </QueryClientProvider>
+  )
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response
+}
 
 afterEach(async () => {
   vi.unstubAllGlobals()
@@ -59,14 +77,65 @@ test('the display uses phase desc, localized level, and the last successful sync
   expect(screen.getByText('緊急')).toBeVisible()
 })
 
-test('missing screen key shows disabled state without a request', () => {
+test('missing screen key asks for the complete link without a request', () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AnnouncementDisplayPage screenKey='' />
-    </QueryClientProvider>
-  )
-  expect(screen.getByText('Display not enabled')).toBeVisible()
+  renderDisplay('')
+  expect(screen.getByText('Missing screen key')).toBeVisible()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+test('a rejected screen key shows unavailable rather than claiming all displays are off', async () => {
+  const fetch = vi.fn().mockResolvedValue(jsonResponse({ success: false }, 404))
+  vi.stubGlobal('fetch', fetch)
+  renderDisplay('bad-key')
+  expect(await screen.findByText('Display unavailable')).toBeVisible()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch.mock.calls[0][0]).toBe('/api/display/announcements?k=bad-key')
+})
+
+test('a server error on first load shows the retrying state', async () => {
+  const fetch = vi.fn().mockResolvedValue(jsonResponse({}, 502))
+  vi.stubGlobal('fetch', fetch)
+  renderDisplay('sk-change-me')
+  expect(
+    await screen.findByText('Display failed to load. Retrying automatically.')
+  ).toBeVisible()
+})
+
+test('a failed poll keeps the last successful announcements on screen', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: {
+          site_name: 'Test',
+          items: [{ id: 1, content: 'Scheduled maintenance', type: 'warning' }],
+        },
+      })
+    )
+    .mockResolvedValue(jsonResponse({ success: false }, 502))
+  vi.stubGlobal('fetch', fetch)
+  const client = new QueryClient()
+  renderDisplay('sk-change-me', client)
+  expect(await screen.findByText('Scheduled maintenance')).toBeVisible()
+  await act(async () => {
+    await client.refetchQueries({
+      queryKey: ['screen-announcements', 'sk-change-me'],
+    })
+  })
+  expect(await screen.findByText('Reconnecting…')).toBeVisible()
+  expect(screen.getByText('Scheduled maintenance')).toBeVisible()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+test('the display route restores scalar search values instead of failing validation', () => {
+  const schema = DisplayRoute.options.validateSearch as unknown as {
+    parse: (search: Record<string, unknown>) => { k?: string }
+  }
+  expect(schema.parse({ k: 12345 })).toEqual({ k: '12345' })
+  expect(schema.parse({ k: null })).toEqual({ k: undefined })
+  expect(schema.parse({ k: ['a'] })).toEqual({ k: undefined })
+  expect(schema.parse({})).toEqual({ k: undefined })
 })

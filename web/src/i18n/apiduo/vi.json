@@ -75,8 +75,13 @@
     "There is no legacy notice to import": "Không có thông báo cũ để nhập",
     "Title must be less than 60 characters": "Tiêu đề không được vượt quá 60 ký tự",
     "Loading…": "Loading…",
-    "Display not enabled": "Display not enabled",
-    "Generate a screen key under Settings → Content → Announcements, then open this page with that key.": "Generate a screen key under Settings → Content → Announcements, then open this page with that key.",
+    "Missing screen key": "Thiếu khóa màn hình",
+    "Open this page with the complete display link generated under Settings → Content → Announcements.": "Hãy mở trang này bằng liên kết màn hình đầy đủ được tạo trong Cài đặt → Nội dung → Thông báo.",
+    "Display unavailable": "Màn hình không khả dụng",
+    "The screen key is invalid, or the display has been turned off. Generate a new link under Settings → Content → Announcements.": "Khóa màn hình không hợp lệ hoặc màn hình đã bị tắt. Hãy tạo liên kết mới trong Cài đặt → Nội dung → Thông báo.",
+    "Display failed to load. Retrying automatically.": "Không thể tải màn hình. Đang tự động thử lại.",
+    "Check the network connection on the display device.": "Hãy kiểm tra kết nối mạng của thiết bị hiển thị.",
+    "Reconnecting…": "Đang kết nối lại…",
     "No announcements": "No announcements",
     "TV display": "TV display",
     "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.": "A full-screen page for a wall display. Only announcements placed on \"Big screen\" appear there.",
@@ -1489,6 +1494,14 @@
     "Set the team group count to 0 for an individual plan, or 2 to 100 for a team plan. Changes apply to new purchases only.": "Đặt số nhóm Team là 0 cho gói cá nhân hoặc từ 2 đến 100 cho gói Team. Thay đổi chỉ áp dụng cho lượt mua mới.",
     "Per-group key limit and default per-group concurrency limit apply to each group; 0 means no separate limit. The default per-group concurrency limit requires team groups and cannot exceed the subscription concurrency limit.": "Giới hạn key mỗi nhóm và giới hạn đồng thời mặc định mỗi nhóm áp dụng cho từng nhóm; 0 nghĩa là không giới hạn riêng. Giới hạn đồng thời mặc định mỗi nhóm cần có nhóm Team và không được vượt quá giới hạn đồng thời của gói đăng ký.",
     "Team subscriptions cannot be deleted; cancel the subscription instead": "Không thể xóa gói đăng ký Team; hãy hủy gói đăng ký thay thế",
-    "Team subscription usage cannot be reset": "Không thể đặt lại mức sử dụng của gói đăng ký Team"
+    "Team subscription usage cannot be reset": "Không thể đặt lại mức sử dụng của gói đăng ký Team",
+    "Background jobs": "Tác vụ nền",
+    "In flight {{quota}}": "Đang xử lý {{quota}}",
+    "Periodic ledger reconciliation": "Đối soát sổ cái định kỳ",
+    "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Kiểm tra định kỳ tính nhất quán của sổ cái và thông báo cho quản trị viên cấp cao nhất khi có sai lệch. Mặc định tắt.",
+    "Seat budget alerts": "Cảnh báo ngân sách nhóm",
+    "Send seat budget threshold notifications to subscription owners. Off by default; page warnings still work.": "Thông báo cho chủ sở hữu gói đăng ký khi mức sử dụng ngân sách nhóm đạt ngưỡng. Mặc định tắt. Cảnh báo trên trang vẫn hiển thị.",
+    "Team plans cannot use automatic quota reset": "Gói Team không hỗ trợ tự động đặt lại hạn mức",
+    "View all announcements": "Xem tất cả thông báo"
   }
 }
