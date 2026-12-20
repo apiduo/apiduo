@@ -143,12 +143,17 @@ func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind st
 
 // SettleQuota uses the durable task row as the idempotency boundary, also against a concurrent refund.
 func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
+	return t.SettleQuotaWithLog(ctx, target, nil)
+}
+
+func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *common.Message, clamps ...*common.QuotaClamp) (int, error) {
 	if t.ID <= 0 || target < 0 || target > math.MaxInt32 {
 		return 0, errors.New("invalid task settlement")
 	}
 	var stored Task
 	var token Token
 	var delta int
+	var fallback bool
 	wallet := false
 	var events codingGateEvents
 	err := DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
@@ -218,6 +223,8 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		if err := tx.Model(&Channel{}).Where("id = ?", stored.GetBillingChannelId()).Update("used_quota", gorm.Expr("used_quota + ?", delta)).Error; err != nil {
 			return err
 		}
+		// Updates also assigns the new quota and clears pending in stored.
+		before := stored
 		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "billing_settle_revision": stored.BillingSettleRevision, "billing_pending_target": 0, "billing_settle_pending": false})
 		if result.Error != nil {
 			return result.Error
@@ -225,7 +232,9 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		if result.RowsAffected != 1 {
 			return errors.New("task quota changed during settlement")
 		}
-		return nil
+		var err error
+		fallback, err = enqueueTaskBillingDelta(tx, &before, token.Name, delta, reason, clamps)
+		return err
 	})
 	if err != nil {
 		return 0, err
@@ -235,6 +244,10 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 	if delta == 0 {
 		return 0, nil
 	}
+	if fallback {
+		common.SysLog(common.LogText("WARN task %s settled without usage tokens (reserved %d, settled %d)", stored.TaskID, target-delta, target))
+	}
+	t.PrivateData.Settlement = stored.PrivateData.Settlement
 	t.Group = stored.Group
 	t.ChannelId = stored.ChannelId
 	t.PrivateData.BillingChannelId = stored.PrivateData.BillingChannelId
@@ -278,8 +291,16 @@ func releaseCodingPlanTaskRefundWindows(state *codingPlanTaskRefund) {
 
 // 异步终态没有请求上下文，按提交时的 reservation 归因，令牌之后可能已被吊销。
 func (p RecordTaskBillingLogParams) WithCodingPlanTask(task *Task) RecordTaskBillingLogParams {
+	out, err := p.withCodingPlanTask(DB, task)
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan task attribution unavailable for task %q, request %q: %s", task.TaskID, out.CodingOriginRequestId, err.Error()))
+	}
+	return out
+}
+
+func (p RecordTaskBillingLogParams) withCodingPlanTask(db *gorm.DB, task *Task) (RecordTaskBillingLogParams, error) {
 	if task == nil || task.Group != CodingPlanLogGroup {
-		return p
+		return p, nil
 	}
 	origin := taskCodingPlanRequestID(task)
 	p.CodingEventKind = 2
@@ -292,21 +313,20 @@ func (p RecordTaskBillingLogParams) WithCodingPlanTask(task *Task) RecordTaskBil
 	switch {
 	case origin == "":
 		err = errors.New("missing execution request ID")
-	case DB == nil:
+	case db == nil:
 		err = errors.New("database is not initialized")
 	default:
-		query := DB.Where("request_id = ? AND user_id = ?", origin, task.UserId)
+		query := db.Where("request_id = ? AND user_id = ?", origin, task.UserId)
 		if p.CodingSubscriptionId > 0 {
 			query = query.Where("user_subscription_id = ?", p.CodingSubscriptionId)
 		}
 		err = query.First(&r).Error
 	}
 	if err != nil {
-		common.SysLog(common.LogText("Coding Plan task attribution unavailable for task %q, request %q: %s", task.TaskID, origin, err.Error()))
-		return p
+		return p, err
 	}
 	p.CodingSubscriptionId = r.UserSubscriptionId
 	p.CodingSeatId = r.SeatId
 	p.CodingTokenId = r.TokenId
-	return p
+	return p, nil
 }

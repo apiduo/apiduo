@@ -61,30 +61,12 @@ func TaskExecutionSnapshotFromContext(ctx *gin.Context) *model.TaskExecutionSnap
 
 // AppendTaskPluginAuditInfo writes role-separated, credential-free plugin
 // provenance into a usage log.
+// APIDUO:task-delta-log:BEGIN
 func AppendTaskPluginAuditInfo(other *model.LogOther, snapshot *model.TaskPluginSnapshot) {
-	if other == nil || snapshot == nil || snapshot.Key == "" {
-		return
-	}
-	taskPlugin := map[string]any{
-		"key":     snapshot.Key,
-		"name":    snapshot.Name,
-		"version": snapshot.Version,
-	}
-	if snapshot.Author != nil && snapshot.Author.Name != "" {
-		author := map[string]any{"name": snapshot.Author.Name}
-		if snapshot.Author.URL != "" {
-			author["url"] = snapshot.Author.URL
-		}
-		taskPlugin["author"] = author
-	}
-	other.SetAdmin("task_plugin", taskPlugin)
-	other.SetRoot("task_plugin", map[string]any{
-		"key":         snapshot.Key,
-		"version":     snapshot.Version,
-		"api_version": snapshot.APIVersion,
-		"generation":  snapshot.Generation,
-	})
+	model.AppendTaskPluginAuditInfo(other, snapshot)
 }
+
+// APIDUO:task-delta-log:END
 
 // AppendTaskPluginContextAuditInfo is used before a task row exists, such as
 // an upstream submission error log.

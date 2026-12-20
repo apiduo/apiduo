@@ -14,9 +14,10 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	// APIDUO:task-delta-log:BEGIN
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	// APIDUO:task-delta-log:END
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -139,46 +140,7 @@ func resolveTokenKey(ctx context.Context, tokenId int, taskID string) string {
 /* APIDUO:task-refund:BEGIN */
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
 func taskBillingOther(task *model.Task) *model.LogOther {
-	other := model.NewLogOther()
-	// 前端列表按 is_task 选择任务档位渲染分支,缺失会把差额/退款日志误判成普通 relay 动态计费
-	other.SetPublic("is_task", true)
-	if bc := task.PrivateData.BillingContext; bc != nil {
-		other.SetPublic("model_price", bc.ModelPrice)
-		priceData := taskBillingContextPriceData(bc)
-		if priceData.ModelRatio > 0 {
-			other.SetPublic("model_ratio", priceData.ModelRatio)
-		}
-		other.SetPublic("group_ratio", priceData.GroupRatioInfo.GroupRatio)
-		if priceData.GroupRatioInfo.HasSpecialRatio {
-			other.SetPublic("user_group_ratio", priceData.GroupRatioInfo.GroupSpecialRatio)
-		}
-		ratios := priceData.OtherRatios()
-		for k, v := range ratios {
-			if !other.SetPublic(k, v) {
-				common.SysError(common.LogText("task billing other ratio key rejected: %s", k))
-			}
-		}
-		if snap := bc.TieredSnapshot; snap != nil {
-			other.SetPublic("billing_mode", "tiered_expr")
-			other.SetPublic("expr_b64", base64.StdEncoding.EncodeToString([]byte(snap.ExprString)))
-			other.SetPublic("matched_tier", snap.EstimatedTier)
-			if len(snap.UsageFacts) > 0 {
-				other.SetPublic("usage_facts", snap.UsageFacts)
-			}
-			setTaskImageCount(other, snap.UsageFacts["image_count"])
-		} else if len(ratios) > 0 {
-			setTaskImageCount(other, ratios["image_count"])
-		}
-	}
-	props := task.Properties
-	/* APIDUO:remap-hardening:BEGIN */
-	if props.UpstreamModelName != "" && props.UpstreamModelName != props.OriginModelName {
-		other.SetAdmin("is_model_mapped", true)
-		other.SetAdmin("upstream_model_name", props.UpstreamModelName)
-	}
-	/* APIDUO:remap-hardening:END */
-	appendTaskLogInfo(task, other)
-	return other
+	return model.TaskBillingOther(task)
 }
 
 /* APIDUO:task-refund:END */
@@ -187,13 +149,12 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 // other.image_count, the same field the HTTP image relay writes, so the log
 // detail shows one "billable image count" regardless of the serving path. The
 // value is a host-validated count fact (at most dto.MaxImageN), never a quota.
+// APIDUO:task-delta-log:BEGIN
 func setTaskImageCount(other *model.LogOther, value any) {
-	count, ok := value.(float64)
-	if !ok || count < 0 || count > float64(dto.MaxImageN) {
-		return
-	}
-	other.SetPublic("image_count", common.QuotaRound(count))
+	model.SetTaskImageCount(other, value)
 }
+
+// APIDUO:task-delta-log:END
 
 // taskDeliveredInline reports whether the submitting HTTP request itself
 // returns the task deliverable: the upstream completed immediately, or the
@@ -212,47 +173,16 @@ func taskDeliveredInline(c *gin.Context, task *model.Task) bool {
 	return ok && pinned.Protocol == jsplugin.ProtocolOpenAIImage
 }
 
+// APIDUO:task-delta-log:BEGIN
 func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
-	if task == nil || other == nil {
-		return
-	}
-	if task.TaskID != "" {
-		other.SetPublic("task_id", task.TaskID)
-	}
-	if task.PrivateData.ResultDiscarded {
-		// The result was delivered inline and the upstream snapshot was not
-		// persisted, so no artifact can be retrieved for this task.
-		other.SetPublic("result_discarded", true)
-	}
-	if task.PrivateData.Execution != nil {
-		AppendTaskPluginAuditInfo(other, task.PrivateData.Execution.TaskPlugin)
-	}
-	if task.PrivateData.UpstreamTaskID == "" && task.PrivateData.NodeName == "" {
-		return
-	}
-	if task.PrivateData.UpstreamTaskID != "" {
-		other.SetRoot("upstream_task_id", task.PrivateData.UpstreamTaskID)
-	}
-	if task.PrivateData.NodeName != "" {
-		other.SetRoot("node_name", task.PrivateData.NodeName)
-	}
+	model.AppendTaskLogInfo(task, other)
 }
+
+// APIDUO:task-delta-log:END
 
 /* APIDUO:task-refund:BEGIN */
 func taskBillingContextPriceData(bc *model.TaskBillingContext) *types.PriceData {
-	priceData := &types.PriceData{}
-	if bc != nil {
-		if bc.GroupRatio != nil {
-			priceData.GroupRatioInfo.GroupRatio = *bc.GroupRatio
-		}
-		priceData.GroupRatioInfo.GroupSpecialRatio = bc.GroupSpecialRatio
-		priceData.GroupRatioInfo.HasSpecialRatio = bc.HasSpecialRatio
-		if bc.ModelRatio != nil {
-			priceData.ModelRatio = *bc.ModelRatio
-		}
-		priceData.ReplaceOtherRatios(bc.OtherRatios)
-	}
-	return priceData
+	return model.TaskBillingContextPriceData(bc)
 }
 
 /* APIDUO:task-refund:END */
@@ -319,13 +249,10 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	if actualQuota < 0 {
 		return nil
 	}
-	evidence := task.PrivateData.Settlement
-	if !task.BillingSettlePending || evidence == nil || evidence.Reason == nil || evidence.Revision != task.BillingSettleRevision {
-		evidence = nil
-	} else {
-		reason = evidence.Reason
+	if reason == nil {
+		reason = common.NewMessage("Task billing")
 	}
-	quotaDelta, err := task.SettleQuota(ctx, actualQuota)
+	quotaDelta, err := task.SettleQuotaWithLog(ctx, actualQuota, reason, clamps...)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to settle task %s: %s", task.TaskID, err.Error()))
 		if !task.BillingSettlePending {
@@ -335,6 +262,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		}
 		return err
 	}
+	task.DeliverBillingLogs(quotaDelta)
 	preConsumedQuota := actualQuota - quotaDelta
 	if quotaDelta == 0 {
 		logger.LogInfo(ctx, common.LogText("task %s pre-consumed quota matches the actual quota (%s, %s)",
@@ -342,6 +270,9 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		return nil
 	}
 
+	if evidence := task.PrivateData.Settlement; evidence != nil && evidence.Revision == task.BillingSettleRevision-1 && evidence.Reason != nil {
+		reason = evidence.Reason
+	}
 	logger.LogInfo(ctx, common.LogText("task %s settles the difference: delta=%s (actual %s, pre-consumed %s, %s)",
 		task.TaskID,
 		logger.LogQuota(quotaDelta),
@@ -350,45 +281,6 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		reason.Error(),
 	))
 
-	var logType int
-	var logQuota int
-	if quotaDelta > 0 {
-		logType = model.LogTypeConsume
-		logQuota = quotaDelta
-	} else {
-		logType = model.LogTypeRefund
-		logQuota = -quotaDelta
-	}
-	other := taskBillingOther(task)
-	other.SetPublic("task_id", task.TaskID)
-	/* APIDUO:coding-plan-task-settlement:BEGIN */
-	// 结算差额日志不是一次新请求：看板按请求数统计时要排除这类行（见 GetCodingPlanUsage）。
-	other.SetPublic("task_billing_adjustment", true)
-	/* APIDUO:coding-plan-task-settlement:END */
-	other.SetPublic("pre_consumed_quota", preConsumedQuota)
-	other.SetPublic("actual_quota", actualQuota)
-	if evidence != nil {
-		// Only the worker that committed the delta writes the audit, including on replay.
-		RecordTaskUsageFallbackAudit(ctx, task, preConsumedQuota, actualQuota)
-		if evidence.Saturation != nil {
-			other.SetAdmin("quota_saturation", evidence.Saturation)
-		}
-	}
-	for _, clamp := range clamps {
-		attachQuotaSaturationToOther(other, clamp)
-	}
-	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   logType,
-		Content:   []*common.Message{reason},
-		ChannelId: task.GetBillingChannelId(),
-		ModelName: taskModelName(task),
-		Quota:     logQuota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
-		NodeName:  task.PrivateData.NodeName,
-	}.WithCodingPlanTask(task))
 	return nil
 }
 
@@ -483,20 +375,7 @@ func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[st
 // writes no consume row at all, so support could not answer "why was this
 // charged the call price?" after the fact.
 func recordedUsageFallback(expression string, usage map[string]any) bool {
-	if !billingexpr.UsedUsageKeys(expression)["tokens"] {
-		return false
-	}
-	switch tokens := usage["tokens"].(type) {
-	case float64:
-		return tokens <= 0
-	case int:
-		return tokens <= 0
-	case int64:
-		return tokens <= 0
-	default:
-		// Absent or unreadable: the token tier cannot have been taken.
-		return true
-	}
+	return model.RecordedUsageFallback(expression, usage)
 }
 
 // RecordTaskUsageFallbackAudit writes the audit row when the frozen snapshot
@@ -516,20 +395,7 @@ func RecordTaskUsageFallbackAudit(ctx context.Context, task *model.Task, reserve
 	}
 	logger.LogWarn(ctx, common.LogText("task %s settled without usage tokens (model %s, tier %s, reserved %s, settled %s)",
 		task.TaskID, taskModelName(task), snap.EstimatedTier, logger.LogQuota(reserved), logger.LogQuota(settled)))
-	other := taskBillingOther(task)
-	other.SetPublic("usage_fallback", "tokens_missing")
-	other.SetPublic("pre_consumed_quota", reserved)
-	other.SetPublic("actual_quota", settled)
-	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   model.LogTypeSystem,
-		Content:   []*common.Message{common.NewMessage("Task settled on the fallback tier: the vendor reported no usage tokens", nil)},
-		ChannelId: task.ChannelId,
-		ModelName: taskModelName(task),
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
-	})
+	model.RecordTaskBillingLog(model.TaskUsageFallbackLog(task, taskModelName(task), reserved, settled))
 }
 
 // APIDUO:task-usage-audit:END

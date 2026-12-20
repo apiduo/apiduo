@@ -41,6 +41,8 @@ func runCodingPlanWorkers(ctx context.Context, started func()) {
 	var cursor model.CodingPlanSweepCursor
 	var ticks int
 	var queues model.CodingPlanQueueMonitor
+	var monitor codingPlanMonitor
+	var lastDeliveryError time.Time
 	for _, job := range []struct {
 		period    time.Duration
 		immediate bool
@@ -49,6 +51,16 @@ func runCodingPlanWorkers(ctx context.Context, started func()) {
 		{codingPlanGateMaintenanceInterval, false, func() {
 			ticks++
 			runCodingPlanMaintenanceContext(ctx, ticks, &queues)
+		}},
+		{codingPlanGateMaintenanceInterval, true, func() { monitor.inspect(ctx) }},
+		// A slow log database must not delay gate recovery or reservation reaping.
+		{5 * time.Second, true, func() {
+			batch, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			if err := model.FlushTaskBillingLogs(batch, 100); err != nil && time.Since(lastDeliveryError) >= time.Minute {
+				common.SysLog(common.LogText("Task billing log delivery pending: %s", err.Error()))
+				lastDeliveryError = time.Now()
+			}
 		}},
 		{codingPlanReservationReaperInterval, true, func() { runCodingPlanReservationReaperOnce(ctx, &cursor) }},
 		{5 * time.Second, false, func() { pruneCodingPlanGateCompensationsContext(ctx) }},
@@ -132,6 +144,11 @@ func runCodingPlanMaintenanceContext(ctx context.Context, ticks int, queues *mod
 	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {
 		if _, _, err := reconcileCodingPlanLedgerBatch(ctx, codingPlanLedgerReconcileBatch); err != nil {
 			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
+		}
+	}
+	if ctx.Err() == nil {
+		if _, err := model.PruneTaskBillingLogOutbox(30*24*3600, 500); err != nil {
+			common.SysLog(common.LogText("Task billing log cleanup failed: %s", err.Error()))
 		}
 	}
 	if ctx.Err() == nil && ticks%codingPlanRetentionTicks == 0 {

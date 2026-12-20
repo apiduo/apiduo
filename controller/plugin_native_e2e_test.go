@@ -99,6 +99,9 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}))
+	// APIDUO:task-delta-log:BEGIN
+	require.NoError(t, database.AutoMigrate(&model.TaskBillingLogOutbox{}))
+	// APIDUO:task-delta-log:END
 	model.DB = database
 	model.LOG_DB = database
 	common.MemoryCacheEnabled = false

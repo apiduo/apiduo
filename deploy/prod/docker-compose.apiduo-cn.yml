@@ -96,7 +96,8 @@ services:
   apiduo-cn-redis:
     image: redis:8-alpine
     container_name: apiduo-cn-redis
-    mem_limit: 256m
+    # 单个 366 天满桶覆盖重建曾达 193.47 MiB。512 MiB 超过两倍峰值，另留 256 MiB 给 AOF、碎片和进程。
+    mem_limit: 768m
     restart: unless-stopped
     environment:
       # 仅容器内 redis-server / healthcheck 使用；真实值来自 /opt/apiduo-cn/.env（600）。
@@ -104,7 +105,7 @@ services:
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+      - exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
     volumes:
       # AOF 持久化（appendonlydir）：缓存/限流/会话/窗口计数，丢了可重建但会踢会话。
       - /www/data/apiduo-cn/redis:/data

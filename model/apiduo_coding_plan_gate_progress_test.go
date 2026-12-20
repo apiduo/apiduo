@@ -612,6 +612,16 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 			for pass := range 2 {
 				require.NoError(t, migrateDB())
 				assertGateMigration(t)
+				intent := TaskBillingLogOutbox{EventKey: "task_delta:1:1", TaskId: 1, Payload: "{}", Attempts: 3}
+				if pass == 0 {
+					require.NoError(t, DB.Create(&intent).Error)
+				}
+				intent.Id = 0
+				require.Error(t, DB.Create(&intent).Error)
+				var kept TaskBillingLogOutbox
+				require.NoError(t, DB.Where("event_key = ?", intent.EventKey).First(&kept).Error)
+				assert.Equal(t, 3, kept.Attempts)
+				assert.Zero(t, kept.DeliveredAt)
 				indexed, err := indexCodingTaskRequests(DB)
 				require.NoError(t, err)
 				assert.Equal(t, 1-pass, indexed)
@@ -649,5 +659,88 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 			require.Equal(t, 1, n)
 			assertCodingPlanGateUsage(t, 1, 29, 29, 1)
 		})
+	}
+}
+
+func TestCodingPlanGateLegacyInspectionMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			ctx := t.Context()
+			empty, err := InspectCodingPlanGateLegacyCompensations(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, empty.Total)
+			require.False(t, db.Migrator().HasTable(&CodingPlanGateCompensation{}))
+			migrateCodingPlanMatrixTables(t, db)
+			empty, err = InspectCodingPlanGateLegacyCompensations(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, empty.Total)
+			events := []CodingPlanGateCompensation{
+				{EventKey: "first", Kind: "set_window", UserSubscriptionId: 7, CreatedAt: 11, Attempts: 3, ClaimUntil: 99},
+				{EventKey: "second", Kind: "set_window", UserSubscriptionId: 8, CreatedAt: 12},
+				{EventKey: "mixed", Kind: "SYNC_WINDOW", UserSubscriptionId: 7, CreatedAt: 13},
+				{EventKey: "space", Kind: "sync_window ", UserSubscriptionId: 8, CreatedAt: 14},
+				{EventKey: "blank", Kind: "", UserSubscriptionId: 8, CreatedAt: 15},
+				{EventKey: "other", Kind: "Other", UserSubscriptionId: 9, CreatedAt: 16},
+				{EventKey: "lower", Kind: "other", UserSubscriptionId: 9, CreatedAt: 17},
+				{EventKey: "null", Kind: "", UserSubscriptionId: 9, CreatedAt: 18},
+				{EventKey: "history", Kind: "set_window", UserSubscriptionId: 10, CreatedAt: 1, ResolvedAt: 20},
+			}
+			for _, kind := range codingGateSupportedKinds {
+				events = append(events, CodingPlanGateCompensation{EventKey: kind, Kind: kind, CreatedAt: 100, UserSubscriptionId: 11})
+			}
+			require.NoError(t, db.Create(&events).Error)
+			require.NoError(t, db.Model(&CodingPlanGateCompensation{}).Where("event_key = ?", "null").UpdateColumn("kind", nil).Error)
+			var before, after []CodingPlanGateCompensation
+			require.NoError(t, db.Order("id").Find(&before).Error)
+			probe := &gateSQLProbe{Interface: db.Logger}
+			db.Logger = probe
+			report, err := InspectCodingPlanGateLegacyCompensations(ctx)
+			db.Logger = probe.Interface
+			require.NoError(t, err)
+			assert.Equal(t, LegacyCompensationReport{Total: 8, Subscriptions: 3, Oldest: 11, Newest: 18, NullKind: 1, SubscriptionSample: []int{7, 8, 9}, Kinds: map[string]int64{"set_window": 2, "SYNC_WINDOW": 1, "sync_window ": 1, "": 1, "Other": 1, "other": 1}}, report)
+			require.NoError(t, db.Order("id").Find(&after).Error)
+			assert.Equal(t, before, after)
+			var n int64
+			require.NoError(t, db.Model(&CodingPlanGateCompensation{}).Where("kind IS NULL").Count(&n).Error)
+			assert.EqualValues(t, 1, n)
+			for _, query := range probe.queries {
+				assert.True(t, strings.HasPrefix(query, "SELECT"), query)
+			}
+			db.Logger = probe
+			require.NoError(t, FlushTaskBillingLogs(ctx, 100))
+			(&Task{ID: 123}).DeliverBillingLogs(0)
+			_, err = PruneTaskBillingLogOutbox(30*86400, 500)
+			require.NoError(t, err)
+			db.Logger = probe.Interface
+			explainCodingMaintenance(t, db, probe.queries)
+		})
+	}
+}
+
+func TestCodingPlanGateRedisCapacity(t *testing.T) {
+	const info = "# Memory\r\nused_memory:314572800\r\nused_memory_peak:345678901\r\nmaxmemory:524288000\r\nused_memory_rss:333333333\r\nmaxmemory_policy:noeviction\r\n"
+	s, err := parseCodingPlanRedisMemory(info)
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanRedisCapacity{Used: 314572800, Peak: 345678901, Max: 524288000, RSS: 333333333, Policy: "noeviction"}, s)
+	for _, bad := range []string{"", strings.Replace(info, "used_memory:", "missing:", 1), strings.Replace(info, "524288000", "xyz", 1), strings.Replace(info, "333333333", "-1", 1)} {
+		_, err := parseCodingPlanRedisMemory(bad)
+		require.Error(t, err)
+	}
+	for _, tc := range []struct {
+		max, used uint64
+		level     string
+	}{
+		{0, 1 << 30, ""}, {400 << 20, 0, ""}, {(400 << 20) - 1, 0, "WARN"}, {500 << 20, (300 << 20) - 1, ""}, {500 << 20, 300 << 20, "WARN"}, {500 << 20, (400 << 20) - 1, "WARN"}, {500 << 20, 400 << 20, "CRITICAL"}, {500 << 20, 501 << 20, "CRITICAL"},
+	} {
+		assert.Equal(t, tc.level, (CodingPlanRedisCapacity{Max: tc.max, Used: tc.used}).Level())
+	}
+	if os.Getenv("TEST_REDIS_ADDR") != "" {
+		useCodingAdmissionMiniRedis(t)
+		stats, err := CheckCodingPlanRedisCapacity(t.Context())
+		require.NoError(t, err)
+		assert.Positive(t, stats.Used)
+		assert.NotEmpty(t, stats.Policy)
+		t.Logf("INFO memory %+v", stats)
 	}
 }

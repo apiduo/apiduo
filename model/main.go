@@ -418,6 +418,7 @@ func migrateDB() error {
 		&BillingStatementExport{},
 		// APIDUO:billing-statement:END
 		// APIDUO:coding-plan:BEGIN
+		&TaskBillingLogOutbox{},
 		&CodingPlanToken{},
 		&CodingPlanSeat{},
 		&CodingPlanReservation{},

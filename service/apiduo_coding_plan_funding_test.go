@@ -104,6 +104,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		}
 		if dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
+				&model.TaskBillingLogOutbox{},
 				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanSeatUsage{},
 				&model.CodingPlanSeat{},
@@ -125,6 +126,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 	})
 
 	require.NoError(t, db.AutoMigrate(
+		&model.TaskBillingLogOutbox{},
 		&model.User{},
 		&model.Token{},
 		&model.SubscriptionPlan{},
@@ -2177,4 +2179,243 @@ func TestCodingPlanMaintenanceConcurrentStart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, lease)
 	assert.Equal(t, map[string]any{"leader": "", "locked_until": int64(0), "is_leader": false}, c.instanceExtra()["coding_plan_maintenance"])
+}
+
+func TestCodingPlanMaintenanceInspections(t *testing.T) {
+	assert.Empty(t, legacyCompensationAlert(model.LegacyCompensationReport{}))
+	line := legacyCompensationAlert(model.LegacyCompensationReport{Total: 3, Subscriptions: 2, Kinds: map[string]int64{"set_window": 2}, NullKind: 1})
+	for _, text := range []string{"pending=3", "subscriptions=2", `"set_window":2`, "null_kind=1", "fails closed", "rebuild"} {
+		assert.Contains(t, line, text)
+	}
+	var m codingPlanMonitor
+	now := time.Now()
+	stats := model.CodingPlanRedisCapacity{Max: 192 << 20, Policy: "noeviction"}
+	assert.Contains(t, m.capacityAlert(now, stats, nil), "193.47 MiB")
+	assert.Empty(t, m.capacityAlert(now.Add(time.Minute), stats, nil))
+	stats.Used = 180 << 20
+	assert.Contains(t, m.capacityAlert(now.Add(2*time.Minute), stats, nil), "CRITICAL")
+	assert.Empty(t, m.capacityAlert(now.Add(11*time.Minute), stats, nil))
+	assert.Contains(t, m.capacityAlert(now.Add(12*time.Minute), stats, nil), "CRITICAL")
+	stats.Max = 0
+	assert.Empty(t, m.capacityAlert(now.Add(13*time.Minute), stats, nil))
+	assert.Contains(t, m.capacityAlert(now.Add(14*time.Minute), stats, context.DeadlineExceeded), "unavailable")
+}
+
+func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			session, task := codingSettlementFixture(t, dialect)
+			ctx, db := t.Context(), model.DB
+			task.PrivateData.NodeName = "submit-node"
+			task.Properties.UpstreamModelName = "mapped"
+			require.NoError(t, task.Insert())
+			require.NoError(t, session.Settle(100))
+			task.Status = model.TaskStatusSuccess
+			task.BillingSettlePending, task.BillingPendingTarget = true, 130
+			task.PrivateData.Settlement = &model.TaskSettlementEvidence{Revision: task.BillingSettleRevision + 1, Reason: common.NewMessage("stored reason"), Saturation: map[string]any{"kind": "overflow"}}
+			won, err := task.UpdateWithStatus(model.TaskStatusInProgress)
+			require.NoError(t, err)
+			require.True(t, won)
+			const hook = "reject_task_log_intent"
+			require.NoError(t, db.Callback().Create().After("gorm:create").Register(hook, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Model.(*model.TaskBillingLogOutbox); ok {
+					tx.AddError(errors.New("reject intent"))
+				}
+			}))
+			_, err = task.SettleQuota(ctx, 130)
+			require.NoError(t, db.Callback().Create().Remove(hook))
+			require.ErrorContains(t, err, "reject intent")
+			pending, err := model.ListPendingTaskSettlements(1)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			assert.Equal(t, 100, pending[0].Quota)
+			assert.Equal(t, 130, pending[0].BillingPendingTarget)
+			report, err := model.BuildCodingPlanLedgerReport(task.PrivateData.SubscriptionId)
+			require.NoError(t, err)
+			require.True(t, report.Ok)
+			assert.EqualValues(t, 100, report.AmountUsed)
+			assert.EqualValues(t, 2, report.EventCount)
+			assert.EqualValues(t, 100, report.Seats[0].ProjectionSettled)
+			var rows []model.TaskBillingLogOutbox
+			require.NoError(t, db.Find(&rows).Error)
+			require.Empty(t, rows)
+
+			// Simulate exit after commit, before the service can contact the log database.
+			stale := pending[0]
+			stale.PrivateData.NodeName = "wrong"
+			stale.PrivateData.Settlement = nil
+			stale.PrivateData.BillingContext = nil
+			stale.Properties = model.Properties{OriginModelName: "wrong"}
+			delta, err := stale.SettleQuota(ctx, 130)
+			require.NoError(t, err)
+			assert.Equal(t, 30, delta)
+			checkCodingSettlement(t, task, 130, 3)
+			require.Zero(t, countLogs(t))
+			require.NoError(t, db.Find(&rows).Error)
+			require.Len(t, rows, 1)
+			assert.Zero(t, rows[0].DeliveredAt)
+			assert.Contains(t, string(rows[0].Payload), "submit-node")
+			assert.NotContains(t, string(rows[0].Payload), "wrong")
+			require.NoError(t, RecalculateTaskQuota(ctx, &pending[0], 130, common.NewMessage("replay")))
+			require.NoError(t, RecalculateTaskQuota(ctx, &pending[0], 130, common.NewMessage("again")))
+			require.EqualValues(t, 1, countLogs(t))
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, rows[0].EventKey, log.RequestId)
+			assert.LessOrEqual(t, len(log.RequestId), 64)
+			assert.Equal(t, model.LogTypeConsume, log.Type)
+			assert.Equal(t, 30, log.Quota)
+			assert.Equal(t, "stored reason", log.Content)
+			assert.Equal(t, "test-model", log.ModelName)
+			assert.Equal(t, task.PrivateData.SubscriptionId, log.CodingSubscriptionId)
+			assert.Equal(t, task.PrivateData.CodingSeatId, log.CodingSeatId)
+			assert.Equal(t, task.PrivateData.CodingTokenId, log.CodingTokenId)
+			assert.Equal(t, "recover", log.CodingOriginRequestId)
+			assert.Equal(t, 2, log.CodingEventKind)
+			var other map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+			assert.Equal(t, true, other["task_billing_adjustment"])
+			assert.Equal(t, float64(100), other["pre_consumed_quota"])
+			assert.Equal(t, float64(130), other["actual_quota"])
+			require.Contains(t, other, "admin_info")
+			assert.Equal(t, map[string]any{"kind": "overflow"}, other["admin_info"].(map[string]any)["quota_saturation"])
+			assert.Contains(t, log.Other, "submit-node")
+			assert.Contains(t, log.Other, "mapped")
+			require.NoError(t, db.Find(&rows).Error)
+			require.Len(t, rows, 1)
+			assert.Positive(t, rows[0].DeliveredAt)
+			assert.Equal(t, 1, rows[0].Attempts)
+
+			// Lose the acknowledgement after the insert. The lease fences a live peer.
+			delta, err = pending[0].SettleQuotaWithLog(ctx, 100, common.NewMessage("refund"), &common.QuotaClamp{Op: "QuotaRound", Kind: common.QuotaClampOverflow, Original: 1e12, Clamped: common.MaxQuota})
+			require.NoError(t, err)
+			assert.Equal(t, -30, delta)
+			model.LOG_DB = nil
+			err = model.FlushTaskBillingLogs(ctx, 1)
+			model.LOG_DB = db
+			require.ErrorContains(t, err, "unavailable")
+			var row model.TaskBillingLogOutbox
+			require.NoError(t, db.Order("id desc").First(&row).Error)
+			assert.NotEqual(t, log.RequestId, row.EventKey)
+			assert.Equal(t, 1, row.Attempts)
+			assert.Positive(t, row.NextRetryAt-row.CreatedAt)
+			assert.NotEmpty(t, row.LastError)
+			assert.Zero(t, row.ClaimUntil)
+			assert.Zero(t, row.DeliveredAt)
+			require.NoError(t, model.FlushTaskBillingLogs(ctx, 1))
+			require.EqualValues(t, 1, countLogs(t))
+			require.NoError(t, db.Model(&row).Update("next_retry_at", 0).Error)
+			require.NoError(t, db.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+				if fields, ok := tx.Statement.Dest.(map[string]any); ok && fields["delivered_at"] != nil {
+					tx.AddError(errors.New("lost ack"))
+				}
+			}))
+			err = model.FlushTaskBillingLogs(ctx, 1)
+			require.NoError(t, db.Callback().Update().Remove(hook))
+			require.ErrorContains(t, err, "lost ack")
+			require.NoError(t, db.First(&row, row.Id).Error)
+			assert.Zero(t, row.DeliveredAt)
+			assert.Positive(t, row.ClaimUntil)
+			require.NoError(t, model.FlushTaskBillingLogs(ctx, 1))
+			require.EqualValues(t, 2, countLogs(t))
+			require.NoError(t, db.Model(&row).Update("claim_until", common.GetTimestamp()-1).Error)
+			require.NoError(t, model.FlushTaskBillingLogs(ctx, 1))
+			require.NoError(t, db.First(&row, row.Id).Error)
+			assert.Positive(t, row.DeliveredAt)
+			assert.Equal(t, 3, row.Attempts)
+			assert.Empty(t, row.LastError)
+			require.EqualValues(t, 2, countLogs(t))
+			refund := getLastLog(t)
+			require.NotNil(t, refund)
+			assert.Equal(t, model.LogTypeRefund, refund.Type)
+			assert.Equal(t, 30, refund.Quota)
+			assert.Equal(t, row.EventKey, refund.RequestId)
+			assert.Contains(t, refund.Other, "quota_saturation")
+
+			// Same direction and amount as revision one, but a different transition.
+			_, err = pending[0].SettleQuota(ctx, 130)
+			require.NoError(t, err)
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() { assert.NoError(t, model.FlushTaskBillingLogs(ctx, 10)) })
+			}
+			wg.Wait()
+			require.EqualValues(t, 3, countLogs(t))
+			require.NoError(t, db.Order("id").Find(&rows).Error)
+			require.Len(t, rows, 3)
+			assert.Equal(t, 1, rows[2].Attempts)
+			assert.NotEqual(t, log.RequestId, rows[2].EventKey)
+			assert.Positive(t, rows[2].DeliveredAt)
+			n, age, err := model.TaskBillingLogBacklog(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			assert.Zero(t, age)
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementFundingOutboxMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			session, coding := codingSettlementFixture(t, dialect)
+			require.NoError(t, session.Settle(100))
+			userID := coding.UserId
+			ctx, db := t.Context(), model.DB
+			common.RedisEnabled = false
+			seedSubscription(t, 501, userID, 1000, 100)
+			for i, source := range []string{BillingSourceWallet, BillingSourceSubscription} {
+				id := 501 + i
+				seedToken(t, id, userID, "sk-change-me-"+strconv.Itoa(i), 500)
+				task := makeTask(userID, 1, 100, id, source, 501)
+				task.BillingSettlePending, task.BillingPendingTarget = true, 125
+				require.NoError(t, db.Create(task).Error)
+				wallet := getUserQuota(t, userID)
+				used := getChannelUsedQuota(t, 1)
+				const hook = "reject_funding_log"
+				require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+					if _, ok := tx.Statement.Model.(*model.TaskBillingLogOutbox); ok {
+						tx.AddError(errors.New("reject intent"))
+					}
+				}))
+				err := RecalculateTaskQuota(ctx, task, 125, common.NewMessage("retry"))
+				require.NoError(t, db.Callback().Create().Remove(hook))
+				require.ErrorContains(t, err, "reject intent")
+				assert.Equal(t, wallet, getUserQuota(t, userID))
+				assert.EqualValues(t, 100, getSubscriptionUsed(t, 501))
+				assert.Equal(t, 500, getTokenRemainQuota(t, id))
+				assert.Equal(t, used, getChannelUsedQuota(t, 1))
+				var stored model.Task
+				require.NoError(t, db.First(&stored, task.ID).Error)
+				assert.Equal(t, 100, stored.Quota)
+				require.True(t, stored.BillingSettlePending)
+				assert.Equal(t, 125, stored.BillingPendingTarget)
+				model.LOG_DB = nil
+				err = RecalculateTaskQuota(ctx, &stored, 125, common.NewMessage("retry"))
+				model.LOG_DB = db
+				require.NoError(t, err)
+				assert.Equal(t, 475, getTokenRemainQuota(t, id))
+				assert.Equal(t, used+25, getChannelUsedQuota(t, 1))
+				if source == BillingSourceWallet {
+					assert.Equal(t, wallet-25, getUserQuota(t, userID))
+				} else {
+					assert.Equal(t, wallet, getUserQuota(t, userID))
+					assert.EqualValues(t, 125, getSubscriptionUsed(t, 501))
+				}
+				var intent model.TaskBillingLogOutbox
+				require.NoError(t, db.Where("task_id = ?", stored.ID).First(&intent).Error)
+				assert.Zero(t, intent.DeliveredAt)
+				assert.Equal(t, 1, intent.Attempts)
+				assert.Positive(t, intent.NextRetryAt)
+				require.NoError(t, db.Model(&intent).Update("next_retry_at", 0).Error)
+				require.NoError(t, RecalculateTaskQuota(ctx, &stored, 125, common.NewMessage("ignored")))
+				log := getLastLog(t)
+				require.NotNil(t, log)
+				assert.Equal(t, "test_token", log.TokenName)
+				assert.Equal(t, "retry", log.Content)
+				assert.Equal(t, 25, log.Quota)
+				assert.Equal(t, intent.EventKey, log.RequestId)
+				assert.EqualValues(t, i+1, countLogs(t))
+			}
+		})
+	}
 }

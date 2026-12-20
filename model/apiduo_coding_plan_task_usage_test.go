@@ -2,10 +2,12 @@ package model
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -171,4 +173,106 @@ func TestGetCodingPlanUsageNetsTaskRefundsAndAdjustments(t *testing.T) {
 	assert.EqualValues(t, 100, usage.Models[0].Consumed)
 	assert.EqualValues(t, 2, usage.Models[1].Requests, "glm-5：普通请求 + 失败任务（仍算一次请求）")
 	assert.EqualValues(t, 30, usage.Models[1].Consumed, "失败任务退款后净消耗为 0")
+}
+
+func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres", "clickhouse"} {
+		t.Run(dialect, func(t *testing.T) {
+			truncateTables(t)
+			prev, prevType, prevPath := LOG_DB, common.LogDatabaseType(), common.SQLitePath
+			t.Cleanup(func() { LOG_DB, common.SQLitePath = prev, prevPath; common.SetLogDatabaseType(prevType) })
+			var dsn string
+			if dialect == "clickhouse" {
+				dsn = os.Getenv("TEST_CLICKHOUSE_DSN")
+				if dsn == "" {
+					t.Skip("TEST_CLICKHOUSE_DSN is not configured")
+				}
+			} else {
+				dsn, common.SQLitePath = createCodingMigrationDSN(t, dialect)
+			}
+			t.Setenv("LOG_SQL_DSN", dsn)
+			logDB, typ, err := chooseDB("LOG_SQL_DSN", true)
+			require.NoError(t, err)
+			sqlDB, err := logDB.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+			common.SetLogDatabaseType(typ)
+			LOG_DB = logDB
+			if dialect == "clickhouse" {
+				require.NoError(t, logDB.Exec(clickHouseLogCreateTableSQL(0)).Error)
+				t.Setenv("LOG_WRITER_ASYNC", "true")
+				t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+				require.NoError(t, StartLogWriter())
+				t.Cleanup(ShutdownLogWriter)
+			} else {
+				for range 2 {
+					require.NoError(t, logDB.AutoMigrate(&Log{}))
+				}
+			}
+			user := User{Username: "separate", Quota: 200}
+			require.NoError(t, DB.Create(&user).Error)
+			task := Task{UserId: user.Id, TaskID: "separate", Quota: 50}
+			if dialect == "clickhouse" {
+				task.BillingSettleRevision = time.Now().UnixNano()
+			}
+			require.NoError(t, DB.Create(&task).Error)
+			delta, err := task.SettleQuotaWithLog(t.Context(), 60, common.NewMessage("difference"))
+			require.NoError(t, err)
+			assert.Equal(t, 10, delta)
+			var row TaskBillingLogOutbox
+			require.NoError(t, DB.Where("task_id = ?", task.ID).First(&row).Error)
+			require.NoError(t, FlushTaskBillingLogs(t.Context(), 1))
+			require.NoError(t, DB.First(&row, row.Id).Error)
+			assert.Positive(t, row.DeliveredAt)
+			require.NoError(t, DB.Model(&row).Update("delivered_at", 0).Error)
+			require.NoError(t, FlushTaskBillingLogs(t.Context(), 1))
+			var logs []Log
+			require.NoError(t, logDB.Where("request_id = ?", row.EventKey).Find(&logs).Error)
+			require.Len(t, logs, 1)
+			assert.Equal(t, "difference", logs[0].Content)
+			assert.Equal(t, 10, logs[0].Quota)
+			assert.Equal(t, "separate", logs[0].Username)
+			assert.Contains(t, logs[0].Other, "task_billing_adjustment")
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementPartialFallbackReplay(t *testing.T) {
+	truncateTables(t)
+	ctx := t.Context()
+	user := User{Username: "fallback", Quota: 200}
+	require.NoError(t, DB.Create(&user).Error)
+	task := Task{TaskID: "fallback", UserId: user.Id, Quota: 100, BillingPendingTarget: 120, BillingSettlePending: true, BillingSettleRevision: 1}
+	task.PrivateData.Settlement = &TaskSettlementEvidence{Revision: 1, Reason: common.NewMessage("fallback charged")}
+	task.PrivateData.BillingContext = &TaskBillingContext{TieredSnapshot: &billingexpr.BillingSnapshot{ExprString: `u("tokens") > 0 ? tier("a", u("tokens")) : tier("b", 10)`}}
+	require.NoError(t, DB.Create(&task).Error)
+	bad := TaskBillingLogOutbox{EventKey: "broken", Payload: "{}", CreatedAt: common.GetTimestamp() - 300}
+	require.NoError(t, DB.Create(&bad).Error)
+	_, err := task.SettleQuota(ctx, 120)
+	require.NoError(t, err)
+	var intent TaskBillingLogOutbox
+	require.NoError(t, DB.Where("task_id = ?", task.ID).First(&intent).Error)
+	var payload taskBillingPayload
+	require.NoError(t, common.UnmarshalJsonStr(string(intent.Payload), &payload))
+	require.NotNil(t, payload.Fallback)
+	require.NoError(t, LOG_DB.Create(payload.Fallback).Error)
+	n, age, err := TaskBillingLogBacklog(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, n)
+	assert.GreaterOrEqual(t, age, int64(300))
+	require.ErrorContains(t, FlushTaskBillingLogs(ctx, 2), "key mismatch")
+	require.NoError(t, DB.First(&intent, intent.Id).Error)
+	assert.Positive(t, intent.DeliveredAt)
+	require.NoError(t, DB.First(&bad, bad.Id).Error)
+	assert.Zero(t, bad.DeliveredAt)
+	assert.Positive(t, bad.NextRetryAt)
+	var logs []Log
+	require.NoError(t, LOG_DB.Order("id").Find(&logs).Error)
+	require.Len(t, logs, 2)
+	assert.Equal(t, LogTypeSystem, logs[0].Type)
+	assert.Equal(t, intent.EventKey+":fallback", logs[0].RequestId)
+	assert.Contains(t, logs[0].Other, "tokens_missing")
+	assert.Equal(t, LogTypeConsume, logs[1].Type)
+	assert.Equal(t, 20, logs[1].Quota)
+	assert.Equal(t, "fallback charged", logs[1].Content)
 }

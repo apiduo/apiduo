@@ -968,3 +968,15 @@ files	404
 blocks	1578
 added	20159
 deleted	7323
+
+# 2026-12-21 Coding Plan SHOULD 第二批（S6 切版遗留检查、S7 任务差额日志 outbox、S8 Redis 容量模板）：
+# - 新表：model/main.go 既有 coding-plan 块 +1 行，model/task_cas_test.go 既有块 +2 行；
+# - 任务日志构造（Other/计费上下文/插件审计/fallback）移入自有 model/apiduo_task_billing_snapshot.go，
+#   service/task_billing.go 与 service/task_plugin_audit.go 内原实现改为委托（删除上游实现行 +103，
+#   task_billing.go 新增/替换 task-delta-log 标记块、task_billing_test.go +2 块、plugin_native_e2e_test.go +1 块，净 +5 块）；
+# - 上游新增行减少 37（shared 实现在自有文件，不计合并面）。
+# 相对上一条 +0 files / +5 blocks / -37 added / +103 deleted；预算按规则同步为实测值。
+files	404
+blocks	1583
+added	20122
+deleted	7426

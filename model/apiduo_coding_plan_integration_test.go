@@ -73,7 +73,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 			&SubscriptionOrder{},
 			&UserSubscription{},
 			&SubscriptionPlan{},
-			&AuditOutbox{}, &CodingPlanSeat{},
+			&TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{},
 			&CodingPlanToken{},
 			&TopUp{},
 			&User{},
@@ -105,7 +105,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&UserSubscription{},
 		&SubscriptionOrder{},
 		&SubscriptionPreConsumeRecord{},
-		&AuditOutbox{}, &CodingPlanSeat{},
+		&TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
 		&SystemTaskLock{}, &SystemTask{},
 		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
@@ -584,6 +584,10 @@ func openCodingMigrationDB(t *testing.T, dialect string) {
 func assertGateMigration(t *testing.T) {
 	t.Helper()
 	m := DB.Migrator()
+	require.True(t, m.HasTable(&TaskBillingLogOutbox{}))
+	for _, idx := range []string{"idx_tbl_due", "idx_tbl_task", "idx_tbl_retention", "idx_tbl_event"} {
+		require.True(t, m.HasIndex(&TaskBillingLogOutbox{}, idx), idx)
+	}
 	require.True(t, m.HasTable(&CodingPlanLedgerBaseline{}))
 	require.True(t, m.HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_time"))
 	require.True(t, m.HasIndex(&Task{}, "CodingRequestId"))
@@ -617,7 +621,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
+				&SubscriptionPreConsumeRecord{}, &TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 				&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
@@ -791,6 +795,7 @@ func TestCodingPlanRetentionDatabaseMatrix(t *testing.T) {
 			for i, stamp := range []int64{old, old, now, 0} {
 				key := fmt.Sprint(i)
 				require.NoError(t, db.Create(&CodingPlanGateCompensation{EventKey: key, ResolvedAt: stamp}).Error)
+				require.NoError(t, db.Create(&TaskBillingLogOutbox{EventKey: key, Payload: "{}", DeliveredAt: stamp}).Error)
 				require.NoError(t, db.Create(&AuditOutbox{EventId: key, Payload: "{}", DeliveredAt: stamp}).Error)
 			}
 			for _, tc := range []struct {
@@ -800,6 +805,7 @@ func TestCodingPlanRetentionDatabaseMatrix(t *testing.T) {
 				want  []int
 			}{
 				{&CodingPlanGateCompensation{}, PruneCodingPlanGateCompensations, 1, []int{3, 4}},
+				{&TaskBillingLogOutbox{}, PruneTaskBillingLogOutbox, 1, []int{3, 4}},
 				{&AuditOutbox{}, PruneAuditOutbox, 1, []int{3, 4}},
 			} {
 				n, err := tc.prune(30*86400, 1)
@@ -960,7 +966,7 @@ func explainCodingMaintenance(t *testing.T, db *gorm.DB, queries []string) {
 	if db.Dialector.Name() == "sqlite" {
 		prefix = "EXPLAIN QUERY PLAN "
 	}
-	for _, match := range []string{"ORDER BY updated_at, id", "attempts > 0 ORDER BY next_retry_at", "attempts = 0 ORDER BY next_retry_at", "resolved_at = 0 LIMIT 201", "coding_gate_recovery = true ORDER BY id LIMIT 201"} {
+	for _, match := range []string{"GROUP BY user_subscription_id,", "ORDER BY next_retry_at, id LIMIT 100", "ORDER BY id LIMIT 10", "ORDER BY delivered_at, id", "ORDER BY updated_at, id", "attempts > 0 ORDER BY next_retry_at", "attempts = 0 ORDER BY next_retry_at", "resolved_at = 0 LIMIT 201", "coding_gate_recovery = true ORDER BY id LIMIT 201"} {
 		for _, query := range queries {
 			if !strings.HasPrefix(query, "SELECT") || !strings.Contains(query, match) {
 				continue

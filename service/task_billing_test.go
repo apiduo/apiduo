@@ -54,6 +54,9 @@ func TestMain(m *testing.M) {
 	}
 
 	if err := db.AutoMigrate(
+		// APIDUO:task-delta-log:BEGIN
+		&model.TaskBillingLogOutbox{},
+		// APIDUO:task-delta-log:END
 		&model.Task{},
 		&model.User{},
 		&model.Token{},
@@ -78,6 +81,9 @@ func TestMain(m *testing.M) {
 func truncate(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
+		// APIDUO:task-delta-log:BEGIN
+		model.DB.Exec("DELETE FROM task_billing_log_outbox")
+		// APIDUO:task-delta-log:END
 		model.DB.Exec("DELETE FROM tasks")
 		model.DB.Exec("DELETE FROM users")
 		model.DB.Exec("DELETE FROM tokens")
@@ -1046,7 +1052,7 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 func useTaskRefundDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := useProviderPluginDatabase(t)
-	tables := []any{&model.Task{}, &model.Token{}, &model.UserSubscription{}, &model.Log{}}
+	tables := []any{&model.Task{}, &model.Token{}, &model.UserSubscription{}, &model.Log{}, &model.TaskBillingLogOutbox{}}
 	require.NoError(t, db.AutoMigrate(tables...))
 	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(tables...)) })
 	return db

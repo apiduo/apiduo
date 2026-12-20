@@ -372,6 +372,76 @@ else
     note "读不到 logs 的按天 TTL（engine_full 里没有 toIntervalDay）"
 fi
 
+echo "== 10. Coding Plan 遗留补偿 =="
+coding_plan_sql() {
+    docker exec -i "$MYSQL" sh -c '
+        [ -n "$MYSQL_ROOT_PASSWORD" ] && [ -n "$MYSQL_DATABASE" ] || exit 1
+        export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+        exec mysql --connect-timeout=5 -uroot -BN "$MYSQL_DATABASE"
+    ' 2>/dev/null
+}
+
+if ! present="$(coding_plan_sql <<'SQL'
+SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_name = 'coding_plan_gate_compensations';
+SQL
+)"; then
+    bad "无法检查主库补偿表，核对 MySQL 容器、库名与凭据"
+elif [ "$present" = 0 ]; then
+    pass "尚无补偿表，跳过遗留检查"
+elif [ "$present" != 1 ]; then
+    bad "无法确认补偿表状态"
+elif ! legacy="$(coding_plan_sql <<'SQL'
+SELECT COUNT(*) FROM coding_plan_gate_compensations
+WHERE resolved_at = 0 AND (kind IS NULL OR CAST(kind AS BINARY) NOT IN
+('sync_window','release_all','release_concurrency','advance_revision','release_inflight','failed_admission'));
+SQL
+)" || ! [[ "$legacy" =~ ^[0-9]+$ ]]; then
+    bad "无法统计遗留补偿，检查表结构和查询权限"
+elif [ "$legacy" = 0 ]; then
+    pass "无未决的不支持类型补偿"
+else
+    note "未决遗留补偿 $legacy 条。旧消费者可能循环报错，禁止带存量混跑。先用能识别该类型的版本排空，或排空所有旧进程后由新版阻断相关订阅（503）、按主库权威重建并验证结清"
+fi
+
+echo "== 11. Coding Plan Redis 容量 =="
+if ! memory="$(docker exec "$REDIS" sh -c '
+    [ -n "$REDIS_PASSWORD" ] || exit 1
+    export REDISCLI_AUTH="$REDIS_PASSWORD"
+    exec redis-cli --raw INFO memory
+' 2>/dev/null)"; then
+    note "Redis 容器未运行或未配置密码，无法验收容量"
+elif ! metrics="$(printf '%s\n' "$memory" | awk -F: '
+    {sub(/\r$/, "", $2)}
+    $1=="used_memory" {used=$2}
+    $1=="maxmemory" {cap=$2}
+    $1=="maxmemory_policy" {policy=$2}
+    END {
+        if (used !~ /^[0-9]+$/ || cap !~ /^[0-9]+$/ || policy !~ /^[a-z0-9-]+$/) exit 1
+        rate = cap+0 > 0 ? used*100/cap : 0
+        print used, cap, policy, int(rate), (cap+0>0 && cap+0<419430400)
+    }')"; then
+    note "Redis INFO memory 不完整，请核对认证和 INFO 权限"
+else
+    read -r redis_used redis_max policy rate undersized <<< "$metrics"
+    if [ "$policy" != noeviction ]; then
+        bad "Redis 策略 $policy 可能淘汰闸门键，改为 noeviction"
+    fi
+    if [ "$undersized" = 1 ]; then
+        bad "Redis maxmemory=$redis_max B 低于 400 MiB（366 天峰值 193.47 MiB）。限制销售，按手册扩至 512mb / 容器 768m 后复验"
+    fi
+    summary="Redis used_memory=$redis_used maxmemory=$redis_max policy=$policy 使用率 $rate%"
+    if [ "$redis_max" = 0 ]; then
+        note "Redis maxmemory=0，未设上限，跳过使用率判断，另核容器 OOM 风险"
+    elif [ "$rate" -ge 80 ]; then
+        bad "${summary}，noeviction 可能拒写，停止扩售并扩容"
+    elif [ "$rate" -ge 60 ]; then
+        note "${summary}，复核其他业务与重建余量"
+    elif [ "$undersized" = 0 ] && [ "$policy" = noeviction ]; then
+        pass "$summary"
+    fi
+fi
+
 echo
 printf '结果: OK=%d WARN=%d FAIL=%d\n' "$ok" "$warn" "$fail"
 [ "$fail" -eq 0 ] || exit 1

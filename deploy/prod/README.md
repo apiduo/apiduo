@@ -12,7 +12,7 @@
 | 应用 | 容器 `apiduo-cn`，`127.0.0.1:39047 → 3000`，当前 `0.0.119` |
 | 主库 | 容器 `apiduo-cn-mysql`（mysql 8.2，库 `apiduo_cn`），2.2G |
 | 日志库 | 容器 `apiduo-cn-clickhouse`（25.8，库 `apiduo_cn_logs`），TTL 360 天 |
-| Redis | 专用容器 `apiduo-cn-redis`（`redis:8-alpine`，仅 `apiduo-cn_default` 内网，无宿主端口）；`--appendonly yes`、`--maxmemory 192mb`、`noeviction`；数据 `/www/data/apiduo-cn/redis`；密码在 compose 插值文件 `/opt/apiduo-cn/.env` 的 `APIDUO_REDIS_PASSWORD`，容器 env 的 `REDIS_CONN_STRING=redis://:<pass>@apiduo-cn-redis:6379/0` |
+| Redis | 专用容器 `apiduo-cn-redis`（`redis:8-alpine`，仅 `apiduo-cn_default` 内网，无宿主端口）；`--appendonly yes`、入库模板容器 768 MiB、`--maxmemory 512mb`、`noeviction`；数据 `/www/data/apiduo-cn/redis`；密码在 compose 插值文件 `/opt/apiduo-cn/.env` 的 `APIDUO_REDIS_PASSWORD`，容器 env 的 `REDIS_CONN_STRING=redis://:<pass>@apiduo-cn-redis:6379/0` |
 | Token Plan 域名 | `https://tokenplan.apiduo.cn`（形态 B 同实例双域名：`APIDUO_CODING_HOSTS=tokenplan.apiduo.cn`、`APIDUO_CODING_PUBLIC_ORIGIN`、共享 Cookie `SESSION_COOKIE_DOMAIN=.apiduo.cn`；vhost `tokenplan.apiduo.cn{,-ssl}.conf` 复用 `127.0.0.1:39047`，证书 acme.sh Let's Encrypt ECC） |
 | 编排 | `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`（本目录同名文件是入库版） |
 | 应用密钥 | `/www/data/apiduo-cn/.env`（600） |
@@ -20,7 +20,7 @@
 | 备份 | `/www/backup/apiduo-cn/<时间戳>/`，每日 04:20，保留 14 天 |
 | 配置副本 | `/opt/apiduo-cn/nginx/*.conf`（安装到 `/www/server/panel/vhost/nginx/`） |
 
-资源占用：容器限额 6+6+2=14G，实测整机用 16/47G；磁盘用 17%。
+资源占用：入库模板容器限额 6+6+2+0.75=14.75 GiB，实测整机用 16/47G；磁盘用 17%。
 
 ## 二、上线前自检
 
@@ -28,7 +28,7 @@
 ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
 ```
 
-9 节检查，`FAIL` 必须清零。重点看三项：
+11 节检查，`FAIL` 必须清零。重点看三项：
 
 1. **`/api/status` 的 `success` 字段**，不是 HTTP 200。`/api/status` 恒 200，
    只有 `success=true` 才说明 DB 连上、迁移跑完。
@@ -131,6 +131,84 @@ docker logs --since 10m apiduo-cn 2>&1 | grep -E 'Coding Plan (maintenance|reape
 
 连续 90 秒未观察到有效持有者会记录 `WARN Coding Plan maintenance has no leader`，之后每分钟至多一次。核对主库连通性、写权限、Redis 和旧持有者存活状态。需要手动接管时，确认另一副本健康，经审批排空并正常停止旧持有者。旧节点失联时等待到期，禁止手改锁行或并发拉起独立维护进程。复查新 `task_id`、`locked_until` 持续推进、`lease acquired` 日志和积压变化。实例报告的 `extra.coding_plan_maintenance` 为最近一次观测。
 
+## 二·七、Coding Plan 切版前置检查与遗留补偿
+
+**切到 v4 前必须排空旧进程，包括后台 worker。** 旧版无法识别新信用格式、版本事件或 `execution_state`。v4 引导会封住 v1–v3 并撤销旧 ready。禁止混跑、手改引导锁或直接回退镜像。需要回退时先停流、核账，按经审批的一致性恢复方案处理主库和 Redis。
+
+`preflight.sh` 第 10 节只读主库。无表或没有遗留记录显示 OK，查询失败显示 FAIL。非零显示 WARN，因为新版有自动恢复路径，但切版前必须安排排空和核账。能识别事件的旧版本可先停止接单并排尽队列。不支持该类型的旧消费者可能循环报错，不能让它带存量继续运行。
+
+以下 SQL 在 MySQL 使用二进制比较，保留大小写和尾空格差异。PostgreSQL 和 SQLite 的标准项目表将两处 `CAST(kind AS BINARY)` 换成 `kind` 即可。时间为 Unix 秒，NULL 与空串分列统计。不同种类可能属于同一订阅，去重订阅总数以第一条查询为准。
+
+```sql
+SELECT COUNT(*) AS pending, COUNT(DISTINCT user_subscription_id) AS subscriptions,
+       MIN(created_at) AS oldest, MAX(created_at) AS newest
+FROM coding_plan_gate_compensations
+WHERE resolved_at = 0 AND (kind IS NULL OR CAST(kind AS BINARY) NOT IN
+('sync_window','release_all','release_concurrency','advance_revision','release_inflight','failed_admission'));
+
+SELECT exact_kind, COUNT(*) AS pending
+FROM (
+  SELECT CAST(kind AS BINARY) AS exact_kind FROM coding_plan_gate_compensations
+  WHERE resolved_at = 0
+) AS events
+WHERE exact_kind IS NULL OR exact_kind NOT IN
+('sync_window','release_all','release_concurrency','advance_revision','release_inflight','failed_admission')
+GROUP BY exact_kind;
+```
+
+若仍有 `set_window`、未知或空类型，保存统计和备份，确认旧实例全部退出后再启动新版。受影响订阅准入返回 503。维护主节点将其标为 `coding_gate_recovery`，每轮最多标记 200 个订阅。新版按主库重建并核验窗口、席位和版本，确认无新遗留事件后才按重建高水位结清。不要手工改 `resolved_at` 或删除补偿。
+
+```bash
+docker logs --since 30m apiduo-cn 2>&1 | grep -E 'Coding Plan gate (unsupported compensation|queued|recovered subscription .*resolved=|recovery failed)|Task billing log'
+```
+
+主节点接管后及每 10 分钟汇总存量，清零后不再打印该告警。复跑 SQL 确认清零并验证准入。若持续不降，核对订阅是否仍存在、主节点租约、Redis 容量及重建错误。没有对应订阅的孤立记录需人工核账。
+
+异步任务差额日志在主库 `task_billing_log_outbox` 留存。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照日志库 `logs.request_id`。重试由维护主节点自动执行，已投递行保留 30 天。未投递行不能清理。
+
+```sql
+SELECT event_key, created_at, attempts, next_retry_at, claim_until, last_error
+FROM task_billing_log_outbox WHERE delivered_at = 0
+ORDER BY next_retry_at, id LIMIT 20;
+```
+
+## 二·八、Coding Plan Redis 容量预算与验收
+
+入库模板用 Redis 8、AOF 和 `noeviction`，容器 768 MiB，`maxmemory` 512 MiB。多出的 256 MiB 用于分配器、碎片、进程和 AOF 重写，仍要实测写时复制开销。旧上限 192 MiB 低于单个全年满桶订阅的历史覆盖重建峰值，其他业务和重建影子都不计时也只够约 107 个七天满桶订阅。
+
+| 单订阅场景 | 历史基准（字节） | 换算 |
+|---|---:|---:|
+| 7 天，604,800 行，10,080 个分钟桶，稳态增量 | 1,865,440 | 1.78 MiB |
+| 366 天，527,040 个分钟桶，稳态增量 | 99,949,368 | 95.32 MiB |
+| 366 天覆盖重建，旧窗口与影子同时在内存 | 202,864,608 | 193.47 MiB 峰值 |
+
+数据来自 `model/apiduo_coding_plan_gate_bench_test.go` 的规模基准，历史环境为 Redis 7.4.12、510 MiB、关闭 AOF/RDB。MiB 按字节除以 2²⁰，GiB 除以 2³⁰。2026-12-20 在隔离 Redis 8.12.2、768/512 MiB、AOF 开启的复测中，7 天与 366 天稳态增量分别为 859,376 和 42,329,672 B，覆盖重建服务端峰值分别为 4,344,712 和 87,760,032 B。不同版本、数据分布和并发会改变结果，预算仍取历史高值，开售前按目标规格复验。
+
+- 仅稳态就需约 `1.78 × 七天满桶数 + 95.32 × 全年满桶数` MiB。1,000 个七天订阅约 1.74 GiB，1,000 个全年订阅约 93.1 GiB。两者均超出模板。
+- 保守预算在上述稳态和其他业务高水位之上，每个并行全年重建再预留至少两倍峰值（约 387 MiB）。512 MiB 模板扣除一份预留仅余约 125 MiB，放一个全年满桶订阅后其他业务只剩约 30 MiB。售前以实测峰值和并行重建数核算，余量不足就限制销售、先扩容。
+- 两倍峰值向上取整到 400 MiB，作为有限上限的最低检查线。维护主节点每 30 秒读取 `INFO memory`。低于下限或使用率 ≥60% 报 WARN，≥80% 报 CRITICAL。状态变化立即告警，同级每 10 分钟至多一次。`noeviction` 到顶会拒写，闸门可能返回 503。`maxmemory=0` 跳过比例告警，仍须检查容器上限。
+- `preflight.sh` 第 11 节更严格。有限上限低于 400 MiB、使用率 ≥80% 或策略非 `noeviction` 均 FAIL。使用率 ≥60% 且低于 80%、无限制或读不到指标时 WARN。无法读数时不能据此确认容量。
+
+**验收只能用独立临时 MySQL 和 Redis。** 夹具会清空所选 Redis 库并删除测试表，不得指向生产或共享开发实例。在仓库根目录设置 `TEST_MYSQL_DSN` 和 `TEST_REDIS_ADDR`，使用仅回环可达的临时实例。基准使用无密码 Redis 客户端。按生产资源和持久化选项启动，每个场景最好用全新实例隔离历史峰值。
+
+```bash
+for scenario in 7d 366d; do
+  APIDUO_BENCH_SCENARIO="$scenario" APIDUO_BENCH_ROWS=604800 \
+    go test -tags apiduo_bench -count=1 -timeout 30m -v ./model -run '^TestCodingPlanGateScaleBench$' || break
+done
+```
+
+读 `BENCH M1 overwrite_delta`、`memory phase=after_free` 和 `BENCH M2 phase=overwrite` 的 `duration`、`peak_used`、`server_used_memory_peak`。后者是服务端历史峰值，采样值可能漏掉瞬时尖峰。再叠加预计的其他业务与并发重建负载。验收要求稳态和重建峰值均低于 `maxmemory`，无新增 OOM、淘汰或容器 OOMKill，RSS 和容器内存也有余量。生产只读复核命令如下。
+
+```bash
+docker exec apiduo-cn-redis sh -c 'export REDISCLI_AUTH="$REDIS_PASSWORD"; redis-cli --raw INFO all' \
+  | grep -E '^(used_memory|used_memory_peak|used_memory_rss|maxmemory|maxmemory_policy|evicted_keys|errorstat_OOM|aof_enabled):'
+docker stats --no-stream apiduo-cn-redis
+docker inspect -f '{{.State.OOMKilled}}' apiduo-cn-redis
+```
+
+扩容前先核对宿主机余量、备份与 AOF 状态，同步提高 compose 的 `mem_limit` 和 `--maxmemory`。单实例重建会中断服务，需审批、排空流量并安排维护窗口。有主从时先扩副本，确认追平后受控切换，逐台处理。单实例在部署目录执行 `docker compose -f docker-compose.apiduo-cn.yml up -d --no-deps --force-recreate apiduo-cn-redis`，保持原数据挂载和密码。确认健康、AOF 加载完成、预检通过、维护主节点和 Gate 恢复正常后再放量。
+
 ## 三、发版（push main 自动发版）
 
 ```bash
@@ -170,6 +248,8 @@ ssh ai-prod '/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.287'
 - commit message 里只要出现 `[skip release]`，整次发版被跳过。
 
 ## 四、回滚（三级，从快到慢）
+
+**Coding Plan v4 不可按本节直接降回旧版。** 跨版本恢复见二·七。
 
 **第 1 级：回滚镜像（30 秒，首选）**
 
