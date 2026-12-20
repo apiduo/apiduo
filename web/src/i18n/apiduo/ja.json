@@ -1502,6 +1502,23 @@
     "Periodic ledger reconciliation": "定期的な台帳照合",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "台帳の整合性を定期的に確認し、不一致があればルート管理者に通知します。デフォルトはオフです。",
     "Team plans cannot use automatic quota reset": "チームプランではクォータの自動リセットを利用できません",
-    "View all announcements": "すべてのお知らせを見る"
+    "View all announcements": "すべてのお知らせを見る",
+    "Coding Plan 5h window quota exhausted": "Coding Plan の5時間あたりの利用枠を使い切りました",
+    "Coding Plan concurrency limit reached": "Coding Plan の同時リクエスト数が上限に達しました",
+    "Coding Plan gate is unavailable": "現在 Coding Plan ではリクエストを受け付けられません",
+    "Coding Plan limit configuration is invalid": "Coding Plan の上限設定が無効です",
+    "Coding Plan monthly quota exhausted": "Coding Plan の月間利用枠を使い切りました",
+    "Coding Plan plans cannot use automatic quota reset": "Coding Plan のプランでは利用枠を自動リセットできません",
+    "Coding Plan quota amount is invalid": "Coding Plan の利用枠の値が無効です",
+    "Coding Plan quota amount must be greater than 0": "Coding Plan の利用枠には 0 より大きい値を指定してください",
+    "Coding Plan request rate limit reached": "Coding Plan のリクエスト頻度が上限に達しました",
+    "Coding Plan reservation is unavailable for execution": "この Coding Plan の予約枠ではリクエストを実行できません",
+    "Coding Plan subscription usage cannot be reset": "Coding Plan のサブスクリプションの使用量はリセットできません",
+    "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead": "Coding Plan のサブスクリプションは削除できません。解約してください",
+    "Coding Plan weekly window quota exhausted": "Coding Plan の週間利用枠を使い切りました",
+    "request id is already bound to another Coding Plan subscription": "リクエスト ID は別の Coding Plan サブスクリプションに紐付いています",
+    "request id is already bound to another Coding Plan token": "リクエスト ID は別の Coding Plan トークンに紐付いています",
+    "request id is empty": "リクエスト ID が空です",
+    "subscription pre-consume already refunded": "サブスクリプションから事前に差し引いた利用枠は返還済みです"
   }
 }

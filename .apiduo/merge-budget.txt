@@ -988,3 +988,16 @@ files	404
 blocks	1582
 added	20109
 deleted	7426
+
+# 2026-12-21 复核后续第二批（任务首笔/退款持久化与统计幂等、追加信用、日志开关、清标边界、旧同名补偿、活性边界）：
+# - controller/relay.go 冻结请求日志/提交事务/即时投递钩子；model/task.go 任务提交统一事务与退款意图入口；
+#   model/log.go 复用消费日志构造；service/task_billing.go 即时投递委托；model/apiduo_coding_plan_gate_check.go
+#   慢页缩页/单分钟分页/清标 pipeline 尾部冲刷；gate_final/compensation/inspection/maintenance/recovery/reset/
+#   retention/ledger/task_usage 等相关标记块扩展；测试夹具与升级断言（gate_progress/gate/integration/task_usage/
+#   reset/task_polling/plugin_native_e2e/relay_task_plugin/apiduo_playground 测试）。
+# 相对上一条 +11 blocks / +81 added / +34 deleted；其余新逻辑在自有 apiduo_task_submission.go /
+# apiduo_coding_plan_maintenance_page.go 等文件。预算按实测同步，理由记录于此。
+files	404
+blocks	1593
+added	20190
+deleted	7460

@@ -52,9 +52,8 @@ services:
       - /www/data/apiduo-cn/clickhouse-config/users.d:/etc/clickhouse-server/users.d
       - /www/data/apiduo-cn/clickhouse-config/config.d:/etc/clickhouse-server/config.d:ro
     healthcheck:
-      # ⚠️ 密码必须用 $$VAR（compose 转义）或双引号；写成单引号会让变量不展开，
-      #    CH 永远 unhealthy，进而卡死 apiduo-cn 的 depends_on。
-      test: ["CMD-SHELL", "clickhouse-client --password=$$CLICKHOUSE_PASSWORD -q 'SELECT 1'"]
+      # 客户端从容器环境读取 CLICKHOUSE_PASSWORD。
+      test: ["CMD-SHELL", "clickhouse-client -q 'SELECT 1'"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -86,7 +85,7 @@ services:
     volumes:
       - /www/data/apiduo-cn/mysql:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -110,7 +109,7 @@ services:
       # AOF 持久化（appendonlydir）：缓存/限流/会话/窗口计数，丢了可重建但会踢会话。
       - /www/data/apiduo-cn/redis:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -506,6 +507,11 @@ var codingPlanReleaseInflightScript = redis.NewScript(codingWindowCounters + `
 if redis.call('EXISTS',KEYS[10])==1 then return redis.error_reply('REBUILDING') end
 local a,b=window(1,0),window(2,0)
 if not load(a,true) or not load(b,false) then return 'COUNTER_MISSING' end
+if ARGV[3] and ARGV[3]~='' then
+  local pair=redis.call('HMGET',inflight,ARGV[1],'L'..ARGV[1])
+  local value=pair[1] or pair[2]
+  if not value or value~=ARGV[3] then return 'OK' end
+end
 if clearCredit(a,b,ARGV[1]) then store(a,false);store(b,false) end
 for i=11,#KEYS do redis.call('ZREM',KEYS[i],ARGV[2]) end
 return 'OK'
@@ -986,10 +992,14 @@ func RenewCodingPlanExecutionLease(subscriptionId, seatID int, requestId string,
 }
 
 func releaseCodingPlanConcurrency(subscriptionId, seatID int, requestId string) error {
+	return releaseCodingPlanConcurrencyContext(context.Background(), subscriptionId, seatID, requestId)
+}
+
+func releaseCodingPlanConcurrencyContext(ctx context.Context, subscriptionId, seatID int, requestId string) error {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
-	return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(context.Background(), common.RDB,
+	return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(ctx, common.RDB,
 		append([]string{codingPlanGateHoldKey(subscriptionId), codingGateAppliedKey(subscriptionId)}, codingPlanConcurrencyKeys(subscriptionId, seatID)...),
 		codingGateMember(requestId),
 	).Text())
@@ -1053,10 +1063,14 @@ func codingRPMResult(values []any) error {
 }
 
 func releaseCodingPlanRPM(subscriptionId int, requestId string) error {
+	return releaseCodingPlanRPMContext(context.Background(), subscriptionId, requestId)
+}
+
+func releaseCodingPlanRPMContext(ctx context.Context, subscriptionId int, requestId string) error {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
-	return codingPlanReleaseRPMScript.Run(context.Background(), common.RDB,
+	return codingPlanReleaseRPMScript.Run(ctx, common.RDB,
 		[]string{codingPlanRPMKey(subscriptionId)},
 		codingGateMember(requestId),
 	).Err()
@@ -1104,7 +1118,7 @@ func (sub *UserSubscription) admissionState(tx *gorm.DB, lease codingPlanAdmissi
 	case common.UsingMainDatabase(common.DatabaseTypeSQLite):
 		clock = "CAST(strftime('%s','now') AS INTEGER)"
 	}
-	pending := pendingCodingWindowEvents(tx, sub.Id).Select("CASE WHEN "+codingGateKindColumn()+" IN ? THEN 1 ELSE 2 END", []string{gateSyncWindow, gateReleaseAll}).Limit(1)
+	pending := pendingCodingWindowEvents(tx, sub.Id).Select("CASE WHEN "+codingGateKindColumn()+" IN ? AND "+codingGateValidWindow+" THEN 1 ELSE 2 END", []string{gateSyncWindow, gateReleaseAll}).Limit(1)
 	reserved := tx.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND status = ?", sub.Id, CodingReservationStatusReserved)
 	// A consistent read after the subscription lock sees either the intent or its committed window event.
 	increases := tx.Model(&CodingPlanReservation{}).Select("1")
@@ -1150,12 +1164,12 @@ func codingGateAdmissionKeys(sid int) []string {
 	return append(codingPlanWindowAllKeys(sid), hold, codingPlanGateReadyKey(), hold+":generation", codingGateAppliedKey(sid))
 }
 
-func reserveCodingWindowCredit(tx *gorm.DB, sub *UserSubscription, member string, amount, at int64, existing bool) (bool, error) {
+func reserveCodingWindowCredit(tx *gorm.DB, sub *UserSubscription, member string, amount, at int64, existing bool, attempt string) (bool, error) {
 	state, err := sub.admissionState(tx, codingPlanAdmissionLease{})
 	if err != nil {
 		return false, err
 	}
-	return state.reserveCredit(tx, sub, member, amount, at, existing, "")
+	return state.reserveCredit(tx, sub, member, amount, at, existing, attempt)
 }
 
 func (state codingGateAdmissionState) reserveCredit(tx *gorm.DB, sub *UserSubscription, member string, amount, at int64, existing bool, attempt string) (bool, error) {
@@ -1188,6 +1202,9 @@ func (state codingGateAdmissionState) reserveCredit(tx *gorm.DB, sub *UserSubscr
 			args = append(args, 1)
 			confirmed = true
 			continue
+		}
+		if result == "DUPLICATE_REQUEST" && attempt != "" {
+			return false, errCodingGateRebuilding
 		}
 		return codingCreditResult(result, existing)
 	}
@@ -1276,16 +1293,20 @@ return 'OK'
 `)
 
 func clearCodingPlanWindows(subscriptionId int, owner string, generation int) error {
+	return clearCodingPlanWindowsContext(context.Background(), subscriptionId, owner, generation)
+}
+
+func clearCodingPlanWindowsContext(ctx context.Context, subscriptionId int, owner string, generation int) error {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
 	hold := codingPlanGateHoldKey(subscriptionId)
 	keys := append(codingPlanWindowAllKeys(subscriptionId), codingPlanWindowFloorKey(subscriptionId), hold+":generation", hold, codingGateAppliedKey(subscriptionId))
 	var sub UserSubscription
-	if err := DB.Select("coding_window_rev").First(&sub, subscriptionId).Error; err != nil {
+	if err := DB.WithContext(ctx).Select("coding_window_rev").First(&sub, subscriptionId).Error; err != nil {
 		return err
 	}
-	result, err := codingPlanClearWindowsScript.Run(context.Background(), common.RDB, keys, owner, generation, sub.CodingWindowRev).Text()
+	result, err := codingPlanClearWindowsScript.Run(ctx, common.RDB, keys, owner, generation, sub.CodingWindowRev).Text()
 	if err != nil {
 		return err
 	}
@@ -1296,12 +1317,16 @@ func clearCodingPlanWindows(subscriptionId int, owner string, generation int) er
 }
 
 func releaseCodingPlanGateState(subscriptionId, seatID int, requestId string) error {
+	return releaseCodingPlanGateStateContext(context.Background(), subscriptionId, seatID, requestId)
+}
+
+func releaseCodingPlanGateStateContext(ctx context.Context, subscriptionId, seatID int, requestId string) error {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
 	keys := append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId))
 	keys = append(keys, codingPlanConcurrencyKeys(subscriptionId, seatID)...)
-	return codingGateCompensationResult(codingPlanReleaseInflightScript.Run(context.Background(), common.RDB, keys, codingGateMember(requestId), codingGateMember(requestId)).Text())
+	return codingGateCompensationResult(codingPlanReleaseInflightScript.Run(ctx, common.RDB, keys, codingGateMember(requestId), codingGateMember(requestId)).Text())
 }
 
 // PreConsumeCodingPlanSubscription 是 Coding 令牌请求的唯一预扣入口：
@@ -1349,9 +1374,10 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 
 	// 补偿认领和重建都在事务外进行，重试必须重新获取行锁并复核所有条件。
 	var reset, rebuild bool
+	var syncDeadline time.Time
 	for attempt := 0; ; attempt++ {
 		result, _, err := preConsumeCodingPlanSubscriptionTx(req)
-		if attempt >= 10 && (errors.Is(err, errCodingIntentPending) || errors.Is(err, errCodingGateSyncPending)) {
+		if attempt >= 10 && errors.Is(err, errCodingIntentPending) {
 			return nil, errCodingGateRebuilding
 		}
 		switch {
@@ -1366,10 +1392,16 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 		case errors.Is(err, errCodingIntentPending):
 			time.Sleep(time.Millisecond << min(attempt, 4))
 		case errors.Is(err, errCodingGateSyncPending):
-			if attempt > 0 {
-				time.Sleep(time.Millisecond << min(attempt-1, 4))
+			if syncDeadline.IsZero() {
+				syncDeadline = time.Now().Add(750 * time.Millisecond)
+			} else if remaining := time.Until(syncDeadline); remaining <= 0 {
+				common.SysLog(common.LogText("Coding Plan window confirmation timeout for subscription %d", req.SubscriptionId))
+				return nil, errCodingGateRebuilding
+			} else {
+				time.Sleep(min(remaining, time.Millisecond<<min(attempt-1, 5)))
 			}
 			if err := syncPendingCodingWindows(req.SubscriptionId); err != nil {
+				common.SysLog(common.LogText("Coding Plan window sync failed for subscription %d: %s", req.SubscriptionId, err.Error()))
 				return nil, errCodingGateRebuilding
 			}
 		case codingPlanWindowRecoveryRequired(err):
@@ -1884,7 +1916,7 @@ func settleLockedCodingReservation(tx *gorm.DB, sub *UserSubscription, r *Coding
 	return events.enqueue(tx, CodingPlanGateCompensation{EventKey: "settle_release:" + requestId, UserSubscriptionId: sub.Id, RequestId: requestId, SeatId: r.SeatId, Kind: gateReleaseConcurrency, WindowRev: sub.CodingWindowRev})
 }
 
-var lastCodingSettlementID atomic.Int64
+var lastCodingSettlementID CodingMaintenanceCursor
 
 // RetryPendingCodingPlanSettlements rotates past failures even when timestamps tie.
 func RetryPendingCodingPlanSettlements(limit int) error {
@@ -1895,18 +1927,11 @@ func RetryPendingCodingPlanSettlementsContext(ctx context.Context, limit int) er
 	if limit <= 0 {
 		limit = 50
 	}
-	after := lastCodingSettlementID.Load()
-	var rows []CodingPlanReservation
-	for {
-		err := DB.WithContext(ctx).Select("id", "request_id", "settlement_delta").
-			Where("settlement_pending = ? AND id > ?", true, after).Order("id").Limit(limit).Find(&rows).Error
-		if err != nil {
-			return err
-		}
-		if len(rows) > 0 || after == 0 {
-			break
-		}
-		after = 0
+	rows, err := nextCodingPage(ctx, &lastCodingSettlementID, &CodingPlanReservation{}, limit, func(q *gorm.DB, rows *[]CodingPlanReservation) error {
+		return q.Select("id", "request_id", "settlement_delta").Where("settlement_pending = ?", true).Find(rows).Error
+	}, func(r CodingPlanReservation) int64 { return int64(r.Id) })
+	if err != nil {
+		return err
 	}
 	var first error
 	for _, r := range rows {
@@ -1917,15 +1942,10 @@ func RetryPendingCodingPlanSettlementsContext(ctx context.Context, limit int) er
 			if first == nil {
 				first = fmt.Errorf("request %s: %w", r.RequestId, err)
 			}
-			if touchErr := DB.Model(&r).Where("settlement_pending = ?", true).Update("updated_at", common.GetTimestamp()).Error; touchErr != nil {
+			if touchErr := DB.WithContext(ctx).Model(&r).Where("settlement_pending = ?", true).Update("updated_at", common.GetTimestamp()).Error; touchErr != nil {
 				common.SysError(common.LogText("Coding Plan settlement retry timestamp failed for request %s: %s", r.RequestId, touchErr.Error()))
 			}
 		}
-	}
-	if len(rows) == limit {
-		lastCodingSettlementID.Store(int64(rows[len(rows)-1].Id))
-	} else {
-		lastCodingSettlementID.Store(0)
 	}
 	return first
 }
@@ -1975,7 +1995,7 @@ func adjustCodingPlanReservation(prev *CodingPlanReservation, delta int64) error
 		enteredAt = GetDBTimestamp()
 	}
 	var events codingGateEvents
-	var credit string
+	var credit, attempt string
 	var queued bool
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var locked UserSubscription
@@ -2024,17 +2044,19 @@ func adjustCodingPlanReservation(prev *CodingPlanReservation, delta int64) error
 				r.ReservedAt = enteredAt
 			}
 			// 同一请求可多次补差，每次使用不同信用，防止迟到的释放吞掉下一次预占。
-			member := codingGateMember(common.GetUUID())
-			added, err := state.reserveCredit(tx, &locked, member, delta, r.ReservedAt, r.ReservedQuota > 0, "")
+			attempt = common.GetUUID()
+			member := codingGateMember(attempt)
+			added, err := state.reserveCredit(tx, &locked, member, delta, r.ReservedAt, r.ReservedQuota > 0, attempt)
+			if added || errors.Is(err, errCodingGateRebuilding) {
+				// An I/O error can follow a successful Lua write. Rollback checks ownership.
+				credit = member
+			}
 			if errors.Is(err, errCodingGateLostWindow) {
 				queued = true
 				return tx.Model(&locked).UpdateColumn("coding_gate_recovery", true).Error
 			}
 			if err != nil {
 				return err
-			}
-			if added {
-				credit = member
 			}
 		}
 		if delta > 0 && ((locked.AmountTotal > 0 && delta > locked.AmountTotal-locked.AmountUsed) || delta > math.MaxInt64-r.ReservedQuota) {
@@ -2075,7 +2097,7 @@ func adjustCodingPlanReservation(prev *CodingPlanReservation, delta int64) error
 			}
 			return err
 		}
-		rollback := CodingPlanGateCompensation{EventKey: "rollback:" + credit, Kind: gateReleaseCredit, UserSubscriptionId: prev.UserSubscriptionId, RequestId: requestId, CreditMember: credit}
+		rollback := CodingPlanGateCompensation{EventKey: "rollback:" + credit + ":" + strconv.FormatInt(delta, 10) + ":" + attempt, Kind: gateReleaseCredit, UserSubscriptionId: prev.UserSubscriptionId, RequestId: requestId, CreditMember: credit}
 		if cleanupErr := rollback.apply(); cleanupErr != nil {
 			if enqueueErr := EnqueueCodingPlanGateCompensation(DB, &rollback); enqueueErr != nil {
 				common.SysLog(common.LogText("Coding Plan window rollback enqueue failed for request %s: %s", requestId, enqueueErr.Error()))

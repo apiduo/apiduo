@@ -40,8 +40,8 @@ var codingGateUnholdScript = redis.NewScript(`if redis.call('GET',KEYS[1]) == AR
 // 慢订阅重建/大重建期间按 owner 续期 hold，避免扫描被存储抖动拖长后锁过期误判。
 var codingGateHoldRenewScript = redis.NewScript(`if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end redis.call('PEXPIRE',KEYS[1],ARGV[2]) return 1`)
 
-func renewCodingPlanGateHold(sid int, owner string) error {
-	ok, err := codingGateHoldRenewScript.Run(context.Background(), common.RDB, []string{codingPlanGateHoldKey(sid)}, owner, time.Minute.Milliseconds()).Int()
+func renewCodingPlanGateHold(ctx context.Context, sid int, owner string) error {
+	ok, err := codingGateHoldRenewScript.Run(ctx, common.RDB, []string{codingPlanGateHoldKey(sid)}, owner, time.Minute.Milliseconds()).Int()
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,9 @@ func renewCodingPlanGateHold(sid int, owner string) error {
 }
 
 func unholdCodingPlanGate(sid int, owner string) {
-	if err := codingGateUnholdScript.Run(context.Background(), common.RDB, []string{codingPlanGateHoldKey(sid)}, owner).Err(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := codingGateUnholdScript.Run(ctx, common.RDB, []string{codingPlanGateHoldKey(sid)}, owner).Err(); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate unlock failed for subscription %d: %s", sid, err.Error()))
 	}
 }
@@ -204,18 +206,18 @@ func rebuildCodingPlanGateState(ctx context.Context, sid int, recoveryOnly bool)
 	}
 	var legacy CodingPlanGateCompensation
 	if g.sub.CodingGateRecovery {
-		g.recoveryEpoch, err = common.RDB.Get(context.Background(), codingPlanGateReadyKey()).Result()
+		g.recoveryEpoch, err = common.RDB.Get(ctx, codingPlanGateReadyKey()).Result()
 		if err != nil {
 			return false, err
 		}
 		var epoch CodingPlanGateEpoch
-		if err := DB.First(&epoch, 1).Error; err != nil {
+		if err := DB.WithContext(ctx).First(&epoch, 1).Error; err != nil {
 			return false, err
 		}
 		if epoch.Epoch != g.recoveryEpoch || epoch.Epoch == "" {
 			return false, errCodingGateRebuilding
 		}
-		if err := legacyCodingGateEvents(DB).Where("user_subscription_id = ?", sid).Order("id DESC").Limit(1).Find(&legacy).Error; err != nil {
+		if err := legacyCodingGateEvents(DB.WithContext(ctx)).Where("user_subscription_id = ?", sid).Order("id DESC").Limit(1).Find(&legacy).Error; err != nil {
 			return false, err
 		}
 		g.legacyThrough = legacy.Id
@@ -225,7 +227,7 @@ func rebuildCodingPlanGateState(ctx context.Context, sid int, recoveryOnly bool)
 	}
 	if !g.sub.CodingEnabled && legacy.Id == 0 {
 		if recoveryOnly {
-			_, err := g.finishCodingPlanGateRecovery(owner)
+			_, err := g.finishCodingPlanGateRecovery(ctx, owner)
 			return false, err
 		}
 		return false, ErrCodingPlanSubscriptionMissing
@@ -236,14 +238,14 @@ func rebuildCodingPlanGateState(ctx context.Context, sid int, recoveryOnly bool)
 			return true, nil
 		}
 		var done bool
-		done, err = g.finishCodingPlanGateRecovery(owner)
+		done, err = g.finishCodingPlanGateRecovery(ctx, owner)
 		if err == nil {
 			return done, nil
 		}
 	}
 	if legacy.Id > 0 {
 		delay := [...]int64{30, 60, 120, 300}
-		retry := legacyCodingGateEvents(DB).Where("id = ? AND attempts = ?", legacy.Id, legacy.Attempts).
+		retry := legacyCodingGateEvents(DB.WithContext(ctx)).Where("id = ? AND attempts = ?", legacy.Id, legacy.Attempts).
 			Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "next_retry_at": common.GetTimestamp() + delay[max(0, min(legacy.Attempts, len(delay)-1))], "last_error": legacyRebuildRetry})
 		err = errors.Join(err, retry.Error)
 	}
@@ -293,7 +295,9 @@ func (g *codingGateSnapshot) rebuildLocked(ctx context.Context, owner string) er
 		}
 		stale := append([]string{}, windowShadow...)
 		stale = append(stale, leaseShadow...)
-		if err := common.RDB.Unlink(context.Background(), stale...).Err(); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		if err := common.RDB.Unlink(cleanup, stale...).Err(); err != nil {
 			common.SysLog(common.LogText("Coding Plan gate rebuild shadow cleanup failed for subscription %d: %s", sid, err.Error()))
 		}
 	}()
@@ -306,7 +310,7 @@ func (g *codingGateSnapshot) rebuildLocked(ctx context.Context, owner string) er
 			return nil
 		}
 		lastRenew = time.Now()
-		return renewCodingPlanGateHold(sid, owner)
+		return renewCodingPlanGateHold(ctx, sid, owner)
 	}
 	amounts := make(map[int64]int64)
 	from := codingWindowFirstSecond(g.now - g.durations[1])
@@ -387,7 +391,7 @@ func (g *codingGateSnapshot) rebuildLocked(ctx context.Context, owner string) er
 	for cursor := snapshot.CodingWindowRev; cursor < latest.CodingWindowRev; {
 		var events []CodingPlanGateCompensation
 		if err := DB.WithContext(ctx).Select("window_bucket", "window_rev", "window_sum").
-			Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ? AND "+codingGateKindColumn()+" IN ?", sid, cursor, latest.CodingWindowRev, []string{gateSyncWindow, gateReleaseAll}).
+			Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ? AND "+codingGateKindColumn()+" IN ? AND "+codingGateValidWindow, sid, cursor, latest.CodingWindowRev, []string{gateSyncWindow, gateReleaseAll}).
 			Order("window_rev").Limit(pageSize).Find(&events).Error; err != nil {
 			return err
 		}
@@ -567,9 +571,9 @@ func (g *codingGateSnapshot) rebuildLocked(ctx context.Context, owner string) er
 			rows = rows[:0]
 		}
 	}
-	purgeCodingGateRedisFragmentation(released, legacyCleanup)
+	purgeCodingGateRedisFragmentation(ctx, released, legacyCleanup)
 	// Redis 已完成替换和补写，进度写入失败不能让管理端漏记成功重建的审计。
-	if err := g.completeGateCheck("rebuilt"); err != nil {
+	if err := g.completeGateCheck(ctx, "rebuilt"); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate rebuild checkpoint failed for subscription %d: %s", sid, err.Error()))
 	}
 	return nil
@@ -588,14 +592,13 @@ redis.call('SET', KEYS[1], '1', 'PX', ARGV[1])
 return 1
 `)
 
-func purgeCodingGateRedisFragmentation(memberCount int64, legacyCleanup bool) {
+func purgeCodingGateRedisFragmentation(ctx context.Context, memberCount int64, legacyCleanup bool) {
 	if memberCount < codingGatePurgeMinMembers && !legacyCleanup {
 		return
 	}
 	if codingPlanGateRedisReady() != nil {
 		return
 	}
-	ctx := context.Background()
 	ok, err := codingGatePurgeThrottleScript.Run(ctx, common.RDB, []string{codingPlanGatePurgeKey()}, codingGatePurgeThrottleMillis).Int()
 	if err != nil || ok != 1 {
 		return

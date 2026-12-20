@@ -64,6 +64,13 @@ func runCodingPlanWorkers(ctx context.Context, progress *codingMaintenanceProgre
 				lastDeliveryError = time.Now()
 			}
 		}},
+		{5 * time.Second, false, func() {
+			batch, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			if _, err := model.PruneDeliveredTaskLogs(batch); err != nil && ctx.Err() == nil {
+				common.SysLog(common.LogText("Task billing log cleanup failed: %s", err.Error()))
+			}
+		}},
 		{codingPlanReservationReaperInterval, true, func() { runCodingPlanReservationReaperOnce(ctx, &cursor) }},
 		{5 * time.Second, false, func() { pruneCodingPlanGateCompensationsContext(ctx) }},
 		{5 * time.Second, false, func() { pruneSubscriptionPreConsumeRecords(ctx) }},
@@ -169,14 +176,8 @@ func (p *codingMaintenanceProgress) maintain(ctx context.Context, ticks int, que
 			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
 		}
 	}
-	if ctx.Err() == nil {
-		if _, err := model.PruneTaskBillingLogOutbox(30*24*3600, 500); err != nil {
-			ok = false
-			common.SysLog(common.LogText("Task billing log cleanup failed: %s", err.Error()))
-		}
-	}
 	if ctx.Err() == nil && ticks%codingPlanRetentionTicks == 0 {
-		if _, err := model.PruneAuditOutbox(30*24*3600, 500); err != nil {
+		if _, err := model.PruneAuditOutboxContext(ctx, 30*24*3600, 500); err != nil {
 			ok = false
 			common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
 		}
@@ -245,13 +246,15 @@ func (p *codingMaintenanceProgress) maintainGate(ctx context.Context, ticks int)
 }
 
 func pruneSubscriptionPreConsumeRecords(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	start := time.Now()
 	var total int64
 	for range 16 {
 		if ctx.Err() != nil {
 			return
 		}
-		n, full, err := model.PruneSubscriptionPreConsumeBatch()
+		n, full, err := model.PruneSubscriptionPreConsumeBatchContext(ctx)
 		if err != nil {
 			common.SysLog(common.LogText("Subscription pre-consume cleanup failed: %s", err.Error()))
 			return
@@ -273,8 +276,11 @@ func pruneCodingPlanGateCompensations() {
 
 func pruneCodingPlanGateCompensationsContext(ctx context.Context) {
 	deadline := time.Now().Add(codingPlanGateCompensationPruneBudget)
+	// A zero scheduling budget still permits the first bounded delete.
+	ctx, cancel := context.WithTimeout(ctx, max(codingPlanGateCompensationPruneBudget, time.Second))
+	defer cancel()
 	batch := codingPlanGateCompensationPruneBatch
-	oldest, err := model.CodingPlanGateCompensationCleanupWatermark(codingPlanGateCompensationRetentionSeconds)
+	oldest, err := model.CodingPlanGateCompensationCleanupWatermarkContext(ctx, codingPlanGateCompensationRetentionSeconds)
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
 		return
@@ -291,7 +297,7 @@ func pruneCodingPlanGateCompensationsContext(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		deleted, full, err := model.PruneCodingPlanGateBatch(codingPlanGateCompensationRetentionSeconds, batch)
+		deleted, full, err := model.PruneCodingPlanGateBatchContext(ctx, codingPlanGateCompensationRetentionSeconds, batch)
 		if err != nil {
 			common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
 			return

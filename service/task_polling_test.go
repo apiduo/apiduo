@@ -1836,8 +1836,12 @@ func TestPollingConfirmsChannelDeletionBeforeRefund(t *testing.T) {
 	for _, mode := range []string{"batch", "per_task"} {
 		t.Run(mode, func(t *testing.T) {
 			db := useProviderPluginDatabase(t)
-			require.NoError(t, db.AutoMigrate(&model.Task{}, &model.Log{}))
-			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.Task{}, &model.Log{})) })
+			// APIDUO:task-log:BEGIN
+			require.NoError(t, db.AutoMigrate(&model.Task{}, &model.Log{}, &model.TaskBillingLogOutbox{}))
+			t.Cleanup(func() {
+				require.NoError(t, db.Migrator().DropTable(&model.Task{}, &model.Log{}, &model.TaskBillingLogOutbox{}))
+			})
+			// APIDUO:task-log:END
 			const userID, channelID, reserved = 630, 4630, 75
 			seedUser(t, userID, 600)
 			seedTaskPollingChannel(t, channelID, true)

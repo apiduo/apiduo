@@ -69,23 +69,25 @@ func (g *codingGateSnapshot) newGateCheck() CodingPlanGateCheck {
 	}
 }
 
-func (g *codingGateSnapshot) completeGateCheck(result string) error {
+func (g *codingGateSnapshot) completeGateCheck(ctx context.Context, result string) error {
 	check := g.newGateCheck()
 	check.LastResult = result
 	check.LastCheckedAt = common.GetTimestamp()
 	check.LastCompletedAt = check.LastCheckedAt
-	return DB.Clauses(clause.OnConflict{UpdateAll: true}).Create(&check).Error
+	return DB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&check).Error
 }
 
 // 校验不持有跨批锁。并发重建已重置进度时，旧批次不得写回游标。
 func (c *CodingPlanGateCheck) checkpoint(result string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
 	c.LastCheckedAt = common.GetTimestamp()
 	c.LastResult = result
 	if c.UpdatedAt == 0 {
-		q := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(c)
+		q := DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(c)
 		return q.RowsAffected == 1, q.Error
 	}
-	q := DB.Where("updated_at = ?", c.UpdatedAt).Select("*").Updates(c)
+	q := DB.WithContext(ctx).Where("updated_at = ?", c.UpdatedAt).Select("*").Updates(c)
 	return q.RowsAffected == 1, q.Error
 }
 
@@ -160,6 +162,29 @@ func ReconcileCodingPlanGateStateWithStatsContext(parent context.Context, limit 
 	return stats, first
 }
 
+// During scan/buckets FinalState stores only an interrupted page. The
+// transition to final clears it before starting the independent aggregation.
+type gateScanPage struct {
+	Width  int
+	Rev    int64
+	Dense  *codingGateMinute
+	Stalls int
+}
+
+func (c *CodingPlanGateCheck) interruptPage(page gateScanPage, cause error) error {
+	page.Stalls++
+	if page.Stalls == 3 {
+		common.SysLog(common.LogText("Coding Plan check stalled for subscription %d phase=%s cursor=%d recheck=%d", c.UserSubscriptionId, c.Phase, c.CursorId, c.RecheckId))
+	}
+	data, err := common.Marshal(page)
+	if err != nil {
+		return err
+	}
+	c.FinalState = string(data)
+	_, err = c.checkpoint("page_pending")
+	return errors.Join(cause, err)
+}
+
 func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget int) error {
 	var check CodingPlanGateCheck
 	if err := DB.WithContext(ctx).Where("user_subscription_id = ?", sid).Limit(1).Find(&check).Error; err != nil {
@@ -182,11 +207,28 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 		next.ThroughId = v.through
 		check = next
 	}
-	if check.RecheckId > 0 {
-		proceed, err := v.confirmGateDamage(ctx, &g, []int{check.RecheckId}, check.Phase)
-		if err != nil || !proceed {
+	var page gateScanPage
+	if check.FinalState != "" {
+		if err := common.UnmarshalJsonStr(check.FinalState, &page); err != nil {
 			return err
 		}
+	}
+	if check.RecheckId > 0 && check.Phase == "buckets" && page.Stalls >= 2 {
+		check.CursorId, check.RecheckId = check.RecheckId-1, 0
+		page.Width = 1
+		page.Dense = &codingGateMinute{}
+	}
+	if check.RecheckId > 0 {
+		busy := v.Busy
+		proceed, err := v.confirmGateDamage(ctx, &g, []int{check.RecheckId}, check.Phase, nil)
+		if err != nil || !proceed {
+			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || v.Busy != busy {
+				return check.interruptPage(page, err)
+			}
+			return err
+		}
+		check.FinalState = ""
+		page = gateScanPage{}
 		check.CursorId, check.RecheckId = check.RecheckId, 0
 		check.RowsChecked++
 		budget--
@@ -200,9 +242,17 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 		var ids []int
 		var count, next int
 		var done bool
+		var verified []codingWindowTotal
 		if check.Phase == "scan" {
+			if page.Width > 0 {
+				size = min(size, page.Width)
+			}
 			var rows []CodingPlanReservation
 			if err := g.reservations().WithContext(ctx).Where("id > ? AND id <= ?", check.CursorId, check.ThroughId).Order("id").Limit(size).Find(&rows).Error; err != nil {
+				if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+					page.Width = max(1, size/2)
+					return check.interruptPage(page, err)
+				}
 				return err
 			}
 			count = len(rows)
@@ -217,10 +267,47 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 			if int64(check.ThroughId)-first > codingPlanWindowCounterLimit {
 				size = min(budget, codingGateLargeBucketPage, codingGatePipelineLimit/2)
 			}
-			rows, last, queryErr := g.bucketPage(ctx, first, int64(check.ThroughId), size, sparse)
-			sparse = len(rows) < size/8
-			if queryErr != nil {
-				return queryErr
+			if page.Width > 0 {
+				size = min(size, page.Width)
+			}
+			last := first
+			var rows []codingWindowTotal
+			if m := page.Dense; m != nil {
+				if m.Start != first*60 || page.Rev != g.sub.CodingWindowRev {
+					*m = codingGateMinute{Start: first * 60, At: first * 60}
+					page.Rev = g.sub.CodingWindowRev
+				}
+				complete, readErr := m.readPage(ctx, &g)
+				if readErr != nil {
+					if ctx.Err() != nil || errors.Is(readErr, context.DeadlineExceeded) {
+						m.shrink()
+						return check.interruptPage(page, readErr)
+					}
+					return readErr
+				}
+				if !complete {
+					page.Stalls = 0
+					return check.interruptPage(page, nil)
+				}
+				if m.Amount > 0 {
+					rows = []codingWindowTotal{{Start: m.Start, Amount: m.Amount}}
+					verified = rows
+				}
+			} else {
+				var queryErr error
+				rows, last, queryErr = g.bucketPage(ctx, first, int64(check.ThroughId), size, sparse && page.Width == 0)
+				sparse = len(rows) < size/8
+				if queryErr != nil {
+					if ctx.Err() == nil && !errors.Is(queryErr, context.DeadlineExceeded) {
+						return queryErr
+					}
+					width := min(size, int(check.ThroughId)-int(first)+1)
+					page.Width = max(1, width/2)
+					if width <= 1 {
+						page.Dense = &codingGateMinute{}
+					}
+					return check.interruptPage(page, queryErr)
+				}
 			}
 			count, next, done = len(rows), int(last), int(last) >= check.ThroughId
 			ids, _, err = v.checkBuckets(ctx, &g, rows)
@@ -228,6 +315,8 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 		if err != nil {
 			return err
 		}
+		check.FinalState = ""
+		page = gateScanPage{}
 		budget -= count
 		v.RowsChecked += count
 		v.Batches++
@@ -238,7 +327,7 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 				return err
 			}
 			busy := v.Busy
-			proceed, err := v.confirmGateDamage(ctx, &g, ids, check.Phase)
+			proceed, err := v.confirmGateDamage(ctx, &g, ids, check.Phase, verified)
 			if err != nil || !proceed {
 				if ctx.Err() != nil || err != nil || v.Busy != busy {
 					check.RecheckId = ids[0]
@@ -413,7 +502,7 @@ func (v *codingGateVerifier) checkBuckets(ctx context.Context, g *codingGateSnap
 }
 
 // 疑似异常的行或桶先在锁外重读。版本没有变化时才在短 hold 内复核 Redis。
-func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codingGateSnapshot, ids []int, phase string) (bool, error) {
+func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codingGateSnapshot, ids []int, phase string, verified []codingWindowTotal) (bool, error) {
 	sid := before.sub.Id
 	g, err := readCodingGateSnapshot(ctx, sid)
 	if err != nil {
@@ -426,6 +515,12 @@ func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codi
 	var buckets []codingWindowTotal
 	if phase == "scan" {
 		err = g.reservations().WithContext(ctx).Where("id IN ?", ids).Find(&members).Error
+	} else if len(verified) > 0 {
+		if g.sub.CodingWindowRev != before.sub.CodingWindowRev {
+			v.Busy++
+			return false, nil
+		}
+		buckets = verified
 	} else {
 		starts := make([]int64, len(ids))
 		for i, b := range ids {
@@ -667,6 +762,11 @@ func (v *codingGateVerifier) checkGateTotals(ctx context.Context, g *codingGateS
 			}
 		}
 		seatCounts[id] = pipe.ZCount(ctx, codingPlanSeatConcurrencyKey(sid, id), minScore, "+inf")
+	}
+	if pipe.Len()+3 > codingGatePipelineLimit {
+		if err := v.execCheck(ctx, pipe); err != nil {
+			return false, err
+		}
 	}
 	generation := pipe.Get(ctx, codingPlanGateHoldKey(sid)+":generation")
 	applied := pipe.Get(ctx, codingGateAppliedKey(sid))

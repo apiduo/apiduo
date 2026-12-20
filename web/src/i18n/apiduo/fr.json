@@ -1499,6 +1499,23 @@
     "Periodic ledger reconciliation": "Rapprochement périodique du grand livre",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "Vérifier régulièrement la cohérence du grand livre et prévenir les superadministrateurs en cas d’écart. Désactivé par défaut.",
     "Team plans cannot use automatic quota reset": "Les forfaits d’équipe ne permettent pas la réinitialisation automatique du quota",
-    "View all announcements": "Voir toutes les annonces"
+    "View all announcements": "Voir toutes les annonces",
+    "Coding Plan 5h window quota exhausted": "Quota de Coding Plan épuisé pour la période de 5 heures",
+    "Coding Plan concurrency limit reached": "Limite de requêtes simultanées de Coding Plan atteinte",
+    "Coding Plan gate is unavailable": "Coding Plan ne peut pas accepter de requêtes pour le moment",
+    "Coding Plan limit configuration is invalid": "Configuration des limites de Coding Plan non valide",
+    "Coding Plan monthly quota exhausted": "Quota mensuel de Coding Plan épuisé",
+    "Coding Plan plans cannot use automatic quota reset": "Les forfaits Coding Plan ne permettent pas la réinitialisation automatique du quota",
+    "Coding Plan quota amount is invalid": "Montant du quota de Coding Plan non valide",
+    "Coding Plan quota amount must be greater than 0": "Le quota de Coding Plan doit être supérieur à 0",
+    "Coding Plan request rate limit reached": "Limite de fréquence des requêtes de Coding Plan atteinte",
+    "Coding Plan reservation is unavailable for execution": "La réservation de quota Coding Plan ne permet pas d’exécuter cette requête",
+    "Coding Plan subscription usage cannot be reset": "Impossible de réinitialiser la consommation de l’abonnement Coding Plan",
+    "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead": "Impossible de supprimer un abonnement Coding Plan. Veuillez le résilier",
+    "Coding Plan weekly window quota exhausted": "Quota hebdomadaire de Coding Plan épuisé",
+    "request id is already bound to another Coding Plan subscription": "Cet identifiant de requête est déjà associé à un autre abonnement Coding Plan",
+    "request id is already bound to another Coding Plan token": "Cet identifiant de requête est déjà associé à un autre jeton Coding Plan",
+    "request id is empty": "L’identifiant de la requête est vide",
+    "subscription pre-consume already refunded": "Le quota prélevé à l’avance sur l’abonnement a déjà été remboursé"
   }
 }

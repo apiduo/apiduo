@@ -199,7 +199,7 @@ func TestApplyCodingPlanResetPreservesPendingWhenRedisClearFails(t *testing.T) {
 
 	apply := codingPlanClearWindowsApply
 	t.Cleanup(func() { codingPlanClearWindowsApply = apply })
-	codingPlanClearWindowsApply = func(int, string, int) error { return errors.New("interrupted before clear") }
+	codingPlanClearWindowsApply = func(context.Context, int, string, int) error { return errors.New("interrupted before clear") }
 	_, err = ApplyCodingPlanReset(fx.sub.UserId, fx.sub.Id)
 	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
 	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
@@ -227,8 +227,8 @@ func TestApplyCodingPlanResetUnknownResult(t *testing.T) {
 			require.NoError(t, err)
 			apply := codingPlanClearWindowsApply
 			t.Cleanup(func() { codingPlanClearWindowsApply = apply })
-			codingPlanClearWindowsApply = func(sid int, owner string, generation int) error {
-				if err := apply(sid, owner, generation); err != nil {
+			codingPlanClearWindowsApply = func(ctx context.Context, sid int, owner string, generation int) error {
+				if err := apply(ctx, sid, owner, generation); err != nil {
 					return err
 				}
 				if stage == "lost reply" {
@@ -389,10 +389,10 @@ func TestApplyCodingPlanResetBlocksAdmissionAndSecondReset(t *testing.T) {
 	apply := codingPlanClearWindowsApply
 	t.Cleanup(func() { codingPlanClearWindowsApply = apply })
 	held, release := make(chan struct{}), make(chan struct{})
-	codingPlanClearWindowsApply = func(sid int, owner string, generation int) error {
+	codingPlanClearWindowsApply = func(ctx context.Context, sid int, owner string, generation int) error {
 		close(held)
 		<-release
-		return apply(sid, owner, generation)
+		return apply(ctx, sid, owner, generation)
 	}
 	done := make(chan error, 1)
 	go func() {

@@ -2,7 +2,11 @@ package model
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 	"os"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,13 +184,25 @@ func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			truncateTables(t)
 			prev, prevType, prevPath := LOG_DB, common.LogDatabaseType(), common.SQLitePath
-			t.Cleanup(func() { LOG_DB, common.SQLitePath = prev, prevPath; common.SetLogDatabaseType(prevType) })
+			t.Cleanup(func() { LOG_DB, common.SQLitePath = prev, prevPath; common.SetLogDatabaseType(prevType); initCol() })
 			var dsn string
 			if dialect == "clickhouse" {
 				dsn = os.Getenv("TEST_CLICKHOUSE_DSN")
 				if dsn == "" {
 					t.Skip("TEST_CLICKHOUSE_DSN is not configured")
 				}
+				admin, err := newClickHouseLogInserter(dsn)
+				require.NoError(t, err)
+				name := fmt.Sprintf("coding_task_logs_%d", time.Now().UnixNano())
+				require.NoError(t, admin.conn.Exec(t.Context(), "CREATE DATABASE "+name))
+				t.Cleanup(func() {
+					assert.NoError(t, admin.conn.Exec(context.Background(), "DROP DATABASE "+name))
+					_ = admin.Close()
+				})
+				target, err := url.Parse(dsn)
+				require.NoError(t, err)
+				target.Path = "/" + name
+				dsn = target.String()
 			} else {
 				dsn, common.SQLitePath = createCodingMigrationDSN(t, dialect)
 			}
@@ -197,9 +213,15 @@ func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
 			common.SetLogDatabaseType(typ)
+			initCol()
 			LOG_DB = logDB
 			if dialect == "clickhouse" {
-				require.NoError(t, logDB.Exec(clickHouseLogCreateTableSQL(0)).Error)
+				for range 2 {
+					require.NoError(t, migrateClickHouseLogDB())
+				}
+				var engine string
+				require.NoError(t, logDB.Raw("SELECT engine FROM system.tables WHERE database=currentDatabase() AND name='logs'").Scan(&engine).Error)
+				require.Equal(t, "ReplacingMergeTree", engine)
 				t.Setenv("LOG_WRITER_ASYNC", "true")
 				t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
 				require.NoError(t, StartLogWriter())
@@ -233,6 +255,42 @@ func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 10, logs[0].Quota)
 			assert.Equal(t, "separate", logs[0].Username)
 			assert.Contains(t, logs[0].Other, "task_billing_adjustment")
+			// A second log on this request must neither suppress nor replace the initial charge.
+			origin := common.NewRequestId()
+			submitted := Task{UserId: user.Id, TaskID: origin, Group: CodingPlanLogGroup, Quota: 60, Properties: Properties{OriginModelName: "model"}}
+			submitted.PrivateData.Execution = &TaskExecutionSnapshot{RequestID: origin}
+			submitted.PrivateData.CodingSeatId = 11
+			submitted.PrivateData.CodingTokenId = 22
+			submitted.PrivateData.SubscriptionId = 33
+			require.NoError(t, submitted.Insert())
+			var initial TaskBillingLogOutbox
+			require.NoError(t, DB.Where("task_id = ?", submitted.ID).First(&initial).Error)
+			var payload taskBillingPayload
+			require.NoError(t, common.UnmarshalJsonStr(string(initial.Payload), &payload))
+			require.NoError(t, logDB.Create(&Log{UserId: user.Id, RequestId: origin, Type: LogTypeError, CreatedAt: payload.Delta.CreatedAt}).Error)
+			require.NoError(t, submitted.RefundFunding(t.Context()))
+			amount, err := submitted.CompleteRefundWithReason(t.Context(), "rejected")
+			require.NoError(t, err)
+			require.Equal(t, 60, amount)
+			for range 2 {
+				require.NoError(t, DB.Model(&TaskBillingLogOutbox{}).Where("task_id = ?", submitted.ID).Update("delivered_at", 0).Error)
+				require.NoError(t, FlushTaskBillingLogs(t.Context(), 10))
+			}
+			var first []Log
+			require.NoError(t, logDB.Where("request_id = ? AND type = ?", origin, LogTypeConsume).Find(&first).Error)
+			require.Len(t, first, 1)
+			assert.Equal(t, 60, first[0].Quota)
+			assert.Equal(t, 11, first[0].CodingSeatId)
+			assert.Equal(t, origin, first[0].CodingOriginRequestId)
+			var refund []Log
+			require.NoError(t, logDB.Where("coding_origin_request_id = ? AND type = ?", origin, LogTypeRefund).Find(&refund).Error)
+			require.Len(t, refund, 1)
+			assert.Equal(t, 60, refund[0].Quota)
+			assert.Contains(t, refund[0].Other, "rejected")
+			usage, err := GetCodingPlanUsage(t.Context(), user.Id, 7, 0)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, usage.Summary.Requests)
+			assert.Zero(t, usage.Summary.Consumed)
 		})
 	}
 }
@@ -275,4 +333,124 @@ func TestCodingPlanTaskSettlementPartialFallbackReplay(t *testing.T) {
 	assert.Equal(t, LogTypeConsume, logs[1].Type)
 	assert.Equal(t, 20, logs[1].Quota)
 	assert.Equal(t, "fallback charged", logs[1].Content)
+}
+
+func TestCodingPlanTaskSettlementSwitchMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			ctx := t.Context()
+			previous, options := LOG_DB, taskLogOptionsSnapshot()
+			set := func(consume, export bool) {
+				common.OptionMapRWMutex.Lock()
+				common.LogConsumeEnabled, common.DataExportEnabled = consume, export
+				common.OptionMapRWMutex.Unlock()
+			}
+			defer func() { LOG_DB = previous; set(options.consume, options.export) }()
+			LOG_DB = nil
+			set(false, true)
+			user := User{Username: "private-user", Quota: 200}
+			ch := Channel{Name: "private-channel"}
+			require.NoError(t, db.Create(&user).Error)
+			require.NoError(t, db.Create(&ch).Error)
+			task := Task{UserId: user.Id, ChannelId: ch.Id, Quota: 10, TaskID: "private-task", Properties: Properties{OriginModelName: "private-model"}}
+			require.NoError(t, task.Insert())
+			_, err := task.SettleQuota(ctx, 20)
+			require.NoError(t, err)
+			var count int64
+			require.NoError(t, db.Model(&TaskBillingLogOutbox{}).Count(&count).Error)
+			assert.Zero(t, count)
+			require.NoError(t, db.First(&user, user.Id).Error)
+			assert.Equal(t, 20, user.UsedQuota)
+			assert.Equal(t, 1, user.RequestCount)
+			old := taskBillingPayload{Delta: Log{RequestId: "old"}, ConsumeDisabled: true}
+			raw, err := common.Marshal(old)
+			require.NoError(t, err)
+			require.NoError(t, db.Create(&TaskBillingLogOutbox{EventKey: "old", Payload: LongText(raw)}).Error)
+			require.NoError(t, FlushTaskBillingLogs(ctx, 1))
+			task.BillingSettlePending, task.BillingPendingTarget = true, 25
+			task.PrivateData.BillingContext = &TaskBillingContext{TieredSnapshot: &billingexpr.BillingSnapshot{ExprString: `u("tokens") > 0 ? tier("a", u("tokens")) : tier("b", 10)`}}
+			task.PrivateData.Settlement = &TaskSettlementEvidence{Revision: task.BillingSettleRevision, Reason: common.NewMessage("private-reason")}
+			require.NoError(t, db.Save(&task).Error)
+			_, err = task.SettleQuota(ctx, 25)
+			require.NoError(t, err)
+			var audit TaskBillingLogOutbox
+			require.NoError(t, db.Where("task_id = ?", task.ID).First(&audit).Error)
+			for _, field := range []string{"private-user", "private-model", "private-reason", "expr_b64", "usage_facts", "token_name", "model_name", "username", "node_name"} {
+				assert.NotContains(t, string(audit.Payload), field)
+			}
+			assert.Contains(t, string(audit.Payload), "tokens_missing")
+			_, err = task.SettleQuota(ctx, 10)
+			require.NoError(t, err)
+			LOG_DB = db
+			require.NoError(t, FlushTaskBillingLogs(ctx, 10))
+			var logs []Log
+			require.NoError(t, db.Order("id").Find(&logs).Error)
+			require.Len(t, logs, 2)
+			assert.Equal(t, LogTypeSystem, logs[0].Type)
+			assert.Equal(t, LogTypeRefund, logs[1].Type)
+			assert.Equal(t, 15, logs[1].Quota)
+			// Neither valid configuration permits an exportable consume event.
+			set(true, false)
+			_, err = task.SettleQuota(ctx, 11)
+			require.NoError(t, err)
+			var wg sync.WaitGroup
+			stop := make(chan struct{})
+			wg.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					set(true, false)
+					runtime.Gosched()
+					set(false, true)
+					runtime.Gosched()
+				}
+			})
+			defer func() { close(stop); wg.Wait() }()
+			for target := 12; target <= 16; target++ {
+				_, err = task.SettleQuota(ctx, target)
+				require.NoError(t, err)
+			}
+			var pending []TaskBillingLogOutbox
+			require.NoError(t, db.Where("delivered_at = 0").Find(&pending).Error)
+			require.NotEmpty(t, pending)
+			for _, row := range pending {
+				var p taskBillingPayload
+				require.NoError(t, common.UnmarshalJsonStr(string(row.Payload), &p))
+				assert.False(t, p.Export)
+				assert.False(t, p.ConsumeDisabled)
+				assert.Equal(t, 1, p.Delta.Quota)
+			}
+			require.NoError(t, db.First(&ch, ch.Id).Error)
+			assert.EqualValues(t, 16, ch.UsedQuota)
+		})
+	}
+}
+
+func TestCodingPlanRetentionTaskLogCatchUpMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			old := common.GetTimestamp() - 31*86400
+			rows := make([]TaskBillingLogOutbox, 1003)
+			for i := range rows {
+				rows[i] = TaskBillingLogOutbox{EventKey: fmt.Sprint(i), CreatedAt: old, DeliveredAt: old, Payload: "{}"}
+			}
+			rows[0].DeliveredAt = 0
+			rows[1].DeliveredAt = common.GetTimestamp()
+			require.NoError(t, db.CreateInBatches(rows, 100).Error)
+			n, err := PruneDeliveredTaskLogs(t.Context())
+			require.NoError(t, err)
+			assert.EqualValues(t, 1001, n)
+			var keys []string
+			require.NoError(t, db.Model(&TaskBillingLogOutbox{}).Order("id").Pluck("event_key", &keys).Error)
+			assert.Equal(t, []string{"0", "1"}, keys)
+
+		})
+	}
 }

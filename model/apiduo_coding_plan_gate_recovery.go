@@ -7,7 +7,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
-	"sync/atomic"
+
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -43,7 +43,7 @@ var (
 	codingGateBootstrapTTL   = 30 * time.Second
 	codingGateBootstrapPage  = 500
 	codingGateRecoveryBatch  = 20
-	codingGateRecoveryCursor atomic.Int64
+	codingGateRecoveryCursor CodingMaintenanceCursor
 )
 
 // 锁过期或标记期间 Redis 再次丢失时，旧持有者不能发布 ready。
@@ -174,7 +174,9 @@ func EnsureCodingPlanGateRecoveryStateContext(parent context.Context) (count int
 		}
 		cancel(nil)
 		<-stopped
-		if err := codingGateUnholdScript.Run(context.Background(), client, []string{codingGateBootstrapKey}, owner).Err(); err != nil {
+		unlock, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := codingGateUnholdScript.Run(unlock, client, []string{codingGateBootstrapKey}, owner).Err(); err != nil {
 			common.SysLog(common.LogText("Coding Plan gate bootstrap unlock failed: %s", err.Error()))
 		}
 	}()
@@ -281,11 +283,11 @@ func EnsureCodingPlanGateRecoveryStateContext(parent context.Context) (count int
 const legacyRebuildRetry = "Coding Plan legacy rebuild pending"
 
 // 持有行锁时复核 hold 和重建开始时的 epoch，旧快照即使还带着同一把锁也不能清掉新标记。
-func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, error) {
+func (g *codingGateSnapshot) finishCodingPlanGateRecovery(ctx context.Context, owner string) (bool, error) {
 	sid, epoch := g.sub.Id, g.recoveryEpoch
 	var cleared bool
 	var resolved int64
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		sub := tx.Model(&UserSubscription{}).Where("id = ? AND coding_gate_recovery = ?", sid, true)
 		if g.rebuiltTotals != nil {
 			sub = sub.Where("coding_window_generation = ? AND coding_window_rev = ?", g.sub.CodingWindowGeneration, g.sub.CodingWindowRev)
@@ -317,7 +319,7 @@ func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, e
 			return errCodingGateRebuilding
 		}
 		hold := codingPlanGateHoldKey(sid)
-		current, err := common.RDB.MGet(context.Background(), hold, codingPlanGateReadyKey(), hold+":generation", codingGateAppliedKey(sid), codingPlanWindowFloorKey(sid)).Result()
+		current, err := common.RDB.MGet(ctx, hold, codingPlanGateReadyKey(), hold+":generation", codingGateAppliedKey(sid), codingPlanWindowFloorKey(sid)).Result()
 		if err != nil {
 			return err
 		}
@@ -343,7 +345,7 @@ func (g *codingGateSnapshot) finishCodingPlanGateRecovery(owner string) (bool, e
 			if !maps.Equal(seats, g.seats) {
 				return errCodingGateRebuilding
 			}
-			ctx := context.Background()
+
 			now, err := common.RDB.Time(ctx).Result()
 			if err != nil {
 				return err
@@ -382,18 +384,9 @@ func RecoverCodingPlanGateSubscriptionsContext(ctx context.Context, limit int) (
 	if limit <= 0 {
 		limit = codingGateRecoveryBatch
 	}
-	start := codingGateRecoveryCursor.Load()
-	var ids []int
-	for {
-		err := DB.WithContext(ctx).Model(&UserSubscription{}).Where("coding_gate_recovery = ? AND id > ?", true, start).
-			Order("id").Limit(limit).Pluck("id", &ids).Error
-		if err != nil {
-			return 0, err
-		}
-		if len(ids) > 0 || start == 0 {
-			break
-		}
-		start = 0
+	ids, err := codingGateRecoveryCursor.subscriptionIDs(ctx, "coding_gate_recovery = ?", limit)
+	if err != nil {
+		return 0, err
 	}
 	var first error
 	recovered := 0
@@ -408,10 +401,6 @@ func RecoverCodingPlanGateSubscriptionsContext(ctx context.Context, limit int) (
 		if done {
 			recovered++
 		}
-		codingGateRecoveryCursor.Store(int64(sid))
-	}
-	if len(ids) < limit {
-		codingGateRecoveryCursor.Store(0)
 	}
 	return recovered, first
 }

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql"
 	"sync"
 
@@ -40,19 +41,31 @@ func PruneCodingPlanGateCompensations(olderThanSeconds int64, limit int) (int64,
 }
 
 func PruneCodingPlanGateBatch(olderThanSeconds int64, limit int) (int64, bool, error) {
+	return PruneCodingPlanGateBatchContext(context.Background(), olderThanSeconds, limit)
+}
+
+func PruneCodingPlanGateBatchContext(ctx context.Context, olderThanSeconds int64, limit int) (int64, bool, error) {
 	if olderThanSeconds <= 0 {
 		olderThanSeconds = CodingGateRetentionSeconds
 	}
 	if limit <= 0 {
 		limit = 500
 	}
-	result, full := gateCleanup.prune(DB, &CodingPlanGateCompensation{}, "resolved_at", olderThanSeconds, min(limit, 4000), common.GetTimestamp()-olderThanSeconds)
+	result, full := gateCleanup.prune(DB.WithContext(ctx), &CodingPlanGateCompensation{}, "resolved_at", olderThanSeconds, min(limit, 4000), common.GetTimestamp()-olderThanSeconds)
 	return result.RowsAffected, full, result.Error
 }
 
 func PruneSubscriptionPreConsumeBatch() (int64, bool, error) {
+	return PruneSubscriptionPreConsumeBatchContext(context.Background())
+}
+
+func PruneSubscriptionPreConsumeBatchContext(ctx context.Context) (int64, bool, error) {
 	const retention = 7 * 86400
-	result, full := preConsumeCleanup.prune(DB, &SubscriptionPreConsumeRecord{}, "updated_at", retention, SubscriptionPreConsumeBatch, GetDBTimestamp()-retention)
+	now, err := codingMaintenanceTime(DB.WithContext(ctx))
+	if err != nil {
+		return 0, false, err
+	}
+	result, full := preConsumeCleanup.prune(DB.WithContext(ctx), &SubscriptionPreConsumeRecord{}, "updated_at", retention, SubscriptionPreConsumeBatch, now-retention)
 	return result.RowsAffected, full, result.Error
 }
 
@@ -61,8 +74,8 @@ func PruneSubscriptionPreConsumeBatch() (int64, bool, error) {
 func (s *cleanupScan) prune(db *gorm.DB, table any, stamp string, retention int64, limit int, cutoff int64) (*gorm.DB, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if db != s.db || retention != s.retention {
-		s.db, s.retention, s.cursor = db, retention, retentionCursor{}
+	if DB != s.db || retention != s.retention {
+		s.db, s.retention, s.cursor = DB, retention, retentionCursor{}
 	}
 	aged := db.Model(table).Where(stamp+" < ?", cutoff)
 	if stamp == "resolved_at" {
@@ -126,12 +139,16 @@ func (s *cleanupScan) prune(db *gorm.DB, table any, stamp string, retention int6
 
 // CodingPlanGateCompensationCleanupWatermark 查最早过期确认时间，不做全表计数。
 func CodingPlanGateCompensationCleanupWatermark(olderThanSeconds int64) (int64, error) {
+	return CodingPlanGateCompensationCleanupWatermarkContext(context.Background(), olderThanSeconds)
+}
+
+func CodingPlanGateCompensationCleanupWatermarkContext(ctx context.Context, olderThanSeconds int64) (int64, error) {
 	if olderThanSeconds <= 0 {
 		olderThanSeconds = CodingGateRetentionSeconds
 	}
 	cutoff := common.GetTimestamp() - olderThanSeconds
 	var oldest sql.NullInt64
-	err := DB.Model(&CodingPlanGateCompensation{}).
+	err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).
 		Where("resolved_at > 0 AND resolved_at < ?", cutoff).
 		Select("MIN(resolved_at)").
 		Row().Scan(&oldest)
@@ -139,6 +156,10 @@ func CodingPlanGateCompensationCleanupWatermark(olderThanSeconds int64) (int64, 
 }
 
 func PruneAuditOutbox(olderThanSeconds int64, limit int) (int64, error) {
+	return PruneAuditOutboxContext(context.Background(), olderThanSeconds, limit)
+}
+
+func PruneAuditOutboxContext(ctx context.Context, olderThanSeconds int64, limit int) (int64, error) {
 	if olderThanSeconds <= 0 {
 		olderThanSeconds = 7 * 24 * 3600
 	}
@@ -149,8 +170,9 @@ func PruneAuditOutbox(olderThanSeconds int64, limit int) (int64, error) {
 	table := &AuditOutbox{}
 	const completed = "delivered_at > 0 AND delivered_at < ?"
 	// MySQL 删除同表记录需要额外一层派生表。
-	ids := DB.Model(table).Select("id").Where(completed, cutoff).Order("id").Limit(limit)
-	victims := DB.Table("(?) AS victims", ids).Select("id")
-	result := DB.Where("id IN (?)", victims).Where(completed, cutoff).Delete(table)
+	db := DB.WithContext(ctx)
+	ids := db.Model(table).Select("id").Where(completed, cutoff).Order("id").Limit(limit)
+	victims := db.Table("(?) AS victims", ids).Select("id")
+	result := db.Where("id IN (?)", victims).Where(completed, cutoff).Delete(table)
 	return result.RowsAffected, result.Error
 }

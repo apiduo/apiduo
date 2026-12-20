@@ -27,7 +27,7 @@ func TestPlaygroundSubmitUpstreamBody(t *testing.T) {
 	t.Setenv("TEST_CHANNEL_SQL_DSN", "")
 	setupChannelCreateTest(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.TaskBillingLogOutbox{}))
 	oldPrices := ratio_setting.ModelPrice2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(oldPrices)) })
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"pg-chat":0,"pg-video":0}`))

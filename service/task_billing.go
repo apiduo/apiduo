@@ -25,6 +25,22 @@ import (
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
 // 实际扣费已由 BillingSession（PreConsumeBilling + SettleBilling）完成。
 func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model.Task) {
+	// APIDUO:task-log:BEGIN
+	if task != nil && task.ID > 0 {
+		task.DeliverBillingLogs(0)
+		return
+	}
+	model.RecordConsumeLog(c, info.UserId, taskConsumptionParams(c, info, task))
+	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
+	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+}
+
+func TaskSubmissionContext(c *gin.Context, info *relaycommon.RelayInfo, task *model.Task) context.Context {
+	return model.WithTaskConsumption(c, info.UserId, taskConsumptionParams(c, info, task))
+}
+
+func taskConsumptionParams(c *gin.Context, info *relaycommon.RelayInfo, task *model.Task) model.RecordConsumeLogParams {
+	// APIDUO:task-log:END
 	tokenName := c.GetString("token_name")
 	logContent := []*common.Message{common.NewMessage("Action {{action}}", map[string]any{"action": info.Action})}
 	// 支持任务仅按次计费
@@ -108,7 +124,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		other.SetAdmin("request_plugins", info.RequestPluginSteps)
 	}
 	appendRequestPluginRecord(info, other)
-	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
+	// APIDUO:task-log:BEGIN
+	return model.RecordConsumeLogParams{
+		// APIDUO:task-log:END
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,
 		TokenName: tokenName,
@@ -117,9 +135,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		TokenId:   info.TokenId,
 		Group:     info.UsingGroup,
 		Other:     other,
-	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
-	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+		// APIDUO:task-log:BEGIN
+	}
+	// APIDUO:task-log:END
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +231,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	if task.Quota == 0 {
 		return true
 	}
-	quota, err := task.CompleteRefund(ctx)
+	quota, err := task.CompleteRefundWithReason(ctx, reason)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to complete task refund, task %s: %s", task.TaskID, err.Error()))
 		return false
@@ -221,19 +239,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	if quota == 0 {
 		return true
 	}
-	other := taskBillingOther(task)
-	other.SetPublic("task_id", task.TaskID)
-	other.SetPublic("reason", reason)
-	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   model.LogTypeRefund,
-		ChannelId: task.GetBillingChannelId(),
-		ModelName: taskModelName(task),
-		Quota:     quota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
-	}.WithCodingPlanTask(task))
+	task.DeliverBillingLogs(0)
 
 	return true
 }

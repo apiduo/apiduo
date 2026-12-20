@@ -214,6 +214,37 @@ it('shows the inherited limit and submits a valid numeric override only after co
   )
 })
 
+it.each([
+  ['Group name', 'Ops', { name: 'Ops' }],
+  ['Note', 'Shared', { note: 'Shared' }],
+  ['Cycle budget target (USD)', '2', { budget_quota: 1000000 }],
+  ['Concurrency limit', '5', { concurrency_limit: 5 }],
+])(
+  'patches only %s with a historical limit above the subscription cap',
+  async (label, value, patch) => {
+    const user = userEvent.setup()
+    const seat = makeSeat({
+      concurrency_limit: 6,
+      effective_concurrency_limit: 3,
+    })
+    vi.mocked(getCodingPlanSeats).mockResolvedValue(seatList([seat]))
+    vi.mocked(updateCodingPlanSeat).mockResolvedValue(seat)
+    renderTeam([{ ...teamSubscription, coding_concurrency_limit: 3 }])
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Concurrency limit')).toHaveValue('6')
+    const input = screen.getByLabelText(label)
+    await user.clear(input)
+    await user.type(input, value)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(updateCodingPlanSeat).toHaveBeenCalledWith(9, 11, {
+        ...patch,
+        expected_version: 3,
+      })
+    )
+  }
+)
+
 it('restores inheritance by explicitly patching a cleared group limit to zero', async () => {
   const user = userEvent.setup()
   vi.mocked(getCodingPlanSeats).mockResolvedValue(
@@ -261,9 +292,6 @@ it('edits in the configured currency below usage, preserves version and reports 
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText(/close and reopen/)
   expect(updateCodingPlanSeat).toHaveBeenCalledWith(9, 11, {
-    name: 'Frontend',
-    note: '',
-    budget_mode: 'soft',
     budget_quota: 500000,
     concurrency_limit: 3,
     expected_version: 3,
@@ -498,15 +526,10 @@ it('loads and validates an enforced budget before saving the group version and q
   await user.type(amount, '2')
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
-    expect(updateCodingPlanSeat).toHaveBeenCalledWith(
-      9,
-      11,
-      expect.objectContaining({
-        expected_version: 3,
-        budget_mode: 'enforced',
-        budget_quota: 1000000,
-      })
-    )
+    expect(updateCodingPlanSeat).toHaveBeenCalledWith(9, 11, {
+      expected_version: 3,
+      budget_quota: 1000000,
+    })
   )
 })
 

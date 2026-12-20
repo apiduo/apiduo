@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"maps"
@@ -52,9 +53,13 @@ func ListCodingPlanLedgerAuditIDs(afterID, limit int) ([]int, error) {
 }
 
 func BuildCodingPlanLedgerReport(subscriptionId int) (CodingPlanLedgerReport, error) {
+	return BuildCodingPlanLedgerReportContext(context.Background(), subscriptionId)
+}
+
+func BuildCodingPlanLedgerReportContext(ctx context.Context, subscriptionId int) (CodingPlanLedgerReport, error) {
 	report := CodingPlanLedgerReport{CheckScope: "ledger_and_projection", SubscriptionId: subscriptionId, Seats: []CodingPlanLedgerSeatReport{}, Issues: []string{}}
 	// A single snapshot keeps concurrent settlements from producing false mismatches.
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := tx.Select("id", "coding_enabled", "amount_total", "amount_used").Where("id = ?", subscriptionId).First(&sub).Error; err != nil {
 			return err

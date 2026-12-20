@@ -149,8 +149,7 @@ echo "       nginx: ${zone:-未设置} ${burst:-未设置}"
 echo "       应用:  GLOBAL=$(grep -h '^GLOBAL_API_RATE_LIMIT' /www/data/apiduo-cn/.env 2>/dev/null | cut -d= -f2) / CRITICAL=$(grep -h '^CRITICAL_RATE_LIMIT' /www/data/apiduo-cn/.env 2>/dev/null | cut -d= -f2)"
 
 echo "== 7. 点击日志链路 =="
-chp="$(docker exec $CH printenv CLICKHOUSE_PASSWORD 2>/dev/null)"
-recent="$(docker exec -e P="$chp" $CH clickhouse-client --password="$chp" -q \
+recent="$(docker exec "$CH" clickhouse-client -q \
     "SELECT count() FROM apiduo_cn_logs.logs WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
 # 近 1 小时 0 行不一定是故障：低峰没转发时本来就 0 行。区分「真低峰」与「链路断」
 # 要看两件事 —— spool 是否有积压（writer 写不进去会落盘）、nginx 是否有计费 /v1
@@ -360,7 +359,7 @@ fi
 
 # 9.8 追溯窗口由日志 TTL 决定。只记 7 天等于「一周前的盗刷查不到」。
 #     system.tables 没有 ttl 列，TTL 只出现在 engine_full 里。
-ttl="$(docker exec "$CH" clickhouse-client --password="$chp" -q \
+ttl="$(docker exec "$CH" clickhouse-client -q \
     "SELECT engine_full FROM system.tables WHERE database='apiduo_cn_logs' AND name='logs'" 2>/dev/null \
     | grep -oE 'toIntervalDay\([0-9]+\)' | head -1)"
 ttl_days="$(printf '%s' "$ttl" | grep -oE '[0-9]+' || true)"
@@ -392,14 +391,24 @@ elif [ "$present" = 0 ]; then
 elif [ "$present" != 1 ]; then
     bad "无法确认补偿表状态"
 elif ! legacy="$(coding_plan_sql <<'SQL'
-SELECT COUNT(*) FROM coding_plan_gate_compensations
-WHERE resolved_at = 0 AND (kind IS NULL OR CAST(kind AS BINARY) NOT IN
-('sync_window','release_all','release_concurrency','advance_revision','release_inflight','failed_admission'));
+-- Same predicate as legacyCodingGateEvents. Before migration even release_all
+-- with a known name is untrusted because its window snapshot is absent.
+SET @snapshot = (SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema = DATABASE() AND table_name = 'coding_plan_gate_compensations'
+    AND column_name IN ('window_rev','window_bucket','short_millis','long_millis','window_generation','window_sum'));
+SET @valid = IF(@snapshot = 6,
+  '(COALESCE(window_rev,0)>0 AND COALESCE(window_bucket,0)>0 AND COALESCE(short_millis,0)>0 AND COALESCE(long_millis,0)>short_millis AND COALESCE(window_generation,-1)>=0 AND COALESCE(window_sum,-1)>=0)', 'FALSE');
+SET @inspect = CONCAT('SELECT COUNT(*) FROM coding_plan_gate_compensations WHERE resolved_at=0 AND
+  (kind IS NULL OR CAST(kind AS BINARY) NOT IN (''sync_window'',''release_all'',''release_concurrency'',''advance_revision'',''release_inflight'',''failed_admission'')
+  OR (CAST(kind AS BINARY) IN (''sync_window'',''release_all'') AND NOT ', @valid, '))');
+PREPARE inspect_gate FROM @inspect;
+EXECUTE inspect_gate;
+DEALLOCATE PREPARE inspect_gate;
 SQL
 )" || ! [[ "$legacy" =~ ^[0-9]+$ ]]; then
     bad "无法统计遗留补偿，检查表结构和查询权限"
 elif [ "$legacy" = 0 ]; then
-    pass "无未决的不支持类型补偿"
+    pass "无未决的未知类型或缺少窗口快照的补偿"
 else
     note "未决遗留补偿 $legacy 条。旧消费者可能循环报错，禁止带存量混跑。先用能识别该类型的版本排空，或排空所有旧进程后由新版阻断相关订阅（503）、按主库权威重建并验证结清"
 fi

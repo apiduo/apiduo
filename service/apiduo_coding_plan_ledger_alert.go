@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
-	"sync/atomic"
+
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,7 +16,7 @@ import (
 const notifyTypeCodingPlanLedgerAlert = "coding_plan_ledger_alert"
 
 var (
-	codingPlanLedgerCursor        atomic.Int64
+	codingPlanLedgerCursor        model.CodingMaintenanceCursor
 	codingPlanLedgerAlertMu       sync.Mutex
 	codingPlanLedgerAlerts        = make(map[int]int64)
 	codingPlanLedgerAlertInterval = 6 * time.Hour
@@ -31,24 +31,15 @@ func reconcileCodingPlanLedgerBatch(ctx context.Context, limit int) (checked int
 	if limit <= 0 {
 		limit = codingPlanLedgerReconcileBatch
 	}
-	start := int(codingPlanLedgerCursor.Load())
-	ids, err := model.ListCodingPlanLedgerAuditIDs(start, limit)
-	if err == nil && start != 0 && len(ids) == 0 {
-		ids, err = model.ListCodingPlanLedgerAuditIDs(0, limit)
-	}
+	ids, err := codingPlanLedgerCursor.LedgerSubscriptions(ctx, limit)
 	if err != nil {
 		return 0, 0, err
-	}
-	if len(ids) == limit && len(ids) > 0 {
-		codingPlanLedgerCursor.Store(int64(ids[len(ids)-1]))
-	} else {
-		codingPlanLedgerCursor.Store(0)
 	}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return checked, mismatched, ctx.Err()
 		}
-		report, err := model.BuildCodingPlanLedgerReport(id)
+		report, err := model.BuildCodingPlanLedgerReportContext(ctx, id)
 		if err != nil {
 			common.SysLog(common.LogText("Coding Plan ledger check failed for subscription %d: %s", id, err.Error()))
 			continue

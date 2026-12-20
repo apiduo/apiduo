@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -85,7 +86,7 @@ func (keys *codingGateEvents) advance(tx *gorm.DB, sub *UserSubscription, r *Cod
 	return keys.enqueue(tx, CodingPlanGateCompensation{EventKey: fmt.Sprintf("advance:%s:%d", r.RequestId, sub.CodingWindowRev), UserSubscriptionId: sub.Id, RequestId: r.RequestId, Kind: gateAdvanceRevision, WindowRev: sub.CodingWindowRev})
 }
 
-// set_window 和其它未知类型只允许由权威重建结清。MySQL 默认排序规则会忽略大小写及尾空格。
+// set_window、未知类型及缺少窗口快照的旧事件只允许由权威重建结清。MySQL 默认排序规则会忽略大小写及尾空格。
 var codingGateNonWindowKinds = []string{gateReleaseConcurrency, gateAdvanceRevision, gateReleaseCredit, gateFailedAdmission}
 var codingGateSupportedKinds = append([]string{gateSyncWindow, gateReleaseAll}, codingGateNonWindowKinds...)
 
@@ -96,12 +97,20 @@ func codingGateKindColumn() string {
 	return "kind"
 }
 
+// v2 release_all was a failed-admission cleanup. The new window columns
+// are NULL after upgrade. Only a complete v4 window snapshot is replayable.
+const codingGateValidWindow = "(COALESCE(window_rev,0)>0 AND COALESCE(window_bucket,0)>0 AND COALESCE(short_millis,0)>0 AND COALESCE(long_millis,0)>short_millis AND COALESCE(window_generation,-1)>=0 AND COALESCE(window_sum,-1)>=0)"
+
+func codingGateTrustedPayload() string {
+	return "(" + codingGateKindColumn() + " NOT IN ('sync_window','release_all') OR " + codingGateValidWindow + ")"
+}
+
 func codingGateBlockingKind() string {
 	return "kind IS NULL OR " + codingGateKindColumn() + " NOT IN ?"
 }
 
 func legacyCodingGateEvents(db *gorm.DB) *gorm.DB {
-	return db.Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0 AND ("+codingGateBlockingKind()+")", codingGateSupportedKinds)
+	return db.Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0 AND ("+codingGateBlockingKind()+" OR NOT "+codingGateTrustedPayload()+")", codingGateSupportedKinds)
 }
 
 func pendingCodingWindowEvents(db *gorm.DB, sid int) *gorm.DB {
@@ -171,7 +180,7 @@ func FlushCodingPlanGateCompensationsWithStats(ctx context.Context, limit int) (
 		limit = 200
 	}
 	now := common.GetTimestamp()
-	due := DB.WithContext(ctx).Where("resolved_at = 0 AND next_retry_at <= ? AND claim_until <= ? AND "+codingGateKindColumn()+" IN ?", now, now, codingGateSupportedKinds).
+	due := DB.WithContext(ctx).Where("resolved_at = 0 AND next_retry_at <= ? AND claim_until <= ? AND "+codingGateKindColumn()+" IN ? AND "+codingGateTrustedPayload(), now, now, codingGateSupportedKinds).
 		Order("next_retry_at, id").Limit(limit + 1).Session(&gorm.Session{})
 	// attempts 只增不减，先查重试再查新事件，两个结果不会包含同一事件。
 	var retry, fresh []CodingPlanGateCompensation
@@ -192,7 +201,7 @@ func FlushCodingPlanGateCompensationsWithStats(ctx context.Context, limit int) (
 
 func flushCodingGateEvents(query *gorm.DB) error {
 	var events []CodingPlanGateCompensation
-	if err := query.Where("resolved_at = 0 AND claim_until <= ? AND "+codingGateKindColumn()+" IN ?", common.GetTimestamp(), codingGateSupportedKinds).Order("id").Find(&events).Error; err != nil {
+	if err := query.Where("resolved_at = 0 AND claim_until <= ? AND "+codingGateKindColumn()+" IN ? AND "+codingGateTrustedPayload(), common.GetTimestamp(), codingGateSupportedKinds).Order("id").Find(&events).Error; err != nil {
 		return err
 	}
 	var stats CodingGateFlushStats
@@ -222,7 +231,7 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 		if event.Attempts > 0 {
 			stats.FailedRetry++
 		}
-		err := event.apply()
+		err := event.applyContext(ctx)
 		now = common.GetTimestamp()
 		updates := map[string]any{"claim_until": 0, "last_error": "", "resolved_at": now, "next_retry_at": 0}
 		if err != nil {
@@ -235,7 +244,7 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 			updates["last_error"] = string(message[:min(len(message), 255)])
 			updates["next_retry_at"] = now + backoff[min(event.Attempts, len(backoff)-1)]
 		}
-		ack := DB.Model(&CodingPlanGateCompensation{}).Where("id = ? AND attempts = ? AND resolved_at = 0", event.Id, event.Attempts+1).Updates(updates)
+		ack := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Where("id = ? AND attempts = ? AND resolved_at = 0", event.Id, event.Attempts+1).Updates(updates)
 		if ack.Error != nil && first == nil {
 			first = ack.Error
 		}
@@ -249,20 +258,28 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 }
 
 func (event *CodingPlanGateCompensation) apply() error {
+	return event.applyContext(context.Background())
+}
+
+func (event *CodingPlanGateCompensation) applyContext(ctx context.Context) error {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
 	sid, id := event.UserSubscriptionId, event.RequestId
 	switch event.Kind {
 	case gateSyncWindow, gateReleaseAll:
-		_, err := event.syncRedis(nil)
+		_, err := event.syncRedisContext(ctx, nil)
 		return err
 	case gateReleaseCredit:
 		keys := append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid))
-		return codingGateCompensationResult(codingPlanReleaseInflightScript.Run(context.Background(), common.RDB, keys, event.CreditMember, "").Text())
+		owner, ok := strings.CutPrefix(event.EventKey, "rollback:"+event.CreditMember+":")
+		if !ok {
+			owner = "" // Pre-attempt rollback.
+		}
+		return codingGateCompensationResult(codingPlanReleaseInflightScript.Run(ctx, common.RDB, keys, event.CreditMember, "", owner).Text())
 	case gateFailedAdmission:
 		// 失败准入可复用请求号，清理与下一次准入也按订阅锁串行。
-		return DB.Transaction(func(tx *gorm.DB) error {
+		return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var sub UserSubscription
 			if err := lockForUpdate(tx).Select("id").First(&sub, sid).Error; err != nil {
 				return err
@@ -272,24 +289,28 @@ func (event *CodingPlanGateCompensation) apply() error {
 			if q.Error != nil || q.RowsAffected > 0 {
 				return q.Error
 			}
-			err := releaseCodingPlanGateState(sid, event.SeatId, id)
+			err := releaseCodingPlanGateStateContext(ctx, sid, event.SeatId, id)
 			if codingPlanWindowRecoveryRequired(err) {
-				err = errors.Join(err, releaseCodingPlanConcurrency(sid, event.SeatId, id))
+				err = errors.Join(err, releaseCodingPlanConcurrencyContext(ctx, sid, event.SeatId, id))
 			}
-			return errors.Join(releaseCodingPlanRPM(sid, id), err)
+			return errors.Join(releaseCodingPlanRPMContext(ctx, sid, id), err)
 		})
 	case gateReleaseConcurrency, gateAdvanceRevision:
 		keys := []string{codingPlanGateHoldKey(sid), codingGateAppliedKey(sid)}
 		if event.Kind == gateReleaseConcurrency {
 			keys = append(keys, codingPlanConcurrencyKeys(sid, event.SeatId)...)
 		}
-		return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(context.Background(), common.RDB, keys, codingGateMember(id), event.WindowRev-1, event.WindowRev).Text())
+		return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(ctx, common.RDB, keys, codingGateMember(id), event.WindowRev-1, event.WindowRev).Text())
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}
 }
 
 func (event *CodingPlanGateCompensation) syncRedis(verify []string) (bool, error) {
+	return event.syncRedisContext(context.Background(), verify)
+}
+
+func (event *CodingPlanGateCompensation) syncRedisContext(ctx context.Context, verify []string) (bool, error) {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return false, err
 	}
@@ -301,7 +322,7 @@ func (event *CodingPlanGateCompensation) syncRedis(verify []string) (bool, error
 	} else {
 		keys = append(keys, verify...)
 	}
-	result, err := codingPlanSyncWindowScript.Run(context.Background(), common.RDB, keys,
+	result, err := codingPlanSyncWindowScript.Run(ctx, common.RDB, keys,
 		event.WindowBucket, codingWindowCenter(event.WindowBucket), event.WindowRev, event.WindowSum, event.WindowGeneration,
 		event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(event.RequestId), len(verify), event.WindowRev-1).Text()
 	if err == nil && result == "LEASE_MISSING" {

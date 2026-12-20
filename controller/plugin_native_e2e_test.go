@@ -291,6 +291,9 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}))
+	// APIDUO:task-log:BEGIN
+	require.NoError(t, database.AutoMigrate(&model.TaskBillingLogOutbox{}))
+	// APIDUO:task-log:END
 	model.DB = database
 	model.LOG_DB = database
 	common.MemoryCacheEnabled = false
@@ -452,6 +455,9 @@ func TestTaskSubmissionRunsRequestPlugins(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}))
+	// APIDUO:task-log:BEGIN
+	require.NoError(t, database.AutoMigrate(&model.TaskBillingLogOutbox{}))
+	// APIDUO:task-log:END
 	model.DB, model.LOG_DB = database, database
 	common.MemoryCacheEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.RedisEnabled, constant.ErrorLogEnabled = false, false, true, false, true
 	previousPrices := ratio_setting.ModelPrice2JSONString()

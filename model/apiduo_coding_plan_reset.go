@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
+
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -130,7 +130,7 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		return nil, err
 	}
 	if generation > 0 {
-		if err := finishPendingCodingPlanResetLocked(subscriptionId, owner, generation); err != nil {
+		if err := finishPendingCodingPlanResetLocked(context.Background(), subscriptionId, owner, generation); err != nil {
 			common.SysLog(common.LogText("Coding Plan reset pending for subscription %d generation %d: %s", subscriptionId, generation, err.Error()))
 			return nil, newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 		}
@@ -142,15 +142,19 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 	return &updated, nil
 }
 
-var codingPlanClearWindowsApply = clearCodingPlanWindows
+var codingPlanClearWindowsApply = clearCodingPlanWindowsContext
 
-func finishPendingCodingPlanResetLocked(subscriptionId int, owner string, generation int) error {
-	if err := codingPlanClearWindowsApply(subscriptionId, owner, generation); err != nil {
+func finishPendingCodingPlanResetLocked(ctx context.Context, subscriptionId int, owner string, generation int) error {
+	if err := codingPlanClearWindowsApply(ctx, subscriptionId, owner, generation); err != nil {
 		return err
 	}
-	result := DB.Model(&UserSubscription{}).
+	now, err := codingMaintenanceTime(DB.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	result := DB.WithContext(ctx).Model(&UserSubscription{}).
 		Where("id = ? AND coding_window_generation = ? AND coding_reset_pending = ?", subscriptionId, generation, true).
-		Updates(map[string]any{"coding_reset_pending": false, "updated_at": GetDBTimestamp()})
+		Updates(map[string]any{"coding_reset_pending": false, "updated_at": now})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -162,23 +166,27 @@ func finishPendingCodingPlanResetLocked(subscriptionId int, owner string, genera
 
 // FinishPendingCodingPlanReset 持锁后重读，避免过期的扫描结果再次清掉新请求。
 func FinishPendingCodingPlanReset(subscriptionId int) (bool, error) {
-	owner, err := holdCodingPlanGate(subscriptionId)
+	return finishPendingCodingPlanReset(context.Background(), subscriptionId)
+}
+
+func finishPendingCodingPlanReset(ctx context.Context, subscriptionId int) (bool, error) {
+	owner, err := holdCodingPlanGateContext(ctx, subscriptionId)
 	if err != nil {
 		return false, err
 	}
 	defer unholdCodingPlanGate(subscriptionId, owner)
 	var sub UserSubscription
-	if err := DB.Select("id", "coding_reset_pending", "coding_window_generation").First(&sub, subscriptionId).Error; err != nil {
+	if err := DB.WithContext(ctx).Select("id", "coding_reset_pending", "coding_window_generation").First(&sub, subscriptionId).Error; err != nil {
 		return false, err
 	}
 	if !sub.CodingResetPending {
 		return false, nil
 	}
-	err = finishPendingCodingPlanResetLocked(subscriptionId, owner, sub.CodingWindowGeneration)
+	err = finishPendingCodingPlanResetLocked(ctx, subscriptionId, owner, sub.CodingWindowGeneration)
 	return err == nil, err
 }
 
-var codingPendingResetCursor atomic.Int64
+var codingPendingResetCursor CodingMaintenanceCursor
 
 func CompletePendingCodingPlanResets(limit int) (int, error) {
 	return CompletePendingCodingPlanResetsContext(context.Background(), limit)
@@ -188,23 +196,9 @@ func CompletePendingCodingPlanResetsContext(ctx context.Context, limit int) (int
 	if limit <= 0 {
 		limit = 20
 	}
-	var ids []int
-	start := codingPendingResetCursor.Load()
-	for {
-		err := DB.WithContext(ctx).Model(&UserSubscription{}).Where("coding_reset_pending = ? AND id > ?", true, start).
-			Order("id").Limit(limit).Pluck("id", &ids).Error
-		if err != nil {
-			return 0, err
-		}
-		if len(ids) > 0 || start == 0 {
-			break
-		}
-		start = 0
-	}
-	if len(ids) < limit {
-		codingPendingResetCursor.Store(0)
-	} else {
-		codingPendingResetCursor.Store(int64(ids[len(ids)-1]))
+	ids, err := codingPendingResetCursor.subscriptionIDs(ctx, "coding_reset_pending = ?", limit)
+	if err != nil {
+		return 0, err
 	}
 	var first error
 	completed := 0
@@ -212,7 +206,7 @@ func CompletePendingCodingPlanResetsContext(ctx context.Context, limit int) (int
 		if ctx.Err() != nil {
 			return completed, ctx.Err()
 		}
-		ok, err := FinishPendingCodingPlanReset(sid)
+		ok, err := finishPendingCodingPlanReset(ctx, sid)
 		if err == errCodingGateRebuilding {
 			continue
 		}

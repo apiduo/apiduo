@@ -1027,7 +1027,11 @@ func executeTaskSubmissionWith(
 		}
 	}
 	diagnostics.insertStart(task)
-	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
+	// APIDUO:task-log:BEGIN
+	submissionCtx := service.TaskSubmissionContext(c, relayInfo, task)
+	insertErr := task.InsertWithContext(submissionCtx, insertOmits...)
+	if insertErr != nil && !task.SubmissionCommitted() {
+		// APIDUO:task-log:END
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
@@ -1075,7 +1079,9 @@ func executeTaskSubmissionWith(
 	} else {
 		policy.AddEvent(service.PolicyEvent{Decision: service.PolicyDecision{Action: "stop", Reason: "task_failed", Source: "upstream"}})
 	}
-	service.LogTaskConsumption(c, relayInfo, task)
+	// APIDUO:task-log:BEGIN
+	task.DeliverSubmissionLog(submissionCtx)
+	// APIDUO:task-log:END
 	// APIDUO:task-usage-audit:BEGIN
 	// A result that settled at submit never reaches the poller, so the fallback
 	// audit has to be written here, once the task row exists. The call is a

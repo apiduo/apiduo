@@ -460,7 +460,7 @@ func reserveTestWindowCredit(db *gorm.DB, sub *UserSubscription, member string, 
 	if err := db.Select("coding_window_generation", "coding_window_rev").Limit(1).Find(&current).Error; err != nil {
 		return false, err
 	}
-	return reserveCodingWindowCredit(db, &current, member, amount, at, existing)
+	return reserveCodingWindowCredit(db, &current, member, amount, at, existing, "")
 }
 
 func reserveCodingPlanWindows(sid int, id string, amount, shortLimit, longLimit, short, long int64) error {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -84,7 +83,7 @@ func updatePolledTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 	return true, nil
 }
 
-var lastPendingSettlementID atomic.Int64
+var lastPendingSettlementID model.CodingMaintenanceCursor
 
 // 维护只提交资金和差额日志 outbox，独立 worker 负责投递。
 func RetryPendingTaskSettlements(limit int) error {
@@ -95,11 +94,7 @@ func retryPendingTaskSettlements(ctx context.Context, limit int) error {
 	if limit <= 0 {
 		limit = 50
 	}
-	afterID := lastPendingSettlementID.Load()
-	tasks, err := model.ListPendingTaskSettlementsContext(ctx, afterID, limit)
-	if err == nil && len(tasks) == 0 && afterID != 0 {
-		tasks, err = model.ListPendingTaskSettlementsContext(ctx, 0, limit)
-	}
+	tasks, err := lastPendingSettlementID.PendingTasks(ctx, limit)
 	if err != nil {
 		return err
 	}
@@ -112,10 +107,6 @@ func retryPendingTaskSettlements(ctx context.Context, limit int) error {
 		if _, err := task.SettleQuotaWithLog(ctx, task.BillingPendingTarget, common.NewMessage("Task billing")); err != nil && first == nil {
 			first = fmt.Errorf("task %s: %w", task.TaskID, err)
 		}
-		lastPendingSettlementID.Store(task.ID)
-	}
-	if len(tasks) < limit {
-		lastPendingSettlementID.Store(0)
 	}
 	return first
 }

@@ -31,7 +31,11 @@ import { createCodingPlanSeat, updateCodingPlanSeat } from '../api'
 import { useCodingPlanMoney } from '../lib/currency'
 import { invalidateCodingPlanGroupQueries } from '../lib/invalidate-readers'
 import { seatFormSchema, type SeatFormValues } from '../lib/seat-form'
-import type { CodingPlanSeat, CodingPlanSeatCreatePayload } from '../types'
+import type {
+  CodingPlanSeat,
+  CodingPlanSeatCreatePayload,
+  CodingPlanSeatUpdatePayload,
+} from '../types'
 
 export function CodingPlanSeatDialog(props: {
   subscriptionId: number
@@ -68,13 +72,26 @@ export function CodingPlanSeatDialog(props: {
   const { errors } = form.formState
   const mode = form.watch('budget_mode')
   const save = useMutation({
-    mutationFn: ({ kind, ...payload }: CodingPlanSeatCreatePayload) =>
-      seat
-        ? updateCodingPlanSeat(subscriptionId, seat.id, {
-            ...payload,
-            expected_version: seat.version,
-          })
-        : createCodingPlanSeat(subscriptionId, { ...payload, kind }),
+    mutationFn: (payload: CodingPlanSeatCreatePayload) => {
+      if (!seat) return createCodingPlanSeat(subscriptionId, payload)
+      const patch: CodingPlanSeatUpdatePayload = {}
+      if (payload.name !== seat.name) patch.name = payload.name
+      if (payload.note !== seat.note) patch.note = payload.note
+      if (payload.budget_mode !== seat.budget_mode) {
+        patch.budget_mode = payload.budget_mode
+      }
+      if (payload.budget_quota !== seat.budget_quota) {
+        patch.budget_quota = payload.budget_quota
+      }
+      if (payload.concurrency_limit !== (seat.concurrency_limit ?? 0)) {
+        patch.concurrency_limit = payload.concurrency_limit
+      }
+      if (!Object.keys(patch).length) return Promise.resolve(seat)
+      return updateCodingPlanSeat(subscriptionId, seat.id, {
+        ...patch,
+        expected_version: seat.version,
+      })
+    },
     onSuccess: (saved) => {
       invalidateCodingPlanGroupQueries(client, saved)
       toast.success(seat ? t('Group updated') : t('Group created'))

@@ -711,14 +711,8 @@ func (Task *Task) Insert() error {
 func (Task *Task) InsertWithContext(ctx context.Context, omitColumns ...string) error {
 	tx := DB.WithContext(ctx)
 	// APIDUO:task-settle-retry:BEGIN
-	if Task.PrivateData.CodingTokenId > 0 && Task.PrivateData.BillingSource == "subscription" {
-		return Task.insertCodingPlanSubmission(tx, omitColumns...)
-	}
+	return Task.insertSubmission(tx, omitColumns...)
 	// APIDUO:task-settle-retry:END
-	if len(omitColumns) > 0 {
-		tx = tx.Omit(omitColumns...)
-	}
-	return tx.Create(Task).Error
 }
 
 type taskSnapshot struct {
@@ -830,6 +824,10 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 /* APIDUO:task-lifecycle:BEGIN */
 // CompleteRefund returns the amount this caller cleared, for the refund log.
 func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
+	return t.CompleteRefundWithReason(ctx, "")
+}
+
+func (t *Task) CompleteRefundWithReason(ctx context.Context, reason string) (int, error) {
 	var refunded int
 	var token Token
 	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
@@ -837,7 +835,7 @@ func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
 			return errors.New("task funding refund is pending")
 		}
 		if id := task.PrivateData.TokenId; id > 0 && !task.PrivateData.TokenRefunded {
-			if err := lockForUpdate(tx).Select("id", "key").Where("user_id = ?", task.UserId).First(&token, id).Error; err != nil {
+			if err := lockForUpdate(tx).Select("id", "key", "name").Where("user_id = ?", task.UserId).First(&token, id).Error; err != nil {
 				return err
 			}
 			if token.Key == "" {
@@ -856,6 +854,9 @@ func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
 			return err
 		}
 		if err := tx.Model(&Channel{}).Where("id = ?", task.GetBillingChannelId()).Update("used_quota", usage).Error; err != nil {
+			return err
+		}
+		if err := enqueueTaskRefund(tx, task, token.Name, reason); err != nil {
 			return err
 		}
 		task.PrivateData.TokenRefunded = true

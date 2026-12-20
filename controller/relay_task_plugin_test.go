@@ -483,16 +483,24 @@ func TestExecuteTaskSubmissionDisconnectAfterDurableInsertDoesNotRefund(t *testi
 // Without migrate the task table does not exist and inserts fail.
 func setupTaskSubmissionDatabase(t *testing.T, migrate bool, events *[]string) *gorm.DB {
 	t.Helper()
+	// APIDUO:task-log:BEGIN
+	oldRedis, oldLog := common.RedisEnabled, model.LOG_DB
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled, model.LOG_DB = oldRedis, oldLog })
 	previousDB := model.DB
 	var models []any
 	if migrate {
-		models = append(models, &model.Task{})
+		models = append(models, &model.Task{}, &model.TaskBillingLogOutbox{}, &model.User{}, &model.Channel{}, &model.Log{})
 	}
 	database, _ := openTaskDialectDatabase(t, models...)
-	require.NoError(t, database.Callback().Create().Before("gorm:create").Register("test:task-submit-order", func(*gorm.DB) {
+	require.NoError(t, database.Callback().Create().Before("gorm:create").Register("test:task-submit-order", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*model.Task); !ok {
+			return
+		}
 		*events = append(*events, "insert")
 	}))
-	model.DB = database
+	model.DB, model.LOG_DB = database, database
+	// APIDUO:task-log:END
 	t.Cleanup(func() { model.DB = previousDB })
 	return database
 }
@@ -565,7 +573,7 @@ func openTaskDialectDatabase(t *testing.T, models ...any) (*gorm.DB, common.Data
 /* APIDUO:task-lifecycle:BEGIN */
 func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{})
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}, &model.TaskBillingLogOutbox{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldMemory, oldBatch, oldConsume, oldExport := common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.DataExportEnabled
@@ -584,7 +592,10 @@ func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 
 /* APIDUO:task-lifecycle:BEGIN */
 func TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement(t *testing.T) {
-	db, _ := openTaskDialectDatabase(t, &model.Task{}, &model.CodingPlanReservation{}, &model.UserSubscription{})
+	db, _ := openTaskDialectDatabase(t, &model.Task{}, &model.CodingPlanReservation{}, &model.UserSubscription{}, &model.TaskBillingLogOutbox{}, &model.User{}, &model.Channel{})
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
 	previous := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = previous })
@@ -766,7 +777,7 @@ func TestLocalImageSubmissionReservesSubscription(t *testing.T) {
 		return
 	}
 	require.NoError(t, i18n.Init())
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{})
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}, &model.TaskBillingLogOutbox{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{})
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(dialect, dialect)
 	common.MemoryCacheEnabled, common.RedisEnabled, common.BatchUpdateEnabled = false, false, false

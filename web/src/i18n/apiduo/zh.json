@@ -1551,6 +1551,23 @@
     "Periodic ledger reconciliation": "定期对账",
     "Run periodic ledger consistency checks and notify root administrators on mismatch. Off by default.": "定期检查账本一致性，发现差异时通知超级管理员。默认关闭。",
     "Team plans cannot use automatic quota reset": "团队套餐不能使用自动额度重置",
-    "View all announcements": "查看全部公告"
+    "View all announcements": "查看全部公告",
+    "Coding Plan 5h window quota exhausted": "Coding Plan 的 5 小时窗口额度已用尽",
+    "Coding Plan concurrency limit reached": "已达到 Coding Plan 并发上限",
+    "Coding Plan gate is unavailable": "Coding Plan 暂时无法受理请求",
+    "Coding Plan limit configuration is invalid": "Coding Plan 限额配置无效",
+    "Coding Plan monthly quota exhausted": "Coding Plan 月度额度已用尽",
+    "Coding Plan plans cannot use automatic quota reset": "Coding Plan 套餐不支持自动重置额度",
+    "Coding Plan quota amount is invalid": "Coding Plan 额度值无效",
+    "Coding Plan quota amount must be greater than 0": "Coding Plan 额度必须大于 0",
+    "Coding Plan request rate limit reached": "已达到 Coding Plan 请求频率上限",
+    "Coding Plan reservation is unavailable for execution": "无法使用该笔 Coding Plan 预留额度执行请求",
+    "Coding Plan subscription usage cannot be reset": "无法重置 Coding Plan 订阅用量",
+    "Coding Plan subscriptions cannot be deleted. Cancel the subscription instead": "无法删除 Coding Plan 订阅，请改为取消订阅",
+    "Coding Plan weekly window quota exhausted": "Coding Plan 的每周窗口额度已用尽",
+    "request id is already bound to another Coding Plan subscription": "请求 ID 已绑定到另一个 Coding Plan 订阅",
+    "request id is already bound to another Coding Plan token": "请求 ID 已绑定到另一个 Coding Plan 令牌",
+    "request id is empty": "请求 ID 为空",
+    "subscription pre-consume already refunded": "订阅预扣额度已退还"
   }
 }

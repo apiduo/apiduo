@@ -170,7 +170,7 @@ docker logs --since 30m apiduo-cn 2>&1 | grep -E 'Coding Plan gate (unsupported 
 
 主节点接管后及每 10 分钟汇总存量，清零后不再打印该告警。复跑 SQL 确认清零并验证准入。若持续不降，核对订阅是否仍存在、主节点租约、Redis 容量及重建错误。没有对应订阅的孤立记录需人工核账。
 
-异步任务差额日志在主库 `task_billing_log_outbox` 留存。请求或轮询路径即时投递总预算 1 秒，后台重算只提交资金与 outbox，维护主节点的独立 worker 每 5 秒补投。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照日志库 `logs.request_id`。已投递行保留 30 天。未投递行不能清理。
+异步任务首笔、差额和失败退款日志都在主库 `task_billing_log_outbox` 留存。首笔统计在插入任务时直接入账，批量更新开启时也如此。关闭消费日志会跳过首笔和正差额的日志，退款、必要的回退审计及统计仍保留。切版前排空旧写入者，确保独立 SQL 日志库已迁移可空列 `logs.task_event_key` 和唯一索引 `idx_logs_task_event`。ClickHouse 应使用按 `(created_at, request_id)` 排序的 ReplacingMergeTree。旧版同名 `release_all` 缺少完整窗口快照时，按第 10 节提示由新版从主库重建后核销，禁止手工重放。请求或轮询路径即时投递总预算 1 秒，后台重算只提交资金与 outbox，维护主节点的独立 worker 每 5 秒补投。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照 SQL 日志库 `logs.task_event_key`。ClickHouse 首笔按载荷 `initial_request_id` 查询原请求，差额和退款按 `event_key` 查询 `logs.request_id`。已投递行保留 30 天。未投递行不能清理。
 
 ```sql
 SELECT event_key, created_at, attempts, next_retry_at, claim_until, last_error
@@ -210,10 +210,19 @@ ORDER BY next_retry_at, id LIMIT 20;
 **验收只能用独立临时 MySQL 和 Redis。** 夹具会清空所选 Redis 库并删除测试表，不得指向生产或共享开发实例。在仓库根目录设置 `TEST_MYSQL_DSN` 和 `TEST_REDIS_ADDR`，使用仅回环可达的临时实例。基准使用无密码 Redis 客户端。按生产资源和持久化选项启动，每个场景最好用全新实例隔离历史峰值。
 
 ```bash
+(
+set -euo pipefail
+: "${TEST_MYSQL_DSN:?必须指定独立测试库}" "${TEST_REDIS_ADDR:?必须指定独立 Redis}"
+export TEST_MYSQL_DSN TEST_REDIS_ADDR
 for scenario in 7d 366d; do
   APIDUO_BENCH_SCENARIO="$scenario" APIDUO_BENCH_ROWS=604800 \
-    go test -tags apiduo_bench -count=1 -timeout 30m -v ./model -run '^TestCodingPlanGateScaleBench$' || break
+    go test -tags apiduo_bench -count=1 -timeout 30m -v ./model -run '^TestCodingPlanGateScaleBench$' | awk '
+      { print }
+      /^--- PASS: TestCodingPlanGateScaleBench / { passed=1 }
+      /--- SKIP:/ { skipped=1 }
+      END { if (!passed || skipped) exit 1 }'
 done
+)
 ```
 
 读 `BENCH M1 overwrite_delta`、`memory phase=after_free` 和 `BENCH M2 phase=overwrite` 的 `duration`、`peak_used`、`server_used_memory_peak`。后者是服务端历史峰值，采样值可能漏掉瞬时尖峰。再叠加预计的其他业务与并发重建负载。验收要求稳态和重建峰值均低于 `maxmemory`，无新增 OOM、淘汰或容器 OOMKill，RSS 和容器内存也有余量。生产只读复核命令如下。
@@ -225,7 +234,7 @@ docker stats --no-stream apiduo-cn-redis
 docker inspect -f '{{.State.OOMKilled}}' apiduo-cn-redis
 ```
 
-扩容前先核对宿主机余量、备份与 AOF 状态，同步提高 compose 的 `mem_limit` 和 `--maxmemory`。单实例重建会中断服务，需审批、排空流量并安排维护窗口。有主从时先扩副本，确认追平后受控切换，逐台处理。单实例在部署目录执行 `docker compose -f docker-compose.apiduo-cn.yml up -d --no-deps --force-recreate apiduo-cn-redis`，保持原数据挂载和密码。确认健康、AOF 加载完成、预检通过、维护主节点和 Gate 恢复正常后再放量。
+扩容前先核对宿主机余量、备份与 AOF 状态，同步提高 compose 的 `mem_limit` 和 `--maxmemory`。单实例重建会中断服务，需审批、排空流量并安排维护窗口。有主从时先扩副本，确认追平后受控切换，逐台处理。单实例在部署目录先用 `docker compose --env-file .env --env-file .env.db -f docker-compose.apiduo-cn.yml config -q` 校验，不打印配置。成功后执行 `docker compose --env-file .env --env-file .env.db -f docker-compose.apiduo-cn.yml up -d --no-deps --force-recreate apiduo-cn-redis`，保持原数据挂载和密码。确认健康、AOF 加载完成、预检通过、维护主节点和 Gate 恢复正常后再放量。
 
 ## 三、发版（push main 自动发版）
 

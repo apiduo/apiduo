@@ -39,29 +39,28 @@ func lockPendingSubscription(tx *gorm.DB, id int) error {
 }
 
 // The task can be observed by a local worker as soon as INSERT commits.
-func (t *Task) insertCodingPlanSubmission(db *gorm.DB, omitColumns ...string) error {
+func (t *Task) prepareCodingPlanSubmission(tx *gorm.DB) error {
 	requestID := taskCodingPlanRequestID(t)
 	if requestID == "" || t.Quota < 0 || t.Quota > math.MaxInt32 {
 		return errors.New("invalid Coding Plan task submission")
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		if t.PrivateData.SubscriptionId <= 0 {
-			return errors.New("invalid Coding Plan task subscription")
-		}
-		if err := lockPendingSubscription(tx, t.PrivateData.SubscriptionId); err != nil {
-			return err
-		}
-		result := codingReservationAwaitingIntent(tx, requestID).
-			Where("user_id = ? AND user_subscription_id = ? AND token_id = ?", t.UserId, t.PrivateData.SubscriptionId, t.PrivateData.CodingTokenId).
-			Updates(map[string]any{"settlement_pending": true, "settlement_delta": gorm.Expr("? - reserved_quota", int64(t.Quota))})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return errors.New("Coding Plan task reservation unavailable")
-		}
-		return tx.Omit(omitColumns...).Create(t).Error
-	})
+
+	if t.PrivateData.SubscriptionId <= 0 {
+		return errors.New("invalid Coding Plan task subscription")
+	}
+	if err := lockPendingSubscription(tx, t.PrivateData.SubscriptionId); err != nil {
+		return err
+	}
+	result := codingReservationAwaitingIntent(tx, requestID).
+		Where("user_id = ? AND user_subscription_id = ? AND token_id = ?", t.UserId, t.PrivateData.SubscriptionId, t.PrivateData.CodingTokenId).
+		Updates(map[string]any{"settlement_pending": true, "settlement_delta": gorm.Expr("? - reserved_quota", int64(t.Quota))})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("Coding Plan task reservation unavailable")
+	}
+	return nil
 }
 
 // Only the matching terminal revision may reuse these audit facts.
@@ -184,6 +183,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 	var token Token
 	var delta int
 	var fallback bool
+	options := taskLogOptionsSnapshot()
 	wallet := false
 	var events codingGateEvents
 	err := DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
@@ -263,7 +263,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 			return errors.New("task quota changed during settlement")
 		}
 		var err error
-		fallback, err = enqueueTaskBillingDelta(tx, &before, token.Name, delta, reason, clamps)
+		fallback, err = enqueueTaskBillingDelta(tx, &before, token.Name, delta, reason, clamps, options)
 		return err
 	})
 	if err != nil {
@@ -306,7 +306,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
 	var stored Task
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
 		if stored.Quota == 0 && !stored.BillingSettlePending {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -1780,7 +1781,8 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 			}
 			require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 			checkCodingSettlement(t, task, tc.final, events)
-			assert.EqualValues(t, events-2, countLogs(t))
+			assert.EqualValues(t, events-1, countLogs(t))
+			assertTaskInitial(t, task, tc.submission, tc.final)
 			if tc.mode == "poll" {
 				assert.Contains(t, getLastLog(t).Content, "Recalculated from tokens: tokens 130")
 			}
@@ -1836,7 +1838,8 @@ func TestCodingPlanTaskSettlementTerminalCrash(t *testing.T) {
 				require.NotNil(t, snapshot)
 				assert.Equal(t, "final", snapshot.EstimatedTier)
 				assert.Equal(t, float64(target), snapshot.UsageFacts["units"])
-				require.EqualValues(t, 1, countLogs(t))
+				require.EqualValues(t, 2, countLogs(t))
+				assertTaskInitial(t, task, 60, target)
 				log := getLastLog(t)
 				require.NotNil(t, log)
 				if target == 0 {
@@ -1888,7 +1891,8 @@ func TestCodingPlanTaskSettlementAuditReplay(t *testing.T) {
 			}
 			require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
 			var logs []model.Log
-			require.NoError(t, model.LOG_DB.Order("id").Find(&logs).Error)
+			require.NoError(t, model.LOG_DB.Where("coding_event_kind <> 1").Order("id").Find(&logs).Error)
+			assertTaskInitial(t, task, 100, tc.target)
 			require.Len(t, logs, tc.rows)
 			assert.Equal(t, model.LogTypeSystem, logs[0].Type)
 			assert.Contains(t, logs[0].Other, "tokens_missing")
@@ -1985,7 +1989,7 @@ func TestCodingPlanTaskSettlementLostInsertCommitMatrix(t *testing.T) {
 				lost := errors.New("task commit acknowledgement lost")
 				const hook = "lose_task_commit_ack"
 				require.NoError(t, db.Callback().Create().After("gorm:create").Register(hook, func(tx *gorm.DB) {
-					if tx.Statement.Dest == task && tx.Error == nil {
+					if _, ok := tx.Statement.Dest.(*model.TaskBillingLogOutbox); ok && tx.Error == nil {
 						require.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit())
 						tx.AddError(lost)
 					}
@@ -2003,6 +2007,8 @@ func TestCodingPlanTaskSettlementLostInsertCommitMatrix(t *testing.T) {
 				}
 				require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
 				checkCodingSettlement(t, task, 60, 2)
+				require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 100))
+				assertTaskInitial(t, task, 60, 60)
 				var before, after []model.CodingPlanGateCompensation
 				require.NoError(t, db.Order("id").Find(&before).Error)
 				require.NoError(t, session.funding.Refund())
@@ -2247,7 +2253,7 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			assert.EqualValues(t, 2, report.EventCount)
 			assert.EqualValues(t, 100, report.Seats[0].ProjectionSettled)
 			var rows []model.TaskBillingLogOutbox
-			require.NoError(t, db.Find(&rows).Error)
+			require.NoError(t, db.Where("event_key LIKE ?", "task_delta:%").Find(&rows).Error)
 			require.Empty(t, rows)
 
 			sid := task.PrivateData.SubscriptionId
@@ -2272,14 +2278,15 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			require.ErrorAs(t, err, &gate)
 			require.Equal(t, codingplan.Code5hWindowExhausted, gate.Code)
 			require.Zero(t, countLogs(t))
-			require.NoError(t, db.Find(&rows).Error)
+			require.NoError(t, db.Where("event_key LIKE ?", "task_delta:%").Find(&rows).Error)
 			require.Len(t, rows, 1)
 			assert.Zero(t, rows[0].DeliveredAt)
 			assert.Contains(t, string(rows[0].Payload), "submit-node")
 			assert.NotContains(t, string(rows[0].Payload), "wrong")
 			require.NoError(t, RecalculateTaskQuota(ctx, &pending[0], 130, common.NewMessage("replay")))
 			require.NoError(t, RecalculateTaskQuota(ctx, &pending[0], 130, common.NewMessage("again")))
-			require.EqualValues(t, 1, countLogs(t))
+			require.EqualValues(t, 2, countLogs(t))
+			assertTaskInitial(t, task, 100, 130)
 			log := getLastLog(t)
 			require.NotNil(t, log)
 			assert.Equal(t, rows[0].EventKey, log.RequestId)
@@ -2302,7 +2309,7 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			assert.Equal(t, map[string]any{"kind": "overflow"}, other["admin_info"].(map[string]any)["quota_saturation"])
 			assert.Contains(t, log.Other, "submit-node")
 			assert.Contains(t, log.Other, "mapped")
-			require.NoError(t, db.Find(&rows).Error)
+			require.NoError(t, db.Where("event_key LIKE ?", "task_delta:%").Find(&rows).Error)
 			require.Len(t, rows, 1)
 			assert.Positive(t, rows[0].DeliveredAt)
 			assert.Equal(t, 1, rows[0].Attempts)
@@ -2324,7 +2331,7 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			assert.Zero(t, row.ClaimUntil)
 			assert.Zero(t, row.DeliveredAt)
 			require.NoError(t, model.FlushTaskBillingLogs(ctx, 1))
-			require.EqualValues(t, 1, countLogs(t))
+			require.EqualValues(t, 2, countLogs(t))
 			require.NoError(t, db.Model(&row).Update("next_retry_at", 0).Error)
 			require.NoError(t, db.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
 				if fields, ok := tx.Statement.Dest.(map[string]any); ok && fields["delivered_at"] != nil {
@@ -2338,14 +2345,14 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 			assert.Zero(t, row.DeliveredAt)
 			assert.Positive(t, row.ClaimUntil)
 			require.NoError(t, model.FlushTaskBillingLogs(ctx, 1))
-			require.EqualValues(t, 2, countLogs(t))
+			require.EqualValues(t, 3, countLogs(t))
 			require.NoError(t, db.Model(&row).Update("claim_until", common.GetTimestamp()-1).Error)
 			require.NoError(t, model.FlushTaskBillingLogs(ctx, 1))
 			require.NoError(t, db.First(&row, row.Id).Error)
 			assert.Positive(t, row.DeliveredAt)
 			assert.Equal(t, 3, row.Attempts)
 			assert.Empty(t, row.LastError)
-			require.EqualValues(t, 2, countLogs(t))
+			require.EqualValues(t, 3, countLogs(t))
 			refund := getLastLog(t)
 			require.NotNil(t, refund)
 			assert.Equal(t, model.LogTypeRefund, refund.Type)
@@ -2361,8 +2368,8 @@ func TestCodingPlanTaskSettlementLogOutboxMatrix(t *testing.T) {
 				wg.Go(func() { assert.NoError(t, model.FlushTaskBillingLogs(ctx, 10)) })
 			}
 			wg.Wait()
-			require.EqualValues(t, 3, countLogs(t))
-			require.NoError(t, db.Order("id").Find(&rows).Error)
+			require.EqualValues(t, 4, countLogs(t))
+			require.NoError(t, db.Where("event_key LIKE ?", "task_delta:%").Order("id").Find(&rows).Error)
 			require.Len(t, rows, 3)
 			assert.Equal(t, 1, rows[2].Attempts)
 			assert.NotEqual(t, log.RequestId, rows[2].EventKey)
@@ -2670,4 +2677,128 @@ func TestCodingPlanMaintenanceSlowBootstrap(t *testing.T) {
 	ready, err = model.CodingPlanGateReady(t.Context())
 	require.NoError(t, err)
 	assert.True(t, ready)
+}
+
+func assertTaskInitial(t *testing.T, task *model.Task, initial, net int) {
+	t.Helper()
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Where("coding_event_kind = 1").Find(&logs).Error)
+	require.Len(t, logs, 1)
+	l := logs[0]
+	assert.Equal(t, model.LogTypeConsume, l.Type)
+	assert.Equal(t, initial, l.Quota)
+	assert.Equal(t, "recover", l.RequestId)
+	assert.Equal(t, l.RequestId, l.CodingOriginRequestId)
+	assert.Equal(t, task.PrivateData.CodingSeatId, l.CodingSeatId)
+	assert.Equal(t, task.PrivateData.CodingTokenId, l.CodingTokenId)
+	assert.Equal(t, task.PrivateData.SubscriptionId, l.CodingSubscriptionId)
+	used, requests := getUserUsageAccounting(t, task.UserId)
+	assert.Equal(t, net, used)
+	assert.Equal(t, 1, requests)
+	assert.EqualValues(t, net, getChannelUsedQuota(t, task.GetBillingChannelId()))
+}
+
+func TestCodingPlanTaskSettlementInitialRefundMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, source := range []string{BillingSourceWallet, BillingSourceSubscription, "coding"} {
+			t.Run(dialect+"/"+source, func(t *testing.T) {
+				session, task := codingSettlementFixture(t, dialect)
+				db := model.DB
+				common.BatchUpdateEnabled = true
+				task.Quota = 60
+				task.Status = model.TaskStatusSuccess
+				if source != "coding" {
+					require.NoError(t, session.Settle(100))
+					seedSubscription(t, 501, task.UserId, 300, 60)
+					task = makeTask(task.UserId, 1, 60, 0, source, 501)
+					task.Status = model.TaskStatusSuccess
+				}
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+				c.Set(common.RequestIdKey, "recover")
+				c.Set(common.UpstreamRequestIdKey, "vendor")
+				c.Set("token_name", "display")
+				c.Set("username", "owner")
+				common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{RecordIpLog: new(source != "coding")})
+				info := &relaycommon.RelayInfo{UserId: task.UserId, UsingGroup: task.Group, OriginModelName: "origin", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 1, IsModelMapped: true, UpstreamModelName: "mapped"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: "GENERATE"}}
+				info.PriceData.ModelPrice, info.PriceData.Quota = 0.02, 60
+				info.PriceData.AddOtherRatio("seconds", 5)
+				info.RequestPluginSteps = []relaycommon.RequestPluginStep{{Instance: "audit-test"}}
+				task.PrivateData.UpstreamKey = "sk-change-me"
+				ctx := TaskSubmissionContext(c, info, task)
+				const hook = "fail_task_intent"
+				reject := func(tx *gorm.DB) {
+					if _, ok := tx.Statement.Dest.(*model.TaskBillingLogOutbox); ok {
+						tx.AddError(errors.New("outbox failed"))
+					}
+				}
+				require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, reject))
+				require.ErrorContains(t, task.InsertWithContext(ctx), "outbox failed")
+				require.NoError(t, db.Callback().Create().Remove(hook))
+				require.False(t, task.SubmissionCommitted())
+				used, calls := getUserUsageAccounting(t, task.UserId)
+				require.Zero(t, used)
+				require.Zero(t, calls)
+				require.Zero(t, getChannelUsedQuota(t, 1))
+				require.NoError(t, task.InsertWithContext(ctx))
+				if source == "coding" {
+					require.NoError(t, session.Settle(60))
+				}
+				used, calls = getUserUsageAccounting(t, task.UserId)
+				assert.Equal(t, 60, used)
+				assert.Equal(t, 1, calls)
+				assert.EqualValues(t, 60, getChannelUsedQuota(t, 1))
+				var first model.TaskBillingLogOutbox
+				require.NoError(t, db.First(&first).Error)
+				assert.NotContains(t, string(first.Payload), "sk-change-me")
+				model.LOG_DB = nil
+				LogTaskConsumption(c, info, task)
+				require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, reject))
+				require.False(t, RefundTaskQuota(ctx, task, "failed"))
+				require.NoError(t, db.Callback().Create().Remove(hook))
+				require.Equal(t, 60, getTaskQuota(t, task.ID))
+				require.EqualValues(t, 60, getChannelUsedQuota(t, 1))
+				require.True(t, RefundTaskQuota(ctx, task, "failed"))
+				require.True(t, RefundTaskQuota(ctx, task, "duplicate"))
+				model.LOG_DB = db
+				require.Zero(t, getTaskQuota(t, task.ID))
+				used, calls = getUserUsageAccounting(t, task.UserId)
+				assert.Zero(t, used)
+				assert.Equal(t, 1, calls)
+				assert.Zero(t, getChannelUsedQuota(t, 1))
+				require.Zero(t, countLogs(t))
+				for range 2 {
+					require.NoError(t, db.Model(&model.TaskBillingLogOutbox{}).Where("task_id = ?", task.ID).Updates(map[string]any{"next_retry_at": 0, "delivered_at": 0}).Error)
+					require.NoError(t, model.FlushTaskBillingLogs(ctx, 100))
+					LogTaskConsumption(c, info, task)
+				}
+				var logs []model.Log
+				require.NoError(t, db.Order("id").Find(&logs).Error)
+				require.Len(t, logs, 2)
+				l := logs[0]
+				assert.Equal(t, "recover", l.RequestId)
+				assert.Equal(t, "vendor", l.UpstreamRequestId)
+				assert.Equal(t, "owner", l.Username)
+				assert.Equal(t, "display", l.TokenName)
+				assert.Equal(t, "origin", l.ModelName)
+				assert.Equal(t, task.Group, l.Group)
+				assert.Equal(t, source == "coding", l.Ip == "")
+				assert.Equal(t, "Action GENERATE, Billing parameters: seconds: 5.00", l.Content)
+				for _, field := range []string{"task_sync", "/v1/videos", "billed_seconds", "mapped", "audit-test", "model_price"} {
+					assert.Contains(t, l.Other, field)
+				}
+				assert.Equal(t, 60, l.Quota)
+				assert.Equal(t, model.LogTypeRefund, logs[1].Type)
+				assert.Equal(t, 60, logs[1].Quota)
+				assert.Contains(t, logs[1].Other, "failed")
+				assert.NotContains(t, logs[1].Other, "duplicate")
+				if source == "coding" {
+					assertTaskInitial(t, task, 60, 0)
+					checkCodingSettlement(t, task, 0, 3)
+					assert.Equal(t, task.PrivateData.CodingSeatId, logs[1].CodingSeatId)
+					assert.Equal(t, "recover", logs[1].CodingOriginRequestId)
+				}
+			})
+		}
+	}
 }

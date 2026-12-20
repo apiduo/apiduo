@@ -508,6 +508,12 @@ var codingPlanSQLiteTableColumns = []struct {
 	columns []codingPlanSQLiteColumn
 }{
 	{
+		table: "logs",
+		columns: []codingPlanSQLiteColumn{
+			{"task_event_key", "`task_event_key` varchar(64)"},
+		},
+	},
+	{
 		table: "tasks",
 		columns: []codingPlanSQLiteColumn{
 			{"billing_pending_subscription_id", "`billing_pending_subscription_id` integer NOT NULL DEFAULT 0"},

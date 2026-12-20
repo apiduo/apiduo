@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,8 +40,25 @@ func InspectCodingPlanGateLegacyCompensations(ctx context.Context) (LegacyCompen
 	if err := catalog.Count(&count).Error; err != nil || count == 0 {
 		return report, err
 	}
+	// The read-only preflight also runs against the unmodified v2 table.
+	metadata, err := db.Table(table).Limit(0).Rows()
+	if err != nil {
+		return report, err
+	}
+	columns, err := metadata.Columns()
+	closeErr := metadata.Close()
+	if err != nil || closeErr != nil {
+		return report, errors.Join(err, closeErr)
+	}
+	query := legacyCodingGateEvents(db)
+	for _, field := range []string{"window_rev", "window_bucket", "short_millis", "long_millis", "window_generation", "window_sum"} {
+		if !slices.Contains(columns, field) {
+			query = db.Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0 AND ("+codingGateBlockingKind()+")", codingGateNonWindowKinds)
+			break
+		}
+	}
 	col := codingGateKindColumn()
-	rows, err := legacyCodingGateEvents(db).
+	rows, err := query.
 		Select("user_subscription_id, " + col + ", COUNT(*), COALESCE(MIN(created_at), 0), COALESCE(MAX(created_at), 0)").
 		Group("user_subscription_id, " + col).Order("user_subscription_id").Rows()
 	if err != nil {

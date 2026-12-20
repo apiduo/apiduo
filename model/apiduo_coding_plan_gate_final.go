@@ -27,6 +27,14 @@ type codingGateFinal struct {
 type codingGateMinute struct {
 	Start, At, Amount int64
 	Id                int
+	Limit             int `json:",omitempty"`
+}
+
+func (m *codingGateMinute) shrink() {
+	if m.Limit == 0 {
+		m.Limit = 1000
+	}
+	m.Limit = max(1, m.Limit/2)
 }
 
 func (m *codingGateMinute) readPage(ctx context.Context, g *codingGateSnapshot) (bool, error) {
@@ -34,10 +42,14 @@ func (m *codingGateMinute) readPage(ctx context.Context, g *codingGateSnapshot) 
 		Id                 int
 		ReservedAt, Amount int64
 	}
+	limit := m.Limit
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
 	err := g.sub.windowRows(DB.WithContext(ctx)).
 		Select("id, reserved_at, CASE WHEN status='reserved' THEN reserved_quota ELSE settled_quota END AS amount").
 		Where("reserved_at >= ? AND reserved_at < ? AND (reserved_at > ? OR id > ?)", m.At, m.Start+60, m.At, m.Id).
-		Order("reserved_at,id").Limit(1000).Find(&rows).Error
+		Order("reserved_at,id").Limit(limit).Find(&rows).Error
 	if err != nil {
 		return false, err
 	}
@@ -48,7 +60,7 @@ func (m *codingGateMinute) readPage(ctx context.Context, g *codingGateSnapshot) 
 		m.Amount += max(0, r.Amount)
 		m.At, m.Id = r.ReservedAt, r.Id
 	}
-	return len(rows) < 1000, nil
+	return len(rows) < limit, nil
 }
 
 type codingGateTotals struct {
@@ -80,7 +92,7 @@ func (f *codingGateFinal) reusable(ctx context.Context, g *codingGateSnapshot, c
 	for cursor := f.Rev; cursor < rev; {
 		var events []CodingPlanGateCompensation
 		if err := DB.WithContext(ctx).Select("kind", "window_rev", "window_bucket").
-			Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ?", g.sub.Id, cursor, rev).
+			Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ? AND "+codingGateTrustedPayload(), g.sub.Id, cursor, rev).
 			Order("window_rev").Limit(500).Find(&events).Error; err != nil {
 			return false, err
 		}
@@ -168,6 +180,11 @@ func (v *codingGateVerifier) aggregateGate(ctx context.Context, c *CodingPlanGat
 			end = from + 1
 			done, err := f.Dense.readPage(ctx, g)
 			if err != nil {
+				if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+					f.Dense.shrink()
+					_, saveErr := c.saveFinal(f)
+					return nil, errors.Join(err, saveErr)
+				}
 				return nil, err
 			}
 			if !done {

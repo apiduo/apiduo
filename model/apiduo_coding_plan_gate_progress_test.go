@@ -603,6 +603,7 @@ func seedReleasedGate(t *testing.T) {
 	require.NoError(t, DB.Create(&Task{BillingSettlePending: true, BillingPendingTarget: 35, Quota: 29, PrivateData: TaskPrivateData{BillingSource: "subscription", SubscriptionId: 1, Execution: &TaskExecutionSnapshot{RequestID: "v2-live"}}}).Error)
 	require.NoError(t, DB.Create(&CodingPlanGateCheck{UserSubscriptionId: 1, RoundStartedAt: 100, Phase: "final", RowsChecked: 15, LastCompletedAt: 80}).Error)
 	require.NoError(t, DB.Create(&CodingPlanGateCompensation{UserSubscriptionId: 1, EventKey: "v2", Kind: "set_window", TargetQuota: 29}).Error)
+	require.NoError(t, DB.Create(&CodingPlanGateCompensation{UserSubscriptionId: 1, EventKey: "v2-release", RequestId: "v2-live", Kind: "release_all", NextRetryAt: common.GetTimestamp() + 300}).Error)
 	require.NoError(t, DB.Create(&CodingPlanReservation{UserSubscriptionId: 1, RequestId: "v2-live", ReservedAt: common.GetTimestamp(), ReservedQuota: 29}).Error)
 }
 
@@ -611,10 +612,26 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			openCodingMigrationDB(t, dialect)
 			seedReleasedGate(t)
+			before, checkErr := InspectCodingPlanGateLegacyCompensations(t.Context())
+			require.NoError(t, checkErr)
+			require.Equal(t, map[string]int64{"set_window": 1, "release_all": 1}, before.Kinds)
+			type Log struct {
+				Id        int
+				RequestId string `gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
+			}
+			require.NoError(t, DB.AutoMigrate(&Log{}))
+			require.NoError(t, DB.Create(&[]Log{{RequestId: "old"}, {RequestId: "old"}}).Error)
 			require.NoError(t, ensureUserQuotaColumns(DB, common.MainDatabaseType()))
 			for pass := range 2 {
 				require.NoError(t, migrateDB())
 				assertGateMigration(t)
+				var old int64
+				require.NoError(t, DB.Model(&Log{}).Where("request_id = ? AND task_event_key IS NULL", "old").Count(&old).Error)
+				require.EqualValues(t, 2, old)
+				if pass == 0 {
+					require.NoError(t, DB.Table("logs").Create(map[string]any{"task_event_key": "task_initial:77"}).Error)
+				}
+				require.Error(t, DB.Table("logs").Create(map[string]any{"task_event_key": "task_initial:77"}).Error)
 				intent := TaskBillingLogOutbox{EventKey: "task_delta:1:1", TaskId: 1, Payload: "{}", Attempts: 3}
 				if pass == 0 {
 					require.NoError(t, DB.Create(&intent).Error)
@@ -649,6 +666,10 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 				var event CodingPlanGateCompensation
 				require.NoError(t, legacyCodingGateEvents(DB).First(&event).Error)
 				require.Equal(t, "v2", event.EventKey)
+				require.NoError(t, ApplyCodingPlanGateCompensations([]string{"v2-release"}))
+				after, err := InspectCodingPlanGateLegacyCompensations(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, before, after)
 				var quota int64
 				require.NoError(t, DB.Model(&event).Select("target_quota").Scan(&quota).Error)
 				assert.EqualValues(t, 29, quota)
@@ -663,6 +684,13 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, n)
 			assertCodingPlanGateUsage(t, 1, 29, 29, 1)
+			var legacy CodingPlanGateCompensation
+			require.NoError(t, DB.Where("event_key = ?", "v2-release").First(&legacy).Error)
+			require.Positive(t, legacy.ResolvedAt)
+			require.Contains(t, legacy.LastError, "Rebuilt from SQL")
+			require.NoError(t, ApplyCodingPlanGateCompensations([]string{legacy.EventKey}))
+			assertCodingPlanGateUsage(t, 1, 29, 29, 1)
+			require.NoError(t, common.RDB.ZScore(t.Context(), codingPlanConcurrencyKey(1), codingGateMember("v2-live")).Err())
 			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "post-upgrade", 1))
 			assertCodingGateError(t, err, "coding_gate_unavailable", 503)
 		})
@@ -694,7 +722,7 @@ func TestCodingPlanGateLegacyInspectionMatrix(t *testing.T) {
 				{EventKey: "history", Kind: "set_window", UserSubscriptionId: 10, CreatedAt: 1, ResolvedAt: 20},
 			}
 			for _, kind := range codingGateSupportedKinds {
-				events = append(events, CodingPlanGateCompensation{EventKey: kind, Kind: kind, CreatedAt: 100, UserSubscriptionId: 11})
+				events = append(events, CodingPlanGateCompensation{EventKey: kind, Kind: kind, CreatedAt: 100, UserSubscriptionId: 11, WindowRev: 1, WindowBucket: 1, ShortMillis: 60000, LongMillis: 600000})
 			}
 			require.NoError(t, db.Create(&events).Error)
 			require.NoError(t, db.Model(&CodingPlanGateCompensation{}).Where("event_key = ?", "null").UpdateColumn("kind", nil).Error)
@@ -749,5 +777,66 @@ func TestCodingPlanGateRedisCapacity(t *testing.T) {
 		assert.Positive(t, stats.Used)
 		assert.NotEmpty(t, stats.Policy)
 		t.Logf("INFO memory %+v", stats)
+	}
+}
+
+func TestCodingPlanMaintenanceCeilingMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			var scan CodingMaintenanceCursor
+			for id := 1; id <= 5; id++ {
+				require.NoError(t, db.Create(&UserSubscription{Id: id, CodingEnabled: true}).Error)
+				if id < 2 {
+					continue
+				}
+				page, err := scan.LedgerSubscriptions(t.Context(), 1)
+				require.NoError(t, err)
+				require.Equal(t, []int{1 + id%2}, page)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := scan.LedgerSubscriptions(ctx, 1)
+			require.ErrorIs(t, err, context.Canceled)
+			_, err = PruneDeliveredTaskLogs(ctx)
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
+}
+
+func TestCodingPlanGateSlowPageMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "slow-page", 7))
+			require.NoError(t, err)
+			const hook = "gate_slow_bucket"
+			fired := false
+			require.NoError(t, db.Callback().Row().Before("gorm:row").Register(hook, func(tx *gorm.DB) {
+				if strings.Contains(strings.Join(tx.Statement.Selects, " "), " AS amount") {
+					fired = true
+					tx.AddError(context.DeadlineExceeded)
+				}
+			}))
+			_, err = ReconcileCodingPlanGateStateWithStats(1)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.True(t, fired)
+			check := gateCheckProgress(t, sub.Id)
+			require.Equal(t, "buckets", check.Phase)
+			require.Contains(t, check.FinalState, "Dense")
+			v := codingGateVerifier{CodingPlanGateReconcileStats: &CodingPlanGateReconcileStats{}}
+			// The minute now passes. The persistent fault must first reappear in final.
+			require.ErrorIs(t, v.verifySubscription(t.Context(), sub.Id, 1), context.DeadlineExceeded)
+			require.NoError(t, db.Callback().Row().Remove(hook))
+			require.Equal(t, "final", gateCheckProgress(t, sub.Id).Phase)
+			stats, err := ReconcileCodingPlanGateStateWithStats(1)
+			require.NoError(t, err)
+			assert.Zero(t, stats.Rebuilds)
+			assert.Equal(t, "clean", gateCheckProgress(t, sub.Id).LastResult)
+			assertCodingPlanGateUsage(t, sub.Id, 7, 7, 1)
+		})
 	}
 }

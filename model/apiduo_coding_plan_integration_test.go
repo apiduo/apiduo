@@ -73,7 +73,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 			&SubscriptionOrder{},
 			&UserSubscription{},
 			&SubscriptionPlan{},
-			&TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{},
+			&TaskBillingLogOutbox{}, &Log{}, &Channel{}, &AuditOutbox{}, &CodingPlanSeat{},
 			&CodingPlanToken{},
 			&TopUp{},
 			&User{},
@@ -105,7 +105,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&UserSubscription{},
 		&SubscriptionOrder{},
 		&SubscriptionPreConsumeRecord{},
-		&TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{},
+		&TaskBillingLogOutbox{}, &Log{}, &Channel{}, &AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
 		&SystemTaskLock{}, &SystemTask{},
 		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
@@ -584,6 +584,8 @@ func openCodingMigrationDB(t *testing.T, dialect string) {
 func assertGateMigration(t *testing.T) {
 	t.Helper()
 	m := DB.Migrator()
+	require.True(t, m.HasColumn(&Log{}, "task_event_key"))
+	require.True(t, m.HasIndex(&Log{}, "idx_logs_task_event"))
 	require.True(t, m.HasTable(&TaskBillingLogOutbox{}))
 	for _, idx := range []string{"idx_tbl_due", "idx_tbl_task", "idx_tbl_retention", "idx_tbl_event"} {
 		require.True(t, m.HasIndex(&TaskBillingLogOutbox{}, idx), idx)

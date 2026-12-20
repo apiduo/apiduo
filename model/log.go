@@ -86,6 +86,8 @@ type Log struct {
 	CodingTokenId         int    `json:"coding_token_id" gorm:"type:bigint;default:0"`
 	CodingOriginRequestId string `json:"coding_origin_request_id" gorm:"type:varchar(128);default:''"`
 	CodingEventKind       int    `json:"coding_event_kind" gorm:"type:int;default:0"`
+	// SQL only. Ordinary logs leave the key NULL, including other events on the same request.
+	TaskEventKey *string `json:"-" gorm:"type:varchar(64);default:null;uniqueIndex:idx_logs_task_event"`
 	// APIDUO:coding-log-attribution:END
 }
 
@@ -375,14 +377,8 @@ type RecordConsumeLogParams struct {
 	Other    *LogOther `json:"other"`
 }
 
-func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
-	// Request plugin report hooks read what the request settled, whether or
-	// not consume logs are kept.
-	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
-	if !common.LogConsumeEnabled {
-		return
-	}
-	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
+// APIDUO:task-log:BEGIN
+func buildConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) *Log {
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
@@ -431,11 +427,28 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	// APIDUO:coding-log-attribution:BEGIN
 	log.attributeCodingPlanRequest(c)
 	// APIDUO:coding-log-attribution:END
+	return log
+}
+
+func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+	// Request plugin report hooks read what the request settled, whether or
+	// not consume logs are kept.
+	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
+	options := taskLogOptionsSnapshot()
+	if !options.consume {
+		return
+	}
+	log := buildConsumeLog(c, userId, params)
+	username, createdAt, other := log.Username, log.CreatedAt, params.Other
+	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
+	// APIDUO:task-log:END
 	err := createLog(log)
 	if err != nil {
 		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
 	}
-	if common.DataExportEnabled {
+	// APIDUO:task-log:BEGIN
+	if options.export {
+		// APIDUO:task-log:END
 		var cacheReadTokens, cacheCreationTokens int
 		if other != nil {
 			cacheReadTokens, _ = other.public["cache_tokens"].(int)
