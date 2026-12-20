@@ -24,9 +24,6 @@ import {
   /* APIDUO:billing-entry:BEGIN */
   Receipt,
   /* APIDUO:billing-entry:END */
-  /* APIDUO:announcement-entry:BEGIN */
-  Megaphone,
-  /* APIDUO:announcement-entry:END */
   User,
   Users,
   Wallet,
@@ -133,15 +130,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: Receipt,
           },
           /* APIDUO:billing-entry:END */
-          /* APIDUO:announcement-entry:BEGIN */
-          // 进一级导航而不是只挂铃铛：公告是平台对用户的正式沟通，和账单同属
-          // 「事后要能查」的东西。铃铛只承载「现在需要你知道」那部分。
-          {
-            title: t('Announcements'),
-            url: '/announcements',
-            icon: Megaphone,
-          },
-          /* APIDUO:announcement-entry:END */
         ],
       },
       {

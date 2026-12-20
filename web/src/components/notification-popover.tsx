@@ -16,8 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:announcement:BEGIN */
+import { Link } from '@tanstack/react-router'
+/* APIDUO:announcement:END */
 import type { TFunction } from 'i18next'
-import { Bell, Megaphone } from 'lucide-react'
+/* APIDUO:announcement:BEGIN */
+import { ArrowRight, Bell, Megaphone } from 'lucide-react'
+/* APIDUO:announcement:END */
 import { useTranslation } from 'react-i18next'
 
 import { RichContent } from '@/components/rich-content'
@@ -387,18 +392,31 @@ export function NotificationPopover({
           </TabsContent>
         </Tabs>
 
+        {/* APIDUO:announcement:BEGIN */}
         <div className='flex items-center justify-between gap-2'>
-          {unreadCount > 0 ? (
-            <Button size='sm' variant='ghost' onClick={onMarkAllRead}>
-              {t('Mark all as read')}
+          <div className='flex min-w-0 items-center gap-1'>
+            {unreadCount > 0 ? (
+              <Button size='sm' variant='ghost' onClick={onMarkAllRead}>
+                {t('Mark all as read')}
+              </Button>
+            ) : null}
+            {/* 公告归档的上下文入口：侧栏不挂常驻项，用户想起公告时在铃铛底部直达。 */}
+            <Button
+              size='sm'
+              variant='ghost'
+              render={
+                <Link to='/announcements' onClick={() => onOpenChange(false)} />
+              }
+            >
+              {t('View all announcements')}
+              <ArrowRight data-icon='inline-end' />
             </Button>
-          ) : (
-            <span />
-          )}
+          </div>
           <Button size='sm' onClick={() => onOpenChange(false)}>
             {t('Close')}
           </Button>
         </div>
+        {/* APIDUO:announcement:END */}
       </PopoverContent>
     </Popover>
   )

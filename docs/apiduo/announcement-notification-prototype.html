@@ -957,7 +957,7 @@
     }
     return '<aside class="c-side"><div class="s-title">控制台</div>'
       + item('grid', '仪表盘', true) + item('key', 'API 密钥', false) + item('chart', '用量统计', false)
-      + item('doc', '日志', false) + item('megaphone', '公告', false)
+      + item('doc', '日志', false)
       + '<div class="s-title">账户</div>'
       + item('shield', '安全', false) + item('cog', '系统设置', false)
       + '<div class="c-side-foot">路径：' + esc(state.path) + '<br>已读记录：localStorage</div>'
@@ -1015,7 +1015,8 @@
       : '<div class="panel-empty">' + (state.enabled ? '暂无公告' : '公告功能已关闭') + '</div>';
     return '<section class="card panel">'
       + '<div class="panel-head"><span class="panel-icon">' + ICONS.megaphone + '</span>'
-      + '<div><div class="panel-title">公告</div><div class="panel-sub">最新平台动态与通知</div></div></div>'
+      + '<div style="flex:1;min-width:0"><div class="panel-title">公告</div><div class="panel-sub">最新平台动态与通知</div></div>'
+      + '<button type="button" class="btn btn-sm btn-ghost" onclick="go(\'archive\')">全部 →</button></div>'
       + list + '</section>';
   }
 
@@ -1048,7 +1049,10 @@
       + '</div>'
       + body
       + '<div class="pop-foot">'
+      + '<div style="display:flex;align-items:center;gap:4px;min-width:0">'
       + (unreadCount > 0 ? '<button class="btn btn-sm btn-ghost" type="button" onclick="markAllRead()">全部标为已读</button>' : '<span class="small muted" style="padding-left:6px">全部已读</span>')
+      + '<button class="btn btn-sm btn-ghost" type="button" onclick="go(\'archive\')">查看全部公告 →</button>'
+      + '</div>'
       + '<button class="btn btn-sm btn-primary" type="button" onclick="toggleBell()">关闭</button>'
       + '</div></div>';
   }
@@ -1369,7 +1373,7 @@
       + '<tr><td>强制确认弹窗</td><td><span class="cond">未读 ∧ type=error</span></td><td>不归 placements 管，是 error 的强制送达通道。✕ / Esc / 查看详情只在本会话跳过，且不阻塞下一条；「我已阅读」才确认。</td></tr>'
       + '<tr><td>功能更新横幅</td><td><span class="cond">category=changelog ∧ 未读</span></td><td>不进铃铛未读、不进归档页；紧急横幅优先使用同一位置；关闭即全部功能更新已读。</td></tr>'
       + '<tr><td>TV 大屏</td><td><span class="cond">placements ⊇ screen ∧ 普通公告</span></td><td><code>/display?k=&lt;screen_key&gt;</code> 免登录只读；60 秒轮询、10 秒轮播；响应 <code>private, max-age=30</code>。</td></tr>'
-      + '<tr><td>归档页</td><td><span class="cond">已发布 ∧ 普通公告</span></td><td>含已过期（标「已结束」）；按发布时间游标分页；功能更新不出现。</td></tr>'
+      + '<tr><td>归档页</td><td><span class="cond">已发布 ∧ 普通公告</span></td><td>含已过期（标「已结束」）；按发布时间游标分页；功能更新不出现。入口只放上下文：铃铛底部「查看全部公告」与公告面板标题「全部」，不占一级导航。</td></tr>'
       + '<tr><td>RSS</td><td><span class="cond">已发布 ∧ category=changelog</span></td><td>匿名可读，最近 50 条；Category 取 kind；guid = <code>announcement-&lt;id&gt;-&lt;updatedAt|publishDate&gt;</code>。</td></tr>'
       + '</tbody></table></div></section>'
 
@@ -1409,6 +1413,7 @@
       + '<li><b>归档 / RSS</b>：无效 <code>publishDate</code> 不进归档与 RSS；RSS Category 从未填的 type 改为 kind。</li>'
       + '<li><b>大屏</b>：阶段字段错的 <code>description</code> 改 <code>desc</code>，级别与页脚全量 i18n，最后同步时间取最近一次成功获取而非跳秒时钟。</li>'
       + '<li><b>旧数据与边界</b>：启动迁移以旧值自身为基线，避免新校验让旧公告整套跳过迁移。</li>'
+      + '<li><b>入口收敛</b>：公告归档撤出一级导航，改由铃铛底部「查看全部公告」与公告面板标题「全部」进入；侧栏少一个低频常驻项，归档不再依赖某类公告处于有效期。</li>'
       + '</ul></div><div>'
       + '<ul>'
       + '<li><b>保留：公告 id 仍为 max+1</b>，删除最大 id 可能复用；已读键与 RSS guid 都带版本键兜底，但依赖裸 id 的外部脚本需注意。</li>'

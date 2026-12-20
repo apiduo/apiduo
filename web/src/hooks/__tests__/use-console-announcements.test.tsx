@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import {
   act,
   cleanup,
   fireEvent,
@@ -176,7 +182,7 @@ test('each outlet uses its own placements and defaults, with critical confirmati
   expect(result.current.unreadChangelogCount).toBe(1)
 })
 
-test('panel click acknowledges the current version across all outlets and leaves older versions distinct', () => {
+test('panel click acknowledges the current version across all outlets and leaves older versions distinct', async () => {
   const item = {
     id: 4,
     type: 'error',
@@ -190,10 +196,18 @@ test('panel click acknowledges the current version across all outlets and leaves
     { id: 3, content: 'Bell only', placements: ['popover'] },
     { id: 5, content: 'Banner only', placements: ['banner'] },
   ])
-  render(<AnnouncementsPanel />, { wrapper })
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ['/dashboard/overview'] }),
+    routeTree: createRootRoute({ component: AnnouncementsPanel }),
+  })
+  await router.load()
+  render(<RouterProvider router={router} />, { wrapper })
   expect(screen.queryByText('Bell only')).toBeNull()
   expect(screen.queryByText('Banner only')).toBeNull()
   expect(screen.getByText('Legacy item')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'All' }).getAttribute('href')).toBe(
+    '/announcements'
+  )
   expect(result.current.unreadAnnouncementsCount).toBe(3)
   fireEvent.click(screen.getByRole('button', { name: /Alert/ }))
   expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([

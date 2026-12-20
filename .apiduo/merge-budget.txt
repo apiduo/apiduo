@@ -802,3 +802,11 @@ files	387
 blocks	1514
 added	19522
 deleted	6887
+
+# 2026-12-20 公告归档撤出一级侧栏（use-sidebar-data.ts 删除公告条目及其图标导入），改为上下文入口：
+# 铃铛弹层底部「View all announcements」（notification-popover.tsx）与仪表盘公告面板标题「All」
+# （announcements-panel.tsx）。相对上一条为 +0 files / +3 blocks / +39 added / +2 deleted。
+files	387
+blocks	1517
+added	19561
+deleted	6889

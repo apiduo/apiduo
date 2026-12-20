@@ -324,3 +324,18 @@ describe('coding plan admin entry', () => {
   })
 })
 /* APIDUO:coding-plan-entry:END */
+
+/* APIDUO:announcement-entry:BEGIN */
+describe('announcements archive entry', () => {
+  it('does not occupy a primary sidebar slot; the archive stays reachable from the bell and dashboard panel', () => {
+    const { result } = sidebarFor()
+    const urls = result.current.flatMap((group) =>
+      group.items.flatMap((item) => [
+        item.url,
+        ...(item.items ?? []).map((child) => child.url),
+      ])
+    )
+    expect(urls).not.toContain('/announcements')
+  })
+})
+/* APIDUO:announcement-entry:END */

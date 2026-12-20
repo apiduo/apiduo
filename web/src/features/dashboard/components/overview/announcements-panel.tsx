@@ -1,8 +1,10 @@
-import { Megaphone } from 'lucide-react'
 /* APIDUO:announcement:BEGIN */
+import { Link } from '@tanstack/react-router'
+import { ArrowRight, Megaphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useAnnouncements } from '@/features/dashboard/hooks/use-status-data'
@@ -90,6 +92,20 @@ export function AnnouncementsPanel() {
       emptyMessage={t('No announcements at this time')}
       height='h-72'
       contentClassName='p-0'
+      /* APIDUO:announcement:BEGIN */
+      headerActions={
+        // 面板只显示当前有效公告，过期即丢；归档页是唯一能回看历史的地方。
+        <Button
+          size='sm'
+          variant='ghost'
+          className='h-7 shrink-0 px-2 text-xs'
+          render={<Link to='/announcements' />}
+        >
+          {t('All')}
+          <ArrowRight data-icon='inline-end' />
+        </Button>
+      }
+      /* APIDUO:announcement:END */
     >
       {/* APIDUO:announcement:BEGIN */}
       <div ref={scrollHostRef} className='relative'>
