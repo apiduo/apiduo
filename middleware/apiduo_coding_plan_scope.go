@@ -30,7 +30,8 @@ func codingPlanDelegatedRouteAllowed(c *gin.Context) bool {
 	switch c.Request.Method {
 	case http.MethodGet:
 		switch path {
-		case "/v1/models", "/v1/models/:model", "/v1beta/models", "/v1beta/openai/models", "/v1/responses", "/v1/realtime",
+		// Realtime 不走逐次委派判定：所有 Coding 令牌在 TokenAuth 层直接 403。
+		case "/v1/models", "/v1/models/:model", "/v1beta/models", "/v1beta/openai/models", "/v1/responses",
 			"/v1/responses/:response_id",
 			"/v1/tasks/:key", "/v1/tasks/:key/artifacts",
 			"/v1/images/generations/:task_id", "/v1/video/generations/:task_id", "/v1/videos/:task_id",

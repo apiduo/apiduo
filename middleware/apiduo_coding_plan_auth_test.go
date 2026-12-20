@@ -132,6 +132,7 @@ func codingPlanAuthEngine() *gin.Engine {
 	engine.GET("/v1beta/models", handler)
 	engine.GET("/v1beta/openai/models", handler)
 	engine.POST("/v1/models", handler)
+	engine.GET("/v1/realtime", handler)
 	return engine
 }
 
@@ -382,6 +383,26 @@ func TestEnforceCodingPlanModelGate(t *testing.T) {
 		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
 		assert.Equal(t, codingplan.CodeModelNotAllowed, body.Error.Code)
 	})
+}
+
+func TestCodingPlanTokenAuthRejectsRealtime(t *testing.T) {
+	setupCodingPlanAuthTest(t)
+	require.NoError(t, model.SetCodingPlanEnabled(true))
+	f := seedCodingPlanAuthFixture(t, codingplan.AllProtocols)
+	engine := codingPlanAuthEngine()
+
+	personal := getCodingPlanAuth(engine, "/v1/realtime", f.key)
+	require.Equal(t, http.StatusForbidden, personal.Code)
+	assert.Equal(t, codingplan.CodeScopeNotAllowed, codingPlanAuthErrorCode(t, personal))
+
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", f.sub.Id).Update("coding_team_seats", 2).Error)
+	seat, err := model.CreateCodingPlanSeat(f.user.Id, f.sub.Id, model.CodingPlanSeatCreate{Name: "Team", Kind: "personal"})
+	require.NoError(t, err)
+	_, seatKey, err := model.CreateCodingPlanToken(f.user.Id, f.sub.Id, seat.Id, "IDE", 0, nil)
+	require.NoError(t, err)
+	delegated := getCodingPlanAuth(engine, "/v1/realtime?model=gpt-4o-realtime-preview", seatKey)
+	require.Equal(t, http.StatusForbidden, delegated.Code)
+	assert.Equal(t, codingplan.CodeScopeNotAllowed, codingPlanAuthErrorCode(t, delegated))
 }
 
 func TestCodingPlanTokenAuthSeatState(t *testing.T) {

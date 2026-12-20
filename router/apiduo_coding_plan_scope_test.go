@@ -56,7 +56,7 @@ func TestCodingPlanDelegatedScope(t *testing.T) {
 		e.ServeHTTP(w, r)
 		return w
 	}
-	for _, path := range []string{"GET /v1/files", "POST /v1/files", "GET /v1/files/x", "DELETE /v1/files/x", "GET /v1/files/x/content", "GET /v1/dashboard/billing/subscription", "GET /dashboard/billing/usage", "GET /api/usage/token/", "GET /api/log/token", "GET /mj/task/x/fetch", "POST /mj/task/list-by-condition", "GET /v1/fine-tunes"} {
+	for _, path := range []string{"GET /v1/files", "POST /v1/files", "GET /v1/files/x", "DELETE /v1/files/x", "GET /v1/files/x/content", "GET /v1/dashboard/billing/subscription", "GET /dashboard/billing/usage", "GET /api/usage/token/", "GET /api/log/token", "GET /mj/task/x/fetch", "POST /mj/task/list-by-condition", "GET /v1/fine-tunes", "GET /v1/realtime"} {
 		w := call("project", path)
 		assert.Equal(t, 403, w.Code, path)
 		assert.Contains(t, w.Body.String(), "coding_scope_not_allowed", path)
@@ -64,6 +64,10 @@ func TestCodingPlanDelegatedScope(t *testing.T) {
 	for kind := range keys {
 		assert.Equal(t, 200, call(kind, "GET /v1/models").Code, kind)
 	}
+	// Realtime 在 TokenAuth 层对所有 Coding 令牌子统一 403，个人 Key 也不例外。
+	realtime := call("personal", "GET /v1/realtime")
+	assert.Equal(t, 403, realtime.Code)
+	assert.Contains(t, realtime.Body.String(), "coding_scope_not_allowed")
 	project, err := model.GetCodingPlanTokenByHash(model.HashCodingPlanToken(keys["project"]))
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&model.Task{TaskID: "old", Platform: "8001", UserId: u.Id, PrivateData: model.TaskPrivateData{CodingSeatId: project.SeatId, CodingTokenId: project.Id}}).Error)

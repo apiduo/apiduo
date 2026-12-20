@@ -861,3 +861,12 @@ files	387
 blocks	1536
 added	19678
 deleted	6910
+
+# 2026-12-20 Realtime 禁止 Coding Plan 令牌（方案 A）：TokenAuth 对 /v1/realtime 统一 403
+# coding_scope_not_allowed，委派白名单同步移除 /v1/realtime；+0 files / +0 blocks / +6 added，
+# 全部落在 middleware/auth.go 既有 APIDUO:coding-plan-auth 块内（scope.go 与测试为自有文件）。
+# 实测合计 387/1536/19684/6910。
+files	387
+blocks	1536
+added	19684
+deleted	6910

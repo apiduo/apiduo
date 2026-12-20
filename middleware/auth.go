@@ -734,6 +734,12 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodePlanDisabled, "Coding Plan is disabled")
 		return
 	}
+	// Realtime 逐次计费读普通令牌 token_key 与钱包，Coding 令牌两者都没有；
+	// 在鉴权层统一拒绝（含个人 Key），避免订阅预扣会话与 Realtime 逐次计费混用。
+	if c.Request.URL.Path == "/v1/realtime" {
+		abortCodingPlanAuth(c, http.StatusForbidden, codingplan.CodeScopeNotAllowed, "Coding Plan key is not allowed to access the Realtime API")
+		return
+	}
 
 	token, err := model.GetCodingPlanTokenByHash(model.HashCodingPlanToken(key))
 	if errors.Is(err, model.ErrCodingPlanTokenNotFound) {
