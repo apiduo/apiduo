@@ -45,6 +45,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react'
+
 import {
   SiAlibabacloud,
   SiAnthropic,
@@ -74,8 +75,7 @@ import {
   SiVercel,
   SiZedindustries,
   SiZoom,
-} from 'react-icons/si'
-
+} from './brand-icons'
 import { customNavAppIcon, type NavAppIconComponent } from './custom-icon'
 
 /**
@@ -137,7 +137,7 @@ const PRESET_ICONS: Record<string, NavAppIconComponent> = {
 }
 
 /**
- * Brand marks come from Simple Icons via react-icons. They are real components
+ * Brand marks come from Simple Icons via react-icons. Their paths are copied
  * from a pinned dependency, not administrator input, so adding them does not
  * widen the render-tree surface described above. They cover the external
  * services an operator most often links from a gateway sidebar.

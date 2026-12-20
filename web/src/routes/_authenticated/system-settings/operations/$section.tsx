@@ -1,10 +1,12 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { OperationsSettings } from '@/features/system-settings/operations'
+/* APIDUO:perf-sections:BEGIN */
 import {
   OPERATIONS_DEFAULT_SECTION,
   OPERATIONS_SECTION_IDS,
-} from '@/features/system-settings/operations/section-registry.tsx'
+} from '@/features/system-settings/section-meta'
+/* APIDUO:perf-sections:END */
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/operations/$section'

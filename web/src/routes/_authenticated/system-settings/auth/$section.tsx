@@ -1,10 +1,12 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthSettings } from '@/features/system-settings/auth'
+/* APIDUO:perf-sections:BEGIN */
 import {
   AUTH_DEFAULT_SECTION,
   AUTH_SECTION_IDS,
-} from '@/features/system-settings/auth/section-registry.tsx'
+} from '@/features/system-settings/section-meta'
+/* APIDUO:perf-sections:END */
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/auth/$section'

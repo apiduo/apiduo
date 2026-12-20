@@ -1,6 +1,8 @@
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { INTERFACE_LANGUAGE_OPTIONS } from '@/i18n/languages'
+import { loadLocaleResources } from '@/i18n/load-locale'
 import { api } from '@/lib/api'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
@@ -151,10 +153,12 @@ it('posts group creation and lifecycle changes to the selected subscription', as
 })
 
 it('translates scope, budget, concurrency and seat errors through the active message_key', async () => {
-  const { resources } = await import('@/i18n/config')
+  const { i18nReady } = await import('@/i18n/config')
+  await i18nReady
   const previous = i18next.language
   try {
-    for (const [language, resource] of Object.entries(resources)) {
+    for (const { code: language } of INTERFACE_LANGUAGE_OPTIONS) {
+      const resource = await loadLocaleResources(language)
       await i18next.changeLanguage(language)
       const dictionary: Record<string, string> = resource.translation
       for (const [code, message_key] of [

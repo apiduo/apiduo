@@ -1,12 +1,23 @@
 import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { describe, expect, test } from 'vitest'
+import i18n from 'i18next'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from 'vitest'
+
+import { loadLocaleResources, resolveInitialLanguage } from '../load-locale'
 
 /**
  * The apiduo overlay only stays cheap if the upstream locale files stay clean.
  *
- * `config.ts` merges `apiduo/<lang>.json` into `locales/<lang>.json` at load
+ * `load-locale.ts` merges `apiduo/<lang>.json` into `locales/<lang>.json` at load
  * time, and the overlay wins. That split stops paying the moment a phrase is
  * added to an upstream file again: the next rebase conflicts on that line, which
  * is exactly what the split exists to prevent. Both failure modes below are
@@ -97,12 +108,75 @@ describe('apiduo locale overlays', () => {
       expect({ lang, redundant }).toEqual({ lang, redundant: [] })
     }
   })
+})
 
-  test('config merges the overlay into the runtime resources', async () => {
-    // Guards the merge itself: a refactor of config.ts could drop the overlay
-    // and every phrase would silently fall back to its English source string.
-    const { resources } = await import('../config')
-    const zh = resources.zhCN.translation as Record<string, string>
-    expect(zh['Token Sticky']).toBe('令牌粘性')
+describe('on-demand interface languages', () => {
+  const previous = localStorage.getItem('i18nextLng')
+  let initiallyLoaded: string[]
+
+  beforeAll(async () => {
+    localStorage.setItem('i18nextLng', 'zh-HK')
+    const { i18nReady, resources } = await import('../config')
+    await i18nReady
+    initiallyLoaded = Object.keys(resources)
+  })
+
+  afterEach(async () => {
+    vi.doUnmock('../locales/ru.json')
+    await i18n.changeLanguage('zhTW')
+  })
+
+  afterAll(() => {
+    if (previous === null) localStorage.removeItem('i18nextLng')
+    else localStorage.setItem('i18nextLng', previous)
+  })
+
+  test('loads only the stored language at startup', () => {
+    expect(initiallyLoaded).toEqual(['zhTW'])
+    expect(i18n.resolvedLanguage).toBe('zhTW')
+    expect(i18n.t('Token Sticky')).toBe('權杖黏性')
+  })
+
+  test('merges the overlay before completing a language switch', async () => {
+    const translate = await i18n.changeLanguage('zh-CN')
+    expect(translate('Token Sticky')).toBe('令牌粘性')
+    const zh = await loadLocaleResources('zhCN')
+    expect(zh.translation['Token Sticky']).toBe('令牌粘性')
+    expect(i18n.resolvedLanguage).toBe('zhCN')
+  })
+
+  test('keeps the latest choice when switching back during a download', async () => {
+    const pending = i18n.changeLanguage('fr-FR')
+    await i18n.changeLanguage('zhTW')
+    await pending
+    expect(i18n.resolvedLanguage).toBe('zhTW')
+    expect(i18n.t('Token Sticky')).toBe('權杖黏性')
+  })
+
+  test('falls back to English when a language chunk fails', async () => {
+    vi.doMock('../locales/ru.json', () => {
+      throw new Error('Chunk unavailable')
+    })
+    await i18n.changeLanguage('ru')
+    expect(i18n.resolvedLanguage).toBe('en')
+    expect(i18n.t('mcp.Default priority')).toBe('Default priority')
+  })
+})
+
+describe('initial interface language', () => {
+  test.each([
+    ['fr-FR', ['en-US'], 'fr'],
+    ['zhCN', ['zh-TW'], 'zhCN'],
+    [null, ['zh-TW'], 'zhTW'],
+    [null, ['zh-HK'], 'zhTW'],
+    [null, ['zh-Hans'], 'zhCN'],
+    [null, ['fr-FR'], 'fr'],
+    [null, ['en-US', 'ja'], 'en'],
+    [null, ['ru-RU'], 'ru'],
+    [null, ['ja-JP'], 'ja'],
+    ['unknown', ['de', 'vi-VN'], 'vi'],
+    ['unknown', ['de-DE'], 'en'],
+  ] as const)('resolves %s then %j to %s', (stored, languages, expected) => {
+    expect(resolveInitialLanguage(stored, languages)).toBe(expected)
   })
 })

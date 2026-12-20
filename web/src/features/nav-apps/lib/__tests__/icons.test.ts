@@ -1,3 +1,5 @@
+import { render } from '@testing-library/react'
+import { createElement } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -9,6 +11,16 @@ import {
 } from '../icons'
 
 describe('icon choices', () => {
+  it('renders a non-empty GitHub path in the preset SVG viewport', () => {
+    const { getByRole } = render(
+      createElement(navAppIcon('github'), { className: 'size-4' })
+    )
+    const svg = getByRole('img')
+    expect(svg).toHaveAttribute('viewBox', '0 0 24 24')
+    expect(svg).toHaveClass('size-4')
+    expect(svg.querySelector('path')?.getAttribute('d')).toBeTruthy()
+  })
+
   it('resolves brand icons from the closed map', () => {
     expect(navAppIcon('github')).toBe(NAV_APP_ICONS.github)
     expect(navAppIcon('claude')).toBe(NAV_APP_ICONS.claude)

@@ -898,3 +898,11 @@ files	387
 blocks	1539
 added	19821
 deleted	6987
+
+# 2026-12-20 首屏 JS 优化：按需加载界面语言，路由和侧栏仅导入设置区段元数据。
+# 14 个首次计入的路由文件包含既有的文件头删除，按 markercheck -cost 实测追加。
+# 相对上一条 +14 files / +18 blocks / +81 added / +298 deleted。
+files	401
+blocks	1557
+added	19902
+deleted	7285
