@@ -359,7 +359,7 @@ func TestNewBillingSessionCodingPlanTokenForcesSubscriptionFunding(t *testing.T)
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-req-2").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
 	assert.EqualValues(t, 15, reservation.SettledQuota)
-	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, leaseCount)
 }
@@ -445,10 +445,10 @@ func TestCodingPlanFundingRefundReleasesGateState(t *testing.T) {
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-refund-1").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusRefunded, reservation.Status)
 
-	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v1:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
+	window, err := common.RDB.HLen(common.RDB.Context(), "coding:v2:window:short:quota:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, window)
-	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, leaseCount)
 }
@@ -477,7 +477,7 @@ func TestCodingPlanFundingSettleWithoutDeltaReleasesLease(t *testing.T) {
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-settle-zero").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
 	assert.EqualValues(t, 10, reservation.SettledQuota)
-	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, leaseCount)
 }
@@ -518,7 +518,7 @@ func TestCodingPlanFundingSettleWithoutDeltaRetriesAfterFinalizeFailure(t *testi
 	var reservation model.CodingPlanReservation
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-settle-retry").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusReserved, reservation.Status)
-	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	leaseCount, err := common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, leaseCount, "清理失败时租约与 reservation 必须保留")
 
@@ -526,7 +526,7 @@ func TestCodingPlanFundingSettleWithoutDeltaRetriesAfterFinalizeFailure(t *testi
 	require.NoError(t, session.Settle(10))
 	require.NoError(t, model.DB.Where("request_id = ?", "coding-plan-funding-settle-retry").First(&reservation).Error)
 	assert.Equal(t, model.CodingReservationStatusSettled, reservation.Status)
-	leaseCount, err = common.RDB.ZCard(common.RDB.Context(), "concurrency:v1:subscription:"+strconv.Itoa(sub.Id)).Result()
+	leaseCount, err = common.RDB.ZCard(common.RDB.Context(), "concurrency:v2:subscription:"+strconv.Itoa(sub.Id)).Result()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, leaseCount)
 }
@@ -716,25 +716,31 @@ func TestCodingPlanReservationHeartbeatRenewsConcurrencyLease(t *testing.T) {
 	assert.Equal(t, "5", metadata["retry_after"])
 
 	// 并发租约短于长请求的执行时间：把租约改到过去，心跳必须把它续到未来。
-	leaseKey := "concurrency:v1:subscription:" + strconv.Itoa(sub.Id)
+	leaseKey := "concurrency:v2:subscription:" + strconv.Itoa(sub.Id)
 	seatKey := leaseKey + ":seat:" + strconv.Itoa(seat.Id)
 	redisCtx := context.Background()
+	members, err := common.RDB.ZRange(redisCtx, leaseKey, 0, -1).Result()
+	require.NoError(t, err)
+	require.Len(t, members, 1)
+	member := members[0]
+	require.Len(t, member, 12)
+	require.Equal(t, members, common.RDB.ZRange(redisCtx, seatKey, 0, -1).Val())
 	stale := time.Now().Add(-time.Minute).UnixMilli()
-	require.NoError(t, common.RDB.ZAdd(redisCtx, leaseKey, &redis.Z{Score: float64(stale), Member: relayInfo.RequestId}).Err())
-	require.NoError(t, common.RDB.ZAddXX(redisCtx, seatKey, &redis.Z{Score: float64(stale), Member: relayInfo.RequestId}).Err())
+	require.NoError(t, common.RDB.ZAdd(redisCtx, leaseKey, &redis.Z{Score: float64(stale), Member: member}).Err())
+	require.NoError(t, common.RDB.ZAddXX(redisCtx, seatKey, &redis.Z{Score: float64(stale), Member: member}).Err())
 	require.Eventually(t, func() bool {
-		seatScore, seatErr := common.RDB.ZScore(redisCtx, seatKey, relayInfo.RequestId).Result()
+		seatScore, seatErr := common.RDB.ZScore(redisCtx, seatKey, member).Result()
 		if seatErr != nil || seatScore <= float64(time.Now().UnixMilli()) {
 			return false
 		}
-		score, err := common.RDB.ZScore(redisCtx, leaseKey, relayInfo.RequestId).Result()
+		score, err := common.RDB.ZScore(redisCtx, leaseKey, member).Result()
 		return err == nil && score > float64(time.Now().UnixMilli())
 	}, time.Second, 10*time.Millisecond, "心跳应把临近过期的并发租约续到未来")
 
 	require.NoError(t, session.Settle(10))
 	time.Sleep(70 * time.Millisecond)
-	assert.ErrorIs(t, common.RDB.ZScore(redisCtx, seatKey, relayInfo.RequestId).Err(), redis.Nil)
-	_, err := common.RDB.ZScore(redisCtx, leaseKey, relayInfo.RequestId).Result()
+	assert.ErrorIs(t, common.RDB.ZScore(redisCtx, seatKey, member).Err(), redis.Nil)
+	_, err = common.RDB.ZScore(redisCtx, leaseKey, member).Result()
 	assert.ErrorIs(t, err, redis.Nil, "结算释放租约后心跳不得复活")
 }
 

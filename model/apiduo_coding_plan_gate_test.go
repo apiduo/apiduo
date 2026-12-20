@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func TestCodingPlanSeatConcurrency(t *testing.T) {
 		require.NoError(t, DB.Model(table).Where("request_id = ?", ra.RequestId).Count(&count).Error)
 		assert.Zero(t, count)
 	}
-	assert.False(t, common.RDB.HExists(ctx, codingPlanWindowShortQuotaKey(sub.Id), "blocked").Val())
+	assert.False(t, common.RDB.HExists(ctx, codingPlanWindowShortQuotaKey(sub.Id), codingGateMember("blocked")).Val())
 	for _, id := range []string{"b", "b2"} {
 		rb.RequestId = id
 		_, err = PreConsumeCodingPlanSubscription(rb)
@@ -60,7 +61,7 @@ func TestCodingPlanSeatConcurrency(t *testing.T) {
 	_, err = PreConsumeCodingPlanSubscription(ra)
 	assertCodingGateError(t, err, codingplan.CodeConcurrencyExhausted, 429)
 	key := codingPlanSeatConcurrencyKey(sub.Id, b.Id)
-	require.NoError(t, common.RDB.ZAdd(ctx, key, &redis.Z{Member: "expired", Score: 1}).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, key, &redis.Z{Member: codingGateMember("expired"), Score: 1}).Err())
 	list, err := ListCodingPlanSeats(sub.UserId, sub.Id)
 	require.NoError(t, err)
 	require.True(t, list.ConcurrencyAvailable)
@@ -90,7 +91,7 @@ func TestCodingPlanSeatConcurrency(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, held)
 	require.NoError(t, SettleCodingPlanReservation("b", 0))
-	assert.ErrorIs(t, common.RDB.ZScore(ctx, key, "b").Err(), redis.Nil)
+	assert.ErrorIs(t, common.RDB.ZScore(ctx, key, codingGateMember("b")).Err(), redis.Nil)
 	_, err = PreConsumeCodingPlanSubscription(ra)
 	assertCodingGateError(t, err, codingplan.CodeConcurrencyExhausted, 429)
 	require.NoError(t, RefundCodingPlanSubscription("a"))
@@ -98,7 +99,7 @@ func TestCodingPlanSeatConcurrency(t *testing.T) {
 	swept, err := SweepStaleCodingPlanReservations(0, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, swept)
-	assert.ErrorIs(t, common.RDB.ZScore(ctx, key, "b2").Err(), redis.Nil)
+	assert.ErrorIs(t, common.RDB.ZScore(ctx, key, codingGateMember("b2")).Err(), redis.Nil)
 	assert.Zero(t, common.RDB.ZCard(ctx, codingPlanConcurrencyKey(sub.Id)).Val())
 	_, err = PreConsumeCodingPlanSubscription(ra)
 	require.NoError(t, err)
@@ -114,7 +115,7 @@ func TestCodingPlanGateLeaseLifecycle(t *testing.T) {
 	key := codingPlanSeatConcurrencyKey(sub.Id, seat.Id)
 	_, err := PreConsumeCodingPlanSubscription(r)
 	require.NoError(t, err)
-	require.NoError(t, common.RDB.ZRem(ctx, key, r.RequestId).Err())
+	require.NoError(t, common.RDB.ZRem(ctx, key, codingGateMember(r.RequestId)).Err())
 	held, err := RenewCodingPlanConcurrencyLease(sub.Id, seat.Id, r.RequestId)
 	require.NoError(t, err)
 	assert.False(t, held)
@@ -127,7 +128,7 @@ func TestCodingPlanGateLeaseLifecycle(t *testing.T) {
 		_, err = PreConsumeCodingPlanSubscription(r)
 		require.Error(t, err)
 		for _, k := range []string{key, codingPlanConcurrencyKey(sub.Id)} {
-			assert.Equal(t, []string{"active"}, common.RDB.ZRange(ctx, k, 0, -1).Val())
+			assert.Equal(t, []string{codingGateMember("active")}, common.RDB.ZRange(ctx, k, 0, -1).Val())
 		}
 	}
 	require.NoError(t, RefundCodingPlanSubscription("active"))
@@ -137,10 +138,15 @@ func TestCodingPlanGateLeaseLifecycle(t *testing.T) {
 func assertCodingGateWindows(t *testing.T, sid int, want map[string]string) {
 	t.Helper()
 	keys := codingPlanWindowAllKeys(sid)
+	expected := make(map[string]string, len(want))
+	for id, v := range want {
+		expected[codingGateMember(id)] = v
+	}
+	require.Len(t, expected, len(want))
 	for i := range 2 {
 		got, err := common.RDB.HGetAll(t.Context(), keys[2*i+1]).Result()
 		require.NoError(t, err)
-		assert.Equal(t, want, got)
+		assert.Equal(t, expected, got)
 		var sum int64
 		for id, v := range got {
 			n, err := strconv.ParseInt(v, 10, 64)
@@ -179,7 +185,7 @@ func TestCodingPlanGateHoldDefersReleases(t *testing.T) {
 		assert.Equal(t, 2, event.Attempts)
 	}
 	for _, key := range codingPlanConcurrencyKeys(sub.Id, seat.Id) {
-		assert.ElementsMatch(t, []string{"settling", "refunding"}, common.RDB.ZRange(t.Context(), key, 0, -1).Val())
+		assert.ElementsMatch(t, []string{codingGateMember("settling"), codingGateMember("refunding")}, common.RDB.ZRange(t.Context(), key, 0, -1).Val())
 	}
 	assertCodingGateWindows(t, sub.Id, map[string]string{"settling": "5", "refunding": "5"})
 	unholdCodingPlanGate(sub.Id, owner)
@@ -240,13 +246,13 @@ func TestCodingPlanGateRecoveryMatrix(t *testing.T) {
 			require.NoError(t, db.Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0").Update("next_retry_at", 0).Error)
 			require.NoError(t, FlushCodingPlanGateCompensations(200))
 			assertCodingGateWindows(t, sub.Id, map[string]string{"inflight": "4", "done": "3"})
-			assert.Equal(t, []string{"inflight"}, client.ZRange(ctx, key, 0, -1).Val())
+			assert.Equal(t, []string{codingGateMember("inflight")}, client.ZRange(ctx, key, 0, -1).Val())
 			require.NoError(t, db.Model(&CodingPlanGateCompensation{}).Where("kind = ?", "set_window").Update("resolved_at", 0).Error)
 			require.NoError(t, FlushCodingPlanGateCompensations(200))
 			assertCodingGateWindows(t, sub.Id, map[string]string{"inflight": "4", "done": "3"})
 			clearCodingGateData(t)
 			for _, k := range []string{key, codingPlanConcurrencyKey(sub.Id)} {
-				require.NoError(t, client.ZAdd(ctx, k, &redis.Z{Member: "leak", Score: 1}).Err())
+				require.NoError(t, client.ZAdd(ctx, k, &redis.Z{Member: codingGateMember("leak"), Score: 1}).Err())
 			}
 			n, err = ReconcileCodingPlanGateState(50)
 			require.NoError(t, err)
@@ -254,7 +260,7 @@ func TestCodingPlanGateRecoveryMatrix(t *testing.T) {
 			assert.Zero(t, client.Exists(ctx, hold).Val())
 			assertCodingGateWindows(t, sub.Id, map[string]string{"inflight": "4", "done": "3"})
 			for _, k := range []string{key, codingPlanConcurrencyKey(sub.Id)} {
-				assert.Equal(t, []string{"inflight"}, client.ZRange(ctx, k, 0, -1).Val())
+				assert.Equal(t, []string{codingGateMember("inflight")}, client.ZRange(ctx, k, 0, -1).Val())
 			}
 			require.NoError(t, db.Model(&CodingPlanReservation{}).Where("request_id = ?", "done").Update("reserved_at", 1).Error)
 			require.NoError(t, RebuildCodingPlanGateState(sub.Id))
@@ -270,7 +276,7 @@ func TestCodingPlanGateRecoveryMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, n)
 			assertCodingGateWindows(t, sub.Id, map[string]string{"new": "5"})
-			assert.ElementsMatch(t, []string{"new", "inflight"}, client.ZRange(ctx, key, 0, -1).Val())
+			assert.ElementsMatch(t, []string{codingGateMember("new"), codingGateMember("inflight")}, client.ZRange(ctx, key, 0, -1).Val())
 			n, err = ReconcileCodingPlanGateState(50)
 			require.NoError(t, err)
 			assert.Zero(t, n)
@@ -390,7 +396,7 @@ func TestCodingPlanGateRebuildInterleaving(t *testing.T) {
 	require.True(t, inserted)
 	require.NoError(t, ApplyCodingPlanGateCompensations([]string{"release:closing"}))
 	assertCodingGateWindows(t, sub.Id, map[string]string{"late": "6"})
-	assert.Equal(t, []string{"late"}, common.RDB.ZRange(t.Context(), codingPlanConcurrencyKey(sub.Id), 0, -1).Val())
+	assert.Equal(t, []string{codingGateMember("late")}, common.RDB.ZRange(t.Context(), codingPlanConcurrencyKey(sub.Id), 0, -1).Val())
 }
 
 func TestCodingPlanGateRebuildWindowsAndUncappedSeats(t *testing.T) {
@@ -425,7 +431,7 @@ func TestCodingPlanGateRebuildWindowsAndUncappedSeats(t *testing.T) {
 	n, err = ReconcileCodingPlanGateState(50)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	assert.Equal(t, "5", client.HGet(ctx, codingPlanWindowLongQuotaKey(sub.Id), "uncapped").Val())
+	assert.Equal(t, "5", client.HGet(ctx, codingPlanWindowLongQuotaKey(sub.Id), codingGateMember("uncapped")).Val())
 	assert.Zero(t, client.Exists(ctx, codingPlanWindowShortQuotaKey(sub.Id)).Val())
 	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("user_subscription_id = ?", sub.Id).Update("reserved_at", 1).Error)
 	clearCodingGateData(t)
@@ -641,19 +647,19 @@ func TestCodingPlanGateSettledRecoveryMatrix(t *testing.T) {
 			assert.Equal(t, "clean", gateCheckProgress(t, sub.Id).LastResult)
 			for _, damage := range []func() error{
 				func() error { return client.Del(ctx, keys...).Err() },
-				func() error { return client.HSet(ctx, keys[1], "extra", 4).Err() },
+				func() error { return client.HSet(ctx, keys[1], codingGateMember("extra"), 4).Err() },
 				func() error {
-					return client.ZAdd(ctx, keys[2], &redis.Z{Member: "extra", Score: float64(codingAdmissionRedisNowMs(t))}).Err()
+					return client.ZAdd(ctx, keys[2], &redis.Z{Member: codingGateMember("extra"), Score: float64(codingAdmissionRedisNowMs(t))}).Err()
 				},
 				func() error {
-					return client.ZAdd(ctx, codingPlanConcurrencyKey(sub.Id), &redis.Z{Member: "extra", Score: float64(codingAdmissionRedisNowMs(t) + 60000)}).Err()
+					return client.ZAdd(ctx, codingPlanConcurrencyKey(sub.Id), &redis.Z{Member: codingGateMember("extra"), Score: float64(codingAdmissionRedisNowMs(t) + 60000)}).Err()
 				},
 				func() error { return client.Persist(ctx, keys[2]).Err() },
 				func() error { return client.Set(ctx, keys[5], "90", 0).Err() },
-				func() error { return client.HDel(ctx, keys[3], "paid").Err() },
-				func() error { return client.HSet(ctx, keys[1], "paid", "8").Err() },
-				func() error { return client.HSet(ctx, keys[3], "paid", "bad").Err() },
-				func() error { return client.ZRem(ctx, keys[0], "paid").Err() },
+				func() error { return client.HDel(ctx, keys[3], codingGateMember("paid")).Err() },
+				func() error { return client.HSet(ctx, keys[1], codingGateMember("paid"), "8").Err() },
+				func() error { return client.HSet(ctx, keys[3], codingGateMember("paid"), "bad").Err() },
+				func() error { return client.ZRem(ctx, keys[0], codingGateMember("paid")).Err() },
 			} {
 				require.NoError(t, damage())
 				n, err := ReconcileCodingPlanGateState(50)
@@ -676,7 +682,7 @@ func TestCodingPlanGateSingleSeatLeaseLossRecovery(t *testing.T) {
 	}).sub
 	seatA, reqA := codingGateSeat(t, sub, "seat-a", 0)
 	seatB, reqB := codingGateSeat(t, sub, "seat-b", 0)
-	reqA.RequestId, reqB.RequestId = "a-live", "b-live"
+	reqA.RequestId, reqB.RequestId = "a-live", "b-live-1"
 	_, err := PreConsumeCodingPlanSubscription(reqA)
 	require.NoError(t, err)
 	_, err = PreConsumeCodingPlanSubscription(reqB)
@@ -686,25 +692,25 @@ func TestCodingPlanGateSingleSeatLeaseLossRecovery(t *testing.T) {
 	client := common.RDB
 	seatKeyA, seatKeyB := codingPlanSeatConcurrencyKey(sub.Id, seatA.Id), codingPlanSeatConcurrencyKey(sub.Id, seatB.Id)
 	subKey := codingPlanConcurrencyKey(sub.Id)
-	require.Equal(t, []string{"a-live"}, client.ZRange(ctx, seatKeyA, 0, -1).Val())
-	require.Equal(t, []string{"b-live"}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
-	require.Equal(t, []string{"a-live", "b-live"}, client.ZRange(ctx, subKey, 0, -1).Val())
+	require.Equal(t, []string{codingGateMember("a-live")}, client.ZRange(ctx, seatKeyA, 0, -1).Val())
+	require.Equal(t, []string{codingGateMember("b-live-1")}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
+	require.Equal(t, []string{codingGateMember("a-live"), codingGateMember("b-live-1")}, client.ZRange(ctx, subKey, 0, -1).Val())
 
 	// 只破坏分组 A 的并发集合：订阅并发、分组 B 与两个滚动窗口都保持完好。
 	require.NoError(t, client.Del(ctx, seatKeyA).Err())
-	assert.Equal(t, []string{"b-live"}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
-	assert.Equal(t, []string{"a-live", "b-live"}, client.ZRange(ctx, subKey, 0, -1).Val())
-	assertCodingGateWindows(t, sub.Id, map[string]string{"a-live": "5", "b-live": "5"})
+	assert.Equal(t, []string{codingGateMember("b-live-1")}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
+	assert.Equal(t, []string{codingGateMember("a-live"), codingGateMember("b-live-1")}, client.ZRange(ctx, subKey, 0, -1).Val())
+	assertCodingGateWindows(t, sub.Id, map[string]string{"a-live": "5", "b-live-1": "5"})
 
 	stats, err := ReconcileCodingPlanGateStateWithStats(50)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.RecheckedRows)
 	assert.Equal(t, 1, stats.RebuildReasons["lease_missing"], "分组租约缺失必须被检测到")
 	assert.Equal(t, 1, stats.Rebuilds)
-	assert.Equal(t, []string{"a-live"}, client.ZRange(ctx, seatKeyA, 0, -1).Val())
-	assert.Equal(t, []string{"b-live"}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
-	assert.Equal(t, []string{"a-live", "b-live"}, client.ZRange(ctx, subKey, 0, -1).Val())
-	assertCodingGateWindows(t, sub.Id, map[string]string{"a-live": "5", "b-live": "5"})
+	assert.Equal(t, []string{codingGateMember("a-live")}, client.ZRange(ctx, seatKeyA, 0, -1).Val())
+	assert.Equal(t, []string{codingGateMember("b-live-1")}, client.ZRange(ctx, seatKeyB, 0, -1).Val())
+	assert.Equal(t, []string{codingGateMember("a-live"), codingGateMember("b-live-1")}, client.ZRange(ctx, subKey, 0, -1).Val())
+	assertCodingGateWindows(t, sub.Id, map[string]string{"a-live": "5", "b-live-1": "5"})
 
 	stats, err = ReconcileCodingPlanGateStateWithStats(50)
 	require.NoError(t, err)
@@ -821,11 +827,11 @@ func TestCodingPlanGateEnsureCommittedMembers(t *testing.T) {
 			assert.Positive(t, client.PTTL(ctx, key).Val())
 		}
 		for _, key := range leases {
-			assert.Equal(t, []string{req.RequestId}, client.ZRange(ctx, key, 0, -1).Val())
+			assert.Equal(t, []string{codingGateMember(req.RequestId)}, client.ZRange(ctx, key, 0, -1).Val())
 			assert.Positive(t, client.PTTL(ctx, key).Val())
 		}
 		for _, key := range []string{keys[0], keys[2]} {
-			assert.Equal(t, float64(r.ReservedAt*1000), client.ZScore(ctx, key, req.RequestId).Val())
+			assert.Equal(t, float64(r.ReservedAt*1000), client.ZScore(ctx, key, codingGateMember(req.RequestId)).Val())
 		}
 	}
 	_, err = ApplyCodingPlanReset(sub.UserId, sub.Id)
@@ -840,7 +846,7 @@ func TestCodingPlanGateEnsureCommittedMembers(t *testing.T) {
 	ensureCodingPlanAdmissionMembers(&sub, GetDBTimestamp(), req, lease)
 	assert.Zero(t, client.Exists(ctx, codingPlanWindowAllKeys(sub.Id)...).Val())
 	for _, key := range leases {
-		assert.Equal(t, []string{req.RequestId}, client.ZRange(ctx, key, 0, -1).Val())
+		assert.Equal(t, []string{codingGateMember(req.RequestId)}, client.ZRange(ctx, key, 0, -1).Val())
 	}
 }
 
@@ -920,7 +926,7 @@ func TestCodingPlanGateVerifyBudget(t *testing.T) {
 	assert.Zero(t, check.CursorId)
 	assert.Zero(t, check.RowsChecked)
 	// 抵消的金额错误只有逐行检查可以发现。
-	require.NoError(t, common.RDB.HSet(t.Context(), codingPlanWindowShortQuotaKey(sub.Id), rows[1201].RequestId, 0, rows[1202].RequestId, 2).Err())
+	require.NoError(t, common.RDB.HSet(t.Context(), codingPlanWindowShortQuotaKey(sub.Id), codingGateMember(rows[1201].RequestId), 0, codingGateMember(rows[1202].RequestId), 2).Err())
 	for range 2 {
 		stats, err = ReconcileCodingPlanGateStateWithStats(0)
 		require.NoError(t, err)
@@ -933,7 +939,7 @@ func TestCodingPlanGateVerifyBudget(t *testing.T) {
 	assert.Equal(t, 1, stats.RebuildReasons["window_value"])
 	assert.Equal(t, "rebuilt", gateCheckProgress(t, sub.Id).LastResult)
 	for _, r := range rows[1201:] {
-		assert.Equal(t, "1", common.RDB.HGet(t.Context(), codingPlanWindowShortQuotaKey(sub.Id), r.RequestId).Val())
+		assert.Equal(t, "1", common.RDB.HGet(t.Context(), codingPlanWindowShortQuotaKey(sub.Id), codingGateMember(r.RequestId)).Val())
 	}
 }
 
@@ -1009,7 +1015,7 @@ func seedGateResidue(t *testing.T, sid, n int) {
 	scores := make([]*redis.Z, n)
 	amounts := make(map[string]any, n)
 	for i := range n {
-		id := "expired-" + strconv.Itoa(i)
+		id := codingGateMember("expired-" + strconv.Itoa(i))
 		scores[i] = &redis.Z{Member: id, Score: 1}
 		amounts[id] = 1
 	}
@@ -1037,7 +1043,7 @@ func TestCodingPlanGateFinalPrune(t *testing.T) {
 	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", "old").Update("reserved_at", old).Error)
 	keys := codingPlanWindowAllKeys(sub.Id)
 	for w := range 2 {
-		require.NoError(t, client.ZAdd(ctx, keys[w*2], &redis.Z{Member: "old", Score: float64(old * 1000)}).Err())
+		require.NoError(t, client.ZAdd(ctx, keys[w*2], &redis.Z{Member: codingGateMember("old"), Score: float64(old * 1000)}).Err())
 	}
 	seedGateResidue(t, sub.Id, codingGatePruneBatch+2)
 	stats, err := ReconcileCodingPlanGateStateWithStats(50)
@@ -1064,15 +1070,15 @@ func TestCodingPlanGateFinalPrune(t *testing.T) {
 	assert.Zero(t, n)
 	assert.Equal(t, "5", client.Get(ctx, keys[4]).Val())
 	assert.Equal(t, "10", client.Get(ctx, keys[5]).Val())
-	assert.Equal(t, map[string]string{"active": "5"}, client.HGetAll(ctx, keys[1]).Val())
-	assert.Equal(t, map[string]string{"active": "5", "old": "5"}, client.HGetAll(ctx, keys[3]).Val())
+	assert.Equal(t, map[string]string{codingGateMember("active"): "5"}, client.HGetAll(ctx, keys[1]).Val())
+	assert.Equal(t, map[string]string{codingGateMember("active"): "5", codingGateMember("old"): "5"}, client.HGetAll(ctx, keys[3]).Val())
 }
 
 func seedGateMissingCounter(t *testing.T, sid int) {
 	t.Helper()
 	fields := make(map[string]any, codingPlanWindowCounterLimit+1)
 	for i := range codingPlanWindowCounterLimit + 1 {
-		fields["member-"+strconv.Itoa(i)] = 1
+		fields[codingGateMember("member-"+strconv.Itoa(i))] = 1
 	}
 	require.NoError(t, common.RDB.HSet(t.Context(), codingPlanWindowLongQuotaKey(sid), fields).Err())
 	require.NoError(t, common.RDB.Del(t.Context(), codingPlanWindowLongUsedKey(sid)).Err())
@@ -1100,7 +1106,7 @@ func TestCodingPlanGateBoundedWindowRecovery(t *testing.T) {
 			before := client.HLen(ctx, keys[1]).Val()
 			require.ErrorIs(t, reserveCodingPlanWindows(sid, req.RequestId, 5, 30, 100, 0, 0), tc.want)
 			assert.Equal(t, before, client.HLen(ctx, keys[1]).Val())
-			assert.False(t, client.HExists(ctx, keys[1], req.RequestId).Val())
+			assert.False(t, client.HExists(ctx, keys[1], codingGateMember(req.RequestId)).Val())
 			_, err := GetCodingPlanGateUsage(sid, 0, 0)
 			require.ErrorContains(t, err, tc.want.Error())
 			assert.False(t, codingUsageBudget(&sub, common.GetTimestamp()).GateAvailable)
@@ -1112,7 +1118,7 @@ func TestCodingPlanGateBoundedWindowRecovery(t *testing.T) {
 			assert.Equal(t, "rebuilt", gateCheckProgress(t, sid).LastResult)
 			assertCodingGateWindows(t, sid, map[string]string{req.RequestId: "5"})
 			for _, key := range append(codingPlanConcurrencyKeys(sid, seat.Id), codingPlanRPMKey(sid)) {
-				assert.Equal(t, []string{req.RequestId}, client.ZRange(ctx, key, 0, -1).Val())
+				assert.Equal(t, []string{codingGateMember(req.RequestId)}, client.ZRange(ctx, key, 0, -1).Val())
 			}
 			tc.seed(t, sid)
 			before = client.HLen(ctx, keys[1]).Val()
@@ -1120,7 +1126,7 @@ func TestCodingPlanGateBoundedWindowRecovery(t *testing.T) {
 			require.NoError(t, DB.Where("request_id = ?", req.RequestId).First(&r).Error)
 			require.ErrorIs(t, adjustCodingPlanWindowsChecked(&sub, &r, 2), tc.want)
 			assert.Equal(t, before, client.HLen(ctx, keys[1]).Val())
-			assert.Equal(t, "5", client.HGet(ctx, keys[1], req.RequestId).Val())
+			assert.Equal(t, "5", client.HGet(ctx, keys[1], codingGateMember(req.RequestId)).Val())
 			require.NoError(t, AdjustCodingPlanWindowUsage(req.RequestId, 2))
 			assertCodingGateWindows(t, sid, map[string]string{req.RequestId: "7"})
 			n, err := ReconcileCodingPlanGateState(50)
@@ -1146,7 +1152,7 @@ func TestCodingPlanGateRecoveryReacquiresSeat(t *testing.T) {
 	_, err = PreConsumeCodingPlanSubscription(req)
 	assertCodingGateError(t, err, codingplan.CodeSeatConcurrencyExhausted, 429)
 	for _, key := range append(codingPlanConcurrencyKeys(sub.Id, seat.Id), codingPlanRPMKey(sub.Id)) {
-		assert.Equal(t, []string{"held"}, client.ZRange(ctx, key, 0, -1).Val())
+		assert.Equal(t, []string{codingGateMember("held")}, client.ZRange(ctx, key, 0, -1).Val())
 	}
 	assertCodingGateWindows(t, sub.Id, map[string]string{"held": "5"})
 }
@@ -1173,12 +1179,12 @@ func TestCodingPlanGateCounterCompensationRetry(t *testing.T) {
 		pending = append(pending, event.EventKey)
 	}
 	assert.Zero(t, client.Exists(ctx, keys[4], keys[5]).Val())
-	assert.Equal(t, map[string]string{"adjust": "5", "release": "5"}, client.HGetAll(ctx, keys[1]).Val())
-	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(sid), "release").Err())
+	assert.Equal(t, map[string]string{codingGateMember("adjust"): "5", codingGateMember("release"): "5"}, client.HGetAll(ctx, keys[1]).Val())
+	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(sid), codingGateMember("release")).Err())
 	// 缺失大计数器时，提交后的补写仍能修复成员。
-	require.NoError(t, client.HDel(ctx, keys[3], "adjust").Err())
+	require.NoError(t, client.HDel(ctx, keys[3], codingGateMember("adjust")).Err())
 	ensureCodingPlanAdmissionMembers(&sub, common.GetTimestamp(), admissionRequest(sub, "adjust", 3), codingPlanAdmissionLease{})
-	assert.Equal(t, "3", client.HGet(ctx, keys[3], "adjust").Val())
+	assert.Equal(t, "3", client.HGet(ctx, keys[3], codingGateMember("adjust")).Val())
 	assert.Zero(t, client.Exists(ctx, keys[5]).Val())
 	require.NoError(t, RebuildCodingPlanGateState(sid))
 	require.NoError(t, ApplyCodingPlanGateCompensations(pending))
@@ -1186,7 +1192,7 @@ func TestCodingPlanGateCounterCompensationRetry(t *testing.T) {
 	require.NoError(t, DB.Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0").Count(&unresolved).Error)
 	assert.Zero(t, unresolved)
 	assertCodingGateWindows(t, sid, map[string]string{"adjust": "3"})
-	assert.Equal(t, []string{"adjust"}, client.ZRange(ctx, codingPlanConcurrencyKey(sid), 0, -1).Val())
+	assert.Equal(t, []string{codingGateMember("adjust")}, client.ZRange(ctx, codingPlanConcurrencyKey(sid), 0, -1).Val())
 	seedGateMissingCounter(t, sid)
 	stats, err := ReconcileCodingPlanGateStateWithStats(50)
 	require.NoError(t, err)
@@ -1207,7 +1213,7 @@ func TestCodingPlanGateVerifyRotationAndRecheck(t *testing.T) {
 	require.NoError(t, DB.Create(&other).Error)
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(other, "damaged", 4))
 	require.NoError(t, err)
-	require.NoError(t, common.RDB.HSet(t.Context(), codingPlanWindowLongQuotaKey(other.Id), "damaged", 1).Err())
+	require.NoError(t, common.RDB.HSet(t.Context(), codingPlanWindowLongQuotaKey(other.Id), codingGateMember("damaged"), 1).Err())
 	stats, err := ReconcileCodingPlanGateStateWithStats(50)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.CheckedCandidates)
@@ -1324,7 +1330,9 @@ func TestCodingPlanGateFastDamage(t *testing.T) {
 	}{
 		{"lease_missing", func() error { return client.Del(ctx, lease).Err() }},
 		{"lease_missing", func() error { return client.Del(ctx, seatLease).Err() }},
-		{"lease_missing", func() error { return client.ZAdd(ctx, seatLease, &redis.Z{Member: req.RequestId, Score: 1}).Err() }},
+		{"lease_missing", func() error {
+			return client.ZAdd(ctx, seatLease, &redis.Z{Member: codingGateMember(req.RequestId), Score: 1}).Err()
+		}},
 		{"window_missing", func() error { return client.Del(ctx, keys[0]).Err() }},
 		{"window_missing", func() error { return client.Del(ctx, keys[3]).Err() }},
 		{"window_missing", func() error { return client.Persist(ctx, keys[1]).Err() }},
@@ -1339,7 +1347,7 @@ func TestCodingPlanGateFastDamage(t *testing.T) {
 		assert.Equal(t, "rebuilt", gateCheckProgress(t, sub.Id).LastResult)
 		assertCodingGateWindows(t, sub.Id, map[string]string{"fast": "5"})
 		for _, key := range []string{lease, seatLease} {
-			assert.Greater(t, client.ZScore(ctx, key, req.RequestId).Val(), float64(codingAdmissionRedisNowMs(t)))
+			assert.Greater(t, client.ZScore(ctx, key, codingGateMember(req.RequestId)).Val(), float64(codingAdmissionRedisNowMs(t)))
 		}
 		for _, key := range keys {
 			assert.Positive(t, client.PTTL(ctx, key).Val())
@@ -1355,7 +1363,7 @@ func TestCodingPlanGateFastDamage(t *testing.T) {
 	check := gateCheckProgress(t, sub.Id)
 	seedGateResidue(t, sub.Id, 3)
 	require.NoError(t, client.Del(ctx, keys[4]).Err())
-	require.NoError(t, client.HSet(ctx, keys[3], "fast", 6).Err())
+	require.NoError(t, client.HSet(ctx, keys[3], codingGateMember("fast"), 6).Err())
 	stats, err = ReconcileCodingPlanGateFastState(0)
 	require.NoError(t, err)
 	assert.Zero(t, stats.Rebuilds)
@@ -1447,16 +1455,16 @@ func TestCodingPlanGateFastRotationAndIsolation(t *testing.T) {
 	assert.Equal(t, 1, stats.Failures)
 	assert.Equal(t, 198, stats.Busy)
 	assert.Equal(t, 1, stats.Rebuilds)
-	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(rows[1].UserSubscriptionId), "1").Err())
+	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(rows[1].UserSubscriptionId), codingGateMember("1")).Err())
 	stats, err = ReconcileCodingPlanGateFastState(1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Rebuilds)
-	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(last), "200").Err())
+	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(last), codingGateMember("200")).Err())
 	require.NoError(t, client.Del(ctx, codingPlanConcurrencyKey(first)).Err())
 	stats, err = ReconcileCodingPlanGateFastState(1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Rebuilds)
-	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(first), "0").Err())
+	assert.NoError(t, client.ZScore(ctx, codingPlanConcurrencyKey(first), codingGateMember("0")).Err())
 	assert.Equal(t, deep, codingGateCursor.Load())
 }
 
@@ -1507,12 +1515,12 @@ func TestAdjustCodingPlanWindowUsageMissingActive(t *testing.T) {
 			_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "adjust", 20))
 			require.NoError(t, err)
 			keys, ctx, client := codingPlanWindowAllKeys(sub.Id), t.Context(), common.RDB
-			require.NoError(t, client.HDel(ctx, keys[3], "adjust").Err())
+			require.NoError(t, client.HDel(ctx, keys[3], codingGateMember("adjust")).Err())
 			require.NoError(t, client.Del(ctx, keys[4]).Err())
 			var r CodingPlanReservation
 			require.NoError(t, DB.Where("request_id = ?", "adjust").First(&r).Error)
 			require.ErrorIs(t, adjustCodingPlanWindowsChecked(&sub, &r, 5), errCodingPlanWindowMemberMissing)
-			assert.Equal(t, "20", client.HGet(ctx, keys[1], "adjust").Val())
+			assert.Equal(t, "20", client.HGet(ctx, keys[1], codingGateMember("adjust")).Val())
 			assert.Zero(t, client.Exists(ctx, keys[4]).Val(), "预检失败不能回写另一窗口的计数器")
 			const hook = "count_adjustment_rebuild"
 			rebuilds := 0
@@ -1528,7 +1536,7 @@ func TestAdjustCodingPlanWindowUsageMissingActive(t *testing.T) {
 			if tc == "still missing" {
 				require.NoError(t, DB.Callback().Create().After("gorm:create").Register(hook, func(tx *gorm.DB) {
 					if _, ok := tx.Statement.Dest.(*CodingPlanGateCheck); ok {
-						require.NoError(t, client.ZRem(ctx, keys[2], "adjust").Err())
+						require.NoError(t, client.ZRem(ctx, keys[2], codingGateMember("adjust")).Err())
 					}
 				}))
 			}
@@ -1581,9 +1589,9 @@ func TestSettleCodingPlanReservationMissingActive(t *testing.T) {
 			}
 			switch tc {
 			case "settle":
-				require.NoError(t, client.ZRem(ctx, keys[2], "pending").Err())
+				require.NoError(t, client.ZRem(ctx, keys[2], codingGateMember("pending")).Err())
 			case "task":
-				require.NoError(t, client.ZAdd(ctx, keys[2], &redis.Z{Member: "pending", Score: 1}).Err())
+				require.NoError(t, client.ZAdd(ctx, keys[2], &redis.Z{Member: codingGateMember("pending"), Score: 1}).Err())
 			}
 			require.NoError(t, client.Del(ctx, keys[4]).Err())
 			if tc == "settle" {
@@ -1612,7 +1620,7 @@ func TestSettleCodingPlanReservationMissingActive(t *testing.T) {
 			assert.Equal(t, 1, event.Attempts)
 			assert.Positive(t, event.NextRetryAt)
 			if tc != "task from zero" {
-				assert.Equal(t, "10", client.HGet(ctx, keys[1], "pending").Val())
+				assert.Equal(t, "10", client.HGet(ctx, keys[1], codingGateMember("pending")).Val())
 				assert.Zero(t, client.Exists(ctx, keys[4]).Val())
 			}
 			stats, err := ReconcileCodingPlanGateStateWithStats(50)
@@ -1655,6 +1663,156 @@ func TestAdjustCodingPlanWindowUsageFreeRequestEntersAtAdjustment(t *testing.T) 
 	assert.EqualValues(t, 5, r.ReservedQuota)
 	require.NoError(t, RebuildCodingPlanGateState(sub.Id))
 	assertCodingGateWindows(t, sub.Id, map[string]string{req.RequestId: "5"})
+}
+
+func TestCodingPlanGateMember(t *testing.T) {
+	const id = "20261220160233123456789deadbeefABCDEF12"
+	assert.Equal(t, "TVHdHPwvxKQ7", codingGateMember(id))
+	assert.Equal(t, "ungWv48Bz-pB", codingGateMember("abc"))
+	prefix := strings.Repeat("a", 127)
+	seen := map[string]bool{}
+	for _, raw := range []string{id, "TVHdHPwvxKQ7", prefix + "0", prefix + "1", "abc", "ABC", "abc "} {
+		member := codingGateMember(raw)
+		assert.Regexp(t, "^[A-Za-z0-9_-]{12}$", member)
+		assert.Equal(t, member, codingGateMember(raw))
+		assert.False(t, seen[member])
+		seen[member] = true
+	}
+}
+
+func TestCodingPlanGateRejectsCollapsedShadow(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	prefix := strings.Repeat("a", 127)
+	first, second := prefix+"0", prefix+"1"
+	for _, id := range []string{first, second} {
+		_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, id, 5))
+		require.NoError(t, err)
+	}
+	ctx, client := t.Context(), common.RDB
+	want := map[string]string{first: "5", second: "5"}
+	assertCodingGateWindows(t, sub.Id, want)
+
+	// 让扫描结果的两个请求映射到同一成员，模拟影子集合折叠。
+	const hook = "coding_gate_collapsed_shadow"
+	require.NoError(t, DB.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if rows, ok := tx.Statement.Dest.(*[]CodingPlanReservation); ok && len(*rows) == 2 {
+			(*rows)[1].RequestId = (*rows)[0].RequestId
+		}
+	}))
+	defer func() { assert.NoError(t, DB.Callback().Query().Remove(hook)) }()
+	require.ErrorContains(t, RebuildCodingPlanGateState(sub.Id), "shadow count mismatch")
+	assertCodingGateWindows(t, sub.Id, want)
+	assert.ElementsMatch(t, []string{codingGateMember(first), codingGateMember(second)}, client.ZRange(ctx, codingPlanConcurrencyKey(sub.Id), 0, -1).Val())
+	keys, err := client.Keys(ctx, "*:rebuild:*").Result()
+	require.NoError(t, err)
+	assert.Empty(t, keys)
+	assert.Zero(t, client.Exists(ctx, codingPlanGateHoldKey(sub.Id)).Val())
+}
+
+func TestCodingPlanGateLayoutUpgradeMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			require.NoError(t, db.Model(&sub).Updates(map[string]any{"coding_team_seats": 2, "coding_seat_concurrency_limit": 2, "coding_rpm_limit": 2}).Error)
+			seat, req := codingGateSeat(t, sub, "upgrade", 0)
+			const live = "20261220160233123456789deadbeefABCDEF12"
+			req.RequestId = live
+			_, err := PreConsumeCodingPlanSubscription(req)
+			require.NoError(t, err)
+			next := req
+			next.RequestId = "after-cutover"
+			ctx, client := t.Context(), common.RDB
+			require.NoError(t, client.FlushDB(ctx).Err())
+			require.NoError(t, client.Set(ctx, "coding:v1:gate:ready", "1", 0).Err())
+			now := float64(codingAdmissionRedisNowMs(t))
+			sid := strconv.Itoa(sub.Id)
+			var legacy []string
+			for _, w := range []string{"short", "long"} {
+				base := "coding:v1:window:" + w
+				z, h, used := base+":subscription:"+sid, base+":quota:"+sid, base+":used:"+sid
+				require.NoError(t, client.ZAdd(ctx, z, &redis.Z{Score: now, Member: live}).Err())
+				require.NoError(t, client.HSet(ctx, h, live, 5).Err())
+				require.NoError(t, client.Set(ctx, used, 5, time.Hour).Err())
+				legacy = append(legacy, z, h, used)
+			}
+			lease := "concurrency:v1:subscription:" + sid
+			for _, key := range []string{lease, lease + ":seat:" + strconv.Itoa(seat.Id)} {
+				require.NoError(t, client.ZAdd(ctx, key, &redis.Z{Score: now + 60000, Member: live}).Err())
+				legacy = append(legacy, key)
+			}
+			rpm := codingPlanLegacyRPMKey(sub.Id)
+			require.NoError(t, client.ZAdd(ctx, rpm, &redis.Z{Member: live, Score: now - 1000}, &redis.Z{Member: "refunded", Score: now - 2000}, &redis.Z{Member: "expired", Score: now - 61000}).Err())
+			_, err = PreConsumeCodingPlanSubscription(next)
+			require.ErrorIs(t, err, errCodingGateRebuilding)
+			_, err = PreConsumeCodingPlanSubscription(req)
+			require.ErrorIs(t, err, errCodingGateRebuilding)
+			require.ErrorIs(t, reserveCodingPlanWindows(sub.Id, next.RequestId, 1, 100, 300, 0, 0), errCodingGateRebuilding)
+			_, err = GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.ErrorContains(t, err, "GATE_RECOVERING")
+			require.EqualValues(t, len(legacy), client.Exists(ctx, legacy...).Val())
+			n, err := EnsureCodingPlanGateRecoveryState()
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			require.True(t, sub.CodingGateRecovery)
+			require.Zero(t, client.Exists(ctx, "coding:v1:gate:ready").Val())
+			require.Equal(t, "1", client.Get(ctx, codingPlanGateReadyKey()).Val())
+			_, err = PreConsumeCodingPlanSubscription(next)
+			require.ErrorIs(t, err, errCodingGateRebuilding)
+			require.Zero(t, client.Exists(ctx, codingPlanWindowAllKeys(sub.Id)...).Val())
+			n, err = RecoverCodingPlanGateSubscriptions(1)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			require.Zero(t, client.Exists(ctx, legacy...).Val())
+			assertCodingGateWindows(t, sub.Id, map[string]string{live: "5"})
+			for _, key := range codingPlanConcurrencyKeys(sub.Id, seat.Id) {
+				require.Equal(t, []string{codingGateMember(live)}, client.ZRange(ctx, key, 0, -1).Val())
+			}
+			usage, err := GetCodingPlanGateUsage(sub.Id, 0, 0)
+			require.NoError(t, err)
+			assert.Equal(t, 2, usage.RPMUsed)
+			_, err = PreConsumeCodingPlanSubscription(next)
+			var rate *CodingPlanGateError
+			require.ErrorAs(t, err, &rate)
+			assert.Equal(t, codingplan.CodeRateLimited, rate.Code)
+			assert.Positive(t, rate.RetryAfter)
+			require.Zero(t, client.Exists(ctx, rpm).Val())
+			require.NoError(t, acquireCodingPlanRPM(sub.Id, live, 2))
+			assert.Equal(t, now-1000, client.ZScore(ctx, codingPlanRPMKey(sub.Id), codingGateMember(live)).Val())
+			assert.ElementsMatch(t, []string{codingGateMember(live), codingGateMember("refunded")}, client.ZRange(ctx, codingPlanRPMKey(sub.Id), 0, -1).Val())
+			held, err := RenewCodingPlanConcurrencyLease(sub.Id, seat.Id, live)
+			require.NoError(t, err)
+			require.True(t, held)
+			require.NoError(t, AdjustCodingPlanWindowUsage(live, 3))
+			require.NoError(t, SettleCodingPlanReservation(live, -1))
+			require.NoError(t, RebuildCodingPlanGate(sub.Id))
+			assertCodingGateWindows(t, sub.Id, map[string]string{live: "7"})
+			assertCodingPlanGateUsage(t, sub.Id, 7, 7, 0)
+			var event CodingPlanGateCompensation
+			require.NoError(t, db.Where("event_key = ?", "settle:"+live).First(&event).Error)
+			assert.Equal(t, live, event.RequestId)
+			var ledger []CodingPlanUsageEvent
+			require.NoError(t, db.Where("user_subscription_id = ?", sub.Id).Find(&ledger).Error)
+			require.Len(t, ledger, 3)
+			for _, row := range ledger {
+				assert.Equal(t, live, row.RequestId)
+				assert.Equal(t, live, row.CodingOriginRequestId)
+			}
+			require.NoError(t, RefundCodingPlanSubscription(live))
+			assertCodingPlanGateUsage(t, sub.Id, 0, 0, 0)
+
+			// 最早的 RPM 滚出后，新请求可准入；迟到的迁移批次不能复活旧位置。
+			currentRPM := codingPlanRPMKey(sub.Id)
+			require.NoError(t, client.ZAddXX(ctx, currentRPM, &redis.Z{Member: codingGateMember("refunded"), Score: now - 61000}).Err())
+			_, err = PreConsumeCodingPlanSubscription(next)
+			require.NoError(t, err)
+			require.NoError(t, codingPlanMigrateRPMScript.Run(ctx, client, []string{currentRPM, codingPlanGateReadyKey(), rpm}, "refunded", codingGateMember("refunded")).Err())
+			assert.ElementsMatch(t, []string{codingGateMember(live), codingGateMember(next.RequestId)}, client.ZRange(ctx, currentRPM, 0, -1).Val())
+			assertCodingGateWindows(t, sub.Id, map[string]string{next.RequestId: "5"})
+		})
+	}
 }
 
 func TestCodingPlanGateRedisLoss(t *testing.T) {

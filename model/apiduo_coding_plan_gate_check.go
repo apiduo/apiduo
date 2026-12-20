@@ -275,16 +275,17 @@ func (v *codingGateVerifier) checkMembers(ctx context.Context, g *codingGateSnap
 	members := make([]member, len(rows))
 	for i := range rows {
 		r, m := &rows[i], &members[i]
+		id := codingGateMember(r.RequestId)
 		if r.Status == CodingReservationStatusReserved {
-			m.leases[0] = pipe.ZScore(ctx, codingPlanConcurrencyKey(sid), r.RequestId)
+			m.leases[0] = pipe.ZScore(ctx, codingPlanConcurrencyKey(sid), id)
 			if g.seats[r.SeatId] > 0 {
-				m.leases[1] = pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(sid, r.SeatId), r.RequestId)
+				m.leases[1] = pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(sid, r.SeatId), id)
 			}
 		}
 		for w := range 2 {
 			if g.windowAmount(r, w) > 0 {
-				m.quotas[w] = pipe.HGet(ctx, keys[w*2+1], r.RequestId)
-				m.scores[w] = pipe.ZScore(ctx, keys[w*2], r.RequestId)
+				m.quotas[w] = pipe.HGet(ctx, keys[w*2+1], id)
+				m.scores[w] = pipe.ZScore(ctx, keys[w*2], id)
 			}
 		}
 	}

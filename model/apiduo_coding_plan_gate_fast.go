@@ -150,9 +150,10 @@ func (v *codingGateVerifier) inspectFastGate(ctx context.Context, g *codingGateS
 	for batch := range slices.Chunk(rows, codingGatePipelineLimit/2) {
 		leases := make([][2]*redis.FloatCmd, len(batch))
 		for i, r := range batch {
-			leases[i][0] = pipe.ZScore(ctx, codingPlanConcurrencyKey(sid), r.RequestId)
+			member := codingGateMember(r.RequestId)
+			leases[i][0] = pipe.ZScore(ctx, codingPlanConcurrencyKey(sid), member)
 			if g.seats[r.SeatId] > 0 {
-				leases[i][1] = pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(sid, r.SeatId), r.RequestId)
+				leases[i][1] = pipe.ZScore(ctx, codingPlanSeatConcurrencyKey(sid, r.SeatId), member)
 			}
 			if r.WindowGeneration == g.sub.CodingWindowGeneration && r.ReservedQuota > 0 {
 				latest = max(latest, r.ReservedAt)

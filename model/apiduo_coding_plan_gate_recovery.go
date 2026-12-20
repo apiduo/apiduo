@@ -13,7 +13,15 @@ import (
 	"gorm.io/gorm"
 )
 
-const codingGateBootstrapKey = "coding:v1:gate:bootstrap"
+const codingGateBootstrapKey = "coding:v2:gate:bootstrap"
+
+// v2 就绪键与数据键一同换代。撤销 v1 准入并占住旧引导锁，防止旧节点重新发布 v1 ready。
+// 切版前需排空旧进程，两个版本不能同时消费同一主库的补偿和恢复队列。
+var codingGateFenceLegacyScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
+redis.call('SET', KEYS[2], 'v2')
+return redis.call('DEL', KEYS[3])
+`)
 
 var (
 	codingGateRecoveryBatch  = 20
@@ -47,6 +55,9 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 		}
 	}()
 	if n, err := common.RDB.Exists(ctx, ready).Result(); err != nil || n != 0 {
+		return 0, err
+	}
+	if err := codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready"}, owner).Err(); err != nil {
 		return 0, err
 	}
 	now, err := common.RDB.Time(ctx).Result()

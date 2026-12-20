@@ -2,6 +2,8 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -73,45 +75,58 @@ type CodingPlanAdmissionRequest struct {
 	Amount         int64
 }
 
+// 仅在 Redis 边界转换。72 位摘要在 604800 个成员中发生碰撞的概率约为 3.9e-11。
+func codingGateMember(requestID string) string {
+	digest := sha256.Sum256([]byte(requestID))
+	var member [12]byte
+	base64.RawURLEncoding.Encode(member[:], digest[:9])
+	return string(member[:])
+}
+
 // 两个滚动窗口在 Redis 里的槽位名沿用 short / long：窗口时长按订阅快照动态传入，
 // 不再写死 5h 与 7d；短窗（历史 5h 列）与长窗（历史 week 列）的额度列名保持兼容。
 func codingPlanWindowShortZSetKey(subscriptionId int) string {
-	return fmt.Sprintf("coding:v1:window:short:subscription:%d", subscriptionId)
+	return fmt.Sprintf("coding:v2:window:short:subscription:%d", subscriptionId)
 }
 
 func codingPlanWindowShortQuotaKey(subscriptionId int) string {
-	return fmt.Sprintf("coding:v1:window:short:quota:%d", subscriptionId)
+	return fmt.Sprintf("coding:v2:window:short:quota:%d", subscriptionId)
 }
 
 func codingPlanWindowLongZSetKey(subscriptionId int) string {
-	return fmt.Sprintf("coding:v1:window:long:subscription:%d", subscriptionId)
+	return fmt.Sprintf("coding:v2:window:long:subscription:%d", subscriptionId)
 }
 
 func codingPlanWindowLongQuotaKey(subscriptionId int) string {
-	return fmt.Sprintf("coding:v1:window:long:quota:%d", subscriptionId)
+	return fmt.Sprintf("coding:v2:window:long:quota:%d", subscriptionId)
 }
 
 // 每个窗口的已用额度计数器（active 成员额度之和）。窗口准入/看板原本每请求遍历
 // 窗口内全部活跃成员逐个 HGET（持续 60 RPM 时 7 天可达 60 万成员，单条 Lua 阻塞
 // 整个 Redis），改为计数器 + 增量清理过期成员后每次 O(过期成员数)≈O(1)。
 func codingPlanWindowShortUsedKey(subscriptionId int) string {
-	return fmt.Sprintf("coding:v1:window:short:used:%d", subscriptionId)
+	return fmt.Sprintf("coding:v2:window:short:used:%d", subscriptionId)
 }
 
 func codingPlanWindowLongUsedKey(subscriptionId int) string {
-	return fmt.Sprintf("coding:v1:window:long:used:%d", subscriptionId)
+	return fmt.Sprintf("coding:v2:window:long:used:%d", subscriptionId)
 }
 
 func codingPlanConcurrencyKey(subscriptionId int) string {
-	return fmt.Sprintf("concurrency:v1:subscription:%d", subscriptionId)
+	return fmt.Sprintf("concurrency:v2:subscription:%d", subscriptionId)
 }
 
 func codingPlanSeatConcurrencyKey(subscriptionId, seatID int) string {
-	return fmt.Sprintf("concurrency:v1:subscription:%d:seat:%d", subscriptionId, seatID)
+	return fmt.Sprintf("concurrency:v2:subscription:%d:seat:%d", subscriptionId, seatID)
 }
 
 func codingPlanGateReadyKey() string {
-	return "coding:v1:gate:ready"
+	return "coding:v2:gate:ready"
+}
+
+// 大规模重建后按全局节流触发 MEMORY PURGE，尽快把已释放大键的脏页归还给 OS。
+func codingPlanGatePurgeKey() string {
+	return "coding:v2:gate:purge"
 }
 
 func codingPlanGateHoldKey(subscriptionId int) string {
@@ -126,22 +141,31 @@ func codingPlanConcurrencyKeys(subscriptionId, seatID int) []string {
 	return keys
 }
 
-// 订阅级每分钟请求频控（滑动 60 秒窗口）。成员为 requestId，score 为到达时间（毫秒）。
+// 订阅级每分钟请求频控（滑动 60 秒窗口）。成员为 codingGateMember(requestId)，score 为到达时间（毫秒）。
 func codingPlanRPMKey(subscriptionId int) string {
+	return fmt.Sprintf("coding:v2:rpm:subscription:%d", subscriptionId)
+}
+
+func codingPlanLegacyRPMKey(subscriptionId int) string {
 	return fmt.Sprintf("coding:v1:rpm:subscription:%d", subscriptionId)
 }
 
 // codingPlanAcquireRPMScript 原子检查并记录一次请求的频控计数。
 //
-// KEYS: 订阅 rpm zset, ready；ARGV: requestId, limit（每分钟请求上限，<=0 表示不限制）。
+// KEYS: 订阅 rpm zset, ready, v1 rpm；ARGV: member, limit（每分钟请求上限，<=0 表示不限制）。
 // 同一个 requestId 重复进入视为幂等成功（不重复计数也不刷新位置）。
-// 返回: {OK, 0} / {RATE_LIMITED, retryAfterSeconds}
+// 返回: {OK, 0} / {RATE_LIMITED, retryAfterSeconds} / {MIGRATE, legacyMembers} / {GATE_RECOVERING, 0}
 var codingPlanAcquireRPMScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[2]) == 0 then return {'GATE_RECOVERING', 0} end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 local windowMs = 60000
 local cutoff = now - windowMs
+if redis.call('EXISTS', KEYS[3]) == 1 then
+  local legacy = redis.call('ZRANGEBYSCORE', KEYS[3], cutoff + 1, '+inf', 'LIMIT', 0, 500)
+  if #legacy > 0 then return {'MIGRATE', legacy} end
+  redis.call('UNLINK', KEYS[3])
+end
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
 if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
   return {'OK', 0}
@@ -159,6 +183,21 @@ end
 redis.call('ZADD', KEYS[1], now, ARGV[1])
 redis.call('PEXPIRE', KEYS[1], windowMs * 2)
 return {'OK', 0}
+`)
+
+// RPM 不能从 reservation 推导（例如退款和重置后仍占位）。首次准入分批搬迁，
+// 以旧成员仍存在为条件原子转移原始 score；并发搬迁或重试不会复活已释放的成员。
+var codingPlanMigrateRPMScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[2]) == 0 then return redis.error_reply('GATE_RECOVERING') end
+for i = 1, #ARGV, 2 do
+  local score = redis.call('ZSCORE', KEYS[3], ARGV[i])
+  if score then
+    redis.call('ZADD', KEYS[1], 'NX', score, ARGV[i+1])
+    redis.call('ZREM', KEYS[3], ARGV[i])
+  end
+end
+redis.call('PEXPIRE', KEYS[1], 120000)
+return 'OK'
 `)
 
 var codingPlanReleaseRPMScript = redis.NewScript(`
@@ -296,7 +335,7 @@ return {now, removedA + removedB, usedA, usedB,
 // codingPlanReserveWindowsScript 原子检查并预占短窗 / 长窗两个滚动窗口。
 //
 // KEYS: short zset, short hash, long zset, long hash, short used, long used, hold, ready
-// ARGV: requestId, amount, shortWindowMs, longWindowMs, limitShort, limitLong, pruneBatch
+// ARGV: member, amount, shortWindowMs, longWindowMs, limitShort, limitLong, pruneBatch
 // 返回: OK / DUPLICATE_REQUEST / WINDOW_5H_EXCEEDED / WINDOW_WEEK_EXCEEDED / INVALID_AMOUNT
 var codingPlanReserveWindowsScript = redis.NewScript(codingWindowAdmission + codingWindowAdmissionCounters + `
 local amount = tonumber(ARGV[2])
@@ -548,6 +587,7 @@ local shortEarliest, shortLatest = activeBounds(KEYS[1], shortCutoff)
 local longEarliest, longLatest = activeBounds(KEYS[3], longCutoff)
 local active = redis.call('ZCOUNT', KEYS[7], now + 1, '+inf')
 local rpmActive = redis.call('ZCOUNT', KEYS[8], now - 60000 + 1, '+inf')
+              + redis.call('ZCOUNT', KEYS[10], now - 60000 + 1, '+inf')
 return {
   shortUsed,
   longUsed,
@@ -570,7 +610,7 @@ func codingPlanWindowDeadlineAt(scoreMs int64, windowMs int64) int64 {
 }
 
 func codingPlanGateUsageKeys(sid int) []string {
-	return append(codingPlanWindowAllKeys(sid), codingPlanConcurrencyKey(sid), codingPlanRPMKey(sid), codingPlanGateReadyKey())
+	return append(codingPlanWindowAllKeys(sid), codingPlanConcurrencyKey(sid), codingPlanRPMKey(sid), codingPlanGateReadyKey(), codingPlanLegacyRPMKey(sid))
 }
 
 // GetCodingPlanGateUsage reads live gate usage without pruning or modifying Redis.
@@ -753,7 +793,7 @@ func acquireCodingPlanConcurrency(subscriptionId, seatID int, requestId string, 
 	}
 	out, err := codingPlanAcquireConcurrencyScript.Run(context.Background(), common.RDB,
 		[]string{codingPlanConcurrencyKey(subscriptionId), seatKey, codingPlanGateHoldKey(subscriptionId), codingPlanGateReadyKey()},
-		requestId, limit, codingPlanConcurrencyLeaseMillis, seatLimit,
+		codingGateMember(requestId), limit, codingPlanConcurrencyLeaseMillis, seatLimit,
 	).Result()
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan concurrency gate failed for subscription %d: %s", subscriptionId, err.Error()))
@@ -787,7 +827,7 @@ func RenewCodingPlanConcurrencyLease(subscriptionId, seatID int, requestId strin
 	}
 	out, err := codingPlanRenewConcurrencyScript.Run(context.Background(), common.RDB,
 		codingPlanConcurrencyKeys(subscriptionId, seatID),
-		requestId, codingPlanConcurrencyLeaseMillis,
+		codingGateMember(requestId), codingPlanConcurrencyLeaseMillis,
 	).Result()
 	if err != nil {
 		return false, err
@@ -808,7 +848,7 @@ func releaseCodingPlanConcurrency(subscriptionId, seatID int, requestId string) 
 	}
 	return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(context.Background(), common.RDB,
 		append([]string{codingPlanGateHoldKey(subscriptionId)}, codingPlanConcurrencyKeys(subscriptionId, seatID)...),
-		requestId,
+		codingGateMember(requestId),
 	).Text())
 }
 
@@ -818,16 +858,34 @@ func acquireCodingPlanRPM(subscriptionId int, requestId string, limit int) error
 	if limit <= 0 {
 		return nil
 	}
-	out, err := codingPlanAcquireRPMScript.Run(context.Background(), common.RDB,
-		[]string{codingPlanRPMKey(subscriptionId), codingPlanGateReadyKey()},
-		requestId, limit,
-	).Result()
+	ctx := context.Background()
+	keys := []string{codingPlanRPMKey(subscriptionId), codingPlanGateReadyKey(), codingPlanLegacyRPMKey(subscriptionId)}
+	member := codingGateMember(requestId)
+	values, err := codingPlanAcquireRPMScript.Run(ctx, common.RDB, keys, member, limit).Slice()
+	for err == nil && len(values) == 2 && values[0] == "MIGRATE" {
+		legacy, ok := values[1].([]any)
+		if !ok || len(legacy) == 0 {
+			return errCodingGateRebuilding
+		}
+		pairs := make([]any, 0, len(legacy)*2)
+		for _, old := range legacy {
+			id, ok := old.(string)
+			if !ok {
+				return errCodingGateRebuilding
+			}
+			pairs = append(pairs, id, codingGateMember(id))
+		}
+		err = codingPlanMigrateRPMScript.Run(ctx, common.RDB, keys, pairs...).Err()
+		if err != nil {
+			break
+		}
+		values, err = codingPlanAcquireRPMScript.Run(ctx, common.RDB, keys, member, limit).Slice()
+	}
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan rate limit gate failed for subscription %d: %s", subscriptionId, err.Error()))
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
-	values, ok := out.([]any)
-	if !ok || len(values) != 2 {
+	if len(values) != 2 {
 		return newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 	}
 	result, _ := values[0].(string)
@@ -853,7 +911,7 @@ func releaseCodingPlanRPM(subscriptionId int, requestId string) error {
 	}
 	return codingPlanReleaseRPMScript.Run(context.Background(), common.RDB,
 		[]string{codingPlanRPMKey(subscriptionId)},
-		requestId,
+		codingGateMember(requestId),
 	).Err()
 }
 
@@ -879,7 +937,7 @@ func reserveCodingPlanWindows(subscriptionId int, requestId string, amount int64
 	shortSeconds, longSeconds := EffectiveCodingWindowSeconds(shortWindowSeconds, longWindowSeconds)
 	out, err := codingPlanReserveWindowsScript.Run(context.Background(), common.RDB,
 		append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId), codingPlanGateReadyKey()),
-		requestId, amount, shortSeconds*1000, longSeconds*1000, limitShort, limitLong, codingPlanWindowPruneBatchLimit,
+		codingGateMember(requestId), amount, shortSeconds*1000, longSeconds*1000, limitShort, limitLong, codingPlanWindowPruneBatchLimit,
 	).Result()
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan window gate failed for subscription %d: %s", subscriptionId, err.Error()))
@@ -910,7 +968,7 @@ func adjustCodingPlanWindowsChecked(sub *UserSubscription, r *CodingPlanReservat
 	short, long := sub.CodingWindowSeconds()
 	out, err := codingPlanAdjustWindowsCheckedScript.Run(context.Background(), common.RDB,
 		append(codingPlanWindowAllKeys(sub.Id), codingPlanGateHoldKey(sub.Id), codingPlanGateReadyKey()),
-		r.RequestId, delta, short*1000, long*1000, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, codingPlanWindowPruneBatchLimit,
+		codingGateMember(r.RequestId), delta, short*1000, long*1000, sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota, codingPlanWindowPruneBatchLimit,
 		r.ReservedAt*1000, r.WindowGeneration == sub.CodingWindowGeneration, r.ReservedQuota > 0,
 	).Result()
 	if err != nil {
@@ -942,7 +1000,7 @@ if redis.call('GET', KEYS[8]) ~= ARGV[1] then return redis.error_reply('HOLD_LOS
 local current = tonumber(redis.call('GET', KEYS[7]) or '0')
 if current > tonumber(ARGV[2]) then return 'STALE_GENERATION' end
 redis.call('SET', KEYS[7], ARGV[2], 'PX', ARGV[3])
-redis.call('DEL', unpack(KEYS, 1, 6))
+redis.call('UNLINK', unpack(KEYS, 1, 6))
 return 'OK'
 `)
 
@@ -968,7 +1026,7 @@ func releaseCodingPlanGateState(subscriptionId, seatID int, requestId string) er
 	}
 	keys := append(codingPlanWindowAllKeys(subscriptionId), codingPlanGateHoldKey(subscriptionId))
 	keys = append(keys, codingPlanConcurrencyKeys(subscriptionId, seatID)...)
-	return codingGateCompensationResult(codingPlanReleaseWindowsScript.Run(context.Background(), common.RDB, keys, requestId).Text())
+	return codingGateCompensationResult(codingPlanReleaseWindowsScript.Run(context.Background(), common.RDB, keys, codingGateMember(requestId)).Text())
 }
 
 // PreConsumeCodingPlanSubscription 是 Coding 令牌请求的唯一预扣入口：
@@ -997,6 +1055,11 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (*SubscriptionPr
 	}
 	if err := codingPlanGateRedisReady(); err != nil {
 		return nil, err
+	}
+
+	// 先观察本版 ready，再读恢复标记，避免跨过首次发布使用标记前的订阅快照。
+	if common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() != 1 {
+		return nil, errCodingGateRebuilding
 	}
 
 	// 幂等前置：同一 requestId 已有预扣记录时原样返回，不再占用任何 Redis 状态。
@@ -1162,12 +1225,13 @@ func ensureCodingPlanAdmissionMembers(sub *UserSubscription, reservedAt int64, r
 		codingPlanConcurrencyKey(sid), seatKey, codingPlanGateHoldKey(sid), codingPlanGateHoldKey(sid) + ":generation",
 	}
 	short, long := sub.CodingWindowSeconds()
+	member := codingGateMember(req.RequestId)
 	for attempt := range 20 {
 		if attempt > 0 {
 			time.Sleep(50 * time.Millisecond)
 		}
 		result, err := codingGateEnsureMemberScript.Run(context.Background(), common.RDB, keys,
-			req.RequestId, reservedAt*1000, req.Amount, short*1000, long*1000,
+			member, reservedAt*1000, req.Amount, short*1000, long*1000,
 			codingPlanConcurrencyLeaseMillis, lease.generation).Text()
 		if err != nil {
 			common.SysLog(common.LogText("Coding Plan gate repair failed for subscription %d: %s", sid, err.Error()))
@@ -1553,6 +1617,9 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 	if prev.Status != CodingReservationStatusReserved || prev.SettlementPending {
 		return errors.New("Coding Plan reservation is closed")
 	}
+	if delta > 0 && (codingPlanGateRedisReady() != nil || common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() != 1) {
+		return errCodingGateRebuilding
+	}
 	var sub UserSubscription
 	if err := DB.First(&sub, prev.UserSubscriptionId).Error; err != nil {
 		return err
@@ -1561,9 +1628,6 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 	if delta > 0 {
 		if sub.CodingGateRecovery {
 			return errCodingGateRebuilding
-		}
-		if err := codingPlanGateRedisReady(); err != nil {
-			return err
 		}
 		adjust := func() error {
 			if prev.ReservedQuota == 0 && prev.WindowGeneration == sub.CodingWindowGeneration {

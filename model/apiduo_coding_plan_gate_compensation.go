@@ -171,7 +171,7 @@ func (event *CodingPlanGateCompensation) apply() error {
 			return nil
 		}
 		return codingGateCompensationResult(codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB,
-			append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000,
+			append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), codingGateMember(id), event.TargetQuota, short*1000, long*1000,
 			current.ReservedAt*1000, current.WindowGeneration == sub.CodingWindowGeneration, event.TargetQuota > 0,
 		).Text())
 	default:

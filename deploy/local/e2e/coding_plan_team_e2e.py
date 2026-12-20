@@ -535,7 +535,7 @@ check("补偿表无 pending 残留", comp and int(comp[0][0]) == 0, str(comp))
 print("-- 9. Redis 状态损坏后的周期重建（settled-only 订阅，无在途请求）")
 # DOCUMENT: mock chat 没有阻塞开关。在途原请求恢复由 TestCodingPlanGateSingleSeatLeaseLossRecovery
 # 和 TestCodingPlanGateRecoveryMatrix 验证。这里用短租约探针确认两个真实键都能被 API 读到。
-lease = f"concurrency:v1:subscription:{sub_id}"
+lease = f"concurrency:v2:subscription:{sub_id}"
 seat_lease = f"{lease}:seat:{s_alice_id}"
 probe = f"e2e-probe-{RUN}"
 seeded = redis_cli("EVAL", """
@@ -554,7 +554,7 @@ probe_seats = data_of(call("GET", f"/api/apiduo/coding-plan/subscriptions/{sub_i
 check("订阅和 alice 分组均读到唯一的测试租约",
       probe_usage.get("gate_available") is True and probe_usage.get("concurrency_active") == 1
       and any(s["id"] == s_alice_id and s.get("active_concurrency") == 1 for s in probe_seats.get("seats") or []))
-keys = [f"coding:v1:window:{window}:{kind}:{sub_id}"
+keys = [f"coding:v2:window:{window}:{kind}:{sub_id}"
         for window in ("short", "long") for kind in ("subscription", "quota", "used")]
 removed = redis_cli("EVAL", """
 for i = 1, 2 do

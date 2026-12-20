@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -179,7 +180,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 	for i, key := range keys {
 		windowShadow[i] = shadow(key)
 	}
-	var windowShadowReady [6]bool
+	var windowCounts [2]int64
 	leaseKeys := []string{codingPlanConcurrencyKey(sid)}
 	for id := range g.seats {
 		leaseKeys = append(leaseKeys, codingPlanSeatConcurrencyKey(sid, id))
@@ -190,8 +191,9 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		leaseShadow[i] = shadow(key)
 		leaseIndex[key] = i
 	}
-	leaseShadowReady := make([]bool, len(leaseKeys))
+	leaseCounts := make([]int64, len(leaseKeys))
 	swapped := false
+	legacyCleanup := false
 	defer func() {
 		if swapped {
 			return
@@ -214,13 +216,14 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		if len(rows) == 0 {
 			break
 		}
-		// 逐页写入影子键：每次 pipeline 只带 500 行，避免把 60 万成员一次性塞进 Go 堆与单个 EXEC。
+		// 逐页写入影子键：每次 pipeline 只带一页，避免把 60 万成员一次性塞进 Go 堆与单个 EXEC。
 		var scores [2][]*redis.Z
 		var quotas [2][]any
 		leaseMembers := make([][]*redis.Z, len(leaseKeys))
 		for i := range rows {
 			r := &rows[i]
 			maxID = r.Id
+			member := codingGateMember(r.RequestId)
 			if r.Status == CodingReservationStatusReserved {
 				seatID := 0
 				if g.seats[r.SeatId] > 0 {
@@ -228,7 +231,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 				}
 				for _, key := range codingPlanConcurrencyKeys(sid, seatID) {
 					idx := leaseIndex[key]
-					leaseMembers[idx] = append(leaseMembers[idx], &redis.Z{Member: r.RequestId, Score: float64(expiry)})
+					leaseMembers[idx] = append(leaseMembers[idx], &redis.Z{Member: member, Score: float64(expiry)})
 				}
 			}
 			for w := range 2 {
@@ -239,9 +242,13 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 				if amount > math.MaxInt64-used[w] {
 					return errors.New("Coding Plan window quota overflow")
 				}
+				if scores[w] == nil {
+					scores[w] = make([]*redis.Z, 0, len(rows))
+					quotas[w] = make([]any, 0, 2*len(rows))
+				}
 				used[w] += amount
-				scores[w] = append(scores[w], &redis.Z{Member: r.RequestId, Score: float64(r.ReservedAt * 1000)})
-				quotas[w] = append(quotas[w], r.RequestId, amount)
+				scores[w] = append(scores[w], &redis.Z{Member: member, Score: float64(r.ReservedAt * 1000)})
+				quotas[w] = append(quotas[w], member, amount)
 			}
 		}
 		pipe := common.RDB.Pipeline()
@@ -253,7 +260,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 			pipe.HSet(ctx, windowShadow[2*w+1], quotas[w]...)
 			pipe.PExpire(ctx, windowShadow[2*w], shadowTTL)
 			pipe.PExpire(ctx, windowShadow[2*w+1], shadowTTL)
-			windowShadowReady[2*w], windowShadowReady[2*w+1] = true, true
+			windowCounts[w] += int64(len(scores[w]))
 		}
 		for idx, members := range leaseMembers {
 			if len(members) == 0 {
@@ -261,7 +268,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 			}
 			pipe.ZAdd(ctx, leaseShadow[idx], members...)
 			pipe.PExpire(ctx, leaseShadow[idx], shadowTTL)
-			leaseShadowReady[idx] = true
+			leaseCounts[idx] += int64(len(members))
 		}
 		_, err := pipe.Exec(ctx)
 		_ = pipe.Close()
@@ -282,28 +289,34 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		if current, err := tx.Get(ctx, hold).Result(); err != nil || current != owner {
 			return errors.New("Coding Plan gate hold expired")
 		}
-		// 影子键只由本次重建持有，存在性在 EXEC 前读取；WATCH 保证 hold 未易主。
-		existsWindow := make([]bool, len(windowShadow))
-		for i, key := range windowShadow {
-			if !windowShadowReady[i] {
+		// 成员碰撞或影子键丢失时绝不能把折叠后的集合与全额计数器一起发布。
+		for w, count := range windowCounts {
+			if count == 0 {
 				continue
 			}
-			n, err := tx.Exists(ctx, key).Result()
+			card, err := tx.ZCard(ctx, windowShadow[2*w]).Result()
 			if err != nil {
 				return err
 			}
-			existsWindow[i] = n > 0
+			fields, err := tx.HLen(ctx, windowShadow[2*w+1]).Result()
+			if err != nil {
+				return err
+			}
+			if card != count || fields != count {
+				return errors.New("Coding Plan window shadow count mismatch")
+			}
 		}
-		existsLease := make([]bool, len(leaseKeys))
-		for i, key := range leaseShadow {
-			if !leaseShadowReady[i] {
+		for i, count := range leaseCounts {
+			if count == 0 {
 				continue
 			}
-			n, err := tx.Exists(ctx, key).Result()
+			card, err := tx.ZCard(ctx, leaseShadow[i]).Result()
 			if err != nil {
 				return err
 			}
-			existsLease[i] = n > 0
+			if card != count {
+				return errors.New("Coding Plan lease shadow count mismatch")
+			}
 		}
 		pipe := tx.TxPipeline()
 		defer pipe.Close()
@@ -314,7 +327,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 				idx := 2*w + slot
 				// UNLINK 让旧值异步释放，交换本身不再随旧成员数阻塞。
 				pipe.Unlink(ctx, keys[idx])
-				if existsWindow[idx] {
+				if windowCounts[w] > 0 {
 					pipe.Rename(ctx, windowShadow[idx], keys[idx])
 					pipe.PExpire(ctx, keys[idx], ttl)
 				}
@@ -323,14 +336,27 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		}
 		for i, key := range leaseKeys {
 			pipe.Unlink(ctx, key)
-			if existsLease[i] {
+			if leaseCounts[i] > 0 {
 				pipe.Rename(ctx, leaseShadow[i], key)
 				pipe.PExpire(ctx, key, time.Duration(codingPlanConcurrencyLeaseMillis*4)*time.Millisecond)
 			}
 		}
+		if g.sub.CodingGateRecovery {
+			// 仅交换成功时回收旧布局。RPM 独立迁移，不能随窗口一起丢弃。
+			legacy := make([]string, 0, len(keys)+len(leaseKeys))
+			for _, key := range slices.Concat(keys, leaseKeys) {
+				if old := strings.Replace(key, ":v2:", ":v1:", 1); old != key {
+					legacy = append(legacy, old)
+				}
+			}
+			if len(legacy) > 0 {
+				legacyCleanup = true
+				pipe.Unlink(ctx, legacy...)
+			}
+		}
 		_, err := pipe.Exec(ctx)
 		return err
-	}, hold)
+	}, slices.Concat([]string{hold}, windowShadow[:4], leaseShadow)...)
 	if err != nil {
 		return err
 	}
@@ -350,7 +376,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 				}
 				addKeys = append(addKeys, codingPlanConcurrencyKeys(sid, seatID)...)
 			}
-			if err := codingGateCatchUpScript.Run(ctx, common.RDB, addKeys, owner, r.RequestId, r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
+			if err := codingGateCatchUpScript.Run(ctx, common.RDB, addKeys, owner, codingGateMember(r.RequestId), r.ReservedAt*1000, g.windowAmount(r, 0), g.windowAmount(r, 1), g.durations[0], g.durations[1], expiry, codingPlanConcurrencyLeaseMillis).Err(); err != nil {
 				return err
 			}
 		}
@@ -364,11 +390,63 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 			break
 		}
 	}
+	released := max(windowCounts[0], windowCounts[1])
+	for _, count := range leaseCounts {
+		released = max(released, count)
+	}
+	purgeCodingGateRedisFragmentation(released, legacyCleanup)
 	// Redis 已完成替换和补写，进度写入失败不能让管理端漏记成功重建的审计。
 	if err := g.completeGateCheck("rebuilt"); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate rebuild checkpoint failed for subscription %d: %s", sid, err.Error()))
 	}
 	return nil
+}
+
+// 重建释放大旧键后，jemalloc 可能长期持有 RSS。仅对大规模重建做全局节流的
+// best-effort MEMORY PURGE（非 jemalloc/受限环境返回错误可忽略）。
+const (
+	codingGatePurgeMinMembers     int64 = 10000
+	codingGatePurgeThrottleMillis int64 = 1000
+)
+
+var codingGatePurgeThrottleScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('SET', KEYS[1], '1', 'PX', ARGV[1])
+return 1
+`)
+
+func purgeCodingGateRedisFragmentation(memberCount int64, legacyCleanup bool) {
+	if memberCount < codingGatePurgeMinMembers && !legacyCleanup {
+		return
+	}
+	if codingPlanGateRedisReady() != nil {
+		return
+	}
+	ctx := context.Background()
+	ok, err := codingGatePurgeThrottleScript.Run(ctx, common.RDB, []string{codingPlanGatePurgeKey()}, codingGatePurgeThrottleMillis).Int()
+	if err != nil || ok != 1 {
+		return
+	}
+	// 交换时旧大键走 UNLINK 异步释放；待 lazyfree 完成后再 PURGE 才能真正归还脏页。
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		info, infoErr := common.RDB.Info(ctx, "memory").Result()
+		if infoErr != nil {
+			break
+		}
+		line := ""
+		for _, candidate := range strings.Split(info, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(candidate), "lazyfree_pending_objects:") {
+				line = strings.TrimSpace(candidate)
+				break
+			}
+		}
+		if line == "" || line == "lazyfree_pending_objects:0" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = common.RDB.Do(ctx, "MEMORY", "PURGE").Err()
 }
 
 // 轮转扫描起点，避免前一批长请求长期占据全部名额。

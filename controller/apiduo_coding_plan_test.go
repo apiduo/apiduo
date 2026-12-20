@@ -1171,19 +1171,19 @@ func TestUserGetCodingPlanStatusIncludesLiveGateUsage(t *testing.T) {
 	nowMs := time.Now().UnixMilli()
 	id := strconv.Itoa(sub.Id)
 	ctx := common.RDB.Context()
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:short:subscription:"+id,
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id,
 		&redis.Z{Score: float64(nowMs), Member: "req-live"},
 		&redis.Z{Score: float64(nowMs - 5*60*60*1000 - 60000), Member: "req-expired"},
 	).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:short:quota:"+id,
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id,
 		"req-live", 300000, "req-expired", 900000).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:long:subscription:"+id,
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id,
 		&redis.Z{Score: float64(nowMs), Member: "req-live"},
 		&redis.Z{Score: float64(nowMs - 7*24*60*60*1000 - 60000), Member: "req-expired"},
 	).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:long:quota:"+id,
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id,
 		"req-live", 400000, "req-expired", 900000).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v1:subscription:"+id,
+	require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id,
 		&redis.Z{Score: float64(nowMs + 60000), Member: "req-live"},
 		&redis.Z{Score: float64(nowMs - 60000), Member: "req-expired"},
 	).Err())
@@ -1277,11 +1277,11 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 		{sub: later, quota: 222, member: "req-late"},
 	} {
 		id := strconv.Itoa(item.sub.Id)
-		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
-		require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:short:quota:"+id, item.member, item.quota).Err())
-		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
-		require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:long:quota:"+id, item.member, item.quota).Err())
-		require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v1:subscription:"+id, &redis.Z{Score: float64(nowMs + 60000), Member: item.member}).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id, item.member, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: item.member}).Err())
+		require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id, item.member, item.quota).Err())
+		require.NoError(t, common.RDB.ZAdd(ctx, "concurrency:v2:subscription:"+id, &redis.Z{Score: float64(nowMs + 60000), Member: item.member}).Err())
 	}
 
 	const hook = "count_plan_titles"
@@ -1321,7 +1321,7 @@ func TestUserGetCodingPlanStatusReturnsAllActiveSubscriptions(t *testing.T) {
 	assert.True(t, payload.Subscriptions[1].GateAvailable)
 	assert.Equal(t, "Pro", payload.Subscriptions[0].PlanTitle)
 	assert.Equal(t, "Other", payload.Subscriptions[1].PlanTitle)
-	require.NoError(t, common.RDB.Set(ctx, "concurrency:v1:subscription:"+strconv.Itoa(earliest.Id), "wrong-type", time.Minute).Err())
+	require.NoError(t, common.RDB.Set(ctx, "concurrency:v2:subscription:"+strconv.Itoa(earliest.Id), "wrong-type", time.Minute).Err())
 	envelope = decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plan", 43, nil))
 	require.True(t, envelope.Success)
 	require.NoError(t, common.Unmarshal(envelope.Data, &payload))
@@ -1549,10 +1549,10 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	ctx := context.Background()
 	id := strconv.Itoa(sub.Id)
 	nowMs := time.Now().UnixMilli()
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:short:quota:"+id, "req-seed", 300).Err())
-	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v1:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
-	require.NoError(t, common.RDB.HSet(ctx, "coding:v1:window:long:quota:"+id, "req-seed", 300).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:short:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:short:quota:"+id, "req-seed", 300).Err())
+	require.NoError(t, common.RDB.ZAdd(ctx, "coding:v2:window:long:subscription:"+id, &redis.Z{Score: float64(nowMs), Member: "req-seed"}).Err())
+	require.NoError(t, common.RDB.HSet(ctx, "coding:v2:window:long:quota:"+id, "req-seed", 300).Err())
 
 	// 订单状态接口看到重置次数与自定义/默认窗口时长。
 	statusEnvelope := decodeCodingPlanEnvelope(t, codingPlanUserRequest(engine, http.MethodGet, "/coding-plan", sub.UserId, nil))
@@ -1580,7 +1580,7 @@ func TestUserResetCodingPlanSubscriptionAndAdminGrant(t *testing.T) {
 	assert.Positive(t, view.LastResetAt)
 	assert.Zero(t, view.Window5hUsed)
 	assert.Zero(t, view.WindowWeekUsed)
-	shortCount, err := common.RDB.ZCard(ctx, "coding:v1:window:short:subscription:"+id).Result()
+	shortCount, err := common.RDB.ZCard(ctx, "coding:v2:window:short:subscription:"+id).Result()
 	require.NoError(t, err)
 	assert.Zero(t, shortCount)
 

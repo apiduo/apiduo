@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"sort"
 	"strconv"
@@ -125,15 +126,114 @@ func benchRedisCommandCalls(ctx context.Context, client *redis.Client) int64 {
 	return total
 }
 
-func benchRedisUsedMemory(ctx context.Context, client *redis.Client) int64 {
-	info := client.Info(ctx, "memory").Val()
-	for _, line := range strings.Split(info, "\n") {
-		if strings.HasPrefix(line, "used_memory:") {
-			v, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "used_memory:")), 10, 64)
-			return v
+type benchRedisMemory struct {
+	used, rss, highWater, pending int64
+	fragmentation                 string
+}
+
+func readBenchRedisMemory(ctx context.Context, client *redis.Client) (benchRedisMemory, error) {
+	info, err := client.Info(ctx, "memory").Result()
+	if err != nil {
+		return benchRedisMemory{}, err
+	}
+	var m benchRedisMemory
+	for line := range strings.SplitSeq(info, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), ":")
+		var field *int64
+		switch k {
+		case "used_memory":
+			field = &m.used
+		case "used_memory_rss":
+			field = &m.rss
+		case "used_memory_peak":
+			field = &m.highWater
+		case "lazyfree_pending_objects":
+			field = &m.pending
+		case "mem_fragmentation_ratio":
+			m.fragmentation = v
+			continue
+		default:
+			continue
+		}
+		*field, err = strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return m, err
 		}
 	}
-	return 0
+	return m, nil
+}
+
+func benchMemorySnapshot(t *testing.T, phase string) benchRedisMemory {
+	t.Helper()
+	m, err := readBenchRedisMemory(t.Context(), common.RDB)
+	require.NoError(t, err)
+	require.Positive(t, m.used)
+	require.Positive(t, m.rss)
+	var rss int64
+	if raw, err := os.ReadFile("/proc/self/statm"); err == nil {
+		if fields := strings.Fields(string(raw)); len(fields) > 1 {
+			pages, _ := strconv.ParseInt(fields[1], 10, 64)
+			rss = pages * int64(os.Getpagesize())
+		}
+	} else if raw, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output(); err == nil {
+		kib, _ := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+		rss = kib * 1024
+	}
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	t.Logf("BENCH memory phase=%s used_memory=%d used_memory_rss=%d mem_fragmentation_ratio=%s lazyfree_pending_objects=%d go_rss=%d go_sys=%d", phase, m.used, m.rss, m.fragmentation, m.pending, rss, mem.Sys)
+	return m
+}
+
+func benchGateRebuild(t *testing.T, sid int, phase string) benchRedisMemory {
+	t.Helper()
+	ctx, client := t.Context(), common.RDB
+	runtime.GC()
+	before := benchMemorySnapshot(t, phase+"_before")
+	var msBefore, msAfter runtime.MemStats
+	runtime.ReadMemStats(&msBefore)
+	stopHeap := benchHeapPeak(15 * time.Millisecond)
+	stopPing := benchPingProbe(ctx, client, 5*time.Millisecond)
+	stop, done := make(chan struct{}), make(chan struct{})
+	peak := before
+	var sampleErr error
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m, err := readBenchRedisMemory(ctx, client)
+				if err != nil {
+					sampleErr = err
+					return
+				}
+				peak.used = max(peak.used, m.used)
+				peak.rss = max(peak.rss, m.rss)
+			}
+		}
+	}()
+	start := time.Now()
+	err := RebuildCodingPlanGateState(sid)
+	duration := time.Since(start)
+	pingMax, pings := stopPing()
+	alloc, sys := stopHeap()
+	runtime.ReadMemStats(&msAfter)
+	after := benchMemorySnapshot(t, phase+"_swap")
+	// INFO 中 RSS 刷新可能晚于 EXEC；继续采样异步释放初期。
+	time.Sleep(300 * time.Millisecond)
+	close(stop)
+	<-done
+	require.NoError(t, err)
+	require.NoError(t, sampleErr)
+	require.Equal(t, time.Duration(-2), client.PTTL(ctx, codingPlanGateHoldKey(sid)).Val())
+	t.Logf("BENCH M2 phase=%s duration=%s peak_used=%d peak_rss=%d server_used_memory_peak=%d heap_before=%d peak_heapalloc=%d heap_sys_peak=%d heap_after=%d total_alloc_delta=%d ping_max=%s ping_n=%d", phase, duration, max(peak.used, after.used), max(peak.rss, after.rss), after.highWater, msBefore.HeapAlloc, alloc, sys, msAfter.HeapAlloc, msAfter.TotalAlloc-msBefore.TotalAlloc, pingMax, pings)
+	return benchMemorySnapshot(t, phase+"_300ms")
 }
 
 func benchResetGateScenario(t *testing.T, db *gorm.DB, sid int) {
@@ -152,17 +252,23 @@ func benchResetGateScenario(t *testing.T, db *gorm.DB, sid int) {
 		Updates(map[string]any{"amount_used": 0, "amount_total": int64(1) << 45}).Error)
 }
 
-// seedBenchReservations 均匀铺满 7 天长窗（默认 1 条/秒，等于 60 RPM）。
+// seedBenchReservations 按 60 RPM 的规模铺满两窗，边界预留 120 秒，避免造数和测量耗时改变有效行数。
 func seedBenchReservations(t *testing.T, sub UserSubscription, n int) time.Duration {
 	t.Helper()
 	now := common.GetTimestamp()
 	start := time.Now()
 	const batch = 1000
+	short, long := sub.CodingWindowSeconds()
+	shortN := int64(n) * short / long
+	longOnly := int64(n) - shortN
 	rows := make([]CodingPlanReservation, 0, batch)
 	for i := 0; i < n; i++ {
-		reservedAt := now - codingplanLongWindowForBench + int64(i)*codingplanLongWindowForBench/int64(n)
+		reservedAt := now - long + 120 + int64(i)*(long-short-120)/longOnly
+		if int64(i) >= longOnly {
+			reservedAt = now - short + 120 + (int64(i)-longOnly)*(short-120)/shortN
+		}
 		rows = append(rows, CodingPlanReservation{
-			RequestId:          fmt.Sprintf("bench-%d-%08d-0000000000000000", sub.Id, i),
+			RequestId:          fmt.Sprintf("bench-%016d-%016d", sub.Id, i),
 			UserId:             sub.UserId,
 			UserSubscriptionId: sub.Id,
 			Status:             CodingReservationStatusSettled,
@@ -208,7 +314,6 @@ func TestCodingPlanGateScaleBench(t *testing.T) {
 		if n > rows {
 			continue
 		}
-		n := n
 		t.Run(fmt.Sprintf("rows_%d", n), func(t *testing.T) {
 			runCodingGateScaleScenario(t, sub, n)
 		})
@@ -222,67 +327,67 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 	seedDur := seedBenchReservations(t, sub, n)
 	t.Logf("BENCH seed rows=%d duration=%s", n, seedDur)
 
-	// ---------- M2 重建包络（同时得到后续热路径/校验的 Redis 状态） ----------
-	usedBefore := benchRedisUsedMemory(ctx, client)
-	runtime.GC()
-	var msBefore runtime.MemStats
-	runtime.ReadMemStats(&msBefore)
-	stopHeap := benchHeapPeak(15 * time.Millisecond)
-	stopPing := benchPingProbe(ctx, client, 5*time.Millisecond)
-	rebuildStart := time.Now()
-	rebuildErr := RebuildCodingPlanGateState(sub.Id)
-	rebuildDur := time.Since(rebuildStart)
-	pingMax, pingCount := stopPing()
-	peakAlloc, peakSys := stopHeap()
-	var msAfter runtime.MemStats
-	runtime.ReadMemStats(&msAfter)
-	usedAfter := benchRedisUsedMemory(ctx, client)
-	holdRemain := client.PTTL(ctx, codingPlanGateHoldKey(sub.Id)).Val()
-	t.Logf("BENCH M2 rebuild rows=%d err=%v duration=%s heap_before=%dMB peak_heapalloc=%dMB heap_sys_peak=%dMB heap_after=%dMB total_alloc_delta=%dMB ping_max=%s ping_n=%d hold_ttl_after=%s",
-		n, rebuildErr, rebuildDur, msBefore.HeapAlloc>>20, peakAlloc>>20, peakSys>>20, msAfter.HeapAlloc>>20, (msAfter.TotalAlloc-msBefore.TotalAlloc)>>20, pingMax, pingCount, holdRemain)
-	require.NoError(t, rebuildErr)
+	// 批量造数后刷新测试表统计，避免首轮分页沿用空表执行计划。
+	require.NoError(t, DB.Exec("ANALYZE TABLE coding_it_coding_plan_reservations").Error)
 
-	// 第二次重建（目标键已存在，覆盖旧值与释放旧内存）：观测交换旧键时的阻塞。
-	runtime.GC()
-	var msOverwriteBefore runtime.MemStats
-	runtime.ReadMemStats(&msOverwriteBefore)
-	stopHeap2 := benchHeapPeak(15 * time.Millisecond)
-	stopPing2 := benchPingProbe(ctx, client, 5*time.Millisecond)
-	overwriteStart := time.Now()
-	overwriteErr := RebuildCodingPlanGateState(sub.Id)
-	overwriteDur := time.Since(overwriteStart)
-	pingMax2, pingCount2 := stopPing2()
-	peakAlloc2, peakSys2 := stopHeap2()
-	var msOverwriteAfter runtime.MemStats
-	runtime.ReadMemStats(&msOverwriteAfter)
-	t.Logf("BENCH M2 rebuild_overwrite rows=%d err=%v duration=%s peak_heapalloc=%dMB heap_sys_peak=%dMB ping_max=%s ping_n=%d",
-		n, overwriteErr, overwriteDur, peakAlloc2>>20, peakSys2>>20, pingMax2, pingCount2)
-	require.NoError(t, overwriteErr)
+	// ---------- M2 重建包络（同时得到后续热路径/校验的 Redis 状态） ----------
+	before := benchMemorySnapshot(t, "empty")
+	first := benchGateRebuild(t, sub.Id, "first")
+	benchGateRebuild(t, sub.Id, "overwrite")
+	require.Eventually(t, func() bool {
+		m, err := readBenchRedisMemory(ctx, client)
+		return err == nil && m.pending == 0
+	}, 10*time.Second, 50*time.Millisecond)
+	if n >= 100000 {
+		time.Sleep(5 * time.Second)
+	}
+	after := benchMemorySnapshot(t, "after_free")
+	if n >= 100000 && os.Getenv("APIDUO_BENCH_PURGE") == "1" {
+		start := time.Now()
+		err := client.Do(ctx, "MEMORY", "PURGE").Err()
+		t.Logf("BENCH purge duration=%s err=%v", time.Since(start), err)
+		time.Sleep(300 * time.Millisecond)
+		benchMemorySnapshot(t, "after_purge")
+	}
 
 	// ---------- M1 Redis 内存 ----------
-	windowKeys := codingPlanWindowAllKeys(sub.Id)
+	keys := codingPlanWindowAllKeys(sub.Id)
 	var windowMem int64
-	parts := make([]string, 0, len(windowKeys)+2)
-	for _, key := range windowKeys {
-		usage := client.MemoryUsage(ctx, key, 0).Val()
+	for _, key := range keys {
+		usage, err := client.MemoryUsage(ctx, key, 0).Result()
+		if err == redis.Nil {
+			continue
+		}
+		require.NoError(t, err)
 		windowMem += usage
-		parts = append(parts, fmt.Sprintf("%s=%dKB(ttl=%s)", key[strings.LastIndex(key, ":"):], usage>>10, client.PTTL(ctx, key).Val().Truncate(time.Second)))
+		encoding, err := client.ObjectEncoding(ctx, key).Result()
+		require.NoError(t, err)
+		ttl, err := client.PTTL(ctx, key).Result()
+		require.NoError(t, err)
+		require.Positive(t, ttl)
+		t.Logf("BENCH M1 key=%s bytes=%d encoding=%s ttl=%s", key, usage, encoding, ttl)
 	}
-	leaseKey := codingPlanConcurrencyKey(sub.Id)
-	leaseMem := client.MemoryUsage(ctx, leaseKey, 0).Val()
-	windowMem += leaseMem
-	parts = append(parts, fmt.Sprintf("lease=%dKB", leaseMem>>10))
-	t.Logf("BENCH M1 redis used_memory_before=%dMB after=%dMB delta=%dMB window_total=%dMB short_card=%d short_hlen=%d long_card=%d long_hlen=%d short_used=%s long_used=%s keys=[%s]",
-		usedBefore>>20, usedAfter>>20, (usedAfter-usedBefore)>>20, windowMem>>20,
-		client.ZCard(ctx, windowKeys[0]).Val(), client.HLen(ctx, windowKeys[1]).Val(),
-		client.ZCard(ctx, windowKeys[2]).Val(), client.HLen(ctx, windowKeys[3]).Val(),
-		client.Get(ctx, windowKeys[4]).Val(), client.Get(ctx, windowKeys[5]).Val(), strings.Join(parts, " "))
+	short, long := sub.CodingWindowSeconds()
+	for w, count := range []int64{int64(n) * short / long, int64(n)} {
+		require.Equal(t, count, client.ZCard(ctx, keys[2*w]).Val())
+		require.Equal(t, count, client.HLen(ctx, keys[2*w+1]).Val())
+		require.Equal(t, strconv.FormatInt(count*5, 10), client.Get(ctx, keys[4+w]).Val())
+	}
+	t.Logf("BENCH M1 rows=%d first_delta=%d overwrite_delta=%d window_bytes=%d short_card=%d long_card=%d short_used=%s long_used=%s", n, first.used-before.used, after.used-before.used, windowMem, client.ZCard(ctx, keys[0]).Val(), client.ZCard(ctx, keys[2]).Val(), client.Get(ctx, keys[4]).Val(), client.Get(ctx, keys[5]).Val())
 
+	if n == 604800 {
+		// Redis 7 默认分配器下，39 字符成员的六键基线为 149 MB。
+		require.Less(t, windowMem, int64(120_000_000))
+		require.Less(t, after.used-before.used, int64(120_000_000))
+	}
 	// ---------- 快检耗时 ----------
 	fastStart := time.Now()
 	fastStats, fastErr := ReconcileCodingPlanGateFastState(0)
 	t.Logf("BENCH fast rows=%d err=%v wall=%s measured=%s candidates=%d reserved=%d commands=%d peak_pipeline=%d rebuilt=%d busy=%d",
 		n, fastErr, time.Since(fastStart), fastStats.Duration, fastStats.CheckedCandidates, fastStats.ReservedRows, fastStats.Commands, fastStats.MaxPipelineCommands, fastStats.Rebuilds, fastStats.Busy)
+
+	require.NoError(t, fastErr)
+	require.Zero(t, fastStats.Rebuilds)
 
 	// ---------- M4 深查覆盖（连续调用模拟多轮维护） ----------
 	tickCap := n/5000*2 + 30
@@ -295,6 +400,7 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 		tickStart := time.Now()
 		stats, err := ReconcileCodingPlanGateStateWithStats(50)
 		require.NoError(t, err)
+		require.Zero(t, stats.Rebuilds)
 		tickDurations = append(tickDurations, time.Since(tickStart))
 		totalRows += stats.RowsChecked
 		totalCommands += stats.Commands
@@ -315,11 +421,14 @@ func runCodingGateScaleScenario(t *testing.T, sub UserSubscription, n int) {
 	t.Logf("BENCH M4 deep rows=%d ticks=%d wall=%s tick_p50=%s tick_p95=%s tick_max=%s total_rows=%d total_commands=%d peak_pipeline=%d max_batches_per_tick=%d timed_out=%d result=%s rows_checked=%d",
 		n, completedTicks, deepWall, p50, p95, pmax, totalRows, totalCommands, maxPipeline, maxBatches, timedOut, check.LastResult, check.RowsChecked)
 
+	require.Equal(t, "clean", check.LastResult)
+	require.Equal(t, n, totalRows)
+
 	// ---------- M3 准入热路径（60万成员之上） ----------
-	preLatencies, settleLatencies := make([]time.Duration, 0, 12), make([]time.Duration, 0, 12)
+	preLatencies, settleLatencies := make([]time.Duration, 0, 50), make([]time.Duration, 0, 50)
 	callsBefore := benchRedisCommandCalls(ctx, client)
-	for i := 0; i < 12; i++ {
-		req := admissionRequest(sub, fmt.Sprintf("bench-hot-%d-%d", n, i), 5)
+	for i := range cap(preLatencies) {
+		req := admissionRequest(sub, fmt.Sprintf("hot-%016d-%018d", n, i), 5)
 		start := time.Now()
 		_, err := PreConsumeCodingPlanSubscription(req)
 		require.NoError(t, err)
@@ -365,7 +474,7 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 		zs := make([]*redis.Z, 0, end-start)
 		fields := make([]any, 0, (end-start)*2)
 		for i := start; i < end; i++ {
-			member := fmt.Sprintf("residue-%d-%08d-0000000000000000", sub.Id, i)
+			member := codingGateMember(fmt.Sprintf("residue-%014d-%016d", sub.Id, i))
 			zs = append(zs, &redis.Z{Score: expiredScore, Member: member})
 			fields = append(fields, member, "5")
 		}
@@ -389,8 +498,9 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 		int64(codingplanLongWindowForBench)*1000, int64(codingplanLongWindowForBench)*1000, int64(codingGatePruneBatch), owner).Int64Slice()
 	t.Logf("BENCH residue prune batch=%d err=%v duration=%s result=%v long_card_after_prune=%d", codingGatePruneBatch, pruneErr, time.Since(pruneStart), pruneRes, client.ZCard(ctx, longZ).Val())
 	unholdCodingPlanGate(sub.Id, owner)
-	// 重新灌回被 prune 掉的成员，保持后续准入残留场景为全量残留。
-	// （prune 只删了 codingGatePruneBatch 条，直接补回同样数量即可。）
+	require.NoError(t, pruneErr)
+	require.EqualValues(t, codingGatePruneBatch, pruneRes[1])
+	require.EqualValues(t, n-codingGatePruneBatch, client.ZCard(ctx, longZ).Val())
 
 	stopPing := benchPingProbe(ctx, client, 5*time.Millisecond)
 	req := admissionRequest(sub, fmt.Sprintf("bench-residue-admit-%d", n), 5)
@@ -401,6 +511,9 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 	t.Logf("BENCH residue admission err=%v duration=%s ping_max=%s ping_n=%d long_card_after=%d short_card_after=%d",
 		admitErr, residueAdmitDur, pingMax, pingCount, client.ZCard(ctx, longZ).Val(), client.ZCard(ctx, codingPlanWindowShortZSetKey(sub.Id)).Val())
 	require.NoError(t, admitErr)
+	require.EqualValues(t, 1, client.ZCard(ctx, longZ).Val())
+	require.EqualValues(t, 1, client.HLen(ctx, longH).Val())
+	require.Equal(t, "5", client.Get(ctx, longUsed).Val())
 	require.NoError(t, SettleCodingPlanReservation(req.RequestId, 0))
 }
 

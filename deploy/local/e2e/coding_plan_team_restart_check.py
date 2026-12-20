@@ -76,8 +76,8 @@ before = window()
 total = before.get("amount_used", 0)
 check(f"前置：订阅 {SUB} 窗口占用=amount_used={total}", total > 0 and before.get("window_5h_used") == total and before.get("window_week_used") == total, before)
 # settled-only 夹具不应有在途租约，拒绝破坏仍在消费的订阅。
-lease = f"concurrency:v1:subscription:{SUB}"
-windows = [f"coding:v1:window:{window}:{kind}:{SUB}"
+lease = f"concurrency:v2:subscription:{SUB}"
+windows = [f"coding:v2:window:{window}:{kind}:{SUB}"
            for window in ("short", "long") for kind in ("subscription", "quota", "used")]
 if not ok or before.get("gate_available") is not True or rc("KEYS", f"{lease}:seat:*"):
     sys.exit("窗口前置校验失败或仍有席位租约，停止清键")

@@ -410,7 +410,7 @@ func TestApplyCodingPlanResetBlocksAdmissionAndSecondReset(t *testing.T) {
 	require.ErrorIs(t, adjustErr, errCodingGateRebuilding)
 	assertCodingGateError(t, adjustAPI, codingplan.CodeGateUnavailable, 503)
 	for _, key := range []string{codingPlanRPMKey(sub.Id), codingPlanConcurrencyKey(sub.Id)} {
-		assert.Equal(t, []string{"old"}, common.RDB.ZRange(t.Context(), key, 0, -1).Val())
+		assert.Equal(t, []string{codingGateMember("old")}, common.RDB.ZRange(t.Context(), key, 0, -1).Val())
 	}
 	_, err = PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
