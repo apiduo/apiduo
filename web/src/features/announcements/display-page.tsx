@@ -9,6 +9,8 @@ import { formatNumber } from '@/lib/format'
 import { formatShortDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
+import { screenPollIntervalMs } from './lib/screen-poll-interval'
+
 interface ScreenAnnouncement {
   id?: number
   title?: string
@@ -27,9 +29,52 @@ interface ScreenPayload {
 }
 
 const ROTATE_MS = 10_000
-const POLL_MS = 60_000
 const RETRY_MS = 10_000
 const REQUEST_TIMEOUT_MS = 15_000
+
+function useScreenWakeLock() {
+  useEffect(() => {
+    if (
+      window.isSecureContext === false ||
+      !('wakeLock' in navigator) ||
+      typeof navigator.wakeLock?.request !== 'function'
+    ) {
+      return
+    }
+
+    let lock: WakeLockSentinel | undefined
+    let generation = 0
+
+    async function updateWakeLock(visible: boolean) {
+      const current = ++generation
+      try {
+        if (!visible) {
+          const previous = lock
+          lock = undefined
+          await previous?.release()
+          return
+        }
+        if (lock && !lock.released) return
+        const next = await navigator.wakeLock.request('screen')
+        // 申请期间可能已切到后台、重新可见或卸载。
+        if (current === generation) lock = next
+        else await next.release()
+      } catch {
+        // 设备节电策略可能拒绝唤醒锁，不影响公告展示。
+      }
+    }
+
+    const onVisibilityChange = () => {
+      void updateWakeLock(document.visibilityState === 'visible')
+    }
+    onVisibilityChange()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      void updateWakeLock(false)
+    }
+  }, [])
+}
 
 const LEVEL_STYLE: Record<
   string,
@@ -54,6 +99,7 @@ const LEVEL_STYLE: Record<
  * 首次加载失败（自动重试）、正常展示（轮询失败保留上次内容并提示重连）。
  */
 export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
+  useScreenWakeLock()
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [now, setNow] = useState(() => new Date())
@@ -65,10 +111,11 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
     useQuery<ScreenPayload | null>({
       queryKey: ['screen-announcements', key],
       enabled: hasKey,
-      // 失败时 10 秒后自动重试，正常时 60 秒轮询；大屏挂在墙上，
-      // 后台标签 / 非聚焦窗口也要继续拉取。
+      // 大屏在后台标签 / 非聚焦窗口也要继续拉取。
       refetchInterval: (query) =>
-        query.state.status === 'error' ? RETRY_MS : POLL_MS,
+        query.state.status === 'error'
+          ? RETRY_MS
+          : screenPollIntervalMs(query.state.data?.poll_seconds),
       refetchIntervalInBackground: true,
       retry: false,
       // 失败状态全部由本页呈现：不要让全局 toast 在大屏上弹英文错误，
@@ -175,26 +222,12 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
     )
   }
 
-  if (!active) {
-    return (
-      <ScreenShell siteName={data.site_name} now={now}>
-        <div className='flex flex-1 items-center justify-center'>
-          <p className='text-muted text-2xl'>{t('No announcements')}</p>
-        </div>
-      </ScreenShell>
-    )
-  }
-
-  const level = LEVEL_STYLE[active.type ?? 'default'] ?? LEVEL_STYLE.default
-  const LevelIcon = level.icon
-  const title =
-    active.title?.trim() || active.content?.slice(0, 40) || t('Announcement')
-  let statusText: string
+  let statusText = ''
   if (isError) {
     statusText = t('Reconnecting…')
   } else if (total === 1) {
     statusText = t('1 announcement')
-  } else {
+  } else if (total > 1) {
     statusText = t(
       '{{total}} announcements · Rotates every {{seconds}} seconds',
       {
@@ -203,6 +236,43 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
       }
     )
   }
+
+  const footer = (
+    <footer className='mt-[2vw] flex items-center justify-between border-t border-[#242b34] pt-[1vw] text-[0.95vw] text-[#5c6672]'>
+      <span className='flex items-center gap-[0.5vw]'>
+        <span
+          className={cn(
+            'size-[0.5vw] rounded-full',
+            isError ? 'bg-[#f5a524]' : 'bg-[#35c46a]'
+          )}
+        />
+        {statusText}
+      </span>
+      <span className='tabular-nums'>
+        {t('Last synced at {{time}}', {
+          time: new Date(dataUpdatedAt).toLocaleTimeString(locale, {
+            hour12: false,
+          }),
+        })}
+      </span>
+    </footer>
+  )
+
+  if (!active) {
+    return (
+      <ScreenShell siteName={data.site_name} now={now}>
+        <div className='flex flex-1 items-center justify-center'>
+          <p className='text-muted text-2xl'>{t('No announcements')}</p>
+        </div>
+        {footer}
+      </ScreenShell>
+    )
+  }
+
+  const level = LEVEL_STYLE[active.type ?? 'default'] ?? LEVEL_STYLE.default
+  const LevelIcon = level.icon
+  const title =
+    active.title?.trim() || active.content?.slice(0, 40) || t('Announcement')
 
   return (
     <ScreenShell siteName={data.site_name} now={now}>
@@ -301,24 +371,7 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
         )}
       </div>
 
-      <footer className='mt-[2vw] flex items-center justify-between border-t border-[#242b34] pt-[1vw] text-[0.95vw] text-[#5c6672]'>
-        <span className='flex items-center gap-[0.5vw]'>
-          <span
-            className={cn(
-              'size-[0.5vw] rounded-full',
-              isError ? 'bg-[#f5a524]' : 'bg-[#35c46a]'
-            )}
-          />
-          {statusText}
-        </span>
-        <span className='tabular-nums'>
-          {t('Last synced at {{time}}', {
-            time: new Date(dataUpdatedAt).toLocaleTimeString(locale, {
-              hour12: false,
-            }),
-          })}
-        </span>
-      </footer>
+      {footer}
     </ScreenShell>
   )
 }
