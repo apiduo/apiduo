@@ -149,35 +149,6 @@ func correctCodingUsage(tx *gorm.DB, sub *UserSubscription, delta int64) error {
 	return postCodingUsage(tx, sub, e)
 }
 
-func EnsureCodingPlanLedgerBackfill() error {
-	var ids []int
-	posted := DB.Model(&CodingPlanUsageEvent{}).Select("user_subscription_id")
-	if err := DB.Model(&UserSubscription{}).Where("coding_enabled = ? AND amount_used <> 0 AND id NOT IN (?)", true, posted).Pluck("id", &ids).Error; err != nil {
-		return err
-	}
-	for _, id := range ids {
-		err := DB.Transaction(func(tx *gorm.DB) error {
-			var sub UserSubscription
-			if err := lockForUpdate(tx).First(&sub, id).Error; err != nil {
-				return err
-			}
-			var count int64
-			if err := tx.Model(&CodingPlanUsageEvent{}).Where("user_subscription_id = ?", id).Count(&count).Error; err != nil || count != 0 {
-				return err
-			}
-			e := CodingPlanUsageEvent{UserSubscriptionId: id, OwnerUserId: sub.UserId, EventType: "opening_balance", EventKey: fmt.Sprintf("opening_balance:%d", id), TotalDelta: sub.AmountUsed}
-			if !sub.CodingEnabled || sub.AmountUsed == 0 {
-				return nil
-			}
-			return appendCodingEvent(tx, e)
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func ReconcileCodingPlanLedger(subID int) error {
 	report, err := BuildCodingPlanLedgerReport(subID)
 	if err != nil {

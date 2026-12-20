@@ -835,3 +835,12 @@ files	387
 blocks	1522
 added	19595
 deleted	6893
+
+# 2026-12-20 移除账本期初余额自动回填（新站无存量个人订阅需兼容）：删除
+# EnsureCodingPlanLedgerBackfill 及 model/main.go 迁移调用（APIDUO:coding-plan
+# 块内 -3 行）；无事件的非零用量不再被代写 opening_balance，差异由对账直接暴露。
+# 相对上一条 +0 files / +0 blocks / -3 added / +0 deleted。
+files	387
+blocks	1522
+added	19592
+deleted	6893

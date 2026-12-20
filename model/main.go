@@ -466,9 +466,6 @@ func migrateDB() error {
 	if err := EnsureCodingPlanSchema(); err != nil {
 		return fmt.Errorf("migrate coding plan schema: %w", err)
 	}
-	if err := EnsureCodingPlanLedgerBackfill(); err != nil {
-		return fmt.Errorf("backfill coding plan ledger: %w", err)
-	}
 	/* APIDUO:coding-plan:END */
 	/* APIDUO:growth:BEGIN */
 	// 增长运营只落两类表：每用户一行的聚合/分层结论，以及触达与批次两张业务表。

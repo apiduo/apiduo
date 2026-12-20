@@ -12,11 +12,8 @@ import (
 func TestCodingPlanLedgerLifecycle(t *testing.T) {
 	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
 		s.CodingTeamSeats = 2
-		s.AmountUsed = 7
 	})
 	sub := fx.sub
-	require.NoError(t, EnsureCodingPlanLedgerBackfill())
-	require.NoError(t, EnsureCodingPlanLedgerBackfill())
 	seat, err := CreateCodingPlanSeat(sub.UserId, sub.Id, CodingPlanSeatCreate{Name: "seat", Kind: "project"})
 	require.NoError(t, err)
 	token, _, err := CreateCodingPlanToken(sub.UserId, sub.Id, seat.Id, "key", 0, nil)
@@ -40,7 +37,7 @@ func TestCodingPlanLedgerLifecycle(t *testing.T) {
 		assert.Equal(t, r, view.ReservedQuota)
 		assert.Equal(t, r+s, view.OccupiedQuota)
 		require.NoError(t, DB.First(&sub, sub.Id).Error)
-		assert.Equal(t, 7+r+s, sub.AmountUsed)
+		assert.Equal(t, r+s, sub.AmountUsed)
 	}
 	_, err = PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
@@ -85,7 +82,7 @@ func TestCodingPlanLedgerLifecycle(t *testing.T) {
 			assert.Equal(t, token.Id, e.CodingTokenId)
 		}
 	}
-	assert.Equal(t, []string{"opening_balance", "reserve", "reserve_adjust", "reserve_adjust", "settle", "task_adjust", "task_refund", "reserve", "refund", "late_settle"}, kinds)
+	assert.Equal(t, []string{"reserve", "reserve_adjust", "reserve_adjust", "settle", "task_adjust", "task_refund", "reserve", "refund", "late_settle"}, kinds)
 }
 
 func TestCodingPlanEnforcedBudgetMatrix(t *testing.T) {
@@ -152,18 +149,11 @@ func TestCodingPlanEnforcedBudgetMatrix(t *testing.T) {
 	}
 }
 
-func TestCodingPlanLedgerOpeningBalanceAndCorrections(t *testing.T) {
-	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.AmountUsed = 55 })
+func TestCodingPlanLedgerCorrections(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingTeamSeats = 2
+	})
 	sub := fx.sub
-	require.NoError(t, DB.Model(&sub).Update("coding_team_seats", 2).Error)
-	for range 2 {
-		require.NoError(t, EnsureCodingPlanLedgerBackfill())
-	}
-	var rows []CodingPlanUsageEvent
-	require.NoError(t, DB.Order("id").Find(&rows).Error)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "opening_balance", rows[0].EventType)
-	assert.EqualValues(t, 55, rows[0].TotalDelta)
 	_, req := codingGateSeat(t, sub, "before", 0)
 	req.Amount = 10
 	_, err := PreConsumeCodingPlanSubscription(req)
@@ -176,7 +166,7 @@ func TestCodingPlanLedgerOpeningBalanceAndCorrections(t *testing.T) {
 	assert.Zero(t, usage.ReservedQuota)
 	assert.EqualValues(t, 13, usage.SettledQuota)
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
-	assert.EqualValues(t, 64, sub.AmountUsed)
+	assert.EqualValues(t, 9, sub.AmountUsed)
 	require.NoError(t, DB.Model(&usage).Update("settled_quota", 12).Error)
 	require.ErrorContains(t, ReconcileCodingPlanLedger(sub.Id), "balance mismatch")
 }
@@ -231,8 +221,7 @@ func TestCodingPlanUsageEventReplay(t *testing.T) {
 }
 
 func TestCodingPlanLedgerReport(t *testing.T) {
-	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.CodingTeamSeats = 2; s.AmountUsed = 7 }).sub
-	require.NoError(t, EnsureCodingPlanLedgerBackfill())
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.CodingTeamSeats = 2 }).sub
 	seat, req := codingGateSeat(t, sub, "ledger-report", 0)
 	_, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
@@ -240,12 +229,13 @@ func TestCodingPlanLedgerReport(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, r.Ok)
 	assert.Equal(t, []string{}, r.Issues)
-	require.Len(t, r.Seats, 2)
-	assert.Zero(t, r.Seats[0].SeatId)
-	assert.EqualValues(t, 7, r.EventTotal)
+	require.Len(t, r.Seats, 1)
+	assert.Equal(t, seat.Id, r.Seats[0].SeatId)
+	assert.True(t, r.Seats[0].Ok)
+	assert.Zero(t, r.EventTotal)
 	assert.EqualValues(t, 5, r.EventReserved)
-	assert.EqualValues(t, 12, r.EventBalance)
-	assert.EqualValues(t, 2, r.EventCount)
+	assert.EqualValues(t, 5, r.EventBalance)
+	assert.EqualValues(t, 1, r.EventCount)
 	assert.Positive(t, r.LastEventAt)
 	assert.EqualValues(t, 1, r.ReservedReservations)
 	assert.EqualValues(t, 5, r.ReservedReservationQuota)
@@ -255,10 +245,10 @@ func TestCodingPlanLedgerReport(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, r.Ok)
 	require.Len(t, r.Issues, 2)
-	require.Len(t, r.Seats, 3)
+	require.Len(t, r.Seats, 2)
+	assert.False(t, r.Seats[0].Ok)
 	assert.False(t, r.Seats[1].Ok)
-	assert.False(t, r.Seats[2].Ok)
-	assert.Empty(t, r.Seats[2].SeatName)
+	assert.Empty(t, r.Seats[1].SeatName)
 	_, err = BuildCodingPlanLedgerReport(sub.Id + 100)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }

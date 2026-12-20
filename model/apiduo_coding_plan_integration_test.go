@@ -705,6 +705,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			var loaded CodingPlanReservation
 			require.NoError(t, db.Where("request_id = ?", "migration-reservation-request").First(&loaded).Error)
 			assert.EqualValues(t, 10, loaded.ReservedQuota)
+			// 有余额却没有事件时迁移不再代写 opening_balance：差异必须对账可见。
 			require.NoError(t, db.Model(sub).Update("amount_used", 10).Error)
 			for range 2 {
 				require.NoError(t, migrateDB())
@@ -717,13 +718,15 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 21, pending[0].Quota)
 			var opening []CodingPlanUsageEvent
 			require.NoError(t, db.Where("user_subscription_id = ?", sub.Id).Find(&opening).Error)
-			require.Len(t, opening, 1)
-			assert.Equal(t, "opening_balance", opening[0].EventType)
-			assert.EqualValues(t, 10, opening[0].TotalDelta)
+			assert.Empty(t, opening, "迁移不得为无事件的非零用量自动补写期初余额")
+			require.ErrorContains(t, ReconcileCodingPlanLedger(sub.Id), "balance mismatch")
+			require.NoError(t, db.Model(sub).Update("amount_used", 0).Error)
 			require.NoError(t, ReconcileCodingPlanLedger(sub.Id))
 			for _, index := range []string{"idx_cpue_sub_time", "idx_cpue_seat_time", "idx_cpue_req_rev"} {
 				assert.True(t, db.Migrator().HasIndex(&CodingPlanUsageEvent{}, index))
 			}
+			opening = append(opening, CodingPlanUsageEvent{UserSubscriptionId: sub.Id, OwnerUserId: user.Id, EventType: "manual", EventKey: "manual-event-key", TotalDelta: 1})
+			require.NoError(t, db.Create(&opening[0]).Error)
 			opening[0].Id = 0
 			require.Error(t, db.Create(&opening[0]).Error)
 		})
