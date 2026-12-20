@@ -248,7 +248,7 @@ func TestCodingPlanAuditOutboxRecovery(t *testing.T) {
 func TestAdminCodingPlanLedgerReconcile(t *testing.T) {
 	admin, _ := setupAccessTokenAudit(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanReservation{}, &model.CodingPlanSeat{}))
+	require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanReservation{}, &model.CodingPlanSeat{}))
 	user := model.User{Username: "reader", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "reader"}
 	require.NoError(t, db.Create(&user).Error)
 	sub := createCodingTestSubscription(t, user.Id, 2)

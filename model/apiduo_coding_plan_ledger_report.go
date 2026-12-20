@@ -60,9 +60,9 @@ func BuildCodingPlanLedgerReport(subscriptionId int) (CodingPlanLedgerReport, er
 			return err
 		}
 		report.CodingEnabled, report.AmountTotal, report.AmountUsed = sub.CodingEnabled, sub.AmountTotal, sub.AmountUsed
-		var sums []struct {
-			CodingPlanLedgerSeatReport `gorm:"embedded"`
-			LastEventAt                int64
+		var sums, archived []CodingPlanLedgerBaseline
+		if err := tx.Where("user_subscription_id = ?", subscriptionId).Find(&archived).Error; err != nil {
+			return err
 		}
 		if err := tx.Model(&CodingPlanUsageEvent{}).Select(`seat_id, COUNT(*) AS event_count, MAX(posted_at) AS last_event_at,
 			SUM(reserved_delta) AS event_reserved, SUM(settled_delta) AS event_settled, SUM(total_delta) AS event_total`).
@@ -70,8 +70,19 @@ func BuildCodingPlanLedgerReport(subscriptionId int) (CodingPlanLedgerReport, er
 			return err
 		}
 		bySeat := make(map[int]CodingPlanLedgerSeatReport, len(sums))
-		for _, sum := range sums {
-			bySeat[sum.SeatId] = sum.CodingPlanLedgerSeatReport
+		for _, sum := range append(sums, archived...) {
+			report.SettledReservations += sum.SettledReservations
+			report.SettledReservationQuota += sum.SettledReservationQuota
+			if sum.EventCount == 0 {
+				continue
+			}
+			row := bySeat[sum.SeatId]
+			row.SeatId = sum.SeatId
+			row.EventCount += sum.EventCount
+			row.EventReserved += sum.EventReserved
+			row.EventSettled += sum.EventSettled
+			row.EventTotal += sum.EventTotal
+			bySeat[sum.SeatId] = row
 			report.EventCount += sum.EventCount
 			report.LastEventAt = max(report.LastEventAt, sum.LastEventAt)
 			report.EventReserved += sum.EventReserved
@@ -133,7 +144,8 @@ func BuildCodingPlanLedgerReport(subscriptionId int) (CodingPlanLedgerReport, er
 			if r.Status == CodingReservationStatusReserved {
 				report.ReservedReservations, report.ReservedReservationQuota = r.Requests, r.Quota
 			} else {
-				report.SettledReservations, report.SettledReservationQuota = r.Requests, r.Quota
+				report.SettledReservations += r.Requests
+				report.SettledReservationQuota += r.Quota
 			}
 		}
 		report.Ok = len(report.Issues) == 0

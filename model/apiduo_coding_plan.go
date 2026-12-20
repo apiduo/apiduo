@@ -233,11 +233,12 @@ type CodingPlanReservation struct {
 	Revision          int    `json:"revision" gorm:"not null;default:0"`
 	ModelName         string `json:"model_name" gorm:"type:varchar(128);default:''"`
 	SeatId            int    `json:"seat_id" gorm:"column:seat_id;default:0"`
-	Id                int    `json:"id" gorm:"primaryKey;index:idx_cpr_pending_id,priority:2"`
+	Id                int    `json:"id" gorm:"primaryKey;index:idx_cpr_pending_id,priority:2;index:idx_cpr_sub_time,priority:3"`
 	RequestId         string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
 	UserId            int    `json:"user_id" gorm:"index"`
 	// idx_cpr_sub_gen_status_reserved 支撑 Gate 候选探测、快检窗口成员查找与深查/重建按代际定位有效行。
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_status_sub,priority:2;index:idx_cpr_sub_status,priority:1;index:idx_cpr_sub_gen_status_reserved,priority:1"`
+	// 归档只处理时间已知的行。部分索引避免 PostgreSQL 对 Gate 的全代际探测选用归档索引。
+	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_status_sub,priority:2;index:idx_cpr_sub_status,priority:1;index:idx_cpr_sub_gen_status_reserved,priority:1;index:idx_cpr_sub_time,priority:1"`
 	TokenId            int    `json:"token_id" gorm:"default:0"`
 	Window5hReserved   int64  `json:"window_5h_reserved" gorm:"type:bigint;default:0"`
 	WindowWeekReserved int64  `json:"window_week_reserved" gorm:"type:bigint;default:0"`
@@ -246,7 +247,7 @@ type CodingPlanReservation struct {
 	ReservedQuota      int64  `json:"reserved_quota" gorm:"type:bigint;default:0"`
 	SettledQuota       int64  `json:"settled_quota" gorm:"type:bigint;default:0"`
 	Status             string `json:"status" gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_status_sub,priority:1;index:idx_cpr_sub_status,priority:2;index:idx_cpr_sub_gen_status_reserved,priority:3"`
-	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4"`
+	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4;index:idx_cpr_sub_time,priority:2,where:reserved_at > 0"`
 	SettledAt          int64  `json:"settled_at" gorm:"type:bigint;default:0"`
 	UpdatedAt          int64  `json:"updated_at" gorm:"type:bigint;default:0"`
 }
@@ -506,6 +507,12 @@ var codingPlanSQLiteTableColumns = []struct {
 	table   string
 	columns []codingPlanSQLiteColumn
 }{
+	{
+		table: "tasks",
+		columns: []codingPlanSQLiteColumn{
+			{"coding_request_id", "`coding_request_id` varchar(128)"},
+		},
+	},
 	{
 		table: "coding_plan_gate_checks",
 		columns: []codingPlanSQLiteColumn{

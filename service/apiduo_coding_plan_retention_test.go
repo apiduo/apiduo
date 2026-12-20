@@ -2,6 +2,8 @@ package service
 
 import (
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func seedCodingPlanGateCompensationFixtures(t *testing.T, resolvedAt []int64) {
@@ -28,12 +31,12 @@ func seedCodingPlanGateCompensationFixtures(t *testing.T, resolvedAt []int64) {
 func TestPruneCodingPlanGateCompensationsAdaptive(t *testing.T) {
 	setupCodingPlanFundingTest(t)
 	now := common.GetTimestamp()
-	old := now - 8*24*3600
+	old := now - codingPlanGateCompensationRetentionSeconds - 10
 	resolved := make([]int64, 0, 902)
 	for range 900 {
 		resolved = append(resolved, old)
 	}
-	resolved = append(resolved, now-3600, 0)
+	resolved = append(resolved, now-1800, 0)
 	seedCodingPlanGateCompensationFixtures(t, resolved)
 
 	pruneCodingPlanGateCompensations()
@@ -41,7 +44,7 @@ func TestPruneCodingPlanGateCompensationsAdaptive(t *testing.T) {
 	var remaining int64
 	require.NoError(t, model.DB.Model(&model.CodingPlanGateCompensation{}).Count(&remaining).Error)
 	assert.EqualValues(t, 2, remaining, "900 条过期已完成补偿应跨两批清空，新完成与未完成记录保留")
-	oldest, err := model.CodingPlanGateCompensationCleanupWatermark(7 * 24 * 3600)
+	oldest, err := model.CodingPlanGateCompensationCleanupWatermark(codingPlanGateCompensationRetentionSeconds)
 	require.NoError(t, err)
 	assert.Zero(t, oldest)
 }
@@ -69,7 +72,7 @@ func TestPruneCodingPlanGateCompensationsBoundedBatches(t *testing.T) {
 	now := common.GetTimestamp()
 	stamps := make([]int64, 0, 20)
 	for range 20 {
-		stamps = append(stamps, now-7*24*3600-6*3600)
+		stamps = append(stamps, now-codingPlanGateCompensationRetentionSeconds-6*3600)
 	}
 	seedCodingPlanGateCompensationFixtures(t, stamps)
 
@@ -97,7 +100,7 @@ func TestPruneCodingPlanGateCompensationsBudgetAndLag(t *testing.T) {
 		now := common.GetTimestamp()
 		stamps := make([]int64, 0, 10)
 		for range 10 {
-			stamps = append(stamps, now-7*24*3600-6*3600)
+			stamps = append(stamps, now-codingPlanGateCompensationRetentionSeconds-6*3600)
 		}
 		seedCodingPlanGateCompensationFixtures(t, stamps)
 		codingPlanGateCompensationPruneBatch, codingPlanGateCompensationPruneMaxBatch = 5, 8
@@ -133,7 +136,7 @@ func TestPruneCodingPlanGateCompensationsBudgetAndLag(t *testing.T) {
 	})
 }
 
-func TestCodingPlanMaintenancePrunesCompensationsEveryTick(t *testing.T) {
+func TestCodingPlanPrunesCompensationsIndependentlyOfMaintenance(t *testing.T) {
 	setupCodingPlanFundingTest(t)
 	initCodingPlanMaintenanceTestDB(t)
 	seedCodingPlanGateCompensationFixtures(t, []int64{common.GetTimestamp() - 8*24*3600})
@@ -142,5 +145,66 @@ func TestCodingPlanMaintenancePrunesCompensationsEveryTick(t *testing.T) {
 
 	var remaining int64
 	require.NoError(t, model.DB.Model(&model.CodingPlanGateCompensation{}).Count(&remaining).Error)
-	assert.Zero(t, remaining, "每轮维护都清理已完成补偿，不再等 120 轮")
+	assert.EqualValues(t, 1, remaining)
+	pruneCodingPlanGateCompensations()
+	require.NoError(t, model.DB.Model(&model.CodingPlanGateCompensation{}).Count(&remaining).Error)
+	assert.Zero(t, remaining)
+}
+
+func TestCodingPlanRetentionTickMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("missing test DSN")
+			}
+			_, sub := setupCodingPlanFundingTestBackend(t, dialect, dsn)
+			db := model.DB
+			old := common.GetTimestamp() - 8*86400
+			// A full protected page must not stop either worker.
+			require.NoError(t, db.Model(sub).UpdateColumn("coding_window_rev", 1).Error)
+			pages := 3
+			if os.Getenv("APIDUO_RETENTION_SCALE") == "1" {
+				pages = 18
+			}
+			for k := range pages {
+				gate := make([]model.CodingPlanGateCompensation, 2000)
+				pre := make([]model.SubscriptionPreConsumeRecord, 1000)
+				for i := range gate {
+					gate[i] = model.CodingPlanGateCompensation{EventKey: fmt.Sprint(2000*k + i), ResolvedAt: old, WindowRev: 1, UserSubscriptionId: sub.Id}
+					if k == 0 {
+						gate[i].WindowRev = 2
+					}
+				}
+				for i := range pre {
+					pre[i] = model.SubscriptionPreConsumeRecord{RequestId: fmt.Sprint(1000*k + i), Status: "consumed", UpdatedAt: old}
+					if k == 0 {
+						pre[i].Status = "pending"
+					}
+				}
+				require.NoError(t, db.CreateInBatches(&gate, 500).Error)
+				require.NoError(t, db.Session(&gorm.Session{SkipHooks: true}).Create(&pre).Error)
+			}
+			for _, tc := range []struct {
+				name  string
+				table any
+				batch int
+				run   func()
+			}{
+				{"gate", &model.CodingPlanGateCompensation{}, 2000, pruneCodingPlanGateCompensations},
+				{"pre", &model.SubscriptionPreConsumeRecord{}, 1000, pruneSubscriptionPreConsumeRecords},
+			} {
+				var left int64
+				start := time.Now()
+				tc.run()
+				elapsed := time.Since(start)
+				require.NoError(t, db.Model(tc.table).Count(&left).Error)
+				assert.EqualValues(t, (1+max(0, pages-16))*tc.batch, left)
+				t.Logf("TICK %s %s deleted=%d elapsed=%s", dialect, tc.name, pages*tc.batch-int(left), elapsed)
+				tc.run()
+				require.NoError(t, db.Model(tc.table).Count(&left).Error)
+				assert.EqualValues(t, tc.batch, left)
+			}
+		})
+	}
 }

@@ -1722,7 +1722,9 @@ func CleanupSubscriptionPreConsumeRecords(olderThanSeconds int64) (int64, error)
 		olderThanSeconds = 7 * 24 * 3600
 	}
 	cutoff := GetDBTimestamp() - olderThanSeconds
-	res := DB.Where("updated_at < ?", cutoff).Delete(&SubscriptionPreConsumeRecord{})
+	// APIDUO:coding-plan-retention:BEGIN
+	res, _ := preConsumeCleanup.prune(DB, &SubscriptionPreConsumeRecord{}, "updated_at", olderThanSeconds, SubscriptionPreConsumeBatch, cutoff)
+	// APIDUO:coding-plan-retention:END
 	return res.RowsAffected, res.Error
 }
 

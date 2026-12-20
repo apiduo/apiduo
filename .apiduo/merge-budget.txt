@@ -946,3 +946,14 @@ files	401
 blocks	1573
 added	20138
 deleted	7314
+
+# 2026-12-20 Coding Plan 必须项第四批（存储生命周期、账本基线与分批清理）：
+# - model/subscription.go 预扣清理改为有界批量（新成对标记块 +1，替换 1 行无界 DELETE）；
+# - model/task.go 既有 APIDUO:task-settle-retry 块内新增 tasks.coding_request_id 索引列（+1）；
+# - model/task_cas_test.go 既有标记块内补账本基线表迁移/清理（+1）。
+# 相对上一条 +0 files / +1 blocks / +5 added / +1 deleted；
+# 账本基线、归档与清理逻辑均在自有 apiduo_coding_plan_* 文件，未扩大其它合并面。
+files	401
+blocks	1574
+added	20143
+deleted	7315

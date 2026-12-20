@@ -63,7 +63,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
 			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
-			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
+			&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
 			&ApiduoInvitePurchaseClaim{},
@@ -107,7 +107,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
 		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
-		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
+		&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
 		&ApiduoInvitePurchaseClaim{},
@@ -582,6 +582,9 @@ func openCodingMigrationDB(t *testing.T, dialect string) {
 func assertGateMigration(t *testing.T) {
 	t.Helper()
 	m := DB.Migrator()
+	require.True(t, m.HasTable(&CodingPlanLedgerBaseline{}))
+	require.True(t, m.HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_time"))
+	require.True(t, m.HasIndex(&Task{}, "CodingRequestId"))
 	require.True(t, m.HasColumn(&CodingPlanGateCheck{}, "final_state"))
 	require.True(t, m.HasIndex(&UserSubscription{}, "idx_sub_coding_enabled_id"))
 	require.True(t, m.HasIndex(&UserSubscription{}, "idx_sub_coding_gate_recovery_id"))
@@ -613,7 +616,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
 				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
-				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
+				&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
 				assert.True(t, db.Migrator().HasTable(model), "迁移后缺少表 %T", model)

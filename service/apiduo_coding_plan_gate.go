@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -21,12 +22,12 @@ var (
 	codingPlanReservationRetryBatch   = 50
 	codingPlanRetentionTicks          = 120
 
-	codingPlanGateCompensationRetentionSeconds = int64(7 * 24 * 3600)
+	codingPlanGateCompensationRetentionSeconds = int64(model.CodingGateRetentionSeconds)
 	codingPlanGateCompensationPruneBatch       = 500
-	codingPlanGateCompensationPruneMaxBatch    = 4000
-	codingPlanGateCompensationPruneBatches     = 8
-	codingPlanGateCompensationPruneBudget      = 2 * time.Second
-	codingPlanGateCompensationPruneLagSeconds  = int64(24 * 3600)
+	codingPlanGateCompensationPruneMaxBatch    = 2000
+	codingPlanGateCompensationPruneBatches     = 16
+	codingPlanGateCompensationPruneBudget      = 4 * time.Second
+	codingPlanGateCompensationPruneLagSeconds  = int64(60)
 )
 
 func StartCodingPlanGateMaintenanceTask() {
@@ -34,6 +35,18 @@ func StartCodingPlanGateMaintenanceTask() {
 		return
 	}
 	codingPlanGateMaintenanceOnce.Do(func() {
+		gopool.Go(func() { runRetentionWorker(pruneCodingPlanGateCompensations) })
+		gopool.Go(func() { runRetentionWorker(pruneSubscriptionPreConsumeRecords) })
+		gopool.Go(func() {
+			var scan model.CodingPlanArchiveScan
+			runRetentionWorker(func() {
+				if n, err := scan.Run(context.Background(), 4*time.Second); err != nil {
+					common.SysLog(common.LogText("Coding Plan archive failed: %s", err.Error()))
+				} else if n > 0 && common.DebugEnabled {
+					common.SysLog(common.LogText("Coding Plan archived %d rows", n))
+				}
+			})
+		})
 		if _, err := model.EnsureCodingPlanGateRecoveryState(); err != nil {
 			common.SysError(common.LogText("Coding Plan gate initialization failed: %s", err.Error()))
 		}
@@ -63,7 +76,6 @@ func runCodingPlanMaintenance(ticks int) {
 		common.SysLog(common.LogText("Task settlement retry failed: %s", err.Error()))
 	}
 	maintainCodingPlanGateState(ticks)
-	pruneCodingPlanGateCompensations()
 	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {
 		if _, _, err := ReconcileCodingPlanLedgerBatch(codingPlanLedgerReconcileBatch); err != nil {
 			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
@@ -106,9 +118,35 @@ func maintainCodingPlanGateState(ticks int) {
 	}
 }
 
-// pruneCodingPlanGateCompensations 每轮维护清理已完成补偿，吞吐随写入量与积压自动调节：
-// 起始批量 500，前一批取满说明还有积压就翻倍（上限 4000）；最旧可清理记录滞留超过保留期
-// 1 天时首轮直接按上限追赶。每轮最多 8 批且总耗时不超过 2 秒，避免拖住后续维护任务。
+// Each worker runs serially, independent of recovery and settlement retries.
+func runRetentionWorker(run func()) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		run()
+	}
+}
+
+func pruneSubscriptionPreConsumeRecords() {
+	start := time.Now()
+	var total int64
+	for range 16 {
+		n, full, err := model.PruneSubscriptionPreConsumeBatch()
+		if err != nil {
+			common.SysLog(common.LogText("Subscription pre-consume cleanup failed: %s", err.Error()))
+			return
+		}
+		total += n
+		if !full {
+			return
+		}
+		if time.Since(start) >= 4*time.Second {
+			break
+		}
+	}
+	common.SysLog(common.LogText("Subscription pre-consume cleanup backlog: deleted=%d duration=%s", total, time.Since(start)))
+}
+
 func pruneCodingPlanGateCompensations() {
 	deadline := time.Now().Add(codingPlanGateCompensationPruneBudget)
 	batch := codingPlanGateCompensationPruneBatch
@@ -117,18 +155,27 @@ func pruneCodingPlanGateCompensations() {
 		common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
 		return
 	}
-	if oldest > 0 && common.GetTimestamp()-oldest > codingPlanGateCompensationRetentionSeconds+codingPlanGateCompensationPruneLagSeconds {
+	if oldest == 0 {
+		return
+	}
+	lag := common.GetTimestamp() - oldest - codingPlanGateCompensationRetentionSeconds
+	if lag > codingPlanGateCompensationPruneLagSeconds {
 		batch = codingPlanGateCompensationPruneMaxBatch
 	}
+	var total int64
 	for range codingPlanGateCompensationPruneBatches {
-		deleted, err := model.PruneCodingPlanGateCompensations(codingPlanGateCompensationRetentionSeconds, batch)
+		deleted, full, err := model.PruneCodingPlanGateBatch(codingPlanGateCompensationRetentionSeconds, batch)
 		if err != nil {
 			common.SysLog(common.LogText("Coding Plan gate compensation cleanup failed: %s", err.Error()))
 			return
 		}
-		if deleted < int64(batch) || !time.Now().Before(deadline) {
-			return
+		total += deleted
+		if !full || !time.Now().Before(deadline) {
+			break
 		}
 		batch = min(batch*2, codingPlanGateCompensationPruneMaxBatch)
+	}
+	if lag > codingPlanGateCompensationPruneLagSeconds {
+		common.SysLog(common.LogText("Coding Plan gate compensation cleanup backlog: oldest=%d lag=%ds deleted=%d", oldest, lag, total))
 	}
 }

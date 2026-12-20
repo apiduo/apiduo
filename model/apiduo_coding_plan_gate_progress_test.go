@@ -592,7 +592,12 @@ func seedReleasedGate(t *testing.T) {
 		SettledAt          int64  `gorm:"type:bigint;default:0"`
 		UpdatedAt          int64  `gorm:"type:bigint;default:0"`
 	}
-	require.NoError(t, DB.AutoMigrate(&CodingPlanGateCheck{}, &CodingPlanGateCompensation{}, &CodingPlanReservation{}))
+	type Task struct {
+		ID          int64           `gorm:"primaryKey"`
+		PrivateData TaskPrivateData `gorm:"type:json"`
+	}
+	require.NoError(t, DB.AutoMigrate(&CodingPlanGateCheck{}, &CodingPlanGateCompensation{}, &CodingPlanReservation{}, &Task{}))
+	require.NoError(t, DB.Create(&Task{PrivateData: TaskPrivateData{SubscriptionId: 1, Execution: &TaskExecutionSnapshot{RequestID: "v2-live"}}}).Error)
 	require.NoError(t, DB.Create(&CodingPlanGateCheck{UserSubscriptionId: 1, RoundStartedAt: 100, Phase: "final", RowsChecked: 15, LastCompletedAt: 80}).Error)
 	require.NoError(t, DB.Create(&CodingPlanGateCompensation{UserSubscriptionId: 1, EventKey: "v2", Kind: "set_window", TargetQuota: 29}).Error)
 	require.NoError(t, DB.Create(&CodingPlanReservation{UserSubscriptionId: 1, RequestId: "v2-live", ReservedAt: common.GetTimestamp(), ReservedQuota: 29}).Error)
@@ -604,9 +609,23 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 			openCodingMigrationDB(t, dialect)
 			seedReleasedGate(t)
 			require.NoError(t, ensureUserQuotaColumns(DB, common.MainDatabaseType()))
-			for range 2 {
+			for pass := range 2 {
 				require.NoError(t, migrateDB())
 				assertGateMigration(t)
+				indexed, err := indexCodingTaskRequests(DB)
+				require.NoError(t, err)
+				assert.Equal(t, 1-pass, indexed)
+				var task Task
+				require.NoError(t, DB.Where("coding_request_id = ?", "v2-live").First(&task).Error)
+				require.Equal(t, "v2-live", taskCodingPlanRequestID(&task))
+				baseline := CodingPlanLedgerBaseline{UserSubscriptionId: 99, SeatId: 0, EventCount: 2, EventSettled: 29}
+				if pass == 0 {
+					require.NoError(t, DB.Create(&baseline).Error)
+				}
+				require.Error(t, DB.Create(&baseline).Error)
+				var saved CodingPlanLedgerBaseline
+				require.NoError(t, DB.Where("user_subscription_id = ? AND seat_id = ?", 99, 0).First(&saved).Error)
+				assert.Equal(t, baseline, saved)
 				check := gateCheckProgress(t, 1)
 				assert.Equal(t, "final", check.Phase)
 				assert.Empty(t, check.FinalState)
