@@ -2015,3 +2015,52 @@ func TestCodingPlanGateLocalLossAndAdminRecovery(t *testing.T) {
 	require.NoError(t, common.UnmarshalJsonStr(outbox[0].Payload, &entry))
 	assert.Equal(t, "coding_plan.gate_rebuild", entry.Action)
 }
+
+func TestCodingPlanGateCandidatesDiscovery(t *testing.T) {
+	ctx := t.Context()
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingWindowShortSeconds, s.CodingWindowLongSeconds = 60, 600
+	})
+	active := fx.sub
+	create := func(mut func(*UserSubscription)) UserSubscription {
+		s := active
+		s.Id = 0
+		mut(&s)
+		require.NoError(t, DB.Create(&s).Error)
+		return s
+	}
+	now := GetDBTimestamp()
+	row := func(sub UserSubscription, req, status string, generation int, reservedAt, quota int64) {
+		r := CodingPlanReservation{RequestId: req, UserId: sub.UserId, UserSubscriptionId: sub.Id, Status: status,
+			WindowGeneration: generation, ReservedAt: reservedAt, ReservedQuota: quota, SettledQuota: quota, UpdatedAt: now}
+		require.NoError(t, DB.Create(&r).Error)
+	}
+	// 有效窗内（长窗在窗、已滚出 60 秒短窗）的当前代际已结算行：候选。
+	row(active, "cand-active", CodingReservationStatusSettled, 0, now-120, 5)
+	// 旧代际已结算行不构成候选（重置后由补偿/重建处理范围之外的旧行）。
+	oldGeneration := create(func(s *UserSubscription) { s.CodingWindowGeneration = 1 })
+	row(oldGeneration, "cand-old-generation", CodingReservationStatusSettled, 0, now-30, 5)
+	// 在途 reserved 行不论代际与时间都让订阅成为候选。
+	reserved := create(func(*UserSubscription) {})
+	row(reserved, "cand-reserved", CodingReservationStatusReserved, 0, 1, 5)
+	// 超出长窗（含候选粗筛额外 1 小时余量）的已结算行不是候选。
+	expired := create(func(*UserSubscription) {})
+	row(expired, "cand-expired", CodingReservationStatusSettled, 0, now-4300, 5)
+	// 恢复中的订阅由恢复队列独占，不进入周期校验候选。
+	recovering := create(func(s *UserSubscription) { s.CodingGateRecovery = true })
+	row(recovering, "cand-recovering", CodingReservationStatusSettled, 0, now-10, 5)
+	// 非法窗口组合回落默认 5h/7d：一小时前的行仍是候选。
+	fallback := create(func(s *UserSubscription) { s.CodingWindowShortSeconds, s.CodingWindowLongSeconds = 600, 600 })
+	row(fallback, "cand-fallback", CodingReservationStatusSettled, 0, now-3600, 5)
+
+	ids, err := codingGateCandidates(ctx, 0, 200)
+	require.NoError(t, err)
+	assert.Equal(t, []int{active.Id, reserved.Id, fallback.Id}, ids)
+
+	first, err := codingGateCandidates(ctx, 0, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []int{active.Id, reserved.Id}, first)
+	next, err := codingGateCandidates(ctx, int64(first[len(first)-1]), 2)
+	require.NoError(t, err)
+	assert.Equal(t, []int{fallback.Id}, next)
+}

@@ -225,16 +225,17 @@ type CodingPlanToken struct {
 // 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
 // 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
 type CodingPlanReservation struct {
-	SettlementPending  bool   `json:"-" gorm:"column:settlement_pending;not null;default:false;index:idx_cpr_pending_id,priority:1"`
-	SettlementDelta    int64  `json:"-" gorm:"column:settlement_delta;type:bigint;not null;default:0"`
-	WindowGeneration   int    `json:"window_generation" gorm:"type:int;not null;default:0"`
-	Revision           int    `json:"revision" gorm:"not null;default:0"`
-	ModelName          string `json:"model_name" gorm:"type:varchar(128);default:''"`
-	SeatId             int    `json:"seat_id" gorm:"column:seat_id;default:0"`
-	Id                 int    `json:"id" gorm:"primaryKey;index:idx_cpr_pending_id,priority:2"`
-	RequestId          string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
-	UserId             int    `json:"user_id" gorm:"index"`
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_sub_status,priority:1"`
+	SettlementPending bool   `json:"-" gorm:"column:settlement_pending;not null;default:false;index:idx_cpr_pending_id,priority:1"`
+	SettlementDelta   int64  `json:"-" gorm:"column:settlement_delta;type:bigint;not null;default:0"`
+	WindowGeneration  int    `json:"window_generation" gorm:"type:int;not null;default:0;index:idx_cpr_sub_gen_status_reserved,priority:2"`
+	Revision          int    `json:"revision" gorm:"not null;default:0"`
+	ModelName         string `json:"model_name" gorm:"type:varchar(128);default:''"`
+	SeatId            int    `json:"seat_id" gorm:"column:seat_id;default:0"`
+	Id                int    `json:"id" gorm:"primaryKey;index:idx_cpr_pending_id,priority:2"`
+	RequestId         string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
+	UserId            int    `json:"user_id" gorm:"index"`
+	// idx_cpr_sub_gen_status_reserved 支撑 Gate 候选探测、快检窗口成员查找与深查/重建按代际定位有效行。
+	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_sub_status,priority:1;index:idx_cpr_sub_gen_status_reserved,priority:1"`
 	TokenId            int    `json:"token_id" gorm:"default:0"`
 	Window5hReserved   int64  `json:"window_5h_reserved" gorm:"type:bigint;default:0"`
 	WindowWeekReserved int64  `json:"window_week_reserved" gorm:"type:bigint;default:0"`
@@ -242,8 +243,8 @@ type CodingPlanReservation struct {
 	WindowWeekBucket   string `json:"window_week_bucket" gorm:"type:varchar(32);default:''"`
 	ReservedQuota      int64  `json:"reserved_quota" gorm:"type:bigint;default:0"`
 	SettledQuota       int64  `json:"settled_quota" gorm:"type:bigint;default:0"`
-	Status             string `json:"status" gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_sub_status,priority:2"`
-	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0"`
+	Status             string `json:"status" gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_sub_status,priority:2;index:idx_cpr_sub_gen_status_reserved,priority:3"`
+	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4"`
 	SettledAt          int64  `json:"settled_at" gorm:"type:bigint;default:0"`
 	UpdatedAt          int64  `json:"updated_at" gorm:"type:bigint;default:0"`
 }

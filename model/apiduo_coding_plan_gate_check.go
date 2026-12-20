@@ -17,7 +17,7 @@ const codingGatePipelineLimit = 3000
 
 var (
 	codingGateVerifyBatchRows    = 500
-	codingGateVerifyTickRows     = 5000
+	codingGateVerifyTickRows     = 100000
 	codingGateVerifyTickDuration = 2 * time.Second
 )
 

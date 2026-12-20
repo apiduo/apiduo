@@ -616,6 +616,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "settlement_pending"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "settlement_delta"))
 			assert.True(t, db.Migrator().HasIndex(&CodingPlanReservation{}, "idx_cpr_pending_id"))
+			assert.True(t, db.Migrator().HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_gen_status_reserved"))
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanSeat{}, "concurrency_limit"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_window_generation"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_total"))
