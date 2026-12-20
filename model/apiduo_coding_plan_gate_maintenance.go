@@ -185,11 +185,18 @@ func rebuildCodingPlanGateState(sid int, recoveryOnly bool) (bool, error) {
 	if recoveryOnly && !g.sub.CodingGateRecovery {
 		return false, nil
 	}
+	var epoch string
+	if g.sub.CodingGateRecovery {
+		epoch, err = common.RDB.Get(context.Background(), codingPlanGateReadyKey()).Result()
+		if err != nil {
+			return false, err
+		}
+	}
 	if err := g.rebuildLocked(owner); err != nil {
 		return false, err
 	}
 	if g.sub.CodingGateRecovery {
-		return finishCodingPlanGateRecovery(sid, owner)
+		return finishCodingPlanGateRecovery(sid, owner, epoch)
 	}
 	return true, nil
 }
@@ -349,6 +356,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		}
 	}
 	var used [2]int64
+	var latestCenter int64
 	for w, ms := range g.durations {
 		scores := make([]*redis.Z, 0, bucketSize)
 		quotas := make([]any, 0, 2*bucketSize)
@@ -379,6 +387,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 			if amount > math.MaxInt64-used[w] {
 				return errors.New("Coding Plan window quota overflow")
 			}
+			latestCenter = max(latestCenter, center)
 			used[w] += amount
 			scores = append(scores, &redis.Z{Member: bucket, Score: float64(center)})
 			quotas = append(quotas, bucket, strconv.FormatInt(amount, 10)+suffix)
@@ -457,6 +466,7 @@ func (g *codingGateSnapshot) rebuildLocked(owner string) error {
 		}
 		pipe.Unlink(ctx, keys[6:]...)
 		pipe.Set(ctx, hold+":generation", snapshot.CodingWindowGeneration, 0)
+		pipe.Set(ctx, codingGateAppliedKey(sid), strconv.FormatInt(latest.CodingWindowRev, 10)+":"+strconv.FormatInt(latestCenter, 10), 0)
 		pipe.Set(ctx, codingPlanWindowFloorKey(sid), latest.CodingWindowRev, codingWindowTTL(g.durations[1]))
 		legacy := codingLegacyWindowKeys(sid)
 		for _, key := range leaseKeys {

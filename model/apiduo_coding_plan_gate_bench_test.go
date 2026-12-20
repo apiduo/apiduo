@@ -643,7 +643,9 @@ func runCodingGateResidueScenario(t *testing.T, sub UserSubscription, n int) {
 	require.NoError(t, DB.Exec("DELETE FROM coding_it_subscription_pre_consume_records").Error)
 	require.NoError(t, client.FlushDB(ctx).Err())
 	require.NoError(t, client.Set(ctx, codingPlanGateReadyKey(), "1", 0).Err())
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
 	require.NoError(t, client.Set(ctx, codingPlanGateHoldKey(sub.Id)+":generation", sub.CodingWindowGeneration, 0).Err())
+	require.NoError(t, client.Set(ctx, codingGateAppliedKey(sub.Id), fmt.Sprintf("%d:0", sub.CodingWindowRev), 0).Err())
 	codingGateCursor.Store(0)
 	codingGateFastCursor.Store(0)
 

@@ -15,6 +15,7 @@ import (
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // useCodingAdmissionMiniRedis 把测试用 Redis 设为全局 Redis。
@@ -24,6 +25,9 @@ import (
 func useCodingAdmissionMiniRedis(t *testing.T) *miniredis.Miniredis {
 	t.Helper()
 	previousEnabled, previousRDB := common.RedisEnabled, common.RDB
+	db := DB
+	require.NoError(t, db.Save(&CodingPlanGateEpoch{Id: 1, Epoch: "1"}).Error)
+	t.Cleanup(func() { assert.NoError(t, db.Delete(&CodingPlanGateEpoch{}, 1).Error) })
 	if addr := strings.TrimSpace(os.Getenv("TEST_REDIS_ADDR")); addr != "" {
 		options := &redis.Options{Addr: addr}
 		if db := strings.TrimSpace(os.Getenv("TEST_REDIS_DB")); db != "" {
@@ -450,14 +454,23 @@ func bucketForRequest(t *testing.T, id string) string {
 	return strconv.FormatInt(codingWindowBucket(r.ReservedAt), 10)
 }
 
+// 裸脚本测试传入自定义限额，但仍需使用当前代际和版本。
+func reserveTestWindowCredit(db *gorm.DB, sub *UserSubscription, member string, amount, at int64, existing bool) (bool, error) {
+	current := *sub
+	if err := db.Select("coding_window_generation", "coding_window_rev").Limit(1).Find(&current).Error; err != nil {
+		return false, err
+	}
+	return reserveCodingWindowCredit(db, &current, member, amount, at, existing)
+}
+
 func reserveCodingPlanWindows(sid int, id string, amount, shortLimit, longLimit, short, long int64) error {
 	sub := UserSubscription{Id: sid, CodingWindowShortSeconds: short, CodingWindowLongSeconds: long, CodingWindow5hQuota: shortLimit, CodingWindowWeekQuota: longLimit}
-	_, err := reserveCodingWindowCredit(DB, &sub, codingGateMember(id), amount, common.GetTimestamp(), false)
+	_, err := reserveTestWindowCredit(DB, &sub, codingGateMember(id), amount, common.GetTimestamp(), false)
 	return err
 }
 
 func adjustCodingPlanWindowsChecked(sub *UserSubscription, r *CodingPlanReservation, amount int64) error {
-	_, err := reserveCodingWindowCredit(DB, sub, codingGateMember("adjust-"+r.RequestId), amount, r.ReservedAt, true)
+	_, err := reserveTestWindowCredit(DB, sub, codingGateMember("adjust-"+r.RequestId), amount, r.ReservedAt, true)
 	return err
 }
 
@@ -468,7 +481,7 @@ func TestPreConsumeCodingPlanDuplicateRequestRestoresWindowTTL(t *testing.T) {
 	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "live", 5))
 	require.NoError(t, err)
 	for i := range 2 {
-		added, err := reserveCodingWindowCredit(DB, &sub, codingGateMember("dup"), 10, GetDBTimestamp(), false)
+		added, err := reserveTestWindowCredit(DB, &sub, codingGateMember("dup"), 10, GetDBTimestamp(), false)
 		require.NoError(t, err)
 		assert.Equal(t, i == 0, added)
 		for _, key := range keys[:8] {
@@ -503,7 +516,7 @@ func TestCodingPlanGateWindowCounterLifetime(t *testing.T) {
 	for _, adjust := range []bool{false, true} {
 		for i, limits := range [][2]int64{{10, 20}, {20, 10}} {
 			sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = limits[0], limits[1]
-			_, err := reserveCodingWindowCredit(DB, &sub, codingGateMember("rejected"), 2, GetDBTimestamp(), adjust)
+			_, err := reserveTestWindowCredit(DB, &sub, codingGateMember("rejected"), 2, GetDBTimestamp(), adjust)
 			assertCodingGateError(t, err, []string{codingplan.Code5hWindowExhausted, codingplan.CodeWeekWindowExhausted}[i], 429)
 			for w := range 2 {
 				assert.Equal(t, "9", client.Get(ctx, keys[4+w]).Val())

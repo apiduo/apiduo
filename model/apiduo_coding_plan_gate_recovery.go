@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/go-redis/redis/v8"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const codingGateBootstrapKey = "coding:v4:gate:bootstrap"
@@ -34,7 +34,7 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate boo
 redis.call('SET', KEYS[2], 'v4')
 redis.call('SET', KEYS[4], 'v4')
 redis.call('SET', KEYS[6], 'v4')
-return redis.call('DEL', KEYS[3], KEYS[5], KEYS[7])
+return redis.call('DEL', KEYS[3], KEYS[5], KEYS[7], KEYS[8])
 `)
 
 var (
@@ -45,31 +45,46 @@ var (
 // 锁过期或标记期间 Redis 再次丢失时，旧持有者不能发布 ready。
 var codingGatePublishReadyScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
-return redis.call('SET', KEYS[2], '1')
+return redis.call('SET', KEYS[2], ARGV[1])
 `)
 
 // 全库丢失时，已退款或已重置至空的订阅没有活跃行，仍需挡住迟到的旧快照。
 var codingGateRestoreFenceScript = redis.NewScript(`
 if redis.call('GET',KEYS[1])~=ARGV[1] then return redis.error_reply('gate bootstrap lock lost') end
-for i=2,#KEYS,2 do
-  local j=(i-2)/2*3+2
-  local current=tonumber(redis.call('GET',KEYS[i]) or '0')
-  if current<=tonumber(ARGV[j]) then
-    redis.call('SET',KEYS[i],ARGV[j])
-    redis.call('SET',KEYS[i+1],ARGV[j+1],'PX',ARGV[j+2])
-  end
-end
-return 'OK'
+redis.call('SET',KEYS[2],ARGV[2])
+redis.call('SET',KEYS[3],ARGV[3],'PX',ARGV[4])
+redis.call('SET',KEYS[4],ARGV[3]..':0')
+return redis.call('UNLINK',unpack(KEYS,5))
 `)
+
+// 主库只有 id=1，一轮 bootstrap 一个随机 epoch，旧快照无法预知下一轮的 ready。
+type CodingPlanGateEpoch struct {
+	Id    int    `gorm:"primaryKey;autoIncrement:false"`
+	Epoch string `gorm:"size:32;not null"`
+}
+
+func codingGateEpochMatchesTx(tx *gorm.DB) (bool, error) {
+	ready, err := common.RDB.Get(tx.Statement.Context, codingPlanGateReadyKey()).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var epoch CodingPlanGateEpoch
+	err = tx.Where("id = ?", 1).Limit(1).Find(&epoch).Error
+	return epoch.Epoch != "" && epoch.Epoch == ready, err
+}
 
 // EnsureCodingPlanGateRecoveryState 先持久化受影响的订阅，再开放无状态订阅。
 func EnsureCodingPlanGateRecoveryState() (int, error) {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return 0, err
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	ready := codingPlanGateReadyKey()
-	if n, err := common.RDB.Exists(ctx, ready).Result(); err != nil || n != 0 {
+	if matched, err := codingGateEpochMatchesTx(DB.WithContext(ctx)); err != nil || matched {
 		return 0, err
 	}
 	owner := common.GetUUID()
@@ -78,72 +93,99 @@ func EnsureCodingPlanGateRecoveryState() (int, error) {
 		return 0, err
 	}
 	defer func() {
-		if err := codingGateUnholdScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey}, owner).Err(); err != nil {
+		if err := codingGateUnholdScript.Run(context.Background(), common.RDB, []string{codingGateBootstrapKey}, owner).Err(); err != nil {
 			common.SysLog(common.LogText("Coding Plan gate bootstrap unlock failed: %s", err.Error()))
 		}
 	}()
-	if n, err := common.RDB.Exists(ctx, ready).Result(); err != nil || n != 0 {
+	if matched, err := codingGateEpochMatchesTx(DB.WithContext(ctx)); err != nil || matched {
 		return 0, err
 	}
-	if err := codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready", "coding:v2:gate:bootstrap", "coding:v2:gate:ready", "coding:v3:gate:bootstrap", "coding:v3:gate:ready"}, owner).Err(); err != nil {
+	// 先持有 epoch 行再核对 Redis owner。失锁的旧节点不得覆盖后继者的 epoch。
+	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&CodingPlanGateEpoch{Id: 1, Epoch: owner}).Error; err != nil {
+			return err
+		}
+		return codingGateFenceLegacyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, "coding:v1:gate:bootstrap", "coding:v1:gate:ready", "coding:v2:gate:bootstrap", "coding:v2:gate:ready", "coding:v3:gate:bootstrap", "coding:v3:gate:ready", ready}, owner).Err()
+	})
+	if err != nil {
 		return 0, err
 	}
 	now, err := common.RDB.Time(ctx).Result()
 	if err != nil {
 		return 0, err
 	}
-	var ids []int
-	err = DB.Transaction(func(tx *gorm.DB) error {
-		if err := codingGateActiveSubscriptions(tx, now.Unix()).Where("s.coding_enabled = ?", true).
-			Pluck("r.user_subscription_id", &ids).Error; err != nil {
-			return err
-		}
-		for batch := range slices.Chunk(ids, 500) {
-			if err := tx.Model(&UserSubscription{}).Where("id IN ?", batch).
-				UpdateColumn("coding_gate_recovery", true).Error; err != nil {
+
+	// ready 已撤销。每页的首次读锁住所有启用订阅（含 rev=0），等待已通过 Lua 的事务提交。
+	const pageSize = 500
+	marked, after := 0, 0
+	for {
+		var page []UserSubscription
+		var ids []int
+		err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := lockForUpdate(tx).Select("id", "coding_window_generation", "coding_window_rev", "coding_window_short_seconds", "coding_window_long_seconds", "coding_gate_recovery").
+				Where("id > ? AND coding_enabled = ?", after, true).Order("id").Limit(pageSize).Find(&page).Error; err != nil || len(page) == 0 {
 				return err
 			}
+			batch := make([]int, len(page))
+			for i, sub := range page {
+				batch[i] = sub.Id
+			}
+			var active, pending []int
+			if err := codingGateActiveSubscriptions(tx, now.Unix()).Where("s.id IN ?", batch).Pluck("r.user_subscription_id", &active).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&CodingPlanGateCompensation{}).Where("user_subscription_id IN ? AND resolved_at = 0 AND kind IN ?", batch, []string{gateSyncWindow, gateReleaseAll}).
+				Distinct("user_subscription_id").Pluck("user_subscription_id", &pending).Error; err != nil {
+				return err
+			}
+			busy := make(map[int]bool, len(active)+len(pending))
+			for _, sid := range append(active, pending...) {
+				busy[sid] = true
+			}
+			pipe := common.RDB.Pipeline()
+			defer pipe.Close()
+			for _, sub := range page {
+				sid := sub.Id
+				if busy[sid] || sub.CodingGateRecovery {
+					ids = append(ids, sid)
+					continue
+				}
+				if sub.CodingWindowRev == 0 && sub.CodingWindowGeneration == 0 {
+					continue
+				}
+				_, long := sub.CodingWindowSeconds()
+				hold := codingPlanGateHoldKey(sid)
+				keys := []string{codingGateBootstrapKey, hold + ":generation", codingPlanWindowFloorKey(sid), codingGateAppliedKey(sid), codingPlanConcurrencyKey(sid)}
+				keys = append(keys, codingPlanWindowAllKeys(sid)...)
+				keys = append(keys, codingLegacyWindowKeys(sid)...)
+				codingGateRestoreFenceScript.Eval(ctx, pipe, keys, owner, sub.CodingWindowGeneration, sub.CodingWindowRev, codingWindowTTL(long*1000).Milliseconds())
+			}
+			if pipe.Len() > 0 {
+				if _, err := pipe.Exec(ctx); err != nil {
+					return err
+				}
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			return tx.Model(&UserSubscription{}).Where("id IN ?", ids).UpdateColumn("coding_gate_recovery", true).Error
+		})
+		if err != nil {
+			return marked, err
 		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	for after := 0; ; {
-		var idle []UserSubscription
-		if err := DB.Select("id", "coding_window_generation", "coding_window_rev", "coding_window_short_seconds", "coding_window_long_seconds").
-			Where("id > ? AND coding_enabled = ? AND coding_gate_recovery = ? AND (coding_window_generation > 0 OR coding_window_rev > 0)", after, true, false).
-			Order("id").Limit(500).Find(&idle).Error; err != nil {
-			return 0, err
-		}
-		if len(idle) == 0 {
+		marked += len(ids)
+		if len(page) < pageSize {
 			break
 		}
-		pipe := common.RDB.Pipeline()
-		keys, args := []string{codingGateBootstrapKey}, []any{owner}
-		for _, sub := range idle {
-			_, long := sub.CodingWindowSeconds()
-			keys = append(keys, codingPlanGateHoldKey(sub.Id)+":generation", codingPlanWindowFloorKey(sub.Id))
-			args = append(args, sub.CodingWindowGeneration, sub.CodingWindowRev, codingWindowTTL(long*1000).Milliseconds())
-			pipe.Unlink(ctx, codingLegacyWindowKeys(sub.Id)...)
-			after = sub.Id
-		}
-		_, err := pipe.Exec(ctx)
-		_ = pipe.Close()
-		if err != nil {
-			return 0, err
-		}
-		if err := codingGateRestoreFenceScript.Run(ctx, common.RDB, keys, args...).Err(); err != nil {
-			return 0, err
-		}
+		after = page[len(page)-1].Id
 	}
-	common.SysLog(common.LogText("Coding Plan gate recovery marked %d subscriptions", len(ids)))
+	common.SysLog(common.LogText("Coding Plan gate recovery marked %d subscriptions", marked))
 	err = codingGatePublishReadyScript.Run(ctx, common.RDB, []string{codingGateBootstrapKey, ready}, owner).Err()
-	return len(ids), err
+	return marked, err
 }
 
-// 在更新持有行锁期间复核 hold。若 Redis 再次丢失，回滚清标，避免覆盖新一轮标记。
-func finishCodingPlanGateRecovery(sid int, owner string) (bool, error) {
+// 持有行锁时复核 hold 和重建开始时的 epoch，旧快照即使还带着同一把锁也不能清掉新标记。
+func finishCodingPlanGateRecovery(sid int, owner, epoch string) (bool, error) {
 	var cleared bool
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		q := tx.Model(&UserSubscription{}).Where("id = ? AND coding_gate_recovery = ?", sid, true).
@@ -151,11 +193,18 @@ func finishCodingPlanGateRecovery(sid int, owner string) (bool, error) {
 		if q.Error != nil || q.RowsAffected == 0 {
 			return q.Error
 		}
-		current, err := common.RDB.Get(context.Background(), codingPlanGateHoldKey(sid)).Result()
+		var published CodingPlanGateEpoch
+		if err := tx.First(&published, 1).Error; err != nil {
+			return err
+		}
+		if published.Epoch != epoch {
+			return errCodingGateRebuilding
+		}
+		current, err := common.RDB.MGet(context.Background(), codingPlanGateHoldKey(sid), codingPlanGateReadyKey()).Result()
 		if err != nil {
 			return err
 		}
-		if current != owner {
+		if current[0] != owner || current[1] != epoch {
 			return errors.New("Coding Plan gate hold expired")
 		}
 		cleared = true

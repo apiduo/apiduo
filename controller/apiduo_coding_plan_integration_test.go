@@ -476,8 +476,10 @@ func TestExecuteTaskSubmissionCodingPlanSeatBudget(t *testing.T) {
 			useCodingPlanIntegrationRedis(t)
 			require.NoError(t, db.Create(&model.User{Id: 1, Username: "task-budget", Quota: 1000, Status: common.UserStatusEnabled}).Error)
 			require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "test-provider"}).Error)
-			tables := []any{&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanReservation{}, &model.SubscriptionPreConsumeRecord{}, &model.CodingPlanGateCompensation{}}
+			tables := []any{&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanReservation{}, &model.SubscriptionPreConsumeRecord{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}}
 			require.NoError(t, db.AutoMigrate(tables...))
+			_, err := model.EnsureCodingPlanGateRecoveryState()
+			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(tables...)) })
 			sub := model.UserSubscription{UserId: 1, AmountTotal: 100, Status: "active", EndTime: common.GetTimestamp() + 3600, CodingEnabled: true, CodingTeamSeats: 1, CodingWindow5hQuota: 100, CodingWindowWeekQuota: 100, CodingConcurrencyLimit: 2}
 			require.NoError(t, db.Create(&sub).Error)

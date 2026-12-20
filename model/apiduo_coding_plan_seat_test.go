@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -205,7 +206,7 @@ func TestCodingPlanSeatLogAttribution(t *testing.T) {
 	replay, err := PreConsumeCodingPlanSubscription(req)
 	require.NoError(t, err)
 	assert.Equal(t, seat.Id, replay.CodingSeatId)
-	duplicate, ok, err := preConsumeCodingPlanSubscriptionTx(req, GetDBTimestamp())
+	duplicate, ok, err := preConsumeCodingPlanSubscriptionTx(req)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, seat.Id, duplicate.CodingSeatId)
@@ -357,36 +358,38 @@ func TestCodingPlanSeatAdmissionRace(t *testing.T) {
 					// 幂等复查已移到订阅锁后。非 SQLite 在加锁前主动建立事务快照，复现旧读竞态。
 					paused, resume := make(chan struct{}), make(chan struct{})
 					const hook = "coding_admission_interleave"
-					reads := 0
-					callback := db.Callback().Query()
 					if dialect == "sqlite" {
-						// BEGIN IMMEDIATE 已持有写锁，改在事务前读取时钟时暂停。
-						callback = db.Callback().Row()
-					}
-					require.NoError(t, callback.Before("*").Register(hook, func(tx *gorm.DB) {
-						if dialect != "sqlite" {
+						// BEGIN IMMEDIATE 已持有写锁，在事务前的 ready 预检暂停。
+						var pausedOnce sync.Once
+						common.RDB.AddHook(gateCommandHook(func(cmd redis.Cmder) {
+							if cmd.Name() == "exists" && cmd.Args()[1] == codingPlanGateReadyKey() {
+								pausedOnce.Do(func() { close(paused); <-resume })
+							}
+						}))
+					} else {
+						callback := db.Callback().Query()
+						reads := 0
+						require.NoError(t, callback.Before("*").Register(hook, func(tx *gorm.DB) {
 							if _, ok := tx.Statement.Dest.(*UserSubscription); !ok {
 								return
 							}
 							if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
 								return
 							}
-						}
-						reads++
-						if reads != 1 {
-							return
-						}
-						if dialect != "sqlite" {
+							reads++
+							if reads != 1 {
+								return
+							}
 							var version int
 							if err := tx.Session(&gorm.Session{NewDB: true}).Model(&CodingPlanSeat{}).Select("version").Where("id = ?", seat.Id).Row().Scan(&version); err != nil {
 								tx.AddError(err)
 								return
 							}
-						}
-						close(paused)
-						<-resume
-					}))
-					defer func() { assert.NoError(t, callback.Remove(hook)) }()
+							close(paused)
+							<-resume
+						}))
+						defer func() { assert.NoError(t, callback.Remove(hook)) }()
+					}
 					done := make(chan error, 1)
 					go func() {
 						_, err := PreConsumeCodingPlanSubscription(req)

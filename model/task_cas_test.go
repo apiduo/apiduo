@@ -67,7 +67,7 @@ func TestMain(m *testing.M) {
 		&Option{},
 		&CodingPlanToken{},
 		&AuditOutbox{}, &CodingPlanSeat{},
-		&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
+		&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},

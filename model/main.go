@@ -422,7 +422,7 @@ func migrateDB() error {
 		&CodingPlanSeat{},
 		&CodingPlanReservation{},
 		&CodingPlanGateCompensation{},
-		&CodingPlanGateCheck{},
+		&CodingPlanGateCheck{}, &CodingPlanGateEpoch{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{}, &AuditOutbox{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},

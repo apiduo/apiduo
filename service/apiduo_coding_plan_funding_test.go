@@ -104,7 +104,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		}
 		if dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
-				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateCheck{},
+				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 				&model.CodingPlanSeat{},
 				&model.SubscriptionPreConsumeRecord{},
@@ -130,7 +130,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.SubscriptionPreConsumeRecord{},
-		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateCheck{},
+		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{},
 		&model.CodingPlanUsageEvent{}, &model.CodingPlanSeatUsage{},
 		&model.CodingPlanSeat{},
 	))

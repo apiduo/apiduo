@@ -62,7 +62,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	t.Cleanup(func() {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
-			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
+			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 			&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
@@ -106,7 +106,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&SubscriptionPreConsumeRecord{},
 		&AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
-		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
+		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
@@ -593,7 +593,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateCheck{},
+				&SubscriptionPreConsumeRecord{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 				&CodingPlanUsageEvent{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
@@ -626,6 +626,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 				assert.True(t, db.Migrator().HasColumn(&CodingPlanGateCompensation{}, column), column)
 			}
 			assert.True(t, db.Migrator().HasIndex(&CodingPlanGateCompensation{}, "idx_cpgc_sub_rev"))
+			assert.True(t, db.Migrator().HasIndex(&CodingPlanGateCompensation{}, "idx_cpgc_sub_pending"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_total"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_used"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_pending"))

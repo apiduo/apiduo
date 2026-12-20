@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	gateAdvanceRevision    = "advance_revision"
 	gateReleaseAll         = "release_all"
 	gateReleaseConcurrency = "release_concurrency"
 	gateSyncWindow         = "sync_window"
@@ -23,7 +24,7 @@ const (
 type CodingPlanGateCompensation struct {
 	Id                 int64  `gorm:"primaryKey"`
 	EventKey           string `gorm:"type:varchar(160);not null;uniqueIndex"`
-	UserSubscriptionId int    `gorm:"index;index:idx_cpgc_sub_rev,priority:1"`
+	UserSubscriptionId int    `gorm:"index;index:idx_cpgc_sub_rev,priority:1;index:idx_cpgc_sub_pending,priority:1"`
 	SeatId             int
 	RequestId          string `gorm:"type:varchar(128);index"`
 	Kind               string `gorm:"type:varchar(32)"`
@@ -34,7 +35,7 @@ type CodingPlanGateCompensation struct {
 	ShortMillis        int64
 	LongMillis         int64
 	CreditMember       string `gorm:"type:varchar(12)"`
-	ResolvedAt         int64  `gorm:"index"`
+	ResolvedAt         int64  `gorm:"index;index:idx_cpgc_sub_pending,priority:2"`
 	Attempts           int
 	NextRetryAt        int64 `gorm:"index"`
 	ClaimUntil         int64
@@ -80,6 +81,24 @@ func (keys *codingGateEvents) syncWindow(tx *gorm.DB, sub *UserSubscription, r *
 	return keys.enqueue(tx, event)
 }
 
+func (keys *codingGateEvents) advance(tx *gorm.DB, sub *UserSubscription, r *CodingPlanReservation) error {
+	return keys.enqueue(tx, CodingPlanGateCompensation{EventKey: fmt.Sprintf("advance:%s:%d", r.RequestId, sub.CodingWindowRev), UserSubscriptionId: sub.Id, RequestId: r.RequestId, Kind: gateAdvanceRevision, WindowRev: sub.CodingWindowRev})
+}
+
+func pendingCodingWindowEvents(db *gorm.DB, sid int) *gorm.DB {
+	return db.Model(&CodingPlanGateCompensation{}).Where("user_subscription_id = ? AND resolved_at = 0 AND kind IN ?", sid, []string{gateSyncWindow, gateReleaseAll})
+}
+
+func syncPendingCodingWindows(sid int) error {
+	err := flushCodingGateEvents(pendingCodingWindowEvents(DB, sid).Limit(20))
+	if codingPlanWindowRecoveryRequired(err) {
+		// 最后一笔退款后可能已不再是快检候选，损坏不能永久卡住重放。
+		mark := DB.Model(&UserSubscription{}).Where("id = ? AND coding_enabled = ?", sid, true).UpdateColumn("coding_gate_recovery", true)
+		return errors.Join(err, mark.Error)
+	}
+	return err
+}
+
 func (events codingGateEvents) apply() {
 	events.applyCommitted(nil)
 }
@@ -90,7 +109,7 @@ func (events codingGateEvents) applyCommitted(leases []string) bool {
 	for i := range events {
 		e := &events[i]
 		var err error
-		if len(leases) > 0 {
+		if len(leases) > 0 && e.Kind == gateSyncWindow {
 			held, err = e.syncRedis(leases)
 		} else {
 			err = e.apply()
@@ -190,8 +209,12 @@ func (event *CodingPlanGateCompensation) apply() error {
 			}
 			return errors.Join(releaseCodingPlanRPM(sid, id), err)
 		})
-	case gateReleaseConcurrency:
-		return releaseCodingPlanConcurrency(sid, event.SeatId, id)
+	case gateReleaseConcurrency, gateAdvanceRevision:
+		keys := []string{codingPlanGateHoldKey(sid), codingGateAppliedKey(sid)}
+		if event.Kind == gateReleaseConcurrency {
+			keys = append(keys, codingPlanConcurrencyKeys(sid, event.SeatId)...)
+		}
+		return codingGateCompensationResult(codingPlanReleaseConcurrencyScript.Run(context.Background(), common.RDB, keys, codingGateMember(id), event.WindowRev-1, event.WindowRev).Text())
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}
@@ -203,7 +226,7 @@ func (event *CodingPlanGateCompensation) syncRedis(verify []string) (bool, error
 	}
 	sid := event.UserSubscriptionId
 	hold := codingPlanGateHoldKey(sid)
-	keys := append(codingPlanWindowAllKeys(sid), hold, codingPlanGateReadyKey(), hold+":generation", codingPlanWindowFloorKey(sid))
+	keys := append(codingPlanWindowAllKeys(sid), hold, codingPlanGateReadyKey(), hold+":generation", codingPlanWindowFloorKey(sid), codingGateAppliedKey(sid))
 	if event.Kind == gateReleaseAll {
 		keys = append(keys, codingPlanConcurrencyKeys(sid, event.SeatId)...)
 	} else {
@@ -211,7 +234,7 @@ func (event *CodingPlanGateCompensation) syncRedis(verify []string) (bool, error
 	}
 	result, err := codingPlanSyncWindowScript.Run(context.Background(), common.RDB, keys,
 		event.WindowBucket, codingWindowCenter(event.WindowBucket), event.WindowRev, event.WindowSum, event.WindowGeneration,
-		event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(event.RequestId), len(verify)).Text()
+		event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(event.RequestId), len(verify), event.WindowRev-1).Text()
 	if err == nil && result == "LEASE_MISSING" {
 		return false, nil
 	}
