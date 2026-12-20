@@ -434,6 +434,9 @@ func TestSettleCodingPlanReservationReportsRefundedBeforeSettle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, count)
 	require.Positive(t, reservation.SettledAt)
+	assertCodingPlanGateUsage(t, fx.sub.Id, 0, 0, 0)
+	require.NoError(t, RebuildCodingPlanGateState(fx.sub.Id))
+	assertCodingPlanGateUsage(t, fx.sub.Id, 0, 0, 0)
 	require.NoError(t, SettleCodingPlanReservation("req-refunded-settle", 0))
 	require.NoError(t, DB.First(&fx.sub, fx.sub.Id).Error)
 	assert.EqualValues(t, 20, fx.sub.AmountUsed)
@@ -507,14 +510,18 @@ func TestCodingPlanGateWindowCounterLifetime(t *testing.T) {
 	check(9, 30*time.Second)
 	require.NoError(t, client.Persist(ctx, keys[4]).Err())
 	require.NoError(t, client.Del(ctx, keys[5]).Err())
-	assertCodingGateError(t, adjustCodingPlanWindowsChecked(sid, "live", 2, 60000, 600000, 10, 20), codingplan.Code5hWindowExhausted, 429)
+	sub := UserSubscription{Id: sid, CodingWindowShortSeconds: 60, CodingWindowLongSeconds: 600, CodingWindow5hQuota: 10, CodingWindowWeekQuota: 20}
+	r := CodingPlanReservation{RequestId: "live", ReservedAt: codingAdmissionRedisNowMs(t) / 1000, ReservedQuota: 9}
+	assertCodingGateError(t, adjustCodingPlanWindowsChecked(&sub, &r, 2), codingplan.Code5hWindowExhausted, 429)
 	check(9, 30*time.Second)
-	assertCodingGateError(t, adjustCodingPlanWindowsChecked(sid, "live", 2, 60000, 600000, 20, 10), codingplan.CodeWeekWindowExhausted, 429)
+	sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = 20, 10
+	assertCodingGateError(t, adjustCodingPlanWindowsChecked(&sub, &r, 2), codingplan.CodeWeekWindowExhausted, 429)
 	check(9, 30*time.Second)
-	require.NoError(t, adjustCodingPlanWindowsChecked(sid, "live", 1, 60000, 600000, 10, 20))
+	sub.CodingWindow5hQuota, sub.CodingWindowWeekQuota = 10, 20
+	require.NoError(t, adjustCodingPlanWindowsChecked(&sub, &r, 1))
 	check(10, 30*time.Second)
 	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
-	require.NoError(t, codingPlanAdjustWindowsScript.Run(ctx, client, append(keys, codingPlanGateHoldKey(sid)), "live", 8, 60000, 600000).Err())
+	require.NoError(t, codingPlanAdjustWindowsScript.Run(ctx, client, append(keys, codingPlanGateHoldKey(sid)), "live", 8, 60000, 600000, r.ReservedAt*1000, 1, 1).Err())
 	check(8, 30*time.Second)
 	require.NoError(t, client.Del(ctx, keys[4:]...).Err())
 	require.NoError(t, releaseCodingPlanGateState(sid, 0, "live"))

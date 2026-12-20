@@ -1445,12 +1445,40 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 			}
 			if tc.mode == "poll" {
 				const hook = "coding_gate_check_after_settlement"
-				checked := false
+				pending := model.UserSubscription{CodingEnabled: true, CodingResetPending: true, CodingWindowGeneration: 1, CodingResetUsed: 1}
+				require.NoError(t, db.Create(&pending).Error)
+				compensation := model.CodingPlanGateCompensation{UserSubscriptionId: pending.Id, Kind: "release_concurrency", RequestId: "prior", EventKey: "release:prior"}
+				require.NoError(t, db.Create(&compensation).Error)
+				var stages []string
 				require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
-					if _, ok := tx.Statement.Dest.(*model.CodingPlanGateCheck); !ok || checked {
+					switch tx.Statement.Dest.(type) {
+					case *[]int:
+						if _, ok := tx.Statement.Model.(*model.UserSubscription); !ok {
+							return
+						}
+						require.NoError(t, db.First(&compensation, compensation.Id).Error)
+						assert.Positive(t, compensation.ResolvedAt)
+						var settled model.CodingPlanReservation
+						require.NoError(t, db.First(&settled, r.Id).Error)
+						assert.False(t, settled.SettlementPending)
+						assert.EqualValues(t, tc.submission, settled.SettledQuota)
+						stages = append(stages, "reset")
+						return
+					case *[]model.Task:
+						require.NoError(t, db.First(&pending, pending.Id).Error)
+						assert.False(t, pending.CodingResetPending)
+						stages = append(stages, "task")
+						return
+					case *[]model.CodingPlanReservation:
+						if len(stages) == 0 || stages[len(stages)-1] != "task" {
+							return
+						}
+						stages = append(stages, "fast")
+					case *model.CodingPlanGateCheck:
+						stages = append(stages, "deep")
+					default:
 						return
 					}
-					checked = true
 					var recovered model.CodingPlanReservation
 					require.NoError(t, db.First(&recovered, r.Id).Error)
 					assert.False(t, recovered.SettlementPending)
@@ -1462,7 +1490,7 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 				}))
 				runCodingPlanMaintenance(1)
 				require.NoError(t, db.Callback().Query().Remove(hook))
-				require.True(t, checked)
+				require.Equal(t, []string{"reset", "task", "fast", "deep"}, stages)
 				checkCodingSettlement(t, task, tc.final, 3)
 				var submission model.CodingPlanUsageEvent
 				require.NoError(t, db.Where("event_type = ?", "settle").First(&submission).Error)

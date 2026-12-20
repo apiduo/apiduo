@@ -2,6 +2,9 @@ package model
 
 import (
 	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
@@ -57,15 +60,17 @@ func GrantCodingPlanResets(subscriptionId int, count int) (*UserSubscription, er
 
 // ApplyCodingPlanReset 消耗一次重置次数并清空订阅的短窗/长窗滚动占用。
 //
-// userId > 0 时校验订阅归属；<= 0 供管理端按订阅 ID 直接操作。Redis 清空失败会回退刚消耗的
-// 次数并返回 coding_gate_unavailable，不白扣用户次数。
+// DB 先提交次数、代际和清窗意图。未知执行结果保留 pending，同代重试不重复扣次。
 func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, error) {
 	if subscriptionId <= 0 {
 		return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 	}
 	// 外部请求先核对归属，避免非订阅所有者短暂阻断准入。事务内仍用当前读复核。
+	var before *UserSubscription
+	var err error
 	if userId > 0 {
-		if _, err := GetOwnedCodingPlanSubscription(DB, userId, subscriptionId); err != nil {
+		before, err = GetOwnedCodingPlanSubscription(DB, userId, subscriptionId)
+		if err != nil {
 			if errors.Is(err, ErrCodingPlanSubscriptionMissing) {
 				return nil, newCodingPlanGateError(codingplan.CodeSubscriptionMissing, "Coding Plan subscription is unavailable")
 			}
@@ -73,6 +78,13 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		}
 	}
 	owner, err := holdCodingPlanGate(subscriptionId)
+	// 有多个可用次数的并发重置短暂等待前一次释放；准入和维护不等待。
+	if before != nil && before.CodingResetRemaining() > 1 && !before.CodingResetPending {
+		for attempt := 0; attempt < 5 && err == errCodingGateRebuilding; attempt++ {
+			time.Sleep((5 * time.Millisecond) << attempt)
+			owner, err = holdCodingPlanGate(subscriptionId)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +105,14 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		if sub.Status != "active" || sub.EndTime <= now {
 			return newCodingPlanGateError(codingplan.CodeSubscriptionExpired, "Coding Plan subscription has expired")
 		}
+		if sub.CodingResetPending {
+			generation = sub.CodingWindowGeneration
+			return nil
+		}
+		if before != nil && before.CodingResetPending {
+			// 预检后维护任务已完成本次清窗。
+			return nil
+		}
 		if sub.CodingResetUsed >= sub.CodingResetTotal {
 			return newCodingPlanGateError(codingplan.CodeResetUnavailable, "No Coding Plan reset credits available")
 		}
@@ -100,35 +120,104 @@ func ApplyCodingPlanReset(userId int, subscriptionId int) (*UserSubscription, er
 		return tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{
 			"coding_window_generation": gorm.Expr("coding_window_generation + 1"),
 			"coding_reset_used":        gorm.Expr("coding_reset_used + 1"),
+			"coding_reset_pending":     true,
+			"coding_last_reset_at":     now,
 			"updated_at":               now,
 		}).Error
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := clearCodingPlanWindows(subscriptionId, generation); err != nil {
-		// Redis 清空失败：回退刚消耗的次数，避免白扣。
-		if rollbackErr := DB.Model(&UserSubscription{}).
-			Where("id = ? AND coding_reset_used > 0", subscriptionId).
-			Updates(map[string]any{
-				"coding_window_generation": gorm.Expr("coding_window_generation - 1"),
-				"coding_reset_used":        gorm.Expr("coding_reset_used - 1"),
-				"updated_at":               GetDBTimestamp(),
-			}).Error; rollbackErr != nil {
-			common.SysLog(common.LogText("Coding Plan reset credit rollback failed for subscription %d: %s", subscriptionId, rollbackErr.Error()))
-		} else {
-			common.SysLog(common.LogText("Coding Plan window reset failed for subscription %d, reset credit rolled back: %s", subscriptionId, err.Error()))
+	if generation > 0 {
+		if err := finishPendingCodingPlanResetLocked(subscriptionId, owner, generation); err != nil {
+			common.SysLog(common.LogText("Coding Plan reset pending for subscription %d generation %d: %s", subscriptionId, generation, err.Error()))
+			return nil, newCodingPlanGateError(codingplan.CodeGateUnavailable, "Coding Plan gate is unavailable")
 		}
-		return nil, err
-	}
-	// 最近一次重置时间只用于展示与排错，写入失败不影响已清空的窗口。
-	if err := DB.Model(&UserSubscription{}).Where("id = ?", subscriptionId).
-		UpdateColumn("coding_last_reset_at", now).Error; err != nil {
-		common.SysLog(common.LogText("Coding Plan last reset timestamp update failed for subscription %d: %s", subscriptionId, err.Error()))
 	}
 	var updated UserSubscription
-	if err := DB.Where("id = ?", subscriptionId).First(&updated).Error; err != nil {
+	if err := DB.First(&updated, subscriptionId).Error; err != nil {
 		return nil, err
 	}
 	return &updated, nil
+}
+
+var codingPlanClearWindowsApply = clearCodingPlanWindows
+
+func finishPendingCodingPlanResetLocked(subscriptionId int, owner string, generation int) error {
+	if err := codingPlanClearWindowsApply(subscriptionId, owner, generation); err != nil {
+		return err
+	}
+	result := DB.Model(&UserSubscription{}).
+		Where("id = ? AND coding_window_generation = ? AND coding_reset_pending = ?", subscriptionId, generation, true).
+		Updates(map[string]any{"coding_reset_pending": false, "updated_at": GetDBTimestamp()})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("Coding Plan pending reset changed")
+	}
+	return nil
+}
+
+// FinishPendingCodingPlanReset 持锁后重读，避免过期的扫描结果再次清掉新请求。
+func FinishPendingCodingPlanReset(subscriptionId int) (bool, error) {
+	owner, err := holdCodingPlanGate(subscriptionId)
+	if err != nil {
+		return false, err
+	}
+	defer unholdCodingPlanGate(subscriptionId, owner)
+	var sub UserSubscription
+	if err := DB.Select("id", "coding_reset_pending", "coding_window_generation").First(&sub, subscriptionId).Error; err != nil {
+		return false, err
+	}
+	if !sub.CodingResetPending {
+		return false, nil
+	}
+	err = finishPendingCodingPlanResetLocked(subscriptionId, owner, sub.CodingWindowGeneration)
+	return err == nil, err
+}
+
+var codingPendingResetCursor atomic.Int64
+
+func CompletePendingCodingPlanResets(limit int) (int, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	var ids []int
+	start := codingPendingResetCursor.Load()
+	for {
+		err := DB.Model(&UserSubscription{}).Where("coding_reset_pending = ? AND id > ?", true, start).
+			Order("id").Limit(limit).Pluck("id", &ids).Error
+		if err != nil {
+			return 0, err
+		}
+		if len(ids) > 0 || start == 0 {
+			break
+		}
+		start = 0
+	}
+	if len(ids) < limit {
+		codingPendingResetCursor.Store(0)
+	} else {
+		codingPendingResetCursor.Store(int64(ids[len(ids)-1]))
+	}
+	var first error
+	completed := 0
+	for _, sid := range ids {
+		ok, err := FinishPendingCodingPlanReset(sid)
+		if err == errCodingGateRebuilding {
+			continue
+		}
+		if err != nil {
+			common.SysLog(common.LogText("Coding Plan pending reset failed for subscription %d: %s", sid, err.Error()))
+			if first == nil {
+				first = fmt.Errorf("subscription %d: %w", sid, err)
+			}
+			continue
+		}
+		if ok {
+			completed++
+		}
+	}
+	return completed, first
 }

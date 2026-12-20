@@ -13,6 +13,7 @@ var (
 	codingPlanGateMaintenanceOnce     sync.Once
 	codingPlanGateMaintenanceInterval = 30 * time.Second
 	codingPlanGateCompensationBatch   = 200
+	codingPlanPendingResetBatch       = 20
 	codingPlanGateReconcileBatch      = 50
 	codingPlanLedgerReconcileTicks    = 20
 	codingPlanLedgerReconcileBatch    = 50
@@ -52,8 +53,18 @@ func runCodingPlanMaintenance(ticks int) {
 	if err := model.FlushCodingPlanGateCompensations(codingPlanGateCompensationBatch); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate compensation failed: %s", err.Error()))
 	}
+	if _, err := model.CompletePendingCodingPlanResets(codingPlanPendingResetBatch); err != nil {
+		common.SysLog(common.LogText("Coding Plan pending reset retry failed: %s", err.Error()))
+	}
 	if err := RetryPendingTaskSettlements(codingPlanTaskSettlementBatch); err != nil {
 		common.SysLog(common.LogText("Task settlement retry failed: %s", err.Error()))
+	}
+	fast, err := model.ReconcileCodingPlanGateFastState(0)
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan gate fast check failed: %s", err.Error()))
+	}
+	if fast.Rebuilds > 0 || err != nil || (ticks%20 == 0 && (fast.CheckedCandidates > 0 || fast.TimedOut)) {
+		common.SysLog(common.LogText("Coding Plan gate fast check: candidates=%d reserved=%d rechecked=%d commands=%d peak_pipeline=%d busy=%d failures=%d rebuilt=%d reasons=%v timed_out=%t duration=%s", fast.CheckedCandidates, fast.ReservedRows, fast.RecheckedRows, fast.Commands, fast.MaxPipelineCommands, fast.Busy, fast.Failures, fast.Rebuilds, fast.RebuildReasons, fast.TimedOut, fast.Duration))
 	}
 	stats, err := model.ReconcileCodingPlanGateStateWithStats(codingPlanGateReconcileBatch)
 	if err != nil {

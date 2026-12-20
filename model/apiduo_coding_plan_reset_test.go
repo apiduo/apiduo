@@ -5,13 +5,13 @@ import (
 	"errors"
 	"net"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestEffectiveCodingWindowSecondsSanitizesInvalidCombinations(t *testing.T) {
@@ -148,7 +148,7 @@ func TestApplyCodingPlanResetClearsWindowsAndConsumesOneCredit(t *testing.T) {
 	assertCodingGateError(t, err, codingplan.CodeSubscriptionMissing, 403)
 }
 
-func TestApplyCodingPlanResetRollsBackCreditWhenRedisClearFails(t *testing.T) {
+func TestApplyCodingPlanResetPreservesPendingWhenRedisClearFails(t *testing.T) {
 	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
 		sub.CodingWindow5hQuota = 100
 		sub.CodingWindowWeekQuota = 300
@@ -171,7 +171,7 @@ func TestApplyCodingPlanResetRollsBackCreditWhenRedisClearFails(t *testing.T) {
 	_ = broken.Close()
 	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
 
-	// 次数已回退，窗口占用保持原样。
+	// 未拿到 hold，尚未消耗次数，窗口占用保持原样。
 	var reloaded UserSubscription
 	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
 	assert.Equal(t, 1, reloaded.CodingResetTotal)
@@ -193,10 +193,231 @@ func TestApplyCodingPlanResetRollsBackCreditWhenRedisClearFails(t *testing.T) {
 	assert.Zero(t, reloaded.CodingResetUsed)
 	assert.Zero(t, reloaded.CodingWindowGeneration)
 
-	// 恢复后仍可成功重置，证明失败回滚未破坏后续使用。
-	time.Sleep(1 * time.Millisecond)
+	apply := codingPlanClearWindowsApply
+	t.Cleanup(func() { codingPlanClearWindowsApply = apply })
+	codingPlanClearWindowsApply = func(int, string, int) error { return errors.New("interrupted before clear") }
+	_, err = ApplyCodingPlanReset(fx.sub.UserId, fx.sub.Id)
+	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+	require.NoError(t, DB.First(&reloaded, fx.sub.Id).Error)
+	assert.Equal(t, 1, reloaded.CodingResetUsed)
+	assert.Equal(t, 1, reloaded.CodingWindowGeneration)
+	assert.True(t, reloaded.CodingResetPending)
+	assert.Positive(t, reloaded.CodingLastResetAt)
+	assertCodingGateWindows(t, fx.sub.Id, map[string]string{"req-reset-fail": "20"})
+
+	codingPlanClearWindowsApply = apply
 	updated, err := ApplyCodingPlanReset(fx.sub.UserId, fx.sub.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 1, updated.CodingResetUsed)
 	assert.Equal(t, 1, updated.CodingWindowGeneration)
+	assert.False(t, updated.CodingResetPending)
+	assert.Equal(t, reloaded.CodingLastResetAt, updated.CodingLastResetAt)
+	assert.Zero(t, common.RDB.Exists(ctx, codingPlanWindowAllKeys(fx.sub.Id)...).Val())
+}
+
+func TestApplyCodingPlanResetUnknownResult(t *testing.T) {
+	for _, stage := range []string{"lost reply", "DB acknowledgement"} {
+		t.Run(stage, func(t *testing.T) {
+			sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.CodingResetTotal = 2 }).sub
+			_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "unknown", 8))
+			require.NoError(t, err)
+			apply := codingPlanClearWindowsApply
+			t.Cleanup(func() { codingPlanClearWindowsApply = apply })
+			codingPlanClearWindowsApply = func(sid int, owner string, generation int) error {
+				if err := apply(sid, owner, generation); err != nil {
+					return err
+				}
+				if stage == "lost reply" {
+					return errors.New("reply lost after EVAL")
+				}
+				const hook = "reset_ack_failure"
+				require.NoError(t, DB.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+					tx.AddError(errors.New("cannot acknowledge reset"))
+				}))
+				return nil
+			}
+			_, err = ApplyCodingPlanReset(sub.UserId, sub.Id)
+			if stage == "DB acknowledgement" {
+				require.NoError(t, DB.Callback().Update().Remove("reset_ack_failure"))
+			}
+			assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+			require.NoError(t, DB.First(&sub, sub.Id).Error)
+			assert.True(t, sub.CodingResetPending)
+			assert.Equal(t, 1, sub.CodingWindowGeneration)
+			assert.Equal(t, 1, sub.CodingResetUsed)
+			assert.Positive(t, sub.CodingLastResetAt)
+			generationKey := codingPlanGateHoldKey(sub.Id) + ":generation"
+			assert.Equal(t, "1", common.RDB.Get(t.Context(), generationKey).Val())
+			assert.Positive(t, common.RDB.PTTL(t.Context(), generationKey).Val())
+			assert.Zero(t, common.RDB.Exists(t.Context(), codingPlanWindowAllKeys(sub.Id)...).Val())
+			codingPlanClearWindowsApply = apply
+			updated, err := ApplyCodingPlanReset(sub.UserId, sub.Id)
+			require.NoError(t, err)
+			assert.False(t, updated.CodingResetPending)
+			assert.Equal(t, 1, updated.CodingWindowGeneration)
+			assert.Equal(t, 1, updated.CodingResetUsed)
+			assert.Equal(t, sub.CodingLastResetAt, updated.CodingLastResetAt)
+			assertCodingPlanGateUsage(t, sub.Id, 0, 0, 1)
+		})
+	}
+}
+
+func TestApplyCodingPlanResetRequiresHoldAndGeneration(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, nil).sub
+	sid, ctx := sub.Id, t.Context()
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "newer", 6))
+	require.NoError(t, err)
+	owner, err := holdCodingPlanGate(sid)
+	require.NoError(t, err)
+	hold := codingPlanGateHoldKey(sid)
+	require.NoError(t, common.RDB.Set(ctx, hold+":generation", 2, 0).Err())
+	require.ErrorContains(t, clearCodingPlanWindows(sid, "wrong", 3), "HOLD_LOST")
+	assertCodingGateWindows(t, sid, map[string]string{"newer": "6"})
+	require.ErrorContains(t, clearCodingPlanWindows(sid, owner, 1), "STALE_GENERATION")
+	assertCodingGateWindows(t, sid, map[string]string{"newer": "6"})
+	require.NoError(t, common.RDB.PExpire(ctx, hold, 0).Err())
+	require.ErrorContains(t, clearCodingPlanWindows(sid, owner, 3), "HOLD_LOST")
+	assertCodingGateWindows(t, sid, map[string]string{"newer": "6"})
+	assert.Equal(t, "2", common.RDB.Get(ctx, hold+":generation").Val())
+}
+
+func TestPreConsumeCodingPlanFinishesInterruptedReset(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingResetTotal, s.CodingConcurrencyLimit = 1, 3
+	}).sub
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "old", 25))
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&sub).Updates(map[string]any{
+		"coding_reset_pending": true, "coding_reset_used": 1, "coding_window_generation": 1, "coding_last_reset_at": common.GetTimestamp(),
+	}).Error)
+	req := admissionRequest(sub, "first-new", 10)
+	owner, err := holdCodingPlanGate(sub.Id)
+	require.NoError(t, err)
+	_, err = PreConsumeCodingPlanSubscription(req)
+	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "old", 25))
+	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+	n, err := CompletePendingCodingPlanResets(1)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	unholdCodingPlanGate(sub.Id, owner)
+	common.RedisEnabled = false
+	_, err = PreConsumeCodingPlanSubscription(req)
+	common.RedisEnabled = true
+	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+	assertCodingGateWindows(t, sub.Id, map[string]string{"old": "25"})
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.False(t, sub.CodingResetPending)
+	assert.Equal(t, 1, sub.CodingResetUsed)
+	assert.Equal(t, 1, sub.CodingWindowGeneration)
+	var current CodingPlanReservation
+	require.NoError(t, DB.Where("request_id = ?", req.RequestId).First(&current).Error)
+	assert.Equal(t, 1, current.WindowGeneration)
+	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
+	ok, err := FinishPendingCodingPlanReset(sub.Id)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	// 旧代残留仍有活跃 score 时，预调不能加钱，绝对目标补偿应将其移除。
+	require.NoError(t, reserveCodingPlanWindows(sub.Id, "old", 5, 30, 100, 0, 0))
+	var old CodingPlanReservation
+	require.NoError(t, DB.Where("request_id = ?", "old").First(&old).Error)
+	require.NoError(t, adjustCodingPlanWindowsChecked(&sub, &old, 2))
+	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10", "old": "5"})
+	require.NoError(t, AdjustCodingPlanWindowUsage("old", 2))
+	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
+	require.NoError(t, SettleCodingPlanReservation("old", -3))
+	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
+	require.NoError(t, RefundCodingPlanSubscription("old"))
+	assertCodingGateWindows(t, sub.Id, map[string]string{"first-new": "10"})
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 10, sub.AmountUsed)
+}
+
+func TestApplyCodingPlanResetConcurrent(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) { s.CodingResetTotal = 2 }).sub
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "twice", 5))
+	require.NoError(t, err)
+	const hook = "reset_concurrent_preflight"
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	require.NoError(t, DB.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*UserSubscription); ok && tx.Statement.RowsAffected == 1 {
+			select {
+			case <-start:
+			default:
+				ready <- struct{}{}
+				<-start
+			}
+		}
+	}))
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := ApplyCodingPlanReset(sub.UserId, sub.Id)
+			results <- err
+		}()
+	}
+	<-ready
+	<-ready
+	close(start)
+	first, second := <-results, <-results
+	require.NoError(t, DB.Callback().Query().Remove(hook))
+	require.NoError(t, first)
+	require.NoError(t, second)
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.Equal(t, 2, sub.CodingResetUsed)
+	assert.Equal(t, 2, sub.CodingWindowGeneration)
+	assert.False(t, sub.CodingResetPending)
+	assert.Equal(t, "2", common.RDB.Get(t.Context(), codingPlanGateHoldKey(sub.Id)+":generation").Val())
+	assertCodingPlanGateUsage(t, sub.Id, 0, 0, 1)
+}
+
+func TestApplyCodingPlanResetBlocksAdmissionAndSecondReset(t *testing.T) {
+	sub := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingResetTotal, s.CodingRPMLimit = 1, 2
+	}).sub
+	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "old", 6))
+	require.NoError(t, err)
+	var r CodingPlanReservation
+	require.NoError(t, DB.Where("request_id = ?", "old").First(&r).Error)
+	apply := codingPlanClearWindowsApply
+	t.Cleanup(func() { codingPlanClearWindowsApply = apply })
+	held, release := make(chan struct{}), make(chan struct{})
+	codingPlanClearWindowsApply = func(sid int, owner string, generation int) error {
+		close(held)
+		<-release
+		return apply(sid, owner, generation)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := ApplyCodingPlanReset(sub.UserId, sub.Id)
+		done <- err
+	}()
+	<-held
+	req := admissionRequest(sub, "during", 4)
+	_, secondErr := ApplyCodingPlanReset(sub.UserId, sub.Id)
+	_, admissionErr := PreConsumeCodingPlanSubscription(req)
+	reserveErr := reserveCodingPlanWindows(sub.Id, "during", 4, 30, 100, 0, 0)
+	adjustErr := adjustCodingPlanWindowsChecked(&sub, &r, 2)
+	adjustAPI := AdjustCodingPlanWindowUsage("old", 2)
+	close(release)
+	require.NoError(t, <-done)
+	assertCodingGateError(t, secondErr, codingplan.CodeGateUnavailable, 503)
+	assertCodingGateError(t, admissionErr, codingplan.CodeGateUnavailable, 503)
+	require.ErrorIs(t, reserveErr, errCodingGateRebuilding)
+	require.ErrorIs(t, adjustErr, errCodingGateRebuilding)
+	assertCodingGateError(t, adjustAPI, codingplan.CodeGateUnavailable, 503)
+	for _, key := range []string{codingPlanRPMKey(sub.Id), codingPlanConcurrencyKey(sub.Id)} {
+		assert.Equal(t, []string{"old"}, common.RDB.ZRange(t.Context(), key, 0, -1).Val())
+	}
+	_, err = PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	assertCodingGateWindows(t, sub.Id, map[string]string{"during": "4"})
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.Equal(t, 1, sub.CodingResetUsed)
+	assert.Equal(t, 1, sub.CodingWindowGeneration)
+	assert.False(t, sub.CodingResetPending)
+	assert.EqualValues(t, 10, sub.AmountUsed)
 }

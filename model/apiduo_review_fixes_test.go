@@ -45,14 +45,21 @@ func TestAdjustCodingPlanWindowUsageRejectsWindowOverflow(t *testing.T) {
 
 // 短窗成员已滚出但长窗成员仍在时，结算/补扣必须只调整长窗，而不是因短窗缺失就整体跳过。
 func TestAdjustCodingPlanWindowUsageAdjustsLongWindowAfterShortExpired(t *testing.T) {
-	fx := seedCodingAdmissionFixture(t, nil)
+	fx := seedCodingAdmissionFixture(t, func(s *UserSubscription, _ *SubscriptionPlan) {
+		s.CodingWindowShortSeconds, s.CodingWindowLongSeconds = 60, 600
+	})
 	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-cross", 20))
 	require.NoError(t, err)
 	ctx := common.RDB.Context()
-	require.NoError(t, common.RDB.ZRem(ctx, codingPlanWindowShortZSetKey(fx.sub.Id), "req-cross").Err())
-	require.NoError(t, common.RDB.HDel(ctx, codingPlanWindowShortQuotaKey(fx.sub.Id), "req-cross").Err())
+	at := codingAdmissionRedisNowMs(t)/1000 - 90
+	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", "req-cross").Update("reserved_at", at).Error)
+	require.NoError(t, RebuildCodingPlanGateState(fx.sub.Id))
+	assertCodingPlanGateUsage(t, fx.sub.Id, 0, 20, 1)
+	check := gateCheckProgress(t, fx.sub.Id)
 
 	require.NoError(t, AdjustCodingPlanWindowUsage("req-cross", 5))
+	assert.Equal(t, check.UpdatedAt, gateCheckProgress(t, fx.sub.Id).UpdatedAt)
+	assertCodingPlanGateUsage(t, fx.sub.Id, 0, 25, 1)
 	longUsed, err := common.RDB.HGet(ctx, codingPlanWindowLongQuotaKey(fx.sub.Id), "req-cross").Int64()
 	require.NoError(t, err)
 	assert.EqualValues(t, 25, longUsed)

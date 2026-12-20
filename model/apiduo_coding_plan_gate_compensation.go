@@ -138,7 +138,7 @@ func (event *CodingPlanGateCompensation) apply() error {
 		return releaseCodingPlanConcurrency(sid, event.SeatId, id)
 	case gateSetWindow:
 		var sub UserSubscription
-		if err := DB.Select("id", "coding_window_short_seconds", "coding_window_long_seconds").First(&sub, sid).Error; err != nil {
+		if err := DB.Select("id", "coding_window_short_seconds", "coding_window_long_seconds", "coding_window_generation").First(&sub, sid).Error; err != nil {
 			return err
 		}
 		short, long := sub.CodingWindowSeconds()
@@ -157,7 +157,7 @@ func (event *CodingPlanGateCompensation) apply() error {
 		}
 		// 较新的已解决补偿可能已清理，重放目标以当前 reservation 为准。
 		var current CodingPlanReservation
-		if err := DB.Select("status", "reserved_quota", "settled_quota").Where("request_id = ? AND user_subscription_id = ?", id, sid).First(&current).Error; err != nil {
+		if err := DB.Select("status", "reserved_quota", "settled_quota", "reserved_at", "window_generation").Where("request_id = ? AND user_subscription_id = ?", id, sid).First(&current).Error; err != nil {
 			return err
 		}
 		switch current.Status {
@@ -165,10 +165,15 @@ func (event *CodingPlanGateCompensation) apply() error {
 			event.TargetQuota = current.ReservedQuota
 		case CodingReservationStatusSettled:
 			event.TargetQuota = current.SettledQuota
+		case CodingReservationStatusRefunded:
+			event.TargetQuota = 0
 		default:
 			return nil
 		}
-		return codingGateCompensationResult(codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB, append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000).Text())
+		return codingGateCompensationResult(codingPlanAdjustWindowsScript.Run(context.Background(), common.RDB,
+			append(codingPlanWindowAllKeys(sid), codingPlanGateHoldKey(sid)), id, event.TargetQuota, short*1000, long*1000,
+			current.ReservedAt*1000, current.WindowGeneration == sub.CodingWindowGeneration, event.TargetQuota > 0,
+		).Text())
 	default:
 		return errors.New("unknown Coding Plan gate compensation")
 	}
