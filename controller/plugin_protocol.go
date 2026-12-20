@@ -195,12 +195,9 @@ func serveTaskPluginProtocol(
 		return
 	}
 	if definition, known := pluginruntime.HostProtocol(pinned.Protocol); known && len(definition.DefinedModes()) > 0 && pinned.Plugin != nil {
-		background := false
-		if body, ok := protocolRequest.Body.(map[string]any); ok && body["kind"] == string(pluginruntime.BodyJSON) {
-			if requestBody, ok := body["value"].(map[string]any); ok {
-				background, _ = requestBody["background"].(bool)
-			}
-		}
+		// APIDUO:task-lifecycle:BEGIN
+		background := taskResponsesBackground(protocolRequest)
+		// APIDUO:task-lifecycle:END
 		missing := false
 		if protocolRequest.Stream && !pinned.Plugin.Meta.ProtocolSupports(pinned.Protocol, "stream") {
 			missing = true
@@ -360,20 +357,11 @@ func serveTaskPluginProtocol(
 		createdAt,
 		deps.protocolLimits,
 	)
-	background := false
-	if body, ok := protocolRequest.Body.(map[string]any); ok && body["kind"] == string(pluginruntime.BodyJSON) {
-		if requestBody, ok := body["value"].(map[string]any); ok {
-			background, _ = requestBody["background"].(bool)
-		}
-	}
-	if background {
-		outcome.Task.PrivateData.ResponsesBackground = true
-		if outcome.Task.ID != 0 {
-			if err := model.DB.Model(outcome.Task).Update("private_data", outcome.Task.PrivateData).Error; err != nil {
-				logger.LogError(c, common.LogText("persist task background flag failed: %s", err.Error()))
-			}
-		}
+	// APIDUO:task-lifecycle:BEGIN
+	// The INSERT carries this flag. A later private_data write could erase terminal billing facts.
+	if taskResponsesBackground(protocolRequest) {
 		machine.SetBackground(true)
+		// APIDUO:task-lifecycle:END
 		if !protocolRequest.Stream {
 			logger.LogDebug(
 				c,

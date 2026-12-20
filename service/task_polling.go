@@ -526,7 +526,7 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 
 		isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 		terminalTransition := isDone && snap.Status != task.Status
-		won, updateErr := task.UpdateWithStatus(snap.Status)
+		won, updateErr := updatePolledTask(ctx, adaptor, task, snap.Status, &responseItem.TaskInfo)
 		if updateErr != nil {
 			common.SysLog(common.LogText("UpdateSunoTask task error: %s", updateErr.Error()))
 			continue
@@ -536,7 +536,7 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 			continue
 		}
 		if terminalTransition {
-			finalizeTerminalTask(ctx, adaptor, task, &responseItem.TaskInfo)
+			finalizeTerminalTask(ctx, task, &responseItem.TaskInfo)
 			/* APIDUO:task-image-artifact:BEGIN */
 			if task.Status == model.TaskStatusSuccess &&
 				task.Action == constant.TaskActionImageGeneration &&
@@ -733,6 +733,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 	// APIDUO:multi-key-task-binding:END
 	/* APIDUO:async:END */
+	beforePoll := *task
 	snap := task.Snapshot()
 	/* APIDUO:sync-bridge-budget:BEGIN */
 	// 预算已经用完就不再发起查询：桥的截止时间必须覆盖「正在执行的查询」，
@@ -913,13 +914,21 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		if task.Status == model.TaskStatusFailure {
 			prepareTaskFailureRefund(task)
 		}
-		won, err := task.UpdateWithStatus(snap.Status)
+		won, err := updatePolledTask(ctx, adaptor, task, snap.Status, taskResult)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("UpdateWithStatus failed for task %s: %s", task.TaskID, err.Error()))
-			shouldFinalizeBilling = false
-		} else if !won {
-			logger.LogWarn(ctx, common.LogText("Task %s CAS lost or no-op update, skip billing", task.TaskID))
-			shouldFinalizeBilling = false
+			*task = beforePoll
+			return err
+		}
+		if !won {
+			// A synchronous observer must see the winner, never our uncommitted result.
+			*task = beforePoll
+			var stored model.Task
+			if err := model.DB.WithContext(ctx).First(&stored, task.ID).Error; err != nil {
+				return err
+			}
+			*task = stored
+			return nil
 		}
 	} else if !snap.Equal(task.Snapshot()) {
 		if _, err := task.UpdateWithStatus(snap.Status); err != nil {
@@ -936,7 +945,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		// 转存必须继续：同步桥的 ctx 带截止时间，若直接在结算上复用，恰好
 		// 在 deadline 前返回的终态会留下「任务成功、差额没结」的账。
 		terminalCtx := context.WithoutCancel(ctx)
-		finalizeTerminalTask(terminalCtx, adaptor, task, taskResult)
+		finalizeTerminalTask(terminalCtx, task, taskResult)
 		/* APIDUO:sync-bridge-budget:END */
 		/* APIDUO:task-image-artifact:BEGIN */
 		// 转存移到独立协程，绝不能占住同步桥的等待栈（内部自带 4 槽限流与 10s 预算）。
@@ -965,15 +974,19 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 /* APIDUO:task-lifecycle:END */
 
+/* APIDUO:task-lifecycle:BEGIN */
 // finalizeTerminalTask 终态统一收尾（状态 CAS 赢家调用，恰好一次）：采样 + 结算 + 失败兜底退款。
-func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
+func finalizeTerminalTask(ctx context.Context, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	perfmetrics.RecordTaskResult(task, taskResult)
-	billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
-	if task.Status == model.TaskStatusFailure && !billingSettled && task.Quota != 0 {
+	if task.Status == model.TaskStatusSuccess && task.BillingSettlePending {
+		RecalculateTaskQuota(ctx, task, task.BillingPendingTarget, common.NewMessage("Task billing"))
+	} else if task.Status == model.TaskStatusFailure && task.Quota != 0 {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
 	reportFinalTask(task)
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func redactVideoResponseBody(body []byte) []byte {
 	// Only the redacted members change; the rest keeps the upstream bytes.
@@ -1017,59 +1030,6 @@ func truncateBase64(s string) string {
 	}
 	return s[:maxKeep] + "..."
 }
-
-/* APIDUO:task-lifecycle:BEGIN */
-// settleTaskBillingOnComplete 任务完成时的统一计费调整。
-// 返回 true 表示用量结算路径已接管最终计费；失败任务仅在返回 false 时补做全额退款。
-// 优先级：1. tiered snapshot → 2. adaptor 调整 → 3. token 重算。
-//
-// 表达式求值失败会保留预扣额度，因此也视为已接管，避免错误全退。
-func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) bool {
-	// 缺少 adaptor 时保留预扣，失败任务由调用方全额退款。
-	if adaptor == nil || task.Status == model.TaskStatusFailure {
-		return false
-	}
-	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredSnapshot != nil {
-		result, usageFacts, err := EvaluateTaskCompletionUsage(bc.TieredSnapshot, taskResult.UsageFacts)
-		if err != nil {
-			logger.LogWarn(ctx, common.LogText("task %s expression settlement failed, keeping the pre-consumed quota: %v", task.TaskID, err))
-			return true
-		}
-		if result.Clamp != nil {
-			logger.LogWarn(ctx, common.LogText("task %s expression settlement quota was clamped: %+v", task.TaskID, result.Clamp))
-		}
-		bc.TieredSnapshot.UsageFacts = usageFacts
-		bc.TieredSnapshot.EstimatedTier = result.MatchedTier
-		// APIDUO:task-usage-audit:BEGIN
-		// Audit before the quota moves: the row reports what was reserved and
-		// what the fallback tier settled on. A no-op when tokens were reported.
-		RecordTaskUsageFallbackAudit(ctx, task, task.Quota, result.ActualQuotaAfterGroup)
-		// APIDUO:task-usage-audit:END
-		RecalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, common.NewMessage("Settled by the task usage expression"), result.Clamp)
-		return true
-	}
-	// 按次计费的成功任务保持预扣；失败任务由调用方全额退款。
-	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
-		logger.LogInfo(ctx, common.LogText("task %s is billed per request, skipping difference settlement", task.TaskID))
-		return false
-	}
-	// 优先让 adaptor 决定最终额度。
-	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
-		RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("Adjusted by the channel adaptor"))
-		return true
-	}
-	// 回退到 token 重算。
-	tokens := taskResult.TotalTokens
-	if tokens == 0 && taskResult.CompletionTokens > 0 {
-		tokens = taskResult.CompletionTokens
-	}
-	if tokens > 0 {
-		return RecalculateTaskQuotaByTokens(ctx, task, tokens)
-	}
-	return false
-}
-
-/* APIDUO:task-lifecycle:END */
 
 func classifyPollHTTP(statusCode int) string {
 	switch {
@@ -1196,7 +1156,7 @@ func failTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 	if err != nil || !won {
 		return false, err
 	}
-	finalizeTerminalTask(ctx, adaptor, task, relaycommon.FailTaskInfo(task.FailReason))
+	finalizeTerminalTask(ctx, task, relaycommon.FailTaskInfo(task.FailReason))
 	return true, nil
 }
 

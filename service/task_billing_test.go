@@ -1568,6 +1568,27 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 	assert.Equal(t, "50%", reloaded.Progress)
 }
 
+// APIDUO:task-settle:BEGIN
+// Exercise the same decision, status CAS and settlement as the poller in the billing fixtures.
+func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, result *relaycommon.TaskInfo) bool {
+	from := task.Status
+	if from != model.TaskStatusFailure {
+		task.Status = model.TaskStatusSuccess
+	}
+	if task.ID == 0 {
+		err := prepareTaskSettlement(adaptor, task, result)
+		return err != nil || task.PrivateData.Settlement != nil
+	}
+	won, err := updatePolledTask(ctx, adaptor, task, from, result)
+	if err != nil || !won {
+		return false
+	}
+	finalizeTerminalTask(ctx, task, result)
+	return task.PrivateData.Settlement != nil
+}
+
+// APIDUO:task-settle:END
+
 // ===========================================================================
 // Mock adaptor for settleTaskBillingOnComplete tests
 // ===========================================================================

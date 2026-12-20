@@ -25,6 +25,33 @@ func taskCodingPlanRequestID(task *Task) string {
 	return strings.TrimSpace(task.PrivateData.Execution.RequestID)
 }
 
+// The task can be observed by a local worker as soon as INSERT commits.
+func (t *Task) insertCodingPlanSubmission(db *gorm.DB, omitColumns ...string) error {
+	requestID := taskCodingPlanRequestID(t)
+	if requestID == "" || t.Quota < 0 || t.Quota > math.MaxInt32 {
+		return errors.New("invalid Coding Plan task submission")
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		result := codingReservationAwaitingIntent(tx, requestID).
+			Where("user_id = ? AND user_subscription_id = ? AND token_id = ?", t.UserId, t.PrivateData.SubscriptionId, t.PrivateData.CodingTokenId).
+			Updates(map[string]any{"settlement_pending": true, "settlement_delta": gorm.Expr("? - reserved_quota", int64(t.Quota))})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("Coding Plan task reservation unavailable")
+		}
+		return tx.Omit(omitColumns...).Create(t).Error
+	})
+}
+
+// Only the matching terminal revision may reuse these audit facts.
+type TaskSettlementEvidence struct {
+	Revision   int64           `json:"revision"`
+	Reason     *common.Message `json:"reason"`
+	Saturation map[string]any  `json:"saturation,omitempty"`
+}
+
 // A delayed failure may only replace the state it observed, even if the quota has since cycled back.
 func MarkTaskPendingSettlement(task *Task, target int) error {
 	if task == nil || task.ID <= 0 || target < 0 || target > math.MaxInt32 {
@@ -77,8 +104,11 @@ func postCodingTaskUsage(tx *gorm.DB, task *Task, sub *UserSubscription, kind st
 		if r.UserId != 0 && r.UserId != sub.UserId {
 			return errors.New("task reservation owner mismatch")
 		}
-		if r.Status == CodingReservationStatusReserved {
+		if r.SettlementPending || r.Status == CodingReservationStatusReserved || r.Status == CodingReservationStatusRefunded && r.SettledAt == 0 {
 			return errors.New("Coding Plan task submission is not settled")
+		}
+		if r.Status == CodingReservationStatusRefunded && r.SettledQuota == 0 && task.Quota > 0 && delta > 0 {
+			return errors.New("Coding Plan task submission was refunded")
 		}
 		if delta > 0 && r.SettledQuota > math.MaxInt64-delta {
 			return errors.New("Coding Plan quota overflow")
@@ -128,16 +158,15 @@ func (t *Task) SettleQuota(ctx context.Context, target int) (int, error) {
 		if stored.UserId != t.UserId || stored.TaskID != t.TaskID || stored.Quota < 0 || stored.PrivateData.FundingRefunded || stored.PrivateData.RefundPending {
 			return errors.New("invalid task settlement state")
 		}
-		if t.BillingSettlePending {
-			if stored.BillingSettlePending {
-				if stored.BillingPendingTarget != target {
-					return errors.New("task settlement target changed")
-				}
-			} else if stored.Quota == target {
-				return nil
-			} else {
+		if stored.BillingSettlePending {
+			if stored.BillingPendingTarget != target || t.BillingSettlePending && stored.BillingSettleRevision != t.BillingSettleRevision {
 				return errors.New("task settlement target changed")
 			}
+		} else if t.BillingSettlePending || stored.BillingSettleRevision != t.BillingSettleRevision {
+			if stored.Quota == target {
+				return nil
+			}
+			return errors.New("task settlement target changed")
 		}
 		delta = target - stored.Quota
 		stored.BillingSettleRevision++

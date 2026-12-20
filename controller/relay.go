@@ -691,6 +691,16 @@ func executeTaskSubmission(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*t
 type taskSubmitAttempt func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *taskdto.TaskError)
 
 /* APIDUO:task-lifecycle:BEGIN */
+func taskResponsesBackground(request pluginruntime.ProtocolRequestContext) bool {
+	body, ok := request.Body.(map[string]any)
+	if !ok || body["kind"] != string(pluginruntime.BodyJSON) {
+		return false
+	}
+	value, _ := body["value"].(map[string]any)
+	background, _ := value["background"].(bool)
+	return background
+}
+
 func executeTaskSubmissionWith(
 	c *gin.Context,
 	relayInfo *relaycommon.RelayInfo,
@@ -883,13 +893,24 @@ func executeTaskSubmissionWith(
 
 	stage = "insert"
 	task := model.InitTask(result.Platform, relayInfo)
+	if raw, ok := c.Get(pluginruntime.ContextKeyProtocolRequest); ok {
+		if request, ok := raw.(pluginruntime.ProtocolRequestContext); ok && request.Protocol == "openai_responses" {
+			task.PrivateData.ResponsesBackground = taskResponsesBackground(request)
+		}
+	}
+	task.PrivateData.Execution = service.TaskExecutionSnapshotFromContext(c)
 	// APIDUO:coding-plan-scope:BEGIN
 	if tokenID := c.GetInt(model.CodingPlanTokenContextKey); tokenID > 0 {
 		task.PrivateData.CodingSeatId = c.GetInt(model.CodingPlanSeatContextKey)
 		task.PrivateData.CodingTokenId = tokenID
+		if relayInfo.RequestId != "" {
+			if task.PrivateData.Execution == nil {
+				task.PrivateData.Execution = &model.TaskExecutionSnapshot{}
+			}
+			task.PrivateData.Execution.RequestID = relayInfo.RequestId
+		}
 	}
 	// APIDUO:coding-plan-scope:END
-	task.PrivateData.Execution = service.TaskExecutionSnapshotFromContext(c)
 	/* APIDUO:async:BEGIN */
 	// APIDUO:local-image-async:BEGIN
 	// A task the gateway executes itself is marked here and nowhere else: this

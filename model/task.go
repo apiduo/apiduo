@@ -155,6 +155,8 @@ type TaskPrivateData struct {
 	TokenId          int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
 	NodeName         string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
 	BillingContext   *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
+
+	Settlement *TaskSettlementEvidence `json:"settlement,omitempty"`
 	// ResponsesBackground records that the openai_responses create request
 	// asked for background:true. Every task is durable and survives client
 	// disconnect regardless; this only echoes the protocol-level request
@@ -360,7 +362,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.BillingChannelId == 0 && !p.RefundPending && !p.FundingRefunded && !p.TokenRefunded &&
 		p.MultiKeyFingerprint == "" && p.UpstreamKey == "" && p.CredentialAccount == "" &&
-		p.CodingSeatId == 0 && p.CodingTokenId == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
+		p.CodingSeatId == 0 && p.CodingTokenId == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil && p.Settlement == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
 		!p.ResultDiscarded && p.RequestPlugins == nil {
 		return nil, nil
@@ -706,6 +708,11 @@ func (Task *Task) Insert() error {
 // while the in-memory task keeps its values for presentation.
 func (Task *Task) InsertWithContext(ctx context.Context, omitColumns ...string) error {
 	tx := DB.WithContext(ctx)
+	// APIDUO:task-settle-retry:BEGIN
+	if Task.PrivateData.CodingTokenId > 0 && Task.PrivateData.BillingSource == "subscription" {
+		return Task.insertCodingPlanSubmission(tx, omitColumns...)
+	}
+	// APIDUO:task-settle-retry:END
 	if len(omitColumns) > 0 {
 		tx = tx.Omit(omitColumns...)
 	}
@@ -765,25 +772,31 @@ func (t *Task) UpdateQuota() error {
 func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
 	var stored Task
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data", "billing_pending_target", "billing_settle_pending").First(&stored, t.ID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
-		if stored.Quota == 0 {
+		if stored.Quota == 0 && !stored.BillingSettlePending {
 			return nil
 		}
 		if stored.Quota < 0 {
 			return errors.New("task refund quota cannot be negative")
 		}
-		if err := adjust(tx, &stored); err != nil {
+		if stored.Quota == 0 {
+			// A pending increase from zero must not survive an explicit refund.
+			stored.PrivateData.FundingRefunded = true
+			stored.PrivateData.RefundPending = false
+		} else if err := adjust(tx, &stored); err != nil {
 			return err
 		}
 		// 资金退款后不再重试原目标（含零目标）。
 		stored.BillingPendingTarget, stored.BillingSettlePending = 0, false
-		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_target", "billing_settle_pending").Updates(&stored).Error
+		stored.BillingSettleRevision++
+		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").Updates(&stored).Error
 	})
 	if err == nil {
 		t.UserId, t.ChannelId = stored.UserId, stored.ChannelId
 		t.Quota, t.PrivateData, t.BillingPendingTarget, t.BillingSettlePending = stored.Quota, stored.PrivateData, 0, false
+		t.BillingSettleRevision = stored.BillingSettleRevision
 	}
 	return err
 }
@@ -900,22 +913,24 @@ func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
 /* APIDUO:task-lifecycle:BEGIN */
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
 // Returns (true, nil) if this caller won the update, (false, nil) if
-// another process already moved the task out of fromStatus. MySQL commonly
-// reports changed rows rather than matched rows, so a same-value no-op update
-// can also return false even when the status predicate still matched.
+// another process already moved the task out of fromStatus or changed its revision.
 //
 // Uses Model().Select("*").Updates() instead of Save() because GORM's Save
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
+	revision := t.BillingSettleRevision
+	// Same-status polls also rewrite private_data, including the billing snapshot.
+	t.BillingSettleRevision++
 	// A concurrent poll can fill submit_time without changing status. Its date governs refunds.
-	result := DB.Model(t).Where("status = ?", fromStatus).
+	result := DB.Model(t).Where("status = ? AND billing_settle_revision = ?", fromStatus, revision).
 		Where("COALESCE(submit_time, 0) IN (0, ?)", t.SubmitTime).
 		Select("*").Updates(t)
-	if result.Error != nil {
+	if result.Error != nil || result.RowsAffected == 0 {
+		t.BillingSettleRevision = revision
 		return false, result.Error
 	}
-	return result.RowsAffected > 0, nil
+	return true, nil
 }
 
 /* APIDUO:task-lifecycle:END */

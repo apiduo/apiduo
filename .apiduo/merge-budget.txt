@@ -888,3 +888,13 @@ files	387
 blocks	1536
 added	19685
 deleted	6910
+
+# 2026-12-20 Coding Plan 批次 B1 结算意图与异常恢复闭环：Reservation 增加
+# settlement_pending/settlement_delta 与扫描索引；Task 提交同事务持久化原提交意图；
+# 终态 CAS 同写待结算目标与计费证据；终态结算纯计算决策前移；移除插件协议提交后
+# 回写 private_data；同步/任务恢复入口接入 30s 维护。相对上一条
+# +0 files / +3 blocks / +136 added / +77 deleted。
+files	387
+blocks	1539
+added	19821
+deleted	6987

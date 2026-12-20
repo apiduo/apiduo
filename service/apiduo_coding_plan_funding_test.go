@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -1195,4 +1196,453 @@ func TestCodingPlanTaskSettlementRotation(t *testing.T) {
 	var updated model.User
 	require.NoError(t, db.First(&updated, user.Id).Error)
 	assert.Equal(t, user.Quota-2, updated.Quota)
+}
+
+func codingSettlementFixture(t *testing.T, dialect string) (*BillingSession, *model.Task) {
+	t.Helper()
+	dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+	if dialect != "sqlite" && dsn == "" {
+		t.Skip("missing test DSN")
+	}
+	user, sub := setupCodingPlanFundingTestBackend(t, dialect, dsn)
+	db := model.DB
+	tables := []any{&model.Task{}, &model.Channel{}, &model.Log{}, &model.CodingPlanToken{}, &model.AuditOutbox{}, &model.Option{}}
+	oldLog, oldEnabled := model.LOG_DB, common.LogConsumeEnabled
+	model.LOG_DB, common.LogConsumeEnabled = db, true
+	t.Cleanup(func() {
+		model.LOG_DB, common.LogConsumeEnabled = oldLog, oldEnabled
+		if dialect != "sqlite" {
+			assert.NoError(t, db.Migrator().DropTable(tables...))
+		}
+	})
+	require.NoError(t, db.AutoMigrate(tables...))
+	seedChannel(t, 1)
+	require.NoError(t, db.Model(sub).Update("coding_team_seats", 2).Error)
+	seat, err := model.CreateCodingPlanSeat(user.Id, sub.Id, model.CodingPlanSeatCreate{Name: "ops", Kind: "project"})
+	require.NoError(t, err)
+	token, _, err := model.CreateCodingPlanToken(user.Id, sub.Id, seat.Id, "ops", 0, nil)
+	require.NoError(t, err)
+	c := codingFundingMatrixContext(sub)
+	c.Set(model.CodingPlanTokenContextKey, token.Id)
+	info := &relaycommon.RelayInfo{UserId: user.Id, RequestId: "recover", TokenUnlimited: true, OriginModelName: "test-model"}
+	session, apiErr := NewBillingSession(c, info, 100)
+	require.Nil(t, apiErr)
+	t.Cleanup(session.funding.(*SubscriptionFunding).stopCodingPlanReservationHeartbeat)
+	task := makeTask(user.Id, 1, 100, 0, BillingSourceSubscription, sub.Id)
+	task.TaskID, task.Group = "recover-task", model.CodingPlanLogGroup
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: info.RequestId}
+	task.PrivateData.CodingTokenId, task.PrivateData.CodingSeatId = token.Id, seat.Id
+	return session, task
+}
+
+func checkCodingSettlement(t *testing.T, task *model.Task, want, events int) {
+	t.Helper()
+	var r model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("request_id = ?", task.PrivateData.Execution.RequestID).First(&r).Error)
+	assert.False(t, r.SettlementPending)
+	assert.Zero(t, r.SettlementDelta)
+	assert.Positive(t, r.SettledAt)
+	assert.EqualValues(t, want, r.SettledQuota)
+	report, err := model.BuildCodingPlanLedgerReport(task.PrivateData.SubscriptionId)
+	require.NoError(t, err)
+	require.True(t, report.Ok, report.Issues)
+	assert.EqualValues(t, events, report.EventCount)
+	assert.EqualValues(t, want, report.AmountUsed)
+	assert.EqualValues(t, want, report.EventBalance)
+	require.Len(t, report.Seats, 1)
+	assert.Zero(t, report.Seats[0].ProjectionReserved)
+	assert.EqualValues(t, want, report.Seats[0].ProjectionSettled)
+	usage, err := model.GetCodingPlanGateUsage(r.UserSubscriptionId, 0, 0)
+	require.NoError(t, err)
+	assert.Zero(t, usage.ConcurrencyActive)
+	if r.Status == model.CodingReservationStatusSettled {
+		assert.EqualValues(t, want, usage.Window5hUsed)
+		assert.EqualValues(t, want, usage.WindowWeekUsed)
+	}
+	if task.ID > 0 {
+		var stored model.Task
+		require.NoError(t, model.DB.First(&stored, task.ID).Error)
+		assert.Equal(t, want, stored.Quota)
+		assert.False(t, stored.BillingSettlePending)
+		assert.Zero(t, stored.BillingPendingTarget)
+		assert.False(t, stored.PrivateData.RefundPending)
+	}
+}
+
+func failCodingSettlementOnce(t *testing.T, stage string) error {
+	t.Helper()
+	db := model.DB
+	failure := errors.New("injected " + stage)
+	const hook = "fail_coding_settlement_once"
+	fired := false
+	if stage == "event" || stage == "enqueue" {
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+			_, event := tx.Statement.Dest.(*model.CodingPlanUsageEvent)
+			_, enqueue := tx.Statement.Dest.(*model.CodingPlanGateCompensation)
+			if !fired && (stage == "event" && event || stage == "enqueue" && enqueue) {
+				fired = true
+				tx.AddError(failure)
+			}
+		}))
+		t.Cleanup(func() { assert.NoError(t, db.Callback().Create().Remove(hook)) })
+	} else {
+		require.NoError(t, db.Callback().Update().After("gorm:update").Register(hook, func(tx *gorm.DB) {
+			_, balance := tx.Statement.Model.(*model.UserSubscription)
+			_, projection := tx.Statement.Model.(*model.CodingPlanSeatUsage)
+			_, intent := tx.Statement.Model.(*model.CodingPlanReservation)
+			match := stage == "projection" && projection || stage == "intent" && intent ||
+				(stage == "balance" || stage == "lost commit") && balance
+			if fired || !match {
+				return
+			}
+			fired = true
+			if stage == "lost commit" {
+				// The last statement is durable, but the caller sees a transport failure.
+				require.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit())
+			}
+			tx.AddError(failure)
+		}))
+		t.Cleanup(func() { assert.NoError(t, db.Callback().Update().Remove(hook)) })
+	}
+	return failure
+}
+
+func TestCodingPlanSettlementRecovery(t *testing.T) {
+	for _, actual := range []int{0, 60, 100, 130} {
+		for _, stage := range []string{"balance", "event", "enqueue", "intent"} {
+			// Equal charges move the seat projection without an amount_used UPDATE.
+			if actual == 100 && stage == "balance" {
+				stage = "projection"
+			}
+			t.Run(strconv.Itoa(actual)+"/"+stage, func(t *testing.T) {
+				session, task := codingSettlementFixture(t, "sqlite")
+				failure := failCodingSettlementOnce(t, stage)
+				require.ErrorIs(t, session.Settle(actual), failure)
+				var r model.CodingPlanReservation
+				require.NoError(t, model.DB.First(&r).Error)
+				require.True(t, r.SettlementPending)
+				assert.EqualValues(t, actual-100, r.SettlementDelta)
+				assert.Equal(t, model.CodingReservationStatusReserved, r.Status)
+				require.NoError(t, model.DB.Model(&r).Update("updated_at", 1).Error)
+				n, err := model.SweepStaleCodingPlanReservations(0, 10)
+				require.NoError(t, err)
+				require.Zero(t, n)
+				report, err := model.BuildCodingPlanLedgerReport(r.UserSubscriptionId)
+				require.NoError(t, err)
+				require.True(t, report.Ok)
+				assert.EqualValues(t, 100, report.AmountUsed)
+				assert.EqualValues(t, 1, report.EventCount)
+				var wg sync.WaitGroup
+				for range 2 {
+					wg.Go(func() { assert.NoError(t, model.RetryPendingCodingPlanSettlements(50)) })
+				}
+				wg.Go(func() {
+					n, err := model.SweepStaleCodingPlanReservations(0, 10)
+					assert.NoError(t, err)
+					assert.Zero(t, n)
+				})
+				wg.Wait()
+				checkCodingSettlement(t, task, actual, 2)
+				assert.Zero(t, countLogs(t))
+			})
+		}
+	}
+}
+
+func TestCodingPlanSettlementLostCommitAndLateReplay(t *testing.T) {
+	for _, stage := range []string{"lost commit", "late"} {
+		t.Run(stage, func(t *testing.T) {
+			session, task := codingSettlementFixture(t, "sqlite")
+			if stage == "late" {
+				require.NoError(t, model.RefundCodingPlanSubscription("recover"))
+				failure := failCodingSettlementOnce(t, "balance")
+				require.ErrorIs(t, session.Settle(130), failure)
+			} else {
+				failure := failCodingSettlementOnce(t, stage)
+				require.ErrorIs(t, session.Settle(130), failure)
+				require.NoError(t, model.FlushCodingPlanGateCompensations(50))
+				checkCodingSettlement(t, task, 130, 2)
+				// A stale intent from a prior scan cannot reopen the committed charge.
+				require.NoError(t, model.DB.Model(&model.CodingPlanReservation{}).Where("request_id = ?", "recover").
+					Updates(map[string]any{"settlement_pending": true, "settlement_delta": 30}).Error)
+			}
+			require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
+			require.NoError(t, model.FlushCodingPlanGateCompensations(50))
+			wantEvents := 2
+			if stage == "late" {
+				wantEvents = 3
+			}
+			checkCodingSettlement(t, task, 130, wantEvents)
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		mode              string
+		submission, final int
+	}{
+		{"poll", 60, 130},
+		{"equal", 60, 60},
+		{"per-call", 100, 100},
+		{"immediate", 60, 60},
+		{"immediate-failure", 0, 0},
+		{"local", 100, 100},
+		{"local-failure", 60, 0},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			session, task := codingSettlementFixture(t, "sqlite")
+			db := model.DB
+			ctx := t.Context()
+			switch tc.mode {
+			case "local", "local-failure":
+				task.ExecutionMode = model.TaskExecutionModeLocal
+			case "immediate":
+				task.Status = model.TaskStatusSuccess
+			case "immediate-failure":
+				task.Status = model.TaskStatusFailure
+			case "per-call":
+				task.PrivateData.BillingContext.PerCallBilling = true
+			}
+			task.Quota = tc.submission
+			task.PrivateData.BillingContext.ModelRatio = new(1.0)
+			require.NoError(t, task.InsertWithContext(ctx))
+			var r model.CodingPlanReservation
+			require.NoError(t, db.First(&r).Error)
+			require.True(t, r.SettlementPending)
+			require.EqualValues(t, tc.submission-100, r.SettlementDelta)
+			if tc.mode != "local" {
+				failure := failCodingSettlementOnce(t, "event")
+				require.ErrorIs(t, session.Settle(tc.submission), failure)
+			}
+			require.NoError(t, db.Model(&r).Update("updated_at", 1).Error)
+			n, err := model.SweepStaleCodingPlanReservations(0, 1)
+			require.NoError(t, err)
+			require.Zero(t, n)
+			switch tc.mode {
+			case "local":
+				// Worker completes before SettleBilling is ever called.
+				apiduoSucceedLocalTask(ctx, task, "")
+			case "local-failure":
+				apiduoFailLocalTask(ctx, task, "failed")
+			case "poll", "equal", "per-call":
+				tokens := tc.final
+				if tc.mode == "per-call" {
+					tokens = 150
+				}
+				adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, TotalTokens: tokens}}
+				require.NoError(t, updateVideoSingleTask(ctx, adaptor, &model.Channel{Id: 1}, task))
+			}
+			var stored model.Task
+			require.NoError(t, db.First(&stored, task.ID).Error)
+			assert.Equal(t, tc.submission, stored.Quota)
+			assert.Equal(t, tc.mode == "poll", stored.BillingSettlePending)
+			assert.Equal(t, tc.mode == "local-failure", stored.PrivateData.RefundPending)
+			if strings.HasSuffix(tc.mode, "failure") {
+				assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+			} else {
+				assert.EqualValues(t, model.TaskStatusSuccess, stored.Status)
+			}
+			if tc.mode == "poll" {
+				runCodingPlanMaintenance(1)
+				checkCodingSettlement(t, task, tc.final, 3)
+				var submission model.CodingPlanUsageEvent
+				require.NoError(t, db.Where("event_type = ?", "settle").First(&submission).Error)
+				assert.EqualValues(t, tc.submission, submission.SettledDelta)
+			} else {
+				require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
+				require.NoError(t, db.First(&r).Error)
+				require.EqualValues(t, tc.submission, r.SettledQuota)
+			}
+			for range 2 {
+				require.NoError(t, RetryPendingTaskSettlements(50))
+				retryPendingTaskRefunds(ctx)
+			}
+			events := 2
+			if tc.submission != tc.final {
+				events++
+			}
+			checkCodingSettlement(t, task, tc.final, events)
+			assert.EqualValues(t, events-2, countLogs(t))
+			if tc.mode == "poll" {
+				assert.Contains(t, getLastLog(t).Content, "Recalculated from tokens: tokens 130")
+			}
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementTerminalCrash(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, target := range []int{0, 130} {
+			t.Run(dialect+"/"+strconv.Itoa(target), func(t *testing.T) {
+				session, task := codingSettlementFixture(t, dialect)
+				expr := `u("units") == 100 ? tier("estimate", 100) : tier("final", u("units"))`
+				task.PrivateData.BillingContext.TieredSnapshot = &billingexpr.BillingSnapshot{
+					ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), ExprVersion: 1, TaskUsageBilling: true,
+					GroupRatio: 1, QuotaPerUnit: 1, UsageFacts: map[string]any{"units": float64(100)}, EstimatedTier: "estimate",
+				}
+				task.Quota = 60
+				require.NoError(t, task.InsertWithContext(t.Context()))
+				failure := failCodingSettlementOnce(t, "balance")
+				require.ErrorIs(t, session.Settle(60), failure)
+				loser := *task
+				task.Status = model.TaskStatusSuccess
+				result := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, UsageFacts: map[string]any{"units": float64(target)}}
+				won, err := updatePolledTask(t.Context(), &mockAdaptor{}, task, model.TaskStatusInProgress, result)
+				require.NoError(t, err)
+				require.True(t, won)
+				// No finalizeTerminalTask. Recovery must rely solely on committed rows.
+				loser.Status = model.TaskStatusFailure
+				prepareTaskFailureRefund(&loser)
+				won, err = loser.UpdateWithStatus(model.TaskStatusInProgress)
+				require.NoError(t, err)
+				require.False(t, won)
+				var stored model.Task
+				require.NoError(t, model.DB.First(&stored, task.ID).Error)
+				require.True(t, stored.BillingSettlePending)
+				require.Equal(t, target, stored.BillingPendingTarget)
+				require.EqualValues(t, model.TaskStatusSuccess, stored.Status)
+				require.Equal(t, 60, stored.Quota)
+				require.ErrorContains(t, RetryPendingTaskSettlements(50), "submission is not settled")
+				require.Zero(t, countLogs(t))
+				require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
+				var wg sync.WaitGroup
+				for range 2 {
+					wg.Go(func() { assert.NoError(t, RetryPendingTaskSettlements(50)) })
+				}
+				wg.Wait()
+				checkCodingSettlement(t, task, target, 3)
+				var final model.Task
+				require.NoError(t, model.DB.First(&final, task.ID).Error)
+				snapshot := final.PrivateData.BillingContext.TieredSnapshot
+				require.NotNil(t, snapshot)
+				assert.Equal(t, "final", snapshot.EstimatedTier)
+				assert.Equal(t, float64(target), snapshot.UsageFacts["units"])
+				require.EqualValues(t, 1, countLogs(t))
+				log := getLastLog(t)
+				require.NotNil(t, log)
+				if target == 0 {
+					assert.Equal(t, model.LogTypeRefund, log.Type)
+					assert.Equal(t, 60, log.Quota)
+				} else {
+					assert.Equal(t, model.LogTypeConsume, log.Type)
+					assert.Equal(t, 70, log.Quota)
+				}
+				assert.Equal(t, "Settled by the task usage expression", log.Content)
+				assert.Equal(t, "recover", log.CodingOriginRequestId)
+				assert.Equal(t, task.PrivateData.CodingSeatId, log.CodingSeatId)
+				var other map[string]any
+				require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+				assert.Equal(t, "final", other["matched_tier"])
+				assert.Equal(t, snapshot.UsageFacts, other["usage_facts"])
+				assert.Equal(t, float64(60), other["pre_consumed_quota"])
+				assert.Equal(t, float64(target), other["actual_quota"])
+			})
+		}
+	}
+}
+
+func TestCodingPlanTaskSettlementAuditReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		price        float64
+		target, rows int
+	}{
+		{"fallback equal", 100, 100, 1},
+		{"fallback clamped", 3_000_000_000, common.MaxQuota, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, task := codingSettlementFixture(t, "sqlite")
+			expr := `u("tokens") > 0 ? tier("token", u("tokens")) : tier("fallback", u("count") * 1000)`
+			task.PrivateData.BillingContext.TieredSnapshot = &billingexpr.BillingSnapshot{
+				ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), ExprVersion: 1, TaskUsageBilling: true,
+				GroupRatio: 1, QuotaPerUnit: tc.price / 1000, UsageFacts: map[string]any{"count": float64(1), "tokens": float64(1)},
+			}
+			require.NoError(t, task.Insert())
+			require.NoError(t, session.Settle(100))
+			task.Status = model.TaskStatusSuccess
+			won, err := updatePolledTask(t.Context(), &mockAdaptor{}, task, model.TaskStatusInProgress, &relaycommon.TaskInfo{UsageFacts: map[string]any{"tokens": float64(0)}})
+			require.NoError(t, err)
+			require.True(t, won)
+			assert.Equal(t, tc.target != 100, task.BillingSettlePending)
+			for range 2 {
+				require.NoError(t, RetryPendingTaskSettlements(50))
+			}
+			var logs []model.Log
+			require.NoError(t, model.LOG_DB.Order("id").Find(&logs).Error)
+			require.Len(t, logs, tc.rows)
+			assert.Equal(t, model.LogTypeSystem, logs[0].Type)
+			assert.Contains(t, logs[0].Other, "tokens_missing")
+			if tc.rows == 2 {
+				assert.Equal(t, tc.target-100, logs[1].Quota)
+				var other map[string]any
+				require.NoError(t, common.UnmarshalJsonStr(logs[1].Other, &other))
+				admin, ok := other["admin_info"].(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, map[string]any{"op": "QuotaRound", "kind": "overflow", "clamped": float64(common.MaxQuota), "original": float64(3_000_000_000)}, admin["quota_saturation"])
+			}
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementRefundFencesStaleCAS(t *testing.T) {
+	for _, initial := range []int{0, 100} {
+		t.Run(strconv.Itoa(initial), func(t *testing.T) {
+			session, task := codingSettlementFixture(t, "sqlite")
+			task.Quota = initial
+			require.NoError(t, task.Insert())
+			require.NoError(t, session.Settle(initial))
+			stale := *task
+			require.NoError(t, model.MarkTaskPendingSettlement(task, 130))
+			pending, err := model.ListPendingTaskSettlements(1)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.True(t, RefundTaskQuota(t.Context(), task, "cancelled"))
+			adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, TotalTokens: 130}}
+			require.NoError(t, updateVideoSingleTask(t.Context(), adaptor, &model.Channel{Id: 1}, &stale))
+			assert.EqualValues(t, model.TaskStatusInProgress, stale.Status)
+			assert.True(t, stale.PrivateData.FundingRefunded)
+			_, err = pending[0].SettleQuota(t.Context(), 130)
+			require.ErrorContains(t, err, "invalid task settlement state")
+			require.NoError(t, RetryPendingTaskSettlements(50))
+			events := 2
+			if initial > 0 {
+				events++
+			}
+			checkCodingSettlement(t, task, 0, events)
+		})
+	}
+}
+
+func TestCodingPlanTaskSettlementInsertRollback(t *testing.T) {
+	_, task := codingSettlementFixture(t, "sqlite")
+	require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_insert BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'insert failed'); END").Error)
+	require.ErrorContains(t, task.Insert(), "insert failed")
+	var r model.CodingPlanReservation
+	require.NoError(t, model.DB.First(&r).Error)
+	assert.False(t, r.SettlementPending)
+	require.NoError(t, model.DB.Model(&r).Update("updated_at", 1).Error)
+	n, err := model.SweepStaleCodingPlanReservations(0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+}
+
+func TestCodingPlanSettlementRetryRotation(t *testing.T) {
+	user, sub := setupCodingPlanFundingTest(t)
+	require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_post BEFORE INSERT ON coding_plan_usage_events WHEN NEW.event_type = 'settle' BEGIN SELECT RAISE(ABORT,'event unavailable'); END").Error)
+	for _, id := range []string{"blocked", "ready"} {
+		session, apiErr := NewBillingSession(codingFundingMatrixContext(sub), &relaycommon.RelayInfo{UserId: user.Id, RequestId: id, TokenUnlimited: true}, 10)
+		require.Nil(t, apiErr)
+		require.ErrorContains(t, session.Settle(13), "event unavailable")
+	}
+	require.ErrorContains(t, model.RetryPendingCodingPlanSettlements(1), "blocked")
+	require.NoError(t, model.DB.Exec("DROP TRIGGER fail_post").Error)
+	require.NoError(t, model.RetryPendingCodingPlanSettlements(1))
+	var pending []model.CodingPlanReservation
+	require.NoError(t, model.DB.Where("settlement_pending = ?", true).Find(&pending).Error)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "blocked", pending[0].RequestId)
+	require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
+	require.NoError(t, model.DB.First(sub, sub.Id).Error)
+	assert.EqualValues(t, 26, sub.AmountUsed)
 }

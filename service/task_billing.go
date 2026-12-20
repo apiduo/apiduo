@@ -319,6 +319,12 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	if actualQuota < 0 {
 		return nil
 	}
+	evidence := task.PrivateData.Settlement
+	if !task.BillingSettlePending || evidence == nil || evidence.Reason == nil || evidence.Revision != task.BillingSettleRevision {
+		evidence = nil
+	} else {
+		reason = evidence.Reason
+	}
 	quotaDelta, err := task.SettleQuota(ctx, actualQuota)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to settle task %s: %s", task.TaskID, err.Error()))
@@ -361,6 +367,13 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	/* APIDUO:coding-plan-task-settlement:END */
 	other.SetPublic("pre_consumed_quota", preConsumedQuota)
 	other.SetPublic("actual_quota", actualQuota)
+	if evidence != nil {
+		// Only the worker that committed the delta writes the audit, including on replay.
+		RecordTaskUsageFallbackAudit(ctx, task, preConsumedQuota, actualQuota)
+		if evidence.Saturation != nil {
+			other.SetAdmin("quota_saturation", evidence.Saturation)
+		}
+	}
 	for _, clamp := range clamps {
 		attachQuotaSaturationToOther(other, clamp)
 	}
@@ -386,8 +399,17 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 // 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
 // 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
 func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) bool {
-	if totalTokens <= 0 {
+	actualQuota, reason, clamp := taskTokenSettlement(task, totalTokens)
+	if reason == nil {
 		return false
+	}
+	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
+	return true
+}
+
+func taskTokenSettlement(task *model.Task, totalTokens int) (int, *common.Message, *common.QuotaClamp) {
+	if totalTokens <= 0 {
+		return 0, nil, nil
 	}
 
 	modelName := taskModelName(task)
@@ -401,7 +423,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		var ok bool
 		modelRatio, ok, _ = ratio_setting.GetModelRatio(modelName)
 		if !ok || modelRatio <= 0 {
-			return false
+			return 0, nil, nil
 		}
 	}
 	finalGroupRatio := snapshot.GroupRatioInfo.GroupRatio
@@ -410,7 +432,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		if group == "" {
 			user, err := model.GetUserById(task.UserId, false)
 			if err != nil || user.Group == "" {
-				return false
+				return 0, nil, nil
 			}
 			group = user.Group
 		}
@@ -432,8 +454,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
 		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
 	})
-	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
-	return true
+	return actualQuota, reason, clamp
 }
 
 /* APIDUO:task-refund:END */

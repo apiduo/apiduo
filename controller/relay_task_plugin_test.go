@@ -583,6 +583,39 @@ func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 /* APIDUO:task-lifecycle:END */
 
 /* APIDUO:task-lifecycle:BEGIN */
+func TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement(t *testing.T) {
+	db, _ := openTaskDialectDatabase(t, &model.Task{}, &model.CodingPlanReservation{})
+	previous := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = previous })
+	r := &model.CodingPlanReservation{RequestId: "billing-request", UserId: 1, UserSubscriptionId: 2, TokenId: 3, ReservedQuota: 100}
+	require.NoError(t, db.Create(r).Error)
+	c, _ := newPluginProtocolTestContext(false, false)
+	setProtocolRequestBackground(c, true)
+	c.Set(model.CodingPlanTokenContextKey, r.TokenId)
+	var events []string
+	billing := &taskSubmissionTestBilling{events: &events, settleErr: errors.New("interrupted")}
+	billing.onSettle = func() {
+		var task model.Task
+		require.NoError(t, db.First(&task).Error)
+		require.True(t, task.PrivateData.ResponsesBackground)
+		require.Equal(t, r.RequestId, task.PrivateData.Execution.RequestID)
+		require.Equal(t, 60, task.Quota)
+		require.NoError(t, db.First(r, r.Id).Error)
+		require.True(t, r.SettlementPending)
+		require.EqualValues(t, -40, r.SettlementDelta)
+	}
+	info := taskSubmissionRelayInfo(billing)
+	info.RequestId, info.SubscriptionId, info.BillingSource = r.RequestId, r.UserSubscriptionId, service.BillingSourceSubscription
+	_, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		return &relay.TaskSubmitResult{UpstreamTaskID: "upstream", Platform: "plugin", Quota: 60}, nil
+	})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_billing_settlement_failed", taskErr.Code)
+	assert.Equal(t, []string{"reserve", "settle"}, events)
+	assert.Zero(t, billing.refunds)
+}
+
 func TestImmediateTaskSettlementDatabase(t *testing.T) {
 	db := setupTaskBillingDatabase(t)
 	const expression = `u("units") == 7 ? tier("missing", u("missing") * 1.0) : u("units") == 8 ? tier("invalid", -1.0) : u("units") > 3 ? tier("bulk", u("units") * 0.01) : tier("small", u("units") * 0.01)`

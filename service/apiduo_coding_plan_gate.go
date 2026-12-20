@@ -17,6 +17,7 @@ var (
 	codingPlanLedgerReconcileTicks    = 20
 	codingPlanLedgerReconcileBatch    = 50
 	codingPlanTaskSettlementBatch     = 50
+	codingPlanReservationRetryBatch   = 50
 	codingPlanRetentionTicks          = 120
 
 	codingPlanGateCompensationRetentionSeconds = int64(7 * 24 * 3600)
@@ -45,6 +46,9 @@ func StartCodingPlanGateMaintenanceTask() {
 }
 
 func runCodingPlanMaintenance(ticks int) {
+	if err := model.RetryPendingCodingPlanSettlements(codingPlanReservationRetryBatch); err != nil {
+		common.SysError(common.LogText("Coding Plan settlement retry failed: %s", err.Error()))
+	}
 	if err := model.FlushCodingPlanGateCompensations(codingPlanGateCompensationBatch); err != nil {
 		common.SysLog(common.LogText("Coding Plan gate compensation failed: %s", err.Error()))
 	}

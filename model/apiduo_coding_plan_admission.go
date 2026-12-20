@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -1261,8 +1262,23 @@ func TouchCodingPlanReservation(requestId string) error {
 		Update("updated_at", GetDBTimestamp()).Error
 }
 
+// The first durable intent freezes the reservation amount until settlement commits.
+func codingReservationAwaitingIntent(tx *gorm.DB, requestID string) *gorm.DB {
+	return tx.Model(&CodingPlanReservation{}).
+		Where("request_id = ? AND settlement_pending = ?", requestID, false).
+		Where("status = ? OR (status = ? AND settled_at = 0)", CodingReservationStatusReserved, CodingReservationStatusRefunded)
+}
+
 // SettleCodingPlanReservation commits the net charge once. A late settlement keeps the refund history.
 func SettleCodingPlanReservation(requestId string, delta int64) error {
+	// Commit the intent first so a process exit during the funds transaction is recoverable.
+	intent := map[string]any{"settlement_pending": true, "settlement_delta": delta}
+	if err := codingReservationAwaitingIntent(DB, requestId).Updates(intent).Error; err != nil {
+		if markErr := codingReservationAwaitingIntent(DB, requestId).Updates(intent).Error; markErr != nil {
+			common.SysError(common.LogText("Coding Plan settlement intent failed for request %s: %s", requestId, markErr.Error()))
+		}
+		return err
+	}
 	var sub UserSubscription
 	var events codingGateEvents
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -1278,8 +1294,15 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 			return err
 		}
 		if r.Status == CodingReservationStatusSettled || r.SettledAt > 0 {
+			if r.SettlementPending || r.SettlementDelta != 0 {
+				return tx.Model(&r).Updates(map[string]any{"settlement_pending": false, "settlement_delta": 0}).Error
+			}
 			return nil
 		}
+		if !r.SettlementPending || r.SettlementDelta != delta {
+			return errors.New("Coding Plan settlement intent changed")
+		}
+		r.SettlementPending, r.SettlementDelta = false, 0
 		if delta > 0 && r.ReservedQuota > math.MaxInt64-delta {
 			return errors.New("Coding Plan quota overflow")
 		}
@@ -1320,6 +1343,45 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 	return nil
 }
 
+var lastCodingSettlementID atomic.Int64
+
+// RetryPendingCodingPlanSettlements rotates past failures even when timestamps tie.
+func RetryPendingCodingPlanSettlements(limit int) error {
+	if limit <= 0 {
+		limit = 50
+	}
+	after := lastCodingSettlementID.Load()
+	var rows []CodingPlanReservation
+	for {
+		err := DB.Select("id", "request_id", "settlement_delta").
+			Where("settlement_pending = ? AND id > ?", true, after).Order("id").Limit(limit).Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		if len(rows) > 0 || after == 0 {
+			break
+		}
+		after = 0
+	}
+	var first error
+	for _, r := range rows {
+		if err := SettleCodingPlanReservation(r.RequestId, r.SettlementDelta); err != nil {
+			if first == nil {
+				first = fmt.Errorf("request %s: %w", r.RequestId, err)
+			}
+			if touchErr := DB.Model(&r).Where("settlement_pending = ?", true).Update("updated_at", common.GetTimestamp()).Error; touchErr != nil {
+				common.SysError(common.LogText("Coding Plan settlement retry timestamp failed for request %s: %s", r.RequestId, touchErr.Error()))
+			}
+		}
+	}
+	if len(rows) == limit {
+		lastCodingSettlementID.Store(int64(rows[len(rows)-1].Id))
+	} else {
+		lastCodingSettlementID.Store(0)
+	}
+	return first
+}
+
 // Positive adjustments reserve the Redis windows first. Negative adjustments release only after commit.
 func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 	if delta == 0 {
@@ -1329,7 +1391,7 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 	if err := DB.Where("request_id = ?", requestId).First(&prev).Error; err != nil {
 		return err
 	}
-	if prev.Status != CodingReservationStatusReserved {
+	if prev.Status != CodingReservationStatusReserved || prev.SettlementPending {
 		return errors.New("Coding Plan reservation is closed")
 	}
 	var sub UserSubscription
@@ -1369,7 +1431,7 @@ func AdjustCodingPlanWindowUsage(requestId string, delta int64) error {
 		if err := lockForUpdate(tx).First(&r, prev.Id).Error; err != nil {
 			return err
 		}
-		if r.Status != CodingReservationStatusReserved || r.Revision != prev.Revision || record.Status == "refunded" || delta < -r.ReservedQuota {
+		if r.Status != CodingReservationStatusReserved || r.SettlementPending || r.Revision != prev.Revision || record.Status == "refunded" || delta < -r.ReservedQuota {
 			return errors.New("Coding Plan reservation changed")
 		}
 		if delta > 0 && ((locked.AmountTotal > 0 && delta > locked.AmountTotal-locked.AmountUsed) || delta > math.MaxInt64-r.ReservedQuota) {
@@ -1459,7 +1521,7 @@ func refundCodingPlanSubscription(requestId string, eligible func(*CodingPlanRes
 			if err := lockForUpdate(tx).First(&r, ref.Id).Error; err != nil {
 				return err
 			}
-			if eligible != nil && !eligible(&r) {
+			if r.SettlementPending || eligible != nil && !eligible(&r) {
 				return nil
 			}
 			if r.Status == CodingReservationStatusRefunded {
@@ -1525,7 +1587,7 @@ func SweepStaleCodingPlanReservations(olderThanSeconds int64, limit int) (int, e
 	}
 	cutoff := GetDBTimestamp() - olderThanSeconds
 	var reservations []CodingPlanReservation
-	if err := DB.Where("status = ? AND updated_at > 0 AND updated_at <= ?", CodingReservationStatusReserved, cutoff).
+	if err := DB.Where("status = ? AND settlement_pending = ? AND updated_at > 0 AND updated_at <= ?", CodingReservationStatusReserved, false, cutoff).
 		Order("updated_at asc, id asc").
 		Limit(limit).
 		Find(&reservations).Error; err != nil {

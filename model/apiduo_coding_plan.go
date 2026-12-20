@@ -225,11 +225,13 @@ type CodingPlanToken struct {
 // 与 SubscriptionPreConsumeRecord 通过 request_id 关联：数据库预扣负责月额度与
 // 幂等，reservation 负责 5h / 周窗口的计数、结算与回冲。
 type CodingPlanReservation struct {
+	SettlementPending  bool   `json:"-" gorm:"column:settlement_pending;not null;default:false;index:idx_cpr_pending_id,priority:1"`
+	SettlementDelta    int64  `json:"-" gorm:"column:settlement_delta;type:bigint;not null;default:0"`
 	WindowGeneration   int    `json:"window_generation" gorm:"type:int;not null;default:0"`
 	Revision           int    `json:"revision" gorm:"not null;default:0"`
 	ModelName          string `json:"model_name" gorm:"type:varchar(128);default:''"`
 	SeatId             int    `json:"seat_id" gorm:"column:seat_id;default:0"`
-	Id                 int    `json:"id" gorm:"primaryKey"`
+	Id                 int    `json:"id" gorm:"primaryKey;index:idx_cpr_pending_id,priority:2"`
 	RequestId          string `json:"request_id" gorm:"type:varchar(128);uniqueIndex"`
 	UserId             int    `json:"user_id" gorm:"index"`
 	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index;index:idx_cpr_sub_status,priority:1"`
