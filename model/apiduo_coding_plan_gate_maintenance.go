@@ -121,21 +121,39 @@ func (audit CodingPlanAudit) RebuildCodingPlanGate(subID int) error {
 	})
 }
 
-func RebuildCodingPlanGateState(subscriptionId int) error {
-	sid := subscriptionId
-	owner, err := holdCodingPlanGate(sid)
-	if err != nil {
-		return err
-	}
-	defer unholdCodingPlanGate(sid, owner)
-	return rebuildCodingPlanGateStateLocked(sid, owner)
+func RebuildCodingPlanGateState(sid int) error {
+	_, err := rebuildCodingPlanGateState(sid, false)
+	return err
 }
 
-func rebuildCodingPlanGateStateLocked(sid int, owner string) error {
-	g, err := readCodingGateSnapshot(context.Background(), sid)
+func rebuildCodingPlanGateState(sid int, recoveryOnly bool) (bool, error) {
+	owner, err := holdCodingPlanGate(sid)
 	if err != nil {
-		return err
+		return false, err
 	}
+	defer unholdCodingPlanGate(sid, owner)
+	g, err := readCodingGateSnapshot(context.Background(), sid)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !g.sub.CodingEnabled) {
+		return false, ErrCodingPlanSubscriptionMissing
+	}
+	if err != nil {
+		return false, err
+	}
+	// 扫描后可能已经由管理员或另一节点完成恢复。
+	if recoveryOnly && !g.sub.CodingGateRecovery {
+		return false, nil
+	}
+	if err := g.rebuildLocked(owner); err != nil {
+		return false, err
+	}
+	if g.sub.CodingGateRecovery {
+		return finishCodingPlanGateRecovery(sid, owner)
+	}
+	return true, nil
+}
+
+func (g *codingGateSnapshot) rebuildLocked(owner string) error {
+	sid := g.sub.Id
 	keys := codingPlanWindowAllKeys(sid)
 	hold := codingPlanGateHoldKey(sid)
 	ctx := context.Background()
@@ -184,7 +202,7 @@ func rebuildCodingPlanGateStateLocked(sid int, owner string) error {
 			break
 		}
 	}
-	err = common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+	err := common.RDB.Watch(ctx, func(tx *redis.Tx) error {
 		if current, err := tx.Get(ctx, hold).Result(); err != nil || current != owner {
 			return errors.New("Coding Plan gate hold expired")
 		}
@@ -252,29 +270,36 @@ func rebuildCodingPlanGateStateLocked(sid int, owner string) error {
 // 轮转扫描起点，避免前一批长请求长期占据全部名额。
 var codingGateCursor atomic.Int64
 
-func codingGateCandidates(ctx context.Context, afterID int64, limit int) ([]int, error) {
-	// Match EffectiveCodingWindowSeconds, allowing an extra hour only for the coarse DB scan.
+// 与 EffectiveCodingWindowSeconds 一致，只有周期校验粗筛额外放宽一小时。
+func codingGateActiveSubscriptions(db *gorm.DB, now int64) *gorm.DB {
 	const active = `r.status = ? OR (r.status = ? AND r.window_generation = s.coding_window_generation
 		AND r.reserved_at > ? - CASE
 			WHEN COALESCE(NULLIF(s.coding_window_short_seconds, 0), ?) >= ?
 			 AND COALESCE(NULLIF(s.coding_window_short_seconds, 0), ?) < s.coding_window_long_seconds
 			 AND s.coding_window_long_seconds <= ? THEN s.coding_window_long_seconds
 			ELSE ? END)`
-	var ids []int
-	err := DB.WithContext(ctx).Table(DB.NamingStrategy.TableName("CodingPlanReservation")+" AS r").
-		Joins("JOIN "+DB.NamingStrategy.TableName("UserSubscription")+" AS s ON s.id = r.user_subscription_id").
-		Where("r.user_subscription_id > ?", afterID).
-		Where(active, CodingReservationStatusReserved, CodingReservationStatusSettled, common.GetTimestamp()-3600,
+	return db.Table(db.NamingStrategy.TableName("CodingPlanReservation")+" AS r").
+		Joins("JOIN "+db.NamingStrategy.TableName("UserSubscription")+" AS s ON s.id = r.user_subscription_id").
+		Where(active, CodingReservationStatusReserved, CodingReservationStatusSettled, now,
 			codingplan.DefaultWindowShortSeconds, codingplan.MinWindowSeconds, codingplan.DefaultWindowShortSeconds,
 			codingplan.MaxWindowSeconds, codingplan.DefaultWindowLongSeconds).
-		Distinct("r.user_subscription_id").Order("r.user_subscription_id").Limit(limit).Pluck("r.user_subscription_id", &ids).Error
+		Distinct("r.user_subscription_id").Order("r.user_subscription_id")
+}
+
+func codingGateCandidates(ctx context.Context, afterID int64, limit int) ([]int, error) {
+	var ids []int
+	err := codingGateActiveSubscriptions(DB.WithContext(ctx), common.GetTimestamp()-3600).
+		Where("r.user_subscription_id > ? AND s.coding_gate_recovery = ?", afterID, false).
+		Limit(limit).Pluck("r.user_subscription_id", &ids).Error
 	if err != nil {
 		return nil, err
 	}
 	// 即使最后一笔在两轮之间退款或过期，仍要完成已经开始的校验。
 	var pending []int
-	err = DB.WithContext(ctx).Model(&CodingPlanGateCheck{}).Where("user_subscription_id > ? AND round_started_at > 0", afterID).
-		Order("user_subscription_id").Limit(limit).Pluck("user_subscription_id", &pending).Error
+	err = DB.WithContext(ctx).Table(DB.NamingStrategy.TableName("CodingPlanGateCheck")+" AS c").
+		Joins("JOIN "+DB.NamingStrategy.TableName("UserSubscription")+" AS s ON s.id = c.user_subscription_id").
+		Where("c.user_subscription_id > ? AND c.round_started_at > 0 AND s.coding_gate_recovery = ?", afterID, false).
+		Order("c.user_subscription_id").Limit(limit).Pluck("c.user_subscription_id", &pending).Error
 	if len(pending) > 0 {
 		ids = append(ids, pending...)
 		slices.Sort(ids)

@@ -91,7 +91,7 @@ func (v *codingGateVerifier) checkFastSubscription(ctx context.Context, sid int)
 	if err != nil {
 		return err
 	}
-	if g.sub.CodingResetPending {
+	if g.sub.CodingGateRecovery || g.sub.CodingResetPending {
 		v.Busy++
 		return nil
 	}
@@ -113,7 +113,7 @@ func (v *codingGateVerifier) checkFastSubscription(ctx context.Context, sid int)
 	if err != nil {
 		return err
 	}
-	if current.sub.CodingResetPending || g.sub.CodingWindowGeneration != current.sub.CodingWindowGeneration || g.durations != current.durations {
+	if current.sub.CodingGateRecovery || current.sub.CodingResetPending || g.sub.CodingWindowGeneration != current.sub.CodingWindowGeneration || g.durations != current.durations {
 		return nil
 	}
 	// 租约只复核仍在途的异常行；窗口和积压则须重新判断整个订阅的当前预期。
@@ -121,7 +121,7 @@ func (v *codingGateVerifier) checkFastSubscription(ctx context.Context, sid int)
 	if err != nil || reason == "" {
 		return err
 	}
-	return v.rebuild(ctx, sid, owner, reason)
+	return v.rebuild(ctx, &current, owner, reason)
 }
 
 func (v *codingGateVerifier) inspectFastGate(ctx context.Context, g *codingGateSnapshot, suspects []int, recheck bool) (string, []int, error) {

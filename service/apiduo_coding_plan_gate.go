@@ -34,6 +34,9 @@ func StartCodingPlanGateMaintenanceTask() {
 		return
 	}
 	codingPlanGateMaintenanceOnce.Do(func() {
+		if _, err := model.EnsureCodingPlanGateRecoveryState(); err != nil {
+			common.SysError(common.LogText("Coding Plan gate initialization failed: %s", err.Error()))
+		}
 		gopool.Go(func() {
 			ticker := time.NewTicker(codingPlanGateMaintenanceInterval)
 			defer ticker.Stop()
@@ -59,6 +62,34 @@ func runCodingPlanMaintenance(ticks int) {
 	if err := RetryPendingTaskSettlements(codingPlanTaskSettlementBatch); err != nil {
 		common.SysLog(common.LogText("Task settlement retry failed: %s", err.Error()))
 	}
+	maintainCodingPlanGateState(ticks)
+	pruneCodingPlanGateCompensations()
+	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {
+		if _, _, err := ReconcileCodingPlanLedgerBatch(codingPlanLedgerReconcileBatch); err != nil {
+			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
+		}
+	}
+	if ticks%codingPlanRetentionTicks == 0 {
+		if _, err := model.PruneAuditOutbox(30*24*3600, 500); err != nil {
+			common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
+		}
+	}
+}
+
+func maintainCodingPlanGateState(ticks int) {
+	if _, err := model.EnsureCodingPlanGateRecoveryState(); err != nil {
+		if common.RedisEnabled || ticks%20 == 0 {
+			common.SysLog(common.LogText("Coding Plan gate initialization failed: %s", err.Error()))
+		}
+		return
+	}
+	recovered, err := model.RecoverCodingPlanGateSubscriptions(0)
+	if err != nil {
+		common.SysLog(common.LogText("Coding Plan gate recovery failed: %s", err.Error()))
+	}
+	if recovered > 0 {
+		common.SysLog(common.LogText("Coding Plan gate recovered %d subscriptions", recovered))
+	}
 	fast, err := model.ReconcileCodingPlanGateFastState(0)
 	if err != nil {
 		common.SysLog(common.LogText("Coding Plan gate fast check failed: %s", err.Error()))
@@ -72,17 +103,6 @@ func runCodingPlanMaintenance(ticks int) {
 	}
 	if stats.Rebuilds > 0 || err != nil || (ticks%20 == 0 && (stats.CheckedCandidates > 0 || stats.TimedOut)) {
 		common.SysLog(common.LogText("Coding Plan gate reconciliation: candidates=%d rows=%d rechecked=%d batches=%d commands=%d peak_pipeline=%d pruned=%d busy=%d failures=%d rebuilt=%d reasons=%v timed_out=%t duration=%s", stats.CheckedCandidates, stats.RowsChecked, stats.RecheckedRows, stats.Batches, stats.Commands, stats.MaxPipelineCommands, stats.Pruned, stats.Busy, stats.Failures, stats.Rebuilds, stats.RebuildReasons, stats.TimedOut, stats.Duration))
-	}
-	pruneCodingPlanGateCompensations()
-	if ticks%codingPlanLedgerReconcileTicks == 0 && model.CodingPlanLedgerAuditEnabled() {
-		if _, _, err := ReconcileCodingPlanLedgerBatch(codingPlanLedgerReconcileBatch); err != nil {
-			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
-		}
-	}
-	if ticks%codingPlanRetentionTicks == 0 {
-		if _, err := model.PruneAuditOutbox(30*24*3600, 500); err != nil {
-			common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
-		}
 	}
 }
 

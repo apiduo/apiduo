@@ -130,7 +130,7 @@ type CodingPlanScopedUsage struct {
 
 func codingUsageBudget(sub *UserSubscription, now int64) CodingPlanUsageBudget {
 	short, long := sub.CodingWindowSeconds()
-	gate, gateErr := GetCodingPlanGateUsage(sub.Id, short, long)
+	gate, gateErr := sub.codingGateUsage()
 	if gateErr != nil {
 		gate = CodingPlanGateUsage{}
 	}

@@ -207,8 +207,8 @@ func ListCodingPlanSeats(userID, subID int) (CodingPlanSeatList, error) {
 		list.UsageAvailable = list.Seats[0].UsageAvailable
 		list.ConcurrencyAvailable = list.Seats[0].ConcurrencyAvailable
 	} else {
-		// 尚无分组时没有可查询的席位键，闸门可用性只取决于 Redis 是否就绪。
-		list.ConcurrencyAvailable = codingPlanGateRedisReady() == nil
+		list.ConcurrencyAvailable = !sub.CodingGateRecovery && codingPlanGateRedisReady() == nil &&
+			common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() == 1
 	}
 	return list, err
 }
@@ -217,7 +217,7 @@ func populateCodingSeatConcurrency(sub *UserSubscription, views []CodingPlanSeat
 	for i := range views {
 		views[i].EffectiveConcurrencyLimit = views[i].effectiveConcurrencyLimit(sub)
 	}
-	if codingPlanGateRedisReady() != nil {
+	if sub.CodingGateRecovery || codingPlanGateRedisReady() != nil {
 		return
 	}
 	ctx := context.Background()
@@ -228,7 +228,8 @@ func populateCodingSeatConcurrency(sub *UserSubscription, views []CodingPlanSeat
 	for i := range views {
 		counts[i] = pipe.ZCount(ctx, codingPlanSeatConcurrencyKey(sub.Id, views[i].Id), minScore, "+inf")
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	ready := pipe.Exists(ctx, codingPlanGateReadyKey())
+	if _, err := pipe.Exec(ctx); err != nil || ready.Val() != 1 {
 		return
 	}
 	for i, count := range counts {

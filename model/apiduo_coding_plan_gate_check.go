@@ -165,6 +165,9 @@ func (v *codingGateVerifier) verifySubscription(ctx context.Context, sid, budget
 	if err != nil {
 		return err
 	}
+	if g.sub.CodingGateRecovery {
+		return nil
+	}
 	if check.RoundStartedAt == 0 || !check.matches(&g) {
 		next := g.newGateCheck()
 		next.UpdatedAt, next.LastCompletedAt = check.UpdatedAt, check.LastCompletedAt
@@ -337,7 +340,7 @@ func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codi
 	if err != nil {
 		return false, err
 	}
-	if before.sub.CodingWindowGeneration != g.sub.CodingWindowGeneration || before.durations != g.durations {
+	if g.sub.CodingGateRecovery || before.sub.CodingWindowGeneration != g.sub.CodingWindowGeneration || before.durations != g.durations {
 		return false, nil
 	}
 	var rows []CodingPlanReservation
@@ -349,10 +352,11 @@ func (v *codingGateVerifier) confirmGateDamage(ctx context.Context, before *codi
 	if err != nil || reason == "" {
 		return err == nil, err
 	}
-	return false, v.rebuild(ctx, sid, owner, reason)
+	return false, v.rebuild(ctx, &g, owner, reason)
 }
 
-func (v *codingGateVerifier) rebuild(ctx context.Context, sid int, owner, reason string) error {
+func (v *codingGateVerifier) rebuild(ctx context.Context, g *codingGateSnapshot, owner, reason string) error {
+	sid := g.sub.Id
 	// hold 阻止补偿写 Redis，但不阻止结算或退款提交。给本轮新产生的待处理事件一次重放机会。
 	if reason != "counter_missing" {
 		var pending CodingPlanGateCompensation
@@ -369,7 +373,7 @@ func (v *codingGateVerifier) rebuild(ctx context.Context, sid int, owner, reason
 		return nil
 	}
 	v.RebuildReasons[reason]++
-	if err := rebuildCodingPlanGateStateLocked(sid, owner); err != nil {
+	if err := g.rebuildLocked(owner); err != nil {
 		return fmt.Errorf("%s: %w", reason, err)
 	}
 	v.Rebuilds++
@@ -394,6 +398,9 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 	if err != nil {
 		return err
 	}
+	if g.sub.CodingGateRecovery {
+		return nil
+	}
 	if !c.matches(&g) {
 		next := g.newGateCheck()
 		next.UpdatedAt, next.LastCompletedAt = c.UpdatedAt, c.LastCompletedAt
@@ -407,7 +414,7 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 		return cmd.Err()
 	}
 	if cmd.Val() == "COUNTER_MISSING" {
-		return v.rebuild(ctx, sid, owner, "counter_missing")
+		return v.rebuild(ctx, &g, owner, "counter_missing")
 	}
 	result, err := cmd.Int64Slice()
 	if err != nil || len(result) != 6 {
@@ -427,7 +434,7 @@ func (v *codingGateVerifier) finishGateCheck(ctx context.Context, c *CodingPlanG
 		return err
 	}
 	if !matches {
-		return v.rebuild(ctx, sid, owner, "aggregate_mismatch")
+		return v.rebuild(ctx, &g, owner, "aggregate_mismatch")
 	}
 	return g.completeGateCheck("clean")
 }

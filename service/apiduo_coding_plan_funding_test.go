@@ -133,6 +133,9 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.CodingPlanSeat{},
 	))
 
+	_, err = model.EnsureCodingPlanGateRecoveryState()
+	require.NoError(t, err)
+
 	var version string
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -1456,6 +1459,10 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 						if _, ok := tx.Statement.Model.(*model.UserSubscription); !ok {
 							return
 						}
+						if len(stages) != 0 {
+							stages = append(stages, "recovery")
+							break
+						}
 						require.NoError(t, db.First(&compensation, compensation.Id).Error)
 						assert.Positive(t, compensation.ResolvedAt)
 						var settled model.CodingPlanReservation
@@ -1470,7 +1477,7 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 						stages = append(stages, "task")
 						return
 					case *[]model.CodingPlanReservation:
-						if len(stages) == 0 || stages[len(stages)-1] != "task" {
+						if len(stages) == 0 || stages[len(stages)-1] != "recovery" {
 							return
 						}
 						stages = append(stages, "fast")
@@ -1490,7 +1497,7 @@ func TestCodingPlanTaskSettlementSubmissionRecovery(t *testing.T) {
 				}))
 				runCodingPlanMaintenance(1)
 				require.NoError(t, db.Callback().Query().Remove(hook))
-				require.Equal(t, []string{"reset", "task", "fast", "deep"}, stages)
+				require.Equal(t, []string{"reset", "task", "recovery", "fast", "deep"}, stages)
 				checkCodingSettlement(t, task, tc.final, 3)
 				var submission model.CodingPlanUsageEvent
 				require.NoError(t, db.Where("event_type = ?", "settle").First(&submission).Error)
@@ -1691,4 +1698,21 @@ func TestCodingPlanSettlementRetryRotation(t *testing.T) {
 	require.NoError(t, model.RetryPendingCodingPlanSettlements(50))
 	require.NoError(t, model.DB.First(sub, sub.Id).Error)
 	assert.EqualValues(t, 26, sub.AmountUsed)
+}
+
+func TestCodingPlanGateMaintenanceAfterRedisLoss(t *testing.T) {
+	_, sub := setupCodingPlanFundingTest(t)
+	initCodingPlanMaintenanceTestDB(t)
+	req := model.CodingPlanAdmissionRequest{UserId: sub.UserId, SubscriptionId: sub.Id, RequestId: "in-flight", TokenId: 7, Amount: 18}
+	_, err := model.PreConsumeCodingPlanSubscription(req)
+	require.NoError(t, err)
+	require.NoError(t, common.RDB.FlushDB(t.Context()).Err())
+	runCodingPlanMaintenance(1)
+	require.NoError(t, model.DB.First(sub, sub.Id).Error)
+	assert.False(t, sub.CodingGateRecovery)
+	usage, err := model.GetCodingPlanGateUsage(sub.Id, 0, 0)
+	require.NoError(t, err)
+	assert.EqualValues(t, 18, usage.Window5hUsed)
+	assert.EqualValues(t, 18, usage.WindowWeekUsed)
+	assert.Equal(t, 1, usage.ConcurrencyActive)
 }

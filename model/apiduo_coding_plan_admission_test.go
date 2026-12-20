@@ -34,6 +34,7 @@ func useCodingAdmissionMiniRedis(t *testing.T) *miniredis.Miniredis {
 		client := redis.NewClient(options)
 		require.NoError(t, client.FlushDB(context.Background()).Err())
 		common.RedisEnabled, common.RDB = true, client
+		require.NoError(t, client.Set(t.Context(), codingPlanGateReadyKey(), "1", 0).Err())
 		t.Logf("redis backend: real server %s (db %d)", addr, options.DB)
 		t.Cleanup(func() {
 			_ = client.FlushDB(context.Background()).Err()
@@ -45,6 +46,7 @@ func useCodingAdmissionMiniRedis(t *testing.T) *miniredis.Miniredis {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	common.RedisEnabled, common.RDB = true, client
+	require.NoError(t, client.Set(t.Context(), codingPlanGateReadyKey(), "1", 0).Err())
 	t.Cleanup(func() {
 		common.RedisEnabled, common.RDB = previousEnabled, previousRDB
 		_ = client.Close()

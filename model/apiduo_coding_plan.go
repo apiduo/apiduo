@@ -547,6 +547,7 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_window_generation", "`coding_window_generation` integer NOT NULL DEFAULT 0"},
 			{"coding_reset_used", "`coding_reset_used` integer NOT NULL DEFAULT 0"},
 			{"coding_reset_pending", "`coding_reset_pending` numeric NOT NULL DEFAULT 0"},
+			{"coding_gate_recovery", "`coding_gate_recovery` numeric NOT NULL DEFAULT 0"},
 			{"coding_last_reset_at", "`coding_last_reset_at` bigint NOT NULL DEFAULT 0"},
 			{"coding_concurrency_limit", "`coding_concurrency_limit` integer NOT NULL DEFAULT 0"},
 			{"coding_token_limit", "`coding_token_limit` integer NOT NULL DEFAULT 0"},

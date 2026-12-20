@@ -45,6 +45,7 @@ func useCodingPlanIntegrationRedis(t *testing.T) {
 		common.RedisEnabled, common.RDB = previousEnabled, previousRDB
 		_ = client.Close()
 	})
+	require.NoError(t, client.Set(t.Context(), "coding:v1:gate:ready", "1", 0).Err())
 }
 
 // 普通订阅退场 + Coding 购买 + 管理端校验在三种数据库上的 HTTP 层端到端验证；
@@ -328,6 +329,15 @@ func TestCodingPlanStatusLiveUsageDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 400000, current.WindowWeekUsed)
 			assert.Equal(t, 1, current.ConcurrencyActive)
 			assert.EqualValues(t, 30, current.AmountUsed)
+
+			require.NoError(t, common.RDB.Del(ctx, "coding:v1:gate:ready").Err())
+			current = queryCurrent(t)
+			assert.False(t, current.GateAvailable)
+			assert.EqualValues(t, 30, current.AmountUsed)
+			require.NoError(t, model.DB.Model(sub).UpdateColumn("coding_gate_recovery", true).Error)
+			require.NoError(t, common.RDB.Set(ctx, "coding:v1:gate:ready", "1", 0).Err())
+			assert.False(t, queryCurrent(t).GateAvailable)
+			require.NoError(t, model.DB.Model(sub).UpdateColumn("coding_gate_recovery", false).Error)
 
 			// Redis 不可用时降级为 0，快照字段仍正常返回。
 			common.RedisEnabled = false

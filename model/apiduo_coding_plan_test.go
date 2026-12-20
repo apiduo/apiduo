@@ -185,7 +185,12 @@ func TestEnsureCodingPlanSchemaAddsMissingColumnsOnSQLite(t *testing.T) {
 	require.NoError(t, db.Exec("CREATE TABLE subscription_plans (id integer, title varchar(128) NOT NULL, PRIMARY KEY (id))").Error)
 	require.NoError(t, db.Exec("CREATE TABLE user_subscriptions (id integer, user_id integer, PRIMARY KEY (id))").Error)
 
+	require.NoError(t, db.Exec("INSERT INTO user_subscriptions (id, user_id) VALUES (1, 42)").Error)
 	require.NoError(t, EnsureCodingPlanSchema())
+	var sub UserSubscription
+	require.NoError(t, db.Select("user_id", "coding_gate_recovery").First(&sub, 1).Error)
+	assert.Equal(t, 42, sub.UserId)
+	assert.False(t, sub.CodingGateRecovery)
 
 	columns := []string{
 		"coding_enabled", "coding_protocols", "coding_model_prefixes",

@@ -621,6 +621,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_total"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_used"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_reset_pending"))
+			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_gate_recovery"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "coding_last_reset_at"))
 			assert.True(t, db.Migrator().HasColumn(&UserSubscription{}, "allow_wallet_overflow"))
 

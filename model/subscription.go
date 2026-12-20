@@ -341,6 +341,7 @@ type UserSubscription struct {
 	CodingWindowGeneration int   `json:"coding_window_generation" gorm:"type:int;not null;default:0"`
 	CodingResetUsed        int   `json:"coding_reset_used" gorm:"type:int;not null;default:0"`
 	CodingResetPending     bool  `json:"coding_reset_pending" gorm:"column:coding_reset_pending;not null;default:false"`
+	CodingGateRecovery     bool  `json:"coding_gate_recovery" gorm:"column:coding_gate_recovery;not null;default:false"`
 	CodingLastResetAt      int64 `json:"coding_last_reset_at" gorm:"type:bigint;not null;default:0"`
 	// P2 收尾余量预留：P0 不参与任何准入判断。
 	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
