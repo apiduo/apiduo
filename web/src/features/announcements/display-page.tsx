@@ -3,6 +3,9 @@ import { AlertTriangle, Info, RadioTower, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AnnouncementPhase } from '@/features/dashboard/types'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { formatShortDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -13,7 +16,7 @@ interface ScreenAnnouncement {
   type?: string
   publishDate?: string
   expiresAt?: string
-  phases?: Array<{ at: string; title: string; description?: string }>
+  phases?: AnnouncementPhase[]
 }
 
 interface ScreenPayload {
@@ -29,11 +32,11 @@ const LEVEL_STYLE: Record<
   string,
   { label: string; color: string; icon: typeof Info }
 > = {
-  error: { label: '紧急', color: '#ff5f52', icon: AlertTriangle },
-  ongoing: { label: '进行中', color: '#4a9eff', icon: RadioTower },
-  warning: { label: '注意', color: '#f5a524', icon: AlertTriangle },
-  success: { label: '已完成', color: '#35c46a', icon: Sparkles },
-  default: { label: '公告', color: '#78838f', icon: Info },
+  error: { label: 'Critical', color: '#ff5f52', icon: AlertTriangle },
+  ongoing: { label: 'Ongoing', color: '#4a9eff', icon: RadioTower },
+  warning: { label: 'Warning', color: '#f5a524', icon: AlertTriangle },
+  success: { label: 'Completed', color: '#35c46a', icon: Sparkles },
+  default: { label: 'Announcement', color: '#78838f', icon: Info },
 }
 
 /**
@@ -47,25 +50,27 @@ const LEVEL_STYLE: Record<
  * 这里显示「未启用」，不区分「没配」和「配错了」。
  */
 export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [now, setNow] = useState(() => new Date())
   const [index, setIndex] = useState(0)
 
-  const { data, isLoading, isError } = useQuery<ScreenPayload | null>({
-    queryKey: ['screen-announcements', screenKey],
-    enabled: Boolean(screenKey),
-    refetchInterval: 60_000,
-    retry: false,
-    queryFn: async () => {
-      const response = await fetch(
-        `/api/display/announcements?k=${encodeURIComponent(screenKey)}`,
-        { headers: { Accept: 'application/json' } }
-      )
-      if (!response.ok) return null
-      const body = await response.json()
-      return (body?.data as ScreenPayload) ?? null
-    },
-  })
+  const { data, dataUpdatedAt, isLoading, isError } =
+    useQuery<ScreenPayload | null>({
+      queryKey: ['screen-announcements', screenKey],
+      enabled: Boolean(screenKey),
+      refetchInterval: 60_000,
+      retry: false,
+      queryFn: async () => {
+        const response = await fetch(
+          `/api/display/announcements?k=${encodeURIComponent(screenKey)}`,
+          { headers: { Accept: 'application/json' } }
+        )
+        if (!response.ok) return null
+        const body = await response.json()
+        return (body?.data as ScreenPayload) ?? null
+      },
+    })
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000)
@@ -88,7 +93,11 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
   const active = items[index % Math.max(total, 1)]
 
   if (isLoading) {
-    return <ScreenShell><p className='text-muted text-lg'>{t('Loading…')}</p></ScreenShell>
+    return (
+      <ScreenShell>
+        <p className='text-muted text-lg'>{t('Loading…')}</p>
+      </ScreenShell>
+    )
   }
 
   if (isError || !data) {
@@ -118,7 +127,8 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
 
   const level = LEVEL_STYLE[active.type ?? 'default'] ?? LEVEL_STYLE.default
   const LevelIcon = level.icon
-  const title = active.title?.trim() || active.content?.slice(0, 40) || t('Announcement')
+  const title =
+    active.title?.trim() || active.content?.slice(0, 40) || t('Announcement')
 
   return (
     <ScreenShell siteName={data.site_name} now={now}>
@@ -128,10 +138,13 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
           <div className='flex items-center gap-[1vw]'>
             <span
               className='flex items-center gap-[0.5vw] rounded-full px-[1vw] py-[0.4vw] text-[1.1vw] font-medium'
-              style={{ backgroundColor: `${level.color}1f`, color: level.color }}
+              style={{
+                backgroundColor: `${level.color}1f`,
+                color: level.color,
+              }}
             >
               <LevelIcon className='size-[1.3vw]' />
-              {level.label}
+              {t(level.label)}
             </span>
             {active.publishDate && (
               <span className='text-muted text-[1.1vw] tabular-nums'>
@@ -148,7 +161,7 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
           </h1>
 
           {active.content && active.content !== title && (
-            <p className='text-[1.9vw] leading-[1.55] text-[#c9d1d9] whitespace-pre-line'>
+            <p className='text-[1.9vw] leading-[1.55] whitespace-pre-line text-[#c9d1d9]'>
               {active.content}
             </p>
           )}
@@ -158,15 +171,27 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
               {active.phases.map((phase) => {
                 const reached = new Date(phase.at).getTime() <= now.getTime()
                 return (
-                  <li key={`${phase.at}-${phase.title}`} className='flex items-center gap-[0.7vw]'>
+                  <li
+                    key={`${phase.at}-${phase.title}`}
+                    className='flex items-center gap-[0.7vw]'
+                  >
                     <span
                       className='size-[0.8vw] rounded-full'
-                      style={{ backgroundColor: reached ? level.color : '#3a434e' }}
+                      style={{
+                        backgroundColor: reached ? level.color : '#3a434e',
+                      }}
                     />
                     <span className='text-muted text-[1.1vw] tabular-nums'>
                       {formatShortDateTime(new Date(phase.at))}
                     </span>
-                    <span className='text-[1.2vw]'>{phase.title}</span>
+                    <span className='text-[1.2vw]'>
+                      {phase.title}
+                      {phase.desc && (
+                        <span className='block max-w-[24vw] text-[1vw] text-[#c9d1d9]'>
+                          {phase.desc}
+                        </span>
+                      )}
+                    </span>
                   </li>
                 )
               })}
@@ -181,9 +206,13 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
               .filter((_, position) => position !== index % total)
               .slice(0, 5)
               .map((item) => {
-                const itemLevel = LEVEL_STYLE[item.type ?? 'default'] ?? LEVEL_STYLE.default
+                const itemLevel =
+                  LEVEL_STYLE[item.type ?? 'default'] ?? LEVEL_STYLE.default
                 return (
-                  <div key={item.id ?? item.title} className='flex items-start gap-[0.6vw] py-[0.4vw]'>
+                  <div
+                    key={item.id ?? item.title}
+                    className='flex items-start gap-[0.6vw] py-[0.4vw]'
+                  >
                     <span
                       className='mt-[0.6vw] size-[0.5vw] shrink-0 rounded-full'
                       style={{ backgroundColor: itemLevel.color }}
@@ -201,9 +230,20 @@ export function AnnouncementDisplayPage({ screenKey }: { screenKey: string }) {
       <footer className='mt-[2vw] flex items-center justify-between border-t border-[#242b34] pt-[1vw] text-[0.95vw] text-[#5c6672]'>
         <span className='flex items-center gap-[0.5vw]'>
           <span className='size-[0.5vw] rounded-full bg-[#35c46a]' />
-          {total} 条公告 · 每 10 秒轮播
+          {total === 1
+            ? t('1 announcement')
+            : t('{{total}} announcements · Rotates every {{seconds}} seconds', {
+                total: formatNumber(total, locale),
+                seconds: formatNumber(ROTATE_MS / 1000, locale),
+              })}
         </span>
-        <span className='tabular-nums'>最后同步 {now.toLocaleTimeString('zh-CN', { hour12: false })}</span>
+        <span className='tabular-nums'>
+          {t('Last synced at {{time}}', {
+            time: new Date(dataUpdatedAt).toLocaleTimeString(locale, {
+              hour12: false,
+            }),
+          })}
+        </span>
       </footer>
     </ScreenShell>
   )
@@ -218,15 +258,21 @@ function ScreenShell({
   siteName?: string
   now?: Date
 }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
     <div className='flex min-h-screen w-full flex-col bg-[#0d1014] px-[3vw] py-[2.5vw] text-[#f2f5f8]'>
       <header className='mb-[2vw] flex items-baseline justify-between'>
         <span className='text-[1.4vw] font-medium tracking-wide text-[#f2f5f8]'>
-          {siteName ?? '大屏公告'}
+          {siteName || t('Announcement display')}
         </span>
         {now && (
-          <span className={cn('text-[2.2vw] font-light tabular-nums text-[#8b96a3]')}>
-            {now.toLocaleTimeString('zh-CN', { hour12: false })}
+          <span
+            className={cn(
+              'text-[2.2vw] font-light tabular-nums text-[#8b96a3]'
+            )}
+          >
+            {now.toLocaleTimeString(locale, { hour12: false })}
           </span>
         )}
       </header>

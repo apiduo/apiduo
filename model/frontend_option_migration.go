@@ -128,9 +128,11 @@ func transformLegacyAnnouncements(value string) (string, error) {
 	if strings.TrimSpace(value) == "" {
 		return "", errors.New("value is empty")
 	}
-	if err := console_setting.ValidateConsoleSettings(value, "Announcements"); err != nil {
+	/* APIDUO:announcement:BEGIN */
+	if err := console_setting.ValidateLegacyAnnouncements(value); err != nil {
 		return "", err
 	}
+	/* APIDUO:announcement:END */
 	return value, nil
 }
 

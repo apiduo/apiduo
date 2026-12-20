@@ -1,22 +1,34 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook as renderReactHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { AnnouncementsPanel } from '@/features/dashboard/components/overview/announcements-panel'
 import { useConsoleAnnouncements } from '@/hooks/use-console-announcements'
+import { useNotifications, getAnnouncementKey } from '@/hooks/use-notifications'
 import { getConsoleAnnouncements } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
+import { useNotificationStore } from '@/stores/notification-store'
 
 vi.mock('@/lib/api', () => ({
   getConsoleAnnouncements: vi.fn(),
+  getNotice: async () => ({ success: true, data: ' Legacy ' }),
 }))
 
-vi.mock('@/hooks/use-status', () => ({
-  useStatus: () => ({
-    status: { announcements_enabled: true },
-    loading: false,
-    error: null,
-  }),
+const site = vi.hoisted(() => ({
+  status: { announcements_enabled: true } as {
+    announcements_enabled: boolean
+  } | null,
+  loading: false,
 }))
+vi.mock('@/hooks/use-status', () => ({ useStatus: () => site }))
 
 const mockGetConsoleAnnouncements = vi.mocked(getConsoleAnnouncements)
 
@@ -49,10 +61,14 @@ function renderHook() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  site.status = { announcements_enabled: true }
+  site.loading = false
 })
 
 afterEach(() => {
   cleanup()
+  useNotificationStore.setState(useNotificationStore.getInitialState(), true)
+  localStorage.removeItem('notification-storage')
   useAuthStore.setState(useAuthStore.getInitialState(), true)
 })
 
@@ -89,4 +105,150 @@ describe('useConsoleAnnouncements', () => {
       expect(mockGetConsoleAnnouncements).toHaveBeenCalledTimes(1)
     })
   })
+})
+
+function signIn() {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'reader',
+    role: 1,
+    quota: 0,
+    used_quota: 0,
+    request_count: 0,
+  })
+}
+
+function notifications(items: Record<string, unknown>[]) {
+  signIn()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  client.setQueryData(['console-announcements'], { success: true, data: items })
+  client.setQueryData(['notice'], { success: true, data: ' Legacy ' })
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  return { ...renderReactHook(useNotifications, { wrapper }), wrapper }
+}
+
+test('status pending shows loading only for signed-in readers and never requests the feed', () => {
+  site.status = null
+  site.loading = true
+  const { getByTestId } = renderHook()
+  expect(getByTestId('out')).toHaveTextContent('"loading":false')
+  act(signIn)
+  expect(getByTestId('out')).toHaveTextContent('"loading":true')
+  expect(mockGetConsoleAnnouncements).not.toHaveBeenCalled()
+})
+
+test('opening the bell and switching tabs keeps Notice unread until explicit mark all', () => {
+  const { result } = notifications([])
+  act(() => result.current.setPopoverOpen(true))
+  act(() => result.current.setActiveTab('announcements'))
+  expect(result.current.unreadNoticeCount).toBe(1)
+  act(() => result.current.markAllAsRead())
+  expect(result.current.unreadCount).toBe(0)
+})
+
+test('each outlet uses its own placements and defaults, with critical confirmation independent of the bell', () => {
+  const { result } = notifications([
+    { id: 1, type: 'error', placements: ['popover'] },
+    { id: 2, type: 'ongoing', placements: ['dashboard'] },
+    { id: 3, type: 'warning', placements: ['banner'] },
+    { id: 4, type: 'error', placements: ['banner'] },
+    { id: 5, type: 'error' },
+    { id: 6, type: 'error', placements: ['screen'] },
+    { id: 7, category: 'changelog', placements: [], type: 'error' },
+    { id: 8, type: 'default', placements: [] },
+  ])
+  expect(result.current.announcements.map((item) => item.id)).toEqual([1, 5])
+  expect(result.current.unreadAnnouncementsCount).toBe(2)
+  expect(result.current.featuredAnnouncement?.id).toBe(2)
+  expect(result.current.criticalAnnouncement?.id).toBe(4)
+  expect(result.current.unreadChangelogCount).toBe(1)
+  expect(
+    result.current.unreadCriticalAnnouncements.map((item) => item.id)
+  ).toEqual([1, 4, 5, 6])
+  act(() => result.current.markAllAsRead())
+  expect(
+    result.current.unreadCriticalAnnouncements.map((item) => item.id)
+  ).toEqual([4, 6])
+  expect(result.current.unreadChangelogCount).toBe(1)
+})
+
+test('panel click acknowledges the current version across all outlets and leaves older versions distinct', () => {
+  const item = {
+    id: 4,
+    type: 'error',
+    content: 'Alert',
+    updatedAt: '2026-11-01T10:00:00Z',
+    placements: ['dashboard', 'banner', 'popover'],
+  }
+  const { result, wrapper } = notifications([
+    item,
+    { id: 2, content: 'Legacy item' },
+    { id: 3, content: 'Bell only', placements: ['popover'] },
+    { id: 5, content: 'Banner only', placements: ['banner'] },
+  ])
+  render(<AnnouncementsPanel />, { wrapper })
+  expect(screen.queryByText('Bell only')).toBeNull()
+  expect(screen.queryByText('Banner only')).toBeNull()
+  expect(screen.getByText('Legacy item')).toBeVisible()
+  expect(result.current.unreadAnnouncementsCount).toBe(3)
+  fireEvent.click(screen.getByRole('button', { name: /Alert/ }))
+  expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([
+    'id:4:2026-11-01T10:00:00Z',
+  ])
+  expect(result.current.unreadAnnouncementsCount).toBe(2)
+  expect(result.current.featuredAnnouncement).toBeNull()
+  expect(result.current.criticalAnnouncement).toBeNull()
+  expect(result.current.unreadCriticalAnnouncements).toEqual([])
+  expect(getAnnouncementKey({ id: 4 })).toBe('id:4')
+})
+
+test('disabled feed hides cached content and leaves stored read keys alone', () => {
+  site.status = { announcements_enabled: false }
+  useNotificationStore.setState({ readAnnouncementKeys: ['id:1:old'] })
+  const { result } = notifications([{ id: 1, updatedAt: 'new' }])
+  expect(result.current.announcements).toEqual([])
+  expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([
+    'id:1:old',
+  ])
+})
+
+test('failed feed does not remove old read keys', async () => {
+  signIn()
+  const keys = Array.from({ length: 301 }, (_, i) => `id:${i}`)
+  useNotificationStore.setState({ readAnnouncementKeys: keys })
+  mockGetConsoleAnnouncements.mockResolvedValue({
+    success: false,
+    message: 'failure',
+  })
+  const { client } = renderHook()
+  await waitFor(() =>
+    expect(client.getQueryState(['console-announcements'])?.status).toBe(
+      'error'
+    )
+  )
+  expect(useNotificationStore.getState().readAnnouncementKeys).toEqual(keys)
+})
+
+test('successful load reconciles reads for the full feed before per-surface limits', () => {
+  useNotificationStore.setState({
+    readAnnouncementKeys: ['id:71:old', 'id:72:current'],
+  })
+  const { result } = notifications([
+    ...Array.from({ length: 20 }, (_, id) => ({
+      id,
+      placements: ['dashboard'],
+    })),
+    { id: 71, updatedAt: 'new', type: 'error', placements: ['banner'] },
+    { id: 72, updatedAt: 'current', placements: ['popover'] },
+  ])
+  expect(result.current.criticalAnnouncement?.id).toBe(71)
+  expect(result.current.announcements).toHaveLength(1)
+  expect(result.current.unreadAnnouncementsCount).toBe(0)
+  expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([
+    'id:72:current',
+  ])
 })

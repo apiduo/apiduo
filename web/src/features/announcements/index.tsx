@@ -2,10 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Megaphone, Rss } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
+import { Button } from '@/components/ui/button'
 import {
   Empty,
   EmptyDescription,
@@ -13,13 +14,15 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { AnnouncementTimeline } from '@/features/dashboard/components/overview/announcement-timeline'
 import type { AnnouncementItem } from '@/features/dashboard/types'
 import { api, getAnnouncementArchive } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
+import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 /* APIDUO:announcement:BEGIN */
 
@@ -90,17 +93,24 @@ export function AnnouncementsPage() {
   /* APIDUO:notice-merge:BEGIN */
   // 旧的单条「系统公告」：读到非空且未导入时，给一次性的导入入口。
   const queryClient = useQueryClient()
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
   const [dismissed, setDismissed] = useState(
     () => localStorage.getItem(LEGACY_DISMISSED_KEY) === '1'
   )
   const [importing, setImporting] = useState(false)
   const { data: legacy } = useQuery({
     queryKey: ['legacy-notice'],
+    enabled: isRoot && !dismissed,
     staleTime: 1000 * 60 * 5,
     retry: false,
     queryFn: async () => {
       const response = await api.get('/api/announcements/legacy-notice')
-      return (response.data?.data ?? { notice: '', imported: false }) as {
+      return (requireServerSuccess(response.data)?.data ?? {
+        notice: '',
+        imported: false,
+      }) as {
         notice: string
         imported: boolean
       }
@@ -110,12 +120,17 @@ export function AnnouncementsPage() {
   const handleImportLegacy = async () => {
     setImporting(true)
     try {
-      await api.post('/api/announcements/import-notice')
+      const response = await api.post('/api/announcements/import-notice')
+      requireServerSuccess(response.data)
       toast.success(t('Imported as an announcement'))
       setDismissed(true)
-      await queryClient.invalidateQueries({ queryKey: ['announcement-archive'] })
-    } catch {
-      toast.error(t('Import failed'))
+      await Promise.all(
+        ['announcement-archive', 'console-announcements', 'legacy-notice'].map(
+          (key) => queryClient.invalidateQueries({ queryKey: [key] })
+        )
+      )
+    } catch (error) {
+      handleServerError(error, t('Import failed'))
     } finally {
       setImporting(false)
     }
@@ -137,9 +152,7 @@ export function AnnouncementsPage() {
   const { groups, total } = useMemo(() => {
     const items = (data?.data ?? []) as unknown as AnnouncementItem[]
     // 功能更新不是公告，归档里也不该出现
-    const announcements = items.filter(
-      (item) => item.category !== 'changelog'
-    )
+    const announcements = items.filter((item) => item.category !== 'changelog')
     const filtered =
       filter === 'all'
         ? announcements
@@ -198,7 +211,7 @@ export function AnnouncementsPage() {
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         {/* APIDUO:notice-merge:BEGIN */}
-        {legacy?.notice && !legacy.imported && !dismissed && (
+        {isRoot && legacy?.notice && !legacy.imported && !dismissed && (
           <div className='border-primary/40 bg-primary/5 mb-4 rounded-lg border border-dashed p-4'>
             <p className='text-primary text-sm font-medium'>
               {t('Found a legacy system notice')}

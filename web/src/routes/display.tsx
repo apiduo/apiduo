@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
 import { AnnouncementDisplayPage } from '@/features/announcements/display-page'
@@ -17,12 +18,17 @@ export const Route = createFileRoute('/display')({
   validateSearch: searchSchema,
   component: DisplayRoute,
   // 大屏常年开着，不该被全局错误边界接管成「刷新重试」的页面
-  errorComponent: () => (
-    <div className='flex min-h-screen items-center justify-center bg-[#0d1014] text-[#c9d1d9]'>
-      大屏加载失败，请刷新
-    </div>
-  ),
+  errorComponent: DisplayError,
 })
+
+function DisplayError() {
+  const { t } = useTranslation()
+  return (
+    <div className='flex min-h-screen items-center justify-center bg-[#0d1014] text-[#c9d1d9]'>
+      {t('The display failed to load. Refresh the page.')}
+    </div>
+  )
+}
 
 function DisplayRoute() {
   const { k } = Route.useSearch()

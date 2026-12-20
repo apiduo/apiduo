@@ -1,11 +1,12 @@
 /* APIDUO:announcement:BEGIN */
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useEffect } from 'react'
 
 import { isChangelog } from '@/features/dashboard/lib/announcement-category'
 import { useStatus } from '@/hooks/use-status'
 import { getConsoleAnnouncements } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { pruneAnnouncementReads } from '@/stores/apiduo-announcement-reads'
 import { useAuthStore } from '@/stores/auth-store'
 
 const MAX_ITEMS = 20
@@ -26,34 +27,46 @@ const MAX_ITEMS = 20
  * 会尝试续期并把整页跳到 /sign-in —— 表现为「匿名首页一打开就变登录页」。
  */
 export function useConsoleAnnouncements() {
-  const { status } = useStatus()
+  const { status, loading: statusLoading } = useStatus()
   const authenticated = useAuthStore((state) => Boolean(state.auth.user))
   // status 还没到、或访客未登录时都按「未开启」处理
   const enabled =
     authenticated && (status ? status.announcements_enabled !== false : false)
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isSuccess } = useQuery({
     queryKey: ['console-announcements'],
     queryFn: async () => requireServerSuccess(await getConsoleAnnouncements()),
     enabled,
     staleTime: 1000 * 60,
   })
 
-  // 用 data?.data 而不是展开后的空数组做依赖：后者每次 render 都是新引用，
-  // useMemo 会永远重算，等于没 memo
-  const items = data?.data
+  // 禁用查询仍可能有登录期间的缓存，不能继续展示或用它回收已读记录。
+  const items = enabled && Array.isArray(data?.data) ? data.data : undefined
+  useEffect(() => {
+    if (isSuccess && items) pruneAnnouncementReads(items)
+  }, [items, isSuccess])
 
-  return useMemo(() => {
-    const list = (items ?? []) as Record<string, unknown>[]
+  const outlets = useMemo(() => {
+    const list = items ?? []
+    const notices = list.filter((item) => !isChangelog(item))
+    const inPlace = (place: 'dashboard' | 'popover') =>
+      notices
+        .filter(
+          (item) =>
+            item.placements === undefined ||
+            (Array.isArray(item.placements) && item.placements.includes(place))
+        )
+        .slice(0, MAX_ITEMS)
     return {
-      // 公告与功能更新共用同一个下发数组，按 category 分流。
-      // 面板、铃铛、横幅都从这里取，保证三处看到的是同一份数据。
-      announcements: list
-        .filter((item) => !isChangelog(item))
-        .slice(0, MAX_ITEMS),
-      changelogs: list.filter((item) => isChangelog(item)).slice(0, MAX_ITEMS),
-      loading: enabled && isLoading,
+      announcements: inPlace('dashboard'),
+      popover: inPlace('popover'),
+      critical: notices.filter((item) => item.type === 'error'),
+      changelogs: list.filter(isChangelog).slice(0, MAX_ITEMS),
     }
-  }, [items, enabled, isLoading])
+  }, [items])
+  return {
+    ...outlets,
+    loading: authenticated && (statusLoading || (enabled && isLoading)),
+  }
 }
 /* APIDUO:announcement:END */

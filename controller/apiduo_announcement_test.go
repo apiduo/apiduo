@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"encoding/json"
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +29,7 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 	previousDB := model.DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
 	model.DB = db
 
 	previousValue := console_setting.GetConsoleSetting().Announcements
@@ -39,6 +38,10 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 	previousOptionMap := common.OptionMap
 	common.OptionMap = map[string]string{}
 	t.Cleanup(func() {
+		sqlDB, err := db.DB()
+		if assert.NoError(t, err) {
+			assert.NoError(t, sqlDB.Close())
+		}
 		model.DB = previousDB
 		console_setting.GetConsoleSetting().Announcements = previousValue
 		common.OptionMap = previousOptionMap
@@ -46,6 +49,10 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 
 	engine := gin.New()
 	engine.GET("/api/announcements", ListAnnouncements)
+	engine.GET("/api/announcements/legacy-notice", GetLegacyNotice)
+	engine.POST("/api/announcements/import-notice", ImportLegacyNotice)
+	engine.GET("/api/announcements/archive", ListAnnouncementArchive)
+	engine.GET("/api/display/announcements", GetScreenAnnouncements)
 	engine.POST("/api/announcements", CreateAnnouncement)
 	engine.PATCH("/api/announcements/:id", UpdateAnnouncement)
 	engine.DELETE("/api/announcements/:id", DeleteAnnouncement)
@@ -67,7 +74,7 @@ func decodeAnnouncementList(t *testing.T, response *httptest.ResponseRecorder) [
 		Success bool             `json:"success"`
 		Data    []map[string]any `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
 	require.True(t, payload.Success, "response: %s", response.Body.String())
 	return payload.Data
 }
@@ -158,7 +165,7 @@ func TestCreateAnnouncementRejectsInvalidWindow(t *testing.T) {
 		Success bool   `json:"success"`
 		Message string `json:"message"`
 	}
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
 	assert.False(t, payload.Success, "invalid window must be rejected")
 	assert.Contains(t, payload.Message, "expiry must be later")
 }
@@ -186,6 +193,7 @@ func TestAnnouncementFeedRendering(t *testing.T) {
 			"title":       "维护 & 升级",
 			"content":     "02:00 <停止> 写入，请重试",
 			"publishDate": "2026-11-20T02:00:00+08:00",
+			"kind":        "improvement",
 			"type":        "warning",
 		},
 		{
@@ -219,6 +227,8 @@ func TestAnnouncementFeedRendering(t *testing.T) {
 		t.Fatalf("round trip lost items: %d", len(back.Channel.Items))
 	}
 	got := back.Channel.Items[0]
+	assert.Equal(t, "improvement", got.Category)
+	assert.Equal(t, "announcement-7-2026-11-20T02:00:00+08:00", got.GUID.Value)
 	if got.Title != "维护 & 升级" {
 		t.Fatalf("title round trip: %q", got.Title)
 	}
@@ -234,4 +244,143 @@ func TestAnnouncementFeedRendering(t *testing.T) {
 	if got.Link != "https://example.com/announcements" {
 		t.Fatalf("link: %q", got.Link)
 	}
+}
+
+func announcementResult(t *testing.T, response *httptest.ResponseRecorder, wantSuccess bool) map[string]any {
+	t.Helper()
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Success bool           `json:"success"`
+		Data    map[string]any `json:"data"`
+		Message string         `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.Equal(t, wantSuccess, result.Success, response.Body.String())
+	if !wantSuccess {
+		assert.NotEmpty(t, result.Message)
+	}
+	return result.Data
+}
+
+func TestAnnouncementVersionTracksEffectiveChanges(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	const path = "/api/announcements/1"
+	console_setting.GetConsoleSetting().Announcements = `[{"id":1,"content":"body","publishDate":"2020-01-01T00:00:00Z","updatedAt":"2021-01-01T00:00:00Z","title":" ","phases":[{"at":"2020-01-01T01:00:00Z","title":"a"},{"at":"2020-01-01T02:00:00Z","title":"b"}]}]`
+	for _, patch := range []string{
+		`{}`,
+		`{"id":999,"updatedAt":"2030-01-01T00:00:00Z"}`,
+		`{"content":"body","extra":"","expiresAt":" "}`,
+		`{"category":"announcement","type":"default","placements":["popover","dashboard"]}`,
+		`{"phases":[{"title":"b","at":"2020-01-01T02:00:00Z","desc":""},{"at":"2020-01-01T01:00:00Z","title":"a"}]}`,
+	} {
+		item := announcementResult(t, announcementRequest(engine, http.MethodPatch, path, patch), true)
+		assert.Equal(t, "2021-01-01T00:00:00Z", item["updatedAt"], patch)
+		assert.NotContains(t, item, "title")
+		assert.Equal(t, 1, announcementID(item))
+	}
+	previous := "2021-01-01T00:00:00Z"
+	for _, patch := range []string{
+		`{"extra":"note"}`,
+		`{"extra":""}`,
+		`{"placements":["banner"]}`,
+		`{"category":"changelog"}`,
+		`{"kind":"fix"}`,
+		`{"content":"revision"}`,
+	} {
+		item := announcementResult(t, announcementRequest(engine, http.MethodPatch, path, patch), true)
+		version, ok := item["updatedAt"].(string)
+		require.True(t, ok)
+		require.NotEmpty(t, version)
+		assert.NotEqual(t, previous, version, patch)
+		previous = version
+	}
+	feed := buildAnnouncementFeed("https://example.com", console_setting.GetPublicFeed(50))
+	require.Len(t, feed.Channel.Items, 1)
+	assert.Equal(t, "announcement-1-"+previous, feed.Channel.Items[0].GUID.Value)
+	assert.Equal(t, "fix", feed.Channel.Items[0].Category)
+}
+
+func TestAnnouncementLegacyWithoutVersionAndInvalidWrites(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	const base = "/api/announcements"
+	const old = `[{"id":1,"content":"body","publishDate":"2020-01-01T00:00:00Z"}]`
+	console_setting.GetConsoleSetting().Announcements = old
+	same := announcementResult(t, announcementRequest(engine, http.MethodPatch, base+"/1", `{"id":1}`), true)
+	assert.NotContains(t, same, "updatedAt")
+	for _, field := range []string{
+		`"source":"legacy_notice"`,
+		`"unexpected":42`,
+		`"type":1`,
+		`"title":false`,
+		`"extra":null`,
+		`"expiresAt":{}`,
+		`"updatedAt":[]`,
+		`"phases":[{"at":"2020-01-01T00:00:00Z","title":"T","description":"unknown"}]`,
+		`"placements":[]`,
+	} {
+		announcementResult(t, announcementRequest(engine, http.MethodPost, base, `{"content":"new","publishDate":"2020-01-01T00:00:00Z",`+field+`}`), false)
+		announcementResult(t, announcementRequest(engine, http.MethodPatch, base+"/1", "{"+field+"}"), false)
+	}
+	for _, body := range []string{`null`, `{"content":"   ","publishDate":"2020-01-01T00:00:00Z"}`, `{} {}`} {
+		announcementResult(t, announcementRequest(engine, http.MethodPost, base, body), false)
+		announcementResult(t, announcementRequest(engine, http.MethodPatch, base+"/1", body), false)
+	}
+	list := decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, base, ""))
+	require.Len(t, list, 1)
+	assert.Equal(t, same, list[0])
+}
+
+func TestLegacyNoticeImportPreservesSingleLineAndIsIdempotent(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	common.OptionMap["Notice"] = " single line "
+	const base = "/api/announcements"
+	for range 2 {
+		item := announcementResult(t, announcementRequest(engine, http.MethodPost, base+"/import-notice", ""), true)
+		assert.Equal(t, "single line", item["content"])
+		assert.Equal(t, legacyNoticeSource, item["source"])
+		assert.Equal(t, 1, announcementID(item))
+	}
+	announcementResult(t, announcementRequest(engine, http.MethodPatch, base+"/1", `{"title":"Edited"}`), true)
+	result := announcementResult(t, announcementRequest(engine, http.MethodGet, base+"/legacy-notice", ""), true)
+	assert.Equal(t, map[string]any{"notice": "single line", "imported": true}, result)
+	assert.Len(t, decodeAnnouncementList(t, announcementRequest(engine, http.MethodGet, base, "")), 1)
+}
+
+func TestAnnouncementScreenPrivateCacheAndArchiveCursor(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	settings := console_setting.GetConsoleSetting()
+	previous := settings.ScreenKey
+	t.Cleanup(func() { settings.ScreenKey = previous })
+	settings.ScreenKey = "sk-change-me"
+	settings.Announcements = `[
+    {"content":"invalid","publishDate":"?"},
+    {"content":"missing"},
+    {"content":"TV","publishDate":"2020-02-01T00:00:00Z","placements":["screen"]},
+    {"content":"private","publishDate":"2020-01-01T00:00:00Z"}
+    ]`
+	const screen = "/api/display/announcements"
+	for _, q := range []string{"", "?k=wrong"} {
+		assert.Equal(t, 404, announcementRequest(engine, http.MethodGet, screen+q, "").Code)
+	}
+	res := announcementRequest(engine, http.MethodGet, screen+"?k=sk-change-me", "")
+	assert.Equal(t, "private, max-age=30", res.Header().Get("Cache-Control"))
+	data := announcementResult(t, res, true)
+	require.Len(t, data["items"], 1)
+	assert.Contains(t, res.Body.String(), `"TV"`)
+	const path = "/api/announcements/archive?limit=1&before=2020-02-01T00:00:00Z"
+	page := announcementRequest(engine, http.MethodGet, path, "")
+	items := decodeAnnouncementList(t, page)
+	require.Len(t, items, 1)
+	assert.Equal(t, "private", items[0]["content"])
+	assert.Contains(t, page.Body.String(), `"has_more":false`)
+}
+
+func TestAnnouncementNonPositiveIDCannotModifyIdlessRecords(t *testing.T) {
+	engine := setupAnnouncementAPI(t)
+	const original = `[{"content":"legacy","publishDate":"2020-01-01T00:00:00Z"}]`
+	console_setting.GetConsoleSetting().Announcements = original
+	for _, method := range []string{http.MethodDelete, http.MethodPatch} {
+		announcementResult(t, announcementRequest(engine, method, "/api/announcements/0", `{"title":"x"}`), false)
+	}
+	assert.Equal(t, original, console_setting.GetConsoleSetting().Announcements)
 }

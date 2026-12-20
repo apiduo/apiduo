@@ -180,7 +180,15 @@ func GetApiInfo() []map[string]any {
 	return getJSONList(GetConsoleSetting().ApiInfo)
 }
 
+/* APIDUO:announcement:BEGIN */
 func validateAnnouncements(announcementsStr string) error {
+	return validateAnnouncementsWithStored(announcementsStr, GetConsoleSetting().Announcements)
+}
+
+// validateAnnouncementsWithStored compares legacy-only bad fields against the
+// previously stored list; a verbatim legacy migration passes its own value.
+func validateAnnouncementsWithStored(announcementsStr string, storedStr string) error {
+	/* APIDUO:announcement:END */
 	list, err := parseJSONArray(announcementsStr, "Invalid announcements format: {{error}}")
 	if err != nil {
 		return err
@@ -190,6 +198,10 @@ func validateAnnouncements(announcementsStr string) error {
 	}
 	validTypes := map[string]bool{
 		"default": true, "ongoing": true, "success": true, "warning": true, "error": true,
+	}
+	/* APIDUO:announcement:BEGIN */
+	if err := validateAnnouncementText(list, storedStr); err != nil {
+		return err
 	}
 	for i, ann := range list {
 		content, ok := ann["content"].(string)
@@ -217,7 +229,6 @@ func validateAnnouncements(announcementsStr string) error {
 		if exceedsMaxCharacters(content, 500) {
 			return common.NewMessage("Announcement #{{index}} content cannot exceed 500 characters", map[string]any{"index": i + 1})
 		}
-		/* APIDUO:announcement:BEGIN */
 		// updatedAt 是已读状态的版本键：改了内容要能重新提醒读者。
 		// 缺省表示这条从未被编辑过，读侧会退回「不带版本的 key」。
 		if updatedAt, exists := ann["updatedAt"]; exists {
@@ -417,6 +428,7 @@ func GetAnnouncements() []map[string]any {
 		if at, ok := announcementTime(item, "expiresAt"); ok && !at.After(now) {
 			continue
 		}
+		normalizeLegacyAnnouncement(item)
 		visible = append(visible, item)
 	}
 	sort.SliceStable(visible, func(i, j int) bool {
@@ -443,12 +455,14 @@ func GetAnnouncementArchive(before time.Time, limit int) ([]map[string]any, bool
 	items := make([]map[string]any, 0, len(list))
 	for _, item := range list {
 		at, hasTime := announcementTime(item, "publishDate")
-		if hasTime && at.After(now) {
+		// 没有有效时间的记录无法参与 before 分页。
+		if !hasTime || at.After(now) {
 			continue
 		}
-		if !before.IsZero() && hasTime && !at.Before(before) {
+		if !before.IsZero() && !at.Before(before) {
 			continue
 		}
+		normalizeLegacyAnnouncement(item)
 		items = append(items, item)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -515,7 +529,7 @@ func GetScreenAnnouncements() []map[string]any {
 	visible := GetAnnouncements()
 	out := make([]map[string]any, 0, len(visible))
 	for _, item := range visible {
-		if announcementInPlace(item, "screen") {
+		if item["category"] != "changelog" && announcementInPlace(item, "screen") {
 			out = append(out, item)
 		}
 	}
@@ -529,16 +543,13 @@ func GetScreenKey() string {
 
 /* APIDUO:screen-display:END */
 
-// GetConsoleAnnouncements 是控制台三个出口的并集：面板、铃铛、顶栏横幅。
-//
-// 只勾了 login 的存量公告不出现在这里 —— 那个出口已停用，它的语义是
-// 「公网访客可见」，而现在公告只给已登录读者。存量数据不迁移：改一次就会
-// 让它意外出现在控制台，保持原样最安全。
+// 紧急弹窗和功能更新独立于展示位，普通公告只下发控制台三个出口的并集。
 func GetConsoleAnnouncements() []map[string]any {
 	visible := GetAnnouncements()
 	out := make([]map[string]any, 0, len(visible))
 	for _, item := range visible {
-		if announcementInPlace(item, "dashboard") ||
+		if item["category"] == "changelog" || item["type"] == "error" ||
+			announcementInPlace(item, "dashboard") ||
 			announcementInPlace(item, "popover") ||
 			announcementInPlace(item, "banner") {
 			out = append(out, item)

@@ -8,10 +8,7 @@ import { RichContent } from '@/components/rich-content'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
-import {
-  getAnnouncementKey,
-  useNotifications,
-} from '@/hooks/use-notifications'
+import { getAnnouncementKey, useNotifications } from '@/hooks/use-notifications'
 import { formatShortDateTime } from '@/lib/time'
 
 /** 本次会话已经弹过的 key。刷新同一标签页不再弹，关掉标签页就重新算。 */
@@ -26,7 +23,7 @@ const OPEN_DELAY_MS = 900
  * 其余级别都有各自的落点（横幅、首屏大卡、右栏面板），不该用全屏遮罩去拦。
  *
  * 三种关闭方式，语义不同：
- *   - 「我已阅读」→ 写已读 key，横幅、大卡、铃铛同时消失，换设备也不再弹
+ *   - 「我已阅读」→ 写已读 key，横幅、大卡、铃铛同时消失，当前浏览器记住已读状态
  *   - ✕ / Esc → 只关掉这次，本会话不再弹，下次打开站点仍会弹（没确认过）
  *   - 「查看详情」→ 跳归档页，同样不算确认
  *
@@ -35,27 +32,31 @@ const OPEN_DELAY_MS = 900
  */
 export function AnnouncementModal() {
   const { t } = useTranslation()
-  const { criticalAnnouncement, markAnnouncementAsRead } = useNotifications()
-  const [open, setOpen] = useState(false)
-
-  const key = criticalAnnouncement
-    ? getAnnouncementKey(criticalAnnouncement)
-    : null
+  const { unreadCriticalAnnouncements, markAnnouncementAsRead } =
+    useNotifications()
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const item = unreadCriticalAnnouncements.find(
+    (entry) => getAnnouncementKey(entry) === openKey
+  )
 
   useEffect(() => {
-    if (!key) return
-    if (sessionStorage.getItem(SHOWN_PREFIX + key)) return
-
+    if (item) return
+    // 本会话跳过的公告不能挡住排在后面的紧急公告。
+    const next = unreadCriticalAnnouncements.find(
+      (entry) =>
+        !sessionStorage.getItem(SHOWN_PREFIX + getAnnouncementKey(entry))
+    )
+    if (!next) return
+    const key = getAnnouncementKey(next)
     const timer = setTimeout(() => {
       sessionStorage.setItem(SHOWN_PREFIX + key, '1')
-      setOpen(true)
+      setOpenKey(key)
     }, OPEN_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [key])
+  }, [item, unreadCriticalAnnouncements])
 
-  if (!criticalAnnouncement) return null
+  if (!item) return null
 
-  const item = criticalAnnouncement
   const content = typeof item.content === 'string' ? item.content : ''
   const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
   const title = rawTitle || t('Important notice')
@@ -64,13 +65,15 @@ export function AnnouncementModal() {
 
   const acknowledge = () => {
     markAnnouncementAsRead(item)
-    setOpen(false)
+    setOpenKey(null)
   }
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={setOpen}
+      open
+      onOpenChange={(open) => {
+        if (!open) setOpenKey(null)
+      }}
       // 图标放在标题里而不是正文顶部：弹窗只有两行字时，
       // 一个 40px 的图标是唯一能把「这是一件严重的事」说清楚的东西，
       // 光靠红色小徽标在深色模式下不够。
@@ -108,7 +111,7 @@ export function AnnouncementModal() {
           <Button
             variant='outline'
             render={
-              <Link to='/announcements' onClick={() => setOpen(false)} />
+              <Link to='/announcements' onClick={() => setOpenKey(null)} />
             }
           >
             {t('View details')}

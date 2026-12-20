@@ -8,6 +8,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useAnnouncements } from '@/features/dashboard/hooks/use-status-data'
 import { getPreviewText } from '@/features/dashboard/lib'
 import type { AnnouncementItem } from '@/features/dashboard/types'
+import { getAnnouncementKey } from '@/lib/announcement-key'
 import {
   ANNOUNCEMENT_LEVEL_BADGES,
   ANNOUNCEMENT_TEXT_COLORS,
@@ -67,10 +68,7 @@ export function AnnouncementsPanel() {
   }, [list.length])
 
   const handleAnnouncementClick = (item: AnnouncementItem) => {
-    // 与铃铛共用同一套已读 key（`id:<id>`），点开后未读数立刻下来
-    if (item.id !== undefined && item.id !== null) {
-      markAnnouncementsRead([`id:${item.id}`])
-    }
+    markAnnouncementsRead([getAnnouncementKey(item)])
     /* APIDUO:announcement:END */
     setSelectedAnnouncement(item)
     setIsDialogOpen(true)

@@ -61,41 +61,12 @@ import { cn } from '@/lib/utils'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-
-type AnnouncementPhase = {
-  at: string
-  title: string
-  desc?: string
-}
-
-// 展示位。同一条公告可以同时在面板和登录页出现，所以是数组不是枚举。
-type AnnouncementPlacement =
-  | 'dashboard'
-  | 'popover'
-  | 'banner'
-  | 'login'
-  | 'screen'
-
-type Announcement = {
-  id: number
-  title?: string
-  // 缺省视为公告；changelog 只出现在顶部的功能更新横幅里
-  category?: 'announcement' | 'changelog'
-  // 仅功能更新使用：变更类型（新增/优化/修复）
-  kind?: 'feature' | 'improvement' | 'fix'
-  content: string
-  publishDate: string
-  expiresAt?: string
-  // 功能更新没有严重程度，这个字段对它为空
-  type?: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
-  extra?: string
-  phases?: AnnouncementPhase[]
-  // 缺省时按 dashboard+popover 处理，这是加字段前的行为
-  placements?: AnnouncementPlacement[]
-  // 已读状态的版本键。改过内容的公告要重新提醒读者，靠它区分版本；
-  // 缺省表示从未编辑过，读侧退回不带版本的 key。
-  updatedAt?: string
-}
+import {
+  type Announcement,
+  editableAnnouncement,
+  announcementRevised,
+  DEFAULT_PLACEMENTS,
+} from './announcement-revision'
 
 type AnnouncementsSectionProps = {
   enabled: boolean
@@ -110,6 +81,7 @@ const phaseSchema = z.object({
   at: z.string().min(1, 'Phase time is required'),
   title: z
     .string()
+    .trim()
     .min(1, 'Phase title is required')
     .max(60, 'Phase title must be less than 60 characters'),
   desc: z
@@ -129,7 +101,7 @@ const announcementSchema = z
       .optional(),
     content: z
       .string()
-      .min(1, 'Content is required')
+      .refine((value) => value.trim().length > 0, 'Content is required')
       .max(500, 'Content must be less than 500 characters'),
     publishDate: z.string().min(1, 'Publish date is required'),
     // 失效时间可选，留空就一直显示
@@ -149,6 +121,15 @@ const announcementSchema = z
       .max(5)
       .optional(),
   })
+  .refine(
+    (data) =>
+      data.category === 'changelog' ||
+      data.placements?.some((place) => place !== 'login'),
+    {
+      message: 'Select at least one placement',
+      path: ['placements'],
+    }
+  )
   // 一发布就过期是配置错误，不是「立刻隐藏」；与后端校验同一条规则
   .refine(
     (data) =>
@@ -199,6 +180,7 @@ const typeOptions = [
 ]
 /* APIDUO:announcement:BEGIN */
 const kindOptions = [
+  { value: 'none', label: 'No label', color: 'bg-transparent' },
   { value: 'feature', label: 'New feature', color: 'bg-blue-500' },
   { value: 'improvement', label: 'Improvement', color: 'bg-emerald-500' },
   { value: 'fix', label: 'Fix', color: 'bg-gray-500' },
@@ -230,7 +212,7 @@ const placementOptions = [
   },
 ]
 
-const DEFAULT_PLACEMENTS: AnnouncementPlacement[] = ['dashboard', 'popover']
+const resolveAnnouncement = zodResolver(announcementSchema)
 
 /* APIDUO:announcement:END */
 
@@ -256,9 +238,23 @@ export function AnnouncementsSection({
   /* APIDUO:screen-display:END */
 
   const form = useForm<AnnouncementFormValues>({
-    resolver: zodResolver(announcementSchema),
+    /* APIDUO:announcement:BEGIN */
+    // 校验时忽略隐藏的公告草稿，切回公告时仍保留用户输入。
+    resolver: (values, context, options) =>
+      resolveAnnouncement(
+        values.category === 'changelog'
+          ? {
+              ...values,
+              phases: [],
+              expiresAt: '',
+              placements: [],
+              type: 'default',
+            }
+          : values,
+        context,
+        options
+      ),
     defaultValues: {
-      /* APIDUO:announcement:BEGIN */
       category: 'announcement',
       title: '',
       content: '',
@@ -321,7 +317,9 @@ export function AnnouncementsSection({
   const handleGenerateScreenKey = async () => {
     const bytes = new Uint8Array(16)
     crypto.getRandomValues(bytes)
-    const next = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    const next = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(
+      ''
+    )
     try {
       await updateOption.mutateAsync({
         key: 'console_setting.screen_key',
@@ -378,11 +376,11 @@ export function AnnouncementsSection({
       content: announcement.content,
       publishDate: announcement.publishDate,
       expiresAt: announcement.expiresAt || '',
-      type: announcement.type,
+      type: announcement.type ?? 'default',
+      kind: announcement.kind || undefined,
       extra: announcement.extra || '',
       phases: announcement.phases ?? [],
       placements: announcement.placements ?? DEFAULT_PLACEMENTS,
-      /* APIDUO:announcement:END */
     })
     setShowDialog(true)
   }
@@ -407,6 +405,9 @@ export function AnnouncementsSection({
       setAnnouncements((prev) =>
         prev.filter((item) => item.id !== editingAnnouncement.id)
       )
+      setSelectedIds((prev) =>
+        prev.filter((id) => id !== editingAnnouncement.id)
+      )
       setHasChanges(true)
       toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
@@ -426,11 +427,9 @@ export function AnnouncementsSection({
   }
 
   const handleSubmitForm = (values: AnnouncementFormValues) => {
-    /* APIDUO:announcement:BEGIN */
     // 阶段按时间排序后存，用户不用关心输入顺序；
     // 全空的 desc 不落库，避免渲染时出现一个空的描述行
     const phases = (values.phases ?? [])
-      .filter((phase) => phase.at && phase.title.trim())
       .map((phase) => ({
         at: phase.at,
         title: phase.title.trim(),
@@ -444,46 +443,22 @@ export function AnnouncementsSection({
 
     const payload = {
       ...values,
-      ...(changelog
-        ? {
-            type: undefined,
-            expiresAt: undefined,
-            phases: undefined,
-            placements: undefined,
-          }
-        : { kind: undefined }),
-      // 空标题不落库：存空串会让列表拿空标题渲染，回落逻辑也就失效了
+      type: changelog ? undefined : values.type,
+      kind: changelog ? values.kind : undefined,
       title: values.title?.trim() || undefined,
-      // 空失效时间同理：留空就是「不过期」，不需要存一个空串
-      expiresAt: values.expiresAt?.trim() || undefined,
-      phases: phases.length > 0 ? phases : undefined,
-      // 空数组等于「哪儿都不显示」，那是配置错误不是意图
-      placements:
-        !changelog && values.placements?.length
-          ? values.placements
-          : undefined,
+      extra: values.extra?.trim() || undefined,
+      expiresAt: changelog ? undefined : values.expiresAt || undefined,
+      phases: !changelog && phases.length ? phases : undefined,
+      placements: changelog ? undefined : values.placements,
     }
 
-    // 只有内容真的变了才换版本：打开看一眼再点保存，不该让所有人重新看到。
-    // 比较的是规范化之后的 payload，不是表单原始值 —— 空串在存储时会变成
-    // undefined，拿表单值比会永远判定为「改过」。
     const revised =
-      editingAnnouncement !== null &&
-      (editingAnnouncement.title !== payload.title ||
-        editingAnnouncement.content !== payload.content ||
-        editingAnnouncement.type !== payload.type ||
-        editingAnnouncement.expiresAt !== payload.expiresAt ||
-        JSON.stringify(editingAnnouncement.phases ?? []) !==
-          JSON.stringify(payload.phases ?? []) ||
-        JSON.stringify(editingAnnouncement.placements ?? []) !==
-          JSON.stringify(payload.placements ?? []))
-
+      !editingAnnouncement || announcementRevised(editingAnnouncement, payload)
     const stored = {
       ...payload,
-      updatedAt:
-        revised || !editingAnnouncement
-          ? new Date().toISOString()
-          : editingAnnouncement.updatedAt,
+      updatedAt: revised
+        ? new Date().toISOString()
+        : editingAnnouncement.updatedAt,
     }
 
     if (editingAnnouncement) {
@@ -496,7 +471,6 @@ export function AnnouncementsSection({
     } else {
       const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
       setAnnouncements((prev) => [...prev, { id: newId, ...stored }])
-      /* APIDUO:announcement:END */
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
     setHasChanges(true)
@@ -516,8 +490,9 @@ export function AnnouncementsSection({
     }
   }
 
-  const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? announcements.map((item) => item.id) : [])
+  const toggleSelectAll = (checked: boolean | 'indeterminate') => {
+    if (checked === 'indeterminate') return
+    setSelectedIds(checked === true ? announcements.map((item) => item.id) : [])
   }
 
   const toggleSelectOne = (id: number, checked: boolean) => {
@@ -527,16 +502,18 @@ export function AnnouncementsSection({
   }
 
   const sortedAnnouncements = useMemo(() => {
-    return [...announcements].sort((a, b) => {
+    return announcements.map(editableAnnouncement).sort((a, b) => {
       return (
         new Date(b.publishDate).getTime() - new Date(a.publishDate).getTime()
       )
     })
   }, [announcements])
+  /* APIDUO:announcement:END */
 
   return (
     <SettingsSection title={t('Announcements')}>
       <div className='space-y-4'>
+        {/* APIDUO:announcement:BEGIN */}
         {/* APIDUO:screen-display:BEGIN */}
         {/* 大屏是挂在物理空间的一块屏：没人操作、免登录，所以只能用链接里的
             key 授权。这里生成的链接直接投到那块屏的浏览器上即可。 */}
@@ -551,11 +528,19 @@ export function AnnouncementsSection({
               </p>
             </div>
             <div className='flex shrink-0 items-center gap-2'>
-              <Button size='sm' variant='outline' onClick={handleGenerateScreenKey}>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={handleGenerateScreenKey}
+              >
                 {screenKey ? t('Regenerate link') : t('Generate link')}
               </Button>
               {screenKey && (
-                <Button size='sm' variant='ghost' onClick={handleRevokeScreenKey}>
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  onClick={handleRevokeScreenKey}
+                >
                   {t('Disable')}
                 </Button>
               )}
@@ -567,7 +552,9 @@ export function AnnouncementsSection({
             </code>
           ) : (
             <p className='text-muted-foreground text-xs'>
-              {t('No link yet. Generate one and open it on the display device.')}
+              {t(
+                'No link yet. Generate one and open it on the display device.'
+              )}
             </p>
           )}
         </div>
@@ -617,6 +604,11 @@ export function AnnouncementsSection({
               id: 'select',
               header: (
                 <Checkbox
+                  aria-label={t('Select all')}
+                  indeterminate={
+                    selectedIds.length > 0 &&
+                    selectedIds.length < announcements.length
+                  }
                   checked={
                     selectedIds.length === announcements.length &&
                     announcements.length > 0
@@ -627,9 +619,10 @@ export function AnnouncementsSection({
               className: 'w-12',
               cell: (announcement) => (
                 <Checkbox
+                  aria-label={announcement.title || announcement.content}
                   checked={selectedIds.includes(announcement.id)}
                   onCheckedChange={(checked) =>
-                    toggleSelectOne(announcement.id, checked as boolean)
+                    toggleSelectOne(announcement.id, checked === true)
                   }
                 />
               ),
@@ -682,19 +675,25 @@ export function AnnouncementsSection({
             {
               id: 'type',
               header: t('Type'),
-              cell: (announcement) => (
-                <StatusBadge
-                  label={
-                    typeOptions.find((opt) => opt.value === announcement.type)
-                      ?.label
-                  }
-                  variant={
-                    typeOptions.find((opt) => opt.value === announcement.type)
-                      ?.badgeVariant ?? 'neutral'
-                  }
-                  copyable={false}
-                />
-              ),
+              cell: (announcement) => {
+                const change = announcement.category === 'changelog'
+                const type =
+                  typeOptions.find(
+                    (option) => option.value === announcement.type
+                  ) ?? typeOptions[0]
+                const kind = kindOptions.find(
+                  (option) => option.value === announcement.kind
+                )
+                return (
+                  <StatusBadge
+                    label={t(
+                      change ? (kind?.label ?? 'Feature update') : type.label
+                    )}
+                    variant={change ? 'info' : type.badgeVariant}
+                    copyable={false}
+                  />
+                )
+              },
             },
             {
               id: 'extra',
@@ -752,7 +751,6 @@ export function AnnouncementsSection({
             onSubmit={form.handleSubmit(handleSubmitForm)}
             className='space-y-4'
           >
-            {/* APIDUO:announcement:BEGIN */}
             <FormField
               control={form.control}
               name='category'
@@ -861,8 +859,10 @@ export function AnnouncementsSection({
                           </div>
                         ),
                       }))}
-                      onValueChange={field.onChange}
-                      value={field.value}
+                      onValueChange={(value) =>
+                        field.onChange(value === 'none' ? undefined : value)
+                      }
+                      value={field.value ?? 'none'}
                     >
                       <FormControl>
                         <SelectTrigger>
@@ -995,7 +995,6 @@ export function AnnouncementsSection({
                     </FormItem>
                   )}
                 />
-                {/* APIDUO:announcement:END */}
                 <FormField
                   control={form.control}
                   name='type'
@@ -1010,7 +1009,7 @@ export function AnnouncementsSection({
                               <div
                                 className={`h-3 w-3 rounded-full ${option.color}`}
                               />
-                              {option.label}
+                              {t(option.label)}
                             </div>
                           ),
                         }))}
@@ -1035,7 +1034,7 @@ export function AnnouncementsSection({
                                   <div
                                     className={`h-3 w-3 rounded-full ${option.color}`}
                                   />
-                                  {option.label}
+                                  {t(option.label)}
                                 </div>
                               </SelectItem>
                             ))}
@@ -1046,7 +1045,6 @@ export function AnnouncementsSection({
                     </FormItem>
                   )}
                 />
-                {/* APIDUO:announcement:BEGIN */}
               </>
             )}
             {/* APIDUO:announcement:END */}
@@ -1118,7 +1116,7 @@ export function AnnouncementsSection({
               )}
               {form.formState.errors.phases?.message && (
                 <p className='text-destructive text-xs'>
-                  {form.formState.errors.phases.message}
+                  {t(form.formState.errors.phases.message)}
                 </p>
               )}
             </div>
@@ -1169,7 +1167,8 @@ function PhaseRow({
   const at = useWatch({ control, name: `phases.${index}.at` })
   const error =
     formState.errors.phases?.[index]?.title?.message ??
-    formState.errors.phases?.[index]?.at?.message
+    formState.errors.phases?.[index]?.at?.message ??
+    formState.errors.phases?.[index]?.desc?.message
 
   return (
     <div className='bg-muted/30 space-y-2 rounded-lg border p-2.5'>
@@ -1203,7 +1202,7 @@ function PhaseRow({
         placeholder={t('Phase description (optional)')}
         {...register(`phases.${index}.desc`)}
       />
-      {error && <p className='text-destructive text-xs'>{error}</p>}
+      {error && <p className='text-destructive text-xs'>{t(error)}</p>}
     </div>
   )
 }

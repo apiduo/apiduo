@@ -65,11 +65,6 @@ func siteBaseURL(c *gin.Context) string {
 	return scheme + "://" + c.Request.Host
 }
 
-func rssText(item map[string]any, key string) string {
-	value, _ := item[key].(string)
-	return strings.TrimSpace(value)
-}
-
 // rssID 把 id 转成字符串。JSON 解析后的数字是 float64，直接取 string 会拿到
 // 空串，guid 就退化成 announcement--<时间>，两条同秒的公告会撞。
 func rssID(item map[string]any) string {
@@ -107,12 +102,12 @@ func buildAnnouncementFeed(base string, items []map[string]any) rssFeed {
 	}
 
 	for _, item := range items {
-		content := rssText(item, "content")
-		title := rssText(item, "title")
+		content := announcementText(item, "content")
+		title := announcementText(item, "title")
 		if title == "" {
 			title = rssSummary(content, 60)
 		}
-		published, err := time.Parse(time.RFC3339, rssText(item, "publishDate"))
+		published, err := time.Parse(time.RFC3339, announcementText(item, "publishDate"))
 		if err != nil {
 			// 时间解析不了的条目跳过而不是猜一个时间：RSS 阅读器按 pubDate 排序，
 			// 猜一个会让它在时间线上错位
@@ -121,7 +116,7 @@ func buildAnnouncementFeed(base string, items []map[string]any) rssFeed {
 		// guid 要能区分「同 id 但改过内容」的两次下发。优先用 updatedAt：
 		// 正文被改过之后，订阅者那边应该重新看到这条，而不是因为 id 相同被
 		// 阅读器当成已读。没有 updatedAt 的存量公告退回 publishDate。
-		version := rssText(item, "updatedAt")
+		version := announcementText(item, "updatedAt")
 		if version == "" {
 			version = published.Format(time.RFC3339)
 		}
@@ -132,7 +127,7 @@ func buildAnnouncementFeed(base string, items []map[string]any) rssFeed {
 			GUID:        rssGUID{IsPermaLink: false, Value: guid},
 			PubDate:     published.Format(time.RFC1123Z),
 			Description: content,
-			Category:    rssText(item, "type"),
+			Category:    announcementText(item, "kind"),
 		})
 	}
 

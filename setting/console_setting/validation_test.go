@@ -23,6 +23,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // announcementsJSON wraps a phases expression (a raw JSON fragment) into one
@@ -118,7 +121,7 @@ func TestValidateAnnouncementsTitle(t *testing.T) {
 		{
 			name:    "不是字符串",
 			member:  `"title":123`,
-			wantErr: "", // 非字符串按“未提供”处理，不阻断整条公告
+			wantErr: "must be a string",
 		},
 	}
 
@@ -564,5 +567,52 @@ func TestValidateAnnouncementsUpdatedAt(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %q", tc.wantErr, err.Error())
 			}
 		})
+	}
+}
+
+func TestAnnouncementValidationProtectsOldRowsButRejectsNewInvalidValues(t *testing.T) {
+	original := consoleSetting.Announcements
+	t.Cleanup(func() { consoleSetting.Announcements = original })
+	const legacy = `{"id":1,"content":"  ","title":123,"type":false,"extra":[],"expiresAt":null,"updatedAt":{},"publishDate":"2020-01-01T00:00:00Z"}`
+	const valid = `{"id":2,"content":"new","publishDate":"2020-01-01T00:00:00Z"}`
+	consoleSetting.Announcements = "[" + legacy + "]"
+	require.NoError(t, ValidateConsoleSettings("["+legacy+","+valid+"]", "Announcements"))
+	for _, field := range []string{`"type":false`, `"extra":[]`, `"expiresAt":null`, `"updatedAt":{}`, `"title":123`} {
+		assert.Error(t, ValidateConsoleSettings(announcementsWithExtra(field), "Announcements"), field)
+	}
+	assert.Error(t, ValidateConsoleSettings(`[{"content":" \t\n","publishDate":"2020-01-01T00:00:00Z"}]`, "Announcements"))
+}
+
+func TestAnnouncementFeedIncludesIndependentOutlets(t *testing.T) {
+	original := consoleSetting.Announcements
+	t.Cleanup(func() { consoleSetting.Announcements = original })
+	consoleSetting.Announcements = `[
+ {"content":"TV","placements":["screen"]},
+ {"content":"critical","type":"error","placements":["screen"]},
+ {"content":"release","category":"changelog","placements":["screen"]},
+ {"content":"release2","category":"changelog","placements":[]}
+ ]`
+	feed := GetConsoleAnnouncements()
+	require.Len(t, feed, 3)
+	assert.Equal(t, "critical", feed[0]["content"])
+	assert.Equal(t, "release", feed[1]["content"])
+	assert.Equal(t, "release2", feed[2]["content"])
+	assert.Len(t, GetScreenAnnouncements(), 2)
+	items, more := GetAnnouncementArchive(time.Time{}, 1)
+	assert.Empty(t, items)
+	assert.False(t, more)
+}
+
+func TestAnnouncementLegacyDisplayIgnoresNonStringFields(t *testing.T) {
+	original := consoleSetting.Announcements
+	t.Cleanup(func() { consoleSetting.Announcements = original })
+	consoleSetting.Announcements = `[{"content":"legacy","title":42,"type":{},"extra":true,"publishDate":"2020-01-01T00:00:00Z","phases":[{"at":"2020-01-01T00:00:00Z","title":"step","desc":{}}]}]`
+	archive, _ := GetAnnouncementArchive(time.Time{}, 1)
+	for _, items := range [][]map[string]any{GetConsoleAnnouncements(), archive} {
+		require.Len(t, items, 1)
+		assert.NotContains(t, items[0], "title")
+		assert.NotContains(t, items[0], "type")
+		assert.NotContains(t, items[0], "extra")
+		assert.NotContains(t, items[0]["phases"].([]any)[0], "desc")
 	}
 }

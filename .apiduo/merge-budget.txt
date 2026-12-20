@@ -775,6 +775,21 @@ blocks	1508
 added	19449
 deleted	6821
 
+# 2026-12-20 公告优化：共用版本已读键、按展示位分发、兼容存量校验，修复编辑器保存与批量选择。
+# 版本键与比较逻辑移入自有文件，合并相邻公告标记块。相对上一条 files/blocks/added/deleted 为 +0/-2/+28/+65。
+files	382
+blocks	1506
+added	19477
+deleted	6886
+
+# 2026-12-20 公告优化复核：启动迁移把旧 Announcements 原样复制，需以自身为存量基线，
+# 否则旧版空白正文/非字符串可选字段会让迁移跳过、公告整体消失（model/frontend_option_migration.go
+# +1 files/+1 blocks/+3 added/+1 deleted）；validation.go 增加基线参数入口（+1 blocks/+8 added）。
+files	383
+blocks	1508
+added	19488
+deleted	6887
+
 # 2026-12-20 Coding Plan 第 1 批加固（Redis 重建盲区 / Team 硬删与清零拦截 / 账本对账 API 与告警 / 席位预算提醒）：
 #   上游只留不可替代挂接点（+4 files、+6 blocks、+34 added、deleted 不变）：
 #   model/subscription.go 删除与重置前两处 Team 守卫（+2 blocks）；

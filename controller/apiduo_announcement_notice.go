@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/gin-gonic/gin"
 
@@ -42,7 +43,7 @@ func GetLegacyNotice(c *gin.Context) {
 
 // ImportLegacyNotice 把旧系统公告变成一条普通公告。
 //
-// 做三件事：首行当标题、全文当正文、投到仪表盘。旧字段一律不改 ——
+// 首行作标题，其余内容作正文，投到仪表盘。旧字段一律不改 ——
 // 导入是复制，不是迁移；原文留在库里，需要时可以对照。
 func ImportLegacyNotice(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
@@ -70,7 +71,7 @@ func ImportLegacyNotice(c *gin.Context) {
 	}
 
 	title, body := splitLegacyNotice(notice)
-	now := time.Now().Format(time.RFC3339)
+	now := time.Now().Format(time.RFC3339Nano)
 	payload := map[string]any{
 		"id":          nextAnnouncementID(list),
 		"title":       title,
@@ -83,6 +84,7 @@ func ImportLegacyNotice(c *gin.Context) {
 		"source":      legacyNoticeSource,
 	}
 
+	dropEmptyOptionalFields(payload)
 	if err := persistAnnouncements(append(list, payload)); err != nil {
 		common.ApiError(c, err)
 		return
@@ -101,16 +103,14 @@ func hasLegacyNoticeAnnouncement(list []map[string]any) bool {
 
 // splitLegacyNotice 把首行当标题，其余当正文。
 //
-// 只有一行的旧公告很常见（"双十一活动…"），那时标题就是全文，正文留空 ——
-// 正文与标题相同会让列表里出现两遍同一句话。
+// 单行或首行超出标题限制时保留全文，由读者端用摘要代替标题。
 func splitLegacyNotice(notice string) (title string, body string) {
 	if idx := strings.IndexAny(notice, "\r\n"); idx > 0 {
 		title = strings.TrimSpace(notice[:idx])
 		body = strings.TrimSpace(notice[idx:])
-		if body == title {
-			body = ""
+		if title != body && body != "" && len(utf16.Encode([]rune(title))) <= 60 {
+			return title, body
 		}
-		return title, body
 	}
-	return notice, ""
+	return "", notice
 }

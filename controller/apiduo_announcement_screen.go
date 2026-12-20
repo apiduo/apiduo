@@ -32,9 +32,8 @@ func GetScreenAnnouncements(c *gin.Context) {
 		items = []map[string]any{}
 	}
 
-	// 30 秒缓存：一块屏一分钟轮询两次，没必要每次都回源；
-	// 再长就会有「公告撤了屏幕上还在」的窗口。
-	c.Header("Cache-Control", "public, max-age=30")
+	// 链接带有访问密钥，仅允许终端浏览器短时缓存。
+	c.Header("Cache-Control", "private, max-age=30")
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

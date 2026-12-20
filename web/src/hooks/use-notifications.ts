@@ -3,50 +3,13 @@ import { useState, useMemo } from 'react'
 
 /* APIDUO:announcement:BEGIN */
 import { useConsoleAnnouncements } from '@/hooks/use-console-announcements'
-import { useStatus } from '@/hooks/use-status'
+import { getAnnouncementKey } from '@/lib/announcement-key'
 import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
-/* APIDUO:announcement:END */
 import { useNotificationStore } from '@/stores/notification-store'
 
-function hashString(input: string): string {
-  let hash = 0
-  if (!input) return '0'
-
-  for (let i = 0; i < input.length; i += 1) {
-    const chr = input.charCodeAt(i)
-    hash = (hash << 5) - hash + chr
-    hash |= 0
-  }
-
-  return hash.toString(36)
-}
-
-/**
- * Generate a unique key for an announcement
- * Prefer backend id, fall back to a content hash so edits register
- */
-export function getAnnouncementKey(item: Record<string, unknown>): string {
-  if (!item) return ''
-
-  if (item.id !== undefined && item.id !== null) {
-    // 公告改过内容要重新变未读。updatedAt 是版本键；没有它的存量数据必须
-    // 保持原来的 key —— 否则升级当天所有公告会集体重新弹一次。
-    const version =
-      typeof item.updatedAt === 'string' ? item.updatedAt.trim() : ''
-    return version ? `id:${item.id}:${version}` : `id:${item.id}`
-  }
-
-  const fingerprint = JSON.stringify({
-    publishDate: (item?.publishDate as string) || '',
-    content: ((item?.content as string) || '').trim(),
-    extra: ((item?.extra as string) || '').trim(),
-    type: (item?.type as string) || '',
-    title: ((item?.title as string) || '').trim(),
-    link: ((item?.link as string) || '').trim(),
-  })
-  return `hash:${hashString(fingerprint)}`
-}
+export { getAnnouncementKey }
+/* APIDUO:announcement:END */
 
 /**
  * Hook to manage notifications (Notice + Announcements)
@@ -69,13 +32,14 @@ export function useNotifications() {
     staleTime: 1000 * 60 * 5, // 5 minutes
   })
 
-  const { loading: statusLoading } = useStatus()
   /* APIDUO:announcement:BEGIN */
   // 公告不再走 /api/status：那个接口匿名可读，会把带计费与内部信息的公告
   // 发给未登录访客。现在从需要登录的 /api/announcements/feed 取，
   // 由一个共享 hook 管缓存，面板、铃铛、横幅读到的是同一份数据。
   const {
-    announcements,
+    announcements: dashboard,
+    popover: announcements,
+    critical,
     changelogs,
     loading: announcementsLoading,
   } = useConsoleAnnouncements()
@@ -130,27 +94,30 @@ export function useNotifications() {
     unreadChangelogs,
     readAnnouncementKeys,
   ])
-  // 首屏横幅只认 critical：这是唯一会改变账单或条款的级别。
-  // 取最新一条未读的 type=error；key 与铃铛、面板完全一致，ack 后三处同时消失。
-  const criticalAnnouncement = useMemo<Record<string, unknown> | null>(() => {
-    const hit = announcements.find(
+  // 弹窗与横幅读同一组未确认的紧急公告，只有横幅需要显式投放。
+  const unreadCriticalAnnouncements = useMemo(
+    () =>
+      critical.filter(
+        (item) => !readAnnouncementKeys.includes(getAnnouncementKey(item))
+      ),
+    [critical, readAnnouncementKeys]
+  )
+  const criticalAnnouncement =
+    unreadCriticalAnnouncements.find(
       (item) =>
-        item.type === 'error' &&
-        !readAnnouncementKeys.includes(getAnnouncementKey(item))
-    )
-    return hit ?? null
-  }, [announcements, readAnnouncementKeys])
+        Array.isArray(item.placements) && item.placements.includes('banner')
+    ) ?? null
   // 首页大屏公告：正在发生或必须确认的那一条。
   //
   // 只认 error / ongoing。其余级别（warning/success/default/功能更新）进面板
   // 就够 —— 首屏是拿来干活的，一条「新增了某个功能」不值得占那块地方。
   const featuredAnnouncement = useMemo<Record<string, unknown> | null>(() => {
-    const hit = announcements.find((item) => {
+    const hit = dashboard.find((item) => {
       if (item.type !== 'error' && item.type !== 'ongoing') return false
       return !readAnnouncementKeys.includes(getAnnouncementKey(item))
     })
     return hit ?? null
-  }, [announcements, readAnnouncementKeys])
+  }, [dashboard, readAnnouncementKeys])
   /* APIDUO:announcement:END */
 
   /* APIDUO:announcement:BEGIN */
@@ -180,10 +147,6 @@ export function useNotifications() {
   const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
     const nextTab = tab || activeTab
 
-    if (noticeContent) {
-      markNoticeRead(noticeContent)
-    }
-
     setActiveTab(nextTab)
     setPopoverOpen(true)
   }
@@ -201,13 +164,12 @@ export function useNotifications() {
   const handleTabChange = (tab: 'notice' | 'announcements') => {
     setActiveTab(tab)
   }
-  /* APIDUO:announcement:END */
-
   return {
     // Data
     notice: noticeContent,
     announcements,
-    loading: noticeLoading || statusLoading || announcementsLoading,
+    loading: noticeLoading || announcementsLoading,
+    /* APIDUO:announcement:END */
 
     // Unread counts
     unreadCount: unreadCounts.total,
@@ -225,6 +187,7 @@ export function useNotifications() {
 
     // critical 公告：顶栏横幅优先于功能更新
     criticalAnnouncement,
+    unreadCriticalAnnouncements,
     // 首页大屏：error / ongoing 里最新的一条未读
     featuredAnnouncement,
     markAnnouncementAsRead,

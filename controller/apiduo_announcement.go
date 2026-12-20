@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,9 +19,7 @@ import (
 
 // 公告的管理视角 CRUD（APIDUO:announcement）。
 //
-// 与 /api/status 的 console_setting.GetAnnouncements 分工不同：
-//   - 那边面向读者，按 [publishDate, expiresAt) 过滤，只看得到当前有效的
-//   - 这边面向管理员与 agent，**不过滤**——否则已过期的公告改不了也删不掉
+// 管理员看到全部条目，读者 feed 按 [publishDate, expiresAt) 过滤。
 //
 // 为什么开新接口而不让 agent 直接 PUT /api/option：
 // option 接口是整包覆盖，调用方必须先读全量、改数组、再写回，两个并发请求
@@ -80,17 +80,114 @@ func nextAnnouncementID(list []map[string]any) int {
 	return maxID + 1
 }
 
-// dropEmptyOptionalFields 清掉空的可选字段。
-//
-// 前端把「未填写」序列化成空串时，空 title 会让列表的回落逻辑失效
-// （空串是真值，不会走到 getPreviewText），空 expiresAt 则会被当成
-// 「有这个字段但解析不了」——虽然过滤逻辑容错，但存脏值没有意义。
+// 客户端只可写业务字段。id、updatedAt 由服务端控制，source 仅供旧公告导入。
+func decodeAnnouncementWrite(c *gin.Context) (map[string]any, bool) {
+	var fields map[string]any
+	if err := common.DecodeJsonBody(c.Request.Body, &fields); err != nil || fields == nil {
+		return nil, false
+	}
+	for key, value := range fields {
+		switch key {
+		case "id":
+		case "content", "type", "title", "extra", "publishDate", "expiresAt", "updatedAt", "category", "kind":
+			text, ok := value.(string)
+			if !ok || (key == "content" && strings.TrimSpace(text) == "") {
+				return nil, false
+			}
+		case "placements":
+			if places, ok := value.([]any); !ok || len(places) == 0 {
+				return nil, false
+			}
+		case "phases":
+			phases, ok := value.([]any)
+			if !ok {
+				return nil, false
+			}
+			for _, raw := range phases {
+				phase, ok := raw.(map[string]any)
+				if !ok {
+					return nil, false
+				}
+				for field, v := range phase {
+					if _, ok := v.(string); !ok || (field != "at" && field != "title" && field != "desc") {
+						return nil, false
+					}
+				}
+			}
+		default:
+			return nil, false
+		}
+	}
+	delete(fields, "id")
+	delete(fields, "updatedAt")
+	return fields, true
+}
+
 func dropEmptyOptionalFields(item map[string]any) {
-	for _, key := range []string{"title", "expiresAt", "extra"} {
+	for _, key := range []string{"title", "expiresAt", "extra", "kind", "category"} {
 		if s, ok := item[key].(string); ok && strings.TrimSpace(s) == "" {
 			delete(item, key)
 		}
 	}
+}
+
+func announcementText(item map[string]any, key string) string {
+	value, _ := item[key].(string)
+	return strings.TrimSpace(value)
+}
+
+// 新旧条目均来自 JSON 解码。只比较业务字段，排除数值 id、版本及导入标记。
+// 展示位按集合比较，时间线按时间稳定排序，同一时刻的阶段保留录入顺序。
+func announcementRevision(item map[string]any) map[string]any {
+	revision := maps.Clone(item)
+	delete(revision, "id")
+	delete(revision, "updatedAt")
+	delete(revision, "source")
+	dropEmptyOptionalFields(revision)
+	if revision["category"] == "announcement" {
+		delete(revision, "category")
+	}
+	if revision["type"] == "default" {
+		delete(revision, "type")
+	}
+	for _, key := range []string{"title", "extra"} {
+		if value, ok := revision[key].(string); ok {
+			revision[key] = strings.TrimSpace(value)
+		}
+	}
+	places, exists := item["placements"]
+	if !exists {
+		places = []any{"dashboard", "popover"}
+	}
+	set := map[string]bool{}
+	if values, ok := places.([]any); ok {
+		for _, v := range values {
+			if place, ok := v.(string); ok {
+				set[place] = true
+			}
+		}
+	}
+	revision["placements"] = set
+	raw, _ := item["phases"].([]any)
+	phases := make([]map[string]any, 0, len(raw))
+	for _, v := range raw {
+		phase, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		phases = append(phases, map[string]any{
+			"at":    phase["at"],
+			"title": announcementText(phase, "title"),
+			"desc":  announcementText(phase, "desc"),
+		})
+	}
+	slices.SortStableFunc(phases, func(a, b map[string]any) int {
+		ta, _ := time.Parse(time.RFC3339, announcementText(a, "at"))
+		tb, _ := time.Parse(time.RFC3339, announcementText(b, "at"))
+		return ta.Compare(tb)
+	})
+	revision["phases"] = phases
+	return revision
 }
 
 // ListAnnouncements 返回全部公告，含未到发布时间与已过期的。
@@ -105,8 +202,8 @@ func ListAnnouncements(c *gin.Context) {
 
 // CreateAnnouncement 新增一条。id 由服务端分配，请求体里的 id 会被忽略。
 func CreateAnnouncement(c *gin.Context) {
-	var payload map[string]any
-	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+	payload, ok := decodeAnnouncementWrite(c)
+	if !ok {
 		common.ApiErrorMsg(c, "Invalid parameters")
 		return
 	}
@@ -124,7 +221,7 @@ func CreateAnnouncement(c *gin.Context) {
 	payload["id"] = nextAnnouncementID(list)
 	// 创建即「首次发布」，updatedAt 与 publishDate 不一定相同（可以定时发布），
 	// 但它是已读状态的版本键，必须存在
-	payload["updatedAt"] = time.Now().Format(time.RFC3339)
+	payload["updatedAt"] = time.Now().Format(time.RFC3339Nano)
 
 	if err := persistAnnouncements(append(list, payload)); err != nil {
 		common.ApiError(c, err)
@@ -136,12 +233,12 @@ func CreateAnnouncement(c *gin.Context) {
 // UpdateAnnouncement 按 id 局部更新：只覆盖请求体里出现的字段。
 func UpdateAnnouncement(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
+	if err != nil || id <= 0 {
 		common.ApiErrorMsg(c, "Invalid announcement id")
 		return
 	}
-	var patch map[string]any
-	if err := common.DecodeJson(c.Request.Body, &patch); err != nil {
+	patch, ok := decodeAnnouncementWrite(c)
+	if !ok {
 		common.ApiErrorMsg(c, "Invalid parameters")
 		return
 	}
@@ -166,16 +263,18 @@ func UpdateAnnouncement(c *gin.Context) {
 		return
 	}
 
-	for key, value := range patch {
-		if key == "id" {
-			continue
-		}
-		list[index][key] = value
+	previous := list[index]
+	updated := maps.Clone(previous)
+	maps.Copy(updated, patch)
+	dropEmptyOptionalFields(updated)
+	if reflect.DeepEqual(previous, updated) {
+		common.ApiSuccess(c, previous)
+		return
 	}
-	dropEmptyOptionalFields(list[index])
-	// 改过就换版本：已读 key 是 id + updatedAt，读者会重新看到这条。
-	// 不这么做的话，把正文改成另一回事，所有人那边仍然显示「已读」。
-	list[index]["updatedAt"] = time.Now().Format(time.RFC3339)
+	if !reflect.DeepEqual(announcementRevision(previous), announcementRevision(updated)) {
+		updated["updatedAt"] = time.Now().Format(time.RFC3339Nano)
+	}
+	list[index] = updated
 
 	if err := persistAnnouncements(list); err != nil {
 		common.ApiError(c, err)
@@ -186,7 +285,7 @@ func UpdateAnnouncement(c *gin.Context) {
 
 func DeleteAnnouncement(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
+	if err != nil || id <= 0 {
 		common.ApiErrorMsg(c, "Invalid announcement id")
 		return
 	}
@@ -220,8 +319,7 @@ func DeleteAnnouncement(c *gin.Context) {
 // 内部运营）一并发给了未登录访客。公告属于「已登录读者」的内容，和站点名、
 // 版本号、OAuth 开关不是一类东西，不该混在站点元信息里。
 //
-// 只回 dashboard/popover/banner 三个出口的并集：只勾 login 的公告在这里
-// 不可见，它是给公网那一档的。
+// 除按展示位筛选的普通公告，还包括独立的紧急弹窗与功能更新。
 func ListConsoleAnnouncements(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
