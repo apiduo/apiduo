@@ -45,8 +45,12 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
 
 | 设置 | 值 | 说明 |
 |---|---|---|
-| `max_server_memory_usage` | 5G | 进程总上限。**比对的是 RSS，不是 `MemoryTracking`** |
+| `max_server_memory_usage` | 10G | 进程总上限。**比对的是 RSS，不是 `MemoryTracking`** |
+| 容器 `mem_limit` | 12G | `docker-compose.apiduo-cn.yml` 的 ClickHouse 服务；容器内服务端上限 10G，留 2G 给容器/系统开销 |
 | 单查询 `max_memory_usage` | 4G | 在 `users.d/zz-apiduo-cn.xml`，只防单条查询 |
+
+> 2026-12-21 线上压测再次触发 `Code: 241`（RSS 3.54G / 旧上限 5G，容器 6G），已扩容到
+> 服务端 10G（`10737418240`）、容器 12G；空闲 RSS 约 3.3G，查询余量约 6.5G。
 
 关键事实：这个上限比的是**进程 RSS**。空闲 RSS 就有 3.3G（分配器驻留 + page cache，
 `SYSTEM DROP MARK CACHE` 只能回收约 0.14G），设 4G 时实际只剩 0.6G 给查询 ——

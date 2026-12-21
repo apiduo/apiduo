@@ -42,7 +42,7 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in /opt/apiduo-cn/.env.db}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
       TZ: Asia/Shanghai
-    mem_limit: 6g
+    mem_limit: 12g
     volumes:
       - /www/data/apiduo-cn/clickhouse:/var/lib/clickhouse
       # 挂目录而不是单文件：单文件 bind mount 绑的是 inode，宿主机用 sed -i / cp

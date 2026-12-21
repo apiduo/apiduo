@@ -353,9 +353,13 @@ func TestExecuteTaskSubmissionHonorsRouteRetainResult(t *testing.T) {
 	}
 }
 
-func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing.T) {
-	events := make([]string, 0, 2)
-	setupTaskSubmissionDatabase(t, true, &events)
+/* APIDUO:task-lifecycle:BEGIN */
+func TestExecuteTaskSubmissionKeepsAndSettlesTaskWhenClientCancelsAfterAcceptance(t *testing.T) {
+	events := make([]string, 0, 3)
+	database := setupTaskSubmissionDatabase(t, true, &events)
+	previousLogConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsumeEnabled })
 	billing := &taskSubmissionTestBilling{events: &events}
 	c := taskSubmissionTestContext()
 	requestContext, cancel := context.WithCancel(c.Request.Context())
@@ -370,13 +374,18 @@ func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing
 		}, nil
 	})
 
-	assert.Nil(t, outcome)
-	require.NotNil(t, taskErr)
-	assert.Equal(t, "request_cancelled", taskErr.Code)
-	assert.Equal(t, []string{"refund"}, events)
-	assert.Equal(t, 1, billing.refunds)
+	require.Nil(t, taskErr)
+	require.NotNil(t, outcome)
+	assert.Equal(t, "task_public", outcome.Task.TaskID)
+	assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+	assert.Zero(t, billing.refunds)
+	var count int64
+	require.NoError(t, database.Model(&model.Task{}).Where("task_id = ?", "task_public").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 	assert.False(t, c.Writer.Written())
 }
+
+/* APIDUO:task-lifecycle:END */
 
 func TestExecuteTaskSubmissionDisconnectBeforeUpstreamAcceptanceSkipsSubmitAndRefunds(t *testing.T) {
 	events := make([]string, 0, 1)
@@ -605,6 +614,9 @@ func TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement(t *testing.T) {
 	c, _ := newPluginProtocolTestContext(false, false)
 	setProtocolRequestBackground(c, true)
 	c.Set(model.CodingPlanTokenContextKey, r.TokenId)
+	previousLogConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsumeEnabled })
 	var events []string
 	billing := &taskSubmissionTestBilling{events: &events, settleErr: errors.New("interrupted")}
 	billing.onSettle = func() {
@@ -619,13 +631,16 @@ func TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement(t *testing.T) {
 	}
 	info := taskSubmissionRelayInfo(billing)
 	info.RequestId, info.SubscriptionId, info.BillingSource = r.RequestId, r.UserSubscriptionId, service.BillingSourceSubscription
-	_, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
 		return &relay.TaskSubmitResult{UpstreamTaskID: "upstream", Platform: "plugin", Quota: 60}, nil
 	})
-	require.NotNil(t, taskErr)
-	assert.Equal(t, "task_billing_settlement_failed", taskErr.Code)
+	require.Nil(t, taskErr)
+	require.NotNil(t, outcome)
 	assert.Equal(t, []string{"reserve", "settle"}, events)
 	assert.Zero(t, billing.refunds)
+	var count int64
+	require.NoError(t, db.Model(&model.Task{}).Where("task_id = ?", "task_public").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 }
 
 func TestImmediateTaskSettlementDatabase(t *testing.T) {

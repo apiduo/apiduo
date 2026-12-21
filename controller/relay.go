@@ -816,13 +816,20 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
+		if taskErr == nil {
+			if result != nil {
+				// The upstream accepted the work. A client disconnect after this
+				// point must not cancel persistence or settlement: the native task
+				// path shares the same durable barrier as the protocol bridges.
+				restorePersistenceContext := detachTaskPersistenceContext(c)
+				defer restorePersistenceContext()
+				diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
+			}
+			break
+		}
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
-			break
-		}
-		if taskErr == nil {
-			diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
 			break
 		}
 
@@ -864,11 +871,6 @@ func executeTaskSubmissionWith(
 		diagnostics.failed("submit", "missing_result", taskErr, false)
 		return nil, taskErr
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
-		diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
-		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
-	}
-
 	// Reserve any submit-time upward billing adjustment before persistence.
 	// This keeps insertion failures fully refundable while ensuring settlement
 	// after the barrier normally has a zero positive delta. A relayed event
@@ -895,11 +897,6 @@ func executeTaskSubmissionWith(
 			diagnostics.reserve("reserve_complete", result.Quota)
 		}
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
-		diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
-		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
-	}
-
 	stage = "insert"
 	task := model.InitTask(result.Platform, relayInfo)
 	if raw, ok := c.Get(pluginruntime.ContextKeyProtocolRequest); ok {
@@ -1071,9 +1068,16 @@ func executeTaskSubmissionWith(
 
 	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 		common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
-		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
-		diagnostics.failed("settle", "billing_error", taskErr, true)
-		return nil, taskErr
+		if !service.IsCodingPlanRequest(c) {
+			taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
+			diagnostics.failed("settle", "billing_error", taskErr, true)
+			return nil, taskErr
+		}
+		// The task row is durable and the upstream accepted the work. Coding Plan
+		// settlement has persisted its intent (or is retried in the background),
+		// so present the task instead of a 500: a client retry would only submit
+		// a duplicate upstream task.
+		diagnostics.failed("settle", "billing_error_deferred", service.TaskErrorWrapperLocal(settleErr, "task_billing_settlement_failed", http.StatusInternalServerError), true)
 	}
 	perfmetrics.RecordImmediateTaskResult(relayInfo, result.Immediate)
 	if task.Status != model.TaskStatusFailure {

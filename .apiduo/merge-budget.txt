@@ -1022,3 +1022,17 @@ files	404
 blocks	1597
 added	20213
 deleted	7460
+
+# 2026-12-21 线上 P1 复核：任务提交「上游已受理」后的持久化/结算语义收敛。
+# - controller/relay.go（APIDUO:task-lifecycle 块内）：提交成功即切换为脱离客户端取消的
+#   有界上下文，删除 after_submit/before_reserve/before_insert 的客户端取消退款分支；
+#   Coding Plan 任务落库后结算失败不再回 500（改用持久结算意图/后台重试，返回已落库任务）；
+#   净增标记行与替换旧取消断言计入 added/deleted。
+# - controller/apiduo_task_submission.go 为新文件（不计合并面）；测试新增 1 个
+#   APIDUO:task-lifecycle 标记块并更新既有取消/编码任务结算断言（deleted 计入旧测试行）。
+# - deploy/prod：ClickHouse mem_limit 6g→12g、README 内存预算 5G→10G 对应线上扩容 10G/12G。
+# 相对上一条：blocks +1 / added +44 / deleted +25；四数字按实测同步。
+files	404
+blocks	1598
+added	20257
+deleted	7485
