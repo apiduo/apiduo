@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Search, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -105,3 +106,4 @@ export function SearchBar(props: SearchBarProps) {
   )
   // APIDUO:plaza:END
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { Plus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -92,7 +110,7 @@ function EnumEditor(props: {
     const patch: ParamSpec = { ...props.spec, enum: next }
     // 删掉的正好是默认值时，默认值也要跟着去掉，否则会留下一个指向不存在取值的默认。
     if (JSON.stringify(values[index]) === JSON.stringify(current))
-      delete patch.default
+      {delete patch.default}
     props.onChange(patch)
   }
 

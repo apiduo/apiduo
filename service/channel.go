@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package service
 
 import (
@@ -115,3 +116,4 @@ func ShouldEnableChannel(newAPIError *types.NewAPIError, status int) bool {
 	}
 	return true
 }
+/* APIDUO:legacy-unmarked:END */

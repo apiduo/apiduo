@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -136,7 +154,7 @@ export function MatrixGrid({
     return () => {
       alive = false
     }
-  }, [])
+  }, [t])
 
   const captured = useMemo(() => routesToPresetEntries(routes), [routes])
 
@@ -256,8 +274,8 @@ export function MatrixGrid({
                       className='mx-auto line-clamp-3 block max-w-[136px] font-mono text-[11px] leading-snug break-words whitespace-normal'
                       title={endpoint}
                     >
-                      {endpoint.split('/').map((part, index) => (
-                        <Fragment key={`${part}-${index}`}>
+                      {endpointSegments(endpoint).map(({ key, part }, index) => (
+                        <Fragment key={key}>
                           {index > 0 ? '/' : ''}
                           {index > 0 ? <wbr /> : null}
                           {part}
@@ -396,6 +414,17 @@ export function MatrixGrid({
  * 左半边是「点亮/关闭」，右半边小箭头选转换器——转换器是少数操作，
  * 不该让常用的一次点击变成两次。两个按钮是兄弟节点，不能嵌套（HTML 不允许）。
  */
+function endpointSegments(
+  endpoint: string
+): { key: string; part: string }[] {
+  let offset = 0
+  return endpoint.split('/').map((part) => {
+    const key = `${offset}:${part}`
+    offset += part.length + 1
+    return { key, part }
+  })
+}
+
 function CellControl({
   endpoint,
   model,
@@ -426,6 +455,26 @@ function CellControl({
     () => converterOptionsForEndpoint(endpoint),
     [endpoint]
   )
+  let cellTitle: string
+  if (converted) {
+    cellTitle = converterLabel(mode)
+  } else if (on) {
+    cellTitle = `${t('Native forwarding')} · ${endpoint} · ${model}`
+  } else {
+    cellTitle = `${t('Not supported')} · ${endpoint} · ${model}`
+  }
+  let cellFace: ReactNode
+  if (converted) {
+    cellFace = (
+      <span className='text-[9px] leading-none font-semibold tracking-tight'>
+        {converterTag(mode)}
+      </span>
+    )
+  } else if (on) {
+    cellFace = <ArrowRight className='size-4' aria-hidden='true' />
+  } else {
+    cellFace = <Minus className='size-3' aria-hidden='true' />
+  }
 
   return (
     <div
@@ -441,13 +490,7 @@ function CellControl({
         type='button'
         disabled={disabled}
         aria-pressed={on}
-        title={
-          converted
-            ? converterLabel(mode)
-            : on
-              ? `${t('Native forwarding')} · ${endpoint} · ${model}`
-              : `${t('Not supported')} · ${endpoint} · ${model}`
-        }
+        title={cellTitle}
         onClick={onToggle}
         className={cn(
           'flex h-7 min-w-7 items-center justify-center px-1',
@@ -458,15 +501,7 @@ function CellControl({
           disabled ? 'cursor-not-allowed' : 'cursor-pointer'
         )}
       >
-        {converted ? (
-          <span className='text-[9px] leading-none font-semibold tracking-tight'>
-            {converterTag(mode)}
-          </span>
-        ) : on ? (
-          <ArrowRight className='size-4' aria-hidden='true' />
-        ) : (
-          <Minus className='size-3' aria-hidden='true' />
-        )}
+        {cellFace}
       </button>
 
       {on && (

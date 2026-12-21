@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { getTaskPluginEnabledOption, setTaskPluginEnabledOption } from '../api'
@@ -43,3 +44,4 @@ describe('task plugin master switch option', () => {
     )
   })
 })
+/* APIDUO:legacy-unmarked:END */

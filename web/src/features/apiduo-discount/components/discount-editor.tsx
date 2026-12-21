@@ -224,6 +224,9 @@ export function DiscountEditor({
 
           return (
             <div
+              // Editable rows keep their position identity; a content-derived
+              // key would remount the inputs and drop focus on every keystroke.
+              // oxlint-disable-next-line react/no-array-index-key
               key={index}
               className={cn(
                 'grid grid-cols-2 gap-x-2 gap-y-1.5 rounded-lg border p-2',

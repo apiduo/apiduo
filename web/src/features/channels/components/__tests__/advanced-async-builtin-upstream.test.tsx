@@ -58,7 +58,7 @@ describe('AdvancedAsyncEditorDialog with the Ark template', () => {
     expect((driver as HTMLSelectElement).value).toBe('ark')
     // 第一项就是方舟：运营不需要先认出「自定义报文」再去理解报文形状。
     expect(
-      Array.from((driver as HTMLSelectElement).options)[0].textContent
+      [...(driver as HTMLSelectElement).options][0].textContent
     ).toBe('Ark task API')
     expect(screen.queryByText('Upstream driver')).toBeTruthy()
     // 模板模式下没有可手填的报文输入，也没有需要展开的字段映射。
@@ -175,7 +175,7 @@ describe('AdvancedAsyncEditorDialog with a built-in upstream', () => {
       'mps'
     )
     await user.click(screen.getByRole('tab', { name: 'Full JSON' }))
-    const areas = Array.from(document.querySelectorAll('textarea'))
+    const areas = [...document.querySelectorAll('textarea')]
     const json = areas
       .map((area) => area.value)
       .find((text) => text.startsWith('{'))

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 /*
  * Theme presets — color palettes, border radius, and density scaling.
  *
@@ -742,3 +743,4 @@ For commercial licensing, please contact support@quantumnous.com
     width: 100%;
   }
 }
+/* APIDUO:legacy-unmarked:END */

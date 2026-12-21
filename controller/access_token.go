@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package controller
 
 import (
@@ -461,3 +462,4 @@ func GetAuditLogs(c *gin.Context) {
 	page.SetTotal(int(total))
 	common.ApiSuccess(c, page)
 }
+/* APIDUO:legacy-unmarked:END */

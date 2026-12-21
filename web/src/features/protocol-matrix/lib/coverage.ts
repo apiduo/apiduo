@@ -1,11 +1,28 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import {
   ADVANCED_CUSTOM_MODEL_REGEX_PREFIX,
   isAdvancedCustomManagementPath,
 } from '@/features/channels/lib/advanced-custom'
 import type { AdvancedCustomRoute } from '@/features/channels/types'
 
-import type { Coverage, CoverageCell, MatrixOutcome } from '../types'
-import { MATRIX_DEFAULT_PATHS } from '../types'
+import { type Coverage, type CoverageCell, type MatrixOutcome,MATRIX_DEFAULT_PATHS } from '../types'
 
 function cleanList(values: readonly string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))]
@@ -13,7 +30,7 @@ function cleanList(values: readonly string[]): string[] {
 
 function modelMatchesRule(rule: string, model: string): boolean {
   if (!rule.startsWith(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX))
-    return rule === model
+    {return rule === model}
   try {
     return new RegExp(
       rule.slice(ADVANCED_CUSTOM_MODEL_REGEX_PREFIX.length)
@@ -69,7 +86,7 @@ export function collectEndpoints(
     // 管理路由（模型列表、余额查询）是控制面接口，不是客户端生成入口，
     // 放进覆盖矩阵只会让每一行都多出一个永远「已配置」的噪音行。
     if (!path || isAdvancedCustomManagementPath(path) || seen.has(path))
-      continue
+      {continue}
     seen.add(path)
     endpoints.push(path)
   }

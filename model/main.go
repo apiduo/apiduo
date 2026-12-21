@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package model
 
 import (
@@ -954,3 +955,4 @@ func PingDB() error {
 	common.SysLog(common.LogText("Database pinged successfully"))
 	return nil
 }
+/* APIDUO:legacy-unmarked:END */

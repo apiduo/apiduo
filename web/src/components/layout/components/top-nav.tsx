@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Link } from '@tanstack/react-router'
 import { Menu } from 'lucide-react'
 import { useMemo } from 'react'
@@ -154,3 +155,4 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
     </>
   )
 }
+/* APIDUO:legacy-unmarked:END */

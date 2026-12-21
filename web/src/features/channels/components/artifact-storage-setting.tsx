@@ -327,7 +327,7 @@ export function ArtifactStorageSetting(props: { disabled?: boolean }) {
                   rows={3}
                   className='font-mono text-xs'
                   spellCheck={false}
-                  placeholder={'$.data[*].url'}
+                  placeholder="$.data[*].url"
                   value={(config.rewrite_paths ?? []).join('\n')}
                   disabled={props.disabled}
                   onChange={(event) =>

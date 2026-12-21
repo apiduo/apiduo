@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Puzzle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -453,3 +454,4 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
     </Tabs>
   )
 }
+/* APIDUO:legacy-unmarked:END */

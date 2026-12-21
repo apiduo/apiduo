@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package service
 
 import (
@@ -568,3 +569,4 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	})
 	relayInfo.PerformanceOutputTokens = int64(summary.CompletionTokens)
 }
+/* APIDUO:legacy-unmarked:END */

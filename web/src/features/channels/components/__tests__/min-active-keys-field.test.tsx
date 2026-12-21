@@ -91,7 +91,7 @@ describe('MinActiveKeysField', () => {
   })
 
   test('says nothing about rotation when the field is empty', () => {
-    const { container } = render(<Harness keyText={''} limit={3} />)
+    const { container } = render(<Harness keyText="" limit={3} />)
     expect(container.textContent).not.toContain('in rotation now')
   })
 })

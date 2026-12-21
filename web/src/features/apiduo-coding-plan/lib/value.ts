@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 /**
  * 套餐「额度价值」倍率基准：1x 对应 10 元（展示币种）月额度面值。
  *

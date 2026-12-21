@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package service
 
 import (
@@ -88,3 +89,4 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 	info.FinalPreConsumedQuota = info.Billing.GetPreConsumedQuota()
 	return nil
 }
+/* APIDUO:legacy-unmarked:END */

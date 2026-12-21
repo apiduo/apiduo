@@ -1,3 +1,4 @@
+# APIDUO:legacy-unmarked:BEGIN
 .idea
 .review
 .vscode
@@ -24,6 +25,7 @@ one-api
 new-api
 # APIDUO:repo-hygiene:BEGIN
 /markercheck
+/web/src/generated/
 /\{\{range
 /bin/apiduo-server
 /bin/apiduo-server-linux-arm64
@@ -60,3 +62,4 @@ go.work.sum
 # Python
 __pycache__/
 *.pyc
+# APIDUO:legacy-unmarked:END

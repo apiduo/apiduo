@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
@@ -61,3 +62,4 @@ export function AuthLayout({ children }: AuthLayoutProps) {
     </div>
   );
 }
+/* APIDUO:legacy-unmarked:END */

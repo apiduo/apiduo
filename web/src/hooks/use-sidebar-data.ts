@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import {
   Activity,
   Boxes,
@@ -242,3 +243,4 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
     ],
   }
 }
+/* APIDUO:legacy-unmarked:END */

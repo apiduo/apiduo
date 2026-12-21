@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { useParams } from '@tanstack/react-router'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -163,3 +164,4 @@ export function SettingsPage<
     </SettingsPageFrame>
   )
 }
+/* APIDUO:legacy-unmarked:END */

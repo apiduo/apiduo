@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react'
 import { Reorder, useDragControls } from 'motion/react'
 import {
@@ -235,6 +253,16 @@ function NextSlug(apps: NavApp[]): string {
   return `app-${index}`
 }
 
+function entryTypeLabel(
+  displayType: string,
+  clientLink: boolean,
+  t: (key: string) => string
+): string {
+  if (displayType === navAppDisplayIframe) return t('Embedded')
+  if (clientLink) return t('Client app')
+  return t('New tab')
+}
+
 export function NavAppsSection() {
   const { t } = useTranslation()
   const { data, isLoading } = useAllNavApps()
@@ -445,7 +473,7 @@ export function NavAppsSection() {
     // Wait one frame so the highlight exists before the scroll measures it.
     window.requestAnimationFrame(() => {
       document
-        .getElementById(`nav-app-row-${app.clientKey}`)
+        .querySelector(`#nav-app-row-${CSS.escape(app.clientKey)}`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     })
   }
@@ -712,6 +740,11 @@ export function NavAppsSection() {
             const slugLocked = persistedSlugs.has(app.slug)
             const clientLink = isClientLink(app.href)
             const templated = navAppUsesTemplate(app.href)
+            const displayTypeLabel = entryTypeLabel(
+              app.display_type,
+              clientLink,
+              t
+            )
             return (
               <SortableEntryCard
                 key={app.clientKey}
@@ -737,11 +770,7 @@ export function NavAppsSection() {
                           {app.name || t('Untitled entry')}
                         </span>
                         <span className='bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-[10px]'>
-                          {app.display_type === navAppDisplayIframe
-                            ? t('Embedded')
-                            : clientLink
-                              ? t('Client app')
-                              : t('New tab')}
+                          {displayTypeLabel}
                         </span>
                       </div>
                       <div className='flex shrink-0 items-center gap-1'>

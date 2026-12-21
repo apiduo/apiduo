@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package service
 
 import (
@@ -586,3 +587,4 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return session, nil
 	}
 }
+/* APIDUO:legacy-unmarked:END */

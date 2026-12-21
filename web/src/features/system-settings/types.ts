@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 // APIDUO:artifact-storage:BEGIN
 import type { ArtifactStorageSettingKeys } from './artifact-storage-types'
 // APIDUO:artifact-storage:END
@@ -520,3 +521,4 @@ export type UpstreamRatiosResponse = {
     test_results: TestResult[]
   }
 }
+/* APIDUO:legacy-unmarked:END */

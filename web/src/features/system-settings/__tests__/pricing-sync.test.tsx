@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
@@ -1177,3 +1178,4 @@ it('disables both batch shortcuts when the configured exchange rate becomes inva
     screen.getByRole('button', { name: /Divide by exchange rate/ })
   ).toBeDisabled()
 })
+/* APIDUO:legacy-unmarked:END */

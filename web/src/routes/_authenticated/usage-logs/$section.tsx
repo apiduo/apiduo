@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { UsageLogs } from '@/features/usage-logs'
@@ -31,3 +32,4 @@ export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
   validateSearch: usageLogsSearchSchema,
   component: UsageLogs,
 })
+/* APIDUO:legacy-unmarked:END */

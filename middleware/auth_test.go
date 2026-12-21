@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package middleware
 
 import (
@@ -689,3 +690,4 @@ func TestApplyWebSocketSubprotocolAuthorizationReadsRepeatedHeaders(t *testing.T
 	assert.True(t, applyWebSocketSubprotocolAuthorization(header))
 	assert.Equal(t, "Bearer sk-later-field", header.Get("Authorization"))
 }
+/* APIDUO:legacy-unmarked:END */

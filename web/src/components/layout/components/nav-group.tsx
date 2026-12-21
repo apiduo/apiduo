@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Link, useLocation } from '@tanstack/react-router'
 import { AppWindow, ChevronRight, ExternalLink } from 'lucide-react'
 import { type ReactNode, useState, useEffect } from 'react'
@@ -326,3 +327,4 @@ function SidebarMenuCollapsedDropdown({
     </SidebarMenuItem>
   )
 }
+/* APIDUO:legacy-unmarked:END */

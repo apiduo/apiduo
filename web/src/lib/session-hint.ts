@@ -15,6 +15,7 @@
  * "not worth a request right now", not as "signed out", and must still be able
  * to reach the server when authentication actually matters.
  */
+/* APIDUO:legacy-unmarked:BEGIN */
 export const SESSION_HINT_COOKIE_NAME = 'new_api_has_session'
 
 /** Read a cookie value out of a `document.cookie`-shaped string. */
@@ -39,3 +40,4 @@ export function hasSessionHint(): boolean {
   if (typeof document === 'undefined') return true
   return readCookie(document.cookie, SESSION_HINT_COOKIE_NAME) !== null
 }
+/* APIDUO:legacy-unmarked:END */

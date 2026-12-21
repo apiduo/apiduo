@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package middleware
 
 import (
@@ -51,3 +52,4 @@ func WarnIfIpPinNeedsProxyTrust() {
 }
 
 // APIDUO:token-ip-allowlist:END
+/* APIDUO:legacy-unmarked:END */

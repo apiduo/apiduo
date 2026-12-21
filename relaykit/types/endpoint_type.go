@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package types
 
 // EndpointType identifies a downstream API surface. Moved from constant so
@@ -31,3 +32,4 @@ var (
 	FinishReasonFunctionCall  = "function_call"
 	FinishReasonContentFilter = "content_filter"
 )
+/* APIDUO:legacy-unmarked:END */

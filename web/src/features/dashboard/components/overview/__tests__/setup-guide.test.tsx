@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -221,3 +222,4 @@ describe('overview setup guide', () => {
     ).not.toBeInTheDocument()
   })
 })
+/* APIDUO:legacy-unmarked:END */

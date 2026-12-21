@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { FieldPath } from 'react-hook-form'
 
 import type { ChannelFormValues } from './channel-form'
@@ -55,3 +56,4 @@ export function hasAdvancedSettingsErrors(
     isAdvancedSettingsField(fieldName)
   )
 }
+/* APIDUO:legacy-unmarked:END */

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 import {
   shouldOpenLinkInNewTab,
@@ -86,3 +87,4 @@ export function renderLink(
 export function renderImage(node: ImageNode, key: string): ReactNode {
   return <ResponseImage key={key} node={node} />
 }
+/* APIDUO:legacy-unmarked:END */

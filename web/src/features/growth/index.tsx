@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import {
   keepPreviousData,
   useMutation,
@@ -128,6 +146,18 @@ const growthKeys = {
   batches: ['growth', 'batches'] as const,
   settings: ['growth', 'settings'] as const,
   profile: (userId: number) => ['growth', 'profile', userId] as const,
+}
+
+function weekOverWeekTone(value: number): string {
+  if (value > 0) return 'text-emerald-600'
+  if (value < 0) return 'text-destructive'
+  return 'text-muted-foreground'
+}
+
+function severityLabel(severity: number, t: (key: string) => string): string {
+  if (severity === 1) return t('Urgent')
+  if (severity === 2) return t('Watch')
+  return t('Normal')
 }
 
 export function Growth() {
@@ -295,13 +325,7 @@ function TodayPanel({
             </div>
             <div className='text-right'>
               <p
-                className={`text-lg font-medium tabular-nums ${
-                  ov.week_over_week_pct > 0
-                    ? 'text-emerald-600'
-                    : ov.week_over_week_pct < 0
-                      ? 'text-destructive'
-                      : 'text-muted-foreground'
-                }`}
+                className={`text-lg font-medium tabular-nums ${weekOverWeekTone(ov.week_over_week_pct)}`}
               >
                 {ov.week_over_week_pct > 0 ? '+' : ''}
                 {ov.week_over_week_pct.toFixed(1)}%
@@ -395,11 +419,7 @@ function TodayPanel({
               <div className='min-w-0 flex-1 space-y-1'>
                 <div className='flex flex-wrap items-center gap-2'>
                   <Badge variant={severityVariant(item.severity)}>
-                    {item.severity === 1
-                      ? t('Urgent')
-                      : item.severity === 2
-                        ? t('Watch')
-                        : t('Normal')}
+                    {severityLabel(item.severity, t)}
                   </Badge>
                   <button
                     type='button'
@@ -770,8 +790,11 @@ function ProfilePanel({ userId }: { userId: number | null }) {
             </CardDescription>
           </CardHeader>
           <CardContent className='max-h-[420px] space-y-3 overflow-y-auto'>
-            {(profile?.timeline ?? []).map((event, index) => (
-              <div key={`${event.at}-${index}`} className='border-l-2 pl-3'>
+            {(profile?.timeline ?? []).map((event) => (
+              <div
+                key={`${event.at}-${event.title}-${event.detail ?? ''}`}
+                className='border-l-2 pl-3'
+              >
                 <p className='text-muted-foreground text-xs'>
                   {formatDateTime(event.at)}
                 </p>

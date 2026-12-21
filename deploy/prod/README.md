@@ -98,6 +98,21 @@ RSS 占比（≥70% WARN、≥85% FAIL）、`system` 库分区占用（≥1 GiB 
 docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOUSE_USER" --password="$CLICKHOUSE_PASSWORD" -q "TRUNCATE TABLE system.text_log"'
 ```
 
+### 定时巡检与告警（`/opt/apiduo-cn/alert-check.sh`）
+
+- cron（root）：`*/10 * * * * /opt/apiduo-cn/alert-check.sh >/dev/null 2>&1`。脚本每次重新执行
+  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`；失败或第 12/13 节
+  （ClickHouse 内存/系统表、任务孤儿风险日志）WARN 时告警，同一告警 6 小时内去重，恢复后发一条恢复通知。
+- 告警出口配置在 `/etc/apiduo-cn-alert.env`（root 600）：
+  - `APIDUO_ALERT_WECOM_KEY=...`：企业微信群机器人 key（当前复用 `linear-agent` 的群机器人，
+    推送前缀 `[apiduo-cn]`；如需独立群，替换该 key 即可）。
+  - `APIDUO_ALERT_WEBHOOK=...`：通用 webhook，POST `{"text": "[apiduo-cn] ..."}`（与
+    `check-dashboard-freshness.sh` / `clickhouse-kit/check-tables.sh` 的 `APIDUO_ALERT_WEBHOOK` 同格式）。
+- 两个环境变量都未设置时只写本地日志与 `/opt/apiduo-cn/.alert-state`，不会静默丢弃告警；
+  排障先看 `preflight-alert.log` 最后几行，再手动执行 `bash /opt/apiduo-cn/alert-check.sh` 复核。
+- 已知：`check-dashboard-freshness.sh` 仍只走 `APIDUO_ALERT_WEBHOOK`；若要它也推企微，可在同一 cron
+  环境或脚本内导出 webhook 转发。
+
 ## 二·五、盗刷追溯链路（出事后靠什么定位到人）
 
 一条请求的 IP 能落到日志里，要下面五条同时成立（preflight 第 9 节把可自动判定的都查了）：
@@ -461,8 +476,9 @@ curl -s --noproxy '*' http://127.0.0.1:39047/api/setup    # root_init 必须为 
 
 - [ ] **异地备份**：同机备份不防盘坏。有 MinIO（`apiduo-langfuse-minio`），可每日上传一份
       `mysql.sql.gz`（62K，成本可忽略）。需要单独的桶与凭据。
-- [ ] **告警**：目前只有 `check-dashboard-freshness.sh`（每 5 分钟）和
-      `check-log-pipeline.sh`（未装 cron）。缺"站点 5xx 率 / 磁盘 / 备份失败"的主动告警。
+- [x] **告警**：preflight + 风险日志已由 `alert-check.sh` 每 10 分钟巡检并推送企业微信群机器人
+      （`/etc/apiduo-cn-alert.env`）；`check-dashboard-freshness.sh` 每 5 分钟。仍缺"站点 5xx 率"
+      的主动告警（可后续把 5xx 增量并入 alert-check）。
 - [ ] **限流口径统一**：nginx 边缘 `600r/m/IP burst=120`，应用层 `600000/180s`，
       两者差三个数量级。上线前需按真实流量形态定一个口径（见第九节）。
 - [ ] **Chrome/agent 握手 429**：`CRITICAL_RATE_LIMIT` 的 key 是 `"CT"+ClientIP`，

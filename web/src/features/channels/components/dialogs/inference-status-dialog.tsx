@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { useQuery } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -547,3 +548,4 @@ export function InferenceStatusDialog(props: InferenceStatusDialogProps) {
     </Dialog>
   )
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { Eye, EyeOff } from 'lucide-react'
 import {
@@ -480,3 +481,4 @@ export function Dashboard() {
     </SectionPageLayout>
   )
 }
+/* APIDUO:legacy-unmarked:END */

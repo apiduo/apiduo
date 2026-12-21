@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package middleware
 
 import (
@@ -535,3 +536,4 @@ func (rule accessTokenRouteRule) Kind() string {
 	}
 	return ""
 }
+/* APIDUO:legacy-unmarked:END */

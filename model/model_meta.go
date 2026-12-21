@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package model
 
 import (
@@ -779,3 +780,4 @@ func parseModelSyncFilter(syncOfficial string) (value int, ok bool) {
 		return n, true
 	}
 }
+/* APIDUO:legacy-unmarked:END */

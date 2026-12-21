@@ -256,7 +256,6 @@ async function main() {
     const refs = handleRefs(text)
     assert(refs.length >= 2, 'drag handles are visible')
     const groupHandle = refFor(text, `拖动 ${GROUP_LABEL} 以重新排序`)
-    const lastHandle = refs[refs.length - 1]
     console.log(`  before: ${before}`)
 
     // One gesture towards the opposite end. Two drags in one run would need
@@ -264,7 +263,7 @@ async function main() {
     // outside the visible viewport; flipping once is both simpler and enough
     // to prove that a real press-move-release was accepted.
     const wasLast = before.trim().endsWith(`${GROUP_LABEL} 默认分组"`)
-    const target = wasLast ? refs[0] : refs[refs.length - 1]
+    const target = wasLast ? refs[0] : refs.at(-1)
     const expectedIndex = wasLast ? 0 : -1
 
     bsk([

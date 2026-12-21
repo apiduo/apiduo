@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 /**
  * A chat attachment travels inside the message payload, not through an upload
  * endpoint, so it has to be small. 768 px on the long side keeps the bytes a

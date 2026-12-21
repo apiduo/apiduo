@@ -276,7 +276,7 @@ describe('built-in upstream', () => {
   test('drivers are listed with ark first and custom last', () => {
     const values = ADVANCED_ASYNC_UPSTREAMS.map((c) => c.value)
     expect(values[0]).toBe('ark')
-    expect(values[values.length - 1]).toBe('custom')
+    expect(values.at(-1)).toBe('custom')
   })
 
   test('a brand-new config starts on the ark template', () => {

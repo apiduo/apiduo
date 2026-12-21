@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { Link, useLocation } from '@tanstack/react-router'
 import { Loader2, ChevronRight } from 'lucide-react'
 import { useMemo, useCallback, useRef, useState } from 'react'
@@ -301,3 +302,4 @@ export function ChatPresetsItem({ item }: { item: NavChatPresets }) {
     </Collapsible>
   )
 }
+/* APIDUO:legacy-unmarked:END */

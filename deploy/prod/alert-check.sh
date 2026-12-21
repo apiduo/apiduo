@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# apiduo.cn 定时巡检与告警入口（由 cron 每 10 分钟执行，只读）。
+#
+# 行为：
+#   1. 运行 preflight.sh（只读自检）；
+#   2. FAIL，或第 12/13 节（ClickHouse 内存/系统表、任务孤儿风险日志）WARN 时告警；
+#   3. 告警出口（按优先级）：
+#        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WECOM_KEY（企业微信群机器人）
+#        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WEBHOOK（通用 JSON {"text": ...}）
+#      都没有配置时只写本地日志与状态文件，不静默丢失。
+#   4. 同一告警内容 6 小时内只推送一次；恢复后推送一次恢复通知。
+#
+# 安装：cp 到 /opt/apiduo-cn/alert-check.sh，crontab 增加：
+#   */10 * * * * /opt/apiduo-cn/alert-check.sh >/dev/null 2>&1
+# 手动验证：bash /opt/apiduo-cn/alert-check.sh && tail -5 /www/wwwlogs/apiduo-cn/preflight-alert.log
+set -uo pipefail
+
+PREFLIGHT=${PREFLIGHT:-/opt/apiduo-cn/preflight.sh}
+LOG=${LOG:-/www/wwwlogs/apiduo-cn/preflight-alert.log}
+STATE=${STATE:-/opt/apiduo-cn/.alert-state}
+ENV_FILE=${ENV_FILE:-/etc/apiduo-cn-alert.env}
+COOLDOWN_SECONDS=${COOLDOWN_SECONDS:-21600}
+
+mkdir -p "$(dirname "$LOG")"
+if [ -f "$LOG" ] && [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -gt 5000 ]; then
+    tail -n 2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+fi
+
+ts() { date '+%F %T'; }
+log() { echo "[$(ts)] $*" >> "$LOG"; }
+
+if [ -f "$ENV_FILE" ]; then
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+fi
+
+now=$(date +%s)
+output=$(bash "$PREFLIGHT" 2>&1)
+rc=$?
+summary=$(printf '%s\n' "$output" | tail -1)
+fails=$(printf '%s\n' "$output" | grep -E '^  .*FAIL ' | sed -E 's/\x1b\[[0-9;]*m//g' || true)
+risks=$(printf '%s\n' "$output" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|task_submission_orphan_risk|CRITICAL Coding Plan)' | sed -E 's/\x1b\[[0-9;]*m//g' || true)
+
+alert=""
+if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then
+    alert="FAIL $(printf '%s' "${fails:-$summary}" | head -c 1200)"
+elif [ -n "$risks" ]; then
+    alert="WARN $(printf '%s' "$risks" | head -c 1200)"
+fi
+
+send_alert() {
+    local msg=$1
+    local full="[apiduo-cn] $(ts) $msg"
+    local payload
+    payload=$(python3 - "$full" <<'PY'
+import json, sys
+text = sys.argv[1][:1800]
+print(json.dumps({"msgtype": "text", "text": {"content": text}}, ensure_ascii=False))
+PY
+)
+    if [ -n "${APIDUO_ALERT_WECOM_KEY:-}" ]; then
+        curl -sS -m 10 -X POST \
+            "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=${APIDUO_ALERT_WECOM_KEY}" \
+            -H 'Content-Type: application/json' -d "$payload" >/dev/null 2>&1 \
+            && return 0
+        log "WARN wecom push failed"
+    fi
+    if [ -n "${APIDUO_ALERT_WEBHOOK:-}" ]; then
+        local text_msg
+        text_msg=$(python3 - "$full" <<'PY'
+import json, sys
+print(json.dumps({"text": sys.argv[1][:1800]}, ensure_ascii=False))
+PY
+)
+        curl -sS -m 10 -X POST "$APIDUO_ALERT_WEBHOOK" \
+            -H 'Content-Type: application/json' -d "$text_msg" >/dev/null 2>&1 \
+            && return 0
+        log "WARN webhook push failed"
+    fi
+    return 1
+}
+
+if [ -n "$alert" ]; then
+    hash=$(printf '%s' "$alert" | sha256sum | cut -c1-16)
+    last_hash=""; last_at=0; last_state="ok"
+    if [ -f "$STATE" ]; then
+        # shellcheck disable=SC1090
+        . "$STATE"
+    fi
+    if [ "$hash" = "$last_hash" ] && [ $((now - last_at)) -lt "$COOLDOWN_SECONDS" ]; then
+        log "ALERT (dedup) $alert"
+    else
+        if send_alert "$alert"; then
+            log "ALERT sent $alert"
+        else
+            log "ALERT local-only (no channel configured) $alert"
+        fi
+        printf 'last_hash=%s\nlast_at=%s\nlast_state=alert\n' "$hash" "$now" > "$STATE"
+    fi
+    echo "$alert" | head -c 2000
+    exit 1
+fi
+
+if [ -f "$STATE" ]; then
+    # shellcheck disable=SC1090
+    . "$STATE"
+    if [ "${last_state:-ok}" = "alert" ]; then
+        send_alert "RECOVERED $(ts) preflight 恢复正常（$summary）" || true
+        log "RECOVERED sent"
+        printf 'last_hash=\nlast_at=%s\nlast_state=ok\n' "$now" > "$STATE"
+    fi
+fi
+log "OK $summary"
+echo "OK $summary"

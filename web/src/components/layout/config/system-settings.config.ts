@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { TFunction } from 'i18next'
 import {
   Boxes,
@@ -152,3 +153,4 @@ export const SYSTEM_SETTINGS_VIEW: SidebarView = {
   },
   getNavGroups: getSystemSettingsNavGroups,
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package service
 
 import (
@@ -107,3 +108,4 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 	}
 	return nil
 }
+/* APIDUO:legacy-unmarked:END */

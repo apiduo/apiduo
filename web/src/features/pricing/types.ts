@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 // ----------------------------------------------------------------------------
 // Pricing Types
 // ----------------------------------------------------------------------------
@@ -265,3 +266,4 @@ export type PriceType =
   | 'audio_input'
   | 'audio_output'
 export type QuotaType = 0 | 1 // 0: token-based, 1: per-request
+/* APIDUO:legacy-unmarked:END */

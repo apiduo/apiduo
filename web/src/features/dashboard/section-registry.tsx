@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { TFunction } from 'i18next'
 
 import { createSectionRegistry } from '@/features/system-settings/utils/section-registry'
@@ -71,3 +72,4 @@ export function getDashboardSectionNavItems(
       !ADMIN_ONLY_DASHBOARD_SECTIONS.includes(DASHBOARD_SECTIONS[idx].id)
   )
 }
+/* APIDUO:legacy-unmarked:END */

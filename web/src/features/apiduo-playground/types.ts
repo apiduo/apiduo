@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 /**
  * 三种模态的交互结构不同，所以做成三个工作区而不是一个输入框加分支：
  *   chat  同步流式，结果是消息

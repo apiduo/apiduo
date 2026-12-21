@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { describe, expect, test } from 'vitest'
 
 import { SORT_OPTIONS } from '../constants'
@@ -213,3 +214,4 @@ test('applies the effective ratio once to dynamic, per-request and example price
   expect(getSortPrice(prices[6], 'request')).toBe(0.25)
 })
 // APIDUO:plaza:END
+/* APIDUO:legacy-unmarked:END */

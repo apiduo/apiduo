@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package service
 
 import (
@@ -280,3 +281,4 @@ func requireAccessTokenVerificationScope(identity AuthIdentity, verificationScop
 	}
 	return nil
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package types
 
 import (
@@ -481,3 +482,4 @@ func IsRecordErrorLog(e *NewAPIError) bool {
 	}
 	return *e.recordErrorLog
 }
+/* APIDUO:legacy-unmarked:END */

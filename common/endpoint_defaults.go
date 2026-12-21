@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package common
 
 import (
@@ -45,3 +46,4 @@ func GetDefaultEndpointInfo(et constant.EndpointType) (EndpointInfo, bool) {
 	info, ok := defaultEndpointInfoMap[et]
 	return info, ok
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package console_setting
 
 import "github.com/QuantumNous/new-api/setting/config"
@@ -53,3 +54,4 @@ func init() {
 func GetConsoleSetting() *ConsoleSetting {
 	return &consoleSetting
 }
+/* APIDUO:legacy-unmarked:END */

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 /* 语言菜单与退出确认通过 Portal 挂到外壳之外，只在独立门面激活时接入同一主题。 */
 .cs-surface,
 body:has(.cs-shell.cs-surface)

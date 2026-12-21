@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { API_KEY_STATUS } from '@/features/keys/constants'
 
 export type ChatLinkType = 'web' | 'custom-protocol' | 'fluent'
@@ -208,3 +209,4 @@ export function getFirstActiveKey(
   if (!Array.isArray(keys)) return undefined
   return keys.find((item) => item.status === API_KEY_STATUS.ENABLED)
 }
+/* APIDUO:legacy-unmarked:END */

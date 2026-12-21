@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { Row } from '@tanstack/react-table'
 import {
   Trash2,
@@ -284,3 +285,4 @@ export function DataTableRowActions<TData>({
     </div>
   )
 }
+/* APIDUO:legacy-unmarked:END */

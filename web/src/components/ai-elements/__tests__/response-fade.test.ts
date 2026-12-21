@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import {
@@ -186,3 +187,4 @@ describe('classifyValue', () => {
     expect(state.active.size).toBe(1)
   })
 })
+/* APIDUO:legacy-unmarked:END */

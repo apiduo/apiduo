@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { StatusBadgeProps } from '@/components/status-badge'
 import {
   BILLING_PRICING_VARS,
@@ -678,3 +679,4 @@ export function renderAuditContent(
   const params = { ...op.params }
   return t(template, params)
 }
+/* APIDUO:legacy-unmarked:END */

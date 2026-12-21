@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { useLocation } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -122,3 +123,4 @@ export function useSidebarView(): ResolvedSidebarView {
     navGroups: rootNavGroupsWithApps,
   }
 }
+/* APIDUO:legacy-unmarked:END */

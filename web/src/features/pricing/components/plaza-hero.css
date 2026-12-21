@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 /* Spatial, compositor-only micro-motion on the right side of the hero.
  * Static artwork stays sharp and cheap to load; the left side never moves so
  * headline, stats and search remain completely still. Everything is disabled

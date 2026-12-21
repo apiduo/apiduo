@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { Row, PaginationState, Updater } from '@tanstack/react-table'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -168,3 +169,4 @@ export function PricingTable(props: PricingTableProps) {
   )
   // APIDUO:plaza:END
 }
+/* APIDUO:legacy-unmarked:END */

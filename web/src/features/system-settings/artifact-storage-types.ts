@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 /**
  * Option keys for the gateway-wide object storage.
  *
@@ -78,10 +96,9 @@ export const ARTIFACT_STORAGE_PROVIDERS: readonly {
 ]
 
 export function providerDefaults(provider: string | undefined) {
-  return (
-    ARTIFACT_STORAGE_PROVIDERS.find((item) => item.value === provider) ??
-    ARTIFACT_STORAGE_PROVIDERS[ARTIFACT_STORAGE_PROVIDERS.length - 1]
-  )
+  const fallback = ARTIFACT_STORAGE_PROVIDERS.at(-1)
+  if (!fallback) throw new Error('artifact storage providers are empty')
+  return ARTIFACT_STORAGE_PROVIDERS.find((item) => item.value === provider) ?? fallback
 }
 
 export type ArtifactStorageSettingKeys = {

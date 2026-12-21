@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 // APIDUO:plaza:BEGIN
 import type { TFunction } from 'i18next'
 // APIDUO:plaza:END
@@ -169,3 +170,4 @@ export type ViewMode = (typeof VIEW_MODES)[keyof typeof VIEW_MODES]
 
 /** Default page size for pricing table */
 export const DEFAULT_PRICING_PAGE_SIZE = 20
+/* APIDUO:legacy-unmarked:END */

@@ -139,7 +139,7 @@ export function AdvancedAsyncEditorDialog({
     update({
       sync_bridge: {
         enabled: true,
-        ...(config.sync_bridge || {}),
+        ...config.sync_bridge,
         // 开桥必须带一个合法上限：留空时表单立刻变红，而输入框是空的，
         // 没人知道该填什么。180 是入口读超时内的常用上限。
         max_wait_seconds: config.sync_bridge?.max_wait_seconds ?? 180,

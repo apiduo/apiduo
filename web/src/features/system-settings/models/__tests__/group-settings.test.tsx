@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   fireEvent,
@@ -333,3 +334,4 @@ describe('group settings workspace', () => {
     ).toHaveValue('Updated description')
   })
 })
+/* APIDUO:legacy-unmarked:END */

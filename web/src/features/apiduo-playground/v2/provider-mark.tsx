@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 
 import { resolveModelProvider } from '@/lib/model-provider'

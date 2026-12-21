@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { z } from 'zod'
 
 import type { Model } from '../types'
@@ -197,3 +198,4 @@ export function validateJSON(value: string): boolean {
 export function validateEndpoints(endpoints: string): boolean {
   return validateJSON(endpoints)
 }
+/* APIDUO:legacy-unmarked:END */

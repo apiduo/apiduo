@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import {
@@ -2018,3 +2019,4 @@ export function ModelDetails() {
     </PublicLayout>
   )
 }
+/* APIDUO:legacy-unmarked:END */

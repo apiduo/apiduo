@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package controller
 
 import (
@@ -220,3 +221,4 @@ func tokenBatchAuditParams(c *gin.Context, ids []int) model.AuditFields {
 	}
 	return params
 }
+/* APIDUO:legacy-unmarked:END */

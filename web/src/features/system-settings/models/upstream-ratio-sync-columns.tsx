@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -65,3 +66,4 @@ export function useUpstreamRatioSyncColumns(
     [upstreamNames, isMobile, t]
   )
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package common
 
 import (
@@ -70,3 +71,4 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 	}
 	return endpointTypes
 }
+/* APIDUO:legacy-unmarked:END */

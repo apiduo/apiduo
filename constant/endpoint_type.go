@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package constant
 
 import (
@@ -37,3 +38,4 @@ const (
 )
 
 // APIDUO:endpoint-registry:END
+/* APIDUO:legacy-unmarked:END */

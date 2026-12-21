@@ -21,6 +21,7 @@
     ".tanstack",
     ".eslintrc.cjs",
     "src/components/ui",
+    "src/generated",
     "src/routeTree.gen.ts"
   ],
   "rules": {
@@ -208,6 +209,18 @@
       "rules": {
         "no-console": "off",
         "prefer-node-protocol": "off"
+      }
+    },
+    {
+      "files": [
+        "src/**/__tests__/**/*.{ts,tsx}",
+        "src/**/*.test.{ts,tsx}",
+        "e2e/**/*.mjs"
+      ],
+      "rules": {
+        "typescript/no-non-null-assertion": "off",
+        "typescript/no-explicit-any": "off",
+        "no-console": "off"
       }
     }
   ]

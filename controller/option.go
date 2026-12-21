@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package controller
 
 import (
@@ -458,3 +459,4 @@ func UpdateOption(c *gin.Context) {
 		"message": "",
 	})
 }
+/* APIDUO:legacy-unmarked:END */

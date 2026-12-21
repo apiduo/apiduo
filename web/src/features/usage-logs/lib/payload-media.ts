@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 /**
  * Pulls images out of a trace payload so the drawer can draw them.
  *
@@ -242,17 +260,17 @@ export function scanMedia(root: unknown): MediaScan {
       } else {
         const src = buildDataUri(mime, b64)
         if (src)
-          put(
+          {put(
             'b64_json',
             add(src, `${shortMime(mime)} · ${humanBytes(bytes)}`, false)
-          )
+          )}
       }
     }
 
     const url = rec.url
     if (typeof url === 'string' && HTTP_URL.test(url)) {
       if (looksLikeRemoteImage(url) || isImageResult)
-        put('url', takeUrl(url, 'URL'))
+        {put('url', takeUrl(url, 'URL'))}
     }
 
     // 2. Anthropic image block: {type:"image", source:{type:"base64", …}}.
@@ -290,7 +308,7 @@ export function scanMedia(root: unknown): MediaScan {
     for (const key of ['inlineData', 'inline_data']) {
       const part = asRecord(rec[key])
       if (!part || typeof part.data !== 'string' || part.data.length <= 40)
-        continue
+        {continue}
       if (HTTP_URL.test(part.data)) {
         put(key, { ...part, data: takeUrl(part.data, 'URL') })
         continue

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { api } from '@/lib/api'
 
 import type {
@@ -148,3 +149,4 @@ export async function getUserBalanceSeries(params: {
   }>('/api/data/user-balances', { params })
   return res.data
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package console_setting
 
 import (
@@ -631,3 +632,4 @@ func validateUptimeKumaGroups(groupsStr string) error {
 func GetUptimeKumaGroups() []map[string]any {
 	return getJSONList(GetConsoleSetting().UptimeKumaGroups)
 }
+/* APIDUO:legacy-unmarked:END */

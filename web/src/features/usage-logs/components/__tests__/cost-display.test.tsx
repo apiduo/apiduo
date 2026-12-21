@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
@@ -215,3 +216,4 @@ describe('log cost display', () => {
     ).toHaveAttribute('data-tool-surcharge-indicator', 'true')
   })
 })
+/* APIDUO:legacy-unmarked:END */

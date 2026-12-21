@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -142,3 +143,4 @@ export function useTopNavLinks(): TopNavLink[] {
   return [...links, ...customLinks]
   // APIDUO:dynamic-nav:END
 }
+/* APIDUO:legacy-unmarked:END */

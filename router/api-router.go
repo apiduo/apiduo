@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package router
 
 import (
@@ -523,3 +524,4 @@ func SetApiRouter(router *gin.Engine) {
 		}
 	}
 }
+/* APIDUO:legacy-unmarked:END */

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
+/* oxlint-disable react/only-export-components -- this module intentionally exports templates, catalogues and icons next to components */
 /**
  * Client catalogue for the MCP onboarding page.
  *

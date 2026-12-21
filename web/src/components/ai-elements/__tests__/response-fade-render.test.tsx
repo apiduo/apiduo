@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -112,3 +113,4 @@ describe('Response streaming fade', () => {
     expect(document.querySelectorAll('[data-stream-fade]')).toHaveLength(0)
   })
 })
+/* APIDUO:legacy-unmarked:END */

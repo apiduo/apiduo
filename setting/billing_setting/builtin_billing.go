@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package billing_setting
 
 import "github.com/QuantumNous/new-api/pkg/endpoint"
@@ -47,3 +48,4 @@ func init() {
 }
 
 // APIDUO:endpoint-registry:END
+/* APIDUO:legacy-unmarked:END */

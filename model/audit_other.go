@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package model
 
 import (
@@ -101,3 +102,4 @@ func (other *AuditOther) Scan(value any) error {
 	*other = decoded
 	return nil
 }
+/* APIDUO:legacy-unmarked:END */

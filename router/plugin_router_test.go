@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package router
 
 import (
@@ -1149,3 +1150,4 @@ func TestSecurityRoutesDisableCachingBeforeAuthentication(t *testing.T) {
 		})
 	}
 }
+/* APIDUO:legacy-unmarked:END */

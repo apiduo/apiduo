@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import {
   ADVANCED_CUSTOM_MODEL_REGEX_PREFIX,
   getAdvancedCustomConverterDefaults,
@@ -291,11 +309,8 @@ function buildRoute(
   const defaults = getAdvancedCustomConverterDefaults(mode, endpoint)
   // 模板按 converter 取——同一端点下不同转换器各有各的上游路径和鉴权，
   // 交叉沿用会把 A 的上游路径写到 B 上。
-  const auth = template
-    ? template.auth
-    : mode === 'none'
-      ? undefined
-      : defaults.auth
+  let auth = template?.auth
+  if (!template && mode !== 'none') auth = defaults.auth
 
   return {
     incoming_path: endpoint,

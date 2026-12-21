@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package model
 
 import (
@@ -958,3 +959,4 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 	}
 	return result.RowsAffected, nil
 }
+/* APIDUO:legacy-unmarked:END */

@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package model
 
 import (
@@ -384,3 +385,4 @@ func LegacyAccessTokensRetired(now int64) bool {
 	retireAt := legacyAccessTokenRetireAt.Load()
 	return retireAt <= 0 || now >= retireAt
 }
+/* APIDUO:legacy-unmarked:END */

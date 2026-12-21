@@ -79,6 +79,14 @@ type BillingProps = {
  * 页面不做「全部账期」与任意区间：账期用下拉切换，区间流水属于用量日志页。
  * 汇总与明细是同一批数的两种读法，所以下钻只是切页签加筛选，不是另一次查询口径。
  */
+function billingLineVariant(
+  type: number
+): 'secondary' | 'destructive' | 'outline' {
+  if (type === 6) return 'secondary'
+  if (type === 5) return 'destructive'
+  return 'outline'
+}
+
 export function Billing({ search, onSearchChange }: BillingProps) {
   const { t } = useTranslation()
   const auth = useAuthStore((state) => state.auth)
@@ -307,15 +315,7 @@ export function Billing({ search, onSearchChange }: BillingProps) {
         id: 'type',
         header: t('Type'),
         cell: (row) => (
-          <Badge
-            variant={
-              row.type === 6
-                ? 'secondary'
-                : row.type === 5
-                  ? 'destructive'
-                  : 'outline'
-            }
-          >
+          <Badge variant={billingLineVariant(row.type)}>
             {t(billingLineTypeKey(row.type))}
           </Badge>
         ),
@@ -635,8 +635,8 @@ export function Billing({ search, onSearchChange }: BillingProps) {
             的错位 —— 同位置同组件被 React 复用，旧的列配置残留在 DOM 上。
           */}
           <CardContent className='space-y-3' key={tab}>
-            {tab === 'summary' ? (
-              overview.items.length === 0 ? (
+            {tab === 'summary' &&
+              (overview.items.length === 0 ? (
                 <EmptyState title={t('No data')} className='min-h-[220px]' />
               ) : (
                 <StaticDataTable
@@ -646,17 +646,24 @@ export function Billing({ search, onSearchChange }: BillingProps) {
                   tableClassName={internal ? 'min-w-[900px]' : 'min-w-[760px]'}
                   columns={summaryColumns}
                 />
-              )
-            ) : linesQuery.isLoading ? (
-              <TableSkeleton />
-            ) : linesQuery.isError ? (
+              ))}
+            {tab === 'detail' && linesQuery.isLoading && <TableSkeleton />}
+            {tab === 'detail' && linesQuery.isError && (
               <ErrorBlock
                 message={(linesQuery.error as Error).message}
                 onRetry={() => void linesQuery.refetch()}
               />
-            ) : (linesQuery.data?.items.length ?? 0) === 0 ? (
-              <EmptyState title={t('No data')} className='min-h-[220px]' />
-            ) : (
+            )}
+            {tab === 'detail' &&
+              !linesQuery.isLoading &&
+              !linesQuery.isError &&
+              (linesQuery.data?.items.length ?? 0) === 0 && (
+                <EmptyState title={t('No data')} className='min-h-[220px]' />
+              )}
+            {tab === 'detail' &&
+              !linesQuery.isLoading &&
+              !linesQuery.isError &&
+              (linesQuery.data?.items.length ?? 0) > 0 && (
               <>
                 <StaticDataTable
                   key='billing-detail'
@@ -701,7 +708,7 @@ export function Billing({ search, onSearchChange }: BillingProps) {
                   </div>
                 </div>
               </>
-            )}
+              )}
           </CardContent>
         </Card>
       </div>

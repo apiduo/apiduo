@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import {
   fireEvent,
   render,
@@ -291,3 +292,4 @@ test('unchecking save as a file hides export settings and completes without down
   expect(downloads).toEqual([])
   expect(onClose).toHaveBeenCalledOnce()
 })
+/* APIDUO:legacy-unmarked:END */

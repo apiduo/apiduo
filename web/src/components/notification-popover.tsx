@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* APIDUO:legacy-unmarked:BEGIN */
 /* APIDUO:announcement:BEGIN */
 import { Link } from '@tanstack/react-router'
 /* APIDUO:announcement:END */
@@ -479,3 +480,4 @@ export function NotificationPopover({
     </Popover>
   )
 }
+/* APIDUO:legacy-unmarked:END */

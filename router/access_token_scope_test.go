@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package router
 
 import (
@@ -265,3 +266,4 @@ func TestAccessTokenVerificationScopesAreAllListed(t *testing.T) {
 		assert.True(t, listed, "verification scope %s has no access token rule", scope)
 	}
 }
+/* APIDUO:legacy-unmarked:END */

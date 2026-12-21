@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 package middleware
 
 import (
@@ -333,3 +334,4 @@ func finishAccessTokenAudit(c *gin.Context) {
 	audit.entry.Success = auditResponseSuccess(audit.entry.Status, audit.writer.body.Bytes())
 	model.RecordAuditLog(c, audit.entry)
 }
+/* APIDUO:legacy-unmarked:END */

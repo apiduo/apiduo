@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import {
   ChevronRight,
   Gauge,
@@ -411,3 +412,4 @@ function SectionTitle(props: {
 
 // Re-export so the parent can keep its own SectionTitle if it wants:
 export { Zap as ApiTabIcon }
+/* APIDUO:legacy-unmarked:END */

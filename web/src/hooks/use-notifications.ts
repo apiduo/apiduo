@@ -1,3 +1,4 @@
+/* APIDUO:legacy-unmarked:BEGIN */
 import { useQuery } from '@tanstack/react-query'
 import { useState, useMemo } from 'react'
 
@@ -224,3 +225,4 @@ export function useNotifications() {
     refetchNotice,
   }
 }
+/* APIDUO:legacy-unmarked:END */

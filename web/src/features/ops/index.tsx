@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -56,6 +74,17 @@ const RANGES = [
 
 function pct(v: number) {
   return `${(v * 100).toFixed(1)}%`
+}
+
+function dimensionLabelKey(dim: string): 'Channel' | 'Group' | 'Model' {
+  if (dim === 'channel') return 'Channel'
+  if (dim === 'group') return 'Group'
+  return 'Model'
+}
+
+function formatSignedUsd(amount: number): string {
+  const abs = Math.abs(amount).toFixed(2)
+  return amount < 0 ? `-$${abs}` : `$${abs}`
 }
 
 function clock(ts: number) {
@@ -229,7 +258,8 @@ export function ServiceHealth() {
             <CardContent>
               {series.isLoading ? (
                 <Skeleton className='h-72 w-full' />
-              ) : points.length === 0 ? (
+              ) : null}
+              {!series.isLoading && points.length === 0 ? (
                 <div className='py-16 text-center'>
                   <p className='text-muted-foreground text-sm'>
                     {t('No data in this window')}
@@ -238,6 +268,7 @@ export function ServiceHealth() {
                       低流量站点切到 1h 后必然遇到这个，给条出路。 */}
                   {rangeKey !== '24h' && (
                     <button
+                      type='button'
                       className='text-muted-foreground hover:text-foreground mt-2 text-xs underline underline-offset-2'
                       onClick={() => setRangeKey('24h')}
                     >
@@ -245,7 +276,8 @@ export function ServiceHealth() {
                     </button>
                   )}
                 </div>
-              ) : (
+              ) : null}
+              {!series.isLoading && points.length > 0 ? (
                 <ResponsiveContainer width='100%' height={300}>
                   <ComposedChart data={points}>
                     <CartesianGrid strokeDasharray='3 3' opacity={0.3} />
@@ -322,7 +354,7 @@ export function ServiceHealth() {
                     />
                   </ComposedChart>
                 </ResponsiveContainer>
-              )}
+              ) : null}
             </CardContent>
           </Card>
 
@@ -489,11 +521,7 @@ export function ServiceHealth() {
                       {/* 表头要跟着维度变：写死 "密钥" 时切到按渠道，
                           第一列是 "#27" 却标着 "密钥"，读起来像数据错了。 */}
                       <th className='py-2 font-medium'>
-                        {dim === 'channel'
-                          ? t('Channel')
-                          : dim === 'group'
-                            ? t('Group')
-                            : t('Model')}
+                        {t(dimensionLabelKey(dim))}
                       </th>
                       <th className='py-2 text-right font-medium'>
                         {t('Requests')}
@@ -548,7 +576,7 @@ export function ServiceHealth() {
                             disabled={openIncident.isPending}
                             onClick={() =>
                               openIncident.mutate({
-                                title: `${dim === 'model' ? t('Model') : dim === 'group' ? t('Group') : t('Channel')} ${r.key} · ${t('failure')} ${pct(r.fail_rate)} · P95 ${r.p95_ms.toFixed(0)}ms`,
+                                title: `${t(dimensionLabelKey(dim))} ${r.key} · ${t('failure')} ${pct(r.fail_rate)} · P95 ${r.p95_ms.toFixed(0)}ms`,
                                 severity: r.fail_rate >= 0.2 ? 1 : 2,
                                 detail: t('Opened from the breakdown table'),
                               })
@@ -630,11 +658,7 @@ export function ServiceHealth() {
                         >
                           {/* 负号在前、货币符号在后：负毛利写成 $-788 是错的，
                               财务上读作「美元负七百八十八」，而实际是「负七百八十八美元」。 */}
-                          {m.priced
-                            ? m.margin_usd < 0
-                              ? `-$${Math.abs(m.margin_usd).toFixed(2)}`
-                              : `$${m.margin_usd.toFixed(2)}`
-                            : '—'}
+                          {m.priced ? formatSignedUsd(m.margin_usd) : '—'}
                           {m.priced && (
                             <span className='text-muted-foreground ml-1 text-xs'>
                               {m.margin_pct.toFixed(0)}%
