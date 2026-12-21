@@ -1056,3 +1056,16 @@ deleted	7618
 # - 新增 rg 侧文件：web/scripts/{check-lint,check-copyright}.mjs、lint/copyright 基线；
 #   package.json/.oxlintrc.json/.gitignore 配置行；files 407→408。
 # 相对上一条：files +1 / blocks +94 / added +209 / deleted +49；四数字按 -cost 实测同步。
+
+# 2026-12-21 开售夜易支付回调失败可观测性：
+# - controller/subscription_payment_epay.go 的 SubscriptionEpayNotify 在配置缺失、验签失败、
+#   非成功 trade_status、CompleteSubscriptionOrder 失败四个分支各加一个 APIDUO:epay-notify-log
+#   标记块，调用自有文件 controller/apiduo_epay_notify_log.go 的 logSubscriptionEpayNotifyFailure；
+#   带 SUB 订单号的真实回调失败写 ERR 日志 epay_subscription_notify_failed（由 preflight 第 13 节
+#   与 alert-check 扫描），无订单号探测与非成功状态通知只写普通 SYS 日志。
+# - 此前四个分支只回 "fail" 不写任何日志，用户已付款而订阅未开通时无任何痕迹；此项不上调则
+#   开售夜回调失败仍不可观测。相对上一条：files +0 / blocks +4 / added +16 / deleted +0。
+files	408
+blocks	1712
+added	20644
+deleted	7618

@@ -102,8 +102,8 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
 
 - cron（root）：`*/10 * * * * /opt/apiduo-cn/alert-check.sh >/dev/null 2>&1`。脚本每次重新执行
   `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`；任一 `FAIL`，或第 12/13/14 节
-  WARN 时告警（ClickHouse 内存/系统表、任务孤儿/`CRITICAL Coding Plan`/维护无 leader 风险日志、
-  入口 5xx 与 P95 延迟、任务日志 outbox 积压、Coding Plan 维护 leader），同一告警 6 小时内去重，恢复后
+  WARN 时告警（ClickHouse 内存/系统表、任务孤儿/`CRITICAL Coding Plan`/维护无 leader/易支付订阅回调失败
+  `epay_subscription_notify_failed` 风险日志、入口 5xx 与 P95 延迟、任务日志 outbox 积压、Coding Plan 维护 leader），同一告警 6 小时内去重，恢复后
   发一条恢复通知。注意脚本先用 `sed` 去掉 preflight 的 ANSI 颜色再按 `^  .*WARN ` 匹配 ——
   preflight 的 `WARN` 后紧跟 `ESC[0m`，不去色直接 grep 会一条也匹配不到。
 - 第 14 节（业务指标，近 10 分钟窗口）：

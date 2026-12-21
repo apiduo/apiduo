@@ -512,16 +512,17 @@ case "$ch_241" in
     *) note "近 24h ClickHouse 日志出现 $ch_241 条 Code: 241（内存超限），检查 RSS 与 merge 负载" ;;
 esac
 
-echo "== 13. 任务提交与账务风险日志（近 24h）=="
-risk_lines="$(docker logs --since 24h "$APP" 2>&1 | grep -E 'task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader' || true)"
+echo "== 13. 风险日志（近 24h：任务提交、Coding Plan、易支付回调）=="
+risk_lines="$(docker logs --since 24h "$APP" 2>&1 | grep -E 'task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed' || true)"
 if [ -z "$risk_lines" ]; then
-    pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan / no leader 日志"
+    pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan / no leader / epay_subscription_notify_failed 日志"
 else
     risk_total="$(printf '%s\n' "$risk_lines" | wc -l | tr -d ' ')"
     orphan_lines="$(printf '%s\n' "$risk_lines" | grep -c 'task_submission_orphan_risk' || true)"
     critical_lines="$(printf '%s\n' "$risk_lines" | grep -c 'CRITICAL Coding Plan' || true)"
     leader_lines="$(printf '%s\n' "$risk_lines" | grep -c 'no leader' || true)"
-    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines）：按日志上下文人工核账"
+    epay_lines="$(printf '%s\n' "$risk_lines" | grep -c 'epay_subscription_notify_failed' || true)"
+    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines / 易支付回调失败=$epay_lines）：按日志上下文人工核账"
 fi
 
 echo "== 14. 业务指标（近 10 分钟）=="

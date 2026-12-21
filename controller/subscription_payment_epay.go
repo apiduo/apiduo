@@ -210,16 +210,29 @@ func SubscriptionEpayNotify(c *gin.Context) {
 
 	client := GetEpayClient()
 	if client == nil {
+		/* APIDUO:epay-notify-log:BEGIN */
+		logSubscriptionEpayNotifyFailure("config_missing", params["out_trade_no"], "epay client is not configured")
+		/* APIDUO:epay-notify-log:END */
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
 	verifyInfo, err := client.Verify(params)
 	if err != nil || !verifyInfo.VerifyStatus {
+		/* APIDUO:epay-notify-log:BEGIN */
+		detail := "signature verification failed"
+		if err != nil {
+			detail = err.Error()
+		}
+		logSubscriptionEpayNotifyFailure("verify", params["out_trade_no"], detail)
+		/* APIDUO:epay-notify-log:END */
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
 
 	if verifyInfo.TradeStatus != epay.StatusTradeSuccess {
+		/* APIDUO:epay-notify-log:BEGIN */
+		logSubscriptionEpayNotifyFailure("trade_status", verifyInfo.ServiceTradeNo, "trade_status="+verifyInfo.TradeStatus)
+		/* APIDUO:epay-notify-log:END */
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -228,6 +241,9 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
 	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
+		/* APIDUO:epay-notify-log:BEGIN */
+		logSubscriptionEpayNotifyFailure("complete", verifyInfo.ServiceTradeNo, err.Error())
+		/* APIDUO:epay-notify-log:END */
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
