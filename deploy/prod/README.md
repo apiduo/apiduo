@@ -500,10 +500,14 @@ curl -s --noproxy '*' http://127.0.0.1:39047/api/setup    # root_init 必须为 
       匹配不到真实 WARN/FAIL 行的问题。
 - [ ] **告警机器人独立**：`/etc/apiduo-cn-alert.env` 的 key 与 `linear-agent` 的 `WECOM_BOT_KEY`
       相同（哈希一致）。需人工在企微新建运维群机器人并把新 key 覆盖写入该文件，详见二·四。
-- [ ] **遗留 `sso-apiduo` 栈**：`apiduo-sso-bff`（sso-bff:1.0.0，127.0.0.1:39082）与 healthy 的
-      `sso-bff`（1.0.4，sso.1task.cn 实际入口 39070）不是一套；它挂在旧域名 `apiduo.1task.cn` 的
-      `/sso/` 路由（apiduo-sso.inc）上。近 7 天仅 7 条非健康检查请求（全是扫描器探测），
-      但因旧域名仍在服务、停掉会让 `/sso/*` 502，暂未下线，待确认。
+- [x] **遗留 `sso-apiduo` 栈已下线（2026-12-21）**：`apiduo-sso-bff`（1.0.0，39082）与
+      `apiduo-adapter`（1.2.0，39083）已 `docker compose stop`（Exited，重启策略 unless-stopped
+      保证不会自启；数据与 compose 保留在 `/opt/sso-apiduo` 便于回滚）；旧域名
+      `apiduo.1task.cn-ssl.conf` 的 `include apiduo-sso.inc` 已删除，`apiduo-sso.inc` 移出
+      vhost 目录，备份在 `/root/nginx-retired-20261221-144622/`。旧域名 `/` 与 `/sso/*` 现回退到
+      旧 New API 实例（39045，SPA 200）；`sso.1task.cn` 走 healthy 的 `sso-bff` 1.0.4（39070）
+      不受影响。回滚：把备份的两个文件拷回 vhost 目录、`nginx -t && nginx -s reload`，
+      `cd /opt/sso-apiduo && docker compose start`。
 - [ ] **限流口径统一**：nginx 边缘 `600r/m/IP burst=120`，应用层 `600000/180s`，
       两者差三个数量级。上线前需按真实流量形态定一个口径（见第九节）。
 - [ ] **Chrome/agent 握手 429**：`CRITICAL_RATE_LIMIT` 的 key 是 `"CT"+ClientIP`，
