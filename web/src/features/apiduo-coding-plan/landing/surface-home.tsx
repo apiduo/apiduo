@@ -16,10 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Home } from '@/features/home'
+import { lazy, Suspense } from 'react'
+
+import { LoadingState } from '@/components/loading-state'
 
 import { useCodingSurface } from '../lib/surface'
-import { CodingPlanLanding } from './coding-plan-landing'
+
+const Home = lazy(() =>
+  import('@/features/home').then((module) => ({ default: module.Home }))
+)
+const CodingPlanLanding = lazy(() =>
+  import('./coding-plan-landing').then((module) => ({
+    default: module.CodingPlanLanding,
+  }))
+)
 
 /**
  * 根路径 `/` 的门面分发：
@@ -27,7 +37,10 @@ import { CodingPlanLanding } from './coding-plan-landing'
  * - full：apiduo 全站首页（保持原状）。
  */
 export function SurfaceHome() {
-  const surface = useCodingSurface()
-  if (surface === 'coding') return <CodingPlanLanding />
-  return <Home />
+  const Page = useCodingSurface() === 'coding' ? CodingPlanLanding : Home
+  return (
+    <Suspense fallback={<LoadingState />}>
+      <Page />
+    </Suspense>
+  )
 }

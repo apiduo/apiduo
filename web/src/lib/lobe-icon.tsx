@@ -7,7 +7,9 @@
  * - Chained properties: "OpenAI.Avatar.type={'platform'}"
  * - Size parameter: getLobeIcon("OpenAI", 20)
  */
-import { toc } from '@lobehub/icons/es/toc'
+/* APIDUO:frontend-split:BEGIN */
+import toc from '@lobehub/icons/es/toc.json'
+/* APIDUO:frontend-split:END */
 import {
   lazy,
   Suspense,

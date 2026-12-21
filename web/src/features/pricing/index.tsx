@@ -3,13 +3,13 @@
 // facets, the card layout and the third view. Merge upstream changes by
 // hand against this block; the copyright header above stays upstream.
 import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 
-import { PublicLayout } from '@/components/layout'
+import { PublicLayout } from '@/components/layout/components/public-layout'
+import { LoadingState } from '@/components/loading-state'
 import { PageTransition } from '@/components/page-transition'
 import { cn } from '@/lib/utils'
 
-import { CompareDialog } from './components/compare-dialog'
 import { CompareTray } from './components/compare-tray'
 import { EmptyState } from './components/empty-state'
 import { ModelDetailsDrawer } from './components/lazy-details'
@@ -21,7 +21,6 @@ import { plazaGrid } from './components/plaza-layout'
 import { PlazaTicker } from './components/plaza-ticker'
 import { PricingError } from './components/pricing-error'
 import { PricingSidebar } from './components/pricing-sidebar'
-import { PricingTable } from './components/pricing-table'
 import { PricingToolbar } from './components/pricing-toolbar'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 
@@ -38,6 +37,17 @@ import {
   sceneCount,
 } from './lib/plaza'
 import type { PricingModel } from './types'
+
+const CompareDialog = lazy(() =>
+  import('./components/compare-dialog').then((module) => ({
+    default: module.CompareDialog,
+  }))
+)
+const PricingTable = lazy(() =>
+  import('./components/pricing-table').then((module) => ({
+    default: module.PricingTable,
+  }))
+)
 
 /** Stable empty array: `models || []` would hand useMemo a new identity every render. */
 const NO_MODELS: PricingModel[] = []
@@ -130,7 +140,8 @@ export function Pricing() {
   )
 
   const allModels = models ?? NO_MODELS
-  const [compareOpen, setCompareOpen] = useState(false)
+  // Keep the dialog mounted after first use to preserve its comparison filters.
+  const [compareOpen, setCompareOpen] = useState<boolean | null>(null)
 
   const handleModelClick = useCallback((modelName: string) => {
     setSelectedModelName(modelName)
@@ -237,19 +248,21 @@ export function Pricing() {
 
     if (viewMode === VIEW_MODES.TABLE) {
       return (
-        <PricingTable
-          models={filteredModels}
-          priceRate={priceRate}
-          usdExchangeRate={usdExchangeRate}
-          tokenUnit={tokenUnit}
-          showRechargePrice={showRechargePrice}
-          selectedGroup={groupFilter}
-          onModelClick={handleModelClick}
-          page={page}
-          onPageChange={setPage}
-          pageSize={pageSize}
-          onPageSizeChange={setPageSize}
-        />
+        <Suspense fallback={<LoadingState />}>
+          <PricingTable
+            models={filteredModels}
+            priceRate={priceRate}
+            usdExchangeRate={usdExchangeRate}
+            tokenUnit={tokenUnit}
+            showRechargePrice={showRechargePrice}
+            selectedGroup={groupFilter}
+            onModelClick={handleModelClick}
+            page={page}
+            onPageChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+          />
+        </Suspense>
       )
     }
 
@@ -421,19 +434,23 @@ export function Pricing() {
             onCompare={() => setCompareOpen(true)}
           />
 
-          <CompareDialog
-            open={compareOpen}
-            onOpenChange={setCompareOpen}
-            models={comparedModels}
-            tokenUnit={tokenUnit}
-            priceOptions={{
-              tokenUnit,
-              priceRate,
-              usdExchangeRate,
-              showRechargePrice,
-              selectedGroup: groupFilter,
-            }}
-          />
+          {compareOpen !== null && (
+            <Suspense fallback={null}>
+              <CompareDialog
+                open={compareOpen}
+                onOpenChange={setCompareOpen}
+                models={comparedModels}
+                tokenUnit={tokenUnit}
+                priceOptions={{
+                  tokenUnit,
+                  priceRate,
+                  usdExchangeRate,
+                  showRechargePrice,
+                  selectedGroup: groupFilter,
+                }}
+              />
+            </Suspense>
+          )}
 
           {selectedModel && (
             <ModelDetailsDrawer

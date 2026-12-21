@@ -13,7 +13,7 @@ import {
   navAppPlacementBoth,
 } from '@/features/nav-apps/constants'
 import { useNavApps } from '@/features/nav-apps/hooks'
-import { navAppToTopLink } from '@/features/nav-apps/lib/render'
+import { navAppToTopLink } from '@/features/nav-apps/lib/top-link'
 import { useStatus } from '@/hooks/use-status'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
@@ -87,10 +87,7 @@ export function useTopNavLinks(): TopNavLink[] {
   if (codingPlanEnabled) {
     links.push({
       title: codingPlanDisplayName,
-      href: codingPlanPath(
-        codingSurface,
-        isAuthed ? 'console' : 'landing'
-      ),
+      href: codingPlanPath(codingSurface, isAuthed ? 'console' : 'landing'),
     })
   }
   /* APIDUO:coding-plan-nav:END */

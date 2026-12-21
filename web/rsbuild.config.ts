@@ -36,20 +36,16 @@ export default defineConfig(({ envMode }) => {
           priority: 0,
           enforce: true,
         },
-        'vendor-ui-primitives': {
-          test: /node_modules[\\/](@base-ui|@radix-ui)[\\/]/,
-          name: 'vendor-ui-primitives',
-          chunks: 'all',
-          priority: 0,
-          enforce: true,
-        },
+        /* APIDUO:frontend-split:BEGIN */
+        // Keep route-only controls and tables out of the initial vendor bundles.
         'vendor-tanstack': {
-          test: /node_modules[\\/]@tanstack[\\/]/,
+          test: /node_modules[\\/]@tanstack[\\/](react-query|query-core|react-router|router-core)[\\/]/,
           name: 'vendor-tanstack',
           chunks: 'all',
           priority: 0,
           enforce: true,
         },
+        /* APIDUO:frontend-split:END */
       },
     },
     source: {
@@ -89,6 +85,32 @@ export default defineConfig(({ envMode }) => {
     },
     tools: {
       rspack: {
+        /* APIDUO:frontend-split:BEGIN */
+        module: {
+          rules: [
+            {
+              // The icon picker and renderer need variant flags, not catalog descriptions.
+              test: /[\\/]@lobehub[\\/]icons[\\/]es[\\/]toc\.json$/,
+              issuer: /[\\/]lib[\\/]lobe-icon\.tsx$/,
+              type: 'json',
+              parser: {
+                parse(source: string) {
+                  const icons: {
+                    id: string
+                    param: Record<string, boolean>
+                  }[] = JSON.parse(source)
+                  return icons.map(({ id, param }) => ({
+                    id,
+                    param: Object.fromEntries(
+                      Object.entries(param).filter(([, enabled]) => enabled)
+                    ),
+                  }))
+                },
+              },
+            },
+          ],
+        },
+        /* APIDUO:frontend-split:END */
         plugins: [
           tanstackRouter({
             target: 'react',

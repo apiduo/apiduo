@@ -484,15 +484,24 @@ it('shares ordered visible comparisons across tray, checkboxes and dialog after 
         screen.getByRole('checkbox', { name: `Compare ${name}` })
       ).toBeChecked()
     }
-    await userEvent
-      .setup()
-      .click(within(tray).getByRole('button', { name: 'Compare' }))
+    const user = userEvent.setup()
+    const compare = within(tray).getByRole('button', { name: 'Compare' })
+    await user.click(compare)
     const dialog = await screen.findByRole('dialog')
     expect(
       within(within(dialog).getAllByRole('row')[0])
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent)
     ).toEqual(['Attribute', 'other', 'demo-main'])
+    await user.click(
+      within(dialog).getByRole('switch', { name: 'Differences only' })
+    )
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await user.click(compare)
+    expect(
+      await screen.findByRole('switch', { name: 'Differences only' })
+    ).toBeChecked()
   } finally {
     close()
   }

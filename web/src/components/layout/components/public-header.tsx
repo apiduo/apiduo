@@ -17,17 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+/* APIDUO:frontend-split:BEGIN */
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react'
+/* APIDUO:frontend-split:END */
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { LanguageSwitcher } from '@/components/language-switcher'
-import { NotificationPopover } from '@/components/notification-popover'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { SystemUpdateAction } from '@/features/system-update/system-update-action'
+/* APIDUO:frontend-split:BEGIN */
+import { useIsAdmin } from '@/hooks/use-admin'
+/* APIDUO:frontend-split:END */
 import { useNotifications } from '@/hooks/use-notifications'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
@@ -37,6 +46,24 @@ import { useAuthStore } from '@/stores/auth-store'
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
 import { HeaderLogo } from './header-logo'
+
+/* APIDUO:frontend-split:BEGIN */
+const ProfileDropdown = lazy(() =>
+  import('@/components/profile-dropdown').then((module) => ({
+    default: module.ProfileDropdown,
+  }))
+)
+const SystemUpdateAction = lazy(() =>
+  import('@/features/system-update/system-update-action').then((module) => ({
+    default: module.SystemUpdateAction,
+  }))
+)
+const NotificationPopover = lazy(() =>
+  import('@/components/notification-popover').then((module) => ({
+    default: module.NotificationPopover,
+  }))
+)
+/* APIDUO:frontend-split:END */
 
 const AUTH_PROMPT_SECONDS = 5
 
@@ -94,6 +121,9 @@ export function PublicHeader(props: PublicHeaderProps) {
   const routerState = useRouterState()
   const pathname = routerState.location.pathname
 
+  /* APIDUO:frontend-split:BEGIN */
+  const isAdmin = useIsAdmin()
+  /* APIDUO:frontend-split:END */
   const user = auth.user
   const isAuthenticated = !!user
   /* APIDUO:announcement:BEGIN */
@@ -124,7 +154,15 @@ export function PublicHeader(props: PublicHeaderProps) {
       {t('Sign in')}
     </Button>
   )
-  if (isAuthenticated) authContent = <ProfileDropdown />
+  /* APIDUO:frontend-split:BEGIN */
+  if (isAuthenticated) {
+    authContent = (
+      <Suspense fallback={<Skeleton className='size-6' />}>
+        <ProfileDropdown />
+      </Suspense>
+    )
+  }
+  /* APIDUO:frontend-split:END */
   if (loading) authContent = <Skeleton className='h-8 w-20 rounded-lg' />
 
   useEffect(() => {
@@ -239,7 +277,13 @@ export function PublicHeader(props: PublicHeaderProps) {
                   )}
                 </span>
               </Link>
-              <SystemUpdateAction presentation='version' />
+              {/* APIDUO:frontend-split:BEGIN */}
+              {isAdmin && (
+                <Suspense fallback={null}>
+                  <SystemUpdateAction presentation='version' />
+                </Suspense>
+              )}
+              {/* APIDUO:frontend-split:END */}
             </div>
 
             {/* Desktop nav */}
@@ -294,19 +338,23 @@ export function PublicHeader(props: PublicHeaderProps) {
               {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
               {bellVisible && (
-                <NotificationPopover
-                  open={notifications.popoverOpen}
-                  onOpenChange={notifications.setPopoverOpen}
-                  unreadCount={notifications.unreadCount}
-                  activeTab={notifications.activeTab}
-                  onTabChange={notifications.setActiveTab}
-                  notice={notifications.notice}
-                  announcements={notifications.announcements}
-                  loading={notifications.loading}
-                  onRetry={notifications.retry}
-                  onMarkAnnouncementRead={notifications.markAnnouncementAsRead}
-                  onMarkAllRead={notifications.markAllAsRead}
-                />
+                <Suspense fallback={<Skeleton className='size-8' />}>
+                  <NotificationPopover
+                    open={notifications.popoverOpen}
+                    onOpenChange={notifications.setPopoverOpen}
+                    unreadCount={notifications.unreadCount}
+                    activeTab={notifications.activeTab}
+                    onTabChange={notifications.setActiveTab}
+                    notice={notifications.notice}
+                    announcements={notifications.announcements}
+                    loading={notifications.loading}
+                    onRetry={notifications.retry}
+                    onMarkAnnouncementRead={
+                      notifications.markAnnouncementAsRead
+                    }
+                    onMarkAllRead={notifications.markAllAsRead}
+                  />
+                </Suspense>
               )}
               {/* APIDUO:announcement:END */}
 
@@ -321,9 +369,9 @@ export function PublicHeader(props: PublicHeaderProps) {
             {/* Mobile: compact actions + hamburger */}
             <div className='flex shrink-0 items-center gap-2 lg:hidden'>
               {showThemeSwitch && <ThemeSwitch />}
-              {showAuthButtons && !loading && isAuthenticated && (
-                <ProfileDropdown />
-              )}
+              {/* APIDUO:frontend-split:BEGIN */}
+              {showAuthButtons && !loading && isAuthenticated && authContent}
+              {/* APIDUO:frontend-split:END */}
               <Button
                 type='button'
                 variant='ghost'

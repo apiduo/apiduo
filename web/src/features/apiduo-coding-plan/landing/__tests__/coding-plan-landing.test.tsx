@@ -32,6 +32,7 @@ import type {
   CodingPlanLandingPlan,
 } from '../../types'
 import { CodingPlanLanding } from '../coding-plan-landing'
+import { SurfaceHome } from '../surface-home'
 
 vi.mock('../../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api')>()
@@ -105,6 +106,20 @@ afterEach(() => {
 })
 
 describe('CodingPlanLanding', () => {
+  it('loads the standalone landing page at the coding site root', async () => {
+    useSystemConfigStore.getState().setConfig({ surface: 'coding' })
+    vi.mocked(getCodingPlanLandingCatalog).mockResolvedValue(makePayload())
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SurfaceHome />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByText('Pro')).toBeVisible()
+    expect(
+      screen.getAllByRole('link', { name: 'Subscribe Now' })[0]
+    ).toHaveAttribute('href', '/sign-in?redirect=%2Fconsole')
+  })
+
   it('captures a normalized code once and keeps unrelated attribution and the fragment', async () => {
     window.history.replaceState(
       { key: 'landing' },
