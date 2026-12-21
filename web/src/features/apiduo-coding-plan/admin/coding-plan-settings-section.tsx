@@ -89,6 +89,7 @@ import type {
   CodingPlanView,
 } from '../types'
 import { CodingPlanInviteSettingsSection } from './coding-plan-invite-settings-section'
+import { CodingPlanSubscriptionOpsSection } from './coding-plan-subscription-ops-section'
 import { ModelScopeEditor } from './model-scope-editor'
 
 /** Stable empty list so memo dependencies do not change on every render. */
@@ -1884,6 +1885,8 @@ export function CodingPlanSettingsSection() {
         plans={plans}
         displayCurrency={savedCurrency}
       />
+
+      <CodingPlanSubscriptionOpsSection />
 
       <Dialog
         open={createOpen}

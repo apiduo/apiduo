@@ -692,3 +692,50 @@ export type CodingPlanScopedUsageQuery = Partial<
   CodingPlanScopedUsagePayload['filters'] &
     Pick<CodingPlanScopedUsagePayload, 'range' | 'tz_offset_minutes'>
 >
+
+export type CodingPlanUncertainReservation = {
+  id: number
+  request_id: string
+  user_id: number
+  token_id: number
+  seat_id: number
+  model_name: string
+  reserved_quota: number
+  execution_state: string
+  settlement_pending: boolean
+  reserved_at: number
+  updated_at: number
+  revision: number
+}
+
+export type CodingPlanUncertainPage = {
+  items: CodingPlanUncertainReservation[]
+  next_cursor: number
+}
+
+export type CodingPlanResolution = {
+  actual_quota: number
+  expected_revision: number
+  reason: string
+  evidence: string
+}
+
+export type CodingPlanSettlement = {
+  subscription_id: number
+  request_id: string
+  reserved_quota: number
+  settled_quota: number
+  delta: number
+  revision: number
+}
+
+export type CodingPlanGateRebuild = {
+  operation_id?: string
+  reason?: string
+}
+
+export type CodingPlanGateRebuildResult = {
+  subscription_id: number
+  rebuilt: boolean
+  operation_id: string
+}

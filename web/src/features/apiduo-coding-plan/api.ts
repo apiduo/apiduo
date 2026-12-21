@@ -49,6 +49,11 @@ import type {
   CodingPlanCreatePayload,
   CodingPlanLandingPayload,
   CodingPlanCurrentSubscription,
+  CodingPlanUncertainPage,
+  CodingPlanResolution,
+  CodingPlanSettlement,
+  CodingPlanGateRebuild,
+  CodingPlanGateRebuildResult,
   CodingPlanConcurrencyResult,
   CodingPlanConcurrencyUpdate,
   CodingPlanGrantResetResult,
@@ -464,6 +469,50 @@ function subscriptionData<T>(response: ApiResponse<T>): T {
   const { data } = requireServerSuccess(response)
   if (data == null) throw createServerError(response)
   return data
+}
+
+const adminSubscriptionsPath = '/api/apiduo/admin/coding/subscriptions'
+
+export async function listCodingPlanUncertainReservations(
+  subscriptionId: number,
+  cursor = 0
+): Promise<CodingPlanUncertainPage> {
+  const res = await api.get<ApiResponse<CodingPlanUncertainPage>>(
+    `${adminSubscriptionsPath}/${subscriptionId}/uncertain-reservations`,
+    { params: { cursor, limit: 50 } }
+  )
+  return subscriptionData(res.data)
+}
+
+export async function resolveCodingPlanUncertainReservation(
+  subscriptionId: number,
+  requestId: string,
+  payload: CodingPlanResolution
+): Promise<CodingPlanSettlement> {
+  const res = await api.post<ApiResponse<CodingPlanSettlement>>(
+    `${adminSubscriptionsPath}/${subscriptionId}/uncertain-reservations/${encodeURIComponent(requestId)}/resolve`,
+    payload
+  )
+  return subscriptionData(res.data)
+}
+
+export async function rebuildCodingPlanGate(
+  subscriptionId: number,
+  payload: CodingPlanGateRebuild
+): Promise<CodingPlanGateRebuildResult> {
+  const res = await api.post<ApiResponse<CodingPlanGateRebuildResult>>(
+    `${adminSubscriptionsPath}/${subscriptionId}/gate/rebuild`,
+    payload
+  )
+  const result = subscriptionData(res.data)
+  if (
+    !result.rebuilt ||
+    !result.operation_id ||
+    result.subscription_id !== subscriptionId
+  ) {
+    throw createServerError(res.data)
+  }
+  return result
 }
 
 export async function getCodingPlanSeats(subscriptionId: number) {
