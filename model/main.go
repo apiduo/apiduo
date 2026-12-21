@@ -272,7 +272,10 @@ func InitLogDB() (err error) {
 				if err := verifyClickHouseLogColumns(); err != nil {
 					return err
 				}
-				return verifyClickHouseLogReadiness()
+				if err := verifyClickHouseLogReadiness(); err != nil {
+					return err
+				}
+				return verifyClickHouseAuditLogReadiness()
 				// APIDUO:log-final:END
 			}
 			// APIDUO:ch-log-columns:END
@@ -505,35 +508,28 @@ func migrateDB() error {
 }
 
 func migrateLOGDB() error {
-	if err := MigrateAuditLogs(); err != nil {
-		return err
-	}
+	// APIDUO:log-final:BEGIN
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return migrateClickHouseLogDB()
 	}
+	if err := MigrateAuditLogs(); err != nil {
+		return err
+	}
+	// APIDUO:log-final:END
 	return LOG_DB.AutoMigrate(&Log{})
 }
 
 func migrateClickHouseLogDB() error {
 	// APIDUO:log-final:BEGIN
-	if err := checkClickHouseLogBootstrapState(); err != nil {
-		return err
+	ready, err := clickHouseLogFastPathReady()
+	if err != nil {
+		return fmt.Errorf("probe ClickHouse log readiness: %w", err)
 	}
+	if ready {
+		return nil
+	}
+	return withClickHouseLogMigrationLock(migrateClickHouseLogDBLocked)
 	// APIDUO:log-final:END
-	ttlDays := clickHouseLogTTLDays()
-	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
-		return err
-	}
-	// APIDUO:log-final:BEGIN
-	// 旧排序键会把同秒的失败和消费折叠，迁移和实际表校验均成功后才能启动。
-	if err := upgradeClickHouseLogEngine(ttlDays); err != nil {
-		return fmt.Errorf("ClickHouse log migration failed: %w", err)
-	}
-	if err := verifyClickHouseLogReadiness(); err != nil {
-		return err
-	}
-	// APIDUO:log-final:END
-	return syncClickHouseLogTTL(ttlDays)
 }
 
 func clickHouseLogTTLDays() int {
@@ -591,16 +587,25 @@ CREATE TABLE IF NOT EXISTS logs (
 	coding_event_kind Int32 DEFAULT 0
 	-- APIDUO:ch-log-columns:END
 )
-ENGINE = MergeTree()
+-- APIDUO:log-final:BEGIN
+ENGINE = ReplacingMergeTree()
+-- APIDUO:log-final:END
 PARTITION BY toYYYYMM(toDateTime(created_at))
 -- APIDUO:log-final:BEGIN
 %s%s`, clickHouseLogOrderByClause, clickHouseLogTTLClause(ttlDays))
 	// APIDUO:log-final:END
 }
 
-func syncClickHouseLogTTL(ttlDays int) error {
+// APIDUO:log-final:BEGIN
+func syncClickHouseLogTTL(ttlDays int, checkLock func() error) error {
+	// APIDUO:log-final:END
 	expression := clickHouseLogTTLExpression(ttlDays)
 	if expression != "" {
+		// APIDUO:log-final:BEGIN
+		if err := checkLock(); err != nil {
+			return err
+		}
+		// APIDUO:log-final:END
 		return LOG_DB.Exec("ALTER TABLE logs MODIFY TTL " + expression).Error
 	}
 
@@ -611,6 +616,11 @@ func syncClickHouseLogTTL(ttlDays int) error {
 	if !hasTTL {
 		return nil
 	}
+	// APIDUO:log-final:BEGIN
+	if err := checkLock(); err != nil {
+		return err
+	}
+	// APIDUO:log-final:END
 	return LOG_DB.Exec("ALTER TABLE logs REMOVE TTL").Error
 }
 

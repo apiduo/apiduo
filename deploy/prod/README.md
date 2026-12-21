@@ -28,7 +28,7 @@
 ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
 ```
 
-14 节检查，`FAIL` 必须清零。重点看三项：
+15 节检查，`FAIL` 必须清零。重点看三项：
 
 1. **`/api/status` 的 `success` 字段**，不是 HTTP 200。`/api/status` 恒 200，
    只有 `success=true` 才说明 DB 连上、迁移跑完。
@@ -37,6 +37,76 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
    注意别只看 `root_init`：空库（危险）和已初始化（正常）都会返回 `false`，
    这个字段单独用会给出假绿灯。
 3. **备份新鲜度 ≤ 26h**。cron 静默失败是常态，别靠"应该跑了"判断。
+
+## ClickHouse 日志表迁移门禁与运维
+
+新装直接建带事件键的 `ReplacingMergeTree` 和独立的 `audit_logs`，无需授权。引擎、完整排序键、两表必要列和日志 TTL 均符合配置，且没有 `logs_replacing_staging` 时，主节点只读检查后启动，不抢锁、不改表。非主节点只读校验两表和迁移状态。旧引擎、旧排序键升级和交换后恢复默认拒绝启动。仅实际交换要求 Atomic 库。迁移者必须共享同一主库，MySQL 用专用连接的会话锁，PostgreSQL 用事务锁，SQLite 仅进程内互斥。
+
+**迁移或恢复必须安排停写维护窗口。** `EXCHANGE` 只交换表名，已经 `PrepareBatch` 的请求仍可能在最后一次补偿后才发送到旧表。锁只约束迁移者，不能排空写入者。
+
+使用 PostgreSQL 时，迁移连接的 `idle_in_transaction_session_timeout` 和 PgBouncer 的 `idle_transaction_timeout` 必须为 0 或大于预计迁移总耗时。应用在持锁事务内定期保活，在删表、交换、补偿、改名等关键步骤前复核持锁状态。发现失锁后会中止后续步骤，保留现场。已经发出的 ClickHouse 操作可能继续执行，重试前须核对在途查询和实际表状态。集合校验禁用查询结果缓存并要求超限报错，保留 profile 的资源上限，维护前确认权限、内存和磁盘余量。
+
+**spool 处置。** 每个实例独占目录。出现 `log writer spool gap` 后，已落盘的待投递记录会留待重放，marker 冻结，后续批次继续落盘但不确认。轮转只限制单文件大小，目录总量会持续增长。preflight 第 7 节即使看到近期新日志也会告警。检查磁盘余量，修复写入器或数据库问题后安排重启重放，确认积压清零。禁止手改 marker 或删除 spool。磁盘追加和入库同时失败时，部分记录可能只在内存中，先恢复磁盘或数据库并确认排空，再安排停机。
+
+1. 冻结自动发布和扩缩容，逐机用 `docker ps` 与编排清单核实所有写入者。摘除流量、暂停新任务，等在途请求结束，保留投递进程直到第 14 节 outbox pending=0。确认单实例后执行 `docker stop -t 150 apiduo-cn`，多副本逐台停。应用先关 HTTP（默认最多 120 秒），再排空日志写入器。入库 Compose 的 `stop_grace_period` 为 150 秒，操作前请核对实际 Compose、`SHUTDOWN_TIMEOUT_SECONDS` 和队列规模。长请求或积压可能需要更长时间，停机参数要同步调整。
+2. 停机后容器必须为 `exited exit=0`，确认没有进程被拉起。非零退出（如 137 强杀）保持停流，先核对 spool、outbox、关停日志与在途写入。主库 pending 必须为 0。逐个检查各实例的独立 `LOG_WRITER_SPOOL_DIR`，marker 的 file 应是最后一个 JSONL 文件，offset 等于文件字节数，且没有更新的待投递文件。未写过日志的空目录可跳过。检查失败或仍有积压时禁止迁移、手改 marker 或删除 spool。发生过内存队列裁剪时，本进程冻结确认位置，须先在原库安全重放并核账。
+
+   ```bash
+   docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}}' apiduo-cn
+   docker exec apiduo-cn-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -BN "$MYSQL_DATABASE" -e "SELECT count(*) FROM task_billing_log_outbox WHERE delivered_at=0"'
+   spool=/www/data/apiduo-cn/data/log_spool/apiduo-cn
+   cat "$spool/logspool.offset"
+   stat -c '%n %s' "$spool"/logspool-*.jsonl
+   docker exec apiduo-cn-clickhouse clickhouse-client -q "SELECT count() FROM system.processes WHERE query_kind='Insert' AND positionCaseInsensitive(query,'logs')>0"
+   ```
+
+3. 做发布前备份。日常备份只含日志表 DDL。旧键表后台合并可能在停写后继续折叠同秒事件。先记下表名和 UUID，在维护窗口对旧键源表暂停合并（如 `SYSTEM STOP MERGES apiduo_cn_logs.logs`），确认在途合并结束。恢复时按 UUID 确认旧表是否已交换到 staging。保存两表 DDL，在受限目录分别导出 logs 和已有 staging 的原始物理快照，核对各自的 `count() SETTINGS final=0` 与文件行数，随版本长期归档。失败时保留原快照并另存现场，禁止覆盖。交换留下的 `logs_order_backup`、`logs_mergetree_backup` 继承原表 TTL，不能代替永久备份。
+
+   ```bash
+   umask 077
+   snapshot="/www/backup/apiduo-cn/pre-logs-$(date +%Y%m%d-%H%M%S).jsonl"
+   docker exec apiduo-cn-clickhouse clickhouse-client -q 'SELECT * FROM apiduo_cn_logs.logs SETTINGS final=0 FORMAT JSONEachRow' > "$snapshot" && wc -l "$snapshot"
+   ```
+
+4. 仅在唯一主实例临时注入 `LOG_SQL_CLICKHOUSE_MIGRATE=true`，禁止在共享配置、滚动发布或多个副本中启用。以下命令在同一维护 Bash 会话中执行。预先将 `VERSION` 设为核准的具体版本号。入库模板需要 `.env`、`.env.db`，应用另读 `/www/data/apiduo-cn/.env`。若现网沿用 `deploy-apiduo-cn.sh` 的单文件插值配置，按实际参数构造数组，必须核实解析出的应用镜像，写死 `:latest` 时先固定到核准版本。记录并核对拉取的镜像 ID。临时覆盖禁用自动重启，迁移失败只执行一次。
+
+   ```bash
+   set -euo pipefail
+   cd /opt/apiduo-cn
+   exec 200>/var/lock/apiduo-cn-deploy.lock
+   flock -n 200
+   export APIDUO_IMAGE_TAG="${VERSION:?请先设置核准版本}"
+   [[ "$VERSION" != latest ]]
+   image="ghcr.io/apiduo/apiduo:$VERSION"
+   compose=(docker compose --env-file .env --env-file .env.db -f docker-compose.apiduo-cn.yml)
+   "${compose[@]}" config -q
+   "${compose[@]}" config --images apiduo-cn | grep -Fx "$image"
+   docker pull "$image"
+   image_id="$(docker image inspect -f '{{.Id}}' "$image")"
+   echo "$image_id"
+   "${compose[@]}" -f - up -d --pull never --no-deps --force-recreate apiduo-cn <<'YAML'
+   services:
+     apiduo-cn:
+       restart: "no"
+       environment:
+         LOG_SQL_CLICKHOUSE_MIGRATE: "true"
+   YAML
+   test "$(docker inspect -f '{{.Image}} {{.HostConfig.RestartPolicy.Name}}' apiduo-cn)" = "$image_id no"
+   ```
+
+5. **失败时保持停流，保留退出容器、staging 和快照。** 锁忙、表身份变化、备份冲突、补偿未收敛都需人工核查后再重试。若提示 `events missing from logs`，说明 staging 含独有事件，禁止删除。逐项比对原始快照与两表内同秒同请求的消费、失败和退款事件，先保全并核对缺失事件，再决定如何恢复。**只要 staging 存在就禁止按旧版回滚流程启动旧镜像。**
+6. **成功后**核实启动日志、`/api/status` 的 `success=true` 和第 15 节，确认 staging 消失、目标 TTL 正确并完成核账。按 UUID 找到此前暂停合并的旧表，对其当前表名执行 `SYSTEM START MERGES`，勿在新 logs 上遗留停合并状态。移除临时覆盖，用相同镜像重建并恢复常规重启策略。再次检查运行版本、健康状态、preflight 和写入器，确认无积压后再启动其余副本、恢复流量。
+
+   ```bash
+   test "$(docker image inspect -f '{{.Id}}' "$image")" = "$image_id"
+   "${compose[@]}" up -d --pull never --no-deps --force-recreate apiduo-cn
+   test "$(docker inspect -f '{{.Image}} {{.HostConfig.RestartPolicy.Name}}' apiduo-cn)" = "$image_id unless-stopped"
+   docker exec apiduo-cn sh -c 'test -z "${LOG_SQL_CLICKHOUSE_MIGRATE:-}"'
+   bash /opt/apiduo-cn/preflight.sh
+   flock -u 200
+   ```
+
+**preflight 第 15 节** 检查引擎、完整排序键、staging、行数、非法 UTF-8 和两张备份表。引擎或键不符、残留 staging、plain 小于 FINAL 都要停下核查。仅在引擎和完整排序键通过、无 staging 且 plain 大于 FINAL 时，才可在低峰确认磁盘和内存余量后执行 `OPTIMIZE TABLE apiduo_cn_logs.logs FINAL`。平时计费读取已使用 FINAL。旧版非法 UTF-8 会阻塞有效 spool 记录的自动重放，应用退回同步写入。保留原始字节、spool 和 marker，人工比对已落库事件与待重放记录，排除重复入账风险并处理非法行后再重启，确认 marker 追平。备份表存在本身无需处理。
 
 ## 二·四、ClickHouse 内存预算（Code: 241 的根因）
 
@@ -101,7 +171,8 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
 ### 定时巡检与告警（`/opt/apiduo-cn/alert-check.sh`）
 
 - cron（root）：`*/10 * * * * /opt/apiduo-cn/alert-check.sh >/dev/null 2>&1`。脚本每次重新执行
-  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`；任一 `FAIL`，或第 12/13/14 节
+  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`。任一 `FAIL`、第 7 节 spool 积压、
+  第 15 节旧版非法 UTF-8、第 13 节写入器降级或重放失败，以及第 12/13/14 节其他风险
   WARN 时告警（ClickHouse 内存/系统表、任务孤儿/`CRITICAL Coding Plan`/维护无 leader/易支付订阅回调失败
   `epay_subscription_notify_failed` 风险日志、入口 5xx 与 P95 延迟、任务日志 outbox 积压、Coding Plan 维护 leader），同一告警 6 小时内去重，恢复后
   发一条恢复通知。注意脚本先用 `sed` 去掉 preflight 的 ANSI 颜色再按 `^  .*WARN ` 匹配 ——
@@ -295,7 +366,7 @@ docker logs --since 30m apiduo-cn 2>&1 | grep -E 'Coding Plan gate (unsupported 
 
 主节点接管后及每 10 分钟汇总存量，清零后不再打印该告警。复跑 SQL 确认清零并验证准入。若持续不降，核对订阅是否仍存在、主节点租约、Redis 容量及重建错误。没有对应订阅的孤立记录需人工核账。
 
-异步任务首笔、差额和失败退款日志都在主库 `task_billing_log_outbox` 留存。首笔统计在插入任务时直接入账，批量更新开启时也如此。关闭消费日志会跳过首笔和正差额的日志，退款、必要的回退审计及统计仍保留。切版前排空旧写入者，确保独立 SQL 日志库已迁移可空列 `logs.task_event_key` 和唯一索引 `idx_logs_task_event`。ClickHouse 应使用按 `(created_at, request_id)` 排序的 ReplacingMergeTree。旧版同名 `release_all` 缺少完整窗口快照时，按第 10 节提示由新版从主库重建后核销，禁止手工重放。请求或轮询路径即时投递总预算 1 秒，后台重算只提交资金与 outbox，维护主节点的独立 worker 每 5 秒补投。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照 SQL 日志库 `logs.task_event_key`。ClickHouse 首笔按载荷 `initial_request_id` 查询原请求，差额和退款按 `event_key` 查询 `logs.request_id`。已投递行保留 30 天。未投递行不能清理。
+异步任务首笔、差额和失败退款日志都在主库 `task_billing_log_outbox` 留存。首笔统计在插入任务时直接入账，批量更新开启时也如此。关闭消费日志会跳过首笔和正差额的日志，退款、必要的回退审计及统计仍保留。切版前排空旧写入者，确保独立 SQL 日志库已迁移可空列 `logs.task_event_key` 和唯一索引 `idx_logs_task_event`。ClickHouse 按前文“ClickHouse 日志表迁移门禁与运维”和 preflight 第 15 节核验，必须使用带完整 `cityHash64(...)` 事件键的 `ReplacingMergeTree`，禁止按旧双字段排序键准备新库。旧版同名 `release_all` 缺少完整窗口快照时，按第 10 节提示由新版从主库重建后核销，禁止手工重放。请求或轮询路径即时投递总预算 1 秒，后台重算只提交资金与 outbox，维护主节点的独立 worker 每 5 秒补投。排查 `Task billing log outbox pending` 时用下面的只读查询，按 `event_key` 对照 SQL 日志库 `logs.task_event_key`。ClickHouse 首笔按载荷 `initial_request_id` 查询原请求，差额和退款按 `event_key` 查询 `logs.request_id`。已投递行保留 30 天。未投递行不能清理。
 
 ```sql
 SELECT event_key, created_at, attempts, next_retry_at, claim_until, last_error
@@ -400,6 +471,8 @@ ssh ai-prod '/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.287'
 - commit message 里只要出现 `[skip release]`，整次发版被跳过。
 
 ## 四、回滚（三级，从快到慢）
+
+**存在 `logs_replacing_staging` 时禁止启动旧镜像。** 保留两表与原始快照，按上文迁移门禁核对并恢复。
 
 **Coding Plan v4 不可按本节直接降回旧版。** 跨版本恢复见二·七。
 

@@ -3,6 +3,7 @@ package model
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -82,12 +83,14 @@ type logWriter struct {
 	interval time.Duration
 	batchMax int
 	spool    *logSpool
-	dsn      string
+	dial     func() (logInserter, error)
 
 	// inserterMu guards inserter: the flush loop reads it while a stall
 	// recovery may swap in a new connection.
-	inserterMu sync.Mutex
-	inserter   logInserter
+	inserterMu   sync.Mutex
+	inserter     logInserter
+	closing      bool
+	reconnecting bool
 
 	// busy is the "one insert in flight" token. Insert can block for a long
 	// time on a half-open connection, so a blocking wait here would wedge the
@@ -97,7 +100,7 @@ type logWriter struct {
 	busy atomic.Bool
 	// gen invalidates an insert that was already in flight when the connection
 	// was rebuilt: it must not clear the token its successor now holds.
-	gen atomic.Int64
+	gen uint64
 
 	// stalled counts consecutive rounds that could not hand a batch over.
 	stalled int
@@ -115,6 +118,8 @@ type logWriter struct {
 	// only in pending, so the next flush has to write the whole batch again —
 	// otherwise a restart loses whatever never reached the spool.
 	spoolDirty bool
+	// 一旦内存重试队列截断，本进程不能再确认后续批次，否则会跳过磁盘上未投递的记录。
+	spoolGap bool
 
 	written  atomic.Int64
 	replayed atomic.Int64
@@ -150,7 +155,8 @@ func StartLogWriter() error {
 		return nil
 	}
 
-	inserter, err := newClickHouseLogInserter(os.Getenv("LOG_SQL_DSN"))
+	dsn := os.Getenv("LOG_SQL_DSN")
+	inserter, err := newClickHouseLogInserter(dsn)
 	if err != nil {
 		return err
 	}
@@ -198,7 +204,7 @@ func StartLogWriter() error {
 		interval: time.Duration(intervalMs) * time.Millisecond,
 		batchMax: batchMax,
 		spool:    spool,
-		dsn:      os.Getenv("LOG_SQL_DSN"),
+		dial:     func() (logInserter, error) { return newClickHouseLogInserter(dsn) },
 		inserter: inserter,
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
@@ -206,9 +212,10 @@ func StartLogWriter() error {
 
 	replayed, err := writer.replay()
 	if err != nil {
-		// Replay failure must not prevent startup: the rows stay on disk and the
-		// next restart tries again.
-		common.SysError(common.LogText("log writer replay failed: %s", err.Error()))
+		// 新批次的 Confirm 会越过未重放的旧文件。保留现场，由调用方记录错误并走同步写入。
+		_ = spool.Close()
+		_ = inserter.Close()
+		return fmt.Errorf("log writer replay failed: %w", err)
 	}
 
 	apiduoLogWriterMu.Lock()
@@ -236,6 +243,11 @@ func ShutdownLogWriter() {
 
 	close(writer.stop)
 	<-writer.done
+	writer.inserterMu.Lock()
+	writer.closing = true
+	inserter := writer.inserter
+	writer.inserter = nil
+	writer.inserterMu.Unlock()
 
 	stats := writer.stats()
 	common.SysLog(common.LogText("log writer stopped: written=%d replayed=%d failed=%d fallback=%d",
@@ -243,8 +255,10 @@ func ShutdownLogWriter() {
 	if err := writer.spool.Close(); err != nil {
 		common.SysError(common.LogText("log spool close failed: %s", err.Error()))
 	}
-	if err := writer.inserter.Close(); err != nil {
-		common.SysError(common.LogText("log inserter close failed: %s", err.Error()))
+	if inserter != nil {
+		if err := inserter.Close(); err != nil {
+			common.SysError(common.LogText("log inserter close failed: %s", err.Error()))
+		}
 	}
 }
 
@@ -327,12 +341,19 @@ func (w *logWriter) run() {
 		case <-beat.C:
 			w.heartbeat()
 		case <-w.stop:
-			// Drain what is already queued so a rolling restart keeps every row
-			// that reached the writer.
 			for len(w.ch) > 0 {
+				blocked := w.spoolBackpressured()
 				w.flush(false)
+				if blocked && w.spoolBackpressured() {
+					// 磁盘和数据库同时不可用，反复刷新同一批不会推进关停排空。
+					common.SysError(common.LogText("log writer disabled during shutdown: %d unpersisted pending rows and %d queued rows", len(w.pending), len(w.ch)))
+					return
+				}
 			}
 			w.flush(true)
+			if w.spoolDirty {
+				common.SysError(common.LogText("log writer disabled during shutdown: %d pending rows not fully persisted", len(w.pending)))
+			}
 			return
 		}
 	}
@@ -353,13 +374,17 @@ func (w *logWriter) collect() []*Log {
 	return batch
 }
 
+func (w *logWriter) spoolBackpressured() bool {
+	return w.spoolDirty && len(w.pending) > w.batchMax*10
+}
+
 func (w *logWriter) flush(final bool) {
-	batch := w.collect()
-	if len(batch) == 0 {
-		if !final || len(w.pending) == 0 {
-			return
-		}
-		batch = nil
+	var batch []*Log
+	if !w.spoolBackpressured() {
+		batch = w.collect()
+	}
+	if len(batch) == 0 && !final && !w.spoolDirty {
+		return
 	}
 
 	rows := batch
@@ -405,7 +430,11 @@ func (w *logWriter) flush(final bool) {
 	// visible symptom was not a crash: the queue filled up, every later row fell
 	// back to a synchronous insert, and the log page went quiet for the rows
 	// that only the writer would have stored.
-	if !w.busy.CompareAndSwap(false, true) {
+	w.inserterMu.Lock()
+	inserter, gen := w.inserter, w.gen
+	available := inserter != nil && w.busy.CompareAndSwap(false, true)
+	w.inserterMu.Unlock()
+	if !available {
 		// The previous batch has still not come back. Hold these rows and retry
 		// next round rather than starting a second insert.
 		w.failed.Add(1)
@@ -423,15 +452,15 @@ func (w *logWriter) flush(final bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), logWriterFlushTimeout)
 	defer cancel()
 
-	gen := w.gen.Load()
 	done := make(chan error, 1)
 	go func() {
-		defer func() {
-			if w.gen.Load() == gen {
-				w.busy.Store(false)
-			}
-		}()
-		done <- w.currentInserter().Insert(ctx, rows)
+		err := inserter.Insert(ctx, rows)
+		w.inserterMu.Lock()
+		if w.gen == gen {
+			w.busy.Store(false)
+		}
+		w.inserterMu.Unlock()
+		done <- err
 	}()
 
 	select {
@@ -457,8 +486,9 @@ func (w *logWriter) flush(final bool) {
 	}
 
 	w.pending = nil
+	w.spoolDirty = false
 	w.written.Add(int64(len(rows)))
-	if spoolErr == nil && spoolName != "" {
+	if !w.spoolGap && spoolErr == nil && spoolName != "" {
 		if err := w.spool.Confirm(spoolName, spoolOffset); err != nil {
 			common.SysError(common.LogText("log spool confirm failed: %s", err.Error()))
 		}
@@ -480,7 +510,7 @@ func (w *logWriter) replay() (int64, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), logWriterFlushTimeout)
 		defer cancel()
-		if err := w.inserter.Insert(ctx, batch); err != nil {
+		if err := w.currentInserter().Insert(ctx, batch); err != nil {
 			return err
 		}
 		replayed += int64(len(batch))
@@ -488,12 +518,30 @@ func (w *logWriter) replay() (int64, error) {
 		return nil
 	}
 
+	// 只在遇到首条可解码的待重放记录时扫描，损坏行仍按原语义跳过。
+	checkLegacy := common.UsingLogDatabase(common.DatabaseTypeClickHouse)
 	lastFile, lastOffset, err := w.spool.ForEachPending(func(line []byte) error {
 		var log Log
 		if err := common.Unmarshal(line, &log); err != nil {
-			// A corrupt record must not block replay of the rows after it.
 			common.SysError(common.LogText("log spool record skipped: %s", err.Error()))
 			return nil
+		}
+		if checkLegacy {
+			if err := verifyClickHouseLogSessionFilters(); err != nil {
+				return fmt.Errorf("cannot verify ClickHouse log visibility, refusing automatic replay and retaining spool: %w", err)
+			}
+			// 以 ASCII 分隔各列，避免相邻字段的残缺字节拼成合法 UTF-8。
+			const invalid = " WHERE NOT isValidUTF8(concat(ifNull(username, ''), '|', ifNull(token_name, ''), " +
+				"'|', ifNull(model_name, ''), '|', ifNull(`group`, ''), '|', ifNull(ip, ''), '|', ifNull(request_id, ''), " +
+				"'|', ifNull(upstream_request_id, ''), '|', ifNull(other, ''), '|', ifNull(content, ''), '|', ifNull(coding_origin_request_id, '')))"
+			var count uint64
+			if err := LOG_DB.Raw("SELECT count() FROM " + logQueryTable() + invalid + clickHouseLogDecisionSettings).Row().Scan(&count); err != nil {
+				return fmt.Errorf("cannot check ClickHouse UTF-8, refusing automatic replay and retaining spool: %w", err)
+			}
+			if count > 0 {
+				return fmt.Errorf("%d ClickHouse log rows contain invalid UTF-8, refusing automatic replay and retaining spool", count)
+			}
+			checkLegacy = false
 		}
 		batch = append(batch, &log)
 		if len(batch) >= w.batchMax {
@@ -508,7 +556,7 @@ func (w *logWriter) replay() (int64, error) {
 		return replayed, err
 	}
 	w.replayed.Add(replayed)
-	if lastFile != "" {
+	if !w.spoolGap && lastFile != "" {
 		if err := w.spool.Confirm(lastFile, lastOffset); err != nil {
 			return replayed, err
 		}
@@ -530,13 +578,15 @@ func encodeLogBatch(batch []*Log) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// trimPending caps the in-memory retry buffer. The rows are also on disk in
-// the spool, so dropping them here bounds memory without losing data.
+// 只有整批已落盘时才能截断内存重试队列。追加失败时先背压，保留唯一副本。
 func (w *logWriter) trimPending() {
-	if len(w.pending) <= w.batchMax*10 {
+	if w.spoolDirty || len(w.pending) <= w.batchMax*10 {
 		return
 	}
-	common.SysError(common.LogText("log writer dropping %d buffered rows; they remain in the spool for replay", len(w.pending)))
+	if !w.spoolGap {
+		w.spoolGap = true
+		common.SysError(common.LogText("log writer spool gap: trimmed %d buffered rows, suspending confirmations until restart and replay", len(w.pending)))
+	}
 	w.pending = nil
 }
 
@@ -554,23 +604,43 @@ func (w *logWriter) currentInserter() logInserter {
 // cannot clear the token the next round takes.
 func (w *logWriter) resetInserter() {
 	w.stalled = 0
-	w.gen.Add(1)
+	w.inserterMu.Lock()
+	if w.closing || w.reconnecting {
+		w.inserterMu.Unlock()
+		return
+	}
+	// 旧连接只交给这次重连关闭，关停和后续批次都不能再取得它。
+	w.reconnecting = true
+	w.gen++
+	old := w.inserter
+	w.inserter = nil
 	w.busy.Store(false)
+	w.inserterMu.Unlock()
 
-	old := w.currentInserter()
 	go func() {
 		if old != nil {
 			_ = old.Close()
 		}
-		if w.dsn == "" {
+		w.inserterMu.Lock()
+		if w.closing || w.dial == nil {
+			w.reconnecting = false
+			w.inserterMu.Unlock()
 			return
 		}
-		next, err := newClickHouseLogInserter(w.dsn)
+		w.inserterMu.Unlock()
+		next, err := w.dial()
+		w.inserterMu.Lock()
+		w.reconnecting = false
 		if err != nil {
+			w.inserterMu.Unlock()
 			common.SysError(common.LogText("log writer reconnect failed: %s", err.Error()))
 			return
 		}
-		w.inserterMu.Lock()
+		if w.closing {
+			w.inserterMu.Unlock()
+			_ = next.Close()
+			return
+		}
 		w.inserter = next
 		w.inserterMu.Unlock()
 		common.SysLog(common.LogText("log writer reconnected to the log database"))

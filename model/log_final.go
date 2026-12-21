@@ -1,11 +1,21 @@
 package model
 
 import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
+	"os"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 // Replay de-duplication for the ClickHouse log table (review item L5).
@@ -211,9 +221,146 @@ func sumUsedTokenFinal(startTimestamp int64, endTimestamp int64, modelName strin
 	return token, true
 }
 
+const clickHouseLogMigrationLockPrefix = "apiduo_clickhouse_log_migration:"
+
+var (
+	clickHouseLogMigrationMu      sync.Mutex
+	clickHouseLogLockKeepalive    = time.Second
+	errClickHouseLogMigrationBusy = errors.New("ClickHouse log migration lock busy: another migrator may be active")
+)
+
+func clickHouseLogMigrationEnabled() bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv("LOG_SQL_CLICKHOUSE_MIGRATE")))
+	return value == "true" || value == "1"
+}
+
+func withClickHouseLogMigrationLock(fn func(checkLock func() error) error) (err error) {
+	if !common.UsingMainDatabase(common.DatabaseTypeMySQL) && !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		// SQLite 通常单进程部署。只有共享同一 MySQL / PostgreSQL 主库才提供跨进程互斥。
+		if !clickHouseLogMigrationMu.TryLock() {
+			return errClickHouseLogMigrationBusy
+		}
+		defer clickHouseLogMigrationMu.Unlock()
+		return fn(func() error { return nil })
+	}
+	if DB == nil {
+		return errors.New("ClickHouse log migration lock requires an initialized primary database")
+	}
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		// PgBouncer 事务池只在事务内固定后端连接，提交或回滚时自动释放锁。
+		return DB.Transaction(func(tx *gorm.DB) error {
+			return runWithPostgresLogLock(tx, fn)
+		})
+	}
+	pool, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("get primary connection for ClickHouse log migration lock: %w", err)
+	}
+	defer conn.Close()
+	var database string
+	if err := conn.QueryRowContext(ctx, "SELECT COALESCE(DATABASE(), '')").Scan(&database); err != nil {
+		return fmt.Errorf("read primary database for ClickHouse log migration lock: %w", err)
+	}
+	lockName := clickHouseLogMigrationLockPrefix + database
+	if len(lockName) > 64 {
+		digest := sha256.Sum256([]byte(database))
+		lockName = fmt.Sprintf("%s%x", clickHouseLogMigrationLockPrefix, digest[:16])
+	}
+	var locked sql.NullBool
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 0)", lockName).Scan(&locked); err != nil {
+		// 会话锁结果不明时丢弃连接，不能把可能持锁的会话放回连接池。
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		return fmt.Errorf("acquire ClickHouse log migration lock: %w", err)
+	}
+	if !locked.Valid || !locked.Bool {
+		return errClickHouseLogMigrationBusy
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var released bool
+		unlockErr := conn.QueryRowContext(ctx, "SELECT RELEASE_LOCK(?)", lockName).Scan(&released)
+		if unlockErr != nil || !released {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, errors.New("failed to release ClickHouse log migration lock"), unlockErr)
+		}
+	}()
+	checkLock := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var owned sql.NullBool
+		if err := conn.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?) = CONNECTION_ID()", lockName).Scan(&owned); err != nil {
+			return fmt.Errorf("ClickHouse log migration lock lost: %w", err)
+		}
+		if !owned.Valid || !owned.Bool {
+			return errors.New("ClickHouse log migration lock lost: MySQL connection no longer owns the lock")
+		}
+		return nil
+	}
+	return errors.Join(fn(checkLock), checkLock())
+}
+
+// 主库事务在 ClickHouse 长查询期间也必须保持活动。任一次探测失败都永久中止本轮授权。
+func runWithPostgresLogLock(tx *gorm.DB, fn func(checkLock func() error) error) (err error) {
+	var locked bool
+	if err := tx.Raw("SELECT pg_try_advisory_xact_lock(hashtext(? || current_database()::text))", clickHouseLogMigrationLockPrefix).Row().Scan(&locked); err != nil {
+		return fmt.Errorf("acquire ClickHouse log migration lock: %w", err)
+	}
+	if !locked {
+		return errClickHouseLogMigrationBusy
+	}
+	var mu sync.Mutex
+	var lost error
+	checkLock := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if lost != nil {
+			return lost
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var one int
+		if err := tx.WithContext(ctx).Raw("SELECT 1").Row().Scan(&one); err != nil {
+			lost = fmt.Errorf("ClickHouse log migration lock lost: PostgreSQL transaction unavailable: %w", err)
+		}
+		return lost
+	}
+	ticker := time.NewTicker(clickHouseLogLockKeepalive)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if checkLock() != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		ticker.Stop()
+		close(stop)
+		<-done
+		if lockErr := checkLock(); lockErr != nil && !errors.Is(err, lockErr) {
+			err = errors.Join(err, lockErr)
+		}
+	}()
+	return fn(checkLock)
+}
+
 type clickHouseLogTable struct {
 	Engine     string
 	SortingKey string
+	UUID       string
 }
 
 func (table clickHouseLogTable) ready() bool {
@@ -223,7 +370,7 @@ func (table clickHouseLogTable) ready() bool {
 
 func clickHouseLogTableExists(name string) (bool, error) {
 	switch name {
-	case "logs", clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup:
+	case "logs", "audit_logs", clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup:
 	default:
 		return false, fmt.Errorf("invalid ClickHouse log table name %q", name)
 	}
@@ -248,10 +395,117 @@ func requireClickHouseLogExchangeSupport() error {
 	return nil
 }
 
-func checkClickHouseLogBootstrapState() error {
-	if exists, err := clickHouseLogTableExists("logs"); err != nil || exists {
+func clickHouseLogFastPathReady() (bool, error) {
+	current, exists, err := lookupClickHouseLogTable("logs")
+	if err != nil || !exists || !current.ready() {
+		return false, err
+	}
+	if staging, err := clickHouseLogTableExists(clickHouseLogStaging); err != nil || staging {
+		return false, err
+	}
+	columns, err := clickHouseTableColumns("logs")
+	if err != nil || checkClickHouseLogColumns(columns) != nil {
+		return false, err
+	}
+	columns, err = clickHouseTableColumns("audit_logs")
+	if err != nil || checkClickHouseAuditLogColumns(columns) != nil {
+		return false, err
+	}
+	return clickHouseLogTTLMatches(clickHouseLogTTLDays())
+}
+
+var clickHouseFilterTableName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*(\.[a-zA-Z_][a-zA-Z_0-9]*)?$`)
+
+// 只取 Map 的键，避免解析或记录过滤表达式。无法确定作用范围的键一律拒绝。
+func verifyClickHouseLogSessionFilters() error {
+	const query = "SELECT currentDatabase(), toJSONString(mapKeys(getSetting('additional_table_filters'))), " +
+		"notEmpty(getSetting('additional_result_filter')) SETTINGS use_query_cache = 0"
+	var database, encodedKeys string
+	var resultFiltered uint8
+	if err := LOG_DB.Raw(query).Row().Scan(&database, &encodedKeys, &resultFiltered); err != nil {
+		return fmt.Errorf("read ClickHouse session filters (additional_table_filters, additional_result_filter): %w", err)
+	}
+	if resultFiltered != 0 {
+		return errors.New("ClickHouse additional_result_filter is active, refusing to rely on filtered log results")
+	}
+	var keys []string
+	if err := common.UnmarshalJsonStr(encodedKeys, &keys); err != nil || keys == nil || database == "" {
+		return errors.New("cannot determine ClickHouse additional_table_filters scope")
+	}
+	for _, key := range keys {
+		if !clickHouseFilterTableName.MatchString(key) {
+			return errors.New("ambiguous ClickHouse additional_table_filters target, refusing filtered log reads")
+		}
+		table := key
+		if schema, name, qualified := strings.Cut(key, "."); qualified {
+			if !strings.EqualFold(schema, database) {
+				continue
+			}
+			table = name
+		}
+		switch strings.ToLower(table) {
+		case "logs", clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup:
+			return fmt.Errorf("ClickHouse additional_table_filters affects %s, refusing filtered log reads", table)
+		}
+	}
+	return nil
+}
+
+func migrateClickHouseLogDBLocked(checkLock func() error) error {
+	if err := verifyClickHouseLogSessionFilters(); err != nil {
 		return err
 	}
+	ttlDays := clickHouseLogTTLDays()
+	exists, err := clickHouseLogTableExists("logs")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if err := checkClickHouseLogBootstrapState(); err != nil {
+			return err
+		}
+		if err := checkLock(); err != nil {
+			return err
+		}
+		if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
+			return err
+		}
+	}
+	// 旧排序键会把同秒的失败和消费折叠，迁移和实际表校验均成功后才能启动。
+	if err := upgradeClickHouseLogEngine(checkLock); err != nil {
+		return fmt.Errorf("ClickHouse log migration failed: %w", err)
+	}
+	if err := verifyClickHouseLogReadiness(); err != nil {
+		return err
+	}
+	matches, err := clickHouseLogTTLMatches(ttlDays)
+	if err != nil {
+		return err
+	}
+	if !matches {
+		if err := syncClickHouseLogTTL(ttlDays, checkLock); err != nil {
+			return err
+		}
+	}
+	auditExists, err := clickHouseLogTableExists("audit_logs")
+	if err != nil {
+		return err
+	}
+	if !auditExists {
+		if err := checkLock(); err != nil {
+			return err
+		}
+		if err := MigrateAuditLogs(); err != nil {
+			return err
+		}
+	}
+	if err := verifyClickHouseAuditLogReadiness(); err != nil {
+		return err
+	}
+	return checkLock()
+}
+
+func checkClickHouseLogBootstrapState() error {
 	// 旧版多表 RENAME 可能只完成了第一步，不能用空表掩盖待恢复的数据。
 	for _, name := range []string{clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup} {
 		exists, err := clickHouseLogTableExists(name)
@@ -262,25 +516,40 @@ func checkClickHouseLogBootstrapState() error {
 			return fmt.Errorf("ClickHouse logs missing but %s exists, refusing to create an empty table; manual recovery required", name)
 		}
 	}
-	// 新建的 MergeTree 也要交换成 ReplacingMergeTree，建表前先检查。
-	return requireClickHouseLogExchangeSupport()
+	return nil
+}
+
+func lookupClickHouseLogTable(name string) (clickHouseLogTable, bool, error) {
+	var table clickHouseLogTable
+	exists, err := clickHouseLogTableExists(name)
+	if err != nil || !exists {
+		return table, false, err
+	}
+	err = LOG_DB.Raw("SELECT engine, sorting_key, toString(uuid) FROM system.tables WHERE database = currentDatabase() AND name = ?", name).
+		Row().Scan(&table.Engine, &table.SortingKey, &table.UUID)
+	if err != nil {
+		return table, false, fmt.Errorf("read ClickHouse table %s metadata: %w", name, err)
+	}
+	return table, true, nil
 }
 
 func readClickHouseLogTable(name string) (clickHouseLogTable, error) {
-	var table clickHouseLogTable
-	exists, err := clickHouseLogTableExists(name)
-	if err != nil {
-		return table, err
-	}
-	if !exists {
+	table, exists, err := lookupClickHouseLogTable(name)
+	if err == nil && !exists {
 		return table, fmt.Errorf("ClickHouse table %s missing", name)
 	}
-	err = LOG_DB.Raw("SELECT engine, sorting_key FROM system.tables WHERE database = currentDatabase() AND name = ?", name).
-		Row().Scan(&table.Engine, &table.SortingKey)
+	return table, err
+}
+
+func (table clickHouseLogTable) requireUnchanged(name string) error {
+	actual, err := readClickHouseLogTable(name)
 	if err != nil {
-		return table, fmt.Errorf("read ClickHouse table %s metadata: %w", name, err)
+		return err
 	}
-	return table, nil
+	if actual != table {
+		return fmt.Errorf("ClickHouse table %s changed during migration, refusing to proceed", name)
+	}
+	return nil
 }
 
 func verifyClickHouseLogReadiness() error {
@@ -300,6 +569,51 @@ func verifyClickHouseLogReadiness() error {
 	return nil
 }
 
+func clickHouseTableColumns(name string) ([]string, error) {
+	var columns []string
+	if err := LOG_DB.Raw("SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ?", name).Scan(&columns).Error; err != nil {
+		return nil, fmt.Errorf("read ClickHouse %s columns: %w", name, err)
+	}
+	return columns, nil
+}
+
+func verifyClickHouseAuditLogReadiness() error {
+	columns, err := clickHouseTableColumns("audit_logs")
+	if err != nil {
+		return err
+	}
+	return checkClickHouseAuditLogColumns(columns)
+}
+
+func checkClickHouseAuditLogColumns(columns []string) error {
+	if len(columns) == 0 {
+		return errors.New("ClickHouse audit_logs missing")
+	}
+	for _, column := range []string{
+		"id", "event_id", "user_id", "username", "actor_role", "created_at", "category", "action", "token_ref",
+		"auth_method", "ip", "user_agent", "method", "route", "status", "success", "request_id", "content", "other",
+	} {
+		if !slices.Contains(columns, column) {
+			return fmt.Errorf("ClickHouse audit_logs missing required column %s", column)
+		}
+	}
+	return nil
+}
+
+func clickHouseLogTTLMatches(ttlDays int) (bool, error) {
+	var engine string
+	if err := LOG_DB.Raw("SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND name = 'logs'").Row().Scan(&engine); err != nil {
+		return false, fmt.Errorf("read ClickHouse logs TTL: %w", err)
+	}
+	_, ttl, hasTTL := strings.Cut(strings.Join(strings.Fields(engine), " "), " TTL ")
+	if ttlDays <= 0 {
+		return !hasTTL, nil
+	}
+	ttl, _, _ = strings.Cut(ttl, " SETTINGS ")
+	want := fmt.Sprintf("toDateTime(created_at) + toIntervalDay(%d)", ttlDays)
+	return strings.TrimSuffix(ttl, " DELETE") == want, nil
+}
+
 func (table clickHouseLogTable) backupName() (string, error) {
 	switch table.Engine {
 	case "MergeTree":
@@ -311,19 +625,80 @@ func (table clickHouseLogTable) backupName() (string, error) {
 	}
 }
 
+// 不改变 profile 的资源上限。截断或缓存的集合不能用于授权 DROP 或 RENAME。
+const clickHouseLogDecisionSettings = " SETTINGS final = 0, use_query_cache = 0, " +
+	"distinct_overflow_mode = 'throw', set_overflow_mode = 'throw', join_overflow_mode = 'throw', " +
+	"read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', result_overflow_mode = 'throw', timeout_overflow_mode = 'throw'"
+
 // 旧表补列顺序可能不同。显式关闭会话 FINAL，防止旧键先折叠掉同秒的不同事件。
 func copyClickHouseLogRows(dst, src string) error {
 	statement := "INSERT INTO " + dst + " (" + clickHouseLogColumnList + ") SELECT " +
-		clickHouseLogColumnList + " FROM " + src + " SETTINGS final = 0"
+		clickHouseLogColumnList + " FROM " + src + clickHouseLogDecisionSettings
 	if err := LOG_DB.Exec(statement).Error; err != nil {
 		return fmt.Errorf("copy ClickHouse logs from %s to %s: %w", src, dst, err)
 	}
 	return nil
 }
 
-// upgradeClickHouseLogEngine 要求只有一个迁移者，且所有写入者均已停止并排空待发送日志。
-// EXCHANGE 只原子交换表名，不能替代跨实例的停写和迁移互斥。
-func upgradeClickHouseLogEngine(ttlDays int) error {
+func clickHouseLogMissingEventsSQL(dst, src string) string {
+	const keys = "SELECT DISTINCT created_at, request_id, " + clickHouseLogEventKeyExpr + " AS k FROM "
+	return "SELECT s.created_at AS created_at, s.request_id AS request_id, s.k AS k FROM (" + keys + src +
+		") AS s LEFT ANTI JOIN (" + keys + dst + ") AS l ON s.created_at = l.created_at AND s.request_id = l.request_id AND s.k = l.k"
+}
+
+func clickHouseLogEventsMissing(dst, src string) (uint64, error) {
+	var missing uint64
+	query := "SELECT count() FROM (" + clickHouseLogMissingEventsSQL(dst, src) + ")" + clickHouseLogDecisionSettings
+	if err := LOG_DB.Raw(query).Row().Scan(&missing); err != nil {
+		return 0, fmt.Errorf("check ClickHouse log events missing from %s: %w", dst, err)
+	}
+	return missing, nil
+}
+
+// EXCHANGE 只原子换名。已绑定旧表的 PrepareBatch 仍可能在最后一次检查后才 Send。
+// 收敛检查只能缩小窗口，维护前必须停掉所有实例的写入器，排空 outbox 和 spool，且只授权一个迁移者。
+func reconcileClickHouseLogRows(checkLock func() error) error {
+	if err := checkLock(); err != nil {
+		return err
+	}
+	if err := copyClickHouseLogRows("logs", clickHouseLogStaging); err != nil {
+		return err
+	}
+	const repair = clickHouseLogInsertStatement + " SELECT " + clickHouseLogColumnList +
+		" FROM " + clickHouseLogStaging + " WHERE (" + clickHouseLogSortingKey + ") IN ? LIMIT 1 BY " +
+		clickHouseLogSortingKey + clickHouseLogDecisionSettings
+	check := clickHouseLogMissingEventsSQL("logs", clickHouseLogStaging) + " LIMIT 500" + clickHouseLogDecisionSettings
+	for attempt := 1; ; attempt++ {
+		var missing []struct {
+			CreatedAt int64
+			RequestID string
+			K         uint64
+		}
+		if err := LOG_DB.Raw(check).Scan(&missing).Error; err != nil {
+			return fmt.Errorf("check missing ClickHouse log events: %w", err)
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		if attempt == 5 {
+			return fmt.Errorf("ClickHouse log migration did not converge: at least %d events missing, retaining %s", len(missing), clickHouseLogStaging)
+		}
+		keys := make([][]any, len(missing))
+		for i, event := range missing {
+			keys[i] = []any{event.CreatedAt, event.RequestID, event.K}
+		}
+		time.Sleep(150 * time.Millisecond)
+		if err := checkLock(); err != nil {
+			return err
+		}
+		if err := LOG_DB.Exec(repair, keys).Error; err != nil {
+			return fmt.Errorf("repair missing ClickHouse log events: %w", err)
+		}
+	}
+}
+
+// Called under the primary database lock, including recovery after an interrupted EXCHANGE.
+func upgradeClickHouseLogEngine(checkLock func() error) error {
 	const staging = clickHouseLogStaging
 	current, err := readClickHouseLogTable("logs")
 	if err != nil {
@@ -337,18 +712,27 @@ func upgradeClickHouseLogEngine(ttlDays int) error {
 	if recovering && !hasStaging {
 		return verifyClickHouseLogColumns()
 	}
+	if !clickHouseLogMigrationEnabled() {
+		return errors.New("ClickHouse log migration or recovery required: stop all writers and drain outbox and spool, then set LOG_SQL_CLICKHOUSE_MIGRATE=true on exactly one instance during maintenance")
+	}
 	old := current
-	if recovering {
-		old, err = readClickHouseLogTable(staging)
+	var snapshot clickHouseLogTable
+	if hasStaging {
+		snapshot, err = readClickHouseLogTable(staging)
 		if err != nil {
 			return err
+		}
+		if recovering {
+			old = snapshot
+		} else if !snapshot.ready() {
+			return fmt.Errorf("refusing to drop %s: not a replacement snapshot, manual recovery required", staging)
 		}
 	}
 	backup, err := old.backupName()
 	if err != nil {
 		// 旧部署可能用只读视图暴露 logs，保留原有的补列失败及缺列诊断。
 		if !recovering && current.Engine == "View" {
-			if columnErr := ensureClickHouseLogColumns(); columnErr != nil {
+			if columnErr := ensureClickHouseLogColumns(checkLock); columnErr != nil {
 				return fmt.Errorf("%w: clickhouse log column migration failed: %w", err, columnErr)
 			}
 		}
@@ -365,34 +749,89 @@ func upgradeClickHouseLogEngine(ttlDays int) error {
 			return err
 		}
 		// 补列也是写操作，必须在备份和数据库引擎检查通过后才能执行。
-		if err := ensureClickHouseLogColumns(); err != nil {
+		if err := ensureClickHouseLogColumns(checkLock); err != nil {
 			return fmt.Errorf("clickhouse log column migration failed: %w", err)
 		}
-		ddl, err := replacingLogTableDDL(staging, ttlDays)
+		// 在补偿完成并保留旧表之后再设置目标 TTL，防止历史事件提前过期。
+		ddl, err := replacingLogTableDDL(staging, 0)
 		if err != nil {
 			return err
 		}
-		// 交换前崩溃时，完整旧表仍叫 logs，可从头构建快照。
 		if hasStaging {
-			if err := LOG_DB.Exec("DROP TABLE IF EXISTS " + staging).Error; err != nil {
+			// 旧键表的后台合并可能已折叠同秒事件，只有快照仍是子集时才可重建。
+			missing, err := clickHouseLogEventsMissing("logs", staging)
+			if err != nil {
+				return err
+			}
+			if missing != 0 {
+				return fmt.Errorf("staging %s contains %d events missing from logs, refusing to drop it; manual recovery required", staging, missing)
+			}
+			if err := snapshot.requireUnchanged(staging); err != nil {
+				return err
+			}
+			if err := current.requireUnchanged("logs"); err != nil {
+				return err
+			}
+			if err := checkLock(); err != nil {
+				return err
+			}
+			if err := LOG_DB.Exec("DROP TABLE " + staging).Error; err != nil {
 				return fmt.Errorf("drop incomplete ClickHouse log snapshot: %w", err)
 			}
 		}
-		if err := LOG_DB.Exec(ddl).Error; err != nil {
+		// 不复用检查后意外出现的同名表。
+		if err := checkLock(); err != nil {
+			return err
+		}
+		if err := LOG_DB.Exec(strings.Replace(ddl, "CREATE TABLE IF NOT EXISTS", "CREATE TABLE", 1)).Error; err != nil {
 			return fmt.Errorf("create ClickHouse log staging table: %w", err)
 		}
+		snapshot, err = readClickHouseLogTable(staging)
+		if err != nil {
+			return err
+		}
+		if !snapshot.ready() {
+			return fmt.Errorf("ClickHouse log staging table %s not ready", staging)
+		}
+		if err := checkLock(); err != nil {
+			return err
+		}
 		if err := copyClickHouseLogRows(staging, "logs"); err != nil {
+			return err
+		}
+		if err := snapshot.requireUnchanged(staging); err != nil {
+			return err
+		}
+		if err := current.requireUnchanged("logs"); err != nil {
+			return err
+		}
+		if err := checkLock(); err != nil {
 			return err
 		}
 		if err := LOG_DB.Exec("EXCHANGE TABLES logs AND " + staging).Error; err != nil {
 			return fmt.Errorf("exchange ClickHouse log tables: %w", err)
 		}
+		current = snapshot
 	} else if err := verifyClickHouseLogColumns(); err != nil {
 		return err
 	}
 
-	// 补齐交换后遗留在旧表的事件；若在改名前崩溃，下次仍从这里重放，由事件键去重。
-	if err := copyClickHouseLogRows("logs", staging); err != nil {
+	// 复制前核对交换后的两张表，收敛后立即改名。中断时由下次启动按事件键重放。
+	if err := current.requireUnchanged("logs"); err != nil {
+		return err
+	}
+	if err := old.requireUnchanged(staging); err != nil {
+		return err
+	}
+	if recovering {
+		if err := syncClickHouseLogTTL(0, checkLock); err != nil {
+			return fmt.Errorf("suspend ClickHouse logs TTL during recovery: %w", err)
+		}
+	}
+	if err := reconcileClickHouseLogRows(checkLock); err != nil {
+		return err
+	}
+	if err := checkLock(); err != nil {
 		return err
 	}
 	if err := LOG_DB.Exec("RENAME TABLE " + staging + " TO " + backup).Error; err != nil {
@@ -409,16 +848,16 @@ func upgradeClickHouseLogEngine(ttlDays int) error {
 	return nil
 }
 
-// replacingLogTableDDL derives the replacement DDL from the upstream builder so
-// a column added there reaches the migration automatically. It fails loudly
-// rather than returning a MergeTree statement if the upstream engine line ever
-// changes shape.
+// Staging uses the fresh-install schema with TTL deferred until after reconciliation.
 func replacingLogTableDDL(table string, ttlDays int) (string, error) {
 	base := clickHouseLogCreateTableSQL(ttlDays)
-	ddl := strings.Replace(base, "CREATE TABLE IF NOT EXISTS logs", "CREATE TABLE IF NOT EXISTS "+table, 1)
-	ddl = strings.Replace(ddl, "ENGINE = MergeTree()", "ENGINE = ReplacingMergeTree()", 1)
-	if !strings.Contains(ddl, "ReplacingMergeTree") {
-		return "", fmt.Errorf("log table DDL does not declare ENGINE = MergeTree(); cannot derive the replacing engine")
+	const prefix = "CREATE TABLE IF NOT EXISTS logs ("
+	if !strings.Contains(base, prefix) {
+		return "", fmt.Errorf("cannot identify logs in ClickHouse table DDL")
+	}
+	ddl := strings.Replace(base, prefix, "CREATE TABLE IF NOT EXISTS "+table+" (", 1)
+	if !strings.Contains(ddl, "ENGINE = ReplacingMergeTree()") {
+		return "", fmt.Errorf("log table DDL does not declare ENGINE = ReplacingMergeTree()")
 	}
 	if !strings.Contains(ddl, clickHouseLogOrderByClause) {
 		return "", fmt.Errorf("log table DDL is missing the event key in ORDER BY")

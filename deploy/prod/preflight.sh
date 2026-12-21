@@ -150,12 +150,12 @@ echo "       应用:  GLOBAL=$(grep -h '^GLOBAL_API_RATE_LIMIT' /www/data/apiduo
 
 echo "== 7. 点击日志链路 =="
 recent="$(docker exec "$CH" clickhouse-client -q \
-    "SELECT count() FROM apiduo_cn_logs.logs WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
+    "SELECT count() FROM apiduo_cn_logs.logs FINAL WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
 # 近 1 小时 0 行不一定是故障：低峰没转发时本来就 0 行。区分「真低峰」与「链路断」
 # 要看两件事 —— spool 是否有积压（writer 写不进去会落盘）、nginx 是否有计费 /v1
 # 转发（有转发却没落库才说明日志链路坏了）。
 spool_info="$(python3 - "$SPOOL_DIR" <<'PY' 2>/dev/null
-import glob, json, os, sys
+import json, os, sys, time
 
 directory = sys.argv[1]
 marker = {}
@@ -166,22 +166,26 @@ except Exception:
     marker = {}
 rows = 0
 size = 0
-for path in sorted(glob.glob(os.path.join(directory, "logspool-*.jsonl"))):
-    name = os.path.basename(path)
+oldest = 0
+now = time.time()
+for name in sorted(os.listdir(directory)):
+    if not (name.startswith("logspool-") and name.endswith(".jsonl")):
+        continue
     if marker.get("file") and name < marker["file"]:
         continue
     start = int(marker.get("offset") or 0) if name == marker.get("file") else 0
-    file_size = os.path.getsize(path)
-    if file_size <= start:
-        continue
-    with open(path, "rb") as handle:
+    with open(os.path.join(directory, name), "rb") as handle:
+        stat = os.fstat(handle.fileno())
+        if stat.st_size <= start:
+            continue
         handle.seek(start)
-        data = handle.read()
-    rows += data.count(b"\n")
-    size += len(data)
-print(f"{rows}:{size}")
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            rows += chunk.count(b"\n")
+            size += len(chunk)
+        oldest = max(oldest, now - stat.st_mtime)
+print(f"{rows}:{size}:{int(oldest // 60)}")
 PY
-)"
+)" || spool_info=""
 relay_info="$(python3 - <<'PY' 2>/dev/null
 import datetime, re
 
@@ -210,17 +214,26 @@ for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log
 print(f"found:{total}" if seen else "missing")
 PY
 )"
-if [ -z "$recent" ]; then
+spool_empty=0
+if [[ "$spool_info" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+    spool_rows="${BASH_REMATCH[1]}"
+    spool_bytes="${BASH_REMATCH[2]}"
+    spool_minutes="${BASH_REMATCH[3]}"
+    if [ "$spool_bytes" -gt 0 ]; then
+        note "spool 积压 ${spool_rows} 行（$(((spool_bytes + 1023) / 1024)) KB，最老约 ${spool_minutes} 分钟未确认），检查日志写入器和待重放文件"
+    else
+        spool_empty=1
+    fi
+else
+    note "无法统计待重放 spool，核对目录和 marker"
+fi
+if ! [[ "$recent" =~ ^[0-9]+$ ]]; then
     bad "无法查询 apiduo_cn_logs.logs"
 elif [ "$recent" -gt 0 ]; then
     pass "近 1 小时写入 ${recent} 条日志"
 else
-    spool_rows="${spool_info%%:*}"
-    spool_bytes="${spool_info##*:}"
-    spool_rows="${spool_rows:-0}"
-    spool_bytes="${spool_bytes:-0}"
-    if [ "$spool_rows" -gt 0 ]; then
-        note "近 1 小时 0 条日志，spool 积压 ${spool_rows} 行（$((spool_bytes / 1024)) KB）—— 写入可能卡住"
+    if [ "$spool_empty" -ne 1 ]; then
+        note "近 1 小时 0 条日志，spool 未确认排空，日志写入器可能停滞"
     else
         case "$relay_info" in
             found:*)
@@ -512,19 +525,20 @@ case "$ch_241" in
     *) note "近 24h ClickHouse 日志出现 $ch_241 条 Code: 241（内存超限），检查 RSS 与 merge 负载" ;;
 esac
 
-echo "== 13. 风险日志（近 24h：任务提交、Coding Plan、易支付回调）=="
+echo "== 13. 风险日志（近 24h：任务提交、Coding Plan、易支付回调、日志写入器）=="
 # awk 无匹配也返回 0，pipefail 仍能捕获 docker logs 失败。
-if ! risk_lines="$(docker logs --since 24h "$APP" 2>&1 | awk '/task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed/')"; then
+if ! risk_lines="$(docker logs --since 24h "$APP" 2>&1 | awk '/task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed|log writer disabled|log writer replay failed|refusing automatic replay|log writer spool gap/')"; then
     note "读取应用日志失败（$APP 近 24h 风险日志无法判定）"
 elif [ -z "$risk_lines" ]; then
-    pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan / no leader / epay_subscription_notify_failed 日志"
+    pass "近 24h 未发现任务提交、Coding Plan、易支付回调或日志写入器风险日志"
 else
     risk_total="$(printf '%s\n' "$risk_lines" | wc -l | tr -d ' ')"
     orphan_lines="$(printf '%s\n' "$risk_lines" | grep -c 'task_submission_orphan_risk' || true)"
     critical_lines="$(printf '%s\n' "$risk_lines" | grep -c 'CRITICAL Coding Plan' || true)"
     leader_lines="$(printf '%s\n' "$risk_lines" | grep -c 'no leader' || true)"
     epay_lines="$(printf '%s\n' "$risk_lines" | grep -c 'epay_subscription_notify_failed' || true)"
-    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines / 易支付回调失败=$epay_lines）：按日志上下文人工核账"
+    writer_lines="$(printf '%s\n' "$risk_lines" | grep -Ec 'log writer disabled|log writer replay failed|refusing automatic replay|log writer spool gap' || true)"
+    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines / 易支付回调失败=$epay_lines / 日志写入器=${writer_lines}），按日志上下文人工核账"
 fi
 
 echo "== 14. 业务指标（近 10 分钟）=="
@@ -661,6 +675,79 @@ else
         bad "Coding Plan 维护无 leader：租约已过期 ${expired}s（${leader_name:-未知}）—— 维护/补偿/清理已停"
     fi
 fi
+
+echo "== 15. ClickHouse 日志表健康 =="
+log_health_sql() {
+    docker exec "$CH" clickhouse-client --database apiduo_cn_logs --format TSVRaw -q "$1" 2>/dev/null
+}
+
+expected_key='created_at,request_id,cityHash64(type,user_id,token_name,model_name,quota,prompt_tokens,completion_tokens,use_time,use_time_ms,is_stream,channel_id,token_id,ip,content,upstream_request_id,other,coding_subscription_id,coding_seat_id,coding_token_id,coding_origin_request_id,coding_event_kind)'
+key_ok=0
+staging_ok=0
+log_meta="$(log_health_sql "SELECT engine, sorting_key
+    FROM system.tables WHERE database = currentDatabase() AND name = 'logs'")" || log_meta=""
+log_engine="${log_meta%%$'\t'*}"
+log_key="$(printf '%s' "${log_meta#*$'\t'}" | tr -d '[:space:]')" || log_key=""
+if [ "$log_engine" = ReplacingMergeTree ] && [ "$log_key" = "$expected_key" ]; then
+    key_ok=1
+    pass "logs 使用 ReplacingMergeTree，完整事件排序键一致"
+elif [ -z "$log_meta" ]; then
+    bad "读不到 logs 引擎或排序键，检查表、权限和 ClickHouse 版本"
+else
+    bad "logs 引擎或排序键不匹配（engine=${log_engine} sorting_key=${log_key}），需在维护窗口核查"
+fi
+
+staging="$(log_health_sql 'EXISTS TABLE logs_replacing_staging')" || staging=""
+case "$staging" in
+    0) staging_ok=1; pass "无 logs_replacing_staging" ;;
+    1) bad "存在 logs_replacing_staging，迁移或恢复未完成，保留现场并停写核查" ;;
+    *) bad "无法确认 logs_replacing_staging 状态" ;;
+esac
+
+log_counts="$(log_health_sql 'SELECT (SELECT count() FROM logs), (SELECT count() FROM logs FINAL) SETTINGS final = 0')" || log_counts=""
+if [[ "$log_counts" =~ ^([0-9]+)[[:space:]]([0-9]+)$ ]]; then
+    plain_rows="${BASH_REMATCH[1]}"
+    final_rows="${BASH_REMATCH[2]}"
+    if [ "$plain_rows" -gt "$final_rows" ]; then
+        if [ "$key_ok" = 1 ] && [ "$staging_ok" = 1 ]; then
+            note "logs plain=$plain_rows FINAL=${final_rows}，有未合并副本，计费读取走 FINAL，低峰可执行 OPTIMIZE TABLE apiduo_cn_logs.logs FINAL"
+        else
+            note "logs plain=$plain_rows FINAL=${final_rows}，迁移状态或排序键未通过检查，保留现场并只读核查"
+        fi
+    elif [ "$plain_rows" -eq "$final_rows" ]; then
+        pass "logs plain=FINAL=$final_rows"
+    else
+        bad "logs plain=$plain_rows 小于 FINAL=${final_rows}，停写复查行数与表状态"
+    fi
+else
+    bad "无法比较 logs 物理行数和 FINAL 行数"
+fi
+
+# 与 logWriter.replay 一致，分隔相邻列以免残缺的字节在边界拼成有效字符。
+invalid_utf8="$(log_health_sql "SELECT count() FROM logs FINAL WHERE NOT isValidUTF8(concat(
+    ifNull(username, ''), '|', ifNull(token_name, ''), '|', ifNull(model_name, ''), '|', ifNull(\`group\`, ''), '|',
+    ifNull(ip, ''), '|', ifNull(request_id, ''), '|', ifNull(upstream_request_id, ''), '|', ifNull(other, ''), '|',
+    ifNull(content, ''), '|', ifNull(coding_origin_request_id, '')))")" || invalid_utf8=""
+if [ "$invalid_utf8" = 0 ]; then
+    pass "logs 无非法 UTF-8 行"
+elif [[ "$invalid_utf8" =~ ^[0-9]+$ ]]; then
+    note "logs 有 $invalid_utf8 行旧版非法 UTF-8，将阻塞 spool 自动重放，保留文件并人工核对"
+else
+    note "无法检查 logs 非法 UTF-8，核对列、权限与 ClickHouse 版本"
+fi
+
+for backup_table in logs_order_backup logs_mergetree_backup; do
+    if ! backup_rows="$(log_health_sql "SELECT ifNull(toString(total_rows), 'unknown') FROM system.tables
+        WHERE database = currentDatabase() AND name = '$backup_table'")"; then
+        note "无法检查 $backup_table"
+    elif [ -z "$backup_rows" ]; then
+        pass "$backup_table 不存在"
+    elif [[ "$backup_rows" =~ ^[0-9]+$ ]]; then
+        pass "$backup_table 存在，物理行数 ${backup_rows}（继承旧表 TTL）"
+    else
+        note "$backup_table 存在，无法读取物理行数"
+    fi
+done
 
 echo
 printf '结果: OK=%d WARN=%d FAIL=%d\n' "$ok" "$warn" "$fail"

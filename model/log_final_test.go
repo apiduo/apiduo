@@ -1,23 +1,27 @@
 package model
 
 import (
+	"errors"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/clickhouse"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// The migration derives the replacement DDL from the upstream builder instead
-// of copying the column list, so this pins the two substitutions that turn it
-// into a replacing table.
 func TestReplacingLogTableDDL(t *testing.T) {
 	ddl, err := replacingLogTableDDL("logs_replacing_staging", 0)
 	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(clickHouseLogCreateTableSQL(0), "EXISTS logs (", "EXISTS logs_replacing_staging (", 1), ddl)
 	assert.Contains(t, ddl, "CREATE TABLE IF NOT EXISTS logs_replacing_staging")
 	assert.Contains(t, ddl, "ENGINE = ReplacingMergeTree()")
 	assert.Contains(t, ddl, "ORDER BY (created_at, request_id, cityHash64(type, user_id,")
@@ -27,8 +31,8 @@ func TestReplacingLogTableDDL(t *testing.T) {
 	withTTL, err := replacingLogTableDDL("logs_replacing_staging", 30)
 	require.NoError(t, err)
 	assert.Contains(t, withTTL, clickHouseLogOrderByClause+"\nTTL ")
-	assert.Contains(t, withTTL, "TTL toDateTime(created_at)",
-		"迁移必须带上 TTL，否则换表后保留策略丢失")
+	assert.Contains(t, withTTL, "TTL toDateTime(created_at)")
+	assert.NotContains(t, ddl, "TTL ", "补偿收敛前不应启用目标 TTL")
 }
 
 func TestLogClickHouseReadiness(t *testing.T) {
@@ -205,6 +209,13 @@ func TestLogQueryTableForORMClickHouse(t *testing.T) {
 	assert.Contains(t, capture.queries[1], " FROM logs_replacing_staging SETTINGS final = 0")
 
 	capture.queries = nil
+	_, err = ScanFailures(ctx, 150, 100)
+	require.ErrorIs(t, err, gorm.ErrDryRunModeUnsupported)
+	require.Len(t, capture.queries, 1)
+	assert.Contains(t, capture.queries[0], "FROM logs AS logs FINAL WHERE")
+	assert.Contains(t, capture.queries[0], "COUNT(DISTINCT request_id)")
+
+	capture.queries = nil
 	_, err = ScanOpsSeries(ctx, 100, 200, 60, "m")
 	require.ErrorIs(t, err, gorm.ErrDryRunModeUnsupported)
 	_, err = ScanOpsBreakdown(ctx, 100, 200, "model", "m")
@@ -246,4 +257,386 @@ func TestLogWhereClause(t *testing.T) {
 	empty := &logWhere{}
 	require.NoError(t, empty.text("username", ""))
 	assert.Equal(t, "", empty.clause())
+}
+
+func TestClickHouseLogMigrationAuthorization(t *testing.T) {
+	for _, value := range []string{"", "0", "false", "on", "yes", "01", "true!", "t"} {
+		t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", value)
+		assert.False(t, clickHouseLogMigrationEnabled(), "%q", value)
+	}
+	for _, value := range []string{"true", "  TrUE\n", "1", " 1 "} {
+		t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", value)
+		assert.True(t, clickHouseLogMigrationEnabled(), "%q", value)
+	}
+}
+
+func TestClickHouseLogMigrationLock(t *testing.T) {
+	for _, tc := range []struct {
+		kind common.DatabaseType
+		env  string
+	}{
+		{common.DatabaseTypeSQLite, ""},
+		{common.DatabaseTypeMySQL, "TEST_MYSQL_DSN"},
+		{common.DatabaseTypePostgreSQL, "TEST_POSTGRES_DSN"},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			previous, previousKind := DB, common.MainDatabaseType()
+			t.Cleanup(func() {
+				DB = previous
+				common.SetMainDatabaseType(previousKind)
+			})
+			common.SetMainDatabaseType(tc.kind)
+			if tc.env != "" {
+				dsn := os.Getenv(tc.env)
+				if dsn == "" {
+					t.Skip(tc.env + " is not configured")
+				}
+				var dialector gorm.Dialector = mysql.Open(dsn)
+				if tc.kind == common.DatabaseTypePostgreSQL {
+					dialector = postgres.Open(dsn)
+				}
+				db, err := gorm.Open(dialector, &gorm.Config{})
+				require.NoError(t, err)
+				pool, err := db.DB()
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, pool.Close()) })
+				DB = db
+			}
+			var version string
+			sql := "SELECT version()"
+			if tc.kind == common.DatabaseTypeSQLite {
+				sql = "SELECT sqlite_version()"
+			}
+			require.NoError(t, DB.Raw(sql).Row().Scan(&version))
+			t.Log(version)
+			aborted := errors.New("migration aborted")
+			calls := 0
+			try := func(checkLock func() error) error {
+				calls++
+				return checkLock()
+			}
+			err := withClickHouseLogMigrationLock(func(checkLock func() error) error {
+				require.NoError(t, checkLock())
+				// 持锁期间用另一条连接抢锁，失败不能调用迁移回调。
+				assert.ErrorContains(t, withClickHouseLogMigrationLock(try), "busy")
+				if tc.kind == common.DatabaseTypePostgreSQL {
+					var available bool
+					require.NoError(t, DB.Raw("SELECT pg_try_advisory_xact_lock(hashtext(? || current_database()::text))", clickHouseLogMigrationLockPrefix).Row().Scan(&available))
+					assert.False(t, available)
+				}
+				return aborted
+			})
+			require.ErrorIs(t, err, aborted)
+			assert.Zero(t, calls)
+			if tc.env != "" {
+				// 占住刚归还的连接，防止同一会话可重入导致误判释放成功。
+				pool, err := DB.DB()
+				require.NoError(t, err)
+				held, err := pool.Conn(t.Context())
+				require.NoError(t, err)
+				defer held.Close()
+			}
+			require.NoError(t, withClickHouseLogMigrationLock(try))
+			assert.Equal(t, 1, calls)
+			require.NoError(t, withClickHouseLogMigrationLock(try))
+			assert.Equal(t, 2, calls, "提交后应释放迁移锁")
+			require.Panics(t, func() {
+				_ = withClickHouseLogMigrationLock(func(func() error) error { panic("interrupted migration") })
+			})
+			require.NoError(t, withClickHouseLogMigrationLock(try))
+			assert.Equal(t, 3, calls, "回调 panic 也必须释放迁移锁")
+		})
+	}
+}
+
+func TestClickHouseLogMigrationPostgresTimeout(t *testing.T) {
+	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("TEST_POSTGRES_DSN is not configured")
+	}
+	previous, kind, interval := DB, common.MainDatabaseType(), clickHouseLogLockKeepalive
+	t.Cleanup(func() {
+		DB, clickHouseLogLockKeepalive = previous, interval
+		common.SetMainDatabaseType(kind)
+	})
+	common.SetMainDatabaseType(common.DatabaseTypePostgreSQL)
+	for _, tc := range []struct {
+		name, timeout   string
+		heartbeat, work time.Duration
+		lost            bool
+	}{
+		{"lost", "50ms", time.Second, 300 * time.Millisecond, true},
+		{"kept alive", "1500ms", 100 * time.Millisecond, 2500 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+			require.NoError(t, err)
+			pool, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, pool.Close()) })
+			DB, clickHouseLogLockKeepalive = db, tc.heartbeat
+			var checked error
+			err = db.Transaction(func(tx *gorm.DB) error {
+				// 事务池可能更换后端，设置、验证和持锁必须在同一事务内完成。
+				require.NoError(t, tx.Exec("SET LOCAL idle_in_transaction_session_timeout = '"+tc.timeout+"'").Error)
+				var actual string
+				require.NoError(t, tx.Raw("SELECT current_setting('idle_in_transaction_session_timeout')").Row().Scan(&actual))
+				require.Equal(t, tc.timeout, actual)
+				return runWithPostgresLogLock(tx, func(checkLock func() error) error {
+					time.Sleep(tc.work) // 模拟事务中只操作 ClickHouse，跨过主库空闲超时。
+					checked = checkLock()
+					return nil
+				})
+			})
+			if tc.lost {
+				require.ErrorContains(t, checked, "migration lock lost")
+				require.ErrorContains(t, err, "migration lock lost", "即使回调返回 nil 也必须拒绝启动")
+			} else {
+				require.NoError(t, checked)
+				require.NoError(t, err)
+			}
+			require.NoError(t, withClickHouseLogMigrationLock(func(checkLock func() error) error { return checkLock() }))
+		})
+	}
+}
+
+func TestClickHouseLogMigrationLockCheckedBeforeEachAlter(t *testing.T) {
+	db, _, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, db.Exec("CREATE TABLE logs (created_at Int64) ENGINE = MergeTree ORDER BY created_at").Error)
+	lost := errors.New("migration lock lost")
+	fail := func() error { return lost }
+	capture := &sqlCaptureLogger{}
+	LOG_DB = db.Session(&gorm.Session{Logger: capture})
+	require.ErrorIs(t, ensureClickHouseLogColumns(fail), lost)
+	assert.Empty(t, capture.queries)
+	checks := 0
+	err := ensureClickHouseLogColumns(func() error {
+		checks++
+		if checks == 1 {
+			return nil
+		}
+		return lost
+	})
+	require.ErrorIs(t, err, lost)
+	columns, err := clickHouseTableColumns("logs")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"created_at", "use_time_ms"}, columns)
+
+	require.ErrorIs(t, syncClickHouseLogTTL(7, fail), lost)
+	matches, err := clickHouseLogTTLMatches(0)
+	require.NoError(t, err)
+	require.True(t, matches)
+	require.NoError(t, db.Exec("ALTER TABLE logs MODIFY TTL toDateTime(created_at) + INTERVAL 7 DAY DELETE").Error)
+	capture.queries = nil
+	err = syncClickHouseLogTTL(0, func() error {
+		require.Contains(t, capture.queries, "SHOW CREATE TABLE logs")
+		return lost
+	})
+	require.ErrorIs(t, err, lost)
+	assert.NotContains(t, strings.Join(capture.queries, "\n"), "ALTER TABLE")
+	matches, err = clickHouseLogTTLMatches(7)
+	require.NoError(t, err)
+	assert.True(t, matches)
+}
+
+func useClickHouseLogTestSettings(t *testing.T, dsn, name string, settings map[string]string) {
+	t.Helper()
+	target, err := url.Parse(dsn)
+	require.NoError(t, err)
+	query := target.Query()
+	for key, value := range settings {
+		query.Set(key, value)
+	}
+	target.RawQuery = query.Encode()
+	t.Setenv("LOG_SQL_DSN", target.String())
+	db, _, err := chooseDB("LOG_SQL_DSN", true)
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	previous := LOG_DB
+	t.Cleanup(func() {
+		LOG_DB = previous
+		assert.NoError(t, pool.Close())
+	})
+	requireClickHouseLogTestDatabase(t, db, name)
+	LOG_DB = db
+}
+
+func TestClickHouseLogMigrationSessionFilters(t *testing.T) {
+	db, name, dsn := setupIsolatedClickHouseLogs(t)
+	for _, tc := range []struct{ label, filters string }{
+		{"qualified logs", "{'" + name + ".logs':'quota > 0'}"},
+		{"order backup", "{'logs_order_backup':'1'}"},
+		{"engine backup", "{'logs_mergetree_backup':'1'}"},
+		{"wildcard", "{'*.logs':'1'}"},
+		{"empty key", "{'':'1'}"},
+		{"ambiguous", "{'db.other.logs':'1'}"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			useClickHouseLogTestSettings(t, dsn, name, map[string]string{"additional_table_filters": tc.filters})
+			require.ErrorContains(t, migrateClickHouseLogDB(), "additional_table_filters")
+			var tables uint64
+			require.NoError(t, db.Raw("SELECT count() FROM system.tables WHERE database = currentDatabase()").Row().Scan(&tables))
+			assert.Zero(t, tables, "过滤检查必须早于所有建表操作")
+		})
+	}
+	t.Run("unrelated tables", func(t *testing.T) {
+		useClickHouseLogTestSettings(t, dsn, name, map[string]string{
+			"additional_table_filters": "{'other_db.logs':'quota > 0', 'metrics':'value IN (1, 2)'}",
+		})
+		require.NoError(t, migrateClickHouseLogDB())
+		require.NoError(t, verifyClickHouseLogReadiness())
+	})
+}
+
+func TestClickHouseLogMigrationProbeFailures(t *testing.T) {
+	db, _, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, migrateLOGDB())
+	capture := &sqlCaptureLogger{}
+	LOG_DB = db.Session(&gorm.Session{Logger: capture})
+	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "7")
+	require.NoError(t, migrateLOGDB())
+	sql := strings.Join(capture.queries, "\n")
+	assert.Contains(t, sql, "ALTER TABLE logs MODIFY TTL")
+	assert.NotContains(t, sql, "CREATE TABLE")
+
+	require.NoError(t, db.Exec("ALTER TABLE audit_logs DROP COLUMN other").Error)
+	capture.queries = nil
+	require.ErrorContains(t, migrateLOGDB(), "audit_logs missing required column other")
+	assert.NotContains(t, strings.Join(capture.queries, "\n"), "CREATE TABLE")
+	require.NoError(t, db.Exec("RENAME TABLE audit_logs TO missing_column_audit_logs").Error)
+	require.NoError(t, migrateLOGDB())
+	require.NoError(t, verifyClickHouseAuditLogReadiness())
+	pool, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, pool.Close())
+	capture.queries = nil
+	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error {
+		err := migrateClickHouseLogDB()
+		require.ErrorContains(t, err, "database is closed")
+		assert.NotContains(t, err.Error(), "busy")
+		return nil
+	}))
+	assert.NotContains(t, strings.Join(capture.queries, "\n"), "CREATE TABLE")
+}
+
+func TestClickHouseLogMigrationState(t *testing.T) {
+	db, _, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error {
+		require.ErrorContains(t, migrateLOGDB(), "busy")
+		require.ErrorContains(t, verifyClickHouseAuditLogReadiness(), "audit_logs missing")
+		return nil
+	}))
+	exists, err := clickHouseLogTableExists("logs")
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.NoError(t, migrateLOGDB())
+	require.NoError(t, verifyClickHouseAuditLogReadiness())
+	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error { return migrateClickHouseLogDB() }))
+	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "30")
+	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error {
+		require.ErrorContains(t, migrateClickHouseLogDB(), "busy")
+		hasTTL, err := clickHouseLogTableHasTTL()
+		require.NoError(t, err)
+		assert.False(t, hasTTL)
+		return nil
+	}))
+	require.NoError(t, migrateClickHouseLogDB())
+	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error { return migrateLOGDB() }))
+	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "0")
+	require.NoError(t, migrateClickHouseLogDB())
+	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error { return migrateLOGDB() }))
+	original, err := readClickHouseLogTable("logs")
+	require.NoError(t, err)
+	require.True(t, original.ready())
+	require.NoError(t, db.Exec("RENAME TABLE logs TO saved_logs").Error)
+	require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+	require.ErrorContains(t, original.requireUnchanged("logs"), "changed during migration")
+
+	oldDDL := strings.Replace(clickHouseLogCreateTableSQL(0), clickHouseLogOrderByClause, "ORDER BY (created_at, request_id)", 1)
+	oldDDL = strings.Replace(oldDDL, "ReplacingMergeTree()", "MergeTree()", 1)
+	require.NoError(t, db.Exec("RENAME TABLE logs TO new_logs").Error)
+	require.NoError(t, db.Exec(oldDDL).Error)
+	require.ErrorContains(t, migrateClickHouseLogDB(), "LOG_SQL_CLICKHOUSE_MIGRATE=true")
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "1")
+	require.NoError(t, migrateClickHouseLogDB())
+	require.NoError(t, db.Exec("RENAME TABLE logs_mergetree_backup TO logs_replacing_staging").Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
+	require.ErrorContains(t, migrateClickHouseLogDB(), "LOG_SQL_CLICKHOUSE_MIGRATE=true")
+
+	const insert = "INSERT INTO logs_replacing_staging (created_at, request_id, quota) VALUES (1700000000, 'retry', ?)"
+	require.NoError(t, db.Exec(insert, 10).Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+	require.NoError(t, withClickHouseLogMigrationLock(reconcileClickHouseLogRows))
+	// 前一轮已收敛，随后旧表收到同秒、同请求的另一事件和重复投递。
+	require.NoError(t, db.Exec(insert, 20).Error)
+	require.NoError(t, db.Exec(insert, 10).Error)
+	// 模拟长补偿查询结束时失锁，已补齐行也不能授权把 staging 改名。
+	lost := errors.New("lost lock after reconciliation")
+	err = withClickHouseLogMigrationLock(func(checkLock func() error) error {
+		return migrateClickHouseLogDBLocked(func() error {
+			if err := checkLock(); err != nil {
+				return err
+			}
+			var copied uint64
+			if err := db.Raw("SELECT count() FROM logs FINAL WHERE quota = 20").Row().Scan(&copied); err != nil {
+				return err
+			}
+			if copied > 0 {
+				return lost
+			}
+			return nil
+		})
+	})
+	require.ErrorIs(t, err, lost)
+	require.ErrorContains(t, verifyClickHouseLogReadiness(), "migration pending")
+	exists, err = clickHouseLogTableExists(clickHouseLogEngineBackup)
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.NoError(t, migrateClickHouseLogDB())
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
+	require.NoError(t, migrateClickHouseLogDB())
+	var quotas []int32
+	require.NoError(t, db.Raw("SELECT quota FROM logs FINAL ORDER BY quota").Scan(&quotas).Error)
+	assert.Equal(t, []int32{10, 20}, quotas)
+}
+
+func TestClickHouseLogMigrationKeepsUnreconciledStaging(t *testing.T) {
+	db, name, _ := setupIsolatedClickHouseLogs(t)
+	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "30")
+	require.NoError(t, migrateClickHouseLogDB())
+	require.NoError(t, db.Exec("SYSTEM STOP MERGES "+name+".logs").Error)
+	t.Cleanup(func() { assert.NoError(t, db.Exec("SYSTEM START MERGES "+name+".logs").Error) })
+	require.NoError(t, db.Exec("CREATE TABLE logs_replacing_staging AS logs ENGINE = MergeTree ORDER BY (created_at, request_id)").Error)
+	require.NoError(t, db.Exec("INSERT INTO logs_replacing_staging (created_at, request_id, quota) SELECT toUnixTimestamp(now()), ?, 1", "late").Error)
+	require.NoError(t, db.Exec("INSERT INTO logs_replacing_staging (created_at, request_id, quota) SELECT toUnixTimestamp(now()), ?, 101", "quoted'key").Error)
+	// 每轮复制为两个请求分别产生同秒新事件，验证成批补缺且不重复复制。
+	require.NoError(t, db.Exec("CREATE MATERIALIZED VIEW late_writes TO logs_replacing_staging AS "+
+		"SELECT created_at, request_id, toInt32(max(quota) + 1) AS quota FROM logs GROUP BY created_at, request_id").Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+	require.ErrorContains(t, migrateClickHouseLogDB(), "did not converge")
+	require.ErrorContains(t, verifyClickHouseLogReadiness(), "migration pending")
+	hasTTL, err := clickHouseLogTableHasTTL()
+	require.NoError(t, err)
+	assert.False(t, hasTTL)
+	var physical, logical uint64
+	require.NoError(t, db.Raw("SELECT count() FROM logs SETTINGS final = 0").Row().Scan(&physical))
+	require.NoError(t, db.Raw("SELECT count() FROM logs FINAL").Row().Scan(&logical))
+	assert.Equal(t, logical, physical, "补偿重试不得复制已存在的事件")
+	var pending []int32
+	require.NoError(t, db.Raw("SELECT DISTINCT quota FROM logs_replacing_staging ORDER BY quota").Scan(&pending).Error)
+	require.Contains(t, pending, int32(3))
+	require.Contains(t, pending, int32(103))
+	exists, err := clickHouseLogTableExists(clickHouseLogEngineBackup)
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.NoError(t, db.Exec("DETACH TABLE late_writes").Error)
+	require.NoError(t, db.Exec("SYSTEM START MERGES "+name+".logs").Error)
+	require.NoError(t, migrateClickHouseLogDB())
+	matches, err := clickHouseLogTTLMatches(30)
+	require.NoError(t, err)
+	require.True(t, matches)
+	var kept []int32
+	require.NoError(t, db.Raw("SELECT quota FROM logs FINAL ORDER BY quota").Scan(&kept).Error)
+	assert.Equal(t, pending, kept)
 }

@@ -295,7 +295,7 @@ func ScanFailures(ctx context.Context, d7, d30 int64) (map[int]FailureStat, erro
 			Cnt    int
 		}
 		var rows []row
-		err := conn.WithContext(ctx).Model(&Log{}).
+		err := conn.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 			// 必须按 request_id 去重。日志是按「渠道尝试」写的：
 			// 一次客户请求重试 3 个渠道会留 3 行。若用 COUNT(*)，这个请求会同时
 			// 计进分母的「1 次成功」和分子的「2 次失败」，失败率被放大 1.8–2.7 倍。

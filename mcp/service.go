@@ -91,6 +91,7 @@ func queryParams(db *gorm.DB, modelId string, names []string, since int64) ([]Pa
 }
 
 // queryParamsClickHouse 用一条 SQL 展开全部参数。
+// FINAL 在聚合前折叠日志写入器的重放副本，避免后台合并前重复计数。
 //
 // 分组口径与逐参数查询完全一致：2026-11-12 拿线上 flux-3-image 的 7 天数据
 // 逐行比对过，10 行结果一字不差。压缩的只是扫描次数，不是统计规则。
@@ -104,7 +105,7 @@ func queryParamsClickHouse(db *gorm.DB, modelId string, names []string, since in
 		    SELECT type,
 		           JSONExtractString(other, 'admin_info', 'param_snapshot') AS snap,
 		           JSONExtractString(other, 'admin_info', 'failed_param') AS blamed
-		    FROM logs
+		    FROM logs FINAL
 		    WHERE model_name = ? AND created_at >= ?
 		)
 		ARRAY JOIN JSONExtractKeys(snap) AS param

@@ -152,7 +152,7 @@ services:
       retries: 3
       start_period: 20s
     logging: *default-logging
-    stop_grace_period: 90s            # 有状态：给足优雅停机时间
+    stop_grace_period: 150s           # HTTP 默认等待 120s，随后写入器排空日志
     networks:
       - default
       - apiduo-obs_default

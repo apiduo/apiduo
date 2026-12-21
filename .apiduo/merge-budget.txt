@@ -1178,3 +1178,48 @@ files	409
 blocks	1762
 added	20963
 deleted	7662
+
+# 2026-12-21 ClickHouse 日志迁移门禁：model/main.go 将主节点建表、升级和恢复放入
+# 互斥锁，新库直接创建事件键 ReplacingMergeTree，抢锁失败前不执行审计表 DDL。
+# model/clickhouse_log_test.go 校验新引擎，controller/access_token_audit_test.go
+# 仅对历史 ClickHouse 升级夹具授权。锁、收敛、重放保护与回归主体在自有文件。
+# 相对上一条 +0 files / +3 blocks / +27 added / +6 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1765
+added	20990
+deleted	7668
+
+# 2026-12-21 ClickHouse 日志迁移对抗复核：model/main.go 增加主节点只读就绪快路径
+# 与非主节点审计表校验。锁内初始化和 TTL 同步移入自有 model/log_final.go，
+# 主库锁、快照子集校验、增量补偿、spool 保护与回归均不新增上游挂接点。
+# 相对上一条 +0 files / +0 blocks / -16 added / +3 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1765
+added	20974
+deleted	7671
+
+# 2026-12-21 ClickHouse 日志迁移二次复核：model/main.go 将只读就绪探测错误直接
+# 返回，仅确定结构未就绪时进入锁内初始化。持锁复核、溢出保护和 spool 背压在自有文件。
+# 相对上一条 +0 files / +0 blocks / +2 added / +0 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1765
+added	20976
+deleted	7671
+
+# 2026-12-21 ClickHouse 日志迁移第三轮复核：model/main.go 的 TTL 同步接收持锁
+# 校验回调，在 MODIFY 和 SHOW CREATE 后的 REMOVE 两条 ALTER 前分别复核。
+# 逐条补列复核、叶级读取保护、spool 短写回退、重连关停和回归均在自有文件。
+# 相对上一条 +0 files / +3 blocks / +13 added / +1 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1768
+added	20989
+deleted	7672
+
+# 2026-12-21 ClickHouse 日志第四轮门禁：在迁移写入和旧 spool 重放前校验会话过滤，
+# UTF-8 检查复用资源溢出保护。升级 clickhouse-go/v2 至 v2.52.0 修复池关闭死锁。
+# 实现及回归均在自有文件，依赖清单不计合并面，保留全部历史预算。
+# 相对上一条 +0 files / +0 blocks / +0 added / +0 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1768
+added	20989
+deleted	7672

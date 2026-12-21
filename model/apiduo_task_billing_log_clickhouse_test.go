@@ -72,7 +72,8 @@ func TestDeliverTaskLogLegacyMatchWindow(t *testing.T) {
 	}
 }
 
-func TestDeliverTaskLogClickHouse(t *testing.T) {
+func setupIsolatedClickHouseLogs(t *testing.T) (*gorm.DB, string, string) {
+	t.Helper()
 	dsn := os.Getenv("TEST_CLICKHOUSE_DSN")
 	if dsn == "" {
 		dsn = os.Getenv("AUDIT_CLICKHOUSE_DSN")
@@ -92,7 +93,6 @@ func TestDeliverTaskLogClickHouse(t *testing.T) {
 	mainSQL, err := main.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, mainSQL.Close()) })
-	require.NoError(t, main.AutoMigrate(&TaskBillingLogOutbox{}))
 	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
 	t.Cleanup(func() {
 		common.SetDatabaseTypes(previousMain, previousLog)
@@ -100,6 +100,7 @@ func TestDeliverTaskLogClickHouse(t *testing.T) {
 	})
 	t.Setenv("LOG_SQL_DSN", targetDSN)
 	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "0")
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
 	db, kind, err := chooseDB("LOG_SQL_DSN", true)
 	require.NoError(t, err)
 	require.Equal(t, common.DatabaseTypeClickHouse, kind)
@@ -110,6 +111,13 @@ func TestDeliverTaskLogClickHouse(t *testing.T) {
 	LOG_DB = db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, kind)
 	initCol()
+	return db, name, targetDSN
+}
+
+func TestDeliverTaskLogClickHouse(t *testing.T) {
+	db, name, targetDSN := setupIsolatedClickHouseLogs(t)
+	main := DB
+	require.NoError(t, main.AutoMigrate(&TaskBillingLogOutbox{}))
 	exists, err := clickHouseLogTableExists("logs")
 	require.NoError(t, err)
 	require.False(t, exists)
@@ -144,6 +152,9 @@ func TestDeliverTaskLogClickHouse(t *testing.T) {
 		var physical uint64
 		require.NoError(t, db.Raw("SELECT count() FROM logs WHERE request_id = 'ops' SETTINGS final = 0").Row().Scan(&physical))
 		require.EqualValues(t, 4, physical)
+		failures, err := ScanFailures(t.Context(), now, now-1)
+		require.NoError(t, err)
+		assert.Equal(t, FailureStat{Failures7d: 1, Failures30d: 1}, failures[consume.UserId])
 		usage, total, err := GetModelUsage(7)
 		require.NoError(t, err)
 		assert.Equal(t, []ModelUsageRow{{ModelName: "ops-model", Tokens: 42, Calls: 1}}, usage)

@@ -40,7 +40,7 @@ func verifyClickHouseLogColumns() error {
 	return checkClickHouseLogColumns(names)
 }
 
-func ensureClickHouseLogColumns() error {
+func ensureClickHouseLogColumns(checkLock func() error) error {
 	if LOG_DB == nil {
 		return errors.New("log database is not initialized")
 	}
@@ -52,11 +52,17 @@ func ensureClickHouseLogColumns() error {
 		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_origin_request_id String DEFAULT ''",
 		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS coding_event_kind Int32 DEFAULT 0",
 	}
-	var failures []error
-	for _, stmt := range alters {
+	for i, stmt := range alters {
+		if err := checkLock(); err != nil {
+			return err
+		}
 		if err := LOG_DB.Exec(stmt).Error; err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", stmt, err))
+			failure := fmt.Errorf("%s: %w", stmt, err)
+			if i+1 < len(alters) {
+				failure = fmt.Errorf("%w; skipped: %s", failure, strings.Join(alters[i+1:], "; "))
+			}
+			return errors.Join(failure, verifyClickHouseLogColumns())
 		}
 	}
-	return errors.Join(append(failures, verifyClickHouseLogColumns())...)
+	return verifyClickHouseLogColumns()
 }

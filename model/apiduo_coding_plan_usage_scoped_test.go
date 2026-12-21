@@ -86,6 +86,7 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = sqlDB.Close() })
 				requireClickHouseLogTestDatabase(t, db, name)
+				t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
 				// 普通视图可读但不可补列，必须同时报告 ALTER 失败和实际缺列。
 				require.NoError(t, db.Exec("CREATE VIEW logs AS SELECT 1 AS id").Error)
 				err = migrateClickHouseLogDB()
@@ -101,6 +102,8 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 					switch {
 					case strings.HasPrefix(trimmed, "coding_"), strings.HasPrefix(trimmed, "use_time_ms "):
 						continue
+					case strings.HasPrefix(trimmed, "ENGINE = "):
+						line = "ENGINE = MergeTree()"
 					case strings.HasPrefix(trimmed, "ORDER BY "):
 						line = "ORDER BY (created_at, request_id)"
 					}

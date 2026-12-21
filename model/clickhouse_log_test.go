@@ -80,7 +80,9 @@ func TestClickHouseLogTTLClause(t *testing.T) {
 func TestClickHouseLogCreateTableSQL(t *testing.T) {
 	withoutTTL := clickHouseLogCreateTableSQL(0)
 	assert.Contains(t, withoutTTL, "CREATE TABLE IF NOT EXISTS logs")
-	assert.Contains(t, withoutTTL, "ENGINE = MergeTree()")
+	// APIDUO:log-final:BEGIN
+	assert.Contains(t, withoutTTL, "ENGINE = ReplacingMergeTree()")
+	// APIDUO:log-final:END
 	assert.Contains(t, withoutTTL, "PARTITION BY toYYYYMM(toDateTime(created_at))")
 	// APIDUO:log-final:BEGIN
 	assert.Contains(t, withoutTTL, clickHouseLogOrderByClause)
@@ -90,6 +92,7 @@ func TestClickHouseLogCreateTableSQL(t *testing.T) {
 
 	withTTL := clickHouseLogCreateTableSQL(30)
 	// APIDUO:log-final:BEGIN
+	assert.Contains(t, withTTL, "ENGINE = ReplacingMergeTree()")
 	assert.Contains(t, withTTL, clickHouseLogOrderByClause)
 	assert.Contains(t, withTTL, "cityHash64(")
 	// APIDUO:log-final:END

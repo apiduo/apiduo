@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,11 @@ import (
 	"sync"
 	"time"
 )
+
+type logSpoolFile interface {
+	io.WriteCloser
+	Truncate(int64) error
+}
 
 // logSpool persists a log batch on local disk before the batch is handed to the
 // log database. A batch is appended here first and only confirmed after the
@@ -27,7 +33,7 @@ type logSpool struct {
 	maxSize int64
 
 	mu      sync.Mutex
-	file    *os.File
+	file    logSpoolFile
 	name    string
 	written int64
 	marker  logSpoolMarker
@@ -86,7 +92,16 @@ func (s *logSpool) Append(payload []byte) (string, int64, error) {
 			return "", 0, err
 		}
 	}
-	if _, err := s.file.Write(payload); err != nil {
+	n, err := s.file.Write(payload)
+	if n != len(payload) && err == nil {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		// O_APPEND 总是从文件末尾写入。无法回退到完整批次边界时，隔离残尾并强制轮转。
+		if truncateErr := s.file.Truncate(s.written); truncateErr != nil {
+			err = errors.Join(err, truncateErr, s.file.Close())
+			s.file, s.name, s.written = nil, "", 0
+		}
 		return "", 0, err
 	}
 	s.written += int64(len(payload))
@@ -149,13 +164,14 @@ func (s *logSpool) ForEachPending(fn func([]byte) error) (string, int64, error) 
 
 func (s *logSpool) rotateLocked() error {
 	if s.file != nil {
-		if err := s.file.Close(); err != nil {
+		err := s.file.Close()
+		s.file = nil
+		if err != nil {
 			return err
 		}
-		s.file = nil
 	}
 	name := logSpoolPrefix + "-" + time.Now().Format("20060102T150405.000000000") + logSpoolSuffix
-	file, err := os.OpenFile(filepath.Join(s.dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	file, err := os.OpenFile(filepath.Join(s.dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}

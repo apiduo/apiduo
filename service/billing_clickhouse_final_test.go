@@ -77,6 +77,7 @@ func setupBillingClickHouse(t *testing.T) (*gorm.DB, string) {
 	require.Equal(t, name, database)
 	t.Setenv("LOG_SQL_DSN", isolatedDSN)
 	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "0")
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
 	return db, name
 }
 
@@ -104,10 +105,57 @@ func tryInitBillingClickHouseLogs(t *testing.T, name string) error {
 }
 
 func TestBillingClickHouseFinal(t *testing.T) {
-	_, name := setupBillingClickHouse(t)
+	db, name := setupBillingClickHouse(t)
 	initBillingClickHouseLogs(t, name)
 	initBillingClickHouseLogs(t, name)
+	var leftovers []string
+	require.NoError(t, db.Raw("SELECT name FROM system.tables WHERE database = currentDatabase() AND name IN ('logs_replacing_staging', 'logs_order_backup', 'logs_mergetree_backup')").Scan(&leftovers).Error)
+	assert.Empty(t, leftovers)
 	verifyBillingErrorQuota(t, "2026-10")
+}
+
+func TestBillingClickHouseFinalAuditReadiness(t *testing.T) {
+	db, name := setupBillingClickHouse(t)
+	initBillingClickHouseLogs(t, name)
+	require.NoError(t, db.Exec("RENAME TABLE audit_logs TO saved_audit_logs").Error)
+	common.IsMasterNode = false
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "audit_logs missing")
+	common.IsMasterNode = true
+	initBillingClickHouseLogs(t, name)
+	common.IsMasterNode = false
+	initBillingClickHouseLogs(t, name)
+
+	require.NoError(t, db.Exec("ALTER TABLE audit_logs DROP COLUMN other").Error)
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "audit_logs missing required column other")
+	common.IsMasterNode = true
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "audit_logs missing required column other")
+}
+
+func TestBillingClickHouseFinalOrdinary(t *testing.T) {
+	admin, name := setupBillingClickHouse(t)
+	name += "_ordinary"
+	pool, err := admin.DB()
+	require.NoError(t, err)
+	conn, err := pool.Conn(t.Context())
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.ExecContext(t.Context(), "SET allow_deprecated_database_ordinary = 1")
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "CREATE DATABASE "+name+" ENGINE = Ordinary")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Exec("DROP DATABASE "+name).Error) })
+	target, err := url.Parse(os.Getenv("LOG_SQL_DSN"))
+	require.NoError(t, err)
+	t.Setenv("LOG_SQL_DSN", isolatedBillingClickHouseDSN(*target, name))
+	initBillingClickHouseLogs(t, name)
+	initBillingClickHouseLogs(t, name)
+	require.NoError(t, model.LOG_DB.Exec("RENAME TABLE logs TO fresh_logs").Error)
+	require.NoError(t, model.LOG_DB.Exec(oldBillingClickHouseLogDDL).Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "requires an Atomic database")
+	var staging uint8
+	require.NoError(t, model.LOG_DB.Raw("EXISTS TABLE logs_replacing_staging").Row().Scan(&staging))
+	assert.Zero(t, staging)
 }
 
 func TestBillingClickHouseFinalSameSecondRetries(t *testing.T) {
@@ -255,9 +303,11 @@ const oldBillingClickHouseLogDDL = `CREATE TABLE logs (
 
 func TestBillingClickHouseFinalOrderMigration(t *testing.T) {
 	db, name := setupBillingClickHouse(t)
+	initBillingClickHouseLogs(t, name)
+	require.NoError(t, db.Exec("RENAME TABLE logs TO interrupted_snapshot").Error)
 	require.NoError(t, db.Exec(oldBillingClickHouseLogDDL).Error)
 	require.NoError(t, db.Exec("CREATE TABLE logs_mergetree_backup (marker UInt8) ENGINE = Memory").Error)
-	// 交换前中断留下的快照不可信，必须重新从 logs 复制。
+	// 旧键 staging 可能是其他迁移者交换出的完整旧表，不能当作未完成的快照。
 	require.NoError(t, db.Exec("CREATE TABLE logs_replacing_staging AS logs").Error)
 	require.NoError(t, db.Table("logs_replacing_staging").Omit("task_event_key").Create(&model.Log{RequestId: "stale", CreatedAt: 1790000000}).Error)
 	stopped := name + ".logs"
@@ -287,10 +337,21 @@ func TestBillingClickHouseFinalOrderMigration(t *testing.T) {
 	require.NoError(t, model.LOG_DB.Raw("SELECT count() FROM logs").Scan(&implicitCount).Error)
 	require.EqualValues(t, 1, implicitCount)
 	common.IsMasterNode = true
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "LOG_SQL_CLICKHOUSE_MIGRATE=true")
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "refusing to drop logs_replacing_staging")
+	var preserved []string
+	require.NoError(t, db.Raw("SELECT request_id FROM logs_replacing_staging").Scan(&preserved).Error)
+	require.Equal(t, []string{"stale"}, preserved)
+	require.NoError(t, db.Exec("RENAME TABLE logs_replacing_staging TO saved_legacy").Error)
+	// 新键 staging 只含 logs 的子集，允许重建。
+	require.NoError(t, db.Exec("RENAME TABLE interrupted_snapshot TO logs_replacing_staging").Error)
+	require.NoError(t, db.Table("logs_replacing_staging").Omit("task_event_key").Create(&consume).Error)
 
 	var firstDDL, firstBackup, firstUUID string
 	for attempt := range 2 {
 		initBillingClickHouseLogs(t, name)
+		t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
 		var engine, sortingKey, uuid string
 		require.NoError(t, db.Raw("SELECT engine, sorting_key, toString(uuid) FROM system.tables WHERE database = currentDatabase() AND name = 'logs'").Row().Scan(&engine, &sortingKey, &uuid))
 		require.Equal(t, "ReplacingMergeTree", engine)
@@ -323,6 +384,196 @@ func TestBillingClickHouseFinalOrderMigration(t *testing.T) {
 	initBillingClickHouseLogs(t, name)
 }
 
+func limitBillingClickHouseDistinct(t *testing.T) {
+	t.Helper()
+	target, err := url.Parse(os.Getenv("LOG_SQL_DSN"))
+	require.NoError(t, err)
+	query := target.Query()
+	query.Set("max_rows_in_distinct", "1")
+	query.Set("distinct_overflow_mode", "break")
+	query.Set("optimize_distinct_in_order", "0")
+	target.RawQuery = query.Encode()
+	t.Setenv("LOG_SQL_DSN", target.String())
+}
+
+func TestBillingClickHouseFinalStagingOnlyEventsBlocked(t *testing.T) {
+	db, name := setupBillingClickHouse(t)
+	initBillingClickHouseLogs(t, name)
+	require.NoError(t, db.Exec("RENAME TABLE logs TO logs_replacing_staging").Error)
+	require.NoError(t, db.Exec(oldBillingClickHouseLogDDL).Error)
+	consume := model.Log{UserId: 8, CreatedAt: 1790000000, RequestId: "same", Type: model.LogTypeConsume, Quota: 100000}
+	failure := consume
+	failure.Type, failure.Quota = model.LogTypeError, 0
+	// 旧表在停机期间已合并，只有交换前的快照仍保留失败事件。
+	require.NoError(t, db.Omit("task_event_key").Create(&consume).Error)
+	require.NoError(t, db.Table("logs_replacing_staging").Omit("task_event_key").Create(&[]model.Log{consume, failure}).Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+	t.Run("distinct overflow must not authorize drop", func(t *testing.T) {
+		limitBillingClickHouseDistinct(t)
+		err := tryInitBillingClickHouseLogs(t, name)
+		require.Error(t, err)
+		require.True(t, strings.Contains(err.Error(), "Limit for DISTINCT") || strings.Contains(err.Error(), "refusing to drop"), "%v", err)
+		var retained []model.Log
+		require.NoError(t, db.Raw("SELECT * FROM logs_replacing_staging ORDER BY type SETTINGS final = 0").Scan(&retained).Error)
+		require.Equal(t, []model.Log{consume, failure}, retained)
+	})
+	err := tryInitBillingClickHouseLogs(t, name)
+	require.ErrorContains(t, err, "1 events missing from logs")
+	assert.ErrorContains(t, err, "refusing to drop")
+	var staged, old, migrated []model.Log
+	require.NoError(t, db.Raw("SELECT * FROM logs_replacing_staging ORDER BY type SETTINGS final = 0").Scan(&staged).Error)
+	require.Equal(t, []model.Log{consume, failure}, staged)
+	require.NoError(t, db.Raw("SELECT * FROM logs SETTINGS final = 0").Scan(&old).Error)
+	require.Equal(t, []model.Log{consume}, old)
+	require.NoError(t, db.Exec("RENAME TABLE logs_replacing_staging TO saved_snapshot").Error)
+	initBillingClickHouseLogs(t, name)
+	require.NoError(t, db.Raw("SELECT * FROM logs FINAL").Scan(&migrated).Error)
+	assert.Equal(t, []model.Log{consume}, migrated)
+}
+
+func setupBillingClickHouseStagingTail(t *testing.T) (*gorm.DB, string) {
+	t.Helper()
+	db, name := setupBillingClickHouse(t)
+	initBillingClickHouseLogs(t, name)
+	var key string
+	require.NoError(t, db.Raw("SELECT sorting_key FROM system.tables WHERE database = currentDatabase() AND name = 'logs'").Row().Scan(&key))
+	// 一行一个粒度，单线程分块读。前 128 行相同，最后一行仅存在于快照中。
+	require.NoError(t, db.Exec("CREATE TABLE logs_replacing_staging AS logs ENGINE = ReplacingMergeTree ORDER BY ("+key+") SETTINGS index_granularity = 1").Error)
+	require.NoError(t, db.Exec("RENAME TABLE logs TO fresh_logs").Error)
+	require.NoError(t, db.Exec(oldBillingClickHouseLogDDL).Error)
+	const events = " (created_at, request_id, type, quota) SELECT 1700000000 + number, 'leaf', 2, number FROM numbers"
+	require.NoError(t, db.Exec("INSERT INTO logs"+events+"(128)").Error)
+	require.NoError(t, db.Exec("INSERT INTO logs_replacing_staging"+events+"(129)").Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+	return db, name
+}
+
+func TestBillingClickHouseFinalStagingSessionFilters(t *testing.T) {
+	db, name := setupBillingClickHouseStagingTail(t)
+	const identity = "SELECT concat(toString(uuid), create_table_query) FROM system.tables WHERE database = currentDatabase() AND name IN ('logs', 'logs_replacing_staging') ORDER BY name"
+	var before []string
+	require.NoError(t, db.Raw(identity).Scan(&before).Error)
+	require.Len(t, before, 2)
+	for _, tc := range []struct {
+		label, setting, value string
+	}{
+		{"staging", "additional_table_filters", "{'logs_replacing_staging':'quota < 128'}"},
+		{"qualified staging", "additional_table_filters", "{'" + name + ".logs_replacing_staging':'quota < 128'}"},
+		{"result", "additional_result_filter", "1 = 1"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			target, err := url.Parse(os.Getenv("LOG_SQL_DSN"))
+			require.NoError(t, err)
+			query := target.Query()
+			query.Set(tc.setting, tc.value)
+			target.RawQuery = query.Encode()
+			t.Setenv("LOG_SQL_DSN", target.String())
+			err = tryInitBillingClickHouseLogs(t, name)
+			require.ErrorContains(t, err, tc.setting)
+			var rows uint64
+			var last int32
+			const snapshot = "SELECT count(), max(quota) FROM logs_replacing_staging SETTINGS final = 0"
+			if tc.setting == "additional_table_filters" {
+				require.NoError(t, model.LOG_DB.Raw(snapshot).Row().Scan(&rows, &last))
+				require.EqualValues(t, 128, rows)
+				require.EqualValues(t, 127, last)
+			} else {
+				var filter string
+				require.NoError(t, model.LOG_DB.Raw("SELECT getSetting('additional_result_filter')").Row().Scan(&filter))
+				require.Equal(t, tc.value, filter)
+			}
+			var after []string
+			require.NoError(t, db.Raw(identity).Scan(&after).Error)
+			require.Equal(t, before, after)
+			require.NoError(t, db.Raw(snapshot).Row().Scan(&rows, &last))
+			require.EqualValues(t, 129, rows)
+			require.EqualValues(t, 128, last)
+			require.NoError(t, db.Raw("SELECT count(), max(quota) FROM logs SETTINGS final = 0").Row().Scan(&rows, &last))
+			require.EqualValues(t, 128, rows)
+			require.EqualValues(t, 127, last)
+		})
+	}
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "1 events missing from logs")
+}
+
+func TestBillingClickHouseFinalStagingLeafReadOverflow(t *testing.T) {
+	db, name := setupBillingClickHouseStagingTail(t)
+	target, err := url.Parse(os.Getenv("LOG_SQL_DSN"))
+	require.NoError(t, err)
+	query := target.Query()
+	query.Set("max_rows_to_read_leaf", "128")
+	query.Set("read_overflow_mode_leaf", "break")
+	query.Set("max_block_size", "1")
+	query.Set("max_threads", "1")
+	query.Set("optimize_read_in_order", "0")
+	target.RawQuery = query.Encode()
+	t.Setenv("LOG_SQL_DSN", target.String())
+	err = tryInitBillingClickHouseLogs(t, name)
+	require.ErrorContains(t, err, "check ClickHouse log events missing from logs")
+	require.ErrorContains(t, err, "code: 158")
+	require.ErrorContains(t, err, "leaf")
+	var limit, visible uint64
+	var mode string
+	require.NoError(t, model.LOG_DB.Raw("SELECT toUInt64(getSetting('max_rows_to_read_leaf')), toString(getSetting('read_overflow_mode_leaf'))").Row().Scan(&limit, &mode))
+	require.EqualValues(t, 128, limit)
+	require.Equal(t, "break", mode)
+	const countRows = "SELECT count(), max(quota) FROM logs_replacing_staging SETTINGS final = 0"
+	var last int32
+	require.NoError(t, model.LOG_DB.Raw(countRows).Row().Scan(&visible, &last))
+	require.Less(t, last, int32(128))
+	t.Logf("leaf limit=%d mode=%s visible=%d last=%d; migration: %v", limit, mode, visible, last, err)
+	require.NoError(t, db.Raw(countRows).Row().Scan(&visible, &last))
+	require.EqualValues(t, 129, visible)
+	assert.EqualValues(t, 128, last)
+}
+
+func TestBillingClickHouseFinalMigrationWithExpiredHistory(t *testing.T) {
+	for _, initialTTL := range []string{"0", "7"} {
+		t.Run("initial_ttl_"+initialTTL, func(t *testing.T) {
+			db, name := setupBillingClickHouse(t)
+			require.NoError(t, db.Exec(oldBillingClickHouseLogDDL).Error)
+			old := model.Log{CreatedAt: 1600000000, RequestId: "expired", Type: model.LogTypeConsume, Quota: 42}
+			current := model.Log{CreatedAt: time.Now().Unix(), RequestId: "current", Type: model.LogTypeConsume, Quota: 43}
+			require.NoError(t, db.Omit("task_event_key").Create(&[]model.Log{old, current}).Error)
+			t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", initialTTL)
+			t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+			initBillingClickHouseLogs(t, name)
+			var firstDDL string
+			require.NoError(t, db.Raw("SHOW CREATE TABLE logs").Row().Scan(&firstDDL))
+			if initialTTL == "0" {
+				require.NotContains(t, firstDDL, "TTL ")
+			} else {
+				require.Contains(t, firstDDL, "TTL toDateTime(created_at) + toIntervalDay(7)")
+			}
+			var firstFresh []model.Log
+			require.NoError(t, db.Raw("SELECT * FROM logs FINAL WHERE request_id = 'current'").Scan(&firstFresh).Error)
+			require.Equal(t, []model.Log{current}, firstFresh)
+			var backup []model.Log
+			require.NoError(t, db.Raw("SELECT * FROM logs_order_backup ORDER BY created_at SETTINGS final = 0").Scan(&backup).Error)
+			require.Equal(t, []model.Log{old, current}, backup)
+			// 分步用例在启用 TTL 前检查补偿完整性，直接启用用例覆盖真实升级顺序。
+			if initialTTL == "0" {
+				var beforeTTL []model.Log
+				require.NoError(t, db.Raw("SELECT * FROM logs FINAL ORDER BY created_at").Scan(&beforeTTL).Error)
+				require.Equal(t, []model.Log{old, current}, beforeTTL)
+			}
+			t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
+			t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "7")
+			initBillingClickHouseLogs(t, name)
+			var ddl string
+			require.NoError(t, db.Raw("SHOW CREATE TABLE logs").Row().Scan(&ddl))
+			require.Contains(t, ddl, "TTL toDateTime(created_at) + toIntervalDay(7)")
+			var fresh []model.Log
+			require.NoError(t, db.Raw("SELECT * FROM logs FINAL WHERE request_id = 'current'").Scan(&fresh).Error)
+			require.Equal(t, []model.Log{current}, fresh)
+			require.NoError(t, db.Exec("OPTIMIZE TABLE logs FINAL").Error)
+			var kept []model.Log
+			require.NoError(t, db.Raw("SELECT * FROM logs FINAL").Scan(&kept).Error)
+			assert.Equal(t, []model.Log{current}, kept)
+		})
+	}
+}
+
 func TestBillingClickHouseFinalExchangeRecovery(t *testing.T) {
 	db, name := setupBillingClickHouse(t)
 	initBillingClickHouseLogs(t, name)
@@ -336,6 +587,8 @@ func TestBillingClickHouseFinalExchangeRecovery(t *testing.T) {
 	common.IsMasterNode = false
 	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "migration pending")
 	common.IsMasterNode = true
+	require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "LOG_SQL_CLICKHOUSE_MIGRATE=true")
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
 	require.NoError(t, db.Exec("SYSTEM STOP MERGES "+name+".logs").Error)
 	t.Cleanup(func() { assert.NoError(t, db.Exec("SYSTEM START MERGES "+name+".logs").Error) })
 	require.NoError(t, db.Exec("CREATE TABLE logs_order_backup (marker UInt8) ENGINE = Memory").Error)
@@ -346,8 +599,32 @@ func TestBillingClickHouseFinalExchangeRecovery(t *testing.T) {
 		assert.Equal(t, []model.Log{snapshot}, physical)
 	}
 	require.NoError(t, db.Exec("RENAME TABLE logs_order_backup TO saved_backup").Error)
+	t.Run("filtered staging cannot authorize recovery", func(t *testing.T) {
+		target, err := url.Parse(os.Getenv("LOG_SQL_DSN"))
+		require.NoError(t, err)
+		query := target.Query()
+		query.Set("additional_table_filters", "{'logs_replacing_staging':'quota < 200000'}")
+		target.RawQuery = query.Encode()
+		t.Setenv("LOG_SQL_DSN", target.String())
+		require.ErrorContains(t, tryInitBillingClickHouseLogs(t, name), "additional_table_filters")
+		var kept, staged []model.Log
+		require.NoError(t, db.Raw("SELECT * FROM logs SETTINGS final = 0").Scan(&kept).Error)
+		assert.Equal(t, []model.Log{snapshot}, kept, "拒绝恢复时不得先复制快照")
+		require.NoError(t, db.Raw("SELECT * FROM logs_replacing_staging ORDER BY created_at SETTINGS final = 0").Scan(&staged).Error)
+		assert.Equal(t, []model.Log{late, snapshot}, staged)
+	})
+	t.Run("distinct overflow must not authorize rename", func(t *testing.T) {
+		limitBillingClickHouseDistinct(t)
+		err := tryInitBillingClickHouseLogs(t, name)
+		require.ErrorContains(t, err, "check missing ClickHouse log events")
+		require.ErrorContains(t, err, "DISTINCT")
+		var retained []model.Log
+		require.NoError(t, db.Raw("SELECT * FROM logs_replacing_staging ORDER BY created_at SETTINGS final = 0").Scan(&retained).Error)
+		require.Equal(t, []model.Log{late, snapshot}, retained)
+	})
 	for range 2 {
 		initBillingClickHouseLogs(t, name)
+		t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
 		var kept []model.Log
 		require.NoError(t, db.Raw("SELECT * FROM logs FINAL ORDER BY created_at").Scan(&kept).Error)
 		assert.Equal(t, []model.Log{late, snapshot}, kept)
@@ -359,6 +636,7 @@ func TestBillingClickHouseFinalExchangeRecovery(t *testing.T) {
 
 func TestBillingClickHouseFinalBackupConflict(t *testing.T) {
 	db, name := setupBillingClickHouse(t)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
 	// 同时缺列的历史表也应原样保留到冲突解除。
 	oldDDL := strings.Replace(oldBillingClickHouseLogDDL, "use_time_ms Int32 DEFAULT 0, ", "", 1)
 	require.NoError(t, db.Exec(oldDDL).Error)

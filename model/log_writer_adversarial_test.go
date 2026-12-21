@@ -200,6 +200,211 @@ func TestAdversarial_SpoolFailurePlusInsertFailureLosesRowsOnRestart(t *testing.
 	assert.Zero(t, replayed, "没有任何行落盘 => 重启即永久丢失")
 }
 
+func TestLogWriterShutdownDuringReconnect(t *testing.T) {
+	previousTimeout, previousRounds := logWriterFlushTimeout, logWriterStallRounds
+	logWriterFlushTimeout, logWriterStallRounds = 50*time.Millisecond, 2
+	t.Cleanup(func() {
+		logWriterFlushTimeout, logWriterStallRounds = previousTimeout, previousRounds
+	})
+	for _, shutdownFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("shutdown_first=%t", shutdownFirst), func(t *testing.T) {
+			old, next := newBlockedInserter(), newBlockedInserter()
+			defer close(old.release)
+			close(next.release)
+			w := newStallTestWriter(t, old)
+			dialing, resume := make(chan struct{}), make(chan struct{})
+			w.dial = func() (logInserter, error) {
+				close(dialing)
+				<-resume
+				return next, nil
+			}
+			t.Cleanup(func() {
+				select {
+				case <-resume:
+				default:
+					close(resume)
+				}
+			})
+			w.ch <- &Log{RequestId: "parked"}
+			w.flush(false)
+			select {
+			case <-old.entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("old insert did not start")
+			}
+			w.ch <- &Log{RequestId: "queued"}
+			w.flush(false)
+			select {
+			case <-dialing:
+			case <-time.After(3 * time.Second):
+				t.Fatal("writer did not start reconnecting")
+			}
+			require.EqualValues(t, 1, old.closed.Load())
+			if !shutdownFirst {
+				close(resume)
+				require.Eventually(t, func() bool { return w.currentInserter() == next }, time.Second, time.Millisecond)
+				assert.Zero(t, next.closed.Load())
+			}
+			withAdversarialWriter(t, w, func() {
+				go w.run()
+				ShutdownLogWriter()
+			})
+			if shutdownFirst {
+				close(resume)
+				require.Eventually(t, func() bool { return next.closed.Load() != 0 }, time.Second, time.Millisecond)
+			} else {
+				assert.EqualValues(t, 2, w.stats().Written)
+			}
+			assert.Nil(t, w.currentInserter())
+			assert.EqualValues(t, 1, old.closed.Load())
+			assert.EqualValues(t, 1, next.closed.Load())
+		})
+	}
+}
+
+func TestLogWriterDirtySpoolBackpressure(t *testing.T) {
+	parent := t.TempDir()
+	dir, offline := filepath.Join(parent, "spool"), filepath.Join(parent, "offline")
+	w := newTestLogWriter(t, dir, 1)
+	w.spool.maxSize = 1
+	inserter := &adversarialInserter{insertErr: errors.New("offline")}
+	w.inserter = inserter
+	for i := range 10 {
+		w.ch <- &Log{UserId: i + 1}
+		w.flush(false)
+	}
+	require.Len(t, w.pending, 10)
+	require.False(t, w.spoolDirty)
+	// 保留已有文件，让第 11 批在轮转时无法打开新文件。
+	require.NoError(t, os.Rename(dir, offline))
+	w.ch <- &Log{UserId: 11}
+	w.flush(false)
+	require.Len(t, w.pending, 11)
+	require.True(t, w.spoolDirty)
+	require.False(t, w.spoolGap)
+	w.ch <- &Log{UserId: 12}
+	w.flush(false)
+	require.Len(t, w.ch, 1)
+	require.Len(t, w.pending, 11)
+	assert.Equal(t, 11, w.pending[10].UserId)
+	assert.Zero(t, w.stats().Written)
+
+	require.NoError(t, os.Rename(offline, dir))
+	w.flush(false)
+	require.Len(t, w.ch, 1)
+	require.Empty(t, w.pending)
+	require.False(t, w.spoolDirty)
+	require.True(t, w.spoolGap)
+	inserter.insertErr = nil
+	w.flush(false)
+	require.EqualValues(t, 1, w.stats().Written)
+	require.Len(t, inserter.rows, 1)
+	assert.Equal(t, 12, inserter.rows[0][0].UserId)
+	require.NoError(t, w.spool.Close())
+
+	restarted := newTestLogWriter(t, dir, 20)
+	replayed := &adversarialInserter{}
+	restarted.inserter = replayed
+	_, err := restarted.replay()
+	require.NoError(t, err)
+	seen := make(map[int]bool)
+	for _, batch := range replayed.rows {
+		for _, row := range batch {
+			seen[row.UserId] = true
+		}
+	}
+	for i := range 12 {
+		assert.True(t, seen[i+1], "missing row %d after restart", i+1)
+	}
+}
+
+func TestLogWriterDirtySpoolAfterGapOnShutdown(t *testing.T) {
+	for _, recovered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("database_recovered=%t", recovered), func(t *testing.T) {
+			dir := t.TempDir()
+			w := newTestLogWriter(t, dir, 1)
+			require.NoError(t, os.Remove(dir))
+			w.spoolGap = true
+			inserter := &adversarialInserter{insertErr: errors.New("offline")}
+			w.inserter = inserter
+			for i := range 11 {
+				w.ch <- &Log{UserId: i + 1}
+				w.flush(false)
+			}
+			require.Len(t, w.pending, 11)
+			w.ch <- &Log{UserId: 12}
+			if recovered {
+				inserter.insertErr = nil
+			}
+			close(w.stop)
+			go w.run()
+			select {
+			case <-w.done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("shutdown stuck retrying unpersisted rows")
+			}
+			if recovered {
+				require.EqualValues(t, 12, w.stats().Written)
+				assert.Empty(t, w.pending)
+				assert.Empty(t, w.ch)
+				assert.False(t, w.spoolDirty)
+			} else {
+				assert.Zero(t, w.stats().Written)
+				assert.Len(t, w.pending, 11)
+				assert.Len(t, w.ch, 1)
+				assert.True(t, w.spoolDirty)
+			}
+		})
+	}
+}
+
+func TestLogWriterTrimPendingFreezesMarker(t *testing.T) {
+	dir := t.TempDir()
+	w := newTestLogWriter(t, dir, 1)
+	w.spool.maxSize = 1 // 每批轮转，越过缺口会导致旧文件被清理。
+	inserter := &adversarialInserter{insertErr: errors.New("offline")}
+	w.inserter = inserter
+	file, offset, err := w.spool.Append([]byte("{}\n"))
+	require.NoError(t, err)
+	require.NoError(t, w.spool.Confirm(file, offset))
+
+	var expected []string
+	for i := range 11 {
+		id := fmt.Sprintf("pending-%d", i)
+		expected = append(expected, id)
+		w.ch <- &Log{RequestId: id}
+		w.flush(false)
+		if w.busy.Load() {
+			require.Eventually(t, func() bool { return !w.busy.Load() }, time.Second, time.Millisecond)
+		}
+	}
+	require.Empty(t, w.pending)
+	require.Equal(t, 11, inserter.calls)
+	inserter.insertErr = nil
+	w.ch <- &Log{RequestId: "delivered"}
+	w.flush(false)
+	require.NoError(t, w.spool.Close())
+	require.Len(t, inserter.rows, 1)
+	require.Len(t, inserter.rows[0], 1)
+	assert.Equal(t, "delivered", inserter.rows[0][0].RequestId)
+
+	restarted := newTestLogWriter(t, dir, 20)
+	require.Equal(t, logSpoolMarker{File: file, Offset: offset}, restarted.spool.marker)
+	restarted.inserter = inserter
+	replayed, err := restarted.replay()
+	require.NoError(t, err)
+	assert.EqualValues(t, 12, replayed)
+	require.Len(t, inserter.rows, 2)
+	var actual []string
+	for _, row := range inserter.rows[1] {
+		actual = append(actual, row.RequestId)
+	}
+	assert.Equal(t, append(expected, "delivered"), actual)
+	replayed, err = restarted.replay()
+	require.NoError(t, err)
+	assert.Zero(t, replayed)
+}
+
 // ---------------------------------------------------------------------------
 // 4. Column contract: DDL order vs native INSERT order
 // ---------------------------------------------------------------------------
@@ -251,7 +456,7 @@ func TestClickHouseLogColumnsFailClosed(t *testing.T) {
 	previous := LOG_DB
 	t.Cleanup(func() { LOG_DB = previous })
 	LOG_DB = nil
-	require.ErrorContains(t, ensureClickHouseLogColumns(), "not initialized")
+	require.ErrorContains(t, ensureClickHouseLogColumns(func() error { return nil }), "not initialized")
 	columns := adversarialDDLColumns(clickHouseLogCreateTableSQL(0))
 	require.NoError(t, checkClickHouseLogColumns(columns))
 	err := checkClickHouseLogColumns(columns[1 : len(columns)-1])

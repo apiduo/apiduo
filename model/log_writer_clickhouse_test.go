@@ -3,12 +3,145 @@ package model
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLogLegacySpoolInvalidUTF8(t *testing.T) {
+	db, name, dsn := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, migrateClickHouseLogDB())
+	native, err := newClickHouseLogInserter(dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, native.Close()) })
+	var current string
+	require.NoError(t, native.conn.QueryRow(t.Context(), "SELECT currentDatabase()").Scan(&current))
+	require.Equal(t, name, current)
+	legacy := &Log{CreatedAt: 1700000000, RequestId: "legacy", Type: LogTypeConsume, Quota: 42, Content: "bad\xff\xfe"}
+	split := &Log{CreatedAt: 1700000001, RequestId: "split", Username: "\xc3", TokenName: "\xb1"}
+	require.NoError(t, native.Insert(t.Context(), []*Log{legacy, split}))
+
+	t.Run("corrupt only", func(t *testing.T) {
+		dir := t.TempDir()
+		file := "logspool-001.jsonl"
+		data := []byte("{broken\n")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
+		t.Setenv("LOG_WRITER_ASYNC", "true")
+		t.Setenv("LOG_WRITER_SPOOL_DIR", dir)
+		t.Cleanup(ShutdownLogWriter)
+		require.NoError(t, StartLogWriter())
+		require.NotNil(t, apiduoLogWriter)
+		reopened, err := newLogSpool(dir, 1)
+		require.NoError(t, err)
+		assert.Equal(t, logSpoolMarker{File: file, Offset: int64(len(data))}, reopened.marker)
+	})
+
+	require.NoError(t, db.Exec("ALTER TABLE logs MODIFY COLUMN username Nullable(String) DEFAULT NULL").Error)
+	require.NoError(t, db.Exec("INSERT INTO logs (request_id, content) SELECT 'nullable', unhex('FF')").Error)
+	var invalid uint64
+	require.NoError(t, db.Raw("SELECT count() FROM logs FINAL WHERE isNull(username) AND NOT isValidUTF8(content)").Row().Scan(&invalid))
+	require.EqualValues(t, 1, invalid)
+
+	dir := t.TempDir()
+	spool, err := newLogSpool(dir, 1)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, spool.Close()) })
+	writer := &logWriter{spool: spool, inserter: native, batchMax: 1}
+	file, offset, err := spool.Append([]byte("{}\n"))
+	require.NoError(t, err)
+	require.NoError(t, spool.Confirm(file, offset))
+	// 没有待重放记录时，库中有非法字节也不应阻止启动。
+	replayed, err := writer.replay()
+	require.NoError(t, err)
+	require.Zero(t, replayed)
+	markerPath := filepath.Join(dir, logSpoolMarkerName)
+	before, err := os.ReadFile(markerPath)
+	require.NoError(t, err)
+	payload, err := encodeLogBatch([]*Log{legacy})
+	require.NoError(t, err)
+	payload = append([]byte("{broken\n"), payload...)
+	pending, end, err := spool.Append(payload)
+	require.NoError(t, err)
+	require.NotEqual(t, file, pending)
+	require.NoError(t, spool.Close())
+
+	for _, tc := range []struct {
+		label    string
+		settings map[string]string
+		want     string
+	}{
+		{"hidden logs", map[string]string{"additional_table_filters": "{'logs':'quota < 0'}"}, "additional_table_filters"},
+		{"filtered results", map[string]string{"additional_result_filter": "1 = 1"}, "additional_result_filter"},
+		{"leaf overflow", map[string]string{"max_rows_to_read_leaf": "1", "read_overflow_mode_leaf": "break"}, "code: 158"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			useClickHouseLogTestSettings(t, dsn, name, tc.settings)
+			if tc.want == "additional_table_filters" {
+				var visible uint64
+				require.NoError(t, LOG_DB.Raw("SELECT count() FROM logs FINAL").Row().Scan(&visible))
+				require.Zero(t, visible)
+			}
+			n, err := writer.replay()
+			require.ErrorContains(t, err, tc.want)
+			assert.ErrorContains(t, err, "retaining spool")
+			assert.Zero(t, n)
+			marker, err := os.ReadFile(markerPath)
+			require.NoError(t, err)
+			assert.Equal(t, before, marker)
+			retained, err := os.ReadFile(filepath.Join(dir, pending))
+			require.NoError(t, err)
+			assert.Equal(t, payload, retained)
+			var count uint64
+			require.NoError(t, db.Raw("SELECT count() FROM logs SETTINGS final = 0").Row().Scan(&count))
+			require.EqualValues(t, 3, count)
+		})
+	}
+
+	replayed, err = writer.replay()
+	require.ErrorContains(t, err, "3 ClickHouse log rows contain invalid UTF-8")
+	assert.ErrorContains(t, err, "refusing automatic replay")
+	assert.Zero(t, replayed)
+	t.Setenv("LOG_WRITER_ASYNC", "true")
+	t.Setenv("LOG_WRITER_SPOOL_DIR", dir)
+	t.Cleanup(ShutdownLogWriter)
+	require.ErrorContains(t, StartLogWriter(), "retaining spool")
+	require.Nil(t, apiduoLogWriter)
+	after, err := os.ReadFile(markerPath)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	data, err := os.ReadFile(filepath.Join(dir, pending))
+	require.NoError(t, err)
+	assert.Equal(t, payload, data)
+	var count uint64
+	require.NoError(t, db.Raw("SELECT count() FROM logs SETTINGS final = 0").Row().Scan(&count))
+	require.EqualValues(t, 3, count)
+	require.NoError(t, createLog(&Log{CreatedAt: 1700000002, RequestId: "sync", Type: LogTypeConsume}))
+	require.NoError(t, db.Raw("SELECT count() FROM logs FINAL WHERE request_id = 'sync'").Row().Scan(&count))
+	require.EqualValues(t, 1, count)
+
+	require.NoError(t, db.Exec("RENAME TABLE logs TO quarantined_logs").Error)
+	replayed, err = writer.replay()
+	require.ErrorContains(t, err, "cannot check ClickHouse UTF-8")
+	assert.Zero(t, replayed)
+	after, err = os.ReadFile(markerPath)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	require.NoError(t, migrateClickHouseLogDB())
+	replayed, err = writer.replay()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, replayed)
+	reopened, err := newLogSpool(dir, 1)
+	require.NoError(t, err)
+	assert.Equal(t, logSpoolMarker{File: pending, Offset: end}, reopened.marker)
+	var rows []Log
+	require.NoError(t, db.Raw("SELECT * FROM logs FINAL").Scan(&rows).Error)
+	want := *legacy
+	want.Content = "bad\uFFFD\uFFFD"
+	assert.Equal(t, []Log{want}, rows)
+}
 
 // TestClickHouseLogInserterRoundTrip verifies the column order and value types
 // of the native batch against a real ClickHouse instance. The GORM based unit

@@ -3,8 +3,8 @@
 #
 # 行为：
 #   1. 运行 preflight.sh（只读自检）；
-#   2. FAIL，或第 12/13/14 节（ClickHouse 内存/系统表、任务孤儿与无 leader 风险日志、
-#      入口 5xx/P95、任务日志 outbox 积压、Coding Plan 维护 leader）WARN 时告警；
+#   2. FAIL，或第 7、12–15 节的风险 WARN 时告警，包括 spool 积压、写入器降级、
+#      旧版非法 UTF-8、ClickHouse 资源、任务风险日志、5xx/P95、outbox 与维护 leader；
 #   3. 告警出口（按优先级）：
 #        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WECOM_KEY（企业微信群机器人）
 #        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WEBHOOK（通用 JSON {"text": ...}）
@@ -43,7 +43,7 @@ rc=$?
 plain=$(printf '%s\n' "$output" | sed -E $'s/\033\\[[0-9;]*m//g')
 summary=$(printf '%s\n' "$plain" | tail -1)
 fails=$(printf '%s\n' "$plain" | grep -E '^  .*FAIL ' || true)
-risks=$(printf '%s\n' "$plain" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|读取应用日志失败|无法统计入口 HTTP 指标|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox)' || true)
+risks=$(printf '%s\n' "$plain" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|读取应用日志失败|无法统计入口 HTTP 指标|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox|旧版非法 UTF-8|spool 积压|待重放|log writer disabled|日志写入器)' || true)
 
 alert=""
 if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then
@@ -96,7 +96,8 @@ PY
 }
 
 if [ -n "$alert" ]; then
-    hash=$(printf '%s' "$alert" | sha256sum | cut -c1-16)
+    # 去重忽略自然增长的未确认时长，通知正文仍显示实时年龄。
+    hash=$(printf '%s' "$alert" | sed -E 's/最老约 [0-9]+ (秒|分钟|小时)未确认/最老约 <age> 未确认/g' | sha256sum | cut -c1-16)
     last_hash=""; last_at=0; last_state="ok"
     if [ -f "$STATE" ]; then
         # shellcheck disable=SC1090

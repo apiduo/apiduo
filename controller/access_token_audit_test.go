@@ -1238,6 +1238,9 @@ func TestIndependentAuditLogStores(t *testing.T) {
 				logDB, isolatedDSN := newAuditTestDatabase(t, tc.kind, dsn)
 				if upgrade {
 					if tc.kind == "clickhouse" {
+						// APIDUO:log-final:BEGIN
+						t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "true")
+						// APIDUO:log-final:END
 						require.NoError(t, logDB.Exec(releasedClickHouseLogSchema).Error)
 					} else {
 						require.NoError(t, logDB.AutoMigrate(&releasedAuditLog{}))
