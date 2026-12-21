@@ -881,6 +881,8 @@ func executeTaskSubmissionWith(
 		diagnostics.reserve("reserve_start", result.Quota)
 		if reserveErr := relayInfo.Billing.Reserve(result.Quota); reserveErr != nil {
 			common.SysError(common.LogText("reserve adjusted task billing error: %s", reserveErr.Error()))
+			// 可告警的风险标记：上游已受理（result 已返回）后追加预扣失败，非流式路径会退款，存在「上游已执行未计费」窗口。
+			common.SysError(common.LogText("task_submission_orphan_risk stage=reserve_adjust request_id=%s task_id=%s platform=%s quota=%d streaming=%t error=%s", relayInfo.RequestId, relayInfo.PublicTaskID, result.Platform, result.Quota, c.Writer.Written(), reserveErr.Error()))
 			if !c.Writer.Written() {
 				taskErr = service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
 				// APIDUO:coding-plan-admission:BEGIN
@@ -1032,6 +1034,10 @@ func executeTaskSubmissionWith(
 	if insertErr != nil && !task.SubmissionCommitted() {
 		// APIDUO:task-log:END
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
+		// 可告警的风险标记：上游已受理但任务行落库失败；非流式路径退出时会退款。
+		if !c.Writer.Written() {
+			common.SysError(common.LogText("task_submission_orphan_risk stage=insert request_id=%s task_id=%s platform=%s quota=%d refund_on_exit=true error=%s", relayInfo.RequestId, task.TaskID, result.Platform, result.Quota, insertErr.Error()))
+		}
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
 		// The client of a relayed event stream already holds the vendor's
@@ -1069,6 +1075,8 @@ func executeTaskSubmissionWith(
 	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 		common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
 		if !service.IsCodingPlanRequest(c) {
+			// 可告警的风险标记：上游已受理、任务行已落库，但结算失败且返回 500（客户端可能重试）。
+			common.SysError(common.LogText("task_submission_orphan_risk stage=settle request_id=%s task_id=%s platform=%s quota=%d task_durable=true http_status=500 error=%s", relayInfo.RequestId, task.TaskID, result.Platform, result.Quota, settleErr.Error()))
 			taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
 			diagnostics.failed("settle", "billing_error", taskErr, true)
 			return nil, taskErr

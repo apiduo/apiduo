@@ -451,6 +451,78 @@ else
     fi
 fi
 
+echo "== 12. ClickHouse 内存与系统表 =="
+ch_server_limit="$(docker exec "$CH" clickhouse-client -q "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'" 2>/dev/null | tr -d '[:space:]')"
+ch_mem_limit="$(docker inspect -f '{{.HostConfig.Memory}}' "$CH" 2>/dev/null | tr -d '[:space:]')"
+case "$ch_server_limit" in
+    ''|*[!0-9]*) note "读不到 ClickHouse max_server_memory_usage" ;;
+    *)
+        if [ "$ch_server_limit" -ge 8589934592 ]; then
+            pass "ClickHouse max_server_memory_usage=$ch_server_limit B（≥8 GiB）"
+        else
+            bad "ClickHouse max_server_memory_usage=$ch_server_limit B 低于 8 GiB，RSS 空闲已约 3.3G，账单聚合等查询会触发 Code: 241"
+        fi
+        ;;
+esac
+case "$ch_mem_limit" in
+    ''|*[!0-9]*) note "读不到 ClickHouse 容器 mem_limit" ;;
+    0) note "ClickHouse 容器未设 mem_limit，OOM 风险由宿主机承担" ;;
+    *)
+        if [ "$ch_server_limit" != "" ] && [ -n "${ch_server_limit//[!0-9]/}" ] && [ "$ch_server_limit" -ge "$ch_mem_limit" ] 2>/dev/null; then
+            bad "ClickHouse 容器 mem_limit=$ch_mem_limit B 不大于服务端上限 $ch_server_limit B —— 会先被 cgroup OOM 杀而非 Code: 241"
+        else
+            pass "ClickHouse 容器 mem_limit=$ch_mem_limit B（大于服务端上限）"
+        fi
+        ;;
+esac
+ch_rss="$(docker exec "$CH" clickhouse-client -q "SELECT value FROM system.asynchronous_metrics WHERE metric = 'MemoryResident'" 2>/dev/null | tr -d '[:space:]')"
+case "$ch_rss" in
+    ''|*[!0-9]*) note "读不到 ClickHouse RSS（MemoryResident）" ;;
+    *)
+        if [ "$ch_mem_limit" != "" ] && [ -n "${ch_mem_limit//[!0-9]/}" ] && [ "$ch_mem_limit" -gt 0 ] 2>/dev/null; then
+            rss_pct=$((ch_rss * 100 / ch_mem_limit))
+            if [ "$rss_pct" -ge 85 ]; then
+                bad "ClickHouse RSS=$((ch_rss / 1048576)) MiB / 容器 $((ch_mem_limit / 1048576)) MiB（${rss_pct}%），接近 OOM 或 Code: 241"
+            elif [ "$rss_pct" -ge 70 ]; then
+                note "ClickHouse RSS=$((ch_rss / 1048576)) MiB / 容器 $((ch_mem_limit / 1048576)) MiB（${rss_pct}%），复核查询余量"
+            else
+                pass "ClickHouse RSS=$((ch_rss / 1048576)) MiB / 容器 $((ch_mem_limit / 1048576)) MiB（${rss_pct}%）"
+            fi
+        fi
+        ;;
+esac
+ch_sys_bytes="$(docker exec "$CH" clickhouse-client -q "SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = 'system'" 2>/dev/null | tr -d '[:space:]')"
+ch_sys_top="$(docker exec "$CH" clickhouse-client -q "SELECT concat(table, ' ', formatReadableSize(sum(bytes_on_disk))) FROM system.parts WHERE active AND database = 'system' GROUP BY table ORDER BY sum(bytes_on_disk) DESC LIMIT 1" 2>/dev/null)"
+case "$ch_sys_bytes" in
+    ''|*[!0-9]*) note "读不到 ClickHouse 系统表占用" ;;
+    *)
+        if [ "$ch_sys_bytes" -ge 4294967296 ]; then
+            bad "ClickHouse 系统表占用 $((ch_sys_bytes / 1048576)) MiB（最大：${ch_sys_top:-未知}）—— 清理并检查 config.d 的 TTL/采集周期"
+        elif [ "$ch_sys_bytes" -ge 1073741824 ]; then
+            note "ClickHouse 系统表占用 $((ch_sys_bytes / 1048576)) MiB（最大：${ch_sys_top:-未知}），建议清理 text_log/metric_log"
+        else
+            pass "ClickHouse 系统表占用 $((ch_sys_bytes / 1048576)) MiB（最大：${ch_sys_top:-无}）"
+        fi
+        ;;
+esac
+ch_241="$(docker exec "$CH" clickhouse-client -q "SELECT count() FROM system.text_log WHERE event_time > now() - INTERVAL 24 HOUR AND message LIKE '%Code: 241%'" 2>/dev/null | tr -d '[:space:]')"
+case "$ch_241" in
+    ''|*[!0-9]*) note "读不到 ClickHouse 近 24h Code: 241 计数" ;;
+    0) pass "近 24h 无 ClickHouse Code: 241（内存超限）" ;;
+    *) note "近 24h ClickHouse 日志出现 $ch_241 条 Code: 241（内存超限），检查 RSS 与 merge 负载" ;;
+esac
+
+echo "== 13. 任务提交与账务风险日志（近 24h）=="
+risk_lines="$(docker logs --since 24h "$APP" 2>&1 | grep -E 'task_submission_orphan_risk|CRITICAL Coding Plan' || true)"
+if [ -z "$risk_lines" ]; then
+    pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan 日志"
+else
+    risk_total="$(printf '%s\n' "$risk_lines" | wc -l | tr -d ' ')"
+    orphan_lines="$(printf '%s\n' "$risk_lines" | grep -c 'task_submission_orphan_risk' || true)"
+    critical_lines="$(printf '%s\n' "$risk_lines" | grep -c 'CRITICAL Coding Plan' || true)"
+    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines）：按日志上下文人工核账"
+fi
+
 echo
 printf '结果: OK=%d WARN=%d FAIL=%d\n' "$ok" "$warn" "$fail"
 [ "$fail" -eq 0 ] || exit 1

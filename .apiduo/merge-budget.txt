@@ -1032,7 +1032,16 @@ deleted	7460
 #   APIDUO:task-lifecycle 标记块并更新既有取消/编码任务结算断言（deleted 计入旧测试行）。
 # - deploy/prod：ClickHouse mem_limit 6g→12g、README 内存预算 5G→10G 对应线上扩容 10G/12G。
 # 相对上一条：blocks +1 / added +44 / deleted +25；四数字按实测同步。
-files	404
-blocks	1598
-added	20257
-deleted	7485
+# 2026-12-21 前端首屏拆包与任务提交风险日志：
+# - web/rsbuild.config.ts：去掉 vendor-ui-primitives 分组、收窄 vendor-tanstack 匹配，
+#   新增 @lobehub/icons toc.json 精简解析规则（2 个 APIDUO:frontend-split 块）；
+# - web/src/components/layout/components/public-header.tsx、web/src/features/home/index.tsx、
+#   web/src/lib/lobe-icon.tsx：ProfileDropdown / NotificationPopover / SystemUpdateAction /
+#   RichContent 改为 lazy + Suspense，home 的 HTML 模式改用 HtmlContent（共 13 个块）；
+# - controller/relay.go：任务提交「上游已受理」后追加预扣失败/落库失败/非 Coding 结算失败
+#   三处 task_submission_orphan_risk 风险日志（既有 APIDUO 块内，+8 行）。
+# 相对上一条：files +3 / blocks +16 / added +162 / deleted +84；四数字按实测同步。
+files	407
+blocks	1614
+added	20419
+deleted	7569

@@ -50,7 +50,8 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
 | 单查询 `max_memory_usage` | 4G | 在 `users.d/zz-apiduo-cn.xml`，只防单条查询 |
 
 > 2026-12-21 线上压测再次触发 `Code: 241`（RSS 3.54G / 旧上限 5G，容器 6G），已扩容到
-> 服务端 10G（`10737418240`）、容器 12G；空闲 RSS 约 3.3G，查询余量约 6.5G。
+> 服务端 10G（`10737418240`）、容器 12G；空闲 RSS 约 3.3G，查询余量约 6.5G（重启后 RSS 可降到
+> 约 0.9G，运行中因 allocator / page cache 驻留回升到约 3G，余量按 3.3G 估算）。
 
 关键事实：这个上限比的是**进程 RSS**。空闲 RSS 就有 3.3G（分配器驻留 + page cache，
 `SYSTEM DROP MARK CACHE` 只能回收约 0.14G），设 4G 时实际只剩 0.6G 给查询 ——
@@ -69,6 +70,33 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
 
 `system.server_settings.changeable_without_restart` 会告诉你哪些能热改。要动之前先
 `cp -a` 备份，`ls zz-apiduo-cn.xml.bak-*` 里留着历次改动的原件。
+
+### 系统日志表（`system.*_log`，2026-12-21 治理后）
+
+`config.d/zz-apiduo-cn.xml` 是 TTL 与采集周期的唯一真相来源，启动时若与表定义不一致
+会重建表；改完配置后要用 `ALTER TABLE system.<t> MODIFY TTL ...` 把已有表对齐（同在
+一个会话里先 `SET materialize_ttl_after_modify = 0`，避免重写旧 part 触发长时间 mutation）。
+TTL 可用 `SYSTEM RELOAD CONFIG` 后热对齐，但采集周期（`collect_interval_milliseconds`
+与 `asynchronous_metrics_update_period_s`）只在启动时读入，需 `docker restart apiduo-cn-clickhouse`。
+
+| 表 | TTL | 采集周期 | 说明 |
+|---|---|---|---|
+| `text_log` | 30 天 | — | `level=information`；旧上限 5G 时后台 merge 失败刷出约 3.85 万条/小时 `Code: 241` Error，导致 10 天膨胀到 3.97M 行 / 2.03 GiB，已 `TRUNCATE` 并随扩容停止 |
+| `metric_log` | 14 天 | 10s（默认 1s，表内 `collect_interval_milliseconds`） | 实测 10 天 86 万行 / 224 MiB；降频后行数约 1/10 |
+| `asynchronous_metric_log` | 7 天 | 30s（顶层 `asynchronous_metrics_update_period_s`，默认 1s） | 实测 10 天 10.7 亿行 / 577 MiB；表内 `collect_interval_milliseconds` 实测无效，须改顶层周期；降频后约 1/30 |
+| `query_log` / `error_log` | 365 天 | — | 慢查询与错误，保留一年 |
+| `trace_log` / `part_log` / `processors_profile_log` / `query_metric_log` | 90 / 180 天 | — | 量极小 |
+
+排查入口：`preflight.sh` 第 12 节检查服务端上限（≥8 GiB）、容器 `mem_limit` 大于服务端上限、
+RSS 占比（≥70% WARN、≥85% FAIL）、`system` 库分区占用（≥1 GiB WARN、≥4 GiB FAIL）与近 24h
+`Code: 241` 计数；第 13 节扫描应用近 24h 日志中的 `task_submission_orphan_risk` 与
+`CRITICAL Coding Plan` 风险标记（任务上游已受理但追加预扣失败/落库失败/非 Coding 结算失败
+返回 500，或结算重试耗尽），出现 WARN 时需按日志上下文人工核账。
+
+```bash
+# 清理系统日志表（只影响 CH 自身诊断数据，不动业务库 apiduo_cn_logs）
+docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOUSE_USER" --password="$CLICKHOUSE_PASSWORD" -q "TRUNCATE TABLE system.text_log"'
+```
 
 ## 二·五、盗刷追溯链路（出事后靠什么定位到人）
 
