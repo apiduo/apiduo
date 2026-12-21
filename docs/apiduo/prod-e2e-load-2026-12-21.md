@@ -187,3 +187,49 @@
 ### 4. 订阅套餐如何删除（答复）
 - 管理端：`Token Plan 配置页 → 选中计划 → 底部 Delete plan`（系统设置站点的 coding-plan 配置段），确认后调用 `DELETE /api/apiduo/admin/coding/plans/:id`。
 - 硬删除条件：该计划没有任何 `user_subscriptions` 与 `subscription_orders` 引用（过期的订阅、失败/过期订单也算引用）；否则报错 `Subscription plan has subscriptions or orders and cannot be deleted`。有历史引用时只能下架/停用（`enabled=false`，编码计划另可关 `coding_enabled`），保留历史与快照；不要直接改库硬删，订单快照/审计与 Team 守卫会失配。Team 订阅另有守卫，不能删除订阅实例，只能取消。
+
+---
+
+## 十、按建议落地项（13:05–13:45，0.0.370）
+
+按用户「按建议跟 codex deep 一起落地」执行：P1 三项中可落地部分全部完成，P2 前端首屏拆包完成并经生产验证。
+
+### 10.1 ClickHouse 系统表治理（P1 基础设施）
+- 根因确认：`text_log` 的 396.8 万行 Error 全是旧上限 5G 时后台 merge 失败（`MergeTreeBackgroundExecutor` / `MergePlainMergeTreeTask::executeStep` 报 `Code: 241`），约 3.85 万条/小时；扩容到 10G 后 12:36 起停止（按 5 分钟分桶从 ~2300 降到 0）。`system.metric_log` 10 天 86 万行/224 MiB、`system.asynchronous_metric_log` 10 天 **10.7 亿行**/577 MiB。
+- 生产配置调整（`/www/data/apiduo-cn/clickhouse-config/config.d/zz-apiduo-cn.xml`，备份 `*.bak-20261221-*`）：
+  - `text_log` TTL 180→30 天；`metric_log` TTL 30→14 天 + `collect_interval_milliseconds` 1000→10000；`asynchronous_metric_log` TTL 90→7 天 + 顶层 `asynchronous_metrics_update_period_s` 1→30（表级 `collect_interval_milliseconds` 实测无效，且表级采集周期/顶层周期都只在启动时读入，热 reload 不生效，需重启）。
+  - 对齐表定义用 `ALTER TABLE system.<t> MODIFY TTL ...`；确认 `MATERIALIZE TTL` mutation 完成后 `SYSTEM RELOAD CONFIG` + 重启启动参数生效（重启后新增名字表无 `_0` 残留，RSS 一度降到约 0.9G）。
+  - `TRUNCATE TABLE system.text_log / metric_log / asynchronous_metric_log`，`system` 库占用 2.84 GiB → **约 9 MiB**。
+- 实测效果：重启后 `metric_log` 约 6 行/分钟（10s 采样，10×↓）；`asynchronous_metric_log` 约 45 行/秒（2707 行/60s，原约 1150 行/秒，约 25×↓）。
+- `deploy/prod/preflight.sh` 新增第 12 节（服务端上限≥8 GiB、容器 mem_limit > 服务端上限、RSS 占比 ≥70% WARN / ≥85% FAIL、system 分区占用 ≥1 GiB WARN / ≥4 GiB FAIL、近 24h `Code: 241` 计数）与第 13 节（近 24h `task_submission_orphan_risk` 与 `CRITICAL Coding Plan` 日志）；已同步到生产并实测 **27 OK / 0 WARN / 0 FAIL**。README 二·四补 TTL 表与治理步骤。
+
+### 10.2 任务提交残留边界可观测性（P1 复核，`4747fd9e4`）
+- 三类未改语义的极端路径统一加可告警标记 `task_submission_orphan_risk stage=<reserve_adjust|insert|settle>`（含 request_id / task_id / platform / quota / streaming 或 refund_on_exit / error）：上游受理后追加预扣失败、上游受理后任务 INSERT 失败、非 Coding 信任额度结算失败返回 500。
+- preflight 第 13 节每轮巡检自动扫描近 24h 这两类风险日志（有则 WARN 要求人工核账）；语义仍保留：Coding 落库后结算失败已由 0.0.369 改为返回已落库任务，非 Coding 维持 500。
+
+### 10.3 管理端订阅运维 UI（P1 运维缺口，`a46a4aab9`）
+- 新页面区块「Subscription operations」（系统设置 → Coding Plan 底部）：
+  - 输入订阅 ID → 分页加载 uncertain 预扣列表（请求 ID/用户/Token/分组/模型/预扣额度/版本/时间；空态/加载/错误重试；切换订阅清空）；`settlement_pending` 行禁用核销。
+  - 人工核销对话框：`actual_quota`（0..2147483647，默认预扣额度）、`expected_revision`（只读锁定行内版本）、`reason` 1–200、`evidence` 1–500；成功 toast + 刷新；409/`coding_uncertain_conflict` 明确提示并刷新且不自动重试。
+  - Rebuild Gate：可选 `operation_id`（`[A-Za-z0-9._:-]{0,64}`）与 `reason`（≤200），ConfirmDialog 二次确认，成功后回显服务端返回的 `operation_id`（支持同 ID 幂等重放）。
+  - 7 语 overlay 各新增 29 key（203 条），未改上游 locale；新增 8 个交互测试。
+- 生产验证：临时 root（已清理）登录管理端页面，区块可见、对存量订阅 #8 只读加载列表成功（空态）、表单字段与确认流程存在，0 console error / 0 4xx/5xx；截图 `e2e-coding-plan-prod/14-admin-subscription-ops-0.0.370.png`、`15-admin-uncertain-loaded-0.0.370.png`。
+
+### 10.4 前端首屏 JS 拆包（P2 性能，`5463965c4`；codex deep 报告 `web-first-load-and-admin-ops-2026-12-21.md`）
+- 本地生产构建 + 无头 Chromium 实测（中文、匿名、1440×900、含路由 chunk 与语言包）：
+  | 页面 | 优化前 raw | 优化后 raw | 降幅 | 优化前 gzip | 优化后 gzip |
+  |---|---:|---:|---:|---:|---:|
+  | `/` | 3,033,148 | 1,779,844 | **-41.32%** | 963,039 | 602,282 |
+  | `/pricing` | 3,115,582 | 2,146,674 | **-31.10%** | 989,854 | 711,898 |
+  | `/coding-plan` | 2,118,058 | 1,675,261 | **-20.91%** | 676,980 | 550,431 |
+  - 初始 `dist/index.html` 直引 JS 5→4 个、合计 1,146,347→776,247 B（-32.29%）。
+  - 手段：取消 `@base-ui/@radix` 全量强制合包、`vendor-tanstack` 仅强制 router/query 核心；`PublicHeader` 的 ProfileDropdown / NotificationPopover / SystemUpdateAction 与 `Home` 的 RichContent、`SurfaceHome` 双门面、Pricing 的表格/对比弹窗按需 lazy+Suspense；`nav-apps` 顶部导航拆出轻量 `top-link.ts`；`lobe-icon` 构建期只保留图标 `id` 与启用变体（去掉无用目录字段）。
+  - 生产复测（0.0.370，英文 locale，等待正文渲染完成）：`/` 17 个 JS 请求 514KB transfer / 1.80MB decoded；`/pricing` 31 个 640KB / 2.20MB；`/coding-plan` 13 个 467KB / 1.71MB（基线分别是 976KB/3.03MB、1.02MB/3.14MB、694KB/2.13MB）；0 console error / 0 5xx。登录态公共头部（懒加载 ProfileDropdown）与 Team 全宽长条均正常。
+  - 说明：首屏拆包后路由 chunk 在 hydration 后异步拉取，body 正文就绪约 2.3–3.3s（本地到生产），较原先同步渲染稍晚出现；需要继续压低应优先削减 `locale-zh`（约 713KB decoded）与超大的管理端 async chunk（async 单文件 5–7MB）。
+
+### 10.5 发布与验证（0.0.370）
+- 提交：`4747fd9e4`（任务风险日志 + preflight/README + 预算）、`a46a4aab9`（管理端订阅运维 UI）、`5463965c4`（首屏拆包）、`e644b6c65`（docs）；push → release run `50735607330` → **0.0.370**（digest `sha256:7adef1a8…`）；备份 `.env.bak-0.0.370-*` / `backup-cn.sh`。
+- 双域名 `/api/status` success=true version=**0.0.370**；容器 healthy；preflight **27 OK / 0 WARN / 0 FAIL**（含新第 12/13 节）；`/api/apiduo/coding-plans/public` Team id=9 seats=10。
+- 验证：`go build ./...`、`go vet`、`go test ./controller`（定向+全包此前通过）、`markercheck` PASS（预算 407/1614/20419/7569）；`web`：`bun run typecheck` 0 error、全量 Vitest（`env -u NODE_OPTIONS`）**382 文件 / 4497 tests 全过**、oxlint 改动文件 0 error、`bun run build` 成功、新增 UI 8 测试通过。
+- 注意：本机 shell 的 `NODE_OPTIONS` 指向旧的 sandbox broker socket（`CODEBUDDY_BROKERED_FS_HOOK_ENABLED=1`）会让部分 Node 测试/构建报 `ECONNREFUSED /tmp/workbuddy-sandbox-broker-*.sock`；执行 web 构建/测试时用 `env -u NODE_OPTIONS`，这不是代码问题。
+- 遗留：`locale-zh` 约 713KB decoded 仍占首屏大头；管理端 async chunk 单文件 5–7MB 可后续按路由/编辑器再拆；全量 lint（既有 223 error）与 copyright check 基线欠账未处理；markercheck 遗留欠账 86 文件。

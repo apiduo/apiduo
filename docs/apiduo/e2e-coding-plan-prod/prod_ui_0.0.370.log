@@ -1,0 +1,14 @@
+PASS 登录后首页渲染（懒加载 Home 门面正常）
+PASS 登录态公共头部渲染（含懒加载 ProfileDropdown）
+PASS 管理端 Coding Plan 配置页出现「Subscription operations」区块
+PASS 找到订阅运维区块容器
+PASS 点击 Load reservations 可提交查询
+PASS 订阅 #8 待核实预扣列表加载完成（空态或列表/错误态可见）
+PASS Rebuild Gate 表单存在且未自动提交
+PASS 加载后区块包含订阅 ID / Operation ID / Reason 输入
+PASS 管理端页面无 console error
+PASS 管理端页面无 pageerror
+PASS 管理端页面无 4xx/5xx API 响应
+HOME_READY_MS= 8982
+
+== SUMMARY: PASS=11 FAIL=0
