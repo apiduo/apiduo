@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -12,11 +13,22 @@ func BenchmarkRewriteUpstreamIdentity(b *testing.B) {
 	}
 }
 
+func BenchmarkRejectIdentityGrowth(b *testing.B) {
+	payload := []byte("{" + strings.Repeat(`"model":"x",`, 63) + `"model":"x"}`)
+	public := strings.Repeat("p", 64<<10)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := rewriteUpstreamIdentity(payload, public); err != errIdentityRewriteOverflow {
+			b.Fatalf("expected growth rejection, got %v", err)
+		}
+	}
+}
+
 func BenchmarkRewriteSSELine(b *testing.B) {
 	line := []byte(`data: {"id":"chatcmpl-9f2b","object":"chat.completion.chunk","model":"deepseek-v3-250101","choices":[{"index":0,"delta":{"content":"hello"}}]}` + "\n")
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = rewriteSSELine(line, "acme-pro")
+		_, _ = rewriteSSELine(line, "acme-pro")
 	}
 }
 

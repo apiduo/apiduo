@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +17,7 @@ import (
 	hostcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/trace"
 	"github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
@@ -78,7 +78,7 @@ type imageUsageSummary struct {
 // 上游的 model / system_fingerprint / service_tier 进入回包就是身份泄漏。
 func decodeImageResponse(raw []byte) (*imageResponse, error) {
 	var envelope map[string]any
-	if err := json.Unmarshal(raw, &envelope); err != nil || envelope == nil {
+	if err := hostcommon.Unmarshal(raw, &envelope); err != nil || envelope == nil {
 		return nil, errors.New("upstream image response is not a JSON object")
 	}
 
@@ -363,7 +363,7 @@ func encodeImageResponse(response *imageResponse, usage *dto.Usage) ([]byte, err
 	}
 	envelope["data"] = items
 	envelope["usage"] = imageUsageEnvelope(envelope["usage"], usage)
-	return json.Marshal(envelope)
+	return hostcommon.Marshal(envelope)
 }
 
 // imageUsageEnvelope 返回 OpenAI Images 形状的 usage。上游自己给了 token 就
@@ -565,7 +565,7 @@ func wrapChatCompletion(response *imageResponse, model string) ([]byte, error) {
 		"finish_reason": "stop",
 	}}
 	carryOverResponseExtras(envelope, response, false)
-	return json.Marshal(envelope)
+	return hostcommon.Marshal(envelope)
 }
 
 // wrapChatCompletionStream 把同一份 Markdown 包成 SSE 帧序列。
@@ -597,7 +597,7 @@ func wrapChatCompletionStream(response *imageResponse, model string) ([]byte, er
 
 	var buf bytes.Buffer
 	for _, chunk := range []map[string]any{first, last} {
-		data, err := json.Marshal(chunk)
+		data, err := hostcommon.Marshal(chunk)
 		if err != nil {
 			return nil, err
 		}
@@ -715,7 +715,7 @@ func finishImageChatResponse(
 	// （chat 要有 choices/message/content），不是替上游判定业务成败。
 	// 空数组会包成 content: []，字段仍在，客户端按入口自行处理。
 
-	isStream := stream || (info != nil && info.IsStream)
+	isStream := imageDownstreamSSE(c, relayconstant.RelayModeChatCompletions, stream)
 	var output []byte
 	if isStream {
 		output, err = wrapChatCompletionStream(decoded, model)
@@ -724,13 +724,6 @@ func finishImageChatResponse(
 	}
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeInvalidRequest, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
-	}
-	// Only a whole-JSON reply passes through the hardening buffer; an SSE body
-	// is streamed line by line and is not subject to its size ceiling.
-	if !isStream {
-		if apiErr := checkImageResponseSize(c, info, len(output)); apiErr != nil {
-			return nil, apiErr
-		}
 	}
 	if isStream {
 		// 不能用 writeImageJSON：它会写 application/json，SSE 客户端会按
@@ -745,6 +738,9 @@ func finishImageChatResponse(
 		// 响应体；不显式挂一次，抽屉里每条流式 chat 出图都是空 body。
 		trace.CaptureResponseBody(c, output)
 	} else {
+		if apiErr := checkImageResponseSize(c, info, len(output)); apiErr != nil {
+			return nil, apiErr
+		}
 		// 与其它入口共用同一个出口：不复制上游响应头（Server / X-Goog-* /
 		// Set-Cookie 都是身份），并统一挂 trace。
 		writeImageJSON(c, output)
@@ -792,12 +788,8 @@ var consumeHardeningOverflow = helper.ConsumeRemapHardeningOverflow
 // checkImageResponseSize rejects a rendered image reply that remap_hardening
 // would refuse to buffer, before anything is written or settled.
 //
-// The hardening writer only notices the overflow in Finalize, which runs after
-// the handler settled billing: the caller would be charged for a 502 with no
-// image. Checking the exact downstream byte count here returns a non-retryable
-// local error instead, taking the normal refund and error envelope path.
-// Channels without the hardening rewrite are not buffered by this writer and
-// keep their existing ceiling on the upstream raw body only.
+// Reject before copying a large image into the writer. Unmapped replies
+// retain only the upstream body limit.
 func checkImageResponseSize(c *gin.Context, info *common.RelayInfo, size int) *types.NewAPIError {
 	if size <= imageRewriteLimit || !helper.RemapResponseRewrite(c, info) {
 		return nil
@@ -819,10 +811,7 @@ func newImageResponseTooLargeError(reason error) *types.NewAPIError {
 }
 
 // rejectHardeningOverflow runs right after a response body has been written.
-// A downstream response rewriter (reply plugins) can enlarge the body past
-// what the pre-write check saw; the hardening writer then drops it and would
-// report 502 only in Finalize, after the handler settled billing. Consuming the
-// overflow here turns that into a normal refundable error instead.
+// A reply plugin can enlarge the body after the pre-write size check.
 func rejectHardeningOverflow(c *gin.Context) *types.NewAPIError {
 	if !consumeHardeningOverflow(c) {
 		return nil
@@ -869,7 +858,7 @@ func decodeGeminiImageResponse(raw []byte, fallbackCreated int64) (*imageRespons
 			} `json:"candidatesTokensDetails"`
 		} `json:"usageMetadata"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
+	if err := hostcommon.Unmarshal(raw, &envelope); err != nil {
 		return nil, fmt.Errorf("upstream image response is not JSON: %w", err)
 	}
 	if envelope.PromptFeedback != nil && strings.TrimSpace(envelope.PromptFeedback.BlockReason) != "" {
@@ -964,7 +953,7 @@ func wrapGeminiResponse(response *imageResponse, model string) ([]byte, error) {
 			usageMetadata["thoughtsTokenCount"] = usage.ThoughtsTokens
 		}
 	}
-	return json.Marshal(map[string]any{
+	return hostcommon.Marshal(map[string]any{
 		"candidates": []any{map[string]any{
 			"content":      map[string]any{"role": "model", "parts": parts},
 			"finishReason": "STOP",
@@ -1004,7 +993,7 @@ func wrapResponsesResponse(response *imageResponse, model string) ([]byte, error
 		return nil, err
 	}
 	now := time.Now()
-	return json.Marshal(map[string]any{
+	return hostcommon.Marshal(map[string]any{
 		"id":         fmt.Sprintf("resp_apiduo_%d", now.UnixNano()),
 		"object":     "response",
 		"created_at": now.Unix(),
@@ -1069,22 +1058,13 @@ func finishImageGeminiResponse(c *gin.Context, resp *http.Response, info *common
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
-	// alt=sse is streamed line by line and never buffered by the hardening
-	// writer; the plain JSON body and the JSON array (stream without alt=sse)
-	// are whole bodies and must fit the buffer.
+	// JSON 对象与数组都要整包缓冲，只有真正的 SSE 才能跳过预检。
 	if !geminiStreamWantsSSE(c) {
 		if apiErr := checkImageResponseSize(c, info, geminiDownstreamResponseSize(c, len(out))); apiErr != nil {
 			return nil, apiErr
 		}
 	}
-	// 上游始终走非流式：图片是完整产物，分片 base64 对客户端没有价值。
-	// 客户端若请求 :streamGenerateContent，就把完整响应包成一帧 SSE——
-	// Google SDK 的流式解析只认 data: 行，一帧完整 GenerateContentResponse 可读。
-	if geminiStreamRequest(c) {
-		writeGeminiStreamResponse(c, out)
-	} else {
-		writeImageJSON(c, out)
-	}
+	writeGeminiStreamResponse(c, out)
 	if apiErr := rejectHardeningOverflow(c); apiErr != nil {
 		return nil, apiErr
 	}
@@ -1104,16 +1084,17 @@ func markImageRequest(info *common.RelayInfo, count int) {
 }
 
 func geminiStreamRequest(c *gin.Context) bool {
-	return c != nil && c.Request != nil && strings.Contains(c.Request.URL.Path, ":streamGenerateContent")
+	return c != nil && c.Request != nil && strings.HasSuffix(c.Request.URL.Path, ":streamGenerateContent")
 }
 
-// writeGeminiStreamResponse 按 alt 选载体。官方约定是：带 ?alt=sse 回 SSE，
-// 不带回 JSON 数组流。Google SDK 默认带 alt=sse，但 curl 与自研客户端不一定，
-// 一刀切回 SSE 会让后者按 JSON 数组解析失败。
-// 两种载体都只有一帧：上游是非流式的，这里不伪造渐进输出。
+// generateContent 总是返回对象，streamGenerateContent 按 alt 返回一帧 SSE 或 JSON 数组。
 func writeGeminiStreamResponse(c *gin.Context, body []byte) {
 	if geminiStreamWantsSSE(c) {
 		writeGeminiSSE(c, body)
+		return
+	}
+	if !geminiStreamRequest(c) {
+		writeImageJSON(c, body)
 		return
 	}
 	payload := make([]byte, 0, len(body)+2)
@@ -1121,20 +1102,15 @@ func writeGeminiStreamResponse(c *gin.Context, body []byte) {
 	payload = append(payload, body...)
 	payload = append(payload, ']')
 
-	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	c.Writer.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-	c.Writer.WriteHeader(http.StatusOK)
-	_, _ = c.Writer.Write(payload)
-	trace.CaptureResponseBody(c, payload)
+	writeImageJSON(c, payload)
 }
 
 func geminiStreamWantsSSE(c *gin.Context) bool {
-	return strings.EqualFold(strings.TrimSpace(c.Query("alt")), "sse")
+	return imageDownstreamSSE(c, relayconstant.RelayModeGemini, false)
 }
 
 // geminiDownstreamResponseSize returns the exact downstream byte count for a
-// rendered body: the SSE frame when alt=sse, the JSON array for a stream
-// without alt=sse, and the bare object otherwise.
+// rendered body: a bare generateContent object or a stream framed as SSE or an array.
 func geminiDownstreamResponseSize(c *gin.Context, bodyLen int) int {
 	if geminiStreamWantsSSE(c) {
 		return len("data: ") + bodyLen + 2
@@ -1161,8 +1137,7 @@ func writeGeminiSSE(c *gin.Context, body []byte) {
 	trace.CaptureResponseBody(c, payload)
 }
 
-// finishImageResponsesResponse 是 responses 入口的回包。流式暂不支持：
-// 图片是一次性产出的，硬拼 SSE 事件只会给客户端半份数据，不如明确拒绝。
+// finishImageResponsesResponse 按入口请求返回 Responses JSON 或完整的 SSE 事件序列。
 func finishImageResponsesResponse(c *gin.Context, resp *http.Response, info *common.RelayInfo, a *Adaptor) (any, *types.NewAPIError) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, imageLargeResponseMaxBytes+1))
 	_ = resp.Body.Close()
@@ -1193,7 +1168,7 @@ func finishImageResponsesResponse(c *gin.Context, resp *http.Response, info *com
 	if apiErr := runImageEnhanceForEntry(c, info, decoded, a.imageTargetSize, a.imageWantURL); apiErr != nil {
 		return nil, apiErr
 	}
-	if a.imageStream {
+	if imageDownstreamSSE(c, relayconstant.RelayModeResponses, a.imageStream) {
 		markdown, markdownErr := chatImageMarkdown(decoded)
 		if markdownErr != nil {
 			return nil, types.NewOpenAIError(markdownErr, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
@@ -1281,7 +1256,7 @@ func writeResponsesStreamResults(c *gin.Context, results []relayconvert.Response
 				http.StatusInternalServerError,
 			)
 		}
-		data, err := json.Marshal(event.Payload)
+		data, err := hostcommon.Marshal(event.Payload)
 		if err != nil {
 			return types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 		}
@@ -1299,6 +1274,12 @@ func writeResponsesStreamResults(c *gin.Context, results []relayconvert.Response
 // writeImageJSON 是图片回包的唯一出口。它不复制上游响应头：Server /
 // X-Goog-* / Set-Cookie 都是上游身份，而回包本身已经是按入口重建的。
 func writeImageJSON(c *gin.Context, body []byte) {
+	// 重试可能沿用上一次 doRequest 设置的 SSE 头，必须在 WriteHeader 前恢复 JSON 载体。
+	if c.GetBool("event_stream_headers_set") {
+		for _, key := range []string{"Cache-Control", "Connection", "Transfer-Encoding", "X-Accel-Buffering"} {
+			c.Writer.Header().Del(key)
+		}
+	}
 	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	c.Writer.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	c.Writer.WriteHeader(http.StatusOK)

@@ -108,15 +108,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	// is excluded because its frames bypass the writer.
 	if relayFormat != types.RelayFormatOpenAIRealtime {
 		hardening := helper.NewRemapHardeningWriter(c.Writer, func() (string, bool) {
-			if !helper.RemapResponseRewrite(c, relayInfo) {
-				return "", false
-			}
-			return relayInfo.OriginModelName, true
+			return relayInfo.GetOriginModelName(), helper.RemapResponseRewrite(c, relayInfo)
 		})
 		c.Writer = hardening
 		defer hardening.Finalize()
 	}
-	/* APIDUO:remap-hardening:END */
 	// Registered first so that it runs last: the request plugins' report
 	// hooks receive the request once the client has the whole response and
 	// the request has settled.
@@ -130,7 +126,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			upstreamURLs := common.UpstreamAddresses(c)
-			/* APIDUO:remap-hardening:BEGIN */
 			// The catalog message carries its own request id, so order is free.
 			// Gemini image channels opt in unconditionally: their errors are
 			// rendered as the Gemini envelope, whose message must not carry the
@@ -307,6 +302,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// The request plugins' reply checks read the answer this attempt
 		// writes; without a reply instance nothing changes.
 		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
+		/* APIDUO:remap-hardening:BEGIN */
+		finishReply = helper.GuardRemapSettlement(c, relayInfo, finishReply)
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -318,6 +315,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayHandler(c, relayInfo)
 		}
 		finishReply()
+		newAPIError = helper.PreflightRemapHardening(c, relayInfo, newAPIError)
+		/* APIDUO:remap-hardening:END */
 
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)

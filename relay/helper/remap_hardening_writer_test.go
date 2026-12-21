@@ -1,19 +1,27 @@
 package helper
 
 import (
-	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func decodeObject(t *testing.T, payload []byte) map[string]any {
 	t.Helper()
 	var obj map[string]any
-	if err := json.Unmarshal(payload, &obj); err != nil {
+	if err := common.Unmarshal(payload, &obj); err != nil {
 		t.Fatalf("decode rewritten payload: %v", err)
 	}
 	return obj
@@ -132,7 +140,9 @@ func TestRewriteSSELinesKeepsEnvelope(t *testing.T) {
 	src := "event: message_start\n" +
 		`data: {"type":"message_start","message":{"model":"deepseek-v3"}}` + "\n\n" +
 		"data: [DONE]\n\n"
-	out := string(rewriteSSELines([]byte(src), "acme-pro"))
+	rewritten, err := rewriteSSELines([]byte(src), "acme-pro")
+	require.NoError(t, err)
+	out := string(rewritten)
 
 	for _, want := range []string{"event: message_start\n", `"model":"acme-pro"`, "data: [DONE]\n\n"} {
 		if !strings.Contains(out, want) {
@@ -338,7 +348,7 @@ func TestRewriteUpstreamIdentityClearsBillingUsage(t *testing.T) {
 		t.Fatalf("billing_usage not nulled: %s", out)
 	}
 	var probe map[string]any
-	if err := json.Unmarshal(out, &probe); err != nil {
+	if err := common.Unmarshal(out, &probe); err != nil {
 		t.Fatalf("rewritten payload is not valid JSON: %v", err)
 	}
 	if tokens := probe["usage"].(map[string]any)["input_tokens"]; tokens != float64(1) {
@@ -379,7 +389,7 @@ func TestRewriteUpstreamIdentityClearsUsageProvenance(t *testing.T) {
 		t.Fatalf("token count damaged: %s", text)
 	}
 	var probe map[string]any
-	if err := json.Unmarshal(out, &probe); err != nil {
+	if err := common.Unmarshal(out, &probe); err != nil {
 		t.Fatalf("not valid JSON: %v", err)
 	}
 	usage := probe["usage"].(map[string]any)
@@ -404,7 +414,7 @@ func TestRewriteUpstreamIdentityIgnoresNestedModelKeys(t *testing.T) {
 		t.Fatal("expected a rewrite")
 	}
 	var probe map[string]any
-	if err := json.Unmarshal(out, &probe); err != nil {
+	if err := common.Unmarshal(out, &probe); err != nil {
 		t.Fatalf("rewritten payload is not valid JSON: %v", err)
 	}
 	if got := probe["modelVersion"]; got != "acme-pro" {
@@ -531,7 +541,7 @@ func TestRewriteUpstreamIdentityClearsProvenanceInNestedUsage(t *testing.T) {
 				t.Fatalf("rewrite: changed=%v err=%v", changed, err)
 			}
 			var probe map[string]any
-			if err := json.Unmarshal(out, &probe); err != nil {
+			if err := common.Unmarshal(out, &probe); err != nil {
 				t.Fatalf("not valid JSON: %v", err)
 			}
 			container := probe
@@ -563,7 +573,7 @@ func TestRewriteUpstreamIdentityKeepsLiteralDottedKeys(t *testing.T) {
 		}
 	}
 	var probe map[string]any
-	if err := json.Unmarshal(out, &probe); err != nil {
+	if err := common.Unmarshal(out, &probe); err != nil {
 		t.Fatalf("not valid JSON: %v", err)
 	}
 	if probe["model"] != "acme-pro" {
@@ -603,7 +613,7 @@ func TestRewriteUpstreamIdentityEscapesPublicNameAsJSON(t *testing.T) {
 		t.Fatalf("rewrite: changed=%v err=%v", changed, err)
 	}
 	var probe map[string]any
-	if err := json.Unmarshal(out, &probe); err != nil {
+	if err := common.Unmarshal(out, &probe); err != nil {
 		t.Fatalf("not valid JSON: %v (%q)", err, out)
 	}
 	if probe["model"] != public {
@@ -729,5 +739,152 @@ func TestSendHeaderDropsUpstreamIdentityHeaders(t *testing.T) {
 	}
 	if got := headers.Get("X-Accel-Buffering"); got != "no" {
 		t.Fatalf("stream buffering hint lost: %q", got)
+	}
+}
+
+func TestIdentityRewriteGrowthBudget(t *testing.T) {
+	const slots = 16
+	payload := []byte("{" + strings.Repeat(`"model":"x",`, slots-1) + `"model":"x"}`)
+	public := strings.Repeat("p", maxIdentityGrowthBytes/slots+1)
+	out, changed, err := rewriteUpstreamIdentity(payload, public)
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Len(t, out, len(payload)+maxIdentityGrowthBytes)
+	assert.Equal(t, slots, strings.Count(string(out), public))
+
+	for _, name := range []string{public + "p", strings.Repeat("\n", 64<<10)} {
+		out, changed, err = rewriteUpstreamIdentity(payload, name)
+		require.ErrorIs(t, err, errIdentityRewriteOverflow)
+		assert.False(t, changed)
+		assert.Nil(t, out)
+		frame, err := rewriteSSELine([]byte("data: "+string(payload)+"\n"), name)
+		require.ErrorIs(t, err, errIdentityRewriteOverflow)
+		assert.Nil(t, frame)
+	}
+}
+
+func TestRemapHardeningPreflightAfterReply(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		public string
+		fields int
+		reject bool
+	}{
+		{"success", "public", 1, false},
+		{"edit overflow", "public", 65, true},
+		{"growth overflow", strings.Repeat("p", 64<<10), 17, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{RemapHardening: true})
+			writer := NewRemapHardeningWriter(c.Writer, func() (string, bool) { return tc.public, true })
+			c.Writer = &responseWrappingWriter{ResponseWriter: writer}
+			billing := &priceTestReservation{}
+			info := &relaycommon.RelayInfo{Billing: billing, ChannelMeta: &relaycommon.ChannelMeta{
+				IsModelMapped: true, ChannelOtherSettings: dto.ChannelOtherSettings{RemapHardening: true},
+			}}
+			finishes := 0
+			finishReply := GuardRemapSettlement(c, info, func() {
+				finishes++
+				c.Writer.Header().Set("Content-Type", "application/json")
+				_, err := io.WriteString(c.Writer, "{"+strings.Repeat(`"model":"internal",`, tc.fields)+`"id":"old"}`)
+				require.NoError(t, err)
+			})
+			err := service.SettleBilling(c, info, 0)
+			finishReply()
+			apiErr := PreflightRemapHardening(c, info, nil)
+			assert.Same(t, billing, info.Billing)
+			assert.Equal(t, 1, finishes)
+			assert.Empty(t, rec.Body.String())
+			if tc.reject {
+				require.ErrorIs(t, err, errIdentityRewriteOverflow)
+				require.NotNil(t, apiErr)
+				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+				assert.Equal(t, types.ErrorCodeResponseTooLarge, apiErr.GetErrorCode())
+				assert.True(t, types.IsSkipRetryError(apiErr))
+				assert.Equal(t, "local", service.RelayErrorSource(apiErr))
+				require.Nil(t, PreflightRemapHardening(c, info, nil))
+				c.JSON(apiErr.StatusCode, gin.H{"error": gin.H{"code": apiErr.GetErrorCode()}})
+				writer.Finalize()
+				assert.Equal(t, http.StatusBadGateway, rec.Code)
+				assert.JSONEq(t, `{"error":{"code":"upstream_response_too_large"}}`, rec.Body.String())
+				return
+			}
+			require.NoError(t, err)
+			require.Nil(t, apiErr)
+			writer.Finalize()
+			writer.Finalize()
+			assert.Equal(t, `{"model":"public","id":"old"}`, rec.Body.String())
+		})
+	}
+}
+
+func TestRemapHardeningStreamFailureSurvivesIgnoredWrites(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	writer := NewRemapHardeningWriter(c.Writer, func() (string, bool) { return strings.Repeat("p", 64<<10), true })
+	c.Writer = writer
+	SetEventStreamHeaders(c)
+	info := &relaycommon.RelayInfo{StreamStatus: relaycommon.NewStreamStatus()}
+	info.StreamStatus.MarkCompleted()
+	const prefix = ": ping\n\nevent: response.completed\n"
+	_, err := c.Writer.WriteString(prefix + "data: {" + strings.Repeat(`"model":"internal",`, 17) + `"id":"bad"}`)
+	require.NoError(t, err)
+	_, err = c.Writer.WriteString("\n\ndata: [DONE]\n\n")
+	require.ErrorIs(t, err, errIdentityRewriteOverflow)
+	Done(c)
+	assert.Equal(t, prefix, rec.Body.String())
+	apiErr := PreflightRemapHardening(c, info, nil)
+	require.NotNil(t, apiErr)
+	assert.True(t, info.StreamStatus.ResponseFailed())
+	assert.Equal(t, string(types.ErrorCodeResponseTooLarge), info.StreamStatus.OutcomeSnapshot().ErrorCode)
+	assert.Equal(t, "local", service.RelayErrorSource(apiErr))
+	require.NoError(t, StringData(c, `{"error":{"code":"upstream_response_too_large"}}`))
+	writer.Finalize()
+	assert.Equal(t, prefix+"\ndata: "+`{"error":{"code":"upstream_response_too_large"}}`+"\n\n", rec.Body.String())
+}
+
+func TestRemapHardeningAttemptWithoutSettlement(t *testing.T) {
+	payload := "{" + strings.Repeat(`"model":"private",`, 65) + `"id":"old"}`
+	for _, tc := range []struct {
+		name       string
+		active     bool
+		handlerErr *types.NewAPIError
+	}{
+		{"buffered plugin reply", true, nil},
+		{"transparent writer", false, nil},
+		{"handler already failed", true, types.NewErrorWithStatusCode(io.ErrUnexpectedEOF, types.ErrorCodeBadResponse, http.StatusBadGateway)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			writer := NewRemapHardeningWriter(c.Writer, func() (string, bool) { return "public", tc.active })
+			c.Writer = &responseWrappingWriter{ResponseWriter: writer}
+			info := &relaycommon.RelayInfo{}
+			finishReply := GuardRemapSettlement(c, info, func() {
+				_, err := c.Writer.WriteString(payload)
+				require.NoError(t, err)
+			})
+			finishReply()
+			apiErr := PreflightRemapHardening(c, info, tc.handlerErr)
+			switch {
+			case tc.handlerErr != nil:
+				require.Same(t, tc.handlerErr, apiErr)
+				writer.Finalize()
+				assert.Equal(t, http.StatusBadGateway, rec.Code)
+				assert.NotContains(t, rec.Body.String(), "private")
+			case !tc.active:
+				require.Nil(t, apiErr)
+				assert.Equal(t, payload, rec.Body.String())
+			default:
+				require.NotNil(t, apiErr)
+				assert.Equal(t, types.ErrorCodeResponseTooLarge, apiErr.GetErrorCode())
+				assert.False(t, c.Writer.Written())
+				assert.Zero(t, c.Writer.Size())
+			}
+		})
 	}
 }

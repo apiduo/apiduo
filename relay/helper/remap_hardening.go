@@ -1,7 +1,8 @@
 package helper
 
 import (
-	"encoding/json"
+	"net/http"
+	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -41,6 +42,91 @@ func RemapResponseRewrite(c *gin.Context, info *relaycommon.RelayInfo) bool {
 		return false
 	}
 	return info.ChannelMeta.ChannelOtherSettings.RemapHardening
+}
+
+// Handlers settle before they return to Relay. Finish any buffered plugin
+// output once, before the session becomes non-refundable.
+type remapSettlement struct {
+	relaycommon.BillingSettler
+	info        *relaycommon.RelayInfo
+	writer      *RemapHardeningWriter
+	finishReply func()
+}
+
+// SettlementCommitted forwards the underlying settlement state so callers can
+// tell a guard failure (still refundable) from a funding source that was
+// already charged before a token-quota adjustment failed.
+func (s *remapSettlement) SettlementCommitted() bool {
+	reporter, ok := s.BillingSettler.(interface{ SettlementCommitted() bool })
+	return ok && reporter.SettlementCommitted()
+}
+
+func (s *remapSettlement) Settle(quota int) error {
+	if RemapResponseRewrite(nil, s.info) {
+		s.finishReply()
+		if err := s.writer.prepare(); err != nil {
+			if s.writer.sse {
+				markRemapStreamFailure(s.info)
+			}
+			return err
+		}
+	}
+	return s.BillingSettler.Settle(quota)
+}
+
+// GuardRemapSettlement scopes the check to one attempt. ChannelMeta is still
+// from the previous attempt here, so use the selected channel's context flag.
+func GuardRemapSettlement(c *gin.Context, info *relaycommon.RelayInfo, finishReply func()) func() {
+	if info.Billing == nil || !RemapHardeningEnabled(c, nil) {
+		return finishReply
+	}
+	w := remapHardeningWriter(c)
+	if w == nil {
+		return finishReply
+	}
+	guard := &remapSettlement{BillingSettler: info.Billing, info: info, writer: w, finishReply: sync.OnceFunc(finishReply)}
+	info.Billing = guard
+	return func() {
+		info.Billing = guard.BillingSettler
+		guard.finishReply()
+	}
+}
+
+func markRemapStreamFailure(info *relaycommon.RelayInfo) {
+	if info.StreamStatus == nil {
+		info.StreamStatus = relaycommon.NewStreamStatus()
+	}
+	info.StreamStatus.MarkFailed(string(types.ErrorCodeResponseTooLarge), string(types.ErrorTypeNewAPIError), http.StatusBadGateway)
+}
+
+// PreflightRemapHardening consumes failures even when a renderer ignored Write
+// or the handler logged a settlement error and returned success.
+func PreflightRemapHardening(c *gin.Context, info *relaycommon.RelayInfo, handlerErr *types.NewAPIError) *types.NewAPIError {
+	w := remapHardeningWriter(c)
+	if w == nil {
+		return handlerErr
+	}
+	// An early handler error can leave the request keep-alive running across retries.
+	if keepAlive := keepAliveWriter(c); keepAlive != nil {
+		keepAlive.mutex.Lock()
+		defer keepAlive.mutex.Unlock()
+	}
+	if !w.active || handlerErr != nil && !w.sse {
+		return handlerErr
+	}
+	err := w.prepare()
+	if err == nil {
+		return handlerErr
+	}
+	w.resetForError()
+	if w.sse {
+		markRemapStreamFailure(info)
+		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+	}
+	if handlerErr != nil {
+		return handlerErr
+	}
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeResponseTooLarge, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 }
 
 // RemapModelIdentity returns the executed model name and the name the client
@@ -84,7 +170,7 @@ func RetryAfterHint(err *types.NewAPIError) string {
 	var metadata struct {
 		RetryAfter string `json:"retry_after"`
 	}
-	if json.Unmarshal(err.Metadata, &metadata) != nil {
+	if common.Unmarshal(err.Metadata, &metadata) != nil {
 		return ""
 	}
 	return metadata.RetryAfter

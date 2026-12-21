@@ -31,6 +31,18 @@ import (
  * 原有链路一个字节都不变。
  */
 
+// 图片协议按实际写出的载体决定能否发心跳，入口 DTO 的 IsStream 也可能指 JSON 数组。
+func imageDownstreamSSE(c *gin.Context, mode int, stream bool) bool {
+	switch mode {
+	case relayconstant.RelayModeGemini:
+		return geminiStreamRequest(c) && strings.EqualFold(strings.TrimSpace(c.Query("alt")), "sse")
+	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeResponses:
+		return stream
+	default:
+		return false
+	}
+}
+
 // prepareImageProtocol 返回 (plan, 是否接管, error)。
 func (a *Adaptor) prepareImageProtocol(
 	c *gin.Context,
@@ -106,14 +118,6 @@ func (a *Adaptor) prepareImageProtocol(
 		if !ok {
 			return nil, true, errors.New("gemini image protocol requires a generateContent request")
 		}
-		// :streamGenerateContent without alt=sse is answered as a JSON array
-		// (application/json). An SSE keep-alive ping would switch headers to
-		// text/event-stream and put the hardening writer into SSE mode, where
-		// the newline-less array stays in its carry buffer and never reaches
-		// the client.
-		if geminiStreamRequest(c) && !geminiStreamWantsSSE(c) {
-			info.DisablePing = true
-		}
 		canonical, err = canonicalFromGemini(request, info.UpstreamModelName)
 
 	default:
@@ -122,6 +126,10 @@ func (a *Adaptor) prepareImageProtocol(
 	}
 	if err != nil {
 		return nil, true, err
+	}
+	// 图片解码器只读完整 JSON，images / edits 不能要求上游返回流。
+	if request, ok := info.Request.(*dto.ImageRequest); ok && request.IsStream(c.Request) {
+		canonical.drop("stream")
 	}
 	// 编排声明了对外上限与基座上限时，尺寸走同一条推导：入站按 MaxOutput 放行，
 	// 发基座前截到 BaseMaxSize，倍率 = 步骤 target ÷ 基座实际产物（不配置）。
@@ -153,6 +161,9 @@ func (a *Adaptor) prepareImageProtocol(
 	}
 
 	a.imageProtocolHandled = true
+	if !imageDownstreamSSE(c, info.RelayMode, a.imageStream) {
+		info.DisablePing = true
+	}
 	// 回包里的 model 必须是客户端认识的那个名字。canonical.model() 在 chat
 	// 入口读到的是 model_mapping 改写后的值（request.Model 已被替换），直接
 	// 回显就把上游身份漏出去了；OriginModelName 是 mapping 之前的原名。
@@ -359,10 +370,15 @@ func (a *Adaptor) doImageProtocolRequest(
 
 	// 脚本可能把 multipart 换成 JSON（或反过来）。发完立刻还原：
 	// 重试会用同一个 gin.Context 再走一遍 DoRequest。
-	originalContentType := c.Request.Header.Get("Content-Type")
+	originalHeader, originalStream := c.Request.Header, info.IsStream
+	defer func() {
+		c.Request.Header, info.IsStream = originalHeader, originalStream
+	}()
+	c.Request.Header = originalHeader.Clone()
 	c.Request.Header.Set("Content-Type", plan.ContentType)
+	c.Request.Header.Set("Accept", "application/json")
+	info.IsStream = imageDownstreamSSE(c, info.RelayMode, a.imageStream)
 	resp, requestErr := channel.DoApiRequest(a, c, info, bytes.NewReader(plan.Body))
-	c.Request.Header.Set("Content-Type", originalContentType)
 	return resp, true, requestErr
 }
 

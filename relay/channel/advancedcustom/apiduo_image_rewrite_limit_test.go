@@ -9,12 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	hostcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func hardenedImageInfo(remapped, hardening bool) *common.RelayInfo {
@@ -378,6 +382,7 @@ func TestGeminiDownstreamResponseSizeMatchesWrittenBytes(t *testing.T) {
 	}
 
 	for _, path := range []string{
+		"/v1beta/models/banana:generateContent?alt=sse",
 		"/v1beta/models/banana:streamGenerateContent",
 		"/v1beta/models/banana:streamGenerateContent?alt=sse",
 	} {
@@ -401,7 +406,8 @@ func TestPrepareImageProtocolDisablesPingForGeminiJSONArray(t *testing.T) {
 	}{
 		{path: "/v1beta/models/banana:streamGenerateContent", wantDisablePing: true},
 		{path: "/v1beta/models/banana:streamGenerateContent?alt=sse", wantDisablePing: false},
-		{path: "/v1beta/models/banana:generateContent", wantDisablePing: false},
+		{path: "/v1beta/models/banana:generateContent", wantDisablePing: true},
+		{path: "/v1beta/models/banana:generateContent?alt=sse", wantDisablePing: true},
 	} {
 		gin.SetMode(gin.TestMode)
 		recorder := httptest.NewRecorder()
@@ -427,5 +433,107 @@ func TestPrepareImageProtocolDisablesPingForGeminiJSONArray(t *testing.T) {
 		if info.DisablePing != tc.wantDisablePing {
 			t.Fatalf("%s: DisablePing = %v, want %v", tc.path, info.DisablePing, tc.wantDisablePing)
 		}
+	}
+}
+
+func TestImageProtocolDownstreamCarriers(t *testing.T) {
+	const response = `{"created":1,"data":[{"b64_json":"aGVsbG8="}]}`
+	const gemini = "/v1beta/models/banana:"
+	stream := true
+	chat := &dto.GeneralOpenAIRequest{Model: "banana", Stream: &stream, Messages: []dto.Message{{Role: "user", Content: "draw"}}}
+	responses := &dto.OpenAIResponsesRequest{Model: "banana", Stream: &stream, Input: []byte(`"draw"`)}
+	image := &dto.ImageRequest{Model: "banana", Prompt: "draw", Stream: &stream}
+	for _, tc := range []struct {
+		name    string
+		path    string
+		mode    int
+		request dto.Request
+		sse     bool
+		prefix  string
+	}{
+		{"gemini object", gemini + "generateContent?alt=sse", relayconstant.RelayModeGemini, geminiImageConfigRequest("1:1", "1K"), false, "{"},
+		{"gemini array", gemini + "streamGenerateContent", relayconstant.RelayModeGemini, geminiImageConfigRequest("1:1", "1K"), false, "["},
+		{"gemini sse", gemini + "streamGenerateContent?alt=sse", relayconstant.RelayModeGemini, geminiImageConfigRequest("1:1", "1K"), true, "data: "},
+		{"generations", "/v1/images/generations", relayconstant.RelayModeImagesGenerations, image, false, "{"},
+		{"edits", "/v1/images/edits", relayconstant.RelayModeImagesEdits, image, false, "{"},
+		{"chat sse", "/v1/chat/completions", relayconstant.RelayModeChatCompletions, chat, true, "data: "},
+		{"responses sse", "/v1/responses", relayconstant.RelayModeResponses, responses, true, "event: response.created"},
+		{"chat object despite IsStream", "/v1/chat/completions", relayconstant.RelayModeChatCompletions, &dto.GeneralOpenAIRequest{Model: "banana", Messages: chat.Messages}, false, "{"},
+		{"responses object despite IsStream", "/v1/responses", relayconstant.RelayModeResponses, &dto.OpenAIResponsesRequest{Input: responses.Input}, false, "{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previousLimit := imageRewriteLimit
+			t.Cleanup(func() { imageRewriteLimit = previousLimit })
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "application/json", r.Header.Get("Accept"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.NotContains(t, string(body), `"stream"`)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, response)
+			}))
+			defer upstream.Close()
+			c, rec := imageGinContext(tc.path)
+			defer hostcommon.CleanupBodyStorage(c)
+			body := bytes.NewBufferString(`{"model":"banana","prompt":"draw","stream":true}`)
+			contentType := "application/json"
+			if tc.mode == relayconstant.RelayModeImagesEdits {
+				body, contentType = apiduoTestMultipartBody(t,
+					[][2]string{{"model", "banana"}, {"prompt", "draw"}, {"stream", "true"}},
+					[]apiduoTestPart{{field: "image", filename: "a.png", contentType: "image/png", data: apiduoTestPNG}})
+			}
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, body)
+			c.Request.Header.Set("Content-Type", contentType)
+			c.Request.Header.Set("Accept", "text/event-stream")
+			info := hardenedImageInfo(true, true)
+			info.RelayMode, info.Request, info.IsStream = tc.mode, tc.request, true
+			info.ChannelId = 0 // No artifact storage for the loopback channel.
+			info.ChannelBaseUrl = upstream.URL
+			info.RequestURLPath = tc.path
+			info.ChannelOtherSettings.AdvancedCustom = &dto.AdvancedCustomConfig{}
+			writer := helper.NewRemapHardeningWriter(c.Writer, func() (string, bool) { return info.OriginModelName, true })
+			c.Writer = writer
+			a := &Adaptor{}
+			resp, handled, err := a.doImageProtocolRequest(c, info)
+			require.NoError(t, err)
+			require.True(t, handled)
+			assert.Equal(t, !tc.sse, info.DisablePing)
+			assert.True(t, info.IsStream)
+			assert.Equal(t, "text/event-stream", c.Request.Header.Get("Accept"))
+			assert.Equal(t, contentType, c.Request.Header.Get("Content-Type"))
+
+			imageRewriteLimit = 1
+			if !tc.sse {
+				assert.Empty(t, c.Writer.Header().Get("Content-Type"))
+				// Simulate headers left by an earlier streaming attempt.
+				helper.SetEventStreamHeaders(c)
+				usage, apiErr, handled := a.doImageProtocolResponse(c, &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response))}, info)
+				require.True(t, handled)
+				require.NotNil(t, apiErr)
+				assert.Equal(t, types.ErrorCodeResponseTooLarge, apiErr.GetErrorCode())
+				assert.Nil(t, usage)
+				assert.False(t, c.Writer.Written())
+				imageRewriteLimit = previousLimit
+			}
+			usage, apiErr, handled := a.doImageProtocolResponse(c, resp.(*http.Response), info)
+			require.True(t, handled)
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			writer.Finalize()
+			header := rec.Result().Header
+			assert.True(t, strings.HasPrefix(rec.Body.String(), tc.prefix), "got %s", rec.Body.String())
+			if tc.sse {
+				assert.Contains(t, header.Get("Content-Type"), "text/event-stream")
+				assert.Contains(t, rec.Body.String(), "data: ")
+				return
+			}
+			assert.Equal(t, "application/json; charset=utf-8", header.Get("Content-Type"))
+			for _, name := range []string{"Cache-Control", "Connection", "Transfer-Encoding", "X-Accel-Buffering"} {
+				assert.Empty(t, header.Get(name), name)
+			}
+			var decoded any
+			require.NoError(t, hostcommon.Unmarshal(rec.Body.Bytes(), &decoded))
+			assert.Contains(t, rec.Body.String(), "aGVsbG8=")
+		})
 	}
 }

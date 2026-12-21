@@ -64,6 +64,29 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 // SettleBilling 执行计费结算。如果 RelayInfo 上有 BillingSession 则通过 session 结算，
 // 否则回退到旧的 PostConsumeQuota 路径（兼容按次计费等场景）。
 func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) error {
+	_, err := settleBillingWithCommit(ctx, relayInfo, actualQuota)
+	return err
+}
+
+// settlementCommittedReporter 由 BillingSession（以及包在它外面的 remap
+// hardening settlement guard）实现，用来区分「资金来源已经提交、仅令牌额度
+// 调整失败」和「资金来源未提交、会被退款」两种结算错误。
+type settlementCommittedReporter interface {
+	SettlementCommitted() bool
+}
+
+func billingSettlementCommitted(relayInfo *relaycommon.RelayInfo) bool {
+	if relayInfo == nil || relayInfo.Billing == nil {
+		return false
+	}
+	reporter, ok := relayInfo.Billing.(settlementCommittedReporter)
+	return ok && reporter.SettlementCommitted()
+}
+
+// settleBillingWithCommit 与 SettleBilling 一致，但额外返回资金来源是否已经
+// 提交。未提交的失败请求随后会被退款，调用方不应再写用量统计和消费日志；
+// 资金来源已提交（令牌额度调整失败）的请求仍然要记账。
+func settleBillingWithCommit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) (bool, error) {
 	if relayInfo.Billing != nil {
 		preConsumed := relayInfo.Billing.GetPreConsumedQuota()
 		delta := actualQuota - preConsumed
@@ -87,7 +110,7 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 		}
 
 		if err := relayInfo.Billing.Settle(actualQuota); err != nil {
-			return err
+			return billingSettlementCommitted(relayInfo), err
 		}
 
 		// 发送额度通知（订阅计费使用订阅剩余额度）
@@ -98,14 +121,18 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 				checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
 			}
 		}
-		return nil
+		return true, nil
 	}
 
 	// 回退：无 BillingSession 时使用旧路径
 	quotaDelta := actualQuota - relayInfo.FinalPreConsumedQuota
-	if quotaDelta != 0 {
-		return PostConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+	if quotaDelta == 0 {
+		return true, nil
 	}
-	return nil
+	result, err := postConsumeQuotaWithResult(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+	if err != nil {
+		return result.FundingApplied, err
+	}
+	return true, nil
 }
 /* APIDUO:legacy-unmarked:END */

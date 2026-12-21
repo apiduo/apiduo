@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 
@@ -41,7 +42,8 @@ type RemapHardeningWriter struct {
 	headerSent bool
 	carry      []byte
 	body       bytes.Buffer
-	overflow   bool
+	prepared   bool
+	failure    error
 
 	// gatewayHeaderKeys are the headers the distributor and middlewares set
 	// before the upstream was contacted. Anything else on the writer once the
@@ -184,23 +186,24 @@ func (w *RemapHardeningWriter) Write(b []byte) (int, error) {
 	if !w.active {
 		return w.ResponseWriter.Write(b)
 	}
-	// SSE comments carry no identity, and a keep-alive ping exists precisely to
-	// reach the client before the first token. Once the response is known to be
-	// a stream the normal path already passes comments through unchanged.
-	if !w.sse && isSSEComment(b) {
-		w.sse = true
-		w.sendHeader()
-		return w.ResponseWriter.Write(b)
+	if w.failure != nil {
+		if w.sse {
+			return 0, w.failure
+		}
+		return len(b), nil
 	}
-	if w.sse || w.contentTypeIsSSE() {
+	// A ping can precede the headers and share a write with a data line.
+	if w.sse || w.contentTypeIsSSE() || isSSEComment(b) {
 		w.sse = true
 		w.sendHeader()
 		return w.writeStream(b)
 	}
-	if w.body.Len()+len(b) > MaxBufferedRemapBody {
-		w.overflow = true
+	if len(b) > MaxBufferedRemapBody-w.body.Len() {
+		w.failure = errIdentityRewriteOverflow
+		w.body = bytes.Buffer{}
 		return len(b), nil
 	}
+	w.prepared = false
 	return w.body.Write(b)
 }
 
@@ -261,34 +264,35 @@ func (w *RemapHardeningWriter) Size() int {
 	return w.body.Len()
 }
 
-// Finalize writes the buffered body. It must run after every other deferred
-// hook, so that an error rendered on the way out is rewritten too.
+// Preflight and Finalize must use the same bytes. SSE lines have already been
+// checked on write, including any failure a renderer ignored.
+func (w *RemapHardeningWriter) prepare() error {
+	if w.failure != nil || w.body.Len() == 0 || w.prepared || !w.active || w.sse {
+		return w.failure
+	}
+	body, _, err := rewriteUpstreamIdentity(w.body.Bytes(), w.public)
+	if err != nil {
+		w.failure = err
+		w.body = bytes.Buffer{}
+		return err
+	}
+	w.body = *bytes.NewBuffer(body)
+	w.prepared = true
+	return nil
+}
+
+// Finalize also handles direct callers and error envelopes without preflight.
 func (w *RemapHardeningWriter) Finalize() {
 	w.decide()
-	if !w.active || w.sse {
+	if !w.active || w.sse || w.headerSent {
 		return
 	}
-	if w.overflow {
+	if err := w.prepare(); err != nil {
 		w.rejectOversized()
 		return
 	}
-	raw := w.body.Bytes()
-	// Never keep a multi-megabyte backing array alive in the pooled gin context
-	// after the response has been written.
+	body := w.body.Bytes()
 	w.body = bytes.Buffer{}
-	body := raw
-	if len(raw) > 0 {
-		rewritten, changed, err := rewriteUpstreamIdentity(raw, w.public)
-		if err != nil {
-			// Fail closed: forwarding bytes the writer could not rewrite is the
-			// leak it exists to stop.
-			w.rejectOversized()
-			return
-		}
-		if changed {
-			body = rewritten
-		}
-	}
 	w.sendHeader()
 	if len(body) > 0 {
 		_, _ = w.ResponseWriter.Write(body)
@@ -304,38 +308,46 @@ func (w *RemapHardeningWriter) rejectOversized() {
 	))
 }
 
-// ConsumeRemapHardeningOverflow reports whether the hardening writer on this
-// response refused bytes, and resets it so the caller's error envelope can be
-// written through the same writer.
-//
-// The handler settles billing before Finalize runs, so a body that grows past
-// the buffer after the caller's own size check (for example a reply plugin
-// rewriting the response) would otherwise turn into a 502 after settlement.
-// Handlers call this right after writing their body and return a normal local
-// error when it reports true. The writer chain is walked because reply plugins
-// wrap this writer.
+// ConsumeRemapHardeningOverflow lets image handlers reject an enlarged reply
+// before returning usage. The attempt boundary handles streaming failures.
 func ConsumeRemapHardeningOverflow(c *gin.Context) bool {
-	if c == nil {
+	w := remapHardeningWriter(c)
+	if w == nil || w.sse || w.prepare() == nil {
 		return false
+	}
+	w.resetForError()
+	return true
+}
+
+func (w *RemapHardeningWriter) resetForError() {
+	w.body = bytes.Buffer{}
+	w.prepared = false
+	w.carry = nil
+	if w.sse && w.ResponseWriter.Size() > 0 {
+		// A separate event: line may already name the failed data as response.completed.
+		w.carry = []byte{'\n'}
+	}
+	w.failure = nil
+	w.Header().Del("Content-Length")
+	w.Header().Del("Content-Encoding")
+}
+
+func remapHardeningWriter(c *gin.Context) *RemapHardeningWriter {
+	if c == nil {
+		return nil
 	}
 	var writer http.ResponseWriter = c.Writer
 	for writer != nil {
 		if hardening, ok := writer.(*RemapHardeningWriter); ok {
-			hardening.decide()
-			if !hardening.active || !hardening.overflow {
-				return false
-			}
-			hardening.body = bytes.Buffer{}
-			hardening.overflow = false
-			return true
+			return hardening
 		}
 		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
-			return false
+			return nil
 		}
 		writer = unwrapper.Unwrap()
 	}
-	return false
+	return nil
 }
 
 // writeStream rewrites the events that are complete and keeps the tail, so a
@@ -356,55 +368,57 @@ func (w *RemapHardeningWriter) flushStreamLines() error {
 	head := w.carry[:last+1]
 	tail := append([]byte(nil), w.carry[last+1:]...)
 	w.carry = tail
-	out := rewriteSSELines(head, w.public)
+	out, err := rewriteSSELines(head, w.public)
+	if err != nil {
+		// Suppress subsequent events (including [DONE]) until the controller
+		// consumes the failure and writes the protocol's error envelope.
+		w.failure = err
+		w.carry = nil
+		return err
+	}
 	if len(out) == 0 {
 		return nil
 	}
-	_, err := w.ResponseWriter.Write(out)
+	_, err = w.ResponseWriter.Write(out)
 	return err
 }
 
-func rewriteSSELines(src []byte, public string) []byte {
+func rewriteSSELines(src []byte, public string) ([]byte, error) {
 	var out bytes.Buffer
 	out.Grow(len(src))
-	for len(src) > 0 {
-		lineEnd := bytes.IndexByte(src, '\n')
-		var line []byte
-		if lineEnd < 0 {
-			line, src = src, nil
-		} else {
-			line, src = src[:lineEnd+1], src[lineEnd+1:]
+	for line := range bytes.Lines(src) {
+		rewritten, err := rewriteSSELine(line, public)
+		if err != nil {
+			return nil, err
 		}
-		out.Write(rewriteSSELine(line, public))
+		out.Write(rewritten)
 	}
-	return out.Bytes()
+	return out.Bytes(), nil
 }
 
-func rewriteSSELine(line []byte, public string) []byte {
+func rewriteSSELine(line []byte, public string) ([]byte, error) {
 	trimmed := bytes.TrimRight(line, "\r\n")
 	trailer := line[len(trimmed):]
 	payload, ok := bytes.CutPrefix(trimmed, []byte("data:"))
 	if !ok {
-		return line
+		return line, nil
 	}
 	payload = bytes.TrimSpace(payload)
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
-		return line
+		return line, nil
 	}
 	rewritten, changed, err := rewriteUpstreamIdentity(payload, public)
 	if err != nil {
-		// A line carrying more identity slots than the edit budget is dropped
-		// rather than forwarded unrewritten: forwarding would leak the model.
-		return nil
+		return nil, err
 	}
 	if !changed {
-		return line
+		return line, nil
 	}
 	out := make([]byte, 0, len(rewritten)+8+len(trailer))
 	out = append(out, "data: "...)
 	out = append(out, rewritten...)
 	out = append(out, trailer...)
-	return out
+	return out, nil
 }
 
 // Identity slots are addressed by JSON path, not by key name. The protocols
@@ -465,9 +479,13 @@ type identityEdit struct {
 // than the input limit allows. Exceeding the cap fails closed.
 const maxIdentityEdits = 64
 
+// Allow 16 KiB of growth per slot even at 64 edits, but bound the total
+// amplification of a long public alias in one JSON body or SSE data line.
+const maxIdentityGrowthBytes = 1 << 20
+
 // errIdentityRewriteOverflow reports that rewriting would amplify the body past
 // the buffer the hardening writer is willing to produce.
-var errIdentityRewriteOverflow = errors.New("identity rewrite exceeds the edit budget")
+var errIdentityRewriteOverflow = errors.New("identity rewrite exceeds the response budget")
 
 type identityScanner struct {
 	src      []byte
@@ -511,10 +529,14 @@ func rewriteUpstreamIdentity(payload []byte, public string) ([]byte, bool, error
 	if !ok || len(scanner.edits) == 0 || skipJSONSpace(payload, end) != len(payload) {
 		return payload, false, nil
 	}
-	size := len(payload)
+	var growth int64
 	for _, edit := range scanner.edits {
-		size += len(edit.with) - (edit.end - edit.start)
+		growth += int64(len(edit.with)) - int64(edit.end-edit.start)
 	}
+	if growth > maxIdentityGrowthBytes || growth > int64(math.MaxInt-len(payload)) {
+		return nil, false, errIdentityRewriteOverflow
+	}
+	size := len(payload) + int(growth)
 	out := make([]byte, 0, size)
 	last := 0
 	for _, edit := range scanner.edits {

@@ -40,10 +40,10 @@ output=$(bash "$PREFLIGHT" 2>&1)
 rc=$?
 # preflight 用 ANSI 颜色包住 OK/WARN/FAIL；不去色直接按 "WARN " 匹配会漏掉
 # 真实输出（WARN 与空格之间隔着 ESC[0m）。先统一去色再解析。
-plain=$(printf '%s\n' "$output" | sed -E 's/\x1b\[[0-9;]*m//g')
+plain=$(printf '%s\n' "$output" | sed -E $'s/\033\\[[0-9;]*m//g')
 summary=$(printf '%s\n' "$plain" | tail -1)
 fails=$(printf '%s\n' "$plain" | grep -E '^  .*FAIL ' || true)
-risks=$(printf '%s\n' "$plain" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox)' || true)
+risks=$(printf '%s\n' "$plain" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|读取应用日志失败|无法统计入口 HTTP 指标|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox)' || true)
 
 alert=""
 if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then

@@ -96,6 +96,15 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return tokenErr
 }
 
+// SettlementCommitted reports whether the funding source has already been
+// charged, even if a later token-quota adjustment failed. A false result means
+// the pre-consumption is still refundable and must not be accounted as usage.
+func (s *BillingSession) SettlementCommitted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fundingSettled || s.settled
+}
+
 // Refund 退还所有预扣费，幂等安全，异步执行。
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()

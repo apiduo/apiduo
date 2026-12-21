@@ -513,8 +513,10 @@ case "$ch_241" in
 esac
 
 echo "== 13. 风险日志（近 24h：任务提交、Coding Plan、易支付回调）=="
-risk_lines="$(docker logs --since 24h "$APP" 2>&1 | grep -E 'task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed' || true)"
-if [ -z "$risk_lines" ]; then
+# awk 无匹配也返回 0，pipefail 仍能捕获 docker logs 失败。
+if ! risk_lines="$(docker logs --since 24h "$APP" 2>&1 | awk '/task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed/')"; then
+    note "读取应用日志失败（$APP 近 24h 风险日志无法判定）"
+elif [ -z "$risk_lines" ]; then
     pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan / no leader / epay_subscription_notify_failed 日志"
 else
     risk_total="$(printf '%s\n' "$risk_lines" | wc -l | tr -d ' ')"
@@ -529,8 +531,8 @@ echo "== 14. 业务指标（近 10 分钟）=="
 
 # 14.1 入口 5xx 与 P95 延迟：读 nginx 访问日志（apiduo.cn + tokenplan.apiduo.cn）。
 # rt= 由 vhost 的 apiduo_cn_perf / apiduo_tp_perf 日志格式写在 combined 末尾。
-# P95 只统计控制台/API 路径（排除 /v1/ 转发与 /static/）：/v1/ 的耗时由上游
-# 模型与流式输出决定，纳入后会把上游抖动误报成网关变慢。
+# 5xx 统计所有入口。P95 排除 /v1/、/v1beta/、/pg/ 的上游耗时，
+# 以及 /static/ 和超过 50000 字节的响应，避免把下载耗时算进控制台延迟。
 http_metrics="$(python3 - <<'PY' 2>/dev/null
 import datetime, math, re
 
@@ -539,10 +541,12 @@ now = datetime.datetime.now(tz)
 window = 600
 total = s5 = 0
 lat = []
+unreadable = []
 for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log"):
     try:
         handle = open(path, errors="ignore")
     except OSError:
+        unreadable.append(path)
         continue
     with handle:
         for line in handle:
@@ -562,22 +566,30 @@ for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log
                 s5 += 1
                 continue
             target = m.group(3).split("?", 1)[0]
-            # /v1/ 耗时由上游模型与流式输出决定；/static/ 是静态大文件；
-            # 响应 >50KB 的请求（日志导出、trace 详情）rt 受客户端带宽主导。
-            if target.startswith("/v1/") or target.startswith("/static/") or size > 50000:
+            if target.startswith(("/v1/", "/v1beta/", "/pg/", "/static/")) or size > 50000:
                 continue
             rt = re.search(r' rt=([0-9.]+)\s*$', line)
             if rt:
                 lat.append(float(rt.group(1)) * 1000)
+if not total:
+    print("ERR unreadable" if len(unreadable) == 2 else "ERR no_samples")
+    raise SystemExit
 lat.sort()
 p95 = f"{lat[max(0, math.ceil(0.95 * len(lat)) - 1)]:.0f}" if lat else "-"
-print(f"{total} {s5} {p95} {len(lat)}")
+print(total, s5, p95, len(lat), *unreadable)
 PY
-)"
-if ! [[ "$http_metrics" =~ ^[0-9]+[[:space:]][0-9]+[[:space:]]([0-9.]+|-)[[:space:]][0-9]+$ ]]; then
-    note "无法统计入口 HTTP 指标（nginx 访问日志不可读或格式不符）"
+)" || http_metrics=""
+if [ "$http_metrics" = "ERR unreadable" ]; then
+    note "无法统计入口 HTTP 指标（两份 nginx 访问日志均不可读）"
+elif [ "$http_metrics" = "ERR no_samples" ]; then
+    note "无法统计入口 HTTP 指标（近 10 分钟无匹配的 nginx 访问日志）"
+elif ! [[ "$http_metrics" =~ ^[1-9][0-9]*[[:space:]][0-9]+[[:space:]]([0-9]+|-)[[:space:]][0-9]+([[:space:]]/[^[:space:]]+)?$ ]]; then
+    note "无法统计入口 HTTP 指标（nginx 访问日志采集失败或格式不符）"
 else
-    read -r req_total req_5xx p95_ms rt_samples <<< "$http_metrics"
+    read -r req_total req_5xx p95_ms rt_samples missing_log <<< "$http_metrics"
+    if [ -n "$missing_log" ]; then
+        note "无法统计入口 HTTP 指标的全部样本（$missing_log 不可读，以下仅统计可读日志）"
+    fi
     rate=0
     [ "$req_total" -gt 0 ] && rate=$((req_5xx * 1000 / req_total))
     http_summary="近 10 分钟请求 ${req_total}，5xx ${req_5xx}（$((rate / 10)).$((rate % 10))%）"
@@ -589,7 +601,7 @@ else
         pass "入口 5xx $http_summary"
     fi
     p95_label="${p95_ms}ms"
-    [ "$p95_ms" = "-" ] && p95_label="无（日志无 rt= 字段）"
+    [ "$p95_ms" = "-" ] && p95_label="无（无符合条件的 rt= 样本）"
     if [ "$rt_samples" -lt 20 ]; then
         pass "控制台/API P95 延迟 ${p95_label}（样本 ${rt_samples}<20，暂不判定）"
     elif [ "${p95_ms%%.*}" -ge 3000 ]; then

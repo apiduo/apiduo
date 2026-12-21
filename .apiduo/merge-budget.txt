@@ -1078,3 +1078,23 @@ files	408
 blocks	1712
 added	20645
 deleted	7619
+
+# 2026-12-21 0.0.375：remap_hardening 结算前收尾、图片协议载体/心跳统一与结算统计顺序
+# 上游文件增量：
+# - relay/helper/remap_hardening.go、remap_hardening_writer.go(_test/_bench)：
+#   结构化身份改写（嵌套业务字段跳过、编辑数与输出增长预算 fail-closed）、
+#   GuardRemapSettlement/PreflightRemapHardening、SettlementCommitted 透传。
+# - controller/relay.go：接入 GuardRemapSettlement 与 PreflightRemapHardening。
+# - relay/channel/advancedcustom/apiduo_image_adaptor.go、apiduo_image_response.go、
+#   apiduo_image_rewrite_limit_test.go：下游载体统一判定 imageDownstreamSSE；
+#   非 SSE 禁心跳与 Accept；结算前响应字节校验与溢出消费。
+# - service/billing.go、billing_session.go、text_quota.go、quota.go：先结算再写用量统计
+#   与消费日志，未提交失败不记账（quota.go 新增 2 个 settlement-accounting 块）。
+# - deploy/prod/preflight.sh、alert-check.sh：§13/§14 采集失败告警与 P95 排除 /v1beta/、/pg/。
+# 本批合计（相对 0.0.374 的 1712/20645/7619）：块 +2、新增 +83、删除 +21。
+# 自有新文件 relay/apiduo_remap_hardening_test.go、service/apiduo_text_quota_settlement_test.go
+# 不计入合并面。
+files	408
+blocks	1714
+added	20728
+deleted	7640
