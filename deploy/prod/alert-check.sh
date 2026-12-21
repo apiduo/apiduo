@@ -43,6 +43,17 @@ risks=$(printf '%s\n' "$output" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统�
 
 alert=""
 if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then
+    # A freshly recreated app container reports health "starting" for the
+    # first healthcheck interval after a deploy; do not page for that window.
+    if [ -n "$fails" ] && [ "$(printf '%s\n' "$fails" | grep -vc 'apiduo-cn 状态=running|starting' || true)" -eq 0 ]; then
+        started=$(docker inspect -f '{{.State.StartedAt}}' apiduo-cn 2>/dev/null || true)
+        started_at=$(date -d "$started" +%s 2>/dev/null || echo 0)
+        if [ "$started_at" -gt 0 ] && [ $((now - started_at)) -lt 120 ]; then
+            log "STARTING grace (${now} - ${started_at}s) $summary"
+            echo "STARTING grace: $summary"
+            exit 0
+        fi
+    fi
     alert="FAIL $(printf '%s' "${fails:-$summary}" | head -c 1200)"
 elif [ -n "$risks" ]; then
     alert="WARN $(printf '%s' "$risks" | head -c 1200)"
