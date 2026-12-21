@@ -1098,3 +1098,23 @@ files	408
 blocks	1714
 added	20728
 deleted	7640
+
+# 2026-12-21 通用日志按 IP 筛选（APIDUO:log-ip-filter）
+# 后端 controller/log.go、model/log.go 增加 3 块 11 行。管理员与 self 的列表、统计、
+# 导出计数及流式读取共用 logFilterFromQuery 和 LogFilter.apply，需在这两个入口统一接入。
+# 前端 types.ts、lib/filter.ts、lib/utils.ts、common-logs-filter-bar.tsx 增加 15 块 56 行。
+# 筛选栏草稿、URL 和 API 参数在这些文件中衔接，统计与 CSV 才能沿用列表的 IP 条件。
+# lib/search-schema.ts 为自有文件（另加 1 块 3 行），与匹配实现、测试、翻译一样不计上游合并面。
+# 复审修复另计 8 块、新增 32 行、删除 8 行。后端 4 块在充值、错误、消费日志写入时规范化 IP，
+# 并让导出预检返回筛选校验提示。自有匹配逻辑兼容历史 IPv6，拒绝控制字符和超限输入，合并重复条件。
+# 前端 4 块在 main.tsx 接入自有路由解析器以保留 IP 前缀尾零，在筛选栏提交搜索时同步草稿，
+# 防止浏览器后退时恢复旧值。这些入口必须接在既有写入、导出、路由和筛选流程上。
+# 二次复核在 common-logs-filter-bar.tsx 增加 2 块、新增 10 行、删除 1 行。筛选源切换时同步
+# 草稿，后退再前进只显示已提交的值，翻页保留编辑。自有匹配逻辑补齐历史 IPv6 大小写、
+# 八组零填充展开和无冒号十六进制通配符匹配，不增加上游合并面。
+# IP 功能相对 0.0.375 合计 28 块、新增 109 行、删除 9 行，无新增上游文件。并发变更已计入上一条：
+# controller/relay.go 的新增行数减少 1，service/ 下四个文件增加 2 块、新增 84 行、删除 21 行。
+files	408
+blocks	1742
+added	20837
+deleted	7649

@@ -169,6 +169,9 @@ export function buildApiParams(config: {
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
+    /* APIDUO:log-ip-filter:BEGIN */
+    ...(searchParams.ip ? { ip: String(searchParams.ip) } : {}),
+    /* APIDUO:log-ip-filter:END */
     ...(isAdmin && searchParams.channel
       ? { channel: Number(searchParams.channel) || 0 }
       : {}),

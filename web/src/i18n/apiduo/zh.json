@@ -1,5 +1,9 @@
 {
   "translation": {
+    "The IP filter cannot exceed {{max}} bytes": "IP 筛选条件不能超过 {{max}} 字节",
+    "The IP filter accepts at most {{max}} values": "IP 筛选条件最多可填 {{max}} 个值",
+    "The IP filter cannot contain control characters": "IP 筛选条件不能包含控制字符",
+    "Exact IP, prefix, * wildcard, or comma-separated": "支持完整 IP、前缀和通配符 *，多个值用逗号分隔",
     "Contract overrides reset": "契约覆盖配置已重置",
     "Contracts are read-only for model matching rules.": "模型匹配规则的契约仅供查看。",
     "Could not load the operation contract.": "无法加载模型调用契约。",

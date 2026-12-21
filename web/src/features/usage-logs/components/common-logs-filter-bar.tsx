@@ -2,7 +2,9 @@ import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
 import { Eye, EyeOff } from 'lucide-react'
-import { useState, useCallback, useMemo } from 'react'
+// APIDUO:log-ip-filter:BEGIN
+import { useState, useCallback, useEffect, useMemo } from 'react'
+// APIDUO:log-ip-filter:END
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -73,6 +75,9 @@ function buildSearchSourceKey(values: {
   model?: unknown
   token?: unknown
   group?: unknown
+  // APIDUO:log-ip-filter:BEGIN
+  ip?: unknown
+  // APIDUO:log-ip-filter:END
   // APIDUO:log-user-filter:BEGIN
   user?: unknown
   // APIDUO:log-user-filter:END
@@ -87,6 +92,9 @@ function buildSearchSourceKey(values: {
     values.model,
     values.token,
     values.group,
+    // APIDUO:log-ip-filter:BEGIN
+    values.ip,
+    // APIDUO:log-ip-filter:END
     // APIDUO:log-user-filter:BEGIN
     values.user,
     // APIDUO:log-user-filter:END
@@ -141,6 +149,9 @@ export function CommonLogsFilterBar<TData>(
       model: searchParams.model,
       token: searchParams.token,
       group: searchParams.group,
+      // APIDUO:log-ip-filter:BEGIN
+      ip: searchParams.ip,
+      // APIDUO:log-ip-filter:END
       // APIDUO:log-user-filter:BEGIN
       user: searchParams.user || searchParams.username || searchParams.userId,
       // APIDUO:log-user-filter:END
@@ -157,6 +168,9 @@ export function CommonLogsFilterBar<TData>(
       model: searchParams.model || undefined,
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
+      // APIDUO:log-ip-filter:BEGIN
+      ip: searchParams.ip || undefined,
+      // APIDUO:log-ip-filter:END
       // APIDUO:log-user-filter:BEGIN
       user: searchParams.user || searchParams.username || searchParams.userId || undefined,
       // APIDUO:log-user-filter:END
@@ -175,6 +189,9 @@ export function CommonLogsFilterBar<TData>(
     searchParams.model,
     searchParams.token,
     searchParams.group,
+    // APIDUO:log-ip-filter:BEGIN
+    searchParams.ip,
+    // APIDUO:log-ip-filter:END
     // APIDUO:log-user-filter:BEGIN
     searchParams.user,
     searchParams.username,
@@ -185,6 +202,13 @@ export function CommonLogsFilterBar<TData>(
     searchParams.type,
   ])
   const [draft, setDraft] = useState<CommonLogDraft>(() => searchState)
+  // APIDUO:log-ip-filter:BEGIN
+  useEffect(() => {
+    setDraft((current) =>
+      current.sourceKey === searchState.sourceKey ? current : searchState
+    )
+  }, [searchState])
+  // APIDUO:log-ip-filter:END
   const activeDraft =
     draft.sourceKey === searchState.sourceKey ? draft : searchState
   const filters = activeDraft.filters
@@ -208,14 +232,20 @@ export function CommonLogsFilterBar<TData>(
   const handleApply = useCallback(
     (nextFilters: CommonLogFilters = filters) => {
       const filterParams = buildSearchParams(nextFilters, 'common')
+      // APIDUO:log-ip-filter:BEGIN
+      const search = { ...filterParams, type: [logType], page: 1 }
+      setDraft({
+        sourceKey: buildSearchSourceKey(search),
+        filters: nextFilters,
+        logType,
+      })
+      // APIDUO:log-ip-filter:END
       navigate({
         to: '/usage-logs/$section',
         params: { section: 'common' },
-        search: {
-          ...filterParams,
-          type: [logType],
-          page: 1,
-        },
+        // APIDUO:log-ip-filter:BEGIN
+        search,
+        // APIDUO:log-ip-filter:END
       })
       queryClient.invalidateQueries({ queryKey: ['logs'] })
       queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
@@ -268,6 +298,9 @@ export function CommonLogsFilterBar<TData>(
     !!filters.model ||
     !!filters.group ||
     !!filters.user ||
+    // APIDUO:log-ip-filter:BEGIN
+    !!filters.ip ||
+    // APIDUO:log-ip-filter:END
     hasTypeFilter ||
     hasExpandedFilters
   // APIDUO:log-user-filter:END
@@ -445,6 +478,20 @@ export function CommonLogsFilterBar<TData>(
     </LogsFilterField>
   ) : null
   // APIDUO:log-user-filter:END
+  // APIDUO:log-ip-filter:BEGIN
+  const ipFilter = (
+    <LogsFilterField>
+      <LogsFilterInput
+        aria-label={t('IP Address')}
+        placeholder={t('IP Address')}
+        title={t('Exact IP, prefix, * wildcard, or comma-separated')}
+        value={filters.ip || ''}
+        onChange={(e) => handleChange('ip', e.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+    </LogsFilterField>
+  )
+  // APIDUO:log-ip-filter:END
   const advancedFilters = (
     <>
       <LogsFilterField>
@@ -501,6 +548,9 @@ export function CommonLogsFilterBar<TData>(
           {/* APIDUO:log-user-filter:BEGIN */}
           {userFilter}
           {/* APIDUO:log-user-filter:END */}
+          {/* APIDUO:log-ip-filter:BEGIN */}
+          {ipFilter}
+          {/* APIDUO:log-ip-filter:END */}
         </>
       }
       advancedFilters={advancedFilters}
@@ -513,6 +563,9 @@ export function CommonLogsFilterBar<TData>(
           {/* APIDUO:log-user-filter:BEGIN */}
           {userFilter}
           {/* APIDUO:log-user-filter:END */}
+          {/* APIDUO:log-ip-filter:BEGIN */}
+          {ipFilter}
+          {/* APIDUO:log-ip-filter:END */}
           {advancedFilters}
         </>
       }
@@ -522,6 +575,9 @@ export function CommonLogsFilterBar<TData>(
           filters.model,
           filters.group,
           isAdmin ? filters.user : undefined,
+          // APIDUO:log-ip-filter:BEGIN
+          filters.ip,
+          // APIDUO:log-ip-filter:END
           hasTypeFilter,
         ].filter(Boolean).length +
         // APIDUO:log-user-filter:END

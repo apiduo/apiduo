@@ -32,6 +32,9 @@ export interface CommonFilters {
  * Common logs specific filters
  */
 export interface CommonLogFilters extends CommonFilters {
+  /* APIDUO:log-ip-filter:BEGIN */
+  ip?: string
+  /* APIDUO:log-ip-filter:END */
   model?: string
   token?: string
   group?: string
@@ -539,6 +542,9 @@ export interface TaskArtifactsResponse {
 // ============================================================================
 
 export interface GetLogsParams {
+  /* APIDUO:log-ip-filter:BEGIN */
+  ip?: string
+  /* APIDUO:log-ip-filter:END */
   p?: number
   page_size?: number
   type?: number
@@ -569,6 +575,9 @@ export interface GetLogsResponse {
 }
 
 export interface GetLogStatsParams {
+  /* APIDUO:log-ip-filter:BEGIN */
+  ip?: string
+  /* APIDUO:log-ip-filter:END */
   type?: number
   username?: string
   // APIDUO:log-user-filter:BEGIN

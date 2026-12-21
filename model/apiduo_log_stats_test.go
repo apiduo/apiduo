@@ -157,6 +157,7 @@ func TestSumLogStatsClickHouseQueryUsesFinalAndFilter(t *testing.T) {
 		EndTimestamp:   200,
 		UserKeyword:    "stat-ch-user",
 		RequestId:      "req-1",
+		Ip:             "10.0.0.1,2001:DB8:*",
 		Group:          "default",
 	}
 	var generated string
@@ -168,12 +169,16 @@ func TestSumLogStatsClickHouseQueryUsesFinalAndFilter(t *testing.T) {
 			Select("COALESCE(sum(logs.quota), 0) quota").
 			Scan(&stat)
 		generated = res.Statement.SQL.String()
+		assert.Contains(t, res.Statement.Vars, "10.0.0.1")
+		assert.Contains(t, res.Statement.Vars, "2001:db8:%")
 		return res
 	})
 
 	assert.Contains(t, generated, "FROM logs FINAL WHERE")
 	assert.Contains(t, generated, "logs.user_id IN")
 	assert.Contains(t, generated, "logs.request_id = ?")
+	assert.Contains(t, generated, "(logs.ip = ? OR LOWER(logs.ip) LIKE ?)")
+	assert.NotContains(t, generated, "ESCAPE")
 	assert.Contains(t, generated, "logs.created_at >= ?")
 	assert.Contains(t, generated, "logs.created_at <= ?")
 	assert.Contains(t, generated, "logs.`group` = ?")

@@ -1,5 +1,9 @@
 {
   "translation": {
+    "The IP filter cannot exceed {{max}} bytes": "IP フィルターは {{max}} バイト以内で入力してください",
+    "The IP filter accepts at most {{max}} values": "IP フィルターに指定できる値は {{max}} 個までです",
+    "The IP filter cannot contain control characters": "IP フィルターに制御文字は使用できません",
+    "Exact IP, prefix, * wildcard, or comma-separated": "IP アドレスの完全一致、前方一致、ワイルドカード（*）に対応。複数の値はカンマで区切ります。",
     "Contract overrides reset": "契約の上書き設定をリセットしました",
     "Contracts are read-only for model matching rules.": "モデルのマッチングルールでは契約は読み取り専用です。",
     "Could not load the operation contract.": "呼び出し契約を読み込めませんでした。",

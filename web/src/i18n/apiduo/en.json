@@ -1,5 +1,9 @@
 {
   "translation": {
+    "The IP filter cannot exceed {{max}} bytes": "The IP filter cannot exceed {{max}} bytes",
+    "The IP filter accepts at most {{max}} values": "The IP filter accepts at most {{max}} values",
+    "The IP filter cannot contain control characters": "The IP filter cannot contain control characters",
+    "Exact IP, prefix, * wildcard, or comma-separated": "Exact IP, prefix, * wildcard, or comma-separated",
     "Contract overrides reset": "Contract overrides reset",
     "Contracts are read-only for model matching rules.": "Contracts are read-only for model matching rules.",
     "Could not load the operation contract.": "Could not load the operation contract.",

@@ -1,5 +1,9 @@
 {
   "translation": {
+    "The IP filter cannot exceed {{max}} bytes": "Размер фильтра по IP не должен превышать {{max}} байт",
+    "The IP filter accepts at most {{max}} values": "В фильтре по IP можно указать не более {{max}} значений",
+    "The IP filter cannot contain control characters": "Фильтр по IP не должен содержать управляющие символы",
+    "Exact IP, prefix, * wildcard, or comma-separated": "Укажите IP-адрес целиком, его начало или шаблон со знаком *. Разделяйте значения запятыми.",
     "Contract overrides reset": "Переопределения контракта сброшены",
     "Contracts are read-only for model matching rules.": "Контракты для правил сопоставления моделей доступны только для чтения.",
     "Could not load the operation contract.": "Не удалось загрузить контракт вызова.",

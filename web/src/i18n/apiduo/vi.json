@@ -1,5 +1,9 @@
 {
   "translation": {
+    "The IP filter cannot exceed {{max}} bytes": "Bộ lọc IP không được vượt quá {{max}} byte",
+    "The IP filter accepts at most {{max}} values": "Bộ lọc IP chỉ cho phép tối đa {{max}} giá trị",
+    "The IP filter cannot contain control characters": "Bộ lọc IP không được chứa ký tự điều khiển",
+    "Exact IP, prefix, * wildcard, or comma-separated": "Nhập địa chỉ IP đầy đủ, tiền tố hoặc mẫu có ký tự đại diện *. Phân tách các giá trị bằng dấu phẩy.",
     "Contract overrides reset": "Đã đặt lại thiết lập ghi đè của hợp đồng",
     "Contracts are read-only for model matching rules.": "Bạn chỉ có thể xem hợp đồng của các quy tắc khớp tên mô hình.",
     "Could not load the operation contract.": "Không thể tải hợp đồng gọi mô hình.",

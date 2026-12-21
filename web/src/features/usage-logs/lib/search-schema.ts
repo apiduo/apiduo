@@ -55,6 +55,9 @@ export const usageLogsSearchSchema = z.object({
   token: textParam,
   channel: textParam,
   group: textParam,
+  /* APIDUO:log-ip-filter:BEGIN */
+  ip: textParam,
+  /* APIDUO:log-ip-filter:END */
   username: textParam,
   requestId: textParam,
   upstreamRequestId: textParam,

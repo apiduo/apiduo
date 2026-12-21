@@ -1,5 +1,9 @@
 {
   "translation": {
+    "The IP filter cannot exceed {{max}} bytes": "Le filtre IP ne peut pas dépasser {{max}} octets",
+    "The IP filter accepts at most {{max}} values": "Le filtre IP accepte au maximum {{max}} valeurs",
+    "The IP filter cannot contain control characters": "Le filtre IP ne peut pas contenir de caractères de contrôle",
+    "Exact IP, prefix, * wildcard, or comma-separated": "Adresse IP exacte, préfixe ou joker *. Séparez les valeurs par des virgules.",
     "Contract overrides reset": "Personnalisations du contrat réinitialisées",
     "Contracts are read-only for model matching rules.": "Les contrats des règles de correspondance de modèles sont en lecture seule.",
     "Could not load the operation contract.": "Impossible de charger le contrat d’appel.",

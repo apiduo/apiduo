@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -29,9 +30,9 @@ func TestLogStatsFilterContract(t *testing.T) {
 	require.NoError(t, db.Create(&alice).Error)
 	require.NoError(t, db.Create(&bob).Error)
 	for _, row := range []model.Log{
-		{UserId: alice.Id, Username: alice.Username, CreatedAt: now, Type: model.LogTypeConsume, ModelName: "m-a", Quota: 30, PromptTokens: 10, CompletionTokens: 5, RequestId: "contract-a-now"},
-		{UserId: bob.Id, Username: bob.Username, CreatedAt: now, Type: model.LogTypeConsume, ModelName: "m-b", Quota: 70, PromptTokens: 20, CompletionTokens: 10, RequestId: "contract-b-now"},
-		{UserId: alice.Id, Username: alice.Username, CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "m-a", Quota: 5, PromptTokens: 4, CompletionTokens: 1, RequestId: "contract-a-old"},
+		{UserId: alice.Id, Username: alice.Username, CreatedAt: now, Type: model.LogTypeConsume, ModelName: "m-a", Quota: 30, PromptTokens: 10, CompletionTokens: 5, RequestId: "contract-a-now", Ip: "10.0.0.1"},
+		{UserId: bob.Id, Username: bob.Username, CreatedAt: now, Type: model.LogTypeConsume, ModelName: "m-b", Quota: 70, PromptTokens: 20, CompletionTokens: 10, RequestId: "contract-b-now", Ip: "2001:db8::1"},
+		{UserId: alice.Id, Username: alice.Username, CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "m-a", Quota: 5, PromptTokens: 4, CompletionTokens: 1, RequestId: "contract-a-old", Ip: "10.0.0.10"},
 		{UserId: alice.Id, Username: alice.Username, CreatedAt: now, Type: model.LogTypeError, ModelName: "m-a", Quota: 999, RequestId: "contract-a-error"},
 	} {
 		require.NoError(t, db.Create(&row).Error)
@@ -74,4 +75,53 @@ func TestLogStatsFilterContract(t *testing.T) {
 
 	selfWithUser := stat(GetLogsSelfStat, alice.Id, common.RoleCommonUser, window+"&user=contract-bob")
 	assert.Equal(t, self, selfWithUser, "非管理员传 user 参数不能越过本人范围")
+
+	setting := operation_setting.GetLogSetting()
+	previousExport := setting.UserExportEnabled
+	setting.UserExportEnabled = true
+	t.Cleanup(func() { setting.UserExportEnabled = previousExport })
+	ipQuery := window + "&ip=10.0.0.1,2001:DB8:*"
+	for _, tc := range []struct {
+		name                string
+		list, stats, export gin.HandlerFunc
+		id, role            int
+		query               string
+		requestIDs          []any
+		wantStats           map[string]any
+	}{
+		{
+			"admin", GetAllLogs, GetLogsStat, ExportAllLogs, 99, common.RoleAdminUser,
+			ipQuery, []any{"contract-a-now", "contract-b-now"},
+			map[string]any{"quota": float64(100), "rpm": float64(2), "tpm": float64(45)},
+		},
+		{
+			"self", GetUserLogs, GetLogsSelfStat, ExportUserLogs, alice.Id, common.RoleCommonUser,
+			ipQuery + "&user=contract-bob&user_id=9422&username=contract-bob&channel=9", []any{"contract-a-now"},
+			map[string]any{"quota": float64(30), "rpm": float64(1), "tpm": float64(15)},
+		},
+	} {
+		t.Run("ip/"+tc.name, func(t *testing.T) {
+			page := callLogHandler(t, tc.list, tc.id, tc.role, tc.query)[0]
+			require.Equal(t, true, page["success"], "%v", page)
+			data := page["data"].(map[string]any)
+			assert.EqualValues(t, len(tc.requestIDs), data["total"])
+			var ids []any
+			for _, item := range data["items"].([]any) {
+				ids = append(ids, item.(map[string]any)["request_id"])
+			}
+			assert.ElementsMatch(t, tc.requestIDs, ids)
+			assert.Equal(t, tc.wantStats, stat(tc.stats, tc.id, tc.role, tc.query))
+
+			lines := callLogHandler(t, tc.export, tc.id, tc.role, tc.query)
+			require.Equal(t, true, lines[len(lines)-1]["success"], "%v", lines)
+			assert.ElementsMatch(t, tc.requestIDs, exportedRequestIds(lines))
+
+			for _, handler := range []gin.HandlerFunc{tc.list, tc.stats, tc.export} {
+				rejected := callLogHandler(t, handler, tc.id, tc.role, window+"&ip=10.0.0.1,*%00ab")
+				require.Len(t, rejected, 1)
+				assert.Equal(t, false, rejected[0]["success"])
+				assert.Equal(t, "The IP filter cannot contain control characters", rejected[0]["message_key"])
+			}
+		})
+	}
 }

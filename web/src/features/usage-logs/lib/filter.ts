@@ -35,6 +35,9 @@ export function buildSearchParams(
         ...(commonFilters.model && { model: commonFilters.model }),
         ...(commonFilters.token && { token: commonFilters.token }),
         ...(commonFilters.group && { group: commonFilters.group }),
+        /* APIDUO:log-ip-filter:BEGIN */
+        ...(commonFilters.ip && { ip: commonFilters.ip }),
+        /* APIDUO:log-ip-filter:END */
         // APIDUO:log-user-filter:BEGIN
         ...(commonFilters.user && { user: commonFilters.user }),
         // APIDUO:log-user-filter:END

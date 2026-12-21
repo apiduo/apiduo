@@ -34,6 +34,9 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		Group:             c.Query("group"),
 		RequestId:         c.Query("request_id"),
 		UpstreamRequestId: c.Query("upstream_request_id"),
+		// APIDUO:log-ip-filter:BEGIN
+		Ip: c.Query("ip"),
+		// APIDUO:log-ip-filter:END
 	}
 	if admin {
 		filter.Username = c.Query("username")
@@ -190,6 +193,12 @@ func exportLogs(c *gin.Context, all bool) {
 	}
 	total, err := model.CountLogsForExport(c.Request.Context(), filter, countUser)
 	if err != nil {
+		// APIDUO:log-ip-filter:BEGIN
+		if message, ok := err.(*common.Message); ok && filter.Ip != "" {
+			common.ApiError(c, message)
+			return
+		}
+		// APIDUO:log-ip-filter:END
 		common.SysError(common.LogText("failed to count logs for export: %s", err.Error()))
 		common.ApiErrorT(c, "Failed to export logs")
 		return

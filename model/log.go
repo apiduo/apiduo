@@ -305,8 +305,10 @@ func RecordTopupLog(userId int, content *common.Message, callerIp string, paymen
 		CreatedAt: common.GetTimestamp(),
 		Type:      LogTypeTopup,
 		Content:   other.setContent([]*common.Message{content}),
-		Ip:        callerIp,
 		Other:     other.JSONString(),
+		// APIDUO:log-ip-filter:BEGIN
+		Ip: normalizeLogIP(callerIp),
+		// APIDUO:log-ip-filter:END
 	}
 	err := createLog(log)
 	if err != nil {
@@ -346,7 +348,9 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		Group:            group,
 		Ip: func() string {
 			if needRecordIp {
-				return c.ClientIP()
+				// APIDUO:log-ip-filter:BEGIN
+				return normalizeLogIP(c.ClientIP())
+				// APIDUO:log-ip-filter:END
 			}
 			return ""
 		}(),
@@ -417,7 +421,9 @@ func buildConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) 
 		Group:    params.Group,
 		Ip: func() string {
 			if needRecordIp {
-				return c.ClientIP()
+				// APIDUO:log-ip-filter:BEGIN
+				return normalizeLogIP(c.ClientIP())
+				// APIDUO:log-ip-filter:END
 			}
 			return ""
 		}(),
@@ -564,6 +570,9 @@ type LogFilter struct {
 	Group             string
 	RequestId         string
 	UpstreamRequestId string
+	// APIDUO:log-ip-filter:BEGIN
+	Ip string
+	// APIDUO:log-ip-filter:END
 	// APIDUO:log-user-filter:BEGIN
 	// UserId 与 UserKeyword 只在管理员查询时从查询串解析（logFilterFromQuery 的
 	// admin 分支）。UserKeyword 复用用户管理页的搜索语义（username / email /
@@ -584,6 +593,11 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err
 	}
+	// APIDUO:log-ip-filter:BEGIN
+	if tx, err = applyLogIPFilter(tx, f.Ip); err != nil {
+		return nil, err
+	}
+	// APIDUO:log-ip-filter:END
 	if f.TokenName != "" {
 		tx = tx.Where("logs.token_name = ?", f.TokenName)
 	}

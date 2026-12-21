@@ -12,6 +12,9 @@ import { applyFaviconToDom } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { createAppQueryClient } from '@/lib/query-client'
+/* APIDUO:log-ip-filter:BEGIN */
+import { parseAppSearch } from '@/lib/route-search-parser'
+/* APIDUO:log-ip-filter:END */
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 
 import { DirectionProvider } from './context/direction-provider'
@@ -48,6 +51,9 @@ if (window.location.pathname.startsWith('/pricing')) {
 // Create a new router instance
 const router = createRouter({
   routeTree,
+  /* APIDUO:log-ip-filter:BEGIN */
+  parseSearch: parseAppSearch,
+  /* APIDUO:log-ip-filter:END */
   context: { queryClient },
   defaultPreload: 'intent',
   defaultPreloadStaleTime: 0,
