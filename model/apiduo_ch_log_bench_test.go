@@ -5,7 +5,6 @@ package model
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -183,9 +182,10 @@ func TestClickHouseLogWriteBench(t *testing.T) {
 	duration := time.Duration(seconds) * time.Second
 
 	ctx := t.Context()
+	name := fmt.Sprintf("chbench_%d", time.Now().UnixNano())
+	targetDSN := isolatedClickHouseLogTestDSN(t, rawDSN, name)
 	admin, err := newClickHouseLogInserter(rawDSN)
 	require.NoError(t, err)
-	name := fmt.Sprintf("chbench_%d", time.Now().UnixNano())
 	require.NoError(t, admin.conn.Exec(ctx, "CREATE DATABASE "+name))
 	t.Cleanup(func() {
 		dropCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -193,10 +193,6 @@ func TestClickHouseLogWriteBench(t *testing.T) {
 		_ = admin.conn.Exec(dropCtx, "DROP DATABASE IF EXISTS "+name)
 		_ = admin.Close()
 	})
-	target, err := url.Parse(rawDSN)
-	require.NoError(t, err)
-	target.Path = "/" + name
-	targetDSN := target.String()
 
 	// 日志库 GORM 连接（与生产 chooseDB 相同的驱动）。
 	previousLogDB, previousType := LOG_DB, common.LogDatabaseType()
@@ -205,8 +201,7 @@ func TestClickHouseLogWriteBench(t *testing.T) {
 		common.SetLogDatabaseType(previousType)
 		initCol()
 	})
-	require.NoError(t, os.Setenv("LOG_SQL_DSN", targetDSN))
-	t.Cleanup(func() { _ = os.Unsetenv("LOG_SQL_DSN") })
+	t.Setenv("LOG_SQL_DSN", targetDSN)
 	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "360")
 	logDB, typ, err := chooseDB("LOG_SQL_DSN", true)
 	require.NoError(t, err)
@@ -214,6 +209,7 @@ func TestClickHouseLogWriteBench(t *testing.T) {
 	sqlDB, err := logDB.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	requireClickHouseLogTestDatabase(t, logDB, name)
 	common.SetLogDatabaseType(typ)
 	initCol()
 	LOG_DB = logDB

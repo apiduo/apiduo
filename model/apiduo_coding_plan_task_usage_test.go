@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"runtime"
 	"sync"
@@ -185,24 +184,22 @@ func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
 			truncateTables(t)
 			prev, prevType, prevPath := LOG_DB, common.LogDatabaseType(), common.SQLitePath
 			t.Cleanup(func() { LOG_DB, common.SQLitePath = prev, prevPath; common.SetLogDatabaseType(prevType); initCol() })
-			var dsn string
+			var dsn, name string
 			if dialect == "clickhouse" {
 				dsn = os.Getenv("TEST_CLICKHOUSE_DSN")
 				if dsn == "" {
 					t.Skip("TEST_CLICKHOUSE_DSN is not configured")
 				}
+				name = fmt.Sprintf("coding_task_logs_%d", time.Now().UnixNano())
+				targetDSN := isolatedClickHouseLogTestDSN(t, dsn, name)
 				admin, err := newClickHouseLogInserter(dsn)
 				require.NoError(t, err)
-				name := fmt.Sprintf("coding_task_logs_%d", time.Now().UnixNano())
 				require.NoError(t, admin.conn.Exec(t.Context(), "CREATE DATABASE "+name))
 				t.Cleanup(func() {
 					assert.NoError(t, admin.conn.Exec(context.Background(), "DROP DATABASE "+name))
 					_ = admin.Close()
 				})
-				target, err := url.Parse(dsn)
-				require.NoError(t, err)
-				target.Path = "/" + name
-				dsn = target.String()
+				dsn = targetDSN
 			} else {
 				dsn, common.SQLitePath = createCodingMigrationDSN(t, dialect)
 			}
@@ -216,6 +213,8 @@ func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
 			initCol()
 			LOG_DB = logDB
 			if dialect == "clickhouse" {
+				require.Equal(t, common.DatabaseTypeClickHouse, typ)
+				requireClickHouseLogTestDatabase(t, logDB, name)
 				for range 2 {
 					require.NoError(t, migrateClickHouseLogDB())
 				}

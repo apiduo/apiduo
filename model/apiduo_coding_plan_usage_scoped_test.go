@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -67,19 +66,16 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				if dsn == "" {
 					t.Skip("TEST_CLICKHOUSE_DSN is not configured")
 				}
+				name := fmt.Sprintf("coding_usage_%d", time.Now().UnixNano())
+				targetDSN := isolatedClickHouseLogTestDSN(t, dsn, name)
 				admin, err := newClickHouseLogInserter(dsn)
 				require.NoError(t, err)
-				name := fmt.Sprintf("coding_usage_%d", time.Now().UnixNano())
 				require.NoError(t, admin.conn.Exec(ctx, "CREATE DATABASE "+name))
 				t.Cleanup(func() {
 					assert.NoError(t, admin.conn.Exec(context.Background(), "DROP DATABASE "+name))
 					_ = admin.Close()
 				})
-				target, err := url.Parse(dsn)
-				require.NoError(t, err)
-				target.Path = "/" + name
-				dsn = target.String()
-				t.Setenv("LOG_SQL_DSN", dsn)
+				t.Setenv("LOG_SQL_DSN", targetDSN)
 				db, kind, err := chooseDB("LOG_SQL_DSN", true)
 				require.NoError(t, err)
 				require.Equal(t, common.DatabaseTypeClickHouse, kind)
@@ -89,6 +85,7 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = sqlDB.Close() })
+				requireClickHouseLogTestDatabase(t, db, name)
 				// 普通视图可读但不可补列，必须同时报告 ALTER 失败和实际缺列。
 				require.NoError(t, db.Exec("CREATE VIEW logs AS SELECT 1 AS id").Error)
 				err = migrateClickHouseLogDB()
@@ -100,8 +97,12 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				// 模拟 use_time_ms 在末尾补列的历史 MergeTree，验证升级不会按位置错写。
 				var oldDDL strings.Builder
 				for line := range strings.SplitSeq(clickHouseLogCreateTableSQL(0), "\n") {
-					if strings.HasPrefix(strings.TrimSpace(line), "coding_") || strings.Contains(line, "use_time_ms") {
+					trimmed := strings.TrimSpace(line)
+					switch {
+					case strings.HasPrefix(trimmed, "coding_"), strings.HasPrefix(trimmed, "use_time_ms "):
 						continue
+					case strings.HasPrefix(trimmed, "ORDER BY "):
+						line = "ORDER BY (created_at, request_id)"
 					}
 					oldDDL.WriteString(line + "\n")
 				}
@@ -122,9 +123,12 @@ func TestCodingPlanScopedUsageDatabaseMatrix(t *testing.T) {
 				var kept int64
 				require.NoError(t, db.Raw("SELECT count(*) FROM logs FINAL WHERE request_id = 'old' AND use_time_ms = 222 AND other = 'previous' AND coding_subscription_id = 0 AND coding_event_kind = 0").Scan(&kept).Error)
 				require.EqualValues(t, 1, kept)
-				writer, err := newClickHouseLogInserter(dsn)
+				writer, err := newClickHouseLogInserter(targetDSN)
 				require.NoError(t, err)
 				defer writer.Close()
+				var current string
+				require.NoError(t, writer.conn.QueryRow(ctx, "SELECT currentDatabase()").Scan(&current))
+				require.Equal(t, name, current)
 				require.NoError(t, writer.Insert(ctx, append(rows, rows[0])))
 				var written Log
 				require.NoError(t, db.Raw("SELECT coding_event_kind, coding_origin_request_id FROM logs FINAL WHERE request_id = ?", rows[0].RequestId).Scan(&written).Error)

@@ -82,11 +82,17 @@ func TestClickHouseLogCreateTableSQL(t *testing.T) {
 	assert.Contains(t, withoutTTL, "CREATE TABLE IF NOT EXISTS logs")
 	assert.Contains(t, withoutTTL, "ENGINE = MergeTree()")
 	assert.Contains(t, withoutTTL, "PARTITION BY toYYYYMM(toDateTime(created_at))")
-	assert.Contains(t, withoutTTL, "ORDER BY (created_at, request_id)")
+	// APIDUO:log-final:BEGIN
+	assert.Contains(t, withoutTTL, clickHouseLogOrderByClause)
+	assert.Contains(t, withoutTTL, "cityHash64(")
+	// APIDUO:log-final:END
 	assert.NotContains(t, withoutTTL, "TTL ")
 
 	withTTL := clickHouseLogCreateTableSQL(30)
-	assert.Contains(t, withTTL, "ORDER BY (created_at, request_id)")
+	// APIDUO:log-final:BEGIN
+	assert.Contains(t, withTTL, clickHouseLogOrderByClause)
+	assert.Contains(t, withTTL, "cityHash64(")
+	// APIDUO:log-final:END
 	assert.Contains(t, withTTL, "TTL toDateTime(created_at) + INTERVAL 30 DAY DELETE")
 }
 
@@ -97,8 +103,10 @@ func TestClickHouseCreateTableHasTTL(t *testing.T) {
 }
 
 func TestClickHouseLogOrder(t *testing.T) {
-	assert.Equal(t, "created_at desc, request_id desc", clickHouseLogOrder(""))
-	assert.Equal(t, "logs.created_at desc, logs.request_id desc", clickHouseLogOrder("logs."))
+	// APIDUO:log-final:BEGIN
+	assert.Equal(t, "created_at desc, request_id desc, "+clickHouseLogEventKeyExpr+" desc", clickHouseLogOrder(""))
+	assert.Equal(t, "logs.created_at desc, logs.request_id desc, "+clickHouseLogEventKeyExpr+" desc", clickHouseLogOrder("logs."))
+	// APIDUO:log-final:END
 }
 
 func TestBuildLogLikeConditionUsesStandardEscape(t *testing.T) {

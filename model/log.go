@@ -90,6 +90,10 @@ type Log struct {
 	// SQL only. Ordinary logs leave the key NULL, including other events on the same request.
 	TaskEventKey *string `json:"-" gorm:"type:varchar(64);default:null;uniqueIndex:idx_logs_task_event"`
 	// APIDUO:coding-log-attribution:END
+	// APIDUO:log-final:BEGIN
+	// 仅在内存中携带 ClickHouse 账单分页的事件键。
+	eventKey uint64
+	// APIDUO:log-final:END
 }
 
 // don't use iota, avoid change log type value
@@ -112,6 +116,9 @@ func ensureLogRequestId(log *Log) {
 
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
+	// APIDUO:log-final:BEGIN
+	normalizeLogTextFields(log)
+	// APIDUO:log-final:END
 	// APIDUO:log-writer:BEGIN
 	if handled, err := enqueueLog(log); handled {
 		return err
@@ -135,7 +142,9 @@ func EnqueueLog(log *Log) error {
 // APIDUO:mcp:END
 
 func clickHouseLogOrder(prefix string) string {
-	return prefix + "created_at desc, " + prefix + "request_id desc"
+	// APIDUO:log-final:BEGIN
+	return prefix + "created_at desc, " + prefix + "request_id desc, " + clickHouseLogEventKeyExpr + " desc"
+	// APIDUO:log-final:END
 }
 
 func assignDisplayLogIds(logs []*Log, startIdx int) {
@@ -173,7 +182,9 @@ func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
-	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	// APIDUO:log-final:BEGIN
+	err = LOG_DB.Table(logQueryTableForORM()).Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	// APIDUO:log-final:END
 	formatUserLogs(logs, 0)
 	return logs, err
 }
@@ -640,7 +651,9 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 }
 
 func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := filter.apply(LOG_DB)
+	// APIDUO:log-final:BEGIN
+	tx, err := filter.apply(LOG_DB.Table(logQueryTableForORM()))
+	// APIDUO:log-final:END
 	if err != nil {
 		return nil, 0, err
 	}
@@ -706,7 +719,9 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 const logSearchCountLimit = 10000
 
 func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := filter.apply(LOG_DB.Where("logs.user_id = ?", userId))
+	// APIDUO:log-final:BEGIN
+	tx, err := filter.apply(LOG_DB.Table(logQueryTableForORM()).Where("logs.user_id = ?", userId))
+	// APIDUO:log-final:END
 	if err != nil {
 		return nil, 0, err
 	}
@@ -734,7 +749,9 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 // refused before a single byte is written. userId 0 counts every user, which is
 // the administrator view.
 func CountLogsForExport(ctx context.Context, filter LogFilter, userId int) (int64, error) {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	// APIDUO:log-final:BEGIN
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()))
+	// APIDUO:log-final:END
 	if err != nil {
 		return 0, err
 	}
@@ -757,7 +774,9 @@ func CountLogsForExport(ctx context.Context, filter LogFilter, userId int) (int6
 // streamed: logs and statements do not carry it, and it dominates row size.
 // APIDUO:log-export:END
 func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	// APIDUO:log-final:BEGIN
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()))
+	// APIDUO:log-final:END
 	if err != nil {
 		return err
 	}
@@ -785,7 +804,9 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 // StreamUserLogs is StreamAllLogs for one user's own logs, shaped like the
 // user log list.
 func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
+	// APIDUO:log-final:BEGIN
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Where("logs.user_id = ?", userId))
+	// APIDUO:log-final:END
 	if err != nil {
 		return err
 	}

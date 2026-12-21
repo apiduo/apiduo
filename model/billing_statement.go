@@ -289,8 +289,7 @@ func SummarizeBillingStatementLines(statementId int) ([]BillingSummaryRow, error
 		Where("statement_id = ?", statementId))
 }
 
-// summarizeBillingLines 是已出账账单与当月实时视图共用的聚合语句。
-// 入参是已经带好 where 的查询，避免两条路径各写一份 CASE WHEN。
+// 已出账明细的退款已带负号，历史失败行即使存有非零额度也只计次数。
 func summarizeBillingLines(query *gorm.DB) ([]BillingSummaryRow, error) {
 	consume, errorType, refund := strconv.Itoa(LogTypeConsume), strconv.Itoa(LogTypeError), strconv.Itoa(LogTypeRefund)
 	rows := make([]BillingSummaryRow, 0, 16)
@@ -304,30 +303,29 @@ func summarizeBillingLines(query *gorm.DB) ([]BillingSummaryRow, error) {
 			SUM(cache_read_tokens) AS cache_read_tokens,
 			SUM(cache_write_tokens) AS cache_write_tokens,
 			SUM(output_tokens) AS output_tokens,
-			SUM(quota) AS quota`).
+			SUM(CASE WHEN type = ` + errorType + ` THEN 0 ELSE quota END) AS quota`).
 		Group("model_name, use_group").
 		Scan(&rows).Error
 	sortBillingSummary(rows)
 	return rows, err
 }
 
-// BillingLineCursor 是明细的 keyset 游标，(created_at, id) 唯一确定一行的位置。
+// BillingLineCursor 是明细的 keyset 游标，普通日志和已出账明细使用 (created_at, id)。
 // Valid 为 false 表示从第一页开始；解析失败时调用方也应回落到第一页，
 // 而不是把游标当成 0 时刻去扫全表。
 type BillingLineCursor struct {
 	Valid     bool
 	CreatedAt int64
 	Id        int
-	// RequestId 是 ClickHouse 日志表上的 tie-break。那边没有可用的自增 id
-	// （logs.id 恒为 0），同一秒的多行只能靠 request_id 定序。
+	// ClickHouse 的 id 恒为 0，同秒同请求的不同事件还需按事件键定序。
 	RequestId string
+	EventKey  uint64
 }
 
 // BillingLinePageSizeMax 是当月明细一页的上限，内部多取的那一行不算在内。
 const BillingLinePageSizeMax = 200
 
-// BillingLineCursorFromLog 按日志库形态造游标：ClickHouse 落在 request_id 上，
-// 其他库落在自增 id 上。查询条件与排序必须跟着同一个选择走，否则翻页会错行。
+// BillingLineCursorFromLog 的字段必须与明细查询的排序一致。
 func BillingLineCursorFromLog(log *Log) BillingLineCursor {
 	if log == nil {
 		return BillingLineCursor{}
@@ -341,6 +339,7 @@ func BillingLineCursorFromLog(log *Log) BillingLineCursor {
 			return BillingLineCursor{}
 		}
 		cursor.RequestId = log.RequestId
+		cursor.EventKey = log.eventKey
 	} else {
 		cursor.Id = log.Id
 	}
@@ -460,7 +459,7 @@ func UpsertBillingStatementExport(row *BillingStatementExport) error {
 // 只有错误行的用户不出账：没有金额的账单没有对账价值。
 func ListBillingCandidateUsers(ctx context.Context, start, end int64) ([]int, error) {
 	rows := make([]int, 0, 64)
-	err := LOG_DB.WithContext(ctx).Model(&Log{}).
+	err := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("created_at >= ? AND created_at < ? AND type IN ?", start, end, []int{LogTypeConsume, LogTypeRefund}).
 		Distinct().
 		Pluck("user_id", &rows).Error

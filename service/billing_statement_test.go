@@ -84,7 +84,7 @@ func TestBuildBillingStatementFoldsLogs(t *testing.T) {
 	seedBillingLog(t, db, model.Log{
 		UserId: 1, Username: "alice", CreatedAt: start + 9000,
 		Type: model.LogTypeError, ModelName: "gpt-5.1",
-		Group: "vip", RequestId: "a-3",
+		Group: "vip", RequestId: "a-3", Quota: 9999999,
 	})
 	// 别的用户、别的月份都不该进来
 	seedBillingLog(t, db, model.Log{UserId: 2, CreatedAt: start + 60, Type: model.LogTypeConsume, Quota: 999999})
@@ -121,6 +121,7 @@ func TestBuildBillingStatementFoldsLogs(t *testing.T) {
 
 	assert.Equal(t, "a-3", lines[2].RequestId)
 	assert.EqualValues(t, 0, lines[2].Quota)
+	assert.Equal(t, "0.000000", lines[2].Amount)
 }
 
 func TestBuildBillingStatementIsIdempotent(t *testing.T) {
@@ -262,10 +263,21 @@ func TestBuildBillingStatementDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 
 			previousDB, previousLogDB := model.DB, model.LOG_DB
+			previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
 			model.DB, model.LOG_DB = db, db
+			common.SetDatabaseTypes(common.DatabaseType(tc.driver), common.DatabaseType(tc.driver))
 			t.Cleanup(func() {
 				model.DB, model.LOG_DB = previousDB, previousLogDB
+				common.SetDatabaseTypes(previousMain, previousLog)
 			})
+
+			versionSQL := "SELECT version()"
+			if tc.driver == "sqlite" {
+				versionSQL = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+			t.Logf("billing database: %s %s", tc.driver, version)
 
 			// 每次从空表开始，避免上一轮残留撞唯一键
 			require.NoError(t, db.Migrator().DropTable(
@@ -314,6 +326,161 @@ func TestBuildBillingStatementDatabaseMatrix(t *testing.T) {
 				BillingSnapshot{QuotaPerUnit: 500000, SettleRate: 7.3, Currency: "CNY"})
 			require.NoError(t, err)
 			assert.False(t, created)
+
+			// 使用尚未出账的月份，确保管理员汇总从日志读取。
+			verifyBillingErrorQuota(t, "2026-11")
 		})
 	}
+}
+
+// 同一组断言覆盖 SQL 日志库和带重放副本的 ClickHouse 日志库。
+func verifyBillingErrorQuota(t *testing.T, period string) {
+	t.Helper()
+	ctx := t.Context()
+	start, end, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	logs := []model.Log{
+		{UserId: 7, CreatedAt: start + 60, ModelName: "m", Group: "vip", Type: model.LogTypeConsume, RequestId: "req-1", Quota: 100000},
+		{UserId: 7, CreatedAt: start + 60, ModelName: "m", Group: "vip", Type: model.LogTypeRefund, RequestId: "req-2", Quota: 20000},
+		{UserId: 7, CreatedAt: start + 60, ModelName: "m", Group: "vip", Type: model.LogTypeError, RequestId: "req-3", Quota: 9999999},
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		logDB := model.LOG_DB
+		var database string
+		require.NoError(t, logDB.Raw("SELECT currentDatabase()").Scan(&database).Error)
+		require.Regexp(t, "^newapi_billing_[0-9]+$", database)
+		table := database + ".logs"
+		require.NoError(t, logDB.Exec("SYSTEM STOP MERGES "+table).Error)
+		t.Cleanup(func() { assert.NoError(t, logDB.Exec("SYSTEM START MERGES "+table).Error) })
+
+		// optimize_on_insert 会折叠同批副本，重放必须单独 INSERT。
+		for range 2 {
+			batch := append([]model.Log(nil), logs...)
+			require.NoError(t, logDB.Omit("task_event_key").Create(&batch).Error)
+		}
+		var physical, logical uint64
+		require.NoError(t, model.LOG_DB.Raw("SELECT count() FROM logs").Scan(&physical).Error)
+		require.EqualValues(t, 6, physical)
+		require.NoError(t, model.LOG_DB.Raw("SELECT count() FROM logs FINAL").Scan(&logical).Error)
+		require.EqualValues(t, 3, logical)
+	} else {
+		require.NoError(t, model.LOG_DB.Create(&logs).Error)
+	}
+
+	wantSummary := []model.BillingSummaryRow{{
+		ModelName: "m", UseGroup: "vip", Requests: 1, Errors: 1, Refunds: 1, Quota: 80000,
+	}}
+	summary, err := model.SummarizeUserLogsForBilling(ctx, 7, start, end)
+	require.NoError(t, err)
+	assert.Equal(t, wantSummary, summary)
+	users, err := model.SummarizeUserLogsByUser(ctx, start, end)
+	require.NoError(t, err)
+	assert.Equal(t, []model.BillingUserTotal{{UserId: 7, Requests: 1, Errors: 1, Refunds: 1, Quota: 80000}}, users)
+	count, err := model.CountUserLogsForBilling(ctx, 7, start, end)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, count)
+	hasUsage, err := model.BillingUserHasUsage(ctx, 7, start, end)
+	require.NoError(t, err)
+	assert.True(t, hasUsage)
+	candidates, err := model.ListBillingCandidateUsers(ctx, start, end)
+	require.NoError(t, err)
+	assert.Equal(t, []int{7}, candidates)
+
+	var cursor model.BillingLineCursor
+	var paged, streamed []string
+	for _, size := range []int{2, 1, 0} {
+		page, err := model.ListUserLogsForBilling(ctx, 7, start, end, model.BillingLineFilter{}, cursor, 2)
+		require.NoError(t, err)
+		require.Len(t, page, size)
+		for _, log := range page {
+			paged = append(paged, log.RequestId)
+			cursor = model.BillingLineCursorFromLog(log)
+		}
+	}
+	wantIDs := []string{"req-1", "req-2", "req-3"}
+	assert.Equal(t, wantIDs, paged)
+	require.NoError(t, model.StreamUserLogsForBilling(ctx, 7, start, end, model.BillingLineFilter{}, func(log *model.Log) error {
+		streamed = append(streamed, log.RequestId)
+		return nil
+	}))
+	assert.Equal(t, wantIDs, streamed)
+
+	admin, live, err := LoadBillingUserSummaries(ctx, period, "")
+	require.NoError(t, err)
+	require.True(t, live)
+	require.Len(t, admin, 1)
+	assert.Equal(t, 7, admin[0].UserId)
+	assert.EqualValues(t, 80000, admin[0].Quota)
+	assert.Equal(t, 2, admin[0].Requests)
+	assert.Equal(t, 1, admin[0].Errors)
+	assert.Equal(t, 1, admin[0].Refunds)
+
+	snapshot := BillingSnapshot{QuotaPerUnit: 500000, SettleRate: 7.3, Currency: "CNY"}
+	draft, err := LoadDraftBillingReport(ctx, period, 7, "matrix", snapshot, BillingProjectionAdmin)
+	require.NoError(t, err)
+	require.True(t, draft.IsDraft)
+	assert.Equal(t, wantSummary, draft.Summary)
+	assert.EqualValues(t, 80000, draft.Statement.TotalQuota)
+	assert.Equal(t, "1.168000", draft.Statement.TotalAmount)
+	lines, next, err := LoadBillingLinesPage(ctx, draft, model.BillingLineFilter{}, model.BillingLineCursor{}, 3)
+	require.NoError(t, err)
+	assert.False(t, next.Valid)
+	require.Len(t, lines, 3)
+	assert.Equal(t, "req-3", lines[2].RequestId)
+	assert.Zero(t, lines[2].Quota)
+	assert.Equal(t, "0.000000", lines[2].Amount)
+	assertBillingErrorQuotaXLSX(t, draft)
+
+	statement, created, err := BuildBillingStatement(ctx, period, 7, "matrix", snapshot)
+	require.NoError(t, err)
+	require.True(t, created)
+	assert.EqualValues(t, 80000, statement.TotalQuota)
+	assert.Equal(t, "1.168000", statement.TotalAmount)
+	assert.Equal(t, 2, statement.Requests)
+	assert.Equal(t, 1, statement.Errors)
+	assert.Equal(t, 1, statement.Refunds)
+	lines, err = model.ListBillingStatementLines(statement.Id, model.BillingLineFilter{}, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, lines, 3)
+	assert.Equal(t, "req-3", lines[2].RequestId)
+	assert.Equal(t, model.LogTypeError, lines[2].Type)
+	assert.Zero(t, lines[2].Quota)
+	assert.Equal(t, "0.000000", lines[2].Amount)
+	summary, err = model.SummarizeBillingStatementLines(statement.Id)
+	require.NoError(t, err)
+	assert.Equal(t, wantSummary, summary)
+
+	// 模拟旧版出账留下的非零失败行，汇总与导出仍应与账单头一致。
+	updated := model.DB.Model(lines[2]).Updates(map[string]any{"quota": 9999999, "amount": "145.999985"})
+	require.NoError(t, updated.Error)
+	require.EqualValues(t, 1, updated.RowsAffected)
+	issued, err := LoadIssuedBillingReport(ctx, statement, BillingProjectionAdmin)
+	require.NoError(t, err)
+	assert.Equal(t, wantSummary, issued.Summary)
+	page, next, err := LoadBillingLinesPage(ctx, issued, model.BillingLineFilter{}, model.BillingLineCursor{}, 10)
+	require.NoError(t, err)
+	assert.False(t, next.Valid)
+	require.Len(t, page, 3)
+	assert.Equal(t, "req-1", page[0].RequestId)
+	assert.EqualValues(t, 100000, page[0].Quota)
+	assert.Equal(t, "1.460000", page[0].Amount)
+	assert.Equal(t, "req-2", page[1].RequestId)
+	assert.EqualValues(t, -20000, page[1].Quota)
+	assert.Equal(t, "-0.292000", page[1].Amount)
+	assert.Equal(t, "req-3", page[2].RequestId)
+	assert.Equal(t, model.LogTypeError, page[2].Type)
+	assert.Zero(t, page[2].Quota)
+	assert.Equal(t, "0.000000", page[2].Amount)
+	var streamedLines []*model.BillingStatementLine
+	require.NoError(t, issued.Lines(func(line *model.BillingStatementLine) error {
+		streamedLines = append(streamedLines, line)
+		return nil
+	}))
+	assert.Equal(t, page, streamedLines)
+	assertBillingErrorQuotaXLSX(t, issued)
+	frozen, err := model.ListBillingStatementLines(statement.Id, model.BillingLineFilter{RequestId: "req-3"}, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, frozen, 1)
+	assert.EqualValues(t, 9999999, frozen[0].Quota)
+	assert.Equal(t, "145.999985", frozen[0].Amount)
 }

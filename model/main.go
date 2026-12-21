@@ -268,7 +268,12 @@ func InitLogDB() (err error) {
 		if !common.IsMasterNode {
 			// APIDUO:ch-log-columns:BEGIN
 			if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-				return verifyClickHouseLogColumns()
+				// APIDUO:log-final:BEGIN
+				if err := verifyClickHouseLogColumns(); err != nil {
+					return err
+				}
+				return verifyClickHouseLogReadiness()
+				// APIDUO:log-final:END
 			}
 			// APIDUO:ch-log-columns:END
 			return nil
@@ -510,20 +515,22 @@ func migrateLOGDB() error {
 }
 
 func migrateClickHouseLogDB() error {
+	// APIDUO:log-final:BEGIN
+	if err := checkClickHouseLogBootstrapState(); err != nil {
+		return err
+	}
+	// APIDUO:log-final:END
 	ttlDays := clickHouseLogTTLDays()
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}
-	// APIDUO:ch-log-columns:BEGIN
-	if err := ensureClickHouseLogColumns(); err != nil {
-		return fmt.Errorf("clickhouse log column migration failed: %w", err)
-	}
-	// APIDUO:ch-log-columns:END
 	// APIDUO:log-final:BEGIN
-	// A failed upgrade must not stop the gateway: the existing table still
-	// works, it just keeps duplicate replays until the next start retries.
+	// 旧排序键会把同秒的失败和消费折叠，迁移和实际表校验均成功后才能启动。
 	if err := upgradeClickHouseLogEngine(ttlDays); err != nil {
-		common.SysError(common.LogText("log table engine upgrade failed: %s", err.Error()))
+		return fmt.Errorf("ClickHouse log migration failed: %w", err)
+	}
+	if err := verifyClickHouseLogReadiness(); err != nil {
+		return err
 	}
 	// APIDUO:log-final:END
 	return syncClickHouseLogTTL(ttlDays)
@@ -586,7 +593,9 @@ CREATE TABLE IF NOT EXISTS logs (
 )
 ENGINE = MergeTree()
 PARTITION BY toYYYYMM(toDateTime(created_at))
-ORDER BY (created_at, request_id)%s`, clickHouseLogTTLClause(ttlDays))
+-- APIDUO:log-final:BEGIN
+%s%s`, clickHouseLogOrderByClause, clickHouseLogTTLClause(ttlDays))
+	// APIDUO:log-final:END
 }
 
 func syncClickHouseLogTTL(ttlDays int) error {

@@ -62,7 +62,7 @@ func ScanOpsSeries(ctx context.Context, from, to, bucket int64, modelFilter stri
 		RequestId string
 	}
 	var rows []row
-	err := conn.WithContext(ctx).Model(&Log{}).
+	err := conn.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Select("created_at, type, use_time, use_time_ms, request_id").
 		Where("created_at >= ? AND created_at < ? AND type IN ?", from, to, []int{LogTypeConsume, LogTypeError}).
 		Where("model_name LIKE ?", likeModel(modelFilter)).
@@ -240,7 +240,7 @@ func ScanOpsBreakdown(ctx context.Context, from, to int64, dim, modelFilter stri
 		Group     string
 	}
 	var rows []row
-	q := conn.WithContext(ctx).Model(&Log{}).
+	q := conn.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Select("created_at, type, use_time, use_time_ms, request_id, model_name, channel_id, `group`").
 		Where("created_at >= ? AND created_at < ? AND type IN ?", from, to, []int{LogTypeConsume, LogTypeError}).
 		Where("model_name LIKE ?", likeModel(modelFilter))
@@ -519,7 +519,7 @@ func ScanErrorClusters(ctx context.Context, from, to int64, limit int, modelFilt
 		Other     string
 	}
 	var rows []row
-	err := conn.WithContext(ctx).Model(&Log{}).
+	err := conn.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Select("created_at, user_id, channel_id, request_id, content, other").
 		Where("created_at >= ? AND created_at < ? AND type = ?", from, to, LogTypeError).
 		Where("model_name LIKE ?", likeModel(modelFilter)).
@@ -638,7 +638,7 @@ func ScanChannelMargins(ctx context.Context, from, to int64) ([]ChannelMarginRow
 		RequestId        string
 	}
 	var rows []row
-	err := conn.WithContext(ctx).Model(&Log{}).
+	err := conn.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Select("channel_id, created_at, prompt_tokens, completion_tokens, quota, request_id").
 		Where("created_at >= ? AND created_at < ? AND type = ?", from, to, LogTypeConsume).
 		Scan(&rows).Error
@@ -723,7 +723,7 @@ func scanOpsSeriesCH(ctx context.Context, from, to, bucket int64, modelFilter st
 		       uniqExactIf(request_id, type = 5) AS fail,
 		       if(countIf(type = 2) = 0, 0, quantile(0.5)(if(type = 2, if(use_time_ms > 0, use_time_ms, use_time * 1000), NULL))) AS p50,
 		       if(countIf(type = 2) = 0, 0, quantile(0.95)(if(type = 2, if(use_time_ms > 0, use_time_ms, use_time * 1000), NULL))) AS p95
-		FROM logs
+		FROM `+logQueryTable()+`
 		WHERE created_at >= ? AND created_at < ? AND type IN (2, 5)
 		  AND model_name LIKE ?
 		GROUP BY bucket
@@ -781,7 +781,7 @@ func scanOpsBreakdownCH(ctx context.Context, from, to int64, dim, modelFilter st
 		       uniqExactIf(request_id, type = 5) AS fail,
 		       if(countIf(type = 2) = 0, 0, quantile(0.5)(if(type = 2, if(use_time_ms > 0, use_time_ms, use_time * 1000), NULL))) AS p50,
 		       if(countIf(type = 2) = 0, 0, quantile(0.95)(if(type = 2, if(use_time_ms > 0, use_time_ms, use_time * 1000), NULL))) AS p95
-		FROM logs
+		FROM `+logQueryTable()+`
 		WHERE created_at >= ? AND created_at < ? AND type IN (2, 5)
 		  AND model_name LIKE ?
 		GROUP BY k
@@ -836,7 +836,7 @@ func scanChannelMarginsCH(ctx context.Context, from, to int64) ([]ChannelMarginR
 		       sumIf(prompt_tokens, type = 2) AS pt,
 		       sumIf(completion_tokens, type = 2) AS ct,
 		       sumIf(quota, type = 2) AS q
-		FROM logs
+		FROM `+logQueryTable()+`
 		WHERE created_at >= ? AND created_at < ? AND type = 2
 		GROUP BY ch
 	`, from, to).Scan(&rows).Error
@@ -937,7 +937,7 @@ func scanErrorClustersCH(ctx context.Context, from, to int64, limit int, modelFi
 				          AND JSONExtractString(other, 'admin_info', 'upstream_error') != '',
 				          concat(content, ': ', JSONExtractString(other, 'admin_info', 'upstream_error')),
 				          content) AS content
-				FROM logs
+				FROM `+logQueryTable()+`
 				WHERE created_at >= %d AND created_at < %d AND type = 5
 				  AND model_name LIKE %s
 			)

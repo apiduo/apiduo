@@ -156,7 +156,7 @@ func billingGroupColumn() string {
 // 而不是写到一半停下。错误行计入统计，导出时再按规则排除。
 func CountUserLogsForBilling(ctx context.Context, userId int, start, end int64) (int64, error) {
 	var total int64
-	err := LOG_DB.WithContext(billingAggregateContext(ctx)).Model(&Log{}).
+	err := LOG_DB.WithContext(billingAggregateContext(ctx)).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes()).
 		Count(&total).Error
@@ -174,7 +174,7 @@ func CountUserLogsForBilling(ctx context.Context, userId int, start, end int64) 
 // 「这个用户没有账单」。行数少、成本确定，这一层不该存在这种失败面。
 func BillingUserHasUsage(ctx context.Context, userId int, start, end int64) (bool, error) {
 	var probe struct{ Hit uint8 }
-	err := LOG_DB.WithContext(billingAggregateContext(ctx)).Model(&Log{}).
+	err := LOG_DB.WithContext(billingAggregateContext(ctx)).Table(logQueryTableForORM()).Model(&Log{}).
 		Select("1 AS hit").
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes()).
@@ -215,25 +215,26 @@ func applyBillingLineFilter(tx *gorm.DB, filter BillingLineFilter) *gorm.DB {
 
 // ListUserLogsForBilling 取当月明细的一页，按时间正序。
 //
-// 正序与页面相反：页面最近在前，账单从月初读起。tie-break 有两种：
-// 普通日志库用 (created_at, id)，ClickHouse 用 (created_at, request_id)，
-// 因为那边 logs.id 恒为 0，拿它做游标会让「下一页」永远停在第一页。
-// 模式由游标自己带着走（RequestId 非空即 request_id 模式），翻页中途换库也不会错行。
+// ClickHouse 按完整去重键翻页，旧游标仍从该秒内的下一个请求开始。
 func ListUserLogsForBilling(ctx context.Context, userId int, start, end int64, filter BillingLineFilter, cursor BillingLineCursor, limit int) ([]*Log, error) {
 	if limit <= 0 || limit > BillingLinePageSizeMax+1 {
 		limit = BillingLinePageSizeMax + 1
 	}
-	tx := LOG_DB.WithContext(ctx).Model(&Log{}).
+	tx := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes())
 	tx = applyBillingLineFilter(tx, filter)
-	byRequestId := cursor.RequestId != "" ||
-		(!cursor.Valid && common.UsingLogDatabase(common.DatabaseTypeClickHouse))
+	isClickHouse := common.UsingLogDatabase(common.DatabaseTypeClickHouse)
+	byRequestId := isClickHouse || cursor.RequestId != ""
 	if cursor.Valid {
-		if byRequestId {
+		switch {
+		case isClickHouse && cursor.EventKey > 0:
+			tx = tx.Where("(created_at > ? OR (created_at = ? AND (request_id > ? OR (request_id = ? AND "+clickHouseLogEventKeyExpr+" > ?))))",
+				cursor.CreatedAt, cursor.CreatedAt, cursor.RequestId, cursor.RequestId, cursor.EventKey)
+		case byRequestId:
 			tx = tx.Where("(created_at > ? OR (created_at = ? AND request_id > ?))",
 				cursor.CreatedAt, cursor.CreatedAt, cursor.RequestId)
-		} else {
+		default:
 			tx = tx.Where("(created_at > ? OR (created_at = ? AND id > ?))",
 				cursor.CreatedAt, cursor.CreatedAt, cursor.Id)
 		}
@@ -242,22 +243,43 @@ func ListUserLogsForBilling(ctx context.Context, userId int, start, end int64, f
 	if byRequestId {
 		order = "created_at ASC, request_id ASC"
 	}
+	if isClickHouse {
+		const columns = "`logs`.`id`, user_id, created_at, type, username, token_name, model_name, " +
+			"quota, prompt_tokens, completion_tokens, use_time, use_time_ms, is_stream, channel_id, token_id, " +
+			"`group`, ip, request_id, upstream_request_id, other, coding_subscription_id, coding_seat_id, " +
+			"coding_token_id, coding_origin_request_id, coding_event_kind"
+		var page []struct {
+			Log
+			EventKey uint64 `gorm:"column:event_key"`
+		}
+		err := tx.Select(columns + ", " + clickHouseLogEventKeyExpr + " AS event_key").
+			Order(order + ", " + clickHouseLogEventKeyExpr + " ASC").Limit(limit).Find(&page).Error
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]*Log, len(page))
+		for i := range page {
+			page[i].Log.eventKey = page[i].EventKey
+			rows[i] = &page[i].Log
+		}
+		return rows, nil
+	}
 	rows := make([]*Log, 0, limit)
-	// 与 streamLogs 同理：Omit 会触发逐列枚举，只读的 channel_name 与 SQL 专用的
-	// task_event_key 必须一起排除，否则 ClickHouse 直接报列不存在。
 	err := tx.Omit("content", "channel_name", "task_event_key").Order(order).Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
 // StreamUserLogsForBilling 按时间正序把整月日志交给 fn，供当月导出使用。
 func StreamUserLogsForBilling(ctx context.Context, userId int, start, end int64, filter BillingLineFilter, fn func(*Log) error) error {
-	tx := LOG_DB.WithContext(ctx).Model(&Log{}).
+	tx := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes())
 	tx = applyBillingLineFilter(tx, filter)
-	// 与 StreamUserLogs 不同，这里不改写 id、也不接受「最新在前」的改写：
-	// 账单从月初读起，游标就是真实 (created_at, request_id)。
-	return streamBillingLogs(tx, "logs.created_at ASC, logs.request_id ASC", fn)
+	order := "logs.created_at ASC, logs.request_id ASC"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order += ", " + clickHouseLogEventKeyExpr + " ASC"
+	}
+	return streamBillingLogs(tx, order, fn)
 }
 
 // streamBillingLogs 严格按调用方给的 order 逐行读日志，不做「最新在前」的改写。
@@ -300,7 +322,7 @@ func SummarizeUserLogsForBilling(ctx context.Context, userId int, start, end int
 	rows := make([]BillingSummaryRow, 0, 16)
 	err := runBillingAggregate(ctx, func(aggCtx context.Context) error {
 		rows = rows[:0]
-		inner := LOG_DB.WithContext(aggCtx).Table("logs").
+		inner := LOG_DB.WithContext(aggCtx).Table(logQueryTableForORM()).
 			Select(`model_name AS model_name,
 				`+group+` AS use_group,
 				type AS type,
@@ -321,7 +343,7 @@ func SummarizeUserLogsForBilling(ctx context.Context, userId int, start, end int
 				SUM(cache_read_tokens) AS cache_read_tokens,
 				SUM(cache_write_tokens) AS cache_write_tokens,
 				SUM(output_tokens) AS output_tokens,
-				SUM(CASE WHEN type = ` + refund + ` THEN -quota ELSE quota END) AS quota`).
+				SUM(CASE WHEN type = ` + refund + ` THEN -quota WHEN type = ` + consume + ` THEN quota ELSE 0 END) AS quota`).
 			Group("model_name, use_group").
 			Scan(&rows).Error
 	})
@@ -349,12 +371,12 @@ func SummarizeUserLogsByUser(ctx context.Context, start, end int64) ([]BillingUs
 	rows := make([]BillingUserTotal, 0, 64)
 	err := runBillingAggregate(ctx, func(aggCtx context.Context) error {
 		rows = rows[:0]
-		return LOG_DB.WithContext(aggCtx).Table("logs").
+		return LOG_DB.WithContext(aggCtx).Table(logQueryTableForORM()).
 			Select(`user_id AS user_id,
 				SUM(CASE WHEN type = `+consume+` THEN 1 ELSE 0 END) AS requests,
 				SUM(CASE WHEN type = `+errorType+` THEN 1 ELSE 0 END) AS errors,
 				SUM(CASE WHEN type = `+refund+` THEN 1 ELSE 0 END) AS refunds,
-				SUM(CASE WHEN type = `+refund+` THEN -quota ELSE quota END) AS quota`).
+				SUM(CASE WHEN type = `+refund+` THEN -quota WHEN type = `+consume+` THEN quota ELSE 0 END) AS quota`).
 			Where("created_at >= ? AND created_at < ? AND type IN ?", start, end, billingConsumeTypes()).
 			Group("user_id").
 			Scan(&rows).Error

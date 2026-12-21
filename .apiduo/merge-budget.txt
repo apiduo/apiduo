@@ -1130,3 +1130,51 @@ files	408
 blocks	1742
 added	20839
 deleted	7649
+
+# 2026-12-21 H1 / M3：ClickHouse 重放去重与错误日志账单口径统一。
+# model/log.go 六个读取入口使用 logs AS logs FINAL，防止列表和导出在后台合并前重复计数。
+# controller/log_export_test.go 增加物理重放、统计、导出预检和令牌日志断言。账单改动在自有文件。
+# ClickHouse 25.8 会在插入时折叠同批副本，测试暂停隔离表合并并分两次写入，清理时恢复合并。
+# 相对上一条 +0 files / +9 blocks / +59 added / +5 deleted，按 markercheck -cost 实测追加。
+files	408
+blocks	1751
+added	20898
+deleted	7654
+
+# 2026-12-21 H-1 / H-2 / M-1：同秒失败与消费按事件分开去重，测试迁移前确认隔离库。
+# model/main.go 的排序键加入事件哈希，model/log.go 在内存携带分页事件键；
+# controller/access_token_audit_test.go 移除 ClickHouse DSN 的 database 参数并校验实际库名。
+# 历史失败行只在读取时归零，账单查询与回归测试在自有文件。相对上一条
+# +0 files / +5 blocks / +39 added / +3 deleted，按 markercheck -cost 实测追加。
+files	408
+blocks	1756
+added	20937
+deleted	7657
+
+# 2026-12-21 ClickHouse 事件排序键回归测试同步：model/clickhouse_log_test.go
+# 对有无 TTL 的建表语句均校验完整排序键和 cityHash64。自有的历史 MergeTree 夹具
+# 仅过滤待补列的定义，并显式恢复旧排序键，保留补列后升级迁移的验证。
+# 相对上一条 +1 files / +2 blocks / +8 added / +2 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1758
+added	20945
+deleted	7659
+
+# 2026-12-21 ClickHouse 日志迁移复核：model/main.go 主节点迁移失败中止启动，
+# 主从都校验引擎、排序键和未完成补偿；model/log.go 入队前规范化 UTF-8，
+# 日志列表与导出追加事件键降序，model/clickhouse_log_test.go 同步排序断言。
+# 原子交换、补偿恢复、outbox 冻结时间、r2 游标及对应回归在自有文件。
+# 相对上一条 +0 files / +4 blocks / +18 added / +3 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1762
+added	20963
+deleted	7662
+
+# 2026-12-21 ClickHouse 第三轮复核：model/main.go 在建表前检查旧迁移残留，
+# 将补列移至自有迁移逻辑的备份和 Atomic 检查之后。入口增加一块五行，
+# 原补列调用减少一块五行。看板 FINAL、旧 outbox 顺延识别及测试隔离均在自有文件。
+# 相对上一条 +0 files / +0 blocks / +0 added / +0 deleted，按 markercheck -cost 实测追加。
+files	409
+blocks	1762
+added	20963
+deleted	7662

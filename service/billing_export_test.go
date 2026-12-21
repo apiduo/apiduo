@@ -75,6 +75,33 @@ func openXLSX(t *testing.T, path string) *zip.Reader {
 	return archive
 }
 
+func assertBillingErrorQuotaXLSX(t *testing.T, report *BillingReport) {
+	t.Helper()
+	var buf bytes.Buffer
+	written, err := WriteBillingReportXLSX(&buf, report)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, written)
+	archive, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	info := readSheet(t, archive, "xl/worksheets/sheet1.xml")
+	assert.Contains(t, info.Rows, []string{"净费用", "1.168000"})
+	assert.Contains(t, info.Rows, []string{"内部 quota 合计", "80000"})
+	summary := readSheet(t, archive, "xl/worksheets/sheet2.xml")
+	require.Len(t, summary.Rows, 3)
+	assert.Equal(t, "m", summary.Rows[1][0])
+	assert.Equal(t, "合计", summary.Rows[2][0])
+	for _, row := range summary.Rows[1:] {
+		assert.Equal(t, []string{"2", "1", "1"}, row[2:5])
+		assert.Equal(t, []string{"80000", "1.168000"}, row[9:])
+	}
+	detail := readSheet(t, archive, "xl/worksheets/sheet3.xml")
+	require.Len(t, detail.Rows, 3)
+	assert.Equal(t, "req-1", detail.Rows[1][1])
+	assert.Equal(t, []string{"100000", "1.460000"}, detail.Rows[1][12:14])
+	assert.Equal(t, "req-2", detail.Rows[2][1])
+	assert.Equal(t, []string{"-20000", "-0.292000"}, detail.Rows[2][12:14])
+}
+
 // seedExportFixture 造一份最小的月度账单：一条消费、一条退款、一条失败。
 func seedExportFixture(t *testing.T) (*model.BillingStatement, BillingSnapshot) {
 	t.Helper()
@@ -287,8 +314,7 @@ func TestNormalizeBillingLinePageSize(t *testing.T) {
 	assert.Equal(t, 200, NormalizeBillingLinePageSize(5000))
 }
 
-// ClickHouse 那边 logs.id 恒为 0，游标只能落在 request_id 上。
-// 编码要能原样往返，且不和历史的 `<ts>_<id>` 混淆。
+// ClickHouse 的新旧请求游标都应原样往返。
 func TestParseBillingLineCursorRoundTripsRequestId(t *testing.T) {
 	cursor := model.BillingLineCursor{
 		Valid:     true,
@@ -303,10 +329,33 @@ func TestParseBillingLineCursorRoundTripsRequestId(t *testing.T) {
 	assert.EqualValues(t, 1700000000, parsed.CreatedAt)
 	assert.Equal(t, cursor.RequestId, parsed.RequestId)
 	assert.Equal(t, 0, parsed.Id, "request_id 游标不该带 id")
+	assert.Zero(t, parsed.EventKey)
 
 	assert.False(t, ParseBillingLineCursor("r.0.abc").Valid)
 	assert.False(t, ParseBillingLineCursor("r.1700000000.").Valid)
 	assert.False(t, ParseBillingLineCursor("r.1700000000").Valid)
+}
+
+func TestBillingLineCursorEventKey(t *testing.T) {
+	cursor := model.BillingLineCursor{
+		Valid: true, CreatedAt: 1700000000, RequestId: "retry.1", EventKey: 18446744073709551615,
+	}
+	encoded := FormatBillingLineCursor(cursor)
+	assert.Equal(t, "r2.1700000000.18446744073709551615.retry.1", encoded)
+	assert.Equal(t, cursor, ParseBillingLineCursor(encoded))
+	for _, id := range []string{"retry.1", "retry.abc", "retry.0"} {
+		legacy := "r.1700000000." + id
+		parsed := ParseBillingLineCursor(legacy)
+		assert.Equal(t, model.BillingLineCursor{Valid: true, CreatedAt: 1700000000, RequestId: id}, parsed)
+		assert.Equal(t, legacy, FormatBillingLineCursor(parsed))
+	}
+	for _, value := range []string{
+		"r2.0.1.req", "r2.bad.1.req", "r2.1700000000", "r2.1700000000.1", "r2.1700000000.1.",
+		"r2.1700000000..req", "r2.1700000000.0.req", "r2.1700000000.-1.req", "r2.1700000000.bad.req",
+		"r2.1700000000.18446744073709551616.req",
+	} {
+		assert.Equal(t, model.BillingLineCursor{}, ParseBillingLineCursor(value), value)
+	}
 }
 
 // 同秒多行在 request_id 模式下必须既不重也不漏。

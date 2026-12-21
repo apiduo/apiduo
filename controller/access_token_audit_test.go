@@ -826,6 +826,29 @@ type releasedAuditLog struct {
 
 func (releasedAuditLog) TableName() string { return "logs" }
 
+// APIDUO:log-final:BEGIN
+func isolatedAuditDatabaseDSN(parsed url.URL, kind, name string) string {
+	parsed.Path = "/" + name
+	if kind == "clickhouse" {
+		query := parsed.Query()
+		query.Del("database")
+		parsed.RawQuery = query.Encode()
+	}
+	return parsed.String()
+}
+
+func TestAuditClickHouseIsolatedDatabaseDSN(t *testing.T) {
+	source, err := url.Parse("clickhouse://127.0.0.1:9000/default?database=someone_else&dial_timeout=5s")
+	require.NoError(t, err)
+	isolated, err := url.Parse(isolatedAuditDatabaseDSN(*source, "clickhouse", "newapi_audit_123"))
+	require.NoError(t, err)
+	assert.Equal(t, "/newapi_audit_123", isolated.Path)
+	assert.False(t, isolated.Query().Has("database"))
+	assert.Equal(t, "5s", isolated.Query().Get("dial_timeout"))
+}
+
+// APIDUO:log-final:END
+
 // External tests create a new database per case on a loopback-only disposable
 // instance. They never drop databases or tables supplied through an environment variable.
 func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
@@ -855,8 +878,9 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		parsed, err := url.Parse(dsn)
 		require.NoError(t, err)
 		require.True(t, net.ParseIP(parsed.Hostname()).IsLoopback(), "database tests only permit loopback instances")
-		parsed.Path = "/" + name
-		newDSN = parsed.String()
+		// APIDUO:log-final:BEGIN
+		newDSN = isolatedAuditDatabaseDSN(*parsed, kind, name)
+		// APIDUO:log-final:END
 		if kind == "clickhouse" {
 			original = clickhouse.Open(dsn)
 			isolated = clickhouse.Open(newDSN)
@@ -912,6 +936,13 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		}
 		// APIDUO:test-db-cleanup:END
 	})
+	// APIDUO:log-final:BEGIN
+	if kind == "clickhouse" {
+		var database string
+		require.NoError(t, db.Raw("SELECT currentDatabase()").Scan(&database).Error)
+		require.Equal(t, name, database)
+	}
+	// APIDUO:log-final:END
 	return db, newDSN
 }
 

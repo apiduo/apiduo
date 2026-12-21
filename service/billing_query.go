@@ -27,6 +27,17 @@ func LoadBillingReport(ctx context.Context, period string, userId int, username 
 	return LoadDraftBillingReport(ctx, period, userId, username, snapshot, projection)
 }
 
+// 旧快照可能保留失败日志的原始额度，只校正读取结果。
+func normalizeIssuedBillingLine(line *model.BillingStatementLine) *model.BillingStatementLine {
+	if line.Type != model.LogTypeError {
+		return line
+	}
+	normalized := *line
+	normalized.Quota = 0
+	normalized.Amount = "0.000000"
+	return &normalized
+}
+
 // LoadBillingLinesPage 取一页明细。
 //
 // 多取一行只为了判断有没有下一页：这样前端拿到 next_cursor 为空就是真的到底，
@@ -51,7 +62,7 @@ func LoadBillingLinesPage(ctx context.Context, report *BillingReport, filter mod
 		for _, log := range logs {
 			line := billingLineFromLog(log, snapshot)
 			// 当月视图没有行 id（ClickHouse 那边恒为 0），游标取自原始日志：
-			// ClickHouse 用 request_id，其他库用自增 id。
+			// ClickHouse 用请求号和事件键，其他库用自增 id。
 			line.Id = log.Id
 			rows = append(rows, line)
 		}
@@ -71,6 +82,9 @@ func LoadBillingLinesPage(ctx context.Context, report *BillingReport, filter mod
 			rows = rows[:limit]
 			last := rows[len(rows)-1]
 			next = model.BillingLineCursor{Valid: true, CreatedAt: last.CreatedAt, Id: last.Id}
+		}
+		for i, row := range rows {
+			rows[i] = normalizeIssuedBillingLine(row)
 		}
 	}
 	return rows, next, nil
@@ -94,10 +108,10 @@ func NormalizeBillingLinePageSize(limit int) int {
 // ParseBillingLineCursor 解析前端回传的游标。格式不合法时回落到第一页，
 // 而不是把它当成 0 时刻去扫全表。
 //
-// 两种格式并存：`r.<ts>.<request_id>` 是 ClickHouse 日志库的游标，
-// `<ts>_<id>` 是普通日志库（以及历史链接）的游标。
+// ClickHouse 使用 r2.<ts>.<event_key>.<request_id>，旧 r.<ts>.<request_id> 的请求号可含点。
+// 普通日志和已出账明细使用 <ts>_<id>。
 func ParseBillingLineCursor(value string) model.BillingLineCursor {
-	if rest, ok := strings.CutPrefix(value, "r."); ok {
+	if version, rest, ok := strings.Cut(value, "."); ok && (version == "r" || version == "r2") {
 		createdAtPart, requestId, ok := strings.Cut(rest, ".")
 		if !ok || requestId == "" {
 			return model.BillingLineCursor{}
@@ -106,7 +120,19 @@ func ParseBillingLineCursor(value string) model.BillingLineCursor {
 		if err != nil || createdAt <= 0 {
 			return model.BillingLineCursor{}
 		}
-		return model.BillingLineCursor{Valid: true, CreatedAt: createdAt, RequestId: requestId}
+		var eventKey uint64
+		if version == "r2" {
+			key, id, found := strings.Cut(requestId, ".")
+			if !found || id == "" {
+				return model.BillingLineCursor{}
+			}
+			eventKey, err = strconv.ParseUint(key, 10, 64)
+			if err != nil || eventKey == 0 {
+				return model.BillingLineCursor{}
+			}
+			requestId = id
+		}
+		return model.BillingLineCursor{Valid: true, CreatedAt: createdAt, RequestId: requestId, EventKey: eventKey}
 	}
 	createdAtPart, idPart, ok := strings.Cut(value, "_")
 	if !ok {
@@ -129,7 +155,11 @@ func FormatBillingLineCursor(cursor model.BillingLineCursor) string {
 		return ""
 	}
 	if cursor.RequestId != "" {
-		return "r." + strconv.FormatInt(cursor.CreatedAt, 10) + "." + cursor.RequestId
+		ts := strconv.FormatInt(cursor.CreatedAt, 10)
+		if cursor.EventKey > 0 {
+			return "r2." + ts + "." + strconv.FormatUint(cursor.EventKey, 10) + "." + cursor.RequestId
+		}
+		return "r." + ts + "." + cursor.RequestId
 	}
 	return strconv.FormatInt(cursor.CreatedAt, 10) + "_" + strconv.Itoa(cursor.Id)
 }

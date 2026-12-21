@@ -60,7 +60,7 @@ func LoadIssuedBillingReport(ctx context.Context, statement *model.BillingStatem
 		Lines: func(push func(*model.BillingStatementLine) error) error {
 			return model.StreamBillingStatementLines(ctx, statement.Id, 2000, func(rows []*model.BillingStatementLine) error {
 				for _, row := range rows {
-					if err := push(row); err != nil {
+					if err := push(normalizeIssuedBillingLine(row)); err != nil {
 						return err
 					}
 				}

@@ -57,7 +57,7 @@ func GetModelUsage(days int) ([]ModelUsageRow, int64, error) {
 		}
 		since := common.GetTimestamp() - int64(days)*86400
 		var entry usageCacheEntry
-		err := LOG_DB.Model(&Log{}).
+		err := LOG_DB.Table(logQueryTableForORM()).Model(&Log{}).
 			Select("model_name, COUNT(*) AS calls, COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tokens").
 			Where("type = ? AND created_at >= ? AND model_name <> ''", LogTypeConsume, since).
 			Group("model_name").

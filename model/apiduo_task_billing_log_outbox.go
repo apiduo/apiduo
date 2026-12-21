@@ -184,36 +184,59 @@ func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
 		entry.TaskEventKey = &key
 		return db.Create(entry).Error
 	}
-	// ReplacingMergeTree groups by second and request id. Do not let a
-	// previously logged error for a retried request swallow the consumption.
-	for range 8 {
-		query := db.Model(&Log{}).Where("request_id = ? AND created_at = ?", entry.RequestId, entry.CreatedAt)
-		var existing []Log
-		if err := query.Select("type", "user_id", "other").Find(&existing).Error; err != nil {
-			return err
-		}
-		for _, prev := range existing {
-			if prev.Type == entry.Type && prev.UserId == entry.UserId && prev.Other == entry.Other {
-				return nil
-			}
-		}
-		if len(existing) > 0 {
-			entry.CreatedAt++
-			continue
-		}
-		if err := db.Create(entry).Error; err != nil {
-			return err
-		}
-		var count int64
-		if err := db.Model(&Log{}).Where("request_id = ? AND created_at = ? AND type = ? AND user_id = ?", entry.RequestId, entry.CreatedAt, entry.Type, entry.UserId).Count(&count).Error; err != nil {
-			return err
-		}
-		if count == 0 {
-			return errors.New("task log insert not visible")
+	// 账期由 outbox 冻结的时间决定；同秒的其他事件由排序键区分。
+	normalizeLogTextFields(entry)
+	found, offset, err := clickHouseTaskLogMatch(db, entry)
+	if err != nil {
+		return err
+	}
+	if found {
+		if offset > 0 {
+			return fmt.Errorf("legacy shifted task log found at created_at+%d; refusing duplicate insert", offset)
 		}
 		return nil
 	}
-	return errors.New("task log request id collision")
+	if err := db.Omit("task_event_key").Create(entry).Error; err != nil {
+		return err
+	}
+	found, offset, err = clickHouseTaskLogMatch(db, entry)
+	if err != nil {
+		return err
+	}
+	if !found || offset != 0 {
+		return errors.New("task log insert not visible")
+	}
+	return nil
+}
+
+// 旧版最多尝试原秒及后续七秒。优先匹配原秒，顺延记录须人工核对账期。
+func clickHouseTaskLogMatch(db *gorm.DB, entry *Log) (bool, int64, error) {
+	end := min(entry.CreatedAt, math.MaxInt64-7) + 7
+	var existing []Log
+	err := db.Table(logQueryTableForORM()).
+		Where("request_id = ? AND created_at >= ? AND created_at <= ?", entry.RequestId, entry.CreatedAt, end).
+		Order("created_at ASC").Find(&existing).Error
+	if err != nil {
+		return false, 0, err
+	}
+	for i := range existing {
+		if logEventFieldsEqual(&existing[i], entry) {
+			return true, existing[i].CreatedAt - entry.CreatedAt, nil
+		}
+	}
+	return false, 0, nil
+}
+
+// request_id 和 created_at 已由查询限定，其余字段与 clickHouseLogEventKeyExpr 一致。
+func logEventFieldsEqual(a, b *Log) bool {
+	return a.Type == b.Type && a.UserId == b.UserId && a.TokenName == b.TokenName &&
+		a.ModelName == b.ModelName && a.Quota == b.Quota && a.PromptTokens == b.PromptTokens &&
+		a.CompletionTokens == b.CompletionTokens && a.UseTime == b.UseTime && a.UseTimeMs == b.UseTimeMs &&
+		a.IsStream == b.IsStream && a.ChannelId == b.ChannelId && a.TokenId == b.TokenId &&
+		a.Ip == b.Ip && a.Content == b.Content && a.UpstreamRequestId == b.UpstreamRequestId && a.Other == b.Other &&
+		a.CodingSubscriptionId == b.CodingSubscriptionId && a.CodingSeatId == b.CodingSeatId &&
+		a.CodingTokenId == b.CodingTokenId && a.CodingOriginRequestId == b.CodingOriginRequestId &&
+		a.CodingEventKind == b.CodingEventKind
 }
 
 func (p *taskBillingPayload) deliver(ctx context.Context, row *TaskBillingLogOutbox) error {

@@ -219,8 +219,11 @@ func billingLineFromLog(log *model.Log, snapshot BillingSnapshot) *model.Billing
 	// 账单里统一用带符号的数：退款是负数。日志里退款存正数，
 	// 下游不必再判断 type，加总即可。
 	signedQuota := int64(log.Quota)
-	if log.Type == model.LogTypeRefund {
+	switch log.Type {
+	case model.LogTypeRefund:
 		signedQuota = -signedQuota
+	case model.LogTypeError:
+		signedQuota = 0
 	}
 
 	// 输入 token 直接取日志里的 prompt_tokens，不做减法。

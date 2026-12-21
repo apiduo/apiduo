@@ -61,6 +61,24 @@ func seedExportLogs(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, now int64) {
 		{UserId: 1, Username: "alice", CreatedAt: now - 60, Type: model.LogTypeError, ModelName: "gpt-a", RequestId: "a-2"},
 		{UserId: 1, Username: "alice", CreatedAt: now - 400*24*3600, Type: model.LogTypeConsume, ModelName: "gpt-a", RequestId: "a-old"},
 	}
+	// APIDUO:log-final:BEGIN
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		var database string
+		require.NoError(t, logDB.Raw("SELECT currentDatabase()").Scan(&database).Error)
+		require.Regexp(t, "^newapi_audit_[0-9]+$", database)
+		table := database + ".logs"
+		require.NoError(t, logDB.Exec("SYSTEM STOP MERGES "+table).Error)
+		t.Cleanup(func() { assert.NoError(t, logDB.Exec("SYSTEM START MERGES "+table).Error) })
+
+		// optimize_on_insert 会折叠同批副本，重放必须单独 INSERT。
+		logs[0].TokenId = 17
+		for range 2 {
+			batch := append([]model.Log(nil), logs...)
+			require.NoError(t, logDB.Omit("task_event_key").Create(&batch).Error)
+		}
+		return
+	}
+	// APIDUO:log-final:END
 	for i := range logs {
 		require.NoError(t, logDB.Create(&logs[i]).Error)
 	}
@@ -110,6 +128,9 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}))
 			if tc.kind == "clickhouse" {
 				t.Setenv("LOG_SQL_DSN", isolatedDSN)
+				// APIDUO:log-final:BEGIN
+				t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "0")
+				// APIDUO:log-final:END
 				require.NoError(t, model.InitLogDB())
 			} else {
 				require.NoError(t, db.AutoMigrate(&model.Log{}))
@@ -123,6 +144,27 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			t.Logf("log database: %s %s", tc.kind, version)
 			now := time.Now().Unix()
 			seedExportLogs(t, mainDB, model.LOG_DB, now)
+			// APIDUO:log-final:BEGIN
+			if tc.kind == "clickhouse" {
+				var physical, logical uint64
+				require.NoError(t, model.LOG_DB.Raw("SELECT count() FROM logs").Scan(&physical).Error)
+				require.EqualValues(t, 8, physical)
+				require.NoError(t, model.LOG_DB.Raw("SELECT count() FROM logs FINAL").Scan(&logical).Error)
+				require.EqualValues(t, 4, logical)
+
+				filter := model.LogFilter{StartTimestamp: now - 2*24*3600, EndTimestamp: now + 3600}
+				stat, err := model.SumLogStats(filter, 1)
+				require.NoError(t, err)
+				assert.Equal(t, 10, stat.Quota)
+				total, err := model.CountLogsForExport(t.Context(), filter, 1)
+				require.NoError(t, err)
+				assert.EqualValues(t, 2, total)
+				recent, err := model.GetLogByTokenId(17)
+				require.NoError(t, err)
+				require.Len(t, recent, 1)
+				assert.Equal(t, "a-1", recent[0].RequestId)
+			}
+			// APIDUO:log-final:END
 			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
 
 			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
