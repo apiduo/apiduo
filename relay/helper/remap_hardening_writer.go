@@ -2,14 +2,15 @@ package helper
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 )
 
-// maxBufferedRemapBody bounds how much of a non-streaming response the writer
+// MaxBufferedRemapBody bounds how much of a non-streaming response the writer
 // holds in memory. A chat completion larger than this is not something the
 // gateway is willing to buffer; refusing it is better than forwarding bytes it
 // could not rewrite, because forwarding is the leak this writer exists to stop.
@@ -17,7 +18,7 @@ import (
 // advancedcustom/apiduo_image_response.go): base64-inlined image responses such
 // as gemini-nano-banana-2.1 routinely exceed 8 MiB, and a tighter limit here
 // turns a valid image reply into a 502 after the handler already settled.
-const maxBufferedRemapBody = 64 << 20
+const MaxBufferedRemapBody = 64 << 20
 
 // RemapHardeningWriter reports the client's own model name in the response and
 // removes upstream fingerprints, but only for requests that the channel's
@@ -78,7 +79,7 @@ var clientHeaderAllowlist = map[string]bool{
 	"retry-after":         true,
 	// Set inside Relay, after the snapshot: without it nginx buffers the SSE
 	// stream and the first token arrives only when the whole answer is done.
-	"x-accel-buffering":   true,
+	"x-accel-buffering": true,
 }
 
 // dropUpstreamHeaders removes headers that neither the client protocol needs
@@ -196,7 +197,7 @@ func (w *RemapHardeningWriter) Write(b []byte) (int, error) {
 		w.sendHeader()
 		return w.writeStream(b)
 	}
-	if w.body.Len()+len(b) > maxBufferedRemapBody {
+	if w.body.Len()+len(b) > MaxBufferedRemapBody {
 		w.overflow = true
 		return len(b), nil
 	}
@@ -268,18 +269,23 @@ func (w *RemapHardeningWriter) Finalize() {
 		return
 	}
 	if w.overflow {
-		w.status = http.StatusBadGateway
-		w.sendHeader()
-		_, _ = w.ResponseWriter.Write([]byte(
-			`{"error":{"message":"The upstream response was too large to rewrite.","type":"server_error","code":"upstream_response_too_large"}}`,
-		))
+		w.rejectOversized()
 		return
 	}
 	raw := w.body.Bytes()
-	w.body.Reset()
+	// Never keep a multi-megabyte backing array alive in the pooled gin context
+	// after the response has been written.
+	w.body = bytes.Buffer{}
 	body := raw
 	if len(raw) > 0 {
-		if rewritten, changed := rewriteUpstreamIdentity(raw, w.public); changed {
+		rewritten, changed, err := rewriteUpstreamIdentity(raw, w.public)
+		if err != nil {
+			// Fail closed: forwarding bytes the writer could not rewrite is the
+			// leak it exists to stop.
+			w.rejectOversized()
+			return
+		}
+		if changed {
 			body = rewritten
 		}
 	}
@@ -287,6 +293,49 @@ func (w *RemapHardeningWriter) Finalize() {
 	if len(body) > 0 {
 		_, _ = w.ResponseWriter.Write(body)
 	}
+}
+
+func (w *RemapHardeningWriter) rejectOversized() {
+	w.status = http.StatusBadGateway
+	w.body = bytes.Buffer{}
+	w.sendHeader()
+	_, _ = w.ResponseWriter.Write([]byte(
+		`{"error":{"message":"The upstream response was too large to rewrite.","type":"server_error","code":"upstream_response_too_large"}}`,
+	))
+}
+
+// ConsumeRemapHardeningOverflow reports whether the hardening writer on this
+// response refused bytes, and resets it so the caller's error envelope can be
+// written through the same writer.
+//
+// The handler settles billing before Finalize runs, so a body that grows past
+// the buffer after the caller's own size check (for example a reply plugin
+// rewriting the response) would otherwise turn into a 502 after settlement.
+// Handlers call this right after writing their body and return a normal local
+// error when it reports true. The writer chain is walked because reply plugins
+// wrap this writer.
+func ConsumeRemapHardeningOverflow(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	var writer http.ResponseWriter = c.Writer
+	for writer != nil {
+		if hardening, ok := writer.(*RemapHardeningWriter); ok {
+			hardening.decide()
+			if !hardening.active || !hardening.overflow {
+				return false
+			}
+			hardening.body = bytes.Buffer{}
+			hardening.overflow = false
+			return true
+		}
+		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return false
+		}
+		writer = unwrapper.Unwrap()
+	}
+	return false
 }
 
 // writeStream rewrites the events that are complete and keeps the tail, so a
@@ -342,7 +391,12 @@ func rewriteSSELine(line []byte, public string) []byte {
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
 		return line
 	}
-	rewritten, changed := rewriteUpstreamIdentity(payload, public)
+	rewritten, changed, err := rewriteUpstreamIdentity(payload, public)
+	if err != nil {
+		// A line carrying more identity slots than the edit budget is dropped
+		// rather than forwarded unrewritten: forwarding would leak the model.
+		return nil
+	}
 	if !changed {
 		return line
 	}
@@ -353,177 +407,321 @@ func rewriteSSELine(line []byte, public string) []byte {
 	return out
 }
 
-// rewriteUpstreamIdentity replaces the identity fields a client must not see.
-//
-// It works on bytes rather than by decoding: the fields are fixed keys holding
-// a string, and the escaping that makes a JSON string safe also makes this
-// scan safe. A quoted "model" inside content is written \"model\", which never
-// matches the unescaped key; a different key such as "model_version" does not
-// match either, because the key must be followed by a closing quote.
-func rewriteUpstreamIdentity(payload []byte, public string) ([]byte, bool) {
-	// Only an object can carry these fields. Anything else (an HTML error page
-	// relayed verbatim, a bare string) is left untouched rather than risking a
-	// rewrite of prose that happens to contain the pattern.
-	if trimmed := bytes.TrimLeft(payload, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
-		return payload, false
-	}
-	out := payload
-	changed := false
-	for range 4 {
-		next, replaced := replaceJSONStringValue(out, "model", public)
-		if !replaced {
-			break
-		}
-		out, changed = next, true
-	}
-	if next, replaced := replaceJSONStringValue(out, "modelVersion", public); replaced {
-		out, changed = next, true
-	}
-	// Provider fingerprint plus the three provenance fields the conversion
-	// layer writes into usage. All four are gateway accounting state: no vendor
-	// returns them, and each one names the dialect or wiring behind the answer.
-	for _, key := range []string{
-		"system_fingerprint",
-		"billing_usage",
-		"usage_semantic",
-		"usage_source",
-	} {
-		if next, replaced := nullJSONField(out, key); replaced {
-			out, changed = next, true
-		}
-	}
-	if !changed {
-		return payload, false
-	}
-	return out, true
+// Identity slots are addressed by JSON path, not by key name. The protocols
+// put the executed model directly on the response object or inside one known
+// envelope; every other occurrence of the same key (tool-call arguments, a
+// quoted request fragment, message content) is business data and must survive
+// untouched.
+var identityModelPaths = map[string]bool{
+	"model":          true,
+	"modelVersion":   true,
+	"message.model":  true,
+	"response.model": true,
 }
 
-// findJSONValueStart locates the first byte of the value for key.
-func findJSONValueStart(src []byte, key string) (int, bool) {
-	needle := []byte(`"` + key + `"`)
-	for i := 0; i+len(needle) <= len(src); i++ {
-		if !bytes.Equal(src[i:i+len(needle)], needle) {
-			continue
+// Provider fingerprint plus the three provenance fields the conversion layer
+// writes into usage. All four are gateway accounting state: no vendor returns
+// them, and each one names the dialect or wiring behind the answer. They live
+// inside the usage object of each protocol, so only those paths are nulled.
+var identityNullPaths = map[string]bool{
+	"system_fingerprint":            true,
+	"usage.billing_usage":           true,
+	"usage.usage_semantic":          true,
+	"usage.usage_source":            true,
+	"message.usage.billing_usage":   true,
+	"message.usage.usage_semantic":  true,
+	"message.usage.usage_source":    true,
+	"response.usage.billing_usage":  true,
+	"response.usage.usage_semantic": true,
+	"response.usage.usage_source":   true,
+	"usageMetadata.billing_usage":   true,
+	"usageMetadata.usage_semantic":  true,
+	"usageMetadata.usage_source":    true,
+}
+
+// Objects the walker descends into because they hold an identity slot. Every
+// other nested value is skipped structurally without being parsed.
+var identityContainerPaths = map[string]bool{
+	"usage":          true,
+	"usageMetadata":  true,
+	"message":        true,
+	"response":       true,
+	"message.usage":  true,
+	"response.usage": true,
+}
+
+// identityEdit is one exact value span to replace. Spans are located by the
+// structural walk below, never by a textual search, so a JSON string that
+// happens to mention "model" cannot match.
+type identityEdit struct {
+	start int
+	end   int
+	with  []byte
+}
+
+// maxIdentityEdits bounds how many slots one body may rewrite. A protocol
+// response carries at most a handful; a body with millions of duplicate
+// identity keys would otherwise amplify into a rewritten buffer much larger
+// than the input limit allows. Exceeding the cap fails closed.
+const maxIdentityEdits = 64
+
+// errIdentityRewriteOverflow reports that rewriting would amplify the body past
+// the buffer the hardening writer is willing to produce.
+var errIdentityRewriteOverflow = errors.New("identity rewrite exceeds the edit budget")
+
+type identityScanner struct {
+	src      []byte
+	quoted   []byte
+	edits    []identityEdit
+	overflow bool
+}
+
+func (s *identityScanner) record(edit identityEdit) bool {
+	if len(s.edits) >= maxIdentityEdits {
+		s.overflow = true
+		return false
+	}
+	s.edits = append(s.edits, edit)
+	return true
+}
+
+// rewriteUpstreamIdentity replaces the identity fields a client must not see.
+//
+// It walks the JSON object by object and rewrites only the protocol paths in
+// identityModelPaths / identityNullPaths. Nested business data is skipped as an
+// opaque value: a functionCall argument named "modelVersion" is not the
+// modelVersion of the response, and rewriting it would both corrupt the tool
+// call and leave the real executed model exposed.
+//
+// The third return value is non-nil when the body cannot be rewritten safely
+// (the edit budget was exceeded); callers must fail closed instead of
+// forwarding the original bytes.
+func rewriteUpstreamIdentity(payload []byte, public string) ([]byte, bool, error) {
+	quoted, err := common.Marshal(public)
+	if err != nil {
+		return payload, false, err
+	}
+	scanner := &identityScanner{src: payload, quoted: quoted}
+	end, ok := scanner.object(0, "")
+	if scanner.overflow {
+		return nil, false, errIdentityRewriteOverflow
+	}
+	// Only a well-formed object is rewritten: an HTML error page or a bare
+	// string relayed verbatim must not have prose rewritten.
+	if !ok || len(scanner.edits) == 0 || skipJSONSpace(payload, end) != len(payload) {
+		return payload, false, nil
+	}
+	size := len(payload)
+	for _, edit := range scanner.edits {
+		size += len(edit.with) - (edit.end - edit.start)
+	}
+	out := make([]byte, 0, size)
+	last := 0
+	for _, edit := range scanner.edits {
+		out = append(out, payload[last:edit.start]...)
+		out = append(out, edit.with...)
+		last = edit.end
+	}
+	out = append(out, payload[last:]...)
+	return out, true, nil
+}
+
+// object walks the object at start and returns the index just past its closing
+// brace. path is the dotted location of the object from the response root (""
+// for the root itself).
+func (s *identityScanner) object(start int, path string) (int, bool) {
+	src := s.src
+	i := skipJSONSpace(src, start)
+	if i >= len(src) || src[i] != '{' {
+		return 0, false
+	}
+	i = skipJSONSpace(src, i+1)
+	if i < len(src) && src[i] == '}' {
+		return i + 1, true
+	}
+	for {
+		if i >= len(src) || src[i] != '"' {
+			return 0, false
 		}
-		j := i + len(needle)
-		for j < len(src) && (src[j] == ' ' || src[j] == '\t') {
-			j++
+		keyEnd, ok := scanJSONStringEnd(src, i)
+		if !ok {
+			return 0, false
 		}
-		if j >= len(src) || src[j] != ':' {
-			continue
+		key, ok := decodeIdentityKey(src[i:keyEnd])
+		if !ok {
+			return 0, false
 		}
-		j++
-		for j < len(src) && (src[j] == ' ' || src[j] == '\t') {
-			j++
+		i = skipJSONSpace(src, keyEnd)
+		if i >= len(src) || src[i] != ':' {
+			return 0, false
 		}
-		if j < len(src) {
-			return j, true
+		i = skipJSONSpace(src, i+1)
+		// A literal dot inside a key must not alias a nested path such as
+		// "message.model": only keys without dots can name an identity slot.
+		memberPath := ""
+		if !strings.Contains(key, ".") {
+			memberPath = key
+			if path != "" {
+				memberPath = path + "." + key
+			}
 		}
+		valueEnd, ok := s.member(i, memberPath)
+		if s.overflow {
+			return 0, false
+		}
+		if !ok {
+			return 0, false
+		}
+		i = skipJSONSpace(src, valueEnd)
+		if i >= len(src) {
+			return 0, false
+		}
+		switch src[i] {
+		case ',':
+			i = skipJSONSpace(src, i+1)
+		case '}':
+			return i + 1, true
+		default:
+			return 0, false
+		}
+	}
+}
+
+// member consumes the value of one object member at the given dotted path,
+// recording an edit when the path is an identity slot.
+func (s *identityScanner) member(start int, path string) (int, bool) {
+	src := s.src
+	if identityModelPaths[path] {
+		if start < len(src) && src[start] == '"' {
+			end, ok := scanJSONStringEnd(src, start)
+			if !ok {
+				return 0, false
+			}
+			if !bytes.Equal(src[start+1:end-1], s.quoted[1:len(s.quoted)-1]) {
+				if !s.record(identityEdit{start: start, end: end, with: s.quoted}) {
+					return 0, false
+				}
+			}
+			return end, true
+		}
+		return skipJSONValue(src, start)
+	}
+	if identityNullPaths[path] {
+		end, ok := skipJSONValue(src, start)
+		if !ok {
+			return 0, false
+		}
+		if end-start != len("null") || !bytes.Equal(src[start:end], []byte("null")) {
+			if !s.record(identityEdit{start: start, end: end, with: []byte("null")}) {
+				return 0, false
+			}
+		}
+		return end, true
+	}
+	if identityContainerPaths[path] && start < len(src) && src[start] == '{' {
+		return s.object(start, path)
+	}
+	return skipJSONValue(src, start)
+}
+
+// decodeIdentityKey unquotes an object key. Plain keys take the fast path;
+// escaped keys fall back to the project JSON codec.
+func decodeIdentityKey(token []byte) (string, bool) {
+	if len(token) < 2 || token[0] != '"' || token[len(token)-1] != '"' {
+		return "", false
+	}
+	inner := token[1 : len(token)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		return string(inner), true
+	}
+	var key string
+	if err := common.Unmarshal(token, &key); err != nil {
+		return "", false
+	}
+	return key, true
+}
+
+func skipJSONSpace(src []byte, i int) int {
+	for i < len(src) {
+		switch src[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// scanJSONStringEnd returns the index just past the closing quote of the
+// string starting at start. Bytes.IndexByte keeps long values (base64 images)
+// to a single scan while the backslash parity still honours escapes.
+func scanJSONStringEnd(src []byte, start int) (int, bool) {
+	if start >= len(src) || src[start] != '"' {
+		return 0, false
+	}
+	i := start + 1
+	for i < len(src) {
+		rel := bytes.IndexByte(src[i:], '"')
+		if rel < 0 {
+			return 0, false
+		}
+		end := i + rel
+		escaped := false
+		for k := end - 1; k > start && src[k] == '\\'; k-- {
+			escaped = !escaped
+		}
+		if !escaped {
+			return end + 1, true
+		}
+		i = end + 1
 	}
 	return 0, false
 }
 
-// findJSONValueEnd returns the exclusive end of the JSON value starting at
-// start. Strings honour escapes; objects and arrays are balanced, skipping
-// braces that appear inside string literals.
-func findJSONValueEnd(src []byte, start int) int {
-	if start >= len(src) {
-		return -1
+// skipJSONValue returns the index just past the JSON value at start. Strings
+// are jumped over as a unit and containers are balanced, so nested payloads
+// are never interpreted.
+func skipJSONValue(src []byte, i int) (int, bool) {
+	if i >= len(src) {
+		return 0, false
 	}
-	switch src[start] {
+	switch src[i] {
 	case '"':
-		for i := start + 1; i < len(src); i++ {
-			if src[i] == '\\' {
-				i++
-				continue
-			}
-			if src[i] == '"' {
-				return i + 1
-			}
-		}
-		return -1
+		return scanJSONStringEnd(src, i)
 	case '{', '[':
 		depth := 0
-		for i := start; i < len(src); i++ {
+		for i < len(src) {
 			switch src[i] {
 			case '"':
-				for i++; i < len(src); i++ {
-					if src[i] == '\\' {
-						i++
-						continue
-					}
-					if src[i] == '"' {
-						break
-					}
+				end, ok := scanJSONStringEnd(src, i)
+				if !ok {
+					return 0, false
 				}
+				i = end
 			case '{', '[':
 				depth++
+				i++
 			case '}', ']':
 				depth--
+				i++
 				if depth == 0 {
-					return i + 1
+					return i, true
 				}
+			default:
+				i++
 			}
 		}
-		return -1
+		return 0, false
 	default:
-		for i := start; i < len(src); i++ {
+		start := i
+		for i < len(src) {
 			switch src[i] {
 			case ',', '}', ']', ' ', '\t', '\r', '\n':
-				return i
+				return i, i > start
 			}
+			i++
 		}
-		return len(src)
+		return i, i > start
 	}
-}
-
-func findJSONStringValue(src []byte, key string) (int, int, bool) {
-	start, ok := findJSONValueStart(src, key)
-	if !ok || src[start] != '"' {
-		return 0, 0, false
-	}
-	end := findJSONValueEnd(src, start)
-	if end < 0 {
-		return 0, 0, false
-	}
-	return start, end, true
-}
-
-func replaceJSONStringValue(src []byte, key, value string) ([]byte, bool) {
-	start, end, ok := findJSONStringValue(src, key)
-	if !ok {
-		return src, false
-	}
-	if bytes.Equal(src[start+1:end-1], []byte(value)) {
-		return src, false
-	}
-	quoted := strconv.AppendQuote(nil, value)
-	out := make([]byte, 0, len(src)-(end-start)+len(quoted))
-	out = append(out, src[:start]...)
-	out = append(out, quoted...)
-	out = append(out, src[end:]...)
-	return out, true
-}
-
-// nullJSONField replaces any JSON value with null. Nulling keeps the key for
-// clients that read it while carrying nothing: the fingerprint names the
-// provider configuration, and billing_usage names the wiring behind the
-// conversion (source: oai_chat, semantic: openai).
-func nullJSONField(src []byte, key string) ([]byte, bool) {
-	start, ok := findJSONValueStart(src, key)
-	if !ok {
-		return src, false
-	}
-	end := findJSONValueEnd(src, start)
-	if end < 0 {
-		return src, false
-	}
-	if end-start == 4 && bytes.Equal(src[start:end], []byte("null")) {
-		return src, false
-	}
-	out := make([]byte, 0, len(src)-(end-start)+4)
-	out = append(out, src[:start]...)
-	out = append(out, "null"...)
-	out = append(out, src[end:]...)
-	return out, true
 }

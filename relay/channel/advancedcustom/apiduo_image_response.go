@@ -200,7 +200,13 @@ func finishImageNativeResponse(
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
+	if apiErr := checkImageResponseSize(c, info, len(out)); apiErr != nil {
+		return nil, apiErr
+	}
 	writeImageJSON(c, out)
+	if apiErr := rejectHardeningOverflow(c); apiErr != nil {
+		return nil, apiErr
+	}
 	return usage, nil
 }
 
@@ -450,7 +456,7 @@ func alignImageCarriers(ctx context.Context, channelID int, response *imageRespo
 			if item.URL == "" || service.ArtifactStorageCovers(channelID, item.URL) {
 				continue
 			}
-			raw, mime, fetchErr := service.FetchArtifactBytes(ctx, item.URL)
+			raw, mime, fetchErr := artifactFetchBytes(ctx, item.URL)
 			if fetchErr != nil || len(raw) == 0 {
 				continue
 			}
@@ -467,7 +473,7 @@ func alignImageCarriers(ctx context.Context, channelID int, response *imageRespo
 		if item.URL == "" || item.B64JSON != "" {
 			continue
 		}
-		raw, _, err := service.FetchArtifactBytes(ctx, item.URL)
+		raw, _, err := artifactFetchBytes(ctx, item.URL)
 		if err != nil || len(raw) == 0 {
 			continue
 		}
@@ -719,6 +725,13 @@ func finishImageChatResponse(
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeInvalidRequest, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 	}
+	// Only a whole-JSON reply passes through the hardening buffer; an SSE body
+	// is streamed line by line and is not subject to its size ceiling.
+	if !isStream {
+		if apiErr := checkImageResponseSize(c, info, len(output)); apiErr != nil {
+			return nil, apiErr
+		}
+	}
 	if isStream {
 		// 不能用 writeImageJSON：它会写 application/json，SSE 客户端会按
 		// JSON 解析而拿不到事件流。
@@ -735,6 +748,9 @@ func finishImageChatResponse(
 		// 与其它入口共用同一个出口：不复制上游响应头（Server / X-Goog-* /
 		// Set-Cookie 都是身份），并统一挂 trace。
 		writeImageJSON(c, output)
+	}
+	if apiErr := rejectHardeningOverflow(c); apiErr != nil {
+		return nil, apiErr
 	}
 
 	// 计费口径必须与 ImageHelper 完全一致，否则同一个模型从不同入口调用
@@ -757,6 +773,62 @@ func finishImageChatResponse(
 }
 
 const imageLargeResponseMaxBytes = 64 << 20
+
+// imageRewriteLimit is the body size remap_hardening is willing to buffer. It
+// mirrors helper.MaxBufferedRemapBody; tests lower it to exercise the rejection
+// path without rendering a real 64 MiB reply.
+var imageRewriteLimit = helper.MaxBufferedRemapBody
+
+// artifactFetchBytes downloads an upstream artifact URL during carrier
+// normalisation. Tests replace it to exercise the URL→base64 path without a
+// network or a weaker SSRF check.
+var artifactFetchBytes = service.FetchArtifactBytes
+
+// consumeHardeningOverflow reports and clears a hardening buffer overflow.
+// Tests replace it to exercise the post-write rejection path without filling a
+// real 64 MiB buffer.
+var consumeHardeningOverflow = helper.ConsumeRemapHardeningOverflow
+
+// checkImageResponseSize rejects a rendered image reply that remap_hardening
+// would refuse to buffer, before anything is written or settled.
+//
+// The hardening writer only notices the overflow in Finalize, which runs after
+// the handler settled billing: the caller would be charged for a 502 with no
+// image. Checking the exact downstream byte count here returns a non-retryable
+// local error instead, taking the normal refund and error envelope path.
+// Channels without the hardening rewrite are not buffered by this writer and
+// keep their existing ceiling on the upstream raw body only.
+func checkImageResponseSize(c *gin.Context, info *common.RelayInfo, size int) *types.NewAPIError {
+	if size <= imageRewriteLimit || !helper.RemapResponseRewrite(c, info) {
+		return nil
+	}
+	return newImageResponseTooLargeError(fmt.Errorf("rendered image response is %d bytes, over the %d-byte remap hardening buffer", size, imageRewriteLimit))
+}
+
+// newImageResponseTooLargeError is a local, non-retryable gateway error: the
+// upstream succeeded, but the reply cannot be handed to the hardening writer.
+// NewErrorWithStatusCode (not NewOpenAIError) keeps request policy from
+// classifying it as an upstream failure.
+func newImageResponseTooLargeError(reason error) *types.NewAPIError {
+	return types.NewErrorWithStatusCode(
+		reason,
+		types.ErrorCodeResponseTooLarge,
+		http.StatusBadGateway,
+		types.ErrOptionWithSkipRetry(),
+	)
+}
+
+// rejectHardeningOverflow runs right after a response body has been written.
+// A downstream response rewriter (reply plugins) can enlarge the body past
+// what the pre-write check saw; the hardening writer then drops it and would
+// report 502 only in Finalize, after the handler settled billing. Consuming the
+// overflow here turns that into a normal refundable error instead.
+func rejectHardeningOverflow(c *gin.Context) *types.NewAPIError {
+	if !consumeHardeningOverflow(c) {
+		return nil
+	}
+	return newImageResponseTooLargeError(errors.New("rendered image response exceeded the remap hardening buffer after response rewriting"))
+}
 
 // geminiImageBlockedError 区分「上游拒画」与「网关读不懂」：前者 400 且不重试，
 // 后者 502。两者都不允许把上游原文透给客户端。
@@ -997,6 +1069,14 @@ func finishImageGeminiResponse(c *gin.Context, resp *http.Response, info *common
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
+	// alt=sse is streamed line by line and never buffered by the hardening
+	// writer; the plain JSON body and the JSON array (stream without alt=sse)
+	// are whole bodies and must fit the buffer.
+	if !geminiStreamWantsSSE(c) {
+		if apiErr := checkImageResponseSize(c, info, geminiDownstreamResponseSize(c, len(out))); apiErr != nil {
+			return nil, apiErr
+		}
+	}
 	// 上游始终走非流式：图片是完整产物，分片 base64 对客户端没有价值。
 	// 客户端若请求 :streamGenerateContent，就把完整响应包成一帧 SSE——
 	// Google SDK 的流式解析只认 data: 行，一帧完整 GenerateContentResponse 可读。
@@ -1004,6 +1084,9 @@ func finishImageGeminiResponse(c *gin.Context, resp *http.Response, info *common
 		writeGeminiStreamResponse(c, out)
 	} else {
 		writeImageJSON(c, out)
+	}
+	if apiErr := rejectHardeningOverflow(c); apiErr != nil {
+		return nil, apiErr
 	}
 	markImageRequest(info, 1)
 	return decoded.billedUsageWith(info), nil
@@ -1029,7 +1112,7 @@ func geminiStreamRequest(c *gin.Context) bool {
 // 一刀切回 SSE 会让后者按 JSON 数组解析失败。
 // 两种载体都只有一帧：上游是非流式的，这里不伪造渐进输出。
 func writeGeminiStreamResponse(c *gin.Context, body []byte) {
-	if strings.EqualFold(strings.TrimSpace(c.Query("alt")), "sse") {
+	if geminiStreamWantsSSE(c) {
 		writeGeminiSSE(c, body)
 		return
 	}
@@ -1043,6 +1126,23 @@ func writeGeminiStreamResponse(c *gin.Context, body []byte) {
 	c.Writer.WriteHeader(http.StatusOK)
 	_, _ = c.Writer.Write(payload)
 	trace.CaptureResponseBody(c, payload)
+}
+
+func geminiStreamWantsSSE(c *gin.Context) bool {
+	return strings.EqualFold(strings.TrimSpace(c.Query("alt")), "sse")
+}
+
+// geminiDownstreamResponseSize returns the exact downstream byte count for a
+// rendered body: the SSE frame when alt=sse, the JSON array for a stream
+// without alt=sse, and the bare object otherwise.
+func geminiDownstreamResponseSize(c *gin.Context, bodyLen int) int {
+	if geminiStreamWantsSSE(c) {
+		return len("data: ") + bodyLen + 2
+	}
+	if geminiStreamRequest(c) {
+		return bodyLen + 2
+	}
+	return bodyLen
 }
 
 // writeGeminiSSE 写一帧完整响应，供 alt=sse 使用。
@@ -1108,7 +1208,13 @@ func finishImageResponsesResponse(c *gin.Context, resp *http.Response, info *com
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
+	if apiErr := checkImageResponseSize(c, info, len(out)); apiErr != nil {
+		return nil, apiErr
+	}
 	writeImageJSON(c, out)
+	if apiErr := rejectHardeningOverflow(c); apiErr != nil {
+		return nil, apiErr
+	}
 	markImageRequest(info, 1)
 	return decoded.billedUsageWith(info), nil
 }

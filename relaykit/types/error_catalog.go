@@ -14,6 +14,12 @@ import (
 // as a caller-facing 404 instead of an internal 500.
 const ErrorCodeModelPriceNotConfigured ErrorCode = "model_price_not_configured"
 
+// ErrorCodeResponseTooLarge marks a reply the gateway rendered but cannot hand
+// to remap hardening (its buffer is bounded). The image protocol raises it
+// before writing or settling, so the caller sees the same client identity the
+// writer used to emit after settlement.
+const ErrorCodeResponseTooLarge ErrorCode = "upstream_response_too_large"
+
 // ClientError is the only error identity a client may observe for a request
 // whose model was remapped by a channel with remap_hardening enabled.
 //
@@ -134,6 +140,10 @@ var clientErrorByCode = map[string]string{
 	// model is: retrying the same request cannot help, and a 5xx would make a
 	// deployment misconfiguration look like a transient outage.
 	string(ErrorCodeModelPriceNotConfigured): ClientCodeModelNotFound,
+
+	// A response the gateway built but cannot rewrite stays a distinct 502:
+	// retrying the same request reproduces the same size.
+	string(ErrorCodeResponseTooLarge): ClientCodeResponseTooLarge,
 
 	// upstream codes worth preserving the meaning of
 	"context_length_exceeded":  ClientCodeContextLengthExceeded,

@@ -8,7 +8,7 @@ func BenchmarkRewriteUpstreamIdentity(b *testing.B) {
 	payload := []byte(`{"id":"chatcmpl-9f2b","object":"chat.completion","created":1763568000,"model":"deepseek-v3-250101","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}`)
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _ = rewriteUpstreamIdentity(payload, "acme-pro")
+		_, _, _ = rewriteUpstreamIdentity(payload, "acme-pro")
 	}
 }
 

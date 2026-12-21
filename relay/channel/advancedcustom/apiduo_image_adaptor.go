@@ -106,6 +106,14 @@ func (a *Adaptor) prepareImageProtocol(
 		if !ok {
 			return nil, true, errors.New("gemini image protocol requires a generateContent request")
 		}
+		// :streamGenerateContent without alt=sse is answered as a JSON array
+		// (application/json). An SSE keep-alive ping would switch headers to
+		// text/event-stream and put the hardening writer into SSE mode, where
+		// the newline-less array stays in its carry buffer and never reaches
+		// the client.
+		if geminiStreamRequest(c) && !geminiStreamWantsSSE(c) {
+			info.DisablePing = true
+		}
 		canonical, err = canonicalFromGemini(request, info.UpstreamModelName)
 
 	default:

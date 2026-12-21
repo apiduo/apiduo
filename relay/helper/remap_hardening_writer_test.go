@@ -75,7 +75,10 @@ func TestRewriteUpstreamIdentityRewritesModelPerProtocol(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rewritten, changed := rewriteUpstreamIdentity([]byte(tc.payload), "acme-pro")
+			rewritten, changed, err := rewriteUpstreamIdentity([]byte(tc.payload), "acme-pro")
+			if err != nil {
+				t.Fatalf("rewrite error: %v", err)
+			}
 			if !changed {
 				t.Fatalf("payload was not rewritten")
 			}
@@ -86,9 +89,9 @@ func TestRewriteUpstreamIdentityRewritesModelPerProtocol(t *testing.T) {
 
 func TestRewriteUpstreamIdentityLeavesContentAlone(t *testing.T) {
 	payload := `{"model":"deepseek-v3","choices":[{"message":{"content":"the model deepseek-v3 said hi"}}]}`
-	rewritten, changed := rewriteUpstreamIdentity([]byte(payload), "acme-pro")
-	if !changed {
-		t.Fatalf("model field should have been rewritten")
+	rewritten, changed, err := rewriteUpstreamIdentity([]byte(payload), "acme-pro")
+	if err != nil || !changed {
+		t.Fatalf("model field should have been rewritten: changed=%v err=%v", changed, err)
 	}
 	obj := decodeObject(t, rewritten)
 	choices, _ := obj["choices"].([]any)
@@ -111,7 +114,10 @@ func TestRewriteUpstreamIdentityNoopCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rewritten, changed := rewriteUpstreamIdentity([]byte(tc.payload), "acme-pro")
+			rewritten, changed, err := rewriteUpstreamIdentity([]byte(tc.payload), "acme-pro")
+			if err != nil {
+				t.Fatalf("rewrite error: %v", err)
+			}
 			if changed {
 				t.Fatalf("payload should not be rewritten, got %s", rewritten)
 			}
@@ -240,7 +246,7 @@ func TestRemapHardeningWriterRejectsOversizedBody(t *testing.T) {
 	writer, rec := newHardeningContext(t, true, true)
 	writer.Header().Set("Content-Type", "application/json")
 	writer.status = http.StatusOK
-	writer.body.Write(make([]byte, maxBufferedRemapBody))
+	writer.body.Write(make([]byte, MaxBufferedRemapBody))
 	_, _ = writer.Write([]byte("x"))
 	writer.Finalize()
 	if rec.Code != http.StatusBadGateway {
@@ -318,7 +324,10 @@ func TestRewriteUpstreamIdentityClearsBillingUsage(t *testing.T) {
 	// The Claude/Gemini conversion records which dialect produced the usage.
 	// It is an object, so nulling has to balance braces rather than quotes.
 	payload := []byte(`{"type":"message","model":"deepseek-v3","usage":{"input_tokens":1,"billing_usage":{"source":"oai_chat","semantic":"openai","openai_usage":{"prompt_tokens":1}}}}`)
-	out, changed := rewriteUpstreamIdentity(payload, "acme-pro")
+	out, changed, err := rewriteUpstreamIdentity(payload, "acme-pro")
+	if err != nil {
+		t.Fatalf("rewrite error: %v", err)
+	}
 	if !changed {
 		t.Fatal("expected a rewrite")
 	}
@@ -340,7 +349,10 @@ func TestRewriteUpstreamIdentityClearsBillingUsage(t *testing.T) {
 func TestRewriteUpstreamIdentityIgnoresKeyNamesInContent(t *testing.T) {
 	// A message that merely mentions the key must survive untouched.
 	payload := []byte(`{"model":"deepseek-v3","choices":[{"message":{"content":"we log billing_usage: nowhere"}}]}`)
-	out, _ := rewriteUpstreamIdentity(payload, "acme-pro")
+	out, _, err := rewriteUpstreamIdentity(payload, "acme-pro")
+	if err != nil {
+		t.Fatalf("rewrite error: %v", err)
+	}
 	if !strings.Contains(string(out), "billing_usage: nowhere") {
 		t.Fatalf("content was damaged: %s", out)
 	}
@@ -350,7 +362,10 @@ func TestRewriteUpstreamIdentityClearsUsageProvenance(t *testing.T) {
 	// dto.Usage carries three internal markers besides the fingerprint. None is
 	// a vendor field; all of them name the dialect behind the numbers.
 	payload := []byte(`{"model":"deepseek-v3","usage":{"prompt_tokens":7,"usage_semantic":"anthropic","usage_source":"anthropic","billing_usage":{"source":"claude_messages","semantic":"anthropic"}}}`)
-	out, changed := rewriteUpstreamIdentity(payload, "acme-pro")
+	out, changed, err := rewriteUpstreamIdentity(payload, "acme-pro")
+	if err != nil {
+		t.Fatalf("rewrite error: %v", err)
+	}
 	if !changed {
 		t.Fatal("expected a rewrite")
 	}
@@ -372,6 +387,296 @@ func TestRewriteUpstreamIdentityClearsUsageProvenance(t *testing.T) {
 		if usage[key] != nil {
 			t.Fatalf("%s should be null, got %v", key, usage[key])
 		}
+	}
+}
+
+func TestRewriteUpstreamIdentityIgnoresNestedModelKeys(t *testing.T) {
+	// Gemini native responses are relayed byte-for-byte after parsing, so a
+	// functionCall argument named modelVersion can appear before the response's
+	// own modelVersion. Only the top-level field is identity; the tool
+	// argument is the model's output and must stay intact.
+	payload := []byte(`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":{"modelVersion":"keep-version","model":"keep-model","billing_usage":"keep-usage"}}}]}}],"usageMetadata":{"promptTokenCount":3,"billing_usage":{"source":"gemini_chat"},"modelVersion":"is-not-identity-here"},"modelVersion":"google/gemini-nano-banana-2.1"}`)
+	out, changed, err := rewriteUpstreamIdentity(payload, "acme-pro")
+	if err != nil {
+		t.Fatalf("rewrite error: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected a rewrite")
+	}
+	var probe map[string]any
+	if err := json.Unmarshal(out, &probe); err != nil {
+		t.Fatalf("rewritten payload is not valid JSON: %v", err)
+	}
+	if got := probe["modelVersion"]; got != "acme-pro" {
+		t.Fatalf("top-level modelVersion = %v, want acme-pro", got)
+	}
+	if strings.Contains(string(out), "google/gemini-nano-banana-2.1") {
+		t.Fatalf("executed model leaked: %s", out)
+	}
+	usage := probe["usageMetadata"].(map[string]any)
+	if usage["billing_usage"] != nil {
+		t.Fatalf("usageMetadata.billing_usage should be null, got %v", usage["billing_usage"])
+	}
+	if usage["modelVersion"] != "is-not-identity-here" {
+		t.Fatalf("usageMetadata.modelVersion is not an identity slot and was damaged: %v", usage["modelVersion"])
+	}
+	args := probe["candidates"].([]any)[0].(map[string]any)["content"].(map[string]any)["parts"].([]any)[0].(map[string]any)["functionCall"].(map[string]any)["args"].(map[string]any)
+	for key, want := range map[string]string{
+		"modelVersion":  "keep-version",
+		"model":         "keep-model",
+		"billing_usage": "keep-usage",
+	} {
+		if args[key] != want {
+			t.Fatalf("functionCall.args.%s changed to %v, want %s", key, args[key], want)
+		}
+	}
+}
+
+func TestRewriteUpstreamIdentityRewritesEnvelopeIdentityOnly(t *testing.T) {
+	// Claude message_start carries the model under message, Responses events
+	// carry it under response; nested tool inputs with the same keys must not
+	// be touched.
+	cases := []struct {
+		name    string
+		payload string
+		assert  func(t *testing.T, obj map[string]any)
+	}{
+		{
+			name:    "claude message_start",
+			payload: `{"type":"message_start","message":{"model":"claude-sonnet-4-5","content":[{"type":"tool_use","input":{"model":"keep"}}],"usage":{"billing_usage":{"source":"claude_messages"}}}}`,
+			assert: func(t *testing.T, obj map[string]any) {
+				message := obj["message"].(map[string]any)
+				if message["model"] != "acme-pro" {
+					t.Fatalf("message.model = %v, want acme-pro", message["model"])
+				}
+				input := message["content"].([]any)[0].(map[string]any)["input"].(map[string]any)
+				if input["model"] != "keep" {
+					t.Fatalf("tool input model changed to %v", input["model"])
+				}
+				if message["usage"].(map[string]any)["billing_usage"] != nil {
+					t.Fatalf("message.usage.billing_usage should be null")
+				}
+			},
+		},
+		{
+			name:    "responses completed event",
+			payload: `{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","usage":{"usage_semantic":"openai","usage_source":"oai_chat","billing_usage":{"source":"oai_chat"}},"output":[{"type":"function_call","arguments":"{\"model\":\"keep\"}","name":"model"}]}}`,
+			assert: func(t *testing.T, obj map[string]any) {
+				response := obj["response"].(map[string]any)
+				if response["model"] != "acme-pro" {
+					t.Fatalf("response.model = %v, want acme-pro", response["model"])
+				}
+				usage := response["usage"].(map[string]any)
+				for _, key := range []string{"usage_semantic", "usage_source", "billing_usage"} {
+					if usage[key] != nil {
+						t.Fatalf("response.usage.%s should be null, got %v", key, usage[key])
+					}
+				}
+				output := response["output"].([]any)[0].(map[string]any)
+				if output["name"] != "model" || output["arguments"] != `{"model":"keep"}` {
+					t.Fatalf("response output damaged: %v", output)
+				}
+			},
+		},
+		{
+			name:    "gemini usage metadata",
+			payload: `{"candidates":[],"usageMetadata":{"promptTokenCount":3,"billing_usage":{"source":"gemini_chat"}},"modelVersion":"gemini-2.5-pro"}`,
+			assert: func(t *testing.T, obj map[string]any) {
+				if obj["modelVersion"] != "acme-pro" {
+					t.Fatalf("modelVersion = %v, want acme-pro", obj["modelVersion"])
+				}
+				if obj["usageMetadata"].(map[string]any)["billing_usage"] != nil {
+					t.Fatalf("usageMetadata.billing_usage should be null")
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rewritten, changed, err := rewriteUpstreamIdentity([]byte(tc.payload), "acme-pro")
+			if err != nil {
+				t.Fatalf("rewrite error: %v", err)
+			}
+			if !changed {
+				t.Fatalf("payload was not rewritten")
+			}
+			tc.assert(t, decodeObject(t, rewritten))
+		})
+	}
+}
+
+func TestRewriteUpstreamIdentityClearsProvenanceInNestedUsage(t *testing.T) {
+	// message_start (Claude) and usageMetadata (Gemini) each carry a usage
+	// object; the provenance fields there are gateway accounting state too.
+	cases := []struct {
+		name    string
+		payload string
+		object  []string
+	}{
+		{
+			name:    "claude message usage",
+			payload: `{"type":"message_start","message":{"model":"claude-sonnet-4-5","usage":{"input_tokens":1,"usage_semantic":"anthropic","usage_source":"claude_messages","billing_usage":{"source":"claude_messages"}}}}`,
+			object:  []string{"message", "usage"},
+		},
+		{
+			name:    "gemini usage metadata",
+			payload: `{"candidates":[],"usageMetadata":{"promptTokenCount":3,"usage_semantic":"gemini","usage_source":"gemini_chat","billing_usage":{"source":"gemini_chat"}},"modelVersion":"gemini-2.5-pro"}`,
+			object:  []string{"usageMetadata"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, changed, err := rewriteUpstreamIdentity([]byte(tc.payload), "acme-pro")
+			if err != nil || !changed {
+				t.Fatalf("rewrite: changed=%v err=%v", changed, err)
+			}
+			var probe map[string]any
+			if err := json.Unmarshal(out, &probe); err != nil {
+				t.Fatalf("not valid JSON: %v", err)
+			}
+			container := probe
+			for _, step := range tc.object {
+				container = container[step].(map[string]any)
+			}
+			for _, key := range []string{"usage_semantic", "usage_source", "billing_usage"} {
+				if value, exists := container[key]; !exists || value != nil {
+					t.Fatalf("%s should be present and null, got %v (exists=%v)", key, value, exists)
+				}
+			}
+		})
+	}
+}
+
+func TestRewriteUpstreamIdentityKeepsLiteralDottedKeys(t *testing.T) {
+	// Dotted names are ordinary JSON keys, not a path: a key that literally
+	// contains a dot (or decodes to one) must not alias "message.model" or
+	// "usage.billing_usage".
+	payload := []byte(`{"message.model":"keep-1","usage.billing_usage":"keep-2","message\u002emodel":"keep-3","model":"deepseek-v3","usage":{"billing_usage":{"source":"oai_chat"}}}`)
+	out, changed, err := rewriteUpstreamIdentity(payload, "acme-pro")
+	if err != nil || !changed {
+		t.Fatalf("rewrite: changed=%v err=%v", changed, err)
+	}
+	text := string(out)
+	for _, keep := range []string{`"message.model":"keep-1"`, `"usage.billing_usage":"keep-2"`, `"message\u002emodel":"keep-3"`} {
+		if !strings.Contains(text, keep) {
+			t.Fatalf("%s was rewritten or dropped: %s", keep, text)
+		}
+	}
+	var probe map[string]any
+	if err := json.Unmarshal(out, &probe); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if probe["model"] != "acme-pro" {
+		t.Fatalf("model = %v, want acme-pro", probe["model"])
+	}
+	if probe["usage"].(map[string]any)["billing_usage"] != nil {
+		t.Fatalf("real usage.billing_usage should be null")
+	}
+}
+
+func TestRewriteUpstreamIdentityFailsClosedOnEditBudget(t *testing.T) {
+	// Millions of duplicate identity keys would otherwise amplify the output
+	// far past the input; past the budget the rewrite fails closed instead of
+	// allocating or forwarding unrewritten bytes.
+	var builder strings.Builder
+	builder.WriteByte('{')
+	for i := range maxIdentityEdits + 1 {
+		if i > 0 {
+			builder.WriteByte(',')
+		}
+		builder.WriteString(`"model":"a"`)
+	}
+	builder.WriteByte('}')
+	out, changed, err := rewriteUpstreamIdentity([]byte(builder.String()), "acme-pro")
+	if err == nil {
+		t.Fatalf("over-budget rewrite returned no error: changed=%v out=%d bytes", changed, len(out))
+	}
+}
+
+func TestRewriteUpstreamIdentityEscapesPublicNameAsJSON(t *testing.T) {
+	// The requested model name is admin data; it still has to be encoded as a
+	// JSON string, not a Go string literal, so control characters and quotes
+	// produce a parsable response.
+	public := "acme\"pro\x01"
+	out, changed, err := rewriteUpstreamIdentity([]byte(`{"model":"deepseek-v3"}`), public)
+	if err != nil || !changed {
+		t.Fatalf("rewrite: changed=%v err=%v", changed, err)
+	}
+	var probe map[string]any
+	if err := json.Unmarshal(out, &probe); err != nil {
+		t.Fatalf("not valid JSON: %v (%q)", err, out)
+	}
+	if probe["model"] != public {
+		t.Fatalf("model = %q, want %q", probe["model"], public)
+	}
+}
+
+func TestConsumeRemapHardeningOverflowResetsWriterForErrorEnvelope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	writer := NewRemapHardeningWriter(c.Writer, func() (string, bool) {
+		return "acme-pro", true
+	})
+	c.Writer = writer
+	writer.Header().Set("Content-Type", "application/json")
+	writer.status = http.StatusOK
+	writer.body.Write(make([]byte, MaxBufferedRemapBody))
+	_, _ = writer.Write([]byte("x"))
+
+	if !ConsumeRemapHardeningOverflow(c) {
+		t.Fatal("overflow was not reported")
+	}
+	if ConsumeRemapHardeningOverflow(c) {
+		t.Fatal("overflow must be consumed once")
+	}
+	// The caller's error envelope must now pass through the same writer rather
+	// than Finalize replaying the stale 502 for the dropped body.
+	writer.WriteHeader(http.StatusBadGateway)
+	_, _ = writer.Write([]byte(`{"error":{"code":"upstream_response_too_large"}}`))
+	writer.Finalize()
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	if got := rec.Body.String(); got != `{"error":{"code":"upstream_response_too_large"}}` {
+		t.Fatalf("error envelope not written: %q", got)
+	}
+}
+
+// responseWrappingWriter stands in for a reply plugin writer sitting on top of
+// the hardening writer.
+type responseWrappingWriter struct {
+	gin.ResponseWriter
+}
+
+func (w *responseWrappingWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func TestConsumeRemapHardeningOverflowWalksWriterChain(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	writer := NewRemapHardeningWriter(c.Writer, func() (string, bool) {
+		return "acme-pro", true
+	})
+	c.Writer = &responseWrappingWriter{ResponseWriter: writer}
+	writer.Header().Set("Content-Type", "application/json")
+	writer.status = http.StatusOK
+	writer.body.Write(make([]byte, MaxBufferedRemapBody))
+	_, _ = writer.Write([]byte("x"))
+
+	if !ConsumeRemapHardeningOverflow(c) {
+		t.Fatal("overflow must be found through the wrapping writer")
+	}
+	c.Writer.WriteHeader(http.StatusBadGateway)
+	_, _ = c.Writer.Write([]byte(`{"error":{"code":"upstream_response_too_large"}}`))
+	writer.Finalize()
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	if got := rec.Body.String(); got != `{"error":{"code":"upstream_response_too_large"}}` {
+		t.Fatalf("error envelope not written through wrapper: %q", got)
 	}
 }
 

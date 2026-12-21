@@ -133,6 +133,7 @@ func TestClientFacingInternalCodesWithoutUpstream(t *testing.T) {
 		{ErrorCodePromptBlocked, ClientCodeContentFilter, 400},
 		{ErrorCodeAccessDenied, ClientCodeModelNotAuthorized, 403},
 		{ErrorCodeBadRequestBody, ClientCodeInvalidRequest, 400},
+		{ErrorCodeResponseTooLarge, ClientCodeResponseTooLarge, 502},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.code), func(t *testing.T) {

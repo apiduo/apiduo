@@ -1069,3 +1069,12 @@ files	408
 blocks	1712
 added	20644
 deleted	7618
+
+# 2026-12-21 修复 TestRealtimeFetchRefundsTaskItFindsFailed：任务退款事务现在会写
+# task_billing_log_outbox，既有测试只迁移了 Task/User/Log 三表，退款因缺表失败。
+# relay/relay_task_test.go 的 AutoMigrate 补上 &model.TaskBillingLogOutbox{}（整体替换
+# 一行旧测试行，故 added +1 / deleted +1；files/blocks 不变）。
+files	408
+blocks	1712
+added	20645
+deleted	7619
