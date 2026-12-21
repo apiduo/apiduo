@@ -66,16 +66,25 @@ func TestLogQueriesOmitReadOnlyChannelName(t *testing.T) {
 		t.Fatalf("StreamUserLogsForBilling: %v", err)
 	}
 
+	if err := StreamAllLogs(context.Background(), LogFilter{}, 1, func(*Log) error { return nil }); err != nil {
+		t.Fatalf("StreamAllLogs: %v", err)
+	}
+	if err := StreamUserLogs(context.Background(), 1, LogFilter{}, func(*Log) error { return nil }); err != nil {
+		t.Fatalf("StreamUserLogs: %v", err)
+	}
+
 	var selects []string
 	for _, query := range loggerCapture.queries {
 		if strings.Contains(query, "FROM `logs`") {
 			selects = append(selects, query)
 		}
 	}
-	require.Len(t, selects, 2, "分页与流式各执行一次查询")
+	require.Len(t, selects, 4, "账单分页/流式与日志导出全站/个人各执行一次查询")
 	for _, query := range selects {
 		assert.NotContains(t, query, "channel_name",
 			"Omit 模式下不能枚举只读列：ClickHouse 的 logs 表没有这一列")
+		assert.NotContains(t, query, "task_event_key",
+			"Omit 模式下不能枚举 SQL 专用列：ClickHouse 的 logs 表没有这一列")
 		assert.NotContains(t, query, "content", "请求正文不参与导出与账单")
 		assert.Contains(t, query, "model_name", "业务列仍要查")
 	}

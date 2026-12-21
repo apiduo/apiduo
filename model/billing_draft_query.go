@@ -243,9 +243,9 @@ func ListUserLogsForBilling(ctx context.Context, userId int, start, end int64, f
 		order = "created_at ASC, request_id ASC"
 	}
 	rows := make([]*Log, 0, limit)
-	// 与 streamLogs 同理：Omit 会触发逐列枚举，只读的 channel_name 必须一起排除，
-	// 否则 ClickHouse 直接报列不存在。
-	err := tx.Omit("content", "channel_name").Order(order).Limit(limit).Find(&rows).Error
+	// 与 streamLogs 同理：Omit 会触发逐列枚举，只读的 channel_name 与 SQL 专用的
+	// task_event_key 必须一起排除，否则 ClickHouse 直接报列不存在。
+	err := tx.Omit("content", "channel_name", "task_event_key").Order(order).Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
@@ -267,8 +267,9 @@ func StreamUserLogsForBilling(ctx context.Context, userId int, start, end int64,
 // 方向（生产 0.0.214 就是这样）。把遍历放在这里，上游那个函数一行都不用动。
 func streamBillingLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 	// 与 streamLogs 同理：Omit 会让 GORM 从「SELECT *」切换成逐列枚举，只读字段
-	// channel_name 也会进列清单，而 ClickHouse 的 logs 表没有这一列。
-	rows, err := tx.Omit("content", "channel_name").Model(&Log{}).Order(order).Rows()
+	// channel_name 与 SQL 专用列 task_event_key 也会进列清单，而 ClickHouse 的
+	// logs 表没有这两列。
+	rows, err := tx.Omit("content", "channel_name", "task_event_key").Model(&Log{}).Order(order).Rows()
 	if err != nil {
 		return err
 	}

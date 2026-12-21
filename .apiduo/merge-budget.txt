@@ -1118,3 +1118,15 @@ files	408
 blocks	1742
 added	20837
 deleted	7649
+
+# 2026-12-21 线上 E2E 修复：ClickHouse 日志导出/账单查询枚举 SQL 专用列 task_event_key
+# 0.0.376 线上导出 /api/log/export 与 /api/log/self/export 报 code 47
+# 「Identifier 'logs.task_event_key' cannot be resolved」：Log 模型新增的 task_event_key
+# 仅存在于 SQL 日志库，Omit 会切换为逐列枚举，需在 streamLogs 与 billing_draft_query
+# 两处一并排除（billing_draft_query.go 为自有文件，不计合并面）。model/log.go 在既有
+# APIDUO:log-export 块内 +2 行注释并调整 Omit 列表；测试 model/log_omit_columns_test.go
+# 为自有文件，补导出/账单四条查询断言。相对上一条：files +0 / blocks +0 / added +2 / deleted +0。
+files	408
+blocks	1742
+added	20839
+deleted	7649

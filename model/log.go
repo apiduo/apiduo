@@ -812,7 +812,9 @@ func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 	// GORM 从「SELECT *」切换成逐列枚举，把只读字段也写进列清单。ClickHouse
 	// 的 logs 表没有这一列，导出与出账都会直接报
 	// 「Identifier 'logs.channel_name' cannot be resolved」。
-	tx = tx.Omit("content", "channel_name")
+	// task_event_key 是 SQL 日志库专用的 outbox 去重键，ClickHouse logs 表
+	// 也没有，枚举列时必须一并排除。
+	tx = tx.Omit("content", "channel_name", "task_event_key")
 	// APIDUO:log-export:END
 	rows, err := tx.Model(&Log{}).Order(order).Rows()
 	if err != nil {
