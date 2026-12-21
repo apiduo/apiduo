@@ -13,7 +13,11 @@ import (
 // holds in memory. A chat completion larger than this is not something the
 // gateway is willing to buffer; refusing it is better than forwarding bytes it
 // could not rewrite, because forwarding is the leak this writer exists to stop.
-const maxBufferedRemapBody = 8 << 20
+// It matches the image protocol's response ceiling (imageLargeResponseMaxBytes,
+// advancedcustom/apiduo_image_response.go): base64-inlined image responses such
+// as gemini-nano-banana-2.1 routinely exceed 8 MiB, and a tighter limit here
+// turns a valid image reply into a 502 after the handler already settled.
+const maxBufferedRemapBody = 64 << 20
 
 // RemapHardeningWriter reports the client's own model name in the response and
 // removes upstream fingerprints, but only for requests that the channel's

@@ -212,6 +212,30 @@ func TestRemapHardeningWriterRewritesSplitSSE(t *testing.T) {
 	}
 }
 
+func TestRemapHardeningWriterBuffersImageSizedBody(t *testing.T) {
+	writer, rec := newHardeningContext(t, true, true)
+	writer.Header().Set("Content-Type", "application/json")
+	writer.status = http.StatusOK
+	// Base64-inlined image replies (e.g. gemini-nano-banana-2.1, 3.7–10 MB per
+	// call) cross the old 8 MiB ceiling; the writer must buffer and rewrite them
+	// instead of returning a 502 after the handler already settled.
+	payload := `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` +
+		strings.Repeat("A", 10<<20) +
+		`"}}]}}],"modelVersion":"google/gemini-nano-banana-2.1"}`
+	_, _ = writer.Write([]byte(payload))
+	writer.Finalize()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"modelVersion":"acme-pro"`) {
+		t.Fatalf("modelVersion not rewritten in image-sized body")
+	}
+	if strings.Contains(body, "gemini-nano-banana-2.1") {
+		t.Fatalf("upstream model leaked in image-sized body")
+	}
+}
+
 func TestRemapHardeningWriterRejectsOversizedBody(t *testing.T) {
 	writer, rec := newHardeningContext(t, true, true)
 	writer.Header().Set("Content-Type", "application/json")
