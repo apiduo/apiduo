@@ -1,0 +1,128 @@
+== PROD Coding Plan E2E RUN=113651 base=https://apiduo.cn model=glm-5-3-flash
+-- 0. 生产基线：版本、公开目录、升级后存量订阅对账、Gate/维护状态
+  PASS GET /api/status 200 success=true 且 version=0.0.367
+  PASS status setup=true coding_plan_enabled=true announcements_enabled=true
+  PASS 公开目录可访问且按 sort_order 返回 Lite/Pro/Max/Ultra/Team（无 E2E 计划泄露）
+  PASS 公开目录返回通用模型清单与展示名
+  PASS RSS 200 XML
+  PASS 大屏无 k 404
+  PASS 大屏错 k 404
+  PASS 存量订阅 7 升级后账本对账 ok=true 且 issues 为空
+  PASS 存量订阅 8 升级后账本对账 ok=true 且 issues 为空
+  PASS 存量订阅 9 升级后账本对账 ok=true 且 issues 为空
+  PASS 存量订阅 13 升级后账本对账 ok=true 且 issues 为空
+  PASS 管理端 readiness ready=true redis_ready=true coding_channels>=1
+  PASS 新表已迁移：coding_plan_gate_checks / coding_plan_gate_rebuild_ops / task_billing_log_outbox
+  PASS Gate epoch 已发布：DB epoch 非空且等于 Redis coding:v4:gate:ready
+  PASS 维护 leader 租约存在且剩余 > 0s
+  PASS 补偿队列无未决残留
+  PASS 存量订阅 gate recovery 标记已清零
+-- 1. 创建隔离夹具：Team 测试计划、测试用户、订阅
+  PASS 创建 Team 测试计划（草稿）成功且回显 Team 字段
+  PASS 测试计划上架并出现在公开目录（含 Team 字段）
+  PASS 公开目录可见测试计划（随后立即下架）
+  PASS 管理端创建测试用户
+  PASS 按关键字找到唯一测试用户
+  PASS 测试用户登录成功（拿到会话 access_token）
+  PASS 管理员绑定 Team 订阅给测试用户
+  PASS 订阅列表含新订阅且快照带 Team 字段
+  PASS 测试计划立即下架
+  PASS 公开目录不再含测试计划
+  PASS 用户端 /coding-plan 状态可见新订阅 active
+-- 2. Key 分组（席位）生命周期与校验
+  PASS 新 Team 订阅无历史分组：team_enabled=true used=0 seats=[]
+  PASS 订阅级默认并发 2 与闸门可用
+  PASS 建软预算分组 alice（继承并发帽=2，version=1）
+  PASS 建强制预算分组 ci-bot（覆盖并发=1）
+  PASS 建共享分组 project-x（effective=2）
+  PASS 分组并发 5 超过订阅并发 4 被拒
+  PASS 软预算目标 0 被拒
+  PASS 建满名额分组 extra-a
+  PASS 建满名额分组 extra-b
+  PASS 超过团队分组名额被拒 coding_team_seat_limit_reached
+  PASS 分组成员重名被拒 coding_team_seat_name_taken
+  PASS 更新备注版本递增到 2
+  PASS 陈旧 expected_version 被拒 coding_team_version_conflict
+  PASS 分组名额 5/5 且全为 personal/project/service
+-- 3. 按分组建 Coding Key
+  PASS Team 订阅建 Key 不选分组被拒 coding_team_seat_required
+  PASS 不存在的分组不可建 Key coding_team_seat_invalid
+  PASS alice 分组建 Key alice-mac（sk-coding-* 明文只出一次）
+  PASS alice 分组建第 2 把 Key alice-ci
+  PASS 超过单分组 Key 上限(2)被拒 coding_team_seat_token_limit_reached
+  PASS ci-bot 分组建 Key ci-main
+  PASS project-x 分组建 Key proj-key
+  PASS Key 清单带 seat_id/seat_name 且共 4 把
+-- 4. 真实调用 glm-5-3-flash → 归因 → 用量 / 明细 / 导出 / 对账
+  PASS alice Key 调真实模型成功（200 + usage）
+  PASS ci-bot Key 第 1 次调用成功
+  PASS alice Key 第 2 次调用成功
+  PASS project-x Key 调用成功
+  FAIL 强制预算用尽后调用 403 coding_seat_budget_exhausted（不走上游） :: 403 {'error': {'message': 'This key is not authorized for the requested model. (request id: 202612210337405236344418268d9d61SKYA1ws)', 'type': 'permission_error', 'param': '', 'code': 'model_not_authorized'}}
+  PASS 用量汇总在日志落库后出现 4 请求且 consumed>0
+  PASS budget: amount_used=cycle_consumed=window_5h_used=window_week_used=consumed 且 gate_available=true
+  PASS 按分组聚合净消耗之和 == consumed，且 alice 有 2 次消耗、project-x 1 次、ci-bot 1 次
+  PASS 按 Key 聚合：alice-mac 消耗 == alice 总和、alice-ci=0、ci-main/proj-key > 0
+  PASS 按模型聚合含 glm-5-3-flash 且请求数 = 4
+  PASS 用量响应无已移除字段 coverage/recent/gate_sampled_at
+  PASS options 返回全量 5 分组/4 Key/模型清单
+  PASS 按分组筛选 alice：summary consumed == alice，options 不收缩
+  PASS 按 Key 筛选 ci-main：汇总仅 ci-bot 消耗，alice 排行 0 但 occupied_quota 保持全量
+  PASS range=7d 汇总与 cycle 一致 (4 请求)
+  PASS range=14d 汇总与 cycle 一致 (4 请求)
+  PASS range=30d 汇总与 cycle 一致 (4 请求)
+  PASS 明细分页 limit=2 跨页无漏无重（共 N 行）且净额合计=汇总
+  PASS 导出 CSV：BOM + 12 列新表头 + N 行明细 + 文件名规范
+  PASS ClickHouse logs 写入 N 条归因记录且订阅/分组/Key/原始请求号非空
+  PASS 归因组合正确：alice→alice-mac、ci-bot→ci-main、project-x→proj-key
+  PASS 账本对账 ok=true：event_balance==amount_used==consumed，0 在途，已结算=N
+  PASS 席位投影与事件一致（alice/ci-bot/project-x 投影 == 各自消耗）
+-- 5. 委派 Coding Key 资源隔离
+  PASS Key 访问 GET /v1/files → 403 coding_scope_not_allowed
+  PASS Key 访问 GET /api/usage/token/ → 403 coding_scope_not_allowed
+  PASS Key 访问 GET /api/log/token → 403 coding_scope_not_allowed
+  PASS Key 访问 GET /v1/dashboard/billing/subscription → 403 coding_scope_not_allowed
+  PASS Key 访问 GET /v1/realtime → 403 coding_scope_not_allowed
+  PASS Key 访问 /v1/models 200
+-- 6. 分组暂停 / 恢复 / 归档
+  PASS 暂停 alice 分组成功
+  PASS 暂停后调用 403 coding_seat_disabled
+  PASS 恢复 alice 分组成功
+  PASS 归档 ci-bot 成功
+  PASS 归档后组内 Key 状态 revoked
+  PASS 归档组 Key 调用被拒（coding_token_revoked / coding_seat_disabled）
+  PASS 归档释放名额 used=4 且列表保留 archived 分组
+  PASS 释放名额后可新建 replacement 分组
+  PASS 归档分组历史用量仍可筛选且 options.seats 含 archived 状态
+-- 7. Team 订阅硬删 / 清零守卫
+  PASS 硬删 Coding 订阅被拒且 message_key 稳定
+  PASS 清零 Coding 订阅用量被拒且 message_key 稳定
+  PASS 被拒后订阅仍 active 且 amount_used 不变
+-- 8. 管理员 Gate 重建审计意图与幂等
+  PASS 同一用户绑定第二个测试订阅成功
+  PASS 重建 Gate 成功且响应回带 operation_id
+  PASS 同 operation_id 重放幂等返回原成功结果
+  PASS 跨订阅复用同 operation_id 被拒
+  PASS 非法 operation_id（空格）被拒 Invalid parameters
+  PASS operation_id 超 64 字符被拒
+  PASS 主库 coding_plan_gate_rebuild_ops 记录 succeeded 且归属正确
+  FAIL 重建审计投递到 ClickHouse audit_logs 且 event_id 与意图快照一致（单条） :: event_id=202612210337445375440018268d9d6WYLP1MOG rows=None
+  PASS 审计 outbox 记录已投递（delivered_at>0）或已清理
+-- 9. Uncertain 预扣列表/核销契约
+  PASS 不确定预扣列表可访问且当前无残留（items=[] next_cursor=0）
+  PASS 列表非法参数 limit=0 被拒
+  PASS 列表非法参数 limit=101 被拒
+  PASS 列表非法参数 cursor=-1 被拒
+  PASS 核销不存在的请求返回 409 coding_uncertain_conflict
+  PASS 核销缺少 reason/evidence 被拒
+-- 10. Redis Gate 窗口与并发键一致性
+  PASS 重建后 hold 已释放
+  PASS v4 窗口键存在（short/long 订阅与 quota/used）
+  PASS 无残留并发租约键
+  PASS 重建后账本仍 ok=true 且金额未变
+  PASS 最终席位列表：usage_available=true 且 occupied_quota 与投影一致
+
+== 汇总：PASS=109 FAIL=2
+  FAILED: 强制预算用尽后调用 403 coding_seat_budget_exhausted（不走上游） :: 403 {'error': {'message': 'This key is not authorized for the requested model. (request id: 202612210337405236344418268d9d61SKYA1ws)', 'type': 'permission_error', 'param': '', 'code': 'model_not_authorized'}}
+  FAILED: 重建审计投递到 ClickHouse audit_logs 且 event_id 与意图快照一致（单条） :: event_id=202612210337445375440018268d9d6WYLP1MOG rows=None
+FIXTURE={"run": "113651", "base": "https://apiduo.cn", "model": "glm-5-3-flash", "plan_ids": [18], "sub_ids": [17, 18], "user_ids": [154], "tokens": [13, 14, 15, 16], "operation_ids": ["e2e-113651-rebuild"], "audit_event_ids": ["202612210337445375440018268d9d6WYLP1MOG"]}

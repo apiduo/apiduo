@@ -1,0 +1,32 @@
+OK DELETE FROM audit_outbox WHERE event_id IN ('202612210449353675706048268d9d6IooyxVyM');
+OK DELETE FROM coding_plan_gate_rebuild_ops WHERE operation_id IN ('e2e-124847-rebuild') OR user_subscription_id 
+OK DELETE FROM subscription_pre_consume_records WHERE user_id IN (159) OR user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_seat_usage WHERE user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_seats WHERE user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_tokens WHERE user_id IN (159) OR user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_reservations WHERE user_id IN (159) OR user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_usage_events WHERE user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_gate_compensations WHERE user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_ledger_baselines WHERE user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_gate_checks WHERE user_subscription_id IN (23,24);
+OK DELETE FROM coding_plan_seat_budget_alerts WHERE user_subscription_id IN (23,24);
+OK DELETE FROM tasks WHERE user_id IN (159);
+OK DELETE FROM user_subscriptions WHERE id IN (23,24) OR user_id IN (159);
+OK DELETE FROM subscription_plans WHERE id IN (21);
+OK DELETE FROM user_access_tokens WHERE user_id IN (159);
+OK DELETE FROM user_sessions WHERE user_id IN (159);
+OK DELETE FROM users WHERE id IN (159);
+clickhouse delete issued
+verify users: 0
+verify user_sessions: 0
+verify user_subscriptions: 0
+verify plans: 0
+verify seats: 0
+verify tokens: 0
+verify reservations: 0
+verify usage_events: 0
+verify rebuild_ops: 0
+verify gate_checks: 0
+verify pre_consume: 0
+verify ch_logs: 0
+verify ch_audit: 0

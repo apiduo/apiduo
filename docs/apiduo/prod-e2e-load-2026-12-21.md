@@ -1,0 +1,189 @@
+# 生产全量 E2E 与压测报告（2026-12-21）
+
+被测环境：`https://apiduo.cn` / `https://tokenplan.apiduo.cn`（ai-prod，容器 `apiduo-cn`）
+被测功能：Token Plan / Coding Plan（Team 分组、用量归因、账本、Gate 重建审计、uncertain 核销、委派隔离、公告/大屏）+ 近期性能优化（前端首屏拆包、内存/Redis 优化）
+最终线上版本：`0.0.368`
+证据与脚本：`docs/apiduo/e2e-coding-plan-prod/`
+
+---
+
+## 一、结论摘要
+
+1. **发布**：线上从 `0.0.363`（落后本地 24 个提交）先后发布 `0.0.367`（全部未发布功能/修复）与 `0.0.368`（本轮 E2E + Codex deep 联合诊断修复）。两次均备份 + 更新 `/opt/apiduo-cn/.env` + 锁脚本部署；最终 `healthy`、双域名 `/api/status success=true`、preflight **OK=21 WARN=0 FAIL=0**。
+2. **功能面**：最终 `0.0.368` 后端生产 E2E **112/112 PASS**；公告后端 E2E **50/50 PASS**；前端用户控制台 **22/22 PASS**、管理端设置页 **5/5 PASS**；存量 4 个订阅升级后账本对账 `ok=true`、Gate epoch 发布、维护 leader 正常、补偿无积压。
+3. **发现并修复的真实缺陷**：
+   - **P0（计费/客户端契约）**：`remap_hardening` 渠道把 Coding Plan 闸门的 `coding_*` 稳定错误码改写成通用目录码——403 预算用尽变 `model_not_authorized`，429 并发超限变 `rate_limit_exceeded`；连带 Claude 信封丢失错误类别、任务提交路径丢失 `Retry-After` 并把本地拒绝送进渠道重试。已在 `0.0.368` 修复并线上验证。
+   - **P1（运维配置）**：线上在售 `Team` 套餐（id=9，¥5000）`coding_team_seats=0 / seat_token_limit=0 / seat_concurrency_limit=0`，购买者拿不到 Team 分组能力。需产品/运营确认后后台配置（本轮未改生产商品配置）。
+   - **P1（基础设施）**：ClickHouse 内存余量极小——压测期间一条简单 `audit_logs GROUP BY` 查询直接报 `Code: 241 (total) memory limit exceeded`（RSS 3.54GiB / 5G 上限）；系统表膨胀（`text_log` 395 万行/2.02GiB、`asynchronous_metric_log` 10.7 亿行/574MiB、`metric_log` 86 万行/264MiB），后台 merge 常驻 330%–470% CPU。需治理系统表/TTL 或扩容。
+   - **P2（文档/运维）**：Gate epoch 实际表名为 `coding_plan_gate_epoches`（GORM 复数），README 误写 `coding_plan_gate_epochs`，已修正。
+4. **性能**：应用只读接口在本机回环 20/60 并发下 **1877 / 1745 QPS**，p99 **30.3 / 112.5ms**，0 5xx、0 panic；单源 IP 超高 QPS 触发应用限流 429（约 25%，预期保护）。同区域公网（jump→边缘）742 QPS、p99 26.7ms。前端首屏：`/` JS 传输 976KB/解码 3.03MB（23 文件）、DCL 1.03s/Load 1.22s；`/pricing` 1.02MB/3.14MB（31 文件）；`/coding-plan` 694KB/2.13MB；`/api/pricing` 199KB→gzip 10.6KB、回源 54ms。
+5. **夹具清理**：全部测试套餐/用户/订阅/席位/令牌/预扣/账本事件/审计 outbox/Redis 窗口与 Gate 键/ClickHouse 测试日志均已清理，基线恢复（users 110、plans 6、存量订阅 4、rebuild_ops 0、comp pending 0、Redis 仅剩存量订阅 8/9 的 Gate 键与真实套餐缓存）。
+
+---
+
+## 二、发布与升级验收
+
+| 项 | 0.0.367 | 0.0.368 |
+|---|---|---|
+| 触发 | push main（run 50721329118，success） | push main（run 50727007190，success） |
+| 备份 | `/www/backup/apiduo-cn/20261221-113239`（28M，SQL 语句 214） | `/www/backup/apiduo-cn/20261221-122225` |
+| 镜像 digest | `sha256:47f17304…` | `sha256:f9bd91f6…` |
+| 部署方式 | `.env` 0.0.363→0.0.367（备份 `.env.bak-0.0.367-*`）+ `deploy-apiduo-cn.sh` | 备份 `.env.bak-0.0.368-*` + 锁脚本 |
+| 验收 | 双域名 200 / `success=true` / version=0.0.367；启动日志无 error/fatal/panic；preflight 21 OK | 同上，version=0.0.368；preflight 21 OK |
+
+迁移与升级实测（0.0.363→0.0.367）：
+- 新建 `coding_plan_gate_checks`、`coding_plan_gate_rebuild_ops`、`coding_plan_gate_epoches`、`task_billing_log_outbox`；`logs` 新增 `task_event_key` + 唯一索引 `idx_logs_task_event`。
+- 启动 43ms 分页标记 2 个存量订阅，bootstrap 发布 epoch（DB epoch == Redis `coding:v4:gate:ready`），维护 leader 租约获得。
+- 存量订阅 7/8/9/13 `ledger/reconcile`：`ok=true`、`issues=[]`；余额分别 0 / 2000 / 18,161,956 / 0；`coding_gate_recovery` 全部清零；未决补偿 0。
+
+---
+
+## 三、后端 E2E（生产 API，隔离夹具）
+
+脚本：`docs/apiduo/e2e-coding-plan-prod/prod_coding_plan_e2e.py`（jump 上用 apiduo.cn PAT 调用生产；不落盘任何密钥）
+日志：`backend_e2e_0.0.368.log`（**112/112 PASS**）
+
+覆盖摘要：
+- 基线：`/api/status`、公开目录（Lite/Pro/Max/Ultra/Team）、RSS、大屏 404 边界、存量订阅对账、`readiness`、新表/epoch/维护锁/补偿/gate recovery。
+- 夹具：Team 测试计划（价格上限探测到 9999）、上架→公开可见→绑定→立即下架；测试用户创建/登录/绑定订阅。
+- 分组（席位）：默认继承并发 2、并发超订阅上限拒绝、软预算 0 拒绝、5 名额用尽 `coding_team_seat_limit_reached`、重名 `coding_team_seat_name_taken`、备注更新版本递增、陈旧版本 `coding_team_version_conflict`。
+- 令牌：Team 必选分组、无效分组拒绝、分组 Key 上限、4 把 Key 的 `seat_id/seat_name` 回显。
+- 真实调用 `glm-5-3-flash`（4 次）：用量聚合（分组/Key/模型）、时间范围 7d/14d/30d、筛选（含 `occupied_quota` 投影不随筛选收缩）、明细分页无漏无重、CSV 12 列新表头、ClickHouse 归因列、账本对账与席位投影。
+- 强制预算：预算改为 1 后再次调用 → **403 `coding_seat_budget_exhausted`**（修复生效）；同 Key 走 Claude 协议 `/v1/messages` → **403 `permission_error`** 且保留说明（修复生效）。
+- 委派隔离：`/v1/files`、`/api/usage/token/`、`/api/log/token`、`/v1/dashboard/billing/subscription`、`/v1/realtime` 均 403 `coding_scope_not_allowed`；`/v1/models` 200。
+- 暂停/恢复/归档/补位：暂停 403 `coding_seat_disabled`、归档 Key revoked+拒绝、名额释放、归档历史仍可筛选。
+- Team 守卫：硬删/清零 `message_key` 稳定且被拒后 `amount_used` 不变。
+- Gate 重建审计：显式 `operation_id` 成功回带、同 ID 重放幂等、跨订阅复用拒绝、非法 ID/超长拒绝、DB `succeeded`、审计 outbox `delivered_at>0`、ClickHouse `audit_logs` 单条且 event_id 一致。
+- Uncertain：列表空、非法分页参数拒绝、不存在请求 409 `coding_uncertain_conflict`、缺 reason/evidence 拒绝。
+- Redis：修复后的断言核对 `coding:v1:gate:hold:<sid>` 不存在且 `applied/generation/snapshot` 保留、v4 窗口键存在、无残留并发租约键、重建后账本仍 ok。
+
+公告后端 E2E（`ann_e2e_backend.py`，0.0.367）：**50/50 PASS**（匿名边界、写校验、生命周期版本、未来发布时间、feed/归档/RSS、清理后集合一致）。
+
+并发突发（`gateway_burst.log`，0.0.367 旧版对照；0.0.368 已在 E2E 验证预算/Claude 路径）：
+- 8 并发到并发上限 2 的分组：2 个 200（4.96s / 5.77s，32 reasoning tokens）、6 个 429（`Retry-After: 5`）；旧版返回 `rate_limit_exceeded`，`0.0.368` 修复后返回 `coding_seat_concurrency_exhausted`（单元/集成测试 + 预算码线上验证，见代码与测试）。
+- 消耗 100 quota，窗口 5h/week=100、`concurrency_active=0`、账本 2 笔 settled / 0 reserved / ok=true。
+
+---
+
+## 四、前端 E2E（bsk 匿名 + Puppeteer 隔离会话）
+
+脚本：`prod_frontend_e2e.mjs`，日志：`frontend_user_e2e.log`（22/22）、`frontend_admin_e2e.log`（5/5），截图 `01`–`11-*.png`。
+
+匿名（bsk Chrome + 性能探针）：
+- `/` 中文：TTFB 468ms、DCL 1033ms、Load 1216ms、23 个 JS（传输 976KB / 解码 3.03MB）、仅加载 `locale-zh`、4 个 API 请求、0 console error。页面 5 个 section 正常渲染（标题/内容齐全）。
+- 语言切换 en：按需加载 `locale-en`（仅 zh+en 两个语言包），`localStorage.i18nextLng=en`、`h1` 英文、`lang=en`。
+- `/pricing` 模型广场：101 模型、3 列卡片（1440 视口）、`/api/pricing` 254ms/11KB gzip、31 个 JS/3.14MB 解码、0 error。
+- `/coding-plan`：14 个 JS/2.13MB 解码、`/api/apiduo/coding-plans/public` 159ms、5 档套餐、0 error。
+- `/sign-in`、`/announcements`（匿名跳登录）：仅预期 401 refresh 噪音。
+
+登录用户（隔离浏览器上下文，测试 Team 订阅）：
+- 新用户登录强提醒公告弹窗（Critical，需勾选）可确认关闭。
+- 概览：Active subscriptions (2)、Team 计划、#17/#18；邀请返利卡片。
+- Team 页：6 个分组（含 archived ci-bot）、**5/5 名额 + Group limit reached**；多订阅下拉切到 #18；UI 创建分组 `ui-group` 成功（toast + 列表出现）。
+- API tokens：Key 列表/吊销态展示；Create token 对话框必选分组、切换订阅 #18、创建 `ui-token` 并一次性显示明文。
+- Usage：Recent requests 展示真实 `glm-5-3-flash` 调用、导出/筛选控件齐全。
+- 0 pageerror、0 console error、无 4xx/5xx API 响应。
+
+管理端：临时 root 登录 `/system-settings/site/coding-plan` 通过 5 项（套餐列表 Lite/Pro/Max/Ultra/Team、Enable Coding Plan、Display name、readiness Ready for sale / on-sale 5 / coding channels 1），0 错误。（role 10 管理员访问该页返回 /403 属 root-only 设计。）
+
+---
+
+## 五、压测与性能观测
+
+### 5.1 应用只读直连压测（ai-prod 127.0.0.1:39047，混合：/api/status 30%、coding-plans/public 20%、/ 15%、/pricing 10%、/api/pricing 10%、静态 JS 15%，Read-only）
+日志：`load_direct_app.log`
+
+| 阶段 | 总请求 | QPS | 状态 | p50 / p95 / p99 / max | 容器 CPU / 内存峰值 |
+|---|---:|---:|---|---|---|
+| 20 并发 × 8s | 15,126 | 1,877 | 200=11,439 / 429=3,687，0 异常 | 9.0 / 22.6 / 30.3 / 83.6 ms | app 548% / 111MB；mysql 253%；redis 25% |
+| 60 并发 × 10s | 18,661 | 1,745 | 200=13,972 / 429=4,689，0 异常 | 29.1 / 79.8 / 112.5 / 180.5 ms | app 575% / 124.8MB；mysql 268%；redis 27% |
+
+- 429 为单源 IP 触发应用全局限流（预期保护），非错误；app 日志无 error/panic/fatal；压测后容器恢复（app 0.1%/58MB）。
+- 静态 JS 因 gzip + immutable 缓存，p50 10.5→53.9ms。
+
+### 5.2 公网边缘压测（HTTPS keep-alive，8 并发 × 6s）
+日志：`load_edge_jump.log` / `load_edge_local.log`
+
+| 来源 | 请求 | QPS | 状态 | 延迟 p50 / p95 / p99 |
+|---|---:|---:|---|---|
+| jump（同区域） | 4,471 | 742 | 200=3,500 / 429=971 | 7.5 / 20.6 / 26.7 ms |
+| 本地 mac（跨境） | 350 | 57 | 200=350 | 99.8 / 440.7 / 739.5 ms |
+
+### 5.3 前端与压缩
+- 密码/缓存实测见第四节；`/api/pricing` 199,558B → gzip 10,597B（-94.7%），jump 54ms；静态 JS `content-encoding: gzip` + `cache-control: public, max-age=31536000, immutable`；HTML `no-cache` + gzip。
+- 首屏拆包效果符合预期：仅按需加载当前语言包，未见全量图标/全量语言包下载。
+
+### 5.4 ClickHouse 压力（P1 风险，已复现）
+- 压测期间业务日志写入正常（测试调用日志均落库、可归因），但执行简单审计聚合 `SELECT user_id, action, count() ... GROUP BY` 时触发：
+  `Code: 241 (total) memory limit exceeded: would use 5.00 GiB ... current RSS: 3.54 GiB, maximum: 5.00 GiB`（OvercommitTracker 选中查询终止）。
+- 采样：CH 容器 330%–470% CPU（后台 merge）、常驻内存 3.2–3.5GiB / 6GiB 限额；`MemoryTracking` 1.5–2.6GiB、`MemoryResident` ~4.0GiB，`max_server_memory_usage=5G`。
+- 系统表：`text_log` 3,948,107 行 / 2.02GiB、`asynchronous_metric_log` 1.07e9 行 / 574MiB、`metric_log` 858,719 行 / 264MiB；业务 `logs` 仅约 2k 行、`audit_logs` 约 1.7k 行。
+- 建议：关闭或限制系统表（`text_log`/`metric_log`/`asynchronous_metric_log` 的 TTL/采样），或提升 `max_server_memory_usage` 并同步容器限额；否则高峰期任何日志/账单聚合查询都可能间歇性 241。
+
+---
+
+## 六、Codex deep 联合诊断与修复
+
+调用：`codex exec -p deep -s read-only`（gpt-6.3-astra / xhigh，会话 `01a296bc-9dfa-7923-9330-60234fdd3062`，只读审查 12m+，期间同步查看 `EVIDENCE.md`、最近 24 提交与工作区 diff）。要点与处置：
+
+| 来源 | 问题 | 处置 |
+|---|---|---|
+| Codex + 我方实测 | `remap_hardening` 渠道用通用目录码覆盖 `coding_*`（403 预算→`model_not_authorized`；429 并发→`rate_limit_exceeded`） | 已修：`controller/relay.go` hardening 分支跳过 `coding_*` 错误；保留状态与 `Retry-After` |
+| Codex 静态审查 | Claude 信封（`/v1/messages`）无业务码字段，跳过 hardening 后 type 会落到 `new_api_error`，SDK 无法区分限流/权限 | 已修：`ToClaudeError` 对 `coding_*` 映射 `rate_limit_error`/`permission_error`/`authentication_error`/`invalid_request_error`/`api_error`；线上已验 403→`permission_error` |
+| Codex 静态审查 | 任务提交路径 `TaskErrorFromAPIError` 丢失 `RetryAfter` 与 `LocalError`：429/403 本地准入拒绝进入渠道重试循环、429 消息被改写成“上游饱和” | 已修：任务错误保留 `coding_*` 本地拒绝 + `Retry-After` 头；`decideTaskRetry` 对 `coding_*` 直接 stop；单测覆盖 |
+| Codex 审查清理脚本 | `prod_coding_plan_cleanup.py` 空列表回退 `IN (0)`，ClickHouse 普通日志 `coding_subscription_id` 默认 0，会误删全部普通日志 | 已修：空列表改用 `NULL` 并跳过对应 DELETE；本轮实际清理只按夹具 IDs 执行并逐表验证 0 残留 |
+| Codex 审查 E2E 脚本 | “hold 已释放”查了不存在的 `coding:v4:hold:<sid>`（实际 `coding:v1:gate:hold:<sid>`）；outbox 断言未校验 `delivered_at` | 已修：断言改查真实键 + `applied/generation/snapshot`，outbox 校验 `delivered_at>0` 或已清理 |
+| Codex 静态审查（未在线上复现，列为后续 P1 复核） | 上游已受理但任务尚未落库时取消请求会退款（现有测试期望），存在上游已执行却未计费窗口；任务已落库但结算暂时失败时客户端可能收到 500 | 本轮未改；建议下一轮专项压测/故障注入验证并收敛响应与补偿语义 |
+| 我方压测复现 | ClickHouse Code 241 内存超限、系统表膨胀 | 记录为 P1 运维项，未动生产配置 |
+| 我方检查 | 线上 Team 套餐未配置 Team 字段（`coding_team_seats=0`） | 记录为 P1 配置项，待确认后后台配置 |
+
+修复提交：`c02a5bee8 fix(coding-plan): 线上 E2E 修复 remap_hardening 改写客户错误码，保留 Claude 信封与任务退避语义`
+- 改动文件：`controller/relay.go`、`controller/apiduo_coding_plan_retry_after.go`(+test)、`relaykit/types/error.go` + 新增 `relaykit/types/apiduo_coding_error.go`(+test)、`dto/task.go`、`service/error.go` + 新增 `service/apiduo_coding_plan_task_error.go`(+test)、`deploy/prod/README.md`、`.apiduo/merge-budget.txt`（404 / 1597 / 20213 / 7460，已附理由，markercheck 通过）。
+- 本地验证：`go build ./...`、`go vet`、controller/service/relaykit 定向测试全部通过；`markercheck` PASS。
+- 发布：`0.0.368`（run 50727007190 success，digest `sha256:f9bd91f6…`），线上 E2E 112/112。
+
+---
+
+## 七、清理与基线恢复
+
+清理脚本：`prod_coding_plan_cleanup.py`（安全版），日志 `cleanup_old_fixture.log` / `cleanup_final_fixtures.log`。
+- 删除：测试计划 18/19/20、测试用户 154/155/156/157/158（含两个临时 root）、订阅 17/18/19/20/21/22、席位/令牌/预扣/账本事件/reservations/补偿/检查点/重建记录/审计 outbox、user_sessions、user_access_tokens；Redis 窗口/并发/Gate hold/auth 版本与 3 个测试套餐缓存键；ClickHouse 测试日志与测试用户/event 审计行（轻量 DELETE）。
+- 验证：上述各表针对夹具 ID 计数均为 0；基线 `users=110`、`subscription_plans=6`、`user_subscriptions=4`（id 7/8/9/13）、`coding_plan_gate_rebuild_ops=0`、`comp_pending=0`、`coding_plan_gate_checks=2`（存量订阅 8/9）；Redis 仅剩存量订阅 8/9 的 `coding:v1:gate:hold:*` 与真实套餐缓存；临时脚本已从 jump/ai-prod 删除；bsk 无活跃会话。
+- 说明：admin PAT（user_id=1）本轮执行产生的审计日志保留（属管理员操作审计，未删真实账号审计）；截图 `09-console-token-created.png` 中明文令牌属于已删除夹具令牌，已失效。
+
+---
+
+## 八、遗留建议（按优先级）
+
+1. **P1 配置**：确认 `Team` 套餐（id=9）是否应启用分组能力并配置 `coding_team_seats / coding_seat_token_limit / coding_seat_concurrency_limit`；未配置前不建议对外宣传 Team 分组功能。
+2. **P1 基础设施**：ClickHouse 系统表/内存治理（清理 `text_log`/`asynchronous_metric_log`/`metric_log` 或调低 TTL/采样；评估提升 `max_server_memory_usage` 与容器内存），并加告警（241 错误、RSS > 4.5G）。
+3. **P1 后续复核**：Codex 提出的任务提交/结算边界——上游受理后客户端取消的退款语义、任务落库后结算失败返回 500 的收敛；建议引入故障注入用例并明确客户端可重试/对账指引。
+4. **P2**：为管理端补充 Gate 重建入口（当前仅 API），并在 UI 显示 `operation_id` 与幂等重放提示；观测生产单 IP 限流阈值与业务高峰匹配情况。
+5. **回归**：Merge 前保留 `prod_coding_plan_e2e.py` 的 Claude/任务错误码与 hold/outbox 断言，避免同类错误契约回归。
+
+---
+
+## 九、后续处置（12:35–13:05，用户决策 1/2/3）
+
+### 1. ClickHouse 扩容（P1 基础设施）
+- 在线热扩容（无重启）：`docker update --memory 12g --memory-swap 24g apiduo-cn-clickhouse`；改宿主机 `/www/data/apiduo-cn/clickhouse-config/config.d/zz-apiduo-cn.xml` 的 `max_server_memory_usage` 5G→10G（`10737418240`）并 `SYSTEM RELOAD CONFIG`，备份 `zz-apiduo-cn.xml.bak-20261221-123541`。
+- `/opt/apiduo-cn/docker-compose.apiduo-cn.yml` 的 ClickHouse `mem_limit` 6g→12g（备份 `.bak-20261221-1236`）；仓库 `deploy/prod/docker-compose.apiduo-cn.yml` 与 `deploy/prod/README.md` 同步（服务端 10G / 容器 12G）。
+- 验证：此前必现 `Code: 241` 的 `audit_logs GROUP BY` 查询正常返回；`system.server_settings.max_server_memory_usage=10737418240`（changeable_without_restart=Yes）；CH RSS 约 2.75GiB / 12GiB、CPU 6%–17%；preflight `OK=21 WARN=0 FAIL=0`。
+- 未做：`asynchronous_metric_log`（约 10.7 亿行/574M）等系统表仍偏大，建议后续单独做系统表 TTL/清理窗口；本次只按决策扩容内存。
+
+### 2. Team 套餐开启分组（P1 配置）
+- 通过管理端 `PUT /api/apiduo/admin/coding/plans/9`（带当前 `coding_version`）配置：`coding_team_seats=10`、`coding_seat_token_limit=3`、`coding_seat_concurrency_limit=0`（继承池 32）；`coding_token_limit` 保持 32（不低于设计口径 10×3=30）；新版本 `v1797827751304377938`，审计留痕。
+- 根因说明（Team 为何不是长条）：落地页 `isTeamPackPlan` 在字段存在时只认 `coding_team_seats > 0`；线上 Team 显式 `coding_team_seats=0` 被当作个人套餐渲染成普通网格卡片。配置 seat>0 后恢复全宽 `TeamPackCard`（`.cpl-team`，宽度与网格一致 1112px），文案显示“Team 共享包 / 10 个分组 / 每组最多 3 把 Key”。`apiduo.cn/coding-plan` 与 `tokenplan.apiduo.cn/` 均验证通过；截图 `e2e-coding-plan-prod/12-tokenplan-landing-team-strip.png`。
+- 注意：计划改动只影响后续购买，存量订阅按购买时快照不变。
+
+### 3. 任务提交取消/落库后结算失败专项收敛（P1 复核，提交 `c4fb3144f` / `0.0.369`）
+- **结论：两项均为真实缺口，已修复并补故障注入单测。**
+- 修复 1（上游受理后取消）：原生任务接口在上游提交成功返回结果后，切换为 30s 有界非取消上下文（新增 `controller/apiduo_task_submission.go` 的 `detachTaskPersistenceContext`），删除 `after_submit`/`before_reserve`/`before_insert` 的客户端取消退款分支；与 Responses/图片协议桥的既有契约一致。上游受理前断开仍返回 `request_cancelled` 并退款。
+- 修复 2（落库后结算失败）：Coding Plan 任务在 `SettleBilling` 失败时不再回 500；任务行已持久化且编码结算有持久意图/后台重试（`settlement_pending` + `RetryPendingCodingPlanSettlements` + 准入保护），继续走成功响应与日志/审计收尾，避免客户端重试造成重复上游任务与重复预扣。非 Coding 路径保留 500 语义。
+- 单测：`TestExecuteTaskSubmissionKeepsAndSettlesTaskWhenClientCancelsAfterAcceptance`（原“取消即退款”断言反转为 `reserve→insert→settle`、0 退款、任务行存在）；`TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement` 改为返回已落库任务且 pending 意图保持。`go build ./...`、`go vet`、`go test ./controller -count=1`（37.9s）、`markercheck` 全部通过；合并面预算 404/1598/20257/7485。
+- 发布：`0.0.369`（run 50729997301 success，备份 `.env.bak-0.0.369-*`），双域名 `/api/status` version=0.0.369、preflight 21 OK；生产后端 E2E 复跑 **112/112 PASS**（`backend_e2e_0.0.369.log`），夹具（plan 21 / sub 23,24 / user 159 / 审计事件 `202612210449353675706048268d9d6IooyxVyM` / Redis 键）已清理并复核基线：users=110、plans=6、存量订阅 4、rebuild_ops=0、comp_pending=0。
+- 仍保留的边界（未改，供后续决定）：① 上游已受理后 `Billing.Reserve` 追加预扣不足仍会 403+退款；② 上游受理后任务 INSERT 数据库失败仍会退款；③ 非 Coding 信任额度路径结算失败仍回 500。三者均为极端故障/边界路径，未见线上发生。
+
+### 4. 订阅套餐如何删除（答复）
+- 管理端：`Token Plan 配置页 → 选中计划 → 底部 Delete plan`（系统设置站点的 coding-plan 配置段），确认后调用 `DELETE /api/apiduo/admin/coding/plans/:id`。
+- 硬删除条件：该计划没有任何 `user_subscriptions` 与 `subscription_orders` 引用（过期的订阅、失败/过期订单也算引用）；否则报错 `Subscription plan has subscriptions or orders and cannot be deleted`。有历史引用时只能下架/停用（`enabled=false`，编码计划另可关 `coding_enabled`），保留历史与快照；不要直接改库硬删，订单快照/审计与 Team 守卫会失配。Team 订阅另有守卫，不能删除订阅实例，只能取消。

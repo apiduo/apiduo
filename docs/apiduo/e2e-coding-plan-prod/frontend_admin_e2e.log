@@ -1,0 +1,7 @@
+PASS 管理员进入 Coding Plan 设置页（/system-settings/site/coding-plan）
+PASS 设置页展示套餐列表（Lite/Pro/Max/Ultra/Team）
+PASS 设置页展示开关与全局配置（Enable Coding Plan / Display name）
+PASS 管理端设置页无 pageerror
+PASS 管理端设置页无 4xx/5xx API 响应
+
+== FRONTEND SUMMARY: PASS=5 FAIL=0

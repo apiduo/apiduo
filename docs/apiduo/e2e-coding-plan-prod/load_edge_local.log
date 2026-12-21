@@ -1,0 +1,7 @@
+workers=8 dur=6.1s total=350 qps=57.3 errors=0 statuses={200: 350}
+latency_ms p50=99.8 p90=180.8 p95=440.7 p99=739.5 max=1703.1 mean=138.7
+  /                                      n=  42 p50=  93.3 p95= 446.4
+  /api/announcements/rss                 n=  34 p50=  92.6 p95= 152.2
+  /api/apiduo/coding-plans/public        n= 111 p50= 105.0 p95= 450.3
+  /api/status                            n= 131 p50=  97.6 p95= 426.1
+  /pricing                               n=  32 p50=  95.1 p95= 312.6

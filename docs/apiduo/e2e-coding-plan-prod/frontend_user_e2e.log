@@ -1,0 +1,60 @@
+PASS 新用户登录后强提醒公告弹窗可确认关闭
+PASS 登录后进入 /coding-plan/console 并加载订阅概览
+PASS 概览展示测试 Team 订阅（E2E Team Prod 113651）
+PASS 概览展示 2 个生效订阅（#17/#18）
+PASS 概览展示 Team 字段/分组信息
+PASS Team 页展示分组列表（alice/project-x/replacement）
+PASS Team 页展示名额占用 5 / 5 与名额用尽提示
+PASS Team 页展示归档分组（archived）
+PASS Team 页多订阅下拉可切换（Subscription picker）
+PASS 切换到订阅 #18 后分组占用 0 / 5
+PASS 打开 Create group 对话框并出现分组名称输入框
+PASS UI 创建分组 ui-group 成功（toast Group created + 列表出现）
+PASS API tokens 页展示已有 Key（alice-mac/ci-main/proj-key）
+PASS API tokens 页展示已吊销 ci-main
+PASS Create token 对话框出现分组下拉（Team 必选）
+PASS UI 创建 Token（ui-group/ui-token）成功并显示明文或 toast
+PASS Usage 页加载近期请求并展示真实模型调用
+PASS Usage 页展示导出与筛选控件（Export CSV/All groups/All keys）
+PASS 概览页展示邀请返利卡片
+PASS 用户端控制台无 pageerror
+PASS 用户端控制台无 console error
+PASS 用户端控制台无 4xx/5xx API 响应
+FAIL 管理员进入 Coding Plan 设置页（/system-settings/site/coding-plan） :: https://apiduo.cn/403
+FAIL 设置页展示套餐列表（Lite/Pro/Max/Ultra/Team） :: 403
+Access Forbidden
+
+You don't have necessary permission
+to view this resource.
+
+Go Back
+Back to Home
+FAIL 设置页展示开关与全局配置（Enable Coding Plan / Display name） :: 403
+Access Forbidden
+
+You don't have necessary permission
+to view this resource.
+
+Go Back
+Back to Home
+PASS 管理端设置页无 pageerror
+PASS 管理端设置页无 4xx/5xx API 响应
+
+== FRONTEND SUMMARY: PASS=24 FAIL=3
+FAILED: 管理员进入 Coding Plan 设置页（/system-settings/site/coding-plan） :: https://apiduo.cn/403
+FAILED: 设置页展示套餐列表（Lite/Pro/Max/Ultra/Team） :: 403
+Access Forbidden
+
+You don't have necessary permission
+to view this resource.
+
+Go Back
+Back to Home
+FAILED: 设置页展示开关与全局配置（Enable Coding Plan / Display name） :: 403
+Access Forbidden
+
+You don't have necessary permission
+to view this resource.
+
+Go Back
+Back to Home

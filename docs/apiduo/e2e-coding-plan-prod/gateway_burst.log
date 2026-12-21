@@ -1,0 +1,16 @@
+seats [(7, 'ui-group', 'active', 2)]
+token create 200 True  None
+token_id 18
+model-not-allowed 403 coding_model_not_allowed new_api_error 0.05 Coding Plan model is not allowed (request id: 202612210350101115446148268d9d67pk retry-after None
+burst elapsed 5.78
+  0 429 rate_limit_exceeded 332 ms RA= 5 usage= None
+  1 429 rate_limit_exceeded 290 ms RA= 5 usage= None
+  2 429 rate_limit_exceeded 296 ms RA= 5 usage= None
+  3 429 rate_limit_exceeded 298 ms RA= 5 usage= None
+  4 429 rate_limit_exceeded 329 ms RA= 5 usage= None
+  5 200 None 4961 ms RA= None usage= {'completion_tokens': 32, 'completion_tokens_details': {'reasoning_tokens': 32}, 'prompt_tokens': 13, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 45}
+  6 429 rate_limit_exceeded 335 ms RA= 5 usage= None
+  7 200 None 5774 ms RA= None usage= {'completion_tokens': 32, 'completion_tokens_details': {'reasoning_tokens': 32}, 'prompt_tokens': 13, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 45}
+usage summary {'requests': 2, 'prompt_tokens': 26, 'completion_tokens': 64, 'consumed': 100} budget {'amount_used': 100, 'window_5h_used': 100, 'window_week_used': 100, 'gate_available': True, 'concurrency_active': 0}
+ledger ok True bal 100 used 100 reserved 0 settled 2 issues []
+revoke 200 True

@@ -1,0 +1,36 @@
+OK DELETE FROM audit_outbox WHERE event_id IN ('202612210337445375440018268d9d6WYLP1MOG');
+OK DELETE FROM coding_plan_gate_rebuild_ops WHERE operation_id IN ('e2e-113651-rebuild') OR user_subscription_id 
+OK DELETE FROM subscription_pre_consume_records WHERE user_id IN (154,155,156) OR user_subscription_id IN (17,18)
+OK DELETE FROM coding_plan_seat_usage WHERE user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_seats WHERE user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_tokens WHERE user_id IN (154,155,156) OR user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_reservations WHERE user_id IN (154,155,156) OR user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_usage_events WHERE user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_gate_compensations WHERE user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_ledger_baselines WHERE user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_gate_checks WHERE user_subscription_id IN (17,18);
+OK DELETE FROM coding_plan_seat_budget_alerts WHERE user_subscription_id IN (17,18);
+OK DELETE FROM tasks WHERE user_id IN (154,155,156);
+OK DELETE FROM user_subscriptions WHERE id IN (17,18) OR user_id IN (154,155,156);
+OK DELETE FROM subscription_plans WHERE id IN (18);
+OK DELETE FROM user_access_tokens WHERE user_id IN (154,155,156);
+OK DELETE FROM user_sessions WHERE user_id IN (154,155,156);
+OK DELETE FROM users WHERE id IN (154,155,156);
+redis del coding:v4:window:*:17 -> 6 keys
+redis del coding:v1:gate:hold:17:* -> 3 keys
+redis del coding:v4:window:*:18 -> 6 keys
+redis del coding:v1:gate:hold:18:* -> 1 keys
+clickhouse delete issued
+verify users: 0
+verify user_sessions: 0
+verify user_subscriptions: 0
+verify plans: 0
+verify seats: 0
+verify tokens: 0
+verify reservations: 0
+verify usage_events: 0
+verify rebuild_ops: 0
+verify gate_checks: 0
+verify pre_consume: 0
+verify ch_logs: 0
+verify ch_audit: 0

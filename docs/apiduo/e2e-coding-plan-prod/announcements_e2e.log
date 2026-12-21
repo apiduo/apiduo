@@ -1,0 +1,55 @@
+[PASS] status 匿名 200 success
+       deployed version = 0.0.367
+[PASS] 匿名 GET /api/announcements = 401
+[PASS] 匿名 GET /api/announcements/feed = 401
+[PASS] 匿名 GET /api/announcements/archive = 401
+[PASS] 匿名 GET /api/announcements/legacy-notice = 401
+[PASS] 匿名 GET /api/announcements/rss = 200
+[PASS] RSS content-type xml
+[PASS] RSS 仅 changelog（无普通公告入口泄露）
+[PASS] 大屏 无 k → 404
+[PASS] 大屏 错 k → 404
+[PASS] PAT GET /api/announcements 200 success
+       existing announcements: 7 ids=[1, 2, 3, 4, 5, 6, 7]
+[PASS] 写校验拒绝：未知顶层字段
+[PASS] 写校验拒绝：伪造 source
+[PASS] 写校验拒绝：空白正文
+[PASS] 写校验拒绝：空 placements
+[PASS] 写校验拒绝：updatedAt 非字符串
+[PASS] 写校验拒绝：type 非字符串
+[PASS] 写校验拒绝：phase 未知字段
+[PASS] 写校验拒绝：尾随垃圾 JSON
+[PASS] PATCH id=abc 拒绝
+[PASS] DELETE id=abc 拒绝
+[PASS] PATCH id=0 拒绝
+[PASS] DELETE id=0 拒绝
+[PASS] PATCH id=-1 拒绝
+[PASS] DELETE id=-1 拒绝
+[PASS] PATCH 不存在 id → 404
+[PASS] DELETE 不存在 id → 404
+[PASS] POST 创建临时公告 A
+[PASS] 新公告 updatedAt 已写入
+[PASS] 新公告 placements 保留
+[PASS] 新公告 id 不在既有集合
+[PASS] 同值 PATCH 不变版本
+[PASS] placements 重排不变版本
+[PASS] 空 PATCH 不变版本
+[PASS] 改标题换版本
+[PASS] 列表含新版本且标题更新
+[PASS] 归档含已发布 A、不含未来条目
+[PASS] feed 含 A（dashboard/popover）且不含未来条目
+[PASS] feed 含 banner-only 的 error（弹窗不归 placements）
+[PASS] 归档含仅横幅紧急公告（归档不按 placements 过滤）
+[PASS] RSS 含新建 changelog 且 category=feature
+[PASS] RSS guid 带 updatedAt 版本键
+[PASS] RSS 不含普通公告（仅 changelog）
+[PASS] RSS 修订后 guid 换版本
+[PASS] legacy-notice 可读（PAT）
+       legacy-notice: {"imported": false, "notice": "系统公告"}
+[PASS] DELETE 清理 #8
+[PASS] DELETE 清理 #9
+[PASS] DELETE 清理 #10
+[PASS] DELETE 清理 #11
+[PASS] 清理后公告集合与初始一致
+
+==== 后端 E2E：50/50 PASS ====
