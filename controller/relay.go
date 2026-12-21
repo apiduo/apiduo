@@ -138,7 +138,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// hardening switch so their existing diagnostics do not change.
 			imageProtocolGemini := relayFormat == types.RelayFormatGemini &&
 				helper.ImageProtocolEnabled(c, relayInfo)
-			if helper.RemapHardeningEnabled(c, relayInfo) || imageProtocolGemini {
+			// Coding Plan 闸门错误码（coding_*）是网关自有的稳定客户端契约，不含上游身份，
+			// 不能被 remap-hardening 改写成通用目录码（否则 403/429 语义与 Retry-After 分支失真）。
+			if (helper.RemapHardeningEnabled(c, relayInfo) || imageProtocolGemini) && !keepStableCodingPlanErrorCode(newAPIError) {
 				if imageProtocolGemini {
 					// The Gemini image envelope freezes the message outright: its
 					// upstream text names models and vendor error codes.
@@ -1224,6 +1226,11 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 	}
 	// APIDUO:local-image-async:END
 	/* APIDUO:async:END */
+	// APIDUO:coding-plan-task-error:BEGIN
+	if taskErr.RetryAfter != "" {
+		c.Header("Retry-After", taskErr.RetryAfter)
+	}
+	// APIDUO:coding-plan-task-error:END
 	c.JSON(taskErr.StatusCode, taskErr)
 }
 
@@ -1258,6 +1265,12 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 		stop.Reason, stop.Source = "attempt_budget_exhausted", "global"
 	case service.GetChannelConstraints(c).SuppressesRetry():
 		stop.Reason, stop.Source = "pinned_channel", "channel_constraint"
+	// APIDUO:coding-plan-task-error:BEGIN
+	// Coding Plan gate rejections are local admission errors (no channel can fix
+	// them) and must not enter the 429/5xx channel retry loop.
+	case strings.HasPrefix(taskErr.Code, "coding_"):
+		stop.Reason, stop.Source = "local_rejection", "coding_plan"
+	// APIDUO:coding-plan-task-error:END
 	case taskErr.StatusCode == http.StatusTooManyRequests, taskErr.StatusCode == 307:
 		return retry
 	case taskErr.StatusCode/100 == 5:

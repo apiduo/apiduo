@@ -13,6 +13,9 @@ type TaskError struct {
 	StatusCode int    `json:"-"`
 	LocalError bool   `json:"-"`
 	Error      error  `json:"-"`
+	// APIDUO:coding-plan-task-error:BEGIN
+	RetryAfter string `json:"-"`
+	// APIDUO:coding-plan-task-error:END
 }
 
 type TaskData interface {

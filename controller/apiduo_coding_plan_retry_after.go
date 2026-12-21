@@ -8,6 +8,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// keepStableCodingPlanErrorCode reports errors whose code is a gateway-owned
+// Coding Plan contract (coding_*). Remap hardening must not rewrite them into
+// generic catalog codes: they name no upstream identity and clients branch on
+// them for retry semantics (budget exhausted vs concurrency/rate limit).
+func keepStableCodingPlanErrorCode(apiErr *types.NewAPIError) bool {
+	return apiErr != nil && strings.HasPrefix(string(apiErr.GetErrorCode()), "coding_")
+}
+
 // applyCodingPlanRetryAfterHeader 给 Coding Plan 准入闸门的 429 响应补 Retry-After 头。
 //
 // 只处理 coding_* 稳定错误码上的 retry_after 元数据；上游 429 的 Retry-After 仍由

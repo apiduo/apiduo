@@ -292,6 +292,9 @@ func (e *NewAPIError) ToClaudeError(upstreamURLs ...string) ClaudeError {
 	}
 	/* APIDUO:remap-hardening:BEGIN */
 	e.applyClientFacingClaude(&result, upstreamURLs)
+	if e.clientFacing == nil && strings.HasPrefix(string(e.errorCode), "coding_") {
+		result.Type = claudeCodingPlanErrorType(e.StatusCode)
+	}
 	/* APIDUO:remap-hardening:END */
 	return result
 }

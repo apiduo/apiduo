@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -66,4 +67,23 @@ func TestApplyCodingPlanRetryAfterHeader(t *testing.T) {
 		require.NotPanics(t, func() { applyCodingPlanRetryAfterHeader(c, nil) })
 		assert.Empty(t, recorder.Header().Get("Retry-After"))
 	})
+}
+
+func TestKeepStableCodingPlanErrorCode(t *testing.T) {
+	assert.True(t, keepStableCodingPlanErrorCode(codingPlanRetryAfterTestError(codingplan.CodeConcurrencyExhausted, http.StatusTooManyRequests, "5")))
+	assert.True(t, keepStableCodingPlanErrorCode(codingPlanRetryAfterTestError(codingplan.CodeSeatBudgetExhausted, http.StatusForbidden, "")))
+	assert.True(t, keepStableCodingPlanErrorCode(codingPlanRetryAfterTestError(codingplan.CodeModelNotAllowed, http.StatusForbidden, "")))
+	assert.False(t, keepStableCodingPlanErrorCode(codingPlanRetryAfterTestError("insufficient_user_quota", http.StatusForbidden, "")))
+	assert.False(t, keepStableCodingPlanErrorCode(nil))
+}
+
+func TestDecideTaskRetryStopsCodingPlanRejection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	decision := decideTaskRetry(c, &taskdto.TaskError{Code: codingplan.CodeSeatConcurrencyExhausted, StatusCode: http.StatusTooManyRequests}, 3)
+	assert.Equal(t, "stop", decision.Action)
+	assert.Equal(t, "local_rejection", decision.Reason)
+	assert.Equal(t, "coding_plan", decision.Source)
+	upstream := decideTaskRetry(c, &taskdto.TaskError{Code: "rate_limit_exceeded", StatusCode: http.StatusTooManyRequests}, 3)
+	assert.Equal(t, "retry", upstream.Action)
 }

@@ -1001,3 +1001,24 @@ files	404
 blocks	1593
 added	20190
 deleted	7460
+
+# 2026-12-21 线上 E2E 修复：remap_hardening 渠道把 Coding Plan 闸门稳定错误码（coding_*）
+# 改写成通用目录码（403 预算用尽变 model_not_authorized、429 并发超限变 rate_limit_exceeded）。
+# controller/relay.go 的 APIDUO:remap-hardening 块内加 2 行注释与一个条件（保留 coding_*），
+# 判断函数与单测放在自有文件 apiduo_coding_plan_retry_after.go。相对上一条 +0 blocks / +2 added。
+files	404
+blocks	1593
+added	20192
+deleted	7460
+
+# 2026-12-21 codex deep 联合诊断追加（同批待发布）：
+# - Coding Plan 闸门错误在 Claude 信封映射标准错误类别（relaykit/types/error.go 的
+#   APIDUO:remap-hardening 块内 +4 行，映射函数与测试放新文件 apiduo_coding_error.go）；
+# - 任务提交路径保留 coding_* 本地拒绝语义与 Retry-After：dto/task.go 新增块（+1 块/+3 行），
+#   service/error.go 在现有函数内加标记块（+1 块/+2 行），controller/relay.go 的
+#   respondTaskError 与 decideTaskRetry 各加标记块（+2 块/+12 行）；辅助逻辑在新文件。
+# 相对上一条 +0 files / +4 blocks / +21 added / +0 deleted；预算按实测同步，理由记录于此。
+files	404
+blocks	1597
+added	20213
+deleted	7460

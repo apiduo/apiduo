@@ -193,7 +193,7 @@ WHERE action = 'coding_plan.gate_rebuild'
 ORDER BY created_at DESC, event_id DESC LIMIT 50;
 ```
 
-遇到 `pending_verification` 时，先确认旧执行者已结束、订阅 hold 已释放。核对 Redis 的 `coding:v4:gate:ready` 与主库 `coding_plan_gate_epochs` 的 epoch，对照订阅窗口代际、版本、有效预留与结算记录，检查 Redis 短长窗用量、并发成员和未决补偿。确认仍需修复后带**新的** `operation_id` 重建，在原因中引用原 ID。保留旧行及审计，不手改状态或 Redis 键。
+遇到 `pending_verification` 时，先确认旧执行者已结束、订阅 hold 已释放。核对 Redis 的 `coding:v4:gate:ready` 与主库 `coding_plan_gate_epoches` 的 epoch，对照订阅窗口代际、版本、有效预留与结算记录，检查 Redis 短长窗用量、并发成员和未决补偿。确认仍需修复后带**新的** `operation_id` 重建，在原因中引用原 ID。保留旧行及审计，不手改状态或 Redis 键。
 
 维护每轮最多核实 20 条过期意图。`rebuild_pending` 和 `rebuild_verification` 统计按开始时间从早到晚合取的最多 201 条，`rebuild_limited=true` 表示超过 200 条，`oldest_rebuild_age` 从操作开始计时。待核实行会保留，人工处理后也可在水位中看到。补偿的 `oldest_pending_age` 按最早有效 `created_at` 计算。到期重试和新事件分别记录 `due_retry`、`due_fresh`，各含至多一条超出批量的探测行，`retry_limited`、`fresh_limited` 独立标记超限。
 

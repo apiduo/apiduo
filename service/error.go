@@ -246,5 +246,9 @@ func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 		Message:    apiErr.Err.Error(),
 		StatusCode: apiErr.StatusCode,
 		Error:      apiErr.Err,
+		/* APIDUO:coding-plan-task-error:BEGIN */
+		LocalError: isCodingPlanAPIError(apiErr),
+		RetryAfter: codingPlanTaskRetryAfter(apiErr),
+		/* APIDUO:coding-plan-task-error:END */
 	}
 }
