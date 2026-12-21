@@ -265,5 +265,15 @@
 - `web`：`bun run typecheck` 0 error（2,935 files）；`bun run lint` **owned 0 / 上游遗留 144 entries（111 文件）**；`bun run copyright:check` **ok（1049 遗留不变）**；`env -u NODE_OPTIONS bun run test` 全量 **383 文件 / 4,499 项全通过**（约 67s）；`env -u NODE_OPTIONS bun run build` 成功（4.2s）。
 - 注：`bun run format:check` 存在历史格式欠账（未在本次改动前基线内），本次未批量重排，避免制造额外上游合并面。
 
-### 11.5 发布验证（待部署后回填）
-- 提交 `54c95bc8f`（含此前本地 docs 提交 `ef07697f9` 一并推送）→ 触发 Release（apiduo）→ 部署 0.0.371 后补：双域名 status/版本、preflight 27 OK、alert cron、`/` 与 `/pricing` 正文就绪时间复测、构建产物 JS 体积。生产部署与复测结果见下一条追加记录与工作区记忆。
+### 11.5 发布与生产复测（0.0.371）
+- 提交 `54c95bc8f` + `463bf90aa`（含此前本地 docs 提交 `ef07697f9` 一并在本次 push 中推送）；Release run `50740408184` 成功 → **0.0.371**（digest `sha256:e9e4668c…`），CI Docker 构建内已自动运行图标桶生成脚本；备份 `.env.bak-0.0.371-*`。
+- 线上验证：双域名 `/api/status` success=true version=**0.0.371**，容器 healthy；preflight **27 OK / 0 WARN / 0 FAIL**；临时 root 登录 UI 冒烟 **11/11 PASS**（首页/懒加载头部/管理端订阅运维区块加载订阅 #8、0 console error、0 4xx/5xx）；公开页 `/`、`/pricing`、`/coding-plan`、`tokenplan.apiduo.cn/` 全部渲染正常、0 console error / 0 5xx，Team 全宽条仍在；临时用户 id=161 及其会话/审计已清理，基线 users=110 / plans=6 / subs=4 / rebuild_ops=0。
+- 首屏正文就绪复测（0.0.371，英文 locale，每页 3 轮，同一脚本同一网络）：
+  | 页面 | 优化前均值 | 优化后均值 | 变化 | 优化后各轮 |
+  |---|---:|---:|---:|---|
+  | `/` | 3374ms | 3347ms | -0.8%（首轮冷缓存 4475ms；后两轮 2699/2868 vs 基线 3067/3214，约 -12%） | 4475 / 2699 / 2868 |
+  | `/pricing` | 3660ms | 2830ms | **-22.7%** | 2334 / 3228 / 2929 |
+  | `/coding-plan` | 3489ms | 3013ms | **-13.6%** | 3132 / 2489 / 3417 |
+  - 网络资源：locale 已拆为 `locale-en` + `locale-en-apiduo` 两个并行 chunk；JS 请求数 18/33/14（各 +1~2 个小请求），transfer 523KB/650KB/477KB（+9~18KB，来自额外 chunk 头与更小的图标桶）；本地 dist 实测最大非 locale async chunk 2.08MB（VChart），react-icons 的 2–7MB 单包 chunk 全部消失（31 包 → 990 个平均几十 KB 的按需桶）。
+- 告警通道实测：cron 已生效；部署瞬间（容器 health=starting）触发过一次真实的 `FAIL -> RECOVERED` 企业微信推送（14:13:17 / 14:13:39，errcode=0），随后给脚本加了「新容器 120s 启动宽限」避免部署误报；当前 `/opt/apiduo-cn/.alert-state` 为 ok，`preflight-alert.log` 末行 OK 27。
+- 补充：部署后追加的文档修订以 `[skip release]` 提交推送，不再触发空版本构建。
