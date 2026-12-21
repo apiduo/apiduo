@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestAdminCodingPlanConcurrencyErrors(t *testing.T) {
@@ -135,9 +136,27 @@ func TestAdminCodingPlanConcurrencyPermissionsAndAudit(t *testing.T) {
 }
 
 func TestAdminCodingPlanGateRebuild(t *testing.T) {
-	admin, _ := setupAccessTokenAudit(t)
-	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.CodingPlanReservation{}, &model.AuditOutbox{}))
+	require.NoError(t, i18n.Init())
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("missing test DSN")
+			}
+			testAdminCodingPlanGateRebuild(t, dialect, dsn)
+		})
+	}
+}
+
+func testAdminCodingPlanGateRebuild(t *testing.T, dialect, dsn string) {
+	db := modelManagementDB(t, dialect, dsn)
+	common.SetLogDatabaseType(common.MainDatabaseType())
+	require.NoError(t, db.AutoMigrate(&model.UserSession{}, &model.UserAccessToken{}, &model.CasbinRule{}, &model.AuthzRole{},
+		&model.UserSubscription{}, &model.CodingPlanReservation{}, &model.AuditOutbox{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{}, &model.CodingPlanGateRebuildOp{}))
+	require.NoError(t, authz.Init(db))
+	admin := model.User{Username: "operator", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "operator"}
+	require.NoError(t, db.Create(&admin).Error)
+	require.NoError(t, db.Create(&model.CodingPlanGateEpoch{Id: 1, Epoch: "1"}).Error)
 	sub := createCodingTestSubscription(t, 42, 2)
 	user := model.User{Username: "reader", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "reader"}
 	require.NoError(t, db.Create(&user).Error)
@@ -169,10 +188,34 @@ func TestAdminCodingPlanGateRebuild(t *testing.T) {
 	common.RedisEnabled = false
 	assert.False(t, post(path, "").Success)
 	common.RedisEnabled = true
-	for _, body := range []string{`{"reason":"  capacity  "}`, ""} {
+	for _, body := range []string{`{"operation_id":null}`, `{"operation_id":2}`} {
+		assert.Equal(t, "Invalid parameters", post(path, body).Message)
+	}
+	for _, invalid := range []string{"invalid/id", "two words", strings.Repeat("a", 65), "非法"} {
+		env := post(path, fmt.Sprintf(`{"operation_id":%q}`, invalid))
+		assert.False(t, env.Success)
+		assert.Equal(t, "Invalid parameters", env.Message)
+	}
+	var count int64
+	for _, table := range []any{&model.CodingPlanGateRebuildOp{}, &model.AuditOutbox{}} {
+		require.NoError(t, db.Model(table).Count(&count).Error)
+		assert.Zero(t, count, "%T", table)
+	}
+	require.NoError(t, db.Model(&model.AuditLog{}).Where("category = ?", model.AuditCategoryOperation).Count(&count).Error)
+	assert.Zero(t, count)
+	for i, body := range []string{`{"reason":"  capacity  ","operation_id":"  Op:1-a.b_c  "}`, `{"operation_id":"Op:1-a.b_c"}`, ""} {
 		env := post(path, body)
 		require.True(t, env.Success, env.Message)
-		assert.JSONEq(t, fmt.Sprintf(`{"subscription_id":%d,"rebuilt":true}`, sub.Id), string(env.Data))
+		var result struct {
+			OperationID string `json:"operation_id"`
+		}
+		require.NoError(t, common.Unmarshal(env.Data, &result))
+		if i < 2 {
+			assert.Equal(t, "Op:1-a.b_c", result.OperationID)
+		} else {
+			assert.Regexp(t, "^[a-f0-9]{32}$", result.OperationID)
+		}
+		assert.JSONEq(t, fmt.Sprintf(`{"subscription_id":%d,"rebuilt":true,"operation_id":%q}`, sub.Id, result.OperationID), string(env.Data))
 	}
 	var entries []model.AuditLog
 	require.NoError(t, db.Where("action = ?", "coding_plan.gate_rebuild").Order("id").Find(&entries).Error)
@@ -182,6 +225,60 @@ func TestAdminCodingPlanGateRebuild(t *testing.T) {
 	reason, err := common.Marshal(entries[0].Other.Op.Params["reason"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `"capacity"`, string(reason))
+	assert.Equal(t, fmt.Sprintf("Rebuilt the gate for Coding Plan subscription %d", sub.Id), entries[0].Content)
+	assert.True(t, entries[0].Success)
+	assert.Equal(t, base+":id/gate/rebuild", entries[0].Route)
+	assert.NotEmpty(t, entries[0].RequestId)
+	assert.NotEmpty(t, entries[0].Ip)
+	var intent model.CodingPlanGateRebuildOp
+	require.NoError(t, db.Where("operation_id = ?", "Op:1-a.b_c").First(&intent).Error)
+	var snapshot model.AuditLog
+	require.NoError(t, common.UnmarshalJsonStr(intent.Payload, &snapshot))
+	assert.Equal(t, entries[0].EventId, snapshot.EventId)
+	assert.Equal(t, entries[0].RequestId, snapshot.RequestId)
+	assert.Equal(t, entries[0].UserAgent, snapshot.UserAgent)
+	assert.Equal(t, entries[0].Other.AdminInfo, snapshot.Other.AdminInfo)
+
+	hold := fmt.Sprintf("coding:v1:gate:hold:%d", sub.Id)
+	require.NoError(t, common.RDB.Set(t.Context(), hold, "another-owner", 0).Err())
+	const busy = `{"operation_id":"busy","reason":"check"}`
+	failed := post(path, busy)
+	require.False(t, failed.Success)
+	require.Equal(t, "Coding Plan gate is unavailable", failed.Message)
+	assert.Equal(t, "another-owner", common.RDB.Get(t.Context(), hold).Val())
+	require.NoError(t, common.RDB.Del(t.Context(), hold).Err())
+	assert.Equal(t, failed, post(path, busy))
+	require.NoError(t, db.Model(&model.AuditOutbox{}).Where("delivered_at > 0").Count(&count).Error)
+	assert.EqualValues(t, 3, count)
+	require.NoError(t, db.Model(&model.AuditLog{}).Where("category = ?", model.AuditCategoryOperation).Count(&count).Error)
+	assert.EqualValues(t, 3, count)
+	var failure model.AuditLog
+	require.NoError(t, db.Where("action = ? AND success = ?", entries[0].Action, false).First(&failure).Error)
+	assert.Contains(t, failure.Content, "failed")
+	require.NotNil(t, failure.Other.Op)
+	params, err := common.Marshal(failure.Other.Op.Params)
+	require.NoError(t, err)
+	assert.JSONEq(t, fmt.Sprintf(`{"operation_id":"busy","reason":"check","user_subscription_id":%d,"outcome":"failed"}`, sub.Id), string(params))
+
+	const hook = "test:fail_rebuild_delivery"
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*model.AuditOutbox); ok {
+			tx.AddError(fmt.Errorf("private SQL text"))
+		}
+	}))
+	const uncertain = `{"operation_id":"lost-result"}`
+	env := post(path, uncertain)
+	require.NoError(t, db.Callback().Create().Remove(hook))
+	assert.False(t, env.Success)
+	assert.Equal(t, "Coding Plan operation failed", env.Message)
+	assert.Equal(t, "Coding Plan gate rebuild is already in progress", post(path, uncertain).Message)
+	n, err := model.ReconcileCodingPlanGateRebuildOpsContext(t.Context(), 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	assert.Equal(t, "Coding Plan gate rebuild requires verification", post(path, uncertain).Message)
+	require.NoError(t, model.FlushAuditOutbox())
+	require.NoError(t, db.Model(&model.AuditLog{}).Where("category = ?", model.AuditCategoryOperation).Count(&count).Error)
+	assert.EqualValues(t, 4, count)
 }
 
 func TestCodingPlanAuditOutboxRecovery(t *testing.T) {

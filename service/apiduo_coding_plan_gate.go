@@ -117,6 +117,17 @@ func (p *codingMaintenanceProgress) maintain(ctx context.Context, ticks int, que
 	if ctx.Err() != nil {
 		return
 	}
+	flagged, reconcileErr := model.ReconcileCodingPlanGateRebuildOpsContext(ctx, 20)
+	if ctx.Err() != nil {
+		return
+	}
+	if reconcileErr != nil {
+		ok = false
+	}
+	if (flagged > 0 || reconcileErr != nil) && time.Since(p.lastRebuildLog) >= time.Minute {
+		common.SysLog(common.LogText("Coding Plan gate rebuild reconciliation pending_verification=%d error=%v", flagged, reconcileErr))
+		p.lastRebuildLog = time.Now()
+	}
 	if err := model.RetryPendingCodingPlanSettlementsContext(ctx, codingPlanReservationRetryBatch); err != nil {
 		ok = false
 		common.SysError(common.LogText("Coding Plan settlement retry failed: %s", err.Error()))
@@ -141,9 +152,9 @@ func (p *codingMaintenanceProgress) maintain(ctx context.Context, ticks int, que
 		if f.Failed > 0 {
 			ok = false
 		}
-		if ticks%20 == 0 || err != nil || f.FailedRetry > 0 || w.Pending > 0 || w.Recovering > 0 {
+		if ticks%20 == 0 || err != nil || f.FailedRetry > 0 || w.Pending > 0 || w.Recovering > 0 || (ticks%2 == 0 && w.RebuildPending+w.RebuildVerification > 0) {
 			defer func() {
-				common.SysLog(common.LogText("Coding Plan maintenance pending=%d pending_limited=%t oldest_pending_age=%ds due=%d due_limited=%t failed_retry=%d flushed=%d resolved=%d failed=%d recovering=%d recovery_limited=%t oldest_recovery_observed=%ds oldest_subscription_age=%ds duration=%s", w.Pending, w.PendingLimited, w.OldestPendingAge, f.Due, f.DueLimited, f.FailedRetry, f.Flushed, f.Resolved, f.Failed, w.Recovering, w.RecoveryLimited, w.OldestRecoveryObserved, w.OldestSubscriptionAge, time.Since(start)))
+				common.SysLog(common.LogText("Coding Plan maintenance pending=%d pending_limited=%t oldest_pending_age=%ds due_retry=%d due_fresh=%d retry_limited=%t fresh_limited=%t failed_retry=%d flushed=%d resolved=%d failed=%d recovering=%d recovery_limited=%t oldest_recovery_observed=%ds oldest_subscription_age=%ds rebuild_pending=%d rebuild_verification=%d rebuild_limited=%t oldest_rebuild_age=%ds duration=%s", w.Pending, w.PendingLimited, w.OldestPendingAge, f.RetryDue, f.FreshDue, f.RetryLimited, f.FreshLimited, f.FailedRetry, f.Flushed, f.Resolved, f.Failed, w.Recovering, w.RecoveryLimited, w.OldestRecoveryObserved, w.OldestSubscriptionAge, w.RebuildPending, w.RebuildVerification, w.RebuildLimited, w.OldestRebuildAge, time.Since(start)))
 			}()
 		}
 		if ctx.Err() != nil {

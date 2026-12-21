@@ -137,6 +137,66 @@ docker logs --since 10m apiduo-cn 2>&1 | grep -E 'Coding Plan (maintenance|reape
 
 连续 90 秒未观察到有效持有者会记录 `WARN Coding Plan maintenance has no leader`，之后每分钟至多一次。核对主库连通性、写权限、Redis 和旧持有者存活状态。需要手动接管时，确认另一副本健康，经审批排空并正常停止旧持有者。旧节点失联时等待到期，禁止手改锁行或并发拉起独立维护进程。复查新 `task_id`、`locked_until` 持续推进、`lease acquired` 日志和积压变化。实例报告的 `extra.coding_plan_maintenance` 为最近一次观测。
 
+### 管理员重建 Gate 与审计核实
+
+切版时由 master 先迁移主库表 `coding_plan_gate_rebuild_ops` 和补偿索引 `idx_cpgc_pending_age`。补偿历史表大时预留建索引时间和空间。排空旧写入者后再开放重建入口，避免旧实例绕过操作 ID。
+
+管理员通过 `POST /api/apiduo/admin/coding/subscriptions/:id/gate/rebuild` 发起重建。请求体可省略。建议调用前生成并保存唯一的 `operation_id`，超时或响应丢失时由同一管理员针对同一订阅重发原 ID。首尾空白会被去掉，余下最多 64 个字符，只接受大小写英文字母、数字和 `._:-`。省略或留空时服务端生成 ID，若未收到响应，先按订阅查记录。可选 `reason` 最多 200 个字符。两字段都禁止填写密钥或凭据。
+
+```json
+{"operation_id":"gate-42-20261221-01","reason":"核对窗口恢复结果"}
+```
+
+成功响应的 `data` 示例为 `{"subscription_id":42,"rebuilt":true,"operation_id":"gate-42-20261221-01"}`。以响应体的 `success` 判断业务结果。同一 ID 只执行一次，其他订阅或操作者复用会被拒绝。
+
+| 主库状态 | 含义和处理 |
+|---|---|
+| `pending` | 意图已提交，尚无确认结果。同 ID 返回正在处理。租约 60 秒，执行中每 10 秒续期。检查维护主节点及续期情况，勿抢跑第二次重建。 |
+| `succeeded` | 重建成功，成功审计已入 outbox。同 ID 返回原成功结果。 |
+| `failed` | 执行返回错误，失败审计已入 outbox。同 ID 返回原类错误。排除互斥占用或存储故障并核对实际状态后，再用新 ID 发起。 |
+| `pending_verification` | 租约过期且没有提交结果，维护主节点已写入待核实审计。Redis 可能已完成交换。同 ID 只提示核实，后台不会重放这次操作。 |
+
+在主库查看未决操作，时间均为 Unix 秒。示例订阅号为 42。第二条查询从意图快照提取原始事件号，在生产 MySQL 使用。SQLite 可用 `json_extract(payload, '$.event_id')`，PostgreSQL 可用 `payload::jsonb ->> 'event_id'`。
+
+```sql
+SELECT id, operation_id, user_subscription_id, state, lease_until,
+       started_at, finished_at, updated_at, failure_summary
+FROM coding_plan_gate_rebuild_ops
+WHERE state IN ('pending', 'pending_verification')
+ORDER BY id LIMIT 100;
+
+SELECT operation_id, state, started_at, finished_at,
+       JSON_UNQUOTE(JSON_EXTRACT(payload, '$.event_id')) AS event_id
+FROM coding_plan_gate_rebuild_ops
+WHERE user_subscription_id = 42 ORDER BY id DESC LIMIT 50;
+```
+
+用查得的事件号分别核对主库 outbox 和日志库审计。日志库可独立部署。投递前 `delivered_at=0`，已投递的 outbox 到期可被清理。意图快照用于还原请求，实际结果以状态和最终审计为准。
+
+```sql
+SELECT event_id, attempts, claim_until, delivered_at
+FROM audit_outbox WHERE event_id = '<event_id>';
+
+SELECT event_id, created_at, user_id, request_id, success, content
+FROM audit_logs WHERE action = 'coding_plan.gate_rebuild'
+  AND event_id = '<event_id>';
+```
+
+MySQL 日志库也可直接按订阅查最近七天的审计，包含引入操作 ID 前的记录。
+
+```sql
+SELECT event_id, created_at, user_id, request_id, success, content
+FROM audit_logs
+WHERE action = 'coding_plan.gate_rebuild'
+  AND created_at >= UNIX_TIMESTAMP() - 604800
+  AND JSON_UNQUOTE(JSON_EXTRACT(other, '$.op.params.user_subscription_id')) = '42'
+ORDER BY created_at DESC, event_id DESC LIMIT 50;
+```
+
+遇到 `pending_verification` 时，先确认旧执行者已结束、订阅 hold 已释放。核对 Redis 的 `coding:v4:gate:ready` 与主库 `coding_plan_gate_epochs` 的 epoch，对照订阅窗口代际、版本、有效预留与结算记录，检查 Redis 短长窗用量、并发成员和未决补偿。确认仍需修复后带**新的** `operation_id` 重建，在原因中引用原 ID。保留旧行及审计，不手改状态或 Redis 键。
+
+维护每轮最多核实 20 条过期意图。`rebuild_pending` 和 `rebuild_verification` 统计按开始时间从早到晚合取的最多 201 条，`rebuild_limited=true` 表示超过 200 条，`oldest_rebuild_age` 从操作开始计时。待核实行会保留，人工处理后也可在水位中看到。补偿的 `oldest_pending_age` 按最早有效 `created_at` 计算。到期重试和新事件分别记录 `due_retry`、`due_fresh`，各含至多一条超出批量的探测行，`retry_limited`、`fresh_limited` 独立标记超限。
+
 ## 二·七、Coding Plan 切版前置检查与遗留补偿
 
 **切到 v4 前必须排空旧进程，包括后台 worker。** 旧版无法识别新信用格式、版本事件或 `execution_state`。v4 引导会封住 v1–v3 并撤销旧 ready。禁止混跑、手改引导锁或直接回退镜像。需要回退时先停流、核账，按经审批的一致性恢复方案处理主库和 Redis。

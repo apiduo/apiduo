@@ -1496,6 +1496,8 @@
     "Coding Plan 5h window quota exhausted": "Coding Plan 5h window quota exhausted",
     "Coding Plan concurrency limit reached": "Coding Plan concurrency limit reached",
     "Coding Plan gate is unavailable": "Coding Plan gate is unavailable",
+    "Coding Plan gate rebuild is already in progress": "Coding Plan gate rebuild is already in progress",
+    "Coding Plan gate rebuild requires verification": "Coding Plan gate rebuild requires verification",
     "Coding Plan limit configuration is invalid": "Coding Plan limit configuration is invalid",
     "Coding Plan monthly quota exhausted": "Coding Plan monthly quota exhausted",
     "Coding Plan plans cannot use automatic quota reset": "Coding Plan plans cannot use automatic quota reset",

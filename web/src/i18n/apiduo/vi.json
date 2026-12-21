@@ -1504,6 +1504,8 @@
     "Coding Plan 5h window quota exhausted": "Đã dùng hết hạn mức Coding Plan trong khung 5 giờ",
     "Coding Plan concurrency limit reached": "Đã đạt giới hạn yêu cầu đồng thời của Coding Plan",
     "Coding Plan gate is unavailable": "Coding Plan tạm thời không thể tiếp nhận yêu cầu",
+    "Coding Plan gate rebuild is already in progress": "Cổng Coding Plan đang được xây dựng lại",
+    "Coding Plan gate rebuild requires verification": "Cần xác minh kết quả xây dựng lại cổng Coding Plan",
     "Coding Plan limit configuration is invalid": "Cấu hình giới hạn Coding Plan không hợp lệ",
     "Coding Plan monthly quota exhausted": "Đã dùng hết hạn mức hằng tháng của Coding Plan",
     "Coding Plan plans cannot use automatic quota reset": "Các gói Coding Plan không hỗ trợ tự động đặt lại hạn mức",

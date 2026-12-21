@@ -24,6 +24,7 @@ const (
 var codingLeader codingMaintenanceCoordinator
 
 type codingMaintenanceProgress struct {
+	lastRebuildLog                      time.Time
 	probe, ready, recovery, maintenance atomic.Int64
 	initFailures                        atomic.Int32
 }

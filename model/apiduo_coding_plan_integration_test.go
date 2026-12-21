@@ -63,7 +63,7 @@ func openCodingPlanMatrixDB(t *testing.T, dialect string) *gorm.DB {
 		_ = PurgeSubscriptionPlanCache()
 		_ = db.Migrator().DropTable(
 			&SystemTaskLock{}, &SystemTask{},
-			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
+			&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateRebuildOp{}, &CodingPlanGateCheck{},
 			&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 			&ApiduoInviteCode{},
 			&ApiduoInviteBinding{},
@@ -108,7 +108,7 @@ func migrateCodingPlanMatrixTables(t *testing.T, db *gorm.DB) {
 		&TaskBillingLogOutbox{}, &Log{}, &Channel{}, &AuditOutbox{}, &CodingPlanSeat{},
 		&CodingPlanToken{},
 		&SystemTaskLock{}, &SystemTask{},
-		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
+		&Task{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateRebuildOp{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
 		&ApiduoInviteBinding{},
@@ -591,6 +591,10 @@ func assertGateMigration(t *testing.T) {
 		require.True(t, m.HasIndex(&TaskBillingLogOutbox{}, idx), idx)
 	}
 	require.True(t, m.HasTable(&CodingPlanLedgerBaseline{}))
+	require.True(t, m.HasTable(&CodingPlanGateRebuildOp{}))
+	require.True(t, m.HasIndex(&CodingPlanGateRebuildOp{}, "idx_cpgro_operation"))
+	require.True(t, m.HasIndex(&CodingPlanGateRebuildOp{}, "idx_cpgro_lease"))
+	require.True(t, m.HasIndex(&CodingPlanGateCompensation{}, "idx_cpgc_pending_age"))
 	require.True(t, m.HasIndex(&CodingPlanReservation{}, "idx_cpr_sub_time"))
 	require.True(t, m.HasIndex(&Task{}, "CodingRequestId"))
 	require.True(t, m.HasColumn(&Task{}, "billing_pending_subscription_id"))
@@ -625,7 +629,7 @@ func TestCodingPlanMigrationDatabaseMatrix(t *testing.T) {
 
 			for _, model := range []any{
 				&Option{}, &User{}, &SubscriptionPlan{}, &UserSubscription{}, &SubscriptionOrder{},
-				&SubscriptionPreConsumeRecord{}, &TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
+				&SubscriptionPreConsumeRecord{}, &TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanSeat{}, &CodingPlanToken{}, &CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateRebuildOp{}, &CodingPlanGateCheck{},
 				&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 				&FileObject{}, &ApiduoInviteCode{}, &ApiduoInviteBinding{}, &ApiduoInvitePurchaseClaim{}, &ApiduoInviteReward{},
 			} {
@@ -928,6 +932,10 @@ func TestCodingPlanMaintenanceFairnessMatrix(t *testing.T) {
 				assert.Equal(t, 1, stats.FailedRetry)
 				assert.True(t, stats.DueLimited)
 				assert.Equal(t, 22, stats.Due)
+				assert.Equal(t, 1, stats.RetryDue)
+				assert.Equal(t, 21, stats.FreshDue)
+				assert.False(t, stats.RetryLimited)
+				assert.True(t, stats.FreshLimited)
 				require.NoError(t, db.First(&failed, failed.Id).Error)
 				assert.Zero(t, failed.ClaimUntil)
 				if round == 0 {
@@ -970,7 +978,7 @@ func explainCodingMaintenance(t *testing.T, db *gorm.DB, queries []string) {
 	if db.Dialector.Name() == "sqlite" {
 		prefix = "EXPLAIN QUERY PLAN "
 	}
-	for _, match := range []string{"GROUP BY user_subscription_id,", "ORDER BY next_retry_at, id LIMIT 100", "ORDER BY id LIMIT 10", "ORDER BY delivered_at, id", "ORDER BY updated_at, id", "attempts > 0 ORDER BY next_retry_at", "attempts = 0 ORDER BY next_retry_at", "resolved_at = 0 LIMIT 201", "coding_gate_recovery = true ORDER BY id LIMIT 201"} {
+	for _, match := range []string{"GROUP BY user_subscription_id,", "ORDER BY next_retry_at, id LIMIT 100", "ORDER BY id LIMIT 10", "ORDER BY delivered_at, id", "ORDER BY updated_at, id", "attempts > 0 ORDER BY next_retry_at", "attempts = 0 ORDER BY next_retry_at", "resolved_at = 0 ORDER BY created_at LIMIT 201", "coding_gate_recovery = true ORDER BY id LIMIT 201"} {
 		for _, query := range queries {
 			if !strings.HasPrefix(query, "SELECT") || !strings.Contains(query, match) {
 				continue
@@ -1046,6 +1054,61 @@ func TestCodingPlanMaintenanceLeaseMatrix(t *testing.T) {
 			got, err := GetCodingPlanMaintenanceLease(ctx)
 			require.NoError(t, err)
 			assert.Zero(t, got)
+		})
+	}
+}
+
+func TestCodingPlanMaintenanceDueMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			ctx := t.Context()
+			sub := seedCodingPlanMatrixAdmission(t, db).sub
+			now := common.GetTimestamp()
+			for _, limit := range []int{1, 2, 3, 200} {
+				events := make([]CodingPlanGateCompensation, 2*(limit+1))
+				for i := range events {
+					events[i] = CodingPlanGateCompensation{EventKey: fmt.Sprintf("due-%d-%d", limit, i), Kind: gateReleaseConcurrency,
+						UserSubscriptionId: sub.Id, Attempts: i % 2, CreatedAt: now}
+				}
+				events[len(events)-1].CreatedAt = now - 3600
+				require.NoError(t, db.CreateInBatches(&events, 100).Error)
+				var monitor CodingPlanQueueMonitor
+				w, err := monitor.Read(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, limit == 200, w.PendingLimited)
+				assert.GreaterOrEqual(t, w.OldestPendingAge, int64(3600))
+				stats, err := FlushCodingPlanGateCompensationsWithStats(ctx, limit)
+				require.NoError(t, err)
+				assert.Equal(t, limit+1, stats.RetryDue)
+				assert.Equal(t, limit+1, stats.FreshDue)
+				assert.True(t, stats.RetryLimited)
+				assert.True(t, stats.FreshLimited)
+				assert.True(t, stats.DueLimited)
+				assert.Equal(t, 2*(limit+1), stats.Due)
+				assert.Equal(t, limit, stats.Resolved)
+				assert.Equal(t, (limit+3)/4, stats.FailedRetry)
+				require.NoError(t, db.Where("user_subscription_id = ?", sub.Id).Delete(&CodingPlanGateCompensation{}).Error)
+			}
+			event := CodingPlanGateCompensation{EventKey: "one", UserSubscriptionId: sub.Id, Attempts: 1, Kind: gateReleaseConcurrency}
+			require.NoError(t, db.Create(&event).Error)
+			var wg sync.WaitGroup
+			var workers [2]CodingGateFlushStats
+			for i := range workers {
+				wg.Go(func() {
+					stats, err := FlushCodingPlanGateCompensationsWithStats(ctx, 1)
+					assert.NoError(t, err)
+					assert.False(t, stats.RetryLimited || stats.FreshLimited || stats.DueLimited)
+					assert.Equal(t, stats.RetryDue, stats.Due)
+					assert.Zero(t, stats.FreshDue)
+					workers[i] = stats
+				})
+			}
+			wg.Wait()
+			assert.Equal(t, 1, workers[0].Resolved+workers[1].Resolved)
+			require.NoError(t, db.First(&event, event.Id).Error)
+			assert.Equal(t, 2, event.Attempts)
 		})
 	}
 }

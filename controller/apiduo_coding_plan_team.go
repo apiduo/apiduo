@@ -110,13 +110,16 @@ func UserResumeCodingPlanSeat(c *gin.Context)  { codingPlanSeatAction(c, model.C
 func UserArchiveCodingPlanSeat(c *gin.Context) { codingPlanSeatAction(c, model.CodingSeatArchived) }
 
 func AdminRebuildCodingPlanGate(c *gin.Context) {
+	// 此路由只由操作意图产生审计，拒绝、重放和待核实请求不能另写兜底事件。
+	markAuditLogged(c)
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
 		common.ApiErrorT(c, "Invalid subscription ID")
 		return
 	}
 	var req struct {
-		Reason string `json:"reason"`
+		Reason      string            `json:"reason"`
+		OperationID common.RawMessage `json:"operation_id"`
 	}
 	if c.Request.Body != nil {
 		if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil && !errors.Is(err, io.EOF) {
@@ -128,12 +131,21 @@ func AdminRebuildCodingPlanGate(c *gin.Context) {
 		codingTeamInvalid(c, "Enter a reason between 1 and 200 characters.")
 		return
 	}
-	if err := codingPlanAudit(c, strings.TrimSpace(req.Reason)).RebuildCodingPlanGate(id); err != nil {
+	var operationID string
+	if req.OperationID != nil && (common.GetJsonType(req.OperationID) != "string" || common.Unmarshal(req.OperationID, &operationID) != nil) {
+		codingTeamInvalid(c, "Invalid parameters")
+		return
+	}
+	operationID, eventID, err := codingPlanAudit(c, strings.TrimSpace(req.Reason)).RebuildCodingPlanGateWithOperation(c.Request.Context(), id, operationID)
+	if eventID != "" {
+		c.Set(codingAuditEventKey, eventID)
+		finishCodingPlanAudit(c)
+	}
+	if err != nil {
 		codingPlanTokenError(c, err)
 		return
 	}
-	finishCodingPlanAudit(c)
-	common.ApiSuccess(c, gin.H{"subscription_id": id, "rebuilt": true})
+	common.ApiSuccess(c, gin.H{"subscription_id": id, "rebuilt": true, "operation_id": operationID})
 }
 
 const codingAuditEventKey = "coding_plan_audit_event"

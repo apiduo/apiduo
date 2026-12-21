@@ -107,6 +107,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 			_ = db.Migrator().DropTable(
 				&model.Task{}, &model.TaskBillingLogOutbox{},
 				&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{},
+				&model.CodingPlanGateRebuildOp{}, &model.AuditOutbox{},
 				&model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanSeatUsage{},
 				&model.CodingPlanSeat{},
 				&model.SubscriptionPreConsumeRecord{},
@@ -134,6 +135,7 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		&model.UserSubscription{},
 		&model.SubscriptionPreConsumeRecord{},
 		&model.CodingPlanReservation{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateCheck{},
+		&model.CodingPlanGateRebuildOp{}, &model.AuditOutbox{},
 		&model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanSeatUsage{},
 		&model.CodingPlanSeat{},
 	))
@@ -2078,6 +2080,9 @@ func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
 			require.NoError(t, db.Model(&model.CodingPlanReservation{}).Where("request_id = ?", "orphan").UpdateColumn("updated_at", common.GetTimestamp()-10000).Error)
 			require.NoError(t, common.RDB.FlushDB(ctx).Err())
 
+			intent := model.CodingPlanGateRebuildOp{OperationId: "leader-recovery", State: "pending", UserSubscriptionId: sub.Id, StartedAt: common.GetTimestamp() - 120,
+				Payload: `{"event_id":"leader-audit","action":"coding_plan.gate_rebuild","other":{"op":{"action":"coding_plan.gate_rebuild","params":{"operation_id":"leader-recovery","user_subscription_id":1}}}}`}
+			require.NoError(t, db.Create(&intent).Error)
 			type counts struct{ bootstrap, reaper, maintenance atomic.Int32 }
 			var calls [2]counts
 			var nodes [2]*codingMaintenanceCoordinator
@@ -2118,6 +2123,8 @@ func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
 			}
 			assertCalls(winner, 1)
 			assertCalls(1-winner, 0)
+			require.NoError(t, db.First(&intent, intent.Id).Error)
+			assert.Equal(t, "pending_verification", intent.State)
 			var row model.CodingPlanReservation
 			require.NoError(t, db.Where("request_id = ?", "orphan").First(&row).Error)
 			assert.Equal(t, model.CodingReservationStatusRefunded, row.Status)
@@ -2143,6 +2150,9 @@ func TestCodingPlanMaintenanceCoordinatorMatrix(t *testing.T) {
 			<-ready
 			assertCalls(winner, 2)
 			assertCalls(1-winner, 1)
+			var total int64
+			require.NoError(t, db.Model(&model.AuditOutbox{}).Where("event_id = ?", "leader-audit").Count(&total).Error)
+			assert.EqualValues(t, 1, total)
 		})
 	}
 }

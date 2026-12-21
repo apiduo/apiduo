@@ -1555,6 +1555,8 @@
     "Coding Plan 5h window quota exhausted": "Coding Plan 的 5 小时窗口额度已用尽",
     "Coding Plan concurrency limit reached": "已达到 Coding Plan 并发上限",
     "Coding Plan gate is unavailable": "Coding Plan 暂时无法受理请求",
+    "Coding Plan gate rebuild is already in progress": "Coding Plan 闸门正在重建中",
+    "Coding Plan gate rebuild requires verification": "请核实 Coding Plan 闸门的重建结果",
     "Coding Plan limit configuration is invalid": "Coding Plan 限额配置无效",
     "Coding Plan monthly quota exhausted": "Coding Plan 月度额度已用尽",
     "Coding Plan plans cannot use automatic quota reset": "Coding Plan 套餐不支持自动重置额度",

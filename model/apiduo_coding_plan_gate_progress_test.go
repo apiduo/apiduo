@@ -625,6 +625,17 @@ func TestCodingPlanGateUpgradeMatrix(t *testing.T) {
 			for pass := range 2 {
 				require.NoError(t, migrateDB())
 				assertGateMigration(t)
+				op := CodingPlanGateRebuildOp{OperationId: "upgrade-id", UserSubscriptionId: 99, State: rebuildPending, LeaseUntil: 123, Payload: `{"event_id":"kept"}`}
+				if pass == 0 {
+					require.NoError(t, DB.Create(&op).Error)
+				}
+				op.Id = 0
+				require.Error(t, DB.Create(&op).Error)
+				var keptOp CodingPlanGateRebuildOp
+				require.NoError(t, DB.Where("operation_id = ?", op.OperationId).First(&keptOp).Error)
+				assert.Equal(t, op.Payload, keptOp.Payload)
+				assert.Equal(t, op.State, keptOp.State)
+				assert.Equal(t, op.LeaseUntil, keptOp.LeaseUntil)
 				var old int64
 				require.NoError(t, DB.Model(&Log{}).Where("request_id = ? AND task_event_key IS NULL", "old").Count(&old).Error)
 				require.EqualValues(t, 2, old)

@@ -1503,6 +1503,8 @@
     "Coding Plan 5h window quota exhausted": "Quota de Coding Plan épuisé pour la période de 5 heures",
     "Coding Plan concurrency limit reached": "Limite de requêtes simultanées de Coding Plan atteinte",
     "Coding Plan gate is unavailable": "Coding Plan ne peut pas accepter de requêtes pour le moment",
+    "Coding Plan gate rebuild is already in progress": "La reconstruction de la passerelle Coding Plan est déjà en cours",
+    "Coding Plan gate rebuild requires verification": "Vérifiez le résultat de la reconstruction de la passerelle Coding Plan",
     "Coding Plan limit configuration is invalid": "Configuration des limites de Coding Plan non valide",
     "Coding Plan monthly quota exhausted": "Quota mensuel de Coding Plan épuisé",
     "Coding Plan plans cannot use automatic quota reset": "Les forfaits Coding Plan ne permettent pas la réinitialisation automatique du quota",

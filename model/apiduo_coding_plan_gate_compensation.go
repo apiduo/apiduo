@@ -36,12 +36,12 @@ type CodingPlanGateCompensation struct {
 	ShortMillis        int64
 	LongMillis         int64
 	CreditMember       string `gorm:"type:varchar(12)"`
-	ResolvedAt         int64  `gorm:"index;index:idx_cpgc_sub_pending,priority:2;index:idx_cpgc_pending_sub,priority:1"`
+	ResolvedAt         int64  `gorm:"index;index:idx_cpgc_sub_pending,priority:2;index:idx_cpgc_pending_sub,priority:1;index:idx_cpgc_pending_age,priority:1"`
 	Attempts           int
 	NextRetryAt        int64 `gorm:"index"`
 	ClaimUntil         int64
 	LastError          string `gorm:"type:varchar(255)"`
-	CreatedAt          int64
+	CreatedAt          int64  `gorm:"index:idx_cpgc_pending_age,priority:2"`
 	UpdatedAt          int64
 }
 
@@ -170,6 +170,8 @@ func FlushCodingPlanGateCompensations(limit int) error {
 }
 
 type CodingGateFlushStats struct {
+	RetryDue, FreshDue                          int
+	RetryLimited, FreshLimited                  bool
 	Due, FailedRetry, Flushed, Resolved, Failed int
 	DueLimited                                  bool
 }
@@ -190,8 +192,10 @@ func FlushCodingPlanGateCompensationsWithStats(ctx context.Context, limit int) (
 	if err := due.Where("attempts = 0").Find(&fresh).Error; err != nil {
 		return stats, err
 	}
-	stats.Due = len(retry) + len(fresh)
-	stats.DueLimited = len(retry) > limit || len(fresh) > limit
+	stats.RetryDue, stats.FreshDue = len(retry), len(fresh)
+	stats.RetryLimited, stats.FreshLimited = len(retry) > limit, len(fresh) > limit
+	stats.Due = stats.RetryDue + stats.FreshDue
+	stats.DueLimited = stats.RetryLimited || stats.FreshLimited
 	// 重试保底四分之一，任一队列空出的名额给另一队列。
 	n := min(len(retry), max((limit+3)/4, limit-len(fresh)))
 	events := append(retry[:n], fresh[:min(len(fresh), limit-n)]...)

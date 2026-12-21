@@ -40,7 +40,7 @@ func setupCodingPlanAdminAPIWithDialect(t *testing.T, kind, dsn string) *gin.Eng
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.CodingPlanToken{},
-		&model.AuditOutbox{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{},
+		&model.AuditOutbox{}, &model.CodingPlanGateRebuildOp{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{},
 		&model.Option{},
 		&model.SystemTask{},
 		&model.SystemTaskLock{},

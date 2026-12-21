@@ -65,9 +65,8 @@ func TestMain(m *testing.M) {
 		&UserAccessToken{},
 		// APIDUO:coding-plan:BEGIN
 		&Option{},
-		&CodingPlanToken{},
-		&TaskBillingLogOutbox{},
-		&AuditOutbox{}, &CodingPlanSeat{},
+		&CodingPlanToken{}, &CodingPlanSeat{},
+		&TaskBillingLogOutbox{}, &AuditOutbox{}, &CodingPlanGateRebuildOp{},
 		&CodingPlanReservation{}, &CodingPlanGateCompensation{}, &CodingPlanGateEpoch{}, &CodingPlanGateCheck{},
 		&CodingPlanUsageEvent{}, &CodingPlanLedgerBaseline{}, &CodingPlanSeatUsage{},
 		&ApiduoInviteCode{},
@@ -116,6 +115,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM coding_plan_tokens")
 		DB.Exec("DELETE FROM task_billing_log_outbox")
 		DB.Exec("DELETE FROM audit_outbox")
+		DB.Exec("DELETE FROM coding_plan_gate_rebuild_ops")
 		DB.Exec("DELETE FROM coding_plan_seats")
 		DB.Exec("DELETE FROM coding_plan_usage_events")
 		DB.Exec("DELETE FROM coding_plan_ledger_baselines")

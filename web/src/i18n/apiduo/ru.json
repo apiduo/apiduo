@@ -1504,6 +1504,8 @@
     "Coding Plan 5h window quota exhausted": "Квота Coding Plan за 5 часов исчерпана",
     "Coding Plan concurrency limit reached": "Достигнут лимит одновременных запросов Coding Plan",
     "Coding Plan gate is unavailable": "Приём запросов Coding Plan временно недоступен",
+    "Coding Plan gate rebuild is already in progress": "Перестроение шлюза Coding Plan уже выполняется",
+    "Coding Plan gate rebuild requires verification": "Проверьте результат перестроения шлюза Coding Plan",
     "Coding Plan limit configuration is invalid": "Недопустимые настройки лимитов Coding Plan",
     "Coding Plan monthly quota exhausted": "Месячная квота Coding Plan исчерпана",
     "Coding Plan plans cannot use automatic quota reset": "Для тарифов Coding Plan недоступен автоматический сброс квоты",

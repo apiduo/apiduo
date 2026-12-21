@@ -476,7 +476,7 @@ func TestExecuteTaskSubmissionCodingPlanSeatBudget(t *testing.T) {
 			useCodingPlanIntegrationRedis(t)
 			require.NoError(t, db.Create(&model.User{Id: 1, Username: "task-budget", Quota: 1000, Status: common.UserStatusEnabled}).Error)
 			require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "test-provider"}).Error)
-			tables := []any{&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanReservation{}, &model.SubscriptionPreConsumeRecord{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}}
+			tables := []any{&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.CodingPlanToken{}, &model.CodingPlanSeat{}, &model.CodingPlanSeatUsage{}, &model.CodingPlanUsageEvent{}, &model.CodingPlanLedgerBaseline{}, &model.CodingPlanReservation{}, &model.SubscriptionPreConsumeRecord{}, &model.CodingPlanGateCompensation{}, &model.CodingPlanGateEpoch{}, &model.CodingPlanGateRebuildOp{}}
 			require.NoError(t, db.AutoMigrate(tables...))
 			_, err := model.EnsureCodingPlanGateRecoveryState()
 			require.NoError(t, err)

@@ -1506,6 +1506,8 @@
     "Coding Plan 5h window quota exhausted": "Coding Plan の5時間あたりの利用枠を使い切りました",
     "Coding Plan concurrency limit reached": "Coding Plan の同時リクエスト数が上限に達しました",
     "Coding Plan gate is unavailable": "現在 Coding Plan ではリクエストを受け付けられません",
+    "Coding Plan gate rebuild is already in progress": "Coding Plan ゲートはすでに再構築中です",
+    "Coding Plan gate rebuild requires verification": "Coding Plan ゲートの再構築結果を確認してください",
     "Coding Plan limit configuration is invalid": "Coding Plan の上限設定が無効です",
     "Coding Plan monthly quota exhausted": "Coding Plan の月間利用枠を使い切りました",
     "Coding Plan plans cannot use automatic quota reset": "Coding Plan のプランでは利用枠を自動リセットできません",

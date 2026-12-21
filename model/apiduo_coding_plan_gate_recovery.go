@@ -411,6 +411,9 @@ type CodingPlanQueueMonitor struct {
 }
 
 type CodingPlanQueueWatermarks struct {
+	RebuildPending, RebuildVerification     int
+	RebuildLimited                          bool
+	OldestRebuildAge                        int64
 	OldestRecoveryObserved                  int64
 	Pending, Recovering                     int
 	PendingLimited, RecoveryLimited         bool
@@ -426,7 +429,7 @@ func (m *CodingPlanQueueMonitor) Read(ctx context.Context) (CodingPlanQueueWater
 		ID        int
 		UpdatedAt int64
 	}
-	if err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0").Limit(sample+1).Pluck("created_at", &pending).Error; err != nil {
+	if err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Where("resolved_at = 0").Order("created_at").Limit(sample+1).Pluck("created_at", &pending).Error; err != nil {
 		return stats, err
 	}
 	stats.Pending, stats.PendingLimited = len(pending), len(pending) > sample
@@ -449,6 +452,22 @@ func (m *CodingPlanQueueMonitor) Read(ctx context.Context) (CodingPlanQueueWater
 		stats.OldestRecoveryObserved = max(stats.OldestRecoveryObserved, now-since)
 		if sub.UpdatedAt > 0 {
 			stats.OldestSubscriptionAge = max(stats.OldestSubscriptionAge, now-sub.UpdatedAt)
+		}
+	}
+	var rebuilds []CodingPlanGateRebuildOp
+	if err := DB.WithContext(ctx).Select("state", "started_at").Where("state IN ?", []string{rebuildPending, rebuildVerification}).
+		Order("started_at, id").Limit(sample + 1).Find(&rebuilds).Error; err != nil {
+		return stats, err
+	}
+	stats.RebuildLimited = len(rebuilds) > sample
+	for _, op := range rebuilds {
+		if op.State == rebuildPending {
+			stats.RebuildPending++
+		} else {
+			stats.RebuildVerification++
+		}
+		if op.StartedAt > 0 {
+			stats.OldestRebuildAge = max(stats.OldestRebuildAge, now-op.StartedAt)
 		}
 	}
 	m.recoveringSince = current

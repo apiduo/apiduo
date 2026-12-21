@@ -161,27 +161,6 @@ func (g *codingGateSnapshot) reservations() *gorm.DB {
 	return DB.Select("id", "request_id", "seat_id").Where("user_subscription_id = ? AND status = ?", g.sub.Id, CodingReservationStatusReserved)
 }
 
-func RebuildCodingPlanGate(subID int) error {
-	return CodingPlanAudit(nil).RebuildCodingPlanGate(subID)
-}
-
-func (audit CodingPlanAudit) RebuildCodingPlanGate(subID int) error {
-	var sub UserSubscription
-	err := DB.Select("id").Where("id = ? AND coding_enabled = ?", subID, true).First(&sub).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrCodingPlanSubscriptionMissing
-	}
-	if err != nil {
-		return err
-	}
-	if err := RebuildCodingPlanGateState(subID); err != nil {
-		return err
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		return audit.enqueue(tx, 0, "coding_plan.gate_rebuild", map[string]any{"user_subscription_id": subID})
-	})
-}
-
 func RebuildCodingPlanGateState(sid int) error {
 	_, err := rebuildCodingPlanGateState(context.Background(), sid, false)
 	return err

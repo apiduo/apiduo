@@ -941,8 +941,22 @@ func TestCodingPlanGateEnsureCommittedMembers(t *testing.T) {
 	}
 }
 
+func runCodingGateAdminMatrix(t *testing.T, check func(*testing.T, UserSubscription)) {
+	t.Helper()
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			check(t, seedCodingPlanMatrixAdmission(t, db).sub)
+		})
+	}
+}
+
 func TestCodingPlanGateControlledRebuild(t *testing.T) {
-	sub := seedCodingAdmissionFixture(t, nil).sub
+	runCodingGateAdminMatrix(t, checkCodingGateControlledRebuild)
+}
+
+func checkCodingGateControlledRebuild(t *testing.T, sub UserSubscription) {
 	_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "rebuild", 9))
 	require.NoError(t, err)
 	require.NoError(t, SettleCodingPlanReservation("rebuild", 1))
@@ -955,7 +969,7 @@ func TestCodingPlanGateControlledRebuild(t *testing.T) {
 	require.Len(t, rows, 1)
 	var entry AuditLog
 	require.NoError(t, common.UnmarshalJsonStr(rows[0].Payload, &entry))
-	assert.Equal(t, "coding_plan.gate_rebuild", entry.Action)
+	assertInternalGateRebuildAudit(t, entry, sub.Id)
 	assert.Zero(t, rows[0].DeliveredAt)
 	require.NoError(t, DB.Model(&sub).Update("coding_enabled", false).Error)
 	require.ErrorIs(t, RebuildCodingPlanGate(sub.Id), ErrCodingPlanSubscriptionMissing)
@@ -2300,7 +2314,10 @@ func TestCodingPlanGateRecoveryRotationAndFailure(t *testing.T) {
 }
 
 func TestCodingPlanGateLocalLossAndAdminRecovery(t *testing.T) {
-	first := seedCodingAdmissionFixture(t, nil).sub
+	runCodingGateAdminMatrix(t, checkCodingGateLocalLossAndAdminRecovery)
+}
+
+func checkCodingGateLocalLossAndAdminRecovery(t *testing.T, first UserSubscription) {
 	other := first
 	other.Id = 0
 	require.NoError(t, DB.Create(&other).Error)
@@ -2342,7 +2359,21 @@ func TestCodingPlanGateLocalLossAndAdminRecovery(t *testing.T) {
 	require.Len(t, outbox, 1)
 	var entry AuditLog
 	require.NoError(t, common.UnmarshalJsonStr(outbox[0].Payload, &entry))
+	assertInternalGateRebuildAudit(t, entry, other.Id)
+}
+
+func assertInternalGateRebuildAudit(t *testing.T, entry AuditLog, subID int) {
+	t.Helper()
 	assert.Equal(t, "coding_plan.gate_rebuild", entry.Action)
+	assert.True(t, entry.Success)
+	var op CodingPlanGateRebuildOp
+	require.NoError(t, DB.First(&op).Error)
+	assert.Equal(t, subID, op.UserSubscriptionId)
+	assert.NotEmpty(t, op.OperationId)
+	assert.Equal(t, rebuildSucceeded, op.State)
+	require.NotNil(t, entry.Other.Op)
+	assert.Equal(t, common.RawMessage(`"succeeded"`), entry.Other.Op.Params["outcome"])
+	assert.Equal(t, common.RawMessage(`"`+string(op.OperationId)+`"`), entry.Other.Op.Params["operation_id"])
 }
 
 func TestCodingPlanGateCandidatesDiscovery(t *testing.T) {

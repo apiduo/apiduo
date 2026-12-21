@@ -28,7 +28,7 @@ func (AuditOutbox) TableName(n schema.Namer) string {
 
 type CodingPlanAudit func(action string, params map[string]any) AuditLog
 
-func (build CodingPlanAudit) enqueue(tx *gorm.DB, userID int, action string, params map[string]any) error {
+func (build CodingPlanAudit) entry(userID int, action string, params map[string]any) AuditLog {
 	var entry AuditLog
 	if build != nil {
 		entry = build(action, params)
@@ -41,6 +41,14 @@ func (build CodingPlanAudit) enqueue(tx *gorm.DB, userID int, action string, par
 		entry.AuthMethod = "internal"
 		entry = PrepareAuditLog(nil, entry)
 	}
+	return entry
+}
+
+func (build CodingPlanAudit) enqueue(tx *gorm.DB, userID int, action string, params map[string]any) error {
+	return enqueueOperationAudit(tx, build.entry(userID, action, params))
+}
+
+func enqueueOperationAudit(tx *gorm.DB, entry AuditLog) error {
 	payload, err := common.Marshal(entry)
 	if err != nil {
 		return err
