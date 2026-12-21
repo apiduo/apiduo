@@ -513,14 +513,140 @@ case "$ch_241" in
 esac
 
 echo "== 13. 任务提交与账务风险日志（近 24h）=="
-risk_lines="$(docker logs --since 24h "$APP" 2>&1 | grep -E 'task_submission_orphan_risk|CRITICAL Coding Plan' || true)"
+risk_lines="$(docker logs --since 24h "$APP" 2>&1 | grep -E 'task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader' || true)"
 if [ -z "$risk_lines" ]; then
-    pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan 日志"
+    pass "近 24h 无 task_submission_orphan_risk / CRITICAL Coding Plan / no leader 日志"
 else
     risk_total="$(printf '%s\n' "$risk_lines" | wc -l | tr -d ' ')"
     orphan_lines="$(printf '%s\n' "$risk_lines" | grep -c 'task_submission_orphan_risk' || true)"
     critical_lines="$(printf '%s\n' "$risk_lines" | grep -c 'CRITICAL Coding Plan' || true)"
-    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines）：按日志上下文人工核账"
+    leader_lines="$(printf '%s\n' "$risk_lines" | grep -c 'no leader' || true)"
+    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines）：按日志上下文人工核账"
+fi
+
+echo "== 14. 业务指标（近 10 分钟）=="
+
+# 14.1 入口 5xx 与 P95 延迟：读 nginx 访问日志（apiduo.cn + tokenplan.apiduo.cn）。
+# rt= 由 vhost 的 apiduo_cn_perf / apiduo_tp_perf 日志格式写在 combined 末尾。
+# P95 只统计控制台/API 路径（排除 /v1/ 转发与 /static/）：/v1/ 的耗时由上游
+# 模型与流式输出决定，纳入后会把上游抖动误报成网关变慢。
+http_metrics="$(python3 - <<'PY' 2>/dev/null
+import datetime, math, re
+
+tz = datetime.timezone(datetime.timedelta(hours=8))
+now = datetime.datetime.now(tz)
+window = 600
+total = s5 = 0
+lat = []
+for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log"):
+    try:
+        handle = open(path, errors="ignore")
+    except OSError:
+        continue
+    with handle:
+        for line in handle:
+            m = re.match(r'\S+ \S+ \S+ \[(\d+/[A-Za-z]+/\d+:\d+:\d+:\d+) \+0800\] "(\S+) (\S+) [^"]*" (\d{3}) (\d+) ', line)
+            if not m:
+                continue
+            try:
+                ts = datetime.datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S").replace(tzinfo=tz)
+            except ValueError:
+                continue
+            if (now - ts).total_seconds() > window:
+                continue
+            status = int(m.group(4))
+            size = int(m.group(5))
+            total += 1
+            if status >= 500:
+                s5 += 1
+                continue
+            target = m.group(3).split("?", 1)[0]
+            # /v1/ 耗时由上游模型与流式输出决定；/static/ 是静态大文件；
+            # 响应 >50KB 的请求（日志导出、trace 详情）rt 受客户端带宽主导。
+            if target.startswith("/v1/") or target.startswith("/static/") or size > 50000:
+                continue
+            rt = re.search(r' rt=([0-9.]+)\s*$', line)
+            if rt:
+                lat.append(float(rt.group(1)) * 1000)
+lat.sort()
+p95 = f"{lat[max(0, math.ceil(0.95 * len(lat)) - 1)]:.0f}" if lat else "-"
+print(f"{total} {s5} {p95} {len(lat)}")
+PY
+)"
+if ! [[ "$http_metrics" =~ ^[0-9]+[[:space:]][0-9]+[[:space:]]([0-9.]+|-)[[:space:]][0-9]+$ ]]; then
+    note "无法统计入口 HTTP 指标（nginx 访问日志不可读或格式不符）"
+else
+    read -r req_total req_5xx p95_ms rt_samples <<< "$http_metrics"
+    rate=0
+    [ "$req_total" -gt 0 ] && rate=$((req_5xx * 1000 / req_total))
+    http_summary="近 10 分钟请求 ${req_total}，5xx ${req_5xx}（$((rate / 10)).$((rate % 10))%）"
+    if [ "$req_5xx" -ge 15 ] || { [ "$req_5xx" -ge 5 ] && [ "$rate" -ge 100 ]; }; then
+        bad "入口 5xx $http_summary —— 查 nginx error log 与上游状态"
+    elif [ "$req_5xx" -ge 5 ]; then
+        note "入口 5xx $http_summary —— 查 nginx error log 与上游状态"
+    else
+        pass "入口 5xx $http_summary"
+    fi
+    p95_label="${p95_ms}ms"
+    [ "$p95_ms" = "-" ] && p95_label="无（日志无 rt= 字段）"
+    if [ "$rt_samples" -lt 20 ]; then
+        pass "控制台/API P95 延迟 ${p95_label}（样本 ${rt_samples}<20，暂不判定）"
+    elif [ "${p95_ms%%.*}" -ge 3000 ]; then
+        bad "控制台/API P95 延迟 ${p95_label}（样本 ${rt_samples}，阈值 3000ms）"
+    elif [ "${p95_ms%%.*}" -ge 1500 ]; then
+        note "控制台/API P95 延迟 ${p95_label}（样本 ${rt_samples}，阈值 1500ms）"
+    else
+        pass "控制台/API P95 延迟 ${p95_label}（样本 ${rt_samples}）"
+    fi
+fi
+
+# 14.2 任务日志 outbox（MySQL task_billing_log_outbox）：写入饱和/投递停滞的先兆。
+# pending = 未投递行数（delivered_at=0，封顶 1000，超阈值即可判定），
+# oldest = 最老未投递行的秒龄（FORCE INDEX idx_tbl_retention(delivered_at,id) 取最小 id，
+#          避免优化器选 idx_tbl_due 后对全部 pending 行 filesort），
+# due = 到期未投递行数（next_retry_at<=now，封顶 1000，走 idx_tbl_due 覆盖索引）。
+# 三条子查询都只扫 pending 前缀，不对全表（含 30d 已投递历史）做 COUNT(*)/SUM。
+outbox_stats="$(coding_plan_sql <<'SQL'
+SELECT
+  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox WHERE delivered_at=0 LIMIT 1000) p),
+  COALESCE(UNIX_TIMESTAMP() - (SELECT created_at FROM task_billing_log_outbox FORCE INDEX (idx_tbl_retention) WHERE delivered_at=0 ORDER BY id ASC LIMIT 1), 0),
+  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox FORCE INDEX (idx_tbl_due) WHERE delivered_at=0 AND next_retry_at<=UNIX_TIMESTAMP() LIMIT 1000) d);
+SQL
+)" || outbox_stats=""
+if ! [[ "$outbox_stats" =~ ^[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+$ ]]; then
+    note "无法查询任务日志 outbox（task_billing_log_outbox 不可读，核对迁移与 MySQL）"
+else
+    read -r ob_pending ob_oldest ob_due <<< "$outbox_stats"
+    if [ "$ob_pending" -eq 0 ]; then
+        pass "任务日志 outbox 无积压（pending=0）"
+    elif [ "$ob_pending" -ge 1000 ] || [ "$ob_oldest" -ge 600 ]; then
+        bad "任务日志 outbox 积压 pending=${ob_pending} 最老 ${ob_oldest}s 到期未投递 ${ob_due} —— ClickHouse 写入或投递停滞"
+    elif [ "$ob_pending" -ge 100 ] || [ "$ob_oldest" -ge 120 ]; then
+        note "任务日志 outbox 积压 pending=${ob_pending} 最老 ${ob_oldest}s 到期未投递 ${ob_due}"
+    else
+        pass "任务日志 outbox 积压 pending=${ob_pending} 最老 ${ob_oldest}s"
+    fi
+fi
+
+# 14.3 Coding Plan 维护 leader：system_task_locks 的 coding_plan_maintenance
+# 租约 TTL 90s、每 20s 续期。租约过期表示没有实例在跑维护/补偿/清理/outbox 投递。
+if ! lease_row="$(coding_plan_sql <<'SQL'
+SELECT COALESCE(locked_by,''), COALESCE(locked_until,0), UNIX_TIMESTAMP()
+FROM system_task_locks WHERE type = 'coding_plan_maintenance' LIMIT 1;
+SQL
+)"; then
+    note "无法查询 system_task_locks（Coding Plan 维护 leader）"
+elif [ -z "$lease_row" ]; then
+    bad "Coding Plan 维护无 leader：system_task_locks 无 coding_plan_maintenance 记录"
+else
+    read -r leader_name leader_until db_now <<< "$lease_row"
+    if [[ "$leader_until" =~ ^[0-9]+$ ]] && [[ "$db_now" =~ ^[0-9]+$ ]] && [ "$leader_until" -gt "$db_now" ]; then
+        pass "Coding Plan 维护 leader=$leader_name 租约剩余 $((leader_until - db_now))s"
+    else
+        expired=$(( db_now - leader_until ))
+        [ "$expired" -lt 0 ] && expired=0
+        bad "Coding Plan 维护无 leader：租约已过期 ${expired}s（${leader_name:-未知}）—— 维护/补偿/清理已停"
+    fi
 fi
 
 echo

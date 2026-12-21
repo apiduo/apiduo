@@ -3,7 +3,8 @@
 #
 # 行为：
 #   1. 运行 preflight.sh（只读自检）；
-#   2. FAIL，或第 12/13 节（ClickHouse 内存/系统表、任务孤儿风险日志）WARN 时告警；
+#   2. FAIL，或第 12/13/14 节（ClickHouse 内存/系统表、任务孤儿与无 leader 风险日志、
+#      入口 5xx/P95、任务日志 outbox 积压、Coding Plan 维护 leader）WARN 时告警；
 #   3. 告警出口（按优先级）：
 #        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WECOM_KEY（企业微信群机器人）
 #        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WEBHOOK（通用 JSON {"text": ...}）
@@ -37,9 +38,12 @@ fi
 now=$(date +%s)
 output=$(bash "$PREFLIGHT" 2>&1)
 rc=$?
-summary=$(printf '%s\n' "$output" | tail -1)
-fails=$(printf '%s\n' "$output" | grep -E '^  .*FAIL ' | sed -E 's/\x1b\[[0-9;]*m//g' || true)
-risks=$(printf '%s\n' "$output" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|task_submission_orphan_risk|CRITICAL Coding Plan)' | sed -E 's/\x1b\[[0-9;]*m//g' || true)
+# preflight 用 ANSI 颜色包住 OK/WARN/FAIL；不去色直接按 "WARN " 匹配会漏掉
+# 真实输出（WARN 与空格之间隔着 ESC[0m）。先统一去色再解析。
+plain=$(printf '%s\n' "$output" | sed -E 's/\x1b\[[0-9;]*m//g')
+summary=$(printf '%s\n' "$plain" | tail -1)
+fails=$(printf '%s\n' "$plain" | grep -E '^  .*FAIL ' || true)
+risks=$(printf '%s\n' "$plain" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox)' || true)
 
 alert=""
 if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then

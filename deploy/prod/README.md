@@ -28,7 +28,7 @@
 ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
 ```
 
-11 节检查，`FAIL` 必须清零。重点看三项：
+14 节检查，`FAIL` 必须清零。重点看三项：
 
 1. **`/api/status` 的 `success` 字段**，不是 HTTP 200。`/api/status` 恒 200，
    只有 `success=true` 才说明 DB 连上、迁移跑完。
@@ -101,11 +101,29 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
 ### 定时巡检与告警（`/opt/apiduo-cn/alert-check.sh`）
 
 - cron（root）：`*/10 * * * * /opt/apiduo-cn/alert-check.sh >/dev/null 2>&1`。脚本每次重新执行
-  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`；失败或第 12/13 节
-  （ClickHouse 内存/系统表、任务孤儿风险日志）WARN 时告警，同一告警 6 小时内去重，恢复后发一条恢复通知。
+  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`；任一 `FAIL`，或第 12/13/14 节
+  WARN 时告警（ClickHouse 内存/系统表、任务孤儿/`CRITICAL Coding Plan`/维护无 leader 风险日志、
+  入口 5xx 与 P95 延迟、任务日志 outbox 积压、Coding Plan 维护 leader），同一告警 6 小时内去重，恢复后
+  发一条恢复通知。注意脚本先用 `sed` 去掉 preflight 的 ANSI 颜色再按 `^  .*WARN ` 匹配 ——
+  preflight 的 `WARN` 后紧跟 `ESC[0m`，不去色直接 grep 会一条也匹配不到。
+- 第 14 节（业务指标，近 10 分钟窗口）：
+  - **入口 5xx / P95**：读 `/www/wwwlogs/apiduo.cn.log` 与 `tokenplan.apiduo.cn.log`。`rt=` 由 vhost 的
+    `log_format apiduo_cn_perf` / `apiduo_tp_perf` 写在 combined 末尾（重载 nginx 后生效；旧行没有
+    `rt=`，不参与 P95）。P95 只统计非 `/v1/`、非 `/static/` 的控制台/API 请求（`/v1/` 耗时由上游模型
+    与流式输出决定）；样本 <20 不判定延迟。阈值：5xx ≥5 条 WARN、≥15 条或（≥5 条且占比 ≥10%）FAIL；
+    P95 ≥1500ms WARN、≥3000ms FAIL。
+  - **任务日志 outbox**：`task_billing_log_outbox` 里 `delivered_at=0` 的行数（封顶 1000）、最老行龄
+    （`FORCE INDEX idx_tbl_retention` 取最小 id，避免 filesort）与到期未投递数（`idx_tbl_due` 覆盖索引，
+    封顶 1000）；三条子查询都不扫 30d 已投递历史。pending ≥100 或最老 ≥120s WARN；
+    pending ≥1000 或最老 ≥600s FAIL。
+  - **维护 leader**：`system_task_locks` 中 `type='coding_plan_maintenance'` 的 `locked_until` 必须大于
+    数据库当前时间（租约 TTL 90s、每 20s 续期）；过期即 FAIL。
 - 告警出口配置在 `/etc/apiduo-cn-alert.env`（root 600）：
-  - `APIDUO_ALERT_WECOM_KEY=...`：企业微信群机器人 key（当前复用 `linear-agent` 的群机器人，
-    推送前缀 `[apiduo-cn]`；如需独立群，替换该 key 即可）。
+  - `APIDUO_ALERT_WECOM_KEY=...`：企业微信群机器人 key。**当前值仍与 `linear-agent` 的
+    `WECOM_BOT_KEY` 相同（2026-12-21 核对哈希一致）**，告警与 Linear 机器人共用同一个群机器人，
+    互抢 20 条/分钟配额。隔离步骤（无需改代码/重启）：在企业微信新建一个只放运维的群 → 添加群机器人
+    → 复制 webhook 里的 key → 覆盖写入 `/etc/apiduo-cn-alert.env`（root 600，
+    `APIDUO_ALERT_WECOM_KEY=<新key>`），下次 cron 自动生效。
   - `APIDUO_ALERT_WEBHOOK=...`：通用 webhook，POST `{"text": "[apiduo-cn] ..."}`（与
     `check-dashboard-freshness.sh` / `clickhouse-kit/check-tables.sh` 的 `APIDUO_ALERT_WEBHOOK` 同格式）。
 - 两个环境变量都未设置时只写本地日志与 `/opt/apiduo-cn/.alert-state`，不会静默丢弃告警；
@@ -477,8 +495,15 @@ curl -s --noproxy '*' http://127.0.0.1:39047/api/setup    # root_init 必须为 
 - [ ] **异地备份**：同机备份不防盘坏。有 MinIO（`apiduo-langfuse-minio`），可每日上传一份
       `mysql.sql.gz`（62K，成本可忽略）。需要单独的桶与凭据。
 - [x] **告警**：preflight + 风险日志已由 `alert-check.sh` 每 10 分钟巡检并推送企业微信群机器人
-      （`/etc/apiduo-cn-alert.env`）；`check-dashboard-freshness.sh` 每 5 分钟。仍缺"站点 5xx 率"
-      的主动告警（可后续把 5xx 增量并入 alert-check）。
+      （`/etc/apiduo-cn-alert.env`）；`check-dashboard-freshness.sh` 每 5 分钟。2026-12-21 起第 14 节
+      并入入口 5xx/P95、任务日志 outbox 积压、Coding Plan 维护 leader，并修复 alert-check 因 ANSI 颜色
+      匹配不到真实 WARN/FAIL 行的问题。
+- [ ] **告警机器人独立**：`/etc/apiduo-cn-alert.env` 的 key 与 `linear-agent` 的 `WECOM_BOT_KEY`
+      相同（哈希一致）。需人工在企微新建运维群机器人并把新 key 覆盖写入该文件，详见二·四。
+- [ ] **遗留 `sso-apiduo` 栈**：`apiduo-sso-bff`（sso-bff:1.0.0，127.0.0.1:39082）与 healthy 的
+      `sso-bff`（1.0.4，sso.1task.cn 实际入口 39070）不是一套；它挂在旧域名 `apiduo.1task.cn` 的
+      `/sso/` 路由（apiduo-sso.inc）上。近 7 天仅 7 条非健康检查请求（全是扫描器探测），
+      但因旧域名仍在服务、停掉会让 `/sso/*` 502，暂未下线，待确认。
 - [ ] **限流口径统一**：nginx 边缘 `600r/m/IP burst=120`，应用层 `600000/180s`，
       两者差三个数量级。上线前需按真实流量形态定一个口径（见第九节）。
 - [ ] **Chrome/agent 握手 429**：`CRITICAL_RATE_LIMIT` 的 key 是 `"CT"+ClientIP`，
