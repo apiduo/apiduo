@@ -277,3 +277,21 @@
   - 网络资源：locale 已拆为 `locale-en` + `locale-en-apiduo` 两个并行 chunk；JS 请求数 18/33/14（各 +1~2 个小请求），transfer 523KB/650KB/477KB（+9~18KB，来自额外 chunk 头与更小的图标桶）；本地 dist 实测最大非 locale async chunk 2.08MB（VChart），react-icons 的 2–7MB 单包 chunk 全部消失（31 包 → 990 个平均几十 KB 的按需桶）。
 - 告警通道实测：cron 已生效；部署瞬间（容器 health=starting）触发过一次真实的 `FAIL -> RECOVERED` 企业微信推送（14:13:17 / 14:13:39，errcode=0），随后给脚本加了「新容器 120s 启动宽限」避免部署误报；当前 `/opt/apiduo-cn/.alert-state` 为 ok，`preflight-alert.log` 末行 OK 27。
 - 补充：部署后追加的文档修订以 `[skip release]` 提交推送，不再触发空版本构建。
+
+## 十二、开售前 P0-2 / P1-5：陈旧待支付订单清理 + 易支付回调失败日志（0.0.372）
+
+### 12.1 P0-2：3 笔陈旧 pending 易支付订单置为过期
+- 背景：`subscription_orders` 有 3 笔 12-18 创建、用户 120 的易支付订单持续 3 天 pending（id 1：plan 4 Lite ¥39 旧价；id 8/9：plan 7 Pro ¥160；`plan_snapshot` 均为空）。易支付支付链接不过期，代码中 `ExpireSubscriptionOrder` 只在创建下单失败或官方渠道对账时调用，没有针对 pending 订阅订单的后台过期任务。若这 3 笔被支付：id 1 会撞 Lite 限购 1 次（用户 120 已有生效 Lite 订阅 #7），收款后无法开通；id 8/9 会按无快照回退读取当前 Pro 计划开通。
+- 操作（只改这 3 行）：先备份整行到 `/root/apiduo-order-expire-backup/orders-20261221-1522.tsv`；执行 `UPDATE subscription_orders SET status='expired', complete_time=UNIX_TIMESTAMP() WHERE id IN (1,8,9) AND status='pending'`；复核 `status='pending'` 计数 0，id 2 / 6（余额支付 success）未变；`apiduo_invite_rewards` 引用这 3 单的行数为 0（无预占券需释放）。
+
+### 12.2 P1-5：订阅易支付回调失败日志（可告警）
+- 背景：`SubscriptionEpayNotify` 的每个失败分支此前只回 `fail`，不写任何日志；用户已付款但订阅未开通（商户未配置、验签失败、限购/快照/DB 错误）时应用日志、巡检与告警均无痕迹。
+- 改动：新增自有文件 `controller/apiduo_epay_notify_log.go` 的 `logSubscriptionEpayNotifyFailure(stage, tradeNo, detail)`：带 `SUB` 前缀订单号的真实回调失败写 `SysError` + 固定标记 `epay_subscription_notify_failed stage=... trade_no=... detail=...`；无订单号的探测请求与非成功 `trade_status` 通知只写普通 `SYS` 日志（不触发告警）。`controller/subscription_payment_epay.go` 的 `SubscriptionEpayNotify` 在 config_missing / verify / trade_status / complete 四个分支各加一个 `APIDUO:epay-notify-log` 标记块（+4 blocks / +16 added；合并面预算同步为 408/1712/20644/7618 并在 `merge-budget.txt` 写明理由）。
+- 巡检：`deploy/prod/preflight.sh` 第 13 节 grep 增加 `epay_subscription_notify_failed` 并单独计数（该 WARN 行含「风险日志」，`alert-check.sh` 自动推送）；README 同步。
+- 测试：`controller/apiduo_epay_notify_log_test.go` 3 例（伪造签名 + SUB 订单号 → ERR 风险日志；无 SUB 探测 → 仅 SYS；空库验签通过但订单完成失败 → stage=complete）；`go build ./...`、`go vet ./...`、`go test ./controller -count=1`、`go run ./tools/markercheck` 全部通过。
+
+### 12.3 发布与生产验证（0.0.372）
+- 提交 `538dbb446` → push → Release (apiduo) run `50751291417` 成功 → tag `apiduo-v0.0.372`（指向 538dbb4）；`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.372` 部署；同步 `/opt/apiduo-cn/preflight.sh`（备份 `.bak-20261221-153213`）。
+- 线上：双域名 `/api/status` success=true version=**0.0.372**，容器 healthy；preflight 第 13 节新文案 OK；整体 30 OK / 1 WARN：第 14 节入口 5xx 近 10 分钟 5 条 / 93 请求（5.3%，WARN 级）。
+- 该 5 条 502 由第 14 节首次真实检出，ClickHouse `apiduo_cn_logs.logs` 显示 15:31:25–15:31:43 均为 `user_id=122 channel_id=68 model=deepseek-v4-1-flash-1214`，`content="status_code=502, bad response status code 502"`、`error_source=upstream`（xhx-chat 上游 502，客户端 `claude-cli` 49.77.220.11）；nginx error.log 无 connect 失败，与 0.0.372 部署（容器 15:32:34 重建）无关。窗口 10 分钟滑出后（约 15:42 起）恢复，15:40 的 cron 预计推一次 WARN、15:50 前后推恢复通知。
+- 备注：并行会话同期推送的 `c048053`（remap_hardening 非流式缓冲上限 8→64 MiB）走下一版本，不在 0.0.372 内。
