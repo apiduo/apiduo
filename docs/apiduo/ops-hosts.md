@@ -15,16 +15,21 @@
   （新代码读新列）的版本不能先升备槽位**（slave 不迁移），顺序为「切流到旧版备槽 → 升主槽位跑迁移 →
   回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
   直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
-- 当前版本 `0.0.313`（2026-12-17）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`
-  （0.0.312：`docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`；
+- 当前版本 `0.0.383`（2026-12-22）。上线记录 `docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`
+  0.0.313：`docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`；
+  0.0.312：`docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`；
   0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
   0.0.300：`docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`；
   0.0.297：`docs/apiduo/jieapi-upgrade-0.0.297-2026-12-11.md`）。
-- **0.0.383（已发布，未部署）**：ClickHouse logs 事件键迁移支持在线
-  `log-migrate prepare` + 停写窗口接管，避免 15–25 分钟全量重建；操作步骤与预演数据见
-  `docs/apiduo/jieapi-upgrade-0.0.383-prepare-finalize-2026-12-22.md`。0.0.313 → 0.0.382
-  原版迁移预演见 `docs/apiduo/jieapi-upgrade-rehearsal-0.0.382-2026-12-22.md`。
-  线上部署完成后把本节「当前版本」与「未部署」一并更新。
+- **0.0.383 已上线**（2026-12-22 23:52）：ClickHouse logs 事件键迁移走在线 `log-migrate prepare`
+  + 停写窗口接管，实测服务不可用 **5 分 14 秒**（23:46:25–23:51:39），升级报告
+  `docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`（含窗口明细、影响面、经验）。
+  在线准备 574 s（拷贝 406.5 s + 在线对账 143.9 s）；窗口内大头为优雅停 121 s（命中应用 120 s 上限）
+  与 `MODIFY TTL` 132.5 s（等合并让锁）；对账仅一轮 42.3 s。nginx 维护开关：
+  `extension/{jieapi.com,api.jieapi.com,aapi.cn,cn.jieapi.com,tasks.aapi.cn}/99-maintenance.conf`
+  检测 `/www/wwwroot/.jieapi-maintenance.on` 存在即 503（逐请求，无需 reload；删除即恢复）。
+  操作步骤与预演数据见 `docs/apiduo/jieapi-upgrade-0.0.383-prepare-finalize-2026-12-22.md`；
+  0.0.313 → 0.0.382 原版迁移预演见 `docs/apiduo/jieapi-upgrade-rehearsal-0.0.382-2026-12-22.md`。
 - **管理接口凭据在 jump**：`/root/.config/apiduo/pats.yml`（0600，由 auto-ansible 下发，勿手改）。
   jieapi.com 的 `jump-pat`（user 1，含 `channel:sensitive_write`）**只允许 jump 出口 IP** 调用，
   从本机或 core-1 直连会 403。改渠道用 `GET /api/channel/:id` → 改 `settings` → `PUT /api/channel/`，
@@ -87,8 +92,14 @@
   name conflict，需先 `stop -t 5` + `rm`；现已归 compose 管理。
 - **自助注册是关的**（`RegisterEnabled=false`、`PasswordRegisterEnabled=false`，Turnstile 开着）：
   要验客户视角只能后台建号；root 的「我的账单」就是客户投影（导出名带 `-u1-draft-customer`）。
+- **0.0.383 已上线**（2026-12-23 00:00）：CH logs 事件键迁移（在线 prepare 134 s + 窗口 finalize 54 s），
+  服务不可用 2 分 49 秒（23:57:04–23:59:53），报告 `docs/apiduo/jieapi-cn-upgrade-0.0.383-2026-12-23.md`。
+  nginx 维护开关已装在 `extension/{jieapi.cn,chatfire.cn,test.jieapi.cn}/99-maintenance.conf`
+  （检测 `/www/wwwroot/.jieapi-maintenance.on` → 503，逐请求）；停服务前先清掉 `shutting down` 的旧
+  nginx worker（12-20 起卡着两个、挂 47.92.249.40 客户端 2000+ 连接，旧配置会绕过维护页）。
 - 备份与回滚：`/www/backup/jieapi-cn-upgrade/`，报告
-  `docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`（当前版本 0.0.313）、
+  `docs/apiduo/jieapi-cn-upgrade-0.0.383-2026-12-23.md`（当前版本 0.0.383）、
+  `docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`、
   `docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`、
   `docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`、
   `docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`、
