@@ -20,14 +20,22 @@
   0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
   0.0.300：`docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`；
   0.0.297：`docs/apiduo/jieapi-upgrade-0.0.297-2026-12-11.md`）。
+- **下一版（0.0.383 补丁，未发布）**：ClickHouse logs 事件键迁移支持在线
+  `log-migrate prepare` + 停写窗口接管，避免 15–25 分钟全量重建；操作步骤与预演数据见
+  `docs/apiduo/jieapi-upgrade-0.0.383-prepare-finalize-2026-12-22.md`。0.0.313 → 0.0.382
+  原版迁移预演见 `docs/apiduo/jieapi-upgrade-rehearsal-0.0.382-2026-12-22.md`。
 - **管理接口凭据在 jump**：`/root/.config/apiduo/pats.yml`（0600，由 auto-ansible 下发，勿手改）。
   jieapi.com 的 `jump-pat`（user 1，含 `channel:sensitive_write`）**只允许 jump 出口 IP** 调用，
   从本机或 core-1 直连会 403。改渠道用 `GET /api/channel/:id` → 改 `settings` → `PUT /api/channel/`，
   只提交 `id/name/type/models/group/settings` 即可（`Updates` 忽略零值，密钥与 base_url 不提交就保持不变）。
-- 预演环境在 `/www/docker/apiduo-rehearsal/`：env `app-0296.env`，MySQL `jieapi_apiduo_rehearsal`、
-  CH `new_api_logs_rehearsal`、Redis db9、`127.0.0.1:3005`；容器 `apiduo-rehearsal`
-  （**必须 master + `UPDATE_TASK=false`**），`docker start` 即复用。预演报告：
-  `docs/apiduo/jieapi-upgrade-rehearsal-0.0.297-2026-12-11.md`（0.0.297 为当前目标版本）。
+- 预演环境在 `/www/docker/apiduo-rehearsal/`：env 按目标版本派生（当前 `app-0382.env`；
+  含开关版 `app-0382-migrate.env`），MySQL `jieapi_apiduo_rehearsal`、CH `new_api_logs_rehearsal`、
+  Redis db9、`127.0.0.1:3005`；容器 `apiduo-rehearsal`（**必须 master + `UPDATE_TASK=false`**）。
+  预演报告：`docs/apiduo/jieapi-upgrade-rehearsal-0.0.382-2026-12-22.md`（目标 0.0.382）。
+- **0.0.382 起 CH `logs` 表需要重建**（排序列加入 `event_key` hash）：启动时若未设
+  `LOG_SQL_CLICKHOUSE_MIGRATE=true` 会 FATAL 退出；迁移要求停掉所有写入实例、排空 spool/outbox，
+  预演 5.03M 行 43 s、生产 37.3M 行估 6–10 分钟，旧表保留为 `logs_order_backup`（约 +55–100 GiB）。
+  不能沿用无感滚动，需要短暂维护窗口（详见该预演报告 §5）。
 
 ## core-1 的 Langfuse（可观测性）
 

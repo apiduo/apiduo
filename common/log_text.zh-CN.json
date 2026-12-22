@@ -869,5 +869,7 @@
   "zhipu_image_missing_url": "智谱图片接口没有返回 URL",
   "¥%.6f quota": "¥%.6f 额度",
   "＄%.6f quota": "＄%.6f 额度",
-  "plugin scheduled failed: plugin=%s channel_id=%d key_index=%d category=%s": "插件定时任务失败：plugin=%s channel_id=%d key_index=%d category=%s"
+  "plugin scheduled failed: plugin=%s channel_id=%d key_index=%d category=%s": "插件定时任务失败：plugin=%s channel_id=%d key_index=%d category=%s",
+  "log table order upgraded from prepared snapshot; previous table kept as %s": "已从预置快照升级日志表排序键，旧表保留为 %s",
+  "failed to clear ClickHouse %s prepared marker comment: %s": "清理 ClickHouse %s 预置快照标记注释失败: %s"
 }

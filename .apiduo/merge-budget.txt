@@ -1381,3 +1381,9 @@ files	443
 blocks	2195
 added	24218
 deleted	8421
+
+# 2026-12-22 log-final-prepare：新增 `log-migrate` 预迁移 CLI，main.go 只加一个带标记的子命令分流块（+1 block / +5 added）；迁移实现与测试放在自有文件 model/log_final_prepare.go、model/log_final_cli.go、log_migrate_cli.go、model/log_final_prepare_test.go。实测 +0 files / +1 block / +5 added / +0 deleted。
+files	443
+blocks	2196
+added	24223
+deleted	8421

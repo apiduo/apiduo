@@ -55,6 +55,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		os.Exit(jsplugin.RunCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	// APIDUO:log-migrate-cli:BEGIN
+	if len(os.Args) > 1 && os.Args[1] == "log-migrate" {
+		os.Exit(runLogMigrateCLI(os.Args[2:]))
+	}
+	// APIDUO:log-migrate-cli:END
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
 		logger.LogError(nil, message)
