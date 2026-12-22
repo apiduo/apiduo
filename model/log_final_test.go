@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"os"
@@ -176,9 +177,17 @@ func TestLogQueryTableForORMClickHouse(t *testing.T) {
 	_, err = ListUserLogsForBilling(ctx, 7, 100, 200, BillingLineFilter{}, cursor, 1)
 	require.NoError(t, err)
 
-	require.Len(t, capture.queries, 17) // 两个列表各有 Count 和 Find。
-	for _, sql := range capture.queries {
-		assert.Contains(t, sql, "FROM logs AS logs FINAL WHERE")
+	require.Len(t, capture.queries, 18) // 两个列表各有 Count 和 Find，令牌查询先探测下界。
+	for i, sql := range capture.queries {
+		switch i {
+		case 10:
+			assert.Equal(t, "SELECT created_at, request_id FROM logs WHERE token_id = 17 ORDER BY created_at DESC, request_id DESC LIMIT 1 BY created_at, request_id LIMIT 1 OFFSET 999", sql)
+		case 11:
+			assert.Equal(t, "SELECT * FROM logs AS logs FINAL PREWHERE (created_at, request_id) IN (SELECT created_at, request_id FROM logs WHERE token_id = 17) "+
+				"WHERE token_id = 17 ORDER BY created_at desc, request_id desc, "+clickHouseLogEventKeyExpr+" desc LIMIT 1000", sql)
+		default:
+			assert.Contains(t, sql, "FROM logs AS logs FINAL WHERE")
+		}
 		assert.NotContains(t, sql, "`FINAL`.")
 	}
 	assert.Contains(t, capture.queries[0], "`logs`.`id`")
@@ -189,15 +198,15 @@ func TestLogQueryTableForORMClickHouse(t *testing.T) {
 	assert.NotContains(t, columns, "content")
 	assert.Contains(t, columns, "coding_event_kind")
 	assert.Contains(t, capture.queries[0], "ORDER BY created_at ASC, request_id ASC, "+clickHouseLogEventKeyExpr+" ASC")
-	assert.Contains(t, capture.queries[14], "`logs`.`id`", "流式读取仍由 Omit 枚举列")
-	assert.Contains(t, capture.queries[15], "created_at = 120 AND request_id > 'retry-1'")
-	assert.NotContains(t, capture.queries[15], clickHouseLogEventKeyExpr+" >")
-	assert.Contains(t, capture.queries[16], "created_at = 120 AND (request_id > 'retry-1' OR (request_id = 'retry-1' AND "+clickHouseLogEventKeyExpr+" > 18446744073709551615")
+	assert.Contains(t, capture.queries[15], "`logs`.`id`", "流式读取仍由 Omit 枚举列")
+	assert.Contains(t, capture.queries[16], "created_at = 120 AND request_id > 'retry-1'")
+	assert.NotContains(t, capture.queries[16], clickHouseLogEventKeyExpr+" >")
+	assert.Contains(t, capture.queries[17], "created_at = 120 AND (request_id > 'retry-1' OR (request_id = 'retry-1' AND "+clickHouseLogEventKeyExpr+" > 18446744073709551615")
 	assert.Contains(t, capture.queries[1], "count(*)")
 	assert.Contains(t, capture.queries[2], "SELECT DISTINCT `user_id`")
 	assert.Contains(t, capture.queries[3], ") AS billing_draft")
 	// DryRun 下列表的 Count 会保留在 Statement.SQL，排序另由真实库的 OFFSET 翻页验证。
-	for _, i := range []int{10, 12, 13} {
+	for _, i := range []int{11, 13, 14} {
 		assert.Contains(t, capture.queries[i], "request_id desc, "+clickHouseLogEventKeyExpr+" desc")
 	}
 
@@ -243,6 +252,171 @@ func TestFinalBranchesSkipNonClickHouse(t *testing.T) {
 	token, ok := sumUsedTokenFinal(0, 0, "", "", "")
 	assert.False(t, ok, "非 ClickHouse 必须交回上游查询")
 	assert.Zero(t, token)
+}
+
+func TestGetLogByTokenIdClickHouse(t *testing.T) {
+	db, name, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+	require.NoError(t, db.Exec("SYSTEM STOP MERGES "+name+".logs").Error)
+	t.Cleanup(func() { assert.NoError(t, db.Exec("SYSTEM START MERGES "+name+".logs").Error) })
+
+	// 分批插入，防止 optimize_on_insert 在测试查询前消除重放。
+	const insert = "INSERT INTO logs (id, token_id, created_at, request_id, content, quota, username, `group`, other) VALUES "
+	const replay = `(7, 17, 1700000000, 'retry', 'failed', 0, 'alice', 'a', '{}')`
+	require.NoError(t, db.Exec(insert+replay+`,
+		(1, 17, 1400000000, 'history', 'expired', 8, 'old', 'a', '{}'),
+		(9, 17, 1700000000, 'retry', 'ok', 42, 'old', 'a', '{"admin_info":{"internal":true}}'),
+		(8, 17, 1700000000, 'z', 'first', 1, 'alice', 'a', '{}'),
+		(6, 18, 1700000000, 'z', 'foreign', 2, 'bob', 'b', '{}')`).Error)
+	require.NoError(t, db.Exec(insert+replay+`,
+		(6, 18, 1700000000, 'z', 'foreign', 2, 'bob', 'b', '{}'),
+		(3, 17, 1700000000, 'retry', 'ok', 42, 'new', 'b', '{"admin_info":{"internal":true}}')`).Error)
+	// 第 N 条与下一条同秒同请求，必须按事件键截断。数据跨月，不能依赖固定时间窗。
+	require.NoError(t, db.Exec("INSERT INTO logs (token_id, created_at, request_id, content, quota) "+
+		"SELECT 17, 1600000000 + intDiv(number, 2), if(number IN (2, 3), 'boundary', toString(number)), "+
+		"toString(number), number FROM numbers(?)", common.MaxRecentItems).Error)
+
+	ctx, cancel := shortLogRead([]context.Context{t.Context()}, nil)
+	defer cancel()
+	var physical, memory uint64
+	require.NoError(t, db.WithContext(ctx).Raw("SELECT count(), toUInt64(getSetting('max_memory_usage')) FROM logs WHERE token_id = 17 SETTINGS final = 0").Row().Scan(&physical, &memory))
+	require.EqualValues(t, common.MaxRecentItems+6, physical)
+	require.EqualValues(t, 512_000_000, memory)
+
+	var want []*Log
+	require.NoError(t, db.WithContext(ctx).Raw("SELECT * FROM logs FINAL WHERE token_id = ? "+
+		"ORDER BY created_at DESC, request_id DESC, "+clickHouseLogEventKeyExpr+" DESC LIMIT ?", 17, common.MaxRecentItems).Find(&want).Error)
+	formatUserLogs(want, 0)
+	capture := &sqlCaptureLogger{}
+	LOG_DB = db.Session(&gorm.Session{Logger: capture})
+	got, err := GetLogByTokenId(17, t.Context())
+	require.NoError(t, err)
+	require.Len(t, capture.queries, 2)
+	const lower = "created_at >= 1600000000 AND (created_at > 1600000000 OR request_id >= '1')"
+	assert.Equal(t, 2, strings.Count(capture.queries[1], lower), "候选和 FINAL 均排除旧分区")
+	assert.Contains(t, capture.queries[1], "ORDER BY created_at DESC, request_id DESC LIMIT 1 BY created_at, request_id LIMIT 1000)")
+	require.Len(t, got, common.MaxRecentItems)
+	assert.Equal(t, "boundary", got[len(got)-1].RequestId)
+	assert.Equal(t, "z", got[0].RequestId)
+	assert.ElementsMatch(t, []string{"failed", "ok"}, []string{got[1].Content, got[2].Content})
+	for _, row := range got[1:3] {
+		assert.Equal(t, "retry", row.RequestId)
+		if row.Content == "ok" {
+			assert.Equal(t, 42, row.Quota)
+			assert.Equal(t, "new", row.Username)
+			assert.Equal(t, "b", row.Group)
+			assert.NotContains(t, row.Other, "admin_info")
+		}
+	}
+	require.Len(t, want, len(got))
+	for i := range want {
+		require.Equal(t, want[i], got[i], "row %d", i)
+	}
+
+	short, err := GetLogByTokenId(18, t.Context())
+	require.NoError(t, err)
+	require.Len(t, short, 1)
+	assert.Equal(t, "foreign", short[0].Content)
+
+	empty, err := GetLogByTokenId(19, t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+	zero, err := recentTokenLogs([]context.Context{t.Context()}, 17, clickHouseLogOrder(""), 0)
+	require.NoError(t, err)
+	assert.Empty(t, zero)
+
+	require.NoError(t, db.Exec("INSERT INTO logs (token_id, created_at, request_id, quota) "+
+		"SELECT 19, 1700000000, 'single', number FROM numbers(3)").Error)
+	events, err := recentTokenLogs([]context.Context{t.Context()}, 19, clickHouseLogOrder(""), 2)
+	require.NoError(t, err)
+	var ordered []*Log
+	require.NoError(t, db.Raw("SELECT * FROM logs FINAL WHERE token_id = 19 ORDER BY "+clickHouseLogOrder("")+" LIMIT 2").Find(&ordered).Error)
+	require.Len(t, ordered, 2)
+	assert.Equal(t, ordered, events)
+}
+
+func TestGetLogByTokenIdClickHouseRetry(t *testing.T) {
+	db, _, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+	const limit = 4
+	for _, tc := range []struct {
+		name        string
+		token, rows int
+		wantRows    []int64
+	}{
+		{"retry fills page", 31, 5, []int64{1, 3, 4}},
+		{"retry still short", 32, 4, []int64{1, 3, 3, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, db.Exec("INSERT INTO logs (token_id, created_at, request_id, quota, content) "+
+				"SELECT ?, 1700000000 + number, toString(number), number, toString(number) FROM numbers(?)", tc.token, tc.rows).Error)
+
+			var queries []string
+			var rows []int64
+			var deadline time.Time
+			const hook = "test:token_log_delete_after_probe"
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+				queries = append(queries, tx.Statement.SQL.String())
+				rows = append(rows, tx.RowsAffected)
+				ctx := tx.Statement.Context
+				end, ok := ctx.Deadline()
+				require.True(t, ok)
+				if len(queries) == 1 {
+					deadline = end
+					var memory, seconds uint64
+					require.NoError(t, db.WithContext(ctx).Raw("SELECT toUInt64(getSetting('max_memory_usage')), "+
+						"toUInt64(getSetting('max_execution_time'))").Row().Scan(&memory, &seconds))
+					assert.EqualValues(t, 512_000_000, memory)
+					assert.EqualValues(t, 10, seconds)
+					// 等待隔离表的删除完成，再让首次明细读取过期下界。
+					require.NoError(t, db.WithContext(ctx).Exec("ALTER TABLE logs DELETE WHERE token_id = ? AND request_id = '1' SETTINGS mutations_sync = 1", tc.token).Error)
+				}
+				assert.Equal(t, deadline, end)
+				if len(queries) == 3 && tx.RowsAffected < limit {
+					// 最后一次查询应看到新写入的旧事件，不能返回或拼接上一次的部分结果。
+					require.NoError(t, db.Exec("INSERT INTO logs (token_id, created_at, request_id, quota, content) VALUES (?, 1500000000, 'history', 7, 'backfill')", tc.token).Error)
+				}
+			}))
+			defer func() { assert.NoError(t, db.Callback().Query().Remove(hook)) }()
+			got, err := recentTokenLogs([]context.Context{t.Context()}, tc.token, clickHouseLogOrder(""), limit)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRows, rows)
+			assert.Contains(t, queries[1], "created_at >= ?")
+			assert.Contains(t, queries[2], "LIMIT 1 BY created_at, request_id LIMIT ?")
+			assert.NotContains(t, queries[2], "created_at >= ?")
+			last := queries[len(queries)-1]
+			assert.NotContains(t, last, "created_at >= ?")
+			if len(queries) == 4 {
+				assert.NotContains(t, last, "LIMIT 1 BY")
+			}
+
+			var want []*Log
+			require.NoError(t, db.Raw("SELECT * FROM logs FINAL WHERE token_id = ? ORDER BY "+clickHouseLogOrder("")+" LIMIT ?", tc.token, limit).Scan(&want).Error)
+			require.Len(t, want, limit)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+func TestGetLogByTokenIdSQL(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			openCodingMigrationDB(t, dialect)
+			require.NoError(t, LOG_DB.AutoMigrate(&Log{}))
+			require.NoError(t, LOG_DB.Create(&[]Log{
+				{Id: 1, TokenId: 17, CreatedAt: 200, Content: "earlier id"},
+				{Id: 2, TokenId: 17, CreatedAt: 100, Content: "later id"},
+				{Id: 3, TokenId: 18, CreatedAt: 300, Content: "foreign"},
+			}).Error)
+			got, err := GetLogByTokenId(17, t.Context())
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, "later id", got[0].Content)
+			assert.Equal(t, "earlier id", got[1].Content)
+			assert.Equal(t, 1, got[0].Id)
+			assert.Equal(t, 2, got[1].Id)
+		})
+	}
 }
 
 func TestLogWhereClause(t *testing.T) {

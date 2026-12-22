@@ -79,6 +79,59 @@ func logQueryTableForORM() string {
 	return "logs"
 }
 
+// 只用不同请求的第 N 个排序键前缀估算下界，保留该请求的全部事件交给 FINAL。
+func recentTokenLogs(contexts []context.Context, tokenID int, order string, limit int) (logs []*Log, err error) {
+	// 候选集合与外层共享快照，只有外层显式 FINAL。
+	ctx, cancel := shortLogRead(contexts, map[string]any{
+		"final": 0, "enable_shared_storage_snapshot_in_query": 1, "max_final_threads": 1, "optimize_read_in_order": 1,
+	})
+	defer cancel()
+	db := LOG_DB.WithContext(ctx)
+	query := db.Model(&Log{}).Where("token_id = ?", tokenID).Order(order).Limit(limit).Session(&gorm.Session{})
+	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		err = query.Table(logQueryTableForORM()).Find(&logs).Error
+		return logs, err
+	}
+	if limit == 0 {
+		return []*Log{}, nil
+	}
+
+	const prefixes = "SELECT created_at, request_id FROM logs WHERE token_id = ?"
+	const newest = " ORDER BY created_at DESC, request_id DESC LIMIT 1 BY created_at, request_id LIMIT "
+	var cutoff []struct {
+		CreatedAt int64
+		RequestID string
+	}
+	if limit > 0 {
+		if err = db.Raw(prefixes+newest+"1 OFFSET ?", tokenID, limit-1).Find(&cutoff).Error; err != nil {
+			return nil, err
+		}
+	}
+
+	// PREWHERE 只按排序键前缀筛选，同键的所有版本一起交给 FINAL，再按 token_id 筛选胜者。
+	table := logQueryTableForORM() + " PREWHERE (created_at, request_id) IN (" + prefixes
+	if len(cutoff) > 0 {
+		// 展开二元组下界，让主键索引也能跳过热点秒内较早的请求。
+		const lower = " AND created_at >= ? AND (created_at > ? OR request_id >= ?)"
+		at, id := cutoff[0].CreatedAt, cutoff[0].RequestID
+		err = query.Table(table+lower+newest+"?)"+lower, tokenID, at, at, id, limit, at, at, id).Find(&logs).Error
+		if err != nil || len(logs) == limit {
+			return logs, err
+		}
+
+		// 探测后可能有删除。用同一条 SQL 重新探测最新 N 个前缀并读取，避免沿用过期下界。
+		logs = nil
+		err = query.Table(table+newest+"?)", tokenID, limit).Find(&logs).Error
+		if err != nil || len(logs) == limit {
+			return logs, err
+		}
+		logs = nil
+	}
+	// 不足 N 个请求或重试仍未满页，按完整候选集核实，绝不拼接不同快照。
+	err = query.Table(table+")", tokenID).Find(&logs).Error
+	return logs, err
+}
+
 // logWhere accumulates a parameterised WHERE body. Text filters keep the LIKE
 // form the upstream query builder produces, because a value containing % is a
 // pattern rather than a literal.

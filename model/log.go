@@ -233,15 +233,13 @@ func FormatRootLogs(logs []*Log) {
 
 // APIDUO:log-budget:BEGIN
 func GetLogByTokenId(tokenId int, contexts ...context.Context) (logs []*Log, err error) {
-	ctx, cancel := shortLogRead(contexts, nil)
-	defer cancel()
 	// APIDUO:log-budget:END
 	order := "id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
 	// APIDUO:log-final:BEGIN
-	err = LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	logs, err = recentTokenLogs(contexts, tokenId, order, common.MaxRecentItems)
 	// APIDUO:log-final:END
 	formatUserLogs(logs, 0)
 	return logs, err
@@ -1143,4 +1141,5 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 	}
 	return result.RowsAffected, nil
 }
+
 /* APIDUO:legacy-unmarked:END */
