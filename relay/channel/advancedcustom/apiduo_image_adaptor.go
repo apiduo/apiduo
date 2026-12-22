@@ -152,7 +152,7 @@ func (a *Adaptor) prepareImageProtocol(
 	if c.Request != nil {
 		requestCtx = c.Request.Context()
 	}
-	plan, err := planImageRequestWithModel(requestCtx, canonical, cfg, info.UpstreamModelName)
+	plan, err := planImageRequestWithModel(requestCtx, canonical, cfg, info.UpstreamModelName, info.IsModelMapped)
 	if err != nil {
 		return nil, true, err
 	}

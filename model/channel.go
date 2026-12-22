@@ -1325,6 +1325,10 @@ func (channel *Channel) ValidateSettings() error {
 	// APIDUO:primary-endpoint:END
 	// APIDUO:image-channel:BEGIN
 	if channelOtherSettings.AdvancedCustom != nil {
+		// 空 advanced_custom 归一落库：请求期 resolve() 读的是存储里的 settings。
+		if err := normalizeImageProtocolAdvancedCustom(channel, channelOtherSettings); err != nil {
+			return err
+		}
 		validate := channelOtherSettings.AdvancedCustom.Validate
 		if imageProtocolOn(channelOtherSettings) {
 			validate = channelOtherSettings.AdvancedCustom.ValidateForImageChannel

@@ -81,7 +81,9 @@ class Handler(BaseHTTPRequestHandler):
                     "keys": sorted(body.keys()),
                     "prompt": body.get("prompt"),
                     "model": body.get("model"),
+                    "size": body.get("size"),
                     "image_prefix": first[:32] if isinstance(first, str) else None,
+                    "image_first": first[:512] if isinstance(first, str) else None,
                     "image_count": count,
                     "n": body.get("n"),
                     "has_mask": "mask" in body,
@@ -124,11 +126,15 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
 
+        # 每次调用给一个不同的产物地址（按本假上游的全局序号）：增强编排链路要
+        # 靠它分辨「这一步的输入是不是上一步的产物」与「客户端拿到的是不是最后
+        # 一步的结果」，地址里不带模型名，回包泄露上游身份也更容易被断言抓住。
+        image_url = f"https://cdn.example.com/mock-{entry['seq']}.png"
         payload = json.dumps(
             {
                 "created": 1700000000,
                 "data": [
-                    {"url": "https://cdn.example.com/mock.png", "revised_prompt": "rp"}
+                    {"url": image_url, "revised_prompt": "rp"}
                 ],
             }
         ).encode()

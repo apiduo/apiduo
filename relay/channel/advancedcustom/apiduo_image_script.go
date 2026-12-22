@@ -42,12 +42,12 @@ type imagePlan struct {
 // planImageRequest 是测试用的便捷入口；生产路径从请求取 ctx，客户端断开时
 // 正在下载的垫图能立刻停下。
 func planImageRequest(c *imageCanonical, cfg *dto.ImageProtocolConfig) (*imagePlan, error) {
-	return planImageRequestWithModel(context.Background(), c, cfg, "")
+	return planImageRequestWithModel(context.Background(), c, cfg, "", false)
 }
 
-// planImageRequestWithModel 多一个上游模型名：Gemini 的模型与动词都在路径里，
-// 且必须是重定向后的名字。其它上游忽略它。
-func planImageRequestWithModel(ctx context.Context, c *imageCanonical, cfg *dto.ImageProtocolConfig, upstreamModel string) (*imagePlan, error) {
+// planImageRequestWithModel 只在映射命中且模型名非空时改写上游副本，未映射时保留原字段。
+// canonical 保留客户端原值供回包和计费使用。Gemini 仍把模型名写在路径里。
+func planImageRequestWithModel(ctx context.Context, c *imageCanonical, cfg *dto.ImageProtocolConfig, upstreamModel string, isModelMapped bool) (*imagePlan, error) {
 	if cfg == nil || !cfg.Enabled {
 		return nil, errors.New("image protocol is not enabled")
 	}
@@ -59,6 +59,9 @@ func planImageRequestWithModel(ctx context.Context, c *imageCanonical, cfg *dto.
 	// 发往上游的副本，canonical 保留客户端原值 —— prepareImageProtocol 随后用
 	// 它当计费上限（结算按实际交付收紧）。缺席保持缺席：默认值归上游，效果同样是 1 张。
 	upstreamView := c.clone()
+	if model := strings.TrimSpace(upstreamModel); isModelMapped && model != "" {
+		upstreamView.fields["model"] = model
+	}
 	if _, exists := upstreamView.fields["n"]; exists {
 		upstreamView.fields["n"] = 1
 	}

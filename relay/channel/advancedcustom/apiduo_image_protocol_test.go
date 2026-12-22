@@ -508,6 +508,219 @@ func TestImagePlanSendsNToOne(t *testing.T) {
 	}
 }
 
+func protocolGenerationContext(t *testing.T, withImage bool) *gin.Context {
+	t.Helper()
+	fields := map[string]any{"model": "public-image", "prompt": "draw", "n": 4}
+	if withImage {
+		fields["image"] = protocolTestDataURI()
+	}
+	body := mustAdvancedCustomRawMessage(t, fields)
+	c := advancedCustomGinContext("/v1/images/generations")
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	c.Request.ContentLength = int64(len(body))
+	return c
+}
+
+func TestPrepareImageProtocolMappedModel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mode      int
+		upstream  string
+		withImage bool
+		wantForm  bool
+	}{
+		{"generations ark", relayconstant.RelayModeImagesGenerations, dto.ImageUpstreamARK, false, false},
+		{"generations openai", relayconstant.RelayModeImagesGenerations, dto.ImageUpstreamOpenAI, false, false},
+		{"generations image openai", relayconstant.RelayModeImagesGenerations, dto.ImageUpstreamOpenAI, true, true},
+		{"generations image ark", relayconstant.RelayModeImagesGenerations, dto.ImageUpstreamARK, true, false},
+		{"edits openai", relayconstant.RelayModeImagesEdits, dto.ImageUpstreamOpenAI, true, true},
+		{"edits ark", relayconstant.RelayModeImagesEdits, dto.ImageUpstreamARK, true, false},
+		{"chat ark", relayconstant.RelayModeChatCompletions, dto.ImageUpstreamARK, false, false},
+		{"chat openai", relayconstant.RelayModeChatCompletions, dto.ImageUpstreamOpenAI, false, false},
+		{"chat image openai", relayconstant.RelayModeChatCompletions, dto.ImageUpstreamOpenAI, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := apiduoImageTestInfo()
+			info.RelayMode = tc.mode
+			info.OriginModelName = "public-image"
+			info.UpstreamModelName = "vendor-image"
+			info.IsModelMapped = true
+			info.ChannelOtherSettings.ImageProtocol.Upstream = tc.upstream
+
+			var c *gin.Context
+			wantCount := 4
+			switch tc.mode {
+			case relayconstant.RelayModeImagesGenerations:
+				c = protocolGenerationContext(t, tc.withImage)
+			case relayconstant.RelayModeImagesEdits:
+				body, contentType := apiduoTestMultipartBody(t,
+					[][2]string{{"model", "public-image"}, {"prompt", "draw"}, {"n", "4"}},
+					[]apiduoTestPart{{field: "image", filename: "a.png", contentType: "image/png", data: apiduoTestPNG}})
+				c, _ = imageGinContext("/v1/images/edits")
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", body)
+				c.Request.Header.Set("Content-Type", contentType)
+			case relayconstant.RelayModeChatCompletions:
+				c = advancedCustomGinContext("/v1/chat/completions")
+				wantCount = 1
+				var content any = "draw"
+				if tc.withImage {
+					content = []any{
+						map[string]any{"type": "text", "text": "draw"},
+						map[string]any{"type": "image_url", "image_url": map[string]any{"url": protocolTestDataURI()}},
+					}
+				}
+				info.Request = &dto.GeneralOpenAIRequest{
+					Model:    "public-image",
+					Messages: []dto.Message{{Role: "user", Content: content}},
+				}
+			}
+			defer common.CleanupBodyStorage(c)
+
+			adaptor := &Adaptor{}
+			plan, handled, err := adaptor.prepareImageProtocol(c, info)
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.NotNil(t, plan)
+			if tc.wantForm {
+				require.True(t, strings.HasPrefix(plan.ContentType, "multipart/form-data"))
+				assert.Equal(t, "vendor-image", protocolFormField(t, plan, "model"))
+				if tc.mode != relayconstant.RelayModeChatCompletions {
+					assert.Equal(t, "1", protocolFormField(t, plan, "n"))
+				}
+			} else {
+				require.Equal(t, "application/json", plan.ContentType)
+				fields := protocolDecode(t, plan)
+				assert.Equal(t, "vendor-image", fields["model"])
+				if tc.mode != relayconstant.RelayModeChatCompletions {
+					assert.Equal(t, float64(1), fields["n"])
+				}
+				if tc.withImage {
+					assert.NotEmpty(t, fields["image"])
+				}
+			}
+			assert.Equal(t, "public-image", adaptor.imageClientModel)
+			assert.Equal(t, wantCount, adaptor.imageRequestCount)
+			assert.Equal(t, "public-image", info.OriginModelName)
+			assert.Equal(t, "vendor-image", info.UpstreamModelName)
+			assert.True(t, info.IsModelMapped)
+			if tc.mode == relayconstant.RelayModeChatCompletions {
+				assert.Equal(t, "public-image", info.Request.(*dto.GeneralOpenAIRequest).Model)
+			}
+		})
+	}
+}
+
+func TestImagePlanAppliesMappedModelToUpstreamOnly(t *testing.T) {
+	const original = `{"model":"public-image","prompt":"draw","n":4}`
+	const missing = `{"prompt":"draw","n":4}`
+	const numeric = `{"model":42,"prompt":"draw","n":4}`
+	for _, tc := range []struct {
+		name          string
+		upstream      string
+		body          string
+		upstreamModel string
+		isModelMapped bool
+		wantModel     string
+	}{
+		{"same name", dto.ImageUpstreamARK, original, "public-image", true, "public-image"},
+		{"trim", dto.ImageUpstreamOpenAI, original, " \tvendor-image\n", true, "vendor-image"},
+		{"empty", dto.ImageUpstreamARK, original, "", true, "public-image"},
+		{"whitespace", dto.ImageUpstreamOpenAI, original, " \t ", true, "public-image"},
+		{"unmapped", dto.ImageUpstreamARK, original, "vendor-image", false, "public-image"},
+		{"missing mapped", dto.ImageUpstreamOpenAI, missing, "vendor-image", true, "vendor-image"},
+		{"missing unmapped", dto.ImageUpstreamARK, missing, "vendor-image", false, ""},
+		{"numeric", dto.ImageUpstreamARK, numeric, "vendor-image", true, "vendor-image"},
+		{"seedream", "seedream", original, "vendor-image", true, "vendor-image"},
+		{"gpt-image-2", "gpt-image-2", original, "vendor-image", true, "vendor-image"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			canonical := protocolCanonical(t, tc.body)
+			model := canonical.model()
+			rawModel := canonical.fields["model"]
+			cfg := &dto.ImageProtocolConfig{Enabled: true, Upstream: tc.upstream}
+			plan, err := planImageRequestWithModel(context.Background(), canonical, cfg, tc.upstreamModel, tc.isModelMapped)
+			require.NoError(t, err)
+			fields := protocolDecode(t, plan)
+			if tc.wantModel == "" {
+				assert.NotContains(t, fields, "model")
+			} else {
+				assert.Equal(t, tc.wantModel, fields["model"])
+			}
+			assert.Equal(t, model, canonical.model())
+			assert.Equal(t, rawModel, canonical.fields["model"])
+			assert.Equal(t, 4, canonical.fields["n"])
+		})
+	}
+}
+
+func TestImagePlanModelMappingDoesNotLeakAcrossAttempts(t *testing.T) {
+	canonical := protocolCanonical(t, `{"model":"public-image","prompt":"draw"}`)
+	cfg := &dto.ImageProtocolConfig{Enabled: true, Upstream: dto.ImageUpstreamARK}
+	for _, attempt := range []struct {
+		model  string
+		mapped bool
+	}{
+		{"vendor-a", true},
+		{"vendor-b", true},
+		{"public-image", false},
+	} {
+		plan, err := planImageRequestWithModel(context.Background(), canonical, cfg, attempt.model, attempt.mapped)
+		require.NoError(t, err)
+		assert.Equal(t, attempt.model, protocolDecode(t, plan)["model"])
+		assert.Equal(t, "public-image", canonical.model())
+	}
+}
+
+func TestImageProtocolMappedModelMatchesUpstreamURL(t *testing.T) {
+	const generations = "/v1/models/vendor-image/images/generations"
+	for _, tc := range []struct {
+		name     string
+		upstream string
+		model    string
+		editPath string
+		wantPath string
+	}{
+		{"ark", dto.ImageUpstreamARK, "vendor-image", "", generations},
+		{"openai", dto.ImageUpstreamOpenAI, "vendor-image", "", generations},
+		{"openai edits", dto.ImageUpstreamOpenAI, "vendor-image", "/v1/models/{model}/images/edits", "/v1/models/vendor-image/images/edits"},
+		{"gemini", dto.ImageUpstreamGemini, "google/vendor-image", "", "/models/google/vendor-image:generateContent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := advancedCustomRelayInfo(&dto.AdvancedCustomConfig{})
+			info.RelayMode = relayconstant.RelayModeImagesGenerations
+			info.RequestURLPath = "/v1/images/generations"
+			info.OriginModelName = "public-image"
+			info.UpstreamModelName = tc.model
+			info.IsModelMapped = true
+			info.ChannelOtherSettings.PrimaryEndpoint = "/v1/models/{model}/images/generations"
+			info.ChannelOtherSettings.ImageProtocol = &dto.ImageProtocolConfig{
+				Enabled: true, Upstream: tc.upstream, EditPath: tc.editPath,
+			}
+			c := protocolGenerationContext(t, tc.editPath != "")
+			defer common.CleanupBodyStorage(c)
+			adaptor := &Adaptor{}
+			plan, handled, err := adaptor.prepareImageProtocol(c, info)
+			require.NoError(t, err)
+			require.True(t, handled)
+			target, err := adaptor.GetRequestURL(info)
+			require.NoError(t, err)
+			parsed, err := url.Parse(target)
+			require.NoError(t, err)
+			if tc.upstream == dto.ImageUpstreamGemini {
+				assert.Contains(t, target, tc.wantPath)
+				assert.NotContains(t, protocolDecode(t, plan), "model")
+				return
+			}
+			assert.Equal(t, tc.wantPath, parsed.Path)
+			if tc.editPath != "" {
+				assert.Equal(t, tc.model, protocolFormField(t, plan, "model"))
+			} else {
+				assert.Equal(t, tc.model, protocolDecode(t, plan)["model"])
+			}
+		})
+	}
+}
+
 func TestImagePlanKeepsAbsentN(t *testing.T) {
 	plan, err := planImageRequest(
 		protocolCanonical(t, `{"model":"m","prompt":"p"}`),

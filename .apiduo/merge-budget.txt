@@ -1375,3 +1375,9 @@ files	443
 blocks	2195
 added	24214
 deleted	8421
+
+# 2026-12-22 image-enhance-save：图片协议渠道保存期把缺失/空的 advanced_custom 归一落库（{"advanced_routes":[]}），修复保存通过、出图才 500 advanced_custom is required；归一逻辑放自有文件 model/channel_image_protocol.go，上游 model/channel.go 仅在既有 image-channel 块内加一处调用。实测 +0 files / +0 blocks / +4 added / +0 deleted。
+files	443
+blocks	2195
+added	24218
+deleted	8421

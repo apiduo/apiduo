@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -437,6 +439,11 @@ func TestPrepareImageProtocolDisablesPingForGeminiJSONArray(t *testing.T) {
 }
 
 func TestImageProtocolDownstreamCarriers(t *testing.T) {
+	type capturedRequest struct {
+		Header http.Header
+		body   []byte
+		err    error
+	}
 	const response = `{"created":1,"data":[{"b64_json":"aGVsbG8="}]}`
 	const gemini = "/v1beta/models/banana:"
 	stream := true
@@ -464,25 +471,24 @@ func TestImageProtocolDownstreamCarriers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			previousLimit := imageRewriteLimit
 			t.Cleanup(func() { imageRewriteLimit = previousLimit })
+			received := make(chan capturedRequest, 1)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "application/json", r.Header.Get("Accept"))
 				body, err := io.ReadAll(r.Body)
-				assert.NoError(t, err)
-				assert.NotContains(t, string(body), `"stream"`)
+				received <- capturedRequest{r.Header.Clone(), body, err}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, response)
 			}))
 			defer upstream.Close()
 			c, rec := imageGinContext(tc.path)
 			defer hostcommon.CleanupBodyStorage(c)
-			body := bytes.NewBufferString(`{"model":"banana","prompt":"draw","stream":true}`)
+			input := bytes.NewBufferString(`{"model":"banana","prompt":"draw","stream":true}`)
 			contentType := "application/json"
 			if tc.mode == relayconstant.RelayModeImagesEdits {
-				body, contentType = apiduoTestMultipartBody(t,
+				input, contentType = apiduoTestMultipartBody(t,
 					[][2]string{{"model", "banana"}, {"prompt", "draw"}, {"stream", "true"}},
 					[]apiduoTestPart{{field: "image", filename: "a.png", contentType: "image/png", data: apiduoTestPNG}})
 			}
-			c.Request = httptest.NewRequest(http.MethodPost, tc.path, body)
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, input)
 			c.Request.Header.Set("Content-Type", contentType)
 			c.Request.Header.Set("Accept", "text/event-stream")
 			info := hardenedImageInfo(true, true)
@@ -501,6 +507,28 @@ func TestImageProtocolDownstreamCarriers(t *testing.T) {
 			assert.True(t, info.IsStream)
 			assert.Equal(t, "text/event-stream", c.Request.Header.Get("Accept"))
 			assert.Equal(t, contentType, c.Request.Header.Get("Content-Type"))
+
+			r := <-received
+			assert.Equal(t, "application/json", r.Header.Get("Accept"))
+			body, err := r.body, r.err
+			assert.NoError(t, err)
+			assert.NotContains(t, string(body), `"stream"`)
+			mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			require.NoError(t, err)
+			const upstreamModel = "google/gemini-nano-banana-2.1"
+			switch mediaType {
+			case "application/json":
+				var fields map[string]any
+				require.NoError(t, hostcommon.Unmarshal(body, &fields))
+				assert.Equal(t, upstreamModel, fields["model"])
+			case "multipart/form-data":
+				form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(1 << 20)
+				require.NoError(t, err)
+				defer form.RemoveAll()
+				assert.Equal(t, []string{upstreamModel}, form.Value["model"])
+			default:
+				t.Fatalf("unexpected upstream content type %q", mediaType)
+			}
 
 			imageRewriteLimit = 1
 			if !tc.sse {
@@ -522,6 +550,13 @@ func TestImageProtocolDownstreamCarriers(t *testing.T) {
 			writer.Finalize()
 			header := rec.Result().Header
 			assert.True(t, strings.HasPrefix(rec.Body.String(), tc.prefix), "got %s", rec.Body.String())
+			assert.NotContains(t, rec.Body.String(), upstreamModel)
+			switch tc.mode {
+			case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeResponses:
+				assert.Contains(t, rec.Body.String(), `"model":"banana"`)
+			case relayconstant.RelayModeGemini:
+				assert.Contains(t, rec.Body.String(), `"modelVersion":"banana"`)
+			}
 			if tc.sse {
 				assert.Contains(t, header.Get("Content-Type"), "text/event-stream")
 				assert.Contains(t, rec.Body.String(), "data: ")

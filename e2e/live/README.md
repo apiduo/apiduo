@@ -36,6 +36,7 @@ KEEP=1 e2e/live/run_all.sh   # 保留临时目录（日志、SQLite、sink 落�
 | `suites/off.py` | 默认关闭时**行为等价**：不导出、日志不写 `trace_id`、`traceparent` 不转发给上游 |
 | `suites/privacy.py` | 普通用户 `/api/log/self` 拿不到 `admin_info`、打 config 接口 403 |
 | `suites/image_primary.py` | 主端点落库去空白、空 `upstream_path` 跟随、显式覆盖保留、三入口落点、载体闸门 400 且**零出站**、chat 不抢图片主端点 |
+| `suites/image_enhance.py` | 图片增强编排整链：保存期步骤渠道校验、基座→两步（均带 `model_mapping`）的出站 `model` 与产物链式传递、chat 入口同样生效、只写一条消费日志、步骤失败 502 且基座不重放/不禁用/不泄内部名 |
 | `suites/channel_select.py` | 多渠道选路：优先级分层独占、同优先级权重 3:1 分布、权重全 0 均分、`RetryTimes>0` 时降级到下一优先级、`RetryTimes=0` 不降级 |
 | `suites/channel_affinity.py` | 渠道亲和：同一会话键 12 次全落同一渠道、第二个键各自粘住、关掉开关后恢复分散 |
 | `suites/channel_health.py` | 渠道健康：开关关闭时 500 不禁用、开启后自动禁用（status=3）、批量测试成功自动启用（status=1）、人工禁用不被翻回、死渠道被批量测试判死 |
