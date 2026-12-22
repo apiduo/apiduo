@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"runtime"
 	"sync"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // 终态差额结算同时调整月额度、Coding 窗口占用与 reservation.settled_quota，允许越过上限记账。
@@ -222,9 +225,8 @@ func TestCodingPlanTaskSettlementLogDatabaseMatrix(t *testing.T) {
 				require.NoError(t, logDB.Raw("SELECT engine FROM system.tables WHERE database=currentDatabase() AND name='logs'").Scan(&engine).Error)
 				require.Equal(t, "ReplacingMergeTree", engine)
 				t.Setenv("LOG_WRITER_ASYNC", "true")
-				t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+				isolateLogWriter(t)
 				require.NoError(t, StartLogWriter())
-				t.Cleanup(ShutdownLogWriter)
 			} else {
 				for range 2 {
 					require.NoError(t, logDB.AutoMigrate(&Log{}))
@@ -450,6 +452,322 @@ func TestCodingPlanRetentionTaskLogCatchUpMatrix(t *testing.T) {
 			require.NoError(t, db.Model(&TaskBillingLogOutbox{}).Order("id").Pluck("event_key", &keys).Error)
 			assert.Equal(t, []string{"0", "1"}, keys)
 
+		})
+	}
+}
+
+func BeginTaskBillingLogProducerForTest(at int64) func() {
+	_, release := beginTaskLogProducer(Log{Type: LogTypeConsume, CreatedAt: at})
+	return release
+}
+
+func TestBillingTaskProducerTransactions(t *testing.T) {
+	db := newLogStatsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&Task{}, &Channel{}, &TaskBillingLogOutbox{}))
+	old := common.LogConsumeEnabled
+	common.LogConsumeEnabled = true
+	t.Cleanup(func() { common.LogConsumeEnabled = old })
+	user := User{Username: "producer", Quota: 100}
+	require.NoError(t, db.Create(&user).Error)
+	task := Task{UserId: user.Id, TaskID: "producer", Quota: 10}
+	for _, op := range []string{"submit", "settle", "refund"} {
+		if op == "refund" {
+			task.PrivateData.FundingRefunded = true
+			task.PrivateData.RefundPending = true
+			require.NoError(t, db.Save(&task).Error)
+		}
+		for _, rollback := range []bool{true, false} {
+			require.NoError(t, db.Callback().Create().After("gorm:create").Register("check_pending", func(tx *gorm.DB) {
+				row, ok := tx.Statement.Dest.(*TaskBillingLogOutbox)
+				if !ok {
+					return
+				}
+				var payload taskBillingPayload
+				require.NoError(t, common.UnmarshalJsonStr(string(row.Payload), &payload))
+				at := payload.Delta.CreatedAt
+				require.EqualValues(t, 1, CountInFlightTaskBillingLogs(at, at+1))
+				if rollback {
+					tx.AddError(fmt.Errorf("rollback %s", op))
+				}
+			}))
+			var err error
+			switch op {
+			case "submit":
+				task.ID = 0
+				err = task.Insert()
+			case "settle":
+				_, err = task.SettleQuota(t.Context(), 20)
+			case "refund":
+				_, err = task.CompleteRefund(t.Context())
+			}
+			require.NoError(t, db.Callback().Create().Remove("check_pending"))
+			if rollback {
+				require.ErrorContains(t, err, "rollback "+op)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Zero(t, CountInFlightTaskBillingLogs(0, time.Now().Unix()+1))
+		}
+	}
+	var n int64
+	require.NoError(t, db.Model(&TaskBillingLogOutbox{}).Count(&n).Error)
+	assert.EqualValues(t, 3, n)
+}
+
+func TestBillingLateTaskEventMatchingAmountAndUser(t *testing.T) {
+	db := newLogStatsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&TaskBillingLogOutbox{}, &BillingStatement{}, &BillingStatementLine{}))
+	at := time.Date(2025, 11, 30, 23, 59, 59, 0, time.FixedZone("CST", 8*3600)).Unix()
+	head := BillingStatement{UserId: 11, Period: "2025-11", Status: BillingStatusPaid}
+	require.NoError(t, db.Create(&head).Error)
+	entry := Log{UserId: 11, RequestId: "late", CreatedAt: at, Type: LogTypeConsume, Quota: 12}
+	require.NoError(t, saveTaskLogIntent(db, 10, "task_initial:10", taskBillingPayload{Delta: entry, InitialRequestID: "late"}))
+	require.ErrorContains(t, FlushTaskBillingLogs(t.Context(), 10), "late billing event for issued statement")
+	var row TaskBillingLogOutbox
+	require.NoError(t, db.First(&row).Error)
+	require.Zero(t, row.DeliveredAt)
+	require.Contains(t, row.LastError, "late billing event")
+	var n int64
+	require.NoError(t, db.Model(&Log{}).Count(&n).Error)
+	assert.Zero(t, n)
+	require.NoError(t, db.Create(&BillingStatementLine{StatementId: head.Id, UserId: 11, Quota: 12, CreatedAt: at, RequestId: "late", Type: LogTypeConsume}).Error)
+	require.NoError(t, db.Model(&row).Update("next_retry_at", 0).Error)
+	require.ErrorContains(t, FlushTaskBillingLogs(t.Context(), 10), "no unique identical source event")
+	require.NoError(t, db.Create(&entry).Error)
+	require.NoError(t, db.Model(&row).Update("next_retry_at", 0).Error)
+	require.NoError(t, FlushTaskBillingLogs(t.Context(), 10))
+	require.NoError(t, db.First(&row, row.Id).Error)
+	assert.Positive(t, row.DeliveredAt)
+	require.NoError(t, db.Model(&Log{}).Count(&n).Error)
+	assert.EqualValues(t, 1, n)
+}
+
+func TestBillingLateTaskEventRejectsMismatch(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		kind, user int
+		quota      int64
+		task       string
+		lines      int
+	}{
+		{"wrong amount", LogTypeConsume, 11, 0, "one", 1},
+		{"wrong user", LogTypeConsume, 12, 12, "one", 1},
+		{"wrong task", LogTypeConsume, 11, 12, "two", 1},
+		{"ambiguous", LogTypeConsume, 11, 12, "one", 2},
+		{"unsigned refund", LogTypeRefund, 11, 12, "one", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newLogStatsTestDB(t)
+			require.NoError(t, db.AutoMigrate(&TaskBillingLogOutbox{}, &BillingStatement{}, &BillingStatementLine{}))
+			at := time.Date(2025, 11, 15, 0, 0, 0, 0, time.UTC).Unix()
+			head := BillingStatement{UserId: 11, Period: "2025-11", Status: BillingStatusPaid}
+			require.NoError(t, db.Create(&head).Error)
+			entry := Log{UserId: 11, RequestId: "late", CreatedAt: at, Type: tc.kind, Quota: 12, Other: `{"task_id":"one"}`}
+			require.NoError(t, saveTaskLogIntent(db, 10, "task_initial:10", taskBillingPayload{Delta: entry, InitialRequestID: "late"}))
+			for range tc.lines {
+				require.NoError(t, db.Create(&BillingStatementLine{StatementId: head.Id, UserId: tc.user, CreatedAt: at, RequestId: "late", Type: tc.kind, Quota: tc.quota, TaskId: tc.task}).Error)
+			}
+			require.ErrorContains(t, FlushTaskBillingLogs(t.Context(), 10), "no unique matching line")
+			var row TaskBillingLogOutbox
+			require.NoError(t, db.First(&row).Error)
+			require.Zero(t, row.DeliveredAt)
+			require.Contains(t, row.LastError, "late billing event")
+			var n int64
+			require.NoError(t, db.Model(&Log{}).Count(&n).Error)
+			assert.Zero(t, n)
+			if tc.kind == LogTypeRefund {
+				require.NoError(t, db.Model(&BillingStatementLine{}).Where("statement_id = ?", head.Id).Update("quota", -12).Error)
+				require.NoError(t, db.Create(&entry).Error)
+				require.NoError(t, db.Model(&row).Update("next_retry_at", 0).Error)
+				require.NoError(t, FlushTaskBillingLogs(t.Context(), 1))
+				require.NoError(t, db.First(&row, row.Id).Error)
+				require.Positive(t, row.DeliveredAt)
+			}
+		})
+	}
+}
+
+func TestBillingLateSystemFallback(t *testing.T) {
+	for _, disabled := range []bool{true, false} {
+		t.Run(fmt.Sprint("consume_disabled=", disabled), func(t *testing.T) {
+			db := newLogStatsTestDB(t)
+			require.NoError(t, db.AutoMigrate(&TaskBillingLogOutbox{}, &BillingStatement{}, &BillingStatementLine{}))
+			head := BillingStatement{Period: "2025-11", UserId: 11, Status: BillingStatusIssued}
+			require.NoError(t, db.Create(&head).Error)
+			at := time.Date(2025, 11, 15, 0, 0, 0, 0, time.UTC).Unix()
+			const key = "task_delta:10:1"
+			p := taskBillingPayload{ConsumeDisabled: disabled, Delta: Log{RequestId: key}, Fallback: &Log{Type: LogTypeSystem, RequestId: key + ":fallback", UserId: 11, CreatedAt: at, Other: `{"usage_fallback":"tokens_missing"}`}}
+			want := 1
+			if !disabled {
+				p.Delta = Log{UserId: 11, RequestId: key, CreatedAt: at, Type: LogTypeConsume, Quota: 12}
+				require.NoError(t, db.Create(&BillingStatementLine{StatementId: head.Id, UserId: 11, CreatedAt: at, RequestId: key, Type: LogTypeConsume, Quota: 12}).Error)
+				require.NoError(t, db.Create(&p.Delta).Error)
+				want++
+			}
+			require.NoError(t, saveTaskLogIntent(db, 10, key, p))
+			for range 2 {
+				require.NoError(t, db.Model(&TaskBillingLogOutbox{}).Where("event_key = ?", key).Update("delivered_at", 0).Error)
+				require.NoError(t, FlushTaskBillingLogs(t.Context(), 1))
+				var row TaskBillingLogOutbox
+				require.NoError(t, db.First(&row).Error)
+				require.Positive(t, row.DeliveredAt)
+			}
+			var logs []Log
+			require.NoError(t, db.Order("id desc").Find(&logs).Error)
+			require.Len(t, logs, want)
+			assert.Equal(t, LogTypeSystem, logs[0].Type)
+			assert.Contains(t, logs[0].Other, "usage_fallback")
+		})
+	}
+}
+
+type pauseBillingMetadata struct {
+	once          sync.Once
+	ready, resume chan struct{}
+}
+
+func (p *pauseBillingMetadata) MarshalJSON() ([]byte, error) {
+	p.once.Do(func() { close(p.ready); <-p.resume })
+	return []byte("1"), nil
+}
+
+func TestBillingProducerDuringConstruction(t *testing.T) {
+	for _, kind := range []string{"task", "ordinary", "refund"} {
+		t.Run(kind, func(t *testing.T) {
+			db := newLogStatsTestDB(t)
+			require.NoError(t, db.AutoMigrate(&Task{}, &Channel{}, &TaskBillingLogOutbox{}))
+			at := time.Date(2025, 11, 30, 23, 59, 59, 0, time.FixedZone("CST", 8*3600)).Unix()
+			taskLogProducers.Lock()
+			previous := taskLogProducers.now
+			taskLogProducers.now = func() int64 { return at }
+			taskLogProducers.Unlock()
+			defer func() { taskLogProducers.Lock(); taskLogProducers.now = previous; taskLogProducers.Unlock() }()
+			old, export := common.LogConsumeEnabled, common.DataExportEnabled
+			common.LogConsumeEnabled, common.DataExportEnabled = true, false
+			defer func() { common.LogConsumeEnabled, common.DataExportEnabled = old, export }()
+			pause := &pauseBillingMetadata{ready: make(chan struct{}), resume: make(chan struct{})}
+			other := NewLogOther()
+			other.SetPublic("pause", pause)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/test", nil)
+			c.Set(common.RequestIdKey, "late")
+			done := make(chan context.Context, 1)
+			go func() {
+				params := RecordConsumeLogParams{Other: other, Quota: 12}
+				switch kind {
+				case "task":
+					done <- WithTaskConsumption(c, 11, params)
+					return
+				case "ordinary":
+					RecordConsumeLog(c, 11, params)
+				case "refund":
+					RecordTaskBillingLog(RecordTaskBillingLogParams{UserId: 11, LogType: LogTypeRefund, Quota: 12, Other: other})
+				}
+				done <- nil
+			}()
+			select {
+			case <-pause.ready:
+			case <-time.After(3 * time.Second):
+				close(pause.resume)
+				t.Fatal("log construction did not pause")
+			}
+			assert.EqualValues(t, 1, CountInFlightTaskBillingLogs(at, at+1))
+			assert.ErrorIs(t, WaitTaskBillingLogProducersIdle(t.Context(), at, at+1, time.Millisecond), context.DeadlineExceeded)
+			close(pause.resume)
+			ctx := <-done
+			if kind == "task" {
+				require.EqualValues(t, 1, CountInFlightTaskBillingLogs(at, at+1))
+				task := Task{UserId: 11, TaskID: "month-end", Quota: 12}
+				require.NoError(t, task.InsertWithContext(ctx))
+				n, err := CountPendingTaskBillingLogs(t.Context(), at, at+1)
+				require.NoError(t, err)
+				assert.EqualValues(t, 1, n)
+			} else {
+				var log Log
+				require.NoError(t, db.First(&log).Error)
+				assert.Equal(t, at, log.CreatedAt)
+			}
+			require.NoError(t, WaitTaskBillingLogProducersIdle(t.Context(), at, at+1, time.Second))
+		})
+	}
+}
+
+func TestBillingLateEventFrozenFields(t *testing.T) {
+	db := newLogStatsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&TaskBillingLogOutbox{}, &BillingStatement{}, &BillingStatementLine{}))
+	at := time.Date(2025, 11, 15, 0, 0, 0, 0, time.UTC).Unix()
+	head := BillingStatement{UserId: 11, Period: "2025-11", Status: BillingStatusPaid}
+	require.NoError(t, db.Create(&head).Error)
+	entry := Log{UserId: 11, RequestId: "late", CreatedAt: at, Type: LogTypeConsume, Quota: 12, ModelName: "a", TokenName: "t", PromptTokens: 5, CompletionTokens: 3, Group: "vip", UseTimeMs: 42, Other: `{"task_id":"job","cache_tokens":2,"cache_write_tokens":1,"request_path":"/v1/test"}`}
+	line := BillingStatementLine{StatementId: head.Id, UserId: 11, CreatedAt: at, RequestId: "late", Type: LogTypeConsume, Quota: 12, TaskId: "job", ModelName: "a", TokenName: "t", InputTokens: 5, OutputTokens: 3, UseGroup: "vip", UseTimeMs: 42, CacheReadTokens: 2, CacheWriteTokens: 1, Endpoint: "/v1/test"}
+	require.NoError(t, db.Create(&line).Error)
+	for _, change := range []func(*Log){
+		func(l *Log) { l.ModelName = "b" }, func(l *Log) { l.TokenName = "" }, func(l *Log) { l.PromptTokens++ }, func(l *Log) { l.CompletionTokens++ }, func(l *Log) { l.Group = "" }, func(l *Log) { l.UseTimeMs++ }, func(l *Log) { l.Other = `{"task_id":"job"}` },
+	} {
+		altered := entry
+		change(&altered)
+		_, err := checkLateBillingEvent(t.Context(), &altered)
+		require.ErrorContains(t, err, "metadata mismatch")
+	}
+	require.NoError(t, db.Create(&entry).Error)
+	for _, change := range []func(*Log){
+		func(l *Log) { l.ChannelId++ }, func(l *Log) { l.TokenId++ }, func(l *Log) { l.Content += "changed" },
+		func(l *Log) { l.UpstreamRequestId += "changed" }, func(l *Log) { l.Other += " " },
+	} {
+		altered := entry
+		change(&altered)
+		_, err := checkLateBillingEvent(t.Context(), &altered)
+		require.ErrorContains(t, err, "no unique identical source event")
+	}
+	billed, err := checkLateBillingEvent(t.Context(), &entry)
+	require.NoError(t, err)
+	require.True(t, billed)
+}
+
+func TestBillingProducerCancellationHandoff(t *testing.T) {
+	for _, mode := range []string{"abandoned", "cancel-first", "transaction-first"} {
+		t.Run(mode, func(t *testing.T) {
+			db := newLogStatsTestDB(t)
+			require.NoError(t, db.AutoMigrate(&Task{}, &Channel{}, &TaskBillingLogOutbox{}))
+			old := common.LogConsumeEnabled
+			common.LogConsumeEnabled = true
+			t.Cleanup(func() { common.LogConsumeEnabled = old })
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequestWithContext(ctx, "POST", "/v1/test", nil)
+			submission := WithTaskConsumption(c, 11, RecordConsumeLogParams{Other: NewLogOther(), Quota: 12})
+			at := submission.Value(taskSubmissionKey{}).(taskSubmission).entry.CreatedAt
+			require.EqualValues(t, 1, CountInFlightTaskBillingLogs(at, at+1))
+			task := Task{UserId: 11, TaskID: "cancel", Quota: 12}
+			if mode == "transaction-first" {
+				started, resume := make(chan struct{}), make(chan struct{})
+				require.NoError(t, db.Callback().Create().Before("gorm:create").Register("pause_handoff", func(tx *gorm.DB) {
+					if tx.Statement.Table == "tasks" {
+						close(started)
+						<-resume
+					}
+				}))
+				result := make(chan error, 1)
+				go func() { result <- task.InsertWithContext(submission) }()
+				select {
+				case <-started:
+				case err := <-result:
+					t.Fatalf("transaction did not acquire producer: %v", err)
+				}
+				cancel()
+				assert.ErrorIs(t, WaitTaskBillingLogProducersIdle(t.Context(), at, at+1, time.Millisecond), context.DeadlineExceeded)
+				close(resume)
+				require.Error(t, <-result)
+			} else {
+				cancel()
+				require.NoError(t, WaitTaskBillingLogProducersIdle(t.Context(), at, at+1, time.Second))
+				if mode == "cancel-first" {
+					require.ErrorIs(t, task.InsertWithContext(submission), context.Canceled)
+				}
+			}
+			require.NoError(t, WaitTaskBillingLogProducersIdle(t.Context(), at, at+1, time.Second))
+			assert.Zero(t, CountInFlightTaskBillingLogs(at, at+1))
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
@@ -123,6 +124,7 @@ func TestLogWriterPartialSpoolWriteThenTrim(t *testing.T) {
 	require.True(t, w.spoolDirty)
 	require.Equal(t, want, w.pending)
 	w.spool.file = original
+	w.retryAt = time.Time{}
 	w.flush(false)
 	require.False(t, w.spoolDirty)
 	require.Empty(t, w.pending)
@@ -137,4 +139,79 @@ func TestLogWriterPartialSpoolWriteThenTrim(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, len(want), count)
 	require.Equal(t, [][]*Log{want}, inserted.rows)
+}
+
+func TestLogSpoolClockRollback(t *testing.T) {
+	previous := logSpoolNow
+	t.Cleanup(func() { logSpoolNow = previous })
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	logSpoolNow = func() time.Time { return now }
+	dir := t.TempDir()
+	s, err := newLogSpool(dir, 1)
+	require.NoError(t, err)
+	a, offset, err := s.Append([]byte("a\n"))
+	require.NoError(t, err)
+	require.NoError(t, s.Confirm(a, offset))
+	now = now.Add(-24 * time.Hour)
+	b, end, err := s.Append([]byte("b\n"))
+	require.NoError(t, err)
+	require.Greater(t, b, a)
+	require.NoError(t, s.Close())
+	s, err = newLogSpool(dir, 1)
+	require.NoError(t, err)
+	defer s.Close()
+	c, last, err := s.Append([]byte("c\n"))
+	require.NoError(t, err)
+	require.Greater(t, c, b)
+	var seen []string
+	_, _, err = s.ForEachPending(func(line []byte) error { seen = append(seen, string(line)); return nil })
+	require.NoError(t, err)
+	require.Equal(t, []string{"b", "c"}, seen)
+	require.NoError(t, s.Confirm(b, end))
+	require.NoError(t, s.Confirm(b, end))
+	require.Error(t, s.Confirm(a, offset))
+	require.Error(t, s.Confirm(b, end-1))
+	require.Equal(t, logSpoolMarker{File: b, Offset: end}, s.marker)
+	require.FileExists(t, filepath.Join(dir, c))
+	require.NoError(t, s.Confirm(c, last))
+	files, err := s.listFilesLocked()
+	require.NoError(t, err)
+	assert.Equal(t, []string{c}, files)
+}
+
+func TestLogSpoolLegacyFilenameRotation(t *testing.T) {
+	dir := t.TempDir()
+	previous := "logspool-z.jsonl"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, previous), []byte("old\n"), 0600))
+	s, err := newLogSpool(dir, 1)
+	require.NoError(t, err)
+	require.NoError(t, s.Confirm(previous, 4))
+	var width int
+	var names []string
+	for i := range 20 {
+		if i == 10 {
+			require.NoError(t, s.Close())
+			s, err = newLogSpool(dir, 1)
+			require.NoError(t, err)
+		}
+		next, _, err := s.Append([]byte("x\n"))
+		require.NoError(t, err)
+		if i == 0 {
+			width = len(next)
+		}
+		require.Len(t, next, width)
+		require.Greater(t, next, previous)
+		previous = next
+		names = append(names, next)
+	}
+	require.NoError(t, s.Confirm(names[8], 2))
+	files, err := s.listFilesLocked()
+	require.NoError(t, err)
+	assert.Equal(t, names[8:], files)
+	n := 0
+	last, end, err := s.ForEachPending(func(line []byte) error { assert.Equal(t, "x", string(line)); n++; return nil })
+	require.NoError(t, err)
+	require.Equal(t, 11, n)
+	require.NoError(t, s.Confirm(last, end))
+	require.NoError(t, s.Close())
 }

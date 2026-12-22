@@ -3,9 +3,11 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -19,6 +21,7 @@ import (
 
 // 账单状态。issued 之后金额冻结；void 表示作废重开，不原地改数。
 const (
+	BillingStatusBuilding = "building"
 	// BillingStatusDraft 只出现在实时视图里，不落库：当月账单没有快照可言，
 	// 落一份会立刻过期的明细既贵又没有凭证价值。
 	BillingStatusDraft  = "draft"
@@ -58,6 +61,79 @@ type BillingStatement struct {
 }
 
 func (BillingStatement) TableName() string { return "billing_statements" }
+
+func (s *BillingStatement) IsIssued() bool {
+	return s != nil && (s.Status == BillingStatusIssued || s.Status == BillingStatusPaid)
+}
+
+// 恢复时复用唯一账单头，清理和重置在同一短事务中完成。
+func (s *BillingStatement) BeginBuild(ctx context.Context) error {
+	db := DB.WithContext(ctx)
+	if s.Id == 0 {
+		return db.Create(s).Error
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var current BillingStatement
+		if err := lockForUpdate(tx).Where("id = ? AND status = ?", s.Id, BillingStatusBuilding).First(&current).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("statement_id = ?", s.Id).Delete(&BillingStatementLine{}).Error; err != nil {
+			return err
+		}
+		return tx.Model(s).Where("status = ?", BillingStatusBuilding).Select("*").Omit("id").Updates(s).Error
+	})
+}
+
+func (s *BillingStatement) DiscardBuild(ctx context.Context) error {
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 提交结果未知时，已发布的头和明细都不能再删。
+		result := tx.Where("id = ? AND status = ?", s.Id, BillingStatusBuilding).Delete(&BillingStatement{})
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		return tx.Where("statement_id = ?", s.Id).Delete(&BillingStatementLine{}).Error
+	})
+}
+
+var ErrNoBillableUsage = common.NewMessage("No billable usage in this period.")
+
+func (s *BillingStatement) Publish(ctx context.Context, processed int64) error {
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count, quota, billable int64
+		if err := tx.Model(&BillingStatementLine{}).Where("statement_id = ?", s.Id).
+			Select("COUNT(*), COALESCE(SUM(quota), 0), COUNT(CASE WHEN type IN ? THEN 1 END)", []int{LogTypeConsume, LogTypeRefund}).
+			Row().Scan(&count, &quota, &billable); err != nil {
+			return err
+		}
+		if count != processed {
+			return fmt.Errorf("billing statement %d has %d lines, expected %d", s.Id, count, processed)
+		}
+		if quota != s.TotalQuota {
+			return fmt.Errorf("billing statement %d quota mismatch: %d, expected %d", s.Id, quota, s.TotalQuota)
+		}
+		if billable == 0 {
+			return ErrNoBillableUsage
+		}
+		if billable != int64(s.Requests)-int64(s.Errors)+int64(s.Refunds) {
+			return fmt.Errorf("billing statement %d billable line count mismatch", s.Id)
+		}
+		result := tx.Model(&BillingStatement{}).Where("id = ? AND status = ?", s.Id, BillingStatusBuilding).Updates(map[string]any{
+			"status": BillingStatusIssued, "requests": s.Requests, "errors": s.Errors, "refunds": s.Refunds,
+			"total_quota": s.TotalQuota, "total_amount": s.TotalAmount, "updated_at": s.UpdatedAt,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("billing statement %d is no longer building", s.Id)
+		}
+		return nil
+	})
+	if err == nil {
+		s.Status = BillingStatusIssued
+	}
+	return err
+}
 
 // BillingStatementLine 是一条逐请求明细，金额在出账时写定。
 type BillingStatementLine struct {
@@ -134,7 +210,7 @@ func ListBillingStatements(userId int, limit int) ([]*BillingStatement, error) {
 		limit = 24
 	}
 	rows := make([]*BillingStatement, 0, limit)
-	err := DB.Where("user_id = ?", userId).Order("period DESC").Limit(limit).Find(&rows).Error
+	err := DB.Where("user_id = ? AND status <> ?", userId, BillingStatusBuilding).Order("period DESC").Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
@@ -154,10 +230,14 @@ func ListBillingStatementExports(statementId int) ([]*BillingStatementExport, er
 
 // InsertBillingStatementLines 批量写入明细。单批超过 500 行时由调用方切分。
 func InsertBillingStatementLines(lines []*BillingStatementLine) error {
+	return InsertBillingStatementLinesContext(context.Background(), lines)
+}
+
+func InsertBillingStatementLinesContext(ctx context.Context, lines []*BillingStatementLine) error {
 	if len(lines) == 0 {
 		return nil
 	}
-	return DB.CreateInBatches(lines, 500).Error
+	return DB.WithContext(ctx).CreateInBatches(lines, 500).Error
 }
 
 // CountBillingStatementLines 返回明细行数。
@@ -235,7 +315,7 @@ func ListBillingStatementLinesAfter(statementId int, filter BillingLineFilter, c
 // 按金额倒序：运营先看谁贡献最多。
 func ListBillingStatementsByPeriod(period string) ([]*BillingStatement, error) {
 	rows := make([]*BillingStatement, 0, 32)
-	err := DB.Where("period = ? AND status <> ?", period, BillingStatusVoid).
+	err := DB.Where("period = ? AND status IN ?", period, []string{BillingStatusIssued, BillingStatusPaid}).
 		Order("total_quota DESC, user_id ASC").
 		Find(&rows).Error
 	return rows, err
@@ -386,7 +466,7 @@ func MigrateBillingStatementEndpointWidth() error {
 // 内存吃紧时会被直接拒绝，把一次瞬时故障变成一个「查无此人」的结论。
 func BillingStatementExistsForUser(ctx context.Context, userId int, start, end int64) (bool, error) {
 	var count int64
-	if err := DB.Model(&BillingStatement{}).Where("user_id = ?", userId).Count(&count).Error; err != nil {
+	if err := DB.Model(&BillingStatement{}).Where("user_id = ? AND status IN ?", userId, []string{BillingStatusIssued, BillingStatusPaid}).Count(&count).Error; err != nil {
 		return false, err
 	}
 	if count > 0 {
@@ -394,6 +474,10 @@ func BillingStatementExistsForUser(ctx context.Context, userId int, start, end i
 	}
 	if start >= end {
 		return false, nil
+	}
+	retired, err := BillingStatementRetired(ctx, time.Unix(start, 0).In(time.FixedZone("CST", 8*3600)).Format("2006-01"), userId)
+	if err != nil || retired {
+		return retired, err
 	}
 	return BillingUserHasUsage(ctx, userId, start, end)
 }
@@ -436,6 +520,59 @@ func StreamBillingStatementLines(ctx context.Context, statementId int, batch int
 // UpsertBillingStatementExport 登记归档文件。重跑出账会覆盖同名文件，
 // 因此这里也是覆盖而不是报唯一键冲突。
 func UpsertBillingStatementExport(row *BillingStatementExport) error {
+	return upsertBillingStatementExport(DB, row)
+}
+
+var ErrBillingExportCommitUnknown = errors.New("billing export commit result unknown")
+
+func RegisterIssuedBillingExport(ctx context.Context, head *BillingStatement, row *BillingStatementExport) error {
+	written := false
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current BillingStatement
+		if err := lockForUpdate(tx).Where("id = ? AND period = ? AND user_id = ?", head.Id, head.Period, head.UserId).Take(&current).Error; err != nil {
+			return err
+		}
+		if !current.IsIssued() || current.Id != row.StatementId || current.Requests != head.Requests || current.Errors != head.Errors || current.Refunds != head.Refunds || current.TotalQuota != head.TotalQuota || current.TotalAmount != head.TotalAmount || current.IssuedAt != head.IssuedAt || row.Rows != int64(current.Requests-current.Errors)+int64(current.Refunds) {
+			return errors.New("billing statement changed during export")
+		}
+		if err := upsertBillingStatementExport(tx, row); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	})
+	if err != nil && written {
+		return errors.Join(ErrBillingExportCommitUnknown, err)
+	}
+	return err
+}
+
+// 与登记共用账单行锁，等待前一次提交有确定结果后才判断对象归属。
+func ConfirmBillingExportObject(ctx context.Context, id int, projection, key string) (bool, error) {
+	var registered bool
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+			// SQLite 没有 FOR UPDATE，先取得写事务。
+			if err := tx.Model(&BillingStatement{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")).Error; err != nil {
+				return err
+			}
+		}
+		var head BillingStatement
+		if err := lockForUpdate(tx).Select("id").Take(&head, id).Error; err != nil {
+			return err
+		}
+		var row BillingStatementExport
+		result := lockForUpdate(tx).Where("statement_id = ? AND projection = ?", id, projection).Limit(1).Find(&row)
+		if result.Error != nil {
+			return result.Error
+		}
+		registered = row.ObjectKey == key
+		return nil
+	})
+	return registered, err
+}
+
+func upsertBillingStatementExport(db *gorm.DB, row *BillingStatementExport) error {
 	values := map[string]any{
 		"object_key": row.ObjectKey,
 		"bytes":      row.Bytes,
@@ -443,7 +580,7 @@ func UpsertBillingStatementExport(row *BillingStatementExport) error {
 		"sha256":     row.Sha256,
 		"created_at": row.CreatedAt,
 	}
-	result := DB.Model(&BillingStatementExport{}).
+	result := db.Model(&BillingStatementExport{}).
 		Where("statement_id = ? AND projection = ?", row.StatementId, row.Projection).
 		Updates(values)
 	if result.Error != nil {
@@ -452,13 +589,15 @@ func UpsertBillingStatementExport(row *BillingStatementExport) error {
 	if result.RowsAffected > 0 {
 		return nil
 	}
-	return DB.Create(row).Error
+	return db.Create(row).Error
 }
 
 // ListBillingCandidateUsers 返回账期内产生过消费或退款的用户，供出账任务遍历。
 // 只有错误行的用户不出账：没有金额的账单没有对账价值。
 func ListBillingCandidateUsers(ctx context.Context, start, end int64) ([]int, error) {
 	rows := make([]int, 0, 64)
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	err := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("created_at >= ? AND created_at < ? AND type IN ?", start, end, []int{LogTypeConsume, LogTypeRefund}).
 		Distinct().

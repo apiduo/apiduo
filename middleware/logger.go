@@ -19,6 +19,9 @@ func RouteTag(tag string) gin.HandlerFunc {
 }
 
 func SetUpLogger(server *gin.Engine) {
+	// APIDUO:single-line-log:BEGIN
+	logField := strings.NewReplacer("\r", "\\r", "\n", "\\n").Replace
+	// APIDUO:single-line-log:END
 	server.Use(redactTaskArtifactAccessQuery())
 	server.Use(gin.LoggerWithConfig(gin.LoggerConfig{
 		Output: common.LogWriter,
@@ -45,6 +48,10 @@ func SetUpLogger(server *gin.Engine) {
 				// with ?key=.
 				path = param.Request.URL.Path
 			}
+			// APIDUO:single-line-log:BEGIN
+			tag, requestID, path = logField(tag), logField(requestID), logField(path)
+			param.ClientIP, param.Method = logField(param.ClientIP), logField(param.Method)
+			// APIDUO:single-line-log:END
 			return fmt.Sprintf("[GIN] %s | %s | %s | %3d | %13v | %15s | %7s %s\n",
 				param.TimeStamp.Format("2006/01/02 - 15:04:05"),
 				tag,

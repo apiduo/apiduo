@@ -14,6 +14,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// APIDUO:maintenance-stop:BEGIN
+	"sync"
+	// APIDUO:maintenance-stop:END
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -189,8 +192,12 @@ func main() {
 	// 回收进程崩溃/重启遗留的 reserved Coding Plan reservation，走退款路径冲回月额度并释放窗口/并发。
 	service.StartCodingPlanReservationReaperTask()
 	service.StartCodingPlanGateMaintenanceTask()
-	defer service.StopCodingPlanMaintenance()
+	stopMaintenance := sync.OnceFunc(service.StopCodingPlanMaintenance)
+	defer stopMaintenance()
 	model.StartAuditOutbox()
+	// APIDUO:audit-outbox:BEGIN
+	defer model.StopAuditOutbox()
+	// APIDUO:audit-outbox:END
 	/* APIDUO:coding-plan-reaper:END */
 
 	/* APIDUO:growth:BEGIN */
@@ -299,12 +306,26 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
+		// APIDUO:forced-shutdown:BEGIN
+		model.RecordForcedLogShutdown()
+		// APIDUO:forced-shutdown:END
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
 	}
 	// APIDUO:log-writer:BEGIN
-	// Runs after the server stopped serving so no new rows arrive while the
-	// writer drains its queue.
+	// After HTTP and WS drain, the writer waits for producers before starting its own delivery budget.
+	wsCtx, wsCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	service.ShutdownWebSockets(wsCtx)
+	wsCancel()
+	stopMaintenance()
 	model.ShutdownLogWriter()
+	if _, _, busy, _, gap := model.LogWriterBacklog(); busy || gap {
+		common.SysError(common.LogText("Log writer shutdown incomplete, verify durable gaps and replay before billing"))
+	}
+	quotaCtx, quotaCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if err := model.ShutdownTokenQuotaBatches(quotaCtx); err != nil {
+		common.SysError(common.LogText("token quota shutdown flush failed: %s", err.Error()))
+	}
+	quotaCancel()
 	// APIDUO:log-writer:END
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
@@ -437,7 +458,7 @@ func InitResources() error {
 	// A log writer that cannot start must not keep the gateway down; the
 	// synchronous insert path stays in charge when it is inactive.
 	if err := model.StartLogWriter(); err != nil {
-		common.SysError(common.LogText("log writer disabled: %s", err.Error()))
+		common.SysError(common.LogText("Log writer startup failed, billing and log cleanup blocked: %s", err.Error()))
 	}
 	// APIDUO:log-writer:END
 

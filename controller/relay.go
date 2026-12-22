@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	// APIDUO:ws-lifecycle:BEGIN
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
+	// APIDUO:ws-lifecycle:END
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
@@ -99,6 +101,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		defer ws.Close()
+		// APIDUO:ws-lifecycle:BEGIN
+		finishSocket := service.TrackWebSocket(c, ws, wsmanager.KindRealtime)
+		if finishSocket == nil {
+			return
+		}
+		defer finishSocket()
+		// APIDUO:ws-lifecycle:END
 	}
 
 	var relayInfo *relaycommon.RelayInfo
@@ -123,9 +132,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	defer func() {
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
-			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			upstreamURLs := common.UpstreamAddresses(c)
+			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.MaskSensitiveError(upstreamURLs...))))
+			// APIDUO:settlement-proof:BEGIN
+			if errors.Is(newAPIError, service.ErrSettlementPending) && helper.MarkBillingPending(c) {
+				return
+			}
+			// APIDUO:settlement-proof:END
+			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			// The catalog message carries its own request id, so order is free.
 			// Gemini image channels opt in unconditionally: their errors are
 			// rendered as the Gemini envelope, whose message must not carry the
@@ -324,6 +338,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 
+		// APIDUO:settlement-proof:BEGIN
+		if errors.Is(newAPIError, service.ErrSettlementPending) {
+			return
+		}
+		// APIDUO:settlement-proof:END
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
@@ -497,10 +516,19 @@ func RelayMidjourney(c *gin.Context) {
 		}
 	}
 	//err = relayMidjourneySubmit(c, relayMode)
-	log.Println(mjErr)
 	if mjErr != nil {
+		// APIDUO:single-line-log:BEGIN
+		logger.LogError(c, fmt.Sprint(mjErr))
+		// APIDUO:single-line-log:END
 		policy.Successful = false
 		statusCode := http.StatusBadRequest
+		// APIDUO:billing-recovery:BEGIN
+		if mjErr.Description == "task_billing_pending" && c.Writer.Header().Get("X-Billing-Status") == "pending" {
+			reportErr = types.NewErrorWithStatusCode(service.ErrSettlementPending, types.ErrorCodeUpdateDataError, http.StatusAccepted, types.ErrOptionWithSkipRetry())
+			c.JSON(http.StatusAccepted, mjErr)
+			return
+		}
+		// APIDUO:billing-recovery:END
 		if mjErr.Code == 30 {
 			mjErr.Result = i18n.T(c, i18n.MsgRelayGroupSaturated)
 			statusCode = http.StatusTooManyRequests
@@ -675,6 +703,11 @@ func taskReportError(taskErr *taskdto.TaskError) *types.NewAPIError {
 	if err == nil {
 		err = errors.New(taskErr.Message)
 	}
+	// APIDUO:billing-recovery:BEGIN
+	if taskErr.NoRetry || errors.Is(err, model.ErrQuotaCommitUnknown) {
+		return types.NewErrorWithStatusCode(err, types.ErrorCode(taskErr.Code), taskErr.StatusCode, types.ErrOptionWithSkipRetry())
+	}
+	// APIDUO:billing-recovery:END
 	return types.NewErrorWithStatusCode(err, types.ErrorCode(taskErr.Code), taskErr.StatusCode)
 }
 
@@ -879,6 +912,12 @@ func executeTaskSubmissionWith(
 		stage = "reserve"
 		diagnostics.reserve("reserve_start", result.Quota)
 		if reserveErr := relayInfo.Billing.Reserve(result.Quota); reserveErr != nil {
+			// APIDUO:task-reserve:BEGIN
+			if errors.Is(reserveErr, model.ErrQuotaCommitUnknown) && !model.IsPriorQuotaGap(reserveErr) {
+				durable = true
+				return nil, service.TaskErrorWrapperLocal(service.ErrSettlementPending, "task_billing_pending", http.StatusServiceUnavailable)
+			}
+			// APIDUO:task-reserve:END
 			common.SysError(common.LogText("reserve adjusted task billing error: %s", reserveErr.Error()))
 			// 可告警的风险标记：上游已受理（result 已返回）后追加预扣失败，非流式路径会退款，存在「上游已执行未计费」窗口。
 			common.SysError(common.LogText("task_submission_orphan_risk stage=reserve_adjust request_id=%s task_id=%s platform=%s quota=%d streaming=%t error=%s", relayInfo.RequestId, relayInfo.PublicTaskID, result.Platform, result.Quota, c.Writer.Written(), reserveErr.Error()))
@@ -963,6 +1002,11 @@ func executeTaskSubmissionWith(
 	task.PrivateData.BillingSource = relayInfo.BillingSource
 	task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 	task.PrivateData.TokenId = relayInfo.TokenId
+	// APIDUO:billing-close:BEGIN
+	if relayInfo.TokenId > 0 {
+		task.PrivateData.BillingTokenRef = model.AccessTokenFingerprint(relayInfo.TokenKey)
+	}
+	// APIDUO:billing-close:END
 	task.PrivateData.NodeName = common.NodeName
 	task.PrivateData.BillingContext = &model.TaskBillingContext{
 		ModelPrice:        relayInfo.PriceData.ModelPrice,
@@ -1029,8 +1073,43 @@ func executeTaskSubmissionWith(
 	diagnostics.insertStart(task)
 	// APIDUO:task-log:BEGIN
 	submissionCtx := service.TaskSubmissionContext(c, relayInfo, task)
+	submissionCtx, decision := model.TrackSubmissionDecision(submissionCtx, relayInfo.RequestId, c.Writer.Written())
+	defer decision.Close()
+	prepaid := relayInfo.FinalPreConsumedQuota
+	if relayInfo.Billing != nil {
+		prepaid = relayInfo.Billing.GetPreConsumedQuota()
+	}
+	tokenPrepaid := prepaid
+	if session, ok := relayInfo.Billing.(*service.BillingSession); ok {
+		prepaid, tokenPrepaid = session.SubmissionReservation()
+	}
+	if relayInfo.TokenId <= 0 || relayInfo.IsPlayground {
+		tokenPrepaid = 0
+	}
+	decision.SetReservation(prepaid, tokenPrepaid)
 	insertErr := task.InsertWithContext(submissionCtx, insertOmits...)
-	if insertErr != nil && !task.SubmissionCommitted() {
+	if insertErr != nil {
+		durable = true
+	}
+	state := decision.Resolve(task, insertErr)
+	if state == model.TaskCommitPending || state == model.TaskCommitConflict {
+		return nil, service.TaskErrorWrapperLocal(errors.New("task submission requires reconciliation"), "task_commit_pending", http.StatusServiceUnavailable)
+	}
+	if state == model.TaskRolledBack {
+		decision.Checkpoint("rolled_back")
+		durable = false
+		if decision.Pending() && !c.Writer.Written() {
+			durable = true
+			if session, ok := relayInfo.Billing.(*service.BillingSession); ok {
+				if err := session.RefundAndWait(c, decision); err == nil {
+					decision.Complete()
+				}
+			} else if relayInfo.Billing != nil {
+				relayInfo.Billing.Refund(c)
+			} else {
+				decision.Complete()
+			}
+		}
 		// APIDUO:task-log:END
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
 		// 可告警的风险标记：上游已受理但任务行落库失败；非流式路径退出时会退款。
@@ -1046,11 +1125,26 @@ func executeTaskSubmissionWith(
 				common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
 				return nil, taskErr
 			}
-			service.LogTaskConsumption(c, relayInfo, task)
+			// APIDUO:task-decision:BEGIN
+			if decision.Pending() {
+				decision.Checkpoint("stream_settled")
+				if logErr := model.RecordStreamedRollback(submissionCtx, task); logErr != nil {
+					common.SysError(common.LogText("Streamed task handoff failed (task=%s): %s", task.TaskID, logErr.Error()))
+					return nil, taskErr
+				}
+				decision.Checkpoint("stream_recorded")
+			} else {
+				service.LogTaskConsumption(c, relayInfo, task)
+			}
+			decision.Complete()
+			// APIDUO:task-decision:END
 		}
 		return nil, taskErr
 	}
 	durable = true
+	// APIDUO:task-decision:BEGIN
+	decision.Checkpoint("task_committed")
+	// APIDUO:task-decision:END
 	/* APIDUO:async:BEGIN */
 	// APIDUO:local-image-async:BEGIN
 	// A local task exists only on paper until a worker is told about it. The
@@ -1094,6 +1188,7 @@ func executeTaskSubmissionWith(
 	}
 	// APIDUO:task-log:BEGIN
 	task.DeliverSubmissionLog(submissionCtx)
+	decision.Complete()
 	// APIDUO:task-log:END
 	// APIDUO:task-usage-audit:BEGIN
 	// A result that settled at submit never reaches the poller, so the fallback
@@ -1252,6 +1347,11 @@ func taskSubmissionAPIError(taskErr *taskdto.TaskError) *types.NewAPIError {
 	if err == nil {
 		err = errors.New(taskErr.Message)
 	}
+	// APIDUO:billing-recovery:BEGIN
+	if taskErr.NoRetry || errors.Is(err, model.ErrQuotaCommitUnknown) {
+		return types.NewErrorWithStatusCode(err, types.ErrorCode(taskErr.Code), taskErr.StatusCode, types.ErrOptionWithSkipRetry())
+	}
+	// APIDUO:billing-recovery:END
 	return types.NewOpenAIError(err, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
 }
 
@@ -1263,6 +1363,10 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	switch {
 	case taskErr == nil:
 		stop.Reason = "request_completed"
+		// APIDUO:billing-recovery:BEGIN
+	case errors.Is(taskErr.Error, model.ErrQuotaCommitUnknown):
+		stop.Reason = "local_rejection"
+	// APIDUO:billing-recovery:END
 	case taskErr.NoRetry:
 		stop.Reason = "task_accepted"
 	case requestplugin.Stopped(taskErr):

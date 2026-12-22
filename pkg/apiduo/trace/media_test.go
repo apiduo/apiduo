@@ -9,12 +9,15 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func resetMediaState() {
@@ -67,7 +70,7 @@ func newMediaServer(t *testing.T) *mediaServer {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/public/media":
 			ms.creates.Add(1)
 			if ms.failCreate.Load() {
-				http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+				http.Error(w, "boom\r\n[SYS] continuation", http.StatusInternalServerError)
 				return
 			}
 			var body map[string]any
@@ -166,6 +169,13 @@ func TestMediaRewriteFallsBackOnFailure(t *testing.T) {
 	resetMediaState()
 	srv := newMediaServer(t)
 	srv.failCreate.Store(true)
+	var output bytes.Buffer
+	previous, last := log.Writer(), mediaLastWarn.Swap(0)
+	log.SetOutput(&output)
+	t.Cleanup(func() {
+		log.SetOutput(previous)
+		mediaLastWarn.Store(last)
+	})
 	raw := noisePNG(t, 90, 90)
 	b64 := base64.StdEncoding.EncodeToString(raw)
 
@@ -173,6 +183,8 @@ func TestMediaRewriteFallsBackOnFailure(t *testing.T) {
 	in := fmt.Sprintf(`{"b64_json":%q}`, b64)
 	out := up.rewrite(in, strings.Repeat("c", 32), "output")
 
+	require.Contains(t, output.String(), "boom\\r\\n[SYS] continuation")
+	require.Equal(t, 1, strings.Count(output.String(), "\n"))
 	if out != in {
 		t.Fatal("failed upload must leave the payload untouched")
 	}

@@ -1,6 +1,9 @@
 package relay
 
 import (
+	// APIDUO:settlement-proof:BEGIN
+	"errors"
+	// APIDUO:settlement-proof:END
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -61,6 +64,11 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 // RefundFailedRequestBilling applies the common final-failure policy after all
 // eligible attempts have ended. A settled BillingSession never refunds again.
 func RefundFailedRequestBilling(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) *types.NewAPIError {
+	// APIDUO:settlement-proof:BEGIN
+	if apiErr != nil && errors.Is(apiErr, service.ErrSettlementPending) {
+		return apiErr
+	}
+	// APIDUO:settlement-proof:END
 	if apiErr == nil {
 		// APIDUO:coding-plan-free:BEGIN
 		if info != nil && info.Billing != nil && info.PriceData.FreeModel && service.IsCodingPlanRequest(c) {

@@ -19,6 +19,11 @@ func TestTokenAutoGroupsRoundTripThroughRedisHashCache(t *testing.T) {
 		AutoGroups: `["vip","default"]`,
 	}
 
+	// APIDUO:token-publication:BEGIN
+	truncateTables(t)
+	require.NoError(t, DB.Create(&token).Error)
+	require.NoError(t, DB.First(&token, token.Id).Error)
+	// APIDUO:token-publication:END
 	require.NoError(t, cacheSetTokenForTest(token))
 	cached, err := cacheGetTokenByKey(token.Key)
 	require.NoError(t, err)
@@ -32,6 +37,11 @@ func TestTokenAllowUserQuotaQueryRoundTripsThroughRedisHashCache(t *testing.T) {
 	server := useUserCacheMiniRedis(t)
 	token := Token{Id: 43, UserId: 7, Key: "token-user-quota-cache-key", Name: "user-quota-cache", AllowUserQuotaQuery: true}
 
+	// APIDUO:token-publication:BEGIN
+	truncateTables(t)
+	require.NoError(t, DB.Create(&token).Error)
+	require.NoError(t, DB.First(&token, token.Id).Error)
+	// APIDUO:token-publication:END
 	initialized, err := cacheInitToken(token)
 	require.NoError(t, err)
 	require.Equal(t, 1, initialized)
@@ -64,8 +74,9 @@ func TestTokenUpdateSynchronouslyNarrowsPreheatedAutoGroupsCache(t *testing.T) {
 
 	require.NoError(t, token.SetAutoGroups([]string{"vip"}))
 	require.NoError(t, token.Update())
-	// Update 是限制性变更：写库前删除缓存并设置 fence。缓存不再提供旧的
-	// 宽分组值，下一次读取必须看到收紧后的分组。
+	// APIDUO:token-publication:BEGIN
+	// 元数据变更先撤销旧签名，下一次读取必须看到收紧后的分组。
+	// APIDUO:token-publication:END
 	_, cacheErr := cacheGetTokenByKey(token.Key)
 	require.Error(t, cacheErr, "the pre-update cache entry must be invalidated")
 	reloaded, err := GetTokenByKey(token.Key, false)

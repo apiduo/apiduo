@@ -1554,6 +1554,24 @@
     "The reason cannot exceed 200 characters.": "理由は 200 文字以内で入力してください。",
     "This rebuilds the subscription’s quota and concurrency state.": "サブスクリプションのクォータと同時実行状態を再構築します。",
     "Uncertain reservations": "確認が必要な仮押さえ",
-    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "1～64 文字の英字（A–Z、a–z）、数字、または . _ : - を使用してください"
+    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "1～64 文字の英字（A–Z、a–z）、数字、または . _ : - を使用してください",
+    "Cannot issue a statement before the billing period ends.": "請求期間が終了するまで明細書は発行できません。",
+    "Choose a past timestamp in Unix seconds.": "過去の時刻を Unix 秒で指定してください。",
+    "Confirm deletion of approximately {{rows}} log entries.": "約 {{rows}} 件のログを削除することを確認してください。",
+    "Cannot delete logs from an open billing period.": "終了していない請求期間のログは削除できません。",
+    "Wait for billing to finish before cleaning logs.": "請求処理が完了してからログを削除してください。",
+    "Wait for pending log writes and replay to finish.": "ログの書き込みと再処理が完了するまでお待ちください。",
+    "There are {{count}} undelivered task billing logs.": "タスクの課金ログが {{count}} 件未送信です。",
+    "Billing is incomplete for {{period}}.": "{{period}} の請求処理が完了していません。",
+    "Estimated log entries to delete: {{rows}}.": "削除予定のログは約 {{rows}} 件です。",
+    "Partially issued": "一部発行済み",
+    "Wait for pending task billing logs to commit.": "処理中のタスク課金ログが保存されるまでお待ちください。",
+    "This API key has changed. Refresh the list and try again.": "この API キーは変更されました。一覧を更新してからやり直してください。",
+    "The billing statement archive has expired.": "請求明細書の保存期間が終了しました。",
+    "Archive expired": "保存期間終了",
+    "A worksheet can contain at most 1,048,575 detail rows.": "ワークシート 1 枚あたりの明細は最大 1,048,575 行です。",
+    "Billing details changed during export. Try again.": "エクスポート中に請求明細が変更されました。もう一度お試しください。",
+    "More than 200 users match. Narrow your search.": "200 人を超えるユーザーが一致しました。検索条件を絞り込んでください。",
+    "This statement has too many rows for a draft export.": "請求書の行数が下書きのエクスポート上限を超えています。"
   }
 }

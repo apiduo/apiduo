@@ -125,6 +125,7 @@ export interface BillingStatementList {
   pending: boolean
   // 未出账账期返回的是按用户实时聚合的结果，行上 is_issued=false。
   is_draft?: boolean
+  partial?: boolean
 }
 
 export interface BillingSearch {

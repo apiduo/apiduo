@@ -259,7 +259,8 @@ func (u *mediaUploader) fail(stage string, err error) {
 	now := time.Now().Unix()
 	last := mediaLastWarn.Load()
 	if now-last > 60 && mediaLastWarn.CompareAndSwap(last, now) {
-		log.Printf("[apiduo-trace] media externalize %s failed (%d in a row), keeping base64: %v", stage, n, err)
+		message := strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", "\\r"), "\n", "\\n")
+		log.Printf("[apiduo-trace] media externalize %s failed (%d in a row), keeping base64: %s", stage, n, message)
 	}
 }
 

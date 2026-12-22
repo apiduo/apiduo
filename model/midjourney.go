@@ -26,6 +26,10 @@ type Midjourney struct {
 
 	TokenId          int `json:"-" gorm:"default:0"`
 	BillingChannelId int `json:"-" gorm:"default:0"`
+	// APIDUO:billing-recovery:BEGIN
+	BillingTokenRef string   `json:"-" gorm:"type:varchar(64)"`
+	BillingIntent   LongText `json:"-"`
+	// APIDUO:billing-recovery:END
 }
 
 // TaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段
@@ -97,7 +101,9 @@ func GetAllUnFinishTasks() []*Midjourney {
 	var tasks []*Midjourney
 	var err error
 	// get all tasks progress is not 100%
-	err = DB.Where("progress != ?", "100%").Find(&tasks).Error
+	// APIDUO:billing-recovery:BEGIN
+	err = DB.Where("progress != ? OR billing_intent <> ?", "100%", "").Find(&tasks).Error
+	// APIDUO:billing-recovery:END
 	if err != nil {
 		return nil
 	}
@@ -110,10 +116,9 @@ func GetAllUnFinishTasks() []*Midjourney {
 // the scheduler skips creating a row entirely.
 func HasUnfinishedMidjourneyTasks() bool {
 	var id int
-	err := DB.Model(&Midjourney{}).
-		Where("progress != ?", "100%").
-		Limit(1).
-		Pluck("id", &id).Error
+	// APIDUO:billing-recovery:BEGIN
+	err := DB.Model(&Midjourney{}).Where("progress != ? OR billing_intent <> ?", "100%", "").Limit(1).Pluck("id", &id).Error
+	// APIDUO:billing-recovery:END
 	return err == nil && id != 0
 }
 
@@ -162,6 +167,11 @@ func UpdateProgress(id int, progress string) error {
 }
 
 func (midjourney *Midjourney) Insert() error {
+	// APIDUO:billing-recovery:BEGIN
+	if midjourney.BillingIntent != "" {
+		return midjourney.insertWithBillingIntent()
+	}
+	// APIDUO:billing-recovery:END
 	var err error
 	err = DB.Create(midjourney).Error
 	return err
@@ -169,7 +179,9 @@ func (midjourney *Midjourney) Insert() error {
 
 func (midjourney *Midjourney) Update() error {
 	var err error
-	err = DB.Save(midjourney).Error
+	// APIDUO:billing-recovery:BEGIN
+	err = DB.Model(midjourney).Select("*").Omit("quota", "token_id", "billing_channel_id", "billing_token_ref", "billing_intent").Updates(midjourney).Error
+	// APIDUO:billing-recovery:END
 	return err
 }
 
@@ -192,7 +204,9 @@ func (midjourney *Midjourney) GetBillingChannelId() int {
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
 // Uses Model().Select("*").Updates() to avoid GORM Save()'s INSERT fallback.
 func (midjourney *Midjourney) UpdateWithStatus(fromStatus string) (bool, error) {
-	result := DB.Model(midjourney).Where("status = ?", fromStatus).Select("*").Updates(midjourney)
+	// APIDUO:billing-recovery:BEGIN
+	result := DB.Model(midjourney).Where("status = ?", fromStatus).Select("*").Omit("quota", "token_id", "billing_channel_id", "billing_token_ref", "billing_intent").Updates(midjourney)
+	// APIDUO:billing-recovery:END
 	if result.Error != nil {
 		return false, result.Error
 	}

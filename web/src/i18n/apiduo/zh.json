@@ -1603,6 +1603,24 @@
     "The reason cannot exceed 200 characters.": "原因不能超过 200 个字符。",
     "This rebuilds the subscription’s quota and concurrency state.": "将重建该订阅的额度与并发状态。",
     "Uncertain reservations": "待核实预扣",
-    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "请使用 1–64 位字母（A–Z、a–z）、数字或 . _ : -"
+    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "请使用 1–64 位字母（A–Z、a–z）、数字或 . _ : -",
+    "Cannot issue a statement before the billing period ends.": "账期结束后才能出账。",
+    "Choose a past timestamp in Unix seconds.": "请选择过去的时间，使用 Unix 秒级时间戳。",
+    "Confirm deletion of approximately {{rows}} log entries.": "请确认删除约 {{rows}} 条日志。",
+    "Cannot delete logs from an open billing period.": "不能删除尚未结束的账期内的日志。",
+    "Wait for billing to finish before cleaning logs.": "请等出账完成后再清理日志。",
+    "Wait for pending log writes and replay to finish.": "请等待日志写入和重放完成。",
+    "There are {{count}} undelivered task billing logs.": "还有 {{count}} 条任务计费日志未投递。",
+    "Billing is incomplete for {{period}}.": "{{period}} 账期尚未完成出账。",
+    "Estimated log entries to delete: {{rows}}.": "预计删除 {{rows}} 条日志。",
+    "Partially issued": "部分出账",
+    "Wait for pending task billing logs to commit.": "请等待在途任务计费日志提交完成。",
+    "This API key has changed. Refresh the list and try again.": "此 API 密钥已变更，请刷新列表后重试。",
+    "The billing statement archive has expired.": "账单归档已超过保留期。",
+    "Archive expired": "归档已过期",
+    "A worksheet can contain at most 1,048,575 detail rows.": "每张工作表最多可容纳 1,048,575 行明细。",
+    "Billing details changed during export. Try again.": "导出期间账单明细发生变化，请重试。",
+    "More than 200 users match. Narrow your search.": "匹配的用户超过 200 人，请缩小搜索范围。",
+    "This statement has too many rows for a draft export.": "账单行数超过草稿导出上限。"
   }
 }

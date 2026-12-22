@@ -3,13 +3,16 @@ package model
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 )
@@ -79,6 +82,7 @@ type logInserter interface {
 }
 
 type logWriter struct {
+	acceptMu sync.RWMutex
 	ch       chan *Log
 	interval time.Duration
 	batchMax int
@@ -107,12 +111,19 @@ type logWriter struct {
 
 	lastBeat time.Time
 
-	stop chan struct{}
-	done chan struct{}
+	stop         chan struct{}
+	done         chan struct{}
+	deliveryDone <-chan struct{} // 在 close(stop) 后可读，预留最后一段预算给本地落盘。
+	unspooled    atomic.Int64
 
 	// pending holds a batch whose insert failed. It is retried with the next
 	// flush so a transient log-database error does not lose the rows.
-	pending []*Log
+	pending    []*Log
+	flushMu    sync.Mutex
+	wake       chan struct{}
+	pendingEnd logSpoolMarker
+	failures   int
+	retryAt    time.Time
 
 	// spoolDirty records that the last disk append failed. Those rows then live
 	// only in pending, so the next flush has to write the whole batch again —
@@ -130,8 +141,10 @@ type logWriter struct {
 }
 
 var (
-	apiduoLogWriter   *logWriter
-	apiduoLogWriterMu sync.Mutex
+	writerLifecycle       sync.Mutex
+	logWriterShuttingDown atomic.Bool
+	apiduoLogWriter       *logWriter
+	apiduoLogWriterMu     sync.Mutex
 
 	// logWriterEnqueueWait bounds the queue-full wait. Zero or negative values
 	// fall back to the default so a typo cannot reintroduce the unbounded block.
@@ -144,46 +157,72 @@ var (
 	}()
 )
 
-// StartLogWriter enables asynchronous log persistence for the ClickHouse log
-// database. It is a no-op for other log databases and when LOG_WRITER_ASYNC is
-// not enabled, so the default behaviour stays identical to upstream.
-func StartLogWriter() error {
-	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		return nil
+// ClickHouse 始终重放同步补偿目录。主队列仅在开启异步写入时启动。
+func StartLogWriter() error { return startLogWriter(verifiedLogInserter) }
+
+func startLogWriter(open func(string) (*clickHouseLogInserter, error)) (startErr error) {
+	writerLifecycle.Lock()
+	defer writerLifecycle.Unlock()
+	logReplayBlocked.Store(true)
+	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) || os.Getenv("LOG_SQL_DSN") == "" && !common.GetEnvOrDefaultBool("LOG_WRITER_ASYNC", false) {
+		return restoreLogGaps()
+	}
+	var probeFailure error
+	defer func() {
+		if startErr == nil {
+			startErr = restoreLogGaps()
+			if probeFailure != nil && startErr == nil {
+				taskLogProducers.Lock()
+				blocked := hasTaskCheckpointsLocked() || logReplayBlocked.Load() || fallbackCorruption.Load()
+				taskLogProducers.Unlock()
+				if blocked {
+					logReplayBlocked.Store(true)
+					startErr = fmt.Errorf("%w; unresolved log gaps block synchronous downgrade", probeFailure)
+				} else {
+					common.SysError(common.LogText("log writer degraded to synchronous delivery: %s", probeFailure.Error()))
+				}
+			}
+		}
+	}()
+	if os.Getenv("LOG_SQL_DSN") != "" {
+		if err := startLogFallback(); err != nil {
+			return fmt.Errorf("start log fallback: %w", err)
+		}
 	}
 	if !common.GetEnvOrDefaultBool("LOG_WRITER_ASYNC", false) {
+		// 关闭异步写入并不会消除上次退出留下的未确认批次。
+		if os.Getenv("LOG_SQL_DSN") != "" {
+			spool, err := newLogSpool(common.GetEnvOrDefaultString("LOG_WRITER_SPOOL_DIR", "data/log_spool"), 0)
+			if err != nil {
+				return err
+			}
+			_, _, err = spool.ForEachPending(func([]byte) error { return fmt.Errorf("log spool requires replay with LOG_WRITER_ASYNC enabled") })
+			return err
+		}
 		return nil
 	}
 
 	dsn := os.Getenv("LOG_SQL_DSN")
-	inserter, err := newClickHouseLogInserter(dsn)
-	if err != nil {
+	inserter, err := open(dsn)
+	if errors.Is(err, errLogTargetProbe) {
+		probeFailure = err
+	} else if err != nil {
 		return err
-	}
-
-	// 写入走 native 客户端、查询走 GORM，两者对同一条 DSN 的库名解析并不一致：
-	// native 认 ?database= 查询参数，database/sql driver 只认路径段。同一条
-	// DSN 因此可以「写进 A 库、查 B 库」，表现就是日志页永远空白而磁盘上一直
-	// 有数据。启动时把两边实际落点都打出来，不一致直接报错 —— 这个故障不能
-	// 靠人去猜。
-	if inserter.database != "" {
-		var queryDB string
-		if err := LOG_DB.Raw("SELECT currentDatabase()").Scan(&queryDB).Error; err == nil && queryDB != "" {
-			if queryDB != inserter.database {
-				common.SysError(common.LogText(
-					"log database split: writer inserts into %q but queries read %q; rows will be invisible until LOG_SQL_DSN agrees with itself",
-					inserter.database, queryDB))
-			} else {
-				common.SysLog(common.LogText("log database verified: writer and queries both use %q", queryDB))
-			}
-		}
 	}
 
 	dir := common.GetEnvOrDefaultString("LOG_WRITER_SPOOL_DIR", "data/log_spool")
 	spool, err := newLogSpool(dir, int64(common.GetEnvOrDefault("LOG_WRITER_SPOOL_MAX_MB", 64))<<20)
 	if err != nil {
-		_ = inserter.Close()
+		if inserter != nil {
+			_ = inserter.Close()
+		}
 		return err
+	}
+	if probeFailure != nil {
+		if err := spool.requireConfirmed(); err != nil {
+			return fmt.Errorf("%w; refusing synchronous downgrade: %w", probeFailure, err)
+		}
+		return nil
 	}
 
 	intervalMs := common.GetEnvOrDefault("LOG_WRITER_INTERVAL_MS", int(logWriterDefaultInterval/time.Millisecond))
@@ -204,8 +243,9 @@ func StartLogWriter() error {
 		interval: time.Duration(intervalMs) * time.Millisecond,
 		batchMax: batchMax,
 		spool:    spool,
-		dial:     func() (logInserter, error) { return newClickHouseLogInserter(dsn) },
+		dial:     func() (logInserter, error) { return open(dsn) },
 		inserter: inserter,
+		wake:     make(chan struct{}, 1),
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
@@ -229,20 +269,156 @@ func StartLogWriter() error {
 	return nil
 }
 
+var logProducerWait = 15 * time.Second
+var logProducerGrace = 55 * time.Second
+
+// 首次超时只报告在途身份。最终期限后撤销仍未交接的生产者，保留逐事件缺口。
+func closeLogAdmission() {
+	taskLogProducers.Lock()
+	logWriterShuttingDown.Store(true)
+	taskLogProducers.Unlock()
+	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return
+	}
+	for _, deadline := range []time.Duration{logProducerWait, logProducerGrace} {
+		err := WaitTaskBillingLogProducersIdle(context.Background(), 0, 1<<63-1, deadline)
+		if err == nil {
+			return
+		}
+		taskLogProducers.Lock()
+		for p := range taskLogProducers.active {
+			p.waiting = true
+			common.SysError(common.LogText("Waiting for log handoff (request_id=%q user_id=%d created_at=%d)", p.row.RequestId, p.row.UserId, p.row.CreatedAt))
+		}
+		taskLogProducers.Unlock()
+	}
+	taskLogProducers.Lock()
+	defer taskLogProducers.Unlock()
+	for p := range taskLogProducers.active {
+		p.expired.Store(true)
+		if !p.preflight {
+			recordLogGap(&p.row, "unresolved handoff at final shutdown deadline")
+		}
+		p.removeLocked()
+	}
+	for _, r := range taskLogProducers.unresolved {
+		if !r.persistLocked() {
+			recordLogGap(&Log{RequestId: r.key, UserId: r.userID, CreatedAt: r.at}, "unresolved task outbox commit at shutdown")
+		}
+	}
+}
+
+func RecordWebSocketGap(info wsmanager.SessionInfo) { RecordBillingGap(info) }
+
+func RecordBillingGap(info wsmanager.SessionInfo) {
+	kind := LogTypeConsume
+	if info.Phase == "refund" || info.Phase == "midjourney_refund" {
+		kind = LogTypeRefund
+	}
+	recordLogGap(&Log{Type: kind, RequestId: info.RequestID, CreatedAt: info.Started, UserId: info.UserID, Quota: info.Charged}, fmt.Sprintf("unconfirmed billing kind=%s channel=%d node=%q source=%q token_id=%d subscription_id=%d expected=%d prepaid=%d input=%d output=%d funding=%s token=%s log=%s phase=%s attempted=%d funding_attempt=%d token_attempt=%d funding_confirmed=%d token_confirmed=%d compensation=%s funding_flush=%s token_flush=%s", info.Kind, info.ChannelID, common.NodeName, info.Source, info.TokenID, info.SubscriptionID, info.Expected, info.Prepaid, info.InputTokens, info.OutputTokens, info.Funding, info.Token, info.LogState, info.Phase, info.Attempted, info.FundingAttempt, info.TokenAttempt, info.FundingConfirmed, info.TokenConfirmed, info.Compensation, info.FundingFlush, info.TokenFlush))
+}
+
+// HTTP 强制退出可能发生在资金结算与日志登记之间，按本次进程关停标识保留核对依据。
+func RecordForcedLogShutdown() {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		recordLogGap(&Log{RequestId: "http-shutdown-" + common.GetUUID(), CreatedAt: common.GetTimestamp()}, fmt.Sprintf("HTTP shutdown interrupted; reconcile in-flight settlements on node %q pid %d", common.NodeName, os.Getpid()))
+	}
+}
+
 // ShutdownLogWriter flushes everything still queued or pending and closes the
 // spool. Call it after the HTTP server stopped accepting requests so no new
 // rows are enqueued while it runs.
 func ShutdownLogWriter() {
+	writerLifecycle.Lock()
+	closeLogAdmission()
+	fallbackMu.Lock()
+	fallbackStopped = true
+	fallbackMu.Unlock()
 	apiduoLogWriterMu.Lock()
 	writer := apiduoLogWriter
-	apiduoLogWriter = nil
 	apiduoLogWriterMu.Unlock()
+	// 切断入队后先持久留证，不能等 Append 卡住且预算耗尽后才写。
+	var guard []string
+	if writer != nil {
+		writer.acceptMu.Lock()
+		if len(writer.ch) > 0 || writer.unspooled.Load() > 0 {
+			note := fmt.Sprintf("log writer shutdown in progress node=%q pid=%d detected=%d\n", common.NodeName, os.Getpid(), common.GetTimestamp())
+			guard = writePendingLogGap("log-gap-shutdown-"+common.GetUUID()+".pending", note)
+			if len(guard) == 0 {
+				logReplayBlocked.Store(true)
+			}
+		}
+	}
+	ms := common.GetEnvOrDefault("LOG_WRITER_SHUTDOWN_BUDGET_MS", 60000)
+	if ms <= 0 || ms > 600000 {
+		ms = 60000
+	}
+	budget := time.Duration(ms) * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	delivery, stopDelivery := context.WithTimeout(ctx, budget*4/5)
+	defer stopDelivery()
+	if writer != nil {
+		writer.deliveryDone = delivery.Done()
+		close(writer.stop)
+		writer.acceptMu.Unlock()
+	}
+	done := make(chan bool, 1)
+	go func() { done <- finishLogWriter(writer) }()
+	select {
+	case clean := <-done:
+		defer writerLifecycle.Unlock()
+		if len(guard) > 0 && clean && ctx.Err() == nil {
+			resolveShutdownGaps(guard)
+		} else if len(guard) > 0 {
+			logReplayBlocked.Store(true)
+		}
+	case <-ctx.Done():
+		// 后台即使随后完成也不再有权核销本次凭证。
+		go func() { <-done; writerLifecycle.Unlock() }()
+		logReplayBlocked.Store(true)
+		apiduoLogWriterMu.Lock()
+		var unpersisted int64
+		if w := apiduoLogWriter; w != nil {
+			unpersisted = int64(len(w.ch)) + w.unspooled.Load()
+		}
+		apiduoLogWriterMu.Unlock()
+		common.SysError(common.LogText("log writer shutdown budget exhausted: %d queued or unpersisted rows, delivery or close incomplete", unpersisted))
+	}
+}
+
+func finishLogWriter(writer *logWriter) (clean bool) {
+	defer func() {
+		if stopLogFallback() || syncLogActive.Load() != 0 {
+			logReplayBlocked.Store(true)
+		}
+		apiduoLogWriterMu.Lock()
+		apiduoLogWriter = nil
+		apiduoLogWriterMu.Unlock()
+		taskLogProducers.Lock()
+		clean = !hasTaskCheckpointsLocked() && !logReplayBlocked.Load() && !fallbackCorruption.Load()
+		logWriterShuttingDown.Store(false)
+		taskLogProducers.Unlock()
+	}()
 	if writer == nil {
 		return
 	}
-
-	close(writer.stop)
 	<-writer.done
+	if (writer.spoolDirty || len(writer.ch) > 0) && common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		logReplayBlocked.Store(true)
+		if writer.spoolDirty {
+			for _, row := range writer.pending {
+				recordLogGap(row, "pending batch not persisted during shutdown")
+			}
+		}
+		for len(writer.ch) > 0 {
+			recordLogGap(<-writer.ch, "queued event not persisted during shutdown")
+		}
+	}
+	if writer.spoolDirty || writer.spoolGap || len(writer.pending) > 0 || len(writer.ch) > 0 || writer.pendingEnd.File != "" || writer.busy.Load() {
+		logReplayBlocked.Store(true)
+		common.SysError(common.LogText("log writer shutdown incomplete: unpersisted=%d queued=%d pending=%d spool_gap=%t, verify replay before billing", writer.unspooled.Load(), len(writer.ch), len(writer.pending), writer.spoolGap))
+	}
 	writer.inserterMu.Lock()
 	writer.closing = true
 	inserter := writer.inserter
@@ -253,13 +429,16 @@ func ShutdownLogWriter() {
 	common.SysLog(common.LogText("log writer stopped: written=%d replayed=%d failed=%d fallback=%d",
 		stats.Written, stats.Replayed, stats.Failed, stats.Dropped))
 	if err := writer.spool.Close(); err != nil {
+		logReplayBlocked.Store(true)
 		common.SysError(common.LogText("log spool close failed: %s", err.Error()))
 	}
 	if inserter != nil {
 		if err := inserter.Close(); err != nil {
+			logReplayBlocked.Store(true)
 			common.SysError(common.LogText("log inserter close failed: %s", err.Error()))
 		}
 	}
+	return
 }
 
 // enqueueLog hands a row to the background writer. It reports whether the
@@ -273,6 +452,8 @@ func enqueueLog(log *Log) (bool, error) {
 		return false, nil
 	}
 
+	writer.acceptMu.RLock()
+	defer writer.acceptMu.RUnlock()
 	// Shutdown wins over a free slot. After stop the writer goroutine is gone,
 	// and reporting "handled" here dropped the row on the floor; handing it back
 	// lets the caller fall through to the synchronous insert.
@@ -336,6 +517,8 @@ func (w *logWriter) run() {
 
 	for {
 		select {
+		case <-w.wake:
+			w.flush(true)
 		case <-ticker.C:
 			w.flush(false)
 		case <-beat.C:
@@ -343,7 +526,7 @@ func (w *logWriter) run() {
 		case <-w.stop:
 			for len(w.ch) > 0 {
 				blocked := w.spoolBackpressured()
-				w.flush(false)
+				w.flush(true)
 				if blocked && w.spoolBackpressured() {
 					// 磁盘和数据库同时不可用，反复刷新同一批不会推进关停排空。
 					common.SysError(common.LogText("log writer disabled during shutdown: %d unpersisted pending rows and %d queued rows", len(w.pending), len(w.ch)))
@@ -362,14 +545,12 @@ func (w *logWriter) run() {
 // collect takes up to batchMax rows without blocking, so a partially filled
 // batch never waits for the next tick.
 func (w *logWriter) collect() []*Log {
-	batch := make([]*Log, 0, min(w.batchMax, len(w.ch)))
-	for range w.batchMax {
-		select {
-		case log := <-w.ch:
-			batch = append(batch, log)
-		default:
-			return batch
-		}
+	n := min(w.batchMax, len(w.ch))
+	// 只有 writer 读取队列。先登记本批，关停不会在出队到 Append 之间漏计。
+	w.unspooled.Add(int64(n))
+	batch := make([]*Log, 0, n)
+	for range n {
+		batch = append(batch, <-w.ch)
 	}
 	return batch
 }
@@ -378,30 +559,110 @@ func (w *logWriter) spoolBackpressured() bool {
 	return w.spoolDirty && len(w.pending) > w.batchMax*10
 }
 
+// LogWriterBacklog 在收集队列到确认落盘之间始终报告 busy，避免截取到假空窗。
+func LogWriterBacklog() (queued, pending int, busy, dirty, gap bool) {
+	apiduoLogWriterMu.Lock()
+	w := apiduoLogWriter
+	apiduoLogWriterMu.Unlock()
+	if logWriterShuttingDown.Load() {
+		return 0, 0, true, false, false
+	}
+	busy = syncLogActive.Load() != 0
+	if !taskLogProducers.TryLock() {
+		return 0, 0, true, false, logReplayBlocked.Load() || fallbackCorruption.Load()
+	}
+	gap = hasTaskCheckpointsLocked()
+	taskLogProducers.Unlock()
+	if !fallbackMu.TryLock() {
+		return 0, 0, true, false, gap || logReplayBlocked.Load() || fallbackCorruption.Load()
+	}
+	if f := fallbackWriter; f != nil {
+		busy = busy || f.pending.Load()
+	}
+	// 先读取 pending，再核对隔离标记，不能在损坏记录确认的瞬间误判排空。
+	gap = gap || logReplayBlocked.Load() || fallbackCorruption.Load()
+	fallbackMu.Unlock()
+	if logWriterShuttingDown.Load() {
+		return 0, 0, true, false, false
+	}
+	if w == nil {
+		return
+	}
+	if !w.flushMu.TryLock() {
+		return len(w.ch), 0, true, false, gap
+	}
+	defer w.flushMu.Unlock()
+	return len(w.ch), len(w.pending), busy || w.busy.Load() || w.pendingEnd.File != "", w.spoolDirty, gap || w.spoolGap
+}
+
+func WaitLogWriterDrained(ctx context.Context, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	force := true
+	for {
+		queued, pending, busy, dirty, gap := LogWriterBacklog()
+		if gap {
+			return fmt.Errorf("log spool gap requires replay")
+		}
+		if queued == 0 && pending == 0 && !busy && !dirty {
+			return nil
+		}
+		if force || queued > 0 {
+			apiduoLogWriterMu.Lock()
+			if w := apiduoLogWriter; w != nil {
+				select {
+				case w.wake <- struct{}{}:
+				default:
+				}
+			}
+			apiduoLogWriterMu.Unlock()
+			force = false
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("log writer not drained: %w", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+func (w *logWriter) confirmPending() {
+	if w.spoolGap {
+		w.pendingEnd = logSpoolMarker{}
+		return
+	}
+	if end := w.pendingEnd; end.File != "" {
+		if err := w.spool.Confirm(end.File, end.Offset); err != nil {
+			common.SysError(common.LogText("log spool confirm failed: %s", err.Error()))
+			return
+		}
+		w.pendingEnd = logSpoolMarker{}
+	}
+}
+
 func (w *logWriter) flush(final bool) {
+	w.flushMu.Lock()
+	defer w.flushMu.Unlock()
+	if !final && len(w.ch) == 0 && time.Now().Before(w.retryAt) {
+		return
+	}
 	var batch []*Log
 	if !w.spoolBackpressured() {
 		batch = w.collect()
 	}
-	if len(batch) == 0 && !final && !w.spoolDirty {
-		return
-	}
-
 	rows := batch
 	if len(w.pending) > 0 {
 		rows = append(w.pending, batch...)
 	}
 	if len(rows) == 0 {
+		w.confirmPending()
 		return
 	}
 
 	// Write the batch to local disk before the insert. If the process dies
 	// between here and the marker write, the next start replays it.
-	var (
-		spoolName   string
-		spoolOffset int64
-		spoolErr    error
-	)
 	// Normally only the new batch goes to disk: pending is already there from
 	// the run that failed to insert it. After a failed append that is no longer
 	// true — pending never reached the disk — so the whole set has to be
@@ -411,17 +672,37 @@ func (w *logWriter) flush(final bool) {
 		spoolRows = rows
 	}
 	if len(spoolRows) > 0 {
+		w.unspooled.Store(int64(len(spoolRows)))
 		payload, err := encodeLogBatch(spoolRows)
 		if err != nil {
 			common.SysError(common.LogText("log writer encode failed: %s", err.Error()))
 			w.spoolDirty = true
 		} else {
-			spoolName, spoolOffset, spoolErr = w.spool.Append(payload)
+			spoolName, spoolOffset, spoolErr := w.spool.Append(payload)
 			if spoolErr != nil {
 				common.SysError(common.LogText("log spool append failed: %s", spoolErr.Error()))
 			}
 			w.spoolDirty = spoolErr != nil
+			if spoolErr == nil {
+				w.unspooled.Store(0)
+				w.pendingEnd = logSpoolMarker{File: spoolName, Offset: spoolOffset}
+			}
 		}
+	}
+
+	select {
+	case <-w.stop:
+		select {
+		case <-w.deliveryDone:
+			w.pending = rows
+			if !w.spoolDirty {
+				w.spoolGap = true
+				w.pending = nil
+			}
+			return
+		default:
+		}
+	default:
 	}
 
 	// The insert runs on its own goroutine behind a hard deadline. Insert
@@ -463,15 +744,30 @@ func (w *logWriter) flush(final bool) {
 		done <- err
 	}()
 
+	var insertErr error
 	select {
-	case err := <-done:
-		if err != nil {
+	case insertErr = <-done:
+	case <-w.stop:
+		select {
+		case insertErr = <-done:
+		case <-w.deliveryDone:
+			w.pending = rows
+			w.spoolGap = true
+			common.SysError(common.LogText("log writer shutdown delivery deadline: leaving unconfirmed rows for replay"))
+			return
+		case <-ctx.Done():
+			insertErr = ctx.Err()
+		}
+	case <-ctx.Done():
+		insertErr = ctx.Err()
+	}
+	if insertErr != nil {
+		if ctx.Err() == nil {
 			w.failed.Add(1)
 			w.pending = rows
 			w.trimPending()
 			return
 		}
-	case <-ctx.Done():
 		// Stop waiting. The batch is already in the spool, so a restart replays
 		// it; what matters here is that the flush loop keeps draining the queue.
 		w.failed.Add(1)
@@ -487,12 +783,11 @@ func (w *logWriter) flush(final bool) {
 
 	w.pending = nil
 	w.spoolDirty = false
+	w.unspooled.Store(0)
 	w.written.Add(int64(len(rows)))
-	if !w.spoolGap && spoolErr == nil && spoolName != "" {
-		if err := w.spool.Confirm(spoolName, spoolOffset); err != nil {
-			common.SysError(common.LogText("log spool confirm failed: %s", err.Error()))
-		}
-	}
+	w.failures = 0
+	w.retryAt = time.Time{}
+	w.confirmPending()
 }
 
 // replay pushes rows left in the spool by a previous process into the log
@@ -518,13 +813,14 @@ func (w *logWriter) replay() (int64, error) {
 		return nil
 	}
 
-	// 只在遇到首条可解码的待重放记录时扫描，损坏行仍按原语义跳过。
 	checkLegacy := common.UsingLogDatabase(common.DatabaseTypeClickHouse)
 	lastFile, lastOffset, err := w.spool.ForEachPending(func(line []byte) error {
-		var log Log
-		if err := common.Unmarshal(line, &log); err != nil {
-			common.SysError(common.LogText("log spool record skipped: %s", err.Error()))
-			return nil
+		var log *Log
+		if common.Unmarshal(line, &log) != nil || log == nil {
+			return fmt.Errorf("corrupt log spool record, refusing automatic replay and retaining spool")
+		}
+		if !log.fitsClickHouse() {
+			return quarantineOverflow(log, line)
 		}
 		if checkLegacy {
 			if err := verifyClickHouseLogSessionFilters(); err != nil {
@@ -543,7 +839,7 @@ func (w *logWriter) replay() (int64, error) {
 			}
 			checkLegacy = false
 		}
-		batch = append(batch, &log)
+		batch = append(batch, log)
 		if len(batch) >= w.batchMax {
 			return push()
 		}
@@ -580,6 +876,8 @@ func encodeLogBatch(batch []*Log) ([]byte, error) {
 
 // 只有整批已落盘时才能截断内存重试队列。追加失败时先背压，保留唯一副本。
 func (w *logWriter) trimPending() {
+	w.failures = min(w.failures+1, 16)
+	w.retryAt = time.Now().Add(min(30*time.Second, w.interval<<(w.failures-1)))
 	if w.spoolDirty || len(w.pending) <= w.batchMax*10 {
 		return
 	}
@@ -588,6 +886,9 @@ func (w *logWriter) trimPending() {
 		common.SysError(common.LogText("log writer spool gap: trimmed %d buffered rows, suspending confirmations until restart and replay", len(w.pending)))
 	}
 	w.pending = nil
+	w.pendingEnd = logSpoolMarker{}
+	w.failures = 0
+	w.retryAt = time.Time{}
 }
 
 func (w *logWriter) currentInserter() logInserter {
@@ -651,9 +952,14 @@ func (w *logWriter) resetInserter() {
 // flowing, so "idle" and "broken" stop looking the same in the container log.
 func (w *logWriter) heartbeat() {
 	stats := w.stats()
+	blocked := true
+	if taskLogProducers.TryLock() {
+		blocked = w.spoolGap || logReplayBlocked.Load() || fallbackCorruption.Load() || len(taskLogProducers.unresolved) > 0
+		taskLogProducers.Unlock()
+	}
 	common.SysLog(common.LogText(
-		"log writer alive: queued=%d pending=%d written=%d replayed=%d failed=%d fallback=%d",
-		len(w.ch), len(w.pending), stats.Written, stats.Replayed, stats.Failed, stats.Dropped))
+		"log writer alive: queued=%d pending=%d written=%d replayed=%d failed=%d fallback=%d blocked=%t",
+		len(w.ch), len(w.pending), stats.Written, stats.Replayed, stats.Failed, stats.Dropped, blocked))
 }
 
 // clickHouseLogInserter writes a batch with the native ClickHouse protocol.
@@ -663,6 +969,74 @@ func (w *logWriter) heartbeat() {
 type clickHouseLogInserter struct {
 	conn     clickhouse.Conn
 	database string
+}
+
+func verifyLogTarget(writer, reader string) error {
+	if writer != "" && reader != "" && writer != reader {
+		return fmt.Errorf("log database split: writer inserts into %q but queries read %q, refusing native log writes", writer, reader)
+	}
+	return nil
+}
+
+var errLogTargetProbe = errors.New("cannot verify log database target")
+
+func probeLogTarget(ctx context.Context, probe func(context.Context) (string, string, error)) error {
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("%w: %w", errLogTargetProbe, ctx.Err())
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var writer, reader string
+		writer, reader, err = probe(attemptCtx)
+		cancel()
+		if err == nil && writer != "" && reader != "" {
+			if err := verifyLogTarget(writer, reader); err != nil {
+				return err
+			}
+			common.SysLog(common.LogText("log database verified: writer and queries both use %q", reader))
+			return nil
+		}
+		if err == nil {
+			err = errors.New("empty log database name")
+		}
+	}
+	return fmt.Errorf("%w: %w", errLogTargetProbe, err)
+}
+
+func verifiedLogInserter(dsn string) (*clickHouseLogInserter, error) {
+	i, err := newClickHouseLogInserter(dsn)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = probeLogTarget(ctx, func(ctx context.Context) (string, string, error) {
+		var writer, reader string
+		if err := i.conn.QueryRow(ctx, "SELECT currentDatabase()").Scan(&writer); err != nil {
+			return "", "", err
+		}
+		err := LOG_DB.WithContext(strictLogContext(ctx, nil)).Raw("SELECT currentDatabase()").Row().Scan(&reader)
+		return writer, reader, err
+	})
+	if err != nil {
+		_ = i.Close()
+		return nil, err
+	}
+	return i, nil
+}
+
+func (l *Log) fitsClickHouse() bool {
+	for _, v := range [...]int{l.UserId, l.Type, l.Quota, l.PromptTokens, l.CompletionTokens, l.UseTime, l.UseTimeMs, l.ChannelId, l.TokenId, l.CodingEventKind} {
+		if v < math.MinInt32 || v > math.MaxInt32 {
+			return false
+		}
+	}
+	return true
 }
 
 func newClickHouseLogInserter(dsn string) (*clickHouseLogInserter, error) {
@@ -706,6 +1080,10 @@ func (i *clickHouseLogInserter) Insert(ctx context.Context, rows []*Log) error {
 		return err
 	}
 	for _, row := range rows {
+		if !row.fitsClickHouse() {
+			_ = batch.Abort()
+			return fmt.Errorf("log exceeds Int32 range (request_id=%q)", row.RequestId)
+		}
 		if err := batch.Append(
 			int64(row.Id),
 			int32(row.UserId),
@@ -752,4 +1130,14 @@ func boolToUInt8(value bool) uint8 {
 		return 1
 	}
 	return 0
+}
+
+func RecordSettlementGap(userID, tokenID int, requestID string, delta int, phase string) {
+	kind := LogTypeConsume
+	if delta > 0 {
+		kind = LogTypeRefund
+	} else {
+		delta = -delta
+	}
+	recordLogGap(&Log{UserId: userID, RequestId: requestID, Quota: delta, CreatedAt: common.GetTimestamp(), Type: kind}, fmt.Sprintf("settlement requires reconciliation phase=%s token_id=%d", phase, tokenID))
 }

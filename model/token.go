@@ -7,7 +7,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
 )
 
@@ -34,6 +33,9 @@ type Token struct {
 	AllowUserQuotaQuery bool   `json:"allow_user_quota_query"`
 	CacheExpiresAt      int64  `json:"-" gorm:"-"`
 	CacheMAC            string `json:"-" gorm:"-"`
+	// APIDUO:token-quota-epoch:BEGIN
+	QuotaEpoch string `json:"-" gorm:"-"`
+	// APIDUO:token-quota-epoch:END
 
 	/* APIDUO:key-model-mapping:BEGIN */
 	// ModelMapping 是这张 key 私有的「客户名 → 目录名」映射（JSON 对象）。
@@ -292,26 +294,9 @@ func GetTokenById(id int) (*Token, error) {
 }
 
 func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
-	if !fromDB && common.RedisEnabled {
-		// Try Redis first
-		token, err := cacheGetTokenByKey(key)
-		if err == nil {
-			return token, nil
-		}
-		// Don't return error - fall through to DB
-	}
-	token = &Token{}
-	if err = DB.Where(commonKeyCol+" = ?", key).First(token).Error; err != nil {
-		return nil, err
-	}
-	if common.RedisEnabled {
-		// 用数据库快照初始化或修复元数据，Lua 保留正在使用的额度计数。
-		// 初始化失败不影响本次读取。
-		if _, cacheErr := cacheInitToken(*token); cacheErr != nil {
-			common.SysLog(common.LogText("failed to init token cache: %s", cacheErr.Error()))
-		}
-	}
-	return token, nil
+	// APIDUO:token-publication:BEGIN
+	return readLiveToken(key, fromDB)
+	// APIDUO:token-publication:END
 }
 
 func (token *Token) Insert() error {
@@ -322,28 +307,48 @@ func (token *Token) Insert() error {
 
 // Update Make sure your token's fields is completed, because this will update non-zero values
 func (token *Token) Update() (err error) {
-	// 写库前失效缓存并设置 fence，防止并发读者把过期快照重新写回缓存。
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before update: %s", cacheErr.Error()))
-	}
-	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
+	// APIDUO:token-audit:BEGIN
+	return token.updateMetadata(false)
+}
+
+func (token *Token) updateInDB(db *gorm.DB) error {
+	// APIDUO:token-audit:END
+	// APIDUO:token-audit:BEGIN
+	return db.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
 		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
 		"allow_user_quota_query").Updates(token).Error
+	// APIDUO:token-audit:END
 }
 
 func (token *Token) SelectUpdate() (err error) {
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
-	}
-	// This can update zero values
-	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
+	// APIDUO:token-cache:BEGIN
+	return token.updateMetadata(true)
+	// APIDUO:token-cache:END
 }
 
 func (token *Token) Delete() (err error) {
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before delete: %s", cacheErr.Error()))
+	// APIDUO:token-audit:BEGIN
+	defer lockTokenMutations([]int{token.Id})()
+	return DB.Transaction(func(tx *gorm.DB) error { return token.deleteInDB(tx) })
+}
+
+func (token *Token) deleteInDB(db *gorm.DB) error {
+	// APIDUO:token-audit:END
+	// APIDUO:token-revocation:BEGIN
+	if common.RedisEnabled {
+		// 按主键撤销库中实际凭据，调用者可能只传了 ID。
+		var stored Token
+		if err := lockForUpdate(db).Select("key").Where("id = ?", token.Id).Take(&stored).Error; err != nil {
+			return err
+		}
+		if stored.Key == "" || invalidateTokenCacheForMutation(stored.Key) != nil {
+			return common.NewMessage("Operation failed")
+		}
 	}
-	return DB.Delete(token).Error
+	// APIDUO:token-revocation:END
+	// APIDUO:token-audit:BEGIN
+	return db.Delete(token).Error
+	// APIDUO:token-audit:END
 }
 
 func (token *Token) IsModelLimitsEnabled() bool {
@@ -399,20 +404,9 @@ func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
 		return nil
 	}
 	/* APIDUO:coding-plan-token-id-space:END */
-	if common.RedisEnabled {
-		gopool.Go(func() {
-			// 守卫式增量：哈希不存在时跳过，由下次读取从数据库水合，
-			// 绝不创建只有配额字段的残缺哈希。
-			if _, err := cacheApplyTokenQuotaDelta(tokenId, key, int64(quota)); err != nil {
-				common.SysLog(common.LogText("failed to increase token quota: %s", err.Error()))
-			}
-		})
-	}
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeTokenQuota, tokenId, quota)
-		return nil
-	}
-	return increaseTokenQuota(tokenId, quota)
+	// APIDUO:token-cache:BEGIN
+	return applyTokenQuotaDelta(tokenId, key, quota)
+	// APIDUO:token-cache:END
 }
 
 func increaseTokenQuota(id int, quota int) (err error) {
@@ -436,18 +430,9 @@ func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 		return nil
 	}
 	/* APIDUO:coding-plan-token-id-space:END */
-	if common.RedisEnabled {
-		gopool.Go(func() {
-			if _, err := cacheApplyTokenQuotaDelta(id, key, int64(-quota)); err != nil {
-				common.SysLog(common.LogText("failed to decrease token quota: %s", err.Error()))
-			}
-		})
-	}
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeTokenQuota, id, -quota)
-		return nil
-	}
-	return decreaseTokenQuota(id, quota)
+	// APIDUO:token-cache:BEGIN
+	return applyTokenQuotaDelta(id, key, -quota)
+	// APIDUO:token-cache:END
 }
 
 func decreaseTokenQuota(id int, quota int) (err error) {
@@ -474,27 +459,19 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 		return 0, common.NewMessage("Token IDs cannot be empty")
 	}
 
-	tx := DB.Begin()
-
-	var tokens []Token
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Find(&tokens).Error; err != nil {
-		tx.Rollback()
+	// APIDUO:token-audit:BEGIN
+	defer lockTokenMutations(ids)()
+	var count int
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		count, err = deleteTokenBatch(tx, ids, userId)
+		return err
+	})
+	if err != nil {
 		return 0, err
 	}
-	if err := invalidateTokensCache(tokens); err != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before batch delete: %s", err.Error()))
-	}
-
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Delete(&Token{}).Error; err != nil {
-		tx.Rollback()
-		return 0, err
-	}
-
-	if err := tx.Commit().Error; err != nil {
-		return 0, err
-	}
-
-	return len(tokens), nil
+	return count, nil
+	// APIDUO:token-audit:END
 }
 
 func GetTokenKeysByIds(ids []int, userId int) ([]Token, error) {

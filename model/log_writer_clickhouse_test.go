@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,13 +31,16 @@ func TestLogLegacySpoolInvalidUTF8(t *testing.T) {
 		data := []byte("{broken\n")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
 		t.Setenv("LOG_WRITER_ASYNC", "true")
+		t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
 		t.Setenv("LOG_WRITER_SPOOL_DIR", dir)
 		t.Cleanup(ShutdownLogWriter)
-		require.NoError(t, StartLogWriter())
-		require.NotNil(t, apiduoLogWriter)
-		reopened, err := newLogSpool(dir, 1)
+		require.ErrorContains(t, StartLogWriter(), "corrupt log spool record")
+		require.Nil(t, apiduoLogWriter)
+		require.True(t, logReplayBlocked.Load())
+		require.NoFileExists(t, filepath.Join(dir, logSpoolMarkerName))
+		kept, err := os.ReadFile(filepath.Join(dir, file))
 		require.NoError(t, err)
-		assert.Equal(t, logSpoolMarker{File: file, Offset: int64(len(data))}, reopened.marker)
+		require.Equal(t, data, kept)
 	})
 
 	require.NoError(t, db.Exec("ALTER TABLE logs MODIFY COLUMN username Nullable(String) DEFAULT NULL").Error)
@@ -62,7 +66,7 @@ func TestLogLegacySpoolInvalidUTF8(t *testing.T) {
 	require.NoError(t, err)
 	payload, err := encodeLogBatch([]*Log{legacy})
 	require.NoError(t, err)
-	payload = append([]byte("{broken\n"), payload...)
+	// 坏行会先阻断重放，独立使用完整行验证旧 UTF-8 数据和查询可见性。
 	pending, end, err := spool.Append(payload)
 	require.NoError(t, err)
 	require.NotEqual(t, file, pending)
@@ -105,6 +109,7 @@ func TestLogLegacySpoolInvalidUTF8(t *testing.T) {
 	assert.ErrorContains(t, err, "refusing automatic replay")
 	assert.Zero(t, replayed)
 	t.Setenv("LOG_WRITER_ASYNC", "true")
+	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
 	t.Setenv("LOG_WRITER_SPOOL_DIR", dir)
 	t.Cleanup(ShutdownLogWriter)
 	require.ErrorContains(t, StartLogWriter(), "retaining spool")
@@ -278,4 +283,39 @@ func BenchmarkClickHouseLogInserterBatch(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestLogClickHouseWriterRejectsSplitDatabase(t *testing.T) {
+	_, _, other := setupIsolatedClickHouseLogs(t)
+	setupIsolatedClickHouseLogs(t)
+	t.Setenv("LOG_SQL_DSN", other)
+	t.Setenv("LOG_WRITER_ASYNC", "true")
+	require.ErrorContains(t, StartLogWriter(), "log database split")
+	require.Nil(t, apiduoLogWriter)
+	require.True(t, logReplayBlocked.Load())
+	// 独立 fallback 使用相同的目标核对，拒绝时保留原确认位置。
+	spool, err := newLogSpool(t.TempDir(), 0)
+	require.NoError(t, err)
+	defer spool.Close()
+	f := &logFallback{spool: spool, dsn: other}
+	require.NoError(t, f.append([]byte("{}\n")))
+	require.ErrorContains(t, f.drain(t.Context()), "log database split")
+	require.Empty(t, spool.marker)
+	require.True(t, f.pending.Load())
+}
+
+func TestLogClickHouseInt32Boundary(t *testing.T) {
+	db, _, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, migrateClickHouseLogDB())
+	t.Setenv("LOG_WRITER_ASYNC", "true")
+	require.NoError(t, StartLogWriter())
+	for _, tokens := range []int{math.MaxInt32, math.MaxInt32 + 1, 1} {
+		require.NoError(t, EnqueueLog(&Log{Type: LogTypeConsume, CreatedAt: time.Now().Unix(), PromptTokens: tokens}))
+	}
+	ShutdownLogWriter()
+	require.True(t, logReplayBlocked.Load())
+	var count, total uint64
+	require.NoError(t, db.Raw("SELECT count(), toUInt64(sum(prompt_tokens)) FROM logs FINAL").Row().Scan(&count, &total))
+	require.EqualValues(t, 2, count)
+	require.EqualValues(t, math.MaxInt32+1, total)
 }

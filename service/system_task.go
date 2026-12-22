@@ -88,6 +88,9 @@ func init() {
 }
 
 type LogCleanupPayload struct {
+	// APIDUO:log-cleanup:BEGIN
+	Confirmed bool `json:"confirmed,omitempty"`
+	// APIDUO:log-cleanup:END
 	TargetTimestamp int64 `json:"target_timestamp"`
 	BatchSize       int   `json:"batch_size"`
 }
@@ -167,9 +170,22 @@ func StartSystemTaskRunner() {
 }
 
 func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
-	if targetTimestamp <= 0 {
-		return nil, errors.New("target timestamp is required")
+	// APIDUO:log-cleanup:BEGIN
+	return StartLogCleanupTaskWithConfirmation(context.Background(), targetTimestamp, false)
+}
+
+func StartLogCleanupTaskWithConfirmation(ctx context.Context, targetTimestamp int64, confirmed bool) (*model.SystemTask, error) {
+	if err := checkLogCleanup(ctx, targetTimestamp); err != nil {
+		return nil, err
 	}
+	estimate, err := EstimateLogCleanup(ctx, targetTimestamp)
+	if err != nil {
+		return nil, err
+	}
+	if err := estimate.checkConfirmation(confirmed); err != nil {
+		return nil, err
+	}
+	// APIDUO:log-cleanup:END
 
 	activeTask, err := model.GetActiveSystemTask(model.SystemTaskTypeLogCleanup)
 	if err != nil {
@@ -180,6 +196,9 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 	}
 
 	payload := LogCleanupPayload{
+		// APIDUO:log-cleanup:BEGIN
+		Confirmed: confirmed,
+		// APIDUO:log-cleanup:END
 		TargetTimestamp: targetTimestamp,
 		BatchSize:       logCleanupBatchSize,
 	}
@@ -342,10 +361,17 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 		failSystemTask(task, runnerID, err)
 		return
 	}
-	if payload.TargetTimestamp <= 0 {
-		failSystemTask(task, runnerID, errors.New("target timestamp is required"))
+	// APIDUO:log-cleanup:BEGIN
+	if !billingActivity.TryLock() {
+		failSystemTask(task, runnerID, common.NewMessage("Wait for billing to finish before cleaning logs."))
 		return
 	}
+	defer billingActivity.Unlock()
+	if err := checkLogCleanup(ctx, payload.TargetTimestamp); err != nil {
+		failSystemTask(task, runnerID, err)
+		return
+	}
+	// APIDUO:log-cleanup:END
 	if payload.BatchSize <= 0 {
 		payload.BatchSize = logCleanupBatchSize
 	}
@@ -362,6 +388,12 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 			failSystemTask(task, runnerID, err)
 			return
 		}
+		// APIDUO:log-cleanup:BEGIN
+		if err := logCleanupEstimate(remaining).checkConfirmation(payload.Confirmed); err != nil {
+			failSystemTask(task, runnerID, err)
+			return
+		}
+		// APIDUO:log-cleanup:END
 		syncLogCleanupStateFromRemaining(&state, remaining)
 		if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
 			logSystemTaskLockError(ctx, task, err)

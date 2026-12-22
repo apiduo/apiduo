@@ -128,7 +128,36 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 		return false
 	}
 
-	if err := PostConsumeQuota(relayInfo, feeQuota, 0, true); err != nil {
+	// APIDUO:ws-violation:BEGIN
+	ws := socketBilling(ctx)
+	id := ctx.GetString(common.RequestIdKey)
+	if ws != nil {
+		if ws.IsUncertain(id) {
+			return false
+		}
+		ws.Reserved(id, relayInfo.UserId, relayInfo.TokenId, relayInfo.SubscriptionId, 0, relayInfo.BillingSource)
+		ws.Charge(id, relayInfo.UserId, relayInfo.ChannelId, 0)
+		ws.Observe(id, feeQuota, 0, 0, 0)
+		ws.Attempt(id, "violation_fee", feeQuota)
+	}
+	result, err := postConsumeQuotaWithResult(relayInfo, feeQuota, 0, true)
+	if ws != nil {
+		out, confirmErr := confirmCharge(relayInfo, result.FundingApplied, result.TokenApplied || err == nil, err)
+		err = confirmErr
+		result.FundingApplied = out.Funding == "confirmed"
+		if result.FundingApplied {
+			ws.Charge(id, relayInfo.UserId, relayInfo.ChannelId, feeQuota)
+		}
+		ws.RecordOutcome(id, out, err)
+		if err != nil {
+			ws.ReportRequest(id, model.RecordWebSocketGap)
+		}
+	}
+	if err != nil {
+		if ws == nil {
+			recordUnsettledCharge(relayInfo, "violation_fee", feeQuota, feeQuota, result.FundingApplied, err)
+		}
+		// APIDUO:ws-violation:END
 		logger.LogError(ctx, common.LogText("failed to charge violation fee: %s", err.Error()))
 		return false
 	}
@@ -171,4 +200,5 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 
 	return true
 }
+
 /* APIDUO:legacy-unmarked:END */

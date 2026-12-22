@@ -180,7 +180,14 @@ func CountTokenRealtime(info *relaycommon.RelayInfo, request dto.RealtimeEvent, 
 			msgTokens := tokenkit.Count(model, request.Session.Instructions)
 			textToken += msgTokens
 		}
-	case dto.RealtimeEventResponseAudioDelta:
+		// APIDUO:ws-usage:BEGIN
+	case "response.text.delta", "response.output_text.delta":
+		textToken = tokenkit.Count(model, request.Delta)
+		if request.Delta != "" && textToken <= 0 {
+			return 0, 0, fmt.Errorf("unmeasurable realtime text output")
+		}
+	case dto.RealtimeEventResponseAudioDelta, "response.output_audio.delta":
+		// APIDUO:ws-usage:END
 		// count audio token
 		atk, err := CountAudioTokenOutput(request.Delta, info.OutputAudioFormat)
 		if err != nil {
@@ -198,7 +205,9 @@ func CountTokenRealtime(info *relaycommon.RelayInfo, request dto.RealtimeEvent, 
 			return 0, 0, fmt.Errorf("error counting audio token: %v", err)
 		}
 		audioToken += atk
-	case dto.RealtimeEventConversationItemCreated:
+		// APIDUO:realtime-input:BEGIN
+	case dto.RealtimeEventTypeConversationCreate, dto.RealtimeEventConversationItemCreated:
+		// APIDUO:realtime-input:END
 		if request.Item != nil {
 			switch request.Item.Type {
 			case "message":

@@ -63,6 +63,7 @@ func writeUserCache(user *UserBase, includeQuota bool) error {
 	if err != nil {
 		return err
 	}
+	// APIDUO:wallet-sync:BEGIN
 	const script = `
 local incoming = tonumber(ARGV[1])
 local pending = tonumber(redis.call('GET', KEYS[2]) or '0')
@@ -85,8 +86,8 @@ redis.call('HSET', KEYS[1],
   'Status', ARGV[5], 'Role', ARGV[6], 'Username', ARGV[7],
   'Setting', ARGV[8], 'AuthVersion', ARGV[1], 'CacheSchema', ARGV[9],
   'CacheExpiresAt', ARGV[13], 'CacheMAC', ARGV[14])
-if ARGV[10] == '1' and not string.match(redis.call('HGET', KEYS[1], 'Quota') or '', '^-?%d+$') then
-  redis.call('HSET', KEYS[1], 'Quota', ARGV[11])
+if ARGV[10] == '1' and (redis.call('HGET', KEYS[1], 'QuotaEpoch') ~= ARGV[15] or not string.match(redis.call('HGET', KEYS[1], 'Quota') or '', '^-?%d+$')) then
+  redis.call('HSET', KEYS[1], 'Quota', ARGV[11], 'QuotaEpoch', ARGV[15], 'QuotaOperation', ARGV[16], 'QuotaOutcome', '-1')
 end
 redis.call('EXPIRE', KEYS[1], ARGV[12])
 return 1`
@@ -94,8 +95,9 @@ return 1`
 		[]string{getUserCacheKey(user.Id), getUserAuthFenceKey(user.Id), getUserAuthVersionKey(user.Id)},
 		user.AuthVersion, user.Id, user.Group, user.Email, user.Status, user.Role,
 		user.Username, user.Setting, user.CacheSchema, includeQuotaArg, user.Quota, ttl,
-		user.CacheExpiresAt, mac,
+		user.CacheExpiresAt, mac, tokenQuotaBoot, tokenQuotaOperation(),
 	).Int()
+	// APIDUO:wallet-sync:END
 	if err != nil {
 		return err
 	}

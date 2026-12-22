@@ -32,18 +32,32 @@ type OpsSeriesPoint struct {
 // 取原始行到内存算分位是可接受的；30 天就是 240 万行，会撑爆。
 const opsSeriesMaxSpan = int64(8 * 86400)
 
+func OpsWindow(from, to int64) (int64, int64) {
+	if to-from > opsSeriesMaxSpan {
+		to = from + opsSeriesMaxSpan
+	}
+	return from, to
+}
+
+func OpsBucket(from, to, bucket int64) int64 {
+	if bucket <= 0 {
+		bucket = 600
+	}
+	// 按 Unix 时间对齐时，窗口两端可能各占一个不完整的桶。
+	const maxBuckets = 2000
+	return max(bucket, (to-from+maxBuckets-2)/(maxBuckets-1))
+}
+
 // ScanOpsSeries 按时间桶聚合请求量、失败请求数与延迟分位。
 //
 // 分位在 Go 里算而不是 SQL：SQLite 没有 percentile 函数，
 // ClickHouse 有但两个库都要能跑，与其写两套不如取原始 use_time。
 // 失败按 request_id 去重——日志是按「渠道尝试」写的，重试会留多行。
 func ScanOpsSeries(ctx context.Context, from, to, bucket int64, modelFilter string) ([]OpsSeriesPoint, error) {
-	if bucket <= 0 {
-		bucket = 600
-	}
-	if to-from > opsSeriesMaxSpan {
-		to = from + opsSeriesMaxSpan
-	}
+	from, to = OpsWindow(from, to)
+	bucket = OpsBucket(from, to, bucket)
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	// 日志库是 ClickHouse 时走原生聚合：让数据库算分位，
 	// 只回聚合行。否则把几十万行取回 Go，CPU 全花在排序上。
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
@@ -218,9 +232,9 @@ type OpsBreakdownRow struct {
 // 维度只能是白名单枚举：直接把 dim 拼进 GROUP BY 会变成注入点，
 // 而且写错时容易静默返回全量，让调用方以为筛选生效了。
 func ScanOpsBreakdown(ctx context.Context, from, to int64, dim, modelFilter string) ([]OpsBreakdownRow, error) {
-	if to-from > opsSeriesMaxSpan {
-		to = from + opsSeriesMaxSpan
-	}
+	from, to = OpsWindow(from, to)
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return scanOpsBreakdownCH(ctx, from, to, dim, modelFilter)
 	}
@@ -499,9 +513,9 @@ func ScanErrorClusters(ctx context.Context, from, to int64, limit int, modelFilt
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	if to-from > opsSeriesMaxSpan {
-		to = from + opsSeriesMaxSpan
-	}
+	from, to = OpsWindow(from, to)
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return scanErrorClustersCH(ctx, from, to, limit, modelFilter)
 	}
@@ -618,9 +632,9 @@ type ChannelMarginRow struct {
 // 后者是「该去配单价了」的提醒。两者混在一张表里，运营才知道
 // 下一步该做什么。
 func ScanChannelMargins(ctx context.Context, from, to int64) ([]ChannelMarginRow, error) {
-	if to-from > opsSeriesMaxSpan {
-		to = from + opsSeriesMaxSpan
-	}
+	from, to = OpsWindow(from, to)
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return scanChannelMarginsCH(ctx, from, to)
 	}

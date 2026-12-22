@@ -3,16 +3,23 @@ package model
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
+
+var logSpoolNow = time.Now
 
 type logSpoolFile interface {
 	io.WriteCloser
@@ -70,9 +77,39 @@ func newLogSpool(dir string, maxSize int64) (*logSpool, error) {
 		}
 		return nil, err
 	}
-	// A corrupt marker must not stop log writing; replaying from the start of
-	// the spool at worst reinserts batches that were already stored.
-	_ = json.Unmarshal(data, &spool.marker)
+	// 仅损坏的 JSON 沿用全量重放。可解析但不能证明边界的 marker 留给人工核对。
+	var raw common.RawMessage
+	if common.Unmarshal(data, &raw) != nil {
+		return spool, nil
+	}
+	var next struct {
+		File   string `json:"file"`
+		Offset *int64 `json:"offset"`
+	}
+	if common.Unmarshal(data, &next) != nil || next.Offset == nil || *next.Offset < 0 {
+		return nil, fmt.Errorf("invalid log spool marker %s", markerPath)
+	}
+	nameOK, _ := regexp.MatchString(`^logspool-[a-zA-Z0-9_.~-]+\.jsonl$`, next.File)
+	path := filepath.Join(dir, next.File)
+	if !nameOK {
+		return nil, fmt.Errorf("invalid log spool marker file %q", next.File)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || *next.Offset > info.Size() {
+		return nil, fmt.Errorf("invalid log spool marker target %q at %d", next.File, *next.Offset)
+	}
+	if *next.Offset > 0 {
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		var last [1]byte
+		if _, err := file.ReadAt(last[:], *next.Offset-1); err != nil || last[0] != '\n' {
+			return nil, fmt.Errorf("log spool marker %q at %d splits a record", next.File, *next.Offset)
+		}
+	}
+	spool.marker = logSpoolMarker{File: next.File, Offset: *next.Offset}
 	return spool, nil
 }
 
@@ -115,13 +152,17 @@ func (s *logSpool) Confirm(name string, offset int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.marker.File == name && s.marker.Offset >= offset {
+	if name < s.marker.File || name == s.marker.File && offset < s.marker.Offset {
+		return errors.New("refusing to move log spool marker backwards")
+	}
+	if s.marker.File == name && s.marker.Offset == offset {
 		return nil
 	}
-	s.marker = logSpoolMarker{File: name, Offset: offset}
-	if err := s.writeMarkerLocked(); err != nil {
+	next := logSpoolMarker{File: name, Offset: offset}
+	if err := s.writeMarkerLocked(next); err != nil {
 		return err
 	}
+	s.marker = next
 	s.cleanupLocked()
 	return nil
 }
@@ -162,6 +203,27 @@ func (s *logSpool) ForEachPending(fn func([]byte) error) (string, int64, error) 
 	return lastFile, lastOffset, nil
 }
 
+// 失去目标探测能力时，连残尾也不能视为已经完成交接。
+func (s *logSpool) requireConfirmed() error {
+	files, err := s.listFilesLocked()
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		if name < s.marker.File {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(s.dir, name))
+		if err != nil {
+			return err
+		}
+		if info.Size() > 0 && (name != s.marker.File || info.Size() != s.marker.Offset) {
+			return fmt.Errorf("log spool requires replay: %s", name)
+		}
+	}
+	return nil
+}
+
 func (s *logSpool) rotateLocked() error {
 	if s.file != nil {
 		err := s.file.Close()
@@ -170,7 +232,40 @@ func (s *logSpool) rotateLocked() error {
 			return err
 		}
 	}
-	name := logSpoolPrefix + "-" + time.Now().Format("20060102T150405.000000000") + logSpoolSuffix
+	files, err := s.listFilesLocked()
+	if err != nil {
+		return err
+	}
+	high := max(s.marker.File, s.name)
+	if len(files) > 0 {
+		high = max(high, files[len(files)-1])
+	}
+	const layout = "logspool-20060102T150405.000000000.jsonl"
+	name := logSpoolNow().Format(layout)
+	if name <= high {
+		// 按文件中的墙上时间做无时区进位。非标准旧名追加后缀，绝不回到更小的位置。
+		last, parseErr := time.Parse(layout, high)
+		if parseErr == nil {
+			name = last.Add(time.Nanosecond).Format(layout)
+		}
+		if name <= high {
+			// 非标准旧名只扩展一次；之后递增固定宽度序号，重启从最大文件名续写。
+			stem := strings.TrimSuffix(high, logSpoolSuffix)
+			var seq uint64
+			if i := strings.LastIndexByte(stem, '~'); i >= 0 && len(stem)-i == 21 {
+				if n, e := strconv.ParseUint(stem[i+1:], 10, 64); e == nil {
+					stem, seq = stem[:i], n
+				}
+			}
+			if len(stem) > 228 {
+				stem = logSpoolPrefix + "-~"
+			}
+			name = fmt.Sprintf("%s~%020d%s", stem, seq+1, logSpoolSuffix)
+			if name <= high {
+				return errors.New("cannot rotate log spool past legacy filename")
+			}
+		}
+	}
 	file, err := os.OpenFile(filepath.Join(s.dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
@@ -179,8 +274,8 @@ func (s *logSpool) rotateLocked() error {
 	return nil
 }
 
-func (s *logSpool) writeMarkerLocked() error {
-	data, err := json.Marshal(s.marker)
+func (s *logSpool) writeMarkerLocked(next logSpoolMarker) error {
+	data, err := common.Marshal(next)
 	if err != nil {
 		return err
 	}
@@ -257,7 +352,9 @@ func replaySpoolFile(path string, start int64, fn func([]byte) error) (int64, er
 	offset := start
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		if len(line) > 1 {
+		if len(line) == 1 && line[0] == '\n' {
+			offset++
+		} else if len(line) > 1 {
 			// A record without its trailing newline is a torn tail from a crash;
 			// dropping it keeps the replay position on a record boundary.
 			if line[len(line)-1] == '\n' {
@@ -274,4 +371,125 @@ func replaySpoolFile(path string, start int64, fn func([]byte) error) (int64, er
 			return offset, readErr
 		}
 	}
+}
+
+// 缺口与普通重放 marker 分离。只记录核对所需标识，不保存请求正文或凭据。
+var logGapMu sync.Mutex
+
+func logGapDirectories() []string {
+	main := common.GetEnvOrDefaultString("LOG_WRITER_SPOOL_DIR", "data/log_spool")
+	return []string{main, common.GetEnvOrDefaultString("LOG_SYNC_FALLBACK_SPOOL_DIR", filepath.Join(main, "fallback"))}
+}
+
+func recordLogGap(row *Log, reason string) {
+	logGapMu.Lock()
+	defer logGapMu.Unlock()
+	logReplayBlocked.Store(true)
+	if row == nil {
+		row = &Log{}
+	}
+	note := fmt.Sprintf("detected=%d created_at=%d user_id=%d type=%d quota=%d request_id=%q reason=%q\n", common.GetTimestamp(), row.CreatedAt, row.UserId, row.Type, row.Quota, row.RequestId, reason)
+	if paths := writePendingLogGap("log-gap-"+common.GetUUID()+".pending", note); len(paths) > 0 {
+		common.SysError(common.LogText("Log gap %v blocks billing and cleanup. Reconcile before renaming to .pending.resolved", paths))
+	}
+}
+
+func writePendingLogGap(name, note string) []string {
+	var paths []string
+	for _, dir := range logGapDirectories() {
+		path := filepath.Join(dir, name)
+		if err := persistLogGap(dir, name, note); err != nil {
+			common.SysError(common.LogText("Cannot persist log gap in %s: %s", dir, err.Error()))
+			// 创建后写入或 Sync 失败也可能留下同一 UUID 的副本。
+			if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
+				paths = append(paths, path)
+			}
+			continue
+		}
+		return append(paths, path)
+	}
+	common.SysError(common.LogText("No writable log gap directory: %s", note))
+	return nil
+}
+
+func resolveShutdownGaps(paths []string) {
+	for _, path := range paths {
+		if err := os.Rename(path, path+".resolved"); err != nil {
+			logReplayBlocked.Store(true)
+			common.SysError(common.LogText("Cannot resolve log writer shutdown gap: %s", err.Error()))
+		}
+	}
+}
+
+func persistLogGap(dir, name, note string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(note)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	parent, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
+}
+
+func restoreLogGaps() error {
+	taskLogProducers.Lock()
+	err := scanLogGapsLocked()
+	saved := hasTaskCheckpointsLocked()
+	taskLogProducers.Unlock()
+	if err == nil && DB != nil && saved {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if checkErr := ReconcileTaskBillingCommits(ctx, 0, 1<<63-1); checkErr != nil {
+			common.SysError(common.LogText("Task commit checks pending after restart: %s", checkErr.Error()))
+		}
+	}
+	return err
+}
+
+func scanLogGapsLocked() error {
+	logGapMu.Lock()
+	defer logGapMu.Unlock()
+	logReplayBlocked.Store(true)
+	blocked := false
+	var failures error
+	for _, dir := range logGapDirectories() {
+		files, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			failures = errors.Join(failures, fmt.Errorf("scan log gaps in %s: %w", dir, err))
+			continue
+		}
+		for _, file := range files {
+			name := file.Name()
+			if !strings.HasPrefix(name, "log-gap-") {
+				continue
+			}
+			if strings.HasSuffix(name, ".pending.resolved") {
+				common.SysLog(common.LogText("Operator resolved log gap %s", name))
+			} else if strings.HasSuffix(name, ".pending") {
+				if strings.HasPrefix(name, taskCheckpointPrefix) {
+					if file.Type().IsRegular() && loadTaskCheckpointLocked(filepath.Join(dir, name)) {
+						continue
+					}
+					failures = errors.Join(failures, fmt.Errorf("invalid task receipt %s", filepath.Join(dir, name)))
+				}
+				blocked = true
+				common.SysError(common.LogText("Unresolved log gap %s blocks billing and cleanup", filepath.Join(dir, name)))
+			}
+		}
+	}
+	logReplayBlocked.Store(blocked || failures != nil)
+	return failures
 }

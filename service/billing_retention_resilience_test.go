@@ -22,13 +22,15 @@ import (
 //	"dir"     – a non-empty directory sits at the export path so os.Remove fails
 func seedStatementForPurge(t *testing.T, db *gorm.DB, period string, userId int, fileMode string) (int, string) {
 	t.Helper()
+	start, end, boundsErr := BillingPeriodBounds(period)
+	require.NoError(t, boundsErr)
 	statement := &model.BillingStatement{
 		Period: period, UserId: userId, Username: "u", Status: model.BillingStatusIssued,
-		PeriodStart: 1, PeriodEnd: 2,
+		PeriodStart: start, PeriodEnd: end, Requests: 1, TotalQuota: 100, TotalAmount: "0.000200",
 	}
 	require.NoError(t, db.Create(statement).Error)
 	require.NoError(t, db.Create(&model.BillingStatementLine{
-		StatementId: statement.Id, UserId: userId, CreatedAt: 1,
+		StatementId: statement.Id, UserId: userId, CreatedAt: start,
 		Type: model.LogTypeConsume, Quota: 100, Amount: "0.000200",
 	}).Error)
 	objectKey := BillingExportKey(period, statement.Id, userId, BillingProjectionAdmin)
@@ -124,7 +126,10 @@ func TestPurgeBillingBeforeResumesAfterDeleteFailure(t *testing.T) {
 	assert.Equal(t, 2, failed.Statements, "first batch is committed before the failure")
 	assert.EqualValues(t, 2, failed.Lines)
 	assert.Equal(t, 2, failed.Exports)
-	assert.Equal(t, 3, failed.Files, "each export file is removed before its row delete")
+	assert.Equal(t, 2, failed.Files, "only committed batches may remove files")
+	blockedPath, err := ExportFilePath(BillingExportKey("2026-03", blockedID, 9, BillingProjectionAdmin))
+	require.NoError(t, err)
+	require.FileExists(t, blockedPath)
 
 	var left int64
 	require.NoError(t, db.Model(&model.BillingStatement{}).Where("period < ?", "2026-06").Count(&left).Error)
@@ -141,7 +146,7 @@ func TestPurgeBillingBeforeResumesAfterDeleteFailure(t *testing.T) {
 	assert.Equal(t, 1, resumed.Statements)
 	assert.EqualValues(t, 1, resumed.Lines)
 	assert.Equal(t, 1, resumed.Exports)
-	assert.Zero(t, resumed.Files, "the archive file of the failed batch was already removed")
+	assert.Equal(t, 1, resumed.Files, "retry must remove the retained archive after commit")
 
 	require.NoError(t, db.Model(&model.BillingStatement{}).Where("period < ?", "2026-06").Count(&left).Error)
 	assert.Zero(t, left, "retry clears the remaining expired statement")
@@ -214,4 +219,36 @@ func TestPurgeBillingBeforeDefaultBatchSizeIsUsable(t *testing.T) {
 	assert.Equal(t, 1, result.Statements)
 	assert.Equal(t, 1, result.Exports)
 	assert.Equal(t, 1, result.Files)
+}
+
+func TestBillingRetentionPreservesPendingEvidence(t *testing.T) {
+	db := setupBillingTestDB(t)
+	t.Setenv(ExportFileDirEnv, t.TempDir())
+	id, key := seedStatementForPurge(t, db, "2025-10", 1, "file")
+	seedStatementForPurge(t, db, "2025-10", 2, "file")
+	at, end, err := BillingPeriodBounds("2025-10")
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.BillingStatementLine{}).Where("statement_id = ?", id).Update("request_id", "ack").Error)
+	eventKey := "task_initial:9"
+	require.NoError(t, db.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, Quota: 100, CreatedAt: at, RequestId: "ack", TaskEventKey: &eventKey}).Error)
+	intent := model.TaskBillingLogOutbox{TaskId: 9, CreatedAt: end + 1, EventKey: "task_initial:9", Payload: model.LongText(fmt.Sprintf(`{"initial_request_id":"ack","delta":{"user_id":1,"request_id":"ack","created_at":%d,"type":2,"quota":100}}`, at))}
+	require.NoError(t, db.Create(&intent).Error)
+	first, err := purgeBillingBefore(t.Context(), "2025-11", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first.Statements)
+	path, err := ExportFilePath(key)
+	require.NoError(t, err)
+	require.FileExists(t, path)
+	n, err := model.CountBillingStatementLines(id)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	require.NoError(t, model.FlushTaskBillingLogs(t.Context(), 5))
+	require.NoError(t, db.First(&intent, intent.Id).Error)
+	require.Positive(t, intent.DeliveredAt)
+	require.NoError(t, db.Model(&model.Log{}).Count(&n).Error)
+	require.EqualValues(t, 1, n)
+	second, err := purgeBillingBefore(t.Context(), "2025-11", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, second.Statements)
+	assert.Equal(t, 1, second.Files)
 }

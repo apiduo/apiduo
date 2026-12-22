@@ -1,12 +1,19 @@
 package mcp
 
 import (
-	"encoding/json"
+	"net"
+	"net/url"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/glebarez/sqlite"
+	sqlmysql "github.com/go-sql-driver/mysql"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -32,7 +39,7 @@ func TestQueryParamsSQLiteCountsEachParamIndependently(t *testing.T) {
 		if blamed != "" {
 			info["failed_param"] = blamed
 		}
-		raw, _ := json.Marshal(map[string]any{"admin_info": info})
+		raw, _ := common.Marshal(map[string]any{"admin_info": info})
 		row := model.Log{
 			CreatedAt: time.Now().Unix(),
 			Type:      typ,
@@ -53,7 +60,7 @@ func TestQueryParamsSQLiteCountsEachParamIndependently(t *testing.T) {
 	// 真正的取值失败：单参数快照，写入侧归因给 n
 	insert(logTypeError, map[string]any{"n": "9"}, "upstream 400 invalid value", "n")
 
-	stats, err := queryParamsSQLite(db, "batch-image", []string{"n", "aspect_ratio"}, time.Now().AddDate(0, 0, -7).Unix())
+	stats, err := queryParams(db, "batch-image", []string{"n", "aspect_ratio"}, time.Now().AddDate(0, 0, -7).Unix())
 	if err != nil {
 		t.Fatalf("批量查询失败: %v", err)
 	}
@@ -98,5 +105,50 @@ func TestSnapshotKeepsDeclaredSwitchParams(t *testing.T) {
 	// 归因要能顺着错误原文点名到参数。
 	if got := blameFrom(`watermark 取值 "yes" 不被模型 x 接受，可选：true, false`, snap); got != "watermark" {
 		t.Fatalf("failed_param = %q，期望 watermark", got)
+	}
+}
+
+func TestObservationsSQLDialects(t *testing.T) {
+	for _, key := range []string{"TEST_MYSQL_DSN", "TEST_POSTGRES_DSN"} {
+		t.Run(key, func(t *testing.T) {
+			dsn := os.Getenv(key)
+			if dsn == "" {
+				t.Skip(key + " not configured")
+			}
+			var driver gorm.Dialector
+			if key == "TEST_MYSQL_DSN" {
+				cfg, err := sqlmysql.ParseDSN(dsn)
+				require.NoError(t, err)
+				host, _, err := net.SplitHostPort(cfg.Addr)
+				require.NoError(t, err)
+				require.True(t, net.ParseIP(host).IsLoopback())
+				driver = mysql.Open(dsn)
+			} else {
+				u, err := url.Parse(dsn)
+				require.NoError(t, err)
+				require.True(t, net.ParseIP(u.Hostname()).IsLoopback())
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			conn, err := db.DB()
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec("CREATE TEMPORARY TABLE logs (model_name VARCHAR(64), created_at BIGINT, type INT, other TEXT)").Error; err != nil {
+					return err
+				}
+				const snap = `{"admin_info":{"param_snapshot":{"n":"3","other":"4"},"failed_param":"n"}}`
+				for _, typ := range []int{logTypeConsume, logTypeMCPObservation, logTypeError, 1} {
+					if err := tx.Exec("INSERT INTO logs VALUES ('img', 1, ?, ?)", typ, snap).Error; err != nil {
+						return err
+					}
+				}
+				stats, err := queryParams(tx, "img", []string{"n"}, 0)
+				require.NoError(t, err)
+				require.Equal(t, []ParamStat{{Param: "n", Value: "3", OK: 2, Fail: 1}}, stats)
+				return nil
+			}))
+		})
 	}
 }

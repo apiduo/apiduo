@@ -618,7 +618,11 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	}
 
 	// 提交事务
-	return tx.Commit().Error
+	// APIDUO:wallet-sync:BEGIN
+	err = tx.Commit().Error
+	refreshWallet(user.Id)
+	return err
+	// APIDUO:wallet-sync:END
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
@@ -1253,11 +1257,28 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 	if !fromDB && common.RedisEnabled {
 		return getUserQuotaCache(id)
 	}
+	// APIDUO:wallet-sync:BEGIN
+	live := !fromDB && common.BatchUpdateEnabled
+	if live {
+		g := walletLock(id)
+		g.Lock()
+		defer g.Unlock()
+		if err := walletReadyLocked(id); err != nil {
+			return 0, err
+		}
+	}
+	// APIDUO:wallet-sync:END
 	err = DB.Model(&User{}).Where("id = ?", id).Select("quota").Find(&quota).Error
 	if err != nil {
 		return 0, err
 	}
 
+	// APIDUO:wallet-sync:BEGIN
+	if live {
+		balance, adjustErr := (tokenBalance{Remaining: quota}).adjusted(walletDelta(id))
+		return balance.Remaining, adjustErr
+	}
+	// APIDUO:wallet-sync:END
 	return quota, nil
 }
 
@@ -1337,7 +1358,33 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
+// APIDUO:wallet-cache-handoff:BEGIN
+// 仅在同一钱包分片从写库前一直持有到缓存交接时使用增量。
+func syncWalletDeltaLocked(id int, delta int64) {
+	if !common.RedisEnabled || delta == 0 {
+		return
+	}
+	if _, dirty := walletRebuild.Load(id); dirty {
+		return
+	}
+	if _, err := cacheApplyUserQuotaDelta(id, delta); err != nil {
+		// 已确认主库写入与仅入队的批次分开处理。恢复前不再使用旧哈希。
+		walletRebuild.Store(id, walletDBOnly) // walletDBOnlyAllowed 在批次落库前仍拒绝降级。
+		common.SysError(common.LogText("Wallet cache resync required for user %d: %s", id, err.Error()))
+	}
+}
+
+// APIDUO:wallet-cache-handoff:END
+
 func IncreaseUserQuota(id int, quota int, db bool) (err error) {
+	// APIDUO:wallet-handoff:BEGIN
+	if quota == 0 {
+		return nil
+	}
+	guard := walletLock(id)
+	guard.Lock()
+	defer guard.Unlock()
+	// APIDUO:wallet-handoff:END
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
@@ -1345,68 +1392,80 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 		return err
 	}
 	if !db && common.BatchUpdateEnabled {
+		// APIDUO:wallet-owner:BEGIN
+		var owner User
+		if err := DB.Select("id").Take(&owner, id).Error; err != nil {
+			return err
+		}
+		// APIDUO:wallet-owner:END
 		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
-		gopool.Go(func() {
-			if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
-				common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
-			}
-		})
+		// APIDUO:wallet-cache-handoff:BEGIN
+		syncWalletDeltaLocked(id, int64(quota))
+		// APIDUO:wallet-cache-handoff:END
 		return nil
 	}
+	// APIDUO:wallet-cache-handoff:BEGIN
 	if err := increaseUserQuota(id, quota); err != nil {
+		if common.RedisEnabled {
+			walletRebuild.Store(id, walletNeedsVerification)
+		}
 		return err
 	}
-	gopool.Go(func() {
-		if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
-			common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
-		}
-	})
+	syncWalletDeltaLocked(id, int64(quota))
+	// APIDUO:wallet-cache-handoff:END
 	return nil
 }
 
 func increaseUserQuota(id int, quota int) (err error) {
-	result := DB.Model(&User{}).
-		Where("id = ? AND quota <= ?", id, common.MaxWalletQuota-quota).
-		Update("quota", gorm.Expr("quota + ?", quota))
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 1 {
+	// APIDUO:wallet-sync:BEGIN
+	if quota == 0 {
 		return nil
 	}
-	var count int64
-	if err := DB.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
-		return err
-	}
-	if count == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return ErrWalletQuotaLimitExceeded
+	return writeWalletDelta(id, quota, false)
+	// APIDUO:wallet-sync:END
 }
 
 func DecreaseUserQuota(id int, quota int, db bool) (err error) {
+	// APIDUO:wallet-handoff:BEGIN
+	if quota == 0 {
+		return nil
+	}
+	guard := walletLock(id)
+	guard.Lock()
+	defer guard.Unlock()
+	// APIDUO:wallet-handoff:END
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
-	gopool.Go(func() {
-		err := cacheDecrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog(common.LogText("failed to decrease user quota: %s", err.Error()))
-		}
-	})
+	// APIDUO:wallet-cache-handoff:BEGIN
 	if !db && common.BatchUpdateEnabled {
+		// APIDUO:wallet-owner:BEGIN
+		var owner User
+		if err := DB.Select("id").Take(&owner, id).Error; err != nil {
+			return err
+		}
+		// APIDUO:wallet-owner:END
 		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
-		return nil
+	} else if err := decreaseUserQuota(id, quota); err != nil {
+		if common.RedisEnabled {
+			walletRebuild.Store(id, walletNeedsVerification)
+		}
+		return err
 	}
-	return decreaseUserQuota(id, quota)
+	syncWalletDeltaLocked(id, -int64(quota))
+	// APIDUO:wallet-cache-handoff:END
+	// APIDUO:wallet-handoff:BEGIN
+	return nil
+	// APIDUO:wallet-handoff:END
 }
 
 func decreaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota)).Error
-	if err != nil {
-		return err
+	// APIDUO:wallet-sync:BEGIN
+	if quota == 0 {
+		return nil
 	}
-	return err
+	return writeWalletDelta(id, -quota, false)
+	// APIDUO:wallet-sync:END
 }
 
 func DeltaUpdateUserQuota(id int, delta int) (err error) {
@@ -1446,18 +1505,22 @@ func UpdateUserUsedQuota(id int, quota int) {
 		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
 		return
 	}
-	if err := DB.Model(&User{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error; err != nil {
+	// APIDUO:billing-close:BEGIN
+	if err := DB.Unscoped().Model(&User{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error; err != nil {
+		// APIDUO:billing-close:END
 		common.SysLog(common.LogText("failed to update user used quota: %s", err.Error()))
 	}
 }
 
 func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
+	// APIDUO:billing-close:BEGIN
+	err := DB.Unscoped().Model(&User{}).Where("id = ?", id).Updates(
 		map[string]any{
 			"used_quota":    gorm.Expr("used_quota + ?", quota),
 			"request_count": gorm.Expr("request_count + ?", count),
 		},
 	).Error
+	// APIDUO:billing-close:END
 	if err != nil {
 		common.SysLog(common.LogText("failed to update user used quota and request count: %s", err.Error()))
 		return
@@ -1488,16 +1551,16 @@ func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, r
 
 // GetUsernameById gets username from Redis first, falls back to DB if needed
 func GetUsernameById(id int, fromDB bool) (username string, err error) {
+	// APIDUO:wallet-sync:BEGIN
+	// 记录调额日志时，刷新必须在本次数据库与缓存生命周期内完成。
 	defer func() {
-		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) {
-			gopool.Go(func() {
-				if err := PublishUserAuthCache(id); err != nil {
-					common.SysLog(common.LogText("failed to update user name cache: %s", err.Error()))
-				}
-			})
+			if updateErr := PublishUserAuthCache(id); updateErr != nil {
+				common.SysLog(common.LogText("failed to update user name cache: %s", updateErr.Error()))
+			}
 		}
 	}()
+	// APIDUO:wallet-sync:END
 	if !fromDB && common.RedisEnabled {
 		username, err := getUserNameCache(id)
 		if err == nil {

@@ -26,6 +26,9 @@ func TestBillingAggregateContextLeavesOtherDialectsAlone(t *testing.T) {
 	} {
 		common.SetLogDatabaseType(dialect)
 		ctx := billingAggregateContext(context.Background())
+		heavy, cancel := HeavyLogRead(ctx)
+		cancel()
+		require.Equal(t, ctx, heavy)
 		assert.Equal(t, context.Background(), ctx, "dialect %s 不应改写 context", dialect)
 	}
 }
@@ -55,6 +58,20 @@ func TestBillingAggregateContextReachesClickHouse(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	for _, heavy := range []bool{false, true} {
+		read, stop := shortLogRead([]context.Context{ctx}, nil)
+		want := "512000000"
+		if heavy {
+			stop()
+			read, stop = HeavyLogRead(ctx)
+			want = "800000000"
+		}
+		var mem, mode, workers string
+		err := conn.QueryRow(read, "SELECT toString(getSetting('max_memory_usage')),toString(getSetting('read_overflow_mode')),toString(getSetting('max_threads'))").Scan(&mem, &mode, &workers)
+		stop()
+		require.NoError(t, err)
+		require.Equal(t, []string{want, "throw", "2"}, []string{mem, mode, workers})
+	}
 	tuned := billingAggregateContext(ctx)
 
 	var memory, spill, threads string
@@ -129,7 +146,15 @@ func TestBeginBillingAggregateBoundsConcurrency(t *testing.T) {
 func TestRunBillingAggregateRetriesOnlyOnMemoryLimit(t *testing.T) {
 	t.Run("241 一次后成功", func(t *testing.T) {
 		attempts := 0
-		err := runBillingAggregate(context.Background(), func(context.Context) error {
+		var deadline time.Time
+		err := runBillingAggregate(context.Background(), func(ctx context.Context) error {
+			end, ok := ctx.Deadline()
+			require.True(t, ok)
+			if attempts == 0 {
+				deadline = end
+			} else {
+				require.Equal(t, deadline, end)
+			}
 			attempts++
 			if attempts == 1 {
 				return &clickhouse.Exception{Code: 241}
@@ -161,4 +186,39 @@ func TestRunBillingAggregateRetriesOnlyOnMemoryLimit(t *testing.T) {
 	})
 
 	require.Equal(t, 0, len(billingAggregateSlots), "重试等待期间必须已释放名额")
+}
+
+func TestLogReadBudgets(t *testing.T) {
+	original := common.LogDatabaseType()
+	defer common.SetLogDatabaseType(original)
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+	parent, cancelParent := context.WithCancel(context.Background())
+	started := time.Now()
+	read, stopRead := streamLogRead(parent)
+	defer stopRead()
+	deadline, ok := read.Deadline()
+	require.True(t, ok)
+	require.False(t, deadline.Before(started.Add(180*time.Second)))
+	require.False(t, deadline.After(time.Now().Add(180*time.Second)))
+	cancelParent()
+	require.ErrorIs(t, read.Err(), context.Canceled)
+	for _, seconds := range []int{10, 20, 180} {
+		settings := clickhouse.Settings{"output_format_native_write_json_as_string": 1}
+		parent, cancel := context.WithCancel(t.Context())
+		memory := 512_000_000
+		if seconds == 180 {
+			memory = billingAggregateMemoryUsage
+		}
+		ctx, stop := budgetLogRead(parent, seconds, memory, settings)
+		_, ok := ctx.Deadline()
+		require.True(t, ok)
+		require.Equal(t, seconds, settings["max_execution_time"])
+		require.Equal(t, 2, settings["max_threads"])
+		require.Equal(t, memory, settings["max_memory_usage"])
+		require.Equal(t, 1, settings["output_format_native_write_json_as_string"])
+		require.Equal(t, "throw", settings["read_overflow_mode"])
+		cancel()
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		stop()
+	}
 }

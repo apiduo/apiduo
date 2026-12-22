@@ -1,6 +1,9 @@
 package controller
 
 import (
+	// APIDUO:token-audit:BEGIN
+	"maps"
+	// APIDUO:token-audit:END
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,6 +43,9 @@ type tokenRequest struct {
 }
 
 type tokenResponse struct {
+	// APIDUO:token-version:BEGIN
+	EditVersion string `json:"edit_version"`
+	// APIDUO:token-version:END
 	*model.Token
 	AutoGroups []string `json:"auto_groups"`
 }
@@ -68,7 +74,9 @@ func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
 	if len(autoGroups) == 0 {
 		autoGroups = nil
 	}
-	return &tokenResponse{Token: &maskedToken, AutoGroups: autoGroups}
+	// APIDUO:token-version:BEGIN
+	return &tokenResponse{Token: &maskedToken, AutoGroups: autoGroups, EditVersion: token.EditVersion()}
+	// APIDUO:token-version:END
 }
 
 func buildMaskedTokenResponses(tokens []*model.Token) []*tokenResponse {
@@ -408,7 +416,9 @@ func AddToken(c *gin.Context) {
 		/* APIDUO:key-model-mapping:END */
 	}
 	cleanToken.AllowUserQuotaQuery = request.AllowUserQuotaQuery == nil || *request.AllowUserQuotaQuery
-	err = cleanToken.Insert()
+	// APIDUO:token-audit:BEGIN
+	err = cleanToken.InsertWithAudit(c, params)
+	// APIDUO:token-audit:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -430,7 +440,9 @@ func DeleteToken(c *gin.Context) {
 	}
 	params := tokenAuditParams(c)
 	params["id"], params["name"] = token.Id, token.Name
-	err = token.Delete()
+	// APIDUO:token-audit:BEGIN
+	err = token.DeleteWithAudit(c, params)
+	// APIDUO:token-audit:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -445,7 +457,9 @@ func DeleteToken(c *gin.Context) {
 func UpdateToken(c *gin.Context) {
 	userId := c.GetInt("id")
 	statusOnly := c.Query("status_only")
-	request := tokenRequest{}
+	// APIDUO:token-audit:BEGIN
+	request := tokenEditRequest{}
+	// APIDUO:token-audit:END
 	err := c.ShouldBindJSON(&request)
 	if err != nil {
 		common.ApiError(c, err)
@@ -478,16 +492,9 @@ func UpdateToken(c *gin.Context) {
 	}
 	params["name"] = cleanToken.Name
 	previous := *cleanToken
-	if token.Status == common.TokenStatusEnabled {
-		if cleanToken.Status == common.TokenStatusExpired && cleanToken.ExpiredTime <= common.GetTimestamp() && cleanToken.ExpiredTime != -1 {
-			common.ApiErrorT(c, "Token has expired and cannot be enabled. Please modify the expiration time or set it to never expire")
-			return
-		}
-		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota {
-			common.ApiErrorT(c, "Token quota is exhausted and cannot be enabled. Please modify the remaining quota or set it to unlimited")
-			return
-		}
-	}
+	// APIDUO:token-audit:BEGIN
+	request.preserveOmitted(&token, previous)
+	// APIDUO:token-audit:END
 	if statusOnly != "" {
 		cleanToken.Status = token.Status
 	} else {
@@ -521,39 +528,17 @@ func UpdateToken(c *gin.Context) {
 			}
 		}
 	}
-	err = cleanToken.Update()
-	if err != nil {
+	// APIDUO:token-audit:BEGIN
+	originalParams := params
+	params = maps.Clone(params)
+	// APIDUO:token-audit:END
+	// APIDUO:token-audit:BEGIN
+	if err := cleanToken.UpdateWithAudit(c, params, previous, statusOnly != "", token.Status == common.TokenStatusEnabled, request.expectedVersion, maxTokenQuota()); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	params["name"] = cleanToken.Name
-	if statusOnly != "" {
-		params["from"], params["to"] = previous.Status, cleanToken.Status
-	} else {
-		changedFields := []string{}
-		for _, field := range []struct {
-			name    string
-			changed bool
-		}{
-			{"name", previous.Name != cleanToken.Name},
-			{"expired_time", previous.ExpiredTime != cleanToken.ExpiredTime},
-			{"remain_quota", previous.RemainQuota != cleanToken.RemainQuota},
-			{"unlimited_quota", previous.UnlimitedQuota != cleanToken.UnlimitedQuota},
-			{"model_limits_enabled", previous.ModelLimitsEnabled != cleanToken.ModelLimitsEnabled},
-			{"model_limits", previous.ModelLimits != cleanToken.ModelLimits},
-			{"allow_ips", (previous.AllowIps == nil) != (cleanToken.AllowIps == nil) ||
-				(previous.AllowIps != nil && cleanToken.AllowIps != nil && *previous.AllowIps != *cleanToken.AllowIps)},
-			{"allow_user_quota_query", previous.AllowUserQuotaQuery != cleanToken.AllowUserQuotaQuery},
-			{"group", previous.Group != cleanToken.Group},
-			{"cross_group_retry", previous.CrossGroupRetry != cleanToken.CrossGroupRetry},
-			{"auto_groups", previous.AutoGroups != cleanToken.AutoGroups},
-		} {
-			if field.changed {
-				changedFields = append(changedFields, field.name)
-			}
-		}
-		params["changed_fields"] = changedFields
-	}
+	maps.Copy(originalParams, params)
+	// APIDUO:token-audit:END
 	common.SetContextKey(c, constant.ContextKeyTokenAuditSucceeded, true)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -578,7 +563,9 @@ func DeleteTokenBatch(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
-	count, err := model.BatchDeleteTokens(tokenBatch.Ids, userId)
+	// APIDUO:token-audit:BEGIN
+	count, err := model.BatchDeleteTokensWithAudit(c, tokenBatch.Ids, userId, params)
+	// APIDUO:token-audit:END
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -124,4 +125,39 @@ func TestLogStatsFilterContract(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLogFilterBounds(t *testing.T) {
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.AuditLog{}))
+	users := make([]model.User, 201)
+	for i := range users {
+		users[i] = model.User{Username: fmt.Sprintf("matches-%d", i), AffCode: fmt.Sprintf("aff-%d", i)}
+	}
+	require.NoError(t, db.CreateInBatches(users[:200], 20).Error)
+	require.True(t, callLogHandler(t, GetAllLogs, 1, common.RoleAdminUser, "user=matches-")[0]["success"].(bool))
+	require.NoError(t, db.Create(&users[200]).Error)
+	for _, handler := range []gin.HandlerFunc{GetAllLogs, GetLogsStat, ExportAllLogs} {
+		resp := callLogHandler(t, handler, 1, common.RoleAdminUser, "user=matches-")[0]
+		require.Equal(t, "More than 200 users match. Narrow your search.", resp["message_key"])
+		for _, q := range []string{"start_timestamp=x", "end_timestamp=-1", "from=42&to=41", "to=bad", "from=-1", "from=100&to=0", "start_timestamp=0&from=100", "start_timestamp=100&from=0", "from=100&from=bad", "from=100&from=%ZZ", "to=%", "end_timestamp=123&to=%2", "from=", "to=0&end_timestamp=1", "to=1&to=2"} {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest("GET", "/?"+q, nil)
+			handler(c)
+			require.Equal(t, 400, w.Code, q)
+		}
+	}
+	for _, q := range []string{"from=100&from=100&start_timestamp=100", "to=0&end_timestamp=0", "from=0&from=0"} {
+		resp := callLogHandler(t, GetAllLogs, 1, common.RoleAdminUser, q)
+		require.Equal(t, true, resp[0]["success"], q)
+	}
+	require.Equal(t, false, callLogHandler(t, GetAuditLogs, 1, common.RoleAdminUser, "p=10002&page_size=100")[0]["success"])
+	for _, page := range [][2]int{{-1, 10}, {1_000_001, 10}, {0, 101}, {0, 0}} {
+		_, _, err := model.GetAuditLogs(model.AuditLogFilter{}, page[0], page[1], common.RoleAdminUser)
+		require.Error(t, err)
+	}
+	_, _, err := model.GetAuditLogs(model.AuditLogFilter{}, 1_000_000, 100, common.RoleAdminUser)
+	require.NoError(t, err)
 }

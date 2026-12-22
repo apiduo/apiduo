@@ -13,6 +13,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	// APIDUO:billing-recovery:BEGIN
+	"github.com/QuantumNous/new-api/setting/config"
+	// APIDUO:billing-recovery:END
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -197,6 +200,13 @@ func postChatCompletion(t *testing.T, engine *gin.Engine, tokenKey string) *http
 // a production incident months later. If you intentionally add or remove a
 // query, update the constants and the list above in the same commit.
 func TestRelaySQLBudget(t *testing.T) {
+	// APIDUO:billing-recovery:BEGIN
+	// 两种预算均禁用 Redis，避免无操作的异步采样跨越夹具清理。
+	const option = "perf_metrics_setting.enabled"
+	saved := config.GlobalConfig.ExportAllConfigs()[option]
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{option: saved})) })
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{option: "false"}))
+	// APIDUO:billing-recovery:END
 	t.Run("without cache", func(t *testing.T) {
 		runRelaySQLBudget(t, false, relayReadBudgetNoCache, relayWriteBudget)
 	})

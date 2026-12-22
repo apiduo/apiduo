@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -21,7 +23,7 @@ func LoadBillingReport(ctx context.Context, period string, userId int, username 
 	if err != nil {
 		return nil, err
 	}
-	if found && statement.Status != model.BillingStatusVoid {
+	if found && statement.IsIssued() {
 		return LoadIssuedBillingReport(ctx, statement, projection)
 	}
 	return LoadDraftBillingReport(ctx, period, userId, username, snapshot, projection)
@@ -48,6 +50,11 @@ func LoadBillingLinesPage(ctx context.Context, report *BillingReport, filter mod
 	next := model.BillingLineCursor{}
 	if report.IsDraft {
 		statement := report.Statement
+		if retired, err := model.BillingStatementRetired(ctx, statement.Period, statement.UserId); err != nil {
+			return nil, next, err
+		} else if retired {
+			return nil, next, model.ErrBillingStatementRetired
+		}
 		start, end := statement.PeriodStart, statement.PeriodEnd
 		logs, queryErr := model.ListUserLogsForBilling(ctx, statement.UserId, start, end, filter, cursor, limit+1)
 		if queryErr != nil {
@@ -73,6 +80,9 @@ func LoadBillingLinesPage(ctx context.Context, report *BillingReport, filter mod
 			rows = rows[:limit]
 		}
 	} else {
+		if !report.Statement.IsIssued() {
+			return nil, next, fmt.Errorf("billing statement is not issued")
+		}
 		var err error
 		rows, err = model.ListBillingStatementLinesAfter(report.Statement.Id, filter, cursor, limit+1)
 		if err != nil {
@@ -186,42 +196,64 @@ type BillingUserSummaryRow struct {
 // 管理员的全站视图因此不会因为「还没到 1 号」而空着 —— 那正是它最该能回答
 // 「这个月谁用得多」的时候。
 func LoadBillingUserSummaries(ctx context.Context, period, keyword string) ([]BillingUserSummaryRow, bool, error) {
+	rows, draft, _, err := LoadBillingUserSummariesWithStatus(ctx, period, keyword)
+	return rows, draft, err
+}
+
+func LoadBillingUserSummariesWithStatus(ctx context.Context, period, keyword string) ([]BillingUserSummaryRow, bool, bool, error) {
 	statements, err := model.ListBillingStatementsByPeriod(period)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	if len(statements) > 0 {
-		rows := make([]BillingUserSummaryRow, 0, len(statements))
-		for _, statement := range statements {
-			rows = append(rows, BillingUserSummaryRow{
-				UserId:   statement.UserId,
-				Username: statement.Username,
-				Status:   statement.Status,
-				Amount:   statement.TotalAmount,
-				Quota:    statement.TotalQuota,
-				Requests: statement.Requests,
-				Errors:   statement.Errors,
-				Refunds:  statement.Refunds,
-				IssuedAt: statement.IssuedAt,
-				DueAt:    statement.DueAt,
-				Currency: statement.Currency,
-				IsIssued: true,
-			})
-		}
-		return filterBillingUserRows(rows, keyword), false, nil
+	issued := make(map[int]bool, len(statements))
+	rows := make([]BillingUserSummaryRow, 0, len(statements))
+	for _, statement := range statements {
+		issued[statement.UserId] = true
+		rows = append(rows, BillingUserSummaryRow{
+			UserId:   statement.UserId,
+			Username: statement.Username,
+			Status:   statement.Status,
+			Amount:   statement.TotalAmount,
+			Quota:    statement.TotalQuota,
+			Requests: statement.Requests,
+			Errors:   statement.Errors,
+			Refunds:  statement.Refunds,
+			IssuedAt: statement.IssuedAt,
+			DueAt:    statement.DueAt,
+			Currency: statement.Currency,
+			IsIssued: true,
+		})
 	}
 
+	var receipts []model.BillingCompletionReceipt
+	if err := model.DB.WithContext(ctx).Where("period = ? AND status IN ?", period, []string{model.BillingStatusIssued, model.BillingStatusPaid}).Find(&receipts).Error; err != nil {
+		return nil, false, false, err
+	}
+	for _, r := range receipts {
+		if issued[r.UserId] {
+			continue
+		}
+		issued[r.UserId] = true
+		rows = append(rows, BillingUserSummaryRow{UserId: r.UserId, Username: "user#" + strconv.Itoa(r.UserId), Status: model.BillingStatusRetired, Quota: r.TotalQuota, IssuedAt: r.IssuedAt, IsIssued: true})
+	}
 	start, end, err := BillingPeriodBounds(period)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	totals, err := model.SummarizeUserLogsByUser(ctx, start, end)
+	if err != nil && len(issued) > 0 {
+		common.SysError(common.LogText("Billing summaries incomplete for %s, live aggregation failed: %s", period, err.Error()))
+		sortBillingUserRows(rows)
+		return filterBillingUserRows(rows, keyword), false, true, nil
+	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	userIds := make([]int, 0, len(totals))
 	for _, total := range totals {
-		userIds = append(userIds, total.UserId)
+		if !issued[total.UserId] {
+			userIds = append(userIds, total.UserId)
+		}
 	}
 	names, err := model.BillingUsernames(userIds)
 	if err != nil {
@@ -231,12 +263,11 @@ func LoadBillingUserSummaries(ctx context.Context, period, keyword string) ([]Bi
 	}
 
 	snapshot := CurrentBillingSnapshot()
-	rows := make([]BillingUserSummaryRow, 0, len(totals))
 	for _, total := range totals {
 		// 只有错误行的用户不出账：与 BuildBillingStatement 的候选集合一致。
 		// 放在 Go 里过滤而不是 HAVING —— ClickHouse 对聚合表达式出现在
 		// HAVING/ORDER BY 里很挑，几十行数据不值得为它冒一次方言风险。
-		if total.Requests+total.Refunds == 0 {
+		if issued[total.UserId] || total.Requests+total.Refunds == 0 {
 			continue
 		}
 		username := names[total.UserId]
@@ -258,7 +289,7 @@ func LoadBillingUserSummaries(ctx context.Context, period, keyword string) ([]Bi
 		})
 	}
 	sortBillingUserRows(rows)
-	return filterBillingUserRows(rows, keyword), true, nil
+	return filterBillingUserRows(rows, keyword), len(issued) == 0, len(issued) > 0 && len(rows) > len(issued), nil
 }
 
 // sortBillingUserRows 按金额倒序、用户 id 正序：运营先看谁贡献最多。

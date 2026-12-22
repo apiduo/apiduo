@@ -78,6 +78,12 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 		ctx = c.Request.Context()
 	}
 	entry = PrepareAuditLog(c, entry)
+	// APIDUO:audit-outbox:BEGIN
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		persistClickHouseAudit(entry)
+		return
+	}
+	// APIDUO:audit-outbox:END
 	if entry.Username == "" {
 		entry.Username, _ = GetUsernameById(entry.UserId, false)
 	}
@@ -158,16 +164,18 @@ func insertAuditLog(db *gorm.DB, entry AuditLog) error {
 	// APIDUO:coding-plan-audit:END
 }
 
-func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*AuditLog, int64, error) {
-	query := LOG_DB.Model(&AuditLog{})
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		// Decode native JSON through database/sql as text for AuditOther.Scan.
-		// Preserve numeric metadata instead of returning quoted Int64 values.
-		query = query.WithContext(clickhouse.Context(query.Statement.Context, clickhouse.WithSettings(clickhouse.Settings{
-			"output_format_native_write_json_as_string": 1,
-			"output_format_json_quote_64bit_integers":   0,
-		})))
+// APIDUO:log-budget:BEGIN
+func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int, contexts ...context.Context) ([]*AuditLog, int64, error) {
+	if start < 0 || start > 1_000_000 || limit < 1 || limit > 100 {
+		return nil, 0, common.NewMessage("Invalid parameters")
 	}
+	ctx, cancel := shortLogRead(contexts, clickhouse.Settings{
+		"output_format_native_write_json_as_string": 1,
+		"output_format_json_quote_64bit_integers":   0,
+	})
+	defer cancel()
+	query := LOG_DB.WithContext(ctx).Model(&AuditLog{})
+	// APIDUO:log-budget:END
 	if viewerRole < common.RoleRootUser {
 		query = query.Where("actor_role IN ?", []int{common.RoleCommonUser, common.RoleAdminUser})
 	}
@@ -274,6 +282,11 @@ func MigrateAuditLogs() error {
 	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return LOG_DB.AutoMigrate(&AuditLog{})
 	}
+	// APIDUO:audit-visibility:BEGIN
+	if err := verifyClickHouseLogSessionFilters(); err != nil {
+		return err
+	}
+	// APIDUO:audit-visibility:END
 	return LOG_DB.Exec(`CREATE TABLE IF NOT EXISTS audit_logs (
 		id Int64 DEFAULT 0, event_id String, user_id Int64, username String, actor_role Int32,
 		created_at Int64, category String, action String, token_ref String,

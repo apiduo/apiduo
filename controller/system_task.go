@@ -2,6 +2,9 @@ package controller
 
 import (
 	"net/http"
+	// APIDUO:log-cleanup:BEGIN
+	"net/url"
+	// APIDUO:log-cleanup:END
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,16 +15,13 @@ import (
 )
 
 func CreateLogCleanupSystemTask(c *gin.Context) {
-	targetTimestamp, _ := strconv.ParseInt(c.Query("target_timestamp"), 10, 64)
-	if targetTimestamp == 0 {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "target timestamp is required",
-		})
+	// APIDUO:log-cleanup:BEGIN
+	targetTimestamp, confirmed, ok := logCleanupParams(c, false)
+	if !ok {
 		return
 	}
-
-	task, err := service.StartLogCleanupTask(targetTimestamp)
+	task, err := service.StartLogCleanupTaskWithConfirmation(c.Request.Context(), targetTimestamp, confirmed)
+	// APIDUO:log-cleanup:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -33,6 +33,51 @@ func CreateLogCleanupSystemTask(c *gin.Context) {
 		"data":    task.ToResponse(),
 	})
 }
+
+// APIDUO:log-cleanup:BEGIN
+func logCleanupParams(c *gin.Context, estimate bool) (int64, bool, bool) {
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return 0, false, false
+	}
+	for key, items := range values {
+		if len(items) != 1 || key != "target_timestamp" && (estimate || key != "confirm") {
+			common.ApiErrorT(c, "Invalid parameters")
+			return 0, false, false
+		}
+	}
+	raw := values.Get("target_timestamp")
+	ts, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || raw[0] == '+' || !service.ValidLogCleanupTime(ts) {
+		common.ApiErrorT(c, "Choose a past timestamp in Unix seconds.")
+		return 0, false, false
+	}
+	switch values.Get("confirm") {
+	case "", "0", "false":
+		return ts, false, true
+	case "1", "true":
+		return ts, true, true
+	default:
+		common.ApiErrorT(c, "Invalid parameters")
+		return 0, false, false
+	}
+}
+
+func EstimateLogCleanupSystemTask(c *gin.Context) {
+	ts, _, ok := logCleanupParams(c, true)
+	if !ok {
+		return
+	}
+	estimate, err := service.EstimateLogCleanup(c.Request.Context(), ts)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, estimate)
+}
+
+// APIDUO:log-cleanup:END
 
 func GetCurrentSystemTask(c *gin.Context) {
 	taskType := c.Query("type")

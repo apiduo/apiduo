@@ -1552,6 +1552,24 @@
     "The reason cannot exceed 200 characters.": "Причина не может превышать 200 символов.",
     "This rebuilds the subscription’s quota and concurrency state.": "Будет восстановлено состояние квоты и параллельных запросов подписки.",
     "Uncertain reservations": "Резервы, требующие проверки",
-    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Используйте 1–64 латинские буквы (A–Z, a–z), цифры или . _ : -"
+    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Используйте 1–64 латинские буквы (A–Z, a–z), цифры или . _ : -",
+    "Cannot issue a statement before the billing period ends.": "Выписку можно сформировать только после окончания расчётного периода.",
+    "Choose a past timestamp in Unix seconds.": "Укажите прошедшее время в секундах Unix.",
+    "Confirm deletion of approximately {{rows}} log entries.": "Подтвердите удаление примерно {{rows}} записей журнала.",
+    "Cannot delete logs from an open billing period.": "Нельзя удалять журналы за незавершённый расчётный период.",
+    "Wait for billing to finish before cleaning logs.": "Дождитесь завершения расчётов перед очисткой журналов.",
+    "Wait for pending log writes and replay to finish.": "Дождитесь завершения записи и повторной обработки журналов.",
+    "There are {{count}} undelivered task billing logs.": "Не доставлено записей о начислениях за задачи — {{count}}.",
+    "Billing is incomplete for {{period}}.": "Расчёт за период {{period}} ещё не завершён.",
+    "Estimated log entries to delete: {{rows}}.": "Будет удалено примерно {{rows}} записей журнала.",
+    "Partially issued": "Выставлено частично",
+    "Wait for pending task billing logs to commit.": "Дождитесь сохранения записей о начислениях за задачи.",
+    "This API key has changed. Refresh the list and try again.": "Этот ключ API изменился. Обновите список и повторите попытку.",
+    "The billing statement archive has expired.": "Срок хранения архива выписки истёк.",
+    "Archive expired": "Срок хранения истёк",
+    "A worksheet can contain at most 1,048,575 detail rows.": "На одном листе может быть не более 1 048 575 строк детализации.",
+    "Billing details changed during export. Try again.": "Во время экспорта данные счёта изменились. Повторите попытку.",
+    "More than 200 users match. Narrow your search.": "Найдено более 200 пользователей. Уточните критерии поиска.",
+    "This statement has too many rows for a draft export.": "В этом счёте слишком много строк для экспорта черновика."
   }
 }

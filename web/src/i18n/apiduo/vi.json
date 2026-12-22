@@ -1552,6 +1552,24 @@
     "The reason cannot exceed 200 characters.": "Lý do không được vượt quá 200 ký tự.",
     "This rebuilds the subscription’s quota and concurrency state.": "Thao tác này sẽ khôi phục trạng thái hạn mức và các yêu cầu đồng thời của gói đăng ký.",
     "Uncertain reservations": "Các khoản tạm giữ cần xác minh",
-    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Dùng 1–64 chữ cái (A–Z, a–z), chữ số hoặc . _ : -"
+    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Dùng 1–64 chữ cái (A–Z, a–z), chữ số hoặc . _ : -",
+    "Cannot issue a statement before the billing period ends.": "Chỉ có thể phát hành sao kê sau khi kỳ thanh toán kết thúc.",
+    "Choose a past timestamp in Unix seconds.": "Chọn thời điểm trong quá khứ theo giây Unix.",
+    "Confirm deletion of approximately {{rows}} log entries.": "Xác nhận xóa khoảng {{rows}} mục nhật ký.",
+    "Cannot delete logs from an open billing period.": "Không thể xóa nhật ký của kỳ thanh toán chưa kết thúc.",
+    "Wait for billing to finish before cleaning logs.": "Hãy chờ tính phí xong rồi mới dọn nhật ký.",
+    "Wait for pending log writes and replay to finish.": "Hãy chờ ghi và xử lý lại nhật ký xong.",
+    "There are {{count}} undelivered task billing logs.": "Còn {{count}} nhật ký tính phí tác vụ chưa được gửi.",
+    "Billing is incomplete for {{period}}.": "Kỳ {{period}} chưa hoàn tất tính phí.",
+    "Estimated log entries to delete: {{rows}}.": "Dự kiến xóa {{rows}} mục nhật ký.",
+    "Partially issued": "Đã phát hành một phần",
+    "Wait for pending task billing logs to commit.": "Vui lòng đợi lưu xong nhật ký tính phí tác vụ.",
+    "This API key has changed. Refresh the list and try again.": "Khóa API này đã thay đổi. Hãy làm mới danh sách và thử lại.",
+    "The billing statement archive has expired.": "Bản lưu sao kê đã hết thời hạn lưu trữ.",
+    "Archive expired": "Bản lưu đã hết hạn",
+    "A worksheet can contain at most 1,048,575 detail rows.": "Mỗi trang tính chứa tối đa 1.048.575 dòng chi tiết.",
+    "Billing details changed during export. Try again.": "Chi tiết hóa đơn đã thay đổi trong khi xuất. Vui lòng thử lại.",
+    "More than 200 users match. Narrow your search.": "Tìm thấy hơn 200 người dùng. Hãy thu hẹp phạm vi tìm kiếm.",
+    "This statement has too many rows for a draft export.": "Hóa đơn này có quá nhiều dòng để xuất dưới dạng bản nháp."
   }
 }

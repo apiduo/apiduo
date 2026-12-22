@@ -32,6 +32,11 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 // ID). When the upstream header is X-Oneapi-Request-Id, the value is captured
 // into the Gin context for later logging.
 func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
+	// APIDUO:billing-trailer:BEGIN
+	if c != nil && c.Writer != nil && c.Writer.Header().Get("Trailer") == "X-Billing-Status" && (strings.EqualFold(k, "Trailer") || strings.EqualFold(k, "X-Billing-Status")) {
+		return false
+	}
+	// APIDUO:billing-trailer:END
 	if strings.EqualFold(k, "Content-Length") {
 		return false
 	}
@@ -68,7 +73,14 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	}
 
 	// set Content-Length header manually BEFORE calling WriteHeader
-	c.Writer.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+	// APIDUO:billing-trailer:BEGIN
+	if c.Writer.Header().Get("Trailer") == "X-Billing-Status" {
+		c.Writer.Header().Del("Content-Length")
+		c.Writer.Header().Del("X-Billing-Status")
+	} else {
+		c.Writer.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+	}
+	// APIDUO:billing-trailer:END
 
 	// Write header with status code (this sends the headers)
 	if src != nil {

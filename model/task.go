@@ -137,6 +137,14 @@ func (m Properties) Value() (driver.Value, error) {
 
 /* APIDUO:task-lifecycle:BEGIN */
 type TaskPrivateData struct {
+	// APIDUO:task-receipt:BEGIN
+	SubmissionAttempt string `json:"submission_attempt,omitempty"`
+	SubmissionRequest string `json:"submission_request,omitempty"`
+	SubmissionTime    int64  `json:"submission_time,omitempty"`
+	BillingTokenRef   string `json:"billing_token_ref,omitempty"`
+	SubmissionLogged  bool   `json:"submission_logged,omitempty"`
+	BillingAttempt    string `json:"billing_attempt,omitempty"`
+	// APIDUO:task-receipt:END
 	// APIDUO:coding-plan-scope:BEGIN
 	CodingSeatId  int `json:"coding_seat_id,omitempty"`
 	CodingTokenId int `json:"coding_token_id,omitempty"`
@@ -360,7 +368,10 @@ func (p *TaskPrivateData) Scan(val any) error {
 
 /* APIDUO:task-lifecycle:BEGIN */
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
+	// APIDUO:task-receipt:BEGIN
+	if p.BillingTokenRef == "" && p.SubmissionAttempt == "" && p.BillingAttempt == "" && p.SubmissionRequest == "" && p.SubmissionTime == 0 && !p.SubmissionLogged &&
+		p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
+		// APIDUO:task-receipt:END
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.BillingChannelId == 0 && !p.RefundPending && !p.FundingRefunded && !p.TokenRefunded &&
 		p.MultiKeyFingerprint == "" && p.UpstreamKey == "" && p.CredentialAccount == "" &&
@@ -765,11 +776,13 @@ func (t *Task) UpdateQuota() error {
 
 /* APIDUO:task-lifecycle:BEGIN */
 func (t *Task) RefundFunding(ctx context.Context) error {
-	var walletCredit int
+	var walletUserID int
 	/* APIDUO:coding-plan-task-refund:BEGIN */
 	var codingRefund codingPlanTaskRefund
 	/* APIDUO:coding-plan-task-refund:END */
-	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
+	// APIDUO:task-log-commit:BEGIN
+	err := t.updateRefund(ctx, 0, func(tx *gorm.DB, task *Task) error {
+		// APIDUO:task-log-commit:END
 		if task.PrivateData.FundingRefunded {
 			return nil
 		}
@@ -797,7 +810,7 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 			if err := common.ValidateWalletQuota(task.Quota); err != nil {
 				return err
 			}
-			result := tx.Model(&User{}).Where("id = ? AND quota <= ?", task.UserId, common.MaxWalletQuota-task.Quota).
+			result := tx.Unscoped().Model(&User{}).Where("id = ? AND quota <= ?", task.UserId, common.MaxWalletQuota-task.Quota).
 				Update("quota", gorm.Expr("quota + ?", task.Quota))
 			if result.Error != nil {
 				return result.Error
@@ -805,7 +818,7 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 			if result.RowsAffected != 1 {
 				return errors.New("wallet missing or refund exceeds quota limit")
 			}
-			walletCredit = task.Quota
+			walletUserID = task.UserId
 		}
 		task.PrivateData.FundingRefunded = true
 		return nil
@@ -814,8 +827,12 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 		/* APIDUO:coding-plan-task-refund:BEGIN */
 		releaseCodingPlanTaskRefundWindows(&codingRefund)
 		/* APIDUO:coding-plan-task-refund:END */
-		syncCreditUserQuotaCache(t.UserId, walletCredit, "task refund")
 	}
+	// APIDUO:task-receipt:BEGIN
+	if walletUserID > 0 {
+		refreshWallet(walletUserID)
+	}
+	// APIDUO:task-receipt:END
 	return err
 }
 
@@ -830,18 +847,41 @@ func (t *Task) CompleteRefund(ctx context.Context) (int, error) {
 func (t *Task) CompleteRefundWithReason(ctx context.Context, reason string) (int, error) {
 	var refunded int
 	var token Token
-	err := t.updateRefund(ctx, func(tx *gorm.DB, task *Task) error {
+	// APIDUO:task-log-barrier:BEGIN
+	producer := registerLogProducer(Log{RequestId: t.TaskID, UserId: t.UserId}, false, true)
+	if producer.expired.Load() {
+		return 0, ErrTaskBillingClosed
+	}
+	at, release := producer.row.CreatedAt, producer.finish
+	defer release()
+	// APIDUO:task-log-barrier:END
+	// APIDUO:token-task-lock:BEGIN
+	tokenID, unlock, err := lockTaskToken(ctx, t.ID)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	err = t.updateRefund(ctx, at, func(tx *gorm.DB, task *Task) error {
+		if task.PrivateData.TokenId != tokenID {
+			return errors.New("task token changed during refund")
+		}
+		// APIDUO:token-task-lock:END
 		if !task.PrivateData.FundingRefunded {
 			return errors.New("task funding refund is pending")
 		}
+		// APIDUO:task-preflight:BEGIN
+		if err := producer.startAdjustment(-task.Quota); err != nil {
+			return err
+		}
+		// APIDUO:task-preflight:END
 		if id := task.PrivateData.TokenId; id > 0 && !task.PrivateData.TokenRefunded {
-			if err := lockForUpdate(tx).Select("id", "key", "name").Where("user_id = ?", task.UserId).First(&token, id).Error; err != nil {
+			if err := lockForUpdate(tx.Unscoped()).Select("id", "key", "name").Where("user_id = ?", task.UserId).First(&token, id).Error; err != nil {
 				return err
 			}
-			if token.Key == "" {
-				return errors.New("task token key is missing")
+			if token.Key == "" || task.PrivateData.BillingTokenRef != "" && task.PrivateData.BillingTokenRef != AccessTokenFingerprint(token.Key) {
+				return errors.New("task token identity mismatch")
 			}
-			if err := tx.Model(&token).Updates(map[string]any{
+			if err := tx.Unscoped().Model(&token).Where("user_id = ?", task.UserId).Updates(map[string]any{
 				"remain_quota":  gorm.Expr("remain_quota + ?", task.Quota),
 				"used_quota":    gorm.Expr("used_quota - ?", task.Quota),
 				"accessed_time": common.GetTimestamp(),
@@ -850,13 +890,15 @@ func (t *Task) CompleteRefundWithReason(ctx context.Context, reason string) (int
 			}
 		}
 		usage := gorm.Expr("used_quota - ?", task.Quota)
-		if err := tx.Model(&User{}).Where("id = ?", task.UserId).Update("used_quota", usage).Error; err != nil {
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", task.UserId).Update("used_quota", usage).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&Channel{}).Where("id = ?", task.GetBillingChannelId()).Update("used_quota", usage).Error; err != nil {
 			return err
 		}
-		if err := enqueueTaskRefund(tx, task, token.Name, reason); err != nil {
+		// APIDUO:task-log-barrier:BEGIN
+		if err := enqueueTaskRefund(tx, task, token.Name, reason, at); err != nil {
+			// APIDUO:task-log-barrier:END
 			return err
 		}
 		task.PrivateData.TokenRefunded = true
@@ -864,14 +906,18 @@ func (t *Task) CompleteRefundWithReason(ctx context.Context, reason string) (int
 		refunded, task.Quota = task.Quota, 0
 		return nil
 	})
+	// APIDUO:token-task-lock:BEGIN
+	release()
 	if err != nil {
+		if token.Id > 0 {
+			distrustTokenQuota(token.Id)
+		}
 		return 0, err
 	}
-	if token.Id > 0 && common.RedisEnabled {
-		if _, err := cacheApplyTokenQuotaDelta(token.Id, token.Key, int64(refunded)); err != nil {
-			common.SysLog(common.LogText("failed to increase token quota: %s", err.Error()))
-		}
+	if token.Id > 0 {
+		syncTokenQuotaLocked(token.Id, token.Key, refunded)
 	}
+	// APIDUO:token-task-lock:END
 	return refunded, nil
 }
 

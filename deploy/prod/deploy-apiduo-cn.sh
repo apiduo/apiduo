@@ -67,7 +67,13 @@ APIDUO_IMAGE_TAG="$VERSION" docker compose -f "$COMPOSE_FILE" up -d --no-deps ap
 for _ in $(seq 1 30); do
   if body="$(curl -fsS --noproxy '*' -m 3 http://127.0.0.1:39047/api/status 2>/dev/null)"; then
     if grep -q '"success": *true' <<<"$body"; then
-      echo "done: $(grep -o '"version": *"[^"]*"' <<<"$body" | head -1)  ($(docker ps --filter name=^apiduo-cn\$ --format '{{.Status}}'))"
+      if ! ready=$(timeout 60 bash "$DIR/preflight.sh" --log-ready) || [[ "${ready##*$'\n'}" != LOG_READY_OK ]]; then
+        printf '%s\n' "$ready" >&2
+        echo "DEGRADED: 日志或账务未就绪，请同步 preflight.sh 并核查，保持服务，禁止自动重启" >&2
+        exit 2
+      fi
+      printf '%s\n' "$ready"
+      echo "READY: $(grep -o '"version": *"[^"]*"' <<<"$body" | head -1)  ($(docker ps --filter name=^apiduo-cn\$ --format '{{.Status}}'))"
       exit 0
     fi
   fi

@@ -10,6 +10,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	// APIDUO:ws-lifecycle:BEGIN
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
+	"github.com/QuantumNous/new-api/service"
+	// APIDUO:ws-lifecycle:END
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
@@ -119,6 +123,13 @@ func ResponsesWebSocket(c *gin.Context) {
 		return
 	}
 	defer ws.Close()
+	// APIDUO:ws-lifecycle:BEGIN
+	finishSocket := service.TrackWebSocket(c, ws, wsmanager.KindResponses)
+	if finishSocket == nil {
+		return
+	}
+	defer finishSocket()
+	// APIDUO:ws-lifecycle:END
 
 	if apiError := relay.ResponsesWebSocketHelper(c, ws, runner); apiError != nil {
 		logger.LogError(c, common.LogText("responses websocket relay error: %s", common.LocalLogPreview(apiError.Error())))

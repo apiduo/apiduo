@@ -71,9 +71,12 @@ func TestQueryParamsClickHouseExcludesReplays(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []ParamStat{{Param: "size", Value: "1024", OK: 1, Fail: 0}}, stats)
 
+	for range 2 {
+		require.NoError(t, db.Exec(insert, since, modelName, logTypeMCPObservation, success).Error)
+	}
 	const failure = `{"admin_info":{"param_snapshot":{"size":"1024"},"failed_param":"size"}}`
 	require.NoError(t, db.Exec(insert, since+1, modelName, logTypeError, failure).Error)
 	stats, err = queryParamsClickHouse(db, modelName, []string{"size"}, since)
 	require.NoError(t, err)
-	assert.Equal(t, []ParamStat{{Param: "size", Value: "1024", OK: 1, Fail: 1}}, stats)
+	assert.Equal(t, []ParamStat{{Param: "size", Value: "1024", OK: 2, Fail: 1}}, stats)
 }

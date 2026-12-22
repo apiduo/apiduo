@@ -3,6 +3,9 @@ package model
 import (
 	"bytes"
 	"fmt"
+	// APIDUO:single-line-log:BEGIN
+	"time"
+	// APIDUO:single-line-log:END
 	"testing"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
@@ -91,6 +94,9 @@ func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {
 		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: newGormLogger(&buf)})
 		require.NoError(t, err)
 		db.Exec("SELECT * FROM missing_table WHERE k = ?", "secret-value")
+		// APIDUO:single-line-log:BEGIN
+		require.Regexp(t, "^\\r\\n[^\\r\\n]+\\n$", buf.String())
+		// APIDUO:single-line-log:END
 		return buf.String()
 	}
 
@@ -106,3 +112,42 @@ func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {
 	assert.Contains(t, debugOut, "secret-value")
 	assert.Contains(t, debugOut, "no such table")
 }
+
+// APIDUO:single-line-log:BEGIN
+func TestGormLoggerSinglePhysicalLine(t *testing.T) {
+	previous := common.DebugEnabled
+	t.Cleanup(func() { common.DebugEnabled = previous })
+	t.Setenv("SQL_SLOW_THRESHOLD_MS", "200")
+	const heartbeat = "[SYS] 2026/12/22 - 14:11:35 | log writer alive: queued=0 pending=0 written=3 replayed=1 failed=0 fallback=0 blocked=false"
+	const keyword = "query\r\n" + heartbeat + "\nend"
+	for _, debug := range []bool{true, false} {
+		common.DebugEnabled = debug
+		var buf bytes.Buffer
+		logs := newGormLogger(&buf)
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logs})
+		require.NoError(t, err)
+		conn, err := db.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, conn.Close()) })
+		require.NoError(t, db.Debug().Exec("SELECT ?", keyword).Error)
+		// 前导 CRLF 是标准库 logger 的记录分隔符，不属于 SQL 正文。
+		line := buf.String()
+		require.Regexp(t, "^\\r\\n[^\\r\\n]+\\n$", line)
+		assert.Contains(t, line, "gorm_logger_test.go")
+		if !debug {
+			assert.Contains(t, line, "SELECT ?")
+			assert.NotContains(t, line, heartbeat)
+			continue
+		}
+		require.Contains(t, line, "query\\r\\n"+heartbeat+"\\nend")
+		encoded, err := common.Marshal(line)
+		require.NoError(t, err)
+		t.Logf("gorm_log=%s", encoded)
+		buf.Reset()
+		logs.Trace(t.Context(), time.Now().Add(-time.Second), func() (string, int64) { return keyword, 1 }, nil)
+		assert.Contains(t, buf.String(), "SLOW SQL")
+		assert.Regexp(t, "^\\r\\n[^\\r\\n]+\\n$", buf.String())
+	}
+}
+
+// APIDUO:single-line-log:END

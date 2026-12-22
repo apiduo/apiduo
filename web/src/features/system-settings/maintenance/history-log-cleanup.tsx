@@ -15,11 +15,18 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
-import { formatTimestampToDate } from '@/lib/format'
+// APIDUO:log-cleanup:BEGIN
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatTimestampToDate } from '@/lib/format'
+// APIDUO:log-cleanup:END
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 
 import {
+  // APIDUO:log-cleanup:BEGIN
+  estimateLogCleanup,
+  type LogCleanupEstimate,
+  // APIDUO:log-cleanup:END
   getCurrentLogCleanupTask,
   getSystemTask,
   startLogCleanupTask,
@@ -60,7 +67,12 @@ function isActiveLogCleanupTask(task: LogCleanupTask | null) {
  * created before a chosen time as a background task and shows its progress.
  */
 export function HistoryLogCleanup() {
-  const { t } = useTranslation()
+  // APIDUO:log-cleanup:BEGIN
+  const { t, i18n } = useTranslation()
+  const [estimate, setEstimate] = useState<
+    (LogCleanupEstimate & { target: number }) | null
+  >(null)
+  // APIDUO:log-cleanup:END
   const titleId = useId()
   const [purgeDate, setPurgeDate] = useState<Date | undefined>(() =>
     getDateDaysAgo(30)
@@ -146,13 +158,35 @@ export function HistoryLogCleanup() {
     }
   }, [logCleanupActive, logCleanupTaskId, t])
 
-  const handleRequestCleanLogs = () => {
+  // APIDUO:log-cleanup:BEGIN
+  const handleRequestCleanLogs = async () => {
+    // APIDUO:log-cleanup:END
     if (!purgeTimestamp) {
       toast.error(t('Select a timestamp before clearing logs.'))
       return
     }
 
-    setShowConfirmDialog(true)
+    // APIDUO:log-cleanup:BEGIN
+    setIsStartingLogCleanup(true)
+    try {
+      const res = await estimateLogCleanup(purgeTimestamp)
+      if (
+        !res.success ||
+        !res.data ||
+        !Number.isSafeInteger(res.data.estimated_rows) ||
+        res.data.estimated_rows < 0 ||
+        typeof res.data.confirm_required !== 'boolean'
+      ) {
+        throw createServerError(res, t('Failed to clean logs'))
+      }
+      setEstimate({ ...res.data, target: purgeTimestamp })
+      setShowConfirmDialog(true)
+    } catch (error) {
+      handleServerError(error, t('Failed to clean logs'))
+    } finally {
+      setIsStartingLogCleanup(false)
+    }
+    // APIDUO:log-cleanup:END
   }
 
   const handleCleanLogs = async () => {
@@ -163,7 +197,13 @@ export function HistoryLogCleanup() {
 
     setIsStartingLogCleanup(true)
     try {
-      const res = await startLogCleanupTask(purgeTimestamp)
+      // APIDUO:log-cleanup:BEGIN
+      if (estimate?.target !== purgeTimestamp) return
+      const res = await startLogCleanupTask(
+        purgeTimestamp,
+        estimate.confirm_required
+      )
+      // APIDUO:log-cleanup:END
       if (!res.success) {
         throw createServerError(res, t('Failed to clean logs'))
       }
@@ -242,7 +282,12 @@ export function HistoryLogCleanup() {
         </div>
       )}
 
-      <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
+      {/* APIDUO:log-cleanup:BEGIN */}
+      <AlertDialog
+        open={showConfirmDialog && estimate?.target === purgeTimestamp}
+        onOpenChange={setShowConfirmDialog}
+      >
+        {/* APIDUO:log-cleanup:END */}
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('Confirm log cleanup')}</AlertDialogTitle>
@@ -255,6 +300,15 @@ export function HistoryLogCleanup() {
                 : t(
                     'This will permanently remove log entries before the selected timestamp.'
                   )}{' '}
+              {/* APIDUO:log-cleanup:BEGIN */}
+              {estimate &&
+                t('Estimated log entries to delete: {{rows}}.', {
+                  rows: formatNumber(
+                    estimate.estimated_rows,
+                    toIntlLocale(i18n.resolvedLanguage || i18n.language)
+                  ),
+                })}{' '}
+              {/* APIDUO:log-cleanup:END */}
               {t('This action cannot be undone.')}
             </AlertDialogDescription>
           </AlertDialogHeader>

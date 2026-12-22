@@ -397,6 +397,9 @@ func SetApiRouter(router *gin.Engine) {
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())
 		{
+			// APIDUO:log-cleanup:BEGIN
+			systemTaskRoute.GET("/log-cleanup/estimate", controller.EstimateLogCleanupSystemTask)
+			// APIDUO:log-cleanup:END
 			systemTaskRoute.POST("/log-cleanup", controller.CreateLogCleanupSystemTask)
 			systemTaskRoute.GET("/list", controller.ListSystemTasks)
 			systemTaskRoute.DELETE("/history", controller.DeleteSystemTaskHistory)

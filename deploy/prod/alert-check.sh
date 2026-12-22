@@ -36,14 +36,19 @@ if [ -f "$ENV_FILE" ]; then
 fi
 
 now=$(date +%s)
-output=$(bash "$PREFLIGHT" 2>&1)
+if command -v flock >/dev/null; then
+    exec 9>"$STATE.lock" || exit 1
+    flock -n 9 || { log "WARN previous alert check still running"; exit 1; }
+fi
+output=$(timeout 180 bash "$PREFLIGHT" 2>&1)
 rc=$?
+if [ "$rc" -eq 124 ]; then output="  FAIL preflight timeout"; fi
 # preflight 用 ANSI 颜色包住 OK/WARN/FAIL；不去色直接按 "WARN " 匹配会漏掉
 # 真实输出（WARN 与空格之间隔着 ESC[0m）。先统一去色再解析。
 plain=$(printf '%s\n' "$output" | sed -E $'s/\033\\[[0-9;]*m//g')
 summary=$(printf '%s\n' "$plain" | tail -1)
 fails=$(printf '%s\n' "$plain" | grep -E '^  .*FAIL ' || true)
-risks=$(printf '%s\n' "$plain" | grep -E '^  .*WARN .*(ClickHouse|RSS=|系统表|Code: 241|风险日志|读取应用日志失败|无法统计入口 HTTP 指标|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox|旧版非法 UTF-8|spool 积压|待重放|log writer disabled|日志写入器)' || true)
+risks=$(printf '%s\n' "$plain" | grep -Ei '^  .*WARN .*(Task billing commit unresolved|备份目录时间异常|blocked=true|log writer insert timed out|log inserter close failed|fallback connection close failed|Submission requires reconciliation|Task submission checkpoint failed|Task submission balances unconfirmed|Cannot persist pending submission|No writable log gap directory|Token audit could not be persisted|audit outbox unavailable|log writer degraded to synchronous|ClickHouse|RSS=|系统表|Code: 241|风险日志|读取应用日志失败|无法统计入口 HTTP 指标|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox|旧版非法 UTF-8|spool 积压|待重放|log writer disabled|日志写入器|日志保留|TTL|资金缺口|隔离|审计|billing|mj_pending|log spool|log fallback|writer startup|audit .*failed|audit event may be lost|audit log write failed|log database split|refusing automatic replay|cannot verify ClickHouse log visibility|Corrupt fallback spool record isolated|Unresolved log quarantine)' || true)
 
 alert=""
 if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then
@@ -63,22 +68,43 @@ elif [ -n "$risks" ]; then
     alert="WARN $(printf '%s' "$risks" | head -c 1200)"
 fi
 
+response=$(mktemp) || exit 1
+trap 'rm -f "$response"' EXIT
+post_alert() {
+    local channel=$1 url=$2 payload=$3 status
+    # webhook 可能包含凭据，配置只从 stdin 传给 curl，拒绝插入额外配置行。
+    if [[ "$url" =~ [[:cntrl:]] || "$url" == *'"'* || "$url" == *'\'* ]]; then
+        log "WARN $channel invalid URL"
+        return 1
+    fi
+    status=$(printf 'url = "%s"\n' "$url" | curl -q --config - -sS -m 10 -o "$response" -w '%{http_code}' \
+        -H 'Content-Type: application/json' -X POST -d "$payload" 2>/dev/null) || { log "WARN $channel transport failure"; return 1; }
+    [[ "$status" =~ ^2[0-9][0-9]$ ]] || { log "WARN $channel HTTP $status"; return 1; }
+    if [ "$channel" = wecom ]; then
+        local code
+        code=$(python3 -c 'import json, sys
+code = json.load(open(sys.argv[1])).get("errcode")
+print(code if type(code) is int else "invalid")' "$response" 2>/dev/null) || code=invalid
+        [ "$code" = 0 ] || { log "WARN wecom errcode=$code"; return 1; }
+    fi
+}
+
 send_alert() {
     local msg=$1
     local full="[apiduo-cn] $(ts) $msg"
     local payload
+    if [ -z "${APIDUO_ALERT_WECOM_KEY:-}${APIDUO_ALERT_WEBHOOK:-}" ]; then
+        log "local-only (no channel configured) $msg"
+        return 0
+    fi
     payload=$(python3 - "$full" <<'PY'
 import json, sys
 text = sys.argv[1][:1800]
 print(json.dumps({"msgtype": "text", "text": {"content": text}}, ensure_ascii=False))
 PY
-)
+) || { log "WARN alert payload encoding failed"; return 1; }
     if [ -n "${APIDUO_ALERT_WECOM_KEY:-}" ]; then
-        curl -sS -m 10 -X POST \
-            "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=${APIDUO_ALERT_WECOM_KEY}" \
-            -H 'Content-Type: application/json' -d "$payload" >/dev/null 2>&1 \
-            && return 0
-        log "WARN wecom push failed"
+        post_alert wecom "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=$APIDUO_ALERT_WECOM_KEY" "$payload" && return 0
     fi
     if [ -n "${APIDUO_ALERT_WEBHOOK:-}" ]; then
         local text_msg
@@ -86,11 +112,8 @@ PY
 import json, sys
 print(json.dumps({"text": sys.argv[1][:1800]}, ensure_ascii=False))
 PY
-)
-        curl -sS -m 10 -X POST "$APIDUO_ALERT_WEBHOOK" \
-            -H 'Content-Type: application/json' -d "$text_msg" >/dev/null 2>&1 \
-            && return 0
-        log "WARN webhook push failed"
+) || { log "WARN alert payload encoding failed"; return 1; }
+        post_alert webhook "$APIDUO_ALERT_WEBHOOK" "$text_msg" && return 0
     fi
     return 1
 }
@@ -107,9 +130,10 @@ if [ -n "$alert" ]; then
         log "ALERT (dedup) $alert"
     else
         if send_alert "$alert"; then
-            log "ALERT sent $alert"
+            log "ALERT recorded $alert"
         else
-            log "ALERT local-only (no channel configured) $alert"
+            log "WARN ALERT delivery failed, retry next check: $alert"
+            exit 1
         fi
         printf 'last_hash=%s\nlast_at=%s\nlast_state=alert\n' "$hash" "$now" > "$STATE"
     fi
@@ -121,8 +145,11 @@ if [ -f "$STATE" ]; then
     # shellcheck disable=SC1090
     . "$STATE"
     if [ "${last_state:-ok}" = "alert" ]; then
-        send_alert "RECOVERED $(ts) preflight 恢复正常（$summary）" || true
-        log "RECOVERED sent"
+        if ! send_alert "RECOVERED $(ts) preflight 恢复正常（$summary）"; then
+            log "WARN RECOVERED delivery failed, retry next check"
+            exit 1
+        fi
+        log "RECOVERED recorded"
         printf 'last_hash=\nlast_at=%s\nlast_state=ok\n' "$now" > "$STATE"
     fi
 fi

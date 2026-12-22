@@ -118,7 +118,25 @@ test('confirming a history cleanup starts the task and shows its progress in tha
   await renderSettings()
   const cleanup = screen.getByRole('group', { name: 'Clean history logs' })
 
+  // APIDUO:log-cleanup:BEGIN
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: { estimated_rows: 40, confirm_required: false, threshold: 100000 },
+    },
+  })
+  // APIDUO:log-cleanup:END
   await user.click(within(cleanup).getByRole('button', { name: 'Clean logs' }))
+  // APIDUO:log-cleanup:BEGIN
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('40')
+  expect(api.post).not.toHaveBeenCalled()
+  expect(api.get).toHaveBeenCalledWith(
+    '/api/system-task/log-cleanup/estimate',
+    {
+      params: { target_timestamp: expect.any(Number) },
+    }
+  )
+  // APIDUO:log-cleanup:END
   await user.click(
     within(await screen.findByRole('alertdialog')).getByRole('button', {
       name: 'Delete logs',
@@ -139,6 +157,59 @@ test('confirming a history cleanup starts the task and shows its progress in tha
     within(cleanup).getByRole('button', { name: 'Cleaning...' })
   ).toBeDisabled()
 })
+
+// APIDUO:log-cleanup:BEGIN
+test('high-volume cleanup sends confirmation only after showing the estimate', async () => {
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post').mockResolvedValueOnce({
+    data: { success: true, data: { task_id: 'large', status: 'pending' } },
+  })
+  await renderSettings()
+  const get = vi.mocked(api.get).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: { estimated_rows: 701, confirm_required: true, threshold: 500 },
+    },
+  })
+  await user.click(screen.getByRole('button', { name: 'Clean logs' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent('701')
+  expect(post).not.toHaveBeenCalled()
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/system-task/log-cleanup/estimate',
+    {
+      params: { target_timestamp: expect.any(Number) },
+    }
+  )
+  const params = get.mock.calls.at(-1)?.[1]?.params as {
+    target_timestamp: number
+  }
+  const target = params.target_timestamp
+  expect(target).toEqual(expect.any(Number))
+  await user.click(within(dialog).getByRole('button', { name: 'Delete logs' }))
+  expect(post).toHaveBeenLastCalledWith('/api/system-task/log-cleanup', null, {
+    params: { target_timestamp: target, confirm: true },
+  })
+})
+
+test('a failed cleanup estimate keeps the destructive action unavailable', async () => {
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post')
+  await renderSettings()
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { success: false, message: 'Unavailable' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Clean logs' }))
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/system-task/log-cleanup/estimate',
+      expect.anything()
+    )
+  )
+  expect(post).not.toHaveBeenCalled()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+})
+// APIDUO:log-cleanup:END
 
 test('saving sends only the log export settings that changed', async () => {
   const user = userEvent.setup()

@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -76,7 +77,7 @@ func TestBillingTargetUserAllowsWhenProbeFails(t *testing.T) {
 	primary, err := gorm.Open(sqlite.Open("file:billing-target-user?mode=memory&cache=shared"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
-	require.NoError(t, primary.AutoMigrate(&model.BillingStatement{}, &model.Log{}))
+	require.NoError(t, primary.AutoMigrate(&model.BillingCompletionReceipt{}, &model.BillingStatement{}, &model.Log{}))
 
 	// 一个立刻报错的日志库：模拟 ClickHouse 拒绝查询。
 	broken, err := gorm.Open(sqlite.Open("file:billing-broken?mode=memory&cache=shared"),
@@ -116,4 +117,159 @@ func TestBillingTargetUserAllowsWhenProbeFails(t *testing.T) {
 	c.Set("role", common.RoleAdminUser)
 	_, ok = billingTargetUser(c, "2026-11")
 	assert.False(t, ok, "没有任何账单的 id 仍然必须拒绝")
+}
+
+func TestBillingIssueAndBuildingVisibility(t *testing.T) {
+	master := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = master })
+	period := service.CurrentBillingPeriod(time.Now())
+	result := callLogHandler(t, IssueBillingStatement, 1, common.RoleAdminUser, "period="+period)[0]
+	assert.Equal(t, false, result["success"])
+	assert.Contains(t, result["message"], "period ends")
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.BillingCompletionReceipt{}, &model.BillingStatement{}, &model.BillingStatementLine{}, &model.BillingStatementExport{}))
+	head := model.BillingStatement{Period: period, UserId: 1, Status: model.BillingStatusBuilding}
+	require.NoError(t, db.Create(&head).Error)
+	require.NoError(t, db.Create(&model.BillingStatementLine{StatementId: head.Id, RequestId: "partial"}).Error)
+	require.NoError(t, db.Create(&model.Log{UserId: 1, CreatedAt: time.Now().Unix(), Type: model.LogTypeConsume, RequestId: "live"}).Error)
+	page := callLogHandler(t, ListBillingStatementLines, 1, common.RoleCommonUser, "period="+period)[0]
+	require.Equal(t, true, page["success"])
+	data := page["data"].(map[string]any)
+	assert.Equal(t, false, data["is_final"])
+	assert.Equal(t, "live", data["items"].([]any)[0].(map[string]any)["request_id"])
+	t.Setenv(service.ExportFileDirEnv, t.TempDir())
+	t.Setenv("BILLING_DRAFT_EXPORT_MAX_ROWS", "0")
+	result = callLogHandler(t, ExportBillingStatement, 1, common.RoleCommonUser, "period="+period)[0]
+	assert.Equal(t, false, result["success"])
+	assert.Contains(t, result["message"], "too many rows")
+	t.Setenv("BILLING_DRAFT_EXPORT_MAX_ROWS", "10")
+	result = callLogHandler(t, ExportBillingStatement, 1, common.RoleCommonUser, "period="+period)[0]
+	require.Equal(t, true, result["success"], result["message"])
+	assert.Equal(t, true, result["data"].(map[string]any)["is_draft"])
+}
+
+func TestBillingUserSummariesPartialResponse(t *testing.T) {
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.BillingCompletionReceipt{}, &model.BillingStatement{}))
+	start, _, err := service.BillingPeriodBounds("2025-10")
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.BillingStatement{Period: "2025-10", UserId: 1, Status: model.BillingStatusIssued}).Error)
+	require.NoError(t, db.Create(&model.Log{UserId: 2, CreatedAt: start, Type: model.LogTypeConsume, Quota: 10}).Error)
+	for _, count := range []int{2, 1} {
+		result := callLogHandler(t, ListBillingStatements, 1, common.RoleAdminUser, "period=2025-10")[0]
+		require.Equal(t, true, result["success"])
+		data := result["data"].(map[string]any)
+		assert.Equal(t, true, data["partial"])
+		assert.Equal(t, false, data["is_draft"])
+		assert.Len(t, data["items"], count)
+		if count == 2 {
+			require.NoError(t, db.Migrator().RenameTable("logs", "unavailable"))
+		}
+	}
+}
+
+func TestBillingRetiredArchiveDoesNotBecomeDraft(t *testing.T) {
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.BillingCompletionReceipt{}, &model.BillingStatement{}, &model.BillingStatementLine{}, &model.BillingStatementExport{}))
+	start, _, err := service.BillingPeriodBounds("2025-10")
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.BillingCompletionReceipt{Period: "2025-10", StatementId: 22, UserId: 1, Status: "paid", TotalQuota: 300}).Error)
+	require.NoError(t, db.Create(&model.Log{UserId: 1, CreatedAt: start, Quota: 1, Type: model.LogTypeConsume}).Error)
+	_, err = service.LoadDraftBillingReport(t.Context(), "2025-10", 1, "old", service.CurrentBillingSnapshot(), service.BillingProjectionCustomer)
+	require.ErrorIs(t, err, model.ErrBillingStatementRetired)
+	for _, handler := range []gin.HandlerFunc{GetBillingStatement, ListBillingStatementLines, ExportBillingStatement} {
+		result := callLogHandler(t, handler, 1, common.RoleCommonUser, "period=2025-10")[0]
+		require.Equal(t, false, result["success"])
+		assert.Equal(t, "The billing statement archive has expired.", result["message_key"])
+	}
+	result := callLogHandler(t, ListBillingStatements, 1, common.RoleAdminUser, "period=2025-10")[0]
+	require.Equal(t, true, result["success"])
+	data := result["data"].(map[string]any)
+	assert.Equal(t, false, data["is_draft"])
+	items := data["items"].([]any)
+	require.Len(t, items, 1)
+	item := items[0].(map[string]any)
+	assert.Equal(t, "retired", item["status"])
+	assert.Equal(t, true, item["is_issued"])
+	assert.EqualValues(t, 300, item["quota"])
+	assert.Empty(t, item["amount"])
+}
+
+func TestBillingHTTPExportHoldsSnapshotFromLookup(t *testing.T) {
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.BillingCompletionReceipt{}, &model.BillingStatement{}, &model.BillingStatementLine{}, &model.BillingStatementExport{}, &model.TaskBillingLogOutbox{}))
+	t.Setenv(service.ExportFileDirEnv, t.TempDir())
+	start, end, err := service.BillingPeriodBounds("2025-10")
+	require.NoError(t, err)
+	head := model.BillingStatement{Period: "2025-10", PeriodStart: start, PeriodEnd: end, UserId: 1, Status: model.BillingStatusIssued, Requests: 1, TotalQuota: 21, TotalAmount: "0.000042"}
+	require.NoError(t, db.Create(&head).Error)
+	require.NoError(t, db.Create(&model.BillingStatementLine{StatementId: head.Id, UserId: 1, Type: model.LogTypeConsume, Quota: 21, CreatedAt: start, RequestId: "only", Amount: head.TotalAmount}).Error)
+	lookup, resume := make(chan struct{}), make(chan struct{})
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("hold_export_lookup", func(tx *gorm.DB) {
+		if tx.Statement.Table == "billing_statements" {
+			select {
+			case <-lookup:
+				return
+			default:
+				close(lookup)
+				<-resume
+			}
+		}
+	}))
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest("GET", "/api/billing/export?period=2025-10", nil)
+	c.Set("id", 1)
+	c.Set("role", common.RoleCommonUser)
+	done := make(chan struct{})
+	go func() { defer close(done); ExportBillingStatement(c) }()
+	select {
+	case <-lookup:
+	case <-done:
+		t.Fatal("export did not read the statement")
+	}
+	_, err = service.PurgeBillingBefore(t.Context(), "2025-11")
+	assert.ErrorContains(t, err, "in progress")
+	close(resume)
+	<-done
+	require.NoError(t, db.Callback().Query().Remove("hold_export_lookup"))
+	var result struct {
+		Success bool
+		Data    struct {
+			Rows  int64
+			Draft bool `json:"is_draft"`
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+	require.True(t, result.Success)
+	assert.False(t, result.Data.Draft)
+	assert.EqualValues(t, 1, result.Data.Rows)
+	func() {
+		for range cap(logExportSlots) {
+			logExportSlots <- struct{}{}
+			defer func() { <-logExportSlots }()
+		}
+		reply := callLogHandler(t, ExportBillingStatement, 1, common.RoleCommonUser, "period=2025-10")[0]
+		require.Equal(t, false, reply["success"])
+		require.Contains(t, reply["message"], "Too many exports")
+	}()
+	purged, err := service.PurgeBillingBefore(t.Context(), "2025-11")
+	require.NoError(t, err)
+	assert.Equal(t, 1, purged.Exports)
+	assert.Equal(t, 1, purged.Files)
+}
+
+func TestBillingDraftSourceAndSheetLimits(t *testing.T) {
+	t.Setenv("BILLING_DRAFT_EXPORT_MAX_ROWS", "")
+	head := model.BillingStatement{Requests: 1_050_000, Errors: 10_000, Refunds: 8_575}
+	require.Equal(t, 2_000_000, billingDraftExportMaxRows())
+	require.Less(t, head.Requests+head.Refunds, billingDraftExportMaxRows())
+	require.EqualValues(t, service.XLSXMaxDetailRows, draftDetailRows(&head))
+	head.Refunds++
+	require.Greater(t, draftDetailRows(&head), int64(service.XLSXMaxDetailRows))
 }

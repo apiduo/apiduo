@@ -398,7 +398,9 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 	return "openai"
 }
 
-func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) {
+// APIDUO:settlement-proof:BEGIN
+func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) error {
+	// APIDUO:settlement-proof:END
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
 	if usage == nil {
@@ -468,7 +470,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if !settled {
 		// 结算未提交、请求会走退款：不写用量统计和消费日志，避免残留。
-		return
+		// APIDUO:settlement-proof:BEGIN
+		return settleErr
+		// APIDUO:settlement-proof:END
 	}
 	if billable {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
@@ -575,5 +579,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Other:    other,
 	})
 	relayInfo.PerformanceOutputTokens = int64(summary.CompletionTokens)
+	// APIDUO:settlement-proof:BEGIN
+	return settleErr
+	// APIDUO:settlement-proof:END
 }
+
 /* APIDUO:legacy-unmarked:END */

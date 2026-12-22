@@ -5,6 +5,9 @@ import (
 	"fmt"
 	// APIDUO:log-export:END
 	"net/http"
+	// APIDUO:log-safety:BEGIN
+	"net/url"
+	// APIDUO:log-safety:END
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
@@ -21,10 +24,35 @@ import (
 
 // logFilterFromQuery reads the log search shared by the log list and the log
 // export. Username and channel are read only for administrators.
-func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
+// APIDUO:log-safety:BEGIN
+func logFilterFromQuery(c *gin.Context, admin bool) (model.LogFilter, bool) {
 	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	var startTimestamp, endTimestamp int64
+	seen := map[*int64]bool{}
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return model.LogFilter{}, false
+	}
+	for _, field := range []struct {
+		key    string
+		target *int64
+	}{{"start_timestamp", &startTimestamp}, {"from", &startTimestamp}, {"end_timestamp", &endTimestamp}, {"to", &endTimestamp}} {
+		for _, raw := range query[field.key] {
+			value, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || value < 0 || (seen[field.target] && *field.target != value) {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+				return model.LogFilter{}, false
+			}
+			seen[field.target] = true
+			*field.target = value
+		}
+	}
+	if startTimestamp > endTimestamp && seen[&endTimestamp] {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return model.LogFilter{}, false
+	}
+	// APIDUO:log-safety:END
 	filter := model.LogFilter{
 		Type:              logType,
 		StartTimestamp:    startTimestamp,
@@ -46,7 +74,9 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		filter.UserKeyword = c.Query("user")
 		// APIDUO:log-user-filter:END
 	}
-	return filter
+	// APIDUO:log-safety:BEGIN
+	return filter, true
+	// APIDUO:log-safety:END
 }
 
 // limitLogTimeRange returns the start of a log or dashboard search kept within
@@ -67,21 +97,45 @@ func limitLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, error) 
 	return startTimestamp, nil
 }
 
+// APIDUO:log-page:BEGIN
+// 限制深分页的扫描成本，先除后比较，避免计算 OFFSET 时溢出。
+const maxLogOffset = 1_000_000
+
+func validLogPage(c *gin.Context, page *common.PageInfo) bool {
+	for _, key := range []string{"p", "page_size", "ps", "size"} {
+		if raw := c.Query(key); raw != "" {
+			if n, err := strconv.Atoi(raw); err != nil || n < 0 {
+				return false
+			}
+		}
+	}
+	return page.Page >= 1 && page.PageSize >= 1 && page.PageSize <= 100 && page.Page-1 <= maxLogOffset/page.PageSize
+}
+
+// APIDUO:log-page:END
+
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	logs, total, err := model.GetAllLogs(logFilterFromQuery(c, true), pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	// APIDUO:log-page:BEGIN
+	if !validLogPage(c, pageInfo) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	// APIDUO:log-page:END
+	// APIDUO:log-safety:BEGIN
+	filter, valid := logFilterFromQuery(c, true)
+	if !valid {
+		return
+	}
+	logs, total, err := model.GetAllLogs(filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), c.Request.Context())
+	// APIDUO:log-safety:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if c.GetInt("role") < common.RoleRootUser {
 		// APIDUO:observability:BEGIN
-		// Reading a log and reading the conversation behind it are separate
-		// grants: strip the id for admins the settings did not list, so the
-		// link cannot be reconstructed from the payload.
-		if !trace.TraceViewerAllowed(c.GetInt("id")) {
-			model.StripLogTraceIDs(logs)
-		}
+		model.FormatAdminLogsForViewer(logs, trace.TraceViewerAllowed(c.GetInt("id")))
 		// APIDUO:observability:END
 	} else {
 		model.FormatRootLogs(logs)
@@ -94,7 +148,18 @@ func GetAllLogs(c *gin.Context) {
 
 func GetUserLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	filter := logFilterFromQuery(c, false)
+	// APIDUO:log-page:BEGIN
+	if !validLogPage(c, pageInfo) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	// APIDUO:log-page:END
+	// APIDUO:log-safety:BEGIN
+	filter, valid := logFilterFromQuery(c, false)
+	if !valid {
+		return
+	}
+	// APIDUO:log-safety:END
 	if c.GetInt("role") < common.RoleAdminUser {
 		startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
 		if err != nil {
@@ -103,7 +168,9 @@ func GetUserLogs(c *gin.Context) {
 		}
 		filter.StartTimestamp = startTimestamp
 	}
-	logs, total, err := model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	// APIDUO:log-safety:BEGIN
+	logs, total, err := model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), c.Request.Context())
+	// APIDUO:log-safety:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -154,7 +221,12 @@ var logExportSlots = make(chan struct{}, logExportMaxConcurrent)
 // and above the row ceiling is refused before any bytes are written.
 // APIDUO:log-export:END
 func exportLogs(c *gin.Context, all bool) {
-	filter := logFilterFromQuery(c, all)
+	// APIDUO:log-safety:BEGIN
+	filter, valid := logFilterFromQuery(c, all)
+	if !valid {
+		return
+	}
+	// APIDUO:log-safety:END
 	startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
 	if err != nil {
 		common.ApiError(c, err)
@@ -191,10 +263,15 @@ func exportLogs(c *gin.Context, all bool) {
 	if !all {
 		countUser = userId
 	}
+	if err := model.VerifyBillingLogVisibility(c.Request.Context()); err != nil {
+		common.SysError(common.LogText("refusing filtered log export: %s", err.Error()))
+		common.ApiErrorT(c, "Failed to export logs")
+		return
+	}
 	total, err := model.CountLogsForExport(c.Request.Context(), filter, countUser)
 	if err != nil {
 		// APIDUO:log-ip-filter:BEGIN
-		if message, ok := err.(*common.Message); ok && filter.Ip != "" {
+		if message, ok := err.(*common.Message); ok && (filter.Ip != "" || filter.UserKeyword != "") {
 			common.ApiError(c, message)
 			return
 		}
@@ -218,6 +295,11 @@ func exportLogs(c *gin.Context, all bool) {
 
 	count := 0
 	writeLog := func(log *model.Log) error {
+		// APIDUO:export-completeness:BEGIN
+		if int64(count) >= total {
+			return fmt.Errorf("log count increased during export")
+		}
+		// APIDUO:export-completeness:END
 		line, err := common.Marshal(log)
 		if err != nil {
 			return err
@@ -230,13 +312,20 @@ func exportLogs(c *gin.Context, all bool) {
 	}
 	ctx := c.Request.Context()
 	if all {
-		err = model.StreamAllLogs(ctx, filter, c.GetInt("role"), writeLog)
+		// APIDUO:log-visibility:BEGIN
+		err = model.StreamAllLogsForViewer(ctx, filter, c.GetInt("role"), trace.TraceViewerAllowed(userId), writeLog)
+		// APIDUO:log-visibility:END
 	} else {
 		err = model.StreamUserLogs(ctx, userId, filter, writeLog)
 	}
 	if ctx.Err() != nil {
 		return
 	}
+	// APIDUO:export-completeness:BEGIN
+	if err == nil && int64(count) != total {
+		err = fmt.Errorf("log export produced %d rows, expected %d", count, total)
+	}
+	// APIDUO:export-completeness:END
 	// The status is already sent, so the result object becomes the last line.
 	if err != nil {
 		common.SysError(common.LogText("failed to export logs: %s", err.Error()))
@@ -262,7 +351,9 @@ func GetLogByKey(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgTokenInvalid)
 		return
 	}
-	logs, err := model.GetLogByTokenId(tokenId)
+	// APIDUO:log-safety:BEGIN
+	logs, err := model.GetLogByTokenId(tokenId, c.Request.Context())
+	// APIDUO:log-safety:END
 	if err != nil {
 		c.JSON(200, gin.H{
 			"success": false,
@@ -282,7 +373,13 @@ func GetLogsStat(c *gin.Context) {
 	// 统计与列表共用 logFilterFromQuery + LogFilter.apply：用户关键词、用户 ID、
 	// 请求 ID、类型等筛选必须同步收窄「用量 / RPM / TPM」，否则列表只剩一个用户
 	// 时顶部仍是全站数字。
-	stat, err := model.SumLogStats(logFilterFromQuery(c, true), 0)
+	// APIDUO:log-safety:BEGIN
+	filter, valid := logFilterFromQuery(c, true)
+	if !valid {
+		return
+	}
+	stat, err := model.SumLogStats(filter, 0, c.Request.Context())
+	// APIDUO:log-safety:END
 	// APIDUO:log-user-filter:END
 	if err != nil {
 		common.ApiError(c, err)
@@ -303,7 +400,12 @@ func GetLogsStat(c *gin.Context) {
 
 func GetLogsSelfStat(c *gin.Context) {
 	// APIDUO:log-user-filter:BEGIN
-	filter := logFilterFromQuery(c, false)
+	// APIDUO:log-safety:BEGIN
+	filter, valid := logFilterFromQuery(c, false)
+	if !valid {
+		return
+	}
+	// APIDUO:log-safety:END
 	if c.GetInt("role") < common.RoleAdminUser {
 		startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
 		if err != nil {
@@ -312,7 +414,9 @@ func GetLogsSelfStat(c *gin.Context) {
 		}
 		filter.StartTimestamp = startTimestamp
 	}
-	quotaNum, err := model.SumLogStats(filter, c.GetInt("id"))
+	// APIDUO:log-safety:BEGIN
+	quotaNum, err := model.SumLogStats(filter, c.GetInt("id"), c.Request.Context())
+	// APIDUO:log-safety:END
 	// APIDUO:log-user-filter:END
 	if err != nil {
 		common.ApiError(c, err)

@@ -433,6 +433,8 @@ export function Billing({ search, onSearchChange }: BillingProps) {
       }
       if (!list) return <ErrorBlock message={t('Failed to load')} />
       const hasKeyword = userFilter.trim() !== ''
+      const allRetired = list.items.length > 0 && list.items.every((row) => row.status === 'retired')
+      const statusLabel = list.is_draft ? t('Live') : t('Issued')
       if (list.items.length === 0 && !hasKeyword) {
         return (
           <EmptyState
@@ -451,9 +453,13 @@ export function Billing({ search, onSearchChange }: BillingProps) {
               placeholder={t('Filter by username or user ID')}
               className='h-8 w-[260px]'
             />
-            <Badge variant={list.is_draft ? 'outline' : 'secondary'}>
-              {list.is_draft ? t('Live') : t('Issued')}
-            </Badge>
+            {list.partial ? (
+              <Badge variant='warning'>{t('Partially issued')}</Badge>
+            ) : (
+              <Badge variant={list.is_draft ? 'outline' : 'secondary'}>
+                {allRetired ? t('Archive expired') : statusLabel}
+              </Badge>
+            )}
             <span className='text-muted-foreground text-xs'>
               {filteredUsers.length} / {list.items.length}
             </span>
@@ -465,7 +471,7 @@ export function Billing({ search, onSearchChange }: BillingProps) {
               {
                 id: 'user',
                 header: t('User'),
-                cell: (row) => (
+                cell: (row) => row.status === 'retired' ? (row.username || `#${row.user_id}`) : (
                   <button
                     type='button'
                     className='text-primary font-medium hover:underline'
@@ -489,30 +495,32 @@ export function Billing({ search, onSearchChange }: BillingProps) {
                 id: 'requests',
                 header: t('Requests'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.requests.toLocaleString(),
+                cell: (row) => row.status === 'retired' ? '—' : row.requests.toLocaleString(),
               },
               {
                 id: 'errors',
                 header: t('Errors'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.errors.toLocaleString(),
+                cell: (row) => row.status === 'retired' ? '—' : row.errors.toLocaleString(),
               },
               {
                 id: 'refunds',
                 header: t('Refund'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.refunds.toLocaleString(),
+                cell: (row) => row.status === 'retired' ? '—' : row.refunds.toLocaleString(),
               },
               {
                 id: 'amount',
                 header: t('Amount'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => formatMoney(row.amount, row.currency),
+                cell: (row) => row.status === 'retired' ? '—' : formatMoney(row.amount, row.currency),
               },
               {
                 id: 'status',
                 header: t('Status'),
-                cell: (row) => (
+                cell: (row) => row.status === 'retired' ? (
+                  <Badge variant='outline'>{t('Archive expired')}</Badge>
+                ) : (
                   <Badge variant={row.is_issued ? 'secondary' : 'outline'}>
                     {row.is_issued ? t('Issued') : t('In progress (estimated)')}
                   </Badge>
@@ -751,7 +759,7 @@ export function Billing({ search, onSearchChange }: BillingProps) {
         ) : null}
         <Button
           size='sm'
-          disabled={scope !== 'self' || exportMutation.isPending}
+          disabled={scope !== 'self' || !overview || overviewQuery.isError || exportMutation.isPending}
           onClick={() => exportMutation.mutate()}
         >
           <Download className='size-4' />

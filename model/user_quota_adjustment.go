@@ -33,6 +33,13 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		return nil, ErrWalletQuotaLimitExceeded
 	}
 
+	// APIDUO:wallet-sync:BEGIN
+	if common.RedisEnabled || common.BatchUpdateEnabled {
+		g := walletLock(userID)
+		g.Lock()
+		defer g.Unlock()
+	}
+	// APIDUO:wallet-sync:END
 	var adjustment UserQuotaAdjustment
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var user User
@@ -71,16 +78,18 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		return nil
 	})
 	if err != nil {
+		// APIDUO:wallet-sync:BEGIN
+		if common.RedisEnabled && adjustment.UserID != 0 {
+			walletRebuild.Store(userID, walletNeedsVerification)
+		}
+		// APIDUO:wallet-sync:END
 		return nil, err
 	}
 
 	// Apply only the committed difference, preserving outstanding reservations.
-	// Both balances are bounded above, so their difference fits in int64.
-	delta := int64(adjustment.After) - int64(adjustment.Before)
-	if delta != 0 {
-		if err := cacheIncrUserQuota(userID, delta); err != nil {
-			common.SysError(common.LogText("failed to sync manual quota adjustment for user %d: %s", userID, err))
-		}
-	}
+	// APIDUO:wallet-sync:BEGIN
+	// 调额前已持有分片锁，不与冷读、预扣或批次冲刷交错。
+	syncWalletDeltaLocked(userID, int64(adjustment.After)-int64(adjustment.Before))
+	// APIDUO:wallet-sync:END
 	return &adjustment, nil
 }

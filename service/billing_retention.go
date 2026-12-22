@@ -44,8 +44,7 @@ const billingPurgeBatchSize = 200
 
 // PurgeBillingBefore 删除 cutoff 之前的账单：明细 → 导出记录与文件 → 账单头。
 //
-// 顺序是有意的：先删最占空间的明细，再删记录，最后删头；中途失败时账单头还在，
-// 下一次清理会接着删，不会留下「有头没明细」的半份账单被页面读到。
+// 先提交凭证与账单数据的退役事务，再回收本批文件。
 //
 // 只删完全早于 cutoff 的账期：cutoff 自身以及更新的账期一律不动。
 func PurgeBillingBefore(ctx context.Context, cutoff string) (BillingPurgeResult, error) {
@@ -54,11 +53,15 @@ func PurgeBillingBefore(ctx context.Context, cutoff string) (BillingPurgeResult,
 
 func purgeBillingBefore(ctx context.Context, cutoff string, batchSize int) (BillingPurgeResult, error) {
 	result := BillingPurgeResult{Cutoff: cutoff}
+	if !billingActivity.TryLock() {
+		return result, errors.New("billing or log cleanup in progress")
+	}
+	defer billingActivity.Unlock()
 	db := model.DB.WithContext(ctx)
 	lastID := 0
 	for {
 		var statements []*model.BillingStatement
-		if err := db.Where("period < ? AND id > ?", cutoff, lastID).
+		if err := db.Where("period < ? AND id > ? AND status <> ?", cutoff, lastID, model.BillingStatusBuilding).
 			Order("id asc").
 			Limit(batchSize).
 			Find(&statements).Error; err != nil {
@@ -77,6 +80,17 @@ func purgeBillingBefore(ctx context.Context, cutoff string, batchSize int) (Bill
 		if err := db.Where("statement_id IN ?", ids).Find(&exports).Error; err != nil {
 			return result, err
 		}
+		exportsRemoved, linesRemoved, err := model.RetireBillingStatements(ctx, ids, cutoff)
+		if errors.Is(err, model.ErrBillingPendingDelivery) {
+			continue
+		}
+		if err != nil {
+			return result, err
+		}
+		result.Exports += int(exportsRemoved)
+		result.Lines += linesRemoved
+		result.Statements += len(ids)
+
 		for _, export := range exports {
 			path, pathErr := ExportFilePath(export.ObjectKey)
 			if pathErr != nil {
@@ -93,24 +107,6 @@ func purgeBillingBefore(ctx context.Context, cutoff string, batchSize int) (Bill
 			result.Files++
 			result.Bytes += info.Size()
 		}
-
-		deletedExports := db.Where("statement_id IN ?", ids).Delete(&model.BillingStatementExport{})
-		if deletedExports.Error != nil {
-			return result, deletedExports.Error
-		}
-		result.Exports += int(deletedExports.RowsAffected)
-
-		deletedLines := db.Where("statement_id IN ?", ids).Delete(&model.BillingStatementLine{})
-		if deletedLines.Error != nil {
-			return result, deletedLines.Error
-		}
-		result.Lines += deletedLines.RowsAffected
-
-		deletedStatements := db.Where("id IN ?", ids).Delete(&model.BillingStatement{})
-		if deletedStatements.Error != nil {
-			return result, deletedStatements.Error
-		}
-		result.Statements += int(deletedStatements.RowsAffected)
 
 		if len(statements) < batchSize {
 			return result, nil

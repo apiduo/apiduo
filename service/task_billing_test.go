@@ -683,7 +683,11 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	require.NoError(t, err)
 	require.True(t, prepared)
 	assert.Equal(t, chargedQuota, task.Quota)
-	assert.Zero(t, task.TokenId)
+	// APIDUO:billing-recovery:BEGIN
+	assert.Equal(t, tokenID, task.TokenId)
+	require.NotEmpty(t, task.BillingIntent)
+	require.Equal(t, model.AccessTokenFingerprint(relayInfo.TokenKey), task.BillingTokenRef)
+	// APIDUO:billing-recovery:END
 	assert.Equal(t, billingChannelID, task.BillingChannelId)
 	require.NoError(t, task.Insert())
 
@@ -697,7 +701,12 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	assert.Equal(t, tokenID, persisted.TokenId)
 	assert.Equal(t, billingChannelID, persisted.BillingChannelId)
 
-	seedChargedAccounting(t, userID, billingChannelID, tokenID, chargedQuota, 1)
+	// APIDUO:billing-recovery:BEGIN
+	assert.Equal(t, int64(1), countLogs(t))
+	assert.Equal(t, model.LogTypeConsume, getLastLog(t).Type)
+	assert.EqualValues(t, chargedQuota, getChannelUsedQuota(t, billingChannelID))
+	assert.Equal(t, chargedQuota, getTokenUsedQuota(t, tokenID))
+	// APIDUO:billing-recovery:END
 
 	assert.True(t, RefundMidjourneyQuota(ctx, task, "Composition failed"))
 	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
@@ -721,11 +730,18 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	assert.Equal(t, billingChannelID, log.ChannelId)
 
 	assert.True(t, RefundMidjourneyQuota(ctx, task, "duplicate poll"))
-	assert.Equal(t, int64(1), countLogs(t))
+	// APIDUO:billing-recovery:BEGIN
+	assert.Equal(t, int64(2), countLogs(t))
+	// APIDUO:billing-recovery:END
 }
 
 func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 	truncate(t)
+	// APIDUO:billing-recovery:BEGIN
+	t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
+	t.Cleanup(func() { require.NoError(t, model.StartLogWriter()) })
+	// APIDUO:billing-recovery:END
 
 	const userID, tokenID, channelID = 52, 52, 52
 	const initialUserQuota, initialTokenQuota, chargedQuota = 10000, 5000, 3000
@@ -767,9 +783,16 @@ func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Zero(t, persisted.Quota)
-	assert.Zero(t, persisted.TokenId)
-	assert.Zero(t, persisted.BillingChannelId)
+	// APIDUO:billing-recovery:BEGIN
+	assert.Equal(t, chargedQuota, persisted.Quota)
+	assert.Equal(t, tokenID, persisted.TokenId)
+	assert.Equal(t, channelID, persisted.BillingChannelId)
+	require.NotEmpty(t, persisted.BillingIntent)
+	require.False(t, RefundMidjourneyQuota(t.Context(), &persisted, "not charged"))
+	require.ErrorContains(t, model.WaitLogWriterDrained(t.Context(), time.Second), "gap")
+	require.NoError(t, model.DB.Exec("DROP TRIGGER fail_midjourney_user_update").Error)
+	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
+	// APIDUO:billing-recovery:END
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
 	assert.Zero(t, requestCount)
@@ -779,6 +802,11 @@ func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 
 func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testing.T) {
 	truncate(t)
+	// APIDUO:billing-recovery:BEGIN
+	t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
+	t.Cleanup(func() { require.NoError(t, model.StartLogWriter()) })
+	// APIDUO:billing-recovery:END
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 53, 53, 53
@@ -817,17 +845,25 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 	billed, err := SettleMidjourneyTaskBilling(relayInfo, task, prepared)
 
 	require.Error(t, err)
-	require.True(t, billed)
-	assert.Equal(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
-	assert.Zero(t, getTokenUsedQuota(t, tokenID))
+	// APIDUO:billing-recovery:BEGIN
+	require.False(t, billed)
+	require.Equal(t, initialUserQuota, getUserQuota(t, userID))
+	require.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
+	require.Zero(t, getTokenUsedQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Equal(t, chargedQuota, persisted.Quota)
-	assert.Zero(t, persisted.TokenId)
-	assert.Equal(t, channelID, persisted.BillingChannelId)
-
-	seedChargedAccounting(t, userID, channelID, 0, chargedQuota, 1)
-	assert.True(t, RefundMidjourneyQuota(ctx, task, "token settlement failed"))
+	require.Equal(t, chargedQuota, persisted.Quota)
+	require.Equal(t, tokenID, persisted.TokenId)
+	require.Equal(t, channelID, persisted.BillingChannelId)
+	require.NotEmpty(t, persisted.BillingIntent)
+	require.False(t, RefundMidjourneyQuota(ctx, &persisted, "not charged"))
+	require.Zero(t, countLogs(t))
+	require.NoError(t, model.DB.Exec("DROP TRIGGER fail_midjourney_token_update").Error)
+	charged, err := persisted.ChargeWithLog(ctx)
+	require.NoError(t, err)
+	require.True(t, charged)
+	assert.Equal(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialTokenQuota-chargedQuota, getTokenRemainQuota(t, tokenID))
+	require.True(t, RefundMidjourneyQuota(ctx, &persisted, "token settlement failed"))
 	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
@@ -836,7 +872,10 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Zero(t, log.TokenId)
+	assert.Equal(t, tokenID, log.TokenId)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Equal(t, int64(2), countLogs(t))
+	// APIDUO:billing-recovery:END
 }
 
 func TestPrepareMidjourneyTaskBillingRejectsSubscriptionBeforeCharge(t *testing.T) {

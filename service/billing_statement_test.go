@@ -36,7 +36,8 @@ func setupBillingTestDB(t *testing.T) *gorm.DB {
 
 	require.NoError(t, db.AutoMigrate(
 		&model.Log{},
-		&model.BillingStatement{},
+		&model.TaskBillingLogOutbox{},
+		&model.BillingCompletionReceipt{}, &model.BillingStatement{},
 		&model.BillingStatementLine{},
 		&model.BillingStatementExport{},
 	))
@@ -284,15 +285,17 @@ func TestBuildBillingStatementDatabaseMatrix(t *testing.T) {
 				&model.Log{},
 				&model.BillingStatementLine{},
 				&model.BillingStatementExport{},
-				&model.BillingStatement{},
+				&model.BillingCompletionReceipt{}, &model.BillingStatement{},
 			))
 			require.NoError(t, db.AutoMigrate(
+				&model.TaskBillingLogOutbox{},
 				&model.Log{},
-				&model.BillingStatement{},
+				&model.BillingCompletionReceipt{}, &model.BillingStatement{},
 				&model.BillingStatementLine{},
 				&model.BillingStatementExport{},
 			))
 
+			t.Run("billable sources", func(t *testing.T) { testBillableSources(t, db) })
 			start, _, err := BillingPeriodBounds("2026-10")
 			require.NoError(t, err)
 			seedBillingLog(t, db, model.Log{
@@ -483,4 +486,250 @@ func verifyBillingErrorQuota(t *testing.T, period string) {
 	require.Len(t, frozen, 1)
 	assert.EqualValues(t, 9999999, frozen[0].Quota)
 	assert.Equal(t, "145.999985", frozen[0].Amount)
+}
+
+func TestBillingIncompletePeriodAndPendingEvents(t *testing.T) {
+	db := setupBillingTestDB(t)
+	t.Setenv(ExportFileDirEnv, t.TempDir())
+	now := time.Now()
+	for _, p := range []string{CurrentBillingPeriod(now), CurrentBillingPeriod(now.AddDate(0, 2, 0))} {
+		_, err := RunBillingIssueForPeriod(t.Context(), p)
+		require.ErrorContains(t, err, "period ends")
+		_, created, err := BuildBillingStatement(t.Context(), p, 3, "user", CurrentBillingSnapshot())
+		require.ErrorContains(t, err, "period ends")
+		assert.False(t, created)
+	}
+	period := previousBillingPeriod(now)
+	start, end, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	seedBillingLog(t, db, model.Log{UserId: 3, CreatedAt: end - 1, Type: model.LogTypeConsume, Quota: 10})
+	for i, ts := range [][2]int64{{start, end}, {end, end - 1}, {start - 1, end}} {
+		payload := fmt.Sprintf(`{"delta":{"created_at":%d},"fallback":{"created_at":%d}}`, ts[0], ts[1])
+		require.NoError(t, db.Create(&model.TaskBillingLogOutbox{EventKey: fmt.Sprint(i), CreatedAt: now.Unix(), Payload: model.LongText(payload)}).Error)
+	}
+	_, err = RunBillingIssueForPeriod(t.Context(), period)
+	require.ErrorContains(t, err, "2 undelivered")
+	var count int64
+	require.NoError(t, db.Model(&model.BillingStatement{}).Count(&count).Error)
+	require.Zero(t, count)
+	require.NoError(t, db.Model(&model.TaskBillingLogOutbox{}).Where("event_key IN ?", []string{"0", "1"}).Update("delivered_at", now.Unix()).Error)
+	result, err := RunBillingIssueForPeriod(t.Context(), period)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Issued)
+}
+
+func TestBillingBuildingRecoveryAndPartialSummaries(t *testing.T) {
+	db := setupBillingTestDB(t)
+	period := previousBillingPeriod(time.Now())
+	start, _, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	for id := 1; id <= 2; id++ {
+		seedBillingLog(t, db, model.Log{UserId: id, CreatedAt: start, Type: model.LogTypeConsume, Quota: 100 / id, RequestId: "live"})
+	}
+	head := model.BillingStatement{Period: period, UserId: 1, Status: model.BillingStatusBuilding, TotalQuota: 888, Refunds: 9}
+	require.NoError(t, db.Create(&head).Error)
+	require.NoError(t, db.Create(&model.BillingStatementLine{StatementId: head.Id, RequestId: "partial"}).Error)
+	snap := CurrentBillingSnapshot()
+	partial := &BillingReport{Statement: &head}
+	_, err = GenerateBillingExport(t.Context(), partial)
+	require.Error(t, err)
+	_, _, err = LoadBillingLinesPage(t.Context(), partial, model.BillingLineFilter{}, model.BillingLineCursor{}, 10)
+	require.Error(t, err)
+	report, err := LoadBillingReport(t.Context(), period, 1, "alice", snap, BillingProjectionCustomer)
+	require.NoError(t, err)
+	require.True(t, report.IsDraft)
+	assert.EqualValues(t, 100, report.Statement.TotalQuota)
+	lines, _, err := LoadBillingLinesPage(t.Context(), report, model.BillingLineFilter{}, model.BillingLineCursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, lines, 1)
+	assert.Equal(t, "live", lines[0].RequestId)
+	summaries, draft, err := LoadBillingUserSummaries(t.Context(), period, "")
+	require.NoError(t, err)
+	require.True(t, draft)
+	require.Len(t, summaries, 2)
+	assert.False(t, summaries[0].IsIssued)
+	for i := range 2 {
+		statement, created, err := BuildBillingStatement(t.Context(), period, 1, "alice", snap)
+		require.NoError(t, err)
+		assert.Equal(t, i == 0, created)
+		assert.Equal(t, head.Id, statement.Id)
+		assert.Equal(t, model.BillingStatusIssued, statement.Status)
+		assert.Equal(t, "alice", statement.Username)
+		assert.Zero(t, statement.Refunds)
+		assert.EqualValues(t, 100, statement.TotalQuota)
+		count, err := model.CountBillingStatementLines(head.Id)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, count)
+		lines, err := model.ListBillingStatementLines(head.Id, model.BillingLineFilter{}, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, lines, 1)
+		assert.Equal(t, "live", lines[0].RequestId)
+	}
+	seedBillingLog(t, db, model.Log{UserId: 1, CreatedAt: start + 1, Type: model.LogTypeConsume, Quota: 777})
+	summaries, draft, isPartial, err := LoadBillingUserSummariesWithStatus(t.Context(), period, "")
+	require.True(t, isPartial)
+	require.NoError(t, err)
+	require.False(t, draft)
+	require.Len(t, summaries, 2)
+	assert.True(t, summaries[0].IsIssued)
+	assert.EqualValues(t, 100, summaries[0].Quota)
+	assert.False(t, summaries[1].IsIssued)
+	assert.EqualValues(t, 50, summaries[1].Quota)
+}
+
+func TestBuildBillingStatementPublicationFailure(t *testing.T) {
+	db := setupBillingTestDB(t)
+	period := previousBillingPeriod(time.Now())
+	start, _, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	seedBillingLog(t, db, model.Log{UserId: 1, CreatedAt: start, Type: model.LogTypeConsume, Quota: 42})
+	require.NoError(t, db.Exec("CREATE TRIGGER fail_publish BEFORE UPDATE ON billing_statements WHEN NEW.status = 'issued' BEGIN SELECT RAISE(ABORT, 'publish failed'); END").Error)
+	_, created, err := BuildBillingStatement(t.Context(), period, 1, "alice", CurrentBillingSnapshot())
+	require.ErrorContains(t, err, "publish failed")
+	assert.False(t, created)
+	for _, table := range []any{&model.BillingStatement{}, &model.BillingStatementLine{}} {
+		var n int64
+		require.NoError(t, db.Model(table).Count(&n).Error)
+		assert.Zero(t, n)
+	}
+}
+
+func TestBuildBillingStatementMissingLineAndCleanupFailure(t *testing.T) {
+	db := setupBillingTestDB(t)
+	period := previousBillingPeriod(time.Now())
+	start, _, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	for _, id := range []string{"first", "missing"} {
+		seedBillingLog(t, db, model.Log{UserId: 1, CreatedAt: start, Type: model.LogTypeConsume, Quota: 25, RequestId: id})
+	}
+	require.NoError(t, db.Exec("CREATE TRIGGER skip_line BEFORE INSERT ON billing_statement_lines WHEN NEW.request_id = 'missing' BEGIN SELECT RAISE(IGNORE); END").Error)
+	require.NoError(t, db.Exec("CREATE TRIGGER keep_lines BEFORE DELETE ON billing_statement_lines BEGIN SELECT RAISE(ABORT, 'cannot clean'); END").Error)
+	_, created, err := BuildBillingStatement(t.Context(), period, 1, "alice", CurrentBillingSnapshot())
+	require.ErrorContains(t, err, "has 1 lines, expected 2")
+	assert.False(t, created)
+	head, err := model.GetBillingStatement(period, 1)
+	require.NoError(t, err)
+	require.Equal(t, model.BillingStatusBuilding, head.Status)
+	_, created, err = BuildBillingStatement(t.Context(), period, 1, "alice", CurrentBillingSnapshot())
+	require.ErrorContains(t, err, "cannot clean")
+	assert.False(t, created)
+	require.NoError(t, db.Exec("DROP TRIGGER skip_line").Error)
+	require.NoError(t, db.Exec("DROP TRIGGER keep_lines").Error)
+	published, created, err := BuildBillingStatement(t.Context(), period, 1, "alice", CurrentBillingSnapshot())
+	require.NoError(t, err)
+	require.True(t, created)
+	assert.Equal(t, head.Id, published.Id)
+	assert.Equal(t, model.BillingStatusIssued, published.Status)
+	assert.Equal(t, 2, published.Requests)
+	assert.EqualValues(t, 50, published.TotalQuota)
+}
+
+func TestBillingUserSummariesWhenLogsUnavailable(t *testing.T) {
+	db := setupBillingTestDB(t)
+	period := previousBillingPeriod(time.Now())
+	require.NoError(t, db.Create(&model.BillingStatement{UserId: 8, Period: period, Status: model.BillingStatusPaid, TotalQuota: 34}).Error)
+	_, draft, partial, err := LoadBillingUserSummariesWithStatus(t.Context(), period, "")
+	require.NoError(t, err)
+	assert.False(t, draft)
+	assert.False(t, partial)
+	require.NoError(t, db.Migrator().RenameTable("logs", "unavailable"))
+	rows, draft, partial, err := LoadBillingUserSummariesWithStatus(t.Context(), period, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.False(t, draft)
+	assert.True(t, partial)
+	assert.EqualValues(t, 34, rows[0].Quota)
+	_, _, _, err = LoadBillingUserSummariesWithStatus(t.Context(), CurrentBillingPeriod(time.Now()), "")
+	require.Error(t, err)
+}
+
+func TestBuildBillingStatementRejectsQuotaMismatch(t *testing.T) {
+	db := setupBillingTestDB(t)
+	period := previousBillingPeriod(time.Now())
+	start, _, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	seedBillingLog(t, db, model.Log{UserId: 1, CreatedAt: start, Type: model.LogTypeRefund, Quota: 20})
+	require.NoError(t, db.Exec("CREATE TRIGGER corrupt_line AFTER INSERT ON billing_statement_lines BEGIN UPDATE billing_statement_lines SET quota=0 WHERE id=NEW.id; END").Error)
+	_, created, err := BuildBillingStatement(t.Context(), period, 1, "test", CurrentBillingSnapshot())
+	require.ErrorContains(t, err, "quota mismatch")
+	assert.False(t, created)
+	_, found, err := model.FindBillingStatement(period, 1)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestBuildBillingStatementSharedSingleConnection(t *testing.T) {
+	db := setupBillingTestDB(t)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	const n = 2107
+	start, _, err := BillingPeriodBounds("2025-11")
+	require.NoError(t, err)
+	rows := make([]model.Log, n)
+	for i := range rows {
+		rows[i] = model.Log{UserId: 21, CreatedAt: start + int64(i/1200), RequestId: "same-second", Type: model.LogTypeConsume, Quota: 3}
+	}
+	require.NoError(t, db.CreateInBatches(rows, 100).Error)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	head, created, err := BuildBillingStatement(ctx, "2025-11", 21, "single", CurrentBillingSnapshot())
+	require.NoError(t, err)
+	require.True(t, created)
+	assert.Equal(t, n, head.Requests)
+	assert.EqualValues(t, n*3, head.TotalQuota)
+	count, err := model.CountBillingStatementLines(head.Id)
+	require.NoError(t, err)
+	assert.EqualValues(t, n, count)
+}
+
+func testBillableSources(t *testing.T, db *gorm.DB) {
+	const period = "2025-09"
+	start, _, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	for _, tc := range []struct{ id, kind int }{{910, 0}, {911, model.LogTypeError}, {912, model.LogTypeRefund}} {
+		if tc.kind != 0 {
+			row := model.Log{UserId: tc.id, CreatedAt: start + 1, Type: tc.kind, Quota: 33, RequestId: fmt.Sprint(tc.id)}
+			require.NoError(t, db.Omit("task_event_key").Create(&row).Error)
+		}
+		head, created, err := BuildBillingStatement(t.Context(), period, tc.id, "source", CurrentBillingSnapshot())
+		if tc.kind == model.LogTypeRefund {
+			require.NoError(t, err)
+			require.True(t, created)
+			require.True(t, head.IsIssued())
+			require.EqualValues(t, -33, head.TotalQuota)
+			require.EqualValues(t, 1, head.Refunds)
+			continue
+		}
+		require.ErrorIs(t, err, model.ErrNoBillableUsage)
+		require.False(t, created)
+		require.Nil(t, head)
+		for _, table := range []any{&model.BillingStatement{}, &model.BillingStatementLine{}} {
+			var n int64
+			require.NoError(t, model.DB.Model(table).Where("user_id = ?", tc.id).Count(&n).Error)
+			require.Zero(t, n)
+		}
+	}
+}
+
+func TestBillingSkipVanishedCandidate(t *testing.T) {
+	db := setupBillingTestDB(t)
+	period := previousBillingPeriod(time.Now())
+	start, _, err := BillingPeriodBounds(period)
+	require.NoError(t, err)
+	row := model.Log{UserId: 75, CreatedAt: start, Type: model.LogTypeConsume, Quota: 42}
+	require.NoError(t, db.Create(&row).Error)
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("vanished_candidate", func(tx *gorm.DB) {
+		if tx.Statement.Table == "logs" && tx.Statement.Distinct {
+			tx.AddError(db.Delete(&row).Error)
+		}
+	}))
+	result, err := RunBillingIssueForPeriod(t.Context(), period)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Skipped)
+	require.Zero(t, result.Failed)
+	require.Zero(t, result.Issued)
+	var n int64
+	require.NoError(t, db.Model(&model.BillingStatement{}).Count(&n).Error)
+	require.Zero(t, n)
 }

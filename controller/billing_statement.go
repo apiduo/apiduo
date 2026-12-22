@@ -29,6 +29,7 @@ const (
 //
 // 已出账返回冻结快照；当月实时聚合，`is_final=false`，页面要标注「预估」。
 func GetBillingStatement(c *gin.Context) {
+	defer service.HoldBillingSnapshot()()
 	period, ok := billingPeriodParam(c)
 	if !ok {
 		return
@@ -53,6 +54,7 @@ func GetBillingStatement(c *gin.Context) {
 // 与页面排序相反：账单从月初读起。游标是 (created_at, id)，既不随行数变慢，
 // 也不会因为期间有新写入而错行。
 func ListBillingStatementLines(c *gin.Context) {
+	defer service.HoldBillingSnapshot()()
 	period, ok := billingPeriodParam(c)
 	if !ok {
 		return
@@ -68,7 +70,7 @@ func ListBillingStatementLines(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if !found || statement.Status == model.BillingStatusVoid {
+	if !found || !statement.IsIssued() {
 		statement, err = service.NewDraftBillingStatement(period, target.id, target.username,
 			service.CurrentBillingSnapshot())
 		if err != nil {
@@ -116,9 +118,10 @@ func ListBillingStatementLines(c *gin.Context) {
 
 // ExportBillingStatement 生成或取出归档文件，返回一个带签名的下载地址。
 //
-// 已出账的账期在出账任务里已经生成好文件，这里只签名，不查库、不流式；
+// 已出账的账期先校验归档完整性，再签发下载地址。
 // 当月没有终点，只能现场生成，并受行数上限约束。
 func ExportBillingStatement(c *gin.Context) {
+	defer service.HoldBillingSnapshot()()
 	period, ok := billingPeriodParam(c)
 	if !ok {
 		return
@@ -135,23 +138,7 @@ func ExportBillingStatement(c *gin.Context) {
 		return
 	}
 
-	if found && statement.Status != model.BillingStatusVoid {
-		if export, err := model.GetBillingStatementExport(statement.Id, string(projection)); err == nil {
-			// 记录在库里不等于文件在盘上：导出目录被清理、换挂载卷、从旧机器搬过来，
-			// 都会让这里签出一个必然 404 的地址，而客户只看到「下载失败」。
-			// 文件没了就往下走重新生成 —— 已出账的数据来自 MySQL 快照，不碰 ClickHouse。
-			if _, _, statErr := service.ExportFileStat(export.ObjectKey); statErr == nil {
-				billingReplyDownload(c, export, period, false)
-				return
-			} else {
-				common.SysLog(common.LogText("billing export file missing, regenerating: statement=%d projection=%s key=%s error=%v",
-					statement.Id, projection, export.ObjectKey, statErr))
-			}
-		}
-	}
-
-	// 当月（或历史缺档）：现场生成。同一时刻只允许有限个导出在跑，
-	// 与日志导出共用一个闸门，避免月末几十个人同时点导出把连接池占满。
+	// 读取归档校验摘要和生成文件共用导出并发槽。
 	select {
 	case logExportSlots <- struct{}{}:
 		defer func() { <-logExportSlots }()
@@ -160,7 +147,20 @@ func ExportBillingStatement(c *gin.Context) {
 		return
 	}
 
-	if !found || statement.Status == model.BillingStatusVoid {
+	if found && statement.IsIssued() {
+		export, err := service.ReusableBillingExport(statement, projection)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if export != nil {
+			billingReplyDownload(c, export, period, false)
+			return
+		}
+	}
+
+	var preflightRows int64
+	if !found || !statement.IsIssued() {
 		// 先数再写：写到一半停下会给出一个看起来完整、实际截断的文件。
 		bounds, err := service.NewDraftBillingStatement(period, target.id, target.username, service.CurrentBillingSnapshot())
 		if err != nil {
@@ -177,8 +177,9 @@ func ExportBillingStatement(c *gin.Context) {
 			common.ApiError(c, common.NewMessage("No billable usage in this period."))
 			return
 		}
+		preflightRows = total
 		if total > int64(billingDraftExportMaxRows()) {
-			common.ApiErrorMsg(c, "This statement has too many rows to export before it is issued. The full file is available after the 1st of next month.")
+			common.ApiErrorT(c, "This statement has too many rows for a draft export.")
 			return
 		}
 	}
@@ -187,6 +188,14 @@ func ExportBillingStatement(c *gin.Context) {
 		service.CurrentBillingSnapshot(), projection)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if report.IsDraft && int64(report.Statement.Requests)+int64(report.Statement.Refunds) != preflightRows {
+		common.ApiErrorT(c, "Billing details changed during export. Try again.")
+		return
+	}
+	if report.IsDraft && draftDetailRows(report.Statement) > service.XLSXMaxDetailRows {
+		common.ApiErrorT(c, "A worksheet can contain at most 1,048,575 detail rows.")
 		return
 	}
 	export, err := service.GenerateBillingExport(c.Request.Context(), report)
@@ -201,6 +210,7 @@ func ExportBillingStatement(c *gin.Context) {
 //
 // 当月没有出账，列表是空的；页面上要说清「1 号出账后可见」，而不是显示 0 元。
 func ListBillingStatements(c *gin.Context) {
+	defer service.HoldBillingSnapshot()()
 	if c.GetInt("role") < common.RoleAdminUser {
 		// 空 body 会让前端只能显示通用错误；给一条可读的原因。
 		common.ApiErrorStatus(c, http.StatusForbidden,
@@ -213,7 +223,7 @@ func ListBillingStatements(c *gin.Context) {
 	}
 	keyword := strings.TrimSpace(c.Query("keyword"))
 
-	rows, isDraft, err := service.LoadBillingUserSummaries(c.Request.Context(), period, keyword)
+	rows, isDraft, partial, err := service.LoadBillingUserSummariesWithStatus(c.Request.Context(), period, keyword)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -258,6 +268,7 @@ func ListBillingStatements(c *gin.Context) {
 		"items":    items,
 		"pending":  pending,
 		"is_draft": isDraft,
+		"partial":  partial,
 	})
 }
 
@@ -268,6 +279,10 @@ func ListBillingStatements(c *gin.Context) {
 // 天天撞上，等于当月导出不可用。
 func billingDraftExportMaxRows() int {
 	return common.GetEnvOrDefault("BILLING_DRAFT_EXPORT_MAX_ROWS", 2_000_000)
+}
+
+func draftDetailRows(s *model.BillingStatement) int64 {
+	return int64(s.Requests) - int64(s.Errors) + int64(s.Refunds)
 }
 
 // billingUser 是本次请求的账单归属。
@@ -545,8 +560,8 @@ func IssueBillingStatement(c *gin.Context) {
 		common.ApiErrorMsg(c, "Invalid period, want YYYY-MM.")
 		return
 	}
-	if period > service.CurrentBillingPeriod(time.Now()) {
-		common.ApiErrorMsg(c, "Cannot issue a future period.")
+	if _, _, err := service.ClosedBillingPeriodBounds(period); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	if !service.TryStartBillingIssue(period) {

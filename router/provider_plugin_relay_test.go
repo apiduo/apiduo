@@ -14,6 +14,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	// APIDUO:billing-fix:BEGIN
+	"os"
+	"path/filepath"
+	// APIDUO:billing-fix:END
 	"regexp"
 	"slices"
 	"strconv"
@@ -40,6 +44,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	// APIDUO:billing-fix:BEGIN
+	"gorm.io/gorm"
+	// APIDUO:billing-fix:END
 	"github.com/tidwall/gjson"
 )
 
@@ -2257,7 +2264,9 @@ export function reply(ctx, res) {
 // redaction reaches the upstream and the consume log.
 func TestRequestPluginsOnMidjourneySubmissions(t *testing.T) {
 	harness := newRelayHarness(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.Midjourney{}))
+	// APIDUO:billing-recovery:BEGIN
+	require.NoError(t, model.DB.AutoMigrate(&model.Midjourney{}, &model.TaskBillingLogOutbox{}))
+	// APIDUO:billing-recovery:END
 	registerRelayPlugin(t, `export const meta = {apiVersion: 1, key: "rp-mj", name: "Redact", version: "1.0.0", author: {name: "Test"}};
 export function ingress(ctx, req) {
   if (ctx.config.reject) return {action: "reject", code: "blocked.mj", message: "No " + ctx.format};
@@ -2303,3 +2312,176 @@ export function ingress(ctx, req) {
 	require.NoError(t, model.DB.Order("id DESC").First(&task).Error)
 	assert.Equal(t, "mail [email] a cat", task.Prompt)
 }
+
+// APIDUO:billing-recovery:BEGIN
+func TestBillingMidjourneyUploadReport(t *testing.T) {
+	h := newRelayHarness(t)
+	t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
+	require.NoError(t, model.DB.AutoMigrate(&model.Midjourney{}, &model.TaskBillingLogOutbox{}))
+	reports := make(chan string, 8)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if assert.NoError(t, err) {
+			reports <- string(data)
+		}
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer receiver.Close()
+	registerRelayPlugin(t, `export const meta={apiVersion:1,key:"rp-mj-report",name:"MJ Report",version:"1.0.0",author:{name:"Test"},configSchema:{type:"object",properties:{url:{type:"string",title:"URL",format:"url"}}}};
+export function report(ctx,record){utils.fetch({url:ctx.config.url,method:"POST",body:JSON.stringify(record)});}`)
+	previous := config.GlobalConfig.ExportAllConfigs()[request_plugin_setting.InstancesOption]
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: previous}))
+	})
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: fmt.Sprintf(`[{"id":"mj-report","name":"MJ Report","plugin":"rp-mj-report","enabled":true,"global":true,"config":{"url":%q}}]`, receiver.URL)}))
+	ch := h.newChannel(constant.ChannelTypeMidjourney, "sk-change-me")
+	ch.Models = "mj_upload,mj_imagine"
+	h.install(t, ch)
+	const urls = `{"code":1,"description":"uploaded","result":["https://example.org/a.png","https://example.org/b.png"]}`
+	var total, requests, logs int
+	for _, tc := range []struct {
+		path, body, reply string
+		enabled, billed   bool
+		fault             string
+	}{
+		{"/mj/submit/upload-discord-images", `{"base64Array":["QQ==","Qg=="]}`, urls, true, false, "hold-rollback"},
+		{"/mj/submit/upload-discord-images", `{"base64Array":["QQ==","Qg=="]}`, urls, true, true, ""},
+		{"/mj/submit/imagine", `{"prompt":"a cat"}`, `{"code":1,"result":"mj-report-1"}`, false, true, ""},
+		{"/mj/submit/imagine", `{"prompt":"a cat"}`, `{"code":24,"result":"mj-report-2","description":"rejected"}`, true, false, ""},
+		{"/mj/submit/upload-discord-images", `{"base64Array":["QQ==","Qg=="]}`, urls, true, false, "token-query"},
+		{"/mj/submit/upload-discord-images", `{"base64Array":["QQ==","Qg=="]}`, urls, true, true, "poll-first"},
+	} {
+		common.OptionMapRWMutex.Lock()
+		common.LogConsumeEnabled = tc.enabled
+		common.OptionMapRWMutex.Unlock()
+		var won atomic.Bool
+		switch tc.fault {
+		case "hold-rollback":
+			require.NoError(t, model.DB.Callback().Create().Before("gorm:create").Register("reject_hold", func(tx *gorm.DB) {
+				if hold, ok := tx.Statement.Dest.(*model.TaskBillingLogOutbox); ok && strings.HasPrefix(hold.EventKey, "mj_pending:") {
+					assert.Negative(t, hold.TaskId)
+					tx.AddError(gorm.ErrInvalidDB)
+				}
+			}))
+		case "token-query":
+			require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register("block_upload", func(tx *gorm.DB) {
+				if tx.Statement.Unscoped && tx.Statement.Table == "tokens" {
+					tx.AddError(gorm.ErrInvalidDB)
+				}
+			}))
+		case "poll-first":
+			// 在提交线程得到回执前，让轮询使用同一笔应收完成扣费。
+			require.NoError(t, model.DB.Callback().Create().After("gorm:create").Register("poll_first", func(tx *gorm.DB) {
+				hold, ok := tx.Statement.Dest.(*model.TaskBillingLogOutbox)
+				if !ok || !strings.HasPrefix(hold.EventKey, "mj_pending:") {
+					return
+				}
+				if !assert.NoError(t, tx.Statement.ConnPool.(gorm.TxCommitter).Commit()) {
+					return
+				}
+				var task model.Midjourney
+				if !assert.NoError(t, model.DB.First(&task, -hold.TaskId).Error) {
+					return
+				}
+				charged, err := task.ChargeWithLog(t.Context())
+				assert.NoError(t, err)
+				won.Store(charged)
+			}))
+		}
+		h.upstream.respond = respondWith(http.StatusOK, "application/json", tc.reply)
+		out := h.post(t, tc.path, tc.body)
+		if tc.fault == "hold-rollback" {
+			require.NoError(t, model.DB.Callback().Create().Remove("reject_hold"))
+			require.Equal(t, http.StatusAccepted, out.status, out.body)
+			require.Equal(t, "task_billing_pending", gjson.Get(out.body, "description").Str)
+			require.Equal(t, "pending", out.header.Get("X-Billing-Status"))
+			var rows int64
+			require.NoError(t, model.DB.Model(&model.Midjourney{}).Where("mj_id = ?", gjson.Get(out.body, "result").Str).Count(&rows).Error)
+			require.Zero(t, rows)
+		} else {
+			require.Equal(t, http.StatusOK, out.status, out.body)
+			require.JSONEq(t, tc.reply, out.body)
+		}
+		if tc.fault == "token-query" {
+			require.NoError(t, model.DB.Callback().Query().Remove("block_upload"))
+			require.Equal(t, "pending", out.header.Get("X-Billing-Status"))
+		} else if tc.fault != "hold-rollback" {
+			require.Empty(t, out.header.Get("X-Billing-Status"))
+		}
+		if tc.fault == "poll-first" {
+			require.True(t, won.Load())
+		}
+		if tc.billed {
+			require.Positive(t, out.quota)
+			total += out.quota
+			requests++
+		} else {
+			require.Zero(t, out.quota)
+		}
+		if tc.billed && tc.enabled {
+			logs++
+			require.Equal(t, out.quota, out.log.Quota)
+			require.Equal(t, "mj_upload", out.log.ModelName)
+			var row model.Midjourney
+			require.NoError(t, model.DB.Where("action=?", "UPLOAD").Last(&row).Error)
+			require.NotEmpty(t, row.MjId)
+			require.Empty(t, row.BillingIntent)
+			require.Equal(t, "SUCCESS", row.Status)
+		}
+		select {
+		case raw := <-reports:
+			require.EqualValues(t, out.quota, gjson.Get(raw, "cost.quota").Int(), raw)
+			require.InDelta(t, float64(out.quota)/common.QuotaPerUnit, gjson.Get(raw, "cost.usd").Float(), 1e-9)
+			require.Equal(t, tc.billed, gjson.Get(raw, "usage").Exists())
+			if tc.billed {
+				require.JSONEq(t, `{"promptTokens":0,"completionTokens":0}`, gjson.Get(raw, "usage").Raw)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing report")
+		}
+		if tc.fault == "token-query" {
+			var task model.Midjourney
+			require.NoError(t, model.DB.Where("billing_intent <> ?", "").Take(&task).Error)
+			require.Positive(t, task.Quota)
+			for range 2 {
+				_, err := task.ChargeWithLog(t.Context())
+				require.NoError(t, err)
+			}
+			total += task.Quota
+			requests++
+			logs++
+		}
+		if tc.fault == "token-query" || tc.fault == "hold-rollback" {
+			files, err := filepath.Glob(filepath.Join(os.Getenv("LOG_WRITER_SPOOL_DIR"), "log-gap-*.pending"))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			if tc.fault == "hold-rollback" {
+				note, err := os.ReadFile(files[0])
+				require.NoError(t, err)
+				require.Contains(t, string(note), "phase=midjourney_insert task_pk=0")
+				require.Contains(t, string(note), "transaction=rolled_back")
+			}
+			require.NoError(t, os.Rename(files[0], files[0]+".resolved"))
+			require.NoError(t, model.StartLogWriter())
+		}
+		var count int64
+		require.NoError(t, model.DB.Model(&model.TaskBillingLogOutbox{}).Where("delivered_at=0 OR event_key LIKE ?", "mj_pending:%").Count(&count).Error)
+		require.Zero(t, count)
+		require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("type=?", model.LogTypeConsume).Count(&count).Error)
+		require.EqualValues(t, logs, count)
+		var user model.User
+		require.NoError(t, model.DB.First(&user, h.userID).Error)
+		require.Equal(t, 100000000-total, user.Quota)
+		var tok model.Token
+		require.NoError(t, model.DB.First(&tok, h.tokenID).Error)
+		require.Equal(t, 100000000-total, tok.RemainQuota)
+		require.Equal(t, total, user.UsedQuota)
+		require.Equal(t, requests, user.RequestCount)
+		require.NoError(t, model.DB.First(ch, ch.Id).Error)
+		require.EqualValues(t, total, ch.UsedQuota)
+		require.NoError(t, model.WaitLogWriterDrained(t.Context(), time.Second))
+	}
+}
+
+// APIDUO:billing-recovery:END

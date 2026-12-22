@@ -1,6 +1,12 @@
 package model
 
 import (
+	// APIDUO:subscription-refund:BEGIN
+	"math"
+	// APIDUO:subscription-refund:END
+	// APIDUO:wallet-sync:BEGIN
+	"context"
+	// APIDUO:wallet-sync:END
 	"errors"
 	"fmt"
 	"strconv"
@@ -925,6 +931,16 @@ func purchaseSubscriptionWithBalance(userId int, planId int, expectedPrice *floa
 
 	var logPlanTitle string
 	var logMoney float64
+	// APIDUO:wallet-sync:BEGIN
+	guard := walletLock(userId)
+	guard.Lock()
+	unlock := sync.OnceFunc(guard.Unlock)
+	defer unlock()
+	if err := flushWalletLocked(context.Background(), userId, 0, 0); err != nil {
+		return err
+	}
+	var wroteWallet bool
+	// APIDUO:wallet-sync:END
 	var chargedQuota int
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -986,6 +1002,9 @@ func purchaseSubscriptionWithBalance(userId int, planId int, expectedPrice *floa
 			}
 		}
 
+		// APIDUO:wallet-sync:BEGIN
+		wroteWallet = requiredQuota > 0
+		// APIDUO:wallet-sync:END
 		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, PaymentMethodBalance)
 		if err != nil {
 			return err
@@ -1025,15 +1044,19 @@ func purchaseSubscriptionWithBalance(userId int, planId int, expectedPrice *floa
 		}
 		return nil
 	})
+	// APIDUO:wallet-sync:BEGIN
+	if wroteWallet && err != nil && common.RedisEnabled {
+		walletRebuild.Store(userId, walletNeedsVerification)
+	}
+	if err == nil {
+		syncWalletDeltaLocked(userId, -int64(chargedQuota))
+	}
+	unlock()
+	// APIDUO:wallet-sync:END
 	if err != nil {
 		return err
 	}
 
-	if chargedQuota > 0 {
-		if err := cacheDecrUserQuota(userId, int64(chargedQuota)); err != nil {
-			common.SysLog(common.LogText("failed to decrease user quota cache after subscription balance purchase: %s", err.Error()))
-		}
-	}
 	if upgradeGroup != "" {
 		refreshSubscriptionUserGroupCache(userId, common.LogText("subscription balance purchase"))
 	}
@@ -1634,6 +1657,11 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 		return fmt.Errorf("subscription quota insufficient, need=%d", amount)
 	})
 	if err != nil {
+		// APIDUO:ws-reserve:BEGIN
+		if returnValue.PreConsumed > 0 {
+			return nil, errors.Join(ErrQuotaCommitUnknown, err)
+		}
+		// APIDUO:ws-reserve:END
 		return nil, err
 	}
 	return returnValue, nil
@@ -1644,25 +1672,9 @@ func RefundSubscriptionPreConsume(requestId string) error {
 	if strings.TrimSpace(requestId) == "" {
 		return errors.New("requestId is empty")
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var record SubscriptionPreConsumeRecord
-		if err := lockForUpdate(tx).
-			Where("request_id = ?", requestId).First(&record).Error; err != nil {
-			return err
-		}
-		if record.Status == "refunded" {
-			return nil
-		}
-		if record.PreConsumed <= 0 {
-			record.Status = "refunded"
-			return tx.Save(&record).Error
-		}
-		if err := PostConsumeUserSubscriptionDelta(record.UserSubscriptionId, -record.PreConsumed); err != nil {
-			return err
-		}
-		record.Status = "refunded"
-		return tx.Save(&record).Error
-	})
+	// APIDUO:subscription-refund:BEGIN
+	return RefundSubscriptionReservation(requestId, 0)
+	// APIDUO:subscription-refund:END
 }
 
 // ResetDueSubscriptions resets subscriptions whose next_reset_time has passed.
@@ -1765,25 +1777,50 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 	if delta == 0 {
 		return nil
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).
-			Where("id = ?", userSubscriptionId).
-			First(&sub).Error; err != nil {
+	// APIDUO:ws-supplement:BEGIN
+	prepared := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := postSubscriptionDeltaTx(tx, userSubscriptionId, 0, delta); err != nil {
 			return err
 		}
-		newUsed := max(sub.AmountUsed+delta, 0)
-		// APIDUO:coding-plan-ledger:BEGIN
-		if delta > 0 && sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-			// APIDUO:coding-plan-ledger:END
-			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
-		}
-		// APIDUO:coding-plan-ledger:BEGIN
-		if sub.CodingEnabled {
-			return correctCodingUsage(tx, &sub, delta)
-		}
-		// APIDUO:coding-plan-ledger:END
-		sub.AmountUsed = newUsed
-		return tx.Save(&sub).Error
+		prepared = true
+		return nil
 	})
+	if prepared && err != nil {
+		return errors.Join(ErrQuotaCommitUnknown, err)
+	}
+	return err
+}
+
+func postSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId, owner int, delta int64) error {
+	// APIDUO:ws-supplement:END
+	// APIDUO:subscription-refund:BEGIN
+	var sub UserSubscription
+	if err := lockForUpdate(tx).
+		Where("id = ?", userSubscriptionId).
+		First(&sub).Error; err != nil {
+		return err
+	}
+	if owner > 0 && sub.UserId != owner {
+		return errors.New("subscription owner mismatch")
+	}
+	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
+		return errors.New("subscription usage overflow")
+	}
+	newUsed := max(sub.AmountUsed+delta, 0)
+	// APIDUO:coding-plan-ledger:BEGIN
+	if delta > 0 && sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+		// APIDUO:coding-plan-ledger:END
+		return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+	}
+	// APIDUO:coding-plan-ledger:BEGIN
+	if sub.CodingEnabled {
+		return correctCodingUsage(tx, &sub, delta)
+	}
+	// APIDUO:coding-plan-ledger:END
+	sub.AmountUsed = newUsed
+	// APIDUO:ws-supplement:BEGIN
+	return tx.Save(&sub).Error
+	// APIDUO:ws-supplement:END
+	// APIDUO:subscription-refund:END
 }

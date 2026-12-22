@@ -58,7 +58,9 @@ func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	t.Setenv("SQL_DSN", os.Getenv("TEST_RESPONSES_SQL_DSN"))
 	t.Setenv("LOG_SQL_DSN", os.Getenv("TEST_RESPONSES_LOG_SQL_DSN"))
 	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = false, false, false
-	common.SQLitePath = filepath.Join(t.TempDir(), "responses.db")
+	// APIDUO:billing-recovery:BEGIN
+	common.SQLitePath = filepath.Join(t.TempDir(), "responses.db") + "?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_txlock=immediate"
+	// APIDUO:billing-recovery:END
 	require.NoError(t, model.InitDB())
 	db := model.DB
 	sqlDB, err := db.DB()
@@ -411,9 +413,22 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 	})
 	engine.POST("/v1/responses", middleware.TokenAuth(), middleware.ModelRequestRateLimit(), middleware.Distribute(), func(c *gin.Context) {
 		defer func() { fixture.httpDone <- struct{}{} }()
-		c.Set(common.RequestIdKey, "responses-http-billing")
+		// APIDUO:billing-recovery:BEGIN
+		id := "responses-http-billing"
+		if service.IsCodingPlanRequest(c) {
+			id = common.NewRequestId()
+		}
+		c.Set(common.RequestIdKey, id)
+		// APIDUO:billing-recovery:END
 		Relay(c, types.RelayFormatOpenAIResponses)
 	})
+	// APIDUO:billing-recovery:BEGIN
+	engine.POST("/v1/responses/compact", middleware.TokenAuth(), middleware.ModelRequestRateLimit(), middleware.Distribute(), func(c *gin.Context) {
+		defer func() { fixture.httpDone <- struct{}{} }()
+		c.Set(common.RequestIdKey, "responses-http-compact")
+		Relay(c, types.RelayFormatOpenAIResponsesCompaction)
+	})
+	// APIDUO:billing-recovery:END
 	gateway := httptest.NewServer(engine)
 	fixture.gatewayURL = gateway.URL
 	t.Cleanup(gateway.Close)

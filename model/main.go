@@ -2,10 +2,12 @@
 package model
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -228,7 +230,9 @@ func InitDB() (err error) {
 		err = migrateDB()
 		return err
 	} else {
-		common.FatalLog(err)
+		// APIDUO:log-startup:BEGIN
+		common.FatalLog(common.LogText("failed to initialize database: %s", err.Error()))
+		// APIDUO:log-startup:END
 	}
 	return err
 }
@@ -261,14 +265,15 @@ func InitLogDB() (err error) {
 		if err != nil {
 			return err
 		}
-		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
-		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
+		configureLogPool(sqlDB)
 
 		if !common.IsMasterNode {
 			// APIDUO:ch-log-columns:BEGIN
 			if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 				// APIDUO:log-final:BEGIN
+				if err := verifyClickHouseLogSessionFilters(); err != nil {
+					return err
+				}
 				if err := verifyClickHouseLogColumns(); err != nil {
 					return err
 				}
@@ -285,7 +290,9 @@ func InitLogDB() (err error) {
 		err = migrateLOGDB()
 		return err
 	} else {
-		common.FatalLog(err)
+		// APIDUO:log-startup:BEGIN
+		common.FatalLog(common.LogText("failed to initialize database: %s", err.Error()))
+		// APIDUO:log-startup:END
 	}
 	return err
 }
@@ -425,6 +432,7 @@ func migrateDB() error {
 		&BillingStatement{},
 		&BillingStatementLine{},
 		&BillingStatementExport{},
+		&BillingCompletionReceipt{},
 		// APIDUO:billing-statement:END
 		// APIDUO:coding-plan:BEGIN
 		&TaskBillingLogOutbox{},
@@ -521,6 +529,9 @@ func migrateLOGDB() error {
 
 func migrateClickHouseLogDB() error {
 	// APIDUO:log-final:BEGIN
+	if err := verifyClickHouseLogSessionFilters(); err != nil {
+		return err
+	}
 	ready, err := clickHouseLogFastPathReady()
 	if err != nil {
 		return fmt.Errorf("probe ClickHouse log readiness: %w", err)
@@ -532,12 +543,29 @@ func migrateClickHouseLogDB() error {
 	// APIDUO:log-final:END
 }
 
-func clickHouseLogTTLDays() int {
-	ttlDays := common.GetEnvOrDefault("LOG_SQL_CLICKHOUSE_TTL_DAYS", 0)
-	if ttlDays < 0 {
-		return 0
+func clickHouseLogTTLDays() (int, error) {
+	raw, set := os.LookupEnv("LOG_SQL_CLICKHOUSE_TTL_DAYS")
+	if !set {
+		return 0, nil
 	}
-	return ttlDays
+	days, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || days < 0 {
+		return 0, fmt.Errorf("invalid LOG_SQL_CLICKHOUSE_TTL_DAYS %q, refusing TTL changes", raw)
+	}
+	return days, nil
+}
+
+func configureLogPool(db *sql.DB) {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		db.SetMaxOpenConns(common.GetEnvOrDefault("LOG_SQL_MAX_OPEN_CONNS", 24))
+		db.SetMaxIdleConns(common.GetEnvOrDefault("LOG_SQL_MAX_IDLE_CONNS", 8))
+		db.SetConnMaxLifetime(time.Duration(common.GetEnvOrDefault("LOG_SQL_CONN_MAX_LIFETIME", 600)) * time.Second)
+		db.SetConnMaxIdleTime(time.Duration(common.GetEnvOrDefault("LOG_SQL_CONN_MAX_IDLE_TIME", 180)) * time.Second)
+		return
+	}
+	db.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
+	db.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
+	db.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 }
 
 func clickHouseLogTTLExpression(ttlDays int) string {
@@ -974,4 +1002,5 @@ func PingDB() error {
 	common.SysLog(common.LogText("Database pinged successfully"))
 	return nil
 }
+
 /* APIDUO:legacy-unmarked:END */

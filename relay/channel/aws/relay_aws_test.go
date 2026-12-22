@@ -12,6 +12,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	// APIDUO:single-line-log:BEGIN
+	"os"
+	// APIDUO:single-line-log:END
 	"strings"
 	"sync"
 	"testing"
@@ -456,6 +459,36 @@ func TestAwsHandlersCancelSdkRequestAndSkipRetry(t *testing.T) {
 	}
 }
 
+// APIDUO:single-line-log:BEGIN
+func TestAwsStreamHandlerUnknownTagSingleLine(t *testing.T) {
+	var body bytes.Buffer
+	require.NoError(t, eventstream.NewEncoder().Encode(&body, eventstream.Message{
+		Headers: eventstream.Headers{
+			{Name: eventstreamapi.MessageTypeHeader, Value: eventstream.StringValue(eventstreamapi.EventMessageType)},
+			{Name: eventstreamapi.EventTypeHeader, Value: eventstream.StringValue("unknown\r\n[SYS] continuation")},
+		},
+	}))
+	client := newAwsTestClient(awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+		return newAwsStreamResponse(request, io.NopCloser(&body)), nil
+	}))
+	c := newAwsTestContext(httptest.NewRecorder(), t.Context())
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	defer reader.Close()
+	stdout := os.Stdout
+	defer func() { os.Stdout = stdout }()
+	os.Stdout = writer
+	handlerErr, usage := awsStreamHandler(c, newAwsTestRelayInfo(), &Adaptor{AwsClient: client, AwsReq: newAwsStreamInput()})
+	require.NoError(t, writer.Close())
+	output, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Equal(t, common.LogText("unknown tag: %v", "unknown\\r\\n[SYS] continuation")+"\n", string(output))
+	require.ErrorContains(t, handlerErr, "unknown response type")
+	require.Equal(t, relaytypes.ErrorCodeInvalidRequest, handlerErr.GetErrorCode())
+	require.Nil(t, usage)
+}
+
+// APIDUO:single-line-log:END
 func TestAwsStreamHandlerUsesFinalUpstreamUsage(t *testing.T) {
 	originalRelayTimeout := common.RelayTimeout
 	common.RelayTimeout = 0

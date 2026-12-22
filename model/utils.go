@@ -1,6 +1,9 @@
 package model
 
 import (
+	// APIDUO:wallet-handoff:BEGIN
+	"context"
+	// APIDUO:wallet-handoff:END
 	"errors"
 	"math"
 	"sync"
@@ -82,6 +85,16 @@ func batchUpdate() {
 	stores := make([]map[int]int, BatchUpdateTypeCount)
 	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()
+		// APIDUO:token-cache:BEGIN
+		if i == BatchUpdateTypeTokenQuota || i == BatchUpdateTypeUserQuota {
+			stores[i] = make(map[int]int, len(batchUpdateStores[i]))
+			for id := range batchUpdateStores[i] {
+				stores[i][id] = 0
+			}
+			batchUpdateLocks[i].Unlock()
+			continue
+		}
+		// APIDUO:token-cache:END
 		stores[i] = batchUpdateStores[i]
 		batchUpdateStores[i] = make(map[int]int)
 		batchUpdateLocks[i].Unlock()
@@ -94,7 +107,9 @@ func batchUpdate() {
 		for key, value := range store {
 			switch i {
 			case BatchUpdateTypeTokenQuota:
-				err := increaseTokenQuota(key, value)
+				// APIDUO:token-cache:BEGIN
+				err := flushTokenQuota(key)
+				// APIDUO:token-cache:END
 				if err != nil {
 					common.SysLog(common.LogText("failed to batch update token quota: %s", err.Error()))
 				}
@@ -119,7 +134,11 @@ func batchUpdate() {
 		userIDs[key] = struct{}{}
 	}
 	for key := range userIDs {
-		updateUserQuotaUsedQuotaAndRequestCount(key, userQuotaStore[key], usedQuotaStore[key], requestCountStore[key])
+		// APIDUO:wallet-handoff:BEGIN
+		if err := flushWalletBatch(context.Background(), key, usedQuotaStore[key], requestCountStore[key]); err != nil {
+			common.SysError(common.LogText("wallet batch update failed for user %d: %s", key, err.Error()))
+		}
+		// APIDUO:wallet-handoff:END
 	}
 	common.SysLog(common.LogText("batch update finished"))
 }

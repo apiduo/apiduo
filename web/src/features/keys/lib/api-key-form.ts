@@ -20,6 +20,9 @@ export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
       remain_quota_dollars: z.number().optional(),
       expired_time: z.date().nullable(),
       unlimited_quota: z.boolean(),
+      // APIDUO:token-permissions:BEGIN
+      model_limits_enabled: z.boolean(),
+      // APIDUO:token-permissions:END
       model_limits: z.array(z.string()),
       /* APIDUO:key-model-mapping:BEGIN */
       model_mapping: z.array(
@@ -97,6 +100,9 @@ export const API_KEY_FORM_DEFAULT_VALUES: ApiKeyFormValues = {
   remain_quota_dollars: 10,
   expired_time: null,
   unlimited_quota: true,
+  // APIDUO:token-permissions:BEGIN
+  model_limits_enabled: false,
+  // APIDUO:token-permissions:END
   model_limits: [],
   /* APIDUO:key-model-mapping:BEGIN */
   model_mapping: [],
@@ -142,7 +148,9 @@ export function transformFormDataToPayload(
       ? Math.floor(data.expired_time.getTime() / 1000)
       : -1,
     unlimited_quota: data.unlimited_quota,
-    model_limits_enabled: data.model_limits.length > 0,
+    // APIDUO:token-permissions:BEGIN
+    model_limits_enabled: data.model_limits_enabled,
+    // APIDUO:token-permissions:END
     model_limits: data.model_limits.join(','),
     /* APIDUO:key-model-mapping:BEGIN */
     model_mapping: serializeModelMapping(data.model_mapping),
@@ -186,6 +194,9 @@ export function transformApiKeyToFormDefaults(
     model_mapping: parseModelMapping(apiKey.model_mapping),
     model_mapping_passthrough: apiKey.model_mapping_passthrough ?? false,
     /* APIDUO:key-model-mapping:END */
+    // APIDUO:token-permissions:BEGIN
+    model_limits_enabled: apiKey.model_limits_enabled,
+    // APIDUO:token-permissions:END
     model_limits: apiKey.model_limits
       ? apiKey.model_limits.split(',').filter(Boolean)
       : [],

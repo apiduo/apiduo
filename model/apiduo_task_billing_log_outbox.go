@@ -32,6 +32,11 @@ func (TaskBillingLogOutbox) TableName(n schema.Namer) string {
 }
 
 type taskBillingPayload struct {
+	// APIDUO:billing-recovery:BEGIN
+	MJAttempt string `json:"mj_attempt,omitempty"`
+	// APIDUO:billing-recovery:END
+	Attempt          string `json:"attempt,omitempty"`
+	PublicTaskID     string `json:"public_task_id,omitempty"`
 	InitialRequestID string `json:"initial_request_id,omitempty"`
 	Delta            Log    `json:"delta"`
 	Fallback         *Log   `json:"fallback,omitempty"`
@@ -40,11 +45,44 @@ type taskBillingPayload struct {
 	ConsumeDisabled  bool   `json:"consume_disabled,omitempty"`
 }
 
+// 一个意图可能带两个事件，按实际时间命中任一事件即计入一次。
+func CountPendingTaskBillingLogs(ctx context.Context, start, end int64) (int64, error) {
+	rows, err := DB.WithContext(ctx).Model(&TaskBillingLogOutbox{}).Select("id", "payload").Where("delivered_at = 0").Rows()
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var count int64
+	for rows.Next() {
+		var id int64
+		var payload string
+		if err := rows.Scan(&id, &payload); err != nil {
+			return 0, err
+		}
+		var event taskBillingPayload
+		if err := common.UnmarshalJsonStr(payload, &event); err != nil {
+			return 0, fmt.Errorf("invalid task billing outbox payload %d", id)
+		}
+		delta := event.Delta.CreatedAt
+		var fallback int64
+		if event.Fallback != nil {
+			fallback = event.Fallback.CreatedAt
+		}
+		if delta <= 0 && fallback <= 0 || event.Fallback != nil && fallback <= 0 {
+			return 0, fmt.Errorf("missing event time in task billing outbox %d", id)
+		}
+		if delta > 0 && start <= delta && delta < end || fallback > 0 && start <= fallback && fallback < end {
+			count++
+		}
+	}
+	return count, rows.Err()
+}
+
 func (task *Task) billingDeltaKey() string {
 	return fmt.Sprintf("task_delta:%d:%d", task.ID, task.BillingSettleRevision)
 }
 
-func taskBillingEntry(tx *gorm.DB, task *Task, tokenName string) (Log, error) {
+func taskBillingEntry(tx *gorm.DB, task *Task, tokenName string, at int64) (Log, error) {
 	var user User
 	if err := tx.Select("username").Where("id = ?", task.UserId).Limit(1).Find(&user).Error; err != nil {
 		return Log{}, err
@@ -55,7 +93,7 @@ func taskBillingEntry(tx *gorm.DB, task *Task, tokenName string) (Log, error) {
 		name = bc.OriginModelName
 	}
 	entry := Log{
-		UserId: task.UserId, CreatedAt: common.GetTimestamp(), Username: user.Username, TokenName: tokenName,
+		UserId: task.UserId, CreatedAt: at, Username: user.Username, TokenName: tokenName,
 		TokenId: task.PrivateData.TokenId, Group: task.Group, ModelName: name, ChannelId: task.GetBillingChannelId(),
 	}
 
@@ -69,7 +107,7 @@ func taskBillingEntry(tx *gorm.DB, task *Task, tokenName string) (Log, error) {
 }
 
 // The locked snapshot still has the pre-charge and pending flag, but carries the committed revision.
-func enqueueTaskBillingDelta(tx *gorm.DB, task *Task, tokenName string, delta int, reason *common.Message, clamps []*common.QuotaClamp, options taskLogOptions) (bool, error) {
+func enqueueTaskBillingDelta(tx *gorm.DB, task *Task, tokenName string, delta int, reason *common.Message, clamps []*common.QuotaClamp, options taskLogOptions, at int64) (bool, error) {
 	key := task.billingDeltaKey()
 	bc, evidence := task.PrivateData.BillingContext, task.PrivateData.Settlement
 	recorded := task.BillingSettlePending && evidence != nil && evidence.Reason != nil && evidence.Revision == task.BillingSettleRevision-1
@@ -92,12 +130,12 @@ func enqueueTaskBillingDelta(tx *gorm.DB, task *Task, tokenName string, delta in
 		return true, saveTaskLogIntent(tx, task.ID, key, map[string]any{
 			"consume_disabled": true, "delta": map[string]any{"request_id": key},
 			"fallback": map[string]any{
-				"request_id": key + ":fallback", "type": LogTypeSystem, "created_at": common.GetTimestamp(),
+				"request_id": key + ":fallback", "type": LogTypeSystem, "created_at": at,
 				"user_id": task.UserId, "channel": task.ChannelId, "content": content, "other": details,
 			},
 		})
 	}
-	base, err := taskBillingEntry(tx, task, tokenName)
+	base, err := taskBillingEntry(tx, task, tokenName, at)
 	if err != nil {
 		return false, err
 	}
@@ -161,12 +199,28 @@ func enqueueTaskLog(tx *gorm.DB, task *Task, key string, payload taskBillingPayl
 
 func saveTaskLogIntent(tx *gorm.DB, taskID int64, key string, payload any) error {
 	now := common.GetTimestamp()
+	if r, ok := tx.Statement.Context.Value(taskBillingReceiptKey{}).(*taskBillingReceipt); ok {
+		switch event := payload.(type) {
+		case taskBillingPayload:
+			event.Attempt, event.PublicTaskID = r.attempt, r.initialTask
+			payload = event
+		case map[string]any:
+			event["attempt"], event["public_task_id"] = r.attempt, r.initialTask
+		}
+	}
 	data, err := common.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	intent := TaskBillingLogOutbox{TaskId: taskID, EventKey: key, Payload: LongText(data), CreatedAt: now, NextRetryAt: now}
-	return tx.Create(&intent).Error
+	if err := tx.Create(&intent).Error; err != nil {
+		return err
+	}
+	if receipt, ok := tx.Statement.Context.Value(taskBillingReceiptKey{}).(*taskBillingReceipt); ok {
+		receipt.key = key
+		receipt.taskID = taskID
+	}
+	return nil
 }
 
 // The nullable SQL unique key fences a late writer even after the claim expires.
@@ -185,6 +239,7 @@ func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
 		return db.Create(entry).Error
 	}
 	// 账期由 outbox 冻结的时间决定；同秒的其他事件由排序键区分。
+	db = db.WithContext(strictLogContext(db.Statement.Context, clickhouse.Settings{"wait_for_async_insert": 1}))
 	normalizeLogTextFields(entry)
 	found, offset, err := clickHouseTaskLogMatch(db, entry)
 	if err != nil {
@@ -213,7 +268,7 @@ func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
 func clickHouseTaskLogMatch(db *gorm.DB, entry *Log) (bool, int64, error) {
 	end := min(entry.CreatedAt, math.MaxInt64-7) + 7
 	var existing []Log
-	err := db.Table(logQueryTableForORM()).
+	err := db.WithContext(strictLogContext(db.Statement.Context, clickhouse.Settings{"wait_for_async_insert": 1})).Table(logQueryTableForORM()).
 		Where("request_id = ? AND created_at >= ? AND created_at <= ?", entry.RequestId, entry.CreatedAt, end).
 		Order("created_at ASC").Find(&existing).Error
 	if err != nil {
@@ -243,8 +298,11 @@ func (p *taskBillingPayload) deliver(ctx context.Context, row *TaskBillingLogOut
 	if err := common.UnmarshalJsonStr(string(row.Payload), p); err != nil {
 		return err
 	}
+	if strings.HasPrefix(row.EventKey, "mj_pending:") {
+		return errMidjourneyPending
+	}
 	expected := row.EventKey
-	if row.EventKey == fmt.Sprintf("task_initial:%d", row.TaskId) {
+	if row.EventKey == fmt.Sprintf("task_initial:%d", row.TaskId) || row.TaskId < 0 && row.EventKey == fmt.Sprintf("mj_submit:%d", -row.TaskId) {
 		expected = p.InitialRequestID
 	}
 	if expected == "" || p.Delta.RequestId != expected || p.Fallback != nil && p.Fallback.RequestId != row.EventKey+":fallback" {
@@ -253,7 +311,7 @@ func (p *taskBillingPayload) deliver(ctx context.Context, row *TaskBillingLogOut
 	if p.ConsumeDisabled && p.Fallback == nil {
 		return nil
 	}
-	if strings.HasPrefix(row.EventKey, "task_refund:") {
+	if strings.HasPrefix(row.EventKey, "task_refund:") || strings.HasPrefix(row.EventKey, "mj_refund:") {
 		var older int64
 		if err := DB.WithContext(ctx).Model(&TaskBillingLogOutbox{}).Where("task_id = ? AND delivered_at = 0 AND id < ?", row.TaskId, row.Id).Count(&older).Error; err != nil {
 			return err
@@ -266,15 +324,30 @@ func (p *taskBillingPayload) deliver(ctx context.Context, row *TaskBillingLogOut
 		return errors.New("log database unavailable")
 	}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"wait_for_async_insert": 1}))
+		if err := VerifyBillingLogVisibility(ctx); err != nil {
+			return err
+		}
+		ctx = strictLogContext(ctx, clickhouse.Settings{"wait_for_async_insert": 1})
+	}
+	var billed, fallbackBilled bool
+	var err error
+	if !p.ConsumeDisabled {
+		if billed, err = checkLateBillingEvent(ctx, &p.Delta); err != nil {
+			return err
+		}
+	}
+	if p.Fallback != nil {
+		if fallbackBilled, err = checkLateBillingEvent(ctx, p.Fallback); err != nil {
+			return err
+		}
 	}
 	db := LOG_DB.WithContext(ctx)
-	if p.Fallback != nil {
+	if p.Fallback != nil && !fallbackBilled {
 		if err := deliverTaskLog(db, p.Fallback, row.EventKey+":fallback"); err != nil {
 			return err
 		}
 	}
-	if p.ConsumeDisabled {
+	if p.ConsumeDisabled || billed {
 		return nil
 	}
 	return deliverTaskLog(db, &p.Delta, row.EventKey)
@@ -324,6 +397,9 @@ func flushTaskBillingLogs(ctx context.Context, query *gorm.DB, limit int) error 
 			delay := [...]int64{5, 15, 60, 300}
 			updates["next_retry_at"] = common.GetTimestamp() + delay[min(row.Attempts, len(delay)-1)]
 			updates["last_error"] = "Task billing log delivery failed"
+			if errors.Is(err, errLateBillingEvent) {
+				updates["last_error"] = err.Error()
+			}
 			if first == nil {
 				first = err
 			}

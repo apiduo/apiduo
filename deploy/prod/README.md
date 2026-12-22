@@ -46,10 +46,20 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
 
 使用 PostgreSQL 时，迁移连接的 `idle_in_transaction_session_timeout` 和 PgBouncer 的 `idle_transaction_timeout` 必须为 0 或大于预计迁移总耗时。应用在持锁事务内定期保活，在删表、交换、补偿、改名等关键步骤前复核持锁状态。发现失锁后会中止后续步骤，保留现场。已经发出的 ClickHouse 操作可能继续执行，重试前须核对在途查询和实际表状态。集合校验禁用查询结果缓存并要求超限报错，保留 profile 的资源上限，维护前确认权限、内存和磁盘余量。
 
+**持久路径。** Compose 将宿主机 `/www/data/apiduo-cn/data` 挂到 `/data`，镜像工作目录是 `/data`。巡检和备份从运行中的应用容器读取 spool 路径和日志库目标。配置 `LOG_WRITER_SPOOL_DIR=/data/log_spool/apiduo-cn` 时，宿主机主目录为 `/www/data/apiduo-cn/data/log_spool/apiduo-cn`。完全未设置时应用用相对路径 `data/log_spool`，对应宿主机 `/www/data/apiduo-cn/data/data/log_spool`。同步补偿目录默认是主目录的 `fallback/`。独立挂载时，给宿主脚本显式传 `SPOOL_DIR` 和 `LOG_SYNC_FALLBACK_SPOOL_DIR` 的宿主绝对路径，确保目录独立且可读写。不要在发版时切换到空目录。
+
+**发布就绪。** 部署前同步更新 `preflight.sh`、`alert-check.sh` 和 `backup.sh`（生产名 `backup-cn.sh`）。发布、巡检和备份须使用同一个 `CH_CT`（默认 `apiduo-cn-clickhouse`）和 `CH_DB`（默认 `apiduo_cn_logs`）。脚本从应用容器读取 `LOG_SQL_DSN`，按 `database` 参数、路径、`default` 的顺序取库名。DSN 和凭据不写入日志。
+
+这里只支持单实例 Compose。主机名须匹配目标容器名、网络别名或网络 IP，端口省略或使用 9000、8123、9440、8443。额外主机名可在宿主机脚本环境中设置 `CH_ALLOWED_HOSTS`（逗号分隔）。先核实每个别名或地址确实指向同一个实例，再同步设置给发版脚本及两个 cron 任务。不得用此选项放行未经核实的代理或外部实例。脚本拒绝多主机 DSN，并对解码后的参数名忽略大小写，拒绝 `hosts`、`alt_hosts`、`http_proxy`、`https_proxy`、`no_proxy` 和 `proxy`。超时、压缩、TLS 开关和认证参数不受此限制。
+
+部署脚本在 `/api/status` 成功后执行 `preflight.sh --log-ready`，60 秒内须返回 0，末行须为 `LOG_READY_OK`。检查实例与库名、CH 可读、本次启动的 writer 接管、阻断心跳、主表 TTL、持久缺口、审计与投递状态。短暂积压复查一次。备份表 TTL 差异、`mj_pending` 和长期 building 会提示人工跟进。关键失败输出 `DEGRADED` 并返回 2，保持网关运行，禁止据此自动重启。
+
+**保留期。** `LOG_SQL_CLICKHOUSE_TTL_DAYS` 缺省或 0 表示无 TTL，空串、负数及非法值会拒绝自动变更。缩短或取消已有 TTL 前须核对现表和备份表自身的保留期，备份后仅在本次维护显式设 `LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN=true`，完成后撤掉授权。应用不替换旧备份表的 TTL。
+
 **spool 处置。** 每个实例独占目录。出现 `log writer spool gap` 后，已落盘的待投递记录会留待重放，marker 冻结，后续批次继续落盘但不确认。轮转只限制单文件大小，目录总量会持续增长。preflight 第 7 节即使看到近期新日志也会告警。检查磁盘余量，修复写入器或数据库问题后安排重启重放，确认积压清零。禁止手改 marker 或删除 spool。磁盘追加和入库同时失败时，部分记录可能只在内存中，先恢复磁盘或数据库并确认排空，再安排停机。
 
-1. 冻结自动发布和扩缩容，逐机用 `docker ps` 与编排清单核实所有写入者。摘除流量、暂停新任务，等在途请求结束，保留投递进程直到第 14 节 outbox pending=0。确认单实例后执行 `docker stop -t 150 apiduo-cn`，多副本逐台停。应用先关 HTTP（默认最多 120 秒），再排空日志写入器。入库 Compose 的 `stop_grace_period` 为 150 秒，操作前请核对实际 Compose、`SHUTDOWN_TIMEOUT_SECONDS` 和队列规模。长请求或积压可能需要更长时间，停机参数要同步调整。
-2. 停机后容器必须为 `exited exit=0`，确认没有进程被拉起。非零退出（如 137 强杀）保持停流，先核对 spool、outbox、关停日志与在途写入。主库 pending 必须为 0。逐个检查各实例的独立 `LOG_WRITER_SPOOL_DIR`，marker 的 file 应是最后一个 JSONL 文件，offset 等于文件字节数，且没有更新的待投递文件。未写过日志的空目录可跳过。检查失败或仍有积压时禁止迁移、手改 marker 或删除 spool。发生过内存队列裁剪时，本进程冻结确认位置，须先在原库安全重放并核账。
+1. 冻结自动发布和扩缩容，逐机用 `docker ps` 与编排清单核实所有写入者。摘除流量、暂停新任务，等在途请求结束，保留投递进程直到第 14 节 outbox pending=0。确认单实例后执行 `docker stop -t 300 apiduo-cn`，多副本逐台停。Compose 的 `stop_grace_period` 为 300 秒。默认预算合计 290 秒，包括 HTTP `SHUTDOWN_TIMEOUT_SECONDS=120`、WS 15、维护 5、生产者 15+55、writer 60、Token 15、审计收尾 5。writer 的 `LOG_WRITER_SHUTDOWN_BUDGET_MS` 默认为 60000，最后 20% 优先保全队列，已落盘但未确认的批次留给重放。入队切断后如仍有内存记录，先写 `log-gap-shutdown-*.pending`，按时交接完成才核销。超时后即使后台返回，仍要在重启前后核对资金和日志。10 秒余量不能保证覆盖凭证落盘、慢盘、未响应取消的驱动和其他退出工作。调大任何阶段都要重新核算等待上限并同步调整 Compose 与手动停机参数。
+2. 停机后容器必须为 `exited exit=0`，确认没有进程被拉起。非零退出（如 137 强杀）保持停流，先核对 spool、outbox、关停日志与在途写入。任务与审计 outbox 待投递数、`mj_pending:` 待扣占位均须为 0。检查主目录和 fallback 下的 `log-gap-*.pending`、`fallback-corrupt-*.bin`、`token-audit-pending/` 及 writer 超时、未持久化计数。未核销前保持停流，先对照资金和日志，不能只重命名凭证。逐个检查各实例的主、备用目录，按实际路径核对 `LOG_WRITER_SPOOL_DIR`，marker 的 file 应是最后一个 JSONL 文件，offset 等于文件字节数，且没有更新的待投递文件。未写过日志的空目录可跳过。检查失败或仍有积压时禁止迁移、手改 marker 或删除 spool。发生过内存队列裁剪时，本进程冻结确认位置，须先在原库安全重放并核账。
 
    ```bash
    docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}}' apiduo-cn
@@ -60,7 +70,7 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
    docker exec apiduo-cn-clickhouse clickhouse-client -q "SELECT count() FROM system.processes WHERE query_kind='Insert' AND positionCaseInsensitive(query,'logs')>0"
    ```
 
-3. 做发布前备份。日常备份只含日志表 DDL。旧键表后台合并可能在停写后继续折叠同秒事件。先记下表名和 UUID，在维护窗口对旧键源表暂停合并（如 `SYSTEM STOP MERGES apiduo_cn_logs.logs`），确认在途合并结束。恢复时按 UUID 确认旧表是否已交换到 staging。保存两表 DDL，在受限目录分别导出 logs 和已有 staging 的原始物理快照，核对各自的 `count() SETTINGS final=0` 与文件行数，随版本长期归档。失败时保留原快照并另存现场，禁止覆盖。交换留下的 `logs_order_backup`、`logs_mergetree_backup` 继承原表 TTL，不能代替永久备份。
+3. 做发布前备份。日常计费副本不含全部物理行，不能代替迁移前快照。旧键表后台合并可能在停写后继续折叠同秒事件。先记下表名和 UUID，在维护窗口对旧键源表暂停合并（如 `SYSTEM STOP MERGES apiduo_cn_logs.logs`），确认在途合并结束。恢复时按 UUID 确认旧表是否已交换到 staging。保存两表 DDL，在受限目录分别导出 logs 和已有 staging 的原始物理快照，核对各自的 `count() SETTINGS final=0` 与文件行数，随版本长期归档。失败时保留原快照并另存现场，禁止覆盖。交换留下的 `logs_order_backup`、`logs_mergetree_backup` 继承原表 TTL，不能代替永久备份。
 
    ```bash
    umask 077
@@ -177,6 +187,8 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
   `epay_subscription_notify_failed` 风险日志、入口 5xx 与 P95 延迟、任务日志 outbox 积压、Coding Plan 维护 leader），同一告警 6 小时内去重，恢复后
   发一条恢复通知。注意脚本先用 `sed` 去掉 preflight 的 ANSI 颜色再按 `^  .*WARN ` 匹配 ——
   preflight 的 `WARN` 后紧跟 `ESC[0m`，不去色直接 grep 会一条也匹配不到。
+- 异步 CH writer 每 5 分钟打印 `log writer alive:`。发布和巡检只认可带 `[SYS]` 时间戳、完整计数和 `blocked` 字段的心跳。最近 15 分钟（最多追溯至本次启动）的最后一条有效心跳须为 `blocked=false`。启动前 10 分钟允许尚未发送心跳，但明确的持久化失败仍阻止就绪。内存未决任务回执即使尚未写入检查点，也会报告 `blocked=true`。采样窗口内出现 `Task billing commit unresolved` 时先核对回执，发布和巡检会等待该风险记录移出窗口。脱敏后的 Gin 请求日志、业务日志和系统日志把字段中的回车、换行写为字面 `\r`、`\n`，避免请求内容产生伪心跳续行。本次启动的 `[FATAL]` 初始化失败或 TTL 拒绝会阻止就绪，第 13 节另保留近 24 小时的风险提醒。
+- 若目标探测有限重试后仍失败，主 spool 已确认且无未决缺口时可降级同步写入。核查 CH 和积压后安排维护恢复异步接管。
 - 第 14 节（业务指标，近 10 分钟窗口）：
   - **入口 5xx / P95**：读 `/www/wwwlogs/apiduo.cn.log` 与 `tokenplan.apiduo.cn.log`。`rt=` 由 vhost 的
     `log_format apiduo_cn_perf` / `apiduo_tp_perf` 写在 combined 末尾（重载 nginx 后生效；旧行没有
@@ -187,6 +199,7 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
     （`FORCE INDEX idx_tbl_retention` 取最小 id，避免 filesort）与到期未投递数（`idx_tbl_due` 覆盖索引，
     封顶 1000）；三条子查询都不扫 30d 已投递历史。pending ≥100 或最老 ≥120s WARN；
     pending ≥1000 或最老 ≥600s FAIL。
+  - **待扣与审计**。`mj_pending:` 且 `next_retry_at=MaxInt64` 是业务待扣占位，单独列出，不计入投递停滞。`audit_outbox` 用同样的待投递阈值。账单 `building` 超一小时、部分用户出账或导出失败、损坏记录、资金缺口和审计未决均须核查。
   - **维护 leader**：`system_task_locks` 中 `type='coding_plan_maintenance'` 的 `locked_until` 必须大于
     数据库当前时间（租约 TTL 90s、每 20s 续期）；过期即 FAIL。
 - 告警出口配置在 `/etc/apiduo-cn-alert.env`（root 600）：
@@ -197,6 +210,7 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
     `APIDUO_ALERT_WECOM_KEY=<新key>`），下次 cron 自动生效。
   - `APIDUO_ALERT_WEBHOOK=...`：通用 webhook，POST `{"text": "[apiduo-cn] ..."}`（与
     `check-dashboard-freshness.sh` / `clickhouse-kit/check-tables.sh` 的 `APIDUO_ALERT_WEBHOOK` 同格式）。
+- 告警 URL 通过标准输入交给 curl，含控制字符、双引号或反斜线的 URL 应先正确编码。企业微信须同时收到 HTTP 2xx 和 JSON `errcode=0`，备用 webhook 须为 2xx。告警和恢复都仅在送达后更新状态，失败保留旧状态供下轮重试。定时检查使用 `flock` 防重叠并设置 180 秒超时。
 - 两个环境变量都未设置时只写本地日志与 `/opt/apiduo-cn/.alert-state`，不会静默丢弃告警；
   排障先看 `preflight-alert.log` 最后几行，再手动执行 `bash /opt/apiduo-cn/alert-check.sh` 复核。
 - 已知：`check-dashboard-freshness.sh` 仍只走 `APIDUO_ALERT_WEBHOOK`；若要它也推企微，可在同一 cron
@@ -446,7 +460,7 @@ ssh ai-prod 'curl -s --noproxy "*" http://127.0.0.1:39047/api/status | grep -o "
 `flock` 里，并在启动前清掉上一次中断留下的半成品容器。
 
 ```bash
-scp deploy/prod/deploy-apiduo-cn.sh ai-prod:/opt/apiduo-cn/
+scp deploy/prod/deploy-apiduo-cn.sh deploy/prod/preflight.sh ai-prod:/opt/apiduo-cn/
 ssh ai-prod '/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.287'
 ```
 
@@ -499,30 +513,57 @@ ssh ai-prod 'cd /opt/apiduo-cn && APIDUO_IMAGE_TAG=0.0.118 docker compose up -d 
 
 ## 五、备份与恢复
 
+**上线前必须核实并设置 `LOG_BACKUP_SINCE`。** 对照 CH 消费和退款候选用户、正式账单及退役完成凭证，逐账期核实关闭情况。若无法证明上月以前的所有账期均已关闭，须在备份任务的宿主环境中把该值设为最早未确认关闭账期的月初（UTC+8，换算为 Unix 秒），未核实前不能宣称历史覆盖完整。失败构建可能已删除账单头，`building` 为空不能证明账期全部关闭。
+
 ```bash
 ssh ai-prod '/opt/apiduo-cn/backup-cn.sh'              # 手动跑一次
 ssh ai-prod 'ls -lh /www/backup/apiduo-cn/$(ls /www/backup/apiduo-cn | tail -1)/'
 ```
 
-每个快照三个文件：
+日常快照内容如下。
 
 | 文件 | 内容 | 丢了会怎样 |
 |---|---|---|
 | `mysql.sql.gz` | 主库全量（渠道/令牌/用户/额度/价格） | 站点回空库，要重录几十个渠道密钥 |
 | `data.tar.gz` | `/data` 里的业务文件（不含 logs） | 历史上传文件 404，业务能跑 |
-| `clickhouse-schema.sql` | 日志表 DDL + TTL | 不影响业务，只影响追溯 |
+| `spool-evidence.tar.gz` | 分 `main/`、`fallback/` 保存确认位置、未确认段、资金和任务缺口及核销记录、损坏隔离文件、待核审计 | 无法核实断点和未交接事件 |
+| `clickhouse-logs.sql`、`clickhouse-audit_logs.sql` | 两张表的 DDL 与实际 TTL | 无法复原原表定义 |
+| `billing.jsonl.gz` | `FINAL` 读取的消费和退款，每行一个 JSON 对象 | 未出账金额、明细和核对依据可能缺失 |
+| `billing-summary.txt` | 目标库、两个构建账期读数、实际时间窗及其依据、分类型行数和额度合计 | 无法按源端读数核对恢复结果 |
 
-**为什么 ClickHouse 不备数据**：日志是审计数据，不是恢复业务的最小集合；141 万行/天全量导出
-的代价远大于收益，长期保留靠 CH 自己的 TTL（360 天）与磁盘冗余。真要异地长留，走对象存储。
+按 UTC+8 账期计算，起点取上月月初、MySQL dump 前后两次最早 `building` 和 `LOG_BACKUP_SINCE` 中最早者。配置只能扩大范围。`LOG_BACKUP_SINCE` 须为十进制秒级整数，下限是 `946684800`（2000-01-01 UTC），上限是当前时间加 300 秒。日志和摘要头的 `configured_since` 保留配置原值，即使实际起点更早。 `since_source` 对应 `previous_month`、`building_before`、`building_after`、`LOG_BACKUP_SINCE`。未配置时脚本会警告并使用其余边界。终点固定为导出前的当前秒（不含）。dump 前的账期查询失败时仍执行并校验 MySQL 备份，成功的主库包随 `INCOMPLETE` 保留，本次任务返回失败。
+
+备份会话须命中目标库，附加表过滤和结果过滤须为空，隐式 limit、offset 须为零。每次 CH 读取限制 1800 秒、2 线程、800 MB。脚本解压实际文件逐行核对精确的 26 列键集合、列类型、时间窗和事件类型，拒绝重复键、缺列和额外列，与同口径源端摘要比较消费及退款的行数和额度合计。空结果、截断、损坏或不一致均保留 `INCOMPLETE` 并报错。两次查询之间若有迟到写入，待核查并排空积压后重做备份。此核对不提供跨库事务快照。
+
+JSONEachRow 快照必须有非空、可解析且键名唯一的 `.format-v3` 清单。各文件生成时记录长度，发布清单前统一比对。生成 `data.tar.gz` 时同时记录其长度，归档缺失、为空或长度变化会失去恢复点资格。历史六项长度清单及未生成业务归档的快照兼容原有六项检查，不能据此证明上传文件齐全。即使明细被改名，只要摘要头带有 `configured_since=`，也须通过新版清单检查。巡检检查文件长度和摘要行，不反复解压整个月的明细。等长内容损坏仍须通过隔离恢复演练发现。
+
+**升级过渡边界。** 旧 Native 六文件快照没有独立标识，删除 `billing-summary.txt` 后与上一代五文件布局相同，无法可靠区分。升级窗口须另外保全原始摘要并人工核实这类快照。出现空摘要时不能按五文件版放行。旧 Native 包仍须使用 `FORMAT Native` 恢复。
+
+轮换与巡检按宿主机本地时间严格解析 `YYYYMMDD-HHMMSS` 目录名。非法日期、非法秒值和超过当前时钟 300 秒的未来目录会告警并保留现场，不参与新鲜度、保留名额或删除判断。完整备份须在 26 小时内，仅在已有恢复点时允许两小时在途宽限。
+
+MySQL 包须在注释之外含表结构或数据语句，且最后一条非空行是完整的 `-- Dump completed` 注释。发布清单前再次完整解压并比对初验时的字节数，失败则保留 `INCOMPLETE`。失败时只轮换未完成目录，保留最近失败现场、此前最近通过 MySQL 校验的失败包和两小时内在途目录。仅本次完整校验成功后才能清理超过 `KEEP_DAYS` 的冷备，并至少保留最近两个可用恢复点（含本次）。`pre-*` 等人工归档不参与删除。备份不含审计数据行、已过 TTL 的历史或完整物理副本，同机备份不能抵御整机或磁盘损坏。
+
+**恢复计费明细。** 在隔离环境检查两份 DDL，将其中的原库名改为恢复库名，核实表名、列顺序、排序键和 TTL，避免导入时过期删除。用修订后的 DDL 建空表后执行以下命令。
+
+```bash
+set -o pipefail
+gzip -t billing.jsonl.gz
+gzip -dc billing.jsonl.gz | clickhouse-client --database restore_logs --query 'INSERT INTO logs FORMAT JSONEachRow'
+head -1 billing-summary.txt
+clickhouse-client --database restore_logs --query 'SELECT type, count(), sum(quota) FROM logs FINAL WHERE type IN (2,6) GROUP BY type ORDER BY type FORMAT TSVRaw' > restored-summary.txt
+tail -n +2 billing-summary.txt | diff -u - restored-summary.txt
+tar -tzf spool-evidence.tar.gz
+```
+
+消费、退款的行数与额度合计须逐项一致，出现差异先停止恢复并核查。各组件的快照时间不同。先在隔离目录解包，与主库账期、已签发快照、任务回执、审计与日志事件逐项核对，确认未投递区间再安排重放。禁止直接用旧 marker 覆盖运行目录或自动覆盖已签发账单。发布前可用 `uv run --no-project --python 3.13 deploy/prod/scripts_test.py` 离线复验脚本分支。
 
 **恢复 MySQL（已演练过，2026-11-12）**：
 
 ```bash
-PASS=$(docker exec apiduo-cn-mysql printenv MYSQL_ROOT_PASSWORD)
-docker exec -e MYSQL_PWD="$PASS" apiduo-cn-mysql mysql -uroot -e \
+docker exec apiduo-cn-mysql sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -uroot -e "$1"' sh \
   'CREATE DATABASE IF NOT EXISTS apiduo_cn CHARACTER SET utf8mb4'
 zcat /www/backup/apiduo-cn/<时间戳>/mysql.sql.gz \
-  | docker exec -i -e MYSQL_PWD="$PASS" apiduo-cn-mysql mysql -uroot apiduo_cn
+  | docker exec -i apiduo-cn-mysql sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -uroot apiduo_cn'
 # 恢复后必须复查
 curl -s --noproxy '*' http://127.0.0.1:39047/api/setup    # root_init 必须为 false
 ```

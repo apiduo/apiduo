@@ -1,7 +1,7 @@
 package mcp
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -42,18 +42,27 @@ type ParamSpec struct {
 // 拼进 SQL 的东西不能信任来源。
 var paramNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
+func observationDays(days int) int {
+	if days <= 0 || days > 90 {
+		return 7
+	}
+	return days
+}
+
 // Observations 汇总某个模型近 days 天的参数分布。
 //
 // 数据源是 model.LOG_DB（线上为 ClickHouse），不新建表：
 // logs.other 里的 admin_info.param_snapshot 就是 MCP 协议层写入的快照，
 // 只读它。查询必须带 model_name 与时间范围 —— CH 靠分区裁剪，漏了范围会扫全表。
 func Observations(p ModelProfile, days int) ([]ParamStat, error) {
+	return observations(context.Background(), p, days)
+}
+
+func observations(ctx context.Context, p ModelProfile, days int) ([]ParamStat, error) {
 	if model.LOG_DB == nil {
 		return nil, userErrf("日志库未初始化，观察与巡检暂不可用")
 	}
-	if days <= 0 || days > 90 {
-		days = 7
-	}
+	days = observationDays(days)
 	since := time.Now().AddDate(0, 0, -days).Unix()
 
 	names := make([]string, 0, 8)
@@ -66,7 +75,9 @@ func Observations(p ModelProfile, days int) ([]ParamStat, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
-	out, err := queryParams(model.LOG_DB, p.ModelId, names, since)
+	ctx, cancel := model.HeavyLogRead(ctx)
+	defer cancel()
+	out, err := queryParams(model.LOG_DB.WithContext(ctx), p.ModelId, names, since)
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +92,8 @@ func Observations(p ModelProfile, days int) ([]ParamStat, error) {
 // MySQL 低版本没有 JSON_TABLE，只能按参数逐条查 —— 参数个数是个位数，可接受。
 func queryParams(db *gorm.DB, modelId string, names []string, since int64) ([]ParamStat, error) {
 	switch {
-	case db.Dialector.Name() == "sqlite":
-		return queryParamsSQLite(db, modelId, names, since)
+	case db.Dialector.Name() == "sqlite" || db.Dialector.Name() == "postgres":
+		return queryParamsStream(db, modelId, names, since)
 	case common.UsingLogDatabase(common.DatabaseTypeClickHouse):
 		return queryParamsClickHouse(db, modelId, names, since)
 	default:
@@ -99,19 +110,19 @@ func queryParamsClickHouse(db *gorm.DB, modelId string, names []string, since in
 	const sql = `
 		SELECT param,
 		       JSONExtractString(snap, param) AS value,
-		       countIf(type = ?) AS ok,
+		       countIf(type IN (?, ?)) AS ok,
 		       countIf(type = ? AND blamed = param) AS fail
 		FROM (
 		    SELECT type,
-		           JSONExtractString(other, 'admin_info', 'param_snapshot') AS snap,
+		           JSONExtractRaw(other, 'admin_info', 'param_snapshot') AS snap,
 		           JSONExtractString(other, 'admin_info', 'failed_param') AS blamed
 		    FROM logs FINAL
-		    WHERE model_name = ? AND created_at >= ?
+		    WHERE model_name = ? AND created_at >= ? AND type IN (?, ?, ?)
 		)
-		ARRAY JOIN JSONExtractKeys(snap) AS param
+		ARRAY JOIN arrayFilter(k -> k IN ?, JSONExtractKeys(snap)) AS param
 		GROUP BY param, value`
 	rows := make([]ParamStat, 0, 16)
-	if err := db.Raw(sql, logTypeConsume, logTypeError, modelId, since).Scan(&rows).Error; err != nil {
+	if err := db.Raw(sql, logTypeConsume, logTypeMCPObservation, logTypeError, modelId, since, logTypeConsume, logTypeMCPObservation, logTypeError, names).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	return cleanStats(rows, names), nil
@@ -125,16 +136,16 @@ func queryParamsMySQL(db *gorm.DB, modelId string, names []string, since int64) 
 	out := make([]ParamStat, 0, 16)
 	for _, name := range names {
 		sql := fmt.Sprintf(`
-			SELECT JSON_UNQUOTE(JSON_EXTRACT(other, '$.admin_info.param_snapshot.%s')) AS value,
-			       SUM(type = ?) AS ok,
+			SELECT '%s' AS param, JSON_UNQUOTE(JSON_EXTRACT(other, '$.admin_info.param_snapshot.%s')) AS value,
+			       SUM(type IN (?, ?)) AS ok,
 			       SUM(type = ? AND
 			           JSON_UNQUOTE(JSON_EXTRACT(other, '$.admin_info.failed_param')) = '%s') AS fail
 			FROM logs
 			WHERE model_name = ? AND created_at >= ?
-			  AND other IS NOT NULL AND other <> '' AND JSON_VALID(other)
-			GROUP BY value`, name, name)
+			  AND type IN (?, ?, ?) AND other IS NOT NULL AND other <> '' AND JSON_VALID(other)
+			GROUP BY value`, name, name, name)
 		rows := make([]ParamStat, 0, 8)
-		if err := db.Raw(sql, logTypeConsume, logTypeError, modelId, since).Scan(&rows).Error; err != nil {
+		if err := db.Raw(sql, logTypeConsume, logTypeMCPObservation, logTypeError, modelId, since, logTypeConsume, logTypeMCPObservation, logTypeError).Scan(&rows).Error; err != nil {
 			return nil, fmt.Errorf("查询参数 %s 失败: %w", name, err)
 		}
 		out = append(out, cleanStats(rows, []string{name})...)
@@ -142,33 +153,31 @@ func queryParamsMySQL(db *gorm.DB, modelId string, names []string, since int64) 
 	return out, nil
 }
 
-// queryParamsSQLite 在应用层解析 other，绕开 SQLite 缺失的 JSON 函数。
-//
-// 行数上限 20000 是刻意的：SQLite 只用于单机小规模部署，全量拉取会把内存打满。
-// 超出的部分按「最近优先」截断 —— 统计口径宁可少样本，也不要 OOM。
-// 解析一次 other 就把所有参数都算上，不再每个参数重扫一遍。
-func queryParamsSQLite(db *gorm.DB, modelId string, names []string, since int64) ([]ParamStat, error) {
-	var rows []struct {
-		Other string
-		Type  int
+// PostgreSQL 的历史 other 可能包含非法 JSON，逐行解码，避免整列强转失败。
+func queryParamsStream(db *gorm.DB, modelId string, names []string, since int64) ([]ParamStat, error) {
+	q := db.Table("logs").Select("COALESCE(other,''), type").Where("model_name = ? AND created_at >= ? AND type IN ?", modelId, since, []int{logTypeConsume, logTypeMCPObservation, logTypeError})
+	if db.Dialector.Name() == "sqlite" {
+		q = q.Order("id DESC").Limit(20000)
 	}
-	err := db.Raw(
-		"SELECT other, type FROM logs WHERE model_name = ? AND created_at >= ? ORDER BY id DESC LIMIT 20000",
-		modelId, since,
-	).Scan(&rows).Error
+	rows, err := q.Rows()
 	if err != nil {
 		return nil, err
 	}
-
+	defer rows.Close()
 	counts := make(map[string]map[string]*ParamStat, len(names))
-	for _, r := range rows {
-		snap, blamed := snapshotOf(r.Other)
+	for rows.Next() {
+		var other string
+		var typ int
+		if err := rows.Scan(&other, &typ); err != nil {
+			return nil, err
+		}
+		snap, blamed := snapshotOf(other)
 		if len(snap) == 0 {
 			continue
 		}
 		for _, name := range names {
 			v := snap[name]
-			if v == "" {
+			if v == "" || v == "null" || typ == logTypeError && blamed != name {
 				continue
 			}
 			per := counts[name]
@@ -181,13 +190,10 @@ func queryParamsSQLite(db *gorm.DB, modelId string, names []string, since int64)
 				st = &ParamStat{Param: name, Value: v}
 				per[v] = st
 			}
-			switch r.Type {
-			case logTypeConsume:
+			if typ == logTypeError {
+				st.Fail++
+			} else {
 				st.OK++
-			case logTypeError:
-				if blamed == name {
-					st.Fail++
-				}
 			}
 		}
 	}
@@ -198,13 +204,10 @@ func queryParamsSQLite(db *gorm.DB, modelId string, names []string, since int64)
 			out = append(out, *st)
 		}
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // cleanStats 只保留声明过的参数，并丢掉「这次没传」的空值。
-//
-// ClickHouse 那条 SQL 会把快照里出现的所有键都返回（包括没声明的），
-// 过滤放在 Go 里而不是 SQL 的 IN 列表：参数个数少，SQL 更短。
 func cleanStats(rows []ParamStat, names []string) []ParamStat {
 	allowed := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -212,7 +215,7 @@ func cleanStats(rows []ParamStat, names []string) []ParamStat {
 	}
 	out := rows[:0]
 	for _, r := range rows {
-		if !allowed[r.Param] {
+		if !allowed[r.Param] || r.OK+r.Fail == 0 {
 			continue
 		}
 		v := strings.TrimSpace(r.Value)
@@ -243,12 +246,14 @@ func snapshotOf(other string) (map[string]string, string) {
 			FailedParam   string         `json:"failed_param"`
 		} `json:"admin_info"`
 	}
-	if err := json.Unmarshal([]byte(other), &doc); err != nil {
+	if err := common.UnmarshalJsonStr(other, &doc); err != nil {
 		return nil, ""
 	}
 	vals := make(map[string]string, len(doc.AdminInfo.ParamSnapshot))
 	for k, v := range doc.AdminInfo.ParamSnapshot {
-		vals[k] = strings.TrimSpace(fmt.Sprint(v))
+		if v != nil {
+			vals[k] = strings.TrimSpace(fmt.Sprint(v))
+		}
 	}
 	return vals, doc.AdminInfo.FailedParam
 }
@@ -299,7 +304,7 @@ func snapshotError(other string) string {
 			UpstreamError string `json:"upstream_error"`
 		} `json:"admin_info"`
 	}
-	if err := json.Unmarshal([]byte(other), &doc); err != nil {
+	if err := common.UnmarshalJsonStr(other, &doc); err != nil {
 		return ""
 	}
 	return doc.AdminInfo.UpstreamError
@@ -341,7 +346,7 @@ func ParseSpecs(raw string) map[string]ParamSpec {
 		return out
 	}
 	var m map[string]ParamSpec
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+	if err := common.UnmarshalJsonStr(raw, &m); err != nil {
 		return out
 	}
 	return m

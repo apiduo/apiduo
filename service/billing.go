@@ -54,6 +54,11 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 		return apiErr
 	}
 	relayInfo.Billing = session
+	// APIDUO:ws-settlement:BEGIN
+	if ws := socketBilling(c); ws != nil && relayInfo.FinalPreConsumedQuota > 0 {
+		ws.Reserved(c.GetString(common.RequestIdKey), relayInfo.UserId, relayInfo.TokenId, relayInfo.SubscriptionId, relayInfo.FinalPreConsumedQuota, relayInfo.BillingSource)
+	}
+	// APIDUO:ws-settlement:END
 	return nil
 }
 
@@ -63,6 +68,10 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 
 // SettleBilling 执行计费结算。如果 RelayInfo 上有 BillingSession 则通过 session 结算，
 // 否则回退到旧的 PostConsumeQuota 路径（兼容按次计费等场景）。
+// APIDUO:settlement-proof:BEGIN
+var ErrSettlementPending = errors.New("billing settlement requires reconciliation")
+
+// APIDUO:settlement-proof:END
 func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) error {
 	_, err := settleBillingWithCommit(ctx, relayInfo, actualQuota)
 	return err
@@ -86,7 +95,35 @@ func billingSettlementCommitted(relayInfo *relaycommon.RelayInfo) bool {
 // settleBillingWithCommit 与 SettleBilling 一致，但额外返回资金来源是否已经
 // 提交。未提交的失败请求随后会被退款，调用方不应再写用量统计和消费日志；
 // 资金来源已提交（令牌额度调整失败）的请求仍然要记账。
-func settleBillingWithCommit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) (bool, error) {
+// APIDUO:ws-settlement:BEGIN
+func settleBillingWithCommit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) (committed bool, settleErr error) {
+	// APIDUO:ws-settlement:END
+	// APIDUO:ws-lifecycle:BEGIN
+	if session := socketBilling(ctx); session != nil {
+		channel := 0
+		if relayInfo.ChannelMeta != nil {
+			channel = relayInfo.ChannelId
+		}
+		id := ctx.GetString(common.RequestIdKey)
+		session.Charge(id, relayInfo.UserId, channel, 0)
+		prepaid := relayInfo.FinalPreConsumedQuota
+		if relayInfo.Billing != nil {
+			prepaid = relayInfo.Billing.GetPreConsumedQuota()
+		}
+		session.Reserved(id, relayInfo.UserId, relayInfo.TokenId, relayInfo.SubscriptionId, prepaid, relayInfo.BillingSource)
+		session.Observe(id, actualQuota+session.Charged(id), prepaid, -1, -1)
+		session.Attempt(id, "settlement", actualQuota-prepaid)
+		defer func() {
+			if actualQuota != 0 || prepaid != 0 || session.Charged(id) != 0 {
+				out, err := confirmCharge(relayInfo, committed, settleErr == nil, settleErr)
+				committed, settleErr = out.Funding == "confirmed", err
+				session.RecordOutcome(id, out, err)
+				return
+			}
+			session.Result(id, committed, settleErr)
+		}()
+	}
+	// APIDUO:ws-lifecycle:END
 	if relayInfo.Billing != nil {
 		preConsumed := relayInfo.Billing.GetPreConsumedQuota()
 		delta := actualQuota - preConsumed
@@ -110,6 +147,12 @@ func settleBillingWithCommit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		}
 
 		if err := relayInfo.Billing.Settle(actualQuota); err != nil {
+			// APIDUO:billing-fix:BEGIN
+			// 订阅重试只恢复账本，未交接的消费日志和统计仍须核销。
+			if errors.Is(err, ErrSettlementPending) && ctx != nil && IsCodingPlanRequest(ctx) && relayInfo.TaskRelayInfo == nil && socketBilling(ctx) == nil {
+				recordUnsettledCharge(relayInfo, "coding_consumption", actualQuota, delta, false, err)
+			}
+			// APIDUO:billing-fix:END
 			return billingSettlementCommitted(relayInfo), err
 		}
 
@@ -130,9 +173,18 @@ func settleBillingWithCommit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		return true, nil
 	}
 	result, err := postConsumeQuotaWithResult(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+	// APIDUO:settlement-proof:BEGIN
+	if err != nil && socketBilling(ctx) == nil {
+		recordUnsettledCharge(relayInfo, "settlement", actualQuota, quotaDelta, result.FundingApplied, err)
+		// APIDUO:billing-recovery:BEGIN
+		err = errors.Join(ErrSettlementPending, err)
+		// APIDUO:billing-recovery:END
+	}
+	// APIDUO:settlement-proof:END
 	if err != nil {
 		return result.FundingApplied, err
 	}
 	return true, nil
 }
+
 /* APIDUO:legacy-unmarked:END */

@@ -85,6 +85,9 @@ func (s *SubscriptionFunding) finalizeCodingPlanAdmission() error {
 func (s *SubscriptionFunding) settleCodingPlanAdmission(delta int64) error {
 	s.settlementStarted = true
 	err := model.SettleCodingPlanReservation(s.requestId, delta)
+	if err != nil {
+		err = errors.Join(ErrSettlementPending, err)
+	}
 	if !errors.Is(err, model.ErrCodingPlanSettlementIntent) {
 		if s.stopSettlementRetry != nil {
 			s.stopSettlementRetry()

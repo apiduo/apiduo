@@ -7,11 +7,13 @@ set -uo pipefail
 
 APP=apiduo-cn
 MYSQL=apiduo-cn-mysql
-CH=apiduo-cn-clickhouse
+CH="${CH_CT:-apiduo-cn-clickhouse}"
 REDIS=apiduo-cn-redis
 PORT=39047
-BACKUP_ROOT=/www/backup/apiduo-cn
-SPOOL_DIR=/www/data/apiduo-cn/data/log_spool/apiduo-cn
+BACKUP_ROOT="${BACKUP_ROOT:-/www/backup/apiduo-cn}"
+CH_DB="${CH_DB:-apiduo_cn_logs}"
+ready=0
+[ "${1:-}" != "--log-ready" ] || ready=1
 ok=0; warn=0; fail=0
 pass() { printf '  \033[32mOK\033[0m   %s\n' "$*"; ok=$((ok+1)); }
 note() { printf '  \033[33mWARN\033[0m %s\n' "$*"; warn=$((warn+1)); }
@@ -89,6 +91,422 @@ PY
     exit 0
 fi
 
+# 容器 WORKDIR=/data。仅读取目录配置，支持宿主机覆盖。
+DATA_DIR="${DATA_DIR:-/www/data/apiduo-cn/data}"
+spool_path() {
+    case "$1" in
+        /data/*) printf '%s/%s' "$DATA_DIR" "${1#/data/}" ;;
+        /*) return 1 ;;
+        *) printf '%s/%s' "$DATA_DIR" "${1#./}" ;;
+    esac
+}
+paths="$(docker exec "$APP" sh -c 'printf "%s\n%s" "${LOG_WRITER_SPOOL_DIR:-data/log_spool}" "${LOG_SYNC_FALLBACK_SPOOL_DIR:-}"' 2>/dev/null)" || paths=""
+writer_path="${paths%%$'\n'*}"
+fallback_path="${paths#*$'\n'}"
+[ "$paths" != "$writer_path" ] || fallback_path=""
+if [ -z "${SPOOL_DIR:-}" ]; then
+    SPOOL_DIR=$(spool_path "$writer_path") || SPOOL_DIR=""
+    [ -n "$writer_path" ] || SPOOL_DIR=""
+fi
+if [ -n "${LOG_SYNC_FALLBACK_SPOOL_DIR:-}" ]; then
+    FALLBACK_DIR="$LOG_SYNC_FALLBACK_SPOOL_DIR"
+elif [ -n "$fallback_path" ]; then
+    FALLBACK_DIR=$(spool_path "$fallback_path") || FALLBACK_DIR=""
+else
+    FALLBACK_DIR="$SPOOL_DIR/fallback"
+fi
+
+coding_plan_sql() {
+    docker exec -i "$MYSQL" sh -c '
+        [ -n "$MYSQL_ROOT_PASSWORD" ] && [ -n "$MYSQL_DATABASE" ] || exit 1
+        export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+        exec mysql --connect-timeout=5 -uroot -BN "$MYSQL_DATABASE"
+    ' 2>/dev/null
+}
+
+# inspect 只取名称和网络。DSN 只经管道传递，不打印凭据。
+app_log_database() {
+    local identity
+    identity=$(docker inspect -f '{{.Name}} {{json .NetworkSettings.Networks}}' "$1" 2>/dev/null) || return 1
+    docker exec "$APP" printenv LOG_SQL_DSN 2>/dev/null | python3 -c '
+import ipaddress, json, re, sys, urllib.parse as url
+
+def normalize(host):
+    host = host.strip().strip("[]").lower()
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return host.rstrip(".")
+
+name, networks = sys.argv[1].split(" ",1)
+allowed = [name.lstrip("/"), sys.argv[2], *sys.argv[3].split(",")]
+for net in json.loads(networks).values():
+    allowed.extend(net.get("Aliases") or [])
+    allowed.extend([net.get("IPAddress"), net.get("GlobalIPv6Address")])
+dsn = url.urlsplit(sys.stdin.read().strip())
+if dsn.scheme not in ("clickhouse","tcp","http","https") or not dsn.hostname:
+    sys.exit(1)
+if "," in dsn.netloc.rsplit("@",1)[-1] or dsn.port not in (None,9000,8123,9440,8443):
+    sys.exit(1)
+if normalize(dsn.hostname) not in {normalize(h) for h in allowed if h and h.strip()}:
+    sys.exit(1)
+params = url.parse_qs(dsn.query, keep_blank_values=True)
+if {key.lower() for key in params} & {"hosts","alt_hosts","http_proxy","https_proxy","no_proxy","proxy"}:
+    sys.exit(1)
+names = params.get("database", [url.unquote(dsn.path[1:]) or "default"])
+if len(names)!=1 or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*",names[0]):
+    sys.exit(1)
+print(names[0])' "$identity" "$1" "${CH_ALLOWED_HOSTS:-}" 2>/dev/null
+}
+
+log_health_sql() {
+    docker exec "$CH" clickhouse-client --database "$CH_DB" --format TSVRaw -q "$1" 2>/dev/null
+}
+
+check_spool() {
+    local label=$1 dir=$2 info rows bytes minutes gaps oldest corrupt audits position
+    if ! info=$(python3 - "$dir" <<'PY'
+import json, os, re, sys, time
+directory = sys.argv[1]
+now = time.time()
+rows = size = gaps = oldest = gap_age = corrupt = audits = 0
+filename, offset = "", 0
+marker = os.path.join(directory, "logspool.offset")
+if os.path.exists(marker):
+    with open(marker) as handle:
+        m = json.load(handle)
+    filename, offset = m["file"], m["offset"]
+    if not re.fullmatch(r"logspool-[a-zA-Z0-9_.~-]+\.jsonl", filename) or type(offset) is not int or offset < 0:
+        raise ValueError("invalid marker")
+    with open(os.path.join(directory, filename), "rb") as f:
+        if offset:
+            f.seek(offset-1)
+            if f.read(1) != b"\n":
+                raise ValueError("invalid marker boundary")
+for entry in os.scandir(directory):
+    name = entry.name
+    if name.startswith("log-gap-") and name.endswith(".pending"):
+        gaps += 1
+        gap_age = max(gap_age, now-entry.stat().st_mtime)
+    if name.startswith("fallback-corrupt-") and name.endswith(".bin"):
+        corrupt += 1
+    if name == "token-audit-pending":
+        audits += sum(a.name.endswith(".json") for a in os.scandir(entry.path))
+    if not (name.startswith("logspool-") and name.endswith(".jsonl")) or name < filename:
+        continue
+    start = offset if name == filename else 0
+    stat = entry.stat()
+    if stat.st_size <= start:
+        continue
+    oldest = max(oldest, now-stat.st_mtime)
+    size += stat.st_size-start
+    # 大积压只统计字节，避免监控反复全扫磁盘。
+    if size <= 64 << 20:
+        with open(entry.path,"rb") as f:
+            f.seek(start)
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                rows += chunk.count(b"\n")
+    else:
+        rows = "未全扫"
+print(rows, size, int(oldest//60), gaps, int(gap_age), corrupt, audits, f"{filename}:{offset}")
+PY
+    ); then
+        spool_empty=0
+        bad "$label spool 不可读或 marker 非法，核对 $dir"
+        return
+    fi
+    read -r rows bytes minutes gaps oldest corrupt audits position <<< "$info"
+    if (( bytes > 0 && ready && gaps+corrupt+audits==0 )) && [ -z "${3:-}" ]; then
+        sleep 2
+        check_spool "$label" "$dir" "$position"
+        return
+    fi
+    if (( bytes > 0 )); then
+        spool_empty=0
+        if (( ready )) && [[ "${3:-}" = "$position" || "$minutes" -ge 2 ]]; then
+            bad "$label spool 积压复查未推进或超过两分钟"
+        fi
+        note "$label spool 积压 $rows 行（$bytes 字节，最老约 $minutes 分钟未确认）"
+    else
+        pass "$label spool 无积压"
+    fi
+    (( gaps == 0 )) || bad "$label 资金缺口 $gaps 个，最老约 $oldest 秒未确认"
+    (( corrupt == 0 )) || bad "$label 损坏记录隔离 $corrupt 个未核销"
+    (( audits == 0 )) || bad "$label Token 审计待核对 $audits 个"
+}
+
+check_spools() {
+    spool_empty=1
+    if [[ -z "$SPOOL_DIR" || -z "$FALLBACK_DIR" || "$SPOOL_DIR" -ef "$FALLBACK_DIR" ]]; then
+        bad "日志写入器持久目录不可确认或重合，检查挂载和路径覆盖"
+        spool_empty=0
+        return
+    fi
+    check_spool main "$SPOOL_DIR"
+    check_spool fallback "$FALLBACK_DIR"
+}
+
+check_outboxes() {
+    local stats count age holds hold_age due audit audit_age building
+    stats=$(coding_plan_sql <<'SQL'
+SELECT /*+ MAX_EXECUTION_TIME(5000) */
+  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox WHERE delivered_at=0 AND NOT (LEFT(event_key,11)='mj_pending:' AND next_retry_at=9223372036854775807) LIMIT 1000) p),
+  COALESCE(UNIX_TIMESTAMP()-(SELECT created_at FROM task_billing_log_outbox FORCE INDEX (idx_tbl_retention) WHERE delivered_at=0 AND NOT (LEFT(event_key,11)='mj_pending:' AND next_retry_at=9223372036854775807) ORDER BY id LIMIT 1),0),
+  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox FORCE INDEX (idx_tbl_due) WHERE delivered_at=0 AND next_retry_at<=UNIX_TIMESTAMP() LIMIT 1000) d),
+  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox WHERE delivered_at=0 AND LEFT(event_key,11)='mj_pending:' AND next_retry_at=9223372036854775807 LIMIT 1000) h),
+  COALESCE(UNIX_TIMESTAMP()-(SELECT MIN(created_at) FROM task_billing_log_outbox WHERE delivered_at=0 AND LEFT(event_key,11)='mj_pending:' AND next_retry_at=9223372036854775807),0),
+  (SELECT COUNT(*) FROM (SELECT 1 FROM audit_outbox WHERE delivered_at=0 LIMIT 1000) a),
+  COALESCE(UNIX_TIMESTAMP()-(SELECT MIN(created_at) FROM audit_outbox WHERE delivered_at=0),0),
+  (SELECT COUNT(*) FROM billing_statements WHERE status='building' AND GREATEST(created_at,updated_at)<UNIX_TIMESTAMP()-3600);
+SQL
+    ) || stats=""
+    if ! [[ "$stats" =~ ^[0-9]+([[:space:]]+[0-9]+){7}$ ]]; then
+        bad "无法查询任务和审计 outbox / billing，核对迁移与 MySQL"
+        return
+    fi
+    read -r count age due holds hold_age audit audit_age building <<< "$stats"
+    if (( ready && (count>=100 || age>=120 || audit>=100 || audit_age>=120) )) && [ -z "${1:-}" ]; then
+        sleep 1
+        check_outboxes retry
+        return
+    fi
+    check_backlog "任务日志 outbox 到期=$due" "$count" "$age"
+    check_backlog "审计 outbox" "$audit" "$audit_age"
+    if (( holds > 0 )); then
+        note "mj_pending 业务待扣占位 $holds 条，最老约 $hold_age 秒未确认，单独核对应收"
+    else
+        pass "mj_pending 无业务占位"
+    fi
+    (( building == 0 )) || note "billing 长期 building 超过一小时 $building 条"
+}
+check_backlog() {
+    local summary="$1 pending=$2 最老约 $3 秒未确认"
+    if (( $2 >= 1000 || $3 >= 600 )); then bad "$summary，检查投递停滞"
+    elif (( $2 >= 100 || $3 >= 120 )); then
+        if (( ready )); then bad "$summary"; else note "$summary"; fi
+    else pass "$summary"
+    fi
+}
+
+check_ttl() {
+    local target tables table engine actual saw=0
+    target=$(docker exec "$APP" sh -c 'echo "${LOG_SQL_CLICKHOUSE_TTL_DAYS-0}"' 2>/dev/null) || target=""
+    [[ "$target" =~ ^[0-9]+$ ]] || { bad "LOG_SQL_CLICKHOUSE_TTL_DAYS 配置非法或无法读取"; return; }
+    # TSVRaw 的 engine_full 可能跨行，先折叠空白，再按 Go 的天数表达式判断。
+    tables=$(log_health_sql "SELECT name,engine_full FROM system.tables WHERE database=currentDatabase() AND name IN ('logs','logs_order_backup','logs_mergetree_backup','logs_replacing_staging')" |
+        awk '/^(logs|logs_order_backup|logs_mergetree_backup|logs_replacing_staging)\t/ {if (NR>1) printf "\n"; printf "%s\t",$1; $1=""}
+             {for (i=1;i<=NF;i++) if ($i!="") printf "%s ",$i}') || tables=""
+    local pattern=' TTL toDateTime\(created_at\) \+ (toIntervalDay\(([0-9]+)\)|INTERVAL ([0-9]+) DAY)( DELETE)?( SETTINGS .*)?$'
+    while IFS=$'\t' read -r table engine; do
+        [ -n "$table" ] || continue
+        [ "$table" != logs ] || saw=1
+        engine=${engine% }
+        actual=0
+        if [[ "$engine" == *" TTL "* ]]; then
+            if [[ "$engine" =~ $pattern ]]; then
+                actual="${BASH_REMATCH[2]:-}${BASH_REMATCH[3]:-}"
+                [[ "$actual" =~ ^0+$ ]] && actual=unknown
+            else
+                actual=unknown
+            fi
+        fi
+        if [ "$actual" = unknown ] || [ "$actual" -ne "$target" ]; then
+            local msg="ClickHouse $table 实际 TTL=${actual} 天，配置目标=${target} 天（0 表示无 TTL）"
+            if [ "$table" = logs ]; then bad "$msg"; else note "$msg"; fi
+        elif [ "$actual" -gt 0 ] && [ "$actual" -lt 90 ]; then
+            note "ClickHouse $table 日志保留仅 $actual 天"
+        else
+            pass "ClickHouse $table 实际 TTL=${actual} 天（0 表示无 TTL）"
+        fi
+    done <<< "$tables"
+    (( saw == 1 )) || bad "无法确认 ClickHouse logs 实际 TTL"
+}
+
+# common.SysLog / SysError 的行首，不能从业务日志或请求路径中提取状态。
+sys_prefix='^[[]SYS[]] [0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9] - [0-9][0-9]:[0-9][0-9]:[0-9][0-9] [|] '
+# FatalLog 的正文由可变参数切片格式化，通常带外层方括号。
+# 新版本统一标注数据库初始化错误，兼容升级前直接输出的驱动连接错误。
+fatal_db='dial (tcp[46]?|unix) |failed to connect to |Error (1044|1045|1049|2002|2003) [(]|unable to open database file|code: (210|516),'
+fatal_config='InitChannelCache (failed|失败):|failed to start HTTP server:|HTTP 服务启动失败:|failed to parse (Redis connection string|CHANNEL_UPDATE_FREQUENCY):|Redis ping test failed:|failed to configure trusted proxies:|解析 Redis 连接字符串失败:|解析 CHANNEL_UPDATE_FREQUENCY 失败:|Redis 连接测试失败:|设置可信代理失败:'
+fatal_init="${sys_prefix/SYS/FATAL}"'[[]?(failed to initialize (resources|database|authorization|password encryption):|初始化(资源|数据库|权限控制|密码加密)失败:|refusing ClickHouse log TTL change |invalid LOG_SQL_CLICKHOUSE_TTL_DAYS |unrecognized ClickHouse logs TTL |'"$fatal_db|$fatal_config)"
+writer_risk='task billing commit unresolved|log writer insert timed out|log inserter close failed|fallback connection close failed|submission requires reconciliation|task submission checkpoint failed|task submission balances unconfirmed|cannot persist pending submission|cannot persist log gap|no writable log gap directory|token audit could not be persisted|audit outbox unavailable|log writer degraded to synchronous|cannot resolve log writer shutdown gap|log writer disabled|log writer replay failed|refusing automatic replay|log writer spool gap|log writer startup failed|billing and log cleanup blocked|cannot verify clickhouse log visibility|log (spool|fallback) (append|confirm|persistence|replay|close) failed|log writer (encode failed|shutdown|insert stalled|reconnect failed)|log database split|audit log write failed|审计日志写入失败|audit event may be lost|audit outbox delivery pending|audit fallback acknowledgement pending|unresolved log gap|audit shutdown flush pending|token audit (directory unavailable|awaiting commit)|invalid pending token audit|corrupt fallback spool record isolated|unresolved log quarantine|log spool record skipped|log exceeds int32 range|invalid log spool marker|refusing clickhouse log ttl|invalid log_sql_clickhouse_ttl_days|unrecognized clickhouse logs ttl'
+billing_risk='billing (issue|job|build|export|report) ([(]manual[)] )?failed|billing (issued|issue [(]manual[)] done):.*failed=[1-9]'
+check_writer_heartbeat() {
+    local enabled started age heartbeat since=15m
+    enabled=$(docker exec "$APP" sh -c 'echo "${LOG_WRITER_ASYNC:-false}"' 2>/dev/null) || { bad "无法读取日志写入器开关"; return; }
+    case "$enabled" in 1|t|T|TRUE|True|true) ;; *) return ;; esac
+    started=$(docker inspect -f '{{.State.StartedAt}}' "$APP" 2>/dev/null) || started=""
+    age=$(python3 -c 'import calendar,sys,time
+print(int(time.time())-calendar.timegm(time.strptime(sys.argv[1][:19],"%Y-%m-%dT%H:%M:%S")))' "$started" 2>/dev/null) || age=-1
+    if (( age >= 0 && age < 900 )); then since=$started; fi
+    # 宽限期内不能用缺少心跳掩盖明确的持久化失败。
+    if ! heartbeat=$(docker logs --since "$since" "$APP" 2>&1 | awk -v age="$age" -v prefix="$sys_prefix" '
+        !sub(prefix,"") {next}
+        /^log writer alive: queued=[0-9]+ pending=[0-9]+ written=[0-9]+ replayed=[0-9]+ failed=[0-9]+ fallback=[0-9]+ blocked=(true|false)[[:space:]]*$/ {
+            last=$0
+        }
+        /^Task billing commit unresolved([[:space:]]|$)/ {unresolved=1}
+        tolower($0) ~ /^(cannot persist pending submission|no writable log gap directory|token audit could not be persisted|task submission checkpoint failed|audit event may be lost)/ {
+            if (age>=0 && age<600) failed=1
+            last="persist-failed"
+        }
+        END { print failed ? "persist-failed" : (unresolved ? "unresolved" : last) }'); then
+        bad "无法读取日志写入器心跳"
+    elif [ "$heartbeat" = persist-failed ]; then
+        bad "日志写入器凭证持久化失败，核对出账阻断"
+    elif [ "$heartbeat" = unresolved ]; then
+        bad "Task billing commit unresolved，核对未决任务回执"
+    elif [ -z "$heartbeat" ] && (( age >= 0 && age < 600 )); then
+        pass "日志写入器启动宽限期内"
+    elif [[ "$heartbeat" =~ [[:space:]]blocked=false([[:space:]]|$) ]]; then
+        pass "日志写入器最近心跳 blocked=false"
+    else
+        bad "日志写入器心跳缺失、blocked=true 或未确认阻断状态"
+    fi
+}
+
+check_backup() {
+    local result age pending legacy anomalies
+    if ! result=$(python3 - "$BACKUP_ROOT" <<'PY'
+import json, pathlib, re, sys, time
+from datetime import datetime
+def valid(path):
+    return path.is_file() and path.stat().st_size > 0
+
+def unique_lengths(pairs):
+    sizes = dict(pairs)
+    if len(sizes) != len(pairs):
+        raise ValueError("duplicate backup file")
+    return sizes
+
+def snapshot_kind(folder):
+    if (folder/"INCOMPLETE").exists() or not valid(folder/"mysql.sql.gz"):
+        return ""
+    evidence = [folder/name for name in ("spool-evidence.tar.gz","clickhouse-logs.sql","clickhouse-audit_logs.sql")]
+    native, rows, summary = (folder/name for name in ("billing.native.gz","billing.jsonl.gz","billing-summary.txt"))
+    marker = folder/".format-v3"
+    if marker.exists() or rows.exists() or summary.exists():
+        detail = rows if marker.exists() or rows.exists() else native
+        files = evidence + [folder/"mysql.sql.gz",detail,summary]
+        if not all(map(valid, files)) or summary.stat().st_size > 4096:
+            return ""
+        lines = summary.read_bytes().splitlines()
+        if (not 2 <= len(lines) <= 3 or not lines[0].startswith(b"# ")
+                or not all(re.fullmatch(rb"[26]\t[1-9][0-9]*\t-?[0-9]+",line) for line in lines[1:])
+                or len({line[:1] for line in lines[1:]}) != len(lines)-1):
+            return ""
+        # JSONEachRow 快照必须核对清单。旧 Native 摘要不含 configured_since。
+        if marker.exists() or rows.exists() or b"configured_since=" in lines[0]:
+            if not valid(marker) or marker.stat().st_size > 4096:
+                return ""
+            try:
+                declared = json.loads(marker.read_bytes(), object_pairs_hook=unique_lengths)
+            except ValueError:
+                return ""
+            if not isinstance(declared, dict) or any(type(n) is not int for n in declared.values()):
+                return ""
+            if "data.tar.gz" in declared:
+                data = folder/"data.tar.gz"
+                if not valid(data):
+                    return ""
+                files.append(data)
+            if declared != {f.name:f.stat().st_size for f in files}:
+                return ""
+        return "current"
+    if any(p.exists() for p in evidence+[native]):
+        return "legacy" if all(map(valid, evidence+[native])) else ""
+    return "legacy" if valid(folder/"data.tar.gz") or valid(folder/"clickhouse-schema.sql") else ""
+
+def snapshots(root, anomalies):
+    fmt = "%Y%m%d-%H%M%S"
+    now = time.time()
+    entries = []
+    for folder in root.iterdir():
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}",folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            stamp = datetime.strptime(folder.name, fmt).timestamp()
+            if datetime.fromtimestamp(stamp).strftime(fmt) != folder.name or stamp > now + 300:
+                raise ValueError
+        except (ValueError, OverflowError, OSError):
+            anomalies.append(folder.name)
+            continue
+        entries.append((stamp,folder))
+    return [(folder,max(0,int(now-stamp))) for stamp,folder in sorted(entries,reverse=True)]
+
+root = pathlib.Path(sys.argv[1])
+anomalies = []
+folders = snapshots(root, anomalies)
+# 新版备份有独立的格式标识。损坏或空摘要不能把目录降格为旧版。
+strict = any(not (p/"INCOMPLETE").exists() and
+             ((p/".format-v3").exists() or (p/"billing-summary.txt").exists()) for p,_ in folders)
+age = pending = -1
+legacy = 0
+for i,(folder,seconds) in enumerate(folders):
+    if (folder/"INCOMPLETE").exists():
+        if i==0:
+            pending = seconds
+        continue
+    kind = snapshot_kind(folder)
+    if kind=="current" or (kind=="legacy" and not strict):
+        legacy = int(kind=="legacy")
+        age = seconds
+        break
+    if i==0:
+        pending = 7200
+print(age,pending,legacy,",".join(anomalies))
+PY
+    ); then bad "备份目录无法核验"; return; fi
+    read -r age pending legacy anomalies <<< "$result"
+    [ -z "$anomalies" ] || note "备份目录时间异常，未参与新鲜度判断和轮换：$anomalies"
+    if (( pending >= 7200 )); then bad "最新备份未完成超过 2 小时或缺文件"
+    elif (( pending >= 0 && age >= 0 )); then note "最新备份进行中，按上次完整快照核对新鲜度"
+    fi
+    if (( age < 0 )); then
+        bad "无可用的完整备份"
+    elif (( age > 26*3600 )); then bad "最近完整备份超过 26h，检查备份任务"
+    elif (( legacy )); then note "旧格式备份 $((age/3600))h 前，待首次新格式备份后按摘要核对"
+    else pass "最近完整备份 $((age/3600))h 前"
+    fi
+}
+
+actual_db=$(app_log_database "$CH") || actual_db=""
+if ! [[ "$CH_DB" =~ ^[a-zA-Z_][a-zA-Z_0-9]*$ ]]; then
+    bad "CH_DB 名称非法"
+    exit 1
+elif [ "$actual_db" != "$CH_DB" ]; then
+    bad "应用 LOG_SQL_DSN 目标不可确认，请核对 CH 容器、端口、CH_ALLOWED_HOSTS 和 CH_DB"
+    if (( ready )); then exit 1; fi
+fi
+if (( ready )); then
+    if log_health_sql "SELECT count() FROM (SELECT 1 FROM logs FINAL LIMIT 1) SETTINGS max_execution_time=5, max_threads=2" | grep -Eq '^[01]$'; then
+        pass "ClickHouse logs 可读"
+    else
+        bad "ClickHouse logs 不可读"
+    fi
+    started=$(docker inspect -f '{{.State.StartedAt}}' "$APP" 2>/dev/null) || started=""
+    if [ -z "$started" ] || ! startup=$(docker logs --since "$started" "$APP" 2>&1 |
+        awk -v prefix="$sys_prefix" -v fatal="$fatal_init" '
+        $0 ~ fatal {print "fatal initialization failed"; next}
+        sub(prefix,"") && tolower($0) ~ /^(log database verified:|log writer enabled:|log writer startup failed|log writer degraded to synchronous|log database split)/'); then
+        bad "未确认日志写入器接管，检查同步降级和容器日志"
+    elif grep -Eiq '^(fatal initialization failed|log writer startup failed|log writer degraded to synchronous|log database split)' <<< "$startup"; then
+        bad "应用初始化失败或日志写入器异常，核对出账阻断"
+    elif ! grep -Eq '^log writer enabled:' <<< "$startup" ||
+         ! grep -Eq "^log database verified: writer and queries both use [\"']?$CH_DB[\"']?([[:space:]]|$)" <<< "$startup"; then
+        bad "缺少日志写入器接管或精确的 $CH_DB 读写目标验证"
+    else
+        pass "日志写入器已接管 $CH_DB"
+    fi
+    check_writer_heartbeat
+    check_spools
+    check_outboxes
+    check_ttl
+    (( fail == 0 )) || exit 1
+    echo LOG_READY_OK
+    exit 0
+fi
+
 echo "== 1. 容器 =="
 for c in $APP $MYSQL $CH $REDIS; do
     st="$(docker inspect -f '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null)"
@@ -113,18 +531,7 @@ echo "       容器镜像: $(docker inspect -f '{{.Config.Image}}' $APP 2>/dev/n
 echo "       容器启动: $(docker inspect -f '{{.State.StartedAt}}' $APP 2>/dev/null)"
 
 echo "== 3. 备份新鲜度（每日 04:20）=="
-# 只认 backup-cn.sh 的时间戳目录（YYYYMMDD-HHMMSS）。手工建的 pre-* 备份目录
-# 没有 mysql.sql.gz，若混进 sort，字符串序会排在时间戳目录之后，被当成「最新
-# 备份」而误报 mysql.sql.gz 缺失（2026-12-18 连续两次）。
-latest="$(ls -d "$BACKUP_ROOT"/*/ 2>/dev/null | grep -E '/[0-9]{8}-[0-9]{6}/$' | sort | tail -1)"
-if [ -z "$latest" ]; then
-    bad "从未备份过"
-else
-    age_h=$(( ( $(date +%s) - $(stat -c %Y "$latest") ) / 3600 ))
-    if [ "$age_h" -le 26 ]; then pass "最近备份 ${age_h}h 前: $latest"
-    else bad "最近备份 ${age_h}h 前，超过 26h —— 检查 cron 与 /var/log/apiduo-cn-backup.log"; fi
-    [ -s "$latest/mysql.sql.gz" ] || bad "mysql.sql.gz 缺失或为空"
-fi
+check_backup
 
 echo "== 4. 磁盘 =="
 used="$(df -P /www | awk 'NR==2{gsub("%","",$5); print $5}')"
@@ -149,43 +556,13 @@ echo "       nginx: ${zone:-未设置} ${burst:-未设置}"
 echo "       应用:  GLOBAL=$(grep -h '^GLOBAL_API_RATE_LIMIT' /www/data/apiduo-cn/.env 2>/dev/null | cut -d= -f2) / CRITICAL=$(grep -h '^CRITICAL_RATE_LIMIT' /www/data/apiduo-cn/.env 2>/dev/null | cut -d= -f2)"
 
 echo "== 7. 点击日志链路 =="
+[ -z "$actual_db" ] || check_writer_heartbeat
 recent="$(docker exec "$CH" clickhouse-client -q \
-    "SELECT count() FROM apiduo_cn_logs.logs FINAL WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
+    "SELECT count() FROM $CH_DB.logs FINAL WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
 # 近 1 小时 0 行不一定是故障：低峰没转发时本来就 0 行。区分「真低峰」与「链路断」
 # 要看两件事 —— spool 是否有积压（writer 写不进去会落盘）、nginx 是否有计费 /v1
 # 转发（有转发却没落库才说明日志链路坏了）。
-spool_info="$(python3 - "$SPOOL_DIR" <<'PY' 2>/dev/null
-import json, os, sys, time
-
-directory = sys.argv[1]
-marker = {}
-try:
-    with open(os.path.join(directory, "logspool.offset")) as handle:
-        marker = json.load(handle)
-except Exception:
-    marker = {}
-rows = 0
-size = 0
-oldest = 0
-now = time.time()
-for name in sorted(os.listdir(directory)):
-    if not (name.startswith("logspool-") and name.endswith(".jsonl")):
-        continue
-    if marker.get("file") and name < marker["file"]:
-        continue
-    start = int(marker.get("offset") or 0) if name == marker.get("file") else 0
-    with open(os.path.join(directory, name), "rb") as handle:
-        stat = os.fstat(handle.fileno())
-        if stat.st_size <= start:
-            continue
-        handle.seek(start)
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            rows += chunk.count(b"\n")
-            size += len(chunk)
-        oldest = max(oldest, now - stat.st_mtime)
-print(f"{rows}:{size}:{int(oldest // 60)}")
-PY
-)" || spool_info=""
+check_spools
 relay_info="$(python3 - <<'PY' 2>/dev/null
 import datetime, re
 
@@ -214,21 +591,8 @@ for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log
 print(f"found:{total}" if seen else "missing")
 PY
 )"
-spool_empty=0
-if [[ "$spool_info" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-    spool_rows="${BASH_REMATCH[1]}"
-    spool_bytes="${BASH_REMATCH[2]}"
-    spool_minutes="${BASH_REMATCH[3]}"
-    if [ "$spool_bytes" -gt 0 ]; then
-        note "spool 积压 ${spool_rows} 行（$(((spool_bytes + 1023) / 1024)) KB，最老约 ${spool_minutes} 分钟未确认），检查日志写入器和待重放文件"
-    else
-        spool_empty=1
-    fi
-else
-    note "无法统计待重放 spool，核对目录和 marker"
-fi
 if ! [[ "$recent" =~ ^[0-9]+$ ]]; then
-    bad "无法查询 apiduo_cn_logs.logs"
+    bad "无法查询 $CH_DB.logs"
 elif [ "$recent" -gt 0 ]; then
     pass "近 1 小时写入 ${recent} 条日志"
 else
@@ -372,26 +736,9 @@ fi
 
 # 9.8 追溯窗口由日志 TTL 决定。只记 7 天等于「一周前的盗刷查不到」。
 #     system.tables 没有 ttl 列，TTL 只出现在 engine_full 里。
-ttl="$(docker exec "$CH" clickhouse-client -q \
-    "SELECT engine_full FROM system.tables WHERE database='apiduo_cn_logs' AND name='logs'" 2>/dev/null \
-    | grep -oE 'toIntervalDay\([0-9]+\)' | head -1)"
-ttl_days="$(printf '%s' "$ttl" | grep -oE '[0-9]+' || true)"
-if [ -n "$ttl_days" ] && [ "$ttl_days" -ge 90 ]; then
-    pass "日志保留 ${ttl_days} 天"
-elif [ -n "$ttl_days" ]; then
-    note "日志保留仅 ${ttl_days} 天（$ttl）—— 事后追溯窗口过短"
-else
-    note "读不到 logs 的按天 TTL（engine_full 里没有 toIntervalDay）"
-fi
+check_ttl
 
 echo "== 10. Coding Plan 遗留补偿 =="
-coding_plan_sql() {
-    docker exec -i "$MYSQL" sh -c '
-        [ -n "$MYSQL_ROOT_PASSWORD" ] && [ -n "$MYSQL_DATABASE" ] || exit 1
-        export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
-        exec mysql --connect-timeout=5 -uroot -BN "$MYSQL_DATABASE"
-    ' 2>/dev/null
-}
 
 if ! present="$(coding_plan_sql <<'SQL'
 SELECT COUNT(*) FROM information_schema.tables
@@ -527,7 +874,11 @@ esac
 
 echo "== 13. 风险日志（近 24h：任务提交、Coding Plan、易支付回调、日志写入器）=="
 # awk 无匹配也返回 0，pipefail 仍能捕获 docker logs 失败。
-if ! risk_lines="$(docker logs --since 24h "$APP" 2>&1 | awk '/task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed|log writer disabled|log writer replay failed|refusing automatic replay|log writer spool gap/')"; then
+if ! risk_lines="$(docker logs --since 24h "$APP" 2>&1 | awk -v prefix="$sys_prefix" -v writer="$writer_risk" -v billing="$billing_risk" -v fatal="$fatal_init" '
+    /^\[GIN\]/ {next}
+    $0 ~ fatal {print "fatal initialization failed"; next}
+    /task_submission_orphan_risk|CRITICAL Coding Plan|WARN Coding Plan maintenance has no leader|epay_subscription_notify_failed|audit log write failed|审计日志写入失败/ {print; next}
+    sub(prefix,"") && (tolower($0) ~ ("^(" writer ")") || tolower($0) ~ billing)')"; then
     note "读取应用日志失败（$APP 近 24h 风险日志无法判定）"
 elif [ -z "$risk_lines" ]; then
     pass "近 24h 未发现任务提交、Coding Plan、易支付回调或日志写入器风险日志"
@@ -537,8 +888,10 @@ else
     critical_lines="$(printf '%s\n' "$risk_lines" | grep -c 'CRITICAL Coding Plan' || true)"
     leader_lines="$(printf '%s\n' "$risk_lines" | grep -c 'no leader' || true)"
     epay_lines="$(printf '%s\n' "$risk_lines" | grep -c 'epay_subscription_notify_failed' || true)"
-    writer_lines="$(printf '%s\n' "$risk_lines" | grep -Ec 'log writer disabled|log writer replay failed|refusing automatic replay|log writer spool gap' || true)"
-    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines / 易支付回调失败=$epay_lines / 日志写入器=${writer_lines}），按日志上下文人工核账"
+    writer_lines="$(printf '%s\n' "$risk_lines" | grep -Eic "$writer_risk" || true)"
+    billing_lines="$(printf '%s\n' "$risk_lines" | grep -Eic "$billing_risk" || true)"
+    fatal_lines="$(printf '%s\n' "$risk_lines" | grep -Fxc 'fatal initialization failed' || true)"
+    note "近 24h 风险日志 $risk_total 条（task_submission_orphan_risk=$orphan_lines / CRITICAL Coding Plan=$critical_lines / 维护无 leader=$leader_lines / 易支付回调失败=$epay_lines / 日志写入器及审计=${writer_lines} / billing 失败=${billing_lines} / 初始化失败=${fatal_lines}），按日志上下文人工核账"
 fi
 
 echo "== 14. 业务指标（近 10 分钟）=="
@@ -627,33 +980,8 @@ else
     fi
 fi
 
-# 14.2 任务日志 outbox（MySQL task_billing_log_outbox）：写入饱和/投递停滞的先兆。
-# pending = 未投递行数（delivered_at=0，封顶 1000，超阈值即可判定），
-# oldest = 最老未投递行的秒龄（FORCE INDEX idx_tbl_retention(delivered_at,id) 取最小 id，
-#          避免优化器选 idx_tbl_due 后对全部 pending 行 filesort），
-# due = 到期未投递行数（next_retry_at<=now，封顶 1000，走 idx_tbl_due 覆盖索引）。
-# 三条子查询都只扫 pending 前缀，不对全表（含 30d 已投递历史）做 COUNT(*)/SUM。
-outbox_stats="$(coding_plan_sql <<'SQL'
-SELECT
-  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox WHERE delivered_at=0 LIMIT 1000) p),
-  COALESCE(UNIX_TIMESTAMP() - (SELECT created_at FROM task_billing_log_outbox FORCE INDEX (idx_tbl_retention) WHERE delivered_at=0 ORDER BY id ASC LIMIT 1), 0),
-  (SELECT COUNT(*) FROM (SELECT 1 FROM task_billing_log_outbox FORCE INDEX (idx_tbl_due) WHERE delivered_at=0 AND next_retry_at<=UNIX_TIMESTAMP() LIMIT 1000) d);
-SQL
-)" || outbox_stats=""
-if ! [[ "$outbox_stats" =~ ^[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+$ ]]; then
-    note "无法查询任务日志 outbox（task_billing_log_outbox 不可读，核对迁移与 MySQL）"
-else
-    read -r ob_pending ob_oldest ob_due <<< "$outbox_stats"
-    if [ "$ob_pending" -eq 0 ]; then
-        pass "任务日志 outbox 无积压（pending=0）"
-    elif [ "$ob_pending" -ge 1000 ] || [ "$ob_oldest" -ge 600 ]; then
-        bad "任务日志 outbox 积压 pending=${ob_pending} 最老 ${ob_oldest}s 到期未投递 ${ob_due} —— ClickHouse 写入或投递停滞"
-    elif [ "$ob_pending" -ge 100 ] || [ "$ob_oldest" -ge 120 ]; then
-        note "任务日志 outbox 积压 pending=${ob_pending} 最老 ${ob_oldest}s 到期未投递 ${ob_due}"
-    else
-        pass "任务日志 outbox 积压 pending=${ob_pending} 最老 ${ob_oldest}s"
-    fi
-fi
+# 14.2 未投递数量封顶 1000，待扣占位不参与投递时长判断。
+check_outboxes
 
 # 14.3 Coding Plan 维护 leader：system_task_locks 的 coding_plan_maintenance
 # 租约 TTL 90s、每 20s 续期。租约过期表示没有实例在跑维护/补偿/清理/outbox 投递。
@@ -677,9 +1005,6 @@ else
 fi
 
 echo "== 15. ClickHouse 日志表健康 =="
-log_health_sql() {
-    docker exec "$CH" clickhouse-client --database apiduo_cn_logs --format TSVRaw -q "$1" 2>/dev/null
-}
 
 expected_key='created_at,request_id,cityHash64(type,user_id,token_name,model_name,quota,prompt_tokens,completion_tokens,use_time,use_time_ms,is_stream,channel_id,token_id,ip,content,upstream_request_id,other,coding_subscription_id,coding_seat_id,coding_token_id,coding_origin_request_id,coding_event_kind)'
 key_ok=0
@@ -710,7 +1035,7 @@ if [[ "$log_counts" =~ ^([0-9]+)[[:space:]]([0-9]+)$ ]]; then
     final_rows="${BASH_REMATCH[2]}"
     if [ "$plain_rows" -gt "$final_rows" ]; then
         if [ "$key_ok" = 1 ] && [ "$staging_ok" = 1 ]; then
-            note "logs plain=$plain_rows FINAL=${final_rows}，有未合并副本，计费读取走 FINAL，低峰可执行 OPTIMIZE TABLE apiduo_cn_logs.logs FINAL"
+            note "logs plain=$plain_rows FINAL=${final_rows}，有未合并副本，计费读取走 FINAL，低峰可执行 OPTIMIZE TABLE $CH_DB.logs FINAL"
         else
             note "logs plain=$plain_rows FINAL=${final_rows}，迁移状态或排序键未通过检查，保留现场并只读核查"
         fi
@@ -743,7 +1068,7 @@ for backup_table in logs_order_backup logs_mergetree_backup; do
     elif [ -z "$backup_rows" ]; then
         pass "$backup_table 不存在"
     elif [[ "$backup_rows" =~ ^[0-9]+$ ]]; then
-        pass "$backup_table 存在，物理行数 ${backup_rows}（继承旧表 TTL）"
+        pass "$backup_table 存在，物理行数 ${backup_rows}（自身 TTL 见第 9.8 节）"
     else
         note "$backup_table 存在，无法读取物理行数"
     fi

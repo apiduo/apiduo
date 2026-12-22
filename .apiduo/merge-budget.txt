@@ -1223,3 +1223,155 @@ files	409
 blocks	1768
 added	20989
 deleted	7672
+
+# 2026-12-21 ClickHouse P0-1 ~ P0-6。列表和导出必须在原筛选入口取得角色、Trace 授权并校验分页，
+# model/log.go 保留模型层 LIMIT 防线与原写入入口的受控回退。审计必须在 RecordAuditLog 分流，
+# main.go 负责结束后台投递，原审计矩阵等 outbox 投递再读取。writer、账单和补偿主体放在自有文件。
+# 清理任务在原 controller、service 和执行器复核门禁，原设置页、API 和交互测试接入预估与确认。
+# 相对上一条 +5 files / +36 blocks / +308 added / +81 deleted，按 markercheck -cost 实测追加。
+files	414
+blocks	1804
+added	21297
+deleted	7753
+
+# 2026-12-21 ClickHouse P0 对抗复核 H1–H7、M1–M6。预估必须从原 POST 分离到 RootAuth 只读路由，
+# 原控制器严格解析 query，设置页及交互测试改用 GET。清理计数在原 CountOldLog 入口启用严格 FINAL。
+# 退款事务入口登记账期；Token 写操作在原 handler、审计中间件和模型写入处传递同事务意图，
+# 避免提交后丢事件或重复记录。CH 测试入口隔离日志库和两套 spool。其余逻辑和回归留在自有文件。
+# 相对上一条 +0 files / +21 blocks / +119 added / +29 deleted，按 markercheck -cost 实测追加。
+files	414
+blocks	1825
+added	21416
+deleted	7782
+
+# 2026-12-21 ClickHouse P0 二轮门禁：原日志与退款入口原子登记生产者，原启动路径校验会话过滤并迁移出账凭证，Token 更新入口改为锁内差异写入与审计；实测 +0 files / +8 blocks / +40 added / +50 deleted。
+files	414
+blocks	1833
+added	21456
+deleted	7832
+
+# 2026-12-22 ClickHouse P0 三轮门禁：Token 原有列表、详情、更新、删除与编辑抽屉需传递打开时版本、限制差异写入并在缓存撤销失败时阻止提交；沿用原接口与交互测试验证兼容和冲突。其余账单、严格查询与关停修复在自有文件。实测 +1 files / +22 blocks / +211 added / +36 deleted。
+files	415
+blocks	1855
+added	21667
+deleted	7868
+
+# 2026-12-22 ClickHouse P0 四轮门禁：Token 预扣、批量落库、缓存发布与撤销及编辑抽屉差异提交必须在原入口同步额度与权限；原始日志导出、队列交接及审计夹具须沿用原查询和生命周期入口才能验证截断、关停与重放。实测 +4 files / +31 blocks / +261 added / +49 deleted。
+files	419
+blocks	1886
+added	21928
+deleted	7917
+
+# 2026-12-22 ClickHouse P0 五轮门禁：原 Token 鉴权、Redis 脚本、预扣与任务退款入口必须同步校准实时额度和提交结果；原消费日志构造、关停与审计建表入口须提前保护写入交接并拒绝过滤会话。实测 +0 files / +16 blocks / +85 added / +32 deleted。
+files	419
+blocks	1902
+added	22013
+deleted	7949
+
+# 2026-12-22 ClickHouse P0 六轮门禁：Token 原预扣脚本与审计中间件须固定重试身份，原消费、任务退款与 HTTP 强制关停入口须同步生产者登记、提交核对和缺口留证。实测 +0 files / +2 blocks / +19 added / +1 deleted。
+files	419
+blocks	1904
+added	22032
+deleted	7950
+
+# 2026-12-22 ClickHouse P0 七轮门禁：原任务提交与退款入口须接收三态回执并等待资金交接，原 WebSocket 升级、Realtime 读循环和逐次扣费、结算、日志及主进程关停入口须共用会话生命周期；钱包缓存调度需在切换测试环境前排除禁用的异步操作，修复原审计中间件本地新增行格式。实测 +3 files / +53 blocks / +293 added / +30 deleted。
+files	422
+blocks	1957
+added	22325
+deleted	7980
+
+# 2026-12-22 ClickHouse P0 八轮门禁：原 Realtime 读循环、预扣、结算和日志入口须按请求保留真实用量及资金状态，原任务提交、退款、钱包缓存与批量更新入口须核对尝试归属并在资金落库后核销交接。实测 +0 files / +20 blocks / +201 added / +9 deleted。
+files	422
+blocks	1977
+added	22526
+deleted	7989
+
+# 2026-12-22 ClickHouse P0 九轮门禁：统一充值、兑换、签到、调额和余额购买的缓存交接，预扣区分回滚与提交未知，WebSocket 逐请求留证，补齐 Realtime 文本估算、零额度处理及启动阻断告警。用户名同步刷新避免跨请求遗留协程。实测 +5 files / +50 blocks / +262 added / +85 deleted。
+files	427
+blocks	2027
+added	22788
+deleted	8074
+
+# 2026-12-22 ClickHouse P0 十轮门禁：原补扣、补偿及违规费入口需逐请求记录未决资金，Realtime 按响应归属汇总，软删除后的已接受请求需核实归属后收尾，钱包降级及元数据刷新需保留鉴权限额。实测 +1 files / +35 blocks / +251 added / +64 deleted。
+files	428
+blocks	2062
+added	23039
+deleted	8138
+
+# 2026-12-22 ClickHouse P0 十一轮门禁：原订阅退款需在同一事务内更新额度和幂等标记，Realtime 输入按响应归属，HTTP 结算与旧任务退款须传递失败并保留证据，批次两侧分别确认，冷缓存异常须隔离。实测 +2 files / +37 blocks / +210 added / +81 deleted。
+files	430
+blocks	2099
+added	23249
+deleted	8219
+
+# 2026-12-22 ClickHouse P0 十二轮门禁：Realtime 以明确零用量核销，任务首次预扣未决禁止重试，Midjourney 应收、扣款与日志交接防重，Responses 区分改写拒绝和结算未决并保留尾字段，Token 批次复核保留未知状态。实测 +4 files / +37 blocks / +259 added / +145 deleted。
+files	434
+blocks	2136
+added	23508
+deleted	8364
+
+# 2026-12-22 ClickHouse P0 十三轮门禁：上传数组与本地应收身份分离，核对应收首次提交并保留上游成功状态，按确认金额报告插件费用。并行 Realtime 延后输入归属，Coding 结算传递未决，预扣区分前置批次与本次写入，文件上传同步留证，日志开关使用一致快照。实测 +1 files / +12 blocks / +198 added / +2 deleted。
+files	435
+blocks	2148
+added	23706
+deleted	8366
+
+# 2026-12-22 ClickHouse P0 十四轮最小修复：区分旧批次与本次追加预扣，保留上传结果、轮询重试和插件实扣报告，Coding 结算失败保留消费缺口，复用路由测试覆盖故障。实测 +0 files / +4 blocks / +78 added / +6 deleted。
+files	435
+blocks	2152
+added	23784
+deleted	8372
+
+# 2026-12-22 ClickHouse P0 十五轮最小修复：Realtime 保留可辨别身份至终局，上传回滚清除临时主键，渠道读取失败按本地主键跳过待扣并补充原夹具回归。实测 +0 files / +0 blocks / +28 added / +0 deleted。
+files	435
+blocks	2152
+added	23812
+deleted	8372
+
+# 2026-12-22 剩余必要优化 A1～A11：日志存储边界与读预算、审计分页、时间和关键词拒绝、CH 池与 TTL 保护、关停预算。实测 +0 files / +17 blocks / +141 added / +35 deleted。
+files	435
+blocks	2169
+added	23953
+deleted	8407
+
+# 2026-12-22 review18：日志导出采用独立流式预算，时间别名检查全部重复值，主进程明确报告 writer 交接失败。实测 +0 files / +0 blocks / +6 added / +0 deleted。
+files	435
+blocks	2169
+added	23959
+deleted	8407
+
+# 2026-12-22 review19：日志筛选在解析原始查询串时拒绝非法 URL 编码，增加 net/url 导入标记和错误返回。实测 +0 files / +1 block / +7 added / +0 deleted。
+files	435
+blocks	2170
+added	23966
+deleted	8407
+
+# 2026-12-22 review21：Gin 请求日志统一转义动态字段中的 CR/LF，保留脱敏与 URL 原值，补充单物理行回归。实测 +2 files / +3 blocks / +38 added / +0 deleted。
+files	437
+blocks	2173
+added	24004
+deleted	8407
+
+# 2026-12-22 review22：业务与系统日志统一转义 CR/LF，防止续行冒充心跳，数据库直连失败补初始化标识，覆盖真实拒绝出口与致命错误。实测 +1 files / +10 blocks / +98 added / +2 deleted。
+files	438
+blocks	2183
+added	24102
+deleted	8409
+
+# 2026-12-22 review23：保留 GORM 参数脱敏及记录分隔，转义 SQL 正文、Midjourney 和 Ollama 日志换行，补真实查询单行回归。实测 +3 files / +7 blocks / +57 added / +5 deleted。
+files	441
+blocks	2190
+added	24159
+deleted	8414
+
+# 2026-12-22 review24：移除 relaykit 隐藏错误前的原始 URL 调试打印，转义启动横幅系统名称和 AWS 未知事件标签，补输出回归。实测 +2 files / +5 blocks / +53 added / +5 deleted。
+files	443
+blocks	2195
+added	24212
+deleted	8419
+
+# 2026-12-22 review25：最终 relay 错误日志复用现有脱敏方法，覆盖百度 OAuth 传输错误中的查询凭据，补 DEBUG 两侧日志回归。实测 +0 files / +0 blocks / +2 added / +2 deleted。
+files	443
+blocks	2195
+added	24214
+deleted	8421

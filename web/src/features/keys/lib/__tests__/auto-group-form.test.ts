@@ -195,3 +195,17 @@ describe('API key user quota query form mapping', () => {
     }
   )
 })
+
+// APIDUO:token-permissions:BEGIN
+test('editing another field preserves a disabled nonempty model list', () => {
+  const defaults = transformApiKeyToFormDefaults({
+    ...baseApiKey,
+    model_limits: 'A,B',
+    model_limits_enabled: false,
+  })
+  expect(transformFormDataToPayload(defaults)).toMatchObject({
+    model_limits: 'A,B',
+    model_limits_enabled: false,
+  })
+})
+// APIDUO:token-permissions:END

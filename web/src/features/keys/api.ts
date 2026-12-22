@@ -61,7 +61,9 @@ export async function createApiKey(
 
 // Update an existing API key
 export async function updateApiKey(
-  data: ApiKeyFormData & { id: number }
+  // APIDUO:token-version:BEGIN
+  data: Partial<ApiKeyFormData> & { id: number; expected_version: string }
+  // APIDUO:token-version:END
 ): Promise<ApiResponse<ApiKey>> {
   const res = await api.put('/api/token/', data)
   return res.data

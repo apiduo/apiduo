@@ -184,11 +184,31 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 	var delta int
 	var fallback bool
 	options := taskLogOptionsSnapshot()
+	producer := registerLogProducer(Log{RequestId: t.TaskID, UserId: t.UserId}, false, true)
+	if producer.expired.Load() {
+		return 0, ErrTaskBillingClosed
+	}
+	at, release := producer.row.CreatedAt, producer.finish
+	defer release()
 	wallet := false
 	var events codingGateEvents
-	err := DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
+	tokenID, unlock, err := lockTaskToken(context.WithoutCancel(ctx), t.ID)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	// 补扣提交到重建之间不得按旧余额预扣。锁序为 Token、钱包、主库行。
+	if common.RedisEnabled {
+		guard := walletLock(t.UserId)
+		guard.Lock()
+		defer guard.Unlock()
+	}
+	err = taskBillingTransaction(DB.WithContext(context.WithoutCancel(ctx)), at, func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
 			return err
+		}
+		if stored.PrivateData.TokenId != tokenID {
+			return errors.New("task token changed during settlement")
 		}
 		if stored.UserId != t.UserId || stored.TaskID != t.TaskID || stored.Quota < 0 || stored.PrivateData.FundingRefunded || stored.PrivateData.RefundPending {
 			return errors.New("invalid task settlement state")
@@ -204,9 +224,16 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 			return errors.New("task settlement target changed")
 		}
 		delta = target - stored.Quota
+		if err := producer.startAdjustment(delta); err != nil {
+			return err
+		}
 		stored.BillingSettleRevision++
+		receipt := tx.Statement.Context.Value(taskBillingReceiptKey{}).(*taskBillingReceipt)
+		receipt.taskID, receipt.revision = stored.ID, stored.BillingSettleRevision
+		receipt.initialTask, receipt.userID = stored.TaskID, stored.UserId
+		stored.PrivateData.BillingAttempt = receipt.attempt
 		if delta == 0 {
-			return tx.Model(&stored).Updates(map[string]any{"billing_pending_subscription_id": 0, "billing_pending_target": 0, "billing_settle_pending": false, "billing_settle_revision": stored.BillingSettleRevision}).Error
+			return tx.Model(&stored).Updates(map[string]any{"billing_pending_subscription_id": 0, "billing_pending_target": 0, "billing_settle_pending": false, "billing_settle_revision": stored.BillingSettleRevision, "private_data": stored.PrivateData}).Error
 		}
 		data := stored.PrivateData
 		if data.BillingSource == "subscription" && data.SubscriptionId > 0 {
@@ -228,7 +255,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 			}
 		} else {
 			wallet = true
-			result := tx.Model(&User{}).Where("id = ? AND quota <= ?", stored.UserId, common.MaxWalletQuota+min(delta, 0)).Update("quota", gorm.Expr("quota - ?", delta))
+			result := tx.Unscoped().Model(&User{}).Where("id = ? AND quota <= ?", stored.UserId, common.MaxWalletQuota+min(delta, 0)).Update("quota", gorm.Expr("quota - ?", delta))
 			if result.Error != nil {
 				return result.Error
 			}
@@ -237,17 +264,21 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 			}
 		}
 		if data.TokenId > 0 {
-			err := lockForUpdate(tx).Where("user_id = ?", stored.UserId).First(&token, data.TokenId).Error
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := lockForUpdate(tx.Unscoped()).Where("user_id = ?", stored.UserId).First(&token, data.TokenId).Error; err != nil {
 				return err
 			}
-			if err == nil {
-				if err := tx.Model(&token).Updates(map[string]any{"remain_quota": gorm.Expr("remain_quota - ?", delta), "used_quota": gorm.Expr("used_quota + ?", delta), "accessed_time": common.GetTimestamp()}).Error; err != nil {
-					return err
-				}
+			if token.Key == "" || data.BillingTokenRef != "" && data.BillingTokenRef != AccessTokenFingerprint(token.Key) {
+				return errors.New("task token identity mismatch")
+			}
+			result := tx.Unscoped().Model(&token).Where("user_id = ?", stored.UserId).Updates(map[string]any{"remain_quota": gorm.Expr("remain_quota - ?", delta), "used_quota": gorm.Expr("used_quota + ?", delta), "accessed_time": common.GetTimestamp()})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return gorm.ErrRecordNotFound
 			}
 		}
-		if err := tx.Model(&User{}).Where("id = ?", stored.UserId).Update("used_quota", gorm.Expr("used_quota + ?", delta)).Error; err != nil {
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", stored.UserId).Update("used_quota", gorm.Expr("used_quota + ?", delta)).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&Channel{}).Where("id = ?", stored.GetBillingChannelId()).Update("used_quota", gorm.Expr("used_quota + ?", delta)).Error; err != nil {
@@ -255,7 +286,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 		}
 		// Updates also assigns the new quota and clears pending in stored.
 		before := stored
-		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "billing_settle_revision": stored.BillingSettleRevision, "billing_pending_subscription_id": 0, "billing_pending_target": 0, "billing_settle_pending": false})
+		result := tx.Model(&stored).Where("quota = ?", stored.Quota).Updates(map[string]any{"quota": target, "private_data": stored.PrivateData, "billing_settle_revision": stored.BillingSettleRevision, "billing_pending_subscription_id": 0, "billing_pending_target": 0, "billing_settle_pending": false})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -263,11 +294,21 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 			return errors.New("task quota changed during settlement")
 		}
 		var err error
-		fallback, err = enqueueTaskBillingDelta(tx, &before, token.Name, delta, reason, clamps, options)
+		fallback, err = enqueueTaskBillingDelta(tx, &before, token.Name, delta, reason, clamps, options, at)
 		return err
 	})
+	release()
+	if wallet && common.RedisEnabled {
+		refreshWalletLocked(stored.UserId)
+	}
 	if err != nil {
+		if token.Id > 0 {
+			distrustTokenQuota(token.Id)
+		}
 		return 0, err
+	}
+	if token.Id > 0 {
+		syncTokenQuotaLocked(token.Id, token.Key, -delta)
 	}
 	t.BillingPendingSubscriptionId = 0
 	t.Quota, t.BillingPendingTarget, t.BillingSettlePending = target, 0, false
@@ -278,6 +319,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 	if fallback {
 		common.SysLog(common.LogText("WARN task %s settled without usage tokens (reserved %d, settled %d)", stored.TaskID, target-delta, target))
 	}
+	t.PrivateData.BillingAttempt = stored.PrivateData.BillingAttempt
 	t.PrivateData.Settlement = stored.PrivateData.Settlement
 	t.Group = stored.Group
 	t.ChannelId = stored.ChannelId
@@ -287,25 +329,16 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 	t.PrivateData.CodingSeatId = stored.PrivateData.CodingSeatId
 	t.PrivateData.CodingTokenId = stored.PrivateData.CodingTokenId
 	t.PrivateData.Execution = stored.PrivateData.Execution
-	if wallet {
-		if err := cacheDecrUserQuota(stored.UserId, int64(delta)); err != nil {
-			common.SysError(common.LogText("Task wallet cache adjustment failed: %s", err.Error()))
-		}
-	} else {
+	if !wallet {
 		events.apply()
-	}
-	if token.Id > 0 && common.RedisEnabled {
-		if _, err := cacheApplyTokenQuotaDelta(token.Id, token.Key, -int64(delta)); err != nil {
-			common.SysError(common.LogText("Task token cache adjustment failed: %s", err.Error()))
-		}
 	}
 	return delta, nil
 }
 
 // Each credit and its checkpoint commit together under the task row lock.
-func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) error) error {
+func (t *Task) updateRefund(ctx context.Context, at int64, adjust func(*gorm.DB, *Task) error) error {
 	var stored Task
-	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := taskBillingTransaction(DB.WithContext(ctx), at, func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Select("id", "task_id", "user_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
@@ -325,6 +358,10 @@ func (t *Task) updateRefund(ctx context.Context, adjust func(*gorm.DB, *Task) er
 		// 资金退款后不再重试原目标（含零目标）。
 		stored.BillingPendingTarget, stored.BillingSettlePending = 0, false
 		stored.BillingSettleRevision++
+		receipt := tx.Statement.Context.Value(taskBillingReceiptKey{}).(*taskBillingReceipt)
+		receipt.taskID, receipt.revision = stored.ID, stored.BillingSettleRevision
+		receipt.initialTask, receipt.userID = stored.TaskID, stored.UserId
+		stored.PrivateData.BillingAttempt = receipt.attempt
 		return tx.Model(&stored).Select("quota", "private_data", "billing_pending_subscription_id", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").Updates(&stored).Error
 	})
 	if err == nil {

@@ -229,7 +229,9 @@ func ollamaChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	service.CloseResponseBodyGracefully(resp)
 	raw := string(body)
 	if common.DebugEnabled {
-		println("ollama non-stream raw resp:", raw)
+		// APIDUO:single-line-log:BEGIN
+		println("ollama non-stream raw resp:", common.SingleLineLog(raw))
+		// APIDUO:single-line-log:END
 	}
 
 	lines := strings.Split(raw, "\n")

@@ -852,6 +852,14 @@ func TestAuditClickHouseIsolatedDatabaseDSN(t *testing.T) {
 // External tests create a new database per case on a loopback-only disposable
 // instance. They never drop databases or tables supplied through an environment variable.
 func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
+	// APIDUO:log-test-isolation:BEGIN
+	if kind == "clickhouse" {
+		t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+		t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
+		t.Setenv("LOG_SQL_DSN", "")
+		t.Cleanup(model.ShutdownLogWriter)
+	}
+	// APIDUO:log-test-isolation:END
 	t.Helper()
 	if kind == "sqlite" {
 		path := t.TempDir() + "/audit.db"
@@ -951,6 +959,11 @@ func verifyAuditRoleStorage(t *testing.T) {
 	for i, role := range []int{1, 10, 100, 0, 99} {
 		model.RecordAuditLog(nil, model.AuditLog{ActorRole: role, UserId: 1, Username: "role-owner", CreatedAt: int64(200 + i), Category: model.AuditCategoryOperation, RequestId: fmt.Sprintf("matrix-role-%d", role)})
 	}
+	// APIDUO:audit-outbox:BEGIN
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		require.NoError(t, model.FlushAuditOutbox())
+	}
+	// APIDUO:audit-outbox:END
 	filter := model.AuditLogFilter{Category: model.AuditCategoryOperation}
 	visible, total, err := model.GetAuditLogs(filter, 0, 1, common.RoleAdminUser)
 	require.NoError(t, err)
@@ -996,6 +1009,11 @@ func verifyAuditJSONStorage(t *testing.T) {
 		RootInfo:  model.AuditFields{"private": "root-only"},
 	}
 	model.RecordAuditLog(nil, model.AuditLog{ActorRole: common.RoleCommonUser, UserId: 1, Username: "json-owner", Category: model.AuditCategorySecurity, RequestId: "matrix-json", Other: metadata})
+	// APIDUO:audit-outbox:BEGIN
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		require.NoError(t, model.FlushAuditOutbox())
+	}
+	// APIDUO:audit-outbox:END
 	filter := model.AuditLogFilter{RequestId: "matrix-json"}
 	entries, total, err := model.GetAuditLogs(filter, 0, 20, common.RoleRootUser)
 	require.NoError(t, err)
@@ -1033,6 +1051,11 @@ func verifyAuditJSONStorage(t *testing.T) {
 		}
 	}
 	model.RecordAuditLog(nil, model.AuditLog{ActorRole: common.RoleCommonUser, UserId: 1, Username: "json-owner", RequestId: "matrix-json-empty", Other: model.AuditOther{}})
+	// APIDUO:audit-outbox:BEGIN
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		require.NoError(t, model.FlushAuditOutbox())
+	}
+	// APIDUO:audit-outbox:END
 	entries, _, err = model.GetAuditLogs(model.AuditLogFilter{RequestId: "matrix-json-empty"}, 0, 20, common.RoleRootUser)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -1225,6 +1248,9 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 
 func TestIndependentAuditLogStores(t *testing.T) {
 	_, _ = setupAccessTokenAudit(t)
+	// APIDUO:audit-outbox:BEGIN
+	require.NoError(t, model.DB.AutoMigrate(&model.AuditOutbox{}))
+	// APIDUO:audit-outbox:END
 	previousMaster := common.IsMasterNode
 	common.IsMasterNode = true
 	t.Cleanup(func() { common.IsMasterNode = previousMaster })
@@ -1251,6 +1277,13 @@ func TestIndependentAuditLogStores(t *testing.T) {
 				t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "7")
 				require.NoError(t, model.InitLogDB())
 				require.NoError(t, model.InitLogDB())
+				// APIDUO:log-test-isolation:BEGIN
+				if tc.kind == "clickhouse" {
+					t.Setenv("LOG_WRITER_ASYNC", "false")
+					require.NoError(t, model.StartLogWriter())
+					t.Cleanup(model.ShutdownLogWriter)
+				}
+				// APIDUO:log-test-isolation:END
 				if upgrade {
 					var old model.Log
 					require.NoError(t, model.LOG_DB.Where("request_id = ?", "legacy-split-request").Take(&old).Error)
@@ -1258,6 +1291,11 @@ func TestIndependentAuditLogStores(t *testing.T) {
 				}
 				require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Update("access_token", "independent-pat").Error)
 				model.RecordAuditLog(nil, model.AuditLog{ActorRole: common.RoleAdminUser, UserId: 1, Username: "independent", Category: model.AuditCategoryAccessToken, TokenRef: model.AccessTokenFingerprint("independent-pat"), Ip: "192.0.2.8", Success: false, Status: 403})
+				// APIDUO:audit-outbox:BEGIN
+				if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+					require.NoError(t, model.FlushAuditOutbox())
+				}
+				// APIDUO:audit-outbox:END
 				entries, total, err := model.GetAuditLogs(model.AuditLogFilter{UserId: 1}, 0, 20, common.RoleAdminUser)
 				require.NoError(t, err)
 				assert.EqualValues(t, 1, total)
@@ -1268,6 +1306,14 @@ func TestIndependentAuditLogStores(t *testing.T) {
 				require.NotNil(t, status.LastUsedAt)
 				assert.Equal(t, "192.0.2.8", status.LastUsedIp)
 				model.RecordLog(1, model.LogTypeTopup, common.NewMessage("independent business"))
+				// APIDUO:log-test-isolation:BEGIN
+				if tc.kind == "clickhouse" {
+					require.NoError(t, model.WaitLogWriterDrained(t.Context(), 3*time.Second))
+					var business int64
+					require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("user_id=? AND type=?", 1, model.LogTypeTopup).Count(&business).Error)
+					require.EqualValues(t, 1, business)
+				}
+				// APIDUO:log-test-isolation:END
 				_, err = model.DeleteOldLogBatch(context.Background(), time.Now().Unix()+1, 100)
 				require.NoError(t, err)
 				_, total, err = model.GetAuditLogs(model.AuditLogFilter{UserId: 1}, 0, 20, 1)

@@ -149,6 +149,11 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	quota, clamp := calculateAudioQuota(quotaInfo)
 	noteQuotaClamp(relayInfo, clamp)
 
+	// APIDUO:zero-quota:BEGIN
+	if quota == 0 {
+		return 0, nil
+	}
+	// APIDUO:zero-quota:END
 	if userQuota < quota {
 		return 0, fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
 	}
@@ -157,10 +162,45 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 		return 0, fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
 	}
 
-	err = PostConsumeQuota(relayInfo, quota, 0, false)
+	// APIDUO:ws-lifecycle:BEGIN
+	if session := socketBilling(ctx); session != nil {
+		if quota > common.MaxWalletQuota-session.Charged(ctx.GetString(common.RequestIdKey)) {
+			return 0, errors.New("realtime quota overflow")
+		}
+		session.Charge(ctx.GetString(common.RequestIdKey), relayInfo.UserId, relayInfo.ChannelId, 0)
+		session.Attempt(ctx.GetString(common.RequestIdKey), "realtime", quota)
+		session.Reserved(ctx.GetString(common.RequestIdKey), relayInfo.UserId, relayInfo.TokenId, relayInfo.SubscriptionId, relayInfo.FinalPreConsumedQuota, relayInfo.BillingSource)
+	}
+	if relayInfo.BillingSource == BillingSourceSubscription && relayInfo.SubscriptionId == 0 {
+		return 0, errors.New("subscription id is missing")
+	}
+	// APIDUO:ws-lifecycle:END
+	// APIDUO:ws-settlement:BEGIN
+	applied, err := postConsumeQuotaWithResult(relayInfo, quota, 0, false)
+	if ws := socketBilling(ctx); ws != nil && err != nil && common.BatchUpdateEnabled {
+		out, confirmErr := confirmCharge(relayInfo, applied.FundingApplied, applied.TokenApplied, err)
+		ws.RecordOutcome(ctx.GetString(common.RequestIdKey), out, confirmErr)
+		applied.FundingApplied = out.Funding == "confirmed"
+		err = confirmErr
+	}
+	// APIDUO:ws-settlement:END
 	if err != nil {
+		// APIDUO:ws-lifecycle:BEGIN
+		if session := socketBilling(ctx); session != nil {
+			id := ctx.GetString(common.RequestIdKey)
+			if applied.FundingApplied {
+				session.Charge(id, relayInfo.UserId, relayInfo.ChannelId, quota)
+			}
+			session.Result(id, applied.FundingApplied, err)
+		}
+		// APIDUO:ws-lifecycle:END
 		return 0, err
 	}
+	// APIDUO:ws-lifecycle:BEGIN
+	if session := socketBilling(ctx); session != nil {
+		session.Charge(ctx.GetString(common.RequestIdKey), relayInfo.UserId, relayInfo.ChannelId, quota)
+	}
+	// APIDUO:ws-lifecycle:END
 	logger.LogInfo(ctx, common.LogText("realtime streaming consume quota success, quota: %d", quota))
 	return quota, nil
 }
@@ -241,18 +281,24 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 
 	// record all the consume log even if quota is 0
 	// APIDUO:settlement-accounting:BEGIN
-	billable := true
-	if totalTokens == 0 {
-		// in this case, must be some error happened
-		// we cannot just return, because we may have to return the pre-consumed quota
-		billable = false
+	billable := totalTokens > 0
+	if !billable {
 		quota = 0
-		logContent = append(logContent, common.NewMessage("Possibly an upstream timeout"))
-		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
-			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
 	}
 
-	settled, settleErr := settleBillingWithCommit(ctx, relayInfo, quota)
+	// APIDUO:ws-lifecycle:BEGIN
+	// response.done 已实际扣款，最终只结算剩余差额；统计和消费日志仍使用会话总额。
+	remaining := quota
+	if session := socketBilling(ctx); session != nil {
+		id := ctx.GetString(common.RequestIdKey)
+		session.Observe(id, quota, relayInfo.FinalPreConsumedQuota, usage.InputTokens, usage.OutputTokens)
+		if session.IsUncertain(id) {
+			return
+		}
+		remaining -= session.Charged(ctx.GetString(common.RequestIdKey))
+	}
+	settled, settleErr := settleBillingWithCommit(ctx, relayInfo, remaining)
+	// APIDUO:ws-lifecycle:END
 	if settleErr != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", settleErr.Error()))
 	}
@@ -260,10 +306,14 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		// 结算未提交、请求会走退款：不写用量统计和消费日志，避免残留。
 		return
 	}
-	if billable {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+	if !billable {
+		if session := socketBilling(ctx); session != nil {
+			session.LogResult(ctx.GetString(common.RequestIdKey), "no_usage")
+		}
+		return
 	}
+	model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
+	model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
 	// APIDUO:settlement-accounting:END
 
 	logModel := modelName
@@ -285,11 +335,13 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(useTimeSeconds),
 		// APIDUO:latency-ms:BEGIN
-		UseTimeMs:        useTimeMs,
+		UseTimeMs: useTimeMs,
 		// APIDUO:latency-ms:END
-		IsStream:         relayInfo.IsStream,
-		Group:            relayInfo.UsingGroup,
-		Other:            other,
+		// APIDUO:quota-log-format:BEGIN
+		IsStream: relayInfo.IsStream,
+		Group:    relayInfo.UsingGroup,
+		Other:    other,
+		// APIDUO:quota-log-format:END
 	})
 }
 
@@ -319,7 +371,9 @@ func CalcOpenRouterCacheCreateTokens(usage dto.Usage, priceData types.PriceData)
 	return quota
 }
 
-func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) {
+// APIDUO:settlement-proof:BEGIN
+func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) error {
+	// APIDUO:settlement-proof:END
 	if usage == nil {
 		usage = &dto.Usage{PromptTokens: relayInfo.GetEstimatePromptTokens(), TotalTokens: relayInfo.GetEstimatePromptTokens()}
 	}
@@ -416,7 +470,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	}
 	if !settled {
 		// 结算未提交、请求会走退款：不写用量统计和消费日志，避免残留。
-		return
+		// APIDUO:settlement-proof:BEGIN
+		return settleErr
+		// APIDUO:settlement-proof:END
 	}
 	if billable {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
@@ -443,13 +499,18 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(useTimeSeconds),
 		// APIDUO:latency-ms:BEGIN
-		UseTimeMs:        useTimeMs,
+		UseTimeMs: useTimeMs,
 		// APIDUO:latency-ms:END
-		IsStream:         relayInfo.IsStream,
-		Group:            relayInfo.UsingGroup,
-		Other:            other,
+		// APIDUO:quota-log-format:BEGIN
+		IsStream: relayInfo.IsStream,
+		Group:    relayInfo.UsingGroup,
+		Other:    other,
+		// APIDUO:quota-log-format:END
 	})
 	relayInfo.PerformanceOutputTokens = int64(usage.CompletionTokens)
+	// APIDUO:settlement-proof:BEGIN
+	return settleErr
+	// APIDUO:settlement-proof:END
 }
 
 func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
@@ -485,6 +546,11 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 }
 
 func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (result postConsumeQuotaResult, err error) {
+	// APIDUO:zero-quota:BEGIN
+	if quota == 0 {
+		return postConsumeQuotaResult{FundingApplied: true, TokenApplied: true}, nil
+	}
+	// APIDUO:zero-quota:END
 
 	// 1) Consume from wallet quota OR subscription item
 	if relayInfo != nil && relayInfo.BillingSource == BillingSourceSubscription {
@@ -500,11 +566,9 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 		}
 	} else {
 		// Wallet
-		if quota > 0 {
-			err = model.DecreaseUserQuota(relayInfo.UserId, quota, false)
-		} else {
-			err = model.IncreaseUserQuota(relayInfo.UserId, -quota, false)
-		}
+		// APIDUO:billing-close:BEGIN
+		err = model.SettleWalletDelta(relayInfo.UserId, -quota)
+		// APIDUO:billing-close:END
 		if err != nil {
 			return result, err
 		}
@@ -512,11 +576,9 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 	result.FundingApplied = true
 
 	if !relayInfo.IsPlayground {
-		if quota > 0 {
-			err = model.DecreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota)
-		} else {
-			err = model.IncreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, -quota)
-		}
+		// APIDUO:billing-close:BEGIN
+		err = model.SettleTokenDelta(relayInfo.UserId, relayInfo.TokenId, relayInfo.TokenKey, -quota)
+		// APIDUO:billing-close:END
 		if err != nil {
 			return result, err
 		}

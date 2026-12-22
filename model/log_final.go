@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -411,19 +412,36 @@ func clickHouseLogFastPathReady() (bool, error) {
 	if err != nil || checkClickHouseAuditLogColumns(columns) != nil {
 		return false, err
 	}
-	return clickHouseLogTTLMatches(clickHouseLogTTLDays())
+	days, err := clickHouseLogTTLDays()
+	if err != nil {
+		return false, err
+	}
+	return clickHouseLogTTLMatches(days)
 }
 
 var clickHouseFilterTableName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*(\.[a-zA-Z_][a-zA-Z_0-9]*)?$`)
 
 // 只取 Map 的键，避免解析或记录过滤表达式。无法确定作用范围的键一律拒绝。
 func verifyClickHouseLogSessionFilters() error {
+	return VerifyBillingLogVisibility(context.Background())
+}
+
+func VerifyBillingLogVisibility(ctx context.Context) error {
+	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	const query = "SELECT currentDatabase(), toJSONString(mapKeys(getSetting('additional_table_filters'))), " +
-		"notEmpty(getSetting('additional_result_filter')) SETTINGS use_query_cache = 0"
+		"notEmpty(getSetting('additional_result_filter')), toUInt64(getSetting('limit')), toUInt64(getSetting('offset')) SETTINGS use_query_cache = 0"
 	var database, encodedKeys string
 	var resultFiltered uint8
-	if err := LOG_DB.Raw(query).Row().Scan(&database, &encodedKeys, &resultFiltered); err != nil {
+	var limit, offset uint64
+	if err := LOG_DB.WithContext(strictLogContext(ctx, nil)).Raw(query).Row().Scan(&database, &encodedKeys, &resultFiltered, &limit, &offset); err != nil {
 		return fmt.Errorf("read ClickHouse session filters (additional_table_filters, additional_result_filter): %w", err)
+	}
+	if limit != 0 || offset != 0 {
+		return errors.New("ClickHouse limit or offset still active on strict log queries")
 	}
 	if resultFiltered != 0 {
 		return errors.New("ClickHouse additional_result_filter is active, refusing to rely on filtered log results")
@@ -444,7 +462,7 @@ func verifyClickHouseLogSessionFilters() error {
 			table = name
 		}
 		switch strings.ToLower(table) {
-		case "logs", clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup:
+		case "logs", "audit_logs", clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup:
 			return fmt.Errorf("ClickHouse additional_table_filters affects %s, refusing filtered log reads", table)
 		}
 	}
@@ -455,7 +473,30 @@ func migrateClickHouseLogDBLocked(checkLock func() error) error {
 	if err := verifyClickHouseLogSessionFilters(); err != nil {
 		return err
 	}
-	ttlDays := clickHouseLogTTLDays()
+	ttlDays, err := clickHouseLogTTLDays()
+	if err != nil {
+		return err
+	}
+	// 交换旧表或临时停用 TTL 前先核实原保留期，避免中断恢复丢失缩短保护。
+	var engines []struct {
+		Name       string
+		EngineFull string
+	}
+	if err := LOG_DB.WithContext(strictLogContext(context.Background(), nil)).Raw("SELECT name, engine_full FROM system.tables WHERE database=currentDatabase() AND name IN ?", []string{"logs", clickHouseLogStaging, clickHouseLogEngineBackup, clickHouseLogOrderBackup}).Scan(&engines).Error; err != nil {
+		return err
+	}
+	for _, table := range engines {
+		current, err := logTTLDaysFromEngine(table.EngineFull)
+		if err != nil {
+			return fmt.Errorf("%s: %w", table.Name, err)
+		}
+		if current > 0 && table.Name != "logs" {
+			common.SysLog(common.LogText("ClickHouse %s has its own TTL of %d days", table.Name, current))
+		}
+		if err := checkTTLReduction(current, ttlDays); err != nil {
+			return fmt.Errorf("%s: %w", table.Name, err)
+		}
+	}
 	exists, err := clickHouseLogTableExists("logs")
 	if err != nil {
 		return err
@@ -605,13 +646,31 @@ func clickHouseLogTTLMatches(ttlDays int) (bool, error) {
 	if err := LOG_DB.Raw("SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND name = 'logs'").Row().Scan(&engine); err != nil {
 		return false, fmt.Errorf("read ClickHouse logs TTL: %w", err)
 	}
-	_, ttl, hasTTL := strings.Cut(strings.Join(strings.Fields(engine), " "), " TTL ")
-	if ttlDays <= 0 {
-		return !hasTTL, nil
+	current, err := logTTLDaysFromEngine(engine)
+	return current == ttlDays, err
+}
+
+var logTTLPattern = regexp.MustCompile(`^toDateTime\(created_at\) \+ (?:toIntervalDay\(([0-9]+)\)|INTERVAL ([0-9]+) DAY)(?: DELETE)?$`)
+
+func logTTLDaysFromEngine(engine string) (int, error) {
+	_, ttl, ok := strings.Cut(strings.Join(strings.Fields(engine), " "), " TTL ")
+	if !ok {
+		return 0, nil
 	}
 	ttl, _, _ = strings.Cut(ttl, " SETTINGS ")
-	want := fmt.Sprintf("toDateTime(created_at) + toIntervalDay(%d)", ttlDays)
-	return strings.TrimSuffix(ttl, " DELETE") == want, nil
+	if groups := logTTLPattern.FindStringSubmatch(ttl); groups != nil {
+		if days, err := strconv.Atoi(groups[1] + groups[2]); err == nil && days > 0 {
+			return days, nil
+		}
+	}
+	return 0, fmt.Errorf("unrecognized ClickHouse logs TTL %q, refusing TTL changes", ttl)
+}
+
+func checkTTLReduction(current, target int) error {
+	if current > target && !strings.EqualFold(os.Getenv("LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN"), "true") {
+		return fmt.Errorf("refusing ClickHouse log TTL change from %d to %d days without LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN=true", current, target)
+	}
+	return nil
 }
 
 func (table clickHouseLogTable) backupName() (string, error) {

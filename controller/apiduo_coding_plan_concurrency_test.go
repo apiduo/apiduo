@@ -217,6 +217,7 @@ func testAdminCodingPlanGateRebuild(t *testing.T, dialect, dsn string) {
 		}
 		assert.JSONEq(t, fmt.Sprintf(`{"subscription_id":%d,"rebuilt":true,"operation_id":%q}`, sub.Id, result.OperationID), string(env.Data))
 	}
+	require.NoError(t, model.FlushAuditOutbox())
 	var entries []model.AuditLog
 	require.NoError(t, db.Where("action = ?", "coding_plan.gate_rebuild").Order("id").Find(&entries).Error)
 	require.Len(t, entries, 2)
@@ -248,6 +249,7 @@ func testAdminCodingPlanGateRebuild(t *testing.T, dialect, dsn string) {
 	assert.Equal(t, "another-owner", common.RDB.Get(t.Context(), hold).Val())
 	require.NoError(t, common.RDB.Del(t.Context(), hold).Err())
 	assert.Equal(t, failed, post(path, busy))
+	require.NoError(t, model.FlushAuditOutbox())
 	require.NoError(t, db.Model(&model.AuditOutbox{}).Where("delivered_at > 0").Count(&count).Error)
 	assert.EqualValues(t, 3, count)
 	require.NoError(t, db.Model(&model.AuditLog{}).Where("category = ?", model.AuditCategoryOperation).Count(&count).Error)
@@ -460,6 +462,7 @@ func TestAdminCodingPlanUncertain(t *testing.T) {
 			res = accessTokenRequest(engine, http.MethodPost, resolve, browser, "", body)
 			assert.Equal(t, 409, res.Code)
 			assert.Equal(t, "coding_uncertain_conflict", decodeCodingPlanEnvelope(t, res).Code)
+			require.NoError(t, model.FlushAuditOutbox())
 			var logs []model.AuditLog
 			require.NoError(t, db.Where("action = ?", "coding_plan.uncertain_settle").Find(&logs).Error)
 			require.Len(t, logs, 1)

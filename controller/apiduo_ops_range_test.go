@@ -1,6 +1,14 @@
 package controller
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/stretchr/testify/require"
+)
 
 // 对齐判据：同一个 30 分钟窗口内的不同时刻，必须归一到同一个 key。
 // 这是缓存能否命中的唯一前提——不对齐的话缓存等于没做。
@@ -59,4 +67,32 @@ func TestAlignWindowTooShort(t *testing.T) {
 	if af != from || at != to {
 		t.Errorf("过短窗口应原样返回，得到 %d-%d", af, at)
 	}
+}
+
+func TestOpsEffectiveRangeAndCache(t *testing.T) {
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	service.InvalidateOpsCache("series:")
+	defer service.InvalidateOpsCache("series:")
+	const start = 1_800_000_000
+	const end = start + 8*86400
+	require.EqualValues(t, 600, model.OpsBucket(start, end, -1))
+	for _, days := range []int{30, 8} {
+		result := callLogHandler(t, GetOpsSeries, 1, common.RoleAdminUser, fmt.Sprintf("from=%d&to=%d&bucket=1", start, start+days*86400))[0]
+		require.Equal(t, true, result["success"], result)
+		data := result["data"].(map[string]any)
+		require.EqualValues(t, start, data["from"])
+		require.EqualValues(t, end, data["to"])
+		bucket := int(data["bucket"].(float64))
+		require.LessOrEqual(t, end/bucket-start/bucket+1, 2000)
+		if days == 30 {
+			require.NoError(t, db.Create(&model.Log{CreatedAt: start + 30, Type: model.LogTypeConsume}).Error)
+		}
+		require.Empty(t, data["points"])
+	}
+	result := callLogHandler(t, GetOpsSeries, 1, common.RoleAdminUser, fmt.Sprintf("from=%d&to=%d&bucket=bad", start, end))[0]
+	data := result["data"].(map[string]any)
+	require.EqualValues(t, 600, data["bucket"])
+	require.Len(t, data["points"], 1)
 }

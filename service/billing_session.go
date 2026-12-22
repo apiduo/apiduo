@@ -13,6 +13,9 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	// APIDUO:ws-supplement:BEGIN
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
+	// APIDUO:ws-supplement:END
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -29,6 +32,11 @@ import (
 // BillingSession 封装单次请求的预扣费/结算/退款生命周期。
 // 实现 relaycommon.BillingSettler 接口。
 type BillingSession struct {
+	// APIDUO:ws-supplement:BEGIN
+	socket            *wsmanager.Session
+	socketRequest     string
+	reserveUnresolved bool
+	// APIDUO:ws-supplement:END
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
 	preConsumedQuota int    // 实际预扣额度（信任用户可能为 0）
@@ -48,6 +56,11 @@ type BillingSession struct {
 func (s *BillingSession) Settle(actualQuota int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// APIDUO:ws-supplement:BEGIN
+	if s.reserveUnresolved {
+		return model.ErrQuotaCommitUnknown
+	}
+	// APIDUO:ws-supplement:END
 	if s.settled {
 		return nil
 	}
@@ -70,6 +83,12 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 1) 调整资金来源（仅在尚未提交时执行，防止重复调用）
 	if !s.fundingSettled {
 		if err := s.funding.Settle(delta); err != nil {
+			// APIDUO:settlement-proof:BEGIN
+			s.failedSettlement(actualQuota, false, err)
+			if s.reserveUnresolved {
+				return errors.Join(ErrSettlementPending, err)
+			}
+			// APIDUO:settlement-proof:END
 			return err
 		}
 		s.fundingSettled = true
@@ -77,12 +96,16 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 2) 调整令牌额度
 	var tokenErr error
 	if !s.relayInfo.IsPlayground {
-		if delta > 0 {
-			tokenErr = model.DecreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta)
-		} else {
-			tokenErr = model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, -delta)
-		}
+		// APIDUO:billing-close:BEGIN
+		tokenErr = model.SettleTokenDelta(s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.TokenKey, -delta)
+		// APIDUO:billing-close:END
 		if tokenErr != nil {
+			// APIDUO:settlement-proof:BEGIN
+			s.failedSettlement(actualQuota, true, tokenErr)
+			if s.reserveUnresolved {
+				tokenErr = errors.Join(ErrSettlementPending, tokenErr)
+			}
+			// APIDUO:settlement-proof:END
 			// 资金来源已提交，令牌调整失败只能记录日志；标记 settled 防止 Refund 误退资金
 			common.SysLog(common.LogText("error adjusting token quota after funding settled (userId=%d, tokenId=%d, delta=%d): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
@@ -107,10 +130,37 @@ func (s *BillingSession) SettlementCommitted() bool {
 
 // Refund 退还所有预扣费，幂等安全，异步执行。
 func (s *BillingSession) Refund(c *gin.Context) {
+	// APIDUO:refund-handoff:BEGIN
+	session := socketBilling(c)
+	if err := s.refund(c, session != nil, nil); err == nil && session != nil {
+		session.Refunded(c.GetString(common.RequestIdKey))
+	}
+}
+
+func (s *BillingSession) SubmissionReservation() (int, int) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.preConsumedQuota, s.tokenConsumed
+}
+
+func (s *BillingSession) RefundAndWait(c *gin.Context, decision *model.SubmissionDecision) error {
+	return s.refund(c, true, decision)
+}
+
+func (s *BillingSession) refund(c *gin.Context, wait bool, decision *model.SubmissionDecision) error {
+	// APIDUO:refund-handoff:END
+	s.mu.Lock()
+	// APIDUO:settlement-proof:BEGIN
+	if s.reserveUnresolved {
+		s.mu.Unlock()
+		return model.ErrQuotaCommitUnknown
+	}
+	// APIDUO:settlement-proof:END
 	if s.settled || s.refunded || !s.needsRefundLocked() {
 		s.mu.Unlock()
-		return
+		// APIDUO:refund-handoff:BEGIN
+		return nil
+		// APIDUO:refund-handoff:END
 	}
 	s.refunded = true
 	s.mu.Unlock()
@@ -122,34 +172,103 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	))
 
 	// 复制需要的值到闭包中
+	// APIDUO:billing-close:BEGIN
+	userID := s.relayInfo.UserId
+	// APIDUO:billing-close:END
 	tokenId := s.relayInfo.TokenId
 	tokenKey := s.relayInfo.TokenKey
 	isPlayground := s.relayInfo.IsPlayground
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
-	subscriptionId := s.relayInfo.SubscriptionId
+	// APIDUO:subscription-refund:BEGIN
+	refundInfo := s.billingEvidence("refund", 0, -s.preConsumedQuota)
+	socket, requestID := s.socket, s.socketRequest
+	if socket != nil {
+		socket.Attempt(requestID, "refund", -s.preConsumedQuota)
+	}
+	// APIDUO:subscription-refund:END
 	funding := s.funding
 
-	gopool.Go(func() {
+	// APIDUO:refund-handoff:BEGIN
+	run := func() error {
+		var failure error
+		// APIDUO:refund-handoff:END
 		// 1) 退还资金来源
-		if err := funding.Refund(); err != nil {
+		// APIDUO:subscription-refund:BEGIN
+		var fundingErr error
+		if sub, ok := funding.(*SubscriptionFunding); ok {
+			fundingErr = sub.refundReserved(extraReserved)
+		} else {
+			fundingErr = funding.Refund()
+		}
+		if err := fundingErr; err != nil {
+			// APIDUO:subscription-refund:END
+			// APIDUO:refund-handoff:BEGIN
+			failure = errors.Join(failure, err)
+			// APIDUO:refund-handoff:END
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
 		}
 		// APIDUO:coding-plan-admission:BEGIN
-		sub, _ := funding.(*SubscriptionFunding)
-		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 && (sub == nil || !sub.coding) {
-			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
-				common.SysLog(common.LogText("error refunding subscription extra reserved quota: %s", err.Error()))
+		// 普通订阅补扣与初始预扣在同一事务退回。
+		// APIDUO:refund-handoff:BEGIN
+		refundInfo.LogState = "not_required"
+		// APIDUO:refund-handoff:END
+		// APIDUO:coding-plan-admission:END
+		// APIDUO:refund-handoff:BEGIN
+		if decision != nil {
+			if failure == nil {
+				failure = decision.ConfirmFunding()
+			} else {
+				decision.Checkpoint("funding_unconfirmed")
 			}
 		}
-		// APIDUO:coding-plan-admission:END
+		var tokenErr error
+		// APIDUO:refund-handoff:END
 		// 2) 退还令牌额度
 		if tokenConsumed > 0 && !isPlayground {
-			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
+			// APIDUO:billing-close:BEGIN
+			if err := model.SettleTokenDelta(userID, tokenId, tokenKey, tokenConsumed); err != nil {
+				// APIDUO:billing-close:END
+				// APIDUO:refund-handoff:BEGIN
+				tokenErr = err
+				failure = errors.Join(failure, err)
+				// APIDUO:refund-handoff:END
 				common.SysLog(common.LogText("error refunding token quota: %s", err.Error()))
 			}
 		}
-	})
+		// APIDUO:refund-handoff:BEGIN
+		if decision != nil {
+			if tokenErr == nil {
+				failure = errors.Join(failure, decision.ConfirmToken())
+			} else {
+				decision.Checkpoint("token_unconfirmed")
+			}
+		}
+		if decision == nil && (socket != nil || failure != nil) {
+			info := &relaycommon.RelayInfo{UserId: userID, TokenId: tokenId, IsPlayground: isPlayground, BillingSource: funding.Source()}
+			out, confirmErr := confirmCharge(info, fundingErr == nil, tokenErr == nil, failure)
+			failure = confirmErr
+			if failure != nil {
+				if fundingErr != nil && tokenErr != nil {
+					out.Token = "unknown"
+				}
+				if socket != nil {
+					socket.RecordOutcome(requestID, out, failure)
+					socket.ReportRequest(requestID, model.RecordWebSocketGap)
+				} else {
+					refundInfo.SetOutcome(out)
+					model.RecordBillingGap(refundInfo)
+				}
+			}
+		}
+		return failure
+	}
+	if wait {
+		return run()
+	}
+	gopool.Go(func() { _ = run() })
+	return nil
+	// APIDUO:refund-handoff:END
 }
 
 // NeedsRefund 返回是否存在需要退还的预扣状态。
@@ -160,6 +279,11 @@ func (s *BillingSession) NeedsRefund() bool {
 }
 
 func (s *BillingSession) needsRefundLocked() bool {
+	// APIDUO:ws-supplement:BEGIN
+	if s.reserveUnresolved {
+		return false
+	}
+	// APIDUO:ws-supplement:END
 	if s.settled || s.refunded || s.fundingSettled {
 		// fundingSettled 时资金来源已提交结算，不能再退预扣费
 		return false
@@ -198,6 +322,11 @@ func (s *BillingSession) ReserveBeforeSubmit(targetQuota int) error {
 func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// APIDUO:ws-supplement:BEGIN
+	if s.reserveUnresolved {
+		return model.ErrQuotaCommitUnknown
+	}
+	// APIDUO:ws-supplement:END
 
 	if s.relayInfo != nil {
 		_, imageRequest := s.relayInfo.Request.(*dto.ImageRequest)
@@ -212,14 +341,59 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 		return nil
 	}
 
+	// APIDUO:ws-supplement:BEGIN
+	record := func(funding, token, compensation string, uncertain bool) {
+		s.reserveUnresolved = uncertain
+		if s.socket == nil {
+			if uncertain {
+				evidence := s.billingEvidence("supplement", targetQuota, delta)
+				evidence.SetSupplement(delta, s.preConsumedQuota, s.tokenConsumed, funding, token, compensation, true)
+				model.RecordBillingGap(evidence)
+			}
+			return
+		}
+		s.socket.Reserved(s.socketRequest, s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.SubscriptionId, s.preConsumedQuota, s.funding.Source())
+		s.socket.Supplement(s.socketRequest, delta, s.preConsumedQuota, s.tokenConsumed, funding, token, compensation, uncertain)
+	}
+	record("pending", "not_attempted", "none", false)
 	if err := s.reserveFunding(delta, requireAvailableQuota); err != nil {
+		if model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest) {
+			record("not_attempted", "not_attempted", "none", false)
+			return err
+		}
+		if errors.Is(err, model.ErrQuotaCommitUnknown) {
+			record("unknown", "not_attempted", "none", true)
+			return model.ErrQuotaCommitUnknown
+		} else {
+			record("rejected", "not_attempted", "none", false)
+		}
 		return err
 	}
+	record("confirmed", "pending", "none", false)
 	if err := s.reserveToken(delta); err != nil {
-		s.rollbackFundingReserve(delta)
+		token := "rejected"
+		if model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest) {
+			token = "not_attempted"
+		} else if errors.Is(err, model.ErrQuotaCommitUnknown) {
+			token = "unknown"
+		}
+		record("confirmed", token, "pending", false)
+		if rollbackErr := s.rollbackFundingReserve(delta); rollbackErr != nil {
+			status := "failed"
+			if errors.Is(rollbackErr, model.ErrQuotaCommitUnknown) {
+				status = "unknown"
+			}
+			record("confirmed", token, status, true)
+			return errors.Join(model.ErrQuotaCommitUnknown, rollbackErr)
+		}
+		record("confirmed", token, "confirmed", token == "unknown")
+		if s.reserveUnresolved {
+			return model.ErrQuotaCommitUnknown
+		}
 		return err
 	}
-
+	record("confirmed", "confirmed", "none", false)
+	// APIDUO:ws-supplement:END
 	s.preConsumedQuota += delta
 	s.tokenConsumed += delta
 	s.extraReserved += delta
@@ -248,24 +422,128 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		logger.LogInfo(c, common.LogText("user %d needs pre-consume %s (funding=%s)", s.relayInfo.UserId, logger.FormatQuota(effectiveQuota), s.funding.Source()))
 	}
 
+	// APIDUO:ws-reserve:BEGIN
+	ws := socketBilling(c)
+	if c != nil {
+		s.socketRequest = c.GetString(common.RequestIdKey)
+	}
+	if s.socketRequest == "" {
+		s.socketRequest = s.relayInfo.RequestId
+	}
+	if ws != nil {
+		s.socket = ws
+	}
+	id := ""
+	tracked := ws != nil && effectiveQuota > 0
+	tokenState := "not_attempted"
+	if tracked {
+		id = c.GetString(common.RequestIdKey)
+		ws.Reserved(id, s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.SubscriptionId, 0, s.funding.Source())
+		ws.ReservationStep(id, "not_attempted", "pending", effectiveQuota, false)
+	}
+	// APIDUO:ws-reserve:END
 	// ---- 1) 预扣令牌额度 ----
 	if effectiveQuota > 0 {
 		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
+			// APIDUO:ws-reserve:BEGIN
+			if model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest) {
+				if tracked {
+					ws.ReservationRejected(id)
+				}
+				return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+			}
+			if errors.Is(err, model.ErrQuotaCommitUnknown) {
+				s.reserveUnresolved = true
+				s.relayInfo.Billing = s
+			}
+			if !tracked && errors.Is(err, model.ErrQuotaCommitUnknown) {
+				evidence := s.billingEvidence("reservation", effectiveQuota, effectiveQuota)
+				evidence.Funding, evidence.Token = "not_attempted", "unknown"
+				evidence.TokenAttempt = effectiveQuota
+				model.RecordBillingGap(evidence)
+			}
+			if tracked {
+				if errors.Is(err, model.ErrQuotaCommitUnknown) {
+					ws.ReservationStep(id, "not_attempted", "unknown", effectiveQuota, true)
+					ws.ReportRequest(id, model.RecordWebSocketGap)
+				} else {
+					ws.ReservationRejected(id)
+				}
+			}
+			// APIDUO:ws-reserve:END
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
 		s.tokenConsumed = effectiveQuota
+		// APIDUO:ws-reserve:BEGIN
+		if tracked {
+			if !s.relayInfo.IsPlayground && s.relayInfo.TokenId > 0 {
+				tokenState = "reserved"
+			}
+			ws.ReservationStep(id, "pending", tokenState, effectiveQuota, false)
+		}
+		// APIDUO:ws-reserve:END
 	}
 
 	// ---- 2) 预扣资金来源 ----
 	if err := s.funding.PreConsume(effectiveQuota); err != nil {
+		// APIDUO:ws-reserve:BEGIN
+		var compensationErr error
+		// APIDUO:ws-reserve:END
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
-			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
+			// APIDUO:ws-reserve:BEGIN
+			rollbackErr := model.SettleTokenDelta(s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed)
+			if (tracked || errors.Is(err, model.ErrQuotaCommitUnknown)) && rollbackErr == nil && s.relayInfo.TokenId > 0 {
+				rollbackErr = model.FlushSubmissionToken(s.relayInfo.TokenId)
+				tokenState = "compensated"
+			}
+			if rollbackErr != nil {
+				compensationErr = rollbackErr
+				tokenState = "compensation_unknown"
+				// APIDUO:ws-reserve:END
 				common.SysLog(common.LogText("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
 			}
 			s.tokenConsumed = 0
 		}
+		// APIDUO:ws-reserve:BEGIN
+		prior := model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest)
+		if prior && compensationErr == nil {
+			if tracked {
+				ws.ReservationRejected(id)
+			}
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		if compensationErr != nil || errors.Is(err, model.ErrQuotaCommitUnknown) {
+			s.reserveUnresolved = true
+			s.relayInfo.Billing = s
+		}
+		if !tracked && s.reserveUnresolved {
+			evidence := s.billingEvidence("reservation", effectiveQuota, effectiveQuota)
+			evidence.Funding, evidence.Token = "rejected", tokenState
+			if prior {
+				evidence.Funding = "not_attempted"
+			} else if errors.Is(err, model.ErrQuotaCommitUnknown) {
+				evidence.Funding = "unknown"
+			}
+			model.RecordBillingGap(evidence)
+			return types.NewError(model.ErrQuotaCommitUnknown, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		if tracked {
+			if compensationErr != nil || errors.Is(err, model.ErrQuotaCommitUnknown) {
+				funding := "rejected"
+				if prior {
+					funding = "not_attempted"
+				} else if errors.Is(err, model.ErrQuotaCommitUnknown) {
+					funding = "unknown"
+				}
+				ws.ReservationStep(id, funding, tokenState, effectiveQuota, true)
+				ws.ReportRequest(id, model.RecordWebSocketGap)
+				return types.NewError(errors.Join(model.ErrQuotaCommitUnknown, err, compensationErr), types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+			}
+			ws.ReservationRejected(id)
+		}
+		// APIDUO:ws-reserve:END
 		// TODO: model 层应定义哨兵错误（如 ErrNoActiveSubscription），用 errors.Is 替代字符串匹配
 		/* APIDUO:coding-plan-admission:BEGIN */
 		if errors.Is(err, ErrInsufficientWalletQuota) {
@@ -300,6 +578,11 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	}
 	/* APIDUO:coding-plan-seat-context:END */
 	s.preConsumedQuota = effectiveQuota
+	// APIDUO:ws-reserve:BEGIN
+	if tracked {
+		ws.ReservationStep(id, "pending", tokenState, effectiveQuota, false)
+	}
+	// APIDUO:ws-reserve:END
 
 	// ---- 同步 RelayInfo 兼容字段 ----
 	s.syncRelayInfo()
@@ -353,6 +636,9 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 		}
 
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta)); err != nil {
+			if errors.Is(err, model.ErrQuotaCommitUnknown) {
+				return err
+			}
 			return types.NewErrorWithStatusCode(
 				errors.New(i18n.Translate(s.lang, i18n.MsgQuotaSubscriptionInsufficient, map[string]any{"Error": err.Error()})),
 				types.ErrorCodeInsufficientUserQuota,
@@ -368,11 +654,18 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 	}
 }
 
-func (s *BillingSession) rollbackFundingReserve(delta int) {
+// APIDUO:ws-supplement:BEGIN
+func (s *BillingSession) rollbackFundingReserve(delta int) error {
+	// APIDUO:ws-supplement:END
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
-		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
+		// APIDUO:ws-supplement:BEGIN
+		if err := model.SettleWalletDelta(funding.userId, delta); err != nil {
+			// APIDUO:ws-supplement:END
 			common.SysLog(common.LogText("error rolling back wallet funding reserve: %s", err.Error()))
+			// APIDUO:ws-supplement:BEGIN
+			return err
+			// APIDUO:ws-supplement:END
 		} else {
 			funding.consumed -= delta
 		}
@@ -381,15 +674,26 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 		if funding.coding {
 			if err := model.AdjustCodingPlanWindowUsage(funding.requestId, -int64(delta)); err != nil {
 				common.SysLog(common.LogText("error rolling back coding plan window usage: %s", err.Error()))
+				// APIDUO:ws-supplement:BEGIN
+				return err
+				// APIDUO:ws-supplement:END
 			}
-			return
+			// APIDUO:ws-supplement:BEGIN
+			return nil
+			// APIDUO:ws-supplement:END
 		}
 
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
+			// APIDUO:ws-supplement:BEGIN
+			return err
+			// APIDUO:ws-supplement:END
 		}
 		/* APIDUO:coding-plan-admission:END */
 	}
+	// APIDUO:ws-supplement:BEGIN
+	return nil
+	// APIDUO:ws-supplement:END
 }
 
 func (s *BillingSession) reserveToken(delta int) error {
@@ -474,6 +778,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	tryWallet := func() (*BillingSession, *types.NewAPIError) {
 		userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 		if err != nil {
+			// APIDUO:billing-recovery:BEGIN
+			model.RecordPriorQuotaGap(err, relayInfo.UserId, relayInfo.RequestId)
+			// APIDUO:billing-recovery:END
 			return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 		}
 		if userQuota <= 0 {
@@ -596,4 +903,5 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return session, nil
 	}
 }
+
 /* APIDUO:legacy-unmarked:END */

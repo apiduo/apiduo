@@ -270,6 +270,9 @@ describe('API key expiry across editing sessions', () => {
       installApiFixtures([])
       const first: ApiKey = {
         id: 1,
+        // APIDUO:token-version:BEGIN
+        edit_version: 'first-version',
+        // APIDUO:token-version:END
         name: 'expiring',
         key: '',
         status: 1,
@@ -291,7 +294,15 @@ describe('API key expiry across editing sessions', () => {
         allow_ips: '',
         allow_user_quota_query: true,
       }
-      const second = { ...first, id: 2, name: 'non-expiring', expired_time: -1 }
+      // APIDUO:token-version:BEGIN
+      const second = {
+        ...first,
+        id: 2,
+        name: 'non-expiring',
+        expired_time: -1,
+        edit_version: 'second-version',
+      }
+      // APIDUO:token-version:END
       let resolveDetail!: (value: { data: unknown }) => void
       const detail = new Promise<{ data: unknown }>((resolve) => {
         resolveDetail = resolve
@@ -332,12 +343,20 @@ describe('API key expiry across editing sessions', () => {
       await waitFor(() => expect(screen.getByLabelText('Time')).toBeEnabled())
 
       if (finish === 'save') {
+        // APIDUO:token-version:BEGIN
+        expect(screen.getByLabelText('Time')).toBeEnabled()
+        fireEvent.click(screen.getByRole('button', { name: 'Never' }))
+        expect(screen.getByLabelText('Time')).toBeDisabled()
+        // APIDUO:token-version:END
         fireEvent.click(findButton('Save changes', true))
         await waitFor(() => expect(put).toHaveBeenCalled())
-        expect(put.mock.calls[0][1]).toMatchObject({
+        // APIDUO:token-version:BEGIN
+        expect(put.mock.calls[0][1]).toEqual({
           id: 1,
-          expired_time: 2000000000,
+          expected_version: 'first-version',
+          expired_time: -1,
         })
+        // APIDUO:token-version:END
       } else {
         fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
       }
@@ -359,11 +378,16 @@ describe('API key expiry across editing sessions', () => {
         screen.getByRole('button', { name: 'Never expires' })
       ).toBeVisible()
       expect(screen.getByLabelText('Time')).toBeDisabled()
+      // APIDUO:token-version:BEGIN
+      changeInput(getControlByLabel('Name'), 'renamed')
+      // APIDUO:token-version:END
       fireEvent.click(findButton('Save changes', true))
       await waitFor(() =>
         expect(put).toHaveBeenLastCalledWith(
           '/api/token/',
-          expect.objectContaining({ id: 2, expired_time: -1 })
+          // APIDUO:token-version:BEGIN
+          { id: 2, expected_version: 'second-version', name: 'renamed' }
+          // APIDUO:token-version:END
         )
       )
     }
@@ -410,3 +434,157 @@ describe('API keys mutate drawer user quota query switch', () => {
     expect(createdPayloads[0]?.allow_user_quota_query).toBe(false)
   })
 })
+
+// APIDUO:token-version:BEGIN
+test('a stale edit sends only the rename and opening version, then requires a refresh', async () => {
+  installApiFixtures([])
+  const row: ApiKey = {
+    id: 41,
+    edit_version: 'opening',
+    name: 'before',
+    key: '',
+    status: 1,
+    remain_quota: 100,
+    used_quota: 0,
+    unlimited_quota: false,
+    expired_time: -1,
+    created_time: 1,
+    accessed_time: 0,
+    group: 'default',
+    auto_groups: null,
+    cross_group_retry: false,
+    model_limits_enabled: false,
+    model_limits: '',
+    model_mapping: '',
+    model_mapping_passthrough: false,
+    allow_ips: '',
+    allow_user_quota_query: true,
+  }
+  const fixture = apiClient.get
+  apiClient.get = async (url) =>
+    url === '/api/token/41'
+      ? { data: { success: true, data: row } }
+      : fixture(url)
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: false, message: 'Conflict' } })
+  const { toast } = await import('sonner')
+  const notice = vi.spyOn(toast, 'error')
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  renderedDrawer = { queryClient }
+  const close = vi.fn()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nextProvider i18n={i18n}>
+        <ApiKeysProvider>
+          <ApiKeysMutateDrawer open currentRow={row} onOpenChange={close} />
+        </ApiKeysProvider>
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  await waitFor(() => expect(findButton('Save changes', true)).toBeEnabled())
+  changeInput(getControlByLabel('Name'), 'after')
+  act(() =>
+    queryClient.setQueryData(['api-key', 41], {
+      success: true,
+      data: { ...row, remain_quota: 80, edit_version: 'new' },
+    })
+  )
+  fireEvent.click(findButton('Save changes', true))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/token/', {
+      id: 41,
+      expected_version: 'opening',
+      name: 'after',
+    })
+  )
+  expect(notice).toHaveBeenCalledWith(
+    'This API key has changed. Refresh the list and try again.'
+  )
+  expect(close).toHaveBeenCalledWith(false)
+  notice.mockRestore()
+})
+// APIDUO:token-version:END
+
+// APIDUO:token-permissions:BEGIN
+test.each([
+  { remaining: 1, enabled: true, models: 'A' },
+  { remaining: 0, enabled: false, models: '' },
+])(
+  'saves both model fields and restores filtered Auto groups ($remaining models)',
+  async ({ remaining, enabled, models }) => {
+    installApiFixtures([])
+    const row: ApiKey = {
+      id: 47,
+      edit_version: 'permissions',
+      name: 'edited',
+      key: '',
+      status: 1,
+      remain_quota: 100,
+      used_quota: 0,
+      unlimited_quota: true,
+      expired_time: -1,
+      created_time: 1,
+      accessed_time: 0,
+      group: 'auto',
+      auto_groups: ['revoked'],
+      cross_group_retry: true,
+      model_limits_enabled: false,
+      model_limits: 'A,B',
+      model_mapping: '',
+      model_mapping_passthrough: false,
+      allow_ips: '',
+      allow_user_quota_query: true,
+    }
+    const fixture = apiClient.get
+    apiClient.get = async (url) => {
+      if (url === '/api/token/47') return { data: { success: true, data: row } }
+      if (url === '/api/user/models') {
+        return { data: { success: true, data: ['A', 'B'] } }
+      }
+      return fixture(url)
+    }
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    renderedDrawer = { queryClient }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <ApiKeysProvider>
+            <ApiKeysMutateDrawer open currentRow={row} onOpenChange={vi.fn()} />
+          </ApiKeysProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    await waitFor(() =>
+      expect(findButton('Restore global Auto', true)).toBeEnabled()
+    )
+    fireEvent.click(findButton('Restore global Auto', true))
+    fireEvent.click(findButton('Advanced Settings', true))
+    const remove = () =>
+      document.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="combobox-chip-remove"]'
+      )
+    await waitFor(() => expect(remove()).toHaveLength(2))
+    fireEvent.click(remove()[1])
+    if (!remaining) fireEvent.click(remove()[0])
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/token/', {
+        id: 47,
+        expected_version: 'permissions',
+        model_limits: models,
+        model_limits_enabled: enabled,
+        auto_groups: [],
+      })
+    )
+    put.mockRestore()
+  }
+)
+// APIDUO:token-permissions:END

@@ -2,11 +2,19 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
 // 一份账单的完整内容，与数据来源无关。
@@ -46,8 +54,17 @@ func ParseBillingProjection(value string) (BillingProjection, bool) {
 	return BillingProjectionCustomer, false
 }
 
+// HTTP 读取快照、复用归档和签名都在同一次读锁内，避免保留期任务在中间删除账单。
+func HoldBillingSnapshot() func() {
+	billingActivity.RLock()
+	return billingActivity.RUnlock
+}
+
 // LoadIssuedBillingReport 读一份已出账账单。
 func LoadIssuedBillingReport(ctx context.Context, statement *model.BillingStatement, projection BillingProjection) (*BillingReport, error) {
+	if !statement.IsIssued() {
+		return nil, fmt.Errorf("billing statement is not issued")
+	}
 	summary, err := model.SummarizeBillingStatementLines(statement.Id)
 	if err != nil {
 		return nil, err
@@ -78,6 +95,11 @@ func NewDraftBillingStatement(period string, userId int, username string, snapsh
 	start, end, err := BillingPeriodBounds(period)
 	if err != nil {
 		return nil, err
+	}
+	if retired, err := model.BillingStatementRetired(context.Background(), period, userId); err != nil {
+		return nil, err
+	} else if retired {
+		return nil, model.ErrBillingStatementRetired
 	}
 	return &model.BillingStatement{
 		Period:       period,
@@ -393,18 +415,208 @@ func billingDetailSheet(report *BillingReport, written *int64) XLSXSheet {
 	}
 }
 
+// 同一投影的 HTTP 请求与自动任务共享生成锁，分片数量固定。
+var billingExportLocks [256]sync.Mutex
+
+func lockBillingExport(id int, projection BillingProjection) func() {
+	index := uint(id) * 2
+	if projection == BillingProjectionAdmin {
+		index++
+	}
+	lock := &billingExportLocks[index%uint(len(billingExportLocks))]
+	lock.Lock()
+	return lock.Unlock
+}
+
+func ReusableBillingExport(head *model.BillingStatement, projection BillingProjection) (*model.BillingStatementExport, error) {
+	defer lockBillingExport(head.Id, projection)()
+	row, ok, err := checkBillingExport(head, projection)
+	if !ok {
+		return nil, err
+	}
+	return row, nil
+}
+
+func uncertainExportKey(head *model.BillingStatement, projection BillingProjection) string {
+	return fmt.Sprintf("billing/%s/pending-%d-%s", head.Period, head.Id, projection)
+}
+
+// 仅在提交回执丢失时留下版本号。下一次复用或生成前在账单行锁后复查，失败保留原件。
+func reconcileBillingExport(head *model.BillingStatement, projection BillingProjection) error {
+	path, err := ExportFilePath(uncertainExportKey(head, projection))
+	if err != nil {
+		return err
+	}
+	version, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := hex.DecodeString(string(version)); err != nil || len(version) != 32 {
+		return errors.New("invalid billing export recovery version")
+	}
+	key := versionedBillingKey(head, projection, string(version))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	registered, err := model.ConfirmBillingExportObject(ctx, head.Id, string(projection), key)
+	if err != nil {
+		return err
+	}
+	if !registered {
+		object, err := ExportFilePath(key)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(object); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return os.Remove(path)
+}
+
+func versionedBillingKey(head *model.BillingStatement, projection BillingProjection, version string) string {
+	key := BillingExportKey(head.Period, head.Id, head.UserId, projection)
+	return strings.Replace(key, "/BILL-", "/"+version+"-BILL-", 1)
+}
+
+func checkBillingExport(head *model.BillingStatement, projection BillingProjection) (*model.BillingStatementExport, bool, error) {
+	if err := reconcileBillingExport(head, projection); err != nil {
+		return nil, false, err
+	}
+	row, err := model.GetBillingStatementExport(head.Id, string(projection))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	current, err := model.GetBillingStatement(head.Period, head.UserId)
+	if err != nil {
+		return nil, false, err
+	}
+	if !current.IsIssued() || current.Id != head.Id || current.IssuedAt != head.IssuedAt || current.Requests != head.Requests || current.Refunds != head.Refunds || current.Errors != head.Errors || current.TotalQuota != head.TotalQuota || current.TotalAmount != head.TotalAmount {
+		return nil, false, fmt.Errorf("billing statement changed during export")
+	}
+	if !head.IsIssued() || row.Rows <= 0 || row.Rows != int64(head.Requests)-int64(head.Errors)+int64(head.Refunds) || row.Bytes <= 0 {
+		return row, false, nil
+	}
+	path, info, err := ExportFileStat(row.ObjectKey)
+	if errors.Is(err, ErrExportFileMissing) {
+		return row, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != row.Bytes {
+		return row, false, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer file.Close()
+	digest := sha256.New()
+	n, err := io.Copy(digest, file)
+	if err != nil {
+		return nil, false, err
+	}
+	return row, n == row.Bytes && fmt.Sprintf("%x", digest.Sum(nil)) == row.Sha256, nil
+}
+
+func removeBillingObject(key string) {
+	path, err := ExportFilePath(key)
+	if err == nil {
+		err = os.Remove(path)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		common.SysError(common.LogText("billing orphan cleanup failed: key=%s error=%s", key, err.Error()))
+	}
+}
+
 // GenerateBillingExport 把账单写进 data/exports 并返回登记信息。
 //
 // 已出账的账期由出账任务调用一次，之后下载只是取静态文件；当月由导出请求调用，
 // 每次都重新生成 —— 当月的数字本来每分钟都在变，缓存一份旧账反而容易被当成凭证。
 func GenerateBillingExport(ctx context.Context, report *BillingReport) (*model.BillingStatementExport, error) {
+	defer HoldBillingSnapshot()()
 	statement := report.Statement
+	if report.IsDraft {
+		if retired, err := model.BillingStatementRetired(ctx, statement.Period, statement.UserId); err != nil {
+			return nil, err
+		} else if retired {
+			return nil, model.ErrBillingStatementRetired
+		}
+	}
+	if !statement.IsIssued() && !(report.IsDraft && statement.Id == 0 && statement.Status == model.BillingStatusDraft) {
+		return nil, fmt.Errorf("cannot export an unpublished billing statement")
+	}
 	key := BillingExportKey(statement.Period, statement.Id, statement.UserId, report.Projection)
 	var rows int64
+	output := *report
+	var consumes, refunds, failures, quota int64
+	var version string
+	var previous *model.BillingStatementExport
+	if statement.IsIssued() {
+		defer lockBillingExport(statement.Id, report.Projection)()
+		var reusable bool
+		var err error
+		previous, reusable, err = checkBillingExport(statement, report.Projection)
+		if err != nil {
+			return nil, err
+		}
+		if reusable {
+			return previous, nil
+		}
+		// 每个版本独立落盘，只有登记事务提交才切换可下载的对象。
+		version = common.GetUUID()
+		key = versionedBillingKey(statement, report.Projection, version)
+	}
+	output.Lines = func(push func(*model.BillingStatementLine) error) error {
+		return report.Lines(func(line *model.BillingStatementLine) error {
+			switch line.Type {
+			case model.LogTypeConsume:
+				consumes++
+			case model.LogTypeRefund:
+				refunds++
+			case model.LogTypeError:
+				failures++
+			default:
+				return fmt.Errorf("unexpected billing line type %d", line.Type)
+			}
+			if report.IsDraft {
+				if consumes+failures+refunds > int64(statement.Requests)+int64(statement.Refunds) {
+					return common.NewMessage("Billing details changed during export. Try again.")
+				}
+				quota += line.Quota
+			}
+			return push(line)
+		})
+	}
 	size, digest, err := WriteExportFile(key, func(w io.Writer) error {
-		written, err := WriteBillingReportXLSX(w, report)
+		written, err := WriteBillingReportXLSX(w, &output)
+		if err != nil {
+			return err
+		}
+		if report.IsDraft && (consumes != int64(statement.Requests)-int64(statement.Errors) || failures != int64(statement.Errors) || refunds != int64(statement.Refunds) || quota != statement.TotalQuota) {
+			return common.NewMessage("Billing details changed during export. Try again.")
+		}
+		if statement.IsIssued() {
+			expected := int64(statement.Requests) - int64(statement.Errors) + int64(statement.Refunds)
+			if written != expected || expected <= 0 || consumes != int64(statement.Requests)-int64(statement.Errors) || refunds != int64(statement.Refunds) {
+				return fmt.Errorf("billing export wrote %d rows, expected %d", written, expected)
+			}
+			current, err := model.GetBillingStatement(statement.Period, statement.UserId)
+			if err != nil {
+				return err
+			}
+			if !current.IsIssued() || current.Id != statement.Id {
+				return fmt.Errorf("billing statement changed during export")
+			}
+		}
 		rows = written
-		return err
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -420,8 +632,20 @@ func GenerateBillingExport(ctx context.Context, report *BillingReport) (*model.B
 		CreatedAt:   time.Now().Unix(),
 	}
 	if statement.Id > 0 {
-		if err := model.UpsertBillingStatementExport(export); err != nil {
+		if err := model.RegisterIssuedBillingExport(ctx, statement, export); err != nil {
+			if errors.Is(err, model.ErrBillingExportCommitUnknown) {
+				_, _, markerErr := WriteExportFile(uncertainExportKey(statement, report.Projection), func(w io.Writer) error {
+					_, writeErr := io.WriteString(w, version)
+					return writeErr
+				})
+				common.SysError(common.LogText("billing export registration uncertain: key=%s recovery_marker_error=%v", key, markerErr))
+				return nil, errors.Join(err, markerErr)
+			}
+			removeBillingObject(key)
 			return nil, err
+		}
+		if previous != nil && previous.ObjectKey != key {
+			removeBillingObject(previous.ObjectKey)
 		}
 	}
 	return export, nil

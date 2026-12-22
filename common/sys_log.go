@@ -5,6 +5,9 @@ import (
 	"io"
 	"net"
 	"os"
+	// APIDUO:single-line-log:BEGIN
+	"strings"
+	// APIDUO:single-line-log:END
 	"sync"
 	"time"
 
@@ -38,7 +41,18 @@ func (w currentLogWriter) Write(p []byte) (int, error) {
 	return gin.DefaultWriter.Write(p)
 }
 
+// APIDUO:single-line-log:BEGIN
+
+// SingleLineLog prevents log fields from creating additional system records.
+func SingleLineLog(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r", "\\r"), "\n", "\\n")
+}
+
+// APIDUO:single-line-log:END
 func SysLog(s string) {
+	// APIDUO:single-line-log:BEGIN
+	s = SingleLineLog(s)
+	// APIDUO:single-line-log:END
 	t := time.Now()
 	LogWriterMu.RLock()
 	_, _ = fmt.Fprintf(gin.DefaultWriter, "[SYS] %v | %s \n", t.Format("2006/01/02 - 15:04:05"), s)
@@ -46,6 +60,9 @@ func SysLog(s string) {
 }
 
 func SysError(s string) {
+	// APIDUO:single-line-log:BEGIN
+	s = SingleLineLog(s)
+	// APIDUO:single-line-log:END
 	t := time.Now()
 	LogWriterMu.RLock()
 	_, _ = fmt.Fprintf(gin.DefaultErrorWriter, "[SYS] %v | %s \n", t.Format("2006/01/02 - 15:04:05"), s)
@@ -55,7 +72,9 @@ func SysError(s string) {
 func FatalLog(v ...any) {
 	t := time.Now()
 	LogWriterMu.RLock()
-	_, _ = fmt.Fprintf(gin.DefaultErrorWriter, "[FATAL] %v | %v \n", t.Format("2006/01/02 - 15:04:05"), v)
+	// APIDUO:single-line-log:BEGIN
+	_, _ = fmt.Fprintf(gin.DefaultErrorWriter, "[FATAL] %v | %s \n", t.Format("2006/01/02 - 15:04:05"), SingleLineLog(fmt.Sprintf("%v", v)))
+	// APIDUO:single-line-log:END
 	LogWriterMu.RUnlock()
 	os.Exit(1)
 }
@@ -79,7 +98,9 @@ func LogStartupSuccess(startTime time.Time, host, port string) {
 	}
 
 	fmt.Fprintf(gin.DefaultWriter, "\n")
-	fmt.Fprintf(gin.DefaultWriter, "  \033[32m%s %s\033[0m  %s\n", SystemName, Version, LogText("ready in %d ms", durationMs))
+	// APIDUO:single-line-log:BEGIN
+	fmt.Fprintf(gin.DefaultWriter, "  \033[32m%s %s\033[0m  %s\n", SingleLineLog(SystemName), Version, LogText("ready in %d ms", durationMs))
+	// APIDUO:single-line-log:END
 	fmt.Fprintf(gin.DefaultWriter, "\n")
 
 	if ip := net.ParseIP(host); host != "" && !ip.IsUnspecified() {

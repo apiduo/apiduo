@@ -9,6 +9,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	// APIDUO:ws-lifecycle:BEGIN
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
+	// APIDUO:ws-lifecycle:END
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -115,15 +118,48 @@ func ensureLogRequestId(log *Log) {
 }
 
 func createLog(log *Log) error {
+	// APIDUO:log-producer-admission:BEGIN
+	return writeLogWithAdmission(log, nil)
+}
+
+func writeLogWithAdmission(log *Log, admitted *logProducer) error {
+	if admitted != nil {
+		defer admitted.finish()
+		if log.RequestId == "" {
+			log.RequestId = admitted.row.RequestId
+		}
+	}
+	// APIDUO:log-producer-admission:END
 	ensureLogRequestId(log)
 	// APIDUO:log-final:BEGIN
 	normalizeLogTextFields(log)
 	// APIDUO:log-final:END
 	// APIDUO:log-writer:BEGIN
+	if admitted == nil && common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		_, release, p := beginLogEvent(Log{Type: log.Type, UserId: log.UserId, CreatedAt: log.CreatedAt, Quota: log.Quota, RequestId: log.RequestId})
+		defer release()
+		admitted = p
+	}
+	if admitted != nil && admitted.expired.Load() {
+		common.SysError(common.LogText("Log writer closed before handoff (request_id=%q)", log.RequestId))
+		return common.NewMessage("Operation failed")
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) && !log.fitsClickHouse() {
+		if err := quarantineOverflow(log, nil); err != nil {
+			recordLogGap(log, "Int32 overflow quarantine failed")
+			return err
+		}
+		return nil
+	}
 	if handled, err := enqueueLog(log); handled {
 		return err
 	}
 	// APIDUO:log-writer:END
+	// APIDUO:log-fallback:BEGIN
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return writeClickHouseLog(log)
+	}
+	// APIDUO:log-fallback:END
 	return LOG_DB.Create(log).Error
 }
 
@@ -136,6 +172,14 @@ func createLog(log *Log) error {
 //   - request_id 为空，而线上 logs 是 ReplacingMergeTree(ORDER BY created_at, request_id)，
 //     同一秒内的观察会被后台合并折叠成一行，样本静默丢失。
 func EnqueueLog(log *Log) error {
+	// APIDUO:billing-barrier:BEGIN
+	if log.Type == LogTypeConsume || log.Type == LogTypeRefund {
+		at, release, admitted := beginLogEvent(Log{Type: log.Type, UserId: log.UserId, CreatedAt: log.CreatedAt, Quota: log.Quota, RequestId: log.RequestId})
+		defer release()
+		log.CreatedAt = at
+		return writeLogWithAdmission(log, admitted)
+	}
+	// APIDUO:billing-barrier:END
 	return createLog(log)
 }
 
@@ -169,6 +213,16 @@ func FormatAdminLogs(logs []*Log) {
 	}
 }
 
+// APIDUO:log-visibility:BEGIN
+func FormatAdminLogsForViewer(logs []*Log, allowTrace bool) {
+	FormatAdminLogs(logs)
+	if !allowTrace {
+		StripLogTraceIDs(logs)
+	}
+}
+
+// APIDUO:log-visibility:END
+
 // FormatRootLogs normalizes legacy metadata into the current scoped shape
 // without removing root-only diagnostics.
 func FormatRootLogs(logs []*Log) {
@@ -177,13 +231,17 @@ func FormatRootLogs(logs []*Log) {
 	}
 }
 
-func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
+// APIDUO:log-budget:BEGIN
+func GetLogByTokenId(tokenId int, contexts ...context.Context) (logs []*Log, err error) {
+	ctx, cancel := shortLogRead(contexts, nil)
+	defer cancel()
+	// APIDUO:log-budget:END
 	order := "id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
 	// APIDUO:log-final:BEGIN
-	err = LOG_DB.Table(logQueryTableForORM()).Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	err = LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
 	// APIDUO:log-final:END
 	formatUserLogs(logs, 0)
 	return logs, err
@@ -193,17 +251,21 @@ func RecordLog(userId int, logType int, content *common.Message) {
 	if logType == LogTypeConsume && !common.LogConsumeEnabled {
 		return
 	}
+	// APIDUO:billing-barrier:BEGIN
+	at, release, admitted := beginLogEvent(Log{Type: logType, UserId: userId})
+	defer release()
+	// APIDUO:billing-barrier:END
 	username, _ := GetUsernameById(userId, false)
 	other := NewLogOther()
-	log := &Log{
-		UserId:    userId,
-		Username:  username,
-		CreatedAt: common.GetTimestamp(),
-		Type:      logType,
-		Content:   other.setContent([]*common.Message{content}),
-		Other:     other.JSONString(),
+	// APIDUO:billing-barrier:BEGIN
+	log := &Log{UserId: userId, Username: username, CreatedAt: at, Type: logType,
+		Content: other.setContent([]*common.Message{content}),
+		Other:   other.JSONString(),
 	}
-	err := createLog(log)
+	// APIDUO:billing-barrier:END
+	// APIDUO:log-producer-admission:BEGIN
+	err := writeLogWithAdmission(log, admitted)
+	// APIDUO:log-producer-admission:END
 	if err != nil {
 		common.SysLog(common.LogText("failed to record log: %s", err.Error()))
 	}
@@ -215,14 +277,16 @@ func RecordLogWithAdminInfo(userId int, logType int, content string, adminInfo *
 	if logType == LogTypeConsume && !common.LogConsumeEnabled {
 		return
 	}
+	// APIDUO:billing-barrier:BEGIN
+	at, release, admitted := beginLogEvent(Log{Type: logType, UserId: userId})
+	defer release()
+	// APIDUO:billing-barrier:END
 	username, _ := GetUsernameById(userId, false)
-	log := &Log{
-		UserId:    userId,
-		Username:  username,
-		CreatedAt: common.GetTimestamp(),
-		Type:      logType,
-		Content:   content,
+	// APIDUO:billing-barrier:BEGIN
+	log := &Log{UserId: userId, Username: username, CreatedAt: at, Type: logType,
+		Content: content,
 	}
+	// APIDUO:billing-barrier:END
 	if logType == LogTypeManage {
 		var c *gin.Context
 		if len(request) > 0 {
@@ -246,7 +310,9 @@ func RecordLogWithAdminInfo(userId int, logType int, content string, adminInfo *
 		}
 		log.Other = string(data)
 	}
-	if err := createLog(log); err != nil {
+	// APIDUO:log-producer-admission:BEGIN
+	if err := writeLogWithAdmission(log, admitted); err != nil {
+		// APIDUO:log-producer-admission:END
 		common.SysLog(common.LogText("failed to record log: %s", err.Error()))
 	}
 }
@@ -394,11 +460,10 @@ type RecordConsumeLogParams struct {
 }
 
 // APIDUO:task-log:BEGIN
-func buildConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) *Log {
+func buildConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams, createdAt int64) *Log {
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
-	createdAt := common.GetTimestamp()
 	other := params.Other
 	content := other.setContent(params.Content)
 	// APIDUO:trace:BEGIN
@@ -454,16 +519,39 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
 	options := taskLogOptionsSnapshot()
 	if !options.consume {
+		// APIDUO:ws-log-duty:BEGIN
+		if c.Request != nil {
+			if session := wsmanager.FromContext(c.Request.Context()); session != nil {
+				session.LogResult(c.GetString(common.RequestIdKey), "disabled")
+			}
+		}
+		// APIDUO:ws-log-duty:END
 		return
 	}
-	log := buildConsumeLog(c, userId, params)
+	at, release, admitted := beginLogEvent(Log{Type: LogTypeConsume, UserId: userId, Quota: params.Quota, RequestId: c.GetString(common.RequestIdKey)})
+	defer release()
+	log := buildConsumeLog(c, userId, params, at)
 	username, createdAt, other := log.Username, log.CreatedAt, params.Other
 	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
 	// APIDUO:task-log:END
-	err := createLog(log)
+	// APIDUO:log-producer-admission:BEGIN
+	err := writeLogWithAdmission(log, admitted)
+	// APIDUO:log-producer-admission:END
 	if err != nil {
 		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
 	}
+	// APIDUO:ws-lifecycle:BEGIN
+	if c.Request != nil {
+		if session := wsmanager.FromContext(c.Request.Context()); session != nil {
+			id := c.GetString(common.RequestIdKey)
+			if err == nil {
+				session.Logged(id)
+			} else {
+				session.LogResult(id, "failed")
+			}
+		}
+	}
+	// APIDUO:ws-lifecycle:END
 	// APIDUO:task-log:BEGIN
 	if options.export {
 		// APIDUO:task-log:END
@@ -512,9 +600,16 @@ type RecordTaskBillingLogParams struct {
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
-	if params.LogType == LogTypeConsume && !common.LogConsumeEnabled {
+	// APIDUO:billing-recovery:BEGIN
+	options := taskLogOptionsSnapshot()
+	if params.LogType == LogTypeConsume && !options.consume {
+		// APIDUO:billing-recovery:END
 		return
 	}
+	// APIDUO:billing-barrier:BEGIN
+	createdAt, release, admitted := beginLogEvent(Log{Type: params.LogType, UserId: params.UserId, Quota: params.Quota})
+	defer release()
+	// APIDUO:billing-barrier:END
 	username, _ := GetUsernameById(params.UserId, false)
 	tokenName := ""
 	if params.TokenId > 0 {
@@ -522,7 +617,6 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			tokenName = token.Name
 		}
 	}
-	createdAt := common.GetTimestamp()
 	other := params.Other
 	log := &Log{
 		UserId:    params.UserId,
@@ -545,11 +639,15 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	log.CodingOriginRequestId = params.CodingOriginRequestId
 	log.CodingEventKind = params.CodingEventKind
 	// APIDUO:coding-log-attribution:END
-	err := createLog(log)
+	// APIDUO:log-producer-admission:BEGIN
+	err := writeLogWithAdmission(log, admitted)
+	// APIDUO:log-producer-admission:END
 	if err != nil {
 		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))
 	}
-	if params.LogType == LogTypeConsume && common.DataExportEnabled {
+	// APIDUO:billing-recovery:BEGIN
+	if params.LogType == LogTypeConsume && options.export {
+		// APIDUO:billing-recovery:END
 		nodeName := params.NodeName
 		if nodeName == "" {
 			nodeName = common.NodeName
@@ -632,9 +730,12 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 		tx = tx.Where("logs.user_id = ?", f.UserId)
 	}
 	if f.UserKeyword != "" {
-		ids, err := FindUserIDsByKeyword(f.UserKeyword, 0)
+		ids, err := FindUserIDsByKeyword(f.UserKeyword, 201)
 		if err != nil {
 			return nil, err
+		}
+		if len(ids) > 200 {
+			return nil, common.NewMessage("More than 200 users match. Narrow your search.")
 		}
 		if len(ids) == 0 {
 			// 关键词解析成空集：没人匹配就返回空结果，不能退化成「不过滤」。
@@ -650,9 +751,19 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	return tx, nil
 }
 
-func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+// APIDUO:log-budget:BEGIN
+func GetAllLogs(filter LogFilter, startIdx int, num int, contexts ...context.Context) (logs []*Log, total int64, err error) {
+	ctx, cancel := shortLogRead(contexts, nil)
+	defer cancel()
+	// APIDUO:log-budget:END
+	// APIDUO:log-page:BEGIN
+	startIdx = max(startIdx, 0)
+	if num <= 0 || num > 100 {
+		num = 100
+	}
+	// APIDUO:log-page:END
 	// APIDUO:log-final:BEGIN
-	tx, err := filter.apply(LOG_DB.Table(logQueryTableForORM()))
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()))
 	// APIDUO:log-final:END
 	if err != nil {
 		return nil, 0, err
@@ -716,16 +827,26 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 	return logs, total, err
 }
 
-const logSearchCountLimit = 10000
-
-func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+// APIDUO:log-budget:BEGIN
+func GetUserLogs(userId int, filter LogFilter, startIdx int, num int, contexts ...context.Context) (logs []*Log, total int64, err error) {
+	ctx, cancel := shortLogRead(contexts, nil)
+	defer cancel()
+	// APIDUO:log-budget:END
+	// APIDUO:log-page:BEGIN
+	startIdx = max(startIdx, 0)
+	if num <= 0 || num > 100 {
+		num = 100
+	}
+	// APIDUO:log-page:END
 	// APIDUO:log-final:BEGIN
-	tx, err := filter.apply(LOG_DB.Table(logQueryTableForORM()).Where("logs.user_id = ?", userId))
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Where("logs.user_id = ?", userId))
 	// APIDUO:log-final:END
 	if err != nil {
 		return nil, 0, err
 	}
-	err = tx.Model(&Log{}).Limit(logSearchCountLimit).Count(&total).Error
+	// APIDUO:log-safety:BEGIN
+	err = tx.Model(&Log{}).Count(&total).Error
+	// APIDUO:log-safety:END
 	if err != nil {
 		common.SysError(common.LogText("failed to count user logs: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to query logs")
@@ -750,6 +871,8 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 // the administrator view.
 func CountLogsForExport(ctx context.Context, filter LogFilter, userId int) (int64, error) {
 	// APIDUO:log-final:BEGIN
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()))
 	// APIDUO:log-final:END
 	if err != nil {
@@ -774,16 +897,25 @@ func CountLogsForExport(ctx context.Context, filter LogFilter, userId int) (int6
 // streamed: logs and statements do not carry it, and it dominates row size.
 // APIDUO:log-export:END
 func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log) error) error {
+	// APIDUO:log-visibility:BEGIN
+	return StreamAllLogsForViewer(ctx, filter, role, false, fn)
+}
+
+func StreamAllLogsForViewer(ctx context.Context, filter LogFilter, role int, allowTrace bool, fn func(*Log) error) error {
+	// APIDUO:log-visibility:END
 	// APIDUO:log-final:BEGIN
+	ctx, cancel := streamLogRead(ctx)
+	defer cancel()
 	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()))
 	// APIDUO:log-final:END
 	if err != nil {
 		return err
 	}
-	visibility := logOtherVisibilityAdmin
-	if role >= common.RoleRootUser {
-		visibility = logOtherVisibilityRoot
+	// APIDUO:log-export-pages:BEGIN
+	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return streamAdminSQLLogs(ctx, tx, role, allowTrace, fn)
 	}
+	// APIDUO:log-export-pages:END
 	channelNames := make(map[int]string)
 	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
 		if log.ChannelId != 0 {
@@ -796,7 +928,13 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 			}
 			log.ChannelName = name
 		}
-		log.Other = formatLogOtherJSON(log.Other, visibility)
+		// APIDUO:log-visibility:BEGIN
+		if role >= common.RoleRootUser {
+			FormatRootLogs([]*Log{log})
+		} else {
+			FormatAdminLogsForViewer([]*Log{log}, allowTrace)
+		}
+		// APIDUO:log-visibility:END
 		return fn(log)
 	})
 }
@@ -805,6 +943,8 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 // user log list.
 func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
 	// APIDUO:log-final:BEGIN
+	ctx, cancel := streamLogRead(ctx)
+	defer cancel()
 	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Where("logs.user_id = ?", userId))
 	// APIDUO:log-final:END
 	if err != nil {
@@ -954,8 +1094,15 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 }
 
 func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
+	// APIDUO:log-strict:BEGIN
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
+	tx := LOG_DB.WithContext(ctx).Table(logQueryTableForORM())
+	// APIDUO:log-strict:END
 	var total int64
-	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&total).Error; err != nil {
+	// APIDUO:log-strict:BEGIN
+	if err := tx.Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&total).Error; err != nil {
+		// APIDUO:log-strict:END
 		return 0, err
 	}
 	return total, nil

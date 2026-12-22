@@ -543,7 +543,17 @@ func TestClickHouseLogMigrationState(t *testing.T) {
 	}))
 	require.NoError(t, migrateClickHouseLogDB())
 	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error { return migrateLOGDB() }))
+	t.Setenv("LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN", "false")
+	for _, bad := range []string{"7", "invalid", "-1"} {
+		t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", bad)
+		require.Error(t, migrateClickHouseLogDB())
+		unchanged, err := clickHouseLogTTLMatches(30)
+		require.NoError(t, err)
+		require.True(t, unchanged)
+	}
 	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "0")
+	require.ErrorContains(t, migrateClickHouseLogDB(), "from 30 to 0")
+	t.Setenv("LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN", "true")
 	require.NoError(t, migrateClickHouseLogDB())
 	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error { return migrateLOGDB() }))
 	original, err := readClickHouseLogTable("logs")
@@ -639,4 +649,60 @@ func TestClickHouseLogMigrationKeepsUnreconciledStaging(t *testing.T) {
 	var kept []int32
 	require.NoError(t, db.Raw("SELECT quota FROM logs FINAL ORDER BY quota").Scan(&kept).Error)
 	assert.Equal(t, pending, kept)
+}
+
+func TestClickHouseLogTTLPolicy(t *testing.T) {
+	const key = "LOG_SQL_CLICKHOUSE_TTL_DAYS"
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+	days, err := clickHouseLogTTLDays()
+	require.NoError(t, err)
+	require.Zero(t, days)
+	for _, raw := range []string{"", "-1", "typo"} {
+		t.Setenv(key, raw)
+		_, err = clickHouseLogTTLDays()
+		require.Error(t, err)
+	}
+	for _, raw := range []string{"0", "30"} {
+		t.Setenv(key, raw)
+		days, err = clickHouseLogTTLDays()
+		require.NoError(t, err)
+		actual, err := logTTLDaysFromEngine("MergeTree()" + clickHouseLogTTLClause(days))
+		require.NoError(t, err)
+		require.Equal(t, days, actual)
+	}
+	actual, err := logTTLDaysFromEngine("MergeTree() TTL toDateTime(created_at) + toIntervalDay(30) SETTINGS index_granularity = 8192")
+	require.NoError(t, err)
+	require.Equal(t, 30, actual)
+	_, err = logTTLDaysFromEngine("MergeTree() TTL custom")
+	require.Error(t, err)
+	t.Setenv("LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN", "false")
+	require.Error(t, checkTTLReduction(30, 7))
+	require.Error(t, checkTTLReduction(30, 0))
+	require.NoError(t, checkTTLReduction(30, 30))
+	require.NoError(t, checkTTLReduction(0, 7))
+	t.Setenv("LOG_SQL_CLICKHOUSE_ALLOW_TTL_SHORTEN", "true")
+	require.NoError(t, checkTTLReduction(30, 7))
+	require.NoError(t, checkTTLReduction(30, 0))
+}
+
+func TestClickHouseLogPoolAndTarget(t *testing.T) {
+	setupLogWriterTestDB(t)
+	db, err := LOG_DB.DB()
+	require.NoError(t, err)
+	old := common.LogDatabaseType()
+	defer common.SetLogDatabaseType(old)
+	t.Setenv("SQL_MAX_OPEN_CONNS", "47")
+	t.Setenv("LOG_SQL_MAX_OPEN_CONNS", "")
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+	configureLogPool(db)
+	require.Equal(t, 24, db.Stats().MaxOpenConnections)
+	t.Setenv("LOG_SQL_MAX_OPEN_CONNS", "12")
+	configureLogPool(db)
+	require.Equal(t, 12, db.Stats().MaxOpenConnections)
+	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+	configureLogPool(db)
+	require.Equal(t, 47, db.Stats().MaxOpenConnections)
+	require.ErrorContains(t, verifyLogTarget("logs", "default"), "log database split")
+	require.NoError(t, verifyLogTarget("logs", "logs"))
 }

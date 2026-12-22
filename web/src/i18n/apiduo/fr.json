@@ -1551,6 +1551,24 @@
     "The reason cannot exceed 200 characters.": "Le motif ne peut pas dépasser 200 caractères.",
     "This rebuilds the subscription’s quota and concurrency state.": "Cette opération reconstitue l’état du quota et des requêtes simultanées de l’abonnement.",
     "Uncertain reservations": "Réservations à vérifier",
-    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Utilisez 1 à 64 lettres (A–Z, a–z), chiffres ou . _ : -"
+    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Utilisez 1 à 64 lettres (A–Z, a–z), chiffres ou . _ : -",
+    "Cannot issue a statement before the billing period ends.": "Attendez la fin de la période de facturation pour émettre le relevé.",
+    "Choose a past timestamp in Unix seconds.": "Indiquez une date passée en secondes Unix.",
+    "Confirm deletion of approximately {{rows}} log entries.": "Confirmez la suppression d’environ {{rows}} entrées de journal.",
+    "Cannot delete logs from an open billing period.": "Impossible de supprimer les journaux de la période de facturation en cours.",
+    "Wait for billing to finish before cleaning logs.": "Attendez la fin de la facturation avant de purger les journaux.",
+    "Wait for pending log writes and replay to finish.": "Attendez la fin des écritures et de la relecture des journaux.",
+    "There are {{count}} undelivered task billing logs.": "Il reste {{count}} entrées de facturation des tâches à transmettre.",
+    "Billing is incomplete for {{period}}.": "La facturation de la période {{period}} est incomplète.",
+    "Estimated log entries to delete: {{rows}}.": "Nombre estimé d’entrées à supprimer : {{rows}}.",
+    "Partially issued": "Émission partielle",
+    "Wait for pending task billing logs to commit.": "Attendez la validation des journaux de facturation des tâches en cours.",
+    "This API key has changed. Refresh the list and try again.": "Cette clé API a changé. Actualisez la liste et réessayez.",
+    "The billing statement archive has expired.": "La durée de conservation du relevé de facturation a expiré.",
+    "Archive expired": "Archive expirée",
+    "A worksheet can contain at most 1,048,575 detail rows.": "Une feuille de calcul peut contenir au maximum 1 048 575 lignes de détail.",
+    "Billing details changed during export. Try again.": "Les détails de la facture ont changé pendant l’exportation. Réessayez.",
+    "More than 200 users match. Narrow your search.": "Plus de 200 utilisateurs correspondent à votre recherche. Précisez vos critères.",
+    "This statement has too many rows for a draft export.": "Cette facture comporte trop de lignes pour être exportée en tant que brouillon."
   }
 }

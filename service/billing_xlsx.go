@@ -7,6 +7,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 // 最小可用的流式 xlsx 写入器。
@@ -24,6 +26,7 @@ import (
 //   - 列数上限 26（A–Z）。账单最宽的一张表是 14 列。
 
 const xlsxMaxColumns = 26
+const XLSXMaxDetailRows = 1_048_576 - 1 // 首行固定为表头。
 
 // 样式下标，与 styles.xml 里 cellXfs 的顺序一一对应。
 const (
@@ -87,6 +90,10 @@ type XLSXRowWriter struct {
 // —— 这两种情况都是调用方的错，但不该让整份账单生成失败。
 func (w *XLSXRowWriter) Row(cells ...XLSXCell) error {
 	if w.err != nil {
+		return w.err
+	}
+	if w.row >= XLSXMaxDetailRows+1 {
+		w.err = common.NewMessage("A worksheet can contain at most 1,048,575 detail rows.")
 		return w.err
 	}
 	w.row++

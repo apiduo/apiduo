@@ -22,6 +22,9 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	// APIDUO:billing-recovery:BEGIN
+	"github.com/QuantumNous/new-api/types"
+	// APIDUO:billing-recovery:END
 
 	"github.com/gin-gonic/gin"
 )
@@ -93,7 +96,9 @@ func RelayMidjourneyImage(c *gin.Context) {
 	// 将图片流式传输到响应体
 	_, err = io.Copy(c.Writer, resp.Body)
 	if err != nil {
-		log.Println(common.LogText("Failed to stream image: %v", err))
+		// APIDUO:single-line-log:BEGIN
+		log.Println(common.SingleLineLog(common.LogText("Failed to stream image: %v", err)))
+		// APIDUO:single-line-log:END
 	}
 	return
 }
@@ -190,6 +195,52 @@ func coverMidjourneyTaskDto(c *gin.Context, originTask *model.Midjourney) (midjo
 	return
 }
 
+// APIDUO:billing-recovery:BEGIN
+func persistMidjourneySubmission(c *gin.Context, info *relaycommon.RelayInfo, task *model.Midjourney, price types.PriceData, modelName string, accepted, bill bool) *dto.MidjourneyResponse {
+	prepared, err := service.PrepareMidjourneyTaskBilling(info, task, price.Quota, bill)
+	var params model.RecordConsumeLogParams
+	if prepared && err == nil {
+		args := map[string]any{"model_price": fmt.Sprintf("%.2f", price.ModelPrice), "group_ratio": fmt.Sprintf("%.2f", price.GroupRatioInfo.GroupRatio), "action": task.Action}
+		content := common.NewMessage("Model fixed price {{model_price}}, group ratio {{group_ratio}}, action {{action}}", args)
+		if task.Action != constant.MjActionSwapFace {
+			args["id"] = task.MjId
+			content = common.NewMessage("Model fixed price {{model_price}}, group ratio {{group_ratio}}, action {{action}}, ID {{id}}", args)
+		}
+		other := service.GenerateMjOtherInfo(info, price)
+		other.SetPublic("task_id", task.MjId)
+		service.AppendRelayLogAdminInfo(c, info, other)
+		params = model.RecordConsumeLogParams{Quota: task.Quota, TokenId: task.TokenId, ChannelId: task.GetBillingChannelId(),
+			ModelName: modelName, TokenName: c.GetString("token_name"), Content: []*common.Message{content}, Group: info.UsingGroup, Other: other,
+		}
+		err = task.FreezeSubmissionLog(c, params)
+	}
+	if err == nil {
+		err = task.Insert()
+	}
+	if err != nil {
+		if !bill {
+			return service.MidjourneyErrorWrapper(constant.MjRequestError, "insert_midjourney_task_failed")
+		}
+		task.RecordChargeGap(err)
+	} else {
+		_, err = service.SettleMidjourneyTaskBilling(info, task, prepared)
+		// 本次扣费或已有同一应收的正式回执，退款后不报告原额度。
+		if prepared && err == nil && task.Quota == params.Quota {
+			common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
+		}
+	}
+	if err != nil {
+		common.SysLog(common.LogText("error settling Midjourney quota: %s", err.Error()))
+		c.Header("X-Billing-Status", "pending")
+		return &dto.MidjourneyResponse{Code: 4, Description: "task_billing_pending", Result: task.MjId}
+	}
+	if accepted {
+		service.MarkRequestPolicySuccess(c, nil)
+	}
+	return nil
+}
+
+// APIDUO:billing-recovery:END
 func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyResponse {
 	var swapFaceRequest dto.SwapFaceRequest
 	err := common.UnmarshalBodyReusable(c, &swapFaceRequest)
@@ -254,49 +305,11 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		FailReason:  "",
 		ChannelId:   c.GetInt("channel_id"),
 	}
-	billingPrepared, billingErr := service.PrepareMidjourneyTaskBilling(
-		info,
-		midjourneyTask,
-		priceData.Quota,
-		mjResp.StatusCode == http.StatusOK && midjResponse.Code == 1,
-	)
-	if billingErr != nil {
-		common.SysLog(common.LogText("error consuming Midjourney quota: %s", billingErr.Error()))
+	// APIDUO:billing-recovery:BEGIN
+	if failure := persistMidjourneySubmission(c, info, midjourneyTask, priceData, modelName, accepted, mjResp.StatusCode == http.StatusOK && midjResponse.Code == 1); failure != nil {
+		return failure
 	}
-	err = midjourneyTask.Insert()
-	if err != nil {
-		return service.MidjourneyErrorWrapper(constant.MjRequestError, "insert_midjourney_task_failed")
-	}
-	billingApplied, billingErr := service.SettleMidjourneyTaskBilling(info, midjourneyTask, billingPrepared)
-	if billingErr != nil {
-		common.SysLog(common.LogText("error settling Midjourney quota: %s", billingErr.Error()))
-	}
-	if accepted {
-		service.MarkRequestPolicySuccess(c, nil)
-	}
-	if billingApplied {
-		billingChannelId := midjourneyTask.GetBillingChannelId()
-		tokenName := c.GetString("token_name")
-		logContent := []*common.Message{common.NewMessage("Model fixed price {{model_price}}, group ratio {{group_ratio}}, action {{action}}", map[string]any{
-			"model_price": fmt.Sprintf("%.2f", priceData.ModelPrice),
-			"group_ratio": fmt.Sprintf("%.2f", priceData.GroupRatioInfo.GroupRatio),
-			"action":      constant.MjActionSwapFace,
-		})}
-		other := service.GenerateMjOtherInfo(info, priceData)
-		service.AppendRelayLogAdminInfo(c, info, other)
-		model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
-			ChannelId: billingChannelId,
-			ModelName: modelName,
-			TokenName: tokenName,
-			Quota:     midjourneyTask.Quota,
-			Content:   logContent,
-			TokenId:   midjourneyTask.TokenId,
-			Group:     info.UsingGroup,
-			Other:     other,
-		})
-		model.UpdateUserUsedQuotaAndRequestCount(info.UserId, midjourneyTask.Quota)
-		model.UpdateChannelUsedQuota(billingChannelId, midjourneyTask.Quota)
-	}
+	// APIDUO:billing-recovery:END
 	c.Writer.WriteHeader(mjResp.StatusCode)
 	respBody, err := common.Marshal(midjResponse)
 	if err != nil {
@@ -626,56 +639,23 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 	if midjResponse.Code == 1 && midjRequest.Action == "UPLOAD" {
+		// APIDUO:billing-recovery:BEGIN
+		// 同步上传没有上游任务号。仅在本地关联应收，原始 URL 数组仍透传给客户端。
+		if midjourneyTask.MjId == "" && midjResponseWithStatus.Upload != nil {
+			midjourneyTask.MjId = "upload-" + common.GetUUID()
+		}
+		// APIDUO:billing-recovery:END
 		midjourneyTask.Progress = "100%"
 		midjourneyTask.Status = "SUCCESS"
 	}
-	billingPrepared, billingErr := service.PrepareMidjourneyTaskBilling(
-		relayInfo,
-		midjourneyTask,
-		priceData.Quota,
-		consumeQuota && midjResponseWithStatus.StatusCode == http.StatusOK,
-	)
-	if billingErr != nil {
-		common.SysLog(common.LogText("error consuming Midjourney quota: %s", billingErr.Error()))
-	}
-	err = midjourneyTask.Insert()
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "insert_midjourney_task_failed",
+	// APIDUO:billing-recovery:BEGIN
+	if failure := persistMidjourneySubmission(c, relayInfo, midjourneyTask, priceData, modelName, accepted, consumeQuota && midjResponseWithStatus.StatusCode == http.StatusOK); failure != nil {
+		// 同步上传的结果只能在本次响应交付，计费未决已由响应头标明。
+		if midjRequest.Action != constant.MjActionUpload || !accepted || midjResponse.Code != 1 || midjResponseWithStatus.Upload == nil || midjourneyTask.Id == 0 {
+			return failure
 		}
 	}
-	billingApplied, billingErr := service.SettleMidjourneyTaskBilling(relayInfo, midjourneyTask, billingPrepared)
-	if billingErr != nil {
-		common.SysLog(common.LogText("error settling Midjourney quota: %s", billingErr.Error()))
-	}
-	if accepted {
-		service.MarkRequestPolicySuccess(c, nil)
-	}
-	if billingApplied {
-		billingChannelId := midjourneyTask.GetBillingChannelId()
-		tokenName := c.GetString("token_name")
-		logContent := []*common.Message{common.NewMessage("Model fixed price {{model_price}}, group ratio {{group_ratio}}, action {{action}}, ID {{id}}", map[string]any{
-			"model_price": fmt.Sprintf("%.2f", priceData.ModelPrice),
-			"group_ratio": fmt.Sprintf("%.2f", priceData.GroupRatioInfo.GroupRatio),
-			"action":      midjRequest.Action,
-			"id":          midjResponse.Result,
-		})}
-		other := service.GenerateMjOtherInfo(relayInfo, priceData)
-		service.AppendRelayLogAdminInfo(c, relayInfo, other)
-		model.RecordConsumeLog(c, relayInfo.UserId, model.RecordConsumeLogParams{
-			ChannelId: billingChannelId,
-			ModelName: modelName,
-			TokenName: tokenName,
-			Quota:     midjourneyTask.Quota,
-			Content:   logContent,
-			TokenId:   midjourneyTask.TokenId,
-			Group:     relayInfo.UsingGroup,
-			Other:     other,
-		})
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, midjourneyTask.Quota)
-		model.UpdateChannelUsedQuota(billingChannelId, midjourneyTask.Quota)
-	}
+	// APIDUO:billing-recovery:END
 
 	if midjResponse.Code == 22 { //22-排队中，说明任务已存在
 		//修改返回值

@@ -18,7 +18,6 @@ var (
 	codingPlanLedgerReconcileBatch    = 50
 	codingPlanTaskSettlementBatch     = 50
 	codingPlanReservationRetryBatch   = 50
-	codingPlanRetentionTicks          = 120
 
 	codingPlanGateCompensationRetentionSeconds = int64(model.CodingGateRetentionSeconds)
 	codingPlanGateCompensationPruneBatch       = 500
@@ -55,6 +54,13 @@ func runCodingPlanWorkers(ctx context.Context, progress *codingMaintenanceProgre
 			progress.maintain(ctx, ticks-1, &queues)
 		}},
 		{codingPlanGateMaintenanceInterval, true, func() { monitor.inspect(ctx) }},
+		{30 * time.Second, false, func() {
+			prune, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if _, err := model.PruneAuditOutboxBatches(prune, 30*24*3600, 500, 20); err != nil && ctx.Err() == nil {
+				common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
+			}
+		}},
 		// A slow log database must not delay gate recovery or reservation reaping.
 		{5 * time.Second, true, func() {
 			batch, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -185,12 +191,6 @@ func (p *codingMaintenanceProgress) maintain(ctx context.Context, ticks int, que
 		if _, _, err := reconcileCodingPlanLedgerBatch(ctx, codingPlanLedgerReconcileBatch); err != nil {
 			ok = false
 			common.SysLog(common.LogText("Coding Plan ledger reconciliation failed: %s", err.Error()))
-		}
-	}
-	if ctx.Err() == nil && ticks%codingPlanRetentionTicks == 0 {
-		if _, err := model.PruneAuditOutboxContext(ctx, 30*24*3600, 500); err != nil {
-			ok = false
-			common.SysLog(common.LogText("Audit outbox cleanup failed: %s", err.Error()))
 		}
 	}
 	if ok && ctx.Err() == nil {

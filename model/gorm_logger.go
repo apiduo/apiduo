@@ -60,7 +60,9 @@ func (s *sanitizedLogWriter) Printf(format string, args ...any) {
 			}
 		}
 	}
-	s.delegate.Printf(format, args...)
+	// APIDUO:single-line-log:BEGIN
+	s.delegate.Print(common.SingleLineLog(fmt.Sprintf(format, args...)))
+	// APIDUO:single-line-log:END
 }
 
 // 只收敛数据库服务端生成的驱动错误(消息可能内联数据值);网络/上下文等

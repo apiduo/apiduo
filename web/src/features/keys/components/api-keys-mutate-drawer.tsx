@@ -97,6 +97,14 @@ export function ApiKeysMutateDrawer({
   const { triggerRefresh } = useApiKeys()
   const { status, loading: statusLoading } = useStatus()
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // APIDUO:token-version:BEGIN
+  const [opening, setOpening] = useState<{
+    id: number
+    version?: string
+    storedAutoGroups: string[]
+    payload: ReturnType<typeof transformFormDataToPayload>
+  } | null>(null)
+  // APIDUO:token-version:END
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [initializedTarget, setInitializedTarget] = useState<string | null>(
     null
@@ -196,6 +204,9 @@ export function ApiKeysMutateDrawer({
       form.reset(
         getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
       )
+      // APIDUO:token-version:BEGIN
+      setOpening(null)
+      // APIDUO:token-version:END
       setInitializedTarget(null)
       return
     }
@@ -214,13 +225,20 @@ export function ApiKeysMutateDrawer({
     if (initializedTarget === target) return
     if (isUpdate && currentRow) {
       if (apiKeyData?.success && apiKeyData.data) {
-        form.reset(
-          transformApiKeyToFormDefaults(
-            apiKeyData.data,
-            availableAutoGroupNames,
-            maxAutoGroups
-          )
+        // APIDUO:token-version:BEGIN
+        const defaults = transformApiKeyToFormDefaults(
+          apiKeyData.data,
+          availableAutoGroupNames,
+          maxAutoGroups
         )
+        form.reset(defaults)
+        setOpening({
+          id: currentRow.id,
+          version: apiKeyData.data.edit_version,
+          storedAutoGroups: apiKeyData.data.auto_groups ?? [],
+          payload: transformFormDataToPayload(defaults),
+        })
+        // APIDUO:token-version:END
         setInitializedTarget(target)
       }
     } else {
@@ -256,7 +274,9 @@ export function ApiKeysMutateDrawer({
 
   // Correct group after groups load: if the form value is not in available groups, fall back
   useEffect(() => {
-    if (groups.length === 0) return
+    // APIDUO:token-version:BEGIN
+    if (isUpdate || groups.length === 0) return
+    // APIDUO:token-version:END
     const currentGroup = selectedGroup
     if (currentGroup && !groups.some((g) => g.value === currentGroup)) {
       const fallback =
@@ -270,7 +290,9 @@ export function ApiKeysMutateDrawer({
         form.setValue('cross_group_retry', false)
       }
     }
-  }, [groups, form, selectedGroup])
+    // APIDUO:token-version:BEGIN
+  }, [groups, form, selectedGroup, isUpdate])
+  // APIDUO:token-version:END
 
   const onSubmit = async (data: ApiKeyFormValues) => {
     setIsSubmitting(true)
@@ -278,10 +300,55 @@ export function ApiKeysMutateDrawer({
       const basePayload = transformFormDataToPayload(data)
 
       if (isUpdate && currentRow) {
+        // APIDUO:token-version:BEGIN
+        if (!opening?.version || opening.id !== currentRow.id) {
+          toast.error(
+            t('This API key has changed. Refresh the list and try again.')
+          )
+          onOpenChange(false)
+          triggerRefresh()
+          return
+        }
+        const modelsChanged =
+          basePayload.model_limits !== opening.payload.model_limits ||
+          basePayload.model_limits_enabled !==
+            opening.payload.model_limits_enabled
+        const restoreAuto =
+          opening.storedAutoGroups.length > 0 &&
+          (data.auto_groups_mode === 'inherit' || data.group !== 'auto')
+        const changed = Object.fromEntries(
+          Object.entries(basePayload).filter(([key, value]) => {
+            if (key === 'auto_groups' && restoreAuto) return true
+            if (key === 'model_limits' || key === 'model_limits_enabled') {
+              return modelsChanged
+            }
+            if (
+              key === 'remain_quota' &&
+              opening.payload.unlimited_quota &&
+              !basePayload.unlimited_quota
+            ) {
+              return true
+            }
+            return (
+              JSON.stringify(value) !==
+              JSON.stringify(opening.payload[key as keyof typeof basePayload])
+            )
+          })
+        )
         const result = await updateApiKey({
-          ...basePayload,
+          ...changed,
           id: currentRow.id,
+          expected_version: opening.version,
         })
+        if (!result.success && result.message === 'Conflict') {
+          toast.error(
+            t('This API key has changed. Refresh the list and try again.')
+          )
+          onOpenChange(false)
+          triggerRefresh()
+          return
+        }
+        // APIDUO:token-version:END
         if (result.success) {
           toast.success(t(SUCCESS_MESSAGES.API_KEY_UPDATED))
           onOpenChange(false)
@@ -691,7 +758,15 @@ export function ApiKeysMutateDrawer({
                                 value: m,
                               }))}
                               selected={field.value}
-                              onChange={field.onChange}
+                              // APIDUO:token-permissions:BEGIN
+                              onChange={(models) => {
+                                field.onChange(models)
+                                form.setValue(
+                                  'model_limits_enabled',
+                                  models.length > 0
+                                )
+                              }}
+                              // APIDUO:token-permissions:END
                               placeholder={t(
                                 'Select models (empty for allow all)'
                               )}

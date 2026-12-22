@@ -173,6 +173,11 @@ func TestUpdateTokenAutoGroupsTriStateAndNonAutoCleanup(t *testing.T) {
 			if test.includeField {
 				request["auto_groups"] = test.value
 			}
+			// APIDUO:token-version:BEGIN
+			current, err := model.GetTokenByIds(token.Id, user.Id)
+			require.NoError(t, err)
+			request["expected_version"] = current.EditVersion()
+			// APIDUO:token-version:END
 			ctx, recorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodPut, "/api/token/", request, user.Id)
 			UpdateToken(ctx)
 			response := decodeAPIResponse(t, recorder)

@@ -465,10 +465,10 @@ func ErrOptionWithStatusCode(statusCode int) NewAPIErrorOptions {
 
 func ErrOptionWithHideErrMsg(replaceStr string) NewAPIErrorOptions {
 	return func(e *NewAPIError) {
-		if kitutil.Debug.Load() {
-			fmt.Printf("ErrOptionWithHideErrMsg: %s, origin error: %s", replaceStr, e.Err)
-		}
+		// APIDUO:hide-upstream-error:BEGIN
+		// 原始传输错误可能包含带凭据的 URL，调试模式下也不输出。
 		e.Err = errors.New(replaceStr)
+		// APIDUO:hide-upstream-error:END
 	}
 }
 
@@ -482,4 +482,5 @@ func IsRecordErrorLog(e *NewAPIError) bool {
 	}
 	return *e.recordErrorLog
 }
+
 /* APIDUO:legacy-unmarked:END */

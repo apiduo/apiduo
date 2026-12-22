@@ -47,7 +47,29 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 	taskChannelM := make(map[int][]string)
 	taskM := make(map[string]*model.Midjourney)
 	nullTaskIds := make([]int, 0)
+	// APIDUO:billing-recovery:BEGIN
+	// 先同步上游进度，再恢复应收。没有收到回包时也要重试，避免计费依赖上游可用性。
+	pending := make(map[int]*model.Midjourney)
+	defer func() {
+		for _, task := range pending {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := task.ChargeWithLog(ctx); err != nil {
+				logger.LogError(ctx, common.LogText("Midjourney charge pending for task %s: %s", task.MjId, err.Error()))
+			}
+		}
+	}()
+	// APIDUO:billing-recovery:END
 	for _, task := range tasks {
+		// APIDUO:billing-recovery:BEGIN
+		if task.BillingIntent != "" {
+			pending[task.Id] = task
+			if task.Progress == "100%" || task.MjId == "" {
+				continue
+			}
+		}
+		// APIDUO:billing-recovery:END
 		if task.MjId == "" {
 			// 统计失败的未完成任务
 			nullTaskIds = append(nullTaskIds, task.Id)
@@ -90,14 +112,14 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 		midjourneyChannel, err := model.CacheGetChannel(channelId)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("CacheGetChannel: %v", err))
-			err := model.MjBulkUpdate(taskIds, map[string]any{
-				"fail_reason": "Failed to get the channel information. Please contact the administrator",
-				"status":      "FAILURE",
-				"progress":    "100%",
-			})
-			if err != nil {
-				logger.LogInfo(ctx, common.LogText("UpdateMidjourneyTask error: %v", err))
+			// APIDUO:billing-fix:BEGIN
+			// 渠道读取失败不能证明任务失败，进度与应收一起留到下次轮询。
+			for id, task := range pending {
+				if task.ChannelId == channelId && task.Progress != "100%" && task.MjId != "" {
+					delete(pending, id)
+				}
 			}
+			// APIDUO:billing-fix:END
 			continue
 		}
 		requestUrl := fmt.Sprintf("%s/mj/task/list-by-condition", *midjourneyChannel.BaseURL)
@@ -159,7 +181,12 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 
 			useTime := (time.Now().UnixNano() / int64(time.Millisecond)) - task.SubmitTime
 			// 如果时间超过一小时，且进度不是100%，则认为任务失败
-			if useTime > 3600000 && task.Progress != "100%" {
+			// APIDUO:billing-recovery:BEGIN
+			if responseItem.Status == "SUCCESS" {
+				responseItem.Progress = "100%"
+				responseItem.FailReason = ""
+			} else if useTime > 3600000 && responseItem.Progress != "100%" && responseItem.Status != "FAILURE" {
+				// APIDUO:billing-recovery:END
 				responseItem.FailReason = "Upstream task timed out (over 1 hour)"
 				responseItem.Status = "FAILURE"
 			}
@@ -171,7 +198,11 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 			task.Progress = responseItem.Progress
 			task.PromptEn = responseItem.PromptEn
 			task.State = responseItem.State
-			task.SubmitTime = responseItem.SubmitTime
+			// APIDUO:billing-recovery:BEGIN
+			if responseItem.SubmitTime > 0 {
+				task.SubmitTime = responseItem.SubmitTime
+			}
+			// APIDUO:billing-recovery:END
 			task.StartTime = responseItem.StartTime
 			task.FinishTime = responseItem.FinishTime
 			task.ImageUrl = responseItem.ImageUrl
@@ -209,11 +240,26 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 					shouldReturnQuota = true
 				}
 			}
-			won, err := task.UpdateWithStatus(preStatus)
+			// APIDUO:midjourney-refund:BEGIN
+			if shouldReturnQuota {
+				if task.BillingIntent != "" {
+					delete(pending, task.Id)
+					if _, chargeErr := task.ChargeWithLog(ctx); chargeErr != nil {
+						logger.LogError(ctx, common.LogText("Midjourney charge pending for task %s: %s", task.MjId, chargeErr.Error()))
+						continue
+					}
+				}
+				if !service.RefundMidjourneyAfterPoll(ctx, task, &preStatus, "Composition failed") {
+					logger.LogError(ctx, common.LogText("Midjourney terminal update withheld for task %s", task.MjId))
+				}
+				continue
+			}
+			// APIDUO:midjourney-refund:END
+			// APIDUO:midjourney-refund:BEGIN
+			_, err = task.UpdateWithStatus(preStatus)
+			// APIDUO:midjourney-refund:END
 			if err != nil {
 				logger.LogError(ctx, common.LogText("UpdateMidjourneyTask task error: %s", err.Error()))
-			} else if won && shouldReturnQuota {
-				service.RefundMidjourneyQuota(ctx, task, "Composition failed")
 			}
 		}
 	}

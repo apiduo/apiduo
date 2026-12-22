@@ -14,6 +14,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	// APIDUO:billing-recovery:BEGIN
+	"github.com/QuantumNous/new-api/model"
+	// APIDUO:billing-recovery:END
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
@@ -86,7 +89,7 @@ func ClaudeErrorWrapperLocal(err error, code string, statusCode int) *dto.Claude
 
 func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFail bool) (newApiErr *types.NewAPIError) {
 	newApiErr = types.InitOpenAIError(types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
-/* APIDUO:remap-hardening:BEGIN */
+	/* APIDUO:remap-hardening:BEGIN */
 	// Retry-After carries no upstream identity and is the only backoff hint a
 	// rate-limited client can act on. It is retained on the error rather than
 	// forwarded here: only the remap-hardening path re-emits it, so channels
@@ -102,7 +105,7 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		}
 		newApiErr.Metadata = encoded
 	}()
-/* APIDUO:remap-hardening:END */
+	/* APIDUO:remap-hardening:END */
 
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -226,28 +229,33 @@ func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...st
 	}
 	//避免暴露内部错误
 	taskError := &taskdto.TaskError{
-		Code:       code,
-/* APIDUO:upstream-reason:BEGIN */
-		Message:    SanitizeUpstreamReason(text, statusCode),
-/* APIDUO:upstream-reason:END */
+		/* APIDUO:upstream-reason:BEGIN */
+		Code:    code,
+		Message: SanitizeUpstreamReason(text, statusCode),
+		/* APIDUO:upstream-reason:END */
 		StatusCode: statusCode,
 		Error:      err,
 	}
 
 	return taskError
 }
+
 // TaskErrorFromAPIError 将 PreConsumeBilling 返回的 NewAPIError 转换为 TaskError。
 func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 	if apiErr == nil {
 		return nil
 	}
+	// APIDUO:billing-recovery:BEGIN
+	noRetry := types.IsSkipRetryError(apiErr) || errors.Is(apiErr, model.ErrQuotaCommitUnknown)
+	// APIDUO:billing-recovery:END
 	return &taskdto.TaskError{
 		Code:       string(apiErr.GetErrorCode()),
 		Message:    apiErr.Err.Error(),
 		StatusCode: apiErr.StatusCode,
 		Error:      apiErr.Err,
 		/* APIDUO:coding-plan-task-error:BEGIN */
-		LocalError: isCodingPlanAPIError(apiErr),
+		LocalError: noRetry || isCodingPlanAPIError(apiErr),
+		NoRetry:    noRetry,
 		RetryAfter: codingPlanTaskRetryAfter(apiErr),
 		/* APIDUO:coding-plan-task-error:END */
 	}

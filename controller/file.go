@@ -159,6 +159,18 @@ func FileCreate(c *gin.Context) {
 	if quota > 0 {
 		reserved, reserveErr := model.TryReserveTokenQuota(tokenId, tokenKey, quota, c.GetBool("token_unlimited_quota"))
 		if reserveErr != nil {
+			// APIDUO:billing-recovery:BEGIN
+			if errors.Is(reserveErr, model.ErrQuotaCommitUnknown) {
+				id := c.GetString(common.RequestIdKey)
+				if id == "" {
+					id = common.NewRequestId()
+				}
+				if !model.RecordPriorQuotaGap(reserveErr, userId, id) {
+					model.RecordSettlementGap(userId, tokenId, id, -quota, "file_token_reservation")
+				}
+				c.Header("X-Billing-Status", "pending")
+			}
+			// APIDUO:billing-recovery:END
 			fileError(c, http.StatusInternalServerError, "quota_reserve_failed", "the upload quota could not be reserved")
 			return
 		}
@@ -177,7 +189,9 @@ func FileCreate(c *gin.Context) {
 		Body:        source,
 	})
 	if err != nil {
-		refundUploadQuota(tokenId, tokenKey, quota)
+		// APIDUO:billing-close:BEGIN
+		refundUploadQuota(userId, tokenId, tokenKey, quota, c.GetString(common.RequestIdKey))
+		// APIDUO:billing-close:END
 		writeFileRelayError(c, err)
 		return
 	}
@@ -211,7 +225,9 @@ func FileCreate(c *gin.Context) {
 	if err := model.CreateFileObject(object); err != nil {
 		// The provider already holds the bytes; report failure clearly rather
 		// than returning an id the gateway cannot resolve later.
-		refundUploadQuota(tokenId, tokenKey, quota)
+		// APIDUO:billing-close:BEGIN
+		refundUploadQuota(userId, tokenId, tokenKey, quota, c.GetString(common.RequestIdKey))
+		// APIDUO:billing-close:END
 		if result.Object.ID != "" {
 			if deleteErr := backend.Delete(c.Request.Context(), channel, result.Object.ID); deleteErr != nil {
 				common.SysError(common.LogText("file relay: orphaned upstream file %s on channel %d: %s", result.Object.ID, channel.Id, deleteErr.Error()))
@@ -223,7 +239,10 @@ func FileCreate(c *gin.Context) {
 	if quota > 0 {
 		// Token quota was reserved before the upload; the wallet side is only
 		// charged once the file is actually usable.
-		if err := model.DecreaseUserQuota(userId, quota, false); err != nil {
+		// APIDUO:billing-close:BEGIN
+		if err := model.SettleWalletDelta(userId, -quota); err != nil {
+			model.RecordSettlementGap(userId, tokenId, object.GatewayId, -quota, "file_wallet_charge")
+			// APIDUO:billing-close:END
 			common.SysError(common.LogText("file relay: failed to charge user %d for upload %s: %s", userId, object.GatewayId, err.Error()))
 		}
 		model.UpdateUserUsedQuotaAndRequestCount(userId, quota)
@@ -472,11 +491,16 @@ func writeAllowanceError(c *gin.Context, err error) {
 }
 
 // refundUploadQuota returns a reservation that never turned into a usable file.
-func refundUploadQuota(tokenId int, tokenKey string, quota int) {
+// APIDUO:billing-close:BEGIN
+func refundUploadQuota(userId, tokenId int, tokenKey string, quota int, requestID string) {
+	// APIDUO:billing-close:END
 	if quota <= 0 {
 		return
 	}
-	if err := model.IncreaseTokenQuota(tokenId, tokenKey, quota); err != nil {
+	// APIDUO:billing-close:BEGIN
+	if err := model.SettleTokenDelta(userId, tokenId, tokenKey, quota); err != nil {
+		model.RecordSettlementGap(userId, tokenId, requestID, quota, "file_token_refund")
+		// APIDUO:billing-close:END
 		common.SysError(common.LogText("file relay: failed to refund %d quota to token %d: %s", quota, tokenId, err.Error()))
 	}
 }

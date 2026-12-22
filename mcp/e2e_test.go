@@ -16,7 +16,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -565,6 +567,7 @@ func TestObservationsOnSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	writeObservation(callObservation{ModelID: p.ModelId, OK: true, Params: map[string]string{"duration": "8"}})
 	stats, err := Observations(p, 7)
 	if err != nil {
 		t.Fatalf("SQLite 下观察查询失败: %v", err)
@@ -573,6 +576,7 @@ func TestObservationsOnSQLite(t *testing.T) {
 	for _, s := range stats {
 		byValue[s.Param+"="+s.Value] = s
 	}
+	require.EqualValues(t, 1, byValue["duration=8"].OK)
 	if s := byValue["duration=5"]; s.OK != 12 || s.Fail != 0 {
 		t.Errorf("duration=5 期望 12 成功，实际 %+v", s)
 	}
@@ -754,4 +758,31 @@ func TestPromptLimitEnforced(t *testing.T) {
 	if text := fmt.Sprint(res["content"]); !strings.Contains(text, "上限") {
 		t.Fatalf("应报出上限，实际 %s", truncate(text, 200))
 	}
+}
+
+func TestObservationsDaysAndAdoptConflict(t *testing.T) {
+	setupDB(t)
+	p := ModelProfile{ModelId: "obs-lock", Kind: "image", Enabled: true}
+	require.NoError(t, SaveProfile(&p))
+	writeObservation(callObservation{ModelID: p.ModelId, Params: map[string]string{"n": "9"}, ErrorMsg: "invalid n"})
+	router := gin.New()
+	router.GET("/obs/:id", apiObservations)
+	router.GET("/audit/:id", apiAudit)
+	router.POST("/adopt/:id", apiAdoptSuggestion)
+	for _, endpoint := range []string{"obs", "audit"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", fmt.Sprintf("/%s/%d?days=91", endpoint, p.Id), nil))
+		require.Contains(t, w.Body.String(), `"days":7`)
+	}
+	require.NoError(t, model.LOG_DB.Callback().Row().Before("gorm:row").Register("test:concurrent-save", func(tx *gorm.DB) {
+		if tx.Statement.Table == "logs" {
+			require.NoError(t, model.DB.Model(&ModelProfile{}).Where("id=?", p.Id).Updates(map[string]any{"version": 2, "summary": "other save"}).Error)
+		}
+	}))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("POST", fmt.Sprintf("/adopt/%d", p.Id), strings.NewReader(`{"param":"n"}`)))
+	require.Equal(t, 409, w.Code, w.Body.String())
+	fresh, err := GetProfile(p.Id)
+	require.NoError(t, err)
+	require.Equal(t, "other save", fresh.Summary)
 }

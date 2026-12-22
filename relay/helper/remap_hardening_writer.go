@@ -44,6 +44,10 @@ type RemapHardeningWriter struct {
 	body       bytes.Buffer
 	prepared   bool
 	failure    error
+	// APIDUO:billing-recovery:BEGIN
+	billingTrailer bool
+	billingPending bool
+	// APIDUO:billing-recovery:END
 
 	// gatewayHeaderKeys are the headers the distributor and middlewares set
 	// before the upstream was contacted. Anything else on the writer once the
@@ -138,6 +142,30 @@ func (w *RemapHardeningWriter) contentTypeIsSSE() bool {
 	return strings.Contains(w.ResponseWriter.Header().Get("Content-Type"), "text/event-stream")
 }
 
+// APIDUO:billing-recovery:BEGIN
+const billingStatus = "X-Billing-Status"
+
+func DeclareBillingTrailer(c *gin.Context) {
+	if w := remapHardeningWriter(c); w != nil {
+		w.billingTrailer = true
+	}
+	c.Writer.Header().Set("Trailer", billingStatus)
+}
+
+// 缓冲正文由 Finalize 发送。尾字段只能在实际写入响应头后设置。
+func MarkBillingPending(c *gin.Context) bool {
+	if c.Writer.Written() {
+		c.Writer.Header().Set(billingStatus, "pending")
+		return true
+	}
+	if w := remapHardeningWriter(c); w != nil && w.active && w.prepared && w.body.Len() > 0 && w.failure == nil {
+		w.billingPending = true
+		return true
+	}
+	return false
+}
+
+// APIDUO:billing-recovery:END
 // sendHeader commits the status and headers. Content-Length is dropped because
 // rewriting the model name changes the body length, and a stale length would
 // truncate the response.
@@ -147,6 +175,12 @@ func (w *RemapHardeningWriter) sendHeader() {
 	}
 	w.dropUpstreamHeaders()
 	w.ResponseWriter.Header().Del("Content-Length")
+	// APIDUO:billing-recovery:BEGIN
+	if w.billingTrailer {
+		w.Header().Del(billingStatus)
+		w.Header().Set("Trailer", billingStatus)
+	}
+	// APIDUO:billing-recovery:END
 	w.ResponseWriter.WriteHeader(w.status)
 	w.headerSent = true
 }
@@ -296,6 +330,11 @@ func (w *RemapHardeningWriter) Finalize() {
 	w.sendHeader()
 	if len(body) > 0 {
 		_, _ = w.ResponseWriter.Write(body)
+		// APIDUO:billing-recovery:BEGIN
+		if w.billingPending {
+			w.Header().Set(billingStatus, "pending")
+		}
+		// APIDUO:billing-recovery:END
 	}
 }
 

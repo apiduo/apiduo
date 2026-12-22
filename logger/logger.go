@@ -112,9 +112,14 @@ func logHelper(ctx context.Context, level string, msg string) {
 	var id any = "SYSTEM"
 	if ctx != nil {
 		if requestID := ctx.Value(common.RequestIdKey); requestID != nil {
-			id = requestID
+			// APIDUO:single-line-log:BEGIN
+			id = common.SingleLineLog(fmt.Sprintf("%s", requestID))
+			// APIDUO:single-line-log:END
 		}
 	}
+	// APIDUO:single-line-log:BEGIN
+	msg = common.SingleLineLog(msg)
+	// APIDUO:single-line-log:END
 	now := time.Now()
 	common.LogWriterMu.RLock()
 	writer := gin.DefaultErrorWriter

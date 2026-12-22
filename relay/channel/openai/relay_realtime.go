@@ -6,6 +6,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	// APIDUO:ws-usage:BEGIN
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
+	// APIDUO:ws-usage:END
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
@@ -32,9 +35,24 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	sendChan := make(chan []byte, 100)
 	receiveChan := make(chan []byte, 100)
 	errChan := make(chan error, 2)
+	// APIDUO:ws-lifecycle:BEGIN
+	var readers sync.WaitGroup
+	var eventMu sync.Mutex
+	var chargeFailed bool
+	readers.Add(2)
+	reportError := func(err error) {
+		select {
+		case errChan <- err:
+		default:
+		}
+	}
+	// APIDUO:ws-lifecycle:END
 
 	usage := &dto.RealtimeUsage{}
 	localUsage := &dto.RealtimeUsage{}
+	// APIDUO:ws-responses:BEGIN
+	meter := realtimeResponses{input: localUsage, model: info.UpstreamModelName, open: make(map[string]*dto.RealtimeUsage), done: make(map[string]bool)}
+	// APIDUO:ws-responses:END
 	sumUsage := &dto.RealtimeUsage{}
 
 	// The request plugins answer the client and cancel upstream responses
@@ -71,9 +89,20 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	}
 
 	gopool.Go(func() {
+		// APIDUO:ws-lifecycle:BEGIN
+		defer readers.Done()
+		locked := false
+		defer func() {
+			if locked {
+				eventMu.Unlock()
+			}
+		}()
+		// APIDUO:ws-lifecycle:END
 		defer func() {
 			if r := recover(); r != nil {
-				errChan <- fmt.Errorf("panic in client reader: %v", r)
+				// APIDUO:ws-lifecycle:BEGIN
+				reportError(fmt.Errorf("panic in client reader: %v", r))
+				// APIDUO:ws-lifecycle:END
 			}
 		}()
 		for {
@@ -84,7 +113,9 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 				_, message, err := clientConn.ReadMessage()
 				if err != nil {
 					if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-						errChan <- fmt.Errorf("error reading from client: %v", err)
+						// APIDUO:ws-lifecycle:BEGIN
+						reportError(fmt.Errorf("error reading from client: %v", err))
+						// APIDUO:ws-lifecycle:END
 					}
 					close(clientClosed)
 					return
@@ -93,7 +124,9 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 				realtimeEvent := &dto.RealtimeEvent{}
 				err = common.Unmarshal(message, realtimeEvent)
 				if err != nil {
-					errChan <- fmt.Errorf("error unmarshalling message: %v", err)
+					// APIDUO:ws-lifecycle:BEGIN
+					reportError(fmt.Errorf("error unmarshalling message: %v", err))
+					// APIDUO:ws-lifecycle:END
 					return
 				}
 				if plugins != nil {
@@ -104,12 +137,18 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					if patched != nil {
 						message, realtimeEvent = patched, &dto.RealtimeEvent{}
 						if err = common.Unmarshal(message, realtimeEvent); err != nil {
-							errChan <- fmt.Errorf("error unmarshalling message: %v", err)
+							// APIDUO:ws-lifecycle:BEGIN
+							reportError(fmt.Errorf("error unmarshalling message: %v", err))
+							// APIDUO:ws-lifecycle:END
 							return
 						}
 					}
 				}
 
+				// APIDUO:ws-lifecycle:BEGIN
+				eventMu.Lock()
+				locked = true
+				// APIDUO:ws-lifecycle:END
 				if realtimeEvent.Type == dto.RealtimeEventTypeSessionUpdate {
 					if realtimeEvent.Session != nil {
 						if realtimeEvent.Session.Tools != nil {
@@ -120,18 +159,27 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 
 				textToken, audioToken, err := service.CountTokenRealtime(info, *realtimeEvent, info.UpstreamModelName)
 				if err != nil {
-					errChan <- fmt.Errorf("error counting text token: %v", err)
+					// APIDUO:ws-lifecycle:BEGIN
+					reportError(fmt.Errorf("error counting text token: %v", err))
+					// APIDUO:ws-lifecycle:END
 					return
 				}
 				logger.LogInfo(c, common.LogText("type: %s, textToken: %d, audioToken: %d", realtimeEvent.Type, textToken, audioToken))
-				localUsage.TotalTokens += textToken + audioToken
-				localUsage.InputTokens += textToken + audioToken
-				localUsage.InputTokenDetails.TextTokens += textToken
-				localUsage.InputTokenDetails.AudioTokens += audioToken
-
+				// APIDUO:realtime-input:BEGIN
+				if err := meter.client(message, realtimeEvent.Type, textToken, audioToken); err != nil {
+					reportError(err)
+					return
+				}
+				// APIDUO:realtime-input:END
+				// APIDUO:ws-lifecycle:BEGIN
+				locked = false
+				eventMu.Unlock()
+				// APIDUO:ws-lifecycle:END
 				err = writeTarget(message)
 				if err != nil {
-					errChan <- fmt.Errorf("error writing to target: %v", err)
+					// APIDUO:ws-lifecycle:BEGIN
+					reportError(fmt.Errorf("error writing to target: %v", err))
+					// APIDUO:ws-lifecycle:END
 					return
 				}
 
@@ -144,9 +192,20 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	})
 
 	gopool.Go(func() {
+		// APIDUO:ws-lifecycle:BEGIN
+		defer readers.Done()
+		locked := false
+		defer func() {
+			if locked {
+				eventMu.Unlock()
+			}
+		}()
+		// APIDUO:ws-lifecycle:END
 		defer func() {
 			if r := recover(); r != nil {
-				errChan <- fmt.Errorf("panic in target reader: %v", r)
+				// APIDUO:ws-lifecycle:BEGIN
+				reportError(fmt.Errorf("panic in target reader: %v", r))
+				// APIDUO:ws-lifecycle:END
 			}
 		}()
 		for {
@@ -157,24 +216,51 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 				_, message, err := targetConn.ReadMessage()
 				if err != nil {
 					if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-						errChan <- fmt.Errorf("error reading from target: %v", err)
+						// APIDUO:ws-lifecycle:BEGIN
+						reportError(fmt.Errorf("error reading from target: %v", err))
+						// APIDUO:ws-lifecycle:END
 					}
 					close(targetClosed)
 					return
 				}
+				// APIDUO:ws-lifecycle:BEGIN
+				eventMu.Lock()
+				locked = true
+				// APIDUO:ws-lifecycle:END
 				info.SetFirstResponseTime()
 				realtimeEvent := &dto.RealtimeEvent{}
 				err = common.Unmarshal(message, realtimeEvent)
 				if err != nil {
-					errChan <- fmt.Errorf("error unmarshalling message: %v", err)
+					// APIDUO:ws-lifecycle:BEGIN
+					reportError(fmt.Errorf("error unmarshalling message: %v", err))
+					// APIDUO:ws-lifecycle:END
 					return
 				}
 
 				// quota is what a response.done was charged.
+				// APIDUO:ws-responses:BEGIN
+				localUsage, duplicate, meterErr := meter.response(message, realtimeEvent.Type)
+				if meterErr != nil {
+					if ws := wsmanager.FromContext(c.Request.Context()); ws != nil {
+						id := c.GetString(common.RequestIdKey)
+						ws.Attempt(id, "ambiguous_response", 0)
+						ws.Uncertain(id)
+					}
+					reportError(meterErr)
+					return
+				}
+				// APIDUO:ws-responses:END
 				quota := 0
-				if realtimeEvent.Type == dto.RealtimeEventTypeResponseDone {
-					realtimeUsage := realtimeEvent.Response.Usage
+				// APIDUO:ws-responses:BEGIN
+				if realtimeEvent.Type == dto.RealtimeEventTypeResponseDone && !duplicate {
+					var realtimeUsage *dto.RealtimeUsage
+					if realtimeEvent.Response != nil {
+						realtimeUsage = realtimeEvent.Response.Usage
+					}
+					// APIDUO:ws-responses:END
+					// APIDUO:ws-usage:BEGIN
 					if realtimeUsage != nil {
+						// APIDUO:ws-usage:END
 						usage.TotalTokens += realtimeUsage.TotalTokens
 						usage.InputTokens += realtimeUsage.InputTokens
 						usage.OutputTokens += realtimeUsage.OutputTokens
@@ -185,17 +271,24 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 						usage.OutputTokenDetails.TextTokens += realtimeUsage.OutputTokenDetails.TextTokens
 						quota, err = preConsumeUsage(c, info, usage, sumUsage)
 						if err != nil {
-							errChan <- fmt.Errorf("error consume usage: %v", err)
+							// APIDUO:ws-lifecycle:BEGIN
+							chargeFailed = true
+							reportError(fmt.Errorf("error consume usage: %v", err))
+							// APIDUO:ws-lifecycle:END
 							return
 						}
 						// 本次计费完成，清除
 						usage = &dto.RealtimeUsage{}
 
 						localUsage = &dto.RealtimeUsage{}
-					} else {
+						// APIDUO:billing-recovery:BEGIN
+					} else if localUsage.OutputTokens > 0 {
 						textToken, audioToken, err := service.CountTokenRealtime(info, *realtimeEvent, info.UpstreamModelName)
+						// APIDUO:billing-recovery:END
 						if err != nil {
-							errChan <- fmt.Errorf("error counting text token: %v", err)
+							// APIDUO:ws-lifecycle:BEGIN
+							reportError(fmt.Errorf("error counting text token: %v", err))
+							// APIDUO:ws-lifecycle:END
 							return
 						}
 						logger.LogInfo(c, common.LogText("type: %s, textToken: %d, audioToken: %d", realtimeEvent.Type, textToken, audioToken))
@@ -206,7 +299,10 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 						localUsage.InputTokenDetails.AudioTokens += audioToken
 						quota, err = preConsumeUsage(c, info, localUsage, sumUsage)
 						if err != nil {
-							errChan <- fmt.Errorf("error consume usage: %v", err)
+							// APIDUO:ws-lifecycle:BEGIN
+							chargeFailed = true
+							reportError(fmt.Errorf("error consume usage: %v", err))
+							// APIDUO:ws-lifecycle:END
 							return
 						}
 						// 本次计费完成，清除
@@ -217,7 +313,11 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					logger.LogInfo(c, common.LogText("realtime streaming localUsage: %v", localUsage))
 					logger.LogInfo(c, common.LogText("realtime streaming localUsage: %v", localUsage))
 
+					// APIDUO:realtime-input:BEGIN
+				} else if realtimeEvent.Type == dto.RealtimeEventConversationItemCreated {
+					// 消息已在客户端 create 计入对话输入，服务端回显不再计入输出。
 				} else if realtimeEvent.Type == dto.RealtimeEventTypeSessionUpdated || realtimeEvent.Type == dto.RealtimeEventTypeSessionCreated {
+					// APIDUO:realtime-input:END
 					realtimeSession := realtimeEvent.Session
 					if realtimeSession != nil {
 						// update audio format
@@ -227,7 +327,14 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 				} else {
 					textToken, audioToken, err := service.CountTokenRealtime(info, *realtimeEvent, info.UpstreamModelName)
 					if err != nil {
-						errChan <- fmt.Errorf("error counting text token: %v", err)
+						// APIDUO:ws-lifecycle:BEGIN
+						if session := wsmanager.FromContext(c.Request.Context()); session != nil {
+							id := c.GetString(common.RequestIdKey)
+							session.Attempt(id, "unmeasurable_output", 0)
+							session.Uncertain(id)
+						}
+						reportError(fmt.Errorf("error counting text token: %v", err))
+						// APIDUO:ws-lifecycle:END
 						return
 					}
 					logger.LogInfo(c, common.LogText("type: %s, textToken: %d, audioToken: %d", realtimeEvent.Type, textToken, audioToken))
@@ -237,6 +344,10 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					localUsage.OutputTokenDetails.AudioTokens += audioToken
 				}
 
+				// APIDUO:ws-lifecycle:BEGIN
+				locked = false
+				eventMu.Unlock()
+				// APIDUO:ws-lifecycle:END
 				if plugins != nil {
 					var responseUsage *dto.RealtimeUsage
 					if realtimeEvent.Response != nil {
@@ -244,7 +355,9 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					}
 					plugins.ServerEvent(realtimeEvent.Type, message, responseUsage, quota)
 				} else if err = writeClient(message); err != nil {
-					errChan <- fmt.Errorf("error writing to client: %v", err)
+					// APIDUO:ws-lifecycle:BEGIN
+					reportError(fmt.Errorf("error writing to client: %v", err))
+					// APIDUO:ws-lifecycle:END
 					return
 				}
 
@@ -265,13 +378,44 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	case <-c.Done():
 	}
 
-	if usage.TotalTokens != 0 {
+	// APIDUO:ws-lifecycle:BEGIN
+	// 任一端先断开时，另一端仍可能正在处理最后一次 response.done。
+	_ = clientConn.Close()
+	_ = targetConn.Close()
+	readers.Wait()
+	// APIDUO:ws-lifecycle:END
+	// APIDUO:ws-lifecycle:BEGIN
+	if !chargeFailed && usage.TotalTokens != 0 {
+		// APIDUO:ws-lifecycle:END
 		_, _ = preConsumeUsage(c, info, usage, sumUsage)
 	}
 
-	if localUsage.TotalTokens != 0 {
-		_, _ = preConsumeUsage(c, info, localUsage, sumUsage)
+	// APIDUO:ws-lifecycle:BEGIN
+	// 尚未完成的响应在断开时只参加最终差额结算，不再发起新的逐次预扣。
+	// APIDUO:billing-recovery:BEGIN
+	for _, b := range meter.unbound {
+		if b.usage.OutputTokens > 0 && !meter.bindInput(b, true) {
+			meter.unmeasured = true
+		}
 	}
+	if meter.unmeasured {
+		if ws := wsmanager.FromContext(c.Request.Context()); ws != nil {
+			id := c.GetString(common.RequestIdKey)
+			ws.Attempt(id, "ambiguous_response", 0)
+			ws.Uncertain(id)
+		}
+	} else {
+		for _, pending := range meter.deferred {
+			accumulateRealtimeUsage(pending, sumUsage)
+		}
+	}
+	// APIDUO:billing-recovery:END
+	for _, pending := range meter.open {
+		if pending.OutputTokens > 0 {
+			accumulateRealtimeUsage(pending, sumUsage)
+		}
+	}
+	// APIDUO:ws-lifecycle:END
 
 	// check usage total tokens, if 0, use local usage
 
@@ -283,6 +427,20 @@ func preConsumeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.R
 		return 0, fmt.Errorf("invalid usage pointer")
 	}
 
+	// APIDUO:ws-lifecycle:BEGIN
+	if usage.TotalTokens == 0 && usage.InputTokens == 0 && usage.OutputTokens == 0 {
+		return 0, nil
+	}
+	accumulateRealtimeUsage(usage, totalUsage)
+	return service.PreWssConsumeQuota(ctx, info, usage)
+}
+
+func accumulateRealtimeUsage(usage, totalUsage *dto.RealtimeUsage) {
+	// 上游已经返回的用量先纳入总计。未发起的扣款由最终差额结算接手。
+	if usage.TotalTokens == 0 && (usage.InputTokens > 0 || usage.OutputTokens > 0) {
+		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+	}
+	// APIDUO:ws-lifecycle:END
 	totalUsage.TotalTokens += usage.TotalTokens
 	totalUsage.InputTokens += usage.InputTokens
 	totalUsage.OutputTokens += usage.OutputTokens
@@ -291,6 +449,6 @@ func preConsumeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.R
 	totalUsage.InputTokenDetails.AudioTokens += usage.InputTokenDetails.AudioTokens
 	totalUsage.OutputTokenDetails.TextTokens += usage.OutputTokenDetails.TextTokens
 	totalUsage.OutputTokenDetails.AudioTokens += usage.OutputTokenDetails.AudioTokens
-	// clear usage
-	return service.PreWssConsumeQuota(ctx, info, usage)
+	// APIDUO:ws-lifecycle:BEGIN
+	// APIDUO:ws-lifecycle:END
 }

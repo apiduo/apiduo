@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,8 +21,10 @@ import (
 // error and refund rows never add to it. When the filter itself selects another
 // log type the intersection is empty and the stat is zero rather than leaking
 // the unfiltered consumption total.
-func SumLogStats(filter LogFilter, userId int) (stat Stat, err error) {
-	tx := LOG_DB.Table(logQueryTable())
+func SumLogStats(filter LogFilter, userId int, contexts ...context.Context) (stat Stat, err error) {
+	ctx, cancel := shortLogRead(contexts, nil)
+	defer cancel()
+	tx := LOG_DB.WithContext(ctx).Table(logQueryTable())
 	if userId > 0 {
 		tx = tx.Where("logs.user_id = ?", userId)
 	}

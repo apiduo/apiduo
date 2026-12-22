@@ -109,6 +109,8 @@ func writeOpsCache[T any](key string, value T) {
 // 否则改了时间窗却拿到旧结果——这类 bug 不会报错，只会让人看到错的数据。
 
 func CachedOpsSeries(ctx context.Context, from, to, bucket int64, modelFilter string) ([]model.OpsSeriesPoint, error) {
+	from, to = model.OpsWindow(from, to)
+	bucket = model.OpsBucket(from, to, bucket)
 	key := fmt.Sprintf("series:%d:%d:%d:%s", from, to, bucket, modelFilter)
 	return cachedOps(key, func() ([]model.OpsSeriesPoint, error) {
 		return model.ScanOpsSeries(ctx, from, to, bucket, modelFilter)
@@ -116,6 +118,7 @@ func CachedOpsSeries(ctx context.Context, from, to, bucket int64, modelFilter st
 }
 
 func CachedOpsBreakdown(ctx context.Context, from, to int64, dim, modelFilter string) ([]model.OpsBreakdownRow, error) {
+	from, to = model.OpsWindow(from, to)
 	key := fmt.Sprintf("breakdown:%d:%d:%s:%s", from, to, dim, modelFilter)
 	return cachedOps(key, func() ([]model.OpsBreakdownRow, error) {
 		return model.ScanOpsBreakdown(ctx, from, to, dim, modelFilter)
@@ -123,6 +126,7 @@ func CachedOpsBreakdown(ctx context.Context, from, to int64, dim, modelFilter st
 }
 
 func CachedErrorClusters(ctx context.Context, from, to int64, limit int, modelFilter string) ([]model.ErrorCluster, error) {
+	from, to = model.OpsWindow(from, to)
 	key := fmt.Sprintf("clusters:%d:%d:%d:%s", from, to, limit, modelFilter)
 	return cachedOps(key, func() ([]model.ErrorCluster, error) {
 		return model.ScanErrorClusters(ctx, from, to, limit, modelFilter)
@@ -130,6 +134,7 @@ func CachedErrorClusters(ctx context.Context, from, to int64, limit int, modelFi
 }
 
 func CachedChannelMargins(ctx context.Context, from, to int64) ([]model.ChannelMarginRow, error) {
+	from, to = model.OpsWindow(from, to)
 	key := fmt.Sprintf("margins:%d:%d", from, to)
 	return cachedOps(key, func() ([]model.ChannelMarginRow, error) {
 		return model.ScanChannelMargins(ctx, from, to)

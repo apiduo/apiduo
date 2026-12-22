@@ -15,10 +15,11 @@ import (
 // GetOpsSeries 返回错误率与延迟的时间线。
 func GetOpsSeries(c *gin.Context) {
 	from, to := opsRange(c)
-	bucket, _ := strconv.ParseInt(c.Query("bucket"), 10, 64)
-	if bucket <= 0 {
-		bucket = 600
+	bucket, err := strconv.ParseInt(c.Query("bucket"), 10, 64)
+	if err != nil {
+		bucket = 0
 	}
+	bucket = model.OpsBucket(from, to, bucket)
 	points, err := service.CachedOpsSeries(c.Request.Context(), from, to, bucket, c.Query("model"))
 	if err != nil {
 		common.ApiError(c, err)
@@ -47,7 +48,7 @@ func GetOpsBreakdown(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"dim": dim, "rows": rows})
+	common.ApiSuccess(c, gin.H{"from": from, "to": to, "dim": dim, "rows": rows})
 }
 
 // GetOpsChanges 返回时间窗内的变更事件，用于在时间线上标注竖线。
@@ -59,7 +60,7 @@ func GetOpsChanges(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"events": evs})
+	common.ApiSuccess(c, gin.H{"from": from, "to": to, "events": evs})
 }
 
 // CreateOpsChange 手工登记一次变更（发布、配置修改等无法自动捕获的动作）。
@@ -187,7 +188,7 @@ func GetOpsClusters(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"clusters": clusters})
+	common.ApiSuccess(c, gin.H{"from": from, "to": to, "clusters": clusters})
 }
 
 // ReassignOpsIncident 把事项转交给当前值班的人。
@@ -224,7 +225,7 @@ func GetOpsMargins(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"channels": rows})
+	common.ApiSuccess(c, gin.H{"from": from, "to": to, "channels": rows})
 }
 
 // GetOpsChannelCosts 返回单价配置。

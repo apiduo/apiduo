@@ -5,6 +5,9 @@ import { z } from 'zod'
 // ============================================================================
 
 export const apiKeySchema = z.object({
+  // APIDUO:token-version:BEGIN
+  edit_version: z.string().optional(),
+  // APIDUO:token-version:END
   id: z.number(),
   name: z.string(),
   key: z.string(),

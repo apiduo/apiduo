@@ -1544,6 +1544,24 @@
     "The reason cannot exceed 200 characters.": "The reason cannot exceed 200 characters.",
     "This rebuilds the subscription’s quota and concurrency state.": "This rebuilds the subscription’s quota and concurrency state.",
     "Uncertain reservations": "Uncertain reservations",
-    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Use 1–64 letters (A–Z, a–z), digits or . _ : -"
+    "Use 1–64 letters (A–Z, a–z), digits or . _ : -": "Use 1–64 letters (A–Z, a–z), digits or . _ : -",
+    "Cannot issue a statement before the billing period ends.": "Cannot issue a statement before the billing period ends.",
+    "Choose a past timestamp in Unix seconds.": "Choose a past timestamp in Unix seconds.",
+    "Confirm deletion of approximately {{rows}} log entries.": "Confirm deletion of approximately {{rows}} log entries.",
+    "Cannot delete logs from an open billing period.": "Cannot delete logs from an open billing period.",
+    "Wait for billing to finish before cleaning logs.": "Wait for billing to finish before cleaning logs.",
+    "Wait for pending log writes and replay to finish.": "Wait for pending log writes and replay to finish.",
+    "There are {{count}} undelivered task billing logs.": "There are {{count}} undelivered task billing logs.",
+    "Billing is incomplete for {{period}}.": "Billing is incomplete for {{period}}.",
+    "Estimated log entries to delete: {{rows}}.": "Estimated log entries to delete: {{rows}}.",
+    "Partially issued": "Partially issued",
+    "Wait for pending task billing logs to commit.": "Wait for pending task billing logs to commit.",
+    "This API key has changed. Refresh the list and try again.": "This API key has changed. Refresh the list and try again.",
+    "The billing statement archive has expired.": "The billing statement archive has expired.",
+    "Archive expired": "Archive expired",
+    "A worksheet can contain at most 1,048,575 detail rows.": "A worksheet can contain at most 1,048,575 detail rows.",
+    "Billing details changed during export. Try again.": "Billing details changed during export. Try again.",
+    "More than 200 users match. Narrow your search.": "More than 200 users match. Narrow your search.",
+    "This statement has too many rows for a draft export.": "This statement has too many rows for a draft export."
   }
 }

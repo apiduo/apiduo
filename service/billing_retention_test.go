@@ -31,13 +31,15 @@ func TestPurgeBillingBeforeRemovesOlderPeriodsOnly(t *testing.T) {
 	t.Setenv(ExportFileDirEnv, root)
 
 	seed := func(period string) (statement *model.BillingStatement, objectKey string) {
+		start, end, boundsErr := BillingPeriodBounds(period)
+		require.NoError(t, boundsErr)
 		statement = &model.BillingStatement{
 			Period: period, UserId: 7, Username: "u7", Status: model.BillingStatusIssued,
-			PeriodStart: 1, PeriodEnd: 2,
+			PeriodStart: start, PeriodEnd: end, Requests: 1, TotalQuota: 100, TotalAmount: "0.000200",
 		}
 		require.NoError(t, db.Create(statement).Error)
 		require.NoError(t, db.Create(&model.BillingStatementLine{
-			StatementId: statement.Id, UserId: 7, CreatedAt: 1,
+			StatementId: statement.Id, UserId: 7, CreatedAt: start,
 			Type: model.LogTypeConsume, Quota: 100, Amount: "0.000200",
 		}).Error)
 
@@ -98,13 +100,15 @@ func TestPurgeBillingBeforePagesThroughAllBatches(t *testing.T) {
 	t.Setenv(ExportFileDirEnv, root)
 
 	seed := func(period string, userId int) string {
+		start, end, boundsErr := BillingPeriodBounds(period)
+		require.NoError(t, boundsErr)
 		statement := &model.BillingStatement{
 			Period: period, UserId: userId, Username: "u", Status: model.BillingStatusIssued,
-			PeriodStart: 1, PeriodEnd: 2,
+			PeriodStart: start, PeriodEnd: end, Requests: 1, TotalQuota: 100, TotalAmount: "0.000200",
 		}
 		require.NoError(t, db.Create(statement).Error)
 		require.NoError(t, db.Create(&model.BillingStatementLine{
-			StatementId: statement.Id, UserId: userId, CreatedAt: 1,
+			StatementId: statement.Id, UserId: userId, CreatedAt: start,
 			Type: model.LogTypeConsume, Quota: 100, Amount: "0.000200",
 		}).Error)
 		objectKey := BillingExportKey(period, statement.Id, userId, BillingProjectionAdmin)

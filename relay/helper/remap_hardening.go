@@ -68,10 +68,12 @@ func (s *remapSettlement) Settle(quota int) error {
 			if s.writer.sse {
 				markRemapStreamFailure(s.info)
 			}
-			return err
+			// APIDUO:billing-recovery:BEGIN
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeResponseTooLarge, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 		}
 	}
 	return s.BillingSettler.Settle(quota)
+	// APIDUO:billing-recovery:END
 }
 
 // GuardRemapSettlement scopes the check to one attempt. ChannelMeta is still
@@ -111,7 +113,7 @@ func PreflightRemapHardening(c *gin.Context, info *relaycommon.RelayInfo, handle
 		keepAlive.mutex.Lock()
 		defer keepAlive.mutex.Unlock()
 	}
-	if !w.active || handlerErr != nil && !w.sse {
+	if !w.active || handlerErr != nil && !w.sse && w.failure == nil {
 		return handlerErr
 	}
 	err := w.prepare()

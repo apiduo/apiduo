@@ -62,10 +62,9 @@ func (w *WalletFunding) Settle(delta int) error {
 	if delta == 0 {
 		return nil
 	}
-	if delta > 0 {
-		return model.DecreaseUserQuota(w.userId, delta, false)
-	}
-	return model.IncreaseUserQuota(w.userId, -delta, false)
+	// APIDUO:billing-close:BEGIN
+	return model.SettleWalletDelta(w.userId, -delta)
+	// APIDUO:billing-close:END
 }
 
 func (w *WalletFunding) Refund() error {
@@ -74,7 +73,9 @@ func (w *WalletFunding) Refund() error {
 	}
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
-	return model.IncreaseUserQuota(w.userId, w.consumed, false)
+	// APIDUO:billing-close:BEGIN
+	return model.SettleWalletDelta(w.userId, w.consumed)
+	// APIDUO:billing-close:END
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +180,12 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 }
 
 func (s *SubscriptionFunding) Refund() error {
+	// APIDUO:subscription-refund:BEGIN
+	return s.refundReserved(0)
+}
+
+func (s *SubscriptionFunding) refundReserved(extra int) error {
+	// APIDUO:subscription-refund:END
 	// APIDUO:coding-plan-admission:BEGIN
 	if !s.coding && s.preConsumed <= 0 {
 		return nil
@@ -193,7 +200,9 @@ func (s *SubscriptionFunding) Refund() error {
 	}
 	/* APIDUO:coding-plan-admission:END */
 	return refundWithRetry(func() error {
-		return model.RefundSubscriptionPreConsume(s.requestId)
+		// APIDUO:subscription-refund:BEGIN
+		return model.RefundSubscriptionReservation(s.requestId, int64(extra))
+		// APIDUO:subscription-refund:END
 	})
 }
 
@@ -210,6 +219,11 @@ func refundWithRetry(fn func() error) error {
 			return nil
 		} else {
 			lastErr = err
+			// APIDUO:subscription-refund:BEGIN
+			if errors.Is(err, model.ErrQuotaCommitUnknown) {
+				break
+			}
+			// APIDUO:subscription-refund:END
 		}
 		if i < maxAttempts-1 {
 			time.Sleep(time.Duration(200*(i+1)) * time.Millisecond)

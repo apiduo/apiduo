@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -126,6 +128,27 @@ func previousBillingPeriod(now time.Time) string {
 	return local.AddDate(0, 0, -local.Day()).Format("2006-01")
 }
 
+func checkBillingInputs(ctx context.Context, period string, start, end int64) error {
+	if err := model.VerifyBillingLogVisibility(ctx); err != nil {
+		return err
+	}
+	if err := model.WaitTaskBillingLogProducersIdle(ctx, start, end, 15*time.Second); err != nil {
+		return err
+	}
+	if err := model.WaitLogWriterDrained(ctx, 15*time.Second); err != nil {
+		return err
+	}
+	pending, err := model.CountPendingTaskBillingLogs(ctx, start, end)
+	if err != nil {
+		return err
+	}
+	if pending > 0 {
+		return fmt.Errorf("billing period %s has %d undelivered task billing logs", period, pending)
+	}
+
+	return nil
+}
+
 // RunBillingIssueForPeriod 为一个账期出账：逐用户冻结明细、生成两份归档文件。
 //
 // 幂等：已 issued 的用户直接跳过；中途失败的用户会在下一次调用时重建
@@ -133,11 +156,18 @@ func previousBillingPeriod(now time.Time) string {
 // 出账与转发共用连接池，并行度越高，月末最后一天的真实请求越容易被拖慢。
 func RunBillingIssueForPeriod(ctx context.Context, period string) (BillingIssueResult, error) {
 	result := BillingIssueResult{Period: period}
-	start, end, err := BillingPeriodBounds(period)
+	if !billingActivity.TryRLock() {
+		return result, fmt.Errorf("log cleanup in progress")
+	}
+	defer billingActivity.RUnlock()
+	start, end, err := ClosedBillingPeriodBounds(period)
 	if err != nil {
 		return result, err
 	}
 
+	if err := checkBillingInputs(ctx, period, start, end); err != nil {
+		return result, err
+	}
 	userIds, err := model.ListBillingCandidateUsers(ctx, start, end)
 	if err != nil {
 		return result, err
@@ -151,7 +181,11 @@ func RunBillingIssueForPeriod(ctx context.Context, period string) (BillingIssueR
 			username = "user#" + strconv.Itoa(userId)
 		}
 
-		statement, created, err := BuildBillingStatement(ctx, period, userId, username, snapshot)
+		statement, created, err := buildBillingStatement(ctx, period, start, end, userId, username, snapshot)
+		if errors.Is(err, model.ErrBillingStatementRetired) || errors.Is(err, model.ErrNoBillableUsage) {
+			result.Skipped++
+			continue
+		}
 		if err != nil {
 			result.Failed++
 			common.SysLog(common.LogText("billing build failed: period=%s user=%d error=%s", period, userId, err.Error()))
@@ -216,6 +250,10 @@ var (
 
 // TryStartBillingIssue 抢占一次出账资格。已有出账在跑时返回 false。
 func TryStartBillingIssue(period string) bool {
+	if !billingActivity.TryRLock() {
+		return false
+	}
+	defer billingActivity.RUnlock()
 	if !billingIssueRunning.CompareAndSwap(false, true) {
 		return false
 	}

@@ -535,6 +535,11 @@ func TestUpdateTokenMasksKeyInResponse(t *testing.T) {
 		"cross_group_retry":    false,
 	}
 
+	// APIDUO:token-version:BEGIN
+	current, err := model.GetTokenByIds(token.Id, 1)
+	require.NoError(t, err)
+	body["expected_version"] = current.EditVersion()
+	// APIDUO:token-version:END
 	ctx, recorder := newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, 1)
 	UpdateToken(ctx)
 
@@ -621,6 +626,11 @@ func TestTokenAllowUserQuotaQueryOnCreateAndUpdate(t *testing.T) {
 				require.NoError(t, db.Model(token).Update("allow_user_quota_query", *tc.stored).Error)
 				body["id"] = token.Id
 				var ctx *gin.Context
+				// APIDUO:token-version:BEGIN
+				current, err := model.GetTokenByIds(token.Id, 1)
+				require.NoError(t, err)
+				body["expected_version"] = current.EditVersion()
+				// APIDUO:token-version:END
 				ctx, recorder = newAuthenticatedContext(t, http.MethodPut, tc.target, body, 1)
 				UpdateToken(ctx)
 			}
@@ -855,7 +865,15 @@ func verifyAPITokenAudit(t *testing.T) {
 					t.Cleanup(func() { require.NoError(t, model.DB.Callback().Update().Remove("token-audit:fail")) })
 				}
 			}
-			request := httptest.NewRequest(tc.method, "/api/token"+replace.Replace(tc.path), strings.NewReader(replace.Replace(tc.body)))
+			// APIDUO:token-version:BEGIN
+			body := replace.Replace(tc.body)
+			if tc.method == "PUT" && tc.path == "/" && (tc.success || tc.failWrite) {
+				current, err := model.GetTokenByIds(owned.Id, user.Id)
+				require.NoError(t, err)
+				body = strings.Replace(body, "{", `{"expected_version":"`+current.EditVersion()+`",`, 1)
+			}
+			request := httptest.NewRequest(tc.method, "/api/token"+replace.Replace(tc.path), strings.NewReader(body))
+			// APIDUO:token-version:END
 			credential := jwt
 			if tc.usePAT {
 				credential = pat

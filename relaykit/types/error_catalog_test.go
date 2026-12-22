@@ -2,9 +2,45 @@ package types
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
+	"github.com/stretchr/testify/require"
 )
+
+func TestHideErrMsgDoesNotPrintTransportError(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		t.Run(fmt.Sprintf("debug=%t", debug), func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			require.NoError(t, err)
+			defer reader.Close()
+			stdout, previous := os.Stdout, kitutil.Debug.Swap(debug)
+			defer func() {
+				os.Stdout = stdout
+				kitutil.Debug.Store(previous)
+			}()
+			os.Stdout = writer
+			cause := &url.Error{Op: "Post", URL: "https://upstream.test/chat?access_token=secret-token", Err: errors.New("timeout")}
+			got := NewError(cause, ErrorCodeDoRequestFailed, ErrOptionWithHideErrMsg("masked"))
+			fmt.Println("[SYS] next")
+			require.NoError(t, writer.Close())
+			output, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			require.NotContains(t, string(output), "secret-token")
+			require.Equal(t, "[SYS] next\n", string(output))
+			require.Equal(t, "masked", got.Error())
+			require.Equal(t, ErrorCodeDoRequestFailed, got.GetErrorCode())
+			require.Equal(t, http.StatusInternalServerError, got.StatusCode)
+			require.Nil(t, got.RelayError)
+		})
+	}
+}
 
 func TestClientFacingHidesUpstreamModelName(t *testing.T) {
 	upstream := OpenAIError{

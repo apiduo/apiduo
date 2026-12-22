@@ -643,11 +643,8 @@ func TestExecuteTaskSubmissionCodingPlanIntentBeforeSettlement(t *testing.T) {
 	assert.Equal(t, int64(1), count)
 }
 
-func TestImmediateTaskSettlementDatabase(t *testing.T) {
-	db := setupTaskBillingDatabase(t)
-	const expression = `u("units") == 7 ? tier("missing", u("missing") * 1.0) : u("units") == 8 ? tier("invalid", -1.0) : u("units") > 3 ? tier("bulk", u("units") * 0.01) : tier("small", u("units") * 0.01)`
-	withTieredBillingConfig(t, map[string]string{"document-model": "tiered_expr"}, map[string]string{"document-model": expression})
-	const source = `
+// APIDUO:billing-recovery:BEGIN
+const settlementTestPlugin = `
 export const meta={apiVersion:1,key:"generic-settlement",name:"Generic settlement",version:"1.0.0",author:{name:"Test"},models:["document-model"],fetchMode:"per_task",usageSchema:{units:{type:"number",unit:"count"}}};
 export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/compile",body:ctx.requestBody};}
 export function parseSubmitResponse(ctx,resp){return {taskId:"vendor-job",taskData:resp.body,immediate:{status:resp.body.status,reason:"provider rejected job"}};}
@@ -656,7 +653,15 @@ export function extractUsageOnComplete(ctx,result,body){return body.usage;}
 export function parseTaskResult(){throw new Error("completed submissions must not poll");}
 export function buildQueryRequest(){throw new Error("completed submissions must not poll");}
 `
-	plugin, err := pluginruntime.CompilePlugin(source, pluginruntime.Options{})
+
+// APIDUO:billing-recovery:END
+func TestImmediateTaskSettlementDatabase(t *testing.T) {
+	db := setupTaskBillingDatabase(t)
+	const expression = `u("units") == 7 ? tier("missing", u("missing") * 1.0) : u("units") == 8 ? tier("invalid", -1.0) : u("units") > 3 ? tier("bulk", u("units") * 0.01) : tier("small", u("units") * 0.01)`
+	withTieredBillingConfig(t, map[string]string{"document-model": "tiered_expr"}, map[string]string{"document-model": expression})
+	// APIDUO:billing-recovery:BEGIN
+	plugin, err := pluginruntime.CompilePlugin(settlementTestPlugin, pluginruntime.Options{})
+	// APIDUO:billing-recovery:END
 	require.NoError(t, err)
 	for index, tc := range []struct {
 		name, status string

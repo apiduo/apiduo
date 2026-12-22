@@ -339,6 +339,10 @@ func writeProfileColumns(p *ModelProfile, expectedVersion *int64) error {
 // SaveProfile 新建或更新。更新时不允许改 ModelId —— 它是与渠道对齐的业务键，
 // 改名等于换一个模型，应该新建一条而不是原地改。
 func SaveProfile(p *ModelProfile) error {
+	return saveProfile(p, nil)
+}
+
+func saveProfile(p *ModelProfile, expectedVersion *int64) error {
 	if err := normalizeAndValidateProfile(p); err != nil {
 		return err
 	}
@@ -367,7 +371,7 @@ func SaveProfile(p *ModelProfile) error {
 	// 只改显示名的脚本）都会在保存时把模型静默停用 —— agent 那边直接看不到它，
 	// 而界面显示的是「保存成功」。
 	p.Enabled = existing.Enabled
-	return writeProfileColumns(p, nil)
+	return writeProfileColumns(p, expectedVersion)
 }
 
 // validateProfileShape 校验声明的形状与长度。

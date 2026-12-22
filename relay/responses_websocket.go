@@ -243,6 +243,11 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 }
 
 func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest) (apiErr *types.NewAPIError) {
+	// APIDUO:ws-handoff:BEGIN
+	if session := wsmanager.FromContext(c.Request.Context()); session != nil {
+		defer session.ReportRequest(c.GetString(common.RequestIdKey), appmodel.RecordWebSocketGap)
+	}
+	// APIDUO:ws-handoff:END
 	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
 	started := time.Now()

@@ -351,12 +351,13 @@ func apiObservations(c *gin.Context) {
 		return
 	}
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	days = observationDays(days)
 	p, err := GetProfile(id)
 	if err != nil {
 		apiWriteErr(c, "读取能力声明", err)
 		return
 	}
-	stats, err := Observations(p, days)
+	stats, err := observations(c.Request.Context(), p, days)
 	if err != nil {
 		apiWriteErr(c, "查询观察数据", err)
 		return
@@ -380,12 +381,13 @@ func apiAudit(c *gin.Context) {
 		return
 	}
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	days = observationDays(days)
 	p, err := GetProfile(id)
 	if err != nil {
 		apiWriteErr(c, "读取能力声明", err)
 		return
 	}
-	stats, err := Observations(p, days)
+	stats, err := observations(c.Request.Context(), p, days)
 	if err != nil {
 		apiWriteErr(c, "查询观察数据", err)
 		return
@@ -531,11 +533,8 @@ func apiAdoptSuggestion(c *gin.Context) {
 		apiWriteErr(c, "读取能力声明", err)
 		return
 	}
-	days := body.Days
-	if days <= 0 || days > 90 {
-		days = 7
-	}
-	stats, err := Observations(p, days)
+	days := observationDays(body.Days)
+	stats, err := observations(c.Request.Context(), p, days)
 	if err != nil {
 		apiWriteErr(c, "查询观察数据", err)
 		return
@@ -558,7 +557,11 @@ func apiAdoptSuggestion(c *gin.Context) {
 		apiWriteErr(c, "采纳建议", err)
 		return
 	}
-	if err := SaveProfile(&p); err != nil {
+	if err := saveProfile(&p, &p.Version); err != nil {
+		if errors.Is(err, ErrProfileConflict) {
+			common.ApiErrorStatus(c, http.StatusConflict, err)
+			return
+		}
 		apiWriteErr(c, "保存能力声明", err)
 		return
 	}

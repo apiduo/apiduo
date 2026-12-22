@@ -98,6 +98,7 @@ func setupIsolatedClickHouseLogs(t *testing.T) (*gorm.DB, string, string) {
 		common.SetDatabaseTypes(previousMain, previousLog)
 		initCol()
 	})
+	isolateLogWriter(t)
 	t.Setenv("LOG_SQL_DSN", targetDSN)
 	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "0")
 	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
@@ -117,7 +118,7 @@ func setupIsolatedClickHouseLogs(t *testing.T) (*gorm.DB, string, string) {
 func TestDeliverTaskLogClickHouse(t *testing.T) {
 	db, name, targetDSN := setupIsolatedClickHouseLogs(t)
 	main := DB
-	require.NoError(t, main.AutoMigrate(&TaskBillingLogOutbox{}))
+	require.NoError(t, main.AutoMigrate(&TaskBillingLogOutbox{}, &BillingCompletionReceipt{}, &BillingStatement{}, &BillingStatementLine{}))
 	exists, err := clickHouseLogTableExists("logs")
 	require.NoError(t, err)
 	require.False(t, exists)
@@ -214,12 +215,71 @@ func TestDeliverTaskLogClickHouse(t *testing.T) {
 		})
 	}
 
-	t.Run("outbox retry and lost acknowledgement", func(t *testing.T) {
-		task := Task{ID: 81}
-		entry := Log{UserId: 10, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: "outbox", Quota: 100000}
+	t.Run("same amount different model stays pending", func(t *testing.T) {
+		head := BillingStatement{UserId: 102, Period: "2026-10", Status: BillingStatusIssued}
+		require.NoError(t, main.Create(&head).Error)
+		const request = "different-model"
+		entry := Log{UserId: 102, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: request, ModelName: "new", TokenName: "one", Quota: 100000}
+		sibling := entry
+		sibling.ModelName = "old"
+		require.NoError(t, db.Omit("task_event_key").Create(&sibling).Error)
+		require.NoError(t, main.Create(&BillingStatementLine{UserId: 102, StatementId: head.Id, CreatedAt: lastSecond, RequestId: request, Quota: 100000, Type: LogTypeConsume, ModelName: sibling.ModelName, TokenName: "one"}).Error)
+		require.NoError(t, saveTaskLogIntent(main, 102, "task_initial:102", taskBillingPayload{InitialRequestID: request, Delta: entry}))
+		require.ErrorContains(t, FlushTaskBillingLogs(t.Context(), 1), "metadata mismatch")
+		var pending TaskBillingLogOutbox
+		require.NoError(t, main.Where("task_id = ?", 102).First(&pending).Error)
+		require.Zero(t, pending.DeliveredAt)
+		var stored []Log
+		require.NoError(t, db.Raw("SELECT * FROM logs WHERE request_id=? SETTINGS final=0", request).Scan(&stored).Error)
+		assert.Equal(t, []Log{sibling}, stored)
+	})
+	t.Run("same projection different channel stays pending", func(t *testing.T) {
+		head := BillingStatement{UserId: 103, Period: "2026-10", Status: BillingStatusPaid}
+		require.NoError(t, main.Create(&head).Error)
+		const request = "different-channel"
+		entry := Log{UserId: 103, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: request, ChannelId: 19, Quota: 123}
+		sibling := entry
+		sibling.ChannelId++
+		require.NoError(t, db.Omit("task_event_key").Create(&sibling).Error)
+		require.NoError(t, main.Create(&BillingStatementLine{UserId: 103, StatementId: head.Id, CreatedAt: lastSecond, RequestId: request, Quota: 123, Type: LogTypeConsume}).Error)
+		require.NoError(t, saveTaskLogIntent(main, 103, "task_initial:103", taskBillingPayload{InitialRequestID: request, Delta: entry}))
+		require.ErrorContains(t, FlushTaskBillingLogs(t.Context(), 1), "no unique identical source event")
+		var row TaskBillingLogOutbox
+		require.NoError(t, main.Where("task_id = ?", 103).First(&row).Error)
+		require.Zero(t, row.DeliveredAt)
+		var stored []Log
+		require.NoError(t, db.Raw("SELECT * FROM logs WHERE request_id=? SETTINGS final=0", request).Scan(&stored).Error)
+		assert.Equal(t, []Log{sibling}, stored)
+	})
+	t.Run("wrong amount keeps issued event pending", func(t *testing.T) {
+		head := BillingStatement{UserId: 101, Period: "2026-10", Status: BillingStatusIssued}
+		require.NoError(t, main.Create(&head).Error)
+		const request = "outbox-mismatch"
+		entry := Log{UserId: 101, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: request, Quota: 100000}
 		sibling := entry
 		sibling.Quota = 10
 		require.NoError(t, db.Omit("task_event_key").Create(&sibling).Error)
+		require.NoError(t, main.Create(&BillingStatementLine{UserId: 101, StatementId: head.Id, CreatedAt: lastSecond, RequestId: request, Quota: 10, Type: LogTypeConsume}).Error)
+		require.NoError(t, saveTaskLogIntent(main, 101, "task_initial:101", taskBillingPayload{InitialRequestID: request, Delta: entry}))
+		require.ErrorContains(t, FlushTaskBillingLogs(t.Context(), 1), "late billing event")
+		var pending TaskBillingLogOutbox
+		require.NoError(t, main.Where("task_id = ?", 101).First(&pending).Error)
+		assert.Zero(t, pending.DeliveredAt)
+		assert.Contains(t, pending.LastError, "no unique matching line")
+		var stored []Log
+		require.NoError(t, db.Raw("SELECT * FROM logs WHERE request_id=? SETTINGS final=0", request).Scan(&stored).Error)
+		assert.Equal(t, []Log{sibling}, stored)
+	})
+	t.Run("matching amount and user outbox retry and lost acknowledgement", func(t *testing.T) {
+		task := Task{ID: 81}
+		head := BillingStatement{UserId: 10, Period: "2026-10", Status: BillingStatusIssued}
+		require.NoError(t, main.Create(&head).Error)
+		require.NoError(t, main.Create(&BillingStatementLine{UserId: 10, StatementId: head.Id, CreatedAt: lastSecond, RequestId: "outbox", Type: LogTypeConsume, Quota: 100000, ModelName: "m"}).Error)
+		entry := Log{UserId: 10, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: "outbox", Quota: 100000, ModelName: "m"}
+		sibling := entry
+		sibling.Quota = 10
+		require.NoError(t, db.Omit("task_event_key").Create(&sibling).Error)
+		require.NoError(t, db.Omit("task_event_key").Create(&entry).Error)
 		require.NoError(t, saveTaskLogIntent(main, task.ID, "task_initial:81", taskBillingPayload{
 			InitialRequestID: entry.RequestId, Delta: entry,
 		}))
@@ -245,6 +305,21 @@ func TestDeliverTaskLogClickHouse(t *testing.T) {
 		assert.Equal(t, []Log{sibling, entry}, stored)
 	})
 
+	t.Run("limited session cannot hide shifted sibling", func(t *testing.T) {
+		entry := Log{UserId: 14, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: "limited-shift", Quota: 101}
+		sibling, shifted := entry, entry
+		sibling.ChannelId = 2
+		shifted.CreatedAt++
+		require.NoError(t, db.Omit("task_event_key").Create(&[]Log{sibling, shifted}).Error)
+		useClickHouseLogTestSettings(t, targetDSN, name, map[string]string{"limit": "1"})
+		var observed []Log
+		require.NoError(t, LOG_DB.Raw("SELECT * FROM logs FINAL WHERE request_id=? ORDER BY created_at", entry.RequestId).Scan(&observed).Error)
+		require.Equal(t, []Log{sibling}, observed)
+		require.ErrorContains(t, deliverTaskLog(LOG_DB, &entry, "limited"), "legacy shifted task log found at created_at+1")
+		var stored []Log
+		require.NoError(t, db.Raw("SELECT * FROM logs WHERE request_id=? ORDER BY created_at SETTINGS final=0", entry.RequestId).Scan(&stored).Error)
+		assert.Equal(t, []Log{sibling, shifted}, stored)
+	})
 	t.Run("legacy shifted delivery remains pending", func(t *testing.T) {
 		entry := Log{UserId: 13, Type: LogTypeConsume, CreatedAt: lastSecond, RequestId: "shifted", Quota: 100000}
 		shifted := entry

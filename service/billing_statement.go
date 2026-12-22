@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -98,28 +99,64 @@ type billingTotals struct {
 	hasConsume bool
 }
 
+func ClosedBillingPeriodBounds(period string) (int64, int64, error) {
+	start, end, err := BillingPeriodBounds(period)
+	if err != nil {
+		return 0, 0, err
+	}
+	if period >= CurrentBillingPeriod(time.Now()) {
+		return 0, 0, common.NewMessage("Cannot issue a statement before the billing period ends.")
+	}
+	return start, end, nil
+}
+
+// 单实例内串行构建，防止直接调用者把另一个正在构建的账单当作中断现场。
+var billingBuildMu sync.Mutex
+
 // BuildBillingStatement 为 userId 生成 period 的账单。
 //
-// 幂等：同一 (period, user_id) 只允许一份；已存在则原样返回，不重算。
+// 幂等：同一 (period, user_id) 只允许一份；已发布或作废则原样返回，不重算。
 // 未出账的当月不落库 —— 当月是实时聚合，没有快照可言。
 func BuildBillingStatement(ctx context.Context, period string, userId int, username string, snapshot BillingSnapshot) (*model.BillingStatement, bool, error) {
-	start, end, err := BillingPeriodBounds(period)
+	start, end, err := ClosedBillingPeriodBounds(period)
 	if err != nil {
 		return nil, false, err
 	}
 
-	if existing, found, err := model.FindBillingStatement(period, userId); err != nil {
+	if !billingActivity.TryRLock() {
+		return nil, false, fmt.Errorf("log cleanup in progress")
+	}
+	defer billingActivity.RUnlock()
+	if err := checkBillingInputs(ctx, period, start, end); err != nil {
 		return nil, false, err
-	} else if found {
+	}
+	return buildBillingStatement(ctx, period, start, end, userId, username, snapshot)
+}
+
+func buildBillingStatement(ctx context.Context, period string, start, end int64, userId int, username string, snapshot BillingSnapshot) (*model.BillingStatement, bool, error) {
+	billingBuildMu.Lock()
+	defer billingBuildMu.Unlock()
+	existing, found, err := model.FindBillingStatement(period, userId)
+	if err != nil {
+		return nil, false, err
+	} else if found && existing.Status != model.BillingStatusBuilding {
 		return existing, false, nil
 	}
 
+	retired, err := model.BillingStatementRetired(ctx, period, userId)
+	if err != nil {
+		return nil, false, err
+	}
+	if retired {
+		return nil, false, model.ErrBillingStatementRetired
+	}
 	now := time.Now().Unix()
 	statement := &model.BillingStatement{
 		Period:       period,
 		UserId:       userId,
 		Username:     username,
-		Status:       model.BillingStatusIssued,
+		Status:       model.BillingStatusBuilding,
+		TotalAmount:  "0",
 		PeriodStart:  start,
 		PeriodEnd:    end,
 		IssuedAt:     now,
@@ -130,7 +167,10 @@ func BuildBillingStatement(ctx context.Context, period string, userId int, usern
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	if err := model.DB.Create(statement).Error; err != nil {
+	if found {
+		statement.Id = existing.Id
+	}
+	if err := statement.BeginBuild(ctx); err != nil {
 		return nil, false, err
 	}
 
@@ -140,29 +180,34 @@ func BuildBillingStatement(ctx context.Context, period string, userId int, usern
 		if committed {
 			return
 		}
-		model.DB.Where("statement_id = ?", statement.Id).Delete(&model.BillingStatementLine{})
-		model.DB.Delete(statement)
+		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := statement.DiscardBuild(cleanup); err != nil {
+			common.SysError(common.LogText("billing cleanup failed: statement=%d error=%s", statement.Id, err.Error()))
+		}
 	}()
 
 	batch := make([]*model.BillingStatementLine, 0, billingLineBatch)
 	totals := billingTotals{}
+	var processed int64
 
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
-		if err := model.InsertBillingStatementLines(batch); err != nil {
+		if err := model.InsertBillingStatementLinesContext(ctx, batch); err != nil {
 			return err
 		}
 		batch = batch[:0]
 		return nil
 	}
 
-	err = model.StreamUserLogsForBilling(ctx, userId, start, end, model.BillingLineFilter{}, func(log *model.Log) error {
+	consume := func(log *model.Log) error {
 		line := billingLineFromLog(log, snapshot)
 		line.StatementId = statement.Id
 		line.UserId = userId
 		batch = append(batch, line)
+		processed++
 
 		switch log.Type {
 		case model.LogTypeConsume:
@@ -181,22 +226,48 @@ func BuildBillingStatement(ctx context.Context, period string, userId int, usern
 			return flush()
 		}
 		return nil
-	})
-	if err != nil {
-		return nil, false, err
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		if err := model.StreamUserLogsForBilling(ctx, userId, start, end, model.BillingLineFilter{}, consume); err != nil {
+			return nil, false, err
+		}
+	} else {
+		// SQL 日志可能与主库共用唯一连接。每页 Find 结束后才允许写入明细。
+		var cursor model.BillingLineCursor
+		for {
+			page, err := model.ListUserLogsForBilling(ctx, userId, start, end, model.BillingLineFilter{}, cursor, model.BillingLinePageSizeMax)
+			if err != nil {
+				return nil, false, err
+			}
+			for _, log := range page {
+				if err := consume(log); err != nil {
+					return nil, false, err
+				}
+			}
+			if len(page) < model.BillingLinePageSizeMax {
+				break
+			}
+			cursor = model.BillingLineCursorFromLog(page[len(page)-1])
+		}
 	}
 	if err := flush(); err != nil {
 		return nil, false, err
 	}
 
+	sourceCount, err := model.CountUserLogsForBilling(ctx, userId, start, end)
+	if err != nil {
+		return nil, false, err
+	}
+	if sourceCount != processed {
+		return nil, false, fmt.Errorf("billing source count %d differs from processed rows %d", sourceCount, processed)
+	}
 	statement.Requests = totals.requests
 	statement.Errors = totals.errors
 	statement.Refunds = totals.refunds
 	statement.TotalQuota = totals.quota
 	statement.TotalAmount = snapshot.AmountOf(totals.quota)
-	if err := model.DB.Model(statement).
-		Select("requests", "errors", "refunds", "total_quota", "total_amount", "updated_at").
-		Updates(statement).Error; err != nil {
+	statement.UpdatedAt = time.Now().Unix()
+	if err := statement.Publish(ctx, processed); err != nil {
 		return nil, false, err
 	}
 

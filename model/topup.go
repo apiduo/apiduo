@@ -230,6 +230,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		}
 		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("epay topup"))
+	// APIDUO:wallet-sync:END
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) {
 			common.SysError(common.LogText("epay topup failed: %s", err.Error()))
@@ -239,7 +242,6 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 	if alreadyDone {
 		return true, nil
 	}
-	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("epay topup"))
 
 	common.SysLog(common.LogText("Epay top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
@@ -304,6 +306,9 @@ func RechargeOfficial(tradeNo string, expectedProvider string, actualPaymentMeth
 		}
 		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("official topup"))
+	// APIDUO:wallet-sync:END
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) && !errors.Is(err, ErrTopUpAmountMismatch) {
 			common.SysError(common.LogText("official topup failed: %s", err.Error()))
@@ -313,7 +318,6 @@ func RechargeOfficial(tradeNo string, expectedProvider string, actualPaymentMeth
 	if alreadyDone {
 		return true, nil
 	}
-	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("official topup"))
 
 	common.SysLog(common.LogText("Official top-up succeeded trade_no=%s provider=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.PaymentProvider, topUp.UserId, quotaToAdd, topUp.Money))
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", topUp.Money)}), callerIp, topUp.PaymentMethod, topUp.PaymentProvider)
@@ -387,12 +391,14 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			"stripe_customer": customerId,
 		})
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("stripe topup"))
+	// APIDUO:wallet-sync:END
 
 	if err != nil {
 		common.SysError(common.LogText("topup failed: %s", err.Error()))
 		return errors.New("top-up failed")
 	}
-	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("stripe topup"))
 
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quota), "amount": topUp.Amount}), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
 
@@ -622,13 +628,15 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		paymentMethod = topUp.PaymentMethod
 		return nil
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(userId, quotaToAdd, common.LogText("manual topup"))
+	// APIDUO:wallet-sync:END
 
 	if err != nil {
 		return err
 	}
 
 	// 事务外记录日志，避免阻塞
-	syncCreditUserQuotaCache(userId, quotaToAdd, common.LogText("manual topup"))
 	RecordTopupLog(userId, common.NewMessage("Administrator completed the order, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", payMoney)}), callerIp, paymentMethod, "admin")
 	return nil
 }
@@ -692,12 +700,14 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 
 		return creditTopUpQuota(tx, topUp.UserId, quota, updateFields)
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("creem topup"))
+	// APIDUO:wallet-sync:END
 
 	if err != nil {
 		common.SysError(common.LogText("creem topup failed: %s", err.Error()))
 		return errors.New("top-up failed")
 	}
-	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("creem topup"))
 
 	RecordTopupLog(topUp.UserId, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Creem", "quota": quota, "amount": fmt.Sprintf("%.2f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentMethodCreem)
 
@@ -750,12 +760,14 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 
 		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("waffo topup"))
+	// APIDUO:wallet-sync:END
 
 	if err != nil {
 		common.SysError(common.LogText("waffo topup failed: %s", err.Error()))
 		return errors.New("top-up failed")
 	}
-	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("waffo topup"))
 
 	if quotaToAdd > 0 {
 		RecordTopupLog(topUp.UserId, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Waffo", "quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%.2f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentMethodWaffo)
@@ -810,12 +822,14 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 
 		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
 	})
+	// APIDUO:wallet-sync:BEGIN
+	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("waffo pancake topup"))
+	// APIDUO:wallet-sync:END
 
 	if err != nil {
 		common.SysError(common.LogText("waffo pancake topup failed: %s", err.Error()))
 		return errors.New("top-up failed")
 	}
-	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("waffo pancake topup"))
 
 	if quotaToAdd > 0 {
 		RecordLog(topUp.UserId, LogTypeTopup, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Waffo Pancake", "quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%.2f", topUp.Money)}))

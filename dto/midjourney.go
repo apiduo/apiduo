@@ -42,6 +42,10 @@ type MidjourneyUploadResponse struct {
 type MidjourneyResponseWithStatusCode struct {
 	StatusCode int `json:"statusCode"`
 	Response   MidjourneyResponse
+
+	// APIDUO:billing-recovery:BEGIN
+	Upload *MidjourneyUploadResponse `json:"-"`
+	// APIDUO:billing-recovery:END
 }
 
 type MidjourneyDto struct {

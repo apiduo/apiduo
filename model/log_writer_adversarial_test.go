@@ -15,7 +15,6 @@ package model
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -67,11 +66,13 @@ func (i *adversarialNoopInserter) Close() error { return nil }
 func withAdversarialWriter(t *testing.T, w *logWriter, fn func()) {
 	t.Helper()
 	apiduoLogWriterMu.Lock()
+	blocked := logReplayBlocked.Load()
 	previous := apiduoLogWriter
 	apiduoLogWriter = w
 	apiduoLogWriterMu.Unlock()
 	t.Cleanup(func() {
 		apiduoLogWriterMu.Lock()
+		logReplayBlocked.Store(blocked)
 		apiduoLogWriter = previous
 		apiduoLogWriterMu.Unlock()
 	})
@@ -123,11 +124,7 @@ func TestAdversarial_EnqueueFallsBackWhenQueueIsFull(t *testing.T) {
 // 2. Shutdown race: enqueue after stop is non-deterministic
 // ---------------------------------------------------------------------------
 
-// ShutdownLogWriter sets apiduoLogWriter=nil, closes stop, then waits for run()
-// to drain. Any in-flight request that already copied the writer pointer can
-// still call enqueueLog. With both select cases ready, Go picks at random:
-//   - ch <- log  => the row is accepted but run() may have returned => lost
-//   - <-stop     => handled=true with an error => createLog drops the row
+// A stopped writer must hand the row back even if the queue has space.
 func TestAdversarial_EnqueueAfterStopFallsBack(t *testing.T) {
 	w := &logWriter{
 		ch:       make(chan *Log, 8),
@@ -627,6 +624,8 @@ func TestAdversarial_CorruptMarkerFallsBackToFullReplay(t *testing.T) {
 // switch is off. apiduo.cn runs SQLite with no LOG_SQL_DSN, so none of the
 // writer code is reachable there.
 func TestAdversarial_StartLogWriterNoOpWithoutClickHouse(t *testing.T) {
+	isolateLogWriter(t)
+	t.Setenv("LOG_SQL_DSN", "")
 	var previous common.DatabaseType
 	for _, dt := range []common.DatabaseType{
 		common.DatabaseTypeSQLite, common.DatabaseTypeMySQL,
@@ -651,12 +650,37 @@ func TestAdversarial_StartLogWriterNoOpWithoutClickHouse(t *testing.T) {
 	assert.Nil(t, apiduoLogWriter, "开关关闭时行为与上游完全一致")
 }
 
-// The spool payload is JSON; a malformed record must be skipped without
-// blocking later records. Corrupt rows are dropped, not retried.
-func TestAdversarial_ReplaySkipsCorruptRecord(t *testing.T) {
+func TestLogSpoolMarkerBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	spool, err := newLogSpool(dir, 0)
+	require.NoError(t, err)
+	defer spool.Close()
+	name, end, err := spool.Append([]byte("{}\n{}\n"))
+	require.NoError(t, err)
+	path := filepath.Join(dir, logSpoolMarkerName)
+	require.NoError(t, spool.Confirm(name, 3))
+	require.NoError(t, os.Mkdir(path+".tmp", 0700))
+	require.Error(t, spool.Confirm(name, end))
+	require.EqualValues(t, 3, spool.marker.Offset)
+	reopened, err := newLogSpool(dir, 0)
+	require.NoError(t, err)
+	require.Equal(t, spool.marker, reopened.marker)
+	for _, bad := range []logSpoolMarker{{name, -1}, {name, 2}, {name, end + 1}, {"../" + name, 0}, {"logspool-missing.jsonl", 0}, {"other", 0}} {
+		raw, err := common.Marshal(bad)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, raw, 0600))
+		_, err = newLogSpool(dir, 0)
+		require.Error(t, err)
+		kept, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, raw, kept)
+	}
+}
+
+func TestAdversarial_ReplayStopsAtCorruptRecord(t *testing.T) {
 	dir := t.TempDir()
 	name := logSpoolPrefix + "-20261107T000000.000000000" + logSpoolSuffix
-	good, err := json.Marshal(&Log{UserId: 9, RequestId: "good", Type: LogTypeConsume})
+	good, err := common.Marshal(&Log{UserId: 9, RequestId: "good", Type: LogTypeConsume})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name),
 		append(append([]byte("{"+"broken\n"), append(good, '\n')...), '\n'), 0o644))
@@ -672,9 +696,16 @@ func TestAdversarial_ReplaySkipsCorruptRecord(t *testing.T) {
 		done:     make(chan struct{}),
 	}
 	replayed, err := w.replay()
+	require.ErrorContains(t, err, "corrupt log spool")
+	require.Zero(t, replayed)
+	require.NoFileExists(t, filepath.Join(dir, logSpoolMarkerName))
+	data, err := os.ReadFile(filepath.Join(dir, name))
 	require.NoError(t, err)
-	t.Logf("证据：坏记录被跳过且不计入 replay 计数，replayed=%d（坏行永久丢失）", replayed)
-	assert.EqualValues(t, 1, replayed)
+	require.Equal(t, "{broken\n"+string(good)+"\n\n", string(data))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), append(good, '\n'), 0600))
+	replayed, err = w.replay()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, replayed)
 }
 
 // ---------------------------------------------------------------------------

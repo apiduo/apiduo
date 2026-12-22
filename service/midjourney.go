@@ -2,9 +2,10 @@ package service
 
 import (
 	"context"
+	// APIDUO:billing-recovery:BEGIN
 	"errors"
-	"fmt"
 	"io"
+	// APIDUO:billing-recovery:END
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,6 +36,9 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	if task == nil {
 		return false, errors.New("Midjourney task is nil")
 	}
+	// APIDUO:billing-recovery:BEGIN
+	task.BillingTokenRef, task.BillingIntent = "", ""
+	// APIDUO:billing-recovery:END
 	task.Quota = 0
 	task.TokenId = 0
 	task.BillingChannelId = 0
@@ -56,8 +60,15 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	if relayInfo.ChannelMeta != nil && relayInfo.ChannelId > 0 {
 		task.BillingChannelId = relayInfo.ChannelId
 	}
-	return true, nil
+	// APIDUO:billing-recovery:BEGIN
+	if !relayInfo.IsPlayground && relayInfo.TokenId > 0 {
+		task.TokenId = relayInfo.TokenId
+		task.BillingTokenRef = model.AccessTokenFingerprint(relayInfo.TokenKey)
+	}
+	return true, task.FreezeSubmissionLog(nil, model.RecordConsumeLogParams{ModelName: CovertMjpActionToModelName(task.Action), Group: relayInfo.UsingGroup})
 }
+
+// APIDUO:billing-recovery:END
 
 // SettleMidjourneyTaskBilling charges a persisted legacy task and records the applied stages.
 func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.Midjourney, prepared bool) (bool, error) {
@@ -71,69 +82,45 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 		return false, errors.New("Midjourney task must be persisted before billing")
 	}
 
-	result, billingErr := postConsumeQuotaWithResult(relayInfo, task.Quota, 0, true)
-	if !result.FundingApplied {
-		task.Quota = 0
-		task.TokenId = 0
-		task.BillingChannelId = 0
-		if updateErr := task.UpdateBillingState(); updateErr != nil {
-			return false, errors.Join(billingErr, fmt.Errorf("clear Midjourney billing state: %w", updateErr))
-		}
-		return false, billingErr
+	// APIDUO:billing-recovery:BEGIN
+	if relayInfo.UserId != task.UserId || task.TokenId > 0 && (task.TokenId != relayInfo.TokenId || task.BillingTokenRef != model.AccessTokenFingerprint(relayInfo.TokenKey)) {
+		err := errors.New("Midjourney billing identity changed")
+		task.RecordChargeGap(err)
+		return false, err
 	}
-
-	task.TokenId = 0
-	if result.TokenApplied {
-		task.TokenId = relayInfo.TokenId
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	charged, err := task.ChargeWithLog(ctx)
+	if err != nil {
+		task.RecordChargeGap(err)
+		return false, err
 	}
-	if updateErr := task.UpdateBillingState(); updateErr != nil {
-		return true, errors.Join(billingErr, fmt.Errorf("update Midjourney billing state: %w", updateErr))
+	if charged && task.Quota != 0 {
+		checkAndSendQuotaNotify(relayInfo, task.Quota, 0)
 	}
-	return true, billingErr
+	return charged, nil
+	// APIDUO:billing-recovery:END
 }
 
 // RefundMidjourneyQuota reverses every accounting element recorded for a billed legacy task.
+// APIDUO:billing-close:BEGIN
 func RefundMidjourneyQuota(ctx context.Context, task *model.Midjourney, reason string) bool {
-	quota := task.Quota
-	if quota == 0 {
+	return RefundMidjourneyAfterPoll(ctx, task, nil, reason)
+}
+
+func RefundMidjourneyAfterPoll(ctx context.Context, task *model.Midjourney, fromStatus *string, reason string) bool {
+	if task.Quota == 0 {
 		return true
 	}
-
-	if err := model.IncreaseUserQuota(task.UserId, quota, false); err != nil {
-		logger.LogWarn(ctx, common.LogText("failed to refund Midjourney user quota, task %s: %s", task.MjId, err.Error()))
+	if err := task.RefundWithLog(ctx, fromStatus, CovertMjpActionToModelName(task.Action), reason); err != nil {
+		logger.LogError(ctx, common.LogText("Midjourney refund pending for task %s: %s", task.MjId, err.Error()))
 		return false
 	}
-
-	if task.TokenId > 0 {
-		tokenKey := resolveTokenKey(ctx, task.TokenId, task.MjId)
-		if tokenKey != "" {
-			if err := model.IncreaseTokenQuota(task.TokenId, tokenKey, quota); err != nil {
-				logger.LogWarn(ctx, common.LogText("failed to refund Midjourney token quota, task %s: %s", task.MjId, err.Error()))
-			}
-		}
-	}
-
-	billingChannelId := task.GetBillingChannelId()
-	model.UpdateUserUsedQuota(task.UserId, -quota)
-	model.UpdateChannelUsedQuota(billingChannelId, -quota)
-	other := model.NewLogOther()
-	other.SetPublic("task_id", task.MjId)
-	other.SetPublic("reason", reason)
-	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   model.LogTypeRefund,
-		ChannelId: billingChannelId,
-		ModelName: CovertMjpActionToModelName(task.Action),
-		Quota:     quota,
-		TokenId:   task.TokenId,
-		Other:     other,
-	})
-
-	task.Quota = 0
-	if err := task.UpdateBillingState(); err != nil {
-		logger.LogError(ctx, common.LogText("Midjourney refund succeeded but clearing the quota failed, task %s: %s", task.MjId, err.Error()))
-	}
+	// APIDUO:billing-close:BEGIN
+	task.DeliverRefundLog()
+	// APIDUO:billing-close:END
 	return true
+	// APIDUO:billing-close:END
 }
 
 func GetMjRequestModel(relayMode int, midjRequest *dto.MidjourneyRequest) (string, *dto.MidjourneyResponse, bool) {
@@ -379,6 +366,12 @@ func DoMidjourneyHttpRequest(c *gin.Context, timeout time.Duration, fullRequestU
 			if err2 != nil {
 				return MidjourneyErrorWithStatusCodeWrapper(constant.MjErrorUnknown, "unmarshal_response_body_failed", statusCode), responseBody, err
 			}
+			// APIDUO:billing-recovery:BEGIN
+			return &dto.MidjourneyResponseWithStatusCode{
+				StatusCode: statusCode, Upload: &midjourneyUploadsResponse,
+				Response: dto.MidjourneyResponse{Code: midjourneyUploadsResponse.Code, Description: midjourneyUploadsResponse.Description},
+			}, responseBody, nil
+			// APIDUO:billing-recovery:END
 		}
 	}
 	//for k, v := range resp.Header {

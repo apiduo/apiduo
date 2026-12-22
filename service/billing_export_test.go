@@ -2,13 +2,18 @@ package service
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/model"
@@ -506,4 +511,185 @@ func TestBillingStatementExistsForUserDraftMonth(t *testing.T) {
 	exists, err = model.BillingStatementExistsForUser(context.Background(), 64, 0, 0)
 	require.NoError(t, err)
 	assert.True(t, exists)
+}
+
+func TestBillingExportRetirementAndTruncation(t *testing.T) {
+	for _, mode := range []string{"concurrent", "truncated", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv(ExportFileDirEnv, t.TempDir())
+			head, _ := seedExportFixture(t)
+			report, err := LoadIssuedBillingReport(t.Context(), head, BillingProjectionAdmin)
+			require.NoError(t, err)
+			read := report.Lines
+			paused, resume := make(chan struct{}), make(chan struct{})
+			report.Lines = func(push func(*model.BillingStatementLine) error) error {
+				close(paused)
+				<-resume
+				if mode == "truncated" {
+					return push(&model.BillingStatementLine{Type: model.LogTypeConsume})
+				}
+				return read(push)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := GenerateBillingExport(t.Context(), report); done <- err }()
+			select {
+			case <-paused:
+			case err := <-done:
+				t.Fatalf("export stopped before rows: %v", err)
+			}
+			if mode == "concurrent" {
+				_, err = PurgeBillingBefore(t.Context(), "2026-11")
+				assert.ErrorContains(t, err, "in progress")
+			}
+			if mode == "missing" {
+				assert.NoError(t, model.DB.Delete(head).Error)
+			}
+			close(resume)
+			err = <-done
+			if mode == "concurrent" {
+				require.NoError(t, err)
+				purge, err := PurgeBillingBefore(t.Context(), "2026-11")
+				require.NoError(t, err)
+				assert.Equal(t, 1, purge.Files)
+			} else {
+				require.Error(t, err)
+			}
+			var n int64
+			require.NoError(t, model.DB.Model(&model.BillingStatementExport{}).Count(&n).Error)
+			assert.Zero(t, n)
+			_, _, statErr := ExportFileStat(BillingExportKey(head.Period, head.Id, head.UserId, report.Projection))
+			assert.ErrorIs(t, statErr, ErrExportFileMissing)
+		})
+	}
+}
+
+func TestBillingExportConcurrentPublication(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(ExportFileDirEnv, root)
+	head, _ := seedExportFixture(t)
+	report, err := LoadIssuedBillingReport(t.Context(), head, BillingProjectionAdmin)
+	require.NoError(t, err)
+	read := report.Lines
+	started, resume := make(chan struct{}), make(chan struct{})
+	var builds atomic.Int32
+	report.Lines = func(push func(*model.BillingStatementLine) error) error {
+		if builds.Add(1) == 1 {
+			close(started)
+			<-resume
+		}
+		return read(push)
+	}
+	type result struct {
+		row *model.BillingStatementExport
+		err error
+	}
+	done := make(chan result, 2)
+	run := func() { row, err := GenerateBillingExport(t.Context(), report); done <- result{row, err} }
+	go run()
+	select {
+	case <-started:
+	case out := <-done:
+		t.Fatalf("export failed before writing: %v", out.err)
+	}
+	go run()
+	close(resume)
+	a, b := <-done, <-done
+	require.NoError(t, a.err)
+	require.NoError(t, b.err)
+	require.Equal(t, a.row.ObjectKey, b.row.ObjectKey)
+	require.EqualValues(t, 1, builds.Load())
+	row := a.row
+	for _, mode := range []string{"truncated", "same-size corruption", "registration failure", "recovered"} {
+		registered, err := model.GetBillingStatementExport(head.Id, string(report.Projection))
+		require.NoError(t, err)
+		require.Equal(t, row.ObjectKey, registered.ObjectKey)
+		path, err := ExportFilePath(row.ObjectKey)
+		require.NoError(t, err)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.EqualValues(t, registered.Bytes, len(data))
+		require.Equal(t, registered.Sha256, fmt.Sprintf("%x", sha256.Sum256(data)))
+		if mode == "recovered" {
+			break
+		}
+		if mode == "truncated" {
+			data = data[:len(data)/2]
+		} else {
+			data[0] ^= 1
+		}
+		require.NoError(t, os.WriteFile(path, data, 0600))
+		cached, err := ReusableBillingExport(head, report.Projection)
+		require.NoError(t, err)
+		require.Nil(t, cached)
+		if mode == "registration failure" {
+			require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_registration BEFORE UPDATE ON billing_statement_exports BEGIN SELECT RAISE(ABORT, 'registration rejected'); END").Error)
+			_, err = GenerateBillingExport(t.Context(), report)
+			require.ErrorContains(t, err, "registration rejected")
+			require.NoError(t, model.DB.Exec("DROP TRIGGER fail_registration").Error)
+			unchanged, err := model.GetBillingStatementExport(head.Id, string(report.Projection))
+			require.NoError(t, err)
+			require.Equal(t, registered, unchanged)
+			files, err := os.ReadDir(filepath.Dir(path))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+		}
+		row, err = GenerateBillingExport(t.Context(), report)
+		require.NoError(t, err)
+		require.NotEqual(t, registered.ObjectKey, row.ObjectKey)
+		require.NoFileExists(t, path)
+	}
+}
+func TestBillingExportRenameFailure(t *testing.T) {
+	t.Setenv(ExportFileDirEnv, t.TempDir())
+	head, _ := seedExportFixture(t)
+	report, err := LoadIssuedBillingReport(t.Context(), head, BillingProjectionAdmin)
+	require.NoError(t, err)
+	read := report.Lines
+	dir := filepath.Join(ExportRoot(), "billing", head.Period)
+	report.Lines = func(push func(*model.BillingStatementLine) error) error {
+		if err := os.Rename(dir, dir+".unavailable"); err != nil {
+			return err
+		}
+		return read(push)
+	}
+	_, err = GenerateBillingExport(t.Context(), report)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	var n int64
+	require.NoError(t, model.DB.Model(&model.BillingStatementExport{}).Count(&n).Error)
+	require.Zero(t, n)
+	report.Lines = read
+	_, err = GenerateBillingExport(t.Context(), report)
+	require.NoError(t, err)
+}
+
+func TestBillingDraftExportRejectsDrift(t *testing.T) {
+	setupBillingTestDB(t)
+	dir := t.TempDir()
+	t.Setenv(ExportFileDirEnv, dir)
+	start, _, err := BillingPeriodBounds("2026-10")
+	require.NoError(t, err)
+	seedBillingLog(t, model.DB, model.Log{UserId: 9, Type: model.LogTypeConsume, Quota: 90, CreatedAt: start + 1})
+	report, err := LoadDraftBillingReport(t.Context(), "2026-10", 9, "carol", BillingSnapshot{QuotaPerUnit: 500000, SettleRate: 7.3, Currency: "CNY"}, BillingProjectionAdmin)
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Log{}).Where("user_id=?", 9).Update("quota", 100).Error)
+	for _, kind := range []int{0, model.LogTypeRefund, model.LogTypeConsume} {
+		if kind != 0 {
+			seedBillingLog(t, model.DB, model.Log{UserId: 9, Type: kind, Quota: 10, CreatedAt: start + int64(kind)})
+		}
+		_, err = GenerateBillingExport(t.Context(), report)
+		require.ErrorContains(t, err, "Billing details changed")
+	}
+	require.NoError(t, filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		require.NoError(t, err)
+		require.True(t, entry.IsDir(), path)
+		return nil
+	}))
+}
+
+func TestBillingXLSXRowBoundary(t *testing.T) {
+	w := XLSXRowWriter{out: bufio.NewWriter(io.Discard), row: 1_048_575}
+	require.NoError(t, w.Row(IntCell(1)))
+	require.Equal(t, 1_048_576, w.row)
+	require.ErrorContains(t, w.Row(IntCell(2)), "1,048,575")
+	require.Equal(t, 1_048_576, w.row)
 }

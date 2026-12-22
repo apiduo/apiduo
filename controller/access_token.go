@@ -412,7 +412,9 @@ func RevokeLegacyAccessToken(c *gin.Context) {
 
 func GetAuditLogs(c *gin.Context) {
 	page := common.GetPageQuery(c)
-	if page.Page < 1 || page.PageSize < 1 || page.Page > 100000000 {
+	// APIDUO:log-safety:BEGIN
+	if !validLogPage(c, page) {
+		// APIDUO:log-safety:END
 		common.ApiErrorMsg(c, "Invalid audit pagination")
 		return
 	}
@@ -449,7 +451,9 @@ func GetAuditLogs(c *gin.Context) {
 		success := raw == "true"
 		filter.Success = &success
 	}
-	logs, total, err := model.GetAuditLogs(filter, page.GetStartIdx(), page.GetPageSize(), viewerRole)
+	// APIDUO:log-safety:BEGIN
+	logs, total, err := model.GetAuditLogs(filter, page.GetStartIdx(), page.GetPageSize(), viewerRole, c.Request.Context())
+	// APIDUO:log-safety:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -462,4 +466,5 @@ func GetAuditLogs(c *gin.Context) {
 	page.SetTotal(int(total))
 	common.ApiSuccess(c, page)
 }
+
 /* APIDUO:legacy-unmarked:END */

@@ -48,12 +48,36 @@ export async function confirmPaymentCompliance() {
   return res.data
 }
 
-export async function startLogCleanupTask(targetTimestamp: number) {
+// APIDUO:log-cleanup:BEGIN
+export type LogCleanupEstimate = {
+  estimated_rows: number
+  confirm_required: boolean
+  threshold: number
+}
+
+export async function estimateLogCleanup(targetTimestamp: number) {
+  const res = await api.get<SystemTaskResponse<LogCleanupEstimate>>(
+    '/api/system-task/log-cleanup/estimate',
+    { params: { target_timestamp: targetTimestamp } }
+  )
+  return res.data
+}
+
+export async function startLogCleanupTask(
+  targetTimestamp: number,
+  confirmed = false
+) {
+  // APIDUO:log-cleanup:END
   const res = await api.post<SystemTaskResponse<LogCleanupTask>>(
     '/api/system-task/log-cleanup',
     null,
     {
-      params: { target_timestamp: targetTimestamp },
+      // APIDUO:log-cleanup:BEGIN
+      params: {
+        target_timestamp: targetTimestamp,
+        ...(confirmed && { confirm: true }),
+      },
+      // APIDUO:log-cleanup:END
     }
   )
   return res.data

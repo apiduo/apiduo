@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -29,7 +30,7 @@ func opsRange(c *gin.Context) (int64, int64) {
 	if from <= 0 || from >= to {
 		from = to - 24*3600
 	}
-	return alignWindow(from, to)
+	return model.OpsWindow(alignWindow(from, to))
 }
 
 // alignWindow 把时间窗对齐到桶边界。

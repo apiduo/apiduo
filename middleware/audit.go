@@ -243,9 +243,18 @@ func TokenOperationAudit() gin.HandlerFunc {
 			Category: model.AuditCategorySecurity, Action: action, Content: content,
 			Other: model.AuditOther{Op: &model.AuditOperation{Action: action, Params: params}},
 		}
+		// APIDUO:token-audit:BEGIN
+		entry = model.PrepareAuditLog(c, entry)
+		c.Set(model.TokenAuditEntryKey, entry)
+		// APIDUO:token-audit:END
 		writer := &auditResponseWriter{ResponseWriter: c.Writer, body: bytes.NewBuffer(nil), maxSize: 64 * 1024}
 		c.Writer = writer
 		c.Next()
+		// APIDUO:token-audit:BEGIN
+		if c.GetBool(model.TokenAuditEnqueuedKey) {
+			return
+		}
+		// APIDUO:token-audit:END
 		entry.Status = writer.Status()
 		entry.Success = auditResponseSuccess(entry.Status, writer.body.Bytes())
 		if writer.body.Len() == writer.maxSize {

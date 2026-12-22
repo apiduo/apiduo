@@ -48,11 +48,12 @@ func billingAggregateContext(ctx context.Context) context.Context {
 	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return ctx
 	}
-	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
+	return strictLogContext(ctx, clickhouse.Settings{
 		"max_memory_usage":                   billingAggregateMemoryUsage,
 		"max_bytes_before_external_group_by": billingAggregateSpillBytes,
 		"max_threads":                        billingAggregateThreads,
-	}))
+		"max_execution_time":                 30,
+	})
 }
 
 // 账单聚合的并发闸门与超时。
@@ -87,12 +88,17 @@ func isClickHouseMemoryLimit(err error) bool {
 // beginBillingAggregate 取一个并发名额、压上超时、挂好内存策略。
 // 返回的 done 必须调用，否则名额永不释放。
 func beginBillingAggregate(ctx context.Context) (context.Context, func(), error) {
+	capped, cancel := context.WithTimeout(ctx, billingAggregateTimeout)
+	if err := capped.Err(); err != nil {
+		cancel()
+		return nil, nil, err
+	}
 	select {
 	case billingAggregateSlots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
+	case <-capped.Done():
+		cancel()
+		return nil, nil, capped.Err()
 	}
-	capped, cancel := context.WithTimeout(ctx, billingAggregateTimeout)
 	return billingAggregateContext(capped), func() {
 		cancel()
 		<-billingAggregateSlots
@@ -104,6 +110,8 @@ func beginBillingAggregate(ctx context.Context) (context.Context, func(), error)
 // 重试前先释放名额：睡着的请求不该占着并发额度，否则重试本身会加剧排队。
 // 其他错误（语法、字段、超时）原样返回，不掩盖真问题。
 func runBillingAggregate(ctx context.Context, query func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, billingAggregateTimeout)
+	defer cancel()
 	const attempts = 2
 	for attempt := 1; ; attempt++ {
 		aggCtx, done, err := beginBillingAggregate(ctx)
@@ -156,7 +164,9 @@ func billingGroupColumn() string {
 // 而不是写到一半停下。错误行计入统计，导出时再按规则排除。
 func CountUserLogsForBilling(ctx context.Context, userId int, start, end int64) (int64, error) {
 	var total int64
-	err := LOG_DB.WithContext(billingAggregateContext(ctx)).Table(logQueryTableForORM()).Model(&Log{}).
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
+	err := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes()).
 		Count(&total).Error
@@ -174,7 +184,9 @@ func CountUserLogsForBilling(ctx context.Context, userId int, start, end int64) 
 // 「这个用户没有账单」。行数少、成本确定，这一层不该存在这种失败面。
 func BillingUserHasUsage(ctx context.Context, userId int, start, end int64) (bool, error) {
 	var probe struct{ Hit uint8 }
-	err := LOG_DB.WithContext(billingAggregateContext(ctx)).Table(logQueryTableForORM()).Model(&Log{}).
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
+	err := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Select("1 AS hit").
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes()).
@@ -220,6 +232,8 @@ func ListUserLogsForBilling(ctx context.Context, userId int, start, end int64, f
 	if limit <= 0 || limit > BillingLinePageSizeMax+1 {
 		limit = BillingLinePageSizeMax + 1
 	}
+	ctx, cancel := HeavyLogRead(ctx)
+	defer cancel()
 	tx := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes())
@@ -271,6 +285,8 @@ func ListUserLogsForBilling(ctx context.Context, userId int, start, end int64, f
 
 // StreamUserLogsForBilling 按时间正序把整月日志交给 fn，供当月导出使用。
 func StreamUserLogsForBilling(ctx context.Context, userId int, start, end int64, filter BillingLineFilter, fn func(*Log) error) error {
+	ctx, cancel := streamLogRead(ctx)
+	defer cancel()
 	tx := LOG_DB.WithContext(ctx).Table(logQueryTableForORM()).Model(&Log{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ? AND type IN ?",
 			userId, start, end, billingConsumeTypes())
