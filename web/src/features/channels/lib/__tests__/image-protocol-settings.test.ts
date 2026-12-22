@@ -270,14 +270,21 @@ describe('image_protocol.enhance', () => {
     expect(readImageProtocol(raw)?.enhance?.steps).toHaveLength(1)
   })
 
-  it('fixed 却没有文本时退回 none', () => {
+  // 选中 fixed 后输入框才渲染，所以写回不能用「文本为空」把选中态打回 none，
+  // 否则「固定文本」永远点不中；空文本不落 prompt_value 键，缺文本由后端拒绝保存。
+  it('fixed 文本未填时保留选中态且不落空文本键', () => {
     const raw = writeImageProtocol('{}', {
       ...base,
       enhance: { enabled: true, steps: [{ model: 'a', prompt: 'fixed' }] },
     })
     const step = JSON.parse(raw).image_protocol.enhance.steps[0]
-    expect(step.prompt).toBe('none')
+    expect(step.prompt).toBe('fixed')
     expect('prompt_value' in step).toBe(false)
+    // 回读后仍是 fixed，编辑器据此渲染指令输入框。
+    expect(readImageProtocol(raw)?.enhance?.steps?.[0]).toMatchObject({
+      prompt: 'fixed',
+      prompt_value: '',
+    })
   })
 
   it('缺省 size/prompt 归一成 target/none，非法数字回落 0 且不落键', () => {

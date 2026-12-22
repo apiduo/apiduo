@@ -208,11 +208,13 @@ function writeEnhance(
       // 写成 "" 会让后端拿空串去选路。
       const group = trimmed(step.group)
       if (group) entry.group = group
-      // fixed 却没文本时退回 none：空指令是不合法的配置，不该写进存储。
+      // fixed 选中态必须保留，哪怕文本还没填：输入框只在 prompt === 'fixed'
+      // 时渲染，在这里退回 none 会让「固定文本」一点击就被打回「不传提示词」，
+      // 用户永远没有机会输入文本（选中即被写回覆盖）。空文本不落 prompt_value
+      // 键，保存时由后端校验拦下缺失的固定文本。
       if (entry.prompt === 'fixed') {
         const value = trimmed(step.prompt_value)
         if (value) entry.prompt_value = value
-        else entry.prompt = 'none'
       }
       return entry
     })
