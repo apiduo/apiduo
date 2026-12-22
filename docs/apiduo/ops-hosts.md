@@ -20,10 +20,11 @@
   0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
   0.0.300：`docs/apiduo/jieapi-upgrade-0.0.300-2026-12-11.md`；
   0.0.297：`docs/apiduo/jieapi-upgrade-0.0.297-2026-12-11.md`）。
-- **下一版（0.0.383 补丁，未发布）**：ClickHouse logs 事件键迁移支持在线
+- **0.0.383（已发布，未部署）**：ClickHouse logs 事件键迁移支持在线
   `log-migrate prepare` + 停写窗口接管，避免 15–25 分钟全量重建；操作步骤与预演数据见
   `docs/apiduo/jieapi-upgrade-0.0.383-prepare-finalize-2026-12-22.md`。0.0.313 → 0.0.382
   原版迁移预演见 `docs/apiduo/jieapi-upgrade-rehearsal-0.0.382-2026-12-22.md`。
+  线上部署完成后把本节「当前版本」与「未部署」一并更新。
 - **管理接口凭据在 jump**：`/root/.config/apiduo/pats.yml`（0600，由 auto-ansible 下发，勿手改）。
   jieapi.com 的 `jump-pat`（user 1，含 `channel:sensitive_write`）**只允许 jump 出口 IP** 调用，
   从本机或 core-1 直连会 403。改渠道用 `GET /api/channel/:id` → 改 `settings` → `PUT /api/channel/`，

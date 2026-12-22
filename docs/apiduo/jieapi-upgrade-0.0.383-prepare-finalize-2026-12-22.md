@@ -1,6 +1,7 @@
 # 0.0.383 补丁：ClickHouse logs 事件键迁移 prepare / finalize
 
-> 2026-12-22，基于 `95d1ae272`（0.0.382）工作区改动，尚未提交/发版。
+> 2026-12-22，基于 `95d1ae272`（0.0.382）。已随 `apiduo-v0.0.383` 发布（commit `8e88e5ce0`，
+> 镜像 `ghcr.io/apiduo/apiduo:0.0.383`），**尚未部署到线上**。
 > 目标：把 0.0.313 → 0.0.382/0.0.383 的 CH 全量重建从 15–25 分钟维护窗口压缩到
 > 分钟级：线上服务运行期间先把旧 `logs` 拷入影子表 `logs_prepared_staging`，
 > 停写窗口只做增量补齐、事件键对账与原子换表。
@@ -178,4 +179,5 @@ core-1 正式执行时观测为准。
 - `LOG_SQL_CLICKHOUSE_TTL_DAYS` 必须与线上一致（生产为 180）；CLI 进程读超时设 4h 仅作用于
   prepare 工具本身，应用内 finalize 仍受 clickhouse-go 默认 300s 读超时约束（单条对账查询
   预计 30–120s，如超时会报错并保留 staging/旧表，可重试）。
-- 补丁尚未提交、发版或部署；镜像 tag 以实际发布为准（下文命令示例写作 0.0.383）。
+- 已发布 `apiduo-v0.0.383`（镜像 `ghcr.io/apiduo/apiduo:0.0.383`，发布流水线含 Relay SQL 预算、
+  任务日志筛选契约、MCP 测试、markercheck、镜像冒烟）；**尚未部署到线上**。
