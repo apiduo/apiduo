@@ -15,8 +15,9 @@
   （新代码读新列）的版本不能先升备槽位**（slave 不迁移），顺序为「切流到旧版备槽 → 升主槽位跑迁移 →
   回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
   直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
-- 当前版本 `0.0.385`（2026-12-23 09:40，日志列表/统计/导出计数 Code 241 修复；rolling.sh `STOP_TIMEOUT=330`，app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`）。
-  上线记录 `docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`；0.0.383：`docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`
+- 当前版本 `0.0.391`（2026-12-23 21:45，模型广场排序/下钻/折扣 + 品牌文案 + 最新上线排序兜底；主备 `.391 healthy`；app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`）。
+  滚动时注意：`rolling.sh` 只切 `0.apiduo-canary.conf`，未切 `aapi.cn.conf` / `cn.jieapi.com.conf` 的 3002 直连，也未停 `autoheal`（`AUTOHEAL_CONTAINER_LABEL=all`，优雅停期间会把旧容器重启）；本次为手工补齐（停 autoheal → 切三处 → 回切 → 起 autoheal），core-1 无 `docker compose` 子命令只有 `docker-compose`。
+  升级记录 `docs/apiduo/jieapi-upgrade-0.0.391-2026-12-23.md`；0.0.385：`docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`；0.0.383：`docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`
   0.0.313：`docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`；
   0.0.312：`docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`；
   0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
@@ -105,8 +106,8 @@
 - **自助注册（2026-12-23 11:47 开启）**：`RegisterEnabled=true`、`PasswordRegisterEnabled=true`（经 jump PAT `PUT /api/option/`，热加载生效）；`TurnstileCheckEnabled=false`（当前回归后是关的，注册无验证码）、`EmailVerificationEnabled=false`。
   注意是实例级开关：jieapi.cn（full）与 tokenduo.cn（coding，经 node-9）同一实例，两边都会出现「Sign up」入口。
   还需注意 jieapi.cn 无在线支付通道（`EpayId`/`PayAddress` 为空、`PayMethods=[]`）且 `QuotaForNewUser=0`，新注册用户无法自行付费购买 Token Plan。
-- **当前版本 `0.0.385`**（2026-12-23 09:42，standby 接流无维护窗口；主槽 0.0.385、备槽 0.0.385 已停回；app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`），
-  报告 `docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`。
+- **当前版本 `0.0.391`**（2026-12-23 21:51，standby 接流无维护窗口；主槽 0.0.391 运行、备槽 0.0.391 已停回；升级前需停 `autoheal` 再起回，app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`），
+  报告 `docs/apiduo/jieapi-upgrade-0.0.391-2026-12-23.md`；0.0.385：`docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`。
 - **0.0.383 上线**（2026-12-23 00:00）：CH logs 事件键迁移（在线 prepare 134 s + 窗口 finalize 54 s），
   服务不可用 2 分 49 秒（23:57:04–23:59:53），报告 `docs/apiduo/jieapi-cn-upgrade-0.0.383-2026-12-23.md`。
   nginx 维护开关已装在 `extension/{jieapi.cn,chatfire.cn,test.jieapi.cn}/99-maintenance.conf`
