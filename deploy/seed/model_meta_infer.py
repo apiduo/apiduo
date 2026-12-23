@@ -297,6 +297,34 @@ def describe(name: str, kind: dict) -> str:
     return f"{name} 文本对话模型，支持流式与函数调用，适合对话与抽取。"
 
 
+# Vendor names must match the `vendors.name` rows of the deployment.
+# A missing vendor row simply leaves vendor_id empty (LEFT JOIN + IF).
+VENDOR_RULES = [
+    (r"^claude", "Anthropic"),
+    (r"^(gpt|o\d+($|-)|codex-mini|computer-use-preview|dall-e|whisper|tts-|text-embedding-(3|ada)|sora|ad/gpt-image)", "OpenAI"),
+    (r"^(gemini|nano-banana|google/|ad/gemini)", "Google"),
+    (r"^deepseek", "DeepSeek"),
+    (r"^(qwen|qwq|text-embedding-v|gte-rerank|wan\d)|cosyvoice", "阿里巴巴"),
+    (r"^(doubao|seedream|seedance|seed[-_]audio|jimeng)", "字节跳动"),
+    (r"^glm", "智谱"),
+    (r"^(kimi|moonshot)", "Moonshot"),
+    (r"^(minimax|speech-)", "MiniMax"),
+    (r"^grok", "xAI"),
+    (r"^kling", "快手"),
+    (r"^(hunyuan|hy\d|hy-|youtu|yt-|yuanbao)", "腾讯"),
+    (r"^spark", "讯飞"),
+    (r"^step", "StepFun"),
+]
+
+
+def infer_vendor(name: str):
+    lower = name.lower()
+    for pattern, vendor in VENDOR_RULES:
+        if re.search(pattern, lower):
+            return vendor
+    return None
+
+
 def esc(value):
     if value is None:
         return "NULL"
@@ -327,6 +355,7 @@ def emit_sql(names: list) -> str:
                 str(kind["context_length"]),
                 str(kind["max_output_tokens"]),
                 esc(kind["kind"]),
+                esc(infer_vendor(name)),
             ]) + ")"
         )
 
@@ -341,7 +370,8 @@ def emit_sql(names: list) -> str:
         "  model_name VARCHAR(128) PRIMARY KEY,",
         "  description TEXT, tags VARCHAR(255), input_modalities VARCHAR(64),",
         "  output_modalities VARCHAR(64), capabilities VARCHAR(255),",
-        "  context_length INT, max_output_tokens INT, kind VARCHAR(16)",
+        "  context_length INT, max_output_tokens INT, kind VARCHAR(16),",
+        "  vendor_name VARCHAR(128)",
         ") DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
         "",
         "INSERT INTO seed_model_meta VALUES",
@@ -349,6 +379,7 @@ def emit_sql(names: list) -> str:
         "",
         "-- 临时表与业务表的默认排序规则因库而异（general_ci / unicode_ci），用 BINARY 比较避开 1267。",
         "UPDATE models m JOIN seed_model_meta s ON BINARY m.model_name = BINARY s.model_name",
+        "LEFT JOIN vendors v ON BINARY v.name = BINARY s.vendor_name",
         "SET m.description = IF(m.description IS NULL OR m.description = '', s.description, m.description),",
         "    m.tags = IF(m.tags IS NULL OR m.tags = '', s.tags, m.tags),",
         "    m.input_modalities = IF(m.input_modalities IS NULL OR m.input_modalities = '', s.input_modalities, m.input_modalities),",
@@ -357,16 +388,18 @@ def emit_sql(names: list) -> str:
         "    m.context_length = IF(m.context_length IS NULL OR m.context_length = 0, s.context_length, m.context_length),",
         "    m.max_output_tokens = IF(m.max_output_tokens IS NULL OR m.max_output_tokens = 0, s.max_output_tokens, m.max_output_tokens),",
         "    m.kind = IF(m.kind IS NULL OR m.kind = '', s.kind, m.kind),",
+        "    m.vendor_id = IF((m.vendor_id IS NULL OR m.vendor_id <= 0) AND v.id IS NOT NULL, v.id, m.vendor_id),",
         "    m.updated_time = UNIX_TIMESTAMP()",
         "WHERE m.deleted_at IS NULL;",
         "",
         "INSERT INTO models (model_name, description, tags, input_modalities,",
         "  output_modalities, capabilities, context_length, max_output_tokens,",
-        "  kind, status, sync_official, created_time, updated_time)",
+        "  kind, vendor_id, status, sync_official, created_time, updated_time)",
         "SELECT s.model_name, s.description, s.tags, s.input_modalities,",
         "  s.output_modalities, s.capabilities, s.context_length, s.max_output_tokens,",
-        "  s.kind, 1, 1, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()",
+        "  s.kind, v.id, 1, 1, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()",
         "FROM seed_model_meta s",
+        "LEFT JOIN vendors v ON BINARY v.name = BINARY s.vendor_name",
         "WHERE NOT EXISTS (",
         "  SELECT 1 FROM models m WHERE BINARY m.model_name = BINARY s.model_name AND m.deleted_at IS NULL",
         ");",
@@ -392,7 +425,7 @@ def main() -> int:
         names = [line.strip() for line in sys.stdin if line.strip()]
 
     if args.format == "json":
-        print(json.dumps([{"model_name": n, **infer(n)} for n in names], ensure_ascii=False, indent=1))
+        print(json.dumps([{"model_name": n, "vendor_name": infer_vendor(n), **infer(n)} for n in names], ensure_ascii=False, indent=1))
     else:
         print(emit_sql(sorted(names)))
     return 0
