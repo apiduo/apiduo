@@ -1391,7 +1391,18 @@ deleted	8421
 # 2026-12-23 日志列表、统计与导出预检修复 ClickHouse Code 241。model/log.go 在管理员和用户
 # 原分页入口选择按排序键分段的 FINAL 查询，并在导出计数入口复用同一计划、保留原重查询预算。
 # 聚合、分页实现和回归测试均在自有文件。markercheck -cost 实测 +0 files / +1 block / +25 added / +14 deleted。
-files	443
-blocks	2197
-added	24248
-deleted	8435
+# 2026-12-23 首次加载标题品牌：浏览器/内置 WebView 在 JS 启动前显示的是静态 HTML 的
+# <title>New API</title> 与 meta title（线上 tokenduo.cn 截图为加载条阶段即此来源）。
+# 改 web/index.html 两处为 Apiduo，包 APIDUO:brand-title 块；这是该上游文件首次入合并面。
+# 本任务增量 +1 file / +1 block / +4 added（含两条标记行）/ +2 deleted。
+# 实测数字含同工作区既有未入账的并发改动（相对上一行 +17 added），按 -cost 实测同步。
+# 2026-12-23 前端品牌兜底值统一为 Apiduo：DEFAULT_SYSTEM_NAME（lib/constants.ts）、
+# system-brand.tsx 与 footer.tsx 的 fallback 名称、站点设置默认 SystemName、logo.tsx 的 SVG title，
+# 各自包 APIDUO:brand-fallback 块（5 处，无逻辑变化）。footer 的 t('New API') 是上游 GitHub 仓库署名链接，
+# 保留不动；其他 placeholder/i18n 文案不属兜底值。实测增量 +3 files / +5 blocks / +15 added / +23 deleted
+# （constants.ts 首次入合并面带出既有 19 行上游删除，其余 4 文件各 +1）。
+# 实测数字含同工作区既有未入账的并发改动，按 -cost 实测同步。
+files	447
+blocks	2203
+added	24284
+deleted	8460

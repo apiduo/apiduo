@@ -51,7 +51,9 @@ export function SystemBrand(props: SystemBrandProps) {
   const { logo } = useSystemConfig()
 
   const variant = props.variant ?? 'sidebar'
-  const name = status?.system_name || props.defaultName || 'New API'
+  /* APIDUO:brand-fallback:BEGIN */
+  const name = status?.system_name || props.defaultName || 'Apiduo'
+  /* APIDUO:brand-fallback:END */
   const version =
     status?.version || props.defaultVersion || t('Unknown version')
 

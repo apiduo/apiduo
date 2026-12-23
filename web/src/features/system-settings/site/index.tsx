@@ -8,7 +8,9 @@ import {
 
 const defaultSiteSettings: SiteSettings = {
   Notice: '',
-  SystemName: 'New API',
+  // APIDUO:brand-fallback:BEGIN
+  SystemName: 'Apiduo',
+  // APIDUO:brand-fallback:END
   Logo: '',
   Footer: '',
   About: '',

@@ -162,7 +162,9 @@ export function Footer(props: FooterProps) {
   } = useSystemConfig()
 
   const displayLogo = systemLogo || props.logo || '/logo.png'
-  const displayName = systemName || props.name || 'New API'
+  /* APIDUO:brand-fallback:BEGIN */
+  const displayName = systemName || props.name || 'Apiduo'
+  /* APIDUO:brand-fallback:END */
   const isDemoSiteMode = Boolean(demoSiteEnabled)
   const currentYear = new Date().getFullYear()
   /* APIDUO:footer-html-sanitize:BEGIN */

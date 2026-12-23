@@ -3,7 +3,9 @@
  */
 
 // System Configuration Defaults
-export const DEFAULT_SYSTEM_NAME = 'New API'
+/* APIDUO:brand-fallback:BEGIN */
+export const DEFAULT_SYSTEM_NAME = 'Apiduo'
+/* APIDUO:brand-fallback:END */
 export const DEFAULT_LOGO = '/logo.png'
 
 // LocalStorage Keys
