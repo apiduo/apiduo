@@ -1387,3 +1387,11 @@ files	443
 blocks	2196
 added	24223
 deleted	8421
+
+# 2026-12-23 日志列表、统计与导出预检修复 ClickHouse Code 241。model/log.go 在管理员和用户
+# 原分页入口选择按排序键分段的 FINAL 查询，并在导出计数入口复用同一计划、保留原重查询预算。
+# 聚合、分页实现和回归测试均在自有文件。markercheck -cost 实测 +0 files / +1 block / +25 added / +14 deleted。
+files	443
+blocks	2197
+added	24248
+deleted	8435

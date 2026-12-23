@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -9,17 +10,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
+func clickHouseLogTestURL(dsn string) (*url.URL, error) {
+	target, err := url.Parse(dsn)
+	if err != nil || !isClickHouseDSN(dsn) || !net.ParseIP(target.Hostname()).IsLoopback() {
+		return nil, errors.New("database tests require a loopback IP")
+	}
+	// 管理连接使用原 DSN，驱动还会从查询参数追加地址。
+	query, err := url.ParseQuery(target.RawQuery)
+	if err != nil || query.Has("hosts") || query.Has("alt_hosts") {
+		return nil, errors.New("database tests reject alternate hosts or malformed parameters")
+	}
+	opts, err := clickhouse.ParseDSN(normalizeClickHouseDSN(dsn))
+	if err != nil || opts.HTTPProxyURL != nil || len(opts.Addr) != 1 || opts.Addr[0] != target.Host {
+		return nil, errors.New("database tests require a single loopback address")
+	}
+	return target, nil
+}
+
 func isolatedClickHouseLogTestDSN(t *testing.T, dsn, name string) string {
 	t.Helper()
-	target, err := url.Parse(dsn)
+	target, err := clickHouseLogTestURL(dsn)
 	require.NoError(t, err)
-	require.True(t, net.ParseIP(target.Hostname()).IsLoopback(), "database tests only permit loopback instances")
 	target.Path = "/" + name
 	query := target.Query()
 	query.Del("database")
@@ -38,6 +56,18 @@ func requireClickHouseLogTestDatabase(t *testing.T, db *gorm.DB, name string) {
 func TestLogClickHouseIsolatedDSN(t *testing.T) {
 	target := isolatedClickHouseLogTestDSN(t, "clickhouse://127.0.0.1:9000/default?database=other&dial_timeout=5s&database=again", "logs_test")
 	assert.Equal(t, "clickhouse://127.0.0.1:9000/logs_test?dial_timeout=5s", target)
+	assert.Equal(t, "clickhouse://[::1]:9000/logs_test", isolatedClickHouseLogTestDSN(t, "clickhouse://[::1]:9000/default", "logs_test"))
+	for _, dsn := range []string{
+		"clickhouse://127.0.0.1:9000/default?hosts=10.0.0.1:9000",
+		"clickhouse://127.0.0.1:9000/default?alt_hosts=10.0.0.2:9000",
+		"clickhouse://127.0.0.1:9000/default?%68osts=10.0.0.3%3A9000",
+		"clickhouse://127.0.0.1:9000,127.0.0.2:9000/default",
+		"clickhouse://10.0.0.4:9000/default",
+		"http://127.0.0.1:8123/default?http_proxy=http%3A%2F%2F10.0.0.5%3A8080",
+	} {
+		_, err := clickHouseLogTestURL(dsn)
+		assert.Error(t, err)
+	}
 }
 
 func TestDeliverTaskLogLegacyMatchWindow(t *testing.T) {

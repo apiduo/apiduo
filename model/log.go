@@ -751,7 +751,7 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 
 // APIDUO:log-budget:BEGIN
 func GetAllLogs(filter LogFilter, startIdx int, num int, contexts ...context.Context) (logs []*Log, total int64, err error) {
-	ctx, cancel := shortLogRead(contexts, nil)
+	ctx, cancel := shortLogRead(contexts, logSearchSettings())
 	defer cancel()
 	// APIDUO:log-budget:END
 	// APIDUO:log-page:BEGIN
@@ -766,15 +766,17 @@ func GetAllLogs(filter LogFilter, startIdx int, num int, contexts ...context.Con
 	if err != nil {
 		return nil, 0, err
 	}
-	err = tx.Model(&Log{}).Count(&total).Error
-	if err != nil {
-		return nil, 0, err
-	}
-	order := "logs.created_at desc, logs.id desc"
+	// APIDUO:log-final:BEGIN
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		order = clickHouseLogOrder("logs.")
+		logs, total, err = clickHouseLogPage(tx, filter, startIdx, num)
+	} else {
+		err = tx.Model(&Log{}).Count(&total).Error
+		if err != nil {
+			return nil, 0, err
+		}
+		err = tx.Order("logs.created_at desc, logs.id desc").Limit(num).Offset(startIdx).Find(&logs).Error
 	}
-	err = tx.Order(order).Limit(num).Offset(startIdx).Find(&logs).Error
+	// APIDUO:log-final:END
 	if err != nil {
 		return nil, 0, err
 	}
@@ -827,7 +829,7 @@ func GetAllLogs(filter LogFilter, startIdx int, num int, contexts ...context.Con
 
 // APIDUO:log-budget:BEGIN
 func GetUserLogs(userId int, filter LogFilter, startIdx int, num int, contexts ...context.Context) (logs []*Log, total int64, err error) {
-	ctx, cancel := shortLogRead(contexts, nil)
+	ctx, cancel := shortLogRead(contexts, logSearchSettings())
 	defer cancel()
 	// APIDUO:log-budget:END
 	// APIDUO:log-page:BEGIN
@@ -843,17 +845,17 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int, contexts .
 		return nil, 0, err
 	}
 	// APIDUO:log-safety:BEGIN
-	err = tx.Model(&Log{}).Count(&total).Error
-	// APIDUO:log-safety:END
-	if err != nil {
-		common.SysError(common.LogText("failed to count user logs: %s", err.Error()))
-		return nil, 0, common.NewMessage("Failed to query logs")
-	}
-	order := "logs.id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		order = clickHouseLogOrder("logs.")
+		logs, total, err = clickHouseLogPage(tx, filter, startIdx, num)
+	} else {
+		err = tx.Model(&Log{}).Count(&total).Error
+		if err != nil {
+			common.SysError(common.LogText("failed to count user logs: %s", err.Error()))
+			return nil, 0, common.NewMessage("Failed to query logs")
+		}
+		err = tx.Order("logs.id desc").Limit(num).Offset(startIdx).Find(&logs).Error
 	}
-	err = tx.Order(order).Limit(num).Offset(startIdx).Find(&logs).Error
+	// APIDUO:log-safety:END
 	if err != nil {
 		common.SysError(common.LogText("failed to search user logs: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to query logs")
@@ -869,7 +871,9 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int, contexts .
 // the administrator view.
 func CountLogsForExport(ctx context.Context, filter LogFilter, userId int) (int64, error) {
 	// APIDUO:log-final:BEGIN
-	ctx, cancel := HeavyLogRead(ctx)
+	settings := logSearchSettings()
+	settings["max_bytes_before_external_group_by"] = billingAggregateSpillBytes
+	ctx, cancel := budgetLogRead(ctx, 20, billingAggregateMemoryUsage, settings)
 	defer cancel()
 	tx, err := filter.apply(LOG_DB.WithContext(ctx).Table(logQueryTableForORM()))
 	// APIDUO:log-final:END
@@ -880,6 +884,14 @@ func CountLogsForExport(ctx context.Context, filter LogFilter, userId int) (int6
 		tx = tx.Where("logs.user_id = ?", userId)
 	}
 	var total int64
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		windows, err := planClickHouseLogWindows(tx, filter)
+		if err != nil || windows.matched == nil {
+			return 0, err
+		}
+		err = windows.aggregate("count()", &total)
+		return total, err
+	}
 	if err := tx.Model(&Log{}).Count(&total).Error; err != nil {
 		return 0, err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestLogClickHouseReadiness(t *testing.T) {
 		{"ReplicatedMergeTree", "created_at, request_id", false, ""},
 		{"View", "", false, ""},
 	} {
-		table := clickHouseLogTable{Engine: tc.engine, SortingKey: tc.key}
+		table := clickHouseLogTable{Engine: tc.engine, SortingKey: tc.key, PartitionKey: clickHouseLogPartitionKey}
 		assert.Equal(t, tc.ready, table.ready(), "%s: %s", tc.engine, tc.key)
 		backup, err := table.backupName()
 		if tc.backup == "" {
@@ -177,12 +178,20 @@ func TestLogQueryTableForORMClickHouse(t *testing.T) {
 	_, err = ListUserLogsForBilling(ctx, 7, 100, 200, BillingLineFilter{}, cursor, 1)
 	require.NoError(t, err)
 
-	require.Len(t, capture.queries, 18) // 两个列表各有 Count 和 Find，令牌查询先探测下界。
+	require.Len(t, capture.queries, 16) // DryRun 无物理候选，列表与导出计数只执行探测。
 	for i, sql := range capture.queries {
 		switch i {
-		case 10:
+		case 6, 7, 10:
+			assert.Contains(t, sql, "SELECT count() FROM (SELECT 1 FROM `logs` WHERE")
+			assert.Contains(t, sql, "LIMIT 4097) AS physical")
+			assert.Contains(t, sql, "logs.created_at >= 100 AND logs.created_at <= 200")
+			assert.NotContains(t, sql, "FINAL")
+			if i != 6 {
+				assert.Contains(t, sql, "logs.user_id = 7")
+			}
+		case 8:
 			assert.Equal(t, "SELECT created_at, request_id FROM logs WHERE token_id = 17 ORDER BY created_at DESC, request_id DESC LIMIT 1 BY created_at, request_id LIMIT 1 OFFSET 999", sql)
-		case 11:
+		case 9:
 			assert.Equal(t, "SELECT * FROM logs AS logs FINAL PREWHERE (created_at, request_id) IN (SELECT created_at, request_id FROM logs WHERE token_id = 17) "+
 				"WHERE token_id = 17 ORDER BY created_at desc, request_id desc, "+clickHouseLogEventKeyExpr+" desc LIMIT 1000", sql)
 		default:
@@ -198,15 +207,14 @@ func TestLogQueryTableForORMClickHouse(t *testing.T) {
 	assert.NotContains(t, columns, "content")
 	assert.Contains(t, columns, "coding_event_kind")
 	assert.Contains(t, capture.queries[0], "ORDER BY created_at ASC, request_id ASC, "+clickHouseLogEventKeyExpr+" ASC")
-	assert.Contains(t, capture.queries[15], "`logs`.`id`", "流式读取仍由 Omit 枚举列")
-	assert.Contains(t, capture.queries[16], "created_at = 120 AND request_id > 'retry-1'")
-	assert.NotContains(t, capture.queries[16], clickHouseLogEventKeyExpr+" >")
-	assert.Contains(t, capture.queries[17], "created_at = 120 AND (request_id > 'retry-1' OR (request_id = 'retry-1' AND "+clickHouseLogEventKeyExpr+" > 18446744073709551615")
+	assert.Contains(t, capture.queries[13], "`logs`.`id`", "流式读取仍由 Omit 枚举列")
+	assert.Contains(t, capture.queries[14], "created_at = 120 AND request_id > 'retry-1'")
+	assert.NotContains(t, capture.queries[14], clickHouseLogEventKeyExpr+" >")
+	assert.Contains(t, capture.queries[15], "created_at = 120 AND (request_id > 'retry-1' OR (request_id = 'retry-1' AND "+clickHouseLogEventKeyExpr+" > 18446744073709551615")
 	assert.Contains(t, capture.queries[1], "count(*)")
 	assert.Contains(t, capture.queries[2], "SELECT DISTINCT `user_id`")
 	assert.Contains(t, capture.queries[3], ") AS billing_draft")
-	// DryRun 下列表的 Count 会保留在 Statement.SQL，排序另由真实库的 OFFSET 翻页验证。
-	for _, i := range []int{11, 13, 14} {
+	for _, i := range []int{9, 11, 12} {
 		assert.Contains(t, capture.queries[i], "request_id desc, "+clickHouseLogEventKeyExpr+" desc")
 	}
 
@@ -252,6 +260,250 @@ func TestFinalBranchesSkipNonClickHouse(t *testing.T) {
 	token, ok := sumUsedTokenFinal(0, 0, "", "", "")
 	assert.False(t, ok, "非 ClickHouse 必须交回上游查询")
 	assert.Zero(t, token)
+}
+
+func SetupClickHouseLogSearchForTest(t *testing.T) {
+	t.Helper()
+	db, name, _ := setupIsolatedClickHouseLogs(t)
+	require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+	require.NoError(t, db.Exec("SYSTEM STOP MERGES "+name+".logs").Error)
+	t.Cleanup(func() { assert.NoError(t, db.Exec("SYSTEM START MERGES "+name+".logs").Error) })
+}
+
+func TestClickHouseLogSearch(t *testing.T) {
+	SetupClickHouseLogSearchForTest(t)
+	db := LOG_DB
+	require.NoError(t, DB.Create(&User{Id: 7, Username: "sample-owner", Email: "owner@example.test", AffCode: "logtest"}).Error)
+	require.NoError(t, DB.AutoMigrate(&Channel{}))
+	require.NoError(t, DB.Create(&Channel{Id: 12, Name: "sample-channel"}).Error)
+	oldCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = oldCache })
+	now := time.Now().Unix()
+	event := Log{Id: 10, UserId: 7, CreatedAt: now, RequestId: "same", Type: LogTypeConsume, Content: "one", Quota: 25,
+		Username: "before", Group: "first", TokenName: "t", ModelName: "sample-v1", ChannelId: 12, Ip: "10.1.2.3",
+		PromptTokens: 11, CompletionTokens: 7, UpstreamRequestId: "up", Other: `{"admin_info":{"private":true}}`}
+	other := event
+	other.Content = "two"
+	other.Username = "other"
+	failure := event
+	failure.Type = LogTypeError
+	failure.Content = "failure"
+	winner := event
+	winner.Id = 1
+	winner.Username = "after"
+	winner.Group = "last"
+	require.NoError(t, db.Omit("task_event_key").Create(&[]Log{event, other, failure,
+		{Id: 11, UserId: 8, Type: LogTypeConsume, CreatedAt: now, RequestId: "z", Quota: 77, Content: "foreign"},
+		{Id: 12, UserId: 7, Type: LogTypeConsume, CreatedAt: now - 90, RequestId: "old", Quota: 5},
+		{Id: 13, UserId: 7, Type: LogTypeConsume, CreatedAt: 1600000000, RequestId: "history", Quota: 3},
+		{Id: 14, UserId: 7, Type: LogTypeConsume, CreatedAt: 1500000000, RequestId: "history", Quota: 4},
+	}).Error)
+	require.NoError(t, db.Omit("task_event_key").Create(&[]Log{winner, other}).Error)
+	var physical uint64
+	require.NoError(t, db.Raw("SELECT count() FROM logs SETTINGS final=0").Row().Scan(&physical))
+	require.EqualValues(t, 9, physical)
+
+	for _, tc := range []struct {
+		name               string
+		user, offset, size int
+		filter             LogFilter
+	}{
+		{"all", 0, 0, 100, LogFilter{}},
+		{"cross month", 7, 3, 3, LogFilter{}},
+		{"event boundary", 7, 1, 1, LogFilter{StartTimestamp: now, EndTimestamp: now}},
+		{"old winner excluded", 0, 0, 10, LogFilter{Username: "before", Group: "first"}},
+		{"combined", 0, 0, 10, LogFilter{UserKeyword: "owner@example.test", UserId: 7, ModelName: "sample%", Username: "after", Group: "last", TokenName: "t", Channel: 12, Ip: "10.1.*,192.0.2.1", RequestId: "same", UpstreamRequestId: "up", Type: LogTypeConsume, StartTimestamp: now - 100, EndTimestamp: now}},
+		{"only loser", 0, 0, 10, LogFilter{Username: "before", Group: "first", Type: LogTypeConsume, RequestId: "same"}},
+		{"empty keyword", 0, 0, 10, LogFilter{UserKeyword: "no-match"}},
+		{"empty user", 6139, 0, 20, LogFilter{StartTimestamp: now - 30*86400}},
+		{"empty user with type", 6139, 0, 20, LogFilter{Type: LogTypeConsume, StartTimestamp: now - 3600, EndTimestamp: now}},
+		{"conflicting user", 7, 0, 10, LogFilter{UserId: 8}},
+		{"error only", 7, 0, 10, LogFilter{Type: LogTypeError}},
+		{"deep empty page", 7, 1000000, 100, LogFilter{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := db.Table("logs AS logs FINAL")
+			if tc.user > 0 {
+				base = base.Where("logs.user_id = ?", tc.user)
+			}
+			base, err := tc.filter.apply(base)
+			require.NoError(t, err)
+			var expected []*Log
+			require.NoError(t, base.Order(clickHouseLogOrder("logs.")).Find(&expected).Error)
+			var wantStat Stat
+			for _, row := range expected {
+				if row.Type != LogTypeConsume {
+					continue
+				}
+				wantStat.Quota += row.Quota
+				if row.CreatedAt >= now-60 {
+					wantStat.Rpm++
+					wantStat.Tpm += row.PromptTokens + row.CompletionTokens
+				}
+			}
+			start := min(tc.offset, len(expected))
+			want := expected[start:min(start+tc.size, len(expected))]
+			var got []*Log
+			var total int64
+			if tc.user == 0 {
+				assignDisplayLogIds(want, tc.offset)
+				for _, row := range want {
+					if row.ChannelId == 12 {
+						row.ChannelName = "sample-channel"
+					}
+				}
+				got, total, err = GetAllLogs(tc.filter, tc.offset, tc.size, t.Context())
+			} else {
+				formatUserLogs(want, tc.offset)
+				got, total, err = GetUserLogs(tc.user, tc.filter, tc.offset, tc.size, t.Context())
+			}
+			require.NoError(t, err)
+			assert.EqualValues(t, len(expected), total)
+			assert.Equal(t, want, got)
+			count, err := CountLogsForExport(t.Context(), tc.filter, tc.user)
+			require.NoError(t, err)
+			assert.EqualValues(t, len(expected), count)
+			stat, err := SumLogStats(tc.filter, tc.user, t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, wantStat, stat)
+		})
+	}
+	t.Run("hot second", func(t *testing.T) {
+		require.NoError(t, db.Exec("INSERT INTO logs (user_id, created_at, request_id, type, quota, content) "+
+			"SELECT 42, 1700000000, toString(number), 2, 1, toString(number) FROM numbers(4100)").Error)
+		var want []*Log
+		require.NoError(t, db.Raw("SELECT * FROM logs FINAL WHERE user_id = 42 ORDER BY "+clickHouseLogOrder("")+" LIMIT 20 OFFSET 4090").Find(&want).Error)
+		formatUserLogs(want, 4090)
+		got, total, err := GetUserLogs(42, LogFilter{}, 4090, 20, t.Context())
+		require.NoError(t, err)
+		require.Len(t, want, 10)
+		assert.EqualValues(t, 4100, total)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("empty search budgets", func(t *testing.T) {
+		var budgets [][5]uint64
+		const hook = "test:log_search_budget"
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+			if tx.DryRun {
+				return
+			}
+			assert.NotContains(t, tx.Statement.SQL.String(), "FINAL")
+			var settings [5]uint64
+			require.NoError(t, db.WithContext(tx.Statement.Context).Raw(
+				"SELECT toUInt64(getSetting('max_memory_usage')),toUInt64(getSetting('max_execution_time')),"+
+					"toUInt64(getSetting('max_threads')),toUInt64(getSetting('max_final_threads')),toUInt64(getSetting('use_query_condition_cache'))").
+				Row().Scan(&settings[0], &settings[1], &settings[2], &settings[3], &settings[4]))
+			budgets = append(budgets, settings)
+		}))
+		defer func() { assert.NoError(t, db.Callback().Query().Remove(hook)) }()
+		filter := LogFilter{StartTimestamp: now - 3600}
+		_, _, err := GetUserLogs(6139, filter, 0, 20, t.Context())
+		require.NoError(t, err)
+		_, _, err = GetAllLogs(LogFilter{UserId: 6139}, 0, 20, t.Context())
+		require.NoError(t, err)
+		_, err = SumLogStats(filter, 6139, t.Context())
+		require.NoError(t, err)
+		_, err = CountLogsForExport(t.Context(), filter, 6139)
+		require.NoError(t, err)
+		short := [5]uint64{512_000_000, 10, 2, 1, 0}
+		assert.Equal(t, [][5]uint64{short, short, short, {800_000_000, 20, 2, 1, 0}}, budgets)
+	})
+}
+
+func TestClickHouseLogSearchSparseMonths(t *testing.T) {
+	SetupClickHouseLogSearchForTest(t)
+	db := LOG_DB
+	first := time.Date(2024, time.January, 5, 12, 0, 0, 0, time.UTC)
+	var months [5]int64
+	for i := range months {
+		months[i] = first.AddDate(0, i, 0).Unix()
+		require.NoError(t, db.Exec("INSERT INTO logs (user_id, created_at, request_id, type, content) "+
+			"SELECT 9, ?, 'background', 5, repeat('x', 4096)", months[i]).Error)
+	}
+	const target = 42
+	at := months[2] + 3600
+	require.NoError(t, db.Exec("INSERT INTO logs (user_id, created_at, request_id, type, quota, content, username) "+
+		"SELECT ?, ?, toString(number), 2, number+1, toString(number), 'before' FROM numbers(4100)", target, at).Error)
+	require.NoError(t, db.Exec("INSERT INTO logs (user_id, created_at, request_id, type, quota, content, username) "+
+		"SELECT ?, ?, '999', 2, 1000, '999', 'winner'", target, at).Error)
+
+	var want []*Log
+	require.NoError(t, db.Raw("SELECT * FROM logs FINAL WHERE user_id = ? AND type = 2 ORDER BY "+clickHouseLogOrder("")+" LIMIT 20", target).Find(&want).Error)
+	require.Len(t, want, 20)
+	require.Equal(t, "winner", want[0].Username)
+	var count, quota int64
+	require.NoError(t, db.Raw("SELECT count(),sum(quota) FROM logs FINAL WHERE user_id = ? AND type = 2", target).Row().Scan(&count, &quota))
+	require.EqualValues(t, 4100, count)
+
+	capture := &sqlCaptureLogger{}
+	LOG_DB = db.Session(&gorm.Session{Logger: capture})
+	admin, total, err := GetAllLogs(LogFilter{UserId: target}, 0, 20, t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, count, total)
+	assignDisplayLogIds(want, 0)
+	assert.Equal(t, want, admin)
+
+	filter := LogFilter{Type: LogTypeConsume, StartTimestamp: months[1], EndTimestamp: months[3]}
+	self, total, err := GetUserLogs(target, filter, 0, 20, t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, count, total)
+	formatUserLogs(want, 0)
+	assert.Equal(t, want, self)
+	exported, err := CountLogsForExport(t.Context(), filter, target)
+	require.NoError(t, err)
+	assert.Equal(t, count, exported)
+	stat, err := SumLogStats(filter, target, t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, quota, stat.Quota)
+
+	var segments []int
+	for _, sql := range capture.queries {
+		if !strings.HasPrefix(sql, "WITH matched AS") {
+			continue
+		}
+		segments = append(segments, strings.Count(sql, "FROM matched WHERE 1"))
+		assert.NotContains(t, sql, "PREWHERE (created_at, request_id)")
+		cuts := months[2:4]
+		if len(segments) == 1 {
+			cuts = months[1:]
+		}
+		for _, cut := range cuts {
+			assert.Contains(t, sql, "created_at < "+strconv.FormatInt(cut, 10))
+		}
+	}
+	assert.Equal(t, []int{5, 3, 3, 3}, segments, "按时间范围内全部月份切分，不能只保留业务命中的三月")
+}
+
+func TestClickHouseLogSearchAnchor(t *testing.T) {
+	SetupClickHouseLogSearchForTest(t)
+	db := LOG_DB
+	require.NoError(t, db.Exec("INSERT INTO logs (id,user_id,created_at,request_id) VALUES (0,7,1700000000,'zero-id')").Error)
+	got, total, err := GetAllLogs(LogFilter{}, 0, 1, t.Context())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, got, 1)
+	assert.Equal(t, "zero-id", got[0].RequestId)
+	got, total, err = GetAllLogs(LogFilter{}, 1, 1, t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, total)
+	assert.Empty(t, got)
+
+	// 只阻止物理位置回读，保留真实的 FINAL 总数和 RIGHT JOIN 占位行。
+	const hook = "test:missing_log_page"
+	fired := false
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if table := tx.Statement.TableExpr; table != nil && strings.Contains(table.SQL, "(_part, _part_offset) IN") {
+			fired = true
+			tx.Where("1 = 0")
+		}
+	}))
+	defer func() { assert.NoError(t, db.Callback().Query().Remove(hook)) }()
+	got, _, err = GetAllLogs(LogFilter{}, 0, 1, t.Context())
+	require.True(t, fired)
+	require.ErrorContains(t, err, "incomplete ClickHouse log page")
+	assert.Empty(t, got)
 }
 
 func TestGetLogByTokenIdClickHouse(t *testing.T) {
@@ -694,6 +946,29 @@ func TestClickHouseLogMigrationProbeFailures(t *testing.T) {
 	assert.NotContains(t, strings.Join(capture.queries, "\n"), "CREATE TABLE")
 }
 
+func checkClickHouseTestPartition(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var name, key string
+	require.NoError(t, db.Raw("SELECT name, partition_key FROM system.tables WHERE database = currentDatabase() AND lower(name) = 'logs'").Row().Scan(&name, &key))
+	t.Logf("system.tables name=%q partition_key=%q", name, key)
+	assert.Equal(t, "logs", name)
+	assert.Equal(t, "toYYYYMM(toDateTime(created_at))", key)
+}
+
+func TestClickHouseLogSearchPartitionMismatch(t *testing.T) {
+	db, _, _ := setupIsolatedClickHouseLogs(t)
+	wrong := strings.Replace(clickHouseLogCreateTableSQL(0), "PARTITION BY toYYYYMM(toDateTime(created_at))", "PARTITION BY id", 1)
+	require.NoError(t, db.Exec(wrong).Error)
+	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "1")
+	require.ErrorContains(t, verifyClickHouseLogReadiness(), "partition_key")
+	require.ErrorContains(t, migrateClickHouseLogDB(), "partition_key")
+	// 校验失败不能触发换表；旧备份的分区键也不应阻止标准新表启动。
+	require.NoError(t, db.Exec("RENAME TABLE logs TO logs_order_backup").Error)
+	require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+	require.NoError(t, migrateClickHouseLogDB())
+	require.NoError(t, verifyClickHouseLogReadiness())
+}
+
 func TestClickHouseLogMigrationState(t *testing.T) {
 	db, _, _ := setupIsolatedClickHouseLogs(t)
 	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error {
@@ -705,6 +980,7 @@ func TestClickHouseLogMigrationState(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, exists)
 	require.NoError(t, migrateLOGDB())
+	checkClickHouseTestPartition(t, db)
 	require.NoError(t, verifyClickHouseAuditLogReadiness())
 	require.NoError(t, withClickHouseLogMigrationLock(func(func() error) error { return migrateClickHouseLogDB() }))
 	t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "30")
@@ -744,6 +1020,7 @@ func TestClickHouseLogMigrationState(t *testing.T) {
 	require.ErrorContains(t, migrateClickHouseLogDB(), "LOG_SQL_CLICKHOUSE_MIGRATE=true")
 	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "1")
 	require.NoError(t, migrateClickHouseLogDB())
+	checkClickHouseTestPartition(t, db)
 	require.NoError(t, db.Exec("RENAME TABLE logs_mergetree_backup TO logs_replacing_staging").Error)
 	t.Setenv("LOG_SQL_CLICKHOUSE_MIGRATE", "")
 	require.ErrorContains(t, migrateClickHouseLogDB(), "LOG_SQL_CLICKHOUSE_MIGRATE=true")

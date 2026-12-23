@@ -22,7 +22,7 @@ import (
 // log type the intersection is empty and the stat is zero rather than leaking
 // the unfiltered consumption total.
 func SumLogStats(filter LogFilter, userId int, contexts ...context.Context) (stat Stat, err error) {
-	ctx, cancel := shortLogRead(contexts, nil)
+	ctx, cancel := shortLogRead(contexts, logSearchSettings())
 	defer cancel()
 	tx := LOG_DB.WithContext(ctx).Table(logQueryTable())
 	if userId > 0 {
@@ -34,8 +34,20 @@ func SumLogStats(filter LogFilter, userId int, contexts ...context.Context) (sta
 	}
 	base = base.Where("logs.type = ?", LogTypeConsume)
 
-	quotaQuery := base.Session(&gorm.Session{})
-	if err := quotaQuery.Select("COALESCE(sum(logs.quota), 0) quota").Scan(&stat).Error; err != nil {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		var windows clickHouseLogWindows
+		windows, err = planClickHouseLogWindows(base, filter)
+		if err == nil {
+			if windows.matched == nil {
+				return stat, nil
+			}
+			err = windows.aggregate("sum(quota)", &stat.Quota)
+		}
+	} else {
+		quotaQuery := base.Session(&gorm.Session{})
+		err = quotaQuery.Select("COALESCE(sum(logs.quota), 0) quota").Scan(&stat).Error
+	}
+	if err != nil {
 		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
 		return stat, common.NewMessage("Failed to query statistics")
 	}

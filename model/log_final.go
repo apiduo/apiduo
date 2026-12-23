@@ -39,6 +39,7 @@ const (
 	clickHouseLogEventKeyExpr = "cityHash64(type, user_id, token_name, model_name, quota, prompt_tokens, completion_tokens, " +
 		"use_time, use_time_ms, is_stream, channel_id, token_id, ip, content, upstream_request_id, other, " +
 		"coding_subscription_id, coding_seat_id, coding_token_id, coding_origin_request_id, coding_event_kind)"
+	clickHouseLogPartitionKey  = "toYYYYMM(toDateTime(created_at))"
 	clickHouseLogSortingKey    = "created_at, request_id, " + clickHouseLogEventKeyExpr
 	clickHouseLogOrderByClause = "ORDER BY (" + clickHouseLogSortingKey + ")"
 	clickHouseLogStaging       = "logs_replacing_staging"
@@ -130,6 +131,135 @@ func recentTokenLogs(contexts []context.Context, tokenID int, order string, limi
 	// 不足 N 个请求或重试仍未满页，按完整候选集核实，绝不拼接不同快照。
 	err = query.Table(table+")", tokenID).Find(&logs).Error
 	return logs, err
+}
+
+// 每次只归并一个月内重叠的 part，小块读取给宽列缓冲和深分页的外排留出空间。
+func logSearchSettings() map[string]any {
+	return map[string]any{
+		"final": 0, "enable_shared_storage_snapshot_in_query": 1,
+		"max_final_threads": 1, "max_block_size": 1024,
+		"do_not_merge_across_partitions_select_final": 1, "optimize_move_to_prewhere_if_final": 0,
+		// 条件缓存按 granule 读取，会使过滤查询无法维持小块归并。
+		"use_query_condition_cache": 0, "max_bytes_before_external_sort": 48_000_000,
+	}
+}
+
+type clickHouseLogWindows struct {
+	matched *gorm.DB
+	cuts    []string
+}
+
+// 业务条件只用于判空和选择稀疏计划。切分点必须覆盖时间范围内的所有月份。
+func planClickHouseLogWindows(tx *gorm.DB, filter LogFilter) (clickHouseLogWindows, error) {
+	const sparseLimit = 4096
+	base := tx.Session(&gorm.Session{})
+	physical := base.Table("logs").Session(&gorm.Session{})
+	db := LOG_DB.WithContext(tx.Statement.Context)
+	var rows uint64
+	err := db.Raw("SELECT count() FROM (?) AS physical", physical.Select("1").Limit(sparseLimit+1)).Find(&rows).Error
+	if err != nil || rows == 0 {
+		return clickHouseLogWindows{}, err
+	}
+
+	span := LogFilter{StartTimestamp: filter.StartTimestamp, EndTimestamp: filter.EndTimestamp}
+	times, err := span.apply(db.Table("logs"))
+	if err != nil {
+		return clickHouseLogWindows{}, err
+	}
+	var months []int64
+	err = times.Select("min(created_at) AS first_at").
+		Group("toYYYYMM(toDateTime(created_at))").Order("first_at DESC").Find(&months).Error
+	if err != nil {
+		return clickHouseLogWindows{}, err
+	}
+
+	// 最多 24 段。首尾保持开放，即使两次探测之间发生增删也不截断历史。
+	const maxWindows = 24
+	stride := max(1, (len(months)+maxWindows-1)/maxWindows)
+	var cuts []string
+	for i := stride; i < len(months); i += stride {
+		cuts = append(cuts, strconv.FormatInt(months[i-1], 10))
+	}
+	table := logQueryTableForORM()
+	matched := base.Table(table)
+	// 候选多时反复建集合比直接按月归并更慢。阈值只选计划，不限制返回行数。
+	if rows <= sparseLimit {
+		// 只有排序键前缀能安全地提前过滤。最终仍对胜者重做全部条件，包括用户名和分组。
+		keys := physical.Select("created_at, request_id")
+		matched = base.Table(table+" PREWHERE (created_at, request_id) IN (?)", keys)
+	}
+	return clickHouseLogWindows{matched: matched, cuts: cuts}, nil
+}
+
+// 每个区间都是完整排序键的并集。标量子查询共享快照，避免并行 UNION 同时持有各段的归并缓冲。
+func (w clickHouseLogWindows) aggregates(expr string) []string {
+	parts := make([]string, len(w.cuts)+1)
+	for i := range parts {
+		where := "1"
+		if i > 0 {
+			where += " AND created_at < " + w.cuts[i-1]
+		}
+		if i < len(w.cuts) {
+			where += " AND created_at >= " + w.cuts[i]
+		}
+		parts[i] = "ifNull((SELECT " + expr + " FROM matched WHERE " + where + "), 0)"
+	}
+	return parts
+}
+
+func (w clickHouseLogWindows) aggregate(expr string, dest any) error {
+	sql := "WITH matched AS (?) SELECT " + strings.Join(w.aggregates(expr), " + ")
+	return LOG_DB.WithContext(w.matched.Statement.Context).Raw(sql, w.matched).Find(dest).Error
+}
+
+func clickHouseLogPage(tx *gorm.DB, filter LogFilter, start, size int) ([]*Log, int64, error) {
+	w, err := planClickHouseLogWindows(tx, filter)
+	if err != nil || w.matched == nil {
+		return []*Log{}, 0, err
+	}
+	// 用同一快照的各段精确计数定位跨段页面，OFFSET 只在命中的区间内生效。
+	sql := "WITH matched AS (?), [" + strings.Join(w.aggregates("count()"), ",") + "] AS counts, " +
+		"arrayCumSum(counts) AS sums, CAST([" + strings.Join(w.cuts, ",") + "] AS Array(Int64)) AS cuts, " +
+		"arraySum(counts) AS exact_total, arrayCount(x -> x <= ?, sums) AS skipped, " +
+		"arrayCount(x -> x < least(?,exact_total), sums) AS last_window, " +
+		"toUInt64(? - sums[skipped]) AS local_offset " +
+		"SELECT exact_total, page.* FROM (?) AS page RIGHT JOIN (SELECT 1) AS anchor ON 1 ORDER BY " + clickHouseLogOrder("")
+	// 深分页只排序键和胜者的物理位置。最多按本页的 100 个位置回读宽列。
+	keys := "SELECT source_part, source_pos FROM matched WHERE exact_total > ? " +
+		"AND (skipped = 0 OR created_at < cuts[skipped]) " +
+		"AND (last_window >= length(cuts) OR created_at >= cuts[last_window+1]) " +
+		"ORDER BY " + clickHouseLogOrder("") + " LIMIT ? OFFSET (SELECT local_offset)"
+	page := tx.Session(&gorm.Session{}).Table("logs AS logs PREWHERE (_part, _part_offset) IN ("+keys+")", start, size).
+		Select("logs.*, toUInt8(1) AS page_present")
+	source := w.matched.Select("logs.*, _part AS source_part, _part_offset AS source_pos")
+	var rows []struct {
+		Log
+		ExactTotal  int64
+		PagePresent uint8
+	}
+	err = LOG_DB.WithContext(tx.Statement.Context).Raw(sql, source, start, uint64(start)+uint64(size), start, page).Find(&rows).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	// 空页仍由 anchor 返回一行总数。
+	if len(rows) == 0 {
+		return nil, 0, errors.New("missing ClickHouse log page total")
+	}
+	total := rows[0].ExactTotal
+	if int64(start) >= total {
+		return []*Log{}, total, nil
+	}
+	if int64(len(rows)) != min(int64(size), total-int64(start)) {
+		return nil, 0, errors.New("incomplete ClickHouse log page")
+	}
+	logs := make([]*Log, len(rows))
+	for i := range rows {
+		if rows[i].PagePresent != 1 {
+			return nil, 0, errors.New("incomplete ClickHouse log page")
+		}
+		logs[i] = &rows[i].Log
+	}
+	return logs, total, nil
 }
 
 // logWhere accumulates a parameterised WHERE body. Text filters keep the LIKE
@@ -412,12 +542,17 @@ func runWithPostgresLogLock(tx *gorm.DB, fn func(checkLock func() error) error) 
 }
 
 type clickHouseLogTable struct {
-	Engine     string
-	SortingKey string
-	UUID       string
+	Engine       string
+	SortingKey   string
+	PartitionKey string
+	UUID         string
 }
 
 func (table clickHouseLogTable) ready() bool {
+	return table.hasEventKey() && table.PartitionKey == clickHouseLogPartitionKey
+}
+
+func (table clickHouseLogTable) hasEventKey() bool {
 	return table.Engine == "ReplacingMergeTree" &&
 		strings.Join(strings.Fields(table.SortingKey), "") == strings.Join(strings.Fields(clickHouseLogSortingKey), "")
 }
@@ -627,10 +762,14 @@ func lookupClickHouseLogTable(name string) (clickHouseLogTable, bool, error) {
 	if err != nil || !exists {
 		return table, false, err
 	}
-	err = LOG_DB.Raw("SELECT engine, sorting_key, toString(uuid) FROM system.tables WHERE database = currentDatabase() AND name = ?", name).
-		Row().Scan(&table.Engine, &table.SortingKey, &table.UUID)
+	err = LOG_DB.Raw("SELECT engine, sorting_key, partition_key, toString(uuid) FROM system.tables WHERE database = currentDatabase() AND name = ?", name).
+		Row().Scan(&table.Engine, &table.SortingKey, &table.PartitionKey, &table.UUID)
 	if err != nil {
 		return table, false, fmt.Errorf("read ClickHouse table %s metadata: %w", name, err)
+	}
+	// 已有事件键的正式表不能因分区键错误而被当成旧表自动换表。
+	if name == "logs" && table.PartitionKey != clickHouseLogPartitionKey && table.hasEventKey() {
+		return table, false, fmt.Errorf("ClickHouse logs requires partition_key %q, got %q", clickHouseLogPartitionKey, table.PartitionKey)
 	}
 	return table, true, nil
 }
