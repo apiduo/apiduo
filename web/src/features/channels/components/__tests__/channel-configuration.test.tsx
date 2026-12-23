@@ -2595,6 +2595,67 @@ test('fetched upstream models can be redirected in bulk with the model list sync
   ).toHaveValue('upstream-model')
 })
 
+// APIDUO:model-lowercase:BEGIN
+test('a fetched capitalized upstream model can be aliased in lowercase with the model list and mapping synced', async () => {
+  editingChannel.models = 'custom-model,DeepSeek-V4-Pro'
+  editingChannel.model_mapping = '{"custom-model":"other-upstream-model"}'
+  const baseGet = vi.mocked(api.get).getMockImplementation()
+  vi.spyOn(api, 'get').mockImplementation(async (url, ...rest) => {
+    if (url === '/api/channel/fetch_models/42') {
+      return { data: { success: true, data: ['DeepSeek-V4-Pro'] } }
+    }
+    return baseGet?.(url, ...rest)
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('button', { name: 'Fetch from Upstream' }))
+  await user.click(
+    await screen.findByRole('tab', { name: 'Existing Models (1)' })
+  )
+  await screen.findByRole('checkbox', { name: 'DeepSeek-V4-Pro' })
+
+  await user.click(screen.getByRole('button', { name: 'Batch redirect' }))
+  const dialog = within(
+    screen.getByRole('dialog', { name: 'Batch add mappings' })
+  )
+  await user.click(dialog.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+  await user.click(dialog.getByRole('checkbox', { name: 'DeepSeek-V4-Pro' }))
+  expect(dialog.getByRole('list', { name: 'Preview' })).toHaveTextContent(
+    'deepseek-v4-proDeepSeek-V4-Pro'
+  )
+  await user.click(dialog.getByRole('button', { name: 'Add 1 mapping(s)' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Batch add mappings' })
+    ).not.toBeInTheDocument()
+  )
+
+  expect(
+    screen.getByRole('button', { name: 'deepseek-v4-pro' })
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'DeepSeek-V4-Pro' })
+  ).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as {
+    models: string
+    model_mapping: string
+  }
+  expect(payload.models).toBe('custom-model,deepseek-v4-pro')
+  expect(JSON.parse(payload.model_mapping)).toEqual({
+    'custom-model': 'other-upstream-model',
+    'deepseek-v4-pro': 'DeepSeek-V4-Pro',
+  })
+})
+// APIDUO:model-lowercase:END
+
 async function batchRedirectExistingModel(
   user: ReturnType<typeof userEvent.setup>,
   model: string,

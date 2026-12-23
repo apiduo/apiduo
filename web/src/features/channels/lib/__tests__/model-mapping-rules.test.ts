@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'vitest'
 
+// APIDUO:model-lowercase:BEGIN
 import {
+  analyzeModelMappingPairs,
   deriveModelMappingPairs,
   mergeModelMappingPairs,
 } from '../model-mapping-rules'
+// APIDUO:model-lowercase:END
 
 describe('deriveModelMappingPairs', () => {
   test('stripping one of several suffixes from upstream names yields request-to-upstream pairs and skips unchanged models', () => {
@@ -77,6 +80,59 @@ describe('deriveModelMappingPairs', () => {
       })
     ).toEqual({ pairs: [], unchanged: ['-all'], conflicts: [] })
   })
+  // APIDUO:model-lowercase:BEGIN
+  test('lowercasing derives request aliases from capitalized upstream names and skips names already lowercase', () => {
+    expect(
+      deriveModelMappingPairs(
+        ['DeepSeek-V4-Pro', 'minimax-m4', 'Kimi-K3.1-Pro'],
+        'upstream',
+        { type: 'lowercase' }
+      )
+    ).toEqual({
+      pairs: [
+        { from: 'deepseek-v4-pro', to: 'DeepSeek-V4-Pro' },
+        { from: 'kimi-k3.1-pro', to: 'Kimi-K3.1-Pro' },
+      ],
+      unchanged: ['minimax-m4'],
+      conflicts: [],
+    })
+    expect(
+      deriveModelMappingPairs(['DeepSeek-V4-Pro'], 'request', {
+        type: 'lowercase',
+      }).pairs
+    ).toEqual([{ from: 'DeepSeek-V4-Pro', to: 'deepseek-v4-pro' }])
+  })
+
+  test('lowercasing reports models that collapse onto the same request name', () => {
+    expect(
+      deriveModelMappingPairs(['DeepSeek', 'DEEPSEEK'], 'upstream', {
+        type: 'lowercase',
+      })
+    ).toEqual({
+      pairs: [{ from: 'deepseek', to: 'DeepSeek' }],
+      unchanged: [],
+      conflicts: ['DEEPSEEK'],
+    })
+  })
+
+  test('an unchanged model keeps its own request name against later aliases in either selection order', () => {
+    const expected = {
+      pairs: [],
+      unchanged: ['deepseek'],
+      conflicts: ['DeepSeek'],
+    }
+    expect(
+      deriveModelMappingPairs(['deepseek', 'DeepSeek'], 'upstream', {
+        type: 'lowercase',
+      })
+    ).toEqual(expected)
+    expect(
+      deriveModelMappingPairs(['DeepSeek', 'deepseek'], 'upstream', {
+        type: 'lowercase',
+      })
+    ).toEqual(expected)
+  })
+  // APIDUO:model-lowercase:END
 })
 
 describe('mergeModelMappingPairs', () => {
@@ -108,3 +164,66 @@ describe('mergeModelMappingPairs', () => {
     )
   })
 })
+
+// APIDUO:model-lowercase:BEGIN
+describe('analyzeModelMappingPairs', () => {
+  const pair = { from: 'deepseek', to: 'DeepSeek' }
+
+  test('passes pairs through when nothing in the saved mapping collides', () => {
+    expect(analyzeModelMappingPairs('', [pair])).toEqual({
+      pairs: [pair],
+      overwrites: [],
+      cycles: [],
+      chains: [],
+      affected: [],
+    })
+    expect(analyzeModelMappingPairs('{"other":"Other"}', [pair]).pairs).toEqual(
+      [pair]
+    )
+    expect(
+      analyzeModelMappingPairs('{"deepseek":"DeepSeek"}', [pair]).pairs
+    ).toEqual([pair])
+  })
+
+  test('reports a request name already mapped to another upstream model unless overwriting is allowed', () => {
+    const current = '{"deepseek":"old"}'
+    expect(analyzeModelMappingPairs(current, [pair])).toMatchObject({
+      pairs: [],
+      overwrites: [{ pair, existing: 'old' }],
+    })
+    expect(
+      analyzeModelMappingPairs(current, [pair], { allowOverwrite: true })
+        .pairs
+    ).toEqual([pair])
+  })
+
+  test('skips pairs that would close a mapping cycle', () => {
+    expect(
+      analyzeModelMappingPairs('{"DeepSeek":"deepseek"}', [pair])
+    ).toMatchObject({
+      pairs: [],
+      cycles: [pair],
+    })
+  })
+
+  test('skips pairs whose upstream name already resolves further through a chain', () => {
+    expect(analyzeModelMappingPairs('{"DeepSeek":"B"}', [pair])).toMatchObject({
+      pairs: [],
+      chains: [{ pair, final: 'B' }],
+    })
+  })
+
+  test('lists existing mappings that resolve to a different upstream model afterwards', () => {
+    expect(
+      analyzeModelMappingPairs('{"alias":"deepseek"}', [pair])
+    ).toMatchObject({
+      pairs: [pair],
+      affected: [{ from: 'alias', before: 'deepseek', after: 'DeepSeek' }],
+    })
+  })
+
+  test('treats an unreadable saved mapping as empty instead of throwing', () => {
+    expect(analyzeModelMappingPairs('{not json', [pair]).pairs).toEqual([pair])
+  })
+})
+// APIDUO:model-lowercase:END

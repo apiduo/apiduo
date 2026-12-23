@@ -5499,6 +5499,9 @@ export function ChannelMutateDrawer({
           open
           upstreamModels={upstreamModelList}
           channelModels={currentModelsArray}
+          // APIDUO:model-lowercase:BEGIN
+          modelMapping={currentModelMapping}
+          // APIDUO:model-lowercase:END
           initialSource={batchMapping.source}
           onOpenChange={(nextOpen) => {
             if (!nextOpen) setBatchMapping(null)

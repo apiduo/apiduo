@@ -43,12 +43,15 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
+// APIDUO:model-lowercase:BEGIN
 import {
+  analyzeModelMappingPairs,
   deriveModelMappingPairs,
   type ModelMappingDirection,
   type ModelMappingPair,
   type ModelMappingRule,
 } from '../lib'
+// APIDUO:model-lowercase:END
 import { UpstreamModelSelection } from './upstream-model-selection'
 
 /** Where the selectable names come from. */
@@ -65,6 +68,10 @@ type ModelMappingBatchDialogProps = {
   onOpenChange: (open: boolean) => void
   upstreamModels?: string[]
   channelModels: string[]
+  // APIDUO:model-lowercase:BEGIN
+  /** Saved model_mapping document; new pairs must not overwrite or cycle it. */
+  modelMapping?: string
+  // APIDUO:model-lowercase:END
   initialSource?: ModelMappingBatchSource
   onApply: (result: ModelMappingBatchResult) => void
 }
@@ -92,6 +99,11 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
   const candidates =
     source === 'upstream' ? upstreamModels : props.channelModels
   const rule = useMemo<ModelMappingRule>(() => {
+    // APIDUO:model-lowercase:BEGIN
+    if (ruleType === 'lowercase') {
+      return { type: 'lowercase' }
+    }
+    // APIDUO:model-lowercase:END
     if (ruleType === 'strip-prefix' || ruleType === 'strip-suffix') {
       return { type: ruleType, values: affix }
     }
@@ -100,12 +112,21 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
     }
     return { type: 'replace', find, replaceWith }
   }, [ruleType, affix, find, replaceWith])
-  const derivation = useMemo(
-    () => deriveModelMappingPairs(selected, direction, rule),
-    [selected, direction, rule]
-  )
+  // APIDUO:model-lowercase:BEGIN
+  const derivation = useMemo(() => {
+    const derived = deriveModelMappingPairs(selected, direction, rule)
+    const analysis = analyzeModelMappingPairs(
+      props.modelMapping ?? '',
+      derived.pairs,
+      { allowOverwrite: direction === 'request' }
+    )
+    return { ...derived, pairs: analysis.pairs, analysis }
+  }, [selected, direction, rule, props.modelMapping])
   const hasRule =
-    ruleType === 'replace' ? find.length > 0 : affix.trim().length > 0
+    ruleType === 'lowercase' ||
+    (ruleType === 'replace' ? find.length > 0 : affix.trim().length > 0)
+  const showAffix = ruleType !== 'lowercase' && ruleType !== 'replace'
+  // APIDUO:model-lowercase:END
   const isPrefix = ruleType === 'add-prefix' || ruleType === 'strip-prefix'
   const isStrip = ruleType === 'strip-prefix' || ruleType === 'strip-suffix'
   const ruleOptions: Array<{ value: ModelMappingRule['type']; label: string }> =
@@ -115,6 +136,9 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
       { value: 'add-suffix', label: t('Add suffix') },
       { value: 'add-prefix', label: t('Add prefix') },
       { value: 'replace', label: t('Replace text') },
+      // APIDUO:model-lowercase:BEGIN
+      { value: 'lowercase', label: t('To Lowercase') },
+      // APIDUO:model-lowercase:END
     ]
 
   return (
@@ -303,6 +327,7 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
                 </SelectContent>
               </Select>
             </Field>
+            {/* APIDUO:model-lowercase:BEGIN 小写规则无需参数输入 */}
             {ruleType === 'replace' ? (
               <div className='grid gap-3 sm:grid-cols-2'>
                 <Field>
@@ -326,7 +351,8 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
                   />
                 </Field>
               </div>
-            ) : (
+            ) : null}
+            {showAffix && (
               <Field>
                 <FieldLabel htmlFor={`${id}-affix`}>
                   {isPrefix ? t('Prefix') : t('Suffix')}
@@ -344,6 +370,7 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
                 )}
               </Field>
             )}
+            {/* APIDUO:model-lowercase:END */}
           </FieldGroup>
           <section
             aria-labelledby={`${id}-preview`}
@@ -385,11 +412,24 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
                   : t('Enter a rule to preview mappings.')}
               </p>
             )}
-            {selected.length === 0 && (
+            {/* APIDUO:model-lowercase:BEGIN */}
+            {selected.length === 0 && ruleType !== 'lowercase' && (
               <p className='text-muted-foreground text-xs'>
                 {t('Example: users call gpt-4o; upstream receives gpt-4o-all.')}
               </p>
             )}
+            {selected.length === 0 && ruleType === 'lowercase' && (
+              <p className='text-muted-foreground text-xs'>
+                {direction === 'upstream'
+                  ? t(
+                      'Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.'
+                    )
+                  : t(
+                      'Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.'
+                    )}
+              </p>
+            )}
+            {/* APIDUO:model-lowercase:END */}
             {hasRule && derivation.unchanged.length > 0 && (
               <p className='text-muted-foreground text-xs'>
                 {t('{{count}} model(s) unchanged by the rule were skipped', {
@@ -405,6 +445,40 @@ export function ModelMappingBatchDialog(props: ModelMappingBatchDialogProps) {
                 )}
               </p>
             )}
+            {/* APIDUO:model-lowercase:BEGIN */}
+            {hasRule && derivation.analysis.overwrites.length > 0 && (
+              <p className='text-warning text-xs'>
+                {t(
+                  '{{count}} model(s) skipped because the request name is already mapped to another model',
+                  { count: derivation.analysis.overwrites.length }
+                )}
+              </p>
+            )}
+            {hasRule && derivation.analysis.cycles.length > 0 && (
+              <p className='text-warning text-xs'>
+                {t(
+                  '{{count}} model(s) skipped because they would create a mapping cycle',
+                  { count: derivation.analysis.cycles.length }
+                )}
+              </p>
+            )}
+            {hasRule && derivation.analysis.chains.length > 0 && (
+              <p className='text-warning text-xs'>
+                {t(
+                  '{{count}} model(s) skipped because the upstream name already redirects to another model',
+                  { count: derivation.analysis.chains.length }
+                )}
+              </p>
+            )}
+            {hasRule && derivation.analysis.affected.length > 0 && (
+              <p className='text-warning text-xs'>
+                {t(
+                  '{{count}} existing mapping(s) will resolve to a different upstream model',
+                  { count: derivation.analysis.affected.length }
+                )}
+              </p>
+            )}
+            {/* APIDUO:model-lowercase:END */}
           </section>
           {direction === 'upstream' && (
             <Field orientation='horizontal'>

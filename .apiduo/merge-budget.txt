@@ -1473,3 +1473,10 @@ files	456
 blocks	2238
 added	25525
 deleted	8661
+# 2026-12-23 小写归一化：Lowercase 规则未选模型时不再显示后缀示例，按方向显示小写示例
+# （users call deepseek-v4-pro 或反向两键，文案进 apiduo overlay 七语）；弹窗预览区新增 1 块示例条件，
+# 两条弹窗测试补示例断言。相对上一条预算实测 +0 files / +1 block / +34 added / +1 deleted，按 -cost 实测同步。
+files	456
+blocks	2239
+added	25559
+deleted	8662

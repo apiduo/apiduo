@@ -164,6 +164,205 @@ test('creating aliases from channel models reports conflicts and allows opting o
   })
 })
 
+// APIDUO:model-lowercase:BEGIN
+test('the lowercase rule needs no input and previews lowercase aliases', async () => {
+  const user = userEvent.setup()
+  const onApply = vi.fn()
+  render(
+    <ModelMappingBatchDialog
+      open
+      onOpenChange={vi.fn()}
+      upstreamModels={['DeepSeek-V4-Pro', 'minimax-m4']}
+      channelModels={[]}
+      onApply={onApply}
+    />
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+  expect(
+    screen.queryByRole('textbox', { name: 'Suffix' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('textbox', { name: 'Prefix' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(
+      'Example: users call gpt-4o; upstream receives gpt-4o-all.'
+    )
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByText(
+      'Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.'
+    )
+  ).toBeVisible()
+  await user.click(screen.getByRole('checkbox', { name: 'DeepSeek-V4-Pro' }))
+  await user.click(screen.getByRole('checkbox', { name: 'minimax-m4' }))
+  const preview = within(screen.getByRole('list', { name: 'Preview' }))
+  expect(preview.getByRole('listitem')).toHaveTextContent(
+    'deepseek-v4-proDeepSeek-V4-Pro'
+  )
+  expect(
+    screen.getByText('1 model(s) unchanged by the rule were skipped')
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Add 1 mapping(s)' }))
+  expect(onApply).toHaveBeenCalledWith({
+    pairs: [{ from: 'deepseek-v4-pro', to: 'DeepSeek-V4-Pro' }],
+    syncModels: true,
+  })
+})
+
+test('the lowercase rule derives lowercase upstream names when changing upstream model names', async () => {
+  const user = userEvent.setup()
+  const onApply = vi.fn()
+  render(
+    <ModelMappingBatchDialog
+      open
+      onOpenChange={vi.fn()}
+      channelModels={['DeepSeek-V4-Pro']}
+      onApply={onApply}
+    />
+  )
+  expect(
+    screen.getByRole('radio', { name: 'Change upstream model names' })
+  ).toBeChecked()
+  await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+  expect(
+    screen.queryByText(
+      'Example: users call gpt-4o; upstream receives gpt-4o-all.'
+    )
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByText(
+      'Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.'
+    )
+  ).toBeVisible()
+  await user.click(screen.getByRole('checkbox', { name: 'DeepSeek-V4-Pro' }))
+  const preview = within(screen.getByRole('list', { name: 'Preview' }))
+  expect(preview.getByRole('listitem')).toHaveTextContent(
+    'DeepSeek-V4-Prodeepseek-v4-pro'
+  )
+  await user.click(screen.getByRole('button', { name: 'Add 1 mapping(s)' }))
+  expect(onApply).toHaveBeenCalledWith({
+    pairs: [{ from: 'DeepSeek-V4-Pro', to: 'deepseek-v4-pro' }],
+    syncModels: false,
+  })
+})
+
+test('the lowercase rule disables applying when every selected name is already lowercase', async () => {
+  const user = userEvent.setup()
+  render(
+    <ModelMappingBatchDialog
+      open
+      onOpenChange={vi.fn()}
+      upstreamModels={['minimax-m4']}
+      channelModels={[]}
+      onApply={vi.fn()}
+    />
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+  await user.click(screen.getByRole('checkbox', { name: 'minimax-m4' }))
+  expect(
+    screen.getByText('1 model(s) unchanged by the rule were skipped')
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Add 0 mapping(s)' })
+  ).toBeDisabled()
+})
+
+test.each([
+  [
+    '{"deepseek":"old"}',
+    '1 model(s) skipped because the request name is already mapped to another model',
+  ],
+  [
+    '{"DeepSeek":"deepseek"}',
+    '1 model(s) skipped because they would create a mapping cycle',
+  ],
+  [
+    '{"DeepSeek":"B"}',
+    '1 model(s) skipped because the upstream name already redirects to another model',
+  ],
+])(
+  'existing mapping %s conflicts with the derived pair and is skipped',
+  async (modelMapping, message) => {
+    const user = userEvent.setup()
+    render(
+      <ModelMappingBatchDialog
+        open
+        onOpenChange={vi.fn()}
+        upstreamModels={['DeepSeek']}
+        channelModels={[]}
+        modelMapping={modelMapping}
+        onApply={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+    await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+    await user.click(screen.getByRole('checkbox', { name: 'DeepSeek' }))
+    expect(screen.getByText(message)).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Add 0 mapping(s)' })
+    ).toBeDisabled()
+  }
+)
+
+test('existing mappings whose final upstream changes are reported as a warning', async () => {
+  const user = userEvent.setup()
+  const onApply = vi.fn()
+  render(
+    <ModelMappingBatchDialog
+      open
+      onOpenChange={vi.fn()}
+      upstreamModels={['DeepSeek']}
+      channelModels={[]}
+      modelMapping='{"alias":"deepseek"}'
+      onApply={onApply}
+    />
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+  await user.click(screen.getByRole('checkbox', { name: 'DeepSeek' }))
+  expect(
+    screen.getByText(
+      '1 existing mapping(s) will resolve to a different upstream model'
+    )
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Add 1 mapping(s)' }))
+  expect(onApply).toHaveBeenCalledWith({
+    pairs: [{ from: 'deepseek', to: 'DeepSeek' }],
+    syncModels: true,
+  })
+})
+
+test('switching from replace text to lowercase hides the inputs and ignores the old search', async () => {
+  const user = userEvent.setup()
+  render(
+    <ModelMappingBatchDialog
+      open
+      onOpenChange={vi.fn()}
+      upstreamModels={['DeepSeek-V4-Pro']}
+      channelModels={[]}
+      onApply={vi.fn()}
+    />
+  )
+  await user.click(screen.getByRole('checkbox', { name: 'DeepSeek-V4-Pro' }))
+  await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'Replace text' }))
+  await user.type(screen.getByRole('textbox', { name: 'Find' }), 'no-match')
+  await user.click(screen.getByRole('combobox', { name: 'Rule' }))
+  await user.click(screen.getByRole('option', { name: 'To Lowercase' }))
+  expect(
+    screen.queryByRole('textbox', { name: 'Find' })
+  ).not.toBeInTheDocument()
+  const preview = within(screen.getByRole('list', { name: 'Preview' }))
+  expect(preview.getByRole('listitem')).toHaveTextContent(
+    'deepseek-v4-proDeepSeek-V4-Pro'
+  )
+})
+// APIDUO:model-lowercase:END
+
 test('the alias task can add a prefix and only shows fields for the selected rule', async () => {
   const user = userEvent.setup()
   const onApply = vi.fn()
