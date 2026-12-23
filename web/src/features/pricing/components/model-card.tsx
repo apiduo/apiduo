@@ -10,7 +10,10 @@ import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { DiscountDelta } from '@/features/apiduo-discount/components/discount-delta'
+import {
+  DiscountBadge,
+  DiscountDelta,
+} from '@/features/apiduo-discount/components/discount-delta'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -44,6 +47,8 @@ export interface ModelCardProps {
   onClick: (modelName: string) => void
   /** 直接打开该模型的接入文档（详情页 API tab）。 */
   onOpenApi?: (modelName: string) => void
+  /** 当前列表筛选与排序的规范查询串（含前导 ?），由 useFilters 响应式提供。 */
+  listQuery?: string
   /** Whether this model is picked for comparison. */
   compareSelected?: boolean
   onToggleCompare?: (modelName: string) => void
@@ -311,10 +316,50 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
   const kind = props.model.kind ?? 'model'
   const isNew = releasedWithinDays(props.model)
+  const modelName = props.model.model_name || ''
+  const listQuery = props.listQuery ?? ''
+  const modelHref = `/pricing/${encodeURIComponent(modelName)}${listQuery}`
+  // Content cards sit above the stretched link (z-10) so native title tooltips
+  // still fire; clicks anywhere non-interactive bubble here and drill down.
+  const isNestedControl = (target: EventTarget | null) =>
+    target instanceof Element &&
+    target.closest(
+      'button, input, [role="checkbox"], a:not([data-model-card-link])'
+    ) !== null
+  const isOverlayLink = (target: EventTarget | null) =>
+    target instanceof Element &&
+    target.closest('a[data-model-card-link]') !== null
 
   return (
-    <Card className='h-full min-w-0 gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'>
-      <div className='flex flex-1 flex-col gap-2.5 p-4 pb-3 min-[1700px]:gap-3 min-[1700px]:p-5 min-[1700px]:pb-4'>
+    <Card
+      className='relative h-full min-w-0 cursor-pointer gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'
+      onClick={(event) => {
+        if (event.button !== 0 || isNestedControl(event.target)) return
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+          // The overlay link has a real href; let the browser open it natively.
+          if (isOverlayLink(event.target)) return
+          event.preventDefault()
+          window.open(modelHref, '_blank', 'noopener,noreferrer')
+          return
+        }
+        event.preventDefault()
+        props.onClick(modelName)
+      }}
+      onAuxClick={(event) => {
+        if (event.button !== 1 || isNestedControl(event.target)) return
+        // Middle click on the real link is handled natively by the browser.
+        if (isOverlayLink(event.target)) return
+        event.preventDefault()
+        window.open(modelHref, '_blank', 'noopener,noreferrer')
+      }}
+    >
+      <a
+        href={modelHref}
+        aria-label={modelName}
+        data-model-card-link='true'
+        className='focus-visible:ring-ring absolute inset-0 z-0 rounded-xl focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset'
+      />
+      <div className='relative z-10 flex flex-1 flex-col gap-2.5 p-4 pb-3 min-[1700px]:gap-3 min-[1700px]:p-5 min-[1700px]:pb-4'>
         <div className='flex items-start gap-2.5 min-[1700px]:gap-3'>
           <div
             aria-hidden
@@ -402,7 +447,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               )}
             </div>
           </div>
-          <div className='flex shrink-0 items-center gap-2'>
+          <div className='relative z-10 flex shrink-0 items-center gap-2'>
             {props.onToggleCompare && kind === 'model' && (
               <Checkbox
                 checked={props.compareSelected === true}
@@ -458,9 +503,19 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div
         role='group'
         aria-label={t('Pricing')}
-        className='border-border/75 bg-muted/35 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 min-[1700px]:py-3'
+        className='border-border/75 bg-muted/35 relative z-10 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 min-[1700px]:py-3'
       >
-        <ModelBillingModeBadge model={props.model} appearance='caption' />
+        <div className='flex flex-wrap items-center gap-2'>
+          <ModelBillingModeBadge model={props.model} appearance='caption' />
+          {!dynamicSummary &&
+            !isUnconfiguredTaskUsage &&
+            !model.price_missing && (
+              <DiscountBadge
+                model={props.model}
+                options={{ selectedGroup: props.selectedGroup }}
+              />
+            )}
+        </div>
         {dynamicSummary?.providerCount && (
           <span className='text-muted-foreground text-xs break-words'>
             {t('{{count}} providers', {
@@ -478,7 +533,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       {(groups.length > 0 || endpoints.length > 0) && (
         <dl
           className={cn(
-            'grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[max(var(--text-xs),0.8125rem)]',
+            'relative z-10 grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[max(var(--text-xs),0.8125rem)]',
             (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
           )}
         >
@@ -523,12 +578,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </dl>
       )}
 
-      <div className='mt-3 border-t px-3 py-2.5 min-[1700px]:px-4 min-[1700px]:py-3'>
+      <div className='relative z-10 mt-3 border-t px-3 py-2.5 min-[1700px]:px-4 min-[1700px]:py-3'>
         <ModelPerfBadge
           perf={props.perf}
           className='flex-wrap gap-2 [&>dl]:flex-wrap [&>dl]:gap-x-3 [&>dl]:gap-y-1.5'
         >
-          <div className='ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1'>
+          <div className='relative z-10 ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1'>
             <Button
               variant='ghost'
               size='sm'

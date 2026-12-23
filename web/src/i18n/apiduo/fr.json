@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Default order": "Ordre par défaut",
+    "Square order": "Ordre dans le catalogue",
+    "Lower numbers appear first. Leave 0 to sort by listing time.": "Les plus petits nombres apparaissent en premier. Laissez 0 pour trier par date de mise en ligne.",
+    "{{percent}}% off": "{{percent}} % de réduction",
     "The IP filter cannot exceed {{max}} bytes": "Le filtre IP ne peut pas dépasser {{max}} octets",
     "The IP filter accepts at most {{max}} values": "Le filtre IP accepte au maximum {{max}} valeurs",
     "The IP filter cannot contain control characters": "Le filtre IP ne peut pas contenir de caractères de contrôle",
@@ -1574,6 +1578,12 @@
     "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
     "API DUO Project Repository:": "Dépôt du projet API DUO :",
     "e.g. API DUO Console": "par ex. console API DUO",
-    "Welcome to our API DUO...": "Bienvenue sur notre API DUO..."
+    "Welcome to our API DUO...": "Bienvenue sur notre API DUO...",
+    "{{count}} model(s) skipped because the request name is already mapped to another model": "{{count}} modèle(s) ignoré(s) car le nom de requête est déjà associé à un autre modèle",
+    "{{count}} model(s) skipped because they would create a mapping cycle": "{{count}} modèle(s) ignoré(s) car ils créeraient un cycle de correspondance",
+    "{{count}} model(s) skipped because the upstream name already redirects to another model": "{{count}} modèle(s) ignoré(s) car le nom fournisseur pointe déjà vers un autre modèle",
+    "{{count}} existing mapping(s) will resolve to a different upstream model": "{{count}} correspondance(s) existante(s) pointeront vers un autre modèle fournisseur",
+    "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.": "Exemple : l’utilisateur appelle deepseek-v4-pro ; le fournisseur reçoit DeepSeek-V4-Pro.",
+    "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.": "Exemple : l’utilisateur appelle DeepSeek-V4-Pro ; le fournisseur reçoit deepseek-v4-pro."
   }
 }

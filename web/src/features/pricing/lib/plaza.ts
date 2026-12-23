@@ -98,6 +98,36 @@ export function releasedWithinDays(
   return age >= 0 && age <= days * 24 * 60 * 60 * 1000
 }
 
+/** A sunset date inside this window puts a countdown badge on the card. */
+export const SUNSET_WARN_DAYS = 30
+/** Inside this many days the countdown switches to the urgent treatment. */
+export const SUNSET_URGENT_DAYS = 7
+
+export type SunsetInfo = { daysLeft: number; urgent: boolean }
+
+/**
+ * Retirement countdown for a model whose `sunset_date` is in the future and
+ * within SUNSET_WARN_DAYS. Returns null while the model is safely on sale (or
+ * when the recorded date has already passed — stale data must not keep
+ * blinking), so callers only render the badge when there is a real deadline.
+ */
+export function sunsetInfo(
+  model: PricingModel,
+  todayOverride?: string
+): SunsetInfo | null {
+  const raw = model.sunset_date?.trim()
+  if (!raw) return null
+  const end = Date.parse(raw)
+  if (Number.isNaN(end)) return null
+  const today = Date.parse(
+    todayOverride ?? model.catalogToday ?? new Date().toISOString().slice(0, 10)
+  )
+  if (Number.isNaN(today) || end < today) return null
+  const daysLeft = Math.round((end - today) / (24 * 60 * 60 * 1000))
+  if (daysLeft > SUNSET_WARN_DAYS) return null
+  return { daysLeft, urgent: daysLeft <= SUNSET_URGENT_DAYS }
+}
+
 export const PLAZA_SCENES: PlazaScene[] = [
   { id: 'all', label: 'All', matches: () => true },
   {

@@ -399,6 +399,34 @@ it('preserves list context in similar links but clears operation and tab when ca
   }
 })
 
+it('opens the top ranked card on its detail page with the list filters and no forced tab', async () => {
+  vi.mocked(getModelCatalog).mockResolvedValueOnce({
+    ...catalog,
+    data: [
+      { ...main, listed_at: 200 },
+      { ...other, listed_at: 100, sort_order: 1 },
+    ],
+  })
+  const user = userEvent.setup()
+  const { close } = show('/pricing/?tokenUnit=K&pageSize=10')
+  try {
+    const card = await screen.findByRole('link', { name: 'other' })
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('link', { name: /^(other|demo-main)$/ })[0]
+      ).toBe(card)
+    )
+    await user.click(card)
+    await waitFor(() => expect(window.location.pathname).toBe('/pricing/other'))
+    expect(
+      Object.fromEntries(new URLSearchParams(window.location.search))
+    ).toEqual({ tokenUnit: 'K', pageSize: '10' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  } finally {
+    close()
+  }
+})
+
 it('keeps failed summary, overview and performance queries local while loading details on demand', async () => {
   const user = userEvent.setup()
   const { client, close } = show()
@@ -417,17 +445,20 @@ it('keeps failed summary, overview and performance queries local while loading d
       screen.getAllByRole('img', { name: 'No performance data available' })
     ).toHaveLength(2)
     await user.click(screen.getAllByRole('button', { name: 'Details' })[0])
-    const dialog = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/pricing/demo-main')
+    )
+    const details = await screen.findByRole('main')
     await waitFor(() =>
       expect(query('perf-metrics')?.meta?.errorPage).toBe(false)
     )
     expect(
-      await within(dialog).findByText('No performance data available')
+      await within(details).findByText('No performance data available')
     ).toBeVisible()
-    expect(within(dialog).queryByText('0.00%')).not.toBeInTheDocument()
-    await user.click(within(dialog).getByRole('tab', { name: 'Performance' }))
+    expect(within(details).queryByText('0.00%')).not.toBeInTheDocument()
+    await user.click(within(details).getByRole('tab', { name: 'Performance' }))
     expect(
-      await within(dialog).findByText(
+      await within(details).findByText(
         'Performance data is not yet available for this model.'
       )
     ).toBeVisible()
@@ -436,6 +467,27 @@ it('keeps failed summary, overview and performance queries local while loading d
     close()
   }
 })
+
+it.each(['row', 'name'])(
+  'opens table details from the %s and retains explicit name sorting',
+  async (target) => {
+    const user = userEvent.setup()
+    const { close } = show('/pricing/?view=table&sort=name&group=vip')
+    try {
+      const name = await screen.findByRole('button', { name: 'demo-main' })
+      const row = screen.getByRole('row', { name: /demo-main/ })
+      await user.click(target === 'row' ? row : name)
+      await waitFor(() =>
+        expect(window.location.pathname).toBe('/pricing/demo-main')
+      )
+      expect(
+        Object.fromEntries(new URLSearchParams(window.location.search))
+      ).toEqual({ view: 'table', sort: 'name', group: 'vip' })
+    } finally {
+      close()
+    }
+  }
+)
 
 it('copies the controlled row count and page and omits the default size after resizing', async () => {
   const user = userEvent.setup()
@@ -524,3 +576,159 @@ it('shares ordered visible comparisons across tray, checkboxes and dialog after 
     close()
   }
 })
+
+// APIDUO:plaza-tests:BEGIN
+it('uses fresh pricing ordering when a cached catalog refresh fails', async () => {
+  const initial = [
+    { ...main, sort_order: 5, listed_at: 100 },
+    { ...other, sort_order: 0, listed_at: 200 },
+  ]
+  vi.mocked(getPricing).mockResolvedValueOnce({
+    ...prices,
+    data: initial,
+  } as typeof prices)
+  vi.mocked(getModelCatalog).mockResolvedValueOnce({
+    ...catalog,
+    data: initial,
+  } as typeof catalog)
+  const { client, close } = show('/pricing/')
+  try {
+    const cardOrder = () =>
+      screen
+        .getAllByRole('link', { name: /^(other|demo-main)$/ })
+        .map((element) => element.getAttribute('aria-label'))
+    await waitFor(() => expect(cardOrder()).toEqual(['demo-main', 'other']))
+
+    const cleared = [
+      { ...main, sort_order: 0, listed_at: 100 },
+      { ...other, sort_order: 0, listed_at: 200 },
+    ]
+    vi.mocked(getPricing).mockResolvedValue({
+      ...prices,
+      data: cleared,
+    } as typeof prices)
+    vi.mocked(getModelCatalog).mockRejectedValueOnce(
+      new Error('catalog offline')
+    )
+    await act(async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['pricing'] }),
+        client.invalidateQueries({ queryKey: ['model-catalog'] }),
+      ])
+    })
+    await waitFor(() => expect(cardOrder()).toEqual(['other', 'demo-main']))
+  } finally {
+    close()
+  }
+})
+
+it('falls back to pricing ordering when catalog entries omit ordering fields', async () => {
+  const priced = [
+    { ...main, model_name: 'z-priced', sort_order: 7, listed_at: 10 },
+    { ...other, model_name: 'a-priced', sort_order: 0, listed_at: 999 },
+  ]
+  const entries = [
+    { ...main, model_name: 'z-priced' },
+    { ...other, model_name: 'a-priced' },
+  ]
+  vi.mocked(getPricing).mockResolvedValueOnce({
+    ...prices,
+    data: priced,
+  } as typeof prices)
+  vi.mocked(getModelCatalog).mockResolvedValueOnce({
+    ...catalog,
+    data: entries,
+  } as typeof catalog)
+  const { close } = show('/pricing/')
+  try {
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('link', { name: /^(a-priced|z-priced)$/ })
+          .map((element) => element.getAttribute('aria-label'))
+      ).toEqual(['z-priced', 'a-priced'])
+    )
+  } finally {
+    close()
+  }
+})
+
+it('keeps memoized card hrefs in sync with filters changed after mount', async () => {
+  const user = userEvent.setup()
+  const { close } = show('/pricing/?group=vip')
+  try {
+    const card = await screen.findByRole('link', { name: 'demo-main' })
+    expect(card).toHaveAttribute('href', '/pricing/demo-main?group=vip')
+    await user.click(screen.getByRole('button', { name: 'Default order' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Name' }))
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'demo-main' })).toHaveAttribute(
+        'href',
+        '/pricing/demo-main?group=vip&sort=name'
+      )
+    )
+    expect(window.location.search).toBe('?group=vip&sort=name')
+  } finally {
+    close()
+  }
+})
+it('holds the first card grid until the catalog settles so aliases never flash', async () => {
+  const alias = { ...main, model_name: 'demo-alias', alias_of: 'demo-main' }
+  let finish = () => {}
+  vi.mocked(getPricing).mockResolvedValueOnce({
+    ...prices,
+    data: [main, alias],
+  } as typeof prices)
+  vi.mocked(getModelCatalog).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            ...catalog,
+            data: [main, alias],
+          } as typeof catalog)
+      })
+  )
+  const { client, close } = show('/pricing/')
+  try {
+    await waitFor(() =>
+      expect(
+        client.getQueryCache().find({ queryKey: ['pricing'], exact: false })
+          ?.state.status
+      ).toBe('success')
+    )
+    expect(document.querySelector('[data-slot=skeleton]')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /^(demo-alias|demo-main)$/ })
+    ).not.toBeInTheDocument()
+    finish()
+    expect(await screen.findByRole('link', { name: 'demo-main' })).toBeVisible()
+    expect(
+      screen.queryByRole('link', { name: 'demo-alias' })
+    ).not.toBeInTheDocument()
+  } finally {
+    close()
+  }
+})
+
+it('folds aliases from the pricing snapshot when the catalog request fails', async () => {
+  const alias = { ...main, model_name: 'demo-alias', alias_of: 'demo-main' }
+  vi.mocked(getPricing).mockResolvedValueOnce({
+    ...prices,
+    data: [main, alias],
+  } as typeof prices)
+  vi.mocked(getModelCatalog).mockRejectedValueOnce(new Error('catalog offline'))
+  const { close } = show('/pricing/')
+  try {
+    expect(await screen.findByRole('link', { name: 'demo-main' })).toBeVisible()
+    expect(
+      screen.queryByRole('link', { name: 'demo-alias' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getAllByRole('link', { name: /^(demo-main|demo-alias)$/ })
+    ).toHaveLength(1)
+  } finally {
+    close()
+  }
+})
+// APIDUO:plaza-tests:END

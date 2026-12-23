@@ -98,6 +98,27 @@ def sync(max_tokens=20000):
     return vom
 
 
+def page_ready(v: str) -> bool:
+    """页面首屏是否已落到可断言的界面（不是骨架/空白）。"""
+    return (
+        ("模型广场" in v and ("找到 " in v or "未找到模型" in v))
+        or "复制这个模型的链接" in v
+        or "模型未找到" in v
+    )
+
+
+def wait_ready(timeout: float = 6.0) -> str:
+    """等首屏渲染完成（bsk navigate 的 load 事件早于 React 取数与渲染）。"""
+    global vom
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        sync(20000)
+        if page_ready(vom):
+            return vom
+        time.sleep(0.25)
+    return vom
+
+
 def reopen(url):
     """同会话内导航。
 
@@ -105,7 +126,9 @@ def reopen(url):
     快照开始缺元素（表现为「按钮找不到」「剪贴板为空」）。一个会话走到底稳得多。
     """
     global vom, obs
-    out = run(["navigate", url])
+    # bsk 0.7+ 的 navigate 需要一枚未使用的严格 observation（cooperate sync 返回）。
+    sync(200)
+    out = run(["navigate", url, "--observation", obs or ""])
     if out.returncode != 0:
         # 会话真的坏了才重建
         run(["close"])
@@ -118,10 +141,9 @@ def reopen(url):
 
         vom = data.get("vom", out.stdout)
         obs = data.get("observation_id")
-        return vom
-    time.sleep(0.8)
-    sync(20000)
-    return vom
+        time.sleep(0.3)
+        return wait_ready()
+    return wait_ready()
 
 
 def current_url() -> str:
@@ -242,7 +264,11 @@ def click_in_section(section: str, pattern: str, label: str) -> bool:
         if start >= 0:
             ends = [vom.find(mk, start + 1) for mk in markers if vom.find(mk, start + 1) > start]
             # 下一个分区标记也算边界：`[§` 之后就是别的分组了。
+            # 但紧跟当前标题的 `[§ active: <当前分区>]` 是当前分区自身，不能当边界。
             next_marker = vom.find('[§', start + 1)
+            own_active = f'[§ active: {section}]'
+            if next_marker > start and vom.startswith(own_active, next_marker):
+                next_marker = vom.find('[§', next_marker + 1)
             if next_marker > start:
                 ends.append(next_marker)
             end = min(ends) if ends else len(vom)
@@ -274,17 +300,24 @@ def wait_text(pattern: str, timeout: float = 6.0) -> bool:
 
 def copy_via(label: str) -> str:
     """点「分享」后读系统剪贴板，拿到用户真正复制到的链接。"""
-    sync()
-    m = re.search(r'(@e\d+) button "分享"', vom)
-    if not m:
-        return ""
-    run(["step", "--action", "click", "--params", json.dumps({"ref": m.group(1)}),
-         "--observation", obs or ""])
-    time.sleep(0.6)
-    try:
-        return subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=10).stdout.strip()
-    except Exception:
-        return ""
+    for _ in range(3):
+        sync()
+        # 按钮的可访问名来自 aria-label（复制当前视图的链接）；旧版文本是「分享」。
+        m = re.search(r'(@e\d+) button "(?:复制当前视图的链接|分享)"', vom)
+        if not m:
+            time.sleep(0.3)
+            continue
+        subprocess.run(["pbcopy"], input="CLEARED", text=True, timeout=10)
+        run(["step", "--action", "click", "--params", json.dumps({"ref": m.group(1)}),
+             "--observation", obs or ""])
+        time.sleep(0.8)
+        try:
+            value = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=10).stdout.strip()
+        except Exception:
+            value = ""
+        if value and value != "CLEARED":
+            return value
+    return ""
 
 
 def copy_model_link() -> str:
@@ -411,9 +444,10 @@ def main() -> int:
     check("供应商深链：计数等于该厂商模型数", found_count() == len(openai),
           f"{found_count()} vs {len(openai)}")
 
-    reopen(f"{BASE}/pricing?view=matrix")
-    check("视图深链：矩阵渲染为表格",
-          'columnheader "上下文"' in vom or "columnheader “上下文”" in vom)
+    reopen(f"{BASE}/pricing?view=table")
+    # 表格是懒加载路由：工具栏出现后表格还要等 chunk 渲染。
+    table_ready = wait_text(r'columnheader "上下文"', 6) or wait_text(r"columnheader “上下文”", 6)
+    check("视图深链：表格渲染为表格", table_ready)
 
     compare_two = sorted(LIVE)[:2]
     reopen(f"{BASE}/pricing?compare={','.join(compare_two)}")
@@ -525,12 +559,13 @@ def main() -> int:
     check("解析不到时给空态而不是白屏", wait_text("模型未找到"),
           f"path={current_url()!r}")
 
-    # 抽屉：列表里打开模型，提供「在新页面打开」
+    # 卡片：列表里点详情直接下钻详情页（不再打开抽屉），并保留筛选参数
     reopen(f"{BASE}/pricing?out=image")
-    if click(r'(@e\d+) button "详情"', "打开卡片详情抽屉"):
-        check("抽屉提供新页面打开", wait_text("在新页面打开"))
-        drawer_url = copy_model_link()
-        check("抽屉复制的是详情页地址", "/pricing/" in drawer_url, f"clipboard={drawer_url!r}")
+    if click(r'(@e\d+) button "详情"', "点卡片详情下钻"):
+        check("卡片详情下钻到详情页", wait_text(r'button "返回"'), f"url={current_url()!r}")
+        detail_url = copy_model_link()
+        check("详情页复制的是详情页地址", "/pricing/" in detail_url, f"clipboard={detail_url!r}")
+        check("下钻保留筛选参数", "out=image" in detail_url, f"clipboard={detail_url!r}")
 
     # -------------------------------------------------------- 页码与 tab
     print("\n== 页码与详情 tab ==")

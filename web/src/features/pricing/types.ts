@@ -107,6 +107,11 @@ export type PricingModel = {
   usage_share?: number
   /** "open" (downloadable weights) or "closed"; absent means unclassified. */
   license?: ModelLicense
+  /** Last day the model can be called (YYYY-MM-DD); drives the retirement badge. */
+  sunset_date?: string
+  sort_order?: number
+  listed_at?: number
+  alias_of?: string
   // APIDUO:plaza:END
 }
 
@@ -173,6 +178,9 @@ export type ModelCatalogEntry = {
   output_modalities?: Modality[]
   capabilities?: ModelCapability[]
   release_date?: string
+  sunset_date?: string
+  sort_order?: number
+  listed_at?: number
   /** "model" (default) | "tool" (fixed API sold by name) | "file" (upload purpose). */
   kind?: ModelKind
   license?: ModelLicense

@@ -52,6 +52,12 @@ type Model struct {
 	OutputModalities string `json:"output_modalities,omitempty" gorm:"type:varchar(64)"`
 	Capabilities     string `json:"capabilities,omitempty" gorm:"type:varchar(255)"`
 	ReleaseDate      string `json:"release_date,omitempty" gorm:"type:varchar(10)"`
+	// SunsetDate is the last day the model can be called (YYYY-MM-DD). Empty
+	// means on sale; the plaza shows a retirement countdown inside the last
+	// 30 days so buyers can move off before the model goes away.
+	SunsetDate string `json:"sunset_date,omitempty" gorm:"type:varchar(10)"`
+	// Positive values take priority over listing time, lowest first.
+	SortOrder int `json:"sort_order,omitempty" gorm:"type:int;default:0"`
 	// Kind separates what the plaza sells: a model answers /v1/chat/completions,
 	// a tool is a fixed API with its own routing name and per-call price
 	// (deepseek-search, textin-watermark), a file entry is an upload purpose.
@@ -291,6 +297,12 @@ var allowedModelModalities = map[string]struct{}{
 // value renders as a chip with no label, and nobody looks it up until a caller
 // asks what it means.
 func validateCatalogFields(mi *Model) error {
+	if mi.SortOrder < 0 {
+		return errors.New("sort_order must be non-negative")
+	}
+	if mi.SortOrder > 999999 {
+		return errors.New("sort_order must not exceed 999999")
+	}
 	if mi.ContextLength < 0 || mi.MaxOutputTokens < 0 {
 		return errors.New("context_length and max_output_tokens must not be negative")
 	}
@@ -317,6 +329,15 @@ func validateCatalogFields(mi *Model) error {
 		parsed, err := time.Parse("2006-01-02", mi.ReleaseDate)
 		if err != nil || parsed.Format("2006-01-02") != mi.ReleaseDate {
 			return errors.New("release_date must be a valid date in YYYY-MM-DD format")
+		}
+	}
+	if mi.SunsetDate != "" {
+		parsed, err := time.Parse("2006-01-02", mi.SunsetDate)
+		if err != nil || parsed.Format("2006-01-02") != mi.SunsetDate {
+			return errors.New("sunset_date must be a valid date in YYYY-MM-DD format")
+		}
+		if mi.ReleaseDate != "" && mi.SunsetDate <= mi.ReleaseDate {
+			return errors.New("sunset_date must be after release_date")
 		}
 	}
 	if alias := strings.TrimSpace(mi.AliasOf); alias != "" && alias == mi.ModelName {
@@ -431,11 +452,29 @@ func (mi *Model) validateUniqueName(tx *gorm.DB) error {
 // APIDUO:plaza-unique-model-name:END
 
 // APIDUO:plaza-update-tx:BEGIN
+// ModelUpdateOptions controls full-row PUT updates for fields older callers
+// may not send. When the request body omitted a field, keep the locked row's
+// value instead of letting Go's zero value wipe it.
+type ModelUpdateOptions struct {
+	PreserveSortOrder  bool
+	PreserveSunsetDate bool
+}
+
 func (mi *Model) Update() error {
+	return mi.UpdateWithOptions(ModelUpdateOptions{})
+}
+
+func (mi *Model) UpdateWithOptions(opts ModelUpdateOptions) error {
 	return metadataTransaction(func(tx *gorm.DB) error {
 		var previous Model
 		if err := lockForUpdate(tx).Where("id = ?", mi.Id).First(&previous).Error; err != nil {
 			return err
+		}
+		if opts.PreserveSortOrder {
+			mi.SortOrder = previous.SortOrder
+		}
+		if opts.PreserveSunsetDate {
+			mi.SunsetDate = previous.SunsetDate
 		}
 		return updateModelTx(tx, mi, previous.ModelName)
 	})
@@ -471,8 +510,8 @@ func updateModelTx(tx *gorm.DB, mi *Model, previousName string) error {
 	}
 	mi.UpdatedTime = common.GetTimestamp()
 	updateErr := tx.Model(&Model{}).Where("id = ?", mi.Id).
-		Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time",
-			"context_length", "max_output_tokens", "input_modalities", "output_modalities", "capabilities", "release_date", "alias_of", "kind", "license").Updates(mi).Error
+		Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time", "sort_order",
+			"context_length", "max_output_tokens", "input_modalities", "output_modalities", "capabilities", "release_date", "sunset_date", "alias_of", "kind", "license").Updates(mi).Error
 	if updateErr != nil {
 		return updateErr
 	}
@@ -780,4 +819,5 @@ func parseModelSyncFilter(syncOfficial string) (value int, ok bool) {
 		return n, true
 	}
 }
+
 /* APIDUO:legacy-unmarked:END */

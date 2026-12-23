@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Default order": "Порядок по умолчанию",
+    "Square order": "Порядок в каталоге",
+    "Lower numbers appear first. Leave 0 to sort by listing time.": "Чем меньше число, тем выше позиция. Оставьте 0 для сортировки по дате добавления на платформу.",
+    "{{percent}}% off": "Скидка {{percent}}%",
     "The IP filter cannot exceed {{max}} bytes": "Размер фильтра по IP не должен превышать {{max}} байт",
     "The IP filter accepts at most {{max}} values": "В фильтре по IP можно указать не более {{max}} значений",
     "The IP filter cannot contain control characters": "Фильтр по IP не должен содержать управляющие символы",
@@ -1575,6 +1579,12 @@
     "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
     "API DUO Project Repository:": "Репозиторий проекта API DUO:",
     "e.g. API DUO Console": "напр. консоль API DUO",
-    "Welcome to our API DUO...": "Добро пожаловать в наш API DUO..."
+    "Welcome to our API DUO...": "Добро пожаловать в наш API DUO...",
+    "{{count}} model(s) skipped because the request name is already mapped to another model": "Пропущено моделей, чьё имя запроса уже сопоставлено с другой моделью: {{count}}",
+    "{{count}} model(s) skipped because they would create a mapping cycle": "Пропущено моделей, создающих циклическое сопоставление: {{count}}",
+    "{{count}} model(s) skipped because the upstream name already redirects to another model": "Пропущено моделей, чьё имя у провайдера уже перенаправлено на другую модель: {{count}}",
+    "{{count}} existing mapping(s) will resolve to a different upstream model": "Конечная модель у провайдера изменится для существующих сопоставлений: {{count}}",
+    "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.": "Пример: пользователь вызывает deepseek-v4-pro, провайдер получает DeepSeek-V4-Pro.",
+    "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.": "Пример: пользователь вызывает DeepSeek-V4-Pro, провайдер получает deepseek-v4-pro."
   }
 }

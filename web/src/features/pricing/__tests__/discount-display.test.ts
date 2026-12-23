@@ -150,6 +150,57 @@ describe('getGroupDiscountInfo', () => {
     expect(info?.offPercent).toBeGreaterThan(0)
   })
 
+  it('并列最低价方向冲突时不归因，且与 enable_groups 顺序无关', () => {
+    // default 组原价 1.0 折到 0.6（优惠 40%），vip 组原价 0.4 折到 0.6（涨价 50%）。
+    // 两个组实付完全相同，取「先遇到的分组」会让徽标在两个方向之间随机跳。
+    const make = (enable_groups: string[]) =>
+      makeModel({
+        enable_groups,
+        group_ratio: { default: 1, vip: 0.4 },
+        user_discount_ratios: {
+          default: { 'gpt-4o': 0.6 },
+          vip: { 'gpt-4o': 0.6 },
+        },
+      })
+    expect(getGroupDiscountInfo(make(['default', 'vip']), 'all')).toBeNull()
+    expect(getGroupDiscountInfo(make(['vip', 'default']), 'all')).toBeNull()
+    // 明确选中某个分组时仍按该组如实展示优惠或涨价。
+    expect(
+      getGroupDiscountInfo(make(['default', 'vip']), 'default')?.isIncrease
+    ).toBe(false)
+    expect(
+      getGroupDiscountInfo(make(['vip', 'default']), 'vip')?.isIncrease
+    ).toBe(true)
+  })
+
+  it('并列最低价方向与基准价一致时仍可归因，顺序无关', () => {
+    const make = (enable_groups: string[]) =>
+      makeModel({
+        enable_groups,
+        group_ratio: { default: 1, vip: 1 },
+        user_discount_ratios: {
+          default: { 'gpt-4o': 0.8 },
+          vip: { 'gpt-4o': 0.8 },
+        },
+      })
+    for (const groups of [
+      ['default', 'vip'],
+      ['vip', 'default'],
+    ]) {
+      const info = getGroupDiscountInfo(make(groups), 'all')
+      expect(info?.baseRatio).toBe(1)
+      expect(info?.effectiveRatio).toBe(0.8)
+      expect(info?.isIncrease).toBe(false)
+    }
+    // 无折扣的组价并列最低与折扣并列时同样不归因。
+    const neutral = makeModel({
+      enable_groups: ['vip', 'default'],
+      group_ratio: { default: 0.8, vip: 1 },
+      user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
+    })
+    expect(getGroupDiscountInfo(neutral, 'all')).toBeNull()
+  })
+
   it('非法倍率（0、负数、非有限值、>=1）不生效', () => {
     for (const rate of [0, -0.5, Number.NaN, 1]) {
       const model = makeModel({

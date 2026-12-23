@@ -21,7 +21,11 @@ import {
   type ViewMode,
 } from '../constants'
 import { CAPABILITY_LABEL, MODALITY_LABEL } from '../lib/catalog'
-import { filterAndSortModels, extractAllTags } from '../lib/filters'
+import {
+  filterAndSortModels,
+  extractAllTags,
+  normalizeSortOption,
+} from '../lib/filters'
 import {
   PLAZA_SCENES,
   type ModalityFacetKind,
@@ -130,10 +134,20 @@ function readUrlText(params: URLSearchParams, key: string): string | undefined {
   if (!JSON_VALUE_START.test(raw)) return raw
   try {
     const parsed: unknown = JSON.parse(raw)
+    // Keep the user's numeric spelling (`4.0`, `1e3`): String(JSON.parse(...))
+    // would turn it into `4` / `1000` and widen the search after navigation.
+    if (typeof parsed === 'number') return raw.trim()
     return textParam.parse(parsed)
   } catch {
     return raw
   }
+}
+
+/** Valid non-default sort option; unknown or `default` values mean default. */
+function readSortParam(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const normalized = normalizeSortOption(value)
+  return normalized === SORT_OPTIONS.DEFAULT ? undefined : normalized
 }
 
 /** Address bar → filter state. The URL is the source; the router only signals. */
@@ -143,7 +157,7 @@ export function readPricingFilterQuery(params: URLSearchParams): FilterState {
   const page = pricingSearchSchema.shape.page.parse(text('page'))
   return {
     search: text('search'),
-    sort: text('sort'),
+    sort: readSortParam(text('sort')),
     vendor: text('vendor'),
     group: text('group'),
     quotaType: text('quotaType'),
@@ -170,7 +184,7 @@ export function readPricingFilterQuery(params: URLSearchParams): FilterState {
 function readFilterState(search: PlazaSearch): FilterState {
   return {
     search: search.search,
-    sort: search.sort,
+    sort: readSortParam(search.sort),
     vendor: search.vendor,
     group: search.group,
     quotaType: search.quotaType,
@@ -319,7 +333,11 @@ export function useFilters(
 
   // The address bar always equals what is on screen. Without this the share
   // button copies a URL that opens the default view, which looks like a bug.
-  useEffect(() => {
+  // The canonical query is also passed to cards as a reactive prop: reading
+  // window.location.search while rendering leaves memoized card links stale
+  // for new-tab/middle-click after a filter or sort change.
+  const listQuery = useMemo(() => {
+    if (typeof window === 'undefined') return ''
     // Update the current query instead of rebuilding it: `tab`, `dPage` and
     // any other page-level param this hook does not own must survive a filter
     // change. Keys this hook owns are deleted when they become empty.
@@ -332,7 +350,11 @@ export function useFilters(
       params.set(key, String(value))
     }
     const query = params.toString()
-    const next = `${window.location.pathname}${query ? `?${query}` : ''}`
+    return query ? `?${query}` : ''
+  }, [filterState, compare])
+
+  useEffect(() => {
+    const next = `${window.location.pathname}${listQuery}`
     if (next !== `${window.location.pathname}${window.location.search}`) {
       window.history.replaceState(
         window.history.state,
@@ -341,11 +363,11 @@ export function useFilters(
       )
       appliedQuery.current = window.location.search
     }
-  }, [filterState, compare])
+  }, [listQuery])
 
   const searchInput = filterState.search || ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
-  const sortBy = filterState.sort || SORT_OPTIONS.NAME
+  const sortBy = filterState.sort || SORT_OPTIONS.DEFAULT
   const vendorFilter = filterState.vendor || FILTER_ALL
   const groupFilter = filterState.group || FILTER_ALL
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
@@ -373,7 +395,7 @@ export function useFilters(
   )
   const setSortBy = useCallback(
     (v: string) =>
-      updateFilters({ sort: v === SORT_OPTIONS.NAME ? undefined : v }),
+      updateFilters({ sort: v === SORT_OPTIONS.DEFAULT ? undefined : v }),
     [updateFilters]
   )
   const setVendorFilter = useCallback(
@@ -639,6 +661,7 @@ export function useFilters(
     toggleModality,
     clearModality,
     sortBy,
+    listQuery,
     vendorFilter,
     groupFilter,
     quotaTypeFilter,

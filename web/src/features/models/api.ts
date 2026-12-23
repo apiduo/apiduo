@@ -78,6 +78,21 @@ export async function updateModel(
   return res.data
 }
 
+// APIDUO:model-meta-patch:BEGIN
+/** Partial update: sends only the fields that changed so stale forms do not
+ * overwrite concurrent edits (e.g. another admin's sort_order). */
+export async function patchModel(
+  id: number,
+  data: Partial<Model>
+): Promise<{ success: boolean; message?: string; data?: Model }> {
+  const res = await api.patch(`/api/models/${id}`, data, {
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
+  return res.data
+}
+// APIDUO:model-meta-patch:END
+
 /**
  * Update model status only
  */

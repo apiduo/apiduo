@@ -17,8 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { CachedPriceCell } from '../components/cached-price-cell'
+import { ModelCard } from '../components/model-card'
 import { ModelPriceCell } from '../components/model-price-cell'
 import type { PricingModel } from '../types'
 
@@ -54,9 +56,8 @@ describe('ModelPriceCell 折扣展示', () => {
     }
 
     // 0.7 / 0.9 相对划线价降 22%
-    const badge = screen.getAllByText(/^-\d+%$/)
-    expect(badge).toHaveLength(2)
-    expect(badge[0].textContent).toBe('-22%')
+    expect(screen.getByText('22% off')).toBeVisible()
+    expect(screen.queryByText(/^-\d+%$/)).not.toBeInTheDocument()
   })
 
   it('无折扣时不渲染任何划线或折扣标', () => {
@@ -67,7 +68,7 @@ describe('ModelPriceCell 折扣展示', () => {
       />
     )
     expect(container.querySelectorAll('s')).toHaveLength(0)
-    expect(screen.queryByText(/^-\d+%$/)).toBeNull()
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
   })
 
   it('未选中具体分组时也按折扣后最低价渲染', () => {
@@ -76,8 +77,127 @@ describe('ModelPriceCell 折扣展示', () => {
     const { container } = render(
       <ModelPriceCell model={discountedModel} options={{ tokenUnit: 'M' }} />
     )
-    // 按量计费有输入/输出两列，两列都该带划线价与折扣标
     expect(container.querySelectorAll('s')).toHaveLength(2)
-    expect(screen.queryAllByText(/^-\d+%$/)).toHaveLength(2)
+    expect(screen.getByText('22% off')).toBeVisible()
   })
+
+  it('卡片三列各有原价，缓存单元格不重复显示整体折扣', () => {
+    const model = { ...discountedModel, cache_ratio: 0.5 }
+    const { container, rerender } = render(
+      <ModelCard model={model} onClick={vi.fn()} selectedGroup='vip' />
+    )
+    expect(container.querySelectorAll('s')).toHaveLength(3)
+    expect(screen.getByText('22% off')).toBeVisible()
+    expect(screen.queryByText(/^-\d+%$/)).not.toBeInTheDocument()
+    rerender(
+      <CachedPriceCell model={model} options={{ selectedGroup: 'vip' }} />
+    )
+    expect(container.querySelectorAll('s')).toHaveLength(1)
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+  })
+
+  it('涨价时只显示一次正向百分比', () => {
+    const model = {
+      ...baseModel,
+      group_ratio: { vip: 0.75 },
+      user_discount_ratios: { vip: { 'gpt-4o': 0.9 } },
+    }
+    render(<ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />)
+    expect(screen.getByText('+20%')).toBeVisible()
+  })
+
+  it('keeps sub-1% and near-100% discounts from rounding to 0% or 100%', () => {
+    const tiny = {
+      ...baseModel,
+      group_ratio: { vip: 0.801 },
+      user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
+    }
+    const { rerender } = render(
+      <ModelPriceCell model={tiny} options={{ selectedGroup: 'vip' }} />
+    )
+    expect(screen.getByText('0.1% off')).toBeVisible()
+    const almostFree = {
+      ...baseModel,
+      group_ratio: { vip: 3 },
+      user_discount_ratios: { vip: { 'gpt-4o': 0.01 } },
+    }
+    rerender(
+      <ModelPriceCell model={almostFree} options={{ selectedGroup: 'vip' }} />
+    )
+    expect(screen.getByText('99.7% off')).toBeVisible()
+  })
+
+  // APIDUO:discount:BEGIN
+  it('bounds tiny discounts and compares near-free discounts with a comparator', () => {
+    const { rerender } = render(
+      <ModelPriceCell
+        model={{
+          ...baseModel,
+          group_ratio: { vip: 0.8001 },
+          user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
+        }}
+        options={{ selectedGroup: 'vip' }}
+      />
+    )
+    expect(screen.getByText('<0.1% off')).toBeVisible()
+    rerender(
+      <ModelPriceCell
+        model={{
+          ...baseModel,
+          group_ratio: { vip: 100 },
+          user_discount_ratios: { vip: { 'gpt-4o': 0.01 } },
+        }}
+        options={{ selectedGroup: 'vip' }}
+      />
+    )
+    expect(screen.getByText('>99.9% off')).toBeVisible()
+  })
+
+  it('formats increases above 100% normally instead of clamping them', () => {
+    const { rerender } = render(
+      <ModelPriceCell
+        model={{
+          ...baseModel,
+          group_ratio: { vip: 0.39999 },
+          user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
+        }}
+        options={{ selectedGroup: 'vip' }}
+      />
+    )
+    expect(screen.getByText('+100%')).toBeVisible()
+    rerender(
+      <ModelPriceCell
+        model={{
+          ...baseModel,
+          group_ratio: { vip: 0.8 },
+          user_discount_ratios: { vip: { 'gpt-4o': 0.8001 } },
+        }}
+        options={{ selectedGroup: 'vip' }}
+      />
+    )
+    expect(screen.getByText('+<0.1%')).toBeVisible()
+  })
+  // APIDUO:discount:END
+
+  it.each([
+    { model_ratio: 0 },
+    { price_missing: true },
+    {
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", p * 1 + c * 4)',
+    },
+  ] as Partial<PricingModel>[])(
+    '免费、缺价或动态计价时不展示折扣 %o',
+    (fields) => {
+      const model = { ...discountedModel, ...fields }
+      const { container } = render(
+        <>
+          <ModelCard model={model} onClick={vi.fn()} selectedGroup='vip' />
+          <ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />
+        </>
+      )
+      expect(container.querySelectorAll('s')).toHaveLength(0)
+      expect(screen.queryAllByText(/%/)).toHaveLength(0)
+    }
+  )
 })

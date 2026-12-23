@@ -366,9 +366,10 @@ func TestModelPatchSchema(t *testing.T) {
 	var response struct {
 		Data struct {
 			Fields []struct {
-				Name, Type string
-				Values     []any
-				Example    map[string]string
+				Name, Type, Format string
+				Minimum, Maximum   *int
+				Values             []any
+				Example            map[string]string
 			}
 		}
 	}
@@ -388,11 +389,19 @@ func TestModelPatchSchema(t *testing.T) {
 			}
 			delete(want, field.Name)
 		}
+		if field.Name == "sort_order" {
+			assert.Equal(t, "integer", field.Format)
+			require.NotNil(t, field.Minimum)
+			assert.Zero(t, *field.Minimum)
+			require.NotNil(t, field.Maximum)
+			assert.Equal(t, 999999, *field.Maximum)
+		}
 		if field.Name == "endpoints" {
 			assert.Equal(t, "/v1/chat/completions", field.Example["openai"])
 		}
 	}
 	assert.Empty(t, want)
+	assert.Equal(t, "int", types["sort_order"])
 	assert.Equal(t, "csv", types["tags"])
 	assert.Equal(t, "object", types["endpoints"])
 }

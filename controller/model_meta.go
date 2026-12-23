@@ -8,6 +8,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	// APIDUO:model-meta-put-preserve:BEGIN
+	"io"
+	// APIDUO:model-meta-put-preserve:END
 	// APIDUO:plaza-delete-imports:BEGIN
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -147,10 +150,25 @@ func UpdateModelMeta(c *gin.Context) {
 	statusOnly := c.Query("status_only") == "true"
 
 	var m model.Model
-	if err := c.ShouldBindJSON(&m); err != nil {
+	// APIDUO:model-meta-put-preserve:BEGIN
+	// A full PUT from an older console or script omits fields added later. Track
+	// which keys were actually submitted so UpdateWithOptions can keep the
+	// locked row's sort_order/sunset_date instead of writing Go zero values.
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	if err := common.Unmarshal(body, &m); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var submitted map[string]common.RawMessage
+	if err := common.Unmarshal(body, &submitted); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	// APIDUO:model-meta-put-preserve:END
 	if m.Id == 0 {
 		common.ApiErrorT(c, "Missing model ID")
 		return
@@ -194,10 +212,17 @@ func UpdateModelMeta(c *gin.Context) {
 			return
 		}
 
-		if err := m.Update(); err != nil {
+		// APIDUO:model-meta-put-preserve:BEGIN
+		_, hasSortOrder := submitted["sort_order"]
+		_, hasSunsetDate := submitted["sunset_date"]
+		if err := m.UpdateWithOptions(model.ModelUpdateOptions{
+			PreserveSortOrder:  !hasSortOrder,
+			PreserveSunsetDate: !hasSunsetDate,
+		}); err != nil {
 			common.ApiError(c, err)
 			return
 		}
+		// APIDUO:model-meta-put-preserve:END
 	}
 	model.RefreshPricing()
 	m.HasMetadata = m.Id > 0

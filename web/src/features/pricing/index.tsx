@@ -12,7 +12,6 @@ import { cn } from '@/lib/utils'
 
 import { CompareTray } from './components/compare-tray'
 import { EmptyState } from './components/empty-state'
-import { ModelDetailsDrawer } from './components/lazy-details'
 import { LoadingSkeleton } from './components/loading-skeleton'
 import { ModelCardGrid } from './components/model-card-grid'
 import { PlazaGroupBar } from './components/plaza-group-bar'
@@ -54,9 +53,6 @@ const NO_MODELS: PricingModel[] = []
 
 export function Pricing() {
   const navigate = useNavigate()
-  const [selectedModelName, setSelectedModelName] = useState<string | null>(
-    null
-  )
 
   const {
     models,
@@ -64,7 +60,6 @@ export function Pricing() {
     groupRatio,
     usableGroup,
     endpointMap,
-    autoGroups,
     isLoading,
     hasPricingData,
     catalogSettled,
@@ -96,6 +91,7 @@ export function Pricing() {
     toggleModality,
     clearModality,
     sortBy,
+    listQuery,
     vendorFilter,
     groupFilter,
     quotaTypeFilter,
@@ -143,9 +139,20 @@ export function Pricing() {
   // Keep the dialog mounted after first use to preserve its comparison filters.
   const [compareOpen, setCompareOpen] = useState<boolean | null>(null)
 
-  const handleModelClick = useCallback((modelName: string) => {
-    setSelectedModelName(modelName)
-  }, [])
+  const handleModelClick = useCallback(
+    (modelName: string) => {
+      void navigate({
+        to: '/pricing/$modelId',
+        params: { modelId: modelName },
+        search: {
+          ...readPricingFilterQuery(
+            new URLSearchParams(window.location.search)
+          ),
+        },
+      })
+    },
+    [navigate]
+  )
 
   // 「接入」直接落到详情页的 API tab：卡片上少一次「进详情再切页」。
   const handleOpenApi = useCallback(
@@ -160,16 +167,6 @@ export function Pricing() {
       })
     },
     [navigate]
-  )
-
-  const selectedModel = useMemo(
-    () =>
-      selectedModelName
-        ? (models || []).find(
-            (model) => model.model_name === selectedModelName
-          ) || null
-        : null,
-    [models, selectedModelName]
   )
 
   const availableGroups = useMemo(
@@ -277,6 +274,7 @@ export function Pricing() {
         selectedGroup={groupFilter}
         compareSelected={compareSelected}
         onToggleCompare={toggleCompare}
+        listQuery={listQuery}
         page={page}
         onPageChange={setPage}
         onOpenApi={handleOpenApi}
@@ -295,11 +293,17 @@ export function Pricing() {
     className: cn(layoutClassName, compareSelected.length > 0 && 'pb-28'),
   }
 
-  if (isLoading || (error && !hasPricingData)) {
+  // The pricing table and the catalog disagree on model membership until the
+  // catalog's first request settles (aliases fold, "@..." internal abilities
+  // disappear). Hold the skeleton across that gap so the first card grid and
+  // its pagination already match the final set; a failed catalog degrades to
+  // the pricing-only list instead of hanging.
+  const waitingForCatalog = hasPricingData && !catalogSettled
+  if (isLoading || waitingForCatalog || (error && !hasPricingData)) {
     return (
       <PublicLayout showMainContainer={false}>
         <main {...mainProps}>
-          {isLoading ? (
+          {isLoading || waitingForCatalog ? (
             <LoadingSkeleton viewMode={viewMode} />
           ) : (
             <PricingError onRetry={refetch} />
@@ -450,25 +454,6 @@ export function Pricing() {
                 }}
               />
             </Suspense>
-          )}
-
-          {selectedModel && (
-            <ModelDetailsDrawer
-              open={Boolean(selectedModel)}
-              onOpenChange={(open) => {
-                if (!open) setSelectedModelName(null)
-              }}
-              model={selectedModel}
-              models={allModels}
-              groupRatio={groupRatio || {}}
-              usableGroup={usableGroup || {}}
-              endpointMap={endpointMap}
-              autoGroups={autoGroups || []}
-              priceRate={priceRate ?? 1}
-              usdExchangeRate={usdExchangeRate ?? 1}
-              tokenUnit={tokenUnit}
-              showRechargePrice={showRechargePrice}
-            />
           )}
         </PageTransition>
       </main>

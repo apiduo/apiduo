@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Default order": "Default order",
+    "Square order": "Square order",
+    "Lower numbers appear first. Leave 0 to sort by listing time.": "Lower numbers appear first. Leave 0 to sort by listing time.",
+    "{{percent}}% off": "{{percent}}% off",
     "The IP filter cannot exceed {{max}} bytes": "The IP filter cannot exceed {{max}} bytes",
     "The IP filter accepts at most {{max}} values": "The IP filter accepts at most {{max}} values",
     "The IP filter cannot contain control characters": "The IP filter cannot contain control characters",
@@ -1567,6 +1571,12 @@
     "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
     "API DUO Project Repository:": "API DUO Project Repository:",
     "e.g. API DUO Console": "e.g. API DUO Console",
-    "Welcome to our API DUO...": "Welcome to our API DUO..."
+    "Welcome to our API DUO...": "Welcome to our API DUO...",
+    "{{count}} model(s) skipped because the request name is already mapped to another model": "{{count}} model(s) skipped because the request name is already mapped to another model",
+    "{{count}} model(s) skipped because they would create a mapping cycle": "{{count}} model(s) skipped because they would create a mapping cycle",
+    "{{count}} model(s) skipped because the upstream name already redirects to another model": "{{count}} model(s) skipped because the upstream name already redirects to another model",
+    "{{count}} existing mapping(s) will resolve to a different upstream model": "{{count}} existing mapping(s) will resolve to a different upstream model",
+    "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.": "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.",
+    "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.": "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro."
   }
 }

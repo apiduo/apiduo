@@ -50,7 +50,11 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
   // The catalog is an enhancement, not a dependency: a disabled square or a
   // failing metadata table must not blank the pricing page. Failures fall back
   // to the fields pricing already carries.
-  const { data: catalog, isPending: catalogPending } = useQuery({
+  const {
+    data: catalog,
+    isPending: catalogPending,
+    isError: catalogFailed,
+  } = useQuery({
     queryKey: ['model-catalog', sid],
     queryFn: async () => requireServerSuccess(await getModelCatalog()),
     staleTime: 5 * 60 * 1000,
@@ -106,18 +110,31 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
     // A fold only happens when both ends are sellable: hiding an alias whose
     // main row is gone would silently drop a model from the plaza.
     const pricedNames = new Set(data.data.map((model) => model.model_name))
+    // A fresh catalog is authoritative for alias_of; otherwise (catalog empty,
+    // still pending, or its refresh failed) the pricing snapshot carries the
+    // same field so folding stays consistent.
+    const aliasSource = new Map<string, string>()
+    if (catalogEntries.length === 0 || catalogFailed) {
+      for (const model of data.data) {
+        if (model.alias_of) aliasSource.set(model.model_name, model.alias_of)
+      }
+    } else {
+      for (const entry of catalogEntries) {
+        if (entry.alias_of) aliasSource.set(entry.model_name, entry.alias_of)
+      }
+    }
     const aliasesByMain = new Map<string, string[]>()
     const folded = new Set<string>()
-    for (const entry of catalogEntries) {
-      if (!entry.alias_of) continue
-      const aliasTarget = catalogMap.get(entry.alias_of)
-      if (aliasTarget?.alias_of) continue
-      if (!pricedNames.has(entry.model_name)) continue
-      if (!pricedNames.has(entry.alias_of)) continue
-      folded.add(entry.model_name)
-      const list = aliasesByMain.get(entry.alias_of) ?? []
-      list.push(entry.model_name)
-      aliasesByMain.set(entry.alias_of, list)
+    for (const [aliasName, rawTarget] of aliasSource) {
+      const aliasTargetName = rawTarget.trim()
+      if (!aliasTargetName || aliasTargetName === aliasName) continue
+      if (aliasSource.get(aliasTargetName)?.trim()) continue
+      if (!pricedNames.has(aliasName)) continue
+      if (!pricedNames.has(aliasTargetName)) continue
+      folded.add(aliasName)
+      const list = aliasesByMain.get(aliasTargetName) ?? []
+      list.push(aliasName)
+      aliasesByMain.set(aliasTargetName, list)
     }
 
     return (
@@ -174,8 +191,21 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
             output_modalities:
               meta?.output_modalities ?? model.output_modalities,
             capabilities: meta?.capabilities ?? model.capabilities,
+            // 目录刷新失败时 TanStack Query 会保留旧 data：此时不能拿旧目录的
+            // 排序字段覆盖刚刷新的 pricing 快照。显式 0 与旧接口缺字段也要
+            // 区分：前者是运营清零，后者应回退到 pricing 的同名字段。
+            sort_order: catalogFailed
+              ? model.sort_order
+              : (meta?.sort_order ?? model.sort_order),
+            listed_at: catalogFailed
+              ? model.listed_at
+              : (meta?.listed_at ?? model.listed_at),
+            alias_of: catalogFailed
+              ? model.alias_of
+              : (meta?.alias_of ?? model.alias_of),
             catalogToday: catalog?.today,
             release_date: meta?.release_date ?? model.release_date,
+            sunset_date: meta?.sunset_date ?? model.sunset_date,
             supported_endpoint_types: meta?.supported_endpoint_types?.length
               ? meta.supported_endpoint_types
               : model.supported_endpoint_types,
@@ -190,7 +220,7 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
           }
         })
     )
-  }, [data, catalog, usage])
+  }, [data, catalog, catalogFailed, usage])
   // APIDUO:plaza:END
 
   return {

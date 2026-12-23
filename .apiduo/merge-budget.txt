@@ -1406,6 +1406,16 @@ files	447
 blocks	2203
 added	24284
 deleted	8460
+# 2026-12-23 模型广场三项优化：默认排序改为自定义 sort_order 优先、其次按平台上架时间
+# （元数据字段/PATCH/目录 listed_at/前端默认排序与后台表单）；模型卡片整卡点击下钻详情页
+# （替换抽屉）；卡片与价格单元格折扣收口为单个整体徽标（保留各列划线原价），同步七语文案与测试。
+# 手写改动均在 APIDUO 标记块内，新文件不进合并面；价格单元格合并标记块后块数净减 1。
+# 相对上一条预算实测 -1 block / +160 added / +32 deleted；含同工作区既有未入账的并发改动
+# （sunset_date 与生命周期组件），按 -cost 实测同步。卡片下钻改用拉伸链接覆盖后收紧 16 行。
+files	447
+blocks	2202
+added	24444
+deleted	8492
 # 2026-12-23 品牌文案 New API → API DUO（仅本站品牌文案；渠道类型 #60 与「New API 网关/协议」说明不动）：
 # 页脚署名（footer.tsx 文案改 API DUO、链接改本仓库 github.com/apiduo/apiduo）、关于页空态仓库行
 # （about/index.tsx，标题/链接/URL 改本仓库）、系统设置占位符（system-info-section.tsx ×2：SystemName
@@ -1419,3 +1429,47 @@ files	451
 blocks	2210
 added	24292
 deleted	8525
+# 2026-12-23 模型映射小写归一化：批量映射新增 Lowercase 规则（纯前端：规则展开为显式映射对，后端按精确键匹配无需改动）。
+# 上游文件 4 个首入合并面：model-mapping-rules.ts（规则 union 与推导分支 2 块 / +7 行）、
+# model-mapping-batch-dialog.tsx（useMemo、hasRule/showAffix、选项、JSX 输入分支 4 块 / +17 行 -2 行）、
+# 两处单测各 1 块（+35 / +38 行）。Lowercase 文案只进 locales 七语（json 不入合并面）。
+# 相对上一条预算实测 +4 files / +7 blocks / +274 added / +71 deleted；含同工作区既有未入账的并发改动，按 -cost 实测同步。
+files	455
+blocks	2217
+added	24566
+deleted	8596
+# 2026-12-23 模型广场 deep 复核修复（H1/M1/M3/M4）：
+# H1 折扣 E2E 备份改为带 token 读 /api/option/，备份失败不写入，还原校验 success 并回读比对；
+# M1 目录 sort_order/listed_at 显式输出零值，use-pricing-data 在目录刷新失败时回退 pricing 排序字段；
+# M3 PUT 保留未提交的 sort_order/sunset_date，后台编辑改为只 PATCH 变更字段（改名仍走 PUT）；
+# M4 useFilters 输出规范化 listQuery，卡片 href 通过响应式 prop 同步筛选。
+# 新测试 controller/model_meta_put_test.go 不入合并面；上游 test/metadata-editing、api.ts、
+# model-mutate-drawer.tsx、model-form.ts 新增标记块与测试行导致合并面上涨，按 -cost 实测同步。
+files	456
+blocks	2229
+added	24869
+deleted	8637
+# 2026-12-23 小写归一化按 deep 复核修复（P1/P2）：
+# ① deriveModelMappingPairs 先推导全部名称，上游方向让未变化模型先占住自身请求名，
+#    拒绝被派生别名遮蔽（不随选择顺序变化）；② analyzeModelMappingPairs 按已保存 model_mapping
+#    检查覆盖（request 方向允许改上游名）/成环/链式与受影响既有映射，弹窗预览逐类提示并跳过；
+#    父组件 channel-mutate-drawer.tsx 向弹窗传入 currentModelMapping（+1 块 / +3 行）；
+# ③ 规则文案复用上游已有键 To Lowercase，撤销七个 locales 新增键，新提示文案进 apiduo overlay；
+# ④ 补规则/弹窗/父级集成回归测试。
+# 相对上一条预算实测 +0 files / +8 blocks / +484 added / +23 deleted（相对上上条 455/2217/24566/8596）。
+files	456
+blocks	2237
+added	25353
+deleted	8660
+# 2026-12-23 deep 复核第二轮（M2/M5/L1–L4）：
+# M2 定价快照过滤 @ 内部能力并携带 alias_of，首屏列表等目录结算后再渲染（目录失败仍降级），
+#    目录空/刷新失败时用 pricing alias_of 折叠；M5 「全部」视图并列最低分组按确定性规则归因，
+#    方向或基准价不一致时不显示统一涨跌幅；L1 卡片内容层 z-10 保留原生 title 提示，点击由卡片根统一处理，
+#    焦点环改内嵌；L2 未知 sort 回退默认并从 URL 清理；L3 折扣 <0.1% / >99.9% 与涨价 >100% 格式化，
+#    E2E 正则同步；L4 本块置于文件末尾作为当前生效预算，若拆分渠道/品牌任务单独提交须按该提交范围
+#    重算尾部数字，不要把其它任务的记录当成本任务预算。
+# 相对上一条预算实测 +0 files / +1 block / +172 added / +1 deleted，按 -cost 实测同步。
+files	456
+blocks	2238
+added	25525
+deleted	8661

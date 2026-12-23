@@ -40,6 +40,8 @@ export interface Model {
   output_modalities?: string
   capabilities?: string
   release_date?: string
+  sunset_date?: string
+  sort_order?: number
   kind?: string
   license?: string
   // APIDUO:catalog-fields:END

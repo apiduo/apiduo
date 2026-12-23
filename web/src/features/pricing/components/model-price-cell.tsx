@@ -1,12 +1,13 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+// APIDUO:discount:BEGIN
+import { DiscountBadge } from '@/features/apiduo-discount/components/discount-delta'
 import { getCurrencyLabel } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
-// APIDUO:discount:BEGIN
 import { buildDiscountedPrices } from '../lib/discount-display'
 import {
   getDynamicDisplayGroupRatio,
@@ -84,8 +85,6 @@ export function ModelPriceCell(props: {
     label: string
     value: string
     original?: string
-    offPercent?: number
-    isIncrease?: boolean
   }>
   // APIDUO:discount:END
   const providerCaption = dynamic?.providerCount
@@ -268,12 +267,9 @@ export function ModelPriceCell(props: {
       return {
         ...metric,
         original: price.original,
-        offPercent: price.offPercent,
-        isIncrease: price.isIncrease,
       }
     })
   }
-  // APIDUO:discount:END
   return (
     <span className='block w-full max-w-full min-w-0 space-y-1.5'>
       <span
@@ -295,29 +291,18 @@ export function ModelPriceCell(props: {
               title={metric.value}
             >
               {metric.value}
-              {/* APIDUO:discount:BEGIN */}
               {metric.original && (
                 <s className='text-muted-foreground ml-1.5 text-xs font-normal'>
                   {metric.original}
                 </s>
               )}
-              {typeof metric.offPercent === 'number' && (
-                <span
-                  className={
-                    metric.isIncrease
-                      ? 'bg-destructive/10 text-destructive ml-1.5 rounded px-1 py-px align-[1px] text-[10px] leading-4 font-medium'
-                      : 'bg-primary/10 text-primary ml-1.5 rounded px-1 py-px align-[1px] text-[10px] leading-4 font-medium'
-                  }
-                >
-                  {metric.isIncrease ? '+' : '-'}
-                  {Math.round(Math.abs(metric.offPercent) * 100)}%
-                </span>
-              )}
-              {/* APIDUO:discount:END */}
             </span>
           </span>
         ))}
       </span>
+      {discountedPrices && (
+        <DiscountBadge model={props.model} options={options} />
+      )}
       <span
         className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
         title={caption}
@@ -326,4 +311,5 @@ export function ModelPriceCell(props: {
       </span>
     </span>
   )
+  // APIDUO:discount:END
 }

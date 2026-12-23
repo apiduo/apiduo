@@ -382,9 +382,12 @@ describe('metadata editing', () => {
         }
         throw new Error(`Unexpected GET ${url}`)
       })
-      const put = vi
-        .spyOn(api, 'put')
+      // APIDUO:model-meta-patch:BEGIN
+      const put = vi.spyOn(api, 'put')
+      const patch = vi
+        .spyOn(api, 'patch')
         .mockResolvedValue({ data: { success: true } })
+      // APIDUO:model-meta-patch:END
       const client = new QueryClient({
         defaultOptions: {
           queries: { retry: false },
@@ -427,14 +430,20 @@ describe('metadata editing', () => {
         )
       )
       expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue('')
+      // APIDUO:model-meta-patch:BEGIN
+      fireEvent.change(screen.getByLabelText('Description'), {
+        target: { value: 'Second model draft' },
+      })
       fireEvent.click(screen.getByRole('button', { name: 'Save metadata' }))
       await waitFor(() =>
-        expect(put).toHaveBeenCalledWith(
-          '/api/models/',
-          expect.objectContaining({ id: 8, vendor_id: 0 }),
+        expect(patch).toHaveBeenCalledWith(
+          '/api/models/8',
+          { description: 'Second model draft' },
           { skipBusinessError: true, skipErrorHandler: true }
         )
       )
+      expect(put).not.toHaveBeenCalled()
+      // APIDUO:model-meta-patch:END
       view.unmount()
       client.clear()
     }
@@ -446,7 +455,15 @@ describe('metadata editing', () => {
       if (url === '/api/models/7') {
         // APIDUO:model-meta-aliases:BEGIN
         return {
-          data: { success: true, data: { ...model, alias_of: 'main-model' } },
+          data: {
+            success: true,
+            data: {
+              ...model,
+              alias_of: 'main-model',
+              sunset_date: '2026-12-31',
+              sort_order: 12,
+            },
+          },
         }
         // APIDUO:model-meta-aliases:END
       }
@@ -465,9 +482,12 @@ describe('metadata editing', () => {
       }
       return { data: { success: false, message: 'Root only' } }
     })
-    const put = vi
-      .spyOn(api, 'put')
+    // APIDUO:model-meta-patch:BEGIN
+    const put = vi.spyOn(api, 'put')
+    const patch = vi
+      .spyOn(api, 'patch')
       .mockResolvedValue({ data: { success: true, data: model } })
+    // APIDUO:model-meta-patch:END
     const client = new QueryClient({
       defaultOptions: {
         queries: { retry: false },
@@ -483,6 +503,11 @@ describe('metadata editing', () => {
     )
     // APIDUO:plaza-catalog:BEGIN
     const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const order = await screen.findByRole('spinbutton', {
+      name: 'Square order',
+    })
+    await waitFor(() => expect(order).toHaveValue(12))
+    fireEvent.change(order, { target: { value: '0' } })
     // APIDUO:plaza-catalog:END
     const description = await screen.findByLabelText('Description')
     await waitFor(() => expect(description).toHaveValue('Original'))
@@ -513,21 +538,22 @@ describe('metadata editing', () => {
     await user.click(
       screen.getByRole('button', { name: /Update Model|Save metadata/ })
     )
-    await waitFor(() => expect(put).toHaveBeenCalled())
+    // APIDUO:model-meta-patch:BEGIN
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(put).not.toHaveBeenCalled()
     expect(
       get.mock.calls.some(([url]) => String(url).startsWith('/api/option'))
     ).toBe(false)
-    expect(put.mock.calls.every(([url]) => url === '/api/models/')).toBe(true)
-    expect(put.mock.calls[0][1]).toMatchObject({
-      // APIDUO:model-meta-aliases:BEGIN
-      alias_of: 'main-model',
-      // APIDUO:model-meta-aliases:END
-      description: 'Updated metadata',
-      icon: '',
-      model_name: 'example-model',
-      vendor_id: 4,
-      endpoints: '',
-    })
+    expect(patch).toHaveBeenCalledWith(
+      '/api/models/7',
+      {
+        description: 'Updated metadata',
+        sort_order: 0,
+        vendor_id: 4,
+      },
+      { skipBusinessError: true, skipErrorHandler: true }
+    )
+    // APIDUO:model-meta-patch:END
     // APIDUO:plaza-catalog:BEGIN
     await waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-catalog'] })
@@ -660,4 +686,111 @@ describe('metadata editing', () => {
     )
     client.clear()
   })
+
+  // APIDUO:model-meta-patch:BEGIN
+  it('patches only changed metadata fields so a concurrent sort_order edit survives', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') {
+        return {
+          data: {
+            success: true,
+            data: {
+              ...model,
+              sunset_date: '2026-12-31',
+              sort_order: 12,
+            },
+          },
+        }
+      }
+      if (url === '/api/vendors/') {
+        return {
+          data: {
+            success: true,
+            data: { items: [{ id: 3, name: 'Existing vendor' }] },
+          },
+        }
+      }
+      return { data: { success: false, message: 'Root only' } }
+    })
+    const put = vi.spyOn(api, 'put')
+    const patch = vi
+      .spyOn(api, 'patch')
+      .mockResolvedValue({ data: { success: true, data: model } })
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer open onOpenChange={() => {}} currentRow={model} />
+      </QueryClientProvider>
+    )
+    const description = await screen.findByLabelText('Description')
+    await waitFor(() => expect(description).toHaveValue('Original'))
+    const user = userEvent.setup()
+    await user.clear(description)
+    await user.type(description, 'Only description changed')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(put).not.toHaveBeenCalled()
+    expect(patch).toHaveBeenCalledWith(
+      '/api/models/7',
+      { description: 'Only description changed' },
+      { skipBusinessError: true, skipErrorHandler: true }
+    )
+    expect(get).toHaveBeenCalledWith('/api/models/7')
+    client.clear()
+  })
+
+  it('keeps renames on the full PUT endpoint', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') {
+        return { data: { success: true, data: model } }
+      }
+      if (url === '/api/vendors/') {
+        return {
+          data: {
+            success: true,
+            data: { items: [{ id: 3, name: 'Existing vendor' }] },
+          },
+        }
+      }
+      return { data: { success: false, message: 'Root only' } }
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true, data: model } })
+    const patch = vi.spyOn(api, 'patch')
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer open onOpenChange={() => {}} currentRow={model} />
+      </QueryClientProvider>
+    )
+    const name = await screen.findByLabelText('Model Name *')
+    await waitFor(() => expect(name).toHaveValue('example-model'))
+    const user = userEvent.setup()
+    await user.clear(name)
+    await user.type(name, 'renamed-model')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    expect(patch).not.toHaveBeenCalled()
+    expect(put).toHaveBeenCalledWith(
+      '/api/models/',
+      expect.objectContaining({ id: 7, model_name: 'renamed-model' }),
+      { skipBusinessError: true, skipErrorHandler: true }
+    )
+    expect(get).toHaveBeenCalledWith('/api/models/7')
+    client.clear()
+  })
+  // APIDUO:model-meta-patch:END
 })

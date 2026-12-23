@@ -29,6 +29,8 @@ export interface ModelCardGridProps {
   // APIDUO:plaza:BEGIN
   compareSelected?: string[]
   onToggleCompare?: (modelName: string) => void
+  /** 当前列表筛选与排序的规范查询串（含前导 ?），用于卡片 href。 */
+  listQuery?: string
   /** 页码由 URL 驱动；不给就是第 1 页。 */
   page?: number
   onPageChange?: (page: number) => void
@@ -132,6 +134,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             }
             onClick={props.onModelClick}
             onOpenApi={props.onOpenApi}
+            listQuery={props.listQuery}
             compareSelected={compareSelected.has(model.model_name || '')}
             onToggleCompare={props.onToggleCompare}
           />

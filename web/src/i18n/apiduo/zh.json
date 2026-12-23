@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Default order": "默认排序",
+    "Square order": "广场排序",
+    "Lower numbers appear first. Leave 0 to sort by listing time.": "数值越小越靠前，0 表示按平台上架时间排序",
+    "{{percent}}% off": "优惠{{percent}}%",
     "The IP filter cannot exceed {{max}} bytes": "IP 筛选条件不能超过 {{max}} 字节",
     "The IP filter accepts at most {{max}} values": "IP 筛选条件最多可填 {{max}} 个值",
     "The IP filter cannot contain control characters": "IP 筛选条件不能包含控制字符",
@@ -1626,6 +1630,12 @@
     "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
     "API DUO Project Repository:": "API DUO 项目仓库：",
     "e.g. API DUO Console": "例如，API DUO 控制台",
-    "Welcome to our API DUO...": "欢迎使用我们的 API DUO..."
+    "Welcome to our API DUO...": "欢迎使用我们的 API DUO...",
+    "{{count}} model(s) skipped because the request name is already mapped to another model": "{{count}} 个模型因请求名已映射到其他模型，已跳过",
+    "{{count}} model(s) skipped because they would create a mapping cycle": "{{count}} 个模型会形成循环映射，已跳过",
+    "{{count}} model(s) skipped because the upstream name already redirects to another model": "{{count}} 个模型的上游名称已指向其他模型，已跳过",
+    "{{count}} existing mapping(s) will resolve to a different upstream model": "{{count}} 条现有映射的最终上游模型将发生变化",
+    "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.": "例如：用户调用 deepseek-v4-pro，上游收到 DeepSeek-V4-Pro。",
+    "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.": "例如：用户调用 DeepSeek-V4-Pro，上游收到 deepseek-v4-pro。"
   }
 }

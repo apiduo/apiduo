@@ -31,8 +31,8 @@ func modelPatchError(err error) error {
 	for _, prefix := range []string{
 		"field \"", "patch is empty", "invalid endpoints:", "endpoint ", "endpoints must ",
 		"invalid endpoint ", "invalid metadata matching rule", "invalid catalog visibility", "sync_official must ",
-		"context_length and ", "input_modalities contains ", "output_modalities contains ", "capabilities contains ",
-		"license contains ", "kind contains ", "release_date must ", "alias_of ", "model \"",
+		"sort_order must ", "context_length and ", "input_modalities contains ", "output_modalities contains ", "capabilities contains ",
+		"license contains ", "kind contains ", "release_date must ", "sunset_date must ", "alias_of ", "model \"",
 		"select a saved vendor", "vendor does not exist", "Model name already exists",
 		"Model name cannot be empty", "Model name must not exceed ",
 	} {
@@ -243,7 +243,11 @@ func GetModelPatchSchema(c *gin.Context) {
 			entry["format"] = "JSON object or encoded JSON object string, mapping endpoint types to paths or {path, method}"
 			entry["example"] = gin.H{"openai": "/v1/chat/completions"}
 			entry["clear"] = ""
-		case "release_date":
+		case "sort_order":
+			entry["format"] = "integer"
+			entry["minimum"] = 0
+			entry["maximum"] = 999999
+		case "release_date", "sunset_date":
 			entry["format"] = "YYYY-MM-DD"
 		}
 		fields = append(fields, entry)

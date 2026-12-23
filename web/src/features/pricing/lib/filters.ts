@@ -154,6 +154,15 @@ export function filterByEndpointType(
 
 type SortPriceKind = 'input' | 'output' | 'request'
 
+const SORT_VALUES = new Set<string>(Object.values(SORT_OPTIONS))
+
+/** Validate a URL/state sort value; unknown values fall back to the default. */
+export function normalizeSortOption(value: string | undefined): SortOption {
+  return value && SORT_VALUES.has(value)
+    ? (value as SortOption)
+    : SORT_OPTIONS.DEFAULT
+}
+
 const PRICE_SORTS: Partial<
   Record<SortOption, { kind: SortPriceKind; dir: 1 | -1 }>
 > = {
@@ -305,6 +314,20 @@ export function sortModels(
   }
 
   switch (sortBy) {
+    case SORT_OPTIONS.DEFAULT:
+    default:
+      // Unknown URL values fall through to the same rule instead of returning
+      // the backend's map-ordered snapshot unsorted.
+      sorted.sort((a, b) => {
+        const left = a.sort_order && a.sort_order > 0 ? a.sort_order : Infinity
+        const right = b.sort_order && b.sort_order > 0 ? b.sort_order : Infinity
+        if (left !== right) return left - right
+        return (
+          (b.listed_at ?? 0) - (a.listed_at ?? 0) ||
+          a.model_name.localeCompare(b.model_name)
+        )
+      })
+      break
     case SORT_OPTIONS.NAME:
       sorted.sort((a, b) =>
         (a.model_name || '').localeCompare(b.model_name || '')
@@ -492,7 +515,11 @@ export function filterAndSortModels(
   }
   result = sortModels(result, filters.sortBy, filters.group, filters.now)
   const exact = filters.search.trim().toLowerCase()
-  if (exact && filters.sortBy === SORT_OPTIONS.NAME) {
+  if (
+    exact &&
+    (filters.sortBy === SORT_OPTIONS.DEFAULT ||
+      filters.sortBy === SORT_OPTIONS.NAME)
+  ) {
     const index = result.findIndex(
       (model) => model.model_name.toLowerCase() === exact
     )

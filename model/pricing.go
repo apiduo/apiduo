@@ -62,6 +62,13 @@ type Pricing struct {
 	// APIDUO:plaza-price-missing-field:BEGIN
 	PriceMissing       bool                            `json:"price_missing,omitempty"`
 	OperationContracts []modelregistry.ContractSummary `json:"operation_contracts,omitempty"`
+	// SortOrder / ListedAt let the plaza apply its default ordering before the
+	// catalog request settles (or when the catalog endpoint is unavailable).
+	SortOrder int   `json:"sort_order,omitempty"`
+	ListedAt  int64 `json:"listed_at,omitempty"`
+	// AliasOf mirrors the catalog field so aliases fold the same way before the
+	// catalog arrives and when that request fails.
+	AliasOf string `json:"alias_of,omitempty"`
 	// APIDUO:plaza-price-missing-field:END
 }
 
@@ -389,6 +396,13 @@ func updatePricing() {
 	pricingMap := make([]Pricing, 0, len(modelGroupsMap))
 	// APIDUO:plaza-pricing-endpoints:END
 	for model, groups := range modelGroupsMap {
+		// APIDUO:plaza-pricing-skip-internal:BEGIN
+		// "@..." abilities are routing metadata, not sellable models. The
+		// catalog drops them too, so the pricing fallback must not revive them.
+		if isInternalAbilityName(model) {
+			continue
+		}
+		// APIDUO:plaza-pricing-skip-internal:END
 		pricing := Pricing{
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
@@ -550,6 +564,13 @@ func updatePricing() {
 	modelEnableGroupsLock.Unlock()
 
 	// APIDUO:plaza-pricing-publish:BEGIN
+	for i := range pricingMap {
+		if meta, ok := metaMap[pricingMap[i].ModelName]; ok {
+			pricingMap[i].SortOrder = meta.SortOrder
+			pricingMap[i].ListedAt = meta.CreatedTime
+			pricingMap[i].AliasOf = meta.AliasOf
+		}
+	}
 	contracts := buildContractEvidence(enableAbilities, advancedCustomConfigs)
 	attachModelContracts(pricingMap, metaMap, contracts)
 	pricingCache.Store(&pricingSnapshot{entries: pricingMap, contracts: contracts, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now()})

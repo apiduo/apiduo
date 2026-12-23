@@ -32,6 +32,8 @@ var PatchableModelFields = map[string]string{
 	"output_modalities": "csv",
 	"capabilities":      "csv",
 	"release_date":      "string",
+	"sunset_date":       "string",
+	"sort_order":        "int",
 	"alias_of":          "string",
 	"kind":              "string",
 	"license":           "string",
@@ -189,6 +191,8 @@ func (mi *Model) ApplyPatch(patch map[string]any) error {
 				mi.ContextLength = n
 			case "max_output_tokens":
 				mi.MaxOutputTokens = n
+			case "sort_order":
+				mi.SortOrder = n
 			}
 		case "object":
 			raw, ok := value.(string)
@@ -232,6 +236,8 @@ func (mi *Model) ApplyPatch(patch map[string]any) error {
 				mi.Icon = s
 			case "release_date":
 				mi.ReleaseDate = s
+			case "sunset_date":
+				mi.SunsetDate = s
 			case "alias_of":
 				mi.AliasOf = s
 			case "kind":

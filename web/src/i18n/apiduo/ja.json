@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Default order": "デフォルトの並び順",
+    "Square order": "モデル広場の表示順",
+    "Lower numbers appear first. Leave 0 to sort by listing time.": "小さい数値ほど先に表示されます。0 にすると掲載日時順になります。",
+    "{{percent}}% off": "{{percent}}%オフ",
     "The IP filter cannot exceed {{max}} bytes": "IP フィルターは {{max}} バイト以内で入力してください",
     "The IP filter accepts at most {{max}} values": "IP フィルターに指定できる値は {{max}} 個までです",
     "The IP filter cannot contain control characters": "IP フィルターに制御文字は使用できません",
@@ -1577,6 +1581,12 @@
     "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
     "API DUO Project Repository:": "API DUOプロジェクトリポジトリ:",
     "e.g. API DUO Console": "例: API DUO コンソール",
-    "Welcome to our API DUO...": "API DUO へようこそ..."
+    "Welcome to our API DUO...": "API DUO へようこそ...",
+    "{{count}} model(s) skipped because the request name is already mapped to another model": "リクエスト名が別のモデルにマップ済みのため {{count}} 件のモデルをスキップしました",
+    "{{count}} model(s) skipped because they would create a mapping cycle": "マッピングが循環するため {{count}} 件のモデルをスキップしました",
+    "{{count}} model(s) skipped because the upstream name already redirects to another model": "上流名がすでに別のモデルへリダイレクトされているため {{count}} 件のモデルをスキップしました",
+    "{{count}} existing mapping(s) will resolve to a different upstream model": "既存の {{count}} 件のマッピングの最終的な上流モデルが変わります",
+    "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.": "例：ユーザーは deepseek-v4-pro を指定し、上流は DeepSeek-V4-Pro を受信します。",
+    "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.": "例：ユーザーは DeepSeek-V4-Pro を指定し、上流は deepseek-v4-pro を受信します。"
   }
 }

@@ -16,6 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
+
+import { Badge } from '@/components/ui/badge'
 import type { ModelPriceCellOptions } from '@/features/pricing/components/model-price-cell'
 import { getGroupDiscountInfo } from '@/features/pricing/lib/model-helpers'
 import { formatPriceAtRatio } from '@/features/pricing/lib/price'
@@ -24,6 +27,7 @@ import type {
   PricingModel,
   TokenUnit,
 } from '@/features/pricing/types'
+import { cn } from '@/lib/utils'
 
 export type DiscountDeltaProps = {
   model: PricingModel
@@ -33,14 +37,64 @@ export type DiscountDeltaProps = {
 }
 
 /**
- * 贴在现价后面的「划线原价 + 折扣标」。
+ * Format the magnitude of a discount/increase percentage for badge display.
  *
- * 卡片视图和缓存价列都在自己的 JSX 里算价格，不经过 ModelPriceCell，
- * 因此折扣要以独立组件的形式插进去，而不是只在表格视图生效——
- * 否则同一个模型在卡片和表格里显示两种价，用户会以为折扣丢了。
- *
- * 无折扣时返回 null，DOM 里不会留下空节点。
+ * Tiny discounts show `<0.1` and near-free discounts `>99.9` instead of
+ * rounding to endpoints that misstate the price. Increases have no upper
+ * bound (paying 2x+ is legitimate), so only their tiny tail is bounded.
  */
+function formatDiscountPercent(
+  rawPercent: number,
+  isIncrease: boolean
+): string {
+  if (!isIncrease) {
+    if (rawPercent > 0 && rawPercent < 0.1) return '<0.1'
+    if (rawPercent > 99.9 && rawPercent < 100) return '>99.9'
+  }
+  if (Number.isInteger(rawPercent)) return String(rawPercent)
+  const rounded = Math.round(rawPercent)
+  if (rounded === 0) {
+    const tenths = (Math.round(rawPercent * 10) / 10).toFixed(1)
+    return tenths === '0.0' ? '<0.1' : tenths
+  }
+  if (!isIncrease && rounded === 100) {
+    const tenths = (Math.round(rawPercent * 10) / 10).toFixed(1)
+    return tenths === '100.0' ? '>99.9' : tenths
+  }
+  return String(rounded)
+}
+
+export function DiscountBadge(
+  props: Pick<DiscountDeltaProps, 'model' | 'options'> & { className?: string }
+) {
+  const { t } = useTranslation()
+  const info = getGroupDiscountInfo(props.model, props.options.selectedGroup)
+  if (!info) return null
+
+  const percent = formatDiscountPercent(
+    Math.abs(info.offPercent) * 100,
+    info.isIncrease
+  )
+  return (
+    <Badge
+      variant={info.isIncrease ? 'destructive' : 'default'}
+      className={cn(
+        'rounded px-1.5 text-[11px]',
+        !info.isIncrease && 'bg-primary/10 text-primary',
+        props.className
+      )}
+    >
+      {info.isIncrease
+        ? `+${percent}%`
+        : t('{{percent}}% off', {
+            percent,
+            // `<0.1` / `>99.9` comparators must render literally.
+            interpolation: { escapeValue: false },
+          })}
+    </Badge>
+  )
+}
+
 export function DiscountDelta({
   model,
   type,
@@ -63,25 +117,9 @@ export function DiscountDelta({
     false
   )
 
-  // 涨价要显式提示：折扣倍率高于组倍率时用户其实在付更贵的价，
-  // 如果只画一条更低的划线价而不标方向，会被误读成「有优惠」。
-  const percent = Math.round(Math.abs(info.offPercent) * 100)
-
-  // 独占一行：卡片的宽度装不下「现价 + 单位 + 划线价 + 折扣标」四段，
-  // 挤在一行会把主价格的字号压下去，层级反而乱。
   return (
-    <div className='flex flex-wrap items-center gap-1'>
-      <s className='text-muted-foreground text-xs font-normal'>{original}</s>
-      <span
-        className={
-          info.isIncrease
-            ? 'bg-destructive/10 text-destructive rounded px-1 py-px text-[10px] leading-4 font-medium'
-            : 'bg-primary/10 text-primary rounded px-1 py-px text-[10px] leading-4 font-medium'
-        }
-      >
-        {info.isIncrease ? '+' : '-'}
-        {percent}%
-      </span>
-    </div>
+    <s className='text-muted-foreground block text-xs font-normal'>
+      {original}
+    </s>
   )
 }

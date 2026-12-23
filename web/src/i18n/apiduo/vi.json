@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Default order": "Thứ tự mặc định",
+    "Square order": "Thứ tự trong danh mục",
+    "Lower numbers appear first. Leave 0 to sort by listing time.": "Số nhỏ hơn được hiển thị trước. Để 0 để sắp xếp theo thời điểm đăng lên nền tảng.",
+    "{{percent}}% off": "Giảm {{percent}}%",
     "The IP filter cannot exceed {{max}} bytes": "Bộ lọc IP không được vượt quá {{max}} byte",
     "The IP filter accepts at most {{max}} values": "Bộ lọc IP chỉ cho phép tối đa {{max}} giá trị",
     "The IP filter cannot contain control characters": "Bộ lọc IP không được chứa ký tự điều khiển",
@@ -1575,6 +1579,12 @@
     "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
     "API DUO Project Repository:": "Kho lưu trữ Dự án API DUO:",
     "e.g. API DUO Console": "Ví dụ: Bảng điều khiển API DUO",
-    "Welcome to our API DUO...": "Chào mừng bạn đến với API DUO của chúng tôi..."
+    "Welcome to our API DUO...": "Chào mừng bạn đến với API DUO của chúng tôi...",
+    "{{count}} model(s) skipped because the request name is already mapped to another model": "Đã bỏ qua {{count}} mô hình vì tên yêu cầu đã được ánh xạ tới mô hình khác",
+    "{{count}} model(s) skipped because they would create a mapping cycle": "Đã bỏ qua {{count}} mô hình vì sẽ tạo chu trình ánh xạ",
+    "{{count}} model(s) skipped because the upstream name already redirects to another model": "Đã bỏ qua {{count}} mô hình vì tên nhà cung cấp đã chuyển hướng tới mô hình khác",
+    "{{count}} existing mapping(s) will resolve to a different upstream model": "{{count}} ánh xạ hiện có sẽ trỏ tới mô hình nhà cung cấp khác",
+    "Example: users call deepseek-v4-pro; upstream receives DeepSeek-V4-Pro.": "Ví dụ: người dùng gọi deepseek-v4-pro, nhà cung cấp nhận DeepSeek-V4-Pro.",
+    "Example: users call DeepSeek-V4-Pro; upstream receives deepseek-v4-pro.": "Ví dụ: người dùng gọi DeepSeek-V4-Pro, nhà cung cấp nhận deepseek-v4-pro."
   }
 }

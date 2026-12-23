@@ -149,18 +149,40 @@ describe('model cards', () => {
   })
 
   // APIDUO:plaza:BEGIN
+  it('opens details from the card body or Enter, once per activation', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(<ModelCard model={pricingModel()} onClick={onClick} />)
+    const card = screen.getByRole('link', { name: 'example-model' })
+    expect(card).toHaveAttribute('href', '/pricing/example-model')
+    await user.click(card)
+    expect(onClick).toHaveBeenCalledOnce()
+    card.focus()
+    await user.keyboard('{Enter}')
+    expect(onClick).toHaveBeenCalledTimes(2)
+    expect(onClick).toHaveBeenLastCalledWith('example-model')
+    screen.getByRole('button', { name: 'Details' }).focus()
+    await user.keyboard('{Enter}')
+    expect(onClick).toHaveBeenCalledTimes(3)
+  })
+
   it('opens the API tab from the card without going through details', async () => {
     const user = userEvent.setup()
     const onOpenApi = vi.fn()
+    const onClick = vi.fn()
     render(
       <ModelCard
         model={pricingModel({ model_name: 'example-model' })}
-        onClick={vi.fn()}
+        onClick={onClick}
         onOpenApi={onOpenApi}
       />
     )
     await user.click(screen.getByRole('button', { name: 'Integrate' }))
     expect(onOpenApi).toHaveBeenCalledWith('example-model')
+    expect(onOpenApi).toHaveBeenCalledOnce()
+    await user.keyboard('{Enter}')
+    expect(onOpenApi).toHaveBeenCalledTimes(2)
+    expect(onClick).not.toHaveBeenCalled()
   })
 
   it('exposes the compare selection and toggles it with the keyboard', async () => {
@@ -181,6 +203,58 @@ describe('model cards', () => {
     expect(onToggleCompare).toHaveBeenCalledWith('example-model')
     rerender(<ModelCard {...props} compareSelected />)
     expect(checkbox).toBeChecked()
+    await user.click(checkbox)
+    expect(onToggleCompare).toHaveBeenCalledTimes(2)
+    expect(props.onClick).not.toHaveBeenCalled()
+  })
+
+  it('drills down from tooltip-bearing content and uses an inset focus ring', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(
+      <ModelCard
+        model={pricingModel({
+          vendor_name: 'Vendor',
+          aliases: ['alias-one'],
+          tags: 'a,b',
+          enable_groups: ['default', 'vip'],
+          supported_endpoint_types: ['openai'],
+        })}
+        onClick={onClick}
+      />
+    )
+    const link = screen.getByRole('link', { name: 'example-model' })
+    expect(link.className).toContain('focus-visible:ring-inset')
+    const heading = screen.getByRole('heading', { name: /example-model/ })
+    expect(heading.closest('.z-10')).not.toBeNull()
+    await user.click(heading)
+    expect(onClick).toHaveBeenCalledOnce()
+    const groups = screen.getByText('Groups').closest('dl')
+    expect(groups?.className).toContain('z-10')
+    await user.click(screen.getByText('Groups'))
+    expect(onClick).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens tooltip content in a new tab on modifier click without navigating in place', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const onClick = vi.fn()
+    render(
+      <ModelCard
+        model={pricingModel()}
+        onClick={onClick}
+        listQuery='?group=vip'
+      />
+    )
+    fireEvent.click(screen.getByRole('heading', { name: /example-model/ }), {
+      ctrlKey: true,
+      button: 0,
+    })
+    expect(open).toHaveBeenCalledWith(
+      '/pricing/example-model?group=vip',
+      '_blank',
+      'noopener,noreferrer'
+    )
+    expect(onClick).not.toHaveBeenCalled()
   })
 
   // APIDUO:plaza:END

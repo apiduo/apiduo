@@ -52,16 +52,27 @@ import {
   getServerErrorMessage,
 } from '@/lib/server-error-message'
 
-import { createModel, updateModel, getModel, getVendors } from '../../api'
+// APIDUO:model-meta-patch:BEGIN
+import {
+  createModel,
+  updateModel,
+  patchModel,
+  getModel,
+  getVendors,
+} from '../../api'
+// APIDUO:model-meta-patch:END
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
+// APIDUO:model-meta-patch:BEGIN
 import {
   modelFormSchema,
   MODEL_FORM_DEFAULT_VALUES,
   transformModelToFormDefaults,
   transformFormDataToModelPayload,
+  buildModelPatch,
   type ModelFormValues,
 } from '../../lib/model-form'
+// APIDUO:model-meta-patch:END
 import type { Model } from '../../types'
 // APIDUO:plaza-catalog:BEGIN
 import { invalidateVendorData } from '../../vendor-api'
@@ -176,10 +187,25 @@ export function ModelMutateDrawer(props: {
           t('Save or discard pricing changes before renaming metadata.')
         )
       }
-      const payload = transformFormDataToModelPayload(values)
-      const response = currentRow?.id
-        ? await updateModel({ ...payload, id: currentRow.id })
-        : await createModel(payload)
+      // APIDUO:model-meta-patch:BEGIN
+      let response: {
+        success: boolean
+        message?: string
+        data?: Model
+      }
+      if (currentRow?.id && values.model_name === savedModel?.model_name) {
+        const patch = buildModelPatch(values, savedModel)
+        response =
+          Object.keys(patch).length > 0
+            ? await patchModel(currentRow.id, patch)
+            : { success: true, data: savedModel as Model }
+      } else {
+        const payload = transformFormDataToModelPayload(values)
+        response = currentRow?.id
+          ? await updateModel({ ...payload, id: currentRow.id })
+          : await createModel(payload)
+      }
+      // APIDUO:model-meta-patch:END
       if (!response.success) {
         throw createServerError(response, t('Operation failed'))
       }

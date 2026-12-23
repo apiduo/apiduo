@@ -37,6 +37,11 @@ type ModelCatalogEntry struct {
 	OutputModalities []string `json:"output_modalities,omitempty"`
 	Capabilities     []string `json:"capabilities,omitempty"`
 	ReleaseDate      string   `json:"release_date,omitempty"`
+	SunsetDate       string   `json:"sunset_date,omitempty"`
+	// The plaza ordering fields are always emitted: an explicit 0 means the
+	// operator cleared the custom order, while an old backend omits the key.
+	SortOrder int   `json:"sort_order"`
+	ListedAt  int64 `json:"listed_at"`
 	// Kind is "model" for anything callable through a model name. "tool" is a
 	// fixed API sold by name (search, watermark removal); "file" is an upload
 	// purpose. Absent renders as model, which is what old rows are.
@@ -234,6 +239,9 @@ func buildModelCatalog() ([]ModelCatalogEntry, error) {
 		entry.OutputModalities = splitCSV(meta.OutputModalities)
 		entry.Capabilities = splitCSV(meta.Capabilities)
 		entry.ReleaseDate = meta.ReleaseDate
+		entry.SunsetDate = meta.SunsetDate
+		entry.SortOrder = meta.SortOrder
+		entry.ListedAt = meta.CreatedTime
 		entry.Kind = meta.Kind
 		if entry.Kind == "" {
 			entry.Kind = "model"

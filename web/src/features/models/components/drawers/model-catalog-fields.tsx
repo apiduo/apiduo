@@ -375,6 +375,40 @@ export function ModelCatalogFields(props: CatalogProps) {
 
       <FormField
         control={form.control}
+        name='sort_order'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Square order')}</FormLabel>
+            <FormControl>
+              <Input
+                {...field}
+                type='number'
+                min={0}
+                max={999999}
+                step={1}
+                value={field.value ?? ''}
+                placeholder='0'
+                onChange={(event) =>
+                  field.onChange(
+                    event.target.value === ''
+                      ? undefined
+                      : event.target.valueAsNumber
+                  )
+                }
+              />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Lower numbers appear first. Leave 0 to sort by listing time.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
         name='release_date'
         render={({ field }) => (
           <FormItem>

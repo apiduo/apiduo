@@ -203,6 +203,45 @@ def put_group_ratio(token: str, ratio: dict):
     )
 
 
+def _canonical(value) -> str:
+    """配置等值比较：排序键、整数/浮点归一，列表顺序保留（规则顺序有优先级含义）。"""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (int, float)):
+        return json.dumps(round(float(value), 10))
+    if isinstance(value, list):
+        return "[" + ",".join(_canonical(item) for item in value) + "]"
+    if isinstance(value, dict):
+        items = [f"{json.dumps(str(key), ensure_ascii=False)}:{_canonical(value[key])}"
+                 for key in sorted(value)]
+        return "{" + ",".join(items) + "}"
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def read_group_ratio(token: str) -> dict | None:
+    """管理员视角读取完整 GroupRatio。失败返回 None，绝不回退到用户过滤后的 pricing。"""
+    status, payload = request("GET", "/api/option/", token=token)
+    if status != 200 or payload.get("success") is not True:
+        return None
+    for item in payload.get("data") or []:
+        if isinstance(item, dict) and item.get("key") == "GroupRatio":
+            try:
+                parsed = json.loads(item.get("value") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                return None
+            return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def read_rules(token: str) -> list[dict] | None:
+    status, payload = get_rules(token)
+    if status != 200 or payload.get("success") is not True:
+        return None
+    data = payload.get("data") or {}
+    rules = data.get("rules")
+    return rules if isinstance(rules, list) else []
+
+
 # ---------------------------------------------------------------- 浏览器（bsk）
 class Browser:
     def __init__(self, base: str):
@@ -309,7 +348,7 @@ class Browser:
     def badges(self) -> list[dict]:
         raw = self.evaluate(
             "JSON.stringify(Array.from(document.querySelectorAll('span'))"
-            ".filter(e=>/^[+-]\\d+%$/.test(e.textContent))"
+            ".filter(e=>/^(?:优惠[<>]?\\d+(?:\\.\\d+)?%|[+-][<>]?\\d+(?:\\.\\d+)?%|[<>]?\\d+(?:\\.\\d+)?% off)$/.test(e.textContent))"
             ".map(e=>({t:e.textContent,c:e.className.includes('destructive')?'destructive':'primary'})))"
         )
         try:
@@ -340,24 +379,24 @@ def main() -> int:
         print("登录失败：若返回 AUTH_SESSION_LIMIT，先清理 user_sessions 里的活跃会话。")
         return 1
 
-    original = get_rules(token)[1].get("data") or {}
-    original_rules = original.get("rules") or []
-    original_ratio: dict = {}
-    _, options = request("GET", "/api/option/")
-    for item in options.get("data") or []:
-        if isinstance(item, dict) and item.get("key") == "GroupRatio":
-            try:
-                original_ratio = json.loads(item.get("value") or "{}")
-            except json.JSONDecodeError:
-                original_ratio = {}
-            break
-    if not original_ratio:
-        original_ratio = pricing(token).get("group_ratio") or {}
+    # 备份必须以管理员视角读取完整配置；任何一步失败都在首次写入前终止，
+    # 否则 finally 可能用不完整快照覆盖原有分组或个人折扣。
+    original_rules = read_rules(token)
+    original_ratio = read_group_ratio(token)
+    backup_ready = original_rules is not None and original_ratio is not None
+    check("读取原始折扣规则与 GroupRatio 成功", backup_ready,
+          f"rules={'ok' if original_rules is not None else 'fail'} "
+          f"ratio={'ok' if original_ratio is not None else 'fail'}")
+    if not backup_ready:
+        print("备份失败：未写入任何配置，请检查 root 会话与 /api/option/ 返回。")
+        return 1
     browser: Browser | None = None
+    wrote = False
 
     try:
         # ------------------------------------------------------------ 写入
         print("== 规则写入 ==")
+        wrote = True
         now = int(time.time())
         rules = base_rules(now)
         status, payload = put_rules(token, rules)
@@ -486,7 +525,7 @@ def main() -> int:
                 all_counts: dict[str, int] = {}
                 for badge in all_badges:
                     all_counts[badge["t"]] = all_counts.get(badge["t"], 0) + 1
-                expected_badge = f"-{round((1 - DEFAULT_RATE) * 100)}%"
+                expected_badge = f"优惠{round((1 - DEFAULT_RATE) * 100)}%"
                 check("全部视图显示通配折扣",
                       all_counts.get(expected_badge, 0) > 0,
                       json.dumps(all_counts, ensure_ascii=False))
@@ -497,16 +536,16 @@ def main() -> int:
                 vip_counts: dict[str, int] = {}
                 for badge in vip_badges:
                     vip_counts[badge["t"]] = vip_counts.get(badge["t"], 0) + 1
-                check("vip 组显示专属折扣 -65%",
-                      vip_counts.get(f"-{round((1 - VIP_MODEL_RATE) * 100)}%", 0) > 0,
+                check("vip 组显示专属折扣 优惠65%",
+                      vip_counts.get(f"优惠{round((1 - VIP_MODEL_RATE) * 100)}%", 0) > 0,
                       json.dumps(vip_counts, ensure_ascii=False))
-                check("vip 组显示通配折扣 -40%", vip_counts.get("-40%", 0) > 0,
+                check("vip 组显示通配折扣 优惠40%", vip_counts.get("优惠40%", 0) > 0,
                       json.dumps(vip_counts, ensure_ascii=False))
 
                 goto(browser, f"/pricing?group=default&search={MAIN_MODEL}", 4)
                 one_badges = [b["t"] for b in browser.badges()]
-                check("default 组模型专属折扣 -10%",
-                      f"-{round((1 - DEFAULT_MODEL_RATE) * 100)}%" in one_badges,
+                check("default 组模型专属折扣 优惠10%",
+                      f"优惠{round((1 - DEFAULT_MODEL_RATE) * 100)}%" in one_badges,
                       json.dumps(one_badges))
 
                 # 涨价：组倍率压到 0.4，0.6 的折扣率变成 +50%
@@ -524,28 +563,46 @@ def main() -> int:
     finally:
         # ------------------------------------------------------------ 还原
         print("\n== 还原 ==")
-        try:
-            # 与默认组合并再写：/api/option/ 的读回值可能不含未被使用的组，
-            # 直接原样写回会把 svip 这类默认组删掉。
-            restore_ratio = {"default": 1, "vip": 1, "svip": 1}
-            restore_ratio.update(original_ratio or {})
-            put_group_ratio(token, restore_ratio)
-            if original_rules:
-                put_rules(token, [
+        restored_ok = False
+        if not wrote:
+            print("未写入配置，无需还原")
+        else:
+            try:
+                # 原样写回管理员视角备份的完整 GroupRatio 与规则，随后回读做等值校验。
+                ratio_status, ratio_payload = put_group_ratio(token, original_ratio)
+                rules_payload_in = [
                     {"groups": r.get("groups", ""), "models": r.get("models", ""),
                      "rate": r.get("rate", 0), "until": r.get("until", 0)}
                     for r in original_rules
-                ])
-            else:
-                put_rules(token, [])
-            print("规则与组倍率已还原")
-        except Exception as exc:  # noqa: BLE001
-            print(f"还原失败：{exc}")
+                ]
+                rules_status, rules_payload = put_rules(token, rules_payload_in)
+                ratio_saved = ratio_status == 200 and ratio_payload.get("success") is True
+                rules_saved = rules_status == 200 and rules_payload.get("success") is True
+                current_ratio = read_group_ratio(token)
+                current_rules = read_rules(token)
+                ratio_same = (current_ratio is not None
+                              and _canonical(current_ratio) == _canonical(original_ratio))
+                rules_same = (current_rules is not None
+                              and _canonical(current_rules) == _canonical(original_rules))
+                restored_ok = ratio_saved and rules_saved and ratio_same and rules_same
+                check("规则与组倍率还原成功", restored_ok,
+                      f"ratio_saved={ratio_saved} rules_saved={rules_saved} "
+                      f"ratio_same={ratio_same} rules_same={rules_same} "
+                      f"stored_ratio={current_ratio} stored_rules={current_rules}")
+                if restored_ok:
+                    print("规则与组倍率已还原")
+            except Exception as exc:  # noqa: BLE001
+                check("规则与组倍率还原成功", False, f"还原异常：{exc}")
 
-        if browser is not None and browser.ok:
+        if browser is not None and browser.ok and restored_ok:
             goto(browser, "/pricing?group=vip", 4)
             restored = [b["t"] for b in browser.badges()]
-            check("还原后 vip 组折扣恢复 -40%", "-40%" in restored, json.dumps(restored))
+            # 原环境可能没有任何折扣规则：还原后应回到原规则对应的展示，
+            # 而不是固定期望测试期间写入的通配折扣。
+            if original_rules:
+                check("还原后 vip 组折扣恢复", bool(restored), json.dumps(restored))
+            else:
+                check("还原后不残留测试折扣", not restored, json.dumps(restored))
 
     # ---------------------------------------------------------------- 汇总
     failed = [r for r in results if not r[0]]

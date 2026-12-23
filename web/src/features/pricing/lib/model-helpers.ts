@@ -136,26 +136,59 @@ function bestPricedGroup(
   groups: string[]
 ): { baseRatio: number; effectiveRatio: number; discounted: boolean } | null {
   const groupRatio = model.group_ratio || {}
-  let best: {
+  const candidates: {
+    group: string
     baseRatio: number
     effectiveRatio: number
     discounted: boolean
-  } | null = null
+  }[] = []
 
   for (const group of groups) {
     const baseRatio = getConfiguredGroupRatio(groupRatio, group)
     if (!Number.isFinite(baseRatio) || baseRatio < 0) continue
     const rate = discountRateForModelGroup(model, group)
-    const effectiveRatio = rate ?? baseRatio
-    if (best && effectiveRatio >= best.effectiveRatio) continue
-    best = {
+    candidates.push({
+      group,
       baseRatio,
-      effectiveRatio,
+      effectiveRatio: rate ?? baseRatio,
       // 折扣率恰好等于组价时视作无折扣，避免 -0% 的空标签
       discounted: rate !== null && rate !== baseRatio,
+    })
+  }
+  if (candidates.length === 0) return null
+
+  // 并列最低价必须与 enable_groups 顺序无关：后端分组来自 Go map 遍历，
+  // 取「先遇到的那个」会让同一实际价格在「优惠40%」与「+50%」之间来回跳。
+  const minEffective = Math.min(
+    ...candidates.map((candidate) => candidate.effectiveRatio)
+  )
+  const tied = candidates
+    .filter(
+      (candidate) => Math.abs(candidate.effectiveRatio - minEffective) <= 1e-9
+    )
+    .sort((a, b) => a.group.localeCompare(b.group))
+  const first = tied[0]
+  // 并列最低价若来自方向或基准价不同的组（一边优惠、一边涨价），没有
+  // 单个分组能解释划线原价，宁可不标也不能给出会误导的幅度。
+  const ambiguous = tied.some(
+    (candidate) =>
+      Math.abs(candidate.baseRatio - first.baseRatio) > 1e-9 ||
+      candidate.discounted !== first.discounted ||
+      Math.sign(candidate.baseRatio - candidate.effectiveRatio) !==
+        Math.sign(first.baseRatio - first.effectiveRatio)
+  )
+  if (ambiguous) {
+    return {
+      baseRatio: first.baseRatio,
+      effectiveRatio: minEffective,
+      discounted: false,
     }
   }
-  return best
+  return {
+    baseRatio: first.baseRatio,
+    effectiveRatio: first.effectiveRatio,
+    discounted: first.discounted,
+  }
 }
 
 /**

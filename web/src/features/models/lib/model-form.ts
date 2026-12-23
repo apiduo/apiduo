@@ -36,6 +36,8 @@ export const modelFormSchema = z.object({
   output_modalities: z.array(z.string()).default([]),
   capabilities: z.array(z.string()).default([]),
   release_date: z.string().default(''),
+  sunset_date: z.string().default(''),
+  sort_order: z.number().int().min(0).max(999999).default(0),
   // model 走模型调用；tool 是固定 API（搜索/去水印）；file 是上传用途。
   kind: z.enum(['model', 'tool', 'file']).default('model'),
   // 开源 = 权重可下载自托管；空 = 没人标过，广场不显示徽章。
@@ -70,6 +72,8 @@ export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   // APIDUO:catalog-fields:BEGIN
   capabilities: [],
   release_date: '',
+  sunset_date: '',
+  sort_order: 0,
   kind: 'model',
   license: '',
   // APIDUO:catalog-fields:END
@@ -123,6 +127,8 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     // APIDUO:catalog-fields:BEGIN
     capabilities: parseTagsFromUtils(model.capabilities),
     release_date: model.release_date || '',
+    sunset_date: model.sunset_date || '',
+    sort_order: model.sort_order ?? 0,
     kind: model.kind === 'tool' || model.kind === 'file' ? model.kind : 'model',
     license:
       model.license === 'open' || model.license === 'closed'
@@ -161,11 +167,64 @@ export function transformFormDataToModelPayload(
     // APIDUO:catalog-fields:BEGIN
     capabilities: formatTagsArray(formData.capabilities),
     release_date: formData.release_date,
+    sunset_date: formData.sunset_date,
+    sort_order: formData.sort_order,
     kind: formData.kind,
     license: formData.license,
     // APIDUO:catalog-fields:END
   }
 }
+
+// APIDUO:model-meta-patch:BEGIN
+/** Fields the admin PATCH endpoint accepts; model_name renames stay on PUT. */
+const MODEL_PATCH_KEYS = [
+  'description',
+  'icon',
+  'tags',
+  'vendor_id',
+  'endpoints',
+  'status',
+  'sync_official',
+  'name_rule',
+  'context_length',
+  'max_output_tokens',
+  'input_modalities',
+  'output_modalities',
+  'capabilities',
+  'release_date',
+  'sunset_date',
+  'sort_order',
+  'alias_of',
+  'kind',
+  'license',
+] as const
+
+/**
+ * Build a PATCH payload containing only fields whose transformed value differs
+ * from the loaded row. Keeps concurrent edits to other fields intact.
+ */
+export function buildModelPatch(
+  values: ModelFormValues,
+  saved: Model | null | undefined
+): Partial<Model> {
+  const next = transformFormDataToModelPayload(values)
+  if (!saved) return next
+  const baseline = transformFormDataToModelPayload(
+    transformModelToFormDefaults(saved)
+  )
+  const nextRecord = next as Record<string, unknown>
+  const baselineRecord = baseline as Record<string, unknown>
+  const patch: Record<string, unknown> = {}
+  for (const key of MODEL_PATCH_KEYS) {
+    if (
+      JSON.stringify(nextRecord[key]) !== JSON.stringify(baselineRecord[key])
+    ) {
+      patch[key] = nextRecord[key]
+    }
+  }
+  return patch as Partial<Model>
+}
+// APIDUO:model-meta-patch:END
 
 // ============================================================================
 // Parsing and Formatting Helpers

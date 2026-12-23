@@ -46,6 +46,14 @@ it('removes cleared filters and reset pages from shared URLs while retaining oth
     const filters = useFilters([])
     return (
       <>
+        <button
+          type='button'
+          onClick={() =>
+            filters.setSortBy(filters.sortBy === 'default' ? 'name' : 'default')
+          }
+        >
+          {filters.sortBy}
+        </button>
         <button type='button' onClick={filters.clearSearch}>
           Clear search
         </button>
@@ -80,6 +88,10 @@ it('removes cleared filters and reset pages from shared URLs while retaining oth
       expect(window.location.search).toBe('?view=table&source=test')
     })
     await user.click(screen.getByRole('button', { name: 'Card view' }))
+    expect(window.location.search).toBe('?source=test')
+    await user.click(screen.getByRole('button', { name: 'default' }))
+    expect(new URLSearchParams(window.location.search).get('sort')).toBe('name')
+    await user.click(screen.getByRole('button', { name: 'name' }))
     expect(window.location.search).toBe('?source=test')
   } finally {
     view.unmount()
@@ -156,11 +168,29 @@ it('ignores non-positive pages and unknown token units from the address bar', ()
   expect(state.scene).toBeUndefined()
 })
 
+it('drops unknown sort values from the address bar while keeping valid ones', () => {
+  expect(
+    readPricingFilterQuery(new URLSearchParams('sort=unknown')).sort
+  ).toBeUndefined()
+  expect(
+    readPricingFilterQuery(new URLSearchParams('sort=true')).sort
+  ).toBeUndefined()
+  expect(
+    readPricingFilterQuery(new URLSearchParams('sort=default')).sort
+  ).toBeUndefined()
+  expect(
+    readPricingFilterQuery(new URLSearchParams('sort=name&pageSize=10')).sort
+  ).toBe('name')
+})
+
 it('reads JSON-shaped values from the address bar as the text the user typed', () => {
   // 路由默认 parseSearch 会 JSON.parse 每个值，回写时又给「像 JSON 的字符串」
   // 加引号；两种写法都必须落到同一段文本，否则 ?search=1 会显示 "1" 且搜不到。
   expect(readPricingFilterQuery(new URLSearchParams('search=1')).search).toBe(
     '1'
+  )
+  expect(readPricingFilterQuery(new URLSearchParams('search=4.0')).search).toBe(
+    '4.0'
   )
   expect(
     readPricingFilterQuery(new URLSearchParams('search=%221%22')).search

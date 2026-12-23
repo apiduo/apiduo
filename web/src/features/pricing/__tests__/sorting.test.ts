@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 
 import { SORT_OPTIONS } from '../constants'
 // APIDUO:plaza:BEGIN
-import { getSortPrice, sortModels } from '../lib/filters'
+import { filterAndSortModels, getSortPrice, sortModels } from '../lib/filters'
 import { calculateTokenPrice } from '../lib/price'
 // APIDUO:plaza:END
 import type { PricingModel } from '../types'
@@ -50,6 +50,55 @@ const models = [
     billing_usage_examples: [{ label: '5s', facts: { seconds: 5 } }],
   }),
 ]
+
+test('default order prioritizes positive ranks, then listing time and name', () => {
+  const rows = [
+    pricingModel('alpha', { release_date: '2030-01-01' }),
+    pricingModel('beta', { sort_order: 0, listed_at: 100 }),
+    pricingModel('zulu', { sort_order: 1, listed_at: 1 }),
+    pricingModel('delta', { sort_order: 2, listed_at: 10 }),
+    pricingModel('gamma', { sort_order: 2, listed_at: 20 }),
+    pricingModel('echo', { sort_order: 2, listed_at: 20 }),
+    pricingModel('theta', { listed_at: 200 }),
+  ]
+  expect(
+    sortModels(rows, SORT_OPTIONS.DEFAULT).map((m) => m.model_name)
+  ).toEqual(['zulu', 'echo', 'gamma', 'delta', 'theta', 'beta', 'alpha'])
+  expect(sortModels(rows, SORT_OPTIONS.NAME)[0].model_name).toBe('alpha')
+})
+
+test('unknown sort values fall back to the default ordering', () => {
+  const rows = [
+    pricingModel('alpha', { listed_at: 100 }),
+    pricingModel('zulu', { sort_order: 1, listed_at: 1 }),
+    pricingModel('beta', { listed_at: 300 }),
+  ]
+  const expected = sortModels(rows, SORT_OPTIONS.DEFAULT).map(
+    (m) => m.model_name
+  )
+  expect(sortModels(rows, 'unknown').map((m) => m.model_name)).toEqual(expected)
+  expect(expected).toEqual(['zulu', 'beta', 'alpha'])
+})
+
+test.each([SORT_OPTIONS.DEFAULT, SORT_OPTIONS.NAME])(
+  'exact model name takes priority under %s sorting',
+  (sortBy) => {
+    const rows = [
+      pricingModel('a-demo', { sort_order: 1 }),
+      pricingModel('demo', {}),
+    ]
+    const filtered = filterAndSortModels(rows, {
+      search: 'DEMO',
+      vendor: 'all',
+      group: 'all',
+      quotaType: 'all',
+      endpointType: 'all',
+      tag: 'all',
+      sortBy,
+    })
+    expect(filtered.map((m) => m.model_name)).toEqual(['demo', 'a-demo'])
+  }
+)
 
 describe('price sorting', () => {
   test.each([
