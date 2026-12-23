@@ -5,8 +5,9 @@
     python3 model_meta_infer.py --dsn-api http://127.0.0.1:3000 > seed.sql
     python3 model_meta_infer.py --names-file names.txt --format json
 
-推断只负责给出一个可审的初稿：名字里能读出来的东西（出图/视频/工具/全模态）
-直接填，读不出来的留空。运营在后台改过的字段不会被覆盖（ON DUPLICATE KEY 只补空）。
+推断只负责给出一个可审的初稿：名字里能读出来的东西（出图/视频/工具/全模态）直接填，
+读不出来的留空（context_length / max_output_tokens 为 0），运营在后台改过的字段不会被覆盖
+（先 UPDATE 只补空，再 INSERT 不存在的）。
 """
 import argparse
 import json
@@ -16,92 +17,232 @@ import urllib.request
 
 TEXT_CAPS = ["streaming", "function_calling", "system_prompt", "json_mode"]
 
-# 名字 → (输入模态, 输出模态, 能力, 上下文, 最大输出)
+# 名字 → 类型；按顺序匹配第一个。每项是 (pattern, 字段)。
+# 媒体/音频/工具按名字分得清，先于对话系列匹配；上下文长度只对能确认的系列给出，
+# 给不出就是 0（广场不显示 Context，也不编数字）。
 RULES = [
-    # 工具类：不是对话模型，没有上下文概念
-    (r"deepseek-(search|fetch)", ["text"], ["text"], ["web_search"], 0, 0),
-    # 图像处理（TextIn）
-    (r"^textin-", ["image"], ["image"], [], 0, 0),
-    # 视频
-    (r"seedance|hailuo-video|hailuo-3|\bt2v\b|i2v|wan\d|ltx|horse|minimax-?h3|kling",
-     ["text", "image"], ["video"], [], 0, 0),
+    # 语音合成（TTS）
+    (r"tts|speech-|cosyvoice|seed[-_]audio", {
+        "input_modalities": ["text"], "output_modalities": ["audio"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["语音合成"],
+    }),
+    # 语音识别（ASR）
+    (r"whisper|transcribe|^asr", {
+        "input_modalities": ["audio"], "output_modalities": ["text"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["语音识别"],
+    }),
+    # 实时语音 / 音频对话
+    (r"realtime|^gpt-audio|audio-preview", {
+        "input_modalities": ["text", "audio"], "output_modalities": ["text", "audio"],
+        "capabilities": ["streaming", "function_calling"],
+        "context_length": 128000, "max_output_tokens": 16384,
+        "tags": ["语音"],
+    }),
+    # 3D 生成（混元 3D）
+    (r"hy-3d", {
+        "input_modalities": ["text", "image"], "output_modalities": ["file"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["3D"],
+    }),
+    # 音乐生成
+    (r"suno_music", {
+        "input_modalities": ["text"], "output_modalities": ["audio"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["音乐"],
+    }),
+    (r"suno_lyrics", {
+        "input_modalities": ["text"], "output_modalities": ["text"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["音乐"],
+    }),
+    # 图像编辑 / 抠图：输入图 → 输出图
+    (r"cutout|flux-precise-edit", {
+        "input_modalities": ["text", "image"], "output_modalities": ["image"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["图像编辑"],
+    }),
     # 图像生成
-    (r"seedream|image|flux|nano.?banana|\bmj[-_]|midjourney|dall|gpt-image",
-     ["text", "image"], ["image"], [], 0, 0),
-    # 全模态
-    (r"omni", ["text", "image", "audio", "video"], ["text", "audio"], TEXT_CAPS + ["vision"], 131072, 16384),
+    (r"seedream|flux|nano.?banana|midjourney|\bmj[-_]|^mj-v|dall|gpt-image|image|grok-imagine|hy-image|normal_hd|pro_hd", {
+        "input_modalities": ["text", "image"], "output_modalities": ["image"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["图像"],
+    }),
+    # 带视频输入理解的对话模型（混元 vision-video），要在视频生成规则之前
+    (r"vision-video", {
+        "input_modalities": ["text", "image", "video"], "output_modalities": ["text"],
+        "capabilities": ["streaming", "function_calling", "vision"],
+        "context_length": 256000, "max_output_tokens": 32768,
+        "tags": ["视频理解"],
+    }),
+    # 视频生成
+    (r"seedance|happyhorse|happywan|kling|sora|minimax-h3|wan\d|hy-video|yt-video|video|t2v|i2v|r2v|horse|ltx", {
+        "input_modalities": ["text", "image"], "output_modalities": ["video"],
+        "capabilities": [], "context_length": 0, "max_output_tokens": 0,
+        "tags": ["视频"],
+    }),
     # 向量
-    (r"embed", ["text"], ["text"], ["embeddings"], 8192, 0),
+    (r"embed", {
+        "input_modalities": ["text"], "output_modalities": ["text"],
+        "capabilities": ["embeddings"], "context_length": 8192, "max_output_tokens": 0,
+        "tags": ["向量"],
+    }),
+    # 全模态
+    (r"omni", {
+        "input_modalities": ["text", "image", "audio", "video"],
+        "output_modalities": ["text", "audio"],
+        "capabilities": TEXT_CAPS + ["vision"],
+        "context_length": 131072, "max_output_tokens": 16384,
+        "tags": ["全模态"],
+    }),
 ]
 
-# 已知系列的上下文与能力补充；按顺序匹配第一个
+# 对话系列：pattern → (上下文, 最大输出, 能力, 输入模态)
 FAMILY = [
-    (r"claude", 200000, 64000, TEXT_CAPS + ["reasoning", "vision", "caching"]),
-    (r"gpt-5|gpt-6|^o\d", 400000, 128000, TEXT_CAPS + ["reasoning", "vision", "structured_output"]),
-    (r"gpt-4o", 128000, 16384, TEXT_CAPS + ["vision"]),
-    (r"deepseek", 256000, 65536, TEXT_CAPS + ["reasoning"]),
-    (r"qwen3\.[5-9]|qwen4", 524288, 65536, TEXT_CAPS + ["reasoning", "vision"]),
-    (r"gemini", 1000000, 65536, TEXT_CAPS + ["reasoning", "vision"]),
-    (r"glm|kimi|moonshot|ernie|doubao", 256000, 32768, TEXT_CAPS + ["reasoning"]),
+    (r"^claude", 200000, 64000, TEXT_CAPS + ["reasoning", "vision", "caching"], ["text", "image"]),
+    (r"^gpt-6", 1000000, 200000, TEXT_CAPS + ["reasoning", "vision", "structured_output"], ["text", "image"]),
+    (r"^gpt-5", 400000, 128000, TEXT_CAPS + ["reasoning", "vision", "structured_output"], ["text", "image"]),
+    (r"^gpt-4\.1", 1047576, 32768, TEXT_CAPS + ["vision"], ["text", "image"]),
+    (r"^gpt-4\.5", 128000, 16384, TEXT_CAPS + ["vision"], ["text", "image"]),
+    (r"^gpt-4-32k", 32768, 4096, TEXT_CAPS, ["text"]),
+    (r"^gpt-4-turbo|^gpt-4-0125|^gpt-4-1106|^gpt-4-vision", 128000, 4096, TEXT_CAPS + ["vision"], ["text", "image"]),
+    (r"^gpt-4o|^gpt-chat-latest", 128000, 16384, TEXT_CAPS + ["vision"], ["text", "image"]),
+    (r"^gpt-4($|-)", 8192, 4096, TEXT_CAPS, ["text"]),
+    (r"^gpt-3\.5", 16385, 4096, TEXT_CAPS, ["text"]),
+    (r"^o\d", 200000, 100000, ["streaming", "function_calling", "system_prompt", "reasoning", "vision"], ["text", "image"]),
+    (r"^codex-mini", 200000, 100000, TEXT_CAPS + ["reasoning"], ["text"]),
+    (r"^deepseek", 256000, 65536, TEXT_CAPS + ["reasoning"], ["text"]),
+    (r"^gemini|/gemini", 1000000, 65536, TEXT_CAPS + ["reasoning", "vision"], ["text", "image"]),
+    (r"^qwen3\.[5-9]|^qwen4", 524288, 65536, TEXT_CAPS + ["reasoning", "vision"], ["text", "image"]),
+    (r"^doubao", 256000, 32768, TEXT_CAPS + ["reasoning", "vision"], ["text", "image"]),
+    (r"^glm|^kimi|^moonshot|^ernie|^hunyuan|^hy[34]", 256000, 32768, TEXT_CAPS + ["reasoning"], ["text"]),
+    (r"^grok", 256000, 32768, TEXT_CAPS + ["reasoning", "vision"], ["text", "image"]),
+    (r"^minimax-m", 204800, 65536, TEXT_CAPS + ["reasoning"], ["text"]),
+    (r"gpt-oss", 131072, 32768, TEXT_CAPS + ["reasoning"], ["text"]),
 ]
 
 
 def infer(name: str) -> dict:
     lower = name.lower()
-    for pattern, inputs, outputs, caps, ctx, max_out in RULES:
+
+    # 检索工具：联网搜索 / 网页抓取
+    if re.search(r"deepseek-(search|fetch)|yuanbao-(search|fetch)", lower):
+        fetch = "fetch" in lower
+        return {
+            "input_modalities": ["text", "file"] if fetch else ["text"],
+            "output_modalities": ["text"],
+            "capabilities": ["web_search"],
+            "context_length": 0,
+            "max_output_tokens": 0,
+            "tags": ["网页抓取"] if fetch else ["联网搜索"],
+            "kind": "tool",
+        }
+
+    # 视觉理解分支：混元 vision / youtu-vita / computer-use（vision-video 留给 RULES）
+    if re.search(r"hunyuan.*vision|hy-vision|youtu-vita", lower) and "vision-video" not in lower:
+        return {
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "capabilities": TEXT_CAPS + ["reasoning", "vision"],
+            "context_length": 256000 if "hunyuan" in lower or "hy-" in lower else 0,
+            "max_output_tokens": 32768 if "hunyuan" in lower or "hy-" in lower else 0,
+            "tags": ["视觉"],
+            "kind": "model",
+        }
+    if re.search(r"computer-use", lower):
+        return {
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "capabilities": ["streaming", "function_calling"],
+            "context_length": 0,
+            "max_output_tokens": 0,
+            "tags": ["Agent"],
+            "kind": "model",
+        }
+    if re.search(r"^hy-mt", lower):
+        return {
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "capabilities": TEXT_CAPS,
+            "context_length": 0,
+            "max_output_tokens": 0,
+            "tags": ["翻译"],
+            "kind": "model",
+        }
+
+    for pattern, cfg in RULES:
+        if re.search(pattern, lower):
+            return {**cfg, "kind": "model"}
+
+    for pattern, ctx, max_out, caps, inputs in FAMILY:
         if re.search(pattern, lower):
             return {
                 "input_modalities": inputs,
-                "output_modalities": outputs,
-                "capabilities": caps,
-                "context_length": ctx,
-                "max_output_tokens": max_out,
-                "tags": _tags(lower, outputs),
-            }
-    for pattern, ctx, max_out, caps in FAMILY:
-        if re.search(pattern, lower):
-            return {
-                "input_modalities": ["text", "image"] if "vision" in caps else ["text"],
                 "output_modalities": ["text"],
                 "capabilities": caps,
                 "context_length": ctx,
                 "max_output_tokens": max_out,
-                "tags": _tags(lower, ["text"]),
+                "tags": _tags(lower, ["text"], caps),
+                "kind": "model",
             }
+
+    # 认不出系列的对话模型：模态与协议能力是确定的，上下文与标签留空。
     return {
         "input_modalities": ["text"],
         "output_modalities": ["text"],
         "capabilities": TEXT_CAPS,
-        "context_length": 128000,
-        "max_output_tokens": 16384,
-        "tags": _tags(lower, ["text"]),
+        "context_length": 0,
+        "max_output_tokens": 0,
+        "tags": [],
+        "kind": "model",
     }
 
 
-def _tags(lower: str, outputs: list) -> list:
+def _tags(lower: str, outputs: list, caps: list) -> list:
     tags = []
     if "video" in outputs:
         tags.append("视频")
     elif "image" in outputs:
         tags.append("图像")
-    if re.search(r"qwen|glm|kimi|doubao|ernie|deepseek", lower):
+    if re.search(r"qwen|glm|kimi|doubao|ernie|deepseek|hunyuan|hy[34]|minimax|mimo", lower):
         tags.append("国产")
-    if "reasoning" in lower or re.search(r"r1|thinking", lower):
+    if "reasoning" in caps:
         tags.append("推理")
     return tags[:2]
 
 
 def describe(name: str, kind: dict) -> str:
     outputs = kind["output_modalities"]
-    if "video" in outputs:
-        return f"{name} 视频生成模型，按实际时长与分辨率计费。"
-    if "image" in outputs:
+    caps = kind["capabilities"]
+    tags = kind.get("tags") or []
+    if kind.get("kind") == "tool":
+        if "fetch" in name.lower():
+            return f"{name} 网页抓取工具，给定 URL 返回正文与元数据，按调用次数计费。"
+        return f"{name} 联网搜索工具，输入查询返回带来源的实时结果，按调用次数计费。"
+    if "3D" in tags:
+        return f"{name} 3D 生成模型，输入文本或图片输出 3D 模型文件。"
+    if outputs == ["audio"]:
+        if "音乐" in tags:
+            return f"{name} 音乐生成模型，按生成片段计费。"
+        return f"{name} 语音合成模型，输入文本输出音频，按合成时长计费。"
+    if outputs == ["video"]:
+        return f"{name} 视频生成模型，支持文生视频与图生视频，按实际时长与分辨率计费。"
+    if outputs == ["image"]:
+        if "图像编辑" in tags:
+            return f"{name} 图像编辑模型，按张计费，支持参考图与局部处理。"
         return f"{name} 图像生成模型，按张计费，支持文生图与参考图。"
-    if "embeddings" in kind["capabilities"]:
+    if "embeddings" in caps:
         return f"{name} 向量模型，用于检索与语义匹配。"
-    if "web_search" in kind["capabilities"]:
+    if kind["input_modalities"] == ["audio"]:
+        return f"{name} 语音识别模型，输入音频输出文本。"
+    if "audio" in kind["input_modalities"]:
+        return f"{name} 实时语音对话模型，支持文本与音频输入并输出文本与音频。"
+    if "web_search" in caps:
         return f"{name} 检索工具，按调用次数计费，返回带来源的结果。"
-    return f"{name} 文本模型，支持流式与函数调用，适合对话与抽取。"
+    if "vision" in caps:
+        return f"{name} 多模态对话模型，支持图文输入与流式输出。"
+    return f"{name} 文本对话模型，支持流式与函数调用，适合对话与抽取。"
 
 
 def esc(value):
@@ -133,6 +274,7 @@ def emit_sql(names: list) -> str:
                 esc(",".join(kind["capabilities"])),
                 str(kind["context_length"]),
                 str(kind["max_output_tokens"]),
+                esc(kind["kind"]),
             ]) + ")"
         )
 
@@ -147,13 +289,14 @@ def emit_sql(names: list) -> str:
         "  model_name VARCHAR(128) PRIMARY KEY,",
         "  description TEXT, tags VARCHAR(255), input_modalities VARCHAR(64),",
         "  output_modalities VARCHAR(64), capabilities VARCHAR(255),",
-        "  context_length INT, max_output_tokens INT",
+        "  context_length INT, max_output_tokens INT, kind VARCHAR(16)",
         ") DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
         "",
         "INSERT INTO seed_model_meta VALUES",
         ",\n".join(rows) + ";",
         "",
-        "UPDATE models m JOIN seed_model_meta s ON m.model_name = s.model_name",
+        "-- 临时表与业务表的默认排序规则因库而异（general_ci / unicode_ci），用 BINARY 比较避开 1267。",
+        "UPDATE models m JOIN seed_model_meta s ON BINARY m.model_name = BINARY s.model_name",
         "SET m.description = IF(m.description IS NULL OR m.description = '', s.description, m.description),",
         "    m.tags = IF(m.tags IS NULL OR m.tags = '', s.tags, m.tags),",
         "    m.input_modalities = IF(m.input_modalities IS NULL OR m.input_modalities = '', s.input_modalities, m.input_modalities),",
@@ -161,18 +304,19 @@ def emit_sql(names: list) -> str:
         "    m.capabilities = IF(m.capabilities IS NULL OR m.capabilities = '', s.capabilities, m.capabilities),",
         "    m.context_length = IF(m.context_length IS NULL OR m.context_length = 0, s.context_length, m.context_length),",
         "    m.max_output_tokens = IF(m.max_output_tokens IS NULL OR m.max_output_tokens = 0, s.max_output_tokens, m.max_output_tokens),",
+        "    m.kind = IF(m.kind IS NULL OR m.kind = '', s.kind, m.kind),",
         "    m.updated_time = UNIX_TIMESTAMP()",
         "WHERE m.deleted_at IS NULL;",
         "",
         "INSERT INTO models (model_name, description, tags, input_modalities,",
         "  output_modalities, capabilities, context_length, max_output_tokens,",
-        "  status, sync_official, created_time, updated_time)",
+        "  kind, status, sync_official, created_time, updated_time)",
         "SELECT s.model_name, s.description, s.tags, s.input_modalities,",
         "  s.output_modalities, s.capabilities, s.context_length, s.max_output_tokens,",
-        "  1, 1, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()",
+        "  s.kind, 1, 1, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()",
         "FROM seed_model_meta s",
         "WHERE NOT EXISTS (",
-        "  SELECT 1 FROM models m WHERE m.model_name = s.model_name AND m.deleted_at IS NULL",
+        "  SELECT 1 FROM models m WHERE BINARY m.model_name = BINARY s.model_name AND m.deleted_at IS NULL",
         ");",
         "",
         "DROP TEMPORARY TABLE seed_model_meta;",
