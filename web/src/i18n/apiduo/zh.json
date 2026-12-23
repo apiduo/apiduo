@@ -1621,6 +1621,11 @@
     "A worksheet can contain at most 1,048,575 detail rows.": "每张工作表最多可容纳 1,048,575 行明细。",
     "Billing details changed during export. Try again.": "导出期间账单明细发生变化，请重试。",
     "More than 200 users match. Narrow your search.": "匹配的用户超过 200 人，请缩小搜索范围。",
-    "This statement has too many rows for a draft export.": "账单行数超过草稿导出上限。"
+    "This statement has too many rows for a draft export.": "账单行数超过草稿导出上限。",
+    "API DUO": "API DUO",
+    "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
+    "API DUO Project Repository:": "API DUO 项目仓库：",
+    "e.g. API DUO Console": "例如，API DUO 控制台",
+    "Welcome to our API DUO...": "欢迎使用我们的 API DUO..."
   }
 }

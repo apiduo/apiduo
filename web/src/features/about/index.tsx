@@ -47,17 +47,19 @@ function EmptyAboutState() {
           </p>
         </div>
         <div className='space-y-4 text-sm'>
+          {/* APIDUO:brand-copy:BEGIN */}
           <p>
-            {t('New API Project Repository:')}{' '}
+            {t('API DUO Project Repository:')}{' '}
             <a
-              href='https://github.com/QuantumNous/new-api'
+              href='https://github.com/apiduo/apiduo'
               target='_blank'
               rel='noopener noreferrer'
               className='text-primary hover:underline'
             >
-              {t('https://github.com/QuantumNous/new-api')}
+              https://github.com/apiduo/apiduo
             </a>
           </p>
+          {/* APIDUO:brand-copy:END */}
           <p className='text-muted-foreground'>
             <a
               href='https://github.com/QuantumNous/new-api'

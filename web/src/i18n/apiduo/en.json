@@ -1562,6 +1562,11 @@
     "A worksheet can contain at most 1,048,575 detail rows.": "A worksheet can contain at most 1,048,575 detail rows.",
     "Billing details changed during export. Try again.": "Billing details changed during export. Try again.",
     "More than 200 users match. Narrow your search.": "More than 200 users match. Narrow your search.",
-    "This statement has too many rows for a draft export.": "This statement has too many rows for a draft export."
+    "This statement has too many rows for a draft export.": "This statement has too many rows for a draft export.",
+    "API DUO": "API DUO",
+    "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
+    "API DUO Project Repository:": "API DUO Project Repository:",
+    "e.g. API DUO Console": "e.g. API DUO Console",
+    "Welcome to our API DUO...": "Welcome to our API DUO..."
   }
 }

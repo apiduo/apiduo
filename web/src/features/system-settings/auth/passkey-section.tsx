@@ -351,14 +351,16 @@ export function PasskeySection(props: PasskeySectionProps) {
               <FormItem data-settings-form-span='full' className='max-w-xl'>
                 <FormLabel>{t('Passkey display name')}</FormLabel>
                 <FormControl>
+                  {/* APIDUO:brand-copy:BEGIN */}
                   <Input
-                    placeholder={t('e.g. New API Console')}
+                    placeholder={t('e.g. API DUO Console')}
                     value={field.value ?? ''}
                     onChange={(event) => field.onChange(event.target.value)}
                     name={field.name}
                     onBlur={field.onBlur}
                     ref={field.ref}
                   />
+                  {/* APIDUO:brand-copy:END */}
                 </FormControl>
                 <FormDescription>
                   {t(

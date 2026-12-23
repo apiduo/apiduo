@@ -295,12 +295,14 @@ export function EmailSettingsSection({
                   <FormItem>
                     <FormLabel>{t('Sender name')}</FormLabel>
                     <FormControl>
+                      {/* APIDUO:brand-copy:BEGIN */}
                       <Input
                         {...field}
                         autoComplete='off'
                         disabled={isSaving}
-                        placeholder='New API'
+                        placeholder='API DUO'
                       />
+                      {/* APIDUO:brand-copy:END */}
                     </FormControl>
                     <FormDescription>
                       {t(
@@ -526,12 +528,14 @@ export function EmailSettingsSection({
                   <FormItem>
                     <FormLabel>{t('From Address')}</FormLabel>
                     <FormControl>
+                      {/* APIDUO:brand-copy:BEGIN */}
                       <Input
                         autoComplete='off'
-                        placeholder={t('New API &lt;noreply@example.com&gt;')}
+                        placeholder={t('API DUO &lt;noreply@example.com&gt;')}
                         {...field}
                         onChange={(event) => field.onChange(event.target.value)}
                       />
+                      {/* APIDUO:brand-copy:END */}
                     </FormControl>
                     <FormDescription>
                       {t('Display name and email used in outgoing messages')}

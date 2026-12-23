@@ -1570,6 +1570,11 @@
     "A worksheet can contain at most 1,048,575 detail rows.": "Mỗi trang tính chứa tối đa 1.048.575 dòng chi tiết.",
     "Billing details changed during export. Try again.": "Chi tiết hóa đơn đã thay đổi trong khi xuất. Vui lòng thử lại.",
     "More than 200 users match. Narrow your search.": "Tìm thấy hơn 200 người dùng. Hãy thu hẹp phạm vi tìm kiếm.",
-    "This statement has too many rows for a draft export.": "Hóa đơn này có quá nhiều dòng để xuất dưới dạng bản nháp."
+    "This statement has too many rows for a draft export.": "Hóa đơn này có quá nhiều dòng để xuất dưới dạng bản nháp.",
+    "API DUO": "API DUO",
+    "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
+    "API DUO Project Repository:": "Kho lưu trữ Dự án API DUO:",
+    "e.g. API DUO Console": "Ví dụ: Bảng điều khiển API DUO",
+    "Welcome to our API DUO...": "Chào mừng bạn đến với API DUO của chúng tôi..."
   }
 }

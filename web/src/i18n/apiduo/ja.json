@@ -1572,6 +1572,11 @@
     "A worksheet can contain at most 1,048,575 detail rows.": "ワークシート 1 枚あたりの明細は最大 1,048,575 行です。",
     "Billing details changed during export. Try again.": "エクスポート中に請求明細が変更されました。もう一度お試しください。",
     "More than 200 users match. Narrow your search.": "200 人を超えるユーザーが一致しました。検索条件を絞り込んでください。",
-    "This statement has too many rows for a draft export.": "請求書の行数が下書きのエクスポート上限を超えています。"
+    "This statement has too many rows for a draft export.": "請求書の行数が下書きのエクスポート上限を超えています。",
+    "API DUO": "API DUO",
+    "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
+    "API DUO Project Repository:": "API DUOプロジェクトリポジトリ:",
+    "e.g. API DUO Console": "例: API DUO コンソール",
+    "Welcome to our API DUO...": "API DUO へようこそ..."
   }
 }

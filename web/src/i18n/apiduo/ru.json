@@ -1570,6 +1570,11 @@
     "A worksheet can contain at most 1,048,575 detail rows.": "На одном листе может быть не более 1 048 575 строк детализации.",
     "Billing details changed during export. Try again.": "Во время экспорта данные счёта изменились. Повторите попытку.",
     "More than 200 users match. Narrow your search.": "Найдено более 200 пользователей. Уточните критерии поиска.",
-    "This statement has too many rows for a draft export.": "В этом счёте слишком много строк для экспорта черновика."
+    "This statement has too many rows for a draft export.": "В этом счёте слишком много строк для экспорта черновика.",
+    "API DUO": "API DUO",
+    "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
+    "API DUO Project Repository:": "Репозиторий проекта API DUO:",
+    "e.g. API DUO Console": "напр. консоль API DUO",
+    "Welcome to our API DUO...": "Добро пожаловать в наш API DUO..."
   }
 }

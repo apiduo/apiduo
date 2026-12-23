@@ -131,14 +131,16 @@ function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
   const content = (
     <span className='text-muted-foreground/45'>
       &copy; {props.currentYear}{' '}
+      {/* APIDUO:brand-copy:BEGIN */}
       <a
-        href='https://github.com/QuantumNous/new-api'
+        href='https://github.com/apiduo/apiduo'
         target='_blank'
         rel='noopener noreferrer'
         className='text-foreground/70 hover:text-foreground font-medium transition-colors'
       >
-        {t('New API')}
+        {t('API DUO')}
       </a>
+      {/* APIDUO:brand-copy:END */}
       . {t(NEW_API_FOOTER_ATTRIBUTION_KEY)}
     </span>
   )

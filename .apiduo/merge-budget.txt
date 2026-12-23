@@ -1406,3 +1406,16 @@ files	447
 blocks	2203
 added	24284
 deleted	8460
+# 2026-12-23 品牌文案 New API → API DUO（仅本站品牌文案；渠道类型 #60 与「New API 网关/协议」说明不动）：
+# 页脚署名（footer.tsx 文案改 API DUO、链接改本仓库 github.com/apiduo/apiduo）、关于页空态仓库行
+# （about/index.tsx，标题/链接/URL 改本仓库）、系统设置占位符（system-info-section.tsx ×2：SystemName
+# 与 HomePageContent、email-settings-section.tsx ×2：发件人名称与 From Address、passkey-section.tsx ×1）、
+# 分享链接 name（chat-links.ts，既有 legacy 标记块内）。新文案键只写 web/src/i18n/apiduo/*.json（自有文件）。
+# footer 与 chat-links 已入面（各 +1 block；added +4 / +1）；about、system-info、email-settings、passkey
+# 4 个上游文件首次入面（+6 blocks；added +5/+6/+6/+3），各带入早期移除 AGPL 版权头的上游删除行。
+# 自身上游合并面 = +4 files / +7 blocks / +25 added / +65 deleted（HEAD 干净树实测：447/2203/24267/8460
+# → 451/2210/24292/8525；上一条 24284 曾把当时并发未入账的 17 added 计入）。
+files	451
+blocks	2210
+added	24292
+deleted	8525

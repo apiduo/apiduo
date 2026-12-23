@@ -1569,6 +1569,11 @@
     "A worksheet can contain at most 1,048,575 detail rows.": "Une feuille de calcul peut contenir au maximum 1 048 575 lignes de détail.",
     "Billing details changed during export. Try again.": "Les détails de la facture ont changé pendant l’exportation. Réessayez.",
     "More than 200 users match. Narrow your search.": "Plus de 200 utilisateurs correspondent à votre recherche. Précisez vos critères.",
-    "This statement has too many rows for a draft export.": "Cette facture comporte trop de lignes pour être exportée en tant que brouillon."
+    "This statement has too many rows for a draft export.": "Cette facture comporte trop de lignes pour être exportée en tant que brouillon.",
+    "API DUO": "API DUO",
+    "API DUO &lt;noreply@example.com&gt;": "API DUO &lt;noreply@example.com&gt;",
+    "API DUO Project Repository:": "Dépôt du projet API DUO :",
+    "e.g. API DUO Console": "par ex. console API DUO",
+    "Welcome to our API DUO...": "Bienvenue sur notre API DUO..."
   }
 }

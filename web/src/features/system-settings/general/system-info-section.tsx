@@ -145,7 +145,9 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                   <FormItem>
                     <FormLabel>{t('System Name')}</FormLabel>
                     <FormControl>
-                      <Input placeholder={t('New API')} {...field} />
+                      {/* APIDUO:brand-copy:BEGIN */}
+                      <Input placeholder={t('API DUO')} {...field} />
+                      {/* APIDUO:brand-copy:END */}
                     </FormControl>
                     <FormDescription>
                       {t('The name displayed across the application')}
@@ -292,11 +294,13 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     <FormItem>
                       <FormLabel>{t('Home Page Content')}</FormLabel>
                       <FormControl>
+                        {/* APIDUO:brand-copy:BEGIN */}
                         <Textarea
-                          placeholder={t('Welcome to our New API...')}
+                          placeholder={t('Welcome to our API DUO...')}
                           rows={6}
                           {...field}
                         />
+                        {/* APIDUO:brand-copy:END */}
                       </FormControl>
                       <FormDescription>
                         {t(
