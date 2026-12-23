@@ -84,6 +84,9 @@
   `47.92.249.40`（ReactorNetty）的长连接会让旧 worker 存活数分钟仍转发旧上游；此时强停备槽会在 SIGKILL 瞬间产生一批 502
   （0.0.384 升级时 02:09:18 一秒 111 条）。要么等旧 worker 退出，要么先 kill 旧 worker 让客户端重连新 worker。
 - 镜像加速源：`ghcr.nju.edu.cn/apiduo/apiduo:<tag>` 2026-12-23 实测可用且秒拉（digest 与官方一致，需比对 ID 后 `docker tag`）。
+- **2026-12-23 08:42 已停用 `refresh.sh` 定时任务**：root crontab 中 `*/30` 那一行已注释（备份 `/root/crontab.bak-20261223-084242`），
+  且 `/root/refresh.sh` 去掉了可执行位（644，cron 包装脚本 `[ -x ]` 会跳过）。恢复：恢复 crontab 备份并 `chmod 755 /root/refresh.sh`。
+  影响：docker 容器日志不再每 30 分钟被 truncate（json 日志开始增长，`/var/lib/docker/containers/*/*-json.log`，注意磁盘），autoheal 不再被重建。
 - 数据：MySQL `jieapi-master-cn`、Redis db8、ClickHouse `new_api_logs`（同机 `clickhouse` 容器）。
 - nginx 单上游 `127.0.0.1:3000`。**compose 里其实有备槽位** `apiduo-standby`
   （`profiles: ["local-standby"]`，`127.0.0.1:3002`，`NODE_TYPE=slave`，容器
