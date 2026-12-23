@@ -51,7 +51,7 @@ services:
     logging: *default-logging
 
   clickhouse:
-    image: clickhouse/clickhouse-server:25.8
+    image: clickhouse/clickhouse-server:26.7.3.19
     container_name: apiduo-local-clickhouse
     restart: unless-stopped
     ports:
