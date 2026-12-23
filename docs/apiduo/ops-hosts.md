@@ -130,6 +130,7 @@
   - 邀请返利：`enabled=true, shadow=false, rate_bp_by_plan={3:1000,4:1000,5:500,7:200}, cap_fen_by_plan={5:2500,7:2000}, coupon_face_fen_by_plan={3:300,4:800}`（按 jieapi.cn 新 plan id 重映射；改前默认映射是旧 id 11/7/8/9）。
   - 验证：readiness `ready=true`；公开计划 5 档 + 26 模型（model_details 26）；`/api/status` `coding_plan_enabled=true`、`coding_plan_display_currency={"mode":"CNY","rate":1}`；浏览器 `/coding-plan` 截图价卡正常。**未做真实付费下单/转发调用**。
   - **支付通道（2026-12-23 11:51 从 jieapi.com 同步）**：易支付 6 键经 DB HEX UPSERT（全程不回显密钥）：`EpayId=1931`、`EpayKey`（32 位，MD5 与 core-1 一致 `cf634f80…`）、`PayAddress=https://api.dulupay.com`、`PayMethods=[支付宝 alipay, 微信 wxpay]`、`payment_setting.amount_discount={"1000":0.99,"10000":0.98,"100000":0.96}`、`payment_setting.amount_options=[]`；`MinTopUp=1`、`Price=1` 原已一致；`ServerAddress=https://jieapi.cn`（回调基址，保持本站）。`TopupGroupRatio` 本站原 `{"svip":1,"vip":1}` 未动（与 com 空对象等效）。备份 `options_bak_20261223_payment` 与 `/www/backup/jieapi-cn-upgrade/payment-20261223/options_before.tsv`。热加载后 `/api/user/topup/info`（PAT）：`enable_online_topup=true`、`pay_methods=[alipay,wxpay]`、`discount={1000:0.99,10000:0.98,100000:0.96}`、`amount_options=[]`；10 个支付相关键 MD5 与 core-1 完全一致。**未实际下外部订单**。
+  - 2026-12-23 11:59 按用户要求去掉充值折扣：`payment_setting.amount_discount` 改为 `{}`（经 PAT `PUT /api/option/`，热加载立即生效；`/api/user/topup/info` discount={}、amount_options=[]、在线支付仍 alipay/wxpay）。jieapi.com 仍保留 0.99/0.98/0.96 折扣，未动。
 
 ## tokenduo.cn（Token Plan 独立站，同 core-4 jieapi.cn 实例）
 
