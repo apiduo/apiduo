@@ -22,7 +22,7 @@ export type ModelMappingRule =
   | { type: 'replace'; find: string; replaceWith: string }
   // APIDUO:model-lowercase:BEGIN 上游常见首字母大写模型名（如 DeepSeek-V4-Pro），按小写归一后作为用户可调用名
   | { type: 'lowercase' }
-  // APIDUO:model-lowercase:END
+// APIDUO:model-lowercase:END
 
 export type ModelMappingDerivation = {
   pairs: ModelMappingPair[]
