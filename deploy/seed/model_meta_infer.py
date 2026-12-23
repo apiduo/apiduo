@@ -171,6 +171,52 @@ def infer(name: str) -> dict:
             "kind": "model",
         }
 
+    # 重排模型：输入文本返回相关性分数，没有生成模态
+    if "rerank" in lower:
+        return {
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "capabilities": [],
+            "context_length": 0,
+            "max_output_tokens": 0,
+            "tags": ["重排"],
+            "kind": "model",
+        }
+    # 秘塔 AI 搜索：带联网搜索能力的问答模型
+    if lower.startswith("metaso"):
+        thinking = "thinking" in lower
+        return {
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "capabilities": ["streaming", "web_search"] + (["reasoning"] if thinking else []),
+            "context_length": 0,
+            "max_output_tokens": 0,
+            "tags": ["联网搜索", "推理"] if thinking else ["联网搜索"],
+            "kind": "model",
+        }
+    # 讯飞星火 X 系列：1M 上下文、文本进文本出
+    if re.search(r"^spark-x", lower):
+        return {
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "capabilities": TEXT_CAPS + ["reasoning"],
+            "context_length": 1000000,
+            "max_output_tokens": 0,
+            "tags": ["推理"],
+            "kind": "model",
+        }
+    # 智谱 GLM-V 视觉档（glm-5v-turbo）
+    if re.search(r"^glm-\d+(?:\.\d+)?v", lower):
+        return {
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "capabilities": TEXT_CAPS + ["reasoning", "vision"],
+            "context_length": 256000,
+            "max_output_tokens": 32768,
+            "tags": ["视觉"],
+            "kind": "model",
+        }
+
     for pattern, cfg in RULES:
         if re.search(pattern, lower):
             return {**cfg, "kind": "model"}
@@ -232,12 +278,18 @@ def describe(name: str, kind: dict) -> str:
         if "图像编辑" in tags:
             return f"{name} 图像编辑模型，按张计费，支持参考图与局部处理。"
         return f"{name} 图像生成模型，按张计费，支持文生图与参考图。"
+    if "重排" in tags:
+        return f"{name} 重排模型，输入查询与候选文档输出相关性分数。"
     if "embeddings" in caps:
         return f"{name} 向量模型，用于检索与语义匹配。"
     if kind["input_modalities"] == ["audio"]:
         return f"{name} 语音识别模型，输入音频输出文本。"
+    if "全模态" in tags:
+        return f"{name} 全模态模型，支持文本、图像、音频与视频输入并输出文本与音频。"
     if "audio" in kind["input_modalities"]:
         return f"{name} 实时语音对话模型，支持文本与音频输入并输出文本与音频。"
+    if "联网搜索" in tags:
+        return f"{name} 联网搜索问答模型，直接返回带来源的答案，按调用次数计费。"
     if "web_search" in caps:
         return f"{name} 检索工具，按调用次数计费，返回带来源的结果。"
     if "vision" in caps:
