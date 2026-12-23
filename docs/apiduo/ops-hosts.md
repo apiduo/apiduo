@@ -119,6 +119,30 @@
   `docs/apiduo/jieapi-cn-upgrade-0.0.297-2026-12-11.md`、
   `docs/apiduo/jieapi-cn-upgrade-0.0.226-2026-11-24.md`，部署档 `deploy/jieapi-cn/`。
 
+- **Token Plan（Coding Plan）已开启**（2026-12-23 11:16–11:19，对齐 jieapi.com）：
+  - 备份：`subscription_plans_bak_20261223_tokenplan`（1 行）、`options_bak_20261223_tokenplan`（116）、`channels_bak_20261223_tokenplan`（162）、`abilities_bak_20261223_tokenplan`（1987）。
+  - 合规确认：`payment_setting.compliance_confirmed=true`、`compliance_terms_version=v1`、`at=1797995769`、`by=1`、`ip=47.238.246.16`（PAT 不能走 `POST /api/option/payment_compliance`，按 12-18 先例 SQL 写 options，`SYNC_FREQUENCY=60` 热加载生效）。
+  - 设置：`display_name=Token Plan`、`display_currency={"mode":"CNY","rate":1}`、`common_model_prefixes=["qwen3*","qwen4*","glm-5*","deepseek-v4*","kimi-k3*","minimax-m*"]`；`enabled=true`。
+  - 套餐（`subscription_plans`）：id 2 Lite（9.9/10M/5h 1M/并发2）、id 3 Starter 首月特价（59/110M/5h 11M/并发4/reset 1，草稿 enabled=0/coding_enabled=0）、id 4 Pro（160/200M/并发8）、id 5 Max（500/1B/并发16）、id 6 Ultra（2000/7.5B/并发64）、id 7 Team（5000/10B/5h+wk 各 2.5B/并发32/10 席位/3 令牌）；上架 5 档 sort 40/20/10/8/5；`allow_wallet_overflow=0`（Starter 残留 1）。与 jieapi.com 逐字段一致（除 id/version）。
+  - 渠道：`coding` 分组加在 379 wb2api（`cn,kimi,zhipu,lite,coding`）、380 wb2api（`kimi,cn,zhipu,coding`）、402 xhx（`cn,coding`）、406 tokenrhythm-pool（`cn,kimi,volcengine,lite,zhipu,coding`）；abilities `coding` 57 行 / 38 模型（379=21、380=4、402=8、406=24）。密钥哈希/模型/优先级/setting 与备份一致。
+  - `GroupRatio` 增 `"coding":1`（21→22 键）；`/api/pricing` 匿名 `group_ratio/usable_group` 均不含 coding（普通令牌不可选）。
+  - 邀请返利：`enabled=true, shadow=false, rate_bp_by_plan={3:1000,4:1000,5:500,7:200}, cap_fen_by_plan={5:2500,7:2000}, coupon_face_fen_by_plan={3:300,4:800}`（按 jieapi.cn 新 plan id 重映射；改前默认映射是旧 id 11/7/8/9）。
+  - 验证：readiness `ready=true`；公开计划 5 档 + 26 模型（model_details 26）；`/api/status` `coding_plan_enabled=true`、`coding_plan_display_currency={"mode":"CNY","rate":1}`；浏览器 `/coding-plan` 截图价卡正常。**未做真实付费下单/转发调用**。
+
+## tokenduo.cn（Token Plan 独立站，同 core-4 jieapi.cn 实例）
+
+- **形态**：同 jieapi.cn 实例按 Host 切 `coding` 门面（`APIDUO_SURFACE` 默认 full 不变）。2026-12-23 11:00–11:04 配置。
+- **应用 env**（`/www/docker/apiduo-cn/app.env`，备份 `/www/backup/tokenduo-cn-site-20261223-105954`）追加：
+  `APIDUO_CODING_HOSTS=tokenduo.cn`、`APIDUO_CODING_PUBLIC_ORIGIN=https://tokenduo.cn`。
+  生效方式：起备槽（新 env）→ 三 vhost 切 3002 → 停主槽 `stop -t 330`（实测 0s）→ `up -d --no-deps --pull never apiduo`（2s 就绪）→ 切回 3000 → 等旧 worker 45s 退出 → 停回备槽；无业务中断。
+  注意 `coding_public_origin` 是实例级，jieapi.cn 的 `/api/status` 现也返回 `https://tokenduo.cn`（surface 仍 full）；未设 `SESSION_COOKIE_DOMAIN`，tokenduo.cn 为 host-only Cookie，需在该域单独登录（与 jieapi.cn 不共享登录态）。
+- **nginx**：`/www/server/panel/vhost/nginx/tokenduo.cn.conf`（80：ACME webroot `/www/wwwroot/acme` + 301）与 `tokenduo.cn-ssl.conf`（443 http2 → `127.0.0.1:3000`，日志 `/www/wwwlogs/tokenduo.cn.log`）；维护开关 `extension/tokenduo.cn/99-maintenance.conf` 复用 `/www/wwwroot/.jieapi-maintenance.on`。
+- **证书**：`/www/server/panel/vhost/cert/tokenduo.cn/{fullchain,privkey}.pem`，acme.sh `--server letsencrypt --dns dns_ali -d tokenduo.cn --keylength ec-256`（`/root/.acme.sh/tokenduo.cn_ecc/`，自动续期 cron 已带 reload）。
+- **阻断（待处理）**：core-4 公网入口对 `tokenduo.cn` 有备案/SNI 拦截 —— 从 jump/core-1/ai-prod 测：`HTTP Host: tokenduo.cn → 110.42.51.144` 返回 `Server: Apache 301 http://183.136.132.24`（不是本机 nginx 的 301），`443 SNI=tokenduo.cn` 在 ClientHello 后被 RST；本机 `--resolve 127.0.0.1` 正常（surface=coding、0.0.385、页面 200）。对照 `chatfire.cn` 子域 SNI 可握手，`*.jieapi.cn` 直连 443 也被 RST（jieapi.cn 走前置 64.81.112.2）。**需给 tokenduo.cn 完成备案/接入白名单，或改指 ai-prod / core-1（两者均接受 tokenduo.cn SNI）。**
+- **DNS**：截至 11:05 阿里云 DNS 仍无 `tokenduo.cn` A 记录（NS `dns19/dns20.hichina.com`）；待加 `@ A 110.42.51.144`。
+- **Token Plan 已开启（2026-12-23 11:16–11:19）**：`coding_plan_enabled=true`，readiness `ready=true, issues=[]`（payment_compliance_confirmed / coding_plan_enabled / redis_ready / group_ratio_coding / on_sale_plans=5 / coding_channels=4）。公开接口 `/api/apiduo/coding-plans/public` 返回 5 档（Lite/Pro/Max/Ultra/Team，CNY 展示）+ 26 个 common_models；`/coding-plan` 落地页渲染正常（¥9.9/¥160/¥500/¥2,000/¥5,000）。详细配置见 jieapi.cn 节「Token Plan」。
+- 回滚：恢复备份 app.env/compose 并按同滚动流程重建主槽；停用域名删两份 vhost 并 reload；如需撤销 env 去掉两行。
+
 ## newapi-bff.oneapis.cn（apps）
 
 - `154.40.45.22`，容器 `apiduo-canary` 绑 `127.0.0.1:3002`。**非 compose**：`docker run` +
@@ -218,3 +242,6 @@
 - 计费走 zenmux 付费 key（存 `channels.key`）；**在 `default` 组意味着任何 default 令牌都能调用并消耗余额**，
   要限制就换到独立分组。
 - 2026-11-25 建，同日清理后按用户要求重建；配置模板见 `.workbuddy/memory/2026-11-25.md`。
+
+## jieapi.com Token Plan
+- 2026-12-23 10:00 已对齐 apiduo 并开售（0.0.385，`jieapi-master`）：全局 enabled=true、display_currency CNY rate=1、common_model_prefixes 同 apiduo、6 档套餐 id 4/5/6/7/8/9（Lite/Starter 首月特价草稿/Pro/Max/Ultra/Team，字段与 apiduo 逐项一致）、coding 组渠道 530 xhx + 520 workbuddy2api wb（abilities coding 33 模型）、GroupRatio 加 coding:1、邀请返利 enabled=true/shadow=false（rate `{5:1000,6:1000,7:500,9:200}`、cap `{7:2500,9:2000}`、coupon `{5:300,6:800}`）。公开目录 21 个模型（apiduo 前缀在 jieapi 可达集合；无 qwen3.8-flash/kimi-k3-1-pro）。回滚：备份表 `*_bak_20261223_tokenplan`；关闭 = PUT settings {"enabled":false} + （可选）plans enabled=false + invite enabled=false/shadow=true + 渠道/GroupRatio 回退。详情见 2026-12-23 日志。
