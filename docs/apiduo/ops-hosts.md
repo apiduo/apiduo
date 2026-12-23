@@ -101,8 +101,9 @@
   **必须比对 digest** 才算同一镜像（0.0.297 实测 digest 与官方一致）。
 - **升级容器**：2026-11-24 之前是 `docker run` 创建（无 compose 标签），`docker-compose up -d` 会报
   name conflict，需先 `stop -t 5` + `rm`；现已归 compose 管理。
-- **自助注册是关的**（`RegisterEnabled=false`、`PasswordRegisterEnabled=false`，Turnstile 开着）：
-  要验客户视角只能后台建号；root 的「我的账单」就是客户投影（导出名带 `-u1-draft-customer`）。
+- **自助注册（2026-12-23 11:47 开启）**：`RegisterEnabled=true`、`PasswordRegisterEnabled=true`（经 jump PAT `PUT /api/option/`，热加载生效）；`TurnstileCheckEnabled=false`（当前回归后是关的，注册无验证码）、`EmailVerificationEnabled=false`。
+  注意是实例级开关：jieapi.cn（full）与 tokenduo.cn（coding，经 node-9）同一实例，两边都会出现「Sign up」入口。
+  还需注意 jieapi.cn 无在线支付通道（`EpayId`/`PayAddress` 为空、`PayMethods=[]`）且 `QuotaForNewUser=0`，新注册用户无法自行付费购买 Token Plan。
 - **当前版本 `0.0.385`**（2026-12-23 09:42，standby 接流无维护窗口；主槽 0.0.385、备槽 0.0.385 已停回；app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`），
   报告 `docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`。
 - **0.0.383 上线**（2026-12-23 00:00）：CH logs 事件键迁移（在线 prepare 134 s + 窗口 finalize 54 s），
