@@ -166,7 +166,7 @@
 
 ## apiduo.cn（ai-prod）
 
-- 当前版本 `0.0.386`（2026-12-23 14:56，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.386`，healthcheck healthy；页面标题与品牌兜底名统一 Apiduo，静态 `<title>` 与 `/api/status` 均为 Apiduo）。
+- 当前版本 `0.0.387`（2026-12-23 17:32，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.387`，healthcheck healthy；品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。
 - 入口 `https://apiduo.cn`，容器 `apiduo-cn`（`127.0.0.1:39047 → 3000`）；编排
   `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`，应用 env `/www/data/apiduo-cn/.env`（600）。
 - **Redis：专用容器 `apiduo-cn-redis`（`redis:8-alpine`）**，2026-12-18 12:46 容器化。
