@@ -358,16 +358,24 @@ export function sortModels(
         )
       })
       break
-    case SORT_OPTIONS.NEWEST:
-      sorted.sort((a, b) => {
-        const left = Date.parse(a.release_date ?? '')
-        const right = Date.parse(b.release_date ?? '')
-        if (Number.isNaN(left) || Number.isNaN(right)) {
-          return Number(Number.isNaN(left)) - Number(Number.isNaN(right))
-        }
-        return right - left
-      })
+    case SORT_OPTIONS.NEWEST: {
+      // 生产上多数模型没有填 release_date；直接把缺失值当 NaN 比较会让
+      // 「最新上线」退化成 map 随机顺序（2026-12-23 实测刷新结果会变）。
+      // 缺失时退回平台上架时间 listed_at，都没有则沉底，并按名称稳定兜底。
+      const freshness = (model: PricingModel): number => {
+        const released = Date.parse(model.release_date ?? '')
+        if (!Number.isNaN(released)) return released
+        const listed = model.listed_at
+        return typeof listed === 'number' && listed > 0 ? listed * 1000 : 0
+      }
+      sorted.sort(
+        (a, b) =>
+          freshness(b) - freshness(a) ||
+          (b.listed_at ?? 0) - (a.listed_at ?? 0) ||
+          (a.model_name || '').localeCompare(b.model_name || '')
+      )
       break
+    }
   }
 
   return sorted

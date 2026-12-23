@@ -208,6 +208,32 @@ test('sorts by popularity with unknown usage last', () => {
 })
 
 // APIDUO:plaza:BEGIN
+test('newest falls back to listing time when release_date is missing and stays stable', () => {
+  const rows = [
+    pricingModel('old-listed', { listed_at: 100 }),
+    pricingModel('same-listed', { listed_at: 300 }),
+    pricingModel('new-listed', { listed_at: 300 }),
+    pricingModel('released', { release_date: '2030-01-01', listed_at: 1 }),
+    pricingModel('undated', {}),
+  ]
+  const expected = [
+    'released',
+    'new-listed',
+    'same-listed',
+    'old-listed',
+    'undated',
+  ]
+  expect(
+    sortModels(rows, SORT_OPTIONS.NEWEST).map((m) => m.model_name)
+  ).toEqual(expected)
+  // 排列顺序变化不应改变结果：缺失 release_date 时绝不能依赖输入数组的随机顺序。
+  expect(
+    sortModels([...rows].reverse(), SORT_OPTIONS.NEWEST).map(
+      (m) => m.model_name
+    )
+  ).toEqual(expected)
+})
+
 test('breaks equal input prices by name so a page shows the same models after a reload', () => {
   // 0.125 是线上最常见的一档（gpt-5-mini / gemini-x-flash 系列都在这档）。
   // 并列时没有次级判据，翻页与刷新会给出不同顺序，用户会在两页里同时看到

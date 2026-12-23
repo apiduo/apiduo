@@ -1480,3 +1480,9 @@ files	456
 blocks	2239
 added	25559
 deleted	8662
+# 2026-12-23 「最新上线」排序修复：release_date 缺失时退回 listed_at 并加名称兜底，
+# 消除 NaN 比较导致的随机顺序；补顺序无关回归测试。按 -cost 实测同步。
+files	456
+blocks	2239
+added	25593
+deleted	8662
