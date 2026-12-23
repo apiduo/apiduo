@@ -16,7 +16,7 @@
   回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
   直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
 - 当前版本 `0.0.391`（2026-12-23 21:45，模型广场排序/下钻/折扣 + 品牌文案 + 最新上线排序兜底；主备 `.391 healthy`；app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`）。
-  滚动时注意：`rolling.sh` 只切 `0.apiduo-canary.conf`，未切 `aapi.cn.conf` / `cn.jieapi.com.conf` 的 3002 直连，也未停 `autoheal`（`AUTOHEAL_CONTAINER_LABEL=all`，优雅停期间会把旧容器重启）；本次为手工补齐（停 autoheal → 切三处 → 回切 → 起 autoheal），core-1 无 `docker compose` 子命令只有 `docker-compose`。
+  `rolling.sh`（2026-12-23 21:58 起）会同步切 `0.apiduo-canary.conf`、`aapi.cn.conf`、`cn.jieapi.com.conf` 三处上游，并在优雅停机前暂停 `autoheal`（`AUTOHEAL_CONTAINER_LABEL=all`，否则会把旧容器重启）、结束或异常退出时恢复；core-1 无 `docker compose` 子命令只有 `docker-compose`。
   升级记录 `docs/apiduo/jieapi-upgrade-0.0.391-2026-12-23.md`；0.0.385：`docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`；0.0.383：`docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`
   0.0.313：`docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`；
   0.0.312：`docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`；

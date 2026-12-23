@@ -34,7 +34,9 @@
 `jieapi.com.error.log` 窗口内 `no live upstreams / connect() failed / upstream prematurely closed` = 0；主备应用日志 panic/fatal = 0。
 
 **注意 / 待改进**：`deploy/jieapi/rolling.sh` 只切 `0.apiduo-canary.conf`，未切 `aapi.cn.conf` 与 `cn.jieapi.com.conf` 的直连 3002，也未停 autoheal
-（本次手工补齐后才做到 0×502；上次 0.0.385 窗口 `jieapi.com` 有 12×502、aapi.cn 1、cn.jieapi.com 3）。后续应把这两点并入脚本或沿用本文手工流程。
+（本次手工补齐后才做到 0×502；上次 0.0.385 窗口 `jieapi.com` 有 12×502、aapi.cn 1、cn.jieapi.com 3）。
+**已于 2026-12-23 21:58 补进 `deploy/jieapi/rolling.sh` 并同步 core-1 `/www/docker/apiduo/rolling.sh`**：`primary_down/up` 同步切/回切三处上游 conf（失败即 die）、备份三份 conf、
+停机前 `stop_autoheal` 并在结束或异常退出（EXIT trap）恢复、`--check` 输出 aapi/cn 上游与 autoheal 状态；用 core-1 真实配置副本验证切换↔回切逐字节一致，`--check` 通过。
 
 ## 2. jieapi.cn（core-4）
 
