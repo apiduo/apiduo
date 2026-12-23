@@ -15,8 +15,8 @@
   （新代码读新列）的版本不能先升备槽位**（slave 不迁移），顺序为「切流到旧版备槽 → 升主槽位跑迁移 →
   回切 → 升备槽位」。重建任何仍吃过流量的容器前先 `docker stop -t 240` 等长请求，
   直接 `up -d` 的默认 10 s 停机会杀掉在途长请求。
-- 当前版本 `0.0.384`（2026-12-23，`/api/log/token` ClickHouse Code 241 修复，rolling.sh 无停机）。
-  上线记录 `docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`；0.0.383：`docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`
+- 当前版本 `0.0.385`（2026-12-23 09:40，日志列表/统计/导出计数 Code 241 修复；rolling.sh `STOP_TIMEOUT=330`，app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`）。
+  上线记录 `docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`；0.0.383：`docs/apiduo/jieapi-upgrade-0.0.383-2026-12-22.md`
   0.0.313：`docs/apiduo/jieapi-upgrade-0.0.313-2026-12-17.md`；
   0.0.312：`docs/apiduo/jieapi-upgrade-0.0.312-2026-12-15.md`；
   0.0.302：`docs/apiduo/jieapi-upgrade-0.0.302-2026-12-14.md`；
@@ -103,8 +103,8 @@
   name conflict，需先 `stop -t 5` + `rm`；现已归 compose 管理。
 - **自助注册是关的**（`RegisterEnabled=false`、`PasswordRegisterEnabled=false`，Turnstile 开着）：
   要验客户视角只能后台建号；root 的「我的账单」就是客户投影（导出名带 `-u1-draft-customer`）。
-- **当前版本 `0.0.384`**（2026-12-23 02:05，standby 接流无维护窗口；主槽 0.0.384、备槽 0.0.384 已停回），
-  报告 `docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`。
+- **当前版本 `0.0.385`**（2026-12-23 09:42，standby 接流无维护窗口；主槽 0.0.385、备槽 0.0.385 已停回；app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=300`），
+  报告 `docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`。
 - **0.0.383 上线**（2026-12-23 00:00）：CH logs 事件键迁移（在线 prepare 134 s + 窗口 finalize 54 s），
   服务不可用 2 分 49 秒（23:57:04–23:59:53），报告 `docs/apiduo/jieapi-cn-upgrade-0.0.383-2026-12-23.md`。
   nginx 维护开关已装在 `extension/{jieapi.cn,chatfire.cn,test.jieapi.cn}/99-maintenance.conf`
@@ -137,7 +137,7 @@
 
 ## apiduo.cn（ai-prod）
 
-- 当前版本 `0.0.384`（2026-12-23 01:43，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.384`，healthcheck healthy）。
+- 当前版本 `0.0.385`（2026-12-23 09:37，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.385`，healthcheck healthy）。
 - 入口 `https://apiduo.cn`，容器 `apiduo-cn`（`127.0.0.1:39047 → 3000`）；编排
   `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`，应用 env `/www/data/apiduo-cn/.env`（600）。
 - **Redis：专用容器 `apiduo-cn-redis`（`redis:8-alpine`）**，2026-12-18 12:46 容器化。
