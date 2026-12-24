@@ -327,6 +327,8 @@ export type CodingPlanLandingPlan = {
   coding_seat_concurrency_limit?: number
   coding_rpm_limit: number
   coding_reset_limit: number
+  /** 仅限账号首次购买本计划（落地页展示首开优惠标识）。 */
+  first_purchase_only?: boolean
   coding_models?: string[]
   coding_extra_models?: string[]
   duration_unit: string

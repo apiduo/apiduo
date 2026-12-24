@@ -2888,8 +2888,37 @@ body[data-ap-template]:has(.cpl-root) * {
   letter-spacing: -0.018em;
 }
 
+/* 文案区固定两行高度：无论副标题是否换行、是否为说明文字，价格与价值面板都对齐。 */
 .cpl-root .cpl-plan-sub {
   margin-top: -4px;
+  min-height: 3em;
+  line-height: 1.5;
+}
+
+/* 首开优惠说明：暖金渐变文字 + 星标图标，不额外占高度（保持与其他档位同高）。 */
+.cpl-root .cpl-plan-sub--first {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #ffd9b3;
+  font-weight: 600;
+  text-shadow: 0 0 16px rgba(255, 159, 64, 0.4);
+}
+
+.cpl-root .cpl-plan-sub--first > span {
+  background: linear-gradient(120deg, #ffe3b8 0%, #ffb057 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 14px rgba(255, 138, 61, 0.45));
+}
+
+.cpl-root .cpl-plan-sub--first svg {
+  flex: none;
+  margin-top: 2px;
+  color: #ffc46b;
+  filter: drop-shadow(0 0 8px rgba(255, 179, 64, 0.8));
 }
 
 /* 价格数字：白 → 档位强调色的金属渐变 */
@@ -2948,6 +2977,86 @@ body[data-ap-template]:has(.cpl-root) * {
   box-shadow: 0 8px 22px -10px rgba(255, 214, 10, 0.85);
 }
 
+/* 首开优惠标签：暖金→橙渐变 + 深墨字，和推荐档的蓝色流光区分开。 */
+.cpl-root .cpl-plan-tag--first {
+  border-color: transparent;
+  background: linear-gradient(135deg, #ffd166, #ff8a3d);
+  color: #2a1500;
+  box-shadow:
+    0 8px 22px -8px rgba(255, 138, 61, 0.9),
+    0 0 0 1px rgba(255, 209, 102, 0.3);
+  animation: cpl-first-glow 2.8s ease-in-out infinite;
+}
+
+@keyframes cpl-first-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 8px 22px -8px rgba(255, 138, 61, 0.9),
+      0 0 0 1px rgba(255, 209, 102, 0.3);
+  }
+  50% {
+    box-shadow:
+      0 10px 26px -6px rgba(255, 159, 64, 1),
+      0 0 0 1px rgba(255, 209, 102, 0.55);
+  }
+}
+
+/* 标签压在卡片顶部：必须高于推荐档流光描边 ::before（z-index: 3）与内容区，否则会被描边划过。 */
+.cpl-root .cpl-plan-tags {
+  z-index: 5;
+}
+
+/* 首开档卡片：暖金描边 + 顶部暖光，和推荐档（Pro）的蓝色流光区分开。 */
+.cpl-root .cpl-plan--first {
+  border-color: rgba(255, 179, 64, 0.55);
+  background:
+    radial-gradient(
+      120% 85% at 50% 0%,
+      rgba(255, 159, 64, 0.14),
+      transparent 56%
+    ),
+    var(--card);
+  box-shadow:
+    0 24px 54px -30px rgba(255, 138, 61, 0.85),
+    0 0 0 1px rgba(255, 179, 64, 0.3);
+}
+
+.cpl-root .cpl-plan--first:hover {
+  border-color: rgba(255, 196, 107, 0.8);
+  background:
+    radial-gradient(
+      120% 85% at 50% 0%,
+      rgba(255, 159, 64, 0.2),
+      transparent 58%
+    ),
+    var(--secondary);
+  box-shadow:
+    0 28px 60px -28px rgba(255, 138, 61, 0.95),
+    0 0 0 1px rgba(255, 179, 64, 0.45);
+}
+
+/* 首开档行动按钮：与首开标签同色系的暖金实心按钮，让首开优惠一眼可见。 */
+.cpl-root .cpl-plan--first .cpl-plan-cta .cpl-plan-btn.cpl-btn-ghost,
+.cpl-root .cpl-plan--first .cpl-plan-cta .cpl-plan-btn.cpl-btn-ghost:hover {
+  border-color: transparent;
+  background: linear-gradient(135deg, #ffd166, #ff8a3d);
+  color: #2a1500;
+  box-shadow:
+    0 14px 30px -12px rgba(255, 138, 61, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.cpl-root .cpl-plan--first .cpl-plan-btn::after {
+  opacity: 1;
+  animation: cpl-sheen-run 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 对比说明占位行：与其他档位同名权益行同高，保证模型区与按钮横向对齐。 */
+.cpl-root .cpl-feats li.cpl-feats-spacer {
+  min-height: 1.5em;
+}
+
 .cpl-root .cpl-value {
   border-color: color-mix(in srgb, var(--cs-tier-a) 20%, var(--border));
   border-radius: 12px;
@@ -2980,13 +3089,39 @@ body[data-ap-template]:has(.cpl-root) * {
   );
 }
 
+/* 倍率与「额度价值」竖排成组、折扣徽章右侧固定：任何倍率/折扣宽度下一行内放下且不截断。 */
+.cpl-root .cpl-value-top {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cpl-root .cpl-value-head {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cpl-root .cpl-value-mult {
+  white-space: nowrap;
+}
+
+.cpl-root .cpl-value-label {
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .cpl-root .cpl-value-save {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
   border-color: color-mix(in srgb, var(--success) 38%, transparent);
   background: color-mix(in srgb, var(--success) 13%, transparent);
   color: #86f2ab;
+  white-space: nowrap;
 }
 
 .cpl-root .cpl-value-bar {
