@@ -229,6 +229,36 @@ describe('campaign prices', () => {
     expect(screen.queryByText(/% off/)).toBeNull()
   })
 
+  it('keeps each new model badge on one line with its own star gradient', () => {
+    const model: PricingModel = {
+      ...baseModel,
+      lifecycle: { state: 'new', days_left: null },
+    }
+    render(
+      <>
+        <ModelCard model={model} onClick={vi.fn()} />
+        <ModelCard
+          model={{ ...model, id: 2, model_name: 'other-model' }}
+          onClick={vi.fn()}
+        />
+      </>
+    )
+    const badges = screen.getAllByText('NEW · New model')
+    expect(badges).toHaveLength(2)
+    for (const badge of badges) {
+      expect(badge).toHaveClass('h-[22px]', 'whitespace-nowrap')
+      const star = badge.querySelector(':scope > svg')
+      expect(star).toBeVisible()
+      const gradientId = star?.querySelector('radialGradient')?.id ?? ''
+      expect(gradientId).toBeTruthy()
+      expect(document.querySelectorAll(`[id="${gradientId}"]`)).toHaveLength(1)
+      expect(star?.querySelector('path')).toHaveAttribute(
+        'fill',
+        `url(#${gradientId})`
+      )
+    }
+  })
+
   it('keeps the label and countdown without a zero discount at full price', () => {
     render(
       <ModelPromoBadge

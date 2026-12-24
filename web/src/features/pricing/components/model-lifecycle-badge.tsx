@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { formatTimestampToDate } from '@/lib/format'
@@ -38,6 +39,7 @@ export function ModelLifecycleBadges(props: {
   className?: string
 }) {
   const { t } = useTranslation()
+  const sparkId = `plaza-new-${useId()}`
   const {
     state,
     days_left: days,
@@ -85,7 +87,10 @@ export function ModelLifecycleBadges(props: {
   if (state !== 'new') return null
   return (
     <span
-      className={cn('plaza-badge plaza-badge--new', props.className)}
+      className={cn(
+        'plaza-badge plaza-badge--new h-[22px] whitespace-nowrap',
+        props.className
+      )}
       data-lifecycle='new'
       title={
         props.model.release_date
@@ -99,20 +104,16 @@ export function ModelLifecycleBadges(props: {
         aria-hidden='true'
         focusable='false'
       >
+        <defs>
+          <radialGradient id={sparkId}>
+            <stop stopColor='var(--new-core)' />
+            <stop offset='1' stopColor='var(--new-tip)' />
+          </radialGradient>
+        </defs>
         <path
-          d='M8.5 1 11 7.5l6 2.75L11 13l-2.5 6.5L6 13l-6-2.75L6 7.5Z'
-          fill='#79faff'
+          d='M9.2 2Q10 -1 10.8 2C12 6.5 13.5 8 18 9.2Q21 10 18 10.8C13.5 12 12 13.5 10.8 18Q10 21 9.2 18C8 13.5 6.5 12 2 10.8Q-1 10 2 9.2C6.5 8 8 6.5 9.2 2Z'
+          fill={`url(#${sparkId})`}
         />
-        <path
-          d='m8.5 1 0 9.25L0 10.25 6 7.5ZM8.5 10.25H17L11 13l-2.5 6.5Z'
-          fill='white'
-        />
-        <path d='M0 10.25h8.5v9.25L6 13Z' fill='#cebaff' />
-        <path
-          d='M8.5 5 10 9l3.5 1.25L10 11.5l-1.5 4-1.5-4-3.5-1.25L7 9Z'
-          fill='white'
-        />
-        <path d='M16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z' fill='#fff5a5' />
       </svg>
       {t('NEW · New model')}
     </span>
