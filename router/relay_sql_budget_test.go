@@ -232,6 +232,8 @@ func runRelaySQLBudget(t *testing.T, memoryCache bool, wantReads, wantWrites int
 		&model.Log{},
 		&model.Option{},
 		&model.UserSubscription{},
+		&model.Model{},
+		&model.Vendor{},
 	))
 
 	// The relay refuses to bill an unconfigured model, and the error path needs
