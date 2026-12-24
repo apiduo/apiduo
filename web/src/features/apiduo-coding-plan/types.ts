@@ -61,12 +61,20 @@ export type CodingPlanView = {
 
 export type CodingPlanSiteBranding = { site_name: string; logo: string }
 
+/** WorkBuddy 深链模板覆盖（空字符串表示该段使用前端内置默认）。 */
+export type CodingPlanWorkBuddyLink = {
+  url_template: string
+  prompt_template: string
+}
+
 export type CodingPlanAdminPayload = {
   enabled: boolean
   ledger_audit_enabled?: boolean
   display_name: string
   display_currency: CodingPlanCurrencySetting
   site_branding: CodingPlanSiteBranding
+  /** WorkBuddy 深链 URL/提示词模板覆盖；空模板回落内置默认。 */
+  workbuddy_link?: CodingPlanWorkBuddyLink
   /** 站点可用模型名列表（配置页模型选择器数据源）；无数据时为空数组。 */
   model_options: string[]
   /** 通用模型前缀（对所有套餐生效）。 */
@@ -83,6 +91,7 @@ export type CodingPlanSettingsUpdatePayload = {
   display_name?: string
   display_currency?: CodingPlanCurrencySetting
   site_branding?: CodingPlanSiteBranding
+  workbuddy_link?: CodingPlanWorkBuddyLink
   common_model_prefixes?: string[]
 }
 
@@ -92,6 +101,7 @@ export type CodingPlanSettingsPayload = {
   display_name: string
   display_currency?: CodingPlanCurrencySetting
   site_branding?: CodingPlanSiteBranding
+  workbuddy_link?: CodingPlanWorkBuddyLink
   common_model_prefixes?: string[]
 }
 

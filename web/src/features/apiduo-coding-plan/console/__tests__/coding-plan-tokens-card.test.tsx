@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
@@ -31,7 +32,10 @@ import {
   revokeCodingPlanToken,
   updateCodingPlanToken,
 } from '../../api'
-import type { CodingPlanCurrentSubscription } from '../../types'
+import type {
+  CodingPlanCurrentSubscription,
+  CodingPlanToken,
+} from '../../types'
 import { CodingPlanTokensCard } from '../coding-plan-tokens-card'
 import {
   makeToken,
@@ -78,6 +82,23 @@ function renderCardWithSubscriptions(
   )
 }
 
+async function createTokenWithPlaintext(
+  plaintext: string,
+  existing: CodingPlanToken[] = []
+) {
+  const user = userEvent.setup()
+  vi.mocked(getCodingPlanTokens)
+    .mockResolvedValueOnce(existing)
+    .mockResolvedValue([makeToken(), ...existing])
+  vi.mocked(createCodingPlanToken).mockResolvedValue(makeToken({ plaintext }))
+  const card = renderCard(makeSubscription())
+  await user.click(await screen.findByRole('button', { name: 'Create token' }))
+  await user.type(await screen.findByLabelText('Token name'), 'Laptop')
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  await screen.findByTestId('coding-plan-token-plaintext')
+  return { user, card }
+}
+
 beforeEach(() => {
   vi.mocked(getCodingPlanSeats).mockReset()
   vi.mocked(getCodingPlanTokens).mockReset()
@@ -89,7 +110,8 @@ beforeEach(() => {
 
 describe('CodingPlanTokensCard', () => {
   it('requires an active subscription before creating tokens', async () => {
-    vi.mocked(getCodingPlanTokens).mockResolvedValue([])
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([makeToken()])
     renderCard(null)
 
     expect(
@@ -100,31 +122,261 @@ describe('CodingPlanTokensCard', () => {
     expect(
       screen.queryByRole('button', { name: 'Create token' })
     ).not.toBeInTheDocument()
+    await user.click(
+      await screen.findByRole('button', { name: 'Connect WorkBuddy' })
+    )
+    expect(
+      screen.getByRole('button', { name: 'Create token and connect' })
+    ).toBeDisabled()
   })
 
   it('creates a token and reveals the plaintext exactly once', async () => {
-    const user = userEvent.setup()
-    vi.mocked(getCodingPlanTokens).mockResolvedValue([])
-    vi.mocked(createCodingPlanToken).mockResolvedValue(
-      makeToken({ plaintext: 'sk-coding-plaintext-value' })
+    const { user } = await createTokenWithPlaintext('sk-coding-plaintext-value')
+
+    expect(createCodingPlanToken).toHaveBeenCalledWith({
+      name: 'Laptop',
+      subscription_id: 9,
+    })
+    expect(screen.getByTestId('coding-plan-token-plaintext')).toHaveTextContent(
+      'sk-coding-plaintext-value'
     )
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByTestId('coding-plan-token-plaintext')).toBeNull()
+  })
+
+  it('offers WorkBuddy only on active rows and keeps suspended tokens resumable', async () => {
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([
+      makeToken(),
+      makeToken({ id: 8, name: 'Paused', status: 'suspended' }),
+      makeToken({ id: 9, name: 'Old', status: 'revoked' }),
+      makeToken({ id: 10, name: 'Past', status: 'expired' }),
+    ])
     renderCard(makeSubscription())
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Create token' })
-    )
-    await user.type(await screen.findByLabelText('Token name'), 'Laptop')
-    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    const active = await screen.findByRole('row', { name: /Laptop/ })
+    const connect = { name: 'Connect WorkBuddy' }
+    expect(within(active).getByRole('button', connect)).toBeVisible()
+    expect(screen.getAllByRole('button', connect)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeVisible()
+  })
 
-    await waitFor(() =>
-      expect(createCodingPlanToken).toHaveBeenCalledWith({
-        name: 'Laptop',
-        subscription_id: 9,
-      })
+  it('offers WorkBuddy on active mobile cards but not suspended cards', async () => {
+    const matchMedia = window.matchMedia
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const media = matchMedia(query)
+      return query === '(max-width: 640px)'
+        ? { ...media, matches: true }
+        : media
+    })
+    try {
+      vi.mocked(getCodingPlanTokens).mockResolvedValue([
+        makeToken(),
+        makeToken({ id: 8, name: 'Paused', status: 'suspended' }),
+      ])
+      renderCard(makeSubscription())
+      expect(
+        await screen.findByRole('button', { name: 'Connect WorkBuddy' })
+      ).toBeVisible()
+      expect(screen.queryByRole('table')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Resume' })).toBeVisible()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('guides an existing token to creation without constructing a link from its prefix', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([makeToken()])
+    renderCard(makeSubscription())
+    const connect = await screen.findByRole('button', {
+      name: 'Connect WorkBuddy',
+    })
+    connect.focus()
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Connect WorkBuddy',
+    })
+    expect(dialog).toHaveAccessibleDescription('Laptop · sk-coding-abcdef…')
+    expect(dialog).toHaveTextContent(
+      'The plaintext token is only shown once at creation. Create a new token to build a WorkBuddy link that contains the key.'
+    )
+    expect(screen.queryByTestId('workbuddy-deeplink')).toBeNull()
+    expect(screen.queryByTestId('workbuddy-copy-link')).toBeNull()
+    await user.click(
+      screen.getByRole('button', { name: 'Create token and connect' })
+    )
+    expect(await screen.findByLabelText('Token name')).toBeVisible()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Create token')
+  })
+
+  it('copies the full WorkBuddy link from the creation dialog without changing the page URL', async () => {
+    const location = window.location.href
+    const plaintext = 'sk-coding-plaintext-value'
+    const { user } = await createTokenWithPlaintext(plaintext)
+    const anchor = screen.getByTestId<HTMLAnchorElement>('workbuddy-deeplink')
+    expect(anchor).toBe(screen.getByRole('link', { name: 'Open in WorkBuddy' }))
+    expect(anchor.href).toMatch(/^workbuddy:\/\/task\?/)
+    expect(decodeURIComponent(anchor.href)).toContain(plaintext)
+    expect(decodeURIComponent(anchor.href)).toContain(
+      `${window.location.origin}/v1`
     )
     expect(
-      await screen.findByTestId('coding-plan-token-plaintext')
-    ).toHaveTextContent('sk-coding-plaintext-value')
+      screen.getByText(
+        'The link contains your plaintext token. Do not forward it.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByText(
+        'The link only works when the WorkBuddy desktop app is installed.'
+      )
+    ).toBeVisible()
+    const copy = screen.getByTestId('workbuddy-copy-link')
+    expect(copy).toHaveAccessibleName('Copy deep link')
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    const success = vi.spyOn(toast, 'success')
+    try {
+      await user.click(copy)
+      expect(copyToClipboard).toHaveBeenCalledWith(anchor.href)
+      expect(success).toHaveBeenCalledWith('Copied to clipboard')
+      expect(window.location.href).toBe(location)
+    } finally {
+      success.mockRestore()
+    }
+  })
+
+  it('builds the link from the admin-configured WorkBuddy templates', async ({
+    onTestFinished,
+  }) => {
+    const plaintext = 'sk-coding-plaintext-value'
+    const previous = useSystemConfigStore.getState().config
+    onTestFinished(() => {
+      useSystemConfigStore.setState({ config: previous })
+    })
+    useSystemConfigStore.getState().setConfig({
+      surface: 'coding',
+      codingPublicOrigin: 'https://gateway.example.org///',
+      codingPlanWorkBuddyLink: {
+        url_template:
+          'workbuddy://task?action=start&skills=wb-models&prompt={prompt}&brand={label}',
+        prompt_template: '网关：{base_url}\nKey：{key}\n胶囊：{label}',
+      },
+    })
+    await createTokenWithPlaintext(plaintext)
+    const anchor = screen.getByTestId<HTMLAnchorElement>('workbuddy-deeplink')
+    const prompt = [
+      '网关：https://gateway.example.org/v1',
+      `Key：${plaintext}`,
+      '胶囊：gateway',
+    ].join('\n')
+    expect(anchor.href).toBe(
+      `workbuddy://task?action=start&skills=wb-models&prompt=${encodeURIComponent(prompt)}&brand=gateway`
+    )
+  })
+
+  it('reopens the same link without showing the key, then removes the action on revocation', async () => {
+    const plaintext = 'sk-coding-plaintext-value'
+    const { user } = await createTokenWithPlaintext(plaintext)
+    const href =
+      screen.getByTestId<HTMLAnchorElement>('workbuddy-deeplink').href
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByTestId('workbuddy-deeplink')).toBeNull()
+    await user.click(
+      await screen.findByRole('button', { name: 'Connect WorkBuddy' })
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Connect WorkBuddy',
+    })
+    expect(dialog).toHaveAccessibleDescription('Laptop · sk-coding-abcdef…')
+    expect(dialog).not.toHaveTextContent(plaintext)
+    expect(
+      within(dialog).getByRole('link', { name: 'Open in WorkBuddy' })
+    ).toHaveAttribute('href', href)
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }))
+
+    const revoked = makeToken({ status: 'revoked' })
+    vi.mocked(revokeCodingPlanToken).mockResolvedValue(revoked)
+    vi.mocked(getCodingPlanTokens).mockResolvedValue([revoked])
+    await user.click(screen.getByRole('button', { name: 'Open menu' }))
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Revoke token' })
+    )
+    await user.click(await screen.findByRole('button', { name: 'Revoke' }))
+    expect(
+      await screen.findByText('Revoked', { selector: 'span.cs-status' })
+    ).toBeVisible()
+    expect(revokeCodingPlanToken).toHaveBeenCalledWith(7)
+    expect(
+      screen.queryByRole('button', { name: 'Connect WorkBuddy' })
+    ).toBeNull()
+  })
+
+  it('never reuses a new key for another active token with the same prefix', async () => {
+    const { user } = await createTokenWithPlaintext(
+      'sk-coding-plaintext-value',
+      [makeToken({ id: 8, name: 'Other' })]
+    )
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    const other = await screen.findByRole('row', { name: /Other/ })
+    await user.click(
+      within(other).getByRole('button', { name: 'Connect WorkBuddy' })
+    )
+    expect(screen.queryByTestId('workbuddy-deeplink')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('cannot reuse a WorkBuddy link after the token card unmounts', async () => {
+    const { user, card } = await createTokenWithPlaintext(
+      'sk-coding-plaintext-value'
+    )
+    card.unmount()
+    renderCard(makeSubscription())
+    await user.click(
+      await screen.findByRole('button', { name: 'Connect WorkBuddy' })
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Create token and connect' })
+    ).toBeVisible()
+    expect(screen.queryByTestId('workbuddy-deeplink')).toBeNull()
+  })
+
+  it('reports a failed link copy without closing the dialog', async () => {
+    const { user } = await createTokenWithPlaintext('sk-coding-plaintext-value')
+    vi.mocked(copyToClipboard).mockResolvedValue(false)
+    const error = vi.spyOn(toast, 'error')
+    try {
+      await user.click(screen.getByRole('button', { name: 'Copy deep link' }))
+      expect(error).toHaveBeenCalledWith('Copy failed')
+      expect(
+        screen.getByRole('link', { name: 'Open in WorkBuddy' })
+      ).toBeVisible()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('warns instead of offering an oversized WorkBuddy link', async () => {
+    await createTokenWithPlaintext('k'.repeat(9000))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The prompt exceeds the 8000 character limit.'
+    )
+    expect(screen.queryByTestId('workbuddy-deeplink')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Copy deep link' })
+    ).toBeDisabled()
+  })
+
+  it('warns when the expanded deep link URL exceeds 16384 characters', async () => {
+    // 4000 个 emoji 的提示词未超过 8000 码点，但编码后 URL 会超过 16K。
+    await createTokenWithPlaintext('🔥'.repeat(4000))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The deep link exceeds the 16384 character limit.'
+    )
+    expect(screen.queryByTestId('workbuddy-deeplink')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Copy deep link' })
+    ).toBeDisabled()
   })
 
   it('keeps token creation to a single name field without protocol choices', async () => {

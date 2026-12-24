@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
 /* APIDUO:coding-plan-currency:BEGIN */
 import { normalizeCodingPlanCurrencySetting } from '@/features/apiduo-coding-plan/lib/currency'
+import { normalizeWorkBuddyLinkTemplate } from '@/features/apiduo-coding-plan/lib/workbuddy-deeplink'
 import { getStatus } from '@/lib/api'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 /* APIDUO:coding-plan-currency:END */
@@ -90,6 +91,11 @@ export function mapStatusDataToConfig(
   const codingPublicOrigin =
     (data.coding_public_origin as string | undefined)?.trim() || ''
   /* APIDUO:coding-surface:END */
+  /* APIDUO:workbuddy-link:BEGIN */
+  const codingPlanWorkBuddyLink = normalizeWorkBuddyLinkTemplate(
+    data.coding_plan_workbuddy_link
+  )
+  /* APIDUO:workbuddy-link:END */
 
   return {
     systemName: (data.system_name as string | undefined) || DEFAULT_SYSTEM_NAME,
@@ -108,6 +114,9 @@ export function mapStatusDataToConfig(
     surface,
     codingPublicOrigin,
     /* APIDUO:coding-surface:END */
+    /* APIDUO:workbuddy-link:BEGIN */
+    codingPlanWorkBuddyLink,
+    /* APIDUO:workbuddy-link:END */
     currency,
   }
 }

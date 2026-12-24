@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 
 /* APIDUO:coding-plan-currency:BEGIN */
 import type { CodingPlanCurrencySetting } from '@/features/apiduo-coding-plan/lib/currency'
+import type { WorkBuddyLinkTemplate } from '@/features/apiduo-coding-plan/lib/workbuddy-deeplink'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 /* APIDUO:coding-plan-currency:END */
 
@@ -43,6 +44,10 @@ export interface SystemConfig {
   /** coding 门面对外公开 origin（接入命令与回跳展示）。 */
   codingPublicOrigin?: string
   /* APIDUO:coding-surface:END */
+  /* APIDUO:workbuddy-link:BEGIN */
+  /** WorkBuddy 接入深链模板覆盖（后台配置）；空字段回落内置默认。 */
+  codingPlanWorkBuddyLink?: WorkBuddyLinkTemplate
+  /* APIDUO:workbuddy-link:END */
   currency: CurrencyConfig
 }
 
@@ -83,6 +88,9 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         surface: 'full',
         codingPublicOrigin: '',
         /* APIDUO:coding-surface:END */
+        /* APIDUO:workbuddy-link:BEGIN */
+        codingPlanWorkBuddyLink: { url_template: '', prompt_template: '' },
+        /* APIDUO:workbuddy-link:END */
         currency: { ...DEFAULT_CURRENCY_CONFIG },
       },
       loading: true,

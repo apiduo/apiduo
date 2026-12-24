@@ -219,8 +219,20 @@ func TestGetStatusExposesCodingPlanEnabled(t *testing.T) {
 	assert.Equal(t, true, status["coding_plan_enabled"])
 	assert.Equal(t, model.DefaultCodingPlanDisplayName, status["coding_plan_display_name"])
 	assert.Equal(t, map[string]any{"mode": model.CodingPlanCurrencyInherit}, status["coding_plan_display_currency"])
+	assert.Equal(t, map[string]any{"url_template": "", "prompt_template": ""}, status["coding_plan_workbuddy_link"], "未配置时下发空模板，由前端回落内置默认")
 
-	_, err := model.SetCodingPlanCurrencySetting(model.CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3})
+	savedLink, err := model.SetCodingPlanWorkBuddyLink(model.CodingPlanWorkBuddyLink{
+		URLTemplate:    "workbuddy://task?prompt={prompt}",
+		PromptTemplate: "网关：{base_url}\nKey：{key}",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = model.SetCodingPlanWorkBuddyLink(model.DefaultCodingPlanWorkBuddyLink())
+	})
+	status = readStatus()
+	assert.Equal(t, map[string]any{"url_template": savedLink.URLTemplate, "prompt_template": savedLink.PromptTemplate}, status["coding_plan_workbuddy_link"])
+
+	_, err = model.SetCodingPlanCurrencySetting(model.CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = model.SetCodingPlanCurrencySetting(model.DefaultCodingPlanCurrencySetting())

@@ -37,12 +37,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, parseQuotaFromDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getServerErrorSources } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   CODING_PLAN_ADMIN_QUERY_KEY,
@@ -82,6 +84,14 @@ import {
 import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
 import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
 import { mergeModelPrefixes, resolveModelScope } from '../lib/model-scope'
+import {
+  EMPTY_WORKBUDDY_LINK_TEMPLATE,
+  WORKBUDDY_DEEPLINK_PROMPT_TEMPLATE,
+  WORKBUDDY_DEEPLINK_URL_TEMPLATE,
+  normalizeWorkBuddyLinkTemplate,
+  validateWorkBuddyLinkTemplate,
+  type WorkBuddyLinkTemplate,
+} from '../lib/workbuddy-deeplink'
 import type {
   CodingPlanAdminPayload,
   CodingPlanSettingsUpdatePayload,
@@ -246,6 +256,8 @@ export function CodingPlanSettingsSection() {
     useState<CodingPlanCurrencySetting | null>(null)
   const [brandingDraft, setBrandingDraft] =
     useState<CodingPlanSiteBranding | null>(null)
+  const [workbuddyDraft, setWorkbuddyDraft] =
+    useState<WorkBuddyLinkTemplate | null>(null)
   const [modelSearch, setModelSearch] = useState('')
   const [commonText, setCommonText] = useState<string | null>(null)
   const [commonModelSearch, setCommonModelSearch] = useState('')
@@ -517,6 +529,19 @@ export function CodingPlanSettingsSection() {
     }
   }
 
+  const savedWorkbuddy = normalizeWorkBuddyLinkTemplate(data?.workbuddy_link)
+  const workbuddyValue = workbuddyDraft ?? savedWorkbuddy
+  const {
+    template: workbuddyTemplate,
+    urlError,
+    promptError,
+  } = validateWorkBuddyLinkTemplate(workbuddyValue)
+  const workbuddyDirty =
+    workbuddyTemplate.url_template !== savedWorkbuddy.url_template ||
+    workbuddyTemplate.prompt_template !== savedWorkbuddy.prompt_template
+  const usingWorkbuddyDefaults =
+    !savedWorkbuddy.url_template && !savedWorkbuddy.prompt_template
+
   const savedCurrency = data?.display_currency ?? DEFAULT_CODING_PLAN_CURRENCY
   const currencyValue = currencyDraft ?? savedCurrency
   const currencyDirty =
@@ -553,6 +578,7 @@ export function CodingPlanSettingsSection() {
     unsavedPlanIds.length > 0 ||
     displayNameDirty ||
     brandingDirty ||
+    workbuddyDirty ||
     currencyDirty
   useEffect(() => {
     if (!hasUnsavedChanges) return
@@ -708,6 +734,28 @@ export function CodingPlanSettingsSection() {
       setBrandingDraft(null)
       toast.success(t('Branding saved'))
       invalidateCodingPlanReaderQueries(queryClient)
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+
+  const workbuddyLinkMutation = useMutation({
+    mutationFn: (value: WorkBuddyLinkTemplate) =>
+      updateCodingPlanSettings({ workbuddy_link: value }),
+    onSuccess: (result, value) => {
+      const saved = result.workbuddy_link ?? value
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) => (current ? { ...current, workbuddy_link: saved } : current)
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setWorkbuddyDraft(null)
+      useSystemConfigStore
+        .getState()
+        .setConfig({ codingPlanWorkBuddyLink: saved })
+      invalidateCodingPlanReaderQueries(queryClient)
+      toast.success(t('WorkBuddy deep link saved'))
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
   })
@@ -1188,6 +1236,131 @@ export function CodingPlanSettingsSection() {
           >
             {brandingMutation.isPending ? t('Saving...') : t('Save branding')}
           </Button>
+        </div>
+        <div className='flex flex-col gap-3 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label className='text-sm font-semibold'>
+              {t('WorkBuddy deep link')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Used by the "Open in WorkBuddy" link on the API tokens page. Leave both templates empty to use the built-in defaults.'
+              )}
+            </p>
+          </div>
+          <div className='space-y-1.5'>
+            <Label
+              htmlFor='coding-plan-workbuddy-url'
+              className='text-xs font-medium'
+            >
+              {t('Deep link URL template')}
+            </Label>
+            <Textarea
+              id='coding-plan-workbuddy-url'
+              disabled={workbuddyLinkMutation.isPending}
+              aria-invalid={!!urlError}
+              aria-describedby={
+                urlError ? 'coding-plan-workbuddy-url-error' : undefined
+              }
+              rows={2}
+              spellCheck={false}
+              className='font-mono text-xs'
+              placeholder={WORKBUDDY_DEEPLINK_URL_TEMPLATE}
+              value={workbuddyValue.url_template}
+              onChange={(event) =>
+                setWorkbuddyDraft({
+                  ...workbuddyValue,
+                  url_template: event.target.value,
+                })
+              }
+            />
+            <FieldErrors
+              id='coding-plan-workbuddy-url-error'
+              errors={urlError ? [t(urlError)] : []}
+            />
+            <p className='text-muted-foreground text-xs'>
+              {t('{prompt} is replaced with the percent-encoded prompt text.')}{' '}
+              {t(
+                'The URL also supports {base_url}, {key}, {label} and {hover} without encoding.'
+              )}
+            </p>
+          </div>
+          <div className='space-y-1.5'>
+            <Label
+              htmlFor='coding-plan-workbuddy-prompt'
+              className='text-xs font-medium'
+            >
+              {t('Deep link prompt template')}
+            </Label>
+            <Textarea
+              id='coding-plan-workbuddy-prompt'
+              disabled={workbuddyLinkMutation.isPending}
+              aria-invalid={!!promptError}
+              aria-describedby={
+                promptError ? 'coding-plan-workbuddy-prompt-error' : undefined
+              }
+              rows={10}
+              spellCheck={false}
+              className='min-h-56 font-mono text-xs'
+              placeholder={WORKBUDDY_DEEPLINK_PROMPT_TEMPLATE}
+              value={workbuddyValue.prompt_template}
+              onChange={(event) =>
+                setWorkbuddyDraft({
+                  ...workbuddyValue,
+                  prompt_template: event.target.value,
+                })
+              }
+            />
+            <FieldErrors
+              id='coding-plan-workbuddy-prompt-error'
+              errors={promptError ? [t(promptError)] : []}
+            />
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Prompt variables: {base_url} (gateway /v1 URL), {key} (plaintext token), {label} (promo capsule), {hover} (capsule hover text).'
+              )}
+            </p>
+          </div>
+          {!urlError && !promptError && (
+            <p className='text-muted-foreground text-xs'>
+              {t('Templates are public. Use {key} instead of pasting a token.')}
+            </p>
+          )}
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              type='button'
+              size='sm'
+              disabled={
+                !workbuddyDirty ||
+                !!urlError ||
+                !!promptError ||
+                workbuddyLinkMutation.isPending
+              }
+              onClick={() => workbuddyLinkMutation.mutate(workbuddyTemplate)}
+            >
+              {workbuddyLinkMutation.isPending
+                ? t('Saving...')
+                : t('Save deep link')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              disabled={
+                workbuddyLinkMutation.isPending ||
+                (usingWorkbuddyDefaults && !workbuddyDirty)
+              }
+              onClick={() => {
+                if (usingWorkbuddyDefaults) {
+                  setWorkbuddyDraft(null)
+                  return
+                }
+                workbuddyLinkMutation.mutate(EMPTY_WORKBUDDY_LINK_TEMPLATE)
+              }}
+            >
+              {t('Restore defaults')}
+            </Button>
+          </div>
         </div>
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <p className='text-muted-foreground max-w-prose text-sm'>

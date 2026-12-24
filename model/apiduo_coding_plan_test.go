@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -271,6 +272,139 @@ func TestCodingPlanSiteBrandingNormalizeAndPersist(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, CodingPlanSiteBranding{}, cleared)
 	assert.Equal(t, CodingPlanSiteBranding{}, GetCodingPlanSiteBranding())
+}
+
+func TestCodingPlanWorkBuddyLinkNormalizeAndPersist(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	t.Cleanup(func() { DB.Exec("DELETE FROM options") })
+
+	assert.Equal(t, CodingPlanWorkBuddyLink{}, GetCodingPlanWorkBuddyLink(), "未配置默认使用前端内置模板")
+
+	require.NoError(t, SetOptionRaw(CodingPlanWorkBuddyLinkOptionKey, "{not-json"))
+	assert.Equal(t, CodingPlanWorkBuddyLink{}, GetCodingPlanWorkBuddyLink(), "脏数据回落默认")
+	for _, prompt := range []string{
+		strings.Repeat("🔥", CodingPlanWorkBuddyPromptMaxLength+1),
+		strings.Repeat("🔥", 1500), // 8000 码点内但编码后展开 URL 超过 16384
+		CodingPlanTokenKeyPrefix + strings.Repeat("x", codingPlanTokenRandomLength),
+	} {
+		encoded, err := common.Marshal(CodingPlanWorkBuddyLink{PromptTemplate: prompt})
+		require.NoError(t, err)
+		require.NoError(t, SetOptionRaw(CodingPlanWorkBuddyLinkOptionKey, string(encoded)))
+		assert.Empty(t, GetCodingPlanWorkBuddyLink(), "拒绝下发超长/展开超限/含明文令牌的旧配置")
+	}
+
+	defaultURL := "workbuddy://task?action=start&skills=wb-models&model=default&prompt={prompt}"
+	defaultPrompt := "网关：{base_url}\nAPI Key：{key}"
+	maxURL := defaultURL + strings.Repeat("🔥", CodingPlanWorkBuddyURLMaxLength-len(defaultURL))
+	// 8000 个 ASCII 码点：编码后长度 8000，加 2048 码点的 URL 模板约 10040，未触发展开后的 16384 上限。
+	maxPrompt := strings.Repeat("a", CodingPlanWorkBuddyPromptMaxLength)
+	normalized, err := NormalizeCodingPlanWorkBuddyLink(CodingPlanWorkBuddyLink{
+		URLTemplate: "\ufeff" + maxURL + "\u0085", PromptTemplate: "\u0085" + maxPrompt + "\ufeff",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanWorkBuddyLink{URLTemplate: maxURL, PromptTemplate: maxPrompt}, normalized)
+	// 同样的 8000 码点换成 4 字节字符：编码后 96000，超过展开 URL 上限，必须拒绝。
+	_, err = NormalizeCodingPlanWorkBuddyLink(CodingPlanWorkBuddyLink{
+		URLTemplate: maxURL, PromptTemplate: strings.Repeat("🔥", CodingPlanWorkBuddyPromptMaxLength),
+	})
+	assert.ErrorContains(t, err, "The deep link exceeds the 16384 character limit.")
+	for _, space := range []string{"\u0085", "\u3000", "\u00a0", "\ufeff", "\v", "\f"} {
+		_, err := NormalizeCodingPlanWorkBuddyLink(CodingPlanWorkBuddyLink{URLTemplate: defaultURL + "&x=a" + space + "b"})
+		assert.ErrorContains(t, err, "whitespace")
+	}
+
+	cases := []struct {
+		name    string
+		input   CodingPlanWorkBuddyLink
+		want    CodingPlanWorkBuddyLink
+		wantErr string
+	}{
+		{name: "empty uses defaults", input: CodingPlanWorkBuddyLink{}, want: CodingPlanWorkBuddyLink{}},
+		{
+			name:    "reject literal token in url",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: defaultURL + "&key=" + CodingPlanTokenKeyPrefix + strings.Repeat("x", codingPlanTokenRandomLength)},
+			wantErr: "Templates are public. Use {key} instead of pasting a token.",
+		},
+		{
+			name:    "scheme is case sensitive",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: "WorkBuddy://task?prompt={prompt}"},
+			wantErr: "Deep link URL template must start with workbuddy://",
+		},
+		{
+			name:  "trims both templates",
+			input: CodingPlanWorkBuddyLink{URLTemplate: "  " + defaultURL + " ", PromptTemplate: "\n" + defaultPrompt + "\n"},
+			want:  CodingPlanWorkBuddyLink{URLTemplate: defaultURL, PromptTemplate: defaultPrompt},
+		},
+		{
+			name:  "prompt override only keeps default url",
+			input: CodingPlanWorkBuddyLink{PromptTemplate: defaultPrompt},
+			want:  CodingPlanWorkBuddyLink{PromptTemplate: defaultPrompt},
+		},
+		{
+			name:    "url scheme must be workbuddy",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: "https://example.com/?q={prompt}"},
+			wantErr: "Deep link URL template must start with workbuddy://",
+		},
+		{
+			name:    "url must carry the prompt placeholder",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: "workbuddy://task?action=start"},
+			wantErr: "Deep link URL template must contain {prompt}",
+		},
+		{
+			name:    "url must not contain whitespace",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: "workbuddy://task?action=start&x=a b&prompt={prompt}"},
+			wantErr: "Deep link URL template must not contain whitespace",
+		},
+		{
+			name:    "url too long",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: "workbuddy://task?prompt={prompt}&pad=" + strings.Repeat("a", CodingPlanWorkBuddyURLMaxLength)},
+			wantErr: "Deep link URL template must be 2048 characters or fewer",
+		},
+		{
+			name:    "expanded url too long with heavy prompt",
+			input:   CodingPlanWorkBuddyLink{PromptTemplate: strings.Repeat("🔥", 1500)},
+			wantErr: "The deep link exceeds the 16384 character limit.",
+		},
+		{
+			name:    "expanded url too long with repeated prompt placeholder",
+			input:   CodingPlanWorkBuddyLink{URLTemplate: "workbuddy://task?p={prompt}&q={prompt}"},
+			wantErr: "The deep link exceeds the 16384 character limit.",
+		},
+		{
+			name:    "prompt too long",
+			input:   CodingPlanWorkBuddyLink{PromptTemplate: strings.Repeat("字", CodingPlanWorkBuddyPromptMaxLength+1)},
+			wantErr: "Deep link prompt template must be 8000 characters or fewer",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NormalizeCodingPlanWorkBuddyLink(tc.input)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Equal(t, tc.wantErr, err.Error())
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	saved, err := SetCodingPlanWorkBuddyLink(CodingPlanWorkBuddyLink{URLTemplate: defaultURL, PromptTemplate: defaultPrompt})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanWorkBuddyLink{URLTemplate: defaultURL, PromptTemplate: defaultPrompt}, saved)
+	assert.Equal(t, saved, GetCodingPlanWorkBuddyLink())
+
+	// 非法更新被拒且不覆盖已保存值。
+	_, err = SetCodingPlanWorkBuddyLink(CodingPlanWorkBuddyLink{URLTemplate: "javascript:alert({prompt})"})
+	require.Error(t, err)
+	assert.Equal(t, saved, GetCodingPlanWorkBuddyLink())
+
+	// 清空两段回到内置默认。
+	cleared, err := SetCodingPlanWorkBuddyLink(CodingPlanWorkBuddyLink{})
+	require.NoError(t, err)
+	assert.Equal(t, CodingPlanWorkBuddyLink{}, cleared)
+	assert.Equal(t, CodingPlanWorkBuddyLink{}, GetCodingPlanWorkBuddyLink())
 }
 
 func TestCodingPlanCommonModelPrefixesAndSnapshot(t *testing.T) {

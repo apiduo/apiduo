@@ -170,6 +170,8 @@ func GetStatus(c *gin.Context) {
 	data["coding_plan_display_name"] = model.GetCodingPlanDisplayName()
 	data["coding_plan_enabled"] = model.IsCodingPlanEnabled()
 	data["coding_plan_display_currency"] = model.GetCodingPlanCurrencySetting()
+	// WorkBuddy 接入深链模板覆盖；令牌页据此拼装 workbuddy://task 超链接，空值回落内置默认。
+	data["coding_plan_workbuddy_link"] = model.GetCodingPlanWorkBuddyLink()
 	/* APIDUO:coding-domain:BEGIN */
 	if common.ApiduoSurfaceForHost(c.Request.Host) == common.SurfaceCoding {
 		b := model.GetCodingPlanSiteBranding()

@@ -27,6 +27,7 @@ type CodingPlanSettingsUpdate struct {
 	DisplayName         *string
 	DisplayCurrency     *CodingPlanCurrencySetting
 	SiteBranding        *CodingPlanSiteBranding
+	WorkBuddyLink       *CodingPlanWorkBuddyLink
 	CommonModelPrefixes *[]string
 }
 
@@ -71,6 +72,17 @@ func ApplyCodingPlanSettings(update CodingPlanSettingsUpdate) error {
 			return err
 		}
 		values[CodingPlanSiteBrandingOptionKey] = string(encoded)
+	}
+	if update.WorkBuddyLink != nil {
+		normalized, err := NormalizeCodingPlanWorkBuddyLink(*update.WorkBuddyLink)
+		if err != nil {
+			return common.NewMessage(err.Error())
+		}
+		encoded, err := common.Marshal(normalized)
+		if err != nil {
+			return err
+		}
+		values[CodingPlanWorkBuddyLinkOptionKey] = string(encoded)
 	}
 	if update.CommonModelPrefixes != nil {
 		normalized, err := NormalizeCodingPlanCommonModelPrefixes(*update.CommonModelPrefixes)

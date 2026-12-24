@@ -1486,3 +1486,13 @@ files	456
 blocks	2239
 added	25593
 deleted	8662
+# 2026-12-24 WorkBuddy 接入深链模板改为后台可配（变量 {base_url}/{key}/{label}/{hover}/{prompt}）：
+# 上游文件最小挂接 = status-query.ts（+2 块 / +9 行：模板规范化 import 与字段映射）、
+# system-config-store.ts（+2 块 / +8 行：模板类型与默认值）、controller/misc.go（+2 行，落在既有
+# coding-plan-display-name 块内：/api/status 下发 coding_plan_workbuddy_link）。模板替换、默认口径、
+# 后台编辑与测试均在 apiduo 自有文件/新增测试文件内，不进合并面。
+# 相对上一条预算实测 +0 files / +4 blocks / +19 added / +0 deleted，按 -cost 实测同步。
+files	456
+blocks	2243
+added	25612
+deleted	8662

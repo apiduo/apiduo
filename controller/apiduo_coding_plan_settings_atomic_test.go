@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -75,6 +77,99 @@ func TestAdminUpdateCodingPlanSettingsIsAtomic(t *testing.T) {
 	assert.Equal(t, "Plan Name", model.GetCodingPlanDisplayName())
 	assert.Equal(t, model.CodingPlanCurrencySetting{Mode: "CNY", Rate: 7.3}, model.GetCodingPlanCurrencySetting())
 	assert.Equal(t, []string{"claude-*"}, model.GetCodingPlanCommonModelPrefixes())
+}
+
+// WorkBuddy 深链模板覆盖：非法模板与其它字段同批提交时整体拒绝；
+// 保存后更新与列表接口都返回规范化后的模板，空模板回到默认。
+func TestAdminUpdateCodingPlanWorkBuddyLink(t *testing.T) {
+	for _, d := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(d.kind, func(t *testing.T) {
+			dsn := os.Getenv(d.env)
+			if d.env != "" && dsn == "" {
+				t.Skip("set " + d.env + " to run this database")
+			}
+			testAdminUpdateCodingPlanWorkBuddyLink(t, setupCodingPlanAdminAPIWithDialect(t, d.kind, dsn))
+		})
+	}
+}
+
+func testAdminUpdateCodingPlanWorkBuddyLink(t *testing.T, engine *gin.Engine) {
+	// 非法 URL 模板（非 workbuddy://）与合法的显示名同批提交：整批拒绝，不留半套配置。
+	rejected := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{
+		"display_name": "Half Applied",
+		"workbuddy_link": gin.H{
+			"url_template":    "https://evil.example.com/?prompt={prompt}",
+			"prompt_template": "网关：{base_url}",
+		},
+	}))
+	assert.False(t, rejected.Success)
+	assert.Contains(t, rejected.Message, "must start with workbuddy://")
+	assert.Equal(t, model.DefaultCodingPlanDisplayName, model.GetCodingPlanDisplayName())
+	assert.Equal(t, model.CodingPlanWorkBuddyLink{}, model.GetCodingPlanWorkBuddyLink())
+
+	invalid := []gin.H{
+		{"url_template": "workbuddy://task?action=start", "prompt_template": ""}, // 缺 {prompt}
+		{"url_template": "workbuddy://task?prompt={prompt}&x=a b", "prompt_template": ""},
+		{"url_template": "", "prompt_template": strings.Repeat("字", model.CodingPlanWorkBuddyPromptMaxLength+1)},
+		{"url_template": "workbuddy://task?prompt={prompt}", "prompt_template": strings.Repeat("🔥", 1500)}, // 展开后超 16384
+	}
+	for _, link := range invalid {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{"workbuddy_link": link}))
+		assert.False(t, envelope.Success, "非法深链模板必须拒绝: %v", link)
+		assert.Equal(t, model.CodingPlanWorkBuddyLink{}, model.GetCodingPlanWorkBuddyLink())
+	}
+
+	// 合法模板：响应与列表接口一致返回规范化结果。
+	update := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{
+		"workbuddy_link": gin.H{
+			"url_template":    "  workbuddy://task?action=start&skills=wb-models&prompt={prompt}  ",
+			"prompt_template": "\n网关：{base_url}\nKey：{key}\n",
+		},
+	}))
+	require.True(t, update.Success, update.Message)
+	want := model.CodingPlanWorkBuddyLink{
+		URLTemplate:    "workbuddy://task?action=start&skills=wb-models&prompt={prompt}",
+		PromptTemplate: "网关：{base_url}\nKey：{key}",
+	}
+	for _, envelope := range []codingPlanEnvelope{update, decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodGet, "/plans", nil))} {
+		require.True(t, envelope.Success, envelope.Message)
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(envelope.Data, &payload))
+		assert.Equal(t, map[string]any{
+			"url_template":    want.URLTemplate,
+			"prompt_template": want.PromptTemplate,
+		}, payload["workbuddy_link"])
+	}
+
+	literal := model.CodingPlanTokenKeyPrefix + strings.Repeat("x", 40)
+	rejected = decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", gin.H{
+		"display_name":   "Half Applied",
+		"workbuddy_link": gin.H{"prompt_template": "Key: " + literal},
+	}))
+	require.False(t, rejected.Success)
+	assert.Contains(t, rejected.Message, "Use {key}")
+	assert.NotContains(t, rejected.Message, literal)
+	assert.Equal(t, model.DefaultCodingPlanDisplayName, model.GetCodingPlanDisplayName())
+	assert.Equal(t, want, model.GetCodingPlanWorkBuddyLink())
+
+	for _, tc := range []struct {
+		body gin.H
+		link model.CodingPlanWorkBuddyLink
+	}{
+		{gin.H{"display_name": "Another plan"}, want},
+		{gin.H{"workbuddy_link": gin.H{"url_template": want.URLTemplate}}, model.CodingPlanWorkBuddyLink{URLTemplate: want.URLTemplate}},
+		{gin.H{"workbuddy_link": gin.H{"prompt_template": "🔥{key}"}}, model.CodingPlanWorkBuddyLink{PromptTemplate: "🔥{key}"}},
+		{gin.H{"workbuddy_link": gin.H{"url_template": "", "prompt_template": ""}}, model.CodingPlanWorkBuddyLink{}},
+	} {
+		envelope := decodeCodingPlanEnvelope(t, codingPlanRequest(engine, http.MethodPut, "/settings", tc.body))
+		require.True(t, envelope.Success, envelope.Message)
+		var payload struct {
+			Link *model.CodingPlanWorkBuddyLink `json:"workbuddy_link"`
+		}
+		require.NoError(t, common.Unmarshal(envelope.Data, &payload))
+		assert.Equal(t, &tc.link, payload.Link)
+		assert.Equal(t, tc.link, model.GetCodingPlanWorkBuddyLink())
+	}
 }
 
 // 旧上下架/编辑接口虽然不接收版本号，也必须刷新 coding_version，

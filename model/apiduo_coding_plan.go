@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
@@ -745,6 +748,203 @@ func SetCodingPlanSiteBranding(in CodingPlanSiteBranding) (CodingPlanSiteBrandin
 	}
 	if err := SetOptionRaw(CodingPlanSiteBrandingOptionKey, string(encoded)); err != nil {
 		return CodingPlanSiteBranding{}, err
+	}
+	return normalized, nil
+}
+
+// WorkBuddy 接入深链模板在 options 表里的键与上限。
+//
+// 深链由前端拼装（workbuddy://task?...&prompt=<百分号编码后的提示词>），后端只保存
+// 模板覆盖：url_template 用 {prompt} 占位；prompt_template 用 {base_url}（网关 /v1 地址）、
+// {key}（sk-coding 明文令牌）、{label}（促销胶囊标签）与 {hover}（胶囊悬停文案）占位。
+// 两段都为空表示使用前端内置默认口径，因此默认文案只在 web 端维护一份。
+const (
+	CodingPlanWorkBuddyLinkOptionKey     = "coding_plan_setting.workbuddy_link"
+	CodingPlanWorkBuddyURLMaxLength      = 2048
+	CodingPlanWorkBuddyPromptMaxLength   = 8000
+	CodingPlanWorkBuddyURLPrefix         = "workbuddy://"
+	CodingPlanWorkBuddyPromptPlaceholder = "{prompt}"
+	// 展开后整条深链的硬上限：前端构造时同口径校验（令牌弹窗显示超限警示、不再提供链接），
+	// 保存时用变量取值上界做静态预检，避免保存出必然超限或可被单次放大到极端长度的模板。
+	CodingPlanWorkBuddyExpandedURLMaxLength = 16384
+	// 变量取值上界（码点数）：base_url = "https://" + 253 主机名 + "/v1" = 264；key = "sk-coding-" + 40 = 47；
+	// label = DNS 单标签上限 63；hover = "🔥Token多多就去 "（11）+ 253 主机名 = 264。
+	CodingPlanWorkBuddyBaseURLMaxLength = 264
+	CodingPlanWorkBuddyKeyMaxLength     = 47
+	CodingPlanWorkBuddyLabelMaxLength   = 63
+	CodingPlanWorkBuddyHoverMaxLength   = 264
+	// 内置默认提示词由前端维护（约 700 码点），按 1024 码点估算上界：1024×12 = 12288，
+	// 加 2048 码点的 URL 模板仍低于 16384。前端单测锁定内置提示词不超过该上限。
+	CodingPlanWorkBuddyDefaultPromptMaxLength = 1024
+	// 内置默认 URL 模板（前端 lib/workbuddy-deeplink.ts）约 99 码点，按 128 估算上界。
+	CodingPlanWorkBuddyDefaultURLBudget = 128
+)
+
+// CodingPlanWorkBuddyLink 是 WorkBuddy 深链的 URL 与提示词模板覆盖配置。
+type CodingPlanWorkBuddyLink struct {
+	URLTemplate    string `json:"url_template"`
+	PromptTemplate string `json:"prompt_template"`
+}
+
+// DefaultCodingPlanWorkBuddyLink 返回使用前端内置默认模板的空配置。
+func DefaultCodingPlanWorkBuddyLink() CodingPlanWorkBuddyLink {
+	return CodingPlanWorkBuddyLink{}
+}
+
+// 模板会匿名下发，按令牌生成格式拦截误粘贴的完整明文，保留前缀说明和 {key}。
+var workBuddyLiteralToken = regexp.MustCompile(CodingPlanTokenKeyPrefix + "[a-zA-Z0-9]{" + strconv.Itoa(codingPlanTokenRandomLength) + "}")
+
+var workBuddyTemplateVariable = regexp.MustCompile(`\{(base_url|key|label|hover|prompt)\}`)
+
+func isWorkBuddySpace(r rune) bool {
+	return unicode.IsSpace(r) || r == '\uFEFF'
+}
+
+// workBuddyEncodedRuneLength 返回单个字符经 encodeURIComponent 后的最坏长度（UTF-8 字节每字节 3 个 ASCII 字符；
+// 未保留集合的 ASCII 也是 3）。
+func workBuddyEncodedRuneLength(r rune) int {
+	if r < utf8.RuneSelf {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || strings.ContainsRune("-_.!~*'()", r) {
+			return 1
+		}
+		return 3
+	}
+	switch utf8.RuneLen(r) {
+	case 2:
+		return 6
+	case 3:
+		return 9
+	default:
+		return 12
+	}
+}
+
+// workBuddyMaxEncodedPromptLength 返回提示词模板按变量上界展开并编码后的最大字符数。
+// 提示词模板为空表示使用前端内置默认提示词，按《CodingPlanWorkBuddyDefaultPromptMaxLength》估算。
+func workBuddyMaxEncodedPromptLength(promptTemplate string) int {
+	if promptTemplate == "" {
+		return CodingPlanWorkBuddyDefaultPromptMaxLength * 12
+	}
+	total := 0
+	addLiteral := func(s string) {
+		for _, r := range s {
+			total += workBuddyEncodedRuneLength(r)
+		}
+	}
+	last := 0
+	for _, loc := range workBuddyTemplateVariable.FindAllStringSubmatchIndex(promptTemplate, -1) {
+		addLiteral(promptTemplate[last:loc[0]])
+		switch promptTemplate[loc[2]:loc[3]] {
+		case "base_url":
+			total += CodingPlanWorkBuddyBaseURLMaxLength * 3
+		case "key":
+			total += CodingPlanWorkBuddyKeyMaxLength
+		case "label":
+			total += CodingPlanWorkBuddyLabelMaxLength
+		case "hover":
+			// "🔥Token多多就去 "（🔥 12 + 5 + 多多就去 36 + 空格 3 = 56）+ 主机名 253，取 320 作上界。
+			total += 320
+		default:
+			// {prompt} 不在提示词里替换，按原样字面量计入。
+			addLiteral(promptTemplate[loc[0]:loc[1]])
+		}
+		last = loc[1]
+	}
+	addLiteral(promptTemplate[last:])
+	return total
+}
+
+// workBuddyMaxExpandedURLLength 返回深链模板按变量上界展开后的最大字符数（码点数）。
+// 模板为空时对应前端内置默认模板，按预留预算计入。
+func workBuddyMaxExpandedURLLength(urlTemplate, promptTemplate string) int {
+	promptLen := workBuddyMaxEncodedPromptLength(promptTemplate)
+	if urlTemplate == "" {
+		return CodingPlanWorkBuddyDefaultURLBudget + promptLen
+	}
+	total := 0
+	last := 0
+	for _, loc := range workBuddyTemplateVariable.FindAllStringSubmatchIndex(urlTemplate, -1) {
+		total += utf8.RuneCountInString(urlTemplate[last:loc[0]])
+		switch urlTemplate[loc[2]:loc[3]] {
+		case "prompt":
+			total += promptLen
+		case "base_url":
+			total += CodingPlanWorkBuddyBaseURLMaxLength
+		case "key":
+			total += CodingPlanWorkBuddyKeyMaxLength
+		case "label":
+			total += CodingPlanWorkBuddyLabelMaxLength
+		case "hover":
+			total += CodingPlanWorkBuddyHoverMaxLength
+		}
+		last = loc[1]
+	}
+	total += utf8.RuneCountInString(urlTemplate[last:])
+	return total
+}
+
+// NormalizeCodingPlanWorkBuddyLink 校验并规范化深链模板覆盖配置（两段都允许为空）。
+func NormalizeCodingPlanWorkBuddyLink(in CodingPlanWorkBuddyLink) (CodingPlanWorkBuddyLink, error) {
+	in.URLTemplate = strings.TrimFunc(in.URLTemplate, isWorkBuddySpace)
+	in.PromptTemplate = strings.TrimFunc(in.PromptTemplate, isWorkBuddySpace)
+	if in.URLTemplate != "" {
+		if len([]rune(in.URLTemplate)) > CodingPlanWorkBuddyURLMaxLength {
+			return CodingPlanWorkBuddyLink{}, errors.New("Deep link URL template must be 2048 characters or fewer")
+		}
+		if strings.IndexFunc(in.URLTemplate, isWorkBuddySpace) >= 0 {
+			return CodingPlanWorkBuddyLink{}, errors.New("Deep link URL template must not contain whitespace")
+		}
+		if !strings.HasPrefix(in.URLTemplate, CodingPlanWorkBuddyURLPrefix) {
+			return CodingPlanWorkBuddyLink{}, errors.New("Deep link URL template must start with workbuddy://")
+		}
+		if !strings.Contains(in.URLTemplate, CodingPlanWorkBuddyPromptPlaceholder) {
+			return CodingPlanWorkBuddyLink{}, errors.New("Deep link URL template must contain {prompt}")
+		}
+	}
+	if len([]rune(in.PromptTemplate)) > CodingPlanWorkBuddyPromptMaxLength {
+		return CodingPlanWorkBuddyLink{}, errors.New("Deep link prompt template must be 8000 characters or fewer")
+	}
+	if workBuddyLiteralToken.MatchString(in.URLTemplate) || workBuddyLiteralToken.MatchString(in.PromptTemplate) {
+		return CodingPlanWorkBuddyLink{}, errors.New("Templates are public. Use {key} instead of pasting a token.")
+	}
+	if workBuddyMaxExpandedURLLength(in.URLTemplate, in.PromptTemplate) > CodingPlanWorkBuddyExpandedURLMaxLength {
+		return CodingPlanWorkBuddyLink{}, errors.New("The deep link exceeds the 16384 character limit.")
+	}
+	return in, nil
+}
+
+// GetCodingPlanWorkBuddyLink 读取深链模板覆盖配置；未配置、脏数据或校验失败回落默认。
+func GetCodingPlanWorkBuddyLink() CodingPlanWorkBuddyLink {
+	if DB == nil {
+		return DefaultCodingPlanWorkBuddyLink()
+	}
+	value, found, err := GetOptionRaw(CodingPlanWorkBuddyLinkOptionKey)
+	if err != nil || !found || strings.TrimSpace(value) == "" {
+		return DefaultCodingPlanWorkBuddyLink()
+	}
+	var parsed CodingPlanWorkBuddyLink
+	if err := common.Unmarshal([]byte(value), &parsed); err != nil {
+		return DefaultCodingPlanWorkBuddyLink()
+	}
+	normalized, err := NormalizeCodingPlanWorkBuddyLink(parsed)
+	if err != nil {
+		return DefaultCodingPlanWorkBuddyLink()
+	}
+	return normalized
+}
+
+// SetCodingPlanWorkBuddyLink 保存深链模板覆盖配置并返回规范化结果。
+func SetCodingPlanWorkBuddyLink(in CodingPlanWorkBuddyLink) (CodingPlanWorkBuddyLink, error) {
+	normalized, err := NormalizeCodingPlanWorkBuddyLink(in)
+	if err != nil {
+		return CodingPlanWorkBuddyLink{}, err
+	}
+	encoded, err := common.Marshal(normalized)
+	if err != nil {
+		return CodingPlanWorkBuddyLink{}, err
+	}
+	if err := SetOptionRaw(CodingPlanWorkBuddyLinkOptionKey, string(encoded)); err != nil {
+		return CodingPlanWorkBuddyLink{}, err
 	}
 	return normalized, nil
 }

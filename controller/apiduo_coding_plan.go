@@ -689,6 +689,7 @@ func AdminListCodingPlans(c *gin.Context) {
 		"display_name":          model.GetCodingPlanDisplayName(),
 		"display_currency":      model.GetCodingPlanCurrencySetting(),
 		"site_branding":         model.GetCodingPlanSiteBranding(),
+		"workbuddy_link":        model.GetCodingPlanWorkBuddyLink(),
 		"model_options":         catalog,
 		"common_model_prefixes": commonPrefixes,
 		"common_models":         codingPlanModelsForPrefixes(commonPrefixes, catalog),
@@ -729,6 +730,7 @@ type updateCodingPlanSettingsRequest struct {
 	DisplayName         *string                          `json:"display_name"`
 	DisplayCurrency     *model.CodingPlanCurrencySetting `json:"display_currency"`
 	SiteBranding        *model.CodingPlanSiteBranding    `json:"site_branding"`
+	WorkBuddyLink       *model.CodingPlanWorkBuddyLink   `json:"workbuddy_link"`
 	CommonModelPrefixes *[]string                        `json:"common_model_prefixes"`
 }
 
@@ -750,6 +752,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		DisplayName:         req.DisplayName,
 		DisplayCurrency:     req.DisplayCurrency,
 		SiteBranding:        req.SiteBranding,
+		WorkBuddyLink:       req.WorkBuddyLink,
 		CommonModelPrefixes: req.CommonModelPrefixes,
 		LedgerAuditEnabled:  req.LedgerAuditEnabled,
 	}); err != nil {
@@ -762,6 +765,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		"display_name":          model.GetCodingPlanDisplayName(),
 		"display_currency":      model.GetCodingPlanCurrencySetting(),
 		"site_branding":         model.GetCodingPlanSiteBranding(),
+		"workbuddy_link":        model.GetCodingPlanWorkBuddyLink(),
 		"common_model_prefixes": model.GetCodingPlanCommonModelPrefixes(),
 	})
 }

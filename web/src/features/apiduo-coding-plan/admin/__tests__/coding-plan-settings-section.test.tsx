@@ -17,9 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   CODING_PLAN_ADMIN_QUERY_KEY,
@@ -747,6 +756,232 @@ describe('CodingPlanSettingsSection', () => {
         site_branding: { site_name: '', logo: '' },
       })
     )
+  })
+
+  it('shows the saved WorkBuddy deep link templates', async () => {
+    renderSection(
+      makePayload({
+        workbuddy_link: {
+          url_template: 'workbuddy://task?prompt={prompt}',
+          prompt_template: '网关：{base_url}',
+        },
+      })
+    )
+
+    expect(await screen.findByLabelText('Deep link URL template')).toHaveValue(
+      'workbuddy://task?prompt={prompt}'
+    )
+    expect(screen.getByLabelText('Deep link prompt template')).toHaveValue(
+      '网关：{base_url}'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Save deep link' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Restore defaults' })
+    ).toBeEnabled()
+  })
+
+  it('validates the WorkBuddy URL template and blocks saving', async () => {
+    renderSection()
+
+    const url = await screen.findByLabelText('Deep link URL template')
+    fireEvent.change(url, {
+      target: { value: 'https://evil.example.com/?prompt={prompt}' },
+    })
+    expect(
+      await screen.findByText(
+        'Deep link URL template must start with workbuddy://'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Save deep link' })
+    ).toBeDisabled()
+
+    fireEvent.change(url, {
+      target: { value: 'workbuddy://task?action=start' },
+    })
+    expect(
+      screen.getByText('Deep link URL template must contain {prompt}')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Save deep link' })
+    ).toBeDisabled()
+
+    fireEvent.change(url, {
+      target: { value: 'workbuddy://task?prompt={prompt}&x=a b' },
+    })
+    expect(
+      screen.getByText('Deep link URL template must not contain whitespace')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Save deep link' })
+    ).toBeDisabled()
+  })
+
+  it('validates WorkBuddy code points and public template contents, and can discard an unsaved override', async () => {
+    renderSection()
+    const url = await screen.findByLabelText('Deep link URL template')
+    const prompt = screen.getByLabelText('Deep link prompt template')
+    const save = screen.getByRole('button', { name: 'Save deep link' })
+    const restore = screen.getByRole('button', { name: 'Restore defaults' })
+    fireEvent.change(prompt, { target: { value: ' \u0085\ufeff' } })
+    expect(save).toBeDisabled()
+    expect(restore).toBeDisabled()
+    expect(
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    ).toBe(true)
+
+    const base = 'workbuddy://task?prompt={prompt}&x='
+    const full = base + '🔥'.repeat(2048 - base.length)
+    fireEvent.change(url, { target: { value: `${full}a` } })
+    expect(url).toHaveAttribute('aria-invalid', 'true')
+    expect(url).toHaveAccessibleDescription(/2048/)
+    expect(save).toBeDisabled()
+    fireEvent.change(url, { target: { value: full } })
+    fireEvent.change(prompt, { target: { value: 'a'.repeat(8000) } })
+    expect(save).toBeEnabled()
+    fireEvent.change(prompt, { target: { value: '🔥'.repeat(1500) } })
+    expect(url).toHaveAttribute('aria-invalid', 'true')
+    expect(url).toHaveAccessibleDescription(/16384/)
+    expect(save).toBeDisabled()
+    fireEvent.change(prompt, { target: { value: '🔥'.repeat(8001) } })
+    expect(prompt).toHaveAttribute('aria-invalid', 'true')
+    expect(prompt).toHaveAccessibleDescription(/8000/)
+    expect(save).toBeDisabled()
+    fireEvent.change(prompt, {
+      target: { value: `sk-coding-${'x'.repeat(40)}` },
+    })
+    expect(prompt).toHaveAccessibleDescription(/\{key\}/)
+    expect(save).toBeDisabled()
+    expect(
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    ).toBe(false)
+    expect(restore).toBeEnabled()
+    fireEvent.click(restore)
+    expect(url).toHaveValue('')
+    expect(prompt).toHaveValue('')
+    expect(restore).toBeDisabled()
+    expect(updateCodingPlanSettings).not.toHaveBeenCalled()
+    expect(
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    ).toBe(true)
+  })
+
+  it('protects WorkBuddy drafts during save and keeps them after failure', async () => {
+    let rejectSave!: (reason: Error) => void
+    vi.mocked(updateCodingPlanSettings).mockReturnValue(
+      new Promise((_, reject) => {
+        rejectSave = reject
+      })
+    )
+    renderSection()
+    const url = await screen.findByLabelText('Deep link URL template')
+    const prompt = screen.getByLabelText('Deep link prompt template')
+    fireEvent.change(prompt, { target: { value: 'new {key}' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save deep link' }))
+    await waitFor(() => expect(updateCodingPlanSettings).toHaveBeenCalled())
+    expect(url).toBeDisabled()
+    expect(prompt).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Restore defaults' })
+    ).toBeDisabled()
+    rejectSave(new Error('failed'))
+    await waitFor(() => expect(prompt).toBeEnabled())
+    expect(prompt).toHaveValue('new {key}')
+    expect(screen.getByRole('button', { name: 'Save deep link' })).toBeEnabled()
+  })
+
+  it('publishes a saved WorkBuddy template immediately even with an inactive fresh status query', async ({
+    onTestFinished,
+  }) => {
+    const user = userEvent.setup()
+    const previous = useSystemConfigStore.getState().config
+    onTestFinished(() => {
+      useSystemConfigStore.setState({ config: previous })
+    })
+    const old = { url_template: '', prompt_template: 'old' }
+    useSystemConfigStore.getState().setConfig({ codingPlanWorkBuddyLink: old })
+    const client = renderSection(makePayload({ workbuddy_link: old }))
+    client.setQueryData(STATUS_QUERY_KEY, { coding_plan_workbuddy_link: old })
+    const saved = makePayload({
+      workbuddy_link: {
+        url_template: 'workbuddy://task?prompt={prompt}',
+        prompt_template: '网关：{base_url}',
+      },
+    })
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue(saved)
+
+    const url = await screen.findByLabelText('Deep link URL template')
+    const prompt = screen.getByLabelText('Deep link prompt template')
+    fireEvent.change(url, {
+      target: { value: ' workbuddy://task?prompt={prompt} ' },
+    })
+    fireEvent.change(prompt, { target: { value: ' 网关：{base_url} ' } })
+    const save = screen.getByRole('button', { name: 'Save deep link' })
+    await waitFor(() => expect(save).toBeEnabled())
+    vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(saved)
+    await user.click(save)
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        workbuddy_link: {
+          url_template: 'workbuddy://task?prompt={prompt}',
+          prompt_template: '网关：{base_url}',
+        },
+      })
+    )
+    await waitFor(() => expect(prompt).toHaveValue('网关：{base_url}'))
+    expect(
+      useSystemConfigStore.getState().config.codingPlanWorkBuddyLink
+    ).toEqual(saved.workbuddy_link)
+    expect(client.getQueryState(STATUS_QUERY_KEY)?.isInvalidated).toBe(true)
+  })
+
+  it('restores the built-in WorkBuddy templates by saving empty overrides', async ({
+    onTestFinished,
+  }) => {
+    const user = userEvent.setup()
+    const previous = useSystemConfigStore.getState().config
+    onTestFinished(() => {
+      useSystemConfigStore.setState({ config: previous })
+    })
+    useSystemConfigStore.getState().setConfig({
+      codingPlanWorkBuddyLink: { url_template: '', prompt_template: 'old' },
+    })
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      workbuddy_link: { url_template: '', prompt_template: '' },
+    })
+    renderSection(
+      makePayload({
+        workbuddy_link: {
+          url_template: 'workbuddy://task?prompt={prompt}',
+          prompt_template: '网关：{base_url}',
+        },
+      })
+    )
+
+    const restore = await screen.findByRole('button', {
+      name: 'Restore defaults',
+    })
+    await waitFor(() => expect(restore).toBeEnabled())
+    vi.mocked(getCodingPlanAdminConfig).mockResolvedValue(makePayload())
+    await user.click(restore)
+    await waitFor(() =>
+      expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+        workbuddy_link: { url_template: '', prompt_template: '' },
+      })
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText('Deep link prompt template')).toHaveValue('')
+    )
+    expect(
+      useSystemConfigStore.getState().config.codingPlanWorkBuddyLink
+    ).toEqual({
+      url_template: '',
+      prompt_template: '',
+    })
   })
 
   it('saves custom window durations and included resets', async () => {

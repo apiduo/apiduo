@@ -23,6 +23,7 @@ import {
 } from '@/lib/server-error-message'
 
 import { normalizeCodingPlanCurrencySetting } from './lib/currency'
+import { normalizeWorkBuddyLinkTemplate } from './lib/workbuddy-deeplink'
 import type {
   CodingPlanSeat,
   CodingPlanSeatListPayload,
@@ -116,6 +117,7 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
     common_model_prefixes: data?.common_model_prefixes ?? [],
     common_models: data?.common_models ?? [],
     site_branding: normalizeBranding(data?.site_branding),
+    workbuddy_link: normalizeWorkBuddyLinkTemplate(data?.workbuddy_link),
     plans: data?.plans ?? [],
   }
 }
@@ -135,6 +137,9 @@ export async function updateCodingPlanSettings(
     display_name: data?.display_name ?? 'Token Plan',
     ...(data?.site_branding !== undefined
       ? { site_branding: normalizeBranding(data.site_branding) }
+      : {}),
+    ...(data?.workbuddy_link !== undefined
+      ? { workbuddy_link: normalizeWorkBuddyLinkTemplate(data.workbuddy_link) }
       : {}),
     ...(data?.display_currency !== undefined
       ? {

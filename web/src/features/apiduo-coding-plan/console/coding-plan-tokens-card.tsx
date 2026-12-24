@@ -36,7 +36,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
 import { DateTimePicker } from '@/components/datetime-picker'
 import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -69,6 +69,7 @@ import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   CODING_PLAN_SEATS_QUERY_KEY,
@@ -83,7 +84,8 @@ import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import { tokenStatusLabelKey, groupName } from '../lib/groups'
 import { invalidateCodingPlanGroupQueries } from '../lib/invalidate-readers'
-import { useCodingSurface } from '../lib/surface'
+import { useCodingPublicOrigin, useCodingSurface } from '../lib/surface'
+import { buildWorkBuddyDeepLink } from '../lib/workbuddy-deeplink'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanToken,
@@ -210,6 +212,7 @@ function TokenProtocolsCell(props: { protocols: string[] }) {
 function TokenActions(props: {
   token: CodingPlanToken
   busy: boolean
+  onConnectWorkBuddy: (token: CodingPlanToken) => void
   onToggleStatus: (token: CodingPlanToken) => void
   onEdit: (token: CodingPlanToken) => void
   onCopyPrefix: (token: CodingPlanToken) => void
@@ -223,7 +226,19 @@ function TokenActions(props: {
   const suspended = token.status === 'suspended'
   const toggleLabel = suspended ? t('Resume') : t('Suspend')
   return (
-    <div className='flex items-center justify-end gap-1'>
+    <div className='flex flex-wrap items-center justify-end gap-1 sm:flex-nowrap'>
+      {token.status === 'active' && (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='cs-btn-ghost'
+          disabled={props.busy}
+          onClick={() => props.onConnectWorkBuddy(token)}
+        >
+          {t('Connect WorkBuddy')}
+        </Button>
+      )}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -298,6 +313,12 @@ export function CodingPlanTokensCard(props: {
 }) {
   const { t } = useTranslation()
   const displayName = useCodingPlanDisplayName()
+  const publicOrigin = useCodingPublicOrigin()
+  const gatewayBaseUrl = `${publicOrigin.replace(/\/+$/, '')}/v1`
+  // 后台配置的深链模板覆盖（/api/status 下发）；空值回落内置默认口径。
+  const workbuddyTemplate = useSystemConfigStore(
+    (state) => state.config.codingPlanWorkBuddyLink
+  )
   // 弹窗渲染在 body portal 里，不会继承控制台根节点的门面主题类，需要显式传入。
   const neon = useCodingSurface() === 'coding'
   const dialogClass = neon ? 'cs-surface cs-dialog' : undefined
@@ -353,6 +374,15 @@ export function CodingPlanTokensCard(props: {
   const [name, setName] = useState('')
   const [createExpiry, setCreateExpiry] = useState<Date | undefined>(undefined)
   const [revealed, setRevealed] = useState<CodingPlanToken | null>(null)
+  const [sessionPlaintexts, setSessionPlaintexts] = useState<
+    Record<number, string>
+  >({})
+  const [workbuddyLink, setWorkbuddyLink] = useState<{
+    token: CodingPlanToken
+    apiKey: string
+  } | null>(null)
+  const [workbuddyBlocked, setWorkbuddyBlocked] =
+    useState<CodingPlanToken | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<CodingPlanToken | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -364,6 +394,8 @@ export function CodingPlanTokensCard(props: {
   const refreshTokens = () => invalidateCodingPlanGroupQueries(queryClient)
 
   const createMutation = useMutation({
+    // 创建结果含明文，移交组件后立即释放 mutation 缓存。
+    gcTime: 0,
     // 协议不再让用户选：留空由服务端按订阅快照授予全部支持协议，创建更简单。
     mutationFn: (input: {
       name: string
@@ -383,6 +415,14 @@ export function CodingPlanTokensCard(props: {
       setFormError(null)
       setCreateOpen(false)
       setRevealed(token)
+      const plaintext = token.plaintext
+      if (plaintext) {
+        setSessionPlaintexts((current) => ({
+          ...current,
+          [token.id]: plaintext,
+        }))
+      }
+      createMutation.reset()
       void refreshTokens()
       toast.success(t('Coding Plan token created'))
     },
@@ -417,6 +457,18 @@ export function CodingPlanTokensCard(props: {
     mutationFn: (id: number) => revokeCodingPlanToken(id),
     onSuccess: (revoked) => {
       if (revealed?.id === revoked.id) setRevealed(null)
+      setSessionPlaintexts((current) => {
+        if (!current[revoked.id]) return current
+        const next = { ...current }
+        delete next[revoked.id]
+        return next
+      })
+      setWorkbuddyLink((current) =>
+        current?.token.id === revoked.id ? null : current
+      )
+      setWorkbuddyBlocked((current) =>
+        current?.id === revoked.id ? null : current
+      )
       setRevokeTarget(null)
       void refreshTokens()
       toast.success(t('Coding Plan token revoked'))
@@ -580,12 +632,34 @@ export function CodingPlanTokensCard(props: {
     })
   }
 
-  const handleCopy = async () => {
-    if (!revealed?.plaintext) return
-    const ok = await copyToClipboard(revealed.plaintext)
+  const handleCopy = async (value: string | undefined) => {
+    if (!value) return
+    const ok = await copyToClipboard(value)
     if (ok) toast.success(t('Copied to clipboard'))
     else toast.error(t('Copy failed'))
   }
+
+  const handleConnectWorkBuddy = (token: CodingPlanToken) => {
+    const apiKey = sessionPlaintexts[token.id]
+    if (apiKey) setWorkbuddyLink({ token, apiKey })
+    else setWorkbuddyBlocked(token)
+  }
+
+  const closeTokenDialog = () => {
+    setRevealed(null)
+    setWorkbuddyLink(null)
+    setWorkbuddyBlocked(null)
+  }
+
+  const workbuddyToken = workbuddyLink?.token ?? workbuddyBlocked
+  const apiKey = revealed?.plaintext ?? workbuddyLink?.apiKey
+  const link = apiKey
+    ? buildWorkBuddyDeepLink({
+        gatewayBaseUrl,
+        apiKey,
+        template: workbuddyTemplate,
+      })
+    : null
 
   const pendingStatusId = statusMutation.isPending
     ? statusMutation.variables?.id
@@ -595,6 +669,7 @@ export function CodingPlanTokensCard(props: {
     <TokenActions
       token={token}
       busy={pendingStatusId === token.id}
+      onConnectWorkBuddy={handleConnectWorkBuddy}
       onToggleStatus={handleToggleStatus}
       onEdit={openEditDialog}
       onCopyPrefix={(target) => void handleCopyPrefix(target)}
@@ -1211,25 +1286,70 @@ export function CodingPlanTokensCard(props: {
       </Dialog>
 
       <Dialog
-        open={!!revealed}
+        open={!!revealed || !!workbuddyToken}
         onOpenChange={(open) => {
-          if (!open) setRevealed(null)
+          if (!open) closeTokenDialog()
         }}
-        title={t('Copy this token now. It will not be shown again.')}
+        title={
+          workbuddyToken
+            ? t('Connect WorkBuddy')
+            : t('Copy this token now. It will not be shown again.')
+        }
         description={
-          revealed ? `${t('Token name')}: ${revealed.name}` : undefined
+          workbuddyToken
+            ? `${workbuddyToken.name} · ${workbuddyToken.token_prefix}…`
+            : revealed && `${t('Token name')}: ${revealed.name}`
         }
         contentClassName={
           neon ? 'cs-surface cs-dialog sm:max-w-lg' : 'sm:max-w-lg'
         }
+        bodyClassName='flex flex-col gap-4'
         footer={
-          <Button
-            type='button'
-            className={neon ? 'cs-btn-glow' : undefined}
-            onClick={() => setRevealed(null)}
-          >
-            {t('Done')}
-          </Button>
+          workbuddyBlocked ? (
+            <>
+              <Button
+                type='button'
+                variant='outline'
+                className={neon ? 'cs-btn-ghost' : undefined}
+                onClick={closeTokenDialog}
+              >
+                {t('Cancel')}
+              </Button>
+              <Button
+                type='button'
+                className={neon ? 'cs-btn-glow' : undefined}
+                disabled={!subscription}
+                onClick={() => {
+                  closeTokenDialog()
+                  openCreateDialog()
+                }}
+              >
+                {t('Create token and connect')}
+              </Button>
+            </>
+          ) : (
+            <>
+              {link && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  className={neon ? 'cs-btn-ghost' : undefined}
+                  data-testid='workbuddy-copy-link'
+                  disabled={link.overLimit}
+                  onClick={() => void handleCopy(link.url)}
+                >
+                  {t('Copy deep link')}
+                </Button>
+              )}
+              <Button
+                type='button'
+                className={neon ? 'cs-btn-glow' : undefined}
+                onClick={closeTokenDialog}
+              >
+                {t('Done')}
+              </Button>
+            </>
+          )
         }
       >
         {revealed?.plaintext ? (
@@ -1249,13 +1369,48 @@ export function CodingPlanTokensCard(props: {
               size='sm'
               variant='outline'
               className={neon ? 'cs-btn-ghost shrink-0' : 'shrink-0'}
-              onClick={() => void handleCopy()}
+              onClick={() => void handleCopy(revealed.plaintext)}
             >
               <Copy className='size-3.5' aria-hidden />
               {t('Copy')}
             </Button>
           </div>
         ) : null}
+        {workbuddyBlocked && (
+          <p className='text-sm'>
+            {t(
+              'The plaintext token is only shown once at creation. Create a new token to build a WorkBuddy link that contains the key.'
+            )}
+          </p>
+        )}
+        {link && (
+          <div className='flex flex-col items-start gap-2'>
+            {link.overLimit ? (
+              <p role='alert' className='text-destructive text-sm'>
+                {link.overLimitReason === 'url'
+                  ? t('The deep link exceeds the 16384 character limit.')
+                  : t('The prompt exceeds the 8000 character limit.')}
+              </p>
+            ) : (
+              <a
+                data-testid='workbuddy-deeplink'
+                href={link.url}
+                rel='noreferrer'
+                className={buttonVariants({ size: 'sm' })}
+              >
+                {t('Open in WorkBuddy')}
+              </a>
+            )}
+            <p className='text-destructive text-xs'>
+              {t('The link contains your plaintext token. Do not forward it.')}
+            </p>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'The link only works when the WorkBuddy desktop app is installed.'
+              )}
+            </p>
+          </div>
+        )}
       </Dialog>
 
       {revokeTarget ? (
