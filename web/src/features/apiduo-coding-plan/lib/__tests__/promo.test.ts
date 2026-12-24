@@ -18,7 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
-import { groupCodingPlanOffers, promoBaseTitle } from '../promo'
+import {
+  codingPlanPurchaseLimit,
+  groupCodingPlanOffers,
+  isCodingPlanPurchaseLimitReached,
+  promoBaseTitle,
+} from '../promo'
 
 type Offer = {
   id: number
@@ -172,5 +177,51 @@ describe('groupCodingPlanOffers', () => {
     ])
     expect(groups).toHaveLength(2)
     expect(groups[0].promo).toBeUndefined()
+  })
+})
+
+describe('first-purchase-only purchase limit', () => {
+  it('treats first-purchase-only plans as one lifetime purchase', () => {
+    expect(
+      codingPlanPurchaseLimit({
+        first_purchase_only: true,
+        max_purchase_per_user: 0,
+      })
+    ).toBe(1)
+    expect(
+      isCodingPlanPurchaseLimitReached({
+        first_purchase_only: true,
+        purchased_count: 0,
+      })
+    ).toBe(false)
+    expect(
+      isCodingPlanPurchaseLimitReached({
+        first_purchase_only: true,
+        purchased_count: 1,
+        max_purchase_per_user: 0,
+      })
+    ).toBe(true)
+  })
+
+  it('keeps max_purchase_per_user semantics for regular plans', () => {
+    expect(codingPlanPurchaseLimit({ max_purchase_per_user: 2 })).toBe(2)
+    expect(
+      isCodingPlanPurchaseLimitReached({
+        max_purchase_per_user: 2,
+        purchased_count: 1,
+      })
+    ).toBe(false)
+    expect(
+      isCodingPlanPurchaseLimitReached({
+        max_purchase_per_user: 2,
+        purchased_count: 2,
+      })
+    ).toBe(true)
+    expect(
+      isCodingPlanPurchaseLimitReached({
+        max_purchase_per_user: 0,
+        purchased_count: 9,
+      })
+    ).toBe(false)
   })
 })

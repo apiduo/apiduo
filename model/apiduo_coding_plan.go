@@ -557,6 +557,7 @@ var codingPlanSQLiteTableColumns = []struct {
 			{"coding_allow_closing_buffer", "`coding_allow_closing_buffer` numeric DEFAULT 0"},
 			{"coding_closing_buffer_quota", "`coding_closing_buffer_quota` bigint NOT NULL DEFAULT 0"},
 			{"coding_version", "`coding_version` varchar(32) DEFAULT ''"},
+			{"first_purchase_only", "`first_purchase_only` numeric DEFAULT 0"},
 		},
 	},
 	{

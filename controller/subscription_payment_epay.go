@@ -87,6 +87,11 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
+	/* APIDUO:coding-plan-first-purchase:BEGIN */
+	if rejectUsedFirstPurchasePlan(c, userId, plan) {
+		return
+	}
+	/* APIDUO:coding-plan-first-purchase:END */
 	/* APIDUO:official-payment:BEGIN */
 	/* APIDUO:coding-plan-invite-coupon:BEGIN */
 	if provider != "" {

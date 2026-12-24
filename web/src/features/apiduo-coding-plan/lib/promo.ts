@@ -54,6 +54,8 @@ type PlanOfferShape = {
   /** 控制台公开视图带限购字段；落地页匿名目录不带，缺省视为可购买。 */
   max_purchase_per_user?: number
   purchased_count?: number
+  /** 首开计划：账号终身仅可购买 1 次（按历史订阅/成功订单判定）。 */
+  first_purchase_only?: boolean
 }
 
 export type CodingPlanOfferGroup<T> = {
@@ -107,13 +109,28 @@ function sameBenefits<T extends PlanOfferShape>(a: T, b: T): boolean {
   )
 }
 
-function isPurchasable(plan: {
+type PurchaseLimitShape = {
   max_purchase_per_user?: number
   purchased_count?: number
-}): boolean {
-  const max = plan.max_purchase_per_user ?? 0
-  if (max <= 0) return true
-  return (plan.purchased_count ?? 0) < max
+  first_purchase_only?: boolean
+}
+
+/** 限购上限：首开计划固定为终身 1 次；其余为 max_purchase_per_user（0 不限）。 */
+export function codingPlanPurchaseLimit(plan: PurchaseLimitShape): number {
+  if (plan.first_purchase_only) return 1
+  return plan.max_purchase_per_user ?? 0
+}
+
+export function isCodingPlanPurchaseLimitReached(
+  plan: PurchaseLimitShape
+): boolean {
+  const limit = codingPlanPurchaseLimit(plan)
+  if (limit <= 0) return false
+  return (plan.purchased_count ?? 0) >= limit
+}
+
+function isPurchasable(plan: PurchaseLimitShape): boolean {
+  return !isCodingPlanPurchaseLimitReached(plan)
 }
 
 export function groupCodingPlanOffers<T extends PlanOfferShape>(

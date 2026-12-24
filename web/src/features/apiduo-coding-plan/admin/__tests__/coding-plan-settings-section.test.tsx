@@ -399,10 +399,33 @@ describe('CodingPlanSettingsSection', () => {
         creem_product_id: '',
         waffo_pancake_product_id: '',
         max_purchase_per_user: 0,
+        first_purchase_only: false,
         duration_unit: 'month',
         duration_value: 1,
         custom_seconds: 0,
       })
+    )
+  })
+
+  it('saves the first-time purchase only switch', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'First-time purchase only',
+    })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    expect(toggle).toBeChecked()
+
+    const save = screen.getByRole('button', { name: 'Save Changes' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+    await waitFor(() =>
+      expect(updateCodingPlanAdmin).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ first_purchase_only: true })
+      )
     )
   })
 

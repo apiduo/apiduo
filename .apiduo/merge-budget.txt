@@ -1496,3 +1496,13 @@ files	456
 blocks	2243
 added	25612
 deleted	8662
+# 2026-12-24 Token Plan 首开限购（Lite 单 SKU 首开 ¥50，每账号终身 1 次）：
+# model/subscription.go 计划字段 first_purchase_only（落在既有 coding-plan 块内 +3 行）+
+# CreateUserSubscriptionFromPlanTx 首开校验块（+1 块 / +14 行）；
+# controller/subscription_payment_{epay,stripe,creem,waffo_pancake}.go 各加下单前拦截块（+4 块 / +19 行）。
+# 其余判定、视图、后台字段、测试均在新文件/apiduo 自有文件中。
+# 相对上一条预算实测 +0 files / +5 blocks / +36 added / +0 deleted，按 -cost 实测同步。
+files	456
+blocks	2248
+added	25648
+deleted	8662

@@ -1608,6 +1608,8 @@
     "WorkBuddy deep link saved": "Lien profond WorkBuddy enregistré",
     "Templates are public. Use {key} instead of pasting a token.": "Les modèles sont publics. Utilisez {key} au lieu de coller un jeton.",
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "L’URL accepte aussi {base_url}, {key}, {label} et {hover} sans encodage.",
-    "The deep link exceeds the 16384 character limit.": "Le lien profond dépasse la limite de 16384 caractères."
+    "The deep link exceeds the 16384 character limit.": "Le lien profond dépasse la limite de 16384 caractères.",
+    "First-time purchase only": "Premier achat uniquement",
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Seuls les comptes n'ayant jamais acheté de forfait peuvent l'acheter ; une seule fois par compte."
   }
 }

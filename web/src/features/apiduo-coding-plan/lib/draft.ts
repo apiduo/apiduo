@@ -92,6 +92,7 @@ export type CodingPlanDraft = {
   creemProductId: string
   waffoPancakeProductId: string
   maxPurchasePerUser: string
+  firstPurchaseOnly: boolean
   durationUnit: string
   durationValue: string
   customSeconds: string
@@ -132,6 +133,7 @@ export function draftFromPlan(plan: CodingPlanView): CodingPlanDraft {
     creemProductId: plan.creem_product_id ?? '',
     waffoPancakeProductId: plan.waffo_pancake_product_id ?? '',
     maxPurchasePerUser: String(plan.max_purchase_per_user ?? 0),
+    firstPurchaseOnly: Boolean(plan.first_purchase_only),
     durationUnit: plan.duration_unit || 'month',
     durationValue: String(plan.duration_value || 1),
     customSeconds: String(plan.custom_seconds ?? 0),
@@ -303,6 +305,7 @@ export function buildUpdatePayload(
     creem_product_id: draft.creemProductId.trim(),
     waffo_pancake_product_id: draft.waffoPancakeProductId.trim(),
     max_purchase_per_user: draftNumber(draft.maxPurchasePerUser),
+    first_purchase_only: draft.firstPurchaseOnly,
     duration_unit: draft.durationUnit,
     duration_value:
       draft.durationUnit === 'custom' ? 0 : draftNumber(draft.durationValue),

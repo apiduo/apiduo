@@ -68,6 +68,10 @@ import {
   useInviteSelf,
 } from '../lib/invite'
 import type { CodingPlanRelation } from '../lib/plan-relation'
+import {
+  codingPlanPurchaseLimit,
+  isCodingPlanPurchaseLimitReached,
+} from '../lib/promo'
 import { useCodingSurface } from '../lib/surface'
 import type { CodingPlanPublicView } from '../types'
 
@@ -210,9 +214,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
   )
   const allowBalancePay = plan.allow_balance_pay !== false
   const insufficientBalance = userQuota < balanceCost
-  const limitReached =
-    plan.max_purchase_per_user > 0 &&
-    plan.purchased_count >= plan.max_purchase_per_user
+  const limitReached = isCodingPlanPurchaseLimitReached(plan)
 
   const handlePayBalance = async () => {
     const token = ++requestSeqRef.current
@@ -485,7 +487,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           <Alert variant='destructive'>
             <AlertDescription>
               {t('Purchase limit reached')} ({plan.purchased_count}/
-              {plan.max_purchase_per_user})
+              {codingPlanPurchaseLimit(plan)})
             </AlertDescription>
           </Alert>
         )}

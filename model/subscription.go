@@ -227,6 +227,9 @@ type SubscriptionPlan struct {
 	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
 	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`
 	CodingVersion            string `json:"coding_version" gorm:"type:varchar(32);default:''"`
+	// FirstPurchaseOnly 为 true 时仅限账号首次购买：历史上从无任何订阅或已支付订单
+	// 的账号才能买，且终身仅一次（不因订阅过期/取消恢复资格），用于首开优惠档。
+	FirstPurchaseOnly bool `json:"first_purchase_only" gorm:"default:false"`
 	// APIDUO:coding-plan:END
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
@@ -580,6 +583,19 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, err
 	}
 	// APIDUO:coding-plan-team-guard:END
+	// APIDUO:coding-plan-first-purchase:BEGIN
+	// 首开计划只允许从未购买过任何订阅/成功订单的账号购买（终身 1 次）：订单回调、
+	// 余额购买与管理员绑定都要经过这里，与是否有生效订阅无关。
+	if plan.FirstPurchaseOnly {
+		used, err := hasPriorSubscriptionPurchaseTx(tx, userId)
+		if err != nil {
+			return nil, err
+		}
+		if used {
+			return nil, common.NewMessage("Purchase limit for this plan has been reached")
+		}
+	}
+	// APIDUO:coding-plan-first-purchase:END
 	if plan.MaxPurchasePerUser > 0 {
 		var count int64
 		/* APIDUO:coding-plan-purchase:BEGIN */

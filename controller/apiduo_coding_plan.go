@@ -60,6 +60,8 @@ type CodingPlanAdminView struct {
 	CreemProductId        string `json:"creem_product_id"`
 	WaffoPancakeProductId string `json:"waffo_pancake_product_id"`
 	MaxPurchasePerUser    int    `json:"max_purchase_per_user"`
+	// FirstPurchaseOnly 仅限账号首次购买（历史无任何订阅/成功订单，终身 1 次）。
+	FirstPurchaseOnly bool `json:"first_purchase_only"`
 	// 订阅时长（有效期）：month/day/year/hour/custom，配置页与旧订阅页均可维护。
 	DurationUnit  string `json:"duration_unit"`
 	DurationValue int    `json:"duration_value"`
@@ -100,6 +102,7 @@ func codingPlanAdminView(plan model.SubscriptionPlan) CodingPlanAdminView {
 		CreemProductId:             plan.CreemProductId,
 		WaffoPancakeProductId:      plan.WaffoPancakeProductId,
 		MaxPurchasePerUser:         plan.MaxPurchasePerUser,
+		FirstPurchaseOnly:          plan.FirstPurchaseOnly,
 		DurationUnit:               plan.DurationUnit,
 		DurationValue:              plan.DurationValue,
 		CustomSeconds:              plan.CustomSeconds,
@@ -266,6 +269,8 @@ type CodingPlanPublicView struct {
 	SupportsWaffoPancake bool `json:"supports_waffo_pancake"`
 	MaxPurchasePerUser   int  `json:"max_purchase_per_user"`
 	PurchasedCount       int  `json:"purchased_count"`
+	// FirstPurchaseOnly 为 true 时仅限账号首次购买，purchased_count 取账号历史是否已购（0/1）。
+	FirstPurchaseOnly bool `json:"first_purchase_only"`
 	// 订阅时长，购买弹窗按计划显示有效期而不是写死一个固定周期。
 	DurationUnit  string `json:"duration_unit"`
 	DurationValue int    `json:"duration_value"`
@@ -345,6 +350,20 @@ func UserListCodingPlans(c *gin.Context) {
 		if err != nil {
 			common.SysLog(common.LogText("Failed to count Coding Plan purchases: %s", err.Error()))
 		}
+		// 首开计划按账号历史判定（终身 1 次）：已购过任意订阅/成功订单即算已用。
+		firstPurchaseUsed := false
+		for i := range rows {
+			if !rows[i].FirstPurchaseOnly {
+				continue
+			}
+			used, err := model.HasPriorSubscriptionPurchase(c.GetInt("id"))
+			if err != nil {
+				common.SysLog(common.LogText("Failed to check first-purchase history: %s", err.Error()))
+			} else {
+				firstPurchaseUsed = used
+			}
+			break
+		}
 		catalog := codingPlanModelOptions()
 		commonPrefixes := model.GetCodingPlanCommonModelPrefixes()
 		effectivePrefixes := make([][]string, len(rows))
@@ -357,6 +376,14 @@ func UserListCodingPlans(c *gin.Context) {
 		for i, plan := range rows {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
+			purchasedCount := purchases[plan.Id]
+			if plan.FirstPurchaseOnly {
+				if firstPurchaseUsed {
+					purchasedCount = 1
+				} else {
+					purchasedCount = 0
+				}
+			}
 			plans = append(plans, CodingPlanPublicView{
 				Id:                         plan.Id,
 				Title:                      plan.Title,
@@ -385,7 +412,8 @@ func UserListCodingPlans(c *gin.Context) {
 				SupportsCreem:              strings.TrimSpace(plan.CreemProductId) != "",
 				SupportsWaffoPancake:       strings.TrimSpace(plan.WaffoPancakeProductId) != "",
 				MaxPurchasePerUser:         plan.MaxPurchasePerUser,
-				PurchasedCount:             purchases[plan.Id],
+				PurchasedCount:             purchasedCount,
+				FirstPurchaseOnly:          plan.FirstPurchaseOnly,
 				DurationUnit:               plan.DurationUnit,
 				DurationValue:              plan.DurationValue,
 				CustomSeconds:              plan.CustomSeconds,
@@ -794,6 +822,7 @@ type updateCodingPlanRequest struct {
 	CreemProductId        *string `json:"creem_product_id"`
 	WaffoPancakeProductId *string `json:"waffo_pancake_product_id"`
 	MaxPurchasePerUser    *int    `json:"max_purchase_per_user"`
+	FirstPurchaseOnly     *bool   `json:"first_purchase_only"`
 	// 订阅时长：省略时保持库中原值（兼容旧调用方）。
 	DurationUnit  *string `json:"duration_unit"`
 	DurationValue *int    `json:"duration_value"`
@@ -938,6 +967,9 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 	}
 	if req.MaxPurchasePerUser != nil {
 		merged.MaxPurchasePerUser = *req.MaxPurchasePerUser
+	}
+	if req.FirstPurchaseOnly != nil {
+		merged.FirstPurchaseOnly = *req.FirstPurchaseOnly
 	}
 	merged.PriceAmount = math.Round(merged.PriceAmount*1e6) / 1e6
 	title := strings.TrimSpace(merged.Title)
@@ -1092,6 +1124,7 @@ func saveCodingPlan(c *gin.Context, plan model.SubscriptionPlan, req updateCodin
 		"enabled":                       enabled,
 		"sort_order":                    merged.SortOrder,
 		"max_purchase_per_user":         merged.MaxPurchasePerUser,
+		"first_purchase_only":           merged.FirstPurchaseOnly,
 		"stripe_price_id":               stripePriceId,
 		"creem_product_id":              creemProductId,
 		"waffo_pancake_product_id":      waffoPancakeProductId,

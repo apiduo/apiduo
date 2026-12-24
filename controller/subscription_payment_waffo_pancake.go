@@ -78,6 +78,11 @@ func SubscriptionRequestWaffoPancakePay(c *gin.Context) {
 		return
 	}
 
+	/* APIDUO:coding-plan-first-purchase:BEGIN */
+	if rejectUsedFirstPurchasePlan(c, userId, plan) {
+		return
+	}
+	/* APIDUO:coding-plan-first-purchase:END */
 	if plan.MaxPurchasePerUser > 0 {
 		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
 		if err != nil {

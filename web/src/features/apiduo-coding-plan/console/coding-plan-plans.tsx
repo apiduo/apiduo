@@ -50,7 +50,12 @@ import {
   resolveCodingPlanPurchaseContext,
   type CodingPlanRelation,
 } from '../lib/plan-relation'
-import { groupCodingPlanOffers, promoBaseTitle } from '../lib/promo'
+import {
+  codingPlanPurchaseLimit,
+  groupCodingPlanOffers,
+  isCodingPlanPurchaseLimitReached,
+  promoBaseTitle,
+} from '../lib/promo'
 import { isTeamPackPlan, teamPackFeatures } from '../lib/team-pack'
 import {
   planTier,
@@ -145,9 +150,7 @@ function planCtaLabel(
   relation: CodingPlanRelation,
   t: TFunction
 ): string {
-  const limitReached =
-    offerPlan.max_purchase_per_user > 0 &&
-    offerPlan.purchased_count >= offerPlan.max_purchase_per_user
+  const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
   if (limitReached) return t('Purchase limit reached')
   if (relation === 'renew') return t('Renew')
   if (relation === 'upgrade') {
@@ -172,9 +175,7 @@ function CodingPlanCard(props: {
   const money = useCodingPlanMoney()
   const { plan, promo, featured, relation } = props
   const offerPlan = promo ?? plan
-  const limitReached =
-    offerPlan.max_purchase_per_user > 0 &&
-    offerPlan.purchased_count >= offerPlan.max_purchase_per_user
+  const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
   const isCurrent = relation === 'renew'
   const ctaLabel = planCtaLabel(plan, offerPlan, relation, t)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
@@ -280,7 +281,7 @@ function CodingPlanCard(props: {
           </Button>
           {limitReached && (
             <p className='text-muted-foreground mt-1.5 text-center text-[11px]'>
-              {offerPlan.purchased_count}/{offerPlan.max_purchase_per_user}
+              {offerPlan.purchased_count}/{codingPlanPurchaseLimit(offerPlan)}
             </p>
           )}
         </div>
@@ -301,9 +302,7 @@ function TeamPackCard(props: {
   const { plan, promo, relation } = props
   const offerPlan = promo ?? plan
   const isCurrent = relation === 'renew'
-  const limitReached =
-    offerPlan.max_purchase_per_user > 0 &&
-    offerPlan.purchased_count >= offerPlan.max_purchase_per_user
+  const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
   const ctaLabel = planCtaLabel(plan, offerPlan, relation, t)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
@@ -409,7 +408,7 @@ function TeamPackCard(props: {
             </Button>
             {limitReached ? (
               <p className='text-muted-foreground mt-1.5 text-center text-[11px]'>
-                {offerPlan.purchased_count}/{offerPlan.max_purchase_per_user}
+                {offerPlan.purchased_count}/{codingPlanPurchaseLimit(offerPlan)}
               </p>
             ) : null}
           </div>

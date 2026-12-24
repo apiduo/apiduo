@@ -1601,6 +1601,8 @@
     "WorkBuddy deep link saved": "WorkBuddy deep link saved",
     "Templates are public. Use {key} instead of pasting a token.": "Templates are public. Use {key} instead of pasting a token.",
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.",
-    "The deep link exceeds the 16384 character limit.": "The deep link exceeds the 16384 character limit."
+    "The deep link exceeds the 16384 character limit.": "The deep link exceeds the 16384 character limit.",
+    "First-time purchase only": "First-time purchase only",
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase."
   }
 }

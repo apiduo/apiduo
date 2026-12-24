@@ -1609,6 +1609,8 @@
     "WorkBuddy deep link saved": "Глубокая ссылка WorkBuddy сохранена",
     "Templates are public. Use {key} instead of pasting a token.": "Шаблоны видны всем. Используйте {key} вместо самого токена.",
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "В URL также можно использовать {base_url}, {key}, {label} и {hover} без кодирования.",
-    "The deep link exceeds the 16384 character limit.": "Глубокая ссылка превышает лимит в 16384 символа."
+    "The deep link exceeds the 16384 character limit.": "Глубокая ссылка превышает лимит в 16384 символа.",
+    "First-time purchase only": "Только первая покупка",
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Доступно только аккаунтам, которые ещё не покупали планы; один раз на аккаунт."
   }
 }

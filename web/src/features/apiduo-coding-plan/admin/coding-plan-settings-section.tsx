@@ -1738,6 +1738,28 @@ export function CodingPlanSettingsSection() {
                     />
                   </div>
                 </div>
+                <div className='flex items-center justify-between gap-4 rounded-md border p-3'>
+                  <div className='space-y-0.5'>
+                    <Label
+                      htmlFor='coding-plan-first-purchase-only'
+                      className='text-sm'
+                    >
+                      {t('First-time purchase only')}
+                    </Label>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.'
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    id='coding-plan-first-purchase-only'
+                    checked={draft.firstPurchaseOnly}
+                    onCheckedChange={(checked) =>
+                      patchDraft({ firstPurchaseOnly: Boolean(checked) })
+                    }
+                  />
+                </div>
                 <div className='grid gap-4 sm:grid-cols-3'>
                   <div className='space-y-1.5'>
                     <Label htmlFor='coding-plan-stripe-price-id'>
