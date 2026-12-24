@@ -1662,6 +1662,6 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "URL 也支持 {base_url}、{key}、{label} 和 {hover}，这些变量会原样替换。",
     "The deep link exceeds the 16384 character limit.": "深链超过 16384 个字符上限。",
     "First-time purchase only": "仅限首次购买",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "仅从未购买过任意套餐的账号可购买，每个账号终身限 1 次。"
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "仅从未购买过该套餐的账号可购买，每个账号终身限 1 次。"
   }
 }

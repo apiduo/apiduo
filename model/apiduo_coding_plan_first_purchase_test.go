@@ -47,70 +47,82 @@ func firstPurchaseTestPlan(t *testing.T, title string, firstOnly bool) *Subscrip
 	return plan
 }
 
-func TestFirstPurchaseOnlyBlocksSecondPurchaseAfterExpiry(t *testing.T) {
+func TestFirstPurchaseOnlyAllowsFirstPurchaseOfThisPlanOnly(t *testing.T) {
 	truncateTables(t)
 
 	user := firstPurchaseTestUser(t, "first-purchase-user")
 	other := firstPurchaseTestUser(t, "first-purchase-other")
-	plan := firstPurchaseTestPlan(t, "Lite", true)
+	lite := firstPurchaseTestPlan(t, "Lite", true)
+	pro := firstPurchaseTestPlan(t, "Pro", false)
 
-	used, err := HasPriorSubscriptionPurchase(user.Id)
+	// 买过其它档位（Pro）不影响 Lite 的首开资格。
+	_, err := CreateUserSubscriptionFromPlanTx(DB, user.Id, pro, "order")
 	require.NoError(t, err)
-	assert.False(t, used)
+	used, err := HasPriorPlanPurchase(user.Id, lite.Id)
+	require.NoError(t, err)
+	assert.False(t, used, "买过其它计划不算用过本计划首开资格")
 
-	sub, err := CreateUserSubscriptionFromPlanTx(DB, user.Id, plan, "order")
-	require.NoError(t, err, "首次购买应成功")
+	sub, err := CreateUserSubscriptionFromPlanTx(DB, user.Id, lite, "order")
+	require.NoError(t, err, "首次购买 Lite 应成功")
 	require.NotNil(t, sub)
 
-	used, err = HasPriorSubscriptionPurchase(user.Id)
+	used, err = HasPriorPlanPurchase(user.Id, lite.Id)
 	require.NoError(t, err)
 	assert.True(t, used)
 
-	// 订阅过期/取消后生效计数归零，但首开资格按账号历史判定，不会恢复。
+	// 订阅过期/取消后生效计数归零，但本计划首开资格按账号历史判定，不会恢复。
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).Update("status", "cancelled").Error)
-	count, err := CountUserSubscriptionsByPlan(user.Id, plan.Id)
+	count, err := CountUserSubscriptionsByPlan(user.Id, lite.Id)
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, count)
 
-	_, err = CreateUserSubscriptionFromPlanTx(DB, user.Id, plan, "order")
+	_, err = CreateUserSubscriptionFromPlanTx(DB, user.Id, lite, "order")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Purchase limit for this plan has been reached")
 
-	_, err = CreateUserSubscriptionFromPlanTx(DB, other.Id, plan, "order")
+	_, err = CreateUserSubscriptionFromPlanTx(DB, other.Id, lite, "order")
 	require.NoError(t, err, "其他账号仍可首开")
 }
 
-func TestHasPriorSubscriptionPurchaseCountsOrdersAndAnyPlan(t *testing.T) {
+func TestHasPriorPlanPurchaseCountsSamePlanOrdersAndAnyStatus(t *testing.T) {
 	truncateTables(t)
 
 	paidOnly := firstPurchaseTestUser(t, "first-purchase-paid-order")
 	pendingOnly := firstPurchaseTestUser(t, "first-purchase-pending-order")
 	cancelledSub := firstPurchaseTestUser(t, "first-purchase-cancelled")
+	otherPlan := firstPurchaseTestUser(t, "first-purchase-other-plan")
 	clean := firstPurchaseTestUser(t, "first-purchase-clean")
-	plan := firstPurchaseTestPlan(t, "Lite", true)
+	lite := firstPurchaseTestPlan(t, "Lite", true)
+	pro := firstPurchaseTestPlan(t, "Pro", false)
 
 	require.NoError(t, DB.Create(&SubscriptionOrder{
-		UserId: paidOnly.Id, PlanId: plan.Id, Money: 9.9, TradeNo: "fp-paid", Status: common.TopUpStatusSuccess,
+		UserId: paidOnly.Id, PlanId: lite.Id, Money: 9.9, TradeNo: "fp-paid", Status: common.TopUpStatusSuccess,
 	}).Error)
 	require.NoError(t, DB.Create(&SubscriptionOrder{
-		UserId: pendingOnly.Id, PlanId: plan.Id, Money: 9.9, TradeNo: "fp-pending", Status: common.TopUpStatusPending,
+		UserId: pendingOnly.Id, PlanId: lite.Id, Money: 9.9, TradeNo: "fp-pending", Status: common.TopUpStatusPending,
 	}).Error)
 	require.NoError(t, DB.Create(&UserSubscription{
-		UserId: cancelledSub.Id, PlanId: plan.Id, Status: "cancelled",
+		UserId: cancelledSub.Id, PlanId: lite.Id, Status: "cancelled",
+	}).Error)
+	require.NoError(t, DB.Create(&UserSubscription{
+		UserId: otherPlan.Id, PlanId: pro.Id, Status: "active",
 	}).Error)
 
 	for _, tc := range []struct {
 		name   string
 		userId int
+		planId int
 		want   bool
 	}{
-		{"successful order without subscription", paidOnly.Id, true},
-		{"pending order does not count", pendingOnly.Id, false},
-		{"cancelled subscription counts", cancelledSub.Id, true},
-		{"fresh account", clean.Id, false},
-		{"anonymous", 0, false},
+		{"successful Lite order without subscription", paidOnly.Id, lite.Id, true},
+		{"successful Lite order does not block Pro", paidOnly.Id, pro.Id, false},
+		{"pending Lite order does not count", pendingOnly.Id, lite.Id, false},
+		{"cancelled Lite subscription counts", cancelledSub.Id, lite.Id, true},
+		{"Pro subscription does not count for Lite", otherPlan.Id, lite.Id, false},
+		{"fresh account", clean.Id, lite.Id, false},
+		{"anonymous", 0, lite.Id, false},
 	} {
-		used, err := HasPriorSubscriptionPurchase(tc.userId)
+		used, err := HasPriorPlanPurchase(tc.userId, tc.planId)
 		require.NoError(t, err, tc.name)
 		assert.Equal(t, tc.want, used, tc.name)
 	}

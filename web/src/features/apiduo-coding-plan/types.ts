@@ -53,7 +53,7 @@ export type CodingPlanView = {
   creem_product_id: string
   waffo_pancake_product_id: string
   max_purchase_per_user: number
-  /** 仅限账号首次购买（历史无任何订阅/成功订单，终身 1 次）。 */
+  /** 仅限账号首次购买本计划（本计划历史无订阅/成功订单，终身 1 次）。 */
   first_purchase_only?: boolean
   duration_unit: string
   duration_value: number
@@ -182,7 +182,7 @@ export type CodingPlanPublicView = {
   supports_waffo_pancake: boolean
   max_purchase_per_user: number
   purchased_count: number
-  /** 仅限账号首次购买：purchased_count 取账号历史是否已购（0/1）。 */
+  /** 仅限账号首次购买本计划：purchased_count 取账号是否已购过本计划（0/1）。 */
   first_purchase_only?: boolean
   duration_unit: string
   duration_value: number

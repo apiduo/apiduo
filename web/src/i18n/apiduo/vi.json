@@ -1611,6 +1611,6 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "URL cũng hỗ trợ {base_url}, {key}, {label} và {hover} mà không mã hóa.",
     "The deep link exceeds the 16384 character limit.": "Liên kết sâu vượt quá giới hạn 16384 ký tự.",
     "First-time purchase only": "Chỉ mua lần đầu",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói nào mới mua được; mỗi tài khoản chỉ 1 lần."
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói này mới mua được; mỗi tài khoản chỉ 1 lần."
   }
 }

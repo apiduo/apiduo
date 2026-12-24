@@ -1748,7 +1748,7 @@ export function CodingPlanSettingsSection() {
                     </Label>
                     <p className='text-muted-foreground text-xs'>
                       {t(
-                        'Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.'
+                        'Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.'
                       )}
                     </p>
                   </div>

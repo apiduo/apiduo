@@ -5,16 +5,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// hasPriorSubscriptionPurchaseTx 返回账号是否已有任意订阅或已支付订单。
+// hasPriorPlanPurchaseTx 返回账号是否已购买过指定计划（同一 plan_id）。
 //
-// 首开优惠口径：以「账号历史」为准，不区分套餐与订阅状态——过期、取消的订阅以及
-// 管理员绑定留下的订阅都算已使用过首开资格；未支付（pending/failed）的订单不算。
-func hasPriorSubscriptionPurchaseTx(tx *gorm.DB, userId int) (bool, error) {
+// 首开优惠口径：按「账号 × 计划」的历史判定——该计划下已有任意订阅（过期、取消、
+// 管理员绑定都算）或已支付成功订单即算买过；未支付（pending/failed）订单不算。
+// 购买其它档位不影响本档的首开资格。
+func hasPriorPlanPurchaseTx(tx *gorm.DB, userId, planId int) (bool, error) {
 	if tx == nil {
 		tx = DB
 	}
 	var subs int64
-	if err := tx.Model(&UserSubscription{}).Where("user_id = ?", userId).Count(&subs).Error; err != nil {
+	if err := tx.Model(&UserSubscription{}).
+		Where("user_id = ? AND plan_id = ?", userId, planId).
+		Count(&subs).Error; err != nil {
 		return false, err
 	}
 	if subs > 0 {
@@ -22,18 +25,18 @@ func hasPriorSubscriptionPurchaseTx(tx *gorm.DB, userId int) (bool, error) {
 	}
 	var orders int64
 	if err := tx.Model(&SubscriptionOrder{}).
-		Where("user_id = ? AND status = ?", userId, common.TopUpStatusSuccess).
+		Where("user_id = ? AND plan_id = ? AND status = ?", userId, planId, common.TopUpStatusSuccess).
 		Count(&orders).Error; err != nil {
 		return false, err
 	}
 	return orders > 0, nil
 }
 
-// HasPriorSubscriptionPurchase 在事务外查询账号是否已使用过首开资格。
-// 供支付下单前拦截与用户侧套餐视图展示限购状态使用。
-func HasPriorSubscriptionPurchase(userId int) (bool, error) {
-	if userId <= 0 {
+// HasPriorPlanPurchase 在事务外查询账号是否已购买过指定计划。
+// 供支付下单前拦截与用户侧套餐视图展示首开限购状态使用。
+func HasPriorPlanPurchase(userId, planId int) (bool, error) {
+	if userId <= 0 || planId <= 0 {
 		return false, nil
 	}
-	return hasPriorSubscriptionPurchaseTx(DB, userId)
+	return hasPriorPlanPurchaseTx(DB, userId, planId)
 }

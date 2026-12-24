@@ -1613,6 +1613,6 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "URL では {base_url}、{key}、{label}、{hover} も使用でき、これらの値はエンコードされません。",
     "The deep link exceeds the 16384 character limit.": "ディープリンクが 16384 文字の上限を超えています。",
     "First-time purchase only": "初回購入限定",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "これまでにプランを購入したことのないアカウントのみ購入できます。1 アカウントにつき生涯 1 回限りです。"
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "このプランを購入したことのないアカウントのみ購入できます。1 アカウントにつき生涯 1 回限りです。"
   }
 }

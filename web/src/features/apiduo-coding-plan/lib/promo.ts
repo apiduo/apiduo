@@ -54,7 +54,7 @@ type PlanOfferShape = {
   /** 控制台公开视图带限购字段；落地页匿名目录不带，缺省视为可购买。 */
   max_purchase_per_user?: number
   purchased_count?: number
-  /** 首开计划：账号终身仅可购买 1 次（按历史订阅/成功订单判定）。 */
+  /** 首开计划：本计划账号终身仅可购买 1 次（按本计划历史订阅/成功订单判定）。 */
   first_purchase_only?: boolean
 }
 
@@ -115,7 +115,7 @@ type PurchaseLimitShape = {
   first_purchase_only?: boolean
 }
 
-/** 限购上限：首开计划固定为终身 1 次；其余为 max_purchase_per_user（0 不限）。 */
+/** 限购上限：首开计划固定为对本计划终身 1 次；其余为 max_purchase_per_user（0 不限）。 */
 export function codingPlanPurchaseLimit(plan: PurchaseLimitShape): number {
   if (plan.first_purchase_only) return 1
   return plan.max_purchase_per_user ?? 0
