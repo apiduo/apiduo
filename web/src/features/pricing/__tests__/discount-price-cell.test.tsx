@@ -16,12 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelPriceCell } from '../components/model-price-cell'
+import { ModelPromoBadge } from '../components/model-promo-badge'
 import type { PricingModel } from '../types'
 
 const baseModel = {
@@ -69,6 +71,7 @@ describe('campaign prices', () => {
     expect(card).toHaveAttribute('data-promo-theme', '双旦')
     expect(card).toHaveAttribute('data-lifecycle', 'urgent')
     expect(card).toHaveAttribute('data-promo', 'active')
+    expect(screen.getByText('-50%')).toBeVisible()
     expect(screen.getByText('2 hours left')).toBeVisible()
     expect(screen.getByText('Only vip')).toBeVisible()
     expect(screen.getByText('Retiring')).toBeVisible()
@@ -80,6 +83,10 @@ describe('campaign prices', () => {
     expect(ticket?.closest('[data-urgent]')).toHaveAttribute(
       'data-urgent',
       'true'
+    )
+    expect(ticket?.closest('[data-urgent]')).toHaveAttribute(
+      'title',
+      '-50% · Holiday deal · 2 hours left · Only vip · Retiring'
     )
     expect(screen.queryByText(/% off/)).toBeNull()
     expect(screen.getByText('Input').parentElement).toHaveTextContent('4.5')
@@ -94,6 +101,7 @@ describe('campaign prices', () => {
       />
     )
     expect(screen.getByText('Holiday deal')).toBeVisible()
+    expect(screen.getByText('-50%')).toBeVisible()
     expect(screen.queryByText(/% off/)).toBeNull()
     expect(
       [...container.querySelectorAll('s')].map((el) => el.textContent)
@@ -139,6 +147,7 @@ describe('campaign prices', () => {
       <ModelCard model={model} onClick={vi.fn()} />
     )
     expect(screen.getByText('New model offer')).toBeVisible()
+    expect(screen.getByText('-50%')).toBeVisible()
     expect(screen.getByText('1 hour left')).toBeVisible()
     expect(screen.getByText(/4\.5/)).toBeVisible()
     expect(container.querySelector('s')).toHaveTextContent('9')
@@ -155,9 +164,39 @@ describe('campaign prices', () => {
       />
     )
     expect(screen.getByText(/4\.5/)).toBeVisible()
+    expect(screen.getByText('-50%')).toBeVisible()
     expect(container.querySelectorAll('s')).toHaveLength(2)
     expect(container.querySelectorAll('s')[1]).toHaveTextContent('18')
   })
+
+  it.each([
+    [0.8, '-20%'],
+    [0.85, '-15%'],
+    [0.995, '-0.5%'],
+    [0.99999, 'Save <0.01%'],
+    [0.00001, 'Save >99.99%'],
+  ] as const)(
+    'shows savings for a launch factor of %s without rounding to zero or free',
+    (factor, savings) => {
+      render(
+        <ModelCard
+          model={{
+            ...baseModel,
+            serverNow: 99,
+            promo: {
+              source: 'new_model',
+              kind: 'discount',
+              factor,
+              ends_at: 100,
+            },
+          }}
+          onClick={vi.fn()}
+        />
+      )
+      expect(screen.getByText(savings)).toBeVisible()
+      expect(screen.queryByText(/^-0%$|^-100%$/)).toBeNull()
+    }
+  )
 
   it('keeps a free launch offer at zero and retains the new lifecycle', () => {
     const model: PricingModel = {
@@ -173,6 +212,8 @@ describe('campaign prices', () => {
     }
     render(<ModelCard model={model} onClick={vi.fn()} tokenUnit='M' />)
     expect(screen.getByText('Free for a limited time')).toBeVisible()
+    expect(screen.getByText('FREE')).toBeVisible()
+    expect(screen.queryByText(/^-.*%$/)).toBeNull()
     expect(screen.getByText('2 days left')).toBeVisible()
     expect(screen.getByText('NEW · New model')).toBeVisible()
     for (const label of ['NEW · New model', 'Free for a limited time']) {
@@ -186,6 +227,57 @@ describe('campaign prices', () => {
       /0\s*\/ 1M/
     )
     expect(screen.queryByText(/% off/)).toBeNull()
+  })
+
+  it('keeps the label and countdown without a zero discount at full price', () => {
+    render(
+      <ModelPromoBadge
+        promo={{
+          source: 'new_model',
+          kind: 'discount',
+          factor: 1,
+          ends_at: 100,
+        }}
+        now={99}
+        urgent={false}
+      />
+    )
+    expect(screen.getByText('New model offer')).toBeVisible()
+    expect(screen.getByText('1 hour left')).toBeVisible()
+    expect(screen.queryByText(/%/)).toBeNull()
+  })
+
+  it('updates fractional savings when the interface language changes', async () => {
+    const previous = i18next.language
+    render(
+      <ModelPromoBadge
+        promo={{
+          source: 'new_model',
+          kind: 'discount',
+          factor: 0.995,
+          ends_at: 100,
+        }}
+        now={99}
+        urgent={false}
+      />
+    )
+    try {
+      for (const [language, savings] of [
+        ['zhCN', '-0.5%'],
+        ['zhTW', '-0.5%'],
+        ['fr', '-0,5%'],
+        ['ru', '-0,5%'],
+        ['ja', '-0.5%'],
+        ['vi', '-0,5%'],
+        ['en', '-0.5%'],
+        ['invalid_locale!', /^-0[.,]5%$/],
+      ] as const) {
+        await act(() => i18next.changeLanguage(language))
+        expect(screen.getByText(savings)).toBeVisible()
+      }
+    } finally {
+      await act(() => i18next.changeLanguage(previous))
+    }
   })
 })
 

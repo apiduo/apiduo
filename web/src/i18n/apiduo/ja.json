@@ -1623,6 +1623,8 @@
     "Automatic retirement": "自動提供終了",
     "Automatic retirement · {{days}} days left": "自動提供終了まであと{{days}}日",
     "Available until {{date}}": "{{date}} まで利用可能",
+    "-{{percent}}%": "-{{percent}}%",
+    "FREE": "無料",
     "Free for a limited time": "期間限定無料",
     "Limited-time offer": "期間限定割引",
     "NEW · New model": "NEW · 新モデル",

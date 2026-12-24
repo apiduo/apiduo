@@ -3,7 +3,7 @@
 // facets, the card layout and the third view. Merge upstream changes by
 // hand against this block; the copyright header above stays upstream.
 import { ChevronRight, Code2 } from 'lucide-react'
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, useMemo, type PointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -42,6 +42,25 @@ import {
 import { ModelLifecycleBadges } from './model-lifecycle-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 import { ModelPromoBadge } from './model-promo-badge'
+
+// One live media query for the grid, without per-card subscriptions.
+const spotlightMedia = globalThis.matchMedia?.(
+  '(hover: hover) and (prefers-reduced-motion: no-preference) and (not (prefers-reduced-transparency: reduce))'
+)
+
+function moveSpotlight(event: PointerEvent<HTMLDivElement>) {
+  if (event.pointerType === 'touch' || !spotlightMedia?.matches) return
+  const card = event.currentTarget
+  const { left, top } = card.getBoundingClientRect()
+  card.style.setProperty(
+    '--plaza-spot',
+    `${event.clientX - left}px ${event.clientY - top}px`
+  )
+}
+
+function endCardPress(event: PointerEvent<HTMLDivElement>) {
+  if (event.isPrimary) event.currentTarget.removeAttribute('data-pressed')
+}
 
 export interface ModelCardProps {
   model: PricingModel
@@ -203,7 +222,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+                  <span className='plaza-card__price flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
                     <span>{entry.formattedRange ?? entry.formatted}</span>
                     <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
                       {' '}
@@ -286,7 +305,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     priceSummary = prices.map((price) => (
       <div key={price.type} className='flex min-w-0 flex-col gap-1'>
         <span className='text-muted-foreground text-xs'>{price.label}</span>
-        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+        <span className='plaza-card__price font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
           {formatPrice(
             model,
             price.type,
@@ -317,7 +336,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else {
     priceSummary = (
       <div className='col-span-full flex min-w-0 flex-col gap-1'>
-        <span className='font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+        <span className='plaza-card__price font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
           {formatRequestPrice(
             model,
             showRechargePrice,
@@ -362,10 +381,25 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
   return (
     <Card
+      data-card-hover='false'
       data-lifecycle={state}
       data-promo={promo ? 'active' : 'none'}
       data-promo-theme={promo ? promoTheme(promo) : 'none'}
-      className='plaza-card relative h-full min-w-0 cursor-pointer gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'
+      className='plaza-card relative h-full min-w-0 cursor-pointer gap-0 rounded-xl border py-0 ring-0'
+      onPointerMove={moveSpotlight}
+      onPointerDown={(event) => {
+        // Touch browsers can defer :active until the synthesized click.
+        if (
+          event.isPrimary &&
+          event.button === 0 &&
+          !isNestedControl(event.target)
+        ) {
+          event.currentTarget.setAttribute('data-pressed', '')
+        }
+      }}
+      onPointerUp={endCardPress}
+      onPointerCancel={endCardPress}
+      onPointerLeave={endCardPress}
       onClick={(event) => {
         if (event.button !== 0 || isNestedControl(event.target)) return
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {

@@ -1612,6 +1612,8 @@
     "Automatic retirement": "Automatic retirement",
     "Automatic retirement · {{days}} days left": "Automatic retirement · {{days}} days left",
     "Available until {{date}}": "Available until {{date}}",
+    "-{{percent}}%": "-{{percent}}%",
+    "FREE": "FREE",
     "Free for a limited time": "Free for a limited time",
     "Limited-time offer": "Limited-time offer",
     "NEW · New model": "NEW · New model",

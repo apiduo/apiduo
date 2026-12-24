@@ -202,6 +202,11 @@ For commercial licensing, please contact support@quantumnous.com
   --offer-end: #d946ef;
   --offer-ink: #6421a3;
   --offer-light: #e9d5ff;
+  --offer-text: var(--offer-ink);
+}
+
+.dark :is(.plaza-card, .plaza-promo) {
+  --offer-text: var(--offer-light);
 }
 
 :is(.plaza-card, .plaza-promo)[data-promo-theme='双旦'] {
@@ -232,6 +237,11 @@ For commercial licensing, please contact support@quantumnous.com
   --offer-light: #c7d2fe;
 }
 
+/* Price cells fill their column. Cards share the row with the billing mode. */
+.plaza-offer:not(.plaza-card *) {
+  container: offer / inline-size;
+}
+
 .plaza-promo {
   border-color: transparent;
   background:
@@ -248,22 +258,100 @@ For commercial licensing, please contact support@quantumnous.com
       )
       border-box;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65);
-  color: var(--offer-ink);
+  color: var(--offer-text);
   font-variant-numeric: tabular-nums;
 }
 .dark .plaza-promo {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
-  color: var(--offer-light);
 }
 .plaza-promo[data-urgent='true'] {
   filter: saturate(0.4);
 }
+.plaza-promo:has(> .plaza-promo__stub) {
+  padding-inline-start: 0;
+}
+.plaza-promo__stub {
+  position: relative;
+  flex: none;
+  padding-inline: 7px 10px;
+  background: color-mix(in srgb, var(--offer-ink) 78%, var(--offer-start));
+  color: white;
+  font-size: 14px;
+  font-weight: 750;
+  line-height: 20px;
+  letter-spacing: -0.035em;
+}
+.dark .plaza-promo__stub {
+  background: var(--offer-light);
+  color: var(--offer-ink);
+}
+.plaza-promo__stub::after {
+  content: '';
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-end: 3px;
+  border-inline-end: 1px dashed currentColor;
+  opacity: 0.55;
+}
+
+.plaza-card__price,
+td:has(.plaza-offer) .tabular-nums {
+  letter-spacing: -0.025em;
+}
+td:has(.plaza-offer) .tabular-nums {
+  font-weight: 700;
+}
+.plaza-card[data-promo='active'] .plaza-card__price {
+  color: var(--offer-text);
+  font-size: max(var(--text-base), 1rem);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.plaza-card[data-promo='active'] .plaza-card__price + s,
+td:has(.plaza-offer) s {
+  color: color-mix(in srgb, var(--muted-foreground) 72%, var(--foreground));
+  font-variant-numeric: tabular-nums;
+  text-decoration-thickness: 1px;
+}
 
 .plaza-card {
-  transition:
-    transform 180ms ease,
-    box-shadow 180ms ease,
-    border-color 180ms ease;
+  --plaza-rim: inset 0 1px 0 rgb(255 255 255 / 0.85);
+  --plaza-shadow: rgb(15 23 42 / 0.1);
+  --plaza-depth:
+    0 1px 2px var(--plaza-shadow), 0 6px 16px -10px var(--plaza-shadow);
+  --plaza-spring: cubic-bezier(0.22, 0.68, 0.28, 1);
+  box-shadow: var(--plaza-rim), var(--plaza-depth);
+  transition-property: transform, box-shadow, border-color;
+  transition-duration: 400ms;
+  transition-timing-function: var(--plaza-spring);
+}
+.dark .plaza-card {
+  --plaza-rim: inset 0 1px 0 rgb(255 255 255 / 0.1);
+  --plaza-shadow: rgb(0 0 0 / 0.32);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  .plaza-card {
+    /* Normalized critical damping, response 400ms, sampled every 25ms. */
+    --plaza-spring: linear(
+      0,
+      0.0604,
+      0.1885,
+      0.334,
+      0.472,
+      0.5921,
+      0.6913,
+      0.7706,
+      0.8323,
+      0.8797,
+      0.9154,
+      0.942,
+      0.9618,
+      0.9762,
+      0.9868,
+      0.9945,
+      1
+    );
+  }
 }
 .plaza-card[data-promo='active'] {
   --edge-start: var(--offer-start);
@@ -288,8 +376,10 @@ For commercial licensing, please contact support@quantumnous.com
   [data-lifecycle='new'],
   [data-lifecycle='sale'][data-promo='active']
 ) {
-  box-shadow: 0 0 14px -6px
-    color-mix(in srgb, var(--edge-start) 55%, transparent);
+  box-shadow:
+    var(--plaza-rim),
+    var(--plaza-depth),
+    0 0 14px -6px color-mix(in srgb, var(--edge-start) 45%, transparent);
 }
 .plaza-card__edge,
 .plaza-card__edge::before {
@@ -359,10 +449,16 @@ For commercial licensing, please contact support@quantumnous.com
 @keyframes plaza-breathe {
   0%,
   100% {
-    box-shadow: 0 0 10px -4px #f43f5e55;
+    box-shadow:
+      var(--plaza-rim),
+      var(--plaza-depth),
+      0 0 10px -4px #f43f5e55;
   }
   50% {
-    box-shadow: 0 0 22px -3px #f43f5e99;
+    box-shadow:
+      var(--plaza-rim),
+      var(--plaza-depth),
+      0 0 22px -3px #f43f5e99;
   }
 }
 
@@ -386,11 +482,71 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
-.plaza-card[data-lifecycle]:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 20px -5px
-    color-mix(in srgb, var(--edge-start, #6366f1) 50%, transparent);
-  animation: none;
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .plaza-card[data-lifecycle]:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(
+      in srgb,
+      var(--edge-start, #6366f1) 52%,
+      var(--border)
+    );
+    box-shadow:
+      var(--plaza-rim),
+      0 2px 4px var(--plaza-shadow),
+      0 14px 28px -10px var(--plaza-shadow),
+      0 6px 20px -10px
+        color-mix(in srgb, var(--edge-start, #6366f1) 38%, transparent);
+    animation: none;
+  }
+  .plaza-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: radial-gradient(
+      200px circle at var(--plaza-spot, -200px -200px),
+      color-mix(in srgb, var(--offer-text) 8%, transparent),
+      transparent
+    );
+    opacity: 0;
+    transition: opacity 400ms var(--plaza-spring);
+  }
+  .plaza-card:hover::before {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Keep the original hit area under the pointer as the surface moves. */
+  .plaza-card:is(:hover, [data-pressed]) {
+    overflow: visible;
+  }
+  .plaza-card:is(:hover, [data-pressed]) > [data-model-card-link]::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 -3px;
+    border-radius: inherit;
+  }
+  .plaza-card[data-pressed] > [data-model-card-link]::after {
+    transform: scale(1.04);
+  }
+  .plaza-card[data-lifecycle][data-pressed] {
+    transform: scale(0.985);
+    box-shadow:
+      var(--plaza-rim),
+      0 1px 2px var(--plaza-shadow);
+    transition-duration: 100ms;
+    animation: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .plaza-card::before {
+    content: none;
+  }
+  body[data-ap-template='glass'] .plaza-card[data-slot='card'] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 .plaza-card:has([data-model-card-link]:focus-visible) {
   outline: 2px solid var(--foreground);
@@ -407,9 +563,6 @@ For commercial licensing, please contact support@quantumnous.com
   .plaza-promo {
     animation: none !important;
     transition: none !important;
-  }
-  .plaza-card[data-lifecycle]:hover {
-    transform: none;
   }
   .plaza-badge--new::after,
   .plaza-badge__pulse::after,

@@ -1589,3 +1589,12 @@ files	472
 blocks	2361
 added	26821
 deleted	8672
+# 2026-12-25 模型广场促销折扣可见性与 Apple 流体质感：促销徽标补折扣数字与票根样式，
+# 价格区强化促销价/划线原价层级；卡片补按下反馈（data-pressed）、指针镜面高光（--plaza-spot）
+# 与弹簧过渡。折扣/排版样式与交互实现落在新文件组件与 plaza-badges.css，但卡片 DOM 的
+# 事件处理与价格节点类名必须在 model-card.tsx（既有 APIDUO:plaza 块内）挂接，上游组件里
+# 没有可替代的位置。按 -cost 实测较上一段 +0 files / +0 blocks / +35 added / +1 deleted。
+files	472
+blocks	2361
+added	26856
+deleted	8673
