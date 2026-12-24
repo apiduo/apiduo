@@ -52,9 +52,25 @@ export function ModelPromoBadge(props: {
       variant='outline'
       data-promo-theme={promoTheme(promo)}
       data-urgent={props.urgent}
-      className='plaza-promo h-auto max-w-full flex-wrap justify-start gap-x-1.5 gap-y-0 rounded-md py-1 leading-snug [overflow-wrap:anywhere] whitespace-normal'
+      className='plaza-promo h-auto max-w-full flex-wrap justify-start gap-x-1.5 gap-y-0 rounded-xl py-1 leading-snug [overflow-wrap:anywhere] whitespace-normal'
     >
-      <strong>{label}</strong>
+      <strong className='inline-flex min-w-0 items-center gap-1'>
+        <svg
+          data-icon='inline-start'
+          className='size-4 shrink-0'
+          viewBox='0 0 16 16'
+          fill='currentColor'
+          stroke='currentColor'
+          strokeWidth='1.4'
+          strokeLinejoin='round'
+          aria-hidden='true'
+          focusable='false'
+        >
+          <path d='M1.5 2h6L14.5 9 9 14.5 1.5 7Z' fillOpacity='0.12' />
+          <circle cx='5' cy='5.5' r='1.15' stroke='none' />
+        </svg>
+        {label}
+      </strong>
       <span>{remaining}</span>
       {!!promo.groups?.length && (
         <span>{t('Only {{groups}}', { groups: promo.groups.join(', ') })}</span>

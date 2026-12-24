@@ -26,10 +26,7 @@ import type { PricingModel } from '../types'
 
 import './plaza-badges.css'
 
-const BADGE_BASE = 'plaza-badge bg-gradient-to-r ring-1 ring-inset'
-
 const TONES = {
-  new: 'from-indigo-500/15 to-cyan-500/10 text-indigo-800 ring-indigo-500/25 dark:text-indigo-200 dark:ring-indigo-300/35',
   warn: 'from-amber-500/15 to-orange-500/10 text-amber-900 ring-amber-500/30 dark:text-amber-200 dark:ring-amber-300/40',
   urgent:
     'from-rose-500/15 to-red-500/10 text-rose-800 ring-rose-500/35 dark:text-rose-200 dark:ring-rose-300/45',
@@ -70,9 +67,8 @@ export function ModelLifecycleBadges(props: {
     return (
       <span
         className={cn(
-          BADGE_BASE,
+          'plaza-badge plaza-badge--sunset bg-gradient-to-r ring-1 ring-inset',
           TONES[state],
-          'plaza-badge--sunset',
           state === 'urgent' && 'plaza-badge--sunset-urgent',
           props.className
         )}
@@ -89,7 +85,7 @@ export function ModelLifecycleBadges(props: {
   if (state !== 'new') return null
   return (
     <span
-      className={cn(BADGE_BASE, TONES.new, 'plaza-badge--new', props.className)}
+      className={cn('plaza-badge plaza-badge--new', props.className)}
       data-lifecycle='new'
       title={
         props.model.release_date
@@ -99,14 +95,24 @@ export function ModelLifecycleBadges(props: {
     >
       <svg
         className='plaza-badge__spark'
-        viewBox='0 0 16 16'
+        viewBox='0 0 20 20'
         aria-hidden='true'
         focusable='false'
       >
         <path
-          d='M8 1.4 9.55 5.75 14 8l-4.45 2.25L8 14.6 6.45 10.25 2 8l4.45-2.25z'
-          fill='currentColor'
+          d='M8.5 1 11 7.5l6 2.75L11 13l-2.5 6.5L6 13l-6-2.75L6 7.5Z'
+          fill='#79faff'
         />
+        <path
+          d='m8.5 1 0 9.25L0 10.25 6 7.5ZM8.5 10.25H17L11 13l-2.5 6.5Z'
+          fill='white'
+        />
+        <path d='M0 10.25h8.5v9.25L6 13Z' fill='#cebaff' />
+        <path
+          d='M8.5 5 10 9l3.5 1.25L10 11.5l-1.5 4-1.5-4-3.5-1.25L7 9Z'
+          fill='white'
+        />
+        <path d='M16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z' fill='#fff5a5' />
       </svg>
       {t('NEW · New model')}
     </span>

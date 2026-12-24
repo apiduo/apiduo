@@ -73,6 +73,14 @@ describe('campaign prices', () => {
     expect(screen.getByText('Only vip')).toBeVisible()
     expect(screen.getByText('Retiring')).toBeVisible()
     expect(screen.getByText('Holiday deal')).toBeVisible()
+    const ticket = screen.getByText('Holiday deal').querySelector('svg')
+    expect(ticket).toBeVisible()
+    expect(ticket).toHaveAttribute('aria-hidden', 'true')
+    expect(ticket).toHaveAttribute('focusable', 'false')
+    expect(ticket?.closest('[data-urgent]')).toHaveAttribute(
+      'data-urgent',
+      'true'
+    )
     expect(screen.queryByText(/% off/)).toBeNull()
     expect(screen.getByText('Input').parentElement).toHaveTextContent('4.5')
     expect(screen.getByText('Output').parentElement).toHaveTextContent('18')
@@ -167,6 +175,13 @@ describe('campaign prices', () => {
     expect(screen.getByText('Free for a limited time')).toBeVisible()
     expect(screen.getByText('2 days left')).toBeVisible()
     expect(screen.getByText('NEW · New model')).toBeVisible()
+    for (const label of ['NEW · New model', 'Free for a limited time']) {
+      expect(
+        screen
+          .getByText(label)
+          .querySelector('svg[aria-hidden="true"][focusable="false"]')
+      ).toBeVisible()
+    }
     expect(screen.getByText('Input').parentElement).toHaveTextContent(
       /0\s*\/ 1M/
     )
