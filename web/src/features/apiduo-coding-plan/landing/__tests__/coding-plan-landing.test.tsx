@@ -186,7 +186,7 @@ describe('CodingPlanLanding', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('$59')).toBeInTheDocument()
     expect(screen.getByText('$100')).toBeInTheDocument()
-    expect(screen.getByText('×22.0')).toBeInTheDocument()
+    expect(screen.getByText('×11.0')).toBeInTheDocument()
   })
 
   it('shows the derived quota value multiplier and tags the best-value tier', async () => {
@@ -209,8 +209,8 @@ describe('CodingPlanLanding', () => {
       })
     )
 
-    expect(await screen.findByText('×2.0')).toBeInTheDocument()
-    expect(screen.getByText('×500')).toBeInTheDocument()
+    expect(await screen.findByText('×1.0')).toBeInTheDocument()
+    expect(screen.getByText('×250')).toBeInTheDocument()
     expect(screen.getByText('Shared by the team')).toBeVisible()
     expect(screen.queryByText('Usage by group')).toBeNull()
     expect(screen.getByText('Save 51%')).toBeInTheDocument()

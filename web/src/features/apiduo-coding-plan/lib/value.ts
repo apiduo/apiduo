@@ -17,22 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /**
- * 套餐「额度价值」倍率基准：1x 对应 10 元（展示币种）月额度面值。
+ * 套餐「额度价值」倍率基准：1x 对应 20 元（展示币种）月额度面值。
  *
- * 倍率按「月额度面值 / 10」计算，与套餐价格无关——同一档月额度无论定价多少
+ * 倍率按「月额度面值 / 20」计算，与套餐价格无关——同一档月额度无论定价多少
  * 都显示同一个倍率（价格差异由「省 XX%」折扣百分比体现）。
  */
-export const CODING_PLAN_VALUE_UNIT = 10
+export const CODING_PLAN_VALUE_UNIT = 20
 
 /**
- * 套餐「额度价值」派生：月额度按固定基准（10 额度 = 1x）折算的倍率，以及相对月费的折扣。
+ * 套餐「额度价值」派生：月额度按固定基准（20 额度 = 1x）折算的倍率，以及相对月费的折扣。
  *
  * 只从配置数值计算，不看档位名、排序或标题，任意新增档位自动生效。
  * 月额度先按站点 QuotaPerUnit 还原为 USD 量纲后再除以基准，不随展示币种换算漂移；
  * 折扣百分比仍按「月费 / 月额度面值」计算。
  */
 export type CodingPlanValue = {
-  /** 月额度面值 / 10，例如月额度 ¥2,000 得 200。 */
+  /** 月额度面值 / 20，例如月额度 ¥1,000 得 50。 */
   multiplier: number
   /** 刷满时省下的金额（USD 量纲，交给 money.formatPrice 按展示币种输出）。 */
   savingsUSD: number

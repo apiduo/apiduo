@@ -1524,7 +1524,7 @@ describe('CodingPlanConsole', () => {
 
     await screen.findByText('No active Token Plan subscription')
     await user.click(screen.getByRole('button', { name: 'Plans & renewal' }))
-    expect(await screen.findByText('×500')).toBeInTheDocument()
+    expect(await screen.findByText('×250')).toBeInTheDocument()
     expect(screen.getByText('Save 80%')).toBeInTheDocument()
     expect(screen.getByText('Shared by the team')).toBeVisible()
     expect(screen.queryByText('One-click revoke')).toBeNull()

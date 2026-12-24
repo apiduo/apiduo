@@ -25,23 +25,23 @@ import {
 } from '../value'
 
 describe('resolveCodingPlanValue', () => {
-  it('derives the quota multiplier from monthly quota / 10 and savings from price', () => {
-    // ¥20 额度（10,000,000 raw，QuotaPerUnit 500,000）→ 20/10 = 2
+  it('derives the quota multiplier from monthly quota / 20 and savings from price', () => {
+    // ¥20 额度（10,000,000 raw，QuotaPerUnit 500,000）→ 20/20 = 1
     const lite = resolveCodingPlanValue(
       { price_amount: 9.9, total_amount: 10000000 },
       500000
     )
     expect(lite).not.toBeNull()
-    expect(lite?.multiplier).toBeCloseTo(2, 5)
+    expect(lite?.multiplier).toBeCloseTo(1, 5)
     expect(lite?.savingsUSD).toBeCloseTo(10.1, 2)
     expect(lite?.savingsPercent).toBe(51)
 
-    // ¥5,000 额度（2,500,000,000 raw）→ 5000/10 = 500
+    // ¥5,000 额度（2,500,000,000 raw）→ 5000/20 = 250
     const team = resolveCodingPlanValue(
       { price_amount: 1000, total_amount: 2500000000 },
       500000
     )
-    expect(team?.multiplier).toBeCloseTo(500, 5)
+    expect(team?.multiplier).toBeCloseTo(250, 5)
     expect(team?.savingsUSD).toBeCloseTo(4000, 5)
     expect(team?.savingsPercent).toBe(80)
   })
@@ -55,8 +55,8 @@ describe('resolveCodingPlanValue', () => {
       { price_amount: 50, total_amount: 10000000 },
       500000
     )
-    expect(cheap?.multiplier).toBeCloseTo(2, 5)
-    expect(expensive?.multiplier).toBeCloseTo(2, 5)
+    expect(cheap?.multiplier).toBeCloseTo(1, 5)
+    expect(expensive?.multiplier).toBeCloseTo(1, 5)
     expect(cheap?.savingsPercent).toBe(75)
     expect(expensive?.savingsPercent).toBe(0)
   })
@@ -66,7 +66,7 @@ describe('resolveCodingPlanValue', () => {
       { price_amount: 30, total_amount: 5000000 },
       500000
     )
-    expect(value?.multiplier).toBeCloseTo(1, 5)
+    expect(value?.multiplier).toBeCloseTo(0.5, 5)
     expect(value?.savingsUSD).toBe(0)
     expect(value?.savingsPercent).toBe(0)
   })
