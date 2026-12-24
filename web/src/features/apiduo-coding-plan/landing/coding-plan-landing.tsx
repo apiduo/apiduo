@@ -113,6 +113,9 @@ import { PlanPriceAnchor } from './plan-price-anchor'
 
 import './coding-plan-landing.css'
 
+// 页脚版权年份在模块加载时取一次：避免渲染期间调用 impure 的 new Date()（react purity）。
+const FOOTER_YEAR = new Date().getFullYear()
+
 const TOOLS = [
   { name: 'Claude Code', mark: 'CC' },
   { name: 'Codex CLI', mark: 'CX' },
@@ -1490,8 +1493,7 @@ export function CodingPlanLanding() {
         </div>
         <div className='cpl-footer-legal'>
           <span>
-            © {new Date().getFullYear()}{' '}
-            <LandingBrand displayName={displayName} />
+            © {FOOTER_YEAR} <LandingBrand displayName={displayName} />
           </span>
           <span>{t('Dedicated subscription for coding agents.')}</span>
         </div>
