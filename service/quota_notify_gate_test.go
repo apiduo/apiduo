@@ -90,8 +90,14 @@ func setupQuotaNotifyWallets(t *testing.T, quotas map[int]int) {
 	previousBatch := common.BatchUpdateEnabled
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	// 提醒在 gopool goroutine 里读同一份余额：单连接保证内存库只有一份。
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&model.User{}))
+	ids := make([]int, 0, len(quotas))
 	for id, quota := range quotas {
+		ids = append(ids, id)
 		require.NoError(t, db.Create(&model.User{
 			Id:       id,
 			Username: fmt.Sprintf("notify-user-%d", id),
@@ -105,7 +111,11 @@ func setupQuotaNotifyWallets(t *testing.T, quotas map[int]int) {
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.BatchUpdateEnabled = previousBatch
-		_ = model.ClearWalletQuotaReminder(0)
+		// 清实际 seed 过的用户标记，避免同进程重复执行时残留 latch。
+		for _, id := range ids {
+			_ = model.ClearWalletQuotaReminder(id)
+		}
+		_ = pool.Close()
 	})
 }
 
