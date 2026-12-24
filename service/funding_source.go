@@ -102,6 +102,11 @@ type SubscriptionFunding struct {
 	settlementStarted   bool
 	stopSettlementRetry func()
 	/* APIDUO:coding-plan-admission:END */
+	/* APIDUO:coding-plan-admission:BEGIN */
+	// settledDelta 是本次结算实际生效的差额（普通订阅封顶后可能小于请求差额），
+	// BillingSession 以它更新日志与剩余额度；Coding Plan 结算不封顶，等于结算差额。
+	settledDelta int64
+	/* APIDUO:coding-plan-admission:END */
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
 	AmountTotal     int64
 	AmountUsedAfter int64
@@ -169,14 +174,26 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 
 func (s *SubscriptionFunding) Settle(delta int) error {
 	if delta == 0 {
+		s.settledDelta = 0
 		return nil
 	}
 	/* APIDUO:coding-plan-admission:BEGIN */
 	if s.coding {
-		return s.settleCodingPlanAdmission(int64(delta))
+		if err := s.settleCodingPlanAdmission(int64(delta)); err != nil {
+			return err
+		}
+		// Coding Plan 以 reservation 账本结算，不套用普通订阅的封顶；
+		// 实际生效差额即本次结算差额，供 BillingSession 写日志。
+		s.settledDelta = int64(delta)
+		return nil
 	}
 	/* APIDUO:coding-plan-admission:END */
-	return model.PostConsumeUserSubscriptionDelta(s.subscriptionId, int64(delta))
+	applied, err := model.SettleUserSubscriptionDelta(s.subscriptionId, int64(delta))
+	if err != nil {
+		return err
+	}
+	s.settledDelta = applied
+	return nil
 }
 
 func (s *SubscriptionFunding) Refund() error {

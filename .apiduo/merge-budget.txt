@@ -1496,3 +1496,19 @@ files	456
 blocks	2243
 added	25612
 deleted	8662
+# 2026-12-24 合并 new-api 上游 v1.0.0-rc.53（014325359，69 提交，上次同步点 8542c9d64）：
+# - files +5：新进入合并面的上游新增文件被 apiduo 接线：pkg/jsplugin/host.go（控制台保留前缀）、
+#   pluginkit/host.go（插件保留键）、controller/plugin_read.go（插件只读资源 Coding Plan 权限边界）、
+#   relay/channel/gemini/relay_gemini_usage_test.go 与 pricing/i18n 测试适配。
+# - blocks +25 / added +154：合并必需的功能语义接入——普通订阅结算封顶（funding_source、
+#   apiduo_coding_plan_task_usage）、结算后余额提醒（quota/checkin/user_cache/user_quota_adjustment）、
+#   流错误输出公共化后保留 Gemini 图片错误帧（helper/common、controller/relay.go）、
+#   插件查询快照前做 Coding Plan 席位过滤（task_plugin）、Coding Plan 模型访问守卫
+#   （controller/log.go、plugin_read）、pricing 排序接入 modelOrder（use-filters/filters/toolbar 与测试）、
+#   以及冲突文件里补齐的 APIDUO 标记块。未引入新功能。
+# - deleted 下降 146 行：同步点前移后部分旧删除行回到上游基线。
+# 相对上一条预算实测 +5 files / +25 blocks / +154 added / -146 deleted，按 -cost 实测同步。
+files	461
+blocks	2268
+added	25766
+deleted	8516

@@ -264,6 +264,7 @@ export function ModelsTable() {
             title: t('Vendor'),
             options: vendorFilterOptions,
             singleSelect: true,
+            translateOptionLabels: false,
           },
           {
             columnId: 'sync_official',

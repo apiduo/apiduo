@@ -60,6 +60,7 @@ export function Pricing() {
     groupRatio,
     usableGroup,
     endpointMap,
+    modelOrder,
     isLoading,
     hasPricingData,
     catalogSettled,
@@ -132,7 +133,8 @@ export function Pricing() {
     models,
     plazaScenes,
     endpointMap,
-    hasPricingData && catalogSettled
+    hasPricingData && catalogSettled,
+    modelOrder
   )
 
   const allModels = models ?? NO_MODELS

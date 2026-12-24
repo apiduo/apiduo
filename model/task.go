@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -185,10 +186,8 @@ type TaskPrivateData struct {
 	PendingFailure   string `json:"pending_failure,omitempty"`
 	PendingFailureAt int64  `json:"pending_failure_at,omitempty"`
 	// APIDUO:poll-failure-confirm:END
-	// ResultDiscarded marks an immediate terminal result whose submit route
-	// declared retainResult: false. The upstream snapshot was never written
-	// and every retrieval surface treats the task as not found. The zero
-	// value keeps historical rows retained and retrievable.
+	// ResultDiscarded marks an immediate result delivered inline by openai_image
+	// or a route with retainResult: false. Retrieval treats the task as missing.
 	ResultDiscarded bool `json:"result_discarded,omitempty"`
 
 	// APIDUO:multi-key-task-binding:BEGIN
@@ -338,6 +337,9 @@ func (t *Task) GetBillingChannelId() int {
 // 新数据存在 PrivateData.ResultURL 中；旧数据回退到 FailReason（历史兼容）
 func (t *Task) GetResultURL() string {
 	if t.PrivateData.ResultURL != "" {
+		if t.Status == TaskStatusFailure && common.PublicErrorText(t.PrivateData.ResultURL) != t.PrivateData.ResultURL {
+			return ""
+		}
 		return t.PrivateData.ResultURL
 	}
 	// APIDUO:async-result-url:BEGIN
@@ -349,7 +351,34 @@ func (t *Task) GetResultURL() string {
 		return url
 	}
 	// APIDUO:async-result-url:END
-	return t.FailReason
+	if t.HasLegacyResultURL() {
+		return t.FailReason
+	}
+	return ""
+}
+
+func (t *Task) HasLegacyResultURL() bool {
+	if t.Status == TaskStatusFailure {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(strings.TrimSpace(t.FailReason), ":")
+	return ok && (strings.EqualFold(scheme, "data") || strings.HasPrefix(rest, "//") &&
+		(strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http")))
+}
+
+// Older successful tasks use FailReason for their result URL.
+func (t *Task) PublicFailReason() string {
+	if t.Status == TaskStatusSuccess && t.HasLegacyResultURL() {
+		return t.FailReason
+	}
+	return common.PublicErrorText(t.FailReason)
+}
+
+func (t *Task) PublicData() json.RawMessage {
+	if t.Status == TaskStatusFailure && len(t.Data) > 0 {
+		return json.RawMessage(common.PublicErrorFieldsJSON(string(t.Data)))
+	}
+	return t.Data
 }
 
 // GenerateTaskID 生成对外暴露的 task_xxxx 格式 ID
@@ -368,6 +397,11 @@ func (p *TaskPrivateData) Scan(val any) error {
 
 /* APIDUO:task-lifecycle:BEGIN */
 func (p TaskPrivateData) Value() (driver.Value, error) {
+	if p.ResultDiscarded {
+		// A plugin can return the inline image itself as the result URL.
+		// The submit presenter and report still have the in-memory result.
+		p.ResultURL = ""
+	}
 	// APIDUO:task-receipt:BEGIN
 	if p.BillingTokenRef == "" && p.SubmissionAttempt == "" && p.BillingAttempt == "" && p.SubmissionRequest == "" && p.SubmissionTime == 0 && !p.SubmissionLogged &&
 		p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
@@ -553,13 +587,22 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	return tasks
 }
 
+// unfinishedTasks keeps tasks whose status is neither FAILURE nor SUCCESS.
+// It writes the condition as the ranges around the two terminal statuses
+// (FAILURE sorts before SUCCESS), so the database reads only unfinished rows
+// from the status index instead of scanning every finished task.
+func unfinishedTasks(tx *gorm.DB) *gorm.DB {
+	return tx.Where("status < ? OR (status > ? AND status < ?) OR status > ?",
+		TaskStatusFailure, TaskStatusFailure, TaskStatusSuccess, TaskStatusSuccess)
+}
+
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
-	// APIDUO:local-image-async:BEGIN A local task has no upstream id to poll,
-	// and the timeout sweep must not kill it on the upstream deadline.
-	// Upstream progress can reach 100% before the task enters a terminal state,
-	// so the sweep keys on status only.
-	err := DB.Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
+	// APIDUO:local-image-async:BEGIN
+	// A local task has no upstream id to poll, and the timeout sweep must not
+	// kill it on the upstream deadline. Upstream progress can reach 100% before
+	// the task enters a terminal state, so the sweep keys on status only.
+	err := DB.Scopes(unfinishedTasks).
 		Where("execution_mode <> ?", TaskExecutionModeLocal).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
@@ -576,11 +619,10 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 	var tasks []*Task
 	var err error
 	// Upstream progress can reach 100% before the task enters a terminal state.
-	// APIDUO:local-image-async:BEGIN A local task has no upstream id; the
-	// poller would query the vendor with the gateway's own task id every tick
-	// and give up after TaskPollMaxFailures.
-	err = DB.Where("status != ?", TaskStatusFailure).
-		Where("status != ?", TaskStatusSuccess).
+	// APIDUO:local-image-async:BEGIN
+	// A local task has no upstream id; the poller would query the vendor with
+	// the gateway's own task id every tick and give up after TaskPollMaxFailures.
+	err = DB.Scopes(unfinishedTasks).
 		Where("execution_mode <> ?", TaskExecutionModeLocal).
 		Limit(limit).Order("id").Find(&tasks).Error
 	// APIDUO:local-image-async:END
@@ -622,8 +664,7 @@ func HasUnfinishedSyncTasks() bool {
 	// leave every local task with no scheduler to pick it up — the worker would
 	// only run while some unrelated upstream task happened to be pending.
 	err := DB.Model(&Task{}).
-		Where("status != ?", TaskStatusFailure).
-		Where("status != ?", TaskStatusSuccess).
+		Scopes(unfinishedTasks).
 		Or(pendingTaskRefunds(DB)).
 		Limit(1).
 		Pluck("id", &id).Error

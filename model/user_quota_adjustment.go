@@ -34,10 +34,13 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 	}
 
 	// APIDUO:wallet-sync:BEGIN
+	// 分片锁显式在返回前释放：成功路径要先解锁再调用余额提醒恢复，
+	// 提醒恢复的读取路径会再次获取同一把锁。
+	var unlockWallet func()
 	if common.RedisEnabled || common.BatchUpdateEnabled {
 		g := walletLock(userID)
 		g.Lock()
-		defer g.Unlock()
+		unlockWallet = g.Unlock
 	}
 	// APIDUO:wallet-sync:END
 	var adjustment UserQuotaAdjustment
@@ -82,6 +85,9 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		if common.RedisEnabled && adjustment.UserID != 0 {
 			walletRebuild.Store(userID, walletNeedsVerification)
 		}
+		if unlockWallet != nil {
+			unlockWallet()
+		}
 		// APIDUO:wallet-sync:END
 		return nil, err
 	}
@@ -89,7 +95,18 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 	// Apply only the committed difference, preserving outstanding reservations.
 	// APIDUO:wallet-sync:BEGIN
 	// 调额前已持有分片锁，不与冷读、预扣或批次冲刷交错。
-	syncWalletDeltaLocked(userID, int64(adjustment.After)-int64(adjustment.Before))
+	// Both balances are bounded above, so their difference fits in int64.
+	delta := int64(adjustment.After) - int64(adjustment.Before)
+	syncWalletDeltaLocked(userID, delta)
+	if unlockWallet != nil {
+		unlockWallet()
+	}
+	// APIDUO:wallet-sync:END
+	// APIDUO:wallet-sync:BEGIN
+	// 释放分片锁后再恢复低余额提醒；delta > 0 才可能把余额抬回阈值。
+	if delta > 0 {
+		rearmWalletQuotaReminderIfRecovered(userID)
+	}
 	// APIDUO:wallet-sync:END
 	return &adjustment, nil
 }

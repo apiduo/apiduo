@@ -22,7 +22,8 @@ export type TaskPluginProtocolClaim =
 export type TaskPluginRoute = {
   method: string
   path: string
-  type: 'submit' | 'query' | 'dynamic'
+  type: 'submit' | 'query' | 'dynamic' | 'read'
+  source?: 'models' | 'upstream'
   models?: string[]
 }
 

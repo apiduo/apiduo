@@ -262,6 +262,9 @@ func validateOptionValueWith(key string, value string, checkEpaySign bool) error
 		return err
 	}
 	// APIDUO:observability:END
+	if err := operation_setting.ValidateModelSquareOption(key, value); err != nil {
+		return err
+	}
 	// APIDUO:option-validate:BEGIN
 	if err := ValidateApiduoOptionValue(key, value); err != nil {
 		return err

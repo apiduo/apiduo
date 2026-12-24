@@ -355,10 +355,7 @@ func GetLogByKey(c *gin.Context) {
 	logs, err := model.GetLogByTokenId(tokenId, c.Request.Context())
 	// APIDUO:log-safety:END
 	if err != nil {
-		c.JSON(200, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
+		common.ApiError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{
@@ -405,6 +402,13 @@ func GetLogsSelfStat(c *gin.Context) {
 	if !valid {
 		return
 	}
+	// 个人统计必须绑定认证用户；缺有效用户 ID 时拒绝，避免退化成全站汇总
+	// （SumLogStats 的 userId==0 是管理员全站视图）。
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid user ID"))
+		return
+	}
 	// APIDUO:log-safety:END
 	if c.GetInt("role") < common.RoleAdminUser {
 		startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
@@ -415,23 +419,25 @@ func GetLogsSelfStat(c *gin.Context) {
 		filter.StartTimestamp = startTimestamp
 	}
 	// APIDUO:log-safety:BEGIN
-	quotaNum, err := model.SumLogStats(filter, c.GetInt("id"), c.Request.Context())
+	stat, err := model.SumLogStats(filter, userId, c.Request.Context())
 	// APIDUO:log-safety:END
 	// APIDUO:log-user-filter:END
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	// APIDUO:log-safety:BEGIN
 	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, tokenName)
 	c.JSON(200, gin.H{
 		"success": true,
 		"message": "",
 		"data": gin.H{
-			"quota": quotaNum.Quota,
-			"rpm":   quotaNum.Rpm,
-			"tpm":   quotaNum.Tpm,
+			"quota": stat.Quota,
+			"rpm":   stat.Rpm,
+			"tpm":   stat.Tpm,
 			//"token": tokenNum,
 		},
 	})
 	return
+	// APIDUO:log-safety:END
 }

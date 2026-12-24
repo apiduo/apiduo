@@ -244,6 +244,9 @@ export type UsableGroups = Record<
 >
 // APIDUO:plaza:END
 
+/** Model names in each server-ordered sort; unlisted models follow by name. */
+export type ModelOrder = Record<'recommended' | 'requests' | 'tokens', string[]>
+
 export type PricingData = {
   // APIDUO:plaza:BEGIN
   pricing_version?: string
@@ -262,6 +265,7 @@ export type PricingData = {
   supported_endpoint?: EndpointMap
   auto_groups?: string[]
   // APIDUO:plaza:END
+  model_order?: ModelOrder
 }
 
 export type TokenUnit = 'M' | 'K'

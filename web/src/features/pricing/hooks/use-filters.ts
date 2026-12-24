@@ -34,7 +34,12 @@ import {
   type PlazaSceneId,
 } from '../lib/plaza'
 import { textParam, pricingSearchSchema } from '../lib/search-params'
-import type { EndpointMap, PricingModel, TokenUnit } from '../types'
+import type {
+  EndpointMap,
+  ModelOrder,
+  PricingModel,
+  TokenUnit,
+} from '../types'
 import { usePricingTime } from './use-billing-time'
 
 /** 对比表最多 4 列，再多就要横向滚动。 */
@@ -213,7 +218,8 @@ export function useFilters(
   // 否则 ?scene=<自定义 id> 会被当成未知值退回「全部」。
   scenes: PlazaScene[] = PLAZA_SCENES,
   endpointMap?: EndpointMap,
-  catalogReady = true
+  catalogReady = true,
+  modelOrder?: ModelOrder
 ) {
   const { t } = useTranslation()
   const search = useSearch({ from: '/pricing/' })
@@ -485,9 +491,11 @@ export function useFilters(
       inputModalities: modalitySelection.input,
       capabilities: modalitySelection.capabilities,
       scene: sceneMatch,
+      modelOrder,
     })
   }, [
     models,
+    modelOrder,
     debouncedSearchInput,
     vendorFilter,
     groupFilter,

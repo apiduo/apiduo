@@ -1,9 +1,27 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 // APIDUO:plaza:BEGIN
 // The model plaza rebuilt this file: hero facts, scene tabs, metadata
 // facets, the card layout and the third view. Merge upstream changes by
 // hand against this block; the copyright header above stays upstream.
 import { ArrowUpDown, Check, Link2, SlidersHorizontal } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -18,6 +36,7 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -36,6 +55,7 @@ import { cn } from '@/lib/utils'
 import {
   SORT_OPTIONS,
   getSortLabels,
+  MODEL_ORDER_SORTS,
   type SortOption,
   type ViewMode,
 } from '../constants'
@@ -97,6 +117,21 @@ export function PricingToolbar(props: PricingToolbarProps) {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const { copyToClipboard } = useCopyToClipboard()
   const sortLabels = getSortLabels(t)
+  // 没有热度数据时隐藏「按热度」（apiduo 既有行为）；上游新增的分组排序照常展示。
+  const sortEntries = Object.entries(sortLabels).filter(
+    ([value]) =>
+      props.usageAvailable !== false || value !== SORT_OPTIONS.POPULAR
+  )
+  const sortGroups = [
+    {
+      id: 'order',
+      entries: sortEntries.filter(([value]) => MODEL_ORDER_SORTS.has(value)),
+    },
+    {
+      id: 'other',
+      entries: sortEntries.filter(([value]) => !MODEL_ORDER_SORTS.has(value)),
+    },
+  ]
 
   return (
     <div className='bg-card rounded-xl border px-3 py-2.5 shadow-xs min-[1700px]:px-4 min-[1700px]:py-3'>
@@ -207,30 +242,29 @@ export function PricingToolbar(props: PricingToolbarProps) {
               <ArrowUpDown className='size-3.5' />
               <span>{sortLabels[props.sortBy as SortOption] || t('Sort')}</span>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-48'>
-              <DropdownMenuGroup>
-                {Object.entries(sortLabels)
-                  .filter(
-                    ([value]) =>
-                      props.usageAvailable !== false ||
-                      value !== SORT_OPTIONS.POPULAR
-                  )
-                  .map(([value, label]) => (
-                    <DropdownMenuItem
-                      key={value}
-                      onClick={() => props.onSortChange(value)}
-                      className='gap-2'
-                    >
-                      <Check
-                        className={cn(
-                          'size-4 shrink-0',
-                          props.sortBy === value ? 'opacity-100' : 'opacity-0'
-                        )}
-                      />
-                      {label}
-                    </DropdownMenuItem>
-                  ))}
-              </DropdownMenuGroup>
+            <DropdownMenuContent align='end' className='w-44'>
+              {sortGroups.map((group, index) => (
+                <Fragment key={group.id}>
+                  {index > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuGroup>
+                    {group.entries.map(([value, label]) => (
+                      <DropdownMenuItem
+                        key={value}
+                        onClick={() => props.onSortChange(value)}
+                        className='gap-2'
+                      >
+                        <Check
+                          className={cn(
+                            'size-4 shrink-0',
+                            props.sortBy === value ? 'opacity-100' : 'opacity-0'
+                          )}
+                        />
+                        {label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </Fragment>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

@@ -444,7 +444,6 @@
     "Tools & APIs": "Outils / API",
     "Sold as a fixed API, not a chat model": "Vendu comme API fixe, pas comme modèle de chat",
     "Tools are fixed APIs, not models — switch back to cards for prices and endpoints.": "Les outils sont des API fixes, pas des modèles — revenez aux cartes pour les prix et les endpoints.",
-    "Most used": "Les plus utilisés",
     "{{percent}}% of traffic": "{{percent}}% du trafic",
     "Share of tokens served in the last 7 days": "Part des tokens servis ces 7 derniers jours",
     "Closed weights": "Poids fermés",

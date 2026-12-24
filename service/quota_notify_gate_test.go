@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -9,12 +10,15 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type webhookHitRecorder struct {
@@ -78,16 +82,43 @@ func setupQuotaNotifyEnv(t *testing.T) *webhookHitRecorder {
 	return recorder
 }
 
+// setupQuotaNotifyWallets seeds the settled wallet balances the reminder reads
+// after settlement (upstream walletQuotaReminderDue reads model.GetSettledUserQuota).
+func setupQuotaNotifyWallets(t *testing.T, quotas map[int]int) {
+	t.Helper()
+	previousDB := model.DB
+	previousBatch := common.BatchUpdateEnabled
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	for id, quota := range quotas {
+		require.NoError(t, db.Create(&model.User{
+			Id:       id,
+			Username: fmt.Sprintf("notify-user-%d", id),
+			Quota:    quota,
+			Status:   common.UserStatusEnabled,
+			Group:    "default",
+		}).Error)
+	}
+	model.DB = db
+	common.BatchUpdateEnabled = false
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.BatchUpdateEnabled = previousBatch
+		_ = model.ClearWalletQuotaReminder(0)
+	})
+}
+
 // The goroutine must hold its own copy of everything it sends: the caller is
 // free to reuse or clear relayInfo as soon as the call returns, and that must
 // not redirect or suppress the reminder.
 func TestQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
 	recorder := setupQuotaNotifyEnv(t)
 	on := true
+	setupQuotaNotifyWallets(t, map[int]int{7001: 900})
 	info := &relaycommon.RelayInfo{
 		UserId:    7001,
 		UserEmail: "snapshot@example.com",
-		UserQuota: 1500,
 		UserSetting: dto.UserSetting{
 			QuotaWarningEnabled: &on,
 			NotifyType:          dto.NotifyTypeWebhook,
@@ -95,8 +126,8 @@ func TestQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
 		},
 	}
 
-	// 1500 -> 900 crosses the 1000 threshold, so a reminder is due.
-	checkAndSendQuotaNotify(info, 600, 0)
+	// The settled wallet balance (900) is below the 1000 threshold, so a reminder is due.
+	checkAndSendQuotaNotify(info)
 	// Simulate the caller reusing the request object right after settlement.
 	info.UserId = 9999
 	info.UserEmail = "mutated@example.com"
@@ -145,9 +176,9 @@ func TestSubscriptionQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
 func TestQuotaNotifyGateSkipsWhenBalanceStaysAboveThreshold(t *testing.T) {
 	recorder := setupQuotaNotifyEnv(t)
 	on := true
+	setupQuotaNotifyWallets(t, map[int]int{7003: 5000})
 	info := &relaycommon.RelayInfo{
-		UserId:    7003,
-		UserQuota: 5000,
+		UserId: 7003,
 		UserSetting: dto.UserSetting{
 			QuotaWarningEnabled: &on,
 			NotifyType:          dto.NotifyTypeWebhook,
@@ -155,8 +186,8 @@ func TestQuotaNotifyGateSkipsWhenBalanceStaysAboveThreshold(t *testing.T) {
 		},
 	}
 
-	checkAndSendQuotaNotify(info, 10, 0)
-	checkAndSendQuotaNotify(info, 0, 0)
+	checkAndSendQuotaNotify(info)
+	checkAndSendQuotaNotify(info)
 	time.Sleep(150 * time.Millisecond)
 	assert.Empty(t, recorder.paths())
 }

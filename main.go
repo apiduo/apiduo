@@ -315,6 +315,8 @@ func main() {
 		model.RecordForcedLogShutdown()
 		// APIDUO:forced-shutdown:END
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
+	} else if err := controller.WaitForAccountEmails(ctx); err != nil {
+		common.SysError(common.LogText("Timed out waiting for account emails during shutdown"))
 	}
 	// APIDUO:log-writer:BEGIN
 	// After HTTP and WS drain, the writer waits for producers before starting its own delivery budget.

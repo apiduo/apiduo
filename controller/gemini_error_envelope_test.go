@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -47,7 +48,7 @@ func TestGeminiErrorEnvelopeOnlyForImageChannels(t *testing.T) {
 				Code:    "1302",
 			}, http.StatusTooManyRequests)
 
-			writeRelayStreamError(c, types.RelayFormatGemini, apiError)
+			helper.StreamErrorData(c, types.RelayFormatGemini, apiError)
 
 			body := recorder.Body.String()
 			require.Contains(t, body, "too many requests")

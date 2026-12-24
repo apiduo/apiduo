@@ -1470,6 +1470,7 @@ func TestBillingSubscriptionRefundReceiptMatrix(t *testing.T) {
 					switch mode {
 					case "marker-failure":
 						var adjusted bool
+						markerErr := errors.New("marker refused")
 						require.NoError(t, DB.Callback().Update().Before("gorm:update").Register("reject_refund_marker", func(tx *gorm.DB) {
 							if _, ok := tx.Statement.Model.(*SubscriptionPreConsumeRecord); ok {
 								var balance int64
@@ -1478,10 +1479,14 @@ func TestBillingSubscriptionRefundReceiptMatrix(t *testing.T) {
 									return
 								}
 								adjusted = balance == 500
-								tx.AddError(errors.New("marker refused"))
+								tx.AddError(markerErr)
 							}
 						}))
-						require.ErrorContains(t, refund(), "marker refused")
+						// rc.53 起数据库错误经 protectDatabaseError 包装：对外文案是安全提示，
+						// 原始 cause 仍在 Unwrap 链里，用 errors.Is 识别。
+						refundErr := refund()
+						require.ErrorIs(t, refundErr, markerErr)
+						require.ErrorContains(t, refundErr, "Database error, please contact the administrator")
 						require.NoError(t, DB.Callback().Update().Remove("reject_refund_marker"))
 						require.True(t, adjusted)
 					case "lost-commit", "lost-rollback":
