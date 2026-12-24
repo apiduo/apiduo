@@ -227,8 +227,8 @@ type SubscriptionPlan struct {
 	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
 	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`
 	CodingVersion            string `json:"coding_version" gorm:"type:varchar(32);default:''"`
-	// FirstPurchaseOnly 为 true 时仅限账号首次购买：历史上从无任何订阅或已支付订单
-	// 的账号才能买，且终身仅一次（不因订阅过期/取消恢复资格），用于首开优惠档。
+	// FirstPurchaseOnly 为 true 时仅限账号首次购买本计划：历史上从未购买过该计划
+	// （同一 plan_id）的账号才能买，且终身仅一次（不因订阅过期/取消恢复资格），用于首开优惠档。
 	FirstPurchaseOnly bool `json:"first_purchase_only" gorm:"default:false"`
 	// APIDUO:coding-plan:END
 
@@ -584,10 +584,10 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	}
 	// APIDUO:coding-plan-team-guard:END
 	// APIDUO:coding-plan-first-purchase:BEGIN
-	// 首开计划只允许从未购买过任何订阅/成功订单的账号购买（终身 1 次）：订单回调、
-	// 余额购买与管理员绑定都要经过这里，与是否有生效订阅无关。
+	// 首开计划只允许从未购买过本计划（同一 plan_id）的账号购买（终身 1 次）：订单回调、
+	// 余额购买与管理员绑定都要经过这里；购买其它档位不影响本档首开资格。
 	if plan.FirstPurchaseOnly {
-		used, err := hasPriorSubscriptionPurchaseTx(tx, userId)
+		used, err := hasPriorPlanPurchaseTx(tx, userId, plan.Id)
 		if err != nil {
 			return nil, err
 		}

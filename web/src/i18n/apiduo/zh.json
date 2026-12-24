@@ -1734,6 +1734,7 @@
     "Total budget": "总预算",
     "Unpin": "解除固定",
     "Urgent notice": "紧急预告期",
-    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "模型和分组用逗号或换行分隔，留空表示全部。免费活动暂未开放。"
+    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "模型和分组用逗号或换行分隔，留空表示全部。免费活动暂未开放。",
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "仅从未购买过该套餐的账号可购买，每个账号终身限 1 次。"
   }
 }

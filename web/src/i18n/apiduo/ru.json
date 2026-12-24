@@ -1683,6 +1683,7 @@
     "Total budget": "Общий бюджет",
     "Unpin": "Открепить",
     "Urgent notice": "Срок срочного уведомления",
-    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Разделяйте модели и группы запятыми или переносами строк. Оставьте поле пустым, чтобы включить все. Бесплатные акции пока недоступны."
+    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Разделяйте модели и группы запятыми или переносами строк. Оставьте поле пустым, чтобы включить все. Бесплатные акции пока недоступны.",
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Доступно только аккаунтам, которые ещё не покупали этот план; один раз на аккаунт."
   }
 }

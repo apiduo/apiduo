@@ -269,7 +269,7 @@ type CodingPlanPublicView struct {
 	SupportsWaffoPancake bool `json:"supports_waffo_pancake"`
 	MaxPurchasePerUser   int  `json:"max_purchase_per_user"`
 	PurchasedCount       int  `json:"purchased_count"`
-	// FirstPurchaseOnly 为 true 时仅限账号首次购买，purchased_count 取账号历史是否已购（0/1）。
+	// FirstPurchaseOnly 为 true 时仅限账号首次购买本计划，purchased_count 取账号是否已购过本计划（0/1）。
 	FirstPurchaseOnly bool `json:"first_purchase_only"`
 	// 订阅时长，购买弹窗按计划显示有效期而不是写死一个固定周期。
 	DurationUnit  string `json:"duration_unit"`
@@ -350,19 +350,18 @@ func UserListCodingPlans(c *gin.Context) {
 		if err != nil {
 			common.SysLog(common.LogText("Failed to count Coding Plan purchases: %s", err.Error()))
 		}
-		// 首开计划按账号历史判定（终身 1 次）：已购过任意订阅/成功订单即算已用。
-		firstPurchaseUsed := false
+		// 首开计划按「账号 × 本计划」历史判定（终身 1 次）：买过本计划任意订阅/成功订单即算已用。
+		firstPurchaseUsed := make(map[int]bool, len(rows))
 		for i := range rows {
 			if !rows[i].FirstPurchaseOnly {
 				continue
 			}
-			used, err := model.HasPriorSubscriptionPurchase(c.GetInt("id"))
+			used, err := model.HasPriorPlanPurchase(c.GetInt("id"), rows[i].Id)
 			if err != nil {
 				common.SysLog(common.LogText("Failed to check first-purchase history: %s", err.Error()))
-			} else {
-				firstPurchaseUsed = used
+				continue
 			}
-			break
+			firstPurchaseUsed[rows[i].Id] = used
 		}
 		catalog := codingPlanModelOptions()
 		commonPrefixes := model.GetCodingPlanCommonModelPrefixes()
@@ -378,7 +377,7 @@ func UserListCodingPlans(c *gin.Context) {
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
 			purchasedCount := purchases[plan.Id]
 			if plan.FirstPurchaseOnly {
-				if firstPurchaseUsed {
+				if firstPurchaseUsed[plan.Id] {
 					purchasedCount = 1
 				} else {
 					purchasedCount = 0

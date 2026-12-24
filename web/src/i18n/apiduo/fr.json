@@ -1681,6 +1681,7 @@
     "Total budget": "Budget total",
     "Unpin": "Détacher",
     "Urgent notice": "Préavis urgent",
-    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Séparez les modèles et les groupes par des virgules ou des sauts de ligne. Laissez vide pour tout inclure. Les offres gratuites ne sont pas encore disponibles."
+    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Séparez les modèles et les groupes par des virgules ou des sauts de ligne. Laissez vide pour tout inclure. Les offres gratuites ne sont pas encore disponibles.",
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Seuls les comptes n'ayant jamais acheté ce forfait peuvent l'acheter ; une seule fois par compte."
   }
 }

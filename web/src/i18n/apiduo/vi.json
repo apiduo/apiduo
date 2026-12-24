@@ -1683,6 +1683,7 @@
     "Total budget": "Tổng ngân sách",
     "Unpin": "Bỏ ghim",
     "Urgent notice": "Thời gian cảnh báo khẩn",
-    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Phân tách các mô hình và nhóm bằng dấu phẩy hoặc xuống dòng. Để trống để áp dụng cho tất cả. Chưa hỗ trợ khuyến mãi miễn phí."
+    "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Phân tách các mô hình và nhóm bằng dấu phẩy hoặc xuống dòng. Để trống để áp dụng cho tất cả. Chưa hỗ trợ khuyến mãi miễn phí.",
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói này mới mua được; mỗi tài khoản chỉ 1 lần."
   }
 }

@@ -75,27 +75,35 @@ func TestAdminCodingPlanFirstPurchaseOnlyRoundTrip(t *testing.T) {
 	assert.False(t, reloadCodingPlan(t, draft.Id).FirstPurchaseOnly)
 }
 
-func TestUserListCodingPlansFirstPurchaseCountUsesLifetimeHistory(t *testing.T) {
+func TestUserListCodingPlansFirstPurchaseCountIsPerPlanHistory(t *testing.T) {
 	engine := setupCodingPurchaseAPI(t)
-	plan := purchaseTestCodingPlan()
-	plan.FirstPurchaseOnly = true
-	plan.MaxPurchasePerUser = 1
-	require.NoError(t, model.DB.Create(plan).Error)
+	pro := purchaseTestCodingPlan()
+	pro.Title = "Pro"
+	require.NoError(t, model.DB.Create(pro).Error)
+	lite := purchaseTestCodingPlan()
+	lite.Title = "Lite"
+	lite.FirstPurchaseOnly = true
+	lite.MaxPurchasePerUser = 1
+	require.NoError(t, model.DB.Create(lite).Error)
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 
 	fresh := newFirstPurchaseTestUser(t, "fp-view-fresh", 0)
-	expired := newFirstPurchaseTestUser(t, "fp-view-expired", 0)
-	pending := newFirstPurchaseTestUser(t, "fp-view-pending", 0)
+	proBuyer := newFirstPurchaseTestUser(t, "fp-view-pro-buyer", 0)
+	liteExpired := newFirstPurchaseTestUser(t, "fp-view-lite-expired", 0)
+	litePending := newFirstPurchaseTestUser(t, "fp-view-lite-pending", 0)
 
 	now := common.GetTimestamp()
 	require.NoError(t, model.DB.Create(&model.UserSubscription{
-		UserId: expired.Id, PlanId: plan.Id, StartTime: now - 40*24*3600, EndTime: now - 24*3600, Status: "active",
+		UserId: proBuyer.Id, PlanId: pro.Id, StartTime: now - 3600, EndTime: now + 24*3600, Status: "active",
+	}).Error)
+	require.NoError(t, model.DB.Create(&model.UserSubscription{
+		UserId: liteExpired.Id, PlanId: lite.Id, StartTime: now - 40*24*3600, EndTime: now - 24*3600, Status: "active",
 	}).Error)
 	require.NoError(t, model.DB.Create(&model.SubscriptionOrder{
-		UserId: pending.Id, PlanId: plan.Id, Money: 99, TradeNo: "fp-view-pending", Status: common.TopUpStatusPending,
+		UserId: litePending.Id, PlanId: lite.Id, Money: 9.9, TradeNo: "fp-view-pending", Status: common.TopUpStatusPending,
 	}).Error)
 
-	readPlan := func(userId int) CodingPlanPublicView {
+	readLite := func(userId int) CodingPlanPublicView {
 		t.Helper()
 		recorder := codingPlanUserRequest(engine, http.MethodGet, "/coding-plans", userId, nil)
 		envelope := decodeCodingPlanEnvelope(t, recorder)
@@ -104,24 +112,32 @@ func TestUserListCodingPlansFirstPurchaseCountUsesLifetimeHistory(t *testing.T) 
 			Plans []CodingPlanPublicView `json:"plans"`
 		}
 		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
-		require.Len(t, payload.Plans, 1)
-		return payload.Plans[0]
+		for _, plan := range payload.Plans {
+			if plan.Id == lite.Id {
+				return plan
+			}
+		}
+		t.Fatalf("Lite plan not found in catalog: %+v", payload.Plans)
+		return CodingPlanPublicView{}
 	}
 
-	view := readPlan(fresh.Id)
+	view := readLite(fresh.Id)
 	assert.True(t, view.FirstPurchaseOnly)
 	assert.Equal(t, 0, view.PurchasedCount, "新账号未使用首开资格")
 
-	view = readPlan(expired.Id)
-	assert.Equal(t, 1, view.PurchasedCount, "已过期订阅仍占用首开资格")
-	view = readPlan(pending.Id)
+	view = readLite(proBuyer.Id)
+	assert.Equal(t, 0, view.PurchasedCount, "买过其它档位不占用本档首开资格")
+
+	view = readLite(liteExpired.Id)
+	assert.Equal(t, 1, view.PurchasedCount, "已过期 Lite 订阅仍占用本档首开资格")
+	view = readLite(litePending.Id)
 	assert.Equal(t, 0, view.PurchasedCount, "未支付订单不占用首开资格")
 }
 
-func TestBalancePayFirstPurchaseOnlyRejectsAnyPriorSubscription(t *testing.T) {
+func TestBalancePayFirstPurchaseOnlyScopedToThisPlan(t *testing.T) {
 	engine := setupCodingPurchaseAPI(t)
-	buyer := newFirstPurchaseTestUser(t, "fp-balance", 120000000)
 	existing := newFirstPurchaseTestUser(t, "fp-existing", 120000000)
+	buyer := newFirstPurchaseTestUser(t, "fp-balance", 120000000)
 
 	normalPlan := purchaseTestCodingPlan()
 	normalPlan.Title = "Pro"
@@ -132,40 +148,52 @@ func TestBalancePayFirstPurchaseOnlyRejectsAnyPriorSubscription(t *testing.T) {
 	lite := purchaseTestCodingPlan()
 	lite.Title = "Lite"
 	lite.PriceAmount = 9.9
-	lite.MaxPurchasePerUser = 0 // 首开规则自身生效，不依赖 max_purchase_per_user
+	lite.MaxPurchasePerUser = 1
 	lite.FirstPurchaseOnly = true
 	require.NoError(t, model.DB.Create(lite).Error)
 	require.NoError(t, model.SetCodingPlanEnabled(true))
 
-	// 先买过其他套餐的账号也不能再享首开价。
+	// 已买过 Pro 的账号仍可首次购买 Lite（首开资格只按本计划历史判定）。
 	recorder := codingPlanUserRequest(engine, http.MethodPost, "/subscription/balance/pay", existing.Id, map[string]any{"plan_id": normalPlan.Id})
 	envelope := decodeCodingPlanEnvelope(t, recorder)
 	require.True(t, envelope.Success, envelope.Message)
 	recorder = codingPlanUserRequest(engine, http.MethodPost, "/subscription/balance/pay", existing.Id, map[string]any{"plan_id": lite.Id})
 	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, "买过其它档位后仍可首开 Lite: "+envelope.Message)
+
+	// 取消订阅后再次购买 Lite 被拒，且不再扣款。
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).
+		Where("user_id = ? AND plan_id = ?", existing.Id, lite.Id).
+		Update("status", "cancelled").Error)
+	var before model.User
+	require.NoError(t, model.DB.First(&before, existing.Id).Error)
+	recorder = codingPlanUserRequest(engine, http.MethodPost, "/subscription/balance/pay", existing.Id, map[string]any{"plan_id": lite.Id})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
 	assert.False(t, envelope.Success)
 	assert.Contains(t, envelope.Message, "Purchase limit for this plan has been reached")
+	var after model.User
+	require.NoError(t, model.DB.First(&after, existing.Id).Error)
+	assert.Equal(t, before.Quota, after.Quota, "首开拒绝时不得扣款")
 
-	// 首开本人第一次成功；取消订阅后第二次仍被拒且不再扣款。
+	// 新账号首开 Lite 成功后取消，再买同样被拒；其它档位正常可买。
 	recorder = codingPlanUserRequest(engine, http.MethodPost, "/subscription/balance/pay", buyer.Id, map[string]any{"plan_id": lite.Id})
 	envelope = decodeCodingPlanEnvelope(t, recorder)
 	require.True(t, envelope.Success, envelope.Message)
 	require.NoError(t, model.DB.Model(&model.UserSubscription{}).
 		Where("user_id = ? AND plan_id = ?", buyer.Id, lite.Id).
 		Update("status", "cancelled").Error)
-
-	var before model.User
-	require.NoError(t, model.DB.First(&before, buyer.Id).Error)
 	recorder = codingPlanUserRequest(engine, http.MethodPost, "/subscription/balance/pay", buyer.Id, map[string]any{"plan_id": lite.Id})
 	envelope = decodeCodingPlanEnvelope(t, recorder)
 	assert.False(t, envelope.Success)
 	assert.Contains(t, envelope.Message, "Purchase limit for this plan has been reached")
 
-	var after model.User
-	require.NoError(t, model.DB.First(&after, buyer.Id).Error)
-	assert.Equal(t, before.Quota, after.Quota, "首开拒绝时不得扣款")
+	recorder = codingPlanUserRequest(engine, http.MethodPost, "/subscription/balance/pay", buyer.Id, map[string]any{"plan_id": normalPlan.Id})
+	envelope = decodeCodingPlanEnvelope(t, recorder)
+	require.True(t, envelope.Success, "买过 Lite 后仍可正常购买其它档位: "+envelope.Message)
 
-	var count int64
-	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("user_id = ? AND plan_id = ?", buyer.Id, lite.Id).Count(&count).Error)
-	assert.EqualValues(t, 1, count, "取消后也不产生第二条首开订阅")
+	var liteCount int64
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).
+		Where("user_id IN ? AND plan_id = ?", []int{existing.Id, buyer.Id}, lite.Id).
+		Count(&liteCount).Error)
+	assert.EqualValues(t, 2, liteCount, "两个账号各只产生一条 Lite 订阅")
 }

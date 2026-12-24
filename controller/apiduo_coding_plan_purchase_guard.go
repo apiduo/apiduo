@@ -6,14 +6,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// rejectUsedFirstPurchasePlan 在创建支付订单前拦截已用过首开资格（账号历史有任意
-// 订阅或已支付订单）的请求，避免先收款、回调建订阅时才失败。
+// rejectUsedFirstPurchasePlan 在创建支付订单前拦截已用过首开资格（账号已购买过本计划）
+// 的请求，避免先收款、回调建订阅时才失败。
 // 返回 true 表示已经写出错误响应，调用方应立即 return。
 func rejectUsedFirstPurchasePlan(c *gin.Context, userId int, plan *model.SubscriptionPlan) bool {
 	if plan == nil || !plan.FirstPurchaseOnly || userId <= 0 {
 		return false
 	}
-	used, err := model.HasPriorSubscriptionPurchase(userId)
+	used, err := model.HasPriorPlanPurchase(userId, plan.Id)
 	if err != nil {
 		common.ApiError(c, err)
 		return true
