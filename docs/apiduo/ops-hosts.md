@@ -106,8 +106,8 @@
 - **自助注册（2026-12-23 11:47 开启）**：`RegisterEnabled=true`、`PasswordRegisterEnabled=true`（经 jump PAT `PUT /api/option/`，热加载生效）；`TurnstileCheckEnabled=false`（当前回归后是关的，注册无验证码）、`EmailVerificationEnabled=false`。
   注意是实例级开关：jieapi.cn（full）与 tokenduo.cn（coding，经 node-9）同一实例，两边都会出现「Sign up」入口。
   还需注意 jieapi.cn 无在线支付通道（`EpayId`/`PayAddress` 为空、`PayMethods=[]`）且 `QuotaForNewUser=0`，新注册用户无法自行付费购买 Token Plan。
-- **当前版本 `0.0.395`**（2026-12-24 16:43，standby 接流无维护窗口；主槽 0.0.395 运行、备槽 0.0.395 `Exited (0)`；升级前需停 `autoheal` 再起回。**app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=60`**（0.0.395 主槽优雅停 **60 s**；每次强制停都会留 `/data/log_spool/log-gap-*.pending`，目前 **5 条**未核对、`logReplayBlocked=true` 阻止日志清理/重放），
-  报告 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`；0.0.394：`docs/apiduo/jieapi-cn-upgrade-0.0.394-2026-12-24.md`；0.0.393：`docs/apiduo/jieapi-cn-upgrade-0.0.393-2026-12-24.md`；0.0.391：`docs/apiduo/jieapi-upgrade-0.0.391-2026-12-23.md`。
+- **当前版本 `0.0.396`**（2026-12-24 17:12，standby 接流无维护窗口；主槽 0.0.396 运行、备槽 0.0.396 `Exited (0)`；升级前需停 `autoheal` 再起回。**app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=60`**（0.0.395/0.0.396 主槽优雅停均 **60 s**；每次强制停都会留 `/data/log_spool/log-gap-*.pending`，目前 **6 条**未核对、`logReplayBlocked=true` 阻止日志清理/重放），
+  报告 `docs/apiduo/jieapi-cn-upgrade-0.0.396-2026-12-24.md`；0.0.395：`docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`；0.0.394：`docs/apiduo/jieapi-cn-upgrade-0.0.394-2026-12-24.md`；0.0.393：`docs/apiduo/jieapi-cn-upgrade-0.0.393-2026-12-24.md`。
 - **0.0.383 上线**（2026-12-23 00:00）：CH logs 事件键迁移（在线 prepare 134 s + 窗口 finalize 54 s），
   服务不可用 2 分 49 秒（23:57:04–23:59:53），报告 `docs/apiduo/jieapi-cn-upgrade-0.0.383-2026-12-23.md`。
   nginx 维护开关已装在 `extension/{jieapi.cn,chatfire.cn,test.jieapi.cn}/99-maintenance.conf`
@@ -171,7 +171,7 @@
 
 ## apiduo.cn（ai-prod）
 
-- 当前版本 `0.0.396`（2026-12-24 17:07，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.396`，单实例重创 36 s（含拉镜像），断流约 2 秒（窗口内 3×502 落在此空窗）；备份 `/www/backup/apiduo-cn/pre-0.0.396-20261224-170627/`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.396-2026-12-24.md`；healthcheck healthy、restarts=0、preflight 44 OK；`SHUTDOWN_TIMEOUT_SECONDS=60`。0.0.396 为 0.0.395 + 页脚年份常量 lint 修复；core-4 仍 0.0.395。0.0.395 记录见 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`。0.0.394：`docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`）。品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。0.0.394 记录见 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
+- 当前版本 `0.0.396`（2026-12-24 17:07，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.396`，单实例重创 36 s（含拉镜像），断流约 2 秒（窗口内 3×502 落在此空窗）；备份 `/www/backup/apiduo-cn/pre-0.0.396-20261224-170627/`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.396-2026-12-24.md`；healthcheck healthy、restarts=0、preflight 44 OK；`SHUTDOWN_TIMEOUT_SECONDS=60`。0.0.396 为 0.0.395 + 页脚年份常量 lint 修复；core-4 已于 17:12 升至 0.0.396（两站版本统一，镜像 ID 均 `sha256:6969a830…`）。0.0.395 记录见 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`。0.0.394：`docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`）。品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。0.0.394 记录见 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
 - 入口 `https://apiduo.cn`，容器 `apiduo-cn`（`127.0.0.1:39047 → 3000`）；编排
   `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`，应用 env `/www/data/apiduo-cn/.env`（600）。
 - **Redis：专用容器 `apiduo-cn-redis`（`redis:8-alpine`）**，2026-12-18 12:46 容器化。
