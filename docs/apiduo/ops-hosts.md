@@ -106,8 +106,8 @@
 - **自助注册（2026-12-23 11:47 开启）**：`RegisterEnabled=true`、`PasswordRegisterEnabled=true`（经 jump PAT `PUT /api/option/`，热加载生效）；`TurnstileCheckEnabled=false`（当前回归后是关的，注册无验证码）、`EmailVerificationEnabled=false`。
   注意是实例级开关：jieapi.cn（full）与 tokenduo.cn（coding，经 node-9）同一实例，两边都会出现「Sign up」入口。
   还需注意 jieapi.cn 无在线支付通道（`EpayId`/`PayAddress` 为空、`PayMethods=[]`）且 `QuotaForNewUser=0`，新注册用户无法自行付费购买 Token Plan。
-- **当前版本 `0.0.394`**（2026-12-24 15:47，standby 接流无维护窗口；主槽 0.0.394 运行、备槽 0.0.394 已停回；升级前需停 `autoheal` 再起回。**2026-12-24 16:04 实测后 app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=60`**（原 300；0.0.393/0.0.394 两次升级主槽优雅停均跑满 300 s；60 s 实测主/备槽均 60 s 退出、切换 0 新 5xx，报告 `docs/apiduo/jieapi-cn-shutdown-timeout-test-2026-12-24.md`；注意每次强制停都会留 `/data/log_spool/log-gap-*.pending`，目前有 4 条未核对、`logReplayBlocked=true` 阻止日志清理/重放），
-  报告 `docs/apiduo/jieapi-cn-upgrade-0.0.394-2026-12-24.md`；0.0.393：`docs/apiduo/jieapi-cn-upgrade-0.0.393-2026-12-24.md`；0.0.391：`docs/apiduo/jieapi-upgrade-0.0.391-2026-12-23.md`；0.0.385：`docs/apiduo/jieapi-upgrade-0.0.385-2026-12-23.md`；0.0.384：`docs/apiduo/jieapi-upgrade-0.0.384-2026-12-23.md`。
+- **当前版本 `0.0.395`**（2026-12-24 16:43，standby 接流无维护窗口；主槽 0.0.395 运行、备槽 0.0.395 `Exited (0)`；升级前需停 `autoheal` 再起回。**app.env 已设 `SHUTDOWN_TIMEOUT_SECONDS=60`**（0.0.395 主槽优雅停 **60 s**；每次强制停都会留 `/data/log_spool/log-gap-*.pending`，目前 **5 条**未核对、`logReplayBlocked=true` 阻止日志清理/重放），
+  报告 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`；0.0.394：`docs/apiduo/jieapi-cn-upgrade-0.0.394-2026-12-24.md`；0.0.393：`docs/apiduo/jieapi-cn-upgrade-0.0.393-2026-12-24.md`；0.0.391：`docs/apiduo/jieapi-upgrade-0.0.391-2026-12-23.md`。
 - **0.0.383 上线**（2026-12-23 00:00）：CH logs 事件键迁移（在线 prepare 134 s + 窗口 finalize 54 s），
   服务不可用 2 分 49 秒（23:57:04–23:59:53），报告 `docs/apiduo/jieapi-cn-upgrade-0.0.383-2026-12-23.md`。
   nginx 维护开关已装在 `extension/{jieapi.cn,chatfire.cn,test.jieapi.cn}/99-maintenance.conf`
@@ -171,7 +171,7 @@
 
 ## apiduo.cn（ai-prod）
 
-- 当前版本 `0.0.394`（2026-12-24 16:12，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.394`，单实例重创 21 s（含拉镜像），断流约 2–3 s；备份 `/www/backup/apiduo-cn/pre-0.0.394-20261224-161224/`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`；healthcheck healthy、preflight 44 OK；`SHUTDOWN_TIMEOUT_SECONDS=60`；AutoMigrate 加 `subscription_plans.first_purchase_only`，apiduo.cn 套餐配置未改动。品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。
+- 当前版本 `0.0.395`（2026-12-24 16:45，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.395`，单实例重创 56 s（含拉镜像），断流约 2 秒（窗口内 2×502 落在此空窗）；备份 `/www/backup/apiduo-cn/pre-0.0.395-20261224-164516/`，报告 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`；healthcheck healthy、restarts=0、preflight 44 OK；`SHUTDOWN_TIMEOUT_SECONDS=60`。品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。0.0.394 记录见 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
 - 入口 `https://apiduo.cn`，容器 `apiduo-cn`（`127.0.0.1:39047 → 3000`）；编排
   `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`，应用 env `/www/data/apiduo-cn/.env`（600）。
 - **Redis：专用容器 `apiduo-cn-redis`（`redis:8-alpine`）**，2026-12-18 12:46 容器化。
@@ -226,7 +226,7 @@
   WARN）；§9.3 对显式钉死的窄地址（单 /32 或 ≥/24）报 OK，过宽才 WARN；`--proxy-peer` 输出把
   v4-mapped IPv6 归一成 IPv4，并改掉与 README 矛盾的「保持未设置即可」提示；§8 期望容器数 3→4。
   2026-12-18 14:14 重跑：`OK=17 WARN=0 FAIL=0`。
-- **Token Plan 当前配置（2026-12-24 16:18 管理接口同步，0.0.394 基准 ¥20=1x）**：在售 5 档——Lite id4 9.9/¥50（25,000,000 raw，5h/周 ¥5/¥50，`first_purchase_only=true` 仅限首次购买本计划）、Pro id7 49/¥200（100M）、Max id8 199/¥1,000（500M）、Ultra id15 999/¥5,000（2.5B，副标题改 ¥5,000）、Team id9 1,999/¥10,000（5B，5h/周各 1.25B=25%，10 席）；模型列表/协议/并发/席位未动（apiduo.cn 自有 15 个模型）。Starter 首月特价 id11 仍停用。同步前配置 `docs/apiduo/tp_apiduo_before.json`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
+- **Token Plan 当前配置（2026-12-24 16:18 管理接口同步，0.0.394 基准 ¥20=1x）**：在售 5 档——Lite id4 9.9/¥50（25,000,000 raw，5h/周 ¥5/¥50，`first_purchase_only=true` 仅限首次购买本计划）、Pro id7 49/¥200（100M）、Max id8 199/¥1,000（500M）、Ultra id15 999/¥5,000（2.5B，副标题改 ¥5,000）、Team id9 1,999/¥10,000（5B，5h/周各 1.25B=25%，10 席）；模型列表/协议/并发/席位未动（apiduo.cn 自有 15 个模型）。Starter 首月特价 id11 仍停用。同步前配置 `docs/apiduo/tp_apiduo_before.json`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。0.0.395 落地页对 `first_purchase_only` 档展示暖金「首开特惠」标签/暖金卡片/暖金副标题与按钮，并统一四卡排版（报告 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`，截图 `docs/apiduo/e2e-0.0.395/`）。
 - 说明：`MEMORY_CACHE_ENABLED=true` 在 compose `environment` 与 `.env` 里都写了（有 Redis 时代码也会强制开）。
 - `backup-cn.sh` 只备份 MySQL、/data 与 CH 表结构，不备份 Redis：Redis 里是限流、用户/会话缓存、
   Coding 窗口计数，丢了可从库重建（代价是当次窗口计数归零）。
