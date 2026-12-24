@@ -190,6 +190,7 @@ func cacheGetUserBase(userId int) (*UserBase, error) {
 func syncCreditUserQuotaCache(userId int, quota int, _ string) {
 	if quota > 0 {
 		refreshWallet(userId)
+		rearmWalletQuotaReminderIfRecovered(userId)
 	}
 }
 

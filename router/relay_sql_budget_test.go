@@ -61,6 +61,10 @@ const (
 	// 2026-11-20 由 9 降到 8：日志写入的 IP 开关改读认证上下文
 	// （`model/user_cache.go` 的 shouldRecordIP），原先那条
 	// `SELECT setting FROM users` 不再出现。
+	//
+	// 2026-12-24：rc.53 起结算后的钱包低余额提醒由上游 walletQuotaReminderDue 读取
+	// 已结算余额（异步 goroutine；无 Redis 时查库）。它是否落进探针窗口不确定，也
+	// 不属于同步请求路径预算，因此 TestRelaySQLBudget 关闭提醒开关后再计数。
 	relayReadBudgetNoCache = 8
 	// With MEMORY_CACHE_ENABLED: abilities and channels come from memory.
 	relayReadBudgetCached = 4
@@ -202,6 +206,10 @@ func postChatCompletion(t *testing.T, engine *gin.Engine, tokenKey string) *http
 func TestRelaySQLBudget(t *testing.T) {
 	// APIDUO:billing-recovery:BEGIN
 	// 两种预算均禁用 Redis，避免无操作的异步采样跨越夹具清理。
+	// 同时关闭低余额提醒：其结算后余额读取在异步 goroutine 里，不计入同步请求预算。
+	previousQuotaRemind := common.QuotaRemindEnabled
+	common.QuotaRemindEnabled = false
+	t.Cleanup(func() { common.QuotaRemindEnabled = previousQuotaRemind })
 	const option = "perf_metrics_setting.enabled"
 	saved := config.GlobalConfig.ExportAllConfigs()[option]
 	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{option: saved})) })
@@ -276,15 +284,24 @@ func runRelaySQLBudget(t *testing.T, memoryCache bool, wantReads, wantWrites int
 func formatStatements(stmts []string) string {
 	var out strings.Builder
 	seen := map[string]struct{}{}
+	counts := map[string]int{}
+	order := []string{}
 	for _, stmt := range stmts {
 		key := stmt
 		if len(key) > 160 {
 			key = key[:160]
 		}
-		if _, ok := seen[key]; ok {
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			order = append(order, key)
+		}
+		counts[key]++
+	}
+	for _, key := range order {
+		if counts[key] > 1 {
+			fmt.Fprintf(&out, "  - %s  (x%d)\n", key, counts[key])
 			continue
 		}
-		seen[key] = struct{}{}
 		out.WriteString("  - " + key + "\n")
 	}
 	fmt.Fprintf(&out, "  (%d statements, %d unique)", len(stmts), len(seen))

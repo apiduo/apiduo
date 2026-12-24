@@ -385,6 +385,34 @@ describe('pricing controls', () => {
   })
   // APIDUO:plaza-tests:END
 
+  it('lists the model order sorts above the name and price sorts', async () => {
+    const props = { ...toolbarProps(), sortBy: 'recommended' }
+    const user = userEvent.setup()
+    render(<PricingToolbar {...props} />)
+    await user.click(screen.getByRole('button', { name: 'Recommended' }))
+    const [orderGroup, otherGroup] = within(
+      await screen.findByRole('menu')
+    ).getAllByRole('group')
+    expect(
+      within(orderGroup)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Recommended', 'Most requests', 'Most tokens'])
+    // APIDUO:plaza-tests:BEGIN
+    // 合并后「其它排序」在 Name 之前多了 apiduo 的 Default order。
+    expect(
+      within(otherGroup)
+        .getAllByRole('menuitem')
+        .slice(0, 2)
+        .map((item) => item.textContent)
+    ).toEqual(['Default order', 'Name'])
+    // APIDUO:plaza-tests:END
+    await user.click(
+      within(orderGroup).getByRole('menuitem', { name: 'Most requests' })
+    )
+    expect(props.onSortChange).toHaveBeenCalledWith('requests')
+  })
+
   it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {
     const props = toolbarProps()
     const user = userEvent.setup()

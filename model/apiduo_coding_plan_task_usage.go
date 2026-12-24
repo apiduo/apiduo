@@ -183,6 +183,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 	var token Token
 	var delta int
 	var fallback bool
+	var uncovered int64
 	options := taskLogOptionsSnapshot()
 	producer := registerLogProducer(Log{RequestId: t.TaskID, UserId: t.UserId}, false, true)
 	if producer.expired.Load() {
@@ -246,10 +247,22 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 					return err
 				}
 			} else {
-				if delta > 0 && (sub.AmountUsed > math.MaxInt64-int64(delta) || sub.AmountTotal > 0 && sub.AmountTotal-sub.AmountUsed < int64(delta)) {
-					return errors.New("subscription used exceeds total")
+				// 与上游 1c0b4d647 一致：普通订阅最终结算的正差额封顶到剩余额度，
+				// 不再整笔拒绝（否则订阅永远耗不完、后续小预扣持续免费通过），
+				// 未覆盖的部分记录日志；负差额仍全额退回并下限到 0。
+				charged := int64(delta)
+				if charged > 0 {
+					limit := int64(math.MaxInt64)
+					if sub.AmountTotal > 0 {
+						limit = sub.AmountTotal
+					}
+					room := max(limit-max(sub.AmountUsed, 0), 0)
+					if charged > room {
+						uncovered = charged - room
+						charged = room
+					}
 				}
-				if err := tx.Model(&sub).Update("amount_used", max(0, sub.AmountUsed+int64(delta))).Error; err != nil {
+				if err := tx.Model(&sub).Update("amount_used", max(sub.AmountUsed+charged, 0)).Error; err != nil {
 					return err
 				}
 			}
@@ -306,6 +319,9 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 			distrustTokenQuota(token.Id)
 		}
 		return 0, err
+	}
+	if uncovered > 0 {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", stored.PrivateData.SubscriptionId, uncovered))
 	}
 	if token.Id > 0 {
 		syncTokenQuotaLocked(token.Id, token.Key, -delta)

@@ -1,12 +1,47 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 /* APIDUO:legacy-unmarked:BEGIN */
-import { describe, expect, test } from 'vitest'
+import { useSearch } from '@tanstack/react-router'
+import { renderHook } from '@testing-library/react'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { SORT_OPTIONS } from '../constants'
 // APIDUO:plaza:BEGIN
-import { filterAndSortModels, getSortPrice, sortModels } from '../lib/filters'
+import {
+  compareModelUsage,
+  filterAndSortModels,
+  getSortPrice,
+  sortModels,
+} from '../lib/filters'
+import { useFilters } from '../hooks/use-filters'
 import { calculateTokenPrice } from '../lib/price'
 // APIDUO:plaza:END
-import type { PricingModel } from '../types'
+import type { ModelOrder, PricingModel } from '../types'
+
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  useSearch: vi.fn(() => ({})),
+}))
+
+afterEach(() => {
+  vi.mocked(useSearch).mockReturnValue({})
+})
 
 function pricingModel(
   modelName: string,
@@ -290,3 +325,103 @@ test('applies the effective ratio once to dynamic, per-request and example price
 })
 // APIDUO:plaza:END
 /* APIDUO:legacy-unmarked:END */
+describe('model order sorting', () => {
+  const squareModels = ['beta', 'Alpha', 'delta', 'gamma'].map((name) =>
+    pricingModel(name, {})
+  )
+  const order: ModelOrder = {
+    recommended: ['retired', 'gamma', 'beta'],
+    requests: ['delta', 'gamma'],
+    tokens: [],
+  }
+  const nameOrder = ['Alpha', 'beta', 'delta', 'gamma']
+
+  test.each([
+    [SORT_OPTIONS.RECOMMENDED, order, ['gamma', 'beta', 'Alpha', 'delta']],
+    [SORT_OPTIONS.MOST_REQUESTS, order, ['delta', 'gamma', 'Alpha', 'beta']],
+    [SORT_OPTIONS.MOST_TOKENS, order, nameOrder],
+    [SORT_OPTIONS.RECOMMENDED, undefined, nameOrder],
+  ])(
+    '%s puts listed models first and the rest by name',
+    (sortBy, modelOrder, expected) => {
+      expect(
+        // APIDUO:plaza-tests:BEGIN
+        // apiduo 的 sortModels 第 3/4 参是 selectedGroup/now，modelOrder 追加在末尾。
+        sortModels(squareModels, sortBy, undefined, undefined, modelOrder).map(
+          (m) => m.model_name
+        )
+        // APIDUO:plaza-tests:END
+      ).toEqual(expected)
+    }
+  )
+
+  // APIDUO:plaza-tests:BEGIN
+  // apiduo 保留原有默认排序（Default），上游「推荐」作为可选排序；用例按 apiduo 的
+  // URL 驱动方式（地址栏为真源）与 useFilters 五参签名改写。
+  test('keeps the apiduo default order without a sort in the link', () => {
+    const { result } = renderHook(() =>
+      useFilters(squareModels, undefined, undefined, true, order)
+    )
+
+    expect(result.current.sortBy).toBe(SORT_OPTIONS.DEFAULT)
+    expect(result.current.filteredModels.map((m) => m.model_name)).toEqual(
+      nameOrder
+    )
+  })
+
+  test('uses the server recommended order when sort=recommended is linked', () => {
+    window.history.replaceState(null, '', '/pricing?sort=recommended')
+    try {
+      const { result } = renderHook(() =>
+        useFilters(squareModels, undefined, undefined, true, order)
+      )
+
+      expect(result.current.sortBy).toBe(SORT_OPTIONS.RECOMMENDED)
+      expect(result.current.filteredModels.map((m) => m.model_name)).toEqual([
+        'gamma',
+        'beta',
+        'Alpha',
+        'delta',
+      ])
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  test('keeps name order for old links with sort=name', () => {
+    window.history.replaceState(null, '', '/pricing?sort=name')
+    try {
+      const { result } = renderHook(() =>
+        useFilters(squareModels, undefined, undefined, true, order)
+      )
+
+      expect(result.current.filteredModels.map((m) => m.model_name)).toEqual(
+        nameOrder
+      )
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  // APIDUO:plaza-tests:END
+
+  test('breaks usage ties like the server and lists unused models by name', () => {
+    const rows = [
+      { name: 'gamma', usage: 5 },
+      { name: 'Zeta', usage: 0 },
+      { name: 'Kappa', usage: 5 },
+      { name: 'beta', usage: 0 },
+      { name: 'delta', usage: 9 },
+    ]
+
+    // The server lists Kappa before gamma (byte order); unused models
+    // follow the name sort, which puts beta before Zeta.
+    expect(rows.sort(compareModelUsage).map((row) => row.name)).toEqual([
+      'delta',
+      'Kappa',
+      'gamma',
+      'beta',
+      'Zeta',
+    ])
+  })
+})

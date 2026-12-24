@@ -145,8 +145,11 @@ func TestRelayErrorLogMasksCredentialQuery(t *testing.T) {
 			assert.True(t, strings.Contains(logged, "relay error:") || strings.Contains(logged, "转发出错:"), logged)
 			assert.NotContains(t, logged, clientSecret)
 			assert.NotContains(t, logged, clientID)
-			assert.Contains(t, logged, "client_id=***&client_secret=***")
-			assert.Contains(t, logged, "dial tcp: i/o timeout")
+			// 合并 rc.53 后上游 2802c7a9e 把网络错误细节（URL/查询串/dial 信息）
+			// 从对外错误与日志诊断里脱敏移除：日志只剩公开错误文案。
+			assert.NotContains(t, logged, "client_id=")
+			assert.NotContains(t, logged, "aip.baidubce.com")
+			assert.NotContains(t, logged, "dial tcp: i/o timeout")
 			assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 			var response struct {
 				Error struct {

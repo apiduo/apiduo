@@ -272,7 +272,11 @@ func testAdminCodingPlanGateRebuild(t *testing.T, dialect, dsn string) {
 	env := post(path, uncertain)
 	require.NoError(t, db.Callback().Create().Remove(hook))
 	assert.False(t, env.Success)
-	assert.Equal(t, "Coding Plan operation failed", env.Message)
+	// 合并 rc.53 后数据库错误被上游 protectDatabaseError 包装为 *common.Message
+	// 安全文案（details 不外泄），codingPlanTokenError 的 errors.As(*common.Message)
+	// 分支原样透传该文案。
+	assert.Equal(t, "Database error, please contact the administrator", env.Message)
+	assert.NotContains(t, env.Message, "private SQL text")
 	assert.Equal(t, "Coding Plan gate rebuild is already in progress", post(path, uncertain).Message)
 	n, err := model.ReconcileCodingPlanGateRebuildOpsContext(t.Context(), 0)
 	require.NoError(t, err)

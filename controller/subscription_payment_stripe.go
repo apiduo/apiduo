@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stripe/stripe-go/v81"
-	"github.com/stripe/stripe-go/v81/checkout/session"
-	"github.com/thanhpk/randstr"
 )
 
 type SubscriptionStripePayRequest struct {
@@ -96,18 +93,28 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		}
 	}
 
-	reference := fmt.Sprintf("sub-stripe-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
-	referenceId := "sub_ref_" + common.Sha1([]byte(reference))
-
 	/* APIDUO:coding-plan-purchase:BEGIN */
 	// Coding 订单支付完成后回控制台，取消/失败也回控制台并带标记；
 	// 历史普通计划订单保持回钱包页。
 	stripeSuccessURL := subscriptionReturnPathForPlan(c, plan, "success")
 	stripeCancelURL := subscriptionReturnPathForPlan(c, plan, "fail")
-	payLink, err := genStripeSubscriptionLink(referenceId, user.StripeCustomer, user.Email, plan.StripePriceId, stripeSuccessURL, stripeCancelURL)
 	/* APIDUO:coding-plan-purchase:END */
+	params := &stripe.CheckoutSessionParams{
+		/* APIDUO:coding-plan-purchase:BEGIN */
+		SuccessURL: stripe.String(stripeSuccessURL),
+		CancelURL:  stripe.String(stripeCancelURL),
+		/* APIDUO:coding-plan-purchase:END */
+		LineItems: []*stripe.CheckoutSessionLineItemParams{
+			{
+				Price:    stripe.String(plan.StripePriceId),
+				Quantity: stripe.Int64(1),
+			},
+		},
+		Mode: stripe.String(string(stripe.CheckoutSessionModeSubscription)),
+	}
+	checkout, err := createStripeCheckoutSession(params, user.StripeCustomer, user.Email)
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create subscription payment link trade_no=%s plan_id=%d error=%q", referenceId, plan.Id, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create subscription payment link user_id=%d plan_id=%d error=%q", userId, plan.Id, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
@@ -116,7 +123,7 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		UserId:          userId,
 		PlanId:          plan.Id,
 		Money:           plan.PriceAmount,
-		TradeNo:         referenceId,
+		TradeNo:         stripeTradeNo(checkout.ID),
 		PaymentMethod:   model.PaymentMethodStripe,
 		PaymentProvider: model.PaymentProviderStripe,
 		CreateTime:      time.Now().Unix(),
@@ -132,43 +139,7 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",
 		"data": gin.H{
-			"pay_link": payLink,
+			"pay_link": checkout.URL,
 		},
 	})
-}
-
-/* APIDUO:coding-plan-purchase:BEGIN */
-func genStripeSubscriptionLink(referenceId string, customerId string, email string, priceId string, successURL string, cancelURL string) (string, error) {
-	/* APIDUO:coding-plan-purchase:END */
-	stripe.Key = setting.StripeApiSecret
-
-	params := &stripe.CheckoutSessionParams{
-		ClientReferenceID: stripe.String(referenceId),
-		/* APIDUO:coding-plan-purchase:BEGIN */
-		SuccessURL: stripe.String(successURL),
-		CancelURL:  stripe.String(cancelURL),
-		/* APIDUO:coding-plan-purchase:END */
-		LineItems: []*stripe.CheckoutSessionLineItemParams{
-			{
-				Price:    stripe.String(priceId),
-				Quantity: stripe.Int64(1),
-			},
-		},
-		Mode: stripe.String(string(stripe.CheckoutSessionModeSubscription)),
-	}
-
-	if "" == customerId {
-		if "" != email {
-			params.CustomerEmail = stripe.String(email)
-		}
-		params.CustomerCreation = stripe.String(string(stripe.CheckoutSessionCustomerCreationAlways))
-	} else {
-		params.Customer = stripe.String(customerId)
-	}
-
-	result, err := session.New(params)
-	if err != nil {
-		return "", err
-	}
-	return result.URL, nil
 }

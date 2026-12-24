@@ -372,6 +372,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/models/sync_upstream":        accessTokenScopeRule("model:write"),
 	"POST /api/models/delete":               accessTokenScopeRule("model:write"),
 	"GET /api/models/missing":               accessTokenScopeRule("model:read"),
+	"GET /api/models/square_usage":          accessTokenScopeRule("log:read"),
 	"POST /api/models/backfill":             accessTokenScopeRule("model:write"),
 	// 月度账单：查询出账状态与手动补跑。0.0.225 加接口时漏了这两条声明，
 	// 路由覆盖测试因此常红（与本次模型目录改动无关，顺带补齐）。

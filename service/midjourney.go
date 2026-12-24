@@ -96,7 +96,7 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 		return false, err
 	}
 	if charged && task.Quota != 0 {
-		checkAndSendQuotaNotify(relayInfo, task.Quota, 0)
+		checkAndSendQuotaNotify(relayInfo)
 	}
 	return charged, nil
 	// APIDUO:billing-recovery:END
