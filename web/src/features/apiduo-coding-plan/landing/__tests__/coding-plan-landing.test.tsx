@@ -277,6 +277,80 @@ describe('CodingPlanLanding', () => {
     expect(grid.lastElementChild).toHaveClass('cpl-team')
   })
 
+  it('highlights first-purchase-only plans with an offer tag and banner', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            id: 1,
+            title: 'Lite',
+            subtitle: '新客首开 · ¥9.9 享 ¥50 额度，每账号限购 1 次',
+            first_purchase_only: true,
+          }),
+          makePlan({ id: 2, title: 'Pro', price_amount: 199 }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('Lite')).toBeInTheDocument()
+    expect(screen.getAllByText('First-purchase offer')).toHaveLength(1)
+    const subtitle = screen.getByText(
+      '新客首开 · ¥9.9 享 ¥50 额度，每账号限购 1 次'
+    )
+    expect(subtitle.parentElement).toHaveClass('cpl-plan-sub--first')
+    expect(subtitle.closest('.cpl-plan')).toHaveClass('cpl-plan--first')
+    expect(
+      subtitle.closest('.cpl-plan')?.querySelectorAll('.cpl-feats-spacer')
+    ).toHaveLength(2)
+  })
+
+  it('reserves comparison rows on the entry plan to keep cards aligned', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({
+            id: 1,
+            title: 'Lite',
+            price_amount: 9.9,
+            total_amount: 12,
+            sort_order: 40,
+          }),
+          makePlan({
+            id: 2,
+            title: 'Pro',
+            price_amount: 99,
+            total_amount: 120,
+            sort_order: 20,
+          }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('Lite')).toBeInTheDocument()
+    const cards = document.querySelectorAll('.cpl-plan')
+    expect(cards).toHaveLength(2)
+    // 入门档没有「额度倍数 / 包含全部模型」两行，用占位行保持与其他卡片等高。
+    expect(cards[0].querySelectorAll('.cpl-feats-spacer')).toHaveLength(2)
+    expect(cards[1].querySelectorAll('.cpl-feats-spacer')).toHaveLength(0)
+  })
+
+  it('does not render the first-purchase tag for regular plans', async () => {
+    renderLanding(
+      makePayload({
+        plans: [
+          makePlan({ id: 1, title: 'Lite', price_amount: 9.9 }),
+          makePlan({ id: 2, title: 'Pro', price_amount: 49 }),
+        ],
+      })
+    )
+
+    expect(await screen.findByText('Lite')).toBeInTheDocument()
+    expect(screen.queryByText('First-purchase offer')).not.toBeInTheDocument()
+    expect(
+      document.querySelector('.cpl-plan-sub--first')
+    ).not.toBeInTheDocument()
+  })
+
   it('skips the quota value panel when a plan has no real discount', async () => {
     renderLanding(
       makePayload({

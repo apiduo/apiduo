@@ -37,9 +37,11 @@ type CodingPlanLandingView struct {
 	CodingSeatConcurrencyLimit int      `json:"coding_seat_concurrency_limit"`
 	CodingRPMLimit             int      `json:"coding_rpm_limit"`
 	CodingResetLimit           int      `json:"coding_reset_limit"`
-	DurationUnit               string   `json:"duration_unit"`
-	DurationValue              int      `json:"duration_value"`
-	CustomSeconds              int64    `json:"custom_seconds"`
+	// FirstPurchaseOnly 仅限账号首次购买本计划：落地页据此展示首开优惠标识。
+	FirstPurchaseOnly bool   `json:"first_purchase_only"`
+	DurationUnit      string `json:"duration_unit"`
+	DurationValue     int    `json:"duration_value"`
+	CustomSeconds     int64  `json:"custom_seconds"`
 }
 
 // UserListPublicCodingPlans 返回落地页公开计划列表（匿名只读）。
@@ -95,6 +97,7 @@ func UserListPublicCodingPlans(c *gin.Context) {
 				CodingSeatConcurrencyLimit: plan.CodingSeatConcurrencyLimit,
 				CodingRPMLimit:             plan.CodingRPMLimit,
 				CodingResetLimit:           plan.CodingResetLimit,
+				FirstPurchaseOnly:          plan.FirstPurchaseOnly,
 				DurationUnit:               plan.DurationUnit,
 				DurationValue:              plan.DurationValue,
 				CustomSeconds:              plan.CustomSeconds,
