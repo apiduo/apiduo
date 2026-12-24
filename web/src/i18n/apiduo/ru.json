@@ -1611,6 +1611,9 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "В URL также можно использовать {base_url}, {key}, {label} и {hover} без кодирования.",
     "The deep link exceeds the 16384 character limit.": "Глубокая ссылка превышает лимит в 16384 символа.",
     "First-time purchase only": "Только первая покупка",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Доступно только аккаунтам, которые ещё не покупали планы; один раз на аккаунт."
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Доступно только аккаунтам, которые ещё не покупали планы; один раз на аккаунт.",
+    "Recommended order": "Рекомендуемый порядок",
+    "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.": "Настройте порядок сортировки «Рекомендуемые» на витрине моделей. Порядок по умолчанию не меняется; пользователи по-прежнему могут выбрать другую сортировку.",
+    "Models not in the list follow by name in the Recommended sort.": "Модели, отсутствующие в списке, идут по названию в сортировке «Рекомендуемые»."
   }
 }

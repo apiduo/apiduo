@@ -2,6 +2,7 @@ package helper
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
@@ -129,6 +130,45 @@ func PreflightRemapHardening(c *gin.Context, info *relaycommon.RelayInfo, handle
 		return handlerErr
 	}
 	return types.NewErrorWithStatusCode(err, types.ErrorCodeResponseTooLarge, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+}
+
+// PrepareClientFacingError applies the channel's client-facing error identity
+// rules to apiError before it is rendered. Relay's error handler calls it for
+// failures that reach the controller; stream-ending handlers that write their
+// own error frame after partial output (Claude/Bedrock Stream.Finish) call it
+// so both exits use the same catalog and Retry-After behavior.
+func PrepareClientFacingError(c *gin.Context, info *relaycommon.RelayInfo, relayFormat types.RelayFormat, requestId string, apiError *types.NewAPIError) {
+	if apiError == nil {
+		return
+	}
+	// Coding Plan 闸门错误码（coding_*）是网关自有的稳定客户端契约，不含上游身份，
+	// 不能被 remap-hardening 改写成通用目录码（否则 403/429 语义与 Retry-After 分支失真）。
+	if strings.HasPrefix(string(apiError.GetErrorCode()), "coding_") {
+		return
+	}
+	imageProtocolGemini := relayFormat == types.RelayFormatGemini && ImageProtocolEnabled(c, info)
+	if !RemapHardeningEnabled(c, info) && !imageProtocolGemini {
+		return
+	}
+	if imageProtocolGemini {
+		// Gemini 图片信封直接冻结文案：上游文本会泄露模型名与厂商错误码。
+		apiError.SetClientFacing(requestId)
+	} else {
+		// 文本端点标准化身份字段；只有重映射过的模型才有上游模型名要替换，
+		// 因此请求形状的错误保留可操作说明。
+		upstreamModel, publicModel := RemapModelIdentity(info)
+		apiError.SetClientFacingActionable(requestId, upstreamModel, publicModel)
+	}
+	// Backoff hint survives the rewrite: it names no upstream.
+	if c != nil {
+		if retryAfter := RetryAfterHint(apiError); retryAfter != "" {
+			c.Header("Retry-After", retryAfter)
+		}
+	}
+	// Write the status in place so both render calls stay upstream.
+	if catalogStatus, ok := apiError.ClientErrorStatus(); ok {
+		apiError.StatusCode = catalogStatus
+	}
 }
 
 // RemapModelIdentity returns the executed model name and the name the client

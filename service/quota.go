@@ -644,6 +644,17 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 	userId, userEmail := relayInfo.UserId, relayInfo.UserEmail
 	usedBefore := relayInfo.SubscriptionAmountUsedAfterPreConsume - relayInfo.SubscriptionPreConsumed
 	usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
+	// APIDUO:subscription-settle-snapshot:BEGIN
+	// 并发结算下以事务后回读的已用额度为准；跌线前的余额按本次请求自身消耗还原。
+	if relayInfo.SubscriptionSettledUsedKnown {
+		usedAfter = relayInfo.SubscriptionSettledUsed
+		consumed := relayInfo.SubscriptionPreConsumed + relayInfo.SubscriptionPostDelta
+		if consumed < 0 {
+			consumed = 0
+		}
+		usedBefore = usedAfter - consumed
+	}
+	// APIDUO:subscription-settle-snapshot:END
 	remaining := relayInfo.SubscriptionAmountTotal - usedAfter
 	// See checkAndSendQuotaNotify: the threshold is in-memory policy, so decide
 	// before submitting the goroutine instead of one task per settled request.

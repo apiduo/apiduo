@@ -1637,6 +1637,13 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 					continue
 				}
 			}
+			// APIDUO:subscription-overflow:BEGIN
+			// 无限额订阅（AmountTotal==0）跳过余额检查；已用额度到达 MaxInt64 时再加
+			// 会回绕成负数，与上游封顶结算的饱和保护冲突，按不可用跳过。
+			if usedBefore > math.MaxInt64-int64(amount) {
+				continue
+			}
+			// APIDUO:subscription-overflow:END
 			record := &SubscriptionPreConsumeRecord{
 				RequestId:          requestId,
 				UserId:             userId,

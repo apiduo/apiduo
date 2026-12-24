@@ -157,15 +157,18 @@ type TaskPrivateData struct {
 	// other private task state so public task DTOs cannot expose it by accident.
 	Execution *TaskExecutionSnapshot `json:"execution,omitempty"`
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource    string              `json:"billing_source,omitempty"` // "wallet" 或 "subscription"
-	BillingChannelId int                 `json:"billing_channel_id,omitempty"`
-	RefundPending    bool                `json:"refund_pending,omitempty"`
-	FundingRefunded  bool                `json:"funding_refunded,omitempty"`
-	TokenRefunded    bool                `json:"token_refunded,omitempty"`
-	SubscriptionId   int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
-	TokenId          int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
-	NodeName         string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
-	BillingContext   *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
+	BillingSource    string `json:"billing_source,omitempty"` // "wallet" 或 "subscription"
+	BillingChannelId int    `json:"billing_channel_id,omitempty"`
+	RefundPending    bool   `json:"refund_pending,omitempty"`
+	FundingRefunded  bool   `json:"funding_refunded,omitempty"`
+	TokenRefunded    bool   `json:"token_refunded,omitempty"`
+	SubscriptionId   int    `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
+	TokenId          int    `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
+	// SubscriptionUncovered 是普通订阅在差额结算（提交时或终态）封顶后未覆盖的累计额度。
+	// Task.Quota 仍按完整实际用量计；失败退款只能退回订阅实际承担的 task.Quota - 该值。
+	SubscriptionUncovered int                 `json:"subscription_uncovered,omitempty"`
+	NodeName              string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
+	BillingContext        *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
 
 	Settlement *TaskSettlementEvidence `json:"settlement,omitempty"`
 	// ResponsesBackground records that the openai_responses create request
@@ -406,7 +409,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.BillingTokenRef == "" && p.SubmissionAttempt == "" && p.BillingAttempt == "" && p.SubmissionRequest == "" && p.SubmissionTime == 0 && !p.SubmissionLogged &&
 		p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		// APIDUO:task-receipt:END
-		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
+		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 && p.SubscriptionUncovered == 0 &&
 		p.BillingChannelId == 0 && !p.RefundPending && !p.FundingRefunded && !p.TokenRefunded &&
 		p.MultiKeyFingerprint == "" && p.UpstreamKey == "" && p.CredentialAccount == "" &&
 		p.CodingSeatId == 0 && p.CodingTokenId == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil && p.Settlement == nil &&
@@ -836,7 +839,13 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 				return errors.New("task subscription owner mismatch")
 			}
 			if !sub.CodingEnabled {
-				sub.AmountUsed = max(0, sub.AmountUsed-int64(task.Quota))
+				// 普通订阅结算封顶后 task.Quota 含未覆盖部分，退款只退订阅实际承担的额度；
+				// Token、用户、渠道统计仍在 CompleteRefund 按完整 task.Quota 回退。
+				refundable := int64(task.Quota) - int64(task.PrivateData.SubscriptionUncovered)
+				if refundable < 0 {
+					refundable = 0
+				}
+				sub.AmountUsed = max(0, sub.AmountUsed-refundable)
 				if err := tx.Model(&sub).Select("amount_used", "updated_at").Updates(&sub).Error; err != nil {
 					return err
 				}
@@ -872,6 +881,10 @@ func (t *Task) RefundFunding(ctx context.Context) error {
 	// APIDUO:task-receipt:BEGIN
 	if walletUserID > 0 {
 		refreshWallet(walletUserID)
+		// APIDUO:wallet-sync:BEGIN
+		// 钱包退款可能把余额抬回提醒阈值；恢复标记，下次跌破时仍会提醒。
+		rearmWalletQuotaReminderIfRecovered(walletUserID)
+		// APIDUO:wallet-sync:END
 	}
 	// APIDUO:task-receipt:END
 	return err

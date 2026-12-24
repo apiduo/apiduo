@@ -1602,6 +1602,9 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.",
     "The deep link exceeds the 16384 character limit.": "The deep link exceeds the 16384 character limit.",
     "First-time purchase only": "First-time purchase only",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase."
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.",
+    "Recommended order": "Recommended order",
+    "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.": "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.",
+    "Models not in the list follow by name in the Recommended sort.": "Models not in the list follow by name in the Recommended sort."
   }
 }

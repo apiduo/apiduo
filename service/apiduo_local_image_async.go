@@ -236,7 +236,10 @@ func apiduoRunLocalTask(ctx context.Context, task *model.Task) {
 		}
 	}
 	if requestErr != nil {
-		apiduoFailLocalTask(ctx, task, requestErr.Error())
+		// APIDUO:async-error-redact:BEGIN
+		// 重放网络错误的原文可能带上游 URL/host 细节，写库前先脱敏成对外文案。
+		apiduoFailLocalTask(ctx, task, common.PublicError(requestErr).Error())
+		// APIDUO:async-error-redact:END
 		return
 	}
 	apiduoSucceedLocalTask(ctx, task, resultURL)
@@ -275,6 +278,10 @@ func apiduoFailLocalTask(ctx context.Context, task *model.Task, reason string) {
 	task.Status = model.TaskStatusFailure
 	task.Progress = "100%"
 	task.FinishTime = now
+	// APIDUO:async-error-redact:BEGIN
+	// 失败原因可能落库并被各类查询接口返回：统一按对外口径脱敏，退款日志沿用同值。
+	reason = common.PublicErrorText(reason)
+	// APIDUO:async-error-redact:END
 	task.FailReason = reason
 	prepareTaskFailureRefund(task)
 	won, err := task.UpdateWithStatus(from)

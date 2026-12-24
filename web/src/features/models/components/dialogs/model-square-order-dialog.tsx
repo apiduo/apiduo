@@ -223,10 +223,12 @@ export function ModelSquareOrderDialog(props: ModelSquareOrderDialogProps) {
     <Dialog
       open={props.open}
       onOpenChange={handleOpenChange}
-      title={t('Model square order')}
+      /* APIDUO:model-square-order-copy:BEGIN */
+      title={t('Recommended order')}
       description={t(
-        'Choose the default order of the model square. Users can still pick another sort.'
+        'Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.'
       )}
+      /* APIDUO:model-square-order-copy:END */
       contentClassName='sm:max-w-xl'
       footer={
         <>
@@ -380,7 +382,11 @@ export function ModelSquareOrderDialog(props: ModelSquareOrderDialogProps) {
             />
             {mode === 'manual' && (
               <p className='text-sm'>
-                {t('Models not in the list follow by name.')}
+                {/* APIDUO:model-square-order-copy:BEGIN */}
+                {t(
+                  'Models not in the list follow by name in the Recommended sort.'
+                )}
+                {/* APIDUO:model-square-order-copy:END */}
               </p>
             )}
           </div>

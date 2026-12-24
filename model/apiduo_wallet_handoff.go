@@ -90,6 +90,12 @@ func walletReadyLocked(id int) error {
 }
 
 // 分片外提交的授信和任务重试一律从主库及未落库批次恢复，不重放增量。
+// RearmWalletQuotaReminderIfRecovered 在钱包/订阅正向余额变动（退款、回滚）后恢复
+// 低余额提醒标记。调用方不得持有钱包分片锁：内部读取余额会再次取得该锁。
+func RearmWalletQuotaReminderIfRecovered(userId int) {
+	rearmWalletQuotaReminderIfRecovered(userId)
+}
+
 func refreshWallet(id int) {
 	if !common.RedisEnabled || id <= 0 {
 		return

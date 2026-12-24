@@ -283,6 +283,11 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 	output := claude.NewStream(c, info)
 	var streamErr *types.NewAPIError
 	events := stream.Events()
+	// APIDUO:empty-stream:BEGIN
+	// SDK 事件循环不经过 StreamScannerHandler，需自己记录是否收到事件，空流才能按
+	// 渠道 no_charge_empty_failure 开关豁免计费（客户端主动断开由 EndedWithoutEvent 排除）。
+	receivedEvent := false
+	// APIDUO:empty-stream:END
 streamLoop:
 	for {
 		select {
@@ -299,6 +304,9 @@ streamLoop:
 			switch v := event.(type) {
 			case *bedrockruntimeTypes.ResponseStreamMemberChunk:
 				info.SetFirstResponseTime()
+				// APIDUO:empty-stream:BEGIN
+				receivedEvent = true
+				// APIDUO:empty-stream:END
 				streamErr = output.HandleData(c, info, string(v.Value.Bytes))
 			case *bedrockruntimeTypes.UnknownUnionMember:
 				// APIDUO:single-line-log:BEGIN
@@ -328,6 +336,11 @@ streamLoop:
 		streamErr = newAwsInvokeError(requestContext, stream.Err(), "InvokeModelWithResponseStream")
 	default:
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+		// APIDUO:empty-stream:BEGIN
+		if !receivedEvent {
+			info.StreamStatus.MarkNoEvent("", c.Writer.Size())
+		}
+		// APIDUO:empty-stream:END
 	}
 	if streamErr != nil {
 		info.StreamStatus.MarkFailed(string(streamErr.GetErrorCode()), string(streamErr.GetErrorType()), streamErr.StatusCode)

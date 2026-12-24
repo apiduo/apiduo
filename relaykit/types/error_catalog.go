@@ -284,6 +284,19 @@ func (e *NewAPIError) actionableDetail() string {
 	if detail == "" || len(detail) > maxActionableDetail {
 		return ""
 	}
+	// APIDUO:remap-hardening:BEGIN
+	// 网络诊断（socket/DNS/URL/host:port）与结构化网络字段不能经可读 detail
+	// 传回客户端：与 publicMessage 同口径，命中时只保留固定安全文案。
+	if kitutil.IsNetworkError(e.Err) || kitutil.PublicErrorText(detail) != detail || containsNetworkErrorDetail(detail) {
+		return ""
+	}
+	if len(e.Metadata) != 0 {
+		var metadata any
+		if kitutil.Unmarshal(e.Metadata, &metadata) != nil || containsNetworkErrorDetail(metadata) {
+			return ""
+		}
+	}
+	// APIDUO:remap-hardening:END
 	return detail
 }
 

@@ -17,6 +17,7 @@ package controller
 // 两条入口按路径分开，互不影响。
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -48,11 +49,19 @@ func ApiduoArkTaskFetch(c *gin.Context) {
 
 func apiduoArkTaskPayload(task *model.Task) map[string]any {
 	payload := map[string]any{}
-	if len(task.Data) > 0 {
+	// APIDUO:async-error-redact:BEGIN
+	// 失败或首次失败待二次确认时，数据里带上游诊断字段：与通用任务 API 的
+	// PublicData 同一口径清洗后再拼入方舟响应，不能因状态还没落 FAILURE 漏掉。
+	rawData := task.Data
+	if len(rawData) > 0 && (task.Status == model.TaskStatusFailure || task.PrivateData.PendingFailureAt != 0) {
+		rawData = json.RawMessage(common.PublicErrorFieldsJSON(string(rawData)))
+	}
+	if len(rawData) > 0 {
 		// 上游响应的顶层不是对象（数组、字符串）时保持空对象，
 		// 只由下面几行补出最小可用形状。
-		_ = common.Unmarshal(task.Data, &payload)
+		_ = common.Unmarshal(rawData, &payload)
 	}
+	// APIDUO:async-error-redact:END
 	payload["id"] = task.TaskID
 	// model 回显客户端请求的那个名字：重定向场景下上游任务对象里是映射后的名字
 	// （hailuo-video），客户端看到自己没请求过的模型会以为拿错了任务。
@@ -78,7 +87,9 @@ func apiduoArkTaskPayload(task *model.Task) map[string]any {
 	// 上游已经回 cancelled / expired 时照原样透出，客户端从 status 就能停。
 	if status == "failed" {
 		if _, exists := payload["error"]; !exists {
-			message := task.FailReason
+			// APIDUO:async-error-redact:BEGIN
+			message := task.PublicFailReason()
+			// APIDUO:async-error-redact:END
 			if message == "" {
 				message = "task failed"
 			}

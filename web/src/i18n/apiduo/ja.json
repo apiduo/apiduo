@@ -1613,6 +1613,9 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "URL では {base_url}、{key}、{label}、{hover} も使用でき、これらの値はエンコードされません。",
     "The deep link exceeds the 16384 character limit.": "ディープリンクが 16384 文字の上限を超えています。",
     "First-time purchase only": "初回購入限定",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "これまでにプランを購入したことのないアカウントのみ購入できます。1 アカウントにつき生涯 1 回限りです。"
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "これまでにプランを購入したことのないアカウントのみ購入できます。1 アカウントにつき生涯 1 回限りです。",
+    "Recommended order": "おすすめ順",
+    "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.": "モデル広場の「おすすめ」の並び順を設定します。既定の並び順は変わらず、ユーザーは他の並び順も選べます。",
+    "Models not in the list follow by name in the Recommended sort.": "リストにないモデルは「おすすめ」で名前順に並びます。"
   }
 }

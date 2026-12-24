@@ -24,14 +24,11 @@ func quotaReminderKey(userId int) string {
 // is disabled and batch updates are enabled, pending unflushed deltas are added
 // to the database balance so the reminder check sees the settled amount.
 func GetSettledUserQuota(userId int) (int, error) {
-	if common.RedisEnabled {
-		return GetUserQuota(userId, false)
-	}
-	quota, err := GetUserQuota(userId, true)
-	if err != nil {
-		return 0, err
-	}
-	return quota + pendingBatchUpdateDelta(BatchUpdateTypeUserQuota, userId), nil
+	// APIDUO:wallet-sync:BEGIN
+	// 统一走 GetUserQuota(userId,false)：Redis 开启读缓存；关闭且批量更新开启时
+	// 在钱包分片锁下把库余额与未刷批次增量一起读出，刷盘夹在两次读取之间的竞态消失。
+	return GetUserQuota(userId, false)
+	// APIDUO:wallet-sync:END
 }
 
 // ClaimWalletQuotaReminder updates the low-balance reminder latch for userId.

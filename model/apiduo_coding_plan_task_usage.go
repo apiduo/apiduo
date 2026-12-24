@@ -205,6 +205,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 		defer guard.Unlock()
 	}
 	err = taskBillingTransaction(DB.WithContext(context.WithoutCancel(ctx)), at, func(tx *gorm.DB) error {
+		uncovered = 0
 		if err := lockForUpdate(tx).Select("id", "user_id", "task_id", "channel_id", "group", "properties", "quota", "private_data", "billing_pending_target", "billing_settle_pending", "billing_settle_revision").First(&stored, t.ID).Error; err != nil {
 			return err
 		}
@@ -260,6 +261,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 					if charged > room {
 						uncovered = charged - room
 						charged = room
+						stored.PrivateData.SubscriptionUncovered += int(uncovered)
 					}
 				}
 				if err := tx.Model(&sub).Update("amount_used", max(sub.AmountUsed+charged, 0)).Error; err != nil {
@@ -320,6 +322,10 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 		}
 		return 0, err
 	}
+	if wallet {
+		// 负差额把钱退回钱包可能恢复提醒阈值；无标记时内部快速返回。
+		rearmWalletQuotaReminderIfRecovered(stored.UserId)
+	}
 	if uncovered > 0 {
 		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", stored.PrivateData.SubscriptionId, uncovered))
 	}
@@ -345,6 +351,7 @@ func (t *Task) SettleQuotaWithLog(ctx context.Context, target int, reason *commo
 	t.PrivateData.CodingSeatId = stored.PrivateData.CodingSeatId
 	t.PrivateData.CodingTokenId = stored.PrivateData.CodingTokenId
 	t.PrivateData.Execution = stored.PrivateData.Execution
+	t.PrivateData.SubscriptionUncovered = stored.PrivateData.SubscriptionUncovered
 	if !wallet {
 		events.apply()
 	}

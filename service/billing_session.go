@@ -77,6 +77,13 @@ func (s *BillingSession) Settle(actualQuota int) error {
 			s.fundingSettled = true
 		}
 		/* APIDUO:coding-plan-admission:END */
+		// APIDUO:subscription-settle-snapshot:BEGIN
+		if sub, ok := s.funding.(*SubscriptionFunding); ok && !sub.coding {
+			if used, ok := model.SubscriptionAmountUsedSnapshot(sub.subscriptionId); ok {
+				s.relayInfo.SubscriptionSettledUsed, s.relayInfo.SubscriptionSettledUsedKnown = used, true
+			}
+		}
+		// APIDUO:subscription-settle-snapshot:END
 		s.settled = true
 		return nil
 	}
@@ -114,6 +121,16 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志），按实际生效的差额计
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {
 		s.relayInfo.SubscriptionPostDelta += sub.settledDelta
+		// APIDUO:subscription-cap:BEGIN
+		s.relayInfo.SubscriptionSettledUncovered += sub.settledUncovered
+		// APIDUO:subscription-cap:END
+		// APIDUO:subscription-settle-snapshot:BEGIN
+		if !sub.coding {
+			if used, ok := model.SubscriptionAmountUsedSnapshot(sub.subscriptionId); ok {
+				s.relayInfo.SubscriptionSettledUsed, s.relayInfo.SubscriptionSettledUsedKnown = used, true
+			}
+		}
+		// APIDUO:subscription-settle-snapshot:END
 	}
 	s.settled = true
 	return tokenErr
@@ -668,6 +685,10 @@ func (s *BillingSession) rollbackFundingReserve(delta int) error {
 			// APIDUO:ws-supplement:END
 		} else {
 			funding.consumed -= delta
+			// APIDUO:wallet-reminder-rearm:BEGIN
+			// 补扣回滚把额度加回钱包，同样可能恢复低余额提醒阈值。
+			model.RearmWalletQuotaReminderIfRecovered(funding.userId)
+			// APIDUO:wallet-reminder-rearm:END
 		}
 	case *SubscriptionFunding:
 		/* APIDUO:coding-plan-admission:BEGIN */

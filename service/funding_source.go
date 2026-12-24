@@ -63,7 +63,14 @@ func (w *WalletFunding) Settle(delta int) error {
 		return nil
 	}
 	// APIDUO:billing-close:BEGIN
-	return model.SettleWalletDelta(w.userId, -delta)
+	if err := model.SettleWalletDelta(w.userId, -delta); err != nil {
+		return err
+	}
+	// 负差额（退钱）可能把余额抬回提醒阈值，恢复标记以便下次跌破再次提醒。
+	if delta < 0 {
+		model.RearmWalletQuotaReminderIfRecovered(w.userId)
+	}
+	return nil
 	// APIDUO:billing-close:END
 }
 
@@ -74,7 +81,12 @@ func (w *WalletFunding) Refund() error {
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
 	// APIDUO:billing-close:BEGIN
-	return model.SettleWalletDelta(w.userId, w.consumed)
+	if err := model.SettleWalletDelta(w.userId, w.consumed); err != nil {
+		return err
+	}
+	// 预扣退款把余额加回，可能恢复到提醒阈值之上。
+	model.RearmWalletQuotaReminderIfRecovered(w.userId)
+	return nil
 	// APIDUO:billing-close:END
 }
 
@@ -107,6 +119,11 @@ type SubscriptionFunding struct {
 	// BillingSession 以它更新日志与剩余额度；Coding Plan 结算不封顶，等于结算差额。
 	settledDelta int64
 	/* APIDUO:coding-plan-admission:END */
+	/* APIDUO:subscription-cap:BEGIN */
+	// settledUncovered 是普通订阅结算封顶后未覆盖的差额（delta - applied）；
+	// 任务提交路径把它写入任务账务快照，失败退款只退订阅实际承担的额度。
+	settledUncovered int64
+	/* APIDUO:subscription-cap:END */
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
 	AmountTotal     int64
 	AmountUsedAfter int64
@@ -185,6 +202,9 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 		// Coding Plan 以 reservation 账本结算，不套用普通订阅的封顶；
 		// 实际生效差额即本次结算差额，供 BillingSession 写日志。
 		s.settledDelta = int64(delta)
+		// APIDUO:subscription-cap:BEGIN
+		s.settledUncovered = 0
+		// APIDUO:subscription-cap:END
 		return nil
 	}
 	/* APIDUO:coding-plan-admission:END */
@@ -193,6 +213,14 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 		return err
 	}
 	s.settledDelta = applied
+	// APIDUO:subscription-cap:BEGIN
+	// 正差额被封顶时记录未覆盖部分，任务提交路径据此让失败退款只退实际承担额。
+	if int64(delta) > applied {
+		s.settledUncovered = int64(delta) - applied
+	} else {
+		s.settledUncovered = 0
+	}
+	// APIDUO:subscription-cap:END
 	return nil
 }
 

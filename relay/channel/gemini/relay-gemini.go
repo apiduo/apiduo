@@ -58,35 +58,25 @@ func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo,
 	if responseText == "" && inlineTokens == 0 {
 		return
 	}
-	estimated := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, usage.PromptTokens)
-	usage.CompletionTokens = estimated.CompletionTokens
-	usedInline := inlineOutput.fillZeroCompletion(usage)
 	// APIDUO:image-usage-estimate:BEGIN
-	// 上游按固定 1400 tokens/张估算；apiduo 按模型发布档位（未配置退最低档，
-	// 见 geminiImageOutputTokens），成功估算时打标供日志与结算识别。
+	// 上游报零 completion 时文本估算与内联媒体估算必须相加：先写文本会让
+	// fillZeroCompletion 见到非零 completion 后直接退出、漏掉媒体；纯媒体也要
+	// 写 ImageTokens，img_o 表达式才读得到图片输出。apiduo 图片按模型发布档位
+	// 估算（未配置退最低档，见 geminiImageOutputTokens），成功估算时打标。
+	estimated := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, usage.PromptTokens)
+	usedInline := applyGeminiEstimatedCompletion(usage, estimated.CompletionTokens, inlineOutput)
 	if usedInline && inlineOutput.images > 0 {
 		info.ImageUsageEstimated = true
 	}
-	// APIDUO:image-usage-estimate:END
-	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	// Settlement prefers BillingUsage, so fill the missing completion in the
 	// original upstream dialect without discarding cache or modality details.
 	if usage.BillingUsage != nil {
 		usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
-		if usedInline && usage.BillingUsage.GeminiUsageMetadata != nil {
-			// Settlement sums every AUDIO entry, so the inline estimate replaces
-			// any upstream AUDIO entry (or clears it when only images were estimated).
-			metadata := usage.BillingUsage.GeminiUsageMetadata
-			metadata.CandidatesTokensDetails = slices.DeleteFunc(metadata.CandidatesTokensDetails, func(detail dto.GeminiPromptTokensDetails) bool {
-				return strings.EqualFold(strings.TrimSpace(detail.Modality), "AUDIO")
-			})
-			if audioTokens := usage.CompletionTokenDetails.AudioTokens; audioTokens > 0 {
-				metadata.CandidatesTokensDetails = append(metadata.CandidatesTokensDetails, dto.GeminiPromptTokensDetails{Modality: "AUDIO", TokenCount: audioTokens})
-			}
-		}
+		syncGeminiEstimatedBillingDetails(usage)
 	} else {
 		usage.BillingUsage = dto.NewEstimatedGeminiChatBillingUsage(usage)
 	}
+	// APIDUO:image-usage-estimate:END
 }
 
 func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
@@ -188,16 +178,15 @@ func buildUsageFromGeminiResponse(c *gin.Context, info *relaycommon.RelayInfo, r
 	// APIDUO:image-usage-estimate:END
 	inlineOutput.observe(response)
 	usage := service.ResponseText2Usage(c, geminiResponseUsageText(response), info.UpstreamModelName, info.GetEstimatePromptTokens())
-	if inlineOutput.fillZeroCompletion(usage) {
-		// APIDUO:image-usage-estimate:BEGIN
-		if inlineOutput.images > 0 {
-			info.ImageUsageEstimated = true
-		}
-		// APIDUO:image-usage-estimate:END
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	// APIDUO:image-usage-estimate:BEGIN
+	// 没有上游 usageMetadata：本地文本估算与内联图片/音频估算合并（同一 helper）。
+	textTokens := usage.CompletionTokens
+	if applyGeminiEstimatedCompletion(usage, textTokens, inlineOutput) && inlineOutput.images > 0 {
+		info.ImageUsageEstimated = true
 	}
 	attachEstimatedGeminiBillingUsage(usage)
 	return *usage
+	// APIDUO:image-usage-estimate:END
 }
 
 const (
@@ -222,6 +211,59 @@ func geminiImageOutputTokens(info *relaycommon.RelayInfo) int {
 		perImage = imageusage.GeminiLowestImageOutputTokens
 	}
 	return perImage
+}
+
+// applyGeminiEstimatedCompletion merges locally estimated text tokens and the
+// inline media estimate into usage when upstream reported no real completion.
+// Each modality is recorded on CompletionTokenDetails so tiered expressions
+// (img_o/ao) and the estimated BillingUsage see the same split as the total.
+func applyGeminiEstimatedCompletion(usage *dto.Usage, textTokens int, inlineOutput geminiInlineOutput) (usedInline bool) {
+	if usage == nil {
+		return false
+	}
+	inlineTokens, audioTokens := inlineOutput.estimate()
+	if textTokens < 0 {
+		textTokens = 0
+	}
+	if textTokens == 0 && inlineTokens == 0 {
+		return false
+	}
+	imageTokens := inlineTokens - min(audioTokens, inlineTokens)
+	usage.CompletionTokens = textTokens + inlineTokens
+	if textTokens > 0 {
+		usage.CompletionTokenDetails.TextTokens += textTokens
+	}
+	if inlineTokens > 0 {
+		usage.CompletionTokenDetails.ImageTokens += imageTokens
+		usage.CompletionTokenDetails.AudioTokens += audioTokens
+		usedInline = true
+	}
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	return usedInline
+}
+
+// syncGeminiEstimatedBillingDetails rewrites the IMAGE/AUDIO (and an added
+// TEXT) entries of an estimated BillingUsage's Gemini metadata so the modality
+// split matches CompletionTokenDetails and Settlement's img_o/ao variables.
+func syncGeminiEstimatedBillingDetails(usage *dto.Usage) {
+	if usage == nil || usage.BillingUsage == nil || usage.BillingUsage.GeminiUsageMetadata == nil {
+		return
+	}
+	metadata := usage.BillingUsage.GeminiUsageMetadata
+	// 上游报零 completion 时这些候选明细都来自本地估算，整体按 Usage 明细重写。
+	metadata.CandidatesTokensDetails = slices.DeleteFunc(metadata.CandidatesTokensDetails, func(detail dto.GeminiPromptTokensDetails) bool {
+		modality := strings.ToUpper(strings.TrimSpace(detail.Modality))
+		return modality == "TEXT" || modality == "IMAGE" || modality == "AUDIO"
+	})
+	for _, detail := range []dto.GeminiPromptTokensDetails{
+		{Modality: "TEXT", TokenCount: usage.CompletionTokenDetails.TextTokens},
+		{Modality: "IMAGE", TokenCount: usage.CompletionTokenDetails.ImageTokens},
+		{Modality: "AUDIO", TokenCount: usage.CompletionTokenDetails.AudioTokens},
+	} {
+		if detail.TokenCount > 0 {
+			metadata.CandidatesTokensDetails = append(metadata.CandidatesTokensDetails, detail)
+		}
+	}
 }
 
 // APIDUO:image-usage-estimate:END
@@ -431,16 +473,17 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		} else {
 			usage = &dto.Usage{}
 		}
-		if inlineOutput.fillZeroCompletion(usage) {
-			// APIDUO:image-usage-estimate:BEGIN
+		// APIDUO:image-usage-estimate:BEGIN
+		// 无上游 usageMetadata：文本估算与内联图片/音频估算合并（同一 helper）。
+		textTokens := usage.CompletionTokens
+		if applyGeminiEstimatedCompletion(usage, textTokens, inlineOutput) {
 			if inlineOutput.images > 0 {
 				info.ImageUsageEstimated = true
 			}
-			// APIDUO:image-usage-estimate:END
-			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 			common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
 		}
 		attachEstimatedGeminiBillingUsage(usage)
+		// APIDUO:image-usage-estimate:END
 	} else {
 		patchGeminiZeroCompletionUsage(c, info, usage, responseText.String(), inlineOutput)
 	}

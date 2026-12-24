@@ -124,8 +124,17 @@ func GetModelSquareUsage(c *gin.Context) {
 	for _, vendor := range model.GetVendors() {
 		vendors[vendor.ID] = vendor
 	}
+	// APIDUO:model-square-alias:BEGIN
+	// 管理端排序候选项排除会被广场折叠的别名行，避免保存后置顶/推荐无效果。
+	folded := service.FoldedModelAliases(pricing)
+	// APIDUO:model-square-alias:END
 	rows := make([]modelSquareUsage, 0, len(pricing))
 	for _, item := range pricing {
+		// APIDUO:model-square-alias:BEGIN
+		if _, isFolded := folded[item.ModelName]; isFolded {
+			continue
+		}
+		// APIDUO:model-square-alias:END
 		vendor := vendors[item.VendorID]
 		total := usage[item.ModelName]
 		rows = append(rows, modelSquareUsage{

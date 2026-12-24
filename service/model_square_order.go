@@ -58,8 +58,18 @@ func GetModelUsageTotals(days int) ([]model.ModelUsageTotal, error) {
 // BuildModelSquareOrder orders the listed models for the model square sorts.
 // Names that are not listed are left out.
 func BuildModelSquareOrder(pricing []model.Pricing) ModelSquareOrder {
+	// APIDUO:model-square-alias:BEGIN
+	// 广场会折叠别名行：排序数组只放主模型名，否则管理员选到的别名在列表里
+	// 已被隐藏，置顶/推荐没有任何效果。
+	folded := FoldedModelAliases(pricing)
+	// APIDUO:model-square-alias:END
 	listed := make(map[string]struct{}, len(pricing))
 	for _, item := range pricing {
+		// APIDUO:model-square-alias:BEGIN
+		if _, isFolded := folded[item.ModelName]; isFolded {
+			continue
+		}
+		// APIDUO:model-square-alias:END
 		listed[item.ModelName] = struct{}{}
 	}
 	setting := operation_setting.GetModelSquareSetting()
@@ -67,6 +77,9 @@ func BuildModelSquareOrder(pricing []model.Pricing) ModelSquareOrder {
 	if err != nil {
 		common.SysError(common.LogText("failed to load model usage for the model square: %s", err.Error()))
 	}
+	// APIDUO:model-square-alias:BEGIN
+	totals = foldAliasUsageTotals(totals, folded)
+	// APIDUO:model-square-alias:END
 	order := ModelSquareOrder{
 		Requests: modelNamesByUsage(totals, operation_setting.ModelSquareMetricRequests, listed),
 		Tokens:   modelNamesByUsage(totals, operation_setting.ModelSquareMetricTokens, listed),
@@ -82,6 +95,12 @@ func BuildModelSquareOrder(pricing []model.Pricing) ModelSquareOrder {
 
 	order.Recommended = make([]string, 0, len(setting.SortModels))
 	for _, name := range setting.SortModels {
+		// APIDUO:model-square-alias:BEGIN
+		// 已保存的旧配置可能指向别名：归并到主模型，去重后仍能置顶。
+		if main, ok := folded[name]; ok {
+			name = main
+		}
+		// APIDUO:model-square-alias:END
 		if _, ok := listed[name]; ok && !slices.Contains(order.Recommended, name) {
 			order.Recommended = append(order.Recommended, name)
 		}
@@ -117,3 +136,53 @@ func modelNamesByUsage(totals []model.ModelUsageTotal, metric string, listed map
 	})
 	return names
 }
+
+// APIDUO:model-square-alias:BEGIN
+// FoldedModelAliases returns the alias -> main model map of the rows the model
+// square hides: both names are listed, the target is not itself an alias and
+// the alias differs from its target. Mirrors the web console fold rule.
+func FoldedModelAliases(pricing []model.Pricing) map[string]string {
+	listed := make(map[string]bool, len(pricing))
+	aliasOf := make(map[string]string, len(pricing))
+	for _, item := range pricing {
+		listed[item.ModelName] = true
+		if alias := strings.TrimSpace(item.AliasOf); alias != "" {
+			aliasOf[item.ModelName] = alias
+		}
+	}
+	folded := make(map[string]string)
+	for name, target := range aliasOf {
+		if target == name || !listed[name] || !listed[target] {
+			continue
+		}
+		if _, targetIsAlias := aliasOf[target]; targetIsAlias {
+			continue
+		}
+		folded[name] = target
+	}
+	return folded
+}
+
+// foldAliasUsageTotals merges the usage of folded aliases into their main model.
+func foldAliasUsageTotals(totals []model.ModelUsageTotal, folded map[string]string) []model.ModelUsageTotal {
+	if len(folded) == 0 {
+		return totals
+	}
+	index := make(map[string]int, len(totals))
+	merged := make([]model.ModelUsageTotal, 0, len(totals))
+	for _, total := range totals {
+		if main, ok := folded[total.ModelName]; ok {
+			total.ModelName = main
+		}
+		if i, ok := index[total.ModelName]; ok {
+			merged[i].Requests += total.Requests
+			merged[i].Tokens += total.Tokens
+			continue
+		}
+		index[total.ModelName] = len(merged)
+		merged = append(merged, total)
+	}
+	return merged
+}
+
+// APIDUO:model-square-alias:END

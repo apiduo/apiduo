@@ -3,9 +3,6 @@ package controller
 import (
 	"fmt"
 	"net/http"
-	/* APIDUO:key-model-mapping:BEGIN */
-	"sort"
-	/* APIDUO:key-model-mapping:END */
 	"strings"
 	"time"
 
@@ -277,35 +274,13 @@ func ListModels(c *gin.Context, modelType int) {
 	/* APIDUO:key-model-mapping:BEGIN */
 	// 配了映射的 key 在 /v1/models 里看到自己的名字，否则客户在 SDK 里
 	// 选不到别名，只能手写。严格模式只列别名（未映射的请求本来就会 400）；
-	// 透传模式别名在前、目录名随后，别名优先去重。
-	if raw, ok := c.Get("token_model_mapping"); ok {
-		if mapping, ok := raw.(map[string]string); ok && len(mapping) > 0 {
-			available := make(map[string]bool, len(userModelNames))
-			for _, name := range userModelNames {
-				available[name] = true
-			}
-			aliases := make([]string, 0, len(mapping))
-			for alias, target := range mapping {
-				// 目标不在本组或白名单里时不露出别名：列出来也用不了
-				if available[target] {
-					aliases = append(aliases, alias)
-					ownerByModel[alias] = ownerByModel[target]
-				}
-			}
-			sort.Strings(aliases)
-			if c.GetBool("token_model_mapping_passthrough") {
-				merged := append([]string{}, aliases...)
-				for _, name := range userModelNames {
-					if _, isAlias := mapping[name]; !isAlias {
-						merged = append(merged, name)
-					}
-				}
-				userModelNames = merged
-			} else {
-				userModelNames = aliases
-			}
-		}
+	// 透传模式别名在前、目录名随后，别名优先去重。与插件只读模型的
+	// source=models 共用同一投影（projectTokenModelNames）。
+	projected, aliasTarget := projectTokenModelNames(c, userModelNames)
+	for alias, target := range aliasTarget {
+		ownerByModel[alias] = ownerByModel[target]
 	}
+	userModelNames = projected
 	/* APIDUO:key-model-mapping:END */
 	userOpenAiModels := make([]dto.OpenAIModels, 0, len(userModelNames))
 	for _, modelName := range userModelNames {

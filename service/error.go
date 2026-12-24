@@ -99,11 +99,26 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		if retryAfter == "" || newApiErr == nil {
 			return
 		}
-		encoded, err := json.Marshal(map[string]string{"retry_after": retryAfter})
+		// APIDUO:remap-hardening:BEGIN
+		// 合并而非覆盖：上游错误自带的 metadata 可能含结构化网络字段（ip/host/
+		// port 等），整块替换会让新版脱敏检测失去原始输入。
+		metadata := map[string]json.RawMessage{}
+		if len(newApiErr.Metadata) > 0 {
+			if err := common.Unmarshal(newApiErr.Metadata, &metadata); err != nil || metadata == nil {
+				metadata = map[string]json.RawMessage{}
+			}
+		}
+		rawRetryAfter, err := json.Marshal(retryAfter)
+		if err != nil {
+			return
+		}
+		metadata["retry_after"] = rawRetryAfter
+		encoded, err := json.Marshal(metadata)
 		if err != nil {
 			return
 		}
 		newApiErr.Metadata = encoded
+		// APIDUO:remap-hardening:END
 	}()
 	/* APIDUO:remap-hardening:END */
 

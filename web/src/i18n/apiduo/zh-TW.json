@@ -1667,6 +1667,9 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "URL 也支援 {base_url}、{key}、{label} 和 {hover}，這些變數會原樣替換。",
     "The deep link exceeds the 16384 character limit.": "深鏈超過 16384 個字元上限。",
     "First-time purchase only": "僅限首次購買",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "僅從未購買過任意方案的帳號可購買，每個帳號終身限 1 次。"
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "僅從未購買過任意方案的帳號可購買，每個帳號終身限 1 次。",
+    "Recommended order": "推薦排序",
+    "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.": "設定模型廣場「推薦排序」的顯示順序。廣場預設排序維持不變，使用者仍可切換其他排序。",
+    "Models not in the list follow by name in the Recommended sort.": "未列入的模型在「推薦排序」中依名稱排列。"
   }
 }

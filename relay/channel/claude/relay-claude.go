@@ -326,6 +326,11 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 			return nil, streamErr
 		}
 		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+		// APIDUO:remap-hardening:BEGIN
+		// 已交付内容后这里直接写错误帧、控制器不会再接手：按控制器同一套规则
+		// 改写客户端错误身份，避免 remap 渠道在流中泄露原始厂商错误/模型名。
+		helper.PrepareClientFacingError(c, info, info.RelayFormat, c.GetString(common.RequestIdKey), streamErr)
+		// APIDUO:remap-hardening:END
 		helper.StreamErrorData(c, info.RelayFormat, streamErr)
 		completeClaudeStreamUsage(c, info, s.ClaudeResponseInfo)
 		return s.Usage, nil

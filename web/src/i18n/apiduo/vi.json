@@ -1611,6 +1611,9 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "URL cũng hỗ trợ {base_url}, {key}, {label} và {hover} mà không mã hóa.",
     "The deep link exceeds the 16384 character limit.": "Liên kết sâu vượt quá giới hạn 16384 ký tự.",
     "First-time purchase only": "Chỉ mua lần đầu",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói nào mới mua được; mỗi tài khoản chỉ 1 lần."
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói nào mới mua được; mỗi tài khoản chỉ 1 lần.",
+    "Recommended order": "Thứ tự đề xuất",
+    "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.": "Chọn thứ tự cho mục Đề xuất trên chợ mô hình. Thứ tự mặc định của chợ không thay đổi; người dùng vẫn có thể chọn kiểu sắp xếp khác.",
+    "Models not in the list follow by name in the Recommended sort.": "Các mô hình không có trong danh sách được xếp theo tên trong mục Đề xuất."
   }
 }

@@ -62,7 +62,10 @@ export function ModelsPrimaryButtons() {
           variant='outline'
           size='sm'
         >
-          {t('Model square order')}
+          {/* APIDUO:model-square-order-copy:BEGIN */}
+          {/* 后台配置的是「推荐」排序；广场默认排序仍由默认规则决定。 */}
+          {t('Recommended order')}
+          {/* APIDUO:model-square-order-copy:END */}
         </Button>
       )}
       {/* Create Model */}

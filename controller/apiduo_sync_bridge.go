@@ -229,7 +229,9 @@ func apiduoSyncBridgeRender(c *gin.Context, task *model.Task) {
 		}
 		c.JSON(http.StatusOK, body)
 	case model.TaskStatusFailure:
-		reason := strings.TrimSpace(task.FailReason)
+		// APIDUO:async-error-redact:BEGIN
+		reason := strings.TrimSpace(task.PublicFailReason())
+		// APIDUO:async-error-redact:END
 		if reason == "" {
 			reason = "the task failed"
 		}

@@ -146,29 +146,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// hardening switch so their existing diagnostics do not change.
 			imageProtocolGemini := relayFormat == types.RelayFormatGemini &&
 				helper.ImageProtocolEnabled(c, relayInfo)
-			// Coding Plan 闸门错误码（coding_*）是网关自有的稳定客户端契约，不含上游身份，
-			// 不能被 remap-hardening 改写成通用目录码（否则 403/429 语义与 Retry-After 分支失真）。
-			if (helper.RemapHardeningEnabled(c, relayInfo) || imageProtocolGemini) && !keepStableCodingPlanErrorCode(newAPIError) {
-				if imageProtocolGemini {
-					// The Gemini image envelope freezes the message outright: its
-					// upstream text names models and vendor error codes.
-					newAPIError.SetClientFacing(requestId)
-				} else {
-					// Text endpoints standardise the identity fields either way, but
-					// only a remapped model has an upstream name to substitute, so
-					// request-shaped errors keep their explanation.
-					upstreamModel, publicModel := helper.RemapModelIdentity(relayInfo)
-					newAPIError.SetClientFacingActionable(requestId, upstreamModel, publicModel)
-				}
-				// Backoff hint survives the rewrite: it names no upstream.
-				if retryAfter := helper.RetryAfterHint(newAPIError); retryAfter != "" {
-					c.Header("Retry-After", retryAfter)
-				}
-			}
-			// Write the status in place so both render calls stay upstream.
-			if catalogStatus, ok := newAPIError.ClientErrorStatus(); ok {
-				newAPIError.StatusCode = catalogStatus
-			}
+			// 流内错误（Claude/Bedrock 已交付内容后由 Stream.Finish 直接写帧）也调用
+			// 同一个 helper，保证两条出口使用同一套客户端错误身份改写与状态码。
+			helper.PrepareClientFacingError(c, relayInfo, relayFormat, requestId, newAPIError)
 			/* APIDUO:remap-hardening:END */
 			/* APIDUO:coding-plan-retry-after:BEGIN */
 			applyCodingPlanRetryAfterHeader(c, newAPIError)
@@ -1140,6 +1120,15 @@ func executeTaskSubmissionWith(
 		// a duplicate upstream task.
 		diagnostics.failed("settle", "billing_error_deferred", service.TaskErrorWrapperLocal(settleErr, "task_billing_settlement_failed", http.StatusInternalServerError), true)
 	}
+	/* APIDUO:subscription-cap:BEGIN */
+	// 提交时差额结算被普通订阅封顶的部分随任务持久化；失败退款只退订阅实际承担，
+	// Token/用户/渠道统计仍按完整 task.Quota 回退。
+	if relayInfo.SubscriptionSettledUncovered > 0 {
+		if err := model.AddTaskSubscriptionUncovered(int64(task.ID), relayInfo.SubscriptionSettledUncovered); err != nil {
+			logger.LogWarn(c, common.LogText("failed to record uncovered subscription quota for task %s: %s", task.TaskID, err.Error()))
+		}
+	}
+	/* APIDUO:subscription-cap:END */
 	perfmetrics.RecordImmediateTaskResult(relayInfo, result.Immediate)
 	if task.Status != model.TaskStatusFailure {
 		service.MarkRequestPolicySuccess(c, nil)

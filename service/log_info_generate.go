@@ -255,6 +255,12 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		// Compute "this request" subscription consumed + remaining
 		consumed := relayInfo.SubscriptionPreConsumed + relayInfo.SubscriptionPostDelta
 		usedFinal := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
+		// APIDUO:subscription-settle-snapshot:BEGIN
+		// 结算事务后的已用额度快照包含其他并发请求的占用；预扣快照在并发下已过时。
+		if relayInfo.SubscriptionSettledUsedKnown {
+			usedFinal = relayInfo.SubscriptionSettledUsed
+		}
+		// APIDUO:subscription-settle-snapshot:END
 		if consumed < 0 {
 			consumed = 0
 		}

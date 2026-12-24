@@ -1045,3 +1045,93 @@ func TestGeminiHandlersCountGroundingQueries(t *testing.T) {
 		})
 	}
 }
+
+// APIDUO:image-usage-estimate:BEGIN
+// 文本与图片/音频同时出现时（上游没有真实 completion），文本估算与媒体估算要相加，
+// 且 Usage / BillingUsage 的模态明细都带上图片输出（img_o 表达式依赖它）。
+func TestGeminiHandlersCombineTextAndInlineMediaEstimates(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 300
+	t.Cleanup(func() {
+		constant.StreamingTimeout = oldStreamingTimeout
+	})
+
+	const modelName = "gemini-3.8-flash"
+	const text = "the quick brown fox jumps over the lazy dog"
+	textPart := dto.GeminiPart{Text: text}
+	imagePart := dto.GeminiPart{InlineData: &dto.GeminiInlineData{MimeType: "image/png", Data: "iVBORw0KGgo="}}
+	audioPart := dto.GeminiPart{InlineData: &dto.GeminiInlineData{MimeType: "audio/l16; rate=24000; channels=1", Data: pcm100ms}}
+	textTokens := tokenkit.Estimate(modelName, text)
+	perImage := imageusage.GeminiLowestImageOutputTokens
+
+	for _, tc := range []struct {
+		name       string
+		parts      []dto.GeminiPart
+		wantImages int
+		wantAudios int
+		wantToken  int
+	}{
+		{"text only", []dto.GeminiPart{textPart}, 0, 0, 0},
+		{"text and image", []dto.GeminiPart{textPart, imagePart}, perImage, 0, 0},
+		{"text image and audio", []dto.GeminiPart{textPart, imagePart, audioPart}, perImage, 3, 0},
+	} {
+		for _, metadata := range []struct {
+			name          string
+			usageMetadata dto.GeminiUsageMetadata
+		}{
+			{"no usage", dto.GeminiUsageMetadata{}},
+			{"prompt-only usage", dto.GeminiUsageMetadata{PromptTokenCount: 151, TotalTokenCount: 151}},
+		} {
+			payload := dto.GeminiChatResponse{
+				Candidates: []dto.GeminiChatCandidate{
+					{Content: dto.GeminiChatContent{Role: "model", Parts: tc.parts}},
+				},
+				UsageMetadata: metadata.usageMetadata,
+			}
+			body, err := common.Marshal(payload)
+			require.NoError(t, err)
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", tc.name, metadata.name, stream), func(t *testing.T) {
+					c, _ := gin.CreateTestContext(httptest.NewRecorder())
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+					info := &relaycommon.RelayInfo{
+						RelayFormat:     types.RelayFormatGemini,
+						OriginModelName: modelName,
+						ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: modelName},
+					}
+					info.SetEstimatePromptTokens(20)
+					var usage *dto.Usage
+					var newAPIError *types.NewAPIError
+					if stream {
+						resp := &http.Response{Body: io.NopCloser(strings.NewReader("data: " + string(body) + "\n" + "data: [DONE]\n"))}
+						usage, newAPIError = geminiStreamHandler(c, info, resp, func(_ string, _ *dto.GeminiChatResponse) bool { return true })
+					} else {
+						resp := &http.Response{Body: io.NopCloser(bytes.NewReader(body))}
+						usage, newAPIError = GeminiChatHandler(c, info, resp)
+					}
+					require.Nil(t, newAPIError)
+					require.NotNil(t, usage)
+					require.NotNil(t, usage.BillingUsage)
+					require.NotNil(t, usage.BillingUsage.GeminiUsageMetadata)
+					assert.Equal(t, textTokens+tc.wantImages+tc.wantAudios, usage.CompletionTokens)
+					assert.Equal(t, tc.wantImages, usage.CompletionTokenDetails.ImageTokens)
+					assert.Equal(t, tc.wantAudios, usage.CompletionTokenDetails.AudioTokens)
+					assert.Equal(t, usage.CompletionTokens, usage.BillingUsage.GeminiUsageMetadata.CandidatesTokenCount)
+					modalities := map[string]int{}
+					for _, detail := range usage.BillingUsage.GeminiUsageMetadata.CandidatesTokensDetails {
+						modalities[detail.Modality] = detail.TokenCount
+					}
+					if tc.wantImages > 0 {
+						assert.Equal(t, tc.wantImages, modalities["IMAGE"])
+					}
+					if tc.wantAudios > 0 {
+						assert.Equal(t, tc.wantAudios, modalities["AUDIO"])
+					}
+				})
+			}
+		}
+	}
+}
+
+// APIDUO:image-usage-estimate:END

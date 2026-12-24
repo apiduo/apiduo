@@ -128,7 +128,9 @@ func apiduoImageAsyncView(task *model.Task) (int, gin.H) {
 		}
 		return http.StatusOK, body
 	case model.TaskStatusFailure:
-		reason := strings.TrimSpace(task.FailReason)
+		// APIDUO:async-error-redact:BEGIN
+		reason := strings.TrimSpace(task.PublicFailReason())
+		// APIDUO:async-error-redact:END
 		if reason == "" {
 			reason = "the task failed"
 		}

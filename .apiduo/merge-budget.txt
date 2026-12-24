@@ -1525,3 +1525,21 @@ files	461
 blocks	2273
 added	25802
 deleted	8516
+# 2026-12-24 rc.53 合并复核修复（codex deep 审查 H1–H4 / M1–M9 / L1）：
+# - 计费：普通订阅封顶未覆盖额随任务持久化并在退款/负差额时封顶（task.go、apiduo_coding_plan_task_usage、
+#   funding_source、billing_session、relay_info、controller/relay）；结算后回读订阅已用额度用于日志/提醒
+#   （log_info_generate、quota）；退款/回滚后恢复低余额提醒（task.go、funding_source、billing_session）；
+#   无限额订阅预扣溢出保护（subscription.go）。
+# - 错误脱敏：可读 detail 过滤网络诊断与结构化 metadata、Retry-After 合并 metadata（relaykit/types、
+#   service/error）；自有异步查询/同步桥/本地图片失败走 PublicFailReason/PublicData（ark/image_async/
+#   sync_bridge/local_image_async）；Claude 流内错误共用客户端身份改写（helper/remap_hardening、claude）；
+#   Bedrock SDK 空流标记（aws）；Stripe 旧在途单号经服务端核实回退（topup_stripe）。
+# - 模型广场：映射投影抽取为共用函数（model_visibility、model.go、plugin_read）；推荐排序归并折叠别名并
+#   在后台候选排除（service/model_square_order、controller/pricing）；后台文案明确为推荐排序（TSX+七语 overlay）。
+# - Gemini 文本+内联媒体估算合并与模态明细同步（gemini、测试）。
+# 实测：466 files / 2310 blocks / 26268 added / 8566 deleted（含新增 apiduo 自有文件与回归测试、
+# 以及上游文件中为修复新增的标记块与删除行）。按 -cost 实测同步。
+files	466
+blocks	2310
+added	26268
+deleted	8566

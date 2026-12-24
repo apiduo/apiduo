@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	// APIDUO:stripe-legacy-order:BEGIN
+	"math"
+	// APIDUO:stripe-legacy-order:END
 	"net/http"
 	"strconv"
 	"strings"
@@ -194,6 +197,15 @@ func StripeWebhook(c *gin.Context) {
 	}
 	sessionID, _ := event.Data.Object["id"].(string)
 	tradeNo := stripeTradeNo(sessionID)
+	// APIDUO:stripe-legacy-order:BEGIN
+	// 升级前的站内订单用旧格式单号（ref_/sub_ref_）：新单号在本地无订单时，
+	// 经服务端核实后回退到 Stripe Session 的旧单号，避免在途订单已付款不入账。
+	if !stripeOrderExists(tradeNo) {
+		if legacy := stripeLegacyReference(ctx, sessionID, event); legacy != "" {
+			tradeNo = legacy
+		}
+	}
+	// APIDUO:stripe-legacy-order:END
 	switch event.Type {
 	case stripe.EventTypeCheckoutSessionCompleted:
 		sessionCompleted(ctx, event, tradeNo, callerIp)
@@ -342,6 +354,92 @@ func sessionExpired(ctx context.Context, event stripe.Event, referenceId string)
 
 	logger.LogInfo(ctx, common.LogText("Stripe top-up order expired trade_no=%s", referenceId))
 }
+
+// APIDUO:stripe-legacy-order:BEGIN
+// stripeOrderExists reports whether tradeNo already names a local top-up or
+// subscription order (either status).
+func stripeOrderExists(tradeNo string) bool {
+	if tradeNo == "" {
+		return false
+	}
+	if model.GetTopUpByTradeNo(tradeNo) != nil {
+		return true
+	}
+	return model.GetSubscriptionOrderByTradeNo(tradeNo) != nil
+}
+
+// isLegacyStripeReference reports whether reference is a pre-upgrade order key:
+// "ref_" + 40 hex (top-up) or "sub_ref_" + 40 hex (subscription).
+func isLegacyStripeReference(reference string) bool {
+	digest, ok := strings.CutPrefix(reference, "ref_")
+	if !ok {
+		digest, ok = strings.CutPrefix(reference, "sub_ref_")
+	}
+	if !ok || len(digest) != 40 {
+		return false
+	}
+	for _, r := range digest {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func stripeAmountMatches(money float64, amountTotal int64) bool {
+	return amountTotal > 0 && int64(math.Round(money*100)) == amountTotal
+}
+
+func stripeCustomerMatches(userId int, customer *stripe.Customer) bool {
+	if customer == nil || customer.ID == "" {
+		return true
+	}
+	user, err := model.GetUserById(userId, false)
+	if err != nil || user == nil || user.StripeCustomer == "" {
+		return false
+	}
+	return user.StripeCustomer == customer.ID
+}
+
+// stripeLegacyReference resolves a pre-upgrade order key for a Checkout Session.
+// The event's client_reference_id is not trusted on its own: the session is
+// re-read from Stripe with our secret key, its client reference must equal the
+// candidate legacy order key, and the amount and customer must match the local
+// pending order before the legacy key is used.
+func stripeLegacyReference(ctx context.Context, sessionID string, event stripe.Event) string {
+	if sessionID == "" || (!strings.HasPrefix(setting.StripeApiSecret, "sk_") && !strings.HasPrefix(setting.StripeApiSecret, "rk_")) {
+		return ""
+	}
+	reference, _ := event.Data.Object["client_reference_id"].(string)
+	if !isLegacyStripeReference(reference) {
+		return ""
+	}
+	client := session.Client{B: stripe.GetBackend(stripe.APIBackend), Key: setting.StripeApiSecret}
+	fetched, err := client.Get(sessionID, nil)
+	if err != nil || fetched == nil {
+		logger.LogWarn(ctx, common.LogText("Stripe legacy order session lookup failed session=%q error=%q", sessionID, err))
+		return ""
+	}
+	if fetched.ID != sessionID || fetched.ClientReferenceID != reference {
+		return ""
+	}
+	if strings.HasPrefix(reference, "sub_ref_") {
+		order := model.GetSubscriptionOrderByTradeNo(reference)
+		if order == nil || order.Status != common.TopUpStatusPending || order.PaymentProvider != model.PaymentProviderStripe ||
+			!stripeAmountMatches(order.Money, fetched.AmountTotal) || !stripeCustomerMatches(order.UserId, fetched.Customer) {
+			return ""
+		}
+		return reference
+	}
+	topUp := model.GetTopUpByTradeNo(reference)
+	if topUp == nil || topUp.Status != common.TopUpStatusPending || topUp.PaymentProvider != model.PaymentProviderStripe ||
+		!stripeAmountMatches(topUp.Money, fetched.AmountTotal) || !stripeCustomerMatches(topUp.UserId, fetched.Customer) {
+		return ""
+	}
+	return reference
+}
+
+// APIDUO:stripe-legacy-order:END
 
 // The order key binds one local order to one server-created Checkout Session
 // without exposing the session ID in wallet history.

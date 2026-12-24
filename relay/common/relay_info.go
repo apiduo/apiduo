@@ -208,6 +208,17 @@ type RelayInfo struct {
 	// can be calibrated against real usage.
 	ImageUsageEstimated bool
 	// APIDUO:image-usage-estimate:END
+	// APIDUO:subscription-cap:BEGIN
+	// SubscriptionSettledUncovered 是普通订阅差额结算封顶后未覆盖的额度（>0 表示
+	// 本轮结算实际生效少于请求差额）。任务提交时写入任务账务快照供失败退款封顶。
+	SubscriptionSettledUncovered int64
+	// APIDUO:subscription-cap:END
+	// APIDUO:subscription-settle-snapshot:BEGIN
+	// SubscriptionSettledUsed 是结算提交后回读的订阅已用额度（并发下比预扣快照新），
+	// 供日志的 subscription_used/remain 与低余额提醒使用；Known=false 退回旧公式。
+	SubscriptionSettledUsed      int64
+	SubscriptionSettledUsedKnown bool
+	// APIDUO:subscription-settle-snapshot:END
 
 	Request dto.Request
 

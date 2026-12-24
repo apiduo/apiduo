@@ -21,6 +21,9 @@ import (
 	// APIDUO:coding-plan-scope:BEGIN
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	// APIDUO:coding-plan-scope:END
+	// APIDUO:key-model-mapping:BEGIN
+	"github.com/QuantumNous/new-api/pkg/endpoint"
+	// APIDUO:key-model-mapping:END
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel/providerplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -104,6 +107,15 @@ func ReadPluginResource(c *gin.Context) {
 		return
 	}
 	// APIDUO:coding-plan-scope:END
+	// APIDUO:key-model-mapping:BEGIN
+	// 严格模型映射（未开透传）的令牌只允许使用别名；不透明的上游资源无法按
+	// 别名白名单校验，与模型白名单同样直接拒绝。
+	if upstream && tokenModelMappingStrict(c) {
+		logger.LogWarn(c, common.LogText("plugin read denied: plugin=%s reason=model_mapping_strict", plugin.Meta.Key))
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": "permission_denied"})
+		return
+	}
+	// APIDUO:key-model-mapping:END
 	pin, pinnedChannel, _ := service.GetChannelConstraints(c).ResolvedPin()
 	if pinnedChannel && pin.ChannelId <= 0 {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": "invalid_channel"})
@@ -150,11 +162,20 @@ func ReadPluginResource(c *gin.Context) {
 			return
 		}
 	} else {
-		list := make([]any, 0, len(models))
-		for _, name := range slices.Sorted(maps.Keys(models)) {
-			list = append(list, map[string]any{"id": name, "supportsChat": models[name]})
+		// APIDUO:key-model-mapping:BEGIN
+		// 与 /v1/models 同一套令牌映射投影：严格模式只列别名，透传别名在前并去重；
+		// 别名沿用目标的 supportsChat 能力标记。
+		visible, aliasTarget := projectTokenModelNames(c, slices.Sorted(maps.Keys(models)))
+		list := make([]any, 0, len(visible))
+		for _, name := range visible {
+			chat := models[name]
+			if target, ok := aliasTarget[name]; ok {
+				chat = models[target]
+			}
+			list = append(list, map[string]any{"id": name, "supportsChat": chat})
 		}
 		input = list
+		// APIDUO:key-model-mapping:END
 	}
 	reply, err := plugin.Engine.CallPath(ctx, "native", []string{route.Render}, request, input)
 	if err != nil {
@@ -210,6 +231,12 @@ func pluginReadScope(pinned jsplugin.PinnedRoute, params map[string]string, grou
 			if !slices.Contains(channelGroups, ability.Group) || !channelModels[ability.Model] {
 				continue
 			}
+			// APIDUO:key-model-mapping:BEGIN
+			// 路由名不是模型（@ 合成能力等），与 /v1/models 同口径排除。
+			if endpoint.IsSynthetic(ability.Model) {
+				continue
+			}
+			// APIDUO:key-model-mapping:END
 			eligible[ability.Group] = true
 			if route.Source != "models" || !policy.allows(ability.Model) {
 				continue

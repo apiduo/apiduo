@@ -1609,6 +1609,9 @@
     "The URL also supports {base_url}, {key}, {label} and {hover} without encoding.": "L’URL accepte aussi {base_url}, {key}, {label} et {hover} sans encodage.",
     "The deep link exceeds the 16384 character limit.": "Le lien profond dépasse la limite de 16384 caractères.",
     "First-time purchase only": "Premier achat uniquement",
-    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Seuls les comptes n'ayant jamais acheté de forfait peuvent l'acheter ; une seule fois par compte."
+    "Only accounts that never purchased any plan can buy it; each account is limited to one lifetime purchase.": "Seuls les comptes n'ayant jamais acheté de forfait peuvent l'acheter ; une seule fois par compte.",
+    "Recommended order": "Ordre recommandé",
+    "Choose the order of the Recommended sort. The default plaza order stays unchanged; users can still pick another sort.": "Choisissez l'ordre du tri « Recommandé » sur la place des modèles. L'ordre par défaut reste inchangé ; les utilisateurs peuvent toujours choisir un autre tri.",
+    "Models not in the list follow by name in the Recommended sort.": "Les modèles absents de la liste suivent par nom dans le tri « Recommandé »."
   }
 }
