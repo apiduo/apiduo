@@ -47,10 +47,11 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 		CodingTokenLimit:         4,
 		CodingTeamSeats:          3,
 		CodingSeatTokenLimit:     2, CodingSeatConcurrencyLimit: 1,
-		CodingResetLimit: 2,
-		DurationUnit:     model.SubscriptionDurationMonth,
-		DurationValue:    1,
-		CodingVersion:    "v1",
+		CodingResetLimit:  2,
+		FirstPurchaseOnly: true,
+		DurationUnit:      model.SubscriptionDurationMonth,
+		DurationValue:     1,
+		CodingVersion:     "v1",
 	}
 	require.NoError(t, model.DB.Create(visible).Error)
 
@@ -102,6 +103,7 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 	assert.EqualValues(t, 2, plan["coding_seat_token_limit"])
 	assert.EqualValues(t, 1, plan["coding_seat_concurrency_limit"])
 	assert.EqualValues(t, 2, plan["coding_reset_limit"])
+	assert.Equal(t, true, plan["first_purchase_only"], "落地页需要首开标记来突出首开优惠")
 	assert.Equal(t, []any{"/v1/messages", "/v1/responses"}, plan["coding_protocols"])
 	assert.Equal(t, []any{"claude-sonnet-*"}, plan["coding_model_prefixes"])
 	assert.Equal(t, []any{"claude-sonnet-4-5"}, plan["coding_models"], "公开列表应把前缀解析为具体模型名")

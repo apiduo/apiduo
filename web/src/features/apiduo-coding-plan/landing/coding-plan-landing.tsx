@@ -32,6 +32,7 @@ import {
   Eye,
   Flame,
   Gauge,
+  Gift,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -526,6 +527,7 @@ function PlanCard(props: {
   const { plan, promo, featured, best } = props
   const offerPlan = promo ?? plan
   const showPromoTag = Boolean(promo) || Boolean(props.promoTag)
+  const firstOnly = Boolean(plan.first_purchase_only)
   const shortWindowSeconds = plan.coding_window_short_seconds
   const longWindowSeconds = plan.coding_window_long_seconds
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
@@ -537,7 +539,7 @@ function PlanCard(props: {
 
   return (
     <div
-      className={`cpl-plan cpl-plan--${tier}${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}${promo ? ' cpl-plan--promo' : ''}`}
+      className={`cpl-plan cpl-plan--${tier}${featured ? ' cpl-plan--hot' : ''}${best ? ' cpl-plan--best' : ''}${promo ? ' cpl-plan--promo' : ''}${firstOnly ? ' cpl-plan--first' : ''}`}
       style={tierStyle(tier, props.index)}
       onPointerMove={trackSpotlight}
     >
@@ -545,8 +547,14 @@ function PlanCard(props: {
         <i />
         <i />
       </span>
-      {featured || best || showPromoTag ? (
+      {featured || best || showPromoTag || firstOnly ? (
         <div className='cpl-plan-tags'>
+          {firstOnly ? (
+            <div className='cpl-plan-tag cpl-plan-tag--first'>
+              <Gift size={12} aria-hidden='true' />
+              {t('First-purchase offer')}
+            </div>
+          ) : null}
           {featured ? (
             <div className='cpl-plan-tag cpl-plan-tag--hot'>
               <Flame size={12} aria-hidden='true' />
@@ -574,7 +582,14 @@ function PlanCard(props: {
           </span>
           <div className='cpl-plan-name'>{plan.title}</div>
         </div>
-        {subtitle ? <div className='cpl-plan-sub'>{subtitle}</div> : null}
+        {subtitle ? (
+          <div
+            className={`cpl-plan-sub${firstOnly ? ' cpl-plan-sub--first' : ''}`}
+          >
+            {firstOnly ? <Sparkles size={14} aria-hidden='true' /> : null}
+            <span>{subtitle}</span>
+          </div>
+        ) : null}
         <div className='cpl-price'>
           <span className='cpl-price-num'>
             {money.formatPrice(offerPlan.price_amount)}
@@ -594,11 +609,13 @@ function PlanCard(props: {
         {showValue && value ? (
           <div className='cpl-value' role='group' aria-label={t('Quota value')}>
             <div className='cpl-value-top'>
-              <span className='cpl-value-mult'>
-                <Zap size={15} aria-hidden='true' />×
-                {formatCodingPlanMultiplier(value.multiplier)}
+              <span className='cpl-value-head'>
+                <span className='cpl-value-mult'>
+                  <Zap size={15} aria-hidden='true' />×
+                  {formatCodingPlanMultiplier(value.multiplier)}
+                </span>
+                <span className='cpl-value-label'>{t('Quota value')}</span>
               </span>
-              <span className='cpl-value-label'>{t('Quota value')}</span>
               {value.savingsPercent > 0 ? (
                 <span className='cpl-value-save'>
                   <BadgePercent size={12} aria-hidden='true' />
@@ -663,6 +680,8 @@ function PlanCard(props: {
               </span>
             </li>
           ) : null}
+          {/* 对比结论两行固定占位：入门/最低档没有倍数或包含说明时保留空行，
+              让四张卡的权益区、模型区与底部按钮保持同一水平线。 */}
           {props.quotaMultiple && props.entryTitle ? (
             <li>
               <Zap aria-hidden='true' />
@@ -673,7 +692,9 @@ function PlanCard(props: {
                 })}
               </span>
             </li>
-          ) : null}
+          ) : (
+            <li className='cpl-feats-spacer' aria-hidden='true' />
+          )}
           {props.lowerTitle ? (
             <li>
               <Boxes aria-hidden='true' />
@@ -683,7 +704,9 @@ function PlanCard(props: {
                 })}
               </span>
             </li>
-          ) : null}
+          ) : (
+            <li className='cpl-feats-spacer' aria-hidden='true' />
+          )}
         </ul>
         <div className='cpl-plan-group'>
           <span className='cpl-plan-group-label'>
