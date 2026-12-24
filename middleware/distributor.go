@@ -99,6 +99,18 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		/* APIDUO:key-model-mapping:END */
+		/* APIDUO:model-lifecycle-gate:BEGIN */
+		// 下架模型在路由层按派生状态拦截：不依赖写库禁用 abilities，
+		// 渠道重建 abilities 也不会把它复活；恢复上架即时生效。
+		if modelRequest.Model != "" {
+			admitted := time.Now()
+			c.Set(relaycommon.ApiduoAdmissionAtKey, admitted.UnixNano())
+			if shouldSelectChannel && model.IsModelRetired(modelRequest.Model, admitted) {
+				abortWithOpenAiMessage(c, http.StatusNotFound, "model has been retired", types.ErrorCodeModelNotFound)
+				return
+			}
+		}
+		/* APIDUO:model-lifecycle-gate:END */
 		/* APIDUO:coding-plan-gate:BEGIN */
 		// Coding Plan 令牌的模型白名单以订阅购买时快照为准，必须在选渠道与预扣之前拦截。
 		if !enforceCodingPlanModelGate(c, modelRequest.Model) {

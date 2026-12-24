@@ -409,18 +409,20 @@ func EncodeCodingStringList(values []string) string {
 // DecodeCodingStringList 还原列表列。空串与历史脏值一律按空列表处理：
 // 配置页展示与准入路径都不该因为一行坏数据直接报错。
 func DecodeCodingStringList(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return []string{}
-	}
-	var values []string
-	if err := common.Unmarshal([]byte(raw), &values); err != nil {
-		return []string{}
-	}
-	if values == nil {
+	values, err := decodeCodingStringList(strings.TrimSpace(raw))
+	if err != nil || values == nil {
 		return []string{}
 	}
 	return values
+}
+
+func decodeCodingStringList(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var values []string
+	err := common.UnmarshalJsonStr(raw, &values)
+	return values, err
 }
 
 func CountCodingPlanPurchases(userId int, planIDs []int) (map[int]int, error) {
@@ -979,19 +981,23 @@ func getCodingPlanCommonModelPrefixesTx(tx *gorm.DB) []string {
 	if tx == nil {
 		return []string{}
 	}
-	value, found, err := getOptionRawTx(tx, CodingPlanCommonModelPrefixesOptionKey)
-	if err != nil || !found || strings.TrimSpace(value) == "" {
-		return []string{}
-	}
-	var parsed []string
-	if err := common.Unmarshal([]byte(value), &parsed); err != nil {
-		return []string{}
-	}
-	normalized, err := NormalizeCodingPlanCommonModelPrefixes(parsed)
+	prefixes, err := loadCodingPlanCommonModelPrefixes(tx)
 	if err != nil {
 		return []string{}
 	}
-	return normalized
+	return prefixes
+}
+
+func loadCodingPlanCommonModelPrefixes(tx *gorm.DB) ([]string, error) {
+	value, _, err := getOptionRawTx(tx, CodingPlanCommonModelPrefixesOptionKey)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := decodeCodingStringList(value)
+	if err != nil {
+		return nil, err
+	}
+	return NormalizeCodingPlanCommonModelPrefixes(parsed)
 }
 
 // SetCodingPlanCommonModelPrefixes 保存通用模型前缀并返回规范化结果。

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
 	"gorm.io/gorm"
 )
 
@@ -50,7 +51,10 @@ type ModelCatalogEntry struct {
 	License string `json:"license,omitempty"`
 	// AliasOf names the row this one folds into. The plaza renders the main
 	// model only and counts its aliases; search still finds aliases by name.
-	AliasOf string `json:"alias_of,omitempty"`
+	AliasOf   string              `json:"alias_of,omitempty"`
+	Lifecycle *ModelLifecycleView `json:"lifecycle,omitempty"`
+	Promo     *lifecycle.Promo    `json:"promo,omitempty"`
+	Price     *ModelPriceView     `json:"price,omitempty"`
 }
 
 // splitCSV turns the comma-separated columns the metadata table stores into
@@ -96,9 +100,23 @@ var (
 // Metadata therefore only enriches: a missing row leaves the descriptive
 // fields empty and the frontend degrades to "no description".
 //
-// The returned slice is shared with the cache, like GetPricing's; callers
-// must treat it as read-only.
+// Rows are copied for viewer-specific fields. Nested slices remain read-only.
 func GetModelCatalog() ([]ModelCatalogEntry, error) {
+	rows, err := modelCatalogSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	visible := make([]ModelCatalogEntry, 0, len(rows))
+	for _, row := range rows {
+		if !IsModelHiddenFromPlaza(row.ModelName, now) {
+			visible = append(visible, row)
+		}
+	}
+	return visible, nil
+}
+
+func modelCatalogSnapshot() ([]ModelCatalogEntry, error) {
 	if cached, ok := cachedModelCatalog(); ok {
 		return cached, nil
 	}

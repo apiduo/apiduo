@@ -1,0 +1,348 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+.plaza-badge {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  isolation: isolate;
+}
+
+/* NEW: a single highlight sweeps the pill; the sparkle breathes at the lead. */
+.plaza-badge--new {
+  padding-left: 5px;
+  box-shadow: 0 0 12px -6px currentColor;
+}
+
+.plaza-badge--new::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 36%,
+    rgb(255 255 255 / 0.65) 50%,
+    transparent 64%
+  );
+  transform: translateX(-130%) skewX(-14deg);
+  animation: plaza-badge-sheen 4.4s cubic-bezier(0.5, 0.05, 0.25, 1) infinite;
+}
+
+:is(.dark *) .plaza-badge--new::after {
+  background: linear-gradient(
+    105deg,
+    transparent 36%,
+    rgb(224 231 255 / 0.32) 50%,
+    transparent 64%
+  );
+}
+
+.plaza-badge__spark {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  animation: plaza-badge-sparkle 3.2s ease-in-out infinite;
+}
+
+@keyframes plaza-badge-sheen {
+  0%,
+  55% {
+    transform: translateX(-130%) skewX(-14deg);
+  }
+  88%,
+  100% {
+    transform: translateX(130%) skewX(-14deg);
+  }
+}
+
+@keyframes plaza-badge-sparkle {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.9) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(20deg);
+  }
+}
+
+/* Retiring: a pulse dot on the pill. Urgent pulses faster. */
+.plaza-badge--sunset {
+  padding-left: 6px;
+  box-shadow: 0 0 12px -6px currentColor;
+}
+
+.plaza-badge__pulse {
+  position: relative;
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.plaza-badge__pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  pointer-events: none;
+  opacity: 0.55;
+  animation: plaza-badge-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.plaza-badge--sunset-urgent .plaza-badge__pulse::after {
+  animation-duration: 1.2s;
+}
+
+@keyframes plaza-badge-ping {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70%,
+  to {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+
+.plaza-card,
+.plaza-promo {
+  --offer-start: #8b5cf6;
+  --offer-end: #d946ef;
+  --offer-ink: #6421a3;
+  --offer-light: #e9d5ff;
+}
+
+:is(.plaza-card, .plaza-promo)[data-promo-theme='双旦'] {
+  --offer-start: #e33c70;
+  --offer-end: #f4bd57;
+  --offer-ink: #981b48;
+  --offer-light: #fecdd3;
+}
+
+:is(.plaza-card, .plaza-promo)[data-promo-theme='新春'] {
+  --offer-start: #dc2626;
+  --offer-end: #f5b526;
+  --offer-ink: #991b1b;
+  --offer-light: #fecaca;
+}
+
+:is(.plaza-card, .plaza-promo)[data-promo-theme='黑五'] {
+  --offer-start: #18181b;
+  --offer-end: #fbbf24;
+  --offer-ink: #713f12;
+  --offer-light: #fde68a;
+}
+
+:is(.plaza-card, .plaza-promo)[data-promo-theme='上新'] {
+  --offer-start: #6366f1;
+  --offer-end: #06b6d4;
+  --offer-ink: #3730a3;
+  --offer-light: #c7d2fe;
+}
+
+.plaza-promo {
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--offer-start) 12%, var(--card)),
+    color-mix(in srgb, var(--offer-end) 16%, var(--card))
+  );
+  border-color: color-mix(in srgb, var(--offer-start) 35%, var(--border));
+  color: var(--offer-ink);
+  font-variant-numeric: tabular-nums;
+}
+.dark .plaza-promo {
+  color: var(--offer-light);
+}
+.plaza-promo[data-urgent='true'] {
+  filter: saturate(0.4);
+}
+
+.plaza-card {
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+.plaza-card[data-promo='active'] {
+  --edge-start: var(--offer-start);
+  --edge-end: var(--offer-end);
+}
+/* Lifecycle always owns the perimeter when both signals are present. */
+.plaza-card[data-lifecycle='new'] {
+  --edge-start: #6366f1;
+  --edge-end: #06b6d4;
+}
+.plaza-card[data-lifecycle='warn'] {
+  --edge-start: #d97706;
+}
+.plaza-card[data-lifecycle='urgent'] {
+  --edge-start: #f43f5e;
+}
+.plaza-card[data-lifecycle='auto'] {
+  --edge-start: #8096b1;
+}
+
+.plaza-card:is(
+  [data-lifecycle='new'],
+  [data-lifecycle='sale'][data-promo='active']
+) {
+  box-shadow: 0 0 14px -6px
+    color-mix(in srgb, var(--edge-start) 55%, transparent);
+}
+.plaza-card__edge,
+.plaza-card__edge::before {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  border-radius: inherit;
+}
+.plaza-card__edge {
+  overflow: hidden;
+  padding: 1.5px;
+  mask:
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
+  mask-composite: exclude;
+}
+.plaza-card:is(
+    [data-lifecycle='new'],
+    [data-lifecycle='sale'][data-promo='active']
+  )
+  .plaza-card__edge {
+  container-type: size;
+  background: linear-gradient(135deg, var(--edge-start), var(--edge-end));
+}
+.plaza-card:is(
+    [data-lifecycle='new'],
+    [data-lifecycle='sale'][data-promo='active']
+  )
+  .plaza-card__edge::before {
+  content: '';
+  inset: 50% auto auto 50%;
+  width: calc(100cqw + 100cqh + 8px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(
+    var(--edge-start),
+    var(--edge-end),
+    var(--edge-start)
+  );
+  animation: plaza-orbit 5.6s linear infinite;
+}
+@keyframes plaza-orbit {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.plaza-card[data-lifecycle='warn'] .plaza-card__edge {
+  background: linear-gradient(
+    120deg,
+    var(--edge-start),
+    #fbbf24,
+    var(--edge-start)
+  );
+  animation: plaza-amber 4.8s ease-in-out infinite;
+}
+@keyframes plaza-amber {
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.plaza-card[data-lifecycle='urgent'] {
+  border-color: var(--edge-start);
+  animation: plaza-breathe 2.4s ease-in-out infinite;
+}
+@keyframes plaza-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 10px -4px #f43f5e55;
+  }
+  50% {
+    box-shadow: 0 0 22px -3px #f43f5e99;
+  }
+}
+
+.plaza-card[data-lifecycle='auto'] .plaza-card__edge {
+  --dash-x: linear-gradient(90deg, var(--edge-start) 7px, transparent 7px);
+  --dash-y: linear-gradient(180deg, var(--edge-start) 7px, transparent 7px);
+  background:
+    var(--dash-x) top left / 12px 2px repeat-x,
+    var(--dash-y) top right / 2px 12px repeat-y,
+    var(--dash-x) bottom left / 12px 2px repeat-x,
+    var(--dash-y) top left / 2px 12px repeat-y;
+  animation: plaza-march 3.6s linear infinite;
+}
+@keyframes plaza-march {
+  to {
+    background-position:
+      24px 0,
+      100% 24px,
+      -24px 100%,
+      0 -24px;
+  }
+}
+
+.plaza-card[data-lifecycle]:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 20px -5px
+    color-mix(in srgb, var(--edge-start, #6366f1) 50%, transparent);
+  animation: none;
+}
+.plaza-card:has([data-model-card-link]:focus-visible) {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plaza-card,
+  .plaza-card *,
+  .plaza-card *::before,
+  .plaza-card *::after,
+  .plaza-promo {
+    animation: none !important;
+    transition: none !important;
+  }
+  .plaza-card[data-lifecycle]:hover {
+    transform: none;
+  }
+  .plaza-badge--new::after,
+  .plaza-badge__pulse::after,
+  .plaza-card__edge::before {
+    display: none;
+  }
+}

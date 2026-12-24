@@ -2,6 +2,7 @@ package model
 
 import (
 	// APIDUO:plaza-snapshot-imports:BEGIN
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
 	"github.com/QuantumNous/new-api/pkg/modelregistry"
 	"maps"
 	"sync/atomic"
@@ -70,6 +71,11 @@ type Pricing struct {
 	// catalog arrives and when that request fails.
 	AliasOf string `json:"alias_of,omitempty"`
 	// APIDUO:plaza-price-missing-field:END
+	// APIDUO:model-lifecycle:BEGIN
+	Lifecycle *ModelLifecycleView `json:"lifecycle,omitempty"`
+	Promo     *lifecycle.Promo    `json:"promo,omitempty"`
+	Price     *ModelPriceView     `json:"price,omitempty"`
+	// APIDUO:model-lifecycle:END
 }
 
 type PricingVendor struct {
@@ -82,6 +88,7 @@ type PricingVendor struct {
 // APIDUO:plaza-pricing-snapshot:BEGIN
 // Published slices and maps are shared read-only, including their nested values.
 type pricingSnapshot struct {
+	lifecycle lifecycleSnapshot
 	entries   []Pricing
 	contracts map[string]ContractEndpointEvidence
 	vendors   []PricingVendor
@@ -94,8 +101,9 @@ func (s *pricingSnapshot) fresh() bool {
 }
 
 var (
-	pricingCache      atomic.Pointer[pricingSnapshot]
-	updatePricingLock sync.Mutex
+	pricingCache               atomic.Pointer[pricingSnapshot]
+	pricingRebuildBackoffUntil atomic.Int64
+	updatePricingLock          sync.Mutex
 	// APIDUO:plaza-pricing-snapshot:END
 
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
@@ -111,13 +119,16 @@ var (
 
 // APIDUO:plaza-pricing-read:BEGIN
 func currentPricing() *pricingSnapshot {
-	if snapshot := pricingCache.Load(); snapshot.fresh() {
+	if snapshot := pricingCache.Load(); snapshot.fresh() || (snapshot != nil && time.Now().UnixNano() < pricingRebuildBackoffUntil.Load()) {
 		return snapshot
 	}
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()
-	if snapshot := pricingCache.Load(); snapshot.fresh() {
+	if snapshot := pricingCache.Load(); snapshot.fresh() || (snapshot != nil && time.Now().UnixNano() < pricingRebuildBackoffUntil.Load()) {
 		return snapshot
+	}
+	if DB == nil {
+		return &pricingSnapshot{}
 	}
 	modelSupportEndpointsLock.Lock()
 	defer modelSupportEndpointsLock.Unlock()
@@ -136,7 +147,11 @@ func InvalidatePricingCache() {
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()
 
-	pricingCache.Store(nil)
+	if old := pricingCache.Load(); old != nil {
+		stale := *old
+		stale.builtAt = time.Time{}
+		pricingCache.Store(&stale)
+	}
 	// APIDUO:catalog-cache:BEGIN
 	invalidateModelCatalogCache()
 	// APIDUO:catalog-cache:END
@@ -270,6 +285,13 @@ func updatePricing() {
 		names = append(names, ability.Model)
 	}
 	metaMap := resolveModelMetadata(allMeta, names)
+	/* APIDUO:model-lifecycle:BEGIN */
+	lifeSnap, ok := buildLifecycleSnapshot(metaMap, time.Now())
+	if !ok {
+		pricingRebuildBackoffUntil.Store(time.Now().Add(15 * time.Second).UnixNano())
+		return
+	}
+	/* APIDUO:model-lifecycle:END */
 
 	// 预加载供应商
 	var vendors []Vendor
@@ -573,7 +595,8 @@ func updatePricing() {
 	}
 	contracts := buildContractEvidence(enableAbilities, advancedCustomConfigs)
 	attachModelContracts(pricingMap, metaMap, contracts)
-	pricingCache.Store(&pricingSnapshot{entries: pricingMap, contracts: contracts, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now()})
+	pricingCache.Store(&pricingSnapshot{lifecycle: lifeSnap, entries: pricingMap, contracts: contracts, vendors: vendorsList, endpoints: supportedEndpointMap, builtAt: time.Now()})
+	pricingRebuildBackoffUntil.Store(0)
 }
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射

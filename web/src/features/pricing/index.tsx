@@ -27,7 +27,7 @@ import './components/plaza-wide.css'
 import { readPricingFilterQuery, useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 import {
-  releasedWithinDays,
+  modelLifecycle,
   buildPlazaScenes,
   countFacet,
   isModelKind,
@@ -214,7 +214,7 @@ export function Pricing() {
   // 近期上新：与卡片的 NEW 同口径（未来日期不算），没有数据就整条不显示。
   const tickerItems = useMemo(() => {
     return allModels
-      .filter((model) => releasedWithinDays(model))
+      .filter((model) => modelLifecycle(model).state === 'new')
       .map((model) => ({
         key: model.model_name,
         date: model.release_date ?? '',

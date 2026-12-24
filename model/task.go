@@ -293,6 +293,8 @@ type TaskPluginAuthorSnapshot struct {
 type TaskBillingContext struct {
 	ModelPrice        float64                      `json:"model_price,omitempty"` // 模型单价
 	GroupRatio        *float64                     `json:"group_ratio,omitempty"` // nil 表示历史任务未记录该倍率
+	PromoFactor       float64                      `json:"promo_factor,omitempty"`
+	HasPromo          bool                         `json:"has_promo,omitempty"`
 	GroupSpecialRatio float64                      `json:"group_special_ratio,omitempty"`
 	HasSpecialRatio   bool                         `json:"has_special_ratio,omitempty"`
 	ModelRatio        *float64                     `json:"model_ratio,omitempty"`

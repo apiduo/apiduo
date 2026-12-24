@@ -25,6 +25,22 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+/* APIDUO:model-lifecycle:BEGIN */
+const ApiduoAdmissionAtKey = "apiduo_admission_at"
+
+func PromoAdmissionTime(ctx *gin.Context) time.Time {
+	now := time.Now()
+	if ns := ctx.GetInt64(ApiduoAdmissionAtKey); ns > 0 {
+		admitted := time.Unix(0, ns)
+		if age := now.Sub(admitted); age >= 0 && age <= 10*time.Second {
+			return admitted
+		}
+	}
+	return now
+}
+
+/* APIDUO:model-lifecycle:END */
+
 type ThinkingContentInfo struct {
 	IsFirstThinkingContent  bool
 	SendLastThinkingContent bool
@@ -178,6 +194,10 @@ type RelayInfo struct {
 	requestPluginIngressRecord int
 
 	PriceData hosttypes.PriceData
+	/* APIDUO:model-lifecycle:BEGIN */
+	// 冻结受理时的促销快照与时间，供重试和逐次计费复用。
+	ApiduoPromoView any `json:"-"`
+	/* APIDUO:model-lifecycle:END */
 
 	// QuotaClamp is set (non-nil) when a quota conversion saturated at the
 	// supported single-request bound (or NaN fallback) while computing this request's charge.

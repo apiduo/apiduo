@@ -15,14 +15,18 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
+import { getDisplayPricing, isTokenBasedModel } from '../lib/model-helpers'
+import { modelLifecycle } from '../lib/plaza'
 // APIDUO:discount:END
-import { isTokenBasedModel } from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 // APIDUO:async-usage:BEGIN
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 // APIDUO:async-usage:END
 import type { PricingModel, TokenUnit } from '../types'
+// APIDUO:model-lifecycle:BEGIN
+import { ModelPromoBadge } from './model-promo-badge'
+// APIDUO:model-lifecycle:END
 
 export type ModelPriceCellOptions = {
   tokenUnit?: TokenUnit
@@ -249,6 +253,7 @@ export function ModelPriceCell(props: {
   // APIDUO:discount:BEGIN
   // 划线原价只在静态价格路径展示：dynamic（billing_expr）的条目是多维的，
   // 用 index 映射到 input/output 会错位。
+  const { promo } = getDisplayPricing(model, options.selectedGroup)
   const discountedPrices = dynamic
     ? null
     : buildDiscountedPrices(
@@ -300,8 +305,16 @@ export function ModelPriceCell(props: {
           </span>
         ))}
       </span>
-      {discountedPrices && (
-        <DiscountBadge model={props.model} options={options} />
+      {promo ? (
+        <ModelPromoBadge
+          promo={promo}
+          now={model.serverNow}
+          urgent={modelLifecycle(model).state === 'urgent'}
+        />
+      ) : (
+        discountedPrices && (
+          <DiscountBadge model={props.model} options={options} />
+        )
       )}
       <span
         className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'

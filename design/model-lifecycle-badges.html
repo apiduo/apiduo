@@ -1,0 +1,1069 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型广场 · 卡片生命周期标识原型（上新 / 即将下架）</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --bg:#f6f6f4; --surface:#ffffff; --surface-2:#fbfbfa; --surface-3:#f2f2f0;
+  --line:rgba(18,20,24,.09); --line-strong:rgba(18,20,24,.17);
+  --text:#15161a; --text-2:#5f636b; --text-3:#8b9099;
+  --brand:#2f5cf6; --brand-weak:#edf1ff;
+  --shadow-card:0 1px 2px rgba(16,24,40,.05), 0 10px 30px -22px rgba(16,24,40,.35);
+  --shadow-hover:0 2px 4px rgba(16,24,40,.06), 0 18px 40px -24px rgba(16,24,40,.45);
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --hl-new:linear-gradient(100deg,#4f46e5,#7c3aed 45%,#0ea5e9);
+  --hl-sun:linear-gradient(100deg,#d97706,#e11d48);
+  --sheen:rgba(255,255,255,.78);
+
+  --new-fg:#4338ca;
+  --new-fill-1:rgba(99,102,241,.16); --new-fill-2:rgba(192,38,211,.10); --new-fill-3:rgba(14,165,233,.15);
+  --new-ring:rgba(79,70,229,.28); --new-glow:rgba(99,102,241,.42);
+  --new-edge-1:rgba(79,70,229,.86); --new-edge-2:rgba(14,165,233,.42);
+
+  --sun-fg:#a16207;
+  --sun-fill-1:rgba(245,158,11,.20); --sun-fill-2:rgba(234,88,12,.11);
+  --sun-ring:rgba(202,138,4,.34); --sun-glow:rgba(234,88,12,.32);
+  --sun-edge-1:rgba(202,138,4,.86); --sun-edge-2:rgba(245,158,11,.42);
+
+  --urg-fg:#be123c;
+  --urg-fill-1:rgba(244,63,94,.20); --urg-fill-2:rgba(225,29,72,.12);
+  --urg-ring:rgba(225,29,72,.38); --urg-glow:rgba(225,29,72,.46);
+  --urg-edge-1:rgba(225,29,72,.92); --urg-edge-2:rgba(251,113,133,.48);
+
+  --ok-fg:#047857; --ok-line:rgba(4,120,87,.35);
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0d0f13; --surface:#15181e; --surface-2:#191d24; --surface-3:#1f242c;
+  --line:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.20);
+  --text:#eef0f4; --text-2:#a2a8b3; --text-3:#767d89;
+  --brand:#7c97ff; --brand-weak:#1b2440;
+  --shadow-card:0 1px 2px rgba(0,0,0,.4), 0 14px 34px -22px rgba(0,0,0,.7);
+  --shadow-hover:0 2px 5px rgba(0,0,0,.45), 0 20px 44px -24px rgba(0,0,0,.8);
+  --hl-new:linear-gradient(100deg,#a5b4fc,#c4b5fd 45%,#38bdf8);
+  --hl-sun:linear-gradient(100deg,#fbbf24,#fb7185);
+  --sheen:rgba(255,255,255,.24);
+
+  --new-fg:#c7d2fe;
+  --new-fill-1:rgba(99,102,241,.24); --new-fill-2:rgba(192,38,211,.16); --new-fill-3:rgba(14,165,233,.18);
+  --new-ring:rgba(165,180,252,.36); --new-glow:rgba(129,140,248,.5);
+  --new-edge-1:rgba(129,140,248,.92); --new-edge-2:rgba(56,189,248,.48);
+
+  --sun-fg:#fcd34d;
+  --sun-fill-1:rgba(245,158,11,.20); --sun-fill-2:rgba(234,88,12,.15);
+  --sun-ring:rgba(252,211,77,.34); --sun-glow:rgba(251,191,36,.42);
+  --sun-edge-1:rgba(251,191,36,.9); --sun-edge-2:rgba(249,115,22,.48);
+
+  --urg-fg:#fda4af;
+  --urg-fill-1:rgba(244,63,94,.26); --urg-fill-2:rgba(225,29,72,.17);
+  --urg-ring:rgba(253,164,175,.42); --urg-glow:rgba(244,63,94,.52);
+  --urg-edge-1:rgba(251,113,133,.92); --urg-edge-2:rgba(248,113,113,.48);
+
+  --ok-fg:#6ee7b7; --ok-line:rgba(110,231,183,.35);
+}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--text); font:400 14px/1.55 var(--font);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
+h1,h2,h3,h4,p{margin:0}
+code,pre{font-family:var(--mono)}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:0;z-index:60;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(14px) saturate(1.4);border-bottom:1px solid var(--line)}
+.topbar-in{max-width:1480px;margin:0 auto;padding:0 24px;height:56px;display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600;letter-spacing:-.01em;min-width:0}
+.mark{width:24px;height:24px;border-radius:8px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
+.brand .sep{color:var(--text-3);font-weight:400}
+.brand .crumb{color:var(--text-2);font-weight:500;white-space:nowrap}
+.proto{font-size:10.5px;font-weight:600;letter-spacing:.03em;padding:2px 7px;border-radius:999px;background:var(--brand-weak);color:var(--brand);white-space:nowrap}
+.top-actions{margin-left:auto;display:flex;gap:8px}
+.tbtn{height:30px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:12px;color:var(--text-2);display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,color .15s}
+.tbtn:hover{border-color:var(--line-strong);color:var(--text)}
+.tbtn[aria-pressed="false"]{color:var(--text-3)}
+
+/* ---------- intro ---------- */
+.intro{max-width:1480px;margin:0 auto;padding:36px 24px 22px;display:flex;justify-content:space-between;align-items:flex-end;gap:36px}
+.eyebrow{font:600 10.5px/1 var(--mono);letter-spacing:.16em;color:var(--text-3);text-transform:uppercase}
+.intro h1{margin-top:12px;font-size:clamp(26px,3vw,38px);line-height:1.14;letter-spacing:-.03em;font-weight:660;text-wrap:balance}
+.intro h1 em{font-style:normal;background-clip:text;-webkit-background-clip:text;color:transparent}
+.hl-new{background-image:var(--hl-new)}
+.hl-sun{background-image:var(--hl-sun)}
+.lead{margin-top:12px;max-width:720px;font-size:14px;line-height:1.7;color:var(--text-2)}
+.lead code{font-size:12px;padding:1.5px 5px;border-radius:5px;background:var(--surface-3);border:1px solid var(--line);color:var(--text)}
+.legend{flex:none;display:flex;flex-direction:column;gap:9px;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-card)}
+.legend-row{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-2);white-space:nowrap}
+.legend-row .badge{min-width:0}
+
+/* ---------- workspace ---------- */
+.workspace{max-width:1480px;margin:0 auto;padding:0 24px 96px;display:grid;grid-template-columns:minmax(0,1fr) 366px;gap:24px;align-items:start}
+.grid-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:12px;flex-wrap:wrap}
+.grid-head h2{font-size:15px;font-weight:640;letter-spacing:-.01em}
+.grid-head h2 .sub{margin-left:6px;font-size:12px;font-weight:400;color:var(--text-3)}
+.stats{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;font-size:12px;color:var(--text-2)}
+.stats i{width:6px;height:6px;border-radius:99px;display:inline-block;margin-right:5px;vertical-align:1px}
+.stats .s-new{background:#6366f1}
+.stats .s-sun{background:#d97706}
+.stats .s-urg{background:#e11d48}
+html[data-theme="dark"] .stats .s-new{background:#a5b4fc}
+html[data-theme="dark"] .stats .s-sun{background:#fbbf24}
+html[data-theme="dark"] .stats .s-urg{background:#fb7185}
+
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+
+/* ---------- badges ---------- */
+.badge{
+  position:relative;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;
+  border-radius:999px;font-size:10.5px;font-weight:600;line-height:1;white-space:nowrap;
+  letter-spacing:.015em;font-variant-numeric:tabular-nums;flex:none;isolation:isolate;
+}
+.badge--new{
+  padding-left:6px;color:var(--new-fg);overflow:hidden;
+  background:linear-gradient(105deg,var(--new-fill-1),var(--new-fill-2) 46%,var(--new-fill-3));
+  box-shadow:inset 0 0 0 1px var(--new-ring), inset 0 1px 0 rgba(255,255,255,.45), 0 0 16px -7px var(--new-glow);
+}
+html[data-theme="dark"] .badge--new{box-shadow:inset 0 0 0 1px var(--new-ring), inset 0 1px 0 rgba(255,255,255,.10), 0 0 16px -6px var(--new-glow)}
+.badge--new::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(105deg,transparent 32%,var(--sheen) 50%,transparent 68%);
+  transform:translateX(-140%) skewX(-16deg);
+  animation:badge-sheen 4.8s cubic-bezier(.45,.05,.25,1) infinite;
+}
+.badge--new .spark{
+  width:11px;height:11px;flex:none;fill:currentColor;
+  filter:drop-shadow(0 0 3px var(--new-glow));
+  transform-origin:50% 50%;
+  animation:spark-twinkle 2.6s ease-in-out infinite;
+}
+.badge--sunset{
+  padding-left:7px;color:var(--sun-fg);overflow:hidden;
+  background:linear-gradient(105deg,var(--sun-fill-1),var(--sun-fill-2));
+  box-shadow:inset 0 0 0 1px var(--sun-ring), inset 0 1px 0 rgba(255,255,255,.4), 0 0 14px -7px var(--sun-glow);
+}
+html[data-theme="dark"] .badge--sunset{box-shadow:inset 0 0 0 1px var(--sun-ring), inset 0 1px 0 rgba(255,255,255,.08), 0 0 14px -6px var(--sun-glow)}
+.badge--urgent{
+  padding-left:7px;color:var(--urg-fg);overflow:visible;
+  background:linear-gradient(105deg,var(--urg-fill-1),var(--urg-fill-2));
+  box-shadow:inset 0 0 0 1px var(--urg-ring), inset 0 1px 0 rgba(255,255,255,.4), 0 0 18px -7px var(--urg-glow);
+}
+html[data-theme="dark"] .badge--urgent{box-shadow:inset 0 0 0 1px var(--urg-ring), inset 0 1px 0 rgba(255,255,255,.08), 0 0 18px -6px var(--urg-glow)}
+.badge--urgent::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:0 0 0 1px var(--urg-ring);
+  animation:badge-halo 1.7s ease-out infinite;
+}
+.badge__dot{position:relative;width:6px;height:6px;border-radius:99px;background:currentColor;flex:none}
+.badge__dot::after{content:"";position:absolute;inset:0;border-radius:inherit;background:currentColor;animation:dot-ping 2.4s cubic-bezier(0,0,.2,1) infinite}
+.badge--urgent .badge__dot::after{animation-duration:1.5s}
+
+@keyframes badge-sheen{0%,58%{transform:translateX(-140%) skewX(-16deg)}88%,100%{transform:translateX(140%) skewX(-16deg)}}
+@keyframes spark-twinkle{0%,100%{opacity:.72;transform:scale(.88) rotate(-8deg)}50%{opacity:1;transform:scale(1.12) rotate(12deg)}}
+@keyframes dot-ping{0%{transform:scale(1);opacity:.6}70%,100%{transform:scale(3.2);opacity:0}}
+@keyframes badge-halo{0%{opacity:.85;transform:scale(1)}72%,100%{opacity:0;transform:scale(1.09,1.3)}}
+
+/* ---------- model card ---------- */
+.mcard{
+  position:relative;display:flex;flex-direction:column;height:100%;
+  background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:15px 15px 0;
+  box-shadow:var(--shadow-card);cursor:pointer;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1), box-shadow .28s ease, border-color .2s ease;
+}
+.mcard:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover);border-color:var(--line-strong)}
+.mcard.is-selected{outline:1.5px dashed color-mix(in srgb,var(--brand) 70%,transparent);outline-offset:3px}
+.mcard::before{
+  content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;pointer-events:none;z-index:2;
+  background-size:240% 100%;background-position:0% 50%;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  opacity:0;transition:opacity .3s ease;
+}
+.mcard.is-new::before{opacity:1;background-image:linear-gradient(115deg,var(--new-edge-1),var(--new-edge-2) 26%,transparent 50%,transparent 72%,var(--new-edge-1));animation:edge-flow 9s ease-in-out infinite alternate}
+.mcard.is-sunset::before{opacity:1;background-image:linear-gradient(115deg,var(--sun-edge-1),var(--sun-edge-2) 28%,transparent 56%)}
+.mcard.is-urgent::before{opacity:1;background-image:linear-gradient(115deg,var(--urg-edge-1),var(--urg-edge-2) 28%,transparent 54%,transparent 78%,var(--urg-edge-1));animation:edge-flow 3.6s ease-in-out infinite alternate}
+.mcard.is-urgent{box-shadow:0 8px 26px -16px transparent,var(--shadow-card);animation:card-glow 2.9s ease-in-out infinite}
+@keyframes edge-flow{0%{background-position:0% 50%}100%{background-position:100% 50%}}
+@keyframes card-glow{
+  0%,100%{box-shadow:0 8px 26px -16px transparent,var(--shadow-card)}
+  50%{box-shadow:0 12px 34px -10px var(--urg-glow),var(--shadow-card)}
+}
+
+.mhead{display:flex;align-items:flex-start;gap:12px}
+.micon{
+  width:40px;height:40px;border-radius:12px;flex:none;display:grid;place-items:center;
+  color:#fff;font-weight:700;font-size:15px;letter-spacing:-.01em;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 6px 14px -8px rgba(0,0,0,.45);
+}
+.mtitle{min-width:0;flex:1}
+.mtitle h3{font-size:15px;font-weight:640;letter-spacing:-.012em;line-height:1.4;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.mname{overflow-wrap:anywhere}
+.mmeta{margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px;color:var(--text-2)}
+.mmeta .lic{font-size:10.5px;line-height:1.3;padding:1px 5px;border-radius:5px;border:1px solid var(--line);color:var(--text-3)}
+.mmeta .lic.open{color:var(--ok-fg);border-color:var(--ok-line)}
+.flow{display:inline-flex;align-items:center;gap:2px;color:var(--text-2)}
+.flow svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.82}
+.flow .arr{width:11px;height:11px;opacity:.42}
+.mmeta .ctx{font-variant-numeric:tabular-nums}
+.copy-btn{margin:-4px -6px 0 0;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--text-3);flex:none;transition:background .15s,color .15s}
+.copy-btn:hover{background:var(--surface-3);color:var(--text)}
+.copy-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+.mdesc{margin-top:10px;color:var(--text-2);font-size:13px;line-height:1.62;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:42px}
+.mcaps{margin-top:10px;display:flex;flex-wrap:wrap;gap:5px}
+.mcaps span{font-size:10.5px;line-height:1.4;padding:2.5px 7px;border-radius:7px;background:var(--surface-3);border:1px solid var(--line);color:var(--text-2)}
+
+.pbox{
+  margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;
+  background:color-mix(in srgb,var(--surface-3) 60%,transparent);
+  display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;
+}
+.pitem{display:flex;flex-direction:column;gap:1px;min-width:0}
+.pitem .k{font-size:10.5px;color:var(--text-3);letter-spacing:.02em}
+.pitem .v{font-family:var(--mono);font-size:13.5px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pitem .v small{font-family:var(--font);font-size:11px;font-weight:400;color:var(--text-3);letter-spacing:0}
+
+.mfoot{
+  margin-top:auto;margin-left:-15px;margin-right:-15px;padding:9px 15px;border-top:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px;color:var(--text-3);
+}
+.mfoot-l b{font-weight:600;color:var(--text-2)}
+.mfoot-r{display:inline-flex;align-items:center;gap:2px;color:var(--text-2);font-weight:500}
+.mfoot-r svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- rules ---------- */
+.rules{margin-top:22px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.rule{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.rule-no{font:600 10px/1 var(--mono);letter-spacing:.1em;color:var(--text-3)}
+.rule h4{font-size:13px;font-weight:640;letter-spacing:-.005em}
+.rule p{font-size:12px;line-height:1.65;color:var(--text-2)}
+.rule code,.schema code,.calc code{font-size:11.5px;padding:1px 5px;border-radius:5px;background:var(--surface-3);border:1px solid var(--line);color:var(--text)}
+.schema{margin-top:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:grid;grid-template-columns:1.1fr .9fr;gap:24px}
+.schema h4{font-size:12.5px;font-weight:640;margin-bottom:8px}
+.schema table{width:100%;border-collapse:collapse;font-size:12px}
+.schema th{font-weight:500;color:var(--text-3);text-align:left;padding:5px 8px 5px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+.schema td{padding:6px 8px 6px 0;border-bottom:1px solid var(--line);color:var(--text-2);vertical-align:top}
+.schema tr:last-child td{border-bottom:0}
+.schema td:first-child{white-space:nowrap}
+.schema ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;font-size:12px;line-height:1.6;color:var(--text-2)}
+.schema li{position:relative;padding-left:11px}
+.schema li::before{content:"";position:absolute;left:0;top:.62em;width:4px;height:4px;border-radius:99px;background:var(--text-3)}
+.schema li b{color:var(--text);font-weight:600}
+
+/* ---------- config panel ---------- */
+.panel{
+  position:sticky;top:72px;max-height:calc(100vh - 96px);display:flex;flex-direction:column;
+  background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-card);overflow:hidden;
+}
+.panel-head{padding:13px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.panel-title{display:flex;align-items:center;gap:7px}
+.panel-title svg{width:14px;height:14px;fill:none;stroke:var(--text-2);stroke-width:1.7;stroke-linecap:round}
+.panel-title h2{font-size:13px;font-weight:640;letter-spacing:-.005em}
+.live{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text-3)}
+.live i{width:6px;height:6px;border-radius:99px;background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.16);animation:live-pulse 2.2s ease-in-out infinite}
+@keyframes live-pulse{0%,100%{opacity:.55}50%{opacity:1}}
+.panel-body{overflow:auto;padding:2px 16px 16px}
+.pgroup{padding:14px 0;border-bottom:1px solid var(--line)}
+.pgroup:last-child{border-bottom:0;padding-bottom:4px}
+.pg-title{font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--text-3);text-transform:uppercase;margin-bottom:10px;display:flex;align-items:baseline;gap:6px}
+.pg-title small{font-size:10.5px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-3)}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.flabel{font-size:12px;color:var(--text-2);display:flex;align-items:baseline;gap:5px;white-space:nowrap}
+.flabel small{font-size:10.5px;color:var(--text-3)}
+.inp{
+  width:100%;height:32px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);
+  padding:0 9px;font-size:12.5px;color:var(--text);outline:none;font-family:var(--font);
+  transition:border-color .15s, box-shadow .15s;
+}
+.inp:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 16%,transparent)}
+.numwrap{position:relative;display:block}
+.numwrap .inp{padding-right:24px;font-variant-numeric:tabular-nums}
+.numwrap i{position:absolute;right:9px;top:50%;transform:translateY(-50%);font-style:normal;font-size:11px;color:var(--text-3);pointer-events:none}
+.field3{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:8px;margin-top:10px}
+.switchrow{margin-top:13px;display:flex;align-items:flex-start;gap:9px;cursor:pointer;user-select:none}
+.switchrow input{position:absolute;opacity:0;pointer-events:none}
+.switch-ui{position:relative;width:30px;height:18px;border-radius:99px;background:var(--line-strong);flex:none;margin-top:1px;transition:background .2s}
+.switch-ui::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:99px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.switchrow input:checked + .switch-ui{background:var(--brand)}
+.switchrow input:checked + .switch-ui::after{transform:translateX(12px)}
+.switchrow input:focus-visible + .switch-ui{outline:2px solid var(--brand);outline-offset:2px}
+.switch-text{display:flex;flex-direction:column;gap:1px}
+.switch-text b{font-size:12px;font-weight:500;color:var(--text)}
+.switch-text small{font-size:10.5px;color:var(--text-3);line-height:1.45}
+
+.mlist{display:flex;flex-wrap:wrap;gap:6px}
+.mchip{
+  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px;border-radius:8px;
+  border:1px solid var(--line);background:var(--surface-2);font-size:11px;color:var(--text-2);
+  max-width:100%;transition:border-color .15s,color .15s,background .15s;
+}
+.mchip:hover{border-color:var(--line-strong);color:var(--text)}
+.mchip.is-on{border-color:var(--brand);background:var(--brand-weak);color:var(--text);font-weight:500}
+.mchip .dot{width:6px;height:6px;border-radius:99px;background:var(--line-strong);flex:none}
+.mchip .dot--new{background:#6366f1}
+.mchip .dot--sunset{background:#d97706}
+.mchip .dot--urgent{background:#e11d48}
+html[data-theme="dark"] .mchip .dot--new{background:#a5b4fc}
+html[data-theme="dark"] .mchip .dot--sunset{background:#fbbf24}
+html[data-theme="dark"] .mchip .dot--urgent{background:#fb7185}
+
+.editor{margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);padding:11px 12px 12px}
+.ed-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;min-height:20px}
+.ed-head code{font-size:12px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-state{display:inline-flex;align-items:center;flex:none}
+.chip-muted{font-size:10.5px;color:var(--text-3);padding:2px 7px;border-radius:999px;border:1px dashed var(--line-strong)}
+.ed-field + .ed-field{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.ed-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ed-row label{font-size:11.5px;color:var(--text-2);display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+.ed-row label small{font-size:10.5px;color:var(--text-3)}
+.ed-row .inp{width:142px;height:30px;font-size:12px}
+.quick{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.qbtn{height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);font-size:11px;color:var(--text-2);transition:border-color .15s,color .15s,background .15s}
+.qbtn:hover{border-color:var(--line-strong);color:var(--text);background:var(--surface-3)}
+.calc{margin-top:11px;padding-top:10px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:5px;font-size:11.5px;line-height:1.55;color:var(--text-2)}
+.calc-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.calc-row .sep{color:var(--text-3)}
+.calc-row .res{margin-left:auto;font-size:10.5px;padding:1px 6px;border-radius:999px;background:var(--surface-3);color:var(--text-3);white-space:nowrap}
+.calc-row .res.hit-new{background:var(--new-fill-1);color:var(--new-fg)}
+.calc-row .res.hit-sun{background:var(--sun-fill-1);color:var(--sun-fg)}
+.calc-row .muted{color:var(--text-3)}
+.calc-concl{padding-top:3px;font-size:11.5px;color:var(--text-2)}
+.calc-concl b{font-weight:600}
+.calc-concl .hit-new{color:var(--new-fg)}
+.calc-concl .hit-sun{color:var(--sun-fg)}
+
+.json{
+  margin:0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);
+  font-size:11px;line-height:1.62;color:var(--text-2);overflow:auto;white-space:pre;
+}
+
+/* ---------- toast ---------- */
+.toast{
+  position:fixed;left:50%;bottom:28px;transform:translate(-50%,10px);z-index:80;pointer-events:none;
+  padding:8px 14px;border-radius:10px;background:var(--text);color:var(--bg);font-size:12px;
+  opacity:0;transition:opacity .2s,transform .2s;box-shadow:0 12px 30px -12px rgba(0,0,0,.5);
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- reduced motion / preview off ---------- */
+@media (prefers-reduced-motion:reduce){
+  .badge--new::after{display:none}
+  .badge--new .spark,.badge__dot::after,.badge--urgent::before,.mcard::before,.mcard.is-urgent{animation:none}
+  .badge--urgent::before{display:none}
+  .live i{animation:none}
+  .mcard,.tbtn,.inp{transition:none}
+}
+body.motion-off .badge--new::after{display:none}
+body.motion-off .badge--new .spark,
+body.motion-off .badge__dot::after,
+body.motion-off .badge--urgent::before,
+body.motion-off .mcard::before,
+body.motion-off .mcard.is-urgent,
+body.motion-off .live i{animation:none}
+body.motion-off .badge--urgent::before{display:none}
+body.motion-off .badge__dot::after{opacity:0}
+
+/* ---------- responsive ---------- */
+@media (max-width:1180px){
+  .workspace{grid-template-columns:1fr}
+  .panel{position:static;max-height:none}
+  .panel-body{overflow:visible}
+}
+@media (max-width:860px){
+  .intro{flex-direction:column;align-items:flex-start;gap:20px}
+  .rules{grid-template-columns:1fr}
+  .schema{grid-template-columns:1fr;gap:16px}
+}
+@media (max-width:700px){
+  .topbar-in{padding:0 16px}
+  .intro{padding:26px 16px 18px}
+  .workspace{padding:0 16px 64px}
+  .grid{grid-template-columns:1fr}
+  .field3{grid-template-columns:1fr 1fr}
+  .brand .sep,.brand .crumb{display:none}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="mark">M</span>
+      <span>模型广场</span>
+      <span class="sep">/</span>
+      <span class="crumb">卡片生命周期标识</span>
+      <span class="proto">原型</span>
+    </div>
+    <div class="top-actions">
+      <button class="tbtn" id="themeBtn" type="button" aria-pressed="false">深色模式</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="intro">
+    <div class="intro-copy">
+      <p class="eyebrow">MODEL LIFECYCLE · METADATA DRIVEN</p>
+      <h1>模型卡片的<em class="hl-new">上新</em>与<em class="hl-sun">即将下架</em>标识</h1>
+      <p class="lead">标识完全由 <code>models</code> 元数据驱动，不靠手工开关：<code>release_date</code> 在展示期内亮「上新」，<code>sunset_date</code> 进入预告期亮「即将下架」，最后 7 天升级紧急态。点任意卡片，在右侧改它的元数据即可即时预览。</p>
+    </div>
+    <div class="legend" id="legend" aria-label="标识状态图例"></div>
+  </section>
+
+  <div class="workspace">
+    <section class="content">
+      <div class="grid-head">
+        <h2>模型广场<span class="sub">卡片视图 · 元数据实时渲染</span></h2>
+        <div class="stats" id="stats"></div>
+      </div>
+      <div class="grid" id="grid" aria-live="polite"></div>
+
+      <section class="rules" aria-label="命中规则与元数据约定">
+        <div class="rule">
+          <span class="rule-no">RULE 01</span>
+          <h4>即将下架</h4>
+          <p><code>sunset_date</code> 落在未来 0–30 天内 → 琥珀色倒计时标；剩余 ≤ 7 天切为玫红紧急态（脉冲点 + 外扩光环 + 卡片呼吸描边）。</p>
+        </div>
+        <div class="rule">
+          <span class="rule-no">RULE 02</span>
+          <h4>上新</h4>
+          <p><code>release_date</code> 距今 0–45 天内 → 渐变「上新」标（四芒星闪烁 + 流光扫过 + 卡片彩色描边）。</p>
+        </div>
+        <div class="rule">
+          <span class="rule-no">RULE 03</span>
+          <h4>优先级与边界</h4>
+          <p>同时命中时<strong>下架优先</strong>；字段为空、格式非法或 <code>sunset_date</code> 已过期 → 不显示标识，不用过期数据误报。</p>
+        </div>
+
+        <div class="schema">
+          <div class="schema-col">
+            <h4>元数据字段（<code>models</code> 表）</h4>
+            <table>
+              <thead>
+                <tr><th>字段</th><th>格式</th><th>示例</th><th>作用</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>release_date</code></td><td>YYYY-MM-DD</td><td>2026-12-19</td><td>0–45 天内显示「上新」</td></tr>
+                <tr><td><code>sunset_date</code></td><td>YYYY-MM-DD</td><td>2027-01-10</td><td>0–30 天内显示「即将下架」，≤7 天紧急</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="schema-col">
+            <h4>可配置项</h4>
+            <ul>
+              <li><b>每模型</b>：<code>release_date</code> / <code>sunset_date</code> 在模型元数据里维护，改完即生效（原型右侧可实时改）。</li>
+              <li><b>全局阈值</b>：上新 45 天 / 预告 30 天 / 紧急 7 天，建议放站点配置（option），不写死在组件里。</li>
+              <li><b>动效</b>：只用 transform / opacity / box-shadow；命中 <code>prefers-reduced-motion</code> 自动降级为静态徽章与描边。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <aside class="panel" aria-label="原型配置">
+      <div class="panel-head">
+        <div class="panel-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h6M14 18h6"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="12" cy="18" r="2"/></svg>
+          <h2>原型配置</h2>
+        </div>
+        <span class="live"><i></i>实时预览</span>
+      </div>
+      <div class="panel-body">
+        <section class="pgroup">
+          <h3 class="pg-title">全局规则 <small>阈值可调</small></h3>
+          <label class="field">
+            <span class="flabel">模拟今天 <small>用于计算天数差</small></span>
+            <input class="inp" type="date" id="todayInput">
+          </label>
+          <div class="field3">
+            <label class="field">
+              <span class="flabel">上新展示期</span>
+              <span class="numwrap"><input class="inp" type="number" id="newDays" min="0" max="366" inputmode="numeric"><i>天</i></span>
+            </label>
+            <label class="field">
+              <span class="flabel">下架预告</span>
+              <span class="numwrap"><input class="inp" type="number" id="warnDays" min="0" max="366" inputmode="numeric"><i>天</i></span>
+            </label>
+            <label class="field">
+              <span class="flabel">紧急阈值</span>
+              <span class="numwrap"><input class="inp" type="number" id="urgentDays" min="0" max="366" inputmode="numeric"><i>天</i></span>
+            </label>
+          </div>
+          <label class="switchrow">
+            <input type="checkbox" id="motionToggle" checked>
+            <span class="switch-ui" aria-hidden="true"></span>
+            <span class="switch-text">
+              <b>播放循环与流光动效</b>
+              <small>关闭即预览 prefers-reduced-motion 下的静态版本</small>
+            </span>
+          </label>
+        </section>
+
+        <section class="pgroup">
+          <h3 class="pg-title">模型元数据 <small>选模型 → 改日期</small></h3>
+          <div class="mlist" id="modelList"></div>
+
+          <div class="editor" id="editor">
+            <div class="ed-head">
+              <code id="edName"></code>
+              <span class="ed-state" id="edState"></span>
+            </div>
+            <div class="ed-field">
+              <div class="ed-row">
+                <label for="releaseInput">release_date <small>发布日</small></label>
+                <input class="inp" type="date" id="releaseInput">
+              </div>
+              <div class="quick" id="releaseQuick">
+                <button class="qbtn" type="button" data-op="rel" data-val="0">今天</button>
+                <button class="qbtn" type="button" data-op="rel" data-val="-20">20 天前</button>
+                <button class="qbtn" type="button" data-op="rel" data-val="-60">60 天前</button>
+                <button class="qbtn" type="button" data-op="rel" data-val="clear">清空</button>
+              </div>
+            </div>
+            <div class="ed-field">
+              <div class="ed-row">
+                <label for="sunsetInput">sunset_date <small>最后可调用日</small></label>
+                <input class="inp" type="date" id="sunsetInput">
+              </div>
+              <div class="quick" id="sunsetQuick">
+                <button class="qbtn" type="button" data-op="sun" data-val="5">+5 天</button>
+                <button class="qbtn" type="button" data-op="sun" data-val="18">+18 天</button>
+                <button class="qbtn" type="button" data-op="sun" data-val="45">+45 天</button>
+                <button class="qbtn" type="button" data-op="sun" data-val="-2">已过期</button>
+                <button class="qbtn" type="button" data-op="sun" data-val="clear">清空</button>
+              </div>
+            </div>
+            <div class="calc" id="calc"></div>
+          </div>
+        </section>
+
+        <section class="pgroup">
+          <h3 class="pg-title">命中结果</h3>
+          <pre class="json" id="jsonOut"></pre>
+        </section>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict'
+
+  var DAY = 86400000
+  var pad = function (n) { return String(n).padStart(2, '0') }
+  var fmtDate = function (d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) }
+  var parseYmd = function (s) {
+    if (!s || typeof s !== 'string') return null
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim())
+    if (!m) return null
+    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    if (isNaN(d.getTime())) return null
+    if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) return null
+    return d
+  }
+  var addDays = function (s, n) {
+    var d = parseYmd(s)
+    if (!d) return ''
+    d.setDate(d.getDate() + n)
+    return fmtDate(d)
+  }
+  var diffDays = function (a, b) { return Math.round((a.getTime() - b.getTime()) / DAY) }
+  var esc = function (s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
+    })
+  }
+
+  var VENDOR = {
+    OpenAI: ['#10a37f', '#0a6b55'],
+    Anthropic: ['#d97757', '#a8502f'],
+    Google: ['#4f8df7', '#7c5cf0'],
+    DeepSeek: ['#4d6bfe', '#2b3fc4'],
+    Moonshot: ['#3f4254', '#1c1f2e'],
+    '智谱': ['#2563eb', '#1d4ed8'],
+    MiniMax: ['#6d5efc', '#4f46e5'],
+    '字节跳动': ['#2b7fff', '#0891b2'],
+    '阿里巴巴': ['#8b5cf6', '#6d28d9']
+  }
+
+  var FLOW_ICONS = {
+    text: '<path d="M4 6h16M12 6v13M9 19h6"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/>',
+    video: '<rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3z"/>',
+    audio: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4"/>',
+    file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>'
+  }
+  var flowHtml = function (mods) {
+    return mods.map(function (m) {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true">' + (FLOW_ICONS[m] || '') + '</svg>'
+    }).join('')
+  }
+  var arrowSvg = '<svg class="arr" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'
+  var copySvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>'
+  var chevSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
+  var sparkSvg = '<svg class="spark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .7 9.9 6.1 15.3 8 9.9 9.9 8 15.3 6.1 9.9 .7 8 6.1 6.1z"/></svg>'
+
+  var formatCtx = function (n) {
+    if (!n) return ''
+    if (n >= 1000000) return (n / 1000000) + 'M'
+    return Math.round(n / 1000) + 'K'
+  }
+
+  function buildSamples(today) {
+    var rel = function (n) { return addDays(today, n) }
+    return [
+      {
+        name: 'gpt-6.2-sol', vendor: 'OpenAI', license: 'closed',
+        input: ['text', 'image'], output: ['text'], context: 1000000,
+        caps: ['工具调用', '推理', '视觉', '结构化输出'],
+        desc: 'OpenAI 新一代推理模型，长链路任务与代码生成表现最强，适合 Agent 主控。',
+        priceIn: 5, priceOut: 25, release_date: rel(-4), sunset_date: ''
+      },
+      {
+        name: 'claude-opus-5-5', vendor: 'Anthropic', license: 'closed',
+        input: ['text', 'image'], output: ['text'], context: 200000,
+        caps: ['推理', '视觉', '缓存'],
+        desc: 'Anthropic 旗舰 Opus，复杂重构与长程推理稳定，适合大型工程与高难任务。',
+        priceIn: 3, priceOut: 15, release_date: rel(-18), sunset_date: ''
+      },
+      {
+        name: 'kimi-k3', vendor: 'Moonshot', license: 'closed',
+        input: ['text'], output: ['text'], context: 256000,
+        caps: ['工具调用', '推理'],
+        desc: 'Moonshot 新一代长上下文模型，代码理解与多轮工具调用均衡。',
+        priceIn: 0.6, priceOut: 2.5, release_date: rel(-38), sunset_date: ''
+      },
+      {
+        name: 'gpt-5.6-sol', vendor: 'OpenAI', license: 'closed',
+        input: ['text', 'image'], output: ['text'], context: 400000,
+        caps: ['推理', '视觉'],
+        desc: '均衡档推理模型，吞吐与价格平衡，适合作为日常编码主力。',
+        priceIn: 2.5, priceOut: 10, release_date: rel(-44), sunset_date: ''
+      },
+      {
+        name: 'deepseek-v4-pro', vendor: 'DeepSeek', license: 'open',
+        input: ['text'], output: ['text'], context: 256000,
+        caps: ['推理', '工具调用'],
+        desc: 'DeepSeek 旗舰推理档，中文与代码表现突出，开源权重可自托管。',
+        priceIn: 0.55, priceOut: 2.19, release_date: rel(-210), sunset_date: rel(18)
+      },
+      {
+        name: 'glm-5-4', vendor: '智谱', license: 'closed',
+        input: ['text'], output: ['text'], context: 256000,
+        caps: ['推理', '工具调用'],
+        desc: '智谱 GLM 5.4，长上下文推理与函数调用增强，适合编码 Agent。',
+        priceIn: 0.8, priceOut: 2.4, release_date: rel(-160), sunset_date: rel(5)
+      },
+      {
+        name: 'gemini-4-neon', vendor: 'Google', license: 'closed',
+        input: ['text', 'image'], output: ['text'], context: 1000000,
+        caps: ['推理', '视觉', '缓存'],
+        desc: 'Gemini 4 系列，百万上下文与原生多模态输入。',
+        priceIn: 1.25, priceOut: 10, release_date: rel(-3), sunset_date: rel(2)
+      },
+      {
+        name: 'minimax-m4', vendor: 'MiniMax', license: 'closed',
+        input: ['text'], output: ['text'], context: 204800,
+        caps: ['推理', '工具调用'],
+        desc: 'MiniMax M4，长上下文与 Agent 工具编排能力提升。',
+        priceIn: 0.4, priceOut: 1.6, release_date: rel(-95), sunset_date: ''
+      },
+      {
+        name: 'qwen4-max', vendor: '阿里巴巴', license: 'closed',
+        input: ['text', 'image'], output: ['text'], context: 524288,
+        caps: ['推理', '视觉', '工具调用'],
+        desc: '通义千问 4 Max，中文理解与代码能力突出，支持图文输入。',
+        priceIn: 1.2, priceOut: 6, release_date: rel(-140), sunset_date: ''
+      },
+      {
+        name: 'claude-sonnet-5', vendor: 'Anthropic', license: 'closed',
+        input: ['text', 'image'], output: ['text'], context: 200000,
+        caps: ['推理', '视觉'],
+        desc: 'Anthropic 均衡档，适合日常编码与文档处理。',
+        priceIn: 3, priceOut: 15, release_date: rel(-70), sunset_date: rel(-3)
+      }
+    ]
+  }
+
+  var initialToday = fmtDate(new Date())
+  var state = {
+    today: initialToday,
+    newDays: 45,
+    warnDays: 30,
+    urgentDays: 7,
+    selected: 'claude-opus-5-5',
+    models: buildSamples(initialToday)
+  }
+
+  var els = {
+    grid: document.getElementById('grid'),
+    legend: document.getElementById('legend'),
+    stats: document.getElementById('stats'),
+    modelList: document.getElementById('modelList'),
+    todayInput: document.getElementById('todayInput'),
+    newDays: document.getElementById('newDays'),
+    warnDays: document.getElementById('warnDays'),
+    urgentDays: document.getElementById('urgentDays'),
+    motionToggle: document.getElementById('motionToggle'),
+    themeBtn: document.getElementById('themeBtn'),
+    edName: document.getElementById('edName'),
+    edState: document.getElementById('edState'),
+    releaseInput: document.getElementById('releaseInput'),
+    sunsetInput: document.getElementById('sunsetInput'),
+    releaseQuick: document.getElementById('releaseQuick'),
+    sunsetQuick: document.getElementById('sunsetQuick'),
+    calc: document.getElementById('calc'),
+    jsonOut: document.getElementById('jsonOut'),
+    toast: document.getElementById('toast')
+  }
+
+  /* ---------- lifecycle evaluation ---------- */
+
+  function lifecycle(model) {
+    var today = parseYmd(state.today)
+    if (!today) return null
+    if (model.sunset_date) {
+      var sd = parseYmd(model.sunset_date)
+      if (sd) {
+        var left = diffDays(sd, today)
+        if (left < 0) return null // stale sunset: retired or data not cleaned; never show new either
+        if (left <= state.warnDays) {
+          return {
+            kind: left <= state.urgentDays ? 'urgent' : 'sunset',
+            days: left,
+            date: model.sunset_date
+          }
+        }
+      }
+    }
+    if (model.release_date) {
+      var rd = parseYmd(model.release_date)
+      if (rd) {
+        var age = diffDays(today, rd)
+        if (age >= 0 && age <= state.newDays) {
+          return { kind: 'new', days: age, date: model.release_date }
+        }
+      }
+    }
+    return null
+  }
+
+  function badgeHtml(st) {
+    if (!st) return ''
+    if (st.kind === 'new') {
+      var ageTxt = st.days === 0 ? '今天发布' : st.days + ' 天前发布'
+      return '<span class="badge badge--new" title="上新：发布于 ' + st.date + '（' + ageTxt + '）">' +
+        sparkSvg + '上新</span>'
+    }
+    var urgent = st.kind === 'urgent'
+    var text
+    if (st.days === 0) text = '即将下架 · 今天'
+    else if (st.days === 1) text = '即将下架 · 明天'
+    else if (urgent) text = '即将下架 · 仅剩 ' + st.days + ' 天'
+    else text = '即将下架 · ' + st.days + ' 天'
+    return '<span class="badge ' + (urgent ? 'badge--urgent' : 'badge--sunset') + '" title="即将下架：最后可调用日期 ' +
+      st.date + '（剩余 ' + st.days + ' 天）"><i class="badge__dot" aria-hidden="true"></i>' + text + '</span>'
+  }
+
+  function selectedModel() {
+    for (var i = 0; i < state.models.length; i++) {
+      if (state.models[i].name === state.selected) return state.models[i]
+    }
+    state.selected = state.models[0].name
+    return state.models[0]
+  }
+
+  /* ---------- renderers ---------- */
+
+  function cardHtml(m) {
+    var st = lifecycle(m)
+    var cls = st ? (st.kind === 'new' ? ' is-new' : st.kind === 'sunset' ? ' is-sunset' : ' is-urgent') : ''
+    if (m.name === state.selected) cls += ' is-selected'
+    var grad = VENDOR[m.vendor] || ['#64748b', '#334155']
+    var lic = m.license === 'open'
+      ? '<span class="lic open">开源权重</span>'
+      : '<span class="lic">闭源权重</span>'
+    return '<article class="mcard' + cls + '" data-name="' + esc(m.name) + '" tabindex="0" aria-label="' +
+      esc(m.name) + '，点击在右侧编辑元数据">' +
+      '<div class="mhead">' +
+        '<div class="micon" style="background:linear-gradient(135deg,' + grad[0] + ',' + grad[1] + ')" aria-hidden="true">' +
+          esc(m.vendor.charAt(0).toUpperCase()) +
+        '</div>' +
+        '<div class="mtitle">' +
+          '<h3><span class="mname">' + esc(m.name) + '</span>' + badgeHtml(st) + '</h3>' +
+          '<div class="mmeta">' +
+            '<span>' + esc(m.vendor) + '</span>' + lic +
+            '<span class="flow" title="输入 → 输出">' + flowHtml(m.input) + arrowSvg + flowHtml(m.output) + '</span>' +
+            (m.context ? '<span class="ctx">' + formatCtx(m.context) + ' 上下文</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<button class="copy-btn" type="button" data-copy="' + esc(m.name) + '" title="复制模型名" aria-label="复制模型名">' + copySvg + '</button>' +
+      '</div>' +
+      '<p class="mdesc">' + esc(m.desc) + '</p>' +
+      '<div class="mcaps">' + m.caps.map(function (c) { return '<span>' + esc(c) + '</span>' }).join('') + '</div>' +
+      '<div class="pbox">' +
+        '<div class="pitem"><span class="k">输入</span><span class="v">$' + m.priceIn.toFixed(2) + '<small> / 1M tokens</small></span></div>' +
+        '<div class="pitem"><span class="k">输出</span><span class="v">$' + m.priceOut.toFixed(2) + '<small> / 1M tokens</small></span></div>' +
+      '</div>' +
+      '<div class="mfoot">' +
+        '<span class="mfoot-l">分组 default <b>+1</b></span>' +
+        '<span class="mfoot-r">详情 ' + chevSvg + '</span>' +
+      '</div>' +
+    '</article>'
+  }
+
+  function renderGrid() {
+    els.grid.innerHTML = state.models.map(cardHtml).join('')
+  }
+
+  function renderLegend() {
+    var today = state.today
+    var items = [
+      { st: { kind: 'new', days: 6, date: addDays(today, -6) }, label: '发布 ≤ ' + state.newDays + ' 天' },
+      { st: { kind: 'sunset', days: 18, date: addDays(today, 18) }, label: '进入预告期 · ≤ ' + state.warnDays + ' 天' },
+      { st: { kind: 'urgent', days: 5, date: addDays(today, 5) }, label: '最后 ' + state.urgentDays + ' 天 · 紧急' }
+    ]
+    els.legend.innerHTML = items.map(function (it) {
+      return '<div class="legend-row">' + badgeHtml(it.st) + '<span>' + it.label + '</span></div>'
+    }).join('')
+  }
+
+  function renderStats() {
+    var counts = { new: 0, sunset: 0, urgent: 0, none: 0 }
+    state.models.forEach(function (m) {
+      var st = lifecycle(m)
+      if (!st) counts.none++
+      else counts[st.kind]++
+    })
+    var parts = []
+    parts.push('<span>共 <b>' + state.models.length + '</b> 个模型</span>')
+    parts.push('<span><i class="s-new"></i>上新 ' + counts.new + '</span>')
+    parts.push('<span><i class="s-sun"></i>即将下架 ' + counts.sunset +
+      (counts.urgent ? '（紧急 ' + counts.urgent + '）' : '') + '</span>')
+    els.stats.innerHTML = parts.join('')
+  }
+
+  function renderModelList() {
+    els.modelList.innerHTML = state.models.map(function (m) {
+      var st = lifecycle(m)
+      var dot = st ? ' dot--' + st.kind : ''
+      var on = m.name === state.selected
+      return '<button class="mchip' + (on ? ' is-on' : '') + '" type="button" data-name="' + esc(m.name) +
+        '" aria-pressed="' + on + '"><span class="dot' + dot + '"></span>' + esc(m.name) + '</button>'
+    }).join('')
+  }
+
+  function calcHtml(m) {
+    var today = parseYmd(state.today)
+    var rows = []
+    var relHit = false
+    var sunHit = false
+    var expired = false
+
+    if (m.release_date) {
+      var rd = parseYmd(m.release_date)
+      if (rd) {
+        var age = diffDays(today, rd)
+        if (age >= 0) {
+          relHit = age <= state.newDays
+          rows.push('<div class="calc-row"><code>release_date</code> ' + esc(m.release_date) +
+            ' <span class="sep">→</span> ' + age + ' 天前 <span class="res' + (relHit ? ' hit-new' : '') + '">' +
+            (relHit ? '命中「上新」' : '未命中（> ' + state.newDays + ' 天）') + '</span></div>')
+        } else {
+          rows.push('<div class="calc-row"><code>release_date</code> ' + esc(m.release_date) +
+            ' <span class="sep">→</span> 未来日期 <span class="res">不命中</span></div>')
+        }
+      } else {
+        rows.push('<div class="calc-row"><code>release_date</code> <span class="muted">格式非法 · 忽略</span></div>')
+      }
+    } else {
+      rows.push('<div class="calc-row"><code>release_date</code> <span class="muted">未设置</span></div>')
+    }
+
+    if (m.sunset_date) {
+      var sd = parseYmd(m.sunset_date)
+      if (sd) {
+        var left = diffDays(sd, today)
+        if (left < 0) {
+          expired = true
+          rows.push('<div class="calc-row"><code>sunset_date</code> ' + esc(m.sunset_date) +
+            ' <span class="sep">→</span> 已过期 ' + (-left) + ' 天 <span class="res">不展示（过期数据不误报）</span></div>')
+        } else {
+          sunHit = left <= state.warnDays
+          var urgent = left <= state.urgentDays
+          rows.push('<div class="calc-row"><code>sunset_date</code> ' + esc(m.sunset_date) +
+            ' <span class="sep">→</span> 剩余 ' + left + ' 天 <span class="res' + (sunHit ? ' hit-sun' : '') + '">' +
+            (sunHit ? (urgent ? '命中「即将下架 · 紧急」' : '命中「即将下架」') : '未命中（> ' + state.warnDays + ' 天预告）') +
+            '</span></div>')
+        }
+      } else {
+        rows.push('<div class="calc-row"><code>sunset_date</code> <span class="muted">格式非法 · 忽略</span></div>')
+      }
+    } else {
+      rows.push('<div class="calc-row"><code>sunset_date</code> <span class="muted">未设置</span></div>')
+    }
+
+    var concl
+    if (expired) concl = '结论：已过下架日 → 不显示任何标识（应尽快下架该模型）'
+    else if (sunHit) concl = '结论：' + (relHit ? '同时命中 → <b class="hit-sun">下架优先</b>' : '<b class="hit-sun">即将下架</b>')
+    else if (relHit) concl = '结论：<b class="hit-new">上新</b>'
+    else concl = '结论：无标识'
+    return rows.join('') + '<div class="calc-concl">' + concl + '</div>'
+  }
+
+  function renderEditor() {
+    var m = selectedModel()
+    var st = lifecycle(m)
+    els.edName.textContent = m.name
+    els.edState.innerHTML = st ? badgeHtml(st) : '<span class="chip-muted">在售 · 无标识</span>'
+    if (els.releaseInput.value !== (m.release_date || '')) els.releaseInput.value = m.release_date || ''
+    if (els.sunsetInput.value !== (m.sunset_date || '')) els.sunsetInput.value = m.sunset_date || ''
+    els.calc.innerHTML = calcHtml(m)
+    els.jsonOut.textContent = JSON.stringify({
+      model_name: m.name,
+      release_date: m.release_date || null,
+      sunset_date: m.sunset_date || null,
+      badge: st ? { kind: st.kind, days: st.days } : null
+    }, null, 2)
+  }
+
+  function renderAll() {
+    renderGrid()
+    renderLegend()
+    renderStats()
+    renderModelList()
+    renderEditor()
+  }
+
+  /* ---------- interactions ---------- */
+
+  var toastTimer = null
+  function toast(msg) {
+    els.toast.textContent = msg
+    els.toast.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(function () { els.toast.classList.remove('show') }, 1600)
+  }
+
+  function selectModel(name, scroll) {
+    if (!name) return
+    state.selected = name
+    renderGrid()
+    renderModelList()
+    renderEditor()
+    if (scroll) {
+      var cards = els.grid.querySelectorAll('.mcard')
+      for (var i = 0; i < cards.length; i++) {
+        if (cards[i].getAttribute('data-name') === name) {
+          cards[i].scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+          break
+        }
+      }
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var copyBtn = e.target.closest('[data-copy]')
+    if (copyBtn) {
+      e.stopPropagation()
+      var val = copyBtn.getAttribute('data-copy')
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).then(function () { toast('已复制 ' + val) }, function () { toast('复制失败') })
+      } else {
+        toast('已复制 ' + val)
+      }
+      return
+    }
+    var chip = e.target.closest('.mchip')
+    if (chip) { selectModel(chip.getAttribute('data-name'), true); return }
+    var card = e.target.closest('.mcard')
+    if (card) { selectModel(card.getAttribute('data-name'), false); return }
+  })
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    var card = e.target.closest && e.target.closest('.mcard')
+    if (!card) return
+    if (e.target.closest('[data-copy]')) return
+    e.preventDefault()
+    selectModel(card.getAttribute('data-name'), false)
+  })
+
+  function bindQuick(container, op) {
+    container.addEventListener('click', function (e) {
+      var btn = e.target.closest('.qbtn')
+      if (!btn) return
+      var m = selectedModel()
+      var val = btn.getAttribute('data-val')
+      var next = val === 'clear' ? '' : addDays(state.today, Number(val))
+      if (op === 'rel') m.release_date = next
+      else m.sunset_date = next
+      renderAll()
+    })
+  }
+  bindQuick(els.releaseQuick, 'rel')
+  bindQuick(els.sunsetQuick, 'sun')
+
+  els.releaseInput.addEventListener('change', function () {
+    selectedModel().release_date = els.releaseInput.value || ''
+    renderAll()
+  })
+  els.sunsetInput.addEventListener('change', function () {
+    selectedModel().sunset_date = els.sunsetInput.value || ''
+    renderAll()
+  })
+
+  els.todayInput.addEventListener('change', function () {
+    if (parseYmd(els.todayInput.value)) {
+      state.today = els.todayInput.value
+      renderAll()
+    }
+  })
+
+  function bindNumber(el, key) {
+    el.addEventListener('input', function () {
+      var n = parseInt(el.value, 10)
+      if (!isFinite(n)) return
+      n = Math.max(0, Math.min(366, n))
+      state[key] = n
+      renderGrid()
+      renderLegend()
+      renderStats()
+      renderModelList()
+      renderEditor()
+    })
+    el.addEventListener('blur', function () { el.value = state[key] })
+  }
+  bindNumber(els.newDays, 'newDays')
+  bindNumber(els.warnDays, 'warnDays')
+  bindNumber(els.urgentDays, 'urgentDays')
+
+  els.motionToggle.addEventListener('change', function () {
+    document.body.classList.toggle('motion-off', !els.motionToggle.checked)
+  })
+
+  els.themeBtn.addEventListener('click', function () {
+    var dark = document.documentElement.getAttribute('data-theme') !== 'dark'
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+    els.themeBtn.textContent = dark ? '浅色模式' : '深色模式'
+    els.themeBtn.setAttribute('aria-pressed', String(dark))
+  })
+
+  /* ---------- init ---------- */
+
+  els.todayInput.value = state.today
+  els.newDays.value = state.newDays
+  els.warnDays.value = state.warnDays
+  els.urgentDays.value = state.urgentDays
+  renderAll()
+})()
+</script>
+</body>
+</html>

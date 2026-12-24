@@ -46,6 +46,7 @@ var apiduoModules = []apiduoModule{
 	// 账单：这个文件本身是 apiduo 自有文件，不需要额外的合并标记。
 	{"billing-statement", registerApiduoBillingStatement},
 	{"model-catalog", registerApiduoModelCatalog},
+	{"model-lifecycle", registerApiduoModelLifecycle},
 	{"model-contract", registerApiduoModelContract},
 	{"model-authoring", registerApiduoModelAuthoring},
 	{"coding-plan", registerApiduoCodingPlan},
@@ -265,6 +266,19 @@ func registerApiduoModelCatalog(g *gin.RouterGroup) {
 		group.POST("/backfill", controller.BackfillModelMeta)
 		group.POST("/upsert", controller.UpsertModelMeta)
 	}
+}
+
+func registerApiduoModelLifecycle(g *gin.RouterGroup) {
+	group := g.Group("/apiduo/admin/model-lifecycle", middleware.DisableCache(), middleware.AdminAuth())
+	group.GET("/models", controller.ListModelLifecycle)
+	group.POST("/actions", controller.ModelLifecycleAction)
+	group.POST("/scan", controller.RunModelLifecycleScan)
+	group.GET("/promotions", controller.ListPromotions)
+	group.POST("/promotions", controller.CreatePromotion)
+	group.PUT("/promotions/:id", controller.UpdatePromotion)
+	group.DELETE("/promotions/:id", controller.DeletePromotion)
+	group.GET("/settings", controller.GetLifecycleSettings)
+	group.PUT("/settings", controller.UpdateLifecycleSettings)
 }
 
 func registerApiduoModelContract(g *gin.RouterGroup) {

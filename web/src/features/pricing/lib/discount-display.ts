@@ -37,7 +37,7 @@ export type DiscountedPrice = {
  * 那两个函数走 getDisplayGroupRatio，已经含折扣。两边共用同一套格式参数，
  * 保证展示出的两个数字只差倍率。
  *
- * 返回 null 表示不展示折扣：未选中具体分组、该组没配折扣、或折扣并不低于组价。
+ * 返回 null 表示不展示折扣：没有价差、缺价或并列最低价的原价不唯一。
  */
 export function buildDiscountedPrices(
   model: PricingModel,

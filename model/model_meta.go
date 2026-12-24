@@ -5,6 +5,7 @@ import (
 	"errors"
 	// APIDUO:catalog-fields:BEGIN
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
 	"time"
 	// APIDUO:catalog-fields:END
 	"sort"
@@ -55,7 +56,12 @@ type Model struct {
 	// SunsetDate is the last day the model can be called (YYYY-MM-DD). Empty
 	// means on sale; the plaza shows a retirement countdown inside the last
 	// 30 days so buyers can move off before the model goes away.
-	SunsetDate string `json:"sunset_date,omitempty" gorm:"type:varchar(10)"`
+	SunsetDate       string  `json:"sunset_date,omitempty" gorm:"type:varchar(10)"`
+	LastUsedAt       int64   `json:"last_used_at,omitempty" gorm:"bigint;default:0"`
+	AutoRetirePinned bool    `json:"auto_retire_pinned,omitempty" gorm:"default:false"`
+	NewPromoKind     string  `json:"new_promo_kind,omitempty" gorm:"type:varchar(16)"`
+	NewPromoFactor   float64 `json:"new_promo_factor,omitempty" gorm:"default:0"`
+	NewPromoDays     int     `json:"new_promo_days,omitempty" gorm:"default:0"`
 	// Positive values take priority over listing time, lowest first.
 	SortOrder int `json:"sort_order,omitempty" gorm:"type:int;default:0"`
 	// Kind separates what the plaza sells: a model answers /v1/chat/completions,
@@ -325,6 +331,18 @@ func validateCatalogFields(mi *Model) error {
 			return fmt.Errorf("license contains unknown value %q", mi.License)
 		}
 	}
+	// 免费促销待预算账本落地后再开放。
+	switch mi.NewPromoKind {
+	case "", "none", "discount":
+	default:
+		return fmt.Errorf("new_promo_kind contains unknown value %q", mi.NewPromoKind)
+	}
+	if mi.NewPromoFactor != 0 && !(mi.NewPromoFactor >= lifecycle.MinPromoFactor && mi.NewPromoFactor <= 1) {
+		return errors.New("new_promo_factor must be 0 or between 0.01 and 1")
+	}
+	if mi.NewPromoDays < 0 || mi.NewPromoDays > 366 {
+		return errors.New("new_promo_days must be between 0 and 366")
+	}
 	if mi.ReleaseDate != "" {
 		parsed, err := time.Parse("2006-01-02", mi.ReleaseDate)
 		if err != nil || parsed.Format("2006-01-02") != mi.ReleaseDate {
@@ -391,6 +409,7 @@ func validateModelEnumCSV(field, value string, allowed map[string]struct{}) erro
 
 func (mi *Model) Insert() error {
 	// APIDUO:catalog-fields:BEGIN
+	mi.LastUsedAt = 0
 	mi.AliasOf = strings.TrimSpace(mi.AliasOf)
 	if err := validateCatalogFields(mi); err != nil {
 		return err
@@ -476,6 +495,12 @@ func (mi *Model) UpdateWithOptions(opts ModelUpdateOptions) error {
 		if opts.PreserveSunsetDate {
 			mi.SunsetDate = previous.SunsetDate
 		}
+		/* APIDUO:model-lifecycle:BEGIN */
+		mi.LastUsedAt = previous.LastUsedAt
+		// Older PUT clients omit these fields. Only PATCH can explicitly clear them.
+		mi.AutoRetirePinned = previous.AutoRetirePinned
+		mi.NewPromoKind, mi.NewPromoFactor, mi.NewPromoDays = previous.NewPromoKind, previous.NewPromoFactor, previous.NewPromoDays
+		/* APIDUO:model-lifecycle:END */
 		return updateModelTx(tx, mi, previous.ModelName)
 	})
 }
@@ -511,6 +536,9 @@ func updateModelTx(tx *gorm.DB, mi *Model, previousName string) error {
 	mi.UpdatedTime = common.GetTimestamp()
 	updateErr := tx.Model(&Model{}).Where("id = ?", mi.Id).
 		Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time", "sort_order",
+			/* APIDUO:model-lifecycle:BEGIN */
+			"auto_retire_pinned", "new_promo_kind", "new_promo_factor", "new_promo_days",
+			/* APIDUO:model-lifecycle:END */
 			"context_length", "max_output_tokens", "input_modalities", "output_modalities", "capabilities", "release_date", "sunset_date", "alias_of", "kind", "license").Updates(mi).Error
 	if updateErr != nil {
 		return updateErr

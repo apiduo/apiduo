@@ -38,6 +38,36 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
+// APIDUO:model-lifecycle:BEGIN
+export type ModelLifecycleView = {
+  state: 'pending' | 'new' | 'sale' | 'warn' | 'urgent' | 'auto' | 'retired'
+  source?: 'manual' | 'auto'
+  days_left: number | null
+  effective_sunset_at?: number
+  recommend_retire?: boolean
+}
+
+export type ModelPromo = {
+  source: 'campaign' | 'new_model'
+  kind: 'discount' | 'free'
+  factor: number
+  campaign_id?: number
+  name?: string
+  theme?: string
+  label?: string
+  groups?: string[] | null
+  ends_at: number
+  per_user_day_quota?: number
+}
+
+export type ModelPriceView = {
+  base_input: number
+  base_output: number
+  effective_input: number
+  effective_output: number
+}
+// APIDUO:model-lifecycle:END
+
 export type PricingModel = {
   billing_plugin_variants?: BillingPluginVariant[]
   // Requests outside the plugin variants still pay the model-level price.
@@ -97,6 +127,10 @@ export type PricingModel = {
   capabilities?: ModelCapability[]
   // APIDUO:plaza:BEGIN
   catalogToday?: string
+  serverNow?: number
+  lifecycle?: ModelLifecycleView
+  promo?: ModelPromo
+  price?: ModelPriceView
   /** Models that fold into this one; filled by the client, not the API. */
   aliases?: string[]
   /** "model" (default) | "tool" | "file"; the catalog row decides. */
@@ -163,6 +197,9 @@ export type ModelCapability =
  * authority for the descriptive fields; pricing stays the authority for money.
  */
 export type ModelCatalogEntry = {
+  lifecycle?: ModelLifecycleView
+  promo?: ModelPromo
+  price?: ModelPriceView
   model_name: string
   description?: string
   icon?: string
@@ -222,6 +259,7 @@ export type PlazaSceneConfig = {
 }
 
 export type ModelCatalogResponse = {
+  now?: number
   today?: string
   success: boolean
   message?: string
@@ -250,6 +288,7 @@ export type ModelOrder = Record<'recommended' | 'requests' | 'tokens', string[]>
 export type PricingData = {
   // APIDUO:plaza:BEGIN
   pricing_version?: string
+  now?: number
   // APIDUO:plaza:END
   success: boolean
   message?: string

@@ -1,7 +1,9 @@
 // APIDUO:plaza:BEGIN
 import { queryOptions, useQuery } from '@tanstack/react-query'
 // APIDUO:plaza:END
-import { useMemo } from 'react'
+// APIDUO:model-lifecycle:BEGIN
+import { useEffect, useMemo, useState } from 'react'
+// APIDUO:model-lifecycle:END
 
 import { useStatus } from '@/hooks/use-status'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -13,6 +15,9 @@ import { getModelCatalog, getModelUsage, getPricing } from '../api'
 // APIDUO:async-usage:BEGIN
 import { resolveUsageSchema } from '../lib/async-usage'
 // APIDUO:async-usage:END
+// APIDUO:model-lifecycle:BEGIN
+import { promoRemaining } from '../lib/plaza'
+// APIDUO:model-lifecycle:END
 
 // APIDUO:plaza:BEGIN
 export function pricingQueryKey(
@@ -31,13 +36,15 @@ export function pricingQueryOptions(sid?: string) {
 }
 
 export function usePricingData(enabled = true, { includeUsage = true } = {}) {
-  // APIDUO:plaza:END
   const { status } = useStatus()
+  // APIDUO:plaza:END
   // APIDUO:plaza:BEGIN
   const sid = useAuthStore((state) => state.auth.session?.sid ?? 'anonymous')
   // APIDUO:plaza:END
 
-  const { data, isLoading, error, refetch } = useQuery({
+  // APIDUO:model-lifecycle:BEGIN
+  const { data, dataUpdatedAt, isLoading, error, refetch } = useQuery({
+    // APIDUO:model-lifecycle:END
     // APIDUO:plaza:BEGIN
     ...pricingQueryOptions(sid),
     // APIDUO:plaza:END
@@ -52,6 +59,7 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
   // to the fields pricing already carries.
   const {
     data: catalog,
+    dataUpdatedAt: catalogUpdatedAt,
     isPending: catalogPending,
     isError: catalogFailed,
   } = useQuery({
@@ -84,6 +92,16 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
     () => Math.max((status?.usd_exchange_rate as number) ?? priceRate, 0.001),
     [status?.usd_exchange_rate, priceRate]
   )
+
+  // APIDUO:model-lifecycle:BEGIN
+  const [clock, setClock] = useState(() => Date.now())
+  const snapshotNow = data?.now ?? (catalogFailed ? undefined : catalog?.now)
+  const receivedAt = data?.now != null ? dataUpdatedAt : catalogUpdatedAt
+  const serverNow =
+    snapshotNow == null
+      ? Math.floor(clock / 1000)
+      : snapshotNow + Math.max(0, Math.floor((clock - receivedAt) / 1000))
+  // APIDUO:model-lifecycle:END
 
   const models = useMemo(() => {
     if (!data?.data || !data?.vendors) return []
@@ -156,6 +174,14 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
           // Catalog is authoritative for selection fields; pricing stays
           // authoritative for money. Absent metadata leaves the pricing value.
           const meta = catalogMap.get(model.model_name)
+          const fallback = catalogFailed ? undefined : meta
+          // Omission on a current pricing snapshot means no offer, even if a cached catalog still has one.
+          const legacyPricing =
+            !model.lifecycle &&
+            !model.price &&
+            !model.promo &&
+            (data.now == null ||
+              (catalog?.now != null && catalog.now >= data.now))
           // APIDUO:plaza:END
           // APIDUO:async-usage:BEGIN
           // A type 8001 expression prices tasks from the channel's built-in usage
@@ -204,6 +230,10 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
               ? model.alias_of
               : (meta?.alias_of ?? model.alias_of),
             catalogToday: catalog?.today,
+            serverNow,
+            lifecycle: model.lifecycle ?? fallback?.lifecycle,
+            promo: legacyPricing ? fallback?.promo : model.promo,
+            price: legacyPricing ? fallback?.price : model.price,
             release_date: meta?.release_date ?? model.release_date,
             sunset_date: meta?.sunset_date ?? model.sunset_date,
             supported_endpoint_types: meta?.supported_endpoint_types?.length
@@ -220,12 +250,38 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
           }
         })
     )
-  }, [data, catalog, catalogFailed, usage])
+  }, [data, catalog, catalogFailed, usage, serverNow])
+
+  // One wake-up for the whole plaza at the next visible countdown change or expiry.
+  useEffect(() => {
+    if (!enabled) return
+    let next = Infinity
+    for (const model of models) {
+      if (!model.promo) continue
+      const left = promoRemaining(model.promo.ends_at, serverNow)
+      if (left) next = Math.min(next, left.nextChangeAt)
+    }
+    if (!Number.isFinite(next)) return
+    const offset = snapshotNow == null ? 0 : receivedAt - snapshotNow * 1000
+    const refresh = () => setClock(Date.now())
+    const timer = setTimeout(
+      refresh,
+      Math.max(0, next * 1000 + offset - Date.now())
+    )
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [enabled, models, serverNow, snapshotNow, receivedAt])
   // APIDUO:plaza:END
 
   return {
     models,
     // APIDUO:plaza:BEGIN
+    // APIDUO:model-lifecycle:BEGIN
+    serverNow,
+    // APIDUO:model-lifecycle:END
     hasPricingData: data !== undefined,
     catalogSettled: !catalogPending,
     /** 运营自定义的场景片；没配置时是空数组，前端只用内置场景。 */

@@ -37,6 +37,11 @@ var PatchableModelFields = map[string]string{
 	"alias_of":          "string",
 	"kind":              "string",
 	"license":           "string",
+
+	"auto_retire_pinned": "bool",
+	"new_promo_kind":     "string",
+	"new_promo_factor":   "float",
+	"new_promo_days":     "int",
 }
 
 // PatchFieldNames returns the patchable fields sorted, for the schema endpoint
@@ -191,8 +196,25 @@ func (mi *Model) ApplyPatch(patch map[string]any) error {
 				mi.ContextLength = n
 			case "max_output_tokens":
 				mi.MaxOutputTokens = n
+			case "new_promo_days":
+				mi.NewPromoDays = n
 			case "sort_order":
 				mi.SortOrder = n
+			}
+		case "bool":
+			pinned, ok := value.(bool)
+			if !ok {
+				return fmt.Errorf("field %q: expected a boolean, got %T", key, value)
+			}
+			mi.AutoRetirePinned = pinned
+		case "float":
+			switch v := value.(type) {
+			case float64:
+				mi.NewPromoFactor = v
+			case int:
+				mi.NewPromoFactor = float64(v)
+			default:
+				return fmt.Errorf("field %q: expected a number, got %T", key, value)
 			}
 		case "object":
 			raw, ok := value.(string)
@@ -236,6 +258,8 @@ func (mi *Model) ApplyPatch(patch map[string]any) error {
 				mi.Icon = s
 			case "release_date":
 				mi.ReleaseDate = s
+			case "new_promo_kind":
+				mi.NewPromoKind = s
 			case "sunset_date":
 				mi.SunsetDate = s
 			case "alias_of":

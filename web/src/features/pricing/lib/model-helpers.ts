@@ -1,6 +1,6 @@
 import { EXCLUDED_GROUPS, FILTER_ALL, QUOTA_TYPE_VALUES } from '../constants'
 // APIDUO:plaza:BEGIN
-import type { PricingModel, UsableGroups } from '../types'
+import type { ModelPromo, PricingModel, UsableGroups } from '../types'
 // APIDUO:plaza:END
 
 // ----------------------------------------------------------------------------
@@ -47,49 +47,9 @@ export function getDisplayGroupRatio(
   model: PricingModel,
   selectedGroup?: string
 ): number {
-  const modelEnableGroups = Array.isArray(model.enable_groups)
-    ? model.enable_groups
-    : []
-  const groupRatio = model.group_ratio || {}
-
-  if (
-    selectedGroup &&
-    selectedGroup !== FILTER_ALL &&
-    modelEnableGroups.includes(selectedGroup)
-  ) {
-    // APIDUO:discount:BEGIN
-    const discountByGroup = model.user_discount_ratios?.[selectedGroup]
-    const discountRate =
-      discountByGroup?.[model.model_name] ?? discountByGroup?.['*']
-    if (typeof discountRate === 'number' && discountRate > 0) {
-      return discountRate
-    }
-    // APIDUO:discount:END
-    return getConfiguredGroupRatio(groupRatio, selectedGroup)
-  }
-
-  if (modelEnableGroups.length === 0) {
-    return 1
-  }
-
-  let minRatio = Number.POSITIVE_INFINITY
-
-  for (const group of modelEnableGroups) {
-    // APIDUO:discount:BEGIN
-    // 折扣优先于组价：这一步决定「全部」视图的标价。
-    // 少了它，标价会比用户实付高（折扣只在选中具体分组时才体现）。
-    const ratio = discountRateForModelGroup(model, group) ?? groupRatio[group]
-    // APIDUO:discount:END
-    if (
-      typeof ratio === 'number' &&
-      Number.isFinite(ratio) &&
-      ratio < minRatio
-    ) {
-      minRatio = ratio
-    }
-  }
-
-  return minRatio === Number.POSITIVE_INFINITY ? 1 : minRatio
+  // APIDUO:discount:BEGIN
+  return getDisplayPricing(model, selectedGroup).effectiveRatio
+  // APIDUO:discount:END
 }
 
 /**
@@ -124,84 +84,74 @@ function discountRateForModelGroup(
   return rate
 }
 
-/**
- * 「全部」视图下最便宜的那个组。
- *
- * 把折扣算进跨组比较，才能让标价等于用户实际能拿到的最低价。
- * 只在最便宜的价确实来自个人折扣时才算「有折扣」——若最便宜的组本来
- * 就是组价（用户在该组没有折扣），画划线价会凭空造出一个不存在的优惠。
- */
-function bestPricedGroup(
-  model: PricingModel,
-  groups: string[]
-): { baseRatio: number; effectiveRatio: number; discounted: boolean } | null {
-  const groupRatio = model.group_ratio || {}
-  const candidates: {
-    group: string
-    baseRatio: number
-    effectiveRatio: number
-    discounted: boolean
-  }[] = []
-
-  for (const group of groups) {
-    const baseRatio = getConfiguredGroupRatio(groupRatio, group)
-    if (!Number.isFinite(baseRatio) || baseRatio < 0) continue
-    const rate = discountRateForModelGroup(model, group)
-    candidates.push({
-      group,
-      baseRatio,
-      effectiveRatio: rate ?? baseRatio,
-      // 折扣率恰好等于组价时视作无折扣，避免 -0% 的空标签
-      discounted: rate !== null && rate !== baseRatio,
-    })
-  }
-  if (candidates.length === 0) return null
-
-  // 并列最低价必须与 enable_groups 顺序无关：后端分组来自 Go map 遍历，
-  // 取「先遇到的那个」会让同一实际价格在「优惠40%」与「+50%」之间来回跳。
-  const minEffective = Math.min(
-    ...candidates.map((candidate) => candidate.effectiveRatio)
-  )
-  const tied = candidates
-    .filter(
-      (candidate) => Math.abs(candidate.effectiveRatio - minEffective) <= 1e-9
-    )
-    .sort((a, b) => a.group.localeCompare(b.group))
-  const first = tied[0]
-  // 并列最低价若来自方向或基准价不同的组（一边优惠、一边涨价），没有
-  // 单个分组能解释划线原价，宁可不标也不能给出会误导的幅度。
-  const ambiguous = tied.some(
-    (candidate) =>
-      Math.abs(candidate.baseRatio - first.baseRatio) > 1e-9 ||
-      candidate.discounted !== first.discounted ||
-      Math.sign(candidate.baseRatio - candidate.effectiveRatio) !==
-        Math.sign(first.baseRatio - first.effectiveRatio)
-  )
-  if (ambiguous) {
-    return {
-      baseRatio: first.baseRatio,
-      effectiveRatio: minEffective,
-      discounted: false,
-    }
-  }
-  return {
-    baseRatio: first.baseRatio,
-    effectiveRatio: first.effectiveRatio,
-    discounted: first.discounted,
-  }
+type DisplayPricing = {
+  baseRatio: number
+  effectiveRatio: number
+  promo?: ModelPromo
+  ambiguous?: boolean
 }
 
-/**
- * 个人折扣信息：划线原价与折后价都用同一把尺子，保证三个数字自洽。
- *
- * baseRatio      该组配置的 group_ratio（划线原价）
- * effectiveRatio 折后倍率（个人折扣覆盖后的值）
- * offPercent     相对划线原价的变动（0.3 表示 -30%，负数表示涨价）
- * isIncrease     折扣倍率高于组倍率，即用户其实在付更贵的价
- *
- * 选中具体分组时按该组算；选「全部」时取折扣后最便宜的组，
- * 只有当最便宜价确实来自个人折扣才返回（否则画出来的划线价是假的）。
- */
+/** Keep the winning group, original multiplier and offer together for prices and badges. */
+export function getDisplayPricing(
+  model: PricingModel,
+  selectedGroup?: string
+): DisplayPricing {
+  const groups = Array.isArray(model.enable_groups) ? model.enable_groups : []
+  const selected =
+    selectedGroup &&
+    selectedGroup !== FILTER_ALL &&
+    groups.includes(selectedGroup)
+  const ratios = model.group_ratio ?? {}
+  const promo = model.promo
+  const factor = promo?.kind === 'free' ? 0 : promo?.factor
+  const active =
+    promo &&
+    !model.price_missing &&
+    Number.isFinite(promo.ends_at) &&
+    promo.ends_at > (model.serverNow ?? Date.now() / 1000) &&
+    factor != null &&
+    factor >= 0 &&
+    factor <= 1
+  let best: DisplayPricing | undefined
+  for (const group of selected ? [selectedGroup] : groups) {
+    const personal = discountRateForModelGroup(model, group)
+    const eligible =
+      active && (!promo.groups?.length || promo.groups.includes(group))
+    // In the all-groups view an unconfigured group must not undercut a known price.
+    if (
+      !selected &&
+      !eligible &&
+      personal == null &&
+      !Number.isFinite(ratios[group])
+    ) {
+      continue
+    }
+    const baseRatio = getConfiguredGroupRatio(ratios, group)
+    const promoPath = eligible ? baseRatio * factor : Infinity
+    // Match the server's tolerance for decimal ties such as 0.75 × 0.8 and 0.6.
+    const wins = eligible && (personal == null || promoPath <= personal + 1e-9)
+    const effectiveRatio = wins ? promoPath : (personal ?? baseRatio)
+    const candidate = {
+      baseRatio,
+      effectiveRatio,
+      promo: wins ? promo : undefined,
+    }
+    if (!best || effectiveRatio < best.effectiveRatio - 1e-9) {
+      best = candidate
+      continue
+    }
+    if (Math.abs(effectiveRatio - best.effectiveRatio) > 1e-9) continue
+    if (Boolean(best.promo) !== Boolean(wins)) {
+      if (wins) best = candidate
+      continue
+    }
+    // Equal prices with different originals cannot support a single strike-through.
+    best.effectiveRatio = Math.min(best.effectiveRatio, effectiveRatio)
+    if (Math.abs(baseRatio - best.baseRatio) > 1e-9) best.ambiguous = true
+  }
+  return best ?? { baseRatio: 1, effectiveRatio: 1 }
+}
+
 export type GroupDiscountInfo = {
   baseRatio: number
   effectiveRatio: number
@@ -219,7 +169,9 @@ export function getGroupDiscountInfo(
   // 却挂着「-44%」，既是噪音也自相矛盾（划掉的价和现价一样）。
   if (model.price_missing) return null
   const perRequest = model.quota_type === QUOTA_TYPE_VALUES.REQUEST
-  const baseUnitPrice = perRequest ? model.model_price : model.model_ratio
+  const baseUnitPrice = perRequest
+    ? model.model_price
+    : (model.price?.base_input ?? model.model_ratio)
   if (
     typeof baseUnitPrice !== 'number' ||
     !Number.isFinite(baseUnitPrice) ||
@@ -228,29 +180,18 @@ export function getGroupDiscountInfo(
     return null
   }
 
-  const modelEnableGroups = Array.isArray(model.enable_groups)
-    ? model.enable_groups
-    : []
-
-  let baseRatio: number
-  let effectiveRatio: number
-
-  if (selectedGroup === FILTER_ALL || !selectedGroup) {
-    // 「全部」：取折扣后最便宜的组，只有它确实来自个人折扣时才画划线价。
-    // 不给折扣就会显示「跨组最低的组价」，而用户实付更低，标价与账单对不上。
-    const best = bestPricedGroup(model, modelEnableGroups)
-    if (!best || !best.discounted || best.baseRatio === 0) return null
-    baseRatio = best.baseRatio
-    effectiveRatio = best.effectiveRatio
-  } else {
-    if (!modelEnableGroups.includes(selectedGroup)) return null
-    const rate = discountRateForModelGroup(model, selectedGroup)
-    if (rate === null) return null
-    effectiveRatio = rate
-    baseRatio = getConfiguredGroupRatio(model.group_ratio || {}, selectedGroup)
-    if (!Number.isFinite(baseRatio) || baseRatio <= 0) return null
+  if (
+    selectedGroup &&
+    selectedGroup !== FILTER_ALL &&
+    !model.enable_groups?.includes(selectedGroup)
+  ) {
+    return null
   }
-
+  const { baseRatio, effectiveRatio, ambiguous } = getDisplayPricing(
+    model,
+    selectedGroup
+  )
+  if (ambiguous || baseRatio <= 0) return null
   const offPercent = 1 - effectiveRatio / baseRatio
   if (offPercent === 0) return null
 

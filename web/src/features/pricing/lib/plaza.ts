@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import type {
   Modality,
   ModelCapability,
+  ModelLifecycleView,
+  ModelPromo,
   PlazaSceneCondition,
   PlazaSceneConfig,
   PricingModel,
@@ -128,6 +130,31 @@ export function sunsetInfo(
   return { daysLeft, urgent: daysLeft <= SUNSET_URGENT_DAYS }
 }
 
+export function modelLifecycle(model: PricingModel): ModelLifecycleView {
+  if (model.lifecycle) return model.lifecycle
+  const sunset = sunsetInfo(model)
+  if (sunset) {
+    return {
+      state: sunset.urgent ? 'urgent' : 'warn',
+      days_left: sunset.daysLeft,
+    }
+  }
+  return { state: releasedWithinDays(model) ? 'new' : 'sale', days_left: null }
+}
+
+export function promoTheme(promo: ModelPromo) {
+  return promo.theme || (promo.source === 'new_model' ? '上新' : 'default')
+}
+
+export function promoRemaining(endsAt: number, now = Date.now() / 1000) {
+  const seconds = endsAt - now
+  if (!Number.isFinite(seconds) || seconds <= 0) return null
+  const unit = seconds > 86400 ? 'days' : 'hours'
+  const interval = unit === 'days' ? 86400 : 3600
+  const count = Math.ceil(seconds / interval)
+  return { unit, count, nextChangeAt: endsAt - (count - 1) * interval }
+}
+
 export const PLAZA_SCENES: PlazaScene[] = [
   { id: 'all', label: 'All', matches: () => true },
   {
@@ -183,7 +210,7 @@ export const PLAZA_SCENES: PlazaScene[] = [
     id: 'new',
     label: 'New',
     matches: (model) =>
-      isModelKind(model) && releasedWithinDays(model, NEW_RELEASE_DAYS),
+      isModelKind(model) && modelLifecycle(model).state === 'new',
   },
   // 搜索、去水印这类固定 API：有独立路由名和按次价格，但没有上下文，
   // 也不走 /v1/chat/completions。给它们单独一个场景，别混进模型场景里。

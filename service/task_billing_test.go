@@ -2088,6 +2088,26 @@ func TestRecordedUsageFallbackDetectsMissingTokens(t *testing.T) {
 // APIDUO:task-usage-audit:END
 
 /* APIDUO:task-refund:BEGIN */
+func TestTaskBillingPromoSnapshot(t *testing.T) {
+	task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext = &model.TaskBillingContext{GroupRatio: new(0.8), PromoFactor: 0.5, HasPromo: true, ModelRatio: new(1.0)}
+	raw, err := task.PrivateData.Value()
+	require.NoError(t, err)
+	var stored model.Task
+	require.NoError(t, stored.PrivateData.Scan(raw))
+	ratio := model.TaskBillingContextPriceData(stored.PrivateData.BillingContext).GroupRatioInfo
+	assert.Equal(t, 0.8, ratio.GroupRatio)
+	assert.Equal(t, 0.4, ratio.ModelMultiplier())
+	assert.Equal(t, 0.8, model.TaskBillingOther(&stored).Snapshot()["group_ratio"])
+	quota, _, _ := taskTokenSettlement(&stored, 100)
+	assert.Equal(t, 40, quota)
+	var legacy model.TaskBillingContext
+	require.NoError(t, common.UnmarshalJsonStr(`{"group_ratio":0.4,"model_ratio":1}`, &legacy))
+	stored.PrivateData.BillingContext = &legacy
+	quota, _, _ = taskTokenSettlement(&stored, 100)
+	assert.Equal(t, 40, quota)
+}
+
 func TestTokenRecalculationUsesSubmittedRatios(t *testing.T) {
 	oldModel, oldGroup := ratio_setting.ModelRatio2JSONString(), ratio_setting.GroupRatio2JSONString()
 	t.Cleanup(func() {
@@ -2102,6 +2122,7 @@ func TestTokenRecalculationUsesSubmittedRatios(t *testing.T) {
 		want           int
 	}{
 		{"personal discount", `{"group_ratio":0.5,"group_special_ratio":0.5,"has_special_ratio":true,"model_ratio":2}`, 100},
+		{"promotion", `{"group_ratio":0.8,"has_promo":true,"promo_factor":0.5,"model_ratio":2}`, 80},
 		{"free group", `{"group_ratio":0,"model_ratio":2}`, 0},
 		{"free model", `{"group_ratio":0.5,"model_ratio":0}`, 0},
 		{"legacy model missing", `{"group_ratio":0.5}`, 200},

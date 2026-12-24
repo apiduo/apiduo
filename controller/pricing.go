@@ -46,6 +46,9 @@ func GetPricing(c *gin.Context) {
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usableGroup := service.GetUserUsableGroups(userGroup)
 	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup)
+	// APIDUO:model-lifecycle:BEGIN
+	pricing, now := publicPlazaPricing(pricing, usableGroup)
+	// APIDUO:model-lifecycle:END
 	groupRatio := ratio_setting.GetGroupRatioCopy()
 	for group := range groupRatio {
 		if _, ok := usableGroup[group]; !ok {
@@ -89,6 +92,9 @@ func GetPricing(c *gin.Context) {
 		// APIDUO:discount:BEGIN
 		"user_discount_ratios": userDiscountRatios,
 		// APIDUO:discount:END
+		// APIDUO:model-lifecycle:BEGIN
+		"now": now,
+		// APIDUO:model-lifecycle:END
 	})
 }
 

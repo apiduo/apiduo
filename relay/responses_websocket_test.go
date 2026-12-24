@@ -773,3 +773,28 @@ func TestResponsesWSErrorAttribution(t *testing.T) {
 		})
 	}
 }
+
+/* APIDUO:model-lifecycle-gate:BEGIN */
+func TestCheckResponsesWSModelAccessRetired(t *testing.T) {
+	db := setupRelayChannelDB(t)
+	t.Cleanup(model.InvalidatePricingCache)
+	require.NoError(t, db.AutoMigrate(&model.Model{}, &model.Ability{}, &model.Vendor{}))
+	require.NoError(t, db.Create(&model.Ability{Group: "default", Model: "qwen3-max", ChannelId: 1, Enabled: true}).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: "qwen3-max", SunsetDate: "2000-01-01"}).Error)
+	model.RefreshPricing()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	require.Nil(t, checkResponsesWSModelAccess(c, "active"))
+	assert.Positive(t, c.GetInt64(relaycommon.ApiduoAdmissionAtKey))
+	c.Set(relaycommon.ApiduoAdmissionAtKey, int64(1))
+	common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
+	common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"active": true})
+	require.Nil(t, checkResponsesWSModelAccess(c, "active"))
+	assert.Greater(t, c.GetInt64(relaycommon.ApiduoAdmissionAtKey), int64(1))
+	apiErr := checkResponsesWSModelAccess(c, "qwen3-max@thinking:on")
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+	assert.Equal(t, types.ErrorCodeModelNotFound, apiErr.GetErrorCode())
+	assert.True(t, types.IsSkipRetryError(apiErr))
+}
+
+/* APIDUO:model-lifecycle-gate:END */

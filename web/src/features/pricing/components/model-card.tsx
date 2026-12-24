@@ -22,14 +22,13 @@ import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import {
   getCardExamplePrice,
-  getDynamicDisplayGroupRatio,
   getDynamicPriceUnitLabelKey,
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isTokenBasedModel } from '../lib/model-helpers'
-import { releasedWithinDays } from '../lib/plaza'
+import { getDisplayPricing, isTokenBasedModel } from '../lib/model-helpers'
+import { modelLifecycle, promoTheme } from '../lib/plaza'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
@@ -40,7 +39,9 @@ import {
   ModelContextLabel,
   ModelModalityFlow,
 } from './model-catalog-meta'
+import { ModelLifecycleBadges } from './model-lifecycle-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
+import { ModelPromoBadge } from './model-promo-badge'
 
 export interface ModelCardProps {
   model: PricingModel
@@ -68,6 +69,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const showRechargePrice = props.showRechargePrice ?? false
   // Prices summarise the model-level price when ordinary requests pay it.
   const model = useMemo(() => withBasePricing(props.model), [props.model])
+  const { state } = modelLifecycle(model)
+  const { baseRatio, effectiveRatio, promo, ambiguous } = getDisplayPricing(
+    model,
+    props.selectedGroup
+  )
   const isTokenBased = isTokenBasedModel(model)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tags = parseTags(props.model.tags)
@@ -86,14 +92,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       showRechargePrice,
       priceRate,
       usdExchangeRate,
-      groupRatioMultiplier: getDynamicDisplayGroupRatio(
-        model,
-        props.selectedGroup
-      ),
+      groupRatioMultiplier: effectiveRatio,
     }),
     [
-      model,
-      props.selectedGroup,
+      effectiveRatio,
       billingTime,
       tokenUnit,
       showRechargePrice,
@@ -107,6 +109,23 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [model, dynamicPriceOptions, currency]
   )
+  const originalSummary = useMemo(() => {
+    if (!dynamicSummary || !promo || ambiguous || effectiveRatio >= baseRatio) {
+      return null
+    }
+    return getDynamicPricingSummary(model, {
+      ...dynamicPriceOptions,
+      groupRatioMultiplier: baseRatio,
+    })
+  }, [
+    dynamicSummary,
+    promo,
+    ambiguous,
+    effectiveRatio,
+    baseRatio,
+    model,
+    dynamicPriceOptions,
+  ])
   const cardExamplePrice = useMemo(
     () => getCardExamplePrice(model, dynamicPriceOptions),
     // Currency is read indirectly by the price formatter.
@@ -150,6 +169,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           ]
             .flat()
             .map((entry) => {
+              const original = originalSummary?.entries.find(
+                (item) => item.key === entry.key
+              )
+              const originalPrice =
+                original?.formattedRange ?? original?.formatted
               const unitLabelKey = getDynamicPriceUnitLabelKey(entry)
               const unitLabel = taskUsageUnitLabel(
                 entry,
@@ -186,6 +210,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       / {unitLabel}
                     </span>
                   </span>
+                  {originalPrice &&
+                    originalPrice !==
+                      (entry.formattedRange ?? entry.formatted) && (
+                      <s className='text-muted-foreground text-xs'>
+                        {originalPrice}
+                      </s>
+                    )}
                 </div>
               )
             })}
@@ -315,7 +346,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   const kind = props.model.kind ?? 'model'
-  const isNew = releasedWithinDays(props.model)
   const modelName = props.model.model_name || ''
   const listQuery = props.listQuery ?? ''
   const modelHref = `/pricing/${encodeURIComponent(modelName)}${listQuery}`
@@ -332,7 +362,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
   return (
     <Card
-      className='relative h-full min-w-0 cursor-pointer gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'
+      data-lifecycle={state}
+      data-promo={promo ? 'active' : 'none'}
+      data-promo-theme={promo ? promoTheme(promo) : 'none'}
+      className='plaza-card relative h-full min-w-0 cursor-pointer gap-0 rounded-xl border py-0 shadow-xs ring-0 transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-md motion-reduce:transition-none dark:hover:border-indigo-400/60'
       onClick={(event) => {
         if (event.button !== 0 || isNestedControl(event.target)) return
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -353,6 +386,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         window.open(modelHref, '_blank', 'noopener,noreferrer')
       }}
     >
+      {(state === 'new' ||
+        state === 'auto' ||
+        state === 'warn' ||
+        (state === 'sale' && promo)) && (
+        <span aria-hidden='true' className='plaza-card__edge' />
+      )}
       <a
         href={modelHref}
         aria-label={modelName}
@@ -387,11 +426,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                   {t('API')}
                 </span>
               )}
-              {isNew && (
-                <span className='rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300'>
-                  {t('New')}
-                </span>
-              )}
+              <ModelLifecycleBadges model={model} />
             </h3>
             <div className='text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px]'>
               {props.model.vendor_name && (
@@ -507,7 +542,15 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       >
         <div className='flex flex-wrap items-center gap-2'>
           <ModelBillingModeBadge model={props.model} appearance='caption' />
-          {!dynamicSummary &&
+          {promo && (
+            <ModelPromoBadge
+              promo={promo}
+              now={model.serverNow}
+              urgent={state === 'urgent'}
+            />
+          )}
+          {!promo &&
+            !dynamicSummary &&
             !isUnconfiguredTaskUsage &&
             !model.price_missing && (
               <DiscountBadge

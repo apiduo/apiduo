@@ -487,6 +487,11 @@ func migrateDB() error {
 		return fmt.Errorf("migrate coding plan schema: %w", err)
 	}
 	/* APIDUO:coding-plan:END */
+	/* APIDUO:model-lifecycle:BEGIN */
+	if err := DB.AutoMigrate(&Promotion{}); err != nil {
+		return fmt.Errorf("migrate promotions table: %w", err)
+	}
+	/* APIDUO:model-lifecycle:END */
 	/* APIDUO:growth:BEGIN */
 	// 增长运营只落两类表：每用户一行的聚合/分层结论，以及触达与批次两张业务表。
 	// 其余（预警队列、概览指标）都是实时派生，不建表。

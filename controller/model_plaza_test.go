@@ -367,7 +367,7 @@ func TestModelPatchSchema(t *testing.T) {
 		Data struct {
 			Fields []struct {
 				Name, Type, Format string
-				Minimum, Maximum   *int
+				Minimum, Maximum   *float64
 				Values             []any
 				Example            map[string]string
 			}
@@ -394,7 +394,13 @@ func TestModelPatchSchema(t *testing.T) {
 			require.NotNil(t, field.Minimum)
 			assert.Zero(t, *field.Minimum)
 			require.NotNil(t, field.Maximum)
-			assert.Equal(t, 999999, *field.Maximum)
+			assert.Equal(t, 999999.0, *field.Maximum)
+		}
+		if field.Name == "new_promo_factor" {
+			require.NotNil(t, field.Minimum)
+			require.NotNil(t, field.Maximum)
+			assert.Equal(t, 0.01, *field.Minimum)
+			assert.Equal(t, 1.0, *field.Maximum)
 		}
 		if field.Name == "endpoints" {
 			assert.Equal(t, "/v1/chat/completions", field.Example["openai"])
@@ -402,6 +408,7 @@ func TestModelPatchSchema(t *testing.T) {
 	}
 	assert.Empty(t, want)
 	assert.Equal(t, "int", types["sort_order"])
+	assert.Equal(t, "float", types["new_promo_factor"])
 	assert.Equal(t, "csv", types["tags"])
 	assert.Equal(t, "object", types["endpoints"])
 }

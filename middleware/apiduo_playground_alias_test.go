@@ -166,6 +166,7 @@ func TestDistributePlaygroundGroup(t *testing.T) {
 
 			PlaygroundPathAlias()(c)
 			Distribute()(c)
+			assert.Positive(t, c.GetInt64(relaycommon.ApiduoAdmissionAtKey))
 
 			require.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
 			assert.Equal(t, tc.wantGroup, common.GetContextKeyString(c, constant.ContextKeyUsingGroup))

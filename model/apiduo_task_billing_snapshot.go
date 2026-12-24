@@ -57,6 +57,8 @@ func TaskBillingContextPriceData(bc *TaskBillingContext) *types.PriceData {
 		if bc.GroupRatio != nil {
 			priceData.GroupRatioInfo.GroupRatio = *bc.GroupRatio
 		}
+		priceData.GroupRatioInfo.PromoFactor = bc.PromoFactor
+		priceData.GroupRatioInfo.HasPromo = bc.HasPromo
 		priceData.GroupRatioInfo.GroupSpecialRatio = bc.GroupSpecialRatio
 		priceData.GroupRatioInfo.HasSpecialRatio = bc.HasSpecialRatio
 		if bc.ModelRatio != nil {

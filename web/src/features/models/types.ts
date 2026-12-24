@@ -365,7 +365,9 @@ export type SyncSource = 'official'
 /**
  * Model tab type
  */
-export type ModelTabCategory = 'metadata' | 'vendors' | 'deployments'
+// APIDUO:model-lifecycle:BEGIN
+export type ModelTabCategory = import('./section-registry').ModelsSectionId
+// APIDUO:model-lifecycle:END
 
 /**
  * Deployment entity from API

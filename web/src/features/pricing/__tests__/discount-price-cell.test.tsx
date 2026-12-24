@@ -39,6 +39,141 @@ const discountedModel = {
   user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
 } as PricingModel
 
+describe('campaign prices', () => {
+  const offer: PricingModel = {
+    ...discountedModel,
+    serverNow: 100,
+    lifecycle: { state: 'urgent', days_left: 2 },
+    promo: {
+      source: 'campaign',
+      label: 'Holiday deal',
+      theme: '双旦',
+      groups: ['vip'],
+      kind: 'discount',
+      factor: 0.5,
+      ends_at: 3701,
+    },
+    price: {
+      base_input: 10,
+      base_output: 40,
+      effective_input: 5,
+      effective_output: 20,
+    },
+  }
+
+  it('uses the snapshot once and shows the same original group prices on card and table', () => {
+    const { container, rerender } = render(
+      <ModelCard model={offer} onClick={vi.fn()} tokenUnit='M' />
+    )
+    const card = screen.getByRole('heading').closest('[data-slot="card"]')
+    expect(card).toHaveAttribute('data-promo-theme', '双旦')
+    expect(card).toHaveAttribute('data-lifecycle', 'urgent')
+    expect(card).toHaveAttribute('data-promo', 'active')
+    expect(screen.getByText('2 hours left')).toBeVisible()
+    expect(screen.getByText('Only vip')).toBeVisible()
+    expect(screen.getByText('Retiring')).toBeVisible()
+    expect(screen.getByText('Holiday deal')).toBeVisible()
+    expect(screen.queryByText(/% off/)).toBeNull()
+    expect(screen.getByText('Input').parentElement).toHaveTextContent('4.5')
+    expect(screen.getByText('Output').parentElement).toHaveTextContent('18')
+    expect(
+      [...container.querySelectorAll('s')].map((el) => el.textContent)
+    ).toEqual(['9', '36'])
+    rerender(
+      <ModelPriceCell
+        model={offer}
+        options={{ selectedGroup: 'vip', tokenUnit: 'M' }}
+      />
+    )
+    expect(screen.getByText('Holiday deal')).toBeVisible()
+    expect(screen.queryByText(/% off/)).toBeNull()
+    expect(
+      [...container.querySelectorAll('s')].map((el) => el.textContent)
+    ).toEqual(['9', '36'])
+  })
+
+  it('replaces the campaign with the personal badge at expiry or when personal wins', () => {
+    const { rerender } = render(
+      <ModelCard
+        model={{ ...offer, serverNow: 3701 }}
+        onClick={vi.fn()}
+        tokenUnit='M'
+      />
+    )
+    expect(screen.getByText('22% off')).toBeVisible()
+    expect(screen.getByText('Input').parentElement).toHaveTextContent('7')
+    expect(screen.queryByText('Holiday deal')).toBeNull()
+    rerender(
+      <ModelCard
+        model={{ ...offer, user_discount_ratios: { vip: { '*': 0.36 } } }}
+        onClick={vi.fn()}
+        tokenUnit='M'
+      />
+    )
+    expect(screen.getByText('60% off')).toBeVisible()
+    expect(screen.queryByText('Holiday deal')).toBeNull()
+    expect(screen.getByText('Input').parentElement).toHaveTextContent('3.6')
+  })
+  it('applies a launch offer to fixed and expression prices, with their own original units', () => {
+    const model: PricingModel = {
+      ...baseModel,
+      serverNow: 99,
+      promo: {
+        source: 'new_model',
+        kind: 'discount',
+        factor: 0.5,
+        ends_at: 100,
+      },
+      quota_type: 1,
+      model_price: 10,
+    }
+    const { container, rerender } = render(
+      <ModelCard model={model} onClick={vi.fn()} />
+    )
+    expect(screen.getByText('New model offer')).toBeVisible()
+    expect(screen.getByText('1 hour left')).toBeVisible()
+    expect(screen.getByText(/4\.5/)).toBeVisible()
+    expect(container.querySelector('s')).toHaveTextContent('9')
+    rerender(
+      <ModelCard
+        model={{
+          ...model,
+          quota_type: 0,
+          billing_mode: 'tiered_expr',
+          billing_expr: 'tier("base", p * 10 + c * 20)',
+        }}
+        tokenUnit='M'
+        onClick={vi.fn()}
+      />
+    )
+    expect(screen.getByText(/4\.5/)).toBeVisible()
+    expect(container.querySelectorAll('s')).toHaveLength(2)
+    expect(container.querySelectorAll('s')[1]).toHaveTextContent('18')
+  })
+
+  it('keeps a free launch offer at zero and retains the new lifecycle', () => {
+    const model: PricingModel = {
+      ...offer,
+      lifecycle: { state: 'new', days_left: null },
+      promo: {
+        source: 'new_model',
+        theme: '上新',
+        kind: 'free',
+        factor: 0,
+        ends_at: 86501,
+      },
+    }
+    render(<ModelCard model={model} onClick={vi.fn()} tokenUnit='M' />)
+    expect(screen.getByText('Free for a limited time')).toBeVisible()
+    expect(screen.getByText('2 days left')).toBeVisible()
+    expect(screen.getByText('NEW · New model')).toBeVisible()
+    expect(screen.getByText('Input').parentElement).toHaveTextContent(
+      /0\s*\/ 1M/
+    )
+    expect(screen.queryByText(/% off/)).toBeNull()
+  })
+})
+
 describe('ModelPriceCell 折扣展示', () => {
   it('选中带折扣的分组时渲染划线原价与折扣标', () => {
     const { container } = render(

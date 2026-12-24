@@ -19,6 +19,9 @@ const MODELS_SECTIONS = [
     titleKey: 'Deployments',
     build: () => null, // Content is rendered directly in the page component
   },
+  // APIDUO:model-lifecycle:BEGIN
+  { id: 'lifecycle', titleKey: 'Model lifecycle', build: () => null },
+  // APIDUO:model-lifecycle:END
 ] as const
 
 export type ModelsSectionId = (typeof MODELS_SECTIONS)[number]['id']

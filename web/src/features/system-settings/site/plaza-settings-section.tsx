@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw, Save } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -36,6 +36,7 @@ import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { useUpdateOptionsBatch } from '../hooks/use-update-options-batch'
+import { ModelLifecycleSettingsCard } from './model-lifecycle-settings-card'
 import { PlazaScenesEditor } from './plaza-scenes-editor'
 import { usePlazaScenesDraft } from './use-plaza-scenes-draft'
 
@@ -65,10 +66,6 @@ function BannerPreview(props: {
 }) {
   const { t } = useTranslation()
   const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    setFailed(false)
-  }, [props.image])
 
   const isDark = props.theme === 'dark'
   const showImage = Boolean(props.image) && !failed
@@ -160,7 +157,11 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
   const [bannerDraft, setBanner] = useState<typeof initialBanner | null>(null)
   const [bannerBaseline, setBannerBaseline] = useState(initialBanner)
   const banner = bannerDraft ?? bannerBaseline
-  useEffect(() => setBannerBaseline(initialBanner), [initialBanner])
+  const [previousBanner, setPreviousBanner] = useState(initialBanner)
+  if (previousBanner !== initialBanner) {
+    setPreviousBanner(initialBanner)
+    setBannerBaseline(initialBanner)
+  }
 
   const draft = usePlazaScenesDraft(props.scenes)
 
@@ -305,11 +306,13 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
 
         <div className='grid gap-4 sm:grid-cols-2'>
           <BannerPreview
+            key={`light-${previewUrls.light}`}
             image={previewUrls.light}
             theme='light'
             label={t('Light')}
           />
           <BannerPreview
+            key={`dark-${previewUrls.dark}`}
             image={previewUrls.dark}
             theme='dark'
             label={t('Dark')}
@@ -371,6 +374,7 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
           </span>
         )}
       </div>
+      <ModelLifecycleSettingsCard />
     </div>
   )
 }

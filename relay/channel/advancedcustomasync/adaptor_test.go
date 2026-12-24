@@ -15,6 +15,9 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 
+	/* APIDUO:model-lifecycle:BEGIN */
+	"github.com/stretchr/testify/assert"
+	/* APIDUO:model-lifecycle:END */
 	"github.com/gin-gonic/gin"
 )
 
@@ -359,6 +362,12 @@ func TestAdjustBillingOnCompleteFallsBackToConfiguredPrice(t *testing.T) {
 	if got := adaptor.AdjustBillingOnComplete(task, &relaycommon.TaskInfo{Status: "SUCCESS"}); got != 250000 {
 		t.Fatalf("fallback quota = %d, want 250000", got)
 	}
+	/* APIDUO:model-lifecycle:BEGIN */
+	task.PrivateData.BillingContext.GroupRatio = new(0.8)
+	task.PrivateData.BillingContext.PromoFactor = 0.5
+	task.PrivateData.BillingContext.HasPromo = true
+	assert.Equal(t, 100000, adaptor.AdjustBillingOnComplete(task, &relaycommon.TaskInfo{Status: "SUCCESS"}))
+	/* APIDUO:model-lifecycle:END */
 	if got := adaptor.AdjustBillingOnComplete(task, &relaycommon.TaskInfo{TotalTokens: 100000}); got != 0 {
 		t.Fatalf("a task with tokens must return 0, got %d", got)
 	}

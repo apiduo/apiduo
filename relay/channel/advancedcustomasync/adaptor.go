@@ -365,7 +365,9 @@ func (a *Adaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycom
 	// left is the ratio-estimated task whose vendor reported no counts.
 	groupRatio := 1.0
 	if billing := task.PrivateData.BillingContext; billing != nil && billing.GroupRatio != nil {
-		groupRatio = *billing.GroupRatio
+		/* APIDUO:model-lifecycle:BEGIN */
+		groupRatio = model.TaskBillingContextPriceData(billing).GroupRatioInfo.ModelMultiplier()
+		/* APIDUO:model-lifecycle:END */
 	}
 	quota, _ := common.QuotaFromFloatChecked(config.Billing.TokenFallbackPrice * common.QuotaPerUnit * groupRatio)
 	return quota

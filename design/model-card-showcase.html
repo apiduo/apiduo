@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Model Card · 模型卡片信号与外围动效</title>
+<style>
+:root{color-scheme:light;--page:#f1f4f8;--surface:#fff;--well:#eef2f8;--ink:#19263d;--muted:#4c5b71;--line:#c9d2e0;--focus:#344fbe}
+[data-theme=dark]{color-scheme:dark;--page:#101522;--surface:#192234;--well:#222e45;--ink:#f0f4ff;--muted:#b5c1d7;--line:#414e66;--focus:#aebcff}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{position:sticky;top:0;z-index:3;background:var(--surface);border-bottom:1px solid var(--line)}
+.wrap,main{max-width:1440px;margin:auto;padding-inline:clamp(16px,3vw,44px)}
+.wrap{padding-block:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:16px}
+h2{font-size:24px;letter-spacing:-.035em}
+h3{font-size:20px;overflow-wrap:anywhere}
+small,.caption,.chip,summary{font-size:12px}
+small,.muted,.caption{color:var(--muted)}
+.row,.controls,.legend{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
+button[aria-pressed=true]{background:var(--well)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+main{padding-block:24px 48px}
+.intro{background:radial-gradient(ellipse at 100% 0%,#29497b,transparent 68%),#17243f;color:#f0f5ff;border-radius:20px;padding:20px 24px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.intro p{color:#d5e1fa;margin-top:4px}
+.legend{margin-block:12px}
+.chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 8px;border-radius:6px;background:var(--badge,#43536d);color:#fff;font-weight:650}
+.clock{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-block:1px solid var(--line);padding:8px 0;margin-bottom:16px}
+output{font-weight:750;margin-right:8px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.frame{position:relative;isolation:isolate;border-radius:15px;padding:1.5px;background:var(--edge,var(--line));box-shadow:0 5px 15px -11px var(--a,#243752);transition:transform 180ms,box-shadow 180ms}
+.frame:hover,.frame:focus-within{transform:translateY(-2px);box-shadow:0 0 20px -6px var(--a,var(--focus))}
+.frame:focus-within{outline:2px solid var(--focus);outline-offset:3px}
+.perimeter{position:absolute;inset:0;overflow:clip;contain:paint;border-radius:inherit;pointer-events:none;transition:opacity 500ms}
+.perimeter::before{content:"";position:absolute;inset:-100%;background:conic-gradient(from 0deg,transparent,var(--a),var(--b),transparent 46%,var(--a) 73%,transparent);opacity:0}
+.flow .perimeter::before{opacity:1;animation:orbit var(--period,5.6s) linear infinite}
+@keyframes orbit{to{transform:rotate(1turn)}}
+.card{position:relative;min-height:198px;border-radius:13.5px;padding:12px 14px;background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--a,transparent) 10%,transparent),transparent 72%),var(--surface);display:flex;flex-direction:column;gap:4px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:4px;min-height:24px}
+.vendor{margin-left:auto;text-align:right}
+.prices{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-block:3px}
+.prices strong{font-size:22px;letter-spacing:-.035em}
+.prices del{font-size:12px;color:var(--muted);margin-left:4px}
+.conditions{margin-top:auto;border-top:1px solid var(--line);padding-top:5px;min-height:24px}
+.offer{min-height:24px}
+.offer,.prices{transition:opacity 500ms}
+.leaving .offer,.leaving .prices,.leaving .perimeter{opacity:0}
+.leaving .perimeter::before{animation-play-state:paused}
+.caption{padding:5px 2px 0}
+.caption b{display:block;color:var(--ink)}
+.new,.launch{--a:#6554de;--b:#1dbbc2;--badge:linear-gradient(100deg,#50349c,#00606a)}
+.warn{--a:#bc7416;--b:#ffda83;--badge:#764300}
+.urgent{--a:#e34976;--b:#ff91af;--badge:#9b2047}
+.auto,.preview{--a:#67819d;--b:#a6bed7;--badge:#435a74}
+.winter{--a:#d64078;--b:#f1ca89;--badge:linear-gradient(100deg,#96254f,#75501f)}
+.spring{--a:#d34a2b;--b:#f3bc45;--badge:linear-gradient(100deg,#a12420,#765000)}
+.black{--a:#222632;--b:#c69a43;--badge:linear-gradient(100deg,#292c35,#735016)}
+.referral{--a:#9866e9;--b:#4c83eb;--badge:linear-gradient(100deg,#65299b,#2553a6);--period:8s}
+.coupon{--a:#3c8c69;--b:#d4b76b;--badge:linear-gradient(100deg,#216448,#6a551e)}
+.frame:is(.flow,.warn,.urgent,.coupon){--edge:linear-gradient(125deg,var(--a),var(--b))}
+.warn .perimeter::before{inset:-100% auto -100% 0;width:4px;background:linear-gradient(transparent 35%,var(--b) 50%,transparent 65%);opacity:1;animation:sand 4.8s ease-in-out infinite alternate}
+@keyframes sand{from{transform:translateY(-30%)}to{transform:translateY(30%)}}
+.urgent .perimeter::before{content:none}
+.urgent .perimeter{overflow:visible;contain:none;animation:halo 2.4s ease-in-out infinite}
+@keyframes halo{50%{box-shadow:0 0 22px -3px #e349768c}}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 2.4s ease-in-out infinite}
+.urgent .dot{animation-duration:1.2s}
+@keyframes pulse{50%{opacity:.45;transform:scale(.72)}}
+.auto,.preview{border:1px dashed var(--a)}
+.auto .perimeter::before{inset:0 -20px auto;height:2px;opacity:1;background:repeating-linear-gradient(90deg,var(--b) 0 5px,transparent 5px 10px);animation:march 3.6s linear infinite}
+@keyframes march{to{transform:translateX(20px)}}
+.new-chip{position:relative;overflow:hidden}
+.new-chip::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,#ffffff42,transparent 65%);animation:sweep 5.6s ease-in-out infinite}
+@keyframes sweep{0%,45%{transform:translateX(-110%)}80%,100%{transform:translateX(110%)}}
+.star{display:inline-block;animation:pulse 3.2s ease-in-out infinite}
+.quiet{--badge:#505269}
+.free .prices strong{color:#805400}
+[data-theme=dark] .free .prices strong{color:#ffd578}
+.ribbon{position:absolute;right:12px;top:0;background:#9c2f21;color:#fff;padding:3px 8px 6px;font-size:12px;clip-path:polygon(0 0,100% 0,100% 100%,50% 85%,0 100%)}
+.free .vendor{margin-right:65px}
+.frame.coupon::before,.frame.coupon::after{content:"";position:absolute;z-index:1;top:62%;width:10px;height:14px;background:var(--page);border:1px solid var(--a);border-radius:50%}
+.frame.coupon::before{left:-5px}.frame.coupon::after{right:-5px}
+.pending,.retired{--badge:#43536d}
+.frame.pending,.frame.retired{--edge:var(--line)}
+.launch .star{animation:none}
+
+.backstage .card{background:var(--well)}
+details{margin-top:3px}
+summary{cursor:pointer;color:var(--muted)}
+svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5}
+.reference{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+.reference section{border-top:1px solid var(--line);padding-top:12px}
+table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}
+th,td{border-bottom:1px solid var(--line);padding:5px 4px;vertical-align:top}
+.motion-off *,.motion-off *::before,.motion-off *::after{animation:none!important;transition:none!important}
+.motion-off .frame{transform:none}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.frame{transform:none!important}}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:780px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.reference{grid-template-columns:1fr}}
+@media(max-width:460px){.grid{grid-template-columns:1fr}.intro{padding:16px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div><h1>Model Card · 模型卡片信号与外围动效</h1><small>用模拟时间查看上下架、优惠竞争与恢复原价。</small></div>
+<div class="controls"><button id="theme" type="button" aria-pressed="false">暗色主题</button><label><input id="motion" type="checkbox"> 减少动效</label><label>分组 <select id="filter"><option value="all">全部</option><option value="life">生命周期</option><option value="event">活动限时</option><option value="growth">拉新优惠</option></select></label></div>
+</div></header>
+<main>
+<section class="intro" aria-labelledby="principle"><div><h2 id="principle">先读状态，再看价格。</h2><p>每卡只让一个主体领动效，参与条件留在底部。</p></div>
+<div class="row"><span class="chip new">L1 · NEW</span><span class="chip winter">L2 · 限时 5 折</span><span class="chip">L3 · 剩 5 天</span></div></section>
+<div class="legend" aria-label="信号图例"><span class="chip new">NEW</span><span class="chip warn">即将下架</span><span class="chip urgent">仅剩 N 天</span><span class="chip auto">自动下架</span><span class="chip winter">限时 5 折</span><span class="chip spring">限时免费</span><span class="chip preview">开抢预告</span><span class="chip referral">拉新专享</span><span class="chip coupon">券后</span><span class="chip">已恢复原价</span></div>
+<div class="clock"><output id="time" aria-live="polite">模拟时间 · 第 0 天</output><button data-step="1">+1 天</button><button data-step="5">+5 天</button><button data-step="7">+7 天</button><button data-step="14">+14 天</button><button id="reset">重置</button></div>
+<section id="grid" class="grid" aria-label="模型卡片场景"></section>
+<div class="reference">
+<section><h2>信号优先级</h2><table><thead><tr><th>同时命中</th><th>卡片结论</th></tr></thead><tbody>
+<tr><td>人工与自动下架</td><td>采用人工日期。紧急 &gt; 人工预告 &gt; 自动预告 &gt; NEW。</td></tr>
+<tr><td>NEW 与上新优惠</td><td>独立显示。优惠第 7 天结束，NEW 第 14 天移除。</td></tr>
+<tr><td>活动、拉新、券</td><td>合格且可用才参与。免费优先，随后取最低系数，同价看 priority。</td></tr>
+<tr><td>紧急下架与活动</td><td>下架框领动效，优惠降饱和，价格沿用有效快照。</td></tr>
+<tr><td>待上架或已下架</td><td>仅后台展示标本，广场隐藏。</td></tr>
+</tbody></table></section>
+<section><h2>外围动效清单</h2><table><thead><tr><th>信号</th><th>属性与周期</th><th>静态降级</th></tr></thead><tbody>
+<tr><td>NEW／节日／拉新</td><td>transform 旋转 5.6s／8s，NEW 随同框扫光</td><td>双色描边与标签</td></tr>
+<tr><td>人工／紧急</td><td>transform 沙漏 4.8s，box-shadow 呼吸 2.4s</td><td>琥珀／玫红实线</td></tr>
+<tr><td>自动／预热</td><td>transform 虚线 3.6s／静态</td><td>灰蓝虚线</td></tr>
+<tr><td>券／到期</td><td>静态缺口／opacity 500ms</td><td>券边／即时恢复</td></tr>
+<tr><td>悬停／键盘</td><td>transform、box-shadow 180ms</td><td>清晰焦点轮廓</td></tr>
+</tbody></table></section>
+</div>
+</main>
+<script>
+const offer = (label, tone, factor, end, extra = {}) => ({label,tone,factor,end,start:0,priority:0,...extra});
+const models = [
+ {name:'GPT-4.1',vendor:'OpenAI',title:'普通在售',rule:'无预告，优惠窗口未命中。'},
+ {name:'Gemini 3 Flash',vendor:'Google',title:'NEW · 新模型',rule:'release_date 起未满 14 天。',release:0},
+ {name:'Qwen3-Max',vendor:'阿里云',title:'上新期双信号',rule:'发布 3 天，7 天促销与 14 天 NEW 分开计时。',release:-3,offers:[offer('上新特惠 · 8 折','launch',.8,4)]},
+ {name:'Claude 3.7 Sonnet',vendor:'Anthropic',title:'人工预告 · 剩 18 天',rule:'sunset_date 进入 30 天预告窗口。',sunset:18,auto:3},
+ {name:'GPT-4 Turbo',vendor:'OpenAI',title:'人工紧急 · 剩 3 天',rule:'sunset_date 剩余 ≤7 天。',sunset:3},
+ {name:'Mistral Large',vendor:'Mistral',title:'自动下架 · 剩 3 天',rule:'最近使用 +30 天进入预告，+37 天下架。',auto:3},
+ {name:'Gemini 2.0 Flash',vendor:'Google',title:'紧急下架 + 活动',rule:'生命周期领动效，活动价照常展示。',sunset:3,offers:[offer('双旦活动 · 5 折','winter',.5,5)]},
+ {name:'Claude Sonnet 4.5',vendor:'Anthropic',title:'双旦狂欢 · 限时 5 折',rule:'窗口内且 groups 命中，5 天后恢复。',group:'event',offers:[offer('双旦狂欢 · 限时 5 折','winter',.5,5,{condition:'节日专享组'})]},
+ {name:'DeepSeek V3.2',vendor:'DeepSeek',title:'新春限时免费',rule:'免费优先，仍受每日额度约束。',group:'event',offers:[offer('新春 · 限时免费','spring',0,2,{condition:'每日 50 万 tokens'}),offer('新春折扣','spring',.7,2)]},
+ {name:'GLM-4.7',vendor:'智谱',title:'春节预热 · 3 天后开抢',rule:'开始前 7 天可预告，开抢前用原价。',group:'event',offers:[offer('春节限定 · 7 折','spring',.7,8,{start:3})]},
+ {name:'Kimi K2',vendor:'月之暗面',title:'优惠到期 · 已恢复原价',rule:'now ≥ end_at，到期即恢复，无需回写。',group:'event',offers:[offer('限时 5 折','winter',.5,0)]},
+ {name:'MiniMax M2.1',vendor:'MiniMax',title:'拉新专享 · 新用户首单 6 折',rule:'定向 groups 命中，受邀请注册未满 7 天。',group:'growth',offers:[offer('拉新专享 · 首单 6 折','referral',.6,6,{condition:'新用户专享 · 邀请注册 7 天内'})]},
+ {name:'Doubao Seed 1.8',vendor:'火山引擎',title:'优惠券 · 券后价',rule:'已领券且满 ¥100，和活动比较取更优。',group:'growth',offers:[offer('券后 · 券 ¥5','coupon',.95,10,{condition:'已领券 · 满 ¥100 可用'}),offer('活动 98 折','winter',.98,10)]},
+ {name:'Grok 4 Fast',vendor:'xAI',title:'黑五 · 优惠竞争',rule:'黑五 7 折与定向 8 折同时命中，取 7 折。',group:'growth',offers:[offer('黑五 · 限时 7 折','black',.7,7),offer('定向 8 折','referral',.8,7)]},
+ {name:'Nova 2 Lite',vendor:'Amazon',title:'待上架 · 后台态',rule:'早于 release_date，广场隐藏。',release:2},
+ {name:'Command R+',vendor:'Cohere',title:'已下架 · 后台态',rule:'期限已过，广场隐藏，数据保留 90 天。',sunset:-2}
+];
+const icons = {
+ preview:'<svg aria-hidden="true" viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="10" rx="2"/><path d="M2 7h12M5 2v4m6-4v4"/></svg>',
+ referral:'<svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="6" cy="5" r="2"/><path d="M2 14v-2a4 4 0 0 1 8 0v2m3-9v6m-3-3h6"/></svg>'
+};
+const get = id => document.getElementById(id);
+const root = document.documentElement;
+let day = 0;
+const restored = new Map();
+const sources = m => m.offers ?? [];
+function evaluate(m,index,at){
+ const release = restored.get(index) ?? m.release ?? -100;
+ const sunset = restored.has(index) ? Infinity : (m.sunset ?? m.auto ?? Infinity);
+ const left = sunset-at;
+ let state = '';
+ if(at < release) state='pending';
+ else if(left <= 0) state='retired';
+ else if(m.sunset != null && left <= 30) state=left <= 7 ? 'urgent':'warn';
+ else if(m.sunset == null && left <= 7) state='auto';
+ else if(at-release < 14) state='new';
+ const backstage = state==='pending'||state==='retired';
+ const eligible = backstage ? [] : sources(m).filter(p=>p.start<=at && at<p.end);
+ eligible.sort((a,b)=>a.factor-b.factor || b.priority-a.priority);
+ const promo = eligible[0];
+ const preview = backstage || promo ? null : sources(m).find(p=>at<p.start && p.start-at<=7);
+ return {state,backstage,left,release,promo,preview,multiple:eligible.length>1};
+}
+const price = value => '¥'+Number(value.toFixed(2));
+function markup(m,index,view){
+ const {state,backstage,left,release,promo,preview,multiple}=view;
+ const lifecycle = {
+  pending:'待上架',retired:'已下架',new:'<span class="star" aria-hidden="true">✦</span> NEW · 新模型',
+  warn:'<i class="dot" aria-hidden="true"></i> 即将下架',urgent:'<i class="dot" aria-hidden="true"></i> 仅剩 '+left+' 天',auto:'自动下架'
+ }[state];
+ const priority = ['urgent','warn','auto'].includes(state);
+ const effect = priority ? state : (promo?.tone ?? (state || (preview?'preview':'')));
+ const flow = ['new','launch','winter','spring','referral','black'].includes(effect);
+ const conditions = [];
+ if(state==='pending') conditions.push('第 '+release+' 天上线 · 仅后台可见');
+ if(state==='retired') conditions.push('仅后台可见 · 保留 90 天');
+ if(priority) conditions.push(state==='auto'?'30 天无调用 · 预告期剩 '+left+' 天':state==='urgent'?'下架中':'人工下架 · 剩 '+left+' 天');
+ if(state==='new') conditions.push('NEW 剩 '+(14-day+release)+' 天');
+ if(promo) conditions.push('优惠剩 '+(promo.end-day)+' 天',...(promo.condition?[promo.condition]:[]));
+ if(preview) conditions.push((preview.start-day)+' 天后 7 折开抢');
+ if(!conditions.length && sources(m).some(p=>p.end<=day)) conditions.push('已恢复原价 · 到期无需回写');
+ const base = promo?.tone==='coupon' ? [100,100] : (m.offers?.some(p=>p.tone==='coupon') ? [100,100] : [12,48]);
+ const prices = base.map((value,i)=>'<div><small>'+['输入','输出'][i]+' / 百万 tokens</small><br><strong>'+price(value*(promo?.factor??1))+'</strong>'+(promo?'<del>'+price(value)+'</del>':'')+'</div>').join('');
+ const badgeTone = state==='new'&&effect==='new'?'new new-chip':state;
+ const promoLabel = promo ? '<span class="chip '+(priority?'quiet':promo.tone)+'">'+(icons[promo.tone]??'')+promo.label+'</span>' : preview ? '<span class="chip preview">'+icons.preview+'开抢预告</span>' : '';
+ return '<article data-index="'+index+'" data-state="'+(state||'live')+'"><div class="frame '+effect+(flow?' flow':'')+(backstage?' backstage':'')+(promo?.factor===0?' free':'')+'"><div class="perimeter" aria-hidden="true"></div><div class="card" tabindex="0">'+
+ '<div class="top">'+(lifecycle?'<span class="chip '+badgeTone+'">'+lifecycle+'</span>':'')+'<small class="vendor">'+m.vendor+'</small></div>'+
+ (promo?.factor===0?'<span class="ribbon" aria-hidden="true">限时免费</span>':'')+
+ '<h3>'+m.name+'</h3><small>128K 上下文 · 文本</small><div class="prices">'+(backstage?'<small>当前不可用</small>':prices)+'</div><div class="offer">'+promoLabel+'</div>'+
+ '<div class="conditions"><small>'+conditions.join(' · ')+'</small>'+
+ (multiple||promo?.tone==='coupon'?'<details><summary>优惠规则</summary><small>其他优惠不叠加。与活动比较，取更优。</small></details>':'')+
+ (state==='retired'&&left>-90?'<button data-restore="'+index+'">模拟恢复</button> <small>恢复后重新上架</small>':'')+
+ '</div></div></div><p class="caption"><b>'+m.title+'</b>'+m.rule+'</p></article>';
+}
+function render(){
+ get('time').textContent='模拟时间 · 第 '+day+' 天';
+ get('grid').innerHTML=models.map((m,index)=>{
+  const filter=get('filter').value;
+  return filter==='all'||filter===(m.group??'life') ? markup(m,index,evaluate(m,index,day)):'';
+ }).join('');
+}
+let pending;
+function advance(next){
+ clearTimeout(pending);
+ const reduced=root.classList.contains('motion-off')||matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const leaving=[...get('grid').querySelectorAll('[data-index]')].filter(card=>{
+  const index=Number(card.dataset.index);
+  return evaluate(models[index],index,day).promo && !evaluate(models[index],index,next).promo;
+ });
+ day=next;
+ get('time').textContent='模拟时间 · 第 '+day+' 天';
+ if(reduced||!leaving.length){render();return;}
+ leaving.forEach(card=>card.classList.add('leaving'));
+ pending=setTimeout(render,500);
+}
+get('theme').onclick=()=>{
+ const dark=root.dataset.theme==='light';
+ root.dataset.theme=dark?'dark':'light';
+ get('theme').textContent=dark?'亮色主题':'暗色主题';
+ get('theme').setAttribute('aria-pressed',String(dark));
+};
+get('motion').onchange=()=>root.classList.toggle('motion-off',get('motion').checked);
+get('filter').onchange=()=>{clearTimeout(pending);render();};
+get('reset').onclick=()=>{clearTimeout(pending);restored.clear();day=0;render();};
+document.querySelectorAll('[data-step]').forEach(button=>button.onclick=()=>advance(day+Number(button.dataset.step)));
+get('grid').onclick=event=>{
+ const button=event.target.closest('[data-restore]');
+ if(!button)return;
+ clearTimeout(pending);
+ const index=Number(button.dataset.restore);
+ restored.set(index,day);
+ render();
+ get('grid').querySelector('[data-index="'+index+'"] .card')?.focus();
+};
+render();
+</script>
+</body>
+</html>

@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	// APIDUO:discount:BEGIN
 	"github.com/QuantumNous/new-api/pkg/apiduo/discount"
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
 	// APIDUO:discount:END
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -125,9 +126,16 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 		actualGroupRatio = userGroupRatio
 	}
 	// APIDUO:discount:BEGIN
-	// 音频路径自己算了一遍组倍率，这里必须同步折扣，否则语音请求永远按组价扣。
-	if rate, hit := discount.Resolve(discount.Parse(relayInfo.UserSetting.ApiduoDiscounts), relayInfo.UsingGroup, modelName, common.GetTimestamp()); hit {
-		actualGroupRatio = rate
+	if _, codingPlan := ctx.Get(model.CodingPlanTokenContextKey); !codingPlan {
+		view, _ := relayInfo.ApiduoPromoView.(*model.PromoView)
+		if view == nil {
+			view = model.NewPromoView(relaycommon.PromoAdmissionTime(ctx))
+			relayInfo.ApiduoPromoView = view
+		}
+		billingModel := relayInfo.GetBillingModelName()
+		personalRate, hasPersonal := discount.Resolve(discount.Parse(relayInfo.UserSetting.ApiduoDiscounts), relayInfo.UsingGroup, billingModel, view.Now().Unix())
+		promo := view.Resolve(billingModel, []string{relayInfo.UsingGroup})
+		actualGroupRatio = lifecycle.FinalGroupRatio(actualGroupRatio, promo, personalRate, hasPersonal)
 	}
 	// APIDUO:discount:END
 
@@ -253,7 +261,9 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		ModelName:  modelName,
 		UsePrice:   usePrice,
 		ModelRatio: modelRatio,
-		GroupRatio: groupRatio,
+		/* APIDUO:model-lifecycle:BEGIN */
+		GroupRatio: relayInfo.PriceData.GroupRatioInfo.ModelMultiplier(),
+		/* APIDUO:model-lifecycle:END */
 	}
 
 	quota, clamp := calculateAudioQuota(quotaInfo)
@@ -425,7 +435,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		ModelName:  billingModelName,
 		UsePrice:   usePrice,
 		ModelRatio: modelRatio,
-		GroupRatio: groupRatio,
+		/* APIDUO:model-lifecycle:BEGIN */
+		GroupRatio: relayInfo.PriceData.GroupRatioInfo.ModelMultiplier(),
+		/* APIDUO:model-lifecycle:END */
 	}
 
 	quota, clamp := calculateAudioQuota(quotaInfo)

@@ -2,7 +2,13 @@ import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
-import { getConfiguredGroupRatio, getDisplayGroupRatio } from './model-helpers'
+// APIDUO:plaza-pricing:BEGIN
+import {
+  getConfiguredGroupRatio,
+  getDisplayGroupRatio,
+  getDisplayPricing,
+} from './model-helpers'
+// APIDUO:plaza-pricing:END
 
 // ----------------------------------------------------------------------------
 // Price Calculation Utilities
@@ -21,8 +27,9 @@ export function calculateTokenPrice(
 ): number {
   // APIDUO:plaza-pricing:BEGIN
   if (model.price_missing) return Number.NaN
+  if (model.price && type === 'output') return model.price.base_output * ratio
+  const base = (model.price?.base_input ?? model.model_ratio * 2) * ratio
   // APIDUO:plaza-pricing:END
-  const base = model.model_ratio * 2 * ratio
 
   switch (type) {
     case 'input':
@@ -54,6 +61,24 @@ export function calculateTokenPrice(
         : Number.NaN
   }
 }
+
+// APIDUO:plaza-pricing:BEGIN
+export function displayTokenPrice(
+  model: PricingModel,
+  type: PriceType,
+  pricing: ReturnType<typeof getDisplayPricing>
+): number {
+  // The snapshot already includes the promo factor, but never the group multiplier.
+  if (model.price && pricing.promo && !model.price_missing) {
+    if (pricing.effectiveRatio === 0) return 0
+    if (type === 'input') return model.price.effective_input * pricing.baseRatio
+    if (type === 'output') {
+      return model.price.effective_output * pricing.baseRatio
+    }
+  }
+  return calculateTokenPrice(model, type, pricing.effectiveRatio)
+}
+// APIDUO:plaza-pricing:END
 
 function hasRatio(value: number | null | undefined): boolean {
   return value !== undefined && value !== null && Number.isFinite(Number(value))
@@ -112,9 +137,13 @@ export function formatPrice(
     return '-'
   }
 
-  const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
-
-  let priceInUSD = calculateTokenPrice(model, type, displayGroupRatio)
+  // APIDUO:plaza-pricing:BEGIN
+  let priceInUSD = displayTokenPrice(
+    model,
+    type,
+    getDisplayPricing(model, selectedGroup)
+  )
+  // APIDUO:plaza-pricing:END
   priceInUSD = applyRechargeRate(
     priceInUSD,
     showWithRecharge,

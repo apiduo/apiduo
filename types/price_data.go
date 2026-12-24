@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math"
 
+	/* APIDUO:model-lifecycle:BEGIN */
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
+	/* APIDUO:model-lifecycle:END */
 	"github.com/shopspring/decimal"
 )
 
@@ -19,7 +22,22 @@ type GroupRatioInfo struct {
 	GroupRatio        float64
 	GroupSpecialRatio float64
 	HasSpecialRatio   bool
+	/* APIDUO:model-lifecycle:BEGIN */
+	// PromoFactor 仅用于模型计费，未命中促销时为零。
+	PromoFactor float64
+	HasPromo    bool
+	/* APIDUO:model-lifecycle:END */
 }
+
+/* APIDUO:model-lifecycle:BEGIN */
+func (g GroupRatioInfo) ModelMultiplier() float64 {
+	if g.HasPromo && g.PromoFactor >= lifecycle.MinPromoFactor && g.PromoFactor <= 1 {
+		return g.GroupRatio * g.PromoFactor
+	}
+	return g.GroupRatio
+}
+
+/* APIDUO:model-lifecycle:END */
 
 type PriceData struct {
 	FreeModel             bool

@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -32,7 +33,7 @@ func modelPatchError(err error) error {
 		"field \"", "patch is empty", "invalid endpoints:", "endpoint ", "endpoints must ",
 		"invalid endpoint ", "invalid metadata matching rule", "invalid catalog visibility", "sync_official must ",
 		"sort_order must ", "context_length and ", "input_modalities contains ", "output_modalities contains ", "capabilities contains ",
-		"license contains ", "kind contains ", "release_date must ", "sunset_date must ", "alias_of ", "model \"",
+		"license contains ", "kind contains ", "release_date must ", "sunset_date must ", "new_promo_", "alias_of ", "model \"",
 		"select a saved vendor", "vendor does not exist", "Model name already exists",
 		"Model name cannot be empty", "Model name must not exceed ",
 	} {
@@ -68,7 +69,11 @@ func PatchModelMeta(c *gin.Context) {
 
 	mi := model.Model{Id: id}
 	if err := mi.Patch(patch); err != nil {
-		common.ApiErrorStatus(c, http.StatusOK, modelPatchError(err), invalid)
+		status := http.StatusOK
+		if strings.HasPrefix(err.Error(), "new_promo_") {
+			status = http.StatusBadRequest
+		}
+		common.ApiErrorStatus(c, status, modelPatchError(err), invalid)
 		return
 	}
 	model.RefreshPricing()
@@ -247,6 +252,16 @@ func GetModelPatchSchema(c *gin.Context) {
 			entry["format"] = "integer"
 			entry["minimum"] = 0
 			entry["maximum"] = 999999
+		case "auto_retire_pinned":
+			entry["values"] = []bool{true, false}
+		case "new_promo_kind":
+			entry["values"] = []string{"", "none", "discount"}
+			entry["clear"] = ""
+		case "new_promo_factor":
+			// 0 清除自定义系数，非零折扣必须满足最小值。
+			entry["minimum"], entry["maximum"], entry["clear"] = lifecycle.MinPromoFactor, 1, 0
+		case "new_promo_days":
+			entry["minimum"], entry["maximum"] = 0, 366
 		case "release_date", "sunset_date":
 			entry["format"] = "YYYY-MM-DD"
 		}

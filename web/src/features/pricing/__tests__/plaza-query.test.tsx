@@ -40,6 +40,9 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { readPricingFilterQuery, useFilters } from '../hooks/use-filters'
 import { pricingQueryOptions, usePricingData } from '../hooks/use-pricing-data'
+// APIDUO:model-lifecycle:BEGIN
+import { getSortPrice } from '../lib/filters'
+// APIDUO:model-lifecycle:END
 
 it('removes cleared filters and reset pages from shared URLs while retaining other parameters', async () => {
   function FilterControls() {
@@ -324,6 +327,64 @@ function row(model_name: string) {
     enable_groups: ['vip'],
   }
 }
+
+// APIDUO:model-lifecycle:BEGIN
+it('uses the pricing clock even after prefetch and restores the base at expiry', () => {
+  vi.useFakeTimers()
+  const client = new QueryClient()
+  const promo = {
+    source: 'campaign',
+    kind: 'discount',
+    factor: 0.5,
+    ends_at: 103,
+  }
+  const price = {
+    base_input: 8,
+    base_output: 16,
+    effective_input: 4,
+    effective_output: 8,
+  }
+  const lifecycle = { state: 'new', days_left: null }
+  client.setQueryData(['status'], {})
+  client.setQueryData(['pricing', 'anonymous'], {
+    now: 100,
+    vendors: [],
+    group_ratio: { vip: 2 },
+    data: [
+      { ...row('current'), lifecycle, price, promo },
+      { ...row('removed'), lifecycle },
+    ],
+  })
+  client.setQueryData(['model-catalog', 'anonymous'], {
+    now: 999,
+    data: ['current', 'removed'].map((name) => ({
+      ...row(name),
+      lifecycle: { state: 'sale' },
+      promo: { ...promo, ends_at: 2000 },
+      price: { ...price, effective_input: 1 },
+    })),
+  })
+  vi.advanceTimersByTime(2000)
+  const hook = renderHook(() => usePricingData(true, { includeUsage: false }), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
+  try {
+    const [current, removed] = hook.result.current.models
+    expect(current).toMatchObject({ serverNow: 102, price, promo, lifecycle })
+    expect(removed.promo).toBeUndefined()
+    expect(getSortPrice(current, 'input')).toBe(8)
+    act(() => vi.advanceTimersByTime(1000))
+    expect(getSortPrice(hook.result.current.models[0], 'input')).toBe(16)
+  } finally {
+    hook.unmount()
+    client.clear()
+    vi.useRealTimers()
+  }
+})
+
+// APIDUO:model-lifecycle:END
 
 it('normalizes compare after catalog settlement and preserves page, hash and page size across view changes', async () => {
   const rows = ['B', 'A', 'C', 'D', 'E'].map(row)

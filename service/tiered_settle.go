@@ -184,7 +184,9 @@ func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.B
 		return nil, nil
 	}
 
-	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
+	/* APIDUO:model-lifecycle:BEGIN */
+	groupRatio := relayInfo.PriceData.GroupRatioInfo.ModelMultiplier()
+	/* APIDUO:model-lifecycle:END */
 	if snap.GroupRatio == groupRatio {
 		return snap, nil
 	}

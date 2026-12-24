@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	// APIDUO:discount:BEGIN
 	"github.com/QuantumNous/new-api/pkg/apiduo/discount"
+	"github.com/QuantumNous/new-api/pkg/apiduo/lifecycle"
 	// APIDUO:discount:END
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -83,10 +84,19 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 	}
 
 	// APIDUO:discount:BEGIN
-	// 个人折扣按模型匹配，命中即覆盖最终组倍率；与 group_group_ratio 同为「覆盖、不相乘」。
-	if rate, ok := discount.Resolve(discount.Parse(relayInfo.UserSetting.ApiduoDiscounts), relayInfo.UsingGroup, relayInfo.GetBillingModelName(), common.GetTimestamp()); ok {
-		groupRatioInfo.GroupRatio = rate
-		groupRatioInfo.GroupSpecialRatio = rate
+	view, _ := relayInfo.ApiduoPromoView.(*model.PromoView)
+	if view == nil {
+		view = model.NewPromoView(relaycommon.PromoAdmissionTime(ctx))
+		relayInfo.ApiduoPromoView = view
+	}
+	billingModel := relayInfo.GetBillingModelName()
+	personalRate, hasPersonal := discount.Resolve(discount.Parse(relayInfo.UserSetting.ApiduoDiscounts), relayInfo.UsingGroup, billingModel, view.Now().Unix())
+	promo := view.Resolve(billingModel, []string{relayInfo.UsingGroup})
+	_, factor, hasPromo, personalApplied := lifecycle.SplitMultiplier(groupRatioInfo.GroupRatio, promo, personalRate, hasPersonal)
+	groupRatioInfo.PromoFactor, groupRatioInfo.HasPromo = factor, hasPromo
+	if personalApplied {
+		groupRatioInfo.GroupRatio = personalRate
+		groupRatioInfo.GroupSpecialRatio = personalRate
 		groupRatioInfo.HasSpecialRatio = true
 	}
 	// APIDUO:discount:END
@@ -150,7 +160,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		imageRatio, _ = ratio_setting.GetImageRatio(billingModelName)
 		audioRatio = ratio_setting.GetAudioRatio(billingModelName)
 		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(billingModelName)
-		ratio := modelRatio * groupRatioInfo.GroupRatio
+		/* APIDUO:model-lifecycle:BEGIN */
+		ratio := modelRatio * groupRatioInfo.ModelMultiplier()
+		/* APIDUO:model-lifecycle:END */
 		quota, err := common.QuotaFromFloatStrict(preConsumedTokens * ratio)
 		if err != nil {
 			return hosttypes.PriceData{}, err
@@ -171,7 +183,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	// check if free model pre-consume is disabled
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
 		// if model price or ratio is 0, do not pre-consume quota
-		if groupRatioInfo.GroupRatio == 0 {
+		/* APIDUO:model-lifecycle:BEGIN */
+		if groupRatioInfo.ModelMultiplier() == 0 {
+			/* APIDUO:model-lifecycle:END */
 			preConsumedQuota = 0
 			freeModel = true
 		} else if usePrice {
@@ -218,7 +232,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 			priceData.AddOtherRatio("n", float64(count))
 		}
 		if !usePrice {
-			quota, err := common.QuotaFromFloatStrict(priceData.ApplyOtherRatiosToFloat(info.ImageQuotaBeforeGroup * groupRatioInfo.GroupRatio))
+			/* APIDUO:model-lifecycle:BEGIN */
+			quota, err := common.QuotaFromFloatStrict(priceData.ApplyOtherRatiosToFloat(info.ImageQuotaBeforeGroup * groupRatioInfo.ModelMultiplier()))
+			/* APIDUO:model-lifecycle:END */
 			if err != nil {
 				return hosttypes.PriceData{}, err
 			}
@@ -226,7 +242,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 	}
 	if usePrice {
-		quotaToPreConsume := priceData.ApplyOtherRatiosToFloat(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+		/* APIDUO:model-lifecycle:BEGIN */
+		quotaToPreConsume := priceData.ApplyOtherRatiosToFloat(modelPrice * common.QuotaPerUnit * groupRatioInfo.ModelMultiplier())
+		/* APIDUO:model-lifecycle:END */
 		quota, err := common.QuotaFromFloatStrict(quotaToPreConsume)
 		if err != nil {
 			return hosttypes.PriceData{}, err
@@ -273,12 +291,16 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 
 	if usePrice {
 		var err error
-		quota, err = common.QuotaFromFloatStrict(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+		/* APIDUO:model-lifecycle:BEGIN */
+		quota, err = common.QuotaFromFloatStrict(modelPrice * common.QuotaPerUnit * groupRatioInfo.ModelMultiplier())
+		/* APIDUO:model-lifecycle:END */
 		if err != nil {
 			return hosttypes.PriceData{}, err
 		}
 		if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
-			if groupRatioInfo.GroupRatio == 0 || modelPrice == 0 {
+			/* APIDUO:model-lifecycle:BEGIN */
+			if groupRatioInfo.ModelMultiplier() == 0 || modelPrice == 0 {
+				/* APIDUO:model-lifecycle:END */
 				quota = 0
 				freeModel = true
 			}
@@ -286,13 +308,17 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	} else {
 		// 按量计费：以模型倍率的一半作为预扣额度
 		var err error
-		quota, err = common.QuotaFromFloatStrict(modelRatio / 2 * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+		/* APIDUO:model-lifecycle:BEGIN */
+		quota, err = common.QuotaFromFloatStrict(modelRatio / 2 * common.QuotaPerUnit * groupRatioInfo.ModelMultiplier())
+		/* APIDUO:model-lifecycle:END */
 		if err != nil {
 			return hosttypes.PriceData{}, err
 		}
 		modelPrice = -1
 		if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
-			if groupRatioInfo.GroupRatio == 0 || modelRatio == 0 {
+			/* APIDUO:model-lifecycle:BEGIN */
+			if groupRatioInfo.ModelMultiplier() == 0 || modelRatio == 0 {
+				/* APIDUO:model-lifecycle:END */
 				quota = 0
 				freeModel = true
 			}
@@ -441,26 +467,32 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	if trace.BillingUnit != billingexpr.BillingUnitRequest {
 		quotaBeforeGroup *= preConsumeMultiplier
 	}
-	preConsumedQuota, err := billingexpr.QuotaRoundStrict(quotaBeforeGroup * groupRatioInfo.GroupRatio)
+	/* APIDUO:model-lifecycle:BEGIN */
+	preConsumedQuota, err := billingexpr.QuotaRoundStrict(quotaBeforeGroup * groupRatioInfo.ModelMultiplier())
+	/* APIDUO:model-lifecycle:END */
 	if err != nil {
 		return hosttypes.PriceData{}, err
 	}
 
 	freeModel := false
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
-		if groupRatioInfo.GroupRatio == 0 {
+		/* APIDUO:model-lifecycle:BEGIN */
+		if groupRatioInfo.ModelMultiplier() == 0 {
+			/* APIDUO:model-lifecycle:END */
 			preConsumedQuota = 0
 			freeModel = true
 		}
 	}
 
 	snapshot := &billingexpr.BillingSnapshot{
+		/* APIDUO:model-lifecycle:BEGIN */
+		GroupRatio: groupRatioInfo.ModelMultiplier(),
+		/* APIDUO:model-lifecycle:END */
 		EstimatedImageCount:       trace.ImageCount,
 		BillingMode:               billing_setting.BillingModeTieredExpr,
 		ModelName:                 billingModelName,
 		ExprString:                exprStr,
 		ExprHash:                  exprHash,
-		GroupRatio:                groupRatioInfo.GroupRatio,
 		EstimatedPromptTokens:     promptTokens,
 		EstimatedCompletionTokens: 0,
 		PreConsumeMultiplier:      preConsumeMultiplier,

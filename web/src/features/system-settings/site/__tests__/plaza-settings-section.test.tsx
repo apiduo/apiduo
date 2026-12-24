@@ -59,7 +59,24 @@ function lastOptions() {
   return call[0].options as Record<string, string>
 }
 
+const defaults = {
+  new_days: 14,
+  warn_days: 30,
+  urgent_days: 7,
+  unused_days: 30,
+  grace_days: 7,
+  auto_retire_mode: 'execute',
+}
+const settings = {
+  options: defaults,
+  defaults,
+  idle_scan_at: 0,
+  tracking_ready: false,
+}
 beforeEach(() => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: settings },
+  })
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
   vi.mocked(updateSystemOptionsBatch).mockClear()
   vi.mocked(updateSystemOptionsBatch).mockResolvedValue({
@@ -358,4 +375,91 @@ it('preserves banner input typed while the banner request is pending', async () 
     await screen.findByRole('button', { name: 'Save Changes' })
   ).toBeEnabled()
   expect(light).toHaveValue('https://example.com/light-saved-local')
+})
+
+it('keeps lifecycle drafts through scans and resets only after a successful settings update', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: { total_calls: 12, active_models: 3, updated_models: 2 },
+    },
+  })
+  vi.mocked(api.get)
+    .mockResolvedValueOnce({ data: { success: true, data: settings } })
+    .mockResolvedValue({
+      data: {
+        success: true,
+        data: { ...settings, tracking_ready: true, idle_scan_at: 1798112101 },
+      },
+    })
+  renderSection()
+  const input = await screen.findByLabelText(/New model badge/)
+  expect(input).toHaveAttribute('placeholder', '14')
+  expect(screen.getByText(/Never scanned/)).toBeVisible()
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  await user.clear(input)
+  await user.type(input, '25')
+  await user.selectOptions(
+    screen.getByLabelText('Automatic retirement'),
+    'recommend'
+  )
+  await user.click(screen.getByRole('button', { name: 'Scan now' }))
+  expect(await screen.findByText('Ready')).toBeVisible()
+  expect(
+    await screen.findByText(/Calls 12 · Active models 3 · Updated 2/)
+  ).toBeVisible()
+  expect(input).toHaveValue(25)
+  expect(api.post).toHaveBeenCalledWith(
+    '/api/apiduo/admin/model-lifecycle/scan'
+  )
+  vi.mocked(api.put).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        ...settings,
+        options: { ...defaults, new_days: 24, auto_retire_mode: 'recommend' },
+      },
+    },
+  })
+  expect(save).toBeEnabled()
+  await user.click(save)
+  await waitFor(() =>
+    expect(screen.getByLabelText(/New model badge/)).toHaveValue(24)
+  )
+  expect(api.put).toHaveBeenCalledWith(
+    '/api/apiduo/admin/model-lifecycle/settings',
+    { ...defaults, new_days: 25, auto_retire_mode: 'recommend' }
+  )
+  expect(save).toBeDisabled()
+  expect(updateSystemOptionsBatch).not.toHaveBeenCalled()
+})
+
+it('explains why a scan was skipped and rejects an urgent notice longer than the warning', async () => {
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        total_calls: 0,
+        active_models: 0,
+        updated_models: 0,
+        skipped: 'no_traffic',
+      },
+    },
+  })
+  const user = userEvent.setup()
+  renderSection()
+  await user.click(await screen.findByRole('button', { name: 'Scan now' }))
+  expect(await screen.findByText(/No usage in the last 30 days/)).toBeVisible()
+  const urgent = screen.getByLabelText(/Urgent notice/)
+  await user.clear(urgent)
+  await user.type(urgent, '31')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(
+    await screen.findByText(
+      'The urgent notice cannot exceed the retirement notice.'
+    )
+  ).toBeVisible()
+  expect(api.put).not.toHaveBeenCalled()
 })

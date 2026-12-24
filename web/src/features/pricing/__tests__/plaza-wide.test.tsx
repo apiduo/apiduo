@@ -274,10 +274,10 @@ it('uses the catalog date for both NEW badges and ticker membership', async () =
     expect(within(ticker).getByText('demo-main')).toBeVisible()
     expect(within(ticker).queryByText('other')).not.toBeInTheDocument()
     expect(
-      within(screen.getByTitle('demo-main')).getByText('New')
+      within(screen.getByTitle('demo-main')).getByText('NEW · New model')
     ).toBeVisible()
     expect(
-      within(screen.getByTitle('other')).queryByText('New')
+      within(screen.getByTitle('other')).queryByText('NEW · New model')
     ).not.toBeInTheDocument()
   } finally {
     close()
@@ -578,7 +578,7 @@ it('shares ordered visible comparisons across tray, checkboxes and dialog after 
 })
 
 // APIDUO:plaza-tests:BEGIN
-it('uses fresh pricing ordering when a cached catalog refresh fails', async () => {
+it('uses fresh pricing order and lifecycle when a cached catalog refresh fails', async () => {
   const initial = [
     { ...main, sort_order: 5, listed_at: 100 },
     { ...other, sort_order: 0, listed_at: 200 },
@@ -589,8 +589,28 @@ it('uses fresh pricing ordering when a cached catalog refresh fails', async () =
   } as typeof prices)
   vi.mocked(getModelCatalog).mockResolvedValueOnce({
     ...catalog,
-    data: initial,
-  } as typeof catalog)
+    now: 100,
+    data: [
+      {
+        ...initial[0],
+        lifecycle: { state: 'warn', days_left: 18 },
+        promo: {
+          source: 'campaign',
+          kind: 'discount',
+          factor: 0.5,
+          label: 'Catalog deal',
+          ends_at: 20000,
+        },
+        price: {
+          base_input: 12,
+          base_output: 24,
+          effective_input: 6,
+          effective_output: 12,
+        },
+      },
+      initial[1],
+    ],
+  })
   const { client, close } = show('/pricing/')
   try {
     const cardOrder = () =>
@@ -599,8 +619,16 @@ it('uses fresh pricing ordering when a cached catalog refresh fails', async () =
         .map((element) => element.getAttribute('aria-label'))
     await waitFor(() => expect(cardOrder()).toEqual(['demo-main', 'other']))
 
+    expect(await screen.findByText('Catalog deal')).toBeVisible()
+    expect(screen.getByText('Retiring soon · 18 days left')).toBeVisible()
+
     const cleared = [
-      { ...main, sort_order: 0, listed_at: 100 },
+      {
+        ...main,
+        sort_order: 0,
+        listed_at: 100,
+        lifecycle: { state: 'auto', days_left: 5 },
+      },
       { ...other, sort_order: 0, listed_at: 200 },
     ]
     vi.mocked(getPricing).mockResolvedValue({
@@ -617,6 +645,8 @@ it('uses fresh pricing ordering when a cached catalog refresh fails', async () =
       ])
     })
     await waitFor(() => expect(cardOrder()).toEqual(['other', 'demo-main']))
+    expect(screen.queryByText('Catalog deal')).toBeNull()
+    expect(screen.getByText('Automatic retirement · 5 days left')).toBeVisible()
   } finally {
     close()
   }

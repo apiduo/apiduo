@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型生命周期与促销 · 产品原型</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#f6f6f3;--paper:#fff;--sub:#f0f1ed;--line:#dcded8;--ink:#1a2223;--muted:#536161;--new:#005b70;--new-bg:#dff3f7;--warn:#754508;--warn-bg:#fff1d8;--urgent:#962746;--urgent-bg:#fce6ed;--auto:#394d76;--auto-bg:#eaf0ff;--promo:#883c1c;--promo-bg:#faede4}
+[data-theme=dark]{color-scheme:dark;--bg:#111617;--paper:#191f20;--sub:#222a2a;--line:#394444;--ink:#eef4f1;--muted:#b1bfbd;--new:#9ce4ed;--new-bg:#18363c;--warn:#ffd497;--warn-bg:#392c1c;--urgent:#ffb2c9;--urgent-bg:#43232e;--auto:#c5d4ff;--auto-bg:#27334b;--promo:#ffc2a0;--promo-bg:#3d2a23}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{position:sticky;top:0;z-index:2;background:var(--paper);border-bottom:1px solid var(--line)}
+.wrap,main{max-width:1440px;margin:auto;padding:12px 32px}
+main{padding-top:32px;padding-bottom:48px}
+.bar,.row,.fields,.legend,.flow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.bar{justify-content:space-between;margin-bottom:10px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+button,input,select{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:5px 9px;max-width:100%}
+button{cursor:pointer}button:hover{background:var(--sub)}button:active{transform:scale(.972)}
+:focus-visible{outline:2px solid var(--new);outline-offset:2px}
+[aria-pressed=true],.primary{background:var(--ink);color:var(--paper)}[aria-pressed=true]:hover,.primary:hover{background:var(--muted);color:var(--paper)}
+h1,h2,h3,p{margin:0}h1{font-size:18px}h2{font-size:32px;letter-spacing:-.035em}h3{font-size:18px}
+small,.small{font-size:12px;color:var(--muted)}.lead{color:var(--muted);margin:4px 0 16px}
+.legend{margin-bottom:20px}
+#stats{padding:12px 0;border-block:1px solid var(--line);margin-bottom:16px;gap:20px}
+#stats strong{margin-left:6px;color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0;display:flex;flex-direction:column}
+.card h3{overflow-wrap:anywhere;margin-top:6px}.slot{min-height:27px}
+.tag{position:relative;display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:5px;font-size:12px;font-weight:650;background:var(--sub);color:var(--muted)}
+.new{color:var(--new);background:var(--new-bg)}.warn{color:var(--warn);background:var(--warn-bg)}.urgent{color:var(--urgent);background:var(--urgent-bg)}.auto{color:var(--auto);background:var(--auto-bg)}.promo{color:var(--promo);background:var(--promo-bg)}
+.card.new-card{border-color:var(--new)}.new-card::before,.urgent-card::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none}
+.new-card::before{padding:1px;background:linear-gradient(110deg,transparent,var(--new),transparent);mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;animation:edge 5s ease-in-out infinite alternate}
+.urgent-card::after{box-shadow:0 0 18px var(--urgent);animation:edge 2s ease-in-out infinite alternate}
+@keyframes edge{from{opacity:.06}to{opacity:.45}}
+.tag.new{overflow:hidden}.tag.new::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent,var(--paper),transparent);animation:sweep 5s infinite;pointer-events:none}
+@keyframes sweep{0%,55%{transform:translateX(-120%)}85%,100%{transform:translateX(120%);opacity:.25}}
+.spark{width:12px;height:12px;fill:currentColor;animation:edge 2s infinite alternate}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor;position:relative}.dot::after{content:"";position:absolute;inset:0;border-radius:inherit;background:inherit;animation:pulse 2.5s infinite}.urgent .dot::after{animation-duration:1.3s}.tag.urgent::before{content:"";position:absolute;inset:0;border:1px solid;border-radius:inherit;animation:halo 1.6s infinite}
+@keyframes pulse{from{opacity:.7}to{opacity:0;transform:scale(3)}}
+@keyframes halo{from{opacity:.35}to{opacity:0;transform:scale(1.07,1.35)}}
+.price{display:grid;grid-template-columns:1fr 1fr;border-block:1px solid var(--line);margin:10px 0;padding:8px 0;gap:8px}.price b{font-size:18px}.price del{color:var(--muted);font-size:12px}.offer{min-height:48px}.foot{margin-top:auto;padding-top:6px}
+.columns{display:grid;grid-template-columns:minmax(290px,1fr) minmax(0,2fr);gap:24px}.section{border-top:1px solid var(--line);padding:12px 0}.section h3{margin-bottom:8px}
+.list{display:grid;gap:6px;margin:10px 0}.campaign{text-align:left;display:grid;gap:4px}.campaign span{color:inherit}progress{width:100%;height:7px;accent-color:var(--new)}
+.fields{align-items:end;margin:8px 0}.fields label{display:grid;gap:4px;font-size:12px}.fields label:has([type=checkbox]){display:flex;align-items:center}.fields input[type=number]{width:86px}
+fieldset{border:1px solid var(--line);margin:8px 0;padding:8px}.chip{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:6px;padding:3px 6px;margin:3px;overflow-wrap:anywhere}.chip:has(:checked){background:var(--new-bg);color:var(--new)}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap}tr:has([aria-pressed=true]){background:var(--sub)}
+pre{overflow:auto;background:var(--sub);padding:12px;font-size:12px}code{overflow-wrap:anywhere}
+.flow b{border:1px solid var(--line);background:var(--paper);padding:10px}.contract{max-width:1040px}
+.motion-off *, .motion-off *::before,.motion-off *::after{animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:780px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}.wrap,main{padding-inline:16px}}
+@media(max-width:460px){.grid{grid-template-columns:1fr}.wrap{padding-block:8px}h2{font-size:24px}}
+/* Product surfaces */
+header{background:color-mix(in srgb,var(--paper) 86%,transparent);backdrop-filter:blur(18px) saturate(135%)}
+.wrap,main{max-width:1504px;padding-inline:clamp(16px,3vw,44px)}
+main{padding-top:34px;padding-bottom:64px}
+h1{display:flex;align-items:center;gap:8px;font-size:15px}h1 span{color:var(--muted)}
+.brand-mark{width:23px;height:23px;border-radius:7px;background:linear-gradient(145deg,#192d55,#00677c);box-shadow:inset 0 0 0 1px #ffffff38;display:grid;place-items:center}
+.brand-mark::after{content:"";width:11px;height:11px;background:#d8f9ff;clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%)}
+nav{background:var(--sub);border:1px solid var(--line);padding:3px;border-radius:100px}nav button{border:0;border-radius:100px;background:transparent;padding-inline:12px}
+.timebar{padding-top:9px;border-top:1px solid var(--line)}.timebar label{font-size:12px;color:var(--muted)}.timebar input{font-size:17px;font-weight:650}
+.timebar button{border-radius:100px}.timebar .primary{color:#fff;background:linear-gradient(110deg,#273753,#006377);border-color:transparent;padding-inline:14px}
+#motion{appearance:none;width:30px;height:17px;border-radius:100px;padding:0;vertical-align:middle;background:var(--sub);position:relative}
+#motion::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;background:var(--muted);border-radius:50%}#motion:checked::after{transform:translateX(13px);background:var(--new)}
+#theme::before{content:"◐";margin-right:5px}
+h2{font-size:clamp(27px,4vw,36px)}.lead{margin-bottom:18px}
+.grid{gap:14px}.card{border-radius:16px;isolation:isolate;padding:16px;box-shadow:0 1px 2px #0000000b,0 12px 24px -22px #0006;transition:transform 180ms,box-shadow 180ms}
+.card:hover{transform:translateY(-2px);box-shadow:0 4px 10px #0001,0 16px 28px -20px #0007}
+.card h3{font-size:17px}.slot{display:flex;gap:4px;justify-content:space-between;align-items:center;min-height:27px}.vendor{margin-left:auto;white-space:nowrap}.vendor::before{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:currentColor;margin:0 5px 2px 0}
+.tag{border-radius:100px;white-space:nowrap}.tag.new{background:linear-gradient(105deg,var(--auto-bg),var(--new-bg))}
+.card.new-card{border-color:var(--line)}.new-card::before{background:linear-gradient(115deg,#7779e3,#22a6b7,transparent 78%);animation:edge-flow 6s ease-in-out infinite alternate}
+@keyframes edge-flow{from{opacity:.5;transform:translateX(-.6px)}to{opacity:1;transform:translateX(.6px)}}
+.warn-card{border-left:2px solid var(--warn)}.urgent-card{border-color:color-mix(in srgb,var(--urgent) 50%,var(--line))}.urgent-card::after{border:1px solid var(--urgent);animation-duration:2.4s}.tag.auto{border:1px dashed currentColor}
+.glyph{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.winter{--a:#9c335b;--b:#d6a86f;--offer-ink:#802344}.spring{--a:#b83024;--b:#c38b32;--offer-ink:#8c2d20}.black{--a:#292d37;--b:#ad873b;--offer-ink:#514017}.launch{--a:#5147aa;--b:#177c8a;--offer-ink:#403483}
+[data-theme=dark] .winter{--offer-ink:#ffc1d6}[data-theme=dark] .spring{--offer-ink:#ffc5a3}[data-theme=dark] .black{--offer-ink:#ffe0a0}[data-theme=dark] .launch{--offer-ink:#d1ccff}
+.has-promo{background:linear-gradient(135deg,color-mix(in srgb,var(--a,var(--promo)) 6%,var(--paper)),var(--paper) 64%)}
+.has-promo .price b{color:var(--offer-ink,var(--promo))}
+.has-promo .promo{color:var(--offer-ink,var(--promo));background:linear-gradient(100deg,color-mix(in srgb,var(--a,var(--promo)) 12%,var(--paper)),color-mix(in srgb,var(--b,var(--promo)) 15%,var(--paper)))}
+.preview{border:1px dashed var(--line)}.price b{font-size:26px;letter-spacing:-.035em}.price b span{font-size:17px;margin-right:1px}.offer .small{margin-top:3px}
+.columns{grid-template-columns:minmax(300px,1fr) minmax(0,2.55fr);gap:20px}.columns>section{min-width:0}.section h3{margin-bottom:10px}
+.campaign,.edit-split,.scroll,#campaignEditor{border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+.campaign{grid-template-columns:minmax(0,1fr) auto;border-left:3px solid var(--a,var(--line));padding:9px 12px;gap:4px 8px}.campaign strong{overflow-wrap:anywhere}.campaign[aria-pressed=true]{color:var(--ink);outline:1px solid var(--a,var(--new));background:var(--sub)}.campaign .tag{justify-self:end;color:var(--muted)}.campaign[data-status="进行中"] .tag{color:var(--new);background:var(--new-bg)}
+.timeline{grid-column:1/-1;display:block;position:relative;height:4px;margin:5px 1px;background:var(--line);border-radius:8px}.timeline i{display:block;width:var(--today);height:100%;background:linear-gradient(90deg,var(--a,var(--new)),var(--b,var(--new)));border-radius:inherit}.timeline::after{content:"";position:absolute;left:var(--today);top:-3px;width:2px;height:10px;background:var(--ink)}
+#campaignEditor,.edit-split{padding:12px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fields input:not([type=checkbox]),.fields select{width:100%;height:34px;font-size:12px}.chip{cursor:pointer;border-radius:100px;font-size:12px}.chip input{accent-color:var(--new)}
+#feedback:not(:empty){border-left:2px solid var(--new);padding:4px 8px;margin:5px 0;color:var(--new)}
+#config{grid-template-columns:repeat(5,minmax(0,1fr));margin:0 0 12px}#config label{border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:8px;font-weight:650}#config small{overflow-wrap:anywhere}
+th{letter-spacing:.045em;background:var(--sub);color:var(--muted)}td,th{padding:7px 7px}tbody tr:nth-child(even){background:color-mix(in srgb,var(--sub) 48%,var(--paper))}tbody tr:hover,tbody tr:has([aria-pressed=true]){background:var(--new-bg)}tr:has([aria-pressed=true]) td:first-child{box-shadow:inset 3px 0 var(--new)}td button{font-size:12px;padding:3px 6px}
+.edit-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:12px 0}.edit-split .section{border:0;padding:0}
+pre{max-height:320px;background:#172124;color:#dcece9;border:1px solid #3b494b;border-radius:10px}
+.contract{max-width:1504px}.diagram,.mini-card,.reasons li,.contract .section>ol li{border:1px solid var(--line);border-radius:12px;background:var(--paper);padding:10px 13px}.flow{gap:10px}.flow b{border-radius:8px}.flow b.new,.flow b.warn,.flow b.auto{background:var(--sub)}.flow small{display:block}.branch{margin-top:8px}.return{margin:8px 0;color:var(--new)}
+.rule-pair,.contract .section>ol{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px}.mini-card{max-width:300px;margin-bottom:8px}.mini-card h3{margin-top:4px}.mini-card .price{padding:3px}.reasons{display:grid;gap:6px;margin:0;padding-left:22px}
+@media(max-width:1050px){.columns{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){.edit-split,.rule-pair,.contract .section>ol{grid-template-columns:1fr}#config{grid-template-columns:repeat(3,minmax(0,1fr))}.bar{gap:6px}h1{flex-wrap:wrap}header{position:static}}
+@media(prefers-reduced-motion:reduce){button:active,.card:hover{transform:none}}
+.motion-off button:active,.motion-off .card:hover{transform:none}
+.fields input[type=datetime-local]{height:auto;min-height:38px;padding:7px 9px;line-height:1.4}
+#campaignEditor .campaign-switch{grid-column:1/-1;position:relative;display:flex;gap:8px;align-items:center;justify-self:start;border:1px solid var(--line);border-radius:99px;padding:5px 10px;cursor:pointer}
+.campaign-switch input,.chip input{position:absolute;width:1px;height:1px;padding:0;margin:0;opacity:0}
+.campaign-switch .track{width:28px;height:16px;position:relative;border-radius:99px;background:var(--muted)}
+.campaign-switch .track::after{content:"";position:absolute;top:3px;left:3px;width:10px;height:10px;background:white;border-radius:50%}
+.campaign-switch:has(:checked) .track,.chip:has(:checked)::before{background:#176276}
+.campaign-switch:has(:checked) .track::after{transform:translateX(12px)}
+.chip{position:relative;gap:5px}.chip::before{content:"";width:12px;height:12px;flex:none;border:1px solid var(--muted);border-radius:4px}
+.chip:has(:checked){border-color:var(--new);background:var(--new-bg);color:var(--new)}
+.chip:has(:checked)::before{border-color:#176276}
+.chip:has(:checked)::after{content:"";position:absolute;left:10px;top:50%;width:4px;height:7px;border:solid white;border-width:0 1.5px 1.5px 0;transform:translateY(-58%) rotate(45deg)}
+.chip:has(:focus-visible),.campaign-switch:has(:focus-visible){outline:2px solid var(--new);outline-offset:2px}
+.diagram{overflow:auto}.state-chart{display:block;width:100%;min-width:920px;color:var(--muted)}
+.state-chart .link{fill:none;stroke:currentColor;stroke-width:1.5;marker-end:url(#stateArrow)}
+.state-chart .back{stroke:var(--new);stroke-dasharray:5 4}
+.state-chart rect{fill:var(--sub);stroke:var(--line)}
+.state-chart .new rect{fill:var(--new-bg);stroke:var(--new)}.state-chart .warn rect{fill:var(--warn-bg);stroke:var(--warn)}.state-chart .auto rect{fill:var(--auto-bg);stroke:var(--auto)}
+.state-chart text{fill:var(--ink);text-anchor:middle;font-size:15px;font-weight:650}.state-chart .note,.state-chart .back-label{fill:var(--muted);font-size:12px;font-weight:500}.state-chart .back-label{fill:var(--new)}
+.card{min-height:285px}.card.new-card,.card.has-promo{background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--a,var(--new)) 9%,transparent),transparent 62%),var(--paper)}
+.tag.new{background:linear-gradient(110deg,#47358e,#005e70);color:white}
+.tag.new::after{background:linear-gradient(100deg,transparent,#ffffff42,transparent)}
+.has-promo .promo{background:linear-gradient(105deg,color-mix(in srgb,var(--a,var(--promo)) 19%,var(--paper)),color-mix(in srgb,var(--b,var(--promo)) 29%,var(--paper)));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--offer-ink,var(--promo)) 22%,transparent)}
+.free-offer .promo{font-weight:750;background:linear-gradient(105deg,color-mix(in srgb,var(--a,var(--promo)) 25%,var(--paper)),color-mix(in srgb,var(--b,var(--promo)) 37%,var(--paper)))}
+.viewer-control{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.mode-control{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.mode-control [hidden]{display:none}.mode-control p{flex-basis:100%}.campaign .group-label{justify-self:end;background:var(--auto-bg);color:var(--auto);white-space:normal;overflow-wrap:anywhere}
+.offer .tag{white-space:normal}
+</style>
+<header><div class="wrap">
+<div class="bar"><h1><i class="brand-mark" aria-hidden="true"></i>Model Lifecycle <span>· 模型生命周期与促销</span></h1><nav aria-label="视图">
+<button data-view="market" aria-controls="market" aria-pressed="true">模型广场</button><button data-view="ops" aria-controls="ops" aria-pressed="false">运营后台</button><button data-view="rules" aria-controls="rules" aria-pressed="false">规则与契约</button>
+</nav><div class="row"><label><input id="motion" type="checkbox"> 减少动效</label><button id="theme" aria-pressed="false">深色主题</button></div></div>
+<div class="row timebar"><strong>时间机器</strong><label for="clock">模拟时间（本地）</label><input id="clock" type="datetime-local" step="1"><button id="reset">重置现在</button><button data-step="1">+1 天</button><button data-step="7">+7 天</button><button data-step="14">+14 天</button><button data-step="30">+30 天</button><button id="play" class="primary">▶ 演示 60 天</button><label class="viewer-control">预览身份 <select id="viewer"><option value="">访客（default）</option><option value="vip">VIP</option><option value="coding">coding 组</option></select></label></div>
+</div></header>
+<main>
+<section id="market"><h2>模型广场</h2><p class="lead">生命周期标识与活动促销独立展示，读取时按当前时间求值。推进时间，查看上下架与价格变化。</p>
+<div class="legend" aria-label="图例"><span class="tag new">NEW · 新模型</span><span class="tag warn">即将下架</span><span class="tag urgent">紧急下架</span><span class="tag auto">自动下架</span><span class="tag promo">促销折扣</span><span class="tag promo">限时免费</span></div>
+<div id="stats" class="row small"></div><div id="cards" class="grid"></div>
+<p class="small" style="margin-top:16px">价格单位为人民币／百万 tokens。服务端计算并下发定价快照，活动变更后最迟 1 分钟失效。本页使用模拟服务端。</p></section>
+<section id="ops" hidden><h2>运营后台</h2><p class="lead">编辑即时生效，时间推进时重新求值。刷新页面恢复样例。</p>
+<div class="columns"><section class="section"><h3>促销活动</h3><button id="create">新建活动 · 复制当前</button><div id="campaigns" class="list"></div>
+<div id="campaignEditor"></div><p id="feedback" role="status"></p><p class="small">到期按读取时间恢复原价。同一模型取最优优惠，活动之间不叠加。</p></section>
+<section class="section"><h3>模型生命周期</h3><div id="config" class="fields"></div><div class="mode-control"><label for="retireMode">自动下架模式</label><select id="retireMode"><option value="execute">自动执行</option><option value="recommend">仅推荐</option></select><span id="retirePending" class="tag warn" aria-live="polite" hidden></span><p class="small">自动执行：30 天无调用进入 7 天预告，到期隐藏并禁用 abilities。仅推荐：广场不倒计时、不隐藏，后台待处理由运营确认。</p></div><div id="models" class="scroll"></div><div class="edit-split"><div id="modelEditor" class="section"></div><aside><h3>广场预览</h3><div id="modelPreview"></div></aside></div>
+<h3>实时派生 JSON</h3><pre id="json"></pre></section></div></section>
+<section id="rules" class="contract" hidden><h2>规则与契约</h2><p class="lead">每次读取按服务端时间派生生命周期与价格。</p>
+<div class="section"><h3>生命周期状态机</h3><div class="diagram"><svg class="state-chart" viewBox="0 0 1000 278" role="img" aria-labelledby="stateChartTitle stateChartDesc"><title id="stateChartTitle">模型生命周期状态图</title><desc id="stateChartDesc">待上架、上新、在售、人工倒计时和已下架。无成功调用进入自动预告，有成功调用返回在售。</desc><defs><marker id="stateArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M1 1l6 3-6 3" fill="none" stroke="context-stroke"/></marker></defs><path class="link" d="M152 65H198"/><path class="link" d="M353 65H401"/><path class="link" d="M531 65H580"/><path class="link" d="M759 65H828"/><path class="link" d="M466 94V138"/><path class="link" d="M550 167H603"/><path class="link" d="M759 167H906V94"/><path class="link back" d="M681 196V224H360V112Q360 80 401 80"/><g class="" transform="translate(16 36)"><rect width="136" height="58" rx="10"/><text x="68.0" y="35">待上架</text></g><g class="new" transform="translate(198 36)"><rect width="155" height="58" rx="10"/><text x="77.5" y="25">上新</text><text class="note" x="77.5" y="44">0–14 天 · 到期移除 NEW</text></g><g class="" transform="translate(401 36)"><rect width="130" height="58" rx="10"/><text x="65.0" y="35">在售</text></g><g class="warn" transform="translate(580 36)"><rect width="179" height="58" rx="10"/><text x="89.5" y="25">人工倒计时</text><text class="note" x="89.5" y="44">≤30 天 · ≤7 天转紧急</text></g><g class="" transform="translate(828 36)"><rect width="156" height="58" rx="10"/><text x="78.0" y="25">已下架</text><text class="note" x="78.0" y="44">可恢复 · 保留 90 天</text></g><g class="" transform="translate(382 138)"><rect width="168" height="58" rx="10"/><text x="84.0" y="35">30 天无成功调用</text></g><g class="auto" transform="translate(603 138)"><rect width="156" height="58" rx="10"/><text x="78.0" y="25">自动预告</text><text class="note" x="78.0" y="44">7 天</text></g><text class="note" x="556" y="24">设置人工下架时间</text><text class="note" x="820" y="154">预告到期</text><text class="back-label" x="521" y="247">期间有成功调用取消</text><text class="note" x="169" y="157">pin = 豁免自动下架</text><text class="note" x="169" y="183">人工 sunset_date 优先于自动规则</text></svg></div></div>
+<p class="small">仅推荐模式：自动分支不预告、不下架，只在后台给出推荐下架，确认后才下架。</p>
+<div class="rule-pair">
+<section class="section"><h3>卡片信息层级</h3><div class="mini-card"><span class="tag new">① NEW · 新模型</span><h3>模型名称</h3><div class="price"><b>¥12</b><b>¥60</b></div><span class="tag promo">② 上新特惠 · 剩 9 天</span></div>
+<p class="small">① 生命周期互斥。紧急下架 &gt; 人工预告 &gt; 自动预告 &gt; 上新。<br>② 价格区优惠独立展示。紧急下架时提示「下架中」。<br>③ 同卡最多两个视觉焦点。</p></section>
+<section class="section"><h3>为什么读取时求值</h3><ol class="reasons"><li><strong>单一时间函数</strong><br>按服务端当前时间和配置推导状态。</li><li><strong>到期无需回写</strong><br>徽标消失和原价恢复随时间边界生效。</li><li><strong>展示与计费同源</strong><br>目录直接展示服务端定价快照。</li></ol></section></div>
+<div class="section"><h3>元数据与接口</h3><div class="scroll"><table><thead><tr><th>实体</th><th>字段</th><th>含义</th></tr></thead><tbody>
+<tr><td>models</td><td>release_date, sunset_date</td><td>上架时间、可空人工下架时间</td></tr>
+<tr><td>models</td><td>last_used_at, auto_retire_pinned</td><td>最近成功消费、自动下架豁免</td></tr>
+<tr><td>models</td><td>new_promo_kind, new_promo_factor, new_promo_days</td><td>上新优惠类型、比例与时长</td></tr>
+<tr><td>promotions</td><td>id, name, theme, kind, factor, copy</td><td>活动标识、主题、优惠及文案</td></tr>
+<tr><td>promotions</td><td>scope, start_at, end_at, enabled, priority</td><td>模型范围、绝对时间窗口、启用与同价文案顺序</td></tr>
+<tr><td>promotions</td><td>groups</td><td>可选，限定生效分组，空 = 全部分组</td></tr>
+<tr><td>options</td><td>auto_retire_mode</td><td>execute（默认自动执行）/ recommend（仅推荐）</td></tr>
+<tr><td>promotions</td><td>per_user_day_quota, total_budget</td><td>免费额度或总预算</td></tr>
+</tbody></table></div><p><code>/api/models</code> 单模型派生示例（响应还下发 <code>now</code>）</p><pre id="example"></pre></div>
+<div class="section"><h3>护栏</h3><ol>
+<li>仅计 30 天内成功消费（type=consume 且无错误），别名折叠到主模型，排除探活、监控和内部测试。</li>
+<li>上架未满 30 天不参与自动下架。从未使用以 release_date 为起点，第 30 天预告，第 37 天下架。</li>
+<li>套餐、coding plan、进行中活动绑定及 pin 保护模型免于自动下架，人工计划优先。</li>
+<li>全站 30 天成功请求为 0 时，跳过自动巡检并告警。</li>
+<li>下架隐藏广场卡片并禁用对应 abilities，保留数据 90 天可一键恢复。进入预告期通知近 30 天使用过的用户。</li>
+<li>免费需要每人每日额度或总预算，仍写消费日志并扣减活动预算。</li>
+<li>计费口径（方案 A）：最终价 = 模型价 × 活动系数 × 分组倍率。活动系数乘在模型倍率上，不改写 GroupRatio / GroupGroupRatio；广场展示的基准价 = 模型价 × 活动系数，分组倍率在请求时按 UsingGroup 叠加。</li>
+<li>个人折扣不叠加（取更优）：活动生效时最终倍率 = min(活动系数 × 分组倍率, 个人折扣倍率)，相等按活动；无活动时个人折扣照旧替换分组倍率。展示与计费同口径。</li>
+<li>生产只使用服务端 now / catalog_today。服务端定价快照下发原价、活动价和活动信息，前端只展示。活动变更最迟 1 分钟使缓存失效。</li>
+<li>分组限定按访问者可用分组展示（匿名为 default），按请求实际 UsingGroup 计费。两者共用匹配函数，不匹配的活动视为不存在，继续比较其余候选。</li>
+</ol></div></section>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const day = 86400000;
+const origin = Math.floor(Date.now()/1000)*1000;
+const at = offset => origin + offset*day;
+let now = origin, playing = null, ticks = 0, replayFrom = null;
+const iso = time => time == null ? null : new Date(time).toISOString();
+function local(time){
+ if(time==null)return '';
+ const d=new Date(time);
+ const pad=n=>String(n).padStart(2,'0');
+ return [d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')+'T'+[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':');
+}
+const date = time => local(time).slice(0,10);
+const esc = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const config = {NEW_DAYS:14,WARN_DAYS:30,URGENT_DAYS:7,UNUSED_DAYS:30,GRACE_DAYS:7,AUTO_RETIRE_MODE:'execute'};
+const GROUPS=['default','vip','coding'];
+let viewerGroup='';
+let viewerGroups=['default'];
+const groupsMatch=c=>!c.groups?.length||c.groups.some(group=>viewerGroups.includes(group));
+const models = [
+ ['claude-opus-5-6','Anthropic',-3,15,75,null,'discount'],
+ ['gemini-3.5-ultra','Google',-6,10,48,null,'discount'],
+ ['qwen4-max','阿里巴巴',-2,6,24],
+ ['gpt-6.2-sol','OpenAI',-90,12,60],
+ ['qwen3.8-max','阿里巴巴',-110,4,16],
+ ['glm-5.4','智谱',-105,5,20,18],
+ ['kimi-k3-1','Moonshot',-90,5,25,3],
+ ['minimax-m3','MiniMax',-200,3,15],
+ ['grok-4.5','xAI',-110,8,32],
+ ['deepseek-v4-flash','DeepSeek',-95,1,4],
+ ['claude-opus-5-5','Anthropic',-150,12,60],
+ ['spark-x2.6','科大讯飞',-180,2,8,-2]
+].map(([id,vendor,release,input,output,sunset,kind='none'])=>{
+ const usage=id==='minimax-m3'?[at(-34)]:id==='qwen4-max'?[]:[at(-1),at(-.5),at(-.25)];
+ return {id,vendor,release_date:at(release),input,output,sunset_date:sunset==null?null:at(sunset),usage,auto_retire_pinned:false,new_promo:{kind,factor:.8,days:7}};
+});
+const campaigns = [
+ ['双旦狂欢','双旦','discount',.5,-2,5,['gpt-6.2-sol','qwen3.8-max','glm-5.4']],
+ ['新春限时免费','新春','free',0,-1,2.25,['grok-4.5']],
+ ['春节预热','春节','discount',.7,3,10,['deepseek-v4-flash']],
+ ['黑五回顾','黑五','discount',.6,-25,-15,['claude-opus-5-5']],
+ ['VIP 专享 · 7 折','黑五','discount',.7,-1,8,['claude-opus-5-5'],['vip']]
+].map(([name,theme,kind,factor,start,end,ids,groups=[]],id)=>({id,name,theme,kind,factor,groups,scope:{models:ids},start_at:at(start),end_at:at(end),enabled:true,priority:0,copy:'',per_user_day_quota:500000}));
+let selectedCampaign=0, selectedModel=7;
+const active = c => c.enabled && c.start_at<=now && now<c.end_at;
+const matches = (c,m) => c.scope.all || c.scope.models.includes(m.id);
+const campaignStatus = c => !c.enabled?'已停用':active(c)?'进行中':now<c.start_at?'未开始':'已结束';
+const uses = m => m.usage.filter(time=>time>=m.release_date && time<=now);
+const lastUsed = m => uses(m).at(-1) ?? null;
+const protectedBy = m => m.auto_retire_pinned?'已豁免':m.plan?'套餐保护':campaigns.some(c=>active(c)&&matches(c,m))?'活动保护':'';
+const siteHasSuccessfulRequests = true;
+const labels = {pending:'待上架',new:'上新',sale:'在售',urgent:'紧急下架',warn:'即将下架',auto:'自动预告',retired:'已下架'};
+function lifecycle(m) {
+ const age=(now-m.release_date)/day;
+ let state=age<0?'pending':age<config.NEW_DAYS?'new':'sale', source=null, end=null, recommend_retire=false;
+ if(age>=0 && m.sunset_date!=null){
+   end=m.sunset_date;source='manual';
+   const left=(end-now)/day;
+   if(left<0) state='retired';
+   else if(left<=config.URGENT_DAYS) state='urgent';
+   else if(left<=config.WARN_DAYS) state='warn';
+ }else if(age>=config.UNUSED_DAYS && !protectedBy(m) && siteHasSuccessfulRequests){
+   const baseline=lastUsed(m)??m.release_date;
+   const recommendAt=baseline+config.UNUSED_DAYS*day;
+   const autoEnd=recommendAt+config.GRACE_DAYS*day;
+   if(config.AUTO_RETIRE_MODE==='recommend'){
+    recommend_retire=now>=recommendAt;
+    return {state,source,days_left:null,effective_sunset_at:null,recommend_retire};
+   }
+   source='auto';end=autoEnd;
+   if(now>=end) state='retired';
+   else if(end-now<=config.GRACE_DAYS*day) state='auto';
+ }
+ return {state,source,days_left:end==null?null:Math.ceil((end-now)/day),effective_sunset_at:iso(end),recommend_retire};
+}
+const discount = factor => Number((factor*10).toFixed(2))+' 折';
+const remaining = end => end-now<day?'剩 '+Math.ceil((end-now)/3600000)+' 小时':'剩 '+Math.floor((end-now)/day)+' 天';
+function mockSnapshot(m) {
+ const life=lifecycle(m);
+ const candidates=campaigns.filter(c=>active(c)&&matches(c,m)&&groupsMatch(c)).map(c=>({...c,source:'campaign'}));
+ const np=m.new_promo;
+ if(np.kind!=='none' && now>=m.release_date && now<m.release_date+(np.days??7)*day){
+  candidates.push({...np,factor:np.factor??.8,source:'new_model',priority:-1,end_at:m.release_date+(np.days??7)*day,per_user_day_quota:500000});
+ }
+ const rate=p=>p.kind==='free'?0:p.factor;
+ candidates.sort((a,b)=>rate(a)-rate(b)||b.priority-a.priority||String(a.id??'').localeCompare(String(b.id??'')));
+ const best=candidates[0];
+ const groups=best?.groups?.length?best.groups:null;
+ const prefix=groups?groups.join('/').toUpperCase()+' 专享 · ':'';
+ const promo=best?{source:best.source,kind:best.kind,factor:rate(best),groups,label:prefix+(best.kind==='free'?'限时免费':best.source==='new_model'?'上新特惠':'限时 '+discount(best.factor)),ends_at:iso(best.end_at),per_user_day_quota:best.kind==='free'?best.per_user_day_quota:null}:null;
+ return {id:m.id,presentation:best?themeClass(best.source==='new_model'?'上新':best.theme):'',now:iso(now),lifecycle:life,promo,price:{base_input:m.input,base_output:m.output,effective_input:Number((m.input*(promo?.factor??1)).toFixed(6)),effective_output:Number((m.output*(promo?.factor??1)).toFixed(6))}};
+}
+const tag=(cls,label)=>'<span class="tag '+cls+'">'+label+'</span>';
+function badge(l){
+ if(l.state==='new') return tag('new','<svg class="spark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>NEW · 新模型');
+ if(['urgent','warn','auto'].includes(l.state)) return tag(l.state,(l.state==='auto'?timerIcon+'自动下架':'<i class="dot" aria-hidden="true"></i>即将下架')+' · '+(l.state==='urgent'?'仅':'')+'剩 '+l.days_left+' 天');
+ return '';
+}
+const themeClass=theme=>({'双旦':'winter','新春':'spring','春节':'spring','黑五':'black','上新':'launch'})[theme]??'';
+const icon=(path)=>'<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="'+path+'"/></svg>';
+const timerIcon=icon('M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 3v3l2 1');
+const ticketIcon=icon('M2 3h6l6 6-5 5-7-7V3Zm3 3h.1');
+const calendarIcon=icon('M3 4h10v9H3V4Zm0 3h10M6 2v3m4-3v3');
+function card(m,snapshot){
+ const {lifecycle:l,promo:p,price}=snapshot;
+ const future=campaigns.filter(c=>c.enabled&&matches(c,m)&&groupsMatch(c)&&c.start_at>now&&c.start_at-now<=7*day).sort((a,b)=>a.start_at-b.start_at)[0];
+ const offer=p?tag(l.state==='urgent'?'':'promo',ticketIcon+(l.state==='urgent'?'<b>下架中 · </b>':'')+p.label+' · '+remaining(Date.parse(p.ends_at)))+
+  (p.kind==='free'?'<div class="small">每日 '+(p.per_user_day_quota/10000)+' 万 tokens</div>':p.source==='new_model'?'<div class="small">上新 '+discount(p.factor)+'</div>':'')
+  :future?tag('preview',calendarIcon+Math.ceil((future.start_at-now)/day)+' 天后 · '+(future.kind==='free'?'免费开放':discount(future.factor)+'开抢')):'';
+ return '<article class="card '+l.state+'-card '+(snapshot.presentation||themeClass(future?.theme))+(p?' has-promo':'')+(p?.kind==='free'?' free-offer':'')+'" data-model="'+m.id+'"><div class="slot">'+badge(l)+'<small class="vendor">'+m.vendor+'</small></div><h3>'+m.id+'</h3><small>文本 → 文本</small><div class="price">'+['input','output'].map((key,i)=>'<div><small>'+['输入','输出'][i]+' · 每百万 tokens'+'</small><br><b><span>¥</span>'+price['effective_'+key]+'</b> '+(p?' <del>¥'+price['base_'+key]+'</del>':'')+'</div>').join('')+'</div><div class="offer">'+offer+'</div><small class="foot">'+(l.state==='auto'?config.UNUSED_DAYS+' 天无调用 · 预告期':l.source==='manual'?'下架日期 '+date(Date.parse(l.effective_sunset_at)):'上架日期 '+date(m.release_date))+'</small></article>';
+}
+function render(){
+ el('clock').value=local(now);
+ const snapshots=models.map(mockSnapshot);
+ const visible=snapshots.filter(s=>!['pending','retired'].includes(s.lifecycle.state));
+ const count=(...states)=>visible.filter(s=>states.includes(s.lifecycle.state)).length;
+ const pending=el('retirePending');
+ pending.hidden=config.AUTO_RETIRE_MODE!=='recommend';
+ pending.textContent='待处理 '+snapshots.filter(s=>s.lifecycle.recommend_retire).length;
+ el('stats').innerHTML=[['可用模型',visible.length],['上新',count('new')],['倒计时下架',count('warn','urgent')],['自动下架预告',count('auto')],['进行中活动',campaigns.filter(active).length]].map(([k,v])=>'<span>'+k+' <strong>'+v+'</strong></span>').join('');
+ el('cards').innerHTML=visible.map(s=>card(models.find(m=>m.id===s.id),s)).join('')||'<p>当前没有可用模型。</p>';
+ el('campaigns').innerHTML=campaigns.map((c,i)=>'<button class="campaign '+themeClass(c.theme)+'" data-campaign="'+i+'" aria-pressed="'+(selectedCampaign===i)+'" data-status="'+campaignStatus(c)+'"><strong>'+esc(c.name)+(c.name.endsWith(discount(c.factor))&&c.kind==='discount'?'':' · '+(c.kind==='free'?'免费':discount(c.factor)))+'</strong><span class="tag">'+campaignStatus(c)+'</span><span class="small">'+date(c.start_at)+' → '+date(c.end_at)+'</span>'+(c.groups.length?tag('group-label','仅 '+c.groups.join('/')):'')+'<span class="timeline" aria-label="今天在活动时间轴的位置" style="--today:'+100*Math.max(0,Math.min(1,(now-c.start_at)/(c.end_at-c.start_at)))+'%"><i></i></span></button>').join('');
+ el('models').innerHTML='<table><thead><tr>'+['模型','上架日期','NEW','最后成功','30 天成功','自动下架','人工下架','豁免','操作'].map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+models.map((m,i)=>{
+  const l=snapshots[i].lifecycle;
+  const manualWarning=['warn','urgent'].includes(l.state);
+  const auto=l.recommend_retire?'推荐下架':manualWarning?(l.state==='urgent'?'紧急下架':'即将下架'):l.source==='manual'?'—':protectedBy(m)||(l.state==='auto'||l.state==='retired'?labels[l.state]:'—');
+  return '<tr><td><button data-select="'+i+'" aria-pressed="'+(i===selectedModel)+'">'+m.id+'</button></td><td>'+date(m.release_date)+'</td><td>'+(l.state==='new'?tag('new','NEW'):'—')+'</td><td>'+(date(lastUsed(m))||'—')+'</td><td>'+uses(m).filter(t=>t>now-30*day).length+'</td><td>'+(auto==='—'?auto:tag(l.recommend_retire?'warn':manualWarning||l.state==='auto'?l.state:'',auto))+'</td><td>'+(date(m.sunset_date)||'—')+'</td><td><input type="checkbox" aria-label="'+m.id+' 豁免" data-pin="'+i+'" '+(m.auto_retire_pinned?'checked':'')+'></td><td>'+(m.id==='minimax-m3'?'<button data-call="'+i+'" '+(l.state==='retired'?'disabled':'')+'>模拟一次调用</button> ':'')+(l.recommend_retire?'<button data-retire="'+i+'">确认下架</button> ':'')+(l.state==='retired'?'<button data-restore="'+i+'">恢复</button>':m.id==='minimax-m3'?'':labels[l.state])+'</td></tr>';
+ }).join('')+'</tbody></table>';
+ const selected=snapshots[selectedModel];
+ el('modelPreview').innerHTML=['retired','pending'].includes(selected.lifecycle.state)?'<p class="small">'+labels[selected.lifecycle.state]+' · 广场隐藏</p>':card(models[selectedModel],selected).replace('data-model=', 'data-preview-model=');
+ el('json').textContent=JSON.stringify(snapshots[selectedModel],null,2);
+}
+const field=(title,input)=>'<label>'+title+input+'</label>';
+function editCampaign(){
+ const c=campaigns[selectedCampaign];
+ el('campaignEditor').innerHTML='<div class="fields">'+field('名称','<input data-c="name" value="'+esc(c.name)+'" required>')+
+ field('类型','<select data-c="kind"><option value="discount">折扣</option><option value="free" '+(c.kind==='free'?'selected':'')+'>免费</option></select>')+
+ field('折扣比例 · 折','<input data-c="factor" type="number" min="1" max="10" step=".1" value="'+(c.factor*10)+'" '+(c.kind==='free'?'disabled':'')+'>')+
+ field('开始（本地）','<input data-c="start_at" type="datetime-local" step="1" value="'+local(c.start_at)+'">')+
+ field('结束（本地）','<input data-c="end_at" type="datetime-local" step="1" value="'+local(c.end_at)+'">')+
+ '<label class="campaign-switch"><input data-c="enabled" type="checkbox" role="switch" aria-label="启用活动" '+(c.enabled?'checked':'')+'><span class="track" aria-hidden="true"></span><span>'+ (c.enabled?'启用':'停用')+'</span></label>'+
+ (c.kind==='free'?'<span>每日 50 万 tokens / 用户</span>':'')+ '</div><p class="small">活动按本地时间编辑，到达结束时间即恢复原价。</p><fieldset><legend>参与模型</legend>'+
+ models.map(m=>'<label class="chip"><input type="checkbox" data-scope="'+m.id+'" '+(matches(c,m)?'checked':'')+'>'+m.id+'</label>').join('')+'</fieldset><fieldset><legend>限定分组（留空 = 全部分组）</legend>'+
+ GROUPS.map(group=>'<label class="chip"><input type="checkbox" data-group="'+group+'" '+(c.groups.includes(group)?'checked':'')+'>'+group+'</label>').join('')+'</fieldset>';
+}
+function editModel(){
+ const m=models[selectedModel], p=m.new_promo;
+ el('modelEditor').innerHTML='<h3>'+m.id+'</h3><div class="fields">'+field('上架日期（本地）','<input data-m="release_date" type="date" value="'+date(m.release_date)+'">')+
+ field('人工下架日期（本地）','<input data-m="sunset_date" type="date" value="'+date(m.sunset_date)+'">')+
+ field('上新促销','<select data-m="promo">'+[['none','无'],['0.8','8 折'],['0.5','5 折'],['free','免费']].map(([value,label])=>'<option value="'+value+'" '+((p.kind==='discount'?String(p.factor):p.kind)===value?'selected':'')+'>'+label+'</option>').join('')+'</select>')+
+ field('优惠时长 · 天','<input data-m="days" type="number" min="0" max="366" value="'+p.days+'">')+
+ field('豁免自动下架','<input data-m="pin" type="checkbox" '+(m.auto_retire_pinned?'checked':'')+'>')+
+ '</div><div class="row"><button id="quickSun">设为 3 天后下架</button><button id="clearSun">清除手工下架</button></div>';
+}
+const motionReduced=()=>el('motion').checked||matchMedia('(prefers-reduced-motion: reduce)').matches;
+function stop(){clearInterval(playing);playing=null;el('play').textContent='▶ 演示 60 天'}
+document.addEventListener('click',event=>{
+ const b=event.target.closest('button');
+ if(!b)return;
+ const {view,step,campaign,select,call,restore,retire}=b.dataset;
+ if(view){
+  document.querySelectorAll('[data-view]').forEach(button=>{
+   const show=button.dataset.view===view;
+   button.setAttribute('aria-pressed',show);el(button.dataset.view).hidden=!show;
+  });
+  window.scrollTo(0,0);return;
+ }
+ if(step){stop();replayFrom=null;now+=Number(step)*day}
+ else if(b.id==='reset'){stop();replayFrom=null;now=Math.floor(Date.now()/1000)*1000}
+ else if(b.id==='play'){
+  if(playing!==null){stop();return}
+  now=replayFrom??now;replayFrom=now;render();
+  ticks=0;el('play').textContent='暂停 · 0 / 60 天';
+  playing=setInterval(()=>{now+=day;ticks++;render();el('clock').animate([{opacity:.72},{opacity:1}], motionReduced()?0:240);if(ticks===60){stop();replayFrom=null;}else el('play').textContent='暂停 · '+ticks+' / 60 天'},300);return;
+ }else if(b.id==='theme'){
+  const dark=document.documentElement.dataset.theme!=='dark';
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  b.setAttribute('aria-pressed',dark);b.textContent=dark?'亮色主题':'深色主题';return;
+ }else if(campaign!=null){selectedCampaign=Number(campaign);editCampaign();el('feedback').textContent=''}
+ else if(b.id==='create'){
+  const c=structuredClone(campaigns[selectedCampaign]);
+  campaigns.push({...c,id:campaigns.length,name:c.name+' · 副本',start_at:now,end_at:now+7*day,enabled:true});
+  selectedCampaign=campaigns.length-1;editCampaign();el('feedback').textContent='活动已更新 · 已启用副本';
+ }else if(select!=null){selectedModel=Number(select);editModel()}
+ else if(call!=null){const m=models[call];m.usage.push(now);m.usage.sort((a,b)=>a-b);selectedModel=Number(call);editModel()}
+ else if(retire!=null&&lifecycle(models[retire]).recommend_retire){
+  models[retire].sunset_date=now-1;selectedModel=Number(retire);editModel();
+ }
+ else if(restore!=null){const m=models[restore];m.sunset_date=null;m.auto_retire_pinned=true;selectedModel=Number(restore);editModel()}
+ else if(b.id==='quickSun'||b.id==='clearSun'){models[selectedModel].sunset_date=b.id==='quickSun'?now+3*day:null;editModel()}
+ else return;
+ render();
+});
+document.addEventListener('change',event=>{
+ const input=event.target, {c,scope,group,m,pin,rule}=input.dataset, value=input.value;
+ if(input.id==='motion'){document.documentElement.classList.toggle('motion-off',input.checked);return}
+ if(input.id==='clock'){if(value){stop();replayFrom=null;now=Date.parse(value)}}
+ else if(input.id==='viewer'){viewerGroup=value;viewerGroups=viewerGroup?[viewerGroup]:['default']}
+ else if(input.id==='retireMode'){config.AUTO_RETIRE_MODE=value}
+ else if(group){
+  const campaign=campaigns[selectedCampaign];
+  campaign.groups=GROUPS.filter(name=>name===group?input.checked:campaign.groups.includes(name));
+  el('feedback').textContent='活动已更新';
+ }
+ else if(c||scope){
+  const campaign=campaigns[selectedCampaign];
+  const next={...campaign};
+  if(scope)next.scope={models:models.filter(model=>model.id===scope?input.checked:matches(campaign,model)).map(model=>model.id)};
+  else if(c==='kind'){next.kind=value;if(value==='discount'&&next.factor<.1)next.factor=.8}
+  else if(c==='enabled')next.enabled=input.checked;
+  else if(c==='factor'&&value&&input.validity.valid)next.factor=Number(value)/10;
+  else if(c==='name'&&value.trim())next.name=value.trim();
+  else if(['start_at','end_at'].includes(c)&&value)next[c]=Date.parse(value);
+  else {el('feedback').textContent='请填写有效的活动字段';editCampaign();return}
+  if(next.start_at>=next.end_at){el('feedback').textContent='结束时间须晚于开始时间';editCampaign();return}
+  const keepFocus=input.matches(':focus-visible');
+  campaigns[selectedCampaign]=next;editCampaign();
+  if(keepFocus)el('campaignEditor').querySelector(scope?'[data-scope="'+scope+'"]':'[data-c="'+c+'"]')?.focus();
+  el('feedback').textContent='活动已更新';
+ }else if(rule){if(value&&input.validity.valid)config[rule]=Number(value);input.value=config[rule]}
+ else if(pin!=null){models[pin].auto_retire_pinned=input.checked;editModel()}
+ else if(m){
+  const model=models[selectedModel], p=model.new_promo;
+  if(m==='pin')model.auto_retire_pinned=input.checked;
+  if(m==='promo'){p.kind=['none','free'].includes(value)?value:'discount';if(p.kind==='discount')p.factor=Number(value)}
+  if(m==='days'&&value&&input.validity.valid)p.days=Number(value);
+  if(m==='release_date'&&value)model.release_date=Date.parse(value+'T00:00:00');
+  if(m==='sunset_date')model.sunset_date=value?Date.parse(value+'T23:59:59'):null;
+  editModel();
+ }else return;
+ render();
+});
+el('config').innerHTML=Object.entries(config).filter(([,value])=>typeof value==='number').map(([key,value])=>field(({NEW_DAYS:'上新展示期',WARN_DAYS:'人工预告期',URGENT_DAYS:'紧急提醒期',UNUSED_DAYS:'无调用阈值',GRACE_DAYS:'自动预告期'})[key]+'<small>'+key+' · 天</small>','<input data-rule="'+key+'" type="number" min="0" max="366" value="'+value+'">')).join('');
+const {presentation:exampleTheme,...exampleSnapshot}=mockSnapshot(models[3]);
+el('example').textContent=JSON.stringify(exampleSnapshot,null,2);
+editCampaign();editModel();render();
+</script>
+</html>

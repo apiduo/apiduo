@@ -19,7 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, it } from 'vitest'
 
 import { buildDiscountedPrices } from '../lib/discount-display'
-import { getGroupDiscountInfo } from '../lib/model-helpers'
+import { getPriceBand, getSortPrice } from '../lib/filters'
+import {
+  getDisplayGroupRatio,
+  getDisplayPricing,
+  getGroupDiscountInfo,
+} from '../lib/model-helpers'
+import { promoRemaining } from '../lib/plaza'
 import { formatPrice, formatPriceAtRatio } from '../lib/price'
 import type { PricingModel } from '../types'
 
@@ -35,6 +41,100 @@ function makeModel(overrides: Partial<PricingModel> = {}): PricingModel {
     ...overrides,
   } as PricingModel
 }
+
+describe('plaza promotion pricing', () => {
+  const promo = {
+    source: 'campaign',
+    kind: 'discount',
+    factor: 0.8,
+    ends_at: 200,
+  } as const
+  const offer = makeModel({
+    promo: { ...promo, groups: ['vip'] },
+    group_ratio: { vip: 0.75, default: 1 },
+    serverNow: 100,
+    price: {
+      base_input: 4,
+      base_output: 10,
+      effective_input: 3.2,
+      effective_output: 8,
+    },
+  })
+
+  it.each([
+    [0.7, 0.6, true],
+    [0.6, 0.6, true],
+    [0.4, 0.4, false],
+  ] as const)(
+    'compares the promo path to personal rate %s without stacking',
+    (personal, ratio, wins) => {
+      const model = {
+        ...offer,
+        user_discount_ratios: { vip: { '*': personal } },
+      }
+      for (const group of ['vip', 'all', undefined]) {
+        expect(getDisplayGroupRatio(model, group)).toBeCloseTo(ratio)
+        expect(Boolean(getDisplayPricing(model, group).promo)).toBe(wins)
+        expect(getGroupDiscountInfo(model, group)?.baseRatio).toBe(0.75)
+        expect(getSortPrice(model, 'input', group)).toBeCloseTo(4 * ratio)
+        expect(getSortPrice(model, 'output', group)).toBeCloseTo(10 * ratio)
+      }
+    }
+  )
+
+  it('only discounts eligible groups and keeps the cheapest group and original together', () => {
+    const model = { ...offer, user_discount_ratios: { default: { '*': 0.25 } } }
+    expect(getDisplayGroupRatio(offer, 'default')).toBe(1)
+    expect(getSortPrice(offer, 'input', 'default')).toBe(4)
+    expect(getDisplayPricing(model, 'all').promo).toBeUndefined()
+    expect(getGroupDiscountInfo(model, 'all')).toMatchObject({
+      baseRatio: 1,
+      effectiveRatio: 0.25,
+    })
+    expect(getPriceBand(model)).toBe('low')
+    expect(getPriceBand(model, 'vip')).toBe('medium')
+  })
+
+  it('restores the personal replacement rate at expiry, even when higher than the group rate', () => {
+    for (const current of [offer.promo, undefined]) {
+      const model = {
+        ...offer,
+        promo: current,
+        serverNow: 200,
+        user_discount_ratios: { vip: { '*': 0.9 } },
+      }
+      expect(getDisplayGroupRatio(model, 'vip')).toBe(0.9)
+      expect(getSortPrice(model, 'input')).toBe(3.6)
+      expect(getGroupDiscountInfo(model, 'vip')?.isIncrease).toBe(true)
+    }
+  })
+
+  it('keeps zero-factor promos free in sorting and price bands', () => {
+    const model = { ...offer, promo: { ...promo, groups: null, factor: 0 } }
+    expect(getSortPrice(model, 'output')).toBe(0)
+    expect(getPriceBand(model)).toBe('free')
+  })
+
+  it.each([
+    [1, 'hours', 1],
+    [3601, 'hours', 2],
+    [86400, 'hours', 24],
+    [86401, 'days', 2],
+    [172800, 'days', 2],
+  ])(
+    'rounds %s remaining seconds up to the visible unit',
+    (seconds, unit, count) => {
+      expect(promoRemaining(100 + Number(seconds), 100)).toMatchObject({
+        unit,
+        count,
+      })
+    }
+  )
+  it('removes the countdown at and after expiry', () => {
+    expect(promoRemaining(100, 100)).toBeNull()
+    expect(promoRemaining(99, 100)).toBeNull()
+  })
+})
 
 describe('getGroupDiscountInfo', () => {
   it('算出划线基准价、折后倍率与相对降幅', () => {

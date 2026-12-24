@@ -17,6 +17,9 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	/* APIDUO:model-lifecycle:BEGIN */
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	/* APIDUO:model-lifecycle:END */
 	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -1705,3 +1708,62 @@ func TestPostTextConsumeQuotaLogsMissingUsageAsStructuredContent(t *testing.T) {
 		map[string]any{"key": "Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"},
 	}, other["content_parts"])
 }
+
+/* APIDUO:model-lifecycle:BEGIN */
+func TestPreWssConsumeQuotaPromoAdmission(t *testing.T) {
+	t.Setenv("LOG_SQL_DSN", "")
+	master, logDB, logType := common.IsMasterNode, model.LOG_DB, common.LogDatabaseType()
+	common.IsMasterNode = false
+	t.Cleanup(func() {
+		common.IsMasterNode, model.LOG_DB = master, logDB
+		common.SetLogDatabaseType(logType)
+	})
+	require.NoError(t, model.InitLogDB())
+	truncate(t)
+	seedUser(t, 71, 1000)
+	seedToken(t, 72, 71, "change-me", 1000)
+	old := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(old)) })
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"rt-admission":1}`))
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("GET", "/v1/realtime", nil)
+	info := &relaycommon.RelayInfo{UserId: 71, TokenId: 72, TokenKey: "change-me", UsingGroup: "default", OriginModelName: "rt-admission"}
+	usage := &dto.RealtimeUsage{InputTokens: 100, TotalTokens: 100}
+	usage.InputTokenDetails.TextTokens = 100
+	now := time.Now()
+	info.UserSetting.ApiduoDiscounts = []byte(fmt.Sprintf(`[{"groups":"default","models":"rt-admission","rate":0.5,"until":%d}]`, now.Unix()))
+	ctx.Set(relaycommon.ApiduoAdmissionAtKey, now.Add(-4*time.Second).UnixNano())
+	for range 2 {
+		charged, err := PreWssConsumeQuota(ctx, info, usage)
+		require.NoError(t, err)
+		assert.Equal(t, 50, charged)
+		ctx.Set(relaycommon.ApiduoAdmissionAtKey, now.UnixNano())
+	}
+	assert.Equal(t, 900, getUserQuota(t, 71))
+}
+
+func TestPromoExcludesToolSurcharge(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ratio := hosttypes.GroupRatioInfo{GroupRatio: 0.8, HasPromo: true, PromoFactor: 0.5}
+	assert.Zero(t, (hosttypes.GroupRatioInfo{}).ModelMultiplier())
+	for _, factor := range []float64{0, -1, math.NaN(), math.Inf(1), 0.001, 1.01} {
+		invalid := hosttypes.GroupRatioInfo{GroupRatio: 0.8, HasPromo: true, PromoFactor: factor}
+		assert.Equal(t, 0.8, invalid.ModelMultiplier())
+	}
+	assert.Equal(t, 0.4, ratio.ModelMultiplier())
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "o1",
+		PriceData:       hosttypes.PriceData{ModelRatio: 1, CompletionRatio: 1, GroupRatioInfo: ratio},
+		ResponsesUsageInfo: &relaycommon.ResponsesUsageInfo{BuiltInTools: map[string]*relaycommon.BuildInToolInfo{
+			dto.BuildInToolWebSearchPreview: {CallCount: 1},
+		}},
+	}
+	summary := calculateTextQuotaSummary(ctx, info, &dto.Usage{PromptTokens: 100, TotalTokens: 100})
+	tool := decimal.NewFromFloat(10.0 / 1000 * 0.8).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	assert.True(t, tool.Equal(summary.ToolCallSurchargeQuota))
+	assert.Equal(t, 40+common.QuotaFromDecimal(tool), summary.Quota)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{GroupRatio: ratio.ModelMultiplier()}
+	assert.Equal(t, summary.Quota, composeTieredTextQuota(info, summary, 40, &billingexpr.TieredResult{ActualQuotaBeforeGroup: 100}))
+}
+
+/* APIDUO:model-lifecycle:END */

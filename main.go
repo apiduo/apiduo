@@ -205,6 +205,11 @@ func main() {
 	// APIDUO:audit-outbox:END
 	/* APIDUO:coding-plan-reaper:END */
 
+	/* APIDUO:model-lifecycle-scan:BEGIN */
+	service.StartModelLifecycleIdleScanTask()
+	defer service.StopModelLifecycleIdleScanTask()
+	/* APIDUO:model-lifecycle-scan:END */
+
 	/* APIDUO:growth:BEGIN */
 	// 增长运营的离线聚合。只读 quota_data 与 logs，写自己的派生表，
 	// 不参与转发路径，失败也只是数据不新鲜。

@@ -324,7 +324,7 @@ func taskTokenSettlement(task *model.Task, totalTokens int) (int, *common.Messag
 			return 0, nil, nil
 		}
 	}
-	finalGroupRatio := snapshot.GroupRatioInfo.GroupRatio
+	finalGroupRatio := snapshot.GroupRatioInfo.ModelMultiplier()
 	if bc == nil || bc.GroupRatio == nil {
 		group := task.Group
 		if group == "" {

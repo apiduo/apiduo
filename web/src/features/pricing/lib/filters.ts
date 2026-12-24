@@ -22,9 +22,9 @@ import {
   hasTaskUsageSchema,
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
-import { getDisplayGroupRatio, isTokenBasedModel } from './model-helpers'
+import { getDisplayPricing, isTokenBasedModel } from './model-helpers'
 import { withBasePricing } from './plugin-pricing'
-import { calculateTokenPrice } from './price'
+import { displayTokenPrice } from './price'
 
 // ----------------------------------------------------------------------------
 // Filter Utilities
@@ -188,7 +188,8 @@ export function getSortPrice(
 ): number | undefined {
   if (listedModel.price_missing) return undefined
   const model = withBasePricing(listedModel)
-  const ratio = getDisplayGroupRatio(model, selectedGroup)
+  const pricing = getDisplayPricing(model, selectedGroup)
+  const ratio = pricing.effectiveRatio
   const options = { tokenUnit: 'M' as const, groupRatioMultiplier: ratio, now }
   if (kind === 'request') {
     const example = getCardExamplePrice(model, options)
@@ -216,7 +217,7 @@ export function getSortPrice(
   if (!isTokenBasedModel(model) || isUnconfiguredTaskUsageModel(model)) {
     return undefined
   }
-  return calculateTokenPrice(model, kind, ratio)
+  return displayTokenPrice(model, kind, pricing)
 }
 
 /**

@@ -1070,6 +1070,11 @@ func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPI
 // pinned to a channel: the check is stricter there on purpose, because a
 // persistent connection keeps serving the model after the pin was resolved.
 func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPIError {
+	/* APIDUO:model-lifecycle-gate:BEGIN */
+	if appmodel.IsModelRetired(modelName, time.Now()) {
+		return types.NewErrorWithStatusCode(errors.New("model has been retired"), types.ErrorCodeModelNotFound, http.StatusNotFound, types.ErrOptionWithSkipRetry())
+	}
+	/* APIDUO:model-lifecycle-gate:END */
 	// APIDUO:coding-plan-ws-model-gate:BEGIN
 	// Coding 令牌不设置 TokenModelLimitEnabled，必须单独过订阅快照的模型白名单，
 	// 否则 WebSocket 连接可请求 coding 组内未购买的模型。
@@ -1078,6 +1083,9 @@ func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPI
 	}
 	// APIDUO:coding-plan-ws-model-gate:END
 	if !common.GetContextKeyBool(c, appconstant.ContextKeyTokenModelLimitEnabled) {
+		/* APIDUO:model-lifecycle-gate:BEGIN */
+		c.Set(relaycommon.ApiduoAdmissionAtKey, time.Now().UnixNano())
+		/* APIDUO:model-lifecycle-gate:END */
 		return nil
 	}
 	raw, ok := common.GetContextKey(c, appconstant.ContextKeyTokenModelLimit)
@@ -1091,6 +1099,9 @@ func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPI
 	if !middleware.TokenModelLimitAllows(tokenModelLimit, modelName) {
 		return types.NewErrorWithStatusCode(fmt.Errorf("token is not allowed to use model %s", modelName), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
+	/* APIDUO:model-lifecycle-gate:BEGIN */
+	c.Set(relaycommon.ApiduoAdmissionAtKey, time.Now().UnixNano())
+	/* APIDUO:model-lifecycle-gate:END */
 	return nil
 }
 

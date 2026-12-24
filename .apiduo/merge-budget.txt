@@ -1543,3 +1543,49 @@ files	466
 blocks	2310
 added	26268
 deleted	8566
+# 2026-12-24 模型生命周期与促销 Phase 1（并行会话 WIP，合并 rc.53 后重测）：
+# 模型字段、校验和定价快照复用既有块，新增 PUT 保留与 PATCH 落库、promotions 迁移、
+# 选路拦截共 4 块；普通与实时计费复用 discount 块。
+# 合并 rc.53 复核修复后叠加实测：相对修复条目（466/2310/26268/8566）为 +0 files / +4 blocks /
+# +58 added / +0 deleted，按 -cost 实测同步。
+files	466
+blocks	2314
+added	26328
+deleted	8566
+# 2026-12-24 模型生命周期与促销 Phase 1 独立审查修复（P0/P1）
+# 禁用免费促销，读取时派生下架状态，补 Responses WS 拦截，加载失败保留完整定价。
+# 受理时冻结促销，模型预扣、重试、结算与任务快照使用最终倍率，工具费和违规费沿用组倍率。
+# 含 WS、工具费等回归测试，按 -cost 实测较上一段 +4 files / +21 blocks / +133 added / +21 deleted。
+files	470
+blocks	2335
+added	26461
+deleted	8587
+# 2026-12-24 模型生命周期与促销 Phase 1 第二轮独立审查修复（R2-1 至 R2-7）
+# 失效保留快照，生命周期重建失败退避；补齐别名、空元数据与坏模式保护。
+# 统一促销系数下限和同价规则，任务快照分存组倍率和促销，HTTP 与 WS 按受理时间计价。
+# 含任务结算、Realtime 逐次扣款等回归测试，按 -cost 实测较上一段 +0 files / +6 blocks / +104 added / +0 deleted。
+files	470
+blocks	2341
+added	26565
+deleted	8587
+# 2026-12-24 模型生命周期与促销 Phase 2A：上游 Pricing 结构增加公共展示字段及导入，
+# GetPricing 在分组过滤后接入生命周期过滤与展示价格，并下发 now。后台接口与批量计算放在自有文件。
+# 按 -cost 实测较上一段 +0 files / +3 blocks / +12 added / +0 deleted。
+files	470
+blocks	2344
+added	26577
+deleted	8587
+# 2026-12-24 模型生命周期与促销 Phase 2B：main.go 启停闲置巡检任务。
+# 按 -cost 实测较上一段 +0 files / +1 blocks / +5 added / +0 deleted。
+files	470
+blocks	2345
+added	26582
+deleted	8587
+# 2026-12-24 模型生命周期与促销 Phase 2C：模型广场接入服务端 lifecycle/promo/price 与卡片外围动效；
+# 运营后台新增生命周期配置卡与「生命周期与促销」管理页（模型状态 + 促销活动）。
+# 计价广场与模型管理上游前端文件的改造均放在 APIDUO 标记块内。
+# 按 -cost 实测较上一段 +2 files / +16 blocks / +239 added / +85 deleted。
+files	472
+blocks	2361
+added	26821
+deleted	8672

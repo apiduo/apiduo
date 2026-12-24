@@ -13,6 +13,9 @@ import { listDeployments } from './api'
 import { DeploymentAccessGuard } from './components/deployment-access-guard'
 import { DeploymentsTable } from './components/deployments-table'
 import { CreateDeploymentDrawer } from './components/dialogs/create-deployment-drawer'
+// APIDUO:model-lifecycle:BEGIN
+import { ModelLifecycleAdmin } from './components/model-lifecycle-admin'
+// APIDUO:model-lifecycle:END
 import { ModelsDialogs } from './components/models-dialogs'
 import { ModelsPrimaryButtons } from './components/models-primary-buttons'
 import { ModelsProvider, useModels } from './components/models-provider'
@@ -32,6 +35,9 @@ const SECTION_META: Record<
   ModelsSectionId,
   { titleKey: string; tabKey: string }
 > = {
+  // APIDUO:model-lifecycle:BEGIN
+  lifecycle: { titleKey: 'Model lifecycle', tabKey: 'Model lifecycle' },
+  // APIDUO:model-lifecycle:END
   metadata: {
     titleKey: 'Model management',
     tabKey: 'Models',
@@ -74,8 +80,16 @@ function ModelsContent() {
 
   const meta = SECTION_META[activeSection] ?? SECTION_META.metadata
 
-  let actions = <ModelsPrimaryButtons />
+  // APIDUO:model-lifecycle:BEGIN
+  let actions: React.ReactNode = <ModelsPrimaryButtons />
+  // APIDUO:model-lifecycle:END
   let content = <ModelsTable />
+  // APIDUO:model-lifecycle:BEGIN
+  if (activeSection === 'lifecycle') {
+    actions = null
+    content = <ModelLifecycleAdmin />
+  }
+  // APIDUO:model-lifecycle:END
   if (activeSection === 'vendors') {
     actions = (
       <Button

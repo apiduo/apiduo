@@ -79,6 +79,55 @@ afterEach(() => {
   useSystemConfigStore.persist.setOptions({ storage: originalStorage })
 })
 
+// APIDUO:model-lifecycle:BEGIN
+describe('model lifecycle', () => {
+  it.each([
+    ['new', null, 'NEW · New model'],
+    ['warn', 14, 'Retiring soon · 14 days left'],
+    ['urgent', 3, 'Retiring soon · only 3 days left'],
+    ['urgent', 1, 'Retires tomorrow'],
+    ['urgent', 0, 'Retires today'],
+    ['auto', 6, 'Automatic retirement · 6 days left'],
+    ['sale', null, null],
+    ['pending', null, null],
+    ['retired', null, null],
+  ] as const)(
+    'uses server state %s with %s days over conflicting legacy dates',
+    (state, days, label) => {
+      const model = pricingModel({
+        lifecycle: { state, days_left: days },
+        release_date: '2026-01-01',
+        catalogToday: '2026-01-02',
+        sunset_date: '2026-01-03',
+      })
+      render(<ModelCard model={model} onClick={vi.fn()} />)
+      const heading = screen.getByRole('heading')
+      const card = heading.closest('[data-slot="card"]')
+      expect(card).toHaveAttribute('data-lifecycle', state)
+      expect(heading.querySelectorAll('[data-lifecycle]')).toHaveLength(
+        label ? 1 : 0
+      )
+      if (label) {
+        expect(within(heading).getByText(label)).toHaveAttribute(
+          'title',
+          state === 'new' ? 'Released 2026-01-01' : 'Available until 2026-01-03'
+        )
+      }
+    }
+  )
+  it('prefers a legacy sunset to a fresh release when lifecycle is missing', () => {
+    const model = pricingModel({
+      release_date: '2026-01-01',
+      catalogToday: '2026-01-02',
+      sunset_date: '2026-01-03',
+    })
+    render(<ModelCard model={model} onClick={vi.fn()} />)
+    expect(screen.getByText('Retires tomorrow')).toBeVisible()
+    expect(screen.queryByText('NEW · New model')).toBeNull()
+  })
+})
+// APIDUO:model-lifecycle:END
+
 describe('model cards', () => {
   it('shows separate generic and image cache prices including a free image cache', () => {
     render(
