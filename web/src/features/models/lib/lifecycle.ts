@@ -53,6 +53,7 @@ export type ScanResult = {
 export type LifecycleModel = {
   model_name: string
   lifecycle: ModelLifecycleView
+  listed_at: number
   last_used_at: number
   auto_retire_pinned: boolean
   release_date: string

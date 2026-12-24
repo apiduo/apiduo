@@ -13,6 +13,7 @@ import (
 type AdminModelLifecycleRow struct {
 	ModelName        string              `json:"model_name"`
 	Lifecycle        *ModelLifecycleView `json:"lifecycle"`
+	ListedAt         int64               `json:"listed_at"`
 	LastUsedAt       int64               `json:"last_used_at"`
 	AutoRetirePinned bool                `json:"auto_retire_pinned"`
 	ReleaseDate      string              `json:"release_date"`
@@ -53,7 +54,7 @@ func AdminListModelLifecycle(now time.Time) ([]AdminModelLifecycleRow, *ModelLif
 		status := snap.status(in, now)
 		row := AdminModelLifecycleRow{
 			ModelName: name, Lifecycle: (*ModelLifecycleView)(&status),
-			LastUsedAt: in.lastUsedAt, AutoRetirePinned: in.pinned,
+			ListedAt: in.listedAt, LastUsedAt: in.lastUsedAt, AutoRetirePinned: in.pinned,
 			ReleaseDate: in.releaseDate, SunsetDate: in.sunsetDate,
 			NewPromoKind: in.newPromo.Kind, NewPromoFactor: in.newPromo.Factor, NewPromoDays: in.newPromo.Days,
 			Protected: in.protectedAt(now.Unix()), RecommendRetire: status.RecommendRetire,

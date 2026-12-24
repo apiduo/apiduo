@@ -25,7 +25,7 @@ type lifecycleWindow struct{ startAt, endAt int64 }
 
 type lifecycleModelInput struct {
 	releaseDate, sunsetDate     string
-	lastUsedAt                  int64
+	listedAt, lastUsedAt        int64
 	pinned, protected, fromRule bool
 	protectWindows              []lifecycleWindow
 	aliasOf                     string
@@ -55,7 +55,7 @@ func deriveLifecycleSnapshot(metaMap map[string]*Model, campaigns []lifecycle.Ca
 			continue
 		}
 		in := lifecycleModelInput{
-			releaseDate: meta.ReleaseDate, sunsetDate: meta.SunsetDate, lastUsedAt: meta.LastUsedAt,
+			releaseDate: meta.ReleaseDate, sunsetDate: meta.SunsetDate, listedAt: meta.CreatedTime, lastUsedAt: meta.LastUsedAt,
 			fromRule: meta.NameRule != NameRuleExact, pinned: meta.AutoRetirePinned, aliasOf: meta.AliasOf,
 			protected: protectAll || codingplan.MatchModel(prefixes, name),
 			newPromo:  lifecycle.NewPromo{Kind: meta.NewPromoKind, Factor: meta.NewPromoFactor, Days: meta.NewPromoDays},
@@ -294,7 +294,7 @@ func (in lifecycleModelInput) protectedAt(at int64) bool {
 
 func (s *lifecycleSnapshot) derive(in lifecycleModelInput, now time.Time) lifecycle.Status {
 	return lifecycle.Derive(lifecycle.ModelInput{
-		ReleaseDate: in.releaseDate, SunsetDate: in.sunsetDate, LastUsedAt: in.lastUsedAt,
+		ReleaseDate: in.releaseDate, SunsetDate: in.sunsetDate, ListedAt: in.listedAt, LastUsedAt: in.lastUsedAt,
 		Protected: in.protectedAt(now.Unix()), IdleTrackingReady: lifecycleTrackingReady(s.idleScanAt, now),
 	}, s.options, now)
 }

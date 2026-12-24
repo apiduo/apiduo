@@ -11,16 +11,16 @@
 | 状态 | 条件与展示 |
 | --- | --- |
 | 待上架 | 当前时间早于 release_date，广场不展示 |
-| 上新 | 0 ≤ 上架时长 < NEW_DAYS（默认 14 天），显示「NEW · 新模型」 |
+| 上新 | 0 ≤ 距 release_date < NEW_DAYS（默认 14 天），显示「NEW · 新模型」 |
 | 在售 | 普通可用模型无生命周期徽标 |
 | 人工预告 | sunset_date 剩余 ≤ WARN_DAYS（30 天），显示琥珀色倒计时 |
 | 人工紧急 | 剩余 ≤ URGENT_DAYS（7 天），显示玫红色「仅剩 N 天」 |
 | 自动预告 | 当前时间落在自动下架前 GRACE_DAYS（7 天）内 |
 | 已下架 | 当前时间晚于人工期限，或达到自动期限，广场隐藏 |
 
-人工计划优先于自动规则。徽标优先级为紧急下架、人工预告、自动预告、上新。预告内成功调用会刷新最近使用时间，取消自动预告。日期编辑使用浏览器本地时间，上架日从零时起，人工下架日当天可用至 23:59:59。快捷按钮保留模拟时间的时分秒。
+人工计划优先于自动规则。徽标优先级为紧急下架、人工预告、自动预告、上新。预告内成功调用会刷新最近使用时间，取消自动预告。日期编辑使用浏览器本地时间，release_date 从零时起，人工下架日当天可用至 23:59:59。快捷按钮保留模拟时间的时分秒。
 
-自动期限 = (last_used_at 或 release_date) + UNUSED_DAYS + GRACE_DAYS，默认 30 + 7 天。自动预告注明「30 天无调用 · 预告期」。
+自动期限 = (last_used_at 或 listed_at 平台上架时间) + UNUSED_DAYS + GRACE_DAYS，默认 30 + 7 天；listed_at 取 `models.created_time`，与官方 `release_date` 无关。自动预告注明「30 天无调用 · 预告期」。
 
 ### 自动下架模式
 
@@ -59,7 +59,7 @@
 
 | 实体 | 字段 |
 | --- | --- |
-| models | release_date、last_used_at、sunset_date、auto_retire_pinned、new_promo_kind、new_promo_factor、new_promo_days |
+| models | release_date、created_time（对外 listed_at，平台上架时间）、last_used_at、sunset_date、auto_retire_pinned、new_promo_kind、new_promo_factor、new_promo_days |
 | promotions | id、name、theme、kind、factor、scope（全量或模型列表）、groups（可选，限定生效分组，空 = 全部分组）、start_at、end_at、enabled、priority、copy、per_user_day_quota、total_budget |
 | options | `auto_retire_mode`（execute / recommend，默认 execute）；NEW_DAYS、WARN_DAYS、URGENT_DAYS、UNUSED_DAYS、GRACE_DAYS |
 
@@ -74,7 +74,7 @@
 ## 运营与护栏
 
 1. 只统计 30 天内 type=consume 且无错误的成功消费。别名折叠到主模型，排除探活、监控和内部测试。
-2. 新模型未满 30 天免自动下架。从未成功调用的模型以发布日计算，第 30 天开始预告，第 37 天下架。
+2. 新模型未满 30 天免自动下架。从未成功调用的模型以平台上架日（listed_at = `models.created_time`）计算，第 30 天开始预告，第 37 天下架；官方发布日期不参与自动下架判断。
 3. coding plan、套餐、进行中活动及 pin 保护模型免于自动下架。人工计划仍优先。
 4. 全站 30 天成功请求为 0 时跳过自动巡检并告警。
 5. 进入预告期向近 30 天使用过的用户发站内通知，同一次预告只发一次。

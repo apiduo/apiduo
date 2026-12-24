@@ -63,7 +63,7 @@ func TestManualSunset(t *testing.T) {
 
 func TestAutoRetire(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	in := ModelInput{ReleaseDate: "2026-01-01", IdleTrackingReady: true}
+	in := ModelInput{ListedAt: start.Unix(), IdleTrackingReady: true}
 	for _, tc := range []struct {
 		age   time.Duration
 		state string
@@ -86,6 +86,11 @@ func TestAutoRetire(t *testing.T) {
 	if got.State != StateSale || got.EffectiveSunsetAt != start.Add(69*day).Unix() {
 		t.Fatal(got)
 	}
+	// 最近成功调用早于上架时间时，仍以上架时间为起算点。
+	in.LastUsedAt = 1
+	if got := Derive(in, Options{}, start.Add(30*day)); got.State != StateAuto {
+		t.Fatal(got)
+	}
 }
 
 func TestIdleExemptions(t *testing.T) {
@@ -104,21 +109,24 @@ func TestIdleExemptions(t *testing.T) {
 	}
 }
 
-func TestAutoRetireReleaseProtection(t *testing.T) {
-	release := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	in := ModelInput{ReleaseDate: "2026-01-01", LastUsedAt: 1, IdleTrackingReady: true}
+func TestAutoRetireListingProtection(t *testing.T) {
+	listed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// 官方发布日期远早于平台接入日：自动下架只从上架时间起算。
+	in := ModelInput{ReleaseDate: "2020-01-01", ListedAt: listed.Unix(), LastUsedAt: 1, IdleTrackingReady: true}
 	for _, mode := range []string{ModeExecute, ModeRecommend} {
 		opts := Options{AutoRetireMode: mode}
-		assert.Equal(t, Status{State: StateNew}, Derive(in, opts, release))
-		assert.Equal(t, Status{State: StateSale}, Derive(in, opts, release.Add(30*day-time.Second)))
-		got := Derive(in, opts, release.Add(30*day))
+		assert.Equal(t, Status{State: StateSale}, Derive(in, opts, listed))
+		assert.Equal(t, Status{State: StateSale}, Derive(in, opts, listed.Add(30*day-time.Second)))
+		got := Derive(in, opts, listed.Add(30*day))
 		if mode == ModeRecommend {
 			assert.True(t, got.RecommendRetire)
 		} else {
 			assert.Equal(t, StateAuto, got.State)
-			assert.Equal(t, release.Add(37*day).Unix(), got.EffectiveSunsetAt)
+			assert.Equal(t, listed.Add(37*day).Unix(), got.EffectiveSunsetAt)
 		}
 	}
-	in.ReleaseDate = "bad"
-	assert.Equal(t, StateRetired, Derive(in, Options{}, release).State)
+	// 没有平台上架时间时，不按官方发布日期推断上架时长。
+	assert.Equal(t, Status{State: StateSale}, Derive(ModelInput{ReleaseDate: "2020-01-01", IdleTrackingReady: true}, Options{}, listed))
+	in.ListedAt = 0
+	assert.Equal(t, StateRetired, Derive(in, Options{}, listed).State)
 }

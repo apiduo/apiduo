@@ -27,8 +27,8 @@ func TestLifecycleSnapshot(t *testing.T) {
 	meta := map[string]*Model{
 		"x":         {SunsetDate: "2026-04-30", AutoRetirePinned: true},
 		"idle":      {LastUsedAt: now.Add(-30 * 24 * time.Hour).Unix()},
-		"old":       {LastUsedAt: 1},
-		"protected": {ReleaseDate: "2025-01-01"},
+		"old":       {CreatedTime: now.Add(-40 * 24 * time.Hour).Unix()},
+		"protected": {ReleaseDate: "2025-01-01", CreatedTime: now.Add(-40 * 24 * time.Hour).Unix()},
 		"new":       {ReleaseDate: "2026-04-20", NewPromoKind: "discount", NewPromoFactor: 0.4, NewPromoDays: 12},
 		"missing":   nil,
 	}

@@ -168,7 +168,7 @@ function LifecycleTable() {
           (deadline ? formatTimestampToDate(deadline) : '—')
         return (
           <div>
-            {model.release_date || '—'}
+            {model.listed_at ? formatTimestampToDate(model.listed_at) : '—'}
             <div className='text-muted-foreground'>{sunset}</div>
           </div>
         )

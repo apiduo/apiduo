@@ -125,6 +125,7 @@ describe('lifecycle policy', () => {
     ).map((state) => ({
       model_name: state,
       lifecycle: { state, days_left: null },
+      listed_at: 0,
       last_used_at: 0,
       auto_retire_pinned: false,
       release_date: '',

@@ -59,8 +59,9 @@ func (o Options) Normalize() Options {
 }
 
 type ModelInput struct {
-	ReleaseDate, SunsetDate                        string
-	LastUsedAt                                     int64
+	ReleaseDate, SunsetDate string
+	// ListedAt 是平台上架时间（Unix 秒，取自 models.created_time）；自动下架以它为起算点。
+	ListedAt, LastUsedAt                           int64
 	AutoRetirePinned, Protected, IdleTrackingReady bool
 }
 
@@ -109,21 +110,19 @@ func Derive(in ModelInput, opt Options, now time.Time) Status {
 		return s
 	}
 	unused := time.Duration(opt.UnusedDays) * day
-	baseline := release
-	if releaseErr != nil {
-		if in.LastUsedAt <= 0 {
+	// 自动下架从平台上架时间起算，与模型的官方发布日期无关；上架未满
+	// UNUSED_DAYS 不进入自动规则，之后以最近一次成功调用为新的起算点。
+	baseline := in.LastUsedAt
+	if in.ListedAt > 0 {
+		if now.Sub(time.Unix(in.ListedAt, 0)) < unused {
 			return s
 		}
-		baseline = time.Unix(in.LastUsedAt, 0)
-	} else {
-		if now.Sub(release) < unused {
-			return s
-		}
-		if in.LastUsedAt >= release.Unix() {
-			baseline = time.Unix(in.LastUsedAt, 0)
-		}
+		baseline = max(baseline, in.ListedAt)
 	}
-	recommendAt := baseline.Add(unused)
+	if baseline <= 0 {
+		return s
+	}
+	recommendAt := time.Unix(baseline, 0).Add(unused)
 	if opt.AutoRetireMode == ModeRecommend {
 		s.RecommendRetire = !now.Before(recommendAt)
 		return s
