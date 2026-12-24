@@ -13,7 +13,11 @@
   后台编辑开关、7 语 i18n、用户侧 `purchased_count` 0/1）。
 - `9162c1c21`（0.0.393）：WorkBuddy 接入深链模板改为后台可配（`coding_plan_setting.workbuddy_link`）。
 - `13a00f8f1`（0.0.394）：`first_purchase_only` 改为仅限首次购买**本计划**（按 `plan_id` 判定，购买其它档位不影响）。
-- 无本次配置变更：apiduo.cn 的 `subscription_plans` 数据未动（未开启 `first_purchase_only`，价格/额度仍为原值）。
+- 上线后（16:18）经 apiduo.cn 管理接口 `PUT /api/apiduo/admin/coding/plans/:id` 同步 Token Plan 商业条款到 0.0.394 口径（与 tokenduo.cn 一致，模型/协议/并发/席位不动）：
+  - Lite（id4）9.9 / ¥50（25,000,000 raw），5h ¥5（2,500,000）/ 周 ¥50（25,000,000），`first_purchase_only=true`、`max_purchase_per_user=1`，副标题「新客首开 · ¥9.9 享 ¥50 额度，每账号限购 1 次」；
+  - Pro（id7）49 / ¥200（100,000,000，窗口=总额度）；Max（id8）199 / ¥1,000（500,000,000）；Ultra（id15）999 / ¥5,000（2,500,000,000，副标题改 ¥5,000）；Team（id9）1,999 / ¥10,000（5,000,000,000，5h/周各 1,250,000,000＝25%，10 席）。
+  - 各档 `coding_models` 保留 apiduo.cn 自有 15 个模型（未覆盖为 tokenduo 的列表）；停用的 Starter 首月特价（id11）未动。
+  - 回滚：如需恢复同步前配置，用该报告同目录的 `tp_apiduo_before.json`（同步前 admin/plans 响应）；DB 级可回滚 `pre-0.0.394-…` 快照。
 
 ## 2. 部署前状态与备份
 

@@ -226,6 +226,7 @@
   WARN）；§9.3 对显式钉死的窄地址（单 /32 或 ≥/24）报 OK，过宽才 WARN；`--proxy-peer` 输出把
   v4-mapped IPv6 归一成 IPv4，并改掉与 README 矛盾的「保持未设置即可」提示；§8 期望容器数 3→4。
   2026-12-18 14:14 重跑：`OK=17 WARN=0 FAIL=0`。
+- **Token Plan 当前配置（2026-12-24 16:18 管理接口同步，0.0.394 基准 ¥20=1x）**：在售 5 档——Lite id4 9.9/¥50（25,000,000 raw，5h/周 ¥5/¥50，`first_purchase_only=true` 仅限首次购买本计划）、Pro id7 49/¥200（100M）、Max id8 199/¥1,000（500M）、Ultra id15 999/¥5,000（2.5B，副标题改 ¥5,000）、Team id9 1,999/¥10,000（5B，5h/周各 1.25B=25%，10 席）；模型列表/协议/并发/席位未动（apiduo.cn 自有 15 个模型）。Starter 首月特价 id11 仍停用。同步前配置 `docs/apiduo/tp_apiduo_before.json`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
 - 说明：`MEMORY_CACHE_ENABLED=true` 在 compose `environment` 与 `.env` 里都写了（有 Redis 时代码也会强制开）。
 - `backup-cn.sh` 只备份 MySQL、/data 与 CH 表结构，不备份 Redis：Redis 里是限流、用户/会话缓存、
   Coding 窗口计数，丢了可从库重建（代价是当次窗口计数归零）。
