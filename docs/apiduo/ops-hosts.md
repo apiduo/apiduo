@@ -171,7 +171,7 @@
 
 ## apiduo.cn（ai-prod）
 
-- 当前版本 `0.0.395`（2026-12-24 16:45，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.395`，单实例重创 56 s（含拉镜像），断流约 2 秒（窗口内 2×502 落在此空窗）；备份 `/www/backup/apiduo-cn/pre-0.0.395-20261224-164516/`，报告 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`；healthcheck healthy、restarts=0、preflight 44 OK；`SHUTDOWN_TIMEOUT_SECONDS=60`。品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。0.0.394 记录见 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
+- 当前版本 `0.0.396`（2026-12-24 17:07，`/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.396`，单实例重创 36 s（含拉镜像），断流约 2 秒（窗口内 3×502 落在此空窗）；备份 `/www/backup/apiduo-cn/pre-0.0.396-20261224-170627/`，报告 `docs/apiduo/apiduo-cn-upgrade-0.0.396-2026-12-24.md`；healthcheck healthy、restarts=0、preflight 44 OK；`SHUTDOWN_TIMEOUT_SECONDS=60`。0.0.396 为 0.0.395 + 页脚年份常量 lint 修复；core-4 仍 0.0.395。0.0.395 记录见 `docs/apiduo/jieapi-cn-apiduo-upgrade-0.0.395-2026-12-24.md`。0.0.394：`docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`）。品牌文案 New API → API DUO，页脚署名链接与关于页项目仓库指向 `github.com/apiduo/apiduo`；静态 `<title>` 与 `/api/status` 仍为 Apiduo）。0.0.394 记录见 `docs/apiduo/apiduo-cn-upgrade-0.0.394-2026-12-24.md`。
 - 入口 `https://apiduo.cn`，容器 `apiduo-cn`（`127.0.0.1:39047 → 3000`）；编排
   `/opt/apiduo-cn/docker-compose.apiduo-cn.yml`，应用 env `/www/data/apiduo-cn/.env`（600）。
 - **Redis：专用容器 `apiduo-cn-redis`（`redis:8-alpine`）**，2026-12-18 12:46 容器化。
