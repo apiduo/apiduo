@@ -39,6 +39,7 @@ var defaultVendorRules = map[string]string{
 	"vidu":     "Vidu",
 }
 
+// APIDUO:vendor-icons:BEGIN
 // 供应商默认图标映射
 var defaultVendorIcons = map[string]string{
 	"OpenAI":     "OpenAI",
@@ -69,6 +70,8 @@ var defaultVendorIcons = map[string]string{
 	"Microsoft":  "AzureAI",
 	"Azure":      "AzureAI",
 }
+
+// APIDUO:vendor-icons:END
 
 // initDefaultVendorMapping 简化的默认供应商映射
 func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
