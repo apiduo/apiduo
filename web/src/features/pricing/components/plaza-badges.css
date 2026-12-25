@@ -401,6 +401,11 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .plaza-card__panel {
+  /* Every card reserves the tallest variant: the standard panel (154px, or
+     158px from 1700px where padding grows) plus one 16px note row and its 8px
+     gap. That covers time-of-day captions, task-usage notes and long task
+     labels, so all panels in a row end on the same line. */
+  min-height: 11.125rem;
   background:
     linear-gradient(
       180deg,
@@ -422,6 +427,14 @@ For commercial licensing, please contact support@quantumnous.com
 }
 .plaza-card__head > span:first-child {
   align-self: center;
+}
+@media (min-width: 1700px) {
+  .plaza-card__panel {
+    min-height: 11.375rem;
+  }
+}
+.plaza-card__mode {
+  margin-top: auto;
 }
 
 .plaza-card__price,
