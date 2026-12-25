@@ -378,10 +378,11 @@ For commercial licensing, please contact support@quantumnous.com
   white-space: nowrap;
 }
 
-/* One price cell reserves a label line, a price line and an original-price
-   line, so promo and list-price cards keep identical panel heights. */
+/* One price cell reserves a label line, up to two price lines (long cached-input
+   prices wrap on narrow cards) and an original-price line, so promo and
+   list-price cards keep identical panel heights. */
 .plaza-card__cell {
-  min-height: 3.75rem;
+  min-height: 4.5rem;
   justify-content: flex-start;
 }
 
