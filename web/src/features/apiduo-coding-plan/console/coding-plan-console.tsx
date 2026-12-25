@@ -122,7 +122,11 @@ export function CodingPlanConsole() {
   const [purchasePlan, setPurchasePlan] = useState<CodingPlanPublicView | null>(
     null
   )
-  const [payNotice, setPayNotice] = useState<string | null>(null)
+  // 支付回跳带 ?pay=success|...：首次渲染直接读地址栏作为提示来源，
+  // 不在 effect 里再写一次 state（地址栏清理与补刷仍由 effect 完成）。
+  const [payNotice] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get('pay')
+  )
   const [resetTarget, setResetTarget] =
     useState<CodingPlanCurrentSubscription | null>(null)
 
@@ -136,10 +140,9 @@ export function CodingPlanConsole() {
   })
 
   useEffect(() => {
+    if (!payNotice) return undefined
     const params = new URLSearchParams(window.location.search)
-    const status = params.get('pay')
-    if (!status) return
-    setPayNotice(status)
+    if (!params.has('pay')) return undefined
     params.delete('pay')
     const query = params.toString()
     window.history.replaceState(
@@ -147,7 +150,7 @@ export function CodingPlanConsole() {
       '',
       `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
     )
-    if (status !== 'success') return undefined
+    if (payNotice !== 'success') return undefined
     // 支付成功回跳：直接切到概览展示新订阅；渠道回调可能晚于浏览器回跳，
     // 立即刷新一次并在 1.5s / 4s 各补刷一次，避免停在旧的状态查询结果上。
     setCodingPlanTab('overview')
@@ -161,7 +164,7 @@ export function CodingPlanConsole() {
     return () => {
       timers.forEach((timer) => window.clearTimeout(timer))
     }
-  }, [queryClient])
+  }, [payNotice, queryClient])
 
   const selectTab = (next: CodingPlanTab) => {
     setCodingPlanTab(next)

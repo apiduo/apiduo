@@ -155,17 +155,21 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         : skipToken,
     enabled: couponEligible && selectedCouponId !== null,
   })
-  useEffect(() => {
-    if (selectedCouponId !== null && quote.isError) setCouponChoice('failed')
-  }, [selectedCouponId, quote.isError])
+  // 报价失败后本次结算不再自动选券：在渲染期直接归位，不等 effect 再跑一轮。
+  if (selectedCouponId !== null && quote.isError) setCouponChoice('failed')
   // 弹窗保持挂载、只切换 plan：请求在途时关闭/改选其它套餐后，迟到的响应不能写进新套餐的
   // 弹窗（此前会显示 A 套餐的二维码/跳转到 A 的支付页）。
   const requestSeqRef = useRef(0)
-  useEffect(() => {
-    requestSeqRef.current += 1
+  // 打开/换套餐时把支付态与选券重新归位（渲染期，避免先画一帧上一个套餐的支付态）。
+  const [source, setSource] = useState({ open: props.open, planId })
+  if (source.open !== props.open || source.planId !== planId) {
+    setSource({ open: props.open, planId })
     setPayingMethod(null)
     setQrPayment(null)
     setCouponChoice('auto')
+  }
+  useEffect(() => {
+    requestSeqRef.current += 1
     return () => {
       requestSeqRef.current += 1
     }

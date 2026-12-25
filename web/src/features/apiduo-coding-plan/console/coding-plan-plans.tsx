@@ -35,6 +35,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react'
+import { createElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -134,14 +135,16 @@ function planQuotaRows(
   return rows
 }
 
+/** 按钮图标直接给出元素：helper 只做选择，渲染期不再把组件当作类型来用。 */
 function planCtaIcon(
   relation: CodingPlanRelation,
   limitReached: boolean
-): LucideIcon {
-  if (limitReached) return Lock
-  if (relation === 'renew') return RefreshCw
-  if (relation === 'upgrade') return ArrowUpRight
-  return Sparkles
+): ReactNode {
+  let Icon: LucideIcon = Sparkles
+  if (limitReached) Icon = Lock
+  else if (relation === 'renew') Icon = RefreshCw
+  else if (relation === 'upgrade') Icon = ArrowUpRight
+  return createElement(Icon, { size: 15, 'aria-hidden': true })
 }
 
 function planCtaLabel(
@@ -183,7 +186,7 @@ function CodingPlanCard(props: {
   const subtitle = promo?.subtitle || plan.subtitle
   const tier = planTier(plan.title)
   const TierIcon = TIER_VISUALS[tier].icon
-  const CtaIcon = planCtaIcon(relation, limitReached)
+  const ctaIcon = planCtaIcon(relation, limitReached)
   const rows = planQuotaRows(plan, money, t)
 
   return (
@@ -276,7 +279,7 @@ function CodingPlanCard(props: {
             disabled={limitReached}
             onClick={props.onPurchase}
           >
-            <CtaIcon size={15} aria-hidden='true' />
+            {ctaIcon}
             {ctaLabel}
           </Button>
           {limitReached && (
@@ -309,7 +312,7 @@ function TeamPackCard(props: {
   const subtitle = promo?.subtitle || plan.subtitle
   const rows = planQuotaRows(plan, money, t)
   const TierIcon = TIER_VISUALS.team.icon
-  const CtaIcon = planCtaIcon(relation, limitReached)
+  const ctaIcon = planCtaIcon(relation, limitReached)
   const features = teamPackFeatures(plan, t)
 
   return (
@@ -403,7 +406,7 @@ function TeamPackCard(props: {
               disabled={limitReached}
               onClick={props.onPurchase}
             >
-              <CtaIcon size={15} aria-hidden='true' />
+              {ctaIcon}
               {ctaLabel}
             </Button>
             {limitReached ? (

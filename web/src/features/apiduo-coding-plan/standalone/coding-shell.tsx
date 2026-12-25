@@ -42,6 +42,9 @@ import { CodingShellSidebar } from './coding-shell-sidebar'
 
 import './coding-surface.css'
 
+/** 页脚版权年份：进程启动/模块加载时取一次，渲染期不读时钟。 */
+const FOOTER_YEAR = new Date().getFullYear()
+
 /**
  * 独立运营极简壳（surface=coding）：
  * 左侧导航在移动端收为抽屉，顶栏和页脚固定在内容区之外。
@@ -181,7 +184,7 @@ export function CodingStandaloneLayout() {
 
       <footer className='cs-footer'>
         <span>
-          © {new Date().getFullYear()} {systemName} · {displayName}
+          © {FOOTER_YEAR} {systemName} · {displayName}
         </span>
         <div className='cs-footer-links'>
           <Link to='/privacy-policy'>{t('Privacy Policy')}</Link>

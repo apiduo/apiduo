@@ -21,24 +21,26 @@ import { useEffect, useRef, useState } from 'react'
 import { touchInvite } from '../api'
 import type { CodingPlanInviteTouch } from '../types'
 
+/** 地址栏里的邀请码（大写）；没有或为空时返回空串。 */
+function readInviteCode(): string {
+  if (typeof window === 'undefined') return ''
+  return (new URLSearchParams(window.location.search).get('invite') ?? '')
+    .trim()
+    .toUpperCase()
+}
+
 export function useInviteCapture() {
   const captured = useRef(false)
   const [candidate, setCandidate] = useState<CodingPlanInviteTouch | null>(null)
-  const [capturing, setCapturing] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).has('invite')
-  )
+  // 只有带着可用邀请码进页面才处于「捕获中」；空参数/无参数直接就是 false。
+  const [capturing, setCapturing] = useState(() => readInviteCode() !== '')
 
   useEffect(() => {
     if (captured.current) return
     captured.current = true
     const params = new URLSearchParams(window.location.search)
     const raw = params.get('invite')
-    if (raw == null) {
-      setCapturing(false)
-      return
-    }
+    if (raw == null) return
     params.delete('invite')
     const query = params.toString()
     window.history.replaceState(
@@ -48,10 +50,7 @@ export function useInviteCapture() {
     )
 
     const code = raw.trim().toUpperCase()
-    if (!code) {
-      setCapturing(false)
-      return
-    }
+    if (!code) return
     void touchInvite(code)
       .then(setCandidate)
       .catch(() => setCandidate(null))

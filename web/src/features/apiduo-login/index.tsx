@@ -173,6 +173,9 @@ function outboundTiming(groupIndex: number, index: number) {
 /** 拖尾光点落后头部的时间（秒）：光点沿路径匀速，固定时差即固定间距。 */
 const PACKET_TRAIL_LAG = 0.17
 
+/** 页脚版权年份：模块加载时取一次，渲染期不读时钟。 */
+const FOOTER_YEAR = new Date().getFullYear()
+
 /** 把节奏写进胶囊的 CSS 变量，供 ::after 涟漪动画使用。 */
 function timingVars(timing: { dur: number; begin: number }) {
   return {
@@ -849,7 +852,7 @@ export function ApiduoSignIn() {
       </main>
 
       <footer className='al-foot'>
-        © {new Date().getFullYear()} {systemName}
+        © {FOOTER_YEAR} {systemName}
       </footer>
     </div>
   )

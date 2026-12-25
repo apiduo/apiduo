@@ -26,7 +26,7 @@ import {
   Terminal,
   TriangleAlert,
 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -418,8 +418,8 @@ export function CodingPlanUsagePanel(props: {
 }) {
   const { t } = useTranslation()
   const [days, setDays] = useState<number>(RANGE_OPTIONS[0])
-  // 东为正的时区偏移（北京 = 480），让后端按用户本地日期切日。
-  const tzOffsetMinutes = useMemo(() => -new Date().getTimezoneOffset(), [])
+  // 东为正的时区偏移（北京 = 480），让后端按用户本地日期切日。挂载时取一次即可。
+  const [tzOffsetMinutes] = useState(() => -new Date().getTimezoneOffset())
   const usageQuery = useQuery({
     queryKey: [...CODING_PLAN_USAGE_QUERY_KEY, days, tzOffsetMinutes],
     queryFn: () => getCodingPlanUsage(days, tzOffsetMinutes),

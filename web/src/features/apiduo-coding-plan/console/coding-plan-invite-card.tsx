@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Gift } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -48,6 +48,15 @@ import type {
   CodingPlanInviteReward,
 } from '../types'
 
+/** 被「Skip for now」跳过后本次会话不再自动弹；禁用存储时只在当前挂载期内记住。 */
+function inviteDismissed(sessionKey: string): boolean {
+  try {
+    return !!sessionStorage.getItem(sessionKey)
+  } catch {
+    return false
+  }
+}
+
 function InviteConfirmation(props: {
   candidate: CodingPlanInviteCandidate
   rules: string
@@ -57,14 +66,12 @@ function InviteConfirmation(props: {
   const queryClient = useQueryClient()
   const surface = useCodingSurface()
   const [open, setOpen] = useState(false)
-  useEffect(() => {
-    try {
-      if (sessionStorage.getItem(props.sessionKey)) return
-    } catch {
-      // 禁用浏览器存储时只在当前挂载期内记住跳过操作。
-    }
-    setOpen(true)
-  }, [props.sessionKey])
+  // 首次出现（或换了邀约 key）且没被跳过时自动打开；在渲染期归位，不等 effect。
+  const [seenKey, setSeenKey] = useState<string | null>(null)
+  if (seenKey !== props.sessionKey) {
+    setSeenKey(props.sessionKey)
+    if (!inviteDismissed(props.sessionKey)) setOpen(true)
+  }
 
   const bind = useMutation({
     mutationFn: () => bindInvite(props.candidate.code),
@@ -152,7 +159,8 @@ function InviteRewards(props: { rewards: CodingPlanInviteReward[] }) {
     onSettled: () => invalidateCodingPlanReaderQueries(queryClient),
   })
   const recent = [...props.rewards].sort((a, b) => b.id - a.id).slice(0, 20)
-  const now = Date.now() / 1000
+  // 是否过期按打开页面时的时间判断，渲染期不读时钟。
+  const [now] = useState(() => Date.now() / 1000)
   if (!recent.length) {
     return <p className='cs-panel-desc'>{t('No invite rewards yet.')}</p>
   }

@@ -123,7 +123,8 @@ function SubscriptionUsage(props: {
   const { subscriptionId, range } = props
   const [filters, setFilters] = useState(noFilters)
   const { seat_id, token_id, model } = filters
-  const tzOffsetMinutes = -new Date().getTimezoneOffset()
+  // 时区偏移挂载时取一次即可（同一会话内不会变）。
+  const [tzOffsetMinutes] = useState(() => -new Date().getTimezoneOffset())
   const query = { range, tz_offset_minutes: tzOffsetMinutes, ...filters }
   const scope = [
     subscriptionId,

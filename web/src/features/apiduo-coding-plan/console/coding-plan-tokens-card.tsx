@@ -390,6 +390,8 @@ export function CodingPlanTokensCard(props: {
   const [editName, setEditName] = useState('')
   const [editExpiry, setEditExpiry] = useState<Date | undefined>(undefined)
   const [editError, setEditError] = useState<string | null>(null)
+  // 令牌是否过期按打开页面时的时间判断，渲染期不读时钟。
+  const [nowMs] = useState(() => Date.now())
 
   const refreshTokens = () => invalidateCodingPlanGroupQueries(queryClient)
 
@@ -685,7 +687,7 @@ export function CodingPlanTokensCard(props: {
         </span>
       )
     }
-    const expired = token.expires_at * 1000 <= Date.now()
+    const expired = token.expires_at * 1000 <= nowMs
     return (
       <span
         className={cn(
