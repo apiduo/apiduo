@@ -116,6 +116,7 @@ export async function getCodingPlanAdminConfig(): Promise<CodingPlanAdminPayload
     model_options: data?.model_options ?? [],
     common_model_prefixes: data?.common_model_prefixes ?? [],
     common_models: data?.common_models ?? [],
+    model_order: data?.model_order ?? [],
     site_branding: normalizeBranding(data?.site_branding),
     workbuddy_link: normalizeWorkBuddyLinkTemplate(data?.workbuddy_link),
     plans: data?.plans ?? [],
@@ -150,6 +151,9 @@ export async function updateCodingPlanSettings(
       : {}),
     ...(data?.common_model_prefixes !== undefined
       ? { common_model_prefixes: data.common_model_prefixes }
+      : {}),
+    ...(data?.model_order !== undefined
+      ? { model_order: data.model_order }
       : {}),
   }
 }

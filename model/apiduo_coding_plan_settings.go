@@ -29,6 +29,7 @@ type CodingPlanSettingsUpdate struct {
 	SiteBranding        *CodingPlanSiteBranding
 	WorkBuddyLink       *CodingPlanWorkBuddyLink
 	CommonModelPrefixes *[]string
+	ModelOrder          *[]string
 }
 
 // ApplyCodingPlanSettings 先校验并规范化全部提交字段，再在一个数据库事务内原子写入。
@@ -94,6 +95,17 @@ func ApplyCodingPlanSettings(update CodingPlanSettingsUpdate) error {
 			return err
 		}
 		values[CodingPlanCommonModelPrefixesOptionKey] = string(encoded)
+	}
+	if update.ModelOrder != nil {
+		normalized, err := NormalizeCodingPlanModelOrder(*update.ModelOrder)
+		if err != nil {
+			return common.NewMessage(err.Error())
+		}
+		encoded, err := common.Marshal(normalized)
+		if err != nil {
+			return err
+		}
+		values[CodingPlanModelOrderOptionKey] = string(encoded)
 	}
 	if len(values) == 0 {
 		return nil

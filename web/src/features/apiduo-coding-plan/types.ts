@@ -83,6 +83,8 @@ export type CodingPlanAdminPayload = {
   common_model_prefixes?: string[]
   /** 通用模型前缀解析出的具体模型名。 */
   common_models?: string[]
+  /** 自定义模型展示顺序（模型名列表，靠前优先）；空数组表示默认按发布时间/上架时间倒序。 */
+  model_order?: string[]
   plans: CodingPlanView[]
 }
 
@@ -95,6 +97,7 @@ export type CodingPlanSettingsUpdatePayload = {
   site_branding?: CodingPlanSiteBranding
   workbuddy_link?: CodingPlanWorkBuddyLink
   common_model_prefixes?: string[]
+  model_order?: string[]
 }
 
 export type CodingPlanSettingsPayload = {
@@ -105,6 +108,7 @@ export type CodingPlanSettingsPayload = {
   site_branding?: CodingPlanSiteBranding
   workbuddy_link?: CodingPlanWorkBuddyLink
   common_model_prefixes?: string[]
+  model_order?: string[]
 }
 
 /** PUT /api/apiduo/admin/coding/plans/:id 的请求体。 */

@@ -13,7 +13,7 @@
 | POST   | `/plans`                    | `billing:write` | 创建未上架的草稿，至少传 title     |
 | PUT    | `/plans/:id`                | `billing:write` | 部分更新计划，返回保存后的管理视图 |
 | DELETE | `/plans/:id`                | `billing:write` | 删除无引用的计划，返回 id          |
-| PUT    | `/settings`                 | `billing:write` | 修改全局开关、展示名称、币种、品牌或通用模型 |
+| PUT    | `/settings`                 | `billing:write` | 修改全局开关、展示名称、币种、品牌、通用模型或模型展示顺序 |
 | POST   | `/subscriptions/:id/resets` | `billing:write` | 给订阅增加重置次数，传正整数 count |
 | GET    | `/readiness`                | `billing:read`  | 查询开售条件，未确认合规时也可读   |
 
@@ -49,6 +49,17 @@ JSON null 等同省略。显式 0、false、空数组均参与校验。
 公开套餐接口 `/api/apiduo/coding-plans/public` 另返回 `common_model_prefixes`、`common_models`、
 `model_details`（模型名 → `description` / `vendor_name` / `icon` / 模态与能力）以及每个计划的 `coding_extra_models`。
 未配置通用模型前缀时，页面把所有在售套餐模型列表的交集视为通用模型。
+
+## 模型展示顺序
+
+`GET /plans` 返回 `model_order`（自定义展示顺序，模型名数组，靠前优先；空数组表示未自定义），
+`PUT /settings` 传 `{"model_order": ["kimi-k3.2-flash","qwen4-max"]}` 可保存自定义顺序，传 `[]` 清空。
+每项为精确模型名（去空白、转小写、去重、最多 200 条、单个不超过 128 字符，禁止 `*` 与空白），
+非法值整单拒绝且不覆盖旧值。
+
+未自定义（或不在自定义列表内）的模型按默认顺序展示：发布时间（模型元数据 `release_date`，新的在前）；
+未填发布时间的模型退回平台上架时间（`listed_at`，即元数据 `created_time`）；再按上架时间、版本号比较与名称兜底。
+`model_options`、`common_models`、计划的 `coding_models` 以及公开套餐接口都按该顺序输出，后台模型网格、套餐卡、落地页与控制台保持一致。
 
 ## 价格与额度单位
 

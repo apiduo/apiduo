@@ -1689,6 +1689,17 @@
     "Unpin": "固定を解除",
     "Urgent notice": "緊急予告期間",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "モデルとグループはカンマまたは改行で区切ります。空欄の場合はすべてが対象です。無料キャンペーンはまだ利用できません。",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "このプランを購入したことのないアカウントのみ購入できます。1 アカウントにつき生涯 1 回限りです。"
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "このプランを購入したことのないアカウントのみ購入できます。1 アカウントにつき生涯 1 回限りです。",
+    "Model display order": "モデルの表示順",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "管理画面のモデル一覧、プランカード、ランディングページ、コンソールでこの順序を使用します。空欄の場合はデフォルト順（リリース日が新しい順、次に掲載日時順）。",
+    "One model name per line, top first. Models not listed follow the default order.": "1 行に 1 つのモデル名。上にあるほど優先されます。未記載のモデルはデフォルト順で後ろに続きます。",
+    "Fill current order": "現在の順序を入力",
+    "Save display order": "表示順を保存",
+    "Reset to default order": "デフォルト順に戻す",
+    "Model order saved": "表示順を保存しました",
+    "Effective order: {{order}}": "反映順序：{{order}}",
+    "At most 200 models can be ordered": "並び順を設定できるモデルは最大 200 個です",
+    "Model name cannot contain \"*\" or spaces": "モデル名に * や空白は使用できません",
+    "Model name must be 128 characters or fewer": "モデル名は 128 文字以内にしてください"
   }
 }
