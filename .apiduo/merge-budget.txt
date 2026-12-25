@@ -1608,3 +1608,13 @@ files	472
 blocks	2361
 added	26910
 deleted	8679
+# 2026-12-25 模型详情页首屏性能优化（jieapi.cn 打开慢）：详情页不再经 layout barrel 拉入
+# KaTeX，API 文档 tab 改懒加载（延后 CodeMirror），性能趋势图改用原生 SVG 组件去掉 VChart
+# chunk；index.html 首屏并行预取 status/setup/pricing/catalog/perf，主入口预取 catalog。
+# 新增图表组件、查询 options 与预取工具均在新文件（不进合并面）；上游文件里只有预取脚本、
+# 查询消费与懒加载挂接等不可替代的改动。按 -cost 实测较上一段 +1 files / +7 blocks /
+# +108 added / +43 deleted。
+files	473
+blocks	2368
+added	27018
+deleted	8722

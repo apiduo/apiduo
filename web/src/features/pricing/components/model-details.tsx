@@ -23,7 +23,7 @@ import { CopyButton } from '@/components/copy-button'
 import { StaticDataTable } from '@/components/data-table'
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { GroupBadge } from '@/components/group-badge'
-import { PublicLayout } from '@/components/layout'
+import { PublicLayout } from '@/components/layout/components/public-layout'
 // APIDUO:plaza:BEGIN
 import { Button, buttonVariants } from '@/components/ui/button'
 // APIDUO:plaza:END
@@ -36,16 +36,15 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getPerfMetrics } from '@/features/performance-metrics/api'
 import {
   formatLatency,
   formatThroughput,
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
+import { perfMetricsQueryOptions } from '@/features/performance-metrics/query-options'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { getLobeIcon } from '@/lib/lobe-icon'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -108,10 +107,9 @@ import type {
   TokenUnit,
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
-import { ModelDetailsPerformance } from './lazy-details'
+import { ModelDetailsApi, ModelDetailsPerformance } from './lazy-details'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 // APIDUO:plaza:END
-import { ModelDetailsApi } from './model-details-api'
 // APIDUO:plaza:BEGIN
 import { PricingError } from './pricing-error'
 // APIDUO:plaza:END
@@ -278,14 +276,8 @@ function OverviewMetric(props: {
 
 function OverviewSummaryGrid(props: { model: PricingModel }) {
   const { t } = useTranslation()
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
-    staleTime: 60 * 1000,
-    // APIDUO:plaza:BEGIN
-    meta: { errorPage: false, errorToast: false },
-  })
+  // APIDUO:plaza:BEGIN
+  const metricsQuery = useQuery(perfMetricsQueryOptions(props.model.model_name))
 
   if (metricsQuery.isError) {
     return (

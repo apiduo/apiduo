@@ -33,6 +33,51 @@
         document.documentElement.classList.add(theme)
       })()
     </script>
+    <!-- APIDUO:boot-prefetch:BEGIN -->
+    <script>
+      ;(function () {
+        try {
+          var boot = (window.__APIDUO_BOOT__ = window.__APIDUO_BOOT__ || {})
+          function prefetch(key, url) {
+            if (boot[key]) return
+            boot[key] = fetch(url, {
+              headers: { Accept: 'application/json' },
+              credentials: 'same-origin',
+              cache: 'no-store',
+            })
+              .then(function (response) {
+                return response.ok ? response.json() : null
+              })
+              .catch(function () {
+                return null
+              })
+          }
+          prefetch('status', '/api/status')
+          prefetch('setup', '/api/setup?t=' + Date.now())
+          var path = window.location.pathname
+          if (path === '/pricing' || path.indexOf('/pricing/') === 0) {
+            prefetch('pricing', '/api/pricing')
+            prefetch('catalog', '/api/models')
+            var match = path.match(/^\/pricing\/([^/]+)\/?$/)
+            if (match) {
+              var model = ''
+              try {
+                model = decodeURIComponent(match[1])
+              } catch (error) {}
+              if (model) {
+                prefetch(
+                  'perf:' + model,
+                  '/api/perf-metrics?model=' +
+                    encodeURIComponent(model) +
+                    '&hours=24'
+                )
+              }
+            }
+          }
+        } catch (error) {}
+      })()
+    </script>
+    <!-- APIDUO:boot-prefetch:END -->
     <!--umami-->
     <!--Google Analytics-->
   </head>

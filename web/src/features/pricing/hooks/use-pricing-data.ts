@@ -5,9 +5,10 @@ import { queryOptions, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 // APIDUO:model-lifecycle:END
 
-import { useStatus } from '@/hooks/use-status'
-import { requireServerSuccess } from '@/lib/server-error-message'
 // APIDUO:plaza:BEGIN
+import { useStatus } from '@/hooks/use-status'
+import { takeBootJson } from '@/lib/boot-prefetch'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getModelCatalog, getModelUsage, getPricing } from '../api'
@@ -17,6 +18,7 @@ import { resolveUsageSchema } from '../lib/async-usage'
 // APIDUO:async-usage:END
 // APIDUO:model-lifecycle:BEGIN
 import { promoRemaining } from '../lib/plaza'
+import type { ModelCatalogResponse, PricingData } from '../types'
 // APIDUO:model-lifecycle:END
 
 // APIDUO:plaza:BEGIN
@@ -27,11 +29,40 @@ export function pricingQueryKey(
 }
 
 export function pricingQueryOptions(sid?: string) {
+  const querySid =
+    sid ?? useAuthStore.getState().auth.session?.sid ?? 'anonymous'
   return queryOptions({
-    queryKey: pricingQueryKey(sid),
-    queryFn: async () => requireServerSuccess(await getPricing()),
+    queryKey: pricingQueryKey(querySid),
+    queryFn: async () => {
+      if (querySid === 'anonymous') {
+        const bootBody = await takeBootJson('pricing')
+        if (bootBody) return requireServerSuccess(bootBody) as PricingData
+      }
+      return requireServerSuccess(await getPricing())
+    },
     meta: { errorPage: false },
     staleTime: 5 * 60 * 1000,
+  })
+}
+
+export function modelCatalogQueryOptions(sid?: string) {
+  const querySid =
+    sid ?? useAuthStore.getState().auth.session?.sid ?? 'anonymous'
+  return queryOptions({
+    queryKey: ['model-catalog', querySid],
+    queryFn: async () => {
+      if (querySid === 'anonymous') {
+        const bootBody = await takeBootJson('catalog')
+        if (bootBody) {
+          return requireServerSuccess(bootBody) as ModelCatalogResponse
+        }
+      }
+      return requireServerSuccess(await getModelCatalog())
+    },
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    // 目录挂了只降级，不接管整页；否则一个增强接口 500 会让用户看不到价格。
+    meta: { errorToast: false, errorPage: false },
   })
 }
 
@@ -63,13 +94,8 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
     isPending: catalogPending,
     isError: catalogFailed,
   } = useQuery({
-    queryKey: ['model-catalog', sid],
-    queryFn: async () => requireServerSuccess(await getModelCatalog()),
-    staleTime: 5 * 60 * 1000,
+    ...modelCatalogQueryOptions(sid),
     enabled,
-    retry: false,
-    // 目录挂了只降级，不接管整页；否则一个增强接口 500 会让用户看不到价格。
-    meta: { errorToast: false, errorPage: false },
   })
   // 热度是可选的：日志库为空或聚合失败时，页面照常按默认排序，只是没有「按热度」。
   const { data: usageData } = useQuery({

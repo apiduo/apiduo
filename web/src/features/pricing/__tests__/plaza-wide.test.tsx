@@ -52,10 +52,6 @@ vi.mock('@/features/performance-metrics/api', () => ({
   getPerfMetricsSummary: vi.fn(),
 }))
 vi.mock('@/hooks/use-status', () => ({ useStatus: () => ({ status: null }) }))
-vi.mock(
-  '@/components/layout',
-  () => import('@/components/layout/components/public-layout')
-)
 vi.mock('@/hooks/use-notifications', () => ({ useNotifications: () => ({}) }))
 vi.mock('@/hooks/use-system-config', () => ({
   useSystemConfig: () => ({

@@ -1,8 +1,15 @@
 import { api } from '@/lib/api'
+/* APIDUO:boot-prefetch:BEGIN */
+import { takeBootJson } from '@/lib/boot-prefetch'
+/* APIDUO:boot-prefetch:END */
 
 import type { SetupFormValues, SetupResponse } from './types'
 
 export async function getSetupStatus(): Promise<SetupResponse> {
+  /* APIDUO:boot-prefetch:BEGIN */
+  const bootBody = await takeBootJson('setup')
+  if (bootBody?.data) return bootBody as unknown as SetupResponse
+  /* APIDUO:boot-prefetch:END */
   const res = await api.get('/api/setup', {
     // We want fresh status on every visit.
     params: {

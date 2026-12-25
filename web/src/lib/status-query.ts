@@ -4,8 +4,11 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { normalizeCodingPlanCurrencySetting } from '@/features/apiduo-coding-plan/lib/currency'
 import { normalizeWorkBuddyLinkTemplate } from '@/features/apiduo-coding-plan/lib/workbuddy-deeplink'
 import { getStatus } from '@/lib/api'
-import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 /* APIDUO:coding-plan-currency:END */
+/* APIDUO:boot-prefetch:BEGIN */
+import { takeBootJson } from '@/lib/boot-prefetch'
+import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+/* APIDUO:boot-prefetch:END */
 import {
   useSystemConfigStore,
   type CurrencyConfig,
@@ -150,7 +153,14 @@ function writeCachedStatus(status: StatusData | null): void {
  * and writing the localStorage snapshot — so consumers never repeat either one.
  */
 async function fetchStatus(): Promise<StatusData | null> {
-  const status = (await getStatus()) as StatusData | null
+  /* APIDUO:boot-prefetch:BEGIN */
+  const bootBody = await takeBootJson('status')
+  const bootStatus =
+    bootBody?.data && typeof bootBody.data === 'object'
+      ? (bootBody.data as StatusData)
+      : null
+  const status = bootStatus ?? ((await getStatus()) as StatusData | null)
+  /* APIDUO:boot-prefetch:END */
 
   if (status) {
     try {

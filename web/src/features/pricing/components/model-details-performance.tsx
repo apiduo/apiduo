@@ -11,17 +11,18 @@ import { GroupBadge } from '@/components/group-badge'
 // APIDUO:plaza:BEGIN
 import { Skeleton } from '@/components/ui/skeleton'
 // APIDUO:plaza:END
-import { getPerfMetrics } from '@/features/performance-metrics/api'
 import {
   formatLatency,
   formatThroughput,
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
+/* APIDUO:boot-prefetch:BEGIN */
+import { perfMetricsQueryOptions } from '@/features/performance-metrics/query-options'
+/* APIDUO:boot-prefetch:END */
 // APIDUO:plaza-uptime:BEGIN
 import type { PerformanceSeriesPoint } from '@/features/performance-metrics/types'
 // APIDUO:plaza-uptime:END
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 // APIDUO:plaza-uptime:BEGIN
@@ -84,15 +85,9 @@ function toLatencySeries(series: PerformanceSeriesPoint[]) {
 
 export function ModelDetailsPerformance(props: { model: PricingModel }) {
   const { t } = useTranslation()
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
-    staleTime: 60 * 1000,
-    // APIDUO:plaza:BEGIN
-    meta: { errorPage: false, errorToast: false },
-    // APIDUO:plaza:END
-  })
+  /* APIDUO:boot-prefetch:BEGIN */
+  const metricsQuery = useQuery(perfMetricsQueryOptions(props.model.model_name))
+  /* APIDUO:boot-prefetch:END */
   const groups = useMemo(
     () => metricsQuery.data?.data.groups ?? [],
     [metricsQuery.data]

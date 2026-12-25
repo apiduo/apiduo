@@ -4,7 +4,10 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 
 // APIDUO:plaza-prefetch:BEGIN
-import { pricingQueryOptions } from '@/features/pricing/hooks/use-pricing-data'
+import {
+  modelCatalogQueryOptions,
+  pricingQueryOptions,
+} from '@/features/pricing/hooks/use-pricing-data'
 import { enforceHttpsOrigin } from '@/lib/apiduo-https-guard'
 // APIDUO:plaza-prefetch:END
 import { installBuildMetadata } from '@/lib/build-metadata'
@@ -45,6 +48,7 @@ enforceHttpsOrigin()
 // Reuse the early quote only while the session identity stays the same.
 if (window.location.pathname.startsWith('/pricing')) {
   void queryClient.prefetchQuery(pricingQueryOptions())
+  void queryClient.prefetchQuery(modelCatalogQueryOptions())
 }
 // APIDUO:plaza-prefetch:END
 

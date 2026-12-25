@@ -140,15 +140,19 @@ describe('server performance summaries', () => {
     expect(screen.getByText('1 incidents in the last 24 hours')).toBeVisible()
   })
 
+  /* APIDUO:boot-prefetch:BEGIN */
   it('feeds the uptime chart from the backend series rather than group averages', async () => {
     renderModelDetails()
-    await waitFor(() => expect(chart).toHaveBeenCalled())
-    const specs = chart.mock.calls.map(([props]) => props.spec)
-    const uptime = specs.find((value) => value.data[0].id === 'uptime')
-    const uptimeValues = uptime?.data[0].values.map((value) => value.uptime)
-    expect(uptimeValues).toContain(99.01)
-    expect(uptimeValues).not.toContain(50)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('img', { name: /Uptime 99\.01%/ })
+      ).toBeVisible()
+    )
+    expect(
+      screen.queryByRole('img', { name: /Uptime 50\.00%/ })
+    ).not.toBeInTheDocument()
   })
+  /* APIDUO:boot-prefetch:END */
 
   it('shows each group success rate in its own sparkline label', () => {
     renderModelDetails()
