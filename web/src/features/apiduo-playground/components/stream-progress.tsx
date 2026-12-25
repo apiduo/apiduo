@@ -51,36 +51,36 @@ interface StreamProgressProps {
  */
 const CHAR_SCALE = 620
 
+/** 状态到进度相位的直接映射；COMPLETE / ERROR 的收尾由下面的延时定时器完成。 */
+function phaseForStatus(status: MessageStatus | undefined): Phase {
+  if (status === MESSAGE_STATUS.LOADING) return 'indeterminate'
+  if (status === MESSAGE_STATUS.STREAMING) return 'growing'
+  if (status === MESSAGE_STATUS.COMPLETE) return 'finishing'
+  if (status === MESSAGE_STATUS.ERROR) return 'failed'
+  return 'hidden'
+}
+
 export function StreamProgress({ status, chars }: StreamProgressProps) {
-  const [phase, setPhase] = useState<Phase>(() => {
-    if (status === MESSAGE_STATUS.LOADING) return 'indeterminate'
-    if (status === MESSAGE_STATUS.STREAMING) return 'growing'
-    return 'hidden'
-  })
+  const [phase, setPhase] = useState<Phase>(() => phaseForStatus(status))
+  // status 变了就在渲染期把相位切过去，不等 effect；延时收尾仍由 effect 做。
+  const [syncedStatus, setSyncedStatus] = useState(status)
+  if (syncedStatus !== status) {
+    setSyncedStatus(status)
+    setPhase(phaseForStatus(status))
+  }
   const spring = useApiduoSpring('settle')
 
   useEffect(() => {
-    if (status === MESSAGE_STATUS.LOADING) {
-      setPhase('indeterminate')
+    // 先填满、亮一下，再收掉。少了这一段，进度条会在最后一帧凭空消失，
+    // 看起来像没画完；失败时停在断点，不假装走完。
+    if (status !== MESSAGE_STATUS.COMPLETE && status !== MESSAGE_STATUS.ERROR) {
       return
     }
-    if (status === MESSAGE_STATUS.STREAMING) {
-      setPhase('growing')
-      return
-    }
-    if (status === MESSAGE_STATUS.COMPLETE) {
-      // 先填满、亮一下，再收掉。少了这一段，进度条会在最后一帧凭空消失，
-      // 看起来像没画完。
-      setPhase('finishing')
-      const timer = window.setTimeout(() => setPhase('hidden'), 660)
-      return () => window.clearTimeout(timer)
-    }
-    if (status === MESSAGE_STATUS.ERROR) {
-      setPhase('failed')
-      const timer = window.setTimeout(() => setPhase('hidden'), 560)
-      return () => window.clearTimeout(timer)
-    }
-    setPhase('hidden')
+    const timer = window.setTimeout(
+      () => setPhase('hidden'),
+      status === MESSAGE_STATUS.COMPLETE ? 660 : 560
+    )
+    return () => window.clearTimeout(timer)
   }, [status])
 
   const visible = phase !== 'hidden'

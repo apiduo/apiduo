@@ -123,11 +123,15 @@ export function FluidPopover({
     setPos({ top, left, ox, oy })
   }, [align, anchor, boundary])
 
+  // 关闭时把位置清空（渲染期归位），下次打开总是从重新定位开始。
+  const [openedFor, setOpenedFor] = useState(open)
+  if (openedFor !== open) {
+    setOpenedFor(open)
+    if (!open) setPos(null)
+  }
+
   useLayoutEffect(() => {
-    if (!open) {
-      setPos(null)
-      return
-    }
+    if (!open) return
     place()
   }, [open, place, children])
 

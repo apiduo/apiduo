@@ -210,7 +210,10 @@ export function ImageStage({
   // 卸载时归还所有 object URL：页面级组件不还，浏览器要等到刷新才回收。
   // 走 ref 而不是把 refs 放进依赖——依赖一变清理就会跑，把还在展示的图撤掉。
   const liveRefs = useRef(refs)
-  liveRefs.current = refs
+  // latest-ref 在提交后同步（容量裁剪与卸载清理读它），渲染期不碰 ref。
+  useEffect(() => {
+    liveRefs.current = refs
+  })
   // 换模型换容量：装不下的从头裁、撤销 object URL，再把裁掉的张数说出来。
   // 容量 0 也要裁——不收参考图的模型不能让请求带着 multipart 出门。
   useEffect(() => {
@@ -400,19 +403,21 @@ export function ImageStage({
     })
   }, [count, prompt, ratio, refs, resolution, run])
 
-  useEffect(() => {
-    // A model swap can retire both the current ratio and the current bucket
-    // (DALL·E has no 16:9 and no 2K). Normalising here, rather than in each
-    // picker, is what keeps an invalid pair from ever reaching the wire.
-    if (!model) return
+  // A model swap can retire both the current ratio and the current bucket
+  // (DALL·E has no 16:9 and no 2K). Normalising here, rather than in each
+  // picker, is what keeps an invalid pair from ever reaching the wire.
+  // 渲染期直接归位，避免先用失效组合渲染一帧；只在取值确实变化时才 setState。
+  if (model) {
     const capability = capabilityFor(model)
-    if (!capability.ratios.includes(ratio)) {
-      setRatio(capability.ratios[0] ?? '1:1')
-    }
-    if (!capability.resolutions.includes(resolution)) {
-      setResolution(capability.resolutions[0] ?? '1024')
-    }
-  }, [model, ratio, resolution])
+    const nextRatio = capability.ratios.includes(ratio)
+      ? ratio
+      : (capability.ratios[0] ?? '1:1')
+    if (nextRatio !== ratio) setRatio(nextRatio)
+    const nextResolution = capability.resolutions.includes(resolution)
+      ? resolution
+      : (capability.resolutions[0] ?? '1024')
+    if (nextResolution !== resolution) setResolution(nextResolution)
+  }
 
   return (
     <div className='apg' data-apiduo={apiduoBlockMark('playground:image')}>

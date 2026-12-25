@@ -28,7 +28,7 @@ import {
   VideoIcon,
   XIcon,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { ModelOption } from '@/features/playground/types'
@@ -277,13 +277,16 @@ export function Composer({
 }: ComposerProps) {
   const { t } = useTranslation()
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  // composer 外框节点用 state 存：popover 的 boundary 要读它，渲染期不碰 ref。
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null)
   const [open, setOpen] = useState<
     'model' | 'ratio' | 'res' | 'count' | 'group' | 'temp' | 'ctx' | null
   >(null)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
 
-  const capability = capabilityFor(model)
+  // capabilityFor 是纯查表；按 model 记住结果，attachFiles 的依赖（maxRefs）才
+  // 能被 React Compiler 认可为稳定依赖。
+  const capability = useMemo(() => capabilityFor(model), [model])
   const supports = (list: string[], id: string) => list.includes(id)
   // Unsupported entries are dimmed rather than dropped: the shape space has to
   // stay the same size when the model changes, so the reader can see what was
@@ -360,18 +363,19 @@ export function Composer({
     [fillFrames, hasFrameSlots, maxRefs, onAddRefs, refs.length]
   )
   // 最新一片要有一个入场动画的落点：不知道哪片是新来的，46px 的格子里
-  // 「什么都没发生」就是用户学到的第一课。
-  useEffect(() => {
-    if (refs.length === 0) {
-      setFreshId(null)
-      return
-    }
+  // 「什么都没发生」就是用户学到的第一课。在渲染期按 refs 归位，不等 effect。
+  const [freshSource, setFreshSource] = useState<RefImage[] | null>(null)
+  if (freshSource !== refs) {
+    setFreshSource(refs)
     const last = refs.at(-1)
-    if (!last) return
-    setFreshId((current) =>
-      current && refs.some((item) => item.id === current) ? current : last.id
-    )
-  }, [refs])
+    if (!last) {
+      setFreshId(null)
+    } else {
+      setFreshId((current) =>
+        current && refs.some((item) => item.id === current) ? current : last.id
+      )
+    }
+  }
 
   useEffect(() => {
     if (maxRefs <= 0 && !hasFrameSlots) return
@@ -511,7 +515,7 @@ export function Composer({
           event.dataTransfer.dropEffect = 'copy'
         }}
         onDrop={onDrop}
-        ref={surfaceRef}
+        ref={setSurface}
       >
         {/* Files arrive three ways — picker, clipboard, drag. The picker has a
             tile to aim at; a dragged screenshot does not, so the whole
@@ -910,7 +914,7 @@ export function Composer({
 
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('Model')}
         onClose={() => setOpen(null)}
         open={open === 'model'}
@@ -1028,7 +1032,7 @@ export function Composer({
 
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('Aspect ratio')}
         onClose={() => setOpen(null)}
         open={open === 'ratio'}
@@ -1101,7 +1105,7 @@ export function Composer({
 
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('Resolution')}
         onClose={() => setOpen(null)}
         open={open === 'res'}
@@ -1144,7 +1148,7 @@ export function Composer({
 
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('How many')}
         onClose={() => setOpen(null)}
         open={open === 'count'}
@@ -1185,7 +1189,7 @@ export function Composer({
 
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('Temperature')}
         onClose={() => setOpen(null)}
         open={open === 'temp'}
@@ -1214,7 +1218,7 @@ export function Composer({
 
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('Context')}
         onClose={() => setOpen(null)}
         open={open === 'ctx'}
@@ -1246,7 +1250,7 @@ export function Composer({
           visible consequence it is. */}
       <FluidPopover
         anchor={anchor}
-        boundary={surfaceRef.current}
+        boundary={surface}
         label={t('Billing group')}
         onClose={() => setOpen(null)}
         open={open === 'group'}

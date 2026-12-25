@@ -262,7 +262,10 @@ export function VideoWorkspace({
   /* 槽位是一次替换：换图/清除都要把上一条 object URL 归还，否则每换一张
      都会在页面存活期间漏掉一份文件。 */
   const framesRef = useRef(frames)
-  framesRef.current = frames
+  // latest-ref 在提交后同步（换帧与卸载清理读它），渲染期不碰 ref。
+  useEffect(() => {
+    framesRef.current = frames
+  })
   const setFrame = useCallback((slot: 'first' | 'last', file: File | null) => {
     const current = framesRef.current[slot]
     if (current) URL.revokeObjectURL(current.url)

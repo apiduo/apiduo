@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 
 import { ApiduoParticles } from './components/apiduo-particles'
 import {
@@ -28,6 +28,22 @@ import {
 import { isHolidayActive } from './holidays'
 import { apiduoAppearanceQueryOptions } from './hooks'
 import type { ApiduoAppearance, ApiduoHoliday } from './types'
+
+/** 当前生效的节日皮肤：站点模板接管整站配色时不叠加节日皮肤。 */
+function activeHolidayOf(appearance: ApiduoAppearance): ApiduoHoliday {
+  const templateOwnsPalette =
+    appearance.template != null && appearance.template !== 'classic'
+  const active =
+    !templateOwnsPalette &&
+    isHolidayActive(
+      appearance.holiday,
+      appearance.holiday_from,
+      appearance.holiday_to
+    )
+      ? appearance.holiday
+      : ''
+  return active
+}
 
 /**
  * Publishes the configuration as CSS variables on `:root`.
@@ -59,23 +75,12 @@ function publish(appearance: ApiduoAppearance) {
   // A site template other than classic owns the whole-site palette, so the
   // holiday skin (another whole-site palette) is suppressed while one is
   // active. An older server omits `template`; treat that as classic.
-  const templateOwnsPalette =
-    appearance.template != null && appearance.template !== 'classic'
-  const active =
-    !templateOwnsPalette &&
-    isHolidayActive(
-      appearance.holiday,
-      appearance.holiday_from,
-      appearance.holiday_to
-    )
-      ? appearance.holiday
-      : ''
+  const active = activeHolidayOf(appearance)
   if (active) {
     document.body.dataset.apHoliday = active
   } else {
     document.body.removeAttribute('data-ap-holiday')
   }
-  return active
 }
 
 /**
@@ -151,10 +156,11 @@ export function ApiduoAppearanceProvider(props: ApiduoAppearanceProviderProps) {
 
   const appearance = data?.data ?? DEFAULT_APIDUO_APPEARANCE
   const style = appearance.enabled ? appearance.style : 'none'
-  const [activeHoliday, setActiveHoliday] = useState<ApiduoHoliday>('')
+  // 当前生效的节日皮肤由配置纯函数派生（原来在 effect 里 publish 完再 setState 回去）。
+  const activeHoliday = useMemo(() => activeHolidayOf(appearance), [appearance])
 
   useEffect(() => {
-    setActiveHoliday(publish(appearance))
+    publish(appearance)
   }, [appearance])
 
   useSpotlightTracking(style === 'spotlight')

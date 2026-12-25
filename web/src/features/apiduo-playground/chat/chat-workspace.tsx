@@ -157,9 +157,12 @@ export function ChatWorkspace({
     Record<string, Array<{ id: string; url: string }>>
   >({})
   const imagesByKeyRef = useRef(imagesByKey)
-  imagesByKeyRef.current = imagesByKey
   const liveRefs = useRef(refs)
-  liveRefs.current = refs
+  // latest-ref 在提交后同步（发送回调/卸载清理读它），渲染期不碰 ref。
+  useEffect(() => {
+    imagesByKeyRef.current = imagesByKey
+    liveRefs.current = refs
+  })
 
   const addRefFiles = useCallback((files: File[]) => {
     const images = files.filter((file) => file.type.startsWith('image/'))

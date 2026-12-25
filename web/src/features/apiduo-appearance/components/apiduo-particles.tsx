@@ -54,7 +54,10 @@ export function ApiduoParticles() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const particlesRef = useRef(particles)
-  particlesRef.current = particles
+  // latest-ref 在提交后同步（点击与动画回调读它），渲染期不碰 ref。
+  useEffect(() => {
+    particlesRef.current = particles
+  })
 
   useEffect(() => {
     if (!particles || reducedMotion) return
