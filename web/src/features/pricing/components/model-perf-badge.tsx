@@ -70,8 +70,20 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
       aria-label={windowLabel}
       title={windowLabel}
       /* APIDUO:plaza-uptime:END */
+      /* APIDUO:plaza-perf-empty:BEGIN */
+      /* An all-dash row is a placeholder, not a measurement: keep the text
+         and its assertions but let the surface read as inactive. */
+      data-empty={
+        hasSuccessRate ||
+        statusSamples.length > 0 ||
+        latencyText !== '—' ||
+        throughputText !== '—'
+          ? undefined
+          : 'true'
+      }
+      /* APIDUO:plaza-perf-empty:END */
       className={cn(
-        'flex w-full min-w-0 items-center justify-between gap-3',
+        'plaza-card__perf flex w-full min-w-0 items-center justify-between gap-3',
         props.className
       )}
     >

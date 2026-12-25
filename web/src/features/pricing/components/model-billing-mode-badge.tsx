@@ -20,11 +20,18 @@ export function ModelBillingModeBadge(props: ModelBillingModeBadgeProps) {
   const isCaption = props.appearance === 'caption'
   let variant: StatusVariant = 'purple'
 
-  if (isDynamicPricingModel(props.model)) {
+  // APIDUO:plaza:BEGIN
+  // The caption under a card's prices is explanatory, not a warning: keep it
+  // on the neutral muted token so an ordinary billing mode never out-shouts
+  // the price itself (or drops below 4.5:1 on the tinted panel).
+  if (isCaption) {
+    variant = 'neutral'
+  } else if (isDynamicPricingModel(props.model)) {
     variant = 'warning'
   } else if (labelKey === 'Token-based') {
     variant = 'info'
   }
+  // APIDUO:plaza:END
 
   return (
     <StatusBadge

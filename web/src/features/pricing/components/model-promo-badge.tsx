@@ -109,11 +109,11 @@ export function ModelPromoBadge(props: {
           </svg>
           {label}
         </strong>
-        <span className='shrink-0 text-[11.5px] @max-[216px]/offer:sr-only'>
+        <span className='shrink-0 text-[11.5px] @max-[240px]/offer:sr-only'>
           {remaining}
         </span>
         <span
-          className='hidden shrink-0 text-[11.5px] @max-[216px]/offer:inline'
+          className='hidden shrink-0 text-[11.5px] @max-[240px]/offer:inline'
           aria-hidden='true'
         >
           {shortRemaining}

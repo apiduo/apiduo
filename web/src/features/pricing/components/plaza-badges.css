@@ -35,8 +35,8 @@ For commercial licensing, please contact support@quantumnous.com
   isolation: isolate;
 }
 
-/* "New" flag: a crisp red tag whose gloss sweeps across and whose glow
-   breathes; a tiny glint twinkles on the corner. */
+/* "New" flag: a crisp red tag. The single gloss sweep is the only loop left
+   in the card so a page of cards stays calm; the corner glint is static. */
 .plaza-badge--new {
   position: relative;
   display: inline-flex;
@@ -56,13 +56,13 @@ For commercial licensing, please contact support@quantumnous.com
   background:
     linear-gradient(
         105deg,
-        transparent 30%,
-        rgb(255 255 255 / 0.5) 47%,
-        rgb(255 255 255 / 0.12) 53%,
-        transparent 68%
+        transparent 34%,
+        rgb(255 255 255 / 0.42) 48%,
+        rgb(255 255 255 / 0.1) 54%,
+        transparent 66%
       )
       no-repeat,
-    linear-gradient(140deg, #ff5b64 0%, #e11d48 56%, #be123c 100%);
+    linear-gradient(140deg, #e11d48 0%, #be123c 60%, #9f1239 100%);
   background-size:
     280% 100%,
     100% 100%;
@@ -70,16 +70,13 @@ For commercial licensing, please contact support@quantumnous.com
     120% 0,
     0 0;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
     inset 0 -1px 1px rgb(120 7 32 / 0.32),
-    0 1px 2px rgb(190 18 60 / 0.32),
-    0 0 0 0 rgb(244 63 94 / 0);
-  animation:
-    plaza-new-gloss 4.4s cubic-bezier(0.45, 0.05, 0.25, 1) infinite,
-    plaza-new-breathe 3.2s ease-in-out infinite;
+    0 1px 2px rgb(190 18 60 / 0.3);
+  animation: plaza-new-gloss 7s cubic-bezier(0.45, 0.05, 0.25, 1) infinite;
   transition:
-    transform 360ms cubic-bezier(0.22, 1.4, 0.36, 1),
-    filter 200ms ease;
+    transform 180ms ease-out,
+    filter 180ms ease-out;
   isolation: isolate;
 }
 
@@ -108,7 +105,6 @@ For commercial licensing, please contact support@quantumnous.com
     40% 38%
   );
   filter: drop-shadow(0 0 3px rgb(255 224 130 / 0.85));
-  animation: plaza-new-twinkle 2.6s ease-in-out infinite;
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -123,12 +119,12 @@ For commercial licensing, please contact support@quantumnous.com
 
 @keyframes plaza-new-gloss {
   0%,
-  58% {
+  70% {
     background-position:
       120% 0,
       0 0;
   }
-  92%,
+  94%,
   100% {
     background-position:
       -140% 0,
@@ -136,41 +132,7 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
-@keyframes plaza-new-breathe {
-  0%,
-  100% {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.45),
-      inset 0 -1px 1px rgb(120 7 32 / 0.32),
-      0 1px 2px rgb(190 18 60 / 0.32),
-      0 0 0 0 rgb(244 63 94 / 0);
-  }
-  50% {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.45),
-      inset 0 -1px 1px rgb(120 7 32 / 0.32),
-      0 1px 2px rgb(190 18 60 / 0.32),
-      0 0 12px 1px rgb(244 63 94 / 0.55);
-  }
-}
-
-@keyframes plaza-new-twinkle {
-  0%,
-  100% {
-    opacity: 0;
-    transform: scale(0.45) rotate(-20deg);
-  }
-  45% {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-  70% {
-    opacity: 0;
-    transform: scale(0.7) rotate(20deg);
-  }
-}
-
-/* Zero-priced models: an emerald sticker with a slow gloss sweep. */
+/* Zero-priced models: a static deep-green sticker (white text clears 4.5:1). */
 .plaza-free {
   position: relative;
   display: inline-flex;
@@ -187,43 +149,14 @@ For commercial licensing, please contact support@quantumnous.com
   letter-spacing: 0.04em;
   white-space: nowrap;
   text-transform: uppercase;
-  background: linear-gradient(135deg, #10b981 0%, #059669 58%, #047857 100%);
+  background: #047857;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.4),
-    inset 0 -1px 1px rgb(4 78 56 / 0.35),
-    0 1px 2px rgb(4 120 87 / 0.35),
-    0 2px 8px -2px rgb(16 185 129 / 0.6);
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    0 1px 2px rgb(4 120 87 / 0.3);
   isolation: isolate;
 }
 
-.plaza-free::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    105deg,
-    transparent 34%,
-    rgb(255 255 255 / 0.38) 50%,
-    transparent 66%
-  );
-  transform: translateX(-130%) skewX(-18deg);
-  animation: plaza-free-sheen 4.8s cubic-bezier(0.45, 0.05, 0.25, 1) infinite;
-}
-
-@keyframes plaza-free-sheen {
-  0%,
-  60% {
-    transform: translateX(-130%) skewX(-18deg);
-  }
-  90%,
-  100% {
-    transform: translateX(130%) skewX(-18deg);
-  }
-}
-
-/* Retiring: a pulse dot on the pill. Urgent pulses faster. */
+/* Retiring: a static dot on the pill. */
 .plaza-badge--sunset {
   padding-left: 6px;
   box-shadow: 0 0 12px -6px currentColor;
@@ -236,33 +169,6 @@ For commercial licensing, please contact support@quantumnous.com
   flex: none;
   border-radius: 9999px;
   background: currentColor;
-}
-
-.plaza-badge__pulse::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: currentColor;
-  pointer-events: none;
-  opacity: 0.55;
-  animation: plaza-badge-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
-}
-
-.plaza-badge--sunset-urgent .plaza-badge__pulse::after {
-  animation-duration: 1.2s;
-}
-
-@keyframes plaza-badge-ping {
-  from {
-    transform: scale(1);
-    opacity: 0.55;
-  }
-  70%,
-  to {
-    transform: scale(3.4);
-    opacity: 0;
-  }
 }
 
 .plaza-card,
@@ -306,8 +212,13 @@ For commercial licensing, please contact support@quantumnous.com
   --offer-light: #c7d2fe;
 }
 
-/* Price cells fill their column. Cards share the row with the billing mode. */
+/* Price cells fill their column. Cards share the row with the billing mode.
+   The offer row inside a card is its own container so the ticket can switch to
+   its short countdown on narrow cards instead of being clipped. */
 .plaza-offer:not(.plaza-card *) {
+  container: offer / inline-size;
+}
+.plaza-card__head {
   container: offer / inline-size;
 }
 
@@ -384,6 +295,16 @@ For commercial licensing, please contact support@quantumnous.com
 .plaza-card__cell {
   min-height: 4.5rem;
   justify-content: flex-start;
+  container-type: inline-size;
+}
+
+/* Narrow columns put the unit on its own line in all three columns at once,
+   so the cached-input unit wrap no longer pushes only its strike-through
+   price one line below its siblings. */
+@container (max-width: 92px) {
+  .plaza-card__unit {
+    flex-basis: 100%;
+  }
 }
 
 /* The price grid always keeps one cell's height even when it only holds a
@@ -437,6 +358,11 @@ For commercial licensing, please contact support@quantumnous.com
   margin-top: auto;
 }
 
+/* No measurements yet: keep the placeholder row but mute its values. */
+.plaza-card__perf[data-empty='true'] dd {
+  color: var(--muted-foreground);
+}
+
 .plaza-card__price,
 td:has(.plaza-offer) .tabular-nums {
   letter-spacing: -0.025em;
@@ -465,49 +391,17 @@ td:has(.plaza-offer) s {
   --plaza-shadow: rgb(15 23 42 / 0.1);
   --plaza-depth:
     0 1px 2px var(--plaza-shadow), 0 6px 16px -10px var(--plaza-shadow);
-  --plaza-spring: cubic-bezier(0.22, 0.68, 0.28, 1);
   box-shadow: var(--plaza-rim), var(--plaza-depth);
   transition-property: transform, box-shadow, border-color;
-  transition-duration: 400ms;
-  transition-timing-function: var(--plaza-spring);
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
 }
 .dark .plaza-card {
   --plaza-rim: inset 0 1px 0 rgb(255 255 255 / 0.1);
   --plaza-shadow: rgb(0 0 0 / 0.32);
 }
-@supports (transition-timing-function: linear(0, 1)) {
-  .plaza-card {
-    /* Normalized critical damping, response 400ms, sampled every 25ms. */
-    --plaza-spring: linear(
-      0,
-      0.0604,
-      0.1885,
-      0.334,
-      0.472,
-      0.5921,
-      0.6913,
-      0.7706,
-      0.8323,
-      0.8797,
-      0.9154,
-      0.942,
-      0.9618,
-      0.9762,
-      0.9868,
-      0.9945,
-      1
-    );
-  }
-}
-.plaza-card[data-promo='active'] {
-  --edge-start: var(--offer-start);
-  --edge-end: var(--offer-end);
-}
-/* Lifecycle always owns the perimeter when both signals are present. */
-.plaza-card[data-lifecycle='new'] {
-  --edge-start: #ff5766;
-  --edge-end: #ff9f6b;
-}
+/* Risk states alone own the card perimeter: New stays a header tag and an
+   offer stays in the price panel, with no glowing or orbiting border. */
 .plaza-card[data-lifecycle='warn'] {
   --edge-start: #d97706;
 }
@@ -518,61 +412,18 @@ td:has(.plaza-offer) s {
   --edge-start: #8096b1;
 }
 
-.plaza-card:is(
-  [data-lifecycle='new'],
-  [data-lifecycle='sale'][data-promo='active']
-) {
-  box-shadow:
-    var(--plaza-rim),
-    var(--plaza-depth),
-    0 0 14px -6px color-mix(in srgb, var(--edge-start) 45%, transparent);
-}
-.plaza-card__edge,
-.plaza-card__edge::before {
+.plaza-card__edge {
   position: absolute;
   pointer-events: none;
   inset: 0;
-  border-radius: inherit;
-}
-.plaza-card__edge {
   overflow: hidden;
   padding: 1.5px;
+  border-radius: inherit;
   mask:
     linear-gradient(black 0 0) content-box,
     linear-gradient(black 0 0);
   mask-composite: exclude;
 }
-.plaza-card:is(
-    [data-lifecycle='new'],
-    [data-lifecycle='sale'][data-promo='active']
-  )
-  .plaza-card__edge {
-  container-type: size;
-  background: linear-gradient(135deg, var(--edge-start), var(--edge-end));
-}
-.plaza-card:is(
-    [data-lifecycle='new'],
-    [data-lifecycle='sale'][data-promo='active']
-  )
-  .plaza-card__edge::before {
-  content: '';
-  inset: 50% auto auto 50%;
-  width: calc(100cqw + 100cqh + 8px);
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  background: conic-gradient(
-    var(--edge-start),
-    var(--edge-end),
-    var(--edge-start)
-  );
-  animation: plaza-orbit 5.6s linear infinite;
-}
-@keyframes plaza-orbit {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
 .plaza-card[data-lifecycle='warn'] .plaza-card__edge {
   background: linear-gradient(
     120deg,
@@ -580,32 +431,14 @@ td:has(.plaza-offer) s {
     #fbbf24,
     var(--edge-start)
   );
-  animation: plaza-amber 4.8s ease-in-out infinite;
-}
-@keyframes plaza-amber {
-  50% {
-    opacity: 0.42;
-  }
 }
 
 .plaza-card[data-lifecycle='urgent'] {
   border-color: var(--edge-start);
-  animation: plaza-breathe 2.4s ease-in-out infinite;
-}
-@keyframes plaza-breathe {
-  0%,
-  100% {
-    box-shadow:
-      var(--plaza-rim),
-      var(--plaza-depth),
-      0 0 10px -4px #f43f5e55;
-  }
-  50% {
-    box-shadow:
-      var(--plaza-rim),
-      var(--plaza-depth),
-      0 0 22px -3px #f43f5e99;
-  }
+  box-shadow:
+    var(--plaza-rim),
+    var(--plaza-depth),
+    0 0 0 1px color-mix(in srgb, var(--edge-start) 30%, transparent);
 }
 
 .plaza-card[data-lifecycle='auto'] .plaza-card__edge {
@@ -616,16 +449,6 @@ td:has(.plaza-offer) s {
     var(--dash-y) top right / 2px 12px repeat-y,
     var(--dash-x) bottom left / 12px 2px repeat-x,
     var(--dash-y) top left / 2px 12px repeat-y;
-  animation: plaza-march 3.6s linear infinite;
-}
-@keyframes plaza-march {
-  to {
-    background-position:
-      24px 0,
-      100% 24px,
-      -24px 100%,
-      0 -24px;
-  }
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -633,33 +456,13 @@ td:has(.plaza-offer) s {
     transform: translateY(-2px);
     border-color: color-mix(
       in srgb,
-      var(--edge-start, #6366f1) 52%,
+      var(--edge-start, var(--foreground)) 42%,
       var(--border)
     );
     box-shadow:
       var(--plaza-rim),
       0 2px 4px var(--plaza-shadow),
-      0 14px 28px -10px var(--plaza-shadow),
-      0 6px 20px -10px
-        color-mix(in srgb, var(--edge-start, #6366f1) 38%, transparent);
-    animation: none;
-  }
-  .plaza-card::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    border-radius: inherit;
-    background: radial-gradient(
-      200px circle at var(--plaza-spot, -200px -200px),
-      color-mix(in srgb, var(--offer-text) 8%, transparent),
-      transparent
-    );
-    opacity: 0;
-    transition: opacity 400ms var(--plaza-spring);
-  }
-  .plaza-card:hover::before {
-    opacity: 1;
+      0 14px 28px -10px var(--plaza-shadow);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -686,9 +489,6 @@ td:has(.plaza-offer) s {
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .plaza-card::before {
-    content: none;
-  }
   body[data-ap-template='glass'] .plaza-card[data-slot='card'] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -709,11 +509,5 @@ td:has(.plaza-offer) s {
   .plaza-promo {
     animation: none !important;
     transition: none !important;
-  }
-  .plaza-badge--new::before,
-  .plaza-badge__pulse::after,
-  .plaza-card__edge::before,
-  .plaza-free::after {
-    display: none;
   }
 }

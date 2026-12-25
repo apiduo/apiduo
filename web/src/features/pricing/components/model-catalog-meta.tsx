@@ -102,7 +102,7 @@ export function ModelCapabilityChips(props: ModelCatalogMetaProps) {
       ))}
       {hidden > 0 && (
         <span
-          className='text-muted-foreground/70 border-border/70 rounded border border-dashed px-1.5 py-0.5 text-[11px]'
+          className='text-muted-foreground border-border rounded border border-dashed px-1.5 py-0.5 text-[11px]'
           title={capabilities
             .slice(limit)
             .map((capability) => t(CAPABILITY_LABEL[capability]))
