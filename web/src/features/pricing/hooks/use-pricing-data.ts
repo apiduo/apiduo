@@ -316,8 +316,14 @@ export function usePricingData(enabled = true, { includeUsage = true } = {}) {
     catalogSceneOrder: catalog?.scene_order ?? [],
     /** 顶部横幅自定义背景图；为空时 hero 用内置极光背景。 */
     plazaBanner: catalog?.plaza_banner,
-    /** 隐藏高于标准价的加价票券（console_setting.plaza_hide_markup_badge）。 */
-    hideMarkupBadge: catalog?.plaza_hide_markup_badge === true,
+    /** 隐藏优惠票券与划线标准价（console_setting.plaza_hide_offer_display）。 */
+    // 目录接口可降级（retry:false）：catalogFailed 时 TanStack 可能还留着旧目录，
+    // 这时以定价快照为准（新值），快照缺字段再退回目录；目录正常时目录是权威。
+    hideOfferDisplay:
+      (catalogFailed
+        ? (data?.plaza_hide_offer_display ?? catalog?.plaza_hide_offer_display)
+        : (catalog?.plaza_hide_offer_display ??
+          data?.plaza_hide_offer_display)) === true,
     // APIDUO:plaza:END
     vendors: data?.vendors ?? [],
     groupRatio: data?.group_ratio ?? {},

@@ -16,7 +16,7 @@ import {
   Sparkles,
   Timer,
 } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useContext, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -115,7 +115,7 @@ import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelOfferBadge } from './model-offer-badge'
 // APIDUO:plaza:END
 // APIDUO:plaza:BEGIN
-import { withOfferBadgeDisplay } from './offer-display'
+import { OfferDisplayContext, withOfferDisplay } from './offer-display'
 import { PricingError } from './pricing-error'
 // APIDUO:plaza:END
 import { SimilarModelsSection } from './similar-models'
@@ -135,6 +135,8 @@ function SectionTitle(props: { children: React.ReactNode }) {
 /** 基础价格是折扣基准：分组倍率、活动与个人折扣都作用在它之上。 */
 function DiscountBaseNote() {
   const { t } = useTranslation()
+  const hideOfferDisplay = useContext(OfferDisplayContext)
+  if (hideOfferDisplay) return null
   return (
     <p className='text-muted-foreground mb-2 text-[11px]'>
       {t(
@@ -1265,6 +1267,7 @@ function ProviderGroupPricingSection(
   props: GroupPricingSectionProps & { hideTitle?: boolean }
 ) {
   const { t, i18n } = useTranslation()
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const showRechargePrice = props.showRechargePrice ?? false
 
   // APIDUO:discount:BEGIN
@@ -1423,7 +1426,9 @@ function ProviderGroupPricingSection(
                   <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
                     <GroupBadge group={group} size='sm' />
                     <span className='text-muted-foreground font-mono text-[11px]'>
-                      {`= ${groupOffer.ratio.toFixed(2)}× · ${offerBreakdown(groupOffer, t)}`}
+                      {hideOfferDisplay
+                        ? `= ${groupOffer.ratio.toFixed(2)}×`
+                        : `= ${groupOffer.ratio.toFixed(2)}× · ${offerBreakdown(groupOffer, t)}`}
                     </span>
                   </div>
                   <GroupOffer model={props.model} group={group} />
@@ -1634,9 +1639,11 @@ function ProviderGroupPricingSection(
               return (
                 <div className='flex min-w-0 flex-col gap-0.5'>
                   <span>{groupOffer.ratio.toFixed(2)}×</span>
-                  <span className='text-muted-foreground font-sans text-[11px]'>
-                    {offerBreakdown(groupOffer, t)}
-                  </span>
+                  {!hideOfferDisplay && (
+                    <span className='text-muted-foreground font-sans text-[11px]'>
+                      {offerBreakdown(groupOffer, t)}
+                    </span>
+                  )}
                 </div>
               )
             },
@@ -1914,7 +1921,7 @@ export function ModelDetails() {
     refetch,
     hasPricingData,
     catalogSettled,
-    hideMarkupBadge,
+    hideOfferDisplay,
   } = usePricingData(true, { includeUsage: false })
   const pricingError = error && (
     <PricingError cached={hasPricingData} onRetry={refetch} />
@@ -1966,16 +1973,16 @@ export function ModelDetails() {
   }
 
   if (error && !hasPricingData) {
-    return withOfferBadgeDisplay(
-      hideMarkupBadge,
+    return withOfferDisplay(
+      hideOfferDisplay,
       <PublicLayout>{pricingError}</PublicLayout>
     )
   }
 
   if (isLoading || !catalogSettled) {
     // APIDUO:plaza:END
-    return withOfferBadgeDisplay(
-      hideMarkupBadge,
+    return withOfferDisplay(
+      hideOfferDisplay,
       <PublicLayout>
         <div className='mx-auto max-w-5xl px-4 sm:px-6'>
           <Skeleton className='mb-4 h-5 w-16' />
@@ -2000,8 +2007,8 @@ export function ModelDetails() {
   }
 
   if (!model) {
-    return withOfferBadgeDisplay(
-      hideMarkupBadge,
+    return withOfferDisplay(
+      hideOfferDisplay,
       <PublicLayout>
         <div className='mx-auto max-w-2xl px-4 sm:px-6'>
           {/* APIDUO:plaza:BEGIN */}
@@ -2055,8 +2062,8 @@ export function ModelDetails() {
     )
   }
 
-  return withOfferBadgeDisplay(
-    hideMarkupBadge,
+  return withOfferDisplay(
+    hideOfferDisplay,
     <PublicLayout>
       <div className='mx-auto max-w-5xl px-4 sm:px-6'>
         <Button

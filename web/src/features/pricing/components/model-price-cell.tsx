@@ -1,7 +1,7 @@
-import { useMemo } from 'react'
+// APIDUO:discount:BEGIN
+import { useContext, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-// APIDUO:discount:BEGIN
 import { getCurrencyLabel } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -32,6 +32,7 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
 // APIDUO:model-lifecycle:BEGIN
 import { ModelOfferBadge } from './model-offer-badge'
+import { OfferDisplayContext } from './offer-display'
 // APIDUO:model-lifecycle:END
 
 export type ModelPriceCellOptions = {
@@ -57,6 +58,7 @@ export function ModelPriceCell(props: {
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const billingTime = useBillingTime(model.billing_expr)
   // APIDUO:discount:BEGIN
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const dynamicOptions = useMemo(
     () => ({
       priceRate: options.priceRate,
@@ -89,12 +91,12 @@ export function ModelPriceCell(props: {
   const offer = getStandardOffer(model, options.selectedGroup)
   // 对照用的标准价摘要：同一条目、同一单位、同一档位，只是倍率固定为 1。
   const originalSummary = useMemo(() => {
-    if (!dynamic || !offer.hasDiscount) return null
+    if (hideOfferDisplay || !dynamic || !offer.hasDiscount) return null
     return getDynamicPricingSummary(model, {
       ...dynamicOptions,
       groupRatioMultiplier: STANDARD_PRICE_RATIO,
     })
-  }, [dynamic, offer.hasDiscount, model, dynamicOptions])
+  }, [hideOfferDisplay, dynamic, offer.hasDiscount, model, dynamicOptions])
   if (model.price_missing) {
     return (
       <span className='text-muted-foreground text-sm'>
@@ -290,17 +292,18 @@ export function ModelPriceCell(props: {
   }
   // APIDUO:discount:BEGIN
   // 静态价格的划线对照 = 标准价（倍率 1）；动态条目已在上方按 key 配好标准价。
-  const discountedPrices = dynamic
-    ? null
-    : buildDiscountedPrices(
-        model,
-        isTokenBasedModel(model) ? ['input', 'output'] : ['input'],
-        tokenUnit,
-        options.showRechargePrice,
-        options.priceRate,
-        options.usdExchangeRate,
-        options.selectedGroup
-      )
+  const discountedPrices =
+    dynamic || hideOfferDisplay
+      ? null
+      : buildDiscountedPrices(
+          model,
+          isTokenBasedModel(model) ? ['input', 'output'] : ['input'],
+          tokenUnit,
+          options.showRechargePrice,
+          options.priceRate,
+          options.usdExchangeRate,
+          options.selectedGroup
+        )
   if (discountedPrices) {
     metrics = metrics.map((metric, index) => {
       const price =

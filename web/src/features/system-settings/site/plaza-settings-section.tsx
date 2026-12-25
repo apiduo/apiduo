@@ -45,12 +45,12 @@ export type PlazaSettingsSectionProps = {
   scenes: string
   bannerLight: string
   bannerDark: string
-  hideMarkupBadge?: boolean
+  hideOfferDisplay?: boolean
 }
 
 const LIGHT_OPTION_KEY = 'console_setting.plaza_banner_light'
 const DARK_OPTION_KEY = 'console_setting.plaza_banner_dark'
-const HIDE_MARKUP_BADGE_KEY = 'console_setting.plaza_hide_markup_badge'
+const HIDE_OFFER_DISPLAY_KEY = 'console_setting.plaza_hide_offer_display'
 
 const URL_ERROR_KEY = 'Enter an http(s) image URL, or leave empty.'
 
@@ -166,16 +166,18 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
     setBannerBaseline(initialBanner)
   }
 
-  // 加价票券开关与 banner 一样跟随 props 同步：保存成功后 system-options 刷新
+  // 优惠展示开关与 banner 一样跟随 props 同步：保存成功后 system-options 刷新
   // 会带来新的基线，脏状态随之清掉；未保存的改动不会被覆盖。
-  const initialHideMarkupBadge = props.hideMarkupBadge === true
-  const [hideMarkupBadge, setHideMarkupBadge] = useState(initialHideMarkupBadge)
-  const [previousHideMarkupBadge, setPreviousHideMarkupBadge] = useState(
-    initialHideMarkupBadge
+  const initialHideOfferDisplay = props.hideOfferDisplay === true
+  const [hideOfferDisplay, setHideOfferDisplay] = useState(
+    initialHideOfferDisplay
   )
-  if (previousHideMarkupBadge !== initialHideMarkupBadge) {
-    setPreviousHideMarkupBadge(initialHideMarkupBadge)
-    setHideMarkupBadge(initialHideMarkupBadge)
+  const [previousHideOfferDisplay, setPreviousHideOfferDisplay] = useState(
+    initialHideOfferDisplay
+  )
+  if (previousHideOfferDisplay !== initialHideOfferDisplay) {
+    setPreviousHideOfferDisplay(initialHideOfferDisplay)
+    setHideOfferDisplay(initialHideOfferDisplay)
   }
 
   const draft = usePlazaScenesDraft(props.scenes)
@@ -190,8 +192,8 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
   const bannerDirty =
     trimmed.light !== bannerBaseline.light.trim() ||
     trimmed.dark !== bannerBaseline.dark.trim()
-  const markupBadgeDirty = hideMarkupBadge !== initialHideMarkupBadge
-  const dirty = bannerDirty || markupBadgeDirty || draft.dirty
+  const offerDisplayDirty = hideOfferDisplay !== initialHideOfferDisplay
+  const dirty = bannerDirty || offerDisplayDirty || draft.dirty
   const blocked = bannerInvalid || draft.errors.length > 0
   // 只要还填着自定义地址就能一键回到内置图；两项已经为空就没什么可恢复的。
   const canResetBanner = trimmed.light !== '' || trimmed.dark !== ''
@@ -231,25 +233,27 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
     if (trimmed.dark !== bannerBaseline.dark.trim()) {
       options[DARK_OPTION_KEY] = trimmed.dark
     }
-    if (markupBadgeDirty) {
-      options[HIDE_MARKUP_BADGE_KEY] = hideMarkupBadge
+    if (offerDisplayDirty) {
+      options[HIDE_OFFER_DISPLAY_KEY] = hideOfferDisplay
     }
     try {
       if (draft.dirty) {
         const prepared = draft.prepareSave((key) => t(key))
         await replaceScenes.mutateAsync(prepared.value)
         draft.commitSaved(prepared)
-        if (!bannerDirty && !markupBadgeDirty) {
+        if (!bannerDirty && !offerDisplayDirty) {
           toast.success(t('Setting updated successfully'))
         }
       }
-      if (bannerDirty || markupBadgeDirty) {
+      if (bannerDirty || offerDisplayDirty) {
         await updateOptions.mutateAsync({ options })
         if (bannerDirty) {
           setBanner((current) => (current === bannerDraft ? null : current))
           setBannerBaseline(trimmed)
         }
         void queryClient.invalidateQueries({ queryKey: ['model-catalog'] })
+        // 开关同时随定价快照下发（目录失败时的回退），两份缓存一起失效。
+        void queryClient.invalidateQueries({ queryKey: ['pricing'] })
       }
     } catch {
       // Each mutation reports its own failure and leaves unsaved changes available for retry.
@@ -382,14 +386,14 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
       </section>
 
       <section className='border-border flex flex-col gap-4 border-t pt-8'>
-        <h3 className='text-base font-semibold'>{t('Markup badges')}</h3>
+        <h3 className='text-base font-semibold'>{t('Offer display')}</h3>
         <SettingsSwitchField
-          controlId='plaza-hide-markup-badge'
-          checked={hideMarkupBadge}
-          onCheckedChange={setHideMarkupBadge}
-          label={t('Hide markup badges')}
+          controlId='plaza-hide-offer-display'
+          checked={hideOfferDisplay}
+          onCheckedChange={setHideOfferDisplay}
+          label={t('Hide offer display')}
           description={t(
-            'Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.'
+            'Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.'
           )}
         />
       </section>

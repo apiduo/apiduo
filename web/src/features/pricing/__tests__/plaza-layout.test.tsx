@@ -18,9 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { OfferDisplayContext } from '../components/offer-display'
 import { PlazaGroupBar } from '../components/plaza-group-bar'
 import { PlazaHero, type PlazaHeroProps } from '../components/plaza-hero'
 import { PlazaTicker } from '../components/plaza-ticker'
@@ -219,6 +221,33 @@ describe('plaza browsing layout', () => {
       'true'
     )
     expect(screen.getByText('×2.00')).toBeVisible()
+  })
+
+  it('drops the fold suffix from the selected-group hint when offers are hidden', async () => {
+    const previous = i18next.language
+    await act(() => i18next.changeLanguage('zhCN'))
+    try {
+      const props = {
+        groups: ['vip'],
+        activeGroup: 'vip',
+        groupRatios: { vip: 0.2 },
+        onChange: vi.fn(),
+      }
+      const visible = render(<PlazaGroupBar {...props} />)
+      expect(visible.container.textContent).toContain('2 fold')
+      expect(visible.container.textContent).toContain('×0.20')
+      visible.unmount()
+
+      const hidden = render(
+        <OfferDisplayContext.Provider value>
+          <PlazaGroupBar {...props} />
+        </OfferDisplayContext.Provider>
+      )
+      expect(hidden.container.textContent).not.toContain('fold')
+      expect(hidden.container.textContent).toContain('×0.20')
+    } finally {
+      await act(() => i18next.changeLanguage(previous))
+    }
   })
 })
 

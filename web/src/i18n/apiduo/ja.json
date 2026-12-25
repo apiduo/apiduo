@@ -1709,8 +1709,8 @@
     "Group {{ratio}}": "グループ {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "割引の基準 · グループ倍率・キャンペーン・個人割引は含みません",
     "Your discount": "個人割引",
-    "Markup badges": "値上げバッジ",
-    "Hide markup badges": "値上げバッジを非表示",
-    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "グループ価格が基準価格を上回る場合に表示される値上げバッジ（例: +60% | 1.6×）を非表示にします。"
+    "Offer display": "お得表示",
+    "Hide offer display": "お得表示を非表示",
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "カード・一覧・詳細に表示される割引チケットと取り消し線の基準価格（例: 80% off、+60% | 1.6×）を非表示にします。"
   }
 }

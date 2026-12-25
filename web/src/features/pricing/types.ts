@@ -273,8 +273,8 @@ export type ModelCatalogResponse = {
     light?: string
     dark?: string
   }
-  /** True hides the raise-price badge (+60% | 1.6×) on cards, rows and details. */
-  plaza_hide_markup_badge?: boolean
+  /** True hides offer tickets and struck-through base prices on the plaza. */
+  plaza_hide_offer_display?: boolean
 }
 
 export type EndpointMap = Record<string, { path?: string; method?: string }>
@@ -291,6 +291,8 @@ export type PricingData = {
   // APIDUO:plaza:BEGIN
   pricing_version?: string
   now?: number
+  /** Hide offer tickets and struck-through base prices; echoed here so a failed catalog fetch can't show them again. */
+  plaza_hide_offer_display?: boolean
   // APIDUO:plaza:END
   success: boolean
   message?: string

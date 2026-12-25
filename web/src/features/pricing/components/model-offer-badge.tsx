@@ -36,7 +36,7 @@ import {
 import { promoLabel, promoRemaining, promoTheme } from '../lib/plaza'
 import type { PricingModel } from '../types'
 import { ModelFreeBadge } from './model-free-badge'
-import { OfferBadgeDisplayContext } from './offer-display'
+import { OfferDisplayContext } from './offer-display'
 
 import './plaza-badges.css'
 
@@ -60,10 +60,11 @@ export type ModelOfferBadgeProps = {
  * - 折扣：全部视图 `低至 3.2 折 · -68%`，选中分组 `4 折 · -60%`；
  *   非中文只显示百分比（`Save up to 68%` / `60% off` 由语言包决定）。
  * - 限免：FREE + 限时免费。
- * - 加价（r > 1）：`3×` + `+200%`，不写「30 折」；站点可在「模型广场」设置里
- *   隐藏（OfferBadgeDisplayContext）。
+ * - 加价（r > 1）：`3×` + `+200%`，不写「30 折」。
  * - 无优惠：只有未到期的 0 折扣活动（factor = 1）时显示活动名。
  * - 静态 0 价且无活动：只渲染 FREE 贴纸，不编造折扣。
+ * - 站点级开关（OfferDisplayContext）打开时所有优惠票券都不渲染，只保留
+ *   静态 0 价的 FREE 贴纸。
  *
  * 票券后的说明行依次给出：报价所属分组 · 活动名 / 个人折扣 · 剩余时间 ·
  * 限组 · 下架 · 高于分组价。主胶囊用 role='note' + aria-label 读完整句，
@@ -71,7 +72,7 @@ export type ModelOfferBadgeProps = {
  */
 export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   const { t, i18n } = useTranslation()
-  const hideMarkupBadge = useContext(OfferBadgeDisplayContext)
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const model = props.model
   if (model.price_missing) return null
   const isDynamic =
@@ -79,6 +80,8 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
     Boolean(model.billing_plugin_variants?.length)
   const quotable = hasQuotablePrice(model)
   const staticFree = !isDynamic && !quotable && isFreePricingModel(model)
+  // 隐藏优惠展示：折扣 / 加价 / 限免 / 活动名票券都不出；静态 0 价的 FREE 贴纸保留。
+  if (hideOfferDisplay) return staticFree ? <ModelFreeBadge /> : null
 
   const offer = getStandardOffer(model, props.selectedGroup)
   const promo = offer.promo
@@ -123,12 +126,9 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
       main = t('{{percent}}% off', safe)
     }
   } else if (offer.isIncrease && quotable) {
-    // 站点隐藏加价票券时保持空；不落到下面的活动名分支（isIncrease 原本优先）。
-    if (!hideMarkupBadge) {
-      kind = 'increase'
-      main = `${Number(offer.ratio.toFixed(2))}×`
-      stub = `+${formatPercentMagnitude((offer.ratio - 1) * 100, true, locale)}%`
-    }
+    kind = 'increase'
+    main = `${Number(offer.ratio.toFixed(2))}×`
+    stub = `+${formatPercentMagnitude((offer.ratio - 1) * 100, true, locale)}%`
   } else if (promo && left) {
     // factor = 1 的活动：不产生折扣，只报活动名与倒计时。
     main = promoLabel(promo, t)

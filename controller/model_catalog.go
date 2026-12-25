@@ -56,8 +56,8 @@ func GetModelCatalog(c *gin.Context) {
 		"scenes":       scenes,
 		"scene_order":  sceneOrder,
 		"plaza_banner": console_setting.GetPlazaBanner(),
-		// 加价票券开关随目录下发，卡片 / 表格 / 详情共用同一份（默认 false = 显示）。
-		"plaza_hide_markup_badge": console_setting.GetConsoleSetting().PlazaHideMarkupBadge,
+		// 优惠展示开关随目录下发，卡片 / 表格 / 详情共用同一份（默认 false = 显示）。
+		"plaza_hide_offer_display": console_setting.GetPlazaHideOfferDisplay(),
 	})
 }
 

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Copy, Table2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -37,6 +37,7 @@ import { getStandardOffer } from '../lib/model-helpers'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelModalityFlow } from './model-catalog-meta'
 import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
+import { OfferDisplayContext } from './offer-display'
 
 export interface CompareDialogProps {
   open: boolean
@@ -71,6 +72,7 @@ type Row = {
  */
 export function CompareDialog(props: CompareDialogProps) {
   const { t } = useTranslation()
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const { copyToClipboard } = useCopyToClipboard()
   const tableRef = useRef<HTMLTableElement>(null)
   const [differencesOnly, setDifferencesOnly] = useState(false)
@@ -113,33 +115,46 @@ export function CompareDialog(props: CompareDialogProps) {
       ),
       // 价格可能按 token / 按次 / 按表达式，无法用一个数值比高低；
       // 只比较「是否同价」，不为它评最优。
-      compare: (model) =>
-        model.price_missing
-          ? 'missing'
-          : JSON.stringify(
-              [
-                // 展示事实：实付倍率、报价分组、胜出来源、标准价快照与各计费字段。
-                getStandardOffer(model, props.priceOptions.selectedGroup),
-                model.price ?? null,
-                model.quota_type,
-                model.model_ratio,
-                model.completion_ratio,
-                model.model_price,
-                model.billing_mode,
-                model.billing_expr,
-                model.billing_usage_schema,
-                model.billing_plugin_variants,
-                model.ordinary_pricing ?? false,
-              ],
-              (_key, value: unknown) =>
-                value && typeof value === 'object' && !Array.isArray(value)
-                  ? Object.fromEntries(
-                      Object.entries(value).sort(([a], [b]) =>
-                        a.localeCompare(b)
-                      )
-                    )
-                  : value
-            ),
+      compare: (model) => {
+        if (model.price_missing) return 'missing'
+        const offer = getStandardOffer(model, props.priceOptions.selectedGroup)
+        // 隐藏优惠展示时用户只看得到实付价：只比较实付倍率与报价分组，
+        // 不把活动名 / 来源 / 个人折扣 / 基准倍率算成「差异」。
+        const offerKey = hideOfferDisplay
+          ? { ratio: offer.ratio, group: offer.group ?? '' }
+          : offer
+        // 活动折后价会写进 effective_*：隐藏优惠展示时只比基准价，实付价由
+        // 基准价 × 实付倍率（offerKey.ratio）决定，避免同价不同来源被判成差异。
+        const priceKey =
+          hideOfferDisplay && model.price
+            ? {
+                base_input: model.price.base_input,
+                base_output: model.price.base_output,
+              }
+            : (model.price ?? null)
+        return JSON.stringify(
+          [
+            // 展示事实：实付倍率、报价分组、胜出来源、标准价快照与各计费字段。
+            offerKey,
+            priceKey,
+            model.quota_type,
+            model.model_ratio,
+            model.completion_ratio,
+            model.model_price,
+            model.billing_mode,
+            model.billing_expr,
+            model.billing_usage_schema,
+            model.billing_plugin_variants,
+            model.ordinary_pricing ?? false,
+          ],
+          (_key, value: unknown) =>
+            value && typeof value === 'object' && !Array.isArray(value)
+              ? Object.fromEntries(
+                  Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+                )
+              : value
+        )
+      },
     },
     {
       key: 'context',

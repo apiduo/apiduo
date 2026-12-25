@@ -14,7 +14,7 @@ import { CompareTray } from './components/compare-tray'
 import { EmptyState } from './components/empty-state'
 import { LoadingSkeleton } from './components/loading-skeleton'
 import { ModelCardGrid } from './components/model-card-grid'
-import { withOfferBadgeDisplay } from './components/offer-display'
+import { withOfferDisplay } from './components/offer-display'
 import { PlazaGroupBar } from './components/plaza-group-bar'
 import { PlazaHero } from './components/plaza-hero'
 import { plazaGrid } from './components/plaza-layout'
@@ -72,7 +72,7 @@ export function Pricing() {
     catalogScenes,
     catalogSceneOrder,
     plazaBanner,
-    hideMarkupBadge,
+    hideOfferDisplay,
   } = usePricingData()
 
   // 内置场景 + 运营在 console_setting.plaza_scenes 里配的。合并放在这里，
@@ -304,8 +304,8 @@ export function Pricing() {
   // the pricing-only list instead of hanging.
   const waitingForCatalog = hasPricingData && !catalogSettled
   if (isLoading || waitingForCatalog || (error && !hasPricingData)) {
-    return withOfferBadgeDisplay(
-      hideMarkupBadge,
+    return withOfferDisplay(
+      hideOfferDisplay,
       <PublicLayout showMainContainer={false}>
         <main {...mainProps}>
           {isLoading || waitingForCatalog ? (
@@ -318,8 +318,8 @@ export function Pricing() {
     )
   }
 
-  return withOfferBadgeDisplay(
-    hideMarkupBadge,
+  return withOfferDisplay(
+    hideOfferDisplay,
     <PublicLayout showMainContainer={false}>
       <main {...mainProps}>
         <PageTransition>

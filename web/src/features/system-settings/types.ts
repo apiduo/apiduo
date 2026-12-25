@@ -149,7 +149,7 @@ export type SiteSettings = {
   'console_setting.plaza_scenes': string
   'console_setting.plaza_banner_light': string
   'console_setting.plaza_banner_dark': string
-  'console_setting.plaza_hide_markup_badge': boolean
+  'console_setting.plaza_hide_offer_display': boolean
   // APIDUO:plaza-settings:END
   // APIDUO:appearance:BEGIN
   // One scalar per field, matching the flat struct on the server. Inline rather

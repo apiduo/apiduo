@@ -24,7 +24,7 @@ import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelOfferBadge } from '../components/model-offer-badge'
 import { ModelPriceCell } from '../components/model-price-cell'
-import { OfferBadgeDisplayContext } from '../components/offer-display'
+import { OfferDisplayContext } from '../components/offer-display'
 import { formatPriceAtRatio } from '../lib/price'
 import type { PricingModel } from '../types'
 
@@ -534,24 +534,139 @@ describe('ModelPriceCell 折扣展示', () => {
     expect(container.querySelectorAll('s')).toHaveLength(0)
   })
 
-  it('隐藏加价票券开关：不出加价徽标，折扣与划线照常显示', () => {
+  it('隐藏优惠展示开关：折扣与加价票券、划线标准价一并隐藏', () => {
     const increased = { ...baseModel, group_ratio: { vip: 3, default: 1 } }
-    const { rerender } = render(
-      <OfferBadgeDisplayContext.Provider value>
+    const { container, rerender } = render(
+      <OfferDisplayContext.Provider value>
         <ModelPriceCell model={increased} options={{ selectedGroup: 'vip' }} />
-      </OfferBadgeDisplayContext.Provider>
+      </OfferDisplayContext.Provider>
     )
     expect(screen.queryByText('3×')).not.toBeInTheDocument()
     expect(screen.queryByText('+200%')).not.toBeInTheDocument()
-    expect(document.querySelector('.plaza-promo')).toBeNull()
+    expect(container.querySelector('.plaza-promo')).toBeNull()
 
-    const discounted = { ...baseModel, group_ratio: { vip: 0.5, default: 1 } }
     rerender(
-      <OfferBadgeDisplayContext.Provider value>
-        <ModelPriceCell model={discounted} options={{ selectedGroup: 'vip' }} />
-      </OfferBadgeDisplayContext.Provider>
+      <OfferDisplayContext.Provider value>
+        <ModelPriceCell
+          model={discountedModel}
+          options={{ selectedGroup: 'vip' }}
+        />
+      </OfferDisplayContext.Provider>
     )
-    expect(screen.getByText('50% off')).toBeVisible()
+    expect(screen.queryByText('30% off')).not.toBeInTheDocument()
+    expect(container.querySelector('.plaza-promo')).toBeNull()
+    expect(container.querySelectorAll('s')).toHaveLength(0)
+
+    const card = render(
+      <OfferDisplayContext.Provider value>
+        <ModelCard
+          model={discountedModel}
+          onClick={vi.fn()}
+          selectedGroup='vip'
+        />
+      </OfferDisplayContext.Provider>
+    )
+    expect(card.container.querySelector('.plaza-promo')).toBeNull()
+    expect(card.container.querySelectorAll('s')).toHaveLength(0)
+    expect(card.container.querySelector('[data-slot="card"]')).toHaveAttribute(
+      'data-promo',
+      'none'
+    )
+  })
+
+  it('隐藏优惠展示开关：真实活动票券与划线隐藏，静态 0 价 FREE 保留', () => {
+    const promoModel: PricingModel = {
+      ...baseModel,
+      id: 3,
+      model_name: 'promo-model',
+      enable_groups: ['vip', 'default'],
+      group_ratio: { vip: 0.5, default: 1 },
+      serverNow: 100,
+      promo: {
+        source: 'campaign',
+        label: 'Holiday deal',
+        groups: ['vip'],
+        kind: 'discount',
+        factor: 0.8,
+        ends_at: 3701,
+      },
+    }
+    const card = render(
+      <ModelCard model={promoModel} onClick={vi.fn()} selectedGroup='vip' />
+    )
+    expect(card.container.querySelector('.plaza-promo')).not.toBeNull()
+    expect(card.container.querySelector('[data-slot="card"]')).toHaveAttribute(
+      'data-promo',
+      'active'
+    )
+    expect(card.container.querySelectorAll('s').length).toBeGreaterThan(0)
+    card.unmount()
+
+    const hidden = render(
+      <OfferDisplayContext.Provider value>
+        <ModelCard model={promoModel} onClick={vi.fn()} selectedGroup='vip' />
+      </OfferDisplayContext.Provider>
+    )
+    expect(hidden.container.querySelector('.plaza-promo')).toBeNull()
+    expect(
+      hidden.container.querySelector('[data-slot="card"]')
+    ).toHaveAttribute('data-promo', 'none')
+    expect(hidden.container.querySelectorAll('s')).toHaveLength(0)
+    hidden.unmount()
+
+    const freeModel: PricingModel = {
+      ...baseModel,
+      id: 4,
+      model_name: 'free-model',
+      model_ratio: 0,
+      completion_ratio: 1,
+      enable_groups: ['default'],
+      group_ratio: { default: 1 },
+      price: {
+        base_input: 0,
+        base_output: 0,
+        effective_input: 0,
+        effective_output: 0,
+      },
+    }
+    render(
+      <OfferDisplayContext.Provider value>
+        <ModelOfferBadge model={freeModel} />
+      </OfferDisplayContext.Provider>
+    )
+    expect(screen.getByText('FREE')).toBeVisible()
+  })
+
+  it('隐藏优惠展示开关：动态计价卡片保留实付价，只去掉票券与标准价划线', () => {
+    const dynamicModel: PricingModel = {
+      ...baseModel,
+      id: 5,
+      model_name: 'dynamic-model',
+      enable_groups: ['vip', 'default'],
+      group_ratio: { vip: 0.2, default: 1 },
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", p * 8 + c * 40)',
+    }
+    const visible = render(
+      <ModelCard model={dynamicModel} onClick={vi.fn()} selectedGroup='vip' />
+    )
+    const priceBefore =
+      visible.container.querySelector('.plaza-card__price')?.textContent
+    expect(priceBefore).toBeTruthy()
+    expect(visible.container.querySelector('.plaza-promo')).not.toBeNull()
+    expect(visible.container.querySelectorAll('s').length).toBeGreaterThan(0)
+    visible.unmount()
+
+    const hidden = render(
+      <OfferDisplayContext.Provider value>
+        <ModelCard model={dynamicModel} onClick={vi.fn()} selectedGroup='vip' />
+      </OfferDisplayContext.Provider>
+    )
+    expect(hidden.container.querySelector('.plaza-promo')).toBeNull()
+    expect(hidden.container.querySelectorAll('s')).toHaveLength(0)
+    expect(
+      hidden.container.querySelector('.plaza-card__price')?.textContent
+    ).toBe(priceBefore)
   })
 
   it('bounds tiny discounts and compares near-free discounts with a comparator', () => {

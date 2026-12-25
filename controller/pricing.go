@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	// APIDUO:discount:BEGIN
 	"github.com/QuantumNous/new-api/pkg/apiduo/discount"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	// APIDUO:discount:END
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -95,6 +96,10 @@ func GetPricing(c *gin.Context) {
 		// APIDUO:model-lifecycle:BEGIN
 		"now": now,
 		// APIDUO:model-lifecycle:END
+		// APIDUO:plaza-pricing:BEGIN
+		// 优惠展示开关随定价快照一起下发：目录接口失败时前端仍能据此隐藏票券与划线价。
+		"plaza_hide_offer_display": console_setting.GetPlazaHideOfferDisplay(),
+		// APIDUO:plaza-pricing:END
 	})
 }
 

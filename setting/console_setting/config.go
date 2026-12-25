@@ -29,10 +29,11 @@ type ConsoleSetting struct {
 	/* APIDUO:plaza-banner:END */
 
 	/* APIDUO:plaza-pricing:BEGIN */
-	// PlazaHideMarkupBadge 隐藏模型广场的加价票券（相对标准价的 +N% | N×）。
-	// 默认 false：高于标准价对用户是风险提示（0.0.411 起卡片/表格/详情都显示）。
-	// 以分组价对外报价、不希望展示相对基准价加价幅度的站点可在「模型广场」设置里打开。
-	PlazaHideMarkupBadge bool `json:"plaza_hide_markup_badge"`
+	// PlazaHideOfferDisplay 隐藏模型广场的优惠展示：卡片 / 表格 / 详情上的
+	// 折扣与加价票券（-80% | 2 折、+60% | 1.6×）以及划线标准价。
+	// 默认 false：0.0.411 起这些票券是定价页面的一部分。以分组价对外报价、
+	// 不想展示相对基准价折扣幅度的站点可在「模型广场」设置里打开。
+	PlazaHideOfferDisplay bool `json:"plaza_hide_offer_display"`
 	/* APIDUO:plaza-pricing:END */
 }
 

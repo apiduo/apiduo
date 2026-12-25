@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Layers3 } from 'lucide-react'
+import { useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -28,6 +29,7 @@ import {
   getDisplayGroupRatio,
 } from '../lib/model-helpers'
 import type { PricingModel } from '../types'
+import { OfferDisplayContext } from './offer-display'
 
 export interface PlazaGroupBarProps {
   groups: string[]
@@ -44,9 +46,13 @@ function formatMultiplier(ratio: number | undefined): string {
 
 export function PlazaGroupBar(props: PlazaGroupBarProps) {
   const { t, i18n } = useTranslation()
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const group = props.activeGroup
-  // 中文语境把倍率同时写成「折」，折扣直接由组倍率算出，不依赖手写文案。
-  const showFold = usesFoldNotation(i18n.resolvedLanguage || i18n.language)
+  // 中文语境把倍率同时写成「折」，折扣直接由组倍率算出，不依赖手写文案；
+  // 站点隐藏优惠展示时只留中性倍率，不再把倍率写成折数。
+  const showFold =
+    usesFoldNotation(i18n.resolvedLanguage || i18n.language) &&
+    !hideOfferDisplay
   const fold = (ratio: number | string) => t('{{fold}} fold', { fold: ratio })
   const isDiscounted = (ratio: number) => ratio > 0 && ratio < 1 - 1e-9
   let hint: React.ReactNode = t('Lowest available price per model')

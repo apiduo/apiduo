@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useContext } from 'react'
+
 import type { ModelPriceCellOptions } from '@/features/pricing/components/model-price-cell'
+import { OfferDisplayContext } from '@/features/pricing/components/offer-display'
 import { STANDARD_PRICE_RATIO } from '@/features/pricing/lib/discount-display'
 import {
   getStandardOffer,
@@ -41,6 +44,7 @@ export type DiscountDeltaProps = {
  *
  * 只在相对标准价确有优惠（0 < r < 1）且模型有可报价的标准价时渲染；
  * 无折扣、加价、缺价与 0 价模型都不划线。综合折扣票券见 ModelOfferBadge。
+ * 站点打开「隐藏优惠展示」（OfferDisplayContext）时划线一并隐藏。
  */
 export function DiscountDelta({
   model,
@@ -48,8 +52,10 @@ export function DiscountDelta({
   tokenUnit,
   options,
 }: DiscountDeltaProps) {
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const { showRechargePrice, priceRate, usdExchangeRate, selectedGroup } =
     options
+  if (hideOfferDisplay) return null
   if (!hasQuotablePrice(model)) return null
   if (!getStandardOffer(model, selectedGroup).hasDiscount) return null
 

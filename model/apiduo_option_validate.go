@@ -88,10 +88,10 @@ var apiduoOptionKeys = map[string]struct{}{
 	"observability_setting.export_host":           {},
 	"observability_setting.console_url":           {},
 
-	"console_setting.plaza_banner_light":      {},
-	"console_setting.plaza_banner_dark":       {},
-	"console_setting.plaza_scenes":            {},
-	"console_setting.plaza_hide_markup_badge": {},
+	"console_setting.plaza_banner_light":       {},
+	"console_setting.plaza_banner_dark":        {},
+	"console_setting.plaza_scenes":             {},
+	"console_setting.plaza_hide_offer_display": {},
 }
 
 // apiduoAppearanceStyles 与前端的外观预设保持一致。
@@ -149,7 +149,7 @@ func ValidateApiduoOptionValue(key, value string) error {
 		"apiduo_appearance_setting.login_domain_enabled",
 		"artifact_storage_setting.enabled", "artifact_storage_setting.path_style",
 		"observability_setting.parent_based_sampling", "observability_setting.redact",
-		"console_setting.plaza_hide_markup_badge":
+		"console_setting.plaza_hide_offer_display":
 		if v != "true" && v != "false" {
 			return bad("%s 只能是 true 或 false", key)
 		}

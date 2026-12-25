@@ -19,26 +19,29 @@ For commercial licensing, please contact support@quantumnous.com
 import { createContext, type ReactNode } from 'react'
 
 /**
- * 站点级「加价票券」开关：true 时高于标准价的分组不再出 +N% | N× 票券。
+ * 站点级「优惠展示」开关：true 时隐藏定价页上的优惠票券（折扣 -80% | 2 折、
+ * 加价 +60% | 1.6×、限免/活动名等）、划线标准价、分组栏的中文折数与
+ * 详情页分组拆解里的活动/个人折扣说明；卡片与表格只留实付价。
+ * 详情页独立的「基础价格」区块与分档计价属于定价基准，保留不动。
  *
- * 定价页与详情页从 `/api/models` 的 `plaza_hide_markup_badge`
- * （`console_setting.plaza_hide_markup_badge`）取值包 Provider；未包时默认
- * false，与开关上线前的行为一致（显示）。
+ * 定价页与详情页从 `/api/models` 的 `plaza_hide_offer_display`
+ * （`console_setting.plaza_hide_offer_display`）取值包 Provider；目录接口不可用
+ * 时退回 `/api/pricing` 的同名字段。未包时默认 false，与开关上线前的行为一致。
  */
-export const OfferBadgeDisplayContext = createContext(false)
+export const OfferDisplayContext = createContext(false)
 
 /**
  * 页面级 Provider 包装：定价页与详情页的所有返回分支（加载 / 空态 / 就绪）
  * 都过这里，树形保持一致，状态切换时公共布局不会被整棵重挂。写成普通函数
  * 而不是 JSX 组件，是为了调用处既有 JSX 的缩进原样保留（合并面更小）。
  */
-export function withOfferBadgeDisplay(
-  hideMarkupBadge: boolean,
+export function withOfferDisplay(
+  hideOfferDisplay: boolean,
   children: ReactNode
 ) {
   return (
-    <OfferBadgeDisplayContext.Provider value={hideMarkupBadge}>
+    <OfferDisplayContext.Provider value={hideOfferDisplay}>
       {children}
-    </OfferBadgeDisplayContext.Provider>
+    </OfferDisplayContext.Provider>
   )
 }

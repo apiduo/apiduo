@@ -1758,8 +1758,8 @@
     "Group {{ratio}}": "分组 {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "折扣基准 · 不含分组倍率、活动与个人折扣",
     "Your discount": "个人折扣",
-    "Markup badges": "加价徽标",
-    "Hide markup badges": "隐藏加价徽标",
-    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "当分组价格高于基准价时，隐藏模型卡片、表格与详情页上的加价徽标（如 +60% | 1.6×）。"
+    "Offer display": "优惠展示",
+    "Hide offer display": "隐藏优惠展示",
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "隐藏模型卡片、表格与详情页上的优惠票券与划线基准价（如 -80% | 2 折、+60% | 1.6×）。"
   }
 }

@@ -3,7 +3,13 @@
 // facets, the card layout and the third view. Merge upstream changes by
 // hand against this block; the copyright header above stays upstream.
 import { ChevronRight, Code2 } from 'lucide-react'
-import { memo, useMemo, type PointerEvent, type ReactNode } from 'react'
+import {
+  memo,
+  useContext,
+  useMemo,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -36,6 +42,7 @@ import { ModelCapabilityChips, ModelModalityFlow } from './model-catalog-meta'
 import { ModelLifecycleBadges } from './model-lifecycle-badge'
 import { ModelOfferBadge } from './model-offer-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
+import { OfferDisplayContext } from './offer-display'
 
 function endCardPress(event: PointerEvent<HTMLDivElement>) {
   if (event.isPrimary) event.currentTarget.removeAttribute('data-pressed')
@@ -61,6 +68,7 @@ export interface ModelCardProps {
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const { t, i18n } = useTranslation()
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const priceRate = props.priceRate ?? 1
   const usdExchangeRate = props.usdExchangeRate ?? 1
@@ -108,12 +116,18 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   )
   const originalSummary = useMemo(() => {
     // 划线对照 = 标准价（倍率 1）：分组折扣、个人折扣与活动同样成立。
-    if (!dynamicSummary || !offer.hasDiscount) return null
+    if (hideOfferDisplay || !dynamicSummary || !offer.hasDiscount) return null
     return getDynamicPricingSummary(model, {
       ...dynamicPriceOptions,
       groupRatioMultiplier: STANDARD_PRICE_RATIO,
     })
-  }, [dynamicSummary, offer.hasDiscount, model, dynamicPriceOptions])
+  }, [
+    hideOfferDisplay,
+    dynamicSummary,
+    offer.hasDiscount,
+    model,
+    dynamicPriceOptions,
+  ])
   const cardExamplePrice = useMemo(
     () => getCardExamplePrice(model, dynamicPriceOptions),
     // Currency is read indirectly by the price formatter.
@@ -349,7 +363,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     !model.price_missing &&
     !isUnconfiguredTaskUsage &&
     (!dynamicSummary || hasDynamicPrice)
-  const activePromo = priceQuotable ? promo : undefined
+  const activePromo = priceQuotable && !hideOfferDisplay ? promo : undefined
 
   let offerBadge: ReactNode = null
   if (priceQuotable) {

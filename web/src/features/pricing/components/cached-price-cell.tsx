@@ -1,7 +1,7 @@
-import { useMemo } from 'react'
+// APIDUO:discount:BEGIN
+import { useContext, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-// APIDUO:discount:BEGIN
 import { DiscountDelta } from '@/features/apiduo-discount/components/discount-delta'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -25,6 +25,9 @@ import { formatPrice } from '../lib/price'
 // APIDUO:plaza-pricing:END
 import type { PricingModel } from '../types'
 import type { ModelPriceCellOptions } from './model-price-cell'
+// APIDUO:discount:BEGIN
+import { OfferDisplayContext } from './offer-display'
+// APIDUO:discount:END
 
 export function CachedPriceCell(props: {
   model: PricingModel
@@ -45,6 +48,7 @@ export function CachedPriceCell(props: {
   const currency = useSystemConfigStore((state) => state.config.currency)
   const billingTime = useBillingTime(model.billing_expr)
   // APIDUO:discount:BEGIN
+  const hideOfferDisplay = useContext(OfferDisplayContext)
   const dynamicOptions = useMemo(
     () => ({
       now: billingTime === undefined ? undefined : new Date(billingTime),
@@ -73,12 +77,18 @@ export function CachedPriceCell(props: {
   // 动态缓存条目的标准价对照：同一条目、同一单位，倍率固定为 1。
   const offer = getStandardOffer(model, selectedGroup)
   const originalSummary = useMemo(() => {
-    if (!dynamicSummary || !offer.hasDiscount) return null
+    if (hideOfferDisplay || !dynamicSummary || !offer.hasDiscount) return null
     return getDynamicPricingSummary(model, {
       ...dynamicOptions,
       groupRatioMultiplier: STANDARD_PRICE_RATIO,
     })
-  }, [dynamicSummary, offer.hasDiscount, model, dynamicOptions])
+  }, [
+    hideOfferDisplay,
+    dynamicSummary,
+    offer.hasDiscount,
+    model,
+    dynamicOptions,
+  ])
   // APIDUO:discount:END
 
   // APIDUO:plaza-pricing:BEGIN

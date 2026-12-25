@@ -1705,8 +1705,8 @@
     "Group {{ratio}}": "Groupe {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "Base de remise · hors multiplicateurs de groupe, offres et remises personnelles",
     "Your discount": "Votre remise",
-    "Markup badges": "Badges de majoration",
-    "Hide markup badges": "Masquer les badges de majoration",
-    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "Masque le badge de majoration affiché lorsqu'un groupe coûte plus cher que le prix de base (par ex. +60 % | 1,6×)."
+    "Offer display": "Affichage des offres",
+    "Hide offer display": "Masquer les offres",
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Masque les étiquettes de remise et les prix de base barrés sur les cartes, les lignes et les détails (par ex. 80 % off ou +60 % | 1,6×)."
   }
 }

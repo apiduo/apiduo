@@ -1691,7 +1691,18 @@ deleted	8760
 # （+1 block / +4 added）—— 该提交原未打标记。
 # markercheck -cost 实测 478 files / 2393 blocks / 27424 added / 8874 deleted，
 # 较上一段 +2 files / +3 blocks / +42 added / +25 deleted。
+# 2026-12-25 加价票券开关扩展为「优惠展示」开关（console_setting.plaza_hide_offer_display）：
+# 同一选项改名为 plaza_hide_offer_display，隐藏范围从加价票券扩到折扣票券 / 活动与限免票券 /
+# 划线标准价 / 详情页分组拆解与中文折数。上游文件净增：controller/pricing.go +1 block
+# （APIDUO:plaza-pricing 响应字段；console_setting import 并入既有 APIDUO:discount 块）、
+# cached-price-cell.tsx +1 block（./offer-display import 无法并入既有块）、model-price-cell.tsx
+# 把 React import 合并进既有 discount 块（+0 block）。上游文件 model-card.tsx（+14 added）、
+# model-details.tsx（+7 added）；compare-dialog / plaza-group-bar / discount-delta /
+# offer-display / 测试与语言包为自有文件不计合并面。
+# 目录失败回退分支（catalogFailed 时改用定价快照）在 use-pricing-data.ts 的 APIDUO:plaza 块内 +3 行。
+# markercheck -cost 实测 478 files / 2395 blocks / 27474 added / 8876 deleted，
+# 较上一段 +0 files / +2 blocks / +50 added / +2 deleted。
 files	478
-blocks	2393
-added	27424
-deleted	8874
+blocks	2395
+added	27474
+deleted	8876

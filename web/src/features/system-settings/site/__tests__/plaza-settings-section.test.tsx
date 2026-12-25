@@ -35,7 +35,7 @@ type RenderOptions = {
   scenes?: string
   light?: string
   dark?: string
-  hideMarkupBadge?: boolean
+  hideOfferDisplay?: boolean
 }
 
 function renderSection(options: RenderOptions = {}) {
@@ -43,7 +43,7 @@ function renderSection(options: RenderOptions = {}) {
     scenes = '[]',
     light = '',
     dark = '',
-    hideMarkupBadge = false,
+    hideOfferDisplay = false,
   } = options
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -54,7 +54,7 @@ function renderSection(options: RenderOptions = {}) {
         scenes={scenes}
         bannerLight={light}
         bannerDark={dark}
-        hideMarkupBadge={hideMarkupBadge}
+        hideOfferDisplay={hideOfferDisplay}
       />
     </QueryClientProvider>
   )
@@ -210,12 +210,12 @@ describe('PlazaSettingsSection banner', () => {
   })
 })
 
-describe('PlazaSettingsSection markup badges', () => {
+describe('PlazaSettingsSection offer display', () => {
   it('reflects the saved value and saves only the toggle', async () => {
     const user = userEvent.setup()
-    renderSection({ hideMarkupBadge: true })
+    renderSection({ hideOfferDisplay: true })
 
-    const toggle = screen.getByRole('switch', { name: 'Hide markup badges' })
+    const toggle = screen.getByRole('switch', { name: 'Hide offer display' })
     expect(toggle).toBeChecked()
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
 
@@ -227,16 +227,16 @@ describe('PlazaSettingsSection markup badges', () => {
       expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(1)
     )
     expect(lastOptions()).toEqual({
-      'console_setting.plaza_hide_markup_badge': false,
+      'console_setting.plaza_hide_offer_display': false,
     })
     expect(api.put).not.toHaveBeenCalled()
   })
 
-  it('turns the hide switch on for a site that still shows the badge', async () => {
+  it('turns the hide switch on for a site that still shows offers', async () => {
     const user = userEvent.setup()
     renderSection()
 
-    const toggle = screen.getByRole('switch', { name: 'Hide markup badges' })
+    const toggle = screen.getByRole('switch', { name: 'Hide offer display' })
     expect(toggle).not.toBeChecked()
     await user.click(toggle)
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
@@ -245,7 +245,7 @@ describe('PlazaSettingsSection markup badges', () => {
       expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(1)
     )
     expect(lastOptions()).toEqual({
-      'console_setting.plaza_hide_markup_badge': true,
+      'console_setting.plaza_hide_offer_display': true,
     })
   })
 })
