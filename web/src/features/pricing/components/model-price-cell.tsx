@@ -312,12 +312,15 @@ export function ModelPriceCell(props: {
     })
   }
   const offerBadge = (
-    <ModelOfferBadge
-      model={model}
-      selectedGroup={options.selectedGroup}
-      now={model.serverNow}
-      urgent={modelLifecycle(model).state === 'urgent'}
-    />
+    <span className='plaza-offer-host block w-full min-w-0'>
+      <ModelOfferBadge
+        model={model}
+        selectedGroup={options.selectedGroup}
+        now={model.serverNow}
+        urgent={modelLifecycle(model).state === 'urgent'}
+        compact
+      />
+    </span>
   )
 
   return (

@@ -165,7 +165,7 @@ function GroupOffer(props: {
   className?: string
 }) {
   return (
-    <span className={cn('inline-flex min-w-0 items-center', props.className)}>
+    <span className={cn('inline-flex shrink-0 items-center', props.className)}>
       <ModelOfferBadge
         model={props.model}
         selectedGroup={props.group}

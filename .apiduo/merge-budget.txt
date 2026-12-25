@@ -1672,7 +1672,14 @@ deleted	8760
 # 2026-12-25 分组筛选中文折数后缀（pricing-sidebar）：组倍率 < 1 时筛选后缀改由 formatFold 生成
 # 「5 折」（中文语境），其余语言保留 x0.5。markercheck -cost 实测 476 files / 2390 blocks /
 # 27379 added / 8849 deleted，较上一段 +0 files / +0 blocks / +15 added / +3 deleted。
+# 2026-12-25 视觉检查修复：票券容器从 .plaza-offer 自身挪到 host（.plaza-card__head /
+# .plaza-offer-host），修详情页分组票券被 inline-size containment 压成细条；表格价格列的
+# ModelOfferBadge 改紧凑版（compact 不写「低至」），table cell 增 1 个 host 包裹层。
+# model-details 的 GroupOffer 改 shrink-0；model-offer-badge 的 meta 分隔符并入各分项。
+# 仅 model-price-cell.tsx 净增 3 行（其余改动为等价替换或新文件内部），markercheck -cost
+# 实测 476 files / 2390 blocks / 27382 added / 8849 deleted，
+# 较上一段 +0 files / +0 blocks / +3 added / +0 deleted。
 files	476
 blocks	2390
-added	27379
+added	27382
 deleted	8849

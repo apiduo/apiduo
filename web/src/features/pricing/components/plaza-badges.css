@@ -212,13 +212,13 @@ For commercial licensing, please contact support@quantumnous.com
   --offer-light: #c7d2fe;
 }
 
-/* Price cells fill their column. Cards share the row with the billing mode.
-   The offer row inside a card is its own container so the ticket can switch to
-   its short countdown on narrow cards instead of being clipped. */
-.plaza-offer:not(.plaza-card *) {
-  container: offer / inline-size;
-}
-.plaza-card__head {
+/* The offer row is its own container so the ticket can switch to its short
+   countdown on narrow widths instead of being clipped. The container sits on
+   the host (card head, table price cell), never on `.plaza-offer` itself:
+   inline-size containment on a shrink-to-fit flex item collapses it to zero
+   width (the detail page's group header badge rendered as a thin bar). */
+.plaza-card__head,
+.plaza-offer-host {
   container: offer / inline-size;
 }
 
@@ -279,6 +279,16 @@ For commercial licensing, please contact support@quantumnous.com
   inset-inline-end: 3px;
   border-inline-end: 1px dashed currentColor;
   opacity: 0.55;
+}
+
+/* Narrow card heads (4-column grid around 1280-1400px) cannot fit the ticket,
+   the group, the promo name and the countdown on one line: keep ticket, group
+   and countdown; the promo name drops out (the red 上新 badge still marks new
+   models). Scoped to cards so table cells keep the promo name. */
+@container offer (max-width: 280px) {
+  .plaza-card .plaza-offer__promo {
+    display: none;
+  }
 }
 
 /* Inside a card the ticket stays on the caption row: shrink instead of wrapping

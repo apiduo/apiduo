@@ -433,7 +433,9 @@ describe('ModelPriceCell 折扣展示', () => {
       <ModelPriceCell model={discountedModel} options={{ tokenUnit: 'M' }} />
     )
     expect(container.querySelectorAll('s')).toHaveLength(2)
-    expect(screen.getByText('Save up to 30%')).toBeVisible()
+    // 表格价格列窄，票券用紧凑版：不写「Save up to」，最低价分组由说明行给出。
+    expect(screen.getByText('30% off')).toBeVisible()
+    expect(screen.queryByText('Save up to 30%')).not.toBeInTheDocument()
   })
 
   it('卡片三列各有原价，缓存单元格不重复显示整体折扣', () => {

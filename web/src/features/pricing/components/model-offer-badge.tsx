@@ -49,6 +49,8 @@ export type ModelOfferBadgeProps = {
   urgent?: boolean
   /** 是否渲染票券后的说明行（分组 · 活动 · 倒计时）；详情页分组卡自己给拆解时关闭 */
   showMeta?: boolean
+  /** 紧凑版：不写「低至」（表格价格列等窄容器用，最低价分组由说明行给出） */
+  compact?: boolean
 }
 
 /**
@@ -83,6 +85,7 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   const showFold = usesFoldNotation(language)
   const locale = toIntlLocale(language)
   const leading =
+    !props.compact &&
     !isSpecificGroup(props.selectedGroup) &&
     (model.enable_groups?.length ?? 0) > 1
 
@@ -159,7 +162,13 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   if (offer.group) {
     meta.push({ key: 'group', text: offer.group, className: 'font-mono' })
   }
-  if (promoName) meta.push({ key: 'promo', text: promoName })
+  if (promoName) {
+    meta.push({
+      key: 'promo',
+      text: promoName,
+      className: 'plaza-offer__promo',
+    })
+  }
   if (personal) meta.push({ key: 'personal', text: personal })
   if (aboveGroup) {
     meta.push({ key: 'above', text: aboveGroup, className: 'text-destructive' })
@@ -210,22 +219,27 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
         >
           {meta.map((part, index) => (
             <Fragment key={part.key}>
-              {index > 0 && <span aria-hidden='true'> · </span>}
-              {part.key === 'remaining' ? (
-                <>
-                  <span className='@max-[240px]/offer:sr-only'>
-                    {part.text}
-                  </span>
-                  <span
-                    className='hidden @max-[240px]/offer:inline'
-                    aria-hidden='true'
-                  >
-                    {shortRemaining}
-                  </span>
-                </>
-              ) : (
-                <span className={part.className}>{part.text}</span>
-              )}
+              {/* 分隔符跟在前一项自身的包裹元素里，CSS 隐藏整项时不留孤立的「·」 */}
+              <span className={part.className}>
+                {index > 0 && <span aria-hidden='true'> · </span>}
+                {part.key === 'remaining' ? (
+                  <>
+                    {/* 4 列卡的票券行约 300px 宽：低于 320px 改用短倒计时，
+                        否则「剩余 4 天」会被截成「剩余 4 …」，丢了紧迫感。 */}
+                    <span className='@max-[320px]/offer:sr-only'>
+                      {part.text}
+                    </span>
+                    <span
+                      className='hidden @max-[320px]/offer:inline'
+                      aria-hidden='true'
+                    >
+                      {shortRemaining}
+                    </span>
+                  </>
+                ) : (
+                  part.text
+                )}
+              </span>
             </Fragment>
           ))}
         </span>
