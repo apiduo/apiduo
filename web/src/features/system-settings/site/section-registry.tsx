@@ -138,6 +138,9 @@ const SITE_SECTIONS = [
         scenes={settings['console_setting.plaza_scenes']}
         bannerLight={settings['console_setting.plaza_banner_light']}
         bannerDark={settings['console_setting.plaza_banner_dark']}
+        hideMarkupBadge={
+          settings['console_setting.plaza_hide_markup_badge'] === true
+        }
       />
     ),
   },

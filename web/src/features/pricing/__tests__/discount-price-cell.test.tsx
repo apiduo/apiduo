@@ -24,6 +24,7 @@ import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelOfferBadge } from '../components/model-offer-badge'
 import { ModelPriceCell } from '../components/model-price-cell'
+import { OfferBadgeDisplayContext } from '../components/offer-display'
 import { formatPriceAtRatio } from '../lib/price'
 import type { PricingModel } from '../types'
 
@@ -531,6 +532,26 @@ describe('ModelPriceCell 折扣展示', () => {
     expect(screen.getByText('3×')).toBeVisible()
     expect(screen.getByText('+200%')).toBeVisible()
     expect(container.querySelectorAll('s')).toHaveLength(0)
+  })
+
+  it('隐藏加价票券开关：不出加价徽标，折扣与划线照常显示', () => {
+    const increased = { ...baseModel, group_ratio: { vip: 3, default: 1 } }
+    const { rerender } = render(
+      <OfferBadgeDisplayContext.Provider value>
+        <ModelPriceCell model={increased} options={{ selectedGroup: 'vip' }} />
+      </OfferBadgeDisplayContext.Provider>
+    )
+    expect(screen.queryByText('3×')).not.toBeInTheDocument()
+    expect(screen.queryByText('+200%')).not.toBeInTheDocument()
+    expect(document.querySelector('.plaza-promo')).toBeNull()
+
+    const discounted = { ...baseModel, group_ratio: { vip: 0.5, default: 1 } }
+    rerender(
+      <OfferBadgeDisplayContext.Provider value>
+        <ModelPriceCell model={discounted} options={{ selectedGroup: 'vip' }} />
+      </OfferBadgeDisplayContext.Provider>
+    )
+    expect(screen.getByText('50% off')).toBeVisible()
   })
 
   it('bounds tiny discounts and compares near-free discounts with a comparator', () => {

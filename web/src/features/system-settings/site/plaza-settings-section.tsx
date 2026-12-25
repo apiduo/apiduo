@@ -35,6 +35,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { SettingsSwitchField } from '../components/settings-form-layout'
 import { useUpdateOptionsBatch } from '../hooks/use-update-options-batch'
 import { ModelLifecycleSettingsCard } from './model-lifecycle-settings-card'
 import { PlazaScenesEditor } from './plaza-scenes-editor'
@@ -44,10 +45,12 @@ export type PlazaSettingsSectionProps = {
   scenes: string
   bannerLight: string
   bannerDark: string
+  hideMarkupBadge?: boolean
 }
 
 const LIGHT_OPTION_KEY = 'console_setting.plaza_banner_light'
 const DARK_OPTION_KEY = 'console_setting.plaza_banner_dark'
+const HIDE_MARKUP_BADGE_KEY = 'console_setting.plaza_hide_markup_badge'
 
 const URL_ERROR_KEY = 'Enter an http(s) image URL, or leave empty.'
 
@@ -163,6 +166,18 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
     setBannerBaseline(initialBanner)
   }
 
+  // 加价票券开关与 banner 一样跟随 props 同步：保存成功后 system-options 刷新
+  // 会带来新的基线，脏状态随之清掉；未保存的改动不会被覆盖。
+  const initialHideMarkupBadge = props.hideMarkupBadge === true
+  const [hideMarkupBadge, setHideMarkupBadge] = useState(initialHideMarkupBadge)
+  const [previousHideMarkupBadge, setPreviousHideMarkupBadge] = useState(
+    initialHideMarkupBadge
+  )
+  if (previousHideMarkupBadge !== initialHideMarkupBadge) {
+    setPreviousHideMarkupBadge(initialHideMarkupBadge)
+    setHideMarkupBadge(initialHideMarkupBadge)
+  }
+
   const draft = usePlazaScenesDraft(props.scenes)
 
   const trimmed = {
@@ -175,7 +190,8 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
   const bannerDirty =
     trimmed.light !== bannerBaseline.light.trim() ||
     trimmed.dark !== bannerBaseline.dark.trim()
-  const dirty = bannerDirty || draft.dirty
+  const markupBadgeDirty = hideMarkupBadge !== initialHideMarkupBadge
+  const dirty = bannerDirty || markupBadgeDirty || draft.dirty
   const blocked = bannerInvalid || draft.errors.length > 0
   // 只要还填着自定义地址就能一键回到内置图；两项已经为空就没什么可恢复的。
   const canResetBanner = trimmed.light !== '' || trimmed.dark !== ''
@@ -208,24 +224,31 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
   const saving = updateOptions.isPending || replaceScenes.isPending
   const handleSave = async () => {
     if (!dirty || blocked || saving) return
-    const options: Record<string, string> = {}
+    const options: Record<string, string | boolean> = {}
     if (trimmed.light !== bannerBaseline.light.trim()) {
       options[LIGHT_OPTION_KEY] = trimmed.light
     }
     if (trimmed.dark !== bannerBaseline.dark.trim()) {
       options[DARK_OPTION_KEY] = trimmed.dark
     }
+    if (markupBadgeDirty) {
+      options[HIDE_MARKUP_BADGE_KEY] = hideMarkupBadge
+    }
     try {
       if (draft.dirty) {
         const prepared = draft.prepareSave((key) => t(key))
         await replaceScenes.mutateAsync(prepared.value)
         draft.commitSaved(prepared)
-        if (!bannerDirty) toast.success(t('Setting updated successfully'))
+        if (!bannerDirty && !markupBadgeDirty) {
+          toast.success(t('Setting updated successfully'))
+        }
       }
-      if (bannerDirty) {
+      if (bannerDirty || markupBadgeDirty) {
         await updateOptions.mutateAsync({ options })
-        setBanner((current) => (current === bannerDraft ? null : current))
-        setBannerBaseline(trimmed)
+        if (bannerDirty) {
+          setBanner((current) => (current === bannerDraft ? null : current))
+          setBannerBaseline(trimmed)
+        }
         void queryClient.invalidateQueries({ queryKey: ['model-catalog'] })
       }
     } catch {
@@ -356,6 +379,19 @@ export function PlazaSettingsSection(props: PlazaSettingsSectionProps) {
             ))}
           </ul>
         )}
+      </section>
+
+      <section className='border-border flex flex-col gap-4 border-t pt-8'>
+        <h3 className='text-base font-semibold'>{t('Markup badges')}</h3>
+        <SettingsSwitchField
+          controlId='plaza-hide-markup-badge'
+          checked={hideMarkupBadge}
+          onCheckedChange={setHideMarkupBadge}
+          label={t('Hide markup badges')}
+          description={t(
+            'Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.'
+          )}
+        />
       </section>
 
       <div className='flex flex-wrap items-center gap-2 border-t pt-4'>

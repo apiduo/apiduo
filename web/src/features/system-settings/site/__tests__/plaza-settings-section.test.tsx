@@ -35,10 +35,16 @@ type RenderOptions = {
   scenes?: string
   light?: string
   dark?: string
+  hideMarkupBadge?: boolean
 }
 
 function renderSection(options: RenderOptions = {}) {
-  const { scenes = '[]', light = '', dark = '' } = options
+  const {
+    scenes = '[]',
+    light = '',
+    dark = '',
+    hideMarkupBadge = false,
+  } = options
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -48,6 +54,7 @@ function renderSection(options: RenderOptions = {}) {
         scenes={scenes}
         bannerLight={light}
         bannerDark={dark}
+        hideMarkupBadge={hideMarkupBadge}
       />
     </QueryClientProvider>
   )
@@ -200,6 +207,46 @@ describe('PlazaSettingsSection banner', () => {
     expect(
       screen.getByRole('button', { name: 'Restore defaults' })
     ).toBeDisabled()
+  })
+})
+
+describe('PlazaSettingsSection markup badges', () => {
+  it('reflects the saved value and saves only the toggle', async () => {
+    const user = userEvent.setup()
+    renderSection({ hideMarkupBadge: true })
+
+    const toggle = screen.getByRole('switch', { name: 'Hide markup badges' })
+    expect(toggle).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+
+    await user.click(toggle)
+    expect(toggle).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(1)
+    )
+    expect(lastOptions()).toEqual({
+      'console_setting.plaza_hide_markup_badge': false,
+    })
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('turns the hide switch on for a site that still shows the badge', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    const toggle = screen.getByRole('switch', { name: 'Hide markup badges' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(updateSystemOptionsBatch).toHaveBeenCalledTimes(1)
+    )
+    expect(lastOptions()).toEqual({
+      'console_setting.plaza_hide_markup_badge': true,
+    })
   })
 })
 

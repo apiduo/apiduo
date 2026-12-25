@@ -1706,6 +1706,9 @@
     "Not available in this group": "Không khả dụng trong nhóm này",
     "Group {{ratio}}": "Nhóm {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "Cơ sở giảm giá · không gồm hệ số nhóm, ưu đãi và giảm giá cá nhân",
-    "Your discount": "Ưu đãi của bạn"
+    "Your discount": "Ưu đãi của bạn",
+    "Markup badges": "Huy hiệu tăng giá",
+    "Hide markup badges": "Ẩn huy hiệu tăng giá",
+    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "Ẩn huy hiệu tăng giá hiển thị khi giá nhóm cao hơn giá cơ sở (ví dụ +60% | 1,6×)."
   }
 }

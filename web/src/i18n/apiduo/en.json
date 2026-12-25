@@ -1697,6 +1697,9 @@
     "Not available in this group": "Not available in this group",
     "Group {{ratio}}": "Group {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "Discount base · excludes group multipliers, offers and personal discounts",
-    "Your discount": "Your discount"
+    "Your discount": "Your discount",
+    "Markup badges": "Markup badges",
+    "Hide markup badges": "Hide markup badges",
+    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×."
   }
 }

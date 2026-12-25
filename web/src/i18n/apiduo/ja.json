@@ -1708,6 +1708,9 @@
     "Not available in this group": "このグループでは利用できません",
     "Group {{ratio}}": "グループ {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "割引の基準 · グループ倍率・キャンペーン・個人割引は含みません",
-    "Your discount": "個人割引"
+    "Your discount": "個人割引",
+    "Markup badges": "値上げバッジ",
+    "Hide markup badges": "値上げバッジを非表示",
+    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "グループ価格が基準価格を上回る場合に表示される値上げバッジ（例: +60% | 1.6×）を非表示にします。"
   }
 }

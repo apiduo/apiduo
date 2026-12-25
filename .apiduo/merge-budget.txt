@@ -1679,7 +1679,19 @@ deleted	8760
 # 仅 model-price-cell.tsx 净增 3 行（其余改动为等价替换或新文件内部），markercheck -cost
 # 实测 476 files / 2390 blocks / 27382 added / 8849 deleted，
 # 较上一段 +0 files / +0 blocks / +3 added / +0 deleted。
-files	476
-blocks	2390
-added	27382
-deleted	8849
+# 2026-12-25 模型广场加价票券开关（console_setting.plaza_hide_markup_badge）：
+# settings 新增 1 个字段，config.go 的 APIDUO:plaza-pricing 块（+1 block / +8 added）；
+# 目录响应字段在 controller/model_catalog.go（自有文件不计）。前端：pricing/types.ts 与
+# use-pricing-data.ts 各 +2，system-settings types +1、site/index +2、section-registry +3；
+# 定价页 index.tsx +6、详情页 model-details.tsx +11（所有返回分支统一过
+# withOfferBadgeDisplay() 包装，保留原缩进且加载/就绪树形一致，不重挂公共布局；
+# 开关 context 与包装函数落在新文件 pricing/components/offer-display.tsx 不计合并面）。
+# 同段并入并行提交 2dbb4f256（StepFun 图标映射）：model-provider.ts 补 APIDUO:vendor-icons 块
+# （+1 block / +3 added / +20 deleted），pricing_default.go 整表包 APIDUO:vendor-icons 块
+# （+1 block / +4 added）—— 该提交原未打标记。
+# markercheck -cost 实测 478 files / 2393 blocks / 27424 added / 8874 deleted，
+# 较上一段 +2 files / +3 blocks / +42 added / +25 deleted。
+files	478
+blocks	2393
+added	27424
+deleted	8874

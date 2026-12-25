@@ -28,6 +28,8 @@ const defaultSiteSettings: SiteSettings = {
   'console_setting.plaza_scenes': '[]',
   'console_setting.plaza_banner_light': '',
   'console_setting.plaza_banner_dark': '',
+  // 加价票券（+N% | N×）默认显示：加价是相对标准价的风险提示。
+  'console_setting.plaza_hide_markup_badge': false,
   // APIDUO:plaza-settings:END
   // APIDUO:artifact-storage:BEGIN
   // Off by default: an unconfigured gateway keeps proxying upstream artifacts.

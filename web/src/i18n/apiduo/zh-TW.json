@@ -1762,6 +1762,9 @@
     "Not available in this group": "該分組不可用",
     "Group {{ratio}}": "分組 {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "折扣基準 · 不含分組倍率、活動與個人折扣",
-    "Your discount": "個人折扣"
+    "Your discount": "個人折扣",
+    "Markup badges": "加價徽標",
+    "Hide markup badges": "隱藏加價徽標",
+    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "當分組價格高於基準價時，隱藏模型卡片、表格與詳情頁上的加價徽標（如 +60% | 1.6×）。"
   }
 }

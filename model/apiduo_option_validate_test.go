@@ -26,6 +26,7 @@ func TestOptionKeyWritableRejectsUnknown(t *testing.T) {
 		"console_setting.plaza_banner_light",
 		"console_setting.plaza_banner_dark",
 		"console_setting.plaza_scenes",
+		"console_setting.plaza_hide_markup_badge",
 	} {
 		if !OptionKeyWritable(key) {
 			t.Errorf("模型广场横幅背景图键 %q 应当可写", key)
@@ -108,6 +109,8 @@ func TestValidateApiduoOptionValue(t *testing.T) {
 		{"console_setting.plaza_scenes", ""},
 		{"console_setting.plaza_scenes", "[]"},
 		{"console_setting.plaza_scenes", `[{"id":"open-weight","label":"Open weights","enabled":true,"conditions":[{"field":"license","op":"eq","value":"open"}]}]`},
+		{"console_setting.plaza_hide_markup_badge", "true"},
+		{"console_setting.plaza_hide_markup_badge", "false"},
 	}
 	for _, c := range ok {
 		if err := ValidateApiduoOptionValue(c.key, c.val); err != nil {
@@ -166,6 +169,7 @@ func TestValidateApiduoOptionValue(t *testing.T) {
 		{"console_setting.plaza_banner_dark", "https://cdn.example.com/" + strings.Repeat("a", 2050), "2048"},
 		{"console_setting.plaza_scenes", "not json", "模型广场场景"},
 		{"console_setting.plaza_scenes", `[{"id":"open-weight","label":"","conditions":[]}]`, "模型广场场景"},
+		{"console_setting.plaza_hide_markup_badge", "yes", "true 或 false"},
 	}
 	for _, c := range bad {
 		err := ValidateApiduoOptionValue(c.key, c.val)

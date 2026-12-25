@@ -115,6 +115,7 @@ import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelOfferBadge } from './model-offer-badge'
 // APIDUO:plaza:END
 // APIDUO:plaza:BEGIN
+import { withOfferBadgeDisplay } from './offer-display'
 import { PricingError } from './pricing-error'
 // APIDUO:plaza:END
 import { SimilarModelsSection } from './similar-models'
@@ -1913,6 +1914,7 @@ export function ModelDetails() {
     refetch,
     hasPricingData,
     catalogSettled,
+    hideMarkupBadge,
   } = usePricingData(true, { includeUsage: false })
   const pricingError = error && (
     <PricingError cached={hasPricingData} onRetry={refetch} />
@@ -1964,12 +1966,16 @@ export function ModelDetails() {
   }
 
   if (error && !hasPricingData) {
-    return <PublicLayout>{pricingError}</PublicLayout>
+    return withOfferBadgeDisplay(
+      hideMarkupBadge,
+      <PublicLayout>{pricingError}</PublicLayout>
+    )
   }
 
   if (isLoading || !catalogSettled) {
     // APIDUO:plaza:END
-    return (
+    return withOfferBadgeDisplay(
+      hideMarkupBadge,
       <PublicLayout>
         <div className='mx-auto max-w-5xl px-4 sm:px-6'>
           <Skeleton className='mb-4 h-5 w-16' />
@@ -1994,7 +2000,8 @@ export function ModelDetails() {
   }
 
   if (!model) {
-    return (
+    return withOfferBadgeDisplay(
+      hideMarkupBadge,
       <PublicLayout>
         <div className='mx-auto max-w-2xl px-4 sm:px-6'>
           {/* APIDUO:plaza:BEGIN */}
@@ -2048,7 +2055,8 @@ export function ModelDetails() {
     )
   }
 
-  return (
+  return withOfferBadgeDisplay(
+    hideMarkupBadge,
     <PublicLayout>
       <div className='mx-auto max-w-5xl px-4 sm:px-6'>
         <Button

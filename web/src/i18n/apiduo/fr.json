@@ -1704,6 +1704,9 @@
     "Not available in this group": "Indisponible dans ce groupe",
     "Group {{ratio}}": "Groupe {{ratio}}",
     "Discount base · excludes group multipliers, offers and personal discounts": "Base de remise · hors multiplicateurs de groupe, offres et remises personnelles",
-    "Your discount": "Votre remise"
+    "Your discount": "Votre remise",
+    "Markup badges": "Badges de majoration",
+    "Hide markup badges": "Masquer les badges de majoration",
+    "Hide the markup badge shown when a group costs more than the base price, e.g. +60% | 1.6×.": "Masque le badge de majoration affiché lorsqu'un groupe coûte plus cher que le prix de base (par ex. +60 % | 1,6×)."
   }
 }

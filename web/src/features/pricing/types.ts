@@ -273,6 +273,8 @@ export type ModelCatalogResponse = {
     light?: string
     dark?: string
   }
+  /** True hides the raise-price badge (+60% | 1.6×) on cards, rows and details. */
+  plaza_hide_markup_badge?: boolean
 }
 
 export type EndpointMap = Record<string, { path?: string; method?: string }>

@@ -27,6 +27,13 @@ type ConsoleSetting struct {
 	PlazaBannerLight string `json:"plaza_banner_light"`
 	PlazaBannerDark  string `json:"plaza_banner_dark"`
 	/* APIDUO:plaza-banner:END */
+
+	/* APIDUO:plaza-pricing:BEGIN */
+	// PlazaHideMarkupBadge 隐藏模型广场的加价票券（相对标准价的 +N% | N×）。
+	// 默认 false：高于标准价对用户是风险提示（0.0.411 起卡片/表格/详情都显示）。
+	// 以分组价对外报价、不希望展示相对基准价加价幅度的站点可在「模型广场」设置里打开。
+	PlazaHideMarkupBadge bool `json:"plaza_hide_markup_badge"`
+	/* APIDUO:plaza-pricing:END */
 }
 
 // 默认配置
@@ -54,4 +61,5 @@ func init() {
 func GetConsoleSetting() *ConsoleSetting {
 	return &consoleSetting
 }
+
 /* APIDUO:legacy-unmarked:END */
