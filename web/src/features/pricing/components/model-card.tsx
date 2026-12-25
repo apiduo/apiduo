@@ -360,6 +360,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           selectedGroup={props.selectedGroup}
           now={model.serverNow}
           urgent={state === 'urgent'}
+          showRetiring={false}
         />
       </span>
     )

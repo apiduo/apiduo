@@ -1697,11 +1697,13 @@
     "Model name cannot contain \"*\" or spaces": "Le nom du modèle ne peut pas contenir \"*\" ni d'espaces",
     "Model name must be 128 characters or fewer": "Le nom du modèle doit comporter 128 caractères ou moins",
     "{{fold}} fold": "{{fold}} fold",
-    "From {{fold}} fold": "From {{fold}} fold",
     "Save up to {{percent}}%": "Jusqu'à {{percent}}% de réduction",
     "Above group price": "Au-dessus du prix du groupe",
     "Not available in this group": "Indisponible dans ce groupe",
     "Group {{ratio}}": "Groupe {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "Base de remise · hors multiplicateurs de groupe, offres et remises personnelles"
+    "Discount base · excludes group multipliers, offers and personal discounts": "Base de remise · hors multiplicateurs de groupe, offres et remises personnelles",
+    "-{{percent}}%": "-{{percent}}%",
+    "Selected groups only": "Groupes sélectionnés uniquement",
+    "Your discount": "Votre remise"
   }
 }

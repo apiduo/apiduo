@@ -1750,11 +1750,13 @@
     "Model name cannot contain \"*\" or spaces": "模型名不能包含 * 或空格",
     "Model name must be 128 characters or fewer": "模型名不能超过 128 个字符",
     "{{fold}} fold": "{{fold}} 折",
-    "From {{fold}} fold": "低至 {{fold}} 折",
     "Save up to {{percent}}%": "最高可省 {{percent}}%",
     "Above group price": "高于分组价",
     "Not available in this group": "该分组不可用",
     "Group {{ratio}}": "分组 {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "折扣基准 · 不含分组倍率、活动与个人折扣"
+    "Discount base · excludes group multipliers, offers and personal discounts": "折扣基准 · 不含分组倍率、活动与个人折扣",
+    "-{{percent}}%": "-{{percent}}%",
+    "Selected groups only": "限组",
+    "Your discount": "个人折扣"
   }
 }

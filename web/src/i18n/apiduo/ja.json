@@ -1701,11 +1701,13 @@
     "Model name cannot contain \"*\" or spaces": "モデル名に * や空白は使用できません",
     "Model name must be 128 characters or fewer": "モデル名は 128 文字以内にしてください",
     "{{fold}} fold": "{{fold}} fold",
-    "From {{fold}} fold": "From {{fold}} fold",
     "Save up to {{percent}}%": "最大{{percent}}%オフ",
     "Above group price": "グループ価格より高い",
     "Not available in this group": "このグループでは利用できません",
     "Group {{ratio}}": "グループ {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "割引の基準 · グループ倍率・キャンペーン・個人割引は含みません"
+    "Discount base · excludes group multipliers, offers and personal discounts": "割引の基準 · グループ倍率・キャンペーン・個人割引は含みません",
+    "-{{percent}}%": "-{{percent}}%",
+    "Selected groups only": "対象グループ限定",
+    "Your discount": "個人割引"
   }
 }

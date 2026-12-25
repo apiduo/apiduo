@@ -1679,7 +1679,14 @@ deleted	8760
 # 仅 model-price-cell.tsx 净增 3 行（其余改动为等价替换或新文件内部），markercheck -cost
 # 实测 476 files / 2390 blocks / 27382 added / 8849 deleted，
 # 较上一段 +0 files / +0 blocks / +3 added / +0 deleted。
+# 2026-12-25 票券改为一主一辅双胶囊（主胶囊统一 -68%，辅助中性胶囊装组/限组/活动/倒计时）：
+# model-details.tsx 的 offerBreakdown 个人折扣分支补「高于分组价」可见警示、分组卡与静态表的
+# 拆解行在高于组价时染 destructive（+25 行）；model-card.tsx 传 showRetiring={false}（+1）；
+# model-price-cell.tsx 去掉 compact 属性（−1）。其余改动在 apiduo 自有的 model-offer-badge.tsx、
+# plaza-badges.css、7 个语言包与测试，不计合并面。markercheck -cost 实测
+# 476 files / 2390 blocks / 27406 added / 8849 deleted，
+# 较上一段 +0 files / +0 blocks / +24 added / +0 deleted。
 files	476
 blocks	2390
-added	27382
+added	27406
 deleted	8849

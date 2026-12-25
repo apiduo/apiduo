@@ -1699,11 +1699,13 @@
     "Model name cannot contain \"*\" or spaces": "Имя модели не может содержать \"*\" или пробелы",
     "Model name must be 128 characters or fewer": "Имя модели должно содержать не более 128 символов",
     "{{fold}} fold": "{{fold}} fold",
-    "From {{fold}} fold": "From {{fold}} fold",
     "Save up to {{percent}}%": "Экономия до {{percent}}%",
     "Above group price": "Дороже цены группы",
     "Not available in this group": "Недоступно в этой группе",
     "Group {{ratio}}": "Группа {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "База скидки · без множителей групп, акций и личных скидок"
+    "Discount base · excludes group multipliers, offers and personal discounts": "База скидки · без множителей групп, акций и личных скидок",
+    "-{{percent}}%": "-{{percent}}%",
+    "Selected groups only": "Только выбранные группы",
+    "Your discount": "Ваша скидка"
   }
 }

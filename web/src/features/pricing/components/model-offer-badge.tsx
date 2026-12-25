@@ -41,30 +41,32 @@ import './plaza-badges.css'
 
 export type ModelOfferBadgeProps = {
   model: PricingModel
-  /** 当前视图分组；缺省或 all 表示「全部」，折扣取最低价组并带「低至」 */
+  /** 当前视图分组；缺省或 all 表示「全部」，折扣取最低价组，归属组写进辅助胶囊 */
   selectedGroup?: string
   /** 当前时刻（unix 秒）；缺省取 model.serverNow，再退回本机时钟 */
   now?: number
-  /** 下架中：票券去饱和，并在说明里带出 Retiring */
+  /** 下架中：主胶囊去饱和 */
   urgent?: boolean
-  /** 是否渲染票券后的说明行（分组 · 活动 · 倒计时）；详情页分组卡自己给拆解时关闭 */
+  /** 是否渲染辅助胶囊与风险提示；详情页分组卡自己给拆解时关闭 */
   showMeta?: boolean
-  /** 紧凑版：不写「低至」（表格价格列等窄容器用，最低价分组由说明行给出） */
-  compact?: boolean
+  /** 卡片头部已有下架徽标时，辅助胶囊不再重复 Retiring */
+  showRetiring?: boolean
 }
 
 /**
  * 综合折扣票券：一律以标准价（倍率 1，不含分组、活动、个人折扣）为基准。
  *
- * - 折扣：全部视图 `低至 3.2 折 · -68%`，选中分组 `4 折 · -60%`；
- *   非中文只显示百分比（`Save up to 68%` / `60% off` 由语言包决定）。
- * - 限免：FREE + 限时免费。
- * - 加价（r > 1）：`3×` + `+200%`，不写「30 折」。
- * - 无优惠：只有未到期的 0 折扣活动（factor = 1）时显示活动名。
- * - 静态 0 价且无活动：只渲染 FREE 贴纸，不编造折扣。
+ * 视觉上最多两枚胶囊，没有散装灰字：
+ * - 主胶囊（.plaza-promo）：`-68%`，所有语言统一用百分比，与划线标准价直接
+ *   对得上；极小/极大优惠（<0.1% / >99.9%）改说 `{{percent}}% off`，不拼成
+ *   `-<0.1%`。限免为「限时免费」，零倍率分组为「免费」，加价为 `+200%` + `3×`，
+ *   0 折扣活动只报活动名。
+ * - 辅助胶囊（.plaza-offer__meta）：中性底色，不跟活动变色。依次为报价归属组
+ *   （仅「全部」视图）· 限组摘要 · 活动名（仅 campaign 活动；上新特惠与卡片红
+ *   「上新」重复，只进 title）· 个人折扣 · 倒计时（容器窄于 220px 用短形式）。
+ * - 高于分组价的风险提示不进胶囊，单独一行始终可见。
  *
- * 票券后的说明行依次给出：报价所属分组 · 活动名 / 个人折扣 · 剩余时间 ·
- * 限组 · 下架 · 高于分组价。
+ * 中文折数、完整活动名、限组名单与下架都保留在 title 的完整说明里。
  */
 export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   const { t, i18n } = useTranslation()
@@ -84,57 +86,95 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   const language = i18n.resolvedLanguage || i18n.language
   const showFold = usesFoldNotation(language)
   const locale = toIntlLocale(language)
-  const leading =
-    !props.compact &&
-    !isSpecificGroup(props.selectedGroup) &&
-    (model.enable_groups?.length ?? 0) > 1
+  const inAllGroups = !isSpecificGroup(props.selectedGroup)
+  const leading = inAllGroups && (model.enable_groups?.length ?? 0) > 1
+
+  // 0 价模型只认活动带来的优惠；分组倍率 / 个人折扣在 0 标准价上没有意义。
+  const zeroBase = offer.isFree && (quotable || isDynamic)
+  const freeOffer =
+    zeroBase && promo != null && (promo.kind === 'free' || promo.factor === 0)
+  const groupFree = zeroBase && !freeOffer
+  const discountApplies =
+    !zeroBase &&
+    offer.hasDiscount &&
+    (quotable || isDynamic || offer.source === 'promo')
 
   let main = ''
+  let titleLead = ''
   let stub = ''
   let kind: 'discount' | 'increase' | 'free' | 'promo' = 'promo'
-  // 0 价模型只认活动带来的优惠；分组倍率 / 个人折扣在 0 标准价上没有意义。
-  const discountApplies =
-    offer.hasDiscount && (quotable || isDynamic || offer.source === 'promo')
-  if (offer.isFree) {
+  let foldText = ''
+  if (freeOffer) {
     kind = 'free'
     main = t('Free for a limited time')
-    stub = t('FREE')
+    titleLead = main
+  } else if (groupFree) {
+    kind = 'free'
+    main = t('FREE')
+    titleLead = main
   } else if (discountApplies) {
     kind = 'discount'
-    // 一种语言只说一种折扣：中文说「3.2 折」就不再并列「-68%」，
-    // 其他语言只说百分比。两个数字是同一件事，挤在 22px 票券里反而让
-    // 读者停下来换算。
-    if (showFold) {
-      const fold = formatFold(offer.ratio)
-      main = leading
-        ? t('From {{fold}} fold', { fold })
-        : t('{{fold}} fold', { fold })
+    const percent = formatPercentMagnitude(
+      offer.offPercent * 100,
+      false,
+      locale
+    )
+    const safe = { percent, interpolation: { escapeValue: false } }
+    // 比较符不是数字，不能拼在减号后面（`-<0.1%` 读不通）。
+    const bounded = percent.startsWith('<') || percent.startsWith('>')
+    if (bounded) {
+      main = t('{{percent}}% off', safe)
+      titleLead = main
     } else {
-      const percent = formatPercentMagnitude(
-        offer.offPercent * 100,
-        false,
-        locale
-      )
-      const safe = { percent, interpolation: { escapeValue: false } }
-      main = leading
+      main = t('-{{percent}}%', safe)
+      titleLead = leading
         ? t('Save up to {{percent}}%', safe)
         : t('{{percent}}% off', safe)
+    }
+    if (showFold) {
+      foldText = t('{{fold}} fold', { fold: formatFold(offer.ratio) })
     }
   } else if (offer.isIncrease && quotable) {
     kind = 'increase'
     main = `${Number(offer.ratio.toFixed(2))}×`
     stub = `+${formatPercentMagnitude((offer.ratio - 1) * 100, true, locale)}%`
+    titleLead = main
   } else if (promo && left) {
     // factor = 1 的活动：不产生折扣，只报活动名与倒计时。
     main = promoLabel(promo, t)
+    titleLead = main
   }
   if (!main) {
     return staticFree ? <ModelFreeBadge /> : null
   }
 
-  let promoName = ''
-  if (kind !== 'promo' && promo) promoName = promoLabel(promo, t)
-  const personal = offer.source === 'personal' ? t('Personal discount') : ''
+  // 零倍率分组旁边挂着的无关活动不参与说明，避免「免费 · 剩 4 天」误导。
+  const activePromo = groupFree ? undefined : promo
+  const promoGroups =
+    activePromo?.groups?.length && activePromo.groups.length > 0
+      ? activePromo.groups
+      : null
+  const groupShown = Boolean(offer.group) && inAllGroups
+  let groupText = ''
+  if (groupShown) {
+    // 活动只对这一个组生效时直接写「仅 vip」，不再重复组名与限定。
+    groupText =
+      promoGroups?.length === 1
+        ? t('Only {{groups}}', { groups: promoGroups[0] })
+        : (offer.group as string)
+  }
+  let limitText = ''
+  if (promoGroups && (groupShown ? promoGroups.length > 1 : true)) {
+    limitText = t('Selected groups only')
+  }
+  // 上新特惠与卡片标题的红色「上新」徽标重复；运营配置的 campaign 活动名保留。
+  const promoName =
+    activePromo && kind !== 'promo' && activePromo.source !== 'new_model'
+      ? promoLabel(activePromo, t)
+      : ''
+  const fullPromoName =
+    activePromo && kind !== 'promo' ? promoLabel(activePromo, t) : ''
+  const personal = offer.source === 'personal' ? t('Your discount') : ''
   let aboveGroup = ''
   if (offer.aboveGroupPrice) {
     aboveGroup = showFold
@@ -143,7 +183,7 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   }
   let remaining = ''
   let shortRemaining = ''
-  if (promo && left) {
+  if (activePromo && left) {
     if (left.unit === 'hours') {
       remaining =
         left.count === 1
@@ -155,17 +195,25 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
       shortRemaining = t('{{days}}d', { days: left.count })
     }
   }
-  const groups = promo?.groups?.length
-    ? t('Only {{groups}}', { groups: promo.groups.join(', ') })
-    : ''
   const retiring = props.urgent ? t('Retiring') : ''
-
-  const meta: { key: string; text: string; className?: string }[] = []
-  // 选中具体分组时，分组已在筛选栏里，说明行不必再重复归属；
-  // 「全部」视图才需要说明这个最低价来自哪个分组。
-  if (offer.group && !isSpecificGroup(props.selectedGroup)) {
-    meta.push({ key: 'group', text: offer.group, className: 'font-mono' })
+  let fullLimit = ''
+  if (promoGroups && !(promoGroups.length === 1 && groupShown)) {
+    fullLimit = t('Only {{groups}}', { groups: promoGroups.join(', ') })
   }
+
+  type MetaPart = { key: string; text: string; className?: string }
+  const meta: MetaPart[] = []
+  if (groupText) {
+    meta.push({
+      key: 'group',
+      text: groupText,
+      className:
+        groupText === offer.group
+          ? 'plaza-offer__group font-mono'
+          : 'plaza-offer__group',
+    })
+  }
+  if (limitText) meta.push({ key: 'limit', text: limitText })
   if (promoName) {
     meta.push({
       key: 'promo',
@@ -174,67 +222,62 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
     })
   }
   if (personal) meta.push({ key: 'personal', text: personal })
-  if (aboveGroup) {
-    meta.push({ key: 'above', text: aboveGroup, className: 'text-destructive' })
-  }
   if (remaining) meta.push({ key: 'remaining', text: remaining })
-  if (groups) meta.push({ key: 'groups', text: groups })
-  if (retiring) meta.push({ key: 'retiring', text: retiring })
+  if (retiring && props.showRetiring !== false) {
+    meta.push({ key: 'retiring', text: retiring })
+  }
 
-  const title = [stub, main, ...meta.map((part) => part.text)]
+  const title = [
+    stub,
+    titleLead,
+    foldText,
+    groupText,
+    fullLimit || limitText,
+    fullPromoName,
+    personal,
+    aboveGroup,
+    remaining,
+    retiring,
+  ]
     .filter(Boolean)
     .join(' · ')
 
+  const warning =
+    props.showMeta !== false && offer.aboveGroupPrice ? aboveGroup : ''
+
   return (
-    <span className='plaza-offer flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+    <span className='plaza-offer flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1'>
       <Badge
         variant='outline'
-        data-promo-theme={promo ? promoTheme(promo) : 'default'}
+        data-promo-theme={activePromo ? promoTheme(activePromo) : 'default'}
         data-offer={kind}
         data-urgent={props.urgent}
         title={title}
-        className='plaza-promo h-[22px] max-w-full min-w-0 justify-start gap-1 rounded-md px-1.5 py-0 leading-none'
+        className='plaza-promo h-[22px] max-w-full min-w-0 flex-none justify-start gap-0 px-2 py-0 leading-none'
       >
         {stub && <span className='plaza-promo__stub'>{stub}</span>}
-        <strong className='min-w-4 truncate'>
-          {promo && (
-            <svg
-              data-icon='inline-start'
-              className='mr-0.5 inline-block size-3.5 align-[-0.2em]'
-              viewBox='0 0 16 16'
-              fill='currentColor'
-              stroke='currentColor'
-              strokeWidth='1.4'
-              strokeLinejoin='round'
-              aria-hidden='true'
-              focusable='false'
-            >
-              <path d='M1.5 2h6L14.5 9 9 14.5 1.5 7Z' fillOpacity='0.12' />
-              <circle cx='5' cy='5.5' r='1.15' stroke='none' />
-            </svg>
-          )}
-          {main}
-        </strong>
+        <strong className='min-w-4 truncate'>{main}</strong>
       </Badge>
       {props.showMeta !== false && meta.length > 0 && (
-        <span
-          className='text-muted-foreground block min-w-0 truncate text-xs'
-          title={title}
-        >
+        <span className='plaza-offer__meta' title={title}>
           {meta.map((part, index) => (
             <Fragment key={part.key}>
               {/* 分隔符跟在前一项自身的包裹元素里，CSS 隐藏整项时不留孤立的「·」 */}
               <span className={part.className}>
-                {index > 0 && <span aria-hidden='true'> · </span>}
+                {index > 0 && (
+                  <span aria-hidden='true' className='plaza-offer__sep'>
+                    ·
+                  </span>
+                )}
                 {part.key === 'remaining' ? (
                   <>
-                    {/* 4 列卡的票券行约 300px 宽：低于 320px 改用短倒计时，
-                        否则「剩余 4 天」会被截成「剩余 4 …」，丢了紧迫感。 */}
-                    <span className='@max-[320px]/offer:sr-only'>
+                    {/* 容器窄于 220px（表格价格列）改用短倒计时，避免截成
+                        「剩余 4 …」；常规卡片容器 ≥266px，始终给完整形式。 */}
+                    <span className='@max-[220px]/offer:sr-only'>
                       {part.text}
                     </span>
                     <span
-                      className='hidden @max-[320px]/offer:inline'
+                      className='hidden @max-[220px]/offer:inline'
                       aria-hidden='true'
                     >
                       {shortRemaining}
@@ -246,6 +289,11 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
               </span>
             </Fragment>
           ))}
+        </span>
+      )}
+      {warning && (
+        <span className='plaza-offer__warning text-destructive basis-full text-xs leading-tight'>
+          {warning}
         </span>
       )}
     </span>
