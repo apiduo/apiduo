@@ -99,6 +99,9 @@
   "src/assets/logo.tsx": {
     "typescript(no-import-type-side-effects)": 1
   },
+  "src/components/activity-time-cell.tsx": {
+    "react(purity)": 1
+  },
   "src/components/ai-elements/actions.tsx": {
     "react(self-closing-comp)": 1
   },
@@ -107,6 +110,9 @@
   },
   "src/components/ai-elements/canvas.tsx": {
     "react(jsx-boolean-value)": 1
+  },
+  "src/components/ai-elements/code-block.tsx": {
+    "react(refs)": 1
   },
   "src/components/ai-elements/plan.tsx": {
     "react(self-closing-comp)": 1
@@ -120,23 +126,43 @@
   },
   "src/components/ai-elements/web-preview.tsx": {
     "react(iframe-missing-sandbox)": 1,
-    "react(no-array-index-key)": 1
+    "react(no-array-index-key)": 1,
+    "react(set-state-in-effect)": 1
+  },
+  "src/components/data-table/core/__tests__/pagination.test.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/components/data-table/core/column-header.tsx": {
     "eslint(no-nested-ternary)": 1,
     "typescript(no-import-type-side-effects)": 1
   },
-  "src/components/data-table/toolbar/faceted-filter.tsx": {
-    "eslint(no-nested-ternary)": 2,
-    "typescript(no-import-type-side-effects)": 1,
-    "unicorn(prefer-spread)": 1
+  "src/components/data-table/hooks/use-data-table.ts": {
+    "react(incompatible-library)": 1
+  },
+  "src/components/data-table/hooks/use-debounced-column-filter.ts": {
+    "react(refs)": 1
+  },
+  "src/components/data-table/toolbar/__tests__/mobile-filter.test.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/components/data-table/toolbar/view-options.tsx": {
     "typescript(no-import-type-side-effects)": 1
   },
+  "src/components/datetime-picker.tsx": {
+    "react(purity)": 1,
+    "react(set-state-in-effect)": 1
+  },
+  "src/components/floating-window.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/components/json-code-editor.tsx": {
+    "react(refs)": 3
+  },
+  "src/components/layout/components/__tests__/footer-html.test.tsx": {
+    "unicorn(prefer-query-selector)": 1
+  },
   "src/components/layout/components/footer.tsx": {
-    "react(no-array-index-key)": 2,
-    "react(no-danger)": 1
+    "react(purity)": 1
   },
   "src/components/layout/components/nav-link-item.tsx": {
     "react(no-array-index-key)": 1
@@ -163,22 +189,52 @@
   "src/components/page-transition.tsx": {
     "react(jsx-no-useless-fragment)": 1
   },
+  "src/components/password-strength.tsx": {
+    "react(set-state-in-effect)": 1
+  },
   "src/components/skip-to-main.tsx": {
     "react(jsx-curly-brace-presence)": 1
   },
   "src/components/tag-input.tsx": {
     "unicorn(prefer-at)": 1
   },
-  "src/components/turnstile.tsx": {
-    "unicorn(prefer-add-event-listener)": 1,
-    "unicorn(prefer-query-selector)": 1
+  "src/features/about/index.tsx": {
+    "react(purity)": 1
+  },
+  "src/features/auth/hooks/use-oauth-login.ts": {
+    "react(set-state-in-effect)": 1
   },
   "src/features/auth/lib/validation.ts": {
     "eslint(prefer-template)": 1,
     "unicorn(prefer-string-replace-all)": 2
   },
+  "src/features/auth/otp/components/otp-form.tsx": {
+    "react(refs)": 3
+  },
+  "src/features/auth/passkey/hooks/use-passkey-management.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/auth/sign-in/components/user-auth-form.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/auth/sign-up/components/sign-up-form.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/channels/components/__tests__/channel-plugin-config-fields.test.tsx": {
+    "react(globals)": 1
+  },
+  "src/features/channels/components/__tests__/channels-columns-status-tooltip-content.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/channels/components/__tests__/plugin-channel-routes.test.tsx": {
+    "react(globals)": 1
+  },
   "src/features/channels/components/channels-columns.tsx": {
     "eslint(no-nested-ternary)": 2
+  },
+  "src/features/channels/components/channels-table.tsx": {
+    "react(refs)": 1,
+    "react(set-state-in-effect)": 1
   },
   "src/features/channels/components/data-table-bulk-actions.tsx": {
     "typescript(no-import-type-side-effects)": 1
@@ -186,8 +242,42 @@
   "src/features/channels/components/dialogs/advanced-custom-editor-dialog.tsx": {
     "react-hooks(exhaustive-deps)": 1
   },
+  "src/features/channels/components/dialogs/edit-tag-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
   "src/features/channels/components/dialogs/multi-key-manage-dialog.tsx": {
     "eslint(no-nested-ternary)": 1
+  },
+  "src/features/channels/components/dialogs/param-override-editor-dialog.tsx": {
+    "react(set-state-in-effect)": 2
+  },
+  "src/features/channels/components/drawers/channel-configuration.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/channels/components/drawers/channel-provider-picker.tsx": {
+    "react(preserve-manual-memoization)": 1
+  },
+  "src/features/channels/components/model-mapping-editor.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/channels/hooks/use-channel-key-disclosure.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/channels/hooks/use-channel-model-discovery.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/channels/hooks/use-channel-priority-drag.ts": {
+    "react(immutability)": 2,
+    "react(refs)": 1
+  },
+  "src/features/channels/hooks/use-channel-priority-order.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/channels/hooks/use-plugin-login.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/channels/hooks/use-redirect-panel-placement.ts": {
+    "react(set-state-in-effect)": 1
   },
   "src/features/channels/lib/model-mapping-validation.ts": {
     "unicorn(prefer-spread)": 5
@@ -197,6 +287,15 @@
   },
   "src/features/chat/lib/send-to-fluent.ts": {
     "unicorn(prefer-query-selector)": 1
+  },
+  "src/features/dashboard/components/flow/flow-charts.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/dashboard/components/models/consumption-distribution-chart.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/dashboard/components/models/model-charts.tsx": {
+    "react(set-state-in-effect)": 1
   },
   "src/features/dashboard/components/models/models-chart-preferences.tsx": {
     "unicorn(no-useless-spread)": 4
@@ -238,14 +337,50 @@
   "src/features/home/constants.ts": {
     "typescript(no-import-type-side-effects)": 1
   },
+  "src/features/keys/components/__tests__/api-key-listing.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/keys/components/api-keys-mutate-drawer.tsx": {
+    "react(incompatible-library)": 1
+  },
   "src/features/keys/components/data-table-bulk-actions.tsx": {
     "typescript(no-import-type-side-effects)": 2
   },
   "src/features/keys/constants.ts": {
     "typescript(no-import-type-side-effects)": 1
   },
+  "src/features/model-pricing/model-pricing-panel.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/model-pricing/pricing-amount-input.tsx": {
+    "react(immutability)": 1
+  },
+  "src/features/models/__tests__/model-listing.test.tsx": {
+    "react(incompatible-library)": 1
+  },
   "src/features/models/components/deployment-access-guard.tsx": {
     "react(jsx-no-useless-fragment)": 1
+  },
+  "src/features/models/components/dialogs/create-deployment-drawer.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/models/components/dialogs/extend-deployment-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/models/components/dialogs/prefill-group-management-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/models/components/dialogs/rename-deployment-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/models/components/dialogs/vendors-management-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/models/components/drawers/model-mutate-drawer.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/models/components/drawers/prefill-group-form-drawer.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/features/models/components/prefill-group-shared.ts": {
     "eslint(no-nested-ternary)": 1,
@@ -255,8 +390,24 @@
     "eslint(no-nested-ternary)": 1,
     "unicorn(prefer-number-properties)": 1
   },
+  "src/features/playground/hooks/use-stream-request.ts": {
+    "react(refs)": 1
+  },
   "src/features/profile/__tests__/settings.test.tsx": {
     "unicorn(prefer-structured-clone)": 1
+  },
+  "src/features/profile/components/checkin-calendar-card.tsx": {
+    "react(purity)": 1,
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/profile/components/language-preferences-card.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/profile/components/tabs/notification-tab.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/profile/hooks/use-profile.ts": {
+    "react(set-state-in-effect)": 1
   },
   "src/features/rankings/index.tsx": {
     "eslint(no-nested-ternary)": 1,
@@ -268,8 +419,58 @@
   "src/features/redemption-codes/components/redemptions-columns.tsx": {
     "react(self-closing-comp)": 1
   },
+  "src/features/redemption-codes/components/redemptions-mutate-drawer.tsx": {
+    "react(set-state-in-effect)": 1
+  },
   "src/features/redemption-codes/components/redemptions-provider.tsx": {
     "typescript(no-import-type-side-effects)": 1
+  },
+  "src/features/security/components/access-tokens-card.tsx": {
+    "react(purity)": 1
+  },
+  "src/features/security/components/account-bindings.tsx": {
+    "react(set-state-in-effect)": 2
+  },
+  "src/features/security/components/dialogs/access-token-create-dialog.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/security/components/dialogs/delete-account-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/security/components/dialogs/email-bind-dialog.tsx": {
+    "react(purity)": 1,
+    "react(set-state-in-effect)": 2
+  },
+  "src/features/security/components/dialogs/telegram-bind-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/security/components/dialogs/two-fa-backup-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/security/components/dialogs/two-fa-disable-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/security/components/passkey-card.tsx": {
+    "react(preserve-manual-memoization)": 1
+  },
+  "src/features/security/components/privacy-card.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/security/hooks/use-two-fa.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/subscriptions/components/dialogs/reset-subscriptions-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/subscriptions/components/dialogs/subscription-purchase-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/subscriptions/components/dialogs/user-subscriptions-dialog.tsx": {
+    "react(preserve-manual-memoization)": 1,
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/subscriptions/components/subscriptions-mutate-drawer.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/features/subscriptions/components/subscriptions-provider.tsx": {
     "typescript(no-import-type-side-effects)": 1
@@ -277,16 +478,47 @@
   "src/features/subscriptions/constants.ts": {
     "typescript(no-import-type-side-effects)": 1
   },
+  "src/features/system-settings/auth/oauth-section.tsx": {
+    "react(refs)": 2
+  },
+  "src/features/system-settings/auth/passkey-section.tsx": {
+    "react(refs)": 2
+  },
+  "src/features/system-settings/components/settings-page-context.tsx": {
+    "react(refs)": 1
+  },
+  "src/features/system-settings/content/announcements-section.tsx": {
+    "react(immutability)": 3,
+    "react(purity)": 2,
+    "react(set-state-in-effect)": 2
+  },
+  "src/features/system-settings/content/chat-settings-section.tsx": {
+    "react(refs)": 1
+  },
   "src/features/system-settings/content/dashboard-section.tsx": {
+    "react(incompatible-library)": 1,
     "unicorn(no-useless-spread)": 1
+  },
+  "src/features/system-settings/content/faq-section.tsx": {
+    "react(set-state-in-effect)": 2
+  },
+  "src/features/system-settings/content/json-toggle-section.tsx": {
+    "react(refs)": 1
+  },
+  "src/features/system-settings/content/uptime-kuma-section.tsx": {
+    "react(set-state-in-effect)": 2
   },
   "src/features/system-settings/general/channel-affinity/constants.ts": {
     "unicorn(prefer-structured-clone)": 1
+  },
+  "src/features/system-settings/general/checkin-settings-section.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/features/system-settings/general/pricing-section.tsx": {
     "eslint(no-nested-ternary)": 1
   },
   "src/features/system-settings/integrations/amount-discount-dialog.tsx": {
+    "react(incompatible-library)": 1,
     "unicorn(prefer-number-properties)": 2
   },
   "src/features/system-settings/integrations/amount-discount-visual-editor.tsx": {
@@ -295,15 +527,78 @@
   "src/features/system-settings/integrations/amount-options-visual-editor.tsx": {
     "unicorn(prefer-number-properties)": 4
   },
+  "src/features/system-settings/integrations/ionet-deployment-settings-section.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/integrations/monitoring-settings-section.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/integrations/payment-method-dialog.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/integrations/payment-settings-section.tsx": {
+    "react(incompatible-library)": 1
+  },
   "src/features/system-settings/integrations/utils.ts": {
     "unicorn(prefer-at)": 1,
     "unicorn(prefer-number-properties)": 3,
     "unicorn(prefer-string-slice)": 1
   },
+  "src/features/system-settings/maintenance/header-navigation-section.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/maintenance/performance-section.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/maintenance/server-log-files.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/system-settings/maintenance/sidebar-modules-section.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/models/channel-selector-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/system-settings/models/claude-settings-card.tsx": {
+    "react(refs)": 1
+  },
+  "src/features/system-settings/models/draft-number-input.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/system-settings/models/gemini-settings-card.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/models/global-settings-card.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/models/grok-settings-card.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/models/group-ratio-visual-editor.tsx": {
+    "react(set-state-in-effect)": 2
+  },
+  "src/features/system-settings/models/ratio-settings-card.tsx": {
+    "react(preserve-manual-memoization)": 1,
+    "react(refs)": 1,
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/system-settings/models/request-simulation.tsx": {
+    "react(preserve-manual-memoization)": 1,
+    "react(purity)": 1
+  },
+  "src/features/system-settings/models/tier-price-fields.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/system-settings/models/upstream-ratio-sync.tsx": {
+    "react(set-state-in-effect)": 1
+  },
   "src/features/system-settings/models/utils.ts": {
     "unicorn(prefer-at)": 1,
     "unicorn(prefer-number-properties)": 3,
     "unicorn(prefer-string-slice)": 1
+  },
+  "src/features/system-settings/models/visual-billing-document-editor.tsx": {
+    "react(set-state-in-effect)": 1
   },
   "src/features/system-settings/request-limits/rate-limit-dialog.tsx": {
     "unicorn(prefer-number-properties)": 2
@@ -311,23 +606,84 @@
   "src/features/system-settings/request-limits/rate-limit-section.tsx": {
     "unicorn(prefer-number-properties)": 3
   },
+  "src/features/system-settings/request-limits/ssrf-section.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/system-settings/request-policies/channel-health-section.tsx": {
+    "react(incompatible-library)": 1
+  },
   "src/features/system-settings/utils/json-parser.ts": {
     "unicorn(prefer-at)": 1,
     "unicorn(prefer-number-properties)": 3,
     "unicorn(prefer-string-slice)": 1
   },
+  "src/features/system-update/use-system-update.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/task-plugins/__tests__/plugin-card.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/task-plugins/components/marketplace-sources-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/task-plugins/components/plugin-icon.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/task-plugins/components/request-plugin-try-panel.tsx": {
+    "react(use-memo)": 1
+  },
+  "src/features/usage-logs/components/__tests__/detail-preview.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/usage-logs/components/__tests__/group-filter.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/usage-logs/components/__tests__/log-type-filter.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/usage-logs/components/__tests__/mobile-card.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/usage-logs/components/__tests__/mobile-filter.test.tsx": {
+    "react(incompatible-library)": 3
+  },
+  "src/features/usage-logs/components/__tests__/quota-adjustment.test.tsx": {
+    "react(incompatible-library)": 1
+  },
+  "src/features/usage-logs/components/__tests__/request-plugin-record.test.tsx": {
+    "react(incompatible-library)": 1
+  },
   "src/features/usage-logs/components/columns/column-helpers.tsx": {
     "react(self-closing-comp)": 1
   },
+  "src/features/usage-logs/components/common-logs-filter-bar.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/usage-logs/components/dialogs/export-logs-dialog.tsx": {
+    "react(purity)": 1
+  },
+  "src/features/usage-logs/components/dialogs/user-info-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
   "src/features/usage-logs/components/task-logs-filter-bar.tsx": {
-    "react(jsx-no-useless-fragment)": 1
+    "react(jsx-no-useless-fragment)": 1,
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/users/components/__tests__/quota-display.test.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/features/users/components/data-table-bulk-actions.tsx": {
     "react(jsx-no-useless-fragment)": 1,
     "typescript(no-import-type-side-effects)": 2
   },
+  "src/features/users/components/dialogs/user-binding-dialog.tsx": {
+    "react(set-state-in-effect)": 1
+  },
   "src/features/users/components/users-columns.tsx": {
     "eslint(no-nested-ternary)": 2
+  },
+  "src/features/users/components/users-mutate-drawer.tsx": {
+    "react(incompatible-library)": 1
   },
   "src/features/users/lib/user-actions.ts": {
     "typescript(no-import-type-side-effects)": 1
@@ -337,6 +693,30 @@
   },
   "src/features/wallet/components/creem-products-section.tsx": {
     "react(no-array-index-key)": 1
+  },
+  "src/features/wallet/components/recharge-form-card.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/wallet/components/subscription-plans-card.tsx": {
+    "react(purity)": 2
+  },
+  "src/features/wallet/hooks/use-affiliate.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/wallet/hooks/use-billing-history.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/features/wallet/index.tsx": {
+    "react(set-state-in-effect)": 2
+  },
+  "src/hooks/use-minimum-loading-time.ts": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/hooks/use-mobile.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "src/hooks/use-mobile.ts": {
+    "react(set-state-in-effect)": 1
   },
   "src/hooks/use-sidebar-view.ts": {
     "eslint(curly)": 1
@@ -351,6 +731,9 @@
   "src/lib/http-status-code-rules.ts": {
     "unicorn(prefer-at)": 1,
     "unicorn(prefer-string-replace-all)": 2
+  },
+  "src/lib/theme-radius.ts": {
+    "react(set-state-in-effect)": 1
   },
   "src/lib/utils.ts": {
     "eslint(prefer-template)": 1,
