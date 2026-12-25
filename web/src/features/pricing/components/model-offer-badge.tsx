@@ -101,22 +101,24 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
     stub = t('FREE')
   } else if (discountApplies) {
     kind = 'discount'
-    const percent = formatPercentMagnitude(
-      offer.offPercent * 100,
-      false,
-      locale
-    )
-    const safe = { percent, interpolation: { escapeValue: false } }
+    // 一种语言只说一种折扣：中文说「3.2 折」就不再并列「-68%」，
+    // 其他语言只说百分比。两个数字是同一件事，挤在 22px 票券里反而让
+    // 读者停下来换算。
     if (showFold) {
       const fold = formatFold(offer.ratio)
       main = leading
         ? t('From {{fold}} fold', { fold })
         : t('{{fold}} fold', { fold })
-      stub = t('-{{percent}}%', safe)
-    } else if (leading) {
-      main = t('Save up to {{percent}}%', safe)
     } else {
-      main = t('{{percent}}% off', safe)
+      const percent = formatPercentMagnitude(
+        offer.offPercent * 100,
+        false,
+        locale
+      )
+      const safe = { percent, interpolation: { escapeValue: false } }
+      main = leading
+        ? t('Save up to {{percent}}%', safe)
+        : t('{{percent}}% off', safe)
     }
   } else if (offer.isIncrease && quotable) {
     kind = 'increase'
@@ -159,7 +161,9 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   const retiring = props.urgent ? t('Retiring') : ''
 
   const meta: { key: string; text: string; className?: string }[] = []
-  if (offer.group) {
+  // 选中具体分组时，分组已在筛选栏里，说明行不必再重复归属；
+  // 「全部」视图才需要说明这个最低价来自哪个分组。
+  if (offer.group && !isSpecificGroup(props.selectedGroup)) {
     meta.push({ key: 'group', text: offer.group, className: 'font-mono' })
   }
   if (promoName) {

@@ -104,6 +104,11 @@ describe('campaign prices', () => {
     )
     expect(screen.getByText('Holiday deal')).toBeVisible()
     expect(screen.getByText('55% off')).toBeVisible()
+    // 选中具体分组时，说明行不再重复归属分组（分组已在筛选栏里）。
+    expect(container.querySelector('.plaza-promo')).toHaveAttribute(
+      'title',
+      '55% off · Holiday deal · 2 hours left · Only vip · Retiring'
+    )
     expect(
       [...container.querySelectorAll('s')].map((el) => el.textContent)
     ).toEqual(['10', '40'])
@@ -383,9 +388,10 @@ describe('campaign prices', () => {
         await act(() => i18next.changeLanguage(language))
         expect(screen.getByText(expected)).toBeVisible()
       }
-      // 中文语境附带百分比存根；测试环境无翻译资源，键按原文插值。
+      // 中文只说「折」，不再并列百分比存根；测试环境无翻译资源，键按原文插值。
       await act(() => i18next.changeLanguage('zhCN'))
-      expect(screen.getByText('-0.5%')).toBeVisible()
+      expect(screen.getByText('9.95 fold')).toBeVisible()
+      expect(screen.queryByText('-0.5%')).toBeNull()
     } finally {
       await act(() => i18next.changeLanguage(previous))
     }
