@@ -1618,3 +1618,13 @@ files	473
 blocks	2368
 added	27018
 deleted	8722
+# 2026-12-25 产物存储前缀改为空后 API 热更新不生效的修复：config.updateConfigFromMap
+# 的 Slice/Struct 分支原先把新 JSON 直接解到既有字段上，json.Unmarshal 会复用切片元素
+# 且不清零，省略的字段（artifact_storage_setting.targets[0].prefix）保留旧值直到进程
+# 重启。共享反射助手只有这一处，上游文件 setting/config/config.go 里不可替代，改动包在
+# APIDUO:config-slice-fresh 块内；回归测试放新文件 slice_replacement_test.go（不进合并面）。
+# 按 -cost 实测较上一段 +1 files / +1 blocks / +8 added / +2 deleted。
+files	474
+blocks	2369
+added	27026
+deleted	8724

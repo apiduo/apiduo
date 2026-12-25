@@ -261,11 +261,17 @@ func updateConfigFromMap(config any, configMap map[string]string) error {
 				continue
 			}
 			field.Set(fresh.Elem())
+		/* APIDUO:config-slice-fresh:BEGIN */
 		case reflect.Slice, reflect.Struct:
-			err := json.Unmarshal([]byte(strValue), field.Addr().Interface())
-			if err != nil {
+			// json.Unmarshal 复用切片既有元素、且不把元素结构体清零：新 JSON 里
+			// 省略的字段会保留旧值（删掉 targets[0].prefix 后内存里仍是旧前缀，
+			// 直到重启）。与上面的 Map 同理，先解到新值再整体替换。
+			fresh := reflect.New(field.Type())
+			if err := json.Unmarshal([]byte(strValue), fresh.Interface()); err != nil {
 				continue
 			}
+			field.Set(fresh.Elem())
+			/* APIDUO:config-slice-fresh:END */
 		}
 	}
 
