@@ -222,18 +222,8 @@ For commercial licensing, please contact support@quantumnous.com
   container: offer / inline-size;
 }
 
-/* Main discount pill: one number per offer, `-68%`, same in every language.
-   `data-offer='increase' | 'free'` swap the theme; campaign themes only tint
-   this pill, never the condition capsule beside it. */
 .plaza-promo {
-  overflow: hidden;
-  border-radius: 9999px;
   border-color: transparent;
-  padding-inline: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.01em;
   background:
     linear-gradient(
         115deg,
@@ -264,13 +254,6 @@ For commercial licensing, please contact support@quantumnous.com
   --offer-ink: #9f1239;
   --offer-light: #ffe4e6;
 }
-/* 免费（限免或零倍率分组）用与静态 FREE 贴纸一致的绿色，不借用活动主题。 */
-.plaza-promo[data-offer='free'] {
-  --offer-start: #10b981;
-  --offer-end: #059669;
-  --offer-ink: #065f46;
-  --offer-light: #d1fae5;
-}
 .plaza-promo:has(> .plaza-promo__stub) {
   padding-inline-start: 0;
 }
@@ -280,10 +263,10 @@ For commercial licensing, please contact support@quantumnous.com
   padding-inline: 7px 10px;
   background: color-mix(in srgb, var(--offer-ink) 78%, var(--offer-start));
   color: white;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 750;
-  line-height: 22px;
-  letter-spacing: -0.02em;
+  line-height: 20px;
+  letter-spacing: -0.035em;
 }
 .dark .plaza-promo__stub {
   background: var(--offer-light);
@@ -292,50 +275,18 @@ For commercial licensing, please contact support@quantumnous.com
 .plaza-promo__stub::after {
   content: '';
   position: absolute;
-  inset-block: 3px;
+  inset-block: 2px;
   inset-inline-end: 3px;
   border-inline-end: 1px dashed currentColor;
   opacity: 0.55;
 }
 
-/* Neutral condition capsule beside the pill: group / limit / campaign / personal
-   / countdown. It never takes the campaign colours, and never truncates the
-   countdown: only the leading group name may ellipsize. */
-.plaza-offer__meta {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  height: 20px;
-  padding-inline: 7px;
-  overflow: hidden;
-  border-radius: 9999px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  color: color-mix(in srgb, var(--foreground) 25%, var(--muted-foreground));
-  background: color-mix(in srgb, var(--foreground) 6%, var(--card));
-  font-variant-numeric: tabular-nums;
-}
-.plaza-offer__meta > span {
-  flex: none;
-}
-.plaza-offer__meta > .plaza-offer__group {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.plaza-offer__sep {
-  margin-inline: 4px;
-  opacity: 0.5;
-}
-
-/* Campaign names (双旦 / 黑五 …) stay while there is room; group and countdown
-   always do. Below 240px (table price column) the capsule keeps those two. */
-@container offer (max-width: 240px) {
-  .plaza-offer__promo {
+/* Narrow card heads (4-column grid around 1280-1400px) cannot fit the ticket,
+   the group, the promo name and the countdown on one line: keep ticket, group
+   and countdown; the promo name drops out (the red 上新 badge still marks new
+   models). Scoped to cards so table cells keep the promo name. */
+@container offer (max-width: 280px) {
+  .plaza-card .plaza-offer__promo {
     display: none;
   }
 }
@@ -348,19 +299,11 @@ For commercial licensing, please contact support@quantumnous.com
   max-width: 100%;
   overflow: hidden;
 }
+.plaza-card .plaza-promo {
+  min-width: 0;
+}
 .plaza-card .plaza-offer > span {
   white-space: nowrap;
-}
-/* 高于分组价是价格风险，永不被截断：卡片只在出现警示时让这一行换行。 */
-.plaza-card .plaza-offer:has(.plaza-offer__warning) {
-  flex-wrap: wrap;
-  row-gap: 2px;
-  overflow: visible;
-}
-.plaza-card__head:has(.plaza-offer__warning) {
-  height: auto;
-  min-height: 22px;
-  overflow: visible;
 }
 
 /* One price cell reserves a label line, up to two price lines (long cached-input

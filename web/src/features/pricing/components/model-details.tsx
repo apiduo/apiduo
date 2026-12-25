@@ -143,23 +143,13 @@ function DiscountBaseNote() {
   )
 }
 
-/**
- * 分组拆解：分组 0.40 × 上新特惠 0.80（个人折扣 / 仅分组各有写法）。
- * 个人折扣低于该组基础倍率时把「高于分组价」直接写进拆解：分组卡关闭了票券的
- * 辅助胶囊，警示不能只留在 title 里（手机没有悬停）。
- */
+/** 分组拆解：分组 0.40 × 上新特惠 0.80（个人折扣 / 仅分组各有写法）。 */
 function offerBreakdown(
   offer: StandardOffer,
   t: (key: string, options?: Record<string, unknown>) => string
 ): string {
+  if (offer.source === 'personal') return t('Personal discount')
   const group = t('Group {{ratio}}', { ratio: offer.baseRatio.toFixed(2) })
-  if (offer.source === 'personal') {
-    const personal = t('Your discount')
-    if (offer.aboveGroupPrice) {
-      return `${personal} · ${t('Above group price')} · ${group}`
-    }
-    return personal
-  }
   if ((offer.source === 'promo' || offer.source === 'free') && offer.promo) {
     const factor =
       offer.promoFactor != null ? ` ${offer.promoFactor.toFixed(2)}` : ''
@@ -1431,14 +1421,7 @@ function ProviderGroupPricingSection(
                 <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-3 py-2'>
                   <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
                     <GroupBadge group={group} size='sm' />
-                    <span
-                      className={cn(
-                        'font-mono text-[11px]',
-                        groupOffer.aboveGroupPrice
-                          ? 'text-destructive'
-                          : 'text-muted-foreground'
-                      )}
-                    >
+                    <span className='text-muted-foreground font-mono text-[11px]'>
                       {`= ${groupOffer.ratio.toFixed(2)}× · ${offerBreakdown(groupOffer, t)}`}
                     </span>
                   </div>
@@ -1650,14 +1633,7 @@ function ProviderGroupPricingSection(
               return (
                 <div className='flex min-w-0 flex-col gap-0.5'>
                   <span>{groupOffer.ratio.toFixed(2)}×</span>
-                  <span
-                    className={cn(
-                      'font-sans text-[11px]',
-                      groupOffer.aboveGroupPrice
-                        ? 'text-destructive'
-                        : 'text-muted-foreground'
-                    )}
-                  >
+                  <span className='text-muted-foreground font-sans text-[11px]'>
                     {offerBreakdown(groupOffer, t)}
                   </span>
                 </div>

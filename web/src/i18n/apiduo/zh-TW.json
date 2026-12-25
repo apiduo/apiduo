@@ -1677,6 +1677,7 @@
     "Automatic retirement": "自動下架",
     "Automatic retirement · {{days}} days left": "自動下架 · 剩 {{days}} 天",
     "Available until {{date}}": "可用至 {{date}}",
+    "-{{percent}}%": "-{{percent}}%",
     "FREE": "免費",
     "Free for a limited time": "限時免費",
     "Limited-time offer": "限時優惠",
@@ -1755,13 +1756,11 @@
     "Model name cannot contain \"*\" or spaces": "模型名不能包含 * 或空格",
     "Model name must be 128 characters or fewer": "模型名不能超過 128 個字元",
     "{{fold}} fold": "{{fold}} 折",
+    "From {{fold}} fold": "低至 {{fold}} 折",
     "Save up to {{percent}}%": "最高可省 {{percent}}%",
     "Above group price": "高於分組價",
     "Not available in this group": "該分組不可用",
     "Group {{ratio}}": "分組 {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "折扣基準 · 不含分組倍率、活動與個人折扣",
-    "-{{percent}}%": "-{{percent}}%",
-    "Selected groups only": "限組",
-    "Your discount": "個人折扣"
+    "Discount base · excludes group multipliers, offers and personal discounts": "折扣基準 · 不含分組倍率、活動與個人折扣"
   }
 }

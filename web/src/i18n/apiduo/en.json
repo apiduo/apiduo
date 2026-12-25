@@ -1612,6 +1612,7 @@
     "Automatic retirement": "Automatic retirement",
     "Automatic retirement · {{days}} days left": "Automatic retirement · {{days}} days left",
     "Available until {{date}}": "Available until {{date}}",
+    "-{{percent}}%": "-{{percent}}%",
     "FREE": "FREE",
     "Free for a limited time": "Free for a limited time",
     "Limited-time offer": "Limited-time offer",
@@ -1690,13 +1691,11 @@
     "Model name cannot contain \"*\" or spaces": "Model name cannot contain \"*\" or spaces",
     "Model name must be 128 characters or fewer": "Model name must be 128 characters or fewer",
     "{{fold}} fold": "{{fold}} fold",
+    "From {{fold}} fold": "From {{fold}} fold",
     "Save up to {{percent}}%": "Save up to {{percent}}%",
     "Above group price": "Above group price",
     "Not available in this group": "Not available in this group",
     "Group {{ratio}}": "Group {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "Discount base · excludes group multipliers, offers and personal discounts",
-    "-{{percent}}%": "-{{percent}}%",
-    "Selected groups only": "Selected groups only",
-    "Your discount": "Your discount"
+    "Discount base · excludes group multipliers, offers and personal discounts": "Discount base · excludes group multipliers, offers and personal discounts"
   }
 }

@@ -318,6 +318,7 @@ export function ModelPriceCell(props: {
         selectedGroup={options.selectedGroup}
         now={model.serverNow}
         urgent={modelLifecycle(model).state === 'urgent'}
+        compact
       />
     </span>
   )
