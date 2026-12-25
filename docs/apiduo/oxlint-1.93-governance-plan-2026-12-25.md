@@ -241,7 +241,7 @@ git diff --check && git status --short
 
 | WP | 状态 | commit | 日期 | 结果 |
 | --- | --- | --- | --- | --- |
-| WP1 | 待开始 | | | |
+| WP1 | 完成 | `70aed6f91` | 2026-12-25 12:47 | owned 51 → 43（8 键 / 8 诊断清零，无新增）；34 测试文件 496 用例通过；`bun check -b` 0 错；oxfmt / markercheck 通过；未豁免任何条目 |
 | WP2 | 待开始 | | | |
 | WP3 | 待开始 | | | |
 | WP4 | 待开始 | | | |
