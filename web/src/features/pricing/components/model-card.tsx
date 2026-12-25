@@ -217,7 +217,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                   key={entry.key}
                   className={cn(
                     'plaza-card__cell flex min-w-0 flex-col gap-0.5',
-                    dynamicSummary.isTaskUsage && 'col-span-full'
+                    dynamicSummary.isTaskUsage &&
+                      'plaza-card__cell--task col-span-full'
                   )}
                 >
                   {label && (
@@ -636,7 +637,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               ` · ${t('Not configured for some providers')}`}
           </span>
         )}
-        <div className='grid grid-cols-[repeat(3,minmax(0,1fr))] gap-x-1.5 gap-y-2 [overflow-wrap:anywhere]'>
+        <div className='plaza-card__grid grid grid-cols-[repeat(3,minmax(0,1fr))] gap-x-1.5 gap-y-2 [overflow-wrap:anywhere]'>
           {priceSummary}
         </div>
         <span className='plaza-card__mode text-muted-foreground flex items-center text-[11px] leading-none'>

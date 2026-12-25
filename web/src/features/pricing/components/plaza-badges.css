@@ -386,6 +386,20 @@ For commercial licensing, please contact support@quantumnous.com
   justify-content: flex-start;
 }
 
+/* The price grid always keeps one cell's height even when it only holds a
+   one-line note ("Price not configured", "Dynamic Pricing"), so cards without
+   a configured price keep the same panel height as priced siblings. */
+.plaza-card__grid {
+  min-height: 4.5rem;
+}
+
+/* Task-usage cards stack a note line under their single full-width cell
+   (× resolution factor, example price, tier label); trimming that cell keeps
+   the grid at one cell height instead of growing the panel by a note row. */
+.plaza-card__cell--task {
+  min-height: 3rem;
+}
+
 .plaza-card__panel {
   background:
     linear-gradient(

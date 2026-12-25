@@ -1637,3 +1637,24 @@ files	474
 blocks	2373
 added	27100
 deleted	8728
+# 2026-12-25 模型详情页 Apps 排行小组件清零 oxlint 欠账：上游文件 model-details-apps.tsx
+# 的 RankBadge / GrowthChip 有 4 处嵌套三元（lint 基线记录的遗留欠账），改为 if/else 链
+# 并整块包在 APIDUO:pricing-lint 标记块内，无行为变化。该文件此前没进合并面（无标记块），
+# 这次首次计入：markercheck -cost 实测 475 files / 2374 blocks / 27126 added / 8760 deleted，
+# 较上一段 +1 files / +1 blocks / +26 added / +32 deleted。
+files	475
+blocks	2374
+added	27126
+deleted	8760
+# 2026-12-25 卡片价格面板全等高（0.0.407 实测遗留两类错位）：未配置价格卡（price_missing）
+# 只剩一行「Price not configured」，面板 106px；任务计费卡（按秒/积分，带 × resolution factor、
+# 示例价等说明行）面板 182px，同排其它卡 158px。price_missing 分支在 model-card.tsx 加
+# plaza-card__grid 容器（CSS 给 grid min-height:4.5rem）；任务计费单元格加
+# plaza-card__cell--task（min-height 3rem，48+8+16=72 与普通卡一格等高），并在
+# model-cards.test.tsx 补两处回归断言。CSS 在自有文件 plaza-badges.css 不计合并面；
+# markercheck -cost 实测 475 files / 2374 blocks / 27138 added / 8761 deleted，
+# 较上一段 +0 files / +0 blocks / +12 added / +1 deleted。
+files	475
+blocks	2374
+added	27138
+deleted	8761

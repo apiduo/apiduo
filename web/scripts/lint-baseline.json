@@ -255,9 +255,6 @@
     "eslint(no-nested-ternary)": 1,
     "unicorn(prefer-number-properties)": 1
   },
-  "src/features/pricing/components/model-details-apps.tsx": {
-    "eslint(no-nested-ternary)": 4
-  },
   "src/features/profile/__tests__/settings.test.tsx": {
     "unicorn(prefer-structured-clone)": 1
   },

@@ -1055,6 +1055,11 @@ describe('model cards with type 8001 price expressions', () => {
     expect(screen.queryByText('Special billing expression')).toBeNull()
     expect(screen.getByText(/0[.,]01/)).toBeVisible()
     expect(screen.getByText('× resolution factor')).toBeVisible()
+    // The note row is charged against the price grid's fixed height, so the
+    // full-width task cell drops its usual two-line reservation.
+    expect(
+      screen.getByText('× resolution factor').previousElementSibling
+    ).toHaveClass('plaza-card__cell--task')
   })
 
   it('shows the token rate and its per-request fallback', () => {
@@ -1090,6 +1095,11 @@ it('shows the missing price instead of the fallback ratio on cards and both tabl
   )
   expect(container).not.toHaveTextContent('75')
   expect(screen.getAllByText('Price not configured')).toHaveLength(3)
+  // The card's price grid keeps a full cell height even without prices, so its
+  // pricing panel matches priced siblings in the same row.
+  expect(container.querySelector('.plaza-card__grid')).toHaveTextContent(
+    'Price not configured'
+  )
 })
 it.each(['zhCN', 'zhTW', 'en', 'fr', 'ru', 'ja', 'vi', 'invalid'])(
   'preserves localized cache amounts for %s',
