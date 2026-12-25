@@ -116,6 +116,7 @@ SELECT s.vendor_name,
          WHEN 'Midjourney' THEN NULL
          WHEN 'MiniMax' THEN 'Minimax.Color'
          WHEN 'OpenAI' THEN 'OpenAI'
+         WHEN 'StepFun' THEN 'Stepfun'
          WHEN 'TextIn' THEN NULL
          WHEN '字节跳动' THEN 'Doubao.Color'
          WHEN '快手' THEN 'Kling.Color'

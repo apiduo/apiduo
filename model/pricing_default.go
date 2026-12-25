@@ -49,6 +49,7 @@ var defaultVendorIcons = map[string]string{
 	"阿里巴巴":       "Qwen.Color",
 	"DeepSeek":   "DeepSeek.Color",
 	"MiniMax":    "Minimax.Color",
+	"StepFun":    "Stepfun",
 	"百度":         "Wenxin.Color",
 	"讯飞":         "Spark.Color",
 	"腾讯":         "Hunyuan.Color",

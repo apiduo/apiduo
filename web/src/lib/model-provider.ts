@@ -153,7 +153,7 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
   },
   { name: 'Baichuan', icon: 'Baichuan.Color', keywords: ['baichuan'] },
   { name: 'InternLM', icon: 'InternLM.Color', keywords: ['internlm'] },
-  { name: 'StepFun', icon: 'Stepfun.Color', keywords: ['stepfun', 'step-'] },
+  { name: 'StepFun', icon: 'Stepfun', keywords: ['stepfun', 'step-'] },
   { name: 'MiMo', icon: 'XiaomiMiMo', keywords: ['xiaomi', 'mimo-'] },
   {
     name: 'Mistral',
