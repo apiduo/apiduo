@@ -1687,6 +1687,17 @@
     "Unpin": "Bỏ ghim",
     "Urgent notice": "Thời gian cảnh báo khẩn",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Phân tách các mô hình và nhóm bằng dấu phẩy hoặc xuống dòng. Để trống để áp dụng cho tất cả. Chưa hỗ trợ khuyến mãi miễn phí.",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói này mới mua được; mỗi tài khoản chỉ 1 lần."
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Chỉ tài khoản chưa từng mua gói này mới mua được; mỗi tài khoản chỉ 1 lần.",
+    "Model display order": "Thứ tự hiển thị mô hình",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "Dùng cho lưới mô hình quản trị, thẻ gói, trang giới thiệu và bảng điều khiển. Để trống để dùng thứ tự mặc định: ngày phát hành mới nhất trước, sau đó là thời gian đưa lên.",
+    "One model name per line, top first. Models not listed follow the default order.": "Mỗi dòng một tên mô hình, càng trên càng ưu tiên. Mô hình không liệt kê sẽ theo thứ tự mặc định ở phía sau.",
+    "Fill current order": "Điền thứ tự hiện tại",
+    "Save display order": "Lưu thứ tự hiển thị",
+    "Reset to default order": "Khôi phục thứ tự mặc định",
+    "Model order saved": "Đã lưu thứ tự hiển thị",
+    "Effective order: {{order}}": "Thứ tự hiệu lực: {{order}}",
+    "At most 200 models can be ordered": "Tối đa 200 mô hình được sắp xếp",
+    "Model name cannot contain \"*\" or spaces": "Tên mô hình không được chứa \"*\" hoặc khoảng trắng",
+    "Model name must be 128 characters or fewer": "Tên mô hình tối đa 128 ký tự"
   }
 }

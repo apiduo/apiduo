@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -152,6 +153,57 @@ func sortCodingPlanModelsNewestFirst(names []string) {
 			return c > 0
 		}
 		return names[i] < names[j]
+	})
+}
+
+// sortCodingPlanModels 按 Token Plan 展示顺序排序：先按后台自定义顺序（model_order）
+// 中列出的模型排前，未列出的模型按默认规则展示——发布时间（release_date）新的在前，
+// 未填发布时间的模型退回上架时间（listed_at）；再用上架时间、版本号比较与名称兜底。
+//
+// 发布时间与上架时间来自模型元数据（模型广场同一份数据），缺失元数据时退回
+// 版本号比较，保持与旧版一致的确定性顺序。
+func sortCodingPlanModels(names []string, modelOrder []string, listing map[string]model.CodingPlanModelListingInfo) {
+	rank := make(map[string]int, len(modelOrder))
+	for i, name := range modelOrder {
+		key := codingplan.NormalizeModelName(name)
+		if _, exists := rank[key]; !exists {
+			rank[key] = i
+		}
+	}
+	freshness := func(name string) int64 {
+		info := listing[name]
+		if info.ReleaseDate != "" {
+			if parsed, err := time.Parse("2006-01-02", info.ReleaseDate); err == nil {
+				return parsed.Unix()
+			}
+		}
+		if info.ListedAt > 0 {
+			return info.ListedAt
+		}
+		return 0
+	}
+	sort.SliceStable(names, func(i, j int) bool {
+		a, b := names[i], names[j]
+		rankA, listedA := rank[codingplan.NormalizeModelName(a)]
+		rankB, listedB := rank[codingplan.NormalizeModelName(b)]
+		if listedA != listedB {
+			return listedA
+		}
+		if listedA && rankA != rankB {
+			return rankA < rankB
+		}
+		freshA, freshB := freshness(a), freshness(b)
+		if freshA != freshB {
+			return freshA > freshB
+		}
+		infoA, infoB := listing[a], listing[b]
+		if infoA.ListedAt != infoB.ListedAt {
+			return infoA.ListedAt > infoB.ListedAt
+		}
+		if c := compareCodingPlanModelVersion(a, b); c != 0 {
+			return c > 0
+		}
+		return a < b
 	})
 }
 

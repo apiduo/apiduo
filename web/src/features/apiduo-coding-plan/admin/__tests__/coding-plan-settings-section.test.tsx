@@ -1288,6 +1288,76 @@ describe('CodingPlanSettingsSection', () => {
     })
   })
 
+  it('saves a custom model display order and previews it', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      model_order: ['gpt-5-codex', 'glm-5-4'],
+    })
+    renderSection(
+      makePayload({
+        model_options: ['claude-sonnet-4-5', 'glm-5-4', 'gpt-5-codex'],
+      })
+    )
+
+    const order = await screen.findByLabelText('Model display order')
+    expect(order).toHaveValue('')
+    expect(
+      screen.getByText(
+        'Effective order: claude-sonnet-4-5 → glm-5-4 → gpt-5-codex'
+      )
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Fill current order' }))
+    expect(order).toHaveValue('claude-sonnet-4-5\nglm-5-4\ngpt-5-codex')
+
+    await user.clear(order)
+    await user.type(order, 'gpt-5-codex{enter}glm-5-4')
+    expect(
+      screen.getByText(
+        'Effective order: gpt-5-codex → glm-5-4 → claude-sonnet-4-5'
+      )
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save display order' }))
+    expect(updateCodingPlanSettings).toHaveBeenCalledWith({
+      model_order: ['gpt-5-codex', 'glm-5-4'],
+    })
+  })
+
+  it('rejects invalid model order entries and resets a saved custom order', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateCodingPlanSettings).mockResolvedValue({
+      enabled: false,
+      display_name: 'Token Plan',
+      model_order: [],
+    })
+    renderSection(
+      makePayload({
+        model_options: ['glm-5-4', 'qwen4-max'],
+        model_order: ['qwen4-max'],
+      })
+    )
+
+    const order = await screen.findByLabelText('Model display order')
+    expect(order).toHaveValue('qwen4-max')
+    expect(
+      screen.getByText('Effective order: qwen4-max → glm-5-4')
+    ).toBeInTheDocument()
+    fireEvent.change(order, { target: { value: 'qwen4-max\nbad*name' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Model name cannot contain "*" or spaces'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Save display order' })
+    ).toBeDisabled()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Reset to default order' })
+    )
+    expect(updateCodingPlanSettings).toHaveBeenCalledWith({ model_order: [] })
+  })
+
   it('lets a plan keep an empty extra allowlist when common models exist', async () => {
     const user = userEvent.setup()
     renderSection(

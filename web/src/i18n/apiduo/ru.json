@@ -1687,6 +1687,17 @@
     "Unpin": "Открепить",
     "Urgent notice": "Срок срочного уведомления",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Разделяйте модели и группы запятыми или переносами строк. Оставьте поле пустым, чтобы включить все. Бесплатные акции пока недоступны.",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Доступно только аккаунтам, которые ещё не покупали этот план; один раз на аккаунт."
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Доступно только аккаунтам, которые ещё не покупали этот план; один раз на аккаунт.",
+    "Model display order": "Порядок отображения моделей",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "Используется в сетке моделей админки, карточках тарифов, лендинге и консоли. Оставьте пустым для порядка по умолчанию: сначала новые даты выпуска, затем время публикации.",
+    "One model name per line, top first. Models not listed follow the default order.": "По одному имени модели в строке, верхняя — первая. Модели не из списка идут в порядке по умолчанию.",
+    "Fill current order": "Заполнить текущий порядок",
+    "Save display order": "Сохранить порядок показа",
+    "Reset to default order": "Сбросить к порядку по умолчанию",
+    "Model order saved": "Порядок отображения сохранён",
+    "Effective order: {{order}}": "Действующий порядок: {{order}}",
+    "At most 200 models can be ordered": "Можно упорядочить не более 200 моделей",
+    "Model name cannot contain \"*\" or spaces": "Имя модели не может содержать \"*\" или пробелы",
+    "Model name must be 128 characters or fewer": "Имя модели должно содержать не более 128 символов"
   }
 }

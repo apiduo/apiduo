@@ -720,11 +720,13 @@ func AdminListCodingPlans(c *gin.Context) {
 		"model_options":         catalog,
 		"common_model_prefixes": commonPrefixes,
 		"common_models":         codingPlanModelsForPrefixes(commonPrefixes, catalog),
+		"model_order":           model.GetCodingPlanModelOrder(),
 		"plans":                 views,
 	})
 }
 
-// codingPlanModelOptions 返回 coding 分组当前可路由的模型名（最新版本优先，fail-soft：为空时配置页只显示手填前缀框）。
+// codingPlanModelOptions 返回 coding 分组当前可路由的模型名（按后台自定义顺序，
+// 默认按发布时间与上架时间从新到旧；fail-soft：为空时配置页只显示手填前缀框）。
 //
 // 套餐流量只会落在 coding 分组，列表必须与真实可调用的模型一致：站点其他分组里
 // 即便命中前缀也调不通的模型不能出现在套餐卡上。每次请求实时读
@@ -747,7 +749,9 @@ func codingPlanModelOptions() []string {
 		seen[connection.Model] = struct{}{}
 		names = append(names, connection.Model)
 	}
-	sortCodingPlanModelsNewestFirst(names)
+	if len(names) > 0 {
+		sortCodingPlanModels(names, model.GetCodingPlanModelOrder(), model.GetCodingPlanModelListingInfo(names))
+	}
 	return names
 }
 
@@ -759,6 +763,7 @@ type updateCodingPlanSettingsRequest struct {
 	SiteBranding        *model.CodingPlanSiteBranding    `json:"site_branding"`
 	WorkBuddyLink       *model.CodingPlanWorkBuddyLink   `json:"workbuddy_link"`
 	CommonModelPrefixes *[]string                        `json:"common_model_prefixes"`
+	ModelOrder          *[]string                        `json:"model_order"`
 }
 
 // AdminUpdateCodingPlanSettings 开关 Coding Plan、设置对外显示名与独立页面展示币种。
@@ -781,6 +786,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		SiteBranding:        req.SiteBranding,
 		WorkBuddyLink:       req.WorkBuddyLink,
 		CommonModelPrefixes: req.CommonModelPrefixes,
+		ModelOrder:          req.ModelOrder,
 		LedgerAuditEnabled:  req.LedgerAuditEnabled,
 	}); err != nil {
 		codingPlanTokenError(c, err)
@@ -794,6 +800,7 @@ func AdminUpdateCodingPlanSettings(c *gin.Context) {
 		"site_branding":         model.GetCodingPlanSiteBranding(),
 		"workbuddy_link":        model.GetCodingPlanWorkBuddyLink(),
 		"common_model_prefixes": model.GetCodingPlanCommonModelPrefixes(),
+		"model_order":           model.GetCodingPlanModelOrder(),
 	})
 }
 

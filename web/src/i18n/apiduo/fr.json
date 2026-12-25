@@ -1685,6 +1685,17 @@
     "Unpin": "Détacher",
     "Urgent notice": "Préavis urgent",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Séparez les modèles et les groupes par des virgules ou des sauts de ligne. Laissez vide pour tout inclure. Les offres gratuites ne sont pas encore disponibles.",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Seuls les comptes n'ayant jamais acheté ce forfait peuvent l'acheter ; une seule fois par compte."
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Seuls les comptes n'ayant jamais acheté ce forfait peuvent l'acheter ; une seule fois par compte.",
+    "Model display order": "Ordre d'affichage des modèles",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "Utilisé dans la grille de modèles d'administration, les cartes de forfait, la page d'accueil et la console. Laissez vide pour l'ordre par défaut : date de sortie la plus récente d'abord, puis date de mise en ligne.",
+    "One model name per line, top first. Models not listed follow the default order.": "Un nom de modèle par ligne, le premier en haut. Les modèles non listés suivent l'ordre par défaut.",
+    "Fill current order": "Remplir l'ordre actuel",
+    "Save display order": "Enregistrer l'ordre d'affichage",
+    "Reset to default order": "Rétablir l'ordre par défaut",
+    "Model order saved": "Ordre d'affichage enregistré",
+    "Effective order: {{order}}": "Ordre effectif : {{order}}",
+    "At most 200 models can be ordered": "Au plus 200 modèles peuvent être ordonnés",
+    "Model name cannot contain \"*\" or spaces": "Le nom du modèle ne peut pas contenir \"*\" ni d'espaces",
+    "Model name must be 128 characters or fewer": "Le nom du modèle doit comporter 128 caractères ou moins"
   }
 }

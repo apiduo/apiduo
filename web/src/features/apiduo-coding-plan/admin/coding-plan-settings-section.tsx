@@ -83,6 +83,11 @@ import {
 } from '../lib/draft'
 import { formatCodingWindowDuration, formatPlanPrice } from '../lib/format'
 import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
+import {
+  effectiveModelOrder,
+  parseModelOrder,
+  validateModelOrder,
+} from '../lib/model-order'
 import { mergeModelPrefixes, resolveModelScope } from '../lib/model-scope'
 import {
   EMPTY_WORKBUDDY_LINK_TEMPLATE,
@@ -261,6 +266,7 @@ export function CodingPlanSettingsSection() {
   const [modelSearch, setModelSearch] = useState('')
   const [commonText, setCommonText] = useState<string | null>(null)
   const [commonModelSearch, setCommonModelSearch] = useState('')
+  const [modelOrderText, setModelOrderText] = useState<string | null>(null)
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === selectedId) ?? plans[0] ?? null,
     [plans, selectedId]
@@ -473,6 +479,16 @@ export function CodingPlanSettingsSection() {
     issues.some((issue) => issue.field === field)
 
   const modelOptions = data?.model_options ?? NO_MODEL_OPTIONS
+  const savedModelOrder = data?.model_order ?? NO_MODEL_OPTIONS
+  const modelOrderValue = modelOrderText ?? savedModelOrder.join('\n')
+  const modelOrderNames = parseModelOrder(modelOrderValue)
+  const modelOrderDirty =
+    JSON.stringify(modelOrderNames) !== JSON.stringify(savedModelOrder)
+  const modelOrderError = validateModelOrder(modelOrderNames) ?? ''
+  const savedEffectiveOrder = effectiveModelOrder(modelOptions, savedModelOrder)
+  const previewModelOrder = modelOrderDirty
+    ? effectiveModelOrder(modelOptions, modelOrderNames)
+    : savedEffectiveOrder
   const activePrefixes = draft ? parseModelPrefixes(draft.prefixesText) : []
   // 本套餐实际生效的白名单 = 通用模型 ∪ 本套餐额外前缀；额外前缀仍存在
   // coding_model_prefixes 列里（购买时与通用模型合并后快照进订阅）。
@@ -694,6 +710,35 @@ export function CodingPlanSettingsSection() {
       setCommonText(null)
       setCommonModelSearch('')
       toast.success(t('Common models saved'))
+      invalidateCodingPlanReaderQueries(queryClient)
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+
+  const modelOrderMutation = useMutation({
+    mutationFn: (values: string[]) =>
+      updateCodingPlanSettings({ model_order: values }),
+    onSuccess: (result, values) => {
+      const saved = result.model_order ?? values
+      queryClient.setQueryData<CodingPlanAdminPayload>(
+        CODING_PLAN_ADMIN_QUERY_KEY,
+        (current) =>
+          current
+            ? {
+                ...current,
+                model_order: saved,
+                model_options: effectiveModelOrder(
+                  current.model_options ?? [],
+                  saved
+                ),
+              }
+            : current
+      )
+      void queryClient.invalidateQueries({
+        queryKey: CODING_PLAN_ADMIN_QUERY_KEY,
+      })
+      setModelOrderText(null)
+      toast.success(t('Model order saved'))
       invalidateCodingPlanReaderQueries(queryClient)
     },
     onError: (error) => handleServerError(error, t('Failed to update setting')),
@@ -1066,6 +1111,83 @@ export function CodingPlanSettingsSection() {
               ? t('Saving...')
               : t('Save common models')}
           </Button>
+        </div>
+        <div className='flex flex-col gap-3 rounded-xl border p-4'>
+          <div className='space-y-1'>
+            <Label
+              htmlFor='coding-plan-model-order'
+              className='text-sm font-semibold'
+            >
+              {t('Model display order')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.'
+              )}
+            </p>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'One model name per line, top first. Models not listed follow the default order.'
+              )}
+            </p>
+          </div>
+          <Textarea
+            id='coding-plan-model-order'
+            rows={6}
+            className='font-mono text-xs'
+            spellCheck={false}
+            placeholder={'qwen4-max\nkimi-k3.2-flash'}
+            value={modelOrderValue}
+            onChange={(event) => setModelOrderText(event.target.value)}
+          />
+          {modelOrderError ? (
+            <p role='alert' className='text-destructive text-sm'>
+              {t(modelOrderError)}
+            </p>
+          ) : null}
+          {previewModelOrder.length > 0 ? (
+            <p className='text-muted-foreground text-xs'>
+              {t('Effective order: {{order}}', {
+                order: previewModelOrder.join(' → '),
+              })}
+            </p>
+          ) : null}
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              disabled={modelOptions.length === 0}
+              onClick={() => setModelOrderText(savedEffectiveOrder.join('\n'))}
+            >
+              {t('Fill current order')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              disabled={
+                !modelOrderDirty ||
+                Boolean(modelOrderError) ||
+                modelOrderMutation.isPending
+              }
+              onClick={() => modelOrderMutation.mutate(modelOrderNames)}
+            >
+              {modelOrderMutation.isPending
+                ? t('Saving...')
+                : t('Save display order')}
+            </Button>
+            {savedModelOrder.length > 0 ? (
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                disabled={modelOrderMutation.isPending}
+                onClick={() => modelOrderMutation.mutate([])}
+              >
+                {t('Reset to default order')}
+              </Button>
+            ) : null}
+          </div>
         </div>
         <div className='flex flex-col gap-3 rounded-xl border p-4'>
           <div className='space-y-1'>

@@ -1678,6 +1678,17 @@
     "Unpin": "Unpin",
     "Urgent notice": "Urgent notice",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase."
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.",
+    "Model display order": "Model display order",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.",
+    "One model name per line, top first. Models not listed follow the default order.": "One model name per line, top first. Models not listed follow the default order.",
+    "Fill current order": "Fill current order",
+    "Save display order": "Save display order",
+    "Reset to default order": "Reset to default order",
+    "Model order saved": "Model order saved",
+    "Effective order: {{order}}": "Effective order: {{order}}",
+    "At most 200 models can be ordered": "At most 200 models can be ordered",
+    "Model name cannot contain \"*\" or spaces": "Model name cannot contain \"*\" or spaces",
+    "Model name must be 128 characters or fewer": "Model name must be 128 characters or fewer"
   }
 }

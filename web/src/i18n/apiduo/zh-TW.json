@@ -1743,6 +1743,17 @@
     "Unpin": "取消固定",
     "Urgent notice": "緊急預告期",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "模型和群組以逗號或換行分隔，留空表示全部。免費活動尚未開放。",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "僅從未購買過該方案的帳號可購買，每個帳號終身限 1 次。"
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "僅從未購買過該方案的帳號可購買，每個帳號終身限 1 次。",
+    "Model display order": "模型展示順序",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "後台模型網格、方案卡、落地頁與控制台均依此順序展示。留空則使用預設順序：發布時間新的在前，其次依上架時間。",
+    "One model name per line, top first. Models not listed follow the default order.": "每行一個模型名，越靠前越優先；未列出的模型依預設順序排在後面。",
+    "Fill current order": "填入目前順序",
+    "Save display order": "儲存展示順序",
+    "Reset to default order": "還原預設順序",
+    "Model order saved": "模型展示順序已儲存",
+    "Effective order: {{order}}": "生效順序：{{order}}",
+    "At most 200 models can be ordered": "最多允許自訂 200 個模型的順序",
+    "Model name cannot contain \"*\" or spaces": "模型名不能包含 * 或空格",
+    "Model name must be 128 characters or fewer": "模型名不能超過 128 個字元"
   }
 }

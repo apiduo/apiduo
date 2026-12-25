@@ -1738,6 +1738,17 @@
     "Unpin": "解除固定",
     "Urgent notice": "紧急预告期",
     "Use commas or new lines to separate models and groups. Leave blank to include all. Free promotions are not available yet.": "模型和分组用逗号或换行分隔，留空表示全部。免费活动暂未开放。",
-    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "仅从未购买过该套餐的账号可购买，每个账号终身限 1 次。"
+    "Only accounts that have never purchased this plan can buy it; each account is limited to one lifetime purchase.": "仅从未购买过该套餐的账号可购买，每个账号终身限 1 次。",
+    "Model display order": "模型展示顺序",
+    "Shown in this order in the admin model grid, plan cards, landing page and console. Leave empty for the default order: newest release date first, then listing time.": "后台模型网格、套餐卡、落地页与控制台均按此顺序展示。留空则使用默认顺序：发布时间新的在前，其次按上架时间。",
+    "One model name per line, top first. Models not listed follow the default order.": "每行一个模型名，越靠前越优先；未列出的模型按默认顺序排在后面。",
+    "Fill current order": "填入当前顺序",
+    "Save display order": "保存展示顺序",
+    "Reset to default order": "恢复默认顺序",
+    "Model order saved": "模型展示顺序已保存",
+    "Effective order: {{order}}": "生效顺序：{{order}}",
+    "At most 200 models can be ordered": "最多允许自定义 200 个模型的顺序",
+    "Model name cannot contain \"*\" or spaces": "模型名不能包含 * 或空格",
+    "Model name must be 128 characters or fewer": "模型名不能超过 128 个字符"
   }
 }
