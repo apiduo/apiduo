@@ -1702,7 +1702,13 @@ deleted	8760
 # 目录失败回退分支（catalogFailed 时改用定价快照）在 use-pricing-data.ts 的 APIDUO:plaza 块内 +3 行。
 # markercheck -cost 实测 478 files / 2395 blocks / 27474 added / 8876 deleted，
 # 较上一段 +0 files / +2 blocks / +50 added / +2 deleted。
-files	478
-blocks	2395
-added	27474
-deleted	8876
+# 2026-12-25 测试钩子顺序：web/vitest.config.ts 增加 sequence.hooks='list'（APIDUO:test-hook-order 块，
+# +1 block / +9 added）。该文件此前因 6c7444d81 移除 AGPL 版权头已相对上游基线少 18 行，
+# 但此前没有新增行因而不进合并面报表；本次首次改动使其进入统计，故 deleted +18 属存量挪入，
+# 不是本次新增删除。新测试 src/__tests__/test-setup-order.test.tsx 为自有新文件不计。
+# markercheck -cost 实测 479 files / 2396 blocks / 27483 added / 8894 deleted，
+# 较上一段 +1 files / +1 blocks / +9 added / +18 deleted。
+files	479
+blocks	2396
+added	27483
+deleted	8894

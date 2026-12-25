@@ -95,9 +95,10 @@ function renderLanding(payload: CodingPlanLandingPayload = makePayload()) {
 }
 
 afterEach(() => {
-  // 必须先卸载再回写 store：测试文件的 afterEach 先于全局 cleanup 执行，
-  // 此时 SurfaceHome 仍挂载；把 surface 改回 full 会让它重渲染成 Home，
-  // 触发 import('@/features/home') 在后台加载整个首页依赖图，拖慢后续用例。
+  // 双保险：全局 sequence.hooks='list' 已保证 setup 的 cleanup 先执行，这里
+  // 显式再卸一次。回写 surface='full' 时若 SurfaceHome 仍挂载，会重渲染成
+  // Home 并在后台加载整张首页依赖图，拖慢后续用例（顺序由
+  // src/__tests__/test-setup-order.test.tsx 自动值守）。
   cleanup()
   window.history.replaceState({}, '', '/')
   vi.mocked(touchInvite).mockReset()
