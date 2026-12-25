@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -88,7 +88,7 @@ export function CodingPlanSeatDialog(props: {
     },
   })
   const { errors } = form.formState
-  const mode = form.watch('budget_mode')
+  const mode = useWatch({ control: form.control, name: 'budget_mode' })
   const save = useMutation({
     mutationFn: (payload: CodingPlanSeatCreatePayload) => {
       if (!seat) return createCodingPlanSeat(subscriptionId, payload)

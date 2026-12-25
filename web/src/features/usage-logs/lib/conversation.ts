@@ -94,7 +94,7 @@ const BASE64_RUN = /[A-Za-z0-9+/]{300,}={0,2}/g
 
 export function scrubBase64(value: string): string {
   if (value.length < 300) return value
-  return value.replace(
+  return value.replaceAll(
     BASE64_RUN,
     (run) => `[base64 ${Math.round(run.length / 1024)} KB]`
   )
@@ -151,8 +151,9 @@ function toolCallsToText(calls: unknown): string {
 
 function scalarToString(value: unknown): string | null {
   if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean')
-    {return String(value)}
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+  }
   return null
 }
 

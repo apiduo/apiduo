@@ -38,6 +38,18 @@ import type { CodingPlanScopedUsagePayload } from '../types'
 
 type Metric = 'consumed' | 'tokens' | 'requests'
 
+/** Running quota total per day, starting from the baseline carried into the cycle. */
+function cumulativeTotals(
+  series: ReadonlyArray<{ consumed: number }>,
+  baseline: number
+): number[] {
+  let running = baseline
+  return series.map((day) => {
+    running += day.consumed
+    return running
+  })
+}
+
 export function CodingPlanUsageChart({
   data,
 }: {
@@ -66,8 +78,7 @@ export function CodingPlanUsageChart({
     Math.ceil((data.end_time + offset) / 86400) -
     Math.floor((data.start_time + offset) / 86400)
   const clipped = cycle && (baseline !== 0 || data.days < elapsedDays)
-  let sum = baseline
-  const totals = cycle ? data.series.map((day) => (sum += day.consumed)) : []
+  const totals = cycle ? cumulativeTotals(data.series, baseline) : []
   const columns: StaticDataTableColumn<(typeof data.series)[number]>[] = [
     { id: 'date', header: t('Date'), cell: (day) => day.date },
     {

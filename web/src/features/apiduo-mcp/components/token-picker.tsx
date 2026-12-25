@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
 import { Check, ChevronDown, Plus } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
@@ -27,6 +27,12 @@ import { describeBlocker, type McpToken } from '../api'
 
 // 新手提示只在页面首次挂载时出现，切换客户端不重播。
 let nudgeShown = false
+
+function consumeNudge(): boolean {
+  if (nudgeShown) return false
+  nudgeShown = true
+  return true
+}
 
 /** `sk-R**********S5aG` is too wide for the trigger; keep the last four. */
 function shortMask(key: string) {
@@ -53,11 +59,7 @@ export function TokenPicker({
 }: TokenPickerProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const nudge = useMemo(() => {
-    if (nudgeShown) return false
-    nudgeShown = true
-    return true
-  }, [])
+  const [nudge] = useState(consumeNudge)
   const wrap = useRef<HTMLDivElement>(null)
   const menuId = useId()
 

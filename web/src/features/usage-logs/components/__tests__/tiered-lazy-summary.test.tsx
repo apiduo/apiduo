@@ -17,11 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
+import { flexRender, type CellContext } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -82,17 +78,19 @@ function makeLog(other: LogOtherData): UsageLog {
 }
 
 function DetailPreview(props: { other: LogOtherData }) {
-  const table = useReactTable({
-    data: [makeLog(props.other)],
-    columns: useCommonLogsColumns(false, false),
-    getCoreRowModel: getCoreRowModel(),
-  })
-  const cell = table
-    .getRowModel()
-    .rows[0].getAllCells()
-    .find((item) => item.column.id === 'content')
-  if (!cell) throw new Error('The log must have a content column')
-  return flexRender(cell.column.columnDef.cell, cell.getContext())
+  const columns = useCommonLogsColumns(false, false)
+  const contentColumn = columns.find(
+    (column) => 'accessorKey' in column && column.accessorKey === 'content'
+  )
+  if (!contentColumn?.cell) {
+    throw new Error('The log must have a content column')
+  }
+  // DetailsCell only reads row.original, so the column definition can render
+  // without building a full table instance in the fixture.
+  const context = {
+    row: { original: makeLog(props.other) },
+  } as unknown as CellContext<UsageLog, unknown>
+  return <>{flexRender(contentColumn.cell, context)}</>
 }
 
 const previousConfig = useSystemConfigStore.getState().config

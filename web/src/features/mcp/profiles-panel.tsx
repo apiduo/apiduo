@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Sparkles } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -317,14 +317,13 @@ export function ProfilesPanel(props: ProfilesPanelProps) {
   }, [draft, base])
 
   const activeModelId = selected ? selected.model_id : null
-  const reportedRef = useMemo<{ value: string | null }>(
-    () => ({ value: null }),
-    []
-  )
-  if (reportedRef.value !== activeModelId) {
-    reportedRef.value = activeModelId
-    props.onActiveModelChange(activeModelId)
-  }
+  const onActiveModelChange = props.onActiveModelChange
+  const reportedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (reportedRef.current === activeModelId) return
+    reportedRef.current = activeModelId
+    onActiveModelChange(activeModelId)
+  }, [activeModelId, onActiveModelChange])
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: mcpKeys.profiles() })

@@ -24,7 +24,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -41,11 +41,9 @@ import { UsageLogsProvider } from '../usage-logs-provider'
 import { UsageLogsTable } from '../usage-logs-table'
 
 function FilterFixture() {
-  const table = useReactTable({
-    data: [],
-    columns: [],
-    getCoreRowModel: getCoreRowModel(),
-  })
+  // The filter bar only hands the table to the view-options menu, which asks
+  // for its columns; this suite exercises URL filters, not column visibility.
+  const table = { getAllColumns: () => [] } as unknown as Table<unknown>
   return (
     <UsageLogsProvider>
       <CommonLogsFilterBar table={table} />

@@ -267,7 +267,7 @@ function fillTemplate(
   template: string,
   values: Record<string, string>
 ): string {
-  return template.replace(
+  return template.replaceAll(
     TEMPLATE_VARIABLE_PATTERN,
     (match, name: string) => values[name] ?? match
   )
