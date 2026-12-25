@@ -245,5 +245,5 @@ git diff --check && git status --short
 | WP2 | 完成 | `cf85d2fba` | 2026-12-25 13:06 | owned 43 → 31（12 键 / 13 诊断清零，无新增）；相关 6 个目录 135 测试文件 1,614 用例通过；`bun check -b` 0 错；oxfmt / markercheck 通过；0 豁免（`billing/index.tsx` 顺带 oxfmt 既有未格式化代码） |
 | WP3 | 完成 | `e9d4edbdd` | 2026-12-25 13:22 | owned 31 → 20（11 键 / 13 诊断清零，无新增）；`apiduo-coding-plan` + `apiduo-login` 31 测试文件 477 用例通过；`bun check -b` 0 错；oxfmt 通过；0 豁免 |
 | WP4 | 完成 | `cb87498cd` | 2026-12-25 13:26 | owned 20 → 11（9 键 / 13 诊断清零，无新增）；dashboard + growth + ops 13 测试文件 116 用例通过；`bun check -b` 0 错；oxfmt / markercheck 通过；0 豁免 |
-| WP5 | 待开始 | | | |
-| WP6 | 待开始 | | | |
+| WP5 | 完成 | `3543b3e17` | 2026-12-25 13:39 | owned 11 → 0（11 键 / 19 诊断清零，无新增）；`apiduo-playground` + `apiduo-appearance` + `playground` 16 测试文件 105 用例通过；`bun check -b` 0 错；oxfmt / markercheck 通过；0 豁免。`composer` 的 `preserve-manual-memoization` 根因是 `capabilityFor(model)` 未 memo，`useMemo` 包住后原有 `attachFiles` 依赖即被编译器接受（其余 10 文件照修） |
+| WP6 | 完成 | `43ab3851d` | 2026-12-25 13:57 | `node scripts/check-lint.mjs --update`：基线重写为 234 文件 / 278 键（上游遗留，含 rc.53 合并 + oxlint 1.93 新规则；移除 2 个上游已修文件条目）；`bun run lint` → `lint: ok (owned 0, legacy upstream 278 entries across 234 files)` |
