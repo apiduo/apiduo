@@ -243,7 +243,7 @@ git diff --check && git status --short
 | --- | --- | --- | --- | --- |
 | WP1 | 完成 | `70aed6f91` | 2026-12-25 12:47 | owned 51 → 43（8 键 / 8 诊断清零，无新增）；34 测试文件 496 用例通过；`bun check -b` 0 错；oxfmt / markercheck 通过；未豁免任何条目 |
 | WP2 | 完成 | `cf85d2fba` | 2026-12-25 13:06 | owned 43 → 31（12 键 / 13 诊断清零，无新增）；相关 6 个目录 135 测试文件 1,614 用例通过；`bun check -b` 0 错；oxfmt / markercheck 通过；0 豁免（`billing/index.tsx` 顺带 oxfmt 既有未格式化代码） |
-| WP3 | 待开始 | | | |
+| WP3 | 完成 | `e9d4edbdd` | 2026-12-25 13:22 | owned 31 → 20（11 键 / 13 诊断清零，无新增）；`apiduo-coding-plan` + `apiduo-login` 31 测试文件 477 用例通过；`bun check -b` 0 错；oxfmt 通过；0 豁免 |
 | WP4 | 待开始 | | | |
 | WP5 | 待开始 | | | |
 | WP6 | 待开始 | | | |
