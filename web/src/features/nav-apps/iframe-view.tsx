@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { createElement, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useNavAppsQuery } from './hooks'
@@ -157,7 +157,9 @@ export function NavAppFrame({ slug }: { slug: string }) {
     <div className='flex h-full min-h-0 flex-col'>
       <div className='flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5'>
         <div className='flex min-w-0 items-center gap-2'>
-          <Icon className='text-muted-foreground size-4 shrink-0' />
+          {createElement(Icon, {
+            className: 'text-muted-foreground size-4 shrink-0',
+          })}
           <span className='truncate text-sm font-medium'>{title}</span>
         </div>
         <div className='flex shrink-0 items-center gap-1'>

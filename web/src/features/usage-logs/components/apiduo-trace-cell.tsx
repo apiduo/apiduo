@@ -250,23 +250,34 @@ function ApiduoTraceSheet({
     | { kind: 'ready'; result: TraceDetailResult }
     | { kind: 'error' }
   >({ kind: 'idle' })
+  // Opening a trace starts from what the cache already knows: a hit renders
+  // ready straight away, a miss starts loading. Adjusted during render so the
+  // sheet never paints the previous trace before the effect below runs.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const requestKey = open ? traceId : null
+  if (requestKey !== loadedKey) {
+    setLoadedKey(requestKey)
+    if (requestKey !== null) {
+      const cached = traceCache.get(requestKey)
+      setState(cached ? { kind: 'ready', result: cached } : { kind: 'loading' })
+    }
+  }
 
   useEffect(() => {
     if (!open) return
 
-    const cached = traceCache.get(traceId)
-    if (cached) {
-      setState({ kind: 'ready', result: cached })
-      return
-    }
-
     let cancelled = false
-    setState({ kind: 'loading' })
     // Only a real answer is cached; a "not found" would hide a trace that lands
     // a second later when the export queue catches up.
     loadTrace(traceId)
       .then((result) => {
-        if (!cancelled) setState({ kind: 'ready', result })
+        if (!cancelled) {
+          setState((prev) =>
+            prev.kind === 'ready' && prev.result === result
+              ? prev
+              : { kind: 'ready', result }
+          )
+        }
       })
       .catch(() => {
         if (!cancelled) setState({ kind: 'error' })

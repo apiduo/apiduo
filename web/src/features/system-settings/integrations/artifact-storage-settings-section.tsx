@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -160,11 +160,14 @@ export function ArtifactStorageSettingsSection({
   const initial = useMemo(() => buildState(settings), [settings])
   const [state, setState] = useState<StorageState>(initial)
   const [baseline, setBaseline] = useState<StorageState>(initial)
-
-  useEffect(() => {
+  // Saved settings arriving (or refreshing) replace the draft. Applied during
+  // render so the form never paints one frame with the previous baseline.
+  const [applied, setApplied] = useState(initial)
+  if (applied !== initial) {
+    setApplied(initial)
     setState(initial)
     setBaseline(initial)
-  }, [initial])
+  }
 
   const dirty = useMemo(
     () => serialize(state) !== serialize(baseline),

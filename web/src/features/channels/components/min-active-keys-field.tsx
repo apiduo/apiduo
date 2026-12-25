@@ -60,6 +60,9 @@ export function MinActiveKeysField({
   const { t } = useTranslation()
   const { control } = useFormContext()
   const keyText = useWatch({ control, name: 'key' }) as string | undefined
+  // react-hook-form hands over a callback ref here; it is a plain prop on the
+  // field object, not a React ref being read during render.
+  const { ref: inputRef } = field
 
   // Derived, never stored: the backend has no standby state, it simply serves the
   // first N available keys. Showing the same arithmetic here keeps the field from
@@ -78,7 +81,7 @@ export function MinActiveKeysField({
           inputMode='numeric'
           disabled={disabled}
           name={field.name}
-          ref={field.ref}
+          ref={inputRef}
           value={field.value ?? 0}
           onChange={(event) => {
             const next = Number.parseInt(event.target.value, 10)

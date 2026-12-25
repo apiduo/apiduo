@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, ChevronDown, ChevronRight } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -67,6 +67,19 @@ const QUERY_METHODS = ['GET', 'POST'] as const
 const CONTENT_TYPES = ['json', 'multipart'] as const
 const TASK_ID_LOCATIONS = ['query', 'path'] as const
 
+/** Everything the dialog derives when it opens with `value`. */
+function dialogStateFromValue(value: string) {
+  const next = parseAdvancedAsyncConfig(value) || createAdvancedAsyncConfig()
+  return {
+    config: next,
+    jsonText: stringifyAdvancedAsyncConfig(next),
+    protocol: detectAdvancedAsyncProtocol(next),
+    upstreamDriver: detectAdvancedAsyncUpstream(next),
+    // 新建时字段映射还是默认的骨架，先展开比让人以为没有这些设置好。
+    advancedOpen: !next.submit.upstream_path.trim(),
+  }
+}
+
 export function AdvancedAsyncEditorDialog({
   open,
   onOpenChange,
@@ -74,33 +87,34 @@ export function AdvancedAsyncEditorDialog({
   onSave,
 }: AdvancedAsyncEditorDialogProps) {
   const { t } = useTranslation()
-  const [config, setConfig] = useState<AdvancedAsyncConfig>(
-    () => parseAdvancedAsyncConfig(value) || createAdvancedAsyncConfig()
-  )
+  const [initial] = useState(() => dialogStateFromValue(value))
+  const [config, setConfig] = useState<AdvancedAsyncConfig>(initial.config)
   const [activeTab, setActiveTab] = useState<'form' | 'json'>('form')
-  const [jsonText, setJsonText] = useState(() =>
-    stringifyAdvancedAsyncConfig(
-      parseAdvancedAsyncConfig(value) || createAdvancedAsyncConfig()
-    )
-  )
+  const [jsonText, setJsonText] = useState(initial.jsonText)
   const [jsonError, setJsonError] = useState<string | null>(null)
-  const [protocol, setProtocol] = useState<AdvancedAsyncProtocol>('ark')
+  const [protocol, setProtocol] = useState<AdvancedAsyncProtocol>(
+    initial.protocol
+  )
   const [upstreamDriver, setUpstreamDriver] =
-    useState<AdvancedAsyncUpstreamDriver>('ark')
-  const [advancedOpen, setAdvancedOpen] = useState(false)
+    useState<AdvancedAsyncUpstreamDriver>(initial.upstreamDriver)
+  const [advancedOpen, setAdvancedOpen] = useState(initial.advancedOpen)
 
-  useEffect(() => {
-    if (!open) return
-    const next = parseAdvancedAsyncConfig(value) || createAdvancedAsyncConfig()
-    setConfig(next)
-    setJsonText(stringifyAdvancedAsyncConfig(next))
-    setJsonError(null)
-    setActiveTab('form')
-    setProtocol(detectAdvancedAsyncProtocol(next))
-    setUpstreamDriver(detectAdvancedAsyncUpstream(next))
-    // 新建时字段映射还是默认的骨架，先展开比让人以为没有这些设置好。
-    setAdvancedOpen(!next.submit.upstream_path.trim())
-  }, [open, value])
+  // 每次打开（或打开期间换了来源值）都从当前 value 重新开始编辑：在渲染期
+  // 直接归位，避免先画一帧上一次的配置再被 effect 覆盖。
+  const [source, setSource] = useState({ open, value })
+  if (source.open !== open || source.value !== value) {
+    setSource({ open, value })
+    if (open) {
+      const next = dialogStateFromValue(value)
+      setConfig(next.config)
+      setJsonText(next.jsonText)
+      setJsonError(null)
+      setActiveTab('form')
+      setProtocol(next.protocol)
+      setUpstreamDriver(next.upstreamDriver)
+      setAdvancedOpen(next.advancedOpen)
+    }
+  }
 
   const validationError = useMemo(
     () => validateAdvancedAsyncConfig(config),

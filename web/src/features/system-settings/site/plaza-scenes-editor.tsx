@@ -25,7 +25,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { Fragment } from 'react'
+import { createElement, Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -494,9 +494,12 @@ function IconPicker(props: {
   return (
     <div className='flex items-center gap-1'>
       <span className='flex size-4 items-center justify-center'>
-        {Icon ? (
-          <Icon className='text-muted-foreground size-4' aria-hidden />
-        ) : null}
+        {Icon
+          ? createElement(Icon, {
+              className: 'text-muted-foreground size-4',
+              'aria-hidden': true,
+            })
+          : null}
       </span>
       <NativeSelect
         value={props.value}

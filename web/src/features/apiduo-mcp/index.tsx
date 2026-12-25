@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { nanoid } from 'nanoid'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -84,9 +84,10 @@ export function ApiduoMcp({ clientId }: { clientId?: string }) {
 
   const tokens = tokensQuery.data ?? []
   const defaultId = (tokens.find(isUsable) ?? tokens[0])?.id
-  useEffect(() => {
-    if (selectedId === undefined && defaultId != null) setSelectedId(defaultId)
-  }, [defaultId, selectedId])
+  // Until the user picks one, the first usable token is selected as soon as
+  // the list arrives. Adjusted during render so no downstream query ever runs
+  // with `undefined` once a default exists.
+  if (selectedId === undefined && defaultId != null) setSelectedId(defaultId)
   const selected = tokens.find((token) => token.id === selectedId) ?? null
 
   const keyQuery = useQuery({

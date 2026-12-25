@@ -48,9 +48,11 @@ export function usePlazaScenesDraft(data: string) {
   // 自己保存后组件会立刻把 dirty 归零，如果这时还没重新取回 options，
   // 用 dirty 当依赖会把旧 props 又写回表单，保存结果看起来像被撤销了。
   const rowsRef = useRef(rows)
-  rowsRef.current = rows
   const snapshotRef = useRef(savedSnapshot)
-  snapshotRef.current = savedSnapshot
+  useEffect(() => {
+    rowsRef.current = rows
+    snapshotRef.current = savedSnapshot
+  })
   useEffect(() => {
     if (serializeSceneRows(rowsRef.current) !== snapshotRef.current) return
     const next = loadSceneRows(data)

@@ -531,21 +531,24 @@ export function ObservabilitySection() {
   const runningMeta = status?.metadata_sample_rate
   const runningContent = status?.content_sample_rate
 
-  const bodyModeLabel = useMemo(() => {
-    const active = BODY_MODES.find((mode) => mode.id === status?.body_mode)
-    if (!active) return '—'
+  let bodyModeLabel = '—'
+  const activeBodyMode = BODY_MODES.find(
+    (mode) => mode.id === status?.body_mode
+  )
+  if (activeBodyMode) {
     // The running window belongs next to the mode: "Head + tail" alone does
     // not say whether the gateway keeps 48 KB or 8 KB per request, and that
     // number is what explains a missing finish_reason in a truncated trace.
-    if (active.id === 'headtail' && status?.body_head_bytes != null) {
-      return t('{{mode}} · {{head}}/{{tail}} KB', {
-        mode: t(active.label),
+    if (activeBodyMode.id === 'headtail' && status?.body_head_bytes != null) {
+      bodyModeLabel = t('{{mode}} · {{head}}/{{tail}} KB', {
+        mode: t(activeBodyMode.label),
         head: bytesToKB(status.body_head_bytes),
         tail: bytesToKB(status.body_tail_bytes ?? 0),
       })
+    } else {
+      bodyModeLabel = t(activeBodyMode.label)
     }
-    return t(active.label)
-  }, [status?.body_mode, status?.body_head_bytes, status?.body_tail_bytes, t])
+  }
 
   // One budget, two fields: raising head has to lower tail in the form, or
   // the save would be refused by the cross-key check after the operator

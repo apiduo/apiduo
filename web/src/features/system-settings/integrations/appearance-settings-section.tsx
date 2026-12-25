@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -322,11 +322,14 @@ export function AppearanceSettingsSection(props: { settings: SiteSettings }) {
   const initial = useMemo(() => buildState(props.settings), [props.settings])
   const [state, setState] = useState<ApiduoAppearance>(initial)
   const [baseline, setBaseline] = useState<ApiduoAppearance>(initial)
-
-  useEffect(() => {
+  // Saved settings arriving (or refreshing) replace the draft. Applied during
+  // render so the form never paints one frame with the previous baseline.
+  const [applied, setApplied] = useState(initial)
+  if (applied !== initial) {
+    setApplied(initial)
     setState(initial)
     setBaseline(initial)
-  }, [initial])
+  }
 
   const dirty = serialize(normalize(state)) !== serialize(normalize(baseline))
   const activePreset = matchPreset(state)

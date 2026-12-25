@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, Receipt } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -113,11 +113,16 @@ export function Billing({ search, onSearchChange }: BillingProps) {
     search.model ?? '',
     search.group ?? '',
   ].join('|')
-  useEffect(() => {
+  // Reset during render, not in an effect: the first render with the new key
+  // must already query page one instead of firing a request with the old cursor.
+  const viewKey = `${tab}|${filterKey}`
+  const [syncedViewKey, setSyncedViewKey] = useState(viewKey)
+  if (viewKey !== syncedViewKey) {
+    setSyncedViewKey(viewKey)
     setCursor('')
     setCursorStack([])
     setLastExport(null)
-  }, [filterKey, tab])
+  }
 
   const overviewQuery = useQuery({
     queryKey: ['billing', 'overview', period, targetUserId ?? null, internal],
@@ -433,7 +438,9 @@ export function Billing({ search, onSearchChange }: BillingProps) {
       }
       if (!list) return <ErrorBlock message={t('Failed to load')} />
       const hasKeyword = userFilter.trim() !== ''
-      const allRetired = list.items.length > 0 && list.items.every((row) => row.status === 'retired')
+      const allRetired =
+        list.items.length > 0 &&
+        list.items.every((row) => row.status === 'retired')
       const statusLabel = list.is_draft ? t('Live') : t('Issued')
       if (list.items.length === 0 && !hasKeyword) {
         return (
@@ -471,60 +478,74 @@ export function Billing({ search, onSearchChange }: BillingProps) {
               {
                 id: 'user',
                 header: t('User'),
-                cell: (row) => row.status === 'retired' ? (row.username || `#${row.user_id}`) : (
-                  <button
-                    type='button'
-                    className='text-primary font-medium hover:underline'
-                    onClick={() =>
-                      onSearchChange({
-                        ...search,
-                        scope: 'self',
-                        period,
-                        user_id: row.user_id,
-                        tab: 'summary',
-                        model: undefined,
-                        group: undefined,
-                      })
-                    }
-                  >
-                    {row.username || `#${row.user_id}`}
-                  </button>
-                ),
+                cell: (row) =>
+                  row.status === 'retired' ? (
+                    row.username || `#${row.user_id}`
+                  ) : (
+                    <button
+                      type='button'
+                      className='text-primary font-medium hover:underline'
+                      onClick={() =>
+                        onSearchChange({
+                          ...search,
+                          scope: 'self',
+                          period,
+                          user_id: row.user_id,
+                          tab: 'summary',
+                          model: undefined,
+                          group: undefined,
+                        })
+                      }
+                    >
+                      {row.username || `#${row.user_id}`}
+                    </button>
+                  ),
               },
               {
                 id: 'requests',
                 header: t('Requests'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.status === 'retired' ? '—' : row.requests.toLocaleString(),
+                cell: (row) =>
+                  row.status === 'retired'
+                    ? '—'
+                    : row.requests.toLocaleString(),
               },
               {
                 id: 'errors',
                 header: t('Errors'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.status === 'retired' ? '—' : row.errors.toLocaleString(),
+                cell: (row) =>
+                  row.status === 'retired' ? '—' : row.errors.toLocaleString(),
               },
               {
                 id: 'refunds',
                 header: t('Refund'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.status === 'retired' ? '—' : row.refunds.toLocaleString(),
+                cell: (row) =>
+                  row.status === 'retired' ? '—' : row.refunds.toLocaleString(),
               },
               {
                 id: 'amount',
                 header: t('Amount'),
                 cellClassName: 'text-right tabular-nums',
-                cell: (row) => row.status === 'retired' ? '—' : formatMoney(row.amount, row.currency),
+                cell: (row) =>
+                  row.status === 'retired'
+                    ? '—'
+                    : formatMoney(row.amount, row.currency),
               },
               {
                 id: 'status',
                 header: t('Status'),
-                cell: (row) => row.status === 'retired' ? (
-                  <Badge variant='outline'>{t('Archive expired')}</Badge>
-                ) : (
-                  <Badge variant={row.is_issued ? 'secondary' : 'outline'}>
-                    {row.is_issued ? t('Issued') : t('In progress (estimated)')}
-                  </Badge>
-                ),
+                cell: (row) =>
+                  row.status === 'retired' ? (
+                    <Badge variant='outline'>{t('Archive expired')}</Badge>
+                  ) : (
+                    <Badge variant={row.is_issued ? 'secondary' : 'outline'}>
+                      {row.is_issued
+                        ? t('Issued')
+                        : t('In progress (estimated)')}
+                    </Badge>
+                  ),
               },
             ]}
           />
@@ -672,50 +693,50 @@ export function Billing({ search, onSearchChange }: BillingProps) {
               !linesQuery.isLoading &&
               !linesQuery.isError &&
               (linesQuery.data?.items.length ?? 0) > 0 && (
-              <>
-                <StaticDataTable
-                  key='billing-detail'
-                  data={linesQuery.data?.items ?? []}
-                  getRowKey={(row) =>
-                    `${row.request_id}-${row.created_at}-${row.type}`
-                  }
-                  tableClassName={
-                    internal ? 'min-w-[1400px]' : 'min-w-[1080px]'
-                  }
-                  columns={lineColumns}
-                />
-                <div className='flex items-center justify-between'>
-                  <span className='text-muted-foreground text-xs'>
-                    {t('Page')} {cursorStack.length + 1}
-                  </span>
-                  <div className='flex gap-2'>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      disabled={cursorStack.length === 0}
-                      onClick={() => {
-                        const stack = [...cursorStack]
-                        const previous = stack.pop() ?? ''
-                        setCursorStack(stack)
-                        setCursor(previous)
-                      }}
-                    >
-                      {t('Previous page')}
-                    </Button>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      disabled={!linesQuery.data?.next_cursor}
-                      onClick={() => {
-                        setCursorStack([...cursorStack, cursor])
-                        setCursor(linesQuery.data?.next_cursor ?? '')
-                      }}
-                    >
-                      {t('Next page')}
-                    </Button>
+                <>
+                  <StaticDataTable
+                    key='billing-detail'
+                    data={linesQuery.data?.items ?? []}
+                    getRowKey={(row) =>
+                      `${row.request_id}-${row.created_at}-${row.type}`
+                    }
+                    tableClassName={
+                      internal ? 'min-w-[1400px]' : 'min-w-[1080px]'
+                    }
+                    columns={lineColumns}
+                  />
+                  <div className='flex items-center justify-between'>
+                    <span className='text-muted-foreground text-xs'>
+                      {t('Page')} {cursorStack.length + 1}
+                    </span>
+                    <div className='flex gap-2'>
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        disabled={cursorStack.length === 0}
+                        onClick={() => {
+                          const stack = [...cursorStack]
+                          const previous = stack.pop() ?? ''
+                          setCursorStack(stack)
+                          setCursor(previous)
+                        }}
+                      >
+                        {t('Previous page')}
+                      </Button>
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        disabled={!linesQuery.data?.next_cursor}
+                        onClick={() => {
+                          setCursorStack([...cursorStack, cursor])
+                          setCursor(linesQuery.data?.next_cursor ?? '')
+                        }}
+                      >
+                        {t('Next page')}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </>
+                </>
               )}
           </CardContent>
         </Card>
@@ -759,7 +780,12 @@ export function Billing({ search, onSearchChange }: BillingProps) {
         ) : null}
         <Button
           size='sm'
-          disabled={scope !== 'self' || !overview || overviewQuery.isError || exportMutation.isPending}
+          disabled={
+            scope !== 'self' ||
+            !overview ||
+            overviewQuery.isError ||
+            exportMutation.isPending
+          }
           onClick={() => exportMutation.mutate()}
         >
           <Download className='size-4' />

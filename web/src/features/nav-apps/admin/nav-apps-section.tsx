@@ -19,9 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react'
 import { Reorder, useDragControls } from 'motion/react'
 import {
-  useEffect,
   useMemo,
-  useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent,
@@ -281,45 +279,42 @@ export function NavAppsSection() {
 
   // Seed once. A background refetch (for example on window focus) must not
   // overwrite edits the admin has not saved yet.
-  const seeded = useRef(false)
+  const [seeded, setSeeded] = useState(false)
   // Revision captured when the form was seeded. Submitting it lets the server
   // reject a save that would overwrite someone else's edit.
-  const revisionRef = useRef('')
-  useEffect(() => {
-    if (seeded.current) return
-    // A fresh installation serialises the empty list as `null`. The form still
-    // has to seed its group order then, otherwise the sortable rows are missing
-    // until the first entry is saved.
-    if (data?.success) {
-      setDraft(Array.isArray(data.data) ? data.data.map(toDraft) : [])
-      setGroupTitle(data.group_title ?? '')
-      const seededGroups = Array.isArray(data.groups) ? data.groups : []
-      setGroups(seededGroups)
-      // Any custom group missing from the stored order is appended, so a group
-      // created by a script still appears in the editor.
-      // A duplicated id would give two Reorder.Item nodes the same value and
-      // break the drag gesture, so the stored list is normalised on the way in.
-      const storedOrder = Array.isArray(data.group_order)
-        ? [...new Set(data.group_order)]
-        : []
-      const known = new Set([...storedOrder, ...SORTABLE_GROUP_IDS])
-      const merged = [
-        ...storedOrder,
-        ...seededGroups
-          .map((group) => group.slug)
-          .filter((slug) => !known.has(slug)),
-      ]
-      // Orders saved before this release have no entry for the default group.
-      // Appending it keeps the familiar bottom position instead of making the
-      // group jump to the top the first time the page is opened.
-      for (const id of SORTABLE_GROUP_IDS) {
-        if (!merged.includes(id)) merged.push(id)
-      }
-      setGroupOrder(merged)
-      revisionRef.current = data.revision ?? ''
-      seeded.current = true
+  const [revision, setRevision] = useState('')
+  // A fresh installation serialises the empty list as `null`. The form still
+  // has to seed its group order then, otherwise the sortable rows are missing
+  // until the first entry is saved.
+  if (!seeded && data?.success) {
+    setSeeded(true)
+    setDraft(Array.isArray(data.data) ? data.data.map(toDraft) : [])
+    setGroupTitle(data.group_title ?? '')
+    const seededGroups = Array.isArray(data.groups) ? data.groups : []
+    setGroups(seededGroups)
+    // Any custom group missing from the stored order is appended, so a group
+    // created by a script still appears in the editor.
+    // A duplicated id would give two Reorder.Item nodes the same value and
+    // break the drag gesture, so the stored list is normalised on the way in.
+    const storedOrder = Array.isArray(data.group_order)
+      ? [...new Set(data.group_order)]
+      : []
+    const known = new Set([...storedOrder, ...SORTABLE_GROUP_IDS])
+    const merged = [
+      ...storedOrder,
+      ...seededGroups
+        .map((group) => group.slug)
+        .filter((slug) => !known.has(slug)),
+    ]
+    // Orders saved before this release have no entry for the default group.
+    // Appending it keeps the familiar bottom position instead of making the
+    // group jump to the top the first time the page is opened.
+    for (const id of SORTABLE_GROUP_IDS) {
+      if (!merged.includes(id)) merged.push(id)
     }
-  }, [data])
+    setGroupOrder(merged)
+    setRevision(data.revision ?? '')
+  }
 
   // Slugs already committed cannot change: they are the identity the sidebar
   // and the frame route use.
@@ -618,7 +613,7 @@ export function NavAppsSection() {
         groups: groups.map((group, index) => ({ ...group, sort: index })),
         group_order: groupOrder,
         group_title: groupTitle.trim(),
-        base_revision: revisionRef.current,
+        base_revision: revision,
       })
     } catch {
       // The mutation's onError already surfaced the server message.
@@ -629,7 +624,7 @@ export function NavAppsSection() {
       setDraft(result.data.map(toDraft))
       if (Array.isArray(result.groups)) setGroups(result.groups)
       if (Array.isArray(result.group_order)) setGroupOrder(result.group_order)
-      revisionRef.current = result.revision ?? ''
+      setRevision(result.revision ?? '')
     }
   }
 
