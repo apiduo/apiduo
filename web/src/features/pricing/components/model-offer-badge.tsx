@@ -160,7 +160,11 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
 
   const meta: { key: string; text: string; className?: string }[] = []
   if (offer.group) {
-    meta.push({ key: 'group', text: offer.group, className: 'font-mono' })
+    meta.push({
+      key: 'group',
+      text: offer.group,
+      className: 'plaza-offer__group font-mono',
+    })
   }
   if (promoName) {
     meta.push({
@@ -173,7 +177,13 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   if (aboveGroup) {
     meta.push({ key: 'above', text: aboveGroup, className: 'text-destructive' })
   }
-  if (remaining) meta.push({ key: 'remaining', text: remaining })
+  if (remaining) {
+    meta.push({
+      key: 'remaining',
+      text: remaining,
+      className: 'plaza-offer__remaining',
+    })
+  }
   if (groups) meta.push({ key: 'groups', text: groups })
   if (retiring) meta.push({ key: 'retiring', text: retiring })
 
@@ -182,7 +192,7 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
     .join(' · ')
 
   return (
-    <span className='plaza-offer flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+    <span className='plaza-offer flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1'>
       <Badge
         variant='outline'
         data-promo-theme={promo ? promoTheme(promo) : 'default'}
@@ -213,15 +223,16 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
         </strong>
       </Badge>
       {props.showMeta !== false && meta.length > 0 && (
-        <span
-          className='text-muted-foreground block min-w-0 truncate text-xs'
-          title={title}
-        >
+        <span className='plaza-offer__meta' title={title}>
           {meta.map((part, index) => (
             <Fragment key={part.key}>
               {/* 分隔符跟在前一项自身的包裹元素里，CSS 隐藏整项时不留孤立的「·」 */}
               <span className={part.className}>
-                {index > 0 && <span aria-hidden='true'> · </span>}
+                {index > 0 && (
+                  <span aria-hidden='true' className='plaza-offer__sep'>
+                    ·
+                  </span>
+                )}
                 {part.key === 'remaining' ? (
                   <>
                     {/* 4 列卡的票券行约 300px 宽：低于 320px 改用短倒计时，

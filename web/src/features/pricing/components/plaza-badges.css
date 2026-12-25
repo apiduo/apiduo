@@ -281,6 +281,101 @@ For commercial licensing, please contact support@quantumnous.com
   opacity: 0.55;
 }
 
+/* Neutral condition capsule beside the ticket: group / promo / personal /
+   limit / countdown. No campaign colours and no shadow — its shape comes from
+   an opaque mix of foreground over the card surface plus a 1px edge, so it
+   stays visible on themes whose panel sits close to the card (the earlier
+   `foreground 6%` fill was ~1.02:1 against the light-green panel and read as
+   plain text). Glass templates swap in the opaque page colour. */
+.plaza-offer {
+  --offer-surface: var(--card);
+  --offer-meta-bg: color-mix(
+    in srgb,
+    var(--foreground) 11%,
+    var(--offer-surface)
+  );
+  --offer-meta-border: color-mix(
+    in srgb,
+    var(--foreground) 29%,
+    var(--offer-surface)
+  );
+  --offer-meta-ink: color-mix(
+    in srgb,
+    var(--foreground) 78%,
+    var(--offer-surface)
+  );
+  --offer-meta-highlight: rgb(255 255 255 / 0.55);
+}
+.dark .plaza-offer {
+  --offer-meta-bg: color-mix(
+    in srgb,
+    var(--foreground) 10%,
+    var(--offer-surface)
+  );
+  --offer-meta-border: color-mix(
+    in srgb,
+    var(--foreground) 30%,
+    var(--offer-surface)
+  );
+  --offer-meta-ink: color-mix(
+    in srgb,
+    var(--foreground) 84%,
+    var(--offer-surface)
+  );
+  --offer-meta-highlight: rgb(255 255 255 / 0.08);
+}
+body[data-ap-template='glass'] .plaza-offer {
+  --offer-surface: var(--background);
+}
+.plaza-offer__meta {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding-inline: 7px;
+  overflow: hidden;
+  border: 1px solid var(--offer-meta-border);
+  border-radius: 9999px;
+  background: var(--offer-meta-bg);
+  box-shadow: inset 0 1px 0 var(--offer-meta-highlight);
+  color: var(--offer-meta-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.plaza-offer__meta > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The group name is short and tells whose price this is: never truncate it. */
+.plaza-offer__meta > .plaza-offer__group {
+  flex: none;
+}
+/* Campaign names yield first: when the ticket + capsule cannot both fit, the
+   promo name collapses away before the group, the countdown or the limit do,
+   instead of shrinking every field into `li… · ‥`. */
+.plaza-offer__meta > .plaza-offer__promo {
+  flex: 0 1000 auto;
+}
+.plaza-offer__meta > .plaza-offer__remaining {
+  flex: none;
+  overflow: visible;
+  font-weight: 600;
+}
+.plaza-offer__sep {
+  margin-inline: 4px;
+  opacity: 0.55;
+  font-weight: 400;
+}
+
 /* Narrow card heads (4-column grid around 1280-1400px) cannot fit the ticket,
    the group, the promo name and the countdown on one line: keep ticket, group
    and countdown; the promo name drops out (the red 上新 badge still marks new
@@ -288,6 +383,9 @@ For commercial licensing, please contact support@quantumnous.com
 @container offer (max-width: 280px) {
   .plaza-card .plaza-offer__promo {
     display: none;
+  }
+  .plaza-offer__sep {
+    margin-inline: 3px;
   }
 }
 

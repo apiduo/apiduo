@@ -235,6 +235,39 @@ describe('campaign prices', () => {
     expect(screen.queryByText(/% off/)).toBeNull()
   })
 
+  it('frames the condition line as a capsule with named group, promo and countdown parts', () => {
+    const model: PricingModel = {
+      ...baseModel,
+      model_name: 'kimi-k3.2-flash',
+      enable_groups: ['cn', 'default', 'kimi', 'lite', 'zhipu'],
+      group_ratio: { cn: 0.5, default: 1, kimi: 0.65, lite: 0.4, zhipu: 0.6 },
+      serverNow: 100,
+      promo: {
+        source: 'new_model',
+        kind: 'discount',
+        factor: 0.8,
+        ends_at: 100 + 4 * 86400,
+      },
+    }
+    const { container } = render(<ModelOfferBadge model={model} />)
+    expect(screen.getByText('Save up to 68%')).toBeVisible()
+    const capsule = container.querySelector('.plaza-offer__meta') as HTMLElement
+    expect(capsule).toBeVisible()
+    expect(capsule).toHaveAttribute(
+      'title',
+      'Save up to 68% · lite · New model offer · 4 days left'
+    )
+    expect(capsule.querySelector('.plaza-offer__group')).toHaveTextContent(
+      'lite'
+    )
+    expect(capsule.querySelector('.plaza-offer__promo')).toHaveTextContent(
+      'New model offer'
+    )
+    expect(capsule.querySelector('.plaza-offer__remaining')).toHaveTextContent(
+      '4 days left'
+    )
+  })
+
   it('keeps the new flag inline on the single-line title row', () => {
     const model: PricingModel = {
       ...baseModel,
