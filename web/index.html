@@ -71,6 +71,24 @@
                     encodeURIComponent(model) +
                     '&hours=24'
                 )
+                // Only hint a known first choice. i18next still owns fallback.
+                var files = /* locale-hints */ {}
+                var choice =
+                  localStorage.getItem('i18nextLng') ||
+                  navigator.languages[0] ||
+                  navigator.language
+                var lang = choice.trim().toLowerCase().replace(/_/g, '-')
+                if (lang === 'zhcn' || lang === 'zh-cn') lang = 'zh'
+                if (lang === 'zhtw') lang = 'zh-tw'
+                if (lang.indexOf('zh') !== 0) lang = lang.split('-')[0]
+                if (!Array.isArray(files[lang])) return
+                files[lang].forEach(function (url) {
+                  var link = document.createElement('link')
+                  link.rel = 'preload'
+                  link.as = 'script'
+                  link.href = url
+                  document.head.appendChild(link)
+                })
               }
             }
           }

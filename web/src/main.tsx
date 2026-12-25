@@ -63,6 +63,19 @@ const router = createRouter({
   defaultPreloadStaleTime: 0,
 })
 
+// APIDUO:plaza-prefetch:BEGIN
+// Load code alongside translations without running loaders or guards twice.
+if (/^\/pricing\/[^/]+\/?$/.test(window.location.pathname)) {
+  const details = router.routesById['/pricing/$modelId/']
+  void router.loadRouteChunk(details)?.catch(() => undefined)
+  if (parseAppSearch(window.location.search).tab === 'performance') {
+    void import('@/features/pricing/components/model-details-performance').catch(
+      () => undefined
+    )
+  }
+}
+// APIDUO:plaza-prefetch:END
+
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {
   interface Register {

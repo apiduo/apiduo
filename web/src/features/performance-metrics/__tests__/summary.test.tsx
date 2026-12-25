@@ -1,5 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+/* APIDUO:boot-prefetch:BEGIN */
+import { render, screen } from '@testing-library/react'
+/* APIDUO:boot-prefetch:END */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PerformanceOverview } from '@/features/dashboard/components/models/performance-overview'
@@ -141,13 +143,13 @@ describe('server performance summaries', () => {
   })
 
   /* APIDUO:boot-prefetch:BEGIN */
-  it('feeds the uptime chart from the backend series rather than group averages', async () => {
+  it('renders both trends with the cached performance table on first render', () => {
     renderModelDetails()
-    await waitFor(() =>
-      expect(
-        screen.getByRole('img', { name: /Uptime 99\.01%/ })
-      ).toBeVisible()
-    )
+    expect(screen.getByRole('table')).toBeVisible()
+    expect(
+      screen.getByRole('img', { name: /Latency trend .*Average TTFT 100 ms/ })
+    ).toBeVisible()
+    expect(screen.getByRole('img', { name: /Uptime 99\.01%/ })).toBeVisible()
     expect(
       screen.queryByRole('img', { name: /Uptime 50\.00%/ })
     ).not.toBeInTheDocument()

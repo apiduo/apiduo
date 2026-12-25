@@ -1,7 +1,9 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { defineConfig, loadEnv } from '@rsbuild/core'
+/* APIDUO:plaza-prefetch:BEGIN */
+import { defineConfig, loadEnv, type RsbuildPluginAPI } from '@rsbuild/core'
+/* APIDUO:plaza-prefetch:END */
 import { pluginReact } from '@rsbuild/plugin-react'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 import { tanstackRouter } from '@tanstack/router-plugin/rspack'
@@ -24,7 +26,34 @@ export default defineConfig(({ envMode }) => {
   ) as Record<string, { target: string; changeOrigin: boolean }>
 
   return {
-    plugins: [pluginReact(), pluginTailwindcss({ optimize: false })],
+    /* APIDUO:plaza-prefetch:BEGIN */
+    plugins: [
+      pluginReact(),
+      pluginTailwindcss({ optimize: false }),
+      {
+        name: 'pricing-locale-hints',
+        setup(api: RsbuildPluginAPI) {
+          if (!isProd) return
+          api.modifyHTML((html, { compilation }) => {
+            const files: Record<string, string[]> = {}
+            for (const [name, chunk] of compilation.namedChunks) {
+              const locale = name.match(
+                /^locale-([a-z]{2}(?:-TW)?)(?:-apiduo)?$/
+              )
+              if (!locale) continue
+              const key = locale[1].toLowerCase()
+              for (const file of chunk.files) {
+                if (!/^static\/[\w./-]+\.js$/.test(file)) continue
+                files[key] ??= []
+                files[key].push(`/${file}`)
+              }
+            }
+            return html.replace('/* locale-hints */ {}', JSON.stringify(files))
+          })
+        },
+      },
+    ],
+    /* APIDUO:plaza-prefetch:END */
     // Rsbuild 2: replaces deprecated `performance.chunkSplit` (RSPack 2 aligned)
     splitChunks: {
       preset: 'default',
@@ -88,6 +117,11 @@ export default defineConfig(({ envMode }) => {
         /* APIDUO:frontend-split:BEGIN */
         module: {
           rules: [
+            {
+              // The public table entry only re-exports components and constants.
+              test: /[\\/]src[\\/]components[\\/]data-table[\\/]index\.ts$/,
+              sideEffects: false,
+            },
             {
               // The icon picker and renderer need variant flags, not catalog descriptions.
               test: /[\\/]@lobehub[\\/]icons[\\/]es[\\/]toc\.json$/,

@@ -35,16 +35,6 @@ const Api = lazy(() =>
     default: module.ModelDetailsApi,
   }))
 )
-const LatencyChart = lazy(() =>
-  import('./model-details-trend-charts').then((module) => ({
-    default: module.LatencyTrendChart,
-  }))
-)
-const UptimeChart = lazy(() =>
-  import('./model-details-trend-charts').then((module) => ({
-    default: module.UptimeTrendChart,
-  }))
-)
 
 export function ModelDetailsDrawer(props: ComponentProps<typeof Drawer>) {
   return (
@@ -72,22 +62,6 @@ export function ModelDetailsApi(props: ComponentProps<typeof Api>) {
   return (
     <Suspense fallback={<Skeleton className='h-64 w-full' />}>
       <Api {...props} />
-    </Suspense>
-  )
-}
-
-export function LatencyTrendChart(props: ComponentProps<typeof LatencyChart>) {
-  return (
-    <Suspense fallback={<Skeleton className='h-64 w-full sm:h-72' />}>
-      <LatencyChart {...props} />
-    </Suspense>
-  )
-}
-
-export function UptimeTrendChart(props: ComponentProps<typeof UptimeChart>) {
-  return (
-    <Suspense fallback={<Skeleton className='h-56 w-full sm:h-64' />}>
-      <UptimeChart {...props} />
     </Suspense>
   )
 }

@@ -30,7 +30,10 @@ import { toUptimeSeries, type UptimePoint } from '../lib/uptime'
 // APIDUO:plaza-uptime:END
 import type { PricingModel } from '../types'
 // APIDUO:plaza:BEGIN
-import { LatencyTrendChart, UptimeTrendChart } from './lazy-details'
+import {
+  LatencyTrendChart,
+  UptimeTrendChart,
+} from './model-details-trend-charts'
 // APIDUO:plaza:END
 import { UptimeSparkline } from './model-details-uptime-sparkline'
 

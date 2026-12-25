@@ -1628,3 +1628,12 @@ files	474
 blocks	2369
 added	27026
 deleted	8724
+# 2026-12-25 模型详情页二轮提速：入口并行加载详情与性能页代码，HTML 按首选语言
+# 提示构建生成的两份词典，Rsbuild 仅对表格统一出口声明无副作用。趋势图随性能页加载，
+# 回归测试验证表格和两张图同步可见。入口、构建规则和性能页接线须改上游文件。
+# markercheck -cost 实测 474 files / 2373 blocks / 27100 added / 8728 deleted，
+# 较上一段 +0 files / +4 blocks / +74 added / +4 deleted。
+files	474
+blocks	2373
+added	27100
+deleted	8728

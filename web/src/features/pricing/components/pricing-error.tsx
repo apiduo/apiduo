@@ -16,28 +16,43 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+// APIDUO:plaza-prefetch:BEGIN
+import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ErrorState } from '@/components/error-state'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
+// A failed animation chunk must still leave the user a working retry button.
+const ErrorState = lazy<typeof PricingAlert>(() =>
+  import('@/components/error-state')
+    .then((module) => ({ default: module.ErrorState }))
+    .catch(() => ({ default: PricingAlert }))
+)
+
 export function PricingError(props: { cached?: boolean; onRetry: () => void }) {
   const { t } = useTranslation()
-  if (!props.cached) {
-    return (
-      <ErrorState
-        title={t('Could not load model prices.')}
-        onRetry={props.onRetry}
-      />
-    )
-  }
+  const title = props.cached
+    ? t('Refresh failed. Showing saved prices.')
+    : t('Could not load model prices.')
+  const alert = <PricingAlert title={title} onRetry={props.onRetry} />
+  if (props.cached) return alert
+  return (
+    <Suspense fallback={alert}>
+      <ErrorState title={title} onRetry={props.onRetry} />
+    </Suspense>
+  )
+}
+
+function PricingAlert(props: { title: string; onRetry: () => void }) {
+  const { t } = useTranslation()
   return (
     <Alert className='mb-4 flex items-center justify-between gap-2'>
-      <AlertTitle>{t('Refresh failed. Showing saved prices.')}</AlertTitle>
+      <AlertTitle>{props.title}</AlertTitle>
       <Button variant='outline' size='sm' onClick={props.onRetry}>
         {t('Retry')}
       </Button>
     </Alert>
   )
 }
+// APIDUO:plaza-prefetch:END
