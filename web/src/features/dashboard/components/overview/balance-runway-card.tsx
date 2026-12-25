@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { CalendarClock, TriangleAlert, Wallet } from 'lucide-react'
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
@@ -65,11 +65,12 @@ export function BalanceRunwayCard() {
   const user = useAuthStore((state) => state.auth.user)
   const balance = Number(user?.quota ?? 0)
 
-  const timeRange = useMemo(() => {
+  // 时间窗与时区偏移挂载时取一次即可；渲染期不读时钟。
+  const [timeRange] = useState(() => {
     const end = Math.floor(Date.now() / 1000)
     return { start_timestamp: end - RUNWAY_DAYS * 86400, end_timestamp: end }
-  }, [])
-  const tzOffset = useMemo(() => -new Date().getTimezoneOffset(), [])
+  })
+  const [tzOffset] = useState(() => -new Date().getTimezoneOffset())
 
   const query = useQuery({
     queryKey: [

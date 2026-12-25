@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { formatMonthDay } from '@/lib/time'
@@ -47,9 +48,10 @@ function resolveState(index: number, reachedIndex: number): PhaseState {
  */
 export function AnnouncementTimeline({ phases }: AnnouncementTimelineProps) {
   const { t } = useTranslation()
+  // 阶段三态按打开页面时的时间判定（公告面板只在打开时渲染一次）。
+  const [now] = useState(() => Date.now())
   if (phases.length === 0) return null
 
-  const now = Date.now()
   // 最后一个已经到达的阶段就是「当前」；一个都没到则为 -1，全部未开始
   const reachedIndex = phases.reduce(
     (last, phase, index) =>

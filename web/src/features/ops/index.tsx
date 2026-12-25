@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   CartesianGrid,
@@ -107,19 +107,22 @@ export function ServiceHealth() {
   const [breakdownPageSize, setBreakdownPageSize] = useState(DEFAULT_PAGE_SIZE)
 
   const range = RANGES.find((r) => r.key === rangeKey) ?? RANGES[0]
-  const to = Math.floor(Date.now() / 1000)
-  const from = to - range.span
+  // 时间窗右端点每次取数时现算：渲染期不读时钟，同时 60s 轮询的窗口持续前移。
+  const windowOf = () => {
+    const to = Math.floor(Date.now() / 1000)
+    return { from: to - range.span, to }
+  }
 
   const series = useQuery({
     queryKey: ['ops-series', rangeKey, modelFilter],
     queryFn: () =>
-      getOpsSeries({ from, to, bucket: range.bucket, model: modelFilter }),
+      getOpsSeries({ ...windowOf(), bucket: range.bucket, model: modelFilter }),
     refetchInterval: 60_000,
   })
 
   const margins = useQuery({
     queryKey: ['ops-margins', rangeKey],
-    queryFn: () => getOpsMargins({ from, to }),
+    queryFn: () => getOpsMargins(windowOf()),
     refetchInterval: 60_000,
   })
 
@@ -131,13 +134,13 @@ export function ServiceHealth() {
 
   const clusters = useQuery({
     queryKey: ['ops-clusters', rangeKey, modelFilter],
-    queryFn: () => getOpsClusters({ from, to, model: modelFilter }),
+    queryFn: () => getOpsClusters({ ...windowOf(), model: modelFilter }),
     refetchInterval: 60_000,
   })
 
   const changes = useQuery({
     queryKey: ['ops-changes', rangeKey],
-    queryFn: () => getOpsChanges({ from, to }),
+    queryFn: () => getOpsChanges(windowOf()),
     refetchInterval: 60_000,
   })
 
@@ -155,15 +158,19 @@ export function ServiceHealth() {
 
   const breakdown = useQuery({
     queryKey: ['ops-breakdown', rangeKey, dim, modelFilter],
-    queryFn: () => getOpsBreakdown({ from, to, dim, model: modelFilter }),
+    queryFn: () => getOpsBreakdown({ ...windowOf(), dim, model: modelFilter }),
     refetchInterval: 60_000,
   })
 
   const breakdownRows = breakdown.data?.rows ?? []
   // 换维度/换时间窗/换筛选词都回到第一页：停在旧页码上会看到一张空表。
-  useEffect(() => {
+  // 渲染期归位，避免先按旧页码渲染一帧。
+  const breakdownKey = `${dim}|${rangeKey}|${modelFilter}|${breakdownPageSize}`
+  const [syncedBreakdownKey, setSyncedBreakdownKey] = useState(breakdownKey)
+  if (breakdownKey !== syncedBreakdownKey) {
+    setSyncedBreakdownKey(breakdownKey)
     setBreakdownPage(1)
-  }, [dim, rangeKey, modelFilter, breakdownPageSize])
+  }
   const breakdownPageRows = slicePage(
     breakdownRows,
     breakdownPage,
@@ -256,9 +263,7 @@ export function ServiceHealth() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {series.isLoading ? (
-                <Skeleton className='h-72 w-full' />
-              ) : null}
+              {series.isLoading ? <Skeleton className='h-72 w-full' /> : null}
               {!series.isLoading && points.length === 0 ? (
                 <div className='py-16 text-center'>
                   <p className='text-muted-foreground text-sm'>
@@ -812,6 +817,8 @@ function IncidentBoard() {
   const [showClosed, setShowClosed] = useState(false)
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
+  // 「Nothing open. Since HH:MM」的基准时刻：打开面板时取一次，渲染期不读时钟。
+  const [since] = useState(() => Math.floor(Date.now() / 1000))
 
   const shift = useQuery({
     queryKey: ['ops-shift'],
@@ -955,7 +962,7 @@ function IncidentBoard() {
 
         {items.length === 0 ? (
           <p className='text-muted-foreground py-6 text-center text-sm'>
-            {t('Nothing open. Since')} {clock(Math.floor(Date.now() / 1000))}
+            {t('Nothing open. Since')} {clock(since)}
           </p>
         ) : (
           items.map((inc) => (

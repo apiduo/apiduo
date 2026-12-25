@@ -105,13 +105,14 @@ export function CapacityPlanner() {
   const [horizon, setHorizon] = useState<number>(DEFAULT_HORIZON)
   const [dimension, setDimension] = useState<'model' | 'channel'>('model')
 
-  const timeRange = useMemo(() => {
+  // 时间窗与时区偏移挂载时取一次即可；渲染期不读时钟。
+  const [timeRange] = useState(() => {
     const end = Math.floor(Date.now() / 1000)
     const start = end - HISTORY_DAYS * 86400
     return { start_timestamp: start, end_timestamp: end }
-  }, [])
+  })
 
-  const tzOffset = useMemo(() => -new Date().getTimezoneOffset(), [])
+  const [tzOffset] = useState(() => -new Date().getTimezoneOffset())
 
   const query = useQuery({
     queryKey: [
@@ -435,12 +436,13 @@ export function CapacityPlanner() {
                         <td className='px-3 py-2 text-right font-mono text-xs tabular-nums'>
                           {(() => {
                             const q = qualityByKey[row.key]
-                            if (!q)
-                              {return (
+                            if (!q) {
+                              return (
                                 <span className='text-muted-foreground/50'>
                                   —
                                 </span>
-                              )}
+                              )
+                            }
                             return q.fail_rate >= 0.2 ? (
                               <span className='text-destructive font-semibold'>
                                 {(q.fail_rate * 100).toFixed(1)}%
@@ -455,12 +457,13 @@ export function CapacityPlanner() {
                         <td className='px-3 py-2 text-right font-mono text-xs tabular-nums'>
                           {(() => {
                             const q = qualityByKey[row.key]
-                            if (!q)
-                              {return (
+                            if (!q) {
+                              return (
                                 <span className='text-muted-foreground/50'>
                                   —
                                 </span>
-                              )}
+                              )
+                            }
                             return q.p95_ms >= 10000 ? (
                               <span className='text-destructive font-semibold'>
                                 {(q.p95_ms / 1000).toFixed(1)}s

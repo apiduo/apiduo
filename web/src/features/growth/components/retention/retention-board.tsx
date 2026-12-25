@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Users, Wallet } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
@@ -88,7 +88,8 @@ export function RetentionBoard() {
   const [topUpRow, setTopUpRow] = useState<RetentionRow | null>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const tzOffset = useMemo(() => -new Date().getTimezoneOffset(), [])
+  // 时区偏移挂载时取一次即可；渲染期不读时钟。
+  const [tzOffset] = useState(() => -new Date().getTimezoneOffset())
 
   const query = useQuery({
     queryKey: ['dashboard', 'user-balances', HISTORY_DAYS, tzOffset],
@@ -150,9 +151,13 @@ export function RetentionBoard() {
   // 分页必须做在前端渲染这一层：接口一次返回全部有消耗的客户，
   // 每个客户 14 天序列，几千个客户时一次性挂载几千个 <tr> 会把主线程锁死。
   // 汇总计数仍然按全量算，分页只影响渲染。
-  useEffect(() => {
+  // 筛选或每页条数变化时回到第一页；渲染期归位，避免先按旧页码渲染一帧。
+  const pageKey = `${filter}|${pageSize}`
+  const [syncedPageKey, setSyncedPageKey] = useState(pageKey)
+  if (pageKey !== syncedPageKey) {
+    setSyncedPageKey(pageKey)
     setPage(1)
-  }, [filter, pageSize])
+  }
 
   const pagedRows = slicePage(visibleRows, page, pageSize)
 

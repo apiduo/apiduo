@@ -22,7 +22,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -493,14 +493,18 @@ function SegmentPanel({
   // 每个按键都发请求 = 每个按键一次全量聚合。输入一个 8 字符的用户名
   // 会排队十几个请求，运营感受是「打字卡、翻页慢」。
   const debouncedKeyword = useDebounce(keywordInput.trim(), 300)
-
-  useEffect(() => {
+  // 防抖后的关键词落到查询条件里并回到第一页：渲染期归位，避免先用旧条件发一次请求。
+  const [appliedKeyword, setAppliedKeyword] = useState(debouncedKeyword)
+  if (appliedKeyword !== debouncedKeyword) {
+    setAppliedKeyword(debouncedKeyword)
     setQuery((prev) =>
       prev.keyword === debouncedKeyword
         ? prev
         : { ...prev, keyword: debouncedKeyword, page: 1 }
     )
-  }, [debouncedKeyword])
+  }
+  // 数据新鲜度按打开页面时的时间判断，渲染期不读时钟。
+  const [nowSec] = useState(() => Date.now() / 1000)
 
   const overview = useQuery({
     queryKey: growthKeys.overview,
@@ -521,11 +525,8 @@ function SegmentPanel({
   const maxPages = Math.max(1, Math.ceil(total / query.pageSize))
   const currentPage = Math.min(query.page, maxPages)
 
-  const stale = useMemo(() => {
-    const freshAt = overview.data?.data_fresh_at
-    if (!freshAt) return true
-    return Date.now() / 1000 - freshAt > 7200
-  }, [overview.data])
+  const freshAt = overview.data?.data_fresh_at
+  const stale = !freshAt || nowSec - freshAt > 7200
 
   return (
     <div className='space-y-3'>
@@ -1150,9 +1151,14 @@ function RulePanel() {
   })
 
   // 表单用本地副本：直接绑定查询结果的话，后台一刷新就会把正在编辑的数字冲掉。
-  useEffect(() => {
-    if (settings.data) setDraft(settings.data)
-  }, [settings.data])
+  // 查询结果到达/刷新时把它同步进副本，渲染期归位，不等 effect。
+  const [appliedSettings, setAppliedSettings] = useState<GrowthSettings | null>(
+    null
+  )
+  if (settings.data && appliedSettings !== settings.data) {
+    setAppliedSettings(settings.data)
+    setDraft(settings.data)
+  }
 
   const save = useMutation({
     mutationFn: (body: GrowthSettings) => updateGrowthSettings(body),
