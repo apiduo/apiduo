@@ -85,6 +85,26 @@ describe('campaign prices', () => {
       'title',
       'Save up to 55% · vip · Holiday deal · 2 hours left · Only vip · Retiring'
     )
+    // 主胶囊用 note 角色承载完整可读句（span 的隐式角色不能被命名），
+    // 内部视觉数字与右侧说明行对读屏隐藏，避免同一句话读两遍。
+    expect(ticket).toHaveAttribute('role', 'note')
+    expect(ticket).toHaveAttribute(
+      'aria-label',
+      'Save up to 55% · vip · Holiday deal · 2 hours left · Only vip · Retiring'
+    )
+    expect(
+      screen.getByRole('note', {
+        name: 'Save up to 55% · vip · Holiday deal · 2 hours left · Only vip · Retiring',
+      })
+    ).toBe(ticket)
+    expect(ticket?.querySelector('strong')).toHaveAttribute(
+      'aria-hidden',
+      'true'
+    )
+    expect(card?.querySelector('.plaza-offer__meta')).toHaveAttribute(
+      'aria-hidden',
+      'true'
+    )
     const icon = ticket?.querySelector('svg')
     expect(icon).toBeVisible()
     expect(icon).toHaveAttribute('aria-hidden', 'true')
@@ -118,7 +138,7 @@ describe('campaign prices', () => {
       />
     )
     expect(screen.getByText('Save up to 30%')).toBeVisible()
-    expect(screen.getByText('Personal discount')).toBeVisible()
+    expect(screen.getByText('Your discount')).toBeVisible()
     expect(screen.getByText('Input').parentElement).toHaveTextContent('7')
     expect(screen.queryByText('Holiday deal')).toBeNull()
     rerender(
@@ -401,7 +421,7 @@ describe('campaign prices', () => {
         ends_at: 100,
       },
     }
-    render(<ModelOfferBadge model={model} />)
+    const { container } = render(<ModelOfferBadge model={model} />)
     try {
       for (const [language, expected] of [
         ['zhCN', '9.95 fold'],
@@ -419,6 +439,12 @@ describe('campaign prices', () => {
       // 中文语境附带百分比存根；测试环境无翻译资源，键按原文插值。
       await act(() => i18next.changeLanguage('zhCN'))
       expect(screen.getByText('-0.5%')).toBeVisible()
+      // 存根与折数同样对读屏隐藏，完整句由主胶囊的 aria-label 承担。
+      const pill = container.querySelector('.plaza-promo') as HTMLElement
+      const stub = pill.querySelector('.plaza-promo__stub')
+      expect(stub).toHaveTextContent('-0.5%')
+      expect(stub).toHaveAttribute('aria-hidden', 'true')
+      expect(pill.getAttribute('aria-label')).toContain('9.95 fold')
     } finally {
       await act(() => i18next.changeLanguage(previous))
     }

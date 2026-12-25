@@ -1705,6 +1705,7 @@
     "Above group price": "Дороже цены группы",
     "Not available in this group": "Недоступно в этой группе",
     "Group {{ratio}}": "Группа {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "База скидки · без множителей групп, акций и личных скидок"
+    "Discount base · excludes group multipliers, offers and personal discounts": "База скидки · без множителей групп, акций и личных скидок",
+    "Your discount": "Ваша скидка"
   }
 }

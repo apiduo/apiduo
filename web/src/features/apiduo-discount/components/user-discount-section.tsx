@@ -119,7 +119,7 @@ export const UserDiscountSection = forwardRef<
     <>
       {load.status === 'error' && (
         <ErrorState
-          title={t('Personal discount')}
+          title={t('Your discount')}
           description={t(
             'Discount rules could not be loaded. Retry to save discount edits. Saving now updates only the user profile.'
           )}

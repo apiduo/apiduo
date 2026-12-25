@@ -148,7 +148,7 @@ function offerBreakdown(
   offer: StandardOffer,
   t: (key: string, options?: Record<string, unknown>) => string
 ): string {
-  if (offer.source === 'personal') return t('Personal discount')
+  if (offer.source === 'personal') return t('Your discount')
   const group = t('Group {{ratio}}', { ratio: offer.baseRatio.toFixed(2) })
   if ((offer.source === 'promo' || offer.source === 'free') && offer.promo) {
     const factor =

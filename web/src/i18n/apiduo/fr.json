@@ -1703,6 +1703,7 @@
     "Above group price": "Au-dessus du prix du groupe",
     "Not available in this group": "Indisponible dans ce groupe",
     "Group {{ratio}}": "Groupe {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "Base de remise · hors multiplicateurs de groupe, offres et remises personnelles"
+    "Discount base · excludes group multipliers, offers and personal discounts": "Base de remise · hors multiplicateurs de groupe, offres et remises personnelles",
+    "Your discount": "Votre remise"
   }
 }

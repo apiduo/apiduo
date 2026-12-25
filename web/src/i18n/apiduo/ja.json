@@ -1707,6 +1707,7 @@
     "Above group price": "グループ価格より高い",
     "Not available in this group": "このグループでは利用できません",
     "Group {{ratio}}": "グループ {{ratio}}",
-    "Discount base · excludes group multipliers, offers and personal discounts": "割引の基準 · グループ倍率・キャンペーン・個人割引は含みません"
+    "Discount base · excludes group multipliers, offers and personal discounts": "割引の基準 · グループ倍率・キャンペーン・個人割引は含みません",
+    "Your discount": "個人割引"
   }
 }

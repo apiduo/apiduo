@@ -238,7 +238,7 @@ export function BillPanel({
             />
             <BillRow
               emphasis
-              label={t('Personal discount')}
+              label={t('Your discount')}
               note={t(
                 'Matched on this group and model, applied instead of the group ratio'
               )}

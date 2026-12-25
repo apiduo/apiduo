@@ -136,7 +136,7 @@ describe('BillPanel', () => {
       />
     )
 
-    expect(screen.getByText('Personal discount')).toBeTruthy()
+    expect(screen.getByText('Your discount')).toBeTruthy()
     expect(screen.getByText('×0.80')).toBeTruthy()
     // 原始组倍率以删除线展示，避免用户按乘法复算发现对不上
     const struck = screen.getByText('×1.00')
@@ -159,7 +159,7 @@ describe('BillPanel', () => {
       />
     )
 
-    expect(screen.queryByText('Personal discount')).toBeNull()
+    expect(screen.queryByText('Your discount')).toBeNull()
     expect(screen.getByText('×1.00')).toBeTruthy()
   })
 

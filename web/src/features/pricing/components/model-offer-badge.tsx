@@ -64,7 +64,8 @@ export type ModelOfferBadgeProps = {
  * - 静态 0 价且无活动：只渲染 FREE 贴纸，不编造折扣。
  *
  * 票券后的说明行依次给出：报价所属分组 · 活动名 / 个人折扣 · 剩余时间 ·
- * 限组 · 下架 · 高于分组价。
+ * 限组 · 下架 · 高于分组价。主胶囊用 role='note' + aria-label 读完整句，
+ * 说明行视觉保留、对读屏隐藏（避免同一句话被读两遍）。
  */
 export function ModelOfferBadge(props: ModelOfferBadgeProps) {
   const { t, i18n } = useTranslation()
@@ -132,7 +133,7 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
 
   let promoName = ''
   if (kind !== 'promo' && promo) promoName = promoLabel(promo, t)
-  const personal = offer.source === 'personal' ? t('Personal discount') : ''
+  const personal = offer.source === 'personal' ? t('Your discount') : ''
   let aboveGroup = ''
   if (offer.aboveGroupPrice) {
     aboveGroup = showFold
@@ -193,16 +194,26 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
 
   return (
     <span className='plaza-offer flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1'>
+      {/* The pill is a `span` (Badge) whose generic role cannot carry a name;
+          `role='note'` lets aria-label supply the full readable sentence while
+          the inner numbers are hidden from assistive tech to avoid reading
+          `-68%` twice. `title` stays for mouse hover. */}
       <Badge
         variant='outline'
+        role='note'
+        aria-label={title}
         data-promo-theme={promo ? promoTheme(promo) : 'default'}
         data-offer={kind}
         data-urgent={props.urgent}
         title={title}
         className='plaza-promo h-[22px] max-w-full min-w-0 justify-start gap-1 rounded-md px-1.5 py-0 leading-none'
       >
-        {stub && <span className='plaza-promo__stub'>{stub}</span>}
-        <strong className='min-w-4 truncate'>
+        {stub && (
+          <span aria-hidden='true' className='plaza-promo__stub'>
+            {stub}
+          </span>
+        )}
+        <strong aria-hidden='true' className='min-w-4 truncate'>
           {promo && (
             <svg
               data-icon='inline-start'
@@ -223,7 +234,7 @@ export function ModelOfferBadge(props: ModelOfferBadgeProps) {
         </strong>
       </Badge>
       {props.showMeta !== false && meta.length > 0 && (
-        <span className='plaza-offer__meta' title={title}>
+        <span aria-hidden='true' className='plaza-offer__meta' title={title}>
           {meta.map((part, index) => (
             <Fragment key={part.key}>
               {/* 分隔符跟在前一项自身的包裹元素里，CSS 隐藏整项时不留孤立的「·」 */}
