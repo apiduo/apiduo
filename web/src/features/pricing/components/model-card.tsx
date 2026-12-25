@@ -27,6 +27,7 @@ import {
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
+import { isFreePricingModel } from '../lib/free'
 import { getDisplayPricing, isTokenBasedModel } from '../lib/model-helpers'
 import { modelLifecycle, promoTheme } from '../lib/plaza'
 import { withBasePricing } from '../lib/plugin-pricing'
@@ -39,6 +40,7 @@ import {
   ModelContextLabel,
   ModelModalityFlow,
 } from './model-catalog-meta'
+import { ModelFreeBadge } from './model-free-badge'
 import { ModelLifecycleBadges } from './model-lifecycle-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 import { ModelPromoBadge } from './model-promo-badge'
@@ -102,6 +104,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 25) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(model)
+  const isFreeModel = isFreePricingModel(model)
   const billingTime = useBillingTime(model.billing_expr)
   const currency = useSystemConfigStore((state) => state.config.currency)
   const dynamicPriceOptions = useMemo(
@@ -213,7 +216,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 <div
                   key={entry.key}
                   className={cn(
-                    'flex min-w-0 flex-col gap-1',
+                    'plaza-card__cell flex min-w-0 flex-col gap-0.5',
                     dynamicSummary.isTaskUsage && 'col-span-full'
                   )}
                 >
@@ -222,7 +225,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='plaza-card__price flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+                  <span className='plaza-card__price flex flex-wrap items-baseline gap-x-0.5 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
                     <span>{entry.formattedRange ?? entry.formatted}</span>
                     <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
                       {' '}
@@ -303,9 +306,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         : []),
     ]
     priceSummary = prices.map((price) => (
-      <div key={price.type} className='flex min-w-0 flex-col gap-1'>
+      <div
+        key={price.type}
+        className='plaza-card__cell flex min-w-0 flex-col gap-0.5'
+      >
         <span className='text-muted-foreground text-xs'>{price.label}</span>
-        <span className='plaza-card__price font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+        <span className='plaza-card__price flex flex-wrap items-baseline gap-x-0.5 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
           {formatPrice(
             model,
             price.type,
@@ -315,8 +321,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             usdExchangeRate,
             props.selectedGroup
           )}
-          <span className='text-muted-foreground text-xs font-normal'>
-            {' '}
+          <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
             / {tokenUnitLabel}
           </span>
         </span>
@@ -335,8 +340,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     ))
   } else {
     priceSummary = (
-      <div className='col-span-full flex min-w-0 flex-col gap-1'>
-        <span className='plaza-card__price font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+      <div className='plaza-card__cell col-span-full flex min-w-0 flex-col gap-0.5'>
+        <span className='plaza-card__price flex flex-wrap items-baseline gap-x-0.5 font-mono text-sm font-semibold tabular-nums min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
           {formatRequestPrice(
             model,
             showRechargePrice,
@@ -344,8 +349,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             usdExchangeRate,
             props.selectedGroup
           )}
-          <span className='text-muted-foreground text-xs font-normal'>
-            {' '}
+          <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
             / {t('request')}
           </span>
         </span>
@@ -361,6 +365,32 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           }}
         />
       </div>
+    )
+  }
+
+  let offerBadge: ReactNode = null
+  if (promo) {
+    offerBadge = (
+      <span className='flex min-w-0 items-center overflow-hidden'>
+        <ModelPromoBadge
+          promo={promo}
+          now={model.serverNow}
+          urgent={state === 'urgent'}
+        />
+      </span>
+    )
+  } else if (isFreeModel) {
+    offerBadge = <ModelFreeBadge />
+  } else if (
+    !dynamicSummary &&
+    !isUnconfiguredTaskUsage &&
+    !model.price_missing
+  ) {
+    offerBadge = (
+      <DiscountBadge
+        model={props.model}
+        options={{ selectedGroup: props.selectedGroup }}
+      />
     )
   }
 
@@ -432,7 +462,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         data-model-card-link='true'
         className='focus-visible:ring-ring absolute inset-0 z-0 rounded-xl focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset'
       />
-      <div className='relative z-10 flex flex-1 flex-col gap-2.5 p-4 pb-3 min-[1700px]:gap-3 min-[1700px]:p-5 min-[1700px]:pb-4'>
+      <div className='relative z-10 flex flex-col gap-2.5 p-4 pb-3 min-[1700px]:gap-3 min-[1700px]:p-5 min-[1700px]:pb-4'>
         <div className='flex items-start gap-2.5 min-[1700px]:gap-3'>
           <div
             aria-hidden
@@ -446,15 +476,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
           <div className='min-w-0 flex-1'>
             <h3
-              className='flex flex-wrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight min-[1700px]:text-[max(var(--text-base),1.0625rem)]'
+              className='flex min-w-0 flex-nowrap items-center gap-1.5 text-base leading-snug font-semibold tracking-tight min-[1700px]:text-[max(var(--text-base),1.0625rem)]'
               title={props.model.model_name}
             >
-              <span className='line-clamp-2 [overflow-wrap:anywhere]'>
-                {props.model.model_name}
-              </span>
+              <span className='min-w-0 truncate'>{props.model.model_name}</span>
               {kind === 'tool' && (
                 <span
-                  className='border-border text-muted-foreground rounded border px-1 py-px text-[10px] font-semibold uppercase'
+                  className='border-border text-muted-foreground shrink-0 rounded border px-1 py-px text-[10px] font-semibold uppercase'
                   title={t('Sold as a fixed API, not a chat model')}
                 >
                   {t('API')}
@@ -462,58 +490,70 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               )}
               <ModelLifecycleBadges model={model} />
             </h3>
-            <div className='text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px]'>
-              {props.model.vendor_name && (
-                <span className='truncate' title={props.model.vendor_name}>
-                  {props.model.vendor_name}
-                </span>
-              )}
-              {kind === 'model' && props.model.license && (
-                <span
-                  className={cn(
-                    'rounded border px-1 py-px text-[10px] leading-none',
-                    props.model.license === 'open'
-                      ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                      : 'border-border/70 text-muted-foreground'
-                  )}
-                  title={
-                    props.model.license === 'open'
-                      ? t('Open weights: downloadable and self-hostable')
-                      : t('Closed weights: API only')
-                  }
-                >
-                  {props.model.license === 'open'
-                    ? t('Open weights')
-                    : t('Closed weights')}
-                </span>
-              )}
-              {kind === 'model' && <ModelModalityFlow model={props.model} />}
-              <ModelContextLabel model={props.model} className='text-[12px]' />
-              {props.model.usage_share != null &&
-                props.model.usage_share > 0 && (
+            <div className='text-muted-foreground mt-1 space-y-0.5 text-[12px]'>
+              <div className='flex min-h-[18px] min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden'>
+                {props.model.vendor_name && (
                   <span
-                    className='text-muted-foreground/80 tabular-nums'
-                    title={t('Share of tokens served in the last 7 days')}
+                    className='min-w-0 truncate'
+                    title={props.model.vendor_name}
                   >
-                    {t('{{percent}}% of traffic', {
-                      percent:
-                        props.model.usage_share >= 0.1
-                          ? Math.round(props.model.usage_share * 100)
-                          : (props.model.usage_share * 100).toFixed(1),
+                    {props.model.vendor_name}
+                  </span>
+                )}
+                {kind === 'model' && props.model.license && (
+                  <span
+                    className={cn(
+                      'shrink-0 rounded border px-1 py-px text-[10px] leading-none',
+                      props.model.license === 'open'
+                        ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                        : 'border-border/70 text-muted-foreground'
+                    )}
+                    title={
+                      props.model.license === 'open'
+                        ? t('Open weights: downloadable and self-hostable')
+                        : t('Closed weights: API only')
+                    }
+                  >
+                    {props.model.license === 'open'
+                      ? t('Open weights')
+                      : t('Closed weights')}
+                  </span>
+                )}
+                {kind === 'model' && (
+                  <ModelModalityFlow model={props.model} className='shrink-0' />
+                )}
+              </div>
+              <div className='flex min-h-[18px] min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden'>
+                <ModelContextLabel
+                  model={props.model}
+                  className='shrink-0 text-[12px]'
+                />
+                {props.model.usage_share != null &&
+                  props.model.usage_share > 0 && (
+                    <span
+                      className='text-muted-foreground/80 shrink-0 tabular-nums'
+                      title={t('Share of tokens served in the last 7 days')}
+                    >
+                      {t('{{percent}}% of traffic', {
+                        percent:
+                          props.model.usage_share >= 0.1
+                            ? Math.round(props.model.usage_share * 100)
+                            : (props.model.usage_share * 100).toFixed(1),
+                      })}
+                    </span>
+                  )}
+                {(props.model.aliases?.length ?? 0) > 0 && (
+                  <span
+                    className='text-muted-foreground/70 shrink-0 text-[11.5px]'
+                    title={props.model.aliases?.join(', ')}
+                  >
+                    +
+                    {t('{{count}} aliases', {
+                      count: props.model.aliases?.length ?? 0,
                     })}
                   </span>
                 )}
-              {(props.model.aliases?.length ?? 0) > 0 && (
-                <span
-                  className='text-muted-foreground/70 text-[11.5px]'
-                  title={props.model.aliases?.join(', ')}
-                >
-                  +
-                  {t('{{count}} aliases', {
-                    count: props.model.aliases?.length ?? 0,
-                  })}
-                </span>
-              )}
+              </div>
             </div>
           </div>
           <div className='relative z-10 flex shrink-0 items-center gap-2'>
@@ -541,20 +581,26 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
         </div>
 
-        {/* 一句「暂无描述」乘以 71 张卡片只是噪音；留白交给下面的价格区。 */}
-        {props.model.description && (
-          <p className='text-muted-foreground line-clamp-2 text-sm leading-relaxed [overflow-wrap:anywhere] min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
-            {props.model.description}
-          </p>
-        )}
+        {/* Every row reserves its own space so the cards in a grid row keep
+            their description, chips, tags, pricing and footer aligned even
+            when a model omits one of those fields. */}
+        <p className='text-muted-foreground line-clamp-2 min-h-[2lh] text-sm leading-relaxed [overflow-wrap:anywhere] min-[1700px]:text-[max(var(--text-sm),0.9375rem)]'>
+          {props.model.description}
+        </p>
 
-        {kind === 'model' && <ModelCapabilityChips model={props.model} />}
+        <div className='flex h-[22px] min-w-0 items-center overflow-hidden'>
+          <ModelCapabilityChips
+            model={props.model}
+            maxCapabilities={3}
+            className='flex-nowrap [&>span]:whitespace-nowrap'
+          />
+        </div>
 
-        {tags.length > 0 && (
+        {tags.length > 0 ? (
           <div
             role='group'
             aria-label={t('Tags')}
-            className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-[11.5px]'
+            className='text-muted-foreground flex min-h-[18px] min-w-0 items-baseline gap-1.5 text-[11.5px]'
           >
             <span className='shrink-0'>{t('Tags')}</span>
             <span className='truncate' title={tags.join(', ')}>
@@ -566,32 +612,20 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               </span>
             )}
           </div>
+        ) : (
+          <div aria-hidden='true' className='min-h-[18px]' />
         )}
       </div>
 
       <div
         role='group'
         aria-label={t('Pricing')}
-        className='border-border/75 bg-muted/35 relative z-10 mx-3 flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 min-[1700px]:py-3'
+        className='plaza-card__panel border-border/75 relative z-10 mx-3 flex min-w-0 flex-col gap-2 rounded-xl border px-3.5 py-3 min-[1700px]:px-4 min-[1700px]:py-3.5'
       >
-        <div className='flex flex-wrap items-center gap-2'>
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
-          {promo && (
-            <ModelPromoBadge
-              promo={promo}
-              now={model.serverNow}
-              urgent={state === 'urgent'}
-            />
-          )}
-          {!promo &&
-            !dynamicSummary &&
-            !isUnconfiguredTaskUsage &&
-            !model.price_missing && (
-              <DiscountBadge
-                model={props.model}
-                options={{ selectedGroup: props.selectedGroup }}
-              />
-            )}
+        {/* The offer slot is always present at the same height, so the price
+            grid starts on the same line in every card of a row. */}
+        <div className='plaza-card__head flex h-[22px] min-w-0 items-center overflow-hidden'>
+          {offerBadge}
         </div>
         {dynamicSummary?.providerCount && (
           <span className='text-muted-foreground text-xs break-words'>
@@ -602,15 +636,18 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               ` · ${t('Not configured for some providers')}`}
           </span>
         )}
-        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-x-3 gap-y-2 [overflow-wrap:anywhere] min-[1700px]:grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))] min-[1700px]:gap-x-2'>
+        <div className='grid grid-cols-[repeat(3,minmax(0,1fr))] gap-x-1.5 gap-y-2 [overflow-wrap:anywhere]'>
           {priceSummary}
         </div>
+        <span className='plaza-card__mode text-muted-foreground flex items-center text-[11px] leading-none'>
+          <ModelBillingModeBadge model={props.model} appearance='caption' />
+        </span>
       </div>
 
-      {(groups.length > 0 || endpoints.length > 0) && (
+      {groups.length > 0 || endpoints.length > 0 ? (
         <dl
           className={cn(
-            'relative z-10 grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[max(var(--text-xs),0.8125rem)]',
+            'relative z-10 grid min-w-0 grid-cols-2 gap-x-3 gap-y-1 px-4 pt-2.5 pb-3 text-xs min-[1700px]:px-5 min-[1700px]:pt-3 min-[1700px]:text-[max(var(--text-xs),0.8125rem)]',
             (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
           )}
         >
@@ -653,9 +690,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             </div>
           )}
         </dl>
+      ) : (
+        <div aria-hidden='true' className='min-h-[38px]' />
       )}
 
-      <div className='relative z-10 mt-3 border-t px-3 py-2.5 min-[1700px]:px-4 min-[1700px]:py-3'>
+      <div className='relative z-10 mt-auto border-t px-3 py-2.5 min-[1700px]:px-4 min-[1700px]:py-3'>
         <ModelPerfBadge
           perf={props.perf}
           className='flex-wrap gap-2 [&>dl]:flex-wrap [&>dl]:gap-x-3 [&>dl]:gap-y-1.5'

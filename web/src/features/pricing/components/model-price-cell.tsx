@@ -15,6 +15,7 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
+import { isFreePricingModel } from '../lib/free'
 import { getDisplayPricing, isTokenBasedModel } from '../lib/model-helpers'
 import { modelLifecycle } from '../lib/plaza'
 // APIDUO:discount:END
@@ -25,6 +26,7 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 // APIDUO:async-usage:END
 import type { PricingModel, TokenUnit } from '../types'
 // APIDUO:model-lifecycle:BEGIN
+import { ModelFreeBadge } from './model-free-badge'
 import { ModelPromoBadge } from './model-promo-badge'
 // APIDUO:model-lifecycle:END
 
@@ -254,6 +256,7 @@ export function ModelPriceCell(props: {
   // 划线原价只在静态价格路径展示：dynamic（billing_expr）的条目是多维的，
   // 用 index 映射到 input/output 会错位。
   const { promo } = getDisplayPricing(model, options.selectedGroup)
+  const isFreeModel = isFreePricingModel(model)
   const discountedPrices = dynamic
     ? null
     : buildDiscountedPrices(
@@ -275,6 +278,22 @@ export function ModelPriceCell(props: {
       }
     })
   }
+  const offerBadge = (() => {
+    if (promo) {
+      return (
+        <ModelPromoBadge
+          promo={promo}
+          now={model.serverNow}
+          urgent={modelLifecycle(model).state === 'urgent'}
+        />
+      )
+    }
+    if (isFreeModel) return <ModelFreeBadge />
+    return discountedPrices ? (
+      <DiscountBadge model={props.model} options={options} />
+    ) : null
+  })()
+
   return (
     <span className='block w-full max-w-full min-w-0 space-y-1.5'>
       <span
@@ -305,17 +324,7 @@ export function ModelPriceCell(props: {
           </span>
         ))}
       </span>
-      {promo ? (
-        <ModelPromoBadge
-          promo={promo}
-          now={model.serverNow}
-          urgent={modelLifecycle(model).state === 'urgent'}
-        />
-      ) : (
-        discountedPrices && (
-          <DiscountBadge model={props.model} options={options} />
-        )
-      )}
+      {offerBadge}
       <span
         className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
         title={caption}

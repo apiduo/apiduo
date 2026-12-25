@@ -82,7 +82,7 @@ afterEach(() => {
 // APIDUO:model-lifecycle:BEGIN
 describe('model lifecycle', () => {
   it.each([
-    ['new', null, 'NEW · New model'],
+    ['new', null, 'New'],
     ['warn', 14, 'Retiring soon · 14 days left'],
     ['urgent', 3, 'Retiring soon · only 3 days left'],
     ['urgent', 1, 'Retires tomorrow'],
@@ -123,7 +123,7 @@ describe('model lifecycle', () => {
     })
     render(<ModelCard model={model} onClick={vi.fn()} />)
     expect(screen.getByText('Retires tomorrow')).toBeVisible()
-    expect(screen.queryByText('NEW · New model')).toBeNull()
+    expect(screen.queryByText('New')).toBeNull()
   })
 })
 // APIDUO:model-lifecycle:END

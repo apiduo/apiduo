@@ -196,8 +196,7 @@ it('keeps the wide header, hero, sidebar and card grid aligned from loading to r
     )
     const price = screen.getAllByRole('group', { name: 'Pricing' })[0]
     expect(price.querySelector('.grid')).toHaveClass(
-      'grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]',
-      'min-[1700px]:grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))]',
+      'grid-cols-[repeat(3,minmax(0,1fr))]',
       '[overflow-wrap:anywhere]'
     )
     expect(price.querySelector('.font-mono')?.className).toContain(
@@ -274,10 +273,10 @@ it('uses the catalog date for both NEW badges and ticker membership', async () =
     expect(within(ticker).getByText('demo-main')).toBeVisible()
     expect(within(ticker).queryByText('other')).not.toBeInTheDocument()
     expect(
-      within(screen.getByTitle('demo-main')).getByText('NEW · New model')
+      within(screen.getByTitle('demo-main')).getByText('New')
     ).toBeVisible()
     expect(
-      within(screen.getByTitle('other')).queryByText('NEW · New model')
+      within(screen.getByTitle('other')).queryByText('New')
     ).not.toBeInTheDocument()
   } finally {
     close()

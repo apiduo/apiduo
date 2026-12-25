@@ -215,21 +215,21 @@ describe('campaign prices', () => {
     expect(screen.getByText('FREE')).toBeVisible()
     expect(screen.queryByText(/^-.*%$/)).toBeNull()
     expect(screen.getByText('2 days left')).toBeVisible()
-    expect(screen.getByText('NEW · New model')).toBeVisible()
-    for (const label of ['NEW · New model', 'Free for a limited time']) {
-      expect(
-        screen
-          .getByText(label)
-          .querySelector('svg[aria-hidden="true"][focusable="false"]')
-      ).toBeVisible()
-    }
+    const newFlag = screen.getByText('New')
+    expect(newFlag).toBeVisible()
+    expect(newFlag).toHaveAttribute('data-lifecycle', 'new')
+    expect(
+      screen
+        .getByText('Free for a limited time')
+        .querySelector('svg[aria-hidden="true"][focusable="false"]')
+    ).toBeVisible()
     expect(screen.getByText('Input').parentElement).toHaveTextContent(
       /0\s*\/ 1M/
     )
     expect(screen.queryByText(/% off/)).toBeNull()
   })
 
-  it('keeps each new model badge on one line with its own star gradient', () => {
+  it('keeps the new flag inline on the single-line title row', () => {
     const model: PricingModel = {
       ...baseModel,
       lifecycle: { state: 'new', days_left: null },
@@ -243,20 +243,87 @@ describe('campaign prices', () => {
         />
       </>
     )
-    const badges = screen.getAllByText('NEW · New model')
+    const badges = screen.getAllByText('New')
     expect(badges).toHaveLength(2)
     for (const badge of badges) {
-      expect(badge).toHaveClass('h-[22px]', 'whitespace-nowrap')
-      const star = badge.querySelector(':scope > svg')
-      expect(star).toBeVisible()
-      const gradientId = star?.querySelector('radialGradient')?.id ?? ''
-      expect(gradientId).toBeTruthy()
-      expect(document.querySelectorAll(`[id="${gradientId}"]`)).toHaveLength(1)
-      expect(star?.querySelector('path')).toHaveAttribute(
-        'fill',
-        `url(#${gradientId})`
-      )
+      expect(badge).toHaveAttribute('data-lifecycle', 'new')
+      expect(badge).toHaveClass('plaza-badge--new')
+      const heading = badge.closest('h3')
+      expect(heading).toHaveClass('flex-nowrap')
+      expect(heading?.querySelector('span')).toHaveClass('truncate')
     }
+  })
+
+  it.each([
+    ['per-request', { ...baseModel, quota_type: 1, model_price: 0 }],
+    [
+      'token',
+      {
+        ...baseModel,
+        quota_type: 0,
+        model_ratio: 0,
+        price: {
+          base_input: 0,
+          base_output: 0,
+          effective_input: 0,
+          effective_output: 0,
+        },
+      },
+    ],
+  ] as const)('marks a zero-priced %s model as FREE', (_kind, model) => {
+    render(
+      <ModelCard
+        model={model as PricingModel}
+        onClick={vi.fn()}
+        tokenUnit='M'
+      />
+    )
+    const badge = screen.getByText('FREE')
+    expect(badge).toBeVisible()
+    expect(badge).toHaveAttribute('data-free', 'true')
+    expect(screen.queryByText(/% off/)).toBeNull()
+  })
+
+  it('never marks an unconfigured, promotional or dynamic price as FREE', () => {
+    const { rerender } = render(
+      <ModelCard
+        model={{ ...baseModel, price_missing: true } as PricingModel}
+        onClick={vi.fn()}
+      />
+    )
+    expect(screen.queryByText('FREE')).toBeNull()
+    rerender(
+      <ModelCard
+        model={{ ...offer, quota_type: 1, model_price: 0 } as PricingModel}
+        onClick={vi.fn()}
+      />
+    )
+    expect(screen.queryByText('FREE')).toBeNull()
+    rerender(
+      <ModelCard
+        model={
+          {
+            ...baseModel,
+            quota_type: 1,
+            model_price: 0,
+            billing_mode: 'tiered_expr',
+            billing_expr: 'tier("base", fixed(0))',
+          } as PricingModel
+        }
+        onClick={vi.fn()}
+      />
+    )
+    expect(screen.queryByText('FREE')).toBeNull()
+  })
+
+  it('shows the FREE marker in the table price cell too', () => {
+    render(
+      <ModelPriceCell
+        model={{ ...baseModel, quota_type: 1, model_price: 0 } as PricingModel}
+        options={{ tokenUnit: 'M' }}
+      />
+    )
+    expect(screen.getByText('FREE')).toBeVisible()
   })
 
   it('keeps the label and countdown without a zero discount at full price', () => {

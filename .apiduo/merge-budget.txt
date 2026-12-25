@@ -1598,3 +1598,13 @@ files	472
 blocks	2361
 added	26856
 deleted	8673
+# 2026-12-25 模型卡片排版对齐与美化：标题行单行截断、元信息两行定高、描述/能力/标签
+# 占位定高、价格区固定三列且价格格定高（促销与普通卡同高）、促销票根独立行、计费方式
+# 移至价格区底部；NEW 改为红色「New」动态标签、0 价模型显示 FREE 标识。
+# 这些 DOM 调整只能落在 model-card.tsx（既有 APIDUO:plaza 块内）与 model-price-cell.tsx
+# （既有 APIDUO:model-lifecycle 块内），上游组件没有可替代位置。
+# 按 -cost 实测较上一段 +0 files / +0 blocks / +54 added / +6 deleted。
+files	472
+blocks	2361
+added	26910
+deleted	8679
