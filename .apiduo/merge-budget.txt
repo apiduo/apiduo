@@ -1669,7 +1669,10 @@ deleted	8760
 # model-price-cell / cached-price-cell 的动态标准价摘要、model-perf-badge 的无数据样式）
 # 均包进 APIDUO 标记块。markercheck -cost 实测 476 files / 2390 blocks / 27364 added /
 # 8846 deleted，较上一段 +1 files / +16 blocks / +259 added / +83 deleted。
+# 2026-12-25 分组筛选中文折数后缀（pricing-sidebar）：组倍率 < 1 时筛选后缀改由 formatFold 生成
+# 「5 折」（中文语境），其余语言保留 x0.5。markercheck -cost 实测 476 files / 2390 blocks /
+# 27379 added / 8849 deleted，较上一段 +0 files / +0 blocks / +15 added / +3 deleted。
 files	476
 blocks	2390
-added	27364
-deleted	8846
+added	27379
+deleted	8849

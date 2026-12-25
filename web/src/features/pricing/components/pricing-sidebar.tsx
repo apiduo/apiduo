@@ -37,6 +37,7 @@ import {
   MODALITY_LABEL,
   isProtocolCapability,
 } from '../lib/catalog'
+import { formatFold, usesFoldNotation } from '../lib/discount-format'
 import {
   getModelQuotaType,
   getPriceBand,
@@ -130,8 +131,13 @@ export interface PricingSidebarProps extends ModalityFacetProps {
   className?: string
 }
 
-function formatGroupRatio(ratio: number | undefined): string | undefined {
+function formatGroupRatio(
+  ratio: number | undefined,
+  fold?: (ratio: number) => string
+): string | undefined {
   if (ratio == null) return undefined
+  // 中文语境下低于 1 的组倍率直接写「折」：折扣由倍率算出，不靠手写描述。
+  if (fold && ratio > 0 && ratio < 1 - 1e-9) return fold(ratio)
   const formatted = Number.isInteger(ratio)
     ? ratio.toString()
     : ratio.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')
@@ -278,7 +284,10 @@ const MODALITY_ICON: Record<Modality, ReactNode> = {
 export const PricingSidebar = memo(function PricingSidebar(
   props: PricingSidebarProps
 ) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const showFold = usesFoldNotation(i18n.resolvedLanguage || i18n.language)
+  const groupFold = (ratio: number) =>
+    t('{{fold}} fold', { fold: formatFold(ratio) })
   const billingTime = usePricingTime(props.models)
   const counts = useMemo(() => {
     const now = billingTime === undefined ? undefined : new Date(billingTime)
@@ -370,7 +379,10 @@ export const PricingSidebar = memo(function PricingSidebar(
     ...props.groups.map((group) => ({
       value: group,
       label: group,
-      suffix: formatGroupRatio(props.groupRatios?.[group]),
+      suffix: formatGroupRatio(
+        props.groupRatios?.[group],
+        showFold ? groupFold : undefined
+      ),
     })),
   ]
 
