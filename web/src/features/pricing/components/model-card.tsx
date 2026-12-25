@@ -35,11 +35,7 @@ import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
-import {
-  ModelCapabilityChips,
-  ModelContextLabel,
-  ModelModalityFlow,
-} from './model-catalog-meta'
+import { ModelCapabilityChips, ModelModalityFlow } from './model-catalog-meta'
 import { ModelFreeBadge } from './model-free-badge'
 import { ModelLifecycleBadges } from './model-lifecycle-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
@@ -491,7 +487,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               )}
               <ModelLifecycleBadges model={model} />
             </h3>
-            <div className='text-muted-foreground mt-1 space-y-0.5 text-[12px]'>
+            <div className='text-muted-foreground mt-1 text-[12px]'>
               <div className='flex min-h-[18px] min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden'>
                 {props.model.vendor_name && (
                   <span
@@ -522,37 +518,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 )}
                 {kind === 'model' && (
                   <ModelModalityFlow model={props.model} className='shrink-0' />
-                )}
-              </div>
-              <div className='flex min-h-[18px] min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden'>
-                <ModelContextLabel
-                  model={props.model}
-                  className='shrink-0 text-[12px]'
-                />
-                {props.model.usage_share != null &&
-                  props.model.usage_share > 0 && (
-                    <span
-                      className='text-muted-foreground/80 shrink-0 tabular-nums'
-                      title={t('Share of tokens served in the last 7 days')}
-                    >
-                      {t('{{percent}}% of traffic', {
-                        percent:
-                          props.model.usage_share >= 0.1
-                            ? Math.round(props.model.usage_share * 100)
-                            : (props.model.usage_share * 100).toFixed(1),
-                      })}
-                    </span>
-                  )}
-                {(props.model.aliases?.length ?? 0) > 0 && (
-                  <span
-                    className='text-muted-foreground/70 shrink-0 text-[11.5px]'
-                    title={props.model.aliases?.join(', ')}
-                  >
-                    +
-                    {t('{{count}} aliases', {
-                      count: props.model.aliases?.length ?? 0,
-                    })}
-                  </span>
                 )}
               </div>
             </div>

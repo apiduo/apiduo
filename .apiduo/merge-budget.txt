@@ -1654,7 +1654,12 @@ deleted	8760
 # model-cards.test.tsx 补两处回归断言。CSS 在自有文件 plaza-badges.css 不计合并面；
 # markercheck -cost 实测 475 files / 2374 blocks / 27138 added / 8761 deleted，
 # 较上一段 +0 files / +0 blocks / +12 added / +1 deleted。
+# 2026-12-25 模型卡片去掉元信息第二行（上下文 / 流量占比 / 别名）：用户反馈「1049K 上下文
+# 0.0% 调用」一行多余。model-card.tsx 删除 ModelContextLabel 引用与该行 DOM（-37/+2 行，
+# 全在 APIDUO:plaza 块内），ModelContextLabel 组件本身保留（model-catalog-meta 内部仍在用）。
+# markercheck -cost 实测 475 files / 2374 blocks / 27105 added / 8763 deleted，
+# 较上一段 +0 files / +0 blocks / -33 added / +2 deleted。
 files	475
 blocks	2374
-added	27138
-deleted	8761
+added	27105
+deleted	8763
