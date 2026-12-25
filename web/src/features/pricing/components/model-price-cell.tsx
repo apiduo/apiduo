@@ -2,21 +2,26 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 // APIDUO:discount:BEGIN
-import { DiscountBadge } from '@/features/apiduo-discount/components/discount-delta'
 import { getCurrencyLabel } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
-import { buildDiscountedPrices } from '../lib/discount-display'
+import {
+  buildDiscountedPrices,
+  STANDARD_PRICE_RATIO,
+} from '../lib/discount-display'
 import {
   getDynamicDisplayGroupRatio,
   getDynamicPriceUnitLabelKey,
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { isFreePricingModel } from '../lib/free'
-import { getDisplayPricing, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  getStandardOffer,
+  isGroupUnavailable,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { modelLifecycle } from '../lib/plaza'
 // APIDUO:discount:END
 import { withBasePricing } from '../lib/plugin-pricing'
@@ -26,8 +31,7 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 // APIDUO:async-usage:END
 import type { PricingModel, TokenUnit } from '../types'
 // APIDUO:model-lifecycle:BEGIN
-import { ModelFreeBadge } from './model-free-badge'
-import { ModelPromoBadge } from './model-promo-badge'
+import { ModelOfferBadge } from './model-offer-badge'
 // APIDUO:model-lifecycle:END
 
 export type ModelPriceCellOptions = {
@@ -52,22 +56,20 @@ export function ModelPriceCell(props: {
   const tokenUnit = options.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const billingTime = useBillingTime(model.billing_expr)
-  const dynamic = useMemo(
-    () =>
-      getDynamicPricingSummary(model, {
-        priceRate: options.priceRate,
-        usdExchangeRate: options.usdExchangeRate,
-        showRechargePrice: options.showRechargePrice,
-        now: billingTime === undefined ? undefined : new Date(billingTime),
-        tokenUnit,
-        showCurrencySymbol: false,
-        groupRatioMultiplier: getDynamicDisplayGroupRatio(
-          model,
-          options.selectedGroup
-        ),
-      }),
-    // Currency is read indirectly by the price formatter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  // APIDUO:discount:BEGIN
+  const dynamicOptions = useMemo(
+    () => ({
+      priceRate: options.priceRate,
+      usdExchangeRate: options.usdExchangeRate,
+      showRechargePrice: options.showRechargePrice,
+      now: billingTime === undefined ? undefined : new Date(billingTime),
+      tokenUnit,
+      showCurrencySymbol: false,
+      groupRatioMultiplier: getDynamicDisplayGroupRatio(
+        model,
+        options.selectedGroup
+      ),
+    }),
     [
       model,
       tokenUnit,
@@ -76,14 +78,34 @@ export function ModelPriceCell(props: {
       options.showRechargePrice,
       options.selectedGroup,
       billingTime,
-      currency,
     ]
   )
-  // APIDUO:discount:BEGIN
+  const dynamic = useMemo(
+    () => getDynamicPricingSummary(model, dynamicOptions),
+    // Currency is read indirectly by the price formatter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [model, dynamicOptions, currency]
+  )
+  const offer = getStandardOffer(model, options.selectedGroup)
+  // 对照用的标准价摘要：同一条目、同一单位、同一档位，只是倍率固定为 1。
+  const originalSummary = useMemo(() => {
+    if (!dynamic || !offer.hasDiscount) return null
+    return getDynamicPricingSummary(model, {
+      ...dynamicOptions,
+      groupRatioMultiplier: STANDARD_PRICE_RATIO,
+    })
+  }, [dynamic, offer.hasDiscount, model, dynamicOptions])
   if (model.price_missing) {
     return (
       <span className='text-muted-foreground text-sm'>
         {t('Price not configured')}
+      </span>
+    )
+  }
+  if (isGroupUnavailable(model, options.selectedGroup)) {
+    return (
+      <span className='text-muted-foreground text-sm'>
+        {t('Not available in this group')}
       </span>
     )
   }
@@ -142,6 +164,14 @@ export function ModelPriceCell(props: {
         if (hasRequestPrice && entry.unit === 'token') {
           suffix = `/${t('{{unit}} tokens', { unit: tokenUnitLabel })}`
         }
+        // APIDUO:discount:BEGIN
+        // 标准价对照按条目的 key 匹配（同一计价维度、同一档位），不按数组下标。
+        const standard = originalSummary?.entries.find(
+          (item) => item.key === entry.key
+        )
+        const currentText = entry.formattedRange ?? entry.formatted
+        const standardText = standard?.formattedRange ?? standard?.formatted
+        // APIDUO:discount:END
         return {
           // APIDUO:async-usage:BEGIN
           label:
@@ -153,7 +183,13 @@ export function ModelPriceCell(props: {
                 )
               : t(entry.shortLabel),
           // APIDUO:async-usage:END
-          value: `${entry.formattedRange ?? entry.formatted}${suffix}`,
+          // APIDUO:discount:BEGIN
+          value: `${currentText}${suffix}`,
+          original:
+            standardText && standardText !== currentText
+              ? standardText
+              : undefined,
+          // APIDUO:discount:END
         }
       })
     if (metrics.length === 0) {
@@ -253,15 +289,12 @@ export function ModelPriceCell(props: {
     }
   }
   // APIDUO:discount:BEGIN
-  // 划线原价只在静态价格路径展示：dynamic（billing_expr）的条目是多维的，
-  // 用 index 映射到 input/output 会错位。
-  const { promo } = getDisplayPricing(model, options.selectedGroup)
-  const isFreeModel = isFreePricingModel(model)
+  // 静态价格的划线对照 = 标准价（倍率 1）；动态条目已在上方按 key 配好标准价。
   const discountedPrices = dynamic
     ? null
     : buildDiscountedPrices(
-        props.model,
-        isTokenBasedModel(props.model) ? ['input', 'output'] : ['input'],
+        model,
+        isTokenBasedModel(model) ? ['input', 'output'] : ['input'],
         tokenUnit,
         options.showRechargePrice,
         options.priceRate,
@@ -278,21 +311,14 @@ export function ModelPriceCell(props: {
       }
     })
   }
-  const offerBadge = (() => {
-    if (promo) {
-      return (
-        <ModelPromoBadge
-          promo={promo}
-          now={model.serverNow}
-          urgent={modelLifecycle(model).state === 'urgent'}
-        />
-      )
-    }
-    if (isFreeModel) return <ModelFreeBadge />
-    return discountedPrices ? (
-      <DiscountBadge model={props.model} options={options} />
-    ) : null
-  })()
+  const offerBadge = (
+    <ModelOfferBadge
+      model={model}
+      selectedGroup={options.selectedGroup}
+      now={model.serverNow}
+      urgent={modelLifecycle(model).state === 'urgent'}
+    />
+  )
 
   return (
     <span className='block w-full max-w-full min-w-0 space-y-1.5'>

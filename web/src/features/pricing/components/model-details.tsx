@@ -71,9 +71,12 @@ import { parseTags } from '../lib/filters'
 import {
   getDisplayGroupRatio,
   getAvailableGroups,
+  getStandardOffer,
   isTokenBasedModel,
+  type StandardOffer,
 } from '../lib/model-helpers'
 import { resolveModelRoute, suggestModels } from '../lib/model-route'
+import { promoLabel } from '../lib/plaza'
 import {
   withBasePricing,
   withOrdinaryPricing,
@@ -109,6 +112,7 @@ import type {
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelDetailsApi, ModelDetailsPerformance } from './lazy-details'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import { ModelOfferBadge } from './model-offer-badge'
 // APIDUO:plaza:END
 // APIDUO:plaza:BEGIN
 import { PricingError } from './pricing-error'
@@ -124,6 +128,51 @@ function SectionTitle(props: { children: React.ReactNode }) {
     <h2 className='text-muted-foreground mb-3 text-xs font-semibold tracking-wider uppercase'>
       {props.children}
     </h2>
+  )
+}
+
+/** 基础价格是折扣基准：分组倍率、活动与个人折扣都作用在它之上。 */
+function DiscountBaseNote() {
+  const { t } = useTranslation()
+  return (
+    <p className='text-muted-foreground mb-2 text-[11px]'>
+      {t(
+        'Discount base · excludes group multipliers, offers and personal discounts'
+      )}
+    </p>
+  )
+}
+
+/** 分组拆解：分组 0.40 × 上新特惠 0.80（个人折扣 / 仅分组各有写法）。 */
+function offerBreakdown(
+  offer: StandardOffer,
+  t: (key: string, options?: Record<string, unknown>) => string
+): string {
+  if (offer.source === 'personal') return t('Personal discount')
+  const group = t('Group {{ratio}}', { ratio: offer.baseRatio.toFixed(2) })
+  if ((offer.source === 'promo' || offer.source === 'free') && offer.promo) {
+    const factor =
+      offer.promoFactor != null ? ` ${offer.promoFactor.toFixed(2)}` : ''
+    return `${group} × ${promoLabel(offer.promo, (key) => t(key))}${factor}`
+  }
+  return group
+}
+
+/** 分组卡/表格行尾的综合折扣票券（说明由拆解文案承担）。 */
+function GroupOffer(props: {
+  model: PricingModel
+  group: string
+  className?: string
+}) {
+  return (
+    <span className={cn('inline-flex min-w-0 items-center', props.className)}>
+      <ModelOfferBadge
+        model={props.model}
+        selectedGroup={props.group}
+        now={props.model.serverNow}
+        showMeta={false}
+      />
+    </span>
   )
 }
 
@@ -857,6 +906,7 @@ function PriceSection(props: {
     return (
       <section>
         <SectionTitle>{t('Base Price')}</SectionTitle>
+        <DiscountBaseNote />
         {dynamicSummary.providerCount && (
           <p className='text-muted-foreground mb-2 text-xs'>
             {t('{{count}} providers', { count: dynamicSummary.providerCount })}
@@ -1010,6 +1060,7 @@ function PriceSection(props: {
   return (
     <section>
       <SectionTitle>{t('Base Price')}</SectionTitle>
+      <DiscountBaseNote />
       <div className='grid grid-cols-2 gap-2'>
         {primaryPriceTypes.map((item) => (
           <div key={item.type} className='bg-muted/20 rounded-lg border p-3'>
@@ -1359,6 +1410,7 @@ function ProviderGroupPricingSection(
           {availableGroups.map((group) => {
             // APIDUO:discount:BEGIN
             const ratio = getDisplayGroupRatio(model, group)
+            const groupOffer = getStandardOffer(model, group)
             // APIDUO:discount:END
             const formattedPricesByTier =
               formattedPricesByGroup.get(group) ??
@@ -1366,11 +1418,14 @@ function ProviderGroupPricingSection(
 
             return (
               <div key={group} className='overflow-hidden rounded-lg border'>
-                <div className='bg-muted/20 flex items-center justify-between gap-3 border-b px-3 py-2'>
-                  <GroupBadge group={group} size='sm' />
-                  <span className='text-muted-foreground font-mono text-xs'>
-                    {ratio}x
-                  </span>
+                <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-3 py-2'>
+                  <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+                    <GroupBadge group={group} size='sm' />
+                    <span className='text-muted-foreground font-mono text-[11px]'>
+                      {`= ${groupOffer.ratio.toFixed(2)}× · ${offerBreakdown(groupOffer, t)}`}
+                    </span>
+                  </div>
+                  <GroupOffer model={props.model} group={group} />
                 </div>
                 <StaticDataTable
                   className='rounded-none border-0'
@@ -1558,7 +1613,14 @@ function ProviderGroupPricingSection(
             header: t('Group'),
             className: thClass,
             cellClassName: 'py-2.5',
-            cell: (group) => <GroupBadge group={group} size='sm' />,
+            // APIDUO:discount:BEGIN
+            cell: (group) => (
+              <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+                <GroupBadge group={group} size='sm' />
+                <GroupOffer model={props.model} group={group} />
+              </div>
+            ),
+            // APIDUO:discount:END
           },
           {
             id: 'ratio',
@@ -1566,7 +1628,17 @@ function ProviderGroupPricingSection(
             className: thClass,
             cellClassName: 'text-muted-foreground py-2.5 font-mono',
             // APIDUO:discount:BEGIN
-            cell: (group) => `${getDisplayGroupRatio(model, group)}x`,
+            cell: (group) => {
+              const groupOffer = getStandardOffer(model, group)
+              return (
+                <div className='flex min-w-0 flex-col gap-0.5'>
+                  <span>{groupOffer.ratio.toFixed(2)}×</span>
+                  <span className='text-muted-foreground font-sans text-[11px]'>
+                    {offerBreakdown(groupOffer, t)}
+                  </span>
+                </div>
+              )
+            },
             // APIDUO:discount:END
           },
           ...(isTokenBased

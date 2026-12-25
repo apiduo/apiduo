@@ -10,16 +10,14 @@ import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  DiscountBadge,
-  DiscountDelta,
-} from '@/features/apiduo-discount/components/discount-delta'
+import { DiscountDelta } from '@/features/apiduo-discount/components/discount-delta'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
+import { STANDARD_PRICE_RATIO } from '../lib/discount-display'
 import {
   getCardExamplePrice,
   getDynamicPriceUnitLabelKey,
@@ -27,8 +25,7 @@ import {
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isFreePricingModel } from '../lib/free'
-import { getDisplayPricing, isTokenBasedModel } from '../lib/model-helpers'
+import { getStandardOffer, isTokenBasedModel } from '../lib/model-helpers'
 import { modelLifecycle, promoTheme } from '../lib/plaza'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
@@ -36,10 +33,9 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelCapabilityChips, ModelModalityFlow } from './model-catalog-meta'
-import { ModelFreeBadge } from './model-free-badge'
 import { ModelLifecycleBadges } from './model-lifecycle-badge'
+import { ModelOfferBadge } from './model-offer-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
-import { ModelPromoBadge } from './model-promo-badge'
 
 function endCardPress(event: PointerEvent<HTMLDivElement>) {
   if (event.isPrimary) event.currentTarget.removeAttribute('data-pressed')
@@ -72,10 +68,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   // Prices summarise the model-level price when ordinary requests pay it.
   const model = useMemo(() => withBasePricing(props.model), [props.model])
   const { state } = modelLifecycle(model)
-  const { baseRatio, effectiveRatio, promo, ambiguous } = getDisplayPricing(
-    model,
-    props.selectedGroup
-  )
+  const offer = getStandardOffer(model, props.selectedGroup)
+  const effectiveRatio = offer.ratio
+  const promo = offer.promo
   const isTokenBased = isTokenBasedModel(model)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tags = parseTags(props.model.tags)
@@ -85,7 +80,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 25) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(model)
-  const isFreeModel = isFreePricingModel(model)
   const billingTime = useBillingTime(model.billing_expr)
   const currency = useSystemConfigStore((state) => state.config.currency)
   const dynamicPriceOptions = useMemo(
@@ -113,22 +107,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     [model, dynamicPriceOptions, currency]
   )
   const originalSummary = useMemo(() => {
-    if (!dynamicSummary || !promo || ambiguous || effectiveRatio >= baseRatio) {
-      return null
-    }
+    // 划线对照 = 标准价（倍率 1）：分组折扣、个人折扣与活动同样成立。
+    if (!dynamicSummary || !offer.hasDiscount) return null
     return getDynamicPricingSummary(model, {
       ...dynamicPriceOptions,
-      groupRatioMultiplier: baseRatio,
+      groupRatioMultiplier: STANDARD_PRICE_RATIO,
     })
-  }, [
-    dynamicSummary,
-    promo,
-    ambiguous,
-    effectiveRatio,
-    baseRatio,
-    model,
-    dynamicPriceOptions,
-  ])
+  }, [dynamicSummary, offer.hasDiscount, model, dynamicPriceOptions])
   const cardExamplePrice = useMemo(
     () => getCardExamplePrice(model, dynamicPriceOptions),
     // Currency is read indirectly by the price formatter.
@@ -367,28 +352,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const activePromo = priceQuotable ? promo : undefined
 
   let offerBadge: ReactNode = null
-  if (activePromo) {
+  if (priceQuotable) {
     offerBadge = (
       <span className='flex min-w-0 items-center overflow-hidden'>
-        <ModelPromoBadge
-          promo={activePromo}
+        <ModelOfferBadge
+          model={model}
+          selectedGroup={props.selectedGroup}
           now={model.serverNow}
           urgent={state === 'urgent'}
         />
       </span>
-    )
-  } else if (isFreeModel && priceQuotable) {
-    offerBadge = <ModelFreeBadge />
-  } else if (
-    !dynamicSummary &&
-    !isUnconfiguredTaskUsage &&
-    !model.price_missing
-  ) {
-    offerBadge = (
-      <DiscountBadge
-        model={props.model}
-        options={{ selectedGroup: props.selectedGroup }}
-      />
     )
   }
 

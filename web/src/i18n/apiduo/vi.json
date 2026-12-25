@@ -1698,6 +1698,13 @@
     "Effective order: {{order}}": "Thứ tự hiệu lực: {{order}}",
     "At most 200 models can be ordered": "Tối đa 200 mô hình được sắp xếp",
     "Model name cannot contain \"*\" or spaces": "Tên mô hình không được chứa \"*\" hoặc khoảng trắng",
-    "Model name must be 128 characters or fewer": "Tên mô hình tối đa 128 ký tự"
+    "Model name must be 128 characters or fewer": "Tên mô hình tối đa 128 ký tự",
+    "{{fold}} fold": "{{fold}} fold",
+    "From {{fold}} fold": "From {{fold}} fold",
+    "Save up to {{percent}}%": "Tiết kiệm đến {{percent}}%",
+    "Above group price": "Cao hơn giá nhóm",
+    "Not available in this group": "Không khả dụng trong nhóm này",
+    "Group {{ratio}}": "Nhóm {{ratio}}",
+    "Discount base · excludes group multipliers, offers and personal discounts": "Cơ sở giảm giá · không gồm hệ số nhóm, ưu đãi và giảm giá cá nhân"
   }
 }

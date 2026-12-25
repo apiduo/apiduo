@@ -1659,7 +1659,17 @@ deleted	8760
 # 全在 APIDUO:plaza 块内），ModelContextLabel 组件本身保留（model-catalog-meta 内部仍在用）。
 # markercheck -cost 实测 475 files / 2374 blocks / 27105 added / 8763 deleted，
 # 较上一段 +0 files / +0 blocks / -33 added / +2 deleted。
-files	475
-blocks	2374
-added	27105
-deleted	8763
+# 2026-12-25 卡片 P0 降噪（commit 192dbfc66）+ 折扣按分组展示 P1（标准价综合折扣）：
+# P0 改 model-card.tsx（offer 槽按可报价判定、去卡边/扫光状态）与 empty-state.tsx（区分无筛选
+# 空态），billing-mode-badge / catalog-meta / perf-badge 仅小改；P1 新增 discount-format.ts 与
+# model-offer-badge.tsx（替代删除的 model-promo-badge.tsx），model-card / model-price-cell /
+# cached-price-cell / compare-dialog / model-details / plaza-group-bar / discount-delta /
+# model-helpers / discount-display / plaza 改为标准价口径（getStandardOffer 取代 getGroupDiscountInfo）。
+# CSS、i18n、测试不计合并面；上游文件里的挂接点（model-helpers 的折扣基础函数、
+# model-price-cell / cached-price-cell 的动态标准价摘要、model-perf-badge 的无数据样式）
+# 均包进 APIDUO 标记块。markercheck -cost 实测 476 files / 2390 blocks / 27364 added /
+# 8846 deleted，较上一段 +1 files / +16 blocks / +259 added / +83 deleted。
+files	476
+blocks	2390
+added	27364
+deleted	8846

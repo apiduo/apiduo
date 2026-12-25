@@ -16,18 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useTranslation } from 'react-i18next'
-
-import { Badge } from '@/components/ui/badge'
 import type { ModelPriceCellOptions } from '@/features/pricing/components/model-price-cell'
-import { getGroupDiscountInfo } from '@/features/pricing/lib/model-helpers'
+import { STANDARD_PRICE_RATIO } from '@/features/pricing/lib/discount-display'
+import {
+  getStandardOffer,
+  hasQuotablePrice,
+} from '@/features/pricing/lib/model-helpers'
 import { formatPriceAtRatio } from '@/features/pricing/lib/price'
 import type {
   PriceType,
   PricingModel,
   TokenUnit,
 } from '@/features/pricing/types'
-import { cn } from '@/lib/utils'
 
 export type DiscountDeltaProps = {
   model: PricingModel
@@ -37,64 +37,11 @@ export type DiscountDeltaProps = {
 }
 
 /**
- * Format the magnitude of a discount/increase percentage for badge display.
+ * 划线标准价：以标准价（倍率 1，不含分组、活动、个人折扣）为基准的对照价。
  *
- * Tiny discounts show `<0.1` and near-free discounts `>99.9` instead of
- * rounding to endpoints that misstate the price. Increases have no upper
- * bound (paying 2x+ is legitimate), so only their tiny tail is bounded.
+ * 只在相对标准价确有优惠（0 < r < 1）且模型有可报价的标准价时渲染；
+ * 无折扣、加价、缺价与 0 价模型都不划线。综合折扣票券见 ModelOfferBadge。
  */
-function formatDiscountPercent(
-  rawPercent: number,
-  isIncrease: boolean
-): string {
-  if (!isIncrease) {
-    if (rawPercent > 0 && rawPercent < 0.1) return '<0.1'
-    if (rawPercent > 99.9 && rawPercent < 100) return '>99.9'
-  }
-  if (Number.isInteger(rawPercent)) return String(rawPercent)
-  const rounded = Math.round(rawPercent)
-  if (rounded === 0) {
-    const tenths = (Math.round(rawPercent * 10) / 10).toFixed(1)
-    return tenths === '0.0' ? '<0.1' : tenths
-  }
-  if (!isIncrease && rounded === 100) {
-    const tenths = (Math.round(rawPercent * 10) / 10).toFixed(1)
-    return tenths === '100.0' ? '>99.9' : tenths
-  }
-  return String(rounded)
-}
-
-export function DiscountBadge(
-  props: Pick<DiscountDeltaProps, 'model' | 'options'> & { className?: string }
-) {
-  const { t } = useTranslation()
-  const info = getGroupDiscountInfo(props.model, props.options.selectedGroup)
-  if (!info) return null
-
-  const percent = formatDiscountPercent(
-    Math.abs(info.offPercent) * 100,
-    info.isIncrease
-  )
-  return (
-    <Badge
-      variant={info.isIncrease ? 'destructive' : 'default'}
-      className={cn(
-        'rounded px-1.5 text-[11px]',
-        !info.isIncrease && 'bg-primary/10 text-primary',
-        props.className
-      )}
-    >
-      {info.isIncrease
-        ? `+${percent}%`
-        : t('{{percent}}% off', {
-            percent,
-            // `<0.1` / `>99.9` comparators must render literally.
-            interpolation: { escapeValue: false },
-          })}
-    </Badge>
-  )
-}
-
 export function DiscountDelta({
   model,
   type,
@@ -103,14 +50,14 @@ export function DiscountDelta({
 }: DiscountDeltaProps) {
   const { showRechargePrice, priceRate, usdExchangeRate, selectedGroup } =
     options
-  const info = getGroupDiscountInfo(model, selectedGroup)
-  if (!info) return null
+  if (!hasQuotablePrice(model)) return null
+  if (!getStandardOffer(model, selectedGroup).hasDiscount) return null
 
   const original = formatPriceAtRatio(
     model,
     type,
     tokenUnit,
-    info.baseRatio,
+    STANDARD_PRICE_RATIO,
     showRechargePrice,
     priceRate,
     usdExchangeRate,

@@ -82,10 +82,12 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
           : 'true'
       }
       /* APIDUO:plaza-perf-empty:END */
+      /* APIDUO:plaza-perf-empty:BEGIN */
       className={cn(
         'plaza-card__perf flex w-full min-w-0 items-center justify-between gap-3',
         props.className
       )}
+      /* APIDUO:plaza-perf-empty:END */
     >
       <dl className='flex min-w-0 items-start gap-5 text-xs tabular-nums'>
         <div className='w-24 shrink-0'>

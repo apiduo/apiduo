@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 
 import { FILTER_ALL } from '../constants'
+import { formatFold, usesFoldNotation } from '../lib/discount-format'
 import {
   getConfiguredGroupRatio,
   getDisplayGroupRatio,
@@ -42,8 +43,12 @@ function formatMultiplier(ratio: number | undefined): string {
 }
 
 export function PlazaGroupBar(props: PlazaGroupBarProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const group = props.activeGroup
+  // 中文语境把倍率同时写成「折」，折扣直接由组倍率算出，不依赖手写文案。
+  const showFold = usesFoldNotation(i18n.resolvedLanguage || i18n.language)
+  const fold = (ratio: number | string) => t('{{fold}} fold', { fold: ratio })
+  const isDiscounted = (ratio: number) => ratio > 0 && ratio < 1 - 1e-9
   let hint: React.ReactNode = t('Lowest available price per model')
   if (group !== FILTER_ALL) {
     const base = getConfiguredGroupRatio(props.groupRatios ?? {}, group)
@@ -58,6 +63,7 @@ export function PlazaGroupBar(props: PlazaGroupBarProps) {
     hint = (
       <>
         {t('Base multiplier')} <strong>{formatMultiplier(base)}</strong>
+        {showFold && isDiscounted(base) && `（${fold(formatFold(base))}）`}
         {low <= high && (low !== base || high !== base) && (
           <>
             {' · '}
@@ -66,6 +72,15 @@ export function PlazaGroupBar(props: PlazaGroupBarProps) {
               {formatMultiplier(low)}
               {high !== low && `–${formatMultiplier(high)}`}
             </strong>
+            {showFold &&
+              isDiscounted(low) &&
+              (high < 1 - 1e-9
+                ? `（${fold(
+                    high !== low
+                      ? `${formatFold(low)}–${formatFold(high)}`
+                      : formatFold(low)
+                  )}）`
+                : '')}
           </>
         )}
       </>

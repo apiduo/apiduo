@@ -8,12 +8,17 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 // APIDUO:discount:END
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
+// APIDUO:discount:BEGIN
+import { STANDARD_PRICE_RATIO } from '../lib/discount-display'
+// APIDUO:discount:END
 import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { isTokenBasedModel } from '../lib/model-helpers'
+// APIDUO:discount:BEGIN
+import { getStandardOffer, isTokenBasedModel } from '../lib/model-helpers'
+// APIDUO:discount:END
 import { withBasePricing } from '../lib/plugin-pricing'
 // APIDUO:plaza-pricing:BEGIN
 import { formatPrice } from '../lib/price'
@@ -39,18 +44,16 @@ export function CachedPriceCell(props: {
   const model = useMemo(() => withBasePricing(props.model), [props.model])
   const currency = useSystemConfigStore((state) => state.config.currency)
   const billingTime = useBillingTime(model.billing_expr)
-  const dynamicSummary = useMemo(
-    () =>
-      getDynamicPricingSummary(model, {
-        now: billingTime === undefined ? undefined : new Date(billingTime),
-        tokenUnit,
-        showRechargePrice,
-        priceRate,
-        usdExchangeRate,
-        groupRatioMultiplier: getDynamicDisplayGroupRatio(model, selectedGroup),
-      }),
-    // Currency is read indirectly by the price formatter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  // APIDUO:discount:BEGIN
+  const dynamicOptions = useMemo(
+    () => ({
+      now: billingTime === undefined ? undefined : new Date(billingTime),
+      tokenUnit,
+      showRechargePrice,
+      priceRate,
+      usdExchangeRate,
+      groupRatioMultiplier: getDynamicDisplayGroupRatio(model, selectedGroup),
+    }),
     [
       model,
       tokenUnit,
@@ -59,9 +62,24 @@ export function CachedPriceCell(props: {
       usdExchangeRate,
       selectedGroup,
       billingTime,
-      currency,
     ]
   )
+  const dynamicSummary = useMemo(
+    () => getDynamicPricingSummary(model, dynamicOptions),
+    // Currency is read indirectly by the price formatter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [model, dynamicOptions, currency]
+  )
+  // 动态缓存条目的标准价对照：同一条目、同一单位，倍率固定为 1。
+  const offer = getStandardOffer(model, selectedGroup)
+  const originalSummary = useMemo(() => {
+    if (!dynamicSummary || !offer.hasDiscount) return null
+    return getDynamicPricingSummary(model, {
+      ...dynamicOptions,
+      groupRatioMultiplier: STANDARD_PRICE_RATIO,
+    })
+  }, [dynamicSummary, offer.hasDiscount, model, dynamicOptions])
+  // APIDUO:discount:END
 
   // APIDUO:plaza-pricing:BEGIN
   if (model.price_missing) {
@@ -72,10 +90,11 @@ export function CachedPriceCell(props: {
     )
   }
   // APIDUO:plaza-pricing:END
+  // APIDUO:discount:BEGIN
   if (dynamicSummary) {
     if (dynamicSummary.isSpecialExpression) {
       return (
-        <span className='text-muted-foreground/50 text-xs'>
+        <span className='text-muted-foreground text-xs'>
           {t('Special billing expression')}
         </span>
       )
@@ -86,45 +105,65 @@ export function CachedPriceCell(props: {
         entry.field === 'cacheReadPrice' || entry.field === 'imageCachePrice'
     )
     if (!cacheEntries.length) {
-      return <span className='text-muted-foreground/30 text-xs'>—</span>
+      return <span className='text-muted-foreground text-xs'>—</span>
     }
 
     return (
       <div className='max-w-full min-w-0'>
-        {cacheEntries.map((entry) => (
-          <div
-            key={entry.field}
-            className='flex flex-wrap items-baseline gap-x-1'
-          >
-            {(cacheEntries.length > 1 || entry.field === 'imageCachePrice') && (
-              <span className='text-muted-foreground text-xs'>
-                {entry.field === 'imageCachePrice'
-                  ? t('Image Cache')
-                  : t('Cache Read')}
+        {cacheEntries.map((entry) => {
+          // APIDUO:discount:BEGIN
+          const standard = originalSummary?.entries.find(
+            (item) => item.key === entry.key
+          )
+          const currentText = entry.formattedRange ?? entry.formatted
+          const standardText = standard?.formattedRange ?? standard?.formatted
+          // APIDUO:discount:END
+          return (
+            <div
+              key={entry.field}
+              className='flex flex-wrap items-baseline gap-x-1'
+            >
+              {(cacheEntries.length > 1 ||
+                entry.field === 'imageCachePrice') && (
+                <span className='text-muted-foreground text-xs'>
+                  {entry.field === 'imageCachePrice'
+                    ? t('Image Cache')
+                    : t('Cache Read')}
+                </span>
+              )}
+              {/* APIDUO:plaza-pricing:BEGIN */}
+              <span className='font-mono text-sm tabular-nums'>
+                {entry.formatted}
               </span>
-            )}
-            {/* APIDUO:plaza-pricing:BEGIN */}
-            <span className='font-mono text-sm tabular-nums'>
-              {entry.formatted}
-            </span>
-            {/* APIDUO:plaza-pricing:END */}
-          </div>
-        ))}
-        <div className='text-muted-foreground/50 text-[10px]'>
+              {/* APIDUO:discount:BEGIN */}
+              {standardText && standardText !== currentText && (
+                <s className='text-muted-foreground text-xs'>{standardText}</s>
+              )}
+              {/* APIDUO:discount:END */}
+              {/* APIDUO:plaza-pricing:END */}
+            </div>
+          )
+        })}
+        <div className='text-muted-foreground text-[10px]'>
           / {tokenUnitLabel}
         </div>
       </div>
     )
   }
+  // APIDUO:discount:END
 
   if (isUnconfiguredTaskUsageModel(model)) {
-    return <span className='text-muted-foreground/30 text-xs'>—</span>
+    // APIDUO:discount:BEGIN
+    return <span className='text-muted-foreground text-xs'>—</span>
+    // APIDUO:discount:END
   }
 
   const isTokenBased = isTokenBasedModel(model)
 
   if (!isTokenBased || model.cache_ratio == null) {
-    return <span className='text-muted-foreground/30 text-xs'>—</span>
+    // APIDUO:discount:BEGIN
+    return <span className='text-muted-foreground text-xs'>—</span>
+    // APIDUO:discount:END
   }
 
   // APIDUO:plaza-pricing:BEGIN
@@ -155,9 +194,11 @@ export function CachedPriceCell(props: {
         }}
       />
       {/* APIDUO:discount:END */}
-      <div className='text-muted-foreground/50 text-[10px]'>
+      {/* APIDUO:discount:BEGIN */}
+      <div className='text-muted-foreground text-[10px]'>
         / {tokenUnitLabel}
       </div>
+      {/* APIDUO:discount:END */}
     </div>
   )
 }

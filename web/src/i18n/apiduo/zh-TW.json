@@ -1754,6 +1754,13 @@
     "Effective order: {{order}}": "生效順序：{{order}}",
     "At most 200 models can be ordered": "最多允許自訂 200 個模型的順序",
     "Model name cannot contain \"*\" or spaces": "模型名不能包含 * 或空格",
-    "Model name must be 128 characters or fewer": "模型名不能超過 128 個字元"
+    "Model name must be 128 characters or fewer": "模型名不能超過 128 個字元",
+    "{{fold}} fold": "{{fold}} 折",
+    "From {{fold}} fold": "低至 {{fold}} 折",
+    "Save up to {{percent}}%": "最高可省 {{percent}}%",
+    "Above group price": "高於分組價",
+    "Not available in this group": "該分組不可用",
+    "Group {{ratio}}": "分組 {{ratio}}",
+    "Discount base · excludes group multipliers, offers and personal discounts": "折扣基準 · 不含分組倍率、活動與個人折扣"
   }
 }

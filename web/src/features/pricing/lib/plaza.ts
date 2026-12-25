@@ -146,6 +146,15 @@ export function promoTheme(promo: ModelPromo) {
   return promo.theme || (promo.source === 'new_model' ? '上新' : 'default')
 }
 
+/** 活动显示名：上新特惠用统一文案，其余取运营配置的 label / name。 */
+export function promoLabel(
+  promo: ModelPromo,
+  t: (key: string) => string
+): string {
+  if (promo.source === 'new_model') return t('New model offer')
+  return promo.label || promo.name || t('Limited-time offer')
+}
+
 export function promoRemaining(endsAt: number, now = Date.now() / 1000) {
   const seconds = endsAt - now
   if (!Number.isFinite(seconds) || seconds <= 0) return null

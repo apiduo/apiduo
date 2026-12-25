@@ -19,11 +19,18 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, it } from 'vitest'
 
 import { buildDiscountedPrices } from '../lib/discount-display'
+import {
+  formatFold,
+  formatPercentMagnitude,
+  usesFoldNotation,
+} from '../lib/discount-format'
 import { getPriceBand, getSortPrice } from '../lib/filters'
 import {
   getDisplayGroupRatio,
   getDisplayPricing,
-  getGroupDiscountInfo,
+  getStandardOffer,
+  hasQuotablePrice,
+  isGroupUnavailable,
 } from '../lib/model-helpers'
 import { promoRemaining } from '../lib/plaza'
 import { formatPrice, formatPriceAtRatio } from '../lib/price'
@@ -75,7 +82,7 @@ describe('plaza promotion pricing', () => {
       for (const group of ['vip', 'all', undefined]) {
         expect(getDisplayGroupRatio(model, group)).toBeCloseTo(ratio)
         expect(Boolean(getDisplayPricing(model, group).promo)).toBe(wins)
-        expect(getGroupDiscountInfo(model, group)?.baseRatio).toBe(0.75)
+        expect(getStandardOffer(model, group).baseRatio).toBe(0.75)
         expect(getSortPrice(model, 'input', group)).toBeCloseTo(4 * ratio)
         expect(getSortPrice(model, 'output', group)).toBeCloseTo(10 * ratio)
       }
@@ -87,9 +94,11 @@ describe('plaza promotion pricing', () => {
     expect(getDisplayGroupRatio(offer, 'default')).toBe(1)
     expect(getSortPrice(offer, 'input', 'default')).toBe(4)
     expect(getDisplayPricing(model, 'all').promo).toBeUndefined()
-    expect(getGroupDiscountInfo(model, 'all')).toMatchObject({
+    expect(getStandardOffer(model, 'all')).toMatchObject({
       baseRatio: 1,
-      effectiveRatio: 0.25,
+      ratio: 0.25,
+      group: 'default',
+      source: 'personal',
     })
     expect(getPriceBand(model)).toBe('low')
     expect(getPriceBand(model, 'vip')).toBe('medium')
@@ -105,7 +114,11 @@ describe('plaza promotion pricing', () => {
       }
       expect(getDisplayGroupRatio(model, 'vip')).toBe(0.9)
       expect(getSortPrice(model, 'input')).toBe(3.6)
-      expect(getGroupDiscountInfo(model, 'vip')?.isIncrease).toBe(true)
+      // 无活动时个人倍率直接生效：相对标准价仍是 9 折，但高于组价 0.75 要并列警示。
+      const standard = getStandardOffer(model, 'vip')
+      expect(standard.ratio).toBe(0.9)
+      expect(standard.offPercent).toBeCloseTo(0.1, 9)
+      expect(standard.aboveGroupPrice).toBe(true)
     }
   })
 
@@ -136,123 +149,52 @@ describe('plaza promotion pricing', () => {
   })
 })
 
-describe('getGroupDiscountInfo', () => {
-  it('算出划线基准价、折后倍率与相对降幅', () => {
-    const model = makeModel({
-      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+describe('getStandardOffer 边界', () => {
+  it('个人折扣命中 * 兜底行、精确模型行优先于兜底行', () => {
+    const wildcard = makeModel({ user_discount_ratios: { vip: { '*': 0.8 } } })
+    expect(getStandardOffer(wildcard, 'vip')).toMatchObject({
+      ratio: 0.8,
+      baseRatio: 0.9,
+      source: 'personal',
     })
-    const info = getGroupDiscountInfo(model, 'vip')
-    expect(info).not.toBeNull()
-    expect(info?.baseRatio).toBe(0.9)
-    expect(info?.effectiveRatio).toBe(0.7)
-    // 相对「划线原价」降 22.2%，不是相对 1 的 30%
-    expect(info?.offPercent).toBeCloseTo(1 - 0.7 / 0.9, 6)
-  })
-
-  it('分组不可用时不展示折扣', () => {
-    const model = makeModel({
-      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
-    })
-    expect(getGroupDiscountInfo(model, 'team-x')).toBeNull()
-  })
-
-  it('选「全部」时按折扣后最低价归因，不再返回 null', () => {
-    // 默认视图就是「全部」。这里返回 null 会让标价停在跨组组价上，
-    // 而用户实付更低——标价与账单对不上。
-    const model = makeModel({
-      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
-    })
-    for (const filter of [undefined, 'all']) {
-      const info = getGroupDiscountInfo(model, filter)
-      expect(info).not.toBeNull()
-      expect(info?.baseRatio).toBe(0.9)
-      expect(info?.effectiveRatio).toBe(0.7)
-    }
-  })
-
-  it('最便宜的组本身没有折扣时不画划线价', () => {
-    // default 组组价 1.0、vip 组折扣后 0.7：最便宜的是 vip 的折扣价，应展示。
-    // 反过来若 vip 折扣后 0.95 而 default 组价 1.0，最便宜仍来自折扣，也展示。
-    // 只有当最便宜的是「没折扣的组价」时，划线价才是凭空造出来的。
-    const model = makeModel({
-      enable_groups: ['default', 'vip'],
-      group_ratio: { default: 1, vip: 0.9 },
-      user_discount_ratios: { vip: { 'gpt-4o': 0.95 } },
-    })
-    // default 组价 1.0 比 vip 的 0.95 更贵，最便宜来自折扣 → 仍展示
-    const info = getGroupDiscountInfo(model, 'all')
-    expect(info?.effectiveRatio).toBe(0.95)
-
-    const cheaperBase = makeModel({
-      enable_groups: ['default', 'vip'],
-      group_ratio: { default: 0.8, vip: 0.9 },
-      user_discount_ratios: { vip: { 'gpt-4o': 0.85 } },
-    })
-    // default 组价 0.8 才是最低，用户在该组没有折扣 → 不画
-    expect(getGroupDiscountInfo(cheaperBase, 'all')).toBeNull()
-  })
-
-  it('命中 * 兜底行时按兜底倍率算', () => {
-    const model = makeModel({ user_discount_ratios: { vip: { '*': 0.8 } } })
-    const info = getGroupDiscountInfo(model, 'vip')
-    expect(info?.effectiveRatio).toBe(0.8)
-    expect(info?.offPercent).toBeCloseTo(1 - 0.8 / 0.9, 6)
-  })
-
-  it('精确模型行优先于 * 兜底行', () => {
-    const model = makeModel({
+    const exact = makeModel({
       user_discount_ratios: { vip: { '*': 0.8, 'gpt-4o': 0.6 } },
     })
-    expect(getGroupDiscountInfo(model, 'vip')?.effectiveRatio).toBe(0.6)
+    expect(getStandardOffer(exact, 'vip').ratio).toBe(0.6)
   })
 
-  it('折扣与组价相等时不标（避免 -0% 的空标签）', () => {
+  it('个人倍率等于组价时仍是相对标准价的 9 折，不标高于组价', () => {
     const same = makeModel({ user_discount_ratios: { vip: { 'gpt-4o': 0.9 } } })
-    expect(getGroupDiscountInfo(same, 'vip')).toBeNull()
+    const offer = getStandardOffer(same, 'vip')
+    expect(offer.ratio).toBe(0.9)
+    expect(offer.offPercent).toBeCloseTo(0.1, 9)
+    expect(offer.aboveGroupPrice).toBe(false)
   })
 
-  it('折扣高于组价时标为涨价，而不是静默', () => {
-    // 0.95 > 组倍率 0.9：用户实际在付更贵的价。
-    // 返回 null 会让页面按更贵的价展示却不给任何解释，账单来了才发现。
+  it('个人倍率高于组价：相对标准价仍给折扣，同时标记高于分组价', () => {
     const higher = makeModel({
       user_discount_ratios: { vip: { 'gpt-4o': 0.95 } },
     })
-    const info = getGroupDiscountInfo(higher, 'vip')
-    expect(info).not.toBeNull()
-    expect(info?.isIncrease).toBe(true)
-    expect(info?.offPercent).toBeLessThan(0)
-    expect(info?.offPercent).toBeCloseTo(1 - 0.95 / 0.9, 6)
+    const offer = getStandardOffer(higher, 'vip')
+    expect(offer.ratio).toBe(0.95)
+    expect(offer.offPercent).toBeCloseTo(0.05, 9)
+    expect(offer.aboveGroupPrice).toBe(true)
+    expect(offer.isIncrease).toBe(false)
   })
 
-  it('免费模型不标折扣（划线价与现价同为 0）', () => {
-    // 0 元模型挂「-44%」既没信息量，又自相矛盾：划掉的价和现价一样。
-    for (const model of [
-      makeModel({
-        model_ratio: 0,
-        user_discount_ratios: { vip: { '*': 0.5 } },
-      }),
-      makeModel({
-        model_ratio: 0,
-        model_price: 0,
-        user_discount_ratios: { vip: { '*': 0.5 } },
-      }),
-    ]) {
-      expect(getGroupDiscountInfo(model, 'vip')).toBeNull()
+  it('非法倍率（0、负数、非有限值、1）不生效，回落到分组倍率', () => {
+    for (const rate of [0, -0.5, Number.NaN, 1]) {
+      const model = makeModel({
+        user_discount_ratios: { vip: { 'gpt-4o': rate } },
+      })
+      const offer = getStandardOffer(model, 'vip')
+      expect(offer.ratio).toBe(0.9)
+      expect(offer.source).toBe('group')
+      expect(offer.offPercent).toBeCloseTo(0.1, 9)
     }
   })
 
-  it('降价时 isIncrease 为 false', () => {
-    const model = makeModel({
-      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
-    })
-    const info = getGroupDiscountInfo(model, 'vip')
-    expect(info?.isIncrease).toBe(false)
-    expect(info?.offPercent).toBeGreaterThan(0)
-  })
-
-  it('并列最低价方向冲突时不归因，且与 enable_groups 顺序无关', () => {
-    // default 组原价 1.0 折到 0.6（优惠 40%），vip 组原价 0.4 折到 0.6（涨价 50%）。
-    // 两个组实付完全相同，取「先遇到的分组」会让徽标在两个方向之间随机跳。
+  it('并列最低价：折扣幅度与基准无关，顺序无关；归属按 enable_groups 顺序', () => {
     const make = (enable_groups: string[]) =>
       makeModel({
         enable_groups,
@@ -262,75 +204,76 @@ describe('getGroupDiscountInfo', () => {
           vip: { 'gpt-4o': 0.6 },
         },
       })
-    expect(getGroupDiscountInfo(make(['default', 'vip']), 'all')).toBeNull()
-    expect(getGroupDiscountInfo(make(['vip', 'default']), 'all')).toBeNull()
-    // 明确选中某个分组时仍按该组如实展示优惠或涨价。
-    expect(
-      getGroupDiscountInfo(make(['default', 'vip']), 'default')?.isIncrease
-    ).toBe(false)
-    expect(
-      getGroupDiscountInfo(make(['vip', 'default']), 'vip')?.isIncrease
-    ).toBe(true)
-  })
-
-  it('并列最低价方向与基准价一致时仍可归因，顺序无关', () => {
-    const make = (enable_groups: string[]) =>
-      makeModel({
-        enable_groups,
-        group_ratio: { default: 1, vip: 1 },
-        user_discount_ratios: {
-          default: { 'gpt-4o': 0.8 },
-          vip: { 'gpt-4o': 0.8 },
-        },
-      })
     for (const groups of [
       ['default', 'vip'],
       ['vip', 'default'],
     ]) {
-      const info = getGroupDiscountInfo(make(groups), 'all')
-      expect(info?.baseRatio).toBe(1)
-      expect(info?.effectiveRatio).toBe(0.8)
-      expect(info?.isIncrease).toBe(false)
+      const all = getStandardOffer(make(groups), 'all')
+      expect(all.ratio).toBe(0.6)
+      expect(all.offPercent).toBeCloseTo(0.4, 9)
+      expect(all.group).toBe(groups[0])
     }
-    // 无折扣的组价并列最低与折扣并列时同样不归因。
-    const neutral = makeModel({
-      enable_groups: ['vip', 'default'],
-      group_ratio: { default: 0.8, vip: 1 },
-      user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
+    // 明确选中某个分组时按该组的基准倍率归因
+    expect(getStandardOffer(make(['default', 'vip']), 'default')).toMatchObject(
+      {
+        baseRatio: 1,
+        source: 'personal',
+      }
+    )
+    expect(getStandardOffer(make(['vip', 'default']), 'vip')).toMatchObject({
+      baseRatio: 0.4,
+      source: 'personal',
     })
-    expect(getGroupDiscountInfo(neutral, 'all')).toBeNull()
   })
 
-  it('非法倍率（0、负数、非有限值、>=1）不生效', () => {
-    for (const rate of [0, -0.5, Number.NaN, 1]) {
-      const model = makeModel({
-        user_discount_ratios: { vip: { 'gpt-4o': rate } },
-      })
-      expect(getGroupDiscountInfo(model, 'vip')).toBeNull()
-    }
+  it('最低价组本身就是组倍率折扣时照样展示（标准价基准）', () => {
+    const cheaperBase = makeModel({
+      enable_groups: ['default', 'vip'],
+      group_ratio: { default: 0.8, vip: 0.9 },
+      user_discount_ratios: { vip: { 'gpt-4o': 0.85 } },
+    })
+    const offer = getStandardOffer(cheaperBase, 'all')
+    expect(offer.group).toBe('default')
+    expect(offer.source).toBe('group')
+    expect(offer.ratio).toBe(0.8)
+    expect(offer.offPercent).toBeCloseTo(0.2, 9)
+  })
+
+  it('分组不可用时由 isGroupUnavailable 拦截，不回退到其它组', () => {
+    const model = makeModel({
+      user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
+    })
+    expect(isGroupUnavailable(model, 'team-x')).toBe(true)
+    expect(isGroupUnavailable(model, 'vip')).toBe(false)
+    expect(isGroupUnavailable(model, 'all')).toBe(false)
+    expect(isGroupUnavailable(model, undefined)).toBe(false)
+  })
+
+  it('免费或未配置的模型没有可报价标准价（不挂折扣）', () => {
+    expect(hasQuotablePrice(makeModel())).toBe(true)
+    expect(
+      hasQuotablePrice(
+        makeModel({
+          model_ratio: 0,
+          user_discount_ratios: { vip: { '*': 0.5 } },
+        })
+      )
+    ).toBe(false)
+    expect(hasQuotablePrice(makeModel({ price_missing: true }))).toBe(false)
+    expect(hasQuotablePrice(makeModel({ quota_type: 1, model_price: 0 }))).toBe(
+      false
+    )
   })
 })
 
-describe('buildDiscountedPrices', () => {
-  it('划线原价等于折扣前的价格（同格式、同单位）', () => {
-    const withoutDiscount = makeModel()
-    const withDiscount = makeModel({
+describe('buildDiscountedPrices（标准价划线）', () => {
+  it('划线原价等于倍率 1 的标准价（同格式、同单位），降幅相对标准价', () => {
+    const model = makeModel({
       user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
     })
-
-    // 与价格单元格一致：不显示货币符号（符号由外层列头给出）
-    const expected = formatPrice(
-      withoutDiscount,
-      'input',
-      'M',
-      false,
-      1,
-      1,
-      'vip',
-      false
-    )
+    const standard = formatPriceAtRatio(model, 'input', 'M', 1, false, 1, 1)
     const prices = buildDiscountedPrices(
-      withDiscount,
+      model,
       ['input'],
       'M',
       false,
@@ -338,26 +281,25 @@ describe('buildDiscountedPrices', () => {
       1,
       'vip'
     )
-
-    expect(prices?.[0].original).toBe(expected)
-    expect(prices?.[0].offPercent).toBeCloseTo(1 - 0.7 / 0.9, 6)
+    expect(prices?.[0].original).toBe(standard)
+    expect(prices?.[0].offPercent).toBeCloseTo(0.3, 6)
   })
 
-  it('折后价严格低于划线原价', () => {
+  it('折后价严格低于划线标准价', () => {
     const model = makeModel({
       user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
     })
     const discounted = formatPrice(model, 'input', 'M', false, 1, 1, 'vip')
-    const original = formatPriceAtRatio(model, 'input', 'M', 0.9, false, 1, 1)
+    const original = formatPriceAtRatio(model, 'input', 'M', 1, false, 1, 1)
 
     const toNumber = (text: string) =>
       Number.parseFloat(text.replaceAll(/[^\d.]/g, ''))
 
     expect(toNumber(discounted)).toBeLessThan(toNumber(original))
-    expect(toNumber(discounted) / toNumber(original)).toBeCloseTo(0.7 / 0.9, 2)
+    expect(toNumber(discounted) / toNumber(original)).toBeCloseTo(0.7, 2)
   })
 
-  it('多个价格类型各自产出原价，顺序与传入一致', () => {
+  it('多个价格类型各自产出标准价，顺序与传入一致', () => {
     const model = makeModel({
       user_discount_ratios: { vip: { 'gpt-4o': 0.7 } },
     })
@@ -372,17 +314,29 @@ describe('buildDiscountedPrices', () => {
     )
     expect(prices).toHaveLength(2)
     expect(prices?.[1].original).toBe(
-      formatPriceAtRatio(model, 'output', 'M', 0.9, false, 1, 1)
+      formatPriceAtRatio(model, 'output', 'M', 1, false, 1, 1)
     )
   })
 
-  it('无折扣时返回 null，调用方据此不渲染任何折扣元素', () => {
+  it('无折扣、加价、免费模型都返回 null', () => {
+    const plain = makeModel({ group_ratio: { vip: 1, default: 1 } })
     expect(
-      buildDiscountedPrices(makeModel(), ['input'], 'M', false, 1, 1, 'vip')
+      buildDiscountedPrices(plain, ['input'], 'M', false, 1, 1, 'vip')
+    ).toBeNull()
+    const increased = makeModel({ group_ratio: { vip: 3, default: 1 } })
+    expect(
+      buildDiscountedPrices(increased, ['input'], 'M', false, 1, 1, 'vip')
+    ).toBeNull()
+    const free = makeModel({
+      model_ratio: 0,
+      user_discount_ratios: { vip: { '*': 0.5 } },
+    })
+    expect(
+      buildDiscountedPrices(free, ['input'], 'M', false, 1, 1, 'vip')
     ).toBeNull()
   })
 
-  it('按次计费模型的原价用 model_price 乘组倍率', () => {
+  it('按次计费模型的标准价用 model_price × 1', () => {
     const model = makeModel({
       quota_type: 1,
       model_price: 0.02,
@@ -398,8 +352,226 @@ describe('buildDiscountedPrices', () => {
       'vip'
     )
     expect(prices?.[0].original).toBe(
-      formatPriceAtRatio(model, 'input', 'M', 0.9, false, 1, 1)
+      formatPriceAtRatio(model, 'input', 'M', 1, false, 1, 1)
     )
-    expect(prices?.[0].offPercent).toBeCloseTo(1 - 0.5 / 0.9, 6)
+    expect(prices?.[0].offPercent).toBeCloseTo(0.5, 6)
+  })
+})
+
+describe('getStandardOffer（以标准价为基准的综合折扣）', () => {
+  /** jieapi.cn 2026-12-25 实测的 kimi-k3.2-flash 形状：五组 + 全部组活动 0.8 */
+  const kimi = () =>
+    makeModel({
+      model_name: 'kimi-k3.2-flash',
+      enable_groups: ['default', 'kimi', 'zhipu', 'cn', 'lite'],
+      group_ratio: { default: 1, kimi: 0.65, zhipu: 0.6, cn: 0.5, lite: 0.4 },
+      serverNow: 100,
+      promo: {
+        source: 'new_model',
+        kind: 'discount',
+        factor: 0.8,
+        ends_at: 200,
+      },
+    })
+
+  it('全部视图取最低价组并给出综合折扣（标准价基准）', () => {
+    const offer = getStandardOffer(kimi())
+    expect(offer.group).toBe('lite')
+    expect(offer.baseRatio).toBe(0.4)
+    expect(offer.ratio).toBeCloseTo(0.32, 9)
+    expect(offer.source).toBe('promo')
+    expect(offer.offPercent).toBeCloseTo(0.68, 9)
+    expect(offer.hasDiscount).toBe(true)
+    expect(offer.isIncrease).toBe(false)
+    expect(offer.isFree).toBe(false)
+  })
+
+  it.each([
+    ['default', 0.8, 20],
+    ['kimi', 0.52, 48],
+    ['zhipu', 0.48, 52],
+    ['cn', 0.4, 60],
+    ['lite', 0.32, 68],
+  ] as const)(
+    '选中 %s 只按该组计算（r=%s → -%s%%）',
+    (group, ratio, percent) => {
+      const offer = getStandardOffer(kimi(), group)
+      expect(offer.group).toBe(group)
+      expect(offer.ratio).toBeCloseTo(ratio, 9)
+      expect(offer.offPercent * 100).toBeCloseTo(percent, 6)
+    }
+  )
+
+  it('关闭活动后只剩分组倍率本身', () => {
+    const offer = getStandardOffer({ ...kimi(), serverNow: 200 })
+    expect(offer.group).toBe('lite')
+    expect(offer.ratio).toBe(0.4)
+    expect(offer.source).toBe('group')
+    expect(offer.offPercent).toBeCloseTo(0.6, 9)
+  })
+
+  it('限组活动：未参与的组只按组倍率，并列时优先活动归属', () => {
+    const model = {
+      ...kimi(),
+      promo: { ...kimi().promo!, groups: ['cn'] },
+    }
+    const all = getStandardOffer(model)
+    // cn 0.5×0.8 = 0.4 与 lite 0.4 并列：同价优先有活动归属的组
+    expect(all.group).toBe('cn')
+    expect(all.source).toBe('promo')
+    expect(all.ratio).toBeCloseTo(0.4, 9)
+    const lite = getStandardOffer(model, 'lite')
+    expect(lite.source).toBe('group')
+    expect(lite.promo).toBeUndefined()
+    expect(lite.offPercent).toBeCloseTo(0.6, 9)
+    // 未参与活动的组只要更低，就取代活动组成为「全部」的归属
+    const cheaper = getStandardOffer({
+      ...model,
+      group_ratio: { ...model.group_ratio, lite: 0.3 },
+    })
+    expect(cheaper.group).toBe('lite')
+    expect(cheaper.source).toBe('group')
+    expect(cheaper.promo).toBeUndefined()
+  })
+
+  it('个人折扣是绝对折：更低才胜出，不与活动叠乘', () => {
+    const model: PricingModel = {
+      ...makeModel(),
+      user_discount_ratios: { vip: { 'gpt-4o': 0.5 } },
+      serverNow: 100,
+      promo: {
+        source: 'campaign',
+        kind: 'discount',
+        factor: 0.8,
+        ends_at: 200,
+      },
+    }
+    // vip: min(0.9×0.8=0.72, 0.5)=0.5；default: 1×0.8=0.8 → 全部视图取 vip
+    const offer = getStandardOffer(model)
+    expect(offer.group).toBe('vip')
+    expect(offer.source).toBe('personal')
+    expect(offer.ratio).toBe(0.5)
+    expect(offer.promo).toBeUndefined()
+    expect(offer.personalRate).toBe(0.5)
+    expect(offer.offPercent).toBeCloseTo(0.5, 9)
+  })
+
+  it('无活动时个人折扣直接生效，高于组价也要如实提示', () => {
+    const model = {
+      ...makeModel({ group_ratio: { vip: 0.5, default: 1 } }),
+      user_discount_ratios: { vip: { 'gpt-4o': 0.9 } },
+    }
+    const vip = getStandardOffer(model, 'vip')
+    expect(vip.source).toBe('personal')
+    expect(vip.ratio).toBe(0.9)
+    expect(vip.offPercent).toBeCloseTo(0.1, 9)
+    expect(vip.aboveGroupPrice).toBe(true)
+    expect(vip.hasDiscount).toBe(true)
+    // 全部视图仍取实付最低的组：0.9 仍低于 default 组价 1，因此归属 vip 并保留警示
+    const all = getStandardOffer(model)
+    expect(all.group).toBe('vip')
+    expect(all.ratio).toBe(0.9)
+    expect(all.aboveGroupPrice).toBe(true)
+    // 另一个组本身更便宜时，全部视图改选那个组，不带个人折扣
+    const cheaper = getStandardOffer({
+      ...model,
+      group_ratio: { vip: 0.5, default: 0.8 },
+    })
+    expect(cheaper.group).toBe('default')
+    expect(cheaper.source).toBe('group')
+    expect(cheaper.ratio).toBe(0.8)
+    expect(cheaper.aboveGroupPrice).toBe(false)
+  })
+
+  it('限免只标 FREE，不产生 0 折 / -100%', () => {
+    const model = {
+      ...kimi(),
+      promo: { ...kimi().promo!, factor: 0, kind: 'free' as const },
+    }
+    const offer = getStandardOffer(model, 'cn')
+    expect(offer.ratio).toBe(0)
+    expect(offer.source).toBe('free')
+    expect(offer.isFree).toBe(true)
+    expect(offer.hasDiscount).toBe(false)
+  })
+
+  it('r ≥ 1 不叫折扣：加价与活动后回到标准价分别处理', () => {
+    const increased = getStandardOffer(
+      makeModel({ group_ratio: { vip: 3, default: 1 } }),
+      'vip'
+    )
+    expect(increased.ratio).toBe(3)
+    expect(increased.isIncrease).toBe(true)
+    expect(increased.hasDiscount).toBe(false)
+    expect(increased.offPercent).toBeCloseTo(-2, 9)
+
+    // 加价组叠活动后仍高于标准价：1.5 × 0.8 = 1.2
+    const stillHigher = getStandardOffer(
+      makeModel({
+        group_ratio: { vip: 1.5, default: 1 },
+        serverNow: 100,
+        promo: {
+          source: 'campaign',
+          kind: 'discount',
+          factor: 0.8,
+          ends_at: 200,
+        },
+      }),
+      'vip'
+    )
+    expect(stillHigher.ratio).toBeCloseTo(1.2, 9)
+    expect(stillHigher.isIncrease).toBe(true)
+    expect(stillHigher.hasDiscount).toBe(false)
+
+    // 活动后恰好等于标准价：既无折扣也不标加价
+    const neutral = getStandardOffer(
+      makeModel({
+        group_ratio: { vip: 1.25, default: 1 },
+        serverNow: 100,
+        promo: {
+          source: 'campaign',
+          kind: 'discount',
+          factor: 0.8,
+          ends_at: 200,
+        },
+      }),
+      'vip'
+    )
+    expect(neutral.ratio).toBeCloseTo(1, 9)
+    expect(neutral.hasDiscount).toBe(false)
+    expect(neutral.isIncrease).toBe(false)
+  })
+})
+
+describe('formatFold / formatPercentMagnitude', () => {
+  it('折 = 倍率 × 10，保留两位小数并去掉尾零', () => {
+    expect(formatFold(0.2)).toBe('2')
+    expect(formatFold(0.32)).toBe('3.2')
+    expect(formatFold(0.4)).toBe('4')
+    expect(formatFold(0.52)).toBe('5.2')
+    expect(formatFold(0.655)).toBe('6.55')
+  })
+
+  it('极小正倍率不显示 0 折，接近 1 不溢出成 10 折', () => {
+    expect(formatFold(0.0005)).toBe('<0.01')
+    expect(formatFold(0)).toBe('0')
+    expect(formatFold(0.9995)).toBe('9.99')
+    expect(formatFold(0.99999)).toBe('9.99')
+  })
+
+  it('百分比沿用防舍入边界', () => {
+    expect(formatPercentMagnitude(68, false)).toBe('68')
+    expect(formatPercentMagnitude(0.05, false)).toBe('<0.1')
+    expect(formatPercentMagnitude(99.95, false)).toBe('>99.9')
+    expect(formatPercentMagnitude(200, true)).toBe('200')
+  })
+
+  it('只有中文语境使用「折」', () => {
+    expect(usesFoldNotation('zh')).toBe(true)
+    expect(usesFoldNotation('zh-CN')).toBe(true)
+    expect(usesFoldNotation('zh-TW')).toBe(true)
+    expect(usesFoldNotation('en')).toBe(false)
+    expect(usesFoldNotation('ja')).toBe(false)
+    expect(usesFoldNotation(undefined)).toBe(false)
   })
 })

@@ -871,8 +871,9 @@ it.each(['ratio', 'tiered_expr'])(
       </QueryClientProvider>
     )
     const { rerender } = render(view(priced))
-    for (const text of ['0.4x', '0x', '$0.8', '$0']) {
-      expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+    // 分组倍率统一两位小数；个人折扣 0.4 与免费分组 0 都要显示实付价。
+    for (const pattern of [/0\.40×/, /0\.00×/, /\$0\.8/, /\$0/]) {
+      expect(screen.getAllByText(pattern).length).toBeGreaterThan(0)
     }
     rerender(
       view({

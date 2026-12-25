@@ -33,10 +33,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
 
 import { CAPABILITY_LABEL, MODALITY_LABEL, formatContext } from '../lib/catalog'
-import {
-  getDisplayGroupRatio,
-  getGroupDiscountInfo,
-} from '../lib/model-helpers'
+import { getStandardOffer } from '../lib/model-helpers'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelModalityFlow } from './model-catalog-meta'
 import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
@@ -121,8 +118,9 @@ export function CompareDialog(props: CompareDialogProps) {
           ? 'missing'
           : JSON.stringify(
               [
-                getDisplayGroupRatio(model, props.priceOptions.selectedGroup),
-                getGroupDiscountInfo(model, props.priceOptions.selectedGroup),
+                // 展示事实：实付倍率、报价分组、胜出来源、标准价快照与各计费字段。
+                getStandardOffer(model, props.priceOptions.selectedGroup),
+                model.price ?? null,
                 model.quota_type,
                 model.model_ratio,
                 model.completion_ratio,

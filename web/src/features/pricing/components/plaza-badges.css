@@ -247,6 +247,13 @@ For commercial licensing, please contact support@quantumnous.com
 .plaza-promo[data-urgent='true'] {
   filter: saturate(0.4);
 }
+/* 加价（r > 1）不是优惠：票券换成风险红，不借用活动主题色。 */
+.plaza-promo[data-offer='increase'] {
+  --offer-start: #e11d48;
+  --offer-end: #f97316;
+  --offer-ink: #9f1239;
+  --offer-light: #ffe4e6;
+}
 .plaza-promo:has(> .plaza-promo__stub) {
   padding-inline-start: 0;
 }

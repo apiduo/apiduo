@@ -22,8 +22,9 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
+import { ModelOfferBadge } from '../components/model-offer-badge'
 import { ModelPriceCell } from '../components/model-price-cell'
-import { ModelPromoBadge } from '../components/model-promo-badge'
+import { formatPriceAtRatio } from '../lib/price'
 import type { PricingModel } from '../types'
 
 const baseModel = {
@@ -71,29 +72,30 @@ describe('campaign prices', () => {
     expect(card).toHaveAttribute('data-promo-theme', '双旦')
     expect(card).toHaveAttribute('data-lifecycle', 'urgent')
     expect(card).toHaveAttribute('data-promo', 'active')
-    expect(screen.getByText('-50%')).toBeVisible()
+    // 全部视图：vip 0.9 × 活动 0.5 = 0.45 → 低至 55% off
+    expect(screen.getByText('Save up to 55%')).toBeVisible()
+    expect(screen.getByText('Holiday deal')).toBeVisible()
     expect(screen.getByText('2 hours left')).toBeVisible()
     expect(screen.getByText('Only vip')).toBeVisible()
     expect(screen.getByText('Retiring')).toBeVisible()
-    expect(screen.getByText('Holiday deal')).toBeVisible()
-    const ticket = screen.getByText('Holiday deal').querySelector('svg')
-    expect(ticket).toBeVisible()
-    expect(ticket).toHaveAttribute('aria-hidden', 'true')
-    expect(ticket).toHaveAttribute('focusable', 'false')
-    expect(ticket?.closest('[data-urgent]')).toHaveAttribute(
-      'data-urgent',
-      'true'
-    )
-    expect(ticket?.closest('[data-urgent]')).toHaveAttribute(
+    const ticket = card?.querySelector('.plaza-promo') as HTMLElement | null
+    expect(ticket).toHaveAttribute('data-promo-theme', '双旦')
+    expect(ticket).toHaveAttribute('data-urgent', 'true')
+    expect(ticket).toHaveAttribute(
       'title',
-      '-50% · Holiday deal · 2 hours left · Only vip · Retiring'
+      'Save up to 55% · vip · Holiday deal · 2 hours left · Only vip · Retiring'
     )
+    const icon = ticket?.querySelector('svg')
+    expect(icon).toBeVisible()
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    expect(icon).toHaveAttribute('focusable', 'false')
     expect(screen.queryByText(/% off/)).toBeNull()
     expect(screen.getByText('Input').parentElement).toHaveTextContent('4.5')
     expect(screen.getByText('Output').parentElement).toHaveTextContent('18')
+    // 划线对照 = 标准价（倍率 1），不是活动前的组价
     expect(
       [...container.querySelectorAll('s')].map((el) => el.textContent)
-    ).toEqual(['9', '36'])
+    ).toEqual(['10', '40'])
     rerender(
       <ModelPriceCell
         model={offer}
@@ -101,11 +103,10 @@ describe('campaign prices', () => {
       />
     )
     expect(screen.getByText('Holiday deal')).toBeVisible()
-    expect(screen.getByText('-50%')).toBeVisible()
-    expect(screen.queryByText(/% off/)).toBeNull()
+    expect(screen.getByText('55% off')).toBeVisible()
     expect(
       [...container.querySelectorAll('s')].map((el) => el.textContent)
-    ).toEqual(['9', '36'])
+    ).toEqual(['10', '40'])
   })
 
   it('replaces the campaign with the personal badge at expiry or when personal wins', () => {
@@ -116,7 +117,8 @@ describe('campaign prices', () => {
         tokenUnit='M'
       />
     )
-    expect(screen.getByText('22% off')).toBeVisible()
+    expect(screen.getByText('Save up to 30%')).toBeVisible()
+    expect(screen.getByText('Personal discount')).toBeVisible()
     expect(screen.getByText('Input').parentElement).toHaveTextContent('7')
     expect(screen.queryByText('Holiday deal')).toBeNull()
     rerender(
@@ -126,10 +128,11 @@ describe('campaign prices', () => {
         tokenUnit='M'
       />
     )
-    expect(screen.getByText('60% off')).toBeVisible()
+    expect(screen.getByText('Save up to 64%')).toBeVisible()
     expect(screen.queryByText('Holiday deal')).toBeNull()
     expect(screen.getByText('Input').parentElement).toHaveTextContent('3.6')
   })
+
   it('applies a launch offer to fixed and expression prices, with their own original units', () => {
     const model: PricingModel = {
       ...baseModel,
@@ -147,10 +150,10 @@ describe('campaign prices', () => {
       <ModelCard model={model} onClick={vi.fn()} />
     )
     expect(screen.getByText('New model offer')).toBeVisible()
-    expect(screen.getByText('-50%')).toBeVisible()
+    expect(screen.getByText('Save up to 55%')).toBeVisible()
     expect(screen.getByText('1 hour left')).toBeVisible()
     expect(screen.getByText(/4\.5/)).toBeVisible()
-    expect(container.querySelector('s')).toHaveTextContent('9')
+    expect(container.querySelector('s')).toHaveTextContent('10')
     rerender(
       <ModelCard
         model={{
@@ -164,24 +167,28 @@ describe('campaign prices', () => {
       />
     )
     expect(screen.getByText(/4\.5/)).toBeVisible()
-    expect(screen.getByText('-50%')).toBeVisible()
+    expect(screen.getByText('Save up to 55%')).toBeVisible()
     expect(container.querySelectorAll('s')).toHaveLength(2)
-    expect(container.querySelectorAll('s')[1]).toHaveTextContent('18')
+    expect(
+      [...container.querySelectorAll('s')].map((el) => el.textContent)
+    ).toEqual(['$10', '$20'])
   })
 
   it.each([
-    [0.8, '-20%'],
-    [0.85, '-15%'],
-    [0.995, '-0.5%'],
-    [0.99999, 'Save <0.01%'],
-    [0.00001, 'Save >99.99%'],
+    [0.8, '20% off'],
+    [0.85, '15% off'],
+    [0.995, '0.5% off'],
+    [0.99999, '<0.1% off'],
+    [0.00001, '>99.9% off'],
   ] as const)(
     'shows savings for a launch factor of %s without rounding to zero or free',
     (factor, savings) => {
       render(
-        <ModelCard
+        <ModelOfferBadge
           model={{
             ...baseModel,
+            enable_groups: ['default'],
+            group_ratio: { default: 1 },
             serverNow: 99,
             promo: {
               source: 'new_model',
@@ -190,7 +197,6 @@ describe('campaign prices', () => {
               ends_at: 100,
             },
           }}
-          onClick={vi.fn()}
         />
       )
       expect(screen.getByText(savings)).toBeVisible()
@@ -328,15 +334,19 @@ describe('campaign prices', () => {
 
   it('keeps the label and countdown without a zero discount at full price', () => {
     render(
-      <ModelPromoBadge
-        promo={{
-          source: 'new_model',
-          kind: 'discount',
-          factor: 1,
-          ends_at: 100,
+      <ModelOfferBadge
+        model={{
+          ...baseModel,
+          enable_groups: ['default'],
+          group_ratio: { default: 1 },
+          serverNow: 99,
+          promo: {
+            source: 'new_model',
+            kind: 'discount',
+            factor: 1,
+            ends_at: 100,
+          },
         }}
-        now={99}
-        urgent={false}
       />
     )
     expect(screen.getByText('New model offer')).toBeVisible()
@@ -344,34 +354,38 @@ describe('campaign prices', () => {
     expect(screen.queryByText(/%/)).toBeNull()
   })
 
-  it('updates fractional savings when the interface language changes', async () => {
+  it('formats the combined discount percent by interface language', async () => {
     const previous = i18next.language
-    render(
-      <ModelPromoBadge
-        promo={{
-          source: 'new_model',
-          kind: 'discount',
-          factor: 0.995,
-          ends_at: 100,
-        }}
-        now={99}
-        urgent={false}
-      />
-    )
+    const model: PricingModel = {
+      ...baseModel,
+      enable_groups: ['default'],
+      group_ratio: { default: 1 },
+      serverNow: 99,
+      promo: {
+        source: 'new_model',
+        kind: 'discount',
+        factor: 0.995,
+        ends_at: 100,
+      },
+    }
+    render(<ModelOfferBadge model={model} />)
     try {
-      for (const [language, savings] of [
-        ['zhCN', '-0.5%'],
-        ['zhTW', '-0.5%'],
-        ['fr', '-0,5%'],
-        ['ru', '-0,5%'],
-        ['ja', '-0.5%'],
-        ['vi', '-0,5%'],
-        ['en', '-0.5%'],
-        ['invalid_locale!', /^-0[.,]5%$/],
+      for (const [language, expected] of [
+        ['zhCN', '9.95 fold'],
+        ['zhTW', '9.95 fold'],
+        ['fr', '0,5% off'],
+        ['ru', '0,5% off'],
+        ['ja', '0.5% off'],
+        ['vi', '0,5% off'],
+        ['en', '0.5% off'],
+        ['invalid_locale!', '0.5% off'],
       ] as const) {
         await act(() => i18next.changeLanguage(language))
-        expect(screen.getByText(savings)).toBeVisible()
+        expect(screen.getByText(expected)).toBeVisible()
       }
+      // 中文语境附带百分比存根；测试环境无翻译资源，键按原文插值。
+      await act(() => i18next.changeLanguage('zhCN'))
+      expect(screen.getByText('-0.5%')).toBeVisible()
     } finally {
       await act(() => i18next.changeLanguage(previous))
     }
@@ -379,7 +393,7 @@ describe('campaign prices', () => {
 })
 
 describe('ModelPriceCell 折扣展示', () => {
-  it('选中带折扣的分组时渲染划线原价与折扣标', () => {
+  it('选中带折扣的分组时渲染划线标准价与折扣标', () => {
     const { container } = render(
       <ModelPriceCell
         model={discountedModel}
@@ -388,21 +402,23 @@ describe('ModelPriceCell 折扣展示', () => {
     )
 
     const strikes = container.querySelectorAll('s')
-    // 输入价与输出价各一条划线
+    // 输入价与输出价各一条划线，且都是倍率 1 的标准价
     expect(strikes).toHaveLength(2)
-    for (const strike of strikes) {
-      expect(strike.textContent?.trim()).not.toBe('')
-    }
+    expect([...strikes].map((el) => el.textContent)).toEqual([
+      formatPriceAtRatio(discountedModel, 'input', 'M', 1, false, 1, 1),
+      formatPriceAtRatio(discountedModel, 'output', 'M', 1, false, 1, 1),
+    ])
 
-    // 0.7 / 0.9 相对划线价降 22%
-    expect(screen.getByText('22% off')).toBeVisible()
+    // 个人 0.7 → 相对标准价降 30%
+    expect(screen.getByText('30% off')).toBeVisible()
     expect(screen.queryByText(/^-\d+%$/)).not.toBeInTheDocument()
   })
 
   it('无折扣时不渲染任何划线或折扣标', () => {
+    const plain = { ...baseModel, group_ratio: { vip: 1, default: 1 } }
     const { container } = render(
       <ModelPriceCell
-        model={baseModel}
+        model={plain}
         options={{ selectedGroup: 'vip', tokenUnit: 'M' }}
       />
     )
@@ -417,7 +433,7 @@ describe('ModelPriceCell 折扣展示', () => {
       <ModelPriceCell model={discountedModel} options={{ tokenUnit: 'M' }} />
     )
     expect(container.querySelectorAll('s')).toHaveLength(2)
-    expect(screen.getByText('22% off')).toBeVisible()
+    expect(screen.getByText('Save up to 30%')).toBeVisible()
   })
 
   it('卡片三列各有原价，缓存单元格不重复显示整体折扣', () => {
@@ -426,7 +442,7 @@ describe('ModelPriceCell 折扣展示', () => {
       <ModelCard model={model} onClick={vi.fn()} selectedGroup='vip' />
     )
     expect(container.querySelectorAll('s')).toHaveLength(3)
-    expect(screen.getByText('22% off')).toBeVisible()
+    expect(screen.getByText('30% off')).toBeVisible()
     expect(screen.queryByText(/^-\d+%$/)).not.toBeInTheDocument()
     rerender(
       <CachedPriceCell model={model} options={{ selectedGroup: 'vip' }} />
@@ -435,45 +451,34 @@ describe('ModelPriceCell 折扣展示', () => {
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
   })
 
-  it('涨价时只显示一次正向百分比', () => {
+  it('个人倍率高于组价时并列警示，而不是静默', () => {
     const model = {
       ...baseModel,
       group_ratio: { vip: 0.75 },
       user_discount_ratios: { vip: { 'gpt-4o': 0.9 } },
     }
     render(<ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />)
-    expect(screen.getByText('+20%')).toBeVisible()
+    expect(screen.getByText('10% off')).toBeVisible()
+    expect(screen.getByText('Above group price · 0.75×')).toBeVisible()
   })
 
-  it('keeps sub-1% and near-100% discounts from rounding to 0% or 100%', () => {
-    const tiny = {
-      ...baseModel,
-      group_ratio: { vip: 0.801 },
-      user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
-    }
-    const { rerender } = render(
-      <ModelPriceCell model={tiny} options={{ selectedGroup: 'vip' }} />
+  it('加价分组：显示倍率与加价百分比，不写「30 折」', () => {
+    const model = { ...baseModel, group_ratio: { vip: 3, default: 1 } }
+    const { container } = render(
+      <ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />
     )
-    expect(screen.getByText('0.1% off')).toBeVisible()
-    const almostFree = {
-      ...baseModel,
-      group_ratio: { vip: 3 },
-      user_discount_ratios: { vip: { 'gpt-4o': 0.01 } },
-    }
-    rerender(
-      <ModelPriceCell model={almostFree} options={{ selectedGroup: 'vip' }} />
-    )
-    expect(screen.getByText('99.7% off')).toBeVisible()
+    expect(screen.getByText('3×')).toBeVisible()
+    expect(screen.getByText('+200%')).toBeVisible()
+    expect(container.querySelectorAll('s')).toHaveLength(0)
   })
 
-  // APIDUO:discount:BEGIN
   it('bounds tiny discounts and compares near-free discounts with a comparator', () => {
     const { rerender } = render(
       <ModelPriceCell
         model={{
           ...baseModel,
-          group_ratio: { vip: 0.8001 },
-          user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
+          group_ratio: { vip: 1 },
+          user_discount_ratios: { vip: { 'gpt-4o': 0.9995 } },
         }}
         options={{ selectedGroup: 'vip' }}
       />
@@ -483,8 +488,8 @@ describe('ModelPriceCell 折扣展示', () => {
       <ModelPriceCell
         model={{
           ...baseModel,
-          group_ratio: { vip: 100 },
-          user_discount_ratios: { vip: { 'gpt-4o': 0.01 } },
+          group_ratio: { vip: 1 },
+          user_discount_ratios: { vip: { 'gpt-4o': 0.0005 } },
         }}
         options={{ selectedGroup: 'vip' }}
       />
@@ -495,48 +500,54 @@ describe('ModelPriceCell 折扣展示', () => {
   it('formats increases above 100% normally instead of clamping them', () => {
     const { rerender } = render(
       <ModelPriceCell
-        model={{
-          ...baseModel,
-          group_ratio: { vip: 0.39999 },
-          user_discount_ratios: { vip: { 'gpt-4o': 0.8 } },
-        }}
+        model={{ ...baseModel, group_ratio: { vip: 2, default: 1 } }}
         options={{ selectedGroup: 'vip' }}
       />
     )
+    expect(screen.getByText('2×')).toBeVisible()
     expect(screen.getByText('+100%')).toBeVisible()
     rerender(
       <ModelPriceCell
-        model={{
-          ...baseModel,
-          group_ratio: { vip: 0.8 },
-          user_discount_ratios: { vip: { 'gpt-4o': 0.8001 } },
-        }}
+        model={{ ...baseModel, group_ratio: { vip: 1.00005, default: 1 } }}
         options={{ selectedGroup: 'vip' }}
       />
     )
+    expect(screen.getByText('1×')).toBeVisible()
     expect(screen.getByText('+<0.1%')).toBeVisible()
   })
-  // APIDUO:discount:END
 
   it.each([
     { model_ratio: 0 },
     { price_missing: true },
-    {
+  ] as Partial<PricingModel>[])('免费或未配置价格时不展示折扣 %o', (fields) => {
+    const model = { ...discountedModel, ...fields }
+    const { container } = render(
+      <>
+        <ModelCard model={model} onClick={vi.fn()} selectedGroup='vip' />
+        <ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />
+      </>
+    )
+    expect(container.querySelectorAll('s')).toHaveLength(0)
+    expect(screen.queryAllByText(/%/)).toHaveLength(0)
+  })
+
+  it('动态表达式价格同样以标准价划线：按条目 key 对照', () => {
+    const model: PricingModel = {
+      ...discountedModel,
       billing_mode: 'tiered_expr',
       billing_expr: 'tier("base", p * 1 + c * 4)',
-    },
-  ] as Partial<PricingModel>[])(
-    '免费、缺价或动态计价时不展示折扣 %o',
-    (fields) => {
-      const model = { ...discountedModel, ...fields }
-      const { container } = render(
-        <>
-          <ModelCard model={model} onClick={vi.fn()} selectedGroup='vip' />
-          <ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />
-        </>
-      )
-      expect(container.querySelectorAll('s')).toHaveLength(0)
-      expect(screen.queryAllByText(/%/)).toHaveLength(0)
     }
-  )
+    const { container } = render(
+      <>
+        <ModelCard model={model} onClick={vi.fn()} selectedGroup='vip' />
+        <ModelPriceCell model={model} options={{ selectedGroup: 'vip' }} />
+      </>
+    )
+    // 卡片两条 + 表格两条：动态 input/output 各自对照倍率 1 的标准价
+    expect(container.querySelectorAll('s')).toHaveLength(4)
+    expect(
+      [...container.querySelectorAll('s')].map((el) => el.textContent)
+    ).toEqual(['$1', '$4', '1', '4'])
+    expect(screen.getAllByText('30% off')).toHaveLength(2)
+  })
 })
