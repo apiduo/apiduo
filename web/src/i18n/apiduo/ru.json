@@ -1713,7 +1713,7 @@
     "Loading request and response…": "Загрузка запроса и ответа…",
     "Endpoint autofill": "Автозаполнение конечных точек",
     "Default on": "Включено по умолчанию",
-    "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.": "Сделать /v1/chat/completions, /v1/responses и /v1/messages доступными. Добавляются только недостающие входы; существующие маршруты не изменяются.",
+    "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.": "Сделать /v1/chat/completions, /v1/responses, /v1/messages и Gemini generateContent доступными. Добавляются только недостающие входы; существующие маршруты не изменяются.",
     "Kept unchanged": "Без изменений",
     "Filled": "Заполнено",
     "Native": "Нативный",
@@ -1738,6 +1738,19 @@
     "Unsupported": "Не поддерживается",
     "Probed": "Проверено",
     "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url уже содержит путь API (например, /v1): проверка и перенаправление добавят к нему ещё /v1/… и получат /v1/v1/…; укажите в base_url только домен (или префикс провайдера), а путь конечной точки — в маршруте.",
-    "Probe again": "Проверить снова"
+    "Probe again": "Проверить снова",
+    "endpoint exists": "эндпоинт существует",
+    "endpoint responded": "эндпоинт ответил",
+    "not found": "эндпоинт не найден",
+    "authentication failed": "ошибка аутентификации",
+    "HTML response, not an API endpoint": "ответ HTML, это не API-эндпоинт",
+    "unexpected status": "неожиданный статус",
+    "probe timed out": "время проверки истекло",
+    "network error": "сетевая ошибка",
+    "skipped after authentication failure": "пропущено после ошибки аутентификации",
+    "invalid probe request": "некорректный запрос проверки",
+    "invalid header override": "некорректное переопределение заголовка",
+    "failed to build HTTP client": "не удалось создать HTTP-клиент",
+    "model name is required to probe the Gemini endpoint": "для проверки эндпоинта Gemini требуется имя модели"
   }
 }

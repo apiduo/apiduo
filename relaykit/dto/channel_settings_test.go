@@ -752,3 +752,55 @@ func TestChannelOtherSettingsValidateToolLossPolicy(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool_loss_policy")
 }
+
+// APIDUO:messages-gemini-converters:BEGIN
+func TestAdvancedCustomValidateClaudeGeminiConverters(t *testing.T) {
+	valid := []*AdvancedCustomConfig{
+		{
+			Routes: []AdvancedCustomRoute{{
+				IncomingPath: "/v1/messages",
+				UpstreamPath: "/v1beta/models/{model}:generateContent",
+				Converter:    advancedCustomConverterClaudeMessagesToGeminiContent,
+				Auth:         &AdvancedCustomRouteAuth{Type: AdvancedCustomAuthTypeQuery, Name: "key", Value: "{api_key}"},
+			}},
+		},
+		{
+			Routes: []AdvancedCustomRoute{{
+				IncomingPath: "/v1beta/models/{model}:generateContent",
+				UpstreamPath: "/v1/messages",
+				Converter:    advancedCustomConverterGeminiContentToClaudeMessages,
+				Auth:         &AdvancedCustomRouteAuth{Type: AdvancedCustomAuthTypeHeader, Name: "x-api-key", Value: "{api_key}"},
+			}},
+		},
+	}
+	for _, config := range valid {
+		require.NoError(t, config.Validate(), config.Routes[0].Converter)
+	}
+
+	invalid := []struct {
+		name         string
+		incomingPath string
+		converter    string
+	}{
+		{name: "claude to gemini on chat", incomingPath: "/v1/chat/completions", converter: advancedCustomConverterClaudeMessagesToGeminiContent},
+		{name: "claude to gemini on responses", incomingPath: "/v1/responses", converter: advancedCustomConverterClaudeMessagesToGeminiContent},
+		{name: "gemini to claude on messages", incomingPath: "/v1/messages", converter: advancedCustomConverterGeminiContentToClaudeMessages},
+		{name: "gemini to claude on chat", incomingPath: "/v1/chat/completions", converter: advancedCustomConverterGeminiContentToClaudeMessages},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			config := &AdvancedCustomConfig{
+				Routes: []AdvancedCustomRoute{{
+					IncomingPath: tc.incomingPath,
+					UpstreamPath: "/v1/chat/completions",
+					Converter:    tc.converter,
+				}},
+			}
+			err := config.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "converter does not match incoming_path")
+		})
+	}
+}
+
+// APIDUO:messages-gemini-converters:END

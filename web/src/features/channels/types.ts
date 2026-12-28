@@ -283,6 +283,10 @@ export type AdvancedCustomConverter =
   | 'openai_chat_completions_to_gemini_generate_content'
   | 'claude_messages_to_openai_responses'
   | 'gemini_generate_content_to_openai_responses'
+  /* APIDUO:messages-gemini-converters:BEGIN */
+  | 'claude_messages_to_gemini_generate_content'
+  | 'gemini_generate_content_to_claude_messages'
+/* APIDUO:messages-gemini-converters:END */
 
 export type AdvancedCustomAuthType = 'none' | 'header' | 'query'
 

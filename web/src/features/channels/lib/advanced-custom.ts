@@ -33,6 +33,13 @@ export const ADVANCED_CUSTOM_CONVERTER_OPTIONS: Array<{
     label: 'Anthropic Messages to OpenAI Responses',
     triggerLabel: 'To OpenAI Responses',
   },
+  /* APIDUO:messages-gemini-converters:BEGIN */
+  {
+    value: 'claude_messages_to_gemini_generate_content',
+    label: 'Anthropic Messages to Gemini Generate Content',
+    triggerLabel: 'To Gemini Generate Content',
+  },
+  /* APIDUO:messages-gemini-converters:END */
   {
     value: 'openai_chat_completions_to_anthropic_messages',
     label: 'OpenAI Chat to Anthropic Messages',
@@ -68,6 +75,13 @@ export const ADVANCED_CUSTOM_CONVERTER_OPTIONS: Array<{
     label: 'Gemini Generate Content to OpenAI Responses',
     triggerLabel: 'To OpenAI Responses',
   },
+  /* APIDUO:messages-gemini-converters:BEGIN */
+  {
+    value: 'gemini_generate_content_to_claude_messages',
+    label: 'Gemini Generate Content to Anthropic Messages',
+    triggerLabel: 'To Anthropic Messages',
+  },
+  /* APIDUO:messages-gemini-converters:END */
   {
     value: 'openai_chat_completions_to_gemini_generate_content',
     label: 'OpenAI Chat to Gemini Generate Content',
@@ -461,6 +475,14 @@ export function getAdvancedCustomConverterDefaults(
   ) {
     return { upstream_path: openAIResponsesPath, auth: bearerHeaderAuth() }
   }
+  /* APIDUO:messages-gemini-converters:BEGIN */
+  if (converter === 'gemini_generate_content_to_claude_messages') {
+    return { upstream_path: claudeMessagesPath, auth: apiKeyHeaderAuth() }
+  }
+  if (converter === 'claude_messages_to_gemini_generate_content') {
+    return { upstream_path: geminiGenerateContentPath, auth: geminiQueryAuth() }
+  }
+  /* APIDUO:messages-gemini-converters:END */
   if (
     converter === 'openai_chat_completions_to_anthropic_messages' ||
     converter === 'openai_responses_to_claude_messages'
@@ -1011,6 +1033,17 @@ function isConverterPathAllowed(
 ): boolean {
   if (converter === 'none') return true
   if (incomingPath === '/v1/alpha/search') return false
+  /* APIDUO:messages-gemini-converters:BEGIN */
+  if (converter === 'claude_messages_to_gemini_generate_content') {
+    return incomingPath === '/v1/messages'
+  }
+  if (converter === 'gemini_generate_content_to_claude_messages') {
+    return (
+      incomingPath.includes(':generateContent') ||
+      incomingPath.includes(':streamGenerateContent')
+    )
+  }
+  /* APIDUO:messages-gemini-converters:END */
   if (
     converter === 'anthropic_messages_to_openai_chat_completions' ||
     converter === 'claude_messages_to_openai_responses'

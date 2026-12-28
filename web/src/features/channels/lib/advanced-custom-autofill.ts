@@ -42,6 +42,11 @@ export const AUTOFILL_ENDPOINTS = [
   { key: 'chat', label: 'Chat', path: '/v1/chat/completions' },
   { key: 'responses', label: 'Responses', path: '/v1/responses' },
   { key: 'messages', label: 'Messages', path: '/v1/messages' },
+  {
+    key: 'gemini',
+    label: 'Gemini',
+    path: '/v1beta/models/{model}:generateContent',
+  },
 ] as const
 
 export type AutofillEndpointKey = (typeof AUTOFILL_ENDPOINTS)[number]['key']
@@ -60,7 +65,12 @@ export type AutofillProbeVerdict =
 export type AutofillProbeEndpoint = {
   state: AutofillProbeVerdict
   status_code?: number
+  /** English evidence sentence; kept for audit and as a fallback. */
   detail?: string
+  /** Machine-readable reason; the console translates it and appends the snippet. */
+  detail_code?: string
+  /** Redacted, truncated upstream text that explains the verdict. */
+  detail_snippet?: string
 }
 
 export type AutofillProbeData = {
@@ -104,7 +114,28 @@ export type AutofillRowKind =
   | 'unknown'
   | 'unsupported'
 
-export type AutofillConverterQuality = 'good' | 'fair'
+export type AutofillConverterQuality = 'good' | 'fair' | 'discouraged'
+
+/**
+ * English message keys for probe detail codes. The dialog translates the key
+ * and formats `POST {} → <status> · <reason>: <snippet>`; unknown codes fall
+ * back to the raw `detail` sentence from the server.
+ */
+export const PROBE_DETAIL_MESSAGE_KEYS: Record<string, string> = {
+  endpoint_exists: 'endpoint exists',
+  endpoint_responded: 'endpoint responded',
+  not_found: 'not found',
+  authentication_failed: 'authentication failed',
+  html_response: 'HTML response, not an API endpoint',
+  unexpected_status: 'unexpected status',
+  probe_timed_out: 'probe timed out',
+  network_error: 'network error',
+  skipped_auth_failed: 'skipped after authentication failure',
+  invalid_probe_request: 'invalid probe request',
+  invalid_header_override: 'invalid header override',
+  client_unavailable: 'failed to build HTTP client',
+  model_required: 'model name is required to probe the Gemini endpoint',
+}
 
 type ConverterEntry = {
   converter: AdvancedCustomConverter
@@ -136,14 +167,39 @@ const CONVERTER_TABLE: Record<string, ConverterEntry> = {
     converter: 'anthropic_messages_to_openai_chat_completions',
     quality: 'fair',
   },
+  'chat->gemini': {
+    converter: 'openai_chat_completions_to_gemini_generate_content',
+    quality: 'fair',
+  },
+  'responses->gemini': {
+    converter: 'openai_responses_to_gemini_generate_content',
+    quality: 'fair',
+  },
+  'gemini->chat': {
+    converter: 'gemini_generate_content_to_openai_chat_completions',
+    quality: 'fair',
+  },
+  'gemini->responses': {
+    converter: 'gemini_generate_content_to_openai_responses',
+    quality: 'fair',
+  },
+  'messages->gemini': {
+    converter: 'claude_messages_to_gemini_generate_content',
+    quality: 'discouraged',
+  },
+  'gemini->messages': {
+    converter: 'gemini_generate_content_to_claude_messages',
+    quality: 'discouraged',
+  },
 }
 
 // chat 与 responses 互转是 good；涉及 messages 是 fair。同质量时把
 // responses 放前面：Claude 请求转 responses 能保留托管 web_search，转 chat 会被省略。
 const TARGET_PREFERENCE: Record<AutofillEndpointKey, AutofillEndpointKey[]> = {
-  chat: ['responses', 'messages'],
-  responses: ['chat', 'messages'],
-  messages: ['responses', 'chat'],
+  chat: ['responses', 'messages', 'gemini'],
+  responses: ['chat', 'messages', 'gemini'],
+  messages: ['responses', 'chat', 'gemini'],
+  gemini: ['responses', 'chat', 'messages'],
 }
 
 const CONVERTER_BY_ID = new Map<string, ConverterEntry>(
@@ -158,6 +214,9 @@ export type AutofillRow = {
   target?: AutofillEndpointKey
   quality?: AutofillConverterQuality
   detail?: string
+  detailCode?: string
+  detailSnippet?: string
+  detailStatus?: number
 }
 
 export type AutofillPlan = {
@@ -218,6 +277,12 @@ export function endpointKeyFromUpstreamPath(
   if (path.endsWith('/chat/completions')) return 'chat'
   if (path.endsWith('/responses')) return 'responses'
   if (path.endsWith('/messages')) return 'messages'
+  if (
+    path.includes(':generateContent') ||
+    path.includes(':streamGenerateContent')
+  ) {
+    return 'gemini'
+  }
   return null
 }
 
@@ -282,14 +347,26 @@ export function resolveNativeEndpoints(
   return native
 }
 
+function routeMatchesEndpoint(
+  route: AdvancedCustomRoute,
+  endpoint: (typeof AUTOFILL_ENDPOINTS)[number]
+): boolean {
+  if (!isForwardingRoute(route)) return false
+  const incoming = (route.incoming_path || '').trim()
+  if (endpoint.key === 'gemini') {
+    return (
+      incoming.includes(':generateContent') ||
+      incoming.includes(':streamGenerateContent')
+    )
+  }
+  return incoming === endpoint.path
+}
+
 function findRoute(
   routes: readonly AdvancedCustomRoute[],
-  path: string
+  endpoint: (typeof AUTOFILL_ENDPOINTS)[number]
 ): AdvancedCustomRoute | undefined {
-  return routes.find(
-    (route) =>
-      isForwardingRoute(route) && (route.incoming_path || '').trim() === path
-  )
+  return routes.find((route) => routeMatchesEndpoint(route, endpoint))
 }
 
 function converterTarget(
@@ -402,8 +479,12 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
   const drafts: AdvancedCustomRoute[] = []
 
   for (const endpoint of AUTOFILL_ENDPOINTS) {
-    const detail = probe?.endpoints?.[endpoint.key]?.detail
-    const existing = findRoute(routes, endpoint.path)
+    const probeEndpoint = probe?.endpoints?.[endpoint.key]
+    const detail = probeEndpoint?.detail
+    const detailCode = probeEndpoint?.detail_code
+    const detailSnippet = probeEndpoint?.detail_snippet
+    const detailStatus = probeEndpoint?.status_code
+    const existing = findRoute(routes, endpoint)
     if (existing) {
       const converter = normalizeConverter(existing.converter)
       const entry =
@@ -417,6 +498,9 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
         target,
         quality: entry?.quality,
         detail,
+        detailCode,
+        detailSnippet,
+        detailStatus,
       })
       continue
     }
@@ -428,6 +512,9 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
         converter: 'none',
         upstreamPath: endpoint.path,
         detail,
+        detailCode,
+        detailSnippet,
+        detailStatus,
       })
       continue
     }
@@ -440,6 +527,9 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
         converter: 'none',
         upstreamPath,
         detail,
+        detailCode,
+        detailSnippet,
+        detailStatus,
       })
       const defaults = getAdvancedCustomConverterDefaults('none', endpoint.path)
       drafts.push(
@@ -467,6 +557,9 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
         target,
         quality: entry.quality,
         detail,
+        detailCode,
+        detailSnippet,
+        detailStatus,
       })
       const defaults = getAdvancedCustomConverterDefaults(
         entry.converter,
@@ -491,6 +584,9 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
         converter: 'none',
         upstreamPath: endpoint.path,
         detail,
+        detailCode,
+        detailSnippet,
+        detailStatus,
       })
       continue
     }
@@ -500,6 +596,9 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
       converter: 'none',
       upstreamPath: endpoint.path,
       detail,
+      detailCode,
+      detailSnippet,
+      detailStatus,
     })
   }
 

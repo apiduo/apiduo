@@ -1728,7 +1728,19 @@ deleted	8760
 # 改动全在既有 APIDUO 块内（channel_endpoint_probe.go、advanced-custom-editor-dialog.tsx、
 # channel-mutate-drawer.tsx、api.ts、advanced-custom-autofill.ts 的 endpoint-probe/endpoint-autofill 块），
 # markercheck -cost 实测 481 files / 2410 blocks / 27995 added / 8894 deleted，较上一段 +37 added。
-files	481
-blocks	2410
-added	27995
-deleted	8894
+
+# 2026-12-29 P2 收尾：Gemini 纳入自动补全与探测（4 端点）、messages↔gemini 转换器放行、
+# 探测 detail_code/detail_snippet 结构化与前端本地化展示。新增自有测试与 i18n 不计合并面；
+# 首次触及 relaykit 上游文件（dto/channel_settings.go、dto/channel_settings_test.go、
+# relayconvert/request_registry.go、relayconvert/request_registry_test.go，全部改动均在
+# APIDUO:messages-gemini-converters 标记块内：+4 files/+7 blocks），前端 channels 库/弹窗/
+# 类型/测试与 controller 探测的改动均在既有 APIDUO 块内。
+# markercheck -cost 实测 485 files / 2417 blocks / 28254 added / 8909 deleted，
+# 较上一段 +4 files / +7 blocks / +259 added / +15 deleted。
+
+# 2026-12-29 P2 收尾补充说明：为适配 APIDUO 标记规范，relaykit 与 adaptor/前端上游文件的改动改为独立标记块
+# （APIDUO:messages-gemini-converters），最终预算 485 files / 2429 blocks / 28287 added / 8902 deleted。
+files	485
+blocks	2429
+added	28287
+deleted	8902

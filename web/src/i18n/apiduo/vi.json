@@ -1713,7 +1713,7 @@
     "Loading request and response…": "Đang tải yêu cầu và phản hồi…",
     "Endpoint autofill": "Tự động điền endpoint",
     "Default on": "Bật mặc định",
-    "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.": "Giúp cả ba lối vào /v1/chat/completions, /v1/responses và /v1/messages đều dùng được. Chỉ bổ sung lối vào còn thiếu; tuyến hiện có giữ nguyên.",
+    "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.": "Giúp cả bốn lối vào /v1/chat/completions, /v1/responses, /v1/messages và Gemini generateContent đều dùng được. Chỉ bổ sung lối vào còn thiếu; tuyến hiện có giữ nguyên.",
     "Kept unchanged": "Giữ nguyên",
     "Filled": "Đã bổ sung",
     "Native": "Nguyên bản",
@@ -1738,6 +1738,19 @@
     "Unsupported": "Không hỗ trợ",
     "Probed": "Đã thăm dò",
     "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url đã bao gồm đường dẫn API (như /v1): thăm dò và chuyển tiếp sẽ nối thêm /v1/… và tạo thành /v1/v1/…; hãy chỉ giữ tên miền (hoặc tiền tố nhà cung cấp) trong base_url và đặt đường dẫn endpoint trong tuyến.",
-    "Probe again": "Thăm dò lại"
+    "Probe again": "Thăm dò lại",
+    "endpoint exists": "endpoint tồn tại",
+    "endpoint responded": "endpoint đã phản hồi",
+    "not found": "không tìm thấy endpoint",
+    "authentication failed": "xác thực thất bại",
+    "HTML response, not an API endpoint": "phản hồi HTML, không phải endpoint API",
+    "unexpected status": "trạng thái bất thường",
+    "probe timed out": "thăm dò quá thời gian",
+    "network error": "lỗi mạng",
+    "skipped after authentication failure": "bỏ qua sau khi xác thực thất bại",
+    "invalid probe request": "yêu cầu thăm dò không hợp lệ",
+    "invalid header override": "ghi đè header không hợp lệ",
+    "failed to build HTTP client": "không thể tạo HTTP client",
+    "model name is required to probe the Gemini endpoint": "cần tên mô hình để thăm dò endpoint Gemini"
   }
 }

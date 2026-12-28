@@ -57,17 +57,23 @@ const nativeChatProbe = {
       chat: {
         state: 'native' as const,
         status_code: 400,
-        detail: 'POST {} → 400 · Model name not specified',
+        detail: 'POST {} → 400 · endpoint exists: Model name not specified',
+        detail_code: 'endpoint_exists',
+        detail_snippet: 'Model name not specified',
       },
       responses: {
         state: 'missing' as const,
         status_code: 404,
-        detail: 'POST {} → 404 · Invalid URL (POST /v1/responses)',
+        detail: 'POST {} → 404 · not found: Invalid URL (POST /v1/responses)',
+        detail_code: 'not_found',
+        detail_snippet: 'Invalid URL (POST /v1/responses)',
       },
       messages: {
         state: 'missing' as const,
         status_code: 404,
-        detail: 'POST {} → 404 · Invalid URL (POST /v1/messages)',
+        detail: 'POST {} → 404 · not found: Invalid URL (POST /v1/messages)',
+        detail_code: 'not_found',
+        detail_snippet: 'Invalid URL (POST /v1/messages)',
       },
     },
   },
@@ -99,7 +105,7 @@ test('probes a saved channel, fills missing routes, undoes and saves the routes'
   expect(
     screen.getByRole('checkbox', { name: 'Endpoint autofill' })
   ).toBeChecked()
-  expect(screen.getAllByText('Convert to Chat')).toHaveLength(2)
+  expect(screen.getAllByText('Convert to Chat')).toHaveLength(3)
   expect(screen.queryByText(/already includes an API path/)).toBeNull()
 
   await user.click(
@@ -117,7 +123,9 @@ test('probes a saved channel, fills missing routes, undoes and saves the routes'
   )
   expect(probeDraftChannelEndpoints).not.toHaveBeenCalled()
   expect(
-    await screen.findByText('POST {} → 400 · Model name not specified')
+    await screen.findByText(
+      'POST {} → 400 · endpoint exists: Model name not specified'
+    )
   ).toBeVisible()
   // A completed probe keeps the button usable as "Probe again".
   expect(screen.getByRole('button', { name: /Probe again/ })).toBeEnabled()
@@ -127,13 +135,13 @@ test('probes a saved channel, fills missing routes, undoes and saves the routes'
 
   await user.click(screen.getByRole('button', { name: /Fill missing routes/ }))
   expect(
-    screen.getByText('Filled 2 routes into the form; not saved yet.')
+    screen.getByText('Filled 3 routes into the form; not saved yet.')
   ).toBeVisible()
-  expect(screen.getAllByText('Filled')).toHaveLength(2)
+  expect(screen.getAllByText('Filled')).toHaveLength(3)
 
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   expect(
-    screen.queryByText('Filled 2 routes into the form; not saved yet.')
+    screen.queryByText('Filled 3 routes into the form; not saved yet.')
   ).toBeNull()
   expect(
     screen.getByRole('button', { name: /Fill missing routes/ })
@@ -160,6 +168,12 @@ test('probes a saved channel, fills missing routes, undoes and saves the routes'
       incoming_path: '/v1/messages',
       upstream_path: '/v1/chat/completions',
       converter: 'anthropic_messages_to_openai_chat_completions',
+      auth: bearerAuth,
+    },
+    {
+      incoming_path: '/v1beta/models/{model}:generateContent',
+      upstream_path: '/v1/chat/completions',
+      converter: 'gemini_generate_content_to_openai_chat_completions',
       auth: bearerAuth,
     },
   ])
@@ -210,7 +224,9 @@ test('re-probes with unsaved form edits and drops stale results when inputs chan
     )
   )
   expect(
-    await screen.findByText('POST {} → 400 · Model name not specified')
+    await screen.findByText(
+      'POST {} → 400 · endpoint exists: Model name not specified'
+    )
   ).toBeVisible()
 
   // Re-probe from the completed state keeps sending the form values.
@@ -229,7 +245,9 @@ test('re-probes with unsaved form edits and drops stale results when inputs chan
   )
   await waitFor(() =>
     expect(
-      screen.queryByText('POST {} → 400 · Model name not specified')
+      screen.queryByText(
+        'POST {} → 400 · endpoint exists: Model name not specified'
+      )
     ).toBeNull()
   )
   expect(
@@ -314,5 +332,60 @@ test('warns when base_url already includes an API path suffix', () => {
 
   expect(
     screen.getByText(/base_url already includes an API path/)
+  ).toBeVisible()
+})
+
+test('marks the discouraged messages-and-gemini conversions with a warning badge', () => {
+  const messagesOnly = JSON.stringify({
+    advanced_routes: [
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: '/v1/messages',
+        converter: 'none',
+        auth: { type: 'header', name: 'x-api-key', value: '{api_key}' },
+      },
+    ],
+  })
+  const { unmount } = render(
+    <AdvancedCustomEditorDialog
+      open
+      value={messagesOnly}
+      onOpenChange={vi.fn()}
+      onSave={vi.fn()}
+      channelModels='claude-test'
+      baseUrl='https://ai.example'
+      apiKey='sk-test'
+    />
+  )
+  expect(screen.getAllByText('discouraged')).toHaveLength(1)
+  expect(
+    screen.getByText('gemini_generate_content_to_claude_messages')
+  ).toBeVisible()
+  unmount()
+
+  const geminiOnly = JSON.stringify({
+    advanced_routes: [
+      {
+        incoming_path: '/v1beta/models/{model}:generateContent',
+        upstream_path: '/v1beta/models/{model}:generateContent',
+        converter: 'none',
+        auth: { type: 'query', name: 'key', value: '{api_key}' },
+      },
+    ],
+  })
+  render(
+    <AdvancedCustomEditorDialog
+      open
+      value={geminiOnly}
+      onOpenChange={vi.fn()}
+      onSave={vi.fn()}
+      channelModels='gemini-2.5-flash'
+      baseUrl='https://gemini.example'
+      apiKey='sk-test'
+    />
+  )
+  expect(screen.getAllByText('discouraged')).toHaveLength(1)
+  expect(
+    screen.getByText('claude_messages_to_gemini_generate_content')
   ).toBeVisible()
 })

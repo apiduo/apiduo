@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import { describe, expect, it } from 'vitest'
 
 import type { AdvancedCustomRoute } from '@/features/channels/types'
@@ -35,6 +36,9 @@ type ProbeEndpointResult = NonNullable<
   NonNullable<AutofillProbeData['endpoints']>[AutofillEndpointKey]
 >
 
+const GEMINI_PATH = '/v1beta/models/{model}:generateContent'
+const GEMINI_STREAM_PATH = '/v1beta/models/{model}:streamGenerateContent'
+
 const chatRoute: AdvancedCustomRoute = {
   incoming_path: '/v1/chat/completions',
   upstream_path: '/v1/chat/completions',
@@ -53,12 +57,32 @@ const messagesRoute: AdvancedCustomRoute = {
   converter: 'none',
 }
 
+const geminiRoute: AdvancedCustomRoute = {
+  incoming_path: GEMINI_PATH,
+  upstream_path: GEMINI_PATH,
+  converter: 'none',
+}
+
+const geminiDraft = (
+  upstreamPath: string,
+  converter: AdvancedCustomRoute['converter'],
+  auth?: AdvancedCustomRoute['auth']
+): AdvancedCustomRoute => {
+  const route: AdvancedCustomRoute = {
+    incoming_path: GEMINI_PATH,
+    upstream_path: upstreamPath,
+    converter,
+  }
+  if (auth) route.auth = auth
+  return route
+}
+
 const probe = (
   states: Partial<Record<AutofillEndpointKey, ProbeEndpointResult>>
 ): AutofillProbeData => ({ endpoints: states })
 
 describe('endpointKeyFromUpstreamPath', () => {
-  it('matches the standard and prefixed upstream paths', () => {
+  it('matches the standard, prefixed and Gemini upstream paths', () => {
     expect(endpointKeyFromUpstreamPath('/v1/chat/completions')).toBe('chat')
     expect(endpointKeyFromUpstreamPath('/api/v3/chat/completions/')).toBe(
       'chat'
@@ -71,12 +95,19 @@ describe('endpointKeyFromUpstreamPath', () => {
     expect(endpointKeyFromUpstreamPath('/anthropic/v1/messages')).toBe(
       'messages'
     )
+    expect(endpointKeyFromUpstreamPath(GEMINI_PATH)).toBe('gemini')
+    expect(endpointKeyFromUpstreamPath(GEMINI_STREAM_PATH)).toBe('gemini')
+    expect(
+      endpointKeyFromUpstreamPath(
+        '/v1beta/models/gemini-2.5-flash:generateContent'
+      )
+    ).toBe('gemini')
   })
 
   it('ignores non-text endpoints', () => {
     expect(endpointKeyFromUpstreamPath('/v1/responses/compact')).toBeNull()
     expect(
-      endpointKeyFromUpstreamPath('/v1beta/models/{model}:generateContent')
+      endpointKeyFromUpstreamPath('/v1beta/models/{model}:embedContent')
     ).toBeNull()
     expect(endpointKeyFromUpstreamPath('/v1/embeddings')).toBeNull()
     expect(endpointKeyFromUpstreamPath('')).toBeNull()
@@ -107,6 +138,7 @@ describe('deriveNativeEndpoints', () => {
     ])
     expect(native.has('responses')).toBe(false)
     expect(native.has('messages')).toBe(false)
+    expect(native.has('gemini')).toBe(false)
   })
 
   it('uses the converter target when upstream_path is empty', () => {
@@ -118,15 +150,26 @@ describe('deriveNativeEndpoints', () => {
     ])
     expect(native.get('messages')).toBe('/v1/messages')
   })
+
+  it('recognises the Gemini upstream from a Claude to Gemini converter', () => {
+    const native = deriveNativeEndpoints([
+      {
+        incoming_path: '/v1/messages',
+        converter: 'claude_messages_to_gemini_generate_content',
+      },
+    ])
+    expect(native.get('gemini')).toBe(GEMINI_PATH)
+  })
 })
 
 describe('buildAutofillPlan', () => {
-  it('fills responses and messages through chat when only chat exists', () => {
+  it('fills responses, messages and gemini through chat when only chat exists', () => {
     const plan = buildAutofillPlan({ routes: [chatRoute] })
     expect(plan.rows.map((row) => [row.endpoint.key, row.kind])).toEqual([
       ['chat', 'existing'],
       ['responses', 'convert'],
       ['messages', 'convert'],
+      ['gemini', 'convert'],
     ])
     expect(plan.rows[1]).toMatchObject({
       converter: 'openai_responses_to_openai_chat_completions',
@@ -139,6 +182,12 @@ describe('buildAutofillPlan', () => {
       quality: 'fair',
       target: 'chat',
     })
+    expect(plan.rows[3]).toMatchObject({
+      converter: 'gemini_generate_content_to_openai_chat_completions',
+      quality: 'fair',
+      target: 'chat',
+      upstreamPath: '/v1/chat/completions',
+    })
     expect(plan.drafts).toEqual([
       {
         incoming_path: '/v1/responses',
@@ -150,30 +199,49 @@ describe('buildAutofillPlan', () => {
         upstream_path: '/v1/chat/completions',
         converter: 'anthropic_messages_to_openai_chat_completions',
       },
+      geminiDraft(
+        '/v1/chat/completions',
+        'gemini_generate_content_to_openai_chat_completions'
+      ),
     ])
   })
 
-  it('keeps native messages and converts responses to chat', () => {
+  it('keeps native messages and converts responses and gemini to chat', () => {
     const plan = buildAutofillPlan({ routes: [chatRoute, messagesRoute] })
     const responses = plan.rows.find((row) => row.endpoint.key === 'responses')
     const messages = plan.rows.find((row) => row.endpoint.key === 'messages')
+    const gemini = plan.rows.find((row) => row.endpoint.key === 'gemini')
     expect(responses).toMatchObject({
       kind: 'convert',
       target: 'chat',
       converter: 'openai_responses_to_openai_chat_completions',
     })
     expect(messages?.kind).toBe('existing')
-    expect(plan.drafts).toHaveLength(1)
-    expect(plan.drafts[0].incoming_path).toBe('/v1/responses')
+    expect(gemini).toMatchObject({
+      kind: 'convert',
+      target: 'chat',
+      converter: 'gemini_generate_content_to_openai_chat_completions',
+    })
+    expect(plan.drafts.map((route) => route.incoming_path)).toEqual([
+      '/v1/responses',
+      GEMINI_PATH,
+    ])
   })
 
-  it('converts messages to responses when chat and responses exist', () => {
+  it('converts messages and gemini to responses when chat and responses exist', () => {
     const plan = buildAutofillPlan({ routes: [chatRoute, responsesRoute] })
     const messages = plan.rows.find((row) => row.endpoint.key === 'messages')
+    const gemini = plan.rows.find((row) => row.endpoint.key === 'gemini')
     expect(messages).toMatchObject({
       kind: 'convert',
       target: 'responses',
       converter: 'claude_messages_to_openai_responses',
+      quality: 'fair',
+    })
+    expect(gemini).toMatchObject({
+      kind: 'convert',
+      target: 'responses',
+      converter: 'gemini_generate_content_to_openai_responses',
       quality: 'fair',
     })
     expect(plan.drafts).toEqual([
@@ -182,10 +250,14 @@ describe('buildAutofillPlan', () => {
         upstream_path: '/v1/responses',
         converter: 'claude_messages_to_openai_responses',
       },
+      geminiDraft(
+        '/v1/responses',
+        'gemini_generate_content_to_openai_responses'
+      ),
     ])
   })
 
-  it('fills chat and messages through responses when only responses exists', () => {
+  it('fills chat, messages and gemini through responses when only responses exists', () => {
     const plan = buildAutofillPlan({
       routes: [
         {
@@ -199,6 +271,7 @@ describe('buildAutofillPlan', () => {
       ['chat', 'convert'],
       ['responses', 'existing'],
       ['messages', 'convert'],
+      ['gemini', 'convert'],
     ])
     expect(plan.rows[0]).toMatchObject({
       target: 'responses',
@@ -209,6 +282,12 @@ describe('buildAutofillPlan', () => {
     expect(plan.rows[2]).toMatchObject({
       target: 'responses',
       converter: 'claude_messages_to_openai_responses',
+      quality: 'fair',
+      upstreamPath: '/v1/responses',
+    })
+    expect(plan.rows[3]).toMatchObject({
+      target: 'responses',
+      converter: 'gemini_generate_content_to_openai_responses',
       quality: 'fair',
       upstreamPath: '/v1/responses',
     })
@@ -223,10 +302,14 @@ describe('buildAutofillPlan', () => {
         upstream_path: '/v1/responses',
         converter: 'claude_messages_to_openai_responses',
       },
+      geminiDraft(
+        '/v1/responses',
+        'gemini_generate_content_to_openai_responses'
+      ),
     ])
   })
 
-  it('fills chat and responses through messages when only messages exists', () => {
+  it('fills chat, responses and gemini through messages when only messages exists', () => {
     const plan = buildAutofillPlan({
       routes: [
         {
@@ -240,6 +323,7 @@ describe('buildAutofillPlan', () => {
       ['chat', 'convert'],
       ['responses', 'convert'],
       ['messages', 'existing'],
+      ['gemini', 'convert'],
     ])
     expect(plan.rows[0]).toMatchObject({
       target: 'messages',
@@ -253,6 +337,12 @@ describe('buildAutofillPlan', () => {
       quality: 'fair',
       upstreamPath: '/v1/messages',
     })
+    expect(plan.rows[3]).toMatchObject({
+      target: 'messages',
+      converter: 'gemini_generate_content_to_claude_messages',
+      quality: 'discouraged',
+      upstreamPath: '/v1/messages',
+    })
     expect(plan.drafts).toEqual([
       {
         incoming_path: '/v1/chat/completions',
@@ -264,6 +354,71 @@ describe('buildAutofillPlan', () => {
         upstream_path: '/v1/messages',
         converter: 'openai_responses_to_claude_messages',
       },
+      geminiDraft('/v1/messages', 'gemini_generate_content_to_claude_messages'),
+    ])
+  })
+
+  it('fills the other three endpoints through gemini when only gemini exists', () => {
+    const plan = buildAutofillPlan({ routes: [geminiRoute] })
+    expect(plan.rows.map((row) => [row.endpoint.key, row.kind])).toEqual([
+      ['chat', 'convert'],
+      ['responses', 'convert'],
+      ['messages', 'convert'],
+      ['gemini', 'existing'],
+    ])
+    expect(plan.rows[0]).toMatchObject({
+      target: 'gemini',
+      converter: 'openai_chat_completions_to_gemini_generate_content',
+      quality: 'fair',
+      upstreamPath: GEMINI_PATH,
+    })
+    expect(plan.rows[1]).toMatchObject({
+      target: 'gemini',
+      converter: 'openai_responses_to_gemini_generate_content',
+      quality: 'fair',
+      upstreamPath: GEMINI_PATH,
+    })
+    expect(plan.rows[2]).toMatchObject({
+      target: 'gemini',
+      converter: 'claude_messages_to_gemini_generate_content',
+      quality: 'discouraged',
+      upstreamPath: GEMINI_PATH,
+    })
+    expect(plan.drafts).toEqual([
+      {
+        incoming_path: '/v1/chat/completions',
+        upstream_path: GEMINI_PATH,
+        converter: 'openai_chat_completions_to_gemini_generate_content',
+      },
+      {
+        incoming_path: '/v1/responses',
+        upstream_path: GEMINI_PATH,
+        converter: 'openai_responses_to_gemini_generate_content',
+      },
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: GEMINI_PATH,
+        converter: 'claude_messages_to_gemini_generate_content',
+      },
+    ])
+  })
+
+  it('treats a streamGenerateContent incoming route as the gemini endpoint', () => {
+    const plan = buildAutofillPlan({
+      routes: [
+        {
+          incoming_path: GEMINI_STREAM_PATH,
+          upstream_path: GEMINI_PATH,
+          converter: 'none',
+        },
+      ],
+    })
+    const gemini = plan.rows.find((row) => row.endpoint.key === 'gemini')
+    expect(gemini?.kind).toBe('existing')
+    expect(plan.drafts.map((route) => route.incoming_path)).toEqual([
+      '/v1/chat/completions',
+      '/v1/responses',
+      '/v1/messages',
     ])
   })
 
@@ -278,6 +433,7 @@ describe('buildAutofillPlan', () => {
       ],
     })
     expect(plan.drafts.map((route) => route.upstream_path)).toEqual([
+      '/openai/v1/responses',
       '/openai/v1/responses',
       '/openai/v1/responses',
     ])
@@ -296,12 +452,14 @@ describe('buildAutofillPlan', () => {
         chat: { state: 'missing' },
         responses: { state: 'missing' },
         messages: { state: 'native' },
+        gemini: { state: 'missing' },
       }),
     })
     expect(plan.rows.map((row) => row.kind)).toEqual([
       'convert',
       'convert',
       'existing',
+      'convert',
     ])
     expect(
       plan.rows
@@ -310,7 +468,7 @@ describe('buildAutofillPlan', () => {
     ).toBe(true)
   })
 
-  it('converts chat to responses when responses and messages exist', () => {
+  it('converts chat and gemini to responses when responses and messages exist', () => {
     const plan = buildAutofillPlan({
       routes: [responsesRoute, messagesRoute],
     })
@@ -318,6 +476,7 @@ describe('buildAutofillPlan', () => {
       ['chat', 'convert'],
       ['responses', 'existing'],
       ['messages', 'existing'],
+      ['gemini', 'convert'],
     ])
     expect(plan.rows[0]).toMatchObject({
       target: 'responses',
@@ -325,20 +484,41 @@ describe('buildAutofillPlan', () => {
       quality: 'good',
       upstreamPath: '/v1/responses',
     })
-    expect(plan.drafts).toEqual([
-      {
-        incoming_path: '/v1/chat/completions',
-        upstream_path: '/v1/responses',
-        converter: 'openai_chat_completions_to_openai_responses',
-      },
+    expect(plan.rows[3]).toMatchObject({
+      target: 'responses',
+      converter: 'gemini_generate_content_to_openai_responses',
+      quality: 'fair',
+    })
+    expect(plan.drafts.map((route) => route.incoming_path)).toEqual([
+      '/v1/chat/completions',
+      GEMINI_PATH,
     ])
   })
 
-  it('adds nothing when all three endpoints already exist', () => {
+  it('adds only the gemini conversion when the three OpenAI and Anthropic endpoints exist', () => {
     const plan = buildAutofillPlan({
       routes: [chatRoute, responsesRoute, messagesRoute],
     })
     expect(plan.rows.map((row) => row.kind)).toEqual([
+      'existing',
+      'existing',
+      'existing',
+      'convert',
+    ])
+    expect(plan.drafts).toEqual([
+      geminiDraft(
+        '/v1/responses',
+        'gemini_generate_content_to_openai_responses'
+      ),
+    ])
+  })
+
+  it('adds nothing when all four endpoints already exist', () => {
+    const plan = buildAutofillPlan({
+      routes: [chatRoute, responsesRoute, messagesRoute, geminiRoute],
+    })
+    expect(plan.rows.map((row) => row.kind)).toEqual([
+      'existing',
       'existing',
       'existing',
       'existing',
@@ -359,6 +539,7 @@ describe('buildAutofillPlan', () => {
       'existing',
       'native',
       'native',
+      'convert',
     ])
     expect(plan.drafts).toEqual([
       {
@@ -371,6 +552,41 @@ describe('buildAutofillPlan', () => {
         upstream_path: '/v1/messages',
         converter: 'none',
       },
+      geminiDraft(
+        '/v1/responses',
+        'gemini_generate_content_to_openai_responses'
+      ),
+    ])
+  })
+
+  it('turns a probe-confirmed native gemini endpoint into a direct route', () => {
+    const plan = buildAutofillPlan({
+      routes: [chatRoute],
+      probe: probe({
+        chat: { state: 'native' },
+        responses: { state: 'missing' },
+        messages: { state: 'missing' },
+        gemini: { state: 'native', status_code: 400 },
+      }),
+    })
+    const gemini = plan.rows.find((row) => row.endpoint.key === 'gemini')
+    expect(gemini).toMatchObject({
+      kind: 'native',
+      converter: 'none',
+      upstreamPath: GEMINI_PATH,
+    })
+    expect(plan.drafts).toEqual([
+      {
+        incoming_path: '/v1/responses',
+        upstream_path: '/v1/chat/completions',
+        converter: 'openai_responses_to_openai_chat_completions',
+      },
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: '/v1/chat/completions',
+        converter: 'anthropic_messages_to_openai_chat_completions',
+      },
+      geminiDraft(GEMINI_PATH, 'none'),
     ])
   })
 
@@ -381,12 +597,15 @@ describe('buildAutofillPlan', () => {
         chat: { state: 'native' },
         responses: { state: 'missing' },
         messages: { state: 'missing' },
+        gemini: { state: 'missing' },
       }),
     })
     const responses = plan.rows.find((row) => row.endpoint.key === 'responses')
     const messages = plan.rows.find((row) => row.endpoint.key === 'messages')
+    const gemini = plan.rows.find((row) => row.endpoint.key === 'gemini')
     expect(responses?.kind).toBe('existing')
     expect(messages).toMatchObject({ kind: 'convert', target: 'chat' })
+    expect(gemini).toMatchObject({ kind: 'convert', target: 'chat' })
   })
 
   it('leaves rows unknown for an empty channel until it is probed', () => {
@@ -395,21 +614,24 @@ describe('buildAutofillPlan', () => {
       'unknown',
       'unknown',
       'unknown',
+      'unknown',
     ])
     expect(plan.drafts).toEqual([])
   })
 
-  it('fills three routes for an empty channel after probing', () => {
+  it('fills the probed native route for an empty channel', () => {
     const plan = buildAutofillPlan({
       routes: [],
       probe: probe({
         chat: { state: 'native' },
         responses: { state: 'missing' },
         messages: { state: 'missing' },
+        gemini: { state: 'missing' },
       }),
     })
     expect(plan.rows.map((row) => row.kind)).toEqual([
       'native',
+      'convert',
       'convert',
       'convert',
     ])
@@ -417,12 +639,74 @@ describe('buildAutofillPlan', () => {
       '/v1/chat/completions',
       '/v1/responses',
       '/v1/messages',
+      GEMINI_PATH,
     ])
     expect(plan.drafts[0].auth).toEqual({
       type: 'header',
       name: 'Authorization',
       value: 'Bearer {api_key}',
     })
+    expect(plan.drafts[3]).toMatchObject({
+      converter: 'gemini_generate_content_to_openai_chat_completions',
+      upstream_path: '/v1/chat/completions',
+      auth: {
+        type: 'header',
+        name: 'Authorization',
+        value: 'Bearer {api_key}',
+      },
+    })
+  })
+
+  it('fills all four direct routes with per-endpoint default auth for an empty channel', () => {
+    const plan = buildAutofillPlan({
+      routes: [],
+      probe: probe({
+        chat: { state: 'native' },
+        responses: { state: 'native' },
+        messages: { state: 'native' },
+        gemini: { state: 'native' },
+      }),
+    })
+    expect(plan.rows.map((row) => row.kind)).toEqual([
+      'native',
+      'native',
+      'native',
+      'native',
+    ])
+    expect(plan.drafts).toEqual([
+      {
+        incoming_path: '/v1/chat/completions',
+        upstream_path: '/v1/chat/completions',
+        converter: 'none',
+        auth: {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        },
+      },
+      {
+        incoming_path: '/v1/responses',
+        upstream_path: '/v1/responses',
+        converter: 'none',
+        auth: {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        },
+      },
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: '/v1/messages',
+        converter: 'none',
+        auth: { type: 'header', name: 'x-api-key', value: '{api_key}' },
+      },
+      {
+        incoming_path: GEMINI_PATH,
+        upstream_path: GEMINI_PATH,
+        converter: 'none',
+        auth: { type: 'query', name: 'key', value: '{api_key}' },
+      },
+    ])
   })
 
   it('marks rows adding during a probe and exposes probed details', () => {
@@ -435,8 +719,41 @@ describe('buildAutofillPlan', () => {
       'existing',
       'probing',
       'probing',
+      'probing',
     ])
     expect(plan.drafts).toEqual([])
+  })
+
+  it('keeps structured probe evidence on rows for localization', () => {
+    const plan = buildAutofillPlan({
+      routes: [chatRoute],
+      probe: probe({
+        chat: {
+          state: 'native',
+          status_code: 400,
+          detail: 'POST {} → 400 · endpoint exists: Model name not specified',
+          detail_code: 'endpoint_exists',
+          detail_snippet: 'Model name not specified',
+        },
+        responses: {
+          state: 'missing',
+          status_code: 404,
+          detail: 'POST {} → 404 · not found: Invalid URL',
+          detail_code: 'not_found',
+          detail_snippet: 'Invalid URL',
+        },
+      }),
+    })
+    expect(plan.rows[0]).toMatchObject({
+      detailCode: 'endpoint_exists',
+      detailSnippet: 'Model name not specified',
+      detailStatus: 400,
+    })
+    expect(plan.rows[1]).toMatchObject({
+      detailCode: 'not_found',
+      detailSnippet: 'Invalid URL',
+      detailStatus: 404,
+    })
   })
 
   it('keeps the scheme of prefixed upstream paths for generated routes', () => {
@@ -447,6 +764,7 @@ describe('buildAutofillPlan', () => {
     }
     const plan = buildAutofillPlan({ routes: [prefixedChat] })
     expect(plan.drafts.map((route) => route.upstream_path)).toEqual([
+      '/api/v3/chat/completions',
       '/api/v3/chat/completions',
       '/api/v3/chat/completions',
     ])
@@ -463,13 +781,15 @@ describe('buildAutofillPlan', () => {
     expect(plan.drafts.every((route) => route.auth?.name === 'x-api-key')).toBe(
       true
     )
+    expect(plan.drafts).toHaveLength(3)
 
     const afterFill = buildAutofillPlan({
       routes: [existing, ...plan.drafts],
-      autofilledPaths: new Set(['/v1/responses', '/v1/messages']),
+      autofilledPaths: new Set(['/v1/responses', '/v1/messages', GEMINI_PATH]),
     })
     expect(afterFill.rows.map((row) => row.kind)).toEqual([
       'existing',
+      'added',
       'added',
       'added',
     ])
@@ -500,6 +820,12 @@ describe('buildAutofillPlan', () => {
         converter: 'none',
         auth: { type: 'header', name: 'x-api-key', value: '{api_key}' },
       },
+      {
+        incoming_path: GEMINI_PATH,
+        upstream_path: '/v1/responses',
+        converter: 'gemini_generate_content_to_openai_responses',
+        auth: bearer,
+      },
     ])
   })
 
@@ -515,6 +841,7 @@ describe('buildAutofillPlan', () => {
         chat: { state: 'native' },
         responses: { state: 'native' },
         messages: { state: 'native' },
+        gemini: { state: 'missing' },
       }),
     })
     expect(plan.drafts).toEqual([
@@ -538,6 +865,15 @@ describe('buildAutofillPlan', () => {
           value: 'Bearer {api_key}',
         },
       },
+      geminiDraft(
+        '/v1/responses',
+        'gemini_generate_content_to_openai_responses',
+        {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        }
+      ),
     ])
   })
 
@@ -565,6 +901,12 @@ describe('buildAutofillPlan', () => {
         converter: 'none',
         auth: customAuth,
       },
+      {
+        incoming_path: GEMINI_PATH,
+        upstream_path: '/v1/responses',
+        converter: 'gemini_generate_content_to_openai_responses',
+        auth: customAuth,
+      },
     ])
 
     const converted = buildAutofillPlan({
@@ -580,6 +922,12 @@ describe('buildAutofillPlan', () => {
         converter: 'claude_messages_to_openai_responses',
         auth: customAuth,
       },
+      {
+        incoming_path: GEMINI_PATH,
+        upstream_path: '/v1/responses',
+        converter: 'gemini_generate_content_to_openai_responses',
+        auth: customAuth,
+      },
     ])
   })
 
@@ -592,7 +940,7 @@ describe('buildAutofillPlan', () => {
     const plan = buildAutofillPlan({
       routes: [{ ...chatRoute, auth: queryAuth }],
     })
-    expect(plan.drafts).toHaveLength(2)
+    expect(plan.drafts).toHaveLength(3)
     expect(
       plan.drafts.every(
         (route) =>
@@ -618,17 +966,19 @@ describe('buildAutofillPlan', () => {
       'existing',
       'convert',
       'convert',
+      'convert',
     ])
-    expect(plan.drafts).toHaveLength(2)
+    expect(plan.drafts).toHaveLength(3)
   })
 })
 
 describe('AUTOFILL_ENDPOINT_PATHS', () => {
-  it('lists only the three text endpoints', () => {
+  it('lists the three text endpoints and the Gemini generateContent endpoint', () => {
     expect(AUTOFILL_ENDPOINT_PATHS).toEqual({
       chat: '/v1/chat/completions',
       responses: '/v1/responses',
       messages: '/v1/messages',
+      gemini: GEMINI_PATH,
     })
   })
 })

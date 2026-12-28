@@ -237,6 +237,12 @@ const (
 	advancedCustomConverterClaudeMessagesToOpenAIResponses = "claude_messages_to_openai_responses"
 	advancedCustomConverterGeminiContentToOpenAIResponses  = "gemini_generate_content_to_openai_responses"
 	advancedCustomConverterOpenAIResponsesToClaudeMessages = "openai_responses_to_claude_messages"
+	// APIDUO:messages-gemini-converters:BEGIN
+	// Same values as relayconvert.ConverterClaudeMessagesToGeminiContent and
+	// relayconvert.ConverterGeminiContentToClaudeMessages.
+	advancedCustomConverterClaudeMessagesToGeminiContent = "claude_messages_to_gemini_generate_content"
+	advancedCustomConverterGeminiContentToClaudeMessages = "gemini_generate_content_to_claude_messages"
+	// APIDUO:messages-gemini-converters:END
 )
 
 const (
@@ -523,6 +529,13 @@ func matchAdvancedCustomIncomingPathTemplate(configuredPath string, requestPath 
 }
 
 func IsAdvancedCustomConverterAllowed(converter string) bool {
+	// APIDUO:messages-gemini-converters:BEGIN
+	switch strings.TrimSpace(converter) {
+	case advancedCustomConverterClaudeMessagesToGeminiContent,
+		advancedCustomConverterGeminiContentToClaudeMessages:
+		return true
+	}
+	// APIDUO:messages-gemini-converters:END
 	switch converter {
 	case advancedCustomConverterNone,
 		AdvancedCustomConverterSGLangRerank,
@@ -751,6 +764,16 @@ func validateAdvancedCustomConverterPath(index int, incomingPath string, convert
 	switch converter {
 	case advancedCustomConverterNone:
 		return nil
+	// APIDUO:messages-gemini-converters:BEGIN
+	case advancedCustomConverterClaudeMessagesToGeminiContent:
+		if incomingPath == "/v1/messages" {
+			return nil
+		}
+	case advancedCustomConverterGeminiContentToClaudeMessages:
+		if strings.Contains(incomingPath, ":generateContent") || strings.Contains(incomingPath, ":streamGenerateContent") {
+			return nil
+		}
+	// APIDUO:messages-gemini-converters:END
 	case advancedCustomConverterClaudeMessagesToOpenAIChat,
 		advancedCustomConverterClaudeMessagesToOpenAIResponses:
 		if incomingPath == "/v1/messages" {

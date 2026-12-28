@@ -88,6 +88,14 @@ const (
 	ConverterGeminiContentToOpenAIResponses  = "gemini_generate_content_to_openai_responses"
 )
 
+// APIDUO:messages-gemini-converters:BEGIN
+const (
+	ConverterClaudeMessagesToGeminiContent = "claude_messages_to_gemini_generate_content"
+	ConverterGeminiContentToClaudeMessages = "gemini_generate_content_to_claude_messages"
+)
+
+// APIDUO:messages-gemini-converters:END
+
 func registerBuiltinRequestConverter(spec RequestConverterSpec) {
 	spec.ID = strings.TrimSpace(spec.ID)
 	if spec.ID == "" {

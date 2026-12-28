@@ -103,6 +103,18 @@ func (a *Adaptor) ConvertClaudeRequest(c *gin.Context, info *relaycommon.RelayIn
 		return a.convertCrossProtocolChatRequest(c, info, converter, request)
 	case relayconvert.ConverterClaudeMessagesToOpenAIResponses:
 		return convertCrossProtocolResponsesRequest(c, info, converter, request)
+	// APIDUO:messages-gemini-converters:BEGIN
+	case relayconvert.ConverterClaudeMessagesToGeminiContent:
+		result, err := service.ConvertRequestByID(c, info, converter, request)
+		if err != nil {
+			return nil, err
+		}
+		geminiRequest, ok := result.Value.(*dto.GeminiChatRequest)
+		if !ok {
+			return nil, fmt.Errorf("expected Gemini generateContent request, got %T", result.Value)
+		}
+		return geminiRequest, nil
+		// APIDUO:messages-gemini-converters:END
 	default:
 		return nil, fmt.Errorf("converter %q does not support Anthropic Messages requests", converter)
 	}
@@ -121,6 +133,18 @@ func (a *Adaptor) ConvertGeminiRequest(c *gin.Context, info *relaycommon.RelayIn
 		return a.convertCrossProtocolChatRequest(c, info, converter, request)
 	case relayconvert.ConverterGeminiContentToOpenAIResponses:
 		return convertCrossProtocolResponsesRequest(c, info, converter, request)
+	// APIDUO:messages-gemini-converters:BEGIN
+	case relayconvert.ConverterGeminiContentToClaudeMessages:
+		result, err := service.ConvertRequestByID(c, info, converter, request)
+		if err != nil {
+			return nil, err
+		}
+		claudeRequest, ok := result.Value.(*dto.ClaudeRequest)
+		if !ok {
+			return nil, fmt.Errorf("expected Anthropic Messages request, got %T", result.Value)
+		}
+		return claudeRequest, nil
+		// APIDUO:messages-gemini-converters:END
 	default:
 		return nil, fmt.Errorf("converter %q does not support Gemini generateContent requests", converter)
 	}
@@ -422,10 +446,18 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	case relayconvert.ConverterOpenAIChatToClaudeMessages,
 		relayconvert.ConverterOpenAIResponsesToClaudeMessages:
 		return a.claudeAdaptor.DoResponse(c, resp, info)
+	// APIDUO:messages-gemini-converters:BEGIN
+	case relayconvert.ConverterGeminiContentToClaudeMessages:
+		return a.claudeAdaptor.DoResponse(c, resp, info)
+	// APIDUO:messages-gemini-converters:END
 	case relayconvert.ConverterOpenAIChatToGeminiContent:
 		return a.geminiAdaptor.DoResponse(c, resp, info)
 	case relayconvert.ConverterOpenAIResponsesToGemini:
 		return a.geminiAdaptor.DoResponse(c, resp, info)
+	// APIDUO:messages-gemini-converters:BEGIN
+	case relayconvert.ConverterClaudeMessagesToGeminiContent:
+		return a.geminiAdaptor.DoResponse(c, resp, info)
+		// APIDUO:messages-gemini-converters:END
 	case relayconvert.ConverterOpenAIChatToOpenAIResponses,
 		relayconvert.ConverterClaudeMessagesToOpenAIResponses,
 		relayconvert.ConverterGeminiContentToOpenAIResponses:
@@ -499,7 +531,7 @@ func (a *Adaptor) resolve(c *gin.Context, info *relaycommon.RelayInfo) error {
 		validate = config.ValidateForImageChannel
 	}
 	if err := validate(); err != nil {
-	// APIDUO:image-channel:END
+		// APIDUO:image-channel:END
 		return err
 	}
 
@@ -662,6 +694,11 @@ func applyUpstreamPathTemplate(upstreamPath string, info *relaycommon.RelayInfo)
 }
 
 func shouldUseGeminiStreamURL(converter string, info *relaycommon.RelayInfo) bool {
+	// APIDUO:messages-gemini-converters:BEGIN
+	if info != nil && info.IsStream && converter == relayconvert.ConverterClaudeMessagesToGeminiContent {
+		return true
+	}
+	// APIDUO:messages-gemini-converters:END
 	return info != nil &&
 		info.IsStream &&
 		(converter == relayconvert.ConverterOpenAIChatToGeminiContent ||
@@ -681,6 +718,11 @@ func useGeminiStreamGenerateContentURL(parsedURL *url.URL) {
 }
 
 func shouldApplyClaudeHeaders(converter string, info *relaycommon.RelayInfo) bool {
+	// APIDUO:messages-gemini-converters:BEGIN
+	if converter == relayconvert.ConverterGeminiContentToClaudeMessages {
+		return true
+	}
+	// APIDUO:messages-gemini-converters:END
 	return converter == relayconvert.ConverterOpenAIChatToClaudeMessages ||
 		converter == relayconvert.ConverterOpenAIResponsesToClaudeMessages ||
 		(converter == relayconvert.ConverterNone && info != nil && info.RelayFormat == types.RelayFormatClaude)

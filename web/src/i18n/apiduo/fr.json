@@ -1711,7 +1711,7 @@
     "Loading request and response…": "Chargement de la requête et de la réponse…",
     "Endpoint autofill": "Remplissage automatique des points de terminaison",
     "Default on": "Activé par défaut",
-    "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.": "Rendre /v1/chat/completions, /v1/responses et /v1/messages utilisables. Seules les entrées manquantes sont ajoutées ; les routes existantes restent intactes.",
+    "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.": "Rendre /v1/chat/completions, /v1/responses, /v1/messages et Gemini generateContent utilisables. Seules les entrées manquantes sont ajoutées ; les routes existantes restent intactes.",
     "Kept unchanged": "Inchangé",
     "Filled": "Complété",
     "Native": "Natif",
@@ -1736,6 +1736,19 @@
     "Unsupported": "Non pris en charge",
     "Probed": "Analysé",
     "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url contient déjà un chemin d'API (comme /v1) : les analyses et le transfert y ajoutent /v1/… et atteignent /v1/v1/… ; gardez le domaine (ou le préfixe du fournisseur) dans base_url et placez le chemin du point de terminaison dans la route.",
-    "Probe again": "Relancer l'analyse"
+    "Probe again": "Relancer l'analyse",
+    "endpoint exists": "le point de terminaison existe",
+    "endpoint responded": "le point de terminaison a répondu",
+    "not found": "point de terminaison introuvable",
+    "authentication failed": "échec de l'authentification",
+    "HTML response, not an API endpoint": "réponse HTML, pas un point de terminaison d'API",
+    "unexpected status": "statut inattendu",
+    "probe timed out": "délai d'analyse dépassé",
+    "network error": "erreur réseau",
+    "skipped after authentication failure": "ignoré après un échec d'authentification",
+    "invalid probe request": "requête d'analyse invalide",
+    "invalid header override": "remplacement d'en-tête invalide",
+    "failed to build HTTP client": "impossible de créer le client HTTP",
+    "model name is required to probe the Gemini endpoint": "un nom de modèle est requis pour analyser le point de terminaison Gemini"
   }
 }

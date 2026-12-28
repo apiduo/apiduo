@@ -160,24 +160,38 @@ func TestProbeDraftChannelEndpointsClassifiesUpstreams(t *testing.T) {
 	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyChat].State)
 	assert.Equal(t, probeStateMissing, response.Data.Endpoints[probeEndpointKeyResponses].State)
 	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyMessages].State)
+	assert.Equal(t, probeStateMissing, response.Data.Endpoints[probeEndpointKeyGemini].State)
 	assert.Contains(t, response.Data.Endpoints[probeEndpointKeyChat].Detail, "POST {} → 400")
 	assert.Contains(t, response.Data.Endpoints[probeEndpointKeyChat].Detail, "Model name not specified")
+	assert.Equal(t, probeDetailEndpointExists, response.Data.Endpoints[probeEndpointKeyChat].DetailCode)
+	assert.Equal(t, "Model name not specified", response.Data.Endpoints[probeEndpointKeyChat].DetailSnippet)
+	assert.Equal(t, probeDetailNotFound, response.Data.Endpoints[probeEndpointKeyResponses].DetailCode)
+	assert.Equal(t, probeDetailNotFound, response.Data.Endpoints[probeEndpointKeyGemini].DetailCode)
 	assert.NotContains(t, raw, "sk-probe-secret")
 
 	recorded := calls()
-	require.Len(t, recorded, 3)
+	require.Len(t, recorded, 4)
 	for _, call := range recorded {
 		assert.Equal(t, http.MethodPost, call.Method)
 		assert.Equal(t, "{}", call.Body)
 		assert.Equal(t, "application/json", call.Headers.Get("Content-Type"))
-		assert.Equal(t, "Bearer sk-probe-secret", call.Headers.Get("Authorization"))
-		if call.Path == "/v1/messages" {
-			assert.Equal(t, "sk-probe-secret", call.Headers.Get("x-api-key"))
-			assert.Equal(t, "2023-06-01", call.Headers.Get("anthropic-version"))
-		} else {
-			assert.Empty(t, call.Headers.Get("x-api-key"))
-		}
 	}
+	byPath := map[string]probeTestCall{}
+	for _, call := range recorded {
+		byPath[call.Path] = call
+	}
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses"} {
+		assert.Equal(t, "Bearer sk-probe-secret", byPath[path].Headers.Get("Authorization"), path)
+		assert.Empty(t, byPath[path].Headers.Get("x-api-key"), path)
+	}
+	messages := byPath["/v1/messages"]
+	assert.Equal(t, "Bearer sk-probe-secret", messages.Headers.Get("Authorization"))
+	assert.Equal(t, "sk-probe-secret", messages.Headers.Get("x-api-key"))
+	assert.Equal(t, "2023-06-01", messages.Headers.Get("anthropic-version"))
+	gemini := byPath["/v1beta/models/deepseek-v4.1-flash-1214:generateContent"]
+	assert.Equal(t, "sk-probe-secret", gemini.Query.Get("key"))
+	assert.Empty(t, gemini.Headers.Get("Authorization"), "the Gemini default auth is the key query parameter")
+	assert.Empty(t, gemini.Headers.Get("x-api-key"))
 }
 
 func TestProbeDraftChannelEndpointsStopsAfterAuthFailure(t *testing.T) {
@@ -197,7 +211,7 @@ func TestProbeDraftChannelEndpointsStopsAfterAuthFailure(t *testing.T) {
 	assert.Equal(t, probeStateSkipped, response.Data.Endpoints[probeEndpointKeyResponses].State)
 	assert.Equal(t, probeStateSkipped, response.Data.Endpoints[probeEndpointKeyMessages].State)
 	assert.NotEmpty(t, calls())
-	assert.LessOrEqual(t, len(calls()), 3, "probes run concurrently; at most the three endpoints are contacted once")
+	assert.LessOrEqual(t, len(calls()), 4, "probes run concurrently; at most the four endpoints are contacted once")
 	assert.Equal(t, "skipped after authentication failure", response.Data.Endpoints[probeEndpointKeyResponses].Detail)
 }
 
@@ -389,10 +403,18 @@ func TestProbeSavedChannelUsesStoredKeyAndModel(t *testing.T) {
 	assert.Equal(t, "stored-model", response.Data.Model)
 	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyChat].State)
 	assert.Equal(t, probeStateMissing, response.Data.Endpoints[probeEndpointKeyResponses].State)
+	assert.Equal(t, probeStateMissing, response.Data.Endpoints[probeEndpointKeyGemini].State)
 
 	recorded := calls()
-	require.NotEmpty(t, recorded)
-	assert.Equal(t, "Bearer stored-secret-key", recorded[0].Headers.Get("Authorization"))
+	require.Len(t, recorded, 4)
+	byPath := map[string]probeTestCall{}
+	for _, call := range recorded {
+		byPath[call.Path] = call
+	}
+	assert.Equal(t, "Bearer stored-secret-key", byPath["/v1/chat/completions"].Headers.Get("Authorization"))
+	gemini := byPath["/v1beta/models/stored-model:generateContent"]
+	assert.Equal(t, "stored-secret-key", gemini.Query.Get("key"))
+	assert.Empty(t, gemini.Headers.Get("Authorization"))
 }
 
 func TestProbeSavedChannelUsesRouteAuth(t *testing.T) {
@@ -431,7 +453,7 @@ func TestProbeSavedChannelUsesRouteAuth(t *testing.T) {
 	assert.NotContains(t, raw, secret, "the response must not leak the channel key")
 
 	recorded := calls()
-	require.Len(t, recorded, 3)
+	require.Len(t, recorded, 4)
 	byPath := map[string]probeTestCall{}
 	for _, call := range recorded {
 		byPath[call.Path] = call
@@ -450,6 +472,11 @@ func TestProbeSavedChannelUsesRouteAuth(t *testing.T) {
 	assert.Equal(t, secret, messages.Headers.Get("x-api-key"))
 	assert.Empty(t, messages.Headers.Get("Authorization"))
 	assert.Equal(t, "2023-06-01", messages.Headers.Get("anthropic-version"))
+
+	gemini := byPath["/v1beta/models/stored-model:generateContent"]
+	assert.Equal(t, secret, gemini.Headers.Get("x-custom-key"), "no Gemini route: falls back to the explicit route auth")
+	assert.Empty(t, gemini.Headers.Get("Authorization"))
+	assert.Empty(t, gemini.Query.Get("key"))
 }
 
 func TestProbeSavedChannelHonorsRouteWithoutAuth(t *testing.T) {
@@ -476,7 +503,7 @@ func TestProbeSavedChannelHonorsRouteWithoutAuth(t *testing.T) {
 	response, _ := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{})
 	require.True(t, response.Success, response.Message)
 	recorded := calls()
-	require.Len(t, recorded, 3)
+	require.Len(t, recorded, 4)
 	byPath := map[string]probeTestCall{}
 	for _, call := range recorded {
 		byPath[call.Path] = call
@@ -493,6 +520,10 @@ func TestProbeSavedChannelHonorsRouteWithoutAuth(t *testing.T) {
 	assert.Equal(t, "Bearer "+secret, messages.Headers.Get("Authorization"), "a route without auth keeps the default headers")
 	assert.Equal(t, secret, messages.Headers.Get("x-api-key"))
 	assert.Equal(t, "2023-06-01", messages.Headers.Get("anthropic-version"))
+
+	gemini := byPath["/v1beta/models/stored-model:generateContent"]
+	assert.Empty(t, gemini.Headers.Get("Authorization"), "fallback follows the explicit no-auth route")
+	assert.Empty(t, gemini.Query.Get("key"))
 }
 
 func TestProbeSavedChannelFallsBackToExplicitRouteAuth(t *testing.T) {
@@ -522,7 +553,7 @@ func TestProbeSavedChannelFallsBackToExplicitRouteAuth(t *testing.T) {
 	assert.Equal(t, probeStateMissing, response.Data.Endpoints[probeEndpointKeyResponses].State)
 
 	recorded := calls()
-	require.Len(t, recorded, 3)
+	require.Len(t, recorded, 4)
 	for _, call := range recorded {
 		assert.Equal(t, secret, call.Headers.Get("x-custom-key"), call.Path)
 		assert.Empty(t, call.Headers.Get("Authorization"), call.Path)
@@ -544,6 +575,8 @@ func TestProbeRedactsKeyFromResponseSnippet(t *testing.T) {
 	chat := response.Data.Endpoints[probeEndpointKeyChat]
 	assert.Equal(t, probeStateAuthFailed, chat.State)
 	assert.Contains(t, chat.Detail, "[REDACTED]")
+	assert.Contains(t, chat.DetailSnippet, "[REDACTED]")
+	assert.Equal(t, probeDetailAuthenticationFailed, chat.DetailCode)
 	assert.NotContains(t, chat.Detail, "leak")
 	assert.NotContains(t, chat.Detail, url.QueryEscape(secret))
 	assert.NotContains(t, raw, "leak", "the leaked key must not reach the console response")
@@ -681,7 +714,7 @@ func TestProbeSavedChannelUsesUnsavedFormOverrides(t *testing.T) {
 
 	assert.Empty(t, storedCalls(), "the stored base URL must not be contacted when the form overrides it")
 	formRecorded := formCalls()
-	require.Len(t, formRecorded, 3)
+	require.Len(t, formRecorded, 4)
 	byPath := map[string]probeTestCall{}
 	for _, call := range formRecorded {
 		byPath[call.Path] = call
@@ -694,6 +727,8 @@ func TestProbeSavedChannelUsesUnsavedFormOverrides(t *testing.T) {
 	messages := byPath["/v1/messages"]
 	assert.Equal(t, "typed-form-key", messages.Headers.Get("x-form-key"))
 	assert.Empty(t, messages.Headers.Get("Authorization"))
+	gemini := byPath["/v1beta/models/form-model:generateContent"]
+	assert.Equal(t, "typed-form-key", gemini.Headers.Get("x-form-key"))
 
 	// Probe must never persist form overrides onto the stored channel.
 	stored, err := model.GetChannelById(channel.Id, true)
@@ -726,8 +761,13 @@ func TestProbeSavedChannelEmptyOverridesKeepStoredValues(t *testing.T) {
 	assert.Equal(t, "stored-model", response.Data.Model)
 	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyChat].State)
 	recorded := calls()
-	require.Len(t, recorded, 3)
+	require.Len(t, recorded, 4)
 	for _, call := range recorded {
+		if call.Path == "/v1beta/models/stored-model:generateContent" {
+			assert.Equal(t, "stored-key", call.Query.Get("key"), call.Path)
+			assert.Empty(t, call.Headers.Get("Authorization"), call.Path)
+			continue
+		}
 		assert.Equal(t, "Bearer stored-key", call.Headers.Get("Authorization"), call.Path)
 	}
 }
@@ -766,13 +806,14 @@ func TestProbeDraftChannelUsesRouteAuthAndPrimaryEndpointFromForm(t *testing.T) 
 	response, raw := callProbeDraft(t, probeEndpointsRequest{
 		BaseURL:         &server.URL,
 		Key:             "draft-key",
+		Model:           "draft-model",
 		PrimaryEndpoint: &primary,
 		AdvancedCustom:  config,
 	})
 	require.True(t, response.Success, response.Message)
 	assert.NotContains(t, raw, "draft-key")
 	recorded := calls()
-	require.Len(t, recorded, 3)
+	require.Len(t, recorded, 4)
 	byPath := map[string]probeTestCall{}
 	for _, call := range recorded {
 		byPath[call.Path] = call
@@ -785,4 +826,67 @@ func TestProbeDraftChannelUsesRouteAuthAndPrimaryEndpointFromForm(t *testing.T) 
 	responses := byPath["/v1/responses"]
 	assert.Equal(t, "draft-key", responses.Headers.Get("x-draft-key"))
 	assert.Empty(t, responses.Headers.Get("Authorization"))
+	gemini := byPath["/v1beta/models/draft-model:generateContent"]
+	assert.Equal(t, "draft-key", gemini.Headers.Get("x-draft-key"))
+	assert.Empty(t, gemini.Headers.Get("Authorization"))
+}
+
+func TestProbeGeminiEndpointRequiresModel(t *testing.T) {
+	setupProbeDB(t)
+	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
+		if path == "/v1/chat/completions" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Model name not specified"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"Invalid URL"}}`))
+	})
+	baseURL := server.URL
+	response, _ := callProbeDraft(t, probeEndpointsRequest{BaseURL: &baseURL, Key: "k"})
+	require.True(t, response.Success, response.Message)
+	gemini := response.Data.Endpoints[probeEndpointKeyGemini]
+	assert.Equal(t, probeStateUnknown, gemini.State)
+	assert.Equal(t, probeDetailModelRequired, gemini.DetailCode)
+	assert.Equal(t, 0, gemini.StatusCode)
+	require.Len(t, calls(), 3, "the Gemini probe is skipped without a model name")
+	for _, call := range calls() {
+		assert.NotContains(t, call.Path, ":generateContent")
+	}
+}
+
+func TestProbeTargetPathExpandsModelTemplate(t *testing.T) {
+	assert.Equal(t, "/v1/chat/completions", probeTargetPath(probeEndpointKeyChat, "/v1/chat/completions", "m"))
+	assert.Equal(t, "/v1beta/models/gemini-2.5-flash:generateContent",
+		probeTargetPath(probeEndpointKeyGemini, "/v1beta/models/{model}:generateContent", "gemini-2.5-flash"))
+	assert.Equal(t, "", probeTargetPath(probeEndpointKeyGemini, "/v1beta/models/{model}:generateContent", "  "))
+}
+
+func TestClassifyProbeResponseDetailCodes(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		content     string
+		body        string
+		wantState   string
+		wantCode    string
+		wantSnippet string
+	}{
+		{name: "successful json", status: 200, content: "application/json", body: `{"ok":true}`, wantState: probeStateNative, wantCode: probeDetailEndpointResponded, wantSnippet: `{"ok":true}`},
+		{name: "html fallback", status: 200, content: "text/html", body: "<html></html>", wantState: probeStateMissing, wantCode: probeDetailHTMLResponse},
+		{name: "missing route 404", status: 404, content: "application/json", body: `{"error":{"message":"Invalid URL"}}`, wantState: probeStateMissing, wantCode: probeDetailNotFound, wantSnippet: "Invalid URL"},
+		{name: "param error 400", status: 400, content: "application/json", body: `{"error":{"message":"Model name not specified"}}`, wantState: probeStateNative, wantCode: probeDetailEndpointExists, wantSnippet: "Model name not specified"},
+		{name: "auth 401", status: 401, content: "application/json", body: `{"error":{"message":"Invalid token"}}`, wantState: probeStateAuthFailed, wantCode: probeDetailAuthenticationFailed, wantSnippet: "Invalid token"},
+		{name: "rate limited", status: 429, content: "application/json", body: `{"error":{"message":"rate limit"}}`, wantState: probeStateNative, wantCode: probeDetailEndpointExists, wantSnippet: "rate limit"},
+		{name: "server error", status: 502, content: "text/plain", body: "bad gateway", wantState: probeStateUnknown, wantCode: probeDetailUnexpectedStatus, wantSnippet: "bad gateway"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result := classifyProbeResponse(tc.status, tc.content, []byte(tc.body), "sk-detail-secret")
+			assert.Equal(t, tc.wantState, result.State)
+			assert.Equal(t, tc.wantCode, result.DetailCode)
+			assert.Equal(t, tc.wantSnippet, result.DetailSnippet)
+			assert.NotEmpty(t, result.Detail)
+		})
+	}
 }

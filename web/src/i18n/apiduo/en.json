@@ -1704,7 +1704,7 @@
     "Loading request and response…": "Loading request and response…",
     "Endpoint autofill": "Endpoint autofill",
     "Default on": "Default on",
-    "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.": "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.",
+    "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.": "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.",
     "Kept unchanged": "Kept unchanged",
     "Filled": "Filled",
     "Native": "Native",
@@ -1729,6 +1729,19 @@
     "Unsupported": "Unsupported",
     "Probed": "Probed",
     "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.",
-    "Probe again": "Probe again"
+    "Probe again": "Probe again",
+    "endpoint exists": "endpoint exists",
+    "endpoint responded": "endpoint responded",
+    "not found": "not found",
+    "authentication failed": "authentication failed",
+    "HTML response, not an API endpoint": "HTML response, not an API endpoint",
+    "unexpected status": "unexpected status",
+    "probe timed out": "probe timed out",
+    "network error": "network error",
+    "skipped after authentication failure": "skipped after authentication failure",
+    "invalid probe request": "invalid probe request",
+    "invalid header override": "invalid header override",
+    "failed to build HTTP client": "failed to build HTTP client",
+    "model name is required to probe the Gemini endpoint": "model name is required to probe the Gemini endpoint"
   }
 }

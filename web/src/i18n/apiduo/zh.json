@@ -1764,7 +1764,7 @@
     "Loading request and response…": "正在加载请求与响应…",
     "Endpoint autofill": "入口自动补全",
     "Default on": "默认开启",
-    "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.": "让 /v1/chat/completions、/v1/responses、/v1/messages 三个入口都能用；只补缺失入口，不覆盖已有路由。",
+    "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.": "让 /v1/chat/completions、/v1/responses、/v1/messages 与 Gemini generateContent 四个入口都能用；只补缺失入口，不覆盖已有路由。",
     "Kept unchanged": "保持不变",
     "Filled": "已补全",
     "Native": "原生直连",
@@ -1789,6 +1789,19 @@
     "Unsupported": "不支持",
     "Probed": "已探测",
     "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url 已包含 API 路径（如 /v1）：探测与转发会在其后再次拼接 /v1/…，实际请求 /v1/v1/…；请把 base_url 只填到域名（或厂商前缀），端点路径写在路由的 upstream_path 里。",
-    "Probe again": "重新探测"
+    "Probe again": "重新探测",
+    "endpoint exists": "端点存在",
+    "endpoint responded": "端点已响应",
+    "not found": "端点不存在",
+    "authentication failed": "鉴权失败",
+    "HTML response, not an API endpoint": "返回 HTML 页面，不是 API 端点",
+    "unexpected status": "未预期的状态码",
+    "probe timed out": "探测超时",
+    "network error": "网络错误",
+    "skipped after authentication failure": "鉴权失败后已跳过",
+    "invalid probe request": "探测请求无效",
+    "invalid header override": "header 覆盖配置无效",
+    "failed to build HTTP client": "无法创建 HTTP 客户端",
+    "model name is required to probe the Gemini endpoint": "探测 Gemini 端点需要模型名"
   }
 }

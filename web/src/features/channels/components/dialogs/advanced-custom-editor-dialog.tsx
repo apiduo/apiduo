@@ -128,6 +128,7 @@ import {
   replaceAdvancedCustomManagementRoute,
 } from '../../lib/advanced-custom'
 import {
+  PROBE_DETAIL_MESSAGE_KEYS,
   baseUrlHasApiPathSuffix,
   buildAutofillPlan,
   findProbeAuthFailure,
@@ -1122,7 +1123,7 @@ export function AdvancedCustomEditorDialog({
                 </div>
                 <p className='text-muted-foreground text-xs'>
                   {t(
-                    'Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.'
+                    'Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.'
                   )}
                 </p>
               </div>
@@ -1149,7 +1150,16 @@ export function AdvancedCustomEditorDialog({
                                 })}
                               </span>
                               {row.quality ? (
-                                <Badge variant='outline'>{row.quality}</Badge>
+                                <Badge
+                                  variant='outline'
+                                  className={
+                                    row.quality === 'discouraged'
+                                      ? 'border-amber-500/60 text-amber-600 dark:text-amber-400'
+                                      : undefined
+                                  }
+                                >
+                                  {row.quality}
+                                </Badge>
                               ) : null}
                             </>
                           ) : null}
@@ -1186,7 +1196,16 @@ export function AdvancedCustomEditorDialog({
                             })}
                           </Badge>
                           {row.quality ? (
-                            <Badge variant='outline'>{row.quality}</Badge>
+                            <Badge
+                              variant='outline'
+                              className={
+                                row.quality === 'discouraged'
+                                  ? 'border-amber-500/60 text-amber-600 dark:text-amber-400'
+                                  : undefined
+                              }
+                            >
+                              {row.quality}
+                            </Badge>
                           ) : null}
                         </>
                       )
@@ -1210,6 +1229,20 @@ export function AdvancedCustomEditorDialog({
                     }
 
                     let rowDetail: ReactNode = row.detail
+                    if (row.detailCode) {
+                      const messageKey =
+                        PROBE_DETAIL_MESSAGE_KEYS[row.detailCode]
+                      if (messageKey) {
+                        const parts: string[] = []
+                        if (row.detailStatus) {
+                          parts.push(`POST {} → ${row.detailStatus}`)
+                        }
+                        parts.push(t(messageKey))
+                        rowDetail =
+                          parts.join(' · ') +
+                          (row.detailSnippet ? `: ${row.detailSnippet}` : '')
+                      }
+                    }
                     if (!rowDetail) {
                       if (probeInProgress) {
                         rowDetail = t('Waiting for probe…')

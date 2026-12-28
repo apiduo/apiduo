@@ -1715,7 +1715,7 @@
     "Loading request and response…": "リクエストとレスポンスを読み込み中…",
     "Endpoint autofill": "エンドポイント自動補完",
     "Default on": "既定で有効",
-    "Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.": "/v1/chat/completions、/v1/responses、/v1/messages の 3 つの入口を使えるようにします。不足している入口のみ追加し、既存のルートは変更しません。",
+    "Make /v1/chat/completions, /v1/responses, /v1/messages and Gemini generateContent all work. Only missing entries are added; existing routes stay untouched.": "/v1/chat/completions、/v1/responses、/v1/messages、Gemini generateContent の 4 つの入口を使えるようにします。不足している入口のみ追加し、既存のルートは変更しません。",
     "Kept unchanged": "変更しない",
     "Filled": "補完済み",
     "Native": "ネイティブ",
@@ -1740,6 +1740,19 @@
     "Unsupported": "未対応",
     "Probed": "プローブ済み",
     "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url に API パス（/v1 など）が含まれています。プローブと転送はさらに /v1/… を付加するため /v1/v1/… になります。base_url はドメイン（またはベンダーのプレフィックス）までにとどめ、エンドポイントのパスはルートの upstream_path に記述してください。",
-    "Probe again": "再プローブ"
+    "Probe again": "再プローブ",
+    "endpoint exists": "エンドポイントは存在します",
+    "endpoint responded": "エンドポイントが応答しました",
+    "not found": "エンドポイントが見つかりません",
+    "authentication failed": "認証に失敗しました",
+    "HTML response, not an API endpoint": "HTML レスポンスのため API エンドポイントではありません",
+    "unexpected status": "予期しないステータス",
+    "probe timed out": "プローブがタイムアウトしました",
+    "network error": "ネットワークエラー",
+    "skipped after authentication failure": "認証失敗のためスキップしました",
+    "invalid probe request": "無効なプローブリクエスト",
+    "invalid header override": "無効なヘッダー上書き設定",
+    "failed to build HTTP client": "HTTP クライアントを作成できませんでした",
+    "model name is required to probe the Gemini endpoint": "Gemini エンドポイントのプローブにはモデル名が必要です"
   }
 }

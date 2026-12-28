@@ -35,6 +35,7 @@ const (
 	probeEndpointKeyChat      = "chat"
 	probeEndpointKeyResponses = "responses"
 	probeEndpointKeyMessages  = "messages"
+	probeEndpointKeyGemini    = "gemini"
 )
 
 const (
@@ -53,6 +54,26 @@ const (
 	probeDetailRuneLimit       = 120
 )
 
+// Machine-readable reasons for a probe detail line. The console renders the
+// localized label for the code and appends detail_snippet (already redacted and
+// truncated upstream text); detail keeps the English sentence for audit and
+// older clients.
+const (
+	probeDetailEndpointExists        = "endpoint_exists"
+	probeDetailEndpointResponded     = "endpoint_responded"
+	probeDetailNotFound              = "not_found"
+	probeDetailAuthenticationFailed  = "authentication_failed"
+	probeDetailHTMLResponse          = "html_response"
+	probeDetailUnexpectedStatus      = "unexpected_status"
+	probeDetailTimedOut              = "probe_timed_out"
+	probeDetailNetworkError          = "network_error"
+	probeDetailSkippedAuthFailed     = "skipped_auth_failed"
+	probeDetailInvalidRequest        = "invalid_probe_request"
+	probeDetailInvalidHeaderOverride = "invalid_header_override"
+	probeDetailClientUnavailable     = "client_unavailable"
+	probeDetailModelRequired         = "model_required"
+)
+
 var probeEndpointTargets = []struct {
 	key  string
 	path string
@@ -60,12 +81,15 @@ var probeEndpointTargets = []struct {
 	{key: probeEndpointKeyChat, path: "/v1/chat/completions"},
 	{key: probeEndpointKeyResponses, path: "/v1/responses"},
 	{key: probeEndpointKeyMessages, path: "/v1/messages"},
+	{key: probeEndpointKeyGemini, path: "/v1beta/models/{model}:generateContent"},
 }
 
 type probeEndpointResult struct {
-	State      string `json:"state"`
-	StatusCode int    `json:"status_code,omitempty"`
-	Detail     string `json:"detail,omitempty"`
+	State         string `json:"state"`
+	StatusCode    int    `json:"status_code,omitempty"`
+	Detail        string `json:"detail,omitempty"`
+	DetailCode    string `json:"detail_code,omitempty"`
+	DetailSnippet string `json:"detail_snippet,omitempty"`
 }
 
 type probeEndpointsData struct {
@@ -426,16 +450,25 @@ func probeUpstreamEndpoints(channel *model.Channel, modelName string, guard func
 	results := make([]probeEndpointResult, len(probeEndpointTargets))
 	var wg sync.WaitGroup
 	for i, target := range probeEndpointTargets {
-		auth := probeAuthForEndpoint(cfg, modelName, target.path)
+		path := probeTargetPath(target.key, target.path, modelName)
+		if path == "" {
+			results[i] = probeEndpointResult{
+				State:      probeStateUnknown,
+				Detail:     "model name is required to probe the Gemini endpoint",
+				DetailCode: probeDetailModelRequired,
+			}
+			continue
+		}
+		auth := probeAuthForEndpoint(cfg, modelName, path)
 		wg.Add(1)
-		go func(index int, targetKey string, path string, routeAuth *probeRouteAuth) {
+		go func(index int, targetKey string, probePath string, routeAuth *probeRouteAuth) {
 			defer wg.Done()
-			result := probeOneEndpoint(ctx, timeout, channel, baseURL, apiKey, targetKey, path, routeAuth, guard)
+			result := probeOneEndpoint(ctx, timeout, channel, baseURL, apiKey, targetKey, probePath, routeAuth, guard)
 			results[index] = result
 			if result.State == probeStateAuthFailed {
 				cancel()
 			}
-		}(i, target.key, target.path, auth)
+		}(i, target.key, path, auth)
 	}
 	wg.Wait()
 
@@ -450,13 +483,27 @@ func probeUpstreamEndpoints(channel *model.Channel, modelName string, guard func
 		result := results[i]
 		if authFailed && result.State != probeStateAuthFailed {
 			result = probeEndpointResult{
-				State:  probeStateSkipped,
-				Detail: "skipped after authentication failure",
+				State:      probeStateSkipped,
+				Detail:     "skipped after authentication failure",
+				DetailCode: probeDetailSkippedAuthFailed,
 			}
 		}
 		data.Endpoints[target.key] = result
 	}
 	return data
+}
+
+// probeTargetPath resolves the {model} placeholder for templated probe paths.
+// The Gemini generateContent path carries the model in the URL itself, so
+// without a model name there is nothing valid to probe.
+func probeTargetPath(endpointKey string, pathTemplate string, modelName string) string {
+	if !strings.Contains(pathTemplate, "{model}") {
+		return pathTemplate
+	}
+	if strings.TrimSpace(modelName) == "" {
+		return ""
+	}
+	return strings.ReplaceAll(pathTemplate, "{model}", modelName)
 }
 
 func probeAuthValue(template string, apiKey string) string {
@@ -493,11 +540,17 @@ func probeRequestAuth(headers http.Header, requestURL string, endpointKey string
 			requestURL = probeURLWithQuery(requestURL, auth.Name, probeAuthValue(auth.Value, apiKey))
 		}
 	default:
-		if apiKey != "" {
-			headers.Set("Authorization", "Bearer "+apiKey)
-		}
-		if endpointKey == probeEndpointKeyMessages && apiKey != "" {
-			headers.Set("x-api-key", apiKey)
+		if endpointKey == probeEndpointKeyGemini {
+			if apiKey != "" {
+				requestURL = probeURLWithQuery(requestURL, "key", apiKey)
+			}
+		} else {
+			if apiKey != "" {
+				headers.Set("Authorization", "Bearer "+apiKey)
+			}
+			if endpointKey == probeEndpointKeyMessages && apiKey != "" {
+				headers.Set("x-api-key", apiKey)
+			}
 		}
 	}
 	if endpointKey == probeEndpointKeyMessages && headers.Get("anthropic-version") == "" {
@@ -516,10 +569,10 @@ func probeOneEndpoint(parent context.Context, timeout time.Duration, channel *mo
 	requestURL := probeRequestAuth(headers, baseURL+path, endpointKey, apiKey, auth)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, strings.NewReader("{}"))
 	if err != nil {
-		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid probe request"}
+		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid probe request", DetailCode: probeDetailInvalidRequest}
 	}
 	if err := applyFetchModelsHeaderOverrides(channel, apiKey, headers); err != nil {
-		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid header override"}
+		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid header override", DetailCode: probeDetailInvalidHeaderOverride}
 	}
 	for name, values := range headers {
 		for _, value := range values {
@@ -533,7 +586,7 @@ func probeOneEndpoint(parent context.Context, timeout time.Duration, channel *mo
 	setting := channel.GetSetting()
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
-		return probeEndpointResult{State: probeStateUnknown, Detail: "failed to build HTTP client"}
+		return probeEndpointResult{State: probeStateUnknown, Detail: "failed to build HTTP client", DetailCode: probeDetailClientUnavailable}
 	}
 	if guard != nil {
 		guarded := *client
@@ -548,7 +601,7 @@ func probeOneEndpoint(parent context.Context, timeout time.Duration, channel *mo
 	response, err := client.Do(request)
 	if err != nil {
 		if parent.Err() != nil && errors.Is(err, context.Canceled) {
-			return probeEndpointResult{State: probeStateSkipped, Detail: "skipped after authentication failure"}
+			return probeEndpointResult{State: probeStateSkipped, Detail: "skipped after authentication failure", DetailCode: probeDetailSkippedAuthFailed}
 		}
 		return probeNetworkFailure(err, apiKey, requestURL)
 	}
@@ -560,7 +613,7 @@ func probeOneEndpoint(parent context.Context, timeout time.Duration, channel *mo
 func probeNetworkFailure(err error, apiKey string, requestURL string) probeEndpointResult {
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return probeEndpointResult{State: probeStateUnknown, Detail: "probe timed out"}
+		return probeEndpointResult{State: probeStateUnknown, Detail: "probe timed out", DetailCode: probeDetailTimedOut}
 	}
 	sanitized := sanitizeAdvancedCustomRequestError(err, apiKey, requestURL)
 	message := strings.TrimSpace(sanitized.Error())
@@ -568,8 +621,10 @@ func probeNetworkFailure(err error, apiKey string, requestURL string) probeEndpo
 		message = "request failed"
 	}
 	return probeEndpointResult{
-		State:  probeStateUnknown,
-		Detail: truncateProbeRunes("network error: "+message, probeDetailRuneLimit),
+		State:         probeStateUnknown,
+		Detail:        truncateProbeRunes("network error: "+message, probeDetailRuneLimit),
+		DetailCode:    probeDetailNetworkError,
+		DetailSnippet: truncateProbeRunes(message, probeDetailRuneLimit),
 	}
 }
 
@@ -586,23 +641,64 @@ func classifyProbeResponse(status int, contentType string, body []byte, apiKey s
 	switch {
 	case status >= 200 && status < 300:
 		if strings.Contains(strings.ToLower(contentType), "text/html") {
-			return probeEndpointResult{State: probeStateMissing, StatusCode: status, Detail: base + " · HTML response, not an API endpoint"}
+			return probeEndpointResult{
+				State:      probeStateMissing,
+				StatusCode: status,
+				Detail:     base + " · HTML response, not an API endpoint",
+				DetailCode: probeDetailHTMLResponse,
+			}
 		}
-		return probeEndpointResult{State: probeStateNative, StatusCode: status, Detail: withSnippet("endpoint responded")}
+		return probeEndpointResult{
+			State:         probeStateNative,
+			StatusCode:    status,
+			Detail:        withSnippet("endpoint responded"),
+			DetailCode:    probeDetailEndpointResponded,
+			DetailSnippet: snippet,
+		}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return probeEndpointResult{State: probeStateAuthFailed, StatusCode: status, Detail: withSnippet("authentication failed")}
+		return probeEndpointResult{
+			State:         probeStateAuthFailed,
+			StatusCode:    status,
+			Detail:        withSnippet("authentication failed"),
+			DetailCode:    probeDetailAuthenticationFailed,
+			DetailSnippet: snippet,
+		}
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented:
-		return probeEndpointResult{State: probeStateMissing, StatusCode: status, Detail: withSnippet("not found")}
+		return probeEndpointResult{
+			State:         probeStateMissing,
+			StatusCode:    status,
+			Detail:        withSnippet("not found"),
+			DetailCode:    probeDetailNotFound,
+			DetailSnippet: snippet,
+		}
 	case status == http.StatusBadRequest, status == http.StatusRequestEntityTooLarge, status == http.StatusUnprocessableEntity, status == http.StatusTooManyRequests:
 		// Some gateways answer a missing path with 400 "Invalid URL" the way
 		// OpenAI does; everything else at these statuses means the route
 		// exists and only the parameters or the quota failed.
 		if status == http.StatusBadRequest && probeMessageMentionsMissingRoute(snippet) {
-			return probeEndpointResult{State: probeStateMissing, StatusCode: status, Detail: withSnippet("not found")}
+			return probeEndpointResult{
+				State:         probeStateMissing,
+				StatusCode:    status,
+				Detail:        withSnippet("not found"),
+				DetailCode:    probeDetailNotFound,
+				DetailSnippet: snippet,
+			}
 		}
-		return probeEndpointResult{State: probeStateNative, StatusCode: status, Detail: withSnippet("endpoint exists")}
+		return probeEndpointResult{
+			State:         probeStateNative,
+			StatusCode:    status,
+			Detail:        withSnippet("endpoint exists"),
+			DetailCode:    probeDetailEndpointExists,
+			DetailSnippet: snippet,
+		}
 	default:
-		return probeEndpointResult{State: probeStateUnknown, StatusCode: status, Detail: withSnippet("unexpected status")}
+		return probeEndpointResult{
+			State:         probeStateUnknown,
+			StatusCode:    status,
+			Detail:        withSnippet("unexpected status"),
+			DetailCode:    probeDetailUnexpectedStatus,
+			DetailSnippet: snippet,
+		}
 	}
 }
 
@@ -640,7 +736,9 @@ func probeResponseSnippet(body []byte, apiKey string) string {
 // gateways routinely echo the rejected credential back (e.g. "Incorrect API
 // key provided: sk-...") and the snippet is returned to the console.
 func redactProbeSecret(text string, secret string) string {
-	if text == "" || secret == "" {
+	if text == "" || len(secret) < 4 {
+		// Real API keys are far longer than four characters; replacing shorter
+		// strings would mangle ordinary words in the upstream message.
 		return text
 	}
 	text = strings.ReplaceAll(text, secret, "[REDACTED]")

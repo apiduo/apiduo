@@ -109,16 +109,19 @@ func TestRequestConverterRegistryListsSupportedTextConverters(t *testing.T) {
 		{converter: ConverterOpenAIChatToGeminiContent, from: types.RelayFormatOpenAI, to: types.RelayFormatGemini, quality: RequestConverterQualityFair, advancedCustom: true},
 		{converter: ConverterOpenAIChatToOpenAIResponses, from: types.RelayFormatOpenAI, to: types.RelayFormatOpenAIResponses, quality: RequestConverterQualityGood, advancedCustom: true},
 		{converter: ConverterOpenAIResponsesToOpenAIChat, from: types.RelayFormatOpenAIResponses, to: types.RelayFormatOpenAI, quality: RequestConverterQualityGood, advancedCustom: true},
+		// APIDUO:messages-gemini-converters:BEGIN
 		{
-			converter: requestConverterClaudeToGemini,
-			from:      types.RelayFormatClaude,
-			to:        types.RelayFormatGemini,
-			quality:   RequestConverterQualityDiscouraged,
+			converter:      ConverterClaudeMessagesToGeminiContent,
+			from:           types.RelayFormatClaude,
+			to:             types.RelayFormatGemini,
+			quality:        RequestConverterQualityDiscouraged,
+			advancedCustom: true,
 			stepConverters: []string{
 				ConverterClaudeMessagesToOpenAIChat,
 				ConverterOpenAIChatToGeminiContent,
 			},
 		},
+		// APIDUO:messages-gemini-converters:END
 		{
 			converter:      requestConverterClaudeToResponses,
 			from:           types.RelayFormatClaude,
@@ -126,16 +129,19 @@ func TestRequestConverterRegistryListsSupportedTextConverters(t *testing.T) {
 			quality:        RequestConverterQualityFair,
 			advancedCustom: true,
 		},
+		// APIDUO:messages-gemini-converters:BEGIN
 		{
-			converter: requestConverterGeminiToClaude,
-			from:      types.RelayFormatGemini,
-			to:        types.RelayFormatClaude,
-			quality:   RequestConverterQualityDiscouraged,
+			converter:      ConverterGeminiContentToClaudeMessages,
+			from:           types.RelayFormatGemini,
+			to:             types.RelayFormatClaude,
+			quality:        RequestConverterQualityDiscouraged,
+			advancedCustom: true,
 			stepConverters: []string{
 				ConverterGeminiContentToOpenAIChat,
 				ConverterOpenAIChatToClaudeMessages,
 			},
 		},
+		// APIDUO:messages-gemini-converters:END
 		{
 			converter: requestConverterGeminiToResponses,
 			from:      types.RelayFormatGemini,
